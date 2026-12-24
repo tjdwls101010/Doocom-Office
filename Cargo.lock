@@ -433,6 +433,9 @@ dependencies = [
 [[package]]
 name = "doocom-equation"
 version = "0.0.0"
+dependencies = [
+ "doocom-geom",
+]
 
 [[package]]
 name = "doocom-ffi"

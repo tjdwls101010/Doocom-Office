@@ -1,0 +1,4 @@
+fn render
+struct Equation { drawing, baseline, unparsed }
+struct GlyphMetrics { advance, above, below }
+trait FontMetrics { glyph }
