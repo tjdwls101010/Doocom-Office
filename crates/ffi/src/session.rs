@@ -38,7 +38,7 @@ pub unsafe extern "C" fn doocom_string_free(text: *mut c_char) {
 pub unsafe extern "C" fn doocom_open(path: *const c_char, error: *mut *mut c_char) -> *mut DoocomSession {
     let opened = guard(Err("문서를 여는 중 내부 오류가 났다".to_owned()), || {
         // SAFETY: 부르는 쪽의 약속이다.
-        let path = unsafe { take(path) }.ok_or("경로를 읽지 못했다")?;
+        let path = unsafe { take(path) }?.ok_or("열 파일을 말하지 않았다")?;
         let fonts = Fonts::installed().map_err(|error| error.to_string())?;
         let painter = Painter::new(&fonts);
         let session = Session::open(Path::new(path), fonts).map_err(|error| error.to_string())?;
@@ -79,16 +79,13 @@ pub unsafe extern "C" fn doocom_command(
     // SAFETY: 부르는 쪽의 약속이다.
     let (id, params) = unsafe { (take(id), take(params)) };
     let answer = guard(json!({ "error": "내부 오류가 났다" }), || {
-        let params = params
-            .map_or(Ok(Value::Null), serde_json::from_str)
-            .map_err(|error| error.to_string());
-        let outcome = params.and_then(|params| {
-            session
-                .session
-                .run(id.unwrap_or_default(), params)
-                .map_err(|error| error.to_string())
-        });
-        outcome.map_or_else(|error| json!({ "error": error }), |outcome| json!(outcome))
+        let run = || {
+            let params = params?.map_or(Ok(Value::Null), serde_json::from_str);
+            let params = params.map_err(|error| error.to_string())?;
+            let outcome = session.session.run(id?.unwrap_or_default(), params);
+            outcome.map_err(|error| error.to_string())
+        };
+        run().map_or_else(|error| json!({ "error": error }), |outcome| json!(outcome))
     });
     give(answer.to_string())
 }
@@ -143,6 +140,7 @@ pub unsafe extern "C" fn doocom_save(
     );
     let result = guard(Err(internal), || {
         let session = &mut session.session;
+        let path = path.map_err(|reason| (DoocomSaved::Failed, reason))?;
         let saved = match path {
             Some(path) => session.save_as(Path::new(path), true, allow_loss),
             None => session.save(allow_loss),
