@@ -14,6 +14,11 @@ pub fn fonts() -> Fonts {
 
 /// 문단마다 (본문 XML, 줄마다의 (textpos, vertpos))
 pub fn hwpx(paragraphs: &[(&str, &[(usize, i32)])]) -> Vec<u8> {
+    hwpx_with(paragraphs, |section| section)
+}
+
+/// 만든 구역 XML을 `change`로 고친 hwpx
+pub fn hwpx_with(paragraphs: &[(&str, &[(usize, i32)])], change: impl FnOnce(String) -> String) -> Vec<u8> {
     let header = format!(
         r#"<hh:head {HP}><hh:refList><hh:charProperties itemCnt="1"><hh:charPr id="0" height="1000"/></hh:charProperties><hh:paraProperties itemCnt="1"><hh:paraPr id="0"><hh:align horizontal="LEFT"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/><hh:lineSpacing type="PERCENT" value="160"/></hh:paraPr></hh:paraProperties></hh:refList></hh:head>"#
     );
@@ -30,6 +35,7 @@ pub fn hwpx(paragraphs: &[(&str, &[(usize, i32)])]) -> Vec<u8> {
         );
     }
     section += "</hs:sec>";
+    let section = change(section);
     let content = r#"<opf:package><opf:manifest><opf:item id="s" href="Contents/section0.xml"/></opf:manifest><opf:spine><opf:itemref idref="s"/></opf:spine></opf:package>"#;
     let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
     for (name, body) in [
