@@ -10,11 +10,12 @@ use doocom_layout::{Pages, Spot};
 use doocom_model::{
     columns::{ColumnWidths, Columns},
     frame::{Area, Caption, CaptionSide, Extent, Frame, Position as Place, TextWrap},
+    object::{Object, Shape, TextBox},
     paragraph::{Control, ControlKind, Inline, List, ListRole, NoteKind, Paragraph, Setting},
     position::{ParagraphPath, Position},
     stored_layout::Line,
-    style::{CharShapeId, LineSpacing, ParaShape, ParaShapeId, StyleId},
-    table::{Cell, Sides, Table, TableBreak},
+    style::{CharShapeId, LineSpacing, ParaShape, ParaShapeId, StyleId, Wrap},
+    table::{Cell, CellAlignment, Sides, Table, TableBreak, TextDirection},
 };
 use std::sync::Arc;
 
@@ -123,6 +124,40 @@ fn inside(pages: &Pages) -> Vec<Vec<(usize, usize, i32)>> {
             .collect()
     };
     pages.iter().map(of_page).collect()
+}
+
+#[test]
+fn 글상자는_글이_넘치면_글과_여백을_담을_만큼_늘어난다() {
+    // 글은 세 줄(1600 + 1600 + 1000)이고 위아래 여백은 100과 200이라 4500이 든다.
+    let below = |height: i32, direction: TextDirection| {
+        let margin = Sides {
+            top: HwpUnit(100),
+            bottom: HwpUnit(200),
+            ..Sides::default()
+        };
+        let shape = Shape {
+            text: Some(TextBox {
+                list: Some(0),
+                margin,
+                width: HwpUnit(5000),
+                vertical_alignment: CellAlignment::Top,
+                direction,
+                wrap: Wrap::Break,
+            }),
+            ..Shape::default()
+        };
+        let own = Control {
+            lists: vec![list(ListRole::TextBox, &["가", "나", "다"])],
+            object: Some(Box::new(Object::Shape(shape))),
+            ..picture(5000, height, TextWrap::TopAndBottom)
+        };
+        let pages = holding(Sample::new(), "", own).paragraph("뒤").layout();
+        body(&pages)[0].iter().find(|line| line.0 == 1).unwrap().2
+    };
+    assert_eq!(below(2000, TextDirection::Horizontal), 4500);
+    assert_eq!(below(6000, TextDirection::Horizontal), 6000);
+    // 세로로 쓴 글은 옆으로 나아가므로 높이를 바꾸지 않는다.
+    assert_eq!(below(2000, TextDirection::Vertical), 2000);
 }
 
 #[test]

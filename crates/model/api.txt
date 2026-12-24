@@ -25,6 +25,7 @@ enum frame::CaptionSide { Left, Right, Top, Bottom }
 enum frame::Extent { Length, Share }
 enum frame::TextFlow { Both, Left, Right, Larger }
 enum frame::TextWrap { Square, TopAndBottom, BehindText, InFrontOfText, Tight, Through }
+enum number::MasterPages { Every, Even, Odd, Last, At }
 enum number::NumberKind { Page, Footnote, Endnote, Figure, Table, Equation, TotalPages }
 enum number::PageEdge { Top, Bottom }
 enum number::Pages { Every, Even, Odd }
@@ -44,7 +45,7 @@ enum paragraph::ControlKind { SectionStart, Columns, Table, Shape, Equation, Hea
 enum paragraph::Inline { Tab, Control }
 enum paragraph::ListRole { Cell, TextBox, HeaderFooter, Note, MasterPage, Other, Caption }
 enum paragraph::NoteKind { Footnote, Endnote }
-enum paragraph::Setting { Columns, AutoNumber, NewNumber, PageNumber, Hidden, HeaderFooter, Note }
+enum paragraph::Setting { Columns, AutoNumber, NewNumber, PageNumber, Hidden, HeaderFooter, Note, MasterPages }
 enum protection::Protection { None, Password, Distribution }
 enum resource::ResourceData { Stored, New, Linked, Missing }
 enum section_setup::BackgroundArea { Paper, Page, Border }
@@ -182,6 +183,7 @@ struct information::Timestamp { 0 }
 struct number::AutoNumber { kind, number, format }
 struct number::HeaderFooter { edge, pages, vertical_alignment }
 struct number::Hidden { header, footer, master_page, border, background, page_number }
+struct number::MasterPage { pages, overlaps, in_front }
 struct number::NewNumber { kind, number }
 struct number::NumberFormat { number_kind, symbol, prefix, suffix, superscript }
 struct number::PageNumber { place, number_kind, dash }

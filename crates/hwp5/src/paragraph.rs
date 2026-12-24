@@ -5,7 +5,7 @@ use crate::{
         CTRL_HEADER, LIST_HEADER, MEMO_LIST, PARA_CHAR_SHAPE, PARA_HEADER, PARA_LINE_SEG, PARA_RANGE_TAG, PARA_TEXT,
         Record, TABLE, put, put_moved, spend, u16_at, u32_at, units, words,
     },
-    setting, shape, table,
+    setting, setup, shape, table,
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -501,6 +501,11 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
         let caption = caption.map(|source| &stream[source.header.clone()]);
         let (frame, setting) = records.as_ref().map_or((None, None), |control| match &id {
             b"tbl " | b"gso " | b"eqed" | b"form" => (frame::read(control.data, caption).map(Box::new), None),
+            b"secd" => {
+                let masters = sources.iter().filter(|source| source.list.role == ListRole::MasterPage);
+                let headers = masters.map(|source| &stream[source.header.clone()]);
+                (None, setup::master_pages(control.data, headers))
+            }
             id => (None, setting::read(id, control.data)),
         });
         let setting = setting.map(|own| match (own, sources.first()) {

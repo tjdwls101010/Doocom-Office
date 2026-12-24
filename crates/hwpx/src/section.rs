@@ -150,7 +150,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
         let text = source.package.read_text(&part, &mut size)?;
         let root = parse(&part, &text, &mut elements)?;
         let token = tokens.issue();
-        let mut masters = vec![];
+        let (mut masters, mut master_pages) = (vec![], vec![]);
         let settings = root.descendants().find(|e| e.name == "secPr");
         let named = settings.into_iter().flat_map(Element::elements);
         for id in named
@@ -173,6 +173,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
             let mut reading = Reading::new(&text, &listed, &mut tokens);
             reading.depth = 1;
             let paragraphs = paragraph::read_list(&bodies, &mut reading);
+            master_pages.push(setup::master_page(&root));
             masters.push(ListSource {
                 body: first.range.start..last.range.end,
                 home: Some(home),
@@ -188,6 +189,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
         let bodies: Vec<&Element> = root.elements().filter(|e| e.name == "p").collect();
         let mut reading = Reading::new(&text, &listed, &mut tokens);
         reading.masters = masters;
+        reading.master_pages = master_pages;
         let paragraphs = paragraph::read_list(&bodies, &mut reading);
         source.keep(reading, token, &mut lines, &mut inventory);
         let page = setup::page(&root);

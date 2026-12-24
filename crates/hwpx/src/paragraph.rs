@@ -2,9 +2,10 @@ use crate::xml::{Element, Node, escape_text, other_attributes, with_attribute};
 use crate::{frame, header::ResourceNames, setting, shape, table};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
+    number::MasterPage,
     paragraph::{
         Breaks, Control, ControlKind, DEEPEST, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, List, ListRole, NO_BREAK_SPACE,
-        OBJECT, Paragraph, TAB, Tab,
+        OBJECT, Paragraph, Setting, TAB, Tab,
     },
     source_token::{SourceToken, SourceTokens},
     stored_layout::Line,
@@ -67,6 +68,8 @@ pub struct Reading<'a> {
     pub gaps: HashMap<SourceToken, String>,
     /// 다른 파트에서 미리 읽어 둔 바탕쪽. 첫 구역 정의가 가져간다.
     pub masters: Vec<ListSource>,
+    /// 그 바탕쪽들이 쓰이는 곳
+    pub master_pages: Vec<MasterPage>,
     /// 지금 컨트롤 안으로 몇 겹 들어와 있는가
     pub depth: usize,
 }
@@ -81,6 +84,7 @@ impl<'a> Reading<'a> {
             inlines: InlineSources::new(),
             gaps: HashMap::new(),
             masters: vec![],
+            master_pages: vec![],
             depth: 0,
         }
     }
@@ -265,8 +269,10 @@ impl Building<'_, '_> {
         let token = self.source(element, place);
         let pair = self.open.pair(element, token);
         let mut sources = self.lists(element);
+        let mut pages = vec![];
         if element.name == "secPr" && self.reading.depth == 0 {
             sources.append(&mut self.reading.masters);
+            pages.append(&mut self.reading.master_pages);
         }
         let lists: Vec<List> = sources.iter().map(|source| source.list.clone()).collect();
         // 칸과 글 목록의 짝이 앞에서부터 하나씩 맞지 않는 깨진 표는 글만 다룬다.
@@ -290,7 +296,7 @@ impl Building<'_, '_> {
             table,
             frame: frame.map(Box::new),
             object: object.map(Box::new),
-            setting: setting::read(chosen),
+            setting: setting::read(chosen).or((!pages.is_empty()).then_some(Setting::MasterPages(pages))),
         });
         if let Some(own) = self.reading.inlines.get_mut(&token) {
             own.lists = sources;
