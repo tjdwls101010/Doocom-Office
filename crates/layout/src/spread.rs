@@ -1,0 +1,643 @@
+//! 놓인 결과를 쪽마다의 틀과 줄로 펼친다. 머리말과 쪽 번호처럼 쪽을 나눈 뒤에야 정해지는 것도 여기서 붙인다.
+
+use crate::{
+    content::{Block, Column, Hung, Item, Known, Note, Part, Placed, Sheet},
+    labels::{Label, formatted},
+    layouter::{Around, Layouter, TEXT_BOX_PADDING, body_frame, by_item, field},
+    measure::Cell,
+    object::{Inside, Margins, Span},
+    pages::{Frame, Page, PageLine, PageObject, boundaries},
+    running::{Face, Running, column_lines, note_line, page_number_text},
+    table::{Grid, grows, padding},
+};
+use doocom_geom::unit::HwpUnit;
+use doocom_model::{
+    document::{Document, Section},
+    frame::{Align, CaptionSide},
+    number::{NumberKind, PageEdge, PageNumber},
+    paragraph::{Control, ListRole, Paragraph, Setting},
+    position::{ParagraphPath, Position},
+    stored_layout::{Line, SettledLayout},
+    style::{CharShapeId, ParaShapeId, StyleId, Styles, Wrap},
+    table::CellAlignment,
+};
+use std::{collections::BTreeMap, sync::Arc};
+
+/// 놓인 결과를 쪽마다의 틀과 줄로 펼친다.
+pub(crate) struct Spread<'a> {
+    layouter: &'a mut Layouter,
+    styles: &'a Arc<Styles>,
+    section: &'a Section,
+    /// 지금 펼치는 목록의 첫 문단
+    path: ParagraphPath,
+    settled: &'a mut SettledLayout,
+    frames: Vec<Frame>,
+    lines: Vec<PageLine>,
+    objects: Vec<PageObject>,
+}
+
+impl<'a> Spread<'a> {
+    /// 구역 하나를 펼칠 준비를 한다.
+    pub(crate) fn of_section(
+        layouter: &'a mut Layouter,
+        document: &'a Document,
+        index: usize,
+        settled: &'a mut SettledLayout,
+    ) -> Self {
+        Spread {
+            layouter,
+            styles: &document.styles,
+            section: &document.sections[index],
+            path: ParagraphPath::body(index, 0),
+            settled,
+            frames: vec![],
+            lines: vec![],
+            objects: vec![],
+        }
+    }
+
+    pub(crate) fn pages(
+        &mut self,
+        items: &[Item],
+        sheet: &Sheet,
+        running: &mut Running,
+        total: usize,
+    ) -> Vec<Arc<Page>> {
+        let count = sheet.columns.last().map_or(0, |column| column.page + 1);
+        let mut out = Vec::with_capacity(count);
+        let mut columns = sheet.columns.iter().peekable();
+        let labels = self.layouter.measure.labels.clone();
+        let nested = items.iter().any(|item| {
+            let controls = item.paragraph.controls();
+            controls.into_iter().any(|(_, control)| holds_turning(control))
+        });
+        for page in 0..count {
+            let own: Vec<_> = std::iter::from_fn(|| columns.next_if(|column| column.page == page)).collect();
+            let controls = match nested {
+                true => self.controls_with_nested(items, &own),
+                false => self.controls(items, &own),
+            };
+            let face = running.turn(self.section, page == 0, &controls);
+            let body = body_frame(&self.section.page, &self.section.setup, face.is_even());
+            self.layouter.measure.labels = labels.clone();
+            self.number_notes(&own);
+            for (_, control) in &controls {
+                self.number_pages(control, &face, total);
+            }
+            let mut rules = column_lines(sheet, page, body);
+            for column in own {
+                let frame = self.column(items, column, body);
+                if let Some(top) = self.notes(items, &column.notes, frame) {
+                    rules.extend(note_line(&self.section.setup.footnotes, frame, top));
+                }
+            }
+            let main = self.page();
+            let mut around = vec![];
+            for (edge, own) in [(PageEdge::Top, &face.header), (PageEdge::Bottom, &face.footer)] {
+                if let Some(own) = own {
+                    self.number_pages(&own.1, &face, total);
+                    self.margin(edge, own, body);
+                    around.push(self.page());
+                }
+            }
+            if let Some(own) = &face.page_number
+                && self.page_number(own, &face, body)
+            {
+                around.push(self.page());
+            }
+            out.push(Arc::new(main.with_running(around, rules)));
+        }
+        self.layouter.measure.labels = labels;
+        self.settle(items, sheet.columns.iter().flat_map(|column| &column.lines), &[]);
+        out
+    }
+
+    /// 지금까지 펼친 것으로 쪽 하나를 만든다.
+    fn page(&mut self) -> Page {
+        Page::new(
+            self.section.page,
+            std::mem::take(&mut self.frames),
+            std::mem::take(&mut self.lines),
+            std::mem::take(&mut self.objects),
+            self.styles,
+            &self.layouter.measure,
+        )
+    }
+
+    /// 단 하나의 본문을 펼친다. 단의 틀을 돌려준다.
+    fn column(&mut self, items: &[Item], column: &Column, body: Frame) -> Frame {
+        let frame = Frame {
+            left: body.left + column.left,
+            top: body.top + column.top,
+            width: column.width,
+            height: body.height - column.top,
+        };
+        self.list(
+            items,
+            &column.lines,
+            &column.objects,
+            frame,
+            HwpUnit::ZERO,
+            0..column.lines.len(),
+        );
+        frame
+    }
+
+    /// 이 쪽의 본문 문단에 바로 달린 컨트롤들
+    fn controls(&self, items: &[Item], columns: &[&Column]) -> Vec<(Position, Arc<Control>)> {
+        let mut out = vec![];
+        for placed in columns.iter().flat_map(|column| &column.lines) {
+            let paragraph = &items[placed.item].paragraph;
+            let (start, end) = (placed.line.start, placed.end);
+            let own = controls_in(paragraph, start, end, placed.first, placed.last);
+            out.extend(own.map(|(offset, control)| {
+                let path = self.path_of(items, placed.item);
+                (Position { path, offset }, control)
+            }));
+        }
+        out
+    }
+
+    /// 이 쪽에 보이는 모든 컨트롤들. 표가 쪽에서 나뉘면 안의 것이 어느 쪽에 놓이는지는 펼쳐 보아야 안다.
+    fn controls_with_nested(&mut self, items: &[Item], columns: &[&Column]) -> Vec<(Position, Arc<Control>)> {
+        for column in columns {
+            self.column(items, column, Frame::default());
+        }
+        self.frames.clear();
+        self.objects.clear();
+        let mut out = vec![];
+        for own in std::mem::take(&mut self.lines) {
+            let controls = controls_in(&own.paragraph, own.line.start, own.end, own.first, own.last);
+            out.extend(controls.map(|(offset, control)| {
+                let path = own.path.clone();
+                (Position { path, offset }, control)
+            }));
+        }
+        out
+    }
+
+    /// 규칙 "쪽마다 새로 세는 각주": 이 쪽의 각주를 처음부터 다시 센다.
+    fn number_notes(&mut self, columns: &[&Column]) {
+        let notes = columns.iter().flat_map(|column| &column.notes);
+        for (count, note) in notes.filter(|note| note.lines.start == 0).enumerate() {
+            let number = count as u32 + 1;
+            let content = note.remark.block.items.first().map(|item| item.paragraph.clone());
+            for paragraph in [Some(note.remark.paragraph.clone()), content].into_iter().flatten() {
+                let Some(label) = self.layouter.measure.labels.of(&paragraph) else {
+                    continue;
+                };
+                let mut label = Label::clone(label);
+                let is_content = !Arc::ptr_eq(&paragraph, &note.remark.paragraph);
+                for (offset, own) in &mut label.inline {
+                    if let Some(format) = own.each_page.filter(|_| is_content || *offset == note.remark.offset) {
+                        own.text = formatted(&format, number);
+                    }
+                }
+                self.layouter.measure.labels.set_on_page(&paragraph, label);
+            }
+        }
+    }
+
+    /// 컨트롤 안의 쪽 번호와 전체 쪽수를 이 쪽의 것으로 바꾼다.
+    fn number_pages(&mut self, control: &Control, face: &Face, total: usize) {
+        for paragraph in control.lists.iter().flat_map(|list| &list.paragraphs) {
+            if let Some(label) = self.layouter.measure.labels.of(paragraph)
+                && label.inline.iter().any(|(_, own)| own.page.is_some())
+            {
+                let mut label = Label::clone(label);
+                for (_, own) in &mut label.inline {
+                    if let Some((kind, format)) = own.page {
+                        let number = match kind {
+                            NumberKind::TotalPages => total as u32,
+                            _ => face.number,
+                        };
+                        own.text = formatted(&format, number);
+                    }
+                }
+                self.layouter.measure.labels.set_on_page(paragraph, label);
+            }
+            for (_, control) in paragraph.controls() {
+                self.number_pages(control, face, total);
+            }
+        }
+    }
+
+    /// 머리말이나 꼬리말. 머리말 영역은 위 여백의 바로 아래이고 꼬리말 영역은 아래 여백의 바로 위다.
+    fn margin(&mut self, edge: PageEdge, (at, control): &(Position, Arc<Control>), body: Frame) {
+        let (Some(list), Some(Setting::HeaderFooter(own))) = (control.lists.first(), &control.setting) else {
+            return;
+        };
+        let page = &self.section.page;
+        let field = field(self.section);
+        let around = Around {
+            styles: self.styles,
+            field: &field,
+            column: field.width,
+            page_column: field.width,
+            wrap: Wrap::Break,
+            body: false,
+            stored: None,
+        };
+        let block = self.layouter.block(list, &around, field.width, Wrap::Break);
+        let (top, height) = match edge {
+            PageEdge::Top => (page.top, page.header),
+            PageEdge::Bottom => (page.height - page.bottom - page.footer, page.footer),
+        };
+        let free = height - block.height;
+        let down = match own.vertical_alignment {
+            CellAlignment::Top => HwpUnit::ZERO,
+            CellAlignment::Center => HwpUnit(free.0 / 2),
+            CellAlignment::Bottom => free,
+        };
+        let frame = Frame {
+            left: body.left,
+            top: top + down,
+            width: field.width,
+            height,
+        };
+        self.inside(at, 0, &block, frame, HwpUnit::ZERO, 0..block.lines.len(), None);
+    }
+
+    /// 규칙 "쪽 번호의 자리": 글자 상자의 아래 끝이 꼬리말 영역의 아래 끝에 닿는다. 가로는 종이가 아니라 본문에 맞춘다. 꼬리말 영역이 없으면 아래 여백의 가운데로 내려간다.
+    fn page_number(&mut self, own: &PageNumber, face: &Face, body: Frame) -> bool {
+        let Some(place) = own.place else { return false };
+        let named = self.styles.named.as_slice().iter();
+        let mut named = named.filter(|own| own.name == "쪽 번호" || own.english_name == "Page Number");
+        let shape = named.next().map_or(CharShapeId(0), |own| own.char_shape);
+        // 문단 모양이 없는 문단이라 여백도 들여쓰기도 없다.
+        let mut paragraph = Paragraph::new(ParaShapeId(u32::MAX), StyleId(0), shape);
+        paragraph.insert_text(0, &page_number_text(own, face.number), None);
+        let cells = self.layouter.measure.cells(&paragraph, self.styles);
+        let width = HwpUnit(cells.iter().map(Cell::advance).sum());
+        let size = self.styles.char_shape(shape).map_or(HwpUnit(1000), |own| own.size);
+        let free = body.width - width;
+        let right = match place.align {
+            Align::Start => false,
+            Align::End => true,
+            Align::Outside => !face.is_even(),
+            Align::Inside => face.is_even(),
+            Align::Center => false,
+        };
+        let left = match place.align {
+            Align::Center => HwpUnit(free.0 / 2),
+            _ if right => free,
+            _ => HwpUnit::ZERO,
+        };
+        let page = &self.section.page;
+        let top = match place.edge {
+            PageEdge::Top => page.top,
+            PageEdge::Bottom if page.footer > HwpUnit::ZERO => page.height - page.bottom - size,
+            PageEdge::Bottom => page.height - HwpUnit(page.bottom.0 / 2) - size,
+        };
+        self.frames.push(Frame {
+            left: body.left + left,
+            top,
+            width,
+            height: size,
+        });
+        self.lines.push(PageLine {
+            frame: 0,
+            path: self.path.clone(),
+            line: Line {
+                height: size,
+                text_height: size,
+                baseline: HwpUnit((f64::from(size.0) * crate::line_break::BASELINE) as i32),
+                width,
+                ..Line::default()
+            },
+            end: paragraph.len(),
+            paragraph: Arc::new(paragraph),
+            first: true,
+            last: true,
+        });
+        true
+    }
+
+    fn path_of(&self, items: &[Item], index: usize) -> ParagraphPath {
+        items[index].path.clone().unwrap_or_else(|| self.path.with_index(index))
+    }
+
+    /// 문단 목록의 줄 가운데 `shown`과 개체들을 `frame`에 펼친다. `origin`은 목록에서 이 틀의 위 끝에 오는 자리다.
+    fn list(
+        &mut self,
+        items: &[Item],
+        lines: &[Placed],
+        objects: &[Hung],
+        frame: Frame,
+        origin: HwpUnit,
+        shown: std::ops::Range<usize>,
+    ) {
+        let index = self.frames.len();
+        self.frames.push(frame);
+        for placed in &lines[shown] {
+            let item = &items[placed.item];
+            let line = PageLine {
+                frame: index,
+                path: self.path_of(items, placed.item),
+                paragraph: item.paragraph.clone(),
+                line: Line {
+                    top: placed.line.top - origin,
+                    ..placed.line
+                },
+                end: placed.end,
+                first: placed.first,
+                last: placed.last,
+            };
+            let on_line = item.objects.iter().filter(|(offset, object)| {
+                object.frame.as_character && *offset >= line.line.start && *offset < line.end
+            });
+            let on_line: Vec<_> = on_line.cloned().collect();
+            if !on_line.is_empty() {
+                let left = f64::from((frame.left + line.line.left).0);
+                let edges = boundaries(&mut self.layouter.measure, self.styles, &line, None, frame.width, left);
+                for (offset, object) in on_line {
+                    let x = HwpUnit(edges[offset - line.line.start].round() as i32);
+                    // 개체도 글자처럼 높이의 85% 자리가 기준선에 온다.
+                    let height = object.outer_height();
+                    let above = HwpUnit((f64::from(height.0) * crate::line_break::BASELINE).round() as i32);
+                    let hung = Hung {
+                        item: placed.item,
+                        offset,
+                        left: x - frame.left + object.frame.margin.left,
+                        top: line.line.top + line.line.baseline - above + object.body_top(),
+                        object,
+                        fragment: None,
+                        continued: false,
+                    };
+                    self.object(items, &hung, frame);
+                }
+            }
+            self.lines.push(line);
+        }
+        for hung in objects.iter().filter(|hung| !hung.object.frame.as_character) {
+            let hung = Hung {
+                top: hung.top - origin,
+                ..hung.clone()
+            };
+            self.object(items, &hung, frame);
+        }
+    }
+
+    /// 단의 아래에 붙인 각주들. 첫 각주의 위 끝을 돌려준다.
+    fn notes(&mut self, items: &[Item], notes: &[Note], column: Frame) -> Option<HwpUnit> {
+        let shape = &self.section.setup.footnotes;
+        let heights: HwpUnit = notes.iter().map(|note| note.height).sum();
+        let gaps: HwpUnit = notes.iter().skip(1).map(|_| shape.between_notes).sum();
+        let mut top = column.top + column.height - heights - gaps;
+        let first = notes.first().map(|_| top);
+        for note in notes {
+            let mut path = self.path_of(items, note.item);
+            for (offset, list, paragraph) in &note.remark.route {
+                let owner = Position { path, offset: *offset };
+                path = ParagraphPath::inside(&owner, *list, *paragraph);
+            }
+            let owner = Position {
+                path,
+                offset: note.remark.offset,
+            };
+            let origin = note
+                .remark
+                .block
+                .lines
+                .get(note.lines.start)
+                .map_or(HwpUnit::ZERO, |line| line.line.top);
+            let frame = Frame {
+                top,
+                height: note.height,
+                ..column
+            };
+            self.inside(&owner, 0, &note.remark.block, frame, origin, note.lines.clone(), None);
+            top += note.height + shape.between_notes;
+        }
+        first
+    }
+
+    /// 개체와 그 안의 글. `column`은 개체의 자리를 잰 틀이다.
+    fn object(&mut self, items: &[Item], hung: &Hung, column: Frame) {
+        let object = &hung.object;
+        let (mut left, mut top) = (column.left + hung.left, column.top + hung.top);
+        if object.is_on_paper() && !self.path.is_body() {
+            // 칸 안에 달렸어도 종이 위 제자리에 놓인다.
+            let field = field(self.section);
+            let span = object.span(&field, Span::default(), Margins::default());
+            left = field.paper_left + span.left + object.frame.margin.left;
+            top = field.paper_top + object.top(&field, HwpUnit::ZERO, HwpUnit::ZERO) + object.body_top();
+        }
+        let height = hung.fragment.as_ref().map_or(object.height, |own| own.height);
+        let owner = Position {
+            path: self.path_of(items, hung.item),
+            offset: hung.offset,
+        };
+        let area = Frame {
+            left,
+            top,
+            width: object.width,
+            height,
+        };
+        self.objects.push(PageObject {
+            owner: owner.clone(),
+            control: object.control.clone(),
+            area,
+            cells: vec![],
+        });
+        let own = self.objects.len() - 1;
+        match &object.inside {
+            Inside::Table { grid, cells } => {
+                let whole = || grid.whole();
+                let fragment = hung.fragment.clone().unwrap_or_else(whole);
+                let columns = Grid::columns(grid.table());
+                for part in &fragment.cells {
+                    let cell = &grid.table().cells[part.cell];
+                    let across = Grid::span(&columns, cell.column, cell.column_span, grid.table().spacing);
+                    let area = Frame {
+                        left: left + across.left,
+                        top: top + part.top,
+                        width: across.right - across.left,
+                        height: part.height,
+                    };
+                    self.objects[own].cells.push((part.cell, area));
+                    let padding = padding(grid.table(), cell);
+                    let free = part.height - padding.top - padding.bottom - part.text_height;
+                    let down = match cell.vertical_alignment {
+                        _ if free <= HwpUnit::ZERO => HwpUnit::ZERO,
+                        CellAlignment::Top => HwpUnit::ZERO,
+                        CellAlignment::Center => HwpUnit(free.0 / 2),
+                        CellAlignment::Bottom => free,
+                    };
+                    let inner = Frame {
+                        left: area.left + padding.left,
+                        top: area.top + padding.top + down,
+                        width: (area.width - padding.left - padding.right).max(HwpUnit::ZERO),
+                        height: (area.height - padding.top - padding.bottom - down).max(HwpUnit::ZERO),
+                    };
+                    let block = &cells[part.cell];
+                    let pieces = grows(cell).then(|| part.pieces.clone());
+                    self.inside(
+                        &owner,
+                        part.cell,
+                        block,
+                        inner,
+                        part.origin,
+                        0..block.lines.len(),
+                        pieces,
+                    );
+                }
+            }
+            Inside::Texts(texts) => {
+                for (list, block) in texts {
+                    let frame = Frame {
+                        left: left + TEXT_BOX_PADDING,
+                        top: top + TEXT_BOX_PADDING,
+                        width: block.width,
+                        height: (height - TEXT_BOX_PADDING - TEXT_BOX_PADDING).max(HwpUnit::ZERO),
+                    };
+                    self.inside(&owner, *list, block, frame, HwpUnit::ZERO, 0..block.lines.len(), None);
+                }
+            }
+        }
+        let caption = object
+            .control
+            .lists
+            .iter()
+            .position(|list| list.role == ListRole::Caption);
+        if let (Some(list), Some(block), Some(own)) = (caption, &object.caption, object.frame.caption)
+            && !hung.continued
+        {
+            let mut frame = Frame {
+                left,
+                top,
+                width: block.width,
+                height: block.height,
+            };
+            match own.side {
+                CaptionSide::Top => frame.top = top - own.gap - block.height,
+                CaptionSide::Bottom => frame.top = top + height + own.gap,
+                CaptionSide::Left => frame.left = left - own.gap - block.width,
+                CaptionSide::Right => frame.left = left + object.width + own.gap,
+            }
+            self.inside(&owner, list, block, frame, HwpUnit::ZERO, 0..block.lines.len(), None);
+        }
+    }
+
+    /// `owner`에 놓인 컨트롤의 목록 하나를 펼친다. `pieces`가 있으면 `Block::pieces`의 그 부분만이다.
+    #[allow(clippy::too_many_arguments)]
+    fn inside(
+        &mut self,
+        owner: &Position,
+        list: usize,
+        block: &Arc<Block>,
+        frame: Frame,
+        origin: HwpUnit,
+        mut shown: std::ops::Range<usize>,
+        pieces: Option<std::ops::Range<usize>>,
+    ) {
+        let outer = std::mem::replace(&mut self.path, ParagraphPath::inside(owner, list, 0));
+        let mut objects = block.objects.clone();
+        if let Some(pieces) = pieces {
+            let own = &block.pieces;
+            let own = &own[pieces.start.min(own.len())..pieces.end.min(own.len())];
+            let mut lines = own.iter().filter_map(|(_, part)| match part {
+                Part::Line(index) => Some(*index),
+                _ => None,
+            });
+            let first = lines.next();
+            shown = first.map_or(0..0, |first| first..lines.next_back().unwrap_or(first) + 1);
+            objects.clear();
+            let mut rows: BTreeMap<usize, std::ops::Range<usize>> = BTreeMap::new();
+            for (_, part) in own {
+                match part {
+                    Part::Line(_) => {}
+                    Part::Object(index) => objects.push(block.objects[*index].clone()),
+                    Part::Rows(index, own) => rows.entry(*index).or_insert(own.clone()).end = own.end,
+                }
+            }
+            for (index, rows) in rows {
+                let hung = &block.objects[index];
+                let Inside::Table { grid, .. } = &hung.object.inside else {
+                    continue;
+                };
+                objects.push(Hung {
+                    top: hung.top + grid.rows()[rows.start] - grid.table().spacing,
+                    continued: rows.start > 0,
+                    fragment: Some(grid.part(rows)),
+                    ..hung.clone()
+                });
+            }
+            if shown.start == 0 {
+                // 칸 밖에 놓이는 개체는 칸의 첫 조각과 함께 간다.
+                objects.extend(block.objects.iter().filter(|hung| !hung.object.fills_cell()).cloned());
+            }
+        }
+        self.list(&block.items, &block.lines, &objects, frame, origin, shown);
+        self.settle(&block.items, block.lines.iter(), &block.cuts);
+        self.path = outer;
+    }
+
+    /// 파일에 적을 줄 배치. 연 순간에 놓은 자리에서 움직이지 않은 문단은 파일의 것을 그대로 두고, 손대지 않은 문단에 없던 줄 정보를 지어내지 않는다.
+    fn settle<'p>(&mut self, items: &[Item], lines: impl Iterator<Item = &'p Placed>, cuts: &[usize]) {
+        let own = by_item(items, lines);
+        let unmoved = |item: &Item, lines: &[Line]| match &item.known {
+            Known::Learned { placed, .. } => placed[..] == *lines,
+            _ => self.was_open(item),
+        };
+        let still: Vec<bool> = items
+            .iter()
+            .zip(&own)
+            .map(|(item, lines)| unmoved(item, lines))
+            .collect();
+        let changed = still.contains(&false);
+        for ((index, lines), still) in own.into_iter().enumerate().zip(still) {
+            let item = &items[index];
+            // 자리를 믿지 않은 목록을 고쳤으면 모두 새로 적는다. 옛 자리와 새 자리가 섞이면 다시 열 때 쪽이 달라진다.
+            let (from_file, redone) = match item.known {
+                Known::Learned { redone, .. } => (true, redone),
+                _ => (false, false),
+            };
+            if lines.is_empty() || !from_file && still || from_file && !cuts.is_empty() {
+                continue;
+            }
+            let lines = match still && !(changed && redone) {
+                true => item.lines.clone(),
+                false => lines.into(),
+            };
+            self.settled.lines.insert(self.path_of(items, index), lines);
+        }
+    }
+
+    /// 연 순간부터 있던, 고치지 않은 문단인데 저장된 줄이 없었는가
+    fn was_open(&self, item: &Item) -> bool {
+        let token = item.paragraph.source;
+        token.is_some_and(|token| {
+            self.layouter
+                .untouched
+                .get(&token)
+                .is_some_and(|own| Arc::ptr_eq(own, &item.paragraph))
+        })
+    }
+}
+
+/// 문단의 줄 하나에 든 컨트롤들
+fn controls_in(
+    paragraph: &Paragraph,
+    start: usize,
+    end: usize,
+    first: bool,
+    last: bool,
+) -> impl Iterator<Item = (usize, Arc<Control>)> {
+    let own = paragraph
+        .controls()
+        .filter(move |(offset, _)| (first || *offset >= start) && (last || *offset < end));
+    own.map(|(offset, control)| (offset, control.clone()))
+}
+
+/// 표 칸이나 글상자 안에 쪽마다의 것(쪽 번호, 머리말, 감추기)을 정하는 컨트롤이 있는가
+fn holds_turning(control: &Control) -> bool {
+    let paragraphs = control.lists.iter().flat_map(|list| &list.paragraphs);
+    let mut own = paragraphs.flat_map(|paragraph| paragraph.controls());
+    own.any(|(_, control)| {
+        matches!(
+            &control.setting,
+            Some(Setting::NewNumber(_) | Setting::PageNumber(_) | Setting::Hidden(_) | Setting::HeaderFooter(_))
+        ) || holds_turning(control)
+    })
+}

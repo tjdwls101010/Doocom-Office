@@ -1382,7 +1382,13 @@ fn 번호와_감추기와_머리말을_읽는다() {
     let hidden = r#"<hp:pageHiding hideHeader="0" hideFooter="1" hideMasterPage="0" hideBorder="0" hideFill="0" hidePageNum="1"/>"#;
     assert_eq!(setting(hidden), Setting::Hidden(expected));
 
-    let running = |edge, pages| Setting::HeaderFooter(HeaderFooter { edge, pages });
+    let running = |edge, pages| {
+        Setting::HeaderFooter(HeaderFooter {
+            edge,
+            pages,
+            vertical_alignment: CellAlignment::Top,
+        })
+    };
     assert_eq!(
         setting(r#"<hp:header id="1" applyPageType="EVEN"/>"#),
         running(PageEdge::Top, Pages::Even)
@@ -1391,6 +1397,8 @@ fn 번호와_감추기와_머리말을_읽는다() {
         setting(r#"<hp:footer id="1" applyPageType="ODD"/>"#),
         running(PageEdge::Bottom, Pages::Odd)
     );
+    let bottom = setting(r#"<hp:footer applyPageType="BOTH"><hp:subList vertAlign="BOTTOM"/></hp:footer>"#);
+    assert!(matches!(bottom, Setting::HeaderFooter(own) if own.vertical_alignment == CellAlignment::Bottom));
     assert_eq!(setting("<hp:footNote/>"), Setting::Note(NoteKind::Footnote));
     assert_eq!(setting("<hp:endNote/>"), Setting::Note(NoteKind::Endnote));
 }
@@ -1457,7 +1465,8 @@ fn 구역_설정과_주석_모양과_쪽_테두리를_읽는다() {
         binding: Binding::Facing,
         starts_on: Pages::Odd,
         start_numbers: StartNumbers {
-            page: Some(11),
+            // 홀수에 맞추는 구역이라 적힌 11은 쓰이지 않는다.
+            page: None,
             figure: None,
             table: Some(5),
             equation: Some(6),

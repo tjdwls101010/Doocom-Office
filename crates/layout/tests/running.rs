@@ -1,0 +1,415 @@
+//! 저절로 매기는 번호와 쪽마다 되풀이하는 것. 기대값은 `docs/layout-rules.md`의 규칙으로 손으로 계산한 것이다. 본문은 (1000, 2000)에서 10000×10000이고 한 줄은 1000 + 간격 600이라 한 쪽에 여섯 줄이다.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::*;
+use doocom_geom::unit::HwpUnit;
+use doocom_layout::{Mark, Page, Pages as Laid};
+use doocom_model::{
+    frame::{Align, Frame, TextWrap},
+    number::*,
+    paragraph::{Control, ControlKind, Inline, List, ListRole, NoteKind, Paragraph, Setting},
+    section_setup::{Binding, NoteNumbering},
+    style::*,
+    table::{Cell, CellAlignment, Sides, Table, TableBreak},
+};
+use std::sync::Arc;
+
+fn control(kind: ControlKind, setting: Setting, lists: Vec<List>) -> Control {
+    Control {
+        kind,
+        pair: None,
+        source: None,
+        lists,
+        table: None,
+        frame: None,
+        object: None,
+        setting: Some(setting),
+    }
+}
+
+fn list(role: ListRole, paragraph: Paragraph) -> List {
+    List {
+        role,
+        paragraphs: vec![Arc::new(paragraph)],
+    }
+}
+
+fn text(own: &str) -> Paragraph {
+    let mut paragraph = Paragraph::new(ParaShapeId(0), StyleId(0), CharShapeId(0));
+    paragraph.insert_text(0, own, None);
+    paragraph
+}
+
+fn automatic(kind: NumberKind) -> Inline {
+    let own = AutoNumber {
+        kind,
+        ..AutoNumber::default()
+    };
+    Inline::Control(Arc::new(control(ControlKind::Number, Setting::AutoNumber(own), vec![])))
+}
+
+fn running(edge: PageEdge, pages: Pages, vertical_alignment: CellAlignment, own: Paragraph) -> Control {
+    let setting = Setting::HeaderFooter(HeaderFooter {
+        edge,
+        pages,
+        vertical_alignment,
+    });
+    control(
+        ControlKind::HeaderFooter,
+        setting,
+        vec![list(ListRole::HeaderFooter, own)],
+    )
+}
+
+/// 문단마다 앞에 컨트롤을 둔 문서. 두 쪽마다 하나가 아니라 여섯 문단이 한 쪽이다.
+fn document(count: usize, controls: Vec<(usize, Control)>) -> Sample {
+    (0..count).fold(Sample::new(), |sample, index| {
+        sample.paragraph_with("가", vec![], |paragraph| {
+            for (_, own) in controls.iter().filter(|(at, _)| *at == index) {
+                paragraph.insert_inline(0, Inline::Control(Arc::new(own.clone())), None);
+            }
+        })
+    })
+}
+
+/// 쪽에 보이는 글자와 (x, 기준선). 본문의 '가'는 뺀다.
+fn shown(page: &Page) -> Vec<(char, i32, i32)> {
+    let glyph = |mark| match mark {
+        Mark::Glyph(own) if own.character != '가' => Some((own.character, own.x.round() as i32, own.y.round() as i32)),
+        _ => None,
+    };
+    page.scene().into_iter().filter_map(glyph).collect()
+}
+
+fn letters(pages: &Laid) -> Vec<String> {
+    pages
+        .iter()
+        .map(|page| shown(page).iter().map(|own| own.0).collect())
+        .collect()
+}
+
+fn setup(sample: &mut Sample, change: impl FnOnce(&mut doocom_model::document::Section)) {
+    change(Arc::make_mut(&mut sample.document.sections[0]));
+}
+
+#[test]
+fn 머리말은_놓인_쪽부터_같은_갈래의_앞엣것을_대신한다() {
+    let header = |pages, own| running(PageEdge::Top, pages, CellAlignment::Top, text(own));
+    let sample = document(
+        24,
+        vec![(6, header(Pages::Every, "나")), (12, header(Pages::Odd, "다"))],
+    );
+    // 1쪽에는 아직 없고, 2쪽부터 양쪽의 것이, 3쪽부터 홀수 쪽만 새것이 온다.
+    assert_eq!(letters(&sample.layout()), ["", "나", "다", "나"]);
+}
+
+#[test]
+fn 꼬리말은_정렬에_따라_영역의_아래나_위에_붙는다() {
+    let at = |alignment| {
+        let sample = document(
+            1,
+            vec![(0, running(PageEdge::Bottom, Pages::Every, alignment, text("나")))],
+        );
+        shown(sample.layout().iter().next().unwrap())
+    };
+    // 종이 14000, 아래 여백 1500, 꼬리말 500이라 영역은 12000에서 12500까지다. 기준선은 줄의 위에서 850 아래다.
+    assert_eq!(at(CellAlignment::Top), [('나', 1000, 12_850)]);
+    assert_eq!(at(CellAlignment::Bottom), [('나', 1000, 12_500 - 1000 + 850)]);
+}
+
+fn page_number(align: Align, edge: PageEdge) -> Control {
+    let own = PageNumber {
+        place: Some(PageNumberPlace { edge, align }),
+        number_kind: 0,
+        dash: Some('-'),
+    };
+    control(ControlKind::PageNumber, Setting::PageNumber(own), vec![])
+}
+
+#[test]
+fn 쪽_번호는_본문에_맞춰_놓이고_줄표를_한_칸씩_띄운다() {
+    let sample = document(1, vec![(0, page_number(Align::Center, PageEdge::Bottom))]);
+    let own = shown(sample.layout().iter().next().unwrap());
+    assert_eq!(own.iter().map(|own| own.0).collect::<String>(), "- 1 -");
+    // 줄표가 300, 빈칸과 숫자가 500이라 "- 1 -"는 2100이고, 본문(1000에서 11000)의 가운데면 4950에서 시작한다. 아래 끝이 14000 - 1500이다.
+    assert_eq!(own[0], ('-', 4950, 12_500 - 150));
+    assert_eq!(own[2], ('1', 5750, 12_500 - 150));
+}
+
+#[test]
+fn 바깥쪽_쪽_번호와_맞쪽_여백은_짝수_쪽에서_뒤집힌다() {
+    let mut sample = document(7, vec![(0, page_number(Align::Outside, PageEdge::Bottom))]);
+    setup(&mut sample, |section| {
+        section.setup.binding = Binding::Facing;
+        (section.page.left, section.page.right) = (HwpUnit(1500), HwpUnit(500));
+    });
+    let pages = sample.layout();
+    let first = |page: usize| shown(pages.iter().nth(page).unwrap())[0].1;
+    // 홀수 쪽은 본문 1500~11500의 오른쪽 끝에서 2100 앞, 짝수 쪽은 본문 500~10500의 왼쪽 끝이다.
+    assert_eq!((first(0), first(1)), (9400, 500));
+    let body = |page: usize| pages.iter().nth(page).unwrap().frames()[0].left;
+    assert_eq!((body(0), body(1)), (HwpUnit(1500), HwpUnit(500)));
+}
+
+#[test]
+fn 쪽_번호의_값은_새_번호와_감추기를_따른다() {
+    let number = NewNumber {
+        kind: NumberKind::Page,
+        number: 7,
+    };
+    let hidden = Hidden {
+        page_number: true,
+        ..Hidden::default()
+    };
+    let mut sample = document(
+        24,
+        vec![
+            (0, page_number(Align::Start, PageEdge::Bottom)),
+            (6, control(ControlKind::PageNumber, Setting::Hidden(hidden), vec![])),
+            (12, control(ControlKind::Number, Setting::NewNumber(number), vec![])),
+        ],
+    );
+    // 감춘 쪽도 센다.
+    assert_eq!(letters(&sample.layout()), ["- 1 -", "", "- 7 -", "- 8 -"]);
+    setup(&mut sample, |section| {
+        section.setup.start_numbers.page = Some(4);
+        section.setup.starts_on = Pages::Odd;
+    });
+    assert_eq!(letters(&sample.layout())[0], "- 5 -", "홀수로 맞추느라 하나를 건너뛴다");
+}
+
+/// 칸마다 '가'가 든 열네 줄짜리 표. 열셋째 줄의 칸에 `held`가 든다. 한 줄이 1000이라 열 줄이 첫 쪽에, 네 줄이 둘째 쪽에 놓인다.
+fn table(held: Control) -> Control {
+    let paragraph = |row: usize| {
+        let mut own = text("가");
+        if row == 12 {
+            own.insert_inline(0, Inline::Control(Arc::new(held.clone())), None);
+        }
+        own
+    };
+    let cell = |row: u16| Cell {
+        row,
+        row_span: 1,
+        column_span: 1,
+        width: HwpUnit(5000),
+        ..Cell::default()
+    };
+    Control {
+        kind: ControlKind::Table,
+        pair: None,
+        source: None,
+        lists: (0..14).map(|row| list(ListRole::Cell, paragraph(row))).collect(),
+        table: Some(Box::new(Table {
+            rows: 14,
+            columns: 1,
+            cells: (0..14).map(cell).collect(),
+            spacing: HwpUnit::ZERO,
+            padding: Sides::default(),
+            border_fill: None,
+            zones: vec![],
+            page_break: TableBreak::BetweenCells,
+            repeat_header: false,
+            fixed: false,
+        })),
+        frame: Some(Box::new(Frame {
+            wrap: TextWrap::TopAndBottom,
+            ..Frame::default()
+        })),
+        object: None,
+        setting: None,
+    }
+}
+
+#[test]
+fn 표_칸에_든_머리말은_저장된_줄을_그대로_둔다() {
+    let mut sample = Sample::new();
+    let mut own = text("나");
+    sample.stored_inside(&mut own, vec![stored_line()]);
+    let held = running(PageEdge::Top, Pages::Every, CellAlignment::Top, own);
+    let sample = sample.paragraph_with("가", vec![], |paragraph| {
+        paragraph.insert_inline(0, Inline::Control(Arc::new(table(held))), None);
+    });
+    let pages = sample.layout();
+    assert_eq!(letters(&pages), ["", "나"]);
+    let settled = pages.settled().lines.iter();
+    // 머리말은 칸 안에 있어 주소가 두 단 깊다.
+    let own = settled.filter(|(path, _)| path.owner().is_some_and(|(at, _)| at.path.owner().is_some()));
+    assert_eq!(
+        own.map(|(_, lines)| lines[0].baseline).collect::<Vec<_>>(),
+        [HwpUnit(777)]
+    );
+}
+
+#[test]
+fn 표_칸에_든_새_번호와_감추기는_그_칸이_놓인_쪽에_쓰인다() {
+    let with = |setting: Setting| {
+        let held = control(ControlKind::Number, setting, vec![]);
+        let controls = vec![(0, page_number(Align::Start, PageEdge::Bottom)), (0, table(held))];
+        letters(&document(1, controls).layout())
+    };
+    let number = NewNumber {
+        kind: NumberKind::Page,
+        number: 7,
+    };
+    assert_eq!(with(Setting::NewNumber(number)), ["- 1 -", "- 7 -"]);
+    let hidden = Hidden {
+        page_number: true,
+        ..Hidden::default()
+    };
+    assert_eq!(with(Setting::Hidden(hidden)), ["- 1 -", ""]);
+}
+
+#[test]
+fn 머리말_안의_쪽_번호는_쪽마다_다르다() {
+    let mut own = text("/");
+    own.insert_inline(0, automatic(NumberKind::Page), None);
+    own.insert_inline(2, automatic(NumberKind::TotalPages), None);
+    let sample = document(
+        13,
+        vec![(0, running(PageEdge::Top, Pages::Every, CellAlignment::Top, own))],
+    );
+    assert_eq!(letters(&sample.layout()), ["1/3", "2/3", "3/3"]);
+}
+
+fn note(own: &str) -> Control {
+    let mut inside = text(own);
+    inside.insert_inline(0, automatic(NumberKind::Footnote), None);
+    control(
+        ControlKind::Note,
+        Setting::Note(NoteKind::Footnote),
+        vec![list(ListRole::Note, inside)],
+    )
+}
+
+#[test]
+fn 각주의_번호는_본문에서_작게_올려_쓰고_내용의_앞에도_온다() {
+    let sample = Sample::new().paragraph_with("가", vec![], |paragraph| {
+        paragraph.insert_inline(1, Inline::Control(Arc::new(note("나"))), None);
+    });
+    let mut sample = sample;
+    setup(&mut sample, |section| section.setup.footnotes.format.suffix = Some(')'));
+    let pages = sample.layout();
+    let own: Vec<_> = pages.iter().next().unwrap().glyphs();
+    let find = |character, nth: usize| own.iter().filter(|own| own.character == character).nth(nth).unwrap();
+    let reference = find('1', 0);
+    // 본문 글자(1000)의 0.75배이고, 위 끝(2000)이 같으므로 기준선은 2000 + 750 × 0.85다. '가' 바로 뒤에 온다.
+    assert_eq!((reference.size, reference.x), (750.0, 2000.0));
+    assert!((reference.y - 2637.5).abs() < 1.0, "{}", reference.y);
+    assert_eq!(find(')', 0).size, 750.0);
+    assert_eq!(find('1', 1).size, 1000.0, "내용 앞의 번호는 제 크기다");
+}
+
+#[test]
+fn 쪽마다_새로_세는_각주는_쪽이_바뀌면_처음부터다() {
+    let mut sample = document(7, vec![(0, note("나")), (1, note("나")), (6, note("나"))]);
+    let numbers = |sample: &Sample| -> Vec<String> {
+        let digits = |own: String| own.chars().filter(char::is_ascii_digit).collect();
+        letters(&sample.layout()).into_iter().map(digits).collect()
+    };
+    let continuous = numbers(&sample).concat();
+    assert_eq!(
+        continuous.chars().filter(|own| *own == '3').count(),
+        2,
+        "본문과 내용에 하나씩"
+    );
+    setup(&mut sample, |section| {
+        section.setup.footnotes.numbering = NoteNumbering::EachPage
+    });
+    let each = numbers(&sample);
+    assert!(!each.concat().contains('3'), "{each:?}");
+    assert!(each.last().unwrap().contains('1'));
+}
+
+/// 수준마다 `formats`의 꼴을 쓰는 번호 목록과, 수준마다의 문단 모양
+fn numbered(formats: &[&str]) -> Sample {
+    let shapes = (0..formats.len()).map(|level| ParaShape {
+        heading: Heading::Number {
+            numbering: NumberingId(1),
+            level: level as u8,
+        },
+        ..para_shape()
+    });
+    let shapes = [para_shape()].into_iter().chain(shapes).collect();
+    let mut sample = Sample::with_shapes(vec![char_shape()], shapes);
+    let levels = formats.iter().enumerate().map(|(level, format)| NumberingLevel {
+        head: ParaHead {
+            number_kind: if level == 1 { 8 } else { 0 },
+            text_offset: TextOffset::Percent(50),
+            auto_indent: true,
+            ..ParaHead::default()
+        },
+        format: (*format).into(),
+        start: 1,
+    });
+    Arc::make_mut(&mut sample.document.styles).numberings.push(Numbering {
+        start: 1,
+        levels: levels.collect(),
+    });
+    sample
+}
+
+#[test]
+fn 문단_번호는_위_수준이_나오면_아래_수준을_처음부터_센다() {
+    let levels = [1, 2, 2, 1, 2, 3];
+    let sample = levels
+        .iter()
+        .fold(numbered(&["^1.", "(^2)", "^1-^2-^3)"]), |sample, level| {
+            sample.paragraph_with("가", vec![], |paragraph| paragraph.para_shape = ParaShapeId(*level))
+        });
+    // 둘째 수준은 가, 나, 다로 센다. 본문의 '가'를 빼고 보므로 번호의 '가'도 빠진다.
+    let own = &letters(&sample.layout())[0];
+    assert_eq!(own, "1.()(나)2.()2--1)");
+}
+
+#[test]
+fn 개요와_문단_번호가_같은_목록을_쓰면_함께_센다() {
+    let mut sample = numbered(&["^1."]);
+    let outline = ParaShape {
+        heading: Heading::Outline { level: 0 },
+        ..para_shape()
+    };
+    Arc::make_mut(&mut sample.document.styles).para_shapes.push(outline);
+    setup(&mut sample, |section| section.outline = Some(NumberingId(1)));
+    let sample = [2, 1, 2].into_iter().fold(sample, |sample, shape| {
+        sample.paragraph_with("가", vec![], |own| own.para_shape = ParaShapeId(shape))
+    });
+    assert_eq!(letters(&sample.layout())[0], "1.2.3.");
+}
+
+#[test]
+fn 번호의_폭과_거리만큼_본문이_물러난다() {
+    let sample = numbered(&["^1."]).paragraph_with(&hangul(12), vec![], |paragraph| {
+        paragraph.para_shape = ParaShapeId(1);
+    });
+    let pages = sample.layout();
+    let page = pages.iter().next().unwrap();
+    let first = |line: usize| {
+        let glyphs = page.glyphs();
+        let top = page.top_of(&page.lines()[line]) + 850.0;
+        glyphs
+            .iter()
+            .filter(|own| (own.y - top).abs() < 1.0 && !"1.".contains(own.character))
+            .map(|own| own.x)
+            .fold(f64::MAX, f64::min)
+    };
+    // "1."은 500 + 300, 본문과의 거리는 글자 크기의 50%다. 자동 내어쓰기라 둘째 줄도 같은 자리에서 시작한다.
+    assert_eq!((first(0), first(1)), (2300.0, 2300.0));
+    assert_eq!(page.lines()[1].line.start, 8, "남은 너비 8700에 여덟 글자가 들어간다");
+}
+
+#[test]
+fn 번호가_바뀌어도_폭이_같으면_저장된_줄을_그대로_쓴다() {
+    let sample = numbered(&["^1."])
+        .paragraph_with("가", vec![stored_line()], |own| own.para_shape = ParaShapeId(1))
+        .paragraph_with("나", vec![stored_line()], |own| own.para_shape = ParaShapeId(1));
+    let mut shorter = sample.document.clone();
+    Arc::make_mut(&mut shorter.sections[0]).paragraphs.remove(0);
+    let pages = sample.layouter().layout(&shorter, None);
+    let page = pages.iter().next().unwrap();
+    // 한글이 저장한 줄은 기준선이 777이다(우리는 850).
+    assert_eq!(page.lines()[0].line.baseline, HwpUnit(777));
+    assert!(page.glyphs().iter().any(|own| own.character == '1'), "이제 첫째다");
+}

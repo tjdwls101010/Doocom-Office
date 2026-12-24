@@ -2,6 +2,7 @@
 
 use crate::{
     header::{NUMBER_KINDS, Names, border, value},
+    table,
     xml::Element,
 };
 use doocom_model::{
@@ -134,5 +135,9 @@ fn character(element: &Element, name: &str) -> Option<char> {
 
 fn running(edge: PageEdge, element: &Element) -> Setting {
     let pages = value(PAGES, element, "applyPageType").unwrap_or_default();
-    Setting::HeaderFooter(HeaderFooter { edge, pages })
+    Setting::HeaderFooter(HeaderFooter {
+        edge,
+        pages,
+        vertical_alignment: table::vertical_alignment(element.child("subList")),
+    })
 }

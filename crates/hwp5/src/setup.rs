@@ -21,6 +21,9 @@ use doocom_model::{
 /// 용지 설정에서 용지 방향과 제본이 든 속성의 순번(4바이트씩)
 const PAGE_ATTRIBUTES: usize = 9;
 
+/// 쪽 번호를 어떻게 시작하는지의 갈래가 생긴 뒤의 구역 정의 길이. 갈래를 쓰지 않는 옛 판의 것은 38바이트다.
+const WITH_START_KIND: usize = 47;
+
 /// 구역의 용지, 개요 번호, 나머지 설정
 pub fn read(bytes: &[u8], records: &[Record]) -> (PageSetup, Option<NumberingId>, SectionSetup) {
     let is_definition = |record: &Record| record.tag == CTRL_HEADER && bytes[record.data.clone()].starts_with(b"dces");
@@ -55,14 +58,14 @@ pub fn read(bytes: &[u8], records: &[Record]) -> (PageSetup, Option<NumberingId>
             2 => Binding::Top,
             _ => Binding::Left,
         },
-        // 3은 번호를 직접 정한 것이고 그 번호는 `start_numbers`에 있다.
         starts_on: match attributes >> 20 & 3 {
             1 => Pages::Even,
             2 => Pages::Odd,
             _ => Pages::Every,
         },
         start_numbers: StartNumbers {
-            page: positive(20),
+            // 갈래가 3(직접 정함)이 아니면 한글은 적힌 번호를 쓰지 않는다. 갈래가 없던 옛 판의 짧은 레코드는 번호가 있으면 쓴다.
+            page: positive(20).filter(|_| attributes >> 20 & 3 == 3 || data.len() < WITH_START_KIND),
             figure: positive(22),
             table: positive(24),
             equation: positive(26),

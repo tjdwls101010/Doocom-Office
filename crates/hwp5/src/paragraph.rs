@@ -9,10 +9,11 @@ use crate::{
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
+    number::HeaderFooter,
     object::Object,
     paragraph::{
         Breaks, Control, ControlKind, DEEPEST, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, List, ListRole, NO_BREAK_SPACE,
-        OBJECT, Paragraph, TAB, Tab,
+        OBJECT, Paragraph, Setting, TAB, Tab,
     },
     source_token::{SourceToken, SourceTokens},
     stored_layout::Line,
@@ -501,6 +502,16 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
         let (frame, setting) = records.as_ref().map_or((None, None), |control| match &id {
             b"tbl " | b"gso " | b"eqed" | b"form" => (frame::read(control.data, caption).map(Box::new), None),
             id => (None, setting::read(id, control.data)),
+        });
+        let setting = setting.map(|own| match (own, sources.first()) {
+            (Setting::HeaderFooter(own), Some(source)) => {
+                let attributes = u32_at(&stream[source.header.clone()], 2).unwrap_or(0);
+                Setting::HeaderFooter(HeaderFooter {
+                    vertical_alignment: table::vertical_alignment(attributes),
+                    ..own
+                })
+            }
+            (own, _) => own,
         });
         let object = records.as_ref().and_then(|control| match &id {
             b"gso " => {

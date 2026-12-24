@@ -89,7 +89,8 @@ impl Page {
         for (index, object) in self.objects().iter().enumerate() {
             inside.objects.entry(home(&object.owner.path)).or_default().push(index);
         }
-        let mut out = vec![];
+        let mut out: Vec<Mark> = self.running().iter().flat_map(Page::scene).collect();
+        out.extend(self.rules().iter().cloned().map(Mark::Item));
         self.fill_in(None, &inside, &mut out);
         out
     }

@@ -2387,7 +2387,13 @@ fn 번호와_감추기와_머리말을_읽는다() {
         Setting::Hidden(expected)
     );
 
-    let running = |edge, pages| Setting::HeaderFooter(HeaderFooter { edge, pages });
+    let running = |edge, pages| {
+        Setting::HeaderFooter(HeaderFooter {
+            edge,
+            pages,
+            vertical_alignment: CellAlignment::Top,
+        })
+    };
     // 위쪽 비트의 값은 뜻이 없다.
     let header = setting(16, b"head", &words(&[0x0029_0034 | 1]));
     assert_eq!(header, running(PageEdge::Top, Pages::Even));
@@ -2422,6 +2428,21 @@ fn page_border(attributes: u32, values: [u16; 5]) -> Vec<u8> {
 }
 
 #[test]
+fn 쪽의_시작_번호는_직접_정한_것일_때만_쓴다() {
+    let start = |kind: u32, rest: usize| {
+        let mut definition = words(&[kind << 20]);
+        definition.extend(units(&[0, 0, 0]));
+        definition.extend(words(&[8000]));
+        definition.extend(units(&[0, 188, 0, 0, 0]));
+        definition.extend(vec![0; rest]);
+        let opened = open(&[section_with(&definition, &[])]);
+        opened.document.sections[0].setup.start_numbers.page
+    };
+    // 한글이 만든 문서에서 본 것: 47바이트 레코드는 갈래가 3일 때만, 38바이트 레코드는 갈래가 0이어도 쓴다.
+    assert_eq!((start(0, 19), start(3, 19), start(0, 10)), (None, Some(188), Some(188)));
+}
+
+#[test]
 fn 구역_설정과_주석_모양과_쪽_테두리를_읽는다() {
     // 첫 쪽에서 머리말·바탕쪽·쪽 번호와 배경을 감추고, 테두리는 첫 쪽에만. 세로쓰기, 빈 줄 감춤, 홀수 쪽에서 시작
     let attributes = 1 | 1 << 2 | 1 << 4 | 1 << 5 | 1 << 8 | 1 << 16 | 1 << 19 | 2 << 20;
@@ -2432,6 +2453,7 @@ fn 구역_설정과_주석_모양과_쪽_테두리를_읽는다() {
     definition.extend(words(&[8000]));
     // 개요 번호, 쪽·그림·표·수식의 시작 번호
     definition.extend(units(&[3, 11, 0, 5, 6]));
+    definition.extend([0; 19]);
     let page = [59528, 84186, 1, 2, 3, 4, 5, 6, 7, 1 | 1 << 1];
     let below = [
         record(73, 2, &words(&page)),
@@ -2457,7 +2479,8 @@ fn 구역_설정과_주석_모양과_쪽_테두리를_읽는다() {
     assert!(setup.landscape && setup.hide_empty_lines);
     assert_eq!((setup.binding, setup.starts_on), (Binding::Facing, Pages::Odd));
     let numbers = StartNumbers {
-        page: Some(11),
+        // 홀수에 맞추는 구역이고 옛 판의 짧은 레코드가 아니라서 적힌 11은 쓰이지 않는다.
+        page: None,
         figure: None,
         table: Some(5),
         equation: Some(6),

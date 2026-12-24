@@ -109,6 +109,13 @@ impl Sample {
         self
     }
 
+    /// 컨트롤 안에 둘 문단에 한글이 저장한 줄이 있는 것처럼 한다.
+    pub fn stored_inside(&mut self, paragraph: &mut Paragraph, lines: Vec<Line>) {
+        let token = self.tokens.issue();
+        paragraph.source = Some(token);
+        self.stored.lines.insert(token, lines.into());
+    }
+
     pub fn layouter(&self) -> Layouter {
         Layouter::new(self.stored_layout(), fonts())
     }

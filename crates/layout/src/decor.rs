@@ -21,7 +21,7 @@ pub(crate) const DOT: f64 = 12.0;
 /// 명세의 굵기 번호마다의 굵기(점). `mm ÷ 25.4 × 600`을 반올림한 것이다.
 const WIDTHS: [u8; 16] = [2, 3, 4, 5, 6, 7, 9, 12, 14, 17, 24, 35, 47, 71, 94, 118];
 
-fn dots(border: &Border) -> f64 {
+pub(crate) fn dots(border: &Border) -> f64 {
     f64::from(WIDTHS[usize::from(border.width).min(WIDTHS.len() - 1)])
 }
 
