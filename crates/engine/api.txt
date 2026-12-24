@@ -8,6 +8,7 @@ fn CommandInfo::schema
 fn Session::can_redo
 fn Session::can_undo
 fn Session::caret
+fn Session::caret_place
 fn Session::commit_composing
 fn Session::composing
 fn Session::delete_backward
@@ -18,6 +19,7 @@ fn Session::from_bytes
 fn Session::is_modified
 fn Session::move_caret
 fn Session::move_to
+fn Session::move_to_point
 fn Session::open
 fn Session::pages
 fn Session::redo

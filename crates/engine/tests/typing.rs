@@ -336,3 +336,52 @@ fn 고른_글을_바꿔_치면_지운_글의_모양을_따른다() {
     session.type_text("새", ms(100)).unwrap();
     assert_eq!(shapes(session.document().paragraph(&at(1, 0).path).unwrap()), [0, 0]);
 }
+
+/// 구역 정보까지 31자리. 줄은 0, 11, 21에서 시작한다.
+const THREE_LINES: &str = "<hp:t>가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허고노</hp:t>";
+
+#[test]
+fn 줄_끝을_누르면_그_줄에_커서가_보이고_거기에_글이_들어간다() {
+    let mut session = Session::from_bytes(&hwpx(&[(THREE_LINES, &[])]), fonts()).unwrap();
+    session.move_to_point(0, 11_500.0, 2_100.0, false);
+    assert_eq!(
+        (session.caret().offset, session.caret_place().unwrap().top),
+        (11, 2_000.0)
+    );
+    // 거기서 아래로 가면 바로 다음 줄이다.
+    session.move_caret(Motion::Down, false);
+    assert_eq!(
+        (session.caret().offset, session.caret_place().unwrap().top),
+        (21, 3_600.0)
+    );
+    session.move_caret(Motion::LineStart, false);
+    assert_eq!(
+        (session.caret().offset, session.caret_place().unwrap().top),
+        (11, 3_600.0)
+    );
+    session.move_caret(Motion::LineEnd, false);
+    assert_eq!(
+        (session.caret().offset, session.caret_place().unwrap().top),
+        (21, 3_600.0)
+    );
+    session.type_text("!", ms(0)).unwrap();
+    assert_eq!(session.caret().offset, 22);
+    assert!(texts(&session)[0].contains("버!서"));
+}
+
+#[test]
+fn 위아래로_거듭_가면_줄을_건너뛰지_않고_끝에_닿는다() {
+    let mut session = Session::from_bytes(&hwpx(&[(THREE_LINES, &[])]), fonts()).unwrap();
+    let mut walk = |motion: Motion| {
+        let mut tops = vec![];
+        for _ in 0..3 {
+            tops.push(session.caret_place().unwrap().top);
+            session.move_caret(motion, false);
+        }
+        tops
+    };
+    walk(Motion::DocumentEnd);
+    assert_eq!(walk(Motion::Up), [5_200.0, 3_600.0, 2_000.0]);
+    walk(Motion::DocumentStart);
+    assert_eq!(walk(Motion::Down), [2_000.0, 3_600.0, 5_200.0]);
+}
