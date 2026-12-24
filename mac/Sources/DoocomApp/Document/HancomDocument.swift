@@ -24,7 +24,38 @@ final class HancomDocument: NSDocument {
 
     override nonisolated func read(from url: URL, ofType typeName: String) throws {
         // AppKit은 `canConcurrentlyReadDocuments`가 false면 주 스레드에서 부른다.
-        try MainActor.assumeIsolated { session = try EngineSession(opening: url) }
+        try MainActor.assumeIsolated { try open(url) }
+    }
+
+    /// 암호 문서면 열릴 때까지 암호를 묻는다. 취소하면 열지 않는다.
+    private func open(_ url: URL) throws {
+        var password: String?
+        while true {
+            do {
+                session = try EngineSession(opening: url, password: password)
+                return
+            } catch let locked as PasswordNeeded {
+                let title = password == nil ? "암호가 걸린 문서입니다" : "암호가 맞지 않습니다"
+                guard let typed = Self.askPassword(title, "“\(url.lastPathComponent)”의 암호를 넣어 주세요.") else {
+                    throw CocoaError(.userCancelled, userInfo: [NSLocalizedFailureReasonErrorKey: locked.reason])
+                }
+                password = typed
+            }
+        }
+    }
+
+    /// 시험은 창을 띄우지 않고 이것을 바꾼다.
+    static var askPassword: (_ title: String, _ detail: String) -> String? = { title, detail in
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.setAccessibilityLabel("암호")
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.accessoryView = field
+        alert.addButton(withTitle: "열기")
+        alert.addButton(withTitle: "취소")
+        alert.window.initialFirstResponder = field
+        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
     }
 
     override func makeWindowControllers() {

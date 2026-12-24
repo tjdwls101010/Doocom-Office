@@ -151,13 +151,15 @@ uint32_t doocom_abi_version(void);
 void doocom_string_free(char *_Nullable text);
 
 /**
- * 문서를 연다. 실패하면 null을 주고, `error`가 null이 아니면 이유를 거기에 넣는다.
+ * 문서를 연다. 실패하면 null을 주고, `error`가 null이 아니면 이유를 거기에 넣는다. `needs_password`에는 암호를 받아 다시 부르면 열릴 수 있는지를 넣는다.
  *
  * # Safety
- * `path`는 0으로 끝나는 문자열, `error`는 null이거나 쓸 수 있는 자리여야 한다.
+ * `path`는 0으로 끝나는 문자열, `password`는 0으로 끝나는 문자열이거나 null, `error`와 `needs_password`는 null이거나 쓸 수 있는 자리여야 한다.
  */
 struct DoocomSession *_Nullable doocom_open(const char *_Nullable path,
-                                            char *_Nullable *_Nullable error);
+                                            const char *_Nullable password,
+                                            char *_Nullable *_Nullable error,
+                                            bool *_Nullable needs_password);
 
 /**
  * # Safety

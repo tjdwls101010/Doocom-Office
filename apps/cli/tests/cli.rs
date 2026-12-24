@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+use doocom_engine::{Password, Session};
+use doocom_fonts::Fonts;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -16,12 +18,21 @@ struct Folder(TempDir);
 impl Folder {
     fn new() -> Self {
         let folder = Folder(tempfile::tempdir().unwrap());
-        fs::write(folder.path("a.hwpx"), hwpx(&["첫 문단", "둘째 문단", "셋째 문단"], "")).unwrap();
+        fs::write(folder.path("a.hwpx"), hwpx(&["첫 문단", "둘째 문단", "셋째 문단"])).unwrap();
         folder
     }
 
     fn path(&self, name: &str) -> PathBuf {
         self.0.path().join(name)
+    }
+
+    /// `a.hwpx`에 암호를 건 사본을 만든다.
+    fn lock(&self, name: &str, password: &str) {
+        let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts/test.ttf");
+        let fonts = Fonts::from_file(fs::read(font).unwrap().into(), 0).unwrap();
+        let mut session = Session::open(&self.path("a.hwpx"), None, fonts).unwrap();
+        session.set_password(Some(Password::new(password))).unwrap();
+        session.save_as(&self.path(name), false, false).unwrap();
     }
 
     /// 종료 코드와 표준 출력의 JSON
@@ -64,7 +75,7 @@ impl Folder {
     }
 }
 
-fn hwpx(paragraphs: &[&str], manifest: &str) -> Vec<u8> {
+fn hwpx(paragraphs: &[&str]) -> Vec<u8> {
     let space = r#"xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph""#;
     let body: String = paragraphs
         .iter()
@@ -77,7 +88,7 @@ fn hwpx(paragraphs: &[&str], manifest: &str) -> Vec<u8> {
         ("Contents/header.xml", "<head/>"),
         ("Contents/section0.xml", &format!("<sec {space}>{body}</sec>")),
         ("Contents/content.hpf", content),
-        ("META-INF/manifest.xml", &format!("<manifest>{manifest}</manifest>")),
+        ("META-INF/manifest.xml", "<manifest></manifest>"),
     ] {
         zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
         zip.write_all(text.as_bytes()).unwrap();
@@ -167,7 +178,7 @@ fn 종료_코드가_실패의_이유를_나눈다() {
     let good = insert(&f.rev("a.hwpx"), "s1/p1", "!");
     let bad_address = insert(&f.rev("a.hwpx"), "s1/p9", "!");
     fs::write(f.path("exists.hwpx"), "소중한 것").unwrap();
-    fs::write(f.path("locked.hwpx"), hwpx(&["가"], "<encryption-data/>")).unwrap();
+    f.lock("locked.hwpx", "abc123");
     fs::write(f.path("note.txt"), "글").unwrap();
     let out = ["--out", "exists.hwpx"];
     let run = |file, rest: &[&str]| {
@@ -213,7 +224,13 @@ fn 종료_코드가_실패의_이유를_나눈다() {
             "save-refused",
             "--in-place",
         ),
-        (vec!["inspect".into(), "locked.hwpx".into()], "", 4, "password", "암호"),
+        (
+            vec!["inspect".into(), "locked.hwpx".into()],
+            "",
+            4,
+            "password",
+            "--password-env",
+        ),
     ];
     for (args, input, code, kind, message) in cases {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -259,4 +276,31 @@ fn 도움말만_읽고_스크립트를_쓸_수_있다() {
     let (_, found) = f.doocom(&["commands", "--search", "지우"], "");
     assert_eq!(found["commands"].as_array().unwrap().len(), 1);
     assert!(f.doocom(&["--version"], "").1.as_str().unwrap().contains("0.1.0"));
+}
+
+/// 암호는 명령줄에 쓰지 않고, 고쳐 저장한 파일에도 같은 암호가 걸린다.
+#[test]
+fn 암호_문서를_읽고_고친다() {
+    let f = Folder::new();
+    f.lock("locked.hwpx", "abc123");
+    fs::write(f.path("right.txt"), "abc123\n").unwrap();
+    fs::write(f.path("wrong.txt"), "abc124").unwrap();
+    let (code, wrong) = f.doocom(&["inspect", "locked.hwpx", "--password-file", "wrong.txt"], "");
+    assert_eq!((code, &wrong["error"]["kind"]), (4, &json!("password")));
+    let secret = ["--password-file", "right.txt"];
+    let (code, summary) = f.doocom(&[&["inspect", "locked.hwpx"], &secret[..]].concat(), "");
+    assert_eq!((code, &summary["protection"]), (0, &json!("password")));
+
+    let script = insert(summary["rev"].as_str().unwrap(), "s1/p1", "!");
+    let run = ["run", "locked.hwpx", "--script", "-", "--out", "out.hwpx"];
+    assert_eq!(f.doocom(&[&run[..], &secret].concat(), &script).0, 0);
+    assert_eq!(
+        f.doocom(&["inspect", "out.hwpx"], "").0,
+        4,
+        "저장한 파일에도 암호가 걸려 있다"
+    );
+    let (_, text) = f.doocom(&[&["inspect", "out.hwpx", "--at", "s1/p1"], &secret[..]].concat(), "");
+    assert_eq!(text["paragraphs"][0]["text"], "첫 문단!");
+    let (code, missing) = f.doocom(&["inspect", "locked.hwpx", "--password-env", "없는_변수"], "");
+    assert_eq!((code, &missing["error"]["kind"]), (2, &json!("usage")));
 }

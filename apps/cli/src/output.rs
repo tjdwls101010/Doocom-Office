@@ -35,9 +35,13 @@ impl Failure {
     }
 
     pub fn open(file: &Path, error: &OpenError) -> Self {
-        let message = format!("{}: {error}", file.display());
+        let hint = match error {
+            OpenError::Encrypted => ". --password-env나 --password-file로 암호를 준다",
+            _ => "",
+        };
+        let message = format!("{}: {error}{hint}", file.display());
         match error {
-            OpenError::Encrypted => Failure {
+            OpenError::Encrypted | OpenError::WrongPassword => Failure {
                 kind: "password",
                 code: 4,
                 message,

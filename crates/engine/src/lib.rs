@@ -14,6 +14,7 @@ mod script;
 mod session;
 
 pub use address::{Address, AddressError};
+pub use doocom_model::protection::Password;
 pub use files::{FileFormat, OpenError};
 pub use inspect::{Summary, TextParagraph, TextPart};
 pub use registry::{CommandError, CommandInfo, Outcome, commands};

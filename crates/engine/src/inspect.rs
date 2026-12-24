@@ -4,6 +4,7 @@ use crate::{address::Address, edit::is_locked, files::FileFormat, registry::Comm
 use doocom_model::{
     paragraph::{ControlKind, Inline, LINE_BREAK, Paragraph},
     position::ParagraphPath,
+    protection::Protection,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -14,6 +15,8 @@ pub struct Summary {
     pub format: &'static str,
     /// 파일 내용의 해시. 스크립트의 `rev`에 그대로 넣는다.
     pub rev: String,
+    /// 걸린 보호. `password`면 저장해도 같은 암호가 걸리고, `distribution`이면 배포용이라 고칠 수 없다.
+    pub protection: Option<&'static str>,
     pub pages: usize,
     pub sections: usize,
     /// 본문의 문단 수
@@ -76,6 +79,11 @@ impl Session {
                 FileFormat::Hwpx => "hwpx",
             },
             rev: self.revision().to_owned(),
+            protection: match self.document().protection {
+                Protection::None => None,
+                Protection::Password(_) => Some("password"),
+                Protection::Distribution { .. } => Some("distribution"),
+            },
             pages,
             sections: self.document().sections.len(),
             paragraphs: self.document().paragraphs().count(),
@@ -117,6 +125,7 @@ impl Session {
             .document()
             .every_paragraph()
             .filter(|(path, paragraph)| from.as_ref().is_none_or(|from| path >= from) && matching(paragraph));
+        let distributed = matches!(self.document().protection, Protection::Distribution { .. });
         let paragraphs = rest
             .by_ref()
             .take(limit)
@@ -124,7 +133,7 @@ impl Session {
                 page: starts.get(&path).copied(),
                 at: Address::of(self.document(), &path),
                 text: addressable_text(paragraph),
-                editable: !is_locked(&path, paragraph),
+                editable: !distributed && !is_locked(&path, paragraph),
             })
             .collect();
         Ok(TextPart {

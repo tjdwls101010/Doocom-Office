@@ -1,5 +1,5 @@
 use crate::boundary::{give, guard, take};
-use doocom_engine::{SaveError, Session};
+use doocom_engine::{OpenError, Password, SaveError, Session};
 use doocom_fonts::Fonts;
 use doocom_paint::Painter;
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ pub struct DoocomSession {
 /// 이 헤더와 라이브러리가 맞는지 확인하는 번호. 함수의 꼴이 바뀌면 올린다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_abi_version() -> u32 {
-    1
+    2
 }
 
 /// # Safety
@@ -30,26 +30,44 @@ pub unsafe extern "C" fn doocom_string_free(text: *mut c_char) {
     }
 }
 
-/// 문서를 연다. 실패하면 null을 주고, `error`가 null이 아니면 이유를 거기에 넣는다.
+/// 문서를 연다. 실패하면 null을 주고, `error`가 null이 아니면 이유를 거기에 넣는다. `needs_password`에는 암호를 받아 다시 부르면 열릴 수 있는지를 넣는다.
 ///
 /// # Safety
-/// `path`는 0으로 끝나는 문자열, `error`는 null이거나 쓸 수 있는 자리여야 한다.
+/// `path`는 0으로 끝나는 문자열, `password`는 0으로 끝나는 문자열이거나 null, `error`와 `needs_password`는 null이거나 쓸 수 있는 자리여야 한다.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn doocom_open(path: *const c_char, error: *mut *mut c_char) -> *mut DoocomSession {
-    let opened = guard(Err("문서를 여는 중 내부 오류가 났다".to_owned()), || {
+pub unsafe extern "C" fn doocom_open(
+    path: *const c_char,
+    password: *const c_char,
+    error: *mut *mut c_char,
+    needs_password: *mut bool,
+) -> *mut DoocomSession {
+    let internal = (false, "문서를 여는 중 내부 오류가 났다".to_owned());
+    let opened = guard(Err(internal), || {
+        let other = |reason: String| (false, reason);
         // SAFETY: 부르는 쪽의 약속이다.
-        let path = unsafe { take(path) }?.ok_or("열 파일을 말하지 않았다")?;
-        let fonts = Fonts::installed().map_err(|error| error.to_string())?;
+        let (path, password) = unsafe { (take(path), take(password)) };
+        let path = path.map_err(other)?;
+        let path = path.ok_or_else(|| other("열 파일을 말하지 않았다".into()))?;
+        let password = password.map_err(other)?.map(Password::new);
+        let fonts = Fonts::installed().map_err(|error| other(error.to_string()))?;
         let painter = Painter::new(&fonts);
-        let session = Session::open(Path::new(path), fonts).map_err(|error| error.to_string())?;
+        let session = Session::open(Path::new(path), password.as_ref(), fonts).map_err(|error| {
+            let needs_password = matches!(error, OpenError::Encrypted | OpenError::WrongPassword);
+            (needs_password, error.to_string())
+        })?;
         Ok(DoocomSession { session, painter })
     });
     match opened {
         Ok(opened) => Box::into_raw(Box::new(opened)),
-        Err(reason) => {
-            if !error.is_null() {
-                // SAFETY: null이 아니면 쓸 수 있는 자리라는 것이 부르는 쪽의 약속이다.
-                unsafe { *error = give(reason) };
+        Err((locked, reason)) => {
+            // SAFETY: null이 아니면 쓸 수 있는 자리라는 것이 부르는 쪽의 약속이다.
+            unsafe {
+                if !error.is_null() {
+                    *error = give(reason);
+                }
+                if !needs_password.is_null() {
+                    *needs_password = locked;
+                }
             }
             std::ptr::null_mut()
         }

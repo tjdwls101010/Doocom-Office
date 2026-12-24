@@ -1,6 +1,7 @@
 use doocom_model::{
     document::Document,
     paragraph::{Control, ControlKind, Inline, Paragraph, has_inline},
+    protection::Password,
     save::{self, Inventory, SaveReport},
     stored_layout::{SettledLayout, StoredLayout},
 };
@@ -22,8 +23,12 @@ pub enum OpenError {
     NotHancom,
     #[error("{0} 문서는 아직 열지 못한다")]
     Unsupported(&'static str),
-    #[error("암호가 걸린 문서다. 암호 문서는 아직 열지 못한다")]
+    #[error("암호가 걸린 문서다")]
     Encrypted,
+    #[error("암호가 맞지 않는다")]
+    WrongPassword,
+    #[error("이 문서의 암호 방식은 지원하지 않는다: {0}")]
+    UnknownEncryption(String),
     #[error("파일이 손상됐다: {0}")]
     Damaged(String),
 }
@@ -47,11 +52,13 @@ pub struct Loaded {
 }
 
 /// 확장자가 아니라 내용으로 형식을 정한다.
-pub fn load(bytes: &[u8]) -> Result<Loaded, OpenError> {
+pub fn load(bytes: &[u8], password: Option<&Password>) -> Result<Loaded, OpenError> {
     if bytes.starts_with(b"PK") {
-        let opened = doocom_hwpx::read(bytes).map_err(|error| match error {
+        let opened = doocom_hwpx::read_with(bytes, password).map_err(|error| match error {
             doocom_hwpx::ReadError::NotHwpx => OpenError::NotHancom,
             doocom_hwpx::ReadError::Encrypted => OpenError::Encrypted,
+            doocom_hwpx::ReadError::WrongPassword => OpenError::WrongPassword,
+            doocom_hwpx::ReadError::UnknownEncryption(method) => OpenError::UnknownEncryption(method),
             doocom_hwpx::ReadError::Damaged(reason) => OpenError::Damaged(reason),
         })?;
         let origin = Origin {
@@ -71,10 +78,11 @@ pub fn load(bytes: &[u8]) -> Result<Loaded, OpenError> {
     if !bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
         return Err(OpenError::NotHancom);
     }
-    let opened = doocom_hwp5::read(bytes).map_err(|error| match error {
+    let opened = doocom_hwp5::read_with(bytes, password).map_err(|error| match error {
         doocom_hwp5::ReadError::NotHwp5 => OpenError::NotHancom,
         doocom_hwp5::ReadError::Encrypted => OpenError::Encrypted,
-        doocom_hwp5::ReadError::Distribution => OpenError::Unsupported("배포용"),
+        doocom_hwp5::ReadError::WrongPassword => OpenError::WrongPassword,
+        doocom_hwp5::ReadError::UnknownEncryption(method) => OpenError::UnknownEncryption(method),
         doocom_hwp5::ReadError::Damaged(reason) => OpenError::Damaged(reason),
     })?;
     let origin = Origin {
@@ -107,11 +115,16 @@ pub fn revision(bytes: &[u8]) -> String {
 
 /// 저장한 바이트를 다시 읽은 문서가 저장하려던 문서와 같은 뜻인가. 다르면 무엇이 다른지 말한다.
 pub fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
-    let saved = load(bytes).map_err(|error| error.to_string())?.document;
+    let saved = load(bytes, expected.protection.password())
+        .map_err(|error| error.to_string())?
+        .document;
     let own = |document: &Document| -> Vec<usize> { document.sections.iter().map(|s| s.paragraphs.len()).collect() };
     let count = |document: &Document| document.every_paragraph().count();
     if own(&saved) != own(expected) || count(&saved) != count(expected) {
         return Err("구역이나 문단의 수가 다르다".into());
+    }
+    if saved.protection != expected.protection {
+        return Err("암호가 다르게 걸렸다".into());
     }
     if saved.information != expected.information {
         return Err("문서 정보가 다르다".into());

@@ -38,4 +38,22 @@ struct SavingTests {
         #expect(try Data(contentsOf: url) != before, "파일이 그대로다")
         document.close()
     }
+
+    /// 암호는 `abc123`이다. 틀리면 다시 묻고, 취소하면 열지 않는다.
+    @Test func 암호_문서는_맞을_때까지_암호를_묻는다() throws {
+        let locked = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../tests/fixtures/locked.hwpx")
+        let original = HancomDocument.askPassword
+        defer { HancomDocument.askPassword = original }
+        var asked: [String] = []
+        var answers: [String?] = ["wrong", "abc123"]
+        HancomDocument.askPassword = { title, _ in
+            asked.append(title)
+            return answers.removeFirst()
+        }
+        let document = try HancomDocument(contentsOf: locked, ofType: "한글 문서")
+        #expect(document.session != nil)
+        #expect(asked == ["암호가 걸린 문서입니다", "암호가 맞지 않습니다"])
+        answers = [nil]
+        #expect(throws: CocoaError.self) { try HancomDocument(contentsOf: locked, ofType: "한글 문서") }
+    }
 }

@@ -3,7 +3,7 @@
 mod output;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use doocom_engine::{Address, Script, Session, commands};
+use doocom_engine::{Address, Password, Script, Session, commands};
 use doocom_fonts::Fonts;
 use output::Failure;
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ use std::{io::Read, path::PathBuf, process::ExitCode};
 차례: inspect로 요약과 rev를 받고 → inspect --part text로 고칠 곳의 주소를 찾고 → commands로 명령의 인자를 보고 → run으로 실행한다.
 
 출력은 언제나 표준 출력의 JSON 하나다. 실패하면 {\"error\": {\"kind\", \"message\"}}이고 종료 코드가 이유를 나눈다.
-0 성공 · 1 실행 실패 · 2 인자가 틀림 · 3 저장을 거부함(이미 있는 파일, 밖에서 바뀐 파일, 잃는 것이 있음) · 4 암호가 필요함"
+0 성공 · 1 실행 실패 · 2 인자가 틀림 · 3 저장을 거부함(이미 있는 파일, 밖에서 바뀐 파일, 잃는 것이 있음) · 4 암호가 필요하거나 틀림"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -29,24 +29,7 @@ struct Cli {
 enum Command {
     /// 문서를 바꾸지 않고 들여다본다. --part 없이 부르면 요약만 준다.
     #[command(after_help = INSPECT_HELP)]
-    Inspect {
-        file: PathBuf,
-        /// 볼 것
-        #[arg(long, value_enum)]
-        part: Option<Part>,
-        /// 이 문단 하나만 본다. 예: s1/p12
-        #[arg(long, conflicts_with_all = ["cursor", "query"])]
-        at: Option<Address>,
-        /// 이 말이 든 문단만 본다.
-        #[arg(long)]
-        query: Option<String>,
-        /// 앞 결과의 next. 거기서부터 이어 읽는다.
-        #[arg(long)]
-        cursor: Option<Address>,
-        /// 한 번에 볼 문단의 수
-        #[arg(long, default_value_t = 100)]
-        limit: usize,
-    },
+    Inspect(Inspect),
     /// 문서를 고치는 명령의 목록. 이름을 주면 그 명령의 인자 스키마와 예를 준다.
     Commands {
         name: Option<String>,
@@ -58,6 +41,8 @@ enum Command {
     #[command(after_long_help = script_help())]
     Run {
         file: PathBuf,
+        #[command(flatten)]
+        secret: Secret,
         /// 스크립트 파일. `-`면 표준 입력에서 읽는다.
         #[arg(long)]
         script: String,
@@ -70,6 +55,57 @@ enum Command {
         #[arg(long)]
         allow_loss: bool,
     },
+}
+
+#[derive(clap::Args)]
+struct Inspect {
+    file: PathBuf,
+    #[command(flatten)]
+    secret: Secret,
+    /// 볼 것
+    #[arg(long, value_enum)]
+    part: Option<Part>,
+    /// 이 문단 하나만 본다. 예: s1/p12
+    #[arg(long, conflicts_with_all = ["cursor", "query"])]
+    at: Option<Address>,
+    /// 이 말이 든 문단만 본다.
+    #[arg(long)]
+    query: Option<String>,
+    /// 앞 결과의 next. 거기서부터 이어 읽는다.
+    #[arg(long)]
+    cursor: Option<Address>,
+    /// 한 번에 볼 문단의 수
+    #[arg(long, default_value_t = 100)]
+    limit: usize,
+}
+
+/// 암호를 명령줄에 바로 쓰게 하지 않는다. 다른 프로그램이 실행 중인 명령을 볼 수 있고 셸의 기록에도 남는다.
+#[derive(clap::Args)]
+#[group(multiple = false)]
+struct Secret {
+    /// 문서의 암호가 든 환경 변수의 이름
+    #[arg(long, value_name = "이름")]
+    password_env: Option<String>,
+    /// 문서의 암호가 든 파일. 끝의 줄바꿈은 뺀다.
+    #[arg(long, value_name = "파일")]
+    password_file: Option<PathBuf>,
+}
+
+impl Secret {
+    fn read(&self) -> Result<Option<Password>, Failure> {
+        if let Some(name) = &self.password_env {
+            let text = std::env::var(name);
+            let text = text.map_err(|_| Failure::usage(format!("환경 변수 {name}이 없거나 UTF-8이 아니다")))?;
+            return Ok(Some(Password::new(text)));
+        }
+        let Some(path) = &self.password_file else {
+            return Ok(None);
+        };
+        let text = std::fs::read_to_string(path);
+        let text =
+            text.map_err(|error| Failure::usage(format!("암호 파일 {}을 읽지 못했다: {error}", path.display())))?;
+        Ok(Some(Password::new(text.trim_end_matches(['\r', '\n']))))
+    }
 }
 
 #[derive(clap::Args)]
@@ -126,41 +162,38 @@ fn main() -> ExitCode {
         Err(error) => return output::finish(Err(Failure::usage(error.to_string()))),
     };
     output::finish(match cli.command {
-        Command::Inspect {
-            file,
-            part,
-            at,
-            query,
-            cursor,
-            limit,
-        } => inspect(&file, part, at, query, cursor, limit),
+        Command::Inspect(args) => inspect(args),
         Command::Commands { name, search } => list_commands(name, search),
         Command::Run {
             file,
+            secret,
             script,
             target,
             overwrite,
             allow_loss,
-        } => run(&file, &script, target, overwrite, allow_loss),
+        } => run(&file, &secret, &script, target, overwrite, allow_loss),
     })
 }
 
-fn open(file: &std::path::Path) -> Result<Session, Failure> {
+fn open(file: &std::path::Path, secret: &Secret) -> Result<Session, Failure> {
+    let password = secret.read()?;
     let fonts = Fonts::installed().map_err(|error| Failure::run(error.to_string()))?;
-    Session::open(file, fonts).map_err(|error| Failure::open(file, &error))
+    Session::open(file, password.as_ref(), fonts).map_err(|error| Failure::open(file, &error))
 }
 
-fn inspect(
-    file: &std::path::Path,
-    part: Option<Part>,
-    at: Option<Address>,
-    query: Option<String>,
-    cursor: Option<Address>,
-    limit: usize,
-) -> Result<Value, Failure> {
+fn inspect(args: Inspect) -> Result<Value, Failure> {
+    let Inspect {
+        file,
+        secret,
+        part,
+        at,
+        query,
+        cursor,
+        limit,
+    } = args;
     // 볼 곳을 정했으면 요약이 아니라 글을 보려는 것이다.
     let wants_text = part.is_some() || at.is_some() || query.is_some() || cursor.is_some();
-    let mut session = open(file)?;
+    let mut session = open(&file, &secret)?;
     if !wants_text {
         let mut summary = output::value(session.summary())?;
         summary["next"] = json!("doocom inspect FILE --part text");
@@ -208,6 +241,7 @@ fn list_commands(name: Option<String>, search: Option<String>) -> Result<Value, 
 
 fn run(
     file: &std::path::Path,
+    secret: &Secret,
     script: &str,
     target: Target,
     overwrite: bool,
@@ -234,7 +268,7 @@ fn run(
         ));
     }
 
-    let mut session = open(file)?;
+    let mut session = open(file, secret)?;
     let outcome = session
         .run_script(script)
         .map_err(|error| Failure::run(error.to_string()))?;

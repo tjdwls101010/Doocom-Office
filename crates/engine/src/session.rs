@@ -13,6 +13,7 @@ use doocom_model::{
     document::{Document, Section},
     paragraph::{ControlKind, Inline, OBJECT, Paragraph, storable},
     position::{ParagraphPath, Position},
+    protection::{Password, Protection},
     save::SaveReport,
     step::{Moved, Side, Step, map_through},
     style::CharShapeId,
@@ -74,14 +75,18 @@ struct Composition {
 }
 
 impl Session {
-    pub fn open(path: &Path, fonts: Fonts) -> Result<Session, OpenError> {
-        let mut session = Session::from_bytes(&std::fs::read(path)?, fonts)?;
+    pub fn open(path: &Path, password: Option<&Password>, fonts: Fonts) -> Result<Session, OpenError> {
+        let mut session = Session::from_locked_bytes(&std::fs::read(path)?, password, fonts)?;
         session.path = Some(path.to_owned());
         Ok(session)
     }
 
     pub fn from_bytes(bytes: &[u8], fonts: Fonts) -> Result<Session, OpenError> {
-        let loaded = files::load(bytes)?;
+        Session::from_locked_bytes(bytes, None, fonts)
+    }
+
+    pub fn from_locked_bytes(bytes: &[u8], password: Option<&Password>, fonts: Fonts) -> Result<Session, OpenError> {
+        let loaded = files::load(bytes, password)?;
         let start = first_text(&loaded.document);
         Ok(Session {
             saved: loaded.document.clone(),
@@ -163,6 +168,27 @@ impl Session {
         }
         self.place_caret(caret);
         self.pages = None;
+    }
+
+    // ---- 암호 ----
+
+    /// 저장할 때 걸 암호를 바꾼다. `None`이면 푼다. 되돌릴 수 있다.
+    pub fn set_password(&mut self, password: Option<Password>) -> Result<(), CommandError> {
+        // 한글이 다른 글자를 어떤 바이트로 바꾸는지 확인하지 못했다. 다르면 한글에서 열 수 없는 문서가 된다.
+        let typed = |password: &Password| {
+            let text = password.as_str();
+            !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic() || byte == b' ')
+        };
+        if !password.as_ref().is_none_or(typed) {
+            return Err(CommandError::Refused("암호는 영문자와 숫자와 기호로 만든다".into()));
+        }
+        self.commit_composing();
+        let mut draft = Draft::new(&self.document);
+        refuse_distributed(&draft.document)?;
+        draft.document.protection = password.map_or(Protection::None, Protection::Password);
+        self.adopt(draft, self.caret.clone(), None);
+        self.history.seal();
+        Ok(())
     }
 
     // ---- 되돌리기 ----
@@ -626,6 +652,14 @@ pub(crate) fn apply(
     guarded(draft, original, done, |context| command.run(context, params))
 }
 
+/// 만든 이가 고치지 못하게 배포한 문서다.
+fn refuse_distributed(document: &Document) -> Result<(), CommandError> {
+    match document.protection {
+        Protection::Distribution { .. } => Err(CommandError::Refused("배포용 문서라 고칠 수 없다".into())),
+        _ => Ok(()),
+    }
+}
+
 /// 초안을 고치는 일 하나를 하고, 패닉과 문서의 틀을 깨는 변화를 오류로 바꾼다.
 fn guarded(
     draft: &mut Draft,
@@ -633,6 +667,7 @@ fn guarded(
     done: &[Range<usize>],
     edit: impl FnOnce(&mut Context<'_>) -> Result<Position, CommandError>,
 ) -> Result<Position, CommandError> {
+    refuse_distributed(original)?;
     let run = AssertUnwindSafe(|| {
         let caret = edit(&mut Context { draft, original, done })?;
         // 구역 설정이 첫 문단을 떠나면 한글이 그 구역의 용지를 잃는다. 원래 그런 문서도 있어서, 명령이 옮겼을 때만 막는다.
