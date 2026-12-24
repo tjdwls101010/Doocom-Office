@@ -53,7 +53,8 @@ const ENDNOTE_PLACES: &Names<NotePlace> = &[
     ("END_OF_SECTION", NotePlace::SectionEnd),
 ];
 
-const BORDER_BASES: &Names<BorderBase> = &[("PAPER", BorderBase::Paper), ("CONTENT", BorderBase::Body)];
+/// 이름과 반대다. 한글은 `PAPER`면 본문에서, `CONTENT`면 종이에서 잰다.
+const BORDER_BASES: &Names<BorderBase> = &[("PAPER", BorderBase::Body), ("CONTENT", BorderBase::Paper)];
 
 const BACKGROUND_AREAS: &Names<BackgroundArea> = &[
     ("PAPER", BackgroundArea::Paper),

@@ -91,7 +91,8 @@ impl Page {
         for (index, object) in self.objects().iter().enumerate() {
             inside.objects.entry(home(&object.owner.path)).or_default().push(index);
         }
-        let mut out: Vec<Mark> = self.running().iter().flat_map(Page::scene).collect();
+        let mut out = self.ground().to_vec();
+        out.extend(self.running().iter().flat_map(Page::scene));
         out.extend(self.rules().iter().cloned().map(Mark::Item));
         self.fill_in(None, &inside, &mut out);
         out.extend(self.overlays().iter().flat_map(Page::scene));
@@ -114,12 +115,20 @@ impl Page {
         };
         let mut ordered = objects.to_vec();
         ordered.sort_by_key(layer);
-        let (front, others): (Vec<usize>, Vec<usize>) = ordered.into_iter().partition(|index| layer(index).0 == 2);
+        let front = ordered.split_off(ordered.partition_point(|index| layer(index).0 < 2));
+        let among = ordered.split_off(ordered.partition_point(|index| layer(index).0 < 1));
         let draw = |index: usize, out: &mut Vec<Mark>| {
             self.object(&self.objects()[index], out);
             self.fill_in(Some(index), inside, out);
         };
-        for index in others {
+        for index in ordered {
+            draw(index, out);
+        }
+        // 글자처럼 놓인 표나 그림이 문단의 배경에 가리지 않게 먼저 칠한다.
+        if let Some(lines) = inside.lines.get(&home) {
+            crate::paragraph_box::draw(self, lines, out);
+        }
+        for index in among {
             draw(index, out);
         }
         if let Some(lines) = inside.lines.get(&home) {

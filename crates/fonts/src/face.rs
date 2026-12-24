@@ -106,4 +106,13 @@ impl FontFile {
             .advance_width(id)?;
         Some((GlyphId(id.to_u32()), f64::from(advance) / self.units_per_em))
     }
+
+    /// 글리프의 윤곽이 차지하는 가로 자리(em에 대한 비율)
+    pub(crate) fn ink(&self, glyph: GlyphId) -> Option<(f64, f64)> {
+        let font = FontRef::from_index(self.bytes(), self.index).ok()?;
+        let metrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
+        let area = metrics.bounds(skrifa::GlyphId::new(glyph.0))?;
+        let at = |x: f32| f64::from(x) / self.units_per_em;
+        (area.x_max > area.x_min).then(|| (at(area.x_min), at(area.x_max)))
+    }
 }

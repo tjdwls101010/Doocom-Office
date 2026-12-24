@@ -30,7 +30,7 @@ fn paint(color: Color) -> Paint {
 }
 
 /// 선 하나를 이루는 줄들: 가운데에서 벗어난 거리와 굵기(점). 위나 왼쪽이 앞이다.
-fn stripes(kind: LineKind, whole: f64) -> Vec<(f64, f64)> {
+pub(crate) fn stripes(kind: LineKind, whole: f64) -> Vec<(f64, f64)> {
     match kind {
         // 규칙 "이중선": 선, 틈, 선이 1:2:1이고 칸의 경계가 가운데다.
         LineKind::Double => {
@@ -83,25 +83,28 @@ pub(crate) fn line(
     to: Point,
     across: Point,
 ) -> impl Iterator<Item = Item> {
-    let stroke = move |(aside, width): (f64, f64)| {
-        let shifted = |point: Point| Point {
-            x: point.x + across.x * aside * DOT,
-            y: point.y + across.y * aside * DOT,
-        };
-        let (dash, cap) = dash(kind, width);
-        Item::Path(Path {
-            segments: vec![Segment::Move(shifted(from)), Segment::Line(shifted(to))],
-            stroke: Some(Stroke {
-                paint: paint(color),
-                width: width * DOT,
-                cap,
-                join: Default::default(),
-                dash,
-            }),
-            ..Path::default()
-        })
+    let own = stripes(kind, whole).into_iter();
+    own.map(move |own| stripe(kind, color, own, from, to, across))
+}
+
+/// 선 하나를 이루는 줄 가운데 하나
+fn stripe(kind: LineKind, color: Color, (aside, width): (f64, f64), from: Point, to: Point, across: Point) -> Item {
+    let shifted = |point: Point| Point {
+        x: point.x + across.x * aside * DOT,
+        y: point.y + across.y * aside * DOT,
     };
-    stripes(kind, whole).into_iter().map(stroke)
+    let (dash, cap) = dash(kind, width);
+    Item::Path(Path {
+        segments: vec![Segment::Move(shifted(from)), Segment::Line(shifted(to))],
+        stroke: Some(Stroke {
+            paint: paint(color),
+            width: width * DOT,
+            cap,
+            join: Default::default(),
+            dash,
+        }),
+        ..Path::default()
+    })
 }
 
 /// 꺾이는 선 하나
@@ -140,14 +143,14 @@ pub(crate) fn filled([left, top, right, bottom]: [f64; 4], color: Color) -> Item
 
 /// 네모의 배경과 둘레의 선
 pub(crate) fn boxed(area: Rect, own: &BorderFill) -> Vec<Mark> {
-    let lines = borders(area.into(), own).into_iter().map(Mark::Item);
+    let lines = borders(area.into(), own, false).into_iter().map(Mark::Item);
     fills(&corners(area.into()), area, &own.fill)
         .into_iter()
         .chain(lines)
         .collect()
 }
 
-fn corners(area: Edges) -> Vec<Segment> {
+pub(crate) fn corners(area: Edges) -> Vec<Segment> {
     let point = |x, y| Point { x, y };
     vec![
         Segment::Move(point(area.left, area.top)),
@@ -160,16 +163,27 @@ fn corners(area: Edges) -> Vec<Segment> {
 
 /// 네모의 네 변(HWPUNIT)
 #[derive(Clone, Copy)]
-struct Edges {
-    left: f64,
-    top: f64,
-    right: f64,
-    bottom: f64,
+pub(crate) struct Edges {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
 }
 
 impl From<Frame> for Edges {
     fn from(area: Frame) -> Self {
         Rect::from(area).into()
+    }
+}
+
+impl From<Edges> for Rect {
+    fn from(area: Edges) -> Self {
+        Rect {
+            x: area.left,
+            y: area.top,
+            width: area.right - area.left,
+            height: area.bottom - area.top,
+        }
     }
 }
 
@@ -194,33 +208,22 @@ impl From<Frame> for Rect {
 const RIGHTWARD: Point = Point { x: 1.0, y: 0.0 };
 pub(crate) const DOWNWARD: Point = Point { x: 0.0, y: 1.0 };
 
-/// 네모를 두르는 선과 대각선
-fn borders(area: Edges, own: &BorderFill) -> Vec<Item> {
+/// 네모를 두르는 선과 대각선. `tall`이면 세로선도 모서리 밖까지 긋는다.
+pub(crate) fn borders(area: Edges, own: &BorderFill, tall: bool) -> Vec<Item> {
     let point = |x, y| Point { x, y };
     let mut out = vec![];
-    // 규칙 "모서리": 세로선은 가로선의 가운데까지만 긋고, 가로선이 굵은 쪽의 절반만큼 더 나가 모서리를 채운다.
-    for (border, x) in [(&own.left, area.left), (&own.right, area.right)] {
-        if let Some(border) = border {
-            out.extend(border_line(
-                border,
-                point(x, area.top),
-                point(x, area.bottom),
-                RIGHTWARD,
-            ));
+    let (across, down) = ([area.left, area.right], [area.top, area.bottom]);
+    let (beside, level) = ([&own.left, &own.right], [&own.top, &own.bottom]);
+    for (side, border) in beside.into_iter().enumerate() {
+        for (own, [top, bottom]) in edge(border, side, level, down, tall) {
+            let (from, to) = (point(across[side], top), point(across[side], bottom));
+            out.extend(border.map(|border| stripe(border.kind, border.color, own, from, to, RIGHTWARD)));
         }
     }
-    let width = |border: &Option<Border>| border.as_ref().map_or(0.0, dots);
-    for (border, y) in [(&own.top, area.top), (&own.bottom, area.bottom)] {
-        if let Some(border) = border {
-            let own_width = dots(border);
-            let left = (width(&own.left).max(own_width) / 2.0).floor() * DOT;
-            let right = (width(&own.right).max(own_width) / 2.0).ceil() * DOT;
-            out.extend(border_line(
-                border,
-                point(area.left - left, y),
-                point(area.right + right, y),
-                DOWNWARD,
-            ));
+    for (side, border) in level.into_iter().enumerate() {
+        for (own, [left, right]) in edge(border, side, beside, across, true) {
+            let (from, to) = (point(left, down[side]), point(right, down[side]));
+            out.extend(border.map(|border| stripe(border.kind, border.color, own, from, to, DOWNWARD)));
         }
     }
     if let Some(border) = &own.diagonal {
@@ -247,6 +250,47 @@ fn borders(area: Edges, own: &BorderFill) -> Vec<Item> {
         }
     }
     out
+}
+
+/// 한 변의 줄마다 시작하고 끝나는 자리. `side`는 왼쪽이나 위면 0, 오른쪽이나 아래면 1이고, `met`과 `at`은 양 끝에서 만나는 두 변과 그 자리다.
+///
+/// 규칙 "모서리": 굵은 쪽의 절반만큼 더 나가 모서리를 채운다. `long`이 아니면 만나는 선의 가운데까지만이다. 두 변이 모두 이중선이면 바깥 줄은 바깥 줄과, 안쪽 줄은 안쪽 줄과 만난다.
+fn edge(
+    border: &Option<Border>,
+    side: usize,
+    met: [&Option<Border>; 2],
+    at: [f64; 2],
+    long: bool,
+) -> Vec<((f64, f64), [f64; 2])> {
+    let stripes_of = |own: &Option<Border>| own.map_or(vec![], |own| stripes(own.kind, dots(&own)));
+    let own = stripes_of(border);
+    let count = own.len();
+    // 바깥에서 몇 번째 줄인지는 두 변의 방향에 따라 거꾸로 센다.
+    let mirrored = |index: usize, side: usize| if side == 0 { index } else { count - 1 - index };
+    let reach = |end: usize, width: f64| match end {
+        0 => -(width / 2.0).floor() * DOT,
+        _ => (width / 2.0).ceil() * DOT,
+    };
+    let whole = |own: &Option<Border>| own.as_ref().map_or(0.0, dots);
+    let ends = |index: usize, width: f64| {
+        [0, 1].map(|end| {
+            let other = stripes_of(met[end]);
+            if count > 1 && other.len() == count {
+                let (aside, thick) = other[mirrored(mirrored(index, side), end)];
+                return at[end] + aside * DOT + reach(end, width.max(thick));
+            }
+            let more = if long {
+                reach(end, whole(border).max(whole(met[end])))
+            } else {
+                0.0
+            };
+            at[end] + more
+        })
+    };
+    own.iter()
+        .enumerate()
+        .map(|(index, own)| (*own, ends(index, own.1)))
+        .collect()
 }
 
 /// 투명도 번호(0은 정하지 않은 것)를 불투명한 정도로
@@ -353,15 +397,29 @@ fn hatching(area: Edges, own: &Hatch, opacity: f64) -> Vec<Item> {
     out
 }
 
+fn mixed(one: Color, other: Color) -> Color {
+    let half = |one: u8, other: u8| one.midpoint(other);
+    Color {
+        red: half(one.red, other.red),
+        green: half(one.green, other.green),
+        blue: half(one.blue, other.blue),
+    }
+}
+
 /// 규칙 "번지는 색": 선형은 각도 0이 위에서 아래, 90이 왼쪽에서 오른쪽이다. 원형과 사각형은 가운데가 첫 색이고 바깥이 끝 색이다.
 fn gradient(area: Edges, own: &style::Gradient) -> Option<Fill> {
     let last = own.stops.len().checked_sub(1)?;
-    let stops = own.stops.iter().enumerate();
-    // 성진: 색이 셋 이상일 때 적힌 자리(`stops`의 둘째 값)를 쓰지 않고 고르게 나눈다. 자리의 단위를 확인할 문서가 필요하다.
     let opacity = opacity(own.alpha);
-    let stops = stops
-        .map(|(index, (color, _))| (index as f64 / last.max(1) as f64, Paint { color: *color, opacity }))
-        .collect();
+    // 성진: 색이 셋 이상일 때 적힌 자리(`stops`의 둘째 값)를 쓰지 않고 고르게 나눈다. 자리의 단위를 확인할 문서가 필요하다.
+    let even = own.stops.iter().enumerate();
+    let even = even.map(|(index, (color, _))| (index as f64 / last.max(1) as f64, *color));
+    let mut stops: Vec<(f64, Paint)> = even.map(|(at, color)| (at, Paint { color, opacity })).collect();
+    // 규칙 "번짐의 중심": 두 색의 한가운데 색이 이 자리(%)에 온다. 양쪽은 저마다 고르게 번진다.
+    if let ([(from, _), (to, _)], 1..=99) = (&own.stops[..], own.step_center) {
+        let color = mixed(*from, *to);
+        let at = f64::from(own.step_center) / 100.0;
+        stops.insert(1, (at, Paint { color, opacity }));
+    }
     let (width, height) = (area.right - area.left, area.bottom - area.top);
     let center = Point {
         x: area.left + width * f64::from(own.center_x) / 100.0,
@@ -417,6 +475,6 @@ pub(crate) fn table(object: &PageObject, table: &Table, styles: &Styles, out: &m
         out.extend(fills(&corners((*area).into()), (*area).into(), &own.fill));
     }
     for (area, own) in &own {
-        out.extend(borders((*area).into(), own).into_iter().map(Mark::Item));
+        out.extend(borders((*area).into(), own, false).into_iter().map(Mark::Item));
     }
 }

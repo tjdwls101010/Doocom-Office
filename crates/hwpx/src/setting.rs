@@ -1,7 +1,7 @@
 //! 단 설정, 번호, 감추기, 머리말과 꼬리말
 
 use crate::{
-    header::{NUMBER_KINDS, Names, border, value},
+    header::{NUMBER_KINDS, Names, border, color, value},
     table,
     xml::Element,
 };
@@ -56,6 +56,7 @@ const PAGE_NUMBER_PLACES: &Names<(PageEdge, Align)> = &[
 pub fn read(element: &Element) -> Option<Setting> {
     Some(match element.name.as_str() {
         "colPr" => Setting::Columns(columns(element)),
+        "markpenBegin" => Setting::Highlight(element.attribute("color").and_then(color)?),
         "autoNum" => Setting::AutoNumber(AutoNumber {
             kind: value(COUNTED, element, "numType").unwrap_or_default(),
             number: element.number("num"),

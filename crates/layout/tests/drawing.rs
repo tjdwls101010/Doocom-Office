@@ -12,7 +12,8 @@ use doocom_geom::{
 };
 use doocom_layout::{Glyph, Mark};
 use doocom_model::{
-    paragraph::{Control, ControlKind, Inline, List, ListRole, Paragraph},
+    paragraph::{Control, ControlKind, Inline, List, ListRole, Paragraph, Setting},
+    source_token::{SourceToken, SourceTokens},
     style::*,
     table::{Cell, Sides, Table, TableBreak},
 };
@@ -219,4 +220,79 @@ fn 표는_배경을_먼저_칠하고_가로선이_모서리를_채운다() {
             [left, 3200.0, right, 3200.0, 144.0],
         ]
     );
+}
+
+fn mark(token: SourceToken, setting: Option<Setting>) -> Inline {
+    Inline::Control(Arc::new(Control {
+        kind: ControlKind::Mark,
+        pair: Some(token),
+        source: None,
+        lists: vec![],
+        table: None,
+        object: None,
+        frame: None,
+        setting,
+    }))
+}
+
+/// 칠한 네모의 왼쪽과 오른쪽
+fn across(items: &[Item]) -> Vec<(f64, f64)> {
+    let ends = |path: Path| match path.segments[..] {
+        [Segment::Move(from), Segment::Line(to), ..] => (from.x, to.x),
+        _ => panic!("네모가 아니다"),
+    };
+    paths(items)
+        .into_iter()
+        .filter(|own| own.fill.is_some())
+        .map(ends)
+        .collect()
+}
+
+#[test]
+fn 형광펜은_표시한_글자의_상자만_칠한다() {
+    let token = SourceTokens::new().issue();
+    let mut sample = Sample::new().paragraph("가나다라");
+    sample.document = edit(&sample.document, 0, |paragraph| {
+        paragraph.insert_inline(3, mark(token, None), None);
+        paragraph.insert_inline(1, mark(token, Some(Setting::Highlight(RED))), None);
+    });
+    // 한 글자가 1000이고 본문은 1000에서 시작한다.
+    assert_eq!(across(&items(sample)), [(2000.0, 4000.0)]);
+}
+
+#[test]
+fn 줄_끝에_매달린_빈칸에는_밑줄을_긋지_않는다() {
+    let mut shape = char_shape();
+    shape.underline = Some(Underline {
+        place: UnderlinePlace::Below,
+        kind: LineKind::Solid,
+        color: RED,
+    });
+    // 열 글자가 줄을 꽉 채우고 빈칸은 줄의 밖(11000부터)에 매달린다.
+    let text = format!("{} {}", hangul(10), hangul(1));
+    let sample = Sample::with_shapes(vec![shape], vec![para_shape()]).paragraph(&text);
+    let ends: Vec<f64> = strokes(&items(sample)).iter().map(|own| own[2]).collect();
+    assert_eq!(ends, [11000.0, 2000.0]);
+}
+
+#[test]
+fn 네모_안의_숫자는_틀과_글을_따로_그린다() {
+    let sample = || Sample::new().paragraph("\u{f02b3}");
+    // 글리프는 숫자의 것이고 글자는 문서에 적힌 그대로다.
+    let digit = glyphs(Sample::new().paragraph("3"))[0].drawing;
+    let own: Vec<_> = glyphs(sample())
+        .iter()
+        .map(|own| (own.character, own.drawing))
+        .collect();
+    assert_eq!(own, [('\u{f02b3}', digit)]);
+    let [frame] = &paths(&items(sample()))[..] else {
+        panic!()
+    };
+    let at = |segment: &Segment| match segment {
+        Segment::Move(at) | Segment::Line(at) => Some((at.x, at.y)),
+        _ => None,
+    };
+    let corners: Vec<_> = frame.segments.iter().filter_map(at).collect();
+    // 전각 자리(1000~2000)의 양옆에서 0.05em, 기준선(2850)의 위 0.81em에서 아래 0.05em까지다.
+    assert_eq!((corners[0], corners[2]), ((1050.0, 2040.0), (1950.0, 2900.0)));
 }

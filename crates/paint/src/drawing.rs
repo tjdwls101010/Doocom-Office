@@ -145,6 +145,7 @@ impl Painter {
                 stretch,
                 bold: text.bold,
                 italic: text.italic && !slanted,
+                sideways: false,
                 paint: text.paint,
             };
             self.draw_look(context, &look);

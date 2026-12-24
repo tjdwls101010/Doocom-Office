@@ -9,6 +9,7 @@ fn Fonts::drawing
 fn Fonts::face
 fn Fonts::file
 fn Fonts::from_file
+fn Fonts::ink
 fn Fonts::installed
 fn Fonts::readings
 struct Advance { em, known, widens_when_bold }

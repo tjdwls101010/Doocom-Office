@@ -302,6 +302,33 @@ fn 글자_스타일과_변경_추적_번호는_글을_고치고_나누고_이어
 
 fn drop_count(_: usize) {}
 
+/// 형광펜의 색은 시작 표시에만 있다. 색을 읽어도 표시 자체는 원본 그대로 저장된다.
+#[test]
+fn 형광펜의_색을_읽고_글을_고쳐도_원본의_표시가_남는다() {
+    let body = |text: &str| {
+        format!(
+            r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#
+        )
+    };
+    let marked = |inside: &str| format!(r##"가<hp:markpenBegin color="#FFFF00"/>{inside}<hp:markpenEnd/>라"##);
+    let opened = open(&[&body(&marked("나다"))]);
+    let settings: Vec<_> = paragraph(&opened.document, 0)
+        .controls()
+        .map(|(_, own)| own.setting.clone())
+        .collect();
+    let yellow = Setting::Highlight(Color {
+        red: 255,
+        green: 255,
+        blue: 0,
+    });
+    assert_eq!(settings, [Some(yellow), None]);
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| drop_count(p.insert_text(3, "새", None)));
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert!(report.lost.is_empty(), "{report:?}");
+    assert!(part(&saved, "Contents/section0.xml").contains(&marked("나새다")));
+}
+
 #[test]
 fn 탭에_모르는_속성이_있어도_남는다() {
     let tab = r#"<hp:tab width="4000" leader="3" type="1" vendor='x'/>"#;
@@ -1507,12 +1534,14 @@ fn 구역_설정과_주석_모양과_쪽_테두리를_읽는다() {
         borders: PageBorders {
             every: Some(PageBorder {
                 border_fill: Some(BorderFillId(2)),
+                // `textBorder`의 이름은 하는 일과 반대다.
+                from: BorderBase::Body,
                 margin,
                 ..PageBorder::default()
             }),
             even: None,
             odd: Some(PageBorder {
-                from: BorderBase::Body,
+                from: BorderBase::Paper,
                 around_footer: true,
                 background: BackgroundArea::Border,
                 ..PageBorder::default()

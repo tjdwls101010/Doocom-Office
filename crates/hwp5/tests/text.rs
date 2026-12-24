@@ -789,6 +789,14 @@ fn 영역_태그는_글을_고치면_따라_움직인다() {
     assert_eq!((p.plain_text().as_str(), p.len()), ("가나다라", 8));
     let is_mark = |inline: &Inline| matches!(inline, Inline::Control(c) if c.kind == ControlKind::Mark);
     assert!(p.inlines().iter().all(is_mark));
+    // 색은 빨강이 아래 바이트다. 종류가 7인 것은 형광펜이 아니다.
+    let settings: Vec<_> = p.controls().map(|(_, own)| own.setting.clone()).collect();
+    let pen = Setting::Highlight(Color {
+        red: 0,
+        green: 255,
+        blue: 255,
+    });
+    assert_eq!(settings, [Some(pen), None, None, None]);
     // 가 [ 나 다 ] [ 라 ]
     assert_eq!(p.units()[2..4], hangul("나다"));
 
@@ -2568,24 +2576,26 @@ fn 구역_설정과_주석_모양과_쪽_테두리를_읽는다() {
     };
     let expected = PageBorder {
         border_fill: Some(BorderFillId(2)),
+        // 비트가 켜지면 종이가 아니라 본문이 기준이다.
+        from: BorderBase::Body,
         margin,
         ..PageBorder::default()
     };
     assert_eq!(every, Some(expected));
-    let body = PageBorder {
-        from: BorderBase::Body,
+    let paper = PageBorder {
+        from: BorderBase::Paper,
         ..PageBorder::default()
     };
     let expected = PageBorder {
         around_header: true,
         background: BackgroundArea::Page,
-        ..body
+        ..paper
     };
     assert_eq!(even, Some(expected));
     let expected = PageBorder {
         around_footer: true,
         background: BackgroundArea::Border,
-        ..body
+        ..paper
     };
     assert_eq!(odd, Some(expected));
 }

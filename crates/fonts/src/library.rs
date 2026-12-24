@@ -1,5 +1,7 @@
 use crate::{
     face::{Data, FontError, FontFile, GlyphId},
+    similar::{is_drawn, similar},
+    stand_in::stand_in,
     table::{self, Table, normalized},
 };
 use std::{
@@ -98,6 +100,7 @@ struct State {
     /// 어느 글꼴에도 없어 시스템에 물어본 글자
     asked: HashMap<char, Option<FileId>>,
     symbols: Option<FileId>,
+    inks: HashMap<(FileId, GlyphId), Option<(f64, f64)>>,
 }
 
 /// 고른 글꼴 하나
@@ -106,17 +109,18 @@ struct Face {
     table: Option<&'static table::Face>,
     /// 표에 없을 때 폭을 재는, 설치된 글꼴
     file: Option<FileId>,
-    /// 그릴 글꼴을 찾는 차례와, 그것이 이미 굵은가
+    /// 문서의 글꼴과, 문서가 적어 둔 대체 글꼴. 그릴 글꼴을 찾는 차례이고, 참이면 이미 굵은 것이다.
     shapes: Vec<(FileId, bool)>,
+    /// 그 글꼴들에 없는 글자를 그릴 비슷한 글꼴
+    letters: Vec<(FileId, bool)>,
+    latin: Vec<(FileId, bool)>,
+    symbols: Vec<(FileId, bool)>,
 }
 
 static TABLE: LazyLock<Table> = LazyLock::new(|| Table::parse(include_str!("../data/widths.txt")).unwrap_or_default());
 
 /// 없는 글꼴을 재는 글꼴. 한글은 한글 글꼴이 없으면 이것으로 바꾼다.
 const DEFAULT: &str = "한컴바탕";
-/// 문서의 글꼴 대신 그리는, macOS에 늘 있는 글꼴
-const SERIF: &str = "AppleMyungjo";
-const SANS: &str = "Apple SD Gothic Neo";
 const SYMBOLS: &str = "Wingdings";
 
 impl fmt::Debug for Fonts {
@@ -175,6 +179,9 @@ impl Fonts {
                 table: None,
                 file: Some(FileId(0)),
                 shapes: vec![(FileId(0), false)],
+                letters: vec![],
+                latin: vec![],
+                symbols: vec![],
             },
             None => state.choose(request),
         };
@@ -240,12 +247,35 @@ impl Fonts {
         }
     }
 
-    /// 어느 글꼴에도 없는 글자는 `None`이다.
+    /// 어느 글꼴에도 없는 글자는 `None`이다. 한글만 쓰는 문자는 같은 모양의 표준 문자로 그린다.
     pub fn drawing(&self, face: FaceId, c: char) -> Option<Drawing> {
+        self.own_drawing(face, c)
+            .or_else(|| self.own_drawing(face, stand_in(c)?))
+    }
+
+    /// 글리프에서 잉크가 시작하고 끝나는 가로 자리(em에 대한 비율). 잉크가 없으면 `None`이다.
+    pub fn ink(&self, drawing: &Drawing) -> Option<(f64, f64)> {
+        let mut state = self.state();
+        let key = (drawing.file, drawing.glyph);
+        if let Some(known) = state.inks.get(&key) {
+            return *known;
+        }
+        let ink = state.files[drawing.file.0].ink(drawing.glyph);
+        state.inks.insert(key, ink);
+        ink
+    }
+
+    fn own_drawing(&self, face: FaceId, c: char) -> Option<Drawing> {
         let mut state = self.state();
         let symbols = state.symbols.filter(|_| is_symbol(c)).map(|file| (file, false));
-        let shapes = &state.faces[face.0].shapes;
-        let own = symbols.iter().chain(shapes).find_map(|(file, bold)| {
+        let own = &state.faces[face.0];
+        let nearer: &[(FileId, bool)] = match c {
+            _ if c.is_ascii_alphanumeric() => &own.latin,
+            _ if is_drawn(c) => &own.symbols,
+            _ => &[],
+        };
+        let shapes = symbols.iter().chain(&own.shapes).chain(nearer).chain(&own.letters);
+        let own = shapes.into_iter().find_map(|(file, bold)| {
             let (glyph, em) = state.files[file.0].glyph(c)?;
             Some(Drawing {
                 file: *file,
@@ -286,18 +316,33 @@ impl State {
             self.symbols = self.find(SYMBOLS, false);
         }
         let mut shapes = vec![];
-        let stand_ins = if is_sans(request.name) {
-            [SANS, SERIF]
-        } else {
-            [SERIF, SANS]
-        };
         let names = [Some(request.name), substitute.map(|(name, _)| name)];
-        for name in names.into_iter().flatten().chain(stand_ins) {
+        for name in names.into_iter().flatten() {
             let bold = if request.bold { self.find(name, true) } else { None };
             shapes.extend(bold.map(|file| (file, true)));
             shapes.extend(self.find(name, false).map(|file| (file, false)));
         }
-        Face { table, file, shapes }
+        // 한글도 그 글꼴이 없어 다른 것으로 쟀으면, 그린 것도 그 글꼴이다.
+        let looks = match request.widths {
+            Widths::Default => DEFAULT,
+            Widths::Substitute => substitute.map_or(request.name, |(name, _)| name),
+            _ => request.name,
+        };
+        let similar = similar(looks, request.bold);
+        let mut found = |names: Vec<(&str, bool)>| {
+            let found = names
+                .into_iter()
+                .filter_map(|(name, bold)| Some((self.find(name, false)?, bold)));
+            found.collect()
+        };
+        Face {
+            table,
+            file,
+            shapes,
+            letters: found(similar.letters),
+            latin: found(similar.latin),
+            symbols: found(similar.symbols),
+        }
     }
 
     fn find(&mut self, name: &str, bold: bool) -> Option<FileId> {
@@ -345,31 +390,6 @@ fn widths_of(request: Request) -> Option<&'static table::Face> {
 /// 기호 글꼴의 자리에 적힌 글자. 어느 글꼴이 지정돼 있든 Wingdings로 재고 그린다.
 fn is_symbol(c: char) -> bool {
     ('\u{f020}'..='\u{f0ff}').contains(&c)
-}
-
-/// 획의 굵기가 고른 글꼴인가. 이름으로 안다.
-fn is_sans(name: &str) -> bool {
-    const SANS: [&str; 17] = [
-        "고딕",
-        "돋움",
-        "굴림",
-        "헤드라인",
-        "그래픽",
-        "산세리프",
-        "시스템",
-        "디나루",
-        "gothic",
-        "dotum",
-        "gulim",
-        "sans",
-        "arial",
-        "helvetica",
-        "verdana",
-        "tahoma",
-        "calibri",
-    ];
-    let name = normalized(name);
-    SANS.iter().any(|part| name.contains(part))
 }
 
 #[cfg(target_os = "macos")]

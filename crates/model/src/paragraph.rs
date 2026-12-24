@@ -8,7 +8,7 @@ use crate::{
     style::{CharShapeId, ParaShapeId, StyleId},
     table::Table,
 };
-use doocom_geom::unit::HwpUnit;
+use doocom_geom::{color::Color, unit::HwpUnit};
 use std::{ops::Range, sync::Arc};
 
 /// 컨트롤이 차지하는 글자 자리에 들어가는 문자(U+FFFC OBJECT REPLACEMENT CHARACTER)
@@ -104,6 +104,8 @@ pub enum Setting {
     Note(NoteKind),
     /// 구역 정의의 바탕쪽들. `ListRole::MasterPage`인 목록과 앞에서부터 짝이 맞는다.
     MasterPages(Vec<MasterPage>),
+    /// 형광펜의 색. `ControlKind::Mark`인 한 쌍 가운데 시작하는 쪽에만 있다.
+    Highlight(Color),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

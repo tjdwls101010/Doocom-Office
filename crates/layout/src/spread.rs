@@ -3,12 +3,15 @@
 use crate::{
     content::{Block, Column, Hung, Item, Known, Note, Part, Placed, Sheet},
     labels::{Label, formatted},
-    layouter::{Around, Layouter, TEXT_BOX_PADDING, body_frame, by_item, field},
+    layouter::{Around, Layouter, body_frame, by_item, field},
     measure::Cell,
     object::{Inside, Margins, Span},
+    page_ground::page_ground,
     pages::{Frame, Page, PageLine, PageObject, boundaries},
+    paragraph_box::share_box,
     running::{Face, Running, column_lines, note_line, page_number_text},
     table::{Grid, grows, padding},
+    text_room::TextRoom,
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -19,7 +22,7 @@ use doocom_model::{
     position::{ParagraphPath, Position},
     stored_layout::{Line, SettledLayout},
     style::{CharShapeId, ParaShapeId, StyleId, Styles, Wrap},
-    table::CellAlignment,
+    table::{CellAlignment, TextDirection},
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -41,6 +44,8 @@ pub(crate) struct Spread<'a> {
     is_apart: bool,
     /// 이 구역에서 이미 놓아 본 머리말과 바탕쪽: 목록의 주소와 쪽 번호의 자릿수
     apart: HashMap<(usize, u32), Arc<Block>>,
+    /// 세로로 쓰는 틀
+    vertical: Vec<(usize, TextDirection)>,
 }
 
 impl<'a> Spread<'a> {
@@ -62,6 +67,7 @@ impl<'a> Spread<'a> {
             objects: vec![],
             is_apart: false,
             apart: HashMap::new(),
+            vertical: vec![],
         }
     }
 
@@ -126,7 +132,8 @@ impl<'a> Spread<'a> {
             {
                 around.push(self.page());
             }
-            out.push(Arc::new(main.with_running(around, overlays, rules)));
+            let ground = page_ground(self.section, &face, body, self.styles);
+            out.push(Arc::new(main.with_running(ground, around, overlays, rules)));
         }
         self.layouter.measure.labels = labels;
         self.settle(items, sheet.columns.iter().flat_map(|column| &column.lines), &[]);
@@ -143,6 +150,7 @@ impl<'a> Spread<'a> {
             self.styles,
             &self.layouter.measure,
         )
+        .with_vertical(std::mem::take(&mut self.vertical))
     }
 
     /// 단 하나의 본문을 펼친다. 단의 틀을 돌려준다.
@@ -208,6 +216,7 @@ impl<'a> Spread<'a> {
         }
         self.frames.clear();
         self.objects.clear();
+        self.vertical.clear();
         let mut out = vec![];
         for own in std::mem::take(&mut self.lines) {
             let controls = controls_in(&own.paragraph, own.line.start, own.end, own.first, own.last);
@@ -376,6 +385,7 @@ impl<'a> Spread<'a> {
             paragraph: Arc::new(paragraph),
             first: true,
             last: true,
+            joined: (false, false),
         });
         true
     }
@@ -396,6 +406,11 @@ impl<'a> Spread<'a> {
     ) {
         let index = self.frames.len();
         self.frames.push(frame);
+        let styles = self.styles;
+        let joined = |index: usize, next: isize| {
+            let other = index.checked_add_signed(next).and_then(|other| items.get(other));
+            other.is_some_and(|other| share_box(&items[index].paragraph, &other.paragraph, styles))
+        };
         for placed in &lines[shown] {
             let item = &items[placed.item];
             let line = PageLine {
@@ -409,6 +424,7 @@ impl<'a> Spread<'a> {
                 end: placed.end,
                 first: placed.first,
                 last: placed.last,
+                joined: (joined(placed.item, -1), joined(placed.item, 1)),
             };
             let on_line = item.objects.iter().filter(|(offset, object)| {
                 object.frame.as_character && *offset >= line.line.start && *offset < line.end
@@ -542,6 +558,23 @@ impl<'a> Spread<'a> {
                         height: (area.height - padding.top - padding.bottom - down).max(HwpUnit::ZERO),
                     };
                     let block = &cells[part.cell];
+                    let inner = match grows(cell) {
+                        true => inner,
+                        false => {
+                            let own = TextRoom {
+                                area: Frame {
+                                    top: area.top + padding.top,
+                                    height: (area.height - padding.top - padding.bottom).max(HwpUnit::ZERO),
+                                    ..inner
+                                },
+                                alignment: cell.vertical_alignment,
+                                wrap: cell.wrap,
+                                direction: cell.direction,
+                            };
+                            self.vertical.push((self.frames.len(), cell.direction));
+                            own.aligned(block.height)
+                        }
+                    };
                     let pieces = grows(cell).then(|| part.pieces.clone());
                     self.inside(
                         &owner,
@@ -556,11 +589,15 @@ impl<'a> Spread<'a> {
             }
             Inside::Texts(texts) => {
                 for (list, block) in texts {
+                    let room = TextRoom::of(&object.control, *list, object.width, height);
+                    if room.direction != TextDirection::Horizontal {
+                        self.vertical.push((self.frames.len(), room.direction));
+                    }
+                    let room = room.aligned(block.height);
                     let frame = Frame {
-                        left: left + TEXT_BOX_PADDING,
-                        top: top + TEXT_BOX_PADDING,
-                        width: block.width,
-                        height: (height - TEXT_BOX_PADDING - TEXT_BOX_PADDING).max(HwpUnit::ZERO),
+                        left: left + room.left,
+                        top: top + room.top,
+                        ..room
                     };
                     self.inside(&owner, *list, block, frame, HwpUnit::ZERO, 0..block.lines.len(), None);
                 }

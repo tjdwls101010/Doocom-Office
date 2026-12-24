@@ -1,6 +1,11 @@
 //! 쪽마다 되풀이하는 것: 쪽 번호의 값, 어느 쪽에 어느 머리말과 꼬리말이 오는지, 감추기, 구분선. 규칙은 `docs/layout-rules.md`의 「쪽마다 되풀이하는 것」에 있다.
 
-use crate::{content::Sheet, decor::line, labels::formatted, pages::Frame};
+use crate::{
+    content::{Column, Sheet},
+    decor::line,
+    labels::formatted,
+    pages::Frame,
+};
 use doocom_geom::{
     drawing::{Item, Point},
     unit::HwpUnit,
@@ -10,7 +15,7 @@ use doocom_model::{
     number::{HeaderFooter, Hidden, MasterPage, MasterPages, NumberFormat, NumberKind, PageEdge, PageNumber, Pages},
     paragraph::{Control, Setting},
     position::Position,
-    section_setup::{NoteLineLength, NoteShape},
+    section_setup::{NoteLineLength, NoteShape, Shown},
     style::Border,
 };
 use std::sync::Arc;
@@ -52,6 +57,9 @@ pub(crate) struct Face {
     pub page_number: Option<PageNumber>,
     /// 이 쪽의 바탕쪽들. 먼저 놓을 것부터다.
     pub masters: Vec<Master>,
+    /// 쪽 테두리와 쪽 배경이 보이는가
+    pub border: bool,
+    pub background: bool,
 }
 
 impl Face {
@@ -86,6 +94,13 @@ impl Running {
             hidden.page_number = setup.first_page.hide_page_number;
             hidden.master_page = setup.first_page.hide_master_page;
         }
+        let hides = |shown: Shown| match shown {
+            Shown::EveryPage => false,
+            Shown::ExceptFirst => first,
+            Shown::OnlyFirst => !first,
+        };
+        hidden.border = hides(setup.first_page.border);
+        hidden.background = hides(setup.first_page.background);
         for (at, control) in controls {
             match &control.setting {
                 Some(Setting::NewNumber(own)) if own.kind == NumberKind::Page => self.number = own.number.into(),
@@ -95,6 +110,8 @@ impl Running {
                     hidden.footer |= own.footer;
                     hidden.page_number |= own.page_number;
                     hidden.master_page |= own.master_page;
+                    hidden.border |= own.border;
+                    hidden.background |= own.background;
                 }
                 Some(Setting::HeaderFooter(own)) => self.replace(own, (at.clone(), control.clone())),
                 Some(Setting::MasterPages(own)) => self.define_masters(own, &(at.clone(), control.clone())),
@@ -114,6 +131,8 @@ impl Running {
                 true => vec![],
                 false => self.masters_on(page),
             },
+            border: !hidden.border,
+            background: !hidden.background,
         }
     }
 
@@ -194,19 +213,18 @@ pub(crate) fn note_line(shape: &NoteShape, column: Frame, top: HwpUnit) -> Vec<I
     ruled(border, Point { x: from, y }, Point { x: to, y })
 }
 
-/// 단들 사이의 선. 단 묶음마다 이웃한 두 단의 가운데에, 단의 위 끝에서 `bottom`까지 긋는다.
+/// 단들 사이의 선. 단 묶음마다 이웃한 두 단의 가운데에, 단의 위 끝에서 그 묶음의 가장 긴 단이 끝나는 곳까지 긋는다.
 pub(crate) fn column_lines(sheet: &Sheet, page: usize, body: Frame) -> Vec<Item> {
     let columns: Vec<_> = sheet.columns.iter().filter(|column| column.page == page).collect();
     let mut out = vec![];
-    for (index, pair) in columns.windows(2).enumerate() {
+    for pair in columns.windows(2) {
         let [left, right] = pair else { continue };
         let Some(border) = &left.setting.line else { continue };
         if left.block != right.block {
             continue;
         }
-        // 묶음의 아래 끝은 다음 묶음의 위 끝이고, 마지막 묶음이면 본문의 끝이다.
-        let next = columns[index..].iter().find(|column| column.block != left.block);
-        let bottom = next.map_or(body.height, |column| column.top);
+        let block = columns.iter().filter(|column| column.block == left.block);
+        let bottom = block.map(|column| content_bottom(column)).fold(left.top, HwpUnit::max);
         let middle = (left.left + left.width + right.left).0 as f64 / 2.0 + f64::from(body.left.0);
         let at = |y: HwpUnit| Point {
             x: middle,
@@ -215,6 +233,19 @@ pub(crate) fn column_lines(sheet: &Sheet, page: usize, body: Frame) -> Vec<Item>
         out.extend(ruled(border, at(left.top), at(bottom)));
     }
     out
+}
+
+/// 단에 놓인 것이 끝나는 곳. 본문의 위 끝에서 잰다.
+fn content_bottom(column: &Column) -> HwpUnit {
+    let lines = column.lines.iter().map(|own| own.line.top + own.line.height);
+    let objects = column.objects.iter().map(|own| {
+        let height = own
+            .fragment
+            .as_ref()
+            .map_or(own.object.height, |fragment| fragment.height);
+        own.top + height
+    });
+    column.top + lines.chain(objects).fold(HwpUnit::ZERO, HwpUnit::max)
 }
 
 fn ruled(border: &Border, from: Point, to: Point) -> Vec<Item> {

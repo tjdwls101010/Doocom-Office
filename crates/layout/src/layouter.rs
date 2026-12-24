@@ -12,6 +12,7 @@ use crate::{
     running::Running,
     spread::Spread,
     table::{Grid, grows, padding},
+    text_room::TextRoom,
 };
 use doocom_fonts::Fonts;
 use doocom_geom::unit::HwpUnit;
@@ -28,11 +29,6 @@ use doocom_model::{
     table::{Table, TextDirection},
 };
 use std::{collections::HashMap, sync::Arc};
-
-/// 글상자의 안 여백. 한글의 기본값 1mm다.
-///
-/// 성진: 글상자마다의 여백을 모델이 아직 읽지 않는다. 도형의 내용을 읽을 때(M4-3) 바꾼다.
-pub(crate) const TEXT_BOX_PADDING: HwpUnit = HwpUnit(283);
 
 /// 입력기가 조합하고 있어 아직 문서에 들어가지 않은 글자
 #[derive(Clone, Debug)]
@@ -696,11 +692,11 @@ impl Layouter {
             None => {
                 let texts = control.lists.iter().enumerate();
                 let texts = texts.filter(|(_, list)| !matches!(list.role, ListRole::Caption | ListRole::Cell));
-                let inner = (width - TEXT_BOX_PADDING - TEXT_BOX_PADDING).max(HwpUnit::ZERO);
                 let texts: Vec<_> = texts.collect();
-                let texts = texts
-                    .into_iter()
-                    .map(|(index, list)| (index, self.block(list, around, inner, Wrap::Break)));
+                let texts = texts.into_iter().map(|(index, list)| {
+                    let room = TextRoom::of(control, index, width, height);
+                    (index, self.block(list, around, room.line_width(), room.wrap))
+                });
                 let texts: Vec<_> = texts.collect();
                 // 규칙 "늘어난 글상자": 글이 틀보다 길면 상자가 글과 여백을 담을 만큼 늘어난다. 한글은 틀에 적힌 높이를 고치지 않는다.
                 if let Some(object::Object::Shape(shape)) = control.object.as_deref()
