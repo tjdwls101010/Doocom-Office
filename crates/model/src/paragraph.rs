@@ -1,4 +1,7 @@
 use crate::{
+    columns::Columns,
+    frame::Frame,
+    number::{AutoNumber, HeaderFooter, Hidden, NewNumber, PageNumber},
     position::{ParagraphPath, Position},
     source_token::SourceToken,
     style::{CharShapeId, ParaShapeId, StyleId},
@@ -80,6 +83,28 @@ pub struct Control {
     pub lists: Vec<List>,
     /// 표면 그 틀. 틀을 읽지 못한 표는 `None`이고 글만 다룬다.
     pub table: Option<Box<Table>>,
+    /// 표, 그림, 수식처럼 자리를 차지하는 개체면 그 크기와 자리. 묶음 안의 개체에는 따로 없다.
+    pub frame: Option<Box<Frame>>,
+    /// 번호나 단을 정하는 컨트롤이면 그 내용. 구역 설정은 `Section`에 있다.
+    pub setting: Option<Setting>,
+}
+
+/// 글이나 개체가 아니라 조판을 정하는 컨트롤의 내용
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Setting {
+    Columns(Columns),
+    AutoNumber(AutoNumber),
+    NewNumber(NewNumber),
+    PageNumber(PageNumber),
+    Hidden(Hidden),
+    HeaderFooter(HeaderFooter),
+    Note(NoteKind),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteKind {
+    Footnote,
+    Endnote,
 }
 
 /// 컨트롤 안의 문단 목록 하나
@@ -134,6 +159,19 @@ impl ControlKind {
     }
 }
 
+impl Control {
+    /// `other`와 다른 설정들의 이름. 안의 글은 보지 않는다. 저장할 때 잃은 것을 말하는 데 쓴다.
+    pub fn changed_settings(&self, other: &Control) -> Vec<&'static str> {
+        let settings = [
+            ("표의 틀", self.table != other.table),
+            ("개체의 크기와 자리", self.frame != other.frame),
+            ("번호나 단의 설정", self.setting != other.setting),
+        ];
+        let changed = settings.into_iter().filter(|(_, differs)| *differs);
+        changed.map(|(name, _)| name).collect()
+    }
+}
+
 impl Paragraph {
     pub fn new(para_shape: ParaShapeId, style: StyleId, char_shape: CharShapeId) -> Self {
         Paragraph {
@@ -171,7 +209,7 @@ impl Paragraph {
         let same = |(a, b): (&Inline, &Inline)| match (a, b) {
             (Inline::Control(a), Inline::Control(b)) => {
                 (a.kind, a.pair, a.source, a.lists.len()) == (b.kind, b.pair, b.source, b.lists.len())
-                    && a.table == b.table
+                    && a.changed_settings(b).is_empty()
             }
             (a, b) => a == b,
         };

@@ -1,5 +1,5 @@
-use crate::table;
 use crate::xml::{Element, Node, escape_text, other_attributes, with_attribute};
+use crate::{frame, setting, table};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     paragraph::{
@@ -9,7 +9,6 @@ use doocom_model::{
     source_token::{SourceToken, SourceTokens},
     stored_layout::Line,
     style::{CharShapeId, ParaShapeId, StyleId},
-    table::Table,
 };
 use std::{collections::HashMap, fmt::Write, ops::Range, sync::Arc};
 
@@ -41,8 +40,8 @@ pub struct InlineSource {
     /// `RunSpan`과 `TextSpan`이 덧붙이는 속성. 적힌 그대로다.
     attributes: String,
     pub lists: Vec<ListSource>,
-    /// 읽은 그대로의 틀. 바뀌었는지 견주는 데 쓴다.
-    pub table: Option<Box<Table>>,
+    /// 읽은 그대로의 컨트롤. 틀이나 설정이 바뀌었는지 견주는 데 쓴다. 표시와 탭에는 없다.
+    pub control: Option<Arc<Control>>,
 }
 
 /// 컨트롤 안의 문단 목록 하나의 원본
@@ -103,10 +102,10 @@ pub type InlineSources = HashMap<SourceToken, InlineSource>;
 /// 갈래(`switch`)는 앞의 갈래가 말하는 것이다. 한글은 차트를 새 형식과 옛 형식의 두 갈래로 적는다.
 ///
 /// 성진: 두 갈래의 캡션을 따로 읽는다. 차트의 캡션을 고치면 옛 갈래는 옛 글로 남는다. 차트를 고치는 명령이 생기면 함께 맞춘다.
-fn kind_of(element: &Element) -> ControlKind {
+fn chosen(element: &Element) -> &Element {
     let mut branches = element.elements().filter(|_| element.name == "switch");
     let chosen = branches.find_map(|branch| branch.elements().next());
-    kind(&chosen.unwrap_or(element).name)
+    chosen.unwrap_or(element)
 }
 
 fn kind(name: &str) -> ControlKind {
@@ -217,7 +216,7 @@ impl Building<'_, '_> {
             range: element.range.clone(),
             attributes: String::new(),
             lists: vec![],
-            table: None,
+            control: None,
         };
         self.reading.inlines.insert(token, source);
         token
@@ -267,24 +266,28 @@ impl Building<'_, '_> {
             sources.append(&mut self.reading.masters);
         }
         let lists: Vec<List> = sources.iter().map(|source| source.list.clone()).collect();
-        if let Some(own) = self.reading.inlines.get_mut(&token) {
-            own.lists = sources;
-        }
         // 칸과 글 목록의 짝이 앞에서부터 하나씩 맞지 않는 깨진 표는 글만 다룬다.
         let cells = lists.iter().take_while(|list| list.role == ListRole::Cell).count();
         let table = (element.name == "tbl").then(|| Box::new(table::read(element)));
         let texts = lists.iter().filter(|list| list.role == ListRole::Cell).count();
         let table = table.filter(|table| table.cells.len() == cells && cells == texts);
-        if let Some(own) = self.reading.inlines.get_mut(&token) {
-            own.table.clone_from(&table);
-        }
-        self.inline(Inline::Control(Arc::new(Control {
-            kind: kind_of(element),
+        let chosen = chosen(element);
+        let kind = kind(&chosen.name);
+        let frame = if kind.is_object() { frame::read(chosen) } else { None };
+        let control = Arc::new(Control {
+            kind,
             pair,
             source: Some(token),
             lists,
             table,
-        })));
+            frame: frame.map(Box::new),
+            setting: setting::read(chosen),
+        });
+        if let Some(own) = self.reading.inlines.get_mut(&token) {
+            own.lists = sources;
+            own.control = Some(control.clone());
+        }
+        self.inline(Inline::Control(control));
     }
 
     /// `known`이 아닌 속성이 붙은 요소면 `inside`가 읽는 내용의 앞뒤에 표시 한 쌍을 둔다.
@@ -301,7 +304,7 @@ impl Building<'_, '_> {
                 range: element.range.clone(),
                 attributes: attributes.clone(),
                 lists: vec![],
-                table: None,
+                control: None,
             };
             self.reading.inlines.insert(own, source);
             Inline::Control(Arc::new(Control {
@@ -310,6 +313,8 @@ impl Building<'_, '_> {
                 source: Some(own),
                 lists: vec![],
                 table: None,
+                frame: None,
+                setting: None,
             }))
         };
         let (first, last) = (mark(begin), mark(end));

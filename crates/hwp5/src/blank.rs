@@ -2,7 +2,7 @@
 
 use crate::{
     WriteError, container, docinfo,
-    record::{CTRL_HEADER, PAGE_DEF, PARA_CHAR_SHAPE, PARA_HEADER, PARA_TEXT, put},
+    record::{CTRL_HEADER, FOOTNOTE_SHAPE, PAGE_BORDER_FILL, PAGE_DEF, PARA_CHAR_SHAPE, PARA_HEADER, PARA_TEXT, put},
 };
 use doocom_model::{
     document::{PageSetup, Section},
@@ -10,8 +10,6 @@ use doocom_model::{
 };
 use std::sync::Arc;
 
-const FOOTNOTE_SHAPE: u16 = 74;
-const PAGE_BORDER_FILL: u16 = 75;
 /// 모양 표 뒤에 놓이는 문서 설정의 태그와 수준과 길이. 내용은 모두 0이다: 금칙 처리 글자, 호환 문서, 레이아웃 호환성
 const SETTINGS: [(u16, u16, usize); 3] = [(94, 1, 16), (30, 0, 4), (31, 1, 20)];
 /// 첫 문단의 글: 구역 설정과 단 설정 컨트롤(8칸씩), 문단 끝

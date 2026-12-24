@@ -6,18 +6,28 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use doocom_geom::{color::Color, unit::HwpUnit};
 use doocom_hwpx::{Opened, ReadError, WriteError, read, read_with, write};
 use doocom_model::{
+    columns::{ColumnKind, ColumnOrder, ColumnWidth, ColumnWidths, Columns},
     document::Document,
+    frame::{Align, Area, Caption, CaptionSide, Extent, Frame, Position, TextFlow, TextWrap},
     information::{Information, Timestamp},
-    paragraph::{ControlKind, Inline, ListRole, Paragraph},
+    number::{
+        AutoNumber, HeaderFooter, Hidden, NewNumber, NumberFormat, NumberKind, PageEdge, PageNumber, PageNumberPlace,
+        Pages,
+    },
+    paragraph::{Control, ControlKind, Inline, ListRole, NoteKind, Paragraph, Setting},
     position::ParagraphPath,
     protection::{Password, Protection},
     resource::ResourceData,
     save::SaveReport,
+    section_setup::{
+        BackgroundArea, Binding, BorderBase, FirstPage, NoteLineLength, NoteNumbering, NotePlace, NoteShape,
+        PageBorder, PageBorders, SectionSetup, Shown, StartNumbers,
+    },
     stored_layout::{Line, SettledLayout},
     style::ResourceId,
     style::{
-        Border, BorderFill, BorderFillId, BreakUnit, CharShape, CharShapeId, LineKind, LineSpacing, ParaShape, Script,
-        Wrap,
+        Border, BorderFill, BorderFillId, BreakUnit, CharShape, CharShapeId, LineKind, LineSpacing, Measure, ParaShape,
+        Script, Wrap,
     },
     table::{Cell, CellAlignment, Sides, Table, TableBreak, TextDirection, Zone},
 };
@@ -1184,4 +1194,384 @@ fn 새로_쓴_문서는_보이지_않는_테두리로_없음을_적는다() {
         );
         assert!(text.contains(&format!(r#"<hh:borderFill id="{none}""#)));
     }
+}
+
+/// `run` 하나에 든 요소들에서 읽은 첫 컨트롤
+fn only_control(run: &str) -> Arc<Control> {
+    let opened = open(&[&format!(
+        r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">{run}</hp:run></hp:p>"#
+    )]);
+    let (_, control) = paragraph(&opened.document, 0).controls().next().unwrap();
+    control.clone()
+}
+
+fn setting(element: &str) -> Setting {
+    only_control(&format!("<hp:ctrl>{element}</hp:ctrl>"))
+        .setting
+        .clone()
+        .unwrap()
+}
+
+const PICTURE: &str = r#"<hp:pic id="1" zOrder="-7" numberingType="PICTURE" textWrap="IN_FRONT_OF_TEXT" textFlow="LEFT_ONLY" lock="0"><hp:sz width="5000" widthRelTo="COLUMN" height="1200" heightRelTo="ABSOLUTE" protect="0"/><hp:pos treatAsChar="0" affectLSpacing="1" flowWithText="0" allowOverlap="1" holdAnchorAndSO="1" vertRelTo="PAPER" horzRelTo="PAGE" vertAlign="CENTER" horzAlign="RIGHT" vertOffset="4294966996" horzOffset="700"/><hp:outMargin left="1" right="2" top="3" bottom="4"/><hp:caption side="RIGHT" fullSz="1" width="8504" gap="-283" lastWidth="42520"><hp:subList><hp:p id="0"><hp:run charPrIDRef="0"><hp:t>캡션</hp:t></hp:run></hp:p></hp:subList></hp:caption></hp:pic>"#;
+
+#[test]
+fn 개체의_크기와_자리와_캡션을_읽는다() {
+    let control = only_control(PICTURE);
+    let length = HwpUnit;
+    let expected = Frame {
+        width: Extent::Share {
+            area: Area::Column,
+            share: 5000,
+        },
+        height: Extent::Length(length(1200)),
+        margin: Sides {
+            left: length(1),
+            right: length(2),
+            top: length(3),
+            bottom: length(4),
+        },
+        as_character: false,
+        affects_line_spacing: true,
+        wrap: TextWrap::InFrontOfText,
+        flow: TextFlow::Left,
+        horizontal: Position {
+            area: Area::Page,
+            align: Align::End,
+            offset: length(700),
+        },
+        // 음수를 부호 없는 32비트로 적는다: 4294967296 - 300
+        vertical: Position {
+            area: Area::Paper,
+            align: Align::Center,
+            offset: length(-300),
+        },
+        keep_in_page: false,
+        allow_overlap: true,
+        keep_with_anchor: true,
+        z_order: -7,
+        caption: Some(Caption {
+            side: CaptionSide::Right,
+            width: length(8504),
+            gap: length(-283),
+            over_margin: true,
+        }),
+    };
+    assert_eq!(control.frame.as_deref(), Some(&expected));
+}
+
+/// 한글은 차트를 두 갈래로 적는다. 틀도 앞 갈래의 것을 읽는다.
+#[test]
+fn 갈래로_적은_개체와_모자란_개체의_틀을_읽는다() {
+    let chart = r#"<hp:switch><hp:case><hp:chart zOrder="4" textWrap="SQUARE"><hp:sz width="100" widthRelTo="ABSOLUTE" height="200" heightRelTo="ABSOLUTE"/><hp:pos treatAsChar="1"/></hp:chart></hp:case><hp:default><hp:ole zOrder="9"/></hp:default></hp:switch>"#;
+    let frame = only_control(chart).frame.clone().unwrap();
+    assert!(frame.as_character);
+    assert_eq!((frame.z_order, frame.width), (4, Extent::Length(HwpUnit(100))));
+
+    // 모르는 이름과 읽을 수 없는 수는 기본값이고, 크기가 없으면 틀이 없다.
+    let odd = r#"<hp:rect zOrder="x" textWrap="?"><hp:sz width="7" widthRelTo="?" height="8" heightRelTo="AT_LEAST"/></hp:rect>"#;
+    let expected = Frame {
+        width: Extent::Length(HwpUnit(7)),
+        height: Extent::Length(HwpUnit(8)),
+        margin: Sides::default(),
+        as_character: false,
+        affects_line_spacing: false,
+        wrap: TextWrap::Square,
+        flow: TextFlow::Both,
+        horizontal: Position::default(),
+        vertical: Position::default(),
+        keep_in_page: false,
+        allow_overlap: false,
+        keep_with_anchor: false,
+        z_order: 0,
+        caption: None,
+    };
+    assert_eq!(only_control(odd).frame.as_deref(), Some(&expected));
+    assert_eq!(only_control(r#"<hp:rect zOrder="1"/>"#).frame, None);
+}
+
+#[test]
+fn 단_설정을_읽는다() {
+    let equal = setting(
+        r##"<hp:colPr id="" type="BALANCED_NEWSPAPER" layout="MIRROR" colCount="2" sameSz="1" sameGap="850"><hp:colLine type="DOT" width="0.12 mm" color="#102030"/></hp:colPr>"##,
+    );
+    let expected = Columns {
+        kind: ColumnKind::Balanced,
+        count: 2,
+        widths: ColumnWidths::Equal { gap: HwpUnit(850) },
+        order: ColumnOrder::Mirrored,
+        line: Some(Border {
+            kind: LineKind::Dot,
+            width: 1,
+            color: Color {
+                red: 0x10,
+                green: 0x20,
+                blue: 0x30,
+            },
+        }),
+    };
+    assert_eq!(equal, Setting::Columns(expected));
+
+    let own = |count: u16| {
+        let Setting::Columns(own) = setting(&format!(
+            r#"<hp:colPr type="PARALLEL" layout="RIGHT" colCount="{count}" sameSz="0" sameGap="0"><hp:colSz width="13722" gap="590"/><hp:colSz width="18456" gap="0"/></hp:colPr>"#
+        )) else {
+            panic!()
+        };
+        assert_eq!((own.kind, own.order), (ColumnKind::Parallel, ColumnOrder::FromRight));
+        own.widths
+    };
+    let width = |width, gap| ColumnWidth { width, gap };
+    assert_eq!(own(2), ColumnWidths::Each(vec![width(13722, 590), width(18456, 0)]));
+    // 적힌 수가 모자라도 단의 수와 짝이 맞는다.
+    assert_eq!(
+        own(3),
+        ColumnWidths::Each(vec![width(13722, 590), width(18456, 0), width(0, 0)])
+    );
+    assert_eq!(setting("<hp:colPr/>"), Setting::Columns(Columns::default()));
+}
+
+#[test]
+fn 번호와_감추기와_머리말을_읽는다() {
+    let number = setting(
+        r#"<hp:autoNum num="7" numType="TABLE"><hp:autoNumFormat type="HANGUL_SYLLABLE" userChar="" prefixChar="&lt;" suffixChar="&gt;" supscript="1"/></hp:autoNum>"#,
+    );
+    let expected = AutoNumber {
+        kind: NumberKind::Table,
+        number: 7,
+        format: NumberFormat {
+            number_kind: 8,
+            symbol: None,
+            prefix: Some('<'),
+            suffix: Some('>'),
+            superscript: true,
+        },
+    };
+    assert_eq!(number, Setting::AutoNumber(expected));
+    let expected = NewNumber {
+        kind: NumberKind::Endnote,
+        number: 23,
+    };
+    assert_eq!(
+        setting(r#"<hp:newNum num="23" numType="ENDNOTE"/>"#),
+        Setting::NewNumber(expected)
+    );
+
+    let expected = PageNumber {
+        place: Some(PageNumberPlace {
+            edge: PageEdge::Bottom,
+            align: Align::Outside,
+        }),
+        number_kind: 3,
+        dash: Some('-'),
+    };
+    let place = setting(r#"<hp:pageNum pos="OUTSIDE_BOTTOM" formatType="ROMAN_SMALL" sideChar="-"/>"#);
+    assert_eq!(place, Setting::PageNumber(expected));
+    let none = setting(r#"<hp:pageNum pos="NONE" formatType="DIGIT" sideChar=""/>"#);
+    assert_eq!(none, Setting::PageNumber(PageNumber::default()));
+
+    let expected = Hidden {
+        footer: true,
+        page_number: true,
+        ..Hidden::default()
+    };
+    let hidden = r#"<hp:pageHiding hideHeader="0" hideFooter="1" hideMasterPage="0" hideBorder="0" hideFill="0" hidePageNum="1"/>"#;
+    assert_eq!(setting(hidden), Setting::Hidden(expected));
+
+    let running = |edge, pages| Setting::HeaderFooter(HeaderFooter { edge, pages });
+    assert_eq!(
+        setting(r#"<hp:header id="1" applyPageType="EVEN"/>"#),
+        running(PageEdge::Top, Pages::Even)
+    );
+    assert_eq!(
+        setting(r#"<hp:footer id="1" applyPageType="ODD"/>"#),
+        running(PageEdge::Bottom, Pages::Odd)
+    );
+    assert_eq!(setting("<hp:footNote/>"), Setting::Note(NoteKind::Footnote));
+    assert_eq!(setting("<hp:endNote/>"), Setting::Note(NoteKind::Endnote));
+}
+
+fn setup_of(section_properties: &str) -> Opened {
+    open(&[&format!(
+        r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">{section_properties}</hp:run></hp:p>"#
+    )])
+}
+
+const SETUP: &str = r##"<hp:secPr id="" textDirection="VERTICAL" spaceColumns="1200" tabStop="8001" tabStopVal="4000" tabStopUnit="CHAR" outlineShapeIDRef="3"><hp:grid lineGrid="500" charGrid="0" wonggojiFormat="0"/><hp:startNum pageStartsOn="ODD" page="11" pic="0" tbl="5" equation="6"/><hp:visibility hideFirstHeader="1" hideFirstFooter="0" hideFirstMasterPage="1" border="SHOW_FIRST" fill="HIDE_FIRST" hideFirstPageNum="1" hideFirstEmptyLine="1" showLineNumber="0"/><hp:pagePr landscape="NARROWLY" width="59528" height="84186" gutterType="LEFT_RIGHT"/><hp:footNotePr><hp:autoNumFormat type="USER_CHAR" userChar="*" prefixChar="" suffixChar=")" supscript="1"/><hp:noteLine length="-1" type="SOLID" width="0.12 mm" color="#000000"/><hp:noteSpacing betweenNotes="283" belowLine="567" aboveLine="850"/><hp:numbering type="ON_PAGE" newNum="4"/><hp:placement place="RIGHT_MOST_COLUMN" beneathText="1"/></hp:footNotePr><hp:endNotePr><hp:autoNumFormat type="DIGIT" userChar="" prefixChar="[" suffixChar="]" supscript="0"/><hp:noteLine length="-4" type="NONE" width="0.1 mm" color="#000000"/><hp:noteSpacing betweenNotes="3" belowLine="2" aboveLine="1"/><hp:numbering type="ON_SECTION" newNum="1"/><hp:placement place="END_OF_SECTION" beneathText="0"/></hp:endNotePr><hp:pageBorderFill type="ODD" borderFillIDRef="0" textBorder="CONTENT" headerInside="0" footerInside="1" fillArea="BORDER"/><hp:pageBorderFill type="BOTH" borderFillIDRef="2" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1417" right="1418" top="1419" bottom="1420"/></hp:pageBorderFill></hp:secPr>"##;
+
+#[test]
+fn 구역_설정과_주석_모양과_쪽_테두리를_읽는다() {
+    let opened = setup_of(SETUP);
+    let format = NumberFormat {
+        number_kind: 0x81,
+        symbol: Some('*'),
+        prefix: None,
+        suffix: Some(')'),
+        superscript: true,
+    };
+    let footnotes = NoteShape {
+        format,
+        line: Some(Border {
+            kind: LineKind::Solid,
+            width: 1,
+            color: Color::BLACK,
+        }),
+        line_length: NoteLineLength::Length(HwpUnit(14173)),
+        above_line: HwpUnit(850),
+        below_line: HwpUnit(567),
+        between_notes: HwpUnit(283),
+        numbering: NoteNumbering::EachPage,
+        start: 4,
+        place: NotePlace::RightmostColumn,
+        beneath_text: true,
+    };
+    let format = NumberFormat {
+        prefix: Some('['),
+        suffix: Some(']'),
+        ..NumberFormat::default()
+    };
+    let endnotes = NoteShape {
+        format,
+        line: None,
+        line_length: NoteLineLength::Column,
+        above_line: HwpUnit(1),
+        below_line: HwpUnit(2),
+        between_notes: HwpUnit(3),
+        numbering: NoteNumbering::EachSection,
+        start: 1,
+        place: NotePlace::SectionEnd,
+        beneath_text: false,
+    };
+    let margin = Sides {
+        left: HwpUnit(1417),
+        right: HwpUnit(1418),
+        top: HwpUnit(1419),
+        bottom: HwpUnit(1420),
+    };
+    let expected = SectionSetup {
+        landscape: true,
+        binding: Binding::Facing,
+        starts_on: Pages::Odd,
+        start_numbers: StartNumbers {
+            page: Some(11),
+            figure: None,
+            table: Some(5),
+            equation: Some(6),
+        },
+        first_page: FirstPage {
+            hide_header: true,
+            hide_footer: false,
+            hide_master_page: true,
+            hide_page_number: true,
+            border: Shown::OnlyFirst,
+            background: Shown::ExceptFirst,
+        },
+        hide_empty_lines: true,
+        line_grid: Some(HwpUnit(500)),
+        character_grid: None,
+        column_gap: HwpUnit(1200),
+        default_tab: Measure::Characters(4000),
+        direction: TextDirection::Vertical,
+        footnotes,
+        endnotes,
+        // 적힌 차례가 아니라 이름으로 찾고, 없는 것은 없다.
+        borders: PageBorders {
+            every: Some(PageBorder {
+                border_fill: Some(BorderFillId(2)),
+                margin,
+                ..PageBorder::default()
+            }),
+            even: None,
+            odd: Some(PageBorder {
+                from: BorderBase::Body,
+                around_footer: true,
+                background: BackgroundArea::Border,
+                ..PageBorder::default()
+            }),
+        },
+    };
+    assert_eq!(opened.document.sections[0].setup, expected);
+}
+
+#[test]
+fn 빈_구역_설정은_기본값이고_옛_탭_간격은_두_배다() {
+    let setup = |xml: &str| setup_of(xml).document.sections[0].setup;
+    assert_eq!(setup("<hp:secPr/>"), SectionSetup::default());
+    let tab = |xml: &str| setup(xml).default_tab;
+    assert_eq!(tab(r#"<hp:secPr tabStop="8000"/>"#), Measure::Length(HwpUnit(4000)));
+    assert_eq!(tab(r#"<hp:secPr tabStop="4001"/>"#), Measure::Characters(2000));
+}
+
+/// 틀과 설정은 읽기만 하고 아직 쓰지 못한다. 바꾼 채 저장하면 잃었다고 말해야 한다. 안에 글이 없는 개체도 그렇다.
+#[test]
+fn 바뀐_틀과_설정은_잃었다고_말한다() {
+    let shape = r#"<hp:rect zOrder="1"><hp:sz width="7" height="8"/></hp:rect>"#;
+    let opened = setup_of(&format!("{SETUP}{shape}"));
+    let lost = |change: &dyn Fn(&mut Document)| {
+        let mut document = opened.document.clone();
+        change(&mut document);
+        save(&opened, &document, &SettledLayout::default()).1.lost
+    };
+    assert_eq!(lost(&|_| {}), Vec::<String>::new());
+    let resized = lost(&|document| {
+        edit(document, 0, |p| {
+            p.control_mut(1).unwrap().frame.as_mut().unwrap().z_order = 9;
+        });
+    });
+    assert_eq!(resized, ["구역 1 문단 1: 바뀐 개체의 크기와 자리"]);
+    let turned = lost(&|document| Arc::make_mut(&mut document.sections[0]).setup.landscape = false);
+    assert_eq!(turned, ["구역 1: 바뀐 구역 설정"]);
+}
+
+#[test]
+fn 잘못_적힌_설정은_쓸_수_있는_값으로_읽는다() {
+    // 단의 수에 상한이 없으면 요소 하나가 6만 단어치 메모리를 부른다.
+    let many = r#"<hp:colPr colCount="65535" sameSz="0"><hp:colSz width="1" gap="0"/></hp:colPr>"#;
+    let Setting::Columns(columns) = setting(many) else {
+        panic!()
+    };
+    assert_eq!(columns.count, 255);
+    // 몫의 합이 0이면 나눌 수 없다.
+    let empty = r#"<hp:colPr colCount="2" sameSz="0"><hp:colSz width="0" gap="0"/></hp:colPr>"#;
+    let Setting::Columns(columns) = setting(empty) else {
+        panic!()
+    };
+    assert_eq!(columns.widths, ColumnWidths::Equal { gap: HwpUnit::ZERO });
+
+    let setup = |inside: &str| setup_of(&format!(r#"<hp:secPr>{inside}</hp:secPr>"#)).document.sections[0].setup;
+    let notes =
+        setup(r#"<hp:footNotePr><hp:numbering type="ON_SECTION"/><hp:noteSpacing aboveLine="5"/></hp:footNotePr>"#);
+    assert_eq!(notes.footnotes.start, 1);
+    assert_eq!(notes.footnotes.above_line, HwpUnit(5));
+    assert_eq!(notes.footnotes.below_line, NoteShape::FOOTNOTE.below_line);
+    let grid = setup(r#"<hp:grid lineGrid="-100" charGrid="4294967196"/>"#);
+    assert_eq!((grid.line_grid, grid.character_grid), (None, None));
+    let line = setup(r#"<hp:footNotePr><hp:noteLine length="-5" type="SOLID"/></hp:footNotePr>"#);
+    assert_eq!(line.footnotes.line_length, NoteLineLength::Length(HwpUnit::ZERO));
+}
+
+#[test]
+fn 세로의_기준에_단은_없다() {
+    let own = only_control(
+        r#"<hp:rect><hp:sz width="5000" widthRelTo="COLUMN" height="2000" heightRelTo="COLUMN"/><hp:pos treatAsChar="0" vertRelTo="COLUMN" horzRelTo="COLUMN"/></hp:rect>"#,
+    );
+    let frame = own.frame.as_deref().unwrap();
+    assert_eq!(
+        frame.width,
+        Extent::Share {
+            area: Area::Column,
+            share: 5000
+        }
+    );
+    assert_eq!(frame.height, Extent::Length(HwpUnit(2000)));
+    assert_eq!(
+        (frame.vertical.area, frame.horizontal.area),
+        (Area::Paragraph, Area::Column)
+    );
+}
+
+#[test]
+fn 갈래로_감싼_설정도_읽는다() {
+    let own =
+        setting(r#"<hp:switch><hp:case><hp:colPr colCount="2" sameSz="1" sameGap="1134"/></hp:case></hp:switch>"#);
+    assert!(matches!(own, Setting::Columns(columns) if columns.count == 2));
 }

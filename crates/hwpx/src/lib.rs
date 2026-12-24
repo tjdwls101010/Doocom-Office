@@ -4,11 +4,14 @@
 
 mod blank;
 mod cipher;
+mod frame;
 mod header;
 mod information;
 mod package;
 mod paragraph;
 mod section;
+mod setting;
+mod setup;
 mod table;
 mod validate;
 mod xml;

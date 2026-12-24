@@ -52,7 +52,7 @@ pub(super) fn read(data: &[u8]) -> Option<BorderFill> {
     })
 }
 
-fn read_line(data: &mut Fields<'_>) -> Option<Option<Border>> {
+pub(super) fn read_line(data: &mut Fields<'_>) -> Option<Option<Border>> {
     // 명세의 배열과 달리 한글은 선 하나마다 종류·굵기·색을 이어 쓴다. 종류 0은 선 없음이다.
     let code = data.byte()?;
     let width = data.byte()?;

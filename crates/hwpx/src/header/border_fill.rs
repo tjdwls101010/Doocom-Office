@@ -123,7 +123,7 @@ pub fn read(element: &Element, names: &ResourceNames) -> BorderFill {
     }
 }
 
-fn border(element: &Element) -> Option<Border> {
+pub fn border(element: &Element) -> Option<Border> {
     Some(Border {
         kind: value(LINE_KINDS, element, "type")?,
         width: width(element.attribute("width").unwrap_or_default()),

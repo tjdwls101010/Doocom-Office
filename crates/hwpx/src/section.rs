@@ -4,9 +4,9 @@ use crate::{
     information,
     package::{PREVIEW_IMAGE, Package, TEXT_LIMIT},
     paragraph::{self, InlineSource, InlineSources, ListSource, OpenSpans, ParagraphSource, Reading},
+    setup,
     xml::{ELEMENT_LIMIT, Element, Writer, has_undeclared_prefix, parse},
 };
-use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
     information::Information,
@@ -15,6 +15,7 @@ use doocom_model::{
     protection::{Password, Protection},
     resource::{Resource, ResourceData},
     save::{self, CONTROL, Inventory, SaveReport},
+    section_setup::SectionSetup,
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
     style::{BorderFill, FromOne, NumberingId, Styles},
@@ -78,6 +79,7 @@ struct SectionSource {
     part: String,
     page: PageSetup,
     outline: Option<NumberingId>,
+    setup: SectionSetup,
     text: String,
     /// 문단 요소의 이름 공간 접두사. `hp:`처럼 쌍점까지다.
     prefix: String,
@@ -187,17 +189,20 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
         reading.masters = masters;
         let paragraphs = paragraph::read_list(&bodies, &mut reading);
         source.keep(reading, token, &mut lines, &mut inventory);
-        let page = page_setup(&root);
+        let page = setup::page(&root);
+        let setup = settings.map_or(SectionSetup::default(), setup::read);
         let outline = settings.map_or(0, |e| e.number("outlineShapeIDRef"));
         let outline = (outline != 0).then_some(NumberingId(outline));
         document.sections.push(Arc::new(Section {
             page,
             outline,
+            setup,
             paragraphs,
             source: Some(token),
         }));
         let own = SectionSource {
             outline,
+            setup,
             ..section_source(part, page, text, &bodies, &root)
         };
         source.sections.insert(token, own);
@@ -311,36 +316,11 @@ fn section_source(
         part,
         page,
         outline: None,
+        setup: SectionSetup::default(),
         text,
         prefix,
         body: start..end,
     }
-}
-
-fn page_setup(section: &Element) -> PageSetup {
-    let Some(page) = section.descendants().find(|e| e.name == "pagePr") else {
-        return PageSetup::default();
-    };
-    let length = |element: &Element, name: &str| HwpUnit(element.number(name));
-    let (width, height) = (length(page, "width"), length(page, "height"));
-    // WIDELY는 적힌 그대로, NARROWLY는 돌려 쓰는 용지다.
-    let turned = page.attribute("landscape") == Some("NARROWLY");
-    let (width, height) = if turned { (height, width) } else { (width, height) };
-    let mut setup = PageSetup {
-        width,
-        height,
-        ..PageSetup::default()
-    };
-    if let Some(margin) = page.child("margin") {
-        setup.left = length(margin, "left");
-        setup.right = length(margin, "right");
-        setup.top = length(margin, "top");
-        setup.bottom = length(margin, "bottom");
-        setup.header = length(margin, "header");
-        setup.footer = length(margin, "footer");
-        setup.gutter = length(margin, "gutter");
-    }
-    setup
 }
 
 /// 문서를 저장할 바이트와, 원본의 것들이 어떻게 됐는지
@@ -426,6 +406,9 @@ fn write_over(
         }
         if section.outline != own.outline {
             report.lost.push(format!("구역 {}: 바뀐 개요 번호", index + 1));
+        }
+        if section.setup != own.setup {
+            report.lost.push(format!("구역 {}: 바뀐 구역 설정", index + 1));
         }
         alive.extend(section.paragraphs.iter().flat_map(|paragraph| tokens(paragraph)));
         let mut saving = Saving {
@@ -677,6 +660,13 @@ impl Source {
                 Inline::Control(control) => control.source,
             }?;
             let source = self.inlines.get(&token)?;
+            if let (Inline::Control(control), Some(own)) = (inline, &source.control) {
+                let changed = control.changed_settings(own).into_iter();
+                saving
+                    .report
+                    .lost
+                    .extend(changed.map(|what| format!("{place}: 바뀐 {what}")));
+            }
             let own = match inline {
                 Inline::Control(control) if !control.lists.is_empty() || !source.lists.is_empty() => {
                     let at = Position {
@@ -726,12 +716,6 @@ impl Source {
     }
 
     fn list_edits(&self, control: &Control, source: &InlineSource, at: &Position, saving: &mut Saving) -> Edits {
-        if control.table != source.table {
-            saving
-                .report
-                .lost
-                .push(format!("{}: 바뀐 표의 틀", save::place(&at.path)));
-        }
         if control.lists.len() != source.lists.len() {
             let lost = format!("{}: 안의 글 목록이 늘거나 줄어든 컨트롤", save::place(&at.path));
             saving.report.lost.push(lost);

@@ -4,11 +4,13 @@
 
 use doocom_geom::{color::Color, unit::HwpUnit};
 use doocom_model::{
+    columns::Columns,
     document::{Document, PageSetup, Section},
     information::{Information, Timestamp},
-    paragraph::{Control, ControlKind, Inline, Paragraph, Tab},
+    paragraph::{Control, ControlKind, Inline, Paragraph, Setting, Tab},
     resource::{Resource, ResourceData},
     save::{SaveReport, with_contents},
+    section_setup::SectionSetup,
     stored_layout::SettledLayout,
     style::*,
 };
@@ -81,6 +83,7 @@ fn document(sections: Vec<Vec<Arc<Paragraph>>>) -> Document {
     let section = |paragraphs| {
         Arc::new(Section {
             page: page(),
+            setup: SectionSetup::default(),
             outline: Some(NumberingId(1)),
             paragraphs,
             source: None,
@@ -183,6 +186,8 @@ fn 형식을_바꾸면_옮기지_못한_것을_말한다() {
         source: original.sections[0].source,
         lists: vec![],
         table: None,
+        frame: None,
+        setting: None,
     }));
     let section = Arc::make_mut(&mut original.sections[0]);
     let mut body = Paragraph::clone(&section.paragraphs[0]);
@@ -407,6 +412,8 @@ fn 컨트롤이_빠진_문단에는_줄_배치를_적지_않는다() {
         source: None,
         lists: vec![],
         table: None,
+        frame: None,
+        setting: None,
     };
     body.insert_inline(1, Inline::Control(Arc::new(table)), None);
     let original = document(vec![vec![paragraph("가", 0, 0), Arc::new(body)]]);
@@ -423,4 +430,38 @@ fn 컨트롤이_빠진_문단에는_줄_배치를_적지_않는다() {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     std::io::Read::read_to_string(&mut zip.by_name("Contents/section0.xml").unwrap(), &mut text).unwrap();
     assert!(!text.contains("lineseg"), "{text}");
+}
+
+/// 구역 설정은 아직 새로 쓰지 못한다. 원본이 없는 문서에 정한 것이 있으면 말없이 버리지 않는다.
+#[test]
+fn 새_문서에_정한_구역_설정은_잃었다고_말한다() {
+    let mut original = document(vec![vec![paragraph("글", 0, 0)]]);
+    Arc::make_mut(&mut original.sections[0]).setup.hide_empty_lines = true;
+    for (_, report) in both(&original, &SettledLayout::default()) {
+        assert_eq!(report.lost, ["구역 1: 편집 용지와 개요 번호 밖의 구역 설정"]);
+    }
+}
+
+#[test]
+fn 새_문서에_정한_단_설정은_잃었다고_말한다() {
+    let with = |columns: Columns| {
+        let mut first = Paragraph::clone(&paragraph("글", 0, 0));
+        let control = Control {
+            kind: ControlKind::Columns,
+            pair: None,
+            source: None,
+            lists: vec![],
+            table: None,
+            frame: None,
+            setting: Some(Setting::Columns(columns)),
+        };
+        first.insert_inline(0, Inline::Control(Arc::new(control)), None);
+        both(&document(vec![vec![Arc::new(first)]]), &SettledLayout::default()).map(|(_, report)| report.lost)
+    };
+    let two = Columns {
+        count: 2,
+        ..Columns::default()
+    };
+    assert_eq!(with(two), [["구역 1: 단 설정"], ["구역 1: 단 설정"]]);
+    assert_eq!(with(Columns::default()), [[""; 0], [""; 0]]);
 }

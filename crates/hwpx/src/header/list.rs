@@ -27,7 +27,7 @@ const HEAD_ALIGNMENTS: &Names<HeadAlignment> = &[
 ];
 
 /// 값은 명세의 번호 꼴이다.
-const NUMBER_KINDS: &Names<u8> = &[
+pub const NUMBER_KINDS: &Names<u8> = &[
     ("DIGIT", 0),
     ("CIRCLED_DIGIT", 1),
     ("ROMAN_CAPITAL", 2),

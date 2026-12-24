@@ -8,11 +8,14 @@ mod blank;
 mod cipher;
 mod container;
 mod docinfo;
+mod frame;
 mod information;
 mod paragraph;
 mod ranges;
 mod record;
 mod section;
+mod setting;
+mod setup;
 mod table;
 mod validate;
 

@@ -1,6 +1,7 @@
 //! 원본에서의 자리를 아는 XML 나무. 고친 문단에도 모르는 요소를 원본 글자 그대로 옮기려면 자리가 필요하다.
 
 use crate::ReadError;
+use doocom_geom::unit::HwpUnit;
 use quick_xml::{
     NsReader, Reader,
     escape::unescape,
@@ -47,6 +48,13 @@ impl Element {
         self.attribute(name)
             .and_then(|value| value.parse().ok())
             .unwrap_or_default()
+    }
+
+    /// 부호 있는 길이. 한글은 음수를 부호 없는 32비트 수로 적기도 한다.
+    pub fn length(&self, name: &str) -> HwpUnit {
+        let value: i64 = self.number(name);
+        let wrapped = u32::try_from(value).map(u32::cast_signed);
+        HwpUnit(wrapped.or_else(|_| i32::try_from(value)).unwrap_or(0))
     }
 
     pub fn flag(&self, name: &str) -> bool {

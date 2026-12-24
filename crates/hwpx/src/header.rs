@@ -6,7 +6,8 @@ mod list;
 mod para_shape;
 mod rewrite;
 
-pub use border_fill::ResourceNames;
+pub use border_fill::{ResourceNames, border};
+pub use list::NUMBER_KINDS;
 pub use rewrite::rewrite;
 
 use crate::{
@@ -244,10 +245,10 @@ fn write_named(writer: &mut Writer, id: usize, style: &NamedStyle) {
 }
 
 /// 형식이 쓰는 이름과 그 뜻의 표. 같은 뜻의 이름이 여럿이면 앞의 것으로 쓴다.
-type Names<T> = [(&'static str, T)];
+pub type Names<T> = [(&'static str, T)];
 
 /// 속성이 없거나 모르는 이름이면 `None`이다.
-fn value<T: Copy>(names: &Names<T>, element: &Element, attribute: &str) -> Option<T> {
+pub fn value<T: Copy>(names: &Names<T>, element: &Element, attribute: &str) -> Option<T> {
     let text = element.attribute(attribute)?;
     names.iter().find(|(name, _)| *name == text).map(|(_, value)| *value)
 }
@@ -298,7 +299,7 @@ fn choose(switch: &Element) -> Option<(&Element, i32)> {
 }
 
 /// 여백·간격·탭 자리. 실제 길이의 갈래는 글자 수인지를 `unit`으로 적고, 두 배로 적은 값은 HWP의 저장값이어서 맨 아래 비트로 적는다.
-fn measure(value: i32, scale: i32, unit: Option<&str>) -> Measure {
+pub fn measure(value: i32, scale: i32, unit: Option<&str>) -> Measure {
     match scale {
         1 if unit == Some("CHAR") => Measure::Characters(value),
         1 => Measure::Length(HwpUnit(value)),

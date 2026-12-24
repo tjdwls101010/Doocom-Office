@@ -5,9 +5,9 @@ use crate::{
     information,
     paragraph::{self, HEADER_LENGTH, InlineSource, InlineSources, ParagraphSource, Reading, Rewriting, TabRests},
     ranges::{Ranges, Span},
-    record::{self, CTRL_HEADER, LIST_HEADER, MEMO_LIST, PAGE_DEF, PARA_HEADER, Record, put_moved, u16_at, words},
+    record::{self, LIST_HEADER, MEMO_LIST, PARA_HEADER, Record, put_moved},
+    setup,
 };
-use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
     information::Information,
@@ -16,6 +16,7 @@ use doocom_model::{
     protection::{Password, Protection},
     resource::{Resource, ResourceData},
     save::{self, CONTROL, Inventory, SaveReport},
+    section_setup::SectionSetup,
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
     style::{FromOne, NumberingId, Styles},
@@ -76,6 +77,7 @@ struct SectionSource {
     stream: Stream,
     page: PageSetup,
     outline: Option<NumberingId>,
+    setup: SectionSetup,
     paragraphs: Vec<SourceToken>,
     /// 마지막 문단 뒤의 바탕쪽과 메모. 문단의 하위 레코드처럼 적혀 있지만 구역의 것이라, 마지막 문단이 바뀌어도 구역 끝에 남는다. 바탕쪽의 글은 구역 정의 컨트롤의 목록으로도 읽는다.
     tail: Range<usize>,
@@ -178,11 +180,11 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
             inventory.add("구역 끝의 목록");
         }
         let tail = tail.first().map_or(stream.bytes.len(), |record| record.start)..stream.bytes.len();
-        let page = page_setup(&stream.bytes, &records);
-        let outline = outline(&stream.bytes, &records);
+        let (page, outline, setup) = setup::read(&stream.bytes, &records);
         sections.push(Arc::new(Section {
             page,
             outline,
+            setup,
             paragraphs: body.clone(),
             source: Some(token),
         }));
@@ -190,6 +192,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
             name,
             page,
             outline,
+            setup,
             paragraphs: body.iter().filter_map(|paragraph| paragraph.source).collect(),
             tail,
             header_length: records[0].data.len().max(HEADER_LENGTH),
@@ -279,52 +282,6 @@ fn split<'a>(name: &str, records: &'a [Record]) -> Result<(Vec<&'a [Record]>, &'
         }
     }
     Ok((bodies, tail))
-}
-
-/// 구역 정의에서 개요에 쓰는 문단 번호의 자리
-const OUTLINE_AT: usize = 18;
-
-fn outline(bytes: &[u8], records: &[Record]) -> Option<NumberingId> {
-    let definitions = records.iter().filter(|record| record.tag == CTRL_HEADER);
-    let mut definitions = definitions.map(|record| &bytes[record.data.clone()]);
-    let id = u16_at(definitions.find(|data| data.starts_with(b"dces"))?, OUTLINE_AT)?;
-    (id != 0).then_some(NumberingId(id.into()))
-}
-
-fn page_setup(bytes: &[u8], records: &[Record]) -> PageSetup {
-    let page = records.iter().find(|record| record.tag == PAGE_DEF);
-    let values = page.map_or(vec![], |record| words(&bytes[record.data.clone()]));
-    let [
-        width,
-        height,
-        left,
-        right,
-        top,
-        bottom,
-        header,
-        footer,
-        gutter,
-        attributes,
-        ..,
-    ] = values[..]
-    else {
-        return PageSetup::default();
-    };
-    let length = |value: u32| HwpUnit(value.cast_signed());
-    // 용지 방향이 "넓게"면 적힌 크기를 돌려 쓴다.
-    let turned = attributes & 1 != 0;
-    let (width, height) = if turned { (height, width) } else { (width, height) };
-    PageSetup {
-        width: length(width),
-        height: length(height),
-        left: length(left),
-        right: length(right),
-        top: length(top),
-        bottom: length(bottom),
-        header: length(header),
-        footer: length(footer),
-        gutter: length(gutter),
-    }
 }
 
 /// 문서를 저장할 바이트와, 원본의 것들이 어떻게 됐는지
@@ -432,6 +389,9 @@ fn write_over(
         }
         if section.outline != own.outline {
             report.lost.push(format!("구역 {}: 바뀐 개요 번호", index + 1));
+        }
+        if section.setup != own.setup {
+            report.lost.push(format!("구역 {}: 바뀐 구역 설정", index + 1));
         }
         alive.extend(section.paragraphs.iter().flat_map(|paragraph| tokens(paragraph)));
         let lines = |at: usize| {
@@ -699,12 +659,9 @@ impl Source {
 
     /// 새 레코드의 수준은 원본의 것이다. 조각을 다른 수준으로 옮기는 것은 부르는 쪽이 한꺼번에 한다.
     fn list_edits(&self, control: &Control, source: &InlineSource, at: &Position, saving: &mut Saving) -> Edits {
-        if control.table != source.table {
-            saving
-                .report
-                .lost
-                .push(format!("{}: 바뀐 표의 틀", save::place(&at.path)));
-        }
+        let changed = control.changed_settings(&source.control).into_iter();
+        let changed = changed.map(|what| format!("{}: 바뀐 {what}", save::place(&at.path)));
+        saving.report.lost.extend(changed);
         if control.lists.len() != source.lists.len() {
             let lost = format!("{}: 안의 글 목록이 늘거나 줄어든 컨트롤", save::place(&at.path));
             saving.report.lost.push(lost);
