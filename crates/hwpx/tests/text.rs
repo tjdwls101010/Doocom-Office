@@ -572,14 +572,14 @@ fn inside(
     change: &mut dyn FnMut(&mut Vec<Arc<Paragraph>>, usize),
 ) {
     let [(at, list, index), rest @ ..] = trail else { return };
-    paragraph.with_control(*at, |control| {
-        let own = &mut control.lists[*list].paragraphs;
-        if rest.is_empty() {
-            change(own, *index);
-        } else {
-            inside(Arc::make_mut(&mut own[*index]), rest, change);
-        }
-    });
+    let (offset, _) = paragraph.controls().nth(*at).unwrap();
+    let control = paragraph.control_mut(offset).unwrap();
+    let own = &mut control.lists[*list].paragraphs;
+    if rest.is_empty() {
+        change(own, *index);
+    } else {
+        inside(Arc::make_mut(&mut own[*index]), rest, change);
+    }
 }
 
 #[test]
@@ -664,7 +664,7 @@ fn 칸을_비우거나_목록을_없애면_잃었다고_말한다() {
     let opened = open(&[NESTED, SECOND]);
     let lost = |change: &dyn Fn(&mut doocom_model::paragraph::Control)| {
         let mut document = opened.document.clone();
-        edit(&mut document, 0, |p| p.with_control(0, |control| change(control)));
+        edit(&mut document, 0, |p| change(p.control_mut(1).unwrap()));
         save(&opened, &document, &SettledLayout::default()).1.lost
     };
     assert_eq!(

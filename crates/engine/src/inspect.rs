@@ -1,6 +1,6 @@
 //! 문서를 바꾸지 않고 들여다본다. CLI의 `inspect`가 내보내는 것을 여기서 만든다.
 
-use crate::{address::Address, edit::has_objects, files::FileFormat, session::Session};
+use crate::{address::Address, edit::is_locked, files::FileFormat, registry::CommandError, session::Session};
 use doocom_model::{
     paragraph::{ControlKind, Inline, LINE_BREAK, Paragraph},
     position::ParagraphPath,
@@ -16,16 +16,18 @@ pub struct Summary {
     pub rev: String,
     pub pages: usize,
     pub sections: usize,
-    /// 본문의 문단 수. 표나 글상자 안의 문단은 세지 않는다.
+    /// 본문의 문단 수
     pub paragraphs: usize,
-    /// 본문의 글자 수(빈칸 포함)
+    /// 표 칸·글상자·각주처럼 본문의 문단에 놓인 것 안에 든 문단의 수
+    pub inside: usize,
+    /// 안에 든 것까지 모든 글자 수(빈칸 포함)
     pub characters: usize,
-    /// 본문에 있는 개체의 종류와 수
+    /// 개체의 종류와 수. 표 칸 안의 것까지 센다.
     pub objects: BTreeMap<&'static str, usize>,
     pub warnings: Vec<String>,
 }
 
-/// 본문의 글 한 토막
+/// 글 한 토막
 #[derive(Debug, Serialize)]
 pub struct TextPart {
     pub rev: String,
@@ -37,7 +39,7 @@ pub struct TextPart {
 #[derive(Debug, Serialize)]
 pub struct TextParagraph {
     pub at: Address,
-    /// 이 문단이 시작하는 쪽
+    /// 이 문단이 시작하는 쪽. 표 칸처럼 안에 든 문단의 쪽은 아직 모른다.
     pub page: Option<usize>,
     /// 주소의 글자 자리와 맞도록 컨트롤은 U+FFFC 한 글자로, 문단 안의 줄 나눔은 U+2028로 적는다.
     pub text: String,
@@ -51,9 +53,9 @@ impl Session {
         let mut objects = BTreeMap::new();
         let mut characters = 0;
         let mut locked = 0;
-        for (_, paragraph) in self.document().paragraphs() {
+        for (path, paragraph) in self.document().every_paragraph() {
             characters += paragraph.plain_text().chars().count();
-            locked += usize::from(has_objects(paragraph));
+            locked += usize::from(is_locked(&path, paragraph));
             for inline in paragraph.inlines() {
                 if let Inline::Control(control) = inline
                     && let Some(name) = object_name(control.kind)
@@ -65,7 +67,7 @@ impl Session {
         let mut warnings = vec![];
         if locked > 0 {
             warnings.push(format!(
-                "표나 그림 같은 개체가 있는 문단 {locked}개는 아직 배치를 계산하지 못한다. 쪽수가 실제와 다를 수 있고, 그 문단의 글은 고칠 수 없다"
+                "표나 그림 같은 개체가 있는 본문 문단 {locked}개는 아직 배치를 계산하지 못한다. 쪽수가 실제와 다를 수 있고, 그 문단의 글은 고칠 수 없다. 그 표의 칸과 글상자 안의 글은 고칠 수 있다"
             ));
         }
         Summary {
@@ -77,14 +79,33 @@ impl Session {
             pages,
             sections: self.document().sections.len(),
             paragraphs: self.document().paragraphs().count(),
+            inside: self
+                .document()
+                .every_paragraph()
+                .filter(|(path, _)| !path.is_body())
+                .count(),
             characters,
             objects,
             warnings,
         }
     }
 
-    /// `from`부터 문단 `limit`개의 글. `query`가 있으면 그 말이 든 문단만 센다.
-    pub fn text(&mut self, from: Option<&ParagraphPath>, limit: usize, query: Option<&str>) -> TextPart {
+    /// `from`부터 문단 `limit`개의 글. 표 칸과 글상자 안의 문단은 그것이 놓인 문단의 바로 뒤에 온다. `query`가 있으면 그 말이 든 문단만 센다.
+    pub fn text(
+        &mut self,
+        from: Option<&Address>,
+        limit: usize,
+        query: Option<&str>,
+    ) -> Result<TextPart, CommandError> {
+        let from = from.map(|address| {
+            address
+                .resolve(self.document())
+                .map_err(|reason| CommandError::BadAddress {
+                    address: address.clone(),
+                    reason,
+                })
+        });
+        let from = from.transpose()?;
         let mut starts: HashMap<ParagraphPath, usize> = HashMap::new();
         for (number, page) in self.pages().iter().enumerate() {
             for line in page.lines() {
@@ -94,23 +115,23 @@ impl Session {
         let matching = |paragraph: &Paragraph| query.is_none_or(|query| paragraph.plain_text().contains(query));
         let mut rest = self
             .document()
-            .paragraphs()
-            .filter(|(path, paragraph)| from.is_none_or(|from| path >= from) && matching(paragraph));
+            .every_paragraph()
+            .filter(|(path, paragraph)| from.as_ref().is_none_or(|from| path >= from) && matching(paragraph));
         let paragraphs = rest
             .by_ref()
             .take(limit)
             .map(|(path, paragraph)| TextParagraph {
                 page: starts.get(&path).copied(),
-                at: path.into(),
+                at: Address::of(self.document(), &path),
                 text: addressable_text(paragraph),
-                editable: !has_objects(paragraph),
+                editable: !is_locked(&path, paragraph),
             })
             .collect();
-        TextPart {
+        Ok(TextPart {
             rev: self.revision().to_owned(),
             paragraphs,
-            next: rest.next().map(|(path, _)| path.into()),
-        }
+            next: rest.next().map(|(path, _)| Address::of(self.document(), &path)),
+        })
     }
 }
 

@@ -1,7 +1,7 @@
 use doocom_model::{
     document::Document,
-    paragraph::{ControlKind, Inline, Paragraph, has_inline},
-    save::{Inventory, SaveReport},
+    paragraph::{Control, ControlKind, Inline, Paragraph, has_inline},
+    save::{self, Inventory, SaveReport},
     stored_layout::{SettledLayout, StoredLayout},
 };
 use sha2::{Digest, Sha256};
@@ -108,27 +108,31 @@ pub fn revision(bytes: &[u8]) -> String {
 /// 저장한 바이트를 다시 읽은 문서가 저장하려던 문서와 같은 뜻인가. 다르면 무엇이 다른지 말한다.
 pub fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
     let saved = load(bytes).map_err(|error| error.to_string())?.document;
-    let count = |document: &Document| document.paragraphs().count();
-    if saved.sections.len() != expected.sections.len() || count(&saved) != count(expected) {
+    let own = |document: &Document| -> Vec<usize> { document.sections.iter().map(|s| s.paragraphs.len()).collect() };
+    let count = |document: &Document| document.every_paragraph().count();
+    if own(&saved) != own(expected) || count(&saved) != count(expected) {
         return Err("구역이나 문단의 수가 다르다".into());
     }
-    for ((path, saved), (_, expected)) in saved.paragraphs().zip(expected.paragraphs()) {
+    for ((_, saved), (path, expected)) in saved.every_paragraph().zip(expected.every_paragraph()) {
         if !same_meaning(saved, expected) {
-            return Err(format!(
-                "구역 {} 문단 {}의 내용이 다르다",
-                path.section() + 1,
-                path.index() + 1
-            ));
+            return Err(format!("{}의 내용이 다르다", save::place(&path)));
         }
     }
     Ok(())
 }
 
+/// 안에 든 글은 몇 개씩인지만 본다. 그 글의 뜻은 `check_saved`가 문단마다 견준다.
 fn same_meaning(a: &Paragraph, b: &Paragraph) -> bool {
     let (a, b) = (without_marks(a), without_marks(b));
     let same = |(a, b): (&Inline, &Inline)| match (a, b) {
         // 저장한 것을 다시 읽으면 이름표는 새로 붙는다.
-        (Inline::Control(a), Inline::Control(b)) => a.kind == b.kind,
+        (Inline::Control(a), Inline::Control(b)) => {
+            let lists = |control: &Control| -> Vec<_> {
+                let lists = control.lists.iter();
+                lists.map(|list| (list.role, list.paragraphs.len())).collect()
+            };
+            a.kind == b.kind && a.table == b.table && lists(a) == lists(b)
+        }
         (Inline::Tab(a), Inline::Tab(b)) => (a.width, a.leader, a.kind) == (b.width, b.leader, b.kind),
         _ => false,
     };

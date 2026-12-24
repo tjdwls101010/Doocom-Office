@@ -4,6 +4,9 @@ enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, Document
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, Damaged }
 enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, ReadOnly, Busy, WouldLose, Verification, NoPath }
 enum ScriptError { StaleRevision, Unsaved, Command }
+fn Address::at
+fn Address::of
+fn Address::resolve
 fn CommandInfo::schema
 fn Session::can_redo
 fn Session::can_undo
@@ -38,13 +41,13 @@ fn Session::type_over
 fn Session::type_text
 fn Session::undo
 fn commands
-struct Address { paragraph, offset }
+struct Address { offset }
 struct AddressError
 struct CommandInfo { id, title, description, example }
 struct Outcome { caret, changed }
 struct Script { rev, ops }
-struct ScriptOutcome { pages_before, pages_after, changed }
+struct ScriptOutcome { pages_before, pages_after, changed, unknown }
 struct Session
-struct Summary { format, rev, pages, sections, paragraphs, characters, objects, warnings }
+struct Summary { format, rev, pages, sections, paragraphs, inside, characters, objects, warnings }
 struct TextParagraph { at, page, text, editable }
 struct TextPart { rev, paragraphs, next }

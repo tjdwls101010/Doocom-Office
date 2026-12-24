@@ -51,6 +51,8 @@ pub struct ScriptOutcome {
     pub pages_after: usize,
     /// 내용이 바뀌거나 새로 생긴 문단. 저장한 파일에서의 주소다.
     pub changed: Vec<Address>,
+    /// 이 결과로는 알 수 없는 것
+    pub unknown: Vec<&'static str>,
 }
 
 impl Session {
@@ -82,11 +84,16 @@ impl Session {
             done.push(start..draft.steps.len());
         }
         let changed = changed(&draft);
+        let mut unknown = vec!["쪽수는 이 엔진의 계산이다. 한컴 편집기에서 실제로 나뉘는 자리는 확인하지 못한다"];
+        if draft.steps.iter().any(|step| !step.path().is_body()) {
+            unknown.push("표 칸이나 글상자 안의 글이 바뀌어 표가 커지거나 작아지는 것은 쪽수에 들어 있지 않다. 한글은 열 때 다시 배치한다");
+        }
         self.adopt(draft, caret, None);
         Ok(ScriptOutcome {
             pages_before,
             pages_after: self.pages().iter().len(),
             changed,
+            unknown,
         })
     }
 }

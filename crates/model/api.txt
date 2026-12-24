@@ -40,10 +40,12 @@ enum table::CellAlignment { Top, Center, Bottom }
 enum table::TableBreak { None, BetweenCells, InsideCells }
 enum table::TextDirection { Horizontal, Vertical, VerticalUpright }
 fn document::Document::every_paragraph
+fn document::Document::list_mut
 fn document::Document::paragraph
 fn document::Document::paragraphs
 fn paragraph::ControlKind::is_object
 fn paragraph::Paragraph::append
+fn paragraph::Paragraph::control_mut
 fn paragraph::Paragraph::controls
 fn paragraph::Paragraph::inline_index
 fn paragraph::Paragraph::inlines
@@ -65,7 +67,6 @@ fn paragraph::Paragraph::shapes
 fn paragraph::Paragraph::split_off
 fn paragraph::Paragraph::text_start
 fn paragraph::Paragraph::units
-fn paragraph::Paragraph::with_control
 fn paragraph::has_inline
 fn paragraph::storable
 fn position::ParagraphPath::body

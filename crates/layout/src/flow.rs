@@ -186,10 +186,10 @@ impl Layouter {
                 });
                 continue;
             }
-            let same = paragraph
-                .source
-                .and_then(|token| self.opened.get(&token))
-                .filter(|o| o.column == column && (Arc::ptr_eq(&o.paragraph, paragraph) || o.paragraph == *paragraph));
+            // 성진: 표 칸의 글이 바뀌어도 표의 높이는 연 순간의 것으로 본다. 표를 배치하게 되면(M4) 다시 잰다.
+            let same = paragraph.source.and_then(|token| self.opened.get(&token)).filter(|o| {
+                o.column == column && (Arc::ptr_eq(&o.paragraph, paragraph) || o.paragraph.same_outside(paragraph))
+            });
             if let Some(opened) = same {
                 let (paragraph, lines) = (paragraph.clone(), opened.lines.clone());
                 items.push(Item {
