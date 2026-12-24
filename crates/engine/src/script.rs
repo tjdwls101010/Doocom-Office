@@ -59,6 +59,7 @@ impl Session {
                 now: self.revision().to_owned(),
             });
         }
+        self.commit_composing();
         let pages_before = self.pages().iter().len();
         let original = self.document().clone();
         let mut draft = Draft::new(&original);

@@ -228,3 +228,29 @@ fn 조합_중에_명령을_실행하면_먼저_확정된다() {
     session.undo();
     assert_eq!(texts(&session)[1..], ["라마바한", "표 ", "사아자"]);
 }
+
+#[test]
+fn 되돌릴_것이_없어도_버린_조합은_화면과_저장에서_사라진다() {
+    for redo in [false, true] {
+        let mut session = sample();
+        session.move_to(at(1, 1), false);
+        // 한 줄이 늘 만큼 길어서, 남으면 뒤 문단의 자리가 바뀐다.
+        session.set_composing("가나다라마바사아자차카타", ms(0)).unwrap();
+        assert_ne!(screen(&mut session), "가나다라마바표 사아자");
+        assert!(!if redo { session.redo() } else { session.undo() });
+        assert_eq!(screen(&mut session), "가나다라마바표 사아자");
+        assert!(!session.is_modified() && session.to_bytes().unwrap().0 == sample_bytes());
+    }
+}
+
+#[test]
+fn 조합_중에_스크립트를_실행하면_먼저_확정된다() {
+    let mut session = sample();
+    session.move_to(at(1, 3), false);
+    session.set_composing("한", ms(0)).unwrap();
+    let ops = serde_json::json!([{ "do": "text.insert", "with": { "at": "s1/p4", "text": "!" } }]);
+    let script = serde_json::json!({ "rev": session.revision(), "ops": ops });
+    session.run_script(serde_json::from_value(script).unwrap()).unwrap();
+    assert_eq!(session.composing(), None);
+    assert_eq!(texts(&session)[1..], ["라마바한", "표 ", "사아자!"]);
+}

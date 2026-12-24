@@ -152,13 +152,13 @@ impl Session {
     // ---- 되돌리기 ----
 
     pub fn undo(&mut self) -> bool {
-        self.composing = None;
+        self.discard_composing();
         let moment = self.history.undo();
         self.restore(moment)
     }
 
     pub fn redo(&mut self) -> bool {
-        self.composing = None;
+        self.discard_composing();
         let moment = self.history.redo();
         self.restore(moment)
     }
@@ -219,6 +219,13 @@ impl Session {
 
     pub fn composing(&self) -> Option<&str> {
         self.composing.as_deref()
+    }
+
+    /// 조합 중이던 글자를 버린다. 배치에는 들어 있었으므로 다시 조판해야 한다.
+    fn discard_composing(&mut self) {
+        if self.composing.take().is_some() {
+            self.pages = None;
+        }
     }
 
     /// 조합 중이던 글자를 그대로 확정한다. 다른 곳을 누르거나 창을 떠날 때 부른다.
