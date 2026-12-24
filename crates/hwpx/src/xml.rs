@@ -11,6 +11,9 @@ use std::ops::Range;
 /// 깊은 중첩이 스택을 넘치게 하지 못하도록 막는다. 한글 문서의 표 중첩은 요소로 세어도 수십 단계다.
 const DEPTH_LIMIT: usize = 512;
 
+/// 문서 하나에서 읽을 요소의 수. 작은 압축 파일이 메모리를 다 쓰게 만드는 것을 막는다. 개발용 문서에서 가장 큰 구역이 약 12만 개다.
+pub const ELEMENT_LIMIT: usize = 1 << 22;
+
 #[derive(Debug, Clone)]
 pub struct Element {
     /// 접두사를 뺀 이름
@@ -74,8 +77,8 @@ impl Element {
     }
 }
 
-/// 문서의 뿌리 요소
-pub fn parse(part: &str, text: &str) -> Result<Element, ReadError> {
+/// 문서의 뿌리 요소. `limit`은 앞으로 더 읽어도 되는 요소의 수이고, 읽은 만큼 줄어든다.
+pub fn parse(part: &str, text: &str, limit: &mut usize) -> Result<Element, ReadError> {
     let damaged = |reason: String| ReadError::Damaged(format!("{part}: {reason}"));
     // reader는 바이트 순서 표시를 건너뛰고 그 뒤부터 자리를 센다.
     let skipped = text.len() - text.trim_start_matches('\u{feff}').len();
@@ -86,6 +89,9 @@ pub fn parse(part: &str, text: &str) -> Result<Element, ReadError> {
         let start = skipped + reader.buffer_position() as usize;
         let event = reader.read_event().map_err(|error| damaged(error.to_string()))?;
         let range = start..skipped + reader.buffer_position() as usize;
+        if matches!(event, Event::Start(_) | Event::Empty(_)) {
+            *limit = limit.checked_sub(1).ok_or_else(|| damaged("요소가 너무 많다".into()))?;
+        }
         let finished = match event {
             Event::Start(tag) => {
                 if open.len() >= DEPTH_LIMIT {
