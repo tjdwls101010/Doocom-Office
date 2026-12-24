@@ -1,0 +1,133 @@
+use doocom_model::{
+    document::Document,
+    paragraph::Paragraph,
+    save::{Inventory, SaveReport},
+    stored_layout::{SettledLayout, StoredLayout},
+};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileFormat {
+    Hwp,
+    Hwpx,
+}
+
+#[derive(Debug, Error)]
+pub enum OpenError {
+    #[error("파일을 읽지 못했다: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("한글 문서(hwp, hwpx)가 아니다")]
+    NotHancom,
+    #[error("{0} 문서는 아직 열지 못한다")]
+    Unsupported(&'static str),
+    #[error("암호가 걸린 문서다. 암호 문서는 아직 열지 못한다")]
+    Encrypted,
+    #[error("파일이 손상됐다: {0}")]
+    Damaged(String),
+}
+
+/// 연 파일의 원본. 형식마다 다른 원본 저장소를 여기서 묶는다.
+pub struct Origin {
+    pub format: FileFormat,
+    source: Source,
+    inventory: Inventory,
+}
+
+enum Source {
+    Hwp(Box<doocom_hwp5::Source>),
+    Hwpx(Box<doocom_hwpx::Source>),
+}
+
+pub struct Loaded {
+    pub document: Document,
+    pub stored_layout: StoredLayout,
+    pub origin: Origin,
+}
+
+/// 확장자가 아니라 내용으로 형식을 정한다.
+pub fn load(bytes: &[u8]) -> Result<Loaded, OpenError> {
+    if bytes.starts_with(b"PK") {
+        let opened = doocom_hwpx::read(bytes).map_err(|error| match error {
+            doocom_hwpx::ReadError::NotHwpx => OpenError::NotHancom,
+            doocom_hwpx::ReadError::Encrypted => OpenError::Encrypted,
+            doocom_hwpx::ReadError::Damaged(reason) => OpenError::Damaged(reason),
+        })?;
+        let origin = Origin {
+            format: FileFormat::Hwpx,
+            source: Source::Hwpx(Box::new(opened.source)),
+            inventory: opened.inventory,
+        };
+        return Ok(Loaded {
+            document: opened.document,
+            stored_layout: opened.stored_layout,
+            origin,
+        });
+    }
+    if bytes.starts_with(b"HWP Document File V") {
+        return Err(OpenError::Unsupported("한글 3.x"));
+    }
+    if !bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
+        return Err(OpenError::NotHancom);
+    }
+    let opened = doocom_hwp5::read(bytes).map_err(|error| match error {
+        doocom_hwp5::ReadError::NotHwp5 => OpenError::NotHancom,
+        doocom_hwp5::ReadError::Encrypted => OpenError::Encrypted,
+        doocom_hwp5::ReadError::Distribution => OpenError::Unsupported("배포용"),
+        doocom_hwp5::ReadError::Damaged(reason) => OpenError::Damaged(reason),
+    })?;
+    let origin = Origin {
+        format: FileFormat::Hwp,
+        source: Source::Hwp(Box::new(opened.source)),
+        inventory: opened.inventory,
+    };
+    Ok(Loaded {
+        document: opened.document,
+        stored_layout: opened.stored_layout,
+        origin,
+    })
+}
+
+impl Origin {
+    pub fn write(&self, document: &Document, settled: &SettledLayout) -> Result<(Vec<u8>, SaveReport), String> {
+        match &self.source {
+            Source::Hwp(source) => {
+                doocom_hwp5::write(document, settled, source, &self.inventory).map_err(|error| error.to_string())
+            }
+            Source::Hwpx(source) => {
+                doocom_hwpx::write(document, settled, source, &self.inventory).map_err(|error| error.to_string())
+            }
+        }
+    }
+}
+
+/// 내용이 같은 파일인지 알아보는 값. 스크립트의 `rev`도 이것이다.
+pub fn revision(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// 저장한 바이트를 다시 읽은 문서가 저장하려던 문서와 같은 뜻인가. 다르면 무엇이 다른지 말한다.
+pub fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
+    let saved = load(bytes).map_err(|error| error.to_string())?.document;
+    let count = |document: &Document| document.paragraphs().count();
+    if saved.sections.len() != expected.sections.len() || count(&saved) != count(expected) {
+        return Err("구역이나 문단의 수가 다르다".into());
+    }
+    for ((path, saved), (_, expected)) in saved.paragraphs().zip(expected.paragraphs()) {
+        if !same_meaning(saved, expected) {
+            return Err(format!(
+                "구역 {} 문단 {}의 내용이 다르다",
+                path.section + 1,
+                path.paragraph + 1
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn same_meaning(a: &Paragraph, b: &Paragraph) -> bool {
+    a.units() == b.units()
+        && a.shapes() == b.shapes()
+        && a.inlines().len() == b.inlines().len()
+        && (a.para_shape, a.style, a.breaks) == (b.para_shape, b.style, b.breaks)
+}

@@ -12,6 +12,7 @@ workspace = true
 anyhow = "1"
 cfb = "0.14"
 clap = { version = "4", features = ["derive"] }
+doocom-engine.workspace = true
 doocom-fonts.workspace = true
 doocom-hwp5.workspace = true
 doocom-hwpx.workspace = true

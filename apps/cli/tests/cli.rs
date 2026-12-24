@@ -1,0 +1,260 @@
+//! 사용자가 보는 결과를 실제 명령으로 확인한다: 열기 → 명령 → 저장 → 다시 보기, 출력의 꼴, 종료 코드.
+
+#![allow(clippy::unwrap_used)]
+
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{Cursor, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+use tempfile::TempDir;
+
+struct Folder(TempDir);
+
+impl Folder {
+    fn new() -> Self {
+        let folder = Folder(tempfile::tempdir().unwrap());
+        fs::write(folder.path("a.hwpx"), hwpx(&["첫 문단", "둘째 문단", "셋째 문단"], "")).unwrap();
+        folder
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.path().join(name)
+    }
+
+    /// 종료 코드와 표준 출력의 JSON
+    fn doocom(&self, args: &[&str], input: &str) -> (i32, Value) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_doocom"))
+            .args(args)
+            .current_dir(self.0.path())
+            .env(
+                "DOOCOM_FONT",
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts/test.ttf"),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        (
+            out.status.code().unwrap(),
+            serde_json::from_str(&text).unwrap_or(Value::String(text)),
+        )
+    }
+
+    fn rev(&self, file: &str) -> String {
+        self.doocom(&["inspect", file], "").1["rev"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn texts(&self, file: &str) -> Vec<String> {
+        let (_, value) = self.doocom(&["inspect", file, "--part", "text"], "");
+        value["paragraphs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["text"].as_str().unwrap().to_owned())
+            .collect()
+    }
+}
+
+fn hwpx(paragraphs: &[&str], manifest: &str) -> Vec<u8> {
+    let space = r#"xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph""#;
+    let body: String = paragraphs
+        .iter()
+        .map(|text| format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#))
+        .collect();
+    let content = r#"<package><manifest><item id="s" href="Contents/section0.xml"/></manifest><spine><itemref idref="s"/></spine></package>"#;
+    let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
+    for (name, text) in [
+        ("mimetype", "application/hwp+zip"),
+        ("Contents/header.xml", "<head/>"),
+        ("Contents/section0.xml", &format!("<sec {space}>{body}</sec>")),
+        ("Contents/content.hpf", content),
+        ("META-INF/manifest.xml", &format!("<manifest>{manifest}</manifest>")),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+fn insert(rev: &str, at: &str, text: &str) -> String {
+    json!({ "rev": rev, "ops": [{ "do": "text.insert", "with": { "at": at, "text": text } }] }).to_string()
+}
+
+#[test]
+fn 요약에서_시작해_고치고_저장한_결과를_다시_본다() {
+    let f = Folder::new();
+    let (code, summary) = f.doocom(&["inspect", "a.hwpx"], "");
+    assert_eq!(
+        (code, &summary["format"], &summary["paragraphs"]),
+        (0, &json!("hwpx"), &json!(3))
+    );
+    let (code, found) = f.doocom(&["inspect", "a.hwpx", "--query", "둘째"], "");
+    let at = found["paragraphs"][0]["at"].as_str().unwrap();
+    assert_eq!((code, at), (0, "s1/p2"));
+
+    let script = insert(summary["rev"].as_str().unwrap(), at, " 끝\n새 문단");
+    let (code, result) = f.doocom(&["run", "a.hwpx", "--script", "-", "--out", "b.hwpx"], &script);
+    assert_eq!(
+        (code, &result["changed"], &result["saved"]),
+        (0, &json!(["s1/p2", "s1/p3"]), &json!("b.hwpx"))
+    );
+    assert_eq!(result["save"]["lost"], json!([]));
+    assert_eq!(f.texts("b.hwpx"), ["첫 문단", "둘째 문단 끝", "새 문단", "셋째 문단"]);
+    assert_eq!(
+        result["rev"].as_str().unwrap(),
+        f.rev("b.hwpx"),
+        "이어서 고칠 때 쓸 rev를 준다"
+    );
+    assert_eq!(f.texts("a.hwpx").len(), 3, "원본은 그대로다");
+}
+
+#[test]
+fn 긴_문서는_잘라서_주고_이어_읽을_곳을_알려_준다() {
+    let f = Folder::new();
+    let (_, first) = f.doocom(&["inspect", "a.hwpx", "--part", "text", "--limit", "2"], "");
+    assert_eq!(
+        (first["paragraphs"].as_array().unwrap().len(), &first["next"]),
+        (2, &json!("s1/p3"))
+    );
+    let (_, rest) = f.doocom(&["inspect", "a.hwpx", "--cursor", "s1/p3"], "");
+    assert_eq!(
+        (&rest["paragraphs"][0]["text"], &rest["next"]),
+        (&json!("셋째 문단"), &Value::Null)
+    );
+    let (_, one) = f.doocom(&["inspect", "a.hwpx", "--at", "s1/p1"], "");
+    assert_eq!(
+        (one["paragraphs"].as_array().unwrap().len(), &one["next"]),
+        (1, &Value::Null)
+    );
+}
+
+#[test]
+fn 실행만_해_보거나_원본에_저장한다() {
+    let f = Folder::new();
+    let before = fs::read(f.path("a.hwpx")).unwrap();
+    let script = insert(&f.rev("a.hwpx"), "s1/p1@0", "!");
+    let (code, dry) = f.doocom(&["run", "a.hwpx", "--script", "-", "--dry-run"], &script);
+    assert_eq!(
+        (code, &dry["saved"], &dry["changed"]),
+        (0, &Value::Null, &json!(["s1/p1"]))
+    );
+    assert_eq!(fs::read(f.path("a.hwpx")).unwrap(), before);
+    fs::write(f.path("s.json"), &script).unwrap();
+    assert_eq!(
+        f.doocom(&["run", "a.hwpx", "--script", "s.json", "--in-place"], "").0,
+        0
+    );
+    assert_eq!(f.texts("a.hwpx")[0], "!첫 문단");
+    let (code, stale) = f.doocom(&["run", "a.hwpx", "--script", "s.json", "--in-place"], "");
+    assert_eq!(code, 1, "rev가 낡았다: {stale}");
+    assert_eq!(f.texts("a.hwpx")[0], "!첫 문단");
+}
+
+#[test]
+fn 종료_코드가_실패의_이유를_나눈다() {
+    let f = Folder::new();
+    let good = insert(&f.rev("a.hwpx"), "s1/p1", "!");
+    let bad_address = insert(&f.rev("a.hwpx"), "s1/p9", "!");
+    fs::write(f.path("exists.hwpx"), "소중한 것").unwrap();
+    fs::write(f.path("locked.hwpx"), hwpx(&["가"], "<encryption-data/>")).unwrap();
+    fs::write(f.path("note.txt"), "글").unwrap();
+    let out = ["--out", "exists.hwpx"];
+    let run = |file, rest: &[&str]| {
+        [&["run", file, "--script", "-"], rest]
+            .concat()
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let cases: [(Vec<String>, &str, i32, &str, &str); 12] = [
+        (vec!["inspect".into()], "", 2, "usage", "FILE"),
+        (
+            vec!["inspect".into(), "a.hwpx".into(), "--at".into(), "p1".into()],
+            "",
+            2,
+            "usage",
+            "s1/p12",
+        ),
+        (
+            vec!["commands".into(), "text.nope".into()],
+            "",
+            2,
+            "usage",
+            "text.insert",
+        ),
+        (run("a.hwpx", &[]), &good, 2, "usage", "--dry-run"),
+        (run("a.hwpx", &["--dry-run"]), "{", 2, "usage", "run --help"),
+        (run("none.hwpx", &["--dry-run"]), &good, 1, "failed", "none.hwpx"),
+        (vec!["inspect".into(), "note.txt".into()], "", 1, "failed", "hwpx"),
+        (
+            vec!["inspect".into(), "a.hwpx".into(), "--at".into(), "s1/p9".into()],
+            "",
+            1,
+            "failed",
+            "s1/p9",
+        ),
+        (run("a.hwpx", &["--dry-run"]), &bad_address, 1, "failed", "1번째 명령"),
+        (run("a.hwpx", &out), &good, 3, "save-refused", "--overwrite"),
+        (
+            run("a.hwpx", &["--out", "./a.hwpx"]),
+            &good,
+            3,
+            "save-refused",
+            "--in-place",
+        ),
+        (vec!["inspect".into(), "locked.hwpx".into()], "", 4, "password", "암호"),
+    ];
+    for (args, input, code, kind, message) in cases {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (actual, value) = f.doocom(&args, input);
+        assert_eq!(
+            (actual, &value["error"]["kind"]),
+            (code, &json!(kind)),
+            "{args:?}: {value}"
+        );
+        let text = value["error"]["message"].as_str().unwrap();
+        assert!(text.contains(message), "{args:?}: `{message}`가 없다: {text}");
+    }
+    assert_eq!(fs::read_to_string(f.path("exists.hwpx")).unwrap(), "소중한 것");
+    assert_eq!(
+        f.doocom(
+            &["run", "a.hwpx", "--script", "-", "--out", "exists.hwpx", "--overwrite"],
+            &good
+        )
+        .0,
+        0
+    );
+}
+
+#[test]
+fn 도움말만_읽고_스크립트를_쓸_수_있다() {
+    let f = Folder::new();
+    let (code, list) = f.doocom(&["commands"], "");
+    assert_eq!(code, 0);
+    let (_, help) = f.doocom(&["run", "--help"], "");
+    let help = help.as_str().unwrap();
+    for command in list["commands"].as_array().unwrap() {
+        let id = command["id"].as_str().unwrap();
+        assert!(help.contains(id), "run --help에 {id}가 없다");
+        let (_, detail) = f.doocom(&["commands", id], "");
+        assert!(
+            detail["params"]["properties"].is_object() && detail["example"]["do"] == id,
+            "{detail}"
+        );
+    }
+    for word in ["rev", "ops", "\"do\"", "\"with\""] {
+        assert!(help.contains(word), "run --help에 {word}가 없다");
+    }
+    let (_, found) = f.doocom(&["commands", "--search", "지우"], "");
+    assert_eq!(found["commands"].as_array().unwrap().len(), 1);
+    assert!(f.doocom(&["--version"], "").1.as_str().unwrap().contains("0.1.0"));
+}

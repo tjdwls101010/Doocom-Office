@@ -1,0 +1,86 @@
+use crate::{
+    address::Address,
+    edit::Draft,
+    registry::{CommandError, find},
+    session::{Session, apply, changed},
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use thiserror::Error;
+
+/// 한 묶음으로 실행할 명령들. 하나라도 실패하면 아무것도 바뀌지 않는다.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Script {
+    /// `inspect`가 준 `rev`. 그사이 파일이 바뀌었으면 주소가 다른 문단을 가리키므로 실행하지 않는다.
+    pub rev: String,
+    /// 차례로 실행할 명령. 주소는 모두 문서를 연 시점의 것이고, 앞 명령이 문단을 늘리거나 줄여도 다시 계산하지 않는다.
+    pub ops: Vec<Operation>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Operation {
+    /// 명령 이름
+    #[serde(rename = "do")]
+    pub command: String,
+    /// 그 명령의 인자. 꼴은 `doocom commands 이름`이 알려 준다.
+    pub with: Value,
+}
+
+#[derive(Debug, Error)]
+pub enum ScriptError {
+    #[error(
+        "파일이 스크립트를 만들 때와 다르다. `doocom inspect`로 지금 내용과 새 rev를 받아 주소를 확인한다. 지금 rev: {now}"
+    )]
+    StaleRevision { now: String },
+    #[error("{index}번째 명령 `{command}`: {source}")]
+    Command {
+        index: usize,
+        command: String,
+        source: CommandError,
+    },
+}
+
+#[derive(Debug, Serialize)]
+pub struct ScriptOutcome {
+    pub pages_before: usize,
+    pub pages_after: usize,
+    /// 내용이 바뀌거나 새로 생긴 문단. 저장한 파일에서의 주소다.
+    pub changed: Vec<Address>,
+}
+
+impl Session {
+    /// 스크립트를 실행한다. 되돌리기 한 번으로 묶인다.
+    pub fn run_script(&mut self, script: Script) -> Result<ScriptOutcome, ScriptError> {
+        if script.rev != self.revision() {
+            return Err(ScriptError::StaleRevision {
+                now: self.revision().to_owned(),
+            });
+        }
+        let pages_before = self.pages().iter().len();
+        let original = self.document().clone();
+        let mut draft = Draft::new(&original);
+        let mut done = vec![];
+        let mut caret = self.caret().clone();
+        for (index, operation) in script.ops.into_iter().enumerate() {
+            let start = draft.steps.len();
+            let result = find(&operation.command)
+                .and_then(|command| apply(command, &mut draft, &original, &done, operation.with));
+            caret = result.map_err(|source| ScriptError::Command {
+                index: index + 1,
+                command: operation.command.clone(),
+                source,
+            })?;
+            done.push(start..draft.steps.len());
+        }
+        let changed = changed(&draft);
+        self.adopt(draft, caret, None);
+        Ok(ScriptOutcome {
+            pages_before,
+            pages_after: self.pages().iter().len(),
+            changed,
+        })
+    }
+}

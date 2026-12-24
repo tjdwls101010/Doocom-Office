@@ -5,5 +5,24 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[dependencies]
+doocom-fonts.workspace = true
+doocom-geom.workspace = true
+doocom-hwp5.workspace = true
+doocom-hwpx.workspace = true
+doocom-layout.workspace = true
+doocom-model.workspace = true
+rustix = { version = "1", features = ["fs"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+thiserror = "2"
+unicode-segmentation = "1"
+
+[dev-dependencies]
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
 [lints]
 workspace = true

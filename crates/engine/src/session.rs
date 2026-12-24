@@ -1,0 +1,576 @@
+use crate::{
+    address::Address,
+    edit::{Draft, Moved, Side, map_through},
+    files::{self, FileFormat, OpenError, Origin},
+    history::{History, Moment},
+    registry::{self, CommandError, CommandInfo, Context, Outcome},
+    save_guard::{self, Expect, SaveError},
+};
+use doocom_fonts::Fonts;
+use doocom_layout::{Composing, Layouter, Pages};
+use doocom_model::{
+    document::Document,
+    position::{ParagraphPath, Position},
+    save::SaveReport,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    ops::Range,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use unicode_segmentation::UnicodeSegmentation;
+
+/// 연 문서 하나. 문서를 바꾸는 유일한 통로다.
+///
+/// 조합 중인 글자는 문서에 넣지 않고 따로 들고 있다가 조판에만 얹는다. 확정되면 그때 명령 하나로 들어가므로, 조합하는 동안에는 되돌리기 기록이 생기지 않는다.
+pub struct Session {
+    document: Document,
+    /// 마지막으로 열거나 저장한 내용
+    saved: Document,
+    origin: Origin,
+    path: Option<PathBuf>,
+    revision: String,
+    layouter: Layouter,
+    pages: Option<Pages>,
+    history: History,
+    /// 선택의 처음. 커서와 같으면 선택이 없다.
+    anchor: Position,
+    caret: Position,
+    composing: Option<String>,
+    /// 위아래로 움직일 때 지키는 가로 위치
+    column: Option<f64>,
+}
+
+/// 커서를 움직이는 방법
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion {
+    Left,
+    Right,
+    Up,
+    Down,
+    LineStart,
+    LineEnd,
+    DocumentStart,
+    DocumentEnd,
+}
+
+impl Session {
+    pub fn open(path: &Path, fonts: Fonts) -> Result<Session, OpenError> {
+        let mut session = Session::from_bytes(&std::fs::read(path)?, fonts)?;
+        session.path = Some(path.to_owned());
+        Ok(session)
+    }
+
+    pub fn from_bytes(bytes: &[u8], fonts: Fonts) -> Result<Session, OpenError> {
+        let loaded = files::load(bytes)?;
+        let start = first_text(&loaded.document);
+        Ok(Session {
+            saved: loaded.document.clone(),
+            document: loaded.document,
+            origin: loaded.origin,
+            path: None,
+            revision: files::revision(bytes),
+            layouter: Layouter::new(loaded.stored_layout, fonts),
+            pages: None,
+            history: History::default(),
+            anchor: start.clone(),
+            caret: start,
+            composing: None,
+            column: None,
+        })
+    }
+
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+
+    pub fn format(&self) -> FileFormat {
+        self.origin.format
+    }
+
+    /// 마지막으로 열거나 저장한 파일 내용의 해시
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+
+    pub fn is_modified(&self) -> bool {
+        self.document != self.saved
+    }
+
+    /// 지금 문서의 배치. 조합 중인 글자도 들어 있다.
+    pub fn pages(&mut self) -> &Pages {
+        let composing = self.composing.clone().map(|text| Composing {
+            at: self.caret.clone(),
+            text,
+        });
+        let (layouter, document) = (&mut self.layouter, &self.document);
+        self.pages
+            .get_or_insert_with(|| layouter.layout(document, composing.as_ref()))
+    }
+
+    // ---- 명령 ----
+
+    /// 등록된 명령을 실행한다. 실패하거나 패닉이 나면 문서는 실행 전 그대로다.
+    pub fn run(&mut self, id: &str, params: Value) -> Result<Outcome, CommandError> {
+        let command = registry::find(id)?;
+        self.commit_composing();
+        let mut draft = Draft::new(&self.document);
+        let caret = apply(command, &mut draft, &self.document, &[], params)?;
+        let outcome = Outcome {
+            caret: caret.clone().into(),
+            changed: changed(&draft),
+        };
+        self.adopt(draft, caret, None);
+        self.history.seal();
+        Ok(outcome)
+    }
+
+    /// 여러 명령으로 만든 변화를 되돌리기 한 번으로 받아들인다.
+    pub(crate) fn adopt(&mut self, draft: Draft, caret: Position, typed_at: Option<Duration>) {
+        if draft.document != self.document {
+            let before = Moment {
+                document: self.document.clone(),
+                caret: self.caret.clone(),
+            };
+            let after = Moment {
+                document: draft.document.clone(),
+                caret: caret.clone(),
+            };
+            self.history.record(before, after, typed_at);
+            self.document = draft.document;
+        }
+        self.place_caret(caret);
+        self.pages = None;
+    }
+
+    // ---- 되돌리기 ----
+
+    pub fn undo(&mut self) -> bool {
+        self.composing = None;
+        let moment = self.history.undo();
+        self.restore(moment)
+    }
+
+    pub fn redo(&mut self) -> bool {
+        self.composing = None;
+        let moment = self.history.redo();
+        self.restore(moment)
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    fn restore(&mut self, moment: Option<Moment>) -> bool {
+        let Some(moment) = moment else { return false };
+        self.document = moment.document;
+        self.place_caret(moment.caret);
+        self.pages = None;
+        true
+    }
+
+    // ---- 글자 입력 ----
+
+    /// 확정된 글자를 커서에 넣는다. 선택이 있으면 바꿔 넣는다. `when`은 앱이 켜진 뒤로 흐른 시간이다.
+    ///
+    /// 이어서 친 글자는 되돌리기 한 번으로 묶이고, 커서 이동·다른 명령·줄바꿈·1초 이상 쉼에서 끊긴다.
+    pub fn type_text(&mut self, text: &str, when: Duration) -> Result<(), CommandError> {
+        self.composing = None;
+        self.pages = None;
+        self.edit_at_caret(text, when)?;
+        if text.contains(['\n', '\r']) {
+            self.history.seal();
+        }
+        Ok(())
+    }
+
+    /// 입력기가 조합하고 있는 글자를 바꾼다. 빈 글이면 조합을 버린다. 문서와 되돌리기 기록은 바뀌지 않는다.
+    ///
+    /// 선택이 있으면 조합이 시작될 때 선택한 글을 지운다. 이 삭제는 뒤에 확정되는 글과 함께 되돌려진다.
+    pub fn set_composing(&mut self, text: &str, when: Duration) -> Result<(), CommandError> {
+        if !text.is_empty() && self.composing.is_none() {
+            if self.selection().is_some() {
+                self.edit_at_caret("", when)?;
+            }
+            // 넣을 수 없는 곳에서 조합을 받으면 확정할 때 글자가 사라진다. 시작할 때 거절한다.
+            let params = json!({ "at": Address::from(self.caret.clone()), "text": text });
+            apply(
+                registry::find("text.insert")?,
+                &mut Draft::new(&self.document),
+                &self.document,
+                &[],
+                params,
+            )?;
+        }
+        self.composing = (!text.is_empty()).then(|| text.to_owned());
+        self.pages = None;
+        Ok(())
+    }
+
+    pub fn composing(&self) -> Option<&str> {
+        self.composing.as_deref()
+    }
+
+    /// 조합 중이던 글자를 그대로 확정한다. 다른 곳을 누르거나 창을 떠날 때 부른다.
+    pub fn commit_composing(&mut self) {
+        if let Some(text) = self.composing.take() {
+            self.pages = None;
+            // 이 자리에 넣을 수 있다는 것은 조합을 시작할 때 확인했다.
+            let _ = self.edit_at_caret(&text, Duration::ZERO);
+            self.history.seal();
+        }
+    }
+
+    pub fn delete_backward(&mut self) -> Result<(), CommandError> {
+        self.delete_toward(Motion::Left)
+    }
+
+    pub fn delete_forward(&mut self) -> Result<(), CommandError> {
+        self.delete_toward(Motion::Right)
+    }
+
+    fn delete_toward(&mut self, motion: Motion) -> Result<(), CommandError> {
+        self.commit_composing();
+        if self.selection().is_none() {
+            let other = self.target(motion);
+            if other == self.caret {
+                return Ok(());
+            }
+            self.anchor = other;
+        }
+        let result = self.edit_at_caret("", Duration::ZERO);
+        if result.is_err() {
+            self.anchor = self.caret.clone();
+        }
+        self.history.seal();
+        result
+    }
+
+    /// 선택한 글을 `text`로 바꾼다.
+    fn edit_at_caret(&mut self, text: &str, when: Duration) -> Result<(), CommandError> {
+        let mut draft = Draft::new(&self.document);
+        let mut caret = self.caret.clone();
+        let mut done = vec![];
+        if let Some(selected) = self.selection() {
+            let params = json!({ "from": Address::from(selected.start.clone()), "to": Address::from(selected.end) });
+            caret = apply(
+                registry::find("text.delete")?,
+                &mut draft,
+                &self.document,
+                &done,
+                params,
+            )?;
+            done.push(0..draft.steps.len());
+        }
+        if !text.is_empty() {
+            // 지운 뒤의 자리에 넣어야 하므로 지운 문서를 기준으로 다시 시작한다.
+            let base = draft.document.clone();
+            let mut second = Draft::new(&base);
+            let params = json!({ "at": Address::from(caret), "text": text });
+            caret = apply(registry::find("text.insert")?, &mut second, &base, &[], params)?;
+            draft.document = second.document;
+            draft.steps.extend(second.steps);
+        }
+        self.adopt(draft, caret, Some(when));
+        Ok(())
+    }
+
+    // ---- 커서와 선택 ----
+
+    pub fn caret(&self) -> &Position {
+        &self.caret
+    }
+
+    /// 선택한 범위. 문서 순서대로다.
+    pub fn selection(&self) -> Option<Range<Position>> {
+        match self.anchor.cmp(&self.caret) {
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Less => Some(self.anchor.clone()..self.caret.clone()),
+            std::cmp::Ordering::Greater => Some(self.caret.clone()..self.anchor.clone()),
+        }
+    }
+
+    /// 커서를 옮긴다. `extend`면 선택을 늘린다. 문서에 없는 자리는 가장 가까운 자리로 고친다.
+    pub fn move_to(&mut self, position: Position, extend: bool) {
+        self.commit_composing();
+        self.history.seal();
+        self.column = None;
+        let position = self.nearest(position);
+        if !extend {
+            self.anchor = position.clone();
+        }
+        self.caret = position;
+    }
+
+    pub fn move_caret(&mut self, motion: Motion, extend: bool) {
+        self.commit_composing();
+        self.history.seal();
+        // 선택이 있을 때 좌우 화살표는 선택의 끝으로 간다.
+        let collapse = match (motion, self.selection()) {
+            (Motion::Left, Some(selected)) if !extend => Some(selected.start),
+            (Motion::Right, Some(selected)) if !extend => Some(selected.end),
+            _ => None,
+        };
+        let vertical = matches!(motion, Motion::Up | Motion::Down);
+        let column = self.column;
+        let target = collapse.unwrap_or_else(|| self.target(motion));
+        let kept = self.column;
+        self.move_to(target, extend);
+        self.column = if vertical { kept.or(column) } else { None };
+    }
+
+    pub fn select_all(&mut self) {
+        self.move_to(first_text(&self.document), false);
+        self.move_to(self.document_end(), true);
+    }
+
+    fn target(&mut self, motion: Motion) -> Position {
+        let caret = self.caret.clone();
+        let paragraph = |path: &ParagraphPath| self.document.paragraph(path).cloned();
+        let Some(here) = paragraph(&caret.path) else {
+            return caret;
+        };
+        match motion {
+            Motion::Left if caret.offset > 0 => Position {
+                offset: previous_boundary(here.units(), caret.offset),
+                path: caret.path,
+            },
+            Motion::Left => self.neighbor(&caret.path, false).unwrap_or(caret),
+            Motion::Right if caret.offset < here.len() => Position {
+                offset: next_boundary(here.units(), caret.offset),
+                path: caret.path,
+            },
+            Motion::Right => self.neighbor(&caret.path, true).unwrap_or(caret),
+            Motion::DocumentStart => first_text(&self.document),
+            Motion::DocumentEnd => self.document_end(),
+            Motion::Up | Motion::Down | Motion::LineStart | Motion::LineEnd => {
+                self.line_target(motion, &caret).unwrap_or(caret)
+            }
+        }
+    }
+
+    /// 바로 앞이나 뒤 문단의 가까운 끝
+    fn neighbor(&self, path: &ParagraphPath, forward: bool) -> Option<Position> {
+        let all: Vec<ParagraphPath> = self.document.paragraphs().map(|(path, _)| path).collect();
+        let at = all.iter().position(|known| known == path)?;
+        let path = all.get(if forward { at + 1 } else { at.checked_sub(1)? })?.clone();
+        let offset = if forward {
+            0
+        } else {
+            self.document.paragraph(&path)?.len()
+        };
+        Some(Position { path, offset })
+    }
+
+    fn line_target(&mut self, motion: Motion, caret: &Position) -> Option<Position> {
+        let column = self.column;
+        let pages = self.pages().clone();
+        let place = pages.caret(caret)?;
+        let page = pages.iter().nth(place.page)?;
+        let holds = |line: &&doocom_layout::PageLine| {
+            line.path == caret.path && line.line.start <= caret.offset && (caret.offset < line.end || line.last)
+        };
+        match motion {
+            Motion::LineStart | Motion::LineEnd => {
+                let line = page.lines().iter().find(holds)?;
+                let paragraph = self.document.paragraph(&caret.path)?;
+                let offset = if motion == Motion::LineStart {
+                    line.line.start
+                } else if line.last {
+                    line.end
+                } else {
+                    // 줄 끝의 자리는 다음 줄의 처음과 같은 자리라서, 마지막 글자의 앞에 둔다.
+                    previous_boundary(paragraph.units(), line.end).max(line.line.start)
+                };
+                Some(Position {
+                    path: caret.path.clone(),
+                    offset,
+                })
+            }
+            _ => {
+                let x = column.unwrap_or(place.x);
+                self.column = Some(x);
+                let up = motion == Motion::Up;
+                let current = page.lines().iter().position(|line| holds(&line))?;
+                let same_page = if up {
+                    current.checked_sub(1)
+                } else {
+                    Some(current + 1).filter(|n| *n < page.lines().len())
+                };
+                let (page, line) = match same_page {
+                    Some(line) => (place.page, line),
+                    None => {
+                        let page = if up { place.page.checked_sub(1)? } else { place.page + 1 };
+                        let lines = pages.iter().nth(page)?.lines().len();
+                        (page, if up { lines.checked_sub(1)? } else { 0 })
+                    }
+                };
+                let target = pages.iter().nth(page)?;
+                let line = target.lines().get(line)?;
+                let setup = target.setup();
+                let y = f64::from((setup.top + setup.header + line.line.top).0) + 1.0;
+                pages.hit(page, x, y)
+            }
+        }
+    }
+
+    fn document_end(&self) -> Position {
+        let last = self.document.paragraphs().last();
+        last.map_or(self.caret.clone(), |(path, paragraph)| Position {
+            path,
+            offset: paragraph.len(),
+        })
+    }
+
+    fn place_caret(&mut self, caret: Position) {
+        let caret = self.nearest(caret);
+        self.anchor = caret.clone();
+        self.caret = caret;
+        self.column = None;
+    }
+
+    fn nearest(&self, position: Position) -> Position {
+        let Some(paragraph) = self.document.paragraph(&position.path) else {
+            return self.document_end();
+        };
+        let mut offset = position.offset.min(paragraph.len());
+        while !paragraph.is_boundary(offset) {
+            offset -= 1;
+        }
+        Position {
+            path: position.path,
+            offset,
+        }
+    }
+
+    // ---- 저장 ----
+
+    /// 연 파일에 저장한다. 잃는 것이 있으면 `allow_loss`가 아닌 한 저장하지 않고 무엇을 잃는지 알린다.
+    pub fn save(&mut self, allow_loss: bool) -> Result<SaveReport, SaveError> {
+        let path = self.path.clone().ok_or(SaveError::NoPath)?;
+        let revision = self.revision.clone();
+        self.save_with(&path, Expect::Revision(&revision), allow_loss)
+    }
+
+    /// 다른 곳에 같은 형식으로 저장하고, 이후로는 그 파일을 편집하는 것으로 본다.
+    pub fn save_as(&mut self, path: &Path, overwrite: bool, allow_loss: bool) -> Result<SaveReport, SaveError> {
+        let expect = if overwrite { Expect::Anything } else { Expect::Nothing };
+        let report = self.save_with(path, expect, allow_loss)?;
+        self.path = Some(path.to_owned());
+        Ok(report)
+    }
+
+    /// 저장했을 때의 바이트와 보고. 디스크에는 쓰지 않는다.
+    pub fn to_bytes(&mut self) -> Result<(Vec<u8>, SaveReport), SaveError> {
+        self.commit_composing();
+        let settled = self.pages().settled().clone();
+        self.origin
+            .write(&self.document, &settled)
+            .map_err(SaveError::Verification)
+    }
+
+    fn save_with(&mut self, path: &Path, expect: Expect<'_>, allow_loss: bool) -> Result<SaveReport, SaveError> {
+        let (bytes, report) = self.to_bytes()?;
+        if !report.lost.is_empty() && !allow_loss {
+            return Err(SaveError::WouldLose(report.lost));
+        }
+        let result = save_guard::save(path, &bytes, expect, |written| {
+            files::check_saved(written, &self.document)
+        });
+        // 저장하는 순간에 다른 프로그램이 끼어든 경우에도 우리 문서는 저장됐다.
+        if matches!(result, Ok(()) | Err(SaveError::ChangedDuringSave { .. })) {
+            self.revision = files::revision(&bytes);
+            self.saved = self.document.clone();
+        }
+        result.map(|()| report)
+    }
+}
+
+/// 명령 하나를 초안에 적용한다. 실패하거나 패닉이 나면 초안은 버려야 한다.
+pub(crate) fn apply(
+    command: &CommandInfo,
+    draft: &mut Draft,
+    original: &Document,
+    done: &[Range<usize>],
+    params: Value,
+) -> Result<Position, CommandError> {
+    let run = AssertUnwindSafe(|| command.run(&mut Context { draft, original, done }, params));
+    catch_unwind(run).unwrap_or_else(|panic| {
+        let reason = panic
+            .downcast_ref::<&str>()
+            .map(ToString::to_string)
+            .or_else(|| panic.downcast_ref::<String>().cloned());
+        Err(CommandError::Internal(
+            reason.unwrap_or_else(|| "이유를 알 수 없음".into()),
+        ))
+    })
+}
+
+/// 걸음들이 건드린 문단의 지금 주소
+pub(crate) fn changed(draft: &Draft) -> Vec<Address> {
+    let mut touched = BTreeSet::new();
+    for (index, step) in draft.steps.iter().enumerate() {
+        use crate::edit::Step;
+        let paths = match step {
+            Step::Text { path, .. } | Step::Join { path, .. } => vec![path.clone()],
+            Step::Split { path, .. } => {
+                vec![
+                    path.clone(),
+                    ParagraphPath {
+                        section: path.section,
+                        paragraph: path.paragraph + 1,
+                    },
+                ]
+            }
+            Step::Remove { .. } => vec![],
+        };
+        for path in paths {
+            let start = Position { path, offset: 0 };
+            if let Moved::To(now) = map_through(&draft.steps[index + 1..], &start, Side::Before) {
+                touched.insert(now.path);
+            }
+        }
+    }
+    touched.into_iter().map(Address::from).collect()
+}
+
+/// 구역 정보처럼 보이지 않는 것 뒤, 글이 시작하는 자리
+fn first_text(document: &Document) -> Position {
+    use doocom_model::paragraph::{ControlKind, Inline, OBJECT};
+    let path = ParagraphPath {
+        section: 0,
+        paragraph: 0,
+    };
+    let offset = document.paragraph(&path).map_or(0, |paragraph| {
+        let hidden = |inline: &&Inline| {
+            matches!(inline, Inline::Control(c) if matches!(c.kind, ControlKind::SectionStart | ControlKind::Columns))
+        };
+        let controls = paragraph.units().iter().take_while(|unit| **unit == OBJECT).count();
+        paragraph.inlines().iter().take(controls).take_while(hidden).count()
+    });
+    Position { path, offset }
+}
+
+/// 사람이 한 글자로 보는 단위(자소 묶음)로 앞뒤를 찾는다. 가족 이모지는 여러 문자지만 한 글자다.
+fn next_boundary(units: &[u16], at: usize) -> usize {
+    let text = String::from_utf16_lossy(&units[at..]);
+    at + text
+        .graphemes(true)
+        .next()
+        .map_or(1, |cluster| cluster.encode_utf16().count())
+}
+
+fn previous_boundary(units: &[u16], at: usize) -> usize {
+    let text = String::from_utf16_lossy(&units[..at]);
+    at - text
+        .graphemes(true)
+        .next_back()
+        .map_or(0, |cluster| cluster.encode_utf16().count())
+}

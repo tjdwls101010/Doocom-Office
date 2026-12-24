@@ -1,0 +1,204 @@
+//! 원칙 7과 글자 입력: 조합 중인 글자는 조판에만 반영되고, 되돌리기 기록은 확정할 때 한 번만 남는다.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::*;
+use doocom_engine::{Motion, Session};
+use doocom_model::position::{ParagraphPath, Position};
+use std::time::Duration;
+
+fn ms(at: u64) -> Duration {
+    Duration::from_millis(at)
+}
+
+fn at(paragraph: usize, offset: usize) -> Position {
+    Position {
+        path: ParagraphPath { section: 0, paragraph },
+        offset,
+    }
+}
+
+/// 화면에 보이는 글. 조합 중인 글자도 들어 있다.
+fn screen(session: &mut Session) -> String {
+    session
+        .pages()
+        .iter()
+        .flat_map(|page| page.glyphs())
+        .map(|glyph| glyph.character)
+        .collect()
+}
+
+/// 2벌식으로 "한글"을 칠 때 입력기가 보내는 차례: 조합이 바뀌다가 다음 글자가 시작될 때 앞 글자가 확정된다.
+fn type_hangul(session: &mut Session, start: u64) {
+    for (step, text) in ["ㅎ", "하", "한"].iter().enumerate() {
+        session.set_composing(text, ms(start + step as u64 * 50)).unwrap();
+    }
+    session.type_text("한", ms(start + 200)).unwrap();
+    for (step, text) in ["ㄱ", "그", "글"].iter().enumerate() {
+        session.set_composing(text, ms(start + 200 + step as u64 * 50)).unwrap();
+    }
+    session.type_text("글", ms(start + 400)).unwrap();
+}
+
+#[test]
+fn 커서는_구역_정보_뒤의_글에서_시작한다() {
+    assert_eq!(*sample().caret(), at(0, 1));
+}
+
+#[test]
+fn 조합하는_동안_글은_밀리지만_문서와_기록은_그대로다() {
+    let mut session = sample();
+    session.move_to(at(1, 1), false);
+    let before = session.document().clone();
+    session.set_composing("ㅎ", ms(0)).unwrap();
+    session.set_composing("한", ms(50)).unwrap();
+    assert_eq!(screen(&mut session), "가나다라한마바표 사아자");
+    assert!(*session.document() == before && !session.can_undo());
+    // 마지막 자모까지 지우면 조합이 사라진다.
+    session.set_composing("", ms(100)).unwrap();
+    assert_eq!(screen(&mut session), "가나다라마바표 사아자");
+    assert!(!session.can_undo() && !session.is_modified());
+}
+
+#[test]
+fn 이어서_친_한글은_되돌리기_한_번이다() {
+    let mut session = sample();
+    session.move_to(at(1, 1), false);
+    type_hangul(&mut session, 0);
+    assert_eq!(texts(&session)[1], "라한글마바");
+    assert_eq!(*session.caret(), at(1, 3));
+    assert!(session.undo());
+    assert!(!session.is_modified() && !session.can_undo());
+    assert_eq!(*session.caret(), at(1, 1));
+    assert!(session.redo());
+    assert_eq!((texts(&session)[1].as_str(), session.caret().offset), ("라한글마바", 3));
+}
+
+#[test]
+fn 쉬거나_움직이거나_줄을_바꾸면_기록이_나뉜다() {
+    let undo_count = |act: &dyn Fn(&mut Session)| {
+        let mut session = sample();
+        session.move_to(at(1, 3), false);
+        session.type_text("a", ms(0)).unwrap();
+        act(&mut session);
+        session.type_text("b", ms(1500)).unwrap();
+        session.type_text("c", ms(1600)).unwrap();
+        std::iter::from_fn(|| session.undo().then_some(())).count()
+    };
+    assert_eq!(undo_count(&|_| {}), 2, "1초 넘게 쉼");
+    assert_eq!(undo_count(&|s| s.type_text("d", ms(900)).unwrap()), 1);
+    let moved = |s: &mut Session| {
+        s.type_text("d", ms(900)).unwrap();
+        s.move_caret(Motion::Left, false);
+        s.move_caret(Motion::Right, false);
+    };
+    assert_eq!(undo_count(&moved), 2);
+    assert_eq!(undo_count(&|s| s.type_text("\n", ms(900)).unwrap()), 2);
+}
+
+#[test]
+fn 조합_중에_다른_곳을_누르면_그_자리에서_확정된다() {
+    let mut session = sample();
+    session.move_to(at(1, 0), false);
+    session.set_composing("한", ms(0)).unwrap();
+    session.move_to(at(3, 1), false);
+    assert_eq!((texts(&session)[1].as_str(), session.composing()), ("한라마바", None));
+    assert_eq!(*session.caret(), at(3, 1));
+    session.move_to(at(1, 0), false);
+    session.set_composing("글", ms(0)).unwrap();
+    session.select_all();
+    assert_eq!(texts(&session)[1], "글한라마바");
+    assert_eq!(session.selection().unwrap(), at(0, 1)..at(3, 3));
+}
+
+#[test]
+fn 선택한_글_위에서_조합하면_바꿔_치고_한_번에_되돌린다() {
+    let mut session = sample();
+    session.move_to(at(1, 0), false);
+    session.move_to(at(1, 2), true);
+    session.set_composing("ㅎ", ms(0)).unwrap();
+    assert_eq!(screen(&mut session), "가나다ㅎ바표 사아자");
+    session.type_text("하", ms(100)).unwrap();
+    assert_eq!(texts(&session)[1], "하바");
+    assert!(session.undo());
+    assert!(!session.is_modified());
+}
+
+#[test]
+fn 고칠_수_없는_곳에서는_조합을_시작하지_않는다() {
+    let mut session = sample();
+    session.move_to(at(2, 1), false);
+    assert!(session.set_composing("ㅎ", ms(0)).is_err());
+    assert_eq!(session.composing(), None);
+    assert!(session.type_text("a", ms(0)).is_err());
+    assert!(!session.is_modified());
+}
+
+#[test]
+fn 이모지는_한_글자로_움직이고_지운다() {
+    let mut session = sample();
+    session.move_to(at(1, 1), false);
+    // 가족 이모지는 문자 다섯 개가 이어진 한 글자다.
+    session.type_text("👨‍👩‍👧😀", ms(0)).unwrap();
+    let after = session.caret().offset;
+    session.move_caret(Motion::Left, false);
+    session.move_caret(Motion::Left, false);
+    assert_eq!(session.caret().offset, 1);
+    session.set_composing("한", ms(10)).unwrap();
+    session.type_text("한", ms(20)).unwrap();
+    assert_eq!(texts(&session)[1], "라한👨‍👩‍👧😀마바");
+    session.move_to(at(1, after + 1), false);
+    session.delete_backward().unwrap();
+    session.delete_backward().unwrap();
+    assert_eq!(texts(&session)[1], "라한마바");
+}
+
+#[test]
+fn 문단_처음에서_지우면_앞_문단과_이어진다() {
+    let mut session = sample();
+    session.move_to(at(1, 0), false);
+    session.delete_backward().unwrap();
+    assert_eq!(texts(&session)[0], "가나다라마바");
+    assert_eq!(*session.caret(), at(0, 4));
+    session.undo();
+    session.move_to(at(0, 4), false);
+    session.delete_forward().unwrap();
+    assert_eq!(texts(&session)[0], "가나다라마바");
+    // 문서 처음에서는 아무 일도 없다. 구역 정보는 지워지지 않는다.
+    session.move_caret(Motion::DocumentStart, false);
+    assert!(session.delete_backward().is_err());
+    assert_eq!(texts(&session)[0], "가나다라마바");
+    assert_eq!(session.selection(), None);
+}
+
+#[test]
+fn 위아래로는_가로_위치를_지키며_움직인다() {
+    let text = "<hp:t>가나다라마바사아자차카타</hp:t>";
+    let bytes = hwpx(&[(text, &[]), ("<hp:t>가</hp:t>", &[]), (text, &[])]);
+    let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+    session.move_to(at(0, 6), false); // 첫 줄 다섯 글자 뒤(구역 정보가 한 자리)
+    let mut offsets = vec![];
+    for _ in 0..4 {
+        session.move_caret(Motion::Down, false);
+        offsets.push((session.caret().path.paragraph, session.caret().offset));
+    }
+    // 둘째 줄은 두 글자, 가운데 문단은 한 글자뿐이라 끝에 섰다가, 긴 줄에서 다섯 글자 자리로 돌아온다.
+    assert_eq!(offsets, [(0, 13), (1, 1), (2, 5), (2, 12)]);
+    session.move_caret(Motion::LineStart, true);
+    assert_eq!(session.selection().unwrap(), at(2, 10)..at(2, 12));
+}
+
+#[test]
+fn 조합_중에_명령을_실행하면_먼저_확정된다() {
+    let mut session = sample();
+    session.move_to(at(1, 3), false);
+    session.set_composing("한", ms(0)).unwrap();
+    session
+        .run("text.insert", serde_json::json!({ "at": "s1/p4", "text": "!" }))
+        .unwrap();
+    assert_eq!(texts(&session)[1..], ["라마바한", "표 ", "사아자!"]);
+    session.undo();
+    assert_eq!(texts(&session)[1..], ["라마바한", "표 ", "사아자"]);
+}

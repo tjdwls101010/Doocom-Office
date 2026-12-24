@@ -47,6 +47,9 @@ impl Set {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Engine {
+    /// 이 저장소의 엔진
+    Doocom,
+    /// 비교 상대. 준비 방법은 corpus/README.md에 있다.
     Rhwp,
 }
 
@@ -57,7 +60,7 @@ pub struct RunArgs {
     /// --set 대신 쓸 목록 파일
     #[arg(long)]
     list: Option<PathBuf>,
-    #[arg(long, value_enum, default_value = "rhwp", conflicts_with = "engine_command")]
+    #[arg(long, value_enum, default_value = "doocom", conflicts_with = "engine_command")]
     engine: Engine,
     /// --engine 대신 쓸 프로그램
     #[arg(long)]
@@ -126,13 +129,19 @@ pub fn strip_file(input: &Path, output: &Path) -> Result<()> {
 
 pub fn run(args: RunArgs) -> Result<()> {
     let list_file = args.list.clone().unwrap_or_else(|| args.set.file());
-    let engine_command = args.engine_command.clone().unwrap_or_else(|| match args.engine {
-        Engine::Rhwp => ".tmp/rhwp-probe/target/release/rhwp-probe".into(),
-    });
-    if !engine_command.is_file() {
+    let (engine_name, engine_command) = match (&args.engine_command, args.engine) {
+        (Some(command), _) => (
+            command.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+            vec![command.clone()],
+        ),
+        // 우리 엔진도 따로 띄운다. 한 문서의 패닉이나 끝없는 계산이 채점 전체를 멈추지 않게 한다.
+        (None, Engine::Doocom) => ("doocom".into(), vec![std::env::current_exe()?, "probe".into()]),
+        (None, Engine::Rhwp) => ("rhwp".into(), vec![".tmp/rhwp-probe/target/release/rhwp-probe".into()]),
+    };
+    if !engine_command[0].is_file() {
         bail!(
             "엔진 {}이 없다. 만드는 법은 corpus/README.md에 있다",
-            engine_command.display()
+            engine_command[0].display()
         );
     }
     let list = List::read(&list_file)?;
@@ -171,8 +180,8 @@ pub fn run(args: RunArgs) -> Result<()> {
     let summary = summary::summarize(&scored);
     let unreadable = scored.iter().filter(|s| s.pdf_unreadable.is_some()).count();
     let out = args.out.unwrap_or_else(|| {
-        let name = |path: &Path| path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        format!("target/corpus/{}-{}.json", name(&list_file), name(engine.command())).into()
+        let set = list_file.file_stem().unwrap_or_default().to_string_lossy();
+        format!("target/corpus/{set}-{engine_name}.json").into()
     });
     if let Some(parent) = out.parent() {
         fs::create_dir_all(parent)?;

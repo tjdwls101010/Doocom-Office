@@ -1,0 +1,263 @@
+//! `doocom` 명령. 인자를 해석하고 `engine`을 불러 결과를 JSON으로 내보낸다. 무엇을 어떻게 할지는 여기서 정하지 않는다.
+
+mod output;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use doocom_engine::{Address, Script, Session, commands};
+use doocom_fonts::Fonts;
+use output::Failure;
+use serde_json::{Value, json};
+use std::{io::Read, path::PathBuf, process::ExitCode};
+
+#[derive(Parser)]
+#[command(
+    name = "doocom",
+    version = output::version(),
+    about = "한글 문서(hwp, hwpx)를 읽고 고친다. 원본에서 건드리지 않은 부분은 바이트 그대로 남는다.",
+    after_help = "\
+차례: inspect로 요약과 rev를 받고 → inspect --part text로 고칠 곳의 주소를 찾고 → commands로 명령의 인자를 보고 → run으로 실행한다.
+
+출력은 언제나 표준 출력의 JSON 하나다. 실패하면 {\"error\": {\"kind\", \"message\"}}이고 종료 코드가 이유를 나눈다.
+0 성공 · 1 실행 실패 · 2 인자가 틀림 · 3 저장을 거부함(이미 있는 파일, 밖에서 바뀐 파일, 잃는 것이 있음) · 4 암호가 필요함"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// 문서를 바꾸지 않고 들여다본다. --part 없이 부르면 요약만 준다.
+    #[command(after_help = INSPECT_HELP)]
+    Inspect {
+        file: PathBuf,
+        /// 볼 것
+        #[arg(long, value_enum)]
+        part: Option<Part>,
+        /// 이 문단 하나만 본다. 예: s1/p12
+        #[arg(long, conflicts_with_all = ["cursor", "query"])]
+        at: Option<Address>,
+        /// 이 말이 든 문단만 본다.
+        #[arg(long)]
+        query: Option<String>,
+        /// 앞 결과의 next. 거기서부터 이어 읽는다.
+        #[arg(long)]
+        cursor: Option<Address>,
+        /// 한 번에 볼 문단의 수
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+    /// 문서를 고치는 명령의 목록. 이름을 주면 그 명령의 인자 스키마와 예를 준다.
+    Commands {
+        name: Option<String>,
+        /// 이름과 설명에 이 말이 든 명령만
+        #[arg(long)]
+        search: Option<String>,
+    },
+    /// 스크립트의 명령들을 한 묶음으로 실행한다. 하나라도 실패하면 아무것도 저장하지 않는다.
+    #[command(after_long_help = script_help())]
+    Run {
+        file: PathBuf,
+        /// 스크립트 파일. `-`면 표준 입력에서 읽는다.
+        #[arg(long)]
+        script: String,
+        #[command(flatten)]
+        target: Target,
+        /// --out의 파일이 이미 있어도 덮어쓴다.
+        #[arg(long, requires = "out")]
+        overwrite: bool,
+        /// 저장하면 잃는 것이 있어도 저장한다. 무엇을 잃는지는 이 옵션 없이 실행하면 알려 준다.
+        #[arg(long)]
+        allow_loss: bool,
+    },
+}
+
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct Target {
+    /// 결과를 저장할 새 파일. 형식은 원본과 같다.
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// 원본에 저장한다.
+    #[arg(long)]
+    in_place: bool,
+    /// 실행만 해 보고 저장하지 않는다.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Part {
+    /// 본문의 글과 주소
+    Text,
+}
+
+const INSPECT_HELP: &str = "\
+주소: s1/p12는 첫 구역의 12번째 문단, s1/p12@5는 그 문단의 다섯 글자 뒤다. 구역과 문단은 1부터, 글자 자리는 0부터 UTF-16 단위로 센다. 모든 출력과 명령이 같은 꼴을 쓴다.
+
+--part text의 text는 글자 자리와 맞게 적는다. 표·그림·구역 정보 같은 컨트롤은 U+FFFC 한 글자, 문단 안의 줄 나눔은 U+2028이다. 첫 문단의 글은 보통 U+FFFC 뒤에서 시작한다.
+
+예: doocom inspect 보고서.hwpx --part text --query 예산";
+
+fn script_help() -> String {
+    let schema = schemars::schema_for!(Script);
+    let schema = serde_json::to_string_pretty(&schema).unwrap_or_default();
+    let known: Vec<String> = commands().iter().map(|c| format!("  {}  {}", c.id, c.title)).collect();
+    let example = json!({
+        "rev": "inspect가 준 rev",
+        "ops": commands().iter().filter_map(|c| Some(json!({ "do": c.id, "with": serde_json::from_str::<Value>(c.example).ok()? }))).collect::<Vec<_>>()
+    });
+    format!(
+        "주소는 모두 문서를 연 시점의 것이다. 앞 명령이 문단을 늘리거나 줄여도 다시 계산하지 말고 inspect가 준 주소를 그대로 쓴다. 앞 명령이 지운 곳을 가리키면 전체가 실패한다.\n\n쓸 수 있는 명령 (인자는 `doocom commands 이름`):\n{}\n\n스크립트의 예:\n{example:#}\n\n스크립트의 스키마:\n{schema}",
+        known.join("\n")
+    )
+}
+
+fn main() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        // 도움말과 버전은 오류가 아니다.
+        Err(help) if !help.use_stderr() => {
+            print!("{help}");
+            return ExitCode::SUCCESS;
+        }
+        Err(error) => return output::finish(Err(Failure::usage(error.to_string()))),
+    };
+    output::finish(match cli.command {
+        Command::Inspect {
+            file,
+            part,
+            at,
+            query,
+            cursor,
+            limit,
+        } => inspect(&file, part, at, query, cursor, limit),
+        Command::Commands { name, search } => list_commands(name, search),
+        Command::Run {
+            file,
+            script,
+            target,
+            overwrite,
+            allow_loss,
+        } => run(&file, &script, target, overwrite, allow_loss),
+    })
+}
+
+fn open(file: &std::path::Path) -> Result<Session, Failure> {
+    let fonts = Fonts::installed().map_err(|error| Failure::run(error.to_string()))?;
+    Session::open(file, fonts).map_err(|error| Failure::open(file, &error))
+}
+
+fn inspect(
+    file: &std::path::Path,
+    part: Option<Part>,
+    at: Option<Address>,
+    query: Option<String>,
+    cursor: Option<Address>,
+    limit: usize,
+) -> Result<Value, Failure> {
+    // 볼 곳을 정했으면 요약이 아니라 글을 보려는 것이다.
+    let wants_text = part.is_some() || at.is_some() || query.is_some() || cursor.is_some();
+    let mut session = open(file)?;
+    if !wants_text {
+        let mut summary = output::value(session.summary())?;
+        summary["next"] = json!("doocom inspect FILE --part text");
+        return Ok(summary);
+    }
+    if let Some(address) = at.as_ref().or(cursor.as_ref())
+        && session.document().paragraph(&address.paragraph).is_none()
+    {
+        return Err(Failure::run(format!(
+            "{address}: 문서에 없는 문단이다. 요약의 sections와 paragraphs를 확인한다"
+        )));
+    }
+    let (from, limit) = if at.is_some() { (at, 1) } else { (cursor, limit) };
+    let mut text = output::value(session.text(from.as_ref().map(|a| &a.paragraph), limit, query.as_deref()))?;
+    if limit == 1 && part.is_none() && query.is_none() {
+        // --at은 한 문단만 보는 것이라 이어 읽을 곳이 없다.
+        text["next"] = Value::Null;
+    }
+    Ok(text)
+}
+
+fn list_commands(name: Option<String>, search: Option<String>) -> Result<Value, Failure> {
+    if let Some(name) = name {
+        let known: Vec<&str> = commands().iter().map(|c| c.id).collect();
+        let command = commands()
+            .iter()
+            .find(|c| c.id == name)
+            .ok_or_else(|| Failure::usage(format!("`{name}`라는 명령은 없다. 있는 명령: {}", known.join(", "))))?;
+        let example: Value = serde_json::from_str(command.example).unwrap_or_default();
+        return Ok(json!({
+            "id": command.id,
+            "title": command.title,
+            "description": command.description,
+            "params": command.schema(),
+            "example": { "do": command.id, "with": example }
+        }));
+    }
+    let matching = commands().iter().filter(|c| {
+        search.as_ref().is_none_or(|s| {
+            [c.id, c.title, c.description]
+                .iter()
+                .any(|text| text.contains(s.as_str()))
+        })
+    });
+    let list: Vec<Value> = matching
+        .map(|c| json!({ "id": c.id, "title": c.title, "description": c.description }))
+        .collect();
+    Ok(json!({ "commands": list, "next": "doocom commands ID" }))
+}
+
+fn run(
+    file: &std::path::Path,
+    script: &str,
+    target: Target,
+    overwrite: bool,
+    allow_loss: bool,
+) -> Result<Value, Failure> {
+    let text = if script == "-" {
+        let mut text = String::new();
+        std::io::stdin().read_to_string(&mut text).map(|_| text)
+    } else {
+        std::fs::read_to_string(script)
+    };
+    let text = text.map_err(|error| Failure::usage(format!("스크립트 {script}를 읽지 못했다: {error}")))?;
+    let script: Script = serde_json::from_str(&text).map_err(|error| {
+        Failure::usage(format!(
+            "스크립트의 꼴이 틀렸다: {error}. 꼴과 예는 `doocom run --help`에 있다"
+        ))
+    })?;
+    if let Some(out) = &target.out
+        && let (Ok(a), Ok(b)) = (out.canonicalize(), file.canonicalize())
+        && a == b
+    {
+        return Err(Failure::refused(
+            "--out이 원본과 같은 파일이다. 원본에 저장하려면 --in-place를 쓴다".into(),
+        ));
+    }
+
+    let mut session = open(file)?;
+    let outcome = session
+        .run_script(script)
+        .map_err(|error| Failure::run(error.to_string()))?;
+    let mut result = output::value(outcome)?;
+    let (report, saved) = match &target {
+        Target { dry_run: true, .. } => (session.to_bytes().map(|(_, report)| report), Value::Null),
+        Target { out: Some(out), .. } => (session.save_as(out, overwrite, allow_loss), json!(out)),
+        _ => (session.save(allow_loss), json!(file)),
+    };
+    let report = report.map_err(|error| Failure::save(&error))?;
+    result["saved"] = saved;
+    if !target.dry_run {
+        result["rev"] = json!(session.revision());
+    }
+    result["save"] = json!({
+        "preserved": report.preserved,
+        "rewritten": report.rewritten,
+        "removed": report.removed,
+        "lost": report.lost
+    });
+    result["unknown"] = json!(["쪽수는 이 엔진의 계산이다. 한컴 편집기에서 실제로 나뉘는 자리는 확인하지 못한다"]);
+    Ok(result)
+}

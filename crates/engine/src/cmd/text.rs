@@ -1,0 +1,126 @@
+use crate::{
+    address::Address,
+    edit::{Side, has_objects},
+    registry::{Command, CommandError, Context},
+};
+use doocom_model::{
+    paragraph::{ControlKind, Inline, OBJECT},
+    position::{ParagraphPath, Position},
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+/// 글 넣기
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Insert {
+    /// 넣을 자리. 글자 자리를 적지 않으면 문단 끝이다.
+    at: Address,
+    /// 넣을 글. 줄바꿈(\n)마다 새 문단이 된다. 문단을 나누지 않고 줄만 바꾸려면 U+2028을 쓴다.
+    text: String,
+}
+
+impl Command for Insert {
+    const ID: &'static str = "text.insert";
+    const TITLE: &'static str = "글 넣기";
+    const DESCRIPTION: &'static str =
+        "글을 넣는다. 앞 글자의 모양을 따르고, 새로 생긴 문단은 나뉜 문단의 모양을 따른다.";
+    const EXAMPLE: &'static str = r#"{"at": "s1/p3", "text": " 덧붙인 글"}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let mut at = context.resolve(&self.at, Side::After, |length| length)?;
+        refuse_objects(context, &at.path)?;
+        let text = self.text.replace("\r\n", "\n").replace('\r', "\n");
+        for (index, piece) in text.split('\n').enumerate() {
+            if index > 0 {
+                at = context.draft.split(&at);
+            }
+            let piece = piece.replace('\u{2028}', "\n");
+            at = context.draft.replace(&at.path, at.offset..at.offset, &piece, None);
+        }
+        Ok(at)
+    }
+}
+
+/// 글 지우기
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Delete {
+    /// 지울 곳의 처음. 글자 자리를 적지 않으면 문단 처음이다.
+    from: Address,
+    /// 지울 곳의 끝. 글자 자리를 적지 않으면 문단 끝이다. 다른 문단이면 두 문단이 하나로 이어진다.
+    to: Address,
+}
+
+impl Command for Delete {
+    const ID: &'static str = "text.delete";
+    const TITLE: &'static str = "글 지우기";
+    const DESCRIPTION: &'static str =
+        "두 자리 사이의 글을 지운다. 문단을 넘으면 사이의 문단이 없어지고 앞뒤가 이어진다. 구역은 넘을 수 없다.";
+    const EXAMPLE: &'static str = r#"{"from": "s1/p3@0", "to": "s1/p3@4"}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let from = context.resolve(&self.from, Side::Before, |_| 0)?;
+        let to = context.resolve(&self.to, Side::After, |length| length)?;
+        if from.path.section != to.path.section {
+            return Err(CommandError::Refused(
+                "구역을 넘어 지울 수 없다. 구역마다 따로 지운다".into(),
+            ));
+        }
+        if from > to {
+            return Err(CommandError::Refused(format!(
+                "지울 곳의 처음 {}이 끝 {}보다 뒤에 있다",
+                self.from, self.to
+            )));
+        }
+        for paragraph in from.path.paragraph..=to.path.paragraph {
+            let path = ParagraphPath {
+                paragraph,
+                ..from.path.clone()
+            };
+            refuse_objects(context, &path)?;
+            refuse_section_start(context, &path, &from, &to)?;
+        }
+        context.draft.delete(&from, &to);
+        Ok(from)
+    }
+}
+
+fn refuse_objects(context: &Context<'_>, path: &ParagraphPath) -> Result<(), CommandError> {
+    let paragraph = context.draft.paragraph(path);
+    if paragraph.is_some_and(|paragraph| has_objects(paragraph)) {
+        let address = Address::from(path.clone());
+        return Err(CommandError::Refused(format!(
+            "{address}에는 표나 그림 같은 개체가 있어 아직 글을 고칠 수 없다"
+        )));
+    }
+    Ok(())
+}
+
+/// 구역 정보를 지우면 용지와 단 설정이 없는 문서가 된다.
+fn refuse_section_start(
+    context: &Context<'_>,
+    path: &ParagraphPath,
+    from: &Position,
+    to: &Position,
+) -> Result<(), CommandError> {
+    let Some(paragraph) = context.draft.paragraph(path) else {
+        return Ok(());
+    };
+    let start = if *path == from.path { from.offset } else { 0 };
+    let end = if *path == to.path { to.offset } else { paragraph.len() };
+    let inside = &paragraph.inlines()[paragraph.inline_index(start)..paragraph.inline_index(end)];
+    let is_section_start =
+        |inline: &Inline| matches!(inline, Inline::Control(c) if c.kind == ControlKind::SectionStart);
+    if inside.iter().any(is_section_start) {
+        let settings = paragraph.units().iter().take_while(|unit| **unit == OBJECT).count();
+        let text = Address {
+            paragraph: path.clone(),
+            offset: Some(settings),
+        };
+        return Err(CommandError::Refused(format!(
+            "구역 처음의 용지와 단 설정은 지울 수 없다. 글은 {text}부터다"
+        )));
+    }
+    Ok(())
+}
