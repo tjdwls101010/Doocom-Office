@@ -24,6 +24,7 @@ doocom-hwp5 = { path = "crates/hwp5" }
 doocom-hwpx = { path = "crates/hwpx" }
 doocom-layout = { path = "crates/layout" }
 doocom-model = { path = "crates/model" }
+doocom-paint = { path = "crates/paint" }
 
 [profile.dev]
 debug = "line-tables-only"

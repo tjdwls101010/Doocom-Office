@@ -1,0 +1,32 @@
+enum DoocomMotion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
+enum DoocomSaved { Saved, SavedWithConflict, WouldLose, Failed }
+fn doocom_abi_version
+fn doocom_brand
+fn doocom_caret
+fn doocom_close
+fn doocom_command
+fn doocom_commit_composing
+fn doocom_composing_length
+fn doocom_delete
+fn doocom_draw_page
+fn doocom_move
+fn doocom_move_to_point
+fn doocom_open
+fn doocom_page_count
+fn doocom_page_size
+fn doocom_paragraph_selection
+fn doocom_paragraph_text
+fn doocom_redo
+fn doocom_save
+fn doocom_select_all
+fn doocom_select_in_paragraph
+fn doocom_selection_rects
+fn doocom_set_composing
+fn doocom_state
+fn doocom_string_free
+fn doocom_type_text
+fn doocom_undo
+struct DoocomPlace { page, rect }
+struct DoocomRange { start, end }
+struct DoocomRect { x, y, width, height }
+struct DoocomSession

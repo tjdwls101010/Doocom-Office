@@ -263,3 +263,21 @@ fn 커서는_보충_문자의_가운데에_서지_않는다() {
     assert_eq!(pages.hit(0, 2100.0, 2100.0), Some(at(0, 1)));
     assert_eq!(pages.hit(0, 2900.0, 2100.0), Some(at(0, 3)));
 }
+
+#[test]
+fn 선택한_범위는_줄마다_네모_하나로_덮는다() {
+    let pages = disagreeing().layout();
+    // 첫 문단 둘째 줄의 두 번째 글자부터 셋째 문단의 첫 글자까지. 본문은 (1000, 2000)에서 시작한다.
+    let areas = pages.areas(&(at(0, 10)..at(2, 1)));
+    let rows: Vec<_> = areas.iter().map(|a| (a.page, a.x, a.top, a.width)).collect();
+    // 문단 끝까지 고른 줄에는 끝 표시의 폭(줄 높이의 1/4)이 붙는다.
+    assert_eq!(
+        rows,
+        [
+            (0, 2000.0, 3600.0, 2250.0),
+            (0, 1000.0, 5207.0, 2250.0),
+            (0, 1000.0, 6814.0, 1000.0)
+        ]
+    );
+    assert!(pages.areas(&(at(1, 1)..at(1, 1))).is_empty());
+}

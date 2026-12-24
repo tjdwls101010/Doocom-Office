@@ -1,0 +1,4 @@
+module CDoocom {
+    header "doocom.h"
+    export *
+}

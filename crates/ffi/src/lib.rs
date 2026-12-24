@@ -1,1 +1,23 @@
 //! L5. Swift 앱이 부르는 C ABI. 전달만 하고 판단은 `engine`이 한다.
+//!
+//! 규칙: 문자열은 UTF-8이고 0으로 끝난다. 여기서 준 문자열은 `doocom_string_free`로, 세션은 `doocom_close`로 돌려준다. 세션 하나는 한 번에 한 스레드만 쓴다. 좌표는 쪽의 왼쪽 위에서 잰 포인트다. 헤더는 `cargo xtask gen`이 만든다.
+
+#![cfg(target_os = "macos")]
+
+mod boundary;
+mod editing;
+mod session;
+mod view;
+
+pub use editing::{
+    DoocomMotion, doocom_commit_composing, doocom_composing_length, doocom_delete, doocom_move, doocom_move_to_point,
+    doocom_redo, doocom_select_all, doocom_select_in_paragraph, doocom_set_composing, doocom_type_text, doocom_undo,
+};
+pub use session::{
+    DoocomSaved, DoocomSession, doocom_abi_version, doocom_brand, doocom_close, doocom_command, doocom_open,
+    doocom_save, doocom_state, doocom_string_free,
+};
+pub use view::{
+    DoocomPlace, DoocomRange, DoocomRect, doocom_caret, doocom_draw_page, doocom_page_count, doocom_page_size,
+    doocom_paragraph_selection, doocom_paragraph_text, doocom_selection_rects,
+};

@@ -4,3 +4,4 @@ dist/
 **/.claude/*
 !/.claude/plans/
 .DS_Store
+.build/

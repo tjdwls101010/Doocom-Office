@@ -1,8 +1,10 @@
 //! 개발용 명령. `cargo xtask --help`로 목록을 본다.
 
 mod api;
+mod bundle;
 mod ci;
 mod corpus;
+mod r#gen;
 mod layers;
 mod probe;
 mod roundtrip;
@@ -25,6 +27,12 @@ enum Command {
     Layers(Root),
     /// 공개된 이름의 목록 crates/*/api.txt를 지금 코드대로 다시 쓴다.
     Api(Root),
+    /// 코드에서 만드는 파일(C 헤더)을 다시 만든다.
+    Gen,
+    /// dist/에 앱 묶음을 만든다.
+    Bundle,
+    /// 창 없이 도는 화면·입력 시험을 돌린다.
+    MacTest,
     /// 엔진의 조판을 한글이 만든 PDF와 비교한다. 규칙은 docs/fidelity.md에 있다.
     Corpus(corpus::RunArgs),
     /// 문서와 정답 PDF의 짝을 찾아 목록을 만든다.
@@ -55,6 +63,9 @@ fn main() -> anyhow::Result<()> {
         Command::Ci => ci::run(),
         Command::Layers(Root { root }) => layers::run(&root),
         Command::Api(Root { root }) => api::update(&root),
+        Command::Gen => r#gen::write(),
+        Command::Bundle => bundle::bundle(),
+        Command::MacTest => bundle::test(),
         Command::Corpus(args) => corpus::run(args),
         Command::CorpusList(args) => corpus::list(args),
         Command::Roundtrip(args) => roundtrip::run(args),

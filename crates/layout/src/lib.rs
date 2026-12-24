@@ -8,4 +8,4 @@ mod measure;
 mod pages;
 
 pub use flow::{Composing, Layouter};
-pub use pages::{Caret, Glyph, Page, PageLine, Pages};
+pub use pages::{Area, Caret, Glyph, Page, PageLine, Pages};

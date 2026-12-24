@@ -12,7 +12,7 @@ use doocom_model::{
     stored_layout::{Line, SettledLayout},
     style::{Alignment, Styles},
 };
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 /// 조판한 문서. 만들어진 뒤에는 바뀌지 않아서 그리는 스레드가 잠금 없이 읽는다.
 ///
@@ -69,6 +69,16 @@ pub struct Caret {
     pub height: f64,
 }
 
+/// 줄 하나에서 범위가 덮는 네모
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    pub page: usize,
+    pub x: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 impl Pages {
     pub(crate) fn new(pages: Vec<Arc<Page>>, settled: SettledLayout) -> Self {
         Pages { pages, settled }
@@ -99,6 +109,51 @@ impl Pages {
                 height: f64::from(line.line.height.0),
             })
         })
+    }
+
+    /// 범위를 덮는 네모들. 줄마다 하나다. 글이 없는 줄도 문단이 이어지면 좁은 네모로 보여 준다.
+    pub fn areas(&self, range: &Range<Position>) -> Vec<Area> {
+        let mut out = vec![];
+        for (page, content) in self.pages.iter().enumerate() {
+            for line in &content.lines {
+                let at = |offset| Position {
+                    path: line.path.clone(),
+                    offset,
+                };
+                if at(line.end) < range.start || at(line.line.start) >= range.end {
+                    continue;
+                }
+                let start = if range.start > at(line.line.start) {
+                    range.start.offset
+                } else {
+                    line.line.start
+                };
+                let end = if range.end < at(line.end) {
+                    range.end.offset
+                } else {
+                    line.end
+                };
+                let boundaries = content.boundaries(line, None);
+                let (left, right) = (boundaries[start - line.line.start], boundaries[end - line.line.start]);
+                let height = f64::from(line.line.height.0);
+                // 문단 끝까지 고르고 다음 문단으로 이어지면 끝 표시도 고른 것이다.
+                let mark = if line.last && range.end.path > line.path {
+                    height * 0.25
+                } else {
+                    0.0
+                };
+                if right - left + mark > 0.0 {
+                    out.push(Area {
+                        page,
+                        x: left,
+                        top: content.top_of(line),
+                        width: right - left + mark,
+                        height,
+                    });
+                }
+            }
+        }
+        out
     }
 
     /// 좌표에서 가장 가까운 글자 사이. 빈 쪽이나 없는 쪽이면 `None`이다.
