@@ -342,26 +342,17 @@ fn 탭에_모르는_속성이_있어도_남는다() {
 }
 
 #[test]
-fn 저장하지_못하는_변화는_잃었다고_말하거나_거절한다() {
+fn 구역이_없는_문서는_저장하지_않는다() {
     let opened = open(&[FIRST, SECOND]);
     let mut document = opened.document.clone();
-    Arc::make_mut(&mut document.sections[0]).page.left = HwpUnit(1);
-    let (_, report) = save(&opened, &document, &stored_lines(&opened));
-    assert_eq!(report.lost, ["구역 1: 바뀐 편집 용지"]);
-
-    let write = |document: &Document| {
-        write(
-            document,
-            &SettledLayout::default(),
-            Some(&opened.source),
-            Some(&opened.inventory),
-        )
-    };
-    let mut document = opened.document.clone();
     document.sections.clear();
-    assert!(matches!(write(&document), Err(WriteError::SectionsMoved)));
-    document.sections = [&opened.document.sections[..], &opened.document.sections[..]].concat();
-    assert!(matches!(write(&document), Err(WriteError::SectionsMoved)));
+    let result = write(
+        &document,
+        &SettledLayout::default(),
+        Some(&opened.source),
+        Some(&opened.inventory),
+    );
+    assert!(matches!(result, Err(WriteError::Package(why)) if why.contains("구역")));
 }
 
 #[test]
@@ -707,7 +698,7 @@ fn 안쪽_글의_줄_배치도_저장한다() {
 }
 
 #[test]
-fn 칸을_비우거나_목록을_없애면_잃었다고_말한다() {
+fn 칸을_비우면_잃었다고_말한다() {
     let opened = open(&[NESTED, SECOND]);
     let lost = |change: &dyn Fn(&mut doocom_model::paragraph::Control)| {
         let mut document = opened.document.clone();
@@ -717,10 +708,6 @@ fn 칸을_비우거나_목록을_없애면_잃었다고_말한다() {
     assert_eq!(
         lost(&|control| control.lists[1].paragraphs.clear()),
         ["구역 1 문단 1: 2번째 글을 비운 것"]
-    );
-    assert_eq!(
-        lost(&|control| control.lists.clear()),
-        ["구역 1 문단 1: 안의 글 목록이 늘거나 줄어든 컨트롤"]
     );
 }
 
@@ -902,6 +889,30 @@ fn 바탕쪽을_읽고_고친다() {
     assert_eq!(part(&saved, "Contents/masterpage1.xml"), odd.replace("둘째", "?둘째"));
 }
 
+/// 앞 구역의 것으로만 읽으므로, 다른 형식으로 바꾸면 뒤 구역의 바탕쪽이 없어진다고 말해야 한다.
+#[test]
+fn 두_구역이_함께_쓰는_바탕쪽은_목록에_적는다() {
+    let first = r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:secPr id=""><hp:masterPage idRef="masterpage0"/></hp:secPr><hp:t>본문</hp:t></hp:run></hp:p>"#;
+    let items = r#"<opf:item id="masterpage0" href="Contents/masterpage0.xml"/><opf:item id="section1" href="Contents/section1.xml"/></opf:manifest>"#;
+    let content = CONTENT.replace("</opf:manifest>", items);
+    let content = content.replace("</opf:spine>", r#"<opf:itemref idref="section1"/></opf:spine>"#);
+    let body = section(&[first]);
+    let parts = [
+        ("Contents/masterpage0.xml", MASTER),
+        ("Contents/section1.xml", &body[..]),
+    ];
+    let opened = read(&package_from(&body, &content, &parts)).unwrap();
+    assert_eq!(opened.document.sections.len(), 2);
+    let left: Vec<String> = opened.inventory.left_behind().collect();
+    assert_eq!(left, ["다른 구역과 함께 쓰는 바탕쪽 1개", "파트 Unknown/thing.bin 1개"]);
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| {
+        p.insert_text(p.len(), "!", None);
+    });
+    let (_, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, Vec::<String>::new());
+}
+
 /// 그림을 가리키는 이름에는 정해진 꼴이 없다. `bmp1`과 `image1`은 다른 그림이고, 모르는 이름은 아무것도 아니다.
 #[test]
 fn 그림을_목차의_이름으로_찾는다() {
@@ -1056,6 +1067,21 @@ fn 문서_정보를_읽고_바뀐_것만_새로_적는다() {
             &format!(r#"<opf:meta name="keyword" {space}>하나</opf:meta></opf:metadata>"#),
         );
     assert_eq!(part(&saved, "Contents/content.hpf"), content(&written));
+    assert_eq!(read(&saved).unwrap().document.information, document.information);
+}
+
+/// 다른 프로그램이 만든 목차에는 문서 정보의 자리가 없기도 하다.
+#[test]
+fn 정보의_자리가_없는_목차에도_문서_정보를_적는다() {
+    let content = |metadata: &str| CONTENT.replace("<opf:manifest>", &format!("{metadata}<opf:manifest>"));
+    assert!(!CONTENT.contains("metadata"));
+    let opened = open(&[SECOND]);
+    let mut document = opened.document.clone();
+    Arc::make_mut(&mut document.information).title = "새 제목".into();
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, Vec::<String>::new());
+    let written = "<opf:metadata><opf:title>새 제목</opf:title></opf:metadata>";
+    assert_eq!(part(&saved, "Contents/content.hpf"), content(written));
     assert_eq!(read(&saved).unwrap().document.information, document.information);
 }
 
@@ -1560,27 +1586,6 @@ fn 빈_구역_설정은_기본값이고_옛_탭_간격은_두_배다() {
     assert_eq!(tab(r#"<hp:secPr tabStop="4001"/>"#), Measure::Characters(2000));
 }
 
-/// 틀과 설정은 읽기만 하고 아직 쓰지 못한다. 바꾼 채 저장하면 잃었다고 말해야 한다. 안에 글이 없는 개체도 그렇다.
-#[test]
-fn 바뀐_틀과_설정은_잃었다고_말한다() {
-    let shape = r#"<hp:rect zOrder="1"><hp:sz width="7" height="8"/></hp:rect>"#;
-    let opened = setup_of(&format!("{SETUP}{shape}"));
-    let lost = |change: &dyn Fn(&mut Document)| {
-        let mut document = opened.document.clone();
-        change(&mut document);
-        save(&opened, &document, &SettledLayout::default()).1.lost
-    };
-    assert_eq!(lost(&|_| {}), Vec::<String>::new());
-    let resized = lost(&|document| {
-        edit(document, 0, |p| {
-            p.control_mut(1).unwrap().frame.as_mut().unwrap().z_order = 9;
-        });
-    });
-    assert_eq!(resized, ["구역 1 문단 1: 바뀐 개체의 크기와 자리"]);
-    let turned = lost(&|document| Arc::make_mut(&mut document.sections[0]).setup.landscape = false);
-    assert_eq!(turned, ["구역 1: 바뀐 구역 설정"]);
-}
-
 #[test]
 fn 잘못_적힌_설정은_쓸_수_있는_값으로_읽는다() {
     // 단의 수에 상한이 없으면 요소 하나가 6만 단어치 메모리를 부른다.
@@ -2021,30 +2026,6 @@ fn 깨진_개체는_모르는_것이나_기본값이_된다() {
     assert_eq!((depth, &inner.kind), (DEEPEST, &ShapeKind::Unknown));
 }
 
-#[test]
-fn 바뀐_개체의_내용은_잃었다고_말하고_그대로면_파트가_같다() {
-    let opened = with_resources(&format!(
-        r#"<hp:pic>{BODY}<hc:img binaryItemIDRef="그림"/></hp:pic><hp:switch><hp:case><hp:chart chartIDRef="Chart/chart1.xml"/></hp:case></hp:switch>"#
-    ));
-    let (same, report) = save(&opened, &opened.document, &SettledLayout::default());
-    assert!(report.lost.is_empty());
-    assert_eq!(part(&same, "Chart/chart1.xml"), CHART);
-    let mut document = opened.document.clone();
-    edit(&mut document, 0, |paragraph| {
-        let own = paragraph.control_mut(0).unwrap();
-        let Some(Object::Shape(shape)) = own.object.as_deref_mut() else {
-            panic!()
-        };
-        shape.flip.vertical = true;
-    });
-    let (changed, report) = save(&opened, &document, &SettledLayout::default());
-    assert_eq!(report.lost, ["구역 1 문단 1: 바뀐 개체의 내용"]);
-    assert_eq!(
-        part(&same, "Contents/section0.xml"),
-        part(&changed, "Contents/section0.xml")
-    );
-}
-
 /// 차트의 자료가 그림의 목록 뒤에 있어도, 새로 넣은 그림은 자기 번호로 가리켜진다.
 #[test]
 fn 차트가_있는_문서에_그림을_더할_수_있다() {
@@ -2104,10 +2085,4 @@ fn 고유_번호와_효과가_있다는_것을_읽는다() {
         panic!()
     };
     assert_eq!((picture.id, own.has_effects), (99, true));
-}
-
-#[test]
-fn 편집_용지가_적혀_있지_않으면_한글의_기본_용지다() {
-    let opened = setup_of(r#"<hp:secPr id=""/>"#);
-    assert_eq!(opened.document.sections[0].page, doocom_model::document::PageSetup::A4);
 }

@@ -7,6 +7,20 @@ use super::{
 use crate::xml::{Element, Node};
 use doocom_model::validate::{CellPlace, Findings, tiling_problem};
 
+const MASTER_PAGES: [&str; 5] = ["BOTH", "EVEN", "ODD", "LAST_PAGE", "OPTIONAL_PAGE"];
+/// 크기와 행렬을 갖는 그리기 개체. 차트의 새 갈래에는 그것이 없다.
+const SHAPES: [&str; 10] = [
+    "pic",
+    "container",
+    "ole",
+    "line",
+    "rect",
+    "ellipse",
+    "arc",
+    "polygon",
+    "curve",
+    "connectLine",
+];
 /// 겹친 글자의 모양을 정하지 않았다는 표시
 const NO_SHAPE: u32 = u32::MAX;
 
@@ -21,6 +35,12 @@ pub fn check(part: &str, root: &Element, known: &Known, findings: &mut Findings)
         checking.section(root);
         checking.list(root);
     } else {
+        let is_known = |name: &&str| root.attribute("type") == Some(name);
+        let numbers = ["pageNumber", "pageDuplicate", "pageFront"].map(|name| number(root, name));
+        let ok = MASTER_PAGES.iter().any(is_known) && numbers.iter().all(Option::is_some);
+        checking.report(ok, "바탕쪽의 갈래", || {
+            format!("{:?}, {numbers:?}", root.attribute("type"))
+        });
         let found = root.child("subList").is_some();
         checking.report(found, "문단의 목록", || "바탕쪽에 <subList>가 없다".into());
         checking.stray(root);
@@ -94,6 +114,10 @@ impl Checking<'_> {
             "subList" => self.list(element),
             "tbl" => self.table(element),
             "secPr" => self.section_definition(element),
+            "autoNum" => {
+                let found = element.child("autoNumFormat").is_some();
+                self.report(found, "번호의 꼴", || "<autoNum>에 꼴이 없다".into());
+            }
             "chart" => {
                 let name = element.attribute("chartIDRef");
                 let ok = name.is_some_and(|name| self.known.parts.contains(name));
@@ -158,7 +182,10 @@ impl Checking<'_> {
                 match &own.name[..] {
                     "t" => text.read(own),
                     "ctrl" => self.control(own, &mut text, fields),
-                    _ => text.cells(8),
+                    _ => {
+                        self.object(own);
+                        text.cells(8);
+                    }
                 }
             }
         }
@@ -167,6 +194,52 @@ impl Checking<'_> {
         });
         for lines in paragraph.elements().filter(|own| own.name == "linesegarray") {
             self.lines(lines, &text);
+        }
+    }
+
+    /// `run`에 바로 놓인 개체. 갈래(`switch`)면 갈래마다의 개체를 본다.
+    fn object(&mut self, own: &Element) {
+        let branches = own.elements().flat_map(Element::elements);
+        let objects = if own.name == "switch" {
+            branches.collect()
+        } else {
+            vec![own]
+        };
+        for own in objects {
+            if matches!(&own.name[..], "tbl" | "equation" | "chart") {
+                self.frame(own, true);
+            } else if SHAPES.contains(&&own.name[..]) {
+                self.shape(own, 0);
+            }
+        }
+    }
+
+    fn frame(&mut self, own: &Element, is_outermost: bool) {
+        let found = ["sz", "pos", "outMargin"].map(|name| own.child(name).is_some());
+        self.report(found == [is_outermost; 3], "개체의 틀", || {
+            format!("<{}>에 크기·자리·바깥 여백이 있는가: {found:?}", own.name)
+        });
+    }
+
+    /// `depth`는 이것을 품은 묶음의 수다.
+    fn shape(&mut self, own: &Element, depth: u32) {
+        const PARTS: [&str; 6] = ["offset", "orgSz", "curSz", "flip", "rotationInfo", "renderingInfo"];
+        self.frame(own, depth == 0);
+        let level = number(own, "groupLevel");
+        self.report(level == Some(depth), "묶음의 깊이", || {
+            format!("묶음 {depth}겹 안의 <{}>에 {level:?}라 적혀 있다", own.name)
+        });
+        let missing = PARTS.iter().find(|name| own.child(name).is_none());
+        let matrices = own.child("renderingInfo").into_iter().flat_map(Element::elements);
+        let matrices: Vec<&str> = matrices.map(|own| own.name.as_str()).collect();
+        let pairs = matrices.get(1..).unwrap_or_default();
+        let paired = !pairs.is_empty() && pairs.chunks(2).all(|pair| pair == ["scaMatrix", "rotMatrix"]);
+        let ok = missing.is_none() && matrices.first() == Some(&"transMatrix") && paired;
+        self.report(ok, "개체의 자식", || {
+            format!("<{}>에 없는 것 {missing:?}, 행렬 {matrices:?}", own.name)
+        });
+        for child in own.elements().filter(|own| SHAPES.contains(&&own.name[..])) {
+            self.shape(child, depth + 1);
         }
     }
 

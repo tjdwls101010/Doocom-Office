@@ -10,8 +10,7 @@ let package = Package(
     targets: [
         .target(name: "CDoocom", linkerSettings: [.unsafeFlags([library]), .linkedFramework("CoreText"), .linkedFramework("CoreGraphics")]),
         .target(name: "DoocomKit", dependencies: ["CDoocom"]),
-        .target(name: "DesignSystem"),
-        .target(name: "DoocomApp", dependencies: ["DoocomKit", "DesignSystem"]),
+        .target(name: "DoocomApp", dependencies: ["DoocomKit"]),
         .executableTarget(name: "Doocom", dependencies: ["DoocomApp"]),
         .testTarget(name: "DoocomAppTests", dependencies: ["DoocomApp"]),
     ]

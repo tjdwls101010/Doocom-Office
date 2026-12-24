@@ -1,10 +1,16 @@
+//! 개체의 크기와 자리, 바깥 여백, 캡션
+
 use crate::{
-    header::{Names, value},
-    xml::Element,
+    header::{Names, bit, value},
+    shell::{Pairs, Shell, named},
+    sub_list::TextFrame,
+    xml::{Attributes, Element, wrapped},
 };
+use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     frame::{Align, Area, Caption, CaptionSide, Extent, Frame, Position, TextFlow, TextWrap},
     number::NumberKind,
+    paragraph::ListRole,
     table::Sides,
 };
 
@@ -21,12 +27,17 @@ const VERTICAL_AREAS: &Names<Area> = &[("PAPER", Area::Paper), ("PAGE", Area::Pa
 
 const HEIGHT_AREAS: &Names<Area> = &[("PAPER", Area::Paper), ("PAGE", Area::Page)];
 
-/// 가로와 세로가 함께 쓴다.
-pub const ALIGNS: &Names<Align> = &[
+const HORIZONTAL_ALIGNS: &Names<Align> = &[
     ("LEFT", Align::Start),
-    ("TOP", Align::Start),
     ("CENTER", Align::Center),
     ("RIGHT", Align::End),
+    ("INSIDE", Align::Inside),
+    ("OUTSIDE", Align::Outside),
+];
+
+const VERTICAL_ALIGNS: &Names<Align> = &[
+    ("TOP", Align::Start),
+    ("CENTER", Align::Center),
     ("BOTTOM", Align::End),
     ("INSIDE", Align::Inside),
     ("OUTSIDE", Align::Outside),
@@ -77,10 +88,10 @@ pub fn read(element: &Element) -> Option<Frame> {
         },
         None => Extent::Length(size.length(length)),
     };
-    let position = |areas: &Names<Area>, area: &str, align: &str, offset: &str| {
+    let position = |areas: &Names<Area>, area: &str, aligns: &Names<Align>, align: &str, offset: &str| {
         place.map_or(Position::default(), |place| Position {
             area: value(areas, place, area).unwrap_or_default(),
-            align: value(ALIGNS, place, align).unwrap_or_default(),
+            align: value(aligns, place, align).unwrap_or_default(),
             offset: place.length(offset),
         })
     };
@@ -92,8 +103,8 @@ pub fn read(element: &Element) -> Option<Frame> {
         affects_line_spacing: flag("affectLSpacing"),
         wrap: value(WRAPS, element, "textWrap").unwrap_or_default(),
         flow: value(FLOWS, element, "textFlow").unwrap_or_default(),
-        horizontal: position(AREAS, "horzRelTo", "horzAlign", "horzOffset"),
-        vertical: position(VERTICAL_AREAS, "vertRelTo", "vertAlign", "vertOffset"),
+        horizontal: position(AREAS, "horzRelTo", HORIZONTAL_ALIGNS, "horzAlign", "horzOffset"),
+        vertical: position(VERTICAL_AREAS, "vertRelTo", VERTICAL_ALIGNS, "vertAlign", "vertOffset"),
         keep_in_page: flag("flowWithText"),
         allow_overlap: flag("allowOverlap"),
         keep_with_anchor: flag("holdAnchorAndSO"),
@@ -119,4 +130,111 @@ pub fn sides(element: &Element) -> Sides {
         top: element.length("top"),
         bottom: element.length("bottom"),
     }
+}
+
+/// 모든 개체 요소가 맨 앞에 갖는 속성. 묶음 안의 개체에는 틀이 없고 한글은 정해진 값을 적는다. 그때의 번호 갈래가 `usual`이다.
+pub fn attributes(frame: Option<&Frame>, id: u32, usual: &'static str) -> Pairs {
+    let counted = frame.map_or(usual, |own| {
+        own.numbering.map_or("NONE", |kind| named(NUMBERINGS, &kind, "NONE"))
+    });
+    let wrap = frame.map_or(TextWrap::TopAndBottom, |own| own.wrap);
+    let flow = frame.map_or(TextFlow::Both, |own| own.flow);
+    vec![
+        ("id", id.to_string()),
+        ("zOrder", frame.map_or(0, |own| own.z_order).to_string()),
+        ("numberingType", counted.into()),
+        ("textWrap", named(WRAPS, &wrap, "SQUARE").into()),
+        ("textFlow", named(FLOWS, &flow, "BOTH_SIDES").into()),
+        ("lock", "0".into()),
+        ("dropcapstyle", "None".into()),
+    ]
+}
+
+/// 크기, 자리, 바깥 여백의 요소
+pub fn write_place(shell: &mut Shell, frame: &Frame) {
+    let extent = |extent: Extent, areas: &Names<Area>| match extent {
+        Extent::Length(length) => (wrapped(length), "ABSOLUTE"),
+        Extent::Share { area, share } => (wrapped(HwpUnit(share)), named(areas, &area, "ABSOLUTE")),
+    };
+    let (width, width_base) = extent(frame.width, AREAS);
+    let (height, height_base) = extent(frame.height, HEIGHT_AREAS);
+    let size: Attributes<'_> = &[
+        ("width", &width),
+        ("widthRelTo", &width_base),
+        ("height", &height),
+        ("heightRelTo", &height_base),
+        ("protect", &0),
+    ];
+    shell.leaf("hp:sz", size);
+    let (vertical, horizontal) = (frame.vertical, frame.horizontal);
+    let place: Attributes<'_> = &[
+        ("treatAsChar", &bit(frame.as_character)),
+        ("affectLSpacing", &bit(frame.affects_line_spacing)),
+        ("flowWithText", &bit(frame.keep_in_page)),
+        ("allowOverlap", &bit(frame.allow_overlap)),
+        ("holdAnchorAndSO", &bit(frame.keep_with_anchor)),
+        ("vertRelTo", &named(VERTICAL_AREAS, &vertical.area, "PARA")),
+        ("horzRelTo", &named(AREAS, &horizontal.area, "PARA")),
+        ("vertAlign", &named(VERTICAL_ALIGNS, &vertical.align, "TOP")),
+        ("horzAlign", &named(HORIZONTAL_ALIGNS, &horizontal.align, "LEFT")),
+        ("vertOffset", &wrapped(vertical.offset)),
+        ("horzOffset", &wrapped(horizontal.offset)),
+    ];
+    shell.leaf("hp:pos", place);
+    write_sides(shell, "hp:outMargin", frame.margin);
+}
+
+/// 캡션은 있을 때만 적는다. `nth`번째 캡션 글을 쓴다.
+pub fn write_caption(shell: &mut Shell, frame: &Frame, nth: usize) {
+    let Some(caption) = frame.caption else { return };
+    let along = matches!(caption.side, CaptionSide::Top | CaptionSide::Bottom);
+    let last_width = match frame.width {
+        Extent::Length(width) if along => width,
+        _ => caption.width,
+    };
+    let attributes: Attributes<'_> = &[
+        ("side", &named(CAPTION_SIDES, &caption.side, "LEFT")),
+        ("fullSz", &bit(caption.over_margin)),
+        ("width", &wrapped(caption.width)),
+        ("gap", &caption.gap.0),
+        ("lastWidth", &wrapped(last_width)),
+    ];
+    let captions = shell.lists.iter().filter(|list| list.role == ListRole::Caption).count();
+    // 차트는 두 갈래에 같은 캡션을 적는데, 글이 하나뿐이면 함께 쓴다.
+    let list = shell.list_of(ListRole::Caption, nth.min(captions.saturating_sub(1)));
+    shell.element("hp:caption", attributes, |shell| shell.list(TextFrame::default(), list));
+}
+
+pub fn write_sides(shell: &mut Shell, tag: &str, sides: Sides) {
+    let attributes: Attributes<'_> = &[
+        ("left", &wrapped(sides.left)),
+        ("right", &wrapped(sides.right)),
+        ("top", &wrapped(sides.top)),
+        ("bottom", &wrapped(sides.bottom)),
+    ];
+    shell.leaf(tag, attributes);
+}
+
+/// 개체 요소에 적혔지만 모델에 담지 않는 것. 원본에는 남지만 다른 형식으로는 옮기지 못한다.
+pub fn unmodeled(element: &Element) -> Vec<&'static str> {
+    let filled = |name: &str| element.attribute(name).is_some_and(|own| !own.is_empty());
+    let comment = element.child("shapeComment").map(Element::own_text);
+    let found = [
+        ("개체의 설명문", comment.is_some_and(|text| !text.is_empty())),
+        ("개체 보호", element.flag("lock")),
+        (
+            "개체의 크기 고정",
+            element.child("sz").is_some_and(|own| own.flag("protect")),
+        ),
+        ("개체의 하이퍼링크", filled("href")),
+        (
+            "개체의 매개변수와 메타태그",
+            element.child("parameterset").is_some() || element.child("metaTag").is_some(),
+        ),
+    ];
+    found
+        .into_iter()
+        .filter(|(_, has)| *has)
+        .map(|(name, _)| name)
+        .collect()
 }

@@ -100,10 +100,15 @@ impl Package {
         Ok(data)
     }
 
-    /// `changed`에 있는 파트만 새 내용으로 바꾸고, 없던 파트는 끝에 더한 꾸러미. 보호가 바뀌었으면 모든 파트를 새로 잠그거나 푼다.
-    pub fn with(&self, changed: &[(String, Vec<u8>)], protection: &Protection) -> Result<Vec<u8>, WriteError> {
+    /// `changed`에 있는 파트만 새 내용으로 바꾸고, 없던 파트는 끝에 더하고, `removed`의 파트를 뺀 꾸러미. 보호가 바뀌었으면 모든 파트를 새로 잠그거나 푼다.
+    pub fn with(
+        &self,
+        changed: &[(String, Vec<u8>)],
+        removed: &[String],
+        protection: &Protection,
+    ) -> Result<Vec<u8>, WriteError> {
         let same = *protection == self.protection;
-        if same && changed.is_empty() {
+        if same && changed.is_empty() && removed.is_empty() {
             return Ok(self.bytes.clone());
         }
         let password = match protection {
@@ -111,10 +116,16 @@ impl Package {
             Protection::Password(password) => Some(password),
             Protection::Distribution { .. } => return Err(WriteError::Distribution),
         };
+        let locks = self
+            .locks
+            .iter()
+            .filter(|lock| !removed.contains(&lock.name))
+            .cloned()
+            .collect();
         let mut writer = PackageWriter {
             zip: ZipWriter::new(Cursor::new(Vec::with_capacity(self.bytes.len()))),
             password,
-            locks: if same { self.locks.clone() } else { vec![] },
+            locks: if same { locks } else { vec![] },
         };
         // 암호 목록은 파트를 모두 잠근 뒤에 적는다.
         let lists_locks = !same || password.is_some();
@@ -125,7 +136,7 @@ impl Package {
             let own = changed.iter().find(|(part, _)| part == name);
             // 암호를 걸어도 첫 쪽이 읽히면 안 된다.
             let hidden = !same && password.is_some() && name.starts_with(PREVIEW_IMAGE);
-            if hidden || (lists_locks && name == MANIFEST) {
+            if hidden || (lists_locks && name == MANIFEST) || removed.contains(name) {
                 continue;
             } else if let Some((_, data)) = own {
                 writer.put(name, data, options)?;

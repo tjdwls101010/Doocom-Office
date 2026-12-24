@@ -140,6 +140,11 @@ fn width(text: &str) -> u8 {
     nearest.unwrap_or(0) as u8
 }
 
+/// `width`를 거꾸로 한 값
+pub fn width_text(width: u8) -> &'static str {
+    WIDTHS[usize::from(width).min(WIDTHS.len() - 1)]
+}
+
 fn diagonal(element: &Element) -> Diagonal {
     // 옛 문서는 같은 값을 `isCrooked`로 적는다.
     let crooked = if element.attribute("Crooked").is_some() {
@@ -227,24 +232,33 @@ impl ResourceNames {
         }
     }
 
-    /// 다음 번호의 그림에 새 이름을 준다. `taken`은 목차의 다른 것이 이미 쓰는 이름인가다.
-    pub fn add(&mut self, taken: impl Fn(&String) -> bool) -> String {
+    /// 다음 번호의 자료에 `before`와 `after` 사이에 번호를 넣은 새 이름을 준다. `taken`은 목록 밖의 다른 것이 이미 쓰는 이름인가다.
+    pub fn add(&mut self, before: &str, after: &str, taken: impl Fn(&String) -> bool) -> String {
         let ResourceNames::Listed(names) = self else {
             return String::new();
         };
-        let mut candidates = (names.len() + 1..).map(|number| format!("image{number}"));
+        // 차트는 목차의 그림과 따로 센다.
+        let first = if after.is_empty() { names.len() + 1 } else { 1 };
+        let mut candidates = (first..).map(|number| format!("{before}{number}{after}"));
         let name = candidates.find(|name| !taken(name) && !names.contains(name));
         let name = name.unwrap_or_default();
         names.push(name.clone());
         name
     }
 
-    fn name(&self, id: ResourceId) -> String {
-        let listed = match self {
+    /// 번호의 이름. 목록에 없는 번호면 `None`이다.
+    pub fn listed(&self, id: ResourceId) -> Option<&str> {
+        match self {
             ResourceNames::Numbered => None,
-            ResourceNames::Listed(names) => (id.0 as usize).checked_sub(1).and_then(|at| names.get(at)),
-        };
-        listed.cloned().unwrap_or_else(|| format!("image{}", id.0))
+            ResourceNames::Listed(names) => (id.0 as usize)
+                .checked_sub(1)
+                .and_then(|at| names.get(at))
+                .map(String::as_str),
+        }
+    }
+
+    pub fn name(&self, id: ResourceId) -> String {
+        self.listed(id).map_or_else(|| format!("image{}", id.0), str::to_owned)
     }
 }
 
@@ -302,21 +316,17 @@ fn write_diagonal(writer: &mut Writer, tag: &str, diagonal: Diagonal) {
     );
 }
 
-fn write_border(writer: &mut Writer, tag: &str, border: Option<Border>) {
+pub fn write_border(writer: &mut Writer, tag: &str, border: Option<Border>) {
     let kind = border.map_or("NONE", |border| name(LINE_KINDS, &border.kind).unwrap_or("SOLID"));
-    let width = border.map_or(0, |border| usize::from(border.width).min(WIDTHS.len() - 1));
+    let width = width_text(border.map_or(0, |border| border.width));
     let color = border.map_or(Color::BLACK, |border| border.color);
     writer.leaf(
         tag,
-        &[
-            ("type", &kind),
-            ("width", &WIDTHS[width]),
-            ("color", &color_text(color)),
-        ],
+        &[("type", &kind), ("width", &width), ("color", &color_text(color))],
     );
 }
 
-fn write_fill(writer: &mut Writer, fill: &Fill, names: &ResourceNames) {
+pub fn write_fill(writer: &mut Writer, fill: &Fill, names: &ResourceNames) {
     if fill.solid.is_none() && fill.gradient.is_none() && fill.image.is_none() {
         return;
     }
@@ -330,7 +340,7 @@ fn write_fill(writer: &mut Writer, fill: &Fill, names: &ResourceNames) {
         if let Some(image) = fill.image {
             let mode = name(IMAGE_MODES, &image.mode).unwrap_or("TILE");
             writer.element("hc:imgBrush", &[("mode", &mode)], |writer| {
-                write_image(writer, image.image, image.alpha, names);
+                write_image(writer, &names.name(image.image.resource), image.image, image.alpha);
             });
         }
     });
@@ -381,12 +391,13 @@ fn write_gradient(writer: &mut Writer, gradient: &Gradient) {
     });
 }
 
-pub fn write_image(writer: &mut Writer, image: Image, alpha: u8, names: &ResourceNames) {
-    let effect = name(IMAGE_EFFECTS, &image.effect).unwrap_or("REAL_PIC");
+/// `name`은 그림을 가리키는 이름이다.
+pub fn write_image(writer: &mut Writer, name: &str, image: Image, alpha: u8) {
+    let effect = super::name(IMAGE_EFFECTS, &image.effect).unwrap_or("REAL_PIC");
     writer.leaf(
         "hc:img",
         &[
-            ("binaryItemIDRef", &names.name(image.resource)),
+            ("binaryItemIDRef", &name),
             ("bright", &image.brightness),
             ("contrast", &image.contrast),
             ("effect", &effect),

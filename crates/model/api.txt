@@ -143,9 +143,15 @@ fn save::Inventory::left_behind
 fn save::Inventory::without
 fn save::added_resources
 fn save::adopt
+fn save::control_place
+fn save::define
+fn save::is_idle_macro
+fn save::map_embedded
 fn save::place
 fn save::portable
 fn save::preview
+fn save::resources_in_body
+fn save::unused_resources
 fn save::with_contents
 fn save::without_images
 fn source_token::SourceTokens::issue

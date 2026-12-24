@@ -4,6 +4,7 @@
 
 mod body;
 mod info;
+mod object;
 
 use crate::{
     ReadError,

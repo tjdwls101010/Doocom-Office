@@ -50,6 +50,7 @@ pub fn validate(bytes: &[u8], password: Option<&Password>) -> Result<Vec<Finding
     };
     parts::container(&mut texts, &mut findings)?;
     let sections = parts::contents(&mut texts, &mut known, &mut findings)?;
+    parts::relations(&mut texts, &sections, &mut findings)?;
 
     let is_page = |name: &&String| name.starts_with("Contents/masterpage") && name.ends_with(".xml");
     let pages: Vec<&String> = package.names.iter().filter(is_page).collect();

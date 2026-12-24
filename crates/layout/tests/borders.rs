@@ -217,7 +217,10 @@ fn 쪽_테두리는_종이에서_안쪽으로나_본문에서_바깥쪽으로_�
         )
     };
     // 종이는 12000×14000이다.
-    let paper = PageBorder::default();
+    let paper = PageBorder {
+        from: BorderBase::Paper,
+        ..PageBorder::default()
+    };
     assert_eq!(first(paper), Some([100.0, 300.0, 11800.0, 13600.0]));
     let body = PageBorder {
         from: BorderBase::Body,
@@ -277,7 +280,13 @@ fn 첫_쪽만의_배경과_감춘_테두리를_지킨다() {
 
 #[test]
 fn 이중선은_귀퉁이에서_바깥_줄끼리_안쪽_줄끼리_만난다() {
-    let mut sample = with_page_border(PageBorder::default(), FirstPage::default());
+    let mut sample = with_page_border(
+        PageBorder {
+            from: BorderBase::Paper,
+            ..PageBorder::default()
+        },
+        FirstPage::default(),
+    );
     let own = Arc::make_mut(&mut sample.document.styles)
         .border_fills
         .get_mut(1)

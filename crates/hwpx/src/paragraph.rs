@@ -1,5 +1,8 @@
-use crate::xml::{Element, Node, escape_text, other_attributes, with_attribute};
-use crate::{frame, header::ResourceNames, setting, shape, table};
+use crate::{
+    content,
+    header::ResourceNames,
+    xml::{Element, Node, escape_text, other_attributes, with_attribute},
+};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     number::MasterPage,
@@ -43,6 +46,8 @@ pub struct InlineSource {
     pub lists: Vec<ListSource>,
     /// 읽은 그대로의 컨트롤. 틀이나 설정이 바뀌었는지 견주는 데 쓴다. 표시와 탭에는 없다.
     pub control: Option<Arc<Control>>,
+    /// 원본에만 있고 모델에는 없는 것과, 표의 칸에 있는 것이면 그 칸의 순번
+    pub unmodeled: Vec<(Option<usize>, &'static str)>,
 }
 
 /// 컨트롤 안의 문단 목록 하나의 원본
@@ -53,6 +58,12 @@ pub struct ListSource {
     /// 다른 파트에 적힌 것이면 그 파트의 이름표. 바탕쪽이 그렇다.
     pub home: Option<SourceToken>,
     pub list: List,
+}
+
+/// 다른 파트에서 미리 읽어 둔 바탕쪽 하나
+pub struct MasterSource {
+    pub text: ListSource,
+    pub page: MasterPage,
 }
 
 /// 구역 하나를 읽으면서 채우는 것들
@@ -67,9 +78,9 @@ pub struct Reading<'a> {
     /// 문단 뒤에서 다음 문단까지 있던 것. 한글은 붙여 쓰지만 다른 프로그램은 줄을 바꾸기도 한다.
     pub gaps: HashMap<SourceToken, String>,
     /// 다른 파트에서 미리 읽어 둔 바탕쪽. 첫 구역 정의가 가져간다.
-    pub masters: Vec<ListSource>,
-    /// 그 바탕쪽들이 쓰이는 곳
-    pub master_pages: Vec<MasterPage>,
+    pub masters: Vec<MasterSource>,
+    /// 구역의 값을 정하는 첫 구역 정의
+    pub definition: Option<SourceToken>,
     /// 지금 컨트롤 안으로 몇 겹 들어와 있는가
     pub depth: usize,
 }
@@ -84,7 +95,7 @@ impl<'a> Reading<'a> {
             inlines: InlineSources::new(),
             gaps: HashMap::new(),
             masters: vec![],
-            master_pages: vec![],
+            definition: None,
             depth: 0,
         }
     }
@@ -92,7 +103,7 @@ impl<'a> Reading<'a> {
 
 /// 컨트롤이 `run` 안에서 놓이는 자리
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Place {
+pub enum Place {
     Run,
     /// `<hp:ctrl>` 안
     Ctrl,
@@ -105,36 +116,6 @@ enum Place {
 }
 
 pub type InlineSources = HashMap<SourceToken, InlineSource>;
-
-/// 갈래(`switch`)는 앞의 갈래가 말하는 것이다. 한글은 차트를 새 형식과 옛 형식의 두 갈래로 적는다.
-///
-/// 성진: 두 갈래의 캡션을 따로 읽는다. 차트의 캡션을 고치면 옛 갈래는 옛 글로 남는다. 차트를 고치는 명령이 생기면 함께 맞춘다.
-fn chosen(element: &Element) -> &Element {
-    let mut branches = element.elements().filter(|_| element.name == "switch");
-    let chosen = branches.find_map(|branch| branch.elements().next());
-    chosen.unwrap_or(element)
-}
-
-fn kind(name: &str) -> ControlKind {
-    match name {
-        "secPr" => ControlKind::SectionStart,
-        "colPr" => ControlKind::Columns,
-        "tbl" => ControlKind::Table,
-        "pic" | "container" | "ole" | "line" | "rect" | "ellipse" | "arc" | "polygon" | "curve" | "connectLine"
-        | "textart" | "video" | "chart" | "unknownObject" => ControlKind::Shape,
-        "equation" => ControlKind::Equation,
-        "header" | "footer" => ControlKind::HeaderFooter,
-        "footNote" | "endNote" => ControlKind::Note,
-        "autoNum" | "newNum" => ControlKind::Number,
-        "pageNum" | "pageNumCtrl" | "pageHiding" => ControlKind::PageNumber,
-        "bookmark" | "indexmark" => ControlKind::Bookmark,
-        "fieldBegin" => ControlKind::FieldBegin,
-        "fieldEnd" => ControlKind::FieldEnd,
-        "btn" | "radioBtn" | "checkBtn" | "comboBox" | "listBox" | "edit" | "scrollBar" => ControlKind::Form,
-        "markpenBegin" | "markpenEnd" | "insertBegin" | "insertEnd" | "deleteBegin" | "deleteEnd" => ControlKind::Mark,
-        _ => ControlKind::Other,
-    }
-}
 
 /// 글자 자리 하나가 줄 위치에서 차지하는 칸
 fn cells(unit: u16, inline: Option<&Inline>) -> usize {
@@ -224,6 +205,7 @@ impl Building<'_, '_> {
             attributes: String::new(),
             lists: vec![],
             control: None,
+            unmodeled: vec![],
         };
         self.reading.inlines.insert(token, source);
         token
@@ -270,36 +252,30 @@ impl Building<'_, '_> {
         let pair = self.open.pair(element, token);
         let mut sources = self.lists(element);
         let mut pages = vec![];
-        if element.name == "secPr" && self.reading.depth == 0 {
-            sources.append(&mut self.reading.masters);
-            pages.append(&mut self.reading.master_pages);
+        if element.name == "secPr" {
+            self.reading.definition.get_or_insert(token);
+            if self.reading.depth == 0 {
+                let masters = std::mem::take(&mut self.reading.masters);
+                pages.extend(masters.iter().map(|own| own.page));
+                sources.extend(masters.into_iter().map(|own| own.text));
+            }
         }
-        let lists: Vec<List> = sources.iter().map(|source| source.list.clone()).collect();
-        // 칸과 글 목록의 짝이 앞에서부터 하나씩 맞지 않는 깨진 표는 글만 다룬다.
-        let cells = lists.iter().take_while(|list| list.role == ListRole::Cell).count();
-        let table = (element.name == "tbl").then(|| Box::new(table::read(element)));
-        let texts = lists.iter().filter(|list| list.role == ListRole::Cell).count();
-        let table = table.filter(|table| table.cells.len() == cells && cells == texts);
-        let chosen = chosen(element);
-        let kind = kind(&chosen.name);
-        let frame = if kind.is_object() { frame::read(chosen) } else { None };
-        let object = matches!(kind, ControlKind::Shape | ControlKind::Equation).then(|| {
-            let starts: Vec<usize> = sources.iter().map(|source| source.body.start).collect();
-            shape::read(element, self.reading.names, &starts)
-        });
-        let object = object.flatten();
+        let starts: Vec<(ListRole, usize)> = sources.iter().map(|own| (own.list.role, own.body.start)).collect();
+        let content = content::read(element, self.reading.names, &starts);
+        let masters = (!pages.is_empty()).then_some(Setting::MasterPages(pages));
         let control = Arc::new(Control {
-            kind,
+            kind: content.kind,
             pair,
             source: Some(token),
-            lists,
-            table,
-            frame: frame.map(Box::new),
-            object: object.map(Box::new),
-            setting: setting::read(chosen).or((!pages.is_empty()).then_some(Setting::MasterPages(pages))),
+            lists: sources.iter().map(|source| source.list.clone()).collect(),
+            table: content.table.map(Box::new),
+            frame: content.frame.map(Box::new),
+            object: content.object.map(Box::new),
+            setting: content.setting.or(masters),
         });
         if let Some(own) = self.reading.inlines.get_mut(&token) {
             own.lists = sources;
+            own.unmodeled = content::unmodeled(element);
             own.control = Some(control.clone());
         }
         self.inline(Inline::Control(control));
@@ -320,6 +296,7 @@ impl Building<'_, '_> {
                 attributes: attributes.clone(),
                 lists: vec![],
                 control: None,
+                unmodeled: vec![],
             };
             self.reading.inlines.insert(own, source);
             Inline::Control(Arc::new(Control {
@@ -382,6 +359,19 @@ impl Building<'_, '_> {
             }
         }
     }
+}
+
+/// 컨트롤의 설정과 안의 글만 빼고 모두 같은가. 그러면 원본에서 컨트롤의 자리만 고칠 수 있다.
+pub fn same_but_controls(a: &Paragraph, b: &Paragraph) -> bool {
+    let same = |(a, b): (&Inline, &Inline)| match (a, b) {
+        (Inline::Control(a), Inline::Control(b)) => (a.kind, a.pair, a.source) == (b.kind, b.pair, b.source),
+        (a, b) => a == b,
+    };
+    a.units() == b.units()
+        && a.shapes() == b.shapes()
+        && (a.para_shape, a.style, a.breaks, a.source) == (b.para_shape, b.style, b.breaks, b.source)
+        && a.inlines().len() == b.inlines().len()
+        && a.inlines().iter().zip(b.inlines()).all(same)
 }
 
 /// 이어진 문단들. 구역의 본문도 컨트롤 안의 목록도 이렇게 읽는다.
@@ -586,8 +576,13 @@ fn open_tag(paragraph: &Paragraph, source: &ParagraphSource, tag: &str) -> Strin
     }
 }
 
-/// 컨트롤 원본의 자리. `Place`를 밖으로 내보내지 않으려고 감싼다.
-pub struct InlineSourceRef(Place);
+/// 새로 쓰는 문단에 옮겨 적을 컨트롤이나 탭
+pub struct Fragment {
+    pub place: Place,
+    pub xml: String,
+    /// 원본 없이 새로 적었다.
+    pub is_new: bool,
+}
 
 impl InlineSource {
     /// 원본에서의 자리. 안의 목록도 이 안에 있다.
@@ -595,15 +590,20 @@ impl InlineSource {
         self.range.clone()
     }
 
-    pub fn place(&self) -> InlineSourceRef {
-        InlineSourceRef(self.place)
+    pub fn place(&self) -> Place {
+        self.place
     }
 
-    /// 새로 쓰는 문단에 옮겨 적을 글. `text`는 이것이 온 구역의 원본이다.
-    pub fn fragment(&self, text: &str) -> String {
-        match self.place {
+    /// 새로 쓰는 문단에 원본대로 옮겨 적을 것. `text`는 이것이 온 구역의 원본이다.
+    pub fn fragment(&self, text: &str) -> Fragment {
+        let xml = match self.place {
             Place::RunSpan | Place::TextSpan => self.attributes.clone(),
             Place::Run | Place::Ctrl | Place::Text => text[self.range.clone()].to_owned(),
+        };
+        Fragment {
+            place: self.place,
+            xml,
+            is_new: false,
         }
     }
 }
@@ -629,6 +629,8 @@ struct Runs<'a> {
     text: Option<String>,
     /// 지금 글자 모양으로 `run`을 하나라도 적었는가
     written: bool,
+    /// 새로 적은 개체로 끝났다. 한글은 `run`이 개체로 끝나면 그 뒤에 빈 `t`를 둔다.
+    ends_with_object: bool,
 }
 
 impl Runs<'_> {
@@ -656,6 +658,7 @@ impl Runs<'_> {
         let attributes = self.attributes(Place::TextSpan);
         if self.text.as_ref() != Some(&attributes) {
             self.leave_text();
+            self.ends_with_object = false;
             let _ = write!(self.xml, "<{}t{attributes}>", self.prefix);
             self.text = Some(attributes);
         }
@@ -670,6 +673,9 @@ impl Runs<'_> {
     fn leave_run(&mut self) {
         self.leave_text();
         if self.run.take().is_some() {
+            if std::mem::take(&mut self.ends_with_object) {
+                let _ = write!(self.xml, "<{}t/>", self.prefix);
+            }
             let _ = write!(self.xml, "</{}run>", self.prefix);
         }
     }
@@ -692,8 +698,8 @@ impl Runs<'_> {
     }
 }
 
-/// 컨트롤이나 탭과 그것이 놓인 글자 자리를 받아, 원본의 자리와 옮겨 적을 글을 준다. 원본이 없으면 `None`이다.
-pub type Fragments<'a> = &'a mut dyn FnMut(&Inline, usize) -> Option<(InlineSourceRef, String)>;
+/// 컨트롤이나 탭과 그것이 놓인 글자 자리를 받아, 놓을 자리와 옮겨 적을 글을 준다. 적을 수 없으면 `None`이다.
+pub type Fragments<'a> = &'a mut dyn FnMut(&Inline, usize) -> Option<Fragment>;
 
 fn write_runs(paragraph: &Paragraph, fragment: Fragments<'_>, prefix: &str, open: &mut OpenSpans, out: &mut Written) {
     let mut inlines = paragraph.inlines().iter();
@@ -705,6 +711,7 @@ fn write_runs(paragraph: &Paragraph, fragment: Fragments<'_>, prefix: &str, open
         run: None,
         text: None,
         written: false,
+        ends_with_object: false,
     };
     for (index, run) in paragraph.shapes().iter().enumerate() {
         let next = paragraph.shapes().get(index + 1);
@@ -742,7 +749,7 @@ fn write_runs(paragraph: &Paragraph, fragment: Fragments<'_>, prefix: &str, open
                     runs.enter_text();
                     let (width, leader, kind) = (tab.width.0, tab.leader, tab.kind);
                     match own {
-                        Some((_, own)) => runs.xml.push_str(&own),
+                        Some(own) => runs.xml.push_str(&own.xml),
                         None => {
                             _ = write!(
                                 runs.xml,
@@ -752,25 +759,26 @@ fn write_runs(paragraph: &Paragraph, fragment: Fragments<'_>, prefix: &str, open
                     }
                 }
                 Some(Inline::Control(control)) => match own {
-                    Some((InlineSourceRef(place), own)) => match place {
-                        Place::RunSpan | Place::TextSpan => runs.mark(control, place, own),
+                    Some(own) => match own.place {
+                        Place::RunSpan | Place::TextSpan => runs.mark(control, own.place, own.xml),
                         Place::Text => {
                             runs.enter_text();
-                            runs.xml.push_str(&own);
+                            runs.xml.push_str(&own.xml);
                         }
-                        Place::Run | Place::Ctrl => {
+                        Place::Ctrl => {
                             runs.enter_run();
                             runs.leave_text();
-                            if place == Place::Ctrl {
-                                let _ = write!(runs.xml, "<{prefix}ctrl>{own}</{prefix}ctrl>");
-                            } else {
-                                runs.xml.push_str(&own);
-                            }
+                            let _ = write!(runs.xml, "<{prefix}ctrl>{}</{prefix}ctrl>", own.xml);
+                        }
+                        Place::Run => {
+                            runs.enter_run();
+                            runs.leave_text();
+                            runs.xml.push_str(&own.xml);
+                            runs.ends_with_object = own.is_new && control.kind != ControlKind::SectionStart;
                         }
                     },
                     None => {
                         out.dropped = true;
-                        out.lost.push(format!("원본이 없는 컨트롤 {:?}", control.kind));
                     }
                 },
                 None => {}

@@ -9,7 +9,10 @@ use doocom_model::object::Equation;
 /// 명세 표 105. 명세와 달리 기준선 뒤에 2바이트가 더 있고, 버전과 글꼴의 이름도 저마다 길이를 갖는다. 옛 문서에는 이름들이 없다.
 pub fn read(stream: &[u8], records: &[Record]) -> Option<Equation> {
     let record = below(records).find(|own| own[0].tag == EQEDIT)?;
-    let data = &stream[record[0].data.clone()];
+    read_record(&stream[record[0].data.clone()])
+}
+
+pub fn read_record(data: &[u8]) -> Option<Equation> {
     let (script, rest) = string(data.get(4..)?)?;
     let (version, names) = rest.get(12..).and_then(string).unwrap_or_default();
     let (font, _) = string(names).unwrap_or_default();
@@ -23,6 +26,19 @@ pub fn read(stream: &[u8], records: &[Record]) -> Option<Equation> {
         version,
         font,
     })
+}
+
+pub fn write(equation: &Equation) -> Vec<u8> {
+    let mut out = Vec::from(u32::from(equation.whole_line).to_le_bytes());
+    // 한글이 저장한 여러 줄 수식 93개가 모두 `\r\n`으로 나뉘어 있다.
+    docinfo::put_string(&mut out, &equation.script.replace('\n', "\r\n"));
+    out.extend(equation.size.0.to_le_bytes());
+    docinfo::put_color(&mut out, Some(equation.color));
+    out.extend(equation.baseline.to_le_bytes());
+    out.extend([0; 2]);
+    docinfo::put_string(&mut out, &equation.version);
+    docinfo::put_string(&mut out, &equation.font);
+    out
 }
 
 /// 2바이트로 적은 글자 수와 글, 그 뒤의 바이트

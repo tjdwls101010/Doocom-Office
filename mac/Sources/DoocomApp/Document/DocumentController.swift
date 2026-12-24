@@ -8,10 +8,6 @@ final class DocumentController: NSDocumentController {
     static let fileExtensions = ["hwpx", "hwp"]
     private static let type = "한글 문서"
 
-    /// 문서는 AppKit이 만들어 설정을 건네줄 수 없으므로, 앱에 하나인 이 관리자에게서 받는다. 시험에서는 이 Mac의 설정을 쓰지 않는다.
-    static var preferences: Preferences { (shared as? DocumentController)?.preferences ?? Preferences(store: nil) }
-    private let preferences = Preferences(store: .standard)
-
     override func typeForContents(of url: URL) throws -> String {
         Self.fileExtensions.contains(url.pathExtension.lowercased()) ? Self.type : try super.typeForContents(of: url)
     }

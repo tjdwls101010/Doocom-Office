@@ -10,7 +10,8 @@ use rules::{Added, Broken, CONTENT, by_rule, converted, grown};
 use std::collections::BTreeSet;
 
 /// 문서의 내용과 상관없이 쓰는 쪽이 늘 새로 만드는 것에 대한 규칙. 원본이 어겼어도 형식을 바꾼 결과가 어길 까닭이 되지 않는다.
-const PACKAGE: [&str; 17] = [
+const PACKAGE: [&str; 18] = [
+    "파트 목록",
     "파일 인식 정보의 길이",
     "구역의 수",
     "구역 스트림의 이름",

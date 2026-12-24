@@ -1,41 +1,66 @@
 //! 개체의 내용: 그리기 개체, 그림, OLE, 묶음, 글상자의 틀
 
+mod detail;
+mod outline;
+mod picture;
+
 use crate::{
+    codes::{Bits, set},
     docinfo,
-    frame::sides,
+    frame::{sides, sides_bytes},
+    patch,
     record::{
-        LIST_HEADER, Record, SHAPE_ARC, SHAPE_COMPONENT, SHAPE_CURVE, SHAPE_ELLIPSE, SHAPE_LINE, SHAPE_OLE,
-        SHAPE_PICTURE, SHAPE_POLYGON, SHAPE_RECTANGLE, i32_at, u16_at, u32_at,
+        LIST_HEADER, PARA_HEADER, Record, SHAPE_COMPONENT, SHAPE_OLE, SHAPE_PICTURE, i32_at, put, put_moved, u16_at,
+        u32_at,
     },
     table,
 };
+use detail::point;
 use doocom_geom::{drawing::Transform, unit::HwpUnit};
 use doocom_model::{
-    object::{
-        ArcKind, ArcRange, Arrow, ArrowKind, ArrowSize, Aspect, ControlPoint, Corner, Crop, Embedded, EmbeddedKind,
-        Flip, Joint, Line, LineAlignment, LineCap, Link, Matrix, Picture, Placing, Point, Rotation, Route, Segment,
-        Shadow, ShadowKind, Shape, ShapeKind, Size, Step, TextBox,
-    },
+    object::{Crop, Flip, Line, Matrix, Placing, Rotation, Shape, ShapeKind, Size, Step, TextBox},
     paragraph::DEEPEST,
-    style::{Fill, Image, ResourceId},
+    style::Fill,
 };
+use picture::size;
 use std::ops::Range;
 
 // 개체 요소(명세 표 83)에서, 이름 뒤부터 센 자리
+const OFFSET_AT: usize = 0;
+const DEPTH_AT: usize = 8;
+const VERSION_AT: usize = 10;
 const ORIGINAL_AT: usize = 12;
 const CURRENT_AT: usize = 20;
-const FLIP_AT: usize = 28;
+const FLAGS_AT: usize = 28;
 const ANGLE_AT: usize = 32;
 const CENTER_AT: usize = 34;
 const MATRICES_AT: usize = 42;
 const MATRIX_LENGTH: usize = 48;
-/// 선 정보(명세 표 86). 굵기는 명세의 2바이트가 아니라 4바이트다.
-const LINE_LENGTH: usize = 13;
+const NAME_LENGTH: usize = 4;
+const FLIP_HORIZONTAL: Bits = Bits::one(0);
+const FLIP_VERTICAL: Bits = Bits::one(1);
+/// 뜻은 모르지만 한글이 묶음과 그림에 거의 늘 켜 두는 비트들
+const OF_GROUP: u32 = 1 << 16;
+const OF_PICTURE: u32 = 1 << 29 | 1 << 26;
+/// 돌리면 그림도 돈다(HWPX의 `rotateimage`).
+const ROTATES_IMAGE: Bits = Bits::one(19);
+/// 글상자가 있다. 짝의 도형 1,593개에서 모두 맞다.
+const HAS_TEXT: Bits = Bits::one(24);
+const VERSION: u16 = 1;
+
+// 글상자의 목록 머리(명세 표 89, 90). 속성의 자리는 표의 칸과 같다.
+const TEXT_MARGIN_AT: usize = 8;
+const TEXT_WIDTH_AT: usize = 16;
+const TEXT_LENGTH: usize = 33;
 
 /// `records`는 개체 컨트롤의 레코드 전부이고, `lists`는 `Control::lists`의 순서대로 놓은 목록 머리의 자리다. 요소의 앞부분도 없으면 `None`이다.
 pub fn read(stream: &[u8], records: &[Record], lists: &[Range<usize>]) -> Option<Shape> {
-    let root = below(records).find(|own| own[0].tag == SHAPE_COMPONENT)?;
-    Reader { stream, lists }.component(root, 0)
+    Reader { stream, lists }.component(root(records)?, 0)
+}
+
+/// 개체 컨트롤 바로 아래의 개체 요소
+pub fn root(records: &[Record]) -> Option<&[Record]> {
+    below(records).find(|own| own[0].tag == SHAPE_COMPONENT)
 }
 
 /// 바로 아래의 레코드들. 저마다 자기 하위 레코드를 데리고 있다. 처음 것이 위의 레코드다.
@@ -44,6 +69,33 @@ pub fn below(records: &[Record]) -> impl Iterator<Item = &[Record]> {
     let rest = records.get(1..).unwrap_or_default();
     let parts = rest.chunk_by(move |_, next| next.level > level);
     parts.filter(move |part| part[0].level == level)
+}
+
+fn is_drawn(name: &[u8; 4]) -> bool {
+    detail::tag(name).is_some()
+}
+
+/// 도형의 이름과 바로 아래에 있는 자기 레코드의 태그. 묶음에는 자기 레코드가 없다.
+fn names(kind: &ShapeKind) -> Option<(&'static [u8; 4], Option<u16>)> {
+    let own = match kind {
+        ShapeKind::Picture(_) => (b"$pic", Some(SHAPE_PICTURE)),
+        ShapeKind::Embedded(_) => (b"$ole", Some(SHAPE_OLE)),
+        ShapeKind::Group(_) => (b"$con", None),
+        ShapeKind::Unknown => return None,
+        kind => {
+            let name = detail::name(kind)?;
+            (name, detail::tag(name))
+        }
+    };
+    Some(own)
+}
+
+/// 요소의 이름과 그 뒤의 바이트. 맨 바깥 요소만 이름을 두 번 적는다. 두 문서 형식의 짝이 아닌 것까지 7,970개가 모두 그렇다.
+fn named(data: &[u8], depth: usize) -> Option<([u8; 4], &[u8])> {
+    let own = data.get(if depth == 0 { NAME_LENGTH * 2 } else { NAME_LENGTH }..)?;
+    let mut name = <[u8; 4]>::try_from(data.get(..NAME_LENGTH)?).ok()?;
+    name.reverse();
+    Some((name, own))
 }
 
 struct Reader<'a> {
@@ -58,25 +110,22 @@ impl<'a> Reader<'a> {
 
     /// 요소 하나. `depth`는 이것을 품은 묶음의 수다.
     fn component(&self, records: &[Record], depth: usize) -> Option<Shape> {
-        let data = self.data(&records[0]);
-        // 맨 바깥 요소만 이름을 두 번 적는다. 두 문서 형식의 짝이 아닌 것까지 7,970개가 모두 그렇다.
-        let own = data.get(if depth == 0 { 8 } else { 4 }..)?;
-        let mut id = <[u8; 4]>::try_from(data.get(..4)?).ok()?;
-        id.reverse();
+        let (name, own) = named(self.data(&records[0]), depth)?;
+        let Head {
+            original,
+            current,
+            flip,
+            rotation,
+            ..
+        } = head(own)?;
         let (placing, rest) = placing(own);
         let mut shape = Shape {
             kind: ShapeKind::Unknown,
             id: 0,
-            original: size(own, ORIGINAL_AT)?,
-            current: size(own, CURRENT_AT)?,
-            flip: Flip {
-                horizontal: own.get(FLIP_AT)? & 1 != 0,
-                vertical: own.get(FLIP_AT)? & 2 != 0,
-            },
-            rotation: Rotation {
-                degrees: u16_at(own, ANGLE_AT)?.cast_signed().into(),
-                center: point(own, CENTER_AT)?,
-            },
+            original,
+            current,
+            flip,
+            rotation,
             placing,
             line: None,
             fill: Fill::default(),
@@ -87,77 +136,143 @@ impl<'a> Reader<'a> {
             let own = below(records).find(|own| own[0].tag == tag);
             own.map_or(&[][..], |own| self.data(&own[0]))
         };
-        let kind = match &id {
+        let kind = match &name {
             b"$con" if depth < DEEPEST => {
                 let children = below(records).filter(|own| own[0].tag == SHAPE_COMPONENT);
                 let children = children.filter_map(|own| self.component(own, depth + 1));
+                shape.id = u32_at(rest, group_id_at(rest)).unwrap_or(0);
                 Some(ShapeKind::Group(children.collect()))
             }
             b"$pic" => {
-                let own = detail(SHAPE_PICTURE);
-                shape.id = u32_at(own, 74).unwrap_or(0);
-                shape.line = line(own, 0).map(|line| Line {
-                    alpha: own.get(73).copied().unwrap_or(0),
-                    ..line
-                });
-                picture(own).map(|own| ShapeKind::Picture(Box::new(own)))
+                let (own, line, id) = picture::read(detail(SHAPE_PICTURE));
+                (shape.line, shape.id) = (line, id);
+                own.map(|own| ShapeKind::Picture(Box::new(own)))
             }
             b"$ole" => {
-                let own = detail(SHAPE_OLE);
-                shape.line = own.get(14..).and_then(|own| line(own, 0));
-                embedded(own).map(|own| ShapeKind::Embedded(Box::new(own)))
+                let (own, line, id) = picture::read_embedded(detail(SHAPE_OLE));
+                (shape.line, shape.id) = (line, id);
+                own.map(|own| ShapeKind::Embedded(Box::new(own)))
             }
-            b"$lin" => straight(detail(SHAPE_LINE)),
-            b"$col" => connector(detail(SHAPE_LINE)),
-            b"$rec" => rectangle(detail(SHAPE_RECTANGLE)),
-            b"$ell" => ellipse(detail(SHAPE_ELLIPSE)),
-            b"$arc" => arc(detail(SHAPE_ARC)),
-            b"$pol" => polygon(detail(SHAPE_POLYGON)),
-            b"$cur" => curve(detail(SHAPE_CURVE)),
-            _ => None,
+            name => detail::tag(name).and_then(|tag| detail::read(name, detail(tag))),
         };
         shape.kind = kind.unwrap_or_default();
-        if matches!(&id, b"$lin" | b"$col" | b"$rec" | b"$ell" | b"$arc" | b"$pol" | b"$cur") {
-            shape.line = line(rest, rest.get(LINE_LENGTH - 1).copied().unwrap_or(0));
-            let fill = rest.get(LINE_LENGTH..).and_then(docinfo::fill);
+        if is_drawn(&name) {
+            shape.line = outline::line(rest);
+            let fill = rest.get(outline::LINE_LENGTH..).and_then(docinfo::fill);
             let (fill, after) = fill.unwrap_or_default();
             shape.fill = fill;
-            shape.shadow = shadow(after);
-            // 그림자 뒤에 개체의 고유 번호(4바이트)와 선의 투명도, 그림자의 투명도가 있다. 명세에는 없다.
-            shape.id = u32_at(after, 16).unwrap_or(0);
+            let (shadow, id, alpha) = outline::tail(after);
+            (shape.shadow, shape.id) = (shadow, id);
             if let Some(line) = &mut shape.line {
-                line.alpha = after.get(20).copied().unwrap_or(0);
+                line.alpha = alpha;
             }
             let header = below(records).find(|own| own[0].tag == LIST_HEADER);
-            shape.text = header.map(|header| self.text_box(&header[0]));
+            shape.text = header.map(|header| TextBox {
+                list: self.lists.iter().position(|own| *own == header[0].data),
+                ..text_box(self.data(&header[0]))
+            });
         }
         Some(shape)
     }
+}
 
-    /// 글상자의 목록 머리(명세 표 89, 90). 속성의 자리는 표의 칸과 같다.
-    fn text_box(&self, header: &Record) -> TextBox {
-        let data = self.data(header);
-        let attributes = u32_at(data, 2).unwrap_or(0);
-        TextBox {
-            list: self.lists.iter().position(|own| *own == header.data),
-            margin: data.get(8..16).map_or(TextBox::MARGIN, |own| sides(own, 0)),
-            width: HwpUnit(i32_at(data, 16).unwrap_or(0)),
-            vertical_alignment: table::vertical_alignment(attributes),
-            direction: table::direction(attributes),
-            wrap: table::wrap(attributes),
-        }
+/// 묶음의 고유 번호는 안의 개체의 수(2바이트)와 이름들(4바이트씩) 뒤에 있다. 짝의 묶음 122개가 모두 그렇다.
+fn group_id_at(rest: &[u8]) -> usize {
+    2 + usize::from(u16_at(rest, 0).unwrap_or(0)) * NAME_LENGTH
+}
+
+fn text_box(data: &[u8]) -> TextBox {
+    let (direction, wrap, vertical_alignment) = table::placed(data);
+    TextBox {
+        list: None,
+        margin: match data.len() < TEXT_WIDTH_AT {
+            true => TextBox::MARGIN,
+            false => sides(data, TEXT_MARGIN_AT),
+        },
+        width: HwpUnit(i32_at(data, TEXT_WIDTH_AT).unwrap_or(0)),
+        vertical_alignment,
+        direction,
+        wrap,
     }
+}
+
+/// 글상자의 목록 머리. 문단의 수는 비워 둔다.
+fn text_box_bytes(text: &TextBox) -> Vec<u8> {
+    let mut out = vec![0; TEXT_LENGTH];
+    table::put_placed(&mut out, (text.direction, text.wrap, text.vertical_alignment));
+    set(&mut out, TEXT_MARGIN_AT, &sides_bytes(text.margin));
+    set(&mut out, TEXT_WIDTH_AT, &text.width.0.to_le_bytes());
+    out
+}
+
+/// 요소의 앞부분
+#[derive(Clone, PartialEq)]
+struct Head {
+    original: Size,
+    current: Size,
+    flip: Flip,
+    rotation: Rotation,
+    /// 행렬의 옮기기를 반올림한 것. 개체 5,549개와 묶음 안의 1,812개에서 거의 모두 그렇다.
+    offset: [i32; 2],
+    has_text: bool,
+}
+
+fn head(own: &[u8]) -> Option<Head> {
+    let flags = u32_at(own, FLAGS_AT)?;
+    Some(Head {
+        original: size(own, ORIGINAL_AT)?,
+        current: size(own, CURRENT_AT)?,
+        flip: Flip {
+            horizontal: FLIP_HORIZONTAL.is_set(flags),
+            vertical: FLIP_VERTICAL.is_set(flags),
+        },
+        rotation: Rotation {
+            degrees: u16_at(own, ANGLE_AT)?.cast_signed().into(),
+            center: point(own, CENTER_AT)?,
+        },
+        offset: [i32_at(own, OFFSET_AT)?, i32_at(own, OFFSET_AT + 4)?],
+        has_text: HAS_TEXT.is_set(flags),
+    })
+}
+
+fn head_bytes(head: &Head, name: &[u8; 4], depth: usize) -> Vec<u8> {
+    let common = match name {
+        b"$con" => OF_GROUP,
+        b"$pic" => OF_PICTURE,
+        _ => 0,
+    };
+    let flags = FLIP_HORIZONTAL.put(head.flip.horizontal)
+        | FLIP_VERTICAL.put(head.flip.vertical)
+        | ROTATES_IMAGE.put(true)
+        | HAS_TEXT.put(head.has_text)
+        | common;
+    let mut out = vec![0; MATRICES_AT];
+    let center = head.rotation.center;
+    for (at, value) in [
+        (OFFSET_AT, head.offset[0]),
+        (OFFSET_AT + 4, head.offset[1]),
+        (ORIGINAL_AT, head.original.width.0),
+        (ORIGINAL_AT + 4, head.original.height.0),
+        (CURRENT_AT, head.current.width.0),
+        (CURRENT_AT + 4, head.current.height.0),
+        (CENTER_AT, center.x.0),
+        (CENTER_AT + 4, center.y.0),
+    ] {
+        set(&mut out, at, &value.to_le_bytes());
+    }
+    set(&mut out, DEPTH_AT, &(depth as u16).to_le_bytes());
+    set(&mut out, VERSION_AT, &VERSION.to_le_bytes());
+    set(&mut out, FLAGS_AT, &flags.to_le_bytes());
+    set(&mut out, ANGLE_AT, &(head.rotation.degrees as i16).to_le_bytes());
+    out
 }
 
 /// 옮기기 다음에 늘이기와 돌리기의 짝이 바깥 묶음의 것부터 적혀 있다. 그것과 그 뒤의 바이트
 fn placing(own: &[u8]) -> (Placing, &[u8]) {
-    let pairs = usize::from(u16_at(own, MATRICES_AT).unwrap_or(0));
-    let start = MATRICES_AT + 2;
-    let end = start + MATRIX_LENGTH * (1 + 2 * pairs);
-    let Some((written, rest)) = own.split_at_checked(end) else {
+    let Some((written, rest)) = own.split_at_checked(matrices_end(own)) else {
         return (Placing::default(), &[]);
     };
-    let written = written[start..].as_chunks::<MATRIX_LENGTH>().0;
+    let written = written[MATRICES_AT + 2..].as_chunks::<MATRIX_LENGTH>().0;
     let (first, pairs) = written.split_at(1);
     let steps = pairs.as_chunks::<2>().0.iter().map(|[scale, turn]| {
         Some(Step {
@@ -171,6 +286,22 @@ fn placing(own: &[u8]) -> (Placing, &[u8]) {
     (placing.unwrap_or_default(), rest)
 }
 
+fn matrices_end(own: &[u8]) -> usize {
+    let pairs = usize::from(u16_at(own, MATRICES_AT).unwrap_or(0));
+    MATRICES_AT + 2 + MATRIX_LENGTH * (1 + 2 * pairs)
+}
+
+fn placing_bytes(placing: &Placing) -> Vec<u8> {
+    let steps = placing.steps();
+    let mut out = Vec::from((steps.len() as u16).to_le_bytes());
+    let pairs = steps.iter().flat_map(|step| [step.scale, step.turn]);
+    for matrix in std::iter::once(placing.shift()).chain(pairs) {
+        let Transform { a, b, c, d, tx, ty } = matrix.transform();
+        out.extend([a, c, tx, b, d, ty].iter().flat_map(|value| value.to_le_bytes()));
+    }
+    out
+}
+
 /// 윗줄 셋 다음에 아랫줄 셋이다.
 fn transform(bytes: &[u8; MATRIX_LENGTH]) -> Option<Matrix> {
     let mut values = [0.0; 6];
@@ -181,282 +312,318 @@ fn transform(bytes: &[u8; MATRIX_LENGTH]) -> Option<Matrix> {
     Matrix::new(Transform { a, b, c, d, tx, ty })
 }
 
-/// 색, 굵기, 속성(명세 표 87)
-fn line(data: &[u8], outline: u8) -> Option<Line> {
-    let attributes = u32_at(data, 8)?;
-    let bits = |at: u32, count: u32| attributes >> at & ((1 << count) - 1);
-    Some(Line {
-        kind: docinfo::line_kind(bits(0, 6) as u8)?,
-        width: HwpUnit(i32_at(data, 4)?.max(0)),
-        color: docinfo::color(u32_at(data, 0)?),
-        cap: if bits(6, 4) == 0 { LineCap::Round } else { LineCap::Flat },
-        alignment: match outline {
-            1 => LineAlignment::Outside,
-            2 => LineAlignment::Inside,
-            _ => LineAlignment::Center,
-        },
-        start: arrow(bits(10, 6), bits(30, 1), bits(22, 4)),
-        end: arrow(bits(16, 6), bits(31, 1), bits(26, 4)),
-        alpha: 0,
-    })
+/// 파일에 적히는 꼴로 바꾼 도형. 뜻은 같다.
+///
+/// 한글은 늘이기와 돌리기의 짝을 품은 묶음마다 하나와 자기 것 하나 이상 적고, 그림의 보일 부분을 언제나 적는다. 자르지 않은 그림이면 원본 전체다. `depth`는 품은 묶음의 수다.
+pub fn as_written(shape: &Shape, depth: usize) -> Shape {
+    let mut own = shape.clone();
+    let missing = (depth + 1).saturating_sub(own.placing.steps().len());
+    let steps = std::iter::repeat_n(Step::default(), missing).chain(own.placing.steps().iter().copied());
+    if missing > 0
+        && let Some(placing) = Placing::new(own.placing.shift(), steps.collect())
+    {
+        own.placing = placing;
+    }
+    match &mut own.kind {
+        ShapeKind::Picture(picture) => {
+            let whole = picture.source.unwrap_or(own.original);
+            let whole = Crop::new(HwpUnit::ZERO, HwpUnit::ZERO, whole.width, whole.height);
+            picture.crop = picture.crop.or(whole);
+        }
+        ShapeKind::Group(children) => children.iter_mut().for_each(|own| *own = as_written(own, depth + 1)),
+        _ => {}
+    }
+    own
 }
 
-fn arrow(kind: u32, filled: u32, size: u32) -> Option<Arrow> {
-    let sizes = |code: u32| match code {
-        0 => ArrowSize::Small,
-        2 => ArrowSize::Large,
-        _ => ArrowSize::Medium,
-    };
-    // 모르는 크기는 가운데 크기로 본다.
-    let size = if size > 8 { 4 } else { size };
-    Some(Arrow {
-        // 명세는 3부터 속이 빈 다이아몬드라 하지만 한글은 2와 3을 HWPX에 `SPEAR`와 `CONCAVE_ARROW`로 적는다. 속을 채우는지는 따로 있는 비트가 말한다.
-        kind: match kind {
-            1 => ArrowKind::Arrow,
-            2 => ArrowKind::Spear,
-            3 => ArrowKind::ConcaveArrow,
-            4 => ArrowKind::Diamond,
-            5 => ArrowKind::Circle,
-            6 => ArrowKind::Square,
-            _ => return None,
-        },
-        filled: filled != 0,
-        width: sizes(size / 3),
-        length: sizes(size % 3),
-    })
+/// 원본의 도형 하나: 뜻과, 요소의 레코드와 그 하위 레코드
+#[derive(Clone, Copy)]
+pub struct Original<'a> {
+    pub shape: &'a Shape,
+    pub stream: &'a [u8],
+    pub records: &'a [Record],
 }
 
-/// 채우기 바로 뒤의 그림자: 종류, 색, 가로와 세로로 옮긴 거리. 명세에는 없다.
-fn shadow(data: &[u8]) -> Option<Shadow> {
-    use Corner::*;
-    Some(Shadow {
-        kind: match u32_at(data, 0)? {
-            1 => ShadowKind::Parallel(LeftTop),
-            2 => ShadowKind::Parallel(RightTop),
-            3 => ShadowKind::Parallel(LeftBottom),
-            4 => ShadowKind::Parallel(RightBottom),
-            5 => ShadowKind::Shear(LeftTop),
-            6 => ShadowKind::Shear(RightTop),
-            7 => ShadowKind::Shear(LeftBottom),
-            8 => ShadowKind::Shear(RightBottom),
-            9 => ShadowKind::Perspective(LeftTop),
-            10 => ShadowKind::Perspective(RightTop),
-            11 => ShadowKind::Perspective(LeftBottom),
-            12 => ShadowKind::Perspective(RightBottom),
-            13 => ShadowKind::Smaller,
-            14 => ShadowKind::Larger,
-            _ => return None,
-        },
-        color: docinfo::color(u32_at(data, 4)?),
-        x: HwpUnit(i32_at(data, 8)?),
-        y: HwpUnit(i32_at(data, 12)?),
-        alpha: data.get(21).copied().unwrap_or(0),
-    })
+/// 도형을 적는 동안 바깥에 맡기는 것
+pub trait Surroundings {
+    /// 문서에서 아직 쓰이지 않은 번호
+    fn issue_id(&mut self) -> u32;
+    /// `list`가 글상자의 글 목록인가
+    fn has_text(&self, list: usize) -> bool;
+    /// 글상자의 목록 머리와 문단들을 적는다. `header`에는 문단의 수가 비어 있다.
+    fn put_text(&mut self, list: usize, header: Vec<u8>, level: u16, out: &mut Vec<u8>);
+    fn lose(&mut self, what: String);
 }
 
-fn straight(data: &[u8]) -> Option<ShapeKind> {
-    Some(ShapeKind::Line {
-        start: point(data, 0)?,
-        end: point(data, 8)?,
-        reversed: u16_at(data, 16).unwrap_or(0) & 1 != 0,
-    })
+/// 요소와 그 하위 레코드. 적지 못했으면 거짓이다. `original`이 있으면 우리가 모르는 값을 거기서 옮긴다. `level`은 요소의 수준이다.
+pub fn write(
+    shape: &Shape,
+    original: Option<Original>,
+    level: u16,
+    around: &mut dyn Surroundings,
+    out: &mut Vec<u8>,
+) -> bool {
+    component(&as_written(shape, 0), original, (level, 0), around, out)
 }
 
-/// 두 끝 뒤에 종류, 이어진 개체와 그 자리 둘(16바이트), 점의 수, 점마다 좌표와 종류(2바이트)가 있다. 명세에는 없다.
-fn connector(data: &[u8]) -> Option<ShapeKind> {
-    const POINTS_AT: usize = 40;
-    let joint = |point_at: usize, link_at: usize| {
-        let link = Link {
-            shape: u32_at(data, link_at).unwrap_or(0),
-            site: u32_at(data, link_at + 4).unwrap_or(0),
+fn component(
+    shape: &Shape,
+    original: Option<Original>,
+    (level, depth): (u16, usize),
+    around: &mut dyn Surroundings,
+    out: &mut Vec<u8>,
+) -> bool {
+    let Some((name, tag)) = names(&shape.kind) else {
+        let same = original.filter(|original| original.shape == shape);
+        let Some(Original { stream, records, .. }) = same else {
+            around.lose("읽을 줄 모르는 개체".into());
+            return false;
         };
-        Some(Joint {
-            at: point(data, point_at)?,
-            to: (link.shape != 0).then_some(link),
-        })
+        let end = records[records.len() - 1].data.end;
+        let delta = i32::from(level) - i32::from(records[0].level);
+        put_moved(out, &stream[records[0].start..end], delta);
+        return true;
     };
-    let control = |own: &[u8; 10]| {
-        Some(ControlPoint {
-            at: point(own, 0)?,
-            kind: u16_at(own, 8)?,
-        })
+    // 종류가 달라진 도형의 원본에서는 가져올 것이 없다.
+    let data = |record: &Record| original.map(|own| &own.stream[record.data.clone()]);
+    let raw = original.and_then(|own| named(data(&own.records[0])?, depth));
+    let raw = raw.filter(|(own, _)| own == name);
+    let original = original.filter(|_| raw.is_some());
+    let raw = raw.map(|(_, own)| own);
+    let was = original.map(|own| own.shape);
+    let mut lost = vec![];
+
+    let id = match shape.id {
+        0 if original.is_none() => around.issue_id(),
+        id => id,
     };
-    let count = usize::try_from(i32_at(data, POINTS_AT - 4).unwrap_or(0)).unwrap_or(0);
-    let listed = data.get(POINTS_AT..).unwrap_or_default().as_chunks::<10>().0;
-    Some(ShapeKind::Connector {
-        start: joint(0, 20)?,
-        end: joint(8, 28)?,
-        // 셋씩 화살표가 없는 것, 하나인 것, 둘인 것이다. 화살표는 선 정보에도 있다.
-        route: match u32_at(data, 16)? {
-            3..=5 => Route::Bent,
-            6..=8 => Route::Curved,
-            _ => Route::Straight,
-        },
-        points: listed.iter().take(count).filter_map(control).collect(),
-    })
+    let has_text = is_drawn(name)
+        && shape
+            .text
+            .and_then(|text| text.list)
+            .is_some_and(|list| around.has_text(list));
+    let mut header: Vec<u8> = name.iter().rev().copied().collect();
+    if depth == 0 {
+        header.extend_from_within(..);
+    }
+    header.extend(written_head(shape, has_text, was.zip(raw), name, depth, &mut lost));
+    match was
+        .zip(raw)
+        .filter(|(was, _)| as_written(was, depth).placing == shape.placing)
+    {
+        Some((_, raw)) => header.extend(&raw[MATRICES_AT..matrices_end(raw).min(raw.len())]),
+        None => header.extend(placing_bytes(&shape.placing)),
+    }
+    let raw_rest = raw.map(|raw| raw.get(matrices_end(raw)..).unwrap_or_default());
+
+    let mut children = vec![];
+    if let ShapeKind::Group(own) = &shape.kind {
+        let names = put_children(own, original, (level + 1, depth + 1), around, &mut children);
+        header.extend((names.len() as u16).to_le_bytes());
+        header.extend(names.concat());
+        let tail = raw_rest.map(|rest| rest.get(group_id_at(rest)..).unwrap_or_default());
+        match (tail, was) {
+            (Some(tail), Some(was)) if was.id == shape.id => header.extend(tail),
+            _ => header.extend(id.to_le_bytes()),
+        }
+    } else if is_drawn(name) {
+        header.extend(looks(shape, id, was.zip(raw_rest), &mut lost));
+    } else {
+        header.extend(raw_rest.unwrap_or_default());
+    }
+    put(out, SHAPE_COMPONENT, level, &header);
+
+    let parts = || original.into_iter().flat_map(|own| below(own.records));
+    let known = |part: &&[Record]| {
+        [LIST_HEADER, PARA_HEADER, SHAPE_COMPONENT].contains(&part[0].tag) || Some(part[0].tag) == tag
+    };
+    for extra in parts().filter(|part| !known(part)) {
+        let bytes = original.map(|own| &own.stream[extra[0].start..extra[extra.len() - 1].data.end]);
+        let delta = i32::from(level + 1) - i32::from(extra[0].level);
+        put_moved(out, bytes.unwrap_or_default(), delta);
+    }
+    if let Some(text) = shape.text.filter(|_| is_drawn(name)) {
+        let own_header = parts()
+            .find(|part| part[0].tag == LIST_HEADER)
+            .and_then(|part| data(&part[0]));
+        let plain = |text: TextBox| TextBox { list: None, ..text };
+        let old = was.and_then(|was| was.text).map(plain);
+        let header = patch::settled(
+            own_header.zip(old.as_ref()),
+            &plain(text),
+            text_box_bytes,
+            |data| Some(text_box(data)),
+            &mut lost,
+        );
+        match text.list {
+            Some(list) => around.put_text(list, header, level + 1, out),
+            None => lost.push("글을 읽지 못한 글상자".into()),
+        }
+    }
+    if let Some(tag) = tag {
+        let raw = parts().find(|part| part[0].tag == tag).and_then(|part| data(&part[0]));
+        let own = match (&shape.kind, was.map(|was| &was.kind)) {
+            (ShapeKind::Picture(own), old) => {
+                let old = old.and_then(|old| match old {
+                    ShapeKind::Picture(old) => Some((Clone::clone(&**old), was?.line, was?.id)),
+                    _ => None,
+                });
+                picture::write(
+                    raw.zip(old.as_ref()),
+                    &(Clone::clone(&**own), shape.line, id),
+                    &mut lost,
+                )
+            }
+            (ShapeKind::Embedded(own), old) => {
+                let old = old.and_then(|old| match old {
+                    ShapeKind::Embedded(old) => Some((Clone::clone(&**old), was?.line, was?.id)),
+                    _ => None,
+                });
+                picture::write_embedded(
+                    raw.zip(old.as_ref()),
+                    &(Clone::clone(&**own), shape.line, id),
+                    &mut lost,
+                )
+            }
+            _ => detail::write(
+                raw.zip(was.map(|was| (&was.kind, was.line))),
+                (&shape.kind, shape.line),
+                &mut lost,
+            ),
+        };
+        put(out, tag, level + 1, &own);
+    }
+    out.extend(children);
+    lost.into_iter().for_each(|what| around.lose(what));
+    true
 }
 
-fn rectangle(data: &[u8]) -> Option<ShapeKind> {
-    Some(ShapeKind::Rectangle {
-        roundness: *data.first()?,
-        corners: corners(data, 1)?,
-    })
+fn written_head(
+    shape: &Shape,
+    has_text: bool,
+    old: Option<(&Shape, &[u8])>,
+    name: &[u8; 4],
+    depth: usize,
+    lost: &mut Vec<String>,
+) -> Vec<u8> {
+    let of = |shape: &Shape, has_text: bool| {
+        let shift = shape.placing.shift().transform();
+        Head {
+            original: shape.original,
+            current: shape.current,
+            flip: shape.flip,
+            rotation: shape.rotation,
+            offset: [shift.tx, shift.ty].map(|value| value.round() as i32),
+            has_text,
+        }
+    };
+    let new = of(shape, has_text);
+    let was = old.map(|(was, _)| of(was, was.text.is_some()));
+    let raw = old.map(|(_, raw)| &raw[..MATRICES_AT.min(raw.len())]);
+    // 원본의 옮긴 거리는 행렬과 1쯤 다르기도 하고, 글상자의 표시가 없는 옛 문서도 있다.
+    let read = |data: &[u8]| {
+        Some(Head {
+            offset: new.offset,
+            has_text: new.has_text,
+            ..head(data)?
+        })
+    };
+    patch::settled(
+        raw.zip(was.as_ref()),
+        &new,
+        |own| head_bytes(own, name, depth),
+        read,
+        lost,
+    )
 }
 
-fn ellipse(data: &[u8]) -> Option<ShapeKind> {
-    let attributes = u32_at(data, 0)?;
-    let arc = attributes & 1 << 1 != 0;
-    Some(ShapeKind::Ellipse {
-        center: point(data, 4)?,
-        axes: [point(data, 12)?, point(data, 20)?],
-        // 호가 아니면 이 자리에 뜻 없는 값이 남아 있기도 하다.
-        arc: arc
-            .then(|| {
-                Some(ArcRange {
-                    kind: arc_kind(attributes >> 2 & 0xFF),
-                    start: point(data, 28)?,
-                    end: point(data, 36)?,
-                })
+/// 그리기 개체의 선, 채우기, 그림자와 고유 번호
+fn looks(shape: &Shape, id: u32, old: Option<(&Shape, &[u8])>, lost: &mut Vec<String>) -> Vec<u8> {
+    let opaque = |line: Option<Line>| line.map(|line| Line { alpha: 0, ..line });
+    let line = opaque(shape.line);
+    let was = old.map(|(was, _)| opaque(was.line));
+    let raw_line = old.map(|(_, raw)| &raw[..outline::LINE_LENGTH.min(raw.len())]);
+    let mut out = patch::settled(
+        raw_line.zip(was.as_ref()),
+        &line,
+        |line| outline::line_bytes(*line),
+        |data| Some(outline::line(data)),
+        lost,
+    );
+    let raw_fill = old.and_then(|(was, raw)| {
+        let rest = raw.get(outline::LINE_LENGTH..)?;
+        let (_, after) = docinfo::fill(rest)?;
+        Some((&was.fill, rest.split_at(rest.len() - after.len())))
+    });
+    match raw_fill.filter(|(was, _)| **was == shape.fill) {
+        Some((_, (raw, _))) => out.extend(raw),
+        None => out.extend(docinfo::fill_bytes(&shape.fill)),
+    }
+    let tail = |shape: &Shape, id: u32| (shape.shadow, id, shape.line.map_or(0, |line| line.alpha));
+    let was = old.map(|(was, _)| tail(was, was.id));
+    out.extend(patch::settled(
+        raw_fill.map(|(_, (_, after))| after).zip(was.as_ref()),
+        &tail(shape, id),
+        outline::tail_bytes,
+        |data| Some(outline::tail(data)),
+        lost,
+    ));
+    out
+}
+
+/// 묶음 안의 개체들을 적고 파일에 적힌 차례의 이름들을 돌려준다.
+fn put_children(
+    children: &[Shape],
+    original: Option<Original>,
+    (level, depth): (u16, usize),
+    around: &mut dyn Surroundings,
+    out: &mut Vec<u8>,
+) -> Vec<[u8; 4]> {
+    // 읽은 도형과 요소의 레코드를 차례대로 짝짓는다. 앞부분이 깨져 읽지 못한 요소는 도형이 없다.
+    let mut olds: Vec<Option<Original>> = vec![];
+    if let Some((own, ShapeKind::Group(shapes))) = original.map(|own| (own, &own.shape.kind)) {
+        let readable = |part: &&[Record]| {
+            let data = named(&own.stream[part[0].data.clone()], depth);
+            part[0].tag == SHAPE_COMPONENT && data.is_some_and(|(_, own)| head(own).is_some())
+        };
+        let parts = below(own.records).filter(readable);
+        olds.extend(shapes.iter().zip(parts).map(|(shape, records)| {
+            Some(Original {
+                shape,
+                stream: own.stream,
+                records,
             })
-            .flatten(),
-    })
-}
-
-/// 종류는 명세(표 101)의 4바이트가 아니라 1바이트다.
-fn arc(data: &[u8]) -> Option<ShapeKind> {
-    Some(ShapeKind::Arc {
-        kind: arc_kind((*data.first()?).into()),
-        center: point(data, 1)?,
-        axes: [point(data, 9)?, point(data, 17)?],
-    })
-}
-
-fn arc_kind(code: u32) -> ArcKind {
-    match code {
-        1 => ArcKind::Pie,
-        2 => ArcKind::Chord,
-        _ => ArcKind::Open,
+        }));
     }
-}
-
-fn polygon(data: &[u8]) -> Option<ShapeKind> {
-    Some(ShapeKind::Polygon(points(data)?.0))
-}
-
-/// 점들 뒤에 조각마다 곧은지(0) 굽었는지(1)를 1바이트로 적는다.
-fn curve(data: &[u8]) -> Option<ShapeKind> {
-    let (points, kinds) = points(data)?;
-    let mut points = points.into_iter();
-    let start = points.next()?;
-    let kinds = kinds.iter().chain(std::iter::repeat(&0));
-    let segments = points.zip(kinds).map(|(to, kind)| Segment { to, curved: *kind == 1 });
-    Some(ShapeKind::Curve {
-        start,
-        segments: segments.collect(),
-    })
-}
-
-/// 점의 수(명세의 2바이트가 아니라 4바이트)와 점들, 그 뒤의 바이트. 명세와 달리 점마다 x와 y가 이어져 있다. 수를 믿지 않고 있는 점까지만 읽는다.
-fn points(data: &[u8]) -> Option<(Vec<Point>, &[u8])> {
-    let count = usize::try_from(i32_at(data, 0)?).unwrap_or(0);
-    let listed = data[4..].as_chunks::<8>().0;
-    let count = count.min(listed.len());
-    let points = listed[..count].iter().filter_map(|own| point(own, 0)).collect();
-    Some((points, &data[4 + count * 8..]))
-}
-
-/// 명세 표 107
-fn picture(data: &[u8]) -> Option<Picture> {
-    let length = |index: usize| Some(HwpUnit(i32_at(data, 44 + index * 4)?));
-    let resource = u16_at(data, 71)?;
-    let tail = after_effects(data).and_then(|at| data.get(at..)).unwrap_or_default();
-    Some(Picture {
-        image: (resource != 0).then_some(Image {
-            resource: ResourceId(resource.into()),
-            // 명세와 달리 명암이 밝기보다 먼저다.
-            contrast: data[68].cast_signed(),
-            brightness: data[69].cast_signed(),
-            effect: docinfo::image_effect(data[70]),
-        }),
-        corners: corners(data, 12)?,
-        crop: Crop::new(length(0)?, length(1)?, length(2)?, length(3)?),
-        source: size(tail, 0).filter(|size| *size != Size::default()),
-        padding: sides(data, 60),
-        alpha: tail.get(8).copied().unwrap_or(0),
-        has_effects: u32_at(data, EFFECTS_AT).is_some_and(|flags| flags != 0),
-    })
-}
-
-const EFFECTS_AT: usize = 78;
-
-/// 그림 효과(명세 표 108~115)의 뒤. 색을 RGB가 아닌 방식으로 적은 효과는 길이를 몰라 `None`이다.
-fn after_effects(data: &[u8]) -> Option<usize> {
-    let flags = u32_at(data, EFFECTS_AT)?;
-    let has = |bit: u32| flags & 1 << bit != 0;
-    let color = |at: usize| {
-        let listed = usize::try_from(u32_at(data, at + 8)?).ok()?;
-        let end = at.checked_add(12)?.checked_add(listed.checked_mul(8)?)?;
-        (u32_at(data, at)? == 0).then_some(end)
-    };
-    let mut at = EFFECTS_AT + 4;
-    if has(0) {
-        at = color(at + 44)?;
+    let same_count = olds.len() == children.len();
+    let mut names = vec![];
+    for (at, child) in children.iter().enumerate() {
+        let alike = |old: &Option<Original>| {
+            old.is_some_and(|old| {
+                std::mem::discriminant(&old.shape.kind) == std::mem::discriminant(&child.kind)
+                    && (same_count || (child.id != 0 && old.shape.id == child.id) || *old.shape == *child)
+            })
+        };
+        let found = if same_count {
+            Some(at)
+        } else {
+            olds.iter().position(alike)
+        };
+        let old = found.filter(|at| alike(&olds[*at])).and_then(|at| olds[at].take());
+        let mut own = vec![];
+        if component(child, old, (level, depth), around, &mut own) {
+            // 레코드의 머리는 길이가 길면 8바이트다.
+            let at = if u32_at(&own, 0).is_some_and(|word| word >> 20 == 0xFFF) {
+                8
+            } else {
+                4
+            };
+            names.extend(
+                own.get(at..at + NAME_LENGTH)
+                    .and_then(|name| <[u8; 4]>::try_from(name).ok()),
+            );
+            out.extend(own);
+        }
     }
-    if has(1) {
-        at = color(at + 8)?;
-    }
-    if has(2) {
-        at += 4;
-    }
-    if has(3) {
-        at += 56;
-    }
-    Some(at)
-}
-
-/// 명세 표 118, 119. 속성은 명세의 2바이트가 아니라 4바이트다.
-fn embedded(data: &[u8]) -> Option<Embedded> {
-    let attributes = u32_at(data, 0)?;
-    let resource = u16_at(data, 12)?;
-    let baseline = (attributes >> 9 & 0x7F) as u8;
-    Some(Embedded {
-        resource: (resource != 0).then_some(ResourceId(resource.into())),
-        chart: None,
-        extent: size(data, 4)?,
-        kind: match attributes >> 16 & 0x3F {
-            1 => EmbeddedKind::Embedded,
-            2 => EmbeddedKind::Link,
-            3 => EmbeddedKind::Static,
-            4 => EmbeddedKind::Equation,
-            _ => EmbeddedKind::Unknown,
-        },
-        aspect: match attributes & 0xFF {
-            2 => Aspect::Thumbnail,
-            4 => Aspect::Icon,
-            8 => Aspect::Print,
-            _ => Aspect::Content,
-        },
-        linked: attributes & 1 << 8 != 0,
-        // 0은 정하지 않은 것이고 1부터 101까지가 0%부터 100%다.
-        baseline: baseline.checked_sub(1),
-    })
-}
-
-fn corners(data: &[u8], at: usize) -> Option<[Point; 4]> {
-    let corner = |index: usize| point(data, at + index * 8);
-    Some([corner(0)?, corner(1)?, corner(2)?, corner(3)?])
-}
-
-fn point(data: &[u8], at: usize) -> Option<Point> {
-    Some(Point {
-        x: HwpUnit(i32_at(data, at)?),
-        y: HwpUnit(i32_at(data, at + 4)?),
-    })
-}
-
-fn size(data: &[u8], at: usize) -> Option<Size> {
-    Some(Size {
-        width: HwpUnit(i32_at(data, at)?),
-        height: HwpUnit(i32_at(data, at + 4)?),
-    })
+    names
 }

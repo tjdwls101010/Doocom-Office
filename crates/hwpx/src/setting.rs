@@ -1,10 +1,12 @@
 //! 단 설정, 번호, 감추기, 머리말과 꼬리말
 
 use crate::{
-    header::{NUMBER_KINDS, Names, border, color, value},
-    table,
-    xml::Element,
+    header::{NUMBER_KINDS, Names, bit, border, color, value, write_border},
+    shell::{Pairs, Shell, named},
+    sub_list::{self, TextFrame},
+    xml::{Attributes, Element},
 };
+use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     columns::{ColumnKind, ColumnOrder, ColumnWidth, ColumnWidths, Columns},
     frame::Align,
@@ -12,7 +14,7 @@ use doocom_model::{
         AutoNumber, HeaderFooter, Hidden, NewNumber, NumberFormat, NumberKind, PageEdge, PageNumber, PageNumberPlace,
         Pages,
     },
-    paragraph::{NoteKind, Setting},
+    paragraph::{ListRole, NoteKind, Setting},
 };
 
 const COLUMN_KINDS: &Names<ColumnKind> = &[
@@ -139,6 +141,141 @@ fn running(edge: PageEdge, element: &Element) -> Setting {
     Setting::HeaderFooter(HeaderFooter {
         edge,
         pages,
-        vertical_alignment: table::vertical_alignment(element.child("subList")),
+        vertical_alignment: sub_list::read(element.child("subList")).alignment,
     })
+}
+
+/// 이 요소만으로 되는 컨트롤들. 구역 정의에 딸린 것은 `setup`이 적는다.
+///
+/// 성진: 형광펜은 원본이 있을 때만 남고 새로 적지 못해 잃었다고 말한다. 형광펜을 칠하는 명령을 만들 때 시작과 끝을 함께 적는다.
+pub fn write(shell: &mut Shell, setting: &Setting) {
+    match setting {
+        Setting::Columns(own) => write_columns(shell, own),
+        Setting::AutoNumber(own) => {
+            let attributes: Attributes<'_> = &[("num", &own.number), ("numType", &named(COUNTED, &own.kind, "PAGE"))];
+            shell.element("hp:autoNum", attributes, |shell| {
+                write_number_format(shell, own.format);
+            });
+        }
+        Setting::NewNumber(own) => {
+            let attributes: Attributes<'_> = &[("num", &own.number), ("numType", &named(COUNTED, &own.kind, "PAGE"))];
+            shell.leaf("hp:newNum", attributes);
+        }
+        Setting::PageNumber(own) => {
+            let place = own.place.map(|place| (place.edge, place.align));
+            let place = place.map_or("NONE", |place| named(PAGE_NUMBER_PLACES, &place, "NONE"));
+            let attributes: Attributes<'_> = &[
+                ("pos", &place),
+                ("formatType", &named(NUMBER_KINDS, &own.number_kind, "DIGIT")),
+                ("sideChar", &text_of(own.dash)),
+            ];
+            shell.leaf("hp:pageNum", attributes);
+        }
+        Setting::Hidden(own) => {
+            let attributes: Attributes<'_> = &[
+                ("hideHeader", &bit(own.header)),
+                ("hideFooter", &bit(own.footer)),
+                ("hideMasterPage", &bit(own.master_page)),
+                ("hideBorder", &bit(own.border)),
+                ("hideFill", &bit(own.background)),
+                ("hidePageNum", &bit(own.page_number)),
+            ];
+            shell.leaf("hp:pageHiding", attributes);
+        }
+        Setting::HeaderFooter(own) => write_running(shell, *own),
+        Setting::Note(kind) => write_note(shell, *kind),
+        Setting::MasterPages(_) | Setting::Highlight(_) => {}
+    }
+}
+
+fn write_columns(shell: &mut Shell, columns: &Columns) {
+    let (same, gap, each): (_, _, &[ColumnWidth]) = match &columns.widths {
+        ColumnWidths::Equal { gap } => (true, gap.0, &[]),
+        ColumnWidths::Each(_) if columns.count <= 1 => (true, 0, &[]),
+        ColumnWidths::Each(own) => (false, 0, own),
+    };
+    let attributes: Attributes<'_> = &[
+        ("id", &""),
+        ("type", &named(COLUMN_KINDS, &columns.kind, "NEWSPAPER")),
+        ("layout", &named(COLUMN_ORDERS, &columns.order, "LEFT")),
+        ("colCount", &columns.count),
+        ("sameSz", &bit(same)),
+        ("sameGap", &gap),
+    ];
+    if columns.line.is_none() && each.is_empty() {
+        return shell.leaf("hp:colPr", attributes);
+    }
+    shell.element("hp:colPr", attributes, |shell| {
+        if columns.line.is_some() {
+            write_border(&mut shell.writer, "hp:colLine", columns.line);
+        }
+        for own in each {
+            shell.leaf("hp:colSz", &[("width", &own.width), ("gap", &own.gap)]);
+        }
+    });
+}
+
+pub fn write_number_format(shell: &mut Shell, format: NumberFormat) {
+    let attributes: Attributes<'_> = &[
+        ("type", &named(NUMBER_KINDS, &format.number_kind, "DIGIT")),
+        ("userChar", &text_of(format.symbol)),
+        ("prefixChar", &text_of(format.prefix)),
+        ("suffixChar", &text_of(format.suffix)),
+        ("supscript", &bit(format.superscript)),
+    ];
+    shell.leaf("hp:autoNumFormat", attributes);
+}
+
+fn text_of(character: Option<char>) -> String {
+    character.map_or(String::new(), String::from)
+}
+
+fn write_running(shell: &mut Shell, own: HeaderFooter) {
+    let page = shell.page;
+    let width = [page.left, page.right, page.gutter]
+        .iter()
+        .fold(page.width.0, |rest, part| rest.saturating_sub(part.0))
+        .max(0);
+    let (tag, height) = match own.edge {
+        PageEdge::Top => ("hp:header", page.header),
+        PageEdge::Bottom => ("hp:footer", page.footer),
+    };
+    let id = shell.id;
+    let attributes: Attributes<'_> = &[("id", &id), ("applyPageType", &named(PAGES, &own.pages, "BOTH"))];
+    let frame = TextFrame {
+        alignment: own.vertical_alignment,
+        width: HwpUnit(width),
+        height,
+        ..TextFrame::default()
+    };
+    let list = shell.list_of(ListRole::HeaderFooter, 0);
+    shell.element(tag, attributes, |shell| shell.list(frame, list));
+}
+
+/// 주석의 번호와 장식 글자는 글 속의 번호에도 있다. 한글이 저장한 1,232개 가운데 1,224개가 같다.
+fn write_note(shell: &mut Shell, kind: NoteKind) {
+    let tag = match kind {
+        NoteKind::Footnote => "hp:footNote",
+        NoteKind::Endnote => "hp:endNote",
+    };
+    let list = shell.list_of(ListRole::Note, 0);
+    let paragraphs = list.map(|at| &shell.lists[at].paragraphs[..]).unwrap_or_default();
+    let mut controls = paragraphs.iter().flat_map(|own| own.controls());
+    let number = controls.find_map(|(_, control)| match control.setting {
+        Some(Setting::AutoNumber(own)) => Some(own),
+        _ => None,
+    });
+    let number = number.unwrap_or_default();
+    let mut attributes: Pairs = vec![("number", number.number.to_string())];
+    let characters = [
+        ("userChar", number.format.symbol),
+        ("prefixChar", number.format.prefix),
+        ("suffixChar", number.format.suffix),
+    ];
+    let characters = characters
+        .into_iter()
+        .filter_map(|(name, own)| Some((name, u32::from(own?).to_string())));
+    attributes.extend(characters);
+    attributes.push(("instId", shell.id.to_string()));
+    shell.element_of(tag, &attributes, |shell| shell.list(TextFrame::default(), list));
 }

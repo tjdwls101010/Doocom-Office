@@ -34,6 +34,8 @@ pub const SHAPE_POLYGON: u16 = 82;
 pub const SHAPE_CURVE: u16 = 83;
 pub const SHAPE_OLE: u16 = 84;
 pub const SHAPE_PICTURE: u16 = 85;
+/// 컨트롤에 덧붙은 매개변수
+pub const CTRL_DATA: u16 = 87;
 pub const EQEDIT: u16 = 88;
 pub const MEMO_LIST: u16 = 93;
 
@@ -76,6 +78,17 @@ pub fn parse(name: &str, bytes: &[u8], limit: &mut usize) -> Result<Vec<Record>,
         at = end;
     }
     Ok(records)
+}
+
+/// 이미 한 번 나눈 스트림의 한 부분. 자리는 스트림에서 센다.
+pub fn part(stream: &[u8], range: Range<usize>) -> Vec<Record> {
+    let start = range.start;
+    let mut records = parse("", &stream[range], &mut usize::MAX.clone()).unwrap_or_default();
+    for record in &mut records {
+        record.start += start;
+        record.data = record.data.start + start..record.data.end + start;
+    }
+    records
 }
 
 pub fn spend(limit: &mut usize, count: usize) -> Result<(), ReadError> {

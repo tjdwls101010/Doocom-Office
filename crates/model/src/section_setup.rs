@@ -146,8 +146,8 @@ pub struct PageBorder {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BorderBase {
-    #[default]
     Paper,
+    #[default]
     Body,
 }
 

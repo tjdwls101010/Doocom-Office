@@ -62,9 +62,12 @@ pub fn edits(
     new: &Information,
     prefix: &str,
 ) -> Option<Vec<(Range<usize>, String)>> {
-    let metadata = content.child("metadata")?;
+    if old == new {
+        return Some(vec![]);
+    }
     let mut edits = vec![];
     let mut added = String::new();
+    let metadata = content.child("metadata");
     let element = |name: &str, attributes: &str, text: &str| {
         let mut own = format!("<{prefix}{name}{attributes}>");
         escape_text(text, &mut own);
@@ -75,17 +78,33 @@ pub fn edits(
         None => added.push_str(&own),
     };
     if old.title != new.title {
-        set(metadata.child("title"), element("title", "", &new.title));
+        set(
+            metadata.and_then(|own| own.child("title")),
+            element("title", "", &new.title),
+        );
     }
     for ((name, old), (_, new)) in texts(old).into_iter().zip(texts(new)) {
         if old != new {
             let attributes = format!(r#" name="{name}" content="text" xml:space="preserve""#);
-            set(meta(metadata, name), element("meta", &attributes, &new));
+            set(
+                metadata.and_then(|own| meta(own, name)),
+                element("meta", &attributes, &new),
+            );
         }
     }
     if !added.is_empty() {
-        let end = metadata.elements().last()?.range.end;
-        edits.push((end..end, added));
+        match metadata {
+            Some(metadata) => {
+                let end = metadata.elements().last()?.range.end;
+                edits.push((end..end, added));
+            }
+            // 다른 프로그램이 만든 목차에는 정보의 자리가 없기도 하다. 파트의 목록 앞에 새로 둔다.
+            None => {
+                let start = content.child("manifest")?.range.start;
+                let own = format!("<{prefix}metadata>{added}</{prefix}metadata>");
+                edits.push((start..start, own));
+            }
+        }
     }
     Some(edits)
 }

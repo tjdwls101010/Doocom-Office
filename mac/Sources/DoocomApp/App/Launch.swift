@@ -1,5 +1,4 @@
 import AppKit
-import DesignSystem
 import DoocomKit
 
 /// 앱을 시작한다. nib이 없으므로 메뉴와 대리자를 직접 잇는다.
@@ -8,91 +7,28 @@ public func runDoocom() {
     // 처음 만든 것이 앱 전체의 `NSDocumentController.shared`가 된다.
     _ = DocumentController()
     let app = NSApplication.shared
-    let delegate = AppDelegate(preferences: DocumentController.preferences)
+    let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.regular)
-    delegate.installMenu()
+    app.mainMenu = MainMenu.make(appName: Brand.current.name)
     withExtendedLifetime(delegate) { app.run() }
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
-    private let preferences: Preferences
-    private var panels: [String: NSWindow] = [:]
-
-    init(preferences: Preferences) {
-        self.preferences = preferences
-        super.init()
-        NotificationCenter.default.addObserver(self, selector: #selector(installMenu), name: Preferences.changed, object: preferences)
-    }
-
-    /// 단축키가 바뀌면 메뉴도 다시 만든다.
-    @objc func installMenu() { NSApplication.shared.mainMenu = MainMenu.make(appName: Brand.current.name, keymap: preferences.keymap) }
-
+final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.activate()
     }
 
-    /// 빈 문서 대신 첫 화면을 띄운다.
+    /// 아직 새 문서를 만들지 못하므로 빈 문서 대신 여는 창을 띄운다.
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        act(.newDocument)
+        NSDocumentController.shared.openDocument(nil)
         return false
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
-    func act(_ action: ScreenAction) {
-        switch action {
-        case .about: showAbout()
-        case .newDocument: showStart()
-        case .settings: show("설정") { [preferences] in SettingsView(preferences: preferences) }
-        case .shortcutHelp:
-            // 단축키를 바꾼 뒤 열면 바뀐 것이 보이도록 매번 새로 만든다.
-            panels["단축키와 도움말"] = nil
-            show("단축키와 도움말", isResizable: true) { [preferences] in HelpView(keymap: preferences.keymap) }
-        case .website: URL(string: Brand.current.repository).map { _ = NSWorkspace.shared.open($0) }
-        default: break
-        }
-    }
-
-    /// 하나씩만 두는 창. 이미 있으면 앞으로 가져온다.
-    private func show(_ title: String, isResizable: Bool = false, _ make: () -> NSView) {
-        if panels[title] == nil {
-            let view = make()
-            let window = NSWindow(contentRect: view.frame, styleMask: isResizable ? [.titled, .closable, .resizable] : [.titled, .closable], backing: .buffered, defer: true)
-            window.title = title
-            window.contentView = view
-            window.isReleasedWhenClosed = false
-            window.titlebarAppearsTransparent = true
-            window.backgroundColor = Palette.panel
-            window.tabbingMode = .disallowed
-            window.center()
-            panels[title] = window
-        }
-        panels[title]?.makeKeyAndOrderFront(nil)
-    }
-
-    private func showStart() {
-        let title = Brand.current.name
-        panels[title] = nil
-        show(title) {
-            let recents = NSDocumentController.shared.recentDocumentURLs.map { url in
-                StartView.Recent(url: url, modified: try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
-            }
-            let view = StartView(recents: recents, reason: EngineSession.canCreate ? nil : "새 문서 만들기는 아직 준비 중입니다. 지금은 있는 문서를 열어 고칠 수 있습니다.")
-            view.onOpen = { [weak self] in
-                self?.panels[title]?.close()
-                NSDocumentController.shared.openDocument(nil)
-            }
-            view.onRecent = { [weak self] url in
-                self?.panels[title]?.close()
-                NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in if let error { NSApp.presentError(error) } }
-            }
-            return view
-        }
-    }
-
-    private func showAbout() {
+    @objc func showAbout(_ sender: Any?) {
         let brand = Brand.current
         let style = NSMutableParagraphStyle()
         style.alignment = .center
@@ -102,21 +38,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style]
         )
         NSApp.orderFrontStandardAboutPanel(options: [.applicationName: brand.name, .applicationVersion: brand.version, .version: "", .credits: credits])
-    }
-}
-
-/// 문서 창이 없을 때 메뉴가 닿는 곳
-extension AppDelegate: CommandReceiver {
-    func performMenuCommand(_ sender: NSMenuItem) {
-        guard let own = sender.representedObject as? MenuCommand, case .screen(let action) = CommandTable[own.id].action else { return }
-        act(action)
-    }
-}
-
-extension AppDelegate: NSMenuItemValidation {
-    /// 문서가 있어야 하는 기능은 끈다.
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        guard let own = menuItem.representedObject as? MenuCommand, case .screen(let action) = CommandTable[own.id].action else { return false }
-        return [.newDocument, .settings, .about, .shortcutHelp, .website].contains(action)
     }
 }

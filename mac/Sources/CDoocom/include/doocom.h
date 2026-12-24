@@ -140,55 +140,6 @@ void doocom_select_in_paragraph(struct DoocomSession *_Nonnull session,
                                 uintptr_t end);
 
 /**
- * 등록된 모든 명령: `[{"id", "title", "description", "example", "schema"}]`
- */
-char *_Nullable doocom_commands(void);
-
-/**
- * 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 엔진이 아직 모르는 물음이면 `"missing": true`가 함께 온다.
- *
- * - `summary`: 문서의 요약
- * - `text` `{"from"?, "limit"?, "query"?}`: 문단마다의 글과 주소
- * - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소
- * - `paper` `{"page"}`: 쪽의 용지와 여백(포인트)
- * - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
- *
- * # Safety
- * `name`은 0으로 끝나는 문자열, `params`는 0으로 끝나는 문자열이거나 null이어야 한다.
- */
-char *_Nullable doocom_query(struct DoocomSession *_Nonnull session,
-                             const char *_Nullable name,
-                             const char *_Nullable params);
-
-/**
- * 주소로 고른다. 커서는 `to`에 선다. 성공이면 null, 실패면 이유
- *
- * # Safety
- * `from`과 `to`는 0으로 끝나는 문자열이어야 한다.
- */
-char *_Nullable doocom_select(struct DoocomSession *_Nonnull session,
-                              const char *_Nullable from,
-                              const char *_Nullable to);
-
-/**
- * 저장할 때 걸 암호를 바꾼다. null이면 푼다. 성공이면 null, 실패면 이유
- *
- * # Safety
- * `password`는 0으로 끝나는 문자열이거나 null이어야 한다.
- */
-char *_Nullable doocom_set_password(struct DoocomSession *_Nonnull session,
-                                    const char *_Nullable password);
-
-/**
- * 모든 쪽을 PDF 하나로 내보낸다. 덮어쓸지는 저장 창이 이미 물었다. 성공이면 null, 실패면 이유
- *
- * # Safety
- * `path`는 0으로 끝나는 문자열이어야 한다.
- */
-char *_Nullable doocom_export_pdf(struct DoocomSession *_Nonnull session,
-                                  const char *_Nullable path);
-
-/**
  * 이 헤더와 라이브러리가 맞는지 확인하는 번호. 함수의 꼴이 바뀌면 올린다.
  */
 uint32_t doocom_abi_version(void);
