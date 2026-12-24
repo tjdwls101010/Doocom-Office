@@ -82,6 +82,15 @@ enum Place {
 
 pub type InlineSources = HashMap<SourceToken, InlineSource>;
 
+/// 갈래(`switch`)는 앞의 갈래가 말하는 것이다. 한글은 차트를 새 형식과 옛 형식의 두 갈래로 적는다.
+///
+/// 성진: 두 갈래의 캡션을 따로 읽는다. 차트의 캡션을 고치면 옛 갈래는 옛 글로 남는다. 차트를 고치는 명령이 생기면 함께 맞춘다.
+fn kind_of(element: &Element) -> ControlKind {
+    let mut branches = element.elements().filter(|_| element.name == "switch");
+    let chosen = branches.find_map(|branch| branch.elements().next());
+    kind(&chosen.unwrap_or(element).name)
+}
+
 fn kind(name: &str) -> ControlKind {
     match name {
         "secPr" => ControlKind::SectionStart,
@@ -247,7 +256,7 @@ impl Building<'_, '_> {
             own.table.clone_from(&table);
         }
         self.inline(Inline::Control(Arc::new(Control {
-            kind: kind(&element.name),
+            kind: kind_of(element),
             pair,
             source: Some(token),
             lists,
