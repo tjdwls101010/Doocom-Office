@@ -12,6 +12,7 @@ workspace = true
 anyhow = "1"
 cfb = "0.14"
 clap = { version = "4", features = ["derive"] }
+doocom-hwp5.workspace = true
 doocom-hwpx.workspace = true
 doocom-model.workspace = true
 flate2 = "1"

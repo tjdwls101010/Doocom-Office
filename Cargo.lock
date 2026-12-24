@@ -358,6 +358,13 @@ version = "0.0.0"
 [[package]]
 name = "doocom-hwp5"
 version = "0.0.0"
+dependencies = [
+ "cfb",
+ "doocom-geom",
+ "doocom-model",
+ "flate2",
+ "thiserror",
+]
 
 [[package]]
 name = "doocom-hwpx"
@@ -1233,6 +1240,7 @@ dependencies = [
  "anyhow",
  "cfb",
  "clap",
+ "doocom-hwp5",
  "doocom-hwpx",
  "doocom-model",
  "flate2",
