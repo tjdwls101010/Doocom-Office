@@ -1,11 +1,11 @@
 use crate::{
-    ReadError,
+    ReadError, frame,
     ranges::{Ranges, Span},
     record::{
         CTRL_HEADER, LIST_HEADER, MEMO_LIST, PARA_CHAR_SHAPE, PARA_HEADER, PARA_LINE_SEG, PARA_RANGE_TAG, PARA_TEXT,
         Record, TABLE, put, put_moved, spend, u16_at, u32_at, units, words,
     },
-    table,
+    setting, table,
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -16,7 +16,6 @@ use doocom_model::{
     source_token::{SourceToken, SourceTokens},
     stored_layout::Line,
     style::{CharShapeId, ParaShapeId, StyleId},
-    table::Table,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -70,8 +69,8 @@ pub struct InlineSource {
     pub level: u16,
     pub name: String,
     pub lists: Vec<ListSource>,
-    /// 읽은 그대로의 틀. 바뀌었는지 견주는 데 쓴다.
-    pub table: Option<Box<Table>>,
+    /// 읽은 그대로의 컨트롤. 틀이나 설정이 바뀌었는지 견주는 데 쓴다.
+    pub control: Arc<Control>,
 }
 
 /// 컨트롤 안의 문단 목록 하나의 원본
@@ -496,16 +495,12 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
         let table = table
             .and_then(|control| table::read(stream, control.records, cells))
             .map(Box::new);
-        let lists = sources.iter().map(|source| source.list.clone()).collect();
-        let source = InlineSource {
-            units: own.to_vec(),
-            level: records.as_ref().map_or(0, |control| control.records[0].level),
-            records: records.map_or(end..end, |control| control.range),
-            name: control_name(code, id),
-            lists: sources,
-            table: table.clone(),
-        };
-        reading.inlines.insert(token, source);
+        let caption = sources.iter().find(|source| source.list.role == ListRole::Caption);
+        let caption = caption.map(|source| &stream[source.header.clone()]);
+        let (frame, setting) = records.as_ref().map_or((None, None), |control| match &id {
+            b"tbl " | b"gso " | b"eqed" | b"form" => (frame::read(control.data, caption).map(Box::new), None),
+            id => (None, setting::read(id, control.data)),
+        });
         let kind = if code < 0x20 {
             kind(code, &id)
         } else {
@@ -520,16 +515,25 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
             ControlKind::FieldEnd => reading.fields.pop(),
             _ => None,
         };
-        joining.inline(
-            Inline::Control(Arc::new(Control {
-                kind,
-                pair,
-                source,
-                lists,
-                table,
-            })),
-            shape,
-        );
+        let control = Arc::new(Control {
+            kind,
+            pair,
+            source,
+            lists: sources.iter().map(|source| source.list.clone()).collect(),
+            table,
+            frame,
+            setting,
+        });
+        let source = InlineSource {
+            units: own.to_vec(),
+            level: records.as_ref().map_or(0, |control| control.records[0].level),
+            records: records.map_or(end..end, |control| control.range),
+            name: control_name(code, id),
+            lists: sources,
+            control: control.clone(),
+        };
+        reading.inlines.insert(token, source);
+        joining.inline(Inline::Control(control), shape);
     }
     if !plain.is_empty() {
         joining.text(&plain, shape);
@@ -659,6 +663,8 @@ fn range_marks(
             source: Some(token),
             lists: vec![],
             table: None,
+            frame: None,
+            setting: None,
         }))
     };
     let marks = marks.into_iter();

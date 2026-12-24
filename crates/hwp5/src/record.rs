@@ -21,6 +21,8 @@ pub const PARA_RANGE_TAG: u16 = 70;
 pub const CTRL_HEADER: u16 = 71;
 pub const LIST_HEADER: u16 = 72;
 pub const PAGE_DEF: u16 = 73;
+pub const FOOTNOTE_SHAPE: u16 = 74;
+pub const PAGE_BORDER_FILL: u16 = 75;
 pub const TABLE: u16 = 77;
 pub const MEMO_LIST: u16 = 93;
 

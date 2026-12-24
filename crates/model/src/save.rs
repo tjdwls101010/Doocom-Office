@@ -1,10 +1,12 @@
 //! 파일을 열고 저장할 때 형식 crate와 `engine`이 주고받는, 파일 형식에 매이지 않는 말들
 
 use crate::{
+    columns::Columns,
     document::{Document, Section},
-    paragraph::{Control, ControlKind, Inline, ListRole, Paragraph, has_inline},
+    paragraph::{Control, ControlKind, Inline, ListRole, Paragraph, Setting, has_inline},
     position::ParagraphPath,
     resource::{Resource, ResourceData},
+    section_setup::SectionSetup,
     source_token::SourceToken,
     stored_layout::SettledLayout,
     style::{FromOne, ResourceId, Styles},
@@ -69,6 +71,9 @@ pub struct SaveReport {
     pub lost: Vec<String>,
 }
 
+/// 새로 쓰는 문서에 아직 옮기지 못하는 것
+const SETUP: &str = "편집 용지와 개요 번호 밖의 구역 설정";
+
 /// 원본이 없는 문서를 `blank`(같은 모양 표와 구역 수로 만든 빈 문서)에 얹은 것과, 그러면서 잃은 것
 ///
 /// 구역 설정과 단 설정은 모델에 다 담기지 않아서, 첫 문단의 그 자리에 빈 문서의 것을 놓는다. 그러면 새 문서와 형식 바꾸기가 고친 문서의 저장과 같은 길을 지난다.
@@ -83,10 +88,8 @@ pub fn adopt(document: &Document, settled: &SettledLayout, blank: &Document) -> 
             .map_or_else(|| blank_paragraph(blank), |p| Paragraph::clone(p));
         // 단 설정은 구역 설정의 바로 뒤에 둔다. 구역 설정이 맨 앞이 아닌 문서도 있다.
         let mut place = 0;
-        for (kind, name) in [
-            (ControlKind::SectionStart, "편집 용지와 개요 번호 밖의 구역 설정"),
-            (ControlKind::Columns, "단 설정"),
-        ] {
+        let had_source = find(&first, ControlKind::SectionStart).is_some_and(|(_, old)| old.source.is_some());
+        for (kind, name) in [(ControlKind::SectionStart, SETUP), (ControlKind::Columns, "단 설정")] {
             let Some(own) = find(&blank_paragraph(blank), kind).map(|(_, own)| own) else {
                 continue;
             };
@@ -94,7 +97,11 @@ pub fn adopt(document: &Document, settled: &SettledLayout, blank: &Document) -> 
             let at = match find(&first, kind) {
                 Some((at, old)) => {
                     // 원본이 있던 것이면 그 내용이 모델 밖에 남아 있다.
-                    if old.source.is_some() {
+                    let set = old
+                        .setting
+                        .as_ref()
+                        .is_some_and(|own| *own != Setting::Columns(Columns::default()));
+                    if old.source.is_some() || set {
                         lost.push(format!("구역 {}: {name}", index + 1));
                     }
                     first.remove(at..at + 1);
@@ -112,6 +119,11 @@ pub fn adopt(document: &Document, settled: &SettledLayout, blank: &Document) -> 
         }
         let own = Arc::make_mut(section);
         own.source = blank.source;
+        // 처음부터 새로 만든 문서에는 앞에서 말할 원본이 없다.
+        if !had_source && own.setup != blank.setup && own.setup != SectionSetup::default() {
+            lost.push(format!("구역 {}: {SETUP}", index + 1));
+        }
+        own.setup = blank.setup;
         match own.paragraphs.first_mut() {
             Some(place) => *place = Arc::new(first),
             None => own.paragraphs.push(Arc::new(first)),

@@ -1,3 +1,4 @@
+const columns::Columns::MOST
 const paragraph::DEEPEST
 const paragraph::FIXED_SPACE
 const paragraph::HYPHEN
@@ -7,13 +8,38 @@ const paragraph::OBJECT
 const paragraph::TAB
 const save::CONTROL
 const save::RESOURCE
+const section_setup::NoteLineLength::FIVE_CENTIMETERS
+const section_setup::NoteLineLength::TWO_CENTIMETERS
+const section_setup::NoteShape::ENDNOTE
+const section_setup::NoteShape::FOOTNOTE
 const style::Measure::ZERO
 const style::Script::ALL
+enum columns::ColumnKind { Normal, Balanced, Parallel }
+enum columns::ColumnOrder { FromLeft, FromRight, Mirrored }
+enum columns::ColumnWidths { Equal, Each }
+enum frame::Align { Start, Center, End, Inside, Outside }
+enum frame::Area { Paper, Page, Column, Paragraph }
+enum frame::CaptionSide { Left, Right, Top, Bottom }
+enum frame::Extent { Length, Share }
+enum frame::TextFlow { Both, Left, Right, Larger }
+enum frame::TextWrap { Square, TopAndBottom, BehindText, InFrontOfText, Tight, Through }
+enum number::NumberKind { Page, Footnote, Endnote, Figure, Table, Equation, TotalPages }
+enum number::PageEdge { Top, Bottom }
+enum number::Pages { Every, Even, Odd }
 enum paragraph::ControlKind { SectionStart, Columns, Table, Shape, Equation, HeaderFooter, Note, Number, PageNumber, Bookmark, FieldBegin, FieldEnd, Form, Mark, Other }
 enum paragraph::Inline { Tab, Control }
 enum paragraph::ListRole { Cell, TextBox, HeaderFooter, Note, MasterPage, Other, Caption }
+enum paragraph::NoteKind { Footnote, Endnote }
+enum paragraph::Setting { Columns, AutoNumber, NewNumber, PageNumber, Hidden, HeaderFooter, Note }
 enum protection::Protection { None, Password, Distribution }
 enum resource::ResourceData { Stored, New, Linked, Missing }
+enum section_setup::BackgroundArea { Paper, Page, Border }
+enum section_setup::Binding { Left, Facing, Top }
+enum section_setup::BorderBase { Paper, Body }
+enum section_setup::NoteLineLength { Length, ThirdOfColumn, Column }
+enum section_setup::NoteNumbering { Continuous, EachSection, EachPage }
+enum section_setup::NotePlace { EachColumn, AcrossColumns, RightmostColumn, DocumentEnd, SectionEnd }
+enum section_setup::Shown { EveryPage, ExceptFirst, OnlyFirst }
 enum step::Moved { To, Deleted }
 enum step::Side { Before, After }
 enum step::Step { Text, Split, Join, Remove }
@@ -42,10 +68,12 @@ enum style::Wrap { Break, Squeeze, Overflow }
 enum table::CellAlignment { Top, Center, Bottom }
 enum table::TableBreak { None, BetweenCells, InsideCells }
 enum table::TextDirection { Horizontal, Vertical, VerticalUpright }
+fn columns::ColumnWidths::each
 fn document::Document::every_paragraph
 fn document::Document::list_mut
 fn document::Document::paragraph
 fn document::Document::paragraphs
+fn paragraph::Control::changed_settings
 fn paragraph::ControlKind::is_object
 fn paragraph::Paragraph::append
 fn paragraph::Paragraph::control_mut
@@ -115,14 +143,26 @@ fn style::Styles::tab_stops
 fn table::Table::cell_at
 fn validate::Findings::check
 fn validate::tiling_problem
+struct columns::ColumnWidth { width, gap }
+struct columns::Columns { kind, count, widths, order, line }
 struct document::Document { sections, styles, resources, information, protection }
 struct document::PageSetup { width, height, left, right, top, bottom, header, footer, gutter }
-struct document::Section { page, outline, paragraphs, source }
+struct document::Section { page, outline, setup, paragraphs, source }
+struct frame::Caption { side, width, gap, over_margin }
+struct frame::Frame { width, height, margin, as_character, affects_line_spacing, wrap, flow, horizontal, vertical, keep_in_page, allow_overlap, keep_with_anchor, z_order, caption }
+struct frame::Position { area, align, offset }
 struct information::Information { title, subject, author, date, keywords, comments, last_saved_by, created, modified }
 struct information::NotTimestamp
 struct information::Timestamp { 0 }
+struct number::AutoNumber { kind, number, format }
+struct number::HeaderFooter { edge, pages }
+struct number::Hidden { header, footer, master_page, border, background, page_number }
+struct number::NewNumber { kind, number }
+struct number::NumberFormat { number_kind, symbol, prefix, suffix, superscript }
+struct number::PageNumber { place, number_kind, dash }
+struct number::PageNumberPlace { edge, align }
 struct paragraph::Breaks { section, columns, page, column }
-struct paragraph::Control { kind, pair, source, lists, table }
+struct paragraph::Control { kind, pair, source, lists, table, frame, setting }
 struct paragraph::List { role, paragraphs }
 struct paragraph::Paragraph { para_shape, style, breaks, source }
 struct paragraph::ShapeRun { start, shape }
@@ -133,6 +173,12 @@ struct protection::Password
 struct resource::Resource { extension, data }
 struct save::Inventory { items, framework }
 struct save::SaveReport { preserved, rewritten, removed, lost }
+struct section_setup::FirstPage { hide_header, hide_footer, hide_master_page, hide_page_number, border, background }
+struct section_setup::NoteShape { format, line, line_length, above_line, below_line, between_notes, numbering, start, place, beneath_text }
+struct section_setup::PageBorder { border_fill, from, margin, around_header, around_footer, background }
+struct section_setup::PageBorders { every, even, odd }
+struct section_setup::SectionSetup { landscape, binding, starts_on, start_numbers, first_page, hide_empty_lines, line_grid, character_grid, column_gap, default_tab, direction, footnotes, endnotes, borders }
+struct section_setup::StartNumbers { page, figure, table, equation }
 struct source_token::SourceToken
 struct source_token::SourceTokens
 struct stored_layout::Line { start, top, height, text_height, baseline, spacing, left, width, flags }

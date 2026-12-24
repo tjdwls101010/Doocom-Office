@@ -2,20 +2,30 @@
 
 #![allow(clippy::unwrap_used)]
 
-use doocom_geom::unit::HwpUnit;
+use doocom_geom::{color::Color, unit::HwpUnit};
 use doocom_hwp5::{Opened, ReadError, WriteError, read, read_with, write};
 use doocom_model::{
+    columns::{ColumnKind, ColumnOrder, ColumnWidth, ColumnWidths, Columns},
     document::Document,
+    frame::{Align, Area, Caption, CaptionSide, Extent, Frame, Position, TextFlow, TextWrap},
     information::{Information, Timestamp},
-    paragraph::{ControlKind, Inline, ListRole, Paragraph, Tab},
+    number::{
+        AutoNumber, HeaderFooter, Hidden, NewNumber, NumberFormat, NumberKind, PageEdge, PageNumber, PageNumberPlace,
+        Pages,
+    },
+    paragraph::{Control, ControlKind, Inline, ListRole, NoteKind, Paragraph, Setting, Tab},
     position::ParagraphPath,
     protection::{Password, Protection},
     resource::ResourceData,
     save::SaveReport,
+    section_setup::{
+        BackgroundArea, Binding, BorderBase, FirstPage, NoteLineLength, NoteNumbering, NotePlace, NoteShape,
+        PageBorder, PageBorders, SectionSetup, Shown, StartNumbers,
+    },
     stored_layout::{Line, SettledLayout},
     style::{
-        Alignment, BorderFill, BorderFillId, BreakUnit, CharShapeId, FontFace, FontKind, LineSpacing, NamedStyle,
-        Script, StyleId, Wrap,
+        Alignment, Border, BorderFill, BorderFillId, BreakUnit, CharShapeId, FontFace, FontKind, LineKind, LineSpacing,
+        Measure, NamedStyle, Script, StyleId, Wrap,
     },
     table::{Cell, CellAlignment, Sides, Table, TableBreak, TextDirection, Zone},
 };
@@ -2134,4 +2144,450 @@ fn 뼈대가_깨진_파일에_쓰다가_죽지_않는다() {
     insert(&mut document, 0, 0, "새 ");
     let result = write(&document, &SettledLayout::default(), Some(&opened.source), None);
     assert!(matches!(result, Err(WriteError::Package(_))));
+}
+
+/// 컨트롤 하나만 든 문단에서 읽은 그 컨트롤
+fn only_control(code: u16, id: &[u8; 4], records: &[u8]) -> Arc<Control> {
+    let opened = open(&[cell_paragraph(0, "글", true, records, &control(code, id))]);
+    let (_, control) = paragraph(&opened.document, 0).controls().next().unwrap();
+    control.clone()
+}
+
+fn setting(code: u16, id: &[u8; 4], rest: &[u8]) -> Setting {
+    let control = only_control(code, id, &control_header(id, rest));
+    control.setting.clone().unwrap()
+}
+
+/// 개체 공통 속성(명세 표 69): 속성, 세로·가로 거리, 너비, 높이, 쌓이는 차례, 바깥 여백 넷, 고유 번호, 쪽 나눔 방지, 설명의 길이
+fn object(attributes: u32, places: [i32; 5], margin: [i16; 4], hold: u32) -> Vec<u8> {
+    let mut out = words(&[attributes]);
+    out.extend(places.iter().flat_map(|value| value.to_le_bytes()));
+    out.extend(margin.iter().flat_map(|value| value.to_le_bytes()));
+    out.extend(words(&[0x1234, hold]));
+    out.extend([0, 0]);
+    out
+}
+
+#[test]
+fn 개체의_크기와_자리와_캡션을_읽는다() {
+    // 가로: 쪽 기준 오른쪽. 세로: 종이 기준 가운데. 너비는 단의 50%, 높이는 길이. 글 앞으로, 왼쪽에만 글, 겹침 허용.
+    let attributes = 1 << 5 | 1 << 8 | 2 << 10 | 1 << 14 | 2 << 15 | 2 << 18 | 3 << 21 | 1 << 24;
+    let header = object(attributes, [-300, 700, 5000, 1200, -7], [1, 2, 3, -4], 1);
+    // 캡션(명세 표 72): 오른쪽, 바깥 여백까지, 너비 8504, 간격 850. 속성의 위쪽에는 뜻 없는 값이 있다.
+    let mut caption = vec![1, 0, 0, 0, 0, 0, 0, 0];
+    caption.extend(words(&[0xB428_0000 | 1 | 1 << 2, 8504]));
+    caption.extend(units(&[850]));
+    caption.extend(words(&[42520]));
+    let records = [
+        control_header(b"gso ", &header),
+        record(72, 2, &caption),
+        cell_paragraph(2, "캡션", true, &[], &[]),
+    ]
+    .concat();
+    let control = only_control(11, b"gso ", &records);
+    let length = HwpUnit;
+    let expected = Frame {
+        width: Extent::Share {
+            area: Area::Column,
+            share: 5000,
+        },
+        height: Extent::Length(length(1200)),
+        margin: Sides {
+            left: length(1),
+            right: length(2),
+            top: length(3),
+            bottom: length(-4),
+        },
+        as_character: false,
+        affects_line_spacing: false,
+        wrap: TextWrap::InFrontOfText,
+        flow: TextFlow::Left,
+        horizontal: Position {
+            area: Area::Page,
+            align: Align::End,
+            offset: length(700),
+        },
+        vertical: Position {
+            area: Area::Paper,
+            align: Align::Center,
+            offset: length(-300),
+        },
+        keep_in_page: false,
+        allow_overlap: true,
+        keep_with_anchor: true,
+        z_order: -7,
+        caption: Some(Caption {
+            side: CaptionSide::Right,
+            width: length(8504),
+            gap: length(850),
+            over_margin: true,
+        }),
+    };
+    assert_eq!(control.frame.as_deref(), Some(&expected));
+}
+
+/// 옛 문서에는 쪽 나눔 방지부터 없는 머리가 흔하다. 크기도 없는 것은 읽지 않는다.
+#[test]
+fn 뒤가_없는_개체_머리는_기본값으로_읽는다() {
+    // 글자처럼, 줄 간격에 영향, 문단 기준, 길이로 적은 크기, 자리 차지, 쪽 안으로
+    let attributes = 1 | 1 << 2 | 2 << 3 | 3 << 8 | 1 << 13 | 4 << 15 | 2 << 18 | 1 << 21;
+    let whole = object(attributes, [0, 0, 600, 900, 3], [56, 56, 0, 0], 1);
+    let frame = |length: usize| {
+        let control = only_control(11, b"eqed", &control_header(b"eqed", &whole[..length]));
+        assert_eq!(control.kind, ControlKind::Equation);
+        control.frame.as_deref().cloned()
+    };
+    let full = frame(whole.len()).unwrap();
+    assert!(full.as_character && full.affects_line_spacing && full.keep_in_page && full.keep_with_anchor);
+    assert_eq!((full.wrap, full.z_order), (TextWrap::TopAndBottom, 3));
+    assert_eq!(
+        (full.width, full.height),
+        (Extent::Length(HwpUnit(600)), Extent::Length(HwpUnit(900)))
+    );
+    let shorter = Frame {
+        keep_with_anchor: false,
+        ..full.clone()
+    };
+    assert_eq!(frame(36), Some(shorter.clone()));
+    let shortest = Frame {
+        margin: Sides::default(),
+        z_order: 0,
+        ..shorter
+    };
+    assert_eq!(frame(20), Some(shortest));
+    assert_eq!(frame(19), None);
+}
+
+/// 크기의 기준을 비워 둔(0, 종이) 채 길이를 적은 문서가 있다. 글자처럼 취급하는 것만 그렇고, 나머지는 정말 종이에 대한 비율이다.
+#[test]
+fn 기준을_비운_글자처럼_취급하는_개체의_크기는_길이다() {
+    let frame = |attributes: u32| {
+        let header = object(attributes, [0, 0, 9000, 7668, 0], [0; 4], 0);
+        only_control(11, b"gso ", &control_header(b"gso ", &header))
+            .frame
+            .as_deref()
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(frame(1).width, Extent::Length(HwpUnit(9000)));
+    let share = |share| Extent::Share {
+        area: Area::Paper,
+        share,
+    };
+    let floating = frame(0);
+    assert_eq!((floating.width, floating.height), (share(9000), share(7668)));
+}
+
+#[test]
+fn 단_설정을_읽는다() {
+    // 배분, 2단, 맞쪽, 같은 너비, 간격 850, 구분선은 점선 0.12mm
+    let attributes: u16 = 1 | 2 << 2 | 2 << 10 | 1 << 12;
+    let mut equal = units(&[attributes, 850, 0]);
+    equal.extend([2, 1, 0x10, 0x20, 0x30, 0]);
+    let expected = Columns {
+        kind: ColumnKind::Balanced,
+        count: 2,
+        widths: ColumnWidths::Equal { gap: HwpUnit(850) },
+        order: ColumnOrder::Mirrored,
+        line: Some(Border {
+            kind: LineKind::Dot,
+            width: 1,
+            color: Color {
+                red: 0x10,
+                green: 0x20,
+                blue: 0x30,
+            },
+        }),
+    };
+    assert_eq!(setting(2, b"cold", &equal), Setting::Columns(expected));
+
+    // `basic/KTX-003.hwp`의 값. 너비 13722, 간격 590, 너비 18456을 더하면 32768이다.
+    let mut own = units(&[2 << 2, 1417, 13722, 590, 18456, 0]);
+    own.extend([1, 0, 0, 0, 0, 0]);
+    let Setting::Columns(columns) = setting(2, b"cold", &own) else {
+        panic!()
+    };
+    let width = |width, gap| ColumnWidth { width, gap };
+    assert_eq!(
+        columns.widths,
+        ColumnWidths::Each(vec![width(13722, 590), width(18456, 0)])
+    );
+    assert_eq!(columns.line.unwrap().kind, LineKind::Solid);
+
+    // 속성만 있는 머리
+    assert_eq!(setting(2, b"cold", &[4, 0]), Setting::Columns(Columns::default()));
+    let Setting::Columns(cut) = setting(2, b"cold", &units(&[3 << 2, 0, 100])) else {
+        panic!()
+    };
+    assert_eq!(
+        cut.widths,
+        ColumnWidths::Each(vec![width(100, 0), width(0, 0), width(0, 0)])
+    );
+    // 몫의 합이 0이면 나눌 수 없다.
+    let Setting::Columns(empty) = setting(2, b"cold", &units(&[2 << 2, 0])) else {
+        panic!()
+    };
+    assert_eq!(empty.widths, ColumnWidths::Equal { gap: HwpUnit::ZERO });
+}
+
+#[test]
+fn 번호와_감추기와_머리말을_읽는다() {
+    // 표 번호, 가나다 꼴, 위 첨자, 7번, 앞뒤 장식 글자
+    let mut number = words(&[4 | 8 << 4 | 1 << 12]);
+    number.extend(units(&[7, 0, '<' as u16, '>' as u16]));
+    let expected = AutoNumber {
+        kind: NumberKind::Table,
+        number: 7,
+        format: NumberFormat {
+            number_kind: 8,
+            symbol: None,
+            prefix: Some('<'),
+            suffix: Some('>'),
+            superscript: true,
+        },
+    };
+    assert_eq!(setting(18, b"atno", &number), Setting::AutoNumber(expected));
+
+    let new = [words(&[2]), units(&[23])].concat();
+    let expected = NewNumber {
+        kind: NumberKind::Endnote,
+        number: 23,
+    };
+    assert_eq!(setting(21, b"nwno", &new), Setting::NewNumber(expected));
+
+    // 자리 8은 바깥쪽 아래, 꼴 3은 작은 로마 숫자, 마지막 글자가 줄표다.
+    let place = [words(&[3 | 8 << 8]), units(&[0, 0, 0, '-' as u16])].concat();
+    let expected = PageNumber {
+        place: Some(PageNumberPlace {
+            edge: PageEdge::Bottom,
+            align: Align::Outside,
+        }),
+        number_kind: 3,
+        dash: Some('-'),
+    };
+    assert_eq!(setting(21, b"pgnp", &place), Setting::PageNumber(expected));
+    assert_eq!(
+        setting(21, b"pgnp", &[]),
+        Setting::PageNumber(PageNumber::default()),
+        "자리 0은 번호를 놓지 않는 것이다"
+    );
+
+    let expected = Hidden {
+        footer: true,
+        page_number: true,
+        ..Hidden::default()
+    };
+    assert_eq!(
+        setting(21, b"pghd", &words(&[1 << 1 | 1 << 5])),
+        Setting::Hidden(expected)
+    );
+
+    let running = |edge, pages| Setting::HeaderFooter(HeaderFooter { edge, pages });
+    // 위쪽 비트의 값은 뜻이 없다.
+    let header = setting(16, b"head", &words(&[0x0029_0034 | 1]));
+    assert_eq!(header, running(PageEdge::Top, Pages::Even));
+    assert_eq!(
+        setting(16, b"foot", &words(&[2])),
+        running(PageEdge::Bottom, Pages::Odd)
+    );
+    assert_eq!(setting(17, b"fn  ", &[0; 8]), Setting::Note(NoteKind::Footnote));
+    assert_eq!(setting(17, b"en  ", &[0; 8]), Setting::Note(NoteKind::Endnote));
+}
+
+/// 구역 정의(명세 표 129)와 그 하위 레코드만 든 문서
+fn section_with(definition: &[u8], below: &[Vec<u8>]) -> Vec<u8> {
+    let records = [control_header(b"secd", definition), below.concat()].concat();
+    cell_paragraph(0, "글", true, &records, &control(2, b"secd"))
+}
+
+/// 각주 모양: 속성, 사용자 기호, 앞뒤 장식, 시작 번호, 구분선 길이(4바이트), 위·아래·사이 여백, 선의 종류와 굵기와 색
+fn note(attributes: u32, texts: [u16; 4], length: i32, spaces: [u16; 3], line: [u8; 6]) -> Vec<u8> {
+    let own = [
+        words(&[attributes]),
+        units(&texts),
+        length.to_le_bytes().to_vec(),
+        units(&spaces),
+        line.to_vec(),
+    ];
+    record(74, 2, &own.concat())
+}
+
+fn page_border(attributes: u32, values: [u16; 5]) -> Vec<u8> {
+    record(75, 2, &[words(&[attributes]), units(&values)].concat())
+}
+
+#[test]
+fn 구역_설정과_주석_모양과_쪽_테두리를_읽는다() {
+    // 첫 쪽에서 머리말·바탕쪽·쪽 번호와 배경을 감추고, 테두리는 첫 쪽에만. 세로쓰기, 빈 줄 감춤, 홀수 쪽에서 시작
+    let attributes = 1 | 1 << 2 | 1 << 4 | 1 << 5 | 1 << 8 | 1 << 16 | 1 << 19 | 2 << 20;
+    let mut definition = words(&[attributes]);
+    // 단 사이, 줄과 글자 격자
+    definition.extend(units(&[1200, 500, 0]));
+    // 기본 탭은 두 배로 적는다.
+    definition.extend(words(&[8000]));
+    // 개요 번호, 쪽·그림·표·수식의 시작 번호
+    definition.extend(units(&[3, 11, 0, 5, 6]));
+    let page = [59528, 84186, 1, 2, 3, 4, 5, 6, 7, 1 | 1 << 1];
+    let below = [
+        record(73, 2, &words(&page)),
+        // 오른쪽 단에 배열, 쪽마다 새로, 위 첨자, 글 바로 아래. 꼴 0x81은 사용자 기호
+        note(
+            0x81 | 2 << 8 | 2 << 10 | 1 << 12 | 1 << 13,
+            ['*' as u16, 0, ')' as u16, 4],
+            -1,
+            [850, 567, 283],
+            [1, 1, 0, 0, 0, 0],
+        ),
+        note(1 << 8 | 1 << 10, [0, '[' as u16, ']' as u16, 1], -4, [1, 2, 3], [0; 6]),
+        page_border(1, [1417, 1418, 1419, 1420, 2]),
+        page_border(1 << 1 | 1 << 3, [0; 5]),
+        // 위쪽 비트의 값은 뜻이 없다.
+        page_border(0x0978_F940 | 1 << 2 | 2 << 3, [0; 5]),
+    ];
+    let opened = open(&[section_with(&definition, &below)]);
+    let section = &opened.document.sections[0];
+    assert_eq!((section.page.width.0, section.page.height.0), (84186, 59528));
+    assert_eq!(section.outline.unwrap().0, 3);
+    let setup = &section.setup;
+    assert!(setup.landscape && setup.hide_empty_lines);
+    assert_eq!((setup.binding, setup.starts_on), (Binding::Facing, Pages::Odd));
+    let numbers = StartNumbers {
+        page: Some(11),
+        figure: None,
+        table: Some(5),
+        equation: Some(6),
+    };
+    assert_eq!(setup.start_numbers, numbers);
+    let first_page = FirstPage {
+        hide_header: true,
+        hide_footer: false,
+        hide_master_page: true,
+        hide_page_number: true,
+        border: Shown::OnlyFirst,
+        background: Shown::ExceptFirst,
+    };
+    assert_eq!(setup.first_page, first_page);
+    assert_eq!((setup.line_grid, setup.character_grid), (Some(HwpUnit(500)), None));
+    assert_eq!(setup.column_gap, HwpUnit(1200));
+    assert_eq!(setup.default_tab, Measure::Length(HwpUnit(4000)));
+    assert_eq!(setup.direction, TextDirection::Vertical);
+
+    let format = NumberFormat {
+        number_kind: 0x81,
+        symbol: Some('*'),
+        prefix: None,
+        suffix: Some(')'),
+        superscript: true,
+    };
+    let line = Border {
+        kind: LineKind::Solid,
+        width: 1,
+        color: Color::BLACK,
+    };
+    let footnotes = NoteShape {
+        format,
+        line: Some(line),
+        line_length: NoteLineLength::Length(HwpUnit(14173)),
+        above_line: HwpUnit(850),
+        below_line: HwpUnit(567),
+        between_notes: HwpUnit(283),
+        numbering: NoteNumbering::EachPage,
+        start: 4,
+        place: NotePlace::RightmostColumn,
+        beneath_text: true,
+    };
+    assert_eq!(setup.footnotes, footnotes);
+    let format = NumberFormat {
+        prefix: Some('['),
+        suffix: Some(']'),
+        ..NumberFormat::default()
+    };
+    let endnotes = NoteShape {
+        format,
+        line: None,
+        line_length: NoteLineLength::Column,
+        above_line: HwpUnit(1),
+        below_line: HwpUnit(2),
+        between_notes: HwpUnit(3),
+        numbering: NoteNumbering::EachSection,
+        start: 1,
+        place: NotePlace::SectionEnd,
+        beneath_text: false,
+    };
+    assert_eq!(setup.endnotes, endnotes);
+
+    let PageBorders { every, even, odd } = setup.borders;
+    let margin = Sides {
+        left: HwpUnit(1417),
+        right: HwpUnit(1418),
+        top: HwpUnit(1419),
+        bottom: HwpUnit(1420),
+    };
+    let expected = PageBorder {
+        border_fill: Some(BorderFillId(2)),
+        margin,
+        ..PageBorder::default()
+    };
+    assert_eq!(every, Some(expected));
+    let body = PageBorder {
+        from: BorderBase::Body,
+        ..PageBorder::default()
+    };
+    let expected = PageBorder {
+        around_header: true,
+        background: BackgroundArea::Page,
+        ..body
+    };
+    assert_eq!(even, Some(expected));
+    let expected = PageBorder {
+        around_footer: true,
+        background: BackgroundArea::Border,
+        ..body
+    };
+    assert_eq!(odd, Some(expected));
+}
+
+/// 옛 문서와 배포본에는 뒤가 없는 레코드가 흔하다. 어디서 잘려도 문서는 열리고, 고치지 않으면 그대로 저장된다.
+#[test]
+fn 잘린_구역_레코드는_기본값으로_읽는다() {
+    let empty = open(&[section_with(&[], &[])]);
+    assert_eq!(empty.document.sections[0].setup, SectionSetup::default());
+    let notes = note(0, [0; 4], 0, [0; 3], [1; 6]);
+    let border = page_border(1, [0; 5]);
+    for length in 0..30 {
+        let cut = |bytes: &[u8], tag: u32| record(tag, 2, &bytes[4..][..length.min(bytes.len() - 4)]);
+        let below = [
+            record(73, 2, &[1; 40][..length]),
+            cut(&notes, 74),
+            cut(&notes, 74),
+            cut(&border, 75),
+        ];
+        let original = section_with(&[1; 30][..length], &below);
+        let opened = open(std::slice::from_ref(&original));
+        let (saved, report) = save(&opened, &opened.document, &SettledLayout::default());
+        assert_eq!((section_of(&saved), report.lost), (original, vec![]));
+    }
+}
+
+/// 틀과 설정은 읽기만 하고 아직 쓰지 못한다. 바꾼 채 저장하면 잃었다고 말해야 한다.
+#[test]
+fn 바뀐_틀과_설정은_잃었다고_말한다() {
+    let header = object(1, [0, 0, 600, 900, 3], [0; 4], 0);
+    let records = control_header(b"gso ", &header);
+    let shape = cell_paragraph(0, "글", false, &records, &control(11, b"gso "));
+    let opened = open(&[shape, section_with(&[0; 26], &[])]);
+    let lost = |change: &dyn Fn(&mut Document)| {
+        let mut document = opened.document.clone();
+        change(&mut document);
+        save(&opened, &document, &SettledLayout::default()).1.lost
+    };
+    assert_eq!(lost(&|_| {}), Vec::<String>::new());
+    let resized = lost(&|document| {
+        edit(document, 0, |p| {
+            p.control_mut(0).unwrap().frame.as_mut().unwrap().z_order = 9;
+        });
+    });
+    assert_eq!(resized, ["구역 1 문단 1: 바뀐 개체의 크기와 자리"]);
+    let turned = lost(&|document| Arc::make_mut(&mut document.sections[0]).setup.landscape = true);
+    assert_eq!(turned, ["구역 1: 바뀐 구역 설정"]);
 }

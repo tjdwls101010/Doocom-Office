@@ -9,6 +9,7 @@ use doocom_model::{
     document::{Document, PageSetup, Section},
     paragraph::Paragraph,
     position::{ParagraphPath, Position},
+    section_setup::SectionSetup,
     source_token::SourceTokens,
     stored_layout::{Line, StoredLayout},
     style::*,
@@ -56,6 +57,7 @@ impl Sample {
         let section = Section {
             outline: None,
             page,
+            setup: SectionSetup::default(),
             paragraphs: vec![],
             source: Some(tokens.issue()),
         };

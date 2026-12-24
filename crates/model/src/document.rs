@@ -4,6 +4,7 @@ use crate::{
     position::ParagraphPath,
     protection::Protection,
     resource::Resource,
+    section_setup::SectionSetup,
     source_token::SourceToken,
     style::{FromOne, NumberingId, Styles},
 };
@@ -25,6 +26,7 @@ pub struct Section {
     pub page: PageSetup,
     /// 개요 문단에 번호를 매기는 문단 번호. 없으면 매기지 않는다.
     pub outline: Option<NumberingId>,
+    pub setup: SectionSetup,
     pub paragraphs: Vec<Arc<Paragraph>>,
     pub source: Option<SourceToken>,
 }

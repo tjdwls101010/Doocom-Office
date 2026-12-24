@@ -10,7 +10,7 @@ use crate::{
     record::{self, Record, u16_at, words},
 };
 use doocom_geom::{color::Color, unit::HwpUnit};
-use doocom_model::style::{FontFace, FontKind, LineKind, Measure, Styles};
+use doocom_model::style::{Border, FontFace, FontKind, LineKind, Measure, Styles};
 
 const PIECE_LIMIT: usize = 1 << 22;
 
@@ -266,6 +266,11 @@ fn write_font(font: &FontFace) -> Vec<u8> {
     out
 }
 
+/// 종류, 굵기, 색으로 적은 선 하나
+pub fn line(data: &[u8]) -> Option<Border> {
+    border::read_line(&mut Fields(data)).flatten()
+}
+
 struct Fields<'a>(&'a [u8]);
 
 impl<'a> Fields<'a> {
@@ -328,7 +333,7 @@ fn line_code(kind: LineKind) -> u8 {
 }
 
 /// 여백·간격·탭 자리는 두 배로 적혀 있고, 맨 아래 비트가 켜져 있으면 길이가 아니라 글자 수다. 한글은 같은 값을 HWPX에 `unit="CHAR"`로 적는다.
-fn measure(value: i32) -> Measure {
+pub fn measure(value: i32) -> Measure {
     if value & 1 != 0 {
         Measure::Characters(value >> 1)
     } else {
