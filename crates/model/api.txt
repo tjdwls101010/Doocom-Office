@@ -16,6 +16,7 @@ enum style::LineSpacing { Percent, Fixed, BetweenLines, AtLeast }
 enum style::Script { Hangul, Latin, Hanja, Japanese, Other, Symbol, User }
 fn document::Document::paragraph
 fn document::Document::paragraphs
+fn paragraph::ControlKind::is_object
 fn paragraph::Paragraph::append
 fn paragraph::Paragraph::inline_index
 fn paragraph::Paragraph::inlines
@@ -55,7 +56,7 @@ struct document::Document { sections, styles }
 struct document::PageSetup { width, height, left, right, top, bottom, header, footer, gutter }
 struct document::Section { page, paragraphs, source }
 struct paragraph::Breaks { section, columns, page, column }
-struct paragraph::Control { kind, source }
+struct paragraph::Control { kind, pair, source }
 struct paragraph::Paragraph { para_shape, style, breaks, source }
 struct paragraph::ShapeRun { start, shape }
 struct paragraph::Tab { width, leader, kind }

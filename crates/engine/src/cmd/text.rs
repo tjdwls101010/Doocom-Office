@@ -56,8 +56,7 @@ pub struct Delete {
 impl Command for Delete {
     const ID: &'static str = "text.delete";
     const TITLE: &'static str = "글 지우기";
-    const DESCRIPTION: &'static str =
-        "두 자리 사이의 글을 지운다. 문단을 넘으면 사이의 문단이 없어지고 앞뒤가 이어진다. 구역은 넘을 수 없다.";
+    const DESCRIPTION: &'static str = "두 자리 사이의 글을 지운다. 문단을 넘으면 사이의 문단이 없어지고 앞뒤가 이어진다. 구역은 넘을 수 없다. 범위에 든 책갈피와 각주, 한쪽만 든 형광펜과 누름틀은 지우지 않고 남긴다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p3@0", "to": "s1/p3@4"}"#;
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {

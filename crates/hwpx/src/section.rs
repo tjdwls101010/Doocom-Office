@@ -1,7 +1,7 @@
 use crate::{
     ReadError, WriteError, header,
     package::Package,
-    paragraph::{self, InlineSources, ParagraphSource},
+    paragraph::{self, InlineSources, OpenPairs, ParagraphSource},
     xml::{Element, parse},
 };
 use doocom_geom::unit::HwpUnit;
@@ -89,10 +89,11 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         let root = parse(&part, &text)?;
         let token = tokens.issue();
         let mut inlines = InlineSources::new();
+        let mut open = OpenPairs::default();
         let mut paragraphs = vec![];
         let elements: Vec<&Element> = root.elements().filter(|e| e.name == "p").collect();
         for (at, element) in elements.iter().enumerate() {
-            let read = paragraph::read(element, &mut tokens, &mut inlines);
+            let read = paragraph::read(element, &mut tokens, &mut inlines, &mut open);
             let paragraph = read.paragraph.clone();
             if let Some(own) = paragraph.source {
                 if let Some(stored) = &read.lines {

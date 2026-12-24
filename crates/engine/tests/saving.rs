@@ -316,3 +316,81 @@ fn 형광펜_가운데서_문단을_나눠도_저장된다() {
         .map(|(_, paragraph)| paragraph.inlines().len());
     assert_eq!(marks.collect::<Vec<_>>(), [2, 2]);
 }
+
+fn reopened(session: &mut Session) -> Session {
+    let (bytes, report) = session.to_bytes().unwrap();
+    assert_eq!(report.lost, Vec::<String>::new());
+    Session::from_bytes(&bytes, fonts()).unwrap()
+}
+
+/// 문단마다의 글과 컨트롤의 수
+fn shape(session: &Session) -> Vec<(String, usize)> {
+    let paragraphs = session.document().paragraphs();
+    paragraphs.map(|(_, p)| (p.plain_text(), p.inlines().len())).collect()
+}
+
+#[test]
+fn 형광펜의_한쪽_끝만_지우면_남은_글의_형광펜은_그대로다() {
+    // 가[나다]라
+    for (from, to, text, marks) in [
+        ("@3", "", "가나", 2),
+        ("@0", "@3", "다라", 2),
+        ("@1", "@5", "가라", 0),
+        ("@2", "@4", "가라", 2),
+    ] {
+        let mut session = highlighted();
+        let params = json!({ "from": format!("s1/p1{from}"), "to": format!("s1/p1{to}") });
+        session.run("text.delete", params).unwrap();
+        assert_eq!(
+            shape(&reopened(&mut session)),
+            [(text.to_owned(), marks)],
+            "{from}..{to}"
+        );
+    }
+}
+
+#[test]
+fn 보이지_않는_것은_글을_지워도_남고_짝이_모두_든_누름틀은_지워진다() {
+    let field = r#"<hp:ctrl><hp:fieldBegin id="7" type="CLICK_HERE"/></hp:ctrl><hp:t>나다</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="7"/></hp:ctrl>"#;
+    let hidden = r#"<hp:t>라</hp:t><hp:ctrl><hp:bookmark name="여기"/></hp:ctrl><hp:ctrl><hp:footNote number="1"/></hp:ctrl><hp:t>마</hp:t>"#;
+    let bytes = hwpx(&[("<hp:t>가</hp:t>", &[]), (field, &[]), (hidden, &[])]);
+    // 누름틀의 끝까지, 누름틀의 가운데까지, 각주를 넘어서까지. 첫 문단에는 구역 설정이 하나 있다.
+    for (from, to, expected) in [
+        ("s1/p1@2", "s1/p2", vec![("가", 1), ("라마", 2)]),
+        ("s1/p1@2", "s1/p2@2", vec![("가다", 3), ("라마", 2)]),
+        ("s1/p2@2", "s1/p3@3", vec![("가", 1), ("나마", 4)]),
+    ] {
+        let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+        session.run("text.delete", json!({ "from": from, "to": to })).unwrap();
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(text, count)| (text.to_owned(), count))
+            .collect();
+        assert_eq!(shape(&reopened(&mut session)), expected, "{from}..{to}");
+    }
+}
+
+#[test]
+fn 화살표와_지우기는_보이지_않는_표시에서_멈추지_않는다() {
+    use doocom_engine::Motion;
+    let mut session = highlighted();
+    session.move_caret(Motion::DocumentEnd, false);
+    let mut stops = vec![];
+    for _ in 0..5 {
+        stops.push(session.caret().offset);
+        session.move_caret(Motion::Left, false);
+    }
+    // 가[나다]라: 라의 앞, 다의 앞, 나의 앞, 가의 앞에서 한 번씩 서고 더 가지 않는다.
+    assert_eq!(stops, [6, 5, 3, 2, 0]);
+    let mut stops = vec![];
+    for _ in 0..4 {
+        session.move_caret(Motion::Right, false);
+        stops.push(session.caret().offset);
+    }
+    assert_eq!(stops, [1, 3, 4, 6]);
+    session.move_caret(Motion::DocumentEnd, false);
+    for text in ["가나다", "가나", "가", ""] {
+        session.delete_backward().unwrap();
+        assert_eq!(texts(&session), [text]);
+    }
+}
