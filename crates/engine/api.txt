@@ -1,4 +1,5 @@
 enum CommandError { Unknown, BadParams, BadAddress, Refused, Internal }
+enum ExportError { NoPage, Distribution, Drawing, Save }
 enum FileFormat { Hwp, Hwpx }
 enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, WrongPassword, UnknownEncryption, Damaged }
@@ -17,6 +18,8 @@ fn Session::composing
 fn Session::delete_backward
 fn Session::delete_forward
 fn Session::document
+fn Session::export_pdf
+fn Session::fonts
 fn Session::format
 fn Session::from_bytes
 fn Session::from_locked_bytes
@@ -27,6 +30,7 @@ fn Session::move_to_point
 fn Session::open
 fn Session::pages
 fn Session::redo
+fn Session::render_pages
 fn Session::revision
 fn Session::run
 fn Session::run_script
@@ -46,6 +50,7 @@ fn commands
 struct Address { offset }
 struct AddressError
 struct CommandInfo { id, title, description, example }
+struct Exported { page, file }
 struct Outcome { caret, changed }
 struct Script { rev, ops }
 struct ScriptOutcome { pages_before, pages_after, changed, unknown }

@@ -50,6 +50,17 @@ impl Failure {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn export(error: &doocom_engine::ExportError) -> Self {
+        use doocom_engine::ExportError;
+        match error {
+            ExportError::Save(error) => Failure::save(error),
+            ExportError::NoPage(..) => Failure::usage(error.to_string()),
+            ExportError::Distribution => Failure::refused(error.to_string()),
+            ExportError::Drawing(_) => Failure::run(error.to_string()),
+        }
+    }
+
     pub fn save(error: &SaveError) -> Self {
         let hint = match error {
             SaveError::AlreadyExists(_) => ". 덮어쓰려면 --overwrite를 붙인다",

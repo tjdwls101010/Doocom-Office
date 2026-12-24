@@ -304,3 +304,41 @@ fn 암호_문서를_읽고_고친다() {
     let (code, missing) = f.doocom(&["inspect", "locked.hwpx", "--password-env", "없는_변수"], "");
     assert_eq!((code, &missing["error"]["kind"]), (2, &json!("usage")));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn 쪽을_그림과_pdf로_만든다() {
+    let f = Folder::new();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/typing.hwpx");
+    fs::copy(fixture, f.path("b.hwpx")).unwrap();
+    // `a.hwpx`에는 종이의 크기가 없다.
+    assert_eq!(f.doocom(&["render", "a.hwpx", "--out", "그림"], "").0, 1);
+    let (code, made) = f.doocom(
+        &["render", "b.hwpx", "--pages", "1", "--out", "그림", "--dpi", "72"],
+        "",
+    );
+    assert_eq!((code, &made["pages"]), (0, &json!(1)));
+    let png = fs::read(f.path("그림/b-001.png")).unwrap();
+    // PNG의 폭과 높이는 16번째 바이트부터 네 바이트씩이다. 72dpi면 1포인트가 한 점이고, 용지는 A4(595.28 × 841.88)다.
+    let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    assert_eq!((&png[1..4], side(16), side(20)), (&b"PNG"[..], 596, 842));
+
+    // 있는 파일은 덮어쓰지 않고, 없는 쪽을 달라고 하면 아무것도 만들지 않는다.
+    let again = f.doocom(&["render", "b.hwpx", "--out", "그림"], "");
+    assert_eq!((again.0, &again.1["error"]["kind"]), (3, &json!("save-refused")));
+    let (code, _) = f.doocom(&["render", "b.hwpx", "--pages", "1,9", "--out", "둘째"], "");
+    assert_eq!((code, fs::read_dir(f.path("둘째")).unwrap().count()), (2, 0));
+    for wrong in ["0", "3-1", "가", ""] {
+        assert_eq!(
+            f.doocom(&["render", "b.hwpx", "--pages", wrong, "--out", "그림"], "").0,
+            2,
+            "{wrong}"
+        );
+    }
+
+    let (code, made) = f.doocom(&["convert", "b.hwpx", "b.pdf"], "");
+    assert_eq!((code, &made["pages"]), (0, &json!(1)));
+    assert!(fs::read(f.path("b.pdf")).unwrap().starts_with(b"%PDF-"));
+    assert_eq!(f.doocom(&["convert", "b.hwpx", "b.pdf"], "").0, 3);
+    assert_eq!(f.doocom(&["convert", "b.hwpx", "b.docx"], "").0, 2);
+}

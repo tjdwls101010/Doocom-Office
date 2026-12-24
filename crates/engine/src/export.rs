@@ -1,0 +1,90 @@
+//! 문서를 고치지 않고 다른 꼴로 내보낸다. 화면과 같은 그리기 코드를 쓴다.
+
+use crate::{
+    save_guard::{self, Expect, SaveError},
+    session::Session,
+};
+use doocom_model::protection::Protection;
+use doocom_paint::Painter;
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum ExportError {
+    #[error("{0}쪽이 없다. 이 문서는 {1}쪽까지다")]
+    NoPage(usize, usize),
+    /// 배포용 문서는 보기만 하게 만든 것이다. PDF는 막아 둔 복사와 인쇄를 모두 열어 준다.
+    #[error("배포용 문서는 PDF로 내보내지 않는다")]
+    Distribution,
+    #[error("그리지 못했다: {0}")]
+    Drawing(&'static str),
+    #[error(transparent)]
+    Save(#[from] SaveError),
+}
+
+/// 내보낸 쪽 하나
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Exported {
+    /// 1부터 센 쪽
+    pub page: usize,
+    pub file: PathBuf,
+}
+
+impl Session {
+    /// 쪽마다 PNG 하나를 `folder`에 만든다. `pages`는 1부터 센 쪽이고 비어 있으면 모든 쪽이다. 파일의 이름은 `name-003.png` 꼴이다.
+    pub fn render_pages(
+        &mut self,
+        pages: &[usize],
+        dpi: f64,
+        folder: &Path,
+        name: &str,
+        overwrite: bool,
+    ) -> Result<Vec<Exported>, ExportError> {
+        let laid_out = self.pages().clone();
+        let count = laid_out.iter().len();
+        let every: Vec<usize> = (1..=count).collect();
+        let wanted = if pages.is_empty() { &every } else { pages };
+        // 하나라도 없으면 아무것도 만들지 않는다.
+        if let Some(missing) = wanted.iter().find(|page| !(1..=count).contains(*page)) {
+            return Err(ExportError::NoPage(*missing, count));
+        }
+        let mut painter = Painter::new(self.fonts());
+        let mut out = vec![];
+        for (index, page) in laid_out.iter().enumerate() {
+            let page_number = index + 1;
+            if !wanted.contains(&page_number) {
+                continue;
+            }
+            let bytes = painter
+                .png(page, dpi)
+                .ok_or(ExportError::Drawing("종이의 크기가 이상하다"))?;
+            let file = folder.join(format!("{name}-{page_number:03}.png"));
+            write(&file, &bytes, overwrite)?;
+            out.push(Exported {
+                page: page_number,
+                file,
+            });
+        }
+        Ok(out)
+    }
+
+    /// 모든 쪽을 PDF 하나로 내보낸다. 암호 문서에서 만든 PDF에는 암호가 걸리지 않는다.
+    pub fn export_pdf(&mut self, path: &Path, overwrite: bool) -> Result<(), ExportError> {
+        if matches!(self.document().protection, Protection::Distribution { .. }) {
+            return Err(ExportError::Distribution);
+        }
+        let pages = self.pages().clone();
+        let information = self.document().information.clone();
+        let mut painter = Painter::new(self.fonts());
+        let own = pages.iter().map(|page| &**page);
+        let bytes = painter.pdf(own, &information.title, &information.author);
+        let bytes = bytes.ok_or(ExportError::Drawing("종이의 크기가 이상하다"))?;
+        write(path, &bytes, overwrite)
+    }
+}
+
+fn write(path: &Path, bytes: &[u8], overwrite: bool) -> Result<(), ExportError> {
+    let expect = if overwrite { Expect::Anything } else { Expect::Nothing };
+    let same = |written: &[u8]| (written == bytes).then_some(()).ok_or("쓴 내용이 다르다".to_owned());
+    Ok(save_guard::save(path, bytes, expect, same)?)
+}
