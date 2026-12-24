@@ -8,7 +8,7 @@ use common::*;
 use doocom_geom::unit::HwpUnit;
 use doocom_layout::{Mark, Page, Pages as Laid};
 use doocom_model::{
-    frame::{Align, Caption, Frame, TextWrap},
+    frame::{Align, Area, Caption, Frame, Position, TextWrap},
     number::*,
     paragraph::{Control, ControlKind, Inline, List, ListRole, NoteKind, Paragraph, Setting},
     position::ParagraphPath,
@@ -279,6 +279,41 @@ fn on(pages: MasterPages) -> MasterPage {
         pages,
         ..MasterPage::default()
     }
+}
+
+#[test]
+fn 바탕쪽의_개체는_세로는_종이에_가로는_문단에_맞출_수_있다() {
+    // 두 단의 가운데 긋는 선처럼, 너비 1000인 것을 문단의 가운데에 맞췄다. 본문은 1000에서 시작하고 너비는 10000이다.
+    let frame = Frame {
+        wrap: TextWrap::BehindText,
+        horizontal: Position {
+            area: Area::Paragraph,
+            align: Align::Center,
+            ..Position::default()
+        },
+        vertical: Position {
+            area: Area::Paper,
+            offset: HwpUnit(300),
+            ..Position::default()
+        },
+        ..Frame::default()
+    };
+    let mut own = table(control(ControlKind::Shape, Setting::Hidden(Hidden::default()), vec![]));
+    own.lists = vec![list(ListRole::Cell, text("표"))];
+    own.frame = Some(Box::new(frame));
+    let inside = own.table.as_mut().unwrap();
+    (inside.rows, inside.cells) = (1, vec![inside.cells[0].clone()]);
+    inside.cells[0].width = HwpUnit(1000);
+    let mut held = text("");
+    held.insert_inline(0, Inline::Control(Arc::new(own)), None);
+    let master = control(
+        ControlKind::SectionStart,
+        Setting::MasterPages(vec![MasterPage::default()]),
+        vec![list(ListRole::MasterPage, held)],
+    );
+    let pages = document(1, vec![(0, master)]).layout();
+    // 글자의 기준선은 칸의 위에서 850 아래다.
+    assert_eq!(shown(pages.iter().next().unwrap()), [('표', 5500, 1150)]);
 }
 
 #[test]

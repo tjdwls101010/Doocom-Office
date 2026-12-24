@@ -16,7 +16,7 @@ use crate::{
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, Section},
-    frame::{Align, CaptionSide},
+    frame::{Align, Area, CaptionSide},
     number::{NumberKind, PageEdge, PageNumber},
     paragraph::{Control, List, ListRole, Paragraph, Setting},
     position::{ParagraphPath, Position},
@@ -504,10 +504,12 @@ impl<'a> Spread<'a> {
         // 머리말이나 바탕쪽에 바로 달린 개체는 본문 안으로 제한할 수 없다.
         let is_outside = self.is_apart && self.path.owner().is_some_and(|(at, _)| at.path.is_body());
         if (object.is_on_paper() || is_outside && object.is_fixed()) && !self.path.is_body() {
-            // 칸 안에 달렸어도 종이 위 제자리에 놓인다.
+            // 칸 안에 달렸어도 종이 위 제자리에 놓인다. 가로의 기준이 단이나 문단이면 가로는 품은 글에서 잰 자리다.
             let field = field(self.section);
-            let span = object.span(&field, Span::default(), Margins::default());
-            left = field.paper_left + span.left + object.frame.margin.left;
+            if matches!(object.frame.horizontal.area, Area::Paper | Area::Page) {
+                let span = object.span(&field, Span::default(), Margins::default());
+                left = field.paper_left + span.left + object.frame.margin.left;
+            }
             top = field.paper_top + object.top(&field, HwpUnit::ZERO, HwpUnit::ZERO) + object.body_top();
         }
         let height = hung.fragment.as_ref().map_or(object.height, |own| own.height);
