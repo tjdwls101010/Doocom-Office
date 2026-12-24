@@ -147,4 +147,33 @@ struct TypingTests {
         session.undo()
         #expect(session.paragraphText == "라마바")
     }
+
+    /// macOS의 두벌식은 조합 중인 글자를 표시(marked text)로 주지 않고, 자모를 넣은 뒤 그 글자를 바꿔 넣기를 되풀이한다. 실제 키를 보내 적은 차례 그대로다(macOS 26, 2026-12-24). `nil`은 바꿀 곳이 없는 것이다.
+    private func type(_ steps: [(String, Int?)]) {
+        for (text, replaced) in steps {
+            view.insertText(text, replacementRange: replaced.map { NSRange(location: $0, length: 1) } ?? anywhere)
+        }
+    }
+
+    @Test("실제 입력기의 차례로 친 글은 한 번에 되돌려진다")
+    func undoWhatTheInputMethodReplaced() {
+        // 라마바의 처음에서 "안녕하"
+        type([("ㅇ", nil), ("아", 0), ("안", 0), ("안", 0), ("ㄴ", nil), ("녀", 1), ("녕", 1), ("녕", 1), ("ㅎ", nil), ("하", 2)])
+        #expect(session.paragraphText == "안녕하라마바")
+        view.undo(nil)
+        #expect(session.paragraphText == "라마바")
+        view.redo(nil)
+        #expect(session.paragraphText == "안녕하라마바")
+    }
+
+    @Test("고른 글을 실제 입력기의 차례로 바꿔 쳐도 한 번에 되돌려진다")
+    func undoReplacingSelection() {
+        session.move(.right, extending: false)
+        session.move(.right, extending: true)
+        session.move(.right, extending: true)
+        type([("ㅅ", nil), ("새", 1)])
+        #expect(session.paragraphText == "라새")
+        view.undo(nil)
+        #expect(session.paragraphText == "라마바")
+    }
 }

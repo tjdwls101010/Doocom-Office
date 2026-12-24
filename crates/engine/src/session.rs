@@ -210,6 +210,28 @@ impl Session {
         Ok(())
     }
 
+    /// 커서가 있는 문단의 한 범위를 `text`로 바꿔 친다. 입력기가 방금 넣은 글자를 고쳐 넣을 때 쓴다.
+    ///
+    /// macOS의 두벌식은 조합 중인 글자를 `set_composing`으로 주지 않고, 자모를 넣은 뒤 그 글자를 바꿔 넣기를 되풀이한다. 그래서 이어서 친 것으로 보고 얼마나 쉬었든 앞의 기록에 합친다. 커서를 옮긴 뒤라면 새 기록이다.
+    pub fn type_over(&mut self, range: Range<usize>, text: &str, when: Duration) -> Result<(), CommandError> {
+        self.commit_composing();
+        let before = (self.anchor.clone(), self.caret.clone());
+        let path = self.caret.path.clone();
+        let at = |offset| {
+            self.nearest(Position {
+                path: path.clone(),
+                offset,
+            })
+        };
+        (self.anchor, self.caret) = (at(range.start), at(range.end));
+        let started = self.history.typed_at().unwrap_or(when);
+        let result = self.edit_at_caret(text, Some(Typed { started, ended: when }));
+        if result.is_err() {
+            (self.anchor, self.caret) = before;
+        }
+        result
+    }
+
     /// 입력기가 조합하고 있는 글자를 바꾼다. 빈 글이면 조합을 버린다. 문서와 되돌리기 기록은 바뀌지 않는다.
     ///
     /// 선택이 있으면 조합이 시작될 때 선택한 글을 지운다. 이 삭제는 뒤에 확정되는 글과 함께 되돌려진다.

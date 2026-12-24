@@ -51,6 +51,11 @@ impl History {
         });
     }
 
+    /// 이어서 치면 합칠 기록이 있으면, 거기에 마지막으로 친 때
+    pub fn typed_at(&self) -> Option<Duration> {
+        self.done.last()?.typed_at
+    }
+
     /// 다음에 치는 글자를 앞의 기록과 묶지 않는다.
     pub fn seal(&mut self) {
         if let Some(last) = self.done.last_mut() {
@@ -63,6 +68,8 @@ impl History {
         entry.typed_at = None;
         let moment = entry.before.clone();
         self.undone.push(entry);
+        // 되돌린 뒤에 치는 글이 남은 기록에 합쳐지면, 다시 되돌릴 때 그 기록까지 사라진다.
+        self.seal();
         Some(moment)
     }
 

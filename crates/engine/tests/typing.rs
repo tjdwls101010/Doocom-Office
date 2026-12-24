@@ -442,3 +442,68 @@ fn 형광펜_속의_글을_바꿔_치면_형광펜_안에_같은_모양으로_�
         }
     }
 }
+
+/// macOS의 두벌식이 보내는 차례: 자모를 넣고, 넣은 글자를 바꿔 넣기를 되풀이한다.
+fn type_by_replacing(session: &mut Session, at: usize, steps: &[(&str, u64)]) {
+    session.type_text(steps[0].0, ms(steps[0].1)).unwrap();
+    for (text, when) in &steps[1..] {
+        session.type_over(at..at + 1, text, ms(*when)).unwrap();
+    }
+}
+
+#[test]
+fn 입력기가_바꿔_넣은_글자는_아무리_천천히_쳐도_한_번에_되돌려진다() {
+    let mut session = sample();
+    session.move_to(at(1, 1), false);
+    session.move_to(at(1, 3), true);
+    // 자모 사이를 1초 넘게 쉰다. 한 글자 안에서는 끊기지 않는다.
+    type_by_replacing(&mut session, 1, &[("ㅅ", 0), ("새", 5_000)]);
+    assert_eq!(
+        (texts(&session)[1].as_str(), session.caret().clone()),
+        ("라새", at(1, 2))
+    );
+    // 다음 글자는 쉰 시간으로 묶을지 정한다.
+    type_by_replacing(&mut session, 2, &[("ㄱ", 5_300), ("글", 5_600)]);
+    type_by_replacing(&mut session, 3, &[("ㅎ", 9_000), ("한", 9_200)]);
+    let mut seen = vec![texts(&session)[1].clone()];
+    while session.undo() {
+        seen.push(texts(&session)[1].clone());
+    }
+    assert_eq!(seen, ["라새글한", "라새글", "라마바"]);
+}
+
+#[test]
+fn 앞서_친_글을_나중에_바꾸면_따로_되돌려진다() {
+    let mut session = sample();
+    session.move_to(at(1, 3), false);
+    session.type_text("한", ms(0)).unwrap();
+    session.move_to(at(1, 4), false);
+    // 커서를 옮긴 뒤의 한자 변환
+    session.type_over(3..4, "韓", ms(100)).unwrap();
+    session.undo();
+    assert_eq!(texts(&session)[1], "라마바한");
+    // 고칠 수 없는 문단이면 선택도 그대로다.
+    session.move_to(at(2, 1), false);
+    assert!(session.type_over(0..1, "가", ms(200)).is_err());
+    assert_eq!((session.caret().clone(), session.selection()), (at(2, 1), None));
+}
+
+#[test]
+fn 되돌린_뒤에_치거나_바꾼_글은_남은_기록에_합쳐지지_않는다() {
+    // 이어 치는 글과 입력기가 바꿔 넣는 글 모두
+    for replacing in [false, true] {
+        let mut session = sample();
+        session.move_to(at(1, 3), false);
+        session.type_text("한", ms(0)).unwrap();
+        session.type_text("글", ms(2_000)).unwrap();
+        session.undo();
+        assert_eq!(texts(&session)[1], "라마바한");
+        if replacing {
+            session.type_over(3..4, "韓", ms(100)).unwrap();
+        } else {
+            session.type_text("자", ms(100)).unwrap();
+        }
+        session.undo();
+        assert_eq!(texts(&session)[1], "라마바한");
+    }
+}

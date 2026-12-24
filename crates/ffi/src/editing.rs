@@ -63,6 +63,27 @@ pub unsafe extern "C" fn doocom_type_text(
     }))
 }
 
+/// 커서가 있는 문단의 `start`에서 `end`까지(UTF-16)를 바꿔 친다. 입력기가 방금 넣은 글자를 고쳐 넣을 때 쓴다. 이어서 친 것으로 보아 한 번에 되돌려진다. 성공이면 null, 실패면 이유
+///
+/// # Safety
+/// `text`는 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_type_over(
+    session: &mut DoocomSession,
+    start: usize,
+    end: usize,
+    text: *const c_char,
+    seconds: f64,
+) -> *mut c_char {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let text = unsafe { take(text) };
+    error_text(guard(internal(), || {
+        let text = text?.unwrap_or_default();
+        let result = session.session.type_over(start..end, text, since_launch(seconds));
+        result.map_err(|error| error.to_string())
+    }))
+}
+
 /// 조합 중인 글자를 바꾼다. 빈 글이면 조합을 버린다. 성공이면 null, 실패면 이유
 ///
 /// # Safety
