@@ -1,0 +1,71 @@
+import AppKit
+import DoocomKit
+
+/// 오른쪽 단추 메뉴. 눌린 곳에서 쓸 수 있는 것만 담는다.
+@MainActor
+enum ContextMenu {
+    /// 무엇을 눌렀는가에 따라 앞에 오는 것이 다르다.
+    static func commands(_ state: DocumentState) -> [[CommandID]] {
+        let edit: [CommandID] = ["edit.cut", "edit.copy", "edit.paste", "edit.paste.text"]
+        if state.context.object != nil { return [edit, ["object.properties"], ["object.front", "object.back"], ["object.delete"]] }
+        let shape: [CommandID] = ["char.shape", "para.shape", "style.dialog"]
+        guard state.context.table != nil else { return [edit, shape, state.hasSelection ? ["insert.hyperlink", "edit.format.copy"] : ["insert.character", "insert.footnote", "table.create"]] }
+        return [
+            edit, ["cell.merge", "cell.split", "table.equalize.widths", "table.equalize.heights"],
+            ["table.insert.above", "table.insert.below", "table.insert.left", "table.insert.right"], ["table.delete.row", "table.delete.column", "table.delete"],
+            ["table.properties", "cell.border"], shape,
+        ]
+    }
+
+    static func make(for window: DocumentWindowController, at point: CGPoint) -> NSMenu {
+        window.refreshNow()
+        let menu = NSMenu()
+        if let mistake = window.pageView.spelling.mistake(at: point, in: window.pageView) { addSpelling(mistake, to: menu, window) }
+        for group in commands(window.state) {
+            if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+            for id in group { menu.addItem(MainMenu.item(CommandTable[id], keymap: window.keymap)) }
+        }
+        return menu
+    }
+
+    private static func addSpelling(_ mistake: SpellingMarks.Mistake, to menu: NSMenu, _ window: DocumentWindowController) {
+        let guesses = window.pageView.spelling.checker.guesses(for: mistake.word).prefix(5)
+        for guess in guesses { menu.addItem(ClosureItem(guess) { [weak window] in window?.replace(mistake, with: guess) }) }
+        if guesses.isEmpty {
+            let none = NSMenuItem(title: "추천할 말이 없습니다", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            menu.addItem(none)
+        }
+        menu.addItem(ClosureItem("“\(mistake.word)” 배우기") { [weak window] in
+            guard let window else { return }
+            window.pageView.spelling.checker.learn(mistake.word)
+            window.pageView.spelling.check(in: window.pageView)
+        })
+    }
+}
+
+/// 명령 표에 없는, 그 자리에서만 뜻이 있는 항목
+final class ClosureItem: NSMenuItem {
+    private let act: () -> Void
+
+    init(_ title: String, act: @escaping () -> Void) {
+        self.act = act
+        super.init(title: title, action: #selector(pressed), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    @objc private func pressed() { act() }
+}
+
+extension DocumentWindowController {
+    func replace(_ mistake: SpellingMarks.Mistake, with word: String) {
+        do {
+            try session.select(from: mistake.from, to: mistake.to)
+            try session.type(word, at: ProcessInfo.processInfo.systemUptime)
+        } catch { say(error.localizedDescription, isUrgent: true) }
+        pageView.refresh(contentChanged: true)
+    }
+}

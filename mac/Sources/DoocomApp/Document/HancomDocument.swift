@@ -60,7 +60,7 @@ final class HancomDocument: NSDocument {
 
     override func makeWindowControllers() {
         guard let session else { return }
-        addWindowController(DocumentWindowController(session: session))
+        addWindowController(DocumentWindowController(session: session, preferences: DocumentController.preferences))
     }
 
     override func save(

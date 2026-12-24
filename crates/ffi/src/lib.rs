@@ -6,6 +6,7 @@
 
 mod boundary;
 mod editing;
+mod query;
 mod session;
 mod view;
 
@@ -14,6 +15,7 @@ pub use editing::{
     doocom_redo, doocom_select_all, doocom_select_in_paragraph, doocom_set_composing, doocom_type_over,
     doocom_type_text, doocom_undo,
 };
+pub use query::{doocom_commands, doocom_export_pdf, doocom_query, doocom_select, doocom_set_password};
 pub use session::{
     DoocomSaved, DoocomSession, doocom_abi_version, doocom_brand, doocom_close, doocom_command, doocom_open,
     doocom_save, doocom_state, doocom_string_free,
