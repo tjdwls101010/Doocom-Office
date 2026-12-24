@@ -26,14 +26,26 @@ pub struct Pages {
 
 pub struct Page {
     setup: PageSetup,
+    frames: Vec<Frame>,
     lines: Vec<PageLine>,
     styles: Arc<Styles>,
     measure: Measure,
 }
 
-/// 쪽에 놓인 줄 하나
+/// 글이 놓이는 네모 하나: 본문의 단, 표의 칸, 글상자, 각주. 안에 든 틀이 바깥 틀보다 뒤에 온다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Frame {
+    pub left: HwpUnit,
+    pub top: HwpUnit,
+    pub width: HwpUnit,
+    pub height: HwpUnit,
+}
+
+/// 쪽에 놓인 줄 하나. `line`의 자리는 틀의 왼쪽 위에서 잰 것이다.
 #[derive(Clone, Debug)]
 pub struct PageLine {
+    /// `Page::frames`에서 몇 번째 틀에 있는가
+    pub frame: usize,
     pub path: ParagraphPath,
     pub paragraph: Arc<Paragraph>,
     pub line: Line,
@@ -180,14 +192,16 @@ impl Pages {
     /// 좌표에서 가장 가까운 글자 사이. 빈 쪽이나 없는 쪽이면 `None`이다.
     pub fn hit(&self, page: usize, x: f64, y: f64) -> Option<Spot> {
         let page = self.pages.get(page)?;
-        let above = page.lines.iter().rfind(|line| page.top_of(line) <= y);
-        let top = above.or(page.lines.first())?.line.top;
+        let frame = page.frame_at(x, y)?;
+        let lines = || page.lines.iter().filter(|line| line.frame == frame);
+        let above = lines().rfind(|line| page.top_of(line) <= y);
+        let top = above.or(lines().next())?.line.top;
         // 그림 양옆으로 나뉜 줄은 높이가 같다. 그 가운데 좌표에 가장 가까운 것을 고른다.
         let away = |line: &PageLine| {
             let left = page.left_of(line);
             (left - x).max(x - left - f64::from(line.line.width.0)).max(0.0)
         };
-        let level = page.lines.iter().filter(|line| line.line.top == top);
+        let level = lines().filter(|line| line.line.top == top);
         let line = level.min_by(|a, b| away(a).total_cmp(&away(b)))?;
         let boundaries = page.boundaries(line, None);
         let mut best = (f64::INFINITY, line.line.start);
@@ -217,9 +231,16 @@ impl PageLine {
 }
 
 impl Page {
-    pub(crate) fn new(setup: PageSetup, lines: Vec<PageLine>, styles: &Arc<Styles>, measure: &Measure) -> Self {
+    pub(crate) fn new(
+        setup: PageSetup,
+        frames: Vec<Frame>,
+        lines: Vec<PageLine>,
+        styles: &Arc<Styles>,
+        measure: &Measure,
+    ) -> Self {
         Page {
             setup,
+            frames,
             lines,
             styles: styles.clone(),
             measure: measure.sharing(),
@@ -279,13 +300,37 @@ impl Page {
         out
     }
 
-    fn top_of(&self, line: &PageLine) -> f64 {
-        f64::from((self.setup.top + self.setup.header + line.line.top).0)
+    pub fn frames(&self) -> &[Frame] {
+        &self.frames
+    }
+
+    /// 쪽의 맨 위에서 줄의 위까지
+    pub fn top_of(&self, line: &PageLine) -> f64 {
+        f64::from((self.frame_of(line).top + line.line.top).0)
     }
 
     /// 줄이 놓일 수 있는 자리의 왼쪽 끝
     fn left_of(&self, line: &PageLine) -> f64 {
-        f64::from((self.setup.left + self.setup.gutter + line.line.left).0)
+        f64::from((self.frame_of(line).left + line.line.left).0)
+    }
+
+    fn frame_of(&self, line: &PageLine) -> Frame {
+        self.frames.get(line.frame).copied().unwrap_or_default()
+    }
+
+    /// 좌표를 품은 틀 가운데 가장 안쪽 것. 어느 틀에도 들지 않으면 가장 가까운 것이다. 글이 없는 틀은 고르지 않는다.
+    fn frame_at(&self, x: f64, y: f64) -> Option<usize> {
+        let away = |frame: &Frame| {
+            let outside = |at: f64, start: HwpUnit, size: HwpUnit| {
+                let start = f64::from(start.0);
+                (start - at).max(at - start - f64::from(size.0)).max(0.0)
+            };
+            outside(x, frame.left, frame.width).hypot(outside(y, frame.top, frame.height))
+        };
+        let holds_text = |index: &usize| self.lines.iter().any(|line| line.frame == *index);
+        let with_text = (0..self.frames.len()).filter(holds_text);
+        // 거리가 같으면 뒤의 것, 곧 안쪽 틀이다.
+        with_text.min_by(|a, b| away(&self.frames[*a]).total_cmp(&away(&self.frames[*b])).then(b.cmp(a)))
     }
 
     /// 줄 안의 글자 사이마다의 x. 글자 수보다 하나 많다.
