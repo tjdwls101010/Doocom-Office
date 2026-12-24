@@ -1,7 +1,7 @@
 //! 도형과 그림을 쪽에 그릴 것으로 바꾼다. 도형의 좌표는 `Shape::placing`이 개체 네모 안의 좌표로 옮긴다.
 
 use crate::{
-    decor::{DOT, dash, fills, opacity},
+    decor::{DOT, dash, fills, opacity, polyline, stripes},
     pages::Frame,
     scene::{EmbeddedMark, Mark, PictureMark},
 };
@@ -9,9 +9,12 @@ use doocom_geom::{
     drawing::{Cap, Fill, FillRule, Group, Item, Join, Paint, Path, Point, Rect, Segment, Stroke, Transform},
     unit::HwpUnit,
 };
-use doocom_model::object::{
-    self, ArcKind, ArcRange, Arrow, ArrowKind, ArrowSize, Line, LineAlignment, LineCap, Shadow, ShadowKind, Shape,
-    ShapeKind,
+use doocom_model::{
+    object::{
+        self, ArcKind, ArcRange, Arrow, ArrowKind, ArrowSize, Corner, Line, LineAlignment, LineCap, Shadow, ShadowKind,
+        Shape, ShapeKind,
+    },
+    style::LineKind,
 };
 
 /// 쪽의 `area`에 놓인 맨 바깥 도형
@@ -22,7 +25,9 @@ pub(crate) fn draw(shape: &Shape, area: Frame, out: &mut Vec<Mark>) {
         ..Transform::IDENTITY
     };
     let own = shape.matrix_in(area.width, area.height).transform();
-    figure(shape, place, place.after(&own), out);
+    let own = place.after(&own);
+    let shift = make_room(shape, &own);
+    figure(shape, shift.after(&place), shift.after(&own), out);
 }
 
 /// `page`는 개체의 네모를, `place`는 이 도형의 좌표를 쪽의 좌표로 바꾼다.
@@ -72,7 +77,13 @@ fn figure(shape: &Shape, page: Transform, place: Transform, out: &mut Vec<Mark>)
 /// 윤곽이 있는 도형
 fn outlined(shape: &Shape, place: Transform, out: &mut Vec<Mark>) {
     let Some(own) = outline(&shape.kind) else { return };
-    let segments = moved(&own, &place);
+    // 규칙 "둥근 모서리": 반지름은 늘인 뒤의 짧은 변에서 셈하고 가로와 세로가 같다. 도형의 좌표에서 둥글리면 늘인 만큼 찌그러진다.
+    let segments = match &shape.kind {
+        ShapeKind::Rectangle { corners, roundness } => {
+            rectangle(corners.map(|own| place.apply(point(own))), *roundness)
+        }
+        _ => moved(&own, &place),
+    };
     let closed = is_closed(&own);
     // 규칙 "닫지 않은 다각형": 첫 점으로 돌아오지 않아도 안은 채운다. 선은 적힌 점까지만 긋는다.
     let has_inside = !matches!(shape.kind, ShapeKind::Line { .. } | ShapeKind::Connector { .. });
@@ -82,7 +93,9 @@ fn outlined(shape: &Shape, place: Transform, out: &mut Vec<Mark>) {
         cast(shape, shadow, &segments, has_fill && has_inside, out);
     }
     if has_inside && has_fill {
-        if place.b == 0.0 && place.c == 0.0 && place.a > 0.0 && place.d > 0.0 {
+        let upright = place.b == 0.0 && place.c == 0.0 && place.a > 0.0 && place.d > 0.0;
+        let plain = shape.fill.gradient.is_none() && shape.fill.image.is_none();
+        if upright || plain && shape.fill.solid.is_none_or(|own| own.hatch.is_none()) {
             out.extend(fills(&segments, bounds(&segments), &shape.fill));
         } else {
             // 돌리거나 뒤집은 도형은 번지는 색과 그림도 함께 돈다.
@@ -142,6 +155,20 @@ fn lines(line: &Line, segments: &[Segment], arrows: [Option<Arrow>; 2]) -> Vec<I
         .zip(arrows)
         .filter_map(|(at_start, arrow)| head(arrow?, &mut segments, at_start, width, paint))
         .collect();
+    let bands = bands(line.kind, dots);
+    if bands.len() > 1 {
+        let points = flattened(&segments);
+        let closed = is_closed(&segments);
+        out.extend(bands.into_iter().map(|(aside, width)| {
+            polyline(
+                polygon(&beside(&points, closed, aside * DOT), closed),
+                line.color,
+                width * DOT,
+            )
+        }));
+        out.extend(heads);
+        return out;
+    }
     let path = |width: f64| {
         Item::Path(Path {
             segments: segments.clone(),
@@ -170,8 +197,8 @@ fn lines(line: &Line, segments: &[Segment], arrows: [Option<Arrow>; 2]) -> Vec<I
             let far = width * 2.0 + DOT;
             let (left, top) = (area.x - far, area.y - far);
             let (right, bottom) = (area.x + area.width + far, area.y + area.height + far);
-            let around = [(left, top), (right, top), (right, bottom), (left, bottom)].map(|(x, y)| Point { x, y });
-            let mut clip = polygon(&around, true);
+            let outer = [(left, top), (right, top), (right, bottom), (left, bottom)].map(|(x, y)| Point { x, y });
+            let mut clip = polygon(&outer, true);
             clip.extend(&segments);
             one_side(clip)
         }
@@ -181,9 +208,94 @@ fn lines(line: &Line, segments: &[Segment], arrows: [Option<Arrow>; 2]) -> Vec<I
     out
 }
 
-/// 화살표의 머리. 선은 머리의 안쪽까지만 긋도록 줄인다.
+/// 도형을 두르는 선 하나를 이루는 줄들: 윤곽에서 벗어난 거리(바깥이 음수)와 굵기(점)
 ///
-/// 성진: 머리의 크기는 선 굵기에 대한 어림이다. 한글의 PDF에서 재면 바꾼다.
+/// 규칙 "이중선으로 두른 도형": 굵은 줄과 틈과 가는 줄이 5:3:2이고, 전체의 한가운데가 윤곽에 온다. 표의 선과 비율이 다르다.
+fn bands(kind: LineKind, whole: f64) -> Vec<(f64, f64)> {
+    let (thick, thin) = ((whole * 0.5).round().max(1.0), (whole * 0.2).round().max(1.0));
+    let (thick_at, thin_at) = ((whole - thick) / 2.0, (whole - thin) / 2.0);
+    match kind {
+        LineKind::ThickThin => vec![(-thick_at, thick), (thin_at, thin)],
+        LineKind::ThinThick => vec![(-thin_at, thin), (thick_at, thick)],
+        _ => stripes(kind, whole),
+    }
+}
+
+/// 곡선을 짧은 직선들로 바꾼 점들. 길이 하나인 윤곽만 받는다.
+fn flattened(segments: &[Segment]) -> Vec<Point> {
+    const PIECES: i32 = 16;
+    let mut out: Vec<Point> = vec![];
+    for segment in segments {
+        match *segment {
+            Segment::Move(at) | Segment::Line(at) => out.push(at),
+            Segment::Curve(one, two, to) => {
+                let Some(from) = out.last().copied() else { continue };
+                out.extend((1..=PIECES).map(|index| {
+                    let t = f64::from(index) / f64::from(PIECES);
+                    let u = 1.0 - t;
+                    let mix = |a: f64, b: f64, c: f64, d: f64| {
+                        u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+                    };
+                    Point {
+                        x: mix(from.x, one.x, two.x, to.x),
+                        y: mix(from.y, one.y, two.y, to.y),
+                    }
+                }));
+            }
+            Segment::Close => {}
+        }
+    }
+    out.dedup();
+    if is_closed(segments) && out.len() > 1 && out.first() == out.last() {
+        out.pop();
+    }
+    out
+}
+
+/// 꺾은선을 옆으로 `aside`만큼 옮긴 것. 닫힌 것은 안쪽이, 열린 것은 나아가는 쪽의 오른쪽이 양수다.
+fn beside(points: &[Point], closed: bool, aside: f64) -> Vec<Point> {
+    let count = points.len();
+    let area: f64 = (0..count)
+        .map(|at| (points[at], points[(at + 1) % count]))
+        .map(|(one, next)| one.x * next.y - next.x * one.y)
+        .sum();
+    let aside = if closed && area < 0.0 { -aside } else { aside };
+    let normal = |from: Point, to: Point| {
+        let length = side(from, to).max(1e-9);
+        (-(to.y - from.y) / length, (to.x - from.x) / length)
+    };
+    let own = (0..count).map(|at| {
+        let before = (at > 0 || closed).then(|| normal(points[(at + count - 1) % count], points[at]));
+        let after = (at + 1 < count || closed).then(|| normal(points[at], points[(at + 1) % count]));
+        let (one, two) = (
+            before.or(after).unwrap_or_default(),
+            after.or(before).unwrap_or_default(),
+        );
+        // 두 변을 나란히 옮긴 선이 만나는 점. 아주 뾰족한 귀퉁이가 멀리 튀지 않게 막는다.
+        let reach = aside / (1.0 + one.0 * two.0 + one.1 * two.1).max(0.1);
+        Point {
+            x: points[at].x + (one.0 + two.0) * reach,
+            y: points[at].y + (one.1 + two.1) * reach,
+        }
+    });
+    own.collect()
+}
+
+/// 규칙 "화살표의 크기": 가는 선에서는 선의 굵기와 상관없이 작은 것이 0.08인치, 보통이 0.16인치다.
+///
+/// 성진: 큰 것은 0.24인치로 어림했고, 1.44pt보다 굵은 선에서 머리가 커지는지는 모른다. 그런 문서를 보면 잰다.
+fn head_size(own: ArrowSize) -> f64 {
+    match own {
+        ArrowSize::Small => 576.0,
+        ArrowSize::Medium => 1152.0,
+        ArrowSize::Large => 1728.0,
+    }
+}
+
+/// 규칙 "화살표가 달린 선": 선은 끝점에서 이만큼 물러난 곳까지 긋는다. 머리의 크기와 상관없다.
+const SHAFT_BACK: f64 = 288.0;
+
+/// 화살표의 머리. 선은 머리의 안쪽까지만 긋도록 줄인다.
 fn head(arrow: Arrow, segments: &mut [Segment], at_start: bool, width: f64, paint: Paint) -> Option<Item> {
     let (tip, from) = end_of(segments, at_start)?;
     let length = (tip.x - from.x).hypot(tip.y - from.y);
@@ -192,28 +304,24 @@ fn head(arrow: Arrow, segments: &mut [Segment], at_start: bool, width: f64, pain
     }
     // 선이 나아가는 쪽과 그 옆
     let (x, y) = ((tip.x - from.x) / length, (tip.y - from.y) / length);
-    let size = |own: ArrowSize| {
-        let times = match own {
-            ArrowSize::Small => 2.0,
-            ArrowSize::Medium => 3.0,
-            ArrowSize::Large => 5.0,
-        };
-        times * width.max(4.0 * DOT)
-    };
-    let (long, half) = (size(arrow.length), size(arrow.width) / 2.0);
+    let (long, half) = (head_size(arrow.length), head_size(arrow.width) / 2.0);
     let at = |back: f64, aside: f64| Point {
         x: tip.x - x * back - y * aside,
         y: tip.y - y * back + x * aside,
     };
     let (outline, inner) = match arrow.kind {
-        ArrowKind::Arrow => (polygon(&[at(0.0, 0.0), at(long, half), at(long, -half)], true), long),
+        ArrowKind::Arrow => {
+            let points = [at(0.0, 0.0), at(long, half), at(long, -half)];
+            (polygon(&points, true), SHAFT_BACK)
+        }
         ArrowKind::Spear => {
+            // 성진: 홈의 깊이는 어림이다. 이 머리가 그려진 문서를 보지 못했다.
             let points = [at(0.0, 0.0), at(long, half), at(long * 0.7, 0.0), at(long, -half)];
-            (polygon(&points, true), long * 0.7)
+            (polygon(&points, true), SHAFT_BACK)
         }
         ArrowKind::ConcaveArrow => {
-            let points = [at(0.0, 0.0), at(long, half), at(long * 0.5, 0.0), at(long, -half)];
-            (polygon(&points, true), long * 0.5)
+            let points = [at(0.0, 0.0), at(long, half), at(long * 2.0 / 3.0, 0.0), at(long, -half)];
+            (polygon(&points, true), SHAFT_BACK)
         }
         // 나머지는 끝점이 가운데다.
         ArrowKind::Diamond => {
@@ -279,18 +387,86 @@ fn shorten(segments: &mut [Segment], at_start: bool, to: Point) {
     }
 }
 
-/// 성진: 옮겨 놓은 그림자만 그대로 그린다. 기울이거나 크기를 바꾼 그림자는 옮긴 것으로 어림한다. 그런 문서를 보지 못했다.
-fn cast(shape: &Shape, shadow: &Shadow, segments: &[Segment], filled: bool, out: &mut Vec<Mark>) {
-    let (x, y) = match shadow.kind {
-        ShadowKind::Smaller | ShadowKind::Larger => (0.0, 0.0),
-        _ => (f64::from(shadow.x.0), f64::from(shadow.y.0)),
+/// 그림자의 기본 거리(6pt). 적힌 거리가 0이어도 이만큼 떨어진다.
+const SHADOW_AWAY: f64 = 600.0;
+
+/// 네모 `area`를 차지하는 도형을 그림자의 자리로 옮기는 행렬
+///
+/// 규칙 "도형의 그림자": 옮긴 것은 가로세로 6pt, 기울인 것은 높이가 반이고 높이의 0.567배만큼 기울며, 줄이고 늘인 것은 0.75배와 1.25배다.
+fn shadow_place(shadow: &Shadow, area: Rect) -> Transform {
+    const SLANT: f64 = 0.567;
+    let (x, y) = (f64::from(shadow.x.0), f64::from(shadow.y.0));
+    let toward = |corner: Corner| match corner {
+        Corner::LeftTop => (-1.0, -1.0),
+        Corner::RightTop => (1.0, -1.0),
+        Corner::LeftBottom => (-1.0, 1.0),
+        Corner::RightBottom => (1.0, 1.0),
     };
-    let aside = Transform {
-        tx: x,
-        ty: y,
+    let (right, bottom) = (area.x + area.width, area.y + area.height);
+    // (`at`)을 붙박아 두고 늘인 뒤 옮긴다.
+    let scaled = |scale: f64, at: (f64, f64)| Transform {
+        a: scale,
+        d: scale,
+        tx: at.0 * (1.0 - scale) - SHADOW_AWAY + x,
+        ty: at.1 * (1.0 - scale) - SHADOW_AWAY + y,
         ..Transform::IDENTITY
     };
-    let segments = moved(segments, &aside);
+    match shadow.kind {
+        // 성진: 적힌 거리는 기본 거리에 더해지는 것으로 보았다. 원근감을 준 그림자는 옮긴 것으로 어림한다. 0이 아닌 거리와 원근감은 표본이 없거나 하나뿐이다.
+        ShadowKind::Parallel(corner) | ShadowKind::Perspective(corner) => {
+            let (across, down) = toward(corner);
+            Transform {
+                tx: across * SHADOW_AWAY + x,
+                ty: down * SHADOW_AWAY + y,
+                ..Transform::IDENTITY
+            }
+        }
+        ShadowKind::Shear(corner) => {
+            // 도형의 아래 변이 그대로 그림자의 한 변이고, 위 변이 기울어 간다.
+            let (across, down) = toward(corner);
+            Transform {
+                a: 1.0,
+                b: 0.0,
+                c: -across * SLANT,
+                d: -down * 0.5,
+                tx: across * SLANT * bottom + x,
+                ty: bottom * (1.0 + down * 0.5) + y,
+            }
+        }
+        ShadowKind::Smaller => scaled(0.75, (area.x, area.y)),
+        ShadowKind::Larger => scaled(1.25, (right, bottom)),
+    }
+}
+
+/// 규칙 "그림자까지의 네모": 개체의 자리는 도형과 그림자를 함께 두르는 네모의 왼쪽 위다. 그림자가 왼쪽이나 위로 나오면 도형이 그만큼 밀린다.
+///
+/// 성진: 글상자의 글은 밀지 않는다. 그런 그림자가 있는 글상자를 보면 `TextRoom`에도 더한다.
+fn make_room(shape: &Shape, place: &Transform) -> Transform {
+    let area = shape
+        .shadow
+        .as_ref()
+        .zip(outline(&shape.kind))
+        .map(|(shadow, own)| (shadow, bounds(&moved(&own, place))));
+    let Some((shadow, area)) = area else {
+        return Transform::IDENTITY;
+    };
+    let matrix = shadow_place(shadow, area);
+    let corners = polygon(&around(area), true);
+    let cast = bounds(&moved(&corners, &matrix));
+    Transform {
+        tx: (area.x - cast.x).max(0.0),
+        ty: (area.y - cast.y).max(0.0),
+        ..Transform::IDENTITY
+    }
+}
+
+fn around(area: Rect) -> [Point; 4] {
+    let (right, bottom) = (area.x + area.width, area.y + area.height);
+    [(area.x, area.y), (right, area.y), (right, bottom), (area.x, bottom)].map(|(x, y)| Point { x, y })
+}
+
+fn cast(shape: &Shape, shadow: &Shadow, segments: &[Segment], filled: bool, out: &mut Vec<Mark>) {
+    let segments = moved(segments, &shadow_place(shadow, bounds(segments)));
     let paint = Paint {
         color: shadow.color,
         opacity: opacity(shadow.alpha),
@@ -384,11 +560,19 @@ const KAPPA: f64 = 0.552_284_749_830_793_4;
 
 /// 규칙 "둥근 모서리": 반지름은 짧은 변의 `roundness`%다. 50이면 반원이다.
 fn rectangle(corners: [Point; 4], roundness: u8) -> Vec<Segment> {
-    if roundness == 0 {
+    let short = side(corners[0], corners[1]).min(side(corners[1], corners[2]));
+    rounded(corners, short * f64::from(roundness.min(50)) / 100.0)
+}
+
+fn side(from: Point, to: Point) -> f64 {
+    (to.x - from.x).hypot(to.y - from.y)
+}
+
+/// 모서리마다 반지름이 `radius`인 네모
+pub(crate) fn rounded(corners: [Point; 4], radius: f64) -> Vec<Segment> {
+    if radius <= 0.0 {
         return polygon(&corners, true);
     }
-    let side = |from: Point, to: Point| (to.x - from.x).hypot(to.y - from.y);
-    let radius = side(corners[0], corners[1]).min(side(corners[1], corners[2])) * f64::from(roundness.min(50)) / 100.0;
     let toward = |from: Point, to: Point, distance: f64| {
         let part = distance / side(from, to).max(1.0);
         Point {
@@ -466,42 +650,63 @@ fn ended(mut arc: Vec<Segment>, center: Point, kind: ArcKind) -> Vec<Segment> {
     arc
 }
 
-/// 성진: 굽은 조각은 이웃한 점을 지나는 매끄러운 곡선(Catmull-Rom)으로 어림한다. 한글이 휘는 식을 재면 바꾼다.
+/// 규칙 "곡선": 이어진 굽은 조각은 점들을 모두 지나는 자연 3차 스플라인이다. 점마다의 접선은 양 끝의 굽은 정도가 0이라는 조건으로 정해진다.
+///
+/// 성진: 닫힌 곡선과, 곧은 조각을 만나는 자리도 열린 끝처럼 셈한다. 점이 셋을 넘는 문서가 없어 재지 못했다.
 fn curve(start: Point, segments: &[object::Segment]) -> Vec<Segment> {
-    let points: Vec<Point> = [start]
-        .into_iter()
-        .chain(segments.iter().map(|own| point(own.to)))
-        .collect();
-    let closed = points.len() > 2 && points.first() == points.last();
+    let ends = segments.iter().map(|own| point(own.to));
+    let points: Vec<Point> = [start].into_iter().chain(ends).collect();
     let mut out = vec![Segment::Move(start)];
-    for (index, own) in segments.iter().enumerate() {
-        let (from, to) = (points[index], points[index + 1]);
-        if !own.curved {
-            out.push(Segment::Line(to));
+    let mut at = 0;
+    while at < segments.len() {
+        let count = segments[at..].iter().take_while(|own| own.curved).count();
+        if count == 0 {
+            out.push(Segment::Line(points[at + 1]));
+            at += 1;
             continue;
         }
-        let before = match index.checked_sub(1) {
-            Some(before) => points[before],
-            None if closed => points[points.len() - 2],
-            None => from,
-        };
-        let after = match points.get(index + 2) {
-            Some(after) => *after,
-            None if closed => points[1],
-            None => to,
-        };
-        let along = |at: Point, behind: Point, ahead: Point, side: f64| Point {
-            x: at.x + side * (ahead.x - behind.x) / 6.0,
-            y: at.y + side * (ahead.y - behind.y) / 6.0,
-        };
-        out.push(Segment::Curve(
-            along(from, before, to, 1.0),
-            along(to, from, after, -1.0),
-            to,
-        ));
+        let run = &points[at..=at + count];
+        let tangents = tangents(run);
+        out.extend((0..count).map(|index| {
+            let along = |at: usize, side: f64| Point {
+                x: run[at].x + side * tangents[at].x / 3.0,
+                y: run[at].y + side * tangents[at].y / 3.0,
+            };
+            Segment::Curve(along(index, 1.0), along(index + 1, -1.0), run[index + 1])
+        }));
+        at += count;
     }
-    if closed {
+    if points.len() > 2 && points.first() == points.last() {
         out.push(Segment::Close);
+    }
+    out
+}
+
+/// 점들을 지나는 자연 3차 스플라인의 접선. `2T₀ + T₁ = 3(P₁ − P₀)`, `Tᵢ₋₁ + 4Tᵢ + Tᵢ₊₁ = 3(Pᵢ₊₁ − Pᵢ₋₁)`, `Tₙ₋₁ + 2Tₙ = 3(Pₙ − Pₙ₋₁)`을 앞에서부터 지우며 푼다. 점은 둘 이상이다.
+fn tangents(points: &[Point]) -> Vec<Point> {
+    let last = points.len() - 1;
+    let mut kept: Vec<(f64, Point)> = Vec::with_capacity(points.len());
+    for index in 0..=last {
+        let (before, after) = (points[index.saturating_sub(1)], points[(index + 1).min(last)]);
+        let own = if index == 0 || index == last { 2.0 } else { 4.0 };
+        let (share, known) = kept.last().copied().unwrap_or_default();
+        let divisor = own - share;
+        let solve = |after: f64, before: f64, known: f64| (3.0 * (after - before) - known) / divisor;
+        let known = Point {
+            x: solve(after.x, before.x, known.x),
+            y: solve(after.y, before.y, known.y),
+        };
+        kept.push((1.0 / divisor, known));
+    }
+    let mut out = vec![Point::default(); points.len()];
+    let mut next = Point::default();
+    for (index, (share, known)) in kept.into_iter().enumerate().rev() {
+        let share = if index == last { 0.0 } else { share };
+        next = Point {
+            x: known.x - share * next.x,
+            y: known.y - share * next.y,
+        };
+        out[index] = next;
     }
     out
 }

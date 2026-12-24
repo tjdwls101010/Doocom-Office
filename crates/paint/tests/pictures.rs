@@ -214,6 +214,33 @@ fn 회색조와_투명도를_입힌다() {
     assert!(r == 255 && (125..=131).contains(&g), "{r} {g}");
 }
 
+/// 한글 PDF에 든 그림의 화소를 원본과 견준 식: 명암을 먼저 주고(128이 가운데) 밝기 1마다 2.55를 더한다. 회색조는 빨강·초록·파랑이 0.299·0.587·0.114이고, 흑백은 그것이 128 이상이면 희다.
+#[test]
+fn 밝기와_명암과_흑백은_한글과_같은_식이다() {
+    let look = |change: fn(&mut Image)| {
+        let own = picture(|own| change(own.image.as_mut().unwrap()));
+        drawn(own, new_picture())
+    };
+    let near = |own: [u8; 3], expected: [i32; 3]| {
+        let fits = own
+            .iter()
+            .zip(expected)
+            .all(|(own, expected)| (i32::from(*own) - expected).abs() <= 2);
+        assert!(fits, "{own:?} {expected:?}");
+    };
+    let brighter = look(|own| own.brightness = 20);
+    near(brighter(5, 5), [255, 51, 51]);
+    // 0 → (0 − 128) × 0.5 + 128 = 64, 255 → 191
+    let softer = look(|own| own.contrast = -50);
+    near(softer(5, 5), [191, 64, 64]);
+    // 0 → (0 − 128) ÷ 0.6 + 128 − 25 × 2.55은 0보다 작고, 255 → 128 + 211.7 − 63.75는 255보다 크다.
+    let both = look(|own| (own.contrast, own.brightness) = (40, -25));
+    near(both(5, 5), [255, 0, 0]);
+    // 초록(149.7)은 희고 빨강(76.2)과 파랑(29.1)은 검다.
+    let black = look(|own| own.effect = ImageEffect::BlackWhite);
+    assert_eq!((black(75, 5), black(5, 5), black(5, 75)), (WHITE, [0; 3], [0; 3]));
+}
+
 #[test]
 fn 되돌리기_뒤에_번호가_같아도_새_그림을_그린다() {
     // 같은 번호에 다른 내용이 오는 것은 그림을 넣고, 되돌리고, 다른 그림을 넣을 때다.
@@ -236,6 +263,13 @@ fn 찾지_못한_그림은_빈_네모로_보인다() {
         assert_ne!(at(40, 40), WHITE, "가운데를 지나는 대각선");
         assert_eq!(at(40, 10), WHITE);
     }
+}
+
+/// 한글 PDF의 결재 문서에서 `binaryItemIDRef`가 빈 그림 자리는 비어 있다.
+#[test]
+fn 그림을_정하지_않은_자리는_비워_둔다() {
+    let at = drawn(picture(|own| own.image = None), new_picture());
+    assert!((0..100).all(|step| at(step, step) == WHITE));
 }
 
 fn filled(mode: u8) -> Shape {

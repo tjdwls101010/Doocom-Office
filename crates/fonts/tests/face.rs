@@ -113,7 +113,7 @@ fn 어느_폭으로_쟀는지_정해_줄_수_있다() {
 /// macOS에 늘 있는 글꼴로만 본다.
 #[cfg(target_os = "macos")]
 mod installed {
-    use doocom_fonts::{FontKind, Fonts, Request};
+    use doocom_fonts::{FontKind, Fonts, Request, Widths};
 
     /// 그리는 글꼴의 이름과, 그것이 이미 굵은가
     fn drawn(name: &str, bold: bool, c: char) -> (String, bool) {
@@ -141,6 +141,74 @@ mod installed {
         assert_eq!(drawn("없는 명조", false, '가').0, "AppleMyungjo");
         assert_eq!(drawn("Arial", false, '가').0, "AppleSDGothicNeo-Regular");
         assert_eq!(drawn("없는 명조", false, '😀').0, "AppleColorEmoji");
+    }
+
+    /// 굵기의 차례는 한글의 PDF에 심긴 글꼴의 농도에서 왔다: 돋움 0.20, 휴먼고딕 0.23, 태고딕 0.29, 맑은 고딕 굵게 0.36, HY견고딕 0.40.
+    #[test]
+    fn 굵은_글꼴이_없으면_굵기가_가까운_것으로_그린다() {
+        let weight = |name, bold| {
+            let (own, already) = drawn(name, bold, '가');
+            (own.replace("AppleSDGothicNeo-", ""), already)
+        };
+        assert_eq!(weight("돋움", false), ("Regular".into(), false));
+        // 돋움에는 굵은 글꼴이 없어 한글도 획을 덧그린다.
+        assert_eq!(weight("돋움", true), ("Regular".into(), false));
+        assert_eq!(weight("휴먼고딕", false), ("Medium".into(), false));
+        assert_eq!(weight("신명 태고딕", false), ("Bold".into(), false));
+        assert_eq!(weight("맑은 고딕", true), ("ExtraBold".into(), true));
+        assert_eq!(weight("HY견고딕", false), ("Heavy".into(), false));
+        assert_eq!(weight("HY헤드라인M", false), ("Heavy".into(), false));
+    }
+
+    /// 저장된 줄이 한컴바탕의 폭과 맞으면 한글도 그 글꼴이 없어 한컴바탕으로 그린 것이다. `2025 행정업무운영 편람`의 KoPub돋움체가 한글 PDF에서 그렇다.
+    #[test]
+    fn 한글이_바꿔_쓴_글꼴이면_바뀐_글꼴의_갈래로_그린다() {
+        let fonts = Fonts::installed().unwrap();
+        let name = |widths| {
+            let face = fonts.face(Request {
+                name: "KoPub돋움체 Bold",
+                widths,
+                ..Request::default()
+            });
+            fonts.file(fonts.drawing(face, '가').unwrap().file).name().to_owned()
+        };
+        assert_eq!(name(Widths::ByRule), "AppleSDGothicNeo-Bold");
+        assert_eq!(name(Widths::Default), "AppleMyungjo");
+    }
+
+    /// 한컴의 글꼴에만 있는 문자는 같은 모양의 표준 문자로 그린다.
+    #[test]
+    fn 한글만_쓰는_문자는_같은_모양의_글리프로_그린다() {
+        let fonts = Fonts::installed().unwrap();
+        let face = fonts.face(Request {
+            name: "없는 명조",
+            ..Request::default()
+        });
+        for (own, standard) in [
+            ('\u{f0854}', '『'),
+            ('\u{f0288}', '⓪'),
+            ('\u{f0291}', '⑨'),
+            ('\u{f03c5}', '▢'),
+        ] {
+            assert_eq!(fonts.drawing(face, own), fonts.drawing(face, standard));
+            assert!(fonts.drawing(face, own).is_some(), "{standard}");
+        }
+        assert_eq!(fonts.drawing(face, '\u{f0700}'), None);
+    }
+
+    /// 전각으로 그려진 따옴표는 폭의 반 넘게 비어 있다.
+    #[test]
+    fn 글리프의_잉크가_놓인_자리를_안다() {
+        let fonts = Fonts::installed().unwrap();
+        let face = fonts.face(Request {
+            name: "AppleMyungjo",
+            ..Request::default()
+        });
+        let quote = fonts.drawing(face, '‘').unwrap();
+        let (left, right) = fonts.ink(&quote).unwrap();
+        assert!(quote.em > 0.9 && left > 0.5 && right - left < 0.3, "{left} {right}");
+        let blank = fonts.drawing(face, ' ').unwrap();
+        assert_eq!(fonts.ink(&blank), None);
     }
 
     /// 글머리 기호는 흔히 기호 글꼴의 자리(U+F09F 같은 것)로 적혀 있다.

@@ -7,9 +7,13 @@ use crate::{
 };
 use doocom_geom::{
     color::Color,
-    drawing::{Item, Point, Rect, Segment},
+    drawing::{Cap, Item, Paint, Path, Point, Rect, Segment, Stroke},
 };
-use doocom_model::style::{BorderFill, CharShape, LineKind, Relief, Script, ScriptPosition, Styles, UnderlinePlace};
+use doocom_model::{
+    paragraph::{ControlKind, Paragraph, Setting},
+    source_token::SourceToken,
+    style::{BorderFill, CharShape, LineKind, Relief, Script, ScriptPosition, Styles, UnderlinePlace},
+};
 
 /// 글자 상자의 위와 아래. 기준선에서 잰, 글자 크기에 대한 비율이다.
 const ABOVE: f64 = 0.85;
@@ -85,9 +89,33 @@ pub(crate) struct Stretch<'a> {
     pub base: f64,
     pub size: f64,
     pub shape: &'a CharShape,
+    pub highlight: Option<Color>,
 }
 
-/// 글자 뒤의 음영과 글자 테두리
+/// 글자 자리마다의 형광펜 색. 형광펜이 없는 문단이면 비어 있다.
+///
+/// 성진: 앞 문단에서 이어진 형광펜은 칠하지 않는다. 한 문단만 보고 그리므로 그 색을 모른다. 그런 문서를 보면 배치할 때 문단에 적어 둔다.
+pub(crate) fn highlights(paragraph: &Paragraph) -> Vec<Option<Color>> {
+    let controls = || paragraph.controls().filter(|(_, own)| own.kind == ControlKind::Mark);
+    if !controls().any(|(_, own)| matches!(own.setting, Some(Setting::Highlight(_)))) {
+        return vec![];
+    }
+    let mut out = vec![None; paragraph.len()];
+    let mut open: Vec<(Option<SourceToken>, Color)> = vec![];
+    let mut from = 0;
+    for (at, own) in controls() {
+        out[from..at].fill(open.last().map(|(_, color)| *color));
+        from = at;
+        match own.setting {
+            Some(Setting::Highlight(color)) => open.push((own.pair, color)),
+            _ => open.retain(|(pair, _)| *pair != own.pair),
+        }
+    }
+    out[from..].fill(open.last().map(|(_, color)| *color));
+    out
+}
+
+/// 글자 뒤의 음영과 형광펜과 글자 테두리
 pub(crate) fn behind(stretches: &[Stretch<'_>], styles: &Styles) -> Vec<Mark> {
     let mut out = vec![];
     for own in stretches {
@@ -97,9 +125,9 @@ pub(crate) fn behind(stretches: &[Stretch<'_>], styles: &Styles) -> Vec<Mark> {
             own.right,
             own.base + BELOW * own.size,
         ];
-        if let Some(color) = own.shape.shade {
-            out.push(Mark::Item(filled(area, color)));
-        }
+        // 규칙 "형광펜": 글자 음영과 같은 네모를 음영 위에 칠한다.
+        let faces = [own.shape.shade, own.highlight].into_iter().flatten();
+        out.extend(faces.map(|color| Mark::Item(filled(area, color))));
         let border: Option<&BorderFill> = own.shape.border_fill.and_then(|id| styles.border_fills.get(id.0));
         if let Some(border) = border {
             let [x, y, right, bottom] = area;
@@ -184,6 +212,37 @@ pub(crate) fn front(stretches: &[Stretch<'_>]) -> Vec<Item> {
 pub(crate) fn leader(kind: LineKind, color: Color, size: f64, left: f64, right: f64, base: f64) -> Vec<Item> {
     let width = (0.025 * size / DOT).round().max(1.0) * DOT;
     stroke(kind, color, width, left, right, base - 0.35 * size)
+}
+
+/// 규칙 "동그라미로 채운 탭": 지름이 글자 크기의 0.077배인 동그라미를 0.2135배마다, 앞 글자에서 0.2배 떨어진 곳부터 놓는다(문서 1개의 세 줄).
+pub(crate) fn dotted_leader(color: Color, size: f64, left: f64, right: f64, base: f64) -> Option<Item> {
+    let (width, step) = (0.077 * size, 0.2135 * size);
+    let from = left + 0.2 * size + width / 2.0;
+    let count = ((right - step - from) / step).floor();
+    if count < 0.0 {
+        return None;
+    }
+    let y = base - 0.376 * size;
+    // 길이가 0인 선의 둥근 끝이 동그라미다.
+    let stroke = Stroke {
+        paint: Paint { color, opacity: 1.0 },
+        width,
+        cap: Cap::Round,
+        join: Default::default(),
+        dash: vec![0.0, step],
+    };
+    Some(Item::Path(Path {
+        segments: vec![
+            Segment::Move(Point { x: from, y }),
+            // 마지막 동그라미까지 들게 조금 더 간다.
+            Segment::Line(Point {
+                x: from + (count + 0.1) * step,
+                y,
+            }),
+        ],
+        stroke: Some(stroke),
+        ..Path::default()
+    }))
 }
 
 /// 물결 반쪽의 너비이자 높이. 글자 크기에 대한 비율이다.

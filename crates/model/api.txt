@@ -45,7 +45,7 @@ enum paragraph::ControlKind { SectionStart, Columns, Table, Shape, Equation, Hea
 enum paragraph::Inline { Tab, Control }
 enum paragraph::ListRole { Cell, TextBox, HeaderFooter, Note, MasterPage, Other, Caption }
 enum paragraph::NoteKind { Footnote, Endnote }
-enum paragraph::Setting { Columns, AutoNumber, NewNumber, PageNumber, Hidden, HeaderFooter, Note, MasterPages }
+enum paragraph::Setting { Columns, AutoNumber, NewNumber, PageNumber, Hidden, HeaderFooter, Note, MasterPages, Highlight }
 enum protection::Protection { None, Password, Distribution }
 enum resource::ResourceData { Stored, New, Linked, Missing }
 enum section_setup::BackgroundArea { Paper, Page, Border }

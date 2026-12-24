@@ -264,7 +264,7 @@ fn bit(flag: bool) -> u8 {
 }
 
 /// `#RRGGBB`. `none`이면 `None`이다. 여덟 자리면 앞의 두 자리가 0이 아닌 것이 한글의 "색 없음"이다. 같은 문서의 HWP에는 `none`이 `#FFFFFFFF`에 해당하는 값으로 적힌다.
-fn color(text: &str) -> Option<Color> {
+pub fn color(text: &str) -> Option<Color> {
     let digits = text.strip_prefix('#')?;
     let value = u32::from_str_radix(digits, 16).ok()?;
     match value.to_be_bytes() {

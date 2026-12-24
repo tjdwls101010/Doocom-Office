@@ -42,11 +42,9 @@ impl Painter {
     }
 
     fn document_picture(&mut self, context: &CGContext, own: &PictureMark, resources: &dyn Resources) {
-        let opened = own.image.and_then(|image| {
-            let (key, opened) = self.resources.open(resources, image.resource)?;
-            Some((image, key, opened))
-        });
-        let Some((image, key, opened)) = opened else {
+        // 그림을 정하지 않은 자리에는 한글도 아무것도 그리지 않는다. 결재 문서의 빈 로고 자리가 그렇다.
+        let Some(image) = own.image else { return };
+        let Some((key, opened)) = self.resources.open(resources, image.resource) else {
             missing(context, &own.place);
             return;
         };

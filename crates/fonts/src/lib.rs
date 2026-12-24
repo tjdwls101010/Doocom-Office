@@ -4,6 +4,8 @@ mod face;
 #[cfg(target_os = "macos")]
 mod installed;
 mod library;
+mod similar;
+mod stand_in;
 mod table;
 
 pub use face::{FontError, FontFile, GlyphId};

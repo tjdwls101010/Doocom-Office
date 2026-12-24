@@ -180,10 +180,11 @@ fn border(data: &[u8]) -> PageBorder {
     let border_fill = u16_at(data, 12).filter(|id| *id != 0);
     PageBorder {
         border_fill: border_fill.map(|id| BorderFillId(id.into())),
+        // 명세는 1이 종이 기준이라 하지만 한글은 1이면 본문에서 잰다.
         from: if attributes & 1 != 0 {
-            BorderBase::Paper
-        } else {
             BorderBase::Body
+        } else {
+            BorderBase::Paper
         },
         margin: sides(data, 4),
         around_header: attributes & 1 << 1 != 0,

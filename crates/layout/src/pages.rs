@@ -1,11 +1,12 @@
 use crate::{
+    boxed_symbol::BoxedSymbol,
     line_break::{BASELINE, baseline_of},
     measure::{Cell, Measure, OBJECT_CHARACTER, number_shape, script_of},
     scene::Mark,
     tabs::TabRuler,
-    text_marks::{Stretch, behind, copies, front, leader, placed},
+    text_marks::{Stretch, behind, copies, dotted_leader, front, highlights, leader, placed},
 };
-use doocom_fonts::Drawing;
+use doocom_fonts::{Drawing, Fonts};
 use doocom_geom::{color::Color, drawing::Item, unit::HwpUnit};
 use doocom_model::{
     document::PageSetup,
@@ -13,6 +14,7 @@ use doocom_model::{
     position::{ParagraphPath, Position},
     stored_layout::{Line, SettledLayout},
     style::{Alignment, CharShape, LineKind, Styles},
+    table::TextDirection,
 };
 use std::{ops::Range, sync::Arc};
 
@@ -30,6 +32,12 @@ pub struct Page {
     frames: Vec<Frame>,
     lines: Vec<PageLine>,
     objects: Vec<PageObject>,
+    /// 세로로 쓰는 틀. 그런 틀은 눕힌 네모라서 그릴 때 돌린다.
+    ///
+    /// 성진: 커서와 고른 자리는 눕힌 좌표 그대로여서 글과 맞지 않는다. 세로로 쓴 글을 화면에서 고치게 되면 함께 돌린다.
+    vertical: Vec<(usize, TextDirection)>,
+    /// 쪽의 배경과 테두리
+    ground: Vec<Mark>,
     running: Vec<Page>,
     /// 본문보다 앞에 그리는 바탕쪽
     overlays: Vec<Page>,
@@ -72,6 +80,8 @@ pub struct PageLine {
     /// 문단의 첫 줄, 마지막 줄인가
     pub first: bool,
     pub last: bool,
+    /// 앞과 뒤의 문단과 테두리를 함께 두르는가. 이웃한 문단이 다른 쪽에 있어도 안다.
+    pub(crate) joined: (bool, bool),
 }
 
 /// 그릴 글자 하나
@@ -89,6 +99,8 @@ pub struct Glyph {
     pub bold: bool,
     pub italic: bool,
     pub color: Color,
+    /// 시계 방향으로 90도 눕힌다. 세로로 쓴 글의 영문이 그렇다. 기준선의 왼쪽 끝이 `x`, `y`인 것은 같다.
+    pub sideways: bool,
 }
 
 /// 줄들의 글자와, 글자의 뒤와 앞에 그리는 것
@@ -272,6 +284,8 @@ impl Page {
             frames,
             lines,
             objects,
+            vertical: vec![],
+            ground: vec![],
             running: vec![],
             overlays: vec![],
             rules: vec![],
@@ -280,9 +294,26 @@ impl Page {
         }
     }
 
-    /// 바탕쪽·머리말·꼬리말·쪽 번호와 구분선을 더한다. `overlays`는 본문보다 앞에 온다.
-    pub(crate) fn with_running(mut self, running: Vec<Page>, overlays: Vec<Page>, rules: Vec<Item>) -> Self {
-        (self.running, self.overlays, self.rules) = (running, overlays, rules);
+    pub(crate) fn with_vertical(mut self, vertical: Vec<(usize, TextDirection)>) -> Self {
+        self.vertical = vertical;
+        self
+    }
+
+    /// 이 틀에서 세로로 쓰는 방식. 가로로 쓰면 `None`이다.
+    pub(crate) fn vertical(&self, frame: usize) -> Option<TextDirection> {
+        let own = self.vertical.iter().find(|(own, _)| *own == frame);
+        own.map(|(_, direction)| *direction)
+    }
+
+    /// 쪽의 배경과 테두리, 바탕쪽·머리말·꼬리말·쪽 번호, 구분선을 더한다. `overlays`는 본문보다 앞에 온다.
+    pub(crate) fn with_running(
+        mut self,
+        ground: Vec<Mark>,
+        running: Vec<Page>,
+        overlays: Vec<Page>,
+        rules: Vec<Item>,
+    ) -> Self {
+        (self.ground, self.running, self.overlays, self.rules) = (ground, running, overlays, rules);
         self
     }
 
@@ -304,6 +335,7 @@ impl Page {
         let mut measured: Option<(&Arc<Paragraph>, Vec<Cell>)> = None;
         let mut out = TextLayer::default();
         for line in lines {
+            let started = [out.behind.len(), out.glyphs.len(), out.front.len()];
             let cells = match measured.take() {
                 Some((paragraph, cells)) if Arc::ptr_eq(paragraph, &line.paragraph) => cells,
                 _ => measure.cells(&line.paragraph, &self.styles),
@@ -320,9 +352,11 @@ impl Page {
             {
                 // 글이 가운데나 오른쪽에 모이면 번호도 글의 바로 앞에 온다.
                 let x = boundaries[0] - f64::from(head.room.0);
-                self.write(&mut measure, &head.text, shape, x, anchor, below, &mut out.glyphs);
+                self.write(&mut measure, &head.text, shape, x, anchor, below, &mut out);
             }
             let label = measure.labels.of(&line.paragraph).cloned();
+            let highlights = highlights(&line.paragraph);
+            let edge = self.right_of(line);
             for (index, offset) in (line.line.start..line.end).enumerate() {
                 let (x, after) = (boundaries[index], boundaries[index + 1]);
                 let (cell, shape) = (cells[offset], self.styles.char_shape(line.paragraph.shape_at(offset)));
@@ -330,7 +364,7 @@ impl Page {
                     let own = number_shape(number, shape);
                     // 가리키는 번호는 글자 상자의 위 끝을 본문의 것에 맞춘다.
                     let up = f64::from(shape.size.0 - own.size.0) * BASELINE;
-                    self.write(&mut measure, &number.text, &own, x, anchor - up, below, &mut out.glyphs);
+                    self.write(&mut measure, &number.text, &own, x, anchor - up, below, &mut out);
                     continue;
                 }
                 let (Some(character), Some(shape)) = (cell.character, shape) else {
@@ -342,29 +376,45 @@ impl Page {
                 let script = script_of(character);
                 let size = f64::from(shape.size.0) * f64::from(shape.relative_size[script]) / 100.0;
                 let base = anchor + size * below;
+                let highlight = highlights.get(offset).copied().flatten();
+                // 규칙 "줄 끝에 매달린 빈칸": 너비가 차서 넘친 빈칸에는 밑줄도 음영도 없다.
+                let right = if character == ' ' {
+                    after.min(edge.max(x))
+                } else {
+                    after
+                };
                 match stretches.last_mut() {
-                    Some(last) if std::ptr::eq(last.shape, shape) && last.size == size && last.right == x => {
-                        last.right = after;
+                    Some(last)
+                        if std::ptr::eq(last.shape, shape)
+                            && last.size == size
+                            && last.right == x
+                            && last.highlight == highlight =>
+                    {
+                        last.right = right;
                     }
                     _ => stretches.push(Stretch {
                         left: x,
-                        right: after,
+                        right,
                         base,
                         size,
                         shape,
+                        highlight,
                     }),
                 }
                 if character == '\t' {
                     let (tabs, ..) = ruler(&mut measure, &self.styles, line, self.frame_of(line).width);
                     match tabs.leader((x - boundaries[0]).round() as i64) {
                         // 규칙 "탭 채움": 점선은 가운뎃점을 글자 크기의 1/4마다, 탭이 끝나는 자리에 맞춰 놓는다.
-                        Some(LineKind::Dot | LineKind::Circle) => {
+                        Some(LineKind::Dash | LineKind::Dot) => {
                             let step = f64::from(shape.size.0) / 4.0;
                             let count = ((after - x) / step).floor().max(0.0) as usize;
                             for dot in (1..=count).rev() {
                                 let x = after - step * dot as f64;
-                                self.write(&mut measure, "·", shape, x, anchor, below, &mut out.glyphs);
+                                self.write(&mut measure, "·", shape, x, anchor, below, &mut out);
                             }
+                        }
+                        Some(LineKind::Circle) => {
+                            out.front.extend(dotted_leader(shape.color, size, x, after, base));
                         }
                         Some(kind) => out.front.extend(leader(kind, shape.color, size, x, after, base)),
                         None => {}
@@ -372,9 +422,14 @@ impl Page {
                     continue;
                 }
                 let ratio = f64::from(shape.ratio[script]) / 100.0;
-                let (drawing, em) = measure.drawing(character, shape, &self.styles);
-                let (fit, aside) = drawing.map_or((1.0, 0.0), |own| fitted(own.em, em));
                 let (size, down) = placed(shape, script, size);
+                if let Some(own) = BoxedSymbol::of(character) {
+                    let spot = [x, x + f64::from(cell.width), base + down];
+                    self.boxed(&mut measure, &own, shape, spot, size, &mut out);
+                    continue;
+                }
+                let (drawing, em) = measure.drawing(character, shape, &self.styles);
+                let (fit, aside) = drawing.map_or((1.0, 0.0), |own| fitted(&own, em, &measure.fonts));
                 let glyph = Glyph {
                     character,
                     drawing,
@@ -385,12 +440,16 @@ impl Page {
                     bold: shape.bold,
                     italic: shape.italic,
                     color: shape.color,
+                    sideways: false,
                 };
                 out.glyphs.extend(copies(&glyph, shape));
                 out.glyphs.push(glyph);
             }
             out.behind.extend(behind(&stretches, &self.styles));
             out.front.extend(front(&stretches));
+            if let Some(direction) = self.vertical(line.frame) {
+                out.stand_up(started, self.frame_of(line), direction);
+            }
             measured = Some((&line.paragraph, cells));
         }
         out
@@ -406,17 +465,20 @@ impl Page {
         mut x: f64,
         anchor: f64,
         below: f64,
-        out: &mut Vec<Glyph>,
+        out: &mut TextLayer,
     ) {
         for character in text.chars() {
             let script = script_of(character);
             let size = f64::from(shape.size.0) * f64::from(shape.relative_size[script]) / 100.0;
             let ratio = f64::from(shape.ratio[script]) / 100.0;
             let advance = f64::from(measure.character(character, Some(shape), &self.styles).advance());
-            if !character.is_whitespace() {
+            if let Some(own) = BoxedSymbol::of(character) {
+                let spot = [x, x + advance, anchor + size * below];
+                self.boxed(measure, &own, shape, spot, size, out);
+            } else if !character.is_whitespace() {
                 let (drawing, em) = measure.drawing(character, shape, &self.styles);
-                let (fit, aside) = drawing.map_or((1.0, 0.0), |own| fitted(own.em, em));
-                out.push(Glyph {
+                let (fit, aside) = drawing.map_or((1.0, 0.0), |own| fitted(&own, em, &measure.fonts));
+                out.glyphs.push(Glyph {
                     character,
                     drawing,
                     x: x + size * ratio * aside,
@@ -426,9 +488,50 @@ impl Page {
                     bold: shape.bold,
                     italic: shape.italic,
                     color: shape.color,
+                    sideways: false,
                 });
             }
             x += advance;
+        }
+    }
+
+    /// 틀 안에 글이 든 문자 하나. `spot`은 차지하는 자리의 왼쪽과 오른쪽, 기준선이다.
+    fn boxed(
+        &self,
+        measure: &mut Measure,
+        own: &BoxedSymbol,
+        shape: &CharShape,
+        [left, right, base]: [f64; 3],
+        size: f64,
+        out: &mut TextLayer,
+    ) {
+        out.front.extend(own.frame([left, right, base], size, shape.color));
+        let size = size * own.scale();
+        let natural = |own: &Drawing| own.em * size;
+        let drawn: Vec<_> = own
+            .text()
+            .chars()
+            .map(|c| measure.drawing(c, shape, &self.styles).0)
+            .collect();
+        let whole: f64 = drawn.iter().filter_map(|own| own.as_ref().map(natural)).sum();
+        // 자리가 틀보다 좁으면 글도 좁혀 틀 안에 둔다.
+        let fit = ((right - left) * 0.85 / whole.max(1.0)).min(1.0);
+        let mut x = (left + right - whole * fit) / 2.0;
+        for drawing in drawn {
+            out.glyphs.push(Glyph {
+                // 글을 모으는 쪽에는 문서의 글자를 내준다.
+                character: own.character,
+                drawing,
+                x,
+                y: base + own.drop() * size / own.scale(),
+                size,
+                stretch: fit,
+                bold: shape.bold,
+                italic: shape.italic,
+                color: shape.color,
+                sideways: false,
+            });
+            x += drawing.as_ref().map_or(0.0, natural) * fit;
         }
     }
 
@@ -448,6 +551,10 @@ impl Page {
 
     pub(crate) fn overlays(&self) -> &[Page] {
         &self.overlays
+    }
+
+    pub(crate) fn ground(&self) -> &[Mark] {
+        &self.ground
     }
 
     /// 각주와 단을 나누는 선
@@ -473,7 +580,15 @@ impl Page {
         f64::from((self.frame_of(line).left + line.line.left).0)
     }
 
-    fn frame_of(&self, line: &PageLine) -> Frame {
+    fn right_of(&self, line: &PageLine) -> f64 {
+        let width = match line.line.width {
+            HwpUnit::ZERO => self.frame_of(line).width,
+            own => own,
+        };
+        self.left_of(line) + f64::from(width.0)
+    }
+
+    pub(crate) fn frame_of(&self, line: &PageLine) -> Frame {
         self.frames.get(line.frame).copied().unwrap_or_default()
     }
 
@@ -543,14 +658,25 @@ fn ruler(measure: &mut Measure, styles: &Styles, line: &PageLine, column: HwpUni
     (tabs, indent, width)
 }
 
-/// 폭이 `natural`인 글자를 `room`에 놓을 때 늘이는 비율과 왼쪽에 비울 폭. 문서의 글꼴로 그리면 둘이 같아 그대로다. 대신 쓰는 글꼴이 넓으면 좁혀서 겹치지 않게 하고, 좁으면 모양이 뭉개지지 않을 만큼만 늘이고 가운데에 놓는다.
-fn fitted(natural: f64, room: f64) -> (f64, f64) {
+/// 글자를 폭이 `room`(em에 대한 비율)인 자리에 놓을 때 늘이는 비율과 왼쪽에 비울 폭. 문서의 글꼴로 그리면 폭이 같아 그대로다. 대신 쓰는 글꼴이 넓으면 좁혀서 겹치지 않게 하고, 좁으면 모양이 뭉개지지 않을 만큼만 늘이고 가운데에 놓는다.
+fn fitted(own: &Drawing, room: f64, fonts: &Fonts) -> (f64, f64) {
     const WIDEST: f64 = 1.1;
-    if natural <= 0.0 || room <= 0.0 {
+    /// 이보다 좁혀야 하면 폭이 아니라 잉크를 자리에 맞춘다. 전각으로 그려진 따옴표와 괄호는 폭의 대부분이 빈자리라, 폭을 맞추면 획만 짓눌린다.
+    const CRUSHED: f64 = 0.8;
+    /// 잉크의 양옆에 남길 자리
+    const BESIDE: f64 = 0.04;
+    if own.em <= 0.0 || room <= 0.0 {
         return (1.0, 0.0);
     }
-    let fit = (room / natural).min(WIDEST);
-    (fit, (room - natural * fit) / 2.0)
+    let fit = (room / own.em).min(WIDEST);
+    if fit < CRUSHED
+        && let Some((left, right)) = fonts.ink(own)
+    {
+        let ink = right - left;
+        let fit = ((room * (1.0 - 2.0 * BESIDE)) / ink).min(1.0);
+        return (fit, (room - ink * fit) / 2.0 - left * fit);
+    }
+    (fit, (room - own.em * fit) / 2.0)
 }
 
 /// 줄에 남거나 모자라는 너비를 나누는 방법
@@ -582,12 +708,13 @@ impl Slack {
             // 양쪽 정렬의 마지막 줄은 그대로 두되, 넘치면 빈칸을 줄여 맞춘다.
             Alignment::Justify => !ends_paragraph || extra < 0.0,
             Alignment::DistributeWords => true,
+            // 규칙 "넘치는 줄": 줄보다 넓은 것은 가운데나 오른쪽에 맞추지 않고 왼쪽 끝에서 시작한다.
             Alignment::Right => {
-                out.before = extra;
+                out.before = extra.max(0.0);
                 false
             }
             Alignment::Center => {
-                out.before = extra / 2.0;
+                out.before = extra.max(0.0) / 2.0;
                 false
             }
             Alignment::Left => extra < 0.0,

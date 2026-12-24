@@ -33,6 +33,8 @@ pub(crate) struct Look {
     pub stretch: f64,
     pub bold: bool,
     pub italic: bool,
+    /// 시계 방향으로 90도 눕힌다.
+    pub sideways: bool,
     pub paint: Paint,
 }
 
@@ -84,6 +86,8 @@ impl Painter {
     /// 쪽의 내용을 그린다. `resources`는 이 문서에 든 그림이다. 좌표계는 쪽의 왼쪽 위가 원점이고 아래로 커지며 단위는 포인트여야 한다. 종이의 바탕은 부르는 쪽이 칠한다.
     pub fn draw(&mut self, context: &CGContext, page: &Page, resources: &dyn Resources) {
         CGContext::save_g_state(Some(context));
+        // macOS는 글자의 획을 부풀려 다듬는다. 끄지 않으면 같은 글꼴도 한글의 PDF보다 20%쯤 진하다.
+        CGContext::set_should_smooth_fonts(Some(context), false);
         for mark in &page.scene() {
             self.in_picture = matches!(mark, Mark::Picture(_) | Mark::Backdrop(_) | Mark::Embedded(_));
             self.mark(context, mark, resources);
@@ -135,6 +139,7 @@ impl Painter {
             stretch: glyph.stretch,
             bold: glyph.bold,
             italic: glyph.italic,
+            sideways: glyph.sideways,
             paint: Paint {
                 color: glyph.color,
                 opacity: 1.0,
@@ -192,6 +197,16 @@ impl Painter {
             d: -1.0,
             tx: x,
             ty: y,
+        };
+        let place = match glyph.sideways {
+            true => CGAffineTransform {
+                a: 0.0,
+                b: glyph.stretch,
+                c: 1.0,
+                d: slant,
+                ..place
+            },
+            false => place,
         };
         CGContext::concat_ctm(Some(context), place);
         CGContext::set_text_matrix(
