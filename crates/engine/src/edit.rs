@@ -51,6 +51,9 @@ impl Draft {
         paragraph.remove(range.clone());
         let inserted = paragraph.insert_text(range.start, text, shape);
         end.offset += inserted;
+        if range.is_empty() && inserted == 0 {
+            return end;
+        }
         self.steps.push(Step::Text {
             path: path.clone(),
             at: range.start,

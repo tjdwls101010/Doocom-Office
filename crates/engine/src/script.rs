@@ -61,9 +61,8 @@ impl Session {
                 now: self.revision().to_owned(),
             });
         }
-        self.commit_composing();
-        // `rev`는 파일의 것이라, 연 뒤에 고친 문서에는 그 주소가 맞지 않는다.
-        if self.is_modified() {
+        // `rev`는 파일의 것이라, 연 뒤에 고친 문서에는 그 주소가 맞지 않는다. 조합 중인 글자도 곧 문서를 고칠 것이다.
+        if self.is_modified() || self.composing().is_some() {
             return Err(ScriptError::Unsaved);
         }
         let pages_before = self.pages().iter().len();
