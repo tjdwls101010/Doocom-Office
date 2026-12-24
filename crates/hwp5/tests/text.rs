@@ -455,7 +455,10 @@ fn 모양_표를_읽는다() {
         panic!("{styles:?}")
     };
     // 길이는 두 배로 적혀 있다.
-    assert_eq!((body.indent, body.margin_left), (HwpUnit(-1000), HwpUnit(1500)));
+    assert_eq!(
+        (body.indent, body.margin_left),
+        (HwpUnit(-1000).into(), HwpUnit(1500).into())
+    );
     assert_eq!(
         (body.alignment, body.hangul_break),
         (Alignment::Justify, BreakUnit::Character)
@@ -464,7 +467,7 @@ fn 모양_표를_읽는다() {
     assert_eq!((centered.alignment, centered.condense), (Alignment::Center, 20));
     assert_eq!(
         (centered.hangul_break, centered.space_before),
-        (BreakUnit::Word, HwpUnit(250))
+        (BreakUnit::Word, HwpUnit(250).into())
     );
     assert_eq!(centered.line_spacing, LineSpacing::Fixed(HwpUnit(900)));
     assert_eq!(old.line_spacing, LineSpacing::BetweenLines(HwpUnit(80)));
