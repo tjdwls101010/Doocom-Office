@@ -206,17 +206,36 @@ fn keep_displaced(path: &Path, displaced: &Path) -> PathBuf {
 /// `to`에 이미 파일이 있으면 `AlreadyExists`로 실패하는 이름 바꾸기
 fn rename_into_free_name(from: &Path, to: &Path) -> io::Result<()> {
     match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
-        Err(error) if is_unsupported(error) => {
-            // 빈 파일을 만들어 이름을 먼저 차지한다. 이미 있으면 여기서 실패한다.
-            // 성진: 차지한 이름에 다른 프로그램이 바로 쓰면 그 내용을 덮는다, exFAT에 이름을 한 번에 차지하며 옮기는 방법이 생기면 바꾼다.
-            File::create_new(to)?;
-            fs::rename(from, to).inspect_err(|_| {
-                // 빈 파일이 이름을 차지한 채로 남으면 원본을 돌려놓을 자리가 없다.
-                let _ = fs::remove_file(to);
-            })
-        }
+        Err(error) if is_unsupported(error) => copy_into_free_name(from, to),
         result => result.map_err(io::Error::from),
     }
+}
+
+/// 이름을 한 번에 차지하며 옮기지 못하는 exFAT에서, 새로 만든 파일에 내용을 옮겨 적는다.
+///
+/// 빈 파일로 이름을 차지하고 그 위로 옮기면, 그 사이에 다른 프로그램이 저장한 것을 덮는다. 직접 쓰면 남의 파일을 덮을 일이 없고, 쓰는 동안 그 이름이 남의 것이 됐는지는 다 쓴 뒤의 내용으로 안다. `from`은 끝까지 확인한 뒤에만 지운다.
+fn copy_into_free_name(from: &Path, to: &Path) -> io::Result<()> {
+    let content = fs::read(from)?;
+    let mut file = File::create_new(to)?;
+    // 성진: 이 확인과 쓰기 사이에 다른 프로그램이 같은 파일에 쓰면 그 내용을 덮는다. exFAT에 내용까지 갖춘 파일을 한 번에 놓는 방법이 생기면 바꾼다.
+    if file.metadata()?.len() > 0 {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let written = file.write_all(&content).and_then(|()| file.sync_all());
+    let now = fs::read(to)?;
+    if let Err(error) = written {
+        // 쓰다 만 우리 파일이면 치운다. 원본을 돌려놓을 자리다.
+        if content.starts_with(&now) {
+            fs::remove_file(to)?;
+        }
+        return Err(error);
+    }
+    if now != content {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    // 지우지 못해도 옮긴 것은 맞다. 남는 것은 같은 내용의 사본이다.
+    let _ = fs::remove_file(from);
+    Ok(())
 }
 
 fn is_unsupported(error: Errno) -> bool {
