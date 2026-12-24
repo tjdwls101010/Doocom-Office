@@ -6,7 +6,7 @@ use crate::{
     learned::learn,
     line_break::break_lines,
     measure::Measure,
-    pages::{Page, PageLine, Pages},
+    pages::{Frame, Page, PageLine, Pages},
 };
 use doocom_fonts::Fonts;
 use doocom_geom::unit::HwpUnit;
@@ -266,6 +266,7 @@ impl Layouter {
     ) {
         let opened = section.source.and_then(|token| self.limits.get(&token));
         let limit = opened.copied().unwrap_or_else(|| body_height(&section.page));
+        let body = body_frame(&section.page);
         let mut on_page: Vec<PageLine> = vec![];
         let mut previous: Option<Placed> = None;
         for (index, item) in items.iter().enumerate() {
@@ -279,15 +280,18 @@ impl Layouter {
                     Some(before) => self.step(before, items, index, at, styles, limit),
                 };
                 if step.new_page {
+                    let lines = std::mem::take(&mut on_page);
                     pages.push(Arc::new(Page::new(
                         section.page,
-                        std::mem::take(&mut on_page),
+                        vec![body],
+                        lines,
                         styles,
                         &self.measure,
                     )));
                 }
                 line.top = step.top;
                 on_page.push(PageLine {
+                    frame: 0,
                     path: item.path.clone(),
                     paragraph: item.paragraph.clone(),
                     line: *line,
@@ -309,7 +313,13 @@ impl Layouter {
                 );
             }
         }
-        pages.push(Arc::new(Page::new(section.page, on_page, styles, &self.measure)));
+        pages.push(Arc::new(Page::new(
+            section.page,
+            vec![body],
+            on_page,
+            styles,
+            &self.measure,
+        )));
     }
 
     /// 구역의 첫 줄
@@ -551,6 +561,16 @@ fn own_gap(above: &Line, between: Between<'_>, styles: &Styles) -> HwpUnit {
                 .map_or(HwpUnit::ZERO, |shape| styles.length(shape.space_before))
     });
     above.height + above.spacing + paragraphs
+}
+
+/// 본문이 놓이는 네모
+fn body_frame(page: &PageSetup) -> Frame {
+    Frame {
+        left: page.left + page.gutter,
+        top: page.top + page.header,
+        width: column_width(page),
+        height: body_height(page),
+    }
 }
 
 pub fn column_width(page: &PageSetup) -> HwpUnit {

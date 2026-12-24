@@ -10,4 +10,4 @@ mod pages;
 mod tabs;
 
 pub use flow::{Composing, Layouter};
-pub use pages::{Area, Caret, Glyph, Page, PageLine, Pages, Spot};
+pub use pages::{Area, Caret, Frame, Glyph, Page, PageLine, Pages, Spot};

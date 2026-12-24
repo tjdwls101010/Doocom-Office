@@ -548,7 +548,7 @@ impl Session {
                 let x = column.unwrap_or(pages.caret(&spot)?.x);
                 self.column = Some(x);
                 // 그림 양옆으로 나뉜 줄은 높이가 같으므로, 높이가 다른 줄을 찾아간다.
-                let elsewhere = |other: &&PageLine| other.line.top != line.line.top;
+                let elsewhere = |other: &&PageLine| other.frame != line.frame || other.line.top != line.line.top;
                 let (above, below) = (&lines(at_page)?[..at_line], &lines(at_page)?[at_line..]);
                 let (page, line) = if motion == Motion::Up {
                     match above.iter().rfind(elsewhere) {
@@ -561,8 +561,7 @@ impl Session {
                         None => (at_page + 1, lines(at_page + 1)?.first()?),
                     }
                 };
-                let setup = pages.iter().nth(page)?.setup();
-                let y = f64::from((setup.top + setup.header + line.line.top).0) + 1.0;
+                let y = pages.iter().nth(page)?.top_of(line) + 1.0;
                 pages.hit(page, x, y)
             }
         }
