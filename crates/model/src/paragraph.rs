@@ -190,6 +190,10 @@ impl Paragraph {
         if count == 0 {
             return 0;
         }
+        if at == self.len() {
+            self.push(units, inlines, shape);
+            return count;
+        }
         let shape_after = self.shape_at(at);
         let inherited = if at == 0 { shape_after } else { self.shape_at(at - 1) };
         let shape = shape.unwrap_or(inherited);
@@ -208,6 +212,21 @@ impl Paragraph {
         });
         self.tidy_shapes();
         count
+    }
+
+    /// 끝에 붙인다. 파일을 읽을 때 조각마다 부르므로, 앞의 글이 길어도 걸리는 시간이 늘지 않아야 한다.
+    fn push(&mut self, units: Vec<u16>, inlines: Vec<Inline>, shape: Option<CharShapeId>) {
+        let end = self.len();
+        let shape_after = self.shape_at(end);
+        self.shapes.pop_if(|run| run.start == end);
+        let shape = shape.or(self.shapes.last().map(|run| run.shape)).unwrap_or(shape_after);
+        self.text.extend(units);
+        self.inlines.extend(inlines);
+        for (start, shape) in [(end, shape), (self.len(), shape_after)] {
+            if self.shapes.last().is_none_or(|run| run.shape != shape) {
+                self.shapes.push(ShapeRun { start, shape });
+            }
+        }
     }
 
     /// 범위의 글자와 컨트롤을 지운다.

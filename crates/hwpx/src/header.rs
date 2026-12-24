@@ -14,8 +14,8 @@ const ID_LIMIT: usize = 1 << 20;
 const SCRIPT_ATTRIBUTES: [&str; 7] = ["hangul", "latin", "hanja", "japanese", "other", "symbol", "user"];
 const FONT_LANGUAGES: [&str; 7] = ["HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER"];
 
-pub fn read(text: &str) -> Result<Styles, ReadError> {
-    let head = parse("header.xml", text)?;
+pub fn read(text: &str, limit: &mut usize) -> Result<Styles, ReadError> {
+    let head = parse("header.xml", text, limit)?;
     let mut styles = Styles::default();
     for element in head.descendants() {
         match element.name.as_str() {

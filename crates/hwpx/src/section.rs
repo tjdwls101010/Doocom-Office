@@ -1,8 +1,8 @@
 use crate::{
     ReadError, WriteError, header,
-    package::Package,
+    package::{Package, TEXT_LIMIT},
     paragraph::{self, InlineSources, OpenPairs, ParagraphSource},
-    xml::{Element, parse},
+    xml::{ELEMENT_LIMIT, Element, parse},
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -59,11 +59,13 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     if !package.has(HEADER) {
         return Err(ReadError::NotHwpx);
     }
-    if package.has(MANIFEST) && package.read_text(MANIFEST)?.contains("encryption-data") {
+    let (mut size, mut elements) = (TEXT_LIMIT, ELEMENT_LIMIT);
+    if package.has(MANIFEST) && package.read_text(MANIFEST, &mut size)?.contains("encryption-data") {
         return Err(ReadError::Encrypted);
     }
-    let styles = Arc::new(header::read(&package.read_text(HEADER)?)?);
-    let parts = section_parts(&package)?;
+    let styles = Arc::new(header::read(&package.read_text(HEADER, &mut size)?, &mut elements)?);
+    let content = parse(CONTENT, &package.read_text(CONTENT, &mut size)?, &mut elements)?;
+    let parts = section_parts(&package, &content)?;
 
     let mut tokens = SourceTokens::new();
     let mut inventory = Inventory::default();
@@ -85,21 +87,21 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         gaps: HashMap::new(),
     };
     for part in parts {
-        let text = source.package.read_text(&part)?;
-        let root = parse(&part, &text)?;
+        let text = source.package.read_text(&part, &mut size)?;
+        let root = parse(&part, &text, &mut elements)?;
         let token = tokens.issue();
         let mut inlines = InlineSources::new();
         let mut open = OpenPairs::default();
         let mut paragraphs = vec![];
-        let elements: Vec<&Element> = root.elements().filter(|e| e.name == "p").collect();
-        for (at, element) in elements.iter().enumerate() {
+        let bodies: Vec<&Element> = root.elements().filter(|e| e.name == "p").collect();
+        for (at, element) in bodies.iter().enumerate() {
             let read = paragraph::read(element, &mut tokens, &mut inlines, &mut open);
             let paragraph = read.paragraph.clone();
             if let Some(own) = paragraph.source {
                 if let Some(stored) = &read.lines {
                     lines.insert(own, stored.clone());
                 }
-                if let Some(next) = elements.get(at + 1)
+                if let Some(next) = bodies.get(at + 1)
                     && next.range.start > element.range.end
                 {
                     source
@@ -123,7 +125,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         }));
         source
             .sections
-            .insert(token, section_source(part, text, &elements, &root));
+            .insert(token, section_source(part, text, &bodies, &root));
     }
     let stored_layout = StoredLayout {
         opened: document.clone(),
@@ -138,8 +140,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
 }
 
 /// 구역 파트의 이름을 문서 순서대로
-fn section_parts(package: &Package) -> Result<Vec<String>, ReadError> {
-    let content = parse(CONTENT, &package.read_text(CONTENT)?)?;
+fn section_parts(package: &Package, content: &Element) -> Result<Vec<String>, ReadError> {
     let all: Vec<&Element> = content.descendants().collect();
     let href = |id: &str| {
         let item = all.iter().find(|e| e.name == "item" && e.attribute("id") == Some(id))?;
@@ -151,7 +152,14 @@ fn section_parts(package: &Package) -> Result<Vec<String>, ReadError> {
         .iter()
         .filter(|e| e.name == "itemref")
         .filter_map(|e| e.attribute("idref"));
-    let parts: Vec<String> = order.filter_map(href).filter(|name| is_section(name)).collect();
+    let mut parts: Vec<String> = vec![];
+    for name in order.filter_map(href).filter(|name| is_section(name)) {
+        // 같은 구역을 거듭 가리키면 작은 파일이 끝없이 불어나고, 저장할 때 무엇을 적어야 할지도 알 수 없다.
+        if parts.contains(&name) {
+            return Err(ReadError::Damaged(format!("{name}을 두 번 가리킨다")));
+        }
+        parts.push(name);
+    }
     if parts.is_empty() {
         return Err(ReadError::Damaged("구역이 없다".into()));
     }

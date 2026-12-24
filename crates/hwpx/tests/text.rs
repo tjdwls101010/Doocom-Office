@@ -31,6 +31,10 @@ fn package(section: &str) -> Vec<u8> {
 }
 
 fn package_with(section: &str, extra: &[(&str, &str)]) -> Vec<u8> {
+    package_from(section, CONTENT, extra)
+}
+
+fn package_from(section: &str, content: &str, extra: &[(&str, &str)]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
     let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let deflated = zip::write::SimpleFileOptions::default();
@@ -40,7 +44,7 @@ fn package_with(section: &str, extra: &[(&str, &str)]) -> Vec<u8> {
         ("Contents/header.xml", HEADER, deflated),
         ("Contents/section0.xml", section, deflated),
         ("Preview/PrvText.txt", "미리보기", deflated),
-        ("Contents/content.hpf", CONTENT, deflated),
+        ("Contents/content.hpf", content, deflated),
         ("Unknown/thing.bin", "?", deflated),
     ]
     .into_iter()
@@ -240,6 +244,28 @@ fn 옮길_수_없는_run_속성은_잃었다고_말한다() {
     });
     let (_, report) = save(&opened, &document, &stored_lines(&opened));
     assert!(report.lost[0].contains("charTcId"), "{report:?}");
+}
+
+#[test]
+fn 작은_파일이_끝없이_불어나지_않는다() {
+    let twice = CONTENT.replace(
+        r#"<opf:itemref idref="section0"/>"#,
+        r#"<opf:itemref idref="section0"/><opf:itemref idref="section0"/>"#,
+    );
+    let file = package_from(&section(&[SECOND]), &twice, &[]);
+    assert!(matches!(read(&file), Err(ReadError::Damaged(why)) if why.contains("두 번")));
+    let many = format!("{SECTION_OPEN}{}{SECTION_CLOSE}", "<a/>".repeat(1 << 22));
+    assert!(matches!(read(&package(&many)), Err(ReadError::Damaged(why)) if why.contains("너무 많다")));
+}
+
+#[test]
+fn 탭이_아주_많은_문단도_금방_읽는다() {
+    let tabs = r#"<hp:tab width="1" leader="0" type="0"/>가"#.repeat(200_000);
+    let started = std::time::Instant::now();
+    let opened = open(&[&SECOND.replace("둘째 문단", &tabs)]);
+    assert_eq!(paragraph(&opened.document, 0).len(), 400_000);
+    // 1초 안팎이면 읽는다. 탭마다 앞의 글을 다시 훑으면 1분 가까이 걸린다.
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }
 
 #[test]
