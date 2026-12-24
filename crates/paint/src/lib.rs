@@ -4,6 +4,7 @@
 
 #![cfg(target_os = "macos")]
 
+mod drawing;
 mod painter;
 
 pub use painter::Painter;

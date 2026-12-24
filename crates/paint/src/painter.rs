@@ -1,4 +1,6 @@
-use doocom_fonts::{FileId, FontFile, Fonts};
+use crate::drawing::Images;
+use doocom_fonts::{Drawing, FileId, FontFile, Fonts};
+use doocom_geom::drawing::Paint;
 use doocom_layout::{Glyph, Page};
 use objc2_core_foundation::{
     CFData, CFRetained, CFString, CFURL, CFURLPathStyle, CGAffineTransform, CGPoint, CGRect, CGSize,
@@ -8,15 +10,30 @@ use objc2_core_text::{CTFont, CTFontDescriptor, CTFontManagerCreateFontDescripto
 use std::{collections::HashMap, ptr::NonNull};
 
 /// HWPUNIT(1/7200인치)에서 포인트(1/72인치)로
-const POINTS: f64 = 0.01;
+pub(crate) const POINTS: f64 = 0.01;
 /// 굵은 글꼴이 따로 없을 때 테두리를 덧그려 굵게 만든다. 글자 크기에 대한 비율이다.
 const FAKE_BOLD: f64 = 0.035;
 /// 기울임꼴이 따로 없을 때 눕히는 정도. 약 12도다.
 const FAKE_ITALIC: f64 = 0.21;
 
-/// 문서 하나를 그리는 데 쓰는 글꼴들
+/// 그릴 글자 하나. 길이의 단위는 포인트다.
+pub(crate) struct Look {
+    pub character: char,
+    pub drawing: Option<Drawing>,
+    pub x: f64,
+    /// 기준선
+    pub y: f64,
+    pub size: f64,
+    pub stretch: f64,
+    pub bold: bool,
+    pub italic: bool,
+    pub paint: Paint,
+}
+
+/// 문서 하나를 그리는 데 쓰는 글꼴과 그림들
 pub struct Painter {
-    fonts: Fonts,
+    pub(crate) fonts: Fonts,
+    pub(crate) images: Images,
     /// 열지 못한 파일도 기억한다.
     opened: HashMap<FileId, Option<Source>>,
     /// 파일과 크기(1/100pt)마다의 글꼴
@@ -27,6 +44,7 @@ impl Painter {
     pub fn new(fonts: &Fonts) -> Self {
         Painter {
             fonts: fonts.clone(),
+            images: Images::new(),
             opened: HashMap::new(),
             sized: HashMap::new(),
         }
@@ -42,15 +60,30 @@ impl Painter {
     }
 
     fn draw_glyph(&mut self, context: &CGContext, glyph: &Glyph) {
-        let size = glyph.size * POINTS;
-        let (x, y) = (glyph.x * POINTS, glyph.y * POINTS);
+        let look = Look {
+            character: glyph.character,
+            drawing: glyph.drawing,
+            x: glyph.x * POINTS,
+            y: glyph.y * POINTS,
+            size: glyph.size * POINTS,
+            stretch: glyph.stretch,
+            bold: glyph.bold,
+            italic: glyph.italic,
+            paint: Paint {
+                color: glyph.color,
+                opacity: 1.0,
+            },
+        };
+        self.draw_look(context, &look);
+    }
+
+    pub(crate) fn draw_look(&mut self, context: &CGContext, glyph: &Look) {
+        let (x, y, size) = (glyph.x, glyph.y, glyph.size);
         let channel = |value: u8| f64::from(value) / 255.0;
-        let (red, green, blue) = (
-            channel(glyph.color.red),
-            channel(glyph.color.green),
-            channel(glyph.color.blue),
-        );
-        CGContext::set_rgb_fill_color(Some(context), red, green, blue, 1.0);
+        let color = glyph.paint.color;
+        let (red, green, blue) = (channel(color.red), channel(color.green), channel(color.blue));
+        let alpha = glyph.paint.opacity;
+        CGContext::set_rgb_fill_color(Some(context), red, green, blue, alpha);
         let own = glyph.drawing.and_then(|own| {
             let id = u16::try_from(own.glyph.0).ok()?;
             Some((id, self.font(own.file, size)?, own.bold))
@@ -95,7 +128,7 @@ impl Painter {
             },
         );
         if glyph.bold && !already_bold {
-            CGContext::set_rgb_stroke_color(Some(context), red, green, blue, 1.0);
+            CGContext::set_rgb_stroke_color(Some(context), red, green, blue, alpha);
             CGContext::set_line_width(Some(context), size * FAKE_BOLD);
             CGContext::set_text_drawing_mode(Some(context), CGTextDrawingMode::FillStroke);
         }

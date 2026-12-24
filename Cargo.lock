@@ -586,6 +586,7 @@ name = "doocom-paint"
 version = "0.0.0"
 dependencies = [
  "doocom-fonts",
+ "doocom-geom",
  "doocom-layout",
  "objc2-core-foundation",
  "objc2-core-graphics",
