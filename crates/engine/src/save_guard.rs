@@ -3,7 +3,10 @@
 //! 같은 폴더의 임시 파일에 다 쓰고 확인한 뒤에만 자리를 맞바꾼다. 우리 잠금을 모르는 다른 편집기가 확인과 교체 사이에 저장할 수 있으므로, 밀려난 파일까지 확인하고 예상과 다르면 지우지 않고 남긴다.
 
 use crate::files::revision;
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use rustix::{
+    fs::{CWD, RenameFlags, renameat_with},
+    io::Errno,
+};
 use std::{
     fs::{self, File, TryLockError},
     io::{self, Write},
@@ -90,58 +93,127 @@ pub fn save(
     verify(&fs::read(temporary.path())?).map_err(SaveError::Verification)?;
 
     match existing {
-        None => temporary
-            .persist_noclobber(path)
-            .map(drop)
-            .map_err(|failure| match failure.error.kind() {
-                io::ErrorKind::AlreadyExists => SaveError::AlreadyExists(path.clone()),
-                _ => SaveError::Io(failure.error),
-            })?,
-        Some(replaced) => swap(temporary, path, &replaced)?,
+        None => move_new(temporary, path)?,
+        Some(replaced) => replace(temporary, path, &replaced)?,
     }
     // 폴더의 기록까지 내려가야 전원이 꺼져도 새 파일이 남는다. 이것을 못 하는 파일 시스템이 있어 실패해도 저장은 된 것이다.
     let _ = File::open(folder).and_then(|folder| folder.sync_all());
     Ok(())
 }
 
-/// 임시 파일과 자리를 맞바꾸고, 밀려난 파일이 우리가 확인한 그 파일일 때만 지운다.
-fn swap(temporary: NamedTempFile, path: &Path, expected: &[u8]) -> Result<(), SaveError> {
-    match renameat_with(CWD, temporary.path(), CWD, path, RenameFlags::EXCHANGE) {
-        Ok(()) => {}
-        // 맞바꾸기를 모르는 파일 시스템(exFAT, 일부 네트워크 폴더)에서는 확인하고 덮는 것이 최선이다.
-        Err(rustix::io::Errno::NOTSUP | rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS) => {
-            if fs::read(path)? != expected {
-                return Err(SaveError::ChangedOutside(path.to_owned()));
-            }
-            temporary.persist(path).map_err(|failure| failure.error)?;
-            return Ok(());
+/// 아무것도 없는 자리로 옮긴다. 그사이 누가 그 이름으로 파일을 만들었으면 덮지 않는다.
+fn move_new(temporary: NamedTempFile, path: &Path) -> Result<(), SaveError> {
+    let exists = |error: io::Error| match error.kind() {
+        io::ErrorKind::AlreadyExists => SaveError::AlreadyExists(path.to_owned()),
+        _ => SaveError::Io(error),
+    };
+    match rename_into_free_name(temporary.path(), path) {
+        Ok(()) => {
+            // 이제 임시 이름에는 아무것도 없다.
+            let _ = temporary.into_temp_path().keep();
+            Ok(())
         }
-        Err(error) => return Err(io::Error::from(error).into()),
+        Err(error) => Err(exists(error)),
     }
-    if fs::read(temporary.path())? == expected {
-        return Ok(()); // `temporary`가 버려지며 밀려난 파일을 지운다.
+}
+
+/// 있는 파일과 자리를 바꾸고, 밀려난 파일이 우리가 확인한 그 파일일 때만 지운다.
+fn replace(mut temporary: NamedTempFile, path: &Path, expected: &[u8]) -> Result<(), SaveError> {
+    match renameat_with(CWD, temporary.path(), CWD, path, RenameFlags::EXCHANGE) {
+        Ok(()) => {
+            // 이 순간부터 임시 이름에 있는 것은 우리 파일이 아니라 밀려난 파일이다. 어떤 오류로 빠져나가도 지워지면 안 된다.
+            temporary.disable_cleanup(true);
+            settle_displaced(path, temporary.path(), expected)
+        }
+        Err(error) if is_unsupported(error) => replace_by_steps(temporary, path, expected),
+        Err(error) => Err(io::Error::from(error).into()),
     }
-    let kept = conflict_name(path);
-    temporary.persist_noclobber(&kept).map_err(|failure| failure.error)?;
+}
+
+/// 맞바꾸기를 모르는 파일 시스템(exFAT, 일부 네트워크 폴더)에서 자리를 바꾼다.
+///
+/// 확인하고 덮으면 그 사이에 저장된 것을 잃는다. 있던 파일을 먼저 옆으로 치우고, 치운 그 파일을 확인한다. 도중에 전원이 꺼져도 두 내용이 모두 디스크에 있다.
+fn replace_by_steps(temporary: NamedTempFile, path: &Path, expected: &[u8]) -> Result<(), SaveError> {
+    let aside = temporary.path().with_extension("old");
+    rename_into_free_name(path, &aside)?;
+    if fs::read(&aside).ok().as_deref() != Some(expected) {
+        // 되돌려 놓는다. 그 자리에 또 다른 파일이 생겼으면 치운 것을 따로 남긴다.
+        return Err(match rename_into_free_name(&aside, path) {
+            Ok(()) => SaveError::ChangedOutside(path.to_owned()),
+            Err(_) => SaveError::ChangedOutside(keep_displaced(path, &aside)),
+        });
+    }
+    match move_new(temporary, path) {
+        Ok(()) => settle_displaced(path, &aside, expected),
+        Err(error) => {
+            // 우리 것을 놓지 못했으면 있던 파일을 제자리에 돌려놓는다. 그 자리에 다른 파일이 생겼으면 알아볼 수 있는 이름으로 남긴다.
+            if rename_into_free_name(&aside, path).is_err() {
+                keep_displaced(path, &aside);
+            }
+            Err(error)
+        }
+    }
+}
+
+/// 밀려난 파일이 예상한 것이면 지우고, 아니면 알아볼 수 있는 이름으로 남긴다.
+fn settle_displaced(path: &Path, displaced: &Path, expected: &[u8]) -> Result<(), SaveError> {
+    // 읽지 못했으면 무엇인지 모르는 것이므로 지우지 않는다.
+    if fs::read(displaced).ok().as_deref() == Some(expected) {
+        // 지우지 못해도 저장은 끝났다. 남는 것은 옛 내용의 사본이다.
+        let _ = fs::remove_file(displaced);
+        return Ok(());
+    }
     Err(SaveError::ChangedDuringSave {
         path: path.to_owned(),
-        kept,
+        kept: keep_displaced(path, displaced),
     })
 }
 
-/// `보고서.hwpx` → `보고서 (다른 프로그램이 저장한 내용).hwpx`
-fn conflict_name(path: &Path) -> PathBuf {
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+/// `보고서.hwpx` → `보고서 (다른 프로그램이 저장한 내용).hwpx`. 이름을 바꾸지 못하면 있던 자리에 두고 그 자리를 알린다.
+fn keep_displaced(path: &Path, displaced: &Path) -> PathBuf {
+    /// APFS와 exFAT가 받는 파일 이름의 길이. 한글은 한 글자가 3바이트다.
+    const NAME_LIMIT: usize = 255;
+    let mut stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let extension = path
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
-    let name = |suffix: String| path.with_file_name(format!("{stem} (다른 프로그램이 저장한 내용{suffix}){extension}"));
-    let numbered = (2..).map(|n| name(format!(" {n}")));
-    std::iter::once(name(String::new()))
-        .chain(numbered)
-        .find(|path| !path.exists())
-        .unwrap_or_else(|| path.to_owned())
+    for number in 1..100 {
+        let number = if number == 1 {
+            String::new()
+        } else {
+            format!(" {number}")
+        };
+        let suffix = format!(" (다른 프로그램이 저장한 내용{number}){extension}");
+        while stem.len() + suffix.len() > NAME_LIMIT && stem.pop().is_some() {}
+        let name = path.with_file_name(format!("{stem}{suffix}"));
+        match rename_into_free_name(displaced, &name) {
+            Ok(()) => return name,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => break,
+        }
+    }
+    displaced.to_owned()
+}
+
+/// `to`에 이미 파일이 있으면 `AlreadyExists`로 실패하는 이름 바꾸기
+fn rename_into_free_name(from: &Path, to: &Path) -> io::Result<()> {
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Err(error) if is_unsupported(error) => {
+            // 빈 파일을 만들어 이름을 먼저 차지한다. 이미 있으면 여기서 실패한다.
+            // 성진: 차지한 이름에 다른 프로그램이 바로 쓰면 그 내용을 덮는다, exFAT에 이름을 한 번에 차지하며 옮기는 방법이 생기면 바꾼다.
+            File::create_new(to)?;
+            fs::rename(from, to).inspect_err(|_| {
+                // 빈 파일이 이름을 차지한 채로 남으면 원본을 돌려놓을 자리가 없다.
+                let _ = fs::remove_file(to);
+            })
+        }
+        result => result.map_err(io::Error::from),
+    }
+}
+
+fn is_unsupported(error: Errno) -> bool {
+    matches!(error, Errno::NOTSUP | Errno::INVAL | Errno::NOSYS)
 }
 
 /// 앱과 CLI가 같은 파일을 동시에 저장하지 못하게 한다. 문서 옆에 잠금 파일을 남기지 않으려고 임시 폴더에 둔다.
