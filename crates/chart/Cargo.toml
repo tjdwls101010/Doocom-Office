@@ -5,5 +5,12 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[dependencies]
+doocom-geom.workspace = true
+# OOXML 차트는 XML이다. hwpx가 이미 쓰는 것과 같은 판이다(순수 Rust, MIT).
+quick-xml = "0.43"
+# 2010년 무렵까지의 옛 차트는 글을 완성형(CP949)으로만 적는다. 채점기가 이미 쓰는 판이다(순수 Rust, MIT·Apache-2.0·BSD-3-Clause).
+encoding_rs = "0.8"
+
 [lints]
 workspace = true

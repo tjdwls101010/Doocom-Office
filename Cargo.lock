@@ -392,6 +392,11 @@ dependencies = [
 [[package]]
 name = "doocom-chart"
 version = "0.0.0"
+dependencies = [
+ "doocom-geom",
+ "encoding_rs",
+ "quick-xml",
+]
 
 [[package]]
 name = "doocom-cli"

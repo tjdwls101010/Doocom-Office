@@ -1,0 +1,5 @@
+enum ChartError { UnknownFormat, Malformed, TooLarge, UnsupportedKind, BadSize }
+fn draw
+struct ChartDrawing { drawing, omitted }
+struct Omitted { element, reason }
+trait TextMeasure { width }
