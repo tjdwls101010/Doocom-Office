@@ -1,5 +1,5 @@
 use crate::xml::{Element, Node, escape_text, other_attributes, with_attribute};
-use crate::{frame, setting, table};
+use crate::{frame, header::ResourceNames, setting, shape, table};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     paragraph::{
@@ -58,6 +58,8 @@ pub struct ListSource {
 pub struct Reading<'a> {
     /// 구역 파트의 글
     pub xml: &'a str,
+    /// 그림과 OLE 개체와 차트의 이름
+    pub names: &'a ResourceNames,
     pub tokens: &'a mut SourceTokens,
     pub paragraphs: HashMap<SourceToken, ParagraphSource>,
     pub inlines: InlineSources,
@@ -70,9 +72,10 @@ pub struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    pub fn new(xml: &'a str, tokens: &'a mut SourceTokens) -> Self {
+    pub fn new(xml: &'a str, names: &'a ResourceNames, tokens: &'a mut SourceTokens) -> Self {
         Reading {
             xml,
+            names,
             tokens,
             paragraphs: HashMap::new(),
             inlines: InlineSources::new(),
@@ -274,6 +277,11 @@ impl Building<'_, '_> {
         let chosen = chosen(element);
         let kind = kind(&chosen.name);
         let frame = if kind.is_object() { frame::read(chosen) } else { None };
+        let object = matches!(kind, ControlKind::Shape | ControlKind::Equation).then(|| {
+            let starts: Vec<usize> = sources.iter().map(|source| source.body.start).collect();
+            shape::read(element, self.reading.names, &starts)
+        });
+        let object = object.flatten();
         let control = Arc::new(Control {
             kind,
             pair,
@@ -281,6 +289,7 @@ impl Building<'_, '_> {
             lists,
             table,
             frame: frame.map(Box::new),
+            object: object.map(Box::new),
             setting: setting::read(chosen),
         });
         if let Some(own) = self.reading.inlines.get_mut(&token) {
@@ -314,6 +323,7 @@ impl Building<'_, '_> {
                 lists: vec![],
                 table: None,
                 frame: None,
+                object: None,
                 setting: None,
             }))
         };

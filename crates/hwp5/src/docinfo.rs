@@ -10,7 +10,7 @@ use crate::{
     record::{self, Record, u16_at, words},
 };
 use doocom_geom::{color::Color, unit::HwpUnit};
-use doocom_model::style::{Border, FontFace, FontKind, LineKind, Measure, Styles};
+use doocom_model::style::{Border, Fill, FontFace, FontKind, ImageEffect, LineKind, Measure, Styles};
 
 const PIECE_LIMIT: usize = 1 << 22;
 
@@ -271,6 +271,22 @@ pub fn line(data: &[u8]) -> Option<Border> {
     border::read_line(&mut Fields(data)).flatten()
 }
 
+/// 채우기와 그 뒤의 바이트
+pub fn fill(data: &[u8]) -> Option<(Fill, &[u8])> {
+    let mut data = Fields(data);
+    let fill = border::read_fill(&mut data)?;
+    Some((fill, data.0))
+}
+
+/// 선의 번호. 0은 선이 없는 것이다.
+pub fn line_kind(code: u8) -> Option<LineKind> {
+    LINES.get(usize::from(code.checked_sub(1)?)).copied()
+}
+
+pub fn image_effect(code: u8) -> ImageEffect {
+    border::image_effect(code)
+}
+
 struct Fields<'a>(&'a [u8]);
 
 impl<'a> Fields<'a> {
@@ -363,7 +379,7 @@ fn optional_color(value: u32) -> Option<Color> {
     (unset == 0).then_some(Color { red, green, blue })
 }
 
-fn color(value: u32) -> Color {
+pub fn color(value: u32) -> Color {
     optional_color(value).unwrap_or(Color::BLACK)
 }
 

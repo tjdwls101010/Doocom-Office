@@ -35,6 +35,7 @@ fn table() -> Inline {
         lists: vec![],
         table: None,
         frame: None,
+        object: None,
         setting: None,
     }))
 }

@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use base64::{Engine, prelude::BASE64_STANDARD};
-use doocom_geom::{color::Color, unit::HwpUnit};
+use doocom_geom::{color::Color, drawing, unit::HwpUnit};
 use doocom_hwpx::{Opened, ReadError, WriteError, read, read_with, write};
 use doocom_model::{
     columns::{ColumnKind, ColumnOrder, ColumnWidth, ColumnWidths, Columns},
@@ -14,10 +14,15 @@ use doocom_model::{
         AutoNumber, HeaderFooter, Hidden, NewNumber, NumberFormat, NumberKind, PageEdge, PageNumber, PageNumberPlace,
         Pages,
     },
-    paragraph::{Control, ControlKind, Inline, ListRole, NoteKind, Paragraph, Setting},
+    object::{
+        self, ArcKind, ArcRange, Arrow, ArrowKind, ArrowSize, Aspect, ControlPoint, Corner, Crop, Embedded,
+        EmbeddedKind, Equation, Joint, LineAlignment, LineCap, Link, Object, Picture, Placing, Point, Route, Segment,
+        Shadow, ShadowKind, Shape, ShapeKind, Size, TextBox,
+    },
+    paragraph::{Control, ControlKind, DEEPEST, Inline, ListRole, NoteKind, Paragraph, Setting},
     position::ParagraphPath,
     protection::{Password, Protection},
-    resource::ResourceData,
+    resource::{Resource, ResourceData},
     save::SaveReport,
     section_setup::{
         BackgroundArea, Binding, BorderBase, FirstPage, NoteLineLength, NoteNumbering, NotePlace, NoteShape,
@@ -26,8 +31,8 @@ use doocom_model::{
     stored_layout::{Line, SettledLayout},
     style::ResourceId,
     style::{
-        Border, BorderFill, BorderFillId, BreakUnit, CharShape, CharShapeId, LineKind, LineSpacing, Measure, ParaShape,
-        Script, Wrap,
+        Border, BorderFill, BorderFillId, BreakUnit, CharShape, CharShapeId, Image, ImageEffect, ImageFill, LineKind,
+        LineSpacing, Measure, ParaShape, Script, Wrap,
     },
     table::{Cell, CellAlignment, Sides, Table, TableBreak, TextDirection, Zone},
 };
@@ -1593,4 +1598,456 @@ fn 기준이_모두_종이인_글자처럼_취급하는_개체의_크기는_길�
     assert_eq!(size(1, "PAPER"), (length(5000), length(4209)));
     assert_eq!(size(0, "PAPER"), (share(5000), share(4209)));
     assert_eq!(size(1, "ABSOLUTE"), (share(5000), length(4209)));
+}
+
+const IMAGES: &str = r#"<opf:package xmlns:opf="http://www.idpf.org/2007/opf/"><opf:metadata><opf:title/><opf:language>ko</opf:language></opf:metadata><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/><opf:item id="그림" href="BinData/a.png" media-type="image/png" isEmbeded="1"/><opf:item id="ole1" href="BinData/ole1.ole" media-type="application/ole" isEmbeded="1"/><opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/></opf:manifest><opf:spine><opf:itemref idref="section0"/></opf:spine></opf:package>"#;
+const CHART: &str = "<c:chartSpace/>";
+
+/// `run` 하나에 든 요소들을 그림, OLE 개체, 차트가 든 문서로 연다.
+fn with_resources(run: &str) -> Opened {
+    let paragraph =
+        format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">{run}</hp:run></hp:p>"#);
+    let extra = [
+        ("BinData/a.png", "그림"),
+        ("BinData/ole1.ole", "저장소"),
+        ("Chart/chart1.xml", CHART),
+    ];
+    read(&package_from(&section(&[&paragraph]), IMAGES, &extra)).unwrap()
+}
+
+fn control_of(opened: &Opened) -> Arc<Control> {
+    let (_, control) = paragraph(&opened.document, 0).controls().next().unwrap();
+    control.clone()
+}
+
+fn shape(element: &str) -> Shape {
+    match control_of(&with_resources(element)).object.as_deref() {
+        Some(Object::Shape(shape)) => shape.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn point(x: i32, y: i32) -> Point {
+    Point {
+        x: HwpUnit(x),
+        y: HwpUnit(y),
+    }
+}
+
+fn joint(at: Point, shape: u32, site: u32) -> Joint {
+    Joint {
+        at,
+        to: Some(Link { shape, site }),
+    }
+}
+
+fn passing(x: i32, y: i32, kind: u16) -> ControlPoint {
+    ControlPoint { at: point(x, y), kind }
+}
+
+fn size(width: i32, height: i32) -> Size {
+    Size {
+        width: HwpUnit(width),
+        height: HwpUnit(height),
+    }
+}
+
+const RED: Color = Color {
+    red: 0xFF,
+    green: 0x10,
+    blue: 0x20,
+};
+
+/// 개체 요소가 함께 갖는 것. 지금 너비는 비워 두었다.
+const BODY: &str = r#"<hp:offset x="0" y="0"/><hp:orgSz width="400" height="300"/><hp:curSz width="0" height="40"/><hp:flip horizontal="1" vertical="0"/><hp:rotationInfo angle="90" centerX="125" centerY="20" rotateimage="1"/><hp:renderingInfo><hc:transMatrix e1="1" e2="0" e3="10" e4="0" e5="1" e6="20"/><hc:scaMatrix e1="2" e2="0" e3="0" e4="0" e5="3" e6="0"/><hc:rotMatrix e1="0" e2="-1" e3="100" e4="1" e5="0" e6="0"/><hc:scaMatrix e1="1" e2="0" e3="5" e4="0" e5="1" e6="0"/><hc:rotMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/></hp:renderingInfo>"#;
+
+#[test]
+fn 선과_채우기와_그림자와_행렬을_읽는다() {
+    let read = shape(&format!(
+        r##"<hp:line isReverseHV="1">{BODY}<hp:lineShape color="#FF1020" width="113" style="DASH" endCap="ROUND" headStyle="EMPTY_DIAMOND" tailStyle="CONCAVE_ARROW" headfill="0" tailfill="1" headSz="SMALL_LARGE" tailSz="LARGE_MEDIUM" outlineStyle="INNER" alpha="127"/><hc:fillBrush><hc:winBrush faceColor="#FFFF00" hatchColor="#000000" alpha="9"/></hc:fillBrush><hp:shadow type="PARELLEL_RIGHTBOTTOM" color="#FF1020" offsetX="-283" offsetY="283" alpha="5"/><hc:startPt x="1" y="2"/><hc:endPt x="100" y="50"/></hp:line>"##
+    ));
+    let line = ShapeKind::Line {
+        start: point(1, 2),
+        end: point(100, 50),
+        reversed: true,
+    };
+    assert_eq!(read.kind, line);
+    let expected = object::Line {
+        kind: LineKind::Dash,
+        width: HwpUnit(113),
+        color: RED,
+        cap: LineCap::Round,
+        alignment: LineAlignment::Inside,
+        start: Some(Arrow {
+            kind: ArrowKind::Diamond,
+            filled: false,
+            width: ArrowSize::Small,
+            length: ArrowSize::Large,
+        }),
+        end: Some(Arrow {
+            kind: ArrowKind::ConcaveArrow,
+            filled: true,
+            width: ArrowSize::Large,
+            length: ArrowSize::Medium,
+        }),
+        alpha: 127,
+    };
+    assert_eq!(read.line, Some(expected));
+    let solid = read.fill.solid.unwrap();
+    let yellow = Color {
+        red: 0xFF,
+        green: 0xFF,
+        blue: 0,
+    };
+    assert_eq!((solid.color, solid.alpha), (Some(yellow), 9));
+    let expected = Shadow {
+        kind: ShadowKind::Parallel(Corner::RightBottom),
+        color: RED,
+        x: HwpUnit(-283),
+        y: HwpUnit(283),
+        alpha: 5,
+    };
+    assert_eq!(read.shadow, Some(expected));
+    // 한글은 지금 크기가 처음과 같으면 0으로 적는다.
+    assert_eq!((read.original, read.current), (size(400, 300), size(400, 40)));
+    assert_eq!((read.flip.horizontal, read.flip.vertical), (true, false));
+    assert_eq!((read.rotation.degrees, read.rotation.center), (90, point(125, 20)));
+    // (1, 1) → 안에서 5를 옮겨 (6, 1) → 늘여 (12, 3) → 돌려 (97, 12) → 옮겨 (107, 32)
+    let at = read
+        .placing
+        .whole()
+        .transform()
+        .apply(drawing::Point { x: 1.0, y: 1.0 });
+    assert_eq!((at.x, at.y), (107.0, 32.0));
+}
+
+#[test]
+fn 도형마다의_모양을_읽는다() {
+    let kind = |name: &str, attributes: &str, own: &str| {
+        shape(&format!(
+            r#"<hp:{name} {attributes}><hp:orgSz width="400" height="300"/>{own}</hp:{name}>"#
+        ))
+        .kind
+    };
+    let corners = r#"<hc:pt0 x="0" y="0"/><hc:pt1 x="400" y="0"/><hc:pt2 x="400" y="300"/><hc:pt3 x="0" y="300"/>"#;
+    let rectangle = ShapeKind::Rectangle {
+        corners: [point(0, 0), point(400, 0), point(400, 300), point(0, 300)],
+        roundness: 20,
+    };
+    assert_eq!(kind("rect", r#"ratio="20""#, corners), rectangle);
+
+    let oval = r#"<hc:center x="200" y="150"/><hc:ax1 x="400" y="150"/><hc:ax2 x="200" y="0"/><hc:start1 x="400" y="150"/><hc:end1 x="200" y="300"/><hc:start2 x="7" y="7"/><hc:end2 x="8" y="8"/>"#;
+    let whole = |arc| ShapeKind::Ellipse {
+        center: point(200, 150),
+        axes: [point(400, 150), point(200, 0)],
+        arc,
+    };
+    assert_eq!(kind("ellipse", r#"hasArcPr="0" arcType="PIE""#, oval), whole(None));
+    let range = ArcRange {
+        kind: ArcKind::Pie,
+        start: point(400, 150),
+        end: point(200, 300),
+    };
+    assert_eq!(
+        kind("ellipse", r#"hasArcPr="1" arcType="PIE""#, oval),
+        whole(Some(range))
+    );
+    let expected = ShapeKind::Arc {
+        kind: ArcKind::Chord,
+        center: point(200, 150),
+        axes: [point(400, 150), point(200, 0)],
+    };
+    assert_eq!(kind("arc", r#"type="CHORD""#, oval), expected);
+
+    let polygon = r#"<hc:pt x="0" y="300"/><hc:pt x="200" y="0"/><hc:pt x="400" y="4294967295"/>"#;
+    let expected = ShapeKind::Polygon(vec![point(0, 300), point(200, 0), point(400, -1)]);
+    assert_eq!(kind("polygon", "", polygon), expected);
+
+    let curve = r#"<hp:seg type="CURVE" x1="0" y1="300" x2="200" y2="0"/><hp:seg type="LINE" x1="200" y1="0" x2="400" y2="300"/>"#;
+    let segment = |to, curved| Segment { to, curved };
+    let expected = ShapeKind::Curve {
+        start: point(0, 300),
+        segments: vec![segment(point(200, 0), true), segment(point(400, 300), false)],
+    };
+    assert_eq!(kind("curve", "", curve), expected);
+
+    let connector = r#"<hp:startPt x="0" y="0" subjectIDRef="11" subjectIdx="1"/><hp:endPt x="400" y="300" subjectIDRef="12" subjectIdx="3"/><hp:controlPoints><hp:point x="0" y="0" type="3"/><hp:point x="200" y="0" type="2"/><hp:point x="400" y="300" type="26"/></hp:controlPoints>"#;
+    let expected = |route| ShapeKind::Connector {
+        start: joint(point(0, 0), 11, 1),
+        end: joint(point(400, 300), 12, 3),
+        route,
+        points: vec![passing(0, 0, 3), passing(200, 0, 2), passing(400, 300, 26)],
+    };
+    for (name, route) in [
+        ("STRAIGHT_BOTH", Route::Straight),
+        ("STROKE_ONEWAY", Route::Bent),
+        ("ARC_NOARROW", Route::Curved),
+    ] {
+        let attributes = format!(r#"type="{name}""#);
+        assert_eq!(kind("connectLine", &attributes, connector), expected(route));
+    }
+}
+
+#[test]
+fn 그림을_읽는다() {
+    let read = |own: &str| {
+        shape(&format!(
+            r##"<hp:pic>{BODY}<hp:lineShape color="#FF1020" width="28" style="SOLID" endCap="FLAT" alpha="5"/>{own}</hp:pic>"##
+        ))
+    };
+    let whole = read(
+        r#"<hp:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="400" y="0"/><hc:pt2 x="400" y="300"/><hc:pt3 x="0" y="300"/></hp:imgRect><hp:imgClip left="75" right="7500" top="150" bottom="6000"/><hp:inMargin left="1" right="2" top="3" bottom="4"/><hp:imgDim dimwidth="15000" dimheight="12000"/><hc:img binaryItemIDRef="그림" bright="70" contrast="-50" effect="GRAY_SCALE" alpha="127"/>"#,
+    );
+    let expected = Picture {
+        image: Some(Image {
+            resource: ResourceId(1),
+            brightness: 70,
+            contrast: -50,
+            effect: ImageEffect::Grayscale,
+        }),
+        corners: [point(0, 0), point(400, 0), point(400, 300), point(0, 300)],
+        crop: Some(Crop {
+            left: HwpUnit(75),
+            top: HwpUnit(150),
+            right: HwpUnit(7500),
+            bottom: HwpUnit(6000),
+        }),
+        source: Some(size(15000, 12000)),
+        padding: Sides {
+            left: HwpUnit(1),
+            right: HwpUnit(2),
+            top: HwpUnit(3),
+            bottom: HwpUnit(4),
+        },
+        alpha: 127,
+        has_effects: false,
+    };
+    assert_eq!(whole.kind, ShapeKind::Picture(Box::new(expected)));
+    let line = whole.line.unwrap();
+    assert_eq!((line.width, line.color, line.alpha), (HwpUnit(28), RED, 5));
+
+    // 목록에 없는 그림, 남는 것이 없는 자르기, 0으로 적은 원본 크기
+    let odd = read(
+        r#"<hp:imgClip left="5" right="5" top="0" bottom="9"/><hp:imgDim dimwidth="0" dimheight="0"/><hc:img binaryItemIDRef="없음"/>"#,
+    );
+    assert_eq!(odd.kind, ShapeKind::Picture(Box::default()));
+}
+
+/// 차트의 새 자료는 목차에 없는 파트에 있고, 옛 한글이 읽을 OLE 개체가 다른 갈래에 있다.
+#[test]
+fn ole_개체와_차트를_읽는다() {
+    let ole = r##"<hp:ole objectType="EQUATION" binaryItemIDRef="ole1" hasMoniker="1" drawAspect="ICON" eqBaseLine="80"><hp:orgSz width="7200" height="7200"/><hc:extent x="22799" y="51299"/><hp:lineShape color="#000000" width="0" style="NONE"/></hp:ole>"##;
+    let expected = Embedded {
+        resource: Some(ResourceId(2)),
+        chart: None,
+        extent: size(22799, 51299),
+        kind: EmbeddedKind::Equation,
+        aspect: Aspect::Icon,
+        linked: true,
+        baseline: Some(79),
+    };
+    let read = shape(ole);
+    assert_eq!(read.kind, ShapeKind::Embedded(Box::new(expected.clone())));
+    assert_eq!(read.line, None);
+
+    let chart = r#"<hp:chart chartIDRef="Chart/chart1.xml"><hp:sz width="100" height="200"/></hp:chart>"#;
+    let opened = with_resources(&format!(
+        "<hp:switch><hp:case>{chart}</hp:case><hp:default>{ole}</hp:default></hp:switch>"
+    ));
+    let control = control_of(&opened);
+    let Some(Object::Shape(read)) = control.object.as_deref() else {
+        panic!()
+    };
+    let both = Embedded {
+        chart: Some(ResourceId(3)),
+        ..expected
+    };
+    assert_eq!(read.kind, ShapeKind::Embedded(Box::new(both)));
+    assert_eq!(read.original, size(7200, 7200));
+    let data = opened.document.resources.get(3).map(|own| own.data.clone());
+    let Some(ResourceData::Stored(token)) = data else {
+        panic!()
+    };
+    assert_eq!(opened.source.resource(token).as_deref(), Some(CHART.as_bytes()));
+
+    let ShapeKind::Embedded(alone) = shape(chart).kind else {
+        panic!()
+    };
+    assert_eq!((alone.resource, alone.chart), (None, Some(ResourceId(3))));
+}
+
+#[test]
+fn 묶음_안의_글상자가_글의_목록을_가리킨다() {
+    let paragraph = |text: &str| format!(r#"<hp:p id="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#);
+    let run = format!(
+        r#"<hp:container><hp:caption side="TOP"><hp:subList>{}</hp:subList></hp:caption><hp:orgSz width="9" height="9"/><hp:rect ratio="0"><hp:orgSz width="4" height="3"/><hp:drawText lastWidth="380"><hp:subList textDirection="VERTICALALL" lineWrap="SQUEEZE" vertAlign="CENTER">{}</hp:subList><hp:textMargin left="1" right="2" top="3" bottom="4"/></hp:drawText></hp:rect><hp:container><hp:orgSz width="9" height="9"/><hp:rect><hp:orgSz width="4" height="3"/><hp:drawText><hp:subList>{}</hp:subList></hp:drawText></hp:rect></hp:container></hp:container>"#,
+        paragraph("캡션"),
+        paragraph("첫째"),
+        paragraph("둘째")
+    );
+    let control = control_of(&with_resources(&run));
+    let Some(Object::Shape(read)) = control.object.as_deref() else {
+        panic!()
+    };
+    let ShapeKind::Group(children) = &read.kind else {
+        panic!()
+    };
+    let ShapeKind::Group(inner) = &children[1].kind else {
+        panic!()
+    };
+    let boxes = [children[0].text.unwrap(), inner[0].text.unwrap()];
+    let texts = boxes.map(|own| control.lists[own.list.unwrap()].paragraphs[0].plain_text());
+    assert_eq!(texts, ["첫째", "둘째"]);
+    let expected = TextBox {
+        list: Some(0),
+        margin: Sides {
+            left: HwpUnit(1),
+            right: HwpUnit(2),
+            top: HwpUnit(3),
+            bottom: HwpUnit(4),
+        },
+        width: HwpUnit(380),
+        vertical_alignment: CellAlignment::Center,
+        direction: TextDirection::VerticalUpright,
+        wrap: Wrap::Squeeze,
+    };
+    assert_eq!(boxes[0], expected);
+    assert_eq!(boxes[1].margin, TextBox::MARGIN);
+}
+
+#[test]
+fn 수식을_읽는다() {
+    let read = |element: &str| match control_of(&with_resources(element)).object.as_deref() {
+        Some(Object::Equation(own)) => own.clone(),
+        other => panic!("{other:?}"),
+    };
+    let expected = Equation {
+        script: "a over b\n+가 < c".into(),
+        size: HwpUnit(1100),
+        color: RED,
+        baseline: 71,
+        whole_line: true,
+        version: "Equation Version 60".into(),
+        font: "HYhwpEQ".into(),
+    };
+    let whole = "<hp:equation version=\"Equation Version 60\" baseLine=\"71\" textColor=\"#FF1020\" baseUnit=\"1100\" lineMode=\"LINE\" font=\"HYhwpEQ\"><hp:script>a over b\r\n+가 &lt; c</hp:script></hp:equation>";
+    assert_eq!(read(whole), expected);
+    let empty = read("<hp:equation/>");
+    assert_eq!(
+        (empty.script.as_str(), empty.color, empty.whole_line),
+        ("", Color::BLACK, false)
+    );
+}
+
+#[test]
+fn 깨진_개체는_모르는_것이나_기본값이_된다() {
+    let sized = r#"<hp:orgSz width="4" height="3"/>"#;
+    assert_eq!(
+        shape(&format!("<hp:textart>{sized}</hp:textart>")).kind,
+        ShapeKind::Unknown
+    );
+    let strange = shape(&format!(
+        r#"<hp:rect ratio="300">{sized}<hp:renderingInfo><hc:transMatrix e1="NaN" e5="1"/><hc:scaMatrix e1="inf" e5="1"/></hp:renderingInfo><hp:lineShape style="?" width="-5"/><hp:shadow type="?"/></hp:rect>"#
+    ));
+    assert_eq!(
+        (strange.placing, strange.line, strange.shadow),
+        (Placing::default(), None, None)
+    );
+    assert_eq!(shape(&format!("<hp:curve>{sized}</hp:curve>")).kind, ShapeKind::Unknown);
+
+    // 한도를 넘는 안쪽 묶음은 모르는 것이다.
+    let open = format!("<hp:container>{sized}");
+    let deep = open.repeat(200) + &"</hp:container>".repeat(200);
+    let mut inner = &shape(&deep);
+    let mut depth = 0;
+    while let ShapeKind::Group(children) = &inner.kind {
+        inner = &children[0];
+        depth += 1;
+    }
+    assert_eq!((depth, &inner.kind), (DEEPEST, &ShapeKind::Unknown));
+}
+
+#[test]
+fn 바뀐_개체의_내용은_잃었다고_말하고_그대로면_파트가_같다() {
+    let opened = with_resources(&format!(
+        r#"<hp:pic>{BODY}<hc:img binaryItemIDRef="그림"/></hp:pic><hp:switch><hp:case><hp:chart chartIDRef="Chart/chart1.xml"/></hp:case></hp:switch>"#
+    ));
+    let (same, report) = save(&opened, &opened.document, &SettledLayout::default());
+    assert!(report.lost.is_empty());
+    assert_eq!(part(&same, "Chart/chart1.xml"), CHART);
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |paragraph| {
+        let own = paragraph.control_mut(0).unwrap();
+        let Some(Object::Shape(shape)) = own.object.as_deref_mut() else {
+            panic!()
+        };
+        shape.flip.vertical = true;
+    });
+    let (changed, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, ["구역 1 문단 1: 바뀐 개체의 내용"]);
+    assert_eq!(
+        part(&same, "Contents/section0.xml"),
+        part(&changed, "Contents/section0.xml")
+    );
+}
+
+/// 차트의 자료가 그림의 목록 뒤에 있어도, 새로 넣은 그림은 자기 번호로 가리켜진다.
+#[test]
+fn 차트가_있는_문서에_그림을_더할_수_있다() {
+    let opened = with_resources("<hp:t>글</hp:t>");
+    let mut document = opened.document.clone();
+    let id = Arc::make_mut(&mut document.resources).push(Resource {
+        extension: "png".into(),
+        data: ResourceData::New(b"new"[..].into()),
+    });
+    let mut fill = BorderFill::default();
+    fill.fill.image = Some(ImageFill {
+        image: Image {
+            resource: ResourceId(id),
+            brightness: 0,
+            contrast: 0,
+            effect: ImageEffect::Original,
+        },
+        alpha: 0,
+        mode: 0,
+    });
+    Arc::make_mut(&mut document.styles).border_fills.push(fill);
+    let (file, report) = save(&opened, &document, &SettledLayout::default());
+    assert!(report.lost.is_empty(), "{:?}", report.lost);
+    let again = read(&file).unwrap();
+    let fills = again.document.styles.border_fills.as_slice();
+    let image = fills.last().unwrap().fill.image.unwrap().image;
+    let Some(ResourceData::Stored(token)) = again
+        .document
+        .resources
+        .get(image.resource.0)
+        .map(|own| own.data.clone())
+    else {
+        panic!()
+    };
+    assert_eq!(again.source.resource(token).as_deref(), Some(&b"new"[..]));
+}
+
+#[test]
+fn 지금_크기의_0은_줄인_배율이_0일_때만_정말_0이다() {
+    // `task1725/text_footnote_tail_overpagination`의 수평선이 이렇게 적혀 있고 hwp에는 (3900, 0)이다.
+    let line = |sy: &str| {
+        shape(&format!(
+            r#"<hp:line><hp:orgSz width="100" height="100"/><hp:curSz width="3900" height="0"/><hp:renderingInfo><hc:transMatrix e1="1" e5="1"/><hc:scaMatrix e1="39" e5="{sy}"/><hc:rotMatrix e1="1" e5="1"/></hp:renderingInfo></hp:line>"#
+        ))
+        .current
+    };
+    assert_eq!(line("0"), size(3900, 0));
+    assert_eq!(line("1"), size(3900, 100));
+}
+
+#[test]
+fn 고유_번호와_효과가_있다는_것을_읽는다() {
+    let picture = shape(
+        r#"<hp:pic instid="99"><hp:orgSz width="4" height="3"/><hp:effects><hp:softEdge radius="1000"/></hp:effects></hp:pic>"#,
+    );
+    let ShapeKind::Picture(own) = picture.kind else {
+        panic!()
+    };
+    assert_eq!((picture.id, own.has_effects), (99, true));
 }

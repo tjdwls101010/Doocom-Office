@@ -154,7 +154,7 @@ fn diagonal(element: &Element) -> Diagonal {
     }
 }
 
-fn fill(element: &Element, names: &ResourceNames) -> Fill {
+pub fn fill(element: &Element, names: &ResourceNames) -> Fill {
     let image = element.child("imgBrush").and_then(|brush| {
         let picture = brush.child("img")?;
         Some(ImageFill {
@@ -171,7 +171,7 @@ fn fill(element: &Element, names: &ResourceNames) -> Fill {
 }
 
 /// 한글은 0에서 255까지의 정수로 적는다. 소수로 적은 것은 1을 다 비치는 것으로 센 값이다.
-fn alpha(element: &Element) -> u8 {
+pub fn alpha(element: &Element) -> u8 {
     let text = element.attribute("alpha").unwrap_or_default();
     let scale = if text.contains('.') { 255.0 } else { 1.0 };
     text.parse::<f32>().map_or(0, |value| (value * scale).round() as u8)
@@ -214,7 +214,7 @@ pub enum ResourceNames {
 
 impl ResourceNames {
     /// 목록에 없는 이름이면 그릴 것이 없으므로 `None`이다.
-    fn id(&self, name: &str) -> Option<ResourceId> {
+    pub fn id(&self, name: &str) -> Option<ResourceId> {
         match self {
             ResourceNames::Numbered => {
                 let digits = name.trim_start_matches(|c: char| !c.is_ascii_digit());

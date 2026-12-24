@@ -12,6 +12,7 @@ mod paragraph;
 mod section;
 mod setting;
 mod setup;
+mod shape;
 mod table;
 mod validate;
 mod xml;

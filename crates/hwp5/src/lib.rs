@@ -8,6 +8,7 @@ mod blank;
 mod cipher;
 mod container;
 mod docinfo;
+mod equation;
 mod frame;
 mod information;
 mod paragraph;
@@ -16,6 +17,7 @@ mod record;
 mod section;
 mod setting;
 mod setup;
+mod shape;
 mod table;
 mod validate;
 

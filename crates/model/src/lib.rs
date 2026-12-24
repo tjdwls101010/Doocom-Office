@@ -7,6 +7,7 @@ pub mod document;
 pub mod frame;
 pub mod information;
 pub mod number;
+pub mod object;
 pub mod paragraph;
 pub mod position;
 pub mod protection;
