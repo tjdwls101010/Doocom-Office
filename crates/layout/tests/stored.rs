@@ -524,3 +524,21 @@ fn 앞_문단과_같은_높이의_문단은_개체를_거느릴_때만_새_쪽�
     let mut layouter = forms.layouter();
     assert_eq!(layouter.layout(&forms.document, None).iter().len(), 2);
 }
+
+#[test]
+fn 좁은_문단_뒤에_깊이_들여_쓴_문단이_새_쪽이면_새_쪽이다() {
+    // 앞 문단은 왼쪽 4000까지만 쓰고, 뒤 문단은 4000부터 쓴다. 한 문단의 줄이었으면 그림 양옆으로 나뉜 것으로 볼 자리다.
+    let half = |left| Line {
+        left: HwpUnit(left),
+        width: HwpUnit(4000),
+        ..stored_line()
+    };
+    let separate = Sample::new()
+        .paragraph_with("가", vec![half(0)], |_| {})
+        .paragraph_with("나", vec![half(4000)], |_| {});
+    assert_eq!(separate.layout().iter().len(), 2);
+    let mut second = half(4000);
+    second.start = 1;
+    let beside = Sample::new().paragraph_with("가나", vec![half(0), second], |_| {});
+    assert_eq!(beside.layout().iter().len(), 1);
+}

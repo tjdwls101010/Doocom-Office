@@ -321,7 +321,15 @@ impl Layouter {
         );
         let known = if above.path == item.path {
             // 한 문단 안에서는 줄 전체가 연 순간의 것이거나 전부 새것이다.
-            let inside = || gap_or_break(&above_line, &line, own_gap(&above_line, None, styles), false, limit);
+            let inside = || {
+                gap_or_break(
+                    &above_line,
+                    &line,
+                    own_gap(&above_line, None, styles),
+                    Follows::Line,
+                    limit,
+                )
+            };
             item.as_opened.then(inside)
         } else {
             self.known_between(&items[..index], item, styles, limit)
@@ -343,17 +351,16 @@ impl Layouter {
         let top = before.top + gap;
         let fits = top + line.height <= limit;
         // 이 자리에 놓고 저장하면 다시 열 때 새 쪽으로 읽히는가
+        let follows = match before.item == index {
+            true => Follows::Line,
+            false => Follows::paragraph(&item.paragraph),
+        };
         let reads_as_new_page = |top| {
             let placed_above = Line {
                 top: before.top,
                 ..above_line
             };
-            turns_page(
-                &placed_above,
-                &Line { top, ..line },
-                ours,
-                before.item != index && has_objects(&item.paragraph),
-            )
+            turns_page(&placed_above, &Line { top, ..line }, ours, follows)
         };
         let keeps_place = item.as_opened && matches!(known, Some(Known::PageBreak { .. }));
         let page_top = if keeps_place && reads_as_new_page(line.top) {
@@ -391,7 +398,7 @@ impl Layouter {
         }
         let (last, first) = (upper.lines.last()?, lower.lines.first()?);
         let ours = own_gap(last, Some((&upper.paragraph, &lower.paragraph)), styles);
-        let known = gap_or_break(last, first, ours, has_objects(&lower.paragraph), limit);
+        let known = gap_or_break(last, first, ours, Follows::paragraph(&lower.paragraph), limit);
         let object_above = has_objects(&upper.paragraph);
         let keeps = match (&known, nearest, own) {
             (_, Some(_), Some(_)) => true,
@@ -457,8 +464,8 @@ enum Known {
 type Between<'a> = Option<(&'a Arc<Paragraph>, &'a Arc<Paragraph>)>;
 
 /// 연 순간의 이웃한 두 줄 사이. `limit`은 쪽에 줄이 들어갈 수 있는 아래쪽 끝이다.
-fn gap_or_break(above: &Line, below: &Line, ours: HwpUnit, brings_object: bool, limit: HwpUnit) -> Known {
-    if turns_page(above, below, ours, brings_object) {
+fn gap_or_break(above: &Line, below: &Line, ours: HwpUnit, follows: Follows, limit: HwpUnit) -> Known {
+    if turns_page(above, below, ours, follows) {
         return Known::PageBreak {
             fits_by_our_rule: above.top + ours + below.height <= limit,
         };
@@ -471,10 +478,35 @@ fn gap_or_break(above: &Line, below: &Line, ours: HwpUnit, brings_object: bool, 
 
 /// 규칙 "쪽 되돌림": 저장된 두 줄 사이에서 쪽이 바뀌는가. 파일에는 쪽이 어디서 바뀌는지 적혀 있지 않아 줄의 자리로 안다.
 ///
-/// 위로 돌아가면 새 쪽이다. 높이가 같을 때는 대개 이어진 줄이다. 그림 양옆으로 나뉜 줄, 간격이 없어 겹친 줄, 쪽 끝에서 넘치는 빈 문단이 앞줄과 같은 자리에 적힌다. 둘 다 쪽의 맨 위에 있거나, 뒤가 개체를 거느린 다른 문단(`brings_object`)이면 새 쪽이다.
-fn turns_page(above: &Line, below: &Line, ours: HwpUnit, brings_object: bool) -> bool {
-    let level = below.top == above.top && !is_beside(above, below) && ours > HwpUnit::ZERO;
-    below.top < above.top || level && (brings_object || below.top == HwpUnit::ZERO)
+/// 위로 돌아가면 새 쪽이다. 높이가 같을 때는 대개 이어진 줄이다. 간격이 없어 겹친 줄, 쪽 끝에서 넘치는 빈 문단이 앞줄과 같은 자리에 적히고, 한 문단의 줄은 그림 양옆으로 나뉘기도 한다. 둘 다 쪽의 맨 위에 있거나, 뒤가 개체를 거느린 다른 문단이면 새 쪽이다.
+fn turns_page(above: &Line, below: &Line, ours: HwpUnit, follows: Follows) -> bool {
+    let at_top = below.top == HwpUnit::ZERO;
+    let level_turn = match follows {
+        Follows::Line => at_top && !is_beside(above, below),
+        Follows::Paragraph => at_top,
+        Follows::ParagraphWithObject => true,
+    };
+    below.top < above.top || below.top == above.top && ours > HwpUnit::ZERO && level_turn
+}
+
+/// 줄이 앞줄과 어떤 사이인가
+#[derive(Clone, Copy)]
+enum Follows {
+    /// 같은 문단
+    Line,
+    Paragraph,
+    /// 표나 그림을 거느린 다른 문단
+    ParagraphWithObject,
+}
+
+impl Follows {
+    fn paragraph(paragraph: &Paragraph) -> Self {
+        if has_objects(paragraph) {
+            Follows::ParagraphWithObject
+        } else {
+            Follows::Paragraph
+        }
+    }
 }
 
 fn has_objects(paragraph: &Paragraph) -> bool {
