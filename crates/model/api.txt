@@ -1,0 +1,60 @@
+const paragraph::FIXED_SPACE
+const paragraph::HYPHEN
+const paragraph::LINE_BREAK
+const paragraph::NO_BREAK_SPACE
+const paragraph::OBJECT
+const paragraph::TAB
+const style::Script::ALL
+enum paragraph::ControlKind { SectionStart, Columns, Table, Shape, Equation, HeaderFooter, Note, Number, PageNumber, Bookmark, FieldBegin, FieldEnd, Form, Mark, Other }
+enum paragraph::Inline { Tab, Control }
+enum style::Alignment { Justify, Left, Right, Center, Distribute, DistributeWords }
+enum style::BreakUnit { Word, Character }
+enum style::LineSpacing { Percent, Fixed, BetweenLines, AtLeast }
+enum style::Script { Hangul, Latin, Hanja, Japanese, Other, Symbol, User }
+fn document::Document::paragraph
+fn document::Document::paragraphs
+fn paragraph::Paragraph::append
+fn paragraph::Paragraph::inline_index
+fn paragraph::Paragraph::inlines
+fn paragraph::Paragraph::insert_inline
+fn paragraph::Paragraph::insert_text
+fn paragraph::Paragraph::is_boundary
+fn paragraph::Paragraph::is_empty
+fn paragraph::Paragraph::len
+fn paragraph::Paragraph::new
+fn paragraph::Paragraph::plain_text
+fn paragraph::Paragraph::remove
+fn paragraph::Paragraph::set_end_shape
+fn paragraph::Paragraph::set_shape
+fn paragraph::Paragraph::shape_at
+fn paragraph::Paragraph::shapes
+fn paragraph::Paragraph::split_off
+fn paragraph::Paragraph::units
+fn paragraph::has_inline
+fn save::Inventory::add
+fn source_token::SourceTokens::issue
+fn source_token::SourceTokens::new
+fn style::Styles::char_shape
+fn style::Styles::para_shape
+struct document::Document { sections, styles }
+struct document::PageSetup { width, height, left, right, top, bottom, header, footer, gutter }
+struct document::Section { page, paragraphs, source }
+struct paragraph::Breaks { section, columns, page, column }
+struct paragraph::Control { kind, source }
+struct paragraph::Paragraph { para_shape, style, breaks, source }
+struct paragraph::ShapeRun { start, shape }
+struct paragraph::Tab { width, leader, kind }
+struct position::ParagraphPath { section, paragraph }
+struct position::Position { path, offset }
+struct save::Inventory { items }
+struct save::SaveReport { preserved, rewritten, removed, lost }
+struct source_token::SourceToken
+struct source_token::SourceTokens
+struct stored_layout::Line { start, top, height, text_height, baseline, spacing, left, width, flags }
+struct stored_layout::SettledLayout { lines }
+struct stored_layout::StoredLayout { opened, lines }
+struct style::CharShape { font, size, ratio, spacing, relative_size, offset, bold, italic, color }
+struct style::FontFace { name }
+struct style::ParaShape { alignment, indent, margin_left, margin_right, space_before, space_after, line_spacing, hangul_break, condense }
+struct style::PerScript { 0 }
+struct style::Styles { fonts, char_shapes, para_shapes }

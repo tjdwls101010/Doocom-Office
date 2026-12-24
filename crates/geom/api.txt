@@ -1,0 +1,7 @@
+const color::Color::BLACK
+const unit::HwpUnit::PER_INCH
+const unit::HwpUnit::PER_POINT
+const unit::HwpUnit::ZERO
+fn unit::HwpUnit::to_points
+struct color::Color { red, green, blue }
+struct unit::HwpUnit { 0 }

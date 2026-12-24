@@ -1,1 +1,11 @@
-//! L1. 문서 구조. 파일 형식·조판·화면을 모른다. 문단은 `Arc`로 공유하고, 글자는 UTF-16 위치로 세며, 컨트롤은 글자 자리 하나를 차지한다.
+//! L1. 문서 구조. 파일 형식·조판·화면을 모른다.
+//!
+//! 문단은 `Arc`로 공유한다. 되돌리기 기록이 문서 전체를 복사하지 않고도 옛 상태를 그대로 들고 있을 수 있다.
+
+pub mod document;
+pub mod paragraph;
+pub mod position;
+pub mod save;
+pub mod source_token;
+pub mod stored_layout;
+pub mod style;
