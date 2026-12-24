@@ -34,6 +34,7 @@ fn Session::set_composing
 fn Session::summary
 fn Session::text
 fn Session::to_bytes
+fn Session::type_over
 fn Session::type_text
 fn Session::undo
 fn commands

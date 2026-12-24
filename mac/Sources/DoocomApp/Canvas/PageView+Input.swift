@@ -31,8 +31,11 @@ extension PageView: @preconcurrency NSTextInputClient {
     public func insertText(_ string: Any, replacementRange: NSRange) {
         let text = plain(string)
         perform {
-            select(replacementRange)
-            try session.type(text, at: now)
+            if isElsewhere(replacementRange) {
+                try session.type(text, over: replacementRange, at: now)
+            } else {
+                try session.type(text, at: now)
+            }
         }
     }
 
@@ -55,8 +58,12 @@ extension PageView: @preconcurrency NSTextInputClient {
 
     /// 입력기가 이미 있는 글을 바꾸려 할 때(한자 변환 등) 그 범위를 고른다. 조합 중이면 바꿀 것은 조합 중인 글자뿐이다.
     private func select(_ range: NSRange) {
-        guard range.location != NSNotFound, !hasMarkedText(), range != session.paragraphSelection else { return }
-        session.selectInParagraph(range)
+        if isElsewhere(range) { session.selectInParagraph(range) }
+    }
+
+    /// 입력기가 지금 고른 곳이 아닌 다른 곳을 가리키는가
+    private func isElsewhere(_ range: NSRange) -> Bool {
+        range.location != NSNotFound && !hasMarkedText() && range != session.paragraphSelection
     }
 
     private func plain(_ string: Any) -> String {

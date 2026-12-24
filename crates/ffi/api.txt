@@ -24,6 +24,7 @@ fn doocom_selection_rects
 fn doocom_set_composing
 fn doocom_state
 fn doocom_string_free
+fn doocom_type_over
 fn doocom_type_text
 fn doocom_undo
 struct DoocomPlace { page, rect }

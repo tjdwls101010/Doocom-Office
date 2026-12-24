@@ -11,7 +11,8 @@ mod view;
 
 pub use editing::{
     DoocomMotion, doocom_commit_composing, doocom_composing_length, doocom_delete, doocom_move, doocom_move_to_point,
-    doocom_redo, doocom_select_all, doocom_select_in_paragraph, doocom_set_composing, doocom_type_text, doocom_undo,
+    doocom_redo, doocom_select_all, doocom_select_in_paragraph, doocom_set_composing, doocom_type_over,
+    doocom_type_text, doocom_undo,
 };
 pub use session::{
     DoocomSaved, DoocomSession, doocom_abi_version, doocom_brand, doocom_close, doocom_command, doocom_open,
