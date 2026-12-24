@@ -2,6 +2,7 @@ use crate::{
     position::{ParagraphPath, Position},
     source_token::SourceToken,
     style::{CharShapeId, ParaShapeId, StyleId},
+    table::Table,
 };
 use doocom_geom::unit::HwpUnit;
 use std::{ops::Range, sync::Arc};
@@ -77,6 +78,8 @@ pub struct Control {
     pub source: Option<SourceToken>,
     /// 안에 든 문단 목록들. `ParagraphPath`는 이 순번으로 안을 가리킨다. 표는 칸이 앞에서부터이고 캡션이 맨 뒤다.
     pub lists: Vec<List>,
+    /// 표면 그 틀. 틀을 읽지 못한 표는 `None`이고 글만 다룬다.
+    pub table: Option<Box<Table>>,
 }
 
 /// 컨트롤 안의 문단 목록 하나
@@ -166,6 +169,7 @@ impl Paragraph {
         let same = |(a, b): (&Inline, &Inline)| match (a, b) {
             (Inline::Control(a), Inline::Control(b)) => {
                 (a.kind, a.pair, a.source, a.lists.len()) == (b.kind, b.pair, b.source, b.lists.len())
+                    && a.table == b.table
             }
             (a, b) => a == b,
         };

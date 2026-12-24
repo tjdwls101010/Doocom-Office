@@ -7,6 +7,7 @@ mod header;
 mod package;
 mod paragraph;
 mod section;
+mod table;
 mod xml;
 
 pub use header::{read_styles, write_styles};

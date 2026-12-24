@@ -36,6 +36,9 @@ enum style::TextOffset { Percent, Length }
 enum style::UnderlinePlace { Below, Center, Above }
 enum style::VerticalAlignment { Baseline, Top, Center, Bottom }
 enum style::Wrap { Break, Squeeze, Overflow }
+enum table::CellAlignment { Top, Center, Bottom }
+enum table::TableBreak { None, BetweenCells, InsideCells }
+enum table::TextDirection { Horizontal, Vertical, VerticalUpright }
 fn document::Document::every_paragraph
 fn document::Document::paragraph
 fn document::Document::paragraphs
@@ -93,11 +96,12 @@ fn style::Styles::char_shape
 fn style::Styles::differences
 fn style::Styles::length
 fn style::Styles::para_shape
+fn table::Table::cell_at
 struct document::Document { sections, styles }
 struct document::PageSetup { width, height, left, right, top, bottom, header, footer, gutter }
 struct document::Section { page, outline, paragraphs, source }
 struct paragraph::Breaks { section, columns, page, column }
-struct paragraph::Control { kind, pair, source, lists }
+struct paragraph::Control { kind, pair, source, lists, table }
 struct paragraph::List { role, paragraphs }
 struct paragraph::Paragraph { para_shape, style, breaks, source }
 struct paragraph::ShapeRun { start, shape }
@@ -137,3 +141,7 @@ struct style::Styles { fonts, char_shapes, para_shapes, border_fills, tab_stops,
 struct style::TabStop { position, alignment, leader }
 struct style::TabStops { stops, auto_left, auto_right }
 struct style::Underline { place, kind, color }
+struct table::Cell { row, column, row_span, column_span, width, height, padding, own_padding, border_fill, vertical_alignment, wrap, direction, header, protected, editable }
+struct table::Sides { left, right, top, bottom }
+struct table::Table { rows, columns, cells, spacing, padding, border_fill, zones, page_break, repeat_header, fixed }
+struct table::Zone { first_row, first_column, last_row, last_column, border_fill }

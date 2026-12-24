@@ -11,8 +11,10 @@ use doocom_model::{
     save::SaveReport,
     stored_layout::{Line, SettledLayout},
     style::{
-        Alignment, BorderFill, BreakUnit, CharShapeId, FontFace, FontKind, LineSpacing, NamedStyle, Script, StyleId,
+        Alignment, BorderFill, BorderFillId, BreakUnit, CharShapeId, FontFace, FontKind, LineSpacing, NamedStyle,
+        Script, StyleId, Wrap,
     },
+    table::{Cell, CellAlignment, Sides, Table, TableBreak, TextDirection, Zone},
 };
 use std::{
     io::{Cursor, Read, Write},
@@ -1533,4 +1535,102 @@ fn 영역이_지나가는_고치지_않은_문단에도_영역을_적는다() {
             .count()
     };
     assert_eq!([marks(0), marks(1), marks(2)], [2, 2, 2]);
+}
+
+/// `hwpx`의 같은 시험과 같은 표다. 자리는 명세의 표 75와 80이고, 목록 머리의 위쪽 비트와 영역의 순서는 두 형식으로 저장한 문서에서 확인한 것이다.
+#[test]
+fn 표의_틀을_읽는다() {
+    let shorts = |values: &[u16]| units(values);
+    let header = |list: u32, own: u16, cell: &[u8]| {
+        let mut data = shorts(&[1]);
+        data.extend(words(&[list]));
+        data.extend(shorts(&[own]));
+        data.extend(cell);
+        record(72, 2, &data)
+    };
+    let cell = |at: [u16; 4], size: [u32; 2], padding: [u16; 4], border: u16| {
+        [shorts(&at), words(&size), shorts(&padding), shorts(&[border])].concat()
+    };
+    let frame = [
+        words(&[1 | 1 << 2 | 1 << 3]),
+        shorts(&[3, 3, 7, 5, 6, 7, 8]),
+        // 줄마다의 칸 수, 테두리, 영역 하나
+        shorts(&[2, 0, 0, 2, 1]),
+        shorts(&[1, 0, 2, 1, 9]),
+    ]
+    .concat();
+    let empty = || cell_paragraph(2, "", true, &[], &[]);
+    let table = [
+        record(71, 1, b" lbt"),
+        record(77, 2, &frame),
+        header(
+            2 << 16 | 1 << 19 | 2 << 21,
+            0b1111,
+            &cell([0, 0, 2, 3], [1000, 2000], [1, 2, 3, 4], 4),
+        ),
+        empty(),
+        header(1 << 21, 0, &cell([2, 0, 1, 1], [500, 600], [0; 4], 0)),
+        empty(),
+    ]
+    .concat();
+    let opened = open(&[cell_paragraph(0, "뒤", true, &table, &control(11, b"tbl "))]);
+    let (_, control) = paragraph(&opened.document, 0).controls().next().unwrap();
+    assert_eq!(control.table.as_deref(), Some(&expected_table()));
+}
+
+fn expected_table() -> Table {
+    let sides = |values: [i32; 4]| {
+        let [left, right, top, bottom] = values.map(HwpUnit);
+        Sides {
+            left,
+            right,
+            top,
+            bottom,
+        }
+    };
+    Table {
+        rows: 3,
+        columns: 3,
+        cells: vec![
+            Cell {
+                row: 0,
+                column: 0,
+                row_span: 3,
+                column_span: 2,
+                width: HwpUnit(1000),
+                height: HwpUnit(2000),
+                padding: sides([1, 2, 3, 4]),
+                own_padding: true,
+                border_fill: Some(BorderFillId(4)),
+                vertical_alignment: CellAlignment::Bottom,
+                wrap: Wrap::Squeeze,
+                direction: TextDirection::VerticalUpright,
+                header: true,
+                protected: true,
+                editable: true,
+            },
+            Cell {
+                column: 2,
+                row_span: 1,
+                column_span: 1,
+                width: HwpUnit(500),
+                height: HwpUnit(600),
+                vertical_alignment: CellAlignment::Center,
+                ..Cell::default()
+            },
+        ],
+        spacing: HwpUnit(7),
+        padding: sides([5, 6, 7, 8]),
+        border_fill: Some(BorderFillId(2)),
+        zones: vec![Zone {
+            first_row: 1,
+            first_column: 0,
+            last_row: 2,
+            last_column: 1,
+            border_fill: Some(BorderFillId(9)),
+        }],
+        page_break: TableBreak::BetweenCells,
+        repeat_header: true,
+        fixed: true,
+    }
 }

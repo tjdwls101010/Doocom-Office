@@ -10,7 +10,8 @@ use doocom_model::{
     position::ParagraphPath,
     save::SaveReport,
     stored_layout::{Line, SettledLayout},
-    style::{BreakUnit, CharShapeId, LineSpacing, Script},
+    style::{BorderFillId, BreakUnit, CharShapeId, LineSpacing, Script, Wrap},
+    table::{Cell, CellAlignment, Sides, Table, TableBreak, TextDirection, Zone},
 };
 use std::{
     io::{Cursor, Read, Write},
@@ -694,4 +695,108 @@ fn 속성이_지나가는_고치지_않은_문단에도_속성을_적는다() {
         part(&saved, "Contents/section0.xml").matches(r#"charTcId="4""#).count(),
         3
     );
+}
+
+#[test]
+fn 표의_틀을_읽는다() {
+    let cell = |attributes: &str, list: &str, rest: &str| {
+        format!(
+            r#"<hp:tc {attributes}><hp:subList {list}><hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"/></hp:p></hp:subList>{rest}</hp:tc>"#
+        )
+    };
+    let first = cell(
+        r#"header="1" hasMargin="1" protect="1" editable="1" borderFillIDRef="4""#,
+        r#"textDirection="VERTICALALL" lineWrap="SQUEEZE" vertAlign="BOTTOM""#,
+        r#"<hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="2" rowSpan="3"/><hp:cellSz width="1000" height="2000"/><hp:cellMargin left="1" right="2" top="3" bottom="4"/>"#,
+    );
+    let second = cell(
+        r#"header="0" hasMargin="0" protect="0" editable="0" borderFillIDRef="0""#,
+        r#"textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="CENTER""#,
+        r#"<hp:cellAddr colAddr="2" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="500" height="600"/>"#,
+    );
+    let xml = format!(
+        r#"<hp:p id="1" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:tbl pageBreak="TABLE" repeatHeader="1" rowCnt="3" colCnt="3" cellSpacing="7" borderFillIDRef="2" noAdjust="1"><hp:inMargin left="5" right="6" top="7" bottom="8"/><hp:cellzoneList><hp:cellzone startRowAddr="1" startColAddr="0" endRowAddr="2" endColAddr="1" borderFillIDRef="9"/></hp:cellzoneList><hp:tr>{first}{second}</hp:tr><hp:tr/><hp:tr/></hp:tbl></hp:run></hp:p>"#
+    );
+    let opened = open(&[&xml]);
+    let table = paragraph(&opened.document, 0)
+        .controls()
+        .next()
+        .unwrap()
+        .1
+        .table
+        .clone()
+        .unwrap();
+    assert_eq!(*table, expected_table());
+    // 칸과 글의 짝이 맞지 않으면 틀을 믿지 않고 글만 다룬다.
+    let broken = xml.replacen(
+        "<hp:subList textDirection=\"HORIZONTAL\"",
+        "<hp:other textDirection=\"HORIZONTAL\"",
+        1,
+    );
+    let end = broken.rfind("</hp:subList>").unwrap();
+    let broken = format!(
+        "{}</hp:other>{}",
+        &broken[..end],
+        &broken[end + "</hp:subList>".len()..]
+    );
+    let opened = open(&[&broken]);
+    let (_, control) = paragraph(&opened.document, 0).controls().next().unwrap();
+    assert_eq!((control.lists.len(), &control.table), (1, &None));
+}
+
+fn expected_table() -> Table {
+    let sides = |values: [i32; 4]| {
+        let [left, right, top, bottom] = values.map(HwpUnit);
+        Sides {
+            left,
+            right,
+            top,
+            bottom,
+        }
+    };
+    Table {
+        rows: 3,
+        columns: 3,
+        cells: vec![
+            Cell {
+                row: 0,
+                column: 0,
+                row_span: 3,
+                column_span: 2,
+                width: HwpUnit(1000),
+                height: HwpUnit(2000),
+                padding: sides([1, 2, 3, 4]),
+                own_padding: true,
+                border_fill: Some(BorderFillId(4)),
+                vertical_alignment: CellAlignment::Bottom,
+                wrap: Wrap::Squeeze,
+                direction: TextDirection::VerticalUpright,
+                header: true,
+                protected: true,
+                editable: true,
+            },
+            Cell {
+                column: 2,
+                row_span: 1,
+                column_span: 1,
+                width: HwpUnit(500),
+                height: HwpUnit(600),
+                vertical_alignment: CellAlignment::Center,
+                ..Cell::default()
+            },
+        ],
+        spacing: HwpUnit(7),
+        padding: sides([5, 6, 7, 8]),
+        border_fill: Some(BorderFillId(2)),
+        zones: vec![Zone {
+            first_row: 1,
+            first_column: 0,
+            last_row: 2,
+            last_column: 1,
+            border_fill: Some(BorderFillId(9)),
+        }],
+        page_break: TableBreak::BetweenCells,
+        repeat_header: true,
+        fixed: true,
+    }
 }

@@ -1,3 +1,4 @@
+use crate::table;
 use crate::xml::{Element, Node, escape_text, other_attributes, with_attribute};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -8,6 +9,7 @@ use doocom_model::{
     source_token::{SourceToken, SourceTokens},
     stored_layout::Line,
     style::{CharShapeId, ParaShapeId, StyleId},
+    table::Table,
 };
 use std::{collections::HashMap, fmt::Write, ops::Range, sync::Arc};
 
@@ -39,6 +41,8 @@ pub struct InlineSource {
     /// `RunSpan`과 `TextSpan`이 덧붙이는 속성. 적힌 그대로다.
     attributes: String,
     pub lists: Vec<ListSource>,
+    /// 읽은 그대로의 틀. 바뀌었는지 견주는 데 쓴다.
+    pub table: Option<Box<Table>>,
 }
 
 /// 컨트롤 안의 문단 목록 하나의 원본
@@ -186,6 +190,7 @@ impl Building<'_, '_> {
             range: element.range.clone(),
             attributes: String::new(),
             lists: vec![],
+            table: None,
         };
         self.reading.inlines.insert(token, source);
         token
@@ -230,15 +235,23 @@ impl Building<'_, '_> {
         let token = self.source(element, place);
         let pair = self.open.pair(element, token);
         let sources = self.lists(element);
-        let lists = sources.iter().map(|source| source.list.clone()).collect();
+        let lists: Vec<List> = sources.iter().map(|source| source.list.clone()).collect();
         if let Some(own) = self.reading.inlines.get_mut(&token) {
             own.lists = sources;
+        }
+        // 칸과 글 목록의 짝이 맞지 않는 깨진 표는 글만 다룬다.
+        let texts = lists.iter().filter(|list| list.role == ListRole::Cell).count();
+        let table = (element.name == "tbl").then(|| Box::new(table::read(element)));
+        let table = table.filter(|table| table.cells.len() == texts);
+        if let Some(own) = self.reading.inlines.get_mut(&token) {
+            own.table.clone_from(&table);
         }
         self.inline(Inline::Control(Arc::new(Control {
             kind: kind(&element.name),
             pair,
             source: Some(token),
             lists,
+            table,
         })));
     }
 
@@ -256,6 +269,7 @@ impl Building<'_, '_> {
                 range: element.range.clone(),
                 attributes: attributes.clone(),
                 lists: vec![],
+                table: None,
             };
             self.reading.inlines.insert(own, source);
             Inline::Control(Arc::new(Control {
@@ -263,6 +277,7 @@ impl Building<'_, '_> {
                 pair: Some(begin),
                 source: Some(own),
                 lists: vec![],
+                table: None,
             }))
         };
         let (first, last) = (mark(begin), mark(end));

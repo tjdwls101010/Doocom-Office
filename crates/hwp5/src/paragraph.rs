@@ -5,6 +5,7 @@ use crate::{
         CTRL_HEADER, LIST_HEADER, PARA_CHAR_SHAPE, PARA_HEADER, PARA_LINE_SEG, PARA_RANGE_TAG, PARA_TEXT, Record,
         TABLE, put, put_moved, spend, u16_at, u32_at, units, words,
     },
+    table,
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -15,6 +16,7 @@ use doocom_model::{
     source_token::{SourceToken, SourceTokens},
     stored_layout::Line,
     style::{CharShapeId, ParaShapeId, StyleId},
+    table::Table,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -68,6 +70,8 @@ pub struct InlineSource {
     pub level: u16,
     pub name: String,
     pub lists: Vec<ListSource>,
+    /// 읽은 그대로의 틀. 바뀌었는지 견주는 데 쓴다.
+    pub table: Option<Box<Table>>,
 }
 
 /// 컨트롤 안의 문단 목록 하나의 원본
@@ -458,6 +462,12 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
             Some(control) => lists_or_nothing(stream, control, &id, reading)?,
             None => vec![],
         };
+        let cells = sources.iter().filter(|source| source.list.role == ListRole::Cell);
+        let cells = cells.map(|source| &stream[source.header.clone()]);
+        let table = records.as_ref().filter(|_| id == *b"tbl " && !sources.is_empty());
+        let table = table
+            .and_then(|control| table::read(stream, control.records, cells))
+            .map(Box::new);
         let lists = sources.iter().map(|source| source.list.clone()).collect();
         let source = InlineSource {
             units: own.to_vec(),
@@ -465,6 +475,7 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
             records: records.map_or(end..end, |control| control.range),
             name: control_name(code, id),
             lists: sources,
+            table: table.clone(),
         };
         reading.inlines.insert(token, source);
         let kind = if code < 0x20 {
@@ -487,6 +498,7 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
                 pair,
                 source,
                 lists,
+                table,
             })),
             shape,
         );
@@ -620,6 +632,7 @@ fn range_marks(
             pair: Some(pair),
             source: Some(token),
             lists: vec![],
+            table: None,
         }))
     };
     let marks = marks.into_iter();

@@ -33,6 +33,7 @@ fn table() -> Inline {
         pair: None,
         source: None,
         lists: vec![],
+        table: None,
     }))
 }
 
