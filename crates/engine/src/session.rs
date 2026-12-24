@@ -11,7 +11,7 @@ use doocom_fonts::Fonts;
 use doocom_layout::{Caret, Composing, Layouter, PageLine, Pages, Spot};
 use doocom_model::{
     document::{Document, Section},
-    paragraph::{ControlKind, Inline, OBJECT, Paragraph},
+    paragraph::{ControlKind, Inline, OBJECT, Paragraph, storable},
     position::{ParagraphPath, Position},
     save::SaveReport,
     step::{Moved, Side, Step, map_through},
@@ -214,6 +214,8 @@ impl Session {
     ///
     /// 선택이 있으면 조합이 시작될 때 선택한 글을 지운다. 이 삭제는 뒤에 확정되는 글과 함께 되돌려진다.
     pub fn set_composing(&mut self, text: &str, when: Duration) -> Result<(), CommandError> {
+        // 확정할 때 빠질 글자를 세면 커서가 없는 자리를 가리킨다.
+        let text = &storable(text)[..];
         if !text.is_empty() && self.composing.is_none() {
             if self.selection().is_some() {
                 let typed = Typed {

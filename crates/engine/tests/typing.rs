@@ -385,3 +385,15 @@ fn 위아래로_거듭_가면_줄을_건너뛰지_않고_끝에_닿는다() {
     walk(Motion::DocumentStart);
     assert_eq!(walk(Motion::Down), [2_000.0, 3_600.0, 5_200.0]);
 }
+
+#[test]
+fn 담을_수_없는_글자는_조합_중에도_자리를_차지하지_않는다() {
+    let mut session = sample();
+    session.move_to(at(1, 3), false);
+    let place = session.caret_place().unwrap();
+    session.set_composing("\u{1}", ms(0)).unwrap();
+    assert_eq!(session.composing(), None);
+    assert_eq!(session.caret_place().unwrap(), place);
+    session.set_composing("\u{1}한", ms(0)).unwrap();
+    assert_eq!(session.composing(), Some("한"));
+}

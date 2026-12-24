@@ -36,6 +36,7 @@ fn paragraph::Paragraph::split_off
 fn paragraph::Paragraph::text_start
 fn paragraph::Paragraph::units
 fn paragraph::has_inline
+fn paragraph::storable
 fn position::ParagraphPath::body
 fn position::ParagraphPath::index
 fn position::ParagraphPath::inside

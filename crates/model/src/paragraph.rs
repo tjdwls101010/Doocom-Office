@@ -321,8 +321,16 @@ pub fn has_inline(unit: u16) -> bool {
     unit == OBJECT || unit == TAB
 }
 
+/// 문서에 담을 수 없는 글자를 뺀 글
+pub fn storable(text: &str) -> String {
+    text.chars()
+        .filter(|c| u16::try_from(*c as u32).is_err() || is_storable(*c as u16))
+        .collect()
+}
+
+/// XML 1.0은 제어 문자와 U+FFFE, U+FFFF를 금지해서, 그런 글자가 든 hwpx는 열리지 않는다.
 fn is_storable(unit: u16) -> bool {
-    unit != OBJECT && (unit >= 0x20 || unit == TAB || unit == LINE_BREAK)
+    !matches!(unit, OBJECT | 0xFFFE | 0xFFFF) && (unit >= 0x20 || unit == TAB || unit == LINE_BREAK)
 }
 
 fn is_high(unit: u16) -> bool {
