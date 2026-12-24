@@ -3,6 +3,7 @@
 //! 한글이 저장한 위치가 있으면 줄의 자리는 "저장값 + 우리 계산의 차이"다. 이웃한 두 줄의 간격을 저장값에서 얻고, 편집으로 새로 생긴 간격만 우리가 계산해서 잇는다. 우리 계산이 한글과 몇 단위 어긋나는 문서도 편집하는 순간 출렁이지 않는다.
 
 use crate::{
+    learned::learn,
     line_break::break_lines,
     measure::Measure,
     pages::{Page, PageLine, Pages},
@@ -15,7 +16,7 @@ use doocom_model::{
     position::{ParagraphPath, Position},
     source_token::SourceToken,
     stored_layout::{Line, SettledLayout, StoredLayout},
-    style::{CharShapeId, Styles},
+    style::{CharShapeId, Styles, Wrap},
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -77,6 +78,7 @@ impl Layouter {
             broken: HashMap::new(),
             limits: HashMap::new(),
         };
+        layouter.learn(&stored);
         let styles = &stored.opened.styles;
         for section in &stored.opened.sections {
             let column = column_width(&section.page);
@@ -125,6 +127,11 @@ impl Layouter {
         layouter
     }
 
+    /// 저장된 줄로 글꼴마다 어느 폭으로 재야 하는지 알아낸다.
+    pub fn learn(&mut self, stored: &StoredLayout) {
+        learn(&mut self.measure, stored);
+    }
+
     /// 한글이 만든 파일에도 높이가 0이거나 긴 문단이 한 줄로만 적힌 것이 있다. 한글은 이런 줄을 무시하고 다시 조판한다.
     fn believable(&mut self, paragraph: &Paragraph, lines: &[Line], styles: &Styles) -> bool {
         if lines.iter().any(|line| line.height <= HwpUnit::ZERO) {
@@ -139,7 +146,9 @@ impl Layouter {
             .take_while(|cell| cell.character == Some(' '))
             .count();
         // 우리가 재는 폭은 대체 글꼴의 것이라 조금 넘치는 것으로는 의심하지 않는다.
-        let natural = cells[..cells.len() - hanging].iter().map(|cell| i64::from(cell.width));
+        let natural = cells[..cells.len() - hanging]
+            .iter()
+            .map(|cell| i64::from(cell.advance()));
         let natural: i64 = natural.sum();
         natural * 4 <= i64::from(only.width.0) * 5
     }
@@ -231,9 +240,20 @@ impl Layouter {
         items
     }
 
+    /// 저장된 줄을 쓰지 않고 문단 하나를 너비가 `column`인 단이나 칸에서 나눈다. `wrap`은 그 칸의 설정이다. 줄의 위치(`top`)는 정하지 않는다. 글꼴의 폭을 몰라 짐작한 글자가 있으면 둘째 값이 거짓이다.
+    pub fn break_paragraph(
+        &mut self,
+        paragraph: &Paragraph,
+        styles: &Styles,
+        column: HwpUnit,
+        wrap: Wrap,
+    ) -> (Vec<Line>, bool) {
+        let known = self.measure.cells(paragraph, styles).iter().all(|cell| !cell.guessed);
+        (break_lines(&mut self.measure, paragraph, styles, column, wrap), known)
+    }
+
     fn break_new(&mut self, paragraph: &Paragraph, styles: &Styles, column: HwpUnit) -> Arc<[Line]> {
-        let cells = self.measure.cells(paragraph, styles);
-        break_lines(paragraph, &cells, styles, column).into()
+        break_lines(&mut self.measure, paragraph, styles, column, Wrap::Break).into()
     }
 
     fn place(
@@ -263,7 +283,7 @@ impl Layouter {
                         section.page,
                         std::mem::take(&mut on_page),
                         styles,
-                        &self.measure.fonts,
+                        &self.measure,
                     )));
                 }
                 line.top = step.top;
@@ -289,7 +309,7 @@ impl Layouter {
                 );
             }
         }
-        pages.push(Arc::new(Page::new(section.page, on_page, styles, &self.measure.fonts)));
+        pages.push(Arc::new(Page::new(section.page, on_page, styles, &self.measure)));
     }
 
     /// 구역의 첫 줄

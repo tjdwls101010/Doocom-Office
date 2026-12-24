@@ -1,4 +1,6 @@
+fn Layouter::break_paragraph
 fn Layouter::layout
+fn Layouter::learn
 fn Layouter::new
 fn Page::glyphs
 fn Page::lines
@@ -13,7 +15,7 @@ fn Pages::settled
 struct Area { page, x, top, width, height }
 struct Caret { page, x, top, height }
 struct Composing { at, text, shape }
-struct Glyph { character, glyph, x, y, size, stretch, bold, italic, color }
+struct Glyph { character, drawing, x, y, size, stretch, bold, italic, color }
 struct Layouter
 struct Page
 struct PageLine { path, paragraph, line, end, first, last }

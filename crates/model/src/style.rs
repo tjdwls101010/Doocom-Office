@@ -736,4 +736,8 @@ impl Styles {
     pub fn para_shape(&self, id: ParaShapeId) -> Option<&ParaShape> {
         self.para_shapes.get(id.0 as usize)
     }
+
+    pub fn tab_stops(&self, id: TabStopsId) -> Option<&TabStops> {
+        self.tab_stops.get(id.0 as usize)
+    }
 }
