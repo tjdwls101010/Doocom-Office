@@ -48,6 +48,32 @@ fn 커서는_구역_정보_뒤의_글에서_시작한다() {
 }
 
 #[test]
+fn 커서는_어떻게_옮겨도_구역_정보_앞에_서지_않는다() {
+    let mut session = sample();
+    session.move_to(at(0, 3), false);
+    session.move_caret(Motion::LineStart, false);
+    assert_eq!(*session.caret(), at(0, 1));
+    session.move_caret(Motion::Left, false);
+    assert_eq!(*session.caret(), at(0, 1));
+    session.move_to(at(0, 0), false);
+    session.type_text("\n", ms(0)).unwrap();
+    assert_eq!(
+        (texts(&session)[..2].join("|"), session.caret().clone()),
+        ("|가나다".into(), at(1, 0))
+    );
+    session.move_caret(Motion::Left, false);
+    assert_eq!(*session.caret(), at(0, 1));
+    // 둘째 문단의 맨 앞에 보이지 않는 단 설정이 있어도 왼쪽 화살표 한 번에 앞 문단으로 간다.
+    let columns = r#"<hp:ctrl><hp:colPr type="NEWSPAPER" colCount="2"/></hp:ctrl><hp:t>다라</hp:t>"#;
+    let mut session = Session::from_bytes(&hwpx(&[("<hp:t>가나</hp:t>", &[]), (columns, &[])]), fonts()).unwrap();
+    session.move_to(at(0, 3), false);
+    session.move_caret(Motion::Right, false);
+    assert_eq!(*session.caret(), at(1, 1));
+    session.move_caret(Motion::Left, false);
+    assert_eq!(*session.caret(), at(0, 3));
+}
+
+#[test]
 fn 조합하는_동안_글은_밀리지만_문서와_기록은_그대로다() {
     let mut session = sample();
     session.move_to(at(1, 1), false);
@@ -168,7 +194,7 @@ fn 문단_처음에서_지우면_앞_문단과_이어진다() {
     assert_eq!(texts(&session)[0], "가나다라마바");
     // 문서 처음에서는 아무 일도 없다. 구역 정보는 지워지지 않는다.
     session.move_caret(Motion::DocumentStart, false);
-    assert!(session.delete_backward().is_err());
+    session.delete_backward().unwrap();
     assert_eq!(texts(&session)[0], "가나다라마바");
     assert_eq!(session.selection(), None);
 }

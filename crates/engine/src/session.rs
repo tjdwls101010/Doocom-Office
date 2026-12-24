@@ -9,7 +9,8 @@ use crate::{
 use doocom_fonts::Fonts;
 use doocom_layout::{Composing, Layouter, Pages};
 use doocom_model::{
-    document::Document,
+    document::{Document, Section},
+    paragraph::{ControlKind, Inline},
     position::{ParagraphPath, Position},
     save::SaveReport,
     step::{Moved, Side, Step, map_through},
@@ -20,6 +21,7 @@ use std::{
     ops::Range,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -339,7 +341,7 @@ impl Session {
             return caret;
         };
         match motion {
-            Motion::Left if caret.offset > 0 => Position {
+            Motion::Left if caret.offset > here.text_start() => Position {
                 offset: previous_boundary(here.units(), caret.offset),
                 path: caret.path,
             },
@@ -441,7 +443,7 @@ impl Session {
         let Some(paragraph) = self.document.paragraph(&position.path) else {
             return self.document_end();
         };
-        let mut offset = position.offset.min(paragraph.len());
+        let mut offset = position.offset.clamp(paragraph.text_start(), paragraph.len());
         while !paragraph.is_boundary(offset) {
             offset -= 1;
         }
@@ -501,7 +503,15 @@ pub(crate) fn apply(
     done: &[Range<usize>],
     params: Value,
 ) -> Result<Position, CommandError> {
-    let run = AssertUnwindSafe(|| command.run(&mut Context { draft, original, done }, params));
+    let run = AssertUnwindSafe(|| {
+        let caret = command.run(&mut Context { draft, original, done }, params)?;
+        // 구역 설정이 첫 문단을 떠나면 한글이 그 구역의 용지를 잃는다. 원래 그런 문서도 있어서, 명령이 옮겼을 때만 막는다.
+        let moved = |(before, after): (&Arc<Section>, &Arc<Section>)| starts_section(before) && !starts_section(after);
+        if original.sections.iter().zip(&draft.document.sections).any(moved) {
+            return Err(CommandError::Internal("구역 설정이 첫 문단에서 밀려났다".into()));
+        }
+        Ok(caret)
+    });
     catch_unwind(run).unwrap_or_else(|panic| {
         let reason = panic
             .downcast_ref::<&str>()
@@ -535,16 +545,18 @@ pub(crate) fn changed(draft: &Draft) -> Vec<Address> {
 }
 
 /// 구역 정보처럼 보이지 않는 것 뒤, 글이 시작하는 자리
+fn starts_section(section: &Section) -> bool {
+    let Some(first) = section.paragraphs.first() else {
+        return false;
+    };
+    let settings = &first.inlines()[..first.text_start()];
+    let is_section = |inline: &Inline| matches!(inline, Inline::Control(c) if c.kind == ControlKind::SectionStart);
+    settings.iter().any(is_section)
+}
+
 fn first_text(document: &Document) -> Position {
-    use doocom_model::paragraph::{ControlKind, Inline, OBJECT};
     let path = ParagraphPath::body(0, 0);
-    let offset = document.paragraph(&path).map_or(0, |paragraph| {
-        let hidden = |inline: &&Inline| {
-            matches!(inline, Inline::Control(c) if matches!(c.kind, ControlKind::SectionStart | ControlKind::Columns))
-        };
-        let controls = paragraph.units().iter().take_while(|unit| **unit == OBJECT).count();
-        paragraph.inlines().iter().take(controls).take_while(hidden).count()
-    });
+    let offset = document.paragraph(&path).map_or(0, |paragraph| paragraph.text_start());
     Position { path, offset }
 }
 

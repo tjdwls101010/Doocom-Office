@@ -4,6 +4,7 @@ mod common;
 
 use common::*;
 use doocom_engine::{Address, CommandError, Session, commands};
+use doocom_model::paragraph::{ControlKind, Inline, has_inline};
 use serde_json::json;
 
 fn insert(session: &mut Session, at: &str, text: &str) -> Result<doocom_engine::Outcome, CommandError> {
@@ -59,6 +60,64 @@ fn 줄바꿈마다_새_문단이_되고_줄만_바꿀_수도_있다() {
     assert_eq!(texts(&session), ["가나다", "라1", "2\n3", "마바", "표 ", "사아자"]);
     assert_eq!(outcome.caret, address("s1/p4@0"));
     assert_eq!(outcome.changed, ["s1/p2", "s1/p3", "s1/p4"].map(address));
+}
+
+/// 구역 설정(용지)과 단 설정은 문단 맨 앞에 보이지 않게 놓여 있다. 어느 문단에 몇 번째로 있는지 센다.
+fn settings(session: &Session) -> Vec<(usize, usize)> {
+    let is_setting = |inline: &Inline| matches!(inline, Inline::Control(c) if matches!(c.kind, ControlKind::SectionStart | ControlKind::Columns));
+    let mut out = vec![];
+    for (path, paragraph) in session.document().paragraphs() {
+        let places = (0..paragraph.len()).filter(|at| has_inline(paragraph.units()[*at]));
+        let found = places.zip(paragraph.inlines()).filter(|(_, inline)| is_setting(inline));
+        out.extend(found.map(|(at, _)| (path.index(), at)));
+    }
+    out
+}
+
+const COLUMNS: &str = r#"<hp:ctrl><hp:colPr type="NEWSPAPER" colCount="2"/></hp:ctrl>"#;
+
+/// "가나", 단 설정이 앞에 있는 "다라", "마바"
+fn with_columns() -> Session {
+    let second = format!("{COLUMNS}<hp:t>다라</hp:t>");
+    let bytes = hwpx(&[("<hp:t>가나</hp:t>", &[]), (&second, &[]), ("<hp:t>마바</hp:t>", &[])]);
+    Session::from_bytes(&bytes, fonts()).unwrap()
+}
+
+#[test]
+fn 문단_맨_앞을_고쳐도_구역_설정은_첫_문단에_남는다() {
+    for text in ["\n", "새 글", "새\n글"] {
+        let mut session = sample();
+        let outcome = insert(&mut session, "s1/p1@0", text).unwrap();
+        assert_eq!(settings(&session), [(0, 0)], "{text:?}");
+        assert_ne!(outcome.caret, address("s1/p1@0"));
+        let saved = Session::from_bytes(&session.to_bytes().unwrap().0, fonts()).unwrap();
+        assert_eq!((settings(&saved), texts(&saved)), (vec![(0, 0)], texts(&session)));
+    }
+    // 자리를 적지 않으면 문단의 글 전체다.
+    let mut session = sample();
+    delete(&mut session, "s1/p1", "s1/p1").unwrap();
+    assert_eq!((settings(&session), &texts(&session)[0][..]), (vec![(0, 0)], ""));
+}
+
+#[test]
+fn 단_설정은_글을_고쳐도_그_문단의_맨_앞에_남는다() {
+    let mut session = with_columns();
+    insert(&mut session, "s1/p2@0", "새\n글").unwrap();
+    assert_eq!(texts(&session), ["가나", "새", "글다라", "마바"]);
+    assert_eq!(settings(&session), [(0, 0), (1, 0)]);
+    // 앞 문단에 이으면 단 설정이 글 가운데로 밀리고, 문단째 지우면 말없이 사라진다.
+    for (from, to) in [("s1/p1@2", "s1/p2@1"), ("s1/p1@2", "s1/p3@1")] {
+        let mut session = with_columns();
+        let error = delete(&mut session, from, to).unwrap_err().to_string();
+        assert!(error.contains("s1/p2") && error.contains("단 설정"), "{error}");
+        assert_eq!(texts(&session), ["가나", "다라", "마바"]);
+    }
+    let mut session = with_columns();
+    delete(&mut session, "s1/p2", "s1/p3@1").unwrap();
+    assert_eq!(
+        (texts(&session), settings(&session)),
+        (vec!["가나".to_owned(), "바".into()], vec![(0, 0), (1, 0)])
+    );
 }
 
 #[test]
@@ -169,7 +228,7 @@ fn 틀린_명령은_이유를_말하고_문서를_바꾸지_않는다() {
             "뒤에 있다",
         ),
         ("text.delete", json!({ "from": "s1/p2", "to": "s1/p4" }), "s1/p3"),
-        ("text.delete", json!({ "from": "s1/p1", "to": "s1/p1" }), "s1/p1@1"),
+        ("text.delete", json!({ "from": "s1/p1@0", "to": "s1/p1@1" }), "s1/p1@1"),
     ];
     for (id, params, expected) in cases {
         let error = session.run(id, params.clone()).unwrap_err().to_string();
