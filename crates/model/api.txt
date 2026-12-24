@@ -59,7 +59,7 @@ struct paragraph::Breaks { section, columns, page, column }
 struct paragraph::Control { kind, pair, source }
 struct paragraph::Paragraph { para_shape, style, breaks, source }
 struct paragraph::ShapeRun { start, shape }
-struct paragraph::Tab { width, leader, kind }
+struct paragraph::Tab { width, leader, kind, source }
 struct position::ParagraphPath
 struct position::Position { path, offset }
 struct save::Inventory { items }

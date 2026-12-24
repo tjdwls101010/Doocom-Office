@@ -131,7 +131,7 @@ fn same_meaning(a: &Paragraph, b: &Paragraph) -> bool {
     let same = |(a, b): (&Inline, &Inline)| match (a, b) {
         // 저장한 것을 다시 읽으면 이름표는 새로 붙는다.
         (Inline::Control(a), Inline::Control(b)) => a.kind == b.kind,
-        (Inline::Tab(a), Inline::Tab(b)) => a == b,
+        (Inline::Tab(a), Inline::Tab(b)) => (a.width, a.leader, a.kind) == (b.width, b.leader, b.kind),
         _ => false,
     };
     a.units() == b.units()

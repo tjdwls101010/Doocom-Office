@@ -289,7 +289,7 @@ type Meaning = (Vec<u16>, Vec<ShapeRun>, Vec<String>, String);
 /// 원본 이름표를 뺀 문단의 뜻. 이름표는 읽을 때마다 새로 붙는다.
 fn meanings(document: &Document) -> Vec<Meaning> {
     let inline = |inline: &Inline| match inline {
-        Inline::Tab(tab) => format!("{tab:?}"),
+        Inline::Tab(tab) => format!("{:?} {} {}", tab.width, tab.leader, tab.kind),
         Inline::Control(control) => format!("{:?}", control.kind),
     };
     let meaning = |p: &Paragraph| {

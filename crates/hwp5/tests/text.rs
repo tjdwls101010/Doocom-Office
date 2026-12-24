@@ -910,20 +910,37 @@ fn 탭에_덧붙은_값은_탭마다_따로_남는다() {
     let own = |parts: &[&[u16]]| marked(&[&parts.concat()[..], &[13]].concat(), 1 << 9, &[]);
     let opened = open(&[own(&[&tab(0), &hangul("가"), &tab(32), &hangul("나"), &tab(0)])]);
     let p = paragraph(&opened.document, 0);
-    let expected = Tab {
-        width: HwpUnit(65536 + 100),
-        leader: 0,
-        kind: 0,
-    };
-    assert_eq!(p.inlines()[0], Inline::Tab(expected));
+    assert!(matches!(
+        p.inlines()[0],
+        Inline::Tab(Tab {
+            width: HwpUnit(65636),
+            leader: 0,
+            kind: 0,
+            ..
+        })
+    ));
     let mut document = opened.document.clone();
     edit(&mut document, 0, |p| p.remove(0..1));
     insert(&mut document, 0, 3, "\t다");
     let (saved, report) = save(&opened, &document, &SettledLayout::default());
-    let new = [9, 0, 0, 0, 0, 0, 0, 9];
+    // 새로 친 탭은 그 문단에 있는 첫 탭처럼 적는다.
+    let new = [9, 0, 0, 0, 32, 32, 32, 9];
     let expected = own(&[&hangul("가"), &tab(32), &hangul("나"), &new, &hangul("다"), &tab(0)]);
     assert_eq!(section_of(&saved), expected);
     assert!(report.lost.is_empty(), "{report:?}");
+
+    // 문단을 나눠도 뒷문단의 탭은 자기 값을 갖는다.
+    let mut document = opened.document.clone();
+    let tail = Arc::make_mut(&mut paragraphs(&mut document)[0]).split_off(2);
+    paragraphs(&mut document).push(Arc::new(tail));
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    let reopened = read(&saved).unwrap();
+    let mut again = reopened.document.clone();
+    edit(&mut again, 1, |p| p.remove(1..2));
+    let (saved, _) = save(&reopened, &again, &SettledLayout::default());
+    let bytes = section_of(&saved);
+    let kept = units(&[&tab(32)[..], &tab(0)[..]].concat());
+    assert!(bytes.windows(kept.len()).any(|part| part == kept));
 }
 
 #[test]

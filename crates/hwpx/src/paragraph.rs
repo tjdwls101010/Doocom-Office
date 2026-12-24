@@ -193,6 +193,7 @@ impl Building<'_> {
                     width: HwpUnit(element.number("width")),
                     leader: element.number("leader"),
                     kind: element.number("type"),
+                    source: None,
                 })),
                 _ => self.control(element, Place::Text),
             }

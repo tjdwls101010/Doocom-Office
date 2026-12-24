@@ -50,24 +50,10 @@ pub struct ParagraphSource {
     /// 우리가 모르는 하위 레코드. 새로 쓸 때 끝에 그대로 둔다.
     extras: Vec<Range<usize>>,
     pub extra_tags: Vec<u16>,
-    raws: Vec<Raw>,
+    /// 제어 문자가 아니라 유니코드 글자로 적힌 빈칸이나 하이픈의 자리
+    literals: Vec<usize>,
     /// 문단을 새로 쓰면 옮기지 못하는 것
     unmovable: Vec<String>,
-}
-
-/// 문서의 글자만으로는 원래대로 적을 수 없는 자리
-#[derive(Clone, Debug)]
-struct Raw {
-    at: usize,
-    units: RawUnits,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RawUnits {
-    /// 탭의 폭·채움·종류 뒤에 있는 4단위. 한글은 0이나 빈칸으로 채운다.
-    TabRest([u16; 4]),
-    /// 제어 문자가 아니라 유니코드 글자로 적힌 빈칸이나 하이픈
-    Literal,
 }
 
 /// 컨트롤 하나의 원본
@@ -82,10 +68,14 @@ pub struct InlineSource {
 
 pub type InlineSources = HashMap<SourceToken, InlineSource>;
 
+/// 탭의 폭·채움·종류 뒤에 있는 4단위. 한글은 0이나 빈칸으로 채운다.
+pub type TabRests = HashMap<SourceToken, [u16; 4]>;
+
 /// 읽으면서 채우는 것들
 pub struct Reading<'a> {
     pub tokens: &'a mut SourceTokens,
     pub inlines: &'a mut InlineSources,
+    pub tabs: &'a mut TabRests,
     pub ranges: &'a mut Ranges,
     /// 아직 끝나지 않은 필드의 시작. 필드는 문단을 넘기도 한다.
     pub fields: Vec<SourceToken>,
@@ -254,7 +244,7 @@ pub fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<
     };
     let mut joining = Joining { parts: vec![], empty };
     let mut positions = vec![];
-    let mut raws = vec![];
+    let mut literals = vec![];
     let mut controls = children.controls.into_iter();
     let mut runs = shapes.iter().peekable();
     let mut shape = shapes.first().map_or(CharShapeId(0), |(_, shape)| *shape);
@@ -289,11 +279,7 @@ pub fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<
         positions.push(at as u32);
         if code >= 0x20 && !needs_source(body, at) {
             if SPECIAL.iter().any(|(_, unit)| *unit == code) {
-                let units = RawUnits::Literal;
-                raws.push(Raw {
-                    at: positions.len() - 1,
-                    units,
-                });
+                literals.push(positions.len() - 1);
             }
             plain.push(code);
             at += 1;
@@ -329,14 +315,20 @@ pub fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<
             .ok_or_else(|| damaged("컨트롤이 글의 끝을 넘는다"))?;
         at += cells;
         if code == TAB {
-            let rest = [own[4], own[5], own[6], own[7]];
-            raws.push(Raw {
-                at: positions.len() - 1,
-                units: RawUnits::TabRest(rest),
-            });
+            let source = reading.tokens.issue();
+            reading.tabs.insert(source, [own[4], own[5], own[6], own[7]]);
             let [leader, kind] = own[3].to_le_bytes();
             let width = HwpUnit((u32::from(own[1]) | u32::from(own[2]) << 16).cast_signed());
-            joining.inline(Inline::Tab(Tab { width, leader, kind }), shape);
+            let source = Some(source);
+            joining.inline(
+                Inline::Tab(Tab {
+                    width,
+                    leader,
+                    kind,
+                    source,
+                }),
+                shape,
+            );
             continue;
         }
         let records = if code < 0x20 && form(code) == Form::Extended {
@@ -390,7 +382,7 @@ pub fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<
         lines_range,
         extras,
         extra_tags,
-        raws,
+        literals,
         unmovable,
     })
 }
@@ -509,6 +501,7 @@ pub struct Rewriting<'a> {
     /// 문단이 온 원본과 그 구역의 스트림
     pub source: Option<(&'a ParagraphSource, &'a [u8])>,
     pub fragment: &'a dyn Fn(SourceToken) -> Option<Fragment<'a>>,
+    pub tabs: &'a TabRests,
     pub ranges: &'a Ranges,
     pub spans: &'a [Span],
     pub lines: Option<&'a [Line]>,
@@ -519,13 +512,16 @@ pub struct Rewriting<'a> {
 /// 본문의 뜻이 바뀐 문단을 새로 쓴다. 옮기지 못한 것을 돌려준다.
 pub fn rewrite(paragraph: &Paragraph, context: &Rewriting, out: &mut Vec<u8>) -> Vec<String> {
     let mut lost = context.source.map_or(vec![], |(source, _)| source.unmovable.clone());
-    let mut raws = context
+    let literals = context
         .source
-        .map_or(HashMap::new(), |(source, _)| source.raws_for(paragraph, &mut lost));
-    let default_rest = context
-        .source
-        .and_then(|(source, _)| source.tab_rest())
-        .unwrap_or([0, 0, 0, TAB]);
+        .map_or(HashSet::new(), |(source, _)| source.literals_in(paragraph, &mut lost));
+    let rest_of = |inline: &Inline| match inline {
+        Inline::Tab(tab) => context.tabs.get(&tab.source?).copied(),
+        Inline::Control(_) => None,
+    };
+    // 새로 친 탭은 그 문단의 다른 탭처럼 적는다.
+    let default_rest = paragraph.inlines().iter().find_map(rest_of);
+    let default_rest = default_rest.unwrap_or([0, 0, 0, TAB]);
     let mut text: Vec<u16> = vec![];
     let mut positions = Vec::with_capacity(paragraph.len() + 1);
     let mut mask = 0u32;
@@ -533,17 +529,13 @@ pub fn rewrite(paragraph: &Paragraph, context: &Rewriting, out: &mut Vec<u8>) ->
     let mut inlines = paragraph.inlines().iter();
     for (at, unit) in paragraph.units().iter().enumerate() {
         positions.push(text.len() as u32);
-        let raw = raws.remove(&at);
         match *unit {
             TAB | OBJECT => match inlines.next() {
-                Some(Inline::Tab(tab)) => {
+                Some(inline @ Inline::Tab(tab)) => {
                     let width = tab.width.0.cast_unsigned();
                     let look = u16::from_le_bytes([tab.leader, tab.kind]);
                     text.extend([TAB, width as u16, (width >> 16) as u16, look]);
-                    text.extend(match raw {
-                        Some(RawUnits::TabRest(rest)) => rest,
-                        _ => default_rest,
-                    });
+                    text.extend(rest_of(inline).unwrap_or(default_rest));
                     mask |= 1 << TAB;
                 }
                 Some(Inline::Control(control)) => match control.source {
@@ -562,7 +554,7 @@ pub fn rewrite(paragraph: &Paragraph, context: &Rewriting, out: &mut Vec<u8>) ->
             unit => {
                 let special = SPECIAL.iter().find(|(_, special)| *special == unit);
                 let code = match special {
-                    Some((control, _)) if raw.is_none() => *control,
+                    Some((control, _)) if !literals.contains(&at) => *control,
                     _ => unit,
                 };
                 mask |= if code < 0x20 { 1 << code } else { 0 };
@@ -733,38 +725,23 @@ pub fn mark_last(written: &mut [u8], last: bool) -> bool {
 }
 
 impl ParagraphSource {
-    fn tab_rest(&self) -> Option<[u16; 4]> {
-        self.raws.iter().find_map(|raw| match raw.units {
-            RawUnits::TabRest(rest) => Some(rest),
-            RawUnits::Literal => None,
-        })
-    }
-
-    /// 고친 문단의 어느 자리가 원본의 어느 자리에서 왔는지 찾아, 원래대로 적을 것을 돌려준다.
-    fn raws_for(&self, paragraph: &Paragraph, lost: &mut Vec<String>) -> HashMap<usize, RawUnits> {
-        if self.raws.is_empty() {
-            return HashMap::new();
+    /// 고친 문단에서 원본의 글자로 적힌 빈칸과 하이픈이 옮겨 간 자리
+    ///
+    /// 성진: 문단을 나누거나 이으면 옮겨 간 쪽의 것은 제어 문자로 적는다. 뜻과 모양이 같아서 알리지 않는다. 폭이 다르게 보이는 문서가 나오면 탭처럼 이름표를 준다.
+    fn literals_in(&self, paragraph: &Paragraph, lost: &mut Vec<String>) -> HashSet<usize> {
+        if self.literals.is_empty() {
+            return HashSet::new();
         }
         let old = &self.paragraph;
         let moved = correspondence(&keys(old), &keys(paragraph));
-        let (placed, unplaced): (Vec<_>, Vec<_>) = self.raws.iter().partition(|raw| moved[raw.at].is_some());
-        let out: HashMap<usize, RawUnits> = placed
-            .into_iter()
-            .filter_map(|raw| Some((moved[raw.at]?, raw.units)))
-            .collect();
+        let (placed, unplaced): (Vec<_>, Vec<_>) = self.literals.iter().partition(|at| moved[**at].is_some());
+        let out = placed.into_iter().filter_map(|at: &usize| moved[*at]).collect();
         // 자리를 찾지 못한 것은 대개 지워진 것이다. 같은 종류가 새로 생긴 자리도 있으면 지워졌는지 옮겨졌는지 알 수 없다.
         let taken: HashSet<usize> = moved.into_iter().flatten().collect();
         let new_places = (0..paragraph.len()).filter(|at| !taken.contains(at));
         let new_units: HashSet<u16> = new_places.map(|at| paragraph.units()[at]).collect();
-        let default = self.tab_rest().map(RawUnits::TabRest);
-        for raw in unplaced {
-            if new_units.contains(&old.units()[raw.at]) && Some(raw.units) != default {
-                lost.push(match raw.units {
-                    RawUnits::TabRest(_) => "탭에 덧붙은 값".into(),
-                    RawUnits::Literal => "빈칸이나 하이픈을 적은 방식".into(),
-                });
-            }
-        }
+        let unknown = unplaced.iter().filter(|at| new_units.contains(&old.units()[***at]));
+        lost.extend(unknown.map(|_| "빈칸이나 하이픈을 적은 방식".to_owned()));
         out
     }
 }
