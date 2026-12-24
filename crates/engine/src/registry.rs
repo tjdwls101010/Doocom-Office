@@ -97,7 +97,7 @@ impl Context<'_> {
         }
         let position = Position {
             path: address.paragraph.clone(),
-            offset,
+            offset: offset.max(paragraph.text_start()),
         };
         match map_through(&self.draft.steps, &position, side) {
             Moved::To(position) => Ok(position),

@@ -32,6 +32,7 @@ fn paragraph::Paragraph::set_shape
 fn paragraph::Paragraph::shape_at
 fn paragraph::Paragraph::shapes
 fn paragraph::Paragraph::split_off
+fn paragraph::Paragraph::text_start
 fn paragraph::Paragraph::units
 fn paragraph::has_inline
 fn position::ParagraphPath::body

@@ -4,7 +4,7 @@ use crate::{
     registry::{Command, CommandError, Context},
 };
 use doocom_model::{
-    paragraph::{ControlKind, Inline, OBJECT},
+    paragraph::{ControlKind, Inline, Paragraph},
     position::{ParagraphPath, Position},
     step::Side,
 };
@@ -74,10 +74,19 @@ impl Command for Delete {
                 self.from, self.to
             )));
         }
+        // 자리는 설정 뒤로 맞춰지므로, 설정만 지우라는 명령은 여기서 알아본다.
+        let original = context.original.paragraph(&self.to.paragraph);
+        if let (Some(paragraph), Some(end)) = (original, self.to.offset)
+            && end > 0
+            && end <= paragraph.text_start()
+            && self.from.paragraph == self.to.paragraph
+        {
+            return Err(settings_refused(&to.path, paragraph));
+        }
         for index in from.path.index()..=to.path.index() {
             let path = from.path.with_index(index);
             refuse_objects(context, &path)?;
-            refuse_section_start(context, &path, &from, &to)?;
+            refuse_settings(context, &path, &from, &to)?;
         }
         context.draft.delete(&from, &to);
         Ok(from)
@@ -95,8 +104,10 @@ fn refuse_objects(context: &Context<'_>, path: &ParagraphPath) -> Result<(), Com
     Ok(())
 }
 
-/// 구역 정보를 지우면 용지와 단 설정이 없는 문서가 된다.
-fn refuse_section_start(
+/// 용지 설정을 지우면 구역이 깨지고, 단 설정이 있는 문단을 앞 문단에 이으면 말없이 단이 바뀐다.
+///
+/// 성진: 단 설정을 바꾸거나 지우는 명령이 생기면(M5) 여기서 막는 대신 그 명령으로 안내한다.
+fn refuse_settings(
     context: &Context<'_>,
     path: &ParagraphPath,
     from: &Position,
@@ -108,17 +119,19 @@ fn refuse_section_start(
     let start = if *path == from.path { from.offset } else { 0 };
     let end = if *path == to.path { to.offset } else { paragraph.len() };
     let inside = &paragraph.inlines()[paragraph.inline_index(start)..paragraph.inline_index(end)];
-    let is_section_start =
-        |inline: &Inline| matches!(inline, Inline::Control(c) if c.kind == ControlKind::SectionStart);
-    if inside.iter().any(is_section_start) {
-        let settings = paragraph.units().iter().take_while(|unit| **unit == OBJECT).count();
-        let text = Address {
-            paragraph: path.clone(),
-            offset: Some(settings),
-        };
-        return Err(CommandError::Refused(format!(
-            "구역 처음의 용지와 단 설정은 지울 수 없다. 글은 {text}부터다"
-        )));
+    let is_setting = |inline: &Inline| matches!(inline, Inline::Control(c) if matches!(c.kind, ControlKind::SectionStart | ControlKind::Columns));
+    if inside.iter().any(is_setting) {
+        return Err(settings_refused(path, paragraph));
     }
     Ok(())
+}
+
+fn settings_refused(path: &ParagraphPath, paragraph: &Paragraph) -> CommandError {
+    let text = Address {
+        paragraph: path.clone(),
+        offset: Some(paragraph.text_start()),
+    };
+    CommandError::Refused(format!(
+        "문단 앞의 용지 설정과 단 설정은 지우거나 앞 문단에 이을 수 없다. 그 문단의 글은 {text}부터다"
+    ))
 }
