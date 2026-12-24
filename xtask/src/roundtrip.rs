@@ -1,10 +1,12 @@
 //! 한글이 저장한 실제 문서를 읽고 다시 써 본다. 손으로 만든 예에 없는 꼴을 찾는 것이 목적이다.
 //!
-//! 고치지 않고 저장하면 파일이 원본과 같은가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
+//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
 
 use crate::corpus::{Entry, Format, List, Protection, Set, read_checked};
 use anyhow::{Result, bail};
 use clap::Args;
+use doocom_engine::Session;
+use doocom_fonts::Fonts;
 use doocom_model::{
     document::Document,
     paragraph::{ControlKind, Inline, OBJECT, Paragraph, ShapeRun},
@@ -33,11 +35,16 @@ pub fn run(args: RoundtripArgs) -> Result<()> {
     let list = List::read(&args.list.unwrap_or_else(|| args.set.file()))?;
     let supported = |entry: &&Entry| entry.format != Format::OutOfScope && entry.protection == Protection::None;
     let entries: Vec<&Entry> = list.document.iter().filter(supported).collect();
+    let fonts = Fonts::installed()?;
     let mut problems = vec![];
     let mut lost: BTreeMap<String, usize> = BTreeMap::new();
     let outcomes = in_parallel(&entries, |entry| -> Result<_> {
         let bytes = read_checked(&list.root.join(&entry.path), &entry.sha256)?;
-        Ok(catch_unwind(AssertUnwindSafe(|| check_file(entry.format, &bytes))).unwrap_or_else(|_| Err("패닉".into())))
+        Ok(catch_unwind(AssertUnwindSafe(|| {
+            check_untouched_session(&bytes, &fonts)?;
+            check_file(entry.format, &bytes)
+        }))
+        .unwrap_or_else(|_| Err("패닉".into())))
     });
     for (entry, outcome) in entries.iter().zip(outcomes) {
         match outcome? {
@@ -120,6 +127,19 @@ macro_rules! codec {
             difference: $difference,
         }
     };
+}
+
+fn check_untouched_session(bytes: &[u8], fonts: &Fonts) -> Result<(), String> {
+    let mut session = Session::from_bytes(bytes, fonts.clone()).map_err(|error| error.to_string())?;
+    let (saved, report) = session.to_bytes().map_err(|error| error.to_string())?;
+    if saved == bytes {
+        return Ok(());
+    }
+    let first = report.rewritten.first().map_or("", String::as_str);
+    Err(format!(
+        "열었다 바로 저장했는데 파일이 다르다. 다시 쓴 것 {}개: {first} …",
+        report.rewritten.len()
+    ))
 }
 
 fn check_file(format: Format, bytes: &[u8]) -> Result<SaveReport, String> {

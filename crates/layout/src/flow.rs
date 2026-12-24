@@ -131,13 +131,16 @@ impl Layouter {
             return false;
         }
         let [only] = lines else { return true };
-        // 우리가 재는 폭은 대체 글꼴의 것이라 조금 넘치는 것으로는 의심하지 않는다.
-        let natural: i64 = self
-            .measure
-            .cells(paragraph, styles)
+        // 줄 끝의 빈칸은 넘쳐도 그 줄에 매달린다.
+        let cells = self.measure.cells(paragraph, styles);
+        let hanging = cells
             .iter()
-            .map(|cell| i64::from(cell.width))
-            .sum();
+            .rev()
+            .take_while(|cell| cell.character == Some(' '))
+            .count();
+        // 우리가 재는 폭은 대체 글꼴의 것이라 조금 넘치는 것으로는 의심하지 않는다.
+        let natural = cells[..cells.len() - hanging].iter().map(|cell| i64::from(cell.width));
+        let natural: i64 = natural.sum();
         natural * 4 <= i64::from(only.width.0) * 5
     }
 
@@ -318,7 +321,7 @@ impl Layouter {
         );
         let known = if above.path == item.path {
             // 한 문단 안에서는 줄 전체가 연 순간의 것이거나 전부 새것이다.
-            let inside = || gap_or_break(&above_line, &line, own_gap(&above_line, None, styles), true, limit);
+            let inside = || gap_or_break(&above_line, &line, own_gap(&above_line, None, styles), false, limit);
             item.as_opened.then(inside)
         } else {
             self.known_between(&items[..index], item, styles, limit)
@@ -339,9 +342,22 @@ impl Layouter {
         let gap = gap.max(HwpUnit::ZERO);
         let top = before.top + gap;
         let fits = top + line.height <= limit;
-        let page_top = if item.as_opened && matches!(known, Some(Known::PageBreak { .. })) {
-            // 앞줄보다 위가 아니면 파일에서 이어진 줄로 읽혀 쪽 나눔이 사라진다. 그때는 쪽의 맨 위에 놓는다.
-            if line.top < before.top { line.top } else { HwpUnit::ZERO }
+        // 이 자리에 놓고 저장하면 다시 열 때 새 쪽으로 읽히는가
+        let reads_as_new_page = |top| {
+            let placed_above = Line {
+                top: before.top,
+                ..above_line
+            };
+            turns_page(
+                &placed_above,
+                &Line { top, ..line },
+                ours,
+                before.item != index && has_objects(&item.paragraph),
+            )
+        };
+        let keeps_place = item.as_opened && matches!(known, Some(Known::PageBreak { .. }));
+        let page_top = if keeps_place && reads_as_new_page(line.top) {
+            line.top
         } else {
             HwpUnit::ZERO
         };
@@ -350,14 +366,13 @@ impl Layouter {
             Some(Known::PageBreak { fits_by_our_rule: true }) => true,
             _ => !fits,
         };
-        if new_page {
-            Step {
-                top: page_top,
-                new_page,
-            }
-        } else {
-            Step { top, new_page }
-        }
+        let top = match new_page {
+            true => page_top,
+            // 쪽 중간에서 겹쳐 있던 두 줄이 쪽의 맨 위로 밀렸다. 가장 작은 단위만큼 내려 이어진 줄로 읽히게 한다.
+            false if reads_as_new_page(top) => before.top + HwpUnit(1),
+            false => top,
+        };
+        Step { top, new_page }
     }
 
     /// 연 순간에도 이웃이던 두 문단이면 그때의 간격. `above`는 이 문단 앞의 모든 문단이다.
@@ -376,9 +391,8 @@ impl Layouter {
         }
         let (last, first) = (upper.lines.last()?, lower.lines.first()?);
         let ours = own_gap(last, Some((&upper.paragraph, &lower.paragraph)), styles);
-        let known = gap_or_break(last, first, ours, false, limit);
-        let is_object = |inline: &Inline| matches!(inline, Inline::Control(control) if control.kind.is_object());
-        let object_above = upper.paragraph.inlines().iter().any(is_object);
+        let known = gap_or_break(last, first, ours, has_objects(&lower.paragraph), limit);
+        let object_above = has_objects(&upper.paragraph);
         let keeps = match (&known, nearest, own) {
             (_, Some(_), Some(_)) => true,
             (Known::Gap { .. }, Some(_), None) => object_above,
@@ -443,8 +457,8 @@ enum Known {
 type Between<'a> = Option<(&'a Arc<Paragraph>, &'a Arc<Paragraph>)>;
 
 /// 연 순간의 이웃한 두 줄 사이. `limit`은 쪽에 줄이 들어갈 수 있는 아래쪽 끝이다.
-fn gap_or_break(above: &Line, below: &Line, ours: HwpUnit, same_paragraph: bool, limit: HwpUnit) -> Known {
-    if turns_page(above, below, ours, same_paragraph) {
+fn gap_or_break(above: &Line, below: &Line, ours: HwpUnit, brings_object: bool, limit: HwpUnit) -> Known {
+    if turns_page(above, below, ours, brings_object) {
         return Known::PageBreak {
             fits_by_our_rule: above.top + ours + below.height <= limit,
         };
@@ -457,10 +471,15 @@ fn gap_or_break(above: &Line, below: &Line, ours: HwpUnit, same_paragraph: bool,
 
 /// 규칙 "쪽 되돌림": 저장된 두 줄 사이에서 쪽이 바뀌는가. 파일에는 쪽이 어디서 바뀌는지 적혀 있지 않아 줄의 자리로 안다.
 ///
-/// 위로 돌아가면 새 쪽이다. 높이가 같으면 그림 양옆으로 나뉜 줄(앞줄의 오른쪽)이거나 줄 간격이 없어 겹친 줄이 아닌 한 새 쪽이다. 다만 한 문단 안에서는 쪽 중간에 같은 높이로 겹친 줄이 있어서, 둘 다 쪽의 맨 위일 때만 새 쪽이다.
-fn turns_page(above: &Line, below: &Line, ours: HwpUnit, same_paragraph: bool) -> bool {
+/// 위로 돌아가면 새 쪽이다. 높이가 같을 때는 대개 이어진 줄이다. 그림 양옆으로 나뉜 줄, 간격이 없어 겹친 줄, 쪽 끝에서 넘치는 빈 문단이 앞줄과 같은 자리에 적힌다. 둘 다 쪽의 맨 위에 있거나, 뒤가 개체를 거느린 다른 문단(`brings_object`)이면 새 쪽이다.
+fn turns_page(above: &Line, below: &Line, ours: HwpUnit, brings_object: bool) -> bool {
     let level = below.top == above.top && !is_beside(above, below) && ours > HwpUnit::ZERO;
-    below.top < above.top || level && (!same_paragraph || below.top == HwpUnit::ZERO)
+    below.top < above.top || level && (brings_object || below.top == HwpUnit::ZERO)
+}
+
+fn has_objects(paragraph: &Paragraph) -> bool {
+    let is_object = |inline: &Inline| matches!(inline, Inline::Control(control) if control.kind.is_object());
+    paragraph.inlines().iter().any(is_object)
 }
 
 /// 앞줄이 끝나는 곳보다 오른쪽에 놓인 줄인가. 왼쪽 끝만 견주면 들여 쓴 문단을 옆에 놓인 것으로 잘못 알고, 너비가 0으로 적힌 줄은 끝나는 곳이 곧 왼쪽 끝이다.
