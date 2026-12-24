@@ -1,1 +1,11 @@
-//! L2. 줄·문단·표·개체·단·쪽 배치를 계산해 표시 목록을 만들고, 문서 위치와 좌표를 서로 바꾼다.
+//! L2. 줄·쪽 배치를 계산하고, 문서 위치와 좌표를 서로 바꾼다.
+//!
+//! 한글이 파일에 저장한 줄은 입력이 같을 때만 쓰는 캐시다. 문서가 편집됐는지를 묻는 스위치는 없고, 문단마다 연 순간의 문단과 같은지만 본다. 그래서 넣었다 지우기, 되돌리기, 다시 실행이 저절로 원래 배치로 돌아온다.
+
+mod flow;
+mod line_break;
+mod measure;
+mod pages;
+
+pub use flow::{Composing, Layouter};
+pub use pages::{Caret, Glyph, Page, PageLine, Pages};

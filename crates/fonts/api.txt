@@ -1,0 +1,7 @@
+fn Fonts::file
+fn Fonts::from_file
+fn Fonts::glyph
+fn Fonts::installed
+struct FontError
+struct Fonts
+struct GlyphId { 0 }

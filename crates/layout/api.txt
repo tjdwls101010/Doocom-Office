@@ -1,0 +1,16 @@
+fn Layouter::layout
+fn Layouter::new
+fn Page::glyphs
+fn Page::lines
+fn Page::setup
+fn Pages::caret
+fn Pages::hit
+fn Pages::iter
+fn Pages::settled
+struct Caret { page, x, top, height }
+struct Composing { at, text }
+struct Glyph { character, glyph, x, y, size, stretch, bold, italic, color }
+struct Layouter
+struct Page
+struct PageLine { path, paragraph, line, end, first, last }
+struct Pages
