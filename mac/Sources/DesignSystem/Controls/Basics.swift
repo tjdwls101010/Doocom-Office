@@ -1,0 +1,319 @@
+import AppKit
+
+/// 글 한 덩이. 폭이 모자라도 스스로 줄어들지 않는다.
+@MainActor
+public final class Label: NSTextField {
+    public init(_ text: String, _ font: NSFont = Typeface.body, _ color: NSColor = Palette.text, wraps: Bool = false) {
+        super.init(frame: .zero)
+        stringValue = text
+        self.font = font
+        textColor = color
+        isEditable = false
+        isSelectable = false
+        isBordered = false
+        drawsBackground = false
+        lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+        maximumNumberOfLines = wraps ? 0 : 1
+        cell?.wraps = wraps
+        setContentCompressionResistancePriority(wraps ? .defaultLow : .required, for: .horizontal)
+        setContentHuggingPriority(.required, for: .vertical)
+        // 옆의 얇은 선에 맞춰 눌리지 않게 한다.
+        setContentCompressionResistancePriority(.required, for: .vertical)
+        sizeToFit()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+}
+
+/// 얇은 구분선
+@MainActor
+public final class Hairline: NSView {
+    private let vertical: Bool
+    public init(vertical: Bool = false) {
+        self.vertical = vertical
+        super.init(frame: .zero)
+        setContentHuggingPriority(.required, for: vertical ? .horizontal : .vertical)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    public override var intrinsicContentSize: NSSize { NSSize(width: vertical ? 1 : NSView.noIntrinsicMetric, height: vertical ? NSView.noIntrinsicMetric : 1) }
+    public override func draw(_ dirtyRect: NSRect) { Palette.hairline.setFill(); bounds.fill() }
+}
+
+/// 한 가지 색으로 채운 바탕
+@MainActor
+open class Surface: NSView {
+    private let color: NSColor
+    public init(_ color: NSColor) { self.color = color; super.init(frame: .zero) }
+
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    open override var isFlipped: Bool { true }
+    open override func draw(_ dirtyRect: NSRect) { color.setFill(); bounds.fill() }
+}
+
+/// 켜고 끄는 칸. Tab으로 갈 수 있고 Space로 바꾼다.
+@MainActor
+public final class CheckBox: NSButton {
+    private let change: @MainActor (Bool) -> Void
+
+    public init(_ title: String, change: @escaping @MainActor (Bool) -> Void) {
+        self.change = change
+        super.init(frame: .zero)
+        setButtonType(.switch)
+        self.title = title
+        font = Typeface.body
+        target = self
+        action = #selector(pressed)
+        focusRingType = .exterior
+        for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
+            setContentCompressionResistancePriority(.required, for: axis)
+            setContentHuggingPriority(.required, for: axis)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    public override var acceptsFirstResponder: Bool { isEnabled }
+    public override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+    public override var isFlipped: Bool { true }
+    public override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
+    public override var intrinsicContentSize: NSSize { NSSize(width: 20 + (title as NSString).size(withAttributes: [.font: Typeface.body]).width.rounded(.up) + 1, height: 18) }
+
+    private var box: CGRect { CGRect(x: 0.5, y: 2, width: 14, height: 14) }
+
+    /// 시스템의 체크 상자는 시스템의 강조색을 쓴다. 앱의 강조색은 하나여야 해서 직접 그린다.
+    public override func draw(_ dirtyRect: NSRect) {
+        let shape = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
+        if state == .off {
+            (isEnabled ? Palette.field : Palette.hover).setFill()
+            shape.fill()
+            (isEnabled ? Palette.fieldBorder : Palette.hairline).setStroke()
+            shape.stroke()
+        } else {
+            (isEnabled ? Palette.accent : Palette.fieldBorder).setFill()
+            shape.fill()
+            let mark = NSBezierPath()
+            if state == .mixed {
+                mark.move(to: NSPoint(x: box.minX + 4, y: box.midY)); mark.line(to: NSPoint(x: box.maxX - 4, y: box.midY))
+            } else {
+                mark.move(to: NSPoint(x: box.minX + 3.8, y: box.midY + 0.3)); mark.line(to: NSPoint(x: box.minX + 6.2, y: box.maxY - 4.2)); mark.line(to: NSPoint(x: box.maxX - 3.6, y: box.minY + 4.2))
+            }
+            mark.lineWidth = 1.7
+            (mark.lineCapStyle, mark.lineJoinStyle) = (.round, .round)
+            Palette.onAccent.setStroke()
+            mark.stroke()
+        }
+        if isHighlighted { Palette.pressed.setFill(); shape.fill() }
+        (title as NSString).draw(at: NSPoint(x: 20, y: 1.5), withAttributes: [.font: Typeface.body, .foregroundColor: isEnabled ? Palette.text : Palette.disabledText])
+    }
+
+    public override func drawFocusRingMask() { NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4).fill() }
+    public override var focusRingMaskBounds: NSRect { box }
+
+    /// `nil`은 섞인 값이다. 한 번 누르면 섞임으로 돌아가지 않는다.
+    public func show(_ value: Bool?) {
+        allowsMixedState = value == nil
+        state = value.map { $0 ? .on : .off } ?? .mixed
+    }
+
+    @objc private func pressed() {
+        if state == .mixed { state = .on }
+        allowsMixedState = false
+        change(state == .on)
+    }
+}
+
+/// 대화상자 아래의 단추. 기본 단추만 강조색으로 칠한다.
+@MainActor
+public final class PushButton: NSButton {
+    private let isPrimary: Bool
+    private let act: @MainActor () -> Void
+
+    public init(_ title: String, isPrimary: Bool = false, key: String = "", act: @escaping @MainActor () -> Void) {
+        (self.isPrimary, self.act) = (isPrimary, act)
+        super.init(frame: .zero)
+        self.title = title
+        isBordered = false
+        focusRingType = .exterior
+        keyEquivalent = key
+        target = self
+        action = #selector(pressed)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    @objc private func pressed() { act() }
+
+    public override var isFlipped: Bool { true }
+    public override var acceptsFirstResponder: Bool { isEnabled }
+    public override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+    public override var intrinsicContentSize: NSSize {
+        NSSize(width: max(72, (title as NSString).size(withAttributes: [.font: Typeface.body]).width.rounded(.up) + 28), height: 26)
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        let filled = isPrimary && isEnabled
+        (filled ? Palette.accent : isEnabled ? Palette.field : Palette.hover).setFill()
+        shape.fill()
+        if !filled { Palette.fieldBorder.setStroke(); shape.stroke() }
+        if isHighlighted { Palette.pressed.setFill(); shape.fill() }
+        let color = !isEnabled ? Palette.disabledText : filled ? Palette.onAccent : Palette.text
+        let label = NSAttributedString(string: title, attributes: [.font: isPrimary ? Typeface.strong : Typeface.body, .foregroundColor: color])
+        let size = label.size()
+        label.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
+    }
+
+    public override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }
+    public override var focusRingMaskBounds: NSRect { bounds }
+}
+
+/// 몇 장 가운데 한 장을 보는 띠(속성 패널의 글자·문단·쪽·개체, 대화상자의 탭). ←→로 옮긴다.
+@MainActor
+public final class TabStrip: NSView {
+    private let titles: [String]
+    private let change: @MainActor (Int) -> Void
+    public private(set) var selected = 0
+    private let fills: Bool
+
+    /// `fills`면 주어진 폭을 고르게 나눠 갖는다.
+    public init(_ titles: [String], fills: Bool = false, change: @escaping @MainActor (Int) -> Void) {
+        (self.titles, self.fills, self.change) = (titles, fills, change)
+        super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.tabGroup)
+        setAccessibilityLabel(titles.joined(separator: ", "))
+        setContentHuggingPriority(fills ? .defaultLow : .required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    private var widths: [CGFloat] {
+        let own = titles.map { (($0 as NSString).size(withAttributes: [.font: Typeface.strong]).width + 24).rounded(.up) }
+        let spare = fills ? max(0, bounds.width - 4 - own.reduce(0, +)) / CGFloat(max(1, own.count)) : 0
+        return own.map { $0 + spare }
+    }
+
+    public override var intrinsicContentSize: NSSize {
+        NSSize(width: titles.map { (($0 as NSString).size(withAttributes: [.font: Typeface.strong]).width + 24).rounded(.up) }.reduce(4, +), height: 26)
+    }
+    public override var isFlipped: Bool { true }
+    public override var acceptsFirstResponder: Bool { true }
+    public override var focusRingType: NSFocusRingType { get { .exterior } set {} }
+    public override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Radius.card, yRadius: Radius.card).fill() }
+    public override var focusRingMaskBounds: NSRect { bounds }
+
+    private func frames() -> [CGRect] {
+        var x: CGFloat = 2
+        return widths.map { width in
+            defer { x += width }
+            return CGRect(x: x, y: 2, width: width, height: bounds.height - 4)
+        }
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        Palette.hover.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: Radius.card, yRadius: Radius.card).fill()
+        for (index, frame) in frames().enumerated() {
+            let on = index == selected
+            if on {
+                let shape = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.control, yRadius: Radius.control)
+                Palette.field.setFill(); shape.fill(); Palette.hairline.setStroke(); shape.stroke()
+            }
+            let label = NSAttributedString(string: titles[index], attributes: [.font: on ? Typeface.strong : Typeface.body, .foregroundColor: on ? Palette.text : Palette.secondaryText])
+            let size = label.size()
+            label.draw(at: NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2))
+        }
+    }
+
+    public func select(_ index: Int) {
+        guard titles.indices.contains(index), index != selected else { return }
+        selected = index
+        setAccessibilityValue(titles[index])
+        needsDisplay = true
+        change(index)
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        frames().firstIndex { $0.contains(point) }.map(select)
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 0x7B: select(selected - 1)
+        case 0x7C: select(selected + 1)
+        default: super.keyDown(with: event)
+        }
+    }
+}
+
+/// 글 한 줄을 넣는 칸
+@MainActor
+public final class TextBox: FieldBox, NSTextFieldDelegate {
+    public let input: NSTextField
+    /// 치는 동안 계속 부른다.
+    private let change: @MainActor (String) -> Void
+    /// Return, ↑, ↓ 같은 키. 참이면 처리한 것이다.
+    public var onKey: (@MainActor (Selector) -> Bool)?
+    private let icon: NSImage?
+
+    public init(_ name: String, placeholder: String = "", icon: Icon? = nil, isSecret: Bool = false, width: CGFloat? = nil, change: @escaping @MainActor (String) -> Void) {
+        self.change = change
+        self.icon = icon?.image(points: 11)
+        if isSecret {
+            let secret = NSSecureTextField(frame: .zero)
+            (secret.isBordered, secret.drawsBackground, secret.font, secret.placeholderString) = (false, false, Typeface.body, placeholder)
+            secret.placeholderAttributedString = InnerField.placeholder(placeholder)
+            input = secret
+        } else {
+            input = InnerField(placeholder: placeholder)
+        }
+        super.init(frame: .zero)
+        if let width { fixWidth(width) } else {
+            translatesAutoresizingMaskIntoConstraints = false
+            heightAnchor.constraint(equalToConstant: Height.control).isActive = true
+        }
+        input.delegate = self
+        input.setAccessibilityLabel(name)
+        addSubview(input)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    public var text: String {
+        get { input.stringValue }
+        set { input.stringValue = newValue }
+    }
+
+    override func enabledChanged() { input.isEnabled = isEnabled }
+
+    public override func layout() {
+        super.layout()
+        let left: CGFloat = icon == nil ? 5 : 24
+        input.frame = CGRect(x: left, y: 4, width: bounds.width - left - 6, height: 16)
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if let icon {
+            icon.colored(Palette.secondaryText, in: self).draw(in: CGRect(x: 8, y: (bounds.height - icon.size.height) / 2, width: icon.size.width, height: icon.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+    }
+
+    public func controlTextDidChange(_ notification: Notification) { change(input.stringValue) }
+    public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool { onKey?(selector) ?? false }
+}
