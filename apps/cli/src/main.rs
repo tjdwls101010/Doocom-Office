@@ -15,7 +15,7 @@ use std::{io::Read, path::PathBuf, process::ExitCode};
     version = output::version(),
     about = "한글 문서(hwp, hwpx)를 읽고 고친다. 원본에서 건드리지 않은 부분은 바이트 그대로 남는다.",
     after_help = "\
-차례: inspect로 요약과 rev를 받고 → inspect --part text로 고칠 곳의 주소를 찾고 → commands로 명령의 인자를 보고 → run으로 실행한다.
+차례: inspect로 요약과 rev를 받고 → inspect --part text로 고칠 곳의 주소를 찾고 → commands로 명령의 인자를 보고 → run으로 실행하고 → render로 모습을 확인한다.
 
 출력은 언제나 표준 출력의 JSON 하나다. 실패하면 {\"error\": {\"kind\", \"message\"}}이고 종료 코드가 이유를 나눈다.
 0 성공 · 1 실행 실패 · 2 인자가 틀림 · 3 저장을 거부함(이미 있는 파일, 밖에서 바뀐 파일, 잃는 것이 있음) · 4 암호가 필요하거나 틀림"
@@ -55,6 +55,71 @@ enum Command {
         #[arg(long)]
         allow_loss: bool,
     },
+    /// 쪽을 PNG 그림으로 만든다. 고친 결과가 어떻게 보이는지 눈으로 확인할 때 쓴다.
+    Render {
+        file: PathBuf,
+        #[command(flatten)]
+        secret: Secret,
+        /// 만들 쪽. 예: 1-3,7. 없으면 모든 쪽이다.
+        #[arg(long)]
+        pages: Option<PageRanges>,
+        /// 그림을 둘 폴더. 없으면 만든다. 파일의 이름은 문서이름-003.png 꼴이다.
+        #[arg(long)]
+        out: PathBuf,
+        /// 1인치의 점 수
+        #[arg(long, default_value_t = 144)]
+        dpi: u16,
+        /// 같은 이름의 파일이 있어도 덮어쓴다.
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// 문서를 다른 형식의 새 파일로 만든다. 지금은 PDF로만 만든다.
+    #[command(
+        after_help = "OUT의 확장자가 형식을 정한다. 글자를 고르고 찾을 수 있는 PDF가 나온다. 암호 문서로 만든 PDF에는 암호가 걸리지 않는다. 배포용 문서는 거절한다."
+    )]
+    Convert {
+        /// 원본 문서
+        input: PathBuf,
+        /// 만들 파일
+        output: PathBuf,
+        #[command(flatten)]
+        secret: Secret,
+        /// OUT이 이미 있어도 덮어쓴다.
+        #[arg(long)]
+        overwrite: bool,
+    },
+}
+
+/// `1-3,7` 꼴의 쪽들
+#[derive(Clone)]
+#[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "쪽은 macOS에서만 그린다"))]
+struct PageRanges(Vec<usize>);
+
+impl std::str::FromStr for PageRanges {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        const MOST: usize = 10_000;
+        let wrong = |part: &str| format!("`{part}`는 쪽이 아니다. 1-3,7처럼 적는다");
+        let mut out = vec![];
+        for part in text.split(',') {
+            let (from, to) = part.split_once('-').unwrap_or((part, part));
+            let number = |text: &str| {
+                text.trim()
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|page| (1..=MOST).contains(page))
+            };
+            let (Some(from), Some(to)) = (number(from), number(to)) else {
+                return Err(wrong(part));
+            };
+            if from > to {
+                return Err(wrong(part));
+            }
+            out.extend(from..=to);
+        }
+        Ok(PageRanges(out))
+    }
 }
 
 #[derive(clap::Args)]
@@ -172,6 +237,20 @@ fn main() -> ExitCode {
             overwrite,
             allow_loss,
         } => run(&file, &secret, &script, target, overwrite, allow_loss),
+        Command::Render {
+            file,
+            secret,
+            pages,
+            out,
+            dpi,
+            overwrite,
+        } => render(&file, &secret, pages, &out, dpi, overwrite),
+        Command::Convert {
+            input,
+            output,
+            secret,
+            overwrite,
+        } => convert(&input, &output, &secret, overwrite),
     })
 }
 
@@ -290,4 +369,60 @@ fn run(
         "lost": report.lost
     });
     Ok(result)
+}
+
+#[cfg(target_os = "macos")]
+fn render(
+    file: &std::path::Path,
+    secret: &Secret,
+    pages: Option<PageRanges>,
+    out: &std::path::Path,
+    dpi: u16,
+    overwrite: bool,
+) -> Result<Value, Failure> {
+    let mut session = open(file, secret)?;
+    std::fs::create_dir_all(out)
+        .map_err(|error| Failure::run(format!("폴더 {}를 만들지 못했다: {error}", out.display())))?;
+    let name = file.file_stem().unwrap_or_default().to_string_lossy();
+    let pages = pages.map_or(vec![], |PageRanges(pages)| pages);
+    let made = session.render_pages(&pages, f64::from(dpi), out, &name, overwrite);
+    let made = made.map_err(|error| Failure::export(&error))?;
+    let made: Vec<Value> = made
+        .iter()
+        .map(|own| json!({ "page": own.page, "file": own.file }))
+        .collect();
+    Ok(json!({ "pages": session.pages().iter().len(), "rendered": made }))
+}
+
+#[cfg(target_os = "macos")]
+fn convert(input: &std::path::Path, out: &std::path::Path, secret: &Secret, overwrite: bool) -> Result<Value, Failure> {
+    let extension = out.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    if extension != "pdf" {
+        return Err(Failure::usage(format!(
+            "{}의 형식으로는 만들지 못한다. 지금 쓸 수 있는 확장자: .pdf",
+            out.display()
+        )));
+    }
+    let mut session = open(input, secret)?;
+    session
+        .export_pdf(out, overwrite)
+        .map_err(|error| Failure::export(&error))?;
+    Ok(json!({ "saved": out, "pages": session.pages().iter().len() }))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn render(
+    _: &std::path::Path,
+    _: &Secret,
+    _: Option<PageRanges>,
+    _: &std::path::Path,
+    _: u16,
+    _: bool,
+) -> Result<Value, Failure> {
+    Err(Failure::run("쪽을 그리는 일은 macOS에서만 한다".into()))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn convert(_: &std::path::Path, _: &std::path::Path, _: &Secret, _: bool) -> Result<Value, Failure> {
+    Err(Failure::run("PDF를 만드는 일은 macOS에서만 한다".into()))
 }

@@ -12,6 +12,7 @@ doocom-layout.workspace = true
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
 objc2-core-text = "0.3"
+objc2-image-io = "0.3.2"
 
 [lints.rust]
 unsafe_code = "allow"

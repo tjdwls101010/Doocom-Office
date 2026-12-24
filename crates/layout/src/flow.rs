@@ -127,6 +127,11 @@ impl Layouter {
         layouter
     }
 
+    /// 재는 데 쓰는 글꼴. 쪽의 글자를 그리려면 같은 것을 써야 한다.
+    pub fn fonts(&self) -> &Fonts {
+        &self.measure.fonts
+    }
+
     /// 저장된 줄로 글꼴마다 어느 폭으로 재야 하는지 알아낸다.
     pub fn learn(&mut self, stored: &StoredLayout) {
         learn(&mut self.measure, stored);

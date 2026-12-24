@@ -1,4 +1,5 @@
 fn Layouter::break_paragraph
+fn Layouter::fonts
 fn Layouter::layout
 fn Layouter::learn
 fn Layouter::new

@@ -5,6 +5,8 @@
 mod address;
 mod cmd;
 mod edit;
+#[cfg(target_os = "macos")]
+mod export;
 mod files;
 mod history;
 mod inspect;
@@ -15,6 +17,8 @@ mod session;
 
 pub use address::{Address, AddressError};
 pub use doocom_model::protection::Password;
+#[cfg(target_os = "macos")]
+pub use export::{ExportError, Exported};
 pub use files::{FileFormat, OpenError};
 pub use inspect::{Summary, TextParagraph, TextPart};
 pub use registry::{CommandError, CommandInfo, Outcome, commands};

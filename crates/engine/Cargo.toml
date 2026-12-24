@@ -21,6 +21,10 @@ tempfile = "3"
 thiserror = "2"
 unicode-segmentation = "1"
 
+# 그리는 코드는 macOS에만 있다.
+[target.'cfg(target_os = "macos")'.dependencies]
+doocom-paint.workspace = true
+
 [dev-dependencies]
 cfb = "0.14"
 zip = { version = "9", default-features = false, features = ["deflate"] }

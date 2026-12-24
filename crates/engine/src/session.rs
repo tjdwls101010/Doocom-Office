@@ -607,6 +607,11 @@ impl Session {
         self.save_with(&path, Expect::Revision(&revision), allow_loss)
     }
 
+    /// 문서를 재고 그리는 글꼴
+    pub fn fonts(&self) -> &Fonts {
+        self.layouter.fonts()
+    }
+
     /// 다른 곳에 같은 형식으로 저장하고, 이후로는 그 파일을 편집하는 것으로 본다. 다른 형식의 확장자가 붙은 이름은 거절한다.
     pub fn save_as(&mut self, path: &Path, overwrite: bool, allow_loss: bool) -> Result<SaveReport, SaveError> {
         let own = self.origin.extension();
