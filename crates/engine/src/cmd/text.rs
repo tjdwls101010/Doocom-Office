@@ -96,8 +96,8 @@ impl Command for Delete {
         // 자리는 설정 뒤로 맞춰지므로, 설정만 지우라는 명령은 여기서 알아본다.
         let original = context.original.paragraph(&self.to.paragraph);
         if let (Some(paragraph), Some(end)) = (original, self.to.offset)
-            && end > 0
             && end <= paragraph.text_start()
+            && self.from.offset.unwrap_or(0) < end
             && self.from.paragraph == self.to.paragraph
         {
             return Err(settings_refused(&to.path, paragraph));

@@ -433,3 +433,32 @@ mod script {
         assert!(error.to_string().contains(session.revision()));
     }
 }
+
+#[test]
+fn 구역_설정_앞에_표시가_있어도_설정은_첫_문단에_남는다() {
+    // 변경 추적 번호가 붙은 run 안에 구역 설정이 있으면, 폭 없는 표시가 설정보다 먼저 온다.
+    let plain = r#"<hp:run charPrIDRef="0"><hp:secPr>"#;
+    let tracked = r#"<hp:run charPrIDRef="0" charTcId="1"><hp:secPr>"#;
+    let bytes = hwpx_with(
+        &[("<hp:t>가나다</hp:t>", &[]), ("<hp:t>라</hp:t>", &[])],
+        |section| section.replace(plain, tracked),
+    );
+    let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+    assert_eq!((settings(&session), session.caret().offset), (vec![(0, 1)], 2));
+    insert(&mut session, "s1/p1@0", "\n").unwrap();
+    assert_eq!(
+        (settings(&session), texts(&session)),
+        (vec![(0, 1)], vec!["".into(), "가나다".into(), "라".into()])
+    );
+}
+
+#[test]
+fn 글이_시작하는_자리의_빈_범위를_지우는_것은_아무_일도_아니다() {
+    let mut session = sample();
+    delete(&mut session, "s1/p1@1", "s1/p1@1").unwrap();
+    assert!(
+        delete(&mut session, "s1/p1", "s1/p1@1").is_err(),
+        "설정을 지우라는 말이다"
+    );
+    assert_eq!(texts(&session)[0], "가나다");
+}

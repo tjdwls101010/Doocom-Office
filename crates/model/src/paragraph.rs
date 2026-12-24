@@ -151,14 +151,16 @@ impl Paragraph {
         self.shapes[after.saturating_sub(1)].shape
     }
 
-    /// 글이 시작하는 자리. 문단 맨 앞의 구역 설정과 단 설정은 문서의 틀이지 글이 아니라서, 커서도 넣는 글도 그 앞에 오지 않는다.
+    /// 글이 시작하는 자리. 문단 맨 앞의 구역 설정과 단 설정은 문서의 틀이지 글이 아니라서, 커서도 넣는 글도 그 앞에 오지 않는다. 설정 앞에 형광펜 같은 폭 없는 표시가 끼어 있기도 하다.
     pub fn text_start(&self) -> usize {
+        let hidden = |inline: &&Inline| matches!(inline, Inline::Control(control) if !control.kind.is_object());
         let is_setting = |inline: &Inline| matches!(inline, Inline::Control(c) if matches!(c.kind, ControlKind::SectionStart | ControlKind::Columns));
-        let mut inlines = self.inlines.iter();
-        let units = self.text.iter();
-        units
-            .take_while(|unit| has_inline(**unit) && inlines.next().is_some_and(is_setting))
-            .count()
+        let leading = self.text.iter().take_while(|unit| has_inline(**unit)).count();
+        let leading = self.inlines.iter().take(leading).take_while(hidden).count();
+        self.inlines[..leading]
+            .iter()
+            .rposition(is_setting)
+            .map_or(0, |last| last + 1)
     }
 
     /// 사람이 읽는 글. 컨트롤은 빠지고 탭과 줄 나눔은 남는다.
