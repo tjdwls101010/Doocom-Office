@@ -71,13 +71,8 @@ pub struct Context<'a> {
 }
 
 impl Context<'_> {
-    /// 글자 자리를 적지 않은 주소는 `default`가 정한다. 인자는 문단의 길이다.
-    pub fn resolve(
-        &self,
-        address: &Address,
-        side: Side,
-        default: fn(usize) -> usize,
-    ) -> Result<Position, CommandError> {
+    /// 연 시점의 문서에서 주소가 가리키는 자리. 글자 자리를 적지 않은 주소는 `default`가 정한다. 인자는 문단의 길이다.
+    pub fn locate(&self, address: &Address, default: fn(usize) -> usize) -> Result<Position, CommandError> {
         let bad = |reason: String| CommandError::BadAddress {
             address: address.clone(),
             reason,
@@ -95,10 +90,20 @@ impl Context<'_> {
                 "이모지처럼 두 단위로 된 글자의 가운데다. 하나 앞이나 뒤를 가리킨다".into(),
             ));
         }
-        let position = Position {
+        Ok(Position {
             path: address.paragraph.clone(),
             offset: offset.max(paragraph.text_start()),
-        };
+        })
+    }
+
+    /// 주소가 가리키던 자리가 앞 명령들을 거친 지금 어디인가. 바로 그 자리에 글이 들어왔으면 `side`가 어느 쪽에 설지 정한다.
+    pub fn resolve(
+        &self,
+        address: &Address,
+        side: Side,
+        default: fn(usize) -> usize,
+    ) -> Result<Position, CommandError> {
+        let position = self.locate(address, default)?;
         match map_through(&self.draft.steps, &position, side) {
             Moved::To(position) => Ok(position),
             Moved::Deleted(_) => {
@@ -108,10 +113,10 @@ impl Context<'_> {
                         Moved::Deleted(_)
                     )
                 });
-                Err(bad(format!(
-                    "{}번째 명령이 지운 곳이다",
-                    deleted_by.map_or(0, |index| index + 1)
-                )))
+                Err(CommandError::BadAddress {
+                    address: address.clone(),
+                    reason: format!("{}번째 명령이 지운 곳이다", deleted_by.map_or(0, |index| index + 1)),
+                })
             }
         }
     }

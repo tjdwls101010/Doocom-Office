@@ -244,13 +244,14 @@ fn 되돌릴_것이_없어도_버린_조합은_화면과_저장에서_사라진�
 }
 
 #[test]
-fn 조합_중에_스크립트를_실행하면_먼저_확정된다() {
+fn 조합_중에_스크립트를_부르면_확정하고_거절한다() {
     let mut session = sample();
     session.move_to(at(1, 3), false);
     session.set_composing("한", ms(0)).unwrap();
     let ops = serde_json::json!([{ "do": "text.insert", "with": { "at": "s1/p4", "text": "!" } }]);
     let script = serde_json::json!({ "rev": session.revision(), "ops": ops });
-    session.run_script(serde_json::from_value(script).unwrap()).unwrap();
+    let refused = session.run_script(serde_json::from_value(script).unwrap());
+    assert!(matches!(refused, Err(doocom_engine::ScriptError::Unsaved)));
     assert_eq!(session.composing(), None);
-    assert_eq!(texts(&session)[1..], ["라마바한", "표 ", "사아자!"]);
+    assert_eq!(texts(&session)[1..], ["라마바한", "표 ", "사아자"]);
 }
