@@ -10,6 +10,7 @@ enum drawing::GradientShape { Linear, Radial, Conical, Square }
 enum drawing::Item { Path, Text, Picture, Group }
 enum drawing::Join { Miter, Round, Bevel }
 enum drawing::Segment { Move, Line, Curve, Close }
+fn drawing::Transform::after
 fn drawing::Transform::apply
 fn unit::HwpUnit::to_points
 struct color::Color { red, green, blue }

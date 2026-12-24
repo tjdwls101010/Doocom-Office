@@ -125,7 +125,7 @@ fn is_turned(page: &Element) -> bool {
 
 pub fn page(section: &Element) -> PageSetup {
     let Some(page) = section.descendants().find(|e| e.name == "pagePr") else {
-        return PageSetup::default();
+        return PageSetup::A4;
     };
     let length = |element: &Element, name: &str| HwpUnit(element.number(name));
     let (width, height) = (length(page, "width"), length(page, "height"));

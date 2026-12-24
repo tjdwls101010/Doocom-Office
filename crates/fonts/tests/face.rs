@@ -170,3 +170,18 @@ mod installed {
         assert_eq!(fonts.drawing(face, '\u{10abcd}'), None);
     }
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn 폭_없는_표시_문자를_물어도_멈추지_않는다() {
+    // CFString은 U+FEFF를 지우므로 빈 글에서 글꼴을 묻게 된다. `issue8842`의 보고서에 이 글자가 있다.
+    let fonts = Fonts::installed().unwrap();
+    let face = fonts.face(Request {
+        name: "없는 글꼴",
+        ..Request::default()
+    });
+    for character in ['\u{feff}', '\0', '\u{ffff}', '\u{10ffff}'] {
+        let _ = fonts.drawing(face, character);
+    }
+    assert!(fonts.drawing(face, '가').is_some());
+}

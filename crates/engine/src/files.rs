@@ -106,6 +106,15 @@ impl Origin {
         }
     }
 
+    /// 원본에 든 그림이나 OLE 개체의 내용. 그릴 때만 쓴다.
+    #[cfg(target_os = "macos")]
+    pub fn resource(&self, token: doocom_model::source_token::SourceToken) -> Option<Vec<u8>> {
+        match &self.source {
+            Source::Hwp(source) => source.resource(token),
+            Source::Hwpx(source) => source.resource(token),
+        }
+    }
+
     pub fn write(&self, document: &Document, settled: &SettledLayout) -> Result<(Vec<u8>, SaveReport), String> {
         match &self.source {
             Source::Hwp(source) => doocom_hwp5::write(document, settled, Some(source), Some(&self.inventory))

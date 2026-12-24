@@ -45,6 +45,21 @@ pub struct PageSetup {
     pub gutter: HwpUnit,
 }
 
+impl PageSetup {
+    /// 용지가 적혀 있지 않은 문서에 한글이 쓰는 것: A4, 왼쪽과 오른쪽 30mm, 위 20mm, 아래·머리말·꼬리말 15mm
+    pub const A4: PageSetup = PageSetup {
+        width: HwpUnit(59528),
+        height: HwpUnit(84188),
+        left: HwpUnit(8504),
+        right: HwpUnit(8504),
+        top: HwpUnit(5668),
+        bottom: HwpUnit(4252),
+        header: HwpUnit(4252),
+        footer: HwpUnit(4252),
+        gutter: HwpUnit(0),
+    };
+}
+
 impl Document {
     pub fn paragraph(&self, path: &ParagraphPath) -> Option<&Arc<Paragraph>> {
         let Some((owner, list)) = path.owner() else {

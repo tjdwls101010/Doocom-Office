@@ -34,6 +34,10 @@ pub fn for_character(c: char) -> Option<FontFile> {
         location: 0,
         length: c.len_utf16() as isize,
     };
+    // CFString은 U+FEFF를 글이 아니라 바이트 차례의 표시로 보고 지운다. 빈 글에서 글꼴을 물으면 CoreText가 null을 준다.
+    if text.length() != range.length {
+        return None;
+    }
     // SAFETY: 행렬 포인터는 null이어도 되고, 범위는 글자 하나로 된 문자열의 전체다.
     let descriptor = unsafe {
         let base = CTFont::with_name(&base, 0.0, std::ptr::null());

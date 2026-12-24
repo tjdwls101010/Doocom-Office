@@ -17,13 +17,17 @@ unsafe_code = "forbid"
 unwrap_used = "warn"
 
 [workspace.dependencies]
+doocom-chart = { path = "crates/chart" }
 doocom-engine = { path = "crates/engine" }
+doocom-equation = { path = "crates/equation" }
 doocom-fonts = { path = "crates/fonts" }
 doocom-geom = { path = "crates/geom" }
 doocom-hwp5 = { path = "crates/hwp5" }
 doocom-hwpx = { path = "crates/hwpx" }
 doocom-layout = { path = "crates/layout" }
+doocom-metafile = { path = "crates/metafile" }
 doocom-model = { path = "crates/model" }
+doocom-ole = { path = "crates/ole" }
 doocom-paint = { path = "crates/paint" }
 
 [profile.dev]

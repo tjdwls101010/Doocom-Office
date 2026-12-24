@@ -209,6 +209,18 @@ impl Transform {
         ty: 0.0,
     };
 
+    /// `inner`를 먼저 적용하고 이것을 적용하는 것
+    pub fn after(&self, inner: &Transform) -> Transform {
+        Transform {
+            a: self.a * inner.a + self.c * inner.b,
+            b: self.b * inner.a + self.d * inner.b,
+            c: self.a * inner.c + self.c * inner.d,
+            d: self.b * inner.c + self.d * inner.d,
+            tx: self.a * inner.tx + self.c * inner.ty + self.tx,
+            ty: self.b * inner.tx + self.d * inner.ty + self.ty,
+        }
+    }
+
     pub fn apply(&self, point: Point) -> Point {
         Point {
             x: self.a * point.x + self.c * point.y + self.tx,

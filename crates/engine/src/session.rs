@@ -110,6 +110,11 @@ impl Session {
         &self.document
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn origin(&self) -> &Origin {
+        &self.origin
+    }
+
     pub fn format(&self) -> FileFormat {
         self.origin.format
     }

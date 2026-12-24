@@ -583,12 +583,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "doocom-ole"
+version = "0.0.0"
+dependencies = [
+ "cfb",
+]
+
+[[package]]
 name = "doocom-paint"
 version = "0.0.0"
 dependencies = [
+ "doocom-chart",
+ "doocom-equation",
  "doocom-fonts",
  "doocom-geom",
  "doocom-layout",
+ "doocom-metafile",
+ "doocom-model",
+ "doocom-ole",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-text",

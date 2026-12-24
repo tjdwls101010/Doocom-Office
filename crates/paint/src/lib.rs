@@ -6,6 +6,9 @@
 
 mod drawing;
 mod export;
+mod marks;
 mod painter;
+mod resources;
 
 pub use painter::Painter;
+pub use resources::{NoResources, Resources};

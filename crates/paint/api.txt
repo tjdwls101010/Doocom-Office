@@ -3,4 +3,6 @@ fn Painter::draw_drawing
 fn Painter::new
 fn Painter::pdf
 fn Painter::png
+struct NoResources
 struct Painter
+trait Resources { data, stored }

@@ -1,10 +1,12 @@
 use crate::{
     line_break::{BASELINE, baseline_of},
     measure::{Cell, Measure, OBJECT_CHARACTER, script_of},
+    scene::Mark,
     tabs::TabRuler,
+    text_marks::{Stretch, behind, copies, front, placed},
 };
 use doocom_fonts::Drawing;
-use doocom_geom::{color::Color, unit::HwpUnit};
+use doocom_geom::{color::Color, drawing::Item, unit::HwpUnit};
 use doocom_model::{
     document::PageSetup,
     paragraph::{Control, LINE_BREAK, Paragraph},
@@ -83,6 +85,16 @@ pub struct Glyph {
     pub bold: bool,
     pub italic: bool,
     pub color: Color,
+}
+
+/// 줄들의 글자와, 글자의 뒤와 앞에 그리는 것
+#[derive(Default)]
+pub(crate) struct TextLayer {
+    /// 음영과 글자 테두리
+    pub behind: Vec<Mark>,
+    pub glyphs: Vec<Glyph>,
+    /// 밑줄과 취소선
+    pub front: Vec<Item>,
 }
 
 /// 커서가 서는 곳. 문단 안에서 줄이 나뉘면 같은 글자 자리가 앞줄의 끝이면서 다음 줄의 처음이다. 그래서 어느 쪽에 보일지를 함께 적는다.
@@ -261,6 +273,10 @@ impl Page {
         }
     }
 
+    pub(crate) fn styles(&self) -> &Styles {
+        &self.styles
+    }
+
     pub fn setup(&self) -> &PageSetup {
         &self.setup
     }
@@ -269,49 +285,77 @@ impl Page {
         &self.lines
     }
 
-    /// 이 쪽에 그릴 글자들
-    pub fn glyphs(&self) -> Vec<Glyph> {
+    /// 줄들의 글자와 그 꾸밈. 한 문단의 줄이 이어져 있으면 문단을 한 번만 잰다.
+    pub(crate) fn text_of(&self, lines: &[&PageLine]) -> TextLayer {
         let mut measure = self.measure.sharing();
         let mut measured: Option<(&Arc<Paragraph>, Vec<Cell>)> = None;
-        let mut out = vec![];
-        for line in &self.lines {
+        let mut out = TextLayer::default();
+        for line in lines {
             let cells = match measured.take() {
                 Some((paragraph, cells)) if Arc::ptr_eq(paragraph, &line.paragraph) => cells,
                 _ => measure.cells(&line.paragraph, &self.styles),
             };
             let boundaries = self.boundaries(line, Some(&cells));
-            let shape = self.styles.para_shape(line.paragraph.para_shape);
+            let para_shape = self.styles.para_shape(line.paragraph.para_shape);
             let anchor = self.top_of(line) + f64::from(line.line.baseline.0);
             // 세로 정렬이 가운데면 글자의 가운데가 줄의 가운데에 온다. 거기서 글자의 기준선까지 내려간다.
-            let below = BASELINE - baseline_of(shape);
-            for (offset, x) in (line.line.start..line.end).zip(boundaries) {
+            let below = BASELINE - baseline_of(para_shape);
+            let mut stretches: Vec<Stretch<'_>> = vec![];
+            for (index, offset) in (line.line.start..line.end).enumerate() {
+                let (x, after) = (boundaries[index], boundaries[index + 1]);
                 let (cell, shape) = (cells[offset], self.styles.char_shape(line.paragraph.shape_at(offset)));
                 let (Some(character), Some(shape)) = (cell.character, shape) else {
                     continue;
                 };
-                if matches!(character, '\n' | '\t' | OBJECT_CHARACTER) {
+                if matches!(character, '\n' | OBJECT_CHARACTER) {
                     continue;
                 }
                 let script = script_of(character);
                 let size = f64::from(shape.size.0) * f64::from(shape.relative_size[script]) / 100.0;
+                let base = anchor + size * below;
+                match stretches.last_mut() {
+                    Some(last) if std::ptr::eq(last.shape, shape) && last.size == size && last.right == x => {
+                        last.right = after;
+                    }
+                    _ => stretches.push(Stretch {
+                        left: x,
+                        right: after,
+                        base,
+                        size,
+                        shape,
+                    }),
+                }
+                if character == '\t' {
+                    continue;
+                }
                 let ratio = f64::from(shape.ratio[script]) / 100.0;
                 let (drawing, em) = measure.drawing(character, shape, &self.styles);
                 let (fit, aside) = drawing.map_or((1.0, 0.0), |own| fitted(own.em, em));
-                out.push(Glyph {
+                let (size, down) = placed(shape, script, size);
+                let glyph = Glyph {
                     character,
                     drawing,
                     x: x + size * ratio * aside,
-                    y: anchor + size * below,
+                    y: base + down,
                     size,
                     stretch: ratio * fit,
                     bold: shape.bold,
                     italic: shape.italic,
                     color: shape.color,
-                });
+                };
+                out.glyphs.extend(copies(&glyph, shape));
+                out.glyphs.push(glyph);
             }
+            out.behind.extend(behind(&stretches, &self.styles));
+            out.front.extend(front(&stretches));
             measured = Some((&line.paragraph, cells));
         }
         out
+    }
+
+    /// 이 쪽에 그릴 글자들
+    pub fn glyphs(&self) -> Vec<Glyph> {
+        self.text_of(&self.lines.iter().collect::<Vec<_>>()).glyphs
     }
 
     pub fn objects(&self) -> &[PageObject] {
