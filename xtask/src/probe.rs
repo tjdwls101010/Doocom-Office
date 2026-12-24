@@ -77,9 +77,12 @@ fn edit(mut session: Session, file: &Path) -> Result<Value, String> {
     let mut insert_ms = vec![];
     for (path, inside) in candidates.iter().step_by((candidates.len() / 25).max(1)) {
         for offset in [0, *inside] {
-            let at = |offset| Address {
-                paragraph: path.clone(),
-                offset: Some(offset),
+            // 안에 글을 품지 않은 본문 문단이라 고치는 동안 주소가 바뀌지 않는다.
+            let start = Address::of(session.document(), path);
+            let at = |offset| {
+                let mut at = start.clone();
+                at.offset = Some(offset);
+                at
             };
             let start = Instant::now();
             let inserted = session.run("text.insert", json!({ "at": at(offset), "text": "가" }));

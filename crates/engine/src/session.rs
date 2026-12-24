@@ -139,7 +139,7 @@ impl Session {
         let mut draft = Draft::new(&self.document);
         let caret = apply(command, &mut draft, &self.document, &[], params)?;
         let outcome = Outcome {
-            caret: caret.clone().into(),
+            caret: Address::at(&draft.document, &caret),
             changed: changed(&draft),
         };
         self.adopt(draft, caret, None);
@@ -249,7 +249,7 @@ impl Session {
                 self.typing_shape = replaced;
             }
             // 넣을 수 없는 곳에서 조합을 받으면 확정할 때 글자가 사라진다. 시작할 때 거절한다.
-            let params = json!({ "at": Address::from(self.caret.clone()), "text": text });
+            let params = json!({ "at": Address::at(&self.document, &self.caret), "text": text });
             apply(
                 registry::find("text.insert")?,
                 &mut Draft::new(&self.document),
@@ -329,7 +329,7 @@ impl Session {
         let mut caret = self.caret.clone();
         let mut done = vec![];
         if let Some(selected) = self.selection() {
-            let params = json!({ "from": Address::from(selected.start.clone()), "to": Address::from(selected.end) });
+            let params = json!({ "from": Address::at(&self.document, &selected.start), "to": Address::at(&self.document, &selected.end) });
             caret = apply(
                 registry::find("text.delete")?,
                 &mut draft,
@@ -474,11 +474,24 @@ impl Session {
         }
     }
 
-    /// 바로 앞이나 뒤 문단의 가까운 끝
+    /// 바로 앞이나 뒤 문단의 가까운 끝. 본문은 구역을 넘어 이어지고, 표 칸 같은 안쪽 글은 자기 목록에서 멈춘다.
     fn neighbor(&self, path: &ParagraphPath, forward: bool) -> Option<Position> {
-        let all: Vec<ParagraphPath> = self.document.paragraphs().map(|(path, _)| path).collect();
-        let at = all.iter().position(|known| known == path)?;
-        let path = all.get(if forward { at + 1 } else { at.checked_sub(1)? })?.clone();
+        let beside = match forward {
+            true => path.index().checked_add(1),
+            false => path.index().checked_sub(1),
+        };
+        let beside = beside.map(|index| path.with_index(index));
+        let beside = beside.filter(|path| self.document.paragraph(path).is_some());
+        let path = beside.or_else(|| {
+            let sections = &self.document.sections;
+            let section = match (path.is_body(), forward) {
+                (false, _) => return None,
+                (true, true) => (path.section() + 1..sections.len()).find(|at| !sections[*at].paragraphs.is_empty())?,
+                (true, false) => (0..path.section()).rfind(|at| !sections[*at].paragraphs.is_empty())?,
+            };
+            let last = sections[section].paragraphs.len() - 1;
+            Some(ParagraphPath::body(section, if forward { 0 } else { last }))
+        })?;
         let offset = if forward {
             0
         } else {
@@ -658,7 +671,8 @@ pub(crate) fn changed(draft: &Draft) -> Vec<Address> {
             }
         }
     }
-    touched.into_iter().map(Address::from).collect()
+    let address = |path| Address::of(&draft.document, &path);
+    touched.into_iter().map(address).collect()
 }
 
 /// 구역 정보처럼 보이지 않는 것 뒤, 글이 시작하는 자리

@@ -1347,14 +1347,14 @@ fn inside(
     change: &mut dyn FnMut(&mut Vec<Arc<Paragraph>>, usize),
 ) {
     let [(at, list, index), rest @ ..] = trail else { return };
-    paragraph.with_control(*at, |control| {
-        let own = &mut control.lists[*list].paragraphs;
-        if rest.is_empty() {
-            change(own, *index);
-        } else {
-            inside(Arc::make_mut(&mut own[*index]), rest, change);
-        }
-    });
+    let (offset, _) = paragraph.controls().nth(*at).unwrap();
+    let control = paragraph.control_mut(offset).unwrap();
+    let own = &mut control.lists[*list].paragraphs;
+    if rest.is_empty() {
+        change(own, *index);
+    } else {
+        inside(Arc::make_mut(&mut own[*index]), rest, change);
+    }
 }
 
 #[test]

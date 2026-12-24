@@ -1,6 +1,6 @@
 use crate::{
     address::Address,
-    edit::has_objects,
+    edit::{has_objects, is_locked},
     registry::{Command, CommandError, Context},
 };
 use doocom_model::{
@@ -67,7 +67,7 @@ pub struct Delete {
 impl Command for Delete {
     const ID: &'static str = "text.delete";
     const TITLE: &'static str = "글 지우기";
-    const DESCRIPTION: &'static str = "두 자리 사이의 글을 지운다. 문단을 넘으면 사이의 문단이 없어지고 앞뒤가 이어진다. 구역은 넘을 수 없다. 범위에 든 책갈피와 각주, 한쪽만 든 형광펜과 누름틀은 지우지 않고 남긴다.";
+    const DESCRIPTION: &'static str = "두 자리 사이의 글을 지운다. 문단을 넘으면 사이의 문단이 없어지고 앞뒤가 이어진다. 구역과 표의 칸은 넘을 수 없다. 범위에 든 책갈피와 각주, 한쪽만 든 형광펜과 누름틀은 지우지 않고 남긴다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p3@0", "to": "s1/p3@4"}"#;
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
@@ -86,7 +86,7 @@ impl Command for Delete {
         let to = context.resolve(&self.to, Side::Before, |length| length)?;
         if !from.path.same_list(&to.path) {
             return Err(CommandError::Refused(
-                "구역을 넘어 지울 수 없다. 구역마다 따로 지운다".into(),
+                "구역이나 표의 칸을 넘어 지울 수 없다. 구역마다, 칸마다 따로 지운다".into(),
             ));
         }
         if from > to {
@@ -94,18 +94,18 @@ impl Command for Delete {
             return Ok(to);
         }
         // 자리는 설정 뒤로 맞춰지므로, 설정만 지우라는 명령은 여기서 알아본다.
-        let original = context.original.paragraph(&self.to.paragraph);
+        let original = context.original.paragraph(&whole_to.path);
         if let (Some(paragraph), Some(end)) = (original, self.to.offset)
             && end <= paragraph.text_start()
             && self.from.offset.unwrap_or(0) < end
-            && self.from.paragraph == self.to.paragraph
+            && whole_from.path == whole_to.path
         {
-            return Err(settings_refused(&to.path, paragraph));
+            return Err(settings_refused(context, &to.path, paragraph));
         }
         for index in from.path.index()..=to.path.index() {
             let path = from.path.with_index(index);
             refuse_objects(context, &path)?;
-            refuse_settings(context, &path, &from, &to)?;
+            refuse_contents(context, &path, &from, &to)?;
         }
         Ok(context.draft.delete(&from, &to))
     }
@@ -113,8 +113,8 @@ impl Command for Delete {
 
 fn refuse_objects(context: &Context<'_>, path: &ParagraphPath) -> Result<(), CommandError> {
     let paragraph = context.draft.paragraph(path);
-    if paragraph.is_some_and(|paragraph| has_objects(paragraph)) {
-        let address = Address::from(path.clone());
+    if paragraph.is_some_and(|paragraph| is_locked(path, paragraph)) {
+        let address = Address::of(&context.draft.document, path);
         return Err(CommandError::Refused(format!(
             "{address}에는 표나 그림 같은 개체가 있어 아직 글을 고칠 수 없다"
         )));
@@ -122,10 +122,10 @@ fn refuse_objects(context: &Context<'_>, path: &ParagraphPath) -> Result<(), Com
     Ok(())
 }
 
-/// 용지 설정을 지우면 구역이 깨지고, 단 설정이 있는 문단을 앞 문단에 이으면 말없이 단이 바뀐다.
+/// 용지 설정을 지우면 구역이 깨지고, 단 설정이 있는 문단을 앞 문단에 이으면 말없이 단이 바뀐다. 표나 그림은 글을 지우라는 말에 함께 지우라는 뜻이 있는지 알 수 없다.
 ///
-/// 성진: 단 설정을 바꾸거나 지우는 명령이 생기면(M5) 여기서 막는 대신 그 명령으로 안내한다.
-fn refuse_settings(
+/// 성진: 단 설정을 바꾸는 명령과 개체를 지우는 명령이 생기면(M5) 여기서 막는 대신 그 명령으로 안내한다.
+fn refuse_contents(
     context: &Context<'_>,
     path: &ParagraphPath,
     from: &Position,
@@ -139,16 +139,25 @@ fn refuse_settings(
     let inside = &paragraph.inlines()[paragraph.inline_index(start)..paragraph.inline_index(end)];
     let is_setting = |inline: &Inline| matches!(inline, Inline::Control(c) if matches!(c.kind, ControlKind::SectionStart | ControlKind::Columns));
     if inside.iter().any(is_setting) {
-        return Err(settings_refused(path, paragraph));
+        return Err(settings_refused(context, path, paragraph));
+    }
+    if has_objects(inside) {
+        let address = Address::of(&context.draft.document, path);
+        return Err(CommandError::Refused(format!(
+            "{address}에서 지울 범위에 표나 그림 같은 개체가 있다. 개체의 앞과 뒤를 따로 지운다"
+        )));
     }
     Ok(())
 }
 
-fn settings_refused(path: &ParagraphPath, paragraph: &Paragraph) -> CommandError {
-    let text = Address {
-        paragraph: path.clone(),
-        offset: Some(paragraph.text_start()),
-    };
+fn settings_refused(context: &Context<'_>, path: &ParagraphPath, paragraph: &Paragraph) -> CommandError {
+    let text = Address::at(
+        &context.draft.document,
+        &Position {
+            path: path.clone(),
+            offset: paragraph.text_start(),
+        },
+    );
     CommandError::Refused(format!(
         "문단 앞의 용지 설정과 단 설정은 지우거나 앞 문단에 이을 수 없다. 그 문단의 글은 {text}부터다"
     ))

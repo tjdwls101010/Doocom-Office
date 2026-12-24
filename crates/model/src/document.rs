@@ -39,9 +39,23 @@ pub struct PageSetup {
 
 impl Document {
     pub fn paragraph(&self, path: &ParagraphPath) -> Option<&Arc<Paragraph>> {
-        // 성진: 컨트롤 안의 목록은 아직 모델에 없다. 표의 내용을 담는 M2에서 여기부터 넓힌다.
-        path.is_body()
-            .then(|| self.sections.get(path.section())?.paragraphs.get(path.index()))?
+        let Some((owner, list)) = path.owner() else {
+            return self.sections.get(path.section())?.paragraphs.get(path.index());
+        };
+        let outer = self.paragraph(&owner.path)?;
+        let (_, control) = outer.controls().find(|(at, _)| *at == owner.offset)?;
+        control.lists.get(list)?.paragraphs.get(path.index())
+    }
+
+    /// `path`가 든 문단 목록. 고치면 그 목록을 품은 문단들도 새것이 되지만 자기 글은 그대로다.
+    pub fn list_mut(&mut self, path: &ParagraphPath) -> Option<&mut Vec<Arc<Paragraph>>> {
+        let Some((owner, list)) = path.owner() else {
+            let section = self.sections.get_mut(path.section())?;
+            return Some(&mut Arc::make_mut(section).paragraphs);
+        };
+        let outer = self.list_mut(&owner.path)?.get_mut(owner.path.index())?;
+        let control = Arc::make_mut(outer).control_mut(owner.offset)?;
+        Some(&mut control.lists.get_mut(list)?.paragraphs)
     }
 
     /// 컨트롤 안의 것까지 모든 문단을 문서 순서대로. 바깥 문단이 그 안의 문단보다 먼저 나온다.

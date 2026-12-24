@@ -181,10 +181,15 @@ impl Paragraph {
             && self.inlines.iter().zip(&other.inlines).all(same)
     }
 
-    /// `inlines`의 `at`번째가 컨트롤이면 고친다. 글과 짝이 맞는 채로 남는다.
-    pub fn with_control(&mut self, at: usize, change: impl FnOnce(&mut Control)) {
-        if let Some(Inline::Control(control)) = self.inlines.get_mut(at) {
-            change(Arc::make_mut(control));
+    /// 글자 자리 `at`에 놓인 컨트롤
+    pub fn control_mut(&mut self, at: usize) -> Option<&mut Control> {
+        if !self.text.get(at).is_some_and(|unit| has_inline(*unit)) {
+            return None;
+        }
+        let index = self.inline_index(at);
+        match self.inlines.get_mut(index)? {
+            Inline::Control(control) => Some(Arc::make_mut(control)),
+            Inline::Tab(_) => None,
         }
     }
 

@@ -77,10 +77,11 @@ impl Context<'_> {
             address: address.clone(),
             reason,
         };
+        let path = address.resolve(self.original).map_err(bad)?;
         let paragraph = self
             .original
-            .paragraph(&address.paragraph)
-            .ok_or_else(|| bad(self.missing(address)))?;
+            .paragraph(&path)
+            .ok_or_else(|| bad("없는 문단이다".into()))?;
         let offset = address.offset.unwrap_or_else(|| default(paragraph.len()));
         if offset > paragraph.len() {
             return Err(bad(format!("이 문단은 {}글자까지다", paragraph.len())));
@@ -91,7 +92,7 @@ impl Context<'_> {
             ));
         }
         Ok(Position {
-            path: address.paragraph.clone(),
+            path,
             offset: offset.max(paragraph.text_start()),
         })
     }
@@ -118,14 +119,6 @@ impl Context<'_> {
                     reason: format!("{}번째 명령이 지운 곳이다", deleted_by.map_or(0, |index| index + 1)),
                 })
             }
-        }
-    }
-
-    fn missing(&self, address: &Address) -> String {
-        let sections = &self.original.sections;
-        match sections.get(address.paragraph.section()) {
-            None => format!("구역은 {}개다", sections.len()),
-            Some(section) => format!("이 구역의 문단은 {}개다", section.paragraphs.len()),
         }
     }
 }

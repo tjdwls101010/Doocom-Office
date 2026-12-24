@@ -88,12 +88,14 @@ struct Target {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Part {
-    /// 본문의 글과 주소
+    /// 글과 주소. 표 칸과 글상자 안의 글까지
     Text,
 }
 
 const INSPECT_HELP: &str = "\
-주소: s1/p12는 첫 구역의 12번째 문단, s1/p12@5는 그 문단의 다섯 글자 뒤다. 구역과 문단은 1부터, 글자 자리는 0부터 UTF-16 단위로 센다. 모든 출력과 명령이 같은 꼴을 쓴다.
+주소: s1/p12는 첫 구역의 12번째 문단, s1/p12@5는 그 문단의 다섯 글자 뒤다. 글자 자리만 0부터 UTF-16 단위로 세고 나머지는 1부터 센다. 모든 출력과 명령이 같은 꼴을 쓴다.
+
+표·글상자·각주 안의 글은 그것이 놓인 문단에서 이어 적는다. s1/p12/t1/r2c3/p1은 그 문단에 든 첫 표의 2행 3열 칸의 첫 문단이다. 행과 열은 화면에 보이는 대로이고, 합친 칸은 덮는 자리 어디로 불러도 된다. 표는 t, 그림·글상자·도형은 o, 수식은 e, 각주·미주는 n, 머리말·꼬리말은 h, 글을 품은 다른 것은 x다. 캡션은 s1/p12/t1/caption/p1, 묶인 도형의 둘째 글상자는 s1/p12/o1/b2/p1이다.
 
 --part text의 text는 글자 자리와 맞게 적는다. 표·그림·구역 정보 같은 컨트롤은 U+FFFC 한 글자, 문단 안의 줄 나눔은 U+2028이다. 첫 문단의 글은 보통 U+FFFC 뒤에서 시작한다.
 
@@ -164,15 +166,9 @@ fn inspect(
         summary["next"] = json!("doocom inspect FILE --part text");
         return Ok(summary);
     }
-    if let Some(address) = at.as_ref().or(cursor.as_ref())
-        && session.document().paragraph(&address.paragraph).is_none()
-    {
-        return Err(Failure::run(format!(
-            "{address}: 문서에 없는 문단이다. 요약의 sections와 paragraphs를 확인한다"
-        )));
-    }
     let (from, limit) = if at.is_some() { (at, 1) } else { (cursor, limit) };
-    let mut text = output::value(session.text(from.as_ref().map(|a| &a.paragraph), limit, query.as_deref()))?;
+    let text = session.text(from.as_ref(), limit, query.as_deref());
+    let mut text = output::value(text.map_err(|error| Failure::run(error.to_string()))?)?;
     if limit == 1 && part.is_none() && query.is_none() {
         // --at은 한 문단만 보는 것이라 이어 읽을 곳이 없다.
         text["next"] = Value::Null;
@@ -258,6 +254,5 @@ fn run(
         "removed": report.removed,
         "lost": report.lost
     });
-    result["unknown"] = json!(["쪽수는 이 엔진의 계산이다. 한컴 편집기에서 실제로 나뉘는 자리는 확인하지 못한다"]);
     Ok(result)
 }

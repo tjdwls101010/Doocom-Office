@@ -1,11 +1,11 @@
 //! 한글이 저장한 실제 문서를 읽고 다시 써 본다. 손으로 만든 예에 없는 꼴을 찾는 것이 목적이다.
 //!
-//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. 모양 표를 고치고 더해도 그대로 저장되는가. 다른 형식으로 써도 글과 모양이 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
+//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단의 주소가 그 문단으로 되돌아오고, 그 주소로 안쪽 문단을 고쳐 저장할 수 있는가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. 모양 표를 고치고 더해도 그대로 저장되는가. 다른 형식으로 써도 글과 모양이 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
 
 use crate::corpus::{Entry, Format, List, Protection, Set, read_checked};
 use anyhow::{Result, bail};
 use clap::Args;
-use doocom_engine::Session;
+use doocom_engine::{Address, Session};
 use doocom_fonts::Fonts;
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -17,6 +17,7 @@ use doocom_model::{
     style::{BorderFill, CharShape, Numbering, NumberingLevel, ParaShape},
 };
 use flate2::read::DeflateDecoder;
+use serde_json::json;
 use std::{
     collections::BTreeMap,
     io::{Cursor, Read},
@@ -45,6 +46,7 @@ pub fn run(args: RoundtripArgs) -> Result<()> {
         let bytes = read_checked(&list.root.join(&entry.path), &entry.sha256)?;
         Ok(catch_unwind(AssertUnwindSafe(|| {
             check_untouched_session(&bytes, &fonts)?;
+            check_addresses(&bytes, &fonts)?;
             check_file(entry.format, &bytes)
         }))
         .unwrap_or_else(|_| Err("패닉".into())))
@@ -143,6 +145,34 @@ fn check_untouched_session(bytes: &[u8], fonts: &Fonts) -> Result<(), String> {
         "열었다 바로 저장했는데 파일이 다르다. 다시 쓴 것 {}개: {first} …",
         report.rewritten.len()
     ))
+}
+
+/// 모든 문단의 주소가 그 문단으로 되돌아온다. 그 주소로 안쪽 문단 하나를 고쳐 저장하면, 저장 보호가 다시 읽어 견준 결과도 같다.
+fn check_addresses(bytes: &[u8], fonts: &Fonts) -> Result<(), String> {
+    let mut session = Session::from_bytes(bytes, fonts.clone()).map_err(|error| error.to_string())?;
+    let document = session.document();
+    let mut inside = vec![];
+    for (path, _) in document.every_paragraph() {
+        let text = Address::of(document, &path).to_string();
+        let address: Address = text.parse().map_err(|error| format!("{error}"))?;
+        if address.resolve(document).as_ref() != Ok(&path) {
+            return Err(format!("주소 {text}가 다른 문단을 가리킨다"));
+        }
+        if !path.is_body() {
+            inside.push(address);
+        }
+    }
+    let Some(address) = inside.get(inside.len() / 2) else {
+        return Ok(());
+    };
+    let params = json!({ "at": address, "text": "가\n나" });
+    let failed = |error: String| format!("{address}에 글을 넣다가: {error}");
+    session
+        .run("text.insert", params)
+        .map_err(|error| failed(error.to_string()))?;
+    let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let report = session.save_as(&folder.path().join("고친 문서"), false, false);
+    report.map(|_| ()).map_err(|error| failed(error.to_string()))
 }
 
 fn check_file(format: Format, bytes: &[u8]) -> Result<SaveReport, String> {
@@ -277,12 +307,13 @@ fn touch(paragraph: &mut Arc<Paragraph>) {
 /// 바로 안쪽의 문단마다 `change`를 부른다.
 fn touch_inside(paragraph: &mut Arc<Paragraph>, change: &mut dyn FnMut(&mut Arc<Paragraph>)) {
     let paragraph = Arc::make_mut(paragraph);
-    for at in 0..paragraph.inlines().len() {
-        paragraph.with_control(at, |control| {
-            for list in &mut control.lists {
-                list.paragraphs.iter_mut().for_each(&mut *change);
-            }
-        });
+    let places: Vec<usize> = paragraph.controls().map(|(at, _)| at).collect();
+    for at in places {
+        let lists = paragraph
+            .control_mut(at)
+            .into_iter()
+            .flat_map(|control| &mut control.lists);
+        lists.for_each(|list| list.paragraphs.iter_mut().for_each(&mut *change));
     }
 }
 
@@ -317,14 +348,8 @@ fn check_nested_edit<S>(
     let picks = [nested.get(nested.len() / 2), deepest];
     for target in picks.into_iter().flatten() {
         let mut document = opened.document.clone();
-        let section = Arc::make_mut(&mut document.sections[target.section()]);
-        let mut trail = vec![];
-        let mut path = target.clone();
-        while let Some((owner, list)) = path.owner() {
-            trail.push((owner.offset, list, path.index()));
-            path = owner.path;
-        }
-        touch_at(&mut section.paragraphs[path.index()], &trail);
+        let own = document.list_mut(target).and_then(|list| list.get_mut(target.index()));
+        touch_only(own.ok_or("고칠 문단이 없다")?);
         let settled = stored_as_settled(&document, &opened.stored_layout);
         let (saved, report) = (codec.write)(&document, &settled, &opened)?;
         if !report.lost.is_empty() {
@@ -340,18 +365,6 @@ fn check_nested_edit<S>(
 
 fn depth(path: &ParagraphPath) -> usize {
     path.owner().map_or(0, |(owner, _)| 1 + depth(&owner.path))
-}
-
-/// `trail`은 안에서 바깥으로 적은 길이다.
-fn touch_at(paragraph: &mut Arc<Paragraph>, trail: &[(usize, usize, usize)]) {
-    let Some(((offset, list, index), rest)) = trail.split_last() else {
-        return touch_only(paragraph);
-    };
-    let paragraph = Arc::make_mut(paragraph);
-    let at = paragraph.inline_index(*offset);
-    paragraph.with_control(at, |control| {
-        touch_at(&mut control.lists[*list].paragraphs[*index], rest)
-    });
 }
 
 /// 두 글에서 앞뒤로 같은 곳을 뺀 자리
