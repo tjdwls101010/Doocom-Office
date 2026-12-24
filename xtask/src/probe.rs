@@ -31,15 +31,35 @@ fn milliseconds(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1e3
 }
 
-fn layout(mut session: Session, open_ms: f64) -> Value {
-    let glyphs = |page: &Arc<Page>| -> Value {
+/// 쪽마다의 글자. 한글의 PDF에는 수식과 그림의 글자도 있으므로 그리는 코드가 그린 것을 받는다.
+#[cfg(target_os = "macos")]
+fn letters(session: &Session, pages: &Pages) -> Vec<Value> {
+    let mut painter = doocom_paint::Painter::new(session.fonts());
+    let of_page = |page: &Arc<Page>| -> Value {
+        painter
+            .letters(page, session)
+            .iter()
+            .map(|own| json!([own.x, own.y, own.size, own.character.to_string(), own.in_picture]))
+            .collect()
+    };
+    pages.iter().map(of_page).collect()
+}
+
+/// 그리는 코드는 macOS에만 있다. 다른 곳에서는 수식과 그림의 글자가 빠진다.
+#[cfg(not(target_os = "macos"))]
+fn letters(_: &Session, pages: &Pages) -> Vec<Value> {
+    let of_page = |page: &Arc<Page>| -> Value {
         page.glyphs()
             .iter()
             .map(|g| json!([g.x, g.y, g.size, g.character.to_string()]))
             .collect()
     };
-    let pages: Vec<Value> = session.pages().iter().map(glyphs).collect();
-    json!({ "open_ms": open_ms, "pages": pages })
+    pages.iter().map(of_page).collect()
+}
+
+fn layout(mut session: Session, open_ms: f64) -> Value {
+    let pages = session.pages().clone();
+    json!({ "open_ms": open_ms, "pages": letters(&session, &pages) })
 }
 
 /// 고치지 않은 문서를 저장하면 파일이 원본과 같아야 한다. 다르면 우리가 줄의 자리를 멋대로 옮긴 것이다.

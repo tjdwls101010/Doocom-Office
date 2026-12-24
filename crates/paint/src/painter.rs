@@ -5,7 +5,7 @@ use crate::{
 };
 use doocom_fonts::{Drawing, FileId, FontFile, Fonts};
 use doocom_geom::drawing::Paint;
-use doocom_layout::{Glyph, Page};
+use doocom_layout::{Glyph, Mark, Page};
 use objc2_core_foundation::{
     CFData, CFRetained, CFString, CFURL, CFURLPathStyle, CGAffineTransform, CGPoint, CGRect, CGSize,
 };
@@ -48,6 +48,22 @@ pub struct Painter {
     opened: HashMap<FileId, Option<Source>>,
     /// 파일과 크기(1/100pt)마다의 글꼴
     sized: HashMap<(FileId, i64), CFRetained<CTFont>>,
+    /// 있으면 글자를 그리지 않고 여기에 적는다.
+    listed: Option<Vec<Letter>>,
+    /// 지금 그리는 것이 그림이나 차트의 안인가
+    in_picture: bool,
+}
+
+/// 쪽에 그리는 글자 하나와 그 자리. 길이의 단위는 HWPUNIT이고 쪽의 왼쪽 위에서 잰다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Letter {
+    pub character: char,
+    pub x: f64,
+    /// 기준선
+    pub y: f64,
+    pub size: f64,
+    /// 차트나 그림 안의 글자
+    pub in_picture: bool,
 }
 
 impl Painter {
@@ -60,6 +76,8 @@ impl Painter {
             inks: HashMap::new(),
             opened: HashMap::new(),
             sized: HashMap::new(),
+            listed: None,
+            in_picture: false,
         }
     }
 
@@ -67,9 +85,20 @@ impl Painter {
     pub fn draw(&mut self, context: &CGContext, page: &Page, resources: &dyn Resources) {
         CGContext::save_g_state(Some(context));
         for mark in &page.scene() {
+            self.in_picture = matches!(mark, Mark::Picture(_) | Mark::Backdrop(_) | Mark::Embedded(_));
             self.mark(context, mark, resources);
         }
         CGContext::restore_g_state(Some(context));
+    }
+
+    /// 쪽에 그리는 모든 글자. 글만이 아니라 수식, 차트, 옛 그림 안의 글자까지다. 그리는 코드를 그대로 지나며 적으므로 보이는 것과 어긋나지 않는다.
+    pub fn letters(&mut self, page: &Page, resources: &dyn Resources) -> Vec<Letter> {
+        let Some(context) = crate::export::bitmap(1, 1) else {
+            return vec![];
+        };
+        self.listed = Some(vec![]);
+        self.draw(&context, page, resources);
+        self.listed.take().unwrap_or_default()
     }
 
     /// 글리프의 잉크가 기준선에서 위와 아래로 뻗은 정도(글자 크기에 대한 비율)
@@ -116,6 +145,18 @@ impl Painter {
 
     pub(crate) fn draw_look(&mut self, context: &CGContext, glyph: &Look) {
         let (x, y, size) = (glyph.x, glyph.y, glyph.size);
+        if let Some(listed) = &mut self.listed {
+            let own = CGContext::ctm(Some(context));
+            let scale = (own.a * own.d - own.b * own.c).abs().sqrt();
+            listed.push(Letter {
+                character: glyph.character,
+                x: (own.a * x + own.c * y + own.tx) / POINTS,
+                y: (own.b * x + own.d * y + own.ty) / POINTS,
+                size: size * scale / POINTS,
+                in_picture: self.in_picture,
+            });
+            return;
+        }
         let channel = |value: u8| f64::from(value) / 255.0;
         let color = glyph.paint.color;
         let (red, green, blue) = (channel(color.red), channel(color.green), channel(color.blue));

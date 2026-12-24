@@ -6,7 +6,7 @@ use crate::{
 };
 use doocom_layout::Page;
 use objc2_core_foundation::{
-    CFData, CFDictionary, CFMutableData, CFString, CFType, CGAffineTransform, CGPoint, CGRect, CGSize,
+    CFData, CFDictionary, CFMutableData, CFRetained, CFString, CFType, CGAffineTransform, CGPoint, CGRect, CGSize,
 };
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGDataConsumer, CGImage,
@@ -18,27 +18,22 @@ use objc2_image_io::CGImageDestination;
 /// PNG 한 변의 상한(점). 넘으면 비율을 지키며 줄인다.
 const LONGEST: f64 = 16_384.0;
 
+/// 빈 그림 위에 그리는 자리. 왼쪽 아래가 원점이고 위로 커진다.
+pub(crate) fn bitmap(width: usize, height: usize) -> Option<CFRetained<CGContext>> {
+    // SAFETY: 이름은 CoreGraphics가 갖고 있는, 바뀌지 않는 문자열이다.
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+    let info = CGImageAlphaInfo::NoneSkipLast.0;
+    // SAFETY: 자리를 주지 않으면 CoreGraphics가 크기에 맞게 잡아 갖는다.
+    unsafe { CGBitmapContextCreate(std::ptr::null_mut(), width, height, 8, 0, Some(&space), info) }
+}
+
 impl Painter {
     /// 쪽 하나를 흰 종이 위에 그린 PNG. `dpi`는 1인치의 점 수다. 그릴 수 없는 크기의 종이면 `None`이다.
     pub fn png(&mut self, page: &Page, resources: &dyn Resources, dpi: f64) -> Option<Vec<u8>> {
         let paper = paper_of(page)?;
         let scale = (dpi / 72.0).min(LONGEST / paper.width.max(paper.height));
         let (width, height) = ((paper.width * scale).ceil(), (paper.height * scale).ceil());
-        // SAFETY: 이름은 CoreGraphics가 갖고 있는, 바뀌지 않는 문자열이다.
-        let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
-        let info = CGImageAlphaInfo::NoneSkipLast.0;
-        // SAFETY: 자리를 주지 않으면 CoreGraphics가 크기에 맞게 잡아 갖는다.
-        let context = unsafe {
-            CGBitmapContextCreate(
-                std::ptr::null_mut(),
-                width as usize,
-                height as usize,
-                8,
-                0,
-                Some(&space),
-                info,
-            )
-        }?;
+        let context = bitmap(width as usize, height as usize)?;
         CGContext::set_rgb_fill_color(Some(&context), 1.0, 1.0, 1.0, 1.0);
         let whole = CGRect {
             origin: CGPoint { x: 0.0, y: 0.0 },

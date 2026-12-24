@@ -20,6 +20,7 @@ doocom-hwp5.workspace = true
 doocom-hwpx.workspace = true
 doocom-layout.workspace = true
 doocom-model.workspace = true
+doocom-paint.workspace = true
 flate2 = "1"
 pdf-extract = "0.12"
 regex = "1"

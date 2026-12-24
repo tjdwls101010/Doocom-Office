@@ -7,27 +7,63 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, hash::Hash};
 use unicode_normalization::UnicodeNormalization;
 
-/// 왼쪽 x, 기준선 y(아래로 증가), 글자 크기, 글자. 단위는 쪽 안에서만 같으면 된다.
+/// 왼쪽 x, 기준선 y(아래로 증가), 글자 크기, 글자, 그리고 그림이나 차트 안의 글자면 `true`(생략하면 아니다). 단위는 쪽 안에서만 같으면 된다.
 #[derive(Clone, Deserialize)]
-#[serde(from = "(f64, f64, f64, String)")]
+#[serde(from = "Written")]
 pub struct Glyph {
     pub x: f64,
     pub y: f64,
     pub size: f64,
     pub text: String,
+    pub in_picture: bool,
 }
 
-impl From<(f64, f64, f64, String)> for Glyph {
-    fn from((x, y, size, text): (f64, f64, f64, String)) -> Self {
-        Glyph { x, y, size, text }
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Written {
+    Text(f64, f64, f64, String),
+    Marked(f64, f64, f64, String, bool),
+}
+
+impl From<Written> for Glyph {
+    fn from(own: Written) -> Self {
+        let (x, y, size, text, in_picture) = match own {
+            Written::Text(x, y, size, text) => (x, y, size, text, false),
+            Written::Marked(x, y, size, text, in_picture) => (x, y, size, text, in_picture),
+        };
+        Glyph {
+            x,
+            y,
+            size,
+            text,
+            in_picture,
+        }
     }
 }
 
 pub type Page = Vec<Glyph>;
 
+/// 쪽 하나에서 비교에 쓰는 것
+#[derive(Serialize, Deserialize)]
+pub struct Digest {
+    letters: HashMap<char, usize>,
+    line_ends: Vec<String>,
+}
+
+impl Digest {
+    pub fn of(page: &Page) -> Self {
+        let letters = visible(page).into_iter();
+        Digest {
+            letters: count(letters.flat_map(|(_, text)| text.chars().collect::<Vec<_>>())),
+            line_ends: line_ends(page),
+        }
+    }
+}
+
 /// 정답 PDF의 쪽들
+#[derive(Serialize, Deserialize)]
 pub struct Truth {
-    pub pages: Vec<Page>,
+    pub pages: Vec<Digest>,
     /// 글자를 읽지 못한 이유. 이때도 쪽수는 맞지만 쪽은 비어 있다.
     pub unreadable: Option<String>,
 }
@@ -36,7 +72,7 @@ impl Truth {
     /// 글자를 비교할 쪽인가. 한글은 차트나 그림이 든 쪽을 통째로 이미지로 뽑기도 해서, 그런 쪽에는 비교할 글자가 없다.
     /// 우리가 읽지 못한 PDF와 정답에 없는 쪽은 봐주지 않고 비교해서 틀리게 둔다.
     fn has_text_to_compare(&self, page: usize) -> bool {
-        self.unreadable.is_some() || self.pages.get(page).is_none_or(|page| !visible(page).is_empty())
+        self.unreadable.is_some() || self.pages.get(page).is_none_or(|page| !page.letters.is_empty())
     }
 
     pub fn text_page_count(&self) -> usize {
@@ -46,7 +82,7 @@ impl Truth {
     }
 
     pub fn line_count(&self) -> usize {
-        self.pages.iter().map(|page| line_ends(page).len()).sum()
+        self.pages.iter().map(|page| page.line_ends.len()).sum()
     }
 }
 
@@ -75,7 +111,10 @@ pub struct Score {
 }
 
 pub fn score(truth: &Truth, layout: &Layout) -> Score {
-    let ours = &layout.pages;
+    let pages = layout.pages.iter().enumerate();
+    let ours: Vec<Digest> = pages
+        .map(|(index, page)| closest(page, truth.pages.get(index)))
+        .collect();
     let compared: Vec<usize> = (0..truth.pages.len().max(ours.len()))
         .filter(|page| truth.has_text_to_compare(*page))
         .collect();
@@ -85,8 +124,11 @@ pub fn score(truth: &Truth, layout: &Layout) -> Score {
     };
     // 읽지 못한 정답은 줄이 몇 개인지 모른다. 엔진이 낸 줄 수를 분모로 삼으면 분모가 엔진마다 달라진다.
     let readable: &[usize] = if truth.unreadable.is_none() { &compared } else { &[] };
-    let ends = |pages: &[Page]| count(readable.iter().filter_map(|page| pages.get(*page)).flat_map(line_ends));
-    let (truth_ends, our_ends) = (ends(&truth.pages), ends(ours));
+    let ends = |pages: &'_ [Digest]| -> HashMap<String, usize> {
+        let pages = readable.iter().filter_map(|page| pages.get(*page));
+        count(pages.flat_map(|page| page.line_ends.iter().cloned()))
+    };
+    let (truth_ends, our_ends) = (ends(&truth.pages), ends(&ours));
     Score {
         pages: ours.len(),
         pages_equal: ours.len() == truth.pages.len(),
@@ -99,17 +141,23 @@ pub fn score(truth: &Truth, layout: &Layout) -> Score {
     }
 }
 
-fn similar(a: &Page, b: &Page) -> bool {
-    let letters = |page| {
-        count(
-            visible(page)
-                .into_iter()
-                .flat_map(|(_, text)| text.chars().collect::<Vec<_>>()),
-        )
-    };
-    let (a, b) = (letters(a), letters(b));
+/// 한글의 PDF는 옛 그림과 차트의 글자를 글자로 두기도 하고 그림으로 굳히기도 한다. 그 글자를 넣은 것이 정답과 같으면 넣고, 아니면 뺀다.
+fn closest(page: &Page, truth: Option<&Digest>) -> Digest {
+    let plain = |page: &Page| Digest::of(&page.iter().filter(|glyph| !glyph.in_picture).cloned().collect());
+    if !page.iter().any(|glyph| glyph.in_picture) {
+        return Digest::of(page);
+    }
+    let whole = Digest::of(page);
+    match truth {
+        Some(truth) if similar(truth, &whole) => whole,
+        _ => plain(page),
+    }
+}
+
+fn similar(a: &Digest, b: &Digest) -> bool {
+    let (a, b) = (&a.letters, &b.letters);
     let size = a.values().sum::<usize>() + b.values().sum::<usize>();
-    size == 0 || 2.0 * overlap(&a, &b) as f64 >= PAGE_TEXT_THRESHOLD * size as f64
+    size == 0 || 2.0 * overlap(a, b) as f64 >= PAGE_TEXT_THRESHOLD * size as f64
 }
 
 fn count<T: Eq + Hash>(items: impl Iterator<Item = T>) -> HashMap<T, usize> {
@@ -148,6 +196,7 @@ fn visible(page: &Page) -> Vec<(&Glyph, String)> {
 }
 
 /// 전각·호환 문자를 하나로 모으고, 공백·제어 문자와 뜻을 알 수 없는 사용자 영역 문자를 뺀다.
+/// 기호 글꼴의 글자(U+F020~F0FF)는 PDF에 그 바이트의 라틴 문자로 적혀 있어 같은 문자로 모은다. 역슬래시는 한글 글꼴에서 원화 표시와 모양이 같다. 옛한글 낱자는 한글이 PDF에 뜻을 적지 않는다.
 /// 엔진에 따라 글자로도 선이나 도형으로도 그리는 차례의 점선(`·`), 괘선 문자(`─`), 양식 개체의 체크 칸(`☐☑☒`)도 뺀다.
 fn comparable(text: &str) -> String {
     let hidden = |c: char| {
@@ -158,9 +207,30 @@ fn comparable(text: &str) -> String {
                 '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}' | '\u{fffd}' | '\u{ad}'
             )
             || matches!(c, '·' | '\u{2500}'..='\u{257f}' | '\u{2610}'..='\u{2612}')
+            || matches!(c, '\u{1100}'..='\u{11ff}' | '\u{a960}'..='\u{a97f}' | '\u{d7b0}'..='\u{d7ff}')
             || matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}')
     };
-    text.nfkc().filter(|c| !hidden(*c)).collect()
+    let own: String = text.chars().map(symbol).collect();
+    own.nfkc()
+        .map(|c| if c == '\\' { '₩' } else { c })
+        .filter(|c| !hidden(*c))
+        .collect()
+}
+
+/// 기호 글꼴의 글자를 그 바이트가 Windows-1252에서 뜻하는 문자로
+fn symbol(c: char) -> char {
+    let Some(byte) = (c as u32)
+        .checked_sub(0xf000)
+        .filter(|byte| (0x20..=0xff).contains(byte))
+    else {
+        return c;
+    };
+    const FROM_80: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘',
+        '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+    ];
+    let early = byte.checked_sub(0x80).and_then(|index| FROM_80.get(index as usize));
+    early.copied().or(char::from_u32(byte)).unwrap_or(c)
 }
 
 /// 쪽의 줄마다 마지막 글자들

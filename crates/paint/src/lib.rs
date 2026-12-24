@@ -10,5 +10,5 @@ mod marks;
 mod painter;
 mod resources;
 
-pub use painter::Painter;
+pub use painter::{Letter, Painter};
 pub use resources::{NoResources, Resources};
