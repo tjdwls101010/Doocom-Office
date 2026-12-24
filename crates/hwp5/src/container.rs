@@ -84,10 +84,25 @@ impl Container {
         Ok(streams)
     }
 
-    /// `changed`에 있는 스트림만 새 내용으로 바꾼 파일
-    pub fn with(&self, changed: &[(&str, &Stream, Vec<u8>)]) -> Result<Vec<u8>, WriteError> {
+    /// 그림이나 OLE 개체 하나. `compressed`가 없으면 파일 전체를 따른다.
+    pub fn read_binary(&self, name: &str, compressed: Option<bool>) -> Result<Vec<u8>, ReadError> {
+        let mut file = CompoundFile::open(Cursor::new(&self.bytes[..])).map_err(damaged)?;
+        let data = raw(&mut file, name, self.bytes.len())?;
+        if compressed.unwrap_or(self.compressed) {
+            return Ok(inflate(name, &data, INFLATED_LIMIT)?.bytes);
+        }
+        Ok(data)
+    }
+
+    /// `changed`에 있는 스트림만 새 내용으로 바꾸고 그림과 OLE 개체를 더한 파일
+    pub fn with(
+        &self,
+        changed: &[(&str, &Stream, Vec<u8>)],
+        added: &[(String, Vec<u8>)],
+    ) -> Result<Vec<u8>, WriteError> {
+        const BINARIES: &str = "/BinData";
         let mut bytes = self.bytes.clone();
-        if changed.is_empty() {
+        if changed.is_empty() && added.is_empty() {
             return Ok(bytes);
         }
         bytes.truncate(covered_length(&bytes));
@@ -100,6 +115,18 @@ impl Container {
             };
             let mut stream = file.create_stream(name).map_err(unwritable)?;
             stream.write_all(&data).map_err(unwritable)?;
+            stream.flush().map_err(unwritable)?;
+        }
+        if !added.is_empty() && !file.is_storage(BINARIES) {
+            file.create_storage(BINARIES).map_err(unwritable)?;
+        }
+        for (name, content) in added {
+            let data = match self.compressed {
+                true => &deflate(content, false).map_err(unwritable)?,
+                false => content,
+            };
+            let mut stream = file.create_new_stream(name).map_err(unwritable)?;
+            stream.write_all(data).map_err(unwritable)?;
             stream.flush().map_err(unwritable)?;
         }
         file.flush().map_err(unwritable)?;

@@ -6,7 +6,8 @@ use doocom_geom::{color::Color, unit::HwpUnit};
 use doocom_model::{
     document::{Document, PageSetup, Section},
     paragraph::{Control, ControlKind, Inline, Paragraph, Tab},
-    save::SaveReport,
+    resource::{Resource, ResourceData},
+    save::{SaveReport, with_contents},
     stored_layout::SettledLayout,
     style::*,
 };
@@ -87,6 +88,7 @@ fn document(sections: Vec<Vec<Arc<Paragraph>>>) -> Document {
     Document {
         sections: sections.into_iter().map(section).collect(),
         styles: Arc::new(styles()),
+        ..Document::default()
     }
 }
 
@@ -252,31 +254,109 @@ fn 제목과_지은이와_탭의_속성을_잃으면_말한다() {
     assert!(lost.iter().any(|what| what.contains("탭에 덧붙은 속성")), "{lost:?}");
 }
 
-/// 그림은 아직 옮기지 못한다. 가리키는 번호만 남으면 없는 그림을 찾는 파일이 된다.
-#[test]
-fn 옮기지_못한_그림을_가리키지_않는다() {
-    let mut original = document(vec![vec![paragraph("A", 0, 0)]]);
-    let picture = Image {
-        resource: ResourceId(3),
+fn picture_fill(resource: u32) -> BorderFill {
+    let image = Image {
+        resource: ResourceId(resource),
         brightness: 0,
         contrast: 0,
         effect: ImageEffect::Original,
     };
-    Arc::make_mut(&mut original.styles).border_fills.push(BorderFill {
+    let image = Some(ImageFill {
+        image,
+        alpha: 0,
+        mode: 0,
+    });
+    BorderFill {
         fill: Fill {
-            image: Some(ImageFill {
-                image: picture,
-                alpha: 0,
-                mode: 0,
-            }),
+            image,
             ..Fill::default()
         },
         ..BorderFill::default()
-    });
-    for (read, report) in both(&original, &SettledLayout::default()) {
-        assert!(read.styles.border_fills.get(2).unwrap().fill.image.is_none());
-        assert_eq!(report.lost, ["그림을 쓰는 채우기와 글머리표 1개"]);
     }
+}
+
+fn picture(bytes: &[u8]) -> Resource {
+    Resource {
+        extension: "png".into(),
+        data: ResourceData::New(bytes.into()),
+    }
+}
+
+/// 테두리마다 그 채우기가 가리키는 그림의 내용
+fn pictures(document: &Document) -> Vec<Option<Vec<u8>>> {
+    let fills = document.styles.border_fills.as_slice().iter();
+    let own = |fill: &BorderFill| match &document.resources.get(fill.fill.image?.image.resource.0)?.data {
+        ResourceData::New(bytes) => Some(bytes.to_vec()),
+        other => panic!("{other:?}"),
+    };
+    fills.map(own).collect()
+}
+
+fn read_hwp(bytes: &[u8]) -> Document {
+    let opened = doocom_hwp5::read(bytes).unwrap();
+    with_contents(&opened.document, |token| opened.source.resource(token))
+}
+
+fn read_hwpx(bytes: &[u8]) -> Document {
+    let opened = doocom_hwpx::read(bytes).unwrap();
+    with_contents(&opened.document, |token| opened.source.resource(token))
+}
+
+/// 쓰는 그림만 번호를 다시 매겨 옮긴다. 가리키는 번호만 남으면 없는 그림을 찾는 파일이 된다.
+#[test]
+fn 채우기의_그림을_두_형식으로_옮기고_없는_그림은_가리키지_않는다() {
+    let mut original = document(vec![vec![paragraph("A", 0, 0)]]);
+    let resources = vec![picture(b"unused"), picture(b"first"), picture(b"second")];
+    original.resources = Arc::new(resources.into());
+    let fills = &mut Arc::make_mut(&mut original.styles).border_fills;
+    for resource in [3, 2, 3, 9] {
+        fills.push(picture_fill(resource));
+    }
+    let none = SettledLayout::default();
+    let (hwp, one) = doocom_hwp5::write(&original, &none, None, None).unwrap();
+    let (hwpx, two) = doocom_hwpx::write(&original, &none, None, None).unwrap();
+    let expected = [None, Some(&b"second"[..]), Some(b"first"), Some(b"second"), None];
+    let expected = expected.map(|bytes| bytes.map(<[u8]>::to_vec));
+    for (read, report) in [(read_hwp(&hwp), one), (read_hwpx(&hwpx), two)] {
+        assert_eq!(report.lost, ["그림을 쓰는 채우기와 글머리표 1개"]);
+        assert_eq!(
+            (read.resources.as_slice().len(), pictures(&read)),
+            (2, expected.to_vec())
+        );
+        // 다시 다른 형식으로 바꾸어도 같다.
+        let (hwpx, _) = doocom_hwpx::write(&read, &none, None, None).unwrap();
+        assert_eq!(pictures(&read_hwpx(&hwpx)), expected);
+    }
+}
+
+#[test]
+fn 연_문서에_그림을_더한다() {
+    let mut original = document(vec![vec![paragraph("A", 0, 0)]]);
+    original.resources = Arc::new(vec![picture(b"first")].into());
+    Arc::make_mut(&mut original.styles).border_fills.push(picture_fill(1));
+    let none = SettledLayout::default();
+    let add = |document: &Document| {
+        let mut document = document.clone();
+        assert_eq!(Arc::make_mut(&mut document.resources).push(picture(b"second")), 2);
+        Arc::make_mut(&mut document.styles).border_fills.push(picture_fill(2));
+        document
+    };
+    let expected = [None, Some(b"first".to_vec()), Some(b"second".to_vec())];
+    let (bytes, _) = doocom_hwp5::write(&original, &none, None, None).unwrap();
+    let opened = doocom_hwp5::read(&bytes).unwrap();
+    let edited = add(&opened.document);
+    let (saved, report) = doocom_hwp5::write(&edited, &none, Some(&opened.source), Some(&opened.inventory)).unwrap();
+    assert_eq!((pictures(&read_hwp(&saved)), report.lost), (expected.to_vec(), vec![]));
+    let (bytes, _) = doocom_hwpx::write(&original, &none, None, None).unwrap();
+    let opened = doocom_hwpx::read(&bytes).unwrap();
+    let mut edited = add(&opened.document);
+    let (saved, report) = doocom_hwpx::write(&edited, &none, Some(&opened.source), Some(&opened.inventory)).unwrap();
+    assert_eq!((pictures(&read_hwpx(&saved)), report.lost), (expected.to_vec(), vec![]));
+
+    // 있던 그림을 빼면 본문이 가리키던 번호가 어긋나므로 저장하지 못한다고 말한다.
+    edited.resources = Arc::new(vec![picture(b"other")].into());
+    let (_, report) = doocom_hwpx::write(&edited, &none, Some(&opened.source), Some(&opened.inventory)).unwrap();
+    assert!(report.lost.contains(&"바뀐 그림 목록".to_owned()), "{:?}", report.lost);
 }
 
 /// 개요 번호를 쓰지 않는 구역에 번호가 생기지 않는다.

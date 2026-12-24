@@ -8,8 +8,10 @@ use doocom_model::{
     document::Document,
     paragraph::{ControlKind, Inline, ListRole, Paragraph},
     position::ParagraphPath,
+    resource::ResourceData,
     save::SaveReport,
     stored_layout::{Line, SettledLayout},
+    style::ResourceId,
     style::{BorderFillId, BreakUnit, CharShapeId, LineSpacing, Script, Wrap},
     table::{Cell, CellAlignment, Sides, Table, TableBreak, TextDirection, Zone},
 };
@@ -36,13 +38,17 @@ fn package_with(section: &str, extra: &[(&str, &str)]) -> Vec<u8> {
 }
 
 fn package_from(section: &str, content: &str, extra: &[(&str, &str)]) -> Vec<u8> {
+    package_of(HEADER, section, content, extra)
+}
+
+fn package_of(header: &str, section: &str, content: &str, extra: &[(&str, &str)]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
     let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let deflated = zip::write::SimpleFileOptions::default();
     for (name, body, options) in [
         ("mimetype", "application/hwp+zip", stored),
         ("version.xml", "<v/>", deflated),
-        ("Contents/header.xml", HEADER, deflated),
+        ("Contents/header.xml", header, deflated),
         ("Contents/section0.xml", section, deflated),
         ("Preview/PrvText.txt", "미리보기", deflated),
         ("Contents/content.hpf", content, deflated),
@@ -839,4 +845,78 @@ fn 바탕쪽을_읽고_고친다() {
     assert_eq!(part(&saved, "Contents/section0.xml"), body.replace("본문", "본문!"));
     assert_eq!(part(&saved, "Contents/masterpage0.xml"), MASTER);
     assert_eq!(part(&saved, "Contents/masterpage1.xml"), odd.replace("둘째", "?둘째"));
+}
+
+/// 그림을 가리키는 이름에는 정해진 꼴이 없다. `bmp1`과 `image1`은 다른 그림이고, 모르는 이름은 아무것도 아니다.
+#[test]
+fn 그림을_목차의_이름으로_찾는다() {
+    let item = |id: &str, href: &str, inside: u8| {
+        format!(r#"<opf:item id="{id}" href="{href}" media-type="image/x" isEmbeded="{inside}"/>"#)
+    };
+    let items = [
+        item("image1", "BinData/image1.PNG", 1),
+        item("bmp1", "BinData/b.bmp", 1),
+        item("logo", "BinData/l.jpg", 0),
+        item("밖", r"D:\그림\밖.png", 0),
+        item("없음", "BinData/none.gif", 1),
+    ];
+    let content = CONTENT.replace("</opf:manifest>", &format!("{}</opf:manifest>", items.concat()));
+    let fill = |id: usize, name: &str| {
+        format!(
+            r#"<hh:borderFill id="{id}" threeD="0"><hc:fillBrush><hc:imgBrush mode="TILE"><hc:img binaryItemIDRef="{name}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/></hc:imgBrush></hc:fillBrush></hh:borderFill>"#
+        )
+    };
+    let names = ["image1", "bmp1", "logo", "image7"];
+    let fills: String = (1..).zip(names).map(|(id, name)| fill(id, name)).collect();
+    let bullet = r#"<hh:bullets itemCnt="1"><hh:bullet id="1" char="•" useImage="1"><hc:img binaryItemIDRef="bmp1" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/></hh:bullet></hh:bullets>"#;
+    let tables = format!(r#"<hh:borderFills itemCnt="4">{fills}</hh:borderFills>{bullet}</hh:refList>"#);
+    let header = HEADER.replace("</hh:refList>", &tables);
+    let files = [
+        ("BinData/image1.PNG", "하나"),
+        ("BinData/b.bmp", "둘"),
+        ("BinData/l.jpg", "셋"),
+    ];
+    let opened = read(&package_of(&header, &section(&[SECOND]), &content, &files)).unwrap();
+
+    let Document { styles, resources, .. } = &opened.document;
+    let fill_of = |id: u32| {
+        styles
+            .border_fills
+            .get(id)
+            .unwrap()
+            .fill
+            .image
+            .map(|fill| fill.image.resource)
+    };
+    let content_of = |id: ResourceId| match &resources.get(id.0).unwrap().data {
+        ResourceData::Stored(token) => String::from_utf8(opened.source.resource(*token).unwrap()).unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let fills = [1, 2, 3].map(|id| content_of(fill_of(id).unwrap()));
+    assert_eq!((fills, fill_of(4)), (["하나", "둘", "셋"].map(str::to_owned), None));
+    assert_eq!(content_of(styles.bullets.get(1).unwrap().image.unwrap().resource), "둘");
+    let extensions: Vec<&str> = resources.as_slice().iter().map(|own| &own.extension[..]).collect();
+    assert_eq!(extensions, ["png", "bmp", "jpg", "png", "gif"]);
+    assert_eq!(
+        resources.get(4).unwrap().data,
+        ResourceData::Linked(r"D:\그림\밖.png".into())
+    );
+    assert_eq!(resources.get(5).unwrap().data, ResourceData::Missing);
+
+    // 고치거나 더한 채우기도 목차의 이름으로 적는다.
+    let mut document = opened.document.clone();
+    let styles = Arc::make_mut(&mut document.styles);
+    let mut added = styles.border_fills.get(3).unwrap().clone();
+    added.shadow = true;
+    styles.border_fills.get_mut(2).unwrap().fill = added.fill.clone();
+    styles.border_fills.push(added);
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, Vec::<String>::new());
+    let written = part(&saved, "Contents/header.xml");
+    assert_eq!(written.matches(r#"binaryItemIDRef="logo""#).count(), 3);
+    assert_eq!(
+        written.matches(r#"binaryItemIDRef="bmp1""#).count(),
+        1,
+        "글머리표의 것만 남는다"
+    );
 }

@@ -17,6 +17,19 @@ const PIECE_LIMIT: usize = 1 << 22;
 pub struct DocInfo {
     pub styles: Styles,
     pub sections: usize,
+    pub binaries: Vec<Binary>,
+}
+
+/// 그림과 OLE 개체의 목록에 적힌 것 하나. `ResourceId`는 이 목록의 차례를 1부터 센다.
+pub enum Binary {
+    Linked(String),
+    Embedded {
+        id: u16,
+        /// `BIN0001.png`. 글자의 크기는 스트림의 이름과 다르기도 하다.
+        name: String,
+        /// 파일 전체와 다르게 압축했으면 그 여부
+        compressed: Option<bool>,
+    },
 }
 
 pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, ReadError> {
@@ -24,6 +37,7 @@ pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, Read
     let mut sections = 0;
     let mut fonts = vec![];
     let mut font_counts = vec![];
+    let mut binaries = vec![];
     for Record { tag, data, .. } in record::parse(name, bytes, limit)? {
         let data = &bytes[data];
         let short = || ReadError::Damaged(format!("{name}: 레코드 {tag}의 내용이 모자란다"));
@@ -31,6 +45,7 @@ pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, Read
             record::DOCUMENT_PROPERTIES => sections = u16_at(data, 0).ok_or_else(short)?.into(),
             // 아이디 매핑의 첫 칸은 바이너리 데이터의 수다.
             record::ID_MAPPINGS => font_counts = words(data).into_iter().skip(1).take(7).collect(),
+            record::BIN_DATA => binaries.push(binary(data).ok_or_else(short)?),
             record::FACE_NAME => fonts.push(font_face(data).ok_or_else(short)?),
             // 글과 문단의 모양이 아닌 표는 항목 하나가 깨졌다고 문서를 못 열게 하지 않는다. 번호가 밀리지 않게 빈 값을 두고, 원본 레코드는 저장할 때 그대로 남는다.
             record::BORDER_FILL => {
@@ -54,7 +69,52 @@ pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, Read
     for (slot, count) in styles.fonts.0.iter_mut().zip(font_counts) {
         *slot = fonts.by_ref().take(count as usize).collect();
     }
-    Ok(DocInfo { styles, sections })
+    Ok(DocInfo {
+        styles,
+        sections,
+        binaries,
+    })
+}
+
+fn binary(data: &[u8]) -> Option<Binary> {
+    let mut data = Fields(data);
+    let attributes = data.short()?;
+    if attributes & 0xF == 0 {
+        // 절대 경로 다음에 상대 경로가 있다. 문서와 함께 옮긴 파일도 찾을 수 있는 상대 경로를 앞세운다.
+        let absolute = data.string()?;
+        let relative = data.string().filter(|path| !path.is_empty());
+        return Some(Binary::Linked(relative.unwrap_or(absolute)));
+    }
+    let id = data.short()?;
+    Some(Binary::Embedded {
+        id,
+        name: binary_name(id, &data.string().unwrap_or_default()),
+        compressed: match attributes >> 4 & 3 {
+            0 => None,
+            how => Some(how == 1),
+        },
+    })
+}
+
+fn binary_name(id: u16, extension: &str) -> String {
+    format!("BIN{id:04X}.{extension}")
+}
+
+/// 파일을 따라 압축하는 새 그림의 이름과 레코드
+pub fn embedded_binary(id: u16, extension: &str) -> (String, Vec<u8>) {
+    const EMBEDDED: u16 = 1;
+    let mut record = Vec::from(EMBEDDED.to_le_bytes());
+    record.extend(id.to_le_bytes());
+    put_string(&mut record, extension);
+    (binary_name(id, extension), record)
+}
+
+/// 문서 밖의 파일을 가리키는 레코드. 경로를 절대 경로와 상대 경로의 자리에 모두 적는다.
+pub fn linked_binary(path: &str) -> Vec<u8> {
+    let mut record = vec![0, 0];
+    put_string(&mut record, path);
+    put_string(&mut record, path);
+    record
 }
 
 /// 압축을 푼 DocInfo 스트림에서 모양 표를 읽는다.

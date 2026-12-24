@@ -96,7 +96,7 @@ const IMAGE_EFFECTS: &Names<ImageEffect> = &[
     ("BLACK_WHITE", ImageEffect::BlackWhite),
 ];
 
-pub fn read(element: &Element) -> BorderFill {
+pub fn read(element: &Element, names: &ResourceNames) -> BorderFill {
     let line = |name: &str| element.child(name).and_then(border);
     let center_line = value(CENTER_LINES, element, "centerLine").unwrap_or_default();
     let diagonal = |name: &str| {
@@ -119,7 +119,7 @@ pub fn read(element: &Element) -> BorderFill {
         split_cell_line: element.flag("breakCellSeparateLine"),
         three_d: element.flag("threeD"),
         shadow: element.flag("shadow"),
-        fill: element.child("fillBrush").map(fill).unwrap_or_default(),
+        fill: element.child("fillBrush").map(|e| fill(e, names)).unwrap_or_default(),
     }
 }
 
@@ -154,11 +154,11 @@ fn diagonal(element: &Element) -> Diagonal {
     }
 }
 
-fn fill(element: &Element) -> Fill {
+fn fill(element: &Element, names: &ResourceNames) -> Fill {
     let image = element.child("imgBrush").and_then(|brush| {
         let picture = brush.child("img")?;
         Some(ImageFill {
-            image: image(picture)?,
+            image: image(picture, names)?,
             alpha: alpha(picture),
             mode: value(IMAGE_MODES, brush, "mode").unwrap_or_default(),
         })
@@ -203,19 +203,61 @@ fn gradient(element: &Element) -> Gradient {
     }
 }
 
-/// `image3`은 3번이다. 가리키는 그림이 없으면 그릴 것이 없으므로 `None`이다.
-pub fn image(element: &Element) -> Option<Image> {
-    let reference = element.attribute("binaryItemIDRef")?;
-    let digits = reference.trim_start_matches(|c: char| !c.is_ascii_digit());
+/// 그림을 가리키는 이름과 `ResourceId`를 잇는다. 이름은 보통 `image3`이지만 정해진 꼴은 없다.
+#[derive(Clone, Debug)]
+pub enum ResourceNames {
+    /// 목록이 없다. 이름에 든 수를 번호로 본다.
+    Numbered,
+    /// 목차에 적힌 이름들. 첫 이름이 1번이다.
+    Listed(Vec<String>),
+}
+
+impl ResourceNames {
+    /// 목록에 없는 이름이면 그릴 것이 없으므로 `None`이다.
+    fn id(&self, name: &str) -> Option<ResourceId> {
+        match self {
+            ResourceNames::Numbered => {
+                let digits = name.trim_start_matches(|c: char| !c.is_ascii_digit());
+                Some(ResourceId(digits.parse().ok()?))
+            }
+            ResourceNames::Listed(names) => {
+                let at = names.iter().position(|known| known == name)?;
+                Some(ResourceId(u32::try_from(at + 1).ok()?))
+            }
+        }
+    }
+
+    /// 다음 번호의 그림에 새 이름을 준다. `taken`은 목차의 다른 것이 이미 쓰는 이름인가다.
+    pub fn add(&mut self, taken: impl Fn(&String) -> bool) -> String {
+        let ResourceNames::Listed(names) = self else {
+            return String::new();
+        };
+        let mut candidates = (names.len() + 1..).map(|number| format!("image{number}"));
+        let name = candidates.find(|name| !taken(name) && !names.contains(name));
+        let name = name.unwrap_or_default();
+        names.push(name.clone());
+        name
+    }
+
+    fn name(&self, id: ResourceId) -> String {
+        let listed = match self {
+            ResourceNames::Numbered => None,
+            ResourceNames::Listed(names) => (id.0 as usize).checked_sub(1).and_then(|at| names.get(at)),
+        };
+        listed.cloned().unwrap_or_else(|| format!("image{}", id.0))
+    }
+}
+
+pub fn image(element: &Element, names: &ResourceNames) -> Option<Image> {
     Some(Image {
-        resource: ResourceId(digits.parse().ok()?),
+        resource: names.id(element.attribute("binaryItemIDRef")?)?,
         brightness: element.number("bright"),
         contrast: element.number("contrast"),
         effect: value(IMAGE_EFFECTS, element, "effect").unwrap_or_default(),
     })
 }
 
-pub fn write(writer: &mut Writer, id: usize, fill: &BorderFill) {
+pub fn write(writer: &mut Writer, id: usize, fill: &BorderFill, names: &ResourceNames) {
     let center_line = name(CENTER_LINES, &fill.center_line).unwrap_or("NONE");
     let attributes: Attributes<'_> = &[
         ("id", &id),
@@ -244,7 +286,7 @@ pub fn write(writer: &mut Writer, id: usize, fill: &BorderFill) {
         write_border(writer, "hh:topBorder", fill.top);
         write_border(writer, "hh:bottomBorder", fill.bottom);
         write_border(writer, "hh:diagonal", fill.diagonal);
-        write_fill(writer, &fill.fill);
+        write_fill(writer, &fill.fill, names);
     });
 }
 
@@ -274,7 +316,7 @@ fn write_border(writer: &mut Writer, tag: &str, border: Option<Border>) {
     );
 }
 
-fn write_fill(writer: &mut Writer, fill: &Fill) {
+fn write_fill(writer: &mut Writer, fill: &Fill, names: &ResourceNames) {
     if fill.solid.is_none() && fill.gradient.is_none() && fill.image.is_none() {
         return;
     }
@@ -288,7 +330,7 @@ fn write_fill(writer: &mut Writer, fill: &Fill) {
         if let Some(image) = fill.image {
             let mode = name(IMAGE_MODES, &image.mode).unwrap_or("TILE");
             writer.element("hc:imgBrush", &[("mode", &mode)], |writer| {
-                write_image(writer, image.image, image.alpha);
+                write_image(writer, image.image, image.alpha, names);
             });
         }
     });
@@ -339,12 +381,12 @@ fn write_gradient(writer: &mut Writer, gradient: &Gradient) {
     });
 }
 
-pub fn write_image(writer: &mut Writer, image: Image, alpha: u8) {
+pub fn write_image(writer: &mut Writer, image: Image, alpha: u8, names: &ResourceNames) {
     let effect = name(IMAGE_EFFECTS, &image.effect).unwrap_or("REAL_PIC");
     writer.leaf(
         "hc:img",
         &[
-            ("binaryItemIDRef", &format!("image{}", image.resource.0)),
+            ("binaryItemIDRef", &names.name(image.resource)),
             ("bright", &image.brightness),
             ("contrast", &image.contrast),
             ("effect", &effect),

@@ -3,6 +3,7 @@ use std::ops::Range;
 
 pub const DOCUMENT_PROPERTIES: u16 = 16;
 pub const ID_MAPPINGS: u16 = 17;
+pub const BIN_DATA: u16 = 18;
 pub const FACE_NAME: u16 = 19;
 pub const BORDER_FILL: u16 = 20;
 pub const CHAR_SHAPE: u16 = 21;

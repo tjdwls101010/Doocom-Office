@@ -1,8 +1,9 @@
 use crate::{
     paragraph::Paragraph,
     position::ParagraphPath,
+    resource::Resource,
     source_token::SourceToken,
-    style::{NumberingId, Styles},
+    style::{FromOne, NumberingId, Styles},
 };
 use doocom_geom::unit::HwpUnit;
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use std::sync::Arc;
 pub struct Document {
     pub sections: Vec<Arc<Section>>,
     pub styles: Arc<Styles>,
+    pub resources: Arc<FromOne<Resource>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

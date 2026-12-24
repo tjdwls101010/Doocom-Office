@@ -8,6 +8,7 @@ use doocom_model::{
     document::Document,
     paragraph::{ControlKind, Inline, ListRole, Paragraph, Tab},
     position::ParagraphPath,
+    resource::ResourceData,
     save::SaveReport,
     stored_layout::{Line, SettledLayout},
     style::{
@@ -1673,4 +1674,45 @@ fn 바탕쪽을_읽고_고친다() {
     let (saved, report) = save(&opened, &document, &SettledLayout::default());
     assert_eq!(report.lost, Vec::<String>::new());
     assert_eq!(section_of(&saved), content("!짝수 쪽", "!마지막 쪽"));
+}
+
+/// 채우기는 그림의 번호가 아니라 목록의 차례를 가리키고, 스트림의 이름은 레코드에 적힌 번호로 짓는다(명세 표 17~19).
+#[test]
+fn 그림을_목록의_차례로_찾는다() {
+    let text = |text: &str| [units(&[text.encode_utf16().count() as u16]), units(&hangul(text))].concat();
+    let embedded = |attributes: u16, id: u16, extension: &str| {
+        record(18, 1, &[units(&[attributes, id]), text(extension)].concat())
+    };
+    let info = [
+        doc_info(1),
+        // 파일을 따름, 압축 안 함, 밖의 파일, OLE 저장소, 스트림이 없는 것
+        embedded(1, 3, "png"),
+        embedded(1 | 2 << 4, 1, "JPG"),
+        record(18, 1, &[units(&[0]), text("C:\\a\\밖.bmp"), text("a\\밖.bmp")].concat()),
+        embedded(2, 2, "OLE"),
+        embedded(1, 9, "gif"),
+    ];
+    let file = package_with(1, info.concat(), &[deflate(&simple(&ended("글")))]);
+    let mut file = cfb::CompoundFile::open(Cursor::new(file)).unwrap();
+    file.create_storage("/BinData").unwrap();
+    for (name, bytes) in [
+        ("BIN0003.png", deflate(b"one")),
+        ("BIN0001.jpg", b"two".to_vec()),
+        ("BIN0002.OLE", deflate(b"four")),
+    ] {
+        let mut stream = file.create_stream(format!("/BinData/{name}")).unwrap();
+        stream.write_all(&bytes).unwrap();
+    }
+    file.flush().unwrap();
+    let opened = read(&file.into_inner().into_inner()).unwrap();
+    let seen: Vec<_> = opened.document.resources.as_slice().iter().collect();
+    let content = |at: usize| match &seen[at].data {
+        ResourceData::Stored(token) => opened.source.resource(*token).unwrap(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!([content(0), content(1), content(3)], [&b"one"[..], b"two", b"four"]);
+    assert_eq!(seen[2].data, ResourceData::Linked("a\\밖.bmp".into()));
+    assert_eq!(seen[4].data, ResourceData::Missing);
+    let extensions: Vec<&str> = seen.iter().map(|own| &own.extension[..]).collect();
+    assert_eq!(extensions, ["png", "jpg", "bmp", "ole", "gif"]);
 }

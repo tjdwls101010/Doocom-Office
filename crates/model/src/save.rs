@@ -4,8 +4,10 @@ use crate::{
     document::{Document, Section},
     paragraph::{Control, ControlKind, Inline, Paragraph, has_inline},
     position::ParagraphPath,
+    resource::{Resource, ResourceData},
+    source_token::SourceToken,
     stored_layout::SettledLayout,
-    style::Styles,
+    style::{FromOne, ResourceId, Styles},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -23,6 +25,16 @@ pub struct Inventory {
 impl Inventory {
     pub fn add(&mut self, name: impl Into<String>) {
         *self.items.entry(name.into()).or_default() += 1;
+    }
+
+    /// 옮겨 적은 것을 목록에서 뺀다.
+    pub fn without(&self, name: &str, count: usize) -> Inventory {
+        let mut rest = self.clone();
+        if let Some(items) = rest.items.get_mut(name) {
+            *items = items.saturating_sub(count);
+        }
+        rest.items.retain(|_, count| *count > 0);
+        rest
     }
 
     pub fn add_framework(&mut self, name: impl Into<String>) {
@@ -124,9 +136,73 @@ fn find(paragraph: &Paragraph, kind: ControlKind) -> Option<(usize, Arc<Control>
     })
 }
 
-/// 그림을 가리키는 채우기와 글머리표를 뺀 모양 표와, 뺀 수
+/// 저장 목록에서 그림과 OLE 개체를 부르는 이름
+pub const RESOURCE: &str = "그림과 OLE 개체";
+
+/// 다른 형식으로 쓸 문서에서, 모양 표가 가리키는 그림만 남기고 번호를 다시 매긴 것과 옮긴 그림의 수. 내용을 모르는 그림은 가리키지 않게 한다. 가리키기만 남기면 없는 그림을 찾는 파일이 된다.
 ///
-/// 성진: 그림 자원은 아직 모델에 없어서 다른 형식으로 옮기지 못한다. 가리키기만 남기면 없는 그림을 찾는 파일이 된다. 자원을 담으면(M2-3) 이 함수를 없앤다.
+/// 성진: 본문의 그림과 OLE 개체는 아직 다른 형식으로 옮기지 못하므로 그 내용도 옮기지 않는다. 옮기게 되면(M4) 본문이 가리키는 것도 남긴다.
+pub fn portable(document: &Document) -> (Document, usize) {
+    let mut kept: Vec<ResourceId> = vec![];
+    let mut resources = vec![];
+    let mut place = |id: ResourceId| {
+        let known = kept.iter().position(|own| *own == id);
+        let at = known.or_else(|| {
+            let own = document.resources.get(id.0)?;
+            let known = matches!(own.data, ResourceData::New(_) | ResourceData::Linked(_));
+            known.then(|| {
+                kept.push(id);
+                resources.push(own.clone());
+                kept.len() - 1
+            })
+        })?;
+        Some(ResourceId(at as u32 + 1))
+    };
+    let mut styles = Styles::clone(&document.styles);
+    for fill in styles.border_fills.iter_mut() {
+        fill.fill.image = fill.fill.image.and_then(|mut fill| {
+            fill.image.resource = place(fill.image.resource)?;
+            Some(fill)
+        });
+    }
+    for bullet in styles.bullets.iter_mut() {
+        bullet.image = bullet.image.and_then(|mut image| {
+            image.resource = place(image.resource)?;
+            Some(image)
+        });
+    }
+    let moved = resources
+        .iter()
+        .filter(|own| matches!(own.data, ResourceData::New(_)))
+        .count();
+    let document = Document {
+        styles: Arc::new(styles),
+        resources: Arc::new(resources.into()),
+        ..document.clone()
+    };
+    (document, moved)
+}
+
+/// 원본에 있는 그림의 내용을 `read`로 꺼내 문서에 담은 것. 다른 형식으로 쓰기 전에 부른다.
+pub fn with_contents(document: &Document, read: impl Fn(SourceToken) -> Option<Vec<u8>>) -> Document {
+    let mut resources = FromOne::clone(&document.resources);
+    for own in resources.iter_mut() {
+        if let ResourceData::Stored(token) = own.data {
+            own.data = read(token).map_or(ResourceData::Missing, |bytes| ResourceData::New(bytes.into()));
+        }
+    }
+    Document {
+        resources: Arc::new(resources),
+        ..document.clone()
+    }
+}
+
+/// 원본의 그림 목록 뒤에 더한 것들. 원본의 것을 바꾸거나 뺐으면 `None`이다. 본문의 컨트롤이 번호나 이름으로 가리키고 있어 뺄 수 없다.
+pub fn added_resources<'a>(original: &FromOne<Resource>, now: &'a FromOne<Resource>) -> Option<&'a [Resource]> {
+    now.as_slice().strip_prefix(original.as_slice())
+}
+
+/// 그림을 가리키는 채우기와 글머리표를 뺀 모양 표와, 뺀 수
 pub fn without_images(styles: &Styles) -> (Styles, usize) {
     let mut styles = styles.clone();
     let mut count = 0;
