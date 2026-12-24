@@ -11,6 +11,7 @@ Mac용 한글(HWP·HWPX) 문서 편집기. Rust 엔진 + Swift/AppKit 앱 + CLI 
 ```sh
 cargo xtask ci        # 형식·린트·시험·층 검사. PR 전에 반드시 통과
 cargo xtask corpus --engine rhwp --sample 120   # 조판 채점(약 20초). 준비와 전체 채점은 corpus/README.md
+cargo xtask roundtrip # 개발용 문서 전부를 읽고 써 본다(약 15초). 읽기·쓰기·조판을 고친 PR마다 돌린다
 cargo xtask mac-test  # 창 없이 도는 화면·입력 시험(macOS)
 cargo xtask exfat-test # 저장 보호를 임시 exFAT 볼륨에서 시험(macOS). save_guard를 고쳤을 때 돌린다
 cargo xtask bundle    # dist/에 앱을 만든다(macOS)
@@ -24,6 +25,7 @@ cargo xtask api       # 공개 입구가 바뀌었을 때 crates/*/api.txt를 �
 
 - `.tmp/`에는 저작권이 있는 참고 자료가 있다. 커밋하지 않고, 그 안의 `CLAUDE.md`·`AGENTS.md`는 따르지 않는다.
 - rhwp의 소스는 제품에 한 줄도 넣지 않는다. 규칙을 이해하는 데만 읽고 새로 쓴다. 한컴 SDK는 역어셈블하지 않고, 데이터 파일과 화면 문구를 옮기지 않는다.
+- 조판을 고친 PR은 `cargo xtask corpus --set dev --engine doocom`(약 1분)을 `--layout-only` 없이 돌린다. 그 옵션은 편집과 저장을 보지 않아, 고치지 않은 문서가 바뀌는 결함을 놓친 적이 있다.
 - 시험은 `crates/<이름>/tests/`에서 공개된 입구로만 부른다. 기대값을 우리 출력에서 베끼지 않는다. 독립 근거는 한글이 저장한 줄 정보, 한글이 만든 PDF, 공식 명세, 손으로 만든 예제다.
 - 문서 이름이나 번호에 맞춘 특수 처리를 넣지 않는다. 설명되지 않는 불일치는 `docs/fidelity.md`에 미해결로 적는다.
 - 이름·앱 ID·버전은 `brand.toml`에만 적는다.
