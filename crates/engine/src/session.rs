@@ -1,5 +1,6 @@
 use crate::{
     address::Address,
+    cmd,
     edit::Draft,
     files::{self, FileFormat, OpenError, Origin},
     history::{History, Moment, Typed},
@@ -14,6 +15,7 @@ use doocom_model::{
     position::{ParagraphPath, Position},
     save::SaveReport,
     step::{Moved, Side, Step, map_through},
+    style::CharShapeId,
 };
 use serde_json::{Value, json};
 use std::{
@@ -43,6 +45,8 @@ pub struct Session {
     anchor: Position,
     caret: Position,
     composing: Option<Composition>,
+    /// 다음에 넣을 글의 모양. 고른 글을 조합으로 바꿔 칠 때, 지운 글의 모양을 확정할 때까지 기억한다.
+    typing_shape: Option<CharShapeId>,
     /// 위아래로 움직일 때 지키는 가로 위치
     column: Option<f64>,
 }
@@ -89,6 +93,7 @@ impl Session {
             anchor: start.clone(),
             caret: start,
             composing: None,
+            typing_shape: None,
             column: None,
         })
     }
@@ -115,6 +120,7 @@ impl Session {
         let composing = self.composing.as_ref().map(|composition| Composing {
             at: self.caret.clone(),
             text: composition.text.clone(),
+            shape: self.typing_shape,
         });
         let (layouter, document) = (&mut self.layouter, &self.document);
         self.pages
@@ -211,7 +217,9 @@ impl Session {
                     started: when,
                     ended: when,
                 };
+                let replaced = self.shape_of_selection();
                 self.edit_at_caret("", Some(typed))?;
+                self.typing_shape = replaced;
             }
             // 넣을 수 없는 곳에서 조합을 받으면 확정할 때 글자가 사라진다. 시작할 때 거절한다.
             let params = json!({ "at": Address::from(self.caret.clone()), "text": text });
@@ -279,8 +287,16 @@ impl Session {
         result
     }
 
-    /// 선택한 글을 `text`로 바꾼다.
+    /// 선택한 글의 첫 글자 모양. 문단 끝부터 골랐으면 따를 글자가 없다.
+    fn shape_of_selection(&self) -> Option<CharShapeId> {
+        let start = self.selection()?.start;
+        let paragraph = self.document.paragraph(&start.path)?;
+        (start.offset < paragraph.len()).then(|| paragraph.shape_at(start.offset))
+    }
+
+    /// 선택한 글을 `text`로 바꾼다. 넣는 글은 지운 글의 모양을 따른다.
     fn edit_at_caret(&mut self, text: &str, typed: Option<Typed>) -> Result<(), CommandError> {
+        let shape = self.shape_of_selection().or(self.typing_shape);
         let mut draft = Draft::new(&self.document);
         let mut caret = self.caret.clone();
         let mut done = vec![];
@@ -299,8 +315,9 @@ impl Session {
             // 지운 뒤의 자리에 넣어야 하므로 지운 문서를 기준으로 다시 시작한다.
             let base = draft.document.clone();
             let mut second = Draft::new(&base);
-            let params = json!({ "at": Address::from(caret), "text": text });
-            caret = apply(registry::find("text.insert")?, &mut second, &base, &[], params)?;
+            caret = guarded(&mut second, &base, &[], |context| {
+                cmd::text::insert(context, caret, text, shape)
+            })?;
             draft.document = second.document;
             draft.steps.extend(second.steps);
         }
@@ -328,6 +345,7 @@ impl Session {
         self.commit_composing();
         self.history.seal();
         self.column = None;
+        self.typing_shape = None;
         let position = self.nearest(position);
         if !extend {
             self.anchor = position.clone();
@@ -464,6 +482,7 @@ impl Session {
         self.anchor = caret.clone();
         self.caret = caret;
         self.column = None;
+        self.typing_shape = None;
     }
 
     fn nearest(&self, position: Position) -> Position {
@@ -530,8 +549,18 @@ pub(crate) fn apply(
     done: &[Range<usize>],
     params: Value,
 ) -> Result<Position, CommandError> {
+    guarded(draft, original, done, |context| command.run(context, params))
+}
+
+/// 초안을 고치는 일 하나를 하고, 패닉과 문서의 틀을 깨는 변화를 오류로 바꾼다.
+fn guarded(
+    draft: &mut Draft,
+    original: &Document,
+    done: &[Range<usize>],
+    edit: impl FnOnce(&mut Context<'_>) -> Result<Position, CommandError>,
+) -> Result<Position, CommandError> {
     let run = AssertUnwindSafe(|| {
-        let caret = command.run(&mut Context { draft, original, done }, params)?;
+        let caret = edit(&mut Context { draft, original, done })?;
         // 구역 설정이 첫 문단을 떠나면 한글이 그 구역의 용지를 잃는다. 원래 그런 문서도 있어서, 명령이 옮겼을 때만 막는다.
         let moved = |(before, after): (&Arc<Section>, &Arc<Section>)| starts_section(before) && !starts_section(after);
         if original.sections.iter().zip(&draft.document.sections).any(moved) {

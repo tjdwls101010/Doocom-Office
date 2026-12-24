@@ -208,6 +208,7 @@ fn 조합_중인_글자는_뒤_글자를_밀지만_문서와_배치를_남기지
     let composing = Composing {
         at: at(1, 1),
         text: "한".into(),
+        shape: None,
     };
     let pages = layouter.layout(&sample.document, Some(&composing));
     let text: String = pages
