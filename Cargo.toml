@@ -21,6 +21,8 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+# 채점기가 PDF 수천 개를 읽는다. 의존성을 최적화하지 않으면 개발 빌드에서 몇 배 느리다.
+opt-level = 2
 
 [profile.release]
 debug = false
