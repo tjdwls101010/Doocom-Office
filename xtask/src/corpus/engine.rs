@@ -61,17 +61,14 @@ pub struct Save {
 }
 
 pub struct Engine {
-    command: PathBuf,
+    /// 프로그램과, 문서보다 먼저 줄 인자
+    command: Vec<PathBuf>,
     timeout: Duration,
 }
 
 impl Engine {
-    pub fn new(command: PathBuf, timeout: Duration) -> Self {
+    pub fn new(command: Vec<PathBuf>, timeout: Duration) -> Self {
         Engine { command, timeout }
-    }
-
-    pub fn command(&self) -> &Path {
-        &self.command
     }
 
     pub fn layout(&self, document: &Path) -> Result<Answer<Layout>> {
@@ -85,14 +82,15 @@ impl Engine {
     fn ask<T: DeserializeOwned>(&self, mode: &str, document: &Path) -> Result<Answer<T>> {
         // 답이 커서 파이프로 받으면 다 읽기 전에 기다리다 서로 멈출 수 있다.
         let mut answer = tempfile::tempfile()?;
-        let mut child = Command::new(&self.command)
+        let mut child = Command::new(&self.command[0])
+            .args(&self.command[1..])
             .arg(mode)
             .arg(document)
             .stdin(Stdio::null())
             .stdout(answer.try_clone()?)
             .stderr(Stdio::null())
             .spawn()
-            .with_context(|| format!("엔진 {}을 실행하지 못했다", self.command.display()))?;
+            .with_context(|| format!("엔진 {}을 실행하지 못했다", self.command[0].display()))?;
         let Some(status) = child.wait_timeout(self.timeout)? else {
             child.kill()?;
             child.wait()?;

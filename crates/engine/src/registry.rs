@@ -1,0 +1,168 @@
+//! 명령 등록소. 메뉴·⌘K·CLI가 같은 이름으로 같은 명령을 부른다.
+
+use crate::{
+    address::Address,
+    cmd,
+    edit::{Draft, Moved, Side, map_through},
+};
+use doocom_model::{document::Document, position::Position};
+use schemars::JsonSchema;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::ops::Range;
+use thiserror::Error;
+
+/// 등록된 명령 하나. 도움말과 메뉴는 모두 여기서 만든다.
+pub struct CommandInfo {
+    /// `text.insert`처럼 영역과 하는 일
+    pub id: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    /// 그대로 부를 수 있는 인자
+    pub example: &'static str,
+    schema: fn() -> Value,
+    run: fn(&mut Context<'_>, Value) -> Result<Position, CommandError>,
+}
+
+impl CommandInfo {
+    /// 인자의 JSON Schema
+    pub fn schema(&self) -> Value {
+        (self.schema)()
+    }
+}
+
+/// 등록된 모든 명령
+pub fn commands() -> &'static [CommandInfo] {
+    cmd::ALL
+}
+
+#[derive(Debug, Error)]
+pub enum CommandError {
+    #[error("`{id}`라는 명령은 없다. 있는 명령: {known}")]
+    Unknown { id: String, known: String },
+    #[error("인자가 틀렸다: {0}")]
+    BadParams(String),
+    #[error("{address}: {reason}")]
+    BadAddress { address: Address, reason: String },
+    #[error("{0}")]
+    Refused(String),
+    /// 엔진의 결함이다. 문서는 명령 전 그대로다.
+    #[error("명령을 처리하다 내부 오류가 났다. 문서는 바뀌지 않았다: {0}")]
+    Internal(String),
+}
+
+/// 명령 하나가 한 일
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Outcome {
+    /// 명령이 끝난 뒤 커서가 있을 자리
+    pub caret: Address,
+    /// 내용이 바뀌거나 새로 생긴 문단. 바뀐 뒤의 주소다.
+    pub changed: Vec<Address>,
+}
+
+/// 명령이 보는 문서
+///
+/// 주소는 문서를 연 시점의 것이다. 앞 명령이 문단을 늘리거나 줄였으면 여기서 새 자리로 옮겨 준다.
+pub struct Context<'a> {
+    pub draft: &'a mut Draft,
+    pub original: &'a Document,
+    /// 명령마다 만든 걸음의 범위. 지운 명령이 몇 번째인지 말해 주는 데 쓴다.
+    pub done: &'a [Range<usize>],
+}
+
+impl Context<'_> {
+    /// 글자 자리를 적지 않은 주소는 `default`가 정한다. 인자는 문단의 길이다.
+    pub fn resolve(
+        &self,
+        address: &Address,
+        side: Side,
+        default: fn(usize) -> usize,
+    ) -> Result<Position, CommandError> {
+        let bad = |reason: String| CommandError::BadAddress {
+            address: address.clone(),
+            reason,
+        };
+        let paragraph = self
+            .original
+            .paragraph(&address.paragraph)
+            .ok_or_else(|| bad(self.missing(address)))?;
+        let offset = address.offset.unwrap_or_else(|| default(paragraph.len()));
+        if offset > paragraph.len() {
+            return Err(bad(format!("이 문단은 {}글자까지다", paragraph.len())));
+        }
+        if !paragraph.is_boundary(offset) {
+            return Err(bad(
+                "이모지처럼 두 단위로 된 글자의 가운데다. 하나 앞이나 뒤를 가리킨다".into(),
+            ));
+        }
+        let position = Position {
+            path: address.paragraph.clone(),
+            offset,
+        };
+        match map_through(&self.draft.steps, &position, side) {
+            Moved::To(position) => Ok(position),
+            Moved::Deleted(_) => {
+                let deleted_by = self.done.iter().position(|range| {
+                    matches!(
+                        map_through(&self.draft.steps[..range.end], &position, side),
+                        Moved::Deleted(_)
+                    )
+                });
+                Err(bad(format!(
+                    "{}번째 명령이 지운 곳이다",
+                    deleted_by.map_or(0, |index| index + 1)
+                )))
+            }
+        }
+    }
+
+    fn missing(&self, address: &Address) -> String {
+        let sections = &self.original.sections;
+        match sections.get(address.paragraph.section) {
+            None => format!("구역은 {}개다", sections.len()),
+            Some(section) => format!("이 구역의 문단은 {}개다", section.paragraphs.len()),
+        }
+    }
+}
+
+pub fn find(id: &str) -> Result<&'static CommandInfo, CommandError> {
+    commands().iter().find(|command| command.id == id).ok_or_else(|| {
+        let known: Vec<&str> = commands().iter().map(|command| command.id).collect();
+        CommandError::Unknown {
+            id: id.to_owned(),
+            known: known.join(", "),
+        }
+    })
+}
+
+impl CommandInfo {
+    pub(crate) fn run(&self, context: &mut Context<'_>, params: Value) -> Result<Position, CommandError> {
+        (self.run)(context, params)
+    }
+}
+
+/// 인자의 타입 하나에서 스키마와 해석을 함께 얻는다.
+pub trait Command: DeserializeOwned + JsonSchema {
+    const ID: &'static str;
+    const TITLE: &'static str;
+    const DESCRIPTION: &'static str;
+    const EXAMPLE: &'static str;
+
+    /// 문서를 바꾸고 커서가 있을 자리를 돌려준다.
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError>;
+}
+
+pub const fn register<C: Command>() -> CommandInfo {
+    CommandInfo {
+        id: C::ID,
+        title: C::TITLE,
+        description: C::DESCRIPTION,
+        example: C::EXAMPLE,
+        schema: || schemars::schema_for!(C).to_value(),
+        run: |context, params| {
+            let command: C = serde_json::from_value(params)
+                .map_err(|error| CommandError::BadParams(format!("{error}. `{}`의 인자 예: {}", C::ID, C::EXAMPLE)))?;
+            command.run(context)
+        },
+    }
+}

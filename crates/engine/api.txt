@@ -1,0 +1,47 @@
+enum CommandError { Unknown, BadParams, BadAddress, Refused, Internal }
+enum FileFormat { Hwp, Hwpx }
+enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
+enum OpenError { Io, NotHancom, Unsupported, Encrypted, Damaged }
+enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, Busy, WouldLose, Verification, NoPath }
+enum ScriptError { StaleRevision, Command }
+fn CommandInfo::schema
+fn Session::can_redo
+fn Session::can_undo
+fn Session::caret
+fn Session::commit_composing
+fn Session::composing
+fn Session::delete_backward
+fn Session::delete_forward
+fn Session::document
+fn Session::format
+fn Session::from_bytes
+fn Session::is_modified
+fn Session::move_caret
+fn Session::move_to
+fn Session::open
+fn Session::pages
+fn Session::redo
+fn Session::revision
+fn Session::run
+fn Session::run_script
+fn Session::save
+fn Session::save_as
+fn Session::select_all
+fn Session::selection
+fn Session::set_composing
+fn Session::summary
+fn Session::text
+fn Session::to_bytes
+fn Session::type_text
+fn Session::undo
+fn commands
+struct Address { paragraph, offset }
+struct AddressError
+struct CommandInfo { id, title, description, example }
+struct Outcome { caret, changed }
+struct Script { rev, ops }
+struct ScriptOutcome { pages_before, pages_after, changed }
+struct Session
+struct Summary { format, rev, pages, sections, paragraphs, characters, objects, warnings }
+struct TextParagraph { at, page, text, editable }
+struct TextPart { rev, paragraphs, next }

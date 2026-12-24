@@ -4,6 +4,7 @@ mod api;
 mod ci;
 mod corpus;
 mod layers;
+mod probe;
 mod roundtrip;
 
 use clap::{Args, Parser, Subcommand};
@@ -30,6 +31,9 @@ enum Command {
     CorpusList(corpus::ListArgs),
     /// 실제 문서를 우리 형식 crate로 읽고 다시 써서 달라진 것이 없는지 본다.
     Roundtrip(roundtrip::RoundtripArgs),
+    /// 우리 엔진을 채점기의 엔진 규약대로 부른다. `corpus --engine doocom`이 쓴다.
+    #[command(hide = true)]
+    Probe { mode: String, file: PathBuf },
     /// 처음 보는 문서 목록의 파일을 내려받고 해시를 확인한다.
     Holdout {
         #[arg(long, default_value = "corpus/holdout.toml")]
@@ -54,6 +58,10 @@ fn main() -> anyhow::Result<()> {
         Command::Corpus(args) => corpus::run(args),
         Command::CorpusList(args) => corpus::list(args),
         Command::Roundtrip(args) => roundtrip::run(args),
+        Command::Probe { mode, file } => {
+            probe::run(&mode, &file);
+            Ok(())
+        }
         Command::Holdout { list } => corpus::fetch(&list),
         Command::CorpusStrip { input, output } => corpus::strip_file(&input, &output),
     }

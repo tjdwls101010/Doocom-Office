@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask"]
+members = ["crates/*", "apps/*", "xtask"]
 
 [workspace.package]
 # 제품 버전은 brand.toml에 있다. 여기 값은 쓰이지 않는다.
@@ -17,6 +17,7 @@ unsafe_code = "forbid"
 unwrap_used = "warn"
 
 [workspace.dependencies]
+doocom-engine = { path = "crates/engine" }
 doocom-fonts = { path = "crates/fonts" }
 doocom-geom = { path = "crates/geom" }
 doocom-hwp5 = { path = "crates/hwp5" }
