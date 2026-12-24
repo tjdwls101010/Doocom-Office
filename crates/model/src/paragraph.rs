@@ -97,6 +97,8 @@ pub enum ListRole {
     HeaderFooter,
     /// 각주와 미주
     Note,
+    /// 구역 정의에 딸린 바탕쪽. 양쪽·짝수 쪽·홀수 쪽이 이 차례로 있는 것만 있고, 마지막 쪽과 임의 쪽의 것이 그 뒤다.
+    MasterPage,
     Other,
     Caption,
 }

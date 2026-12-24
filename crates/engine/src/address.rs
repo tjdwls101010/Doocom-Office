@@ -13,7 +13,7 @@ use thiserror::Error;
 /// `s1/p12`는 첫 구역의 열두 번째 문단, `s1/p12@5`는 그 문단의 다섯 글자 뒤, `s1/p12/t1/r2c3/p1`은 그 문단에 든 첫 표의 2행 3열 칸의 첫 문단이다. 글자 자리만 0부터 세고 나머지는 1부터 센다.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(try_from = "String", into = "String")]
-#[schemars(with = "String", extend("pattern" = r"^s[1-9][0-9]*/p[1-9][0-9]*(/[toenhx][1-9][0-9]*(/(r[1-9][0-9]*c[1-9][0-9]*|b[1-9][0-9]*|caption))?/p[1-9][0-9]*)*(@[0-9]+)?$", "examples" = ["s1/p12", "s1/p12@5", "s1/p12/t1/r2c3/p1"]))]
+#[schemars(with = "String", extend("pattern" = r"^s[1-9][0-9]*/p[1-9][0-9]*(/[toenhmx][1-9][0-9]*(/(r[1-9][0-9]*c[1-9][0-9]*|b[1-9][0-9]*|caption))?/p[1-9][0-9]*)*(@[0-9]+)?$", "examples" = ["s1/p12", "s1/p12@5", "s1/p12/t1/r2c3/p1"]))]
 pub struct Address {
     section: usize,
     paragraph: usize,
@@ -173,6 +173,7 @@ fn letter(kind: ControlKind) -> char {
         ControlKind::Equation => 'e',
         ControlKind::Note => 'n',
         ControlKind::HeaderFooter => 'h',
+        ControlKind::SectionStart => 'm',
         _ => OTHER,
     }
 }
@@ -184,13 +185,14 @@ fn name(letter: char) -> &'static str {
         'e' => "수식",
         'n' => "각주·미주",
         'h' => "머리말·꼬리말",
+        'm' => "바탕쪽",
         _ => "글을 품은 다른 것",
     }
 }
 
-/// 문단에 놓인 것 가운데 `letter`로 세는 것들. 그 밖의 것은 책갈피처럼 글이 없는 것이 섞여 있어 글을 품은 것만 센다.
+/// 문단에 놓인 것 가운데 `letter`로 세는 것들. 그 밖의 것은 책갈피처럼 글이 없는 것이 섞여 있고 구역 정의는 바탕쪽이 없을 때가 많아, 글을 품은 것만 센다.
 fn numbered(paragraph: &Paragraph, letter: char) -> impl Iterator<Item = (usize, &Arc<Control>)> {
-    let counts = move |control: &Control| letter != OTHER || !control.lists.is_empty();
+    let counts = move |control: &Control| ![OTHER, 'm'].contains(&letter) || !control.lists.is_empty();
     paragraph
         .controls()
         .filter(move |(_, control)| self::letter(control.kind) == letter && counts(control))
@@ -234,7 +236,7 @@ fn parse(text: &str) -> Option<Address> {
         offset,
     };
     while let Some(part) = parts.next() {
-        let letter = part.chars().next().filter(|letter| "toenhx".contains(*letter))?;
+        let letter = part.chars().next().filter(|letter| "toenhmx".contains(*letter))?;
         let mut next = parts.next()?;
         let place = parse_place(next);
         if place.is_some() {

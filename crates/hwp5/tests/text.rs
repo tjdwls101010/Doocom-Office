@@ -1634,3 +1634,43 @@ fn expected_table() -> Table {
         fixed: true,
     }
 }
+
+/// 양쪽·짝수·홀수 쪽의 바탕쪽은 구역 정의 아래에, 마지막 쪽과 임의 쪽의 것은 메모와 함께 구역의 맨 끝에 있다.
+#[test]
+fn 바탕쪽을_읽고_고친다() {
+    let list = |level: u32, length: usize, body: &str| {
+        let mut head = vec![0; length];
+        head[0] = 1;
+        [record(72, level, &head), cell_paragraph(level, body, true, &[], &[])].concat()
+    };
+    let content = |even: &str, last: &str| {
+        let settings = [record(71, 1, b"dces"), list(2, 34, even)].concat();
+        let first = cell_paragraph(0, "본문", false, &settings, &control(2, b"secd"));
+        let memo = [record(93, 1, &[0; 4]), list(1, 16, "메모")].concat();
+        // 마지막 쪽의 바탕쪽에는 글상자가 있고 그 안에도 글이 있다.
+        let shape = [record(71, 2, b" osg"), record(76, 3, &[1; 6]), list(4, 6, last)].concat();
+        let mut head = vec![0; 34];
+        head[0] = 1;
+        let boxed = cell_paragraph(1, "틀", true, &shape, &control(11, b"gso "));
+        let tail = [record(72, 1, &head), boxed].concat();
+        [first, cell_paragraph(0, "끝", true, &[], &[]), memo, tail].concat()
+    };
+    let opened = open(&[content("짝수 쪽", "마지막 쪽")]);
+    let texts: Vec<_> = opened.document.every_paragraph().map(|(_, p)| p.plain_text()).collect();
+    assert_eq!(texts, ["본문", "짝수 쪽", "틀", "마지막 쪽", "끝"]);
+    let (_, settings) = paragraph(&opened.document, 0).controls().next().unwrap();
+    let roles: Vec<ListRole> = settings.lists.iter().map(|list| list.role).collect();
+    assert_eq!(roles, [ListRole::MasterPage; 2]);
+
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| {
+        for trail in [&[(0, 0, 0)][..], &[(0, 1, 0), (0, 0, 0)]] {
+            inside(p, trail, &mut |own, at| {
+                Arc::make_mut(&mut own[at]).insert_text(0, "!", None);
+            });
+        }
+    });
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, Vec::<String>::new());
+    assert_eq!(section_of(&saved), content("!짝수 쪽", "!마지막 쪽"));
+}

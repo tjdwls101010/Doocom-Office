@@ -2,8 +2,8 @@ use crate::{
     ReadError,
     ranges::{Ranges, Span},
     record::{
-        CTRL_HEADER, LIST_HEADER, PARA_CHAR_SHAPE, PARA_HEADER, PARA_LINE_SEG, PARA_RANGE_TAG, PARA_TEXT, Record,
-        TABLE, put, put_moved, spend, u16_at, u32_at, units, words,
+        CTRL_HEADER, LIST_HEADER, MEMO_LIST, PARA_CHAR_SHAPE, PARA_HEADER, PARA_LINE_SEG, PARA_RANGE_TAG, PARA_TEXT,
+        Record, TABLE, put, put_moved, spend, u16_at, u32_at, units, words,
     },
     table,
 };
@@ -99,6 +99,8 @@ pub struct Reading<'a> {
     pub ranges: &'a mut Ranges,
     /// 아직 끝나지 않은 필드의 시작. 필드는 문단을 넘기도 한다.
     pub fields: Vec<SourceToken>,
+    /// 구역 끝에서 미리 읽어 둔 바탕쪽. 첫 구역 정의가 가져간다.
+    pub masters: Vec<ListSource>,
     /// 지금 컨트롤 안으로 몇 겹 들어와 있는가
     pub depth: usize,
     pub limit: &'a mut usize,
@@ -254,10 +256,6 @@ fn lists(
     id: &[u8],
     reading: &mut Reading,
 ) -> Result<Vec<ListSource>, ReadError> {
-    // 구역 설정에 딸린 바탕쪽은 구역의 것이다.
-    if id == b"secd" {
-        return Ok(vec![]);
-    }
     let records = control.records;
     if reading.depth >= DEEPEST {
         return Err(ReadError::Damaged("글이 너무 깊이 들어 있다".into()));
@@ -267,24 +265,10 @@ fn lists(
         .iter()
         .position(|record| record.tag == TABLE && record.level == records[0].level + 1);
     let mut found = vec![];
-    let mut at = 1;
-    while let Some(header) = records.get(at) {
-        at += 1;
-        if header.tag != LIST_HEADER {
-            continue;
-        }
-        let own = |record: &&Record| {
-            record.level > header.level || (record.level == header.level && record.tag == PARA_HEADER)
-        };
-        let count = records[at..].iter().take_while(own).count();
-        let body = &records[at..at + count];
-        let starts = |record: &Record| record.level == header.level;
-        if count == 0 || !starts(&body[0]) || header.data.len() < 2 {
-            continue;
-        }
+    for (at, header, body) in listed(records) {
         let captioned = match id {
             // 표의 캡션은 표 레코드보다 앞에 있고 칸은 뒤에 있다.
-            b"tbl " => own_table.is_some_and(|table| at <= table),
+            b"tbl " => own_table.is_some_and(|table| at < table),
             // 개체의 캡션은 컨트롤 바로 아래에, 글상자의 글은 개체 요소 아래에 있다.
             b"gso " | b"eqed" => header.level == records[0].level + 1,
             _ => false,
@@ -295,16 +279,46 @@ fn lists(
             b"gso " => ListRole::TextBox,
             b"head" | b"foot" => ListRole::HeaderFooter,
             b"fn  " | b"en  " => ListRole::Note,
+            b"secd" => ListRole::MasterPage,
             _ => ListRole::Other,
         };
-        let bodies: Vec<&[Record]> = body.chunk_by(|_, next| !starts(next)).collect();
-        found.push((header, role, body, bodies));
-        at += count;
+        found.push((header, role, body));
     }
     // 칸과 글상자를 앞에, 캡션을 맨 뒤에 둔다. 캡션이 있고 없음에 칸의 순번이 밀리지 않는다.
-    found.sort_by_key(|(_, role, ..)| *role == ListRole::Caption);
-    type Found<'a> = (&'a Record, ListRole, &'a [Record], Vec<&'a [Record]>);
-    let read = |(header, role, body, bodies): Found<'_>, reading: &mut Reading| {
+    found.sort_by_key(|(_, role, _)| *role == ListRole::Caption);
+    read_lists(stream, found, reading)
+}
+
+/// 목록 머리마다 그 자리와 문단들의 레코드. 문단이 없는 것은 뺀다.
+fn listed(records: &[Record]) -> Vec<(usize, &Record, &[Record])> {
+    let mut found = vec![];
+    let mut next = 0;
+    while let Some(header) = records.get(next) {
+        let at = next;
+        next += 1;
+        if header.tag != LIST_HEADER {
+            continue;
+        }
+        let own = |record: &&Record| {
+            record.level > header.level || (record.level == header.level && record.tag == PARA_HEADER)
+        };
+        let body = &records[next..next + records[next..].iter().take_while(own).count()];
+        if body.first().is_none_or(|first| first.level != header.level) || header.data.len() < 2 {
+            continue;
+        }
+        found.push((at, header, body));
+        next += body.len();
+    }
+    found
+}
+
+fn read_lists(
+    stream: &[u8],
+    found: Vec<(&Record, ListRole, &[Record])>,
+    reading: &mut Reading,
+) -> Result<Vec<ListSource>, ReadError> {
+    let read = |(header, role, body): (&Record, ListRole, &[Record]), reading: &mut Reading| {
+        let bodies: Vec<&[Record]> = body.chunk_by(|_, next| next.level != header.level).collect();
         let paragraphs = read_list(stream, &bodies, reading)?;
         Ok(ListSource {
             header: header.data.clone(),
@@ -317,6 +331,17 @@ fn lists(
     let lists = found.into_iter().map(|own| read(own, reading)).collect();
     reading.depth -= 1;
     lists
+}
+
+/// 구역 끝에 있는 바탕쪽(마지막 쪽과 임의 쪽의 것). 메모의 글도 같은 꼴로 있지만 앞에 메모 레코드가 있다.
+///
+/// 성진: 메모의 글은 읽지 않고 원본대로 둔다. 메모를 보여 주게 되면 그 메모가 달린 필드의 목록으로 읽는다.
+pub fn tail_masters(stream: &[u8], tail: &[Record], reading: &mut Reading) -> Result<Vec<ListSource>, ReadError> {
+    let mut found = listed(tail);
+    found.retain(|(at, ..)| *at == 0 || tail[*at - 1].tag != MEMO_LIST);
+    let found = found.into_iter();
+    let found = found.map(|(_, header, body)| (header, ListRole::MasterPage, body));
+    or_nothing(reading, |reading| read_lists(stream, found.collect(), reading))
 }
 
 /// `records`의 처음은 문단 머리이고 나머지는 그 하위 레코드다. `stream`은 구역 전체다.
@@ -458,10 +483,13 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
         };
         let id = control_id(own, records.as_ref().map(|control| control.data));
         let token = reading.tokens.issue();
-        let sources = match &records {
-            Some(control) => lists_or_nothing(stream, control, &id, reading)?,
+        let mut sources = match &records {
+            Some(control) => or_nothing(reading, |reading| lists(stream, control, &id, reading))?,
             None => vec![],
         };
+        if id == *b"secd" && reading.depth == 0 {
+            sources.append(&mut reading.masters);
+        }
         let cells = sources.iter().filter(|source| source.list.role == ListRole::Cell);
         let cells = cells.map(|source| &stream[source.header.clone()]);
         let table = records.as_ref().filter(|_| id == *b"tbl " && !sources.is_empty());
@@ -532,16 +560,14 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
 }
 
 /// 안의 글을 읽지 못하는 컨트롤은 속을 모르는 것으로 둔다. 표 하나가 깨졌다고 문서를 못 여는 것보다 낫고, 원본 조각은 저장할 때 그대로 남는다. 문서 전체의 한도를 넘은 것은 깨진 표와 달라서 오류다.
-fn lists_or_nothing(
-    stream: &[u8],
-    control: &ControlRecords,
-    id: &[u8],
+fn or_nothing(
     reading: &mut Reading,
+    read: impl FnOnce(&mut Reading) -> Result<Vec<ListSource>, ReadError>,
 ) -> Result<Vec<ListSource>, ReadError> {
     let first = reading.tokens.issue();
     let (ranges, depth) = (reading.ranges.len(), reading.depth);
     let fields = reading.fields.clone();
-    lists(stream, control, id, reading).or_else(|error| {
+    read(reading).or_else(|error| {
         if *reading.limit == 0 {
             return Err(error);
         }

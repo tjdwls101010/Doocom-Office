@@ -52,6 +52,7 @@ fn 컨트롤_안의_주소도_글로_적고_다시_읽으면_같다() {
         "s1/p2/o1/b2/p1",
         "s3/p1/t2/caption/p1@0",
         "s1/p9/n1/p1",
+        "s2/p1/m1/b2/p1",
     ] {
         assert_eq!(text.parse::<Address>().unwrap().to_string(), text);
     }

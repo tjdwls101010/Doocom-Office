@@ -1,17 +1,17 @@
 use crate::{
     ReadError, WriteError, blank, header,
     package::{Package, TEXT_LIMIT},
-    paragraph::{self, InlineSource, InlineSources, OpenSpans, ParagraphSource, Reading},
+    paragraph::{self, InlineSource, InlineSources, ListSource, OpenSpans, ParagraphSource, Reading},
     xml::{ELEMENT_LIMIT, Element, has_undeclared_prefix, parse},
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
-    paragraph::{Control, DEEPEST, Inline, Paragraph},
+    paragraph::{Control, DEEPEST, Inline, List, ListRole, Paragraph},
     position::{ParagraphPath, Position},
     save::{self, CONTROL, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
-    stored_layout::{SettledLayout, StoredLayout},
+    stored_layout::{Line, SettledLayout, StoredLayout},
     style::{NumberingId, Styles},
 };
 use std::{
@@ -59,6 +59,7 @@ pub struct Source {
     gaps: HashMap<SourceToken, String>,
 }
 
+/// 구역이나 바탕쪽 파트의 원본. 바탕쪽은 글과 자리만 뜻이 있다.
 #[derive(Debug)]
 struct SectionSource {
     part: String,
@@ -115,36 +116,53 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         homes: HashMap::new(),
         gaps: HashMap::new(),
     };
+    let mut master_parts = HashSet::new();
     for part in parts {
         let text = source.package.read_text(&part, &mut size)?;
         let root = parse(&part, &text, &mut elements)?;
         let token = tokens.issue();
+        let mut masters = vec![];
+        let settings = root.descendants().find(|e| e.name == "secPr");
+        let named = settings.into_iter().flat_map(Element::elements);
+        for id in named
+            .filter(|e| e.name == "masterPage")
+            .filter_map(|e| e.attribute("idRef"))
+        {
+            let own = part_of(&source.package, &content, id);
+            // 두 구역이 함께 쓰는 바탕쪽은 앞 구역의 것으로 본다. 두 곳에서 다르게 고칠 수 없게 한다.
+            let Some(own) = own.filter(|own| master_parts.insert(own.clone())) else {
+                continue;
+            };
+            let text = source.package.read_text(&own, &mut size)?;
+            let root = parse(&own, &text, &mut elements)?;
+            let list = root.child("subList").into_iter().flat_map(Element::elements);
+            let bodies: Vec<&Element> = list.filter(|e| e.name == "p").collect();
+            let (Some(first), Some(last)) = (bodies.first(), bodies.last()) else {
+                continue;
+            };
+            let home = tokens.issue();
+            let mut reading = Reading::new(&text, &mut tokens);
+            reading.depth = 1;
+            let paragraphs = paragraph::read_list(&bodies, &mut reading);
+            masters.push(ListSource {
+                body: first.range.start..last.range.end,
+                home: Some(home),
+                list: List {
+                    role: ListRole::MasterPage,
+                    paragraphs,
+                },
+            });
+            source.keep(reading, home, &mut lines, &mut inventory);
+            let own = section_source(own, PageSetup::default(), text, &bodies, &root);
+            source.sections.insert(home, own);
+        }
         let bodies: Vec<&Element> = root.elements().filter(|e| e.name == "p").collect();
-        let mut reading = Reading {
-            xml: &text,
-            tokens: &mut tokens,
-            paragraphs: HashMap::new(),
-            inlines: InlineSources::new(),
-            gaps: HashMap::new(),
-            depth: 0,
-        };
+        let mut reading = Reading::new(&text, &mut tokens);
+        reading.masters = masters;
         let paragraphs = paragraph::read_list(&bodies, &mut reading);
-        source.gaps.extend(reading.gaps);
-        for (own, read) in reading.paragraphs {
-            let extras = read.extra_names.iter();
-            extras.for_each(|name| inventory.add(format!("문단의 {name}")));
-            lines.extend(read.lines.clone().map(|stored| (own, stored)));
-            source.homes.insert(own, token);
-            source.paragraphs.insert(own, read);
-        }
-        for (own, inline) in reading.inlines {
-            inventory.add(format!("{CONTROL}{}", inline.name));
-            source.homes.insert(own, token);
-            source.inlines.insert(own, inline);
-        }
+        source.keep(reading, token, &mut lines, &mut inventory);
         let page = page_setup(&root);
-        let outline = root.descendants().find(|e| e.name == "secPr");
-        let outline = outline.map_or(0, |e| e.number("outlineShapeIDRef"));
+        let outline = settings.map_or(0, |e| e.number("outlineShapeIDRef"));
         let outline = (outline != 0).then_some(NumberingId(outline));
         document.sections.push(Arc::new(Section {
             page,
@@ -171,21 +189,25 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     })
 }
 
+/// 목차에서 이 이름으로 적힌 파트
+fn part_of(package: &Package, content: &Element, id: &str) -> Option<String> {
+    let mut items = content.descendants().filter(|e| e.name == "item");
+    let href = items.find(|e| e.attribute("id") == Some(id))?.attribute("href")?;
+    let known = [href.to_owned(), format!("Contents/{href}")];
+    known.into_iter().find(|name| package.has(name))
+}
+
 /// 구역 파트의 이름을 문서 순서대로
 fn section_parts(package: &Package, content: &Element) -> Result<Vec<String>, ReadError> {
-    let all: Vec<&Element> = content.descendants().collect();
-    let href = |id: &str| {
-        let item = all.iter().find(|e| e.name == "item" && e.attribute("id") == Some(id))?;
-        let href = item.attribute("href")?;
-        let known = [href.to_owned(), format!("Contents/{href}")];
-        known.into_iter().find(|name| package.has(name))
-    };
-    let order = all
-        .iter()
+    let order = content
+        .descendants()
         .filter(|e| e.name == "itemref")
         .filter_map(|e| e.attribute("idref"));
     let mut parts: Vec<String> = vec![];
-    for name in order.filter_map(href).filter(|name| is_section(name)) {
+    for name in order
+        .filter_map(|id| part_of(package, content, id))
+        .filter(|name| is_section(name))
+    {
         // 같은 구역을 거듭 가리키면 작은 파일이 끝없이 불어나고, 저장할 때 무엇을 적어야 할지도 알 수 없다.
         if parts.contains(&name) {
             return Err(ReadError::Damaged(format!("{name}을 두 번 가리킨다")));
@@ -332,20 +354,28 @@ fn write_over(
             settled,
             nested_lines: settled.lines.keys().any(|path| !path.is_body()),
             home: own,
+            parts: vec![],
             report: &mut report,
         };
         let mut xml = own.text[..own.body.start].to_owned();
         xml.push_str(&source.list_xml(&section.paragraphs, &|at| ParagraphPath::body(index, at), &mut saving));
         xml.push_str(&own.text[own.body.end..]);
-        if xml != own.text {
+        let masters = saving.parts.into_iter().map(|(home, edit)| {
+            let part = &source.sections[&home];
+            (part, splice(&part.text, 0..part.text.len(), vec![edit]))
+        });
+        for (part, xml) in [(own, xml)].into_iter().chain(masters) {
+            if xml == part.text {
+                continue;
+            }
             // 한글의 파일은 이름 공간을 모두 뿌리에 선언한다. 다른 프로그램이 문단 안에서 선언한 것은 조각만 옮기면 떨어져 나가므로, 열리지 않는 파일을 만드느니 멈춘다.
-            if has_undeclared_prefix(&xml) && !has_undeclared_prefix(&own.text) {
+            if has_undeclared_prefix(&xml) && !has_undeclared_prefix(&part.text) {
                 return Err(WriteError::Package(format!(
                     "{}에 이름 공간이 선언되지 않은 요소가 생긴다",
-                    own.part
+                    part.part
                 )));
             }
-            changed.push((own.part.clone(), xml));
+            changed.push((part.part.clone(), xml));
         }
     }
     let gone = source.inlines.iter().filter(|(token, _)| !alive.contains(token));
@@ -360,7 +390,8 @@ fn write_over(
 }
 
 /// 원본의 한 자리와 거기에 놓을 새 글
-type Edits = Vec<(Range<usize>, String)>;
+type Edits = Vec<Edit>;
+type Edit = (Range<usize>, String);
 
 /// 원본의 `whole`에서 몇 자리만 바꾼 글
 fn splice(text: &str, whole: Range<usize>, mut edits: Edits) -> String {
@@ -380,11 +411,37 @@ struct Saving<'a> {
     settled: &'a SettledLayout,
     /// 본문 밖의 문단에도 줄 배치가 정해졌는가. 아니면 컨트롤 안을 훑지 않아도 된다.
     nested_lines: bool,
+    /// 지금 적고 있는 파트
     home: &'a SectionSource,
+    /// 다른 파트에 있는 바탕쪽이 바뀐 자리. 파트마다 목록이 하나다.
+    parts: Vec<(SourceToken, Edit)>,
     report: &'a mut SaveReport,
 }
 
 impl Source {
+    /// 파트 하나에서 읽은 것들의 원본을 `home`의 것으로 적어 둔다.
+    fn keep(
+        &mut self,
+        reading: Reading,
+        home: SourceToken,
+        lines: &mut HashMap<SourceToken, Arc<[Line]>>,
+        inventory: &mut Inventory,
+    ) {
+        self.gaps.extend(reading.gaps);
+        for (own, read) in reading.paragraphs {
+            let extras = read.extra_names.iter();
+            extras.for_each(|name| inventory.add(format!("문단의 {name}")));
+            lines.extend(read.lines.clone().map(|stored| (own, stored)));
+            self.homes.insert(own, home);
+            self.paragraphs.insert(own, read);
+        }
+        for (own, inline) in reading.inlines {
+            inventory.add(format!("{CONTROL}{}", inline.name));
+            self.homes.insert(own, home);
+            self.inlines.insert(own, inline);
+        }
+    }
+
     /// 모양 표를 고쳐 넣은 `header.xml`
     fn header_with(&self, styles: &Styles, report: &mut SaveReport) -> Result<String, WriteError> {
         let unreadable = |error: ReadError| WriteError::Package(error.to_string());
@@ -532,7 +589,19 @@ impl Source {
                 own.any(|(inside, p)| self.line_change(p, &path(inside), saving.settled))
             };
             if list.paragraphs != own.list.paragraphs || (saving.nested_lines && new_lines(saving)) {
-                edits.push((own.body.clone(), self.list_xml(&list.paragraphs, &path, saving)));
+                let part = own.home.and_then(|home| Some((home, self.sections.get(&home)?)));
+                let Some((home, part)) = part else {
+                    edits.push((own.body.clone(), self.list_xml(&list.paragraphs, &path, saving)));
+                    continue;
+                };
+                let mut inside = Saving {
+                    home: part,
+                    parts: vec![],
+                    report: &mut *saving.report,
+                    ..*saving
+                };
+                let xml = self.list_xml(&list.paragraphs, &path, &mut inside);
+                saving.parts.push((home, (own.body.clone(), xml)));
             }
         }
         edits

@@ -10,7 +10,7 @@ const style::Measure::ZERO
 const style::Script::ALL
 enum paragraph::ControlKind { SectionStart, Columns, Table, Shape, Equation, HeaderFooter, Note, Number, PageNumber, Bookmark, FieldBegin, FieldEnd, Form, Mark, Other }
 enum paragraph::Inline { Tab, Control }
-enum paragraph::ListRole { Cell, TextBox, HeaderFooter, Note, Other, Caption }
+enum paragraph::ListRole { Cell, TextBox, HeaderFooter, Note, MasterPage, Other, Caption }
 enum step::Moved { To, Deleted }
 enum step::Side { Before, After }
 enum step::Step { Text, Split, Join, Remove }

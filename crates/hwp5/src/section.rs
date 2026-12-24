@@ -9,7 +9,7 @@ use crate::{
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
-    paragraph::{Control, DEEPEST, Inline, Paragraph},
+    paragraph::{Control, ControlKind, DEEPEST, Inline, Paragraph},
     position::{ParagraphPath, Position},
     save::{self, CONTROL, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
@@ -61,7 +61,7 @@ struct SectionSource {
     page: PageSetup,
     outline: Option<NumberingId>,
     paragraphs: Vec<SourceToken>,
-    /// 마지막 문단 뒤의 바탕쪽과 메모. 문단의 하위 레코드처럼 적혀 있지만 구역의 것이라, 마지막 문단이 바뀌어도 구역 끝에 남는다.
+    /// 마지막 문단 뒤의 바탕쪽과 메모. 문단의 하위 레코드처럼 적혀 있지만 구역의 것이라, 마지막 문단이 바뀌어도 구역 끝에 남는다. 바탕쪽의 글은 구역 정의 컨트롤의 목록으로도 읽는다.
     tail: Range<usize>,
     header_length: usize,
 }
@@ -106,7 +106,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     for (name, stream) in names.into_iter().zip(streams) {
         let token = tokens.issue();
         let records = record::parse(&name, &stream.bytes, &mut limit)?;
-        let (bodies, tail) = split(&name, &stream.bytes, &records)?;
+        let (bodies, tail) = split(&name, &records)?;
         let (mut paragraphs, mut inlines) = (HashMap::new(), InlineSources::new());
         let mut reading = Reading {
             tokens: &mut tokens,
@@ -115,9 +115,14 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
             tabs: &mut source.tabs,
             ranges: &mut source.ranges,
             fields: vec![],
+            masters: vec![],
             depth: 0,
             limit: &mut limit,
         };
+        let defines = |record: &Record| record.level == 1 && stream.bytes[record.data.clone()].starts_with(b"dces");
+        if bodies[0].iter().any(defines) {
+            reading.masters = paragraph::tail_masters(&stream.bytes, tail, &mut reading)?;
+        }
         let body = paragraph::read_list(&stream.bytes, &bodies, &mut reading)?;
         for (own, read) in paragraphs {
             let tags = read.extra_tags.iter();
@@ -134,6 +139,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         if !tail.is_empty() {
             inventory.add("구역 끝의 목록");
         }
+        let tail = tail.first().map_or(stream.bytes.len(), |record| record.start)..stream.bytes.len();
         let page = page_setup(&stream.bytes, &records);
         let outline = outline(&stream.bytes, &records);
         sections.push(Arc::new(Section {
@@ -174,18 +180,17 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
 }
 
 /// 구역의 레코드를 문단마다 나누고, 마지막 문단 뒤에 있는 구역의 것을 떼어 낸다.
-fn split<'a>(name: &str, bytes: &[u8], records: &'a [Record]) -> Result<(Vec<&'a [Record]>, Range<usize>), ReadError> {
+fn split<'a>(name: &str, records: &'a [Record]) -> Result<(Vec<&'a [Record]>, &'a [Record]), ReadError> {
     let starts_paragraph = |record: &Record| record.level == 0 && record.tag == PARA_HEADER;
     if !records.first().is_some_and(starts_paragraph) {
         return Err(ReadError::Damaged(format!("{name}이 문단으로 시작하지 않는다")));
     }
     let mut bodies: Vec<&[Record]> = records.chunk_by(|_, next| !starts_paragraph(next)).collect();
-    let mut tail = bytes.len()..bytes.len();
+    let mut tail = &records[records.len()..];
     if let Some(last) = bodies.last_mut() {
         let is_list = |record: &Record| record.level == 1 && [LIST_HEADER, MEMO_LIST].contains(&record.tag);
         if let Some(at) = last.iter().position(is_list) {
-            tail.start = last[at].start;
-            *last = &last[..at];
+            (*last, tail) = last.split_at(at);
         }
     }
     Ok((bodies, tail))
@@ -336,12 +341,14 @@ fn write_over(
             settled,
             nested_lines,
             header_length: own.header_length,
+            tail: own.tail.start,
+            tail_edits: vec![],
             report: &mut report,
             broken_ranges: &mut broken_ranges,
         };
         let path = |at| ParagraphPath::body(index, at);
         source.put_list(&section.paragraphs, &path, 0, &mut content, &mut saving);
-        content.extend(&own.stream.bytes[own.tail.clone()]);
+        content.extend(splice(&own.stream.bytes, own.tail.clone(), saving.tail_edits));
         if content != own.stream.bytes {
             changed.push((&own.name[..], &own.stream, content));
         }
@@ -382,6 +389,10 @@ struct Saving<'a> {
     /// 본문 밖의 문단에도 줄 배치가 정해졌는가. 아니면 컨트롤 안을 훑지 않아도 된다.
     nested_lines: bool,
     header_length: usize,
+    /// 구역 끝의 목록이 시작하는 자리
+    tail: usize,
+    /// 구역 끝에 있는 바탕쪽이 바뀐 자리. 컨트롤의 조각 밖이라 따로 모은다.
+    tail_edits: Edits,
     report: &'a mut SaveReport,
     /// 한쪽 끝을 잃어 적지 못한 영역의 수
     broken_ranges: &'a mut usize,
@@ -580,8 +591,14 @@ impl Source {
             };
             let mut body = vec![];
             self.put_list(&list.paragraphs, &path, own.level, &mut body, saving);
-            edits.push((own.header.start..own.header.start + 2, count.to_le_bytes().to_vec()));
-            edits.push((own.body.clone(), body));
+            let own_edits = [
+                (own.header.start..own.header.start + 2, count.to_le_bytes().to_vec()),
+                (own.body.clone(), body),
+            ];
+            match control.kind == ControlKind::SectionStart && own.header.start >= saving.tail {
+                true => saving.tail_edits.extend(own_edits),
+                false => edits.extend(own_edits),
+            }
         }
         edits
     }
