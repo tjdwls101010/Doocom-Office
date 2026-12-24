@@ -36,6 +36,8 @@ pub const PREVIEWS: [&str; 2] = ["/PrvText", "/PrvImage"];
 pub struct Container {
     bytes: Vec<u8>,
     pub names: Vec<String>,
+    /// 파일 인식 정보의 길이
+    pub header_size: usize,
     compressed: bool,
     pub protection: Protection,
     /// 암호 문서의 열쇠와, 스트림 뒤에 붙어 있던 표시
@@ -77,6 +79,7 @@ impl Container {
         let streams = file.walk().filter(cfb::Entry::is_stream);
         let mut container = Container {
             names: streams.map(|entry| entry.path().display().to_string()).collect(),
+            header_size: header.len(),
             bytes: bytes.to_vec(),
             compressed: flags & COMPRESSED != 0,
             protection: Protection::None,

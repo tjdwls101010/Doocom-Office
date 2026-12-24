@@ -113,6 +113,8 @@ fn style::Styles::no_border
 fn style::Styles::para_shape
 fn style::Styles::tab_stops
 fn table::Table::cell_at
+fn validate::Findings::check
+fn validate::tiling_problem
 struct document::Document { sections, styles, resources, information, protection }
 struct document::PageSetup { width, height, left, right, top, bottom, header, footer, gutter }
 struct document::Section { page, outline, paragraphs, source }
@@ -166,3 +168,6 @@ struct table::Cell { row, column, row_span, column_span, width, height, padding,
 struct table::Sides { left, right, top, bottom }
 struct table::Table { rows, columns, cells, spacing, padding, border_fill, zones, page_break, repeat_header, fixed }
 struct table::Zone { first_row, first_column, last_row, last_column, border_fill }
+struct validate::CellPlace { row, column, row_span, column_span }
+struct validate::Finding { place, rule, detail }
+struct validate::Findings { 0 }
