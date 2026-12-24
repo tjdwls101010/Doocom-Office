@@ -17,7 +17,7 @@ use doocom_fonts::Fonts;
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
-    frame::{Area, CaptionSide},
+    frame::{Area, CaptionSide, Extent},
     object,
     paragraph::{Control, List, ListRole, NoteKind, Paragraph, Setting},
     position::{ParagraphPath, Position},
@@ -136,7 +136,6 @@ impl Layouter {
             old_objects: HashMap::new(),
         };
         let document = &stored.opened;
-        layouter.measure.labels = Labels::of_document(document);
         layouter.learn(&stored);
         for section in 0..document.sections.len() {
             layouter.flow(document, section, Some(&stored.lines));
@@ -145,8 +144,9 @@ impl Layouter {
         layouter
     }
 
-    /// 저장된 줄로 글꼴마다 어느 폭으로 재야 하는지 알아낸다.
+    /// 저장된 줄로 글꼴마다 어느 폭으로 재야 하는지 알아낸다. 연 문서의 번호도 여기서 매긴다.
     pub fn learn(&mut self, stored: &StoredLayout) {
+        self.measure.labels = Labels::of_document(&stored.opened);
         learn(&mut self.measure, stored);
     }
 
@@ -292,6 +292,13 @@ impl Layouter {
                 }
             }
         }
+    }
+
+    /// 저장된 줄이 있던 문단을 번호의 폭이 바뀌어서 다시 나눴는가. 너비와 개체가 그대로인데 우리가 나눴으면 까닭은 번호뿐이다.
+    pub(crate) fn is_renumbered(&self, item: &Item) -> bool {
+        let opened = item.paragraph.source.and_then(|token| self.opened.get(&token));
+        matches!(item.known, Known::Ours(_))
+            && opened.is_some_and(|own| own.column == item.column && own.inlines == item.inlines)
     }
 
     /// 배운 차이를 문단마다 적어 둔다.
@@ -537,6 +544,24 @@ impl Layouter {
     /// 한글이 만든 파일에도 높이가 0이거나 긴 문단이 한 줄로만 적힌 것이 있다. 한글은 이런 줄을 무시하고 다시 조판한다.
     fn believable(&mut self, paragraph: &Paragraph, lines: &[Line], styles: &Styles) -> bool {
         if lines.iter().any(|line| line.height <= HwpUnit::ZERO) {
+            return false;
+        }
+        // 한글의 줄 높이에는 떠 있는 개체가 들어가지 않는다. 개체의 높이를 줄에 적은 것은 다른 프로그램이다.
+        let framed = paragraph.controls().filter_map(|(_, control)| control.frame.as_deref());
+        let (inline, floating): (Vec<_>, Vec<_>) = framed.partition(|own| own.as_character);
+        let tall = |line: &Line| floating.iter().any(|own| own.height == Extent::Length(line.height));
+        let size = || {
+            paragraph
+                .shapes()
+                .iter()
+                .filter_map(|run| Some(styles.char_shape(run.shape)?.size))
+                .max()
+        };
+        if inline.is_empty()
+            && lines
+                .iter()
+                .any(|line| tall(line) && size().is_some_and(|size| line.height > size))
+        {
             return false;
         }
         let [only] = lines else { return true };

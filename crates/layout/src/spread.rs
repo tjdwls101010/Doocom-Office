@@ -683,10 +683,15 @@ impl<'a> Spread<'a> {
     fn was_open(&self, item: &Item) -> bool {
         let token = item.paragraph.source;
         token.is_some_and(|token| {
-            self.layouter
-                .untouched
-                .get(&token)
-                .is_some_and(|own| Arc::ptr_eq(own, &item.paragraph))
+            // 쪽 번호처럼 쪽마다 다른 번호는 고치지 않아도 달라진다.
+            let label = self.layouter.measure.labels.of(&item.paragraph);
+            let of_page = |label: &Label| {
+                let mut own = label.inline.iter();
+                own.any(|(_, own)| own.page.is_some() || own.each_page.is_some())
+            };
+            let renumbered = self.layouter.is_renumbered(item) && !label.is_some_and(|label| of_page(label));
+            let untouched = self.layouter.untouched.get(&token);
+            !renumbered && untouched.is_some_and(|own| Arc::ptr_eq(own, &item.paragraph))
         })
     }
 }

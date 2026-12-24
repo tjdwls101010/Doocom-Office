@@ -413,6 +413,67 @@ fn 이어진_표만_있는_쪽에서도_쪽_나누기를_따른다() {
 }
 
 #[test]
+fn 각주_위까지_찬_표의_밑에_적힌_빈_문단은_표의_나머지를_따라간다() {
+    let note = Control {
+        lists: vec![list(ListRole::Note, &["주석"])],
+        setting: Some(Setting::Note(NoteKind::Footnote)),
+        ..control(ControlKind::Note)
+    };
+    let line = |top| Line {
+        top: HwpUnit(top),
+        ..stored_line()
+    };
+    let put = |own: Control| {
+        move |paragraph: &mut Paragraph| paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None)
+    };
+    // 각주가 있어 첫 쪽의 본문은 7583까지다. 표는 1600부터 네 줄이 들어가고 나머지 여섯 줄이 둘째 쪽의 9000까지 온다.
+    let own = table(&[&["가"; 10]], TableBreak::InsideCells, false);
+    let sample = Sample::new()
+        .paragraph_with("글", vec![line(0)], put(note))
+        .paragraph_with("", vec![line(1600)], put(own))
+        .stored_paragraph("", &[(0, 9000)])
+        .stored_paragraph("뒤", &[(0, 0)]);
+    let rows = body(&sample.layout());
+    assert_eq!(
+        rows,
+        [vec![(0, 0, 0), (1, 0, 1600)], vec![(2, 0, 9000)], vec![(3, 0, 0)]]
+    );
+}
+
+#[test]
+fn 줄보다_조금_밑에서_시작하는_표는_앞_쪽에서_이어진_것이_아니다() {
+    let mut own = table(&[&["가", "나", "다"]], TableBreak::InsideCells, false);
+    own.frame.as_mut().unwrap().vertical.offset = HwpUnit(1500);
+    let three = (0..3).fold(Sample::new(), |sample, at| {
+        sample.stored_paragraph("가", &[(0, at * 1600)])
+    });
+    // 줄은 1000에서 끝나고 표는 1500에서 시작한다. 한 줄이 더 들어갈 자리가 없을 뿐 줄이 표와 겹치지는 않는다.
+    let sample = three.paragraph_with("나", vec![stored_line()], |paragraph| {
+        paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+    });
+    let rows = inside(&sample.layout());
+    assert_eq!(rows, [vec![], vec![(0, 0, 1500), (0, 1, 3100), (0, 2, 4700)]]);
+}
+
+#[test]
+fn 떠_있는_개체의_높이를_적은_줄은_믿지_않는다() {
+    let own = picture(3000, 4000, TextWrap::InFrontOfText);
+    let tall = Line {
+        height: HwpUnit(4000),
+        text_height: HwpUnit(4000),
+        ..stored_line()
+    };
+    let sample = Sample::new().paragraph_with("가", vec![tall], |paragraph| {
+        paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+    });
+    // 글자는 1000이다. 한글은 떠 있는 개체를 줄의 높이에 넣지 않는다.
+    assert_eq!(
+        sample.layout().iter().next().unwrap().lines()[0].line.height,
+        HwpUnit(1000)
+    );
+}
+
+#[test]
 fn 나누지_않는_표는_통째로_다음_쪽으로_간다() {
     let rows: [&[&str]; 1] = [&["1", "2", "3", "4"]];
     let sample = (0..4).fold(Sample::new(), |sample, _| sample.paragraph("앞"));

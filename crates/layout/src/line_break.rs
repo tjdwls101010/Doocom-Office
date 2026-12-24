@@ -57,6 +57,8 @@ pub struct Shaper<'a> {
     inlines: Inlines<'a>,
     wrap: Wrap,
     cells: Vec<Cell>,
+    /// 문단 머리의 번호나 글머리표의 글자 크기
+    head: HwpUnit,
 }
 
 impl<'a> Shaper<'a> {
@@ -67,12 +69,15 @@ impl<'a> Shaper<'a> {
         inlines: Inlines<'a>,
         wrap: Wrap,
     ) -> Self {
+        let head = measure.head(paragraph, styles);
+        let head = head.and_then(|head| Some(styles.char_shape(head.shape)?.size));
         Shaper {
             paragraph,
             styles,
             inlines,
             wrap,
             cells: measure.cells(paragraph, styles),
+            head: head.unwrap_or_default(),
         }
     }
 
@@ -119,6 +124,8 @@ impl<'a> Shaper<'a> {
     fn line_at(&self, start: usize, end: Option<usize>, left: HwpUnit, width: HwpUnit) -> Line {
         let shape = self.styles.para_shape(self.paragraph.para_shape);
         let text = tallest(self.paragraph, self.styles, start, end);
+        // 규칙 "번호의 높이": 문단 머리의 번호가 글보다 크면 첫 줄이 번호의 크기를 따른다.
+        let text = if start == 0 { text.max(self.head) } else { text };
         let own = self
             .inlines
             .iter()

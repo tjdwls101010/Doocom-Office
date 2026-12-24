@@ -655,3 +655,34 @@ fn 쪽을_넘쳐_겹쳐_적힌_빈_줄들은_그_쪽에_남는다() {
     let counts: Vec<_> = pages.iter().map(|page| page.lines().len()).collect();
     assert_eq!(counts, [8, 1]);
 }
+
+#[test]
+fn 새_쪽에서_잰_차이는_앞_쪽으로_당겨지면_쓰지_않는다() {
+    let six = (0..6).fold(Sample::new(), |sample, line| {
+        sample.stored_paragraph("가", &[(0, line * 1600)])
+    });
+    // 일곱째 문단은 둘째 쪽의 3000에 있다.
+    let sample = six.stored_paragraph("나", &[(0, 3000)]);
+    let mut layouter = sample.layouter();
+    assert_eq!(places(&layouter.layout(&sample.document, None))[1], [(6, 0, 3000)]);
+    let mut shorter = sample.document.clone();
+    Arc::make_mut(&mut shorter.sections[0]).paragraphs.drain(..2);
+    assert_eq!(
+        places(&layouter.layout(&shorter, None)),
+        [[(0, 0, 0), (1, 0, 1600), (2, 0, 3200), (3, 0, 4800), (4, 0, 6400)]]
+    );
+}
+
+#[test]
+fn 밀려난_줄을_쪽의_아래_끝_너머에_두지_않는다() {
+    // 둘째 문단은 우리 계산(1600)보다 6900 아래에 있다. 한 줄 밀리면 10100이라 본문(10000)을 넘는다.
+    let sample = Sample::new()
+        .stored_paragraph("가", &[(0, 0)])
+        .stored_paragraph("나", &[(0, 8500)]);
+    let longer = edit(&sample.document, 0, |paragraph| {
+        paragraph.insert_text(1, &hangul(10), None);
+    });
+    let pages = sample.layouter().layout(&longer, None);
+    assert_eq!(places(&pages), [[(0, 0, 0), (0, 10, 1600), (1, 0, 3200)]]);
+    assert_eq!(reopened(&longer, &pages), places(&pages));
+}
