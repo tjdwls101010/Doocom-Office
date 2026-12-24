@@ -202,3 +202,15 @@ fn 양쪽_정렬의_마지막_줄은_벌리지_않는다() {
     // 첫 줄은 들여쓰기 500만큼 밀리고, 스스로 끊은 줄도 문단 끝처럼 벌리지 않는다.
     assert_eq!(xs, [1500.0, 2800.0, 1000.0, 2300.0]);
 }
+
+#[test]
+fn 보충_문자는_두_줄로_쪼개지지_않는다() {
+    // 𠀀은 UTF-16으로 두 단위다. 한 줄에 한 글자가 들어가는 너비와, 한 글자도 다 들어가지 않는 너비에서 본다.
+    for margin in [8500, 9500] {
+        let narrow = ParaShape {
+            margin_right: HwpUnit(margin),
+            ..para_shape()
+        };
+        assert_eq!(starts("𠀀𠀀가", narrow, char_shape()), [0, 2, 4], "{margin}");
+    }
+}

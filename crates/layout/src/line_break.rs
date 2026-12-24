@@ -70,7 +70,7 @@ fn next_line(cells: &[Cell], start: usize, first: bool, width: HwpUnit, shape: O
         let space = c == Some(' ');
         used += f64::from(cell.width) * if space { shrink } else { 1.0 };
         // 줄 끝의 빈칸은 넘쳐도 그 줄에 매달린다.
-        if used > room && !space && at > start {
+        if used > room && !space && c.is_some() && at > start {
             return Some(candidate.unwrap_or(at));
         }
         if can_break_after(cells, at, unit) {
@@ -82,7 +82,16 @@ fn next_line(cells: &[Cell], start: usize, first: bool, width: HwpUnit, shape: O
 
 /// `at`과 그다음 글자 사이에서 줄을 나눌 수 있는가
 fn can_break_after(cells: &[Cell], at: usize, unit: BreakUnit) -> bool {
-    let (Some(current), Some(next)) = (cells[at].character, following(cells, at)) else {
+    // 보충 문자의 둘째 단위는 글자가 없는 칸이다. 그 앞에서는 나누지 않고, 그 뒤에서는 앞 단위의 글자로 본다.
+    let is_second = |at: usize| {
+        cells.get(at).is_some_and(|cell| cell.character.is_none())
+            && at.checked_sub(1).is_some_and(|before| is_supplementary(&cells[before]))
+    };
+    if is_second(at + 1) {
+        return false;
+    }
+    let current = cells[if is_second(at) { at - 1 } else { at }].character;
+    let (Some(current), Some(next)) = (current, following(cells, at)) else {
         return false;
     };
     if next == ' ' {
@@ -96,6 +105,10 @@ fn can_break_after(cells: &[Cell], at: usize, unit: BreakUnit) -> bool {
     }
     let ideographic = |c| matches!(script_of(c), Script::Hangul | Script::Hanja | Script::Japanese);
     unit == BreakUnit::Character && (ideographic(current) || ideographic(next))
+}
+
+fn is_supplementary(cell: &Cell) -> bool {
+    cell.character.is_some_and(|c| c.len_utf16() == 2)
 }
 
 fn following(cells: &[Cell], at: usize) -> Option<char> {
