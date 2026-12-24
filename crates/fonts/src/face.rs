@@ -18,6 +18,7 @@ pub struct GlyphId(pub u32);
 #[derive(Clone)]
 pub(crate) enum Data {
     Loaded(Arc<[u8]>),
+    #[cfg(target_os = "macos")]
     Mapped(Arc<memmap2::Mmap>),
 }
 
@@ -25,6 +26,7 @@ impl Data {
     fn bytes(&self) -> &[u8] {
         match self {
             Data::Loaded(bytes) => bytes,
+            #[cfg(target_os = "macos")]
             Data::Mapped(map) => map,
         }
     }
@@ -67,6 +69,7 @@ impl FontFile {
     }
 
     /// 설치된 글꼴. `name`(PostScript 이름)이 같은 것을 고른다.
+    #[cfg(target_os = "macos")]
     pub(crate) fn installed(path: PathBuf, name: &str) -> Result<FontFile, FontError> {
         let failed = |error: std::io::Error| FontError(format!("{}: {error}", path.display()));
         let file = std::fs::File::open(&path).map_err(failed)?;
