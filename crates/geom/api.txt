@@ -1,7 +1,29 @@
 const color::Color::BLACK
+const drawing::Transform::IDENTITY
 const unit::HwpUnit::PER_INCH
 const unit::HwpUnit::PER_POINT
 const unit::HwpUnit::ZERO
+enum drawing::Cap { Butt, Round, Square }
+enum drawing::Fill { Solid, Gradient, Pattern }
+enum drawing::FillRule { NonZero, EvenOdd }
+enum drawing::GradientShape { Linear, Radial, Conical, Square }
+enum drawing::Item { Path, Text, Picture, Group }
+enum drawing::Join { Miter, Round, Bevel }
+enum drawing::Segment { Move, Line, Curve, Close }
+fn drawing::Transform::apply
 fn unit::HwpUnit::to_points
 struct color::Color { red, green, blue }
+struct drawing::Drawing { width, height, items }
+struct drawing::Gradient { shape, stops }
+struct drawing::Group { transform, clip, items }
+struct drawing::Paint { color, opacity }
+struct drawing::Path { segments, fill, rule, stroke }
+struct drawing::Pattern { tile, area }
+struct drawing::Picture { area, pixels }
+struct drawing::Pixels { width, height, data }
+struct drawing::Point { x, y }
+struct drawing::Rect { x, y, width, height }
+struct drawing::Stroke { paint, width, cap, join, dash }
+struct drawing::Text { text, origin, font, size, bold, italic, paint, advances }
+struct drawing::Transform { a, b, c, d, tx, ty }
 struct unit::HwpUnit { 0 }
