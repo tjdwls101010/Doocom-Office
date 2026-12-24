@@ -40,6 +40,9 @@ pub enum SaveError {
     Verification(String),
     #[error("저장할 곳이 정해지지 않았다")]
     NoPath,
+    /// 속과 이름이 다른 파일은 한글이 열지 못하거나 다른 프로그램이 잘못 다룬다.
+    #[error("이 문서는 {own} 형식이라 {path}에 저장하지 않았다. 형식을 바꾸는 저장은 아직 하지 못한다")]
+    OtherFormat { path: PathBuf, own: &'static str },
 }
 
 /// 저장할 자리에 지금 무엇이 있어야 하는가

@@ -483,3 +483,18 @@ fn 암호를_걸면_저장한_파일에_걸리고_되돌릴_수_있다() {
     again.save(false).unwrap();
     assert!(Session::open(&path, None, fonts()).is_ok());
 }
+
+/// 속은 hwpx인데 이름은 hwp인 파일을 말없이 만들지 않는다.
+#[test]
+fn 다른_형식의_확장자로는_저장하지_않는다() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut session = sample();
+    let path = folder.path().join("바꿈.HWP");
+    let error = session.save_as(&path, false, true).unwrap_err();
+    assert!(matches!(error, SaveError::OtherFormat { own: "hwpx", .. }), "{error}");
+    assert!(!path.exists());
+    // 형식을 말하지 않는 이름은 그대로 저장한다.
+    for name in ["사본.HWPX", "사본", "사본.bak"] {
+        session.save_as(&folder.path().join(name), false, false).unwrap();
+    }
+}

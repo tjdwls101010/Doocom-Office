@@ -98,6 +98,14 @@ pub fn load(bytes: &[u8], password: Option<&Password>) -> Result<Loaded, OpenErr
 }
 
 impl Origin {
+    /// 이 문서의 파일 이름에 붙는 확장자
+    pub fn extension(&self) -> &'static str {
+        match &self.source {
+            Source::Hwp(_) => "hwp",
+            Source::Hwpx(_) => "hwpx",
+        }
+    }
+
     pub fn write(&self, document: &Document, settled: &SettledLayout) -> Result<(Vec<u8>, SaveReport), String> {
         match &self.source {
             Source::Hwp(source) => doocom_hwp5::write(document, settled, Some(source), Some(&self.inventory))
