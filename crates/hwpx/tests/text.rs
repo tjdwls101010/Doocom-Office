@@ -81,7 +81,7 @@ fn stored_lines(opened: &Opened) -> SettledLayout {
 }
 
 fn save(opened: &Opened, document: &Document, settled: &SettledLayout) -> (Vec<u8>, SaveReport) {
-    write(document, settled, &opened.source, &opened.inventory).unwrap()
+    write(document, settled, Some(&opened.source), Some(&opened.inventory)).unwrap()
 }
 
 fn part(file: &[u8], name: &str) -> String {
@@ -294,7 +294,14 @@ fn 저장하지_못하는_변화는_잃었다고_말하거나_거절한다() {
     let (_, report) = save(&opened, &document, &stored_lines(&opened));
     assert_eq!(report.lost, ["구역 1: 바뀐 편집 용지"]);
 
-    let write = |document: &Document| write(document, &SettledLayout::default(), &opened.source, &opened.inventory);
+    let write = |document: &Document| {
+        write(
+            document,
+            &SettledLayout::default(),
+            Some(&opened.source),
+            Some(&opened.inventory),
+        )
+    };
     let mut document = opened.document.clone();
     document.sections.clear();
     assert!(matches!(write(&document), Err(WriteError::SectionsMoved)));
@@ -329,7 +336,12 @@ fn 이름_공간_선언이_떨어져_나갈_파일은_만들지_않는다() {
     save(&opened, &opened.document, &stored_lines(&opened));
     let mut document = opened.document.clone();
     edit(&mut document, 0, |p| drop_count(p.insert_text(0, "a", None)));
-    let result = write(&document, &SettledLayout::default(), &opened.source, &opened.inventory);
+    let result = write(
+        &document,
+        &SettledLayout::default(),
+        Some(&opened.source),
+        Some(&opened.inventory),
+    );
     assert!(matches!(result, Err(WriteError::Package(why)) if why.contains("이름 공간")));
 }
 

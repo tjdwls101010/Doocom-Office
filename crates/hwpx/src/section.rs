@@ -1,5 +1,5 @@
 use crate::{
-    ReadError, WriteError, header,
+    ReadError, WriteError, blank, header,
     package::{Package, TEXT_LIMIT},
     paragraph::{self, InlineSources, OpenPairs, OpenSpans, ParagraphSource},
     xml::{ELEMENT_LIMIT, Element, has_undeclared_prefix, parse},
@@ -9,10 +9,10 @@ use doocom_model::{
     document::{Document, PageSetup, Section},
     paragraph::{Inline, Paragraph},
     position::ParagraphPath,
-    save::{Inventory, SaveReport},
+    save::{self, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
-    style::Styles,
+    style::{NumberingId, Styles},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -22,6 +22,16 @@ use std::{
 const HEADER: &str = "Contents/header.xml";
 const CONTENT: &str = "Contents/content.hpf";
 const MANIFEST: &str = "META-INF/manifest.xml";
+/// 내용이 아니라 형식의 뼈대인 파트. 미리보기는 본문에서 만들어진다.
+const FRAMEWORK: [&str; 7] = [
+    "mimetype",
+    "version.xml",
+    "settings.xml",
+    "META-INF/",
+    "Preview/",
+    HEADER,
+    CONTENT,
+];
 
 /// 연 문서와, 다시 저장할 때 필요한 것
 #[derive(Debug)]
@@ -52,6 +62,7 @@ pub struct Source {
 struct SectionSource {
     part: String,
     page: PageSetup,
+    outline: Option<NumberingId>,
     text: String,
     /// 문단 요소의 이름 공간 접두사. `hp:`처럼 쌍점까지다.
     prefix: String,
@@ -70,14 +81,24 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     }
     let styles = Arc::new(header::read(&package.read_text(HEADER, &mut size)?, &mut elements)?);
     let content = parse(CONTENT, &package.read_text(CONTENT, &mut size)?, &mut elements)?;
+    // 언어는 형식의 뼈대다. 제목과 지은이처럼 사람이 적은 것이 있으면 내용이다.
+    let written = |e: &&Element| (e.name == "title" || e.name == "meta") && !e.own_text().trim().is_empty();
+    let summary = content.descendants().filter(written).count();
     let parts = section_parts(&package, &content)?;
 
     let mut tokens = SourceTokens::new();
     let mut inventory = Inventory::default();
-    package
-        .names
-        .iter()
-        .for_each(|name| inventory.add(format!("파트 {name}")));
+    if summary > 0 {
+        inventory.add("문서 요약 정보");
+    }
+    for name in &package.names {
+        let own = format!("파트 {name}");
+        if parts.contains(name) || FRAMEWORK.iter().any(|known| name.starts_with(known)) {
+            inventory.add_framework(own);
+        } else {
+            inventory.add(own);
+        }
+    }
     let mut document = Document {
         sections: vec![],
         styles: styles.clone(),
@@ -128,12 +149,19 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
             source.inlines.insert(own, inline);
         }
         let page = page_setup(&root);
+        let outline = root.descendants().find(|e| e.name == "secPr");
+        let outline = outline.map_or(0, |e| e.number("outlineShapeIDRef"));
+        let outline = (outline != 0).then_some(NumberingId(outline));
         document.sections.push(Arc::new(Section {
             page,
+            outline,
             paragraphs,
             source: Some(token),
         }));
-        let own = section_source(part, page, text, &bodies, &root);
+        let own = SectionSource {
+            outline,
+            ..section_source(part, page, text, &bodies, &root)
+        };
         source.sections.insert(token, own);
         source.order.push(token);
     }
@@ -204,6 +232,7 @@ fn section_source(
     SectionSource {
         part,
         page,
+        outline: None,
         text,
         prefix,
         body: start..end,
@@ -239,11 +268,44 @@ fn page_setup(section: &Element) -> PageSetup {
 /// 문서를 저장할 바이트와, 원본의 것들이 어떻게 됐는지
 ///
 /// `settled`에 없는 문단은, 고치지 않았으면 원본의 줄 정보를 그대로 두고 고쳤으면 줄 정보 없이 적는다. 한글은 줄 정보가 없는 문단을 다시 조판한다.
+///
+/// `source`가 없으면 새 문서로 쓴다. 다른 형식으로 읽은 문서라면 `inventory`에 그 원본의 목록을 주어야 옮기지 못한 것을 안다.
 pub fn write(
     document: &Document,
     settled: &SettledLayout,
+    source: Option<&Source>,
+    inventory: Option<&Inventory>,
+) -> Result<(Vec<u8>, SaveReport), WriteError> {
+    if let Some(source) = source {
+        return write_over(document, settled, source, inventory);
+    }
+    let (styles, images) = save::without_images(&document.styles);
+    let document = &Document {
+        styles: Arc::new(styles),
+        ..document.clone()
+    };
+    let blank = read(&blank::package(&document.styles, &document.sections)?);
+    let blank = blank.map_err(|error| WriteError::Package(format!("빈 문서를 만들지 못했다: {error}")))?;
+    let (document, settled, mut lost) = save::adopt(document, settled, &blank.document);
+    let mut source = blank.source;
+    // 이 형식이 담지 못하는 모양이 있으면 빈 문서에도 없다.
+    let unfit = blank.document.styles.differences(&document.styles).into_iter();
+    lost.extend(unfit.map(|table| format!("옮기지 못한 {table}")));
+    if images > 0 {
+        lost.push(format!("그림을 쓰는 채우기와 글머리표 {images}개"));
+    }
+    source.styles = document.styles.clone();
+    let (bytes, mut report) = write_over(&document, &settled, &source, Some(&blank.inventory))?;
+    lost.extend(inventory.into_iter().flat_map(Inventory::left_behind));
+    lost.append(&mut report.lost);
+    Ok((bytes, SaveReport { lost, ..report }))
+}
+
+fn write_over(
+    document: &Document,
+    settled: &SettledLayout,
     source: &Source,
-    inventory: &Inventory,
+    inventory: Option<&Inventory>,
 ) -> Result<(Vec<u8>, SaveReport), WriteError> {
     let owns = document.sections.iter().map(|section| {
         let token = section.source.filter(|token| source.sections.contains_key(token));
@@ -263,6 +325,9 @@ pub fn write(
         let own = &source.sections[token];
         if section.page != own.page {
             report.lost.push(format!("구역 {}: 바뀐 편집 용지", index + 1));
+        }
+        if section.outline != own.outline {
+            report.lost.push(format!("구역 {}: 바뀐 개요 번호", index + 1));
         }
         let mut open = OpenSpans::default();
         let mut xml = own.text[..own.body.start].to_owned();
@@ -297,7 +362,9 @@ pub fn write(
     report.removed.sort();
 
     let bytes = source.package.with(&changed)?;
-    check_inventory(&bytes, inventory, &mut report)?;
+    if let Some(inventory) = inventory {
+        check_inventory(&bytes, inventory, &mut report)?;
+    }
     Ok((bytes, report))
 }
 

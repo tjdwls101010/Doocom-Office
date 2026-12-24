@@ -107,6 +107,39 @@ impl Container {
     }
 }
 
+/// 압축한 새 파일
+pub fn create(info: &[u8], sections: &[Vec<u8>]) -> Result<Vec<u8>, WriteError> {
+    // 버전 5.1.0.1과, 한글이 새 문서에 적는 암호 방식 번호
+    const VERSION: u32 = 0x0501_0001;
+    const ENCRYPTION_VERSION: u8 = 4;
+    let mut header = SIGNATURE.to_vec();
+    header.resize(32, 0);
+    header.extend(VERSION.to_le_bytes());
+    header.extend(COMPRESSED.to_le_bytes());
+    header.resize(44, 0);
+    header.push(ENCRYPTION_VERSION);
+    header.resize(256, 0);
+    let mut file = CompoundFile::create(Cursor::new(vec![])).map_err(unwritable)?;
+    let mut streams = vec![
+        (FILE_HEADER.to_owned(), header),
+        ("/DocInfo".into(), deflate(info, false).map_err(unwritable)?),
+    ];
+    file.create_storage("/BodyText").map_err(unwritable)?;
+    for (index, section) in sections.iter().enumerate() {
+        streams.push((
+            format!("/BodyText/Section{index}"),
+            deflate(section, false).map_err(unwritable)?,
+        ));
+    }
+    for (name, data) in streams {
+        let mut stream = file.create_stream(name).map_err(unwritable)?;
+        stream.write_all(&data).map_err(unwritable)?;
+        stream.flush().map_err(unwritable)?;
+    }
+    file.flush().map_err(unwritable)?;
+    Ok(file.into_inner().into_inner())
+}
+
 fn raw(file: &mut File, name: &str, file_size: usize) -> Result<Vec<u8>, ReadError> {
     let failed = |error| ReadError::Damaged(format!("{name}: {error}"));
     let mut stream = file.open_stream(name).map_err(failed)?;

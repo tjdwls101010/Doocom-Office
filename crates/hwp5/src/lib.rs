@@ -4,6 +4,7 @@
 //!
 //! 원본에 있던 것은 두 길로만 저장된다. 뜻이 그대로면 원본 레코드를 복사하고, 바뀌었으면 바뀐 문단만 새로 쓰면서 컨트롤과 모르는 레코드는 원본 바이트째 옮긴다.
 
+mod blank;
 mod container;
 mod docinfo;
 mod paragraph;

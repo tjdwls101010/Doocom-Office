@@ -1,20 +1,20 @@
 use crate::{
-    ReadError, WriteError,
+    ReadError, WriteError, blank,
     container::{Container, Stream},
     docinfo,
     paragraph::{self, HEADER_LENGTH, InlineSources, ParagraphSource, Reading, Rewriting, TabRests},
     ranges::{Ranges, Span},
-    record::{self, LIST_HEADER, MEMO_LIST, PAGE_DEF, PARA_HEADER, Record, words},
+    record::{self, CTRL_HEADER, LIST_HEADER, MEMO_LIST, PAGE_DEF, PARA_HEADER, Record, u16_at, words},
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
     paragraph::{Inline, Paragraph},
     position::ParagraphPath,
-    save::{Inventory, SaveReport},
+    save::{self, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
-    style::Styles,
+    style::{NumberingId, Styles},
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -26,6 +26,8 @@ const DOC_INFO: &str = "/DocInfo";
 /// 문서 하나에서 만들 레코드와 컨트롤의 수. 개발용 문서에서 가장 많은 것이 약 21만 개다.
 const PIECE_LIMIT: usize = 1 << 22;
 const RANGE_NAME: &str = "영역 표시";
+/// 내용이 아니라 형식의 뼈대인 스트림. 미리보기는 본문에서 만들어진다.
+const FRAMEWORK: [&str; 4] = ["/FileHeader", DOC_INFO, "/PrvText", "/PrvImage"];
 
 /// 연 문서와, 다시 저장할 때 필요한 것
 #[derive(Debug)]
@@ -57,6 +59,7 @@ struct SectionSource {
     name: String,
     stream: Stream,
     page: PageSetup,
+    outline: Option<NumberingId>,
     paragraphs: Vec<SourceToken>,
     /// 마지막 문단 뒤의 바탕쪽과 메모. 문단의 하위 레코드처럼 적혀 있지만 구역의 것이라, 마지막 문단이 바뀌어도 구역 끝에 남는다.
     tail: Range<usize>,
@@ -79,8 +82,14 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
 
     let mut tokens = SourceTokens::new();
     let mut inventory = Inventory::default();
-    let stream_names = container.names.iter();
-    stream_names.for_each(|name| inventory.add(format!("스트림 {name}")));
+    for name in &container.names {
+        let own = format!("스트림 {name}");
+        if names.contains(name) || FRAMEWORK.contains(&&name[..]) {
+            inventory.add_framework(own);
+        } else {
+            inventory.add(own);
+        }
+    }
     let mut source = Source {
         container,
         styles: Arc::new(info.styles),
@@ -130,14 +139,17 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
             inventory.add("구역 끝의 목록");
         }
         let page = page_setup(&stream.bytes, &records);
+        let outline = outline(&stream.bytes, &records);
         sections.push(Arc::new(Section {
             page,
+            outline,
             paragraphs,
             source: Some(token),
         }));
         let own = SectionSource {
             name,
             page,
+            outline,
             paragraphs: order,
             tail,
             header_length: records[0].data.len().max(HEADER_LENGTH),
@@ -183,6 +195,16 @@ fn split<'a>(name: &str, bytes: &[u8], records: &'a [Record]) -> Result<(Vec<&'a
     Ok((bodies, tail))
 }
 
+/// 구역 정의에서 개요에 쓰는 문단 번호의 자리
+const OUTLINE_AT: usize = 18;
+
+fn outline(bytes: &[u8], records: &[Record]) -> Option<NumberingId> {
+    let definitions = records.iter().filter(|record| record.tag == CTRL_HEADER);
+    let mut definitions = definitions.map(|record| &bytes[record.data.clone()]);
+    let id = u16_at(definitions.find(|data| data.starts_with(b"dces"))?, OUTLINE_AT)?;
+    (id != 0).then_some(NumberingId(id.into()))
+}
+
 fn page_setup(bytes: &[u8], records: &[Record]) -> PageSetup {
     let page = records.iter().find(|record| record.tag == PAGE_DEF);
     let values = page.map_or(vec![], |record| words(&bytes[record.data.clone()]));
@@ -222,11 +244,44 @@ fn page_setup(bytes: &[u8], records: &[Record]) -> PageSetup {
 /// 문서를 저장할 바이트와, 원본의 것들이 어떻게 됐는지
 ///
 /// `settled`에 없는 문단은, 고치지 않았으면 원본의 줄 정보를 그대로 두고 고쳤으면 줄 정보 없이 적는다. 한글은 줄 정보가 없는 문단을 다시 조판한다.
+///
+/// `source`가 없으면 새 문서로 쓴다. 다른 형식으로 읽은 문서라면 `inventory`에 그 원본의 목록을 주어야 옮기지 못한 것을 안다.
 pub fn write(
     document: &Document,
     settled: &SettledLayout,
+    source: Option<&Source>,
+    inventory: Option<&Inventory>,
+) -> Result<(Vec<u8>, SaveReport), WriteError> {
+    if let Some(source) = source {
+        return write_over(document, settled, source, inventory);
+    }
+    let (styles, images) = save::without_images(&document.styles);
+    let document = &Document {
+        styles: Arc::new(styles),
+        ..document.clone()
+    };
+    let blank = read(&blank::file(&document.styles, &document.sections)?);
+    let blank = blank.map_err(|error| WriteError::Package(format!("빈 문서를 만들지 못했다: {error}")))?;
+    let (document, settled, mut lost) = save::adopt(document, settled, &blank.document);
+    let mut source = blank.source;
+    // 이 형식이 담지 못하는 모양이 있으면 빈 문서에도 없다.
+    let unfit = blank.document.styles.differences(&document.styles).into_iter();
+    lost.extend(unfit.map(|table| format!("옮기지 못한 {table}")));
+    if images > 0 {
+        lost.push(format!("그림을 쓰는 채우기와 글머리표 {images}개"));
+    }
+    source.styles = document.styles.clone();
+    let (bytes, mut report) = write_over(&document, &settled, &source, Some(&blank.inventory))?;
+    lost.extend(inventory.into_iter().flat_map(Inventory::left_behind));
+    lost.append(&mut report.lost);
+    Ok((bytes, SaveReport { lost, ..report }))
+}
+
+fn write_over(
+    document: &Document,
+    settled: &SettledLayout,
     source: &Source,
-    inventory: &Inventory,
+    inventory: Option<&Inventory>,
 ) -> Result<(Vec<u8>, SaveReport), WriteError> {
     let owns = document.sections.iter().map(|section| {
         let token = section.source.filter(|token| source.sections.contains_key(token));
@@ -261,6 +316,9 @@ pub fn write(
         }
         if section.page != own.page {
             report.lost.push(format!("{place}: 바뀐 편집 용지"));
+        }
+        if section.outline != own.outline {
+            report.lost.push(format!("{place}: 바뀐 개요 번호"));
         }
         alive.extend(section.paragraphs.iter().flat_map(|paragraph| tokens(paragraph)));
         let lines = |at: usize| {
@@ -300,7 +358,7 @@ pub fn write(
     report.removed.sort();
 
     let bytes = source.container.with(&changed)?;
-    if !changed.is_empty() {
+    if let Some(inventory) = inventory.filter(|_| !changed.is_empty()) {
         check_inventory(&bytes, inventory, broken_ranges, &mut report)?;
     }
     Ok((bytes, report))

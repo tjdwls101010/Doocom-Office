@@ -53,7 +53,7 @@ fn save(header: &str, change: impl FnOnce(&mut Styles)) -> (String, SaveReport) 
     let mut document = opened.document.clone();
     change(Arc::make_mut(&mut document.styles));
     let settled = SettledLayout::default();
-    let (saved, report) = write(&document, &settled, &opened.source, &opened.inventory).unwrap();
+    let (saved, report) = write(&document, &settled, Some(&opened.source), Some(&opened.inventory)).unwrap();
     if report.lost.is_empty() {
         assert_eq!(read(&saved).unwrap().document.styles, document.styles);
     }

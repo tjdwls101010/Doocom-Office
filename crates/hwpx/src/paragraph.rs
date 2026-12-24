@@ -347,6 +347,8 @@ fn read_lines(array: &Element, paragraph: &Paragraph) -> Option<Arc<[Line]>> {
 pub struct Written {
     pub xml: String,
     pub lost: Vec<String>,
+    /// 옮기지 못해 빠진 컨트롤이 있는가
+    dropped: bool,
 }
 
 /// 본문의 뜻이 바뀐 문단. `text`는 이 문단이 온 구역의 원본이다.
@@ -367,6 +369,11 @@ pub fn rewrite(
         }
         None => {
             let breaks = paragraph.breaks;
+            // 이 형식은 다단 나누기를 그 자리의 단 설정으로 나타낸다.
+            let has_columns = |inline: &Inline| matches!(inline, Inline::Control(c) if c.kind == ControlKind::Columns);
+            if breaks.columns && !paragraph.inlines().iter().any(has_columns) {
+                out.lost.push("다단 나누기".into());
+            }
             let _ = write!(
                 out.xml,
                 r#"<{prefix}p id="0" paraPrIDRef="{}" styleIDRef="{}" pageBreak="{}" columnBreak="{}" merged="0">"#,
@@ -384,7 +391,10 @@ pub fn rewrite(
             .iter()
             .for_each(|extra| out.xml.push_str(&text[extra.clone()]));
     }
-    out.xml.push_str(&lines_xml(paragraph, lines, prefix));
+    // 컨트롤이 빠졌으면 줄의 자리가 글과 어긋난다. 한글은 줄 배치가 없는 문단을 다시 조판한다.
+    if !out.dropped {
+        out.xml.push_str(&lines_xml(paragraph, lines, prefix));
+    }
     let _ = write!(out.xml, "</{prefix}p>");
     out
 }
@@ -593,7 +603,10 @@ fn write_runs(
                             }
                         }
                     },
-                    None => out.lost.push(format!("원본이 없는 컨트롤 {:?}", control.kind)),
+                    None => {
+                        out.dropped = true;
+                        out.lost.push(format!("원본이 없는 컨트롤 {:?}", control.kind));
+                    }
                 },
                 None => {}
             }
