@@ -7,6 +7,7 @@ publish.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 doocom-fonts.workspace = true
+doocom-geom.workspace = true
 doocom-layout.workspace = true
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
