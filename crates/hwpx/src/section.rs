@@ -12,7 +12,7 @@ use doocom_model::{
     save::{self, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
-    style::Styles,
+    style::{NumberingId, Styles},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -62,6 +62,7 @@ pub struct Source {
 struct SectionSource {
     part: String,
     page: PageSetup,
+    outline: Option<NumberingId>,
     text: String,
     /// 문단 요소의 이름 공간 접두사. `hp:`처럼 쌍점까지다.
     prefix: String,
@@ -80,10 +81,16 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     }
     let styles = Arc::new(header::read(&package.read_text(HEADER, &mut size)?, &mut elements)?);
     let content = parse(CONTENT, &package.read_text(CONTENT, &mut size)?, &mut elements)?;
+    // 언어는 형식의 뼈대다. 제목과 지은이처럼 사람이 적은 것이 있으면 내용이다.
+    let written = |e: &&Element| (e.name == "title" || e.name == "meta") && !e.own_text().trim().is_empty();
+    let summary = content.descendants().filter(written).count();
     let parts = section_parts(&package, &content)?;
 
     let mut tokens = SourceTokens::new();
     let mut inventory = Inventory::default();
+    if summary > 0 {
+        inventory.add("문서 요약 정보");
+    }
     for name in &package.names {
         let own = format!("파트 {name}");
         if parts.contains(name) || FRAMEWORK.iter().any(|known| name.starts_with(known)) {
@@ -142,12 +149,19 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
             source.inlines.insert(own, inline);
         }
         let page = page_setup(&root);
+        let outline = root.descendants().find(|e| e.name == "secPr");
+        let outline = outline.map_or(0, |e| e.number("outlineShapeIDRef"));
+        let outline = (outline != 0).then_some(NumberingId(outline));
         document.sections.push(Arc::new(Section {
             page,
+            outline,
             paragraphs,
             source: Some(token),
         }));
-        let own = section_source(part, page, text, &bodies, &root);
+        let own = SectionSource {
+            outline,
+            ..section_source(part, page, text, &bodies, &root)
+        };
         source.sections.insert(token, own);
         source.order.push(token);
     }
@@ -218,6 +232,7 @@ fn section_source(
     SectionSource {
         part,
         page,
+        outline: None,
         text,
         prefix,
         body: start..end,
@@ -264,14 +279,21 @@ pub fn write(
     if let Some(source) = source {
         return write_over(document, settled, source, inventory);
     }
-    let pages: Vec<PageSetup> = document.sections.iter().map(|section| section.page).collect();
-    let blank = read(&blank::package(&document.styles, &pages)?);
+    let (styles, images) = save::without_images(&document.styles);
+    let document = &Document {
+        styles: Arc::new(styles),
+        ..document.clone()
+    };
+    let blank = read(&blank::package(&document.styles, &document.sections)?);
     let blank = blank.map_err(|error| WriteError::Package(format!("빈 문서를 만들지 못했다: {error}")))?;
     let (document, settled, mut lost) = save::adopt(document, settled, &blank.document);
     let mut source = blank.source;
     // 이 형식이 담지 못하는 모양이 있으면 빈 문서에도 없다.
     let unfit = blank.document.styles.differences(&document.styles).into_iter();
     lost.extend(unfit.map(|table| format!("옮기지 못한 {table}")));
+    if images > 0 {
+        lost.push(format!("그림을 쓰는 채우기와 글머리표 {images}개"));
+    }
     source.styles = document.styles.clone();
     let (bytes, mut report) = write_over(&document, &settled, &source, Some(&blank.inventory))?;
     lost.extend(inventory.into_iter().flat_map(Inventory::left_behind));
@@ -303,6 +325,9 @@ fn write_over(
         let own = &source.sections[token];
         if section.page != own.page {
             report.lost.push(format!("구역 {}: 바뀐 편집 용지", index + 1));
+        }
+        if section.outline != own.outline {
+            report.lost.push(format!("구역 {}: 바뀐 개요 번호", index + 1));
         }
         let mut open = OpenSpans::default();
         let mut xml = own.text[..own.body.start].to_owned();

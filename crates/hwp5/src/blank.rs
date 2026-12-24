@@ -4,7 +4,11 @@ use crate::{
     WriteError, container, docinfo,
     record::{CTRL_HEADER, PAGE_DEF, PARA_CHAR_SHAPE, PARA_HEADER, PARA_TEXT, put},
 };
-use doocom_model::{document::PageSetup, style::Styles};
+use doocom_model::{
+    document::{PageSetup, Section},
+    style::Styles,
+};
+use std::sync::Arc;
 
 const FOOTNOTE_SHAPE: u16 = 74;
 const PAGE_BORDER_FILL: u16 = 75;
@@ -16,13 +20,13 @@ const LAST_IN_LIST: u32 = 0x8000_0000;
 /// 글 속의 구역·단 설정(2번 제어 문자)이 있다는 표시
 const CONTROL_MASK: u32 = 1 << 2;
 
-pub fn file(styles: &Styles, pages: &[PageSetup]) -> Result<Vec<u8>, WriteError> {
-    let sections = u16::try_from(pages.len()).map_err(|_| WriteError::Package("구역이 너무 많다".into()))?;
-    let mut info = docinfo::write(styles, sections, 0);
+pub fn file(styles: &Styles, sections: &[Arc<Section>]) -> Result<Vec<u8>, WriteError> {
+    let count = u16::try_from(sections.len()).map_err(|_| WriteError::Package("구역이 너무 많다".into()))?;
+    let mut info = docinfo::write(styles, count, 0);
     for (tag, level, length) in SETTINGS {
         put(&mut info, tag, level, &vec![0; length]);
     }
-    let bodies: Vec<Vec<u8>> = pages.iter().map(|page| section(styles, page)).collect();
+    let bodies: Vec<Vec<u8>> = sections.iter().map(|own| section(own)).collect();
     container::create(&info, &bodies)
 }
 
@@ -30,7 +34,7 @@ fn bytes(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|word| word.to_le_bytes()).collect()
 }
 
-fn section(styles: &Styles, page: &PageSetup) -> Vec<u8> {
+fn section(own: &Section) -> Vec<u8> {
     let mut out = vec![];
     let mut header = bytes(&[TEXT.len() as u32 | LAST_IN_LIST, CONTROL_MASK]);
     // 문단 모양 0, 스타일 0, 구역·단·쪽 나눔 없음, 글자 모양 구간 1개. 나머지는 0이다.
@@ -46,8 +50,8 @@ fn section(styles: &Styles, page: &PageSetup) -> Vec<u8> {
     // 단 사이 1134, 줄과 글자 격자 없음, 기본 탭 8000
     definition.extend([0x6E, 0x04, 0, 0, 0, 0]);
     definition.extend(bytes(&[8000]));
-    // 개요 번호는 첫 번째 문단 번호를 쓴다. 표가 비어 있으면 없음(0)이다.
-    definition.extend([u8::from(styles.numberings.get(1).is_some()), 0]);
+    let outline = own.outline.and_then(|id| u16::try_from(id.0).ok());
+    definition.extend(outline.unwrap_or(0).to_le_bytes());
     definition.resize(47, 0);
     put(&mut out, CTRL_HEADER, 1, &definition);
     let PageSetup {
@@ -60,7 +64,7 @@ fn section(styles: &Styles, page: &PageSetup) -> Vec<u8> {
         header,
         footer,
         gutter,
-    } = page;
+    } = own.page;
     let lengths = [width, height, left, right, top, bottom, header, footer, gutter];
     let mut setup = bytes(&lengths.map(|length| length.0.cast_unsigned()));
     setup.extend([0; 4]);

@@ -69,6 +69,7 @@ fn save::Inventory::add
 fn save::Inventory::add_framework
 fn save::Inventory::left_behind
 fn save::adopt
+fn save::without_images
 fn source_token::SourceTokens::issue
 fn source_token::SourceTokens::new
 fn step::Step::map
@@ -84,7 +85,7 @@ fn style::Styles::length
 fn style::Styles::para_shape
 struct document::Document { sections, styles }
 struct document::PageSetup { width, height, left, right, top, bottom, header, footer, gutter }
-struct document::Section { page, paragraphs, source }
+struct document::Section { page, outline, paragraphs, source }
 struct paragraph::Breaks { section, columns, page, column }
 struct paragraph::Control { kind, pair, source }
 struct paragraph::Paragraph { para_shape, style, breaks, source }

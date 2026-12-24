@@ -5,6 +5,7 @@ use crate::{
     paragraph::{Control, ControlKind, Inline, Paragraph, has_inline},
     position::ParagraphPath,
     stored_layout::SettledLayout,
+    style::Styles,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -68,18 +69,17 @@ pub fn adopt(document: &Document, settled: &SettledLayout, blank: &Document) -> 
             .paragraphs
             .first()
             .map_or_else(|| blank_paragraph(blank), |p| Paragraph::clone(p));
-        for (order, (kind, name)) in [
-            (ControlKind::SectionStart, "편집 용지 밖의 구역 설정"),
+        // 단 설정은 구역 설정의 바로 뒤에 둔다. 구역 설정이 맨 앞이 아닌 문서도 있다.
+        let mut place = 0;
+        for (kind, name) in [
+            (ControlKind::SectionStart, "편집 용지와 개요 번호 밖의 구역 설정"),
             (ControlKind::Columns, "단 설정"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        ] {
             let Some(own) = find(&blank_paragraph(blank), kind).map(|(_, own)| own) else {
                 continue;
             };
-            let shape = first.shape_at(0);
-            match find(&first, kind) {
+            let shape = first.shape_at(place);
+            let at = match find(&first, kind) {
                 Some((at, old)) => {
                     // 원본이 있던 것이면 그 내용이 모델 밖에 남아 있다.
                     if old.source.is_some() {
@@ -87,13 +87,16 @@ pub fn adopt(document: &Document, settled: &SettledLayout, blank: &Document) -> 
                     }
                     first.remove(at..at + 1);
                     first.insert_inline(at, Inline::Control(own), None);
+                    at
                 }
                 None => {
-                    first.insert_inline(order, Inline::Control(own), Some(shape));
+                    first.insert_inline(place, Inline::Control(own), Some(shape));
                     // 글자의 자리가 밀렸다. 한글은 줄 배치가 없는 문단을 다시 조판한다.
                     settled.lines.remove(&ParagraphPath::body(index, 0));
+                    place
                 }
-            }
+            };
+            place = at + 1;
         }
         let own = Arc::make_mut(section);
         own.source = blank.source;
@@ -119,4 +122,27 @@ fn find(paragraph: &Paragraph, kind: ControlKind) -> Option<(usize, Arc<Control>
         Inline::Control(control) if control.kind == kind => Some((at, control.clone())),
         _ => None,
     })
+}
+
+/// 그림을 가리키는 채우기와 글머리표를 뺀 모양 표와, 뺀 수
+///
+/// 성진: 그림 자원은 아직 모델에 없어서 다른 형식으로 옮기지 못한다. 가리키기만 남기면 없는 그림을 찾는 파일이 된다. 자원을 담으면(M2-3) 이 함수를 없앤다.
+pub fn without_images(styles: &Styles) -> (Styles, usize) {
+    let mut styles = styles.clone();
+    let mut count = 0;
+    let fills = (1..).map_while(|id| styles.border_fills.get(id).map(|fill| (id, fill.fill.image.is_some())));
+    let fills: Vec<u32> = fills.filter(|(_, has)| *has).map(|(id, _)| id).collect();
+    for id in fills {
+        if let Some(fill) = styles.border_fills.get_mut(id) {
+            (fill.fill.image, count) = (None, count + 1);
+        }
+    }
+    let bullets = (1..).map_while(|id| styles.bullets.get(id).map(|bullet| (id, bullet.image.is_some())));
+    let bullets: Vec<u32> = bullets.filter(|(_, has)| *has).map(|(id, _)| id).collect();
+    for id in bullets {
+        if let Some(bullet) = styles.bullets.get_mut(id) {
+            (bullet.image, count) = (None, count + 1);
+        }
+    }
+    (styles, count)
 }

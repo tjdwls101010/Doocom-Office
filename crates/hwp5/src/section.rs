@@ -4,7 +4,7 @@ use crate::{
     docinfo,
     paragraph::{self, HEADER_LENGTH, InlineSources, ParagraphSource, Reading, Rewriting, TabRests},
     ranges::{Ranges, Span},
-    record::{self, LIST_HEADER, MEMO_LIST, PAGE_DEF, PARA_HEADER, Record, words},
+    record::{self, CTRL_HEADER, LIST_HEADER, MEMO_LIST, PAGE_DEF, PARA_HEADER, Record, u16_at, words},
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -14,7 +14,7 @@ use doocom_model::{
     save::{self, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
-    style::Styles,
+    style::{NumberingId, Styles},
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -59,6 +59,7 @@ struct SectionSource {
     name: String,
     stream: Stream,
     page: PageSetup,
+    outline: Option<NumberingId>,
     paragraphs: Vec<SourceToken>,
     /// 마지막 문단 뒤의 바탕쪽과 메모. 문단의 하위 레코드처럼 적혀 있지만 구역의 것이라, 마지막 문단이 바뀌어도 구역 끝에 남는다.
     tail: Range<usize>,
@@ -138,14 +139,17 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
             inventory.add("구역 끝의 목록");
         }
         let page = page_setup(&stream.bytes, &records);
+        let outline = outline(&stream.bytes, &records);
         sections.push(Arc::new(Section {
             page,
+            outline,
             paragraphs,
             source: Some(token),
         }));
         let own = SectionSource {
             name,
             page,
+            outline,
             paragraphs: order,
             tail,
             header_length: records[0].data.len().max(HEADER_LENGTH),
@@ -189,6 +193,16 @@ fn split<'a>(name: &str, bytes: &[u8], records: &'a [Record]) -> Result<(Vec<&'a
         }
     }
     Ok((bodies, tail))
+}
+
+/// 구역 정의에서 개요에 쓰는 문단 번호의 자리
+const OUTLINE_AT: usize = 18;
+
+fn outline(bytes: &[u8], records: &[Record]) -> Option<NumberingId> {
+    let definitions = records.iter().filter(|record| record.tag == CTRL_HEADER);
+    let mut definitions = definitions.map(|record| &bytes[record.data.clone()]);
+    let id = u16_at(definitions.find(|data| data.starts_with(b"dces"))?, OUTLINE_AT)?;
+    (id != 0).then_some(NumberingId(id.into()))
 }
 
 fn page_setup(bytes: &[u8], records: &[Record]) -> PageSetup {
@@ -241,14 +255,21 @@ pub fn write(
     if let Some(source) = source {
         return write_over(document, settled, source, inventory);
     }
-    let pages: Vec<PageSetup> = document.sections.iter().map(|section| section.page).collect();
-    let blank = read(&blank::file(&document.styles, &pages)?);
+    let (styles, images) = save::without_images(&document.styles);
+    let document = &Document {
+        styles: Arc::new(styles),
+        ..document.clone()
+    };
+    let blank = read(&blank::file(&document.styles, &document.sections)?);
     let blank = blank.map_err(|error| WriteError::Package(format!("빈 문서를 만들지 못했다: {error}")))?;
     let (document, settled, mut lost) = save::adopt(document, settled, &blank.document);
     let mut source = blank.source;
     // 이 형식이 담지 못하는 모양이 있으면 빈 문서에도 없다.
     let unfit = blank.document.styles.differences(&document.styles).into_iter();
     lost.extend(unfit.map(|table| format!("옮기지 못한 {table}")));
+    if images > 0 {
+        lost.push(format!("그림을 쓰는 채우기와 글머리표 {images}개"));
+    }
     source.styles = document.styles.clone();
     let (bytes, mut report) = write_over(&document, &settled, &source, Some(&blank.inventory))?;
     lost.extend(inventory.into_iter().flat_map(Inventory::left_behind));
@@ -295,6 +316,9 @@ fn write_over(
         }
         if section.page != own.page {
             report.lost.push(format!("{place}: 바뀐 편집 용지"));
+        }
+        if section.outline != own.outline {
+            report.lost.push(format!("{place}: 바뀐 개요 번호"));
         }
         alive.extend(section.paragraphs.iter().flat_map(|paragraph| tokens(paragraph)));
         let lines = |at: usize| {

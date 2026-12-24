@@ -1,8 +1,11 @@
 //! 원본이 없는 문서를 얹을 빈 문서. 값은 한글이 저장한 개발용 문서 833개에서 가장 흔한 것이다(구역 설정은 395개, 단 설정은 744개가 이 값이다).
 
 use crate::{WriteError, header, package};
-use doocom_model::{document::PageSetup, style::Styles};
-use std::fmt::Write;
+use doocom_model::{
+    document::{PageSetup, Section},
+    style::Styles,
+};
+use std::{fmt::Write, sync::Arc};
 
 const DECLARATION: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>"#;
 const VERSION: &str = r#"<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" tagetApplication="WORDPROCESSOR" major="5" minor="1" micro="1" buildNumber="0" os="1" xmlVersion="1.5"/>"#;
@@ -16,18 +19,18 @@ const COLUMNS: &str =
     r#"<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>"#;
 
 /// 구역마다 빈 문단 하나가 있는 꾸러미
-pub fn package(styles: &Styles, pages: &[PageSetup]) -> Result<Vec<u8>, WriteError> {
+pub fn package(styles: &Styles, sections: &[Arc<Section>]) -> Result<Vec<u8>, WriteError> {
     let mut parts: Vec<(String, String)> = vec![
         // 형식을 알아보는 파트라 맨 앞에 압축하지 않고 둔다.
         ("mimetype".into(), "application/hwp+zip".into()),
         ("version.xml".into(), format!("{DECLARATION}{VERSION}")),
-        ("Contents/header.xml".into(), header::write(styles, pages.len())),
+        ("Contents/header.xml".into(), header::write(styles, sections.len())),
     ];
-    let sections = pages.iter().enumerate();
-    parts.extend(sections.map(|(index, page)| (format!("Contents/section{index}.xml"), section(styles, page))));
+    let bodies = sections.iter().enumerate();
+    parts.extend(bodies.map(|(index, own)| (format!("Contents/section{index}.xml"), section(own))));
     parts.extend([
         ("settings.xml".into(), format!("{DECLARATION}{SETTINGS}")),
-        ("Contents/content.hpf".into(), content(pages.len())),
+        ("Contents/content.hpf".into(), content(sections.len())),
         ("META-INF/container.xml".into(), format!("{DECLARATION}{CONTAINER}")),
         ("META-INF/manifest.xml".into(), format!("{DECLARATION}{MANIFEST}")),
     ]);
@@ -49,9 +52,8 @@ fn content(sections: usize) -> String {
     )
 }
 
-fn section(styles: &Styles, page: &PageSetup) -> String {
-    // 개요 번호는 첫 번째 문단 번호를 쓴다. 그 표가 비어 있으면 없음(0)이다.
-    let outline = u8::from(styles.numberings.get(1).is_some());
+fn section(own: &Section) -> String {
+    let outline = own.outline.map_or(0, |id| id.0);
     // 1번 테두리에 선이 있는 문서도 있으므로 쪽 테두리는 없음(0)으로 둔다.
     let borders: String = ["BOTH", "EVEN", "ODD"]
         .map(|kind| format!(r#"<hp:pageBorderFill type="{kind}" borderFillIDRef="0" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1417" right="1417" top="1417" bottom="1417"/></hp:pageBorderFill>"#))
@@ -66,7 +68,7 @@ fn section(styles: &Styles, page: &PageSetup) -> String {
         header,
         footer,
         gutter,
-    } = page;
+    } = own.page;
     let page = format!(
         r#"<hp:pagePr landscape="WIDELY" width="{}" height="{}" gutterType="LEFT_ONLY"><hp:margin header="{}" footer="{}" gutter="{}" left="{}" right="{}" top="{}" bottom="{}"/></hp:pagePr>"#,
         width.0, height.0, header.0, footer.0, gutter.0, left.0, right.0, top.0, bottom.0

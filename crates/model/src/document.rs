@@ -1,4 +1,9 @@
-use crate::{paragraph::Paragraph, position::ParagraphPath, source_token::SourceToken, style::Styles};
+use crate::{
+    paragraph::Paragraph,
+    position::ParagraphPath,
+    source_token::SourceToken,
+    style::{NumberingId, Styles},
+};
 use doocom_geom::unit::HwpUnit;
 use std::sync::Arc;
 
@@ -12,6 +17,8 @@ pub struct Document {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section {
     pub page: PageSetup,
+    /// 개요 문단에 번호를 매기는 문단 번호. 없으면 매기지 않는다.
+    pub outline: Option<NumberingId>,
     pub paragraphs: Vec<Arc<Paragraph>>,
     pub source: Option<SourceToken>,
 }

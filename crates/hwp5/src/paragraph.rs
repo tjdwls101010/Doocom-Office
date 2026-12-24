@@ -535,6 +535,10 @@ pub fn rewrite(paragraph: &Paragraph, context: &Rewriting, out: &mut Vec<u8>) ->
                     let width = tab.width.0.cast_unsigned();
                     let look = u16::from_le_bytes([tab.leader, tab.kind]);
                     text.extend([TAB, width as u16, (width >> 16) as u16, look]);
+                    // HWPX는 이 형식에 없는 속성이 붙은 탭에만 이름표를 단다.
+                    if tab.source.is_some() && rest_of(inline).is_none() {
+                        lost.push("탭에 덧붙은 속성".into());
+                    }
                     text.extend(rest_of(inline).unwrap_or(default_rest));
                     mask |= 1 << TAB;
                 }

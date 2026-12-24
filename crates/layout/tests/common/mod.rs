@@ -54,6 +54,7 @@ impl Sample {
             gutter: HwpUnit(0),
         };
         let section = Section {
+            outline: None,
             page,
             paragraphs: vec![],
             source: Some(tokens.issue()),
