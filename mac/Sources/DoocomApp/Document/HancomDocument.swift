@@ -12,6 +12,9 @@ final class HancomDocument: NSDocument {
     override class var autosavesInPlace: Bool { false }
     override class var readableTypes: [String] { [] }
 
+    /// 연 형식 그대로 저장할 수 있는가. AppKit은 아니라고 하면 저장 메뉴를 꺼서 ⌘S가 아무 일도 하지 않는다.
+    override class func isNativeType(_ type: String) -> Bool { true }
+
     /// 연 형식 그대로만 저장한다.
     override func writableTypes(for saveOperation: NSDocument.SaveOperationType) -> [String] { fileType.map { [$0] } ?? [] }
 
