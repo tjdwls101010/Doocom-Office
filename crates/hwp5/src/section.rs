@@ -101,6 +101,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
             tokens: &mut tokens,
             inlines: &mut inlines,
             ranges: &mut source.ranges,
+            fields: vec![],
             limit: &mut limit,
         };
         let mut paragraphs = vec![];

@@ -10,7 +10,7 @@ use doocom_fonts::Fonts;
 use doocom_layout::{Composing, Layouter, Pages};
 use doocom_model::{
     document::{Document, Section},
-    paragraph::{ControlKind, Inline},
+    paragraph::{ControlKind, Inline, OBJECT, Paragraph},
     position::{ParagraphPath, Position},
     save::SaveReport,
     step::{Moved, Side, Step, map_through},
@@ -341,16 +341,20 @@ impl Session {
             return caret;
         };
         match motion {
-            Motion::Left if caret.offset > here.text_start() => Position {
-                offset: previous_boundary(here.units(), caret.offset),
-                path: caret.path,
+            Motion::Left => match previous_stop(&here, caret.offset) {
+                Some(offset) => Position {
+                    path: caret.path,
+                    offset,
+                },
+                None => self.neighbor(&caret.path, false).unwrap_or(caret),
             },
-            Motion::Left => self.neighbor(&caret.path, false).unwrap_or(caret),
-            Motion::Right if caret.offset < here.len() => Position {
-                offset: next_boundary(here.units(), caret.offset),
-                path: caret.path,
+            Motion::Right => match next_stop(&here, caret.offset) {
+                Some(offset) => Position {
+                    path: caret.path,
+                    offset,
+                },
+                None => self.neighbor(&caret.path, true).unwrap_or(caret),
             },
-            Motion::Right => self.neighbor(&caret.path, true).unwrap_or(caret),
             Motion::DocumentStart => first_text(&self.document),
             Motion::DocumentEnd => self.document_end(),
             Motion::Up | Motion::Down | Motion::LineStart | Motion::LineEnd => {
@@ -561,6 +565,27 @@ fn first_text(document: &Document) -> Position {
 }
 
 /// 사람이 한 글자로 보는 단위(자소 묶음)로 앞뒤를 찾는다. 가족 이모지는 여러 문자지만 한 글자다.
+/// 오른쪽으로 한 글자 간 자리. 폭이 없어 보이지 않는 것은 글자와 함께 지나간다. 문단에 남은 글자가 없으면 `None`이다.
+fn next_stop(paragraph: &Paragraph, mut at: usize) -> Option<usize> {
+    while is_hidden(paragraph, at) {
+        at += 1;
+    }
+    (at < paragraph.len()).then(|| next_boundary(paragraph.units(), at))
+}
+
+fn previous_stop(paragraph: &Paragraph, mut at: usize) -> Option<usize> {
+    let start = paragraph.text_start();
+    while at > start && is_hidden(paragraph, at - 1) {
+        at -= 1;
+    }
+    (at > start).then(|| previous_boundary(paragraph.units(), at))
+}
+
+fn is_hidden(paragraph: &Paragraph, at: usize) -> bool {
+    paragraph.units().get(at) == Some(&OBJECT)
+        && matches!(&paragraph.inlines()[paragraph.inline_index(at)], Inline::Control(control) if !control.kind.is_object())
+}
+
 fn next_boundary(units: &[u16], at: usize) -> usize {
     let text = String::from_utf16_lossy(&units[at..]);
     at + text

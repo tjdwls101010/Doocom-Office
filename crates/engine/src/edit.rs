@@ -2,7 +2,7 @@
 
 use doocom_model::{
     document::{Document, Section},
-    paragraph::{ControlKind, Inline, Paragraph},
+    paragraph::{Inline, Paragraph},
     position::{ParagraphPath, Position},
     step::Step,
     style::CharShapeId,
@@ -91,7 +91,56 @@ impl Draft {
     }
 
     /// 두 자리 사이를 지운다. 같은 목록 안이어야 한다.
+    ///
+    /// 짝을 이루는 표시(형광펜, 누름틀)는 양쪽이 다 지우는 범위에 있을 때만 지운다. 한쪽만 지우면 어디까지인지 알 수 없는 영역이 된다. 책갈피와 각주처럼 화면에 보이지 않는 것도 남긴다. 사용자는 거기 그것이 있는 줄 모르고 지운다.
     pub fn delete(&mut self, from: &Position, to: &Position) {
+        let kept = self.controls_to_keep(from, to);
+        self.delete_all(from, to);
+        if let Some(section) = self.section(&from.path)
+            && !kept.is_empty()
+        {
+            let paragraph = Arc::make_mut(&mut section.paragraphs[from.path.index()]);
+            let inserted = kept.len();
+            let places = from.offset..;
+            places
+                .zip(kept)
+                .for_each(|(at, inline)| paragraph.insert_inline(at, inline, None));
+            self.steps.push(Step::Text {
+                path: from.path.clone(),
+                at: from.offset,
+                removed: 0,
+                inserted,
+            });
+        }
+    }
+
+    fn controls_to_keep(&self, from: &Position, to: &Position) -> Vec<Inline> {
+        let mut inside = vec![];
+        for index in from.path.index()..=to.path.index() {
+            let path = from.path.with_index(index);
+            let Some(paragraph) = self.paragraph(&path) else {
+                continue;
+            };
+            let start = if path == from.path { from.offset } else { 0 };
+            let end = if path == to.path { to.offset } else { paragraph.len() };
+            let own = &paragraph.inlines()[paragraph.inline_index(start)..paragraph.inline_index(end)];
+            inside.extend(
+                own.iter()
+                    .filter(|inline| matches!(inline, Inline::Control(_)))
+                    .cloned(),
+            );
+        }
+        let pair = |inline: &Inline| match inline {
+            Inline::Control(control) => control.pair,
+            Inline::Tab(_) => None,
+        };
+        let is_whole = |inline: &&Inline| {
+            pair(inline).is_some_and(|own| inside.iter().filter(|other| pair(other) == Some(own)).count() == 2)
+        };
+        inside.iter().filter(|inline| !is_whole(inline)).cloned().collect()
+    }
+
+    fn delete_all(&mut self, from: &Position, to: &Position) {
         if from.path == to.path {
             self.replace(&from.path, from.offset..to.offset, "", None);
             return;
@@ -114,17 +163,6 @@ impl Draft {
 ///
 /// 성진: 표·그림의 배치를 모르는 동안에는 이런 문단의 글을 고치지 못하게 한다. 고치면 개체가 차지하던 높이를 잃은 줄이 저장된다. M4에서 푼다.
 pub fn has_objects(paragraph: &Paragraph) -> bool {
-    paragraph.inlines().iter().any(|inline| match inline {
-        Inline::Control(control) => {
-            matches!(
-                control.kind,
-                ControlKind::Table
-                    | ControlKind::Shape
-                    | ControlKind::Equation
-                    | ControlKind::Form
-                    | ControlKind::Other
-            )
-        }
-        Inline::Tab(_) => false,
-    })
+    let is_object = |inline: &Inline| matches!(inline, Inline::Control(control) if control.kind.is_object());
+    paragraph.inlines().iter().any(is_object)
 }

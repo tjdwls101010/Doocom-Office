@@ -87,6 +87,8 @@ pub struct Reading<'a> {
     pub tokens: &'a mut SourceTokens,
     pub inlines: &'a mut InlineSources,
     pub ranges: &'a mut Ranges,
+    /// 아직 끝나지 않은 필드의 시작. 필드는 문단을 넘기도 한다.
+    pub fields: Vec<SourceToken>,
     pub limit: &'a mut usize,
 }
 
@@ -356,7 +358,15 @@ pub fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<
             ControlKind::Other
         };
         let source = Some(token);
-        joining.inline(Inline::Control(Arc::new(Control { kind, source })), shape);
+        let pair = match kind {
+            ControlKind::FieldBegin => {
+                reading.fields.push(token);
+                source
+            }
+            ControlKind::FieldEnd => reading.fields.pop(),
+            _ => None,
+        };
+        joining.inline(Inline::Control(Arc::new(Control { kind, pair, source })), shape);
     }
     if !plain.is_empty() {
         joining.text(&plain, shape);
@@ -445,17 +455,19 @@ fn range_marks(
         reading.ranges.add(range[2], order, covers_end, begin, finish);
         // 같은 자리에서는 앞에서 시작한 영역이 먼저 끝나고, 그다음에 새 영역이 시작한다. 빈 영역의 끝은 자기 시작 바로 뒤다.
         let (begins, ends) = if start < end { (2, 0) } else { (1, 1) };
-        marks.push(((start, begins, order, 0), begin));
-        marks.push(((end, ends, order, 1), finish));
+        marks.push(((start, begins, order, 0), begin, begin));
+        marks.push(((end, ends, order, 1), finish, begin));
     }
-    marks.sort_by_key(|(place, _)| *place);
-    let inline = |token| {
+    marks.sort_by_key(|(place, ..)| *place);
+    let inline = |token, pair| {
         Inline::Control(Arc::new(Control {
             kind: ControlKind::Mark,
+            pair: Some(pair),
             source: Some(token),
         }))
     };
-    Ok(marks.into_iter().map(|((at, ..), token)| (at, inline(token))).collect())
+    let marks = marks.into_iter();
+    Ok(marks.map(|((at, ..), token, pair)| (at, inline(token, pair))).collect())
 }
 
 const LINE_LENGTH: usize = 36;

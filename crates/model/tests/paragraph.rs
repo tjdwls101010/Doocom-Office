@@ -30,6 +30,7 @@ fn runs(p: &Paragraph) -> Vec<(usize, CharShapeId)> {
 fn table() -> Inline {
     Inline::Control(Arc::new(Control {
         kind: ControlKind::Table,
+        pair: None,
         source: None,
     }))
 }

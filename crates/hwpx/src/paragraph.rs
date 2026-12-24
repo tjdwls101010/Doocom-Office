@@ -103,6 +103,36 @@ struct Building<'a> {
     shape: CharShapeId,
     tokens: &'a mut SourceTokens,
     inlines: &'a mut InlineSources,
+    open: &'a mut OpenPairs,
+}
+
+/// 아직 끝나지 않은 짝의 시작. 짝은 문단을 넘기도 하므로 구역 하나를 읽는 동안 들고 있다.
+#[derive(Default)]
+pub struct OpenPairs(Vec<(&'static str, Option<String>, SourceToken)>);
+
+impl OpenPairs {
+    /// 시작이면 자기 이름표, 끝이면 그 시작의 이름표
+    fn pair(&mut self, element: &Element, own: SourceToken) -> Option<SourceToken> {
+        const PAIRS: [(&str, &str, &str, &str); 4] = [
+            ("fieldBegin", "id", "fieldEnd", "beginIDRef"),
+            ("markpenBegin", "", "markpenEnd", ""),
+            ("insertBegin", "Id", "insertEnd", "Id"),
+            ("deleteBegin", "Id", "deleteEnd", "Id"),
+        ];
+        let name = element.name.as_str();
+        let id = |attribute: &str| element.attribute(attribute).map(str::to_owned);
+        if let Some((begin, attribute, ..)) = PAIRS.iter().find(|pair| pair.0 == name) {
+            self.0.push((begin, id(attribute), own));
+            return Some(own);
+        }
+        let (begin, _, _, attribute) = PAIRS.iter().find(|pair| pair.2 == name)?;
+        let id = id(attribute);
+        let at = self
+            .0
+            .iter()
+            .rposition(|(open, known, _)| open == begin && *known == id)?;
+        Some(self.0.remove(at).2)
+    }
 }
 
 impl Building<'_> {
@@ -126,8 +156,10 @@ impl Building<'_> {
                 place,
             },
         );
+        let pair = self.open.pair(element, token);
         self.inline(Inline::Control(Arc::new(Control {
             kind: kind(&element.name),
+            pair,
             source: Some(token),
         })));
     }
@@ -168,7 +200,12 @@ impl Building<'_> {
     }
 }
 
-pub fn read(element: &Element, tokens: &mut SourceTokens, inlines: &mut InlineSources) -> ParagraphSource {
+pub fn read(
+    element: &Element,
+    tokens: &mut SourceTokens,
+    inlines: &mut InlineSources,
+    open: &mut OpenPairs,
+) -> ParagraphSource {
     let runs: Vec<&Element> = element.elements().filter(|e| e.name == "run").collect();
     let shape = |run: &&Element| CharShapeId(run.number("charPrIDRef"));
     let paragraph = Paragraph::new(
@@ -181,6 +218,7 @@ pub fn read(element: &Element, tokens: &mut SourceTokens, inlines: &mut InlineSo
         shape: CharShapeId(0),
         tokens,
         inlines,
+        open,
     };
     for run in &runs {
         building.shape = shape(run);
