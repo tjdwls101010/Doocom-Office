@@ -362,7 +362,15 @@ fn split(document: &Document, index: usize, at: usize) -> Document {
 #[test]
 fn 한_문단_안에서_같은_자리로_시작하는_줄은_새_쪽이다() {
     // 쪽마다 한 줄씩 들어가는 큰 글자. 두 줄 모두 쪽의 맨 위에 있다.
-    let pages = Sample::new().stored_paragraph(&hangul(20), &[(0, 0), (10, 0)]).layout();
+    let large = |start| Line {
+        start,
+        height: HwpUnit(9000),
+        text_height: HwpUnit(9000),
+        ..stored_line()
+    };
+    let pages = Sample::new()
+        .paragraph_with(&hangul(20), vec![large(0), large(10)], |_| {})
+        .layout();
     assert_eq!(places(&pages), [vec![(0, 0, 0)], vec![(0, 10, 0)]]);
     // 쪽 중간에서 같은 높이로 겹친 줄은 새 쪽이 아니다.
     let overlapping = Sample::new().stored_paragraph(&hangul(20), &[(0, 3200), (10, 3200)]);
@@ -371,7 +379,7 @@ fn 한_문단_안에서_같은_자리로_시작하는_줄은_새_쪽이다() {
     let narrow = |start| Line {
         start,
         width: HwpUnit(0),
-        ..stored_line()
+        ..large(start)
     };
     let pages = Sample::new()
         .paragraph_with("가나", vec![narrow(0), narrow(1)], |_| {})
@@ -381,13 +389,72 @@ fn 한_문단_안에서_같은_자리로_시작하는_줄은_새_쪽이다() {
     let indented = Line {
         left: HwpUnit(500),
         width: HwpUnit(9500),
-        ..stored_line()
+        ..large(0)
     };
     let pages = Sample::new()
-        .stored_paragraph("가나", &[(0, 0)])
+        .paragraph_with("가나", vec![large(0)], |_| {})
         .paragraph_with("다라", vec![indented], |_| {})
         .layout();
     assert_eq!(places(&pages), [vec![(0, 0, 0)], vec![(1, 0, 0)]]);
+}
+
+#[test]
+fn 자리를_적지_않은_줄은_우리_규칙으로_놓는다() {
+    // 다른 프로그램은 줄마다 위치를 0으로 적거나, 쪽을 나누지 않고 끝없이 이어 적는다. 한글은 둘 다 다시 조판한다.
+    let filled_with = |top: fn(i32) -> i32| {
+        let sample = (0..8).fold(Sample::new(), |sample, index| {
+            sample.stored_paragraph("가나", &[(0, top(index))])
+        });
+        let of_page = |page: &Vec<(usize, usize, i32)>| page.iter().map(|line| line.2).collect::<Vec<_>>();
+        places(&sample.layout()).iter().map(of_page).collect::<Vec<_>>()
+    };
+    let expected = [vec![0, 1600, 3200, 4800, 6400, 8000], vec![0, 1600]];
+    assert_eq!(filled_with(|_| 0), expected);
+    assert_eq!(filled_with(|index| index * 1600), expected);
+}
+
+/// 6줄이 꽉 찬 쪽 뒤에, 쪽을 나누지 않고 이어 적은 문단들이 온다.
+fn running_on(rest: &[(&str, i32)]) -> Sample {
+    let full = (0..6).fold(Sample::new(), |sample, i| {
+        sample.stored_paragraph("가", &[(0, 1600 * i)])
+    });
+    rest.iter()
+        .fold(full, |sample, (text, top)| sample.stored_paragraph(text, &[(0, *top)]))
+}
+
+#[test]
+fn 이어_적은_줄의_다음_줄은_새_쪽에서_잰_자리다() {
+    // 일곱째 문단은 본문(10000)보다 아래에 적혀 있어 새 쪽으로 간다. 그다음의 1600은 그 쪽에서 잰 것이지 또 새 쪽이 아니다.
+    let sample = running_on(&[("나", 10_400), ("다", 1600), ("라", 3200)]);
+    let expected = [(6, 0, 0), (7, 0, 1600), (8, 0, 3200)];
+    let pages = places(&sample.layout());
+    assert_eq!((pages.len(), &pages[1][..]), (2, &expected[..]));
+}
+
+#[test]
+fn 쪽_끝에서_넘친_빈_문단은_앞_쪽에_남는다() {
+    let sample = running_on(&[("", 10_400), ("", 10_400), ("다", 0)]);
+    let pages = places(&sample.layout());
+    assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [8, 1]);
+}
+
+#[test]
+fn 다시_놓은_문서도_고치지_않으면_파일의_줄_정보를_그대로_둔다() {
+    let sample = (0..8).fold(Sample::new(), |sample, _| sample.stored_paragraph("가나", &[(0, 0)]));
+    let mut layouter = sample.layouter();
+    let tops = |pages: &Pages| -> Vec<i32> {
+        (0..8)
+            .map(|index| pages.settled().lines[&at(index, 0).path][0].top.0)
+            .collect()
+    };
+    assert_eq!(tops(&layouter.layout(&sample.document, None)), [0; 8]);
+    // 한 문단이라도 고치면 모두 새 자리로 적는다. 0과 새 자리가 섞이면 다시 열 때 쪽이 달라진다.
+    let edited = edit(&sample.document, 3, |p| {
+        p.insert_text(0, "글", None);
+    });
+    let pages = layouter.layout(&edited, None);
+    assert_eq!(tops(&pages), [0, 1600, 3200, 4800, 6400, 8000, 0, 1600]);
+    assert_eq!(places(&pages), reopened(&edited, &pages));
 }
 
 #[test]
@@ -539,6 +606,8 @@ fn 좁은_문단_뒤에_깊이_들여_쓴_문단이_새_쪽이면_새_쪽이다(
     let half = |left| Line {
         left: HwpUnit(left),
         width: HwpUnit(4000),
+        height: HwpUnit(9000),
+        text_height: HwpUnit(9000),
         ..stored_line()
     };
     let separate = Sample::new()

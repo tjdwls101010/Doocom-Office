@@ -6,6 +6,7 @@ fn Layouter::new
 fn Page::frames
 fn Page::glyphs
 fn Page::lines
+fn Page::objects
 fn Page::setup
 fn Page::top_of
 fn PageLine::wraps
@@ -23,5 +24,6 @@ struct Glyph { character, drawing, x, y, size, stretch, bold, italic, color }
 struct Layouter
 struct Page
 struct PageLine { frame, path, paragraph, line, end, first, last }
+struct PageObject { owner, control, area, cells }
 struct Pages
 struct Spot { position, line_end }
