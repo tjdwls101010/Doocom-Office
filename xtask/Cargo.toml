@@ -12,6 +12,8 @@ workspace = true
 anyhow = "1"
 cfb = "0.14"
 clap = { version = "4", features = ["derive"] }
+doocom-hwpx.workspace = true
+doocom-model.workspace = true
 flate2 = "1"
 pdf-extract = "0.12"
 regex = "1"

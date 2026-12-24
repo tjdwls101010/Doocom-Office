@@ -1,1 +1,32 @@
 //! L2. HWPX 읽기·쓰기. XML 이름과 형식 규칙은 이 crate 밖으로 나가지 않는다.
+//!
+//! 원본에 있던 것은 두 길로만 저장된다. 뜻이 그대로면 원본 바이트를 복사하고, 바뀌었으면 바뀐 부분만 새로 쓰면서 모르는 요소와 속성은 원본 조각째 옮긴다.
+
+mod header;
+mod package;
+mod paragraph;
+mod section;
+mod xml;
+
+pub use section::{Opened, Source, read, write};
+
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum ReadError {
+    #[error("HWPX 문서가 아니다")]
+    NotHwpx,
+    #[error("암호가 걸린 문서다")]
+    Encrypted,
+    #[error("파일이 손상됐다: {0}")]
+    Damaged(String),
+}
+
+#[derive(Debug, Error)]
+pub enum WriteError {
+    /// 이 문서를 읽은 원본이 아니다. 다른 문서에서 온 구역이 섞였거나 새 문서다.
+    #[error("원본이 없는 구역은 아직 저장하지 못한다")]
+    NoSource,
+    #[error("저장할 파일을 만들지 못했다: {0}")]
+    Package(String),
+}

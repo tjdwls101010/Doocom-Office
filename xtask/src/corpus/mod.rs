@@ -13,10 +13,10 @@ mod summary;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
+pub use document::{Format, Protection};
 pub use fetch::fetch;
+pub use list::{Entry, List, read_checked};
 
-use document::{Format, Protection};
-use list::{Entry, List};
 use serde::Serialize;
 use std::{
     fs,
@@ -29,11 +29,20 @@ use std::{
 };
 
 #[derive(Clone, Copy, ValueEnum)]
-enum Set {
+pub enum Set {
     /// 규칙을 찾고 맞추는 데 쓰는 문서
     Dev,
     /// 합격 판정에만 쓰는 처음 보는 문서
     Holdout,
+}
+
+impl Set {
+    pub fn file(self) -> PathBuf {
+        match self {
+            Set::Dev => "corpus/dev.toml".into(),
+            Set::Holdout => "corpus/holdout.toml".into(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -116,10 +125,7 @@ pub fn strip_file(input: &Path, output: &Path) -> Result<()> {
 }
 
 pub fn run(args: RunArgs) -> Result<()> {
-    let list_file = args.list.clone().unwrap_or_else(|| match args.set {
-        Set::Dev => "corpus/dev.toml".into(),
-        Set::Holdout => "corpus/holdout.toml".into(),
-    });
+    let list_file = args.list.clone().unwrap_or_else(|| args.set.file());
     let engine_command = args.engine_command.clone().unwrap_or_else(|| match args.engine {
         Engine::Rhwp => ".tmp/rhwp-probe/target/release/rhwp-probe".into(),
     });

@@ -16,8 +16,15 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 unwrap_used = "warn"
 
+[workspace.dependencies]
+doocom-geom = { path = "crates/geom" }
+doocom-hwpx = { path = "crates/hwpx" }
+doocom-model = { path = "crates/model" }
+
 [profile.dev]
 debug = "line-tables-only"
+# 실제 문서 수천 개로 시험하므로 우리 코드도 조금은 최적화한다.
+opt-level = 1
 
 [profile.dev.package."*"]
 debug = false

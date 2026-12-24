@@ -1,0 +1,320 @@
+use crate::{
+    ReadError, WriteError, header,
+    package::Package,
+    paragraph::{self, InlineSources, ParagraphSource},
+    xml::{Element, parse},
+};
+use doocom_geom::unit::HwpUnit;
+use doocom_model::{
+    document::{Document, PageSetup, Section},
+    paragraph::{Inline, Paragraph},
+    position::ParagraphPath,
+    save::{Inventory, SaveReport},
+    source_token::{SourceToken, SourceTokens},
+    stored_layout::{Line, SettledLayout, StoredLayout},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+const HEADER: &str = "Contents/header.xml";
+const CONTENT: &str = "Contents/content.hpf";
+const MANIFEST: &str = "META-INF/manifest.xml";
+
+/// 연 문서와, 다시 저장할 때 필요한 것
+#[derive(Debug)]
+pub struct Opened {
+    pub document: Document,
+    pub stored_layout: StoredLayout,
+    pub source: Source,
+    pub inventory: Inventory,
+}
+
+/// 원본 저장소. 이름표를 원본 조각과 잇는다.
+#[derive(Debug)]
+pub struct Source {
+    package: Package,
+    sections: HashMap<SourceToken, SectionSource>,
+    paragraphs: HashMap<SourceToken, ParagraphSource>,
+    inlines: InlineSources,
+    /// 문단과 컨트롤이 어느 구역에서 왔는지
+    homes: HashMap<SourceToken, SourceToken>,
+    /// 문단 뒤에서 다음 문단까지 있던 것. 한글은 붙여 쓰지만 다른 프로그램은 줄을 바꾸기도 한다.
+    gaps: HashMap<SourceToken, String>,
+}
+
+#[derive(Debug)]
+struct SectionSource {
+    part: String,
+    text: String,
+    /// 문단 요소의 이름 공간 접두사. `hp:`처럼 쌍점까지다.
+    prefix: String,
+    /// 첫 문단 앞에서 끝나는 자리와 마지막 문단 뒤에서 시작하는 자리
+    body: std::ops::Range<usize>,
+}
+
+pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
+    let package = Package::open(bytes)?;
+    if !package.has(HEADER) {
+        return Err(ReadError::NotHwpx);
+    }
+    if package.has(MANIFEST) && package.read_text(MANIFEST)?.contains("encryption-data") {
+        return Err(ReadError::Encrypted);
+    }
+    let styles = Arc::new(header::read(&package.read_text(HEADER)?)?);
+    let parts = section_parts(&package)?;
+
+    let mut tokens = SourceTokens::new();
+    let mut inventory = Inventory::default();
+    package
+        .names
+        .iter()
+        .for_each(|name| inventory.add(format!("파트 {name}")));
+    let mut document = Document {
+        sections: vec![],
+        styles,
+    };
+    let mut lines = HashMap::new();
+    let mut source = Source {
+        package,
+        sections: HashMap::new(),
+        paragraphs: HashMap::new(),
+        inlines: HashMap::new(),
+        homes: HashMap::new(),
+        gaps: HashMap::new(),
+    };
+    for part in parts {
+        let text = source.package.read_text(&part)?;
+        let root = parse(&part, &text)?;
+        let token = tokens.issue();
+        let mut inlines = InlineSources::new();
+        let mut paragraphs = vec![];
+        let elements: Vec<&Element> = root.elements().filter(|e| e.name == "p").collect();
+        for (at, element) in elements.iter().enumerate() {
+            let read = paragraph::read(element, &mut tokens, &mut inlines);
+            let paragraph = read.paragraph.clone();
+            if let Some(own) = paragraph.source {
+                if let Some(stored) = &read.lines {
+                    lines.insert(own, stored.clone());
+                }
+                if let Some(next) = elements.get(at + 1)
+                    && next.range.start > element.range.end
+                {
+                    source
+                        .gaps
+                        .insert(own, text[element.range.end..next.range.start].to_owned());
+                }
+                source.homes.insert(own, token);
+                source.paragraphs.insert(own, read);
+            }
+            paragraphs.push(paragraph);
+        }
+        for (own, inline) in inlines {
+            inventory.add(format!("컨트롤 {}", inline.name));
+            source.homes.insert(own, token);
+            source.inlines.insert(own, inline);
+        }
+        document.sections.push(Arc::new(Section {
+            page: page_setup(&root),
+            paragraphs,
+            source: Some(token),
+        }));
+        source
+            .sections
+            .insert(token, section_source(part, text, &elements, &root));
+    }
+    let stored_layout = StoredLayout {
+        opened: document.clone(),
+        lines,
+    };
+    Ok(Opened {
+        document,
+        stored_layout,
+        source,
+        inventory,
+    })
+}
+
+/// 구역 파트의 이름을 문서 순서대로
+fn section_parts(package: &Package) -> Result<Vec<String>, ReadError> {
+    let content = parse(CONTENT, &package.read_text(CONTENT)?)?;
+    let all: Vec<&Element> = content.descendants().collect();
+    let href = |id: &str| {
+        let item = all.iter().find(|e| e.name == "item" && e.attribute("id") == Some(id))?;
+        let href = item.attribute("href")?;
+        let known = [href.to_owned(), format!("Contents/{href}")];
+        known.into_iter().find(|name| package.has(name))
+    };
+    let order = all
+        .iter()
+        .filter(|e| e.name == "itemref")
+        .filter_map(|e| e.attribute("idref"));
+    let parts: Vec<String> = order.filter_map(href).filter(|name| is_section(name)).collect();
+    if parts.is_empty() {
+        return Err(ReadError::Damaged("구역이 없다".into()));
+    }
+    Ok(parts)
+}
+
+fn is_section(name: &str) -> bool {
+    let file = name.rsplit('/').next().unwrap_or(name);
+    let digits = file.strip_prefix("section").and_then(|rest| rest.strip_suffix(".xml"));
+    digits.is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn section_source(part: String, text: String, paragraphs: &[&Element], root: &Element) -> SectionSource {
+    // 문단이 없는 구역이면 여는 태그 바로 뒤가 본문 자리다.
+    let start = paragraphs.first().map_or(root.open.end, |p| p.range.start);
+    let end = paragraphs.last().map_or(start, |p| p.range.end);
+    let tag = paragraphs.first().map_or("", |p| &text[p.open.clone()]);
+    let name = tag
+        .trim_start_matches('<')
+        .split(|c: char| c.is_whitespace() || c == '>')
+        .next()
+        .unwrap_or("");
+    let prefix = name
+        .rsplit_once(':')
+        .map_or(String::new(), |(prefix, _)| format!("{prefix}:"));
+    SectionSource {
+        part,
+        text,
+        prefix,
+        body: start..end,
+    }
+}
+
+fn page_setup(section: &Element) -> PageSetup {
+    let Some(page) = section.descendants().find(|e| e.name == "pagePr") else {
+        return PageSetup::default();
+    };
+    let length = |element: &Element, name: &str| HwpUnit(element.number(name));
+    let (width, height) = (length(page, "width"), length(page, "height"));
+    // WIDELY는 적힌 그대로, NARROWLY는 돌려 쓰는 용지다.
+    let turned = page.attribute("landscape") == Some("NARROWLY");
+    let (width, height) = if turned { (height, width) } else { (width, height) };
+    let mut setup = PageSetup {
+        width,
+        height,
+        ..PageSetup::default()
+    };
+    if let Some(margin) = page.child("margin") {
+        setup.left = length(margin, "left");
+        setup.right = length(margin, "right");
+        setup.top = length(margin, "top");
+        setup.bottom = length(margin, "bottom");
+        setup.header = length(margin, "header");
+        setup.footer = length(margin, "footer");
+        setup.gutter = length(margin, "gutter");
+    }
+    setup
+}
+
+/// 문서를 저장할 바이트와, 원본의 것들이 어떻게 됐는지
+///
+/// `settled`에 없는 문단은, 고치지 않았으면 원본의 줄 정보를 그대로 두고 고쳤으면 줄 정보 없이 적는다. 한글은 줄 정보가 없는 문단을 다시 조판한다.
+pub fn write(
+    document: &Document,
+    settled: &SettledLayout,
+    source: &Source,
+    inventory: &Inventory,
+) -> Result<(Vec<u8>, SaveReport), WriteError> {
+    let mut report = SaveReport::default();
+    let mut changed = vec![];
+    let mut alive = HashSet::new();
+    for (index, section) in document.sections.iter().enumerate() {
+        let own = section
+            .source
+            .and_then(|token| source.sections.get(&token))
+            .ok_or(WriteError::NoSource)?;
+        let mut xml = own.text[..own.body.start].to_owned();
+        for (at, paragraph) in section.paragraphs.iter().enumerate() {
+            alive.extend(tokens(paragraph));
+            let path = ParagraphPath {
+                section: index,
+                paragraph: at,
+            };
+            let lines = settled.lines.get(&path).map(|lines| &lines[..]);
+            xml.push_str(&source.paragraph_xml(paragraph, &path, lines, own, &mut report));
+            if at + 1 < section.paragraphs.len() {
+                xml.push_str(
+                    paragraph
+                        .source
+                        .and_then(|token| source.gaps.get(&token))
+                        .map_or("", String::as_str),
+                );
+            }
+        }
+        xml.push_str(&own.text[own.body.end..]);
+        if xml != own.text {
+            changed.push((own.part.clone(), xml));
+        }
+    }
+    let gone = source.inlines.iter().filter(|(token, _)| !alive.contains(token));
+    report.removed.extend(gone.map(|(_, inline)| inline.name.clone()));
+    report.removed.sort();
+
+    let bytes = source.package.with(&changed)?;
+    check_inventory(&bytes, inventory, &mut report)?;
+    Ok((bytes, report))
+}
+
+impl Source {
+    fn paragraph_xml(
+        &self,
+        paragraph: &Arc<Paragraph>,
+        path: &ParagraphPath,
+        lines: Option<&[Line]>,
+        home: &SectionSource,
+        report: &mut SaveReport,
+    ) -> String {
+        let original = paragraph.source.and_then(|token| {
+            let source = self.paragraphs.get(&token)?;
+            Some((source, &self.sections.get(self.homes.get(&token)?)?.text[..]))
+        });
+        let place = format!("구역 {} 문단 {}", path.section + 1, path.paragraph + 1);
+        if let Some((source, text)) = original
+            && (Arc::ptr_eq(&source.paragraph, paragraph) || source.paragraph == *paragraph)
+        {
+            if lines.is_none() || lines == source.lines.as_deref() {
+                report.preserved += 1;
+                return text[source.range.clone()].to_owned();
+            }
+            report.rewritten.push(format!("{place}의 줄 배치"));
+            return paragraph::replace_lines(source, text, lines, &home.prefix);
+        }
+        let fragment = |token: SourceToken| {
+            let inline = self.inlines.get(&token)?;
+            let text = &self.sections.get(self.homes.get(&token)?)?.text;
+            Some((inline.place(), text[inline.range.clone()].to_owned()))
+        };
+        let written = paragraph::rewrite(paragraph, lines, original, &fragment, &home.prefix);
+        report
+            .lost
+            .extend(written.lost.into_iter().map(|what| format!("{place}: {what}")));
+        report.rewritten.push(place);
+        written.xml
+    }
+}
+
+fn tokens(paragraph: &Paragraph) -> impl Iterator<Item = SourceToken> {
+    paragraph.inlines().iter().filter_map(|inline| match inline {
+        Inline::Control(control) => control.source,
+        Inline::Tab(_) => None,
+    })
+}
+
+/// 읽을 때 적어 둔 목록과 저장한 결과를 대조한다. 쓰는 쪽이 스스로 센 것을 믿지 않고 결과를 다시 읽는다.
+fn check_inventory(bytes: &[u8], inventory: &Inventory, report: &mut SaveReport) -> Result<(), WriteError> {
+    let saved = read(bytes).map_err(|error| WriteError::Package(format!("저장한 결과를 다시 읽지 못했다: {error}")))?;
+    for (item, count) in &inventory.items {
+        let kept = saved.inventory.items.get(item).copied().unwrap_or(0);
+        let removed = item
+            .strip_prefix("컨트롤 ")
+            .map_or(0, |name| report.removed.iter().filter(|r| *r == name).count());
+        if kept + removed < *count {
+            report.lost.push(format!("{item} {}개", count - kept - removed));
+        }
+    }
+    Ok(())
+}

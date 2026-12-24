@@ -1,0 +1,291 @@
+use crate::{
+    source_token::SourceToken,
+    style::{CharShapeId, ParaShapeId, StyleId},
+};
+use doocom_geom::unit::HwpUnit;
+use std::{ops::Range, sync::Arc};
+
+/// 컨트롤이 차지하는 글자 자리에 들어가는 문자(U+FFFC OBJECT REPLACEMENT CHARACTER)
+pub const OBJECT: u16 = 0xFFFC;
+pub const TAB: u16 = 0x09;
+pub const LINE_BREAK: u16 = 0x0A;
+/// 줄이 나뉘지 않는 빈칸(묶음 빈칸)
+pub const NO_BREAK_SPACE: u16 = 0xA0;
+/// 글꼴에 상관없이 폭이 일정한 빈칸(고정폭 빈칸)
+pub const FIXED_SPACE: u16 = 0x2007;
+/// 줄 끝에서만 보이는 하이픈
+pub const HYPHEN: u16 = 0xAD;
+
+/// 문단 하나. 글자는 UTF-16 단위로 세고, 컨트롤과 탭도 한 자리를 차지한다.
+///
+/// 글자 속의 `OBJECT`와 `TAB`은 `inlines`와 나온 순서대로 하나씩 짝이 맞는다. 이 짝은 이 타입의 메서드만 바꾼다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paragraph {
+    text: Vec<u16>,
+    inlines: Vec<Inline>,
+    /// 처음은 늘 0에서 시작하고, 시작 위치가 커지는 순서다. 문단 끝 표시도 모양이 있어서 마지막 것은 글자 수와 같은 자리에서 시작할 수 있다.
+    shapes: Vec<ShapeRun>,
+    pub para_shape: ParaShapeId,
+    pub style: StyleId,
+    pub breaks: Breaks,
+    pub source: Option<SourceToken>,
+}
+
+/// `start`부터 다음 것이 시작할 때까지 쓰는 글자 모양
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShapeRun {
+    pub start: usize,
+    pub shape: CharShapeId,
+}
+
+/// 문단 앞에서 나누는 것
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Breaks {
+    pub section: bool,
+    pub columns: bool,
+    pub page: bool,
+    pub column: bool,
+}
+
+/// 글자 한 자리를 차지하지만 글자만으로는 나타낼 수 없는 것
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Inline {
+    Tab(Tab),
+    Control(Arc<Control>),
+}
+
+/// 한글이 저장한 탭의 폭과 채움. 폭은 조판의 결과라 다시 계산하면 바뀐다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tab {
+    pub width: HwpUnit,
+    pub leader: u8,
+    pub kind: u8,
+}
+
+/// 글자가 아닌 것. 지금은 무엇인지만 알고 내용은 원본에 둔다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Control {
+    pub kind: ControlKind,
+    pub source: Option<SourceToken>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlKind {
+    SectionStart,
+    Columns,
+    Table,
+    /// 그림·글상자·도형·OLE·차트
+    Shape,
+    Equation,
+    HeaderFooter,
+    Note,
+    Number,
+    PageNumber,
+    Bookmark,
+    FieldBegin,
+    FieldEnd,
+    Form,
+    /// 형광펜, 제목 차례 표시, 변경 추적처럼 본문의 한 지점을 표시하는 것
+    Mark,
+    Other,
+}
+
+impl Paragraph {
+    pub fn new(para_shape: ParaShapeId, style: StyleId, char_shape: CharShapeId) -> Self {
+        Paragraph {
+            text: vec![],
+            inlines: vec![],
+            shapes: vec![ShapeRun {
+                start: 0,
+                shape: char_shape,
+            }],
+            para_shape,
+            style,
+            breaks: Breaks::default(),
+            source: None,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.text.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    pub fn units(&self) -> &[u16] {
+        &self.text
+    }
+
+    pub fn shapes(&self) -> &[ShapeRun] {
+        &self.shapes
+    }
+
+    pub fn inlines(&self) -> &[Inline] {
+        &self.inlines
+    }
+
+    /// 글자 사이의 자리인가. 보충 문자의 두 단위 사이는 자리가 아니다.
+    pub fn is_boundary(&self, at: usize) -> bool {
+        at <= self.len() && !(at > 0 && at < self.len() && is_high(self.text[at - 1]) && is_low(self.text[at]))
+    }
+
+    /// `at`에 있는 글자(문단 끝이면 끝 표시)의 모양
+    pub fn shape_at(&self, at: usize) -> CharShapeId {
+        let after = self.shapes.partition_point(|run| run.start <= at);
+        self.shapes[after.saturating_sub(1)].shape
+    }
+
+    /// 사람이 읽는 글. 컨트롤은 빠지고 탭과 줄 나눔은 남는다.
+    pub fn plain_text(&self) -> String {
+        let units = self.text.iter().copied().filter(|unit| *unit != OBJECT);
+        char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect()
+    }
+
+    /// 글을 끼워 넣는다. 모양을 주지 않으면 앞 글자를 따르고, 문단 처음이면 뒤 글자를 따른다.
+    ///
+    /// 문서에 담을 수 없는 제어 문자는 빼고 넣는다. 넣은 단위 수를 돌려준다.
+    pub fn insert_text(&mut self, at: usize, text: &str, shape: Option<CharShapeId>) -> usize {
+        let units: Vec<u16> = text.encode_utf16().filter(|unit| is_storable(*unit)).collect();
+        let tabs = units
+            .iter()
+            .filter(|unit| **unit == TAB)
+            .map(|_| Inline::Tab(Tab::default()))
+            .collect();
+        self.insert(at, units, tabs, shape)
+    }
+
+    pub fn insert_inline(&mut self, at: usize, inline: Inline, shape: Option<CharShapeId>) {
+        let unit = if matches!(inline, Inline::Tab(_)) { TAB } else { OBJECT };
+        self.insert(at, vec![unit], vec![inline], shape);
+    }
+
+    fn insert(&mut self, at: usize, units: Vec<u16>, inlines: Vec<Inline>, shape: Option<CharShapeId>) -> usize {
+        let count = units.len();
+        if count == 0 {
+            return 0;
+        }
+        let shape_after = self.shape_at(at);
+        let inherited = if at == 0 { shape_after } else { self.shape_at(at - 1) };
+        let shape = shape.unwrap_or(inherited);
+        let inline_at = self.inline_index(at);
+        self.inlines.splice(inline_at..inline_at, inlines);
+        self.text.splice(at..at, units);
+        self.shapes
+            .iter_mut()
+            .filter(|run| run.start > at)
+            .for_each(|run| run.start += count);
+        self.shapes.retain(|run| run.start != at);
+        self.shapes.push(ShapeRun { start: at, shape });
+        self.shapes.push(ShapeRun {
+            start: at + count,
+            shape: shape_after,
+        });
+        self.tidy_shapes();
+        count
+    }
+
+    /// 범위의 글자와 컨트롤을 지운다.
+    pub fn remove(&mut self, range: Range<usize>) {
+        if range.is_empty() {
+            return;
+        }
+        let shape_after = self.shape_at(range.end);
+        let inlines = self.inline_index(range.start)..self.inline_index(range.end);
+        self.inlines.drain(inlines);
+        self.text.drain(range.clone());
+        self.shapes
+            .retain(|run| run.start < range.start || run.start > range.end);
+        self.shapes
+            .iter_mut()
+            .filter(|run| run.start > range.end)
+            .for_each(|run| run.start -= range.len());
+        self.shapes.push(ShapeRun {
+            start: range.start,
+            shape: shape_after,
+        });
+        self.tidy_shapes();
+    }
+
+    pub fn set_shape(&mut self, range: Range<usize>, shape: CharShapeId) {
+        if range.is_empty() {
+            return;
+        }
+        let shape_after = self.shape_at(range.end);
+        self.shapes
+            .retain(|run| run.start < range.start || run.start > range.end);
+        self.shapes.push(ShapeRun {
+            start: range.start,
+            shape,
+        });
+        self.shapes.push(ShapeRun {
+            start: range.end,
+            shape: shape_after,
+        });
+        self.tidy_shapes();
+    }
+
+    /// 문단 끝 표시의 모양
+    pub fn set_end_shape(&mut self, shape: CharShapeId) {
+        let end = self.len();
+        self.shapes.retain(|run| run.start < end);
+        self.shapes.push(ShapeRun { start: end, shape });
+        self.tidy_shapes();
+    }
+
+    /// `at` 뒤를 떼어 새 문단으로 돌려준다. 새 문단은 원본의 어느 조각에서도 온 것이 아니다.
+    pub fn split_off(&mut self, at: usize) -> Paragraph {
+        let mut tail = self.clone();
+        tail.source = None;
+        tail.breaks = Breaks::default();
+        tail.remove(0..at);
+        self.remove(at..self.len());
+        // 나뉜 자리의 끝 표시는 새 글을 이어 쓸 모양, 곧 바로 앞 글자의 모양을 갖는다.
+        if at > 0 {
+            self.set_end_shape(self.shape_at(at - 1));
+        }
+        tail
+    }
+
+    /// `other`를 뒤에 잇는다. 문단 모양은 앞 문단의 것이 남는다.
+    pub fn append(&mut self, other: &Paragraph) {
+        let base = self.len();
+        self.text.extend(&other.text);
+        self.inlines.extend(other.inlines.iter().cloned());
+        self.shapes.retain(|run| run.start < base);
+        self.shapes.extend(other.shapes.iter().map(|run| ShapeRun {
+            start: run.start + base,
+            shape: run.shape,
+        }));
+        self.tidy_shapes();
+    }
+
+    /// `at` 앞에 있는 `inlines`의 수
+    pub fn inline_index(&self, at: usize) -> usize {
+        self.text[..at].iter().filter(|unit| has_inline(**unit)).count()
+    }
+
+    fn tidy_shapes(&mut self) {
+        self.shapes.sort_by_key(|run| run.start);
+        self.shapes.dedup_by(|next, previous| next.shape == previous.shape);
+    }
+}
+
+pub fn has_inline(unit: u16) -> bool {
+    unit == OBJECT || unit == TAB
+}
+
+fn is_storable(unit: u16) -> bool {
+    unit != OBJECT && (unit >= 0x20 || unit == TAB || unit == LINE_BREAK)
+}
+
+fn is_high(unit: u16) -> bool {
+    (0xD800..0xDC00).contains(&unit)
+}
+
+fn is_low(unit: u16) -> bool {
+    (0xDC00..0xE000).contains(&unit)
+}
