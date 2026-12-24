@@ -11,7 +11,7 @@ use doocom_fonts::Fonts;
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
-    paragraph::Paragraph,
+    paragraph::{Inline, Paragraph},
     position::{ParagraphPath, Position},
     source_token::SourceToken,
     stored_layout::{Line, SettledLayout, StoredLayout},
@@ -40,8 +40,9 @@ pub struct Layouter {
 /// 연 순간의 문단과 그 배치. 이것이 차이를 재는 기준이다.
 struct OpenedParagraph {
     paragraph: Arc<Paragraph>,
-    /// 바로 앞 문단
+    /// 바로 앞 문단과 뒤 문단
     before: Option<SourceToken>,
+    after: Option<SourceToken>,
     column: HwpUnit,
     /// 한글이 저장한 줄. 없거나 믿을 수 없으면 우리가 계산해 앞 문단에 이어 놓은 줄이다.
     lines: Arc<[Line]>,
@@ -109,11 +110,15 @@ impl Layouter {
                     OpenedParagraph {
                         paragraph,
                         before,
+                        after: None,
                         column,
                         lines,
                         from_file,
                     },
                 );
+                if let Some(above) = before.and_then(|before| layouter.opened.get_mut(&before)) {
+                    above.after = Some(token);
+                }
                 before = Some(token);
             }
         }
@@ -311,7 +316,13 @@ impl Layouter {
             (before.item != index).then_some((&above.paragraph, &item.paragraph)),
             styles,
         );
-        let known = self.known_gap(above, before.line, item, at, styles, limit);
+        let known = if above.path == item.path {
+            // 한 문단 안에서는 줄 전체가 연 순간의 것이거나 전부 새것이다.
+            let inside = || gap_or_break(&above_line, &line, own_gap(&above_line, None, styles), true, limit);
+            item.as_opened.then(inside)
+        } else {
+            self.known_between(&items[..index], item, styles, limit)
+        };
         let gap = match known {
             // 저장된 간격에 앞줄이 달라진 만큼만 더한다.
             Some(Known::Gap {
@@ -349,32 +360,32 @@ impl Layouter {
         }
     }
 
-    /// 연 순간에도 이웃이던 두 줄이면 그때의 간격
-    fn known_gap(
-        &self,
-        above: &Item,
-        above_at: usize,
-        item: &Item,
-        at: usize,
-        styles: &Styles,
-        limit: HwpUnit,
-    ) -> Option<Known> {
-        if above.path == item.path {
-            // 한 문단 안에서는 줄 전체가 연 순간의 것이거나 전부 새것이다.
-            let (upper, lower) = (&item.lines[above_at], &item.lines[at]);
-            return item
-                .as_opened
-                .then(|| gap_or_break(upper, lower, own_gap(upper, None, styles), true, limit));
-        }
-        let token = item.paragraph.source?;
-        let opened = self.opened.get(&token)?;
-        if at != 0 || opened.before != above.paragraph.source {
+    /// 연 순간에도 이웃이던 두 문단이면 그때의 간격. `above`는 이 문단 앞의 모든 문단이다.
+    ///
+    /// 이웃 사이에 새 문단이 끼면 둘 사이에 있던 것(개체의 높이, 이유 모를 쪽 나눔)이 사라지지 않게 한쪽에 남긴다. 개체가 앞 문단에 달렸으면 새 문단은 개체 아래로 가고, 아니면 뒤 문단이 그 간격을 갖는다. 쪽은 원래대로 뒤 문단에서 바뀐다.
+    fn known_between(&self, above: &[Item], item: &Item, styles: &Styles, limit: HwpUnit) -> Option<Known> {
+        let of = |item: &Item| self.opened.get(&item.paragraph.source?);
+        let (nearest, own) = (of(above.last()?), of(item));
+        let (upper, lower) = match (nearest, own) {
+            (Some(upper), None) => (upper, self.opened.get(&upper.after?)?),
+            (_, Some(lower)) => (above.iter().rev().find_map(of)?, lower),
+            (None, None) => return None,
+        };
+        if lower.before != upper.paragraph.source {
             return None;
         }
-        let opened_above = self.opened.get(&opened.before?)?;
-        let (last, first) = (opened_above.lines.last()?, opened.lines.first()?);
-        let ours = own_gap(last, Some((&opened_above.paragraph, &opened.paragraph)), styles);
-        Some(gap_or_break(last, first, ours, false, limit))
+        let (last, first) = (upper.lines.last()?, lower.lines.first()?);
+        let ours = own_gap(last, Some((&upper.paragraph, &lower.paragraph)), styles);
+        let known = gap_or_break(last, first, ours, false, limit);
+        let is_object = |inline: &Inline| matches!(inline, Inline::Control(control) if control.kind.is_object());
+        let object_above = upper.paragraph.inlines().iter().any(is_object);
+        let keeps = match (&known, nearest, own) {
+            (_, Some(_), Some(_)) => true,
+            (Known::Gap { .. }, Some(_), None) => object_above,
+            (Known::Gap { .. }, None, _) => !object_above,
+            (Known::PageBreak { .. }, _, own) => own.is_some(),
+        };
+        keeps.then_some(known)
     }
 }
 

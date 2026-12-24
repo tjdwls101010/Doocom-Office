@@ -9,6 +9,7 @@ use doocom_geom::unit::HwpUnit;
 use doocom_layout::{Composing, Layouter, Pages, Spot};
 use doocom_model::{
     document::{Document, Section},
+    paragraph::{Control, ControlKind, Inline, Paragraph},
     source_token::SourceTokens,
     stored_layout::{Line, StoredLayout},
     style::{LineSpacing, ParaShape},
@@ -347,10 +348,13 @@ fn reopened(document: &Document, pages: &Pages) -> Vec<Vec<(usize, usize, i32)>>
     places(&Layouter::new(stored, fonts()).layout(&document, None))
 }
 
-fn split(document: &Document, index: usize) -> Document {
+fn split(document: &Document, index: usize, at: usize) -> Document {
     let mut document = document.clone();
     let section = Arc::make_mut(&mut document.sections[0]);
-    let tail = Arc::make_mut(&mut section.paragraphs[index]).split_off(0);
+    let tail = {
+        let paragraph = Arc::make_mut(&mut section.paragraphs[index]);
+        paragraph.split_off(at.min(paragraph.len()))
+    };
     section.paragraphs.insert(index + 1, Arc::new(tail));
     document
 }
@@ -400,8 +404,8 @@ fn 고쳐서_저장한_것을_다시_열어도_쪽이_같다() {
         let mut layouter = sample.layouter();
         layouter.layout(&sample.document, None);
         for index in 0..sample.document.sections[0].paragraphs.len() {
-            let once = split(&sample.document, index);
-            let twice = split(&once, index);
+            let once = split(&sample.document, index, 0);
+            let twice = split(&once, index, 0);
             for edited in [once, twice] {
                 let pages = layouter.layout(&edited, None);
                 assert_eq!(places(&pages), reopened(&edited, &pages), "{index}번 문단을 나눴다");
@@ -436,8 +440,62 @@ fn 줄_간격이_없는_문단을_나눠도_쪽이_늘지_않는다() {
     };
     let sample = Sample::with_shapes(vec![char_shape()], vec![tight]).stored_paragraph("가나", &[(0, 0)]);
     let mut layouter = sample.layouter();
-    let edited = split(&sample.document, 0);
+    let edited = split(&sample.document, 0, 0);
     let pages = layouter.layout(&edited, None);
     assert_eq!(places(&pages), [[(0, 0, 0), (1, 0, 0)]]);
     assert_eq!(reopened(&edited, &pages), places(&pages));
+}
+
+/// 문단 끝에서 Enter를 치고 "새"를 넣은 문서
+fn with_new_paragraph(document: &Document, after: usize) -> Document {
+    let mut document = split(document, after, usize::MAX);
+    let section = Arc::make_mut(&mut document.sections[0]);
+    Arc::make_mut(&mut section.paragraphs[after + 1]).insert_text(0, "새", None);
+    document
+}
+
+#[test]
+fn 이웃하던_두_문단_사이에_문단이_끼어도_저장된_간격과_쪽_나눔이_남는다() {
+    // 문단 사이가 보통 1600인데 0과 1 사이는 5000(사이에 표가 놓인 자리), 2와 3 사이는 넘치지 않는데도 쪽이 바뀐다.
+    let table = Control {
+        kind: ControlKind::Table,
+        pair: None,
+        source: None,
+    };
+    let anchored = |p: &mut Paragraph| p.insert_inline(0, Inline::Control(Arc::new(table.clone())), None);
+    // 표가 앞 문단에 달렸으면 새 문단은 표 아래로 가고, 뒤 문단에 달렸으면 새 문단은 표 위에 남는다.
+    for (on_first, new_top) in [(true, 5000), (false, 1600)] {
+        let line = |top| Line {
+            top: HwpUnit(top),
+            ..stored_line()
+        };
+        let sample = Sample::new()
+            .paragraph_with("가", vec![line(0)], |p| {
+                if on_first {
+                    anchored(p)
+                }
+            })
+            .paragraph_with("나", vec![line(5000)], |p| {
+                if !on_first {
+                    anchored(p)
+                }
+            })
+            .stored_paragraph("다", &[(0, 6600)])
+            .stored_paragraph("라", &[(0, 0)]);
+        let mut layouter = sample.layouter();
+        let mut places_with = |after| places(&layouter.layout(&with_new_paragraph(&sample.document, after), None));
+        let first = places_with(0);
+        assert_eq!(
+            first[0].iter().map(|line| line.2).collect::<Vec<_>>(),
+            [0, new_top, 6600, 8200]
+        );
+        assert_eq!(first[1], [(4, 0, 0)]);
+        // 쪽이 바뀌는 자리에 끼면 새 문단은 앞 쪽에 남고, 뒤 문단은 여전히 새 쪽에서 시작한다.
+        let last = places_with(2);
+        assert_eq!(
+            last[0].iter().map(|line| line.2).collect::<Vec<_>>(),
+            [0, 5000, 6600, 8200]
+        );
+        assert_eq!(last[1], [(4, 0, 0)]);
+    }
 }
