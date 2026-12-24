@@ -96,7 +96,7 @@ pub struct CharShape {
     pub shade: Option<Color>,
     pub underline: Option<Underline>,
     pub strike: Option<Strike>,
-    pub outline: Option<LineKind>,
+    pub outline: Option<Outline>,
     pub shadow: Option<Shadow>,
     pub relief: Option<Relief>,
     pub script_position: Option<ScriptPosition>,
@@ -110,15 +110,36 @@ pub struct CharShape {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Underline {
-    pub above: bool,
+    pub place: UnderlinePlace,
     pub kind: LineKind,
     pub color: Color,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum UnderlinePlace {
+    #[default]
+    Below,
+    /// 글자 가운데를 지난다. 취소선과 따로 있는 선이다.
+    Center,
+    Above,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Strike {
     pub kind: LineKind,
     pub color: Color,
+}
+
+/// 글자의 외곽선
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Outline {
+    #[default]
+    Solid,
+    Dot,
+    Thick,
+    Dash,
+    DashDot,
+    DashDotDot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -205,11 +226,11 @@ pub enum BreakUnit {
 pub struct ParaShape {
     pub alignment: Alignment,
     /// 첫 줄 들여쓰기. 음수면 내어쓰기다.
-    pub indent: HwpUnit,
-    pub margin_left: HwpUnit,
-    pub margin_right: HwpUnit,
-    pub space_before: HwpUnit,
-    pub space_after: HwpUnit,
+    pub indent: Measure,
+    pub margin_left: Measure,
+    pub margin_right: Measure,
+    pub space_before: Measure,
+    pub space_after: Measure,
     pub line_spacing: LineSpacing,
     pub hangul_break: BreakUnit,
     pub latin_break: LatinBreak,
@@ -220,8 +241,7 @@ pub struct ParaShape {
     pub font_line_height: bool,
     /// 편집 용지의 줄 격자를 쓴다.
     pub snap_to_grid: bool,
-    /// 넘치면 자간을 줄여 한 줄에 넣는다.
-    pub single_line: bool,
+    pub wrap: Wrap,
     pub space_hangul_latin: bool,
     pub space_hangul_digit: bool,
     /// 외톨이줄 보호
@@ -233,6 +253,17 @@ pub struct ParaShape {
     pub heading: Heading,
     pub tab_stops: TabStopsId,
     pub border: ParaBorder,
+}
+
+/// 글이 줄 폭을 넘칠 때
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Wrap {
+    #[default]
+    Break,
+    /// 자간을 줄여 한 줄에 넣는다.
+    Squeeze,
+    /// 넘치게 둔다.
+    Overflow,
 }
 
 /// 영문을 줄 끝에서 나누는 단위
@@ -296,6 +327,8 @@ pub struct BorderFill {
     pub back_slash: Diagonal,
     /// 칸을 나누는 중심선
     pub center_line: CenterLine,
+    /// 표가 쪽에서 나뉠 때 나뉜 자리의 선을 따로 정한다. 선은 `diagonal`이고, 없으면 긋지 않는다.
+    pub split_cell_line: bool,
     pub three_d: bool,
     pub shadow: bool,
     pub fill: Fill,
@@ -335,8 +368,6 @@ pub struct Fill {
     pub solid: Option<SolidFill>,
     pub gradient: Option<Gradient>,
     pub image: Option<ImageFill>,
-    /// 투명도(0이면 불투명)
-    pub alpha: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -344,6 +375,8 @@ pub struct SolidFill {
     /// 없으면 바탕은 비우고 무늬만 그린다.
     pub color: Option<Color>,
     pub hatch: Option<Hatch>,
+    /// 투명도. 0은 정하지 않은 것이고 불투명하다.
+    pub alpha: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -364,6 +397,7 @@ pub struct Gradient {
     pub step_center: u8,
     /// 색과, 색이 셋 이상일 때 그 색이 놓이는 곳
     pub stops: Vec<(Color, Option<i32>)>,
+    pub alpha: u8,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -378,6 +412,7 @@ pub enum GradientKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImageFill {
     pub image: Image,
+    pub alpha: u8,
     /// 명세의 이미지 채우기 유형 번호(0~15)
     pub mode: u8,
 }
@@ -410,7 +445,7 @@ pub struct TabStops {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TabStop {
-    pub position: HwpUnit,
+    pub position: Measure,
     pub alignment: TabAlignment,
     pub leader: Option<LineKind>,
 }
@@ -439,7 +474,8 @@ pub struct NumberingLevel {
     pub start: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// 글머리표. 글자가 없으면 `\0`이다.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Bullet {
     pub head: ParaHead,
     pub character: char,
@@ -460,7 +496,6 @@ pub struct ParaHead {
     pub text_offset: TextOffset,
     /// 없으면 문단의 글자 모양을 따른다.
     pub char_shape: Option<CharShapeId>,
-    pub checkable: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -486,7 +521,7 @@ impl Default for TextOffset {
 }
 
 /// 이름 있는 스타일. 글자 스타일이면 문단 모양은 뜻이 없다.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct NamedStyle {
     pub name: String,
     pub english_name: String,
@@ -535,9 +570,92 @@ impl Default for CharShape {
     }
 }
 
+/// 문단의 여백과 간격, 탭 자리. 실제 길이는 `Styles::length`가 안다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Measure {
+    Length(HwpUnit),
+    /// 글자 수로 정한 길이. 100이 바탕글 글자 크기의 절반이다. 바탕글이 바뀌면 함께 바뀌므로 길이로 바꿔 두지 않는다.
+    Characters(i32),
+}
+
+impl Measure {
+    pub const ZERO: Measure = Measure::Length(HwpUnit::ZERO);
+}
+
+impl Default for Measure {
+    fn default() -> Self {
+        Measure::ZERO
+    }
+}
+
+impl From<HwpUnit> for Measure {
+    fn from(length: HwpUnit) -> Self {
+        Measure::Length(length)
+    }
+}
+
+impl Styles {
+    /// 규칙 "글자 수 단위": 100은 바탕글(0번 스타일)의 글자 크기의 절반이다. 문단에 쓰인 글자의 크기와는 관계없다.
+    pub fn length(&self, measure: Measure) -> HwpUnit {
+        match measure {
+            Measure::Length(length) => length,
+            Measure::Characters(hundredths) => {
+                let base = self.named.first().map_or(CharShapeId(0), |style| style.char_shape);
+                let size = self
+                    .char_shapes
+                    .get(base.0 as usize)
+                    .map_or(CharShape::default().size, |shape| shape.size);
+                let length = i64::from(hundredths) * i64::from(size.0) / 200;
+                HwpUnit(length.clamp(i32::MIN.into(), i32::MAX.into()) as i32)
+            }
+        }
+    }
+}
+
 impl Default for LineSpacing {
     fn default() -> Self {
         LineSpacing::Percent(160)
+    }
+}
+
+/// 번호를 1부터 세는 표. 테두리, 문단 번호, 글머리표가 그렇고 0번은 "없음"이다.
+///
+/// 0번 자리를 비워 둔 `Vec`이면, 새 항목을 그냥 밀어 넣었을 때 첫 항목이 "없음"의 자리에 들어가 조용히 사라진다.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FromOne<T>(Vec<T>);
+
+impl<T> FromOne<T> {
+    /// `id`번 항목. 0번은 늘 없다.
+    pub fn get(&self, id: u32) -> Option<&T> {
+        self.0.get((id as usize).checked_sub(1)?)
+    }
+
+    pub fn get_mut(&mut self, id: u32) -> Option<&mut T> {
+        self.0.get_mut((id as usize).checked_sub(1)?)
+    }
+
+    /// 새 항목의 번호를 돌려준다.
+    pub fn push(&mut self, value: T) -> u32 {
+        self.0.push(value);
+        self.0.len() as u32
+    }
+
+    /// 1번부터 차례로
+    pub fn as_slice(&self) -> &[T] {
+        &self.0
+    }
+}
+
+impl<T> Default for FromOne<T> {
+    fn default() -> Self {
+        FromOne(vec![])
+    }
+}
+
+impl<T> From<Vec<T>> for FromOne<T> {
+    /// 첫 항목이 1번이 된다.
+    fn from(values: Vec<T>) -> Self {
+        FromOne(values)
     }
 }
 
@@ -547,10 +665,10 @@ pub struct Styles {
     pub fonts: PerScript<Vec<FontFace>>,
     pub char_shapes: Vec<CharShape>,
     pub para_shapes: Vec<ParaShape>,
-    pub border_fills: Vec<BorderFill>,
+    pub border_fills: FromOne<BorderFill>,
     pub tab_stops: Vec<TabStops>,
-    pub numberings: Vec<Numbering>,
-    pub bullets: Vec<Bullet>,
+    pub numberings: FromOne<Numbering>,
+    pub bullets: FromOne<Bullet>,
     pub named: Vec<NamedStyle>,
 }
 

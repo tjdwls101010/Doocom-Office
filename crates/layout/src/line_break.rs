@@ -22,10 +22,10 @@ const NOT_AT_END: &str = "([{<‘“〈《「『【〔（［｛$￦";
 /// 줄마다의 배치. 위치(`top`)는 정하지 않는다.
 pub fn break_lines(paragraph: &Paragraph, cells: &[Cell], styles: &Styles, column: HwpUnit) -> Vec<Line> {
     let shape = styles.para_shape(paragraph.para_shape);
-    let left = shape.map_or(HwpUnit::ZERO, |s| s.margin_left);
-    let width = column - left - shape.map_or(HwpUnit::ZERO, |s| s.margin_right);
+    let left = shape.map_or(HwpUnit::ZERO, |s| styles.length(s.margin_left));
+    let width = column - left - shape.map_or(HwpUnit::ZERO, |s| styles.length(s.margin_right));
     let mut starts = vec![0];
-    while let Some(next) = next_line(cells, starts[starts.len() - 1], starts.len() == 1, width, shape) {
+    while let Some(next) = next_line(cells, starts[starts.len() - 1], starts.len() == 1, width, shape, styles) {
         starts.push(next);
     }
     let end_of = |index: usize| starts.get(index + 1).copied().unwrap_or(cells.len());
@@ -46,18 +46,32 @@ pub fn break_lines(paragraph: &Paragraph, cells: &[Cell], styles: &Styles, colum
     starts.iter().enumerate().map(line).collect()
 }
 
-/// 이 줄에서 글자가 놓일 수 있는 너비. 들여쓰기는 첫 줄을, 내어쓰기는 나머지 줄을 좁힌다.
-pub fn indent_of(shape: Option<&ParaShape>, first: bool) -> HwpUnit {
-    let indent = shape.map_or(0, |s| s.indent.0);
-    HwpUnit(if first {
+/// 규칙 "들여쓰기의 한도": 들여 쓰고 남는 폭이 이보다 좁으면 한글은 들여 쓰지 않는다. 0.2인치다.
+const LEAST_ROOM: i32 = 1440;
+
+/// 너비가 `width`인 줄에서 들여 쓰는 만큼. 들여쓰기는 첫 줄을, 내어쓰기는 나머지 줄을 좁힌다.
+pub fn indent_of(shape: Option<&ParaShape>, styles: &Styles, width: HwpUnit, first: bool) -> HwpUnit {
+    let indent = shape.map_or(0, |s| styles.length(s.indent).0);
+    let own = if first {
         indent.max(0)
     } else {
         indent.saturating_neg().max(0)
-    })
+    };
+    if width.0.saturating_sub(own) < LEAST_ROOM {
+        return HwpUnit::ZERO;
+    }
+    HwpUnit(own)
 }
 
-fn next_line(cells: &[Cell], start: usize, first: bool, width: HwpUnit, shape: Option<&ParaShape>) -> Option<usize> {
-    let room = f64::from((width - indent_of(shape, first)).0);
+fn next_line(
+    cells: &[Cell],
+    start: usize,
+    first: bool,
+    width: HwpUnit,
+    shape: Option<&ParaShape>,
+    styles: &Styles,
+) -> Option<usize> {
+    let room = f64::from((width - indent_of(shape, styles, width, first)).0);
     let unit = shape.map_or(BreakUnit::Word, |s| s.hangul_break);
     let shrink = 1.0 - f64::from(shape.map_or(0, |s| s.condense).min(100)) / 100.0;
     let mut used = 0.0;

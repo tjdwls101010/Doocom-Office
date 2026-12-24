@@ -300,7 +300,7 @@ impl Layouter {
             Some(opened) if item.as_opened && opened.before.is_none() => item.lines[at].top,
             _ => styles
                 .para_shape(item.paragraph.para_shape)
-                .map_or(HwpUnit::ZERO, |shape| shape.space_before),
+                .map_or(HwpUnit::ZERO, |shape| styles.length(shape.space_before)),
         }
     }
 
@@ -425,7 +425,7 @@ fn stack(
     if let (None, false, Some(first)) = (above, paragraph.breaks.page, out.first_mut()) {
         first.top = styles
             .para_shape(paragraph.para_shape)
-            .map_or(HwpUnit::ZERO, |shape| shape.space_before);
+            .map_or(HwpUnit::ZERO, |shape| styles.length(shape.space_before));
     }
     for line in &mut out {
         if let Some((above, gap)) = previous {
@@ -524,11 +524,11 @@ fn own_gap(above: &Line, between: Between<'_>, styles: &Styles) -> HwpUnit {
     let paragraphs = between.map_or(HwpUnit::ZERO, |(upper, lower)| {
         let after = styles
             .para_shape(upper.para_shape)
-            .map_or(HwpUnit::ZERO, |shape| shape.space_after);
+            .map_or(HwpUnit::ZERO, |shape| styles.length(shape.space_after));
         after
             + styles
                 .para_shape(lower.para_shape)
-                .map_or(HwpUnit::ZERO, |shape| shape.space_before)
+                .map_or(HwpUnit::ZERO, |shape| styles.length(shape.space_before))
     });
     above.height + above.spacing + paragraphs
 }
