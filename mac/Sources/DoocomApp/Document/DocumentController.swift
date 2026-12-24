@@ -1,0 +1,23 @@
+import AppKit
+
+/// hwp와 hwpx는 확장자로 알아본다.
+///
+/// 형식의 이름(UTI)은 그 Mac에 먼저 깔린 앱이 정한다. 한컴 뷰어가 있으면 한컴의 이름이, 다른 앱이 있으면 그 앱의 이름이 붙어서 우리가 적어 둔 이름과 맞지 않는다.
+@MainActor
+final class DocumentController: NSDocumentController {
+    static let fileExtensions = ["hwpx", "hwp"]
+    private static let type = "한글 문서"
+
+    override func typeForContents(of url: URL) throws -> String {
+        Self.fileExtensions.contains(url.pathExtension.lowercased()) ? Self.type : try super.typeForContents(of: url)
+    }
+
+    override func documentClass(forType typeName: String) -> AnyClass? { HancomDocument.self }
+
+    override func displayName(forType typeName: String) -> String? { Self.type }
+
+    override func beginOpenPanel(_ openPanel: NSOpenPanel, forTypes inTypes: [String]?) async -> Int {
+        openPanel.allowedContentTypes = Self.fileExtensions.compactMap { .init(filenameExtension: $0) }
+        return await super.beginOpenPanel(openPanel, forTypes: nil)
+    }
+}

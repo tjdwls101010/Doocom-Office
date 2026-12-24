@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- @…@는 cargo xtask bundle이 brand.toml의 값으로 채운다. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>@name@</string>
+	<key>CFBundleDisplayName</key><string>@name@</string>
+	<key>CFBundleIdentifier</key><string>@bundle_id@</string>
+	<key>CFBundleShortVersionString</key><string>@version@</string>
+	<key>CFBundleVersion</key><string>@version@</string>
+	<key>CFBundleExecutable</key><string>Doocom</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key><string>ko</string>
+	<key>LSMinimumSystemVersion</key><string>14.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>한글 문서</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array><string>@bundle_id@.hwpx</string><string>@bundle_id@.hwp</string></array>
+			<key>NSDocumentClass</key><string>HancomDocument</string>
+		</dict>
+	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key><string>@bundle_id@.hwpx</string>
+			<key>UTTypeDescription</key><string>한글 문서(hwpx)</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict><key>public.filename-extension</key><array><string>hwpx</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>@bundle_id@.hwp</string>
+			<key>UTTypeDescription</key><string>한글 문서(hwp)</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict><key>public.filename-extension</key><array><string>hwp</string></array></dict>
+		</dict>
+	</array>
+</dict>
+</plist>
