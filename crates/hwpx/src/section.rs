@@ -230,10 +230,7 @@ pub fn write(
         let mut xml = own.text[..own.body.start].to_owned();
         for (at, paragraph) in section.paragraphs.iter().enumerate() {
             alive.extend(tokens(paragraph));
-            let path = ParagraphPath {
-                section: index,
-                paragraph: at,
-            };
+            let path = ParagraphPath::body(index, at);
             let lines = settled.lines.get(&path).map(|lines| &lines[..]);
             xml.push_str(&source.paragraph_xml(paragraph, &path, lines, own, &mut report));
             if at + 1 < section.paragraphs.len() {
@@ -272,7 +269,7 @@ impl Source {
             let source = self.paragraphs.get(&token)?;
             Some((source, &self.sections.get(self.homes.get(&token)?)?.text[..]))
         });
-        let place = format!("구역 {} 문단 {}", path.section + 1, path.paragraph + 1);
+        let place = format!("구역 {} 문단 {}", path.section() + 1, path.index() + 1);
         if let Some((source, text)) = original
             && (Arc::ptr_eq(&source.paragraph, paragraph) || source.paragraph == *paragraph)
         {

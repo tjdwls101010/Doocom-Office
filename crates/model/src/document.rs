@@ -32,13 +32,15 @@ pub struct PageSetup {
 
 impl Document {
     pub fn paragraph(&self, path: &ParagraphPath) -> Option<&Arc<Paragraph>> {
-        self.sections.get(path.section)?.paragraphs.get(path.paragraph)
+        // 성진: 컨트롤 안의 목록은 아직 모델에 없다. 표의 내용을 담는 M2에서 여기부터 넓힌다.
+        path.is_body()
+            .then(|| self.sections.get(path.section())?.paragraphs.get(path.index()))?
     }
 
     /// 본문 문단을 문서 순서대로
     pub fn paragraphs(&self) -> impl Iterator<Item = (ParagraphPath, &Arc<Paragraph>)> {
         self.sections.iter().enumerate().flat_map(|(section, content)| {
-            let path = move |(paragraph, content)| (ParagraphPath { section, paragraph }, content);
+            let path = move |(index, content)| (ParagraphPath::body(section, index), content);
             content.paragraphs.iter().enumerate().map(path)
         })
     }

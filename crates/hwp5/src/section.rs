@@ -250,11 +250,7 @@ pub fn write(
         }
         alive.extend(section.paragraphs.iter().flat_map(|paragraph| tokens(paragraph)));
         let lines = |at: usize| {
-            let paragraph = at;
-            let path = ParagraphPath {
-                section: index,
-                paragraph,
-            };
+            let path = ParagraphPath::body(index, at);
             settled.lines.get(&path).map(|lines| &lines[..])
         };
         if source.is_untouched(section, own, &lines) {

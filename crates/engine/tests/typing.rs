@@ -15,7 +15,7 @@ fn ms(at: u64) -> Duration {
 
 fn at(paragraph: usize, offset: usize) -> Position {
     Position {
-        path: ParagraphPath { section: 0, paragraph },
+        path: ParagraphPath::body(0, paragraph),
         offset,
     }
 }
@@ -182,7 +182,7 @@ fn 위아래로는_가로_위치를_지키며_움직인다() {
     let mut offsets = vec![];
     for _ in 0..4 {
         session.move_caret(Motion::Down, false);
-        offsets.push((session.caret().path.paragraph, session.caret().offset));
+        offsets.push((session.caret().path.index(), session.caret().offset));
     }
     // 둘째 줄은 두 글자, 가운데 문단은 한 글자뿐이라 끝에 섰다가, 긴 줄에서 다섯 글자 자리로 돌아온다.
     assert_eq!(offsets, [(0, 13), (1, 1), (2, 5), (2, 12)]);

@@ -1,11 +1,11 @@
 //! 명령 등록소. 메뉴·⌘K·CLI가 같은 이름으로 같은 명령을 부른다.
 
-use crate::{
-    address::Address,
-    cmd,
-    edit::{Draft, Moved, Side, map_through},
+use crate::{address::Address, cmd, edit::Draft};
+use doocom_model::{
+    document::Document,
+    position::Position,
+    step::{Moved, Side, map_through},
 };
-use doocom_model::{document::Document, position::Position};
 use schemars::JsonSchema;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -118,7 +118,7 @@ impl Context<'_> {
 
     fn missing(&self, address: &Address) -> String {
         let sections = &self.original.sections;
-        match sections.get(address.paragraph.section) {
+        match sections.get(address.paragraph.section()) {
             None => format!("구역은 {}개다", sections.len()),
             Some(section) => format!("이 구역의 문단은 {}개다", section.paragraphs.len()),
         }

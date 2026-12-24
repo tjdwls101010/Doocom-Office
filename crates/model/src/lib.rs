@@ -7,5 +7,6 @@ pub mod paragraph;
 pub mod position;
 pub mod save;
 pub mod source_token;
+pub mod step;
 pub mod stored_layout;
 pub mod style;
