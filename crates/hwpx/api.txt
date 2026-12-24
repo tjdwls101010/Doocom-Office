@@ -4,6 +4,7 @@ fn Source::resource
 fn read
 fn read_styles
 fn read_with
+fn validate
 fn write
 fn write_styles
 struct Opened { document, stored_layout, source, inventory }

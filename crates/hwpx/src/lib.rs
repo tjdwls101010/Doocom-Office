@@ -10,10 +10,12 @@ mod package;
 mod paragraph;
 mod section;
 mod table;
+mod validate;
 mod xml;
 
 pub use header::{read_styles, write_styles};
 pub use section::{Opened, Source, read, read_with, write};
+pub use validate::validate;
 
 use thiserror::Error;
 

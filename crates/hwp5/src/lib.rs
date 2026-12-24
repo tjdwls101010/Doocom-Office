@@ -14,9 +14,11 @@ mod ranges;
 mod record;
 mod section;
 mod table;
+mod validate;
 
 pub use docinfo::{read_styles, write as write_styles};
 pub use section::{Opened, Source, read, read_with, write};
+pub use validate::validate;
 
 use thiserror::Error;
 
