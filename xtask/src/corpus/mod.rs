@@ -204,7 +204,8 @@ fn score_one(root: &Path, entry: &Entry, engine: &engine::Engine, scratch: &Path
     if document::identify(&bytes) != (entry.format, entry.protection) {
         bail!("목록에 적힌 형식이나 보호 상태가 실제와 다르다");
     }
-    let truth = pdf::read(&list::read_checked(&root.join(&entry.pdf), &entry.pdf_sha256)?)?;
+    let truth = list::read_checked(&root.join(&entry.pdf), &entry.pdf_sha256)?;
+    let truth = pdf::remembered(&truth, &entry.pdf_sha256)?;
     let stripped = match document::strip_stored_lines(&bytes) {
         _ if entry.protection != Protection::None || entry.format == Format::OutOfScope => None,
         // 지울 수 있어야 하는 문서다. 조용히 분모에서 빼지 않는다.

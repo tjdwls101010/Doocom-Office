@@ -1,8 +1,15 @@
-use super::score::{Glyph, Page, Truth};
+use super::{
+    list::sha256,
+    score::{Digest, Glyph, Page, Truth},
+};
 use anyhow::Result;
 use pdf_extract::{Document, MediaBox, OutputDev, OutputError, Transform, decode_text_string};
 use regex::bytes::{Captures, Regex};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    fs,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
+};
 
 /// 정답으로 쓸 수 있는 PDF인가. cairo나 PDFium이 다시 만든 PDF는 다른 엔진의 조판일 수 있다.
 pub fn made_by_hancom(bytes: &[u8]) -> bool {
@@ -32,8 +39,45 @@ pub fn has_print_header(bytes: &[u8]) -> bool {
     stamp.is_match(&text)
 }
 
+/// 읽어 둔 정답이 있으면 그것을, 없으면 읽어서 남긴다. PDF 수천 개를 읽는 데 채점 시간의 대부분이 들기 때문이다. `name`은 `bytes`의 SHA-256이다.
+pub fn remembered(bytes: &[u8], name: &str) -> Result<Truth> {
+    // 읽거나 비교하는 코드와 라이브러리가 바뀌면 폴더의 이름이 달라져 새로 읽는다.
+    let code = [
+        include_str!("pdf.rs"),
+        include_str!("score.rs"),
+        include_str!("../../../Cargo.lock"),
+    ];
+    let code = sha256(code.concat().as_bytes());
+    let file = PathBuf::from("target/corpus/truth")
+        .join(&code[..12])
+        .join(format!("{name}.json"));
+    let known = fs::read(&file).ok().and_then(|own| serde_json::from_slice(&own).ok());
+    if let Some(known) = known {
+        return Ok(known);
+    }
+    let raw = read(bytes)?;
+    let truth = Truth {
+        pages: raw.pages.iter().map(Digest::of).collect(),
+        unreadable: raw.unreadable,
+    };
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+        // 쓰다 끊긴 파일을 다음에 읽지 않게 다 쓴 뒤에 제 이름을 준다.
+        let mut own = tempfile::NamedTempFile::new_in(folder)?;
+        serde_json::to_writer(&mut own, &truth)?;
+        own.persist(&file)?;
+    }
+    Ok(truth)
+}
+
+/// PDF에서 읽은 그대로의 쪽들
+pub struct Raw {
+    pub pages: Vec<Page>,
+    pub unreadable: Option<String>,
+}
+
 /// 쪽마다 그려진 글자와 자리
-pub fn read(bytes: &[u8]) -> Result<Truth> {
+pub fn read(bytes: &[u8]) -> Result<Raw> {
     let document = Document::load_mem(&join_font_names(bytes)?)?;
     let count = document.get_pages().len();
     let mut collector = Collector {
@@ -43,7 +87,7 @@ pub fn read(bytes: &[u8]) -> Result<Truth> {
     // 이 라이브러리는 드문 글꼴에서 패닉한다. 채점 전체를 멈추지 않고 그 문서의 실패로 바꾼다.
     let unreadable = match catch_unwind(AssertUnwindSafe(|| pdf_extract::output_doc(&document, &mut collector))) {
         Ok(Ok(())) if collector.pages.len() == count => {
-            return Ok(Truth {
+            return Ok(Raw {
                 pages: collector.pages,
                 unreadable: None,
             });
@@ -52,7 +96,7 @@ pub fn read(bytes: &[u8]) -> Result<Truth> {
         Ok(Err(error)) => error.to_string(),
         Err(_) => "글꼴을 해석하다 패닉했다".to_owned(),
     };
-    Ok(Truth {
+    Ok(Raw {
         pages: vec![Page::new(); count],
         unreadable: Some(unreadable),
     })
@@ -101,6 +145,7 @@ impl OutputDev for Collector {
                 y: self.height - transform.m32,
                 size: font_size * vertical_scale,
                 text: text.to_owned(),
+                in_picture: false,
             });
         }
         Ok(())

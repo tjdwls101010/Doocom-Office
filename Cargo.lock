@@ -1782,6 +1782,7 @@ dependencies = [
  "doocom-hwpx",
  "doocom-layout",
  "doocom-model",
+ "doocom-paint",
  "flate2",
  "pdf-extract",
  "regex",

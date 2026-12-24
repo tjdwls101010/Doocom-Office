@@ -123,8 +123,8 @@ fn pdf(producer: &str, pages: &[&[(u32, &str)]]) -> Vec<u8> {
         (
             3,
             format!(
-                "<</Type/Font/Subtype/Type1/BaseFont /HCI Poppy /Encoding /WinAnsiEncoding/FirstChar 32/LastChar 126/Widths[{}]>>",
-                "600 ".repeat(95)
+                "<</Type/Font/Subtype/Type1/BaseFont /HCI Poppy /Encoding /WinAnsiEncoding/FirstChar 32/LastChar 255/Widths[{}]>>",
+                "600 ".repeat(224)
             ),
         ),
         (4, format!("<</Producer({producer})>>")),
@@ -435,6 +435,43 @@ fn 겹쳐_찍힌_글자와_공백과_표기_차이는_틀린_것이_아니다() 
     let doc = &c.score(ANSWER_LAYOUT_ONLY)["documents"][0];
     assert_eq!(doc["layout"]["text_pages_right"], 1);
     assert_eq!(doc["layout"]["lines_right"], 1);
+}
+
+#[test]
+fn 기호_글꼴의_글자와_원화_표시와_옛한글_낱자는_표기만_다르다() {
+    let c = Corpus::new();
+    c.write("samples/doc.hwpx", &hwpx(&[]));
+    // 8진수 237은 Windows-1252에서 Ÿ이고 134는 역슬래시다. 한글은 기호 글꼴의 9F를 이렇게 적는다.
+    let truth = pdf("Hancom PDF 1.3.0.550", &[&[(700, "\\237 \\134 1")]]);
+    c.write("pdf/doc-2024.pdf", &truth);
+    let own = json!({"open_ms": 1.0, "pages": [glyphs(&[(700, "\u{f09f} ₩ 1\u{1112}\u{119e}")])]});
+    c.write("out.json", own.to_string().as_bytes());
+    let doc = &c.score(ANSWER_LAYOUT_ONLY)["documents"][0];
+    assert_eq!(doc["layout"]["text_pages_right"], 1);
+    assert_eq!(doc["layout"]["lines_right"], 1);
+}
+
+#[test]
+fn 그림_안의_글자는_정답에_있어도_없어도_된다() {
+    let c = Corpus::new();
+    c.write("samples/doc.hwpx", &hwpx(&[]));
+    // 같은 그림의 글자를 한글은 1쪽에서는 글자로 두었고 2쪽에서는 그림으로 굳혔다.
+    let truth = pdf(
+        "Hancom PDF 1.3.0.550",
+        &[&[(700, "text"), (600, "figure")], &[(700, "text")]],
+    );
+    c.write("pdf/doc-2024.pdf", &truth);
+    let mut page = glyphs(&[(700, "text")]);
+    let inside = glyphs(&[(600, "figure")]);
+    for glyph in inside.as_array().unwrap() {
+        let mut glyph = glyph.clone();
+        glyph.as_array_mut().unwrap().push(json!(true));
+        page.as_array_mut().unwrap().push(glyph);
+    }
+    let own = json!({"open_ms": 1.0, "pages": [page, page]});
+    c.write("out.json", own.to_string().as_bytes());
+    let doc = &c.score(ANSWER_LAYOUT_ONLY)["documents"][0];
+    assert_eq!(doc["layout"]["text_pages_right"], 2);
 }
 
 /// 1쪽에 "chart", 2쪽에 "third"를 그리는 엔진의 답

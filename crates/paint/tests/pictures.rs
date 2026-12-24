@@ -5,11 +5,11 @@
 
 use doocom_fonts::Fonts;
 use doocom_geom::unit::HwpUnit;
-use doocom_layout::Layouter;
+use doocom_layout::{Layouter, Pages};
 use doocom_model::{
     document::{Document, PageSetup, Section},
     frame::{Area, Extent, Frame, Position, TextWrap},
-    object::{Crop, Object, Picture, Point, Shape, ShapeKind, Size},
+    object::{Crop, Equation, Object, Picture, Point, Shape, ShapeKind, Size},
     paragraph::{Control, ControlKind, Inline, Paragraph},
     resource::{Resource, ResourceData},
     source_token::SourceToken,
@@ -79,7 +79,8 @@ fn drawn(shape: Shape, data: ResourceData) -> impl Fn(usize, usize) -> [u8; 3] {
     drawn_by(&mut Painter::new(&Fonts::installed().unwrap()), shape, data)
 }
 
-fn drawn_by(painter: &mut Painter, shape: Shape, data: ResourceData) -> impl Fn(usize, usize) -> [u8; 3] + use<> {
+/// 쪽의 왼쪽 위에 한 변 8000의 개체를 놓은 쪽
+fn page_with(object: Object, data: &ResourceData) -> Pages {
     let side = Extent::Length(HwpUnit(8000));
     let corner = Position {
         area: Area::Paper,
@@ -99,7 +100,7 @@ fn drawn_by(painter: &mut Painter, shape: Shape, data: ResourceData) -> impl Fn(
             vertical: corner,
             ..Frame::default()
         })),
-        object: Some(Box::new(Object::Shape(shape))),
+        object: Some(Box::new(object)),
         setting: None,
     };
     let mut paragraph = Paragraph::new(ParaShapeId(0), StyleId(0), CharShapeId(0));
@@ -127,7 +128,11 @@ fn drawn_by(painter: &mut Painter, shape: Shape, data: ResourceData) -> impl Fn(
         ..Document::default()
     };
     let fonts = Fonts::installed().unwrap();
-    let pages = Layouter::new(StoredLayout::default(), fonts).layout(&document, None);
+    Layouter::new(StoredLayout::default(), fonts).layout(&document, None)
+}
+
+fn drawn_by(painter: &mut Painter, shape: Shape, data: ResourceData) -> impl Fn(usize, usize) -> [u8; 3] + use<> {
+    let pages = page_with(Object::Shape(shape), &data);
     let mut pixels = vec![255u8; SIDE * SIDE * 4];
     let space = CGColorSpace::new_device_rgb().unwrap();
     let info = CGImageAlphaInfo::PremultipliedLast.0;
@@ -273,4 +278,30 @@ fn 면을_그림으로_채운다() {
     let top = drawn(filled(1), new_picture());
     assert_ne!(top(60, 0), WHITE);
     assert_eq!(top(60, 40), WHITE);
+}
+
+#[test]
+fn 수식의_글자도_놓인_자리와_함께_나온다() {
+    let equation = Equation {
+        script: "a over b".into(),
+        size: HwpUnit(1000),
+        color: doocom_geom::color::Color::BLACK,
+        baseline: 50,
+        whole_line: false,
+        version: String::new(),
+        font: String::new(),
+    };
+    let data = new_picture();
+    let pages = page_with(Object::Equation(equation), &data);
+    let mut painter = Painter::new(&Fonts::installed().unwrap());
+    let own = painter.letters(pages.iter().next().unwrap(), &One(data));
+    let [above, below] = &own[..] else { panic!("{own:?}") };
+    // 분자는 분모의 위에 있고 둘 다 개체의 네모(0~8000) 안에 있다. 글자의 크기는 수식의 크기다.
+    assert_eq!((above.character, below.character), ('a', 'b'));
+    assert!(
+        0.0 < above.y && above.y + 500.0 < below.y && below.y < 8000.0,
+        "{own:?}"
+    );
+    assert!((above.size - 1000.0).abs() < 1.0, "{own:?}");
+    assert!(!above.in_picture);
 }

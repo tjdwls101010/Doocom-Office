@@ -1,8 +1,10 @@
 fn Painter::draw
 fn Painter::draw_drawing
+fn Painter::letters
 fn Painter::new
 fn Painter::pdf
 fn Painter::png
+struct Letter { character, x, y, size, in_picture }
 struct NoResources
 struct Painter
 trait Resources { data, stored }
