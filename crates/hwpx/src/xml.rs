@@ -2,9 +2,10 @@
 
 use crate::ReadError;
 use quick_xml::{
-    Reader,
+    NsReader, Reader,
     escape::unescape,
     events::{BytesStart, Event},
+    name::ResolveResult,
 };
 use std::ops::Range;
 
@@ -164,29 +165,69 @@ pub fn escape_text(text: &str, out: &mut String) {
     }
 }
 
+/// 여는 태그에 적힌 속성 하나
+struct RawAttribute<'a> {
+    name: &'a str,
+    /// 앞의 빈칸까지, 적힌 그대로
+    whole: &'a str,
+    value: Range<usize>,
+}
+
+fn raw_attributes(tag: &str) -> impl Iterator<Item = RawAttribute<'_>> {
+    let mut at = name_end(tag);
+    std::iter::from_fn(move || {
+        let equals = at + tag[at..].find('=')?;
+        let quote_at = equals + tag[equals..].find(['"', '\''])?;
+        let start = quote_at + 1;
+        let end = start + tag[start..].find(&tag[quote_at..start])?;
+        let whole = &tag[at..=end];
+        at = end + 1;
+        Some(RawAttribute {
+            name: whole[..equals - (end + 1 - whole.len())].trim(),
+            whole,
+            value: start..end,
+        })
+    })
+}
+
+fn name_end(tag: &str) -> usize {
+    let ends = |c: char| c.is_whitespace() || c == '>' || c == '/';
+    tag.find(ends).unwrap_or(tag.len())
+}
+
+/// 여는 태그에서 `known`이 아닌 속성들의 이름과, 적힌 그대로의 글
+pub fn other_attributes(tag: &str, known: &str) -> (Vec<String>, String) {
+    let others = raw_attributes(tag).filter(|attribute| attribute.name != known);
+    others
+        .map(|attribute| (attribute.name.to_owned(), attribute.whole))
+        .unzip()
+}
+
 /// 여는 태그의 글에서 속성 값 하나만 바꾼다. 나머지 글자는 빈칸과 따옴표까지 그대로다. 그 속성이 없으면 태그 이름 바로 뒤에 넣는다.
 pub fn with_attribute(tag: &str, name: &str, value: &str) -> String {
-    let bytes = tag.as_bytes();
-    let name_end = tag
-        .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
-        .unwrap_or(tag.len());
-    let mut at = name_end;
-    while at < bytes.len() {
-        let Some(equals) = tag[at..].find('=').map(|i| at + i) else {
-            break;
-        };
-        let key = tag[at..equals].trim();
-        let Some(quote_at) = tag[equals..].find(['"', '\'']).map(|i| equals + i) else {
-            break;
-        };
-        let quote = bytes[quote_at] as char;
-        let Some(close) = tag[quote_at + 1..].find(quote).map(|i| quote_at + 1 + i) else {
-            break;
-        };
-        if key == name {
-            return format!("{}{value}{}", &tag[..=quote_at], &tag[close..]);
-        }
-        at = close + 1;
+    if let Some(old) = raw_attributes(tag).find(|attribute| attribute.name == name) {
+        return format!("{}{value}{}", &tag[..old.value.start], &tag[old.value.end..]);
     }
-    format!("{} {name}=\"{value}\"{}", &tag[..name_end], &tag[name_end..])
+    let (before, after) = tag.split_at(name_end(tag));
+    format!("{before} {name}=\"{value}\"{after}")
+}
+
+/// 선언하지 않은 이름 공간 접두사를 쓴 요소나 속성이 있는가. 그런 XML은 한글이 열지 못한다.
+pub fn has_undeclared_prefix(text: &str) -> bool {
+    let mut reader = NsReader::from_str(text);
+    let unknown = |result: &ResolveResult| matches!(result, ResolveResult::Unknown(_));
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag) | Event::Empty(tag)) => {
+                let mut names = tag.attributes().flatten().map(|attribute| attribute.key);
+                if unknown(&reader.resolver().resolve_element(tag.name()).0)
+                    || names.any(|name| unknown(&reader.resolver().resolve_attribute(name).0))
+                {
+                    return true;
+                }
+            }
+            Ok(Event::Eof) | Err(_) => return false,
+            Ok(_) => {}
+        }
+    }
 }

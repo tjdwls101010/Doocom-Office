@@ -1,4 +1,4 @@
-use crate::xml::{Element, Node, escape_text, with_attribute};
+use crate::xml::{Element, Node, escape_text, other_attributes, with_attribute};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     paragraph::{
@@ -27,14 +27,17 @@ pub struct ParagraphSource {
     unmovable: Vec<String>,
     /// `run`과 줄 정보가 아닌 자식. 새로 쓸 때 줄 정보 앞에 그대로 둔다.
     extras: Vec<Range<usize>>,
+    pub extra_names: Vec<String>,
 }
 
 /// 컨트롤 하나의 원본
 #[derive(Debug)]
 pub struct InlineSource {
-    pub range: Range<usize>,
     pub name: String,
     place: Place,
+    range: Range<usize>,
+    /// `RunSpan`과 `TextSpan`이 덧붙이는 속성. 적힌 그대로다.
+    attributes: String,
 }
 
 /// 컨트롤이 `run` 안에서 놓이는 자리
@@ -45,6 +48,10 @@ enum Place {
     Ctrl,
     /// `<hp:t>` 안. 글의 흐름을 끊지 않는다.
     Text,
+    /// 우리가 모르는 속성이 붙은 `run`(변경 추적 번호 등)의 처음과 끝. 요소가 아니라 속성이지만, 영역처럼 다루어야 글을 고치고 나누어도 따라간다.
+    RunSpan,
+    /// 속성이 붙은 `<hp:t>`(글자 스타일 등)의 처음과 끝
+    TextSpan,
 }
 
 pub type InlineSources = HashMap<SourceToken, InlineSource>;
@@ -99,6 +106,9 @@ fn cell_positions(paragraph: &Paragraph) -> Vec<usize> {
 }
 
 struct Building<'a> {
+    /// 구역 파트의 글
+    xml: &'a str,
+    unmovable: Vec<String>,
     paragraph: Paragraph,
     shape: CharShapeId,
     tokens: &'a mut SourceTokens,
@@ -138,7 +148,10 @@ impl OpenPairs {
 impl Building<'_> {
     fn text(&mut self, text: &str) {
         let end = self.paragraph.len();
-        self.paragraph.insert_text(end, text, Some(self.shape));
+        let inserted = self.paragraph.insert_text(end, text, Some(self.shape));
+        if inserted < text.encode_utf16().count() {
+            self.unmovable.push("글에 담을 수 없는 글자".into());
+        }
     }
 
     fn inline(&mut self, inline: Inline) {
@@ -146,16 +159,20 @@ impl Building<'_> {
         self.paragraph.insert_inline(end, inline, Some(self.shape));
     }
 
-    fn control(&mut self, element: &Element, place: Place) {
+    fn source(&mut self, element: &Element, place: Place) -> SourceToken {
         let token = self.tokens.issue();
-        self.inlines.insert(
-            token,
-            InlineSource {
-                range: element.range.clone(),
-                name: element.name.clone(),
-                place,
-            },
-        );
+        let source = InlineSource {
+            name: element.name.clone(),
+            place,
+            range: element.range.clone(),
+            attributes: String::new(),
+        };
+        self.inlines.insert(token, source);
+        token
+    }
+
+    fn control(&mut self, element: &Element, place: Place) {
+        let token = self.source(element, place);
         let pair = self.open.pair(element, token);
         self.inline(Inline::Control(Arc::new(Control {
             kind: kind(&element.name),
@@ -164,10 +181,37 @@ impl Building<'_> {
         })));
     }
 
+    /// `known`이 아닌 속성이 붙은 요소면 `inside`가 읽는 내용의 앞뒤에 표시 한 쌍을 둔다.
+    fn span(&mut self, element: &Element, place: Place, known: &str, inside: impl FnOnce(&mut Self)) {
+        let (names, attributes) = other_attributes(&self.xml[element.open.clone()], known);
+        if names.is_empty() {
+            return inside(self);
+        }
+        let (begin, end) = (self.tokens.issue(), self.tokens.issue());
+        let mut mark = |own| {
+            let source = InlineSource {
+                name: format!("{}의 {}", element.name, names.join(", ")),
+                place,
+                range: element.range.clone(),
+                attributes: attributes.clone(),
+            };
+            self.inlines.insert(own, source);
+            Inline::Control(Arc::new(Control {
+                kind: ControlKind::Mark,
+                pair: Some(begin),
+                source: Some(own),
+            }))
+        };
+        let (first, last) = (mark(begin), mark(end));
+        self.inline(first);
+        inside(self);
+        self.inline(last);
+    }
+
     fn run(&mut self, run: &Element) {
         for element in run.elements() {
             match element.name.as_str() {
-                "t" => self.text_run(element),
+                "t" => self.span(element, Place::TextSpan, "", |building| building.text_run(element)),
                 "ctrl" => element.elements().for_each(|child| self.control(child, Place::Ctrl)),
                 _ => self.control(element, Place::Run),
             }
@@ -189,19 +233,30 @@ impl Building<'_> {
                 "fwSpace" => self.text("\u{2007}"),
                 // 한글은 하이픈의 이름을 이렇게 적는다.
                 "hypen" | "hyphen" => self.text("\u{ad}"),
-                "tab" => self.inline(Inline::Tab(Tab {
-                    width: HwpUnit(element.number("width")),
-                    leader: element.number("leader"),
-                    kind: element.number("type"),
-                })),
+                "tab" => {
+                    let plain = element.children.is_empty()
+                        && element
+                            .attributes
+                            .iter()
+                            .all(|(name, _)| matches!(&name[..], "width" | "leader" | "type"));
+                    let source = (!plain).then(|| self.source(element, Place::Text));
+                    self.inline(Inline::Tab(Tab {
+                        width: HwpUnit(element.number("width")),
+                        leader: element.number("leader"),
+                        kind: element.number("type"),
+                        source,
+                    }));
+                }
                 _ => self.control(element, Place::Text),
             }
         }
     }
 }
 
+/// `xml`은 이 문단이 든 구역 파트의 글이다.
 pub fn read(
     element: &Element,
+    xml: &str,
     tokens: &mut SourceTokens,
     inlines: &mut InlineSources,
     open: &mut OpenPairs,
@@ -214,6 +269,8 @@ pub fn read(
         runs.first().map_or(CharShapeId(0), shape),
     );
     let mut building = Building {
+        xml,
+        unmovable: vec![],
         paragraph,
         shape: CharShapeId(0),
         tokens,
@@ -222,9 +279,13 @@ pub fn read(
     };
     for run in &runs {
         building.shape = shape(run);
-        building.run(run);
+        building.span(run, Place::RunSpan, "charPrIDRef", |building| building.run(run));
     }
-    let mut paragraph = building.paragraph;
+    let Building {
+        mut paragraph,
+        unmovable,
+        ..
+    } = building;
     // 마지막 run의 모양이 문단 끝 표시의 모양이다. 빈 run도 이 때문에 있다.
     if let Some(last) = runs.last() {
         paragraph.set_end_shape(shape(last));
@@ -236,19 +297,10 @@ pub fn read(
     };
     paragraph.source = Some(tokens.issue());
 
-    let mut unmovable = vec![];
-    for run in &runs {
-        let unknown = run.attributes.iter().filter(|(name, _)| name != "charPrIDRef");
-        unmovable.extend(unknown.map(|(name, value)| format!("run의 {name}=\"{value}\"")));
-        let texts = run.elements().filter(|e| e.name == "t");
-        unmovable.extend(
-            texts
-                .flat_map(|t| &t.attributes)
-                .map(|(name, value)| format!("t의 {name}=\"{value}\"")),
-        );
-    }
     let known = |name: &str| name == "run" || name == "linesegarray";
     let lines = element.child("linesegarray");
+    let extras = element.elements().filter(|e| !known(&e.name));
+    let (extra_names, extras) = extras.map(|e| (e.name.clone(), e.range.clone())).unzip();
     ParagraphSource {
         lines: lines.and_then(|lines| read_lines(lines, &paragraph)),
         paragraph: Arc::new(paragraph),
@@ -256,11 +308,8 @@ pub fn read(
         open: element.open.clone(),
         lines_range: lines.map(|lines| lines.range.clone()),
         unmovable,
-        extras: element
-            .elements()
-            .filter(|e| !known(&e.name))
-            .map(|e| e.range.clone())
-            .collect(),
+        extras,
+        extra_names,
     }
 }
 
@@ -307,6 +356,7 @@ pub fn rewrite(
     source: Option<(&ParagraphSource, &str)>,
     fragment: &dyn Fn(SourceToken) -> Option<(InlineSourceRef, String)>,
     prefix: &str,
+    open: &mut OpenSpans,
 ) -> Written {
     let mut out = Written::default();
     match source {
@@ -327,7 +377,7 @@ pub fn rewrite(
             );
         }
     }
-    write_runs(paragraph, fragment, prefix, &mut out);
+    write_runs(paragraph, fragment, prefix, open, &mut out);
     if let Some((source, text)) = source {
         source
             .extras
@@ -378,73 +428,182 @@ impl InlineSource {
     pub fn place(&self) -> InlineSourceRef {
         InlineSourceRef(self.place)
     }
+
+    /// 새로 쓰는 문단에 옮겨 적을 글. `text`는 이것이 온 구역의 원본이다.
+    pub fn fragment(&self, text: &str) -> String {
+        match self.place {
+            Place::RunSpan | Place::TextSpan => self.attributes.clone(),
+            Place::Run | Place::Ctrl | Place::Text => text[self.range.clone()].to_owned(),
+        }
+    }
+}
+
+/// 시작했지만 아직 끝나지 않은 영역들의 이름표와 자리와 속성. 영역 가운데서 문단을 나누면 다음 문단으로 이어진다.
+#[derive(Default)]
+pub struct OpenSpans(Vec<(SourceToken, Place, String)>);
+
+/// `run`과 `t`를 필요할 때만 열고 닫는다. 열려 있는 영역의 속성이 달라지면 새로 연다.
+struct Runs<'a> {
+    xml: &'a mut String,
+    prefix: &'a str,
+    spans: &'a mut OpenSpans,
+    shape: u32,
+    /// 열려 있는 `run`과 `t`의 덧붙은 속성
+    run: Option<String>,
+    text: Option<String>,
+    /// 지금 글자 모양으로 `run`을 하나라도 적었는가
+    written: bool,
+}
+
+impl Runs<'_> {
+    fn attributes(&self, place: Place) -> String {
+        let own = self.spans.0.iter().filter(|span| span.1 == place);
+        own.map(|span| &span.2[..]).collect()
+    }
+
+    fn enter_run(&mut self) {
+        let attributes = self.attributes(Place::RunSpan);
+        if self.run.as_ref() != Some(&attributes) {
+            self.leave_run();
+            let _ = write!(
+                self.xml,
+                r#"<{}run charPrIDRef="{}"{attributes}>"#,
+                self.prefix, self.shape
+            );
+            self.run = Some(attributes);
+            self.written = true;
+        }
+    }
+
+    fn enter_text(&mut self) {
+        self.enter_run();
+        let attributes = self.attributes(Place::TextSpan);
+        if self.text.as_ref() != Some(&attributes) {
+            self.leave_text();
+            let _ = write!(self.xml, "<{}t{attributes}>", self.prefix);
+            self.text = Some(attributes);
+        }
+    }
+
+    fn leave_text(&mut self) {
+        if self.text.take().is_some() {
+            let _ = write!(self.xml, "</{}t>", self.prefix);
+        }
+    }
+
+    fn leave_run(&mut self) {
+        self.leave_text();
+        if self.run.take().is_some() {
+            let _ = write!(self.xml, "</{}run>", self.prefix);
+        }
+    }
+
+    /// 영역의 처음이나 끝. 글이 없는 영역도 사라지지 않게, 끝날 때는 한 번이라도 연다.
+    fn mark(&mut self, control: &Control, place: Place, attributes: String) {
+        let Some(pair) = control.pair else { return };
+        if control.source == Some(pair) {
+            self.spans.0.push((pair, place, attributes));
+        } else if let Some(at) = self.spans.0.iter().rposition(|span| span.0 == pair) {
+            let on_run = place == Place::RunSpan;
+            if on_run {
+                self.enter_run()
+            } else {
+                self.enter_text()
+            }
+            self.spans.0.remove(at);
+            if on_run { self.leave_run() } else { self.leave_text() }
+        }
+    }
 }
 
 fn write_runs(
     paragraph: &Paragraph,
     fragment: &dyn Fn(SourceToken) -> Option<(InlineSourceRef, String)>,
     prefix: &str,
+    open: &mut OpenSpans,
     out: &mut Written,
 ) {
     let mut inlines = paragraph.inlines().iter();
+    let mut runs = Runs {
+        xml: &mut out.xml,
+        prefix,
+        spans: open,
+        shape: 0,
+        run: None,
+        text: None,
+        written: false,
+    };
     for (index, run) in paragraph.shapes().iter().enumerate() {
-        let end = paragraph
-            .shapes()
-            .get(index + 1)
-            .map_or(paragraph.len(), |next| next.start);
-        let _ = write!(out.xml, r#"<{prefix}run charPrIDRef="{}">"#, run.shape.0);
-        let mut in_text = false;
-        let mut text_mode = |on: bool, xml: &mut String| {
-            if on != in_text {
-                let _ = write!(xml, "<{}{prefix}t>", if on { "" } else { "/" });
-                in_text = on;
-            }
-        };
+        let next = paragraph.shapes().get(index + 1);
+        let end = next.map_or(paragraph.len(), |next| next.start);
+        runs.leave_run();
+        (runs.shape, runs.written) = (run.shape.0, false);
         let units = &paragraph.units()[run.start..end];
         let mut at = 0;
         while at < units.len() {
             let plain = units[at..].iter().take_while(|unit| !is_special(**unit)).count();
             if plain > 0 {
-                text_mode(true, &mut out.xml);
-                escape_text(&String::from_utf16_lossy(&units[at..at + plain]), &mut out.xml);
+                runs.enter_text();
+                escape_text(&String::from_utf16_lossy(&units[at..at + plain]), runs.xml);
                 at += plain;
                 continue;
             }
             let unit = units[at];
             at += 1;
-            if unit != OBJECT {
-                text_mode(true, &mut out.xml);
+            let element = match unit {
+                LINE_BREAK => Some("lineBreak"),
+                NO_BREAK_SPACE => Some("nbSpace"),
+                FIXED_SPACE => Some("fwSpace"),
+                HYPHEN => Some("hypen"),
+                _ => None,
+            };
+            if let Some(name) = element {
+                runs.enter_text();
+                let _ = write!(runs.xml, "<{prefix}{name}/>");
+                continue;
             }
-            match unit {
-                LINE_BREAK => _ = write!(out.xml, "<{prefix}lineBreak/>"),
-                NO_BREAK_SPACE => _ = write!(out.xml, "<{prefix}nbSpace/>"),
-                FIXED_SPACE => _ = write!(out.xml, "<{prefix}fwSpace/>"),
-                HYPHEN => _ = write!(out.xml, "<{prefix}hypen/>"),
-                _ => match inlines.next() {
-                    Some(Inline::Tab(tab)) => {
-                        let (width, leader, kind) = (tab.width.0, tab.leader, tab.kind);
-                        let _ = write!(
-                            out.xml,
-                            r#"<{prefix}tab width="{width}" leader="{leader}" type="{kind}"/>"#
-                        );
+            match inlines.next() {
+                Some(Inline::Tab(tab)) => {
+                    runs.enter_text();
+                    let (width, leader, kind) = (tab.width.0, tab.leader, tab.kind);
+                    match tab.source.and_then(fragment) {
+                        Some((_, own)) => runs.xml.push_str(&own),
+                        None => {
+                            _ = write!(
+                                runs.xml,
+                                r#"<{prefix}tab width="{width}" leader="{leader}" type="{kind}"/>"#
+                            )
+                        }
                     }
-                    Some(Inline::Control(control)) => match control.source.and_then(fragment) {
-                        Some((InlineSourceRef(place), xml)) => {
-                            text_mode(place == Place::Text, &mut out.xml);
-                            match place {
-                                Place::Ctrl => _ = write!(out.xml, "<{prefix}ctrl>{xml}</{prefix}ctrl>"),
-                                Place::Run | Place::Text => out.xml.push_str(&xml),
+                }
+                Some(Inline::Control(control)) => match control.source.and_then(fragment) {
+                    Some((InlineSourceRef(place), own)) => match place {
+                        Place::RunSpan | Place::TextSpan => runs.mark(control, place, own),
+                        Place::Text => {
+                            runs.enter_text();
+                            runs.xml.push_str(&own);
+                        }
+                        Place::Run | Place::Ctrl => {
+                            runs.enter_run();
+                            runs.leave_text();
+                            if place == Place::Ctrl {
+                                let _ = write!(runs.xml, "<{prefix}ctrl>{own}</{prefix}ctrl>");
+                            } else {
+                                runs.xml.push_str(&own);
                             }
                         }
-                        None => out.lost.push(format!("원본이 없는 컨트롤 {:?}", control.kind)),
                     },
-                    None => {}
+                    None => out.lost.push(format!("원본이 없는 컨트롤 {:?}", control.kind)),
                 },
+                None => {}
             }
         }
-        text_mode(false, &mut out.xml);
-        let _ = write!(out.xml, "</{prefix}run>");
+        // 글자가 없는 모양도 문단 끝 표시의 모양이라 빈 `run`으로 남긴다.
+        if !runs.written {
+            runs.enter_run();
+        }
     }
+    runs.leave_run();
 }
 
 fn is_special(unit: u16) -> bool {

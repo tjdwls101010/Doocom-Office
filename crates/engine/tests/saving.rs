@@ -231,7 +231,8 @@ fn 링크를_저장하면_링크가_가리키는_파일이_바뀐다() {
 
 #[test]
 fn 잃는_것이_있으면_알리고_멈춘다() {
-    let body = r#"<hp:t charStyleIDRef="3">가나</hp:t>"#;
+    // 모델이 컨트롤의 자리로 쓰는 글자라 글로는 담지 못한다.
+    let body = "<hp:t>가\u{fffc}나</hp:t>";
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("a.hwpx");
     fs::write(&path, hwpx(&[("<hp:t>가</hp:t>", &[]), (body, &[])])).unwrap();
@@ -243,7 +244,7 @@ fn 잃는_것이_있으면_알리고_멈춘다() {
     let Err(SaveError::WouldLose(lost)) = session.save(false) else {
         panic!("알리지 않고 저장했다")
     };
-    assert!(lost[0].contains("charStyleIDRef"), "{lost:?}");
+    assert!(lost[0].contains("담을 수 없는 글자"), "{lost:?}");
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(session.save(true).unwrap().lost, lost);
 }

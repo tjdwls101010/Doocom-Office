@@ -1,8 +1,8 @@
 use crate::{
     ReadError, WriteError, header,
     package::{Package, TEXT_LIMIT},
-    paragraph::{self, InlineSources, OpenPairs, ParagraphSource},
-    xml::{ELEMENT_LIMIT, Element, parse},
+    paragraph::{self, InlineSources, OpenPairs, OpenSpans, ParagraphSource},
+    xml::{ELEMENT_LIMIT, Element, has_undeclared_prefix, parse},
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -12,6 +12,7 @@ use doocom_model::{
     save::{Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
+    style::Styles,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -35,6 +36,9 @@ pub struct Opened {
 #[derive(Debug)]
 pub struct Source {
     package: Package,
+    styles: Arc<Styles>,
+    /// 문서 순서대로
+    order: Vec<SourceToken>,
     sections: HashMap<SourceToken, SectionSource>,
     paragraphs: HashMap<SourceToken, ParagraphSource>,
     inlines: InlineSources,
@@ -47,6 +51,7 @@ pub struct Source {
 #[derive(Debug)]
 struct SectionSource {
     part: String,
+    page: PageSetup,
     text: String,
     /// 문단 요소의 이름 공간 접두사. `hp:`처럼 쌍점까지다.
     prefix: String,
@@ -75,11 +80,13 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         .for_each(|name| inventory.add(format!("파트 {name}")));
     let mut document = Document {
         sections: vec![],
-        styles,
+        styles: styles.clone(),
     };
     let mut lines = HashMap::new();
     let mut source = Source {
         package,
+        styles,
+        order: vec![],
         sections: HashMap::new(),
         paragraphs: HashMap::new(),
         inlines: HashMap::new(),
@@ -95,8 +102,10 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         let mut paragraphs = vec![];
         let bodies: Vec<&Element> = root.elements().filter(|e| e.name == "p").collect();
         for (at, element) in bodies.iter().enumerate() {
-            let read = paragraph::read(element, &mut tokens, &mut inlines, &mut open);
+            let read = paragraph::read(element, &text, &mut tokens, &mut inlines, &mut open);
             let paragraph = read.paragraph.clone();
+            let extras = read.extra_names.iter();
+            extras.for_each(|name| inventory.add(format!("문단의 {name}")));
             if let Some(own) = paragraph.source {
                 if let Some(stored) = &read.lines {
                     lines.insert(own, stored.clone());
@@ -118,14 +127,15 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
             source.homes.insert(own, token);
             source.inlines.insert(own, inline);
         }
+        let page = page_setup(&root);
         document.sections.push(Arc::new(Section {
-            page: page_setup(&root),
+            page,
             paragraphs,
             source: Some(token),
         }));
-        source
-            .sections
-            .insert(token, section_source(part, text, &bodies, &root));
+        let own = section_source(part, page, text, &bodies, &root);
+        source.sections.insert(token, own);
+        source.order.push(token);
     }
     let stored_layout = StoredLayout {
         opened: document.clone(),
@@ -172,7 +182,13 @@ fn is_section(name: &str) -> bool {
     digits.is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn section_source(part: String, text: String, paragraphs: &[&Element], root: &Element) -> SectionSource {
+fn section_source(
+    part: String,
+    page: PageSetup,
+    text: String,
+    paragraphs: &[&Element],
+    root: &Element,
+) -> SectionSource {
     // 문단이 없는 구역이면 여는 태그 바로 뒤가 본문 자리다.
     let start = paragraphs.first().map_or(root.open.end, |p| p.range.start);
     let end = paragraphs.last().map_or(start, |p| p.range.end);
@@ -187,6 +203,7 @@ fn section_source(part: String, text: String, paragraphs: &[&Element], root: &El
         .map_or(String::new(), |(prefix, _)| format!("{prefix}:"));
     SectionSource {
         part,
+        page,
         text,
         prefix,
         body: start..end,
@@ -228,20 +245,32 @@ pub fn write(
     source: &Source,
     inventory: &Inventory,
 ) -> Result<(Vec<u8>, SaveReport), WriteError> {
+    let owns = document.sections.iter().map(|section| {
+        let token = section.source.filter(|token| source.sections.contains_key(token));
+        token.ok_or(WriteError::NoSource)
+    });
+    if owns.collect::<Result<Vec<_>, _>>()? != source.order {
+        return Err(WriteError::SectionsMoved);
+    }
+
     let mut report = SaveReport::default();
+    if document.styles != source.styles {
+        report.lost.push("바뀐 모양 표".into());
+    }
     let mut changed = vec![];
     let mut alive = HashSet::new();
-    for (index, section) in document.sections.iter().enumerate() {
-        let own = section
-            .source
-            .and_then(|token| source.sections.get(&token))
-            .ok_or(WriteError::NoSource)?;
+    for (index, (section, token)) in document.sections.iter().zip(&source.order).enumerate() {
+        let own = &source.sections[token];
+        if section.page != own.page {
+            report.lost.push(format!("구역 {}: 바뀐 편집 용지", index + 1));
+        }
+        let mut open = OpenSpans::default();
         let mut xml = own.text[..own.body.start].to_owned();
         for (at, paragraph) in section.paragraphs.iter().enumerate() {
             alive.extend(tokens(paragraph));
             let path = ParagraphPath::body(index, at);
             let lines = settled.lines.get(&path).map(|lines| &lines[..]);
-            xml.push_str(&source.paragraph_xml(paragraph, &path, lines, own, &mut report));
+            xml.push_str(&source.paragraph_xml(paragraph, &path, lines, own, &mut open, &mut report));
             if at + 1 < section.paragraphs.len() {
                 xml.push_str(
                     paragraph
@@ -253,6 +282,13 @@ pub fn write(
         }
         xml.push_str(&own.text[own.body.end..]);
         if xml != own.text {
+            // 한글의 파일은 이름 공간을 모두 뿌리에 선언한다. 다른 프로그램이 문단 안에서 선언한 것은 조각만 옮기면 떨어져 나가므로, 열리지 않는 파일을 만드느니 멈춘다.
+            if has_undeclared_prefix(&xml) && !has_undeclared_prefix(&own.text) {
+                return Err(WriteError::Package(format!(
+                    "{}에 이름 공간이 선언되지 않은 요소가 생긴다",
+                    own.part
+                )));
+            }
             changed.push((own.part.clone(), xml));
         }
     }
@@ -272,6 +308,7 @@ impl Source {
         path: &ParagraphPath,
         lines: Option<&[Line]>,
         home: &SectionSource,
+        open: &mut OpenSpans,
         report: &mut SaveReport,
     ) -> String {
         let original = paragraph.source.and_then(|token| {
@@ -282,6 +319,7 @@ impl Source {
         if let Some((source, text)) = original
             && (Arc::ptr_eq(&source.paragraph, paragraph) || source.paragraph == *paragraph)
         {
+            *open = OpenSpans::default();
             if lines.is_none() || lines == source.lines.as_deref() {
                 report.preserved += 1;
                 return text[source.range.clone()].to_owned();
@@ -292,9 +330,9 @@ impl Source {
         let fragment = |token: SourceToken| {
             let inline = self.inlines.get(&token)?;
             let text = &self.sections.get(self.homes.get(&token)?)?.text;
-            Some((inline.place(), text[inline.range.clone()].to_owned()))
+            Some((inline.place(), inline.fragment(text)))
         };
-        let written = paragraph::rewrite(paragraph, lines, original, &fragment, &home.prefix);
+        let written = paragraph::rewrite(paragraph, lines, original, &fragment, &home.prefix, open);
         report
             .lost
             .extend(written.lost.into_iter().map(|what| format!("{place}: {what}")));
@@ -306,7 +344,7 @@ impl Source {
 fn tokens(paragraph: &Paragraph) -> impl Iterator<Item = SourceToken> {
     paragraph.inlines().iter().filter_map(|inline| match inline {
         Inline::Control(control) => control.source,
-        Inline::Tab(_) => None,
+        Inline::Tab(tab) => tab.source,
     })
 }
 

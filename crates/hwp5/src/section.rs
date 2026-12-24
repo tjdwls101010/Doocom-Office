@@ -2,7 +2,7 @@ use crate::{
     ReadError, WriteError,
     container::{Container, Stream},
     docinfo,
-    paragraph::{self, HEADER_LENGTH, InlineSources, ParagraphSource, Reading, Rewriting},
+    paragraph::{self, HEADER_LENGTH, InlineSources, ParagraphSource, Reading, Rewriting, TabRests},
     ranges::{Ranges, Span},
     record::{self, LIST_HEADER, MEMO_LIST, PAGE_DEF, PARA_HEADER, Record, words},
 };
@@ -46,6 +46,7 @@ pub struct Source {
     sections: HashMap<SourceToken, SectionSource>,
     paragraphs: HashMap<SourceToken, ParagraphSource>,
     inlines: InlineSources,
+    tabs: TabRests,
     ranges: Ranges,
     /// 문단과 컨트롤이 어느 구역에서 왔는지
     homes: HashMap<SourceToken, SourceToken>,
@@ -87,6 +88,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         sections: HashMap::new(),
         paragraphs: HashMap::new(),
         inlines: HashMap::new(),
+        tabs: TabRests::new(),
         ranges: Ranges::default(),
         homes: HashMap::new(),
     };
@@ -100,6 +102,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         let mut reading = Reading {
             tokens: &mut tokens,
             inlines: &mut inlines,
+            tabs: &mut source.tabs,
             ranges: &mut source.ranges,
             fields: vec![],
             limit: &mut limit,
@@ -364,6 +367,7 @@ impl Source {
         let rewriting = Rewriting {
             source: original.zip(stream),
             fragment: &fragment,
+            tabs: &self.tabs,
             ranges: &self.ranges,
             spans,
             lines,

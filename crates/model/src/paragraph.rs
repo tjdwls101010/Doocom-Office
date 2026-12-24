@@ -60,6 +60,8 @@ pub struct Tab {
     pub width: HwpUnit,
     pub leader: u8,
     pub kind: u8,
+    /// 위의 셋으로 나타내지 못하는 값이 원본에 있으면 그 이름표. 셋 가운데 하나를 바꾸면 비워야 한다.
+    pub source: Option<SourceToken>,
 }
 
 /// 글자가 아닌 것. 지금은 무엇인지만 알고 내용은 원본에 둔다.
