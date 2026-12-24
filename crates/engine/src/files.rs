@@ -108,8 +108,9 @@ pub fn revision(bytes: &[u8]) -> String {
 /// 저장한 바이트를 다시 읽은 문서가 저장하려던 문서와 같은 뜻인가. 다르면 무엇이 다른지 말한다.
 pub fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
     let saved = load(bytes).map_err(|error| error.to_string())?.document;
+    let own = |document: &Document| -> Vec<usize> { document.sections.iter().map(|s| s.paragraphs.len()).collect() };
     let count = |document: &Document| document.every_paragraph().count();
-    if saved.sections.len() != expected.sections.len() || count(&saved) != count(expected) {
+    if own(&saved) != own(expected) || count(&saved) != count(expected) {
         return Err("구역이나 문단의 수가 다르다".into());
     }
     for ((_, saved), (path, expected)) in saved.every_paragraph().zip(expected.every_paragraph()) {

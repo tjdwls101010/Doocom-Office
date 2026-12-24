@@ -65,6 +65,8 @@ fn 컨트롤_안의_주소도_글로_적고_다시_읽으면_같다() {
         "s1/p2/t1/r1c1/r1c1/p1",
         "s1/p2@1/t1/r1c1/p1",
         "s1/p2/t1/r1c1/p1/",
+        "s01/p1",
+        "s1/p1@01",
     ] {
         let error = wrong.parse::<Address>().unwrap_err().to_string();
         assert!(error.contains("r2c3"), "{wrong}: {error}");
@@ -187,6 +189,7 @@ fn 틀린_칸_주소와_칸을_넘는_지우기는_이유를_말한다() {
         ("s1/p3/n1/caption/p1", "캡션"),
         ("s1/p3/n1/r1c1/p1", "표가 아니다"),
         ("s1/p3/n1/b2/p1", "1개"),
+        ("s1/p2/t1/r2c2/p1/o1/b2/p1", "1개"),
         ("s1/p2/t1/r2c1/p1@9", "2글자까지"),
     ] {
         let error = insert(&mut session, at, "a").unwrap_err().to_string();
@@ -248,4 +251,56 @@ fn 칸을_고쳐_저장하면_그_칸의_글만_바뀐다() {
     assert_eq!(section(&saved), section(&nested_bytes()).replace("하나", "하나!"));
     let folder = tempfile::tempdir().unwrap();
     session.save_as(&folder.path().join("칸.hwpx"), false, false).unwrap();
+}
+
+/// 글을 지워도 각주는 남는다. 남은 각주를 가리키던 주소는 옮겨 간 자리에서도 그 각주다.
+#[test]
+fn 지운_글_사이에_남은_각주는_뒤_명령이_고칠_수_있다() {
+    let note =
+        |body: &str| NOTE.replace("각주", body).replace("<hp:t>주</hp:t>", "<hp:t>앞</hp:t>") + "<hp:t>뒤</hp:t>";
+    let (one, two) = (note("하나"), note("둘"));
+    let bytes = hwpx(&[
+        ("<hp:t>처음</hp:t>", &[]),
+        (&one, &[]),
+        (&two, &[]),
+        ("<hp:t>끝</hp:t>", &[]),
+    ]);
+    let run = |ops: serde_json::Value| {
+        let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+        let script = json!({ "rev": session.revision(), "ops": ops });
+        let outcome = session.run_script(serde_json::from_value(script).unwrap());
+        let changed = outcome.map(|outcome| outcome.changed.iter().map(ToString::to_string).collect::<Vec<_>>());
+        (changed.unwrap(), every_text(&session))
+    };
+    let op = |name: &str, with: serde_json::Value| json!({ "do": name, "with": with });
+    let within = op("text.delete", json!({ "from": "s1/p2", "to": "s1/p2" }));
+    let edit = op("text.insert", json!({ "at": "s1/p2/n1/p1", "text": "!" }));
+    let expected = (
+        vec!["s1/p2".to_owned(), "s1/p2/n1/p1".to_owned()],
+        ["처음", "", "하나!", "앞뒤", "둘", "끝"].map(str::to_owned).to_vec(),
+    );
+    assert_eq!(run(json!([within, edit])), expected);
+    assert_eq!(
+        run(json!([edit, within])),
+        expected,
+        "먼저 고친 각주도 바뀐 것으로 알린다"
+    );
+
+    let across = op("text.delete", json!({ "from": "s1/p2@1", "to": "s1/p4@0" }));
+    let edit = op("text.insert", json!({ "at": "s1/p3/n1/p1", "text": "!" }));
+    let (changed, texts) = run(json!([across, edit]));
+    assert_eq!(texts, ["처음", "앞끝", "하나", "둘!"]);
+    assert_eq!(changed, ["s1/p2", "s1/p2/n2/p1"]);
+}
+
+/// 칸이 아닌 글이 표 안에 먼저 있으면 칸의 순번과 글의 순번이 어긋난다. 그런 표는 순번으로만 부른다.
+#[test]
+fn 칸과_글의_짝이_맞지_않는_표는_자리로_부르지_않는다() {
+    let extra = r#"<hp:extra><hp:subList><hp:p id="8" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>기타</hp:t></hp:run></hp:p></hp:subList></hp:extra><hp:tr>"#;
+    let odd = GRID.replacen("<hp:tr>", extra, 1);
+    let mut session = Session::from_bytes(&hwpx(&[(&odd, &[])]), fonts()).unwrap();
+    let error = insert(&mut session, "s1/p1/t1/r1c1/p1", "!").unwrap_err().to_string();
+    assert!(error.contains("b1에서 b5"), "{error}");
+    insert(&mut session, "s1/p1/t1/b2/p1", "!").unwrap();
+    assert_eq!(every_text(&session)[1..3], ["기타", "제목!"]);
 }

@@ -2,7 +2,7 @@
 
 use doocom_model::{
     document::Document,
-    paragraph::{Inline, Paragraph, has_inline},
+    paragraph::{Control, Inline, Paragraph, has_inline},
     position::{ParagraphPath, Position},
     step::Step,
     style::CharShapeId,
@@ -102,26 +102,39 @@ impl Draft {
     pub fn delete(&mut self, from: &Position, to: &Position) -> Position {
         let kept = self.controls_to_keep(from, to);
         let begins = self.begins_at(from);
-        let inside = kept.iter().take_while(|inline| begins.contains(inline)).count();
-        self.delete_all(from, to);
-        if let Some(list) = self.list(&from.path)
-            && !kept.is_empty()
-        {
-            let paragraph = Arc::make_mut(&mut list[from.path.index()]);
-            let inserted = kept.len();
-            for (at, inline) in (from.offset..).zip(kept) {
-                paragraph.insert_inline(at, inline, None);
+        let inside = kept.iter().take_while(|(_, inline)| begins.contains(inline)).count();
+        let (first, last) = (from.path.index(), to.path.index());
+        let mut below = 0;
+        // 남길 것은 제자리에 두고 그 사이의 글만 지운다. 통째로 지우고 다시 넣으면 그 안의 글을 가리키던 주소가 지워진 것이 된다.
+        for index in (first..=last).rev() {
+            let path = from.path.with_index(index);
+            let own = kept.iter().filter(|(at, _)| at.path == path);
+            let own: Vec<usize> = own.map(|(at, _)| at.offset).collect();
+            if index != first && index != last && own.is_empty() {
+                self.remove(&path);
+                continue;
             }
-            self.steps.push(Step::Text {
-                path: from.path.clone(),
-                at: from.offset,
-                removed: 0,
-                inserted,
-            });
+            let start = if index == first { from.offset } else { 0 };
+            let length = self.paragraph(&path).map_or(0, |paragraph| paragraph.len());
+            let mut stop = if index == last { to.offset } else { length };
+            for at in own.into_iter().rev() {
+                self.replace(&path, at + 1..stop, "", None);
+                stop = at;
+            }
+            self.replace(&path, start..stop, "", None);
+            below += usize::from(index != first);
         }
+        (0..below).for_each(|_| self.join_next(&from.path));
         Position {
             path: from.path.clone(),
             offset: from.offset + inside,
+        }
+    }
+
+    fn remove(&mut self, path: &ParagraphPath) {
+        if let Some(list) = self.list(path) {
+            list.remove(path.index());
+            self.steps.push(Step::Remove { path: path.clone() });
         }
     }
 
@@ -137,7 +150,7 @@ impl Draft {
         inlines.take(count).take_while(begins).cloned().collect()
     }
 
-    fn controls_to_keep(&self, from: &Position, to: &Position) -> Vec<Inline> {
+    fn controls_to_keep(&self, from: &Position, to: &Position) -> Vec<(Position, Inline)> {
         let mut inside = vec![];
         for index in from.path.index()..=to.path.index() {
             let path = from.path.with_index(index);
@@ -146,39 +159,21 @@ impl Draft {
             };
             let start = if path == from.path { from.offset } else { 0 };
             let end = if path == to.path { to.offset } else { paragraph.len() };
-            let own = &paragraph.inlines()[paragraph.inline_index(start)..paragraph.inline_index(end)];
-            inside.extend(
-                own.iter()
-                    .filter(|inline| matches!(inline, Inline::Control(_)))
-                    .cloned(),
-            );
+            let own = paragraph.controls().filter(|(at, _)| (start..end).contains(at));
+            inside.extend(own.map(|(offset, control)| {
+                let at = Position {
+                    path: path.clone(),
+                    offset,
+                };
+                (at, control.clone())
+            }));
         }
-        let pair = |inline: &Inline| match inline {
-            Inline::Control(control) => control.pair,
-            Inline::Tab(_) => None,
+        let is_whole = |control: &Control| {
+            control.pair.is_some() && inside.iter().filter(|(_, other)| other.pair == control.pair).count() == 2
         };
-        let is_whole = |inline: &&Inline| {
-            pair(inline).is_some_and(|own| inside.iter().filter(|other| pair(other) == Some(own)).count() == 2)
-        };
-        inside.iter().filter(|inline| !is_whole(inline)).cloned().collect()
-    }
-
-    fn delete_all(&mut self, from: &Position, to: &Position) {
-        if from.path == to.path {
-            self.replace(&from.path, from.offset..to.offset, "", None);
-            return;
-        }
-        let length = |draft: &Draft, path: &ParagraphPath| draft.paragraph(path).map_or(0, |p| p.len());
-        self.replace(&from.path, from.offset..length(self, &from.path), "", None);
-        let below = from.path.with_index(from.path.index() + 1);
-        for _ in below.index()..to.path.index() {
-            if let Some(list) = self.list(&below) {
-                list.remove(below.index());
-                self.steps.push(Step::Remove { path: below.clone() });
-            }
-        }
-        self.replace(&below, 0..to.offset, "", None);
-        self.join_next(&from.path);
+        let kept = inside.iter().filter(|(_, control)| !is_whole(control));
+        kept.map(|(at, control)| (at.clone(), Inline::Control(control.clone())))
+            .collect()
     }
 }
 

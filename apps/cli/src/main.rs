@@ -166,10 +166,11 @@ fn inspect(
         summary["next"] = json!("doocom inspect FILE --part text");
         return Ok(summary);
     }
-    let (from, limit) = if at.is_some() { (at, 1) } else { (cursor, limit) };
+    let only = at.is_some();
+    let (from, limit) = if only { (at, 1) } else { (cursor, limit) };
     let text = session.text(from.as_ref(), limit, query.as_deref());
     let mut text = output::value(text.map_err(|error| Failure::run(error.to_string()))?)?;
-    if limit == 1 && part.is_none() && query.is_none() {
+    if only {
         // --at은 한 문단만 보는 것이라 이어 읽을 곳이 없다.
         text["next"] = Value::Null;
     }

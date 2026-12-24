@@ -127,13 +127,17 @@ impl Inside {
                 })?;
                 let cell = u16::try_from(row).ok().zip(u16::try_from(column).ok());
                 cell.and_then(|(row, column)| table.cell_at(row, column))
+                    .filter(|list| *list < count)
                     .ok_or_else(|| size.unwrap_or_default())
             }
             Some(Place::List(list)) if list < count => Ok(list),
             Some(Place::Caption) => first_caption(control).ok_or_else(|| "캡션이 없다".into()),
             None if count > 0 && place_of(control, 0).is_none() => Ok(0),
             None if size.is_some() => Err(format!("표의 칸을 r2c3처럼 적는다. {}", size.unwrap_or_default())),
-            _ => Err(format!("그 안의 글은 {count}개다")),
+            _ => {
+                let caption = first_caption(control).map_or("", |_| ". 캡션은 `caption`으로 부른다");
+                Err(format!("그 안의 글은 {count}개다{caption}"))
+            }
         }
     }
 }
@@ -265,12 +269,10 @@ fn ordinal(part: &str, letter: char) -> Option<usize> {
     number(part.strip_prefix(letter)?)?.checked_sub(1)
 }
 
+/// `parse`는 "+5"와 "05"도 받는다. 한 곳을 부르는 글이 여럿이 되지 않게 우리가 적는 꼴만 받는다.
 fn number(text: &str) -> Option<usize> {
-    // `parse`는 "+5"도 받는다.
-    text.bytes()
-        .all(|byte| byte.is_ascii_digit())
-        .then(|| text.parse().ok())
-        .flatten()
+    let number: usize = text.parse().ok()?;
+    (number.to_string() == text).then_some(number)
 }
 
 impl TryFrom<String> for Address {

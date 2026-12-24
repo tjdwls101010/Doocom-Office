@@ -130,11 +130,13 @@ fn 긴_문서는_잘라서_주고_이어_읽을_곳을_알려_준다() {
         (&rest["paragraphs"][0]["text"], &rest["next"]),
         (&json!("셋째 문단"), &Value::Null)
     );
-    let (_, one) = f.doocom(&["inspect", "a.hwpx", "--at", "s1/p1"], "");
-    assert_eq!(
-        (one["paragraphs"].as_array().unwrap().len(), &one["next"]),
-        (1, &Value::Null)
-    );
+    for part in [&[][..], &["--part", "text"]] {
+        let (_, one) = f.doocom(&[&["inspect", "a.hwpx", "--at", "s1/p1"], part].concat(), "");
+        assert_eq!(
+            (one["paragraphs"].as_array().unwrap().len(), &one["next"]),
+            (1, &Value::Null)
+        );
+    }
 }
 
 #[test]

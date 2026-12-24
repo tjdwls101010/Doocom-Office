@@ -248,10 +248,11 @@ impl Building<'_, '_> {
         if let Some(own) = self.reading.inlines.get_mut(&token) {
             own.lists = sources;
         }
-        // 칸과 글 목록의 짝이 맞지 않는 깨진 표는 글만 다룬다.
-        let texts = lists.iter().filter(|list| list.role == ListRole::Cell).count();
+        // 칸과 글 목록의 짝이 앞에서부터 하나씩 맞지 않는 깨진 표는 글만 다룬다.
+        let cells = lists.iter().take_while(|list| list.role == ListRole::Cell).count();
         let table = (element.name == "tbl").then(|| Box::new(table::read(element)));
-        let table = table.filter(|table| table.cells.len() == texts);
+        let texts = lists.iter().filter(|list| list.role == ListRole::Cell).count();
+        let table = table.filter(|table| table.cells.len() == cells && cells == texts);
         if let Some(own) = self.reading.inlines.get_mut(&token) {
             own.table.clone_from(&table);
         }
