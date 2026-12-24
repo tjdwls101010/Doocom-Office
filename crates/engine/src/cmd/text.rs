@@ -60,18 +60,27 @@ impl Command for Delete {
     const EXAMPLE: &'static str = r#"{"from": "s1/p3@0", "to": "s1/p3@4"}"#;
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
-        let from = context.resolve(&self.from, Side::Before, |_| 0)?;
-        let to = context.resolve(&self.to, Side::After, |length| length)?;
+        let (whole_from, whole_to) = (
+            context.locate(&self.from, |_| 0)?,
+            context.locate(&self.to, |length| length)?,
+        );
+        if whole_from.path.same_list(&whole_to.path) && whole_from > whole_to {
+            return Err(CommandError::Refused(format!(
+                "지울 곳의 처음 {}이 끝 {}보다 뒤에 있다",
+                self.from, self.to
+            )));
+        }
+        // 앞 명령이 경계에 넣은 글은 지우라고 한 글이 아니므로, 양 끝을 안쪽으로 찾는다.
+        let from = context.resolve(&self.from, Side::After, |_| 0)?;
+        let to = context.resolve(&self.to, Side::Before, |length| length)?;
         if !from.path.same_list(&to.path) {
             return Err(CommandError::Refused(
                 "구역을 넘어 지울 수 없다. 구역마다 따로 지운다".into(),
             ));
         }
         if from > to {
-            return Err(CommandError::Refused(format!(
-                "지울 곳의 처음 {}이 끝 {}보다 뒤에 있다",
-                self.from, self.to
-            )));
+            // 빈 범위에 글이 들어왔다. 지울 것이 없다.
+            return Ok(to);
         }
         // 자리는 설정 뒤로 맞춰지므로, 설정만 지우라는 명령은 여기서 알아본다.
         let original = context.original.paragraph(&self.to.paragraph);
