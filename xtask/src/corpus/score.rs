@@ -196,7 +196,7 @@ fn visible(page: &Page) -> Vec<(&Glyph, String)> {
 }
 
 /// 전각·호환 문자를 하나로 모으고, 공백·제어 문자와 뜻을 알 수 없는 사용자 영역 문자를 뺀다.
-/// 기호 글꼴의 글자(U+F020~F0FF)는 PDF에 그 바이트의 라틴 문자로 적혀 있어 같은 문자로 모은다. 역슬래시는 한글 글꼴에서 원화 표시와 모양이 같다. 옛한글 낱자는 한글이 PDF에 뜻을 적지 않는다.
+/// 기호 글꼴의 글자(U+F020~F0FF)는 PDF에 그 바이트의 라틴 문자로 적혀 있어 같은 문자로 모은다. 역슬래시는 한글 글꼴에서 원화 표시와 모양이 같다. 수식의 세모(△)를 한글은 PDF에 증분 기호(∆)로 적는다. 옛한글 낱자는 한글이 PDF에 뜻을 적지 않는다.
 /// 엔진에 따라 글자로도 선이나 도형으로도 그리는 차례의 점선(`·`), 괘선 문자(`─`), 양식 개체의 체크 칸(`☐☑☒`)도 뺀다.
 fn comparable(text: &str) -> String {
     let hidden = |c: char| {
@@ -212,7 +212,11 @@ fn comparable(text: &str) -> String {
     };
     let own: String = text.chars().map(symbol).collect();
     own.nfkc()
-        .map(|c| if c == '\\' { '₩' } else { c })
+        .map(|c| match c {
+            '\\' => '₩',
+            '∆' => '△',
+            c => c,
+        })
         .filter(|c| !hidden(*c))
         .collect()
 }

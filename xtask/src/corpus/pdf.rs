@@ -83,6 +83,7 @@ pub fn read(bytes: &[u8]) -> Result<Raw> {
     let mut collector = Collector {
         pages: vec![],
         height: 0.0,
+        has_equations: has_equation_font(&document),
     };
     // 이 라이브러리는 드문 글꼴에서 패닉한다. 채점 전체를 멈추지 않고 그 문서의 실패로 바꾼다.
     let unreadable = match catch_unwind(AssertUnwindSafe(|| pdf_extract::output_doc(&document, &mut collector))) {
@@ -118,9 +119,47 @@ fn join_font_names(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(joined.into_owned())
 }
 
+/// 한글의 수식 글꼴이 든 PDF인가
+fn has_equation_font(document: &Document) -> bool {
+    let names = document.objects.values().filter_map(|own| {
+        let (_, own) = document.dereference(own.as_dict().ok()?.get(b"BaseFont").ok()?).ok()?;
+        Some(String::from_utf8_lossy(own.as_name().ok()?).to_lowercase())
+    });
+    names
+        .into_iter()
+        .any(|name| name.contains("hyhwpeq") || name.contains("hancomeqn"))
+}
+
+/// 한글의 수식 글꼴이 전용 코드로 적은 글자의 뜻. 한글은 PDF에 뜻을 따로 적지 않는다. 수식 스크립트와 PDF의 글자를 짝지어 알아냈다. 분수선이나 괄호의 조각처럼 글자가 아닌 것은 전용 코드 그대로 두고, 비교할 때 빠진다.
+fn equation_letter(c: char) -> char {
+    const GREEK_CAPITALS: &str = "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ";
+    const GREEK: &str = "αβγδεζηθικλμνξοπρστυφχψω";
+    let code = u32::from(c);
+    let nth = |letters: &str, first: u32| letters.chars().nth((code - first) as usize);
+    let known = match code {
+        0xe000..=0xe019 => char::from_u32(code - 0xe000 + u32::from('A')),
+        0xe0e5..=0xe0fe => char::from_u32(code - 0xe0e5 + u32::from('a')),
+        0xe034..=0xe03d => nth("1234567890", 0xe034),
+        0xe085..=0xe09c => nth(GREEK_CAPITALS, 0xe085),
+        0xe09d..=0xe0b4 => nth(GREEK, 0xe09d),
+        0xe03e => Some('!'),
+        0xe042 => Some('%'),
+        0xe044..=0xe04d => nth("()−=+[]{}|", 0xe044),
+        0xe04f => Some(':'),
+        0xe052..=0xe056 => nth(",./<>", 0xe052),
+        0xe05b => Some('∫'),
+        0xe067 => Some('∑'),
+        0xe068 => Some('∏'),
+        0xe0c8 => Some('°'),
+        _ => None,
+    };
+    known.unwrap_or(c)
+}
+
 struct Collector {
     pages: Vec<Page>,
     height: f64,
+    has_equations: bool,
 }
 
 impl OutputDev for Collector {
@@ -144,7 +183,10 @@ impl OutputDev for Collector {
                 x: transform.m31,
                 y: self.height - transform.m32,
                 size: font_size * vertical_scale,
-                text: text.to_owned(),
+                text: match self.has_equations {
+                    true => text.chars().map(equation_letter).collect(),
+                    false => text.to_owned(),
+                },
                 in_picture: false,
             });
         }
