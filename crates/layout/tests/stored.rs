@@ -462,6 +462,7 @@ fn 이웃하던_두_문단_사이에_문단이_끼어도_저장된_간격과_쪽
         pair: None,
         source: None,
         lists: vec![],
+        table: None,
     };
     let anchored = |p: &mut Paragraph| p.insert_inline(0, Inline::Control(Arc::new(table.clone())), None);
     // 표가 앞 문단에 달렸으면 새 문단은 표 아래로 가고, 뒤 문단에 달렸으면 새 문단은 표 위에 남는다.
@@ -512,6 +513,7 @@ fn 앞_문단과_같은_높이의_문단은_개체를_거느릴_때만_새_쪽�
         pair: None,
         source: None,
         lists: vec![],
+        table: None,
     };
     let anchored = |p: &mut Paragraph| p.insert_inline(0, Inline::Control(Arc::new(table.clone())), None);
     // 쪽 끝에서 넘치는 빈 문단을 한글은 앞 문단과 같은 자리에 적는다.

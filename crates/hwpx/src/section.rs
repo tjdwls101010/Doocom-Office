@@ -507,6 +507,12 @@ impl Source {
     }
 
     fn list_edits(&self, control: &Control, source: &InlineSource, at: &Position, saving: &mut Saving) -> Edits {
+        if control.table != source.table {
+            saving
+                .report
+                .lost
+                .push(format!("{}: 바뀐 표의 틀", save::place(&at.path)));
+        }
         if control.lists.len() != source.lists.len() {
             let lost = format!("{}: 안의 글 목록이 늘거나 줄어든 컨트롤", save::place(&at.path));
             saving.report.lost.push(lost);

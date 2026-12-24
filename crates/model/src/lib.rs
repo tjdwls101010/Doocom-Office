@@ -10,3 +10,4 @@ pub mod source_token;
 pub mod step;
 pub mod stored_layout;
 pub mod style;
+pub mod table;
