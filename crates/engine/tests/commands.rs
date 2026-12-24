@@ -462,3 +462,11 @@ fn 글이_시작하는_자리의_빈_범위를_지우는_것은_아무_일도_�
     );
     assert_eq!(texts(&session)[0], "가나다");
 }
+
+#[test]
+fn 바꾼_것이_없으면_바꿨다고_하지_않는다() {
+    let mut session = sample();
+    assert_eq!(insert(&mut session, "s1/p2", "").unwrap().changed, []);
+    assert_eq!(delete(&mut session, "s1/p2@1", "s1/p2@1").unwrap().changed, []);
+    assert!(!session.is_modified() && !session.can_undo());
+}
