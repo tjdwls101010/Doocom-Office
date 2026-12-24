@@ -59,7 +59,10 @@ pub fn read(element: &Element) -> Option<Frame> {
     let size = element.child("sz")?;
     let place = element.child("pos");
     let flag = |name: &str| place.is_some_and(|place| place.flag(name));
-    let extent = |areas: &Names<Area>, length: &str, base: &str| match value(areas, size, base) {
+    // 너비와 높이의 기준이 모두 종이인, 글자처럼 취급한 개체는 크기를 길이로 적은 것이다. HWP에서 기준을 비운 개체와 같다(`issue8733/original`의 표 13개가 두 형식에서 그렇다).
+    let paper = |base: &str| value(AREAS, size, base) == Some(Area::Paper);
+    let plain = flag("treatAsChar") && paper("widthRelTo") && paper("heightRelTo");
+    let extent = |areas: &Names<Area>, length: &str, base: &str| match value(areas, size, base).filter(|_| !plain) {
         Some(area) => Extent::Share {
             area,
             share: size.length(length).0,
