@@ -8,6 +8,7 @@ mod paragraph;
 mod section;
 mod xml;
 
+pub use header::{read_styles, write_styles};
 pub use section::{Opened, Source, read, write};
 
 use thiserror::Error;

@@ -7,7 +7,7 @@ use quick_xml::{
     events::{BytesStart, Event},
     name::ResolveResult,
 };
-use std::ops::Range;
+use std::{fmt::Display, ops::Range};
 
 /// 깊은 중첩이 스택을 넘치게 하지 못하도록 막는다. 한글 문서의 표 중첩은 요소로 세어도 수십 단계다.
 const DEPTH_LIMIT: usize = 512;
@@ -51,6 +51,15 @@ impl Element {
 
     pub fn flag(&self, name: &str) -> bool {
         matches!(self.attribute(name), Some("1" | "true"))
+    }
+
+    /// 자식 요소의 글을 뺀, 이 요소에 바로 적힌 글
+    pub fn own_text(&self) -> String {
+        let texts = self.children.iter().filter_map(|child| match child {
+            Node::Text(text) => Some(text.as_str()),
+            Node::Element(_) => None,
+        });
+        texts.collect()
     }
 
     pub fn elements(&self) -> impl Iterator<Item = &Element> {
@@ -162,6 +171,63 @@ pub fn escape_text(text: &str, out: &mut String) {
             '>' => out.push_str("&gt;"),
             c => out.push(c),
         }
+    }
+}
+
+/// 속성 값으로 쓸 수 있게 바꾼다. 그냥 적은 줄바꿈과 탭은 읽는 쪽이 빈칸으로 바꾸므로 번호로 적고, XML이 담을 수 없는 제어 글자는 뺀다. 요소의 글로도 쓸 수 있다.
+fn escape_attribute(text: &str, out: &mut String) {
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\t' => out.push_str("&#9;"),
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            '\0'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {}
+            c => out.push(c),
+        }
+    }
+}
+
+/// 요소를 차례로 적어 새 XML을 만든다.
+pub struct Writer {
+    pub out: String,
+}
+
+pub type Attributes<'a> = &'a [(&'a str, &'a dyn Display)];
+
+impl Writer {
+    /// 자식이 없는 요소
+    pub fn leaf(&mut self, name: &str, attributes: Attributes<'_>) {
+        self.tag(name, attributes, "/>");
+    }
+
+    /// `content`가 적는 것을 자식으로 갖는 요소
+    pub fn element(&mut self, name: &str, attributes: Attributes<'_>, content: impl FnOnce(&mut Writer)) {
+        self.tag(name, attributes, ">");
+        content(self);
+        self.out.push_str("</");
+        self.out.push_str(name);
+        self.out.push('>');
+    }
+
+    pub fn text(&mut self, text: &str) {
+        escape_attribute(text, &mut self.out);
+    }
+
+    fn tag(&mut self, name: &str, attributes: Attributes<'_>, end: &str) {
+        self.out.push('<');
+        self.out.push_str(name);
+        for (key, value) in attributes {
+            self.out.push(' ');
+            self.out.push_str(key);
+            self.out.push_str("=\"");
+            escape_attribute(&value.to_string(), &mut self.out);
+            self.out.push('"');
+        }
+        self.out.push_str(end);
     }
 }
 
