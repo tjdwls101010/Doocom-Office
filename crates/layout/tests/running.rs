@@ -8,7 +8,7 @@ use common::*;
 use doocom_geom::unit::HwpUnit;
 use doocom_layout::{Mark, Page, Pages as Laid};
 use doocom_model::{
-    frame::{Align, Frame, TextWrap},
+    frame::{Align, Caption, Frame, TextWrap},
     number::*,
     paragraph::{Control, ControlKind, Inline, List, ListRole, NoteKind, Paragraph, Setting},
     section_setup::{Binding, NoteNumbering},
@@ -412,4 +412,38 @@ fn 번호가_바뀌어도_폭이_같으면_저장된_줄을_그대로_쓴다() {
     // 한글이 저장한 줄은 기준선이 777이다(우리는 850).
     assert_eq!(page.lines()[0].line.baseline, HwpUnit(777));
     assert!(page.glyphs().iter().any(|own| own.character == '1'), "이제 첫째다");
+}
+
+#[test]
+fn 캡션의_번호는_캡션이_없는_개체까지_센_순번이다() {
+    let picture = |kind: NumberKind, caption: Option<Paragraph>| Control {
+        frame: Some(Box::new(Frame {
+            wrap: TextWrap::TopAndBottom,
+            numbering: Some(kind),
+            caption: caption.is_some().then(Caption::default),
+            ..Frame::default()
+        })),
+        setting: None,
+        ..control(
+            ControlKind::Shape,
+            Setting::Hidden(Hidden::default()),
+            caption.into_iter().map(|own| list(ListRole::Caption, own)).collect(),
+        )
+    };
+    let numbered = || {
+        let mut own = text("가");
+        // 그림의 캡션에 표의 번호를 넣은 문서도 그림의 순번을 보인다.
+        own.insert_inline(0, automatic(NumberKind::Table), None);
+        Some(own)
+    };
+    let sample = document(
+        1,
+        vec![
+            (0, picture(NumberKind::Figure, numbered())),
+            (0, picture(NumberKind::Table, None)),
+            (0, picture(NumberKind::Figure, None)),
+        ],
+    );
+    // 컨트롤은 앞에 끼워 넣어 거꾸로 놓인다: 그림, 표, 캡션이 있는 그림. 그래서 둘째 그림이다.
+    assert_eq!(letters(&sample.layout()), ["2"]);
 }

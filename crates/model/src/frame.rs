@@ -1,6 +1,6 @@
 //! 개체의 틀: 표, 그림·글상자·도형·OLE·차트, 수식, 양식이 함께 갖는 크기와 자리
 
-use crate::table::Sides;
+use crate::{number::NumberKind, table::Sides};
 use doocom_geom::unit::HwpUnit;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,6 +26,8 @@ pub struct Frame {
     pub keep_with_anchor: bool,
     /// 클수록 위에 그린다.
     pub z_order: i32,
+    /// 그림, 표, 수식 가운데 무엇으로 번호를 세는가. 캡션이 없는 개체도 센다.
+    pub numbering: Option<NumberKind>,
     pub caption: Option<Caption>,
 }
 

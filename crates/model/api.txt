@@ -174,7 +174,7 @@ struct document::Document { sections, styles, resources, information, protection
 struct document::PageSetup { width, height, left, right, top, bottom, header, footer, gutter }
 struct document::Section { page, outline, setup, paragraphs, source }
 struct frame::Caption { side, width, gap, over_margin }
-struct frame::Frame { width, height, margin, as_character, affects_line_spacing, wrap, flow, horizontal, vertical, keep_in_page, allow_overlap, keep_with_anchor, z_order, caption }
+struct frame::Frame { width, height, margin, as_character, affects_line_spacing, wrap, flow, horizontal, vertical, keep_in_page, allow_overlap, keep_with_anchor, z_order, numbering, caption }
 struct frame::Position { area, align, offset }
 struct information::Information { title, subject, author, date, keywords, comments, last_saved_by, created, modified }
 struct information::NotTimestamp

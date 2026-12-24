@@ -3,14 +3,14 @@
 use crate::{
     content::{Block, Part, Remark},
     flow::Field,
-    table::{Breaker, Fragment, Grid},
+    table::{Breaker, Fragment, Grid, Slice},
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     frame::{Align, Area, CaptionSide, Extent, Frame, TextFlow, TextWrap},
     paragraph::Control,
 };
-use std::{ops::Range, sync::Arc};
+use std::sync::Arc;
 
 /// 개체 옆에 글을 놓을 수 있는 가장 좁은 폭. 0.2인치다.
 const LEAST_BESIDE: HwpUnit = HwpUnit(1440);
@@ -75,9 +75,9 @@ impl Object {
         !self.frame.as_character && !self.is_on_paper()
     }
 
-    /// 규칙 "칸 밖의 개체": 칸 안에 달렸어도 자리의 기준이 쪽이나 종이이고 본문 안으로 제한하지 않은 개체는, 칸을 키우지 않고 종이 위 제자리에 놓인다.
+    /// 규칙 "칸 밖의 개체": 칸 안에 달렸어도 자리의 기준이 쪽이나 종이이고, 본문 안으로 제한하지 않았거나 글의 앞이나 뒤에 놓인 개체는 칸을 키우지 않고 종이 위 제자리에 놓인다.
     pub fn is_on_paper(&self) -> bool {
-        self.is_fixed() && !self.frame.keep_in_page
+        self.is_fixed() && (!self.frame.keep_in_page || !self.pushes_text())
     }
 
     /// 바깥 여백과 캡션까지 넣은 크기
@@ -207,10 +207,10 @@ impl Object {
         out
     }
 
-    /// 칸 안에 든 표가 나뉠 수 있는 줄들의 묶음과, 표의 위 끝에서 잰 위아래 끝
-    pub fn divisible_rows(&self) -> Vec<(Range<usize>, HwpUnit, HwpUnit)> {
+    /// 칸 안에 든 표가 갈라질 수 있는 곳으로 나눈 조각들. 길이는 표의 위 끝에서 잰다.
+    pub fn slices(&self) -> Vec<Slice> {
         match &self.inside {
-            Inside::Table { grid, .. } if !self.frame.as_character => grid.divisible_rows(),
+            Inside::Table { grid, .. } if !self.frame.as_character => grid.slices(),
             _ => vec![],
         }
     }

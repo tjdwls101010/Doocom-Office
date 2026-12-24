@@ -20,7 +20,6 @@ doocom-hwp5.workspace = true
 doocom-hwpx.workspace = true
 doocom-layout.workspace = true
 doocom-model.workspace = true
-doocom-paint.workspace = true
 flate2 = "1"
 pdf-extract = "0.12"
 regex = "1"
@@ -33,3 +32,7 @@ toml = "1"
 unicode-normalization = "0.1"
 wait-timeout = "0.2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+# 그리는 코드는 macOS에만 있다.
+[target.'cfg(target_os = "macos")'.dependencies]
+doocom-paint.workspace = true

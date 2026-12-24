@@ -180,6 +180,12 @@ pub(crate) fn front(stretches: &[Stretch<'_>]) -> Vec<Item> {
     out
 }
 
+/// 탭의 빈자리를 채우는 선. 기준선에서 글자 크기의 0.35배 위이고 굵기는 2.5%다(문서 1개의 두 줄).
+pub(crate) fn leader(kind: LineKind, color: Color, size: f64, left: f64, right: f64, base: f64) -> Vec<Item> {
+    let width = (0.025 * size / DOT).round().max(1.0) * DOT;
+    stroke(kind, color, width, left, right, base - 0.35 * size)
+}
+
 /// 물결 반쪽의 너비이자 높이. 글자 크기에 대한 비율이다.
 const WAVE: f64 = 0.108;
 

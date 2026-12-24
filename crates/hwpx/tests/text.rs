@@ -1254,6 +1254,7 @@ fn 개체의_크기와_자리와_캡션을_읽는다() {
         allow_overlap: true,
         keep_with_anchor: true,
         z_order: -7,
+        numbering: Some(NumberKind::Figure),
         caption: Some(Caption {
             side: CaptionSide::Right,
             width: length(8504),
@@ -1288,6 +1289,7 @@ fn 갈래로_적은_개체와_모자란_개체의_틀을_읽는다() {
         allow_overlap: false,
         keep_with_anchor: false,
         z_order: 0,
+        numbering: None,
         caption: None,
     };
     assert_eq!(only_control(odd).frame.as_deref(), Some(&expected));

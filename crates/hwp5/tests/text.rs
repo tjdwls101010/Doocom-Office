@@ -2175,8 +2175,8 @@ fn object(attributes: u32, places: [i32; 5], margin: [i16; 4], hold: u32) -> Vec
 
 #[test]
 fn 개체의_크기와_자리와_캡션을_읽는다() {
-    // 가로: 쪽 기준 오른쪽. 세로: 종이 기준 가운데. 너비는 단의 50%, 높이는 길이. 글 앞으로, 왼쪽에만 글, 겹침 허용.
-    let attributes = 1 << 5 | 1 << 8 | 2 << 10 | 1 << 14 | 2 << 15 | 2 << 18 | 3 << 21 | 1 << 24;
+    // 가로: 쪽 기준 오른쪽. 세로: 종이 기준 가운데. 너비는 단의 50%, 높이는 길이. 글 앞으로, 왼쪽에만 글, 겹침 허용, 수식으로 번호를 셈.
+    let attributes = 1 << 5 | 1 << 8 | 2 << 10 | 1 << 14 | 2 << 15 | 2 << 18 | 3 << 21 | 1 << 24 | 3 << 26;
     let header = object(attributes, [-300, 700, 5000, 1200, -7], [1, 2, 3, -4], 1);
     // 캡션(명세 표 72): 오른쪽, 바깥 여백까지, 너비 8504, 간격 850. 속성의 위쪽에는 뜻 없는 값이 있다.
     let mut caption = vec![1, 0, 0, 0, 0, 0, 0, 0];
@@ -2221,6 +2221,7 @@ fn 개체의_크기와_자리와_캡션을_읽는다() {
         allow_overlap: true,
         keep_with_anchor: true,
         z_order: -7,
+        numbering: Some(NumberKind::Equation),
         caption: Some(Caption {
             side: CaptionSide::Right,
             width: length(8504),

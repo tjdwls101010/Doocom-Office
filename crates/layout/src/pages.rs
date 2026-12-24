@@ -3,7 +3,7 @@ use crate::{
     measure::{Cell, Measure, OBJECT_CHARACTER, number_shape, script_of},
     scene::Mark,
     tabs::TabRuler,
-    text_marks::{Stretch, behind, copies, front, placed},
+    text_marks::{Stretch, behind, copies, front, leader, placed},
 };
 use doocom_fonts::Drawing;
 use doocom_geom::{color::Color, drawing::Item, unit::HwpUnit};
@@ -12,7 +12,7 @@ use doocom_model::{
     paragraph::{Control, LINE_BREAK, Paragraph},
     position::{ParagraphPath, Position},
     stored_layout::{Line, SettledLayout},
-    style::{Alignment, CharShape, Styles},
+    style::{Alignment, CharShape, LineKind, Styles},
 };
 use std::{ops::Range, sync::Arc};
 
@@ -352,6 +352,20 @@ impl Page {
                     }),
                 }
                 if character == '\t' {
+                    let (tabs, ..) = ruler(&mut measure, &self.styles, line, self.frame_of(line).width);
+                    match tabs.leader((x - boundaries[0]).round() as i64) {
+                        // 규칙 "탭 채움": 점선은 가운뎃점을 글자 크기의 1/4마다, 탭이 끝나는 자리에 맞춰 놓는다.
+                        Some(LineKind::Dot | LineKind::Circle) => {
+                            let step = f64::from(shape.size.0) / 4.0;
+                            let count = ((after - x) / step).floor().max(0.0) as usize;
+                            for dot in (1..=count).rev() {
+                                let x = after - step * dot as f64;
+                                self.write(&mut measure, "·", shape, x, anchor, below, &mut out.glyphs);
+                            }
+                        }
+                        Some(kind) => out.front.extend(leader(kind, shape.color, size, x, after, base)),
+                        None => {}
+                    }
                     continue;
                 }
                 let ratio = f64::from(shape.ratio[script]) / 100.0;
@@ -492,16 +506,10 @@ pub(crate) fn boundaries(
         Some(cells) => cells[line.line.start..line.end].to_vec(),
         None => measure.cells(&line.paragraph, styles)[line.line.start..line.end].to_vec(),
     };
+    let (tabs, indent, width) = ruler(measure, styles, line, column);
+    tabs.fill(&mut cells);
     let shape = styles.para_shape(line.paragraph.para_shape);
-    let width = if line.line.width > HwpUnit::ZERO {
-        line.line.width
-    } else {
-        column
-    };
-    let indent = measure.indents(&line.paragraph, styles, width)[usize::from(!line.first)];
     let alignment = shape.map_or(Alignment::Justify, |shape| shape.alignment);
-    let margin = shape.map_or(HwpUnit::ZERO, |shape| styles.length(shape.margin_left));
-    TabRuler::new(shape, styles, margin, margin + indent, width - indent).fill(&mut cells);
     let ends_paragraph = line.last || cells.last().is_some_and(|cell| cell.character == Some('\n'));
     let slack = Slack::new(&cells, f64::from((width - indent).0), alignment, ends_paragraph);
     let mut x = left + f64::from(indent.0) + slack.before;
@@ -512,6 +520,20 @@ pub(crate) fn boundaries(
     }
     out.push(x);
     out
+}
+
+/// 줄의 탭 자리들과, 첫 글자가 들어간 폭과 줄의 너비
+fn ruler(measure: &mut Measure, styles: &Styles, line: &PageLine, column: HwpUnit) -> (TabRuler, HwpUnit, HwpUnit) {
+    let shape = styles.para_shape(line.paragraph.para_shape);
+    let width = if line.line.width > HwpUnit::ZERO {
+        line.line.width
+    } else {
+        column
+    };
+    let indent = measure.indents(&line.paragraph, styles, width)[usize::from(!line.first)];
+    let margin = shape.map_or(HwpUnit::ZERO, |shape| styles.length(shape.margin_left));
+    let tabs = TabRuler::new(shape, styles, margin, margin + indent, width - indent);
+    (tabs, indent, width)
 }
 
 /// 폭이 `natural`인 글자를 `room`에 놓을 때 늘이는 비율과 왼쪽에 비울 폭. 문서의 글꼴로 그리면 둘이 같아 그대로다. 대신 쓰는 글꼴이 넓으면 좁혀서 겹치지 않게 하고, 좁으면 모양이 뭉개지지 않을 만큼만 늘이고 가운데에 놓는다.

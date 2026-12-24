@@ -52,6 +52,13 @@ pub(crate) struct CellPart {
     pub repeated: bool,
 }
 
+/// 칸 안에 든 표에서 갈라지지 않는 것 하나
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Slice {
+    pub top: HwpUnit,
+    pub bottom: HwpUnit,
+}
+
 /// 표를 앞에서부터 쪽마다 떼어 낸다.
 #[derive(Clone, Debug)]
 pub(crate) struct Breaker {
@@ -87,8 +94,10 @@ impl Grid {
         Breaker::new(self.clone()).next(everything, true).unwrap_or_default()
     }
 
-    /// 합친 칸을 가르지 않고 나눌 수 있는 줄들의 묶음과 그 위아래 끝. 나누지 않는 표면 비어 있다.
-    pub fn divisible_rows(&self) -> Vec<(Range<usize>, HwpUnit, HwpUnit)> {
+    /// 칸 안에 든 이 표가 갈라질 수 있는 곳으로 나눈 조각들. 위에서부터이고, 길이는 표의 위 끝에서 잰다. 나누지 않는 표면 비어 있다.
+    ///
+    /// 성진: 표의 한 줄에 놓인 칸들을 같은 높이에서 가른다. 한글은 칸마다 따로 가른다. 칸이 하나거나 글줄의 높이가 같으면 결과가 같고, 다르면 가를 곳이 준다. 어긋난 문서가 되풀이되면 칸마다의 상태를 두는 쪽으로 바꾼다.
+    pub fn slices(&self) -> Vec<Slice> {
         if self.table.page_break == TableBreak::None {
             return vec![];
         }
@@ -103,35 +112,80 @@ impl Grid {
         let clean = (1..=count).filter(|row| !crossed[*row]);
         let mut out = vec![];
         for row in clean {
-            out.push((from..row, edges[from], edges[row]));
+            let (top, bottom) = (edges[from] - self.table.spacing, edges[row]);
+            out.extend(self.slices_in(from..row, top..bottom, &edges));
             from = row;
         }
         out
     }
 
-    /// `rows`의 줄만 있는 조각. 줄들은 합친 칸을 가르지 않아야 한다.
-    pub fn part(&self, rows: Range<usize>) -> Fragment {
+    /// 합친 칸을 가르지 않는 줄 묶음 하나를, 어느 칸의 글도 가르지 않는 곳에서 나눈다.
+    fn slices_in(&self, rows: Range<usize>, whole: Range<HwpUnit>, edges: &[HwpUnit]) -> Vec<Slice> {
+        let cells = (0..self.table.cells.len()).filter(|cell| rows.contains(&self.rows_of(*cell).start));
+        let mut pieces: Vec<(HwpUnit, HwpUnit, Sides)> = vec![];
+        if self.table.page_break == TableBreak::InsideCells {
+            for cell in cells {
+                let padding = padding(&self.table, &self.table.cells[cell]);
+                let text = edges[self.rows_of(cell).start] + padding.top;
+                let own = self.contents[cell].iter();
+                pieces.extend(own.map(|piece| (text + piece.top, text + piece.bottom, padding)));
+            }
+        }
+        pieces.sort_by_key(|(top, bottom, _)| (*top, *bottom));
+        // 겹치는 것들은 함께 간다.
+        let mut groups: Vec<(HwpUnit, HwpUnit, Sides)> = vec![];
+        for (top, bottom, padding) in pieces {
+            match groups.last_mut() {
+                Some(last) if top < last.1 => last.1 = last.1.max(bottom),
+                _ => groups.push((top, bottom, padding)),
+            }
+        }
+        if groups.len() < 2 {
+            return vec![Slice {
+                top: whole.start,
+                bottom: whole.end,
+            }];
+        }
+        let last = groups.len() - 1;
+        let slice = |(at, (top, bottom, padding)): (usize, (HwpUnit, HwpUnit, Sides))| {
+            let top = if at == 0 { whole.start } else { top - padding.top };
+            let bottom = if at == last { whole.end } else { bottom + padding.bottom };
+            Slice { top, bottom }
+        };
+        groups.into_iter().enumerate().map(slice).collect()
+    }
+
+    /// `area`에 든 것만 있는 조각. `slices`의 하나나 이어진 여럿의 처음과 끝이어야 한다.
+    pub fn part(&self, area: Range<HwpUnit>) -> Fragment {
         let edges = self.rows();
-        let from = edges[rows.start] - self.table.spacing;
         let part = |cell: usize| {
             let span = self.rows_of(cell);
-            let pieces = 0..self.contents[cell].len();
-            CellPart {
+            let top = edges[span.start];
+            let bottom = edges[span.end.min(edges.len() - 1)] - self.table.spacing;
+            if bottom <= area.start || top >= area.end {
+                return None;
+            }
+            let text = top + padding(&self.table, &self.table.cells[cell]).top;
+            let all = self.contents[cell].iter();
+            let before = |edge: HwpUnit| all.clone().take_while(|piece| text + piece.top < edge).count();
+            // 이어진 조각의 위 끝은 첫 글보다 안 여백만큼 위다.
+            let pieces = before(area.start)..before(area.end);
+            let (from, to) = (top.max(area.start), bottom.min(area.end));
+            Some(CellPart {
                 cell,
-                top: edges[span.start] - from,
-                height: edges[span.end.min(edges.len() - 1)] - self.table.spacing - edges[span.start],
-                origin: self.origin(cell, 0),
+                top: from - area.start,
+                height: to - from,
+                origin: self.origin(cell, pieces.start),
                 text_height: self.text(cell, pieces.clone()),
                 pieces,
-                continued: false,
-                continues: false,
+                continued: from > top,
+                continues: to < bottom,
                 repeated: false,
-            }
+            })
         };
-        let cells = (0..self.table.cells.len()).filter(|cell| rows.contains(&self.rows_of(*cell).start));
         Fragment {
-            height: edges[rows.end] - from,
-            cells: cells.map(part).collect(),
+            height: area.end - area.start,
+            cells: (0..self.table.cells.len()).filter_map(part).collect(),
         }
     }
 

@@ -4,6 +4,7 @@ use crate::{
 };
 use doocom_model::{
     frame::{Align, Area, Caption, CaptionSide, Extent, Frame, Position, TextFlow, TextWrap},
+    number::NumberKind,
     table::Sides,
 };
 
@@ -45,6 +46,13 @@ const FLOWS: &Names<TextFlow> = &[
     ("LEFT_ONLY", TextFlow::Left),
     ("RIGHT_ONLY", TextFlow::Right),
     ("LARGEST_ONLY", TextFlow::Larger),
+];
+
+/// 없거나 `NONE`이면 번호를 세지 않는다.
+const NUMBERINGS: &Names<NumberKind> = &[
+    ("PICTURE", NumberKind::Figure),
+    ("TABLE", NumberKind::Table),
+    ("EQUATION", NumberKind::Equation),
 ];
 
 const CAPTION_SIDES: &Names<CaptionSide> = &[
@@ -90,6 +98,7 @@ pub fn read(element: &Element) -> Option<Frame> {
         allow_overlap: flag("allowOverlap"),
         keep_with_anchor: flag("holdAnchorAndSO"),
         z_order: element.number("zOrder"),
+        numbering: value(NUMBERINGS, element, "numberingType"),
         caption: element.child("caption").map(caption),
     })
 }
