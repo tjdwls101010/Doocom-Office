@@ -43,6 +43,7 @@ fn font_face(data: &[u8]) -> Option<FontFace> {
     let name = units(data.get(3..3 + length * 2)?);
     Some(FontFace {
         name: String::from_utf16_lossy(&name),
+        ..FontFace::default()
     })
 }
 
@@ -63,6 +64,7 @@ fn char_shape(data: &[u8]) -> Option<CharShape> {
         italic: attributes & 1 != 0,
         bold: attributes & 1 << 1 != 0,
         color: color(u32_at(data, 52)?),
+        ..CharShape::default()
     })
 }
 
@@ -111,5 +113,6 @@ fn para_shape(data: &[u8]) -> Option<ParaShape> {
             BreakUnit::Character
         },
         condense: (attributes >> 9 & 0x7F) as u8,
+        ..ParaShape::default()
     })
 }

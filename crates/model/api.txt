@@ -12,8 +12,22 @@ enum step::Side { Before, After }
 enum step::Step { Text, Split, Join, Remove }
 enum style::Alignment { Justify, Left, Right, Center, Distribute, DistributeWords }
 enum style::BreakUnit { Word, Character }
+enum style::CenterLine { None, Vertical, Horizontal, Cross }
+enum style::FontKind { Unknown, TrueType, Hancom }
+enum style::GradientKind { Linear, Radial, Conical, Square }
+enum style::HeadAlignment { Left, Center, Right }
+enum style::Heading { None, Outline, Number, Bullet }
+enum style::ImageEffect { Original, Grayscale, BlackWhite, Pattern }
+enum style::LatinBreak { Word, Hyphen, Character }
+enum style::LineKind { Solid, Dash, Dot, DashDot, DashDotDot, LongDash, Circle, Double, ThinThick, ThickThin, ThinThickThin, Wave, DoubleWave, Thick3d, Thick3dReversed, Thin3d, Thin3dReversed }
 enum style::LineSpacing { Percent, Fixed, BetweenLines, AtLeast }
+enum style::Relief { Raised, Sunken }
 enum style::Script { Hangul, Latin, Hanja, Japanese, Other, Symbol, User }
+enum style::ScriptPosition { Superscript, Subscript }
+enum style::StyleKind { Paragraph, Character }
+enum style::TabAlignment { Left, Right, Center, Decimal }
+enum style::TextOffset { Percent, Length }
+enum style::VerticalAlignment { Baseline, Top, Center, Bottom }
 fn document::Document::paragraph
 fn document::Document::paragraphs
 fn paragraph::ControlKind::is_object
@@ -70,8 +84,28 @@ struct source_token::SourceTokens
 struct stored_layout::Line { start, top, height, text_height, baseline, spacing, left, width, flags }
 struct stored_layout::SettledLayout { lines }
 struct stored_layout::StoredLayout { opened, lines }
-struct style::CharShape { font, size, ratio, spacing, relative_size, offset, bold, italic, color }
-struct style::FontFace { name }
-struct style::ParaShape { alignment, indent, margin_left, margin_right, space_before, space_after, line_spacing, hangul_break, condense }
+struct style::Border { kind, width, color }
+struct style::BorderFill { left, right, top, bottom, diagonal, slash, back_slash, center_line, three_d, shadow, fill }
+struct style::Bullet { head, character, image, checked_character }
+struct style::CharShape { font, size, ratio, spacing, relative_size, offset, bold, italic, color, shade, underline, strike, outline, shadow, relief, script_position, emphasis, font_space, kerning, border_fill }
+struct style::Diagonal { shape, crooked, reversed }
+struct style::Fill { solid, gradient, image, alpha }
+struct style::FontFace { name, kind, substitute }
+struct style::Gradient { kind, angle, center_x, center_y, steps, step_center, stops }
+struct style::Hatch { pattern, color }
+struct style::Image { resource, brightness, contrast, effect }
+struct style::ImageFill { image, mode }
+struct style::NamedStyle { name, english_name, kind, para_shape, char_shape, next, language, locked }
+struct style::Numbering { start, levels }
+struct style::NumberingLevel { head, format, start }
+struct style::ParaBorder { fill, left, right, top, bottom, connect, ignore_margin }
+struct style::ParaHead { alignment, number_kind, own_width, auto_indent, width_adjust, text_offset, char_shape, checkable }
+struct style::ParaShape { alignment, indent, margin_left, margin_right, space_before, space_after, line_spacing, hangul_break, latin_break, condense, vertical_alignment, font_line_height, snap_to_grid, single_line, space_hangul_latin, space_hangul_digit, widow_orphan, keep_with_next, keep_lines, page_break_before, heading, tab_stops, border }
 struct style::PerScript { 0 }
-struct style::Styles { fonts, char_shapes, para_shapes }
+struct style::Shadow { continuous, x, y, color }
+struct style::SolidFill { color, hatch }
+struct style::Strike { kind, color }
+struct style::Styles { fonts, char_shapes, para_shapes, border_fills, tab_stops, numberings, bullets, named }
+struct style::TabStop { position, alignment, leader }
+struct style::TabStops { stops, auto_left, auto_right }
+struct style::Underline { above, kind, color }

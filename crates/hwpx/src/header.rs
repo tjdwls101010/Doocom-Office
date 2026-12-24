@@ -26,6 +26,7 @@ pub fn read(text: &str, limit: &mut usize) -> Result<Styles, ReadError> {
                     styles.fonts.0[slot] = names
                         .map(|font| FontFace {
                             name: font.attribute("face").unwrap_or_default().into(),
+                            ..FontFace::default()
                         })
                         .collect();
                 }
@@ -34,13 +35,13 @@ pub fn read(text: &str, limit: &mut usize) -> Result<Styles, ReadError> {
                 &mut styles.char_shapes,
                 element,
                 char_shape(element),
-                char_shape_default,
+                CharShape::default,
             )?,
             "paraPr" => place(
                 &mut styles.para_shapes,
                 element,
                 para_shape(element),
-                para_shape_default,
+                ParaShape::default,
             )?,
             _ => {}
         }
@@ -64,22 +65,8 @@ fn place<T>(table: &mut Vec<T>, element: &Element, value: T, filler: fn() -> T) 
     Ok(())
 }
 
-fn char_shape_default() -> CharShape {
-    CharShape {
-        font: PerScript::default(),
-        size: HwpUnit(1000),
-        ratio: PerScript([100; 7]),
-        spacing: PerScript::default(),
-        relative_size: PerScript([100; 7]),
-        offset: PerScript::default(),
-        bold: false,
-        italic: false,
-        color: Color::BLACK,
-    }
-}
-
 fn char_shape(element: &Element) -> CharShape {
-    let default = char_shape_default();
+    let default = CharShape::default();
     CharShape {
         font: per_script(element.child("fontRef"), default.font),
         size: element
@@ -93,6 +80,7 @@ fn char_shape(element: &Element) -> CharShape {
         bold: element.child("bold").is_some(),
         italic: element.child("italic").is_some(),
         color: element.attribute("textColor").and_then(color).unwrap_or(default.color),
+        ..default
     }
 }
 
@@ -113,25 +101,11 @@ fn color(text: &str) -> Option<Color> {
     Some(Color { red, green, blue })
 }
 
-fn para_shape_default() -> ParaShape {
-    ParaShape {
-        alignment: Alignment::Justify,
-        indent: HwpUnit::ZERO,
-        margin_left: HwpUnit::ZERO,
-        margin_right: HwpUnit::ZERO,
-        space_before: HwpUnit::ZERO,
-        space_after: HwpUnit::ZERO,
-        line_spacing: LineSpacing::Percent(160),
-        hangul_break: BreakUnit::Word,
-        condense: 0,
-    }
-}
-
 /// 이 이름 공간을 아는 프로그램이 읽는 갈래에는 실제 길이가, 모르는 옛 프로그램이 읽는 갈래에는 두 배가 적힌다.
 const REAL_LENGTH_CASE: &str = "http://www.hancom.co.kr/hwpml/2016/HwpUnitChar";
 
 fn para_shape(element: &Element) -> ParaShape {
-    let default = para_shape_default();
+    let default = ParaShape::default();
     let real = element
         .elements()
         .filter(|e| e.name == "switch")
@@ -179,6 +153,7 @@ fn para_shape(element: &Element) -> ParaShape {
             _ => BreakUnit::Word,
         },
         condense: element.number("condense"),
+        ..default
     }
 }
 

@@ -12,7 +12,16 @@ macro_rules! ids {
     )*};
 }
 
-ids!(CharShapeId, ParaShapeId, StyleId);
+ids!(
+    CharShapeId,
+    ParaShapeId,
+    StyleId,
+    BorderFillId,
+    TabStopsId,
+    NumberingId,
+    BulletId,
+    ResourceId
+);
 
 /// 글자마다 글꼴·장평·자간·상대 크기·위치를 따로 갖는 언어 7칸
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,9 +59,21 @@ impl<T> std::ops::Index<Script> for PerScript<T> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FontFace {
     pub name: String,
+    pub kind: FontKind,
+    /// 이 글꼴이 없을 때 쓰라고 문서가 적어 둔 글꼴
+    pub substitute: Option<(String, FontKind)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FontKind {
+    #[default]
+    Unknown,
+    TrueType,
+    /// 한글이 갖고 다니는 글꼴(HFT)
+    Hancom,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -71,6 +92,82 @@ pub struct CharShape {
     pub bold: bool,
     pub italic: bool,
     pub color: Color,
+    /// 글자 뒤의 음영
+    pub shade: Option<Color>,
+    pub underline: Option<Underline>,
+    pub strike: Option<Strike>,
+    pub outline: Option<LineKind>,
+    pub shadow: Option<Shadow>,
+    pub relief: Option<Relief>,
+    pub script_position: Option<ScriptPosition>,
+    /// 강조점의 종류. 명세의 번호이고 0이면 없다.
+    pub emphasis: u8,
+    /// 글꼴에 어울리는 빈칸
+    pub font_space: bool,
+    pub kerning: bool,
+    pub border_fill: Option<BorderFillId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Underline {
+    pub above: bool,
+    pub kind: LineKind,
+    pub color: Color,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Strike {
+    pub kind: LineKind,
+    pub color: Color,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Shadow {
+    /// 글자에서 그림자까지 이어서 칠한다.
+    pub continuous: bool,
+    /// 글자 크기의 %
+    pub x: i8,
+    pub y: i8,
+    pub color: Color,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Relief {
+    /// 양각
+    Raised,
+    /// 음각
+    Sunken,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ScriptPosition {
+    Superscript,
+    Subscript,
+}
+
+/// 테두리·밑줄·취소선·채움선이 함께 쓰는 선의 종류
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LineKind {
+    #[default]
+    Solid,
+    Dash,
+    Dot,
+    DashDot,
+    DashDotDot,
+    LongDash,
+    /// 큰 동그라미
+    Circle,
+    Double,
+    ThinThick,
+    ThickThin,
+    ThinThickThin,
+    Wave,
+    DoubleWave,
+    Thick3d,
+    /// 빛이 반대쪽에서 온다.
+    Thick3dReversed,
+    Thin3d,
+    Thin3dReversed,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -104,7 +201,7 @@ pub enum BreakUnit {
     Character,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ParaShape {
     pub alignment: Alignment,
     /// 첫 줄 들여쓰기. 음수면 내어쓰기다.
@@ -115,8 +212,333 @@ pub struct ParaShape {
     pub space_after: HwpUnit,
     pub line_spacing: LineSpacing,
     pub hangul_break: BreakUnit,
+    pub latin_break: LatinBreak,
     /// 줄에 글자를 더 넣으려고 빈칸을 줄일 수 있는 정도(%). 빈칸은 원래 폭의 `100 - condense`%까지 준다.
     pub condense: u8,
+    pub vertical_alignment: VerticalAlignment,
+    /// 줄 높이를 글꼴에 맞춘다.
+    pub font_line_height: bool,
+    /// 편집 용지의 줄 격자를 쓴다.
+    pub snap_to_grid: bool,
+    /// 넘치면 자간을 줄여 한 줄에 넣는다.
+    pub single_line: bool,
+    pub space_hangul_latin: bool,
+    pub space_hangul_digit: bool,
+    /// 외톨이줄 보호
+    pub widow_orphan: bool,
+    pub keep_with_next: bool,
+    /// 문단 보호: 쪽이 바뀔 때 문단을 나누지 않는다.
+    pub keep_lines: bool,
+    pub page_break_before: bool,
+    pub heading: Heading,
+    pub tab_stops: TabStopsId,
+    pub border: ParaBorder,
+}
+
+/// 영문을 줄 끝에서 나누는 단위
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LatinBreak {
+    #[default]
+    Word,
+    Hyphen,
+    Character,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum VerticalAlignment {
+    #[default]
+    Baseline,
+    Top,
+    Center,
+    Bottom,
+}
+
+/// 문단 머리. `level`은 0부터 센다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Heading {
+    #[default]
+    None,
+    /// 개요. 번호의 꼴은 구역이 정한다.
+    Outline {
+        level: u8,
+    },
+    Number {
+        numbering: NumberingId,
+        level: u8,
+    },
+    Bullet {
+        bullet: BulletId,
+        level: u8,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ParaBorder {
+    pub fill: Option<BorderFillId>,
+    pub left: HwpUnit,
+    pub right: HwpUnit,
+    pub top: HwpUnit,
+    pub bottom: HwpUnit,
+    /// 같은 테두리가 이어지면 하나로 잇는다.
+    pub connect: bool,
+    pub ignore_margin: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct BorderFill {
+    pub left: Option<Border>,
+    pub right: Option<Border>,
+    pub top: Option<Border>,
+    pub bottom: Option<Border>,
+    /// 대각선의 선. 어느 쪽으로 긋는지는 `slash`와 `back_slash`가 정한다.
+    pub diagonal: Option<Border>,
+    pub slash: Diagonal,
+    pub back_slash: Diagonal,
+    /// 칸을 나누는 중심선
+    pub center_line: CenterLine,
+    pub three_d: bool,
+    pub shadow: bool,
+    pub fill: Fill,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Border {
+    pub kind: LineKind,
+    /// 명세의 굵기 번호(0은 0.1mm, 15는 5mm)
+    pub width: u8,
+    pub color: Color,
+}
+
+/// `/`나 `\\` 방향의 대각선. 세 갈래를 따로 켤 수 있다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Diagonal {
+    /// 명세의 세 비트 그대로
+    pub shape: u8,
+    /// 꺾은선
+    pub crooked: u8,
+    /// 180도 돌린다.
+    pub reversed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CenterLine {
+    #[default]
+    None,
+    Vertical,
+    Horizontal,
+    Cross,
+}
+
+/// 채우기. 한글은 단색 위에 그림이나 그러데이션을 겹칠 수 있다.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Fill {
+    pub solid: Option<SolidFill>,
+    pub gradient: Option<Gradient>,
+    pub image: Option<ImageFill>,
+    /// 투명도(0이면 불투명)
+    pub alpha: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SolidFill {
+    /// 없으면 바탕은 비우고 무늬만 그린다.
+    pub color: Option<Color>,
+    pub hatch: Option<Hatch>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Hatch {
+    /// 명세의 무늬 번호(1~6)
+    pub pattern: u8,
+    pub color: Color,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Gradient {
+    pub kind: GradientKind,
+    pub angle: i32,
+    pub center_x: i32,
+    pub center_y: i32,
+    pub steps: i32,
+    /// 번짐의 중심(%)
+    pub step_center: u8,
+    /// 색과, 색이 셋 이상일 때 그 색이 놓이는 곳
+    pub stops: Vec<(Color, Option<i32>)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GradientKind {
+    #[default]
+    Linear,
+    Radial,
+    Conical,
+    Square,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ImageFill {
+    pub image: Image,
+    /// 명세의 이미지 채우기 유형 번호(0~15)
+    pub mode: u8,
+}
+
+/// 문서에 든 그림을 가리키고 어떻게 보일지 정한다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Image {
+    pub resource: ResourceId,
+    pub brightness: i8,
+    pub contrast: i8,
+    pub effect: ImageEffect,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ImageEffect {
+    #[default]
+    Original,
+    Grayscale,
+    BlackWhite,
+    Pattern,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TabStops {
+    pub stops: Vec<TabStop>,
+    /// 내어쓰기한 자리에 저절로 생기는 탭
+    pub auto_left: bool,
+    pub auto_right: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TabStop {
+    pub position: HwpUnit,
+    pub alignment: TabAlignment,
+    pub leader: Option<LineKind>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TabAlignment {
+    #[default]
+    Left,
+    Right,
+    Center,
+    Decimal,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Numbering {
+    pub start: u16,
+    /// 수준마다 하나. 열까지 있다.
+    pub levels: Vec<NumberingLevel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NumberingLevel {
+    pub head: ParaHead,
+    /// `^1.`처럼 수준 번호가 들어갈 자리를 적은 글
+    pub format: String,
+    pub start: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Bullet {
+    pub head: ParaHead,
+    pub character: char,
+    pub image: Option<Image>,
+    pub checked_character: Option<char>,
+}
+
+/// 번호와 글머리표가 함께 갖는 것
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ParaHead {
+    pub alignment: HeadAlignment,
+    /// 번호의 꼴. 명세의 번호다(0은 1, 2, 3).
+    pub number_kind: u8,
+    /// 번호의 실제 너비를 쓴다.
+    pub own_width: bool,
+    pub auto_indent: bool,
+    pub width_adjust: HwpUnit,
+    pub text_offset: TextOffset,
+    /// 없으면 문단의 글자 모양을 따른다.
+    pub char_shape: Option<CharShapeId>,
+    pub checkable: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum HeadAlignment {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+/// 번호에서 본문까지의 거리
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextOffset {
+    /// 글자 크기의 %
+    Percent(i32),
+    Length(HwpUnit),
+}
+
+impl Default for TextOffset {
+    fn default() -> Self {
+        TextOffset::Percent(50)
+    }
+}
+
+/// 이름 있는 스타일. 글자 스타일이면 문단 모양은 뜻이 없다.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NamedStyle {
+    pub name: String,
+    pub english_name: String,
+    pub kind: StyleKind,
+    pub para_shape: ParaShapeId,
+    pub char_shape: CharShapeId,
+    /// 이 문단 다음에 새로 만든 문단이 가질 스타일
+    pub next: StyleId,
+    pub language: u16,
+    /// 양식 모드에서 고치지 못한다.
+    pub locked: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum StyleKind {
+    #[default]
+    Paragraph,
+    Character,
+}
+
+impl Default for CharShape {
+    /// 한글이 새 문서에 쓰는 10포인트 검은 글자
+    fn default() -> Self {
+        CharShape {
+            font: PerScript::default(),
+            size: HwpUnit(1000),
+            ratio: PerScript([100; 7]),
+            spacing: PerScript::default(),
+            relative_size: PerScript([100; 7]),
+            offset: PerScript::default(),
+            bold: false,
+            italic: false,
+            color: Color::BLACK,
+            shade: None,
+            underline: None,
+            strike: None,
+            outline: None,
+            shadow: None,
+            relief: None,
+            script_position: None,
+            emphasis: 0,
+            font_space: false,
+            kerning: false,
+            border_fill: None,
+        }
+    }
+}
+
+impl Default for LineSpacing {
+    fn default() -> Self {
+        LineSpacing::Percent(160)
+    }
 }
 
 /// 문서 하나의 모양 표
@@ -125,6 +547,11 @@ pub struct Styles {
     pub fonts: PerScript<Vec<FontFace>>,
     pub char_shapes: Vec<CharShape>,
     pub para_shapes: Vec<ParaShape>,
+    pub border_fills: Vec<BorderFill>,
+    pub tab_stops: Vec<TabStops>,
+    pub numberings: Vec<Numbering>,
+    pub bullets: Vec<Bullet>,
+    pub named: Vec<NamedStyle>,
 }
 
 impl Styles {
