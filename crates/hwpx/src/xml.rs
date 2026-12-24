@@ -175,7 +175,7 @@ pub fn escape_text(text: &str, out: &mut String) {
 }
 
 /// 속성 값으로 쓸 수 있게 바꾼다. 그냥 적은 줄바꿈과 탭은 읽는 쪽이 빈칸으로 바꾸므로 번호로 적고, XML이 담을 수 없는 제어 글자는 뺀다. 요소의 글로도 쓸 수 있다.
-fn escape_attribute(text: &str, out: &mut String) {
+pub fn escape_attribute(text: &str, out: &mut String) {
     for c in text.chars() {
         match c {
             '&' => out.push_str("&amp;"),

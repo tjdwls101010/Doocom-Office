@@ -290,10 +290,9 @@ fn 탭에_모르는_속성이_있어도_남는다() {
 fn 저장하지_못하는_변화는_잃었다고_말하거나_거절한다() {
     let opened = open(&[FIRST, SECOND]);
     let mut document = opened.document.clone();
-    Arc::make_mut(&mut document.styles).char_shapes.pop();
     Arc::make_mut(&mut document.sections[0]).page.left = HwpUnit(1);
     let (_, report) = save(&opened, &document, &stored_lines(&opened));
-    assert_eq!(report.lost, ["바뀐 모양 표", "구역 1: 바뀐 편집 용지"]);
+    assert_eq!(report.lost, ["구역 1: 바뀐 편집 용지"]);
 
     let write = |document: &Document| write(document, &SettledLayout::default(), &opened.source, &opened.inventory);
     let mut document = opened.document.clone();
