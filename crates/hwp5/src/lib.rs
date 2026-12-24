@@ -2,16 +2,20 @@
 //!
 //! 본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
 //!
-//! 원본에 있던 것은 두 길로만 저장된다. 뜻이 그대로면 원본 레코드를 복사하고, 바뀌었으면 바뀐 문단만 새로 쓰면서 컨트롤과 모르는 레코드는 원본 바이트째 옮긴다.
+//! 원본에 있던 것은 뜻이 그대로면 원본 레코드를 복사하고, 바뀌었으면 바뀐 문단과 컨트롤만 새로 쓰면서 모르는 레코드와 모르는 비트는 원본에서 옮긴다. 원본이 없는 것은 모델만으로 쓴다. 쓴 것은 다시 읽어, 이 형식에 담기지 않은 값을 `SaveReport::lost`로 말한다.
 
 mod blank;
+mod chart;
 mod cipher;
+mod codes;
 mod container;
+mod control;
 mod docinfo;
 mod equation;
 mod frame;
 mod information;
 mod paragraph;
+mod patch;
 mod ranges;
 mod record;
 mod section;
@@ -43,11 +47,6 @@ pub enum ReadError {
 
 #[derive(Debug, Error)]
 pub enum WriteError {
-    /// 이 문서를 읽은 원본이 아니다. 다른 문서에서 온 구역이 섞였거나 새 문서다.
-    #[error("원본이 없는 구역은 아직 저장하지 못한다")]
-    NoSource,
-    #[error("구역을 지우거나 옮기거나 겹쳐 넣은 문서는 아직 저장하지 못한다")]
-    SectionsMoved,
     #[error("배포용 문서는 고치거나 다른 형식으로 저장할 수 없다")]
     Distribution,
     #[error("구역에는 문단이 하나는 있어야 한다")]

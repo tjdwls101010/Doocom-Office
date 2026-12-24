@@ -200,8 +200,6 @@ fn 형식을_바꾸면_옮기지_못한_것을_말한다() {
     assert_eq!(
         report.lost,
         [
-            "구역 1: 편집 용지와 개요 번호 밖의 구역 설정",
-            "구역 1: 단 설정",
             "스트림 /BinData/BIN0001.png 1개",
             "구역 1 문단 1: 원본이 없는 컨트롤 Table",
         ]
@@ -434,18 +432,20 @@ fn 컨트롤이_빠진_문단에는_줄_배치를_적지_않는다() {
     assert!(!text.contains("lineseg"), "{text}");
 }
 
-/// 구역 설정은 아직 새로 쓰지 못한다. 원본이 없는 문서에 정한 것이 있으면 말없이 버리지 않는다.
+/// 원본이 없는 문서에 정한 구역 설정은 두 형식이 모두 그대로 옮긴다.
 #[test]
-fn 새_문서에_정한_구역_설정은_잃었다고_말한다() {
+fn 새_문서에_정한_구역_설정을_말없이_버리지_않는다() {
     let mut original = document(vec![vec![paragraph("글", 0, 0)]]);
     Arc::make_mut(&mut original.sections[0]).setup.hide_empty_lines = true;
-    for (_, report) in both(&original, &SettledLayout::default()) {
-        assert_eq!(report.lost, ["구역 1: 편집 용지와 개요 번호 밖의 구역 설정"]);
+    let [hwpx, hwp] = both(&original, &SettledLayout::default());
+    for (read, report) in [hwpx, hwp] {
+        assert!(read.sections[0].setup.hide_empty_lines);
+        assert_eq!(report.lost, [""; 0]);
     }
 }
 
 #[test]
-fn 새_문서에_정한_단_설정은_잃었다고_말한다() {
+fn 새_문서에_정한_단_설정을_말없이_버리지_않는다() {
     let with = |columns: Columns| {
         let mut first = Paragraph::clone(&paragraph("글", 0, 0));
         let control = Control {
@@ -459,12 +459,18 @@ fn 새_문서에_정한_단_설정은_잃었다고_말한다() {
             setting: Some(Setting::Columns(columns)),
         };
         first.insert_inline(0, Inline::Control(Arc::new(control)), None);
-        both(&document(vec![vec![Arc::new(first)]]), &SettledLayout::default()).map(|(_, report)| report.lost)
+        both(&document(vec![vec![Arc::new(first)]]), &SettledLayout::default())
     };
     let two = Columns {
         count: 2,
         ..Columns::default()
     };
-    assert_eq!(with(two), [["구역 1: 단 설정"], ["구역 1: 단 설정"]]);
-    assert_eq!(with(Columns::default()), [[""; 0], [""; 0]]);
+    for (read, report) in with(two.clone()) {
+        assert_eq!(report.lost, [""; 0]);
+        let mut controls = read.sections[0].paragraphs[0].controls();
+        let kept = controls.find_map(|(_, own)| own.setting.clone());
+        assert_eq!(kept, Some(Setting::Columns(two.clone())));
+    }
+    let lost = with(Columns::default()).map(|(_, report)| report.lost);
+    assert_eq!(lost, [[""; 0], [""; 0]]);
 }

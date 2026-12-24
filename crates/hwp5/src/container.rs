@@ -5,7 +5,10 @@ use crate::{
     record::{u16_at, u32_at},
 };
 use cfb::{CompoundFile, Version};
-use doocom_model::protection::{Password, Protection};
+use doocom_model::{
+    protection::{Password, Protection},
+    save,
+};
 use flate2::{Compression, Crc, Decompress, FlushDecompress, Status, write::DeflateEncoder};
 use std::{
     borrow::Cow,
@@ -31,6 +34,46 @@ const OPEN: [&str; 3] = [FILE_HEADER, "/\u{5}HwpSummaryInformation", "/DocOption
 /// 암호 문서에는 두지 않는 미리보기
 pub const PREVIEWS: [&str; 2] = ["/PrvText", "/PrvImage"];
 
+const SCRIPT: &str = "/Scripts/DefaultJScript";
+/// 이어 찍을 문서의 길. 첫 글자가 비면 없는 것이고, 한글은 그 뒤에 지난 길을 남겨 두기도 한다.
+const LINKED: &str = "/DocOptions/_LinkDoc";
+
+/// 한글이 늘 만드는, 내용이 빈 스트림과 압축 여부: 글이 없는 스크립트, 그 판, 이어 찍을 문서가 없는 설정. 개발용 문서 645개 가운데 622개에 있다.
+const EMPTY_STREAMS: [(&str, &[u8], bool); 3] = [
+    (
+        SCRIPT,
+        &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF],
+        true,
+    ),
+    ("/Scripts/JScriptVersion", &[1, 0, 0, 0, 0, 0, 0, 0], true),
+    (LINKED, &[0; 524], false),
+];
+
+/// 글자 수와 UTF-16 글이 네 번(머리, 본문, 앞에 할 일, 뒤에 할 일) 이어지고 -1로 끝난다.
+fn is_idle_script(bytes: &[u8]) -> bool {
+    let mut rest = bytes;
+    for _ in 0..4 {
+        let Some((count, after)) = rest.split_first_chunk::<4>() else {
+            return false;
+        };
+        let length = (u32::from_le_bytes(*count) as usize).checked_mul(2);
+        let Some((text, after)) = length.and_then(|length| after.split_at_checked(length)) else {
+            return false;
+        };
+        let units: Vec<u16> = text
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|own| u16::from_le_bytes(*own))
+            .collect();
+        if !save::is_idle_macro(&String::from_utf16_lossy(&units)) {
+            return false;
+        }
+        rest = after;
+    }
+    rest == [0xFF; 4]
+}
+
 /// 여러 스트림을 담은 복합 파일. 바꾸지 않은 스트림은 건드리지 않는다.
 #[derive(Debug)]
 pub struct Container {
@@ -55,6 +98,25 @@ pub struct Stream {
 
 fn is_open(name: &str) -> bool {
     OPEN.iter().chain(&PREVIEWS).any(|known| name.starts_with(known))
+}
+
+/// 새 내용으로 바꾸거나 새로 만들 스트림
+#[derive(Debug)]
+pub struct Changed {
+    name: String,
+    content: Vec<u8>,
+    /// 압축한 내용 뒤에 CRC32와 길이를 붙인다.
+    checksum: bool,
+}
+
+impl Changed {
+    pub fn new(name: &str, original: Option<&Stream>, content: Vec<u8>) -> Self {
+        Changed {
+            name: name.into(),
+            content,
+            checksum: original.is_some_and(|original| original.checksum),
+        }
+    }
 }
 
 type File<'a> = CompoundFile<Cursor<&'a [u8]>>;
@@ -185,6 +247,23 @@ impl Container {
         Ok(streams)
     }
 
+    /// 한글이 늘 만드는 스트림이고 내용이 없는가. 그러면 내용이 아니라 뼈대다.
+    pub fn is_empty_stream(&self, name: &str) -> bool {
+        let known = EMPTY_STREAMS.iter().find(|(own, ..)| *own == name);
+        let Some((_, content, compressed)) = known else {
+            return false;
+        };
+        let own = self.read_binary(name, Some(*compressed && self.compressed));
+        own.is_ok_and(|own| {
+            own == *content
+                || match name {
+                    LINKED => own.starts_with(&[0, 0]),
+                    SCRIPT => is_idle_script(&own),
+                    _ => false,
+                }
+        })
+    }
+
     /// 압축하지 않는 스트림
     pub fn read_plain(&self, name: &str) -> Result<Vec<u8>, ReadError> {
         let mut file = CompoundFile::open(Cursor::new(&self.bytes[..])).map_err(damaged)?;
@@ -199,17 +278,18 @@ impl Container {
         Ok(self.content(name, &own, compressed, INFLATED_LIMIT)?.bytes)
     }
 
-    /// `changed`에 있는 스트림만 새 내용으로 바꾸고 그림과 OLE 개체를 더한 파일. `plain`은 압축하지 않는 스트림이다. 보호가 바뀌었으면 모든 스트림을 새로 잠그거나 푼다. `uncompressed`는 파일과 달리 압축하지 않는다고 적힌 그림들이다.
+    /// `changed`에 있는 스트림만 새 내용으로 바꾸고, `removed`를 지우고, 그림과 OLE 개체를 더한 파일. `plain`은 압축하지 않는 스트림이다. 보호가 바뀌었으면 모든 스트림을 새로 잠그거나 푼다. `uncompressed`는 파일과 달리 압축하지 않는다고 적힌 그림들이다.
     pub fn with(
         &self,
-        changed: &[(&str, &Stream, Vec<u8>)],
+        changed: &[Changed],
+        removed: &[String],
         added: &[(String, Vec<u8>)],
         plain: &[(&str, Vec<u8>)],
         protection: &Protection,
         uncompressed: &[&str],
     ) -> Result<Vec<u8>, WriteError> {
         // `cfb`는 할당표가 깨진 파일의 옛 자리를 비우다가 패닉한다. 읽히는 문서라 여기까지 온다.
-        let write = AssertUnwindSafe(|| self.rebuilt(changed, added, plain, protection, uncompressed));
+        let write = AssertUnwindSafe(|| self.rebuilt(changed, removed, added, plain, protection, uncompressed));
         catch_unwind(write).unwrap_or_else(|_| {
             Err(WriteError::Package(
                 "파일의 뼈대가 깨져 고쳐 쓰지 못한다. 다른 형식으로 저장한다".into(),
@@ -219,7 +299,8 @@ impl Container {
 
     fn rebuilt(
         &self,
-        changed: &[(&str, &Stream, Vec<u8>)],
+        changed: &[Changed],
+        removed: &[String],
         added: &[(String, Vec<u8>)],
         plain: &[(&str, Vec<u8>)],
         protection: &Protection,
@@ -227,7 +308,7 @@ impl Container {
     ) -> Result<Vec<u8>, WriteError> {
         const BINARIES: &str = "/BinData";
         let same = *protection == self.protection;
-        if same && changed.is_empty() && added.is_empty() && plain.is_empty() {
+        if same && changed.is_empty() && removed.is_empty() && added.is_empty() && plain.is_empty() {
             return Ok(self.bytes.clone());
         }
         let distributed = |protection: &Protection| matches!(protection, Protection::Distribution { .. });
@@ -247,14 +328,22 @@ impl Container {
         };
         bytes.truncate(covered_length(&bytes));
         let mut file = CompoundFile::open(Cursor::new(bytes)).map_err(unwritable)?;
-        for (name, original, content) in changed {
-            let fitted = match *name == DOC_INFO && !same {
+        for name in removed {
+            file.remove_stream(name).map_err(unwritable)?;
+        }
+        for Changed {
+            name,
+            content,
+            checksum,
+        } in changed
+        {
+            let fitted = match name == DOC_INFO && !same {
                 true => docinfo::with_noise(content, key.is_some()).map_err(unwritable)?,
                 false => None,
             };
             let content = fitted.map_or(Cow::Borrowed(content), Cow::Owned);
             let data = if self.compressed {
-                deflate(&content, original.checksum).map_err(unwritable)?
+                deflate(&content, *checksum).map_err(unwritable)?
             } else {
                 content.to_vec()
             };
@@ -366,6 +455,16 @@ pub fn create(info: &[u8], sections: &[Vec<u8>]) -> Result<Vec<u8>, WriteError> 
             format!("/BodyText/Section{index}"),
             deflate(section, false).map_err(unwritable)?,
         ));
+    }
+    for storage in ["/Scripts", "/DocOptions"] {
+        file.create_storage(storage).map_err(unwritable)?;
+    }
+    for (name, content, compressed) in EMPTY_STREAMS {
+        let data = match compressed {
+            true => deflate(content, true).map_err(unwritable)?,
+            false => content.to_vec(),
+        };
+        streams.push((name.into(), data));
     }
     for (name, data) in streams {
         put(&mut file, &name, &data)?;

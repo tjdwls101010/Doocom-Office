@@ -9,7 +9,9 @@ import Testing
 @Suite(.serialized)
 struct SavingTests {
     private func open() throws -> (HancomDocument, URL) {
-        let url = try temporaryFolder().appending(path: "저장.hwpx")
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "저장.hwpx")
         let fixture = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../tests/fixtures/typing.hwpx")
         try FileManager.default.copyItem(at: fixture, to: url)
         let document = try HancomDocument(contentsOf: url, ofType: "한글 문서")

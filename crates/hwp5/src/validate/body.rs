@@ -10,24 +10,12 @@ use doocom_model::validate::{CellPlace, Findings, tiling_problem};
 const FOOTNOTE_SHAPE: u16 = 74;
 const PAGE_BORDER_FILL: u16 = 75;
 const SHAPE_COMPONENT: u16 = 76;
-const OLE: u16 = 84;
-const PICTURE: u16 = 85;
 const EQUATION: u16 = 88;
-/// 개체 요소의 이름과, 바로 아래에 하나 있는 그 개체의 레코드. 묶음(`$con`)은 옛 문서에 자기 레코드가 없어 뺀다.
-const COMPONENTS: [(&[u8; 4], u16); 10] = [
-    (b"$lin", 78),
-    (b"$col", 78),
-    (b"$rec", 79),
-    (b"$ell", 80),
-    (b"$arc", 81),
-    (b"$pol", 82),
-    (b"$cur", 83),
-    (b"$ole", OLE),
-    (b"$pic", PICTURE),
-    (b"$tat", 90),
-];
 /// 바로 아래에 문단의 목록이 하나 있는 컨트롤: 머리말, 꼬리말, 각주, 미주, 숨은 설명
 const WITH_LIST: [&[u8; 4]; 5] = [b"head", b"foot", b"fn  ", b"en  ", b"tcmt"];
+/// 바탕쪽의 목록 머리에서 쓰이는 쪽의 자리. 3은 마지막 쪽이고 4부터는 1쪽부터의 번호다. 이런 바탕쪽은 구역 끝에만 있다.
+const EXTENDED_AT: usize = 18;
+const LAST_PAGE: usize = 3;
 const MEMO_FIELD: &[u8; 4] = b"%%me";
 /// 한글이 모르는 필드의 컨트롤 머리. 글 속에는 제 이름이 남아 있다.
 const UNKNOWN_FIELD: &[u8; 4] = b"%unk";
@@ -43,26 +31,26 @@ pub struct Memos {
 }
 
 /// 레코드와 바로 아래 수준의 레코드들
-struct Node<'a> {
-    tag: u16,
-    data: &'a [u8],
-    children: Vec<usize>,
+pub(super) struct Node<'a> {
+    pub tag: u16,
+    pub data: &'a [u8],
+    pub children: Vec<usize>,
 }
 
-struct Checking<'a> {
+pub(super) struct Checking<'a> {
     place: &'a str,
-    nodes: Vec<Node<'a>>,
-    tables: &'a Tables,
+    pub nodes: Vec<Node<'a>>,
+    pub tables: &'a Tables,
     memos: &'a mut Memos,
     findings: &'a mut Findings,
 }
 
-fn short(data: &[u8], at: usize) -> usize {
+pub(super) fn short(data: &[u8], at: usize) -> usize {
     u16_at(data, at).unwrap_or(0).into()
 }
 
 /// 파일에는 네 글자의 이름이 거꾸로 적혀 있다.
-fn name_at(data: &[u8], at: usize) -> [u8; 4] {
+pub(super) fn name_at(data: &[u8], at: usize) -> [u8; 4] {
     let mut name = [0; 4];
     if let Some(own) = data.get(at..at + 4) {
         name.copy_from_slice(own);
@@ -86,6 +74,7 @@ pub fn check(
     };
     let mut nodes: Vec<Node> = records.iter().map(node).collect();
     let mut roots = vec![];
+    let mut parents = vec![];
     let mut open: Vec<usize> = vec![];
     for (at, record) in records.iter().enumerate() {
         while open.pop_if(|last| records[*last].level >= record.level).is_some() {}
@@ -93,6 +82,7 @@ pub fn check(
             Some(parent) => nodes[*parent].children.push(at),
             None => roots.push(at),
         }
+        parents.push(open.last().copied());
         open.push(at);
     }
     let mut checking = Checking {
@@ -114,13 +104,16 @@ pub fn check(
             }
         }
         if checking.nodes[at].tag == SHAPE_COMPONENT {
-            checking.component(at);
+            // 묶음 안에 들어온 겹의 수. 요소의 위는 묶음의 요소이거나 컨트롤 머리다.
+            let is_component = |at: &usize| checking.nodes[*at].tag == SHAPE_COMPONENT;
+            let parents = std::iter::successors(parents[at], |parent| parents[*parent]);
+            checking.component(at, parents.take_while(is_component).count());
         }
     }
 }
 
 impl Checking<'_> {
-    fn report(&mut self, ok: bool, rule: &'static str, at: usize, detail: impl FnOnce() -> String) -> bool {
+    pub fn report(&mut self, ok: bool, rule: &'static str, at: usize, detail: impl FnOnce() -> String) -> bool {
         if ok {
             return true;
         }
@@ -128,12 +121,12 @@ impl Checking<'_> {
             .check(false, rule, &format!("{}의 레코드 {at}", self.place), detail)
     }
 
-    fn tags(&self, nodes: &[usize]) -> Vec<u16> {
+    pub fn tags(&self, nodes: &[usize]) -> Vec<u16> {
         nodes.iter().map(|at| self.nodes[*at].tag).collect()
     }
 
     /// 1부터 세고 0은 없다는 뜻인 번호
-    fn one_based(&mut self, rule: &'static str, at: usize, id: usize, count: usize) {
+    pub fn one_based(&mut self, rule: &'static str, at: usize, id: usize, count: usize) {
         self.report(id <= count, rule, at, || format!("{id}번을 가리키는데 {count}개뿐이다"));
     }
 
@@ -178,9 +171,16 @@ impl Checking<'_> {
         let follows = |(at, tag): (usize, &u16)| *tag != MEMO_LIST || tags.get(at + 1) == Some(&LIST_HEADER);
         let paired = tags.iter().enumerate().all(follows);
         let first = nodes.first().copied().unwrap_or(0);
-        self.report(known && paired, "구역 끝의 목록", first, || {
+        let whole = self.report(known && paired, "구역 끝의 목록", first, || {
             format!("태그 {tags:?}")
         });
+        for (index, at) in nodes.iter().enumerate().filter(|_| whole) {
+            let is_master = tags[index] == LIST_HEADER && (index == 0 || tags[index - 1] != MEMO_LIST);
+            let code = short(self.nodes[*at].data, EXTENDED_AT);
+            self.report(!is_master || code >= LAST_PAGE, "바탕쪽의 표시", *at, || {
+                format!("구역 끝의 바탕쪽이 쓰이는 쪽이 {code}번이다")
+            });
+        }
         self.lists(nodes);
     }
 
@@ -381,7 +381,25 @@ impl Checking<'_> {
                 format!("{}에 목록이 {lists}개다", String::from_utf8_lossy(&name))
             });
         }
+        self.setting(at, &name, data);
         let table = tags.iter().position(|tag| *tag == TABLE);
+        if matches!(&name, b"tbl " | b"gso " | b"eqed") {
+            let own = children[..table.unwrap_or(children.len())].iter().copied();
+            let captions: Vec<usize> = own.filter(|at| self.nodes[*at].tag == LIST_HEADER).collect();
+            self.report(captions.len() <= 1, "개체의 캡션", at, || {
+                format!("캡션이 {}개다", captions.len())
+            });
+            let marked = u32_at(data, 4).is_some_and(|attributes| attributes >> 29 & 1 != 0);
+            self.report(marked == !captions.is_empty(), "캡션의 표시", at, || {
+                format!("표시는 {}이고 캡션은 {}개다", u8::from(marked), captions.len())
+            });
+            for caption in captions {
+                let length = self.nodes[caption].data.len();
+                self.report(length >= 22, "레코드의 길이", caption, || {
+                    format!("캡션이 {length}바이트")
+                });
+            }
+        }
         match &name {
             b"secd" => self.section_definition(at, data, &children),
             b"tbl " => {
@@ -423,6 +441,28 @@ impl Checking<'_> {
         self.lists(&children);
     }
 
+    /// 단, 번호, 감추기, 머리말, 주석의 머리
+    fn setting(&mut self, at: usize, name: &[u8; 4], data: &[u8]) {
+        let columns = short(data, 4) >> 2 & 0xFF;
+        // 너비가 저마다인 단은 너비와 간격을 번갈아 적는다.
+        let listed = match short(data, 4) >> 12 & 1 != 0 || columns <= 1 {
+            true => 0,
+            false => columns * 2 - 1,
+        };
+        let expected: &[usize] = match name {
+            b"cold" => &[16 + listed * 2],
+            b"atno" | b"pgnp" => &[16],
+            b"nwno" => &[10],
+            b"pghd" => &[8],
+            b"head" | b"foot" => &[8, 12],
+            b"fn  " | b"en  " => &[16, 20],
+            _ => return,
+        };
+        self.report(expected.contains(&data.len()), "레코드의 길이", at, || {
+            format!("{}가 {}바이트", String::from_utf8_lossy(name), data.len())
+        });
+    }
+
     /// 겹친 글자: 이름, 글, 그리고 있으면 테두리의 종류·크기·펼침(3바이트), 글자 모양의 수와 번호
     fn composed(&mut self, at: usize, data: &[u8]) {
         let end = 6 + short(data, 4) * 2;
@@ -458,6 +498,18 @@ impl Checking<'_> {
         ];
         self.report(tags == EXPECTED, "구역 정의의 하위 레코드", at, || {
             format!("태그 {tags:?}")
+        });
+        let masters: Vec<usize> = children
+            .iter()
+            .copied()
+            .filter(|at| self.nodes[*at].tag == LIST_HEADER)
+            .collect();
+        let marked = (u32_at(data, 4).unwrap_or(0) >> 29).count_ones() as usize;
+        let plain = masters
+            .iter()
+            .all(|at| short(self.nodes[*at].data, EXTENDED_AT) < LAST_PAGE);
+        self.report(marked == masters.len() && plain, "바탕쪽의 표시", at, || {
+            format!("표시는 {marked}개이고 목록은 {}개다", masters.len())
         });
         for child in children {
             let data = self.nodes[*child].data;
@@ -556,36 +608,6 @@ impl Checking<'_> {
         self.report(problem.is_none(), "표를 덮는 칸", at, || {
             problem.unwrap_or_default()
         });
-    }
-
-    fn component(&mut self, at: usize) {
-        let data = self.nodes[at].data;
-        let children = self.nodes[at].children.clone();
-        self.report(data.len() >= 196, "레코드의 길이", at, || {
-            format!("개체 요소가 {}바이트", data.len())
-        });
-        let name = name_at(data, 0);
-        if let Some((_, expected)) = COMPONENTS.iter().find(|(own, _)| **own == name) {
-            let known = |tag: &u16| COMPONENTS.iter().any(|(_, own)| own == tag);
-            let tags: Vec<u16> = self.tags(&children).into_iter().filter(known).collect();
-            self.report(tags == [*expected], "개체 요소의 레코드", at, || {
-                format!("{}의 하위 레코드 {tags:?}", String::from_utf8_lossy(&name))
-            });
-        }
-        for child in children {
-            let data = self.nodes[child].data;
-            let place = match self.nodes[child].tag {
-                PICTURE => 71,
-                OLE => 12,
-                _ => continue,
-            };
-            if self.report(data.len() >= place + 2, "레코드의 길이", child, || {
-                format!("{}바이트", data.len())
-            }) {
-                let binaries = self.tables.binaries;
-                self.one_based("개체가 가리키는 그림", child, short(data, place), binaries);
-            }
-        }
     }
 }
 

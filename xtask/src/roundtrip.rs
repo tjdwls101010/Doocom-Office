@@ -1,9 +1,12 @@
 //! 한글이 저장한 실제 문서를 읽고 다시 써 본다. 손으로 만든 예에 없는 꼴을 찾는 것이 목적이다.
 //!
-//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단의 주소가 그 문단으로 되돌아오고, 그 주소로 안쪽 문단을 고쳐 저장할 수 있는가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. 모양 표와 문서 정보를 고치고 더해도 그대로 저장되는가. 다른 형식으로 써도 글과 모양과 채우기의 그림이 같은가. 암호를 걸어 저장한 것을 다시 열고 풀어도 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다. 이렇게 저장한 파일마다 구조 규칙(docs/validate.md)에 어긋난 곳이 원본보다 늘었는지도 본다.
+//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단의 주소가 그 문단으로 되돌아오고, 그 주소로 안쪽 문단을 고쳐 저장할 수 있는가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. 원본의 이름표를 떼고 모델만으로 새로 써도 표와 개체와 설정까지 같은가. 값 하나를 바꾸면 파일에서는 그 값이 적힌 레코드나 태그만 달라지는가. 모양 표와 문서 정보를 고치고 더해도 그대로 저장되는가. 다른 형식으로 써도 글과 모양과 그림, 표와 개체와 설정이 같은가. 암호를 걸어 저장한 것을 다시 열고 풀어도 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다. 이렇게 저장한 파일마다 구조 규칙(docs/validate.md)에 어긋난 곳이 원본보다 늘었는지도 본다.
+//!
+//! 모델이 달라졌으면 저장이 그 자리에서 그것을 잃었다고 말했어야 한다. 말없이 달라진 것은 문제로 센다.
 //!
 //! 한글이 암호를 걸어 저장한 문서(`corpus/password.toml`)는 고치지 않으면 파일이 같고, 고쳐 저장해도 그 암호로 열리는지 본다.
 
+mod model;
 mod rules;
 
 use crate::corpus::{Entry, Format, List, Protection, Set, in_parallel, read_checked};
@@ -20,11 +23,13 @@ use doocom_model::{
     protection,
     resource::ResourceData,
     save::{Inventory, SaveReport, with_contents},
+    source_token::SourceToken,
     stored_layout::{SettledLayout, StoredLayout},
-    style::{BorderFill, CharShape, Numbering, NumberingLevel, ParaShape},
+    style::{BorderFill, CharShape, Image, Numbering, NumberingLevel, ParaShape},
     validate::Finding,
 };
 use flate2::read::DeflateDecoder;
+use model::Difference;
 use rules::{Added, Broken, by_rule, grown};
 use serde::Deserialize;
 use serde_json::json;
@@ -48,45 +53,53 @@ pub struct RoundtripArgs {
 pub fn run(args: RoundtripArgs) -> Result<()> {
     let list = List::read(&args.list.unwrap_or_else(|| args.set.file()))?;
     let supported = |entry: &&Entry| entry.format != Format::OutOfScope && entry.protection == Protection::None;
-    let entries: Vec<&Entry> = list.document.iter().filter(supported).collect();
+    let mut entries: Vec<&Entry> = list.document.iter().filter(supported).collect();
+    // 큰 문서를 먼저 시작해야 끝에 그것 하나를 기다리지 않는다.
+    let size = |entry: &&Entry| std::fs::metadata(list.root.join(&entry.path)).map_or(0, |own| own.len());
+    entries.sort_by_cached_key(|entry| std::cmp::Reverse(size(entry)));
     let fonts = Fonts::installed()?;
     let mut problems = vec![];
-    let mut lost: BTreeMap<String, usize> = BTreeMap::new();
     let outcomes = in_parallel(&entries, |entry| -> Result<_> {
         let bytes = read_checked(&list.root.join(&entry.path), &entry.sha256)?;
         let mut rules = match Rules::new(entry.format, &bytes) {
             Ok(rules) => rules,
-            Err(problem) => return Ok((Err(problem), BTreeMap::new())),
+            Err(problem) => return Ok((Err(problem), None)),
         };
-        let report = catch_unwind(AssertUnwindSafe(|| {
-            check_untouched_session(&bytes, &fonts)?;
-            check_addresses(&bytes, &fonts, &mut rules)?;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let session = check_untouched_session(&bytes, &fonts)?;
+            check_addresses(session, &mut rules)?;
             check_file(entry.format, &bytes, &mut rules)
         }));
-        Ok((report.unwrap_or_else(|_| Err("패닉".into())), rules.broken))
+        Ok((result.unwrap_or_else(|_| Err("패닉".into())), Some(rules)))
     });
     let mut broken_rules: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    let mut lost: BTreeMap<(&str, String), (usize, usize)> = BTreeMap::new();
+    let mut told: BTreeMap<(&str, String), usize> = BTreeMap::new();
     for (entry, outcome) in entries.iter().zip(outcomes) {
-        let (report, broken) = outcome?;
-        for ((stage, rule), example) in &broken {
+        let (result, rules) = outcome?;
+        if let Err(problem) = result {
+            problems.push(format!("{}: {problem}", entry.path));
+        }
+        let Some(rules) = rules else { continue };
+        for ((stage, rule), example) in &rules.broken {
             *broken_rules.entry((stage, rule)).or_default() += 1;
             problems.push(format!(
                 "{}: {stage} 구조 규칙에 어긋났다. {rule}: {example}",
                 entry.path
             ));
         }
-        match report {
-            Err(problem) => problems.push(format!("{}: {problem}", entry.path)),
-            Ok(report) if !report.lost.is_empty() => {
-                // "구역 1 문단 2: 무엇"에서 무엇만 모은다. 값은 문서마다 다르므로 뗀다.
-                for item in &report.lost {
-                    let what = item.split_once(": ").map_or(item.as_str(), |(_, what)| what);
-                    *lost
-                        .entry(what.split('=').next().unwrap_or(what).to_owned())
-                        .or_default() += 1;
-                }
-            }
-            Ok(_) => {}
+        for ((stage, what), (count, example)) in rules.silent {
+            problems.push(format!(
+                "{}: {stage} 말없이 달라졌다. {what} {count}곳: {example}",
+                entry.path
+            ));
+        }
+        for (what, count) in rules.told {
+            *told.entry(what).or_default() += count;
+        }
+        for (what, count) in rules.lost {
+            let known = lost.entry(what).or_default();
+            *known = (known.0 + 1, known.1 + count);
         }
     }
     let locked: LockedList = toml::from_str(&std::fs::read_to_string(LOCKED)?)?;
@@ -98,8 +111,11 @@ pub fn run(args: RoundtripArgs) -> Result<()> {
     }
     let count = entries.len() + locked.document.len();
     println!("문서 {count}개, 문제 {}개", problems.len());
-    for (what, count) in lost {
-        println!("새로 쓸 때 잃었다고 보고한 것: {what} {count}개");
+    for ((stage, what), (documents, count)) in lost {
+        println!("{stage} 잃었다고 보고한 것: {what} 문서 {documents}개, {count}개");
+    }
+    for ((stage, what), count) in told {
+        println!("{stage} 달라졌고 보고한 것: {what} {count}곳");
     }
     for ((stage, rule), count) in broken_rules {
         println!("구조 규칙에 새로 어긋난 것: {stage} {rule} 문서 {count}개");
@@ -110,6 +126,8 @@ pub fn run(args: RoundtripArgs) -> Result<()> {
     Ok(())
 }
 
+const MODEL_ONLY: &str = "모델만으로 다시 쓰니";
+const CHANGED: &str = "값을 바꾸니";
 const LOCKED: &str = "corpus/password.toml";
 
 /// 한글이 암호를 걸어 저장한 문서. 정답 PDF가 없어 채점용 목록에는 없다.
@@ -170,6 +188,12 @@ struct Rules {
     original: Broken,
     /// 언제 어느 규칙이 새로 어긋났는지와 그 예
     broken: BTreeMap<(&'static str, &'static str), String>,
+    /// 언제 무엇을 잃었다고 보고했는지와 그 수
+    lost: BTreeMap<(&'static str, String), usize>,
+    /// 언제 무엇이 달라졌는지와 그 수. 잃었다고 보고한 것만이다.
+    told: BTreeMap<(&'static str, String), usize>,
+    /// 언제 무엇이 말없이 달라졌는지와 그 수와 예
+    silent: BTreeMap<(&'static str, String), (usize, String)>,
 }
 
 impl Rules {
@@ -179,6 +203,9 @@ impl Rules {
             validate,
             original: broken(validate, original, None)?,
             broken: BTreeMap::new(),
+            lost: BTreeMap::new(),
+            told: BTreeMap::new(),
+            silent: BTreeMap::new(),
         })
     }
 
@@ -201,10 +228,36 @@ impl Rules {
     }
 
     /// 다른 형식으로 바꾼 파일. 원본이 어긴 내용의 규칙에 해당하는 것만 뺀다.
-    fn converted(&mut self, format: Format, bytes: &[u8]) -> Result<(), String> {
+    fn converted(&mut self, stage: &'static str, format: Format, bytes: &[u8]) -> Result<(), String> {
         let saved = broken(validator(format), bytes, None)?;
-        self.add("형식을 바꾸니", rules::converted(&self.original, &saved));
+        self.add(stage, rules::converted(&self.original, &saved));
         Ok(())
+    }
+
+    /// 저장하고 다시 읽으니 달라진 것들과, 저장이 잃었다고 말한 것들
+    fn compared(&mut self, stage: &'static str, found: Vec<Difference>, lost: &[String]) {
+        let reasons = model::explain(&found, lost);
+        for (own, reason) in found.into_iter().zip(reasons) {
+            if let Some(reason) = reason {
+                *self
+                    .told
+                    .entry((stage, format!("{} ({reason})", own.what)))
+                    .or_default() += 1;
+            } else {
+                let known = self.silent.entry((stage, own.what));
+                let known = known.or_insert_with(|| (0, format!("{}. {}", own.place, own.example)));
+                known.0 += 1;
+            }
+        }
+        // "구역 1 문단 2: 무엇 3개"에서 무엇만 모은다.
+        for item in lost {
+            let what = item.split_once(": ").map_or(item.as_str(), |(_, what)| what);
+            let counted = what
+                .rsplit_once(' ')
+                .and_then(|(what, count)| Some((what, count.strip_suffix('개')?.parse().ok()?)));
+            let (what, count) = counted.unwrap_or((what, 1));
+            *self.lost.entry((stage, what.to_owned())).or_default() += count;
+        }
     }
 
     fn add(&mut self, stage: &'static str, added: Added) {
@@ -236,6 +289,9 @@ struct Codec<S> {
     unlock: fn(&[u8], &Password) -> Result<Opened<S>, String>,
     /// 고치지 않고 저장한 결과에서 달라진 것
     difference: fn(&[u8], &[u8]) -> Result<(), String>,
+    /// 값만 바꿔 저장한 결과에서 달라진 레코드나 태그의 수. 다른 것이 달라졌으면 오류다.
+    changed: fn(&[u8], &[u8]) -> Result<usize, String>,
+    resource: fn(&S, SourceToken) -> Option<Vec<u8>>,
 }
 
 macro_rules! codec {
@@ -248,7 +304,7 @@ macro_rules! codec {
             inventory: opened.inventory,
         })
     }};
-    ($format:ident, $difference:expr) => {
+    ($format:ident, $difference:expr, $changed:expr) => {
         Codec {
             read: |bytes| codec!(@open $format::read(bytes)),
             unlock: |bytes, password| codec!(@open $format::read_with(bytes, Some(password))),
@@ -257,15 +313,17 @@ macro_rules! codec {
                     .map_err(|error| format!("쓰기 실패: {error}"))
             },
             difference: $difference,
+            changed: $changed,
+            resource: |source, token| source.resource(token),
         }
     };
 }
 
-fn check_untouched_session(bytes: &[u8], fonts: &Fonts) -> Result<(), String> {
+fn check_untouched_session(bytes: &[u8], fonts: &Fonts) -> Result<Session, String> {
     let mut session = Session::from_bytes(bytes, fonts.clone()).map_err(|error| error.to_string())?;
     let (saved, report) = session.to_bytes().map_err(|error| error.to_string())?;
     if saved == bytes {
-        return Ok(());
+        return Ok(session);
     }
     let first = report.rewritten.first().map_or("", String::as_str);
     Err(format!(
@@ -275,8 +333,7 @@ fn check_untouched_session(bytes: &[u8], fonts: &Fonts) -> Result<(), String> {
 }
 
 /// 모든 문단의 주소가 그 문단으로 되돌아온다. 그 주소로 안쪽 문단 하나를 고쳐 저장하면, 저장 보호가 다시 읽어 견준 결과도 같다.
-fn check_addresses(bytes: &[u8], fonts: &Fonts, rules: &mut Rules) -> Result<(), String> {
-    let mut session = Session::from_bytes(bytes, fonts.clone()).map_err(|error| error.to_string())?;
+fn check_addresses(mut session: Session, rules: &mut Rules) -> Result<(), String> {
     let document = session.document();
     let mut inside = vec![];
     for (path, _) in document.every_paragraph() {
@@ -305,49 +362,59 @@ fn check_addresses(bytes: &[u8], fonts: &Fonts, rules: &mut Rules) -> Result<(),
     rules.split("안쪽 문단에 글을 넣으니", &saved)
 }
 
-fn check_file(format: Format, bytes: &[u8], rules: &mut Rules) -> Result<SaveReport, String> {
+fn check_file(format: Format, bytes: &[u8], rules: &mut Rules) -> Result<(), String> {
+    let same = |a: &[u8], b: &[u8]| {
+        if a == b {
+            Ok(())
+        } else {
+            Err("파일이 다르다".into())
+        }
+    };
+    let hwpx = codec!(doocom_hwpx, same, changed_tags);
+    let hwp = codec!(doocom_hwp5, same_streams, changed_records);
     if format == Format::Hwpx {
-        let same = |a: &[u8], b: &[u8]| {
-            if a == b {
-                Ok(())
-            } else {
-                Err("파일이 다르다".into())
-            }
-        };
-        let hwpx = codec!(doocom_hwpx, same);
-        let report = check(&hwpx, bytes, rules)?;
-        check_nested_edit(&hwpx, bytes, one_xml_paragraph, rules)?;
-        let mut opened = (hwpx.read)(bytes)?;
-        opened.document = with_contents(&opened.document, |token| opened.source.resource(token));
-        check_converted(&opened, |document, inventory| {
-            let (saved, _) = doocom_hwp5::write(document, &SettledLayout::default(), None, Some(inventory))
-                .map_err(|error| error.to_string())?;
-            rules.converted(Format::Hwp, &saved)?;
-            let again = doocom_hwp5::read(&saved).map_err(|error| error.to_string())?;
-            Ok(with_contents(&again.document, |token| again.source.resource(token)))
-        })?;
-        return Ok(report);
+        let opened = (hwpx.read)(bytes)?;
+        check(&hwpx, bytes, &opened, rules)?;
+        check_nested_edit(&hwpx, bytes, &opened, one_xml_paragraph, rules)?;
+        return check_converted(
+            &hwpx,
+            &opened,
+            "hwpx를 hwp로 바꾸니",
+            rules,
+            |document, inventory, rules, stage| {
+                let (saved, report) = doocom_hwp5::write(document, &SettledLayout::default(), None, Some(inventory))
+                    .map_err(|error| error.to_string())?;
+                rules.converted(stage, Format::Hwp, &saved)?;
+                Ok((whole(&hwp, &(hwp.read)(&saved)?), report.lost))
+            },
+        );
     }
-    let hwp = codec!(doocom_hwp5, same_streams);
-    let mut opened = (hwp.read)(bytes)?;
-    opened.document = with_contents(&opened.document, |token| opened.source.resource(token));
-    check_converted(&opened, |document, inventory| {
-        let (saved, _) = doocom_hwpx::write(document, &SettledLayout::default(), None, Some(inventory))
-            .map_err(|error| error.to_string())?;
-        rules.converted(Format::Hwpx, &saved)?;
-        let again = doocom_hwpx::read(&saved).map_err(|error| error.to_string())?;
-        Ok(with_contents(&again.document, |token| again.source.resource(token)))
-    })?;
-    let report = check(&hwp, bytes, rules)?;
-    check_one_edit(&hwp, bytes, rules)?;
-    check_nested_edit(&hwp, bytes, one_record_paragraph, rules)?;
-    Ok(report)
+    let opened = (hwp.read)(bytes)?;
+    check(&hwp, bytes, &opened, rules)?;
+    check_one_edit(&hwp, bytes, &opened, rules)?;
+    check_nested_edit(&hwp, bytes, &opened, one_record_paragraph, rules)?;
+    check_converted(
+        &hwp,
+        &opened,
+        "hwp를 hwpx로 바꾸니",
+        rules,
+        |document, inventory, rules, stage| {
+            let (saved, report) = doocom_hwpx::write(document, &SettledLayout::default(), None, Some(inventory))
+                .map_err(|error| error.to_string())?;
+            rules.converted(stage, Format::Hwpx, &saved)?;
+            Ok((whole(&hwpx, &(hwpx.read)(&saved)?), report.lost))
+        },
+    )
 }
 
-fn check<S>(codec: &Codec<S>, bytes: &[u8], rules: &mut Rules) -> Result<SaveReport, String> {
-    let opened = (codec.read)(bytes)?;
+/// 그림의 내용까지 담은 문서
+fn whole<S>(codec: &Codec<S>, opened: &Opened<S>) -> Document {
+    with_contents(&opened.document, |token| (codec.resource)(&opened.source, token))
+}
+
+fn check<S>(codec: &Codec<S>, bytes: &[u8], opened: &Opened<S>, rules: &mut Rules) -> Result<(), String> {
     let settled = stored_as_settled(&opened.document, &opened.stored_layout);
-    let (same, report) = (codec.write)(&opened.document, &settled, &opened)?;
+    let (same, report) = (codec.write)(&opened.document, &settled, opened)?;
     (codec.difference)(bytes, &same).map_err(|what| format!("고치지 않고 저장했는데 {what}"))?;
     if !report.lost.is_empty() {
         return Err(format!("고치지 않고 저장했는데 잃었다고 한다: {:?}", report.lost));
@@ -357,7 +424,7 @@ fn check<S>(codec: &Codec<S>, bytes: &[u8], rules: &mut Rules) -> Result<SaveRep
     for section in &mut touched.sections {
         Arc::make_mut(section).paragraphs.iter_mut().for_each(touch);
     }
-    let (rewritten, report) = (codec.write)(&touched, &settled, &opened)?;
+    let (rewritten, report) = (codec.write)(&touched, &settled, opened)?;
     rules.saved("모든 문단을 새로 쓰니", &rewritten)?;
     let again = (codec.read)(&rewritten)?;
     if meanings(&touched) != meanings(&again.document) {
@@ -366,12 +433,18 @@ fn check<S>(codec: &Codec<S>, bytes: &[u8], rules: &mut Rules) -> Result<SaveRep
     if stored_as_settled(&again.document, &again.stored_layout) != settled {
         return Err("모든 문단을 새로 쓰니 줄 배치가 달라졌다".into());
     }
-    check_changed_styles(codec, &opened, rules)?;
+    rules.compared("모든 문단을 새로 쓰니", vec![], &report.lost);
+    check_changed_styles(codec, opened, rules)?;
+    let full = whole(codec, opened);
+    check_model(codec, opened, &full, rules)?;
+    for changed in model::with_other_values(&opened.document) {
+        check_changed_values(codec, bytes, (opened, &full), changed, rules)?;
+    }
     // 잠그는 데는 한 비트씩 셈해야 해서 큰 문서까지 하면 검사가 세 배 넘게 길어진다.
     if bytes.len() <= 256 << 10 {
-        check_locking(codec, &opened, rules)?;
+        check_locking(codec, opened, rules)?;
     }
-    Ok(report)
+    Ok(())
 }
 
 /// 암호를 걸어 저장하면 암호 없이는 열리지 않고, 암호로 열거나 다시 풀어도 뜻과 줄 배치가 같다.
@@ -408,47 +481,159 @@ fn check_locking<S>(codec: &Codec<S>, opened: &Opened<S>, rules: &mut Rules) -> 
     Ok(())
 }
 
-/// 다른 형식으로 써도 문단의 글과 모양 번호와 채우기의 그림이 같다. 컨트롤은 아직 옮기지 못하므로 뺀다.
-fn check_converted<S>(
-    opened: &Opened<S>,
-    convert: impl FnOnce(&Document, &Inventory) -> Result<Document, String>,
+/// 원본의 이름표를 떼고 저장해도 다시 읽은 모델이 같다. 모델만으로 새로 쓴 것이 원본에서 옮긴 것과 같은 뜻인지 본다.
+fn check_model<S>(codec: &Codec<S>, opened: &Opened<S>, full: &Document, rules: &mut Rules) -> Result<(), String> {
+    let document = model::without_tokens(&opened.document);
+    let settled = stored_as_settled(&opened.document, &opened.stored_layout);
+    let (saved, report) = (codec.write)(&document, &settled, opened)?;
+    rules.saved(MODEL_ONLY, &saved)?;
+    let again = (codec.read)(&saved)?;
+    let found = model::differences(full, &whole(codec, &again), false);
+    rules.compared(MODEL_ONLY, found, &report.lost);
+    Ok(())
+}
+
+/// 값들을 바꾸면 그대로 읽히고, 파일에서는 그 값이 적힌 곳만 달라진다.
+fn check_changed_values<S>(
+    codec: &Codec<S>,
+    bytes: &[u8],
+    (opened, full): (&Opened<S>, &Document),
+    model::Changed { document, places }: model::Changed,
+    rules: &mut Rules,
 ) -> Result<(), String> {
-    let converted =
-        convert(&opened.document, &opened.inventory).map_err(|error| format!("형식 바꾸기 실패: {error}"))?;
+    let settled = stored_as_settled(&document, &opened.stored_layout);
+    let (saved, report) = (codec.write)(&document, &settled, opened)?;
+    if !report.lost.is_empty() {
+        return Err(format!("{CHANGED} 잃었다고 한다: {:?}", report.lost));
+    }
+    rules.saved(CHANGED, &saved)?;
+    let changed = (codec.changed)(bytes, &saved).map_err(|what| format!("{CHANGED} {what}"))?;
+    if changed != places {
+        return Err(format!("{CHANGED} {places}곳이 아니라 {changed}곳이 다르다"));
+    }
+    let again = (codec.read)(&saved)?;
+    let expected = Document {
+        resources: full.resources.clone(),
+        ..document
+    };
+    let found = model::differences(&expected, &whole(codec, &again), false);
+    rules.compared(CHANGED, found, &[]);
+    Ok(())
+}
+
+/// 두 hwpx의 구역에서 서로 다른 태그의 수. 태그의 수부터 다르면 오류다.
+fn changed_tags(before: &[u8], after: &[u8]) -> Result<usize, String> {
+    let open = |bytes| zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| error.to_string());
+    let (mut before, mut after) = (open(before)?, open(after)?);
+    let mut count = 0;
+    for index in 0..before.len() {
+        // 압축한 채로 같으면 풀어 볼 것이 없다.
+        let packed = |zip: &mut zip::ZipArchive<_>| -> Result<(String, Vec<u8>), String> {
+            let mut file = zip.by_index_raw(index).map_err(|error| error.to_string())?;
+            let mut data = vec![];
+            file.read_to_end(&mut data).map_err(|error| error.to_string())?;
+            let name = file.name().map_err(|error| error.to_string())?.into_owned();
+            Ok((name, data))
+        };
+        let (old, new) = (packed(&mut before)?, packed(&mut after)?);
+        if old == new {
+            continue;
+        }
+        let name = old.0;
+        if name != new.0 {
+            return Err(format!("{name}의 자리에 {}이 있다", new.0));
+        }
+        let text = |zip: &mut zip::ZipArchive<_>| -> Result<String, String> {
+            let mut file = zip.by_index(index).map_err(|error| error.to_string())?;
+            let mut text = String::new();
+            file.read_to_string(&mut text).map_err(|error| error.to_string())?;
+            Ok(text)
+        };
+        let (old, new) = (text(&mut before)?, text(&mut after)?);
+        if !name.starts_with("Contents/section") && !name.starts_with("Contents/masterpage") && old != new {
+            return Err(format!("{name}이 다르다"));
+        }
+        let (old, new): (Vec<&str>, Vec<&str>) = (old.split('>').collect(), new.split('>').collect());
+        if old.len() != new.len() {
+            return Err(format!("{name}의 태그가 {}개에서 {}개가 됐다", old.len(), new.len()));
+        }
+        count += old.iter().zip(&new).filter(|(old, new)| old != new).count();
+    }
+    match before.len() == after.len() {
+        true => Ok(count),
+        false => Err("파트의 수가 다르다".into()),
+    }
+}
+
+type Converted = Result<(Document, Vec<String>), String>;
+
+/// 다른 형식으로 써도 문단의 글과 모양 번호와 채우기의 그림이 같고, 표와 개체와 설정까지 같다. `convert`는 바꾼 문서와 잃었다고 보고한 것을 준다.
+fn check_converted<S>(
+    codec: &Codec<S>,
+    opened: &Opened<S>,
+    stage: &'static str,
+    rules: &mut Rules,
+    convert: impl FnOnce(&Document, &Inventory, &mut Rules, &'static str) -> Converted,
+) -> Result<(), String> {
+    let document = whole(codec, opened);
+    let (converted, lost) =
+        convert(&document, &opened.inventory, rules, stage).map_err(|error| format!("{stage} 실패: {error}"))?;
+    rules.compared(stage, model::differences(&document, &converted, true), &lost);
     let texts = |document: &Document| -> Vec<_> {
         let own = document.paragraphs();
         own.map(|(path, p)| (path.section(), p.plain_text(), p.para_shape, p.style))
             .collect()
     };
-    let pictures = |document: &Document| -> Vec<_> {
+    let pictures = |document: &Document| {
         let fills = document.styles.border_fills.as_slice().iter();
-        let own = |fill: &BorderFill| match &document.resources.get(fill.fill.image?.image.resource.0)?.data {
+        let bullets = document.styles.bullets.as_slice().iter();
+        let content = |image: Image| match &document.resources.get(image.resource.0)?.data {
             ResourceData::New(bytes) => Some(bytes.clone()),
             _ => None,
         };
-        let mut all: Vec<_> = fills.map(own).collect();
+        let mut fills: Vec<_> = fills.map(|own| content(own.fill.image?.image)).collect();
         // 바꾼 문서의 끝에는 보이지 않는 테두리가 더 있을 수 있다.
-        all.truncate(all.iter().rposition(Option::is_some).map_or(0, |last| last + 1));
-        all
+        fills.truncate(fills.iter().rposition(Option::is_some).map_or(0, |last| last + 1));
+        (fills, bullets.map(|own| content(own.image?)).collect::<Vec<_>>())
     };
-    if pictures(&opened.document) != pictures(&converted) {
-        return Err("형식을 바꾸니 채우기의 그림이 달라졌다".into());
+    if pictures(&document) != pictures(&converted) {
+        return Err(format!("{stage} 채우기나 글머리표의 그림이 달라졌다"));
     }
-    let (before, after) = (texts(&opened.document), texts(&converted));
+    let (before, after) = (texts(&document), texts(&converted));
     if before.len() != after.len() {
         return Err(format!(
-            "형식을 바꾸니 문단이 {}개에서 {}개가 됐다",
+            "{stage} 문단이 {}개에서 {}개가 됐다",
             before.len(),
             after.len()
         ));
     }
     match before.iter().zip(&after).position(|(before, after)| before != after) {
         Some(at) => Err(format!(
-            "형식을 바꾸니 {at}번째 문단이 달라졌다: {:?} → {:?}",
+            "{stage} {at}번째 문단이 달라졌다: {:?} → {:?}",
             before[at], after[at]
         )),
         None => Ok(()),
     }
+}
+
+/// 두 hwp에서 서로 다른 레코드의 수. 스트림이나 레코드의 수부터 다르면 오류다.
+fn changed_records(before: &[u8], after: &[u8]) -> Result<usize, String> {
+    let (before, after) = (streams(before)?, streams(after)?);
+    if !before.keys().eq(after.keys()) {
+        return Err("스트림의 목록이 다르다".into());
+    }
+    let mut count = 0;
+    for (name, old) in before.iter().filter(|(name, old)| after[*name] != **old) {
+        if !name.starts_with("/BodyText/") {
+            return Err(format!("{name}이 다르다"));
+        }
+        let (old, new) = (records(old)?, records(&after[name])?);
+        if old.len() != new.len() {
+            return Err(format!("{name}의 레코드가 {}개에서 {}개가 됐다", old.len(), new.len()));
+        }
+        count += old.iter().zip(&new).filter(|(old, new)| old != new).count();
+    }
+    Ok(count)
 }
 
 /// 문서 정보와 표마다의 항목 하나를 고치거나 더해 저장하고 다시 읽으면 그대로이고, 글은 달라지지 않는다.
@@ -548,10 +733,10 @@ fn touch_only(paragraph: &mut Arc<Paragraph>) {
 fn check_nested_edit<S>(
     codec: &Codec<S>,
     bytes: &[u8],
+    opened: &Opened<S>,
     within: fn(&[u8], &[u8]) -> Result<(), String>,
     rules: &mut Rules,
 ) -> Result<(), String> {
-    let opened = (codec.read)(bytes)?;
     // 안에 또 글을 품은 문단은 새로 적을 때 그 글까지 한 덩어리로 달라 보이므로 뺀다.
     let plain = |p: &Paragraph| p.controls().all(|(_, control)| control.lists.is_empty());
     let nested = opened.document.every_paragraph();
@@ -565,7 +750,7 @@ fn check_nested_edit<S>(
         let own = document.list_mut(target).and_then(|list| list.get_mut(target.index()));
         touch_only(own.ok_or("고칠 문단이 없다")?);
         let settled = stored_as_settled(&document, &opened.stored_layout);
-        let (saved, report) = (codec.write)(&document, &settled, &opened)?;
+        let (saved, report) = (codec.write)(&document, &settled, opened)?;
         if !report.lost.is_empty() {
             return Err(format!("안쪽 문단을 고쳤는데 잃었다고 한다: {:?}", report.lost));
         }
@@ -668,8 +853,7 @@ fn records(data: &[u8]) -> Result<Vec<&[u8]>, String> {
 }
 
 /// 구역마다 가운데 문단 하나만 고치면 나머지 문단의 레코드는 그대로다.
-fn check_one_edit<S>(codec: &Codec<S>, bytes: &[u8], rules: &mut Rules) -> Result<(), String> {
-    let opened = (codec.read)(bytes)?;
+fn check_one_edit<S>(codec: &Codec<S>, bytes: &[u8], opened: &Opened<S>, rules: &mut Rules) -> Result<(), String> {
     let mut document = opened.document.clone();
     for section in &mut document.sections {
         let paragraphs = &mut Arc::make_mut(section).paragraphs;
@@ -677,7 +861,7 @@ fn check_one_edit<S>(codec: &Codec<S>, bytes: &[u8], rules: &mut Rules) -> Resul
         touch_only(&mut paragraphs[middle]);
     }
     let settled = stored_as_settled(&document, &opened.stored_layout);
-    let (saved, _) = (codec.write)(&document, &settled, &opened)?;
+    let (saved, _) = (codec.write)(&document, &settled, opened)?;
     rules.saved("문단 하나를 고치니", &saved)?;
     let (before, after) = (streams(bytes)?, streams(&saved)?);
     if !before.keys().eq(after.keys()) {

@@ -1001,16 +1001,14 @@ fn 옮기지_못하는_것은_잃었다고_말한다() {
     let (_, report) = save(&opened, &document, &SettledLayout::default());
     assert!(report.lost[0].contains("글자 모양의 위치"), "{report:?}");
 
-    // 다른 문서에서 온 컨트롤, 바뀐 편집 용지
+    // 다른 문서에서 온, 틀을 읽지 못한 표
     let other = open(&[first(), third()]);
     let mut document = opened.document.clone();
     let foreign = paragraph(&other.document, 1).inlines()[0].clone();
     edit(&mut document, 0, |p| p.insert_inline(0, foreign, None));
-    Arc::make_mut(&mut document.sections[0]).page.left = HwpUnit(1);
     let (_, report) = save(&opened, &document, &SettledLayout::default());
-    for what in ["편집 용지", "원본이 없는 컨트롤"] {
-        assert!(report.lost.iter().any(|lost| lost.contains(what)), "{what}: {report:?}");
-    }
+    let told = |lost: &String| lost.contains("원본이 없는 컨트롤");
+    assert!(report.lost.iter().any(told), "{report:?}");
 }
 
 #[test]
@@ -1119,7 +1117,7 @@ fn 구조가_어긋난_파일은_손상으로_알린다() {
 }
 
 #[test]
-fn 구역을_지우거나_비운_문서는_저장하지_않는다() {
+fn 구역을_비운_문서는_저장하지_않는다() {
     let body = deflate(&[first(), third()].concat());
     let opened = read(&package_with(1, doc_info(2), &[body.clone(), body])).unwrap();
     let write = |document: &Document| {
@@ -1130,14 +1128,9 @@ fn 구역을_지우거나_비운_문서는_저장하지_않는다() {
             Some(&opened.inventory),
         )
     };
-    let mut fewer = opened.document.clone();
-    fewer.sections.pop();
-    assert!(matches!(write(&fewer), Err(WriteError::SectionsMoved)));
     let mut empty = opened.document.clone();
     paragraphs(&mut empty).clear();
     assert!(matches!(write(&empty), Err(WriteError::EmptySection)));
-    let other = open(&[first(), third()]);
-    assert!(matches!(write(&other.document), Err(WriteError::NoSource)));
 }
 
 /// 컨트롤이 수십만 개인 문단 하나를 읽는 데 길이의 제곱만큼 걸리면 이 시험은 끝나지 않는다.
@@ -1690,6 +1683,9 @@ fn 바탕쪽을_읽고_고친다() {
     let opened = open(&[content("짝수 쪽", "마지막 쪽")]);
     let texts: Vec<_> = opened.document.every_paragraph().map(|(_, p)| p.plain_text()).collect();
     assert_eq!(texts, ["본문", "짝수 쪽", "틀", "마지막 쪽", "끝"]);
+    // 바탕쪽은 모델에 있어 다른 형식으로도 옮긴다. 메모의 글은 읽지 않아 잃는다고 말해야 한다.
+    let left: Vec<String> = opened.inventory.left_behind().collect();
+    assert_eq!(left, ["메모 1개"]);
     let (_, settings) = paragraph(&opened.document, 0).controls().next().unwrap();
     let roles: Vec<ListRole> = settings.lists.iter().map(|list| list.role).collect();
     assert_eq!(roles, [ListRole::MasterPage; 2]);
@@ -2623,28 +2619,6 @@ fn 잘린_구역_레코드는_기본값으로_읽는다() {
 }
 
 /// 틀과 설정은 읽기만 하고 아직 쓰지 못한다. 바꾼 채 저장하면 잃었다고 말해야 한다.
-#[test]
-fn 바뀐_틀과_설정은_잃었다고_말한다() {
-    let header = object(1, [0, 0, 600, 900, 3], [0; 4], 0);
-    let records = control_header(b"gso ", &header);
-    let shape = cell_paragraph(0, "글", false, &records, &control(11, b"gso "));
-    let opened = open(&[shape, section_with(&[0; 26], &[])]);
-    let lost = |change: &dyn Fn(&mut Document)| {
-        let mut document = opened.document.clone();
-        change(&mut document);
-        save(&opened, &document, &SettledLayout::default()).1.lost
-    };
-    assert_eq!(lost(&|_| {}), Vec::<String>::new());
-    let resized = lost(&|document| {
-        edit(document, 0, |p| {
-            p.control_mut(0).unwrap().frame.as_mut().unwrap().z_order = 9;
-        });
-    });
-    assert_eq!(resized, ["구역 1 문단 1: 바뀐 개체의 크기와 자리"]);
-    let turned = lost(&|document| Arc::make_mut(&mut document.sections[0]).setup.landscape = true);
-    assert_eq!(turned, ["구역 1: 바뀐 구역 설정"]);
-}
-
 /// 명세(표 83, 84, 85)의 개체 요소. `matrices`는 옮기기 다음에 늘이기와 돌리기가 짝으로 이어지고, 행렬마다 윗줄 셋과 아랫줄 셋이다.
 struct Component {
     id: [u8; 4],
@@ -3144,32 +3118,6 @@ fn 깨진_개체는_모르는_것이나_기본값이_된다() {
         depth += 1;
     }
     assert_eq!((depth, &inner.kind), (DEEPEST, &ShapeKind::Unknown));
-}
-
-#[test]
-fn 바뀐_개체의_내용은_잃었다고_말하고_그대로면_파일이_같다() {
-    let plain = [stroke(0, 33, 1, 0), NO_FILL.to_vec()].concat();
-    let records = [
-        control_header(b"gso ", &object(0, [0, 0, 400, 300, 0], [0; 4], 0)),
-        Component::new(b"$rec").record(2, &plain),
-        record(79, 3, &[0; 33]),
-    ];
-    let units = control(11, b"gso ");
-    let opened = open(&[cell_paragraph(0, "글", true, &records.concat(), &units)]);
-    let (same, report) = save(&opened, &opened.document, &SettledLayout::default());
-    assert!(report.lost.is_empty());
-    let mut document = opened.document.clone();
-    edit(&mut document, 0, |paragraph| {
-        let at = paragraph.controls().next().unwrap().0;
-        let own = paragraph.control_mut(at).unwrap();
-        let Some(Object::Shape(shape)) = own.object.as_deref_mut() else {
-            panic!()
-        };
-        shape.line = None;
-    });
-    let (changed, report) = save(&opened, &document, &SettledLayout::default());
-    assert_eq!(report.lost, ["구역 1 문단 1: 바뀐 개체의 내용"]);
-    assert_eq!(section_of(&same), section_of(&changed));
 }
 
 /// 어디서 잘렸든, 어떤 값이 들었든 패닉하지 않는다.

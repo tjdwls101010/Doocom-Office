@@ -1,8 +1,8 @@
 //! 바뀐 모양 표를 원본 `DocInfo`에 고쳐 넣는다. 바뀐 항목의 레코드만 새로 쓰고, 그 안에서도 우리가 모르는 비트는 원본대로 둔다.
 
-use super::{Fields, border, font_face, heads, shapes, write_font};
+use super::{Fields, border, font_face, heads, noise, shapes, write_font};
 use crate::{
-    ReadError,
+    ReadError, patch,
     record::{self, Record},
 };
 use doocom_model::style::Styles;
@@ -23,12 +23,13 @@ const COUNTS_AT: [(u16, usize); 7] = [
     (record::STYLE, 14),
 ];
 
-/// `binaries`는 그림과 OLE 개체의 목록 끝에 더할 레코드다.
+/// `binaries`는 그림과 OLE 개체의 목록 끝에 더할 레코드이고, `sections`는 구역의 수다.
 pub fn rewrite(
     name: &str,
     original: &[u8],
     (old, new): (&Styles, &Styles),
     binaries: &[Vec<u8>],
+    sections: u16,
     limit: &mut usize,
 ) -> Result<Vec<u8>, ReadError> {
     let records = record::parse(name, original, limit)?;
@@ -85,7 +86,14 @@ pub fn rewrite(
             let counts = counts(&original[record.data.clone()], old, new, &tables);
             record::put(&mut out, record.tag, record.level, &counts);
         } else {
+            let start = out.len();
             out.extend(&original[record.start..record.data.end]);
+            if record.tag == record::DOCUMENT_PROPERTIES {
+                // 구역의 수는 문서 속성의 처음 2바이트다.
+                let data = &original[record.data.clone()];
+                let at = start + (record.data.start - record.start) + noise(data);
+                out[at..at + 2].copy_from_slice(&sections.to_le_bytes());
+            }
         }
     }
     Ok(out)
@@ -117,7 +125,7 @@ fn entries<T: PartialEq>(
     let entry = |(at, new): (usize, &T)| match (raw.get(at), old.get(at)) {
         (Some(raw), Some(old)) if old == new => raw.to_vec(),
         (Some(raw), Some(old)) => {
-            let patched = patch(raw, &write(old), &write(new));
+            let patched = patch::flipped(raw, &write(old), &write(new));
             patched
                 .filter(|data| read(data).as_ref() == Some(new))
                 .unwrap_or_else(|| write(new))
@@ -125,18 +133,6 @@ fn entries<T: PartialEq>(
         _ => write(new),
     };
     new.iter().enumerate().map(entry).collect()
-}
-
-/// 두 뜻이 다르게 적히는 비트만 원본에서 뒤집는다. 나머지 비트와, 우리가 쓰는 것보다 뒤에 있는 바이트는 원본대로 남는다. 옛 판의 짧은 레코드는 짧은 채로 둔다.
-fn patch(raw: &[u8], old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
-    if old.len() != new.len() {
-        return None;
-    }
-    let mut out = raw.to_vec();
-    for (byte, (old, new)) in out.iter_mut().zip(old.iter().zip(new)) {
-        *byte ^= old ^ new;
-    }
-    Some(out)
 }
 
 /// 글꼴은 언어를 가리지 않고 한 줄로 적힌다.

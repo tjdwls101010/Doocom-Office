@@ -13,7 +13,10 @@ const DECLARATION: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="ye
 const NAMESPACES: &str = r#"xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head""#;
 const VERSION: &str = r#"<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" major="5"/>"#;
 const SETTINGS: &str = r#"<ha:HWPApplicationSetting xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app"/>"#;
+/// 묶음 밖의 개체가 갖는 크기와 자리
+const FRAME: &str = "<hp:sz/><hp:pos/><hp:outMargin/>";
 const HEADER: &str = "Contents/header.xml";
+const RELATIONS: &str = "META-INF/container.rdf";
 const SECTION: &str = "Contents/section0.xml";
 const CONTENT: &str = "Contents/content.hpf";
 
@@ -100,8 +103,14 @@ fn section() -> String {
         cell(1, 1, 1)
     );
     let zone = r#"<hp:cellzoneList><hp:cellzone startRowAddr="0" startColAddr="0" endRowAddr="1" endColAddr="1" borderFillIDRef="2"/></hp:cellzoneList>"#;
-    let table = format!(r#"<hp:tbl id="1" rowCnt="2" colCnt="2" borderFillIDRef="1">{zone}{rows}</hp:tbl>"#);
-    let others = r#"<hp:pic id="2"><hc:img binaryItemIDRef="image1"/></hp:pic><hp:chart id="3" chartIDRef="Chart/chart1.xml"/><hp:compose charPrCnt="2"><hp:charPr prIDRef="1"/><hp:charPr prIDRef="4294967295"/></hp:compose>"#;
+    let table = format!(r#"<hp:tbl id="1" rowCnt="2" colCnt="2" borderFillIDRef="1">{FRAME}{zone}{rows}</hp:tbl>"#);
+    let shape = r#"<hp:offset/><hp:orgSz/><hp:curSz/><hp:flip/><hp:rotationInfo/><hp:renderingInfo><hc:transMatrix/><hc:scaMatrix/><hc:rotMatrix/></hp:renderingInfo>"#;
+    let line = format!(r#"<hp:line groupLevel="1">{shape}</hp:line>"#);
+    let group = format!(r#"<hp:container groupLevel="0">{shape}{line}{FRAME}</hp:container>"#);
+    let number = r#"<hp:ctrl><hp:autoNum num="1"><hp:autoNumFormat type="DIGIT"/></hp:autoNum></hp:ctrl>"#;
+    let others = format!(
+        r#"<hp:pic id="2" groupLevel="0">{shape}<hc:img binaryItemIDRef="image1"/>{FRAME}</hp:pic><hp:switch><hp:case><hp:chart id="3" chartIDRef="Chart/chart1.xml">{FRAME}</hp:chart></hp:case></hp:switch>{group}{number}<hp:compose charPrCnt="2"><hp:charPr prIDRef="1"/><hp:charPr prIDRef="4294967295"/></hp:compose>"#
+    );
     // 구역과 단이 16칸, "가"가 1칸, 필드 시작이 8칸이다.
     let first = format!(
         r#"<hp:run charPrIDRef="0">{definition}</hp:run><hp:run charPrIDRef="1"><hp:t charStyleIDRef="1">가</hp:t><hp:ctrl><hp:fieldBegin id="7" type="MEMO"><hp:parameters cnt="1"><hp:integerParam name="n">1</hp:integerParam></hp:parameters></hp:fieldBegin></hp:ctrl><hp:t>나<hp:tab width="1"/><hp:markpenEnd/>다</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="7"/></hp:ctrl>{table}{others}</hp:run>"#
@@ -129,8 +138,9 @@ fn base() -> File {
         items.concat()
     );
     let container = r#"<ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container"><ocf:rootfiles><ocf:rootfile full-path="Contents/content.hpf"/></ocf:rootfiles></ocf:container>"#;
+    let relations = r#"<rdf:RDF xmlns:rdf="r" xmlns:p="p"><p:hasPart rdf:resource="Contents/header.xml"/><p:hasPart rdf:resource="Contents/section0.xml"/></rdf:RDF>"#;
     let page = format!(
-        "{DECLARATION}<masterPage {NAMESPACES} id=\"masterpage0\">{}</masterPage>",
+        r#"{DECLARATION}<masterPage {NAMESPACES} id="masterpage0" type="LAST_PAGE" pageNumber="0" pageDuplicate="0" pageFront="0">{}</masterPage>"#,
         list("바탕쪽")
     );
     let parts = [
@@ -144,6 +154,7 @@ fn base() -> File {
         ("settings.xml", DECLARATION.to_owned() + SETTINGS),
         (CONTENT, content),
         ("META-INF/container.xml", DECLARATION.to_owned() + container),
+        (RELATIONS, relations.to_owned()),
     ];
     let part = |(name, text): (&str, String)| Part {
         name: name.to_owned(),
@@ -462,6 +473,43 @@ fn 구역_정의와_컨트롤이_가리키는_것을_본다() {
 }
 
 #[test]
+fn 개체의_틀과_자식과_번호의_꼴을_본다() {
+    each_breaks_only(
+        SECTION,
+        &[
+            ("개체의 틀", "<hp:sz/>", ""),
+            ("개체의 틀", "<hp:outMargin/></hp:pic>", "</hp:pic>"),
+            ("개체의 틀", "<hp:pos/><hp:outMargin/></hp:chart>", "</hp:chart>"),
+            ("개체의 틀", "</hp:line>", "<hp:sz/></hp:line>"),
+            ("개체의 자식", "<hp:curSz/>", ""),
+            ("개체의 자식", "<hc:transMatrix/>", ""),
+            ("개체의 자식", "<hc:scaMatrix/><hc:rotMatrix/>", ""),
+            (
+                "개체의 자식",
+                "<hc:scaMatrix/><hc:rotMatrix/>",
+                "<hc:rotMatrix/><hc:scaMatrix/>",
+            ),
+            ("묶음의 깊이", r#"groupLevel="1""#, r#"groupLevel="0""#),
+            ("번호의 꼴", r#"<hp:autoNumFormat type="DIGIT"/>"#, ""),
+        ],
+    );
+}
+
+#[test]
+fn 바탕쪽의_갈래와_파트_목록을_본다() {
+    each_breaks_only(
+        "Contents/masterpage0.xml",
+        &[
+            ("바탕쪽의 갈래", "LAST_PAGE", "FIRST_PAGE"),
+            ("바탕쪽의 갈래", r#"pageFront="0""#, ""),
+        ],
+    );
+    let own = r#"<p:hasPart rdf:resource="Contents/section0.xml"/>"#;
+    each_breaks_only(RELATIONS, &[("파트 목록", own, "")]);
+    assert_eq!(broken(&without(RELATIONS)), BTreeSet::new());
+}
+
+#[test]
 fn 표를_본다() {
     each_breaks_only(
         SECTION,
@@ -631,7 +679,7 @@ fn 뿌리의_이름_공간을_본다() {
 
 #[test]
 fn 열이_없는_표와_모르는_문단_머리와_바탕쪽의_문단을_본다() {
-    let empty = r#"<hp:tbl id="999" rowCnt="1" colCnt="0" borderFillIDRef="1"><hp:tr/></hp:tbl><hp:tbl id="1""#;
+    let empty = r#"<hp:tbl id="999" rowCnt="1" colCnt="0" borderFillIDRef="1"><hp:sz/><hp:pos/><hp:outMargin/><hp:tr/></hp:tbl><hp:tbl id="1""#;
     each_breaks_only(SECTION, &[("표를 덮는 칸", r#"<hp:tbl id="1""#, empty)]);
     each_breaks_only(
         HEADER,

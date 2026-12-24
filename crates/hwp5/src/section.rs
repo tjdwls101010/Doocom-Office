@@ -1,31 +1,38 @@
+mod control;
+mod ids;
+mod tail;
+
 use crate::{
-    ReadError, WriteError, blank,
-    container::{Container, PREVIEWS, Stream},
+    ReadError, WriteError, blank, chart,
+    container::{Changed, Container, PREVIEWS, Stream},
+    control::same_name,
     docinfo::{self, Binary},
     information,
     paragraph::{self, HEADER_LENGTH, InlineSource, InlineSources, ParagraphSource, Reading, Rewriting, TabRests},
     ranges::{Ranges, Span},
-    record::{self, LIST_HEADER, MEMO_LIST, PARA_HEADER, Record, put_moved},
-    setup,
+    record::{self, CTRL_HEADER, LIST_HEADER, MEMO_LIST, PARA_HEADER, Record, put_moved},
+    setup::{self, Definition},
 };
 use doocom_model::{
-    document::{Document, PageSetup, Section},
+    document::{Document, Section},
     information::Information,
     paragraph::{Control, ControlKind, DEEPEST, Inline, Paragraph},
     position::{ParagraphPath, Position},
     protection::{Password, Protection},
     resource::{Resource, ResourceData},
     save::{self, CONTROL, Inventory, SaveReport},
-    section_setup::SectionSetup,
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
-    style::{FromOne, NumberingId, Styles},
+    style::{BorderFill, BorderFillId, FromOne, Styles},
 };
+use ids::Ids;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
     sync::Arc,
 };
+use tail::{Memo, Memos};
 
 const DOC_INFO: &str = "/DocInfo";
 const PREVIEW: &str = "/PrvText";
@@ -33,6 +40,8 @@ const INFORMATION: &str = "/\u{5}HwpSummaryInformation";
 /// 문서 하나에서 만들 레코드와 컨트롤의 수. 개발용 문서에서 가장 많은 것이 약 21만 개다.
 const PIECE_LIMIT: usize = 1 << 22;
 const RANGE_NAME: &str = "영역 표시";
+const TAIL_NAME: &str = "구역 끝의 목록";
+const MEMO_NAME: &str = "메모";
 /// 내용이 아니라 형식의 뼈대이거나 모델에 담기는 스트림. 미리보기는 본문에서 만들어진다.
 const FRAMEWORK: [&str; 5] = ["/FileHeader", DOC_INFO, PREVIEW, "/PrvImage", INFORMATION];
 
@@ -73,14 +82,14 @@ pub struct Source {
 
 #[derive(Debug)]
 struct SectionSource {
-    name: String,
     stream: Stream,
-    page: PageSetup,
-    outline: Option<NumberingId>,
-    setup: SectionSetup,
+    definition: Definition,
+    /// 구역 정의가 있는가. 없는 옛 문서가 하나 있다.
+    is_defined: bool,
     paragraphs: Vec<SourceToken>,
     /// 마지막 문단 뒤의 바탕쪽과 메모. 문단의 하위 레코드처럼 적혀 있지만 구역의 것이라, 마지막 문단이 바뀌어도 구역 끝에 남는다. 바탕쪽의 글은 구역 정의 컨트롤의 목록으로도 읽는다.
     tail: Range<usize>,
+    memos: Vec<Memo>,
     header_length: usize,
 }
 
@@ -119,7 +128,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
         if binaries.values().any(|(known, _)| known == name) {
             inventory.add(save::RESOURCE);
             inventory.add_framework(own);
-        } else if names.contains(name) || FRAMEWORK.contains(&&name[..]) {
+        } else if names.contains(name) || FRAMEWORK.contains(&&name[..]) || container.is_empty_stream(name) {
             inventory.add_framework(own);
         } else {
             inventory.add(own);
@@ -143,10 +152,10 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
     };
     let mut sections = vec![];
     let mut lines = HashMap::new();
-    for (name, stream) in names.into_iter().zip(streams) {
+    for (name, stream) in names.iter().zip(streams) {
         let token = tokens.issue();
-        let records = record::parse(&name, &stream.bytes, &mut limit)?;
-        let (bodies, tail) = split(&name, &records)?;
+        let records = record::parse(name, &stream.bytes, &mut limit)?;
+        let (bodies, tail) = split(name, &records)?;
         let (mut paragraphs, mut inlines) = (HashMap::new(), InlineSources::new());
         let mut reading = Reading {
             tokens: &mut tokens,
@@ -173,27 +182,33 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
         }
         for (own, inline) in inlines {
             inventory.add(format!("{CONTROL}{}", inline.name));
+            inline.unmodeled.iter().for_each(|name| inventory.add(*name));
             source.homes.insert(own, token);
             source.inlines.insert(own, inline);
         }
+        // 바탕쪽은 모델에 담기지만 메모의 글은 원본에만 있다.
         if !tail.is_empty() {
-            inventory.add("구역 끝의 목록");
+            inventory.add_framework(TAIL_NAME);
         }
+        let memos = tail::memos(&stream.bytes, tail);
+        memos.iter().for_each(|_| inventory.add(MEMO_NAME));
         let tail = tail.first().map_or(stream.bytes.len(), |record| record.start)..stream.bytes.len();
-        let (page, outline, setup) = setup::read(&stream.bytes, &records);
+        let definition = setup::read(&stream.bytes, &records);
         sections.push(Arc::new(Section {
-            page,
-            outline,
-            setup,
+            page: definition.page,
+            outline: definition.outline,
+            setup: definition.setup,
             paragraphs: body.clone(),
             source: Some(token),
         }));
         let own = SectionSource {
-            name,
-            page,
-            outline,
-            setup,
+            definition,
             paragraphs: body.iter().filter_map(|paragraph| paragraph.source).collect(),
+            is_defined: bodies.iter().flat_map(|body| *body).any(|record| {
+                let data = &stream.bytes[record.data.clone()];
+                record.tag == CTRL_HEADER && data.starts_with(setup::NAME)
+            }),
+            memos,
             tail,
             header_length: records[0].data.len().max(HEADER_LENGTH),
             stream,
@@ -286,7 +301,9 @@ fn split<'a>(name: &str, records: &'a [Record]) -> Result<(Vec<&'a [Record]>, &'
 
 /// 문서를 저장할 바이트와, 원본의 것들이 어떻게 됐는지
 ///
-/// `settled`에 없는 문단은, 고치지 않았으면 원본의 줄 정보를 그대로 두고 고쳤으면 줄 정보 없이 적는다. 한글은 줄 정보가 없는 문단을 다시 조판한다.
+/// `settled`에 없는 문단은, 고치지 않았으면 원본의 줄 정보를 그대로 두고 고쳤으면 줄 정보 없이 적는다. 한글은 줄 정보가 없는 문단을 다시 조판한다. 글은 그대로이고 컨트롤의 설정만 바뀐 문단에도 원본의 줄 정보가 남으므로, 줄의 높이가 달라졌으면 새 줄 배치를 주어야 한다.
+///
+/// 원본이 없는 컨트롤은 모델만으로 쓰고, 모델의 값 가운데 이 형식에 담기지 않는 것은 보고에 적는다. 구역은 더하거나 지우거나 옮겨도 된다.
 ///
 /// `source`가 없으면 새 문서로 쓴다. 다른 형식으로 읽은 문서라면 `inventory`에 그 원본의 목록을 주어야 옮기지 못한 것을 안다.
 pub fn write(
@@ -298,14 +315,26 @@ pub fn write(
     if let Some(source) = source {
         return write_over(document, settled, source, inventory);
     }
+    let original = document;
     let count = |styles: &Styles| save::without_images(styles).1;
     let images = count(&document.styles);
-    let (document, moved) = save::portable(document);
+    let mut lost = vec![];
+    let settled_charts = chart::settle(document, &|_| None, &mut lost);
+    let in_body = save::resources_in_body(&settled_charts);
+    let (document, _) = save::portable(&settled_charts);
+    // 저장소 안으로 들어간 차트도 옮긴 것이므로 원래 문서에서 센다.
+    let (_, moved) = save::portable(original);
+    let unused = save::unused_resources(original, moved);
+    let gone = in_body - save::resources_in_body(&document);
+    if gone > 0 {
+        lost.push(format!("내용이 없는 그림과 OLE를 가리키는 개체 {gone}개"));
+    }
     // 빈 문서에는 그림이 없으므로, 그림을 뺀 모양 표로 만들고 고친 문서처럼 그림을 더해 저장한다.
     let (plain, carried) = save::without_images(&document.styles);
     let blank = read(&blank::file(&plain, &document.sections)?);
     let blank = blank.map_err(|error| WriteError::Package(format!("빈 문서를 만들지 못했다: {error}")))?;
-    let (document, settled, mut lost) = save::adopt(&document, settled, &blank.document);
+    let (document, settled, left) = save::adopt(&document, settled, &blank.document);
+    lost.extend(left);
     let mut source = blank.source;
     // 이 형식이 담지 못하는 모양이 있으면 빈 문서에도 없다.
     let unfit = blank.document.styles.differences(&plain).into_iter();
@@ -316,9 +345,12 @@ pub fn write(
     source.styles = Arc::new(plain);
     let (bytes, mut report) = write_over(&document, &settled, &source, Some(&blank.inventory))?;
     if let Some(inventory) = inventory {
-        lost.extend(inventory.without(save::RESOURCE, moved).left_behind());
+        lost.extend(inventory.without(save::RESOURCE, moved + unused).left_behind());
     }
     lost.append(&mut report.lost);
+    if unused > 0 {
+        report.removed.push(format!("쓰지 않는 {} {unused}개", save::RESOURCE));
+    }
     Ok((bytes, SaveReport { lost, ..report }))
 }
 
@@ -328,19 +360,22 @@ fn write_over(
     source: &Source,
     inventory: Option<&Inventory>,
 ) -> Result<(Vec<u8>, SaveReport), WriteError> {
-    let owns = document.sections.iter().map(|section| {
-        let token = section.source.filter(|token| source.sections.contains_key(token));
-        token.ok_or(WriteError::NoSource)
-    });
-    if owns.collect::<Result<Vec<_>, _>>()? != source.order {
-        return Err(WriteError::SectionsMoved);
-    }
     let mut paragraphs = document.sections.iter().flat_map(|section| &section.paragraphs);
     if paragraphs.any(|paragraph| paragraph.nesting() > DEEPEST) {
         return Err(WriteError::TooDeep);
     }
 
     let mut report = SaveReport::default();
+    let settled_charts;
+    let mut document = document;
+    if document.resources != source.resources {
+        settled_charts = chart::settle(document, &|token| source.resource(token), &mut report.lost);
+        document = &settled_charts;
+    }
+    let sections = u16::try_from(document.sections.len()).ok().filter(|count| *count > 0);
+    let sections = sections.ok_or_else(|| WriteError::Package("구역의 수가 맞지 않는다".into()))?;
+    let own_token = |section: &Section| section.source.filter(|token| source.sections.contains_key(token));
+    let tokens: Vec<Option<SourceToken>> = document.sections.iter().map(|own| own_token(own)).collect();
     let mut changed = vec![];
     let mut added = vec![];
     let mut binaries = vec![];
@@ -357,73 +392,125 @@ fn write_over(
                 .extend(resources.iter().map(|_| save::RESOURCE.to_owned()));
         }
     }
-    let info;
-    if document.styles != source.styles || !binaries.is_empty() {
-        let unreadable = |error: ReadError| WriteError::Package(error.to_string());
-        info = source.container.read(&[DOC_INFO.into()]).map_err(unreadable)?.remove(0);
-        let mut limit = PIECE_LIMIT;
-        let written = docinfo::rewrite(
-            DOC_INFO,
-            &info.bytes,
-            (&source.styles, &document.styles),
-            &binaries,
-            &mut limit,
-        );
-        let written = written.map_err(unreadable)?;
-        let read = docinfo::read_styles(&written).map_err(unreadable)?;
-        let lost = read.differences(&document.styles).into_iter();
-        report.lost.extend(lost.map(|table| format!("바뀐 {table}")));
-        report.rewritten.push("모양 표".into());
-        changed.push((DOC_INFO, &info, written));
-    }
-    let mut alive = HashSet::new();
+    let known_border = document.styles.no_border();
+    let next_border = BorderFillId(document.styles.border_fills.as_slice().len() as u32 + 1);
+    let no_border = known_border.unwrap_or(next_border);
+    let mut uses_no_border = false;
+    let every = document.sections.iter().flat_map(|section| &section.paragraphs);
+    let alive: HashSet<SourceToken> = every.flat_map(|paragraph| self::tokens(paragraph)).collect();
+    let memos = Memos::new(source, &tokens, &alive);
     let mut broken_ranges = 0;
+    // 구역 끝을 새로 적었거나 지운 구역. 여기서 없어진 목록은 잃은 것이 아니다.
+    let mut retold: HashSet<SourceToken> = HashSet::new();
     let nested_lines = settled.lines.keys().any(|path| !path.is_body());
-    for (index, (section, token)) in document.sections.iter().zip(&source.order).enumerate() {
-        let own = &source.sections[token];
+    let folder = source.container.section_folder();
+    let mut ids = Ids::default();
+    let mut seen_sections: HashSet<SourceToken> = HashSet::new();
+    for (index, (section, token)) in document.sections.iter().zip(&tokens).enumerate() {
+        let own = token.map(|token| &source.sections[&token]);
         if section.paragraphs.is_empty() {
             return Err(WriteError::EmptySection);
         }
-        if section.page != own.page {
-            report.lost.push(format!("구역 {}: 바뀐 편집 용지", index + 1));
-        }
-        if section.outline != own.outline {
-            report.lost.push(format!("구역 {}: 바뀐 개요 번호", index + 1));
-        }
-        if section.setup != own.setup {
-            report.lost.push(format!("구역 {}: 바뀐 구역 설정", index + 1));
-        }
-        alive.extend(section.paragraphs.iter().flat_map(|paragraph| tokens(paragraph)));
+        let name = format!("{folder}/Section{index}");
+        let in_place = token.is_some() && source.order.get(index) == token.as_ref();
+        let repeated = token.is_some_and(|token| !seen_sections.insert(token));
+        let definition = definition_of(section);
         let lines = |at: usize| {
             let path = ParagraphPath::body(index, at);
             settled.lines.get(&path).map(|lines| &lines[..])
         };
-        if !(nested_lines && source.has_nested_changes(section, index, settled))
-            && source.is_untouched(section, own, &lines)
-        {
+        let untouched = own.filter(|own| {
+            !repeated
+                && own.definition == definition
+                && !memos.are_moved()
+                && !(nested_lines && source.has_nested_changes(section, index, settled))
+                && source.is_untouched(section, own, &lines)
+        });
+        if let Some(own) = untouched {
+            ids.mark_section(section);
             report.preserved += section.paragraphs.len();
+            if !in_place {
+                changed.push(Changed::new(&name, Some(&own.stream), own.stream.bytes.clone()));
+                report.rewritten.push(format!("구역 {}의 자리", index + 1));
+            }
             continue;
         }
-        let mut content = Vec::with_capacity(own.stream.bytes.len());
+        let mut content = Vec::with_capacity(own.map_or(0, |own| own.stream.bytes.len()));
+        let (section, settled, defined_at) = with_definition(section, own, settled, index);
         let mut saving = Saving {
-            settled,
+            document,
+            section: &section,
+            home: *token,
+            settled: &settled,
             nested_lines,
-            header_length: own.header_length,
-            tail: own.tail.start,
+            new_definition: own.is_none_or(|own| own.definition != definition),
+            defined_at,
+            header_length: own.map_or(source.header_length(), |own| own.header_length),
+            tail: own.map_or(0, |own| own.tail.start),
             tail_edits: vec![],
+            masters: None,
+            no_border,
+            uses_no_border: &mut uses_no_border,
+            ids: &mut ids,
             report: &mut report,
             broken_ranges: &mut broken_ranges,
         };
         let path = |at| ParagraphPath::body(index, at);
         source.put_list(&section.paragraphs, &path, 0, &mut content, &mut saving);
-        content.extend(splice(&own.stream.bytes, own.tail.clone(), saving.tail_edits));
-        if content != own.stream.bytes {
-            changed.push((&own.name[..], &own.stream, content));
+        let mut edits = saving.tail_edits;
+        // 바탕쪽을 새로 적었거나 메모를 옮길 때가 아니면 구역 끝은 바뀐 글만 고친다.
+        let retell_memos = saving.masters.is_some() || memos.are_moved();
+        if let Some(masters) = saving.masters {
+            retold.extend(token);
+            content.extend(masters);
+        } else if let Some(own) = own {
+            if retell_memos {
+                edits.extend(own.memos.iter().map(|memo| (memo.range.clone(), vec![])));
+            }
+            content.extend(splice(&own.stream.bytes, own.tail.clone(), edits));
+        }
+        if retell_memos {
+            content.extend(memos.of(index, own));
+        }
+        if !in_place || own.is_none_or(|own| content != own.stream.bytes) {
+            changed.push(Changed::new(&name, own.map(|own| &own.stream), content));
         }
     }
+    let mut styles = Cow::Borrowed(&*document.styles);
+    if known_border.is_none() && uses_no_border {
+        styles.to_mut().border_fills.push(BorderFill::default());
+    }
+    if *styles != *source.styles || !binaries.is_empty() || tokens.len() != source.order.len() {
+        let unreadable = |error: ReadError| WriteError::Package(error.to_string());
+        let info = source.container.read(&[DOC_INFO.into()]).map_err(unreadable)?.remove(0);
+        let mut limit = PIECE_LIMIT;
+        let written = docinfo::rewrite(
+            DOC_INFO,
+            &info.bytes,
+            (&source.styles, &styles),
+            &binaries,
+            sections,
+            &mut limit,
+        );
+        let written = written.map_err(unreadable)?;
+        let read = docinfo::read_styles(&written).map_err(unreadable)?;
+        let lost = read.differences(&styles).into_iter();
+        report.lost.extend(lost.map(|table| format!("바뀐 {table}")));
+        report.rewritten.push("모양 표".into());
+        changed.push(Changed::new(DOC_INFO, Some(&info), written));
+    }
+    let kept: HashSet<SourceToken> = tokens.iter().flatten().copied().collect();
+    let moved_memos = |own: &SectionSource| memos.are_moved() && !own.memos.is_empty();
+    let sources = source.sections.iter().filter(|(_, own)| !own.tail.is_empty());
+    let retold = sources.filter(|(token, own)| retold.contains(token) || !kept.contains(token) || moved_memos(own));
+    let retold = retold.count();
+    let removed: Vec<String> = (tokens.len()..source.order.len())
+        .map(|index| format!("{folder}/Section{index}"))
+        .collect();
 
     let gone = source.inlines.iter().filter(|(token, _)| !alive.contains(token));
-    report.removed.extend(gone.map(|(_, inline)| inline.name.clone()));
+    let gone: Vec<_> = gone.map(|(_, inline)| inline).collect();
+    report.removed.extend(gone.iter().map(|inline| inline.name.clone()));
     let removed_ranges = source.ranges.removed(|token| alive.contains(token));
     report.removed.extend(vec![RANGE_NAME.to_owned(); removed_ranges]);
     report.removed.sort();
@@ -448,19 +535,92 @@ fn write_over(
     let uncompressed: Vec<&str> = uncompressed.map(|(name, _)| &name[..]).collect();
     let bytes = source
         .container
-        .with(&changed, &added, &plain, &document.protection, &uncompressed)?;
+        .with(&changed, &removed, &added, &plain, &document.protection, &uncompressed)?;
     if let Some(inventory) = inventory.filter(|_| !changed.is_empty()) {
         let hidden = source.container.protection == Protection::None && document.protection != Protection::None;
         let hidden = if hidden { &PREVIEWS[..] } else { &[] };
-        check_inventory(
-            &bytes,
-            &document.protection,
-            inventory,
-            (broken_ranges, hidden),
-            &mut report,
-        )?;
+        let streams = hidden.iter().copied().chain(removed.iter().map(String::as_str));
+        // 원본에 있었지만 없어진 까닭을 아는 것
+        let mut explained: Vec<(String, usize)> = streams.map(|name| (format!("스트림 {name}"), 1)).collect();
+        explained.extend([
+            (RANGE_NAME.into(), broken_ranges),
+            (TAIL_NAME.into(), retold),
+            (MEMO_NAME.into(), memos.gone),
+        ]);
+        explained.extend(
+            gone.iter()
+                .flat_map(|inline| inline.unmodeled.iter().map(|name| ((*name).into(), 1))),
+        );
+        check_inventory(&bytes, &document.protection, inventory, explained, &mut report)?;
     }
     Ok((bytes, report))
+}
+
+fn definition_of(section: &Section) -> Definition {
+    Definition {
+        page: section.page,
+        outline: section.outline,
+        setup: section.setup,
+    }
+}
+
+/// 구역 정의가 있는 구역과, 그 정의의 자리. 정의가 없는 구역이면 첫 문단의 맨 앞에 놓는다. 구역에는 정의가 하나 있어야 한다.
+fn with_definition<'a>(
+    section: &'a Section,
+    own: Option<&SectionSource>,
+    settled: &'a SettledLayout,
+    index: usize,
+) -> (Cow<'a, Section>, Cow<'a, SettledLayout>, Option<Position>) {
+    let path = |at| ParagraphPath::body(index, at);
+    let found = first_definition(&section.paragraphs, &path);
+    // 원본에도 없던 것이면 정할 것이 있을 때만 놓는다.
+    let needless = own.is_some_and(|own| !own.is_defined && own.definition == definition_of(section));
+    if found.is_some() || needless {
+        return (Cow::Borrowed(section), Cow::Borrowed(settled), found);
+    }
+    let (mut section, mut settled) = (section.clone(), settled.clone());
+    if let Some(first) = section.paragraphs.first_mut() {
+        let first = Arc::make_mut(first);
+        let shape = first.shape_at(0);
+        first.insert_inline(0, Inline::Control(Arc::new(new_definition())), Some(shape));
+        (first.breaks.section, first.breaks.columns) = (true, true);
+    }
+    // 글자의 자리가 밀렸다. 한글은 줄 배치가 없는 문단을 다시 조판한다.
+    settled.lines.remove(&path(0));
+    let at = Position {
+        path: path(0),
+        offset: 0,
+    };
+    (Cow::Owned(section), Cow::Owned(settled), Some(at))
+}
+
+fn new_definition() -> Control {
+    Control {
+        kind: ControlKind::SectionStart,
+        pair: None,
+        source: None,
+        lists: vec![],
+        table: None,
+        frame: None,
+        object: None,
+        setting: None,
+    }
+}
+
+/// 문서에 나오는 차례로 처음 있는 구역 정의. 읽을 때 구역의 설정을 거기서 가져온다.
+fn first_definition(paragraphs: &[Arc<Paragraph>], path: &dyn Fn(usize) -> ParagraphPath) -> Option<Position> {
+    paragraphs.iter().enumerate().find_map(|(at, paragraph)| {
+        paragraph.controls().find_map(|(offset, control)| {
+            let own = Position { path: path(at), offset };
+            if control.kind == ControlKind::SectionStart {
+                return Some(own);
+            }
+            let mut lists = control.lists.iter().enumerate();
+            lists.find_map(|(list, inside)| {
+                first_definition(&inside.paragraphs, &|at| ParagraphPath::inside(&own, list, at))
+            })
+        })
+    })
 }
 
 /// 원본의 한 자리와 거기에 놓을 새 바이트
@@ -468,7 +628,8 @@ type Edits = Vec<(Range<usize>, Vec<u8>)>;
 
 /// 원본의 `whole`에서 몇 자리만 바꾼 것
 fn splice(stream: &[u8], whole: Range<usize>, mut edits: Edits) -> Vec<u8> {
-    edits.sort_by_key(|(range, _)| range.start);
+    // 끼우기(길이 0)는 같은 자리에서 시작하는 바꾸기보다 앞선다. 줄 정보가 없던 문단의 컨트롤을 고치면 둘이 만난다.
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
     let (mut out, mut done) = (Vec::with_capacity(whole.len()), whole.start);
     for (range, own) in edits {
         out.extend(&stream[done..range.start]);
@@ -481,20 +642,47 @@ fn splice(stream: &[u8], whole: Range<usize>, mut edits: Edits) -> Vec<u8> {
 
 /// 구역 하나를 저장하는 동안의 주변
 struct Saving<'a> {
+    document: &'a Document,
+    section: &'a Section,
+    /// 이 구역의 원본
+    home: Option<SourceToken>,
     settled: &'a SettledLayout,
     /// 본문 밖의 문단에도 줄 배치가 정해졌는가. 아니면 컨트롤 안을 훑지 않아도 된다.
     nested_lines: bool,
+    /// 구역 설정이 원본과 다른가
+    new_definition: bool,
+    /// 구역 설정을 적을 구역 정의의 자리
+    defined_at: Option<Position>,
     header_length: usize,
     /// 구역 끝의 목록이 시작하는 자리
     tail: usize,
     /// 구역 끝에 있는 바탕쪽이 바뀐 자리. 컨트롤의 조각 밖이라 따로 모은다.
     tail_edits: Edits,
+    /// 구역 정의를 새로 적으면서 새로 적은 구역 끝의 바탕쪽
+    masters: Option<Vec<u8>>,
+    /// 테두리가 없는 표·칸·영역이 가리킬, 보이지 않는 테두리
+    no_border: BorderFillId,
+    uses_no_border: &'a mut bool,
+    ids: &'a mut Ids,
     report: &'a mut SaveReport,
     /// 한쪽 끝을 잃어 적지 못한 영역의 수
     broken_ranges: &'a mut usize,
 }
 
+impl Saving<'_> {
+    /// `at`에 있는 구역 정의가 이 구역의 설정을 정하는가
+    fn defines(&self, at: &Position) -> bool {
+        self.defined_at.as_ref() == Some(at)
+    }
+}
+
 impl Source {
+    /// 원본이 없는 문단의 머리의 길이. 이 문서의 다른 문단을 따른다.
+    fn header_length(&self) -> usize {
+        let lengths = self.sections.values().map(|own| own.header_length);
+        lengths.max().unwrap_or(HEADER_LENGTH)
+    }
+
     /// 원본에 든 그림이나 OLE 개체의 내용. 다른 문서의 것이거나 깨져 있으면 `None`이다.
     pub fn resource(&self, token: SourceToken) -> Option<Vec<u8>> {
         let (name, compressed) = self.binaries.get(&token)?;
@@ -577,7 +765,7 @@ impl Source {
         let source = paragraph.source.and_then(|token| self.paragraphs.get(&token));
         let source = source.filter(|source| {
             self.ranges.are_own(spans, paragraph)
-                && (Arc::ptr_eq(&source.paragraph, paragraph) || source.paragraph.same_outside(paragraph))
+                && (Arc::ptr_eq(&source.paragraph, paragraph) || same_text(&source.paragraph, paragraph))
         });
         if let (Some(source), Some(stream)) = (source, stream) {
             // 바깥이 그대로면 컨트롤 안의 바뀐 문단만 원본의 그 자리에 끼운다.
@@ -606,16 +794,36 @@ impl Source {
             header_length: saving.header_length,
         };
         let mut fragment = |control: &Control, offset: usize| {
-            let token = control.source?;
-            let source = self.inlines.get(&token)?;
             let at = Position {
                 path: path.clone(),
                 offset,
             };
-            Some((
-                &source.units[..],
-                self.control_records(control, source, token, &at, level + 1, saving)?,
-            ))
+            let token = control.source;
+            let source = token.and_then(|token| Some((self.inlines.get(&token)?, token)));
+            let duplicated = source.is_some_and(|(_, token)| !saving.ids.mark_control(token));
+            let kept = source.filter(|(source, _)| !duplicated && !self.is_rebuilt(control, source, &at, saving));
+            if let Some((source, token)) = kept {
+                if let Some(doocom_model::object::Object::Shape(shape)) = control.object.as_deref() {
+                    saving.ids.mark_shape(shape);
+                }
+                let records = self.control_records(paragraph, control, source, token, &at, level + 1, saving)?;
+                return Some((source.units.clone(), records));
+            }
+            let written = self.written_control(paragraph, control, source, duplicated, &at, level + 1, saving);
+            // 바꾼 대로 적지 못하면 원본의 것이라도 남긴다.
+            let own = written.or_else(|| {
+                let (source, token) = source?;
+                let records = self.control_records(paragraph, control, source, token, &at, level + 1, saving)?;
+                Some((source.units.clone(), records))
+            });
+            if own.is_none() {
+                let place = save::control_place(paragraph, &at);
+                saving
+                    .report
+                    .lost
+                    .push(format!("{place}: 원본이 없는 컨트롤 {:?}", control.kind));
+            }
+            own
         };
         let lost = paragraph::rewrite(paragraph, &rewriting, &mut fragment, out);
         let place = save::place(path);
@@ -625,8 +833,10 @@ impl Source {
     }
 
     /// 옮겨 적을 컨트롤의 레코드. 안의 목록이 바뀌었으면 원본에서 그 문단들의 자리만 바꾼다.
+    #[allow(clippy::too_many_arguments)]
     fn control_records(
         &self,
+        paragraph: &Paragraph,
         control: &Control,
         source: &InlineSource,
         token: SourceToken,
@@ -634,7 +844,7 @@ impl Source {
         level: u16,
         saving: &mut Saving,
     ) -> Option<Vec<u8>> {
-        let edits = self.list_edits(control, source, at, saving);
+        let edits = self.list_edits(paragraph, control, source, at, saving);
         let own = splice(self.stream_of(token)?, source.records.clone(), edits);
         let mut out = Vec::with_capacity(own.len());
         put_moved(&mut out, &own, i32::from(level) - i32::from(source.level));
@@ -649,21 +859,55 @@ impl Source {
                 path: path.clone(),
                 offset,
             };
-            let source = control.source.and_then(|token| self.inlines.get(&token));
-            if let Some(source) = source.filter(|source| !control.lists.is_empty() || !source.lists.is_empty()) {
-                edits.extend(self.list_edits(control, source, &at, saving));
+            let Some(token) = control.source else { continue };
+            let Some(source) = self.inlines.get(&token) else {
+                continue;
+            };
+            let duplicated = !saving.ids.mark_control(token);
+            if (duplicated || self.is_rebuilt(control, source, &at, saving))
+                && let Some((_, own)) = self.written_control(
+                    paragraph,
+                    control,
+                    Some((source, token)),
+                    duplicated,
+                    &at,
+                    source.level,
+                    saving,
+                )
+            {
+                let place = save::place(path);
+                saving
+                    .report
+                    .rewritten
+                    .push(format!("{place}의 {}번째 글자에 있는 {}", offset + 1, source.name));
+                edits.push((source.records.clone(), own));
+            } else {
+                if let Some(doocom_model::object::Object::Shape(shape)) = control.object.as_deref() {
+                    saving.ids.mark_shape(shape);
+                }
+                if !control.lists.is_empty() || !source.lists.is_empty() {
+                    edits.extend(self.list_edits(paragraph, control, source, &at, saving));
+                }
             }
         }
         edits
     }
 
     /// 새 레코드의 수준은 원본의 것이다. 조각을 다른 수준으로 옮기는 것은 부르는 쪽이 한꺼번에 한다.
-    fn list_edits(&self, control: &Control, source: &InlineSource, at: &Position, saving: &mut Saving) -> Edits {
+    fn list_edits(
+        &self,
+        paragraph: &Paragraph,
+        control: &Control,
+        source: &InlineSource,
+        at: &Position,
+        saving: &mut Saving,
+    ) -> Edits {
+        let place = save::control_place(paragraph, at);
         let changed = control.changed_settings(&source.control).into_iter();
-        let changed = changed.map(|what| format!("{}: 바뀐 {what}", save::place(&at.path)));
+        let changed = changed.map(|what| format!("{place}: 바뀐 {what}"));
         saving.report.lost.extend(changed);
         if control.lists.len() != source.lists.len() {
-            let lost = format!("{}: 안의 글 목록이 늘거나 줄어든 컨트롤", save::place(&at.path));
+            let lost = format!("{place}: 안의 글 목록이 늘거나 줄어든 컨트롤");
             saving.report.lost.push(lost);
             return vec![];
         }
@@ -672,7 +916,7 @@ impl Source {
             let path = |inside| ParagraphPath::inside(at, index, inside);
             // 문단이 하나도 없는 목록은 두 형식 모두 적을 수 없다.
             if list.paragraphs.is_empty() {
-                let lost = format!("{}: {}번째 글을 비운 것", save::place(&at.path), index + 1);
+                let lost = format!("{place}: {}번째 글을 비운 것", index + 1);
                 saving.report.lost.push(lost);
                 continue;
             }
@@ -684,7 +928,7 @@ impl Source {
                 continue;
             }
             let Ok(count) = u16::try_from(list.paragraphs.len()) else {
-                let lost = format!("{}: 한 칸에 담을 수 없는 수의 문단", save::place(&at.path));
+                let lost = format!("{place}: 한 칸에 담을 수 없는 수의 문단");
                 saving.report.lost.push(lost);
                 continue;
             };
@@ -694,7 +938,8 @@ impl Source {
                 (own.header.start..own.header.start + 2, count.to_le_bytes().to_vec()),
                 (own.body.clone(), body),
             ];
-            match control.kind == ControlKind::SectionStart && own.header.start >= saving.tail {
+            let in_tail = control.source.and_then(|token| self.homes.get(&token).copied()) == saving.home;
+            match control.kind == ControlKind::SectionStart && in_tail && own.header.start >= saving.tail {
                 true => saving.tail_edits.extend(own_edits),
                 false => edits.extend(own_edits),
             }
@@ -723,6 +968,19 @@ impl Source {
     }
 }
 
+/// 컨트롤의 설정과 안의 글만 빼고 모두 같은가. 그러면 문단은 두고 컨트롤만 고친다.
+fn same_text(a: &Paragraph, b: &Paragraph) -> bool {
+    let same = |(a, b): (&Inline, &Inline)| match (a, b) {
+        (Inline::Control(a), Inline::Control(b)) => (a.pair, a.source) == (b.pair, b.source) && same_name(a, b),
+        (a, b) => a == b,
+    };
+    a.units() == b.units()
+        && a.shapes() == b.shapes()
+        && (a.para_shape, a.style, a.breaks, a.source) == (b.para_shape, b.style, b.breaks, b.source)
+        && a.inlines().len() == b.inlines().len()
+        && a.inlines().iter().zip(b.inlines()).all(same)
+}
+
 /// 문단과 그 안의 문단들에 있는 컨트롤의 이름표
 fn tokens(paragraph: &Paragraph) -> Vec<SourceToken> {
     let mut out = vec![];
@@ -736,13 +994,12 @@ fn tokens(paragraph: &Paragraph) -> Vec<SourceToken> {
     out
 }
 
-/// 읽을 때 적어 둔 목록과 저장한 결과를 대조한다. 쓰는 쪽이 스스로 센 것을 믿지 않고 결과를 다시 읽는다.
+/// 읽을 때 적어 둔 목록과 저장한 결과를 대조한다. `more`는 지운 컨트롤 말고 없어진 까닭을 아는 것이다. 쓰는 쪽이 스스로 센 것을 믿지 않고 결과를 다시 읽는다.
 fn check_inventory(
     bytes: &[u8],
     protection: &Protection,
     inventory: &Inventory,
-    // 한쪽 끝을 잃은 영역의 수와, 암호를 걸면서 뺀 미리보기
-    (broken_ranges, hidden): (usize, &[&str]),
+    more: Vec<(String, usize)>,
     report: &mut SaveReport,
 ) -> Result<(), WriteError> {
     let saved = read_with(bytes, protection.password())
@@ -756,8 +1013,9 @@ fn check_inventory(
         };
         *explained.entry(item).or_default() += 1;
     }
-    *explained.entry(RANGE_NAME.into()).or_default() += broken_ranges;
-    explained.extend(hidden.iter().map(|name| (format!("스트림 {name}"), 1)));
+    for (item, count) in more {
+        *explained.entry(item).or_default() += count;
+    }
     for (item, count) in &inventory.items {
         let kept = saved.inventory.items.get(item).copied().unwrap_or(0);
         let missing = count.saturating_sub(kept + explained.get(item).copied().unwrap_or(0));

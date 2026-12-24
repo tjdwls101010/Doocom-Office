@@ -271,6 +271,10 @@ pub fn line(data: &[u8]) -> Option<Border> {
     border::read_line(&mut Fields(data)).flatten()
 }
 
+pub fn line_bytes(line: Option<Border>) -> Vec<u8> {
+    border::line_bytes(line)
+}
+
 /// 채우기와 그 뒤의 바이트
 pub fn fill(data: &[u8]) -> Option<(Fill, &[u8])> {
     let mut data = Fields(data);
@@ -278,9 +282,24 @@ pub fn fill(data: &[u8]) -> Option<(Fill, &[u8])> {
     Some((fill, data.0))
 }
 
+pub fn fill_bytes(fill: &Fill) -> Vec<u8> {
+    let mut out = vec![];
+    border::write_fill(&mut out, fill);
+    out
+}
+
 /// 선의 번호. 0은 선이 없는 것이다.
 pub fn line_kind(code: u8) -> Option<LineKind> {
     LINES.get(usize::from(code.checked_sub(1)?)).copied()
+}
+
+/// `line_kind`가 읽는 번호
+pub fn line_kind_code(kind: LineKind) -> u8 {
+    line_code(kind) + 1
+}
+
+pub fn effect_code(effect: ImageEffect) -> u8 {
+    border::effect_code(effect)
 }
 
 pub fn image_effect(code: u8) -> ImageEffect {
@@ -315,7 +334,7 @@ impl<'a> Fields<'a> {
     }
 }
 
-fn put_string(out: &mut Vec<u8>, value: &str) {
+pub fn put_string(out: &mut Vec<u8>, value: &str) {
     let length = value.encode_utf16().count().min(usize::from(u16::MAX));
     out.extend((length as u16).to_le_bytes());
     for unit in value.encode_utf16().take(length) {
@@ -357,7 +376,7 @@ pub fn measure(value: i32) -> Measure {
     }
 }
 
-fn measure_code(measure: Measure) -> i32 {
+pub fn measure_code(measure: Measure) -> i32 {
     match measure {
         // 넘쳐도 짝수로 멈춘다. 홀수면 글자 수가 된다.
         Measure::Length(length) => length.0.clamp(i32::MIN / 2, i32::MAX / 2) * 2,
@@ -383,6 +402,6 @@ pub fn color(value: u32) -> Color {
     optional_color(value).unwrap_or(Color::BLACK)
 }
 
-fn put_color(out: &mut Vec<u8>, value: Option<Color>) {
+pub fn put_color(out: &mut Vec<u8>, value: Option<Color>) {
     out.extend(value.map_or([0xff; 4], |c| [c.red, c.green, c.blue, 0]));
 }

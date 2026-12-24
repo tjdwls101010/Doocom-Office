@@ -632,13 +632,24 @@ impl Styles {
             }
             shapes
         };
+        // hwp는 일곱 수준을 늘 적으므로, 비어 있는 아래 수준은 없는 것과 같다.
+        let numberings = |own: &Styles| -> Vec<Numbering> {
+            let mut all: Vec<Numbering> = own.numberings.as_slice().to_vec();
+            for own in &mut all {
+                let is_blank = |level: &NumberingLevel| level.format.is_empty() && level.head == ParaHead::default();
+                while own.levels.last().is_some_and(is_blank) {
+                    own.levels.pop();
+                }
+            }
+            all
+        };
         let tables = [
             ("글꼴", self.fonts != other.fonts),
             ("글자 모양", char_shapes(self) != char_shapes(other)),
             ("문단 모양", para_shapes(self) != para_shapes(other)),
             ("테두리와 배경", self.border_fills != other.border_fills),
             ("탭", self.tab_stops != other.tab_stops),
-            ("문단 번호", self.numberings != other.numberings),
+            ("문단 번호", numberings(self) != numberings(other)),
             ("글머리표", self.bullets != other.bullets),
             ("스타일", self.named != other.named),
         ];

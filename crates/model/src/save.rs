@@ -1,15 +1,15 @@
 //! 파일을 열고 저장할 때 형식 crate와 `engine`이 주고받는, 파일 형식에 매이지 않는 말들
 
 use crate::{
-    columns::Columns,
     document::{Document, Section},
-    paragraph::{Control, ControlKind, Inline, ListRole, Paragraph, Setting, has_inline},
+    object::{Embedded, Object, Shape, ShapeKind},
+    paragraph::{Control, ControlKind, Inline, ListRole, Paragraph, has_inline},
     position::ParagraphPath,
     resource::{Resource, ResourceData},
     section_setup::SectionSetup,
     source_token::SourceToken,
     stored_layout::SettledLayout,
-    style::{FromOne, ResourceId, Styles},
+    style::{Fill, FromOne, ResourceId, Styles},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -55,6 +55,16 @@ impl Inventory {
     }
 }
 
+/// 매크로에 사용자가 적은 일이 하나도 없는가. 한글은 빈 문서에도 변수 선언과, 설명만 든 빈 함수를 적어 둔다.
+pub fn is_idle_macro(text: &str) -> bool {
+    text.lines().all(|line| {
+        let line = line.trim();
+        let declares = line.starts_with("var ") && line.contains(" = ") && !line.contains('(');
+        let opens = line.starts_with("function ") && line.ends_with(')');
+        line.is_empty() || line.starts_with("//") || matches!(line, "{" | "}") || declares || opens
+    })
+}
+
 /// 목록에서 글 속의 컨트롤을 적는 이름의 앞부분
 pub const CONTROL: &str = "컨트롤 ";
 
@@ -65,71 +75,67 @@ pub struct SaveReport {
     pub preserved: usize,
     /// 뜻을 지키며 새로 쓴 것
     pub rewritten: Vec<String>,
-    /// 사용자가 지워서 없어진 것
+    /// 사용자가 지웠거나 문서의 어디에서도 쓰지 않아 없어진 것
     pub removed: Vec<String>,
     /// 담지 못해 없어진 것. 비어 있지 않으면 사용자에게 알리고 허락을 받아야 한다.
     pub lost: Vec<String>,
 }
 
-/// 새로 쓰는 문서에 아직 옮기지 못하는 것
-const SETUP: &str = "편집 용지와 개요 번호 밖의 구역 설정";
-
 /// 원본이 없는 문서를 `blank`(같은 모양 표와 구역 수로 만든 빈 문서)에 얹은 것과, 그러면서 잃은 것
 ///
-/// 구역 설정과 단 설정은 모델에 다 담기지 않아서, 첫 문단의 그 자리에 빈 문서의 것을 놓는다. 그러면 새 문서와 형식 바꾸기가 고친 문서의 저장과 같은 길을 지난다.
+/// 구역 정의와 단 설정은 모델의 값을 그대로 두고 빈 문서의 것을 원본으로 삼는다. 없으면 빈 문서의 것을 놓는다. 그러면 새 문서와 형식 바꾸기가 고친 문서의 저장과 같은 길을 지난다.
 pub fn adopt(document: &Document, settled: &SettledLayout, blank: &Document) -> (Document, SettledLayout, Vec<String>) {
-    let mut lost = vec![];
     let mut settled = settled.clone();
     let mut document = document.clone();
     for (index, (section, blank)) in document.sections.iter_mut().zip(&blank.sections).enumerate() {
-        let mut first = section
+        let own = Arc::make_mut(section);
+        let blank_first = blank_paragraph(blank);
+        let mut first = own
             .paragraphs
             .first()
-            .map_or_else(|| blank_paragraph(blank), |p| Paragraph::clone(p));
-        // 단 설정은 구역 설정의 바로 뒤에 둔다. 구역 설정이 맨 앞이 아닌 문서도 있다.
-        let mut place = 0;
-        let had_source = find(&first, ControlKind::SectionStart).is_some_and(|(_, old)| old.source.is_some());
-        for (kind, name) in [(ControlKind::SectionStart, SETUP), (ControlKind::Columns, "단 설정")] {
-            let Some(own) = find(&blank_paragraph(blank), kind).map(|(_, own)| own) else {
-                continue;
-            };
-            let shape = first.shape_at(place);
-            let at = match find(&first, kind) {
-                Some((at, old)) => {
-                    // 원본이 있던 것이면 그 내용이 모델 밖에 남아 있다.
-                    let set = old
-                        .setting
-                        .as_ref()
-                        .is_some_and(|own| *own != Setting::Columns(Columns::default()));
-                    if old.source.is_some() || set {
-                        lost.push(format!("구역 {}: {name}", index + 1));
-                    }
-                    first.remove(at..at + 1);
-                    first.insert_inline(at, Inline::Control(own), None);
-                    at
-                }
-                None => {
-                    first.insert_inline(place, Inline::Control(own), Some(shape));
-                    // 글자의 자리가 밀렸다. 한글은 줄 배치가 없는 문단을 다시 조판한다.
-                    settled.lines.remove(&ParagraphPath::body(index, 0));
-                    place
-                }
-            };
-            place = at + 1;
+            .map_or_else(|| blank_first.clone(), |p| Paragraph::clone(p));
+        let kinds = [ControlKind::SectionStart, ControlKind::Columns];
+        let defaults = kinds.map(|kind| find(&blank_first, kind).map(|(_, own)| own));
+        if define(&mut first, defaults.iter().flatten()) {
+            // 글자의 자리가 밀렸다. 한글은 줄 배치가 없는 문단을 다시 조판한다.
+            settled.lines.remove(&ParagraphPath::body(index, 0));
         }
-        let own = Arc::make_mut(section);
+        for default in defaults.iter().flatten() {
+            let place = find(&first, default.kind).map(|(at, _)| at);
+            if let Some(control) = place.and_then(|at| first.control_mut(at)) {
+                control.source = default.source;
+            }
+        }
         own.source = blank.source;
-        // 처음부터 새로 만든 문서에는 앞에서 말할 원본이 없다.
-        if !had_source && own.setup != blank.setup && own.setup != SectionSetup::default() {
-            lost.push(format!("구역 {}: {SETUP}", index + 1));
+        // 아무것도 정하지 않은 새 문서에는 그 형식이 새 문서에 적는 값(쪽 테두리 등)을 쓴다.
+        if own.setup == SectionSetup::default() {
+            own.setup = blank.setup;
         }
-        own.setup = blank.setup;
         match own.paragraphs.first_mut() {
             Some(place) => *place = Arc::new(first),
             None => own.paragraphs.push(Arc::new(first)),
         }
     }
-    (document, settled, lost)
+    (document, settled, vec![])
+}
+
+/// 구역의 첫 문단에 없는 정의(구역 정의와 단 설정)를 앞에 놓는다. 하나라도 놓았으면 참이다.
+pub fn define<'a>(first: &mut Paragraph, definitions: impl IntoIterator<Item = &'a Arc<Control>>) -> bool {
+    let mut added = false;
+    // 단 설정은 구역 정의의 바로 뒤에 둔다. 구역 정의가 맨 앞이 아닌 문서도 있다.
+    let mut place = 0;
+    for own in definitions {
+        place = match find(first, own.kind) {
+            Some((at, _)) => at + 1,
+            None => {
+                let shape = first.shape_at(place);
+                first.insert_inline(place, Inline::Control(own.clone()), Some(shape));
+                added = true;
+                place + 1
+            }
+        };
+    }
+    added
 }
 
 fn blank_paragraph(section: &Section) -> Paragraph {
@@ -151,48 +157,162 @@ fn find(paragraph: &Paragraph, kind: ControlKind) -> Option<(usize, Arc<Control>
 /// 저장 목록에서 그림과 OLE 개체를 부르는 이름
 pub const RESOURCE: &str = "그림과 OLE 개체";
 
-/// 다른 형식으로 쓸 문서에서, 모양 표가 가리키는 그림만 남기고 번호를 다시 매긴 것과 옮긴 그림의 수. 내용을 모르는 그림은 가리키지 않게 한다. 가리키기만 남기면 없는 그림을 찾는 파일이 된다.
-///
-/// 성진: 본문의 그림과 OLE 개체는 아직 다른 형식으로 옮기지 못하므로 그 내용도 옮기지 않는다. 옮기게 되면(M4) 본문이 가리키는 것도 남긴다.
+/// 다른 형식으로 쓸 문서에서, 모양 표나 본문의 개체가 가리키는 것만 남기고 번호를 다시 매긴 것과 옮긴 그림의 수. 남은 것의 차례는 바뀌지 않는다. 내용을 모르는 그림은 가리키지 않게 한다. 가리키기만 남기면 없는 그림을 찾는 파일이 된다.
 pub fn portable(document: &Document) -> (Document, usize) {
-    let mut kept: Vec<ResourceId> = vec![];
-    let mut resources = vec![];
-    let mut place = |id: ResourceId| {
-        let known = kept.iter().position(|own| *own == id);
-        let at = known.or_else(|| {
-            let own = document.resources.get(id.0)?;
-            let known = matches!(own.data, ResourceData::New(_) | ResourceData::Linked(_));
-            known.then(|| {
-                kept.push(id);
-                resources.push(own.clone());
-                kept.len() - 1
-            })
-        })?;
-        Some(ResourceId(at as u32 + 1))
+    let mut used = BTreeSet::new();
+    map_resources(document, &mut |id| {
+        used.insert(id);
+        Some(id)
+    });
+    let known = |id: &ResourceId| {
+        let own = document.resources.get(id.0);
+        own.is_some_and(|own| matches!(own.data, ResourceData::New(_) | ResourceData::Linked(_)))
     };
-    let mut styles = Styles::clone(&document.styles);
-    for fill in styles.border_fills.iter_mut() {
-        fill.fill.image = fill.fill.image.and_then(|mut fill| {
-            fill.image.resource = place(fill.image.resource)?;
-            Some(fill)
-        });
-    }
-    for bullet in styles.bullets.iter_mut() {
-        bullet.image = bullet.image.and_then(|mut image| {
-            image.resource = place(image.resource)?;
-            Some(image)
-        });
-    }
+    let kept: Vec<ResourceId> = used.into_iter().filter(known).collect();
+    let resources: Vec<Resource> = kept
+        .iter()
+        .filter_map(|id| document.resources.get(id.0).cloned())
+        .collect();
     let moved = resources
         .iter()
         .filter(|own| matches!(own.data, ResourceData::New(_)))
         .count();
-    let document = Document {
-        styles: Arc::new(styles),
-        resources: Arc::new(resources.into()),
-        ..document.clone()
-    };
+    let renumbered = |id: ResourceId| kept.binary_search(&id).ok().map(|at| ResourceId(at as u32 + 1));
+    let mut document = map_resources(document, &mut |id| renumbered(id));
+    document.resources = Arc::new(resources.into());
     (document, moved)
+}
+
+/// 다른 형식으로 옮긴 그림 `moved`개를 뺀, 문서의 어디에서도 가리키지 않는 그림의 수. 한글이 지운 그림을 목록에 남겨 두기도 한다.
+pub fn unused_resources(document: &Document, moved: usize) -> usize {
+    let own = document.resources.as_slice().iter();
+    let known = own.filter(|own| matches!(own.data, ResourceData::New(_))).count();
+    known.saturating_sub(moved)
+}
+
+/// 본문의 개체들이 그림과 OLE와 차트를 가리키는 수. 모양 표의 것은 세지 않는다.
+pub fn resources_in_body(document: &Document) -> usize {
+    let paragraphs = document.sections.iter().flat_map(|section| &section.paragraphs);
+    paragraphs.map(|own| resources_of(own).len()).sum()
+}
+
+/// 본문의 OLE 개체와 차트마다 `change`를 부른 문서
+pub fn map_embedded(document: &Document, change: &mut dyn FnMut(&mut Embedded)) -> Document {
+    fn visit(shape: &mut Shape, change: &mut dyn FnMut(&mut Embedded)) {
+        match &mut shape.kind {
+            ShapeKind::Embedded(own) => change(own),
+            ShapeKind::Group(children) => children.iter_mut().for_each(|own| visit(own, change)),
+            _ => {}
+        }
+    }
+    let mut document = document.clone();
+    map_shapes(&mut document, &mut |shape| visit(shape, change));
+    document
+}
+
+/// 모양 표와 본문의 개체가 가리키는 번호마다 `change`를 불러 바꾼 문서. `None`이면 가리키지 않게 한다.
+fn map_resources(document: &Document, change: &mut dyn FnMut(ResourceId) -> Option<ResourceId>) -> Document {
+    let mut document = document.clone();
+    if !document.styles.border_fills.as_slice().is_empty() || !document.styles.bullets.as_slice().is_empty() {
+        let styles = Arc::make_mut(&mut document.styles);
+        styles
+            .border_fills
+            .iter_mut()
+            .for_each(|own| map_fill(&mut own.fill, change));
+        for bullet in styles.bullets.iter_mut() {
+            bullet.image = bullet.image.and_then(|mut image| {
+                image.resource = change(image.resource)?;
+                Some(image)
+            });
+        }
+    }
+    map_shapes(&mut document, &mut |shape| map_shape(shape, change));
+    document
+}
+
+/// 본문의 맨 바깥 도형마다 `change`를 부른다. 도형이 없는 문단은 새로 만들지 않아야 원본과 같은 것으로 남는다.
+fn map_shapes(document: &mut Document, change: &mut dyn FnMut(&mut Shape)) {
+    for section in &mut document.sections {
+        if section.paragraphs.iter().any(|own| has_shapes(own)) {
+            map_list(&mut Arc::make_mut(section).paragraphs, change);
+        }
+    }
+}
+
+fn map_fill(fill: &mut Fill, change: &mut dyn FnMut(ResourceId) -> Option<ResourceId>) {
+    fill.image = fill.image.and_then(|mut own| {
+        own.image.resource = change(own.image.resource)?;
+        Some(own)
+    });
+}
+
+fn map_list(paragraphs: &mut [Arc<Paragraph>], change: &mut dyn FnMut(&mut Shape)) {
+    for paragraph in paragraphs.iter_mut().filter(|own| has_shapes(own)) {
+        let paragraph = Arc::make_mut(paragraph);
+        let places: Vec<usize> = paragraph.controls().map(|(at, _)| at).collect();
+        for at in places {
+            let Some(control) = paragraph.control_mut(at) else {
+                continue;
+            };
+            if let Some(Object::Shape(shape)) = control.object.as_deref_mut() {
+                change(shape);
+            }
+            for list in &mut control.lists {
+                map_list(&mut list.paragraphs, change);
+            }
+        }
+    }
+}
+
+fn map_shape(shape: &mut Shape, change: &mut dyn FnMut(ResourceId) -> Option<ResourceId>) {
+    map_fill(&mut shape.fill, change);
+    match &mut shape.kind {
+        ShapeKind::Picture(own) => {
+            own.image = own.image.and_then(|mut image| {
+                image.resource = change(image.resource)?;
+                Some(image)
+            });
+        }
+        ShapeKind::Embedded(own) => {
+            own.resource = own.resource.and_then(&mut *change);
+            own.chart = own.chart.and_then(&mut *change);
+        }
+        ShapeKind::Group(children) => children.iter_mut().for_each(|own| map_shape(own, change)),
+        _ => {}
+    }
+}
+
+/// 이 문단이나 그 안의 글에 도형이 있는가
+fn has_shapes(paragraph: &Paragraph) -> bool {
+    paragraph.controls().any(|(_, control)| {
+        matches!(control.object.as_deref(), Some(Object::Shape(_)))
+            || control
+                .lists
+                .iter()
+                .any(|list| list.paragraphs.iter().any(|own| has_shapes(own)))
+    })
+}
+
+/// 문단과 그 안의 문단들에 있는 개체가 가리키는 그림·OLE 개체·차트. 가리키는 자리마다 하나씩이다.
+fn resources_of(paragraph: &Paragraph) -> Vec<ResourceId> {
+    fn shape(own: &Shape, out: &mut Vec<ResourceId>) {
+        out.extend(own.fill.image.map(|fill| fill.image.resource));
+        match &own.kind {
+            ShapeKind::Picture(own) => out.extend(own.image.map(|image| image.resource)),
+            ShapeKind::Embedded(own) => out.extend(own.resource.into_iter().chain(own.chart)),
+            ShapeKind::Group(children) => children.iter().for_each(|own| shape(own, out)),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    for (_, control) in paragraph.controls() {
+        if let Some(Object::Shape(own)) = control.object.as_deref() {
+            shape(own, &mut out);
+        }
+        let inside = control.lists.iter().flat_map(|list| &list.paragraphs);
+        inside.for_each(|own| out.extend(resources_of(own)));
+    }
+    out
 }
 
 /// 원본에 있는 그림의 내용을 `read`로 꺼내 문서에 담은 것. 다른 형식으로 쓰기 전에 부른다.
@@ -245,6 +365,27 @@ pub fn place(path: &ParagraphPath) -> String {
             path.index() + 1
         ),
         None => format!("구역 {} 문단 {}", path.section() + 1, path.index() + 1),
+    }
+}
+
+/// 저장 보고에서 컨트롤 하나를 부르는 말. 문단에 구역·단 정의 말고도 컨트롤이 여럿이면 순번까지 적는다.
+pub fn control_place(paragraph: &Paragraph, at: &crate::position::Position) -> String {
+    let is_body = |kind| !matches!(kind, ControlKind::SectionStart | ControlKind::Columns);
+    let own = paragraph
+        .controls()
+        .filter(|(_, control)| is_body(control.kind))
+        .map(|(offset, _)| offset);
+    let mut total = 0;
+    let mut nth = None;
+    for offset in own {
+        if offset == at.offset {
+            nth = Some(total);
+        }
+        total += 1;
+    }
+    match nth.filter(|_| total > 1) {
+        Some(nth) => format!("{}의 {}번째 컨트롤", place(&at.path), nth + 1),
+        None => place(&at.path),
     }
 }
 

@@ -2,16 +2,14 @@
 
 use crate::{
     WriteError, container, docinfo,
-    record::{CTRL_HEADER, FOOTNOTE_SHAPE, PAGE_BORDER_FILL, PAGE_DEF, PARA_CHAR_SHAPE, PARA_HEADER, PARA_TEXT, put},
+    record::{CTRL_HEADER, PARA_CHAR_SHAPE, PARA_HEADER, PARA_TEXT, put},
+    setup::{self, Definition},
 };
-use doocom_model::{
-    document::{PageSetup, Section},
-    style::Styles,
-};
+use doocom_model::{document::Section, style::Styles};
 use std::sync::Arc;
 
-/// 모양 표 뒤에 놓이는 문서 설정의 태그와 수준과 길이. 내용은 모두 0이다: 금칙 처리 글자, 호환 문서, 레이아웃 호환성
-const SETTINGS: [(u16, u16, usize); 3] = [(94, 1, 16), (30, 0, 4), (31, 1, 20)];
+/// 모양 표 뒤에 놓이는 문서 설정의 태그와 수준과 길이와 첫 바이트. 나머지는 모두 0이다: 금칙 처리 글자, 호환 문서, 레이아웃 호환성, 변경 추적. 변경 추적은 5.0.3.2부터의 문서 460여 개에 모두 있다.
+const SETTINGS: [(u16, u16, usize, u8); 4] = [(94, 1, 16, 0), (30, 0, 4, 0), (31, 1, 20, 0), (32, 1, 1032, 0x38)];
 /// 첫 문단의 글: 구역 설정과 단 설정 컨트롤(8칸씩), 문단 끝
 const TEXT: [u16; 17] = [2, 0x6364, 0x7365, 0, 0, 0, 0, 2, 2, 0x6C64, 0x636F, 0, 0, 0, 0, 2, 13];
 const LAST_IN_LIST: u32 = 0x8000_0000;
@@ -21,8 +19,10 @@ const CONTROL_MASK: u32 = 1 << 2;
 pub fn file(styles: &Styles, sections: &[Arc<Section>]) -> Result<Vec<u8>, WriteError> {
     let count = u16::try_from(sections.len()).map_err(|_| WriteError::Package("구역이 너무 많다".into()))?;
     let mut info = docinfo::write(styles, count, 0);
-    for (tag, level, length) in SETTINGS {
-        put(&mut info, tag, level, &vec![0; length]);
+    for (tag, level, length, first) in SETTINGS {
+        let mut data = vec![0; length];
+        data[0] = first;
+        put(&mut info, tag, level, &data);
     }
     let bodies: Vec<Vec<u8>> = sections.iter().map(|own| section(own)).collect();
     container::create(&info, &bodies)
@@ -43,51 +43,15 @@ fn section(own: &Section) -> Vec<u8> {
     put(&mut out, PARA_TEXT, 1, &text);
     put(&mut out, PARA_CHAR_SHAPE, 1, &bytes(&[0, 0]));
 
-    let mut definition = b"dces".to_vec();
-    definition.extend(bytes(&[0]));
-    // 단 사이 1134, 줄과 글자 격자 없음, 기본 탭 8000
-    definition.extend([0x6E, 0x04, 0, 0, 0, 0]);
-    definition.extend(bytes(&[8000]));
-    let outline = own.outline.and_then(|id| u16::try_from(id.0).ok());
-    definition.extend(outline.unwrap_or(0).to_le_bytes());
-    definition.resize(47, 0);
-    put(&mut out, CTRL_HEADER, 1, &definition);
-    let PageSetup {
-        width,
-        height,
-        left,
-        right,
-        top,
-        bottom,
-        header,
-        footer,
-        gutter,
-    } = own.page;
-    let lengths = [width, height, left, right, top, bottom, header, footer, gutter];
-    let mut setup = bytes(&lengths.map(|length| length.0.cast_unsigned()));
-    setup.extend([0; 4]);
-    put(&mut out, PAGE_DEF, 2, &setup);
-    // 각주와 미주: 번호 뒤에 `)`, 1부터, 구분선 길이, 위아래 여백, 선의 종류와 굵기
-    for (length, above, below, between) in [(0xFFFF_FFFF, 850, 567, 283), (0x00E0_2FF8, 850, 567, 0)] {
-        let mut note = bytes(&[0]);
-        for value in [0u16, 0, 0x29, 1] {
-            note.extend(value.to_le_bytes());
-        }
-        note.extend(u32::to_le_bytes(length));
-        for value in [above, below, between] {
-            note.extend(u16::to_le_bytes(value));
-        }
-        note.extend([1, 1, 0, 0, 0, 0]);
-        put(&mut out, FOOTNOTE_SHAPE, 2, &note);
-    }
-    // 쪽 테두리는 양쪽·짝수·홀수 쪽의 셋이고 종이에서 1417(5mm) 떨어져 있다. 1번 테두리에 선이 있는 문서도 있으므로 없음(0)으로 둔다.
-    for _ in 0..3 {
-        let mut fill = bytes(&[1]);
-        for value in [1417u16, 1417, 1417, 1417, 0] {
-            fill.extend(value.to_le_bytes());
-        }
-        put(&mut out, PAGE_BORDER_FILL, 2, &fill);
-    }
+    let definition = Definition {
+        page: own.page,
+        outline: own.outline,
+        setup: own.setup,
+    };
+    // 담지 못하는 값은 이 구역을 저장할 때 다시 읽어 말한다.
+    let (header, below) = setup::write(&definition, None, &mut vec![]);
+    put(&mut out, CTRL_HEADER, 1, &header);
+    below.iter().for_each(|(tag, data)| put(&mut out, *tag, 2, data));
     let mut columns = b"dloc".to_vec();
     // 신문 모양 1단, 너비 같게
     columns.extend([0x04, 0x10]);

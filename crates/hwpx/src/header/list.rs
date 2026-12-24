@@ -186,7 +186,7 @@ pub fn write_bullet(writer: &mut Writer, id: usize, bullet: &Bullet, names: &Res
     attributes.push(("useImage", &use_image));
     writer.element("hh:bullet", &attributes, |writer| {
         if let Some(image) = bullet.image {
-            write_image(writer, image, 0, names);
+            write_image(writer, &names.name(image.resource), image, 0);
         }
         // 글머리표에는 수준이 없어서 한글은 0으로 적는다.
         write_head(writer, None, 0, &bullet.head, bullet.checked_character.is_some(), "");

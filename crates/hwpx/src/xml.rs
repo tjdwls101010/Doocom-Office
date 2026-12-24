@@ -199,6 +199,11 @@ pub fn escape_attribute(text: &str, out: &mut String) {
     }
 }
 
+/// 한글이 음수를 부호 없는 32비트 수로 적는 자리에 적는 값. `Element::length`가 거꾸로 읽는다.
+pub fn wrapped(length: HwpUnit) -> u32 {
+    length.0.cast_unsigned()
+}
+
 /// 요소를 차례로 적어 새 XML을 만든다.
 pub struct Writer {
     pub out: String,
@@ -214,8 +219,17 @@ impl Writer {
 
     /// `content`가 적는 것을 자식으로 갖는 요소
     pub fn element(&mut self, name: &str, attributes: Attributes<'_>, content: impl FnOnce(&mut Writer)) {
-        self.tag(name, attributes, ">");
+        self.open(name, attributes);
         content(self);
+        self.close(name);
+    }
+
+    /// 여는 태그. 자식을 적은 뒤 같은 이름으로 `close`를 부른다.
+    pub fn open(&mut self, name: &str, attributes: Attributes<'_>) {
+        self.tag(name, attributes, ">");
+    }
+
+    pub fn close(&mut self, name: &str) {
         self.out.push_str("</");
         self.out.push_str(name);
         self.out.push('>');
@@ -269,6 +283,13 @@ fn name_end(tag: &str) -> usize {
     tag.find(ends).unwrap_or(tag.len())
 }
 
+/// 여는 태그의 이름. 접두사까지다.
+pub fn name_of(tag: &str) -> &str {
+    let name = tag.trim_start_matches('<');
+    let end = name.find(|c: char| c.is_whitespace() || c == '/' || c == '>');
+    &name[..end.unwrap_or(name.len())]
+}
+
 /// 여는 태그에서 `known`이 아닌 속성들의 이름과, 적힌 그대로의 글
 pub fn other_attributes(tag: &str, known: &str) -> (Vec<String>, String) {
     let others = raw_attributes(tag).filter(|attribute| attribute.name != known);
@@ -284,6 +305,31 @@ pub fn with_attribute(tag: &str, name: &str, value: &str) -> String {
     }
     let (before, after) = tag.split_at(name_end(tag));
     format!("{before} {name}=\"{value}\"{after}")
+}
+
+/// 여는 태그의 글에서 속성 하나를 뺀다. 없으면 그대로다.
+pub fn without_attribute(tag: &str, name: &str) -> String {
+    match raw_attributes(tag).find(|attribute| attribute.name == name) {
+        Some(old) => tag.replacen(old.whole, "", 1),
+        None => tag.to_owned(),
+    }
+}
+
+/// 여는 태그에 적힌 이름 공간의 선언들. 앞의 빈칸까지, 적힌 그대로다.
+pub fn declarations(tag: &str) -> String {
+    let own = raw_attributes(tag).filter(|own| own.name.starts_with("xmlns"));
+    own.map(|own| own.whole).collect()
+}
+
+/// 여는 태그에서 이 이름 공간을 부르는 접두사. `hp:`처럼 쌍점까지이고, 접두사 없이 쓰는 이름 공간이면 빈 글이다. 선언이 없으면 `None`이다.
+pub fn prefix_of(tag: &str, namespace: &str) -> Option<String> {
+    let declared = raw_attributes(tag).filter(|own| &tag[own.value.clone()] == namespace);
+    declared
+        .into_iter()
+        .find_map(|own| match own.name.strip_prefix("xmlns")? {
+            "" => Some(String::new()),
+            prefix => Some(format!("{}:", prefix.strip_prefix(':')?)),
+        })
 }
 
 /// 선언하지 않은 이름 공간 접두사를 쓴 요소나 속성이 있는가. 그런 XML은 한글이 열지 못한다.

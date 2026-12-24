@@ -6,7 +6,9 @@ mod list;
 mod para_shape;
 mod rewrite;
 
-pub use border_fill::{LINE_KINDS, ResourceNames, alpha, border, fill, image};
+pub use border_fill::{
+    LINE_KINDS, ResourceNames, alpha, border, fill, image, width_text, write_border, write_fill, write_image,
+};
 pub use list::NUMBER_KINDS;
 pub use rewrite::rewrite;
 
@@ -254,12 +256,12 @@ pub fn value<T: Copy>(names: &Names<T>, element: &Element, attribute: &str) -> O
 }
 
 /// 형식에 이름이 없는 값이면 `None`이다.
-fn name<T: PartialEq>(names: &Names<T>, value: &T) -> Option<&'static str> {
+pub fn name<T: PartialEq>(names: &Names<T>, value: &T) -> Option<&'static str> {
     names.iter().find(|(_, known)| known == value).map(|(name, _)| *name)
 }
 
 /// 형식은 참과 거짓을 1과 0으로 적는다.
-fn bit(flag: bool) -> u8 {
+pub fn bit(flag: bool) -> u8 {
     u8::from(flag)
 }
 
@@ -278,7 +280,7 @@ pub fn color_or_black(element: &Element, attribute: &str) -> Color {
     element.attribute(attribute).and_then(color).unwrap_or(Color::BLACK)
 }
 
-fn color_text(color: Color) -> String {
+pub fn color_text(color: Color) -> String {
     format!("#{:02X}{:02X}{:02X}", color.red, color.green, color.blue)
 }
 
@@ -309,7 +311,7 @@ pub fn measure(value: i32, scale: i32, unit: Option<&str>) -> Measure {
 }
 
 /// `measure`를 거꾸로 한 값과 단위
-fn measure_text(measure: Measure, scale: i32) -> (i32, &'static str) {
+pub fn measure_text(measure: Measure, scale: i32) -> (i32, &'static str) {
     match measure {
         // 넘쳐도 짝수로 멈춘다. 두 배로 적은 값이 홀수면 글자 수가 된다.
         Measure::Length(length) => (length.0.clamp(i32::MIN / scale, i32::MAX / scale) * scale, "HWPUNIT"),

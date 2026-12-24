@@ -1,9 +1,27 @@
-use crate::xml::Element;
+//! 표의 틀과 칸
+
+use crate::{
+    frame::{self, sides, write_sides},
+    header::{Names, bit, value},
+    shell::{Shell, named},
+    sub_list::{self, TextFrame},
+    xml::{Attributes, Element, wrapped},
+};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
-    style::{BorderFillId, Wrap},
-    table::{Cell, CellAlignment, Sides, Table, TableBreak, TextDirection, Zone},
+    frame::Frame,
+    paragraph::ListRole,
+    style::BorderFillId,
+    table::{Cell, Table, TableBreak, Zone},
+    validate::{CellPlace, tiling_problem},
 };
+
+/// 이름은 표에서 본 것이다. `TABLE`이 칸 사이에서만, `CELL`이 칸 안에서도 나눈다.
+const BREAKS: &Names<TableBreak> = &[
+    ("NONE", TableBreak::None),
+    ("TABLE", TableBreak::BetweenCells),
+    ("CELL", TableBreak::InsideCells),
+];
 
 /// `tbl` 요소의 틀
 pub fn read(element: &Element) -> Table {
@@ -20,12 +38,7 @@ pub fn read(element: &Element) -> Table {
         padding: element.child("inMargin").map(sides).unwrap_or_default(),
         border_fill: border_fill(element),
         zones: zones.filter(|e| e.name == "cellzone").map(zone).collect(),
-        // 이름은 표에서 본 것이다. `TABLE`이 칸 사이에서만, `CELL`이 칸 안에서도 나눈다.
-        page_break: match element.attribute("pageBreak") {
-            Some("CELL") => TableBreak::InsideCells,
-            Some("TABLE") => TableBreak::BetweenCells,
-            _ => TableBreak::None,
-        },
+        page_break: value(BREAKS, element, "pageBreak").unwrap_or(TableBreak::None),
         repeat_header: element.flag("repeatHeader"),
         fixed: element.flag("noAdjust"),
     }
@@ -33,8 +46,8 @@ pub fn read(element: &Element) -> Table {
 
 fn cell(element: &Element) -> Cell {
     let of = |child: &str, name: &str| element.child(child).map_or(0, |e| e.number(name));
-    let length = |name: &str| HwpUnit(element.child("cellSz").map_or(0, |e| e.number(name)));
-    let list = element.child("subList");
+    let length = |name: &str| element.child("cellSz").map_or(HwpUnit::ZERO, |e| e.length(name));
+    let text = sub_list::read(element.child("subList"));
     Cell {
         row: of("cellAddr", "rowAddr"),
         column: of("cellAddr", "colAddr"),
@@ -45,37 +58,12 @@ fn cell(element: &Element) -> Cell {
         padding: element.child("cellMargin").map(sides).unwrap_or_default(),
         own_padding: element.flag("hasMargin"),
         border_fill: border_fill(element),
-        vertical_alignment: vertical_alignment(list),
-        wrap: wrap(list),
-        direction: direction(list),
+        vertical_alignment: text.alignment,
+        wrap: text.wrap,
+        direction: text.direction,
         header: element.flag("header"),
         protected: element.flag("protect"),
         editable: element.flag("editable"),
-    }
-}
-
-/// `list`는 `subList`다. 글상자도 같은 속성을 쓴다.
-pub fn vertical_alignment(list: Option<&Element>) -> CellAlignment {
-    match list.and_then(|e| e.attribute("vertAlign")) {
-        Some("CENTER") => CellAlignment::Center,
-        Some("BOTTOM") => CellAlignment::Bottom,
-        _ => CellAlignment::Top,
-    }
-}
-
-pub fn wrap(list: Option<&Element>) -> Wrap {
-    match list.and_then(|e| e.attribute("lineWrap")) {
-        Some("SQUEEZE") => Wrap::Squeeze,
-        Some("KEEP") => Wrap::Overflow,
-        _ => Wrap::Break,
-    }
-}
-
-pub fn direction(list: Option<&Element>) -> TextDirection {
-    match list.and_then(|e| e.attribute("textDirection")) {
-        Some("VERTICAL") => TextDirection::Vertical,
-        Some("VERTICALALL") => TextDirection::VerticalUpright,
-        _ => TextDirection::Horizontal,
     }
 }
 
@@ -89,17 +77,129 @@ fn zone(element: &Element) -> Zone {
     }
 }
 
-pub fn sides(element: &Element) -> Sides {
-    let length = |name: &str| HwpUnit(element.number(name));
-    Sides {
-        left: length("left"),
-        right: length("right"),
-        top: length("top"),
-        bottom: length("bottom"),
-    }
-}
-
 fn border_fill(element: &Element) -> Option<BorderFillId> {
     let id = element.number("borderFillIDRef");
     (id != 0).then_some(BorderFillId(id))
+}
+
+pub fn write(shell: &mut Shell, table: &Table, frame: &Frame) {
+    let mut attributes = frame::attributes(Some(frame), shell.id, "TABLE");
+    let border = shell.border(table.border_fill);
+    let (rows, columns) = grid(table);
+    attributes.extend([
+        ("pageBreak", named(BREAKS, &table.page_break, "CELL").to_owned()),
+        ("repeatHeader", bit(table.repeat_header).to_string()),
+        ("rowCnt", rows.to_string()),
+        ("colCnt", columns.to_string()),
+        ("cellSpacing", table.spacing.0.to_string()),
+        ("borderFillIDRef", border.to_string()),
+        ("noAdjust", bit(table.fixed).to_string()),
+    ]);
+    let lists = shell
+        .lists
+        .iter()
+        .enumerate()
+        .filter(|(_, list)| list.role == ListRole::Cell);
+    let mut lists = lists.map(|(at, _)| at);
+    // 큰 표에서 줄마다 모든 칸을 훑지 않게 먼저 나눈다.
+    let mut lines: Vec<Vec<(&Cell, Option<usize>)>> = vec![vec![]; rows.into()];
+    for cell in &table.cells {
+        let list = lists.next();
+        if let Some(row) = lines.get_mut(usize::from(cell.row)) {
+            row.push((cell, list));
+        }
+    }
+    shell.element_of("hp:tbl", &attributes, |shell| {
+        frame::write_place(shell, frame);
+        frame::write_caption(shell, frame, 0);
+        write_sides(shell, "hp:inMargin", table.padding);
+        if !table.zones.is_empty() {
+            shell.element("hp:cellzoneList", &[], |shell| {
+                table.zones.iter().for_each(|zone| write_zone(shell, zone));
+            });
+        }
+        for row in lines {
+            shell.element("hp:tr", &[], |shell| {
+                row.into_iter().for_each(|(cell, list)| write_cell(shell, cell, list));
+            });
+        }
+    });
+}
+
+/// 적을 줄과 열의 수. 칸들이 틀을 꼭 덮지 않는 깨진 표는 틀을 칸에 맞춘다. 틀이 달라졌다고 알려지고, 칸의 글은 남는다.
+fn grid(table: &Table) -> (u16, u16) {
+    let place = |own: &Cell| CellPlace {
+        row: own.row.into(),
+        column: own.column.into(),
+        row_span: own.row_span.into(),
+        column_span: own.column_span.into(),
+    };
+    let places: Vec<CellPlace> = table.cells.iter().map(place).collect();
+    if tiling_problem(table.rows.into(), table.columns.into(), &places).is_none() {
+        return (table.rows, table.columns);
+    }
+    let end = |at: u16, span: u16| at.saturating_add(span.max(1));
+    let rows = table.cells.iter().map(|own| end(own.row, own.row_span)).max();
+    let columns = table.cells.iter().map(|own| end(own.column, own.column_span)).max();
+    rows.zip(columns).unwrap_or((table.rows, table.columns))
+}
+
+fn write_zone(shell: &mut Shell, zone: &Zone) {
+    let attributes: Attributes<'_> = &[
+        ("startRowAddr", &zone.first_row),
+        ("startColAddr", &zone.first_column),
+        ("endRowAddr", &zone.last_row),
+        ("endColAddr", &zone.last_column),
+        ("borderFillIDRef", &shell.border(zone.border_fill)),
+    ];
+    shell.leaf("hp:cellzone", attributes);
+}
+
+fn write_cell(shell: &mut Shell, cell: &Cell, list: Option<usize>) {
+    let attributes: Attributes<'_> = &[
+        ("name", &""),
+        ("header", &bit(cell.header)),
+        ("hasMargin", &bit(cell.own_padding)),
+        ("protect", &bit(cell.protected)),
+        ("editable", &bit(cell.editable)),
+        ("dirty", &0),
+        ("borderFillIDRef", &shell.border(cell.border_fill)),
+    ];
+    let text = TextFrame {
+        alignment: cell.vertical_alignment,
+        wrap: cell.wrap,
+        direction: cell.direction,
+        ..TextFrame::default()
+    };
+    shell.element("hp:tc", attributes, |shell| {
+        shell.list(text, list);
+        shell.leaf("hp:cellAddr", &[("colAddr", &cell.column), ("rowAddr", &cell.row)]);
+        let span: Attributes<'_> = &[("colSpan", &cell.column_span), ("rowSpan", &cell.row_span)];
+        shell.leaf("hp:cellSpan", span);
+        let size: Attributes<'_> = &[("width", &wrapped(cell.width)), ("height", &wrapped(cell.height))];
+        shell.leaf("hp:cellSz", size);
+        write_sides(shell, "hp:cellMargin", cell.padding);
+    });
+}
+
+/// 모델에 담지 않는 것과, 칸의 것이면 그 칸의 순번
+pub fn unmodeled(element: &Element) -> Vec<(Option<usize>, &'static str)> {
+    let mut found = vec![];
+    if element.child("label").is_some() {
+        found.push((None, "라벨 용지"));
+    }
+    let cells = element
+        .elements()
+        .filter(|own| own.name == "tr")
+        .flat_map(Element::elements);
+    for (at, cell) in cells.filter(|own| own.name == "tc").enumerate() {
+        if cell.attribute("name").is_some_and(|name| !name.is_empty()) {
+            found.push((Some(at), "칸의 필드 이름"));
+        }
+        let tag = cell.child("subList").and_then(|own| own.attribute("metatag"));
+        if tag.is_some_and(|own| !own.is_empty()) {
+            found.push((Some(at), "칸의 메타태그"));
+        }
+    }
+    found
 }

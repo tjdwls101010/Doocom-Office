@@ -137,7 +137,8 @@ fn base() -> File {
         shorts(&[0, 0, 1, 1, 2]),
     ]
     .concat();
-    let component = padded([reversed(b"$pic"), reversed(b"$pic")].concat(), 196);
+    // 이름 둘 뒤의 42바이트째에 행렬의 짝의 수가 있다.
+    let component = with(padded([reversed(b"$pic"), reversed(b"$pic")].concat(), 196), 50, &[1]);
     let mut body = vec![
         (
             66,
@@ -451,7 +452,10 @@ fn 글_속의_컨트롤과_컨트롤_머리를_본다() {
             text[26 * 2..34 * 2].copy_from_slice(&begin);
         }),
         ("레코드의 길이", |file| cut(&mut file.body, 71, 2, 16)),
-        ("메모의 수", |file| drop_record(&mut file.body, 93, 0)),
+        ("메모의 수", |file| {
+            let memo = file.body.iter().position(|own| own.0 == 93).unwrap();
+            file.body.truncate(memo);
+        }),
         ("구역 끝의 목록", |file| {
             let last = file.body.len() - 4;
             assert_eq!(file.body[last].0, 93);
@@ -462,6 +466,7 @@ fn 글_속의_컨트롤과_컨트롤_머리를_본다() {
         ("첫 문단의 구역 정의", |file| {
             // 구역 정의가 둘째 문단으로 간 것처럼, 첫 문단에서는 단 정의로 바꾼다.
             set(&mut file.body, 71, 0, 0, b"dloc");
+            cut(&mut file.body, 71, 0, 16);
             set(&mut file.body, 67, 0, 2, &shorts(&control(2, b"cold")[1..3]));
         }),
         ("구역은 문단의 목록", |file| {
@@ -518,6 +523,97 @@ fn 개체의_레코드를_본다() {
         ("수식의 레코드", |file| drop_record(&mut file.body, 88, 0)),
         ("수식의 레코드", |file| set(&mut file.body, 88, 0, 4, &[2])),
     ]);
+}
+
+/// 명세의 자리(표 83, 84, 표 137)와 `docs/validate.md`의 근거로 하나씩 어긋나게 한다.
+#[test]
+fn 새로_쓴_개체와_바탕쪽이_어길_수_있는_것을_본다() {
+    // 그림의 요소를 다른 이름의 요소와 그 레코드로 바꾼다.
+    fn shape(file: &mut File, id: &[u8; 4], tag: u32, detail: Vec<u8>) {
+        set(&mut file.body, 76, 0, 0, &[reversed(id), reversed(id)].concat());
+        let own = nth(&mut file.body, 85, 0);
+        (own.0, own.2) = (tag, detail);
+    }
+    each_breaks_only(&[
+        // 이름 하나만 다르다.
+        ("개체 요소의 깊이", |file| set(&mut file.body, 76, 0, 4, b"x")),
+        // 이름 둘 뒤 8바이트째가 품은 묶음의 수, 42바이트째가 행렬의 짝의 수다.
+        ("개체 요소의 깊이", |file| set(&mut file.body, 76, 0, 16, &[1])),
+        ("개체 요소의 깊이", |file| set(&mut file.body, 76, 0, 50, &[0])),
+        ("레코드의 길이", |file| set(&mut file.body, 76, 0, 50, &[2])),
+        ("글상자의 표시", |file| {
+            shape(file, b"$rec", 79, vec![0; 33]);
+            // 이름 둘 뒤 28바이트째 속성의 24번 비트
+            set(&mut file.body, 76, 0, 8 + 28 + 3, &[1]);
+        }),
+        ("레코드의 길이", |file| shape(file, b"$rec", 79, vec![0; 32])),
+        ("레코드의 길이", |file| shape(file, b"$ell", 80, vec![0; 28])),
+        // 점이 하나인데 좌표가 없다.
+        ("레코드의 길이", |file| shape(file, b"$pol", 82, longs(&[1, 0]))),
+        ("묶음의 목록", |file| {
+            shape(file, b"$con", 76, vec![]);
+            // 안에 그림이 하나 있는데 둘이라고 적는다.
+            let inside = [reversed(b"$pic"), vec![0; 8], shorts(&[1, 1])].concat();
+            let inside = with(padded(inside, 4 + 44 + 48 * 5), 4 + 42, &[2]);
+            nth(&mut file.body, 76, 1).2 = inside;
+            nth(&mut file.body, 76, 0)
+                .2
+                .extend([shorts(&[2]), reversed(b"$pic")].concat());
+            let at = file.body.iter().position(|own| own.0 == 88).unwrap() - 1;
+            file.body.insert(at, (85, 4, with(vec![0; 91], 71, &[1, 0])));
+        }),
+        ("개체의 캡션", |file| {
+            set(&mut file.body, 71, 4, 7, &[1 << 5]);
+            let at = file.body.iter().position(|own| own.0 == 76).unwrap();
+            let caption = [vec![(72, 2, padded(longs(&[1]), 30))], empty(2, true)].concat();
+            file.body.splice(at..at, [caption.clone(), caption].concat());
+        }),
+        // 캡션이 없는데 29번 비트가 켜져 있다.
+        ("캡션의 표시", |file| set(&mut file.body, 71, 4, 7, &[1 << 5])),
+        // 캡션이 있는데 29번 비트가 꺼져 있다.
+        ("캡션의 표시", |file| {
+            let at = file.body.iter().position(|own| own.0 == 76).unwrap();
+            let caption = [vec![(72, 2, padded(longs(&[1]), 30))], empty(2, true)].concat();
+            file.body.splice(at..at, caption);
+        }),
+        ("레코드의 길이", |file| {
+            set(&mut file.body, 71, 4, 7, &[1 << 5]);
+            let at = file.body.iter().position(|own| own.0 == 76).unwrap();
+            let caption = [vec![(72, 2, padded(longs(&[1]), 8))], empty(2, true)].concat();
+            file.body.splice(at..at, caption);
+        }),
+        // 짝수 쪽(30번 비트)의 바탕쪽이 있다고만 적는다.
+        ("바탕쪽의 표시", |file| set(&mut file.body, 71, 0, 7, &[1 << 6])),
+        // 구역 끝의 바탕쪽에 쓰이는 쪽이 없다.
+        ("바탕쪽의 표시", |file| {
+            let at = file.body.iter().position(|own| own.0 == 93).unwrap();
+            let master = [vec![(72, 1, padded(longs(&[1]), 34))], empty(1, true)].concat();
+            file.body.splice(at..at, master);
+        }),
+        // 단이 하나 모자란 단 정의
+        ("레코드의 길이", |file| cut(&mut file.body, 71, 1, 14)),
+    ]);
+    // 겹침이 맞는 묶음과, 마지막 쪽(3)의 바탕쪽은 어긋난 것이 아니다.
+    let mut file = base();
+    set(
+        &mut file.body,
+        76,
+        0,
+        0,
+        &[reversed(b"$con"), reversed(b"$con")].concat(),
+    );
+    nth(&mut file.body, 76, 0)
+        .2
+        .extend([shorts(&[1]), reversed(b"$pic"), vec![0; 4]].concat());
+    let inside = [reversed(b"$pic"), vec![0; 8], shorts(&[1, 1])].concat();
+    let inside = with(padded(inside, 4 + 44 + 48 * 5), 4 + 42, &[2]);
+    let at = file.body.iter().position(|own| own.0 == 85).unwrap();
+    file.body[at].1 = 4;
+    file.body.insert(at, (76, 3, inside));
+    let at = file.body.iter().position(|own| own.0 == 93).unwrap();
+    let last = with(padded(longs(&[1]), 34), 18, &[3]);
+    file.body.splice(at..at, [vec![(72, 1, last)], empty(1, true)].concat());
+    assert_eq!(broken(&file), BTreeSet::new());
 }
 
 /// 암호 문서에만 있어야 하는 난수가 보통 문서에 남으면, 암호를 모르는 프로그램이 문서 속성을 잘못 읽는다.
@@ -677,6 +773,7 @@ fn with_list_control(file: &mut File, code: u16, id: &[u8; 4], lists: usize) {
     let mask = 1 << 2 | 1 << 3 | 1 << 4 | 1 << 11 | 1u32 << code;
     set(&mut file.body, 66, 0, 4, &longs(&[mask]));
     set(&mut file.body, 71, 1, 0, &reversed(id));
+    cut(&mut file.body, 71, 1, if code == 16 { 12 } else { 16 });
     let own = file.body.iter().enumerate().filter(|(_, own)| own.0 == 71);
     let at = own.map(|(at, _)| at).nth(1).unwrap() + 1;
     let list = [vec![(72, 2, longs(&[1, 0]))], empty(2, true)].concat();

@@ -189,18 +189,20 @@ pub(super) fn write(value: &BorderFill) -> Vec<u8> {
             | flag(value.back_slash.reversed, 12)) as u16;
     let mut out = Vec::from(flags.to_le_bytes());
     for line in [value.left, value.right, value.top, value.bottom, value.diagonal] {
-        if let Some(line) = line {
-            out.extend([1 + line_code(line.kind), line.width]);
-            put_color(&mut out, Some(line.color));
-        } else {
-            out.extend([0; 6]);
-        }
+        out.extend(line_bytes(line));
     }
     write_fill(&mut out, &value.fill);
     out
 }
 
-fn write_fill(out: &mut Vec<u8>, fill: &Fill) {
+pub(super) fn line_bytes(line: Option<Border>) -> Vec<u8> {
+    let Some(line) = line else { return vec![0; 6] };
+    let mut out = vec![1 + line_code(line.kind), line.width];
+    put_color(&mut out, Some(line.color));
+    out
+}
+
+pub(super) fn write_fill(out: &mut Vec<u8>, fill: &Fill) {
     let flags = flag(fill.solid.is_some(), 0) | flag(fill.image.is_some(), 1) | flag(fill.gradient.is_some(), 2);
     out.extend(flags.to_le_bytes());
     if let Some(solid) = fill.solid {

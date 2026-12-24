@@ -88,7 +88,7 @@ pub struct Control {
     pub frame: Option<Box<Frame>>,
     /// 그림·도형·글상자·OLE·차트·수식이면 그 내용
     pub object: Option<Box<Object>>,
-    /// 번호나 단을 정하는 컨트롤이면 그 내용. 구역 설정은 `Section`에 있다.
+    /// 번호나 단을 정하는 컨트롤이면 그 내용. 구역 정의에는 바탕쪽이 쓰이는 곳만 있고 나머지 구역 설정은 `Section`에 있다.
     pub setting: Option<Setting>,
 }
 
@@ -241,15 +241,41 @@ impl Paragraph {
         }
     }
 
-    /// 안에 든 글이 몇 겹인가. 없으면 0이다. `DEEPEST`를 넘으면 더 세지 않는다.
+    /// 안에 든 글과 묶음이 몇 겹인가. 없으면 0이다. `DEEPEST`를 넘으면 더 세지 않는다.
     pub fn nesting(&self) -> usize {
+        fn group_depth(shape: &crate::object::Shape, room: usize) -> usize {
+            if room == 0 {
+                return 0;
+            }
+            match &shape.kind {
+                crate::object::ShapeKind::Group(children) => children
+                    .iter()
+                    .map(|child| 1 + group_depth(child, room - 1))
+                    .max()
+                    .unwrap_or(1),
+                _ => 0,
+            }
+        }
         fn count(paragraph: &Paragraph, room: usize) -> usize {
             if room == 0 {
                 return 0;
             }
-            let lists = paragraph.controls().flat_map(|(_, control)| &control.lists);
-            let inside = lists.flat_map(|list| &list.paragraphs);
-            inside.map(|p| 1 + count(p, room - 1)).max().unwrap_or(0)
+            let lists = paragraph
+                .controls()
+                .flat_map(|(_, control)| &control.lists)
+                .flat_map(|list| &list.paragraphs)
+                .map(|p| 1 + count(p, room - 1))
+                .max()
+                .unwrap_or(0);
+            let groups = paragraph
+                .controls()
+                .filter_map(|(_, control)| match control.object.as_deref() {
+                    Some(Object::Shape(shape)) => Some(group_depth(shape, room)),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0);
+            lists.max(groups)
         }
         count(self, DEEPEST + 1)
     }

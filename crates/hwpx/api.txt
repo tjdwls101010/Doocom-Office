@@ -1,5 +1,5 @@
 enum ReadError { NotHwpx, Encrypted, WrongPassword, UnknownEncryption, Damaged }
-enum WriteError { NoSource, SectionsMoved, Distribution, TooDeep, Package }
+enum WriteError { Distribution, TooDeep, Package }
 fn Source::resource
 fn read
 fn read_styles

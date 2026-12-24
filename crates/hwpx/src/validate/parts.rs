@@ -9,6 +9,7 @@ use zip::{CompressionMethod, ZipArchive};
 const MIMETYPE: &str = "mimetype";
 const CONTENT: &str = "Contents/content.hpf";
 const CONTAINER: &str = "META-INF/container.xml";
+const RELATIONS: &str = "META-INF/container.rdf";
 const REQUIRED: [&str; 7] = [
     MIMETYPE,
     "version.xml",
@@ -53,6 +54,19 @@ pub fn archive(bytes: &[u8], package: &Package, findings: &mut Findings) -> Resu
         MIMETYPE,
         || String::from_utf8_lossy(&content).into_owned(),
     );
+    Ok(())
+}
+
+/// 파트 목록은 없기도 하다. 있으면 구역이 모두 적혀 있다.
+pub fn relations(texts: &mut Texts, sections: &[String], findings: &mut Findings) -> Result<(), ReadError> {
+    if !texts.package.has(RELATIONS) {
+        return Ok(());
+    }
+    let (_, root) = texts.parse(RELATIONS)?;
+    let named = root.descendants().filter(|own| own.name == "hasPart");
+    let named = named.filter_map(|own| own.attribute("resource"));
+    let named: Vec<&str> = named.filter(|part| part.starts_with("Contents/section")).collect();
+    findings.check(named == sections, "파트 목록", RELATIONS, || format!("{named:?}"));
     Ok(())
 }
 

@@ -1,16 +1,15 @@
 use crate::{
-    ReadError, docinfo, equation, frame,
+    ReadError,
+    control::{self, Details, Listed},
+    docinfo,
     ranges::{Ranges, Span},
     record::{
-        CTRL_HEADER, LIST_HEADER, MEMO_LIST, PARA_CHAR_SHAPE, PARA_HEADER, PARA_LINE_SEG, PARA_RANGE_TAG, PARA_TEXT,
-        Record, TABLE, put, put_moved, spend, u16_at, u32_at, units, words,
+        CTRL_HEADER, MEMO_LIST, PARA_CHAR_SHAPE, PARA_HEADER, PARA_LINE_SEG, PARA_RANGE_TAG, PARA_TEXT, Record, put,
+        put_moved, spend, u16_at, u32_at, units, words,
     },
-    setting, setup, shape, table,
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
-    number::HeaderFooter,
-    object::Object,
     paragraph::{
         Breaks, Control, ControlKind, DEEPEST, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, List, ListRole, NO_BREAK_SPACE,
         OBJECT, Paragraph, Setting, TAB, Tab,
@@ -73,6 +72,8 @@ pub struct InlineSource {
     pub lists: Vec<ListSource>,
     /// 읽은 그대로의 컨트롤. 틀이나 설정이 바뀌었는지 견주는 데 쓴다.
     pub control: Arc<Control>,
+    /// 모델에 담지 않는 것들의 이름
+    pub unmodeled: Vec<&'static str>,
 }
 
 /// 컨트롤 안의 문단 목록 하나의 원본
@@ -249,87 +250,25 @@ pub fn read_list(stream: &[u8], bodies: &[&[Record]], reading: &mut Reading) -> 
 }
 
 /// 컨트롤 안의 문단 목록들
-///
-/// 목록 머리 뒤에 같은 수준의 문단들이 이어진다. 한글이 저장한 개발용 문서의 목록 약 45만 개가 모두 그렇고, 머리에 적힌 문단 수도 모두 맞다. 그래서 컨트롤의 종류마다 따로 읽지 않는다.
-fn lists(
-    stream: &[u8],
-    control: &ControlRecords,
-    id: &[u8],
-    reading: &mut Reading,
-) -> Result<Vec<ListSource>, ReadError> {
-    let records = control.records;
+fn read_lists(stream: &[u8], found: &[Listed], reading: &mut Reading) -> Result<Vec<ListSource>, ReadError> {
     if reading.depth >= DEEPEST {
         return Err(ReadError::Damaged("글이 너무 깊이 들어 있다".into()));
     }
-    // 이 표의 레코드. 칸 안에 든 표의 레코드는 수준이 더 깊다.
-    let own_table = records
-        .iter()
-        .position(|record| record.tag == TABLE && record.level == records[0].level + 1);
-    let mut found = vec![];
-    for (at, header, body) in listed(records) {
-        let captioned = match id {
-            // 표의 캡션은 표 레코드보다 앞에 있고 칸은 뒤에 있다.
-            b"tbl " => own_table.is_some_and(|table| at < table),
-            // 개체의 캡션은 컨트롤 바로 아래에, 글상자의 글은 개체 요소 아래에 있다.
-            b"gso " | b"eqed" => header.level == records[0].level + 1,
-            _ => false,
-        };
-        let role = match id {
-            _ if captioned => ListRole::Caption,
-            b"tbl " => ListRole::Cell,
-            b"gso " => ListRole::TextBox,
-            b"head" | b"foot" => ListRole::HeaderFooter,
-            b"fn  " | b"en  " => ListRole::Note,
-            b"secd" => ListRole::MasterPage,
-            _ => ListRole::Other,
-        };
-        found.push((header, role, body));
-    }
-    // 칸과 글상자를 앞에, 캡션을 맨 뒤에 둔다. 캡션이 있고 없음에 칸의 순번이 밀리지 않는다.
-    found.sort_by_key(|(_, role, _)| *role == ListRole::Caption);
-    read_lists(stream, found, reading)
-}
-
-/// 목록 머리마다 그 자리와 문단들의 레코드. 문단이 없는 것은 뺀다.
-fn listed(records: &[Record]) -> Vec<(usize, &Record, &[Record])> {
-    let mut found = vec![];
-    let mut next = 0;
-    while let Some(header) = records.get(next) {
-        let at = next;
-        next += 1;
-        if header.tag != LIST_HEADER {
-            continue;
-        }
-        let own = |record: &&Record| {
-            record.level > header.level || (record.level == header.level && record.tag == PARA_HEADER)
-        };
-        let body = &records[next..next + records[next..].iter().take_while(own).count()];
-        if body.first().is_none_or(|first| first.level != header.level) || header.data.len() < 2 {
-            continue;
-        }
-        found.push((at, header, body));
-        next += body.len();
-    }
-    found
-}
-
-fn read_lists(
-    stream: &[u8],
-    found: Vec<(&Record, ListRole, &[Record])>,
-    reading: &mut Reading,
-) -> Result<Vec<ListSource>, ReadError> {
-    let read = |(header, role, body): (&Record, ListRole, &[Record]), reading: &mut Reading| {
+    let read = |Listed { header, role, body }: &Listed, reading: &mut Reading| {
         let bodies: Vec<&[Record]> = body.chunk_by(|_, next| next.level != header.level).collect();
         let paragraphs = read_list(stream, &bodies, reading)?;
         Ok(ListSource {
             header: header.data.clone(),
             body: body[0].start..body[body.len() - 1].data.end,
             level: header.level,
-            list: List { role, paragraphs },
+            list: List {
+                role: *role,
+                paragraphs,
+            },
         })
     };
     reading.depth += 1;
-    let lists = found.into_iter().map(|own| read(own, reading)).collect();
+    let lists = found.iter().map(|own| read(own, reading)).collect();
     reading.depth -= 1;
     lists
 }
@@ -338,11 +277,15 @@ fn read_lists(
 ///
 /// 성진: 메모의 글은 읽지 않고 원본대로 둔다. 메모를 보여 주게 되면 그 메모가 달린 필드의 목록으로 읽는다.
 pub fn tail_masters(stream: &[u8], tail: &[Record], reading: &mut Reading) -> Result<Vec<ListSource>, ReadError> {
-    let mut found = listed(tail);
+    let mut found = control::listed(tail);
     found.retain(|(at, ..)| *at == 0 || tail[*at - 1].tag != MEMO_LIST);
-    let found = found.into_iter();
-    let found = found.map(|(_, header, body)| (header, ListRole::MasterPage, body));
-    or_nothing(reading, |reading| read_lists(stream, found.collect(), reading))
+    let found = found.into_iter().map(|(_, header, body)| Listed {
+        header,
+        role: ListRole::MasterPage,
+        body,
+    });
+    let found: Vec<Listed> = found.collect();
+    or_nothing(reading, |reading| read_lists(stream, &found, reading))
 }
 
 /// `records`의 처음은 문단 머리이고 나머지는 그 하위 레코드다. `stream`은 구역 전체다.
@@ -484,47 +427,17 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
         };
         let id = control_id(own, records.as_ref().map(|control| control.data));
         let token = reading.tokens.issue();
-        let mut sources = match &records {
-            Some(control) => or_nothing(reading, |reading| lists(stream, control, &id, reading))?,
-            None => vec![],
-        };
+        let listed = records.as_ref().map_or(vec![], |own| control::lists(&id, own.records));
+        let mut sources = or_nothing(reading, |reading| read_lists(stream, &listed, reading))?;
+        let unmodeled = records
+            .as_ref()
+            .map_or(vec![], |own| control::unmodeled(stream, &id, own.records, &listed));
         if id == *b"secd" && reading.depth == 0 {
             sources.append(&mut reading.masters);
         }
-        let cells = sources.iter().filter(|source| source.list.role == ListRole::Cell);
-        let cells = cells.map(|source| &stream[source.header.clone()]);
-        let table = records.as_ref().filter(|_| id == *b"tbl " && !sources.is_empty());
-        let table = table
-            .and_then(|control| table::read(stream, control.records, cells))
-            .map(Box::new);
-        let caption = sources.iter().find(|source| source.list.role == ListRole::Caption);
-        let caption = caption.map(|source| &stream[source.header.clone()]);
-        let (frame, setting) = records.as_ref().map_or((None, None), |control| match &id {
-            b"tbl " | b"gso " | b"eqed" | b"form" => (frame::read(control.data, caption).map(Box::new), None),
-            b"secd" => {
-                let masters = sources.iter().filter(|source| source.list.role == ListRole::MasterPage);
-                let headers = masters.map(|source| &stream[source.header.clone()]);
-                (None, setup::master_pages(control.data, headers))
-            }
-            id => (None, setting::read(id, control.data)),
-        });
-        let setting = setting.map(|own| match (own, sources.first()) {
-            (Setting::HeaderFooter(own), Some(source)) => {
-                let attributes = u32_at(&stream[source.header.clone()], 2).unwrap_or(0);
-                Setting::HeaderFooter(HeaderFooter {
-                    vertical_alignment: table::vertical_alignment(attributes),
-                    ..own
-                })
-            }
-            (own, _) => own,
-        });
-        let object = records.as_ref().and_then(|control| match &id {
-            b"gso " => {
-                let headers: Vec<Range<usize>> = sources.iter().map(|source| source.header.clone()).collect();
-                shape::read(stream, control.records, &headers).map(Object::Shape)
-            }
-            b"eqed" => equation::read(stream, control.records).map(Object::Equation),
-            _ => None,
+        let headers: Vec<_> = sources.iter().map(|own| (own.header.clone(), own.list.role)).collect();
+        let details = records.as_ref().map_or_else(Details::default, |own| {
+            control::details(stream, &id, own.records, &headers)
         });
         let kind = if code < 0x20 {
             kind(code, &id)
@@ -545,10 +458,10 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
             pair,
             source,
             lists: sources.iter().map(|source| source.list.clone()).collect(),
-            table,
-            frame,
-            object: object.map(Box::new),
-            setting,
+            table: details.table.map(Box::new),
+            frame: details.frame.map(Box::new),
+            object: details.object.map(Box::new),
+            setting: details.setting,
         });
         let source = InlineSource {
             units: own.to_vec(),
@@ -557,6 +470,7 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
             name: control_name(code, id),
             lists: sources,
             control: control.clone(),
+            unmodeled,
         };
         reading.inlines.insert(token, source);
         joining.inline(Inline::Control(control), shape);
@@ -733,10 +647,10 @@ fn read_lines(data: &[u8], positions: &[u32]) -> Option<Arc<[Line]>> {
     (lines[0].start == 0 && in_order).then(|| lines.into())
 }
 
-/// 컨트롤 원본의 내용: 글 속의 단위들과, 제 수준으로 옮긴 하위 레코드
-pub type Fragment<'a> = (&'a [u16], Vec<u8>);
-/// 컨트롤과 그것이 놓인 글자 자리를 받아 옮겨 적을 내용을 준다. 원본이 없으면 `None`이다.
-pub type Fragments<'a, 'b> = &'b mut dyn FnMut(&Control, usize) -> Option<Fragment<'a>>;
+/// 컨트롤 하나의 내용: 글 속의 단위들과, 제 수준으로 적은 컨트롤 머리와 하위 레코드
+pub type Fragment = (Vec<u16>, Vec<u8>);
+/// 컨트롤과 그것이 놓인 글자 자리를 받아 적을 내용을 준다. 적을 줄 모르면 `None`이다.
+pub type Fragments<'b> = &'b mut dyn FnMut(&Control, usize) -> Option<Fragment>;
 
 /// 새로 쓰는 데 필요한 주변
 pub struct Rewriting<'a> {
@@ -753,12 +667,7 @@ pub struct Rewriting<'a> {
 }
 
 /// 본문의 뜻이 바뀐 문단을 새로 쓴다. 옮기지 못한 것을 돌려준다.
-pub fn rewrite<'a>(
-    paragraph: &Paragraph,
-    context: &Rewriting<'a>,
-    fragment: Fragments<'a, '_>,
-    out: &mut Vec<u8>,
-) -> Vec<String> {
+pub fn rewrite(paragraph: &Paragraph, context: &Rewriting, fragment: Fragments, out: &mut Vec<u8>) -> Vec<String> {
     let mut lost = context.source.map_or(vec![], |(source, _)| source.unmovable.clone());
     let literals = context
         .source
@@ -792,14 +701,13 @@ pub fn rewrite<'a>(
                 }
                 Some(Inline::Control(control)) => match control.source {
                     Some(token) if context.ranges.is_mark(token) => {}
-                    _ => match fragment(control, at) {
-                        Some((units, own)) => {
+                    _ => {
+                        if let Some((units, own)) = fragment(control, at) {
                             mask |= units.first().filter(|code| **code < 0x20).map_or(0, |code| 1 << code);
                             text.extend(units);
                             records.push(own);
                         }
-                        None => lost.push(format!("원본이 없는 컨트롤 {:?}", control.kind)),
-                    },
+                    }
                 },
                 None => {}
             },

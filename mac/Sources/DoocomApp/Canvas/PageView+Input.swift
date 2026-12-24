@@ -6,24 +6,16 @@ import DoocomKit
 /// 입력기에게는 커서가 있는 문단 하나를 문서 전체인 것처럼 보여 준다. 범위는 모두 그 문단 안의 UTF-16 자리다.
 extension PageView: @preconcurrency NSTextInputClient {
     public override func keyDown(with event: NSEvent) {
-        if delegate?.pageView(self, handles: event) == true { return }
         NSCursor.setHiddenUntilMouseMoves(true)
         interpretKeyEvents([event])
-    }
-
-    /// ⌘나 ⌃가 든 키는 여기로 먼저 온다. 메뉴보다 앞서 보아야 설정에서 바꾼 단축키와 두 단계 단축키가 듣는다.
-    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, delegate?.pageView(self, handles: event) == true else { return super.performKeyEquivalent(with: event) }
-        return true
     }
 
     /// 지금 시각. 이벤트의 `timestamp`와 같은 시계다.
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     private func perform(_ work: () throws -> Void) {
-        isExtending = false
         do { try work() } catch { delegate?.pageView(self, refused: error.localizedDescription) }
-        refresh(contentChanged: true)
+        refresh()
     }
 
     /// 조합 중이던 글자를 확정한다. 입력기도 조합이 끝났다는 것을 알아야 다음 글자를 새로 시작한다.
@@ -31,7 +23,7 @@ extension PageView: @preconcurrency NSTextInputClient {
         guard hasMarkedText() else { return }
         session.commitComposing()
         inputContext?.discardMarkedText()
-        refresh(scrollToCaret: false, contentChanged: true)
+        refresh(scrollToCaret: false)
     }
 
     // MARK: 입력기가 부르는 것
@@ -56,12 +48,12 @@ extension PageView: @preconcurrency NSTextInputClient {
             inputContext?.discardMarkedText()
             delegate?.pageView(self, refused: error.localizedDescription)
         }
-        refresh(contentChanged: true)
+        refresh()
     }
 
     public func unmarkText() {
         session.commitComposing()
-        refresh(contentChanged: true)
+        refresh()
     }
 
     /// 입력기가 이미 있는 글을 바꾸려 할 때(한자 변환 등) 그 범위를 고른다. 조합 중이면 바꿀 것은 조합 중인 글자뿐이다.
@@ -119,9 +111,6 @@ extension PageView: @preconcurrency NSTextInputClient {
         case #selector(insertTab(_:)): perform { try session.type("\t", at: now) }
         case #selector(deleteBackward(_:)): perform { try session.delete(forward: false) }
         case #selector(deleteForward(_:)): perform { try session.delete(forward: true) }
-        case #selector(deleteWordBackward(_:)): deleteWord(forward: false)
-        case #selector(deleteWordForward(_:)): deleteWord(forward: true)
-        case #selector(cancelOperation(_:)): isExtending = false
         case #selector(moveLeft(_:)): move(.left)
         case #selector(moveRight(_:)): move(.right)
         case #selector(moveUp(_:)): move(.up)
@@ -140,91 +129,13 @@ extension PageView: @preconcurrency NSTextInputClient {
         case #selector(moveToEndOfDocument(_:)): move(.documentEnd)
         case #selector(moveToBeginningOfDocumentAndModifySelection(_:)): move(.documentStart, extending: true)
         case #selector(moveToEndOfDocumentAndModifySelection(_:)): move(.documentEnd, extending: true)
-        case #selector(moveWordLeft(_:)): moveWord(forward: false)
-        case #selector(moveWordRight(_:)): moveWord(forward: true)
-        case #selector(moveWordLeftAndModifySelection(_:)): moveWord(forward: false, extending: true)
-        case #selector(moveWordRightAndModifySelection(_:)): moveWord(forward: true, extending: true)
-        case #selector(pageDown(_:)), #selector(scrollPageDown(_:)): movePage(1)
-        case #selector(pageUp(_:)), #selector(scrollPageUp(_:)): movePage(-1)
-        case #selector(pageDownAndModifySelection(_:)): movePage(1, extending: true)
-        case #selector(pageUpAndModifySelection(_:)): movePage(-1, extending: true)
         default: super.doCommand(by: selector)
         }
     }
 
     private func move(_ motion: Motion, extending: Bool = false) {
-        session.move(motion, extending: extending || isExtending)
-        refresh()
-    }
-
-    /// 낱말 하나를 건너뛴다. 문단의 끝에서는 다음 문단으로 넘어간다.
-    private func moveWord(forward: Bool, extending: Bool = false) {
-        let extending = extending || isExtending
-        let motion: Motion = forward ? .right : .left
-        if !extending, !session.selectionAreas.isEmpty { session.move(motion, extending: false) }
-        let text = session.paragraphText
-        // 선택이 있으면 커서는 그 한쪽 끝에 있다. 한 글자 옮겨 보지 않고는 어느 쪽인지 알 수 없어 글자마다 다시 묻는다.
         session.move(motion, extending: extending)
-        guard session.paragraphText == text else { return refresh() }
-        let start = caretOffset(forward: forward)
-        let end = NSAttributedString(string: text).nextWord(from: forward ? max(0, start - 1) : start + 1, forward: forward)
-        for _ in 0..<text.utf16.count where forward ? caretOffset(forward: true) < end : caretOffset(forward: false) > end { session.move(motion, extending: extending) }
         refresh()
-    }
-
-    private func caretOffset(forward: Bool) -> Int {
-        let range = session.paragraphSelection
-        return forward ? NSMaxRange(range) : range.location
-    }
-
-    private func deleteWord(forward: Bool) {
-        if session.selectionAreas.isEmpty { moveWord(forward: forward, extending: true) }
-        perform { try session.delete(forward: forward) }
-    }
-
-    /// 한 화면만큼 커서와 화면을 함께 옮긴다.
-    private func movePage(_ way: CGFloat, extending: Bool = false) {
-        let step = max(40, visibleRect.height - 60) * way
-        let caret = viewRect(session.caret)
-        let target = pagePoint(CGPoint(x: caret.midX, y: min(max(caret.midY + step, 0), bounds.maxY - 1)))
-        session.move(toPage: target.page, point: target.point, extending: extending || isExtending)
-        scroll(CGPoint(x: visibleRect.minX, y: min(max(visibleRect.minY + step, 0), max(0, bounds.height - visibleRect.height))))
-        refresh()
-    }
-
-    // MARK: 클립보드
-
-    @objc func copy(_ sender: Any?) { _ = putOnPasteboard() }
-
-    @objc func cut(_ sender: Any?) {
-        guard putOnPasteboard() else { return }
-        perform { try session.delete(forward: true) }
-    }
-
-    @objc func delete(_ sender: Any?) { perform { try session.delete(forward: true) } }
-
-    private func putOnPasteboard() -> Bool {
-        finishComposing()
-        guard let content = session.clipboard else {
-            delegate?.pageView(self, refused: Need.notReady)
-            return false
-        }
-        ClipboardBridge.write(content, to: NSPasteboard.general)
-        return true
-    }
-
-    @objc func paste(_ sender: Any?) { paste(.source) }
-
-    @objc func pasteAsPlainText(_ sender: Any?) {
-        guard let text = NSPasteboard.general.string(forType: .string) else { return NSSound.beep() }
-        finishComposing()
-        perform { try session.type(text, at: now) }
-    }
-
-    func paste(_ look: ClipboardBridge.Look) {
-        finishComposing()
-        guard let params = ClipboardBridge.read(NSPasteboard.general, look: look) else { return NSSound.beep() }
-        delegate?.pageView(self, run: EngineCall(.clipboardPaste, with: params))
     }
 
     public override func selectAll(_ sender: Any?) {
