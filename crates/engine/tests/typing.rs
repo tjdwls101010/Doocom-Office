@@ -255,3 +255,46 @@ fn 조합_중에_스크립트를_부르면_확정하고_거절한다() {
     assert_eq!(session.composing(), None);
     assert_eq!(texts(&session)[1..], ["라마바한", "표 ", "사아자"]);
 }
+
+#[test]
+fn 지우기는_앞서_친_글과_따로_되돌려진다() {
+    let mut session = sample();
+    session.move_to(at(1, 3), false);
+    session.type_text("ab", ms(10_000)).unwrap();
+    session.delete_backward().unwrap();
+    session.undo();
+    assert_eq!(texts(&session)[1], "라마바ab");
+    session.undo();
+    assert_eq!(texts(&session)[1], "라마바");
+}
+
+#[test]
+fn 조합은_시작한_때를_기준으로_앞_글자와_묶인다() {
+    // 앞 글자를 치고 조합을 시작할 때까지 쉰 시간, 한 글자를 조합하는 데 걸린 시간, 한 번 되돌린 뒤의 글
+    for (pause, composing, expected) in [(300, 2_000, "라마바"), (5_000, 100, "라마바가")] {
+        let mut session = sample();
+        session.move_to(at(1, 3), false);
+        session.type_text("가", ms(10_000)).unwrap();
+        let start = 10_000 + pause;
+        session.set_composing("ㅎ", ms(start)).unwrap();
+        session.set_composing("한", ms(start + composing)).unwrap();
+        // 다른 곳을 누르면 그대로 확정된다.
+        session.commit_composing();
+        assert_eq!(texts(&session)[1], "라마바가한");
+        session.undo();
+        assert_eq!(texts(&session)[1], expected);
+    }
+}
+
+#[test]
+fn 고른_글을_천천히_조합해_바꿔도_한_번에_되돌려진다() {
+    let mut session = sample();
+    session.move_to(at(1, 0), false);
+    session.move_to(at(1, 3), true);
+    session.set_composing("ㅎ", ms(0)).unwrap();
+    session.set_composing("한", ms(3_000)).unwrap();
+    session.type_text("한", ms(3_000)).unwrap();
+    assert_eq!(texts(&session)[1], "한");
+    session.undo();
+    assert_eq!(texts(&session)[1], "라마바");
+}

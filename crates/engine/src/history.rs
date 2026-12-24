@@ -18,6 +18,14 @@ struct Entry {
     typed_at: Option<Duration>,
 }
 
+/// 글자를 친 때. 시간은 앱이 켜진 뒤로 흐른 것이다.
+#[derive(Clone, Copy, Debug)]
+pub struct Typed {
+    /// 조합을 시작한 때. 조합하지 않는 글자면 `ended`와 같다.
+    pub started: Duration,
+    pub ended: Duration,
+}
+
 #[derive(Default)]
 pub struct History {
     done: Vec<Entry>,
@@ -25,21 +33,21 @@ pub struct History {
 }
 
 impl History {
-    /// `typed_at`은 글자 입력일 때만 준다. 앱이 켜진 뒤로 흐른 시간이다. 커서가 다른 곳으로 가면 `seal`을 불러야 다음 글자와 묶이지 않는다.
-    pub fn record(&mut self, before: Moment, after: Moment, typed_at: Option<Duration>) {
+    /// `typed`는 글자 입력일 때만 준다. 앞 글자를 친 때부터 이 글자를 치기 시작한 때까지 쉰 시간으로 묶을지 정한다. 커서가 다른 곳으로 가면 `seal`을 불러야 다음 글자와 묶이지 않는다.
+    pub fn record(&mut self, before: Moment, after: Moment, typed: Option<Typed>) {
         self.undone.clear();
-        if let (Some(now), Some(last)) = (typed_at, self.done.last_mut())
+        if let (Some(typed), Some(last)) = (typed, self.done.last_mut())
             && let Some(then) = last.typed_at
-            && now.saturating_sub(then) < TYPING_PAUSE
+            && typed.started.saturating_sub(then) < TYPING_PAUSE
         {
             last.after = after;
-            last.typed_at = Some(now);
+            last.typed_at = Some(typed.ended);
             return;
         }
         self.done.push(Entry {
             before,
             after,
-            typed_at,
+            typed_at: typed.map(|typed| typed.ended),
         });
     }
 

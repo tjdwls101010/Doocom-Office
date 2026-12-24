@@ -2,7 +2,7 @@ use crate::{
     address::Address,
     edit::Draft,
     files::{self, FileFormat, OpenError, Origin},
-    history::{History, Moment},
+    history::{History, Moment, Typed},
     registry::{self, CommandError, CommandInfo, Context, Outcome},
     save_guard::{self, Expect, SaveError},
 };
@@ -42,7 +42,7 @@ pub struct Session {
     /// 선택의 처음. 커서와 같으면 선택이 없다.
     anchor: Position,
     caret: Position,
-    composing: Option<String>,
+    composing: Option<Composition>,
     /// 위아래로 움직일 때 지키는 가로 위치
     column: Option<f64>,
 }
@@ -58,6 +58,13 @@ pub enum Motion {
     LineEnd,
     DocumentStart,
     DocumentEnd,
+}
+
+/// 입력기가 조합하고 있는 글자
+struct Composition {
+    text: String,
+    started: Duration,
+    latest: Duration,
 }
 
 impl Session {
@@ -105,9 +112,9 @@ impl Session {
 
     /// 지금 문서의 배치. 조합 중인 글자도 들어 있다.
     pub fn pages(&mut self) -> &Pages {
-        let composing = self.composing.clone().map(|text| Composing {
+        let composing = self.composing.as_ref().map(|composition| Composing {
             at: self.caret.clone(),
-            text,
+            text: composition.text.clone(),
         });
         let (layouter, document) = (&mut self.layouter, &self.document);
         self.pages
@@ -132,7 +139,7 @@ impl Session {
     }
 
     /// 여러 명령으로 만든 변화를 되돌리기 한 번으로 받아들인다.
-    pub(crate) fn adopt(&mut self, draft: Draft, caret: Position, typed_at: Option<Duration>) {
+    pub(crate) fn adopt(&mut self, draft: Draft, caret: Position, typed: Option<Typed>) {
         if draft.document != self.document {
             let before = Moment {
                 document: self.document.clone(),
@@ -142,7 +149,7 @@ impl Session {
                 document: draft.document.clone(),
                 caret: caret.clone(),
             };
-            self.history.record(before, after, typed_at);
+            self.history.record(before, after, typed);
             self.document = draft.document;
         }
         self.place_caret(caret);
@@ -185,9 +192,9 @@ impl Session {
     ///
     /// 이어서 친 글자는 되돌리기 한 번으로 묶이고, 커서 이동·다른 명령·줄바꿈·1초 이상 쉼에서 끊긴다.
     pub fn type_text(&mut self, text: &str, when: Duration) -> Result<(), CommandError> {
-        self.composing = None;
+        let started = self.composing.take().map_or(when, |composition| composition.started);
         self.pages = None;
-        self.edit_at_caret(text, when)?;
+        self.edit_at_caret(text, Some(Typed { started, ended: when }))?;
         if text.contains(['\n', '\r']) {
             self.history.seal();
         }
@@ -200,7 +207,11 @@ impl Session {
     pub fn set_composing(&mut self, text: &str, when: Duration) -> Result<(), CommandError> {
         if !text.is_empty() && self.composing.is_none() {
             if self.selection().is_some() {
-                self.edit_at_caret("", when)?;
+                let typed = Typed {
+                    started: when,
+                    ended: when,
+                };
+                self.edit_at_caret("", Some(typed))?;
             }
             // 넣을 수 없는 곳에서 조합을 받으면 확정할 때 글자가 사라진다. 시작할 때 거절한다.
             let params = json!({ "at": Address::from(self.caret.clone()), "text": text });
@@ -212,13 +223,18 @@ impl Session {
                 params,
             )?;
         }
-        self.composing = (!text.is_empty()).then(|| text.to_owned());
+        let started = self.composing.take().map_or(when, |composition| composition.started);
+        self.composing = (!text.is_empty()).then(|| Composition {
+            text: text.to_owned(),
+            started,
+            latest: when,
+        });
         self.pages = None;
         Ok(())
     }
 
     pub fn composing(&self) -> Option<&str> {
-        self.composing.as_deref()
+        self.composing.as_ref().map(|composition| &composition.text[..])
     }
 
     /// 조합 중이던 글자를 버린다. 배치에는 들어 있었으므로 다시 조판해야 한다.
@@ -230,10 +246,10 @@ impl Session {
 
     /// 조합 중이던 글자를 그대로 확정한다. 다른 곳을 누르거나 창을 떠날 때 부른다.
     pub fn commit_composing(&mut self) {
-        if let Some(text) = self.composing.take() {
+        if let Some(Composition { text, started, latest }) = self.composing.take() {
             self.pages = None;
             // 이 자리에 넣을 수 있다는 것은 조합을 시작할 때 확인했다.
-            let _ = self.edit_at_caret(&text, Duration::ZERO);
+            let _ = self.edit_at_caret(&text, Some(Typed { started, ended: latest }));
             self.history.seal();
         }
     }
@@ -255,7 +271,7 @@ impl Session {
             }
             self.anchor = other;
         }
-        let result = self.edit_at_caret("", Duration::ZERO);
+        let result = self.edit_at_caret("", None);
         if result.is_err() {
             self.anchor = self.caret.clone();
         }
@@ -264,7 +280,7 @@ impl Session {
     }
 
     /// 선택한 글을 `text`로 바꾼다.
-    fn edit_at_caret(&mut self, text: &str, when: Duration) -> Result<(), CommandError> {
+    fn edit_at_caret(&mut self, text: &str, typed: Option<Typed>) -> Result<(), CommandError> {
         let mut draft = Draft::new(&self.document);
         let mut caret = self.caret.clone();
         let mut done = vec![];
@@ -288,7 +304,7 @@ impl Session {
             draft.document = second.document;
             draft.steps.extend(second.steps);
         }
-        self.adopt(draft, caret, Some(when));
+        self.adopt(draft, caret, typed);
         Ok(())
     }
 
