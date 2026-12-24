@@ -107,8 +107,7 @@ impl Command for Delete {
             refuse_objects(context, &path)?;
             refuse_settings(context, &path, &from, &to)?;
         }
-        context.draft.delete(&from, &to);
-        Ok(from)
+        Ok(context.draft.delete(&from, &to))
     }
 }
 
