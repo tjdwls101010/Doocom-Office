@@ -135,3 +135,12 @@ fn 보충_문자_사이는_자리가_아니다() {
     let boundaries: Vec<bool> = (0..=5).map(|at| p.is_boundary(at)).collect();
     assert_eq!(boundaries, [true, true, false, true, true, false]);
 }
+
+#[test]
+fn 문서에_담을_수_없는_글자는_빼고_넣는다() {
+    let mut p = Paragraph::new(ParaShapeId(0), StyleId(0), A);
+    // XML 1.0은 제어 문자와 U+FFFE, U+FFFF를 금지한다. U+FFFC는 컨트롤의 자리로 쓴다.
+    assert_eq!(p.insert_text(0, "가\u{1}\u{fffc}\u{fffe}\u{ffff}나\t😀", None), 5);
+    assert_eq!(p.plain_text(), "가나\t😀");
+    assert_eq!(doocom_model::paragraph::storable("\u{1}가\u{ffff}"), "가");
+}
