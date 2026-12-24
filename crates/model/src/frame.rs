@@ -3,7 +3,7 @@
 use crate::table::Sides;
 use doocom_geom::unit::HwpUnit;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Frame {
     pub width: Extent,
     pub height: Extent,

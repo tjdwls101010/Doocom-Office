@@ -1,11 +1,30 @@
-use crate::line_break::indent_of;
+use crate::{line_break::indent_of, table::Grid};
 use doocom_fonts::{Advance, Drawing, FaceId, FontKind, Fonts, Request, Widths};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
-    paragraph::{Inline, OBJECT, Paragraph, TAB},
+    frame::{CaptionSide, Extent, Frame},
+    paragraph::{Control, Inline, OBJECT, Paragraph, TAB},
     style::{self, CharShape, FontFace, Heading, Script, Styles, TextOffset},
 };
 use std::{collections::HashMap, sync::Arc};
+
+/// 글자처럼 취급한 개체가 놓인 자리
+pub const OBJECT_CHARACTER: char = '\u{fffc}';
+
+/// 글자처럼 취급한 개체가 줄에서 차지하는 너비
+fn outer_width(control: &Control, frame: &Frame) -> HwpUnit {
+    // 성진: 너비를 단에 대한 비율로 적은, 글자처럼 취급한 도형은 폭을 0으로 본다. 개발용 문서에 하나뿐이다. 늘어나면 단의 너비를 받아 셈한다.
+    let own = match (&control.table, frame.width) {
+        // 표에 적힌 너비는 낡은 것도 있어 칸에서 구한다.
+        (Some(table), _) => Grid::columns(table).last().copied().unwrap_or_default(),
+        (None, Extent::Length(length)) => length,
+        (None, Extent::Share { .. }) => HwpUnit::ZERO,
+    };
+    let beside = frame
+        .caption
+        .filter(|own| matches!(own.side, CaptionSide::Left | CaptionSide::Right));
+    own + frame.margin.left + frame.margin.right + beside.map_or(HwpUnit::ZERO, |own| own.width + own.gap)
+}
 
 /// 글자마다의 폭을 재고 기억한다.
 pub struct Measure {
@@ -67,7 +86,14 @@ impl Measure {
                         width: tab.width.0,
                         ..Cell::default()
                     },
-                    Some(Inline::Control(_)) => Cell::default(),
+                    Some(Inline::Control(control)) => match control.frame.as_deref().filter(|own| own.as_character) {
+                        Some(own) => Cell {
+                            character: Some(OBJECT_CHARACTER),
+                            width: outer_width(control, own).0,
+                            ..Cell::default()
+                        },
+                        None => Cell::default(),
+                    },
                     None => self.character(c, shape, styles),
                 };
                 out.push(cell);
@@ -129,8 +155,8 @@ impl Measure {
             character: Some(c),
             ..Cell::default()
         };
-        // 하이픈 자리 표시는 폭이 없고 그 뒤에서 나뉜다.
-        let Some(shape) = shape.filter(|_| c != '\n' && c != '\u{ad}') else {
+        // 하이픈 자리 표시는 폭이 없고 그 뒤에서 나뉜다. U+F081C는 한글이 표 뒤에 채워 넣는 폭 없는 글자다. 98개가 이어지고도 한 줄에 저장돼 있다(`복학원서`).
+        let Some(shape) = shape.filter(|_| !matches!(c, '\n' | '\u{ad}' | '\u{f081c}')) else {
             return blank;
         };
         let script = script_of(c);

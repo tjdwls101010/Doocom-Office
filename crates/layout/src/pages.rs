@@ -1,14 +1,13 @@
 use crate::{
-    flow::column_width,
     line_break::{BASELINE, baseline_of},
-    measure::{Cell, Measure, script_of},
+    measure::{Cell, Measure, OBJECT_CHARACTER, script_of},
     tabs::TabRuler,
 };
 use doocom_fonts::Drawing;
 use doocom_geom::{color::Color, unit::HwpUnit};
 use doocom_model::{
     document::PageSetup,
-    paragraph::{LINE_BREAK, Paragraph},
+    paragraph::{Control, LINE_BREAK, Paragraph},
     position::{ParagraphPath, Position},
     stored_layout::{Line, SettledLayout},
     style::{Alignment, Styles},
@@ -28,8 +27,21 @@ pub struct Page {
     setup: PageSetup,
     frames: Vec<Frame>,
     lines: Vec<PageLine>,
+    objects: Vec<PageObject>,
     styles: Arc<Styles>,
     measure: Measure,
+}
+
+/// 쪽에 놓인 개체 하나. 품은 개체가 안의 개체보다 앞에 온다.
+#[derive(Clone, Debug)]
+pub struct PageObject {
+    /// 개체가 놓인 글자 자리
+    pub owner: Position,
+    pub control: Arc<Control>,
+    /// 캡션과 바깥 여백을 뺀 개체의 네모. 쪽에서 나뉜 표면 이 쪽에 놓인 조각이다.
+    pub area: Frame,
+    /// 표면 이 쪽에 보이는 칸(`Table::cells`의 순번)과 그 네모
+    pub cells: Vec<(usize, Frame)>,
 }
 
 /// 글이 놓이는 네모 하나: 본문의 단, 표의 칸, 글상자, 각주. 안에 든 틀이 바깥 틀보다 뒤에 온다.
@@ -235,6 +247,7 @@ impl Page {
         setup: PageSetup,
         frames: Vec<Frame>,
         lines: Vec<PageLine>,
+        objects: Vec<PageObject>,
         styles: &Arc<Styles>,
         measure: &Measure,
     ) -> Self {
@@ -242,6 +255,7 @@ impl Page {
             setup,
             frames,
             lines,
+            objects,
             styles: styles.clone(),
             measure: measure.sharing(),
         }
@@ -275,7 +289,7 @@ impl Page {
                 let (Some(character), Some(shape)) = (cell.character, shape) else {
                     continue;
                 };
-                if matches!(character, '\n' | '\t') {
+                if matches!(character, '\n' | '\t' | OBJECT_CHARACTER) {
                     continue;
                 }
                 let script = script_of(character);
@@ -298,6 +312,10 @@ impl Page {
             measured = Some((&line.paragraph, cells));
         }
         out
+    }
+
+    pub fn objects(&self) -> &[PageObject] {
+        &self.objects
     }
 
     pub fn frames(&self) -> &[Frame] {
@@ -336,37 +354,44 @@ impl Page {
     /// 줄 안의 글자 사이마다의 x. 글자 수보다 하나 많다.
     fn boundaries(&self, line: &PageLine, cells: Option<&[Cell]>) -> Vec<f64> {
         let mut measure = self.measure.sharing();
-        let measured;
-        let cells = match cells {
-            Some(cells) => cells,
-            None => {
-                measured = measure.cells(&line.paragraph, &self.styles);
-                &measured
-            }
-        };
-        let mut cells = cells[line.line.start..line.end].to_vec();
-        let shape = self.styles.para_shape(line.paragraph.para_shape);
-        let width = if line.line.width.0 > 0 {
-            line.line.width
-        } else {
-            column_width(&self.setup)
-        };
-        let indent = measure.indents(&line.paragraph, &self.styles, width)[usize::from(!line.first)];
-        let alignment = shape.map_or(Alignment::Justify, |shape| shape.alignment);
-        let margin = shape.map_or(HwpUnit::ZERO, |shape| self.styles.length(shape.margin_left));
-        TabRuler::new(shape, &self.styles, margin, margin + indent, width - indent).fill(&mut cells);
-        let ends_paragraph = line.last || cells.last().is_some_and(|cell| cell.character == Some('\n'));
-        let mut x = self.left_of(line) + f64::from(indent.0);
-        let slack = Slack::new(&cells, f64::from((width - indent).0), alignment, ends_paragraph);
-        x += slack.before;
-        let mut out = Vec::with_capacity(cells.len() + 1);
-        for (index, cell) in cells.iter().enumerate() {
-            out.push(x);
-            x += f64::from(cell.advance()) + slack.after(index, cell);
-        }
-        out.push(x);
-        out
+        let column = self.frame_of(line).width;
+        boundaries(&mut measure, &self.styles, line, cells, column, self.left_of(line))
     }
+}
+
+/// 줄 안의 글자 사이마다의 x. 글자 수보다 하나 많다. `left`는 줄의 왼쪽 끝이고, `column`은 너비가 적히지 않은 줄에 쓴다.
+pub(crate) fn boundaries(
+    measure: &mut Measure,
+    styles: &Styles,
+    line: &PageLine,
+    cells: Option<&[Cell]>,
+    column: HwpUnit,
+    left: f64,
+) -> Vec<f64> {
+    let mut cells = match cells {
+        Some(cells) => cells[line.line.start..line.end].to_vec(),
+        None => measure.cells(&line.paragraph, styles)[line.line.start..line.end].to_vec(),
+    };
+    let shape = styles.para_shape(line.paragraph.para_shape);
+    let width = if line.line.width > HwpUnit::ZERO {
+        line.line.width
+    } else {
+        column
+    };
+    let indent = measure.indents(&line.paragraph, styles, width)[usize::from(!line.first)];
+    let alignment = shape.map_or(Alignment::Justify, |shape| shape.alignment);
+    let margin = shape.map_or(HwpUnit::ZERO, |shape| styles.length(shape.margin_left));
+    TabRuler::new(shape, styles, margin, margin + indent, width - indent).fill(&mut cells);
+    let ends_paragraph = line.last || cells.last().is_some_and(|cell| cell.character == Some('\n'));
+    let slack = Slack::new(&cells, f64::from((width - indent).0), alignment, ends_paragraph);
+    let mut x = left + f64::from(indent.0) + slack.before;
+    let mut out = Vec::with_capacity(cells.len() + 1);
+    for (index, cell) in cells.iter().enumerate() {
+        out.push(x);
+        x += f64::from(cell.advance()) + slack.after(index, cell);
+    }
+    out.push(x);
+    out
 }
 
 /// 폭이 `natural`인 글자를 `room`에 놓을 때 늘이는 비율과 왼쪽에 비울 폭. 문서의 글꼴로 그리면 둘이 같아 그대로다. 대신 쓰는 글꼴이 넓으면 좁혀서 겹치지 않게 하고, 좁으면 모양이 뭉개지지 않을 만큼만 늘이고 가운데에 놓는다.

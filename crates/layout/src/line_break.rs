@@ -1,7 +1,7 @@
 //! 문단 하나를 줄로 나누고 줄마다 높이를 정한다. 규칙마다의 근거와 확인한 수는 `docs/layout-rules.md`에 있다.
 
 use crate::{
-    measure::{Cell, Measure},
+    measure::{Cell, Measure, OBJECT_CHARACTER},
     tabs::TabRuler,
 };
 use doocom_geom::unit::HwpUnit;
@@ -44,40 +44,98 @@ pub fn break_lines(
     column: HwpUnit,
     wrap: Wrap,
 ) -> Vec<Line> {
-    let cells = &measure.cells(paragraph, styles)[..];
-    let shape = styles.para_shape(paragraph.para_shape);
-    let left = shape.map_or(HwpUnit::ZERO, |s| styles.length(s.margin_left));
-    let right = shape.map_or(HwpUnit::ZERO, |s| styles.length(s.margin_right));
-    let width = line_width(column, left, right);
-    let mut breaker = Breaker::new(
-        cells,
-        shape,
-        styles,
-        left,
-        width,
-        measure.indents(paragraph, styles, width),
-    );
-    breaker.one_line |= wrap != Wrap::Break;
-    let mut starts = vec![0];
-    while let Some(next) = breaker.next_line(starts[starts.len() - 1], starts.len() == 1) {
-        starts.push(next);
+    Shaper::new(measure, paragraph, styles, &[], wrap).lines(measure, 0, column)
+}
+
+/// 글자처럼 취급한 개체의 자리와 높이(바깥 여백까지)
+pub type Inlines<'a> = &'a [(usize, HwpUnit)];
+
+/// 폭을 재 둔 문단. 줄을 하나씩, 줄마다 다른 너비로도 나눌 수 있다.
+pub struct Shaper<'a> {
+    paragraph: &'a Paragraph,
+    styles: &'a Styles,
+    inlines: Inlines<'a>,
+    wrap: Wrap,
+    cells: Vec<Cell>,
+}
+
+impl<'a> Shaper<'a> {
+    pub fn new(
+        measure: &mut Measure,
+        paragraph: &'a Paragraph,
+        styles: &'a Styles,
+        inlines: Inlines<'a>,
+        wrap: Wrap,
+    ) -> Self {
+        Shaper {
+            paragraph,
+            styles,
+            inlines,
+            wrap,
+            cells: measure.cells(paragraph, styles),
+        }
     }
-    let line = |(index, start): (usize, &usize)| {
-        let end = starts.get(index + 1).copied();
-        let height = tallest(paragraph, styles, *start, end);
+
+    /// `start`부터 문단 끝까지, 너비가 `column`인 단에서 나눈 줄들
+    pub fn lines(&self, measure: &mut Measure, start: usize, column: HwpUnit) -> Vec<Line> {
+        let shape = self.styles.para_shape(self.paragraph.para_shape);
+        let left = shape.map_or(HwpUnit::ZERO, |s| self.styles.length(s.margin_left));
+        let right = shape.map_or(HwpUnit::ZERO, |s| self.styles.length(s.margin_right));
+        self.lines_in(measure, start, left, line_width(column, left, right), usize::MAX)
+            .0
+    }
+
+    /// 단의 왼쪽 끝에서 `left`만큼 떨어진 `width`에 줄 하나. 그 줄로 문단이 끝나지 않으면 다음 줄이 시작하는 자리도 낸다.
+    pub fn line(&self, measure: &mut Measure, start: usize, left: HwpUnit, width: HwpUnit) -> (Line, Option<usize>) {
+        let width = HwpUnit(width.0.div_euclid(GRID) * GRID);
+        let (lines, next) = self.lines_in(measure, start, left, width, 1);
+        (lines[0], next)
+    }
+
+    fn lines_in(
+        &self,
+        measure: &mut Measure,
+        start: usize,
+        left: HwpUnit,
+        width: HwpUnit,
+        most: usize,
+    ) -> (Vec<Line>, Option<usize>) {
+        let shape = self.styles.para_shape(self.paragraph.para_shape);
+        let indents = measure.indents(self.paragraph, self.styles, width);
+        let mut breaker = Breaker::new(&self.cells, shape, self.styles, left, width, indents);
+        breaker.one_line |= self.wrap != Wrap::Break;
+        let mut out = vec![];
+        let mut at = start;
+        loop {
+            let next = breaker.next_line(at, at == 0);
+            out.push(self.line_at(at, next, left, width));
+            match next {
+                Some(next) if out.len() < most => at = next,
+                next => return (out, next),
+            }
+        }
+    }
+
+    fn line_at(&self, start: usize, end: Option<usize>, left: HwpUnit, width: HwpUnit) -> Line {
+        let shape = self.styles.para_shape(self.paragraph.para_shape);
+        let text = tallest(self.paragraph, self.styles, start, end);
+        let own = self
+            .inlines
+            .iter()
+            .filter(|(at, _)| *at >= start && end.is_none_or(|end| *at < end));
+        let height = own.map(|(_, height)| *height).fold(text, HwpUnit::max);
         Line {
-            start: *start,
+            start,
             top: HwpUnit::ZERO,
             height,
             text_height: height,
             baseline: HwpUnit((f64::from(height.0) * baseline_of(shape)).round() as i32),
-            spacing: spacing(shape.map_or(LineSpacing::Percent(160), |s| s.line_spacing), height),
+            spacing: spacing(shape.map_or(LineSpacing::Percent(160), |s| s.line_spacing), text),
             left,
             width,
             flags: WHOLE_LINE,
         }
-    };
-    starts.iter().enumerate().map(line).collect()
+    }
 }
 
 /// 규칙 "들여쓰기의 한도": 들여 쓰고 남는 폭이 이보다 좁으면 한글은 들여 쓰지 않는다. 0.2인치다.
@@ -221,6 +279,10 @@ impl<'a> Breaker<'a> {
     fn can_break(&self, previous: char, next: char, at: usize) -> bool {
         if next == ' ' {
             return false;
+        }
+        // 글자처럼 취급한 개체의 앞뒤에서는 언제나 나뉜다.
+        if previous == OBJECT_CHARACTER || next == OBJECT_CHARACTER {
+            return true;
         }
         if matches!(previous, ' ' | '\t') || next == '\t' {
             return true;

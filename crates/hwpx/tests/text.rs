@@ -1575,3 +1575,22 @@ fn 갈래로_감싼_설정도_읽는다() {
         setting(r#"<hp:switch><hp:case><hp:colPr colCount="2" sameSz="1" sameGap="1134"/></hp:case></hp:switch>"#);
     assert!(matches!(own, Setting::Columns(columns) if columns.count == 2));
 }
+
+#[test]
+fn 기준이_모두_종이인_글자처럼_취급하는_개체의_크기는_길이다() {
+    let size = |inline: u8, height_base: &str| {
+        let own = only_control(&format!(
+            r#"<hp:rect><hp:sz width="5000" widthRelTo="PAPER" height="4209" heightRelTo="{height_base}"/><hp:pos treatAsChar="{inline}"/></hp:rect>"#
+        ));
+        let frame = own.frame.as_deref().unwrap();
+        (frame.width, frame.height)
+    };
+    let length = |length| Extent::Length(HwpUnit(length));
+    let share = |share| Extent::Share {
+        area: Area::Paper,
+        share,
+    };
+    assert_eq!(size(1, "PAPER"), (length(5000), length(4209)));
+    assert_eq!(size(0, "PAPER"), (share(5000), share(4209)));
+    assert_eq!(size(1, "ABSOLUTE"), (share(5000), length(4209)));
+}
