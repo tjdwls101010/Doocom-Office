@@ -106,9 +106,12 @@ fn style::Styles::differences
 fn style::Styles::length
 fn style::Styles::para_shape
 fn table::Table::cell_at
-struct document::Document { sections, styles, resources }
+struct document::Document { sections, styles, resources, information }
 struct document::PageSetup { width, height, left, right, top, bottom, header, footer, gutter }
 struct document::Section { page, outline, paragraphs, source }
+struct information::Information { title, subject, author, date, keywords, comments, last_saved_by, created, modified }
+struct information::NotTimestamp
+struct information::Timestamp { 0 }
 struct paragraph::Breaks { section, columns, page, column }
 struct paragraph::Control { kind, pair, source, lists, table }
 struct paragraph::List { role, paragraphs }

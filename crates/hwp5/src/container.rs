@@ -84,6 +84,12 @@ impl Container {
         Ok(streams)
     }
 
+    /// 압축하지 않는 스트림
+    pub fn read_plain(&self, name: &str) -> Result<Vec<u8>, ReadError> {
+        let mut file = CompoundFile::open(Cursor::new(&self.bytes[..])).map_err(damaged)?;
+        raw(&mut file, name, self.bytes.len())
+    }
+
     /// 그림이나 OLE 개체 하나. `compressed`가 없으면 파일 전체를 따른다.
     pub fn read_binary(&self, name: &str, compressed: Option<bool>) -> Result<Vec<u8>, ReadError> {
         let mut file = CompoundFile::open(Cursor::new(&self.bytes[..])).map_err(damaged)?;
@@ -99,11 +105,11 @@ impl Container {
         &self,
         changed: &[(&str, &Stream, Vec<u8>)],
         added: &[(String, Vec<u8>)],
-        plain: Option<(&str, Vec<u8>)>,
+        plain: &[(&str, Vec<u8>)],
     ) -> Result<Vec<u8>, WriteError> {
         const BINARIES: &str = "/BinData";
         let mut bytes = self.bytes.clone();
-        if changed.is_empty() && added.is_empty() && plain.is_none() {
+        if changed.is_empty() && added.is_empty() && plain.is_empty() {
             return Ok(bytes);
         }
         bytes.truncate(covered_length(&bytes));
@@ -118,9 +124,9 @@ impl Container {
             stream.write_all(&data).map_err(unwritable)?;
             stream.flush().map_err(unwritable)?;
         }
-        if let Some((name, content)) = plain {
+        for (name, content) in plain {
             let mut stream = file.create_stream(name).map_err(unwritable)?;
-            stream.write_all(&content).map_err(unwritable)?;
+            stream.write_all(content).map_err(unwritable)?;
             stream.flush().map_err(unwritable)?;
         }
         if !added.is_empty() && !file.is_storage(BINARIES) {

@@ -3,6 +3,7 @@
 //! 문단은 `Arc`로 공유한다. 되돌리기 기록이 문서 전체를 복사하지 않고도 옛 상태를 그대로 들고 있을 수 있다.
 
 pub mod document;
+pub mod information;
 pub mod paragraph;
 pub mod position;
 pub mod resource;

@@ -7,6 +7,7 @@
 mod blank;
 mod container;
 mod docinfo;
+mod information;
 mod paragraph;
 mod ranges;
 mod record;

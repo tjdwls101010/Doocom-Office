@@ -1,6 +1,6 @@
 //! 한글이 저장한 실제 문서를 읽고 다시 써 본다. 손으로 만든 예에 없는 꼴을 찾는 것이 목적이다.
 //!
-//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단의 주소가 그 문단으로 되돌아오고, 그 주소로 안쪽 문단을 고쳐 저장할 수 있는가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. 모양 표를 고치고 더해도 그대로 저장되는가. 다른 형식으로 써도 글과 모양과 채우기의 그림이 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
+//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단의 주소가 그 문단으로 되돌아오고, 그 주소로 안쪽 문단을 고쳐 저장할 수 있는가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. 모양 표와 문서 정보를 고치고 더해도 그대로 저장되는가. 다른 형식으로 써도 글과 모양과 채우기의 그림이 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
 
 use crate::corpus::{Entry, Format, List, Protection, Set, read_checked};
 use anyhow::{Result, bail};
@@ -10,6 +10,7 @@ use doocom_fonts::Fonts;
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::Document,
+    information::Timestamp,
     paragraph::{ControlKind, Inline, OBJECT, Paragraph, ShapeRun},
     position::ParagraphPath,
     resource::ResourceData,
@@ -278,7 +279,7 @@ fn check_converted<S>(
     }
 }
 
-/// 표마다 항목 하나를 고치거나 더해 저장하고 다시 읽으면 그대로이고, 글은 달라지지 않는다.
+/// 문서 정보와 표마다의 항목 하나를 고치거나 더해 저장하고 다시 읽으면 그대로이고, 글은 달라지지 않는다.
 fn check_changed_styles<S>(codec: &Codec<S>, opened: &Opened<S>) -> Result<(), String> {
     let mut document = opened.document.clone();
     let styles = Arc::make_mut(&mut document.styles);
@@ -301,11 +302,17 @@ fn check_changed_styles<S>(codec: &Codec<S>, opened: &Opened<S>) -> Result<(), S
         start: 1,
         levels: vec![NumberingLevel::default(); 10],
     });
+    let information = Arc::make_mut(&mut document.information);
+    information.title.push_str("<새> 제목");
+    information.modified = Some(Timestamp(1_798_119_659));
     let (saved, report) = (codec.write)(&document, &SettledLayout::default(), opened)?;
     if !report.lost.is_empty() {
         return Err(format!("모양 표를 고치고 저장했는데 잃었다고 한다: {:?}", report.lost));
     }
     let again = (codec.read)(&saved)?.document;
+    if again.information != document.information {
+        return Err("고친 문서 정보가 다르게 저장됐다".into());
+    }
     let changed = again.styles.differences(&document.styles);
     if !changed.is_empty() {
         return Err(format!("고친 모양 표가 다르게 저장됐다: {changed:?}"));

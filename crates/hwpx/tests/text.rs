@@ -6,6 +6,7 @@ use doocom_geom::unit::HwpUnit;
 use doocom_hwpx::{Opened, ReadError, WriteError, read, write};
 use doocom_model::{
     document::Document,
+    information::{Information, Timestamp},
     paragraph::{ControlKind, Inline, ListRole, Paragraph},
     position::ParagraphPath,
     resource::ResourceData,
@@ -954,4 +955,52 @@ fn 본문을_고치면_미리보기_글도_새로_적는다() {
     let mut document = opened.document.clone();
     edit(&mut document, 1, |p| p.remove(0..p.len()));
     assert_eq!(preview(&document), "<가><나>\r\n<다><라><마>\r\n\r\n둘째 문단\r\n");
+}
+
+#[test]
+fn 문서_정보를_읽고_바뀐_것만_새로_적는다() {
+    let metadata = r#"<opf:metadata><opf:title>제목 &amp; 더</opf:title><opf:language>ko</opf:language><opf:meta name="creator" content="text">성진</opf:meta><opf:meta name="subject" content="text"/><opf:meta name="description" content="text" xml:space="preserve">첫 줄
+둘째 줄</opf:meta><opf:meta name="CreatedDate" content="text">2026-12-24T13:40:59Z</opf:meta><opf:meta name="ModifiedDate" content="text"></opf:meta><opf:meta name="회사" content="text">두컴</opf:meta></opf:metadata>"#;
+    let content = |metadata: &str| CONTENT.replace("<opf:manifest>", &format!("{metadata}<opf:manifest>"));
+    let opened = read(&package_from(&section(&[SECOND]), &content(metadata), &[])).unwrap();
+    let expected = Information {
+        title: "제목 & 더".into(),
+        author: "성진".into(),
+        comments: "첫 줄\n둘째 줄".into(),
+        created: Some(Timestamp(1_798_119_659)),
+        ..Information::default()
+    };
+    assert_eq!(*opened.document.information, expected);
+    let unknown = opened.inventory.items.keys().filter(|name| name.contains("문서 정보"));
+    assert_eq!(
+        unknown.collect::<Vec<_>>(),
+        ["문서 정보의 회사"],
+        "다른 형식으로 옮기지 못하는 것"
+    );
+
+    let mut document = opened.document.clone();
+    let information = Arc::make_mut(&mut document.information);
+    information.title = "<새> 제목".into();
+    information.subject = "주제".into();
+    information.keywords = "하나".into();
+    information.created = None;
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, Vec::<String>::new());
+    let space = r#"content="text" xml:space="preserve""#;
+    let written = metadata
+        .replace("제목 &amp; 더", "&lt;새&gt; 제목")
+        .replace(
+            r#"<opf:meta name="subject" content="text"/>"#,
+            &format!(r#"<opf:meta name="subject" {space}>주제</opf:meta>"#),
+        )
+        .replace(
+            r#"<opf:meta name="CreatedDate" content="text">2026-12-24T13:40:59Z<"#,
+            &format!(r#"<opf:meta name="CreatedDate" {space}><"#),
+        )
+        .replace(
+            "</opf:metadata>",
+            &format!(r#"<opf:meta name="keyword" {space}>하나</opf:meta></opf:metadata>"#),
+        );
+    assert_eq!(part(&saved, "Contents/content.hpf"), content(&written));
+    assert_eq!(read(&saved).unwrap().document.information, document.information);
 }
