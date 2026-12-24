@@ -1,0 +1,143 @@
+import AppKit
+import DesignSystem
+import DoocomKit
+
+/// 창이 좁을 때 옆의 판을 접는 규칙. 본문이 이 폭보다 좁아지면 덜 중요한 판부터 숨긴다.
+@MainActor
+enum PanelRule {
+    static let pageRoom: CGFloat = 520
+
+    /// 간결 구성에서는 속성 패널이 서식의 전부라 사이드바를 먼저 접는다. 리본에서는 거꾸로다.
+    static func visible(_ options: ViewOptions, width: CGFloat) -> Panels {
+        var (sidebar, inspector) = (options.sidebar, options.inspector)
+        let keepsInspector = options.favored.map { $0 == .inspector } ?? (options.layout == .compact)
+        func room() -> CGFloat { width - (sidebar ? SidebarView.width + 1 : 0) - (inspector ? InspectorView.width + 1 : 0) }
+        if room() < pageRoom, sidebar, inspector { if keepsInspector { sidebar = false } else { inspector = false } }
+        if room() < pageRoom { sidebar = false }
+        if room() < pageRoom { inspector = false }
+        return Panels(sidebar: sidebar, inspector: inspector)
+    }
+}
+
+/// 문서 창의 내용: 리본, 사이드바, 눈금자와 본문, 속성 패널, 상태줄
+@MainActor
+final class WorkspaceView: NSView {
+    let ribbon: RibbonView
+    let sidebar: SidebarView
+    let inspector: InspectorView
+    let status: StatusBarView
+    let ruler = RulerView()
+    let scroll = NSScrollView()
+    private let page: PageView
+    private var options = ViewOptions()
+    private var lastState: DocumentState?
+    private var palette: PaletteView?
+    private let ribbonBack = Surface(Palette.chrome)
+    private let lines = (0..<3).map { _ in Hairline() }
+
+    init(page: PageView, host: CommandHost, source: SidebarSource) {
+        self.page = page
+        ribbon = RibbonView(host: host)
+        sidebar = SidebarView(source: source)
+        inspector = InspectorView(host: host)
+        status = StatusBarView(host: host)
+        super.init(frame: CGRect(x: 0, y: 0, width: 1240, height: 820))
+        scroll.documentView = page
+        (scroll.hasVerticalScroller, scroll.hasHorizontalScroller, scroll.autohidesScrollers) = (true, true, true)
+        scroll.backgroundColor = Palette.desk
+        ribbonBack.addSubview(ribbon)
+        for view in [ribbonBack, sidebar, scroll, ruler, inspector, status] as [NSView] + lines {
+            view.translatesAutoresizingMaskIntoConstraints = true
+            addSubview(view)
+        }
+        status.onZoom = { [weak page] in page?.setZoom($0) }
+        update(host.state)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    override var isFlipped: Bool { true }
+
+    func update(_ state: DocumentState) {
+        guard state != lastState else { return }
+        let contextChanged = lastState?.context != state.context
+        lastState = state
+        ribbon.update(state)
+        inspector.update(state)
+        if contextChanged { inspector.contextChanged() }
+        sidebar.update(state)
+        status.update(state)
+        ruler.update(state)
+        if state.view != options {
+            options = state.view
+            needsLayout = true
+        }
+    }
+
+    /// 눈금자가 본문의 스크롤과 확대를 따라가게 한다.
+    func followScroll() {
+        let index = page.session.caret.page
+        guard page.pageFrames.indices.contains(index) else { return }
+        ruler.follow(pageLeft: page.pageFrames[index].minX - scroll.contentView.bounds.minX, zoom: page.zoom)
+    }
+
+    override func layout() {
+        super.layout()
+        ribbon.isOpen = options.ribbonOpen
+        let hasRibbon = options.layout == .ribbon
+        let top = hasRibbon ? ribbon.intrinsicContentSize.height : 0
+        ribbonBack.isHidden = !hasRibbon
+        ribbonBack.frame = CGRect(x: 0, y: 0, width: bounds.width, height: top)
+        ribbon.frame = ribbonBack.bounds
+        let bottom = bounds.height - StatusBarView.height
+        status.frame = CGRect(x: 0, y: bottom, width: bounds.width, height: StatusBarView.height)
+        lines[0].frame = CGRect(x: 0, y: top, width: bounds.width, height: 1)
+        let body = CGRect(x: 0, y: top + 1, width: bounds.width, height: max(0, bottom - top - 1))
+        let shown = PanelRule.visible(options, width: bounds.width)
+        (sidebar.isHidden, lines[1].isHidden) = (!shown.sidebar, !shown.sidebar)
+        (inspector.isHidden, lines[2].isHidden) = (!shown.inspector, !shown.inspector)
+        let left = shown.sidebar ? SidebarView.width + 1 : 0
+        let right = bounds.width - (shown.inspector ? InspectorView.width + 1 : 0)
+        sidebar.frame = CGRect(x: 0, y: body.minY, width: SidebarView.width, height: body.height)
+        lines[1].frame = CGRect(x: SidebarView.width, y: body.minY, width: 1, height: body.height)
+        lines[2].frame = CGRect(x: right, y: body.minY, width: 1, height: body.height)
+        inspector.frame = CGRect(x: right + 1, y: body.minY, width: InspectorView.width, height: body.height)
+        let rulerHeight = options.ruler ? RulerView.height : 0
+        ruler.isHidden = !options.ruler
+        ruler.frame = CGRect(x: left, y: body.minY, width: right - left, height: rulerHeight)
+        scroll.frame = CGRect(x: left, y: body.minY + rulerHeight, width: right - left, height: body.height - rulerHeight)
+        page.setFrameSize(page.frame.size)
+        palette?.setFrameOrigin(paletteOrigin)
+        followScroll()
+    }
+
+    // MARK: ⌘K
+
+    private var paletteOrigin: NSPoint { NSPoint(x: ((bounds.width - PaletteView.size.width) / 2).rounded(), y: min(64, max(8, bounds.height - PaletteView.size.height - 8))) }
+    var isPaletteOpen: Bool { palette != nil }
+
+    @discardableResult
+    func openPalette(host: CommandHost) -> PaletteView {
+        if let palette { return palette }
+        let own = PaletteView(host: host) { [weak self] in self?.closePalette() }
+        own.setFrameOrigin(paletteOrigin)
+        addSubview(own)
+        palette = own
+        window?.makeFirstResponder(own.box.input)
+        return own
+    }
+
+    func closePalette() {
+        palette?.removeFromSuperview()
+        palette = nil
+        window?.makeFirstResponder(page)
+    }
+
+    /// 판 바깥을 누르면 닫는다.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        if let palette, let hit, !hit.isDescendant(of: palette), NSApplication.shared.currentEvent?.type == .leftMouseDown { DispatchQueue.main.async { [weak self] in self?.closePalette() } }
+        return hit
+    }
+}

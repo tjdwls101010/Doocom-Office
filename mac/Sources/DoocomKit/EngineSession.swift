@@ -17,17 +17,24 @@ public struct PasswordNeeded: Error {
 public struct PagePlace: Equatable, Sendable {
     public let page: Int
     public let rect: CGRect
+
+    public init(page: Int, rect: CGRect) { (self.page, self.rect) = (page, rect) }
 }
 
 /// 창이 보여 줄 상태
 public struct EngineState: Decodable, Equatable, Sendable {
-    public let modified: Bool
-    public let canUndo: Bool
-    public let canRedo: Bool
+    public var modified: Bool
+    public var canUndo: Bool
+    public var canRedo: Bool
     /// 커서가 있는 쪽. 1부터 센다.
-    public let page: Int
-    public let pages: Int
-    public let characters: Int
+    public var page: Int
+    public var pages: Int
+    public var characters: Int
+
+    public init(modified: Bool = false, canUndo: Bool = false, canRedo: Bool = false, page: Int = 1, pages: Int = 1, characters: Int = 0) {
+        (self.modified, self.canUndo, self.canRedo) = (modified, canUndo, canRedo)
+        (self.page, self.pages, self.characters) = (page, pages, characters)
+    }
 }
 
 public enum Motion {
@@ -50,7 +57,10 @@ public enum Motion {
 /// 연 문서 하나. C 함수는 이 모듈에서만 부른다.
 @MainActor
 public final class EngineSession {
-    private let raw: OpaquePointer
+    let raw: OpaquePointer
+
+    /// 성진: 엔진에 새 문서를 만드는 입구가 없다. 생기면 ffi에 `doocom_new`를 더하고 이것을 지운다(REQUIRES.md).
+    public static let canCreate = false
 
     /// 암호가 없거나 틀렸으면 `PasswordNeeded`를 던진다.
     public init(opening url: URL, password: String? = nil) throws {
@@ -102,14 +112,12 @@ public final class EngineSession {
     @discardableResult
     public func redo() -> Bool { doocom_redo(raw) }
 
-    /// 등록된 명령을 실행하고 결과 JSON을 준다.
+    /// 등록된 명령을 실행하고 결과를 준다.
     @discardableResult
-    public func run(_ command: String, _ params: [String: Any]) throws -> [String: Any] {
-        let data = try JSONSerialization.data(withJSONObject: params)
-        let answer = takeString(doocom_command(raw, command, String(decoding: data, as: UTF8.self))) ?? "{}"
-        let object = try JSONSerialization.jsonObject(with: Data(answer.utf8)) as? [String: Any] ?? [:]
-        if let reason = object["error"] as? String { throw EngineError(reason: reason) }
-        return object
+    public func run(_ command: String, _ params: [String: JSONValue]) throws -> JSONValue {
+        let answer = JSONValue(parsing: takeString(doocom_command(raw, command, JSONValue.object(params).text)) ?? "")
+        if let reason = answer["error"]?.string { throw EngineError(reason: reason) }
+        return answer
     }
 
     // MARK: 커서와 선택
@@ -196,7 +204,7 @@ public final class EngineSession {
         }
     }
 
-    private func check(_ error: UnsafeMutablePointer<CChar>?) throws {
+    func check(_ error: UnsafeMutablePointer<CChar>?) throws {
         if let reason = takeString(error) { throw EngineError(reason: reason) }
     }
 }
@@ -204,6 +212,7 @@ public final class EngineSession {
 /// 이름과 고지문. 원본은 brand.toml이다.
 public struct Brand: Decodable, Sendable {
     public let name: String
+    public let bundleId: String
     public let version: String
     public let repository: String
     public let hancomNotice: String
@@ -227,7 +236,7 @@ extension PagePlace {
 }
 
 /// 엔진이 준 문자열을 받고 돌려준다.
-private func takeString(_ raw: UnsafeMutablePointer<CChar>?) -> String? {
+func takeString(_ raw: UnsafeMutablePointer<CChar>?) -> String? {
     guard let raw else { return nil }
     defer { doocom_string_free(raw) }
     return String(cString: raw)

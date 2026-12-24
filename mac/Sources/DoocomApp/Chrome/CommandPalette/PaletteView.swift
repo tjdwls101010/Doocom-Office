@@ -1,0 +1,127 @@
+import AppKit
+import DesignSystem
+
+/// ⌘K: 모든 기능을 찾아 바로 실행한다.
+@MainActor
+final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    static let size = CGSize(width: 580, height: 428)
+    private let host: CommandHost
+    private let close: @MainActor () -> Void
+    private var results: [Command] = []
+    private let table = NSTableView()
+    private let empty = Label("찾는 기능이 없습니다. 다른 이름이나 초성으로 찾아 보세요.", Typeface.body, Palette.secondaryText)
+    private(set) lazy var box = TextBox("모든 기능 검색", placeholder: "기능 이름, 초성(ㅈㄱ), 영어로 찾기", icon: .symbol("magnifyingglass")) { [weak self] in self?.search($0) }
+    /// 아무것도 치지 않았을 때 보일 것. 사무 문서에서 자주 찾는 차례다.
+    private static let usual: [CommandID] = [
+        "char.shape", "para.shape", "style.dialog", "table.create", "insert.picture", "page.setup", "page.number", "page.header-footer", "insert.footnote", "edit.replace", "file.pdf", "help.shortcuts",
+    ]
+
+    init(host: CommandHost, close: @escaping @MainActor () -> Void) {
+        (self.host, self.close) = (host, close)
+        super.init(frame: CGRect(origin: .zero, size: Self.size))
+        wantsLayer = true
+        shadow = NSShadow()
+        layer?.shadowOpacity = 0.3
+        layer?.shadowRadius = 24
+        layer?.shadowOffset = CGSize(width: 0, height: -8)
+        box.onKey = { [weak self] in self?.key($0) ?? false }
+        table.addTableColumn(NSTableColumn(identifier: .init("only")))
+        (table.headerView, table.backgroundColor, table.style, table.rowHeight, table.intercellSpacing) = (nil, .clear, .plain, 34, .zero)
+        (table.dataSource, table.delegate, table.target, table.refusesFirstResponder) = (self, self, self, true)
+        table.action = #selector(clicked)
+        table.setAccessibilityLabel("찾은 기능")
+        let scroll = NSScrollView()
+        (scroll.documentView, scroll.hasVerticalScroller, scroll.drawsBackground, scroll.autohidesScrollers) = (table, true, false, true)
+        let foot = Label("↩ 실행    ↑↓ 옮기기    ⎋ 닫기", Typeface.label, Palette.secondaryText)
+        for view in [box, scroll, foot, empty] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            box.topAnchor.constraint(equalTo: topAnchor, constant: 14), box.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), box.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            scroll.topAnchor.constraint(equalTo: box.bottomAnchor, constant: 8), scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6), scroll.bottomAnchor.constraint(equalTo: foot.topAnchor, constant: -8),
+            foot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18), foot.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            empty.centerXAnchor.constraint(equalTo: centerXAnchor), empty.topAnchor.constraint(equalTo: box.bottomAnchor, constant: 48),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("모든 기능 검색")
+        search("")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
+        Palette.panel.setFill()
+        shape.fill()
+        Palette.fieldBorder.setStroke()
+        shape.stroke()
+        Palette.hairline.setFill()
+        CGRect(x: 0, y: bounds.maxY - 33, width: bounds.width, height: 1).fill()
+    }
+
+    /// 뒤의 문서가 눌리지 않게 한다.
+    override func mouseDown(with event: NSEvent) {}
+
+    func search(_ text: String) {
+        if box.text != text { box.text = text }
+        results = text.trimmingCharacters(in: .whitespaces).isEmpty ? Self.usual.map { CommandTable[$0] } : CommandSearch.find(text, in: CommandTable.all).map(\.command)
+        table.reloadData()
+        empty.isHidden = !results.isEmpty
+        if !results.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false); table.scrollRowToVisible(0) }
+    }
+
+    private func key(_ selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.moveDown(_:)): move(1)
+        case #selector(NSResponder.moveUp(_:)): move(-1)
+        case #selector(NSResponder.insertNewline(_:)): run(table.selectedRow)
+        case #selector(NSResponder.cancelOperation(_:)): close()
+        default: return false
+        }
+        return true
+    }
+
+    private func move(_ by: Int) {
+        guard !results.isEmpty else { return }
+        let row = (table.selectedRow + by + results.count) % results.count
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+    }
+
+    @objc private func clicked() { run(table.clickedRow) }
+
+    /// 지금 쓸 수 없는 것은 실행하지 않는다. 이유는 이미 그 줄에 보인다.
+    private func run(_ index: Int) {
+        guard results.indices.contains(index) else { return }
+        guard results[index].unavailable(in: host.state) == nil else { return NSSound.beep() }
+        // 먼저 닫아야 초점이 본문으로 돌아가고, 기능이 본문에서 실행된다.
+        close()
+        host.perform(results[index].id)
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { results.count }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SoftRow() }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row index: Int) -> NSView? {
+        let command = results[index]
+        let reason = command.unavailable(in: host.state)
+        let icon = NSImageView(image: command.icon?.image(points: 13) ?? NSImage())
+        icon.contentTintColor = reason == nil ? Palette.text : Palette.disabledText
+        icon.fixed(width: 22, height: 20)
+        let name = Label(command.name, .systemFont(ofSize: 13), reason == nil ? Palette.text : Palette.secondaryText)
+        let place = Label(command.menu.path, Typeface.label, Palette.secondaryText)
+        let note = reason.map { [Label($0, Typeface.label, Palette.secondaryText)] } ?? []
+        note.first?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let keys = host.keymap.shortcuts(of: command.id).prefix(2).map { $0.text + ($0.inCells ? " (셀 블록)" : "") }.joined(separator: ", ")
+        let line = row([icon, name, place, spacer()] + note + (keys.isEmpty ? [] : [Label(keys, Typeface.body, Palette.secondaryText)]), spacing: 10)
+        line.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 18)
+        line.setAccessibilityLabel([command.name, reason, keys].compactMap { $0 }.joined(separator: ", "))
+        return line
+    }
+}
