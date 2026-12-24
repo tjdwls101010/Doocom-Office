@@ -462,9 +462,7 @@ impl Session {
     /// 다른 곳에 같은 형식으로 저장하고, 이후로는 그 파일을 편집하는 것으로 본다.
     pub fn save_as(&mut self, path: &Path, overwrite: bool, allow_loss: bool) -> Result<SaveReport, SaveError> {
         let expect = if overwrite { Expect::Anything } else { Expect::Nothing };
-        let report = self.save_with(path, expect, allow_loss)?;
-        self.path = Some(path.to_owned());
-        Ok(report)
+        self.save_with(path, expect, allow_loss)
     }
 
     /// 저장했을 때의 바이트와 보고. 디스크에는 쓰지 않는다.
@@ -488,6 +486,7 @@ impl Session {
         if matches!(result, Ok(()) | Err(SaveError::ChangedDuringSave { .. })) {
             self.revision = files::revision(&bytes);
             self.saved = self.document.clone();
+            self.path = Some(path.to_owned());
         }
         result.map(|()| report)
     }

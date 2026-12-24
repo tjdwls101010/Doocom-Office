@@ -4,6 +4,7 @@ mod api;
 mod bundle;
 mod ci;
 mod corpus;
+mod exfat;
 mod r#gen;
 mod layers;
 mod probe;
@@ -33,6 +34,8 @@ enum Command {
     Bundle,
     /// 창 없이 도는 화면·입력 시험을 돌린다.
     MacTest,
+    /// 저장 보호를 exFAT 볼륨에서 시험한다(macOS). 볼륨은 임시로 만들고 지운다.
+    ExfatTest,
     /// 엔진의 조판을 한글이 만든 PDF와 비교한다. 규칙은 docs/fidelity.md에 있다.
     Corpus(corpus::RunArgs),
     /// 문서와 정답 PDF의 짝을 찾아 목록을 만든다.
@@ -66,6 +69,7 @@ fn main() -> anyhow::Result<()> {
         Command::Gen => r#gen::write(),
         Command::Bundle => bundle::bundle(),
         Command::MacTest => bundle::test(),
+        Command::ExfatTest => exfat::test(),
         Command::Corpus(args) => corpus::run(args),
         Command::CorpusList(args) => corpus::list(args),
         Command::Roundtrip(args) => roundtrip::run(args),

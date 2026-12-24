@@ -26,6 +26,13 @@ fn names(folder: &TempDir) -> Vec<String> {
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
+    // exFAT처럼 파일 속성을 담지 못하는 볼륨에서는 macOS가 `파일`마다 `._파일`을 짝으로 만든다. 짝이 없는 것은 남겨 드러낸다.
+    let paired = names.clone();
+    names.retain(|name| {
+        !name
+            .strip_prefix("._")
+            .is_some_and(|file| paired.iter().any(|other| other == file))
+    });
     names.sort();
     names
 }
@@ -69,6 +76,105 @@ fn 밖에서_바뀐_파일은_덮지_않는다() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "다른 편집기의 내용");
     assert_eq!(names(&folder), ["보고서.hwpx"]);
     assert!(session.is_modified());
+}
+
+/// 임시 파일이 생긴 뒤, 자리를 바꾸기 전에 다른 프로그램이 저장하는 상황을 만든다. 언제 끼어들었든 그 프로그램의 내용은 어딘가에 남아 있어야 한다.
+fn interrupted_saves(folder: &std::path::Path, name: &str) -> usize {
+    let mut conflicts = 0;
+    for round in 0..60 {
+        let folder = folder.join(round.to_string());
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join(name);
+        fs::write(&path, sample_bytes()).unwrap();
+        // 번갈아 연 파일에 저장하고, 다른 파일을 열어 이 자리에 덮어쓴다.
+        let opened = if round % 2 == 0 {
+            path.clone()
+        } else {
+            folder.join("원본.hwpx")
+        };
+        fs::write(&opened, sample_bytes()).unwrap();
+        let mut session = Session::open(&opened, fonts()).unwrap();
+        let params = json!({ "at": "s1/p2", "text": "우리 글" });
+        session.run("text.insert", params).unwrap();
+        let theirs = format!("다른 프로그램의 내용 {round}");
+        let intruder = std::thread::spawn({
+            let (folder, path, theirs) = (folder.to_owned(), path.clone(), theirs.clone());
+            move || {
+                let started = std::time::Instant::now();
+                let ours = |entry: &fs::DirEntry| entry.file_name().to_string_lossy().starts_with(".doocom-");
+                while started.elapsed().as_secs() < 5 && !fs::read_dir(&folder).unwrap().flatten().any(|e| ours(&e)) {}
+                fs::write(&path, theirs).unwrap();
+            }
+        });
+        let result = if round % 2 == 0 {
+            session.save(false)
+        } else {
+            session.save_as(&path, true, false)
+        };
+        intruder.join().unwrap();
+        let contents = || {
+            fs::read_dir(folder)
+                .unwrap()
+                .flatten()
+                .map(|entry| (entry.path(), fs::read(entry.path()).unwrap_or_default()))
+        };
+        assert!(
+            contents().any(|(_, content)| content == theirs.as_bytes()),
+            "{round}번째: 내용이 사라졌다. {result:?}"
+        );
+        if let Err(SaveError::ChangedDuringSave { kept, .. }) = &result {
+            conflicts += 1;
+            assert_eq!(fs::read_to_string(kept).unwrap(), theirs);
+            assert_eq!(second_paragraph(&path), "라마바우리 글", "우리 문서도 저장됐다");
+            session.undo();
+            session.save(false).unwrap();
+            assert_eq!(second_paragraph(&path), "라마바", "다음 저장도 방금 저장한 파일로 간다");
+        }
+    }
+    conflicts
+}
+
+#[test]
+fn 저장하는_순간에_다른_프로그램이_저장해도_그_내용이_남는다() {
+    // 충돌 파일의 이름에는 원래 이름에 설명이 붙는다. 이미 긴 이름이면 파일 시스템의 한계를 넘는다.
+    for name in [
+        "보고서.hwpx".to_owned(),
+        format!("{}.hwpx", "a".repeat(240)),
+        format!("{}.hwpx", "가".repeat(80)),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let conflicts = interrupted_saves(folder.path(), &name);
+        assert!(conflicts > 0, "한 번도 끼어들지 못했으면 시험한 것이 없다");
+    }
+}
+
+/// `DOOCOM_TEST_VOLUME`에 맞바꾸기를 모르는 파일 시스템(exFAT 등)의 폴더를 주면 거기서도 확인한다. 볼륨을 만들어 돌리는 명령은 `cargo xtask exfat-test`다.
+#[test]
+fn 맞바꾸기를_모르는_파일_시스템에서도_내용이_남는다() {
+    let Some(volume) = std::env::var_os("DOOCOM_TEST_VOLUME") else {
+        return;
+    };
+    let folder = tempfile::tempdir_in(volume).unwrap();
+    // Finder가 넘기는 한글 이름은 풀어 쓴 꼴(ㅂㅗㄱㅗㅅㅓ)일 수 있다.
+    let decomposed = "\u{1107}\u{1169}\u{1100}\u{1169}\u{1109}\u{1165}.hwpx";
+    for name in ["보고서.hwpx", decomposed] {
+        let folder = tempfile::tempdir_in(folder.path()).unwrap();
+        interrupted_saves(folder.path(), name);
+        let folder = tempfile::tempdir_in(folder.path()).unwrap();
+        let path = folder.path().join(name);
+        fs::write(&path, sample_bytes()).unwrap();
+        let mut session = Session::open(&path, fonts()).unwrap();
+        let params = json!({ "at": "s1/p2", "text": "!" });
+        session.run("text.insert", params).unwrap();
+        session.save(false).unwrap();
+        assert_eq!((second_paragraph(&path).as_str(), names(&folder).len()), ("라마바!", 1));
+        session.save_as(&folder.path().join("사본.hwpx"), false, false).unwrap();
+        assert!(matches!(
+            session.save_as(&path, false, false),
+            Err(SaveError::AlreadyExists(_))
+        ));
+        assert_eq!(names(&folder).len(), 2);
+    }
 }
 
 #[test]
