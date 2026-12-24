@@ -67,17 +67,37 @@ fn 줄_나눔_글자_뒤에서_새_줄이_시작한다() {
 #[test]
 fn 들여쓰기는_첫_줄을_내어쓰기는_나머지_줄을_좁힌다() {
     let indent = |value| ParaShape {
-        indent: HwpUnit(value),
+        indent: HwpUnit(value).into(),
         ..para_shape()
     };
     assert_eq!(starts(&hangul(25), indent(2000), char_shape()), [0, 8, 18]);
     assert_eq!(starts(&hangul(25), indent(-2000), char_shape()), [0, 10, 18]);
     let margins = ParaShape {
-        margin_left: HwpUnit(1000),
-        margin_right: HwpUnit(2000),
+        margin_left: HwpUnit(1000).into(),
+        margin_right: HwpUnit(2000).into(),
         ..para_shape()
     };
     assert_eq!(starts(&hangul(16), margins, char_shape()), [0, 7, 14]);
+}
+
+/// 남는 폭 1500이면 들여 쓰고 1050이면 들여 쓰지 않는다(`issue7816/indent_room_boundary`를 한글 2020이 만든 PDF).
+#[test]
+fn 들여_쓰고_남는_자리가_없으면_들여_쓰지_않는다() {
+    let indent = |value| ParaShape {
+        indent: HwpUnit(value).into(),
+        ..para_shape()
+    };
+    assert_eq!(starts(&hangul(5), indent(8500), char_shape()), [0, 1]);
+    assert_eq!(starts(&hangul(5), indent(8950), char_shape()), [0]);
+    assert_eq!(starts(&hangul(12), indent(-8500), char_shape()), [0, 10, 11]);
+    assert_eq!(starts(&hangul(12), indent(-8950), char_shape()), [0, 10]);
+    // 그릴 때도 같다.
+    let first_x = |value| {
+        let sample = Sample::with_shapes(vec![char_shape()], vec![indent(value)]).paragraph("가나");
+        let page = sample.layout().iter().next().unwrap().clone();
+        page.glyphs()[0].x
+    };
+    assert_eq!((first_x(8500), first_x(8950)), (9500.0, 1000.0));
 }
 
 #[test]
@@ -154,8 +174,8 @@ fn 쪽이_차면_다음_쪽으로_넘긴다() {
 #[test]
 fn 문단_위아래_간격을_둔다() {
     let shape = ParaShape {
-        space_before: HwpUnit(300),
-        space_after: HwpUnit(200),
+        space_before: HwpUnit(300).into(),
+        space_after: HwpUnit(200).into(),
         ..para_shape()
     };
     let pages = Sample::with_shapes(vec![char_shape()], vec![shape])
@@ -188,7 +208,7 @@ fn 글자의_자리는_정렬을_따른다() {
 fn 양쪽_정렬의_마지막_줄은_벌리지_않는다() {
     let shape = ParaShape {
         alignment: Alignment::Justify,
-        indent: HwpUnit(500),
+        indent: HwpUnit(500).into(),
         ..by_word()
     };
     let sample = Sample::with_shapes(vec![char_shape()], vec![shape]).paragraph("가 나\n다 라");
@@ -208,7 +228,7 @@ fn 보충_문자는_두_줄로_쪼개지지_않는다() {
     // 𠀀은 UTF-16으로 두 단위다. 한 줄에 한 글자가 들어가는 너비와, 한 글자도 다 들어가지 않는 너비에서 본다.
     for margin in [8500, 9500] {
         let narrow = ParaShape {
-            margin_right: HwpUnit(margin),
+            margin_right: HwpUnit(margin).into(),
             ..para_shape()
         };
         assert_eq!(starts("𠀀𠀀가", narrow, char_shape()), [0, 2, 4], "{margin}");

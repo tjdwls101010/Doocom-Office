@@ -1,47 +1,59 @@
+//! `Contents/header.xml`의 모양 표. 표마다 읽기와 쓰기를 나란히 둔다.
+
+mod border_fill;
+mod char_shape;
+mod list;
+mod para_shape;
+
 use crate::{
     ReadError,
-    xml::{Element, parse},
+    xml::{Attributes, ELEMENT_LIMIT, Element, Writer, parse},
 };
 use doocom_geom::{color::Color, unit::HwpUnit};
 use doocom_model::style::{
-    Alignment, BreakUnit, CharShape, FontFace, LineSpacing, ParaShape, PerScript, Script, Styles,
+    BorderFill, Bullet, CharShape, CharShapeId, FontFace, FromOne, Measure, NamedStyle, Numbering, ParaShape,
+    ParaShapeId, StyleId, StyleKind, Styles, TabStops,
 };
 
-/// 모양 번호의 상한. 깨진 번호 하나가 표를 끝없이 늘리지 못하게 한다.
-const ID_LIMIT: usize = 1 << 20;
+/// 모양 번호의 상한. 깨진 번호 하나가 표를 끝없이 늘리지 못하게 한다. 한글은 이 번호를 HWP에 2바이트로 적으므로 그보다 클 수 없다.
+const ID_LIMIT: usize = 1 << 16;
 
-/// `Script::ALL`과 같은 순서의 속성 이름
-const SCRIPT_ATTRIBUTES: [&str; 7] = ["hangul", "latin", "hanja", "japanese", "other", "symbol", "user"];
 const FONT_LANGUAGES: [&str; 7] = ["HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER"];
+
+/// 모양 표가 든 `header.xml`의 글을 읽는다.
+pub fn read_styles(text: &str) -> Result<Styles, ReadError> {
+    let mut limit = ELEMENT_LIMIT;
+    read(text, &mut limit)
+}
 
 pub fn read(text: &str, limit: &mut usize) -> Result<Styles, ReadError> {
     let head = parse("header.xml", text, limit)?;
     let mut styles = Styles::default();
-    for element in head.descendants() {
-        match element.name.as_str() {
+    for table in head.descendants() {
+        match table.name.as_str() {
             "fontface" => {
-                let language = element.attribute("lang").unwrap_or_default();
+                let language = table.attribute("lang").unwrap_or_default();
                 if let Some(slot) = FONT_LANGUAGES.iter().position(|known| *known == language) {
-                    let names = element.elements().filter(|e| e.name == "font");
-                    styles.fonts.0[slot] = names
-                        .map(|font| FontFace {
-                            name: font.attribute("face").unwrap_or_default().into(),
-                        })
-                        .collect();
+                    styles.fonts.0[slot] = entries(table, "font", char_shape::read_font, FontFace::default)?;
                 }
             }
-            "charPr" => place(
-                &mut styles.char_shapes,
-                element,
-                char_shape(element),
-                char_shape_default,
-            )?,
-            "paraPr" => place(
-                &mut styles.para_shapes,
-                element,
-                para_shape(element),
-                para_shape_default,
-            )?,
+            "charProperties" => {
+                styles.char_shapes = entries(table, "charPr", char_shape::read, CharShape::default)?;
+            }
+            "paraProperties" => {
+                styles.para_shapes = entries(table, "paraPr", para_shape::read, ParaShape::default)?;
+            }
+            "borderFills" => {
+                styles.border_fills = from_one(entries(table, "borderFill", border_fill::read, BorderFill::default)?);
+            }
+            "tabProperties" => styles.tab_stops = entries(table, "tabPr", list::read_tabs, TabStops::default)?,
+            "numberings" => {
+                styles.numberings = from_one(entries(table, "numbering", list::read_numbering, Numbering::default)?);
+            }
+            "bullets" => {
+                styles.bullets = from_one(entries(table, "bullet", list::read_bullet, Bullet::default)?);
+            }
+            "styles" => styles.named = entries(table, "style", read_named, NamedStyle::default)?,
             _ => {}
         }
     }
@@ -49,137 +61,210 @@ pub fn read(text: &str, limit: &mut usize) -> Result<Styles, ReadError> {
 }
 
 /// 본문은 차례가 아니라 `id`로 가리키므로 `id` 자리에 놓는다.
-fn place<T>(table: &mut Vec<T>, element: &Element, value: T, filler: fn() -> T) -> Result<(), ReadError> {
-    let id = element
-        .attribute("id")
-        .and_then(|id| id.parse::<usize>().ok())
-        .unwrap_or(table.len());
-    if id >= ID_LIMIT {
-        return Err(ReadError::Damaged(format!("header.xml: 모양 번호 {id}가 너무 크다")));
-    }
-    while table.len() <= id {
-        table.push(filler());
-    }
-    table[id] = value;
-    Ok(())
-}
-
-fn char_shape_default() -> CharShape {
-    CharShape {
-        font: PerScript::default(),
-        size: HwpUnit(1000),
-        ratio: PerScript([100; 7]),
-        spacing: PerScript::default(),
-        relative_size: PerScript([100; 7]),
-        offset: PerScript::default(),
-        bold: false,
-        italic: false,
-        color: Color::BLACK,
-    }
-}
-
-fn char_shape(element: &Element) -> CharShape {
-    let default = char_shape_default();
-    CharShape {
-        font: per_script(element.child("fontRef"), default.font),
-        size: element
-            .attribute("height")
-            .and_then(|v| v.parse().ok())
-            .map_or(default.size, HwpUnit),
-        ratio: per_script(element.child("ratio"), default.ratio),
-        spacing: per_script(element.child("spacing"), default.spacing),
-        relative_size: per_script(element.child("relSz"), default.relative_size),
-        offset: per_script(element.child("offset"), default.offset),
-        bold: element.child("bold").is_some(),
-        italic: element.child("italic").is_some(),
-        color: element.attribute("textColor").and_then(color).unwrap_or(default.color),
-    }
-}
-
-fn per_script<T: Copy + std::str::FromStr>(element: Option<&Element>, default: PerScript<T>) -> PerScript<T> {
-    let mut out = default;
-    for (slot, name) in SCRIPT_ATTRIBUTES.iter().enumerate() {
-        if let Some(value) = element.and_then(|e| e.attribute(name)).and_then(|v| v.parse().ok()) {
-            out.0[slot] = value;
+fn entries<T>(table: &Element, name: &str, read: fn(&Element) -> T, filler: fn() -> T) -> Result<Vec<T>, ReadError> {
+    let mut out = vec![];
+    for element in table.elements().filter(|element| element.name == name) {
+        let id = element
+            .attribute("id")
+            .and_then(|id| id.parse::<usize>().ok())
+            .unwrap_or(out.len());
+        if id >= ID_LIMIT {
+            return Err(ReadError::Damaged(format!("header.xml: 모양 번호 {id}가 너무 크다")));
         }
+        while out.len() <= id {
+            out.push(filler());
+        }
+        out[id] = read(element);
     }
-    out
+    Ok(out)
 }
 
-/// `#RRGGBB`. `none`이면 `None`이다.
+/// `id` 자리에 놓은 표에서 아무도 가리키지 않는 0번을 뺀다.
+fn from_one<T>(mut table: Vec<T>) -> FromOne<T> {
+    if !table.is_empty() {
+        table.remove(0);
+    }
+    table.into()
+}
+
+/// 모양 표 전체를 새 `header.xml`로 쓴다. 아직 저장에는 쓰지 않는다. 구역의 수(`secCnt`)와 모양 표가 아닌 설정은 저장에 이을 때 채워야 한다.
+pub fn write_styles(styles: &Styles) -> String {
+    let mut writer = Writer {
+        out: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>"#.into(),
+    };
+    let head: Attributes<'_> = &[
+        ("xmlns:hh", &"http://www.hancom.co.kr/hwpml/2011/head"),
+        ("xmlns:hc", &"http://www.hancom.co.kr/hwpml/2011/core"),
+        ("xmlns:hp", &"http://www.hancom.co.kr/hwpml/2011/paragraph"),
+        ("version", &"1.5"),
+        ("secCnt", &1),
+    ];
+    writer.element("hh:head", head, |writer| {
+        writer.element("hh:refList", &[], |writer| write_tables(writer, styles));
+    });
+    writer.out
+}
+
+fn write_tables(writer: &mut Writer, styles: &Styles) {
+    let languages = FONT_LANGUAGES.iter().zip(&styles.fonts.0);
+    let languages: Vec<_> = languages.filter(|(_, fonts)| !fonts.is_empty()).collect();
+    writer.element("hh:fontfaces", &[("itemCnt", &languages.len())], |writer| {
+        for (language, fonts) in languages {
+            let attributes: Attributes<'_> = &[("lang", language), ("fontCnt", &fonts.len())];
+            writer.element("hh:fontface", attributes, |writer| {
+                for (id, font) in fonts.iter().enumerate() {
+                    char_shape::write_font(writer, id, font);
+                }
+            });
+        }
+    });
+    let fills = numbered_from_one(&styles.border_fills);
+    write_table(writer, "hh:borderFills", fills, border_fill::write);
+    write_table(writer, "hh:charProperties", all(&styles.char_shapes), char_shape::write);
+    write_table(writer, "hh:tabProperties", all(&styles.tab_stops), list::write_tabs);
+    let numberings = numbered_from_one(&styles.numberings);
+    write_table(writer, "hh:numberings", numberings, list::write_numbering);
+    let bullets = numbered_from_one(&styles.bullets);
+    write_table(writer, "hh:bullets", bullets, list::write_bullet);
+    write_table(writer, "hh:paraProperties", all(&styles.para_shapes), para_shape::write);
+    write_table(writer, "hh:styles", all(&styles.named), write_named);
+}
+
+fn all<T>(table: &[T]) -> Vec<(usize, &T)> {
+    table.iter().enumerate().collect()
+}
+
+fn numbered_from_one<T>(table: &FromOne<T>) -> Vec<(usize, &T)> {
+    (1..).zip(table.as_slice()).collect()
+}
+
+fn write_table<T>(writer: &mut Writer, name: &str, entries: Vec<(usize, &T)>, write: fn(&mut Writer, usize, &T)) {
+    if entries.is_empty() {
+        return;
+    }
+    writer.element(name, &[("itemCnt", &entries.len())], |writer| {
+        for (id, value) in entries {
+            write(writer, id, value);
+        }
+    });
+}
+
+fn read_named(element: &Element) -> NamedStyle {
+    NamedStyle {
+        name: element.attribute("name").unwrap_or_default().into(),
+        english_name: element.attribute("engName").unwrap_or_default().into(),
+        kind: match element.attribute("type") {
+            Some("CHAR") => StyleKind::Character,
+            _ => StyleKind::Paragraph,
+        },
+        para_shape: ParaShapeId(element.number("paraPrIDRef")),
+        char_shape: CharShapeId(element.number("charPrIDRef")),
+        next: StyleId(element.number("nextStyleIDRef")),
+        language: element.number("langID"),
+        locked: element.flag("lockForm"),
+    }
+}
+
+fn write_named(writer: &mut Writer, id: usize, style: &NamedStyle) {
+    let kind = match style.kind {
+        StyleKind::Paragraph => "PARA",
+        StyleKind::Character => "CHAR",
+    };
+    writer.leaf(
+        "hh:style",
+        &[
+            ("id", &id),
+            ("type", &kind),
+            ("name", &style.name),
+            ("engName", &style.english_name),
+            ("paraPrIDRef", &style.para_shape.0),
+            ("charPrIDRef", &style.char_shape.0),
+            ("nextStyleIDRef", &style.next.0),
+            ("langID", &style.language),
+            ("lockForm", &bit(style.locked)),
+        ],
+    );
+}
+
+/// 형식이 쓰는 이름과 그 뜻의 표. 같은 뜻의 이름이 여럿이면 앞의 것으로 쓴다.
+type Names<T> = [(&'static str, T)];
+
+/// 속성이 없거나 모르는 이름이면 `None`이다.
+fn value<T: Copy>(names: &Names<T>, element: &Element, attribute: &str) -> Option<T> {
+    let text = element.attribute(attribute)?;
+    names.iter().find(|(name, _)| *name == text).map(|(_, value)| *value)
+}
+
+/// 형식에 이름이 없는 값이면 `None`이다.
+fn name<T: PartialEq>(names: &Names<T>, value: &T) -> Option<&'static str> {
+    names.iter().find(|(_, known)| known == value).map(|(name, _)| *name)
+}
+
+/// 형식은 참과 거짓을 1과 0으로 적는다.
+fn bit(flag: bool) -> u8 {
+    u8::from(flag)
+}
+
+/// `#RRGGBB`. `none`이면 `None`이다. 여덟 자리면 앞의 두 자리가 0이 아닌 것이 한글의 "색 없음"이다. 같은 문서의 HWP에는 `none`이 `#FFFFFFFF`에 해당하는 값으로 적힌다.
 fn color(text: &str) -> Option<Color> {
-    let value = u32::from_str_radix(text.strip_prefix('#')?, 16).ok()?;
-    let [_, red, green, blue] = value.to_be_bytes();
-    Some(Color { red, green, blue })
+    let digits = text.strip_prefix('#')?;
+    let value = u32::from_str_radix(digits, 16).ok()?;
+    match value.to_be_bytes() {
+        [0, red, green, blue] => Some(Color { red, green, blue }),
+        _ => None,
+    }
 }
 
-fn para_shape_default() -> ParaShape {
-    ParaShape {
-        alignment: Alignment::Justify,
-        indent: HwpUnit::ZERO,
-        margin_left: HwpUnit::ZERO,
-        margin_right: HwpUnit::ZERO,
-        space_before: HwpUnit::ZERO,
-        space_after: HwpUnit::ZERO,
-        line_spacing: LineSpacing::Percent(160),
-        hangul_break: BreakUnit::Word,
-        condense: 0,
-    }
+/// 색이 꼭 있어야 하는 자리. 없으면 검정이다.
+fn color_or_black(element: &Element, attribute: &str) -> Color {
+    element.attribute(attribute).and_then(color).unwrap_or(Color::BLACK)
+}
+
+fn color_text(color: Color) -> String {
+    format!("#{:02X}{:02X}{:02X}", color.red, color.green, color.blue)
+}
+
+fn color_or_none(color: Option<Color>) -> String {
+    color.map_or_else(|| "none".into(), color_text)
 }
 
 /// 이 이름 공간을 아는 프로그램이 읽는 갈래에는 실제 길이가, 모르는 옛 프로그램이 읽는 갈래에는 두 배가 적힌다.
 const REAL_LENGTH_CASE: &str = "http://www.hancom.co.kr/hwpml/2016/HwpUnitChar";
 
-fn para_shape(element: &Element) -> ParaShape {
-    let default = para_shape_default();
-    let real = element
-        .elements()
-        .filter(|e| e.name == "switch")
-        .flat_map(Element::elements)
-        .find(|e| e.name == "case" && e.attribute("required-namespace") == Some(REAL_LENGTH_CASE));
-    // 갈래가 없는 옛 문서의 길이도 두 배로 적혀 있다.
-    let (holder, scale) = real.map_or((element, 2), |case| (case, 1));
-    let length = |value: i32| HwpUnit(value / scale);
-    let margin = |name: &str| {
-        holder
-            .child("margin")
-            .and_then(|m| m.child(name))
-            .map_or(HwpUnit::ZERO, |e| length(e.number("value")))
-    };
-    let line_spacing = holder.child("lineSpacing").map_or(default.line_spacing, |spacing| {
-        let value: i32 = spacing.number("value");
-        match spacing.attribute("type") {
-            Some("FIXED") => LineSpacing::Fixed(length(value)),
-            Some("BETWEEN_LINES") => LineSpacing::BetweenLines(length(value)),
-            Some("AT_LEAST") => LineSpacing::AtLeast(length(value)),
-            _ => LineSpacing::Percent(value),
-        }
-    });
-    ParaShape {
-        alignment: match element.child("align").and_then(|a| a.attribute("horizontal")) {
-            Some("LEFT") => Alignment::Left,
-            Some("RIGHT") => Alignment::Right,
-            Some("CENTER") => Alignment::Center,
-            Some("DISTRIBUTE") => Alignment::Distribute,
-            Some("DISTRIBUTE_SPACE") => Alignment::DistributeWords,
-            _ => Alignment::Justify,
-        },
-        indent: margin("intent"),
-        margin_left: margin("left"),
-        margin_right: margin("right"),
-        space_before: margin("prev"),
-        space_after: margin("next"),
-        line_spacing,
-        hangul_break: match element
-            .child("breakSetting")
-            .and_then(|b| b.attribute("breakNonLatinWord"))
-        {
-            // 이름과 반대다. 한글은 어절 단위를 BREAK_WORD로, 글자 단위를 KEEP_WORD로 적는다.
-            Some("KEEP_WORD") => BreakUnit::Character,
-            _ => BreakUnit::Word,
-        },
-        condense: element.number("condense"),
+/// 갈래(`switch`)에서 고른 요소와, 거기 적힌 길이가 실제의 몇 배인지
+fn choose(switch: &Element) -> Option<(&Element, i32)> {
+    let real = |e: &&Element| e.name == "case" && e.attribute("required-namespace") == Some(REAL_LENGTH_CASE);
+    match switch.elements().find(real) {
+        Some(case) => Some((case, 1)),
+        None => Some((switch.child("default")?, 2)),
     }
 }
 
-const _: () = assert!(SCRIPT_ATTRIBUTES.len() == Script::ALL.len());
+/// 여백·간격·탭 자리. 실제 길이의 갈래는 글자 수인지를 `unit`으로 적고, 두 배로 적은 값은 HWP의 저장값이어서 맨 아래 비트로 적는다.
+fn measure(value: i32, scale: i32, unit: Option<&str>) -> Measure {
+    match scale {
+        1 if unit == Some("CHAR") => Measure::Characters(value),
+        1 => Measure::Length(HwpUnit(value)),
+        _ if value & 1 != 0 => Measure::Characters(value >> 1),
+        _ => Measure::Length(HwpUnit(value / 2)),
+    }
+}
+
+/// `measure`를 거꾸로 한 값과 단위
+fn measure_text(measure: Measure, scale: i32) -> (i32, &'static str) {
+    match measure {
+        // 넘쳐도 짝수로 멈춘다. 두 배로 적은 값이 홀수면 글자 수가 된다.
+        Measure::Length(length) => (length.0.clamp(i32::MIN / scale, i32::MAX / scale) * scale, "HWPUNIT"),
+        Measure::Characters(count) if scale == 1 => (count, "CHAR"),
+        Measure::Characters(count) => (count.saturating_mul(2) | 1, "HWPUNIT"),
+    }
+}
+
+/// 실제 길이의 갈래와 두 배로 적은 갈래를 함께 쓴다. `content`는 배율을 받는다.
+fn write_lengths(writer: &mut Writer, content: impl Fn(&mut Writer, i32)) {
+    writer.element("hp:switch", &[], |writer| {
+        let case: Attributes<'_> = &[("hp:required-namespace", &REAL_LENGTH_CASE)];
+        writer.element("hp:case", case, |writer| content(writer, 1));
+        writer.element("hp:default", &[], |writer| content(writer, 2));
+    });
+}

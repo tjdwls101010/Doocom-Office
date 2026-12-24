@@ -292,15 +292,15 @@ impl Page {
         };
         let cells = &cells[line.line.start..line.end];
         let shape = self.styles.para_shape(line.paragraph.para_shape);
-        let indent = indent_of(shape, line.first);
-        let alignment = shape.map_or(Alignment::Justify, |shape| shape.alignment);
-        let ends_paragraph = line.last || cells.last().is_some_and(|cell| cell.character == Some('\n'));
-        let mut x = self.left_of(line) + f64::from(indent.0);
         let width = if line.line.width.0 > 0 {
             line.line.width
         } else {
             column_width(&self.setup)
         };
+        let indent = indent_of(shape, &self.styles, width, line.first);
+        let alignment = shape.map_or(Alignment::Justify, |shape| shape.alignment);
+        let ends_paragraph = line.last || cells.last().is_some_and(|cell| cell.character == Some('\n'));
+        let mut x = self.left_of(line) + f64::from(indent.0);
         let slack = Slack::new(cells, f64::from((width - indent).0), alignment, ends_paragraph);
         x += slack.before;
         let mut out = Vec::with_capacity(cells.len() + 1);

@@ -3,7 +3,7 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
 use doocom_fonts::Fonts;
-use doocom_geom::{color::Color, unit::HwpUnit};
+use doocom_geom::unit::HwpUnit;
 use doocom_layout::{Layouter, Pages};
 use doocom_model::{
     document::{Document, PageSetup, Section},
@@ -18,30 +18,14 @@ use std::sync::Arc;
 pub const HANGUL: &str = "가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허고노도로모보소오조초코토포호";
 
 pub fn char_shape() -> CharShape {
-    CharShape {
-        font: PerScript::default(),
-        size: HwpUnit(1000),
-        ratio: PerScript([100; 7]),
-        spacing: PerScript::default(),
-        relative_size: PerScript([100; 7]),
-        offset: PerScript::default(),
-        bold: false,
-        italic: false,
-        color: Color::BLACK,
-    }
+    CharShape::default()
 }
 
 pub fn para_shape() -> ParaShape {
     ParaShape {
         alignment: Alignment::Left,
-        indent: HwpUnit(0),
-        margin_left: HwpUnit(0),
-        margin_right: HwpUnit(0),
-        space_before: HwpUnit(0),
-        space_after: HwpUnit(0),
-        line_spacing: LineSpacing::Percent(160),
         hangul_break: BreakUnit::Character,
-        condense: 0,
+        ..ParaShape::default()
     }
 }
 
@@ -78,6 +62,7 @@ impl Sample {
             fonts: PerScript::default(),
             char_shapes,
             para_shapes,
+            ..Styles::default()
         });
         let document = Document {
             sections: vec![Arc::new(section)],

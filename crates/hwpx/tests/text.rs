@@ -163,7 +163,7 @@ fn 모양_표를_읽는다() {
     let body = &styles.para_shapes[0];
     assert_eq!(
         (body.indent, body.margin_left),
-        (HwpUnit(-1000), HwpUnit(1500)),
+        (HwpUnit(-1000).into(), HwpUnit(1500).into()),
         "HwpUnitChar 갈래의 값이 실제 길이다"
     );
     assert_eq!(
@@ -174,7 +174,7 @@ fn 모양_표를_읽는다() {
     let centered = &styles.para_shapes[1];
     assert_eq!((centered.condense, centered.hangul_break), (20, BreakUnit::Word));
     assert_eq!(centered.line_spacing, LineSpacing::Fixed(HwpUnit(900)));
-    assert_eq!(centered.space_before, HwpUnit(250));
+    assert_eq!(centered.space_before, HwpUnit(250).into());
 }
 
 #[test]
