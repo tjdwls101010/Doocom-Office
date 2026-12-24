@@ -2,6 +2,7 @@
 //!
 //! 원본에 있던 것은 두 길로만 저장된다. 뜻이 그대로면 원본 바이트를 복사하고, 바뀌었으면 바뀐 부분만 새로 쓰면서 모르는 요소와 속성은 원본 조각째 옮긴다.
 
+mod blank;
 mod header;
 mod package;
 mod paragraph;

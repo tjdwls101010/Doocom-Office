@@ -90,8 +90,13 @@ fn from_one<T>(mut table: Vec<T>) -> FromOne<T> {
     table.into()
 }
 
-/// 모양 표 전체를 새 `header.xml`로 쓴다. 아직 저장에는 쓰지 않는다. 구역의 수(`secCnt`)와 모양 표가 아닌 설정은 저장에 이을 때 채워야 한다.
+/// 구역 하나인 문서의 `header.xml`
 pub fn write_styles(styles: &Styles) -> String {
+    write(styles, 1)
+}
+
+/// 모양 표가 아닌 설정에는 한글이 새 문서에 적는 값을 쓴다.
+pub fn write(styles: &Styles, sections: usize) -> String {
     let mut writer = Writer {
         out: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>"#.into(),
     };
@@ -100,10 +105,21 @@ pub fn write_styles(styles: &Styles) -> String {
         ("xmlns:hc", &"http://www.hancom.co.kr/hwpml/2011/core"),
         ("xmlns:hp", &"http://www.hancom.co.kr/hwpml/2011/paragraph"),
         ("version", &"1.5"),
-        ("secCnt", &1),
+        ("secCnt", &sections),
     ];
     writer.element("hh:head", head, |writer| {
+        let one: &dyn std::fmt::Display = &1;
+        let starts = ["page", "footnote", "endnote", "pic", "tbl", "equation"].map(|name| (name, one));
+        writer.leaf("hh:beginNum", &starts);
         writer.element("hh:refList", &[], |writer| write_tables(writer, styles));
+        writer.element("hh:compatibleDocument", &[("targetProgram", &"HWP201X")], |writer| {
+            writer.leaf("hh:layoutCompatibility", &[]);
+        });
+        writer.element("hh:docOption", &[], |writer| {
+            let link: Attributes<'_> = &[("path", &""), ("pageInherit", &0), ("footnoteInherit", &0)];
+            writer.leaf("hh:linkinfo", link);
+        });
+        writer.leaf("hh:trackchageConfig", &[("flags", &56)]);
     });
     writer.out
 }

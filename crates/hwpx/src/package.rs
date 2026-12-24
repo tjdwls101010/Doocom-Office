@@ -70,6 +70,22 @@ impl Package {
     }
 }
 
+/// 새 꾸러미. 첫 파트는 압축하지 않는다.
+pub fn create(parts: &[(String, String)]) -> Result<Vec<u8>, WriteError> {
+    let mut output = ZipWriter::new(Cursor::new(vec![]));
+    for (index, (name, text)) in parts.iter().enumerate() {
+        let method = if index == 0 {
+            CompressionMethod::Stored
+        } else {
+            CompressionMethod::Deflated
+        };
+        let options = SimpleFileOptions::default().compression_method(method);
+        output.start_file(name.as_str(), options).map_err(unwritable)?;
+        output.write_all(text.as_bytes()).map_err(unwritable)?;
+    }
+    Ok(output.finish().map_err(unwritable)?.into_inner())
+}
+
 fn damaged(error: impl std::fmt::Display) -> ReadError {
     ReadError::Damaged(error.to_string())
 }

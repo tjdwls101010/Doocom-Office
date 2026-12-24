@@ -4,6 +4,7 @@ const paragraph::LINE_BREAK
 const paragraph::NO_BREAK_SPACE
 const paragraph::OBJECT
 const paragraph::TAB
+const save::CONTROL
 const style::Measure::ZERO
 const style::Script::ALL
 enum paragraph::ControlKind { SectionStart, Columns, Table, Shape, Equation, HeaderFooter, Note, Number, PageNumber, Bookmark, FieldBegin, FieldEnd, Form, Mark, Other }
@@ -65,6 +66,9 @@ fn position::ParagraphPath::same_list
 fn position::ParagraphPath::section
 fn position::ParagraphPath::with_index
 fn save::Inventory::add
+fn save::Inventory::add_framework
+fn save::Inventory::left_behind
+fn save::adopt
 fn source_token::SourceTokens::issue
 fn source_token::SourceTokens::new
 fn step::Step::map
@@ -88,7 +92,7 @@ struct paragraph::ShapeRun { start, shape }
 struct paragraph::Tab { width, leader, kind, source }
 struct position::ParagraphPath
 struct position::Position { path, offset }
-struct save::Inventory { items }
+struct save::Inventory { items, framework }
 struct save::SaveReport { preserved, rewritten, removed, lost }
 struct source_token::SourceToken
 struct source_token::SourceTokens

@@ -330,7 +330,7 @@ fn stored_lines(opened: &Opened) -> SettledLayout {
 }
 
 fn save(opened: &Opened, document: &Document, settled: &SettledLayout) -> (Vec<u8>, SaveReport) {
-    write(document, settled, &opened.source, &opened.inventory).unwrap()
+    write(document, settled, Some(&opened.source), Some(&opened.inventory)).unwrap()
 }
 
 fn paragraph(document: &Document, index: usize) -> &Paragraph {
@@ -1092,7 +1092,14 @@ fn 구조가_어긋난_파일은_손상으로_알린다() {
 fn 구역을_지우거나_비운_문서는_저장하지_않는다() {
     let body = deflate(&[first(), third()].concat());
     let opened = read(&package_with(1, doc_info(2), &[body.clone(), body])).unwrap();
-    let write = |document: &Document| write(document, &SettledLayout::default(), &opened.source, &opened.inventory);
+    let write = |document: &Document| {
+        write(
+            document,
+            &SettledLayout::default(),
+            Some(&opened.source),
+            Some(&opened.inventory),
+        )
+    };
     let mut fewer = opened.document.clone();
     fewer.sections.pop();
     assert!(matches!(write(&fewer), Err(WriteError::SectionsMoved)));
@@ -1143,7 +1150,12 @@ fn 망가진_파일을_읽고_써도_패닉하지_않는다() {
         for index in 0..document.sections[0].paragraphs.len() {
             insert(&mut document, index, 0, "가");
         }
-        let _ = write(&document, &stored_lines(&opened), &opened.source, &opened.inventory);
+        let _ = write(
+            &document,
+            &stored_lines(&opened),
+            Some(&opened.source),
+            Some(&opened.inventory),
+        );
     }
     assert!(readable > 1000, "{readable}");
 }

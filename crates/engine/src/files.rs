@@ -92,12 +92,10 @@ pub fn load(bytes: &[u8]) -> Result<Loaded, OpenError> {
 impl Origin {
     pub fn write(&self, document: &Document, settled: &SettledLayout) -> Result<(Vec<u8>, SaveReport), String> {
         match &self.source {
-            Source::Hwp(source) => {
-                doocom_hwp5::write(document, settled, source, &self.inventory).map_err(|error| error.to_string())
-            }
-            Source::Hwpx(source) => {
-                doocom_hwpx::write(document, settled, source, &self.inventory).map_err(|error| error.to_string())
-            }
+            Source::Hwp(source) => doocom_hwp5::write(document, settled, Some(source), Some(&self.inventory))
+                .map_err(|error| error.to_string()),
+            Source::Hwpx(source) => doocom_hwpx::write(document, settled, Some(source), Some(&self.inventory))
+                .map_err(|error| error.to_string()),
         }
     }
 }

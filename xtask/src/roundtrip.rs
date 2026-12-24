@@ -1,6 +1,6 @@
 //! 한글이 저장한 실제 문서를 읽고 다시 써 본다. 손으로 만든 예에 없는 꼴을 찾는 것이 목적이다.
 //!
-//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. 모양 표를 고치고 더해도 그대로 저장되는가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
+//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. 모양 표를 고치고 더해도 그대로 저장되는가. 다른 형식으로 써도 글과 모양이 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
 
 use crate::corpus::{Entry, Format, List, Protection, Set, read_checked};
 use anyhow::{Result, bail};
@@ -123,7 +123,7 @@ macro_rules! codec {
                 })
             },
             write: |document, settled, opened| {
-                $format::write(document, settled, &opened.source, &opened.inventory)
+                $format::write(document, settled, Some(&opened.source), Some(&opened.inventory))
                     .map_err(|error| format!("쓰기 실패: {error}"))
             },
             difference: $difference,
@@ -153,9 +153,21 @@ fn check_file(format: Format, bytes: &[u8]) -> Result<SaveReport, String> {
                 Err("파일이 다르다".into())
             }
         };
-        return check(&codec!(doocom_hwpx, same), bytes);
+        let hwpx = codec!(doocom_hwpx, same);
+        let report = check(&hwpx, bytes)?;
+        check_converted(&(hwpx.read)(bytes)?, |document, inventory| {
+            let (saved, _) = doocom_hwp5::write(document, &SettledLayout::default(), None, Some(inventory))
+                .map_err(|error| error.to_string())?;
+            Ok(doocom_hwp5::read(&saved).map_err(|error| error.to_string())?.document)
+        })?;
+        return Ok(report);
     }
     let hwp = codec!(doocom_hwp5, same_streams);
+    check_converted(&(hwp.read)(bytes)?, |document, inventory| {
+        let (saved, _) = doocom_hwpx::write(document, &SettledLayout::default(), None, Some(inventory))
+            .map_err(|error| error.to_string())?;
+        Ok(doocom_hwpx::read(&saved).map_err(|error| error.to_string())?.document)
+    })?;
     let report = check(&hwp, bytes)?;
     check_one_edit(&hwp, bytes)?;
     Ok(report)
@@ -184,6 +196,35 @@ fn check<S>(codec: &Codec<S>, bytes: &[u8]) -> Result<SaveReport, String> {
     }
     check_changed_styles(codec, &opened)?;
     Ok(report)
+}
+
+/// 다른 형식으로 써도 문단의 글과 모양 번호가 같다. 컨트롤은 아직 옮기지 못하므로 뺀다.
+fn check_converted<S>(
+    opened: &Opened<S>,
+    convert: impl Fn(&Document, &Inventory) -> Result<Document, String>,
+) -> Result<(), String> {
+    let converted =
+        convert(&opened.document, &opened.inventory).map_err(|error| format!("형식 바꾸기 실패: {error}"))?;
+    let texts = |document: &Document| -> Vec<_> {
+        let own = document.paragraphs();
+        own.map(|(path, p)| (path.section(), p.plain_text(), p.para_shape, p.style))
+            .collect()
+    };
+    let (before, after) = (texts(&opened.document), texts(&converted));
+    if before.len() != after.len() {
+        return Err(format!(
+            "형식을 바꾸니 문단이 {}개에서 {}개가 됐다",
+            before.len(),
+            after.len()
+        ));
+    }
+    match before.iter().zip(&after).position(|(before, after)| before != after) {
+        Some(at) => Err(format!(
+            "형식을 바꾸니 {at}번째 문단이 달라졌다: {:?} → {:?}",
+            before[at], after[at]
+        )),
+        None => Ok(()),
+    }
 }
 
 /// 표마다 항목 하나를 고치거나 더해 저장하고 다시 읽으면 그대로이고, 글은 달라지지 않는다.

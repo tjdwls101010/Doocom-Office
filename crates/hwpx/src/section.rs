@@ -1,5 +1,5 @@
 use crate::{
-    ReadError, WriteError, header,
+    ReadError, WriteError, blank, header,
     package::{Package, TEXT_LIMIT},
     paragraph::{self, InlineSources, OpenPairs, OpenSpans, ParagraphSource},
     xml::{ELEMENT_LIMIT, Element, has_undeclared_prefix, parse},
@@ -9,7 +9,7 @@ use doocom_model::{
     document::{Document, PageSetup, Section},
     paragraph::{Inline, Paragraph},
     position::ParagraphPath,
-    save::{Inventory, SaveReport},
+    save::{self, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
     style::Styles,
@@ -22,6 +22,16 @@ use std::{
 const HEADER: &str = "Contents/header.xml";
 const CONTENT: &str = "Contents/content.hpf";
 const MANIFEST: &str = "META-INF/manifest.xml";
+/// 내용이 아니라 형식의 뼈대인 파트. 미리보기는 본문에서 만들어진다.
+const FRAMEWORK: [&str; 7] = [
+    "mimetype",
+    "version.xml",
+    "settings.xml",
+    "META-INF/",
+    "Preview/",
+    HEADER,
+    CONTENT,
+];
 
 /// 연 문서와, 다시 저장할 때 필요한 것
 #[derive(Debug)]
@@ -74,10 +84,14 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
 
     let mut tokens = SourceTokens::new();
     let mut inventory = Inventory::default();
-    package
-        .names
-        .iter()
-        .for_each(|name| inventory.add(format!("파트 {name}")));
+    for name in &package.names {
+        let own = format!("파트 {name}");
+        if parts.contains(name) || FRAMEWORK.iter().any(|known| name.starts_with(known)) {
+            inventory.add_framework(own);
+        } else {
+            inventory.add(own);
+        }
+    }
     let mut document = Document {
         sections: vec![],
         styles: styles.clone(),
@@ -239,11 +253,37 @@ fn page_setup(section: &Element) -> PageSetup {
 /// 문서를 저장할 바이트와, 원본의 것들이 어떻게 됐는지
 ///
 /// `settled`에 없는 문단은, 고치지 않았으면 원본의 줄 정보를 그대로 두고 고쳤으면 줄 정보 없이 적는다. 한글은 줄 정보가 없는 문단을 다시 조판한다.
+///
+/// `source`가 없으면 새 문서로 쓴다. 다른 형식으로 읽은 문서라면 `inventory`에 그 원본의 목록을 주어야 옮기지 못한 것을 안다.
 pub fn write(
     document: &Document,
     settled: &SettledLayout,
+    source: Option<&Source>,
+    inventory: Option<&Inventory>,
+) -> Result<(Vec<u8>, SaveReport), WriteError> {
+    if let Some(source) = source {
+        return write_over(document, settled, source, inventory);
+    }
+    let pages: Vec<PageSetup> = document.sections.iter().map(|section| section.page).collect();
+    let blank = read(&blank::package(&document.styles, &pages)?);
+    let blank = blank.map_err(|error| WriteError::Package(format!("빈 문서를 만들지 못했다: {error}")))?;
+    let (document, settled, mut lost) = save::adopt(document, settled, &blank.document);
+    let mut source = blank.source;
+    // 이 형식이 담지 못하는 모양이 있으면 빈 문서에도 없다.
+    let unfit = blank.document.styles.differences(&document.styles).into_iter();
+    lost.extend(unfit.map(|table| format!("옮기지 못한 {table}")));
+    source.styles = document.styles.clone();
+    let (bytes, mut report) = write_over(&document, &settled, &source, Some(&blank.inventory))?;
+    lost.extend(inventory.into_iter().flat_map(Inventory::left_behind));
+    lost.append(&mut report.lost);
+    Ok((bytes, SaveReport { lost, ..report }))
+}
+
+fn write_over(
+    document: &Document,
+    settled: &SettledLayout,
     source: &Source,
-    inventory: &Inventory,
+    inventory: Option<&Inventory>,
 ) -> Result<(Vec<u8>, SaveReport), WriteError> {
     let owns = document.sections.iter().map(|section| {
         let token = section.source.filter(|token| source.sections.contains_key(token));
@@ -297,7 +337,9 @@ pub fn write(
     report.removed.sort();
 
     let bytes = source.package.with(&changed)?;
-    check_inventory(&bytes, inventory, &mut report)?;
+    if let Some(inventory) = inventory {
+        check_inventory(&bytes, inventory, &mut report)?;
+    }
     Ok((bytes, report))
 }
 
