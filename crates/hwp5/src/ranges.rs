@@ -50,10 +50,17 @@ impl Ranges {
         self.sources.len()
     }
 
-    /// 읽다가 그만둔 곳에서 더한 것들을 되돌린다.
-    pub fn truncate(&mut self, len: usize) {
+    /// 읽다가 그만둔 곳에서 더한 것들을 되돌린다. `added`는 그동안 발급한 이름표다.
+    pub fn truncate(&mut self, len: usize, added: impl Iterator<Item = SourceToken>) {
         self.sources.truncate(len);
-        self.marks.retain(|_, mark| mark.range < len);
+        for token in added {
+            self.marks.remove(&token);
+        }
+    }
+
+    /// `spans`가 모두 이 문단 안에서 시작하고 끝나는가. 아니면 앞뒤 문단에 걸친 영역이 이 문단을 지나간다.
+    pub fn are_own(&self, spans: &[Span], paragraph: &Paragraph) -> bool {
+        spans.is_empty() || spans.len() * 2 == self.marks_in(paragraph).len()
     }
 
     pub fn is_mark(&self, token: SourceToken) -> bool {

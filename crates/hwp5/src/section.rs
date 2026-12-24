@@ -9,7 +9,7 @@ use crate::{
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
-    paragraph::{Control, Inline, Paragraph},
+    paragraph::{Control, DEEPEST, Inline, Paragraph},
     position::{ParagraphPath, Position},
     save::{self, CONTROL, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
@@ -115,6 +115,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
             tabs: &mut source.tabs,
             ranges: &mut source.ranges,
             fields: vec![],
+            depth: 0,
             limit: &mut limit,
         };
         let body = paragraph::read_list(&stream.bytes, &bodies, &mut reading)?;
@@ -284,6 +285,10 @@ fn write_over(
     });
     if owns.collect::<Result<Vec<_>, _>>()? != source.order {
         return Err(WriteError::SectionsMoved);
+    }
+    let mut paragraphs = document.sections.iter().flat_map(|section| &section.paragraphs);
+    if paragraphs.any(|paragraph| paragraph.nesting() > DEEPEST) {
+        return Err(WriteError::TooDeep);
     }
 
     let mut report = SaveReport::default();
@@ -457,8 +462,10 @@ impl Source {
         let lines = saving.settled.lines.get(path).map(|lines| &lines[..]);
         let stream = paragraph.source.and_then(|token| self.stream_of(token));
         let source = paragraph.source.and_then(|token| self.paragraphs.get(&token));
-        let source = source
-            .filter(|source| Arc::ptr_eq(&source.paragraph, paragraph) || source.paragraph.same_outside(paragraph));
+        let source = source.filter(|source| {
+            self.ranges.are_own(spans, paragraph)
+                && (Arc::ptr_eq(&source.paragraph, paragraph) || source.paragraph.same_outside(paragraph))
+        });
         if let (Some(source), Some(stream)) = (source, stream) {
             // 바깥이 그대로면 컨트롤 안의 바뀐 문단만 원본의 그 자리에 끼운다.
             let mut edits = self.inside_edits(paragraph, path, saving);
@@ -525,14 +532,12 @@ impl Source {
     fn inside_edits(&self, paragraph: &Paragraph, path: &ParagraphPath, saving: &mut Saving) -> Edits {
         let mut edits = vec![];
         for (offset, control) in paragraph.controls() {
-            if control.lists.is_empty() {
-                continue;
-            }
             let at = Position {
                 path: path.clone(),
                 offset,
             };
-            if let Some(source) = control.source.and_then(|token| self.inlines.get(&token)) {
+            let source = control.source.and_then(|token| self.inlines.get(&token));
+            if let Some(source) = source.filter(|source| !control.lists.is_empty() || !source.lists.is_empty()) {
                 edits.extend(self.list_edits(control, source, &at, saving));
             }
         }
@@ -549,6 +554,12 @@ impl Source {
         let mut edits = vec![];
         for (index, (list, own)) in control.lists.iter().zip(&source.lists).enumerate() {
             let path = |inside| ParagraphPath::inside(at, index, inside);
+            // 문단이 하나도 없는 목록은 두 형식 모두 적을 수 없다.
+            if list.paragraphs.is_empty() {
+                let lost = format!("{}: {}번째 글을 비운 것", save::place(&at.path), index + 1);
+                saving.report.lost.push(lost);
+                continue;
+            }
             let new_lines = |saving: &Saving| {
                 let mut own = list.paragraphs.iter().enumerate();
                 own.any(|(inside, p)| self.line_change(p, &path(inside), saving.settled))

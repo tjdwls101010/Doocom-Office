@@ -33,6 +33,12 @@ impl SourceTokens {
         self.next += 1;
         token
     }
+
+    /// `first`와 그 뒤에 발급한 이름표들
+    pub fn since(&self, first: SourceToken) -> impl Iterator<Item = SourceToken> + use<> {
+        let store = self.store;
+        (first.index..self.next).map(move |index| SourceToken { store, index })
+    }
 }
 
 impl Default for SourceTokens {

@@ -7,7 +7,7 @@ use crate::{
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
-    paragraph::{Control, Inline, Paragraph},
+    paragraph::{Control, DEEPEST, Inline, Paragraph},
     position::{ParagraphPath, Position},
     save::{self, CONTROL, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
@@ -126,6 +126,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
             paragraphs: HashMap::new(),
             inlines: InlineSources::new(),
             gaps: HashMap::new(),
+            depth: 0,
         };
         let paragraphs = paragraph::read_list(&bodies, &mut reading);
         source.gaps.extend(reading.gaps);
@@ -307,6 +308,10 @@ fn write_over(
     if owns.collect::<Result<Vec<_>, _>>()? != source.order {
         return Err(WriteError::SectionsMoved);
     }
+    let mut paragraphs = document.sections.iter().flat_map(|section| &section.paragraphs);
+    if paragraphs.any(|paragraph| paragraph.nesting() > DEEPEST) {
+        return Err(WriteError::TooDeep);
+    }
 
     let mut report = SaveReport::default();
     let mut changed = vec![];
@@ -431,6 +436,8 @@ impl Source {
         });
         let place = save::place(path);
         if let Some((source, text)) = original
+            // 앞 문단에서 시작한 영역이 지나가면 그 속성을 이 문단에도 적어야 한다.
+            && open.is_empty()
             && (Arc::ptr_eq(&source.paragraph, paragraph) || source.paragraph.same_outside(paragraph))
         {
             // 바깥이 그대로면 컨트롤 안의 바뀐 문단만 원본의 그 자리에 끼운다.
@@ -442,7 +449,6 @@ impl Source {
             } else if edits.is_empty() {
                 saving.report.preserved += 1;
             }
-            *open = OpenSpans::default();
             return splice(text, source.range.clone(), edits);
         }
         let prefix = saving.home.prefix.clone();
@@ -453,7 +459,7 @@ impl Source {
             }?;
             let source = self.inlines.get(&token)?;
             let own = match inline {
-                Inline::Control(control) if !control.lists.is_empty() => {
+                Inline::Control(control) if !control.lists.is_empty() || !source.lists.is_empty() => {
                     let at = Position {
                         path: path.clone(),
                         offset,
@@ -488,14 +494,12 @@ impl Source {
     fn inside_edits(&self, paragraph: &Paragraph, path: &ParagraphPath, saving: &mut Saving) -> Edits {
         let mut edits = vec![];
         for (offset, control) in paragraph.controls() {
-            if control.lists.is_empty() {
-                continue;
-            }
             let at = Position {
                 path: path.clone(),
                 offset,
             };
-            if let Some(source) = control.source.and_then(|token| self.inlines.get(&token)) {
+            let source = control.source.and_then(|token| self.inlines.get(&token));
+            if let Some(source) = source.filter(|source| !control.lists.is_empty() || !source.lists.is_empty()) {
                 edits.extend(self.list_edits(control, source, &at, saving));
             }
         }
@@ -511,6 +515,12 @@ impl Source {
         let mut edits = vec![];
         for (index, (list, own)) in control.lists.iter().zip(&source.lists).enumerate() {
             let path = |inside| ParagraphPath::inside(at, index, inside);
+            // 문단이 하나도 없는 목록은 두 형식 모두 적을 수 없다.
+            if list.paragraphs.is_empty() {
+                let lost = format!("{}: {}번째 글을 비운 것", save::place(&at.path), index + 1);
+                saving.report.lost.push(lost);
+                continue;
+            }
             let new_lines = |saving: &Saving| {
                 let mut own = list.paragraphs.iter().enumerate();
                 own.any(|(inside, p)| self.line_change(p, &path(inside), saving.settled))

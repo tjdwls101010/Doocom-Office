@@ -9,8 +9,8 @@ use crate::{
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     paragraph::{
-        Breaks, Control, ControlKind, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, List, ListRole, NO_BREAK_SPACE, OBJECT,
-        Paragraph, TAB, Tab,
+        Breaks, Control, ControlKind, DEEPEST, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, List, ListRole, NO_BREAK_SPACE,
+        OBJECT, Paragraph, TAB, Tab,
     },
     source_token::{SourceToken, SourceTokens},
     stored_layout::Line,
@@ -95,6 +95,8 @@ pub struct Reading<'a> {
     pub ranges: &'a mut Ranges,
     /// 아직 끝나지 않은 필드의 시작. 필드는 문단을 넘기도 한다.
     pub fields: Vec<SourceToken>,
+    /// 지금 컨트롤 안으로 몇 겹 들어와 있는가
+    pub depth: usize,
     pub limit: &'a mut usize,
 }
 
@@ -253,6 +255,13 @@ fn lists(
         return Ok(vec![]);
     }
     let records = control.records;
+    if reading.depth >= DEEPEST {
+        return Err(ReadError::Damaged("글이 너무 깊이 들어 있다".into()));
+    }
+    // 이 표의 레코드. 칸 안에 든 표의 레코드는 수준이 더 깊다.
+    let own_table = records
+        .iter()
+        .position(|record| record.tag == TABLE && record.level == records[0].level + 1);
     let mut found = vec![];
     let mut at = 1;
     while let Some(header) = records.get(at) {
@@ -270,10 +279,8 @@ fn lists(
             continue;
         }
         let captioned = match id {
-            // 표의 캡션은 표 레코드보다 앞에 있고 칸은 뒤에 있다. 칸 안에 든 표의 레코드는 수준이 더 깊다.
-            b"tbl " => records[at..]
-                .iter()
-                .any(|next| next.tag == TABLE && next.level == header.level),
+            // 표의 캡션은 표 레코드보다 앞에 있고 칸은 뒤에 있다.
+            b"tbl " => own_table.is_some_and(|table| at <= table),
             // 개체의 캡션은 컨트롤 바로 아래에, 글상자의 글은 개체 요소 아래에 있다.
             b"gso " | b"eqed" => header.level == records[0].level + 1,
             _ => false,
@@ -292,7 +299,8 @@ fn lists(
     }
     // 칸과 글상자를 앞에, 캡션을 맨 뒤에 둔다. 캡션이 있고 없음에 칸의 순번이 밀리지 않는다.
     found.sort_by_key(|(_, role, ..)| *role == ListRole::Caption);
-    let read = |(header, role, body, bodies): (&Record, ListRole, &[Record], Vec<&[Record]>)| {
+    type Found<'a> = (&'a Record, ListRole, &'a [Record], Vec<&'a [Record]>);
+    let read = |(header, role, body, bodies): Found<'_>, reading: &mut Reading| {
         let paragraphs = read_list(stream, &bodies, reading)?;
         Ok(ListSource {
             header: header.data.clone(),
@@ -301,7 +309,10 @@ fn lists(
             list: List { role, paragraphs },
         })
     };
-    found.into_iter().map(read).collect()
+    reading.depth += 1;
+    let lists = found.into_iter().map(|own| read(own, reading)).collect();
+    reading.depth -= 1;
+    lists
 }
 
 /// `records`의 처음은 문단 머리이고 나머지는 그 하위 레코드다. `stream`은 구역 전체다.
@@ -443,9 +454,10 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
         };
         let id = control_id(own, records.as_ref().map(|control| control.data));
         let token = reading.tokens.issue();
-        let sources = records
-            .as_ref()
-            .map_or(vec![], |control| lists_or_nothing(stream, control, &id, reading));
+        let sources = match &records {
+            Some(control) => lists_or_nothing(stream, control, &id, reading)?,
+            None => vec![],
+        };
         let lists = sources.iter().map(|source| source.list.clone()).collect();
         let source = InlineSource {
             units: own.to_vec(),
@@ -507,17 +519,27 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
     })
 }
 
-/// 안의 글을 읽지 못하는 컨트롤은 속을 모르는 것으로 둔다. 표 하나가 깨졌다고 문서를 못 여는 것보다 낫고, 원본 조각은 저장할 때 그대로 남는다.
-fn lists_or_nothing(stream: &[u8], control: &ControlRecords, id: &[u8], reading: &mut Reading) -> Vec<ListSource> {
+/// 안의 글을 읽지 못하는 컨트롤은 속을 모르는 것으로 둔다. 표 하나가 깨졌다고 문서를 못 여는 것보다 낫고, 원본 조각은 저장할 때 그대로 남는다. 문서 전체의 한도를 넘은 것은 깨진 표와 달라서 오류다.
+fn lists_or_nothing(
+    stream: &[u8],
+    control: &ControlRecords,
+    id: &[u8],
+    reading: &mut Reading,
+) -> Result<Vec<ListSource>, ReadError> {
     let first = reading.tokens.issue();
-    let ranges = reading.ranges.len();
+    let (ranges, depth) = (reading.ranges.len(), reading.depth);
     let fields = reading.fields.clone();
-    lists(stream, control, id, reading).unwrap_or_else(|_| {
-        reading.paragraphs.retain(|token, _| *token < first);
-        reading.inlines.retain(|token, _| *token < first);
-        reading.ranges.truncate(ranges);
-        reading.fields = fields;
-        vec![]
+    lists(stream, control, id, reading).or_else(|error| {
+        if *reading.limit == 0 {
+            return Err(error);
+        }
+        for token in reading.tokens.since(first) {
+            reading.paragraphs.remove(&token);
+            reading.inlines.remove(&token);
+        }
+        reading.ranges.truncate(ranges, reading.tokens.since(first));
+        (reading.fields, reading.depth) = (fields, depth);
+        Ok(vec![])
     })
 }
 

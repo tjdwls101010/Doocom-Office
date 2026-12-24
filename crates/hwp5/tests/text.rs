@@ -1455,3 +1455,82 @@ fn 칸_안의_표가_바깥_칸을_캡션으로_만들지_않는다() {
         [(ListRole::Cell, "처음".to_owned()), (ListRole::Cell, String::new())]
     );
 }
+
+fn deep_tables(depth: u32) -> Vec<u8> {
+    fn inside(level: u32, left: u32) -> Vec<u8> {
+        if left == 0 {
+            return cell_paragraph(level, "바닥", true, &[], &[]);
+        }
+        let table = [
+            record(71, level + 1, b" lbt"),
+            record(77, level + 2, &[0; 8]),
+            record(72, level + 2, &[1, 0, 0, 0, 0, 0]),
+            inside(level + 2, left - 1),
+        ]
+        .concat();
+        cell_paragraph(level, "", true, &table, &control(11, b"tbl "))
+    }
+    inside(0, depth)
+}
+
+/// 수백 겹의 표가 든 파일이 스택을 넘쳤다. 한도보다 깊은 것은 속을 모르는 것으로 두고 원본대로 저장한다.
+#[test]
+fn 너무_깊은_표가_스택을_넘치게_하지_않는다() {
+    let small_stack = std::thread::Builder::new().stack_size(512 << 10);
+    let run = small_stack.spawn(|| {
+        let opened = open(&[deep_tables(400)]);
+        assert_eq!(opened.document.every_paragraph().count(), 51);
+        let (saved, report) = save(&opened, &opened.document, &SettledLayout::default());
+        assert_eq!((section_of(&saved), report.lost), (deep_tables(400), vec![]));
+    });
+    run.unwrap().join().unwrap();
+}
+
+#[test]
+fn 한도보다_깊이_넣은_문서는_저장하지_않는다() {
+    let opened = open(&[deep_tables(30)]);
+    let mut document = opened.document.clone();
+    let whole = opened.document.sections[0].paragraphs[0].clone();
+    edit(&mut document, 0, |p| {
+        inside(p, &[(0, 0, 0); 30], &mut |own, _| own.push(whole.clone()))
+    });
+    let result = write(
+        &document,
+        &SettledLayout::default(),
+        Some(&opened.source),
+        Some(&opened.inventory),
+    );
+    assert!(matches!(result, Err(WriteError::TooDeep)));
+}
+
+#[test]
+fn 칸의_글을_모두_비우면_잃었다고_말한다() {
+    let cell = cell_paragraph(2, "하나", true, &[], &[]);
+    let opened = open(&[nested(&[cell], "깊은 글")]);
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| inside(p, &[(0, 0, 0)], &mut |own, _| own.clear()));
+    let (_, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, ["구역 1 문단 1: 1번째 글을 비운 것"]);
+}
+
+/// 형광펜 가운데서 문단을 나누고 그 사이에 고치지 않은 문단을 두면, 사이의 문단은 원본을 복사하느라 형광펜을 잃었다.
+#[test]
+fn 영역이_지나가는_고치지_않은_문단에도_영역을_적는다() {
+    let highlighted = marked(&ended("가나다라"), 0, &[[1, 3, 7]]);
+    let opened = open(&[highlighted, simple(&ended("사이"))]);
+    let mut document = opened.document.clone();
+    let own = paragraphs(&mut document);
+    // 시작 표시가 한 자리를 차지한다: 가, 시작, 나 | 다, 끝, 라
+    let tail = Arc::make_mut(&mut own[0]).split_off(3);
+    own.push(Arc::new(tail));
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, Vec::<String>::new());
+    let again = read(&saved).unwrap().document;
+    let marks = |index: usize| {
+        paragraph(&again, index)
+            .controls()
+            .filter(|(_, c)| c.kind == ControlKind::Mark)
+            .count()
+    };
+    assert_eq!([marks(0), marks(1), marks(2)], [2, 2, 2]);
+}

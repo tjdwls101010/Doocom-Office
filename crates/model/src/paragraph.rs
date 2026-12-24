@@ -17,6 +17,9 @@ pub const FIXED_SPACE: u16 = 0x2007;
 /// 줄 끝에서만 보이는 하이픈
 pub const HYPHEN: u16 = 0xAD;
 
+/// 컨트롤 안에 컨트롤이 들 수 있는 겹의 한도. 한글 문서에서 본 가장 깊은 것은 6겹이다. 깨진 파일이나 표를 자기 안에 거듭 붙여 넣은 문서가 스택을 넘치게 하지 못하게 읽는 쪽과 쓰는 쪽이 함께 지킨다.
+pub const DEEPEST: usize = 50;
+
 /// 문단 하나. 글자는 UTF-16 단위로 세고, 컨트롤과 탭도 한 자리를 차지한다.
 ///
 /// 글자 속의 `OBJECT`와 `TAB`은 `inlines`와 나온 순서대로 하나씩 짝이 맞는다. 이 짝은 이 타입의 메서드만 바꾼다.
@@ -179,6 +182,19 @@ impl Paragraph {
         if let Some(Inline::Control(control)) = self.inlines.get_mut(at) {
             change(Arc::make_mut(control));
         }
+    }
+
+    /// 안에 든 글이 몇 겹인가. 없으면 0이다. `DEEPEST`를 넘으면 더 세지 않는다.
+    pub fn nesting(&self) -> usize {
+        fn count(paragraph: &Paragraph, room: usize) -> usize {
+            if room == 0 {
+                return 0;
+            }
+            let lists = paragraph.controls().flat_map(|(_, control)| &control.lists);
+            let inside = lists.flat_map(|list| &list.paragraphs);
+            inside.map(|p| 1 + count(p, room - 1)).max().unwrap_or(0)
+        }
+        count(self, DEEPEST + 1)
     }
 
     /// 컨트롤과 그것이 놓인 글자 자리

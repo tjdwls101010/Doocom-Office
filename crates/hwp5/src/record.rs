@@ -64,10 +64,11 @@ pub fn parse(name: &str, bytes: &[u8], limit: &mut usize) -> Result<Vec<Record>,
 }
 
 pub fn spend(limit: &mut usize, count: usize) -> Result<(), ReadError> {
-    *limit = limit
-        .checked_sub(count)
-        .ok_or_else(|| ReadError::Damaged("내용이 너무 많다".into()))?;
-    Ok(())
+    // 한도를 넘은 뒤에는 아무것도 더 읽지 못한다. 깨진 표를 건너뛰는 쪽도 이것으로 한도를 넘은 것을 안다.
+    let left = limit.checked_sub(count);
+    *limit = left.unwrap_or(0);
+    left.map(|_| ())
+        .ok_or_else(|| ReadError::Damaged("내용이 너무 많다".into()))
 }
 
 /// 레코드들의 수준을 `delta`만큼 옮겨 적는다. 표 안에 있던 조각을 표 밖으로 옮기면 수준이 달라진다.

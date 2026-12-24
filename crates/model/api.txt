@@ -1,3 +1,4 @@
+const paragraph::DEEPEST
 const paragraph::FIXED_SPACE
 const paragraph::HYPHEN
 const paragraph::LINE_BREAK
@@ -49,6 +50,7 @@ fn paragraph::Paragraph::inside
 fn paragraph::Paragraph::is_boundary
 fn paragraph::Paragraph::is_empty
 fn paragraph::Paragraph::len
+fn paragraph::Paragraph::nesting
 fn paragraph::Paragraph::new
 fn paragraph::Paragraph::plain_text
 fn paragraph::Paragraph::remove
@@ -79,6 +81,7 @@ fn save::place
 fn save::without_images
 fn source_token::SourceTokens::issue
 fn source_token::SourceTokens::new
+fn source_token::SourceTokens::since
 fn step::Step::map
 fn step::Step::path
 fn step::map_through

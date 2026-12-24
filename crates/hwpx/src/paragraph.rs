@@ -2,8 +2,8 @@ use crate::xml::{Element, Node, escape_text, other_attributes, with_attribute};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     paragraph::{
-        Breaks, Control, ControlKind, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, List, ListRole, NO_BREAK_SPACE, OBJECT,
-        Paragraph, TAB, Tab,
+        Breaks, Control, ControlKind, DEEPEST, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, List, ListRole, NO_BREAK_SPACE,
+        OBJECT, Paragraph, TAB, Tab,
     },
     source_token::{SourceToken, SourceTokens},
     stored_layout::Line,
@@ -58,6 +58,8 @@ pub struct Reading<'a> {
     pub inlines: InlineSources,
     /// 문단 뒤에서 다음 문단까지 있던 것. 한글은 붙여 쓰지만 다른 프로그램은 줄을 바꾸기도 한다.
     pub gaps: HashMap<SourceToken, String>,
+    /// 지금 컨트롤 안으로 몇 겹 들어와 있는가
+    pub depth: usize,
 }
 
 /// 컨트롤이 `run` 안에서 놓이는 자리
@@ -191,6 +193,10 @@ impl Building<'_, '_> {
 
     /// 요소 안의 `subList`들. 더 안쪽의 것은 그 문단이 읽는다.
     fn lists(&mut self, element: &Element) -> Vec<ListSource> {
+        // 너무 깊은 것은 속을 모르는 것으로 둔다. 원본 조각은 저장할 때 그대로 남는다.
+        if self.reading.depth >= DEEPEST {
+            return vec![];
+        }
         let mut found = vec![];
         let mut pending = vec![element];
         while let Some(parent) = pending.pop() {
@@ -207,14 +213,17 @@ impl Building<'_, '_> {
         }
         // 칸과 글상자를 앞에, 캡션을 맨 뒤에 둔다. 캡션이 있고 없음에 칸의 순번이 밀리지 않는다.
         found.sort_by_key(|(body, role, _)| (*role == ListRole::Caption, body.start));
-        let read = |(body, role, own): (Range<usize>, ListRole, Vec<&Element>)| {
-            let paragraphs = read_list(&own, self.reading);
+        let read = |(body, role, own): (Range<usize>, ListRole, Vec<&Element>), reading: &mut Reading| {
+            let paragraphs = read_list(&own, reading);
             ListSource {
                 body,
                 list: List { role, paragraphs },
             }
         };
-        found.into_iter().map(read).collect()
+        self.reading.depth += 1;
+        let lists = found.into_iter().map(|own| read(own, self.reading)).collect();
+        self.reading.depth -= 1;
+        lists
     }
 
     fn control(&mut self, element: &Element, place: Place) {
@@ -534,6 +543,12 @@ impl InlineSource {
 /// 시작했지만 아직 끝나지 않은 영역들의 이름표와 자리와 속성. 영역 가운데서 문단을 나누면 다음 문단으로 이어진다.
 #[derive(Default)]
 pub struct OpenSpans(Vec<(SourceToken, Place, String)>);
+
+impl OpenSpans {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
 
 /// `run`과 `t`를 필요할 때만 열고 닫는다. 열려 있는 영역의 속성이 달라지면 새로 연다.
 struct Runs<'a> {

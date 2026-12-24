@@ -657,3 +657,41 @@ fn 안쪽_글의_줄_배치도_저장한다() {
         section(&[NESTED, SECOND]).matches("lineseg ").count() + 1
     );
 }
+
+#[test]
+fn 칸을_비우거나_목록을_없애면_잃었다고_말한다() {
+    let opened = open(&[NESTED, SECOND]);
+    let lost = |change: &dyn Fn(&mut doocom_model::paragraph::Control)| {
+        let mut document = opened.document.clone();
+        edit(&mut document, 0, |p| p.with_control(0, |control| change(control)));
+        save(&opened, &document, &SettledLayout::default()).1.lost
+    };
+    assert_eq!(
+        lost(&|control| control.lists[1].paragraphs.clear()),
+        ["구역 1 문단 1: 2번째 글을 비운 것"]
+    );
+    assert_eq!(
+        lost(&|control| control.lists.clear()),
+        ["구역 1 문단 1: 안의 글 목록이 늘거나 줄어든 컨트롤"]
+    );
+}
+
+/// 속성이 붙은 글(변경 추적 번호 등) 가운데서 문단을 나누고 그 사이에 고치지 않은 문단을 둔 것
+#[test]
+fn 속성이_지나가는_고치지_않은_문단에도_속성을_적는다() {
+    let styled = SECOND.replace(
+        r#"<hp:run charPrIDRef="0">"#,
+        r#"<hp:run charPrIDRef="0" charTcId="4">"#,
+    );
+    let opened = open(&[&styled, SECOND]);
+    let mut document = opened.document.clone();
+    let own = &mut Arc::make_mut(&mut document.sections[0]).paragraphs;
+    let tail = Arc::make_mut(&mut own[0]).split_off(3);
+    own.push(Arc::new(tail));
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, Vec::<String>::new());
+    assert_eq!(
+        part(&saved, "Contents/section0.xml").matches(r#"charTcId="4""#).count(),
+        3
+    );
+}
