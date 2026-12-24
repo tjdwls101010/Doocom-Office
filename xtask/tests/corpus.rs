@@ -110,6 +110,11 @@ fn stream(file: &[u8], path: &str) -> Vec<u8> {
 
 /// 쪽마다 (y, 글) 줄들을 적은 PDF. 글꼴 이름의 공백을 그대로 적는 것은 한글이 만든 PDF에 실제로 있는 문법 위반이다.
 fn pdf(producer: &str, pages: &[&[(u32, &str)]]) -> Vec<u8> {
+    pdf_in("/HCI Poppy", "", producer, pages)
+}
+
+/// `font`는 글꼴의 이름이고 `meanings`는 글자마다의 뜻을 적은 `ToUnicode`의 짝들이다.
+fn pdf_in(font: &str, meanings: &str, producer: &str, pages: &[&[(u32, &str)]]) -> Vec<u8> {
     let kids: String = (0..pages.len()).map(|i| format!("{} 0 R ", 10 + i * 2)).collect();
     let mut objects = vec![
         (1, "<</Type/Catalog/Pages 2 0 R>>".to_owned()),
@@ -123,12 +128,18 @@ fn pdf(producer: &str, pages: &[&[(u32, &str)]]) -> Vec<u8> {
         (
             3,
             format!(
-                "<</Type/Font/Subtype/Type1/BaseFont /HCI Poppy /Encoding /WinAnsiEncoding/FirstChar 32/LastChar 255/Widths[{}]>>",
-                "600 ".repeat(224)
+                "<</Type/Font/Subtype/Type1/BaseFont {font} /Encoding /WinAnsiEncoding/FirstChar 32/LastChar 255/Widths[{}]{}>>",
+                "600 ".repeat(224),
+                if meanings.is_empty() { "" } else { "/ToUnicode 5 0 R" }
             ),
         ),
         (4, format!("<</Producer({producer})>>")),
     ];
+    let map = format!(
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <00> <FF> endcodespacerange {} beginbfchar {meanings} endbfchar endcmap end end",
+        meanings.split_whitespace().count() / 2
+    );
+    objects.push((5, format!("<</Length {}>>stream\n{map}\nendstream", map.len())));
     for (i, lines) in pages.iter().enumerate() {
         let text: String = lines
             .iter()
@@ -449,6 +460,24 @@ fn 기호_글꼴의_글자와_원화_표시와_옛한글_낱자는_표기만_다
     let doc = &c.score(ANSWER_LAYOUT_ONLY)["documents"][0];
     assert_eq!(doc["layout"]["text_pages_right"], 1);
     assert_eq!(doc["layout"]["lines_right"], 1);
+}
+
+#[test]
+fn 한글의_수식_글꼴이_전용_코드로_적은_글자를_읽는다() {
+    let c = Corpus::new();
+    c.write("samples/doc.hwpx", &hwpx(&[]));
+    // A는 y, B는 =, C는 2, D는 α의 전용 코드이고 E는 글자가 아닌 분수선이다.
+    let meanings = "<41> <E0FD> <42> <E047> <43> <E035> <44> <E09D> <45> <E06D>";
+    let own = json!({"open_ms": 1.0, "pages": [glyphs(&[(700, "y=2α")])]});
+    c.write("out.json", own.to_string().as_bytes());
+    let right = |font: &str| {
+        let truth = pdf_in(font, meanings, "Hancom PDF 1.3.0.550", &[&[(700, "ABCDE")]]);
+        c.write("pdf/doc-2024.pdf", &truth);
+        c.score(ANSWER_LAYOUT_ONLY)["documents"][0]["layout"]["text_pages_right"].clone()
+    };
+    assert_eq!(right("/ABCDEF+HYhwpEQ"), 1);
+    // 다른 글꼴의 같은 코드는 뜻을 모른다.
+    assert_eq!(right("/ABCDEF+Other"), 0);
 }
 
 #[test]
