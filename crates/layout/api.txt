@@ -1,3 +1,4 @@
+enum Mark { Item, Glyph, Picture, Backdrop, Embedded, Equation }
 fn Layouter::break_paragraph
 fn Layouter::fonts
 fn Layouter::layout
@@ -7,6 +8,7 @@ fn Page::frames
 fn Page::glyphs
 fn Page::lines
 fn Page::objects
+fn Page::scene
 fn Page::setup
 fn Page::top_of
 fn PageLine::wraps
@@ -17,8 +19,11 @@ fn Pages::iter
 fn Pages::line_of
 fn Pages::settled
 struct Area { page, x, top, width, height }
+struct BackdropMark { image, opacity, mode, outline, area }
 struct Caret { page, x, top, height }
 struct Composing { at, text, shape }
+struct EmbeddedMark { resource, chart, place, width, height }
+struct EquationMark { equation, area }
 struct Frame { left, top, width, height }
 struct Glyph { character, drawing, x, y, size, stretch, bold, italic, color }
 struct Layouter
@@ -26,4 +31,5 @@ struct Page
 struct PageLine { frame, path, paragraph, line, end, first, last }
 struct PageObject { owner, control, area, cells }
 struct Pages
+struct PictureMark { image, opacity, crop, place }
 struct Spot { position, line_end }

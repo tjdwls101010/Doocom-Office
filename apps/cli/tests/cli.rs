@@ -311,8 +311,8 @@ fn 쪽을_그림과_pdf로_만든다() {
     let f = Folder::new();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/typing.hwpx");
     fs::copy(fixture, f.path("b.hwpx")).unwrap();
-    // `a.hwpx`에는 종이의 크기가 없다.
-    assert_eq!(f.doocom(&["render", "a.hwpx", "--out", "그림"], "").0, 1);
+    // `a.hwpx`에는 종이의 크기가 없다. 한글처럼 A4로 본다.
+    assert_eq!(f.doocom(&["render", "a.hwpx", "--out", "그림"], "").0, 0);
     let (code, made) = f.doocom(
         &["render", "b.hwpx", "--pages", "1", "--out", "그림", "--dpi", "72"],
         "",

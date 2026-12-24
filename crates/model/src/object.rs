@@ -387,14 +387,7 @@ impl Matrix {
     fn compose(outermost_first: impl IntoIterator<Item = Matrix>) -> Option<Matrix> {
         let mut matrices = outermost_first.into_iter();
         matrices.try_fold(Matrix::default(), |Matrix(outer), Matrix(inner)| {
-            Matrix::new(Transform {
-                a: outer.a * inner.a + outer.c * inner.b,
-                b: outer.b * inner.a + outer.d * inner.b,
-                c: outer.a * inner.c + outer.c * inner.d,
-                d: outer.b * inner.c + outer.d * inner.d,
-                tx: outer.a * inner.tx + outer.c * inner.ty + outer.tx,
-                ty: outer.b * inner.tx + outer.d * inner.ty + outer.ty,
-            })
+            Matrix::new(outer.after(&inner))
         })
     }
 

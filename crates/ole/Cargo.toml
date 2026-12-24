@@ -1,0 +1,13 @@
+[package]
+name = "doocom-ole"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# hwp 파일도 같은 꾸러미 형식이라 hwp5가 이미 쓰는 것과 같은 판이다.
+cfb = "0.14"
+
+[lints]
+workspace = true

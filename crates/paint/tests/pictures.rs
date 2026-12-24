@@ -1,0 +1,276 @@
+//! 문서에 든 그림이 바른 자리, 방향, 부분으로 그려지는지 점의 색으로 본다. 기대하는 색은 그림에 적은 색이다.
+
+#![cfg(target_os = "macos")]
+#![allow(clippy::unwrap_used)]
+
+use doocom_fonts::Fonts;
+use doocom_geom::unit::HwpUnit;
+use doocom_layout::Layouter;
+use doocom_model::{
+    document::{Document, PageSetup, Section},
+    frame::{Area, Extent, Frame, Position, TextWrap},
+    object::{Crop, Object, Picture, Point, Shape, ShapeKind, Size},
+    paragraph::{Control, ControlKind, Inline, Paragraph},
+    resource::{Resource, ResourceData},
+    source_token::SourceToken,
+    stored_layout::StoredLayout,
+    style::*,
+};
+use doocom_paint::{Painter, Resources};
+use objc2_core_foundation::CGAffineTransform;
+use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo};
+use std::sync::Arc;
+
+/// 한 변이 100점인 화면이 쪽 하나다. HWPUNIT 100이 한 점이다.
+const SIDE: usize = 100;
+
+const RED: [u8; 3] = [255, 0, 0];
+const GREEN: [u8; 3] = [0, 255, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+const WHITE: [u8; 3] = [255; 3];
+
+/// 왼쪽 위 빨강, 오른쪽 위 초록, 왼쪽 아래 파랑, 오른쪽 아래 검정인 2×2 그림(BMP). 줄은 아래에서 위로 적고 색은 파랑이 먼저다.
+fn four_colors() -> Vec<u8> {
+    let mut out = b"BM".to_vec();
+    out.extend(70u32.to_le_bytes());
+    out.extend([0; 4]);
+    out.extend(54u32.to_le_bytes());
+    out.extend(40u32.to_le_bytes());
+    out.extend(2i32.to_le_bytes());
+    out.extend(2i32.to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend(24u16.to_le_bytes());
+    out.extend([0; 24]);
+    out.extend([255, 0, 0, 0, 0, 0, 0, 0]);
+    out.extend([0, 0, 255, 0, 255, 0, 0, 0]);
+    out
+}
+
+struct One(ResourceData);
+
+impl Resources for One {
+    fn data(&self, id: ResourceId) -> Option<&ResourceData> {
+        (id == ResourceId(1)).then_some(&self.0)
+    }
+
+    fn stored(&self, _: SourceToken) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+fn image() -> Image {
+    Image {
+        resource: ResourceId(1),
+        brightness: 0,
+        contrast: 0,
+        effect: ImageEffect::Original,
+    }
+}
+
+fn point(x: i32, y: i32) -> Point {
+    Point {
+        x: HwpUnit(x),
+        y: HwpUnit(y),
+    }
+}
+
+/// 쪽의 왼쪽 위에 놓인 한 변 8000의 도형을 그린 뒤 점의 색을 돌려주는 함수
+fn drawn(shape: Shape, data: ResourceData) -> impl Fn(usize, usize) -> [u8; 3] {
+    drawn_by(&mut Painter::new(&Fonts::installed().unwrap()), shape, data)
+}
+
+fn drawn_by(painter: &mut Painter, shape: Shape, data: ResourceData) -> impl Fn(usize, usize) -> [u8; 3] + use<> {
+    let side = Extent::Length(HwpUnit(8000));
+    let corner = Position {
+        area: Area::Paper,
+        ..Position::default()
+    };
+    let control = Control {
+        kind: ControlKind::Shape,
+        pair: None,
+        source: None,
+        lists: vec![],
+        table: None,
+        frame: Some(Box::new(Frame {
+            width: side,
+            height: side,
+            wrap: TextWrap::InFrontOfText,
+            horizontal: corner,
+            vertical: corner,
+            ..Frame::default()
+        })),
+        object: Some(Box::new(Object::Shape(shape))),
+        setting: None,
+    };
+    let mut paragraph = Paragraph::new(ParaShapeId(0), StyleId(0), CharShapeId(0));
+    paragraph.insert_inline(0, Inline::Control(Arc::new(control)), None);
+    let section = Section {
+        page: PageSetup {
+            width: HwpUnit(10_000),
+            height: HwpUnit(10_000),
+            ..PageSetup::default()
+        },
+        outline: None,
+        setup: Default::default(),
+        paragraphs: vec![Arc::new(paragraph)],
+        source: None,
+    };
+    let document = Document {
+        sections: vec![Arc::new(section)],
+        resources: Arc::new(
+            vec![Resource {
+                extension: "bmp".into(),
+                data: data.clone(),
+            }]
+            .into(),
+        ),
+        ..Document::default()
+    };
+    let fonts = Fonts::installed().unwrap();
+    let pages = Layouter::new(StoredLayout::default(), fonts).layout(&document, None);
+    let mut pixels = vec![255u8; SIDE * SIDE * 4];
+    let space = CGColorSpace::new_device_rgb().unwrap();
+    let info = CGImageAlphaInfo::PremultipliedLast.0;
+    // SAFETY: 줄마다 `SIDE * 4`바이트씩 `SIDE`줄이 있고, 그리는 동안 `pixels`는 살아 있다.
+    let context =
+        unsafe { CGBitmapContextCreate(pixels.as_mut_ptr().cast(), SIDE, SIDE, 8, SIDE * 4, Some(&space), info) };
+    let context = context.unwrap();
+    let down = CGAffineTransform {
+        a: 1.0,
+        b: 0.0,
+        c: 0.0,
+        d: -1.0,
+        tx: 0.0,
+        ty: SIDE as f64,
+    };
+    CGContext::concat_ctm(Some(&context), down);
+    let page = pages.iter().next().unwrap();
+    painter.draw(&context, page, &One(data));
+    drop(context);
+    move |x, y| {
+        let at = (y * SIDE + x) * 4;
+        [pixels[at], pixels[at + 1], pixels[at + 2]]
+    }
+}
+
+fn new_picture() -> ResourceData {
+    ResourceData::New(four_colors().into())
+}
+
+fn picture(change: impl FnOnce(&mut Picture)) -> Shape {
+    let mut own = Picture {
+        image: Some(image()),
+        corners: [point(0, 0), point(8000, 0), point(8000, 8000), point(0, 8000)],
+        ..Picture::default()
+    };
+    change(&mut own);
+    Shape {
+        kind: ShapeKind::Picture(Box::new(own)),
+        original: Size {
+            width: HwpUnit(8000),
+            height: HwpUnit(8000),
+        },
+        ..Shape::default()
+    }
+}
+
+#[test]
+fn 그림은_바로_서서_제_네모를_채운다() {
+    let at = drawn(picture(|_| {}), new_picture());
+    // 점을 늘이며 섞는 가운데를 피해 귀퉁이를 본다.
+    assert_eq!((at(5, 5), at(75, 5), at(5, 75)), (RED, GREEN, BLUE));
+    assert_eq!((at(75, 75), at(90, 90)), ([0; 3], WHITE));
+}
+
+#[test]
+fn 자른_부분만_네모에_늘여_보인다() {
+    // 원본의 크기가 적혀 있지 않으면 한 화소가 75다. 아래 줄만 남긴다.
+    let bottom = Crop::new(HwpUnit(0), HwpUnit(75), HwpUnit(150), HwpUnit(150));
+    let at = drawn(picture(|own| own.crop = bottom), new_picture());
+    assert_eq!((at(5, 70), at(75, 70), at(5, 90)), (BLUE, [0; 3], WHITE));
+}
+
+#[test]
+fn 회색조와_투명도를_입힌다() {
+    let gray = drawn(
+        picture(|own| own.image.as_mut().unwrap().effect = ImageEffect::Grayscale),
+        new_picture(),
+    );
+    let [r, g, b] = gray(5, 5);
+    // 빨강의 밝기는 255의 약 30%다.
+    assert!(r == g && g == b && (70..=84).contains(&r), "{r} {g} {b}");
+    let faint = drawn(picture(|own| own.alpha = 128), new_picture());
+    let [r, g, _] = faint(5, 5);
+    assert!(r == 255 && (125..=131).contains(&g), "{r} {g}");
+}
+
+#[test]
+fn 되돌리기_뒤에_번호가_같아도_새_그림을_그린다() {
+    // 같은 번호에 다른 내용이 오는 것은 그림을 넣고, 되돌리고, 다른 그림을 넣을 때다.
+    let mut other = four_colors();
+    other[54..].fill(0);
+    let mut painter = Painter::new(&Fonts::installed().unwrap());
+    let first = drawn_by(&mut painter, picture(|_| {}), new_picture());
+    let second = drawn_by(&mut painter, picture(|_| {}), ResourceData::New(other.into()));
+    assert_eq!((first(5, 5), second(5, 5)), (RED, [0; 3]));
+}
+
+#[test]
+fn 찾지_못한_그림은_빈_네모로_보인다() {
+    for data in [
+        ResourceData::Missing,
+        ResourceData::Linked("/etc/passwd".into()),
+        ResourceData::New(b"??".to_vec().into()),
+    ] {
+        let at = drawn(picture(|_| {}), data);
+        assert_ne!(at(40, 40), WHITE, "가운데를 지나는 대각선");
+        assert_eq!(at(40, 10), WHITE);
+    }
+}
+
+fn filled(mode: u8) -> Shape {
+    Shape {
+        kind: ShapeKind::Rectangle {
+            corners: [point(0, 0), point(8000, 0), point(8000, 8000), point(0, 8000)],
+            roundness: 0,
+        },
+        original: Size {
+            width: HwpUnit(8000),
+            height: HwpUnit(8000),
+        },
+        fill: Fill {
+            image: Some(ImageFill {
+                image: image(),
+                alpha: 0,
+                mode,
+            }),
+            ..Fill::default()
+        },
+        ..Shape::default()
+    }
+}
+
+#[test]
+fn 면을_그림으로_채운다() {
+    // 5: 크기에 맞추기
+    let fit = drawn(filled(5), new_picture());
+    assert_eq!(
+        (fit(5, 5), fit(75, 5), fit(5, 75), fit(90, 5)),
+        (RED, GREEN, BLUE, WHITE)
+    );
+    // 11: 왼쪽 아래에 한 장. 두 화소는 150(1.5점)이라 위쪽은 빈다.
+    let corner = drawn(filled(11), new_picture());
+    assert_eq!((corner(5, 5), corner(40, 79)), (WHITE, WHITE));
+    assert_ne!(corner(0, 79), WHITE);
+    // 6: 가운데. 면보다 큰 그림은 면에 맞춰 줄어든다.
+    let center = drawn(filled(6), ResourceData::New(four_colors().into()));
+    assert_eq!(center(5, 5), WHITE);
+    assert_ne!(center(39, 39), WHITE);
+    // 0: 바둑판. 어디에도 빈 곳이 없다.
+    let tiled = drawn(filled(0), new_picture());
+    assert!((0..79).all(|at| tiled(at, at) != WHITE && tiled(at, 78 - at) != WHITE));
+    // 1: 위쪽 한 줄만
+    let top = drawn(filled(1), new_picture());
+    assert_ne!(top(60, 0), WHITE);
+    assert_eq!(top(60, 40), WHITE);
+}

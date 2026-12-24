@@ -1,4 +1,8 @@
-use crate::drawing::Images;
+use crate::{
+    drawing::Images,
+    marks::Composed,
+    resources::{Cache, Resources},
+};
 use doocom_fonts::{Drawing, FileId, FontFile, Fonts};
 use doocom_geom::drawing::Paint;
 use doocom_layout::{Glyph, Page};
@@ -6,15 +10,17 @@ use objc2_core_foundation::{
     CFData, CFRetained, CFString, CFURL, CFURLPathStyle, CGAffineTransform, CGPoint, CGRect, CGSize,
 };
 use objc2_core_graphics::{CGContext, CGDataProvider, CGFont, CGTextDrawingMode};
-use objc2_core_text::{CTFont, CTFontDescriptor, CTFontManagerCreateFontDescriptorsFromURL, kCTFontNameAttribute};
+use objc2_core_text::{
+    CTFont, CTFontDescriptor, CTFontManagerCreateFontDescriptorsFromURL, CTFontOrientation, kCTFontNameAttribute,
+};
 use std::{collections::HashMap, ptr::NonNull};
 
 /// HWPUNIT(1/7200인치)에서 포인트(1/72인치)로
 pub(crate) const POINTS: f64 = 0.01;
-/// 굵은 글꼴이 따로 없을 때 테두리를 덧그려 굵게 만든다. 글자 크기에 대한 비율이다.
-const FAKE_BOLD: f64 = 0.035;
-/// 기울임꼴이 따로 없을 때 눕히는 정도. 약 12도다.
-const FAKE_ITALIC: f64 = 0.21;
+/// 굵은 글꼴이 따로 없을 때 테두리를 덧그려 굵게 만든다. 글자 크기에 대한 비율이고, 한글 PDF의 글자 916곳이 모두 이 값이다.
+const FAKE_BOLD: f64 = 0.02;
+/// 기울임꼴이 따로 없을 때 눕히는 정도. 한글 PDF의 글자 164곳이 모두 이 값이다(약 18도).
+const FAKE_ITALIC: f64 = 0.333;
 
 /// 그릴 글자 하나. 길이의 단위는 포인트다.
 pub(crate) struct Look {
@@ -34,6 +40,10 @@ pub(crate) struct Look {
 pub struct Painter {
     pub(crate) fonts: Fonts,
     pub(crate) images: Images,
+    pub(crate) resources: Cache,
+    pub(crate) composed: Composed,
+    /// 글리프마다 기준선 위와 아래의 잉크(글자 크기에 대한 비율)
+    inks: HashMap<(FileId, u16), Option<(f64, f64)>>,
     /// 열지 못한 파일도 기억한다.
     opened: HashMap<FileId, Option<Source>>,
     /// 파일과 크기(1/100pt)마다의 글꼴
@@ -45,21 +55,48 @@ impl Painter {
         Painter {
             fonts: fonts.clone(),
             images: Images::new(),
+            resources: Cache::default(),
+            composed: Composed::default(),
+            inks: HashMap::new(),
             opened: HashMap::new(),
             sized: HashMap::new(),
         }
     }
 
-    /// 쪽의 내용을 그린다. 좌표계는 쪽의 왼쪽 위가 원점이고 아래로 커지며 단위는 포인트여야 한다. 종이의 바탕은 부르는 쪽이 칠한다.
-    pub fn draw(&mut self, context: &CGContext, page: &Page) {
+    /// 쪽의 내용을 그린다. `resources`는 이 문서에 든 그림이다. 좌표계는 쪽의 왼쪽 위가 원점이고 아래로 커지며 단위는 포인트여야 한다. 종이의 바탕은 부르는 쪽이 칠한다.
+    pub fn draw(&mut self, context: &CGContext, page: &Page, resources: &dyn Resources) {
         CGContext::save_g_state(Some(context));
-        for glyph in page.glyphs() {
-            self.draw_glyph(context, &glyph);
+        for mark in &page.scene() {
+            self.mark(context, mark, resources);
         }
         CGContext::restore_g_state(Some(context));
     }
 
-    fn draw_glyph(&mut self, context: &CGContext, glyph: &Glyph) {
+    /// 글리프의 잉크가 기준선에서 위와 아래로 뻗은 정도(글자 크기에 대한 비율)
+    pub(crate) fn ink(&mut self, file: FileId, glyph: u16) -> Option<(f64, f64)> {
+        const SIZE: f64 = 100.0;
+        if let Some(known) = self.inks.get(&(file, glyph)) {
+            return *known;
+        }
+        let ink = self.font(file, SIZE).map(|font| {
+            let mut id = glyph;
+            // SAFETY: 글리프 하나와 개수 1이고, 글리프마다의 네모는 받지 않는다.
+            let area = unsafe {
+                font.bounding_rects_for_glyphs(
+                    CTFontOrientation::Default,
+                    NonNull::from(&mut id),
+                    std::ptr::null_mut(),
+                    1,
+                )
+            };
+            let top = area.origin.y + area.size.height;
+            (top.max(0.0) / SIZE, (-area.origin.y).max(0.0) / SIZE)
+        });
+        self.inks.insert((file, glyph), ink);
+        ink
+    }
+
+    pub(crate) fn glyph(&mut self, context: &CGContext, glyph: &Glyph) {
         let look = Look {
             character: glyph.character,
             drawing: glyph.drawing,
@@ -90,7 +127,7 @@ impl Painter {
         });
         let Some((id, font, already_bold)) = own else {
             // 글꼴에 없는 글자는 빈 네모로 자리를 보여 준다.
-            if !glyph.character.is_whitespace() && glyph.character != '\u{ad}' {
+            if !is_invisible(glyph.character) {
                 CGContext::set_rgb_stroke_color(Some(context), red, green, blue, 0.5);
                 let origin = CGPoint {
                     x: x + size * 0.1,
@@ -149,6 +186,12 @@ impl Painter {
         let sized = self.sized.entry(key).or_insert_with(|| source.sized(size));
         Some(sized.clone())
     }
+}
+
+/// 글꼴에 없어도 보일 것이 없는 글자: 빈칸, 줄 끝에서만 보이는 하이픈, 폭 없는 문자, 글의 방향을 바꾸는 문자
+fn is_invisible(character: char) -> bool {
+    character.is_whitespace()
+        || matches!(character, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
 }
 
 /// 크기를 정하기 전의 글꼴

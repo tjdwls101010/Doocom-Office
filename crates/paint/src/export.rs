@@ -1,6 +1,9 @@
 //! 쪽을 화면이 아닌 곳에 그린다: PNG와 PDF. 화면과 같은 코드로 그리므로 모습이 같다.
 
-use crate::painter::{POINTS, Painter};
+use crate::{
+    painter::{POINTS, Painter},
+    resources::Resources,
+};
 use doocom_layout::Page;
 use objc2_core_foundation::{
     CFData, CFDictionary, CFMutableData, CFString, CFType, CGAffineTransform, CGPoint, CGRect, CGSize,
@@ -17,7 +20,7 @@ const LONGEST: f64 = 16_384.0;
 
 impl Painter {
     /// 쪽 하나를 흰 종이 위에 그린 PNG. `dpi`는 1인치의 점 수다. 그릴 수 없는 크기의 종이면 `None`이다.
-    pub fn png(&mut self, page: &Page, dpi: f64) -> Option<Vec<u8>> {
+    pub fn png(&mut self, page: &Page, resources: &dyn Resources, dpi: f64) -> Option<Vec<u8>> {
         let paper = paper_of(page)?;
         let scale = (dpi / 72.0).min(LONGEST / paper.width.max(paper.height));
         let (width, height) = ((paper.width * scale).ceil(), (paper.height * scale).ceil());
@@ -43,12 +46,18 @@ impl Painter {
         };
         CGContext::fill_rect(Some(&context), whole);
         CGContext::concat_ctm(Some(&context), downward(scale, height));
-        self.draw(&context, page);
+        self.draw(&context, page, resources);
         encoded(&*CGBitmapContextCreateImage(Some(&context))?)
     }
 
     /// 쪽들을 차례로 담은 PDF. 글자는 고르고 찾을 수 있다. 종이의 크기는 쪽마다 다를 수 있다.
-    pub fn pdf<'a>(&mut self, pages: impl Iterator<Item = &'a Page>, title: &str, author: &str) -> Option<Vec<u8>> {
+    pub fn pdf<'a>(
+        &mut self,
+        pages: impl Iterator<Item = &'a Page>,
+        resources: &dyn Resources,
+        title: &str,
+        author: &str,
+    ) -> Option<Vec<u8>> {
         let data = CFMutableData::new(None, 0)?;
         let consumer = CGDataConsumer::with_cf_data(Some(&data))?;
         let (title, author) = (CFString::from_str(title), CFString::from_str(author));
@@ -71,7 +80,7 @@ impl Painter {
                 CGPDFContextBeginPage(Some(&context), Some(info.as_opaque()));
             }
             CGContext::concat_ctm(Some(&context), downward(1.0, paper.size.height));
-            self.draw(&context, page);
+            self.draw(&context, page, resources);
             CGPDFContextEndPage(Some(&context));
         }
         CGPDFContextClose(Some(&context));

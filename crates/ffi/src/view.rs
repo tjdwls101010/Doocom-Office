@@ -64,8 +64,9 @@ pub unsafe extern "C" fn doocom_draw_page(session: &mut DoocomSession, page: usi
         return;
     };
     guard((), || {
-        if let Some(page) = session.session.pages().iter().nth(page).cloned() {
-            session.painter.draw(context, &page);
+        let page = session.session.pages().iter().nth(page).cloned();
+        if let Some(page) = page {
+            session.painter.draw(context, &page, &session.session);
         }
     });
 }

@@ -4,8 +4,8 @@ use crate::{
     save_guard::{self, Expect, SaveError},
     session::Session,
 };
-use doocom_model::protection::Protection;
-use doocom_paint::Painter;
+use doocom_model::{protection::Protection, resource::ResourceData, source_token::SourceToken, style::ResourceId};
+use doocom_paint::{Painter, Resources};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -28,6 +28,16 @@ pub struct Exported {
     /// 1부터 센 쪽
     pub page: usize,
     pub file: PathBuf,
+}
+
+impl Resources for Session {
+    fn data(&self, id: ResourceId) -> Option<&ResourceData> {
+        self.document().resources.get(id.0).map(|own| &own.data)
+    }
+
+    fn stored(&self, token: SourceToken) -> Option<Vec<u8>> {
+        self.origin().resource(token)
+    }
 }
 
 impl Session {
@@ -56,7 +66,7 @@ impl Session {
                 continue;
             }
             let bytes = painter
-                .png(page, dpi)
+                .png(page, &*self, dpi)
                 .ok_or(ExportError::Drawing("종이의 크기가 이상하다"))?;
             let file = folder.join(format!("{name}-{page_number:03}.png"));
             write(&file, &bytes, overwrite)?;
@@ -77,7 +87,7 @@ impl Session {
         let information = self.document().information.clone();
         let mut painter = Painter::new(self.fonts());
         let own = pages.iter().map(|page| &**page);
-        let bytes = painter.pdf(own, &information.title, &information.author);
+        let bytes = painter.pdf(own, &*self, &information.title, &information.author);
         let bytes = bytes.ok_or(ExportError::Drawing("종이의 크기가 이상하다"))?;
         write(path, &bytes, overwrite)
     }

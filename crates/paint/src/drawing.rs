@@ -30,7 +30,7 @@ impl Painter {
         });
     }
 
-    fn items(&mut self, context: &CGContext, items: &[Item]) {
+    pub(crate) fn items(&mut self, context: &CGContext, items: &[Item]) {
         for item in items {
             match item {
                 Item::Path(path) => self.path(context, path),
@@ -138,7 +138,7 @@ impl Painter {
 }
 
 /// 그리는 상태를 바꾸고 되돌린다.
-fn saved(context: &CGContext, draw: impl FnOnce()) {
+pub(crate) fn saved(context: &CGContext, draw: impl FnOnce()) {
     CGContext::save_g_state(Some(context));
     draw();
     CGContext::restore_g_state(Some(context));
@@ -183,7 +183,7 @@ fn upright(context: &CGContext, area: &Rect) -> CGRect {
     }
 }
 
-fn trace(context: &CGContext, segments: &[Segment]) {
+pub(crate) fn trace(context: &CGContext, segments: &[Segment]) {
     let context = Some(context);
     CGContext::begin_path(context);
     // 옮기기 없이 시작하는 길은 첫 점에서 시작한다.
@@ -215,7 +215,7 @@ fn trace(context: &CGContext, segments: &[Segment]) {
     }
 }
 
-fn clip(context: &CGContext, rule: FillRule) {
+pub(crate) fn clip(context: &CGContext, rule: FillRule) {
     match rule {
         FillRule::NonZero => CGContext::clip(Some(context)),
         FillRule::EvenOdd => CGContext::eo_clip(Some(context)),
@@ -346,7 +346,7 @@ fn gradient_of(stops: &[(f64, Paint)]) -> Option<CFRetained<CGGradient>> {
     unsafe { CGGradient::with_color_components(space.as_deref(), colors.as_ptr(), places.as_ptr(), stops.len()) }
 }
 
-fn image_of(pixels: &Pixels) -> Option<CFRetained<CGImage>> {
+pub(crate) fn image_of(pixels: &Pixels) -> Option<CFRetained<CGImage>> {
     let (width, height) = (pixels.width as usize, pixels.height as usize);
     if width == 0 || height == 0 || pixels.data.len() < width.checked_mul(height)?.checked_mul(4)? {
         return None;

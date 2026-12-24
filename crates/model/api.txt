@@ -1,4 +1,5 @@
 const columns::Columns::MOST
+const document::PageSetup::A4
 const object::TextBox::MARGIN
 const paragraph::DEEPEST
 const paragraph::FIXED_SPACE

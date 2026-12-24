@@ -2051,3 +2051,9 @@ fn 고유_번호와_효과가_있다는_것을_읽는다() {
     };
     assert_eq!((picture.id, own.has_effects), (99, true));
 }
+
+#[test]
+fn 편집_용지가_적혀_있지_않으면_한글의_기본_용지다() {
+    let opened = setup_of(r#"<hp:secPr id=""/>"#);
+    assert_eq!(opened.document.sections[0].page, doocom_model::document::PageSetup::A4);
+}
