@@ -1,10 +1,11 @@
 use doocom_model::{
     document::Document,
-    paragraph::Paragraph,
+    paragraph::{ControlKind, Inline, Paragraph, has_inline},
     save::{Inventory, SaveReport},
     stored_layout::{SettledLayout, StoredLayout},
 };
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use thiserror::Error;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,8 +127,30 @@ pub fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
 }
 
 fn same_meaning(a: &Paragraph, b: &Paragraph) -> bool {
+    let (a, b) = (without_marks(a), without_marks(b));
+    let same = |(a, b): (&Inline, &Inline)| match (a, b) {
+        // 저장한 것을 다시 읽으면 이름표는 새로 붙는다.
+        (Inline::Control(a), Inline::Control(b)) => a.kind == b.kind,
+        (Inline::Tab(a), Inline::Tab(b)) => a == b,
+        _ => false,
+    };
     a.units() == b.units()
         && a.shapes() == b.shapes()
         && a.inlines().len() == b.inlines().len()
+        && a.inlines().iter().zip(b.inlines()).all(same)
         && (a.para_shape, a.style, a.breaks) == (b.para_shape, b.style, b.breaks)
+}
+
+/// 형광펜처럼 폭 없는 표시를 뺀 문단. hwp는 표시한 영역을 문단마다 따로 적어서, 영역 가운데서 문단을 나누면 한 쌍이던 표시가 두 쌍이 된다. 영역이 사라지지 않았는지는 표시를 아는 `hwp5`와 `hwpx`가 저장한 결과에서 센다.
+fn without_marks(paragraph: &Paragraph) -> Cow<'_, Paragraph> {
+    let is_mark = |inline: &Inline| matches!(inline, Inline::Control(c) if c.kind == ControlKind::Mark);
+    if !paragraph.inlines().iter().any(is_mark) {
+        return Cow::Borrowed(paragraph);
+    }
+    let places = (0..paragraph.len()).filter(|at| has_inline(paragraph.units()[*at]));
+    let marks = places.zip(paragraph.inlines()).filter(|(_, inline)| is_mark(inline));
+    let marks: Vec<usize> = marks.map(|(at, _)| at).collect();
+    let mut plain = paragraph.clone();
+    marks.into_iter().rev().for_each(|at| plain.remove(at..at + 1));
+    Cow::Owned(plain)
 }

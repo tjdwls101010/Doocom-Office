@@ -7,6 +7,7 @@ mod common;
 use common::*;
 use doocom_engine::{OpenError, SaveError, Session};
 use serde_json::json;
+use std::io::{Cursor, Write};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 use tempfile::TempDir;
 
@@ -260,4 +261,58 @@ fn 열_수_없는_파일은_이유를_말한다() {
         open(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1]),
         OpenError::NotHancom | OpenError::Damaged(_)
     ));
+}
+
+/// "가나다라" 한 문단에서 "나다"에 형광펜이 있는 hwp. 표시 한 쌍까지 여섯 자리다: 가[나다]라
+fn highlighted() -> Session {
+    let [para_header, para_text, para_shapes, para_ranges, counts] = [66, 67, 68, 70, 16];
+    let words = |values: &[u32]| values.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<u8>>();
+    let record =
+        |tag: u32, level: u32, data: &[u8]| [&words(&[tag | level << 10 | (data.len() as u32) << 20]), data].concat();
+    let text: Vec<u8> = "가나다라\r".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    // 글자 수(마지막 문단 표시), 컨트롤 표시, 문단 모양, 스타일과 나눔, 글자 모양·영역·줄의 수
+    let header = [&words(&[5 | 1 << 31, 0, 0])[..], &[1, 0, 1, 0, 0, 0, 0, 0, 0, 0]].concat();
+    let section = [
+        record(para_header, 0, &header),
+        record(para_text, 1, &text),
+        record(para_shapes, 1, &words(&[0, 0])),
+        record(para_ranges, 1, &words(&[1, 3, 0x0200_FF00])),
+    ]
+    .concat();
+    let mut sections = vec![1, 0];
+    sections.resize(26, 0);
+    let mut file_header = b"HWP Document File".to_vec();
+    file_header.resize(32, 0);
+    file_header.extend(words(&[0x0501_0001, 0]));
+    file_header.resize(256, 0);
+    let mut file = cfb::CompoundFile::create(Cursor::new(vec![])).unwrap();
+    file.create_storage("/BodyText").unwrap();
+    let info = record(counts, 0, &sections);
+    for (name, bytes) in [
+        ("/FileHeader", file_header),
+        ("/DocInfo", info),
+        ("/BodyText/Section0", section),
+    ] {
+        file.create_stream(name).unwrap().write_all(&bytes).unwrap();
+    }
+    file.flush().unwrap();
+    Session::from_bytes(&file.into_inner().into_inner(), fonts()).unwrap()
+}
+
+#[test]
+fn 형광펜_가운데서_문단을_나눠도_저장된다() {
+    let mut session = highlighted();
+    let params = json!({ "at": "s1/p1@3", "text": "\n" });
+    session.run("text.insert", params).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("형광펜.hwp");
+    session.save_as(&path, false, false).unwrap();
+    let saved = Session::open(&path, fonts()).unwrap();
+    assert_eq!(texts(&saved), ["가나", "다라"]);
+    // 파일은 영역을 문단마다 적으므로 한 쌍이 두 쌍이 된다: 가[나] / [다]라
+    let marks = saved
+        .document()
+        .paragraphs()
+        .map(|(_, paragraph)| paragraph.inlines().len());
+    assert_eq!(marks.collect::<Vec<_>>(), [2, 2]);
 }

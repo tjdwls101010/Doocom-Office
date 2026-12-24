@@ -412,6 +412,7 @@ dependencies = [
 name = "doocom-engine"
 version = "0.0.0"
 dependencies = [
+ "cfb",
  "doocom-fonts",
  "doocom-geom",
  "doocom-hwp5",
