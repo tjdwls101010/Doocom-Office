@@ -10,6 +10,7 @@ Mac용 한글(HWP·HWPX) 문서 편집기. Rust 엔진 + Swift/AppKit 앱 + CLI 
 
 ```sh
 cargo xtask ci        # 형식·린트·시험·층 검사. PR 전에 반드시 통과
+cargo xtask corpus --engine rhwp --sample 120   # 조판 채점(약 20초). 준비와 전체 채점은 corpus/README.md
 cargo xtask api       # 공개 입구가 바뀌었을 때 crates/*/api.txt를 다시 만든다. 넓힌 이유를 PR의 "왜"에 적는다
 ```
 

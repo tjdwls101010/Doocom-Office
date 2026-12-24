@@ -2,6 +2,7 @@
 
 mod api;
 mod ci;
+mod corpus;
 mod layers;
 
 use clap::{Args, Parser, Subcommand};
@@ -22,6 +23,17 @@ enum Command {
     Layers(Root),
     /// 공개된 이름의 목록 crates/*/api.txt를 지금 코드대로 다시 쓴다.
     Api(Root),
+    /// 엔진의 조판을 한글이 만든 PDF와 비교한다. 규칙은 docs/fidelity.md에 있다.
+    Corpus(corpus::RunArgs),
+    /// 문서와 정답 PDF의 짝을 찾아 목록을 만든다.
+    CorpusList(corpus::ListArgs),
+    /// 처음 보는 문서 목록의 파일을 내려받고 해시를 확인한다.
+    Holdout {
+        #[arg(long, default_value = "corpus/holdout.toml")]
+        list: PathBuf,
+    },
+    /// 한글이 저장한 줄 정보를 지운 사본을 만든다.
+    CorpusStrip { input: PathBuf, output: PathBuf },
 }
 
 #[derive(Args)]
@@ -36,5 +48,9 @@ fn main() -> anyhow::Result<()> {
         Command::Ci => ci::run(),
         Command::Layers(Root { root }) => layers::run(&root),
         Command::Api(Root { root }) => api::update(&root),
+        Command::Corpus(args) => corpus::run(args),
+        Command::CorpusList(args) => corpus::list(args),
+        Command::Holdout { list } => corpus::fetch(&list),
+        Command::CorpusStrip { input, output } => corpus::strip_file(&input, &output),
     }
 }
