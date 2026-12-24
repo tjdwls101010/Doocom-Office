@@ -1,0 +1,1128 @@
+//! 글자 문서의 읽기와 쓰기. 기대값은 명세의 표를 보고 손으로 적은 레코드다.
+
+#![allow(clippy::unwrap_used)]
+
+use doocom_geom::unit::HwpUnit;
+use doocom_hwp5::{Opened, ReadError, WriteError, read, write};
+use doocom_model::{
+    document::Document,
+    paragraph::{ControlKind, Inline, Paragraph, Tab},
+    position::ParagraphPath,
+    save::SaveReport,
+    stored_layout::{Line, SettledLayout},
+    style::{Alignment, BreakUnit, CharShapeId, LineSpacing, Script},
+};
+use std::{
+    io::{Cursor, Read, Write},
+    sync::Arc,
+};
+
+const LAST: u32 = 0x8000_0000;
+
+/// 레코드 머리: 태그 10비트, 수준 10비트, 길이 12비트. 4095바이트부터는 길이를 뒤에 따로 적는다.
+fn record(tag: u32, level: u32, data: &[u8]) -> Vec<u8> {
+    let size = data.len() as u32;
+    if size < 4095 {
+        [&(tag | level << 10 | size << 20).to_le_bytes()[..], data].concat()
+    } else {
+        let head = tag | level << 10 | 4095 << 20;
+        [&head.to_le_bytes()[..], &size.to_le_bytes(), data].concat()
+    }
+}
+
+fn words(values: &[u32]) -> Vec<u8> {
+    values.iter().flat_map(|value| value.to_le_bytes()).collect()
+}
+
+fn units(values: &[u16]) -> Vec<u8> {
+    values.iter().flat_map(|value| value.to_le_bytes()).collect()
+}
+
+/// 문단 머리의 앞부분
+struct Head {
+    count: u32,
+    mask: u32,
+    shape: u16,
+    style: u8,
+    breaks: u8,
+    /// 글자 모양, 영역 태그, 줄의 수
+    counts: [u16; 3],
+}
+
+const PLAIN: Head = Head {
+    count: 1,
+    mask: 0,
+    shape: 0,
+    style: 0,
+    breaks: 0,
+    counts: [1, 0, 0],
+};
+
+/// 고유 번호와 변경 추적 병합 여부
+const TAIL: [u8; 6] = [0x44, 0x33, 0x22, 0x11, 0x01, 0x00];
+
+fn header(head: &Head, tail: &[u8]) -> Vec<u8> {
+    let mut data = words(&[head.count, head.mask]);
+    data.extend(head.shape.to_le_bytes());
+    data.extend([head.style, head.breaks]);
+    data.extend(units(&head.counts));
+    data.extend(tail);
+    record(66, 0, &data)
+}
+
+fn text(parts: &[&[u16]]) -> Vec<u8> {
+    record(67, 1, &units(&parts.concat()))
+}
+
+fn hangul(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+fn shapes(runs: &[[u32; 2]]) -> Vec<u8> {
+    record(68, 1, &words(&runs.concat()))
+}
+
+fn lines(lines: &[[u32; 9]]) -> Vec<u8> {
+    record(69, 1, &words(&lines.concat()))
+}
+
+fn ranges(ranges: &[[u32; 3]]) -> Vec<u8> {
+    record(70, 1, &words(&ranges.concat()))
+}
+
+/// 확장 컨트롤이 글 속에서 차지하는 8단위. 이름은 거꾸로 적고, 가운데 4단위에는 아무 값이나 있을 수 있다.
+fn control(code: u16, id: &[u8; 4]) -> [u16; 8] {
+    let pair = |high: u8, low: u8| u16::from(high) << 8 | u16::from(low);
+    [code, pair(id[2], id[3]), pair(id[0], id[1]), 7, 0, 0, 9, code]
+}
+
+fn control_header(id: &[u8; 4], rest: &[u8]) -> Vec<u8> {
+    let name: Vec<u8> = id.iter().rev().copied().collect();
+    record(71, 1, &[&name[..], rest].concat())
+}
+
+const PAGE: [u32; 10] = [59528, 84186, 8504, 8503, 5668, 4250, 4252, 4251, 0, 0];
+const TAB_UNITS: [u16; 8] = [9, 4000, 0, 0x0103, 32, 32, 32, 9];
+
+/// 구역 정보(8칸), 단 정보(8칸), 글, 탭(8칸), 줄 나눔, 묶음 빈칸이 든 첫 문단. 둘째 줄은 "다"에서 시작한다: 8 + 8 + 2 = 18
+fn first_with(page: [u32; 10]) -> Vec<u8> {
+    let head = Head {
+        count: 34,
+        // 구역·단(2번), 탭(9번), 줄 나눔(10번), 묶음 빈칸(30번)
+        mask: 0x4000_0604,
+        style: 3,
+        breaks: 3,
+        counts: [2, 0, 2],
+        ..PLAIN
+    };
+    [
+        header(&head, &TAIL),
+        text(&[
+            &control(2, b"secd"),
+            &control(2, b"cold"),
+            &hangul("가나다&"),
+            &TAB_UNITS,
+            &hangul("라\n마"),
+            &[30],
+            &hangul("바"),
+            &[13],
+        ]),
+        shapes(&[[0, 0], [20, 1]]),
+        lines(&[
+            [0, 0, 1000, 1000, 850, 600, 0, 42520, 393216],
+            [18, 1600, 1600, 1600, 1360, 960, 0, 42520, 393216],
+        ]),
+        control_header(b"secd", &[0; 26]),
+        record(73, 2, &words(&page)),
+        control_header(b"cold", &[4, 0]),
+    ]
+    .concat()
+}
+
+fn first() -> Vec<u8> {
+    first_with(PAGE)
+}
+
+/// 머리 뒤에 모르는 2바이트가 더 있고, 모르는 하위 레코드도 있는 문단
+fn second() -> Vec<u8> {
+    second_with(6, 1, &text(&[&hangul("둘째 문단"), &[13]]), &[SECOND_LINE])
+}
+
+const SECOND_LINE: [u32; 9] = [0, 4160, 1000, 1000, 850, 600, 0, 42520, 393216];
+
+fn second_with(count: u32, runs: u16, body: &[u8], own_lines: &[[u32; 9]]) -> Vec<u8> {
+    let head = Head {
+        count,
+        shape: 1,
+        breaks: 4,
+        counts: [runs, 0, own_lines.len() as u16],
+        ..PLAIN
+    };
+    let line_record = if own_lines.is_empty() { vec![] } else { lines(own_lines) };
+    [
+        header(&head, &[&TAIL[..], &[0xAB, 0xCD]].concat()),
+        body.to_vec(),
+        shapes(&[[0, 0]]),
+        line_record,
+        record(500, 1, b"unknown"),
+        record(501, 2, b"child"),
+    ]
+    .concat()
+}
+
+fn table() -> Vec<u8> {
+    [
+        control_header(b"tbl ", &[1, 2, 3]),
+        record(77, 2, &[0; 8]),
+        record(72, 2, &[1, 0, 0, 0, 0, 0]),
+        // 칸 안의 문단도 자기 목록의 마지막이다.
+        record(66, 2, &[&words(&[2 | LAST, 0])[..], &[0; 14]].concat()),
+        record(67, 3, &units(&[0xAC00, 13])),
+        record(68, 3, &words(&[0, 0])),
+    ]
+    .concat()
+}
+
+/// "앞", 표, "뒤". `last`는 구역의 마지막 문단인지다.
+fn third_with(last: u32, front: &str) -> Vec<u8> {
+    let front = hangul(front);
+    let head = Head {
+        count: (front.len() as u32 + 10) | last,
+        mask: 1 << 11,
+        ..PLAIN
+    };
+    [
+        header(&head, &TAIL),
+        text(&[&front, &control(11, b"tbl "), &hangul("뒤"), &[13]]),
+        shapes(&[[0, 0]]),
+        table(),
+    ]
+    .concat()
+}
+
+fn third() -> Vec<u8> {
+    third_with(LAST, "앞")
+}
+
+fn face(name: &str) -> Vec<u8> {
+    let name = hangul(name);
+    record(19, 1, &[&[0][..], &units(&[name.len() as u16]), &units(&name)].concat())
+}
+
+fn char_shape(fonts: [u16; 7], ratio: u8, spacing: u8, size: u32, attributes: u32, color: u32) -> Vec<u8> {
+    let mut data = units(&fonts);
+    data.extend([100, ratio, 100, 100, 100, 100, 100]);
+    data.extend([spacing, 0, 0, 0, 0, 0, 0]);
+    data.extend([100, 100, 100, 100, 100, 100, 80]);
+    data.extend([0, 0, 0, 0, 0, 0, 246]);
+    data.extend(words(&[size, attributes]));
+    data.extend([10, 10]);
+    data.extend(words(&[color, 0, 0xFFFF_FFFF, 0]));
+    data.extend([0, 0]);
+    record(21, 1, &data)
+}
+
+/// 옛 자리의 줄 간격은 160%이고, `newer`가 있으면 새 자리에 종류와 값이 있다.
+fn para_shape(attributes: u32, lengths: [i32; 5], newer: Option<[u32; 2]>) -> Vec<u8> {
+    let mut data = words(&[attributes]);
+    data.extend(words(&lengths.map(i32::cast_unsigned)));
+    data.extend(words(&[160]));
+    data.extend([0; 14]);
+    if let Some([kind, value]) = newer {
+        data.extend(words(&[0, kind, value]));
+    }
+    record(25, 1, &data)
+}
+
+fn doc_info(sections: u16) -> Vec<u8> {
+    let mut properties = units(&[sections]);
+    properties.extend([0; 24]);
+    // 바이너리 데이터 0개, 한글 글꼴 2개, 영문 글꼴 1개
+    let mut counts = [0u32; 18];
+    counts[1] = 2;
+    counts[2] = 1;
+    [
+        record(16, 0, &properties),
+        record(17, 0, &words(&counts)),
+        face("함초롬돋움"),
+        face("함초롬바탕"),
+        face("Arial"),
+        char_shape([1, 0, 0, 0, 0, 0, 0], 90, 251, 1000, 0, 0),
+        // 진하게(1번 비트). 색은 0x00BBGGRR이다.
+        char_shape([0; 7], 100, 0, 1600, 2, 0x0000_80FF),
+        // 한글은 글자 단위(7번 비트)
+        para_shape(1 << 7, [3000, 0, -2000, 0, 0], Some([0, 160])),
+        // 가운데 정렬(2~4번 비트에 3), 빈칸 최소값 20%(9~15번 비트)
+        para_shape(3 << 2 | 20 << 9, [0, 0, 0, 500, 0], Some([1, 1800])),
+        // 옛 문서: 줄 간격이 옛 자리에만 있다. 종류 2는 "여백만 지정"이다.
+        para_shape(2, [0; 5], None),
+        para_shape(4 << 2, [0; 5], Some([3, 2400])),
+    ]
+    .concat()
+}
+
+fn deflate(bytes: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::DeflateEncoder::new(vec![], flate2::Compression::best());
+    encoder.write_all(bytes).unwrap();
+    encoder.finish().unwrap()
+}
+
+fn package(section: &[u8]) -> Vec<u8> {
+    package_with(1, doc_info(1), &[deflate(section)])
+}
+
+/// `flags`의 0번 비트는 압축, 1번은 암호, 2번은 배포용이다. 구역은 파일에 적힐 바이트 그대로 준다.
+fn package_with(flags: u32, info: Vec<u8>, sections: &[Vec<u8>]) -> Vec<u8> {
+    let mut file_header = b"HWP Document File".to_vec();
+    file_header.resize(32, 0);
+    file_header.extend(words(&[0x0501_0001, flags]));
+    file_header.resize(256, 0);
+    let info = if flags & 1 == 0 { info } else { deflate(&info) };
+    let mut file = cfb::CompoundFile::create(Cursor::new(vec![])).unwrap();
+    let mut add = |name: &str, bytes: &[u8]| file.create_stream(name).unwrap().write_all(bytes).unwrap();
+    add("/FileHeader", &file_header);
+    add("/DocInfo", &info);
+    add("/PrvText", "미리보기".as_bytes());
+    add("/\u{5}HwpSummaryInformation", &[7; 5000]);
+    file.create_storage("/BodyText").unwrap();
+    for (index, section) in sections.iter().enumerate() {
+        let mut stream = file.create_stream(format!("/BodyText/Section{index}")).unwrap();
+        stream.write_all(section).unwrap();
+    }
+    file.flush().unwrap();
+    file.into_inner().into_inner()
+}
+
+fn open(paragraphs: &[Vec<u8>]) -> Opened {
+    read(&package(&paragraphs.concat())).unwrap()
+}
+
+fn raw(file: &[u8], name: &str) -> Vec<u8> {
+    let mut bytes = vec![];
+    let mut file = cfb::CompoundFile::open(Cursor::new(file)).unwrap();
+    file.open_stream(name).unwrap().read_to_end(&mut bytes).unwrap();
+    bytes
+}
+
+fn section_of(file: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![];
+    let data = raw(file, "/BodyText/Section0");
+    flate2::read::DeflateDecoder::new(&data[..])
+        .read_to_end(&mut bytes)
+        .unwrap();
+    bytes
+}
+
+/// 파일에 있던 줄 배치를 그대로 다시 적는다.
+fn stored_lines(opened: &Opened) -> SettledLayout {
+    let mut settled = SettledLayout::default();
+    for (path, paragraph) in opened.document.paragraphs() {
+        if let Some(lines) = paragraph
+            .source
+            .and_then(|token| opened.stored_layout.lines.get(&token))
+        {
+            settled.lines.insert(path, lines.clone());
+        }
+    }
+    settled
+}
+
+fn save(opened: &Opened, document: &Document, settled: &SettledLayout) -> (Vec<u8>, SaveReport) {
+    write(document, settled, &opened.source, &opened.inventory).unwrap()
+}
+
+fn paragraph(document: &Document, index: usize) -> &Paragraph {
+    &document.sections[0].paragraphs[index]
+}
+
+fn paragraphs(document: &mut Document) -> &mut Vec<Arc<Paragraph>> {
+    &mut Arc::make_mut(&mut document.sections[0]).paragraphs
+}
+
+fn edit(document: &mut Document, index: usize, change: impl FnOnce(&mut Paragraph)) {
+    change(Arc::make_mut(&mut paragraphs(document)[index]));
+}
+
+fn insert(document: &mut Document, index: usize, at: usize, text: &str) {
+    edit(document, index, |p| {
+        p.insert_text(at, text, None);
+    });
+}
+
+fn path(paragraph: usize) -> ParagraphPath {
+    ParagraphPath { section: 0, paragraph }
+}
+
+/// 글자 모양 하나에 줄 배치도 컨트롤도 없는 마지막 문단
+fn simple(units: &[u16]) -> Vec<u8> {
+    marked(units, 0, &[])
+}
+
+/// 영역 태그가 있는 마지막 문단. `units`에 문단 끝 표시까지 적는다.
+fn marked(own: &[u16], mask: u32, own_ranges: &[[u32; 3]]) -> Vec<u8> {
+    let head = Head {
+        count: own.len() as u32 | LAST,
+        mask,
+        counts: [1, own_ranges.len() as u16, 0],
+        ..PLAIN
+    };
+    let range_record = if own_ranges.is_empty() {
+        vec![]
+    } else {
+        ranges(own_ranges)
+    };
+    [header(&head, &TAIL), text(&[own]), shapes(&[[0, 0]]), range_record].concat()
+}
+
+fn ended(text: &str) -> Vec<u16> {
+    [&hangul(text)[..], &[13]].concat()
+}
+
+#[test]
+fn 글과_컨트롤과_모양을_읽는다() {
+    let opened = open(&[first(), second(), third()]);
+    let p = paragraph(&opened.document, 0);
+    assert_eq!(p.plain_text(), "가나다&\t라\n마\u{a0}바");
+    let kinds: Vec<Option<ControlKind>> = p
+        .inlines()
+        .iter()
+        .map(|inline| match inline {
+            Inline::Control(control) => Some(control.kind),
+            Inline::Tab(tab) => {
+                assert_eq!((tab.width, tab.leader, tab.kind), (HwpUnit(4000), 3, 1));
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [Some(ControlKind::SectionStart), Some(ControlKind::Columns), None]
+    );
+    assert_eq!((p.shape_at(5), p.shape_at(6)), (CharShapeId(0), CharShapeId(1)));
+    assert_eq!((p.style.0, p.breaks.section, p.breaks.columns), (3, true, true));
+    let p = paragraph(&opened.document, 1);
+    assert_eq!(
+        (p.plain_text().as_str(), p.para_shape.0, p.breaks.page),
+        ("둘째 문단", 1, true)
+    );
+    let p = paragraph(&opened.document, 2);
+    assert_eq!((p.plain_text().as_str(), p.len()), ("앞뒤", 3));
+
+    let page = opened.document.sections[0].page;
+    assert_eq!((page.width.0, page.height.0), (59528, 84186));
+    assert_eq!(
+        (page.left.0, page.right.0, page.top.0, page.bottom.0),
+        (8504, 8503, 5668, 4250)
+    );
+    assert_eq!((page.header.0, page.footer.0), (4252, 4251));
+}
+
+#[test]
+fn 하이픈과_고정폭_빈칸도_글자로_읽는다() {
+    let special = marked(&[24, 30, 31, 13], 0xC100_0000, &[]);
+    let opened = open(std::slice::from_ref(&special));
+    assert_eq!(paragraph(&opened.document, 0).plain_text(), "\u{ad}\u{a0}\u{2007}");
+    let mut document = opened.document.clone();
+    insert(&mut document, 0, 3, "a");
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(section_of(&saved), marked(&[24, 30, 31, 0x61, 13], 0xC100_0000, &[]));
+}
+
+#[test]
+fn 모양_표를_읽는다() {
+    let styles = open(&[first(), third()]).document.styles;
+    assert_eq!(styles.fonts[Script::Hangul][1].name, "함초롬바탕");
+    assert_eq!(styles.fonts[Script::Latin][0].name, "Arial");
+    assert!(styles.fonts[Script::Hanja].is_empty());
+    let plain = &styles.char_shapes[0];
+    assert_eq!(
+        (plain.size, plain.font[Script::Hangul], plain.ratio[Script::Latin]),
+        (HwpUnit(1000), 1, 90)
+    );
+    assert_eq!(
+        (plain.spacing[Script::Hangul], plain.bold, plain.italic),
+        (-5, false, false)
+    );
+    assert_eq!(
+        (plain.relative_size[Script::User], plain.offset[Script::User]),
+        (80, -10)
+    );
+    let title = &styles.char_shapes[1];
+    assert_eq!((title.bold, title.italic), (true, false));
+    assert_eq!((title.color.red, title.color.green, title.color.blue), (255, 128, 0));
+
+    let [body, centered, old, least] = &styles.para_shapes[..] else {
+        panic!("{styles:?}")
+    };
+    // 길이는 두 배로 적혀 있다.
+    assert_eq!((body.indent, body.margin_left), (HwpUnit(-1000), HwpUnit(1500)));
+    assert_eq!(
+        (body.alignment, body.hangul_break),
+        (Alignment::Justify, BreakUnit::Character)
+    );
+    assert_eq!(body.line_spacing, LineSpacing::Percent(160));
+    assert_eq!((centered.alignment, centered.condense), (Alignment::Center, 20));
+    assert_eq!(
+        (centered.hangul_break, centered.space_before),
+        (BreakUnit::Word, HwpUnit(250))
+    );
+    assert_eq!(centered.line_spacing, LineSpacing::Fixed(HwpUnit(900)));
+    assert_eq!(old.line_spacing, LineSpacing::BetweenLines(HwpUnit(80)));
+    assert_eq!(
+        (least.alignment, least.line_spacing),
+        (Alignment::Distribute, LineSpacing::AtLeast(HwpUnit(1200)))
+    );
+}
+
+#[test]
+fn 저장된_줄의_위치를_글자_자리로_바꾼다() {
+    let opened = open(&[first(), second(), third()]);
+    let token = paragraph(&opened.document, 0).source.unwrap();
+    let lines = &opened.stored_layout.lines[&token];
+    // 구역 정보와 단 정보가 한 자리씩이므로 "다"는 4번째 자리다.
+    assert_eq!(lines.iter().map(|line| line.start).collect::<Vec<_>>(), [0, 4]);
+    let expected = Line {
+        start: 4,
+        top: HwpUnit(1600),
+        height: HwpUnit(1600),
+        text_height: HwpUnit(1600),
+        baseline: HwpUnit(1360),
+        spacing: HwpUnit(960),
+        left: HwpUnit(0),
+        width: HwpUnit(42520),
+        flags: 393216,
+    };
+    assert_eq!(lines[1], expected);
+    assert_eq!(opened.stored_layout.opened, opened.document);
+}
+
+#[test]
+fn 글자_경계가_아니거나_순서가_어긋난_줄은_통째로_버린다() {
+    let at = |start: u32| [start, 0, 0, 0, 0, 0, 0, 0, 0];
+    let stored = |starts: &[u32]| {
+        let own: Vec<_> = starts.iter().map(|start| at(*start)).collect();
+        let body = text(&[&control(11, b"gso "), &hangul("가나"), &[13]]);
+        let own = second_with(11, 1, &body, &own);
+        !open(&[own, third()]).stored_layout.lines.is_empty()
+    };
+    assert!(stored(&[0, 8, 9]));
+    assert!(!stored(&[0, 4]), "컨트롤 한가운데");
+    assert!(!stored(&[0, 9, 8]));
+    assert!(!stored(&[8]), "첫 줄은 문단 처음에서 시작해야 한다");
+    assert!(!stored(&[0, 11]), "문단 끝 표시를 넘었다");
+}
+
+#[test]
+fn 고치지_않고_저장하면_파일이_같다() {
+    let original = package(&[first(), second(), third()].concat());
+    let opened = read(&original).unwrap();
+    for settled in [stored_lines(&opened), SettledLayout::default()] {
+        let (saved, report) = save(&opened, &opened.document, &settled);
+        assert_eq!(saved, original);
+        assert_eq!((report.preserved, report.rewritten.len()), (3, 0));
+        assert_eq!((report.lost.len(), report.removed.len()), (0, 0));
+    }
+}
+
+#[test]
+fn 끝_표시가_틀린_원본도_고치지_않으면_그대로_둔다() {
+    let original = package(&[first(), third_with(0, "앞")].concat());
+    let opened = read(&original).unwrap();
+    assert_eq!(save(&opened, &opened.document, &stored_lines(&opened)).0, original);
+}
+
+/// 내려받다가 뒤에 다른 바이트가 붙은 파일. 섹터 할당표가 모르는 곳이라 버려도 잃는 것이 없다.
+#[test]
+fn 뒤에_남는_바이트가_붙은_파일도_저장한다() {
+    let mut original = package(&[first(), third()].concat());
+    original.resize(original.len() + (6 << 20), 0);
+    let opened = read(&original).unwrap();
+    let mut document = opened.document.clone();
+    // 압축해도 길어서 섹터를 새로 할당해야 하는 글
+    let mut code = 1u32;
+    let long: String = std::iter::repeat_with(|| {
+        code = code.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        char::from_u32(0xAC00 + (code >> 8) % 11_172).unwrap()
+    })
+    .take(20_000)
+    .collect();
+    insert(&mut document, 1, 1, &long);
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(
+        section_of(&saved),
+        [first(), third_with(LAST, &format!("앞{long}"))].concat()
+    );
+}
+
+#[test]
+fn 고친_문단만_바뀐다() {
+    let opened = open(&[first(), second(), third()]);
+    let mut document = opened.document.clone();
+    insert(&mut document, 1, 2, "새");
+    let mut settled = stored_lines(&opened);
+    let line = Line {
+        width: HwpUnit(42520),
+        height: HwpUnit(1000),
+        ..Line::default()
+    };
+    settled.lines.insert(path(1), [line, Line { start: 5, ..line }].into());
+    let (saved, report) = save(&opened, &document, &settled);
+
+    let expected = second_with(
+        7,
+        1,
+        &text(&[&hangul("둘째새 문단"), &[13]]),
+        &[[0, 0, 1000, 0, 0, 0, 0, 42520, 0], [5, 0, 1000, 0, 0, 0, 0, 42520, 0]],
+    );
+    assert_eq!(section_of(&saved), [first(), expected, third()].concat());
+    assert_eq!((report.preserved, report.rewritten.len(), report.lost.len()), (2, 1, 0));
+    for name in ["/DocInfo", "/FileHeader", "/PrvText", "/\u{5}HwpSummaryInformation"] {
+        assert_eq!(raw(&saved, name), raw(&package(&[]), name));
+    }
+}
+
+#[test]
+fn 고친_문단의_컨트롤과_탭과_모양이_남는다() {
+    let opened = open(&[first(), second(), third()]);
+    let mut document = opened.document.clone();
+    insert(&mut document, 0, 5, "!");
+    insert(&mut document, 2, 1, "!");
+    let mut settled = stored_lines(&opened);
+    settled.lines.remove(&path(0));
+    let (saved, report) = save(&opened, &document, &settled);
+    let head = Head {
+        count: 35,
+        mask: 0x4000_0604,
+        style: 3,
+        breaks: 3,
+        counts: [2, 0, 0],
+        ..PLAIN
+    };
+    let expected = [
+        header(&head, &TAIL),
+        text(&[
+            &control(2, b"secd"),
+            &control(2, b"cold"),
+            &hangul("가나다!&"),
+            &TAB_UNITS,
+            &hangul("라\n마"),
+            &[30],
+            &hangul("바"),
+            &[13],
+        ]),
+        shapes(&[[0, 0], [21, 1]]),
+        control_header(b"secd", &[0; 26]),
+        record(73, 2, &words(&PAGE)),
+        control_header(b"cold", &[4, 0]),
+    ]
+    .concat();
+    assert_eq!(
+        section_of(&saved),
+        [expected, second(), third_with(LAST, "앞!")].concat()
+    );
+    assert!(report.lost.is_empty(), "{report:?}");
+}
+
+#[test]
+fn 줄의_자리만_달라지면_줄_레코드와_개수만_바뀐다() {
+    let opened = open(&[first(), second(), third()]);
+    let mut settled = stored_lines(&opened);
+    let mut moved = settled.lines[&path(1)].to_vec();
+    moved[0].top = HwpUnit(5760);
+    moved.push(Line { start: 3, ..moved[0] });
+    settled.lines.insert(path(1), moved.into());
+    // 원본에 줄 배치가 없던 문단에 새로 생긴 줄. 글자 모양 다음, 컨트롤 앞에 온다.
+    settled.lines.insert(
+        path(2),
+        [
+            Line::default(),
+            Line {
+                start: 2,
+                ..Line::default()
+            },
+        ]
+        .into(),
+    );
+    let (saved, report) = save(&opened, &opened.document, &settled);
+
+    let mut line = SECOND_LINE;
+    line[1] = 5760;
+    let mut next = line;
+    next[0] = 3;
+    let expected = second_with(6, 1, &text(&[&hangul("둘째 문단"), &[13]]), &[line, next]);
+    let head = Head {
+        count: 11 | LAST,
+        mask: 1 << 11,
+        counts: [1, 0, 2],
+        ..PLAIN
+    };
+    let last = [
+        header(&head, &TAIL),
+        text(&[&hangul("앞"), &control(11, b"tbl "), &hangul("뒤"), &[13]]),
+        shapes(&[[0, 0]]),
+        // 표는 8칸이므로 "뒤"는 9번째 칸이다.
+        lines(&[[0; 9], [9, 0, 0, 0, 0, 0, 0, 0, 0]]),
+        table(),
+    ]
+    .concat();
+    assert_eq!(section_of(&saved), [first(), expected, last].concat());
+    assert_eq!((report.preserved, report.rewritten.len()), (1, 2));
+}
+
+#[test]
+fn 글을_모두_지운_문단에는_글_레코드가_없다() {
+    let opened = open(&[first(), second(), third()]);
+    let mut document = opened.document.clone();
+    edit(&mut document, 1, |p| p.remove(0..5));
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(
+        section_of(&saved),
+        [first(), second_with(1, 1, &[], &[]), third()].concat()
+    );
+    // 한글이 저장한 빈 문단도 글 레코드가 없다.
+    assert!(paragraph(&read(&saved).unwrap().document, 1).is_empty());
+}
+
+#[test]
+fn 구역의_마지막_문단이_바뀌면_끝_표시도_옮겨_간다() {
+    let opened = open(&[first(), second(), third()]);
+
+    let mut removed = opened.document.clone();
+    paragraphs(&mut removed).pop();
+    let (saved, report) = save(&opened, &removed, &stored_lines(&opened));
+    let mut second_last = second();
+    second_last[7] |= 0x80;
+    assert_eq!(section_of(&saved), [first(), second_last].concat());
+    assert_eq!((report.removed, report.lost), (vec!["tbl".to_owned()], vec![]));
+
+    let mut added = opened.document.clone();
+    let own = paragraph(&added, 1);
+    let new = Paragraph::new(own.para_shape, own.style, CharShapeId(1));
+    paragraphs(&mut added).push(Arc::new(new));
+    let (saved, report) = save(&opened, &added, &stored_lines(&opened));
+    let head = Head {
+        count: 1 | LAST,
+        shape: 1,
+        ..PLAIN
+    };
+    // 새 문단의 머리는 이 구역의 다른 문단과 같은 길이다.
+    let new = [header(&head, &[0; 6]), shapes(&[[0, 1]])].concat();
+    assert_eq!(
+        section_of(&saved),
+        [first(), second(), third_with(0, "앞"), new].concat()
+    );
+    assert!(report.lost.is_empty());
+}
+
+#[test]
+fn 문단을_나누고_지운_결과를_다시_읽으면_같다() {
+    let opened = open(&[first(), second(), third()]);
+    let mut document = opened.document.clone();
+    let mut head = Paragraph::clone(paragraph(&document, 1));
+    let tail = head.split_off(3);
+    paragraphs(&mut document).splice(1..3, [Arc::new(head), Arc::new(tail)]);
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+
+    let again = read(&saved).unwrap().document;
+    let texts: Vec<String> = again.sections[0].paragraphs.iter().map(|p| p.plain_text()).collect();
+    assert_eq!(texts, ["가나다&\t라\n마\u{a0}바", "둘째 ", "문단"]);
+    assert_eq!(paragraph(&again, 2).para_shape, paragraph(&document, 1).para_shape);
+    assert!(!paragraph(&again, 2).breaks.page);
+    assert_eq!(report.removed, ["tbl"]);
+    assert!(report.lost.is_empty());
+}
+
+#[test]
+fn 구역_끝의_바탕쪽과_메모는_마지막_문단이_바뀌어도_구역_끝에_남는다() {
+    let list = [
+        record(72, 1, &[1; 10]),
+        record(66, 1, &[&words(&[1 | LAST, 0])[..], &[0; 14]].concat()),
+    ]
+    .concat();
+    let tail = [list.clone(), record(93, 1, &[1, 0, 0, 0]), list].concat();
+    let opened = open(&[first(), third(), tail.clone()]);
+    let mut document = opened.document.clone();
+    paragraphs(&mut document).pop();
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    let mut only = first();
+    only[7] |= 0x80;
+    assert_eq!(section_of(&saved), [only, tail].concat());
+    assert!(report.lost.is_empty());
+}
+
+/// 형광펜(종류 2)
+const PEN: u32 = 0x02FF_FF00;
+
+#[test]
+fn 영역_태그는_글을_고치면_따라_움직인다() {
+    let own = marked(&ended("가나다라"), 0, &[[1, 3, PEN], [3, 4, 7]]);
+    let opened = open(&[own]);
+    let p = paragraph(&opened.document, 0);
+    assert_eq!((p.plain_text().as_str(), p.len()), ("가나다라", 8));
+    let is_mark = |inline: &Inline| matches!(inline, Inline::Control(c) if c.kind == ControlKind::Mark);
+    assert!(p.inlines().iter().all(is_mark));
+    // 가 [ 나 다 ] [ 라 ]
+    assert_eq!(p.units()[2..4], hangul("나다"));
+
+    let mut document = opened.document.clone();
+    insert(&mut document, 0, 3, "새");
+    insert(&mut document, 0, 0, "앞");
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    let expected = marked(&ended("앞가나새다라"), 0, &[[2, 5, PEN], [5, 6, 7]]);
+    assert_eq!(section_of(&saved), expected);
+    assert!(report.lost.is_empty(), "{report:?}");
+}
+
+#[test]
+fn 겹친_영역은_원본의_순서대로_적는다() {
+    // 뒤에 적힌 영역이 먼저 끝난다. 시작 위치의 순서와도 다르다.
+    let own = |text: &str, last: u32| marked(&ended(text), 0, &[[1, last, PEN], [0, 3, 7], [2, 3, 8]]);
+    let opened = open(&[own("가나다라", 4)]);
+    let mut document = opened.document.clone();
+    let end = paragraph(&document, 0).len();
+    // 마지막 표시 앞에 넣어야 영역 안이다.
+    insert(&mut document, 0, end - 1, "마");
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(section_of(&saved), own("가나다라마", 5));
+}
+
+#[test]
+fn 폭_없는_표시에만_걸린_글자_모양은_적지_않는다() {
+    let opened = open(&[marked(&ended("가나"), 0, &[[1, 2, PEN]])]);
+    let mut document = opened.document.clone();
+    // 가 [ 나 ] 에서 "["만 다른 모양으로 바꾼다. 파일에서는 "나"와 위치가 같다.
+    edit(&mut document, 0, |p| p.set_shape(1..2, CharShapeId(1)));
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(section_of(&saved), marked(&ended("가나"), 0, &[[1, 2, PEN]]));
+}
+
+#[test]
+fn 문단_끝까지_덮은_영역은_글을_더해도_끝까지_덮는다() {
+    // 끝 위치가 글자 수와 같으면 문단 끝 표시까지 덮은 것이다.
+    let opened = open(&[marked(&ended("가나"), 0, &[[1, 3, PEN]])]);
+    let mut document = opened.document.clone();
+    let end = paragraph(&document, 0).len();
+    insert(&mut document, 0, end, "다");
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(section_of(&saved), marked(&ended("가나다"), 0, &[[1, 4, PEN]]));
+}
+
+#[test]
+fn 영역_가운데서_문단을_나누면_나뉜_문단이_모두_덮인다() {
+    let opened = open(&[marked(&ended("가나다라"), 0, &[[1, 4, PEN]])]);
+    let mut document = opened.document.clone();
+    let mut head = Paragraph::clone(paragraph(&document, 0));
+    // 가 [ 나 | 다 | 라 ]
+    let mut middle = head.split_off(3);
+    let tail = middle.split_off(1);
+    *paragraphs(&mut document) = [head, middle, tail].map(Arc::new).into();
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+
+    let own = |text: &str, last: u32, tail: &[u8], range: [u32; 3]| {
+        let units = ended(text);
+        let head = Head {
+            count: units.len() as u32 | last,
+            counts: [1, 1, 0],
+            ..PLAIN
+        };
+        [
+            header(&head, tail),
+            text_of(&units),
+            shapes(&[[0, 0]]),
+            ranges(&[range]),
+        ]
+        .concat()
+    };
+    let expected = [
+        own("가나", 0, &TAIL, [1, 3, PEN]),
+        own("다", 0, &[0; 6], [0, 2, PEN]),
+        own("라", LAST, &[0; 6], [0, 1, PEN]),
+    ];
+    assert_eq!(section_of(&saved), expected.concat());
+    assert!(report.lost.is_empty(), "{report:?}");
+}
+
+fn text_of(units: &[u16]) -> Vec<u8> {
+    text(&[units])
+}
+
+#[test]
+fn 한쪽_끝만_지워진_영역은_잃었다고_말한다() {
+    let opened = open(&[marked(&ended("가나다"), 0, &[[1, 2, PEN]])]);
+    let mut half = opened.document.clone();
+    // 가 [ 나 ] 다에서 "가["를 지운다.
+    edit(&mut half, 0, |p| p.remove(0..2));
+    let (saved, report) = save(&opened, &half, &SettledLayout::default());
+    assert_eq!(section_of(&saved), simple(&ended("나다")));
+    assert_eq!(report.lost.len(), 1, "{report:?}");
+    assert!(report.lost[0].contains("영역 표시"));
+
+    let mut whole = opened.document.clone();
+    edit(&mut whole, 0, |p| p.remove(1..4));
+    let (_, report) = save(&opened, &whole, &SettledLayout::default());
+    assert_eq!((report.lost.len(), report.removed.len()), (0, 1), "{report:?}");
+}
+
+#[test]
+fn 글에_담을_수_없는_단위도_원본대로_남는다() {
+    // U+FFFC, 짝 없는 서로게이트, 예약된 제어 문자(25번)는 한 칸, 필드 끝과 제목 차례 표시는 여덟 칸이다.
+    let field_end = [4, 0x6B6C, 0x2563, 1, 2, 3, 4, 4];
+    let title = [8, 0x6974, 0x4D74, 32, 32, 32, 32, 8];
+    let own = |tail: &str| {
+        let head = [&[0xFFFC, 0xD800, 0xAC00, 25][..], &field_end, &title].concat();
+        let all = [&head[..], &ended(tail)].concat();
+        marked(&all, 1 << 25 | 1 << 4 | 1 << 8, &[])
+    };
+    let opened = open(&[own("나")]);
+    let p = paragraph(&opened.document, 0);
+    let kinds: Vec<_> = p
+        .inlines()
+        .iter()
+        .filter_map(|inline| match inline {
+            Inline::Control(control) => Some(control.kind),
+            Inline::Tab(_) => None,
+        })
+        .collect();
+    use ControlKind::{FieldEnd, Mark, Other};
+    assert_eq!(kinds, [Other, Other, Other, FieldEnd, Mark]);
+    assert_eq!(p.plain_text(), "가나");
+    let mut document = opened.document.clone();
+    let end = p.len();
+    insert(&mut document, 0, end, "다");
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(section_of(&saved), own("나다"));
+    assert!(report.lost.is_empty());
+}
+
+#[test]
+fn 글자로_적힌_빈칸은_제어_문자로_바꾸지_않는다() {
+    let own = |text: &str, code: u16| marked(&[&hangul(text)[..], &[code, 0xAC00, 13]].concat(), 1 << 30, &[]);
+    let opened = open(&[own("가\u{a0}나", 30)]);
+    let mut document = opened.document.clone();
+    insert(&mut document, 0, 0, "앞");
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(section_of(&saved), own("앞가\u{a0}나", 30));
+}
+
+#[test]
+fn 탭에_덧붙은_값은_탭마다_따로_남는다() {
+    let tab = |fill: u16| [9, 100, 1, 0, fill, fill, fill, 9];
+    let own = |parts: &[&[u16]]| marked(&[&parts.concat()[..], &[13]].concat(), 1 << 9, &[]);
+    let opened = open(&[own(&[&tab(0), &hangul("가"), &tab(32), &hangul("나"), &tab(0)])]);
+    let p = paragraph(&opened.document, 0);
+    let expected = Tab {
+        width: HwpUnit(65536 + 100),
+        leader: 0,
+        kind: 0,
+    };
+    assert_eq!(p.inlines()[0], Inline::Tab(expected));
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| p.remove(0..1));
+    insert(&mut document, 0, 3, "\t다");
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    let new = [9, 0, 0, 0, 0, 0, 0, 9];
+    let expected = own(&[&hangul("가"), &tab(32), &hangul("나"), &new, &hangul("다"), &tab(0)]);
+    assert_eq!(section_of(&saved), expected);
+    assert!(report.lost.is_empty(), "{report:?}");
+}
+
+#[test]
+fn 옮기지_못하는_것은_잃었다고_말한다() {
+    // 컨트롤 한가운데에서 바뀌는 글자 모양
+    let head = Head {
+        count: 11 | LAST,
+        mask: 1 << 11,
+        counts: [2, 0, 0],
+        ..PLAIN
+    };
+    let own = [
+        header(&head, &TAIL),
+        text(&[&control(11, b"gso "), &hangul("가나"), &[13]]),
+        shapes(&[[0, 0], [3, 1]]),
+        control_header(b"gso ", &[]),
+    ];
+    let opened = open(&own);
+    assert_eq!(paragraph(&opened.document, 0).shape_at(1), CharShapeId(1));
+    let mut document = opened.document.clone();
+    insert(&mut document, 0, 1, "a");
+    let (_, report) = save(&opened, &document, &SettledLayout::default());
+    assert!(report.lost[0].contains("글자 모양의 위치"), "{report:?}");
+
+    // 다른 문서에서 온 컨트롤, 바뀐 모양 표와 편집 용지
+    let other = open(&[first(), third()]);
+    let mut document = opened.document.clone();
+    let foreign = paragraph(&other.document, 1).inlines()[0].clone();
+    edit(&mut document, 0, |p| p.insert_inline(0, foreign, None));
+    Arc::make_mut(&mut document.styles).char_shapes.pop();
+    Arc::make_mut(&mut document.sections[0]).page.left = HwpUnit(1);
+    let (_, report) = save(&opened, &document, &SettledLayout::default());
+    for what in ["모양 표", "편집 용지", "원본이 없는 컨트롤"] {
+        assert!(report.lost.iter().any(|lost| lost.contains(what)), "{what}: {report:?}");
+    }
+}
+
+#[test]
+fn 모르는_레코드가_든_문단이_합쳐지면_잃었다고_말한다() {
+    let opened = open(&[first(), second(), third()]);
+    let mut document = opened.document.clone();
+    let gone = paragraphs(&mut document).remove(1);
+    edit(&mut document, 0, |p| p.append(&gone));
+    let (_, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, ["모르는 레코드 500 1개"]);
+}
+
+#[test]
+fn 건드리지_않은_구역은_압축된_바이트까지_그대로다() {
+    let body = [first(), third()].concat();
+    // 한글은 압축된 내용 뒤에 원본의 CRC32와 길이를 붙인다.
+    let mut crc = flate2::Crc::new();
+    crc.update(&body);
+    let packed = [deflate(&body), words(&[crc.sum(), body.len() as u32])].concat();
+    let opened = read(&package_with(1, doc_info(2), &[packed.clone(), packed.clone()])).unwrap();
+    let mut document = opened.document.clone();
+    insert(&mut document, 1, 0, "!");
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    assert_ne!(raw(&saved, "/BodyText/Section0"), packed);
+
+    let mut document = opened.document.clone();
+    insert(&mut document, 1, 1, "!");
+    let own = [first(), third_with(LAST, "앞!")].concat();
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(raw(&saved, "/BodyText/Section1"), packed);
+    assert_eq!(section_of(&saved), own);
+    let mut crc = flate2::Crc::new();
+    crc.update(&own);
+    let written = raw(&saved, "/BodyText/Section0");
+    assert!(written.ends_with(&words(&[crc.sum(), own.len() as u32])));
+}
+
+#[test]
+fn 압축하지_않은_문서는_압축하지_않고_저장한다() {
+    let opened = read(&package_with(0, doc_info(1), &[[first(), third()].concat()])).unwrap();
+    let mut document = opened.document.clone();
+    insert(&mut document, 1, 1, "!");
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    let expected = [first(), third_with(LAST, "앞!")].concat();
+    assert_eq!(raw(&saved, "/BodyText/Section0"), expected);
+}
+
+#[test]
+fn 긴_레코드도_읽고_쓴다() {
+    let long = "가".repeat(3000);
+    let opened = open(&[simple(&ended(&long))]);
+    let mut document = opened.document.clone();
+    insert(&mut document, 0, 3000, "나");
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(section_of(&saved), simple(&ended(&(long + "나"))));
+}
+
+#[test]
+fn 돌려_쓰는_용지는_너비와_높이가_바뀐다() {
+    let mut turned = PAGE;
+    turned[9] = 1;
+    let page = open(&[first_with(turned), third()]).document.sections[0].page;
+    assert_eq!((page.width.0, page.height.0), (84186, 59528));
+}
+
+#[test]
+fn 열_수_없는_파일은_이유를_말한다() {
+    assert!(matches!(read(b"PK garbage"), Err(ReadError::NotHwp5)));
+    let body = [deflate(&[first(), third()].concat())];
+    let flagged = |flags| read(&package_with(flags, doc_info(1), &body));
+    assert!(matches!(flagged(0b011), Err(ReadError::Encrypted)));
+    assert!(matches!(flagged(0b101), Err(ReadError::Distribution)));
+    let mut other = cfb::CompoundFile::create(Cursor::new(vec![])).unwrap();
+    other.create_stream("/WordDocument").unwrap().write_all(b"x").unwrap();
+    other.flush().unwrap();
+    assert!(matches!(
+        read(&other.into_inner().into_inner()),
+        Err(ReadError::NotHwp5)
+    ));
+    let whole = package(&[first(), third()].concat());
+    assert!(matches!(read(&whole[..700]), Err(ReadError::Damaged(_))));
+}
+
+#[test]
+fn 구조가_어긋난_파일은_손상으로_알린다() {
+    let damaged = |section: &[u8]| matches!(read(&package(section)), Err(ReadError::Damaged(_)));
+    assert!(damaged(&[]), "문단이 없다");
+    assert!(damaged(&first()[..first().len() - 1]), "레코드가 잘렸다");
+    assert!(damaged(&control_header(b"secd", &[])), "문단으로 시작하지 않는다");
+    assert!(
+        damaged(&second_with(7, 1, &text(&[&ended("둘째 문단")]), &[])),
+        "글자 수가 다르다"
+    );
+    assert!(
+        damaged(&second_with(3, 1, &text(&[&[13, 13, 13]]), &[])),
+        "가운데에 끝 표시가 있다"
+    );
+    assert!(
+        damaged(&second_with(3, 1, &text(&[&[11, 0, 13]]), &[])),
+        "컨트롤이 잘렸다"
+    );
+    let body = deflate(&[first(), third()].concat());
+    let cut = package_with(1, doc_info(1), &[body[..body.len() / 2].to_vec()]);
+    assert!(matches!(read(&cut), Err(ReadError::Damaged(_))), "압축이 잘렸다");
+    let missing = package_with(1, doc_info(2), &[body]);
+    assert!(matches!(read(&missing), Err(ReadError::Damaged(_))), "구역 하나가 없다");
+}
+
+#[test]
+fn 구역을_지우거나_비운_문서는_저장하지_않는다() {
+    let body = deflate(&[first(), third()].concat());
+    let opened = read(&package_with(1, doc_info(2), &[body.clone(), body])).unwrap();
+    let write = |document: &Document| write(document, &SettledLayout::default(), &opened.source, &opened.inventory);
+    let mut fewer = opened.document.clone();
+    fewer.sections.pop();
+    assert!(matches!(write(&fewer), Err(WriteError::SectionsMoved)));
+    let mut empty = opened.document.clone();
+    paragraphs(&mut empty).clear();
+    assert!(matches!(write(&empty), Err(WriteError::EmptySection)));
+    let other = open(&[first(), third()]);
+    assert!(matches!(write(&other.document), Err(WriteError::NoSource)));
+}
+
+/// 컨트롤이 수십만 개인 문단 하나를 읽는 데 길이의 제곱만큼 걸리면 이 시험은 끝나지 않는다.
+#[test]
+fn 컨트롤이_아주_많은_문단도_금방_읽는다() {
+    let count = 400_000;
+    let own = [&TAB_UNITS.repeat(count)[..], &[13]].concat();
+    let opened = open(&[simple(&own)]);
+    assert_eq!(paragraph(&opened.document, 0).inlines().len(), count);
+}
+
+#[test]
+fn 터무니없이_많은_내용은_손상으로_알린다() {
+    let bomb = deflate(&vec![0; 600 << 20]);
+    let file = package_with(1, doc_info(1), &[bomb]);
+    assert!(file.len() < 1 << 20);
+    assert!(matches!(read(&file), Err(ReadError::Damaged(_))));
+}
+
+/// 파일의 아무 바이트나 바꿔도 패닉하지 않는다. 바꿀 자리는 정해진 순서로 고르므로 결과가 늘 같다.
+#[test]
+fn 망가진_파일을_읽고_써도_패닉하지_않는다() {
+    let section = [first(), second(), marked(&ended("가나다"), 0, &[[1, 2, PEN]])].concat();
+    let original = package_with(0, doc_info(1), &[section]);
+    let mut seed = 1u64;
+    let mut next = move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize
+    };
+    let mut readable = 0;
+    for _ in 0..4000 {
+        let mut broken = original.clone();
+        for _ in 0..1 + next() % 4 {
+            let at = next() % broken.len();
+            broken[at] = [0, 1, 0x7F, 0x80, 0xFF, next() as u8][next() % 6];
+        }
+        let Ok(opened) = read(&broken) else { continue };
+        readable += 1;
+        let mut document = opened.document.clone();
+        for index in 0..document.sections[0].paragraphs.len() {
+            insert(&mut document, index, 0, "가");
+        }
+        let _ = write(&document, &stored_lines(&opened), &opened.source, &opened.inventory);
+    }
+    assert!(readable > 1000, "{readable}");
+}

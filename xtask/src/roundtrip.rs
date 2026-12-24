@@ -1,18 +1,20 @@
 //! 한글이 저장한 실제 문서를 읽고 다시 써 본다. 손으로 만든 예에 없는 꼴을 찾는 것이 목적이다.
 //!
-//! 두 가지를 본다. 고치지 않고 저장하면 파일이 원본과 같은가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가.
+//! 고치지 않고 저장하면 파일이 원본과 같은가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
 
 use crate::corpus::{Entry, Format, List, Protection, Set, read_checked};
 use anyhow::{Result, bail};
 use clap::Args;
 use doocom_model::{
     document::Document,
-    paragraph::{Inline, Paragraph, ShapeRun},
+    paragraph::{ControlKind, Inline, OBJECT, Paragraph, ShapeRun},
     save::{Inventory, SaveReport},
     stored_layout::{SettledLayout, StoredLayout},
 };
+use flate2::read::DeflateDecoder;
 use std::{
     collections::BTreeMap,
+    io::{Cursor, Read},
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::PathBuf,
     sync::Arc,
@@ -29,13 +31,13 @@ pub struct RoundtripArgs {
 
 pub fn run(args: RoundtripArgs) -> Result<()> {
     let list = List::read(&args.list.unwrap_or_else(|| args.set.file()))?;
-    let supported = |entry: &&Entry| entry.format == Format::Hwpx && entry.protection == Protection::None;
+    let supported = |entry: &&Entry| entry.format != Format::OutOfScope && entry.protection == Protection::None;
     let entries: Vec<&Entry> = list.document.iter().filter(supported).collect();
     let mut problems = vec![];
     let mut lost: BTreeMap<String, usize> = BTreeMap::new();
     let outcomes = in_parallel(&entries, |entry| -> Result<_> {
         let bytes = read_checked(&list.root.join(&entry.path), &entry.sha256)?;
-        Ok(catch_unwind(AssertUnwindSafe(|| check(&bytes))).unwrap_or_else(|_| Err("패닉".into())))
+        Ok(catch_unwind(AssertUnwindSafe(|| check_file(entry.format, &bytes))).unwrap_or_else(|_| Err("패닉".into())))
     });
     for (entry, outcome) in entries.iter().zip(outcomes) {
         match outcome? {
@@ -81,31 +83,77 @@ fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> 
     })
 }
 
-fn check(bytes: &[u8]) -> Result<SaveReport, String> {
-    let read = |bytes: &[u8]| doocom_hwpx::read(bytes).map_err(|error| format!("읽기 실패: {error}"));
-    let opened = read(bytes)?;
-    let write = |document: &Document, settled: &SettledLayout| -> Result<(Vec<u8>, SaveReport), String> {
-        let inventory: &Inventory = &opened.inventory;
-        doocom_hwpx::write(document, settled, &opened.source, inventory).map_err(|error| format!("쓰기 실패: {error}"))
+/// 두 형식 crate가 똑같이 내놓는 것
+struct Opened<S> {
+    document: Document,
+    stored_layout: StoredLayout,
+    source: S,
+    inventory: Inventory,
+}
+
+type Written = Result<(Vec<u8>, SaveReport), String>;
+
+/// 형식 하나를 읽고 쓰고 견주는 방법
+struct Codec<S> {
+    read: fn(&[u8]) -> Result<Opened<S>, String>,
+    write: fn(&Document, &SettledLayout, &Opened<S>) -> Written,
+    /// 고치지 않고 저장한 결과에서 달라진 것
+    difference: fn(&[u8], &[u8]) -> Result<(), String>,
+}
+
+macro_rules! codec {
+    ($format:ident, $difference:expr) => {
+        Codec {
+            read: |bytes| {
+                let opened = $format::read(bytes).map_err(|error| format!("읽기 실패: {error}"))?;
+                Ok(Opened {
+                    document: opened.document,
+                    stored_layout: opened.stored_layout,
+                    source: opened.source,
+                    inventory: opened.inventory,
+                })
+            },
+            write: |document, settled, opened| {
+                $format::write(document, settled, &opened.source, &opened.inventory)
+                    .map_err(|error| format!("쓰기 실패: {error}"))
+            },
+            difference: $difference,
+        }
     };
-    let settled = stored_as_settled(&opened.document, &opened.stored_layout);
-    let (same, report) = write(&opened.document, &settled)?;
-    if same != bytes {
-        return Err("고치지 않고 저장했는데 파일이 다르다".into());
+}
+
+fn check_file(format: Format, bytes: &[u8]) -> Result<SaveReport, String> {
+    if format == Format::Hwpx {
+        let same = |a: &[u8], b: &[u8]| {
+            if a == b {
+                Ok(())
+            } else {
+                Err("파일이 다르다".into())
+            }
+        };
+        return check(&codec!(doocom_hwpx, same), bytes);
     }
+    let hwp = codec!(doocom_hwp5, same_streams);
+    let report = check(&hwp, bytes)?;
+    check_one_edit(&hwp, bytes)?;
+    Ok(report)
+}
+
+fn check<S>(codec: &Codec<S>, bytes: &[u8]) -> Result<SaveReport, String> {
+    let opened = (codec.read)(bytes)?;
+    let settled = stored_as_settled(&opened.document, &opened.stored_layout);
+    let (same, report) = (codec.write)(&opened.document, &settled, &opened)?;
+    (codec.difference)(bytes, &same).map_err(|what| format!("고치지 않고 저장했는데 {what}"))?;
     if !report.lost.is_empty() {
         return Err(format!("고치지 않고 저장했는데 잃었다고 한다: {:?}", report.lost));
     }
 
     let mut touched = opened.document.clone();
     for section in &mut touched.sections {
-        for paragraph in &mut Arc::make_mut(section).paragraphs {
-            let paragraph = Arc::make_mut(paragraph);
-            paragraph.insert_text(paragraph.len(), "가", None);
-        }
+        Arc::make_mut(section).paragraphs.iter_mut().for_each(touch);
     }
-    let (rewritten, report) = write(&touched, &settled)?;
-    let again = read(&rewritten)?;
+    let (rewritten, report) = (codec.write)(&touched, &settled, &opened)?;
+    let again = (codec.read)(&rewritten)?;
     if meanings(&touched) != meanings(&again.document) {
         return Err("모든 문단을 새로 쓰니 뜻이 달라졌다".into());
     }
@@ -113,6 +161,116 @@ fn check(bytes: &[u8]) -> Result<SaveReport, String> {
         return Err("모든 문단을 새로 쓰니 줄 배치가 달라졌다".into());
     }
     Ok(report)
+}
+
+/// 문단 끝에 글자를 넣는다. 끝에 있는 폭 없는 표시는 파일에 위치로만 적히기도 해서, 그 뒤에 넣으면 다시 읽을 때 순서가 달라질 수 있다.
+fn touch(paragraph: &mut Arc<Paragraph>) {
+    let paragraph = Arc::make_mut(paragraph);
+    let is_mark = |inline: &&Inline| matches!(inline, Inline::Control(c) if c.kind == ControlKind::Mark);
+    let marks = paragraph.inlines().iter().rev().take_while(is_mark).count();
+    let trailing = paragraph
+        .units()
+        .iter()
+        .rev()
+        .take_while(|unit| **unit == OBJECT)
+        .count();
+    paragraph.insert_text(paragraph.len() - marks.min(trailing), "가", None);
+}
+
+/// 구역마다 가운데 문단 하나만 고치면 나머지 문단의 레코드는 그대로다.
+fn check_one_edit<S>(codec: &Codec<S>, bytes: &[u8]) -> Result<(), String> {
+    let opened = (codec.read)(bytes)?;
+    let mut document = opened.document.clone();
+    for section in &mut document.sections {
+        let paragraphs = &mut Arc::make_mut(section).paragraphs;
+        let middle = paragraphs.len() / 2;
+        touch(&mut paragraphs[middle]);
+    }
+    let settled = stored_as_settled(&document, &opened.stored_layout);
+    let (saved, _) = (codec.write)(&document, &settled, &opened)?;
+    let (before, after) = (streams(bytes)?, streams(&saved)?);
+    if !before.keys().eq(after.keys()) {
+        return Err("문단 하나를 고쳤는데 스트림의 목록이 다르다".into());
+    }
+    for (name, old) in &before {
+        let new = &after[name];
+        if !name.starts_with("/BodyText/") {
+            if old != new {
+                return Err(format!("문단 하나를 고쳤는데 {name}이 다르다"));
+            }
+            continue;
+        }
+        let (old, new) = (split_paragraphs(old)?, split_paragraphs(new)?);
+        let differing = old.iter().zip(&new).enumerate().filter(|(_, (old, new))| old != new);
+        let differing: Vec<usize> = differing.map(|(index, _)| index).collect();
+        if old.len() != new.len() || differing != [old.len() / 2] {
+            return Err(format!("{name}에서 문단 하나를 고쳤는데 문단 {differing:?}이 다르다"));
+        }
+    }
+    Ok(())
+}
+
+fn same_streams(before: &[u8], after: &[u8]) -> Result<(), String> {
+    let (before, after) = (streams(before)?, streams(after)?);
+    if !before.keys().eq(after.keys()) {
+        return Err("스트림의 목록이 다르다".into());
+    }
+    match before.iter().find(|(name, bytes)| after[*name] != **bytes) {
+        Some((name, _)) => Err(format!("{name}의 내용이 다르다")),
+        None => Ok(()),
+    }
+}
+
+/// hwp 파일의 모든 스트림을 압축을 푼 내용으로. 시험하는 crate의 읽기를 쓰지 않는다.
+fn streams(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let failed = |error: std::io::Error| format!("복합 파일을 열지 못했다: {error}");
+    let mut file = cfb::CompoundFile::open(Cursor::new(bytes)).map_err(failed)?;
+    let entries: Vec<_> = file.walk().filter(cfb::Entry::is_stream).collect();
+    let mut out = BTreeMap::new();
+    for entry in entries {
+        let mut data = vec![];
+        let mut stream = file.open_stream(entry.path()).map_err(failed)?;
+        stream.read_to_end(&mut data).map_err(failed)?;
+        out.insert(entry.path().display().to_string(), data);
+    }
+    let compressed = out
+        .get("/FileHeader")
+        .and_then(|header| header.get(36))
+        .is_some_and(|flags| flags & 1 != 0);
+    for (name, data) in &mut out {
+        if compressed && (name == "/DocInfo" || name.starts_with("/BodyText/")) {
+            let mut plain = vec![];
+            let read = DeflateDecoder::new(&data[..]).read_to_end(&mut plain);
+            read.map_err(|error| format!("{name}의 압축을 풀지 못했다: {error}"))?;
+            *data = plain;
+        }
+    }
+    Ok(out)
+}
+
+/// 구역의 레코드를 가장 바깥 문단마다 나눈다.
+fn split_paragraphs(data: &[u8]) -> Result<Vec<&[u8]>, String> {
+    let word = |at: usize| {
+        let bytes = data.get(at..at + 4).and_then(|bytes| bytes.try_into().ok());
+        bytes.map(u32::from_le_bytes).ok_or("레코드 머리가 잘렸다")
+    };
+    let mut starts = vec![];
+    let mut at = 0;
+    while at < data.len() {
+        let head = word(at)?;
+        if head >> 10 & 0x3FF == 0 {
+            starts.push(at);
+        }
+        at += match head >> 20 {
+            0xFFF => 8 + word(at + 4)? as usize,
+            size => 4 + size as usize,
+        };
+    }
+    let ends = starts.iter().skip(1).copied().chain([data.len()]);
+    let pieces = starts.iter().zip(ends).map(|(start, end)| data.get(*start..end));
+    pieces
+        .collect::<Option<_>>()
+        .ok_or_else(|| "레코드가 구역 끝을 넘는다".into())
 }
 
 /// 파일에 있던 줄 배치를 그대로 다시 적게 한다.

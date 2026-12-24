@@ -1,0 +1,99 @@
+use crate::ReadError;
+use std::ops::Range;
+
+pub const DOCUMENT_PROPERTIES: u16 = 16;
+pub const ID_MAPPINGS: u16 = 17;
+pub const FACE_NAME: u16 = 19;
+pub const CHAR_SHAPE: u16 = 21;
+pub const PARA_SHAPE: u16 = 25;
+pub const PARA_HEADER: u16 = 66;
+pub const PARA_TEXT: u16 = 67;
+pub const PARA_CHAR_SHAPE: u16 = 68;
+pub const PARA_LINE_SEG: u16 = 69;
+pub const PARA_RANGE_TAG: u16 = 70;
+pub const CTRL_HEADER: u16 = 71;
+pub const LIST_HEADER: u16 = 72;
+pub const PAGE_DEF: u16 = 73;
+pub const MEMO_LIST: u16 = 93;
+
+/// 레코드 머리의 길이 칸이 이 값이면 진짜 길이가 뒤에 4바이트로 온다.
+const LONG: usize = 0xFFF;
+
+/// 스트림 안에서의 레코드 하나의 자리
+#[derive(Clone, Debug)]
+pub struct Record {
+    pub tag: u16,
+    pub level: u16,
+    /// 머리까지 포함한 시작
+    pub start: usize,
+    pub data: Range<usize>,
+}
+
+/// `limit`은 문서 전체에서 앞으로 더 만들 수 있는 조각의 수다. 작은 파일이 메모리를 다 쓰지 못하게 한다.
+pub fn parse(name: &str, bytes: &[u8], limit: &mut usize) -> Result<Vec<Record>, ReadError> {
+    let damaged = |what: &str| ReadError::Damaged(format!("{name}: {what}"));
+    let mut records = vec![];
+    let mut at = 0;
+    while at < bytes.len() {
+        spend(limit, 1)?;
+        let start = at;
+        let word = u32_at(bytes, at).ok_or_else(|| damaged("레코드 머리가 잘렸다"))?;
+        at += 4;
+        let mut size = (word >> 20) as usize;
+        if size == LONG {
+            size = u32_at(bytes, at).ok_or_else(|| damaged("레코드 머리가 잘렸다"))? as usize;
+            at += 4;
+        }
+        let end = at.checked_add(size).filter(|end| *end <= bytes.len());
+        let end = end.ok_or_else(|| damaged("레코드가 스트림 끝을 넘는다"))?;
+        records.push(Record {
+            tag: (word & 0x3FF) as u16,
+            level: (word >> 10 & 0x3FF) as u16,
+            start,
+            data: at..end,
+        });
+        at = end;
+    }
+    Ok(records)
+}
+
+pub fn spend(limit: &mut usize, count: usize) -> Result<(), ReadError> {
+    *limit = limit
+        .checked_sub(count)
+        .ok_or_else(|| ReadError::Damaged("내용이 너무 많다".into()))?;
+    Ok(())
+}
+
+pub fn put(out: &mut Vec<u8>, tag: u16, level: u16, data: &[u8]) {
+    let head = u32::from(tag) | u32::from(level) << 10;
+    if data.len() < LONG {
+        out.extend((head | (data.len() as u32) << 20).to_le_bytes());
+    } else {
+        out.extend((head | (LONG as u32) << 20).to_le_bytes());
+        out.extend((data.len() as u32).to_le_bytes());
+    }
+    out.extend(data);
+}
+
+pub fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(bytes.get(at..at.checked_add(2)?)?.try_into().ok()?))
+}
+
+pub fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?))
+}
+
+pub fn i32_at(bytes: &[u8], at: usize) -> Option<i32> {
+    u32_at(bytes, at).map(u32::cast_signed)
+}
+
+/// 4바이트 수의 배열. 나머지 바이트는 버린다.
+pub fn words(bytes: &[u8]) -> Vec<u32> {
+    let (words, _) = bytes.as_chunks::<4>();
+    words.iter().map(|word| u32::from_le_bytes(*word)).collect()
+}
+
+pub fn units(bytes: &[u8]) -> Vec<u16> {
+    let (units, _) = bytes.as_chunks::<2>();
+    units.iter().map(|unit| u16::from_le_bytes(*unit)).collect()
+}

@@ -1,0 +1,6 @@
+enum ReadError { NotHwp5, Encrypted, Distribution, Damaged }
+enum WriteError { NoSource, SectionsMoved, EmptySection, Package }
+fn read
+fn write
+struct Opened { document, stored_layout, source, inventory }
+struct Source

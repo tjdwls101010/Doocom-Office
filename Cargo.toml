@@ -18,6 +18,7 @@ unwrap_used = "warn"
 
 [workspace.dependencies]
 doocom-geom = { path = "crates/geom" }
+doocom-hwp5 = { path = "crates/hwp5" }
 doocom-hwpx = { path = "crates/hwpx" }
 doocom-model = { path = "crates/model" }
 
