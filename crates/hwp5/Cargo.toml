@@ -11,6 +11,7 @@ cfb = "0.14"
 doocom-geom.workspace = true
 doocom-model.workspace = true
 flate2 = "1"
+getrandom = "0.4"
 sha1 = "0.11"
 thiserror = "2"
 zeroize = "1"

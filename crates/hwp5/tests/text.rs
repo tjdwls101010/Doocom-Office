@@ -1923,6 +1923,60 @@ fn 암호를_건_파일의_빈_자리에도_옛_내용이_없다() {
     assert_eq!(locked[26..28], [3, 0]);
 }
 
+/// 암호 `one`으로 잠긴 스트림을 우리 코드 없이 푼다. 한 비트씩 되먹이는 AES-128이고 열쇠는 앞 글자와 짝지은 SHA-1이다.
+fn unlock_one(data: &[u8]) -> Vec<u8> {
+    use aes::cipher::{Array, BlockCipherEncrypt, KeyInit};
+    use sha1::Digest;
+    let mixed = [
+        0xECu8.rotate_left(1),
+        b'o',
+        b'o'.rotate_left(1),
+        b'n',
+        b'n'.rotate_left(1),
+        b'e',
+    ];
+    let hash = sha1::Sha1::digest(mixed);
+    let key = aes::Aes128::new(&Array::try_from(&hash[..16]).unwrap());
+    let mut register = 0u128;
+    let mut plain = vec![];
+    for byte in data {
+        let mut out = 0;
+        for bit in (0..8).rev() {
+            let mut block = Array(register.to_be_bytes());
+            key.encrypt_block(&mut block);
+            let own = byte >> bit & 1;
+            out = out << 1 | (own ^ block[0] >> 7);
+            register = register << 1 | u128::from(own);
+        }
+        plain.push(out);
+    }
+    plain
+}
+
+/// 한컴은 암호 문서의 문서 속성 앞 256바이트를 언제나 건너뛴다. 그 바이트가 없는 파일은 암호를 받아들이고도 빈 문서로 연다. 한글이 저장한 문서에 있는 것은 난수뿐이다.
+#[test]
+fn 암호를_걸면_문서_속성_앞에_난수를_둔다() {
+    let opened = open(&[simple(&ended("글"))]);
+    let locked = || {
+        let document = Document {
+            protection: Protection::Password(password("one")),
+            ..opened.document.clone()
+        };
+        let (locked, _) = save(&opened, &document, &SettledLayout::default());
+        let plain = unlock_one(&raw(&locked, "/DocInfo"));
+        let mut info = vec![];
+        flate2::read::DeflateDecoder::new(&plain[..])
+            .read_to_end(&mut info)
+            .unwrap();
+        info
+    };
+    let (info, again) = (locked(), locked());
+    let original = doc_info(1);
+    assert_eq!(info[..4], ((282u32 << 20) | 16).to_le_bytes());
+    assert_eq!(info[260..], original[4..], "난수 뒤는 그대로다");
+    assert_ne!(info[4..260], again[4..260], "저장할 때마다 다르다");
+}
+
 /// 압축하는 파일에도 압축하지 않은 스트림이 있다. 다른 프로그램이 넣은 것과, 압축했다고 잘못 적힌 그림이다.
 #[test]
 fn 뜻을_모르는_스트림도_잠그고_풀면_그대로다() {
