@@ -5,11 +5,11 @@
 mod common;
 
 use common::*;
+use doocom_fonts::Fonts;
 use doocom_geom::unit::HwpUnit;
-use doocom_model::{
-    paragraph::Paragraph,
-    style::{Alignment, BreakUnit, CharShape, CharShapeId, LineSpacing, ParaShape, PerScript},
-};
+use doocom_layout::Layouter;
+use doocom_model::{paragraph::Paragraph, style::*};
+use std::sync::Arc;
 
 /// 한 문단의 줄 시작 자리들
 fn starts(text: &str, para: ParaShape, shape: CharShape) -> Vec<usize> {
@@ -35,7 +35,7 @@ fn 글자_단위로는_꽉_찰_때까지_넣는다() {
 
 #[test]
 fn 어절_단위로는_빈칸_뒤에서_나눈다() {
-    // 4000 + 300 + 4000 + 300 = 8600이라 세 글자(3000)는 넘친다.
+    // 4000 + 500 + 4000 + 500 = 9000이라 세 글자(3000)는 넘친다.
     assert_eq!(starts("가나다라 마바사아 자차카", by_word(), char_shape()), [0, 10]);
     // 영어 낱말은 글자 단위에서도 나누지 않는다: 한글 8자(8000) + 다섯 자(2500)
     assert_eq!(starts("가나다라마바사아hello", para_shape(), char_shape()), [0, 8]);
@@ -116,7 +116,7 @@ fn 장평과_자간과_상대_크기가_폭을_바꾼다() {
 
 #[test]
 fn 빈칸을_줄일_수_있으면_더_넣는다() {
-    // 9자와 빈칸 넷 = 10200. 빈칸을 원래의 50%까지 줄이면 9600이라 한 줄에 든다.
+    // 9자와 빈칸 넷 = 11000. 빈칸을 원래의 50%까지 줄이면 10000이라 한 줄에 든다.
     let text = "가 나 다 라 마바사아자";
     assert_eq!(starts(text, by_word(), char_shape()), [0, 8]);
     assert_eq!(
@@ -187,7 +187,7 @@ fn 문단_위아래_간격을_둔다() {
 
 #[test]
 fn 글자의_자리는_정렬을_따른다() {
-    // "가 나다라마바사아자차카": 어절 단위라 첫 줄은 "가 "(1300, 끝 빈칸을 빼면 1000)
+    // "가 나다라마바사아자차카": 어절 단위라 첫 줄은 "가 "(1500, 끝 빈칸을 빼면 1000)
     let xs = |alignment| -> Vec<f64> {
         let shape = ParaShape { alignment, ..by_word() };
         let pages = Sample::with_shapes(vec![char_shape()], vec![shape])
@@ -196,11 +196,11 @@ fn 글자의_자리는_정렬을_따른다() {
         let first = pages.iter().next().unwrap();
         first.glyphs().iter().take(5).map(|glyph| glyph.x).collect()
     };
-    // 본문은 왼쪽 여백 1000에서 시작한다. 첫 줄 "가나 다라"의 폭은 4300이다.
-    assert_eq!(xs(Alignment::Left), [1000.0, 2000.0, 3000.0, 3300.0, 4300.0]);
-    assert_eq!(xs(Alignment::Right)[0], 1000.0 + 5700.0);
-    assert_eq!(xs(Alignment::Center)[0], 1000.0 + 2850.0);
-    // 양쪽 정렬은 남는 5700을 빈칸이 갖는다.
+    // 본문은 왼쪽 여백 1000에서 시작한다. 첫 줄 "가나 다라"의 폭은 4500이다. 글꼴의 빈칸은 300이지만 한글은 빈칸을 늘 반각으로 센다.
+    assert_eq!(xs(Alignment::Left), [1000.0, 2000.0, 3000.0, 3500.0, 4500.0]);
+    assert_eq!(xs(Alignment::Right)[0], 1000.0 + 5500.0);
+    assert_eq!(xs(Alignment::Center)[0], 1000.0 + 2750.0);
+    // 양쪽 정렬은 남는 5500을 빈칸이 갖는다.
     assert_eq!(xs(Alignment::Justify), [1000.0, 2000.0, 3000.0, 9000.0, 10000.0]);
 }
 
@@ -220,7 +220,7 @@ fn 양쪽_정렬의_마지막_줄은_벌리지_않는다() {
         .map(|g| g.x)
         .collect();
     // 첫 줄은 들여쓰기 500만큼 밀리고, 스스로 끊은 줄도 문단 끝처럼 벌리지 않는다.
-    assert_eq!(xs, [1500.0, 2800.0, 1000.0, 2300.0]);
+    assert_eq!(xs, [1500.0, 3000.0, 1000.0, 2500.0]);
 }
 
 #[test]
@@ -233,4 +233,200 @@ fn 보충_문자는_두_줄로_쪼개지지_않는다() {
         };
         assert_eq!(starts("𠀀𠀀가", narrow, char_shape()), [0, 2, 4], "{margin}");
     }
+}
+
+#[test]
+fn 자간은_글자의_폭에_비례하고_줄의_마지막_글자는_세지_않는다() {
+    let spaced = |percent| CharShape {
+        spacing: PerScript([percent; 7]),
+        ..char_shape()
+    };
+    // 로마자는 500이라 10%면 50이고, 1/1800인치 격자에 맞춰 52가 된다. 552 × 17 + 500 = 9884라 18자가 든다. 글자 크기에 비례한다면 16자다.
+    assert_eq!(starts(&"a".repeat(40), para_shape(), spaced(10)), [0, 18, 36]);
+    // 1112 × 8 + 1000 = 9896이라 9자가 든다. 마지막 자간까지 세면 10008이라 넘친다.
+    assert_eq!(starts(&hangul(12), para_shape(), spaced(11)), [0, 9]);
+}
+
+#[test]
+fn 빈칸을_줄여_채운_줄에는_새_낱말을_넣지_않는다() {
+    let shape = ParaShape {
+        condense: 100,
+        ..by_word()
+    };
+    // "마바사아"까지 정확히 10000이다. 빈칸을 다 줄이면 "자"도 들어갈 자리가 생기지만 한글은 넣지 않는다.
+    assert_eq!(starts("가 나 다 라 마바사아 자", shape, char_shape()), [0, 13]);
+}
+
+#[test]
+fn 줄_끝에_매다는_빈칸은_둘까지다() {
+    let text = format!("{}    나", hangul(10));
+    assert_eq!(starts(&text, para_shape(), char_shape()), [0, 12]);
+}
+
+#[test]
+fn 여는_부호는_그다음_글자를_따라_붙거나_나뉜다() {
+    let with = |count, rest: &str| starts(&format!("{}{rest}", hangul(count)), para_shape(), char_shape());
+    // 숫자 뒤의 괄호 안이 한글이면 괄호 앞에서 나뉘고, 영문과 숫자면 한 낱말이다.
+    assert_eq!(with(8, "30(가나)"), [0, 10]);
+    assert_eq!(with(7, "Rec(2006)"), [0, 7]);
+    // 금칙 목록에 없는 부호는 줄 머리에 온다.
+    assert_eq!(with(10, "/"), [0, 10]);
+    assert_eq!(with(10, "."), [0, 9]);
+}
+
+#[test]
+fn 탭은_단의_왼쪽_끝에서_잰_자리에_선다() {
+    let x_of = |stops: Vec<TabStop>, text: &str| {
+        let mut sample = Sample::new();
+        let own = TabStops {
+            stops,
+            ..TabStops::default()
+        };
+        Arc::make_mut(&mut sample.document.styles).tab_stops = vec![own];
+        let pages = sample.paragraph(text).layout();
+        let page = pages.iter().next().unwrap().clone();
+        page.glyphs().iter().find(|glyph| glyph.character == '나').unwrap().x
+    };
+    let stop = |position, alignment| TabStop {
+        position: HwpUnit(position).into(),
+        alignment,
+        leader: None,
+    };
+    // 본문은 1000에서 시작한다. 정한 자리가 없으면 4000마다 선다.
+    assert_eq!(x_of(vec![], "가\t나다"), 1000.0 + 4000.0);
+    assert_eq!(x_of(vec![stop(6000, TabAlignment::Left)], "가\t나다"), 7000.0);
+    assert_eq!(x_of(vec![stop(8000, TabAlignment::Right)], "가\t나다"), 9000.0 - 2000.0);
+    assert_eq!(
+        x_of(vec![stop(8000, TabAlignment::Center)], "가\t나다"),
+        9000.0 - 1000.0
+    );
+    // 오른쪽 탭의 자리가 줄 밖이면 줄 끝에 맞춘다. 차례의 쪽 번호가 그렇다.
+    assert_eq!(
+        x_of(vec![stop(30000, TabAlignment::Right)], "가\t나다"),
+        11000.0 - 2000.0
+    );
+}
+
+#[test]
+fn 세로_정렬은_줄의_기준선을_옮기고_글자는_제자리에_있다() {
+    let of = |vertical_alignment| {
+        let shape = ParaShape {
+            vertical_alignment,
+            ..para_shape()
+        };
+        let pages = Sample::with_shapes(vec![char_shape()], vec![shape])
+            .paragraph("가")
+            .layout();
+        let page = pages.iter().next().unwrap().clone();
+        (page.lines()[0].line.baseline.0, page.glyphs()[0].y)
+    };
+    let (baseline, y) = of(VerticalAlignment::Baseline);
+    assert_eq!(baseline, 850);
+    // 줄에 글자 크기가 하나뿐이면 어느 정렬이든 글자는 같은 곳에 그려진다.
+    assert_eq!(of(VerticalAlignment::Top), (0, y));
+    assert_eq!(of(VerticalAlignment::Center), (500, y));
+    assert_eq!(of(VerticalAlignment::Bottom), (1000, y));
+}
+
+#[test]
+fn 글머리표만큼_줄이_좁아진다() {
+    let with = |auto_indent| {
+        let shape = ParaShape {
+            heading: Heading::Bullet {
+                bullet: BulletId(1),
+                level: 0,
+            },
+            ..para_shape()
+        };
+        let mut sample = Sample::with_shapes(vec![char_shape()], vec![shape]);
+        let bullet = Bullet {
+            head: ParaHead {
+                auto_indent,
+                text_offset: TextOffset::Percent(50),
+                ..ParaHead::default()
+            },
+            character: '●',
+            ..Bullet::default()
+        };
+        Arc::make_mut(&mut sample.document.styles).bullets = vec![bullet].into();
+        let pages = sample.paragraph(&hangul(25)).layout();
+        let page = pages.iter().next().unwrap().clone();
+        page.lines().iter().map(|line| line.line.start).collect::<Vec<_>>()
+    };
+    // 기호는 전각 1000이고 본문과의 거리가 500이라 첫 줄에 8500이 남는다.
+    assert_eq!(with(false), [0, 8, 18]);
+    assert_eq!(with(true), [0, 8, 16, 24]);
+}
+
+#[test]
+fn 한_줄로_입력하는_칸에서는_스스로_끊은_곳에서만_나뉜다() {
+    let mut paragraph = Paragraph::new(ParaShapeId(0), StyleId(0), CharShapeId(0));
+    paragraph.insert_text(0, &format!("{}\n나", hangul(15)), None);
+    let sample = Sample::new();
+    let styles = &sample.document.styles;
+    let mut layouter = sample.layouter();
+    let mut of = |wrap| {
+        let (lines, _) = layouter.break_paragraph(&paragraph, styles, HwpUnit(10000), wrap);
+        lines.iter().map(|line| line.start).collect::<Vec<_>>()
+    };
+    assert_eq!(of(Wrap::Break), [0, 10, 16]);
+    assert_eq!(of(Wrap::Squeeze), [0, 16]);
+}
+
+/// `KoPub돋움체 Light`의 한글은 0.872em이라 한 줄에 11자, 적힌 대체 글꼴 `한컴바탕`은 1em이라 10자다. 파일에는 대체 글꼴이 적혀 있어도 저장된 줄이 11자씩이면 원래 글꼴로 잰 것이다.
+#[test]
+fn 저장된_줄로_어느_글꼴로_쟀는지_안다() {
+    let face = FontFace {
+        name: "KoPub돋움체 Light".into(),
+        kind: FontKind::TrueType,
+        substitute: Some(("한컴바탕".into(), FontKind::TrueType)),
+    };
+    let build = |starts: [usize; 3]| {
+        let mut sample = Sample::new();
+        Arc::make_mut(&mut sample.document.styles).fonts = PerScript([const { vec![] }; 7]);
+        for fonts in &mut Arc::make_mut(&mut sample.document.styles).fonts.0 {
+            fonts.push(face.clone());
+        }
+        (0..6).fold(sample, |sample, _| {
+            sample.stored_paragraph(&hangul(30), &starts.map(|start| (start, start as i32 * 100)))
+        })
+    };
+    let new_line = |starts| {
+        let sample = build(starts);
+        let mut layouter = Layouter::new(sample.stored_layout(), Fonts::installed().unwrap());
+        let paragraph = &sample.document.sections[0].paragraphs[0];
+        let (lines, known) = layouter.break_paragraph(paragraph, &sample.document.styles, HwpUnit(10000), Wrap::Break);
+        assert!(known);
+        lines.iter().map(|line| line.start).collect::<Vec<_>>()
+    };
+    assert_eq!(new_line([0, 11, 22]), [0, 11, 22]);
+    assert_eq!(new_line([0, 10, 20]), [0, 10, 20]);
+}
+
+/// "글꼴에 어울리는 빈칸"을 켜면 글꼴의 빈칸을 쓴다. 시험 글꼴의 빈칸은 300이다. 한글의 글꼴 `고딕`에는 빈칸의 폭이 없어 절반으로 센다.
+#[test]
+fn 글꼴에_어울리는_빈칸은_글꼴의_폭이다() {
+    let own_space = CharShape {
+        font_space: true,
+        ..char_shape()
+    };
+    // 9000 + 300이라 열째 글자가 넘친다. 반각이면 9500이다.
+    let text = format!("{} {}", hangul(9), "aa");
+    assert_eq!(starts(&text, by_word(), own_space.clone()), [0, 10]);
+    let text = format!("{} {}", hangul(9), "a");
+    assert_eq!(starts(&text, by_word(), own_space.clone()), [0]);
+
+    let mut sample = Sample::with_shapes(vec![own_space], vec![by_word()]);
+    let gothic = FontFace {
+        name: "고딕".into(),
+        kind: FontKind::Hancom,
+        substitute: None,
+    };
+    Arc::make_mut(&mut sample.document.styles).fonts = PerScript([(); 7].map(|()| vec![gothic.clone()]));
+    let mut paragraph = Paragraph::new(ParaShapeId(0), StyleId(0), CharShapeId(0));
+    // 빈칸과 로마자가 모두 반각이라 스무 자가 한 줄에 든다.
+    paragraph.insert_text(0, "aaaa aaaa aaaa aaaaa aaaa", None);
+    let mut layouter = Layouter::new(sample.stored_layout(), Fonts::installed().unwrap());
+    let (lines, _) = layouter.break_paragraph(&paragraph, &sample.document.styles, HwpUnit(10000), Wrap::Break);
+    assert_eq!(lines.iter().map(|line| line.start).collect::<Vec<_>>(), [0, 21]);
 }

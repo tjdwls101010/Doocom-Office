@@ -1,8 +1,10 @@
-use doocom_fonts::Fonts;
+use doocom_fonts::{FileId, FontFile, Fonts};
 use doocom_layout::{Glyph, Page};
-use objc2_core_foundation::{CFData, CFRetained, CGAffineTransform, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{
+    CFData, CFRetained, CFString, CFURL, CFURLPathStyle, CGAffineTransform, CGPoint, CGRect, CGSize,
+};
 use objc2_core_graphics::{CGContext, CGDataProvider, CGFont, CGTextDrawingMode};
-use objc2_core_text::CTFont;
+use objc2_core_text::{CTFont, CTFontDescriptor, CTFontManagerCreateFontDescriptorsFromURL, kCTFontNameAttribute};
 use std::{collections::HashMap, ptr::NonNull};
 
 /// HWPUNIT(1/7200인치)에서 포인트(1/72인치)로
@@ -14,18 +16,18 @@ const FAKE_ITALIC: f64 = 0.21;
 
 /// 문서 하나를 그리는 데 쓰는 글꼴들
 pub struct Painter {
-    font: Option<CFRetained<CGFont>>,
-    /// 크기(1/100pt)마다의 글꼴
-    sized: HashMap<i64, CFRetained<CTFont>>,
+    fonts: Fonts,
+    /// 열지 못한 파일도 기억한다.
+    opened: HashMap<FileId, Option<Source>>,
+    /// 파일과 크기(1/100pt)마다의 글꼴
+    sized: HashMap<(FileId, i64), CFRetained<CTFont>>,
 }
 
 impl Painter {
     pub fn new(fonts: &Fonts) -> Self {
-        let (data, _) = fonts.file();
-        let data = CFData::from_bytes(data);
-        let font = CGDataProvider::with_cf_data(Some(&data)).and_then(|provider| CGFont::with_data_provider(&provider));
         Painter {
-            font,
+            fonts: fonts.clone(),
+            opened: HashMap::new(),
             sized: HashMap::new(),
         }
     }
@@ -49,7 +51,11 @@ impl Painter {
             channel(glyph.color.blue),
         );
         CGContext::set_rgb_fill_color(Some(context), red, green, blue, 1.0);
-        let (Some(id), Some(font)) = (glyph.glyph.and_then(|id| u16::try_from(id.0).ok()), self.font(size)) else {
+        let own = glyph.drawing.and_then(|own| {
+            let id = u16::try_from(own.glyph.0).ok()?;
+            Some((id, self.font(own.file, size)?, own.bold))
+        });
+        let Some((id, font, already_bold)) = own else {
             // 글꼴에 없는 글자는 빈 네모로 자리를 보여 준다.
             if !glyph.character.is_whitespace() && glyph.character != '\u{ad}' {
                 CGContext::set_rgb_stroke_color(Some(context), red, green, blue, 0.5);
@@ -88,7 +94,7 @@ impl Painter {
                 ty: 0.0,
             },
         );
-        if glyph.bold {
+        if glyph.bold && !already_bold {
             CGContext::set_rgb_stroke_color(Some(context), red, green, blue, 1.0);
             CGContext::set_line_width(Some(context), size * FAKE_BOLD);
             CGContext::set_text_drawing_mode(Some(context), CGTextDrawingMode::FillStroke);
@@ -99,13 +105,55 @@ impl Painter {
         CGContext::restore_g_state(Some(context));
     }
 
-    fn font(&mut self, size: f64) -> Option<CFRetained<CTFont>> {
-        let font = self.font.as_ref()?;
-        let key = (size * 100.0).round() as i64;
-        let sized = self.sized.entry(key).or_insert_with(|| {
-            // SAFETY: 행렬 포인터는 null이어도 되고, 그러면 항등 행렬을 쓴다.
-            unsafe { CTFont::with_graphics_font(font, size, std::ptr::null(), None) }
-        });
+    fn font(&mut self, file: FileId, size: f64) -> Option<CFRetained<CTFont>> {
+        let fonts = &self.fonts;
+        let opened = self
+            .opened
+            .entry(file)
+            .or_insert_with(|| Source::open(&fonts.file(file)));
+        let source = opened.as_ref()?;
+        let key = (file, (size * 100.0).round() as i64);
+        let sized = self.sized.entry(key).or_insert_with(|| source.sized(size));
         Some(sized.clone())
+    }
+}
+
+/// 크기를 정하기 전의 글꼴
+enum Source {
+    Installed(CFRetained<CTFontDescriptor>),
+    Loaded(CFRetained<CGFont>),
+}
+
+impl Source {
+    fn open(file: &FontFile) -> Option<Source> {
+        let Some(path) = file.path() else {
+            let provider = CGDataProvider::with_cf_data(Some(&CFData::from_bytes(file.bytes())))?;
+            return CGFont::with_data_provider(&provider).map(Source::Loaded);
+        };
+        let path = CFString::from_str(path.to_str()?);
+        let url = CFURL::with_file_system_path(None, Some(&path), CFURLPathStyle::CFURLPOSIXPathStyle, false)?;
+        // SAFETY: 배열에는 문서에 적힌 대로 글꼴 서술자만 들어 있고, 이름의 종류는 쓰기 전에 확인한다.
+        let found = unsafe {
+            let all = CTFontManagerCreateFontDescriptorsFromURL(&url)?;
+            let all = all.cast_unchecked::<CTFontDescriptor>();
+            let same = |own: &CFRetained<CTFontDescriptor>| {
+                let name = own.attribute(kCTFontNameAttribute);
+                let name = name.and_then(|name| name.downcast::<CFString>().ok());
+                name.is_some_and(|name| name.to_string() == file.name())
+            };
+            // 파일 하나에 여러 글꼴이 들어 있으면 이름으로 고른다.
+            all.iter().find(same).or_else(|| all.get(0))
+        };
+        found.map(Source::Installed)
+    }
+
+    fn sized(&self, size: f64) -> CFRetained<CTFont> {
+        // SAFETY: 행렬 포인터는 null이어도 되고, 그러면 항등 행렬을 쓴다.
+        unsafe {
+            match self {
+                Source::Installed(font) => CTFont::with_font_descriptor(font, size, std::ptr::null()),
+                Source::Loaded(font) => CTFont::with_graphics_font(font, size, std::ptr::null(), None),
+            }
+        }
     }
 }

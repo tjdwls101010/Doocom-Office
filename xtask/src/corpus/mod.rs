@@ -7,6 +7,7 @@ mod engine;
 mod fetch;
 mod list;
 mod pairing;
+mod parallel;
 mod pdf;
 mod score;
 mod summary;
@@ -16,6 +17,7 @@ use clap::{Args, ValueEnum};
 pub use document::{Format, Protection};
 pub use fetch::fetch;
 pub use list::{Entry, List, read_checked};
+pub use parallel::in_parallel;
 
 use serde::Serialize;
 use std::{

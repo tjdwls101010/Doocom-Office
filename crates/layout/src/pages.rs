@@ -1,10 +1,11 @@
 use crate::{
     flow::column_width,
-    line_break::indent_of,
+    line_break::{BASELINE, baseline_of},
     measure::{Cell, Measure, script_of},
+    tabs::TabRuler,
 };
-use doocom_fonts::{Fonts, GlyphId};
-use doocom_geom::color::Color;
+use doocom_fonts::Drawing;
+use doocom_geom::{color::Color, unit::HwpUnit};
 use doocom_model::{
     document::PageSetup,
     paragraph::{LINE_BREAK, Paragraph},
@@ -27,7 +28,7 @@ pub struct Page {
     setup: PageSetup,
     lines: Vec<PageLine>,
     styles: Arc<Styles>,
-    fonts: Fonts,
+    measure: Measure,
 }
 
 /// 쪽에 놓인 줄 하나
@@ -48,7 +49,7 @@ pub struct PageLine {
 pub struct Glyph {
     pub character: char,
     /// 글꼴에 없는 글자면 `None`이다.
-    pub glyph: Option<GlyphId>,
+    pub drawing: Option<Drawing>,
     pub x: f64,
     /// 기준선
     pub y: f64,
@@ -216,12 +217,12 @@ impl PageLine {
 }
 
 impl Page {
-    pub(crate) fn new(setup: PageSetup, lines: Vec<PageLine>, styles: &Arc<Styles>, fonts: &Fonts) -> Self {
+    pub(crate) fn new(setup: PageSetup, lines: Vec<PageLine>, styles: &Arc<Styles>, measure: &Measure) -> Self {
         Page {
             setup,
             lines,
             styles: styles.clone(),
-            fonts: fonts.clone(),
+            measure: measure.sharing(),
         }
     }
 
@@ -235,7 +236,7 @@ impl Page {
 
     /// 이 쪽에 그릴 글자들
     pub fn glyphs(&self) -> Vec<Glyph> {
-        let mut measure = Measure::new(self.fonts.clone());
+        let mut measure = self.measure.sharing();
         let mut measured: Option<(&Arc<Paragraph>, Vec<Cell>)> = None;
         let mut out = vec![];
         for line in &self.lines {
@@ -244,7 +245,10 @@ impl Page {
                 _ => measure.cells(&line.paragraph, &self.styles),
             };
             let boundaries = self.boundaries(line, Some(&cells));
-            let y = self.top_of(line) + f64::from(line.line.baseline.0);
+            let shape = self.styles.para_shape(line.paragraph.para_shape);
+            let anchor = self.top_of(line) + f64::from(line.line.baseline.0);
+            // 세로 정렬이 가운데면 글자의 가운데가 줄의 가운데에 온다. 거기서 글자의 기준선까지 내려간다.
+            let below = BASELINE - baseline_of(shape);
             for (offset, x) in (line.line.start..line.end).zip(boundaries) {
                 let (cell, shape) = (cells[offset], self.styles.char_shape(line.paragraph.shape_at(offset)));
                 let (Some(character), Some(shape)) = (cell.character, shape) else {
@@ -254,13 +258,17 @@ impl Page {
                     continue;
                 }
                 let script = script_of(character);
+                let size = f64::from(shape.size.0) * f64::from(shape.relative_size[script]) / 100.0;
+                let ratio = f64::from(shape.ratio[script]) / 100.0;
+                let (drawing, em) = measure.drawing(character, shape, &self.styles);
+                let (fit, aside) = drawing.map_or((1.0, 0.0), |own| fitted(own.em, em));
                 out.push(Glyph {
                     character,
-                    glyph: cell.glyph,
-                    x,
-                    y,
-                    size: f64::from(shape.size.0) * f64::from(shape.relative_size[script]) / 100.0,
-                    stretch: f64::from(shape.ratio[script]) / 100.0,
+                    drawing,
+                    x: x + size * ratio * aside,
+                    y: anchor + size * below,
+                    size,
+                    stretch: ratio * fit,
                     bold: shape.bold,
                     italic: shape.italic,
                     color: shape.color,
@@ -282,35 +290,48 @@ impl Page {
 
     /// 줄 안의 글자 사이마다의 x. 글자 수보다 하나 많다.
     fn boundaries(&self, line: &PageLine, cells: Option<&[Cell]>) -> Vec<f64> {
+        let mut measure = self.measure.sharing();
         let measured;
         let cells = match cells {
             Some(cells) => cells,
             None => {
-                measured = Measure::new(self.fonts.clone()).cells(&line.paragraph, &self.styles);
+                measured = measure.cells(&line.paragraph, &self.styles);
                 &measured
             }
         };
-        let cells = &cells[line.line.start..line.end];
+        let mut cells = cells[line.line.start..line.end].to_vec();
         let shape = self.styles.para_shape(line.paragraph.para_shape);
         let width = if line.line.width.0 > 0 {
             line.line.width
         } else {
             column_width(&self.setup)
         };
-        let indent = indent_of(shape, &self.styles, width, line.first);
+        let indent = measure.indents(&line.paragraph, &self.styles, width)[usize::from(!line.first)];
         let alignment = shape.map_or(Alignment::Justify, |shape| shape.alignment);
+        let margin = shape.map_or(HwpUnit::ZERO, |shape| self.styles.length(shape.margin_left));
+        TabRuler::new(shape, &self.styles, margin, margin + indent, width - indent).fill(&mut cells);
         let ends_paragraph = line.last || cells.last().is_some_and(|cell| cell.character == Some('\n'));
         let mut x = self.left_of(line) + f64::from(indent.0);
-        let slack = Slack::new(cells, f64::from((width - indent).0), alignment, ends_paragraph);
+        let slack = Slack::new(&cells, f64::from((width - indent).0), alignment, ends_paragraph);
         x += slack.before;
         let mut out = Vec::with_capacity(cells.len() + 1);
         for (index, cell) in cells.iter().enumerate() {
             out.push(x);
-            x += f64::from(cell.width) + slack.after(index, cell);
+            x += f64::from(cell.advance()) + slack.after(index, cell);
         }
         out.push(x);
         out
     }
+}
+
+/// 폭이 `natural`인 글자를 `room`에 놓을 때 늘이는 비율과 왼쪽에 비울 폭. 문서의 글꼴로 그리면 둘이 같아 그대로다. 대신 쓰는 글꼴이 넓으면 좁혀서 겹치지 않게 하고, 좁으면 모양이 뭉개지지 않을 만큼만 늘이고 가운데에 놓는다.
+fn fitted(natural: f64, room: f64) -> (f64, f64) {
+    const WIDEST: f64 = 1.1;
+    if natural <= 0.0 || room <= 0.0 {
+        return (1.0, 0.0);
+    }
+    let fit = (room / natural).min(WIDEST);
+    (fit, (room - natural * fit) / 2.0)
 }
 
 /// 줄에 남거나 모자라는 너비를 나누는 방법
@@ -326,7 +347,7 @@ impl Slack {
     fn new(cells: &[Cell], room: f64, alignment: Alignment, ends_paragraph: bool) -> Self {
         let blank = |cell: &Cell| matches!(cell.character, Some(' ' | '\n'));
         let visible = cells.iter().rposition(|cell| !blank(cell)).map_or(0, |last| last + 1);
-        let natural: f64 = cells[..visible].iter().map(|cell| f64::from(cell.width)).sum();
+        let natural: f64 = cells[..visible].iter().map(|cell| f64::from(cell.advance())).sum();
         let extra = room - natural;
         let spaces = cells[..visible]
             .iter()

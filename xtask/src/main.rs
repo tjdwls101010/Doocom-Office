@@ -7,6 +7,7 @@ mod corpus;
 mod exfat;
 mod r#gen;
 mod layers;
+mod lines;
 mod probe;
 mod roundtrip;
 
@@ -41,17 +42,25 @@ enum Command {
     /// 문서와 정답 PDF의 짝을 찾아 목록을 만든다.
     CorpusList(corpus::ListArgs),
     /// 실제 문서를 우리 형식 crate로 읽고 다시 써서 달라진 것이 없는지 본다.
+    /// 저장된 줄 없이 다시 나눈 줄을 한글이 저장한 줄과 견준다
+    Lines(lines::LinesArgs),
     Roundtrip(roundtrip::RoundtripArgs),
     /// 우리 엔진을 채점기의 엔진 규약대로 부른다. `corpus --engine doocom`이 쓴다.
     #[command(hide = true)]
-    Probe { mode: String, file: PathBuf },
+    Probe {
+        mode: String,
+        file: PathBuf,
+    },
     /// 처음 보는 문서 목록의 파일을 내려받고 해시를 확인한다.
     Holdout {
         #[arg(long, default_value = "corpus/holdout.toml")]
         list: PathBuf,
     },
     /// 한글이 저장한 줄 정보를 지운 사본을 만든다.
-    CorpusStrip { input: PathBuf, output: PathBuf },
+    CorpusStrip {
+        input: PathBuf,
+        output: PathBuf,
+    },
 }
 
 #[derive(Args)]
@@ -72,6 +81,7 @@ fn main() -> anyhow::Result<()> {
         Command::ExfatTest => exfat::test(),
         Command::Corpus(args) => corpus::run(args),
         Command::CorpusList(args) => corpus::list(args),
+        Command::Lines(args) => lines::run(args),
         Command::Roundtrip(args) => roundtrip::run(args),
         Command::Probe { mode, file } => {
             probe::run(&mode, &file);

@@ -111,6 +111,7 @@ fn style::Styles::differences
 fn style::Styles::length
 fn style::Styles::no_border
 fn style::Styles::para_shape
+fn style::Styles::tab_stops
 fn table::Table::cell_at
 struct document::Document { sections, styles, resources, information, protection }
 struct document::PageSetup { width, height, left, right, top, bottom, header, footer, gutter }

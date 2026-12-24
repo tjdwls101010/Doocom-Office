@@ -108,11 +108,14 @@ impl Sample {
     }
 
     pub fn layouter(&self) -> Layouter {
-        let stored = StoredLayout {
+        Layouter::new(self.stored_layout(), fonts())
+    }
+
+    pub fn stored_layout(&self) -> StoredLayout {
+        StoredLayout {
             opened: self.document.clone(),
             lines: self.stored.lines.clone(),
-        };
-        Layouter::new(stored, fonts())
+        }
     }
 
     pub fn layout(&self) -> Pages {

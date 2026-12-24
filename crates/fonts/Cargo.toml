@@ -9,5 +9,14 @@ publish.workspace = true
 skrifa = "0.50"
 thiserror = "2"
 
-[lints]
-workspace = true
+[target.'cfg(target_os = "macos")'.dependencies]
+memmap2 = "0.9"
+objc2-core-foundation = "0.3"
+objc2-core-text = "0.3"
+
+# 파일을 이어 쓰는 것과 CoreText를 부르는 데 필요하다.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+unwrap_used = "warn"
