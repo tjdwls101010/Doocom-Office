@@ -117,8 +117,8 @@ pub fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
         if !same_meaning(saved, expected) {
             return Err(format!(
                 "구역 {} 문단 {}의 내용이 다르다",
-                path.section + 1,
-                path.paragraph + 1
+                path.section() + 1,
+                path.index() + 1
             ));
         }
     }

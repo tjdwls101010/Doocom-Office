@@ -1,6 +1,6 @@
 use crate::{
     address::Address,
-    edit::{Draft, Moved, Side, map_through},
+    edit::Draft,
     files::{self, FileFormat, OpenError, Origin},
     history::{History, Moment},
     registry::{self, CommandError, CommandInfo, Context, Outcome},
@@ -12,6 +12,7 @@ use doocom_model::{
     document::Document,
     position::{ParagraphPath, Position},
     save::SaveReport,
+    step::{Moved, Side, Step, map_through},
 };
 use serde_json::{Value, json};
 use std::{
@@ -516,17 +517,10 @@ pub(crate) fn apply(
 pub(crate) fn changed(draft: &Draft) -> Vec<Address> {
     let mut touched = BTreeSet::new();
     for (index, step) in draft.steps.iter().enumerate() {
-        use crate::edit::Step;
         let paths = match step {
             Step::Text { path, .. } | Step::Join { path, .. } => vec![path.clone()],
             Step::Split { path, .. } => {
-                vec![
-                    path.clone(),
-                    ParagraphPath {
-                        section: path.section,
-                        paragraph: path.paragraph + 1,
-                    },
-                ]
+                vec![path.clone(), path.with_index(path.index() + 1)]
             }
             Step::Remove { .. } => vec![],
         };
@@ -543,10 +537,7 @@ pub(crate) fn changed(draft: &Draft) -> Vec<Address> {
 /// 구역 정보처럼 보이지 않는 것 뒤, 글이 시작하는 자리
 fn first_text(document: &Document) -> Position {
     use doocom_model::paragraph::{ControlKind, Inline, OBJECT};
-    let path = ParagraphPath {
-        section: 0,
-        paragraph: 0,
-    };
+    let path = ParagraphPath::body(0, 0);
     let offset = document.paragraph(&path).map_or(0, |paragraph| {
         let hidden = |inline: &&Inline| {
             matches!(inline, Inline::Control(c) if matches!(c.kind, ControlKind::SectionStart | ControlKind::Columns))

@@ -1,11 +1,12 @@
 use crate::{
     address::Address,
-    edit::{Side, has_objects},
+    edit::has_objects,
     registry::{Command, CommandError, Context},
 };
 use doocom_model::{
     paragraph::{ControlKind, Inline, OBJECT},
     position::{ParagraphPath, Position},
+    step::Side,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -62,7 +63,7 @@ impl Command for Delete {
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let from = context.resolve(&self.from, Side::Before, |_| 0)?;
         let to = context.resolve(&self.to, Side::After, |length| length)?;
-        if from.path.section != to.path.section {
+        if !from.path.same_list(&to.path) {
             return Err(CommandError::Refused(
                 "구역을 넘어 지울 수 없다. 구역마다 따로 지운다".into(),
             ));
@@ -73,11 +74,8 @@ impl Command for Delete {
                 self.from, self.to
             )));
         }
-        for paragraph in from.path.paragraph..=to.path.paragraph {
-            let path = ParagraphPath {
-                paragraph,
-                ..from.path.clone()
-            };
+        for index in from.path.index()..=to.path.index() {
+            let path = from.path.with_index(index);
             refuse_objects(context, &path)?;
             refuse_section_start(context, &path, &from, &to)?;
         }

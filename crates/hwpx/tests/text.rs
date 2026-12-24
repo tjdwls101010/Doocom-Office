@@ -101,7 +101,7 @@ fn edit(document: &mut Document, index: usize, change: impl FnOnce(&mut Paragrap
 }
 
 fn path(paragraph: usize) -> ParagraphPath {
-    ParagraphPath { section: 0, paragraph }
+    ParagraphPath::body(0, paragraph)
 }
 
 #[test]

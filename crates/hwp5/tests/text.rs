@@ -350,7 +350,7 @@ fn insert(document: &mut Document, index: usize, at: usize, text: &str) {
 }
 
 fn path(paragraph: usize) -> ParagraphPath {
-    ParagraphPath { section: 0, paragraph }
+    ParagraphPath::body(0, paragraph)
 }
 
 /// 글자 모양 하나에 줄 배치도 컨트롤도 없는 마지막 문단

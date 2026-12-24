@@ -153,10 +153,7 @@ impl Layouter {
         let column = column_width(&section.page);
         let mut items = Vec::with_capacity(section.paragraphs.len());
         for (at, paragraph) in section.paragraphs.iter().enumerate() {
-            let path = ParagraphPath {
-                section: index,
-                paragraph: at,
-            };
+            let path = ParagraphPath::body(index, at);
             if let Some(composing) = composing.filter(|c| c.at.path == path) {
                 let mut composed = Paragraph::clone(paragraph);
                 composed.insert_text(composing.at.offset.min(composed.len()), &composing.text, None);

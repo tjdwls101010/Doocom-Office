@@ -166,14 +166,14 @@ pub fn edit(document: &Document, index: usize, change: impl FnOnce(&mut Paragrap
 
 pub fn at(paragraph: usize, offset: usize) -> Position {
     Position {
-        path: ParagraphPath { section: 0, paragraph },
+        path: ParagraphPath::body(0, paragraph),
         offset,
     }
 }
 
 /// 쪽마다 줄의 (문단, 시작 자리, 위치)
 pub fn places(pages: &Pages) -> Vec<Vec<(usize, usize, i32)>> {
-    let line = |line: &doocom_layout::PageLine| (line.path.paragraph, line.line.start, line.line.top.0);
+    let line = |line: &doocom_layout::PageLine| (line.path.index(), line.line.start, line.line.top.0);
     pages
         .iter()
         .map(|page| page.lines().iter().map(line).collect())

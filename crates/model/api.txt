@@ -7,6 +7,9 @@ const paragraph::TAB
 const style::Script::ALL
 enum paragraph::ControlKind { SectionStart, Columns, Table, Shape, Equation, HeaderFooter, Note, Number, PageNumber, Bookmark, FieldBegin, FieldEnd, Form, Mark, Other }
 enum paragraph::Inline { Tab, Control }
+enum step::Moved { To, Deleted }
+enum step::Side { Before, After }
+enum step::Step { Text, Split, Join, Remove }
 enum style::Alignment { Justify, Left, Right, Center, Distribute, DistributeWords }
 enum style::BreakUnit { Word, Character }
 enum style::LineSpacing { Percent, Fixed, BetweenLines, AtLeast }
@@ -31,9 +34,20 @@ fn paragraph::Paragraph::shapes
 fn paragraph::Paragraph::split_off
 fn paragraph::Paragraph::units
 fn paragraph::has_inline
+fn position::ParagraphPath::body
+fn position::ParagraphPath::index
+fn position::ParagraphPath::inside
+fn position::ParagraphPath::is_body
+fn position::ParagraphPath::owner
+fn position::ParagraphPath::same_list
+fn position::ParagraphPath::section
+fn position::ParagraphPath::with_index
 fn save::Inventory::add
 fn source_token::SourceTokens::issue
 fn source_token::SourceTokens::new
+fn step::Step::map
+fn step::Step::path
+fn step::map_through
 fn style::Styles::char_shape
 fn style::Styles::para_shape
 struct document::Document { sections, styles }
@@ -44,7 +58,7 @@ struct paragraph::Control { kind, source }
 struct paragraph::Paragraph { para_shape, style, breaks, source }
 struct paragraph::ShapeRun { start, shape }
 struct paragraph::Tab { width, leader, kind }
-struct position::ParagraphPath { section, paragraph }
+struct position::ParagraphPath
 struct position::Position { path, offset }
 struct save::Inventory { items }
 struct save::SaveReport { preserved, rewritten, removed, lost }

@@ -20,9 +20,10 @@ pub struct Address {
 #[error("주소 `{0}`의 꼴이 틀렸다. `s1/p12`(첫 구역의 12번째 문단)나 `s1/p12@5`(그 문단의 다섯 글자 뒤)처럼 쓴다")]
 pub struct AddressError(String);
 
+// 성진: 본문의 문단만 적을 수 있다. 표 칸이나 각주의 문단을 명령이 가리키게 되면 `s1/p3/t1/r2c3/p1` 같은 꼴을 여기에 더한다.
 impl fmt::Display for Address {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "s{}/p{}", self.paragraph.section + 1, self.paragraph.paragraph + 1)?;
+        write!(f, "s{}/p{}", self.paragraph.section() + 1, self.paragraph.index() + 1)?;
         self.offset.map_or(Ok(()), |offset| write!(f, "@{offset}"))
     }
 }
@@ -39,10 +40,7 @@ impl FromStr for Address {
             let (section, paragraph) = place.split_once('/')?;
             // 1부터 세므로 0은 틀린 주소다.
             let index = |part: &str, letter: char| number(part.strip_prefix(letter)?)?.checked_sub(1);
-            let paragraph = ParagraphPath {
-                section: index(section, 's')?,
-                paragraph: index(paragraph, 'p')?,
-            };
+            let paragraph = ParagraphPath::body(index(section, 's')?, index(paragraph, 'p')?);
             Some(Address { paragraph, offset })
         };
         parse().ok_or_else(|| AddressError(text.to_owned()))
