@@ -298,3 +298,41 @@ fn 고른_글을_천천히_조합해_바꿔도_한_번에_되돌려진다() {
     session.undo();
     assert_eq!(texts(&session)[1], "라마바");
 }
+
+#[test]
+fn 고른_글을_바꿔_치면_지운_글의_모양을_따른다() {
+    // 둘째 문단: "나"는 모양 0, "라"는 모양 1
+    let body = r#"<hp:t>나</hp:t></hp:run><hp:run charPrIDRef="1"><hp:t>라</hp:t>"#;
+    let open = || {
+        let mut session = Session::from_bytes(&hwpx(&[("<hp:t>가</hp:t>", &[]), (body, &[])]), fonts()).unwrap();
+        session.move_to(at(1, 1), false);
+        session.move_to(at(1, 2), true);
+        session
+    };
+    let shapes = |paragraph: &doocom_model::paragraph::Paragraph| {
+        (0..paragraph.len())
+            .map(|at| paragraph.shape_at(at).0)
+            .collect::<Vec<_>>()
+    };
+    let mut session = open();
+    session.type_text("새글", ms(0)).unwrap();
+    assert_eq!(shapes(session.document().paragraph(&at(1, 0).path).unwrap()), [0, 1, 1]);
+
+    // 한글은 조합을 시작할 때 고른 글을 먼저 지우고, 확정은 나중에 온다.
+    let mut session = open();
+    session.set_composing("새", ms(0)).unwrap();
+    let on_screen: Vec<_> = session.pages().iter().flat_map(|page| page.lines().to_vec()).collect();
+    assert_eq!(shapes(&on_screen[1].paragraph), [0, 1]);
+    session.type_text("새", ms(100)).unwrap();
+    session.type_text("글", ms(200)).unwrap();
+    assert_eq!(shapes(session.document().paragraph(&at(1, 0).path).unwrap()), [0, 1, 1]);
+
+    // 지우기만 하고 다른 곳에 다녀오면 앞 글자를 따른다.
+    let mut session = open();
+    session.set_composing("새", ms(0)).unwrap();
+    session.set_composing("", ms(50)).unwrap();
+    session.move_to(at(0, 1), false);
+    session.move_to(at(1, 1), false);
+    session.type_text("새", ms(100)).unwrap();
+    assert_eq!(shapes(session.document().paragraph(&at(1, 0).path).unwrap()), [0, 0]);
+}

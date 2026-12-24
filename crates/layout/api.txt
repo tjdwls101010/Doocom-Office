@@ -10,7 +10,7 @@ fn Pages::iter
 fn Pages::settled
 struct Area { page, x, top, width, height }
 struct Caret { page, x, top, height }
-struct Composing { at, text }
+struct Composing { at, text, shape }
 struct Glyph { character, glyph, x, y, size, stretch, bold, italic, color }
 struct Layouter
 struct Page

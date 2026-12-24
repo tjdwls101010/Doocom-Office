@@ -7,6 +7,7 @@ use doocom_model::{
     paragraph::{ControlKind, Inline, Paragraph},
     position::{ParagraphPath, Position},
     step::Side,
+    style::CharShapeId,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -29,18 +30,28 @@ impl Command for Insert {
     const EXAMPLE: &'static str = r#"{"at": "s1/p3", "text": " 덧붙인 글"}"#;
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
-        let mut at = context.resolve(&self.at, Side::After, |length| length)?;
-        refuse_objects(context, &at.path)?;
-        let text = self.text.replace("\r\n", "\n").replace('\r', "\n");
-        for (index, piece) in text.split('\n').enumerate() {
-            if index > 0 {
-                at = context.draft.split(&at);
-            }
-            let piece = piece.replace('\u{2028}', "\n");
-            at = context.draft.replace(&at.path, at.offset..at.offset, &piece, None);
-        }
-        Ok(at)
+        let at = context.resolve(&self.at, Side::After, |length| length)?;
+        insert(context, at, &self.text, None)
     }
+}
+
+/// `at`에 글을 넣고 넣은 글의 끝을 돌려준다. 모양을 주지 않으면 앞 글자를 따른다.
+pub fn insert(
+    context: &mut Context<'_>,
+    mut at: Position,
+    text: &str,
+    shape: Option<CharShapeId>,
+) -> Result<Position, CommandError> {
+    refuse_objects(context, &at.path)?;
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    for (index, piece) in text.split('\n').enumerate() {
+        if index > 0 {
+            at = context.draft.split(&at);
+        }
+        let piece = piece.replace('\u{2028}', "\n");
+        at = context.draft.replace(&at.path, at.offset..at.offset, &piece, shape);
+    }
+    Ok(at)
 }
 
 /// 글 지우기

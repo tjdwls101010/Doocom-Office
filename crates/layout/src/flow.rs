@@ -15,7 +15,7 @@ use doocom_model::{
     position::{ParagraphPath, Position},
     source_token::SourceToken,
     stored_layout::{Line, SettledLayout, StoredLayout},
-    style::Styles,
+    style::{CharShapeId, Styles},
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -24,6 +24,8 @@ use std::{collections::HashMap, sync::Arc};
 pub struct Composing {
     pub at: Position,
     pub text: String,
+    /// 확정되면 갖게 될 모양. 없으면 앞 글자를 따른다.
+    pub shape: Option<CharShapeId>,
 }
 
 /// 문서 하나를 거듭 조판한다. 연 순간의 배치와 이미 나눈 줄을 기억해서, 바뀐 문단만 새로 계산한다.
@@ -156,7 +158,11 @@ impl Layouter {
             let path = ParagraphPath::body(index, at);
             if let Some(composing) = composing.filter(|c| c.at.path == path) {
                 let mut composed = Paragraph::clone(paragraph);
-                composed.insert_text(composing.at.offset.min(composed.len()), &composing.text, None);
+                composed.insert_text(
+                    composing.at.offset.min(composed.len()),
+                    &composing.text,
+                    composing.shape,
+                );
                 let lines = self.break_new(&composed, &document.styles, column);
                 let paragraph = Arc::new(composed);
                 items.push(Item {
