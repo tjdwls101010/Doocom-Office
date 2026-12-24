@@ -31,7 +31,7 @@ pub struct Cell {
 
 impl Cell {
     pub fn advance(&self) -> i32 {
-        self.width + self.spacing
+        self.width.saturating_add(self.spacing)
     }
 }
 

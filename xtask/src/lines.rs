@@ -151,15 +151,19 @@ fn print(score: &Score, documents: usize, show: usize) {
 fn score(path: &str, document: &Document, stored: &StoredLayout, fonts: &Fonts, learning: bool) -> Score {
     let mut out = Score::default();
     let mut seen = HashSet::new();
-    // 저장된 줄로 글꼴을 알아낼 때는 채점할 문단의 줄을 쓰지 않는다. 문단을 번갈아 둘로 나눠 서로 다른 쪽으로 배운다.
+    // 저장된 줄로 글꼴을 알아낼 때는 채점할 문단의 줄을 쓰지 않는다. 문단을 둘로 나눠 서로 다른 쪽으로 배운다. 글이 같은 문단은 늘 같은 쪽이라, 되풀이되는 문단의 답을 미리 보는 일이 없다.
+    let side_of = |paragraph: &Paragraph| {
+        let mut hasher = DefaultHasher::new();
+        paragraph.units().hash(&mut hasher);
+        (hasher.finish() % 2) as usize
+    };
     let mut layouters = [0, 1].map(|side| {
         let mut layouter = Layouter::new(StoredLayout::default(), fonts.clone());
         if learning {
             let others = document
                 .every_paragraph()
-                .enumerate()
-                .filter(|(index, _)| index % 2 != side);
-            let others = others.filter_map(|(_, (_, paragraph))| paragraph.source);
+                .filter(|(_, paragraph)| side_of(paragraph) != side);
+            let others = others.filter_map(|(_, paragraph)| paragraph.source);
             layouter.learn(&StoredLayout {
                 lines: others
                     .filter_map(|source| Some((source, stored.lines.get(&source)?.clone())))
@@ -169,8 +173,8 @@ fn score(path: &str, document: &Document, stored: &StoredLayout, fonts: &Fonts, 
         }
         layouter
     });
-    for (index, (at, paragraph)) in document.every_paragraph().enumerate() {
-        let layouter = &mut layouters[index % 2];
+    for (at, paragraph) in document.every_paragraph() {
+        let layouter = &mut layouters[side_of(paragraph)];
         let lines = paragraph.source.and_then(|source| stored.lines.get(&source));
         let Some(lines) = lines.filter(|lines| !lines.is_empty()) else {
             *out.skipped.entry("저장된 줄이 없음").or_default() += 1;
