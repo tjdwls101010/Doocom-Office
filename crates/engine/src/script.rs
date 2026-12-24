@@ -35,6 +35,8 @@ pub enum ScriptError {
         "파일이 스크립트를 만들 때와 다르다. `doocom inspect`로 지금 내용과 새 rev를 받아 주소를 확인한다. 지금 rev: {now}"
     )]
     StaleRevision { now: String },
+    #[error("저장하지 않은 변경이 있어 주소가 다른 문단을 가리킬 수 있다. 저장하거나 되돌린 뒤 실행한다")]
+    Unsaved,
     #[error("{index}번째 명령 `{command}`: {source}")]
     Command {
         index: usize,
@@ -60,6 +62,10 @@ impl Session {
             });
         }
         self.commit_composing();
+        // `rev`는 파일의 것이라, 연 뒤에 고친 문서에는 그 주소가 맞지 않는다.
+        if self.is_modified() {
+            return Err(ScriptError::Unsaved);
+        }
         let pages_before = self.pages().iter().len();
         let original = self.document().clone();
         let mut draft = Draft::new(&original);

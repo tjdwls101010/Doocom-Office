@@ -376,6 +376,56 @@ mod script {
     }
 
     #[test]
+    fn 지우는_명령은_앞_명령이_그_경계에_넣은_글을_남긴다() {
+        let delete = |from: &str, to: &str| json!({ "do": "text.delete", "with": { "from": from, "to": to } });
+        let insert = |at: &str, text: &str| json!({ "do": "text.insert", "with": { "at": at, "text": text } });
+        let cases = [
+            // 새 글을 옛 글의 앞이나 뒤에 넣고 옛 글을 지운다.
+            (vec![insert("s1/p2@0", "새"), delete("s1/p2@0", "s1/p2@3")], "새"),
+            (vec![insert("s1/p2@3", "새"), delete("s1/p2", "s1/p2")], "새"),
+            (
+                vec![
+                    insert("s1/p2@0", "앞\n"),
+                    insert("s1/p2", "뒤"),
+                    delete("s1/p2", "s1/p2"),
+                ],
+                "앞|뒤",
+            ),
+            // 지우라고 한 범위 안에 넣은 글은 함께 지워진다.
+            (vec![insert("s1/p2@1", "새"), delete("s1/p2", "s1/p2")], ""),
+            // 앞에서 지운 글 때문에 두 자리가 겹쳐도, 범위 밖에 넣은 글은 남는다.
+            (
+                vec![
+                    delete("s1/p2@0", "s1/p2@2"),
+                    insert("s1/p2@2", "새"),
+                    delete("s1/p2@2", "s1/p2@3"),
+                ],
+                "새",
+            ),
+            // 빈 범위를 지우는 것은 아무 일도 아니다.
+            (vec![insert("s1/p2@1", "새"), delete("s1/p2@1", "s1/p2@1")], "라새마바"),
+        ];
+        for (ops, expected) in cases {
+            let mut session = sample();
+            run(&mut session, json!(ops)).unwrap();
+            let texts = texts(&session);
+            assert_eq!(texts[1..texts.len() - 2].join("|"), expected, "{ops:?}");
+        }
+    }
+
+    #[test]
+    fn 저장하지_않은_변경이_있으면_실행하지_않는다() {
+        let mut session = sample();
+        insert(&mut session, "s1/p1", "\n끼어든 문단").unwrap();
+        let ops = json!([{ "do": "text.insert", "with": { "at": "s1/p2", "text": "!" } }]);
+        assert!(matches!(run(&mut session, ops.clone()), Err(ScriptError::Unsaved)));
+        assert_eq!(texts(&session)[1..3], ["끼어든 문단", "라마바"]);
+        session.undo();
+        run(&mut session, ops).unwrap();
+        assert_eq!(texts(&session)[1], "라마바!");
+    }
+
+    #[test]
     fn 파일이_바뀌었으면_실행하지_않는다() {
         let mut session = sample();
         let stale = json!({ "rev": "0000", "ops": [] });

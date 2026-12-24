@@ -3,7 +3,7 @@ enum FileFormat { Hwp, Hwpx }
 enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, Damaged }
 enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, Busy, WouldLose, Verification, NoPath }
-enum ScriptError { StaleRevision, Command }
+enum ScriptError { StaleRevision, Unsaved, Command }
 fn CommandInfo::schema
 fn Session::can_redo
 fn Session::can_undo
