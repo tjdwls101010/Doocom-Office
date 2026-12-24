@@ -237,10 +237,20 @@ pub fn write(
     }
 
     let mut report = SaveReport::default();
-    if document.styles != source.styles {
-        report.lost.push("바뀐 모양 표".into());
-    }
     let mut changed = vec![];
+    let info;
+    if document.styles != source.styles {
+        let unreadable = |error: ReadError| WriteError::Package(error.to_string());
+        info = source.container.read(&[DOC_INFO.into()]).map_err(unreadable)?.remove(0);
+        let mut limit = PIECE_LIMIT;
+        let written = docinfo::rewrite(DOC_INFO, &info.bytes, &source.styles, &document.styles, &mut limit);
+        let written = written.map_err(unreadable)?;
+        let read = docinfo::read_styles(&written).map_err(unreadable)?;
+        let lost = read.differences(&document.styles).into_iter();
+        report.lost.extend(lost.map(|table| format!("바뀐 {table}")));
+        report.rewritten.push("모양 표".into());
+        changed.push((DOC_INFO, &info, written));
+    }
     let mut alive = HashSet::new();
     let mut broken_ranges = 0;
     for (index, (section, token)) in document.sections.iter().zip(&source.order).enumerate() {

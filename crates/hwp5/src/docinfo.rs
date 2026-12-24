@@ -1,6 +1,9 @@
 mod border;
 mod heads;
+mod rewrite;
 mod shapes;
+
+pub use rewrite::rewrite;
 
 use crate::{
     ReadError,

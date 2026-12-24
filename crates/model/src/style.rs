@@ -466,7 +466,7 @@ pub struct Numbering {
     pub levels: Vec<NumberingLevel>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct NumberingLevel {
     pub head: ParaHead,
     /// `^1.`처럼 수준 번호가 들어갈 자리를 적은 글
@@ -595,6 +595,22 @@ impl From<HwpUnit> for Measure {
 }
 
 impl Styles {
+    /// 서로 다른 표의 이름. 저장한 것을 다시 읽어 잃은 것을 사용자에게 말할 때 쓴다.
+    pub fn differences(&self, other: &Styles) -> Vec<&'static str> {
+        let tables = [
+            ("글꼴", self.fonts != other.fonts),
+            ("글자 모양", self.char_shapes != other.char_shapes),
+            ("문단 모양", self.para_shapes != other.para_shapes),
+            ("테두리와 배경", self.border_fills != other.border_fills),
+            ("탭", self.tab_stops != other.tab_stops),
+            ("문단 번호", self.numberings != other.numberings),
+            ("글머리표", self.bullets != other.bullets),
+            ("스타일", self.named != other.named),
+        ];
+        let different = tables.into_iter().filter(|(_, differs)| *differs);
+        different.map(|(name, _)| name).collect()
+    }
+
     /// 규칙 "글자 수 단위": 100은 바탕글(0번 스타일)의 글자 크기의 절반이다. 문단에 쓰인 글자의 크기와는 관계없다.
     pub fn length(&self, measure: Measure) -> HwpUnit {
         match measure {
