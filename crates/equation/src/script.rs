@@ -1,4 +1,4 @@
-use crate::layout::{Align, Boxed, Limits, Style};
+use crate::layout::{Align, Boxed, Class, Limits, Style};
 use crate::symbols::{FUNCTIONS, glyph};
 use crate::{Equation, FontMetrics};
 use doocom_geom::color::Color;
@@ -204,12 +204,7 @@ pub(crate) fn render(input: &str, size: f64, color: Color, font: &str, metrics: 
     } else {
         1.0
     };
-    let style = Style {
-        size,
-        bold: false,
-        roman: false,
-        color,
-    };
+    let style = Style::new(size, color);
     let font = &font[..font.floor_char_boundary(font.len().min(MAX_FONT_NAME))];
     let mut parser = Parser {
         tokens,
@@ -217,14 +212,16 @@ pub(crate) fn render(input: &str, size: f64, color: Color, font: &str, metrics: 
         font,
         metrics,
         unparsed: Vec::new(),
+        roman: false,
+        bold: false,
     };
     let mut body = parser.lines(style, &[], 0, Align::Left);
     if end < input.len() {
         parser.unparsed.push(end..input.len());
-        body = Boxed::row(vec![body, parser.text("…", style)]);
+        body = Boxed::row(vec![body, parser.text("…", style)], style.size);
     }
     if body.items.is_empty() {
-        body = Boxed::row(vec![body, Boxed::empty(size)]);
+        body = Boxed::row(vec![body, Boxed::empty(size)], style.size);
     }
     let (drawing, baseline) = body.finish();
     parser.unparsed.sort_unstable_by_key(|r| (r.start, r.end));
@@ -242,6 +239,9 @@ struct Parser<'a> {
     font: &'a str,
     metrics: &'a dyn FontMetrics,
     unparsed: Vec<Range<usize>>,
+    /// 지금의 글씨체. 'bar{rmPB}=k'의 k도 정체다. 묶음 안에서 바꾼 것이 묶음 밖까지 이어진다.
+    roman: bool,
+    bold: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -275,15 +275,16 @@ impl<'a> Parser<'a> {
 
     fn style(&mut self, style: &mut Style) -> bool {
         match self.at() {
-            "rm" => style.roman = true,
-            "it" => style.roman = false,
-            "bold" => style.bold = true,
-            "unbold" => style.bold = false,
+            // 'boldrmFPP''의 글자는 굵게 재지 않는다. rm이 bold를 거둔다.
+            "rm" => (self.roman, self.bold) = (true, false),
+            "it" => self.roman = false,
+            "bold" => self.bold = true,
+            "unbold" => self.bold = false,
             "scale" => {
                 let Some(scale) = self.tokens.get(self.next + 1).and_then(|t| t.raw.parse::<f64>().ok()) else {
                     return false;
                 };
-                style.size = (style.size * scale.clamp(1.0, 400.0) / 100.0).clamp(1.0, MAX_SIZE);
+                *style = style.scaled((scale.clamp(1.0, 400.0) / 100.0).min(MAX_SIZE / style.size));
                 self.next += 1;
             }
             _ => return false,
@@ -323,6 +324,8 @@ impl<'a> Parser<'a> {
         let mut fractions = 0;
         while !self.at().is_empty() && !matches!(self.at(), "#" | "&") && !stops.contains(&self.at()) {
             if self.style(style) {
+                // 'x=it -1'에서 '='의 뒤는 벌어지고 '-'의 앞은 붙는다. 글씨체를 바꾸는 명령이 빈 항처럼 사이에 놓인다.
+                pieces.push((Boxed::default(), true));
                 previous = None;
                 continue;
             }
@@ -338,11 +341,11 @@ impl<'a> Parser<'a> {
                     while start > 0 && pieces[start].1 {
                         start -= 1;
                     }
-                    let top = Boxed::row(pieces.drain(start..).map(|(b, _)| b).collect());
+                    let top = Boxed::row(pieces.drain(start..).map(|(b, _)| b).collect(), style.size);
                     let bottom = self.denominator(*style, depth);
                     let mut fraction = Boxed::fraction(top, bottom, token.command == "over", *style);
                     if token.command == "choose" {
-                        fraction = self.fenced(fraction, "(", ")", true, *style);
+                        fraction = self.fenced(fraction, "(", ")", *style);
                     }
                     pieces.push((fraction, false));
                     fractions += 1;
@@ -359,7 +362,7 @@ impl<'a> Parser<'a> {
         if pieces.len() == 1 {
             return pieces.pop().map_or_else(Boxed::default, |(body, _)| body);
         }
-        Boxed::row(pieces.into_iter().map(|(body, _)| body).collect())
+        Boxed::row(pieces.into_iter().map(|(body, _)| body).collect(), style.size)
     }
 
     fn has_operand(&self) -> bool {
@@ -400,7 +403,7 @@ impl<'a> Parser<'a> {
         Some(if parts.len() == 1 {
             parts.pop().unwrap_or_default()
         } else {
-            Boxed::row(parts)
+            Boxed::row(parts, style.size)
         })
     }
 
@@ -409,9 +412,32 @@ impl<'a> Parser<'a> {
         self.has_operand().then(|| self.atom(style, depth))
     }
 
+    /// 장식을 받는 것. 'bar PF''의 선은 프라임까지, 'bar BH_1'의 선은 첨자까지 덮는다.
+    fn decorated(&mut self, style: Style, depth: usize) -> Option<Boxed> {
+        let mut style = style;
+        while self.style(&mut style) {}
+        if !self.has_operand() {
+            return None;
+        }
+        let grouped = self.at() == "{";
+        let mut parts = vec![if grouped {
+            self.atom(style, depth)
+        } else {
+            self.unit(&mut style, depth)
+        }];
+        while !grouped
+            && matches!(self.at(), "prime" | "'")
+            && self.tokens[self.next].joins(&self.tokens[self.next - 1])
+        {
+            parts.push(self.atom(style, depth));
+        }
+        Some(Boxed::row(parts, style.size))
+    }
+
     fn unit(&mut self, style: &mut Style, depth: usize) -> Boxed {
         let base_style = *style;
         let mut base = self.atom(base_style, depth);
+        let big = !matches!(base.limits, Limits::Side);
         let [mut right_up, mut right_down, mut left_up, mut left_down] = [None, None, None, None];
         let mut has_right = false;
         let mut has_left = false;
@@ -457,6 +483,11 @@ impl<'a> Parser<'a> {
         if has_left {
             base = Boxed::scripts(base, left_up, left_down, true, base_style);
         }
+        if big && self.at() == "{" && !matches!(self.after_operand(), Some("over" | "atop" | "choose")) {
+            // 'lim _{n->inf} {b _{n}} =6'의 '=' 앞은 붙는다. 큰 기호 뒤의 묶음은 그 기호의 항이다.
+            let term = self.unit(style, depth);
+            base = Boxed::row(vec![base, term], base_style.size).closed();
+        }
         base
     }
 
@@ -468,6 +499,11 @@ impl<'a> Parser<'a> {
             return self.bad(&token, style);
         }
         let inner = depth + 1;
+        let style = Style {
+            roman: self.roman,
+            bold: self.bold,
+            ..style
+        };
         let name = token.command.as_str();
         match name {
             "{" => self.group(&token, style, inner),
@@ -482,17 +518,11 @@ impl<'a> Parser<'a> {
                 } else {
                     (None, script)
                 };
-                Boxed::scripts(Boxed::default(), upper, lower, false, style)
+                Boxed::scripts(Boxed::default().of(Class::Ordinary), upper, lower, false, style)
             }
             "sqrt" | "root" => self.root(&token, style, inner),
             "^" if self.after_operand() == Some("sqrt") => {
-                let index = self.operand(
-                    Style {
-                        size: style.size * 0.504,
-                        ..style
-                    },
-                    inner,
-                );
+                let index = self.operand(style.scaled(0.504), inner);
                 self.eat("sqrt");
                 let body = self.operand(style, inner).unwrap_or_else(|| self.bad(&token, style));
                 Boxed::radical(body, index, style)
@@ -502,9 +532,9 @@ impl<'a> Parser<'a> {
                     return self.bad(&token, style);
                 };
                 let Some(bottom) = self.operand(style, inner) else {
-                    return Boxed::row(vec![self.bad(&token, style), top]);
+                    return Boxed::row(vec![self.bad(&token, style), top], style.size);
                 };
-                self.fenced(Boxed::fraction(top, bottom, false, style), "(", ")", true, style)
+                self.fenced(Boxed::fraction(top, bottom, false, style), "(", ")", style)
             }
             "matrix" | "pmatrix" | "bmatrix" | "dmatrix" | "cases" | "pile" | "lpile" | "rpile" | "eqalign"
             | "ladder" | "sladder" => self.table(&token, style, inner),
@@ -518,7 +548,7 @@ impl<'a> Parser<'a> {
             }
             "bigg" | "big" => self.operand(style, inner).unwrap_or_else(|| self.bad(&token, style)),
             "acute" | "grave" | "dot" | "ddot" | "hat" | "check" | "tilde" | "bar" | "vec" | "dyad" | "under"
-            | "arch" | "not" | "overline" | "underline" => self.operand(style, inner).map_or_else(
+            | "arch" | "not" | "overline" | "underline" => self.decorated(style, inner).map_or_else(
                 || self.bad(&token, style),
                 |body| {
                     body.accent(
@@ -536,7 +566,7 @@ impl<'a> Parser<'a> {
                     return self.bad(&token, style);
                 };
                 let Some(upper) = self.operand(style, inner) else {
-                    return Boxed::row(vec![self.bad(&token, style), arrow]);
+                    return Boxed::row(vec![self.bad(&token, style), arrow], style.size);
                 };
                 let lower = if name == "rel" {
                     self.operand(style, inner)
@@ -546,8 +576,8 @@ impl<'a> Parser<'a> {
                 Boxed::relation(arrow, upper, lower, style)
             }
             "color" => self.color(&token, style, inner),
-            "~" => Boxed::space(0.333 * style.size),
-            "`" => Boxed::space(style.size / 12.0),
+            "~" => Boxed::space(0.5 * style.size),
+            "`" => Boxed::space(style.size / 8.0),
             "}" => {
                 self.unparsed.push(token.range());
                 Boxed::default()
@@ -581,10 +611,12 @@ impl<'a> Parser<'a> {
                 _ => self.bad(token, style),
             };
         }
-        if token.raw.chars().any(|ch| {
-            ch.is_control()
-                || matches!(ch, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}' | '\u{100000}'..='\u{10fffd}')
-        }) {
+        if token.raw != "\u{f0040}"
+            && token.raw.chars().any(|ch| {
+                ch.is_control()
+                    || matches!(ch, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}' | '\u{100000}'..='\u{10fffd}')
+            })
+        {
             return self.bad(token, style);
         }
         if token.raw.len() > 3
@@ -598,11 +630,7 @@ impl<'a> Parser<'a> {
             return self.bad(token, style);
         }
         if matches!(name, "'" | "prime") {
-            // 'rmPF prime F' 등 128개는 본문 크기와 원점을 쓰면서 1125/78% 상자를 저장한다(기본 900).
-            let mut prime = self.text("′", style);
-            prime.above = prime.above.max(0.975 * style.size);
-            prime.below = prime.below.max(0.275 * style.size);
-            return prime;
+            return self.text("′", style);
         }
         let function = FUNCTIONS.contains(&name);
         if let Some(symbol) = glyph(token.raw).filter(|_| !function || name == "deg") {
@@ -612,18 +640,39 @@ impl<'a> Parser<'a> {
                 "sum" | "prod" | "coprod" | "union" | "inter" => Limits::Center,
                 _ => Limits::Side,
             };
-            let mut body = if !matches!(limits, Limits::Side) {
+            if name == "deg" {
+                // '90DEG'의 도 기호는 글자로 적은 '90°'보다 넓은 틀을 쓴다.
+                let mut body = self.text(symbol, style);
+                body.widen(0.75 * style.size, style);
+                return body;
+            }
+            if name.starts_with("small") {
+                // 'smallprod _{3}'의 기호는 1em 틀을 쓴다.
+                let mut body = self.text(symbol, style);
+                body.widen(style.size, style);
+                return body;
+            }
+            let body = if !matches!(limits, Limits::Side) {
                 Boxed::big_operator(symbol, self.font, self.metrics, style, limits, MAX_SIZE)
             } else {
                 self.text(symbol, style)
             };
-            if name == "triangle" {
-                // 'TRIANGLE rm APD`∾ TRIANGLE rm ABO'와 '2times LEFT ( TRIANGLE rmA_2 … RIGHT )'의 삼각형은 1.25em 틀을 쓴다.
-                body.above = body.above.max(0.975 * style.size);
-                body.below = body.below.max(0.275 * style.size);
-            }
-            return self.spacing(body, name, style);
+            let body = body.of(class(name));
+            return if on_axis(name) { body.centered(style) } else { body };
         }
+        let limiting = matches!(name, "lim" | "limsup" | "liminf" | "max" | "min");
+        // 한글은 'x le cos`y'처럼 이름으로 적은 기호 바로 뒤의 함수 이름을 함수로 읽지 않는다. 아래에 한계를 두는 lim은 읽는다.
+        let after_symbol = !limiting
+            && self.next.checked_sub(2).is_some_and(|before| {
+                let before = self.tokens[before].raw;
+                before.bytes().all(|own| own.is_ascii_alphabetic()) && glyph(before).is_some()
+            });
+        let em = style.size;
+        let style = if matches!(name, "lim" | "limsup" | "liminf") {
+            style.scaled((1.20_f64).min(MAX_SIZE / style.size))
+        } else {
+            style
+        };
         // 명세의 내장 함수는 정체다. 등록되지 않은 영단어는 변수일 수도 있어 그대로 표시한다.
         let body = self.text(
             if function && token.raw != "Lim" && token.raw != "Pr" && token.raw != "Exp" {
@@ -632,63 +681,18 @@ impl<'a> Parser<'a> {
                 token.raw
             },
             Style {
-                size: if matches!(name, "lim" | "limsup" | "liminf") {
-                    (style.size * 1.20).min(MAX_SIZE)
-                } else {
-                    style.size
-                },
-                roman: function || style.roman,
+                roman: (function && !after_symbol) || style.roman,
                 ..style
             },
         );
-        if matches!(name, "lim" | "limsup" | "liminf" | "max" | "min") {
-            return body.operator(Limits::Function, style.size);
+        if limiting {
+            return body.function(em);
         }
-        self.spacing(body, name, style)
-    }
-
-    fn spacing(&self, body: Boxed, name: &str, style: Style) -> Boxed {
-        // 'a= {5} over {9}'와 '2 TIMES 2'의 연산자 양쪽에는 명시 공백 없이도 간격이 생긴다.
-        if name == "," {
-            return Boxed::row(vec![body, Boxed::space(style.size * 0.17)]);
+        let body = body.of(class(name));
+        if matches!(name, "(" | ")" | "[" | "]" | "|") {
+            return body.delimiter(style);
         }
-        // '(0,~3)'처럼 일반 괄호 안쪽에는 0.125em 여백이 들어가고 기본 상자 높이는 1em을 유지한다.
-        if matches!(name, "(" | "[") {
-            return Boxed::row(vec![body.delimiter(style), Boxed::space(style.size * 0.125)]);
-        }
-        if matches!(name, ")" | "]") {
-            return Boxed::row(vec![Boxed::space(style.size * 0.125), body.delimiter(style)]);
-        }
-        if is_relation(name)
-            || matches!(
-                name,
-                "+" | "-"
-                    | "+-"
-                    | "-+"
-                    | "plusminus"
-                    | "minusplus"
-                    | "times"
-                    | "divide"
-                    | "div"
-                    | "cdot"
-                    | "union"
-                    | "inter"
-                    | "cup"
-                    | "cap"
-            )
-        {
-            let limits = body.limits;
-            let extra = if is_relation(name) { 0.15 } else { 0.12 };
-            let mut row = Boxed::row(vec![
-                Boxed::space(style.size * extra),
-                body,
-                Boxed::space(style.size * extra),
-            ]);
-            row.limits = limits;
-            row
-        } else {
-            body
-        }
+        if on_axis(name) { body.centered(style) } else { body }
     }
 
     fn relation_base(&mut self, mut style: Style, depth: usize) -> Option<Boxed> {
@@ -760,30 +764,43 @@ impl<'a> Parser<'a> {
         };
         let body = self.lines(style, &["right", "}", implicit], depth, Align::Left);
         if !implicit.is_empty() && self.eat(implicit) {
-            return self.fenced(body, left, implicit, true, style);
+            // 'left(x,~y)'의 닫는 괄호는 짝을 맞춘 것이 아니라 그냥 글자라 앞이 벌어진다.
+            let body = Boxed::row(vec![body, Boxed::space(0.07 * style.size)], style.size);
+            return Boxed {
+                last: Class::Close,
+                ..self.fenced(body, left, implicit, style)
+            };
         }
         if self.at() != "right" {
             self.unparsed.push(open.range());
-            return self.fenced(body, left, ".", true, style);
+            return self.fenced(body, left, ".", style);
         }
         let Some(right) = self.take() else { return body };
         if let Some(close) = self.fence_glyph() {
-            self.fenced(body, left, close, true, style)
+            self.fenced(body, left, close, style)
         } else {
             let missing = self.bad(&right, style);
-            Boxed::row(vec![self.fenced(body, left, ".", true, style), missing])
+            Boxed::row(vec![self.fenced(body, left, ".", style), missing], style.size)
         }
     }
 
-    fn fenced(&self, body: Boxed, left: &str, right: &str, styled: bool, style: Style) -> Boxed {
-        let delimiter = |ch| match ch {
-            "." => Boxed::default(),
-            "<" => self.text("⟨", style).delimiter(style),
-            ">" => self.text("⟩", style).delimiter(style),
-            "||" => self.text("‖", style).delimiter(style),
-            _ => self.text(ch, style).delimiter(style),
+    fn fenced(&self, body: Boxed, left: &str, right: &str, style: Style) -> Boxed {
+        let delimiter = |ch| {
+            let printed = match ch {
+                "." => return Boxed::default(),
+                "<" => "⟨",
+                ">" => "⟩",
+                "||" => "‖",
+                _ => ch,
+            };
+            let mut own = self.text(printed, style).delimiter(style);
+            // 'LEFT [ 1,~2 RIGHT ]', 'LEFT |  2k+3 RIGHT |', 'LEFT { a _{n} RIGHT }'의 괄호는 모두 0.5em이다. 둥근 괄호만 글꼴의 폭을 따른다.
+            if !matches!(printed, "(" | ")") {
+                own.widen(0.5 * style.size, style);
+            }
+            own
         };
-        Boxed::fenced(body, delimiter(left), delimiter(right), styled, style)
+        Boxed::fenced(body, delimiter(left), delimiter(right))
     }
 
     fn after_operand(&self) -> Option<&str> {
@@ -813,14 +830,7 @@ impl<'a> Parser<'a> {
 
     fn root(&mut self, token: &Token<'_>, style: Style, depth: usize) -> Boxed {
         let index = if self.after_operand() == Some("of") {
-            let index = self.term(
-                Style {
-                    size: (style.size * 0.504).max(1.0),
-                    ..style
-                },
-                depth,
-                false,
-            );
+            let index = self.term(style.scaled(0.504), depth, false);
             self.eat("of");
             index
         } else {
@@ -867,10 +877,10 @@ impl<'a> Parser<'a> {
             return self.bad(token, style);
         };
         let Some(quotient) = self.operand(style, depth) else {
-            return Boxed::row(vec![self.bad(token, style), divisor]);
+            return Boxed::row(vec![self.bad(token, style), divisor], style.size);
         };
         if !self.eat("{") {
-            return Boxed::row(vec![self.bad(token, style), divisor, quotient]);
+            return Boxed::row(vec![self.bad(token, style), divisor, quotient], style.size);
         }
         let mut rows = Vec::new();
         loop {
@@ -884,7 +894,7 @@ impl<'a> Parser<'a> {
         if self.eat("}") {
             body
         } else {
-            Boxed::row(vec![self.bad(token, style), body])
+            Boxed::row(vec![self.bad(token, style), body], style.size)
         }
     }
 
@@ -914,13 +924,13 @@ impl<'a> Parser<'a> {
         };
         if grouped && column_form {
             let tail = self.lines(style, &["}", "right"], depth, Align::Left);
-            body = Boxed::row(vec![body, tail]);
+            body = Boxed::row(vec![body, tail], style.size);
         }
         let body = match name {
-            "pmatrix" => self.fenced(body, "(", ")", true, style),
-            "bmatrix" => self.fenced(body, "[", "]", true, style),
-            "dmatrix" => self.fenced(body, "|", "|", true, style),
-            "cases" => self.fenced(body, "{", ".", true, style),
+            "pmatrix" => self.fenced(body, "(", ")", style),
+            "bmatrix" => self.fenced(body, "[", "]", style),
+            "dmatrix" => self.fenced(body, "|", "|", style),
+            "cases" => self.fenced(body, "{", ".", style),
             _ => body,
         };
         if !grouped || self.eat("}") {
@@ -929,7 +939,7 @@ impl<'a> Parser<'a> {
             self.unparsed.push(token.range());
             body
         } else {
-            Boxed::row(vec![self.bad(token, style), body])
+            Boxed::row(vec![self.bad(token, style), body], style.size)
         }
     }
 
@@ -958,41 +968,32 @@ impl<'a> Parser<'a> {
                 if n == rows.len() {
                     rows.push(Vec::new());
                 }
-                rows[n].push((index, Boxed::row(cells)));
+                rows[n].push((index, Boxed::row(cells, style.size)));
             }
         }
         Boxed::indexed_grid(rows, &aligns, Align::Center, style)
     }
 }
 
-fn is_relation(name: &str) -> bool {
-    matches!(
-        name,
-        "=" | "=="
-            | "!="
-            | "<>"
-            | "<="
-            | ">="
-            | "<"
-            | ">"
-            | "le"
-            | "ge"
-            | "leq"
-            | "geq"
-            | "ne"
-            | "neq"
-            | "approx"
-            | "equiv"
-            | "->"
-            | "<-"
-            | "<->"
-            | "rarrow"
-            | "larrow"
-            | "to"
-            | "in"
-            | "notin"
-            | "subset"
-            | "supset"
-            | "cong"
-    )
+/// 기호 양옆의 간격을 정하는 갈래. 한글이 저장한 너비로 확인한 것만 벌린다.
+fn class(name: &str) -> Class {
+    match name {
+        "=" | "==" | "<=" | ">=" | "<" | ">" | "le" | "ge" | "leq" | "geq" | ":" | "equiv" | "cdots" | "subset" => {
+            Class::Relation
+        }
+        "+" | "-" | "+-" | "-+" | "plusminus" | "minusplus" | "times" | "divide" | "div" | "!=" | "<>" | "ne"
+        | "neq" | "sim" | "bullet" | "notin" => Class::Binary,
+        "(" | "[" => Class::Open,
+        ")" | "]" => Class::Close,
+        "," => Class::Comma,
+        _ => Class::Ordinary,
+    }
+}
+
+fn on_axis(name: &str) -> bool {
+    (matches!(class(name), Class::Binary | Class::Relation) && name != ":")
+        || matches!(
+            name,
+            "->" | "<-" | "<->" | "=>" | "<=>" | "rarrow" | "larrow" | "to" | "inf" | "infinity" | "cdot"
+        )
 }

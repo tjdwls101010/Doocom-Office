@@ -7,7 +7,7 @@
 | 입력 | 상태 | 동작 |
 | --- | --- | --- |
 | <code>~</code> | 지원 | 보통 입력 공백 |
-| <code>`</code> | 지원 | 입력 공백의 1/4 |
+| <code>`</code> | 지원 | 입력 공백의 1/4(0.125em) |
 | <code>{ … }</code> | 지원 | 여러 항을 묶음 |
 | <code>" … "</code> | 지원 | 공백이 있는 낱말 |
 | <code>#</code> | 지원 | 줄 바꿈 |
@@ -230,7 +230,7 @@
 | <code>DIV</code> | 지원 | ÷ |
 | <code>DIVIDE</code> | 지원 | ÷ |
 | <code>CIRC</code> | 지원 | ∘ |
-| <code>BULLET</code> | 지원 | • |
+| <code>BULLET</code> | 지원 | ∙ |
 | <code>DEG</code> | 지원 | ° |
 | <code>AST</code> | 지원 | ∗ |
 | <code>STAR</code> | 지원 | ★ |
@@ -321,4 +321,4 @@
 | <code>+-</code> | 지원 | ± |
 | <code>-+</code> | 지원 | ∓ |
 
-미등록 역슬래시 명령과 알 수 없는 이름 뒤에 인자 묶음이 온 경우, 짝이 없는 <code>{</code>·<code>}</code>·<code>LEFT</code>·<code>RIGHT</code>와 닫히지 않은 <code>cases</code>, 글꼴에 따라 뜻이 달라지는 사설 코드(조건부 확률 막대 <code>U+E04D</code>는 <code>|</code>로 표시)에는 원문 바이트 범위를 반환한다. 짝이 없는 구조 기호는 화면에 찍지 않고 숨긴다. 인자 없이 쓴 일반 낱말은 변수나 텍스트로 해석한다. PDF 표의 사설 글리프는 유니코드와 기하로 나타냈다.
+미등록 역슬래시 명령과 알 수 없는 이름 뒤에 인자 묶음이 온 경우, 짝이 없는 <code>{</code>·<code>}</code>·<code>LEFT</code>·<code>RIGHT</code>와 닫히지 않은 <code>cases</code>, 뜻을 모르는 사설 코드에는 원문 바이트 범위를 반환한다. 뜻을 아는 사설 코드 둘은 유니코드로 바꾼다: 조건부 확률 막대 <code>U+E04D</code>는 <code>|</code>, 닮음 기호 <code>U+F0040</code>은 <code>∽</code>. 짝이 없는 구조 기호는 화면에 찍지 않고 숨긴다. 인자 없이 쓴 일반 낱말은 변수나 텍스트로 해석한다. PDF 표의 사설 글리프는 유니코드와 기하로 나타냈다.

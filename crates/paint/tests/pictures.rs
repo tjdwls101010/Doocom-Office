@@ -81,6 +81,10 @@ fn drawn(shape: Shape, data: ResourceData) -> impl Fn(usize, usize) -> [u8; 3] {
 
 /// 쪽의 왼쪽 위에 한 변 8000의 개체를 놓은 쪽
 fn page_with(object: Object, data: &ResourceData) -> Pages {
+    placed(object, data, false)
+}
+
+fn placed(object: Object, data: &ResourceData, as_character: bool) -> Pages {
     let side = Extent::Length(HwpUnit(8000));
     let corner = Position {
         area: Area::Paper,
@@ -95,6 +99,7 @@ fn page_with(object: Object, data: &ResourceData) -> Pages {
         frame: Some(Box::new(Frame {
             width: side,
             height: side,
+            as_character,
             wrap: TextWrap::InFrontOfText,
             horizontal: corner,
             vertical: corner,
@@ -304,4 +309,39 @@ fn 수식의_글자도_놓인_자리와_함께_나온다() {
     );
     assert!((above.size - 1000.0).abs() < 1.0, "{own:?}");
     assert!(!above.in_picture);
+}
+
+/// 수식 `script`의 글자마다의 자리. 크기는 900이고 네모의 높이는 8000이다.
+fn equation_letters(script: &str, baseline: i16, as_character: bool) -> Vec<doocom_paint::Letter> {
+    let equation = Equation {
+        script: script.into(),
+        size: HwpUnit(900),
+        color: doocom_geom::color::Color::BLACK,
+        baseline,
+        whole_line: false,
+        version: String::new(),
+        font: "HYhwpEQ".into(),
+    };
+    let data = new_picture();
+    let pages = placed(Object::Equation(equation), &data, as_character);
+    let mut painter = Painter::new(&Fonts::installed().unwrap());
+    painter.letters(pages.iter().next().unwrap(), &One(data))
+}
+
+#[test]
+fn 줄_안의_수식은_적힌_기준선이_줄의_기준선에_온다() {
+    // 한글의 PDF에서 줄 안에 놓인 수식의 글자는 네모의 (85% - 적힌 기준선)만큼 내려와 있고, 떠 있는 수식은 네모의 위에 그대로 있다.
+    let y = |baseline, as_character| equation_letters("x", baseline, as_character)[0].y;
+    assert!((y(50, true) - y(85, true) - 0.35 * 8000.0).abs() < 1.0);
+    assert!((y(50, false) - y(85, false)).abs() < 1.0);
+}
+
+#[test]
+fn 수식의_글자는_한글의_글꼴이_없어도_한글과_같은_자리에_놓인다() {
+    // 한글이 저장한 '1`'의 너비 562에서 숫자는 450이고, '=1'의 1314에서 '='과 그 뒤의 간격은 864다. 앞의 간격은 189다.
+    let own = equation_letters("1=1", 85, false);
+    let [one, _, two] = &own[..] else { panic!("{own:?}") };
+    assert!((two.x - one.x - (450.0 + 189.0 + 864.0)).abs() < 1.0, "{own:?}");
+    // 네모(8000)가 훨씬 커도 늘이지 않는다.
+    assert!((one.size - 900.0).abs() < 1.0);
 }

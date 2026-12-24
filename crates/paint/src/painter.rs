@@ -101,7 +101,7 @@ impl Painter {
         self.listed.take().unwrap_or_default()
     }
 
-    /// 글리프의 잉크가 기준선에서 위와 아래로 뻗은 정도(글자 크기에 대한 비율)
+    /// 글리프의 잉크가 기준선에서 위와 아래로 뻗은 정도(글자 크기에 대한 비율). '−'처럼 기준선 위에 떠 있으면 아래가 음수다.
     pub(crate) fn ink(&mut self, file: FileId, glyph: u16) -> Option<(f64, f64)> {
         const SIZE: f64 = 100.0;
         if let Some(known) = self.inks.get(&(file, glyph)) {
@@ -119,7 +119,7 @@ impl Painter {
                 )
             };
             let top = area.origin.y + area.size.height;
-            (top.max(0.0) / SIZE, (-area.origin.y).max(0.0) / SIZE)
+            (top / SIZE, -area.origin.y / SIZE)
         });
         self.inks.insert((file, glyph), ink);
         ink

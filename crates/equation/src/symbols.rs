@@ -46,6 +46,12 @@ pub(crate) fn glyph(name: &str) -> Option<&'static str> {
         raw if raw.eq_ignore_ascii_case("leftarrow") => "⇐",
         raw if raw.eq_ignore_ascii_case("rightarrow") => "⇒",
         "VERT" => "‖",
+        "\u{f0040}" => "∽",
+        // 'SIGMA'와 'PI'도 대문자 그리스 글자다.
+        raw if raw.bytes().all(|c| c.is_ascii_uppercase()) && GREEK.contains(&raw.to_ascii_lowercase().as_str()) => {
+            let title: String = raw[..1].to_owned() + &raw[1..].to_ascii_lowercase();
+            return glyph(&title);
+        }
         _ => return lower_glyph(&name.to_ascii_lowercase()),
     };
     Some(exact)
@@ -131,7 +137,7 @@ fn lower_glyph(name: &str) -> Option<&'static str> {
         "times" => "×",
         "div" | "divide" => "÷",
         "circ" => "∘",
-        "bullet" => "•",
+        "bullet" => "∙",
         "deg" => "°",
         "ast" => "∗",
         "star" => "★",
@@ -235,4 +241,9 @@ pub(crate) const FUNCTIONS: &[&str] = &[
     "arcsin", "arccos", "arctan", "cosec", "sinh", "cosh", "tanh", "coth", "asin", "acos", "atan", "sin", "cos", "tan",
     "cot", "log", "ln", "lg", "sec", "max", "min", "csc", "lim", "exp", "arc", "det", "gcd", "mod", "lcm", "if", "for",
     "and", "hom", "ker", "deg", "arg", "dim", "pr", "limsup", "liminf", "supremum", "infimum",
+];
+
+const GREEK: &[&str] = &[
+    "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu", "nu", "xi",
+    "omicron", "pi", "rho", "sigma", "tau", "upsilon", "phi", "chi", "psi", "omega",
 ];

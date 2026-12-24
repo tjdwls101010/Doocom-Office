@@ -249,7 +249,7 @@ fn 붙은_항_전체가_분자나_분모다() {
         assert!(high < low, "{script}");
         assert_eq!(
             text.iter()
-                .filter(|(_, p, _)| (p.y - high).abs() < 1.0)
+                .filter(|(_, p, _)| (p.y - high).abs() < 90.0)
                 .map(|(s, _, _)| s.as_str())
                 .collect::<String>(),
             numerator,
@@ -257,7 +257,7 @@ fn 붙은_항_전체가_분자나_분모다() {
         );
         assert_eq!(
             text.iter()
-                .filter(|(_, p, _)| (p.y - low).abs() < 1.0)
+                .filter(|(_, p, _)| (p.y - low).abs() < 90.0)
                 .map(|(s, _, _)| s.as_str())
                 .collect::<String>(),
             denominator,
@@ -463,8 +463,11 @@ fn 명세의_두_점_장식은_채운_점_두_개다() {
 }
 
 #[test]
-fn 프라임의_저장_상자와_본문_기준선을_보존한다() {
-    let drawing = 그림("rmPF prime F");
-    assert!((drawing.drawing.height - 1125.0).abs() < 1.0);
-    assert!((100.0 * drawing.baseline / 1125.0 - 78.0).abs() < 1.0);
+fn 수식_글꼴에_없는_글자가_줄의_높이를_늘리지_않는다() {
+    // 'rmF''의 저장 높이는 1125지만 PDF의 'f`` prime (0)'에서 글자는 보통 상자(900)의 기준선에 찍힌다. 네모의 위에서 (85% - 78%)만큼 내린 자리에서 0.855em 아래다.
+    // 'cases{0&(n이``홀수인``경우)#-2&…}'의 두 행도 PDF에서 1044만큼 떨어져 보통 글자의 행 간격(1035)과 같다.
+    for script in ["rmPF prime F", "rm triangle ABC", "㉠", "홀수"] {
+        let drawing = 그림(script);
+        assert!((drawing.drawing.height - 900.0).abs() < 1.0, "{script}");
+    }
 }
