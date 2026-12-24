@@ -120,7 +120,7 @@ fn 새_문서가_두_형식으로_저장되고_같은_뜻으로_열린다() {
     let original = document(vec![first, vec![paragraph("둘째 구역", 0, 0)]]);
     for (read, report) in both(&original, &SettledLayout::default()) {
         assert_eq!(report.lost, Vec::<String>::new());
-        assert_eq!(read.styles, original.styles);
+        assert_eq!(read.styles.differences(&original.styles), Vec::<&str>::new());
         assert_eq!(read.sections.len(), 2);
         for (read, original) in read.sections.iter().zip(&original.sections) {
             assert_eq!((read.page, read.outline), (original.page, original.outline));
@@ -152,7 +152,8 @@ fn 새_문서의_쪽에는_테두리가_없다() {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&hwpx)).unwrap();
     std::io::Read::read_to_string(&mut zip.by_name("Contents/section0.xml").unwrap(), &mut text).unwrap();
     assert_eq!(text.matches(r#"<hp:pageBorderFill"#).count(), 3);
-    assert_eq!(text.matches(r#"borderFillIDRef="0""#).count(), 3);
+    // 이 문서의 1번 테두리에는 선도 채움도 없다.
+    assert_eq!(text.matches(r#"borderFillIDRef="1""#).count(), 3);
 }
 
 #[test]

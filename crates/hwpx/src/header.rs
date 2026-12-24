@@ -18,6 +18,7 @@ use doocom_model::style::{
     BorderFill, Bullet, CharShape, CharShapeId, FontFace, FromOne, Measure, NamedStyle, Numbering, ParaShape,
     ParaShapeId, StyleId, StyleKind, Styles, TabStops,
 };
+use std::borrow::Cow;
 
 /// 모양 번호의 상한. 깨진 번호 하나가 표를 끝없이 늘리지 못하게 한다. 한글은 이 번호를 HWP에 2바이트로 적으므로 그보다 클 수 없다.
 const ID_LIMIT: usize = 1 << 16;
@@ -111,8 +112,24 @@ pub fn write_styles(styles: &Styles) -> String {
     write(styles, 1)
 }
 
+/// 한글이 저장한 hwpx에는 0번 테두리가 없다. 테두리가 없는 모양도 보이지 않는 테두리를 가리킨다.
+fn with_explicit_borders(styles: &Styles) -> Cow<'_, Styles> {
+    let Some(none) = styles.no_border() else {
+        return Cow::Borrowed(styles);
+    };
+    let mut styles = styles.clone();
+    for shape in &mut styles.char_shapes {
+        shape.border_fill = shape.border_fill.or(Some(none));
+    }
+    for shape in &mut styles.para_shapes {
+        shape.border.fill = shape.border.fill.or(Some(none));
+    }
+    Cow::Owned(styles)
+}
+
 /// 모양 표가 아닌 설정에는 한글이 새 문서에 적는 값을 쓴다.
 pub fn write(styles: &Styles, sections: usize) -> String {
+    let styles = &*with_explicit_borders(styles);
     let mut writer = Writer {
         out: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>"#.into(),
     };

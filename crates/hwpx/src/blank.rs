@@ -26,8 +26,9 @@ pub fn package(styles: &Styles, sections: &[Arc<Section>]) -> Result<Vec<u8>, Wr
         ("version.xml".into(), format!("{DECLARATION}{VERSION}")),
         ("Contents/header.xml".into(), header::write(styles, sections.len())),
     ];
+    let border = styles.no_border().map_or(0, |id| id.0);
     let bodies = sections.iter().enumerate();
-    parts.extend(bodies.map(|(index, own)| (format!("Contents/section{index}.xml"), section(own))));
+    parts.extend(bodies.map(|(index, own)| (format!("Contents/section{index}.xml"), section(own, border))));
     parts.extend([
         ("settings.xml".into(), format!("{DECLARATION}{SETTINGS}")),
         ("Contents/content.hpf".into(), content(sections.len())),
@@ -53,11 +54,10 @@ fn content(sections: usize) -> String {
     )
 }
 
-fn section(own: &Section) -> String {
+fn section(own: &Section, border: u32) -> String {
     let outline = own.outline.map_or(0, |id| id.0);
-    // 1번 테두리에 선이 있는 문서도 있으므로 쪽 테두리는 없음(0)으로 둔다.
     let borders: String = ["BOTH", "EVEN", "ODD"]
-        .map(|kind| format!(r#"<hp:pageBorderFill type="{kind}" borderFillIDRef="0" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1417" right="1417" top="1417" bottom="1417"/></hp:pageBorderFill>"#))
+        .map(|kind| format!(r#"<hp:pageBorderFill type="{kind}" borderFillIDRef="{border}" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1417" right="1417" top="1417" bottom="1417"/></hp:pageBorderFill>"#))
         .concat();
     let PageSetup {
         width,
