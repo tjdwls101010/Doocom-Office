@@ -395,3 +395,18 @@ fn 화살표와_지우기는_보이지_않는_표시에서_멈추지_않는다()
         assert_eq!(texts(&session), [text]);
     }
 }
+
+#[test]
+fn 읽기_전용_파일은_덮어쓰지_않고_다른_이름으로는_저장된다() {
+    let (folder, path, mut session) = on_disk();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+    assert!(matches!(session.save(false), Err(SaveError::ReadOnly(_))));
+    assert!(matches!(
+        session.save_as(&path, true, false),
+        Err(SaveError::ReadOnly(_))
+    ));
+    assert_eq!(fs::read(&path).unwrap(), sample_bytes());
+    let copy = folder.path().join("사본.hwpx");
+    session.save_as(&copy, false, false).unwrap();
+    assert_eq!(second_paragraph(&copy), "라마바새 글");
+}

@@ -29,6 +29,8 @@ pub enum SaveError {
         "저장하는 순간에 다른 프로그램도 {path}을 바꿨다. 이 문서는 저장됐고, 그 프로그램이 저장한 내용은 {kept}에 남겼다"
     )]
     ChangedDuringSave { path: PathBuf, kept: PathBuf },
+    #[error("{0}은 읽기 전용이다. 다른 이름으로 저장하거나 Finder의 정보 창에서 권한을 바꾼다")]
+    ReadOnly(PathBuf),
     #[error("다른 창이나 명령이 {0}을 저장하고 있다")]
     Busy(PathBuf),
     #[error("저장하면 잃는 것이 있어 멈췄다: {}", .0.join(", "))]
@@ -77,6 +79,11 @@ pub fn save(
         }
         // 열었던 파일이 사라졌으면 다시 만든다. 잃을 내용이 없다.
         _ => {}
+    }
+
+    // 자리를 맞바꾸는 데는 폴더의 권한만 있으면 되어서, 파일의 뜻은 우리가 지켜야 한다.
+    if existing.is_some() && fs::metadata(path)?.permissions().readonly() {
+        return Err(SaveError::ReadOnly(path.clone()));
     }
 
     // 새 파일의 권한은 다른 프로그램이 만든 파일과 같아야 한다. 0o666에서 사용자의 umask만큼 빠진다.
