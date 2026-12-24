@@ -1,6 +1,7 @@
 use crate::{
     ReadError, WriteError, blank,
     header::{self, ResourceNames},
+    information,
     package::{Package, TEXT_LIMIT},
     paragraph::{self, InlineSource, InlineSources, ListSource, OpenSpans, ParagraphSource, Reading},
     xml::{ELEMENT_LIMIT, Element, Writer, has_undeclared_prefix, parse},
@@ -8,6 +9,7 @@ use crate::{
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
+    information::Information,
     paragraph::{Control, DEEPEST, Inline, List, ListRole, Paragraph},
     position::{ParagraphPath, Position},
     resource::{Resource, ResourceData},
@@ -56,6 +58,7 @@ pub struct Source {
     /// 그림을 가리키는 이름
     names: ResourceNames,
     resources: Arc<FromOne<Resource>>,
+    information: Arc<Information>,
     /// 그림과 OLE 개체가 든 파트의 이름
     files: HashMap<SourceToken, String>,
     /// 문서 순서대로
@@ -96,14 +99,12 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     let (names, resources, files) = resources(&package, &content, &mut tokens);
     let styles = header::read(&package.read_text(HEADER, &mut size)?, &names, &mut elements)?;
     let (styles, resources) = (Arc::new(styles), Arc::new(resources));
-    // 언어는 형식의 뼈대다. 제목과 지은이처럼 사람이 적은 것이 있으면 내용이다.
-    let written = |e: &&Element| (e.name == "title" || e.name == "meta") && !e.own_text().trim().is_empty();
-    let summary = content.descendants().filter(written).count();
+    let information = Arc::new(information::read(&content));
     let parts = section_parts(&package, &content)?;
 
     let mut inventory = Inventory::default();
-    if summary > 0 {
-        inventory.add("문서 요약 정보");
+    for name in information::unknown(&content) {
+        inventory.add(format!("문서 정보의 {name}"));
     }
     for name in &package.names {
         let own = format!("파트 {name}");
@@ -120,6 +121,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         sections: vec![],
         styles: styles.clone(),
         resources: resources.clone(),
+        information: information.clone(),
     };
     let mut lines = HashMap::new();
     let mut source = Source {
@@ -128,6 +130,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         preview: String::new(),
         names,
         resources,
+        information,
         files,
         order: vec![],
         sections: HashMap::new(),
@@ -396,10 +399,12 @@ fn write_over(
     let mut report = SaveReport::default();
     let mut changed: Vec<(String, Vec<u8>)> = vec![];
     let mut names = source.names.clone();
-    match save::added_resources(&source.resources, &document.resources) {
-        None => report.lost.push("바뀐 그림 목록".into()),
-        Some([]) => {}
-        Some(added) => changed.extend(source.content_with(added, &mut names, &mut report)?),
+    let added = save::added_resources(&source.resources, &document.resources).unwrap_or_else(|| {
+        report.lost.push("바뀐 그림 목록".into());
+        &[]
+    });
+    if !added.is_empty() || document.information != source.information {
+        changed.extend(source.content_with(added, &document.information, &mut names, &mut report)?);
     }
     if document.styles != source.styles {
         let header = source.header_with(&document.styles, &names, &mut report)?;
@@ -517,10 +522,11 @@ impl Source {
         self.package.read_bytes(self.files.get(&token)?).ok()
     }
 
-    /// 그림을 더한 목차와, 그 그림들의 파트. 새 그림의 이름을 `names`에 더한다.
+    /// 문서 정보를 고치고 그림을 더한 목차와, 그 그림들의 파트. 새 그림의 이름을 `names`에 더한다.
     fn content_with(
         &self,
         added: &[Resource],
+        information: &Information,
         names: &mut ResourceNames,
         report: &mut SaveReport,
     ) -> Result<Vec<(String, Vec<u8>)>, WriteError> {
@@ -570,11 +576,17 @@ impl Source {
             );
             report.rewritten.push(save::RESOURCE.into());
         }
-        let edit = (last.range.end..last.range.end, writer.out);
-        parts.push((
-            CONTENT.to_owned(),
-            splice(&text, 0..text.len(), vec![edit]).into_bytes(),
-        ));
+        let mut edits = vec![(last.range.end..last.range.end, writer.out)];
+        match information::edits(&content, &self.information, information, &prefix) {
+            Some(own) => {
+                report
+                    .rewritten
+                    .extend((!own.is_empty()).then(|| "문서 정보".to_owned()));
+                edits.extend(own);
+            }
+            None => report.lost.push("바뀐 문서 정보".into()),
+        }
+        parts.push((CONTENT.to_owned(), splice(&text, 0..text.len(), edits).into_bytes()));
         Ok(parts)
     }
 

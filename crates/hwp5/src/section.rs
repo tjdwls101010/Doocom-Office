@@ -2,6 +2,7 @@ use crate::{
     ReadError, WriteError, blank,
     container::{Container, Stream},
     docinfo::{self, Binary},
+    information,
     paragraph::{self, HEADER_LENGTH, InlineSource, InlineSources, ParagraphSource, Reading, Rewriting, TabRests},
     ranges::{Ranges, Span},
     record::{self, CTRL_HEADER, LIST_HEADER, MEMO_LIST, PAGE_DEF, PARA_HEADER, Record, put_moved, u16_at, words},
@@ -9,6 +10,7 @@ use crate::{
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
+    information::Information,
     paragraph::{Control, ControlKind, DEEPEST, Inline, Paragraph},
     position::{ParagraphPath, Position},
     resource::{Resource, ResourceData},
@@ -25,11 +27,12 @@ use std::{
 
 const DOC_INFO: &str = "/DocInfo";
 const PREVIEW: &str = "/PrvText";
+const INFORMATION: &str = "/\u{5}HwpSummaryInformation";
 /// 문서 하나에서 만들 레코드와 컨트롤의 수. 개발용 문서에서 가장 많은 것이 약 21만 개다.
 const PIECE_LIMIT: usize = 1 << 22;
 const RANGE_NAME: &str = "영역 표시";
-/// 내용이 아니라 형식의 뼈대인 스트림. 미리보기는 본문에서 만들어진다.
-const FRAMEWORK: [&str; 4] = ["/FileHeader", DOC_INFO, PREVIEW, "/PrvImage"];
+/// 내용이 아니라 형식의 뼈대이거나 모델에 담기는 스트림. 미리보기는 본문에서 만들어진다.
+const FRAMEWORK: [&str; 5] = ["/FileHeader", DOC_INFO, PREVIEW, "/PrvImage", INFORMATION];
 
 /// 연 문서와, 다시 저장할 때 필요한 것
 #[derive(Debug)]
@@ -51,6 +54,7 @@ pub struct Source {
     /// 연 순간의 내용으로 만든 미리보기 글
     preview: String,
     resources: Arc<FromOne<Resource>>,
+    information: Arc<Information>,
     binaries: BinaryStreams,
     /// 새 그림에 줄 번호. 스트림의 이름이 된다.
     next_binary: u16,
@@ -83,6 +87,8 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     let info = container.read(&[DOC_INFO.into()])?;
     let info = info.first().map_or(&[][..], |stream| &stream.bytes);
     let info = docinfo::read(DOC_INFO, info, &mut limit)?;
+    let summary = container.read_plain(INFORMATION).unwrap_or_default();
+    let information = Arc::new(information::read(&summary));
     if info.sections == 0 {
         return Err(ReadError::Damaged("구역이 없다".into()));
     }
@@ -116,6 +122,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         styles: Arc::new(info.styles),
         preview: String::new(),
         resources: resources.clone(),
+        information: information.clone(),
         binaries,
         next_binary,
         order: vec![],
@@ -193,6 +200,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         sections,
         styles: source.styles.clone(),
         resources,
+        information,
     };
     source.preview = save::preview(&document);
     Ok(Opened {
@@ -455,13 +463,16 @@ fn write_over(
 
     // 고친 문서에 옛 미리보기 글이 남으면 지운 내용이 파일에 남는다. 다른 스트림과 달리 압축하지 않는다.
     let preview = save::preview(document);
-    let preview = (preview != source.preview && source.container.names.iter().any(|name| name == PREVIEW)).then(|| {
-        (
-            PREVIEW,
-            preview.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>(),
-        )
-    });
-    let bytes = source.container.with(&changed, &added, preview)?;
+    let mut plain = vec![];
+    if preview != source.preview && source.container.names.iter().any(|name| name == PREVIEW) {
+        plain.push((PREVIEW, preview.encode_utf16().flat_map(u16::to_le_bytes).collect()));
+    }
+    if document.information != source.information {
+        let original = source.container.read_plain(INFORMATION).unwrap_or_default();
+        plain.push((INFORMATION, information::rewrite(&original, &document.information)));
+        report.rewritten.push("문서 정보".into());
+    }
+    let bytes = source.container.with(&changed, &added, &plain)?;
     if let Some(inventory) = inventory.filter(|_| !changed.is_empty()) {
         check_inventory(&bytes, inventory, broken_ranges, &mut report)?;
     }

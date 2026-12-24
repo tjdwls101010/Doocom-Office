@@ -5,6 +5,7 @@
 use doocom_geom::{color::Color, unit::HwpUnit};
 use doocom_model::{
     document::{Document, PageSetup, Section},
+    information::{Information, Timestamp},
     paragraph::{Control, ControlKind, Inline, Paragraph, Tab},
     resource::{Resource, ResourceData},
     save::{SaveReport, with_contents},
@@ -228,6 +229,25 @@ fn convert_edited(document: &Document, part: &str, edit: impl Fn(String) -> Stri
     (doocom_hwp5::read(&saved).unwrap().document, report.lost)
 }
 
+#[test]
+fn 문서_정보를_두_형식으로_옮긴다() {
+    let mut original = document(vec![vec![paragraph("A", 0, 0)]]);
+    original.information = Arc::new(Information {
+        title: "제목 <하나>".into(),
+        subject: "주제".into(),
+        author: "성진".into(),
+        date: "2026년 12월 24일".into(),
+        keywords: "하나, 둘".into(),
+        comments: "첫 줄\n둘째 줄".into(),
+        last_saved_by: "다른 사람".into(),
+        created: Some(Timestamp(1_798_119_659)),
+        modified: Some(Timestamp(-1)),
+    });
+    for (read, report) in both(&original, &SettledLayout::default()) {
+        assert_eq!((&read.information, report.lost), (&original.information, vec![]));
+    }
+}
+
 /// 단 설정을 두 번째 자리에 끼우면 이모지의 두 단위 사이에 들어가 글자가 깨졌다.
 #[test]
 fn 구역_설정이_맨_앞이_아니어도_글자가_깨지지_않는다() {
@@ -242,12 +262,8 @@ fn 구역_설정이_맨_앞이_아니어도_글자가_깨지지_않는다() {
 }
 
 #[test]
-fn 제목과_지은이와_탭의_속성을_잃으면_말한다() {
+fn 탭의_속성을_잃으면_말한다() {
     let original = document(vec![vec![paragraph("A\tB", 0, 0)]]);
-    let (_, lost) = convert_edited(&original, "Contents/content.hpf", |xml| {
-        xml.replace("<opf:title/>", "<opf:title>제목</opf:title>")
-    });
-    assert!(lost.iter().any(|what| what.contains("문서 요약 정보")), "{lost:?}");
     let (_, lost) = convert_edited(&original, "Contents/section0.xml", |xml| {
         xml.replace("<hp:tab ", r#"<hp:tab vendor="x" "#)
     });

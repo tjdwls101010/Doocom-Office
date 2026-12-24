@@ -6,6 +6,7 @@ use doocom_geom::unit::HwpUnit;
 use doocom_hwp5::{Opened, ReadError, WriteError, read, write};
 use doocom_model::{
     document::Document,
+    information::{Information, Timestamp},
     paragraph::{ControlKind, Inline, ListRole, Paragraph, Tab},
     position::ParagraphPath,
     resource::ResourceData,
@@ -1730,4 +1731,82 @@ fn 본문을_고치면_미리보기_글도_새로_적는다() {
     let text: Vec<u16> = "계획\r\n남는 글\r\n".encode_utf16().collect();
     assert_eq!(preview(&document), units(&text));
     assert_eq!(preview(&opened.document), "미리보기".as_bytes());
+}
+
+/// 속성 모음 하나: 머리 48바이트, 길이와 개수, (번호, 자리)들, 값들. 한글이 저장한 684개 파일이 모두 이 꼴이다.
+fn property_set(properties: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let format = [
+        0x60, 0xB6, 0xA2, 0x9F, 0x61, 0x10, 0xD4, 0x11, 0xB4, 0xC6, 0, 0x60, 0x97, 0xC0, 0x9D, 0x8C,
+    ];
+    let mut out = [
+        &[0xFE, 0xFF, 0, 0, 1, 2, 3, 4][..],
+        &[5; 16],
+        &words(&[1]),
+        &format,
+        &words(&[48]),
+    ]
+    .concat();
+    let mut at = 8 + 8 * properties.len() as u32;
+    let (mut table, mut values) = (vec![], vec![]);
+    for (id, value) in properties {
+        table.extend(words(&[*id, at]));
+        values.extend(value);
+        at += value.len() as u32;
+    }
+    out.extend([words(&[at, properties.len() as u32]), table, values].concat());
+    out
+}
+
+fn property_text(text: &str) -> Vec<u8> {
+    let own = [hangul(text), vec![0]].concat();
+    let mut data = [words(&[0x1F, own.len() as u32]), units(&own)].concat();
+    data.resize(data.len().next_multiple_of(4), 0);
+    data
+}
+
+#[test]
+fn 문서_정보를_읽고_바뀐_것만_새로_적는다() {
+    // 2026-12-24T13:40:59.5Z. 1601년부터의 100나노초이고, 초보다 작은 값은 고치지 않는 한 남는다.
+    let time = [words(&[0x40]), 134_425_932_595_000_000_i64.to_le_bytes().to_vec()].concat();
+    let unknown = [words(&[0x3]), words(&[77])].concat();
+    let set = |title: &str, author: &str| {
+        property_set(&[
+            (2, property_text(title)),
+            (3, property_text("")),
+            (4, property_text(author)),
+            (20, property_text("2026년 12월 24일")),
+            (5, property_text("하나, 둘")),
+            (6, property_text("첫 줄\r\n둘째 줄")),
+            (8, property_text("마지막")),
+            (12, time.clone()),
+            (13, [words(&[0x40]), vec![0; 8]].concat()),
+            (14, unknown.clone()),
+        ])
+    };
+    let mut file = cfb::CompoundFile::open(Cursor::new(package(&simple(&ended("글"))))).unwrap();
+    let name = "/\u{5}HwpSummaryInformation";
+    file.create_stream(name)
+        .unwrap()
+        .write_all(&set("제목", "성진"))
+        .unwrap();
+    file.flush().unwrap();
+    let opened = read(&file.into_inner().into_inner()).unwrap();
+    let expected = Information {
+        title: "제목".into(),
+        author: "성진".into(),
+        date: "2026년 12월 24일".into(),
+        keywords: "하나, 둘".into(),
+        comments: "첫 줄\n둘째 줄".into(),
+        last_saved_by: "마지막".into(),
+        created: Some(Timestamp(1_798_119_659)),
+        ..Information::default()
+    };
+    assert_eq!(*opened.document.information, expected);
+
+    let mut document = opened.document.clone();
+    Arc::make_mut(&mut document.information).title = "더 긴 새 제목".into();
+    Arc::make_mut(&mut document.information).author = String::new();
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!((raw(&saved, name), report.lost), (set("더 긴 새 제목", ""), vec![]));
+    assert_eq!(read(&saved).unwrap().document.information, document.information);
 }

@@ -1,4 +1,5 @@
 use crate::{
+    information::Information,
     paragraph::Paragraph,
     position::ParagraphPath,
     resource::Resource,
@@ -14,6 +15,7 @@ pub struct Document {
     pub sections: Vec<Arc<Section>>,
     pub styles: Arc<Styles>,
     pub resources: Arc<FromOne<Resource>>,
+    pub information: Arc<Information>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

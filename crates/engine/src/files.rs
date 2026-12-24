@@ -113,6 +113,12 @@ pub fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
     if own(&saved) != own(expected) || count(&saved) != count(expected) {
         return Err("구역이나 문단의 수가 다르다".into());
     }
+    if saved.information != expected.information {
+        return Err("문서 정보가 다르다".into());
+    }
+    if saved.resources.as_slice().len() != expected.resources.as_slice().len() {
+        return Err("그림의 수가 다르다".into());
+    }
     for ((_, saved), (path, expected)) in saved.every_paragraph().zip(expected.every_paragraph()) {
         if !same_meaning(saved, expected) {
             return Err(format!("{}의 내용이 다르다", save::place(&path)));

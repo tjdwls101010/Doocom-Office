@@ -4,6 +4,7 @@
 
 mod blank;
 mod header;
+mod information;
 mod package;
 mod paragraph;
 mod section;
