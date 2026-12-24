@@ -564,6 +564,10 @@ dependencies = [
 [[package]]
 name = "doocom-metafile"
 version = "0.0.0"
+dependencies = [
+ "doocom-geom",
+ "encoding_rs",
+]
 
 [[package]]
 name = "doocom-model"

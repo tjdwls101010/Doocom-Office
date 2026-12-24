@@ -1,0 +1,5 @@
+enum Error { Empty, UnknownFormat, Truncated, InvalidHeader, LimitExceeded }
+enum Format { Wmf, Emf, EmfPlus }
+fn parse
+struct Output { format, drawing, unsupported }
+struct UnsupportedRecord { code, name, count, reason }
