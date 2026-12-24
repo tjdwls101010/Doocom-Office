@@ -207,6 +207,7 @@ impl Layouter {
         let mut items = self.items(&section.paragraphs, &around);
         self.endnotes(document, index, &around, &mut items);
         let mut flow = Flow::new(&mut self.measure, &document.styles, field, &items);
+        flow.followed = index + 1 < document.sections.len();
         if stored.is_none() {
             flow.expect(self.pins.get(&index).map_or(&[], Vec::as_slice));
         }

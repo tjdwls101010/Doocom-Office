@@ -3,7 +3,7 @@
 use doocom_model::{
     document::Document,
     number::{AutoNumber, NumberFormat, NumberKind, number_text},
-    paragraph::{Control, NoteKind, Paragraph, Setting},
+    paragraph::{Control, ListRole, NoteKind, Paragraph, Setting},
     section_setup::NoteNumbering,
     style::{Heading, NumberingId, ParaHead, Styles},
 };
@@ -101,7 +101,7 @@ impl Labels {
                 }
             }
             for paragraph in &section.paragraphs {
-                counting.paragraph(paragraph, None);
+                counting.paragraph(paragraph, Holder::default());
             }
         }
         Labels {
@@ -132,6 +132,15 @@ struct Counts {
     endnote: u32,
 }
 
+/// 문단을 품은 것의 번호
+#[derive(Clone, Copy, Default)]
+struct Holder {
+    /// 각주나 미주
+    note: Option<u32>,
+    /// 문단이 캡션이면 그 개체
+    caption: Option<u32>,
+}
+
 struct Counting<'a> {
     styles: &'a Styles,
     outline: Option<NumberingId>,
@@ -146,29 +155,32 @@ struct Counting<'a> {
 }
 
 impl Counting<'_> {
-    /// `note`는 이 문단을 품은 각주나 미주의 번호다. 안의 번호들을 합친 값을 돌려준다.
-    fn paragraph(&mut self, paragraph: &Arc<Paragraph>, note: Option<u32>) -> u64 {
+    /// `holder`는 이 문단을 품은 것의 번호다. 안의 번호들을 합친 값을 돌려준다.
+    fn paragraph(&mut self, paragraph: &Arc<Paragraph>, holder: Holder) -> u64 {
         let mut label = Label {
             head: self.head(paragraph),
             inline: vec![],
         };
         let mut sum = 0;
         for (offset, control) in paragraph.controls() {
-            let mut inner = note;
+            let mut inner = Holder {
+                caption: None,
+                ..holder
+            };
             match &control.setting {
                 Some(Setting::NewNumber(own)) => {
                     if let Some(count) = self.count(own.kind) {
                         *count = u32::from(own.number).saturating_sub(1);
                     }
                 }
-                Some(Setting::AutoNumber(own)) => label.inline.push((offset, self.automatic(own, note))),
+                Some(Setting::AutoNumber(own)) => label.inline.push((offset, self.automatic(own, holder))),
                 Some(Setting::Note(kind)) => {
                     let (count, format) = match kind {
                         NoteKind::Footnote => (&mut self.counts.footnote, self.notes[0]),
                         NoteKind::Endnote => (&mut self.counts.endnote, self.notes[1]),
                     };
                     *count += 1;
-                    inner = Some(*count);
+                    inner.note = Some(*count);
                     let own = Number {
                         text: formatted(&format, *count),
                         reference: true,
@@ -179,9 +191,21 @@ impl Counting<'_> {
                 }
                 _ => {}
             }
+            // 규칙 "캡션의 번호": 같은 갈래의 개체를 캡션이 없는 것까지 모두 센 순번이다.
+            let numbering = control.frame.as_ref().and_then(|frame| frame.numbering);
+            let own = numbering.and_then(|kind| self.count(kind)).map(|count| {
+                *count += 1;
+                *count
+            });
             let mut within: u64 = 0;
-            for paragraph in control.lists.iter().flat_map(|list| &list.paragraphs) {
-                within = mixed(within, self.paragraph(paragraph, inner));
+            for list in &control.lists {
+                let inner = Holder {
+                    caption: own.filter(|_| list.role == ListRole::Caption),
+                    ..inner
+                };
+                for paragraph in &list.paragraphs {
+                    within = mixed(within, self.paragraph(paragraph, inner));
+                }
             }
             if within != 0 {
                 self.inside.insert(key(&**control), within);
@@ -210,16 +234,17 @@ impl Counting<'_> {
         }
     }
 
-    fn automatic(&mut self, own: &AutoNumber, note: Option<u32>) -> Number {
+    fn automatic(&mut self, own: &AutoNumber, holder: Holder) -> Number {
         let number = match own.kind {
-            NumberKind::Footnote | NumberKind::Endnote => note.unwrap_or(own.number.into()),
-            kind => match self.count(kind) {
-                Some(count) => {
+            NumberKind::Footnote | NumberKind::Endnote => holder.note.unwrap_or(own.number.into()),
+            kind => match (self.count(kind), holder.caption) {
+                (Some(_), Some(caption)) => caption,
+                (Some(count), None) => {
                     *count += 1;
                     *count
                 }
                 // 쪽을 나누기 전이라 저장할 때의 번호로 폭을 잰다.
-                None => own.number.max(1).into(),
+                (None, _) => own.number.max(1).into(),
             },
         };
         let is_page = matches!(own.kind, NumberKind::Page | NumberKind::TotalPages);

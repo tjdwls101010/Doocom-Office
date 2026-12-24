@@ -1,6 +1,6 @@
 use crate::measure::Cell;
 use doocom_geom::unit::HwpUnit;
-use doocom_model::style::{ParaShape, Styles, TabAlignment};
+use doocom_model::style::{LineKind, ParaShape, Styles, TabAlignment};
 
 /// 탭 정지가 없을 때의 간격. 한글의 기본 탭이다.
 const DEFAULT_TAB: i64 = 4000;
@@ -18,6 +18,13 @@ fn text_until(cells: &[Cell], ends: &[char]) -> i64 {
     sum - last
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Stop {
+    at: i64,
+    alignment: TabAlignment,
+    leader: Option<LineKind>,
+}
+
 /// 규칙 "탭": 탭 자리는 문단 여백이 아니라 단이나 칸의 왼쪽 끝에서 잰다. 여기의 `x`는 모두 줄의 글이 시작하는 자리에서 잰 것이다.
 #[derive(Clone, Debug)]
 pub struct TabRuler {
@@ -25,7 +32,7 @@ pub struct TabRuler {
     base: i64,
     room: i64,
     /// 단의 왼쪽 끝에서 잰 탭 자리. 앞에서부터다.
-    stops: Vec<(i64, TabAlignment)>,
+    stops: Vec<Stop>,
     to_end: bool,
 }
 
@@ -36,13 +43,21 @@ impl TabRuler {
         let mut stops = vec![];
         if let Some((shape, tabs)) = own {
             let given = tabs.stops.iter();
-            stops.extend(given.map(|stop| (i64::from(styles.length(stop.position).0), stop.alignment)));
+            stops.extend(given.map(|stop| Stop {
+                at: i64::from(styles.length(stop.position).0),
+                alignment: stop.alignment,
+                leader: stop.leader,
+            }));
             // 내어쓰기한 자리에 저절로 생기는 탭
             let indent = styles.length(shape.indent);
             if tabs.auto_left && indent < HwpUnit::ZERO {
-                stops.push((i64::from((margin - indent).0), TabAlignment::Left));
+                stops.push(Stop {
+                    at: i64::from((margin - indent).0),
+                    alignment: TabAlignment::Left,
+                    leader: None,
+                });
             }
-            stops.sort_by_key(|(at, _)| *at);
+            stops.sort_by_key(|stop| stop.at);
         }
         TabRuler {
             base: i64::from(base.0),
@@ -52,10 +67,19 @@ impl TabRuler {
         }
     }
 
+    fn stop(&self, at: i64) -> Option<&Stop> {
+        self.stops.iter().find(|stop| stop.at > at)
+    }
+
+    /// `x`에서 만난 탭의 빈자리를 채울 선
+    pub fn leader(&self, x: i64) -> Option<LineKind> {
+        self.stop(x + self.base)?.leader
+    }
+
     fn next(&self, x: i64) -> (i64, TabAlignment) {
         let at = x + self.base;
-        if let Some((stop, alignment)) = self.stops.iter().find(|(stop, _)| *stop > at) {
-            return (stop - self.base, *alignment);
+        if let Some(stop) = self.stop(at) {
+            return (stop.at - self.base, stop.alignment);
         }
         if self.to_end {
             return (self.room, TabAlignment::Right);

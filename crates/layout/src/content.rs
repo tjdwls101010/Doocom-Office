@@ -89,6 +89,8 @@ impl Known {
 pub(crate) struct Shift {
     pub down: HwpUnit,
     pub turn: Turn,
+    /// 단을 바꾼 것이 줄뿐이고, 거기 달린 개체는 앞 단에 남는다.
+    pub apart: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -156,6 +158,8 @@ pub(crate) struct Hung {
     pub fragment: Option<Fragment>,
     /// 앞 쪽에서 이어진 조각
     pub continued: bool,
+    /// 뒤 쪽으로 이어지는 조각
+    pub goes_on: bool,
 }
 
 /// 각주 하나와 그것이 달린 곳
@@ -211,8 +215,8 @@ pub(crate) struct Block {
 pub(crate) enum Part {
     Line(usize),
     Object(usize),
-    /// 안에 든 표의 줄들. 품은 칸이 쪽에서 나뉘면 안의 표도 줄 사이에서 나뉜다.
-    Rows(usize, std::ops::Range<usize>),
+    /// 안에 든 표에서 위아래가 이만큼인 조각. 품은 칸이 쪽에서 나뉘면 안의 표도 나뉜다.
+    Slice(usize, std::ops::Range<HwpUnit>),
 }
 
 impl Block {
@@ -236,8 +240,8 @@ impl Block {
             let object = &hung.object;
             let top = (hung.top - object.body_top()).max(HwpUnit::ZERO);
             let bottom = top + object.outer_height();
-            let rows = object.divisible_rows();
-            if rows.len() < 2 {
+            let slices = object.slices();
+            if slices.len() < 2 {
                 let piece = Piece {
                     top,
                     bottom,
@@ -246,11 +250,11 @@ impl Block {
                 out.push((piece, Part::Object(index)));
                 continue;
             }
-            let last = rows.len() - 1;
-            for (at, (rows, from, to)) in rows.into_iter().enumerate() {
+            let last = slices.len() - 1;
+            for (at, own) in slices.into_iter().enumerate() {
                 let piece = Piece {
-                    top: if at == 0 { top } else { hung.top + from },
-                    bottom: if at == last { bottom } else { hung.top + to },
+                    top: if at == 0 { top } else { hung.top + own.top },
+                    bottom: if at == last { bottom } else { hung.top + own.bottom },
                     // 이어지는 조각에도 표의 바깥 위 여백이 있다.
                     lead: if at == 0 {
                         HwpUnit::ZERO
@@ -258,7 +262,7 @@ impl Block {
                         object.frame.margin.top
                     },
                 };
-                out.push((piece, Part::Rows(index, rows)));
+                out.push((piece, Part::Slice(index, own.top..own.bottom)));
             }
         }
         // 줄은 순번의 차례를 지킨다. 겹치거나 나란히 놓인 줄도 앞의 것부터 떼어 내야 나뉜 칸의 글이 이어진다.

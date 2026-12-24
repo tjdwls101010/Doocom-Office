@@ -308,6 +308,30 @@ fn 탭은_단의_왼쪽_끝에서_잰_자리에_선다() {
 }
 
 #[test]
+fn 탭_채움은_가운뎃점을_탭의_끝에_맞춰_놓는다() {
+    let mut sample = Sample::new();
+    let own = TabStops {
+        stops: vec![TabStop {
+            position: HwpUnit(8000).into(),
+            alignment: TabAlignment::Right,
+            leader: Some(LineKind::Dot),
+        }],
+        ..TabStops::default()
+    };
+    Arc::make_mut(&mut sample.document.styles).tab_stops = vec![own];
+    let pages = sample.paragraph("가\t나").layout();
+    let page = pages.iter().next().unwrap().clone();
+    let glyphs = page.glyphs();
+    let dots: Vec<f64> = glyphs
+        .iter()
+        .filter(|own| own.character == '·')
+        .map(|own| own.x)
+        .collect();
+    // '가'는 2000에서 끝나고 '나'는 8000에서 시작한다. 그 사이를 글자 크기의 1/4(250)마다 채우고 마지막 점의 다음 자리가 '나'다.
+    assert_eq!((dots.len(), dots[0], dots[dots.len() - 1]), (24, 2000.0, 7750.0));
+}
+
+#[test]
 fn 세로_정렬은_줄의_기준선을_옮기고_글자는_제자리에_있다() {
     let of = |vertical_alignment| {
         let shape = ParaShape {

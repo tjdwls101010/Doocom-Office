@@ -621,3 +621,37 @@ fn 좁은_문단_뒤에_깊이_들여_쓴_문단이_새_쪽이면_새_쪽이다(
     let beside = Sample::new().paragraph_with("가나", vec![half(0), second], |_| {});
     assert_eq!(beside.layout().iter().len(), 1);
 }
+
+#[test]
+fn 구역_끝의_빈_줄은_뒤에_구역이_있으면_빈_쪽을_만들지_않는다() {
+    let pages = |followed: bool| {
+        let six = (0..6).fold(Sample::new(), |sample, line| {
+            sample.stored_paragraph("가", &[(0, line * 1600)])
+        });
+        // 한글은 구역 끝의 빈 문단이 본문의 아래 끝(10000)을 넘어도 그 쪽에 이어 적었다.
+        let mut sample = six.stored_paragraph("", &[(0, 10_200)]);
+        if followed {
+            let next = sample.document.sections[0].clone();
+            sample.document.sections.push(next);
+            Arc::make_mut(&mut sample.document.sections[1]).paragraphs.truncate(1);
+        }
+        sample.layout().iter().len()
+    };
+    // 뒤의 구역은 한 쪽이다. 문서의 끝에 있는 빈 문단은 새 쪽으로 간다.
+    assert_eq!((pages(true), pages(false)), (2, 2));
+}
+
+#[test]
+fn 쪽을_넘쳐_겹쳐_적힌_빈_줄들은_그_쪽에_남는다() {
+    let six = (0..6).fold(Sample::new(), |sample, line| {
+        sample.stored_paragraph("가", &[(0, line * 1600)])
+    });
+    // 여섯째 줄까지 9600이고 본문은 10000이다. 빈 문단 둘이 9600에 겹쳐 적히고 다음 글이 새 쪽에서 시작한다.
+    let pages = six
+        .stored_paragraph("", &[(0, 9600)])
+        .stored_paragraph("", &[(0, 9600)])
+        .stored_paragraph("나", &[(0, 0)])
+        .layout();
+    let counts: Vec<_> = pages.iter().map(|page| page.lines().len()).collect();
+    assert_eq!(counts, [8, 1]);
+}

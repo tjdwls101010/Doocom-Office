@@ -9,10 +9,11 @@ use doocom_geom::unit::HwpUnit;
 use doocom_layout::{Pages, Spot};
 use doocom_model::{
     columns::{ColumnWidths, Columns},
-    frame::{Area, Extent, Frame, Position as Place, TextWrap},
+    frame::{Area, Caption, CaptionSide, Extent, Frame, Position as Place, TextWrap},
     paragraph::{Control, ControlKind, Inline, List, ListRole, NoteKind, Paragraph, Setting},
     position::{ParagraphPath, Position},
-    style::{CharShapeId, LineSpacing, ParaShapeId, StyleId},
+    stored_layout::Line,
+    style::{CharShapeId, LineSpacing, ParaShape, ParaShapeId, StyleId},
     table::{Cell, Sides, Table, TableBreak},
 };
 use std::sync::Arc;
@@ -155,6 +156,225 @@ fn 표는_칸_안의_줄_사이에서_쪽을_넘고_제목_줄을_되풀이한�
     assert_eq!(tops(0, 1), [(0, 1000), (1, 2600), (2, 4200), (3, 5800), (4, 7400)]);
     assert_eq!(tops(1, 0), [(0, 0)]);
     assert_eq!(tops(1, 1), [(5, 1000), (6, 2600), (7, 4200)]);
+}
+
+#[test]
+fn 저장된_줄이_제_표보다_위에_있으면_표는_앞_쪽에서_시작한다() {
+    // 3200에서 시작한 표의 일곱 줄 가운데 넷이 첫 쪽에, 셋(4200)이 둘째 쪽에 놓이고 딸린 줄은 그 밑이다. 표가 통째로 넘어갔으면 줄은 10600에 있었을 것이다.
+    let own = table(&[&["칸"; 7]], TableBreak::InsideCells, false);
+    let stored = |top: i32| Line {
+        top: HwpUnit(top),
+        ..stored_line()
+    };
+    let sample = Sample::new()
+        .stored_paragraph("가", &[(0, 0)])
+        .stored_paragraph("나", &[(0, 1600)])
+        .paragraph_with("다", vec![stored(4200)], |paragraph| {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+        });
+    let pages = sample.layout();
+    assert_eq!(body(&pages), [vec![(0, 0, 0), (1, 0, 1600)], vec![(2, 0, 4200)]]);
+    let first: Vec<_> = (0..4).map(|line| (0, line, 3200 + 1600 * line as i32)).collect();
+    let rest: Vec<_> = (0..3).map(|line| (0, line + 4, 1600 * line as i32)).collect();
+    assert_eq!(inside(&pages), [first, rest]);
+}
+
+#[test]
+fn 세_쪽에_걸친_표에_딸린_줄은_표가_끝나는_쪽에_놓인다() {
+    // 열다섯 줄짜리 칸이라 여섯 줄씩 두 쪽을 채우고 셋이 남는다.
+    let own = table(&[&["칸"; 15]], TableBreak::InsideCells, false);
+    let sample = holding(Sample::new(), "가", own);
+    assert_eq!(body(&sample.layout()), [vec![], vec![], vec![(0, 0, 4200)]]);
+}
+
+#[test]
+fn 앞_문단의_표가_막은_곳에_적힌_빈_줄은_표가_끝난_쪽에_놓인다() {
+    // 첫 문단의 표는 아홉 줄 가운데 여섯이 첫 쪽에, 셋(4200)이 둘째 쪽에 있다. 빈 문단이 적힌 4200은 첫 쪽에서는 표의 자리다.
+    let own = table(&[&["칸"; 9]], TableBreak::InsideCells, false);
+    let sample = Sample::new()
+        .paragraph_with("", vec![stored_line()], |paragraph| {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+        })
+        .stored_paragraph("", &[(0, 4200)])
+        .stored_paragraph("뒤", &[(0, 5800)]);
+    assert_eq!(
+        body(&sample.layout()),
+        [vec![(0, 0, 0)], vec![(1, 0, 4200), (2, 0, 5800)]]
+    );
+}
+
+#[test]
+fn 앞줄의_상자_안에_적힌_줄은_다음_쪽의_것이다() {
+    // 9500짜리 표가 글자처럼 든 줄이 쪽을 채운다. 다음 문단의 자리 800은 그 줄의 안이라 새 쪽에서 잰 것이다(앞 간격 800).
+    let mut own = table(&[&["칸"]], TableBreak::None, false);
+    let frame = own.frame.as_mut().unwrap();
+    frame.as_character = true;
+    own.table.as_mut().unwrap().cells[0].height = HwpUnit(9500);
+    let tall = Line {
+        height: HwpUnit(9500),
+        text_height: HwpUnit(9500),
+        baseline: HwpUnit(8075),
+        ..stored_line()
+    };
+    let sample = Sample::new()
+        .paragraph_with("", vec![tall], |paragraph| {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+        })
+        .stored_paragraph("뒤", &[(0, 800)]);
+    assert_eq!(body(&sample.layout()), [vec![(0, 0, 0)], vec![(1, 0, 800)]]);
+}
+
+#[test]
+fn 쪽보다_큰_줄도_제_표가_끝난_뒤의_쪽에_놓고_끝난다() {
+    // 한 문단에 두 쪽에 걸친 표(일곱 줄)와, 쪽보다 큰 표(11000)가 글자처럼 든 줄이 함께 있다. 줄은 어느 쪽에도 다 들어가지 않지만 끝없이 넘기지는 않는다.
+    let mut tall = table(&[&["칸"]], TableBreak::None, false);
+    tall.table.as_mut().unwrap().cells[0].height = HwpUnit(11_000);
+    tall.frame.as_mut().unwrap().as_character = true;
+    let split = table(&[&["칸"; 7]], TableBreak::InsideCells, false);
+    let sample = Sample::new().paragraph_with("가", vec![], |paragraph| {
+        paragraph.insert_inline(0, Inline::Control(Arc::new(tall)), None);
+        paragraph.insert_inline(0, Inline::Control(Arc::new(split)), None);
+    });
+    let pages = sample.layout();
+    let objects: Vec<_> = pages.iter().map(|page| page.objects().len()).collect();
+    assert_eq!(objects, [1, 1, 1]);
+}
+
+#[test]
+fn 나뉜_표의_위_캡션은_첫_조각에만_자리를_차지한다() {
+    let mut own = table(&[&["칸"; 9]], TableBreak::InsideCells, false);
+    own.lists.push(list(ListRole::Caption, &["말"]));
+    own.frame.as_mut().unwrap().caption = Some(Caption {
+        side: CaptionSide::Top,
+        width: HwpUnit(5000),
+        gap: HwpUnit(200),
+        ..Caption::default()
+    });
+    let pages = holding(Sample::new(), "", own).layout();
+    let tops: Vec<_> = pages.iter().map(|page| page.objects()[0].area.top.0 - 2000).collect();
+    // 첫 조각은 캡션 한 줄(1000)과 간격 200의 아래에서, 이어진 조각은 쪽의 맨 위에서 시작한다.
+    assert_eq!(tops, [1200, 0]);
+}
+
+#[test]
+fn 제_표가_놓이기_전의_자리에_적힌_줄은_그_자리에_남는다() {
+    // 둘째 문단의 줄은 표가 시작하는 자리(1600)에 적혀 있다. 표가 다음 쪽으로 이어져도 줄은 첫 쪽에 있고, 셋째 문단(0)이 새 쪽의 맨 위다.
+    let own = table(&[&["칸"; 7]], TableBreak::InsideCells, false);
+    let line = Line {
+        top: HwpUnit(1600),
+        ..stored_line()
+    };
+    let sample = Sample::new()
+        .stored_paragraph("가", &[(0, 0)])
+        .paragraph_with("나", vec![line], |paragraph| {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+        })
+        .paragraph_with("다", vec![stored_line()], |own| own.breaks.page = true);
+    let first = vec![(0, 0, 0), (1, 0, 1600)];
+    assert_eq!(body(&sample.layout()), [first, vec![], vec![(2, 0, 0)]]);
+}
+
+#[test]
+fn 칸_안의_표도_그_안의_글_사이에서_나뉜다() {
+    // 바깥 표의 한 칸에 한 칸짜리 표가 들어 있고 그 안에 아홉 줄이 있다. 여섯 줄이 첫 쪽에, 셋이 둘째 쪽에 놓인다.
+    let inner = table(&[&["칸"; 9]], TableBreak::InsideCells, false);
+    let mut outer = table(&[&[""]], TableBreak::InsideCells, false);
+    let host = Arc::make_mut(&mut outer.lists[0].paragraphs[0]);
+    host.insert_inline(0, Inline::Control(Arc::new(inner)), None);
+    let pages = holding(Sample::new(), "", outer).layout();
+    let deep = |page: &Arc<doocom_layout::Page>| {
+        let lines = page.lines().iter().filter(|line| {
+            let own = line.path.owner();
+            own.is_some_and(|(at, _)| !at.path.is_body())
+        });
+        let own = lines.map(|line| (line.path.index(), page.top_of(line) as i32 - 2000));
+        own.collect::<Vec<_>>()
+    };
+    let own: Vec<_> = pages.iter().map(deep).collect();
+    let rows = |from: usize, count: usize| (0..count).map(|at| (from + at, at as i32 * 1600)).collect::<Vec<_>>();
+    assert_eq!(own, [rows(0, 6), rows(6, 3)]);
+}
+
+#[test]
+fn 줄이_제자리에_남은_긴_표는_그_줄에서_시작하고_다시_놓아도_같다() {
+    // 열다섯 줄짜리 표가 세 쪽에 걸친다. 딸린 줄은 표를 놓기 전의 자리(1600)에 적혀 있고 뒤의 문단은 쪽 나누기로 새 쪽에서 시작한다.
+    let own = table(&[&["칸"; 15]], TableBreak::InsideCells, false);
+    let line = Line {
+        top: HwpUnit(1600),
+        ..stored_line()
+    };
+    let sample = Sample::new()
+        .stored_paragraph("가", &[(0, 0)])
+        .paragraph_with("나", vec![line], |paragraph| {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+        })
+        .paragraph_with("다", vec![stored_line()], |own| own.breaks.page = true);
+    let pages = sample.layout();
+    let first = vec![(0, 0, 0), (1, 0, 1600)];
+    // 8400에 다섯 줄, 둘째 쪽에 여섯, 셋째 쪽에 넷이고 뒤의 문단은 그다음 쪽이다.
+    assert_eq!(body(&pages), [first, vec![], vec![], vec![(2, 0, 0)]]);
+    // 줄이 밀리지 않아도 표는 위로 끌려 올라가지 않는다.
+    assert_eq!(pages.iter().next().unwrap().objects()[0].area.top, HwpUnit(2000 + 1600));
+    // 고치지 않았으므로 파일에 적을 줄도 적혀 있던 그대로다.
+    let tops: Vec<_> = (0..3)
+        .map(|index| pages.settled().lines[&at(index, 0).path][0].top.0)
+        .collect();
+    assert_eq!(tops, [0, 1600, 0]);
+}
+
+#[test]
+fn 옆에_자리가_없는_어울림_표도_앞_쪽에서_시작해_나뉜다() {
+    // 본문 너비를 다 쓰는 어울림 표다. 줄은 새 쪽에서 표의 나머지(4200) 밑에 적혀 있다.
+    let mut own = table(&[&["칸"; 7]], TableBreak::InsideCells, false);
+    own.table.as_mut().unwrap().cells[0].width = HwpUnit(10_000);
+    own.frame.as_mut().unwrap().wrap = TextWrap::Square;
+    let line = Line {
+        top: HwpUnit(4200),
+        ..stored_line()
+    };
+    let sample = Sample::new()
+        .stored_paragraph("가", &[(0, 0)])
+        .stored_paragraph("나", &[(0, 1600)])
+        .paragraph_with("다", vec![line], |paragraph| {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+        });
+    let pages = sample.layout();
+    assert_eq!(body(&pages), [vec![(0, 0, 0), (1, 0, 1600)], vec![(2, 0, 4200)]]);
+    assert_eq!(
+        pages.iter().next().unwrap().objects().len(),
+        1,
+        "표는 첫 쪽에서 시작한다"
+    );
+}
+
+#[test]
+fn 문단이_통째로_넘어가면_시작했던_표도_한_번만_놓인다() {
+    // 앞의 세 줄 밑(4800)에서 시작한 표의 첫 조각은 이 쪽에 들어가지만, 글자처럼 든 표(8000) 때문에 줄은 들어가지 않는다. 문단이 표를 데리고 새 쪽으로 간다.
+    // 외톨이줄을 보호하는 문단은 표를 먼저 놓아 본 뒤에 넘길지를 정한다.
+    let shape = ParaShape {
+        widow_orphan: true,
+        ..para_shape()
+    };
+    let sample = Sample::with_shapes(vec![char_shape()], vec![shape]);
+    let three = (0..3).fold(sample, |sample, _| sample.paragraph("가"));
+    let mut tall = table(&[&["칸"]], TableBreak::None, false);
+    tall.table.as_mut().unwrap().cells[0].height = HwpUnit(8000);
+    tall.frame.as_mut().unwrap().as_character = true;
+    let split = table(&[&["칸"; 7]], TableBreak::InsideCells, false);
+    let sample = three.paragraph_with("나", vec![], |paragraph| {
+        paragraph.insert_inline(0, Inline::Control(Arc::new(tall)), None);
+        paragraph.insert_inline(0, Inline::Control(Arc::new(split)), None);
+    });
+    // 두 표의 칸에 든 줄은 모두 여덟이다. 두 번 놓으면 늘어난다.
+    assert_eq!(inside(&sample.layout()).concat().len(), 8);
+}
+
+#[test]
+fn 이어진_표만_있는_쪽에서도_쪽_나누기를_따른다() {
+    let own = table(&[&["가"; 9]], TableBreak::InsideCells, false);
+    let sample = holding(Sample::new(), "", own).paragraph_with("나", vec![], |own| own.breaks.page = true);
+    // 표의 뒷부분만 둘째 쪽에 있다. 뒤의 문단은 그 밑이 아니라 셋째 쪽의 맨 위에서 시작한다.
+    assert_eq!(body(&sample.layout()), [vec![(0, 0, 0)], vec![], vec![(1, 0, 0)]]);
 }
 
 #[test]

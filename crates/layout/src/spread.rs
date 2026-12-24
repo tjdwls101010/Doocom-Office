@@ -67,16 +67,22 @@ impl<'a> Spread<'a> {
         let mut out = Vec::with_capacity(count);
         let mut columns = sheet.columns.iter().peekable();
         let labels = self.layouter.measure.labels.clone();
+        // 첫 줄이 놓이기 전의 쪽에서 이미 센 것
+        let mut ahead: Vec<Position> = vec![];
         let nested = items.iter().any(|item| {
             let controls = item.paragraph.controls();
             controls.into_iter().any(|(_, control)| holds_turning(control))
         });
         for page in 0..count {
             let own: Vec<_> = std::iter::from_fn(|| columns.next_if(|column| column.page == page)).collect();
-            let controls = match nested {
+            let mut controls = match nested {
                 true => self.controls_with_nested(items, &own),
                 false => self.controls(items, &own),
             };
+            controls.retain(|(at, _)| !ahead.contains(at));
+            let early = self.controls_ahead(items, &own);
+            ahead.extend(early.iter().map(|(at, _)| at.clone()));
+            controls.extend(early);
             let face = running.turn(self.section, page == 0, &controls);
             let body = body_frame(&self.section.page, &self.section.setup, face.is_even());
             self.layouter.measure.labels = labels.clone();
@@ -152,6 +158,28 @@ impl<'a> Spread<'a> {
             let own = controls_in(paragraph, start, end, placed.first, placed.last);
             out.extend(own.map(|(offset, control)| {
                 let path = self.path_of(items, placed.item);
+                (Position { path, offset }, control)
+            }));
+        }
+        out
+    }
+
+    /// 표는 이 쪽에서 시작하고 첫 줄은 뒤의 쪽에 있는 문단의, 첫 줄에 든 컨트롤들. 문단이 이 쪽에서 시작하므로 이 쪽의 것이다.
+    fn controls_ahead(&self, items: &[Item], columns: &[&Column]) -> Vec<(Position, Arc<Control>)> {
+        let mut out = vec![];
+        let mut previous = None;
+        for hung in columns.iter().flat_map(|column| &column.objects) {
+            let index = hung.item;
+            let here = |column: &&Column| column.lines.iter().any(|placed| placed.item == index && placed.first);
+            if hung.continued || previous == Some(index) || columns.iter().any(here) {
+                continue;
+            }
+            previous = Some(index);
+            let item = &items[index];
+            let end = item.lines.get(1).map_or(item.paragraph.len(), |line| line.start);
+            let own = controls_in(&item.paragraph, 0, end, true, item.lines.len() < 2);
+            out.extend(own.map(|(offset, control)| {
+                let path = self.path_of(items, index);
                 (Position { path, offset }, control)
             }));
         }
@@ -363,6 +391,7 @@ impl<'a> Spread<'a> {
                         object,
                         fragment: None,
                         continued: false,
+                        goes_on: false,
                     };
                     self.object(items, &hung, frame);
                 }
@@ -501,7 +530,10 @@ impl<'a> Spread<'a> {
             .iter()
             .position(|list| list.role == ListRole::Caption);
         if let (Some(list), Some(block), Some(own)) = (caption, &object.caption, object.frame.caption)
-            && !hung.continued
+            && match own.side {
+                CaptionSide::Bottom => !hung.goes_on,
+                _ => !hung.continued,
+            }
         {
             let mut frame = Frame {
                 left,
@@ -543,23 +575,25 @@ impl<'a> Spread<'a> {
             let first = lines.next();
             shown = first.map_or(0..0, |first| first..lines.next_back().unwrap_or(first) + 1);
             objects.clear();
-            let mut rows: BTreeMap<usize, std::ops::Range<usize>> = BTreeMap::new();
+            let mut slices: BTreeMap<usize, std::ops::Range<HwpUnit>> = BTreeMap::new();
             for (_, part) in own {
                 match part {
                     Part::Line(_) => {}
                     Part::Object(index) => objects.push(block.objects[*index].clone()),
-                    Part::Rows(index, own) => rows.entry(*index).or_insert(own.clone()).end = own.end,
+                    Part::Slice(index, own) => slices.entry(*index).or_insert(own.clone()).end = own.end,
                 }
             }
-            for (index, rows) in rows {
+            for (index, own) in slices {
                 let hung = &block.objects[index];
                 let Inside::Table { grid, .. } = &hung.object.inside else {
                     continue;
                 };
+                let edges = grid.rows();
                 objects.push(Hung {
-                    top: hung.top + grid.rows()[rows.start] - grid.table().spacing,
-                    continued: rows.start > 0,
-                    fragment: Some(grid.part(rows)),
+                    top: hung.top + own.start,
+                    continued: own.start > HwpUnit::ZERO,
+                    goes_on: edges.last().is_some_and(|end| own.end < *end),
+                    fragment: Some(grid.part(own)),
                     ..hung.clone()
                 });
             }

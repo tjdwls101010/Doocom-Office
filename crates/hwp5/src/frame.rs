@@ -2,6 +2,7 @@ use crate::record::{i32_at, u16_at, u32_at};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     frame::{Align, Area, Caption, CaptionSide, Extent, Frame, Position, TextFlow, TextWrap},
+    number::NumberKind,
     table::Sides,
 };
 
@@ -70,6 +71,12 @@ pub fn read(data: &[u8], caption: Option<&[u8]>) -> Option<Frame> {
             },
             align: align(bits(10, 3)),
             offset: length(data, 12),
+        },
+        numbering: match bits(26, 3) {
+            1 => Some(NumberKind::Figure),
+            2 => Some(NumberKind::Table),
+            3 => Some(NumberKind::Equation),
+            _ => None,
         },
         keep_in_page: bit(13),
         allow_overlap: bit(14),
