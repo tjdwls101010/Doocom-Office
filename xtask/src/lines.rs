@@ -214,7 +214,7 @@ fn score(path: &str, document: &Document, stored: &StoredLayout, fonts: &Fonts, 
         let count = out.counts.entry((group, lines.len() > 1)).or_default();
         count[0] += 1;
         count[1] += usize::from(right);
-        if right && group == Group::Known {
+        if right && matches!(group, Group::Known | Group::Numbered) {
             let metrics = |line: &Line| (line.height, line.baseline, line.spacing);
             out.heights[0] += lines.len();
             out.heights[1] += lines.iter().zip(&own).filter(|(a, b)| metrics(a) == metrics(b)).count();

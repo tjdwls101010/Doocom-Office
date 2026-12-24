@@ -11,7 +11,9 @@ use doocom_model::{
     frame::{Align, Caption, Frame, TextWrap},
     number::*,
     paragraph::{Control, ControlKind, Inline, List, ListRole, NoteKind, Paragraph, Setting},
+    position::ParagraphPath,
     section_setup::{Binding, NoteNumbering},
+    stored_layout::Line,
     style::*,
     table::{Cell, CellAlignment, Sides, Table, TableBreak},
 };
@@ -474,6 +476,47 @@ fn 번호가_바뀌어도_폭이_같으면_저장된_줄을_그대로_쓴다() {
     // 한글이 저장한 줄은 기준선이 777이다(우리는 850).
     assert_eq!(page.lines()[0].line.baseline, HwpUnit(777));
     assert!(page.glyphs().iter().any(|own| own.character == '1'), "이제 첫째다");
+}
+
+#[test]
+fn 번호가_글보다_크면_첫_줄이_번호의_높이를_따른다() {
+    let mut sample = numbered(&["^1."]);
+    let styles = Arc::make_mut(&mut sample.document.styles);
+    styles.char_shapes.push(CharShape {
+        size: HwpUnit(2000),
+        ..char_shape()
+    });
+    let numbering = styles.numberings.iter_mut().next().unwrap();
+    numbering.levels[0].head.char_shape = Some(CharShapeId(1));
+    let sample = sample.paragraph_with(&hangul(12), vec![], |own| own.para_shape = ParaShapeId(1));
+    let pages = sample.layout();
+    let lines = pages.iter().next().unwrap().lines().to_vec();
+    let lines: Vec<_> = lines.iter().map(|own| (own.line.top.0, own.line.height.0)).collect();
+    // 줄 간격은 줄 높이의 160%라 둘째 줄은 3200에서 시작한다.
+    assert_eq!(lines, [(0, 2000), (3200, 1000)]);
+}
+
+#[test]
+fn 번호의_폭이_바뀌어_다시_나눈_줄도_저장할_것에_든다() {
+    let sample = (0..9).fold(numbered(&["^1."]), |sample, at| {
+        let line = Line {
+            top: HwpUnit(at * 1000),
+            spacing: HwpUnit(0),
+            ..stored_line()
+        };
+        sample.paragraph_with("가", vec![line], |own| own.para_shape = ParaShapeId(1))
+    });
+    // 맨 앞에 문단이 하나 끼면 아홉째의 번호가 "9."에서 "10."이 된다.
+    let mut longer = sample.document.clone();
+    let section = Arc::make_mut(&mut longer.sections[0]);
+    let mut own = Paragraph::clone(&section.paragraphs[0]);
+    own.source = None;
+    section.paragraphs.insert(0, Arc::new(own));
+    let pages = sample.layouter().layout(&longer, None);
+    let last = ParagraphPath::body(0, 9);
+    let placed = pages.iter().flat_map(|page| page.lines().to_vec());
+    let placed: Vec<Line> = placed.filter(|own| own.path == last).map(|own| own.line).collect();
+    assert_eq!(pages.settled().lines[&last][..], placed[..]);
 }
 
 #[test]

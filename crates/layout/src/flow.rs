@@ -880,7 +880,9 @@ impl<'a> Flow<'a> {
                 next.lines.first().is_some_and(|next| next.top == HwpUnit::ZERO)
             };
             let beyond = raw >= bottom && !returns();
-            let undivided = learning && !self.field.endless && (beyond || goes_on);
+            // 각주 위까지 찬 표가 다음 단으로 이어지면, 그 한도 밑에 적힌 줄은 표를 따라가 나머지의 밑에 놓인 것이다.
+            let after_rest = !cursor.waiting.is_empty() && raw >= room;
+            let undivided = learning && !self.field.endless && (beyond || goes_on || after_rest);
             // 다시 놓은 앞줄보다 위에 적혔는데 새 쪽은 아니다.
             let behind = learning
                 && stored.is_none()
@@ -911,20 +913,19 @@ impl<'a> Flow<'a> {
                 && mine
                     .iter()
                     .any(|(_, object)| object.pushes_text() && !object.is_fixed());
-            let apart = learning && !self.field.endless && pushed && {
-                let own = mine
-                    .iter()
-                    .filter(|(_, object)| object.pushes_text() && !object.is_fixed());
-                let own: Vec<Zone> = own
-                    .map(|(offset, object)| {
-                        let top = object.top(&self.field, HwpUnit::ZERO, HwpUnit::ZERO);
-                        self.zone(object, top, column, rules.margins, (index, *offset))
-                    })
-                    .collect();
-                // 반올림으로 조금 겹친 것은 표가 통째로 넘어온 것이다. 줄의 아래 끝도 막힌 자리인지 본다.
-                let end = line.top + fit;
-                below(own.iter(), column, end, line.height) > end
-            };
+            // 이 표들을 단의 위 끝에서 시작했을 때, 아래 끝이 `end`인 줄이 막힌 자리에 있는가
+            let own = mine
+                .iter()
+                .filter(|(_, object)| pushed && object.pushes_text() && !object.is_fixed());
+            let own: Vec<Zone> = own
+                .map(|(offset, object)| {
+                    let top = object.top(&self.field, HwpUnit::ZERO, HwpUnit::ZERO);
+                    self.zone(object, top, column, rules.margins, (index, *offset))
+                })
+                .collect();
+            let covered = |end: HwpUnit| below(own.iter(), column, end, HwpUnit(1)) > end;
+            // 반올림으로 조금 겹친 것은 표가 통째로 넘어온 것이다. 줄의 아래 끝도 막힌 자리인지 본다.
+            let apart = learning && !self.field.endless && covered(line.top + fit);
             // 여기서 단을 바꾸는가. 우리 규칙의 답과 실제로 따를 답이다.
             let decide = |flow: &Self, cursor: &Cursor, top: HwpUnit, collides: bool| {
                 // 이어지는 표가 이 단을 다 채웠으면 줄은 표가 끝나는 단까지 간다.
@@ -1127,7 +1128,13 @@ impl<'a> Flow<'a> {
                 shifts[at].down = stored - top;
                 stored
             } else {
+                // 새 단의 위 끝에서 잰 차이다. 앞줄 밑에 놓이게 됐으면 뜻이 없다.
+                let known = known.filter(|known| !known.turn.turns() || cursor.last.is_none());
                 let down = known.map_or(HwpUnit::ZERO, |known| known.down);
+                // 이 단에 들어가는 줄을 본문의 아래 끝 너머로 밀지 않는다. 쪽 끝에 넘친 채 남은 빈 문단이 아니면, 거기 적은 것은 다시 열 때 나누지 않은 자리로 읽힌다.
+                let beyond =
+                    !self.field.endless && top + fit <= self.limit(cursor) && top + down >= bottom && !returns();
+                let down = if beyond { HwpUnit::ZERO } else { down };
                 // 앞의 넘친 빈 문단이 아직 제자리에 있으면 이 빈 문단도 거기 겹쳐 둔다.
                 let above = cursor
                     .last
