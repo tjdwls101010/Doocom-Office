@@ -2,7 +2,7 @@
 
 use doocom_model::{
     document::{Document, Section},
-    paragraph::{Inline, Paragraph},
+    paragraph::{Inline, Paragraph, has_inline},
     position::{ParagraphPath, Position},
     step::Step,
     style::CharShapeId,
@@ -96,18 +96,21 @@ impl Draft {
     /// 두 자리 사이를 지운다. 같은 목록 안이어야 한다.
     ///
     /// 짝을 이루는 표시(형광펜, 누름틀)는 양쪽이 다 지우는 범위에 있을 때만 지운다. 한쪽만 지우면 어디까지인지 알 수 없는 영역이 된다. 책갈피와 각주처럼 화면에 보이지 않는 것도 남긴다. 사용자는 거기 그것이 있는 줄 모르고 지운다.
-    pub fn delete(&mut self, from: &Position, to: &Position) {
+    ///
+    /// 지운 자리에 새 글을 넣을 곳을 돌려준다. 형광펜이 시작하자마자 지웠으면 남긴 시작 표시의 뒤다. 그래야 바꿔 친 글도 형광펜 안에 있다.
+    pub fn delete(&mut self, from: &Position, to: &Position) -> Position {
         let kept = self.controls_to_keep(from, to);
+        let begins = self.begins_at(from);
+        let inside = kept.iter().take_while(|inline| begins.contains(inline)).count();
         self.delete_all(from, to);
         if let Some(section) = self.section(&from.path)
             && !kept.is_empty()
         {
             let paragraph = Arc::make_mut(&mut section.paragraphs[from.path.index()]);
             let inserted = kept.len();
-            let places = from.offset..;
-            places
-                .zip(kept)
-                .for_each(|(at, inline)| paragraph.insert_inline(at, inline, None));
+            for (at, inline) in (from.offset..).zip(kept) {
+                paragraph.insert_inline(at, inline, None);
+            }
             self.steps.push(Step::Text {
                 path: from.path.clone(),
                 at: from.offset,
@@ -115,6 +118,22 @@ impl Draft {
                 inserted,
             });
         }
+        Position {
+            path: from.path.clone(),
+            offset: from.offset + inside,
+        }
+    }
+
+    /// 바로 이 자리에 잇달아 놓인, 짝의 시작 표시들
+    fn begins_at(&self, at: &Position) -> Vec<Inline> {
+        let Some(paragraph) = self.paragraph(&at.path) else {
+            return vec![];
+        };
+        let units = paragraph.units()[at.offset..].iter();
+        let count = units.take_while(|unit| has_inline(**unit)).count();
+        let begins = |inline: &&Inline| matches!(inline, Inline::Control(c) if c.pair.is_some() && c.pair == c.source);
+        let inlines = paragraph.inlines()[paragraph.inline_index(at.offset)..].iter();
+        inlines.take(count).take_while(begins).cloned().collect()
     }
 
     fn controls_to_keep(&self, from: &Position, to: &Position) -> Vec<Inline> {

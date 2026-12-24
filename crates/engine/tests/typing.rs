@@ -396,3 +396,49 @@ fn 담을_수_없는_글자는_조합_중에도_자리를_차지하지_않는다
     session.set_composing("\u{1}한", ms(0)).unwrap();
     assert_eq!(session.composing(), Some("한"));
 }
+
+#[test]
+fn 형광펜_속의_글을_바꿔_치면_형광펜_안에_같은_모양으로_들어간다() {
+    // 가[나다], "나다"는 모양 1. 자리는 가 0, 시작 표시 1, 나 2, 다 3, 끝 표시 4
+    let body = r#"<hp:t>가<hp:markpenBegin color="FFFF00"/></hp:t></hp:run><hp:run charPrIDRef="1"><hp:t>나다<hp:markpenEnd/></hp:t>"#;
+    let marked = |session: &Session| {
+        let paragraph = session.document().paragraph(&at(1, 0).path).unwrap().clone();
+        let text: String = paragraph
+            .units()
+            .iter()
+            .map(|unit| {
+                if *unit == 0xFFFC {
+                    '|'
+                } else {
+                    char::from_u32((*unit).into()).unwrap()
+                }
+            })
+            .collect();
+        let shape = paragraph.shape_at(text.chars().position(|c| c == '새').unwrap()).0;
+        (text, shape)
+    };
+    // 화살표로 고르면 시작 표시까지 골라진다. 뒤에서 앞으로 골라도 같다.
+    for (from, to, expected) in [
+        (1, 3, "가|새다|"),
+        (3, 1, "가|새다|"),
+        (2, 3, "가|새다|"),
+        (1, 5, "가새"),
+        (0, 3, "새|다|"),
+    ] {
+        for composing in [false, true] {
+            let mut session = Session::from_bytes(&hwpx(&[("<hp:t>가</hp:t>", &[]), (body, &[])]), fonts()).unwrap();
+            session.move_to(at(1, from), false);
+            session.move_to(at(1, to), true);
+            if composing {
+                session.set_composing("새", ms(0)).unwrap();
+            }
+            session.type_text("새", ms(1)).unwrap();
+            let shape = u32::from(from.min(to) > 0);
+            assert_eq!(
+                marked(&session),
+                (expected.to_owned(), shape),
+                "{from}..{to} 조합 {composing}"
+            );
+        }
+    }
+}

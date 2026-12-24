@@ -292,11 +292,12 @@ impl Session {
         result
     }
 
-    /// 선택한 글의 첫 글자 모양. 문단 끝부터 골랐으면 따를 글자가 없다.
+    /// 선택한 글의 첫 글자 모양. 문단 끝부터 골랐으면 따를 글자가 없다. 앞에 낀 폭 없는 표시의 모양은 보이지 않으므로 따르지 않는다.
     fn shape_of_selection(&self) -> Option<CharShapeId> {
         let start = self.selection()?.start;
         let paragraph = self.document.paragraph(&start.path)?;
-        (start.offset < paragraph.len()).then(|| paragraph.shape_at(start.offset))
+        let first = (start.offset..paragraph.len()).find(|at| !is_hidden(paragraph, *at))?;
+        Some(paragraph.shape_at(first))
     }
 
     /// 선택한 글을 `text`로 바꾼다. 넣는 글은 지운 글의 모양을 따른다.
