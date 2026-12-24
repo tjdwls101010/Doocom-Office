@@ -2,7 +2,7 @@ enum CommandError { Unknown, BadParams, BadAddress, Refused, Internal }
 enum FileFormat { Hwp, Hwpx }
 enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, Damaged }
-enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, Busy, WouldLose, Verification, NoPath }
+enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, ReadOnly, Busy, WouldLose, Verification, NoPath }
 enum ScriptError { StaleRevision, Unsaved, Command }
 fn CommandInfo::schema
 fn Session::can_redo
