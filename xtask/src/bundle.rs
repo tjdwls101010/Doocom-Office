@@ -51,7 +51,30 @@ pub fn bundle() -> Result<()> {
 /// 창 없이 도는 화면·입력 시험
 pub fn test() -> Result<()> {
     build_library()?;
-    swift("test", &["--package-path", "mac"])
+    let mut args = vec!["--package-path".to_owned(), "mac".into()];
+    args.extend(testing_framework()?);
+    swift("test", &args.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// Xcode 없이 명령줄 도구만 있으면 `swift test`가 그 안의 Testing 틀을 스스로 찾지 못한다. 찾을 곳을 컴파일할 때와 실행할 때 모두 알려 준다.
+fn testing_framework() -> Result<Vec<String>> {
+    let output = Command::new("xcode-select").arg("--print-path").output()?;
+    let tools = String::from_utf8(output.stdout)?;
+    let tools = Path::new(tools.trim()).join("Library/Developer");
+    let frameworks = tools.join("Frameworks");
+    if !frameworks.join("Testing.framework").exists() {
+        return Ok(vec![]);
+    }
+    let frameworks = frameworks.display().to_string();
+    let libraries = tools.join("usr/lib").display().to_string();
+    let compiler = ["-F", &frameworks];
+    let linker = ["-F", &frameworks, "-rpath", &frameworks, "-rpath", &libraries];
+    let pass = |to: &'static str, args: &[&str]| {
+        args.iter()
+            .flat_map(move |arg| [to.to_owned(), (*arg).to_owned()])
+            .collect::<Vec<_>>()
+    };
+    Ok([pass("-Xswiftc", &compiler), pass("-Xlinker", &linker)].concat())
 }
 
 fn build_library() -> Result<()> {
