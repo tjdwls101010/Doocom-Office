@@ -499,3 +499,28 @@ fn 이웃하던_두_문단_사이에_문단이_끼어도_저장된_간격과_쪽
         assert_eq!(last[1], [(4, 0, 0)]);
     }
 }
+
+#[test]
+fn 앞_문단과_같은_높이의_문단은_개체를_거느릴_때만_새_쪽이다() {
+    let line = |top| Line {
+        top: HwpUnit(top),
+        ..stored_line()
+    };
+    let table = Control {
+        kind: ControlKind::Table,
+        pair: None,
+        source: None,
+    };
+    let anchored = |p: &mut Paragraph| p.insert_inline(0, Inline::Control(Arc::new(table.clone())), None);
+    // 쪽 끝에서 넘치는 빈 문단을 한글은 앞 문단과 같은 자리에 적는다.
+    let hanging = Sample::new()
+        .paragraph_with("가", vec![line(9000)], |_| {})
+        .paragraph_with("", vec![line(9000)], |_| {});
+    assert_eq!(hanging.layout().iter().len(), 1);
+    // 쪽마다 표 하나가 달린 문단이 같은 높이에 있는 문서가 있다.
+    let forms = Sample::new()
+        .paragraph_with("", vec![line(9000)], anchored)
+        .paragraph_with("", vec![line(9000)], anchored);
+    let mut layouter = forms.layouter();
+    assert_eq!(layouter.layout(&forms.document, None).iter().len(), 2);
+}

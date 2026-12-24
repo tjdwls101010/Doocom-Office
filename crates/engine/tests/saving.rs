@@ -410,3 +410,44 @@ fn 읽기_전용_파일은_덮어쓰지_않고_다른_이름으로는_저장된�
     session.save_as(&copy, false, false).unwrap();
     assert_eq!(second_paragraph(&copy), "라마바새 글");
 }
+
+const GA: &str = "<hp:t>가</hp:t>";
+
+#[test]
+fn 고치지_않은_문서는_어떤_배치든_바이트_그대로_저장된다() {
+    // 쪽이 바뀌는 자리의 높이가 앞줄과 같은 문서, 줄 정보가 없는 문단이 앞에 있는 문서
+    let same_height = hwpx(&[(GA, &[(0, 0)]), (GA, &[(0, 1600)]), (GA, &[(0, 1600)])]);
+    let without_lines = hwpx(&[(GA, &[(0, 0)]), (GA, &[]), (GA, &[(0, 1600)]), (GA, &[(0, 3200)])]);
+    for bytes in [same_height, without_lines] {
+        let (saved, report) = Session::from_bytes(&bytes, fonts()).unwrap().to_bytes().unwrap();
+        assert!(saved == bytes, "{:?}", report.rewritten);
+    }
+}
+
+#[test]
+fn 고쳐서_저장한_문서를_다시_열어도_줄의_자리가_같다() {
+    let tops = |session: &mut Session| -> Vec<Vec<(usize, i32)>> {
+        let pages = session.pages().iter();
+        let line = |line: &doocom_layout::PageLine| (line.path.index(), line.line.top.0);
+        pages.map(|page| page.lines().iter().map(line).collect()).collect()
+    };
+    // 쪽 중간에 겹쳐 있던 두 줄이 다음 쪽의 맨 위로 밀린다.
+    let overlapping: (&str, &[(usize, i32)]) = ("<hp:t>가나다라</hp:t>", &[(0, 8000), (2, 8000)]);
+    let mut pushed = vec![
+        (GA, &[(0, 0)][..]),
+        (GA, &[(0, 1600)]),
+        (GA, &[(0, 3200)]),
+        (GA, &[(0, 4800)]),
+        (GA, &[(0, 6400)]),
+    ];
+    pushed.push(overlapping);
+    // 줄 끝에 빈칸이 길게 매달린다.
+    let hanging = vec![(GA, &[(0, 0)][..]), (GA, &[(0, 4800)])];
+    for (paragraphs, at, text) in [(pushed, "s1/p1", "\n".to_owned()), (hanging, "s1/p2", " ".repeat(60))] {
+        let mut session = Session::from_bytes(&hwpx(&paragraphs), fonts()).unwrap();
+        session.run("text.insert", json!({ "at": at, "text": text })).unwrap();
+        let bytes = session.to_bytes().unwrap().0;
+        let mut again = Session::from_bytes(&bytes, fonts()).unwrap();
+        assert_eq!(tops(&mut session), tops(&mut again), "{at}");
+    }
+}
