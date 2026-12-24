@@ -129,6 +129,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
         protection: package.protection.clone(),
     };
     let mut lines = HashMap::new();
+    let listed = names.clone();
     let mut source = Source {
         package,
         styles,
@@ -169,7 +170,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
                 continue;
             };
             let home = tokens.issue();
-            let mut reading = Reading::new(&text, &mut tokens);
+            let mut reading = Reading::new(&text, &listed, &mut tokens);
             reading.depth = 1;
             let paragraphs = paragraph::read_list(&bodies, &mut reading);
             masters.push(ListSource {
@@ -185,7 +186,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
             source.sections.insert(home, own);
         }
         let bodies: Vec<&Element> = root.elements().filter(|e| e.name == "p").collect();
-        let mut reading = Reading::new(&text, &mut tokens);
+        let mut reading = Reading::new(&text, &listed, &mut tokens);
         reading.masters = masters;
         let paragraphs = paragraph::read_list(&bodies, &mut reading);
         source.keep(reading, token, &mut lines, &mut inventory);
@@ -221,7 +222,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
     })
 }
 
-/// 목차에 적힌 그림과 OLE 개체. 본문과 모양 표는 목차의 이름으로 이것들을 가리킨다.
+/// 목차에 적힌 그림과 OLE 개체, 그 뒤에 차트. 본문과 모양 표는 목차의 이름으로 이것들을 가리킨다.
 fn resources(
     package: &Package,
     content: &Element,
@@ -252,6 +253,21 @@ fn resources(
             extension: extension.to_lowercase(),
             data,
         });
+    }
+    // 차트의 자료는 목차에 없고, 본문이 파트의 이름으로 가리킨다. 모양 표가 쓰는 번호가 밀리지 않게 맨 뒤에 둔다.
+    let charts = package.names.iter().filter(|name| name.starts_with("Chart/"));
+    for name in charts
+        .filter(|name| !files.values().any(|known| known == *name))
+        .cloned()
+        .collect::<Vec<_>>()
+    {
+        let token = tokens.issue();
+        resources.push(Resource {
+            extension: "xml".into(),
+            data: ResourceData::Stored(token),
+        });
+        names.push(name.clone());
+        files.insert(token, name);
     }
     (ResourceNames::Listed(names), resources.into(), files)
 }

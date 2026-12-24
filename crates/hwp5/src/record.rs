@@ -23,7 +23,18 @@ pub const LIST_HEADER: u16 = 72;
 pub const PAGE_DEF: u16 = 73;
 pub const FOOTNOTE_SHAPE: u16 = 74;
 pub const PAGE_BORDER_FILL: u16 = 75;
+pub const SHAPE_COMPONENT: u16 = 76;
 pub const TABLE: u16 = 77;
+/// 선과 연결선
+pub const SHAPE_LINE: u16 = 78;
+pub const SHAPE_RECTANGLE: u16 = 79;
+pub const SHAPE_ELLIPSE: u16 = 80;
+pub const SHAPE_ARC: u16 = 81;
+pub const SHAPE_POLYGON: u16 = 82;
+pub const SHAPE_CURVE: u16 = 83;
+pub const SHAPE_OLE: u16 = 84;
+pub const SHAPE_PICTURE: u16 = 85;
+pub const EQEDIT: u16 = 88;
 pub const MEMO_LIST: u16 = 93;
 
 /// 레코드 머리의 길이 칸이 이 값이면 진짜 길이가 뒤에 4바이트로 온다.

@@ -64,7 +64,7 @@ pub(super) fn read_line(data: &mut Fields<'_>) -> Option<Option<Border>> {
     )
 }
 
-fn read_fill(data: &mut Fields<'_>) -> Option<Fill> {
+pub(super) fn read_fill(data: &mut Fields<'_>) -> Option<Fill> {
     let flags = data.word()?;
     let mut fill = Fill::default();
     let mut solid = None;

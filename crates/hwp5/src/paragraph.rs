@@ -1,14 +1,15 @@
 use crate::{
-    ReadError, frame,
+    ReadError, equation, frame,
     ranges::{Ranges, Span},
     record::{
         CTRL_HEADER, LIST_HEADER, MEMO_LIST, PARA_CHAR_SHAPE, PARA_HEADER, PARA_LINE_SEG, PARA_RANGE_TAG, PARA_TEXT,
         Record, TABLE, put, put_moved, spend, u16_at, u32_at, units, words,
     },
-    setting, table,
+    setting, shape, table,
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
+    object::Object,
     paragraph::{
         Breaks, Control, ControlKind, DEEPEST, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, List, ListRole, NO_BREAK_SPACE,
         OBJECT, Paragraph, TAB, Tab,
@@ -501,6 +502,14 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
             b"tbl " | b"gso " | b"eqed" | b"form" => (frame::read(control.data, caption).map(Box::new), None),
             id => (None, setting::read(id, control.data)),
         });
+        let object = records.as_ref().and_then(|control| match &id {
+            b"gso " => {
+                let headers: Vec<Range<usize>> = sources.iter().map(|source| source.header.clone()).collect();
+                shape::read(stream, control.records, &headers).map(Object::Shape)
+            }
+            b"eqed" => equation::read(stream, control.records).map(Object::Equation),
+            _ => None,
+        });
         let kind = if code < 0x20 {
             kind(code, &id)
         } else {
@@ -522,6 +531,7 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
             lists: sources.iter().map(|source| source.list.clone()).collect(),
             table,
             frame,
+            object: object.map(Box::new),
             setting,
         });
         let source = InlineSource {
@@ -664,6 +674,7 @@ fn range_marks(
             lists: vec![],
             table: None,
             frame: None,
+            object: None,
             setting: None,
         }))
     };

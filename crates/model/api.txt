@@ -1,4 +1,5 @@
 const columns::Columns::MOST
+const object::TextBox::MARGIN
 const paragraph::DEEPEST
 const paragraph::FIXED_SPACE
 const paragraph::HYPHEN
@@ -26,6 +27,18 @@ enum frame::TextWrap { Square, TopAndBottom, BehindText, InFrontOfText, Tight, T
 enum number::NumberKind { Page, Footnote, Endnote, Figure, Table, Equation, TotalPages }
 enum number::PageEdge { Top, Bottom }
 enum number::Pages { Every, Even, Odd }
+enum object::ArcKind { Open, Pie, Chord }
+enum object::ArrowKind { Arrow, Spear, ConcaveArrow, Diamond, Circle, Square }
+enum object::ArrowSize { Small, Medium, Large }
+enum object::Aspect { Content, Thumbnail, Icon, Print }
+enum object::Corner { LeftTop, RightTop, LeftBottom, RightBottom }
+enum object::EmbeddedKind { Unknown, Embedded, Link, Static, Equation }
+enum object::LineAlignment { Center, Outside, Inside }
+enum object::LineCap { Round, Flat }
+enum object::Object { Shape, Equation }
+enum object::Route { Straight, Bent, Curved }
+enum object::ShadowKind { Parallel, Shear, Perspective, Smaller, Larger }
+enum object::ShapeKind { Line, Rectangle, Ellipse, Arc, Polygon, Curve, Connector, Picture, Embedded, Group, Unknown }
 enum paragraph::ControlKind { SectionStart, Columns, Table, Shape, Equation, HeaderFooter, Note, Number, PageNumber, Bookmark, FieldBegin, FieldEnd, Form, Mark, Other }
 enum paragraph::Inline { Tab, Control }
 enum paragraph::ListRole { Cell, TextBox, HeaderFooter, Note, MasterPage, Other, Caption }
@@ -73,6 +86,16 @@ fn document::Document::every_paragraph
 fn document::Document::list_mut
 fn document::Document::paragraph
 fn document::Document::paragraphs
+fn object::Crop::new
+fn object::Matrix::new
+fn object::Matrix::transform
+fn object::Placing::new
+fn object::Placing::shift
+fn object::Placing::steps
+fn object::Placing::whole
+fn object::Shape::matrix_in
+fn object::Step::map
+fn object::Step::path
 fn paragraph::Control::changed_settings
 fn paragraph::ControlKind::is_object
 fn paragraph::Paragraph::append
@@ -161,8 +184,29 @@ struct number::NewNumber { kind, number }
 struct number::NumberFormat { number_kind, symbol, prefix, suffix, superscript }
 struct number::PageNumber { place, number_kind, dash }
 struct number::PageNumberPlace { edge, align }
+struct object::ArcRange { kind, start, end }
+struct object::Arrow { kind, filled, width, length }
+struct object::ControlPoint { at, kind }
+struct object::Crop { left, top, right, bottom }
+struct object::Embedded { resource, chart, extent, kind, aspect, linked, baseline }
+struct object::Equation { script, size, color, baseline, whole_line, version, font }
+struct object::Flip { horizontal, vertical }
+struct object::Joint { at, to }
+struct object::Line { kind, width, color, cap, alignment, start, end, alpha }
+struct object::Link { shape, site }
+struct object::Matrix
+struct object::Picture { image, corners, crop, source, padding, alpha, has_effects }
+struct object::Placing
+struct object::Point { x, y }
+struct object::Rotation { degrees, center }
+struct object::Segment { to, curved }
+struct object::Shadow { kind, color, x, y, alpha }
+struct object::Shape { kind, id, original, current, flip, rotation, placing, line, fill, shadow, text }
+struct object::Size { width, height }
+struct object::Step { scale, turn }
+struct object::TextBox { list, margin, width, vertical_alignment, direction, wrap }
 struct paragraph::Breaks { section, columns, page, column }
-struct paragraph::Control { kind, pair, source, lists, table, frame, setting }
+struct paragraph::Control { kind, pair, source, lists, table, frame, object, setting }
 struct paragraph::List { role, paragraphs }
 struct paragraph::Paragraph { para_shape, style, breaks, source }
 struct paragraph::ShapeRun { start, shape }

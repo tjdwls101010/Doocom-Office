@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use doocom_geom::{color::Color, unit::HwpUnit};
+use doocom_geom::{color::Color, drawing, unit::HwpUnit};
 use doocom_hwp5::{Opened, ReadError, WriteError, read, read_with, write};
 use doocom_model::{
     columns::{ColumnKind, ColumnOrder, ColumnWidth, ColumnWidths, Columns},
@@ -13,7 +13,12 @@ use doocom_model::{
         AutoNumber, HeaderFooter, Hidden, NewNumber, NumberFormat, NumberKind, PageEdge, PageNumber, PageNumberPlace,
         Pages,
     },
-    paragraph::{Control, ControlKind, Inline, ListRole, NoteKind, Paragraph, Setting, Tab},
+    object::{
+        self, ArcKind, ArcRange, Arrow, ArrowKind, ArrowSize, Aspect, ControlPoint, Corner, Crop, Embedded,
+        EmbeddedKind, Equation, Joint, LineAlignment, LineCap, Link, Object, Picture, Placing, Point, Route, Segment,
+        Shadow, ShadowKind, Shape, ShapeKind, Size, TextBox,
+    },
+    paragraph::{Control, ControlKind, DEEPEST, Inline, ListRole, NoteKind, Paragraph, Setting, Tab},
     position::ParagraphPath,
     protection::{Password, Protection},
     resource::ResourceData,
@@ -24,8 +29,8 @@ use doocom_model::{
     },
     stored_layout::{Line, SettledLayout},
     style::{
-        Alignment, Border, BorderFill, BorderFillId, BreakUnit, CharShapeId, FontFace, FontKind, LineKind, LineSpacing,
-        Measure, NamedStyle, Script, StyleId, Wrap,
+        Alignment, Border, BorderFill, BorderFillId, BreakUnit, CharShapeId, FontFace, FontKind, Image, ImageEffect,
+        LineKind, LineSpacing, Measure, NamedStyle, ResourceId, Script, StyleId, Wrap,
     },
     table::{Cell, CellAlignment, Sides, Table, TableBreak, TextDirection, Zone},
 };
@@ -2590,4 +2595,567 @@ fn 바뀐_틀과_설정은_잃었다고_말한다() {
     assert_eq!(resized, ["구역 1 문단 1: 바뀐 개체의 크기와 자리"]);
     let turned = lost(&|document| Arc::make_mut(&mut document.sections[0]).setup.landscape = true);
     assert_eq!(turned, ["구역 1: 바뀐 구역 설정"]);
+}
+
+/// 명세(표 83, 84, 85)의 개체 요소. `matrices`는 옮기기 다음에 늘이기와 돌리기가 짝으로 이어지고, 행렬마다 윗줄 셋과 아랫줄 셋이다.
+struct Component {
+    id: [u8; 4],
+    original: [i32; 2],
+    current: [i32; 2],
+    flags: u32,
+    angle: i16,
+    center: [i32; 2],
+    matrices: Vec<[f64; 6]>,
+}
+
+const STILL: [f64; 6] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+
+impl Component {
+    fn new(id: &[u8; 4]) -> Self {
+        Component {
+            id: *id,
+            original: [400, 300],
+            current: [400, 300],
+            flags: 0,
+            angle: 0,
+            center: [200, 150],
+            matrices: vec![STILL; 3],
+        }
+    }
+
+    /// 맨 바깥 개체만 이름을 두 번 적는다.
+    fn record(&self, level: u32, rest: &[u8]) -> Vec<u8> {
+        let mut out: Vec<u8> = self.id.iter().rev().copied().collect();
+        if level == 2 {
+            out.extend(out.clone());
+        }
+        out.extend(ints(&[0, 0]));
+        out.extend(units(&[level as u16 - 2, 1]));
+        out.extend(ints(&[self.original, self.current].concat()));
+        out.extend(words(&[self.flags]));
+        out.extend(self.angle.to_le_bytes());
+        out.extend(ints(&self.center));
+        out.extend(units(&[self.matrices.len() as u16 / 2]));
+        out.extend(self.matrices.iter().flatten().flat_map(|value| value.to_le_bytes()));
+        out.extend(rest);
+        record(76, level, &out)
+    }
+}
+
+fn ints(values: &[i32]) -> Vec<u8> {
+    values.iter().flat_map(|value| value.to_le_bytes()).collect()
+}
+
+/// 색, 굵기, 속성, 윤곽에서의 자리
+fn stroke(color: u32, width: i32, attributes: u32, outline: u8) -> Vec<u8> {
+    let mut out = words(&[color]);
+    out.extend(ints(&[width]));
+    out.extend(words(&[attributes]));
+    out.push(outline);
+    out
+}
+
+/// 채우지 않음: 종류 0과 덧붙은 것의 길이 0
+const NO_FILL: [u8; 8] = [0; 8];
+
+/// 개체 하나만 든 문단에서 읽은 그 개체
+fn drawn(records: &[Vec<u8>]) -> Option<Object> {
+    let header = control_header(b"gso ", &object(0, [0, 0, 400, 300, 0], [0; 4], 0));
+    let control = only_control(11, b"gso ", &[&[header], records].concat().concat());
+    control.object.as_deref().cloned()
+}
+
+fn shape(records: &[Vec<u8>]) -> Shape {
+    match drawn(records) {
+        Some(Object::Shape(shape)) => shape,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn point(x: i32, y: i32) -> Point {
+    Point {
+        x: HwpUnit(x),
+        y: HwpUnit(y),
+    }
+}
+
+fn joint(at: Point, shape: u32, site: u32) -> Joint {
+    Joint {
+        at,
+        to: Some(Link { shape, site }),
+    }
+}
+
+fn passing(x: i32, y: i32, kind: u16) -> ControlPoint {
+    ControlPoint { at: point(x, y), kind }
+}
+
+fn size(width: i32, height: i32) -> Size {
+    Size {
+        width: HwpUnit(width),
+        height: HwpUnit(height),
+    }
+}
+
+const RED: Color = Color {
+    red: 0xFF,
+    green: 0x10,
+    blue: 0x20,
+};
+
+#[test]
+fn 선과_채우기와_그림자와_행렬을_읽는다() {
+    // 긴 점선이 아니라 점선(3), 둥근 끝, 시작은 채우지 않은 다이아몬드(4)에 작은 폭과 큰 길이(2), 끝은 채운 오목한 화살(3)에 큰 폭과 중간 길이(7)
+    let attributes = 3 | 4 << 10 | 3 << 16 | 2 << 22 | 7 << 26 | 1 << 31;
+    let mut rest = stroke(0x0020_10FF, 113, attributes, 2);
+    // 노란 단색, 무늬 없음, 투명도 9
+    rest.extend(words(&[1, 0x0000_FFFF, 0, u32::MAX, 0]));
+    rest.push(9);
+    // 그림자: 오른쪽 아래로 옮긴 것, 빨강, -283과 283. 고유 번호 뒤에 선의 투명도가 있다.
+    rest.extend(words(&[4, 0x0020_10FF]));
+    rest.extend(ints(&[-283, 283]));
+    rest.extend(words(&[77]));
+    rest.extend([127, 0]);
+    let component = Component {
+        original: [100, 100],
+        current: [250, 40],
+        flags: 1,
+        angle: 90,
+        center: [125, 20],
+        // 옮기기, 바깥 묶음의 늘이기와 돌리기, 안의 늘이기와 돌리기
+        matrices: vec![
+            [1.0, 0.0, 10.0, 0.0, 1.0, 20.0],
+            [2.0, 0.0, 0.0, 0.0, 3.0, 0.0],
+            [0.0, -1.0, 100.0, 1.0, 0.0, 0.0],
+            [1.0, 0.0, 5.0, 0.0, 1.0, 0.0],
+            STILL,
+        ],
+        ..Component::new(b"$lin")
+    };
+    let mut line = ints(&[1, 2, 100, 50]);
+    line.extend(words(&[1]));
+    let read = shape(&[component.record(2, &rest), record(78, 3, &line)]);
+    assert_eq!(
+        read.kind,
+        ShapeKind::Line {
+            start: point(1, 2),
+            end: point(100, 50),
+            reversed: true,
+        }
+    );
+    let expected = object::Line {
+        kind: LineKind::Dash,
+        width: HwpUnit(113),
+        color: RED,
+        cap: LineCap::Round,
+        alignment: LineAlignment::Inside,
+        start: Some(Arrow {
+            kind: ArrowKind::Diamond,
+            filled: false,
+            width: ArrowSize::Small,
+            length: ArrowSize::Large,
+        }),
+        end: Some(Arrow {
+            kind: ArrowKind::ConcaveArrow,
+            filled: true,
+            width: ArrowSize::Large,
+            length: ArrowSize::Medium,
+        }),
+        alpha: 127,
+    };
+    assert_eq!(read.line, Some(expected));
+    let solid = read.fill.solid.unwrap();
+    let yellow = Color {
+        red: 0xFF,
+        green: 0xFF,
+        blue: 0,
+    };
+    assert_eq!((solid.color, solid.hatch, solid.alpha), (Some(yellow), None, 9));
+    let expected = Shadow {
+        kind: ShadowKind::Parallel(Corner::RightBottom),
+        color: RED,
+        x: HwpUnit(-283),
+        y: HwpUnit(283),
+        alpha: 0,
+    };
+    assert_eq!(read.shadow, Some(expected));
+    assert_eq!((read.original, read.current), (size(100, 100), size(250, 40)));
+    assert_eq!((read.flip.horizontal, read.flip.vertical), (true, false));
+    assert_eq!((read.rotation.degrees, read.rotation.center), (90, point(125, 20)));
+    // (1, 1) → 안에서 5를 옮겨 (6, 1) → 늘여 (12, 3) → 돌려 (97, 12) → 옮겨 (107, 32)
+    let at = read
+        .placing
+        .whole()
+        .transform()
+        .apply(drawing::Point { x: 1.0, y: 1.0 });
+    assert_eq!((at.x, at.y), (107.0, 32.0));
+}
+
+#[test]
+fn 도형마다의_모양을_읽는다() {
+    let plain = [stroke(0, 33, 1 | 1 << 6, 0), NO_FILL.to_vec()].concat();
+    let kind = |id: &[u8; 4], tag: u32, own: &[u8]| {
+        let read = shape(&[Component::new(id).record(2, &plain), record(tag, 3, own)]);
+        assert_eq!(read.line.unwrap().cap, LineCap::Flat);
+        read.kind
+    };
+    // 명세(표 94)는 x 넷 다음에 y 넷이라 하지만 파일에는 점마다 이어져 있다.
+    let corners = ints(&[0, 0, 400, 0, 400, 300, 0, 300]);
+    let rectangle = ShapeKind::Rectangle {
+        corners: [point(0, 0), point(400, 0), point(400, 300), point(0, 300)],
+        roundness: 20,
+    };
+    assert_eq!(kind(b"$rec", 79, &[&[20][..], &corners].concat()), rectangle);
+
+    let oval = [200, 150, 400, 150, 200, 0, 400, 150, 200, 300, 7, 7, 8, 8];
+    let ellipse = |attributes: u32| kind(b"$ell", 80, &[words(&[attributes]), ints(&oval)].concat());
+    let whole = |arc| ShapeKind::Ellipse {
+        center: point(200, 150),
+        axes: [point(400, 150), point(200, 0)],
+        arc,
+    };
+    assert_eq!(ellipse(1), whole(None));
+    let range = ArcRange {
+        kind: ArcKind::Pie,
+        start: point(400, 150),
+        end: point(200, 300),
+    };
+    assert_eq!(ellipse(1 << 1 | 1 << 2), whole(Some(range)));
+
+    // 명세의 표(28바이트)와 달리 종류가 1바이트다. 태그 목록의 25바이트가 맞다.
+    let arc = [&[2][..], &ints(&[0, 0, 0, 300, 400, 0])].concat();
+    let expected = ShapeKind::Arc {
+        kind: ArcKind::Chord,
+        center: point(0, 0),
+        axes: [point(0, 300), point(400, 0)],
+    };
+    assert_eq!(kind(b"$arc", 81, &arc), expected);
+
+    let polygon = ints(&[3, 0, 300, 200, 0, 400, 300, 0]);
+    let expected = ShapeKind::Polygon(vec![point(0, 300), point(200, 0), point(400, 300)]);
+    assert_eq!(kind(b"$pol", 82, &polygon), expected);
+
+    let curve = [ints(&[3, 0, 300, 200, 0, 400, 300]), vec![1, 0], ints(&[0])].concat();
+    let segment = |to, curved| Segment { to, curved };
+    let expected = ShapeKind::Curve {
+        start: point(0, 300),
+        segments: vec![segment(point(200, 0), true), segment(point(400, 300), false)],
+    };
+    assert_eq!(kind(b"$cur", 83, &curve), expected);
+
+    // 두 끝, 종류(4는 화살표 하나인 꺾은선), 이어진 개체와 그 자리 둘, 점의 수와 점들
+    let mut connector = ints(&[0, 0, 400, 300, 4, 11, 1, 12, 3, 3]);
+    for (x, y, kind) in [(0, 0, 3), (200, 0, 2), (400, 300, 26)] {
+        connector.extend(ints(&[x, y]));
+        connector.extend(units(&[kind]));
+    }
+    connector.extend([0; 4]);
+    let expected = ShapeKind::Connector {
+        start: joint(point(0, 0), 11, 1),
+        end: joint(point(400, 300), 12, 3),
+        route: Route::Bent,
+        points: vec![passing(0, 0, 3), passing(200, 0, 2), passing(400, 300, 26)],
+    };
+    assert_eq!(kind(b"$col", 78, &connector), expected);
+}
+
+/// 그림 레코드(명세 표 107, 116). 효과가 없으면 효과 정보는 0 하나다.
+fn picture(effects: &[u8]) -> Vec<u8> {
+    let mut out = words(&[0x0020_10FF]);
+    out.extend(ints(&[28]));
+    out.extend(words(&[1]));
+    out.extend(ints(&[0, 0, 400, 0, 400, 300, 0, 300]));
+    out.extend(ints(&[75, 150, 7500, 6000]));
+    out.extend(units(&[1, 2, 3, 4]));
+    // 명세와 달리 명암이 밝기보다 먼저다. 회색조, 1번 그림, 테두리의 투명도
+    out.extend([-50i8 as u8, 70, 1, 1, 0, 5]);
+    out.extend(words(&[99]));
+    out.extend(effects);
+    out.extend(ints(&[15000, 12000]));
+    out.push(127);
+    out
+}
+
+#[test]
+fn 그림을_읽는다() {
+    let read = |effects: &[u8]| shape(&[Component::new(b"$pic").record(2, &[]), record(85, 3, &picture(effects))]);
+    let whole = read(&words(&[0]));
+    let expected = Picture {
+        image: Some(Image {
+            resource: ResourceId(1),
+            brightness: 70,
+            contrast: -50,
+            effect: ImageEffect::Grayscale,
+        }),
+        corners: [point(0, 0), point(400, 0), point(400, 300), point(0, 300)],
+        crop: Some(Crop {
+            left: HwpUnit(75),
+            top: HwpUnit(150),
+            right: HwpUnit(7500),
+            bottom: HwpUnit(6000),
+        }),
+        source: Some(size(15000, 12000)),
+        padding: Sides {
+            left: HwpUnit(1),
+            right: HwpUnit(2),
+            top: HwpUnit(3),
+            bottom: HwpUnit(4),
+        },
+        alpha: 127,
+        has_effects: false,
+    };
+    assert_eq!(whole.kind, ShapeKind::Picture(Box::new(expected)));
+    let line = whole.line.unwrap();
+    assert_eq!((line.width, line.color, line.alpha), (HwpUnit(28), RED, 5));
+
+    // 효과 정보가 있으면 원본의 크기는 그만큼 뒤에 있다. 그림자는 값 11개와 색(종류, RGB, 효과 수 1과 그 효과 8바이트), 부드러운 가장자리는 값 하나다.
+    let mut effects = words(&[1 | 4]);
+    effects.extend([7; 44]);
+    effects.extend(words(&[0, 0, 1, 0, 0, 9]));
+    let with_effects = read(&effects);
+    let ShapeKind::Picture(mut own) = with_effects.kind.clone() else {
+        panic!()
+    };
+    // 효과의 내용은 읽지 않지만 있다는 것은 안다.
+    assert!(std::mem::take(&mut own.has_effects));
+    assert_eq!(ShapeKind::Picture(own), whole.kind);
+    assert_eq!((with_effects.id, whole.id), (99, 99));
+
+    // 옛 문서는 테두리의 투명도부터 없다.
+    let old = shape(&[
+        Component::new(b"$pic").record(2, &[]),
+        record(85, 3, &picture(&[])[..73]),
+    ]);
+    let ShapeKind::Picture(old) = old.kind else { panic!() };
+    assert_eq!((old.source, old.alpha), (None, 0));
+}
+
+#[test]
+fn ole_개체를_읽는다() {
+    // 아이콘으로 보이는 이어진 개체, 기준선 79%, 옛 수식 편집기
+    let attributes = 4 | 1 << 8 | 80 << 9 | 4 << 16;
+    let mut ole = words(&[attributes]);
+    ole.extend(ints(&[22799, 51299]));
+    ole.extend(units(&[3]));
+    ole.extend([0; 16]);
+    let records = |own: &[u8]| [Component::new(b"$ole").record(2, &[]), record(84, 3, own)];
+    let expected = Embedded {
+        resource: Some(ResourceId(3)),
+        chart: None,
+        extent: size(22799, 51299),
+        kind: EmbeddedKind::Equation,
+        aspect: Aspect::Icon,
+        linked: true,
+        baseline: Some(79),
+    };
+    let read = shape(&records(&ole));
+    assert_eq!(read.kind, ShapeKind::Embedded(Box::new(expected)));
+    assert_eq!(read.line, None);
+}
+
+#[test]
+fn 글상자의_틀이_글의_목록을_가리킨다() {
+    let plain = [stroke(0, 0, 0, 0), NO_FILL.to_vec()].concat();
+    // 가운데 정렬, 세로 쓰기(영문도 세움), 한 줄로 줄임
+    let mut text = units(&[1]);
+    text.extend(words(&[2 << 16 | 1 << 19 | 1 << 21]));
+    text.extend([0, 0]);
+    text.extend(units(&[1, 2, 3, 4]));
+    text.extend(ints(&[380]));
+    let child = |level, text: &[u8], own: &str| {
+        [
+            Component::new(b"$rec").record(level, &plain),
+            record(72, level + 1, text),
+            cell_paragraph(level + 1, own, true, &[], &[]),
+            record(79, level + 1, &[0; 33]),
+        ]
+        .concat()
+    };
+    let caption = [
+        record(72, 2, &[1, 0, 0, 0, 0, 0, 0, 0]),
+        cell_paragraph(2, "캡션", true, &[], &[]),
+    ]
+    .concat();
+    let group = [
+        caption,
+        Component::new(b"$con").record(2, &[]),
+        child(3, &text, "첫째"),
+        // 여백부터 잘린 목록 머리
+        child(3, &text[..8], "둘째"),
+    ];
+    let header = control_header(b"gso ", &object(0, [0, 0, 400, 300, 0], [0; 4], 0));
+    let control = only_control(11, b"gso ", &[&[header], &group[..]].concat().concat());
+    let Some(Object::Shape(read)) = control.object.as_deref() else {
+        panic!()
+    };
+    let ShapeKind::Group(children) = &read.kind else {
+        panic!()
+    };
+    let boxes: Vec<TextBox> = children.iter().map(|child| child.text.unwrap()).collect();
+    let texts = boxes
+        .iter()
+        .map(|own| control.lists[own.list.unwrap()].paragraphs[0].plain_text());
+    assert_eq!(texts.collect::<Vec<_>>(), ["첫째", "둘째"]);
+    let expected = TextBox {
+        list: Some(0),
+        margin: Sides {
+            left: HwpUnit(1),
+            right: HwpUnit(2),
+            top: HwpUnit(3),
+            bottom: HwpUnit(4),
+        },
+        width: HwpUnit(380),
+        vertical_alignment: CellAlignment::Center,
+        direction: TextDirection::VerticalUpright,
+        wrap: Wrap::Squeeze,
+    };
+    assert_eq!(boxes[0], expected);
+    assert_eq!((boxes[1].margin, boxes[1].width), (TextBox::MARGIN, HwpUnit::ZERO));
+}
+
+#[test]
+fn 수식을_읽는다() {
+    let mut own = words(&[1]);
+    let string = |text: &str| {
+        let text = hangul(text);
+        [units(&[text.len() as u16]), units(&text)].concat()
+    };
+    own.extend(string("a over b\r\n+가"));
+    own.extend(ints(&[1100]));
+    own.extend(words(&[0x0020_10FF]));
+    own.extend(units(&[71, 0]));
+    let head = own.len();
+    own.extend(string("Equation Version 60"));
+    own.extend(string("HYhwpEQ"));
+    let read = |own: &[u8]| {
+        let header = control_header(b"eqed", &object(1, [0, 0, 600, 900, 0], [0; 4], 0));
+        let control = only_control(11, b"eqed", &[header, record(88, 2, own)].concat());
+        control.object.as_deref().cloned()
+    };
+    let expected = Equation {
+        script: "a over b\n+가".into(),
+        size: HwpUnit(1100),
+        color: RED,
+        baseline: 71,
+        whole_line: true,
+        version: "Equation Version 60".into(),
+        font: "HYhwpEQ".into(),
+    };
+    assert_eq!(read(&own), Some(Object::Equation(expected.clone())));
+    let nameless = Equation {
+        version: String::new(),
+        font: String::new(),
+        ..expected
+    };
+    assert_eq!(read(&own[..head]), Some(Object::Equation(nameless)));
+    // 스크립트의 길이가 레코드를 넘는다.
+    assert_eq!(read(&own[..10]), None);
+}
+
+#[test]
+fn 깨진_개체는_모르는_것이나_기본값이_된다() {
+    let plain = [stroke(0, 33, 63 | 63 << 10, 9), NO_FILL.to_vec()].concat();
+    let kind =
+        |id: &[u8; 4], tag: u32, own: &[u8]| shape(&[Component::new(id).record(2, &plain), record(tag, 3, own)]).kind;
+    assert_eq!(kind(b"$xyz", 78, &[0; 40]), ShapeKind::Unknown);
+    assert_eq!(kind(b"$rec", 79, &[0; 32]), ShapeKind::Unknown);
+    // 점의 수가 레코드보다 크거나 음수다. 있는 점까지만 읽는다.
+    assert_eq!(
+        kind(b"$pol", 82, &ints(&[i32::MAX, 1, 2, 3])),
+        ShapeKind::Polygon(vec![point(1, 2)])
+    );
+    assert_eq!(kind(b"$pol", 82, &ints(&[-1])), ShapeKind::Polygon(vec![]));
+    let short = [ints(&[1000, 1, 2, 3, 4, 5, 6]), vec![1]].concat();
+    let ShapeKind::Curve { start, segments } = kind(b"$cur", 83, &short) else {
+        panic!()
+    };
+    assert_eq!((start, segments.len()), (point(1, 2), 2));
+
+    // 요소의 앞부분도 없으면 내용을 모른다. 행렬의 수가 넘치거나 수가 아닌 값이 있으면 행렬이 없는 것이다.
+    assert_eq!(drawn(&[record(76, 2, &[0; 40])]), None);
+    assert_eq!(drawn(&[]), None);
+    let strange = Component {
+        matrices: vec![[f64::NAN; 6], STILL, STILL],
+        ..Component::new(b"$rec")
+    };
+    assert_eq!(shape(&[strange.record(2, &plain)]).placing, Placing::default());
+    let mut cut = Component::new(b"$rec").record(2, &[]);
+    // 레코드 머리 4바이트, 이름 둘 뒤의 42바이트째
+    cut[4 + 8 + 42..][..2].copy_from_slice(&[0xFF, 0xFF]);
+    let cut = shape(&[cut]);
+    assert_eq!((cut.placing, cut.line, cut.text), (Placing::default(), None, None));
+
+    // 아주 깊은 묶음. 한도를 넘는 안쪽은 모르는 것이다.
+    let deep: Vec<Vec<u8>> = (0..900)
+        .map(|depth| Component::new(b"$con").record(depth + 2, &[]))
+        .collect();
+    let mut inner = &shape(&deep);
+    let mut depth = 0;
+    while let ShapeKind::Group(children) = &inner.kind {
+        inner = &children[0];
+        depth += 1;
+    }
+    assert_eq!((depth, &inner.kind), (DEEPEST, &ShapeKind::Unknown));
+}
+
+#[test]
+fn 바뀐_개체의_내용은_잃었다고_말하고_그대로면_파일이_같다() {
+    let plain = [stroke(0, 33, 1, 0), NO_FILL.to_vec()].concat();
+    let records = [
+        control_header(b"gso ", &object(0, [0, 0, 400, 300, 0], [0; 4], 0)),
+        Component::new(b"$rec").record(2, &plain),
+        record(79, 3, &[0; 33]),
+    ];
+    let units = control(11, b"gso ");
+    let opened = open(&[cell_paragraph(0, "글", true, &records.concat(), &units)]);
+    let (same, report) = save(&opened, &opened.document, &SettledLayout::default());
+    assert!(report.lost.is_empty());
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |paragraph| {
+        let at = paragraph.controls().next().unwrap().0;
+        let own = paragraph.control_mut(at).unwrap();
+        let Some(Object::Shape(shape)) = own.object.as_deref_mut() else {
+            panic!()
+        };
+        shape.line = None;
+    });
+    let (changed, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, ["구역 1 문단 1: 바뀐 개체의 내용"]);
+    assert_eq!(section_of(&same), section_of(&changed));
+}
+
+/// 어디서 잘렸든, 어떤 값이 들었든 패닉하지 않는다.
+#[test]
+fn 어디서_잘린_개체도_읽다가_죽지_않는다() {
+    let ids: [(&[u8; 4], u32); 9] = [
+        (b"$lin", 78),
+        (b"$col", 78),
+        (b"$rec", 79),
+        (b"$ell", 80),
+        (b"$arc", 81),
+        (b"$pol", 82),
+        (b"$cur", 83),
+        (b"$ole", 84),
+        (b"$pic", 85),
+    ];
+    let mut paragraphs = vec![];
+    for byte in [0u8, 1, 0x7F, 0xFF] {
+        for length in 0..150 {
+            let own = vec![byte; length];
+            for (id, tag) in ids {
+                let records = [
+                    control_header(b"gso ", &object(0, [0; 5], [0; 4], 0)),
+                    Component::new(id).record(2, &own),
+                    record(72, 3, &own),
+                    record(tag, 3, &own),
+                ];
+                paragraphs.push(cell_paragraph(0, "글", false, &records.concat(), &control(11, b"gso ")));
+            }
+            let equation = [control_header(b"eqed", &[]), record(88, 2, &own)].concat();
+            paragraphs.push(cell_paragraph(0, "글", false, &equation, &control(11, b"eqed")));
+        }
+    }
+    paragraphs.push(cell_paragraph(0, "끝", true, &[], &[]));
+    let opened = open(&paragraphs);
+    assert_eq!(opened.document.sections[0].paragraphs.len(), 4 * 150 * 10 + 1);
 }

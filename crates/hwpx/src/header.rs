@@ -6,7 +6,7 @@ mod list;
 mod para_shape;
 mod rewrite;
 
-pub use border_fill::{ResourceNames, border};
+pub use border_fill::{LINE_KINDS, ResourceNames, alpha, border, fill, image};
 pub use list::NUMBER_KINDS;
 pub use rewrite::rewrite;
 
@@ -274,7 +274,7 @@ fn color(text: &str) -> Option<Color> {
 }
 
 /// 색이 꼭 있어야 하는 자리. 없으면 검정이다.
-fn color_or_black(element: &Element, attribute: &str) -> Color {
+pub fn color_or_black(element: &Element, attribute: &str) -> Color {
     element.attribute(attribute).and_then(color).unwrap_or(Color::BLACK)
 }
 

@@ -187,6 +187,7 @@ fn 형식을_바꾸면_옮기지_못한_것을_말한다() {
         lists: vec![],
         table: None,
         frame: None,
+        object: None,
         setting: None,
     }));
     let section = Arc::make_mut(&mut original.sections[0]);
@@ -413,6 +414,7 @@ fn 컨트롤이_빠진_문단에는_줄_배치를_적지_않는다() {
         lists: vec![],
         table: None,
         frame: None,
+        object: None,
         setting: None,
     };
     body.insert_inline(1, Inline::Control(Arc::new(table)), None);
@@ -453,6 +455,7 @@ fn 새_문서에_정한_단_설정은_잃었다고_말한다() {
             lists: vec![],
             table: None,
             frame: None,
+            object: None,
             setting: Some(Setting::Columns(columns)),
         };
         first.insert_inline(0, Inline::Control(Arc::new(control)), None);

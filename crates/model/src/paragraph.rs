@@ -2,6 +2,7 @@ use crate::{
     columns::Columns,
     frame::Frame,
     number::{AutoNumber, HeaderFooter, Hidden, NewNumber, PageNumber},
+    object::Object,
     position::{ParagraphPath, Position},
     source_token::SourceToken,
     style::{CharShapeId, ParaShapeId, StyleId},
@@ -85,6 +86,8 @@ pub struct Control {
     pub table: Option<Box<Table>>,
     /// 표, 그림, 수식처럼 자리를 차지하는 개체면 그 크기와 자리. 묶음 안의 개체에는 따로 없다.
     pub frame: Option<Box<Frame>>,
+    /// 그림·도형·글상자·OLE·차트·수식이면 그 내용
+    pub object: Option<Box<Object>>,
     /// 번호나 단을 정하는 컨트롤이면 그 내용. 구역 설정은 `Section`에 있다.
     pub setting: Option<Setting>,
 }
@@ -166,6 +169,7 @@ impl Control {
             ("표의 틀", self.table != other.table),
             ("개체의 크기와 자리", self.frame != other.frame),
             ("번호나 단의 설정", self.setting != other.setting),
+            ("개체의 내용", self.object != other.object),
         ];
         let changed = settings.into_iter().filter(|(_, differs)| *differs);
         changed.map(|(name, _)| name).collect()

@@ -531,6 +531,7 @@ fn 이웃하던_두_문단_사이에_문단이_끼어도_저장된_간격과_쪽
         lists: vec![],
         table: None,
         frame: None,
+        object: None,
         setting: None,
     };
     let anchored = |p: &mut Paragraph| p.insert_inline(0, Inline::Control(Arc::new(table.clone())), None);
@@ -584,6 +585,7 @@ fn 앞_문단과_같은_높이의_문단은_개체를_거느릴_때만_새_쪽�
         lists: vec![],
         table: None,
         frame: None,
+        object: None,
         setting: None,
     };
     let anchored = |p: &mut Paragraph| p.insert_inline(0, Inline::Control(Arc::new(table.clone())), None);

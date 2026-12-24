@@ -29,14 +29,14 @@
 | 73 | PAGE_DEF | 641 | 모델 `PageSetup`, 제본과 용지 방향은 `SectionSetup` |
 | 74 | FOOTNOTE_SHAPE | 641 | 모델 `NoteShape` |
 | 75 | PAGE_BORDER_FILL | 641 | 모델 `PageBorders` |
-| 76 | SHAPE_COMPONENT | 363 | 보존. 도형을 그릴 때 읽음(M4) |
+| 76 | SHAPE_COMPONENT | 363 | 모델 `Shape`. 원래 크기, 행렬, 선, 채우기, 그림자 |
 | 77 | TABLE | 406 | 모델 `Table` |
-| 78 79 80 81 82 83 | 선·네모·타원·호·다각형·곡선 | 152까지 | 보존. M4 |
-| 84 | OLE | 92 | 보존. M4 |
-| 85 | PICTURE | 248 | 보존. M4 |
-| 86 | CONTAINER | 0 | 보존 |
+| 78 79 80 81 82 83 | 선·네모·타원·호·다각형·곡선 | 152까지 | 모델 `ShapeKind` |
+| 84 | OLE | 92 | 모델 `Embedded`. 저장소 안의 차트는 아직 꺼내지 않음 |
+| 85 | PICTURE | 248 | 모델 `Picture`. 네온·반사 같은 효과는 보존 |
+| 86 | CONTAINER | 0 | 보존. 묶음은 SHAPE_COMPONENT로 읽음 |
 | 87 | CTRL_DATA | 121 | 보존. 누름틀의 이름 등(M5) |
-| 88 | EQEDIT | 50 | 보존. 수식의 스크립트(M4) |
+| 88 | EQEDIT | 50 | 모델 `Equation` |
 | 90 | TEXTART | 0 | 보존 |
 | 91 | FORM_OBJECT | 5 | 보존 |
 | 92 | MEMO_SHAPE | 55 | 보존 |
@@ -54,8 +54,8 @@
 | secd | secPr | 641 / 815 | 용지, 개요 번호, 제본, 시작 번호, 첫 쪽 감추기, 격자, 주석 모양, 쪽 테두리, 바탕쪽의 글은 모델 |
 | cold | colPr | 639 / 815 | 모델 `Columns` |
 | tbl | tbl | 406 / 522 | 틀, 칸의 글, 자리와 크기는 모델 |
-| gso | pic, rect, ellipse, line, polygon, curve, container, ole, chart 등 | 363 / 445 | 글상자와 캡션의 글, 자리와 크기는 모델. 도형의 모양과 채우기는 보존(M4) |
-| eqed | equation | 50 / 39 | 캡션의 글, 자리와 크기는 모델. 스크립트는 보존(M4) |
+| gso | pic, rect, ellipse, line, polygon, curve, container, ole, chart 등 | 363 / 445 | 글, 자리와 크기, 내용(`Shape`)은 모델. 글맵시와 동영상은 자리만 |
+| eqed | equation | 50 / 39 | 캡션의 글, 자리와 크기, 스크립트는 모델 |
 | head foot | header footer | 77, 42 / 39, 19 | 글과 어느 쪽에 쓰는지는 모델 |
 | fn en | footNote endNote | 58, 16 / 33, 15 | 글과 갈래는 모델. 번호의 글은 `atno` |
 | atno nwno | autoNum newNum | 110, 113 / 68, 61 | 모델 `AutoNumber`, `NewNumber` |
@@ -84,4 +84,4 @@
 
 `fontfaces`, `borderFills`, `charProperties`, `tabProperties`, `numberings`, `bullets`, `paraProperties`, `styles`는 모델이다. `memoProperties`(125), `forbiddenWordList`(77), `trackChanges`(3), `compatibleDocument`, `docOption`, `trackchageConfig`, `beginNum`, `metaTag`(73)는 보존한다.
 
-모델이 읽는 자리·단·번호·구역 설정은 아직 **쓰지 못한다**. 고치지 않으면 원본 바이트로 남고, 바꾼 채 저장하면 잃는다고 보고한다. 형식을 바꾸는 저장도 이것들을 옮기지 못하고 같은 보고를 한다.
+모델이 읽는 자리·단·번호·구역 설정과 개체의 내용은 아직 **쓰지 못한다**. 고치지 않으면 원본 바이트로 남고, 바꾼 채 저장하면 잃는다고 보고한다. 형식을 바꾸는 저장도 이것들을 옮기지 못하고 같은 보고를 한다.

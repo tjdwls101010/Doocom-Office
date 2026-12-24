@@ -35,7 +35,6 @@ fn cell(element: &Element) -> Cell {
     let of = |child: &str, name: &str| element.child(child).map_or(0, |e| e.number(name));
     let length = |name: &str| HwpUnit(element.child("cellSz").map_or(0, |e| e.number(name)));
     let list = element.child("subList");
-    let list = |name: &str| list.and_then(|e| e.attribute(name));
     Cell {
         row: of("cellAddr", "rowAddr"),
         column: of("cellAddr", "colAddr"),
@@ -46,24 +45,37 @@ fn cell(element: &Element) -> Cell {
         padding: element.child("cellMargin").map(sides).unwrap_or_default(),
         own_padding: element.flag("hasMargin"),
         border_fill: border_fill(element),
-        vertical_alignment: match list("vertAlign") {
-            Some("CENTER") => CellAlignment::Center,
-            Some("BOTTOM") => CellAlignment::Bottom,
-            _ => CellAlignment::Top,
-        },
-        wrap: match list("lineWrap") {
-            Some("SQUEEZE") => Wrap::Squeeze,
-            Some("KEEP") => Wrap::Overflow,
-            _ => Wrap::Break,
-        },
-        direction: match list("textDirection") {
-            Some("VERTICAL") => TextDirection::Vertical,
-            Some("VERTICALALL") => TextDirection::VerticalUpright,
-            _ => TextDirection::Horizontal,
-        },
+        vertical_alignment: vertical_alignment(list),
+        wrap: wrap(list),
+        direction: direction(list),
         header: element.flag("header"),
         protected: element.flag("protect"),
         editable: element.flag("editable"),
+    }
+}
+
+/// `list`는 `subList`다. 글상자도 같은 속성을 쓴다.
+pub fn vertical_alignment(list: Option<&Element>) -> CellAlignment {
+    match list.and_then(|e| e.attribute("vertAlign")) {
+        Some("CENTER") => CellAlignment::Center,
+        Some("BOTTOM") => CellAlignment::Bottom,
+        _ => CellAlignment::Top,
+    }
+}
+
+pub fn wrap(list: Option<&Element>) -> Wrap {
+    match list.and_then(|e| e.attribute("lineWrap")) {
+        Some("SQUEEZE") => Wrap::Squeeze,
+        Some("KEEP") => Wrap::Overflow,
+        _ => Wrap::Break,
+    }
+}
+
+pub fn direction(list: Option<&Element>) -> TextDirection {
+    match list.and_then(|e| e.attribute("textDirection")) {
+        Some("VERTICAL") => TextDirection::Vertical,
+        Some("VERTICALALL") => TextDirection::VerticalUpright,
+        _ => TextDirection::Horizontal,
     }
 }
 
@@ -77,7 +89,7 @@ fn zone(element: &Element) -> Zone {
     }
 }
 
-fn sides(element: &Element) -> Sides {
+pub fn sides(element: &Element) -> Sides {
     let length = |name: &str| HwpUnit(element.number(name));
     Sides {
         left: length("left"),

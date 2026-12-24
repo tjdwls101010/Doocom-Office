@@ -52,25 +52,38 @@ fn cell(data: &[u8]) -> Option<Cell> {
         padding: sides(data, CELL_AT + 16)?,
         own_padding: own & 1 != 0,
         border_fill: border_fill(u16_at(data, CELL_AT + 24)?),
-        direction: match list >> 16 & 7 {
-            1 => TextDirection::Vertical,
-            2 => TextDirection::VerticalUpright,
-            _ => TextDirection::Horizontal,
-        },
-        wrap: match list >> 19 & 3 {
-            1 => Wrap::Squeeze,
-            2 => Wrap::Overflow,
-            _ => Wrap::Break,
-        },
-        vertical_alignment: match list >> 21 & 3 {
-            1 => CellAlignment::Center,
-            2 => CellAlignment::Bottom,
-            _ => CellAlignment::Top,
-        },
+        direction: direction(list),
+        wrap: wrap(list),
+        vertical_alignment: vertical_alignment(list),
         protected: own & 1 << 1 != 0,
         header: own & 1 << 2 != 0,
         editable: own & 1 << 3 != 0,
     })
+}
+
+/// `list`는 목록 머리의 속성이다. 글상자도 같은 자리에 적는다.
+pub fn direction(list: u32) -> TextDirection {
+    match list >> 16 & 7 {
+        1 => TextDirection::Vertical,
+        2 => TextDirection::VerticalUpright,
+        _ => TextDirection::Horizontal,
+    }
+}
+
+pub fn wrap(list: u32) -> Wrap {
+    match list >> 19 & 3 {
+        1 => Wrap::Squeeze,
+        2 => Wrap::Overflow,
+        _ => Wrap::Break,
+    }
+}
+
+pub fn vertical_alignment(list: u32) -> CellAlignment {
+    match list >> 21 & 3 {
+        1 => CellAlignment::Center,
+        2 => CellAlignment::Bottom,
+        _ => CellAlignment::Top,
+    }
 }
 
 /// 명세(표 78)는 열이 먼저라 하지만 파일에는 행이 먼저다. 두 형식으로 저장한 문서의 영역 29개가 모두 그렇다.
