@@ -1,6 +1,6 @@
 use crate::{
     line_break::{BASELINE, baseline_of},
-    measure::{Cell, Measure, OBJECT_CHARACTER, script_of},
+    measure::{Cell, Measure, OBJECT_CHARACTER, number_shape, script_of},
     scene::Mark,
     tabs::TabRuler,
     text_marks::{Stretch, behind, copies, front, placed},
@@ -12,7 +12,7 @@ use doocom_model::{
     paragraph::{Control, LINE_BREAK, Paragraph},
     position::{ParagraphPath, Position},
     stored_layout::{Line, SettledLayout},
-    style::{Alignment, Styles},
+    style::{Alignment, CharShape, Styles},
 };
 use std::{ops::Range, sync::Arc};
 
@@ -30,6 +30,8 @@ pub struct Page {
     frames: Vec<Frame>,
     lines: Vec<PageLine>,
     objects: Vec<PageObject>,
+    running: Vec<Page>,
+    rules: Vec<Item>,
     styles: Arc<Styles>,
     measure: Measure,
 }
@@ -268,9 +270,17 @@ impl Page {
             frames,
             lines,
             objects,
+            running: vec![],
+            rules: vec![],
             styles: styles.clone(),
             measure: measure.sharing(),
         }
+    }
+
+    /// 머리말·꼬리말·쪽 번호와 구분선을 더한다.
+    pub(crate) fn with_running(mut self, running: Vec<Page>, rules: Vec<Item>) -> Self {
+        (self.running, self.rules) = (running, rules);
+        self
     }
 
     pub(crate) fn styles(&self) -> &Styles {
@@ -301,9 +311,25 @@ impl Page {
             // 세로 정렬이 가운데면 글자의 가운데가 줄의 가운데에 온다. 거기서 글자의 기준선까지 내려간다.
             let below = BASELINE - baseline_of(para_shape);
             let mut stretches: Vec<Stretch<'_>> = vec![];
+            if line.first
+                && let Some(head) = measure.head(&line.paragraph, &self.styles)
+                && let Some(shape) = self.styles.char_shape(head.shape)
+            {
+                // 글이 가운데나 오른쪽에 모이면 번호도 글의 바로 앞에 온다.
+                let x = boundaries[0] - f64::from(head.room.0);
+                self.write(&mut measure, &head.text, shape, x, anchor, below, &mut out.glyphs);
+            }
+            let label = measure.labels.of(&line.paragraph).cloned();
             for (index, offset) in (line.line.start..line.end).enumerate() {
                 let (x, after) = (boundaries[index], boundaries[index + 1]);
                 let (cell, shape) = (cells[offset], self.styles.char_shape(line.paragraph.shape_at(offset)));
+                if let (Some(number), Some(shape)) = (label.as_ref().and_then(|own| own.at(offset)), shape) {
+                    let own = number_shape(number, shape);
+                    // 가리키는 번호는 글자 상자의 위 끝을 본문의 것에 맞춘다.
+                    let up = f64::from(shape.size.0 - own.size.0) * BASELINE;
+                    self.write(&mut measure, &number.text, &own, x, anchor - up, below, &mut out.glyphs);
+                    continue;
+                }
                 let (Some(character), Some(shape)) = (cell.character, shape) else {
                     continue;
                 };
@@ -353,9 +379,59 @@ impl Page {
         out
     }
 
-    /// 이 쪽에 그릴 글자들
+    /// 문서의 글이 아니라 저절로 매긴 번호의 글자들. `x`부터 이어 놓고, 기준선은 `anchor`에 글자 크기의 `below`를 더한 곳이다.
+    #[allow(clippy::too_many_arguments)]
+    fn write(
+        &self,
+        measure: &mut Measure,
+        text: &str,
+        shape: &CharShape,
+        mut x: f64,
+        anchor: f64,
+        below: f64,
+        out: &mut Vec<Glyph>,
+    ) {
+        for character in text.chars() {
+            let script = script_of(character);
+            let size = f64::from(shape.size.0) * f64::from(shape.relative_size[script]) / 100.0;
+            let ratio = f64::from(shape.ratio[script]) / 100.0;
+            let advance = f64::from(measure.character(character, Some(shape), &self.styles).advance());
+            if !character.is_whitespace() {
+                let (drawing, em) = measure.drawing(character, shape, &self.styles);
+                let (fit, aside) = drawing.map_or((1.0, 0.0), |own| fitted(own.em, em));
+                out.push(Glyph {
+                    character,
+                    drawing,
+                    x: x + size * ratio * aside,
+                    y: anchor + size * below,
+                    size,
+                    stretch: ratio * fit,
+                    bold: shape.bold,
+                    italic: shape.italic,
+                    color: shape.color,
+                });
+            }
+            x += advance;
+        }
+    }
+
+    /// 이 쪽에 그릴 글자들. 머리말과 쪽 번호도 든다.
     pub fn glyphs(&self) -> Vec<Glyph> {
-        self.text_of(&self.lines.iter().collect::<Vec<_>>()).glyphs
+        let glyph = |mark| match mark {
+            Mark::Glyph(glyph) => Some(glyph),
+            _ => None,
+        };
+        self.scene().into_iter().filter_map(glyph).collect()
+    }
+
+    /// 쪽마다 되풀이하는 것들. 저마다 줄과 개체를 갖지만 본문이 아니라서 커서가 서지 않는다.
+    pub(crate) fn running(&self) -> &[Page] {
+        &self.running
+    }
+
+    /// 각주와 단을 나누는 선
+    pub(crate) fn rules(&self) -> &[Item] {
+        &self.rules
     }
 
     pub fn objects(&self) -> &[PageObject] {

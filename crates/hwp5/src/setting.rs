@@ -13,6 +13,7 @@ use doocom_model::{
         Pages,
     },
     paragraph::{NoteKind, Setting},
+    table::CellAlignment,
 };
 
 /// `data`는 컨트롤의 이름부터다.
@@ -151,5 +152,10 @@ fn running(edge: PageEdge, attributes: u32) -> Setting {
         2 => Pages::Odd,
         _ => Pages::Every,
     };
-    Setting::HeaderFooter(HeaderFooter { edge, pages })
+    Setting::HeaderFooter(HeaderFooter {
+        edge,
+        pages,
+        // 목록 머리에 있어서 목록을 읽은 쪽이 채운다.
+        vertical_alignment: CellAlignment::default(),
+    })
 }

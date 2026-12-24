@@ -161,6 +161,8 @@ pub(crate) struct Hung {
 /// 각주 하나와 그것이 달린 곳
 #[derive(Clone, Debug)]
 pub(crate) struct Remark {
+    /// 각주가 달린 문단
+    pub paragraph: Arc<Paragraph>,
     /// 놓는 문단에서 각주가 달린 문단까지 거쳐 가는 개체들: 개체의 자리, 그 목록, 목록의 문단
     pub route: Vec<(usize, usize, usize)>,
     pub offset: usize,

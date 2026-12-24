@@ -74,12 +74,14 @@ pub fn read(element: &Element) -> SectionSetup {
         let own = element.child(name);
         own.map_or(defaults, |own| note(own, defaults, places))
     };
+    let starts_on = start.and_then(|e| value(PAGES, e, "pageStartsOn"));
     SectionSetup {
         landscape: page.is_some_and(is_turned),
         binding: page.and_then(|e| value(BINDINGS, e, "gutterType")).unwrap_or_default(),
-        starts_on: start.and_then(|e| value(PAGES, e, "pageStartsOn")).unwrap_or_default(),
+        starts_on: starts_on.unwrap_or_default(),
         start_numbers: StartNumbers {
-            page: number("page"),
+            // 이어서 매기거나(`BOTH`) 짝수·홀수에 맞추는 구역이면 한글은 적힌 번호를 쓰지 않는다.
+            page: number("page").filter(|_| starts_on.is_none()),
             figure: number("pic"),
             table: number("tbl"),
             equation: number("equation"),

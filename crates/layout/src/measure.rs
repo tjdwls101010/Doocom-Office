@@ -1,10 +1,14 @@
-use crate::{line_break::indent_of, table::Grid};
+use crate::{
+    labels::{Labels, Number},
+    line_break::indent_of,
+    table::Grid,
+};
 use doocom_fonts::{Advance, Drawing, FaceId, FontKind, Fonts, Request, Widths};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     frame::{CaptionSide, Extent, Frame},
     paragraph::{Control, Inline, OBJECT, Paragraph, TAB},
-    style::{self, CharShape, FontFace, Heading, Script, Styles, TextOffset},
+    style::{self, CharShape, CharShapeId, FontFace, Heading, ParaHead, Script, Styles, TextOffset},
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -34,6 +38,30 @@ pub struct Measure {
     widths: HashMap<(FaceId, char), Advance>,
     /// 저장된 줄로 알아낸, 글꼴마다 재는 방법. 없으면 규칙대로 고른다.
     readings: Arc<HashMap<FontFace, Widths>>,
+    /// 문단마다의 번호. 번호의 폭도 줄을 나누는 데 든다.
+    pub labels: Labels,
+}
+
+/// 문단 머리에 놓는 글머리표나 번호
+pub struct Head {
+    pub text: String,
+    pub look: ParaHead,
+    /// 그릴 때의 글자 모양
+    pub shape: CharShapeId,
+    /// 첫 줄이 좁아지는 폭
+    pub room: HwpUnit,
+}
+
+/// 규칙 "각주 번호의 크기": 본문에서 각주와 미주를 가리키는 번호는 글자 크기의 0.75배이고, 글자 상자의 위 끝을 본문과 맞춘다. 위 첨자(0.64배)와 다르다.
+pub const REFERENCE_SCALE: f64 = 0.75;
+
+/// 글 속의 번호를 쓰는 모양
+pub fn number_shape(number: &Number, shape: &CharShape) -> CharShape {
+    let mut own = shape.clone();
+    if number.reference {
+        own.size = HwpUnit((f64::from(shape.size.0) * REFERENCE_SCALE) as i32);
+    }
+    own
 }
 
 /// 글자 자리 하나. 보충 문자의 둘째 단위와 글자가 아닌 것은 `character`가 없고 폭이 0이다.
@@ -61,11 +89,13 @@ impl Measure {
             faces: HashMap::new(),
             widths: HashMap::new(),
             readings: Arc::default(),
+            labels: Labels::default(),
         }
     }
 
     pub fn cells(&mut self, paragraph: &Paragraph, styles: &Styles) -> Vec<Cell> {
         self.faces.clear();
+        let label = self.labels.of(paragraph).cloned();
         let mut out = Vec::with_capacity(paragraph.len());
         let mut inlines = paragraph.inlines().iter();
         let runs = paragraph.shapes();
@@ -92,7 +122,10 @@ impl Measure {
                             width: outer_width(control, own).0,
                             ..Cell::default()
                         },
-                        None => Cell::default(),
+                        None => match label.as_ref().and_then(|label| label.at(out.len())) {
+                            Some(number) => self.number(number, shape, styles),
+                            None => Cell::default(),
+                        },
                     },
                     None => self.character(c, shape, styles),
                 };
@@ -108,49 +141,74 @@ impl Measure {
     /// 첫 줄과 나머지 줄에서 글이 시작하기 전에 비는 폭. `width`는 문단 여백을 뺀 줄의 너비다.
     pub fn indents(&mut self, paragraph: &Paragraph, styles: &Styles, width: HwpUnit) -> [HwpUnit; 2] {
         let shape = styles.para_shape(paragraph.para_shape);
-        let head = self.head_width(paragraph, styles);
-        let bullet = shape.and_then(|shape| match shape.heading {
-            Heading::Bullet { bullet, .. } => styles.bullets.get(bullet.0),
-            _ => None,
-        });
-        // 자동 내어쓰기면 뒤의 줄도 글머리표만큼 들어간다.
-        let hangs = bullet.is_some_and(|bullet| bullet.head.auto_indent);
+        let head = self.head(paragraph, styles);
+        // 자동 내어쓰기면 뒤의 줄도 글머리표나 번호만큼 들어간다.
+        let hangs = head.as_ref().is_some_and(|head| head.look.auto_indent);
+        let head = head.map_or(HwpUnit::ZERO, |head| head.room);
         [
             indent_of(shape, styles, width, true) + head,
             indent_of(shape, styles, width, false) + if hangs { head } else { HwpUnit::ZERO },
         ]
     }
 
-    /// 규칙 "글머리표의 폭": 글머리표 글자의 폭(장평과 자간 없이)에 본문과의 거리와 너비 보정을 더한 만큼 줄이 좁아진다. 글머리표가 없으면 0이다.
+    /// 문단 머리의 글머리표나 번호
     ///
-    /// 성진: 번호의 폭은 아직 세지 않는다. 번호의 글은 앞 문단들을 세어야 알 수 있어 쪽 배치(M4)에서 함께 넣는다.
-    fn head_width(&mut self, paragraph: &Paragraph, styles: &Styles) -> HwpUnit {
-        let shape = styles.para_shape(paragraph.para_shape);
-        let Some(Heading::Bullet { bullet, .. }) = shape.map(|shape| shape.heading) else {
-            return HwpUnit::ZERO;
+    /// 규칙 "글머리표의 폭": 글머리표나 번호의 폭(글머리표는 장평과 자간 없이)에 본문과의 거리와 너비 보정을 더한 만큼 줄이 좁아진다.
+    pub fn head(&mut self, paragraph: &Paragraph, styles: &Styles) -> Option<Head> {
+        let numbered = self.labels.of(paragraph).and_then(|label| label.head.clone());
+        let bullet = match styles.para_shape(paragraph.para_shape)?.heading {
+            Heading::Bullet { bullet, .. } => styles.bullets.get(bullet.0).filter(|own| own.character != '\0'),
+            _ => None,
         };
-        let (Some(bullet), Some(shape)) = (styles.bullets.get(bullet.0), styles.char_shape(paragraph.shape_at(0)))
-        else {
-            return HwpUnit::ZERO;
-        };
-        // 기호 칸의 글머리표는 글꼴과 상관없이 전각이다.
-        let em = match script_of(bullet.character) {
-            Script::Hangul | Script::Latin => {
-                let face = self.face(bullet.character, shape, styles);
-                self.fonts.advance(face, bullet.character).em
+        let is_bullet = bullet.is_some();
+        let (text, look) = numbered.or_else(|| bullet.map(|own| (own.character.to_string(), own.head)))?;
+        let shape_id = look.char_shape.unwrap_or(paragraph.shape_at(0));
+        // 폭은 문단의 첫 글자 모양으로 잰 것이 저장된 줄과 맞는다.
+        let shape = styles.char_shape(if is_bullet { paragraph.shape_at(0) } else { shape_id })?;
+        let own = match bullet {
+            Some(bullet) => {
+                // 기호 칸의 글머리표는 글꼴과 상관없이 전각이다.
+                let em = match script_of(bullet.character) {
+                    Script::Hangul | Script::Latin => {
+                        let face = self.face(bullet.character, shape, styles);
+                        self.fonts.advance(face, bullet.character).em
+                    }
+                    _ => 1.0,
+                };
+                nearest(em * down(f64::from(shape.size.0) / GRID)) * GRID
             }
-            _ => 1.0,
+            None => {
+                let cells = text.chars().map(|c| self.character(c, Some(shape), styles).advance());
+                f64::from(cells.sum::<i32>())
+            }
         };
-        let own = nearest(em * down(f64::from(shape.size.0) / GRID)) * GRID;
-        let offset = match bullet.head.text_offset {
+        let offset = match look.text_offset {
             TextOffset::Percent(percent) => f64::from(shape.size.0) * f64::from(percent) / 100.0,
             TextOffset::Length(length) => f64::from(length.0) / 2.0,
         };
-        HwpUnit((own + offset) as i32) + bullet.head.width_adjust
+        Some(Head {
+            room: HwpUnit((own + offset) as i32) + look.width_adjust,
+            text,
+            look,
+            shape: shape_id,
+        })
+    }
+
+    /// 글 속의 번호 하나. 글자 자리는 하나지만 폭은 번호의 글 전체다.
+    pub fn number(&mut self, number: &Number, shape: Option<&CharShape>, styles: &Styles) -> Cell {
+        let own = shape.map(|shape| number_shape(number, shape));
+        let cells = number.text.chars().map(|c| self.character(c, own.as_ref(), styles));
+        let mut out = Cell::default();
+        for cell in cells {
+            out.width = out.width.saturating_add(cell.advance());
+            out.guessed |= cell.guessed;
+            out.character = out.character.or(cell.character);
+        }
+        out
     }
 
     /// 규칙 "글자 폭의 격자": 한 단위는 1/1800인치(4 HWPUNIT)이고 글자마다 그 정수배로 맞춘다. 장평이 100%면 반올림하고 아니면 내린다. 자간은 글자 크기가 아니라 그 글자의 폭에 대한 비율이다.
-    fn character(&mut self, c: char, shape: Option<&CharShape>, styles: &Styles) -> Cell {
+    pub fn character(&mut self, c: char, shape: Option<&CharShape>, styles: &Styles) -> Cell {
         let blank = Cell {
             character: Some(c),
             ..Cell::default()
@@ -231,6 +289,7 @@ impl Measure {
     pub fn sharing(&self) -> Measure {
         Measure {
             readings: self.readings.clone(),
+            labels: self.labels.clone(),
             ..Measure::new(self.fonts.clone())
         }
     }
