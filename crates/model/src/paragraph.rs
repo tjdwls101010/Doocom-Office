@@ -1,7 +1,7 @@
 use crate::{
     columns::Columns,
     frame::Frame,
-    number::{AutoNumber, HeaderFooter, Hidden, NewNumber, PageNumber},
+    number::{AutoNumber, HeaderFooter, Hidden, MasterPage, NewNumber, PageNumber},
     object::Object,
     position::{ParagraphPath, Position},
     source_token::SourceToken,
@@ -102,6 +102,8 @@ pub enum Setting {
     Hidden(Hidden),
     HeaderFooter(HeaderFooter),
     Note(NoteKind),
+    /// 구역 정의의 바탕쪽들. `ListRole::MasterPage`인 목록과 앞에서부터 짝이 맞는다.
+    MasterPages(Vec<MasterPage>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

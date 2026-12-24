@@ -100,6 +100,28 @@ pub enum Pages {
     Odd,
 }
 
+/// 바탕쪽 하나가 쓰이는 곳. 글은 구역 정의의 `ListRole::MasterPage`인 목록에 있다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MasterPage {
+    pub pages: MasterPages,
+    /// 마지막 쪽이나 임의 쪽의 것을 그 쪽의 원래 바탕쪽과 겹쳐 놓는다. 아니면 대신한다.
+    pub overlaps: bool,
+    /// 본문의 글보다 앞에 놓는다.
+    pub in_front: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MasterPages {
+    #[default]
+    Every,
+    Even,
+    Odd,
+    /// 구역의 마지막 쪽
+    Last,
+    /// 구역에서 이 번째 쪽(임의 쪽)
+    At(u16),
+}
+
 /// 번호 꼴 `kind`로 적은 `number`. 꼴에 없는 큰 수와 0은 아라비아 숫자로 적는다.
 ///
 /// 사용자 기호(0x80, 0x81)는 글자를 따로 받아 되풀이해야 하므로 여기서 다루지 않는다.

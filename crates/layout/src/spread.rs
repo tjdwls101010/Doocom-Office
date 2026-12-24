@@ -15,13 +15,16 @@ use doocom_model::{
     document::{Document, Section},
     frame::{Align, CaptionSide},
     number::{NumberKind, PageEdge, PageNumber},
-    paragraph::{Control, ListRole, Paragraph, Setting},
+    paragraph::{Control, List, ListRole, Paragraph, Setting},
     position::{ParagraphPath, Position},
     stored_layout::{Line, SettledLayout},
     style::{CharShapeId, ParaShapeId, StyleId, Styles, Wrap},
     table::CellAlignment,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 /// 놓인 결과를 쪽마다의 틀과 줄로 펼친다.
 pub(crate) struct Spread<'a> {
@@ -34,6 +37,10 @@ pub(crate) struct Spread<'a> {
     frames: Vec<Frame>,
     lines: Vec<PageLine>,
     objects: Vec<PageObject>,
+    /// 본문이 아니라 머리말이나 바탕쪽을 펼치고 있다.
+    is_apart: bool,
+    /// 이 구역에서 이미 놓아 본 머리말과 바탕쪽: 목록의 주소와 쪽 번호의 자릿수
+    apart: HashMap<(usize, u32), Arc<Block>>,
 }
 
 impl<'a> Spread<'a> {
@@ -53,6 +60,8 @@ impl<'a> Spread<'a> {
             frames: vec![],
             lines: vec![],
             objects: vec![],
+            is_apart: false,
+            apart: HashMap::new(),
         }
     }
 
@@ -83,7 +92,7 @@ impl<'a> Spread<'a> {
             let early = self.controls_ahead(items, &own);
             ahead.extend(early.iter().map(|(at, _)| at.clone()));
             controls.extend(early);
-            let face = running.turn(self.section, page == 0, &controls);
+            let face = running.turn(self.section, (page, count), &controls);
             let body = body_frame(&self.section.page, &self.section.setup, face.is_even());
             self.layouter.measure.labels = labels.clone();
             self.number_notes(&own);
@@ -98,11 +107,17 @@ impl<'a> Spread<'a> {
                 }
             }
             let main = self.page();
-            let mut around = vec![];
+            let (mut around, mut overlays) = (vec![], vec![]);
+            for own in &face.masters {
+                self.number_pages(&own.placed.1, &face, total);
+                self.master(&own.placed, own.list, body, face.number);
+                let place = if own.in_front { &mut overlays } else { &mut around };
+                place.push(self.page());
+            }
             for (edge, own) in [(PageEdge::Top, &face.header), (PageEdge::Bottom, &face.footer)] {
                 if let Some(own) = own {
                     self.number_pages(&own.1, &face, total);
-                    self.margin(edge, own, body);
+                    self.margin(edge, own, body, face.number);
                     around.push(self.page());
                 }
             }
@@ -111,7 +126,7 @@ impl<'a> Spread<'a> {
             {
                 around.push(self.page());
             }
-            out.push(Arc::new(main.with_running(around, rules)));
+            out.push(Arc::new(main.with_running(around, overlays, rules)));
         }
         self.layouter.measure.labels = labels;
         self.settle(items, sheet.columns.iter().flat_map(|column| &column.lines), &[]);
@@ -250,12 +265,12 @@ impl<'a> Spread<'a> {
         }
     }
 
-    /// 머리말이나 꼬리말. 머리말 영역은 위 여백의 바로 아래이고 꼬리말 영역은 아래 여백의 바로 위다.
-    fn margin(&mut self, edge: PageEdge, (at, control): &(Position, Arc<Control>), body: Frame) {
-        let (Some(list), Some(Setting::HeaderFooter(own))) = (control.lists.first(), &control.setting) else {
-            return;
-        };
-        let page = &self.section.page;
+    /// 본문과 따로 놓는 목록. 너비는 본문의 것이다. 쪽마다 되풀이하므로, 쪽 번호의 자릿수가 같아 줄이 달라질 수 없으면 앞 쪽에서 놓은 것을 쓴다.
+    fn apart(&mut self, list: &List, number: u32) -> Arc<Block> {
+        let key = (std::ptr::from_ref(list) as usize, number.checked_ilog10().unwrap_or(0));
+        if let Some(own) = self.apart.get(&key) {
+            return own.clone();
+        }
         let field = field(self.section);
         let around = Around {
             styles: self.styles,
@@ -267,6 +282,28 @@ impl<'a> Spread<'a> {
             stored: None,
         };
         let block = self.layouter.block(list, &around, field.width, Wrap::Break);
+        self.apart.insert(key, block.clone());
+        block
+    }
+
+    /// 규칙 "바탕쪽의 자리": 글은 종이가 아니라 본문 영역의 왼쪽 위 끝에서 시작하고, 개체는 저마다의 기준을 따른다.
+    fn master(&mut self, (at, control): &(Position, Arc<Control>), index: usize, body: Frame, number: u32) {
+        let lists = control.lists.iter().enumerate();
+        let mut lists = lists.filter(|(_, list)| list.role == ListRole::MasterPage);
+        let Some((place, list)) = lists.nth(index) else { return };
+        let block = self.apart(list, number);
+        self.is_apart = true;
+        self.inside(at, place, &block, body, HwpUnit::ZERO, 0..block.lines.len(), None);
+        self.is_apart = false;
+    }
+
+    /// 머리말이나 꼬리말. 머리말 영역은 위 여백의 바로 아래이고 꼬리말 영역은 아래 여백의 바로 위다.
+    fn margin(&mut self, edge: PageEdge, (at, control): &(Position, Arc<Control>), body: Frame, number: u32) {
+        let (Some(list), Some(Setting::HeaderFooter(own))) = (control.lists.first(), &control.setting) else {
+            return;
+        };
+        let page = &self.section.page;
+        let block = self.apart(list, number);
         let (top, height) = match edge {
             PageEdge::Top => (page.top, page.header),
             PageEdge::Bottom => (page.height - page.bottom - page.footer, page.footer),
@@ -280,10 +317,12 @@ impl<'a> Spread<'a> {
         let frame = Frame {
             left: body.left,
             top: top + down,
-            width: field.width,
+            width: body.width,
             height,
         };
+        self.is_apart = true;
         self.inside(at, 0, &block, frame, HwpUnit::ZERO, 0..block.lines.len(), None);
+        self.is_apart = false;
     }
 
     /// 규칙 "쪽 번호의 자리": 글자 상자의 아래 끝이 꼬리말 영역의 아래 끝에 닿는다. 가로는 종이가 아니라 본문에 맞춘다. 꼬리말 영역이 없으면 아래 여백의 가운데로 내려간다.
@@ -445,7 +484,9 @@ impl<'a> Spread<'a> {
     fn object(&mut self, items: &[Item], hung: &Hung, column: Frame) {
         let object = &hung.object;
         let (mut left, mut top) = (column.left + hung.left, column.top + hung.top);
-        if object.is_on_paper() && !self.path.is_body() {
+        // 머리말이나 바탕쪽에 바로 달린 개체는 본문 안으로 제한할 수 없다.
+        let is_outside = self.is_apart && self.path.owner().is_some_and(|(at, _)| at.path.is_body());
+        if (object.is_on_paper() || is_outside && object.is_fixed()) && !self.path.is_body() {
             // 칸 안에 달렸어도 종이 위 제자리에 놓인다.
             let field = field(self.section);
             let span = object.span(&field, Span::default(), Margins::default());
@@ -671,7 +712,13 @@ fn holds_turning(control: &Control) -> bool {
     own.any(|(_, control)| {
         matches!(
             &control.setting,
-            Some(Setting::NewNumber(_) | Setting::PageNumber(_) | Setting::Hidden(_) | Setting::HeaderFooter(_))
+            Some(
+                Setting::NewNumber(_)
+                    | Setting::PageNumber(_)
+                    | Setting::Hidden(_)
+                    | Setting::HeaderFooter(_)
+                    | Setting::MasterPages(_)
+            )
         ) || holds_turning(control)
     })
 }

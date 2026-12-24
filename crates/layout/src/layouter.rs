@@ -18,13 +18,14 @@ use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
     frame::{Area, CaptionSide},
+    object,
     paragraph::{Control, List, ListRole, NoteKind, Paragraph, Setting},
     position::{ParagraphPath, Position},
     section_setup::{Binding, NotePlace, SectionSetup},
     source_token::SourceToken,
     stored_layout::{Line, SettledLayout, StoredLayout},
     style::{self, CharShapeId, Heading, ParaShape, Styles, Wrap},
-    table::Table,
+    table::{Table, TextDirection},
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -224,7 +225,7 @@ impl Layouter {
         (items, sheet)
     }
 
-    /// 머리말과 꼬리말의 저장된 배치도 연 순간에 배운다.
+    /// 머리말과 꼬리말과 바탕쪽의 저장된 배치도 연 순간에 배운다.
     fn learn_running(&mut self, document: &Document, index: usize, stored: &StoredLines) {
         let section = &document.sections[index];
         let field = field(section);
@@ -241,8 +242,13 @@ impl Layouter {
         let mut left: Vec<&Paragraph> = section.paragraphs.iter().map(|own| &**own).collect();
         while let Some(paragraph) = left.pop() {
             for (_, control) in paragraph.controls() {
-                if let (Some(Setting::HeaderFooter(_)), Some(list)) = (&control.setting, control.lists.first()) {
-                    self.block(list, &around, field.width, Wrap::Break);
+                if matches!(
+                    control.setting,
+                    Some(Setting::HeaderFooter(_) | Setting::MasterPages(_))
+                ) {
+                    for list in &control.lists {
+                        self.block(list, &around, field.width, Wrap::Break);
+                    }
                 }
                 left.extend(control.lists.iter().flat_map(|list| &list.paragraphs).map(|own| &**own));
             }
@@ -670,7 +676,18 @@ impl Layouter {
                 let texts = texts
                     .into_iter()
                     .map(|(index, list)| (index, self.block(list, around, inner, Wrap::Break)));
-                Inside::Texts(texts.collect())
+                let texts: Vec<_> = texts.collect();
+                // 규칙 "늘어난 글상자": 글이 틀보다 길면 상자가 글과 여백을 담을 만큼 늘어난다. 한글은 틀에 적힌 높이를 고치지 않는다.
+                if let Some(object::Object::Shape(shape)) = control.object.as_deref()
+                    && let Some(own) = shape
+                        .text
+                        .filter(|own| own.direction == TextDirection::Horizontal && shape.rotation.degrees == 0)
+                {
+                    let block = texts.iter().find(|(index, _)| Some(*index) == own.list);
+                    let needed = block.map(|(_, block)| block.height + own.margin.top + own.margin.bottom);
+                    height = height.max(needed.unwrap_or_default());
+                }
+                Inside::Texts(texts)
             }
         };
         let caption = control.lists.iter().find(|list| list.role == ListRole::Caption);

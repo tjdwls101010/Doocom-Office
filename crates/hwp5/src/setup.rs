@@ -9,7 +9,8 @@ use crate::{
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::PageSetup,
-    number::Pages,
+    number::{MasterPage, MasterPages, Pages},
+    paragraph::Setting,
     section_setup::{
         BackgroundArea, Binding, BorderBase, FirstPage, NoteLineLength, NoteNumbering, NotePlace, NoteShape,
         PageBorder, PageBorders, SectionSetup, Shown, StartNumbers,
@@ -193,4 +194,35 @@ fn border(data: &[u8]) -> PageBorder {
             _ => BackgroundArea::Paper,
         },
     }
+}
+
+/// 구역 끝에 따로 있는 바탕쪽의 목록 머리에서 쓰이는 쪽의 자리. 3은 마지막 쪽이고 4부터는 1쪽부터의 번호다. 명세에는 없고 `exam_science.hwp`와 `exam_kor`의 두 형식에서 확인했다.
+const MASTER_PLACE: usize = 18;
+const LAST_PAGE: u16 = 3;
+/// 겹쳐 놓는다는 표시. `two-sections-2020`의 두 형식에서 확인했다. 본문의 앞에 놓는다는 표시는 켜진 문서를 보지 못해 자리를 모른다.
+const MASTER_OVERLAPS: usize = 22;
+
+/// 구역 정의에 딸린 바탕쪽들이 쓰이는 쪽. 구역 정의의 29~31비트가 양쪽, 짝수 쪽, 홀수 쪽의 것이 있다는 표시이고 목록도 그 차례다. 표시와 목록의 수가 맞지 않으면 알 수 없다.
+pub fn master_pages<'a>(definition: &[u8], headers: impl Iterator<Item = &'a [u8]>) -> Option<Setting> {
+    let attributes = u32_at(definition, 4).unwrap_or(0);
+    let kinds = [
+        (29, MasterPages::Every),
+        (30, MasterPages::Even),
+        (31, MasterPages::Odd),
+    ];
+    let mut plain = kinds.into_iter().filter(|(bit, _)| attributes & 1 << bit != 0);
+    let mut masters = vec![];
+    for header in headers {
+        let pages = match u16_at(header, MASTER_PLACE) {
+            Some(LAST_PAGE) => MasterPages::Last,
+            Some(place) if place > LAST_PAGE => MasterPages::At(place - LAST_PAGE),
+            _ => plain.next()?.1,
+        };
+        masters.push(MasterPage {
+            pages,
+            overlaps: u16_at(header, MASTER_OVERLAPS) == Some(1),
+            in_front: false,
+        });
+    }
+    (!masters.is_empty() && plain.next().is_none()).then_some(Setting::MasterPages(masters))
 }

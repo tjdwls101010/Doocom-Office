@@ -9,6 +9,7 @@ use crate::{
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::PageSetup,
+    number::{MasterPage, MasterPages},
     section_setup::{
         BackgroundArea, Binding, BorderBase, FirstPage, NoteLineLength, NoteNumbering, NotePlace, NoteShape,
         PageBorder, PageBorders, SectionSetup, Shown, StartNumbers,
@@ -207,4 +208,19 @@ fn page_border(section: &Element, pages: &str) -> Option<PageBorder> {
         around_footer: own.flag("footerInside"),
         background: value(BACKGROUND_AREAS, own, "fillArea").unwrap_or_default(),
     })
+}
+
+/// 바탕쪽 파트의 뿌리에 적힌 쓰이는 곳. 임의 쪽은 몇 번째 쪽인지를 따로 적는다.
+pub fn master_page(root: &Element) -> MasterPage {
+    MasterPage {
+        pages: match root.attribute("type") {
+            Some("EVEN") => MasterPages::Even,
+            Some("ODD") => MasterPages::Odd,
+            Some("LAST_PAGE") => MasterPages::Last,
+            Some("OPTIONAL_PAGE") => MasterPages::At(root.number("pageNumber")),
+            _ => MasterPages::Every,
+        },
+        overlaps: root.flag("pageDuplicate"),
+        in_front: root.flag("pageFront"),
+    }
 }

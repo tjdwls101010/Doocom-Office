@@ -10,8 +10,8 @@ use doocom_model::{
     frame::{Align, Area, Caption, CaptionSide, Extent, Frame, Position, TextFlow, TextWrap},
     information::{Information, Timestamp},
     number::{
-        AutoNumber, HeaderFooter, Hidden, NewNumber, NumberFormat, NumberKind, PageEdge, PageNumber, PageNumberPlace,
-        Pages,
+        AutoNumber, HeaderFooter, Hidden, MasterPage, MasterPages, NewNumber, NumberFormat, NumberKind, PageEdge,
+        PageNumber, PageNumberPlace, Pages,
     },
     object::{
         self, ArcKind, ArcRange, Arrow, ArrowKind, ArrowSize, Aspect, ControlPoint, Corner, Crop, Embedded,
@@ -1664,13 +1664,17 @@ fn 바탕쪽을_읽고_고친다() {
         [record(72, level, &head), cell_paragraph(level, body, true, &[], &[])].concat()
     };
     let content = |even: &str, last: &str| {
-        let settings = [record(71, 1, b"dces"), list(2, 34, even)].concat();
+        // 구역 정의의 30비트는 짝수 쪽의 바탕쪽이 있다는 표시다.
+        let mut definition = b"dces".to_vec();
+        definition.extend(words(&[1 << 30]));
+        let settings = [record(71, 1, &definition), list(2, 34, even)].concat();
         let first = cell_paragraph(0, "본문", false, &settings, &control(2, b"secd"));
         let memo = [record(93, 1, &[0; 4]), list(1, 16, "메모")].concat();
         // 마지막 쪽의 바탕쪽에는 글상자가 있고 그 안에도 글이 있다.
         let shape = [record(71, 2, b" osg"), record(76, 3, &[1; 6]), list(4, 6, last)].concat();
+        // 3은 마지막 쪽이고, 앞의 바탕쪽과 겹쳐 놓는다.
         let mut head = vec![0; 34];
-        head[0] = 1;
+        (head[0], head[18], head[22]) = (1, 3, 1);
         let boxed = cell_paragraph(1, "틀", true, &shape, &control(11, b"gso "));
         let tail = [record(72, 1, &head), boxed].concat();
         [first, cell_paragraph(0, "끝", true, &[], &[]), memo, tail].concat()
@@ -1681,6 +1685,16 @@ fn 바탕쪽을_읽고_고친다() {
     let (_, settings) = paragraph(&opened.document, 0).controls().next().unwrap();
     let roles: Vec<ListRole> = settings.lists.iter().map(|list| list.role).collect();
     assert_eq!(roles, [ListRole::MasterPage; 2]);
+    let even = MasterPage {
+        pages: MasterPages::Even,
+        ..MasterPage::default()
+    };
+    let last = MasterPage {
+        pages: MasterPages::Last,
+        overlaps: true,
+        in_front: false,
+    };
+    assert_eq!(settings.setting, Some(Setting::MasterPages(vec![even, last])));
 
     let mut document = opened.document.clone();
     edit(&mut document, 0, |p| {

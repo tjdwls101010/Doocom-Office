@@ -262,6 +262,68 @@ fn 표_칸에_든_새_번호와_감추기는_그_칸이_놓인_쪽에_쓰인다(
     assert_eq!(with(Setting::Hidden(hidden)), ["- 1 -", ""]);
 }
 
+/// 바탕쪽마다 글자 하나가 든 구역 정의
+fn masters(own: &[(MasterPage, &str)]) -> Control {
+    let lists = own.iter().map(|(_, text_of)| list(ListRole::MasterPage, text(text_of)));
+    control(
+        ControlKind::SectionStart,
+        Setting::MasterPages(own.iter().map(|own| own.0).collect()),
+        lists.collect(),
+    )
+}
+
+fn on(pages: MasterPages) -> MasterPage {
+    MasterPage {
+        pages,
+        ..MasterPage::default()
+    }
+}
+
+#[test]
+fn 바탕쪽은_좁게_정한_것이_이기고_겹치라고_하면_함께_놓인다() {
+    let over = MasterPage {
+        overlaps: true,
+        ..on(MasterPages::Last)
+    };
+    // 적힌 차례와 상관없이 임의 쪽(2) > 짝수·홀수 > 양쪽이다. 마지막(넷째) 쪽의 것은 짝수 쪽의 것 위에 겹친다.
+    let own = [
+        (over, "끝"),
+        (on(MasterPages::Every), "늘"),
+        (on(MasterPages::At(2)), "둘"),
+        (on(MasterPages::Even), "짝"),
+    ];
+    let pages = document(24, vec![(0, masters(&own))]).layout();
+    assert_eq!(letters(&pages), ["늘", "둘", "늘", "짝끝"]);
+    // 글은 종이가 아니라 본문 영역의 왼쪽 위 끝에서 시작한다.
+    let first = shown(pages.iter().next().unwrap());
+    assert_eq!(first, [('늘', 1000, 2850)]);
+}
+
+#[test]
+fn 새_구역이_정하지_않은_갈래의_바탕쪽은_앞_구역의_것이_이어진다() {
+    let first = masters(&[(on(MasterPages::Even), "짝"), (on(MasterPages::Odd), "홀")]);
+    let mut sample = document(12, vec![(0, first)]);
+    let second = document(12, vec![(0, masters(&[(on(MasterPages::Odd), "새")]))]);
+    sample.document.sections.push(second.document.sections[0].clone());
+    assert_eq!(letters(&sample.layout()), ["홀", "짝", "새", "짝"]);
+}
+
+#[test]
+fn 본문_앞에_놓는_바탕쪽은_본문을_그린_뒤에_그린다() {
+    let front = MasterPage {
+        in_front: true,
+        ..on(MasterPages::Every)
+    };
+    let sample = document(1, vec![(0, masters(&[(front, "앞")]))]);
+    let pages = sample.layout();
+    let marks = pages.iter().next().unwrap().scene();
+    let own = marks.iter().filter_map(|mark| match mark {
+        Mark::Glyph(own) => Some(own.character),
+        _ => None,
+    });
+    assert_eq!(own.collect::<String>(), "가앞");
+}
+
 #[test]
 fn 머리말_안의_쪽_번호는_쪽마다_다르다() {
     let mut own = text("/");

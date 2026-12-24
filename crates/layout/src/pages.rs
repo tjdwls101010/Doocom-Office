@@ -31,6 +31,8 @@ pub struct Page {
     lines: Vec<PageLine>,
     objects: Vec<PageObject>,
     running: Vec<Page>,
+    /// 본문보다 앞에 그리는 바탕쪽
+    overlays: Vec<Page>,
     rules: Vec<Item>,
     styles: Arc<Styles>,
     measure: Measure,
@@ -271,15 +273,16 @@ impl Page {
             lines,
             objects,
             running: vec![],
+            overlays: vec![],
             rules: vec![],
             styles: styles.clone(),
             measure: measure.sharing(),
         }
     }
 
-    /// 머리말·꼬리말·쪽 번호와 구분선을 더한다.
-    pub(crate) fn with_running(mut self, running: Vec<Page>, rules: Vec<Item>) -> Self {
-        (self.running, self.rules) = (running, rules);
+    /// 바탕쪽·머리말·꼬리말·쪽 번호와 구분선을 더한다. `overlays`는 본문보다 앞에 온다.
+    pub(crate) fn with_running(mut self, running: Vec<Page>, overlays: Vec<Page>, rules: Vec<Item>) -> Self {
+        (self.running, self.overlays, self.rules) = (running, overlays, rules);
         self
     }
 
@@ -441,6 +444,10 @@ impl Page {
     /// 쪽마다 되풀이하는 것들. 저마다 줄과 개체를 갖지만 본문이 아니라서 커서가 서지 않는다.
     pub(crate) fn running(&self) -> &[Page] {
         &self.running
+    }
+
+    pub(crate) fn overlays(&self) -> &[Page] {
+        &self.overlays
     }
 
     /// 각주와 단을 나누는 선
