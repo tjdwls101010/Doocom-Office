@@ -75,6 +75,7 @@ fn style::FromOne::get
 fn style::FromOne::get_mut
 fn style::FromOne::push
 fn style::Styles::char_shape
+fn style::Styles::differences
 fn style::Styles::length
 fn style::Styles::para_shape
 struct document::Document { sections, styles }

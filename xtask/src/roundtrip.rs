@@ -1,17 +1,19 @@
 //! 한글이 저장한 실제 문서를 읽고 다시 써 본다. 손으로 만든 예에 없는 꼴을 찾는 것이 목적이다.
 //!
-//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
+//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. 모양 표를 고치고 더해도 그대로 저장되는가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
 
 use crate::corpus::{Entry, Format, List, Protection, Set, read_checked};
 use anyhow::{Result, bail};
 use clap::Args;
 use doocom_engine::Session;
 use doocom_fonts::Fonts;
+use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::Document,
     paragraph::{ControlKind, Inline, OBJECT, Paragraph, ShapeRun},
     save::{Inventory, SaveReport},
     stored_layout::{SettledLayout, StoredLayout},
+    style::{BorderFill, CharShape, Numbering, NumberingLevel, ParaShape},
 };
 use flate2::read::DeflateDecoder;
 use std::{
@@ -180,7 +182,46 @@ fn check<S>(codec: &Codec<S>, bytes: &[u8]) -> Result<SaveReport, String> {
     if stored_as_settled(&again.document, &again.stored_layout) != settled {
         return Err("모든 문단을 새로 쓰니 줄 배치가 달라졌다".into());
     }
+    check_changed_styles(codec, &opened)?;
     Ok(report)
+}
+
+/// 표마다 항목 하나를 고치거나 더해 저장하고 다시 읽으면 그대로이고, 글은 달라지지 않는다.
+fn check_changed_styles<S>(codec: &Codec<S>, opened: &Opened<S>) -> Result<(), String> {
+    let mut document = opened.document.clone();
+    let styles = Arc::make_mut(&mut document.styles);
+    if let Some(shape) = styles.char_shapes.last_mut() {
+        shape.bold = !shape.bold;
+    }
+    if let Some(shape) = styles.para_shapes.first_mut() {
+        shape.margin_left = HwpUnit(777).into();
+    }
+    if let Some(border) = styles.border_fills.get_mut(1) {
+        border.shadow = !border.shadow;
+    }
+    if let Some(style) = styles.named.first_mut() {
+        style.name.push('새');
+    }
+    styles.char_shapes.push(CharShape::default());
+    styles.para_shapes.push(ParaShape::default());
+    styles.border_fills.push(BorderFill::default());
+    styles.numberings.push(Numbering {
+        start: 1,
+        levels: vec![NumberingLevel::default(); 10],
+    });
+    let (saved, report) = (codec.write)(&document, &SettledLayout::default(), opened)?;
+    if !report.lost.is_empty() {
+        return Err(format!("모양 표를 고치고 저장했는데 잃었다고 한다: {:?}", report.lost));
+    }
+    let again = (codec.read)(&saved)?.document;
+    let changed = again.styles.differences(&document.styles);
+    if !changed.is_empty() {
+        return Err(format!("고친 모양 표가 다르게 저장됐다: {changed:?}"));
+    }
+    if meanings(&again) != meanings(&opened.document) {
+        return Err("모양 표만 고쳤는데 글이 달라졌다".into());
+    }
+    Ok(())
 }
 
 /// 문단 끝에 글자를 넣는다. 끝에 있는 폭 없는 표시는 파일에 위치로만 적히기도 해서, 그 뒤에 넣으면 다시 읽을 때 순서가 달라질 수 있다.

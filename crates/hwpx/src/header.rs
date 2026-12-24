@@ -4,6 +4,9 @@ mod border_fill;
 mod char_shape;
 mod list;
 mod para_shape;
+mod rewrite;
+
+pub use rewrite::rewrite;
 
 use crate::{
     ReadError,

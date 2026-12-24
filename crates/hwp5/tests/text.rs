@@ -10,7 +10,9 @@ use doocom_model::{
     position::ParagraphPath,
     save::SaveReport,
     stored_layout::{Line, SettledLayout},
-    style::{Alignment, BreakUnit, CharShapeId, LineSpacing, Script},
+    style::{
+        Alignment, BorderFill, BreakUnit, CharShapeId, FontFace, FontKind, LineSpacing, NamedStyle, Script, StyleId,
+    },
 };
 use std::{
     io::{Cursor, Read, Write},
@@ -968,15 +970,14 @@ fn 옮기지_못하는_것은_잃었다고_말한다() {
     let (_, report) = save(&opened, &document, &SettledLayout::default());
     assert!(report.lost[0].contains("글자 모양의 위치"), "{report:?}");
 
-    // 다른 문서에서 온 컨트롤, 바뀐 모양 표와 편집 용지
+    // 다른 문서에서 온 컨트롤, 바뀐 편집 용지
     let other = open(&[first(), third()]);
     let mut document = opened.document.clone();
     let foreign = paragraph(&other.document, 1).inlines()[0].clone();
     edit(&mut document, 0, |p| p.insert_inline(0, foreign, None));
-    Arc::make_mut(&mut document.styles).char_shapes.pop();
     Arc::make_mut(&mut document.sections[0]).page.left = HwpUnit(1);
     let (_, report) = save(&opened, &document, &SettledLayout::default());
-    for what in ["모양 표", "편집 용지", "원본이 없는 컨트롤"] {
+    for what in ["편집 용지", "원본이 없는 컨트롤"] {
         assert!(report.lost.iter().any(|lost| lost.contains(what)), "{what}: {report:?}");
     }
 }
@@ -1145,4 +1146,141 @@ fn 망가진_파일을_읽고_써도_패닉하지_않는다() {
         let _ = write(&document, &stored_lines(&opened), &opened.source, &opened.inventory);
     }
     assert!(readable > 1000, "{readable}");
+}
+
+fn info_of(file: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![];
+    let data = raw(file, "/DocInfo");
+    flate2::read::DeflateDecoder::new(&data[..])
+        .read_to_end(&mut bytes)
+        .unwrap();
+    bytes
+}
+
+/// 우리가 모르는 비트가 켜진 모양 하나와, 모양 표 사이에 낀 모르는 레코드가 있는 문서 정보
+fn odd_doc_info() -> (Vec<Vec<u8>>, usize) {
+    let mut properties = units(&[1]);
+    properties.extend([0; 24]);
+    let mut counts = [0u32; 18];
+    (counts[1], counts[9], counts[13], counts[17]) = (1, 2, 1, 77);
+    // 글자 모양의 17번 비트는 명세에 "Reserved"다. 레코드 끝에 모르는 두 바이트도 있다.
+    let mut odd = char_shape([0; 7], 100, 0, 1000, 1 << 17 | 1, 0);
+    odd.extend([0xAB, 0xCD]);
+    let length = odd.len() as u32 - 4;
+    odd[..4].copy_from_slice(&(21 | 1 << 10 | length << 20).to_le_bytes());
+    let mut font = face("바탕");
+    // 글꼴의 생김새 10바이트(6번 비트)
+    font.extend([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    let length = font.len() as u32 - 4;
+    font[..4].copy_from_slice(&(19 | 1 << 10 | length << 20).to_le_bytes());
+    font[4] = 0x40;
+    let parts = vec![
+        record(16, 0, &properties),
+        record(17, 0, &words(&counts)),
+        font,
+        odd,
+        char_shape([0; 7], 90, 0, 1000, 0, 0),
+        record(500, 1, b"unknown"),
+        para_shape(1 << 7, [0; 5], Some([0, 160])),
+        record(30, 0, b"after the tables"),
+    ];
+    (parts, 3)
+}
+
+fn open_with(info: &[Vec<u8>]) -> Opened {
+    let first = [
+        header(
+            &Head {
+                count: LAST | 2,
+                ..PLAIN
+            },
+            &TAIL,
+        ),
+        text(&[&hangul("가"), &[13]]),
+        shapes(&[[0, 0]]),
+    ]
+    .concat();
+    read(&package_with(1, info.concat(), &[deflate(&first)])).unwrap()
+}
+
+#[test]
+fn 고친_모양만_바뀌고_모르는_비트와_레코드는_남는다() {
+    let (parts, odd) = odd_doc_info();
+    let opened = open_with(&parts);
+    let mut document = opened.document.clone();
+    let shape = &mut Arc::make_mut(&mut document.styles).char_shapes[0];
+    (shape.bold, shape.size) = (true, HwpUnit(1200));
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!((report.lost, report.rewritten), (vec![], vec!["모양 표".to_owned()]));
+    // 진하게(1번 비트)와 크기만 다르다. 레코드의 자료는 머리 4바이트 뒤에 있고 크기는 42, 속성은 46부터다.
+    let mut expected = parts.clone();
+    expected[odd][4 + 42..4 + 46].copy_from_slice(&1200u32.to_le_bytes());
+    expected[odd][4 + 46..4 + 50].copy_from_slice(&(1u32 << 17 | 3).to_le_bytes());
+    assert_eq!(info_of(&saved), expected.concat());
+    assert_eq!(read(&saved).unwrap().document.styles, document.styles);
+}
+
+#[test]
+fn 늘어난_모양은_그_표의_끝에_놓이고_수가_고쳐진다() {
+    let (parts, _) = odd_doc_info();
+    let opened = open_with(&parts);
+    let mut document = opened.document.clone();
+    let styles = Arc::make_mut(&mut document.styles);
+    let mut added = styles.char_shapes[1].clone();
+    added.italic = true;
+    styles.char_shapes.push(added);
+    // 없던 표도 생긴다.
+    let id = styles.border_fills.push(BorderFill {
+        three_d: true,
+        ..BorderFill::default()
+    });
+    styles.fonts.0[1].push(FontFace {
+        name: "Arial".into(),
+        ..FontFace::default()
+    });
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!((id, report.lost), (1, vec![]));
+    assert_eq!(read(&saved).unwrap().document.styles, document.styles);
+    let info = info_of(&saved);
+    let tags = |bytes: &[u8]| {
+        let (mut at, mut out) = (0, vec![]);
+        while at < bytes.len() {
+            let word = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+            out.push(word & 0x3FF);
+            at += 4 + (word >> 20) as usize;
+        }
+        out
+    };
+    assert_eq!(tags(&info), [16, 17, 19, 19, 20, 21, 21, 21, 500, 25, 30]);
+    let count = |at: usize| u32::from_le_bytes(info[34 + at * 4..][..4].try_into().unwrap());
+    // 한글 글꼴 1개, 영문 글꼴 1개, 테두리 1개, 글자 모양 3개, 그대로인 문단 모양과 모르는 칸
+    assert_eq!([1, 2, 8, 9, 13, 17].map(count), [1, 1, 1, 3, 1, 77]);
+}
+
+#[test]
+fn 형식이_담지_못하는_모양은_잃었다고_말한다() {
+    let opened = open_with(&odd_doc_info().0);
+    let mut document = opened.document.clone();
+    let styles = Arc::make_mut(&mut document.styles);
+    styles.named.push(NamedStyle {
+        next: StyleId(300),
+        ..NamedStyle::default()
+    });
+    let (_, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, ["바뀐 스타일"]);
+}
+
+#[test]
+fn 글꼴의_생김새는_이름이_같을_때만_남는다() {
+    let opened = open_with(&odd_doc_info().0);
+    let details = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    let keeps = |change: &dyn Fn(&mut FontFace)| {
+        let mut document = opened.document.clone();
+        change(&mut Arc::make_mut(&mut document.styles).fonts.0[0][0]);
+        let (saved, _) = save(&opened, &document, &SettledLayout::default());
+        assert_eq!(read(&saved).unwrap().document.styles, document.styles);
+        info_of(&saved).windows(10).any(|bytes| bytes == details)
+    };
+    assert!(keeps(&|font| font.kind = FontKind::TrueType));
+    assert!(!keeps(&|font| font.name = "돋움".into()));
 }

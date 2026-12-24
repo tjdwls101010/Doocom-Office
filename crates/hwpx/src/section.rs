@@ -254,10 +254,10 @@ pub fn write(
     }
 
     let mut report = SaveReport::default();
-    if document.styles != source.styles {
-        report.lost.push("바뀐 모양 표".into());
-    }
     let mut changed = vec![];
+    if document.styles != source.styles {
+        changed.push((HEADER.to_owned(), source.header_with(&document.styles, &mut report)?));
+    }
     let mut alive = HashSet::new();
     for (index, (section, token)) in document.sections.iter().zip(&source.order).enumerate() {
         let own = &source.sections[token];
@@ -302,6 +302,24 @@ pub fn write(
 }
 
 impl Source {
+    /// 모양 표를 고쳐 넣은 `header.xml`
+    fn header_with(&self, styles: &Styles, report: &mut SaveReport) -> Result<String, WriteError> {
+        let unreadable = |error: ReadError| WriteError::Package(error.to_string());
+        let (mut size, mut elements) = (TEXT_LIMIT, ELEMENT_LIMIT);
+        let original = self.package.read_text(HEADER, &mut size).map_err(unreadable)?;
+        let written = header::rewrite(&original, &self.styles, styles, &mut elements).map_err(unreadable)?;
+        let read = header::read_styles(&written).map_err(unreadable)?;
+        let lost = read.differences(styles).into_iter();
+        report.lost.extend(lost.map(|table| format!("바뀐 {table}")));
+        report.rewritten.push("모양 표".into());
+        if has_undeclared_prefix(&written) && !has_undeclared_prefix(&original) {
+            return Err(WriteError::Package(format!(
+                "{HEADER}에 이름 공간이 선언되지 않은 요소가 생긴다"
+            )));
+        }
+        Ok(written)
+    }
+
     fn paragraph_xml(
         &self,
         paragraph: &Arc<Paragraph>,
