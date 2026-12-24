@@ -6,9 +6,14 @@ mod common;
 
 use common::*;
 use doocom_geom::unit::HwpUnit;
-use doocom_layout::{Composing, Spot};
-use doocom_model::{document::Section, stored_layout::Line};
-use std::sync::Arc;
+use doocom_layout::{Composing, Layouter, Pages, Spot};
+use doocom_model::{
+    document::{Document, Section},
+    source_token::SourceTokens,
+    stored_layout::{Line, StoredLayout},
+    style::{LineSpacing, ParaShape},
+};
+use std::{collections::HashMap, sync::Arc};
 
 /// 한글의 배치가 우리 계산과 조금 다른 문서. 첫 문단은 9자에서 나뉘고(우리는 10자), 문단 사이가 1607이다(우리는 1600).
 fn disagreeing() -> Sample {
@@ -319,4 +324,120 @@ fn 선택한_범위는_줄마다_네모_하나로_덮는다() {
         ]
     );
     assert!(pages.areas(&(at(1, 1)..at(1, 1))).is_empty());
+}
+
+/// 저장할 줄 정보로 다시 열었을 때의 쪽 나눔. 저장하고 다시 연 것과 같다.
+fn reopened(document: &Document, pages: &Pages) -> Vec<Vec<(usize, usize, i32)>> {
+    let mut document = document.clone();
+    let mut tokens = SourceTokens::new();
+    let mut lines = HashMap::new();
+    let section = Arc::make_mut(&mut document.sections[0]);
+    for (index, paragraph) in section.paragraphs.iter_mut().enumerate() {
+        let token = tokens.issue();
+        Arc::make_mut(paragraph).source = Some(token);
+        if let Some(settled) = pages.settled().lines.get(&at(index, 0).path) {
+            lines.insert(token, settled.clone());
+        }
+    }
+    section.source = Some(tokens.issue());
+    let stored = StoredLayout {
+        opened: document.clone(),
+        lines,
+    };
+    places(&Layouter::new(stored, fonts()).layout(&document, None))
+}
+
+fn split(document: &Document, index: usize) -> Document {
+    let mut document = document.clone();
+    let section = Arc::make_mut(&mut document.sections[0]);
+    let tail = Arc::make_mut(&mut section.paragraphs[index]).split_off(0);
+    section.paragraphs.insert(index + 1, Arc::new(tail));
+    document
+}
+
+#[test]
+fn 한_문단_안에서_같은_자리로_시작하는_줄은_새_쪽이다() {
+    // 쪽마다 한 줄씩 들어가는 큰 글자. 두 줄 모두 쪽의 맨 위에 있다.
+    let pages = Sample::new().stored_paragraph(&hangul(20), &[(0, 0), (10, 0)]).layout();
+    assert_eq!(places(&pages), [vec![(0, 0, 0)], vec![(0, 10, 0)]]);
+    // 쪽 중간에서 같은 높이로 겹친 줄은 새 쪽이 아니다.
+    let overlapping = Sample::new().stored_paragraph(&hangul(20), &[(0, 3200), (10, 3200)]);
+    assert_eq!(places(&overlapping.layout()), [vec![(0, 0, 3200), (0, 10, 3200)]]);
+    // 너비를 0으로 적은 줄도 마찬가지다.
+    let narrow = |start| Line {
+        start,
+        width: HwpUnit(0),
+        ..stored_line()
+    };
+    let pages = Sample::new()
+        .paragraph_with("가나", vec![narrow(0), narrow(1)], |_| {})
+        .layout();
+    assert_eq!(pages.iter().len(), 2);
+    // 들여 쓴 문단이 새 쪽에서 시작한 것이지, 앞줄 옆에 놓인 것이 아니다.
+    let indented = Line {
+        left: HwpUnit(500),
+        width: HwpUnit(9500),
+        ..stored_line()
+    };
+    let pages = Sample::new()
+        .stored_paragraph("가나", &[(0, 0)])
+        .paragraph_with("다라", vec![indented], |_| {})
+        .layout();
+    assert_eq!(places(&pages), [vec![(0, 0, 0)], vec![(1, 0, 0)]]);
+}
+
+#[test]
+fn 고쳐서_저장한_것을_다시_열어도_쪽이_같다() {
+    let one = |sample: Sample, top: i32| sample.stored_paragraph("가나", &[(0, top)]);
+    let tops = |tops: &[i32]| tops.iter().fold(Sample::new(), |sample, top| one(sample, *top));
+    let samples = [
+        // 마지막 문단은 새 쪽인데 맨 위가 아니라 3200에 놓였다. 앞 쪽이 짧아지면 그 자리는 이어진 줄로 읽힌다.
+        tops(&[0, 1600, 3200, 4800, 6400, 3200]),
+        // 줄 정보가 없는 문단이 있고, 마지막 쪽에는 본문(10000)을 넘어 놓인 줄이 있다.
+        one(one(tops(&[0, 1600, 3200, 4800, 6400]).paragraph("가나"), 0), 10000),
+    ];
+    for sample in samples {
+        let mut layouter = sample.layouter();
+        layouter.layout(&sample.document, None);
+        for index in 0..sample.document.sections[0].paragraphs.len() {
+            let once = split(&sample.document, index);
+            let twice = split(&once, index);
+            for edited in [once, twice] {
+                let pages = layouter.layout(&edited, None);
+                assert_eq!(places(&pages), reopened(&edited, &pages), "{index}번 문단을 나눴다");
+            }
+        }
+    }
+}
+
+#[test]
+fn 앞줄이_작아져도_다음_줄이_그_위로_올라가지_않는다() {
+    // 첫 줄은 높이가 9000으로 적혀 있는데 다음 문단은 1500에 놓였다. 첫 문단을 고치면 우리 계산으로 높이가 1000이 된다.
+    let tall = Line {
+        height: HwpUnit(9000),
+        ..stored_line()
+    };
+    let sample = Sample::new()
+        .paragraph_with("가", vec![tall], |_| {})
+        .stored_paragraph("나", &[(0, 1500)]);
+    let mut layouter = sample.layouter();
+    let edited = edit(&sample.document, 0, |p| {
+        p.insert_text(1, "다", None);
+    });
+    let pages = layouter.layout(&edited, None);
+    assert_eq!(places(&pages), [[(0, 0, 0), (1, 0, 1500)]]);
+}
+
+#[test]
+fn 줄_간격이_없는_문단을_나눠도_쪽이_늘지_않는다() {
+    let tight = ParaShape {
+        line_spacing: LineSpacing::Percent(0),
+        ..para_shape()
+    };
+    let sample = Sample::with_shapes(vec![char_shape()], vec![tight]).stored_paragraph("가나", &[(0, 0)]);
+    let mut layouter = sample.layouter();
+    let edited = split(&sample.document, 0);
+    let pages = layouter.layout(&edited, None);
+    assert_eq!(places(&pages), [[(0, 0, 0), (1, 0, 0)]]);
+    assert_eq!(reopened(&edited, &pages), places(&pages));
 }

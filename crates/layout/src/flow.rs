@@ -33,6 +33,8 @@ pub struct Layouter {
     measure: Measure,
     opened: HashMap<SourceToken, OpenedParagraph>,
     broken: HashMap<usize, Broken>,
+    /// 구역마다 줄이 들어갈 수 있는 아래쪽 끝. 한글이 본문 높이보다 조금 더 넣은 쪽이 있으면 그만큼은 넘친 것이 아니다. 연 순간에 정하고 바꾸지 않는다. 넘친 줄을 고칠 때마다 다시 정하면 손대지 않은 쪽까지 다르게 나뉜다.
+    limits: HashMap<SourceToken, HwpUnit>,
 }
 
 /// 연 순간의 문단과 그 배치. 이것이 차이를 재는 기준이다.
@@ -45,8 +47,6 @@ struct OpenedParagraph {
     lines: Arc<[Line]>,
     /// `lines`가 파일에 있던 것인가
     from_file: bool,
-    /// 이 문단이 시작할 때 쪽이 바뀌는가. 줄마다의 쪽 나눔은 위치가 되돌아가는 것으로 안다.
-    starts_page: bool,
 }
 
 /// 우리가 나눈 줄. 주소를 열쇠로 쓰므로 문단을 함께 들고 있어 그 주소가 다시 쓰이지 않게 한다.
@@ -74,30 +74,35 @@ impl Layouter {
             measure: Measure::new(fonts),
             opened: HashMap::new(),
             broken: HashMap::new(),
+            limits: HashMap::new(),
         };
         let styles = &stored.opened.styles;
         for section in &stored.opened.sections {
             let column = column_width(&section.page);
+            let from_file = section.paragraphs.iter().map(|paragraph| {
+                let lines = stored.lines.get(&paragraph.source?)?;
+                layouter.believable(paragraph, lines, styles).then(|| lines.clone())
+            });
+            let from_file: Vec<Option<Arc<[Line]>>> = from_file.collect();
+            let bottoms = from_file.iter().flatten().flat_map(|lines| lines.iter());
+            let bottoms = bottoms.map(|line| line.top + line.height);
+            let limit = bottoms.fold(body_height(&section.page), HwpUnit::max);
+            if let Some(token) = section.source {
+                layouter.limits.insert(token, limit);
+            }
             let mut before: Option<SourceToken> = None;
-            for paragraph in &section.paragraphs {
+            for (paragraph, stored) in section.paragraphs.iter().zip(from_file) {
                 let Some(token) = paragraph.source else {
                     before = None;
                     continue;
                 };
                 let above = before.and_then(|before| layouter.opened.get(&before));
                 let above = above.and_then(|above| Some((above.paragraph.clone(), *above.lines.last()?)));
-                let lines = stored
-                    .lines
-                    .get(&token)
-                    .filter(|l| layouter.believable(paragraph, l, styles))
-                    .cloned();
-                let from_file = lines.is_some();
-                let lines = lines.unwrap_or_else(|| {
+                let from_file = stored.is_some();
+                let lines = stored.unwrap_or_else(|| {
                     let ours = layouter.break_new(paragraph, styles, column);
-                    stack(&ours, paragraph, above.as_ref(), styles, body_height(&section.page))
+                    stack(&ours, paragraph, above.as_ref(), styles, limit)
                 });
-                let starts_page =
-                    matches!((&above, lines.first()), (Some((_, last)), Some(first)) if first.top <= last.top);
                 let paragraph = paragraph.clone();
                 layouter.opened.insert(
                     token,
@@ -107,7 +112,6 @@ impl Layouter {
                         column,
                         lines,
                         from_file,
-                        starts_page,
                     },
                 );
                 before = Some(token);
@@ -232,14 +236,8 @@ impl Layouter {
         pages: &mut Vec<Arc<Page>>,
         settled: &mut SettledLayout,
     ) {
-        // 한글이 본문 높이보다 조금 더 넣은 쪽이 있으면 그만큼은 넘친 것이 아니다.
-        let stored_lines = items
-            .iter()
-            .filter(|item| item.as_opened)
-            .flat_map(|item| item.lines.iter());
-        let limit = stored_lines
-            .map(|line| line.top + line.height)
-            .fold(body_height(&section.page), HwpUnit::max);
+        let opened = section.source.and_then(|token| self.limits.get(&token));
+        let limit = opened.copied().unwrap_or_else(|| body_height(&section.page));
         let mut on_page: Vec<PageLine> = vec![];
         let mut previous: Option<Placed> = None;
         for (index, item) in items.iter().enumerate() {
@@ -319,13 +317,20 @@ impl Layouter {
             Some(Known::Gap {
                 stored,
                 ours: ours_then,
-            }) => stored + (ours - ours_then),
+            }) => {
+                let gap = stored + (ours - ours_then);
+                // 앞줄이 크게 줄면 다음 줄이 앞줄 위로 올라간다. 그런 자리는 파일에서 새 쪽으로 읽힌다.
+                let overlaps = gap < HwpUnit::ZERO || gap == HwpUnit::ZERO && stored > HwpUnit::ZERO;
+                if overlaps { stored.min(ours) } else { gap }
+            }
             _ => ours,
         };
+        let gap = gap.max(HwpUnit::ZERO);
         let top = before.top + gap;
         let fits = top + line.height <= limit;
         let page_top = if item.as_opened && matches!(known, Some(Known::PageBreak { .. })) {
-            line.top
+            // 앞줄보다 위가 아니면 파일에서 이어진 줄로 읽혀 쪽 나눔이 사라진다. 그때는 쪽의 맨 위에 놓는다.
+            if line.top < before.top { line.top } else { HwpUnit::ZERO }
         } else {
             HwpUnit::ZERO
         };
@@ -359,7 +364,7 @@ impl Layouter {
             let (upper, lower) = (&item.lines[above_at], &item.lines[at]);
             return item
                 .as_opened
-                .then(|| gap_or_break(upper, lower, own_gap(upper, None, styles), false, limit));
+                .then(|| gap_or_break(upper, lower, own_gap(upper, None, styles), true, limit));
         }
         let token = item.paragraph.source?;
         let opened = self.opened.get(&token)?;
@@ -369,7 +374,7 @@ impl Layouter {
         let opened_above = self.opened.get(&opened.before?)?;
         let (last, first) = (opened_above.lines.last()?, opened.lines.first()?);
         let ours = own_gap(last, Some((&opened_above.paragraph, &opened.paragraph)), styles);
-        Some(gap_or_break(last, first, ours, opened.starts_page, limit))
+        Some(gap_or_break(last, first, ours, false, limit))
     }
 }
 
@@ -427,8 +432,8 @@ enum Known {
 type Between<'a> = Option<(&'a Arc<Paragraph>, &'a Arc<Paragraph>)>;
 
 /// 연 순간의 이웃한 두 줄 사이. `limit`은 쪽에 줄이 들어갈 수 있는 아래쪽 끝이다.
-fn gap_or_break(above: &Line, below: &Line, ours: HwpUnit, starts_page: bool, limit: HwpUnit) -> Known {
-    if starts_page || below.top < above.top {
+fn gap_or_break(above: &Line, below: &Line, ours: HwpUnit, same_paragraph: bool, limit: HwpUnit) -> Known {
+    if turns_page(above, below, ours, same_paragraph) {
         return Known::PageBreak {
             fits_by_our_rule: above.top + ours + below.height <= limit,
         };
@@ -437,6 +442,19 @@ fn gap_or_break(above: &Line, below: &Line, ours: HwpUnit, starts_page: bool, li
         stored: below.top - above.top,
         ours,
     }
+}
+
+/// 규칙 "쪽 되돌림": 저장된 두 줄 사이에서 쪽이 바뀌는가. 파일에는 쪽이 어디서 바뀌는지 적혀 있지 않아 줄의 자리로 안다.
+///
+/// 위로 돌아가면 새 쪽이다. 높이가 같으면 그림 양옆으로 나뉜 줄(앞줄의 오른쪽)이거나 줄 간격이 없어 겹친 줄이 아닌 한 새 쪽이다. 다만 한 문단 안에서는 쪽 중간에 같은 높이로 겹친 줄이 있어서, 둘 다 쪽의 맨 위일 때만 새 쪽이다.
+fn turns_page(above: &Line, below: &Line, ours: HwpUnit, same_paragraph: bool) -> bool {
+    let level = below.top == above.top && !is_beside(above, below) && ours > HwpUnit::ZERO;
+    below.top < above.top || level && (!same_paragraph || below.top == HwpUnit::ZERO)
+}
+
+/// 앞줄이 끝나는 곳보다 오른쪽에 놓인 줄인가. 왼쪽 끝만 견주면 들여 쓴 문단을 옆에 놓인 것으로 잘못 알고, 너비가 0으로 적힌 줄은 끝나는 곳이 곧 왼쪽 끝이다.
+fn is_beside(above: &Line, below: &Line) -> bool {
+    below.left > above.left && below.left >= above.left + above.width
 }
 
 /// 앞줄의 위쪽 끝에서 다음 줄의 위쪽 끝까지, 우리 계산으로
