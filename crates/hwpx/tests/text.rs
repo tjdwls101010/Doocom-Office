@@ -1,0 +1,434 @@
+//! 글자 문서의 읽기와 쓰기. 기대값은 손으로 쓴 XML이다.
+
+#![allow(clippy::unwrap_used)]
+
+use doocom_geom::unit::HwpUnit;
+use doocom_hwpx::{Opened, ReadError, read, write};
+use doocom_model::{
+    document::Document,
+    paragraph::{ControlKind, Inline, Paragraph},
+    position::ParagraphPath,
+    save::SaveReport,
+    stored_layout::{Line, SettledLayout},
+    style::{BreakUnit, CharShapeId, LineSpacing, Script},
+};
+use std::{
+    io::{Cursor, Read, Write},
+    sync::Arc,
+};
+
+const HEADER: &str = r##"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?><hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" version="1.5" secCnt="1"><hh:refList><hh:fontfaces itemCnt="2"><hh:fontface lang="HANGUL" fontCnt="2"><hh:font id="0" face="함초롬돋움" type="TTF" isEmbedded="0"/><hh:font id="1" face="함초롬바탕" type="TTF" isEmbedded="0"/></hh:fontface><hh:fontface lang="LATIN" fontCnt="1"><hh:font id="0" face="Arial" type="TTF" isEmbedded="0"/></hh:fontface></hh:fontfaces><hh:charProperties itemCnt="2"><hh:charPr id="0" height="1000" textColor="#000000"><hh:fontRef hangul="1" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/><hh:ratio hangul="100" latin="90" hanja="100" japanese="100" other="100" symbol="100" user="100"/><hh:spacing hangul="-5" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/><hh:relSz hangul="100" latin="100" hanja="100" japanese="100" other="100" symbol="100" user="100"/><hh:offset hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/></hh:charPr><hh:charPr id="1" height="1600" textColor="#FF8000"><hh:fontRef hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/><hh:bold/></hh:charPr></hh:charProperties><hh:paraProperties itemCnt="2"><hh:paraPr id="0" condense="0"><hh:align horizontal="JUSTIFY" vertical="BASELINE"/><hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="KEEP_WORD"/><hp:switch><hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/HwpUnitChar"><hh:margin><hc:intent value="-1000" unit="HWPUNIT"/><hc:left value="1500" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="0" unit="HWPUNIT"/><hc:next value="0" unit="HWPUNIT"/></hh:margin><hh:lineSpacing type="PERCENT" value="160" unit="HWPUNIT"/></hp:case><hp:default><hh:margin><hc:intent value="-2000" unit="HWPUNIT"/><hc:left value="3000" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="0" unit="HWPUNIT"/><hc:next value="0" unit="HWPUNIT"/></hh:margin><hh:lineSpacing type="PERCENT" value="160" unit="HWPUNIT"/></hp:default></hp:switch></hh:paraPr><hh:paraPr id="1" condense="20"><hh:align horizontal="CENTER" vertical="BASELINE"/><hh:breakSetting breakNonLatinWord="BREAK_WORD"/><hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="500" unit="HWPUNIT"/><hc:next value="0" unit="HWPUNIT"/></hh:margin><hh:lineSpacing type="FIXED" value="1800" unit="HWPUNIT"/></hh:paraPr></hh:paraProperties></hh:refList></hh:head>"##;
+
+const SECTION_OPEN: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?><hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">"#;
+const SECTION_CLOSE: &str = "</hs:sec>";
+/// 구역 정보(8칸), 단 정보(8칸), 글, 탭(8칸), 줄 나눔, 묶음 빈칸이 든 첫 문단. 둘째 줄은 "다"에서 시작한다: 8 + 8 + 2 = 18
+const FIRST: &str = r#"<hp:p id="7" paraPrIDRef="0" styleIDRef="3" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:secPr id=""><hp:pagePr landscape="WIDELY" width="59528" height="84186" gutterType="LEFT_ONLY"><hp:margin header="4252" footer="4251" gutter="0" left="8504" right="8503" top="5668" bottom="4250"/></hp:pagePr></hp:secPr><hp:ctrl><hp:colPr id="" type="NEWSPAPER" colCount="1"/></hp:ctrl></hp:run><hp:run charPrIDRef="0"><hp:t>가나다&amp;</hp:t></hp:run><hp:run charPrIDRef="1"><hp:t><hp:tab width="4000" leader="3" type="1"/>라<hp:lineBreak/>마<hp:nbSpace/>바</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42520" flags="393216"/><hp:lineseg textpos="18" vertpos="1600" vertsize="1600" textheight="1600" baseline="1360" spacing="960" horzpos="0" horzsize="42520" flags="393216"/></hp:linesegarray></hp:p>"#;
+const SECOND: &str = r#"<hp:p  id='8'  paraPrIDRef="1" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0" vendor="x"><hp:run charPrIDRef="0"><hp:t>둘째 문단</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="4160" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42520" flags="393216"/></hp:linesegarray></hp:p>"#;
+const THIRD: &str = r#"<hp:p id="9" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>앞</hp:t><hp:tbl id="55" rowCnt="1"><hp:tr><hp:tc><hp:subList><hp:p id="0"><hp:run charPrIDRef="0"><hp:t>칸 &lt;1&gt;</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tr></hp:tbl><hp:t>뒤</hp:t></hp:run></hp:p>"#;
+
+fn package(section: &str) -> Vec<u8> {
+    package_with(section, &[])
+}
+
+fn package_with(section: &str, extra: &[(&str, &str)]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let deflated = zip::write::SimpleFileOptions::default();
+    for (name, body, options) in [
+        ("mimetype", "application/hwp+zip", stored),
+        ("version.xml", "<v/>", deflated),
+        ("Contents/header.xml", HEADER, deflated),
+        ("Contents/section0.xml", section, deflated),
+        ("Preview/PrvText.txt", "미리보기", deflated),
+        ("Contents/content.hpf", CONTENT, deflated),
+        ("Unknown/thing.bin", "?", deflated),
+    ]
+    .into_iter()
+    .chain(extra.iter().map(|(name, body)| (*name, *body, deflated)))
+    {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(body.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+const CONTENT: &str = r#"<opf:package xmlns:opf="http://www.idpf.org/2007/opf/"><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/><opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/></opf:manifest><opf:spine><opf:itemref idref="header"/><opf:itemref idref="section0"/></opf:spine></opf:package>"#;
+
+fn section(paragraphs: &[&str]) -> String {
+    format!("{SECTION_OPEN}{}{SECTION_CLOSE}", paragraphs.concat())
+}
+
+fn open(paragraphs: &[&str]) -> Opened {
+    read(&package(&section(paragraphs))).unwrap()
+}
+
+/// 파일에 있던 줄 배치를 그대로 다시 적는다.
+fn stored_lines(opened: &Opened) -> SettledLayout {
+    let mut settled = SettledLayout::default();
+    for (path, paragraph) in opened.document.paragraphs() {
+        if let Some(lines) = paragraph
+            .source
+            .and_then(|token| opened.stored_layout.lines.get(&token))
+        {
+            settled.lines.insert(path, lines.clone());
+        }
+    }
+    settled
+}
+
+fn save(opened: &Opened, document: &Document, settled: &SettledLayout) -> (Vec<u8>, SaveReport) {
+    write(document, settled, &opened.source, &opened.inventory).unwrap()
+}
+
+fn part(file: &[u8], name: &str) -> String {
+    let mut text = String::new();
+    zip::ZipArchive::new(Cursor::new(file))
+        .unwrap()
+        .by_name(name)
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    text
+}
+
+fn paragraph(document: &Document, index: usize) -> &Paragraph {
+    &document.sections[0].paragraphs[index]
+}
+
+fn edit(document: &mut Document, index: usize, change: impl FnOnce(&mut Paragraph)) {
+    let section = Arc::make_mut(&mut document.sections[0]);
+    change(Arc::make_mut(&mut section.paragraphs[index]));
+}
+
+fn path(paragraph: usize) -> ParagraphPath {
+    ParagraphPath { section: 0, paragraph }
+}
+
+#[test]
+fn 글과_컨트롤과_모양을_읽는다() {
+    let opened = open(&[FIRST, SECOND, THIRD]);
+    let first = paragraph(&opened.document, 0);
+    assert_eq!(first.plain_text(), "가나다&\t라\n마\u{a0}바");
+    let kinds: Vec<Option<ControlKind>> = first
+        .inlines()
+        .iter()
+        .map(|inline| match inline {
+            Inline::Control(control) => Some(control.kind),
+            Inline::Tab(tab) => {
+                assert_eq!((tab.width, tab.leader, tab.kind), (HwpUnit(4000), 3, 1));
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [Some(ControlKind::SectionStart), Some(ControlKind::Columns), None]
+    );
+    assert_eq!((first.shape_at(5), first.shape_at(6)), (CharShapeId(0), CharShapeId(1)));
+    assert_eq!(first.style.0, 3);
+    assert!(paragraph(&opened.document, 1).breaks.page);
+    assert_eq!(paragraph(&opened.document, 2).plain_text(), "앞뒤");
+
+    let page = opened.document.sections[0].page;
+    assert_eq!((page.width.0, page.height.0), (59528, 84186));
+    assert_eq!(
+        (page.left.0, page.right.0, page.top.0, page.bottom.0),
+        (8504, 8503, 5668, 4250)
+    );
+    assert_eq!((page.header.0, page.footer.0), (4252, 4251));
+}
+
+#[test]
+fn 모양_표를_읽는다() {
+    let styles = open(&[FIRST]).document.styles;
+    assert_eq!(styles.fonts[Script::Hangul][1].name, "함초롬바탕");
+    let plain = &styles.char_shapes[0];
+    assert_eq!(
+        (plain.size, plain.font[Script::Hangul], plain.ratio[Script::Latin]),
+        (HwpUnit(1000), 1, 90)
+    );
+    assert_eq!((plain.spacing[Script::Hangul], plain.bold), (-5, false));
+    let title = &styles.char_shapes[1];
+    assert_eq!((title.bold, title.color.red, title.color.green), (true, 255, 128));
+    // 적혀 있지 않은 값은 100%, 0이다.
+    assert_eq!(
+        (title.ratio[Script::Hangul], title.relative_size[Script::User]),
+        (100, 100)
+    );
+
+    let body = &styles.para_shapes[0];
+    assert_eq!(
+        (body.indent, body.margin_left),
+        (HwpUnit(-1000), HwpUnit(1500)),
+        "HwpUnitChar 갈래의 값이 실제 길이다"
+    );
+    assert_eq!(
+        (body.line_spacing, body.hangul_break),
+        (LineSpacing::Percent(160), BreakUnit::Character)
+    );
+    // 갈래가 없으면 길이가 두 배로 적혀 있다. 한글이 저장한 문서의 줄 위치로 확인했다.
+    let centered = &styles.para_shapes[1];
+    assert_eq!((centered.condense, centered.hangul_break), (20, BreakUnit::Word));
+    assert_eq!(centered.line_spacing, LineSpacing::Fixed(HwpUnit(900)));
+    assert_eq!(centered.space_before, HwpUnit(250));
+}
+
+#[test]
+fn 저장된_줄의_위치를_글자_자리로_바꾼다() {
+    let opened = open(&[FIRST, SECOND]);
+    let token = paragraph(&opened.document, 0).source.unwrap();
+    let lines = &opened.stored_layout.lines[&token];
+    // 구역 정보와 단 정보가 한 자리씩이므로 "다"는 4번째 자리다.
+    assert_eq!(lines.iter().map(|line| line.start).collect::<Vec<_>>(), [0, 4]);
+    let expected = Line {
+        start: 4,
+        top: HwpUnit(1600),
+        height: HwpUnit(1600),
+        text_height: HwpUnit(1600),
+        baseline: HwpUnit(1360),
+        spacing: HwpUnit(960),
+        left: HwpUnit(0),
+        width: HwpUnit(42520),
+        flags: 393216,
+    };
+    assert_eq!(lines[1], expected);
+    assert_eq!(opened.stored_layout.opened, opened.document);
+}
+
+#[test]
+fn 변경_추적_표시는_줄_위치에서_자리를_차지하지_않는다() {
+    let marked = r#"<hp:p id="1" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>가<hp:insertBegin Id="1" TcId="1"/>나다<hp:insertEnd Id="1" TcId="1" paraend="0"/>라</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0"/><hp:lineseg textpos="3"/></hp:linesegarray></hp:p>"#;
+    let opened = open(&[marked]);
+    let p = paragraph(&opened.document, 0);
+    assert_eq!((p.len(), p.plain_text().as_str()), (6, "가나다라"));
+    let lines = &opened.stored_layout.lines[&p.source.unwrap()];
+    // 표시와 글자가 같은 위치에 있으면 줄은 표시 뒤의 글자가 아니라 표시부터 시작한다.
+    assert_eq!(lines[1].start, 4);
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| {
+        p.insert_text(6, "마", None);
+    });
+    let (saved, report) = save(&opened, &document, &stored_lines(&opened));
+    let xml = part(&saved, "Contents/section0.xml");
+    assert_eq!(
+        xml,
+        section(&[&marked
+            .replace("라<", "라마<")
+            .replace(r#"<hp:lineseg textpos="0"/>"#, ZERO_LINE)
+            .replace(
+                r#"<hp:lineseg textpos="3"/>"#,
+                &ZERO_LINE.replace(r#"textpos="0""#, r#"textpos="3""#)
+            )])
+    );
+    assert!(report.lost.is_empty());
+}
+
+const ZERO_LINE: &str = r#"<hp:lineseg textpos="0" vertpos="0" vertsize="0" textheight="0" baseline="0" spacing="0" horzpos="0" horzsize="0" flags="0"/>"#;
+
+#[test]
+fn 옮길_수_없는_run_속성은_잃었다고_말한다() {
+    let tracked = SECOND.replace(
+        r#"<hp:run charPrIDRef="0">"#,
+        r#"<hp:run charPrIDRef="0" charTcId="4">"#,
+    );
+    let opened = open(&[&tracked]);
+    let (_, untouched) = save(&opened, &opened.document, &stored_lines(&opened));
+    assert!(untouched.lost.is_empty());
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| {
+        p.insert_text(0, "a", None);
+    });
+    let (_, report) = save(&opened, &document, &stored_lines(&opened));
+    assert!(report.lost[0].contains("charTcId"), "{report:?}");
+}
+
+#[test]
+fn 글자_경계가_아닌_줄은_통째로_버린다() {
+    let broken = FIRST.replace(r#"textpos="18""#, r#"textpos="12""#);
+    let opened = open(&[&broken]);
+    assert!(opened.stored_layout.lines.is_empty());
+}
+
+#[test]
+fn 고치지_않고_저장하면_모든_파트가_같다() {
+    let original = package(&section(&[FIRST, SECOND, THIRD]));
+    let opened = read(&original).unwrap();
+    let (saved, report) = save(&opened, &opened.document, &stored_lines(&opened));
+    assert_eq!(saved, original);
+    assert_eq!(
+        (report.rewritten.len(), report.lost.len(), report.removed.len()),
+        (0, 0, 0)
+    );
+}
+
+#[test]
+fn 문단_사이의_빈칸도_그대로_둔다() {
+    let spaced = format!("{SECTION_OPEN}\n  {FIRST}\n  {SECOND}\n{THIRD}\n{SECTION_CLOSE}");
+    let original = package(&spaced);
+    let opened = read(&original).unwrap();
+    assert_eq!(save(&opened, &opened.document, &stored_lines(&opened)).0, original);
+}
+
+#[test]
+fn 바이트_순서_표시로_시작해도_자리가_밀리지_않는다() {
+    let opened = read(&package(&format!("\u{feff}{}", section(&[SECOND, THIRD])))).unwrap();
+    let mut document = opened.document.clone();
+    edit(&mut document, 1, |p| {
+        p.insert_text(1, "!", None);
+    });
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    let expected = section(&[SECOND, &THIRD.replace("앞<", "앞!<")]);
+    assert_eq!(part(&saved, "Contents/section0.xml"), format!("\u{feff}{expected}"));
+}
+
+#[test]
+fn 고친_문단만_바뀐다() {
+    let opened = open(&[FIRST, SECOND, THIRD]);
+    let mut document = opened.document.clone();
+    edit(&mut document, 1, |p| {
+        p.insert_text(2, "<새>", None);
+    });
+    let mut settled = stored_lines(&opened);
+    let line = Line {
+        width: HwpUnit(42520),
+        height: HwpUnit(1000),
+        ..Line::default()
+    };
+    settled.lines.insert(path(1), [line, Line { start: 5, ..line }].into());
+    let (saved, report) = save(&opened, &document, &settled);
+
+    let expected = r#"<hp:p  id='8'  paraPrIDRef="1" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0" vendor="x"><hp:run charPrIDRef="0"><hp:t>둘째&lt;새&gt; 문단</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="0" baseline="0" spacing="0" horzpos="0" horzsize="42520" flags="0"/><hp:lineseg textpos="5" vertpos="0" vertsize="1000" textheight="0" baseline="0" spacing="0" horzpos="0" horzsize="42520" flags="0"/></hp:linesegarray></hp:p>"#;
+    assert_eq!(
+        part(&saved, "Contents/section0.xml"),
+        section(&[FIRST, expected, THIRD])
+    );
+    assert_eq!(report.rewritten.len(), 1);
+    assert_eq!(part(&saved, "Unknown/thing.bin"), "?");
+}
+
+#[test]
+fn 고친_문단의_컨트롤과_탭과_모양이_남는다() {
+    let opened = open(&[FIRST, SECOND, THIRD]);
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| {
+        p.insert_text(5, "!", None);
+    });
+    edit(&mut document, 2, |p| {
+        p.insert_text(1, "!", None);
+    });
+    let mut settled = stored_lines(&opened);
+    settled.lines.remove(&path(2));
+    let (saved, report) = save(&opened, &document, &settled);
+    let xml = part(&saved, "Contents/section0.xml");
+    // 고친 글자 말고는 원본과 같다. 나뉘어 있던 같은 모양의 run은 하나로 합쳐진다.
+    let first = FIRST.replace(r#"</hp:run><hp:run charPrIDRef="0"><hp:t>가나다"#, "<hp:t>가나다!");
+    let third = THIRD.replace("앞<", "앞!<");
+    assert_eq!(xml, section(&[&first, SECOND, &third]));
+    assert!(report.lost.is_empty(), "{report:?}");
+}
+
+#[test]
+fn 줄의_자리만_달라지면_글은_원본_바이트_그대로다() {
+    let opened = open(&[FIRST, SECOND]);
+    let mut settled = stored_lines(&opened);
+    let mut moved = settled.lines[&path(1)].to_vec();
+    moved[0].top = HwpUnit(5760);
+    settled.lines.insert(path(1), moved.into());
+    let (saved, _) = save(&opened, &opened.document, &settled);
+    let expected = SECOND.replace(r#"vertpos="4160""#, r#"vertpos="5760""#);
+    assert_eq!(part(&saved, "Contents/section0.xml"), section(&[FIRST, &expected]));
+}
+
+#[test]
+fn 문단을_나누고_지운_결과를_다시_읽으면_같다() {
+    let opened = open(&[FIRST, SECOND, THIRD]);
+    let mut document = opened.document.clone();
+    let body = Arc::make_mut(&mut document.sections[0]);
+    let mut head = Paragraph::clone(&body.paragraphs[1]);
+    let tail = head.split_off(3);
+    body.paragraphs.splice(1..3, [Arc::new(head), Arc::new(tail)]);
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+
+    let again = read(&saved).unwrap().document;
+    let texts: Vec<String> = again.sections[0].paragraphs.iter().map(|p| p.plain_text()).collect();
+    assert_eq!(texts, ["가나다&\t라\n마\u{a0}바", "둘째 ", "문단"]);
+    assert_eq!(paragraph(&again, 2).para_shape, paragraph(&document, 1).para_shape);
+    assert!(!paragraph(&again, 2).breaks.page);
+    // 표가 든 문단을 지운 것은 사용자가 한 일이라 손실이 아니다.
+    assert_eq!(report.removed.len(), 1);
+    assert!(report.lost.is_empty());
+}
+
+#[test]
+fn 한글_문서가_아니면_이유를_말한다() {
+    assert!(matches!(read(b"PK garbage"), Err(ReadError::Damaged(_))));
+    let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
+    zip.start_file("a.txt", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    assert!(matches!(
+        read(&zip.finish().unwrap().into_inner()),
+        Err(ReadError::NotHwpx)
+    ));
+    assert!(matches!(
+        read(&package("<hs:sec><hp:p></hs:sec>")),
+        Err(ReadError::Damaged(_))
+    ));
+}
+
+#[test]
+fn 돌려_쓰는_용지는_너비와_높이가_바뀐다() {
+    let turned = FIRST.replace("WIDELY", "NARROWLY");
+    let page = open(&[&turned]).document.sections[0].page;
+    assert_eq!((page.width.0, page.height.0), (84186, 59528));
+}
+
+#[test]
+fn 암호_문서는_손상과_구별해서_알린다() {
+    let manifest = "<odf:manifest><odf:encryption-data/></odf:manifest>";
+    let file = package_with(&section(&[FIRST]), &[("META-INF/manifest.xml", manifest)]);
+    assert!(matches!(read(&file), Err(ReadError::Encrypted)));
+}
+
+#[test]
+fn 순서가_어긋난_줄은_통째로_버린다() {
+    let line = |at: usize| format!(r#"<hp:lineseg textpos="{at}"/>"#);
+    let stored = |lines: String| {
+        let text = SECOND
+            .replace("<hp:linesegarray>", "<hp:x>")
+            .replace("</hp:linesegarray>", "</hp:x>");
+        let body = format!("<hp:linesegarray>{lines}</hp:linesegarray></hp:p>");
+        !open(&[&text.replace("</hp:p>", &body)]).stored_layout.lines.is_empty()
+    };
+    assert!(stored(line(0) + &line(2) + &line(4)));
+    assert!(!stored(line(0) + &line(4) + &line(2)));
+    assert!(!stored(line(2)), "첫 줄은 문단 처음에서 시작해야 한다");
+    assert!(!stored(String::new()));
+}
+
+#[test]
+fn 고친_문단에서_모르는_자식도_남는다() {
+    let extended = SECOND.replace(
+        "<hp:linesegarray>",
+        r#"<vendor:note a='1'>x</vendor:note><hp:linesegarray>"#,
+    );
+    let opened = open(&[&extended]);
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| {
+        p.insert_text(0, "a", None);
+    });
+    let (saved, _) = save(&opened, &document, &stored_lines(&opened));
+    assert_eq!(
+        part(&saved, "Contents/section0.xml"),
+        section(&[&extended.replace("둘째", "a둘째")])
+    );
+}
+
+#[test]
+fn 끝없이_중첩된_파일은_손상으로_알린다() {
+    let deep = format!(
+        "{}{}",
+        "<hp:p><hp:run>".repeat(100_000),
+        "</hp:run></hp:p>".repeat(100_000)
+    );
+    assert!(matches!(read(&package(&section(&[&deep]))), Err(ReadError::Damaged(_))));
+}
