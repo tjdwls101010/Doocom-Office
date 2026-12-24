@@ -33,7 +33,7 @@ fn open() -> Opened {
     std::fs::copy("../../tests/fixtures/typing.hwpx", &path).unwrap();
     let name = CString::new(path.to_str().unwrap()).unwrap();
     let mut reason = std::ptr::null_mut();
-    let session = unsafe { doocom_open(name.as_ptr(), &raw mut reason) };
+    let session = unsafe { doocom_open(name.as_ptr(), std::ptr::null(), &raw mut reason, std::ptr::null_mut()) };
     assert!(!session.is_null());
     Opened {
         session,

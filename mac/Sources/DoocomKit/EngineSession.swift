@@ -8,6 +8,11 @@ public struct EngineError: LocalizedError {
     public var errorDescription: String? { reason }
 }
 
+/// 암호를 받아 다시 열면 열릴 수 있다.
+public struct PasswordNeeded: Error {
+    public let reason: String
+}
+
 /// 쪽 위의 네모. 좌표는 쪽의 왼쪽 위에서 잰 포인트다.
 public struct PagePlace: Equatable, Sendable {
     public let page: Int
@@ -47,10 +52,14 @@ public enum Motion {
 public final class EngineSession {
     private let raw: OpaquePointer
 
-    public init(opening url: URL) throws {
+    /// 암호가 없거나 틀렸으면 `PasswordNeeded`를 던진다.
+    public init(opening url: URL, password: String? = nil) throws {
         var error: UnsafeMutablePointer<CChar>?
-        guard let raw = doocom_open(url.path, &error) else {
-            throw EngineError(reason: takeString(error) ?? "문서를 열지 못했다")
+        var needsPassword = false
+        guard let raw = doocom_open(url.path, password, &error, &needsPassword) else {
+            let reason = takeString(error) ?? "문서를 열지 못했다"
+            if needsPassword { throw PasswordNeeded(reason: reason) }
+            throw EngineError(reason: reason)
         }
         self.raw = raw
     }

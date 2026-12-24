@@ -2,7 +2,7 @@ use crate::{
     ReadError, WriteError, blank,
     header::{self, ResourceNames},
     information,
-    package::{Package, TEXT_LIMIT},
+    package::{PREVIEW_IMAGE, Package, TEXT_LIMIT},
     paragraph::{self, InlineSource, InlineSources, ListSource, OpenSpans, ParagraphSource, Reading},
     xml::{ELEMENT_LIMIT, Element, Writer, has_undeclared_prefix, parse},
 };
@@ -12,6 +12,7 @@ use doocom_model::{
     information::Information,
     paragraph::{Control, DEEPEST, Inline, List, ListRole, Paragraph},
     position::{ParagraphPath, Position},
+    protection::{Password, Protection},
     resource::{Resource, ResourceData},
     save::{self, CONTROL, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
@@ -26,7 +27,6 @@ use std::{
 
 const HEADER: &str = "Contents/header.xml";
 const CONTENT: &str = "Contents/content.hpf";
-const MANIFEST: &str = "META-INF/manifest.xml";
 const PREVIEW: &str = "Preview/PrvText.txt";
 /// 내용이 아니라 형식의 뼈대인 파트. 미리보기는 본문에서 만들어진다.
 const FRAMEWORK: [&str; 7] = [
@@ -86,14 +86,16 @@ struct SectionSource {
 }
 
 pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
-    let package = Package::open(bytes)?;
+    read_with(bytes, None)
+}
+
+/// 암호 문서는 `password`로 푼다. 암호가 없는 문서면 쓰지 않는다.
+pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, ReadError> {
+    let package = Package::open(bytes, password)?;
     if !package.has(HEADER) {
         return Err(ReadError::NotHwpx);
     }
     let (mut size, mut elements) = (TEXT_LIMIT, ELEMENT_LIMIT);
-    if package.has(MANIFEST) && package.read_text(MANIFEST, &mut size)?.contains("encryption-data") {
-        return Err(ReadError::Encrypted);
-    }
     let content = parse(CONTENT, &package.read_text(CONTENT, &mut size)?, &mut elements)?;
     let mut tokens = SourceTokens::new();
     let (names, resources, files) = resources(&package, &content, &mut tokens);
@@ -122,6 +124,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         styles: styles.clone(),
         resources: resources.clone(),
         information: information.clone(),
+        protection: package.protection.clone(),
     };
     let mut lines = HashMap::new();
     let mut source = Source {
@@ -457,9 +460,10 @@ fn write_over(
     if preview != source.preview && source.package.has(PREVIEW) {
         changed.push((PREVIEW.to_owned(), preview.into_bytes()));
     }
-    let bytes = source.package.with(&changed)?;
+    let bytes = source.package.with(&changed, &document.protection)?;
     if let Some(inventory) = inventory {
-        check_inventory(&bytes, inventory, &mut report)?;
+        let hidden = source.package.protection == Protection::None && document.protection != Protection::None;
+        check_inventory(&bytes, &document.protection, inventory, hidden, &mut report)?;
     }
     Ok((bytes, report))
 }
@@ -797,9 +801,22 @@ fn tokens(paragraph: &Paragraph) -> Vec<SourceToken> {
 }
 
 /// 읽을 때 적어 둔 목록과 저장한 결과를 대조한다. 쓰는 쪽이 스스로 센 것을 믿지 않고 결과를 다시 읽는다.
-fn check_inventory(bytes: &[u8], inventory: &Inventory, report: &mut SaveReport) -> Result<(), WriteError> {
-    let saved = read(bytes).map_err(|error| WriteError::Package(format!("저장한 결과를 다시 읽지 못했다: {error}")))?;
-    for (item, count) in &inventory.items {
+/// `hidden`이면 암호를 걸면서 미리보기 그림을 뺐다.
+fn check_inventory(
+    bytes: &[u8],
+    protection: &Protection,
+    inventory: &Inventory,
+    hidden: bool,
+    report: &mut SaveReport,
+) -> Result<(), WriteError> {
+    let saved = read_with(bytes, protection.password())
+        .map_err(|error| WriteError::Package(format!("저장한 결과를 다시 읽지 못했다: {error}")))?;
+    let preview = format!("파트 {PREVIEW_IMAGE}");
+    let expected = inventory
+        .items
+        .iter()
+        .filter(|(item, _)| !(hidden && item.starts_with(&preview)));
+    for (item, count) in expected {
         let kept = saved.inventory.items.get(item).copied().unwrap_or(0);
         let removed = item
             .strip_prefix("컨트롤 ")

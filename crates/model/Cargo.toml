@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 doocom-geom.workspace = true
+zeroize = "1"
 
 [lints]
 workspace = true

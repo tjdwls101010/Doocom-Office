@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use doocom_engine::{OpenError, SaveError, Session};
+use doocom_engine::{OpenError, Password, SaveError, Session};
 use serde_json::json;
 use std::io::{Cursor, Write};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
@@ -15,7 +15,7 @@ fn on_disk() -> (TempDir, PathBuf, Session) {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("보고서.hwpx");
     fs::write(&path, sample_bytes()).unwrap();
-    let mut session = Session::open(&path, fonts()).unwrap();
+    let mut session = Session::open(&path, None, fonts()).unwrap();
     session
         .run("text.insert", json!({ "at": "s1/p2", "text": "새 글" }))
         .unwrap();
@@ -39,7 +39,7 @@ fn names(folder: &TempDir) -> Vec<String> {
 }
 
 fn second_paragraph(path: &std::path::Path) -> String {
-    texts(&Session::open(path, fonts()).unwrap())[1].clone()
+    texts(&Session::open(path, None, fonts()).unwrap())[1].clone()
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn interrupted_saves(folder: &std::path::Path, name: &str) -> usize {
             folder.join("원본.hwpx")
         };
         fs::write(&opened, sample_bytes()).unwrap();
-        let mut session = Session::open(&opened, fonts()).unwrap();
+        let mut session = Session::open(&opened, None, fonts()).unwrap();
         let params = json!({ "at": "s1/p2", "text": "우리 글" });
         session.run("text.insert", params).unwrap();
         let theirs = format!("다른 프로그램의 내용 {round}");
@@ -164,7 +164,7 @@ fn 맞바꾸기를_모르는_파일_시스템에서도_내용이_남는다() {
         let folder = tempfile::tempdir_in(folder.path()).unwrap();
         let path = folder.path().join(name);
         fs::write(&path, sample_bytes()).unwrap();
-        let mut session = Session::open(&path, fonts()).unwrap();
+        let mut session = Session::open(&path, None, fonts()).unwrap();
         let params = json!({ "at": "s1/p2", "text": "!" });
         session.run("text.insert", params).unwrap();
         session.save(false).unwrap();
@@ -220,7 +220,7 @@ fn 링크를_저장하면_링크가_가리키는_파일이_바뀐다() {
     let (folder, path, _) = on_disk();
     let link = folder.path().join("바로가기.hwpx");
     std::os::unix::fs::symlink(&path, &link).unwrap();
-    let mut session = Session::open(&link, fonts()).unwrap();
+    let mut session = Session::open(&link, None, fonts()).unwrap();
     session
         .run("text.insert", json!({ "at": "s1/p2", "text": "!" }))
         .unwrap();
@@ -236,7 +236,7 @@ fn 잃는_것이_있으면_알리고_멈춘다() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("a.hwpx");
     fs::write(&path, hwpx(&[("<hp:t>가</hp:t>", &[]), (body, &[])])).unwrap();
-    let mut session = Session::open(&path, fonts()).unwrap();
+    let mut session = Session::open(&path, None, fonts()).unwrap();
     session
         .run("text.insert", json!({ "at": "s1/p2", "text": "!" }))
         .unwrap();
@@ -308,7 +308,7 @@ fn 형광펜_가운데서_문단을_나눠도_저장된다() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("형광펜.hwp");
     session.save_as(&path, false, false).unwrap();
-    let saved = Session::open(&path, fonts()).unwrap();
+    let saved = Session::open(&path, None, fonts()).unwrap();
     assert_eq!(texts(&saved), ["가나", "다라"]);
     // 파일은 영역을 문단마다 적으므로 한 쌍이 두 쌍이 된다: 가[나] / [다]라
     let marks = saved
@@ -450,4 +450,36 @@ fn 고쳐서_저장한_문서를_다시_열어도_줄의_자리가_같다() {
         let mut again = Session::from_bytes(&bytes, fonts()).unwrap();
         assert_eq!(tops(&mut session), tops(&mut again), "{at}");
     }
+}
+
+#[test]
+fn 암호를_걸면_저장한_파일에_걸리고_되돌릴_수_있다() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("암호.hwpx");
+    let mut session = sample();
+    for refused in ["", "한글", "a\n"] {
+        assert!(
+            session.set_password(Some(Password::new(refused))).is_err(),
+            "{refused:?}"
+        );
+    }
+    let password = Password::new("abc 123!");
+    session.set_password(Some(password.clone())).unwrap();
+    assert!(session.is_modified());
+    session.save_as(&path, false, false).unwrap();
+    assert!(matches!(Session::open(&path, None, fonts()), Err(OpenError::Encrypted)));
+    let wrong = Password::new("abc");
+    assert!(matches!(
+        Session::open(&path, Some(&wrong), fonts()),
+        Err(OpenError::WrongPassword)
+    ));
+    let mut again = Session::open(&path, Some(&password), fonts()).unwrap();
+    assert_eq!(texts(&again), texts(&session));
+
+    // 암호를 푸는 것도 명령 하나라서 되돌리면 다시 걸린다.
+    again.set_password(None).unwrap();
+    assert!(again.undo() && !again.is_modified());
+    again.set_password(None).unwrap();
+    again.save(false).unwrap();
+    assert!(Session::open(&path, None, fonts()).is_ok());
 }

@@ -1,6 +1,6 @@
 use crate::{
     ReadError, WriteError, blank,
-    container::{Container, Stream},
+    container::{Container, PREVIEWS, Stream},
     docinfo::{self, Binary},
     information,
     paragraph::{self, HEADER_LENGTH, InlineSource, InlineSources, ParagraphSource, Reading, Rewriting, TabRests},
@@ -13,6 +13,7 @@ use doocom_model::{
     information::Information,
     paragraph::{Control, ControlKind, DEEPEST, Inline, Paragraph},
     position::{ParagraphPath, Position},
+    protection::{Password, Protection},
     resource::{Resource, ResourceData},
     save::{self, CONTROL, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
@@ -82,7 +83,12 @@ struct SectionSource {
 }
 
 pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
-    let container = Container::open(bytes)?;
+    read_with(bytes, None)
+}
+
+/// 암호 문서는 `password`로 푼다. 암호가 없는 문서면 쓰지 않는다.
+pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, ReadError> {
+    let container = Container::open(bytes, password)?;
     let mut limit = PIECE_LIMIT;
     let info = container.read(&[DOC_INFO.into()])?;
     let info = info.first().map_or(&[][..], |stream| &stream.bytes);
@@ -93,7 +99,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         return Err(ReadError::Damaged("구역이 없다".into()));
     }
     let names: Vec<String> = (0..info.sections)
-        .map(|index| format!("/BodyText/Section{index}"))
+        .map(|index| format!("{}/Section{index}", container.section_folder()))
         .collect();
     let streams = container.read(&names)?;
 
@@ -201,6 +207,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         styles: source.styles.clone(),
         resources,
         information,
+        protection: source.container.protection.clone(),
     };
     source.preview = save::preview(&document);
     Ok(Opened {
@@ -464,7 +471,9 @@ fn write_over(
     // 고친 문서에 옛 미리보기 글이 남으면 지운 내용이 파일에 남는다. 다른 스트림과 달리 압축하지 않는다.
     let preview = save::preview(document);
     let mut plain = vec![];
-    if preview != source.preview && source.container.names.iter().any(|name| name == PREVIEW) {
+    let has_preview = source.container.names.iter().any(|name| name == PREVIEW);
+    // 암호 문서에는 미리보기가 없으므로 암호를 풀 때 새로 적는다.
+    if (preview != source.preview && has_preview) || document.protection != source.container.protection {
         plain.push((PREVIEW, preview.encode_utf16().flat_map(u16::to_le_bytes).collect()));
     }
     if document.information != source.information {
@@ -472,9 +481,24 @@ fn write_over(
         plain.push((INFORMATION, information::rewrite(&original, &document.information)));
         report.rewritten.push("문서 정보".into());
     }
-    let bytes = source.container.with(&changed, &added, &plain)?;
+    let uncompressed = source
+        .binaries
+        .values()
+        .filter(|(_, compressed)| *compressed == Some(false));
+    let uncompressed: Vec<&str> = uncompressed.map(|(name, _)| &name[..]).collect();
+    let bytes = source
+        .container
+        .with(&changed, &added, &plain, &document.protection, &uncompressed)?;
     if let Some(inventory) = inventory.filter(|_| !changed.is_empty()) {
-        check_inventory(&bytes, inventory, broken_ranges, &mut report)?;
+        let hidden = source.container.protection == Protection::None && document.protection != Protection::None;
+        let hidden = if hidden { &PREVIEWS[..] } else { &[] };
+        check_inventory(
+            &bytes,
+            &document.protection,
+            inventory,
+            (broken_ranges, hidden),
+            &mut report,
+        )?;
     }
     Ok((bytes, report))
 }
@@ -758,11 +782,14 @@ fn tokens(paragraph: &Paragraph) -> Vec<SourceToken> {
 /// 읽을 때 적어 둔 목록과 저장한 결과를 대조한다. 쓰는 쪽이 스스로 센 것을 믿지 않고 결과를 다시 읽는다.
 fn check_inventory(
     bytes: &[u8],
+    protection: &Protection,
     inventory: &Inventory,
-    broken_ranges: usize,
+    // 한쪽 끝을 잃은 영역의 수와, 암호를 걸면서 뺀 미리보기
+    (broken_ranges, hidden): (usize, &[&str]),
     report: &mut SaveReport,
 ) -> Result<(), WriteError> {
-    let saved = read(bytes).map_err(|error| WriteError::Package(format!("저장한 결과를 다시 읽지 못했다: {error}")))?;
+    let saved = read_with(bytes, protection.password())
+        .map_err(|error| WriteError::Package(format!("저장한 결과를 다시 읽지 못했다: {error}")))?;
     let mut explained: BTreeMap<String, usize> = BTreeMap::new();
     for name in &report.removed {
         let item = if name == RANGE_NAME {
@@ -773,6 +800,7 @@ fn check_inventory(
         *explained.entry(item).or_default() += 1;
     }
     *explained.entry(RANGE_NAME.into()).or_default() += broken_ranges;
+    explained.extend(hidden.iter().map(|name| (format!("스트림 {name}"), 1)));
     for (item, count) in &inventory.items {
         let kept = saved.inventory.items.get(item).copied().unwrap_or(0);
         let missing = count.saturating_sub(kept + explained.get(item).copied().unwrap_or(0));

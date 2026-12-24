@@ -1,7 +1,7 @@
 enum CommandError { Unknown, BadParams, BadAddress, Refused, Internal }
 enum FileFormat { Hwp, Hwpx }
 enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
-enum OpenError { Io, NotHancom, Unsupported, Encrypted, Damaged }
+enum OpenError { Io, NotHancom, Unsupported, Encrypted, WrongPassword, UnknownEncryption, Damaged }
 enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, ReadOnly, Busy, WouldLose, Verification, NoPath }
 enum ScriptError { StaleRevision, Unsaved, Command }
 fn Address::at
@@ -19,6 +19,7 @@ fn Session::delete_forward
 fn Session::document
 fn Session::format
 fn Session::from_bytes
+fn Session::from_locked_bytes
 fn Session::is_modified
 fn Session::move_caret
 fn Session::move_to
@@ -34,6 +35,7 @@ fn Session::save_as
 fn Session::select_all
 fn Session::selection
 fn Session::set_composing
+fn Session::set_password
 fn Session::summary
 fn Session::text
 fn Session::to_bytes
@@ -48,6 +50,7 @@ struct Outcome { caret, changed }
 struct Script { rev, ops }
 struct ScriptOutcome { pages_before, pages_after, changed, unknown }
 struct Session
-struct Summary { format, rev, pages, sections, paragraphs, inside, characters, objects, warnings }
+struct Summary { format, rev, protection, pages, sections, paragraphs, inside, characters, objects, warnings }
 struct TextParagraph { at, page, text, editable }
 struct TextPart { rev, paragraphs, next }
+use doocom_model::protection::Password

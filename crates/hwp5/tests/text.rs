@@ -3,12 +3,13 @@
 #![allow(clippy::unwrap_used)]
 
 use doocom_geom::unit::HwpUnit;
-use doocom_hwp5::{Opened, ReadError, WriteError, read, write};
+use doocom_hwp5::{Opened, ReadError, WriteError, read, read_with, write};
 use doocom_model::{
     document::Document,
     information::{Information, Timestamp},
     paragraph::{ControlKind, Inline, ListRole, Paragraph, Tab},
     position::ParagraphPath,
+    protection::{Password, Protection},
     resource::ResourceData,
     save::SaveReport,
     stored_layout::{Line, SettledLayout},
@@ -282,6 +283,9 @@ fn package_with(flags: u32, info: Vec<u8>, sections: &[Vec<u8>]) -> Vec<u8> {
     let mut file_header = b"HWP Document File".to_vec();
     file_header.resize(32, 0);
     file_header.extend(words(&[0x0501_0001, flags]));
+    file_header.resize(44, 0);
+    // 암호 방식의 번호. 한글은 암호가 없어도 적는다.
+    file_header.push(4);
     file_header.resize(256, 0);
     let info = if flags & 1 == 0 { info } else { deflate(&info) };
     let mut file = cfb::CompoundFile::create(Cursor::new(vec![])).unwrap();
@@ -1055,7 +1059,6 @@ fn 열_수_없는_파일은_이유를_말한다() {
     let body = [deflate(&[first(), third()].concat())];
     let flagged = |flags| read(&package_with(flags, doc_info(1), &body));
     assert!(matches!(flagged(0b011), Err(ReadError::Encrypted)));
-    assert!(matches!(flagged(0b101), Err(ReadError::Distribution)));
     let mut other = cfb::CompoundFile::create(Cursor::new(vec![])).unwrap();
     other.create_stream("/WordDocument").unwrap().write_all(b"x").unwrap();
     other.flush().unwrap();
@@ -1809,4 +1812,272 @@ fn 문서_정보를_읽고_바뀐_것만_새로_적는다() {
     let (saved, report) = save(&opened, &document, &SettledLayout::default());
     assert_eq!((raw(&saved, name), report.lost), (set("더 긴 새 제목", ""), vec![]));
     assert_eq!(read(&saved).unwrap().document.information, document.information);
+}
+
+// 아래 세 값은 우리 코드가 아니라 파이썬 `cryptography`로 만들었다. 암호는 `abc123`이고, 앞의 둘은 한글 2024가 저장한 문서와 같은 꼴이다: 문서 속성 앞의 뜻 없는 256바이트, 내용 뒤의 CRC32와 길이, 암호문 뒤의 표시와 CRC32.
+const LOCKED_INFO: &str = "192f7ff5dd90662f979bc3de66a3e8f52e518990a78cf269ea66f573402cbd995c3bc1a54f92c50529da8b7d7fce4528c835bf933cff8adbe025ea5e76353d4598bd676a1b375de76e193faaf513895192a9b721f50007de01878771c003e645185ad3dec9867affa96803a78eb03c765323948cd3bbcd595558eb9d170cd0e5b9d502413aef30de9e5fddfa9c234e038d620843e27c60270f6c9f023401348d4ad6845ae286ef4653f699c87a5f9a0a43a7d7af8317f945d98c5690fed9202c7c626ce189dff93bd0ffacb146cb112d522dc03f1235a8ce3aa3ebd3f774fe413d57ef5a92e1be92275d4d32006494d77401883d607af89dcbf71d75d917580f0b4fc5ebcfef0e964450221d56b78f1e8ac4fa426142eb44fd61a6b1b86104389d53526ea8ba0886c18be0ced25890576dcffff79191e671c33409bef2db014146a03883b6679f83774fa1757144cc5282d55349662c15f91268d1272e8c5072256ac13a83d3312820b36621bd7ae127325b5b8728561ea2637b48e63e9d1bfa884b7ecba08acd7205730f49197f0bb97bc6ca3c972e2bc3223a2ff72e03541afe7b81da43a3833512b5872cf83e8b73455fa54d2f96f21acb9cc2cc4efb381873a1b4ee753c187b97de7c2e9051c2ba15fe21c4b5c281f9e11f48b8caa4055a38a4ce596400e260";
+const LOCKED_SECTION: &str = "58280946650dc01d75d00bc692328b45793ef680a06515c18d85b5ee385a5d13585815decf370f08a4cdf0d960053dabcbbfc435baec84c3a64810c2e37f035c882bf74c29745fa9f5453f2f296f17d938a4ce59bfea67cf";
+/// 인쇄만 막은 배포용 문서의 본문. 명세 「배포용 문서」 2절대로 해시를 숨겼다.
+const DISTRIBUTED_SECTION: &str = "1c0000107356341225252514216021182157668fcbb482b082c4822b1c5f1cd998ae98af98ab98a198a198ae98d0e2d7e2a37a4e7a497a4c7a42135213256b2a6b296b5e6b2f6b85b1f0b182b1f3b166276627112717271027142725272727f0f0f0f024242424242424249b9b9b9b9b9b9b9b9b9b9b18b4b4b4b4b4bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb5b5b5bcececececef0f0f0f0f0f0f0f0f0f0f0f0f0f0f05c5c5c5c5c5c5c5c5c5c5c5c5c5c7c7c7c7c7c7c7c7c40404040404040404040404d4d4d4d4d4d4d4d4d4d4d4d4de7e7e1e1e1e1e1e1e1575757570606060606060606060606067070707070707070707070707070703e3e7272727272686868689d23430785451168f4c9f8d02f46f37f3f07e82a79709593ba24c4b2072b5955e9f27c6072405d83df320ea4a54256d7";
+
+fn from_hex(text: &str) -> Vec<u8> {
+    let digit = |at: usize| u8::from_str_radix(&text[at..at + 2], 16).unwrap();
+    (0..text.len()).step_by(2).map(digit).collect()
+}
+
+fn password(text: &str) -> Password {
+    Password::new(text)
+}
+
+/// 스트림을 바이트 그대로 넣은 파일
+fn file_of(flags: u32, method: u8, streams: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut header = b"HWP Document File".to_vec();
+    header.resize(32, 0);
+    header.extend(words(&[0x0501_0503, flags]));
+    header.resize(44, 0);
+    header.push(method);
+    header.resize(256, 0);
+    let mut file = cfb::CompoundFile::create(Cursor::new(vec![])).unwrap();
+    for folder in ["/BodyText", "/ViewText", "/BinData"] {
+        file.create_storage(folder).unwrap();
+    }
+    for (name, bytes) in [("/FileHeader", &header[..])].iter().chain(streams) {
+        file.create_stream(name).unwrap().write_all(bytes).unwrap();
+    }
+    file.flush().unwrap();
+    file.into_inner().into_inner()
+}
+
+fn locked_file() -> Vec<u8> {
+    let (info, section) = (from_hex(LOCKED_INFO), from_hex(LOCKED_SECTION));
+    file_of(0b011, 4, &[("/DocInfo", &info), ("/BodyText/Section0", &section)])
+}
+
+fn body(document: &Document) -> String {
+    paragraph(document, 0).plain_text()
+}
+
+#[test]
+fn 암호_문서를_열고_고쳐도_암호가_걸려_있다() {
+    let file = locked_file();
+    assert!(matches!(read(&file), Err(ReadError::Encrypted)));
+    assert!(matches!(
+        read_with(&file, Some(&password("abc124"))),
+        Err(ReadError::WrongPassword)
+    ));
+    let opened = read_with(&file, Some(&password("abc123"))).unwrap();
+    assert_eq!(body(&opened.document), "비밀 글");
+    assert_eq!(opened.document.protection, Protection::Password(password("abc123")));
+    assert_eq!(save(&opened, &opened.document, &SettledLayout::default()).0, file);
+
+    let mut document = opened.document.clone();
+    insert(&mut document, 0, 0, "더 ");
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, Vec::<String>::new());
+    assert!(matches!(read(&saved), Err(ReadError::Encrypted)));
+    assert_eq!(
+        raw(&saved, "/DocInfo"),
+        from_hex(LOCKED_INFO),
+        "고치지 않은 스트림은 그대로다"
+    );
+    let again = read_with(&saved, Some(&password("abc123"))).unwrap();
+    assert_eq!(body(&again.document), "더 비밀 글");
+}
+
+#[test]
+fn 모르는_암호_방식은_번호를_말한다() {
+    let file = file_of(0b011, 2, &[("/DocInfo", &[0; 64])]);
+    let error = read_with(&file, Some(&password("abc123"))).unwrap_err();
+    assert!(
+        matches!(&error, ReadError::UnknownEncryption(method) if method.contains('2')),
+        "{error}"
+    );
+}
+
+/// 암호를 건 파일은 스트림만 잠기는 것이 아니라 어느 바이트에도 옛 내용이 남지 않는다. 옛 파일 위에 덮어쓰면 지운 스트림과 줄어든 스트림의 자리가 읽히는 채로 남는다.
+#[test]
+fn 암호를_건_파일의_빈_자리에도_옛_내용이_없다() {
+    let section = simple(&ended("비밀 글"));
+    let picture: Vec<u8> = b"0123456789 picture ".repeat(500);
+    let preview: Vec<u8> = b"first page image ".repeat(500);
+    let text = units(&hangul("미리 보이는 글"));
+    let info = doc_info(1);
+    let streams: [(&str, &[u8]); 5] = [
+        ("/DocInfo", &info),
+        ("/BodyText/Section0", &section),
+        ("/BinData/BIN0001.png", &picture),
+        ("/PrvImage", &preview),
+        ("/PrvText", &text),
+    ];
+    let opened = read(&file_of(0, 4, &streams)).unwrap();
+    let document = Document {
+        protection: Protection::Password(password("one")),
+        ..opened.document.clone()
+    };
+    let (locked, _) = save(&opened, &document, &SettledLayout::default());
+    let secret = units(&hangul("비밀 글"));
+    for part in [&picture[..19], &preview[..17], &text, &secret] {
+        assert!(!locked.windows(part.len()).any(|bytes| bytes == part), "{part:?}");
+    }
+    // 섹터의 크기가 다른 판의 복합 파일은 한글이 쓰지 않는다.
+    assert_eq!(locked[26..28], [3, 0]);
+}
+
+/// 압축하는 파일에도 압축하지 않은 스트림이 있다. 다른 프로그램이 넣은 것과, 압축했다고 잘못 적힌 그림이다.
+#[test]
+fn 뜻을_모르는_스트림도_잠그고_풀면_그대로다() {
+    let mut file = cfb::CompoundFile::open(Cursor::new(package(&simple(&ended("글"))))).unwrap();
+    let foreign = b"not compressed".repeat(3);
+    file.create_storage("/ViewText").unwrap();
+    for name in ["/OtherProgram", "/ViewText/Section0"] {
+        file.create_stream(name).unwrap().write_all(&foreign).unwrap();
+    }
+    file.flush().unwrap();
+    let opened = read(&file.into_inner().into_inner()).unwrap();
+    let with = |opened: &Opened, protection: Protection| {
+        let document = Document {
+            protection,
+            ..opened.document.clone()
+        };
+        save(opened, &document, &SettledLayout::default()).0
+    };
+    let locked = with(&opened, Protection::Password(password("one")));
+    assert_ne!(raw(&locked, "/OtherProgram"), foreign);
+    let plain = with(&read_with(&locked, Some(&password("one"))).unwrap(), Protection::None);
+    assert_eq!(raw(&plain, "/OtherProgram"), foreign);
+    assert_eq!(raw(&plain, "/ViewText/Section0"), foreign);
+}
+
+/// 암호가 맞는데 내용이 깨졌으면 암호를 다시 묻지 않고 깨졌다고 말한다.
+#[test]
+fn 깨진_암호_문서는_암호가_틀렸다고_하지_않는다() {
+    let opened = open(&[simple(&ended("글"))]);
+    let document = Document {
+        protection: Protection::Password(password("abc123")),
+        ..opened.document.clone()
+    };
+    let (locked, _) = save(&opened, &document, &SettledLayout::default());
+    let mut file = cfb::CompoundFile::open(Cursor::new(locked)).unwrap();
+    file.create_stream("/DocInfo").unwrap().write_all(&[1; 5]).unwrap();
+    file.flush().unwrap();
+    let error = read_with(&file.into_inner().into_inner(), Some(&password("abc123"))).unwrap_err();
+    assert!(matches!(error, ReadError::Damaged(_)), "{error}");
+}
+
+/// 암호를 걸면 미리보기까지 읽히지 않아야 하고, 풀면 암호를 모르는 프로그램도 읽는 보통 문서가 된다.
+#[test]
+fn 암호를_걸고_바꾸고_푼다() {
+    let opened = open(&[simple(&ended("비밀 글"))]);
+    let with = |opened: &Opened, protection: Protection| {
+        let document = Document {
+            protection,
+            ..opened.document.clone()
+        };
+        let (saved, report) = save(opened, &document, &SettledLayout::default());
+        assert_eq!(report.lost, Vec::<String>::new());
+        saved
+    };
+    let locked = with(&opened, Protection::Password(password("one")));
+    let names = |file: &[u8]| {
+        let file = cfb::CompoundFile::open(Cursor::new(file.to_vec())).unwrap();
+        let streams = file.walk().filter(cfb::Entry::is_stream);
+        streams
+            .map(|entry| entry.path().display().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert!(!names(&locked).contains(&"/PrvText".to_owned()));
+    let readable = units(&hangul("비밀"));
+    assert!(!locked.windows(readable.len()).any(|bytes| bytes == readable));
+
+    let opened = read_with(&locked, Some(&password("one"))).unwrap();
+    let changed = with(&opened, Protection::Password(password("two")));
+    assert!(matches!(
+        read_with(&changed, Some(&password("one"))),
+        Err(ReadError::WrongPassword)
+    ));
+    let opened = read_with(&changed, Some(&password("two"))).unwrap();
+    let plain = with(&opened, Protection::None);
+    assert_eq!(section_of(&plain), simple(&ended("비밀 글")));
+    assert_eq!(
+        raw(&plain, "/PrvText"),
+        units(&[hangul("비밀 글"), vec![13, 10]].concat())
+    );
+
+    // 한글 2024의 문서를 풀 때는 문서 속성 앞의 뜻 없는 바이트도 뺀다.
+    let hancom = read_with(&locked_file(), Some(&password("abc123"))).unwrap();
+    let plain = with(&hancom, Protection::None);
+    let mut info = vec![];
+    let packed = raw(&plain, "/DocInfo");
+    flate2::read::DeflateDecoder::new(&packed[..])
+        .read_to_end(&mut info)
+        .unwrap();
+    assert_eq!(info, doc_info(1));
+
+    // 암호를 풀면서 모양 표도 함께 고친 저장에서도 그 바이트가 되살아나지 않는다.
+    let mut document = hancom.document.clone();
+    document.protection = Protection::None;
+    let mut shape = document.styles.char_shapes[0].clone();
+    shape.size = HwpUnit(4321);
+    Arc::make_mut(&mut document.styles).char_shapes.push(shape);
+    let (plain, _) = save(&hancom, &document, &SettledLayout::default());
+    let mut info = vec![];
+    let packed = raw(&plain, "/DocInfo");
+    flate2::read::DeflateDecoder::new(&packed[..])
+        .read_to_end(&mut info)
+        .unwrap();
+    let first = u32::from_le_bytes(info[..4].try_into().unwrap());
+    assert_eq!(first >> 20, 26, "문서 속성의 길이");
+}
+
+#[test]
+fn 배포용_문서는_읽기만_한다() {
+    let section = from_hex(DISTRIBUTED_SECTION);
+    let notice = deflate(&simple(&ended("상위 버전에서 만든 배포용 문서입니다")));
+    let streams: [(&str, &[u8]); 3] = [
+        ("/DocInfo", &deflate(&doc_info(1))),
+        ("/BodyText/Section0", &notice),
+        ("/ViewText/Section0", &section),
+    ];
+    let file = file_of(0b101, 4, &streams);
+    let opened = read(&file).unwrap();
+    assert_eq!(body(&opened.document), "비밀 글");
+    let protection = Protection::Distribution {
+        no_copy: false,
+        no_print: true,
+    };
+    assert_eq!(opened.document.protection, protection);
+    let none = SettledLayout::default();
+    assert_eq!(save(&opened, &opened.document, &none).0, file);
+
+    let mut edited = opened.document.clone();
+    insert(&mut edited, 0, 0, "!");
+    let plain = Document {
+        protection: Protection::None,
+        ..opened.document.clone()
+    };
+    for (document, source) in [
+        (&edited, Some(&opened.source)),
+        (&plain, Some(&opened.source)),
+        (&edited, None),
+    ] {
+        assert!(matches!(
+            write(document, &none, source, None),
+            Err(WriteError::Distribution)
+        ));
+    }
+}
+
+/// 읽을 일이 없는 스트림의 시작 자리가 엉뚱한 파일은 열리지만, 고쳐 쓰려고 옛 자리를 비울 때 `cfb`가 패닉한다. 앱이 죽지 않고 저장하지 못한 이유를 말해야 한다.
+#[test]
+fn 뼈대가_깨진_파일에_쓰다가_죽지_않는다() {
+    let mut file = package(&simple(&ended("글")));
+    let name = units(&"PrvText".encode_utf16().collect::<Vec<_>>());
+    let entry = file.windows(name.len()).position(|bytes| bytes == name).unwrap();
+    // 디렉터리 항목의 116번째 바이트가 시작 섹터다.
+    file[entry + 116..entry + 120].copy_from_slice(&60_000u32.to_le_bytes());
+    let opened = read(&file).unwrap();
+    let mut document = opened.document.clone();
+    insert(&mut document, 0, 0, "새 ");
+    let result = write(&document, &SettledLayout::default(), Some(&opened.source), None);
+    assert!(matches!(result, Err(WriteError::Package(_))));
 }

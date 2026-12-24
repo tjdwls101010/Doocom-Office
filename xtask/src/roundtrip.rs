@@ -1,11 +1,13 @@
 //! 한글이 저장한 실제 문서를 읽고 다시 써 본다. 손으로 만든 예에 없는 꼴을 찾는 것이 목적이다.
 //!
-//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단의 주소가 그 문단으로 되돌아오고, 그 주소로 안쪽 문단을 고쳐 저장할 수 있는가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. 모양 표와 문서 정보를 고치고 더해도 그대로 저장되는가. 다른 형식으로 써도 글과 모양과 채우기의 그림이 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
+//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단의 주소가 그 문단으로 되돌아오고, 그 주소로 안쪽 문단을 고쳐 저장할 수 있는가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. 모양 표와 문서 정보를 고치고 더해도 그대로 저장되는가. 다른 형식으로 써도 글과 모양과 채우기의 그림이 같은가. 암호를 걸어 저장한 것을 다시 열고 풀어도 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
+//!
+//! 한글이 암호를 걸어 저장한 문서(`corpus/password.toml`)는 고치지 않으면 파일이 같고, 고쳐 저장해도 그 암호로 열리는지 본다.
 
 use crate::corpus::{Entry, Format, List, Protection, Set, read_checked};
 use anyhow::{Result, bail};
 use clap::Args;
-use doocom_engine::{Address, Session};
+use doocom_engine::{Address, Password, Session};
 use doocom_fonts::Fonts;
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -13,12 +15,14 @@ use doocom_model::{
     information::Timestamp,
     paragraph::{ControlKind, Inline, OBJECT, Paragraph, ShapeRun},
     position::ParagraphPath,
+    protection,
     resource::ResourceData,
     save::{Inventory, SaveReport, with_contents},
     stored_layout::{SettledLayout, StoredLayout},
     style::{BorderFill, CharShape, Numbering, NumberingLevel, ParaShape},
 };
 use flate2::read::DeflateDecoder;
+use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::BTreeMap,
@@ -68,12 +72,64 @@ pub fn run(args: RoundtripArgs) -> Result<()> {
             Ok(_) => {}
         }
     }
-    println!("문서 {}개, 문제 {}개", entries.len(), problems.len());
+    let locked: LockedList = toml::from_str(&std::fs::read_to_string(LOCKED)?)?;
+    for entry in &locked.document {
+        let bytes = read_checked(&locked.root.join(&entry.path), &entry.sha256)?;
+        if let Err(problem) = check_locked_document(&bytes, &Password::new(&entry.password), &fonts) {
+            problems.push(format!("{}: {problem}", entry.path));
+        }
+    }
+    let count = entries.len() + locked.document.len();
+    println!("문서 {count}개, 문제 {}개", problems.len());
     for (what, count) in lost {
         println!("새로 쓸 때 잃었다고 보고한 것: {what} {count}개");
     }
     if !problems.is_empty() {
         bail!("{}", problems.join("\n"));
+    }
+    Ok(())
+}
+
+const LOCKED: &str = "corpus/password.toml";
+
+/// 한글이 암호를 걸어 저장한 문서. 정답 PDF가 없어 채점용 목록에는 없다.
+#[derive(Deserialize)]
+struct LockedList {
+    root: PathBuf,
+    document: Vec<LockedEntry>,
+}
+
+#[derive(Deserialize)]
+struct LockedEntry {
+    path: String,
+    sha256: String,
+    password: String,
+}
+
+fn check_locked_document(bytes: &[u8], password: &Password, fonts: &Fonts) -> Result<(), String> {
+    let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let path = folder.path().join("암호 문서");
+    std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    let open = || Session::open(&path, Some(password), fonts.clone()).map_err(|error| error.to_string());
+    let mut session = open()?;
+    if session.to_bytes().map_err(|error| error.to_string())?.0 != bytes {
+        return Err("열었다 바로 저장했는데 파일이 다르다".into());
+    }
+    let paragraphs = session.document().sections[0].paragraphs.len();
+    // 표가 든 문단은 아직 고칠 수 없으므로 고쳐지는 첫 문단을 쓴다.
+    let edited = (1..=paragraphs).any(|at| {
+        let params = json!({ "at": format!("s1/p{at}"), "text": "가" });
+        session.run("text.insert", params).is_ok()
+    });
+    if !edited {
+        return Err("고칠 수 있는 문단이 없다".into());
+    }
+    session.save(false).map_err(|error| error.to_string())?;
+    if Session::open(&path, None, fonts.clone()).is_ok() {
+        return Err("고쳐 저장하니 암호가 풀렸다".into());
+    }
+    if meanings(open()?.document()) != meanings(session.document()) {
+        return Err("고쳐 저장하니 글이 달라졌다".into());
     }
     Ok(())
 }
@@ -111,22 +167,25 @@ type Written = Result<(Vec<u8>, SaveReport), String>;
 struct Codec<S> {
     read: fn(&[u8]) -> Result<Opened<S>, String>,
     write: fn(&Document, &SettledLayout, &Opened<S>) -> Written,
+    unlock: fn(&[u8], &Password) -> Result<Opened<S>, String>,
     /// 고치지 않고 저장한 결과에서 달라진 것
     difference: fn(&[u8], &[u8]) -> Result<(), String>,
 }
 
 macro_rules! codec {
+    (@open $opened:expr) => {{
+        let opened = $opened.map_err(|error| format!("읽기 실패: {error}"))?;
+        Ok(Opened {
+            document: opened.document,
+            stored_layout: opened.stored_layout,
+            source: opened.source,
+            inventory: opened.inventory,
+        })
+    }};
     ($format:ident, $difference:expr) => {
         Codec {
-            read: |bytes| {
-                let opened = $format::read(bytes).map_err(|error| format!("읽기 실패: {error}"))?;
-                Ok(Opened {
-                    document: opened.document,
-                    stored_layout: opened.stored_layout,
-                    source: opened.source,
-                    inventory: opened.inventory,
-                })
-            },
+            read: |bytes| codec!(@open $format::read(bytes)),
+            unlock: |bytes, password| codec!(@open $format::read_with(bytes, Some(password))),
             write: |document, settled, opened| {
                 $format::write(document, settled, Some(&opened.source), Some(&opened.inventory))
                     .map_err(|error| format!("쓰기 실패: {error}"))
@@ -236,7 +295,43 @@ fn check<S>(codec: &Codec<S>, bytes: &[u8]) -> Result<SaveReport, String> {
         return Err("모든 문단을 새로 쓰니 줄 배치가 달라졌다".into());
     }
     check_changed_styles(codec, &opened)?;
+    // 잠그는 데는 한 비트씩 셈해야 해서 큰 문서까지 하면 검사가 세 배 넘게 길어진다.
+    if bytes.len() <= 256 << 10 {
+        check_locking(codec, &opened)?;
+    }
     Ok(report)
+}
+
+/// 암호를 걸어 저장하면 암호 없이는 열리지 않고, 암호로 열거나 다시 풀어도 뜻과 줄 배치가 같다.
+fn check_locking<S>(codec: &Codec<S>, opened: &Opened<S>) -> Result<(), String> {
+    let password = Password::new("Doocom 1!");
+    let same = |other: &Opened<S>| {
+        let lines = |own: &Opened<S>| stored_as_settled(&own.document, &own.stored_layout);
+        meanings(&other.document) == meanings(&opened.document)
+            && other.document.styles == opened.document.styles
+            && lines(other) == lines(opened)
+    };
+    let protected = |own: &Opened<S>, protection| {
+        let document = Document {
+            protection,
+            ..own.document.clone()
+        };
+        let settled = stored_as_settled(&own.document, &own.stored_layout);
+        (codec.write)(&document, &settled, own)
+    };
+    let (locked, _) = protected(opened, protection::Protection::Password(password.clone()))?;
+    if (codec.read)(&locked).is_ok() {
+        return Err("암호를 걸었는데 그냥 열린다".into());
+    }
+    let own = (codec.unlock)(&locked, &password)?;
+    if !same(&own) {
+        return Err("암호를 거니 문서가 달라졌다".into());
+    }
+    let (plain, _) = protected(&own, protection::Protection::None)?;
+    if !same(&(codec.read)(&plain)?) {
+        return Err("암호를 풀니 문서가 달라졌다".into());
+    }
+    Ok(())
 }
 
 /// 다른 형식으로 써도 문단의 글과 모양 번호와 채우기의 그림이 같다. 컨트롤은 아직 옮기지 못하므로 뺀다.
