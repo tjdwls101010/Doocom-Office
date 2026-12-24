@@ -2,7 +2,7 @@
 
 use crate::{
     document::{Document, Section},
-    paragraph::{Control, ControlKind, Inline, Paragraph, has_inline},
+    paragraph::{Control, ControlKind, Inline, ListRole, Paragraph, has_inline},
     position::ParagraphPath,
     resource::{Resource, ResourceData},
     source_token::SourceToken,
@@ -234,4 +234,72 @@ pub fn place(path: &ParagraphPath) -> String {
         ),
         None => format!("구역 {} 문단 {}", path.section() + 1, path.index() + 1),
     }
+}
+
+/// 파일에 함께 적는 미리보기 글. 한글처럼 문단과 표의 줄을 줄바꿈으로 나누고(합친 칸이 걸친 줄은 잇는다) 표의 칸과 글상자의 글은 `<글>`로 적으며, 빈 줄은 하나까지만 두고 각주는 뺀다.
+///
+/// 성진: 한글이 적은 것과 처음부터 끝까지 같은 문서는 절반쯤이다. 나머지는 개체가 끼는 차례나 빈 줄 하나가 다르다. 찾기와 목록 화면에 쓰는 글이라 그대로 둔다.
+pub fn preview(document: &Document) -> String {
+    /// 한글이 적는 가장 긴 길이(UTF-16 단위)
+    const LIMIT: usize = 1023;
+    const LINE: &str = "\r\n";
+    fn write(paragraph: &Paragraph, body: bool, out: &mut String) {
+        let mut controls = paragraph.controls().peekable();
+        let mut at = 0;
+        for character in char::decode_utf16(paragraph.units().iter().copied()) {
+            let character = character.unwrap_or(char::REPLACEMENT_CHARACTER);
+            let control = controls.next_if(|(place, _)| *place == at);
+            at += character.len_utf16();
+            let Some((_, control)) = control else {
+                let blank = character.is_control() || character.is_whitespace();
+                out.push(if blank { ' ' } else { character });
+                continue;
+            };
+            let shown = |role| matches!(role, ListRole::Cell | ListRole::TextBox);
+            let cells = control.table.iter().flat_map(|table| &table.cells).map(Some);
+            let mut cells = cells.chain(std::iter::repeat(None));
+            let mut filled = 0;
+            for list in control.lists.iter().filter(|list| shown(list.role)) {
+                if let Some(cell) = cells.next().flatten() {
+                    // 앞줄의 칸들이 모두 이 줄 앞에서 끝났을 때만 줄을 바꾼다.
+                    if body && cell.row > 0 && cell.row == filled {
+                        out.push_str(if out.ends_with(LINE) { "" } else { LINE });
+                        filled = u16::MAX;
+                    }
+                    let end = cell.row.saturating_add(cell.row_span);
+                    filled = if filled == u16::MAX { end } else { filled.max(end) };
+                }
+                out.push('<');
+                for (index, inside) in list.paragraphs.iter().enumerate() {
+                    if index > 0 {
+                        out.push(' ');
+                    }
+                    write(inside, false, out);
+                }
+                out.push('>');
+            }
+            if body && control.kind == ControlKind::Table && at < paragraph.len() {
+                out.push_str(LINE);
+            }
+        }
+    }
+    let mut out = String::new();
+    for (_, paragraph) in document.paragraphs() {
+        write(paragraph, true, &mut out);
+        if !out.ends_with("\r\n\r\n") {
+            out.push_str(LINE);
+        }
+        // 글자마다 많아야 네 바이트이므로 이만큼이면 넉넉하다.
+        if out.len() > LIMIT * 4 {
+            break;
+        }
+    }
+    let mut units = 0;
+    let end = out.char_indices().find(|(_, character)| {
+        units += character.len_utf16();
+        units > LIMIT
+    });
+    let end = end.map_or(out.len(), |(at, _)| at);
+    out.truncate(end);
+    out
 }

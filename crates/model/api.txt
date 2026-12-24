@@ -87,6 +87,7 @@ fn save::added_resources
 fn save::adopt
 fn save::place
 fn save::portable
+fn save::preview
 fn save::with_contents
 fn save::without_images
 fn source_token::SourceTokens::issue

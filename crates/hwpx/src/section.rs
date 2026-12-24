@@ -25,6 +25,7 @@ use std::{
 const HEADER: &str = "Contents/header.xml";
 const CONTENT: &str = "Contents/content.hpf";
 const MANIFEST: &str = "META-INF/manifest.xml";
+const PREVIEW: &str = "Preview/PrvText.txt";
 /// 내용이 아니라 형식의 뼈대인 파트. 미리보기는 본문에서 만들어진다.
 const FRAMEWORK: [&str; 7] = [
     "mimetype",
@@ -50,6 +51,8 @@ pub struct Opened {
 pub struct Source {
     package: Package,
     styles: Arc<Styles>,
+    /// 연 순간의 내용으로 만든 미리보기 글
+    preview: String,
     /// 그림을 가리키는 이름
     names: ResourceNames,
     resources: Arc<FromOne<Resource>>,
@@ -122,6 +125,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     let mut source = Source {
         package,
         styles,
+        preview: String::new(),
         names,
         resources,
         files,
@@ -197,6 +201,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         opened: document.clone(),
         lines,
     };
+    source.preview = save::preview(&document);
     Ok(Opened {
         document,
         stored_layout,
@@ -442,6 +447,11 @@ fn write_over(
     report.removed.extend(gone.map(|(_, inline)| inline.name.clone()));
     report.removed.sort();
 
+    // 고친 문서에 옛 미리보기 글이 남으면 지운 내용이 파일에 남는다.
+    let preview = save::preview(document);
+    if preview != source.preview && source.package.has(PREVIEW) {
+        changed.push((PREVIEW.to_owned(), preview.into_bytes()));
+    }
     let bytes = source.package.with(&changed)?;
     if let Some(inventory) = inventory {
         check_inventory(&bytes, inventory, &mut report)?;

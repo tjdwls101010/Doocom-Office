@@ -584,7 +584,7 @@ fn 고친_문단만_바뀐다() {
     );
     assert_eq!(section_of(&saved), [first(), expected, third()].concat());
     assert_eq!((report.preserved, report.rewritten.len(), report.lost.len()), (2, 1, 0));
-    for name in ["/DocInfo", "/FileHeader", "/PrvText", "/\u{5}HwpSummaryInformation"] {
+    for name in ["/DocInfo", "/FileHeader", "/\u{5}HwpSummaryInformation"] {
         assert_eq!(raw(&saved, name), raw(&package(&[]), name));
     }
 }
@@ -1715,4 +1715,19 @@ fn 그림을_목록의_차례로_찾는다() {
     assert_eq!(seen[4].data, ResourceData::Missing);
     let extensions: Vec<&str> = seen.iter().map(|own| &own.extension[..]).collect();
     assert_eq!(extensions, ["png", "jpg", "bmp", "ole", "gif"]);
+}
+
+/// 지운 글이 미리보기에 남으면 파일을 받은 사람이 읽을 수 있다. 본문이 그대로면 원본의 것을 둔다.
+#[test]
+fn 본문을_고치면_미리보기_글도_새로_적는다() {
+    let opened = open(&[simple(&ended("비밀 계획")), simple(&ended("남는 글"))]);
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| p.remove(0..3));
+    let preview = |document: &Document| {
+        let (saved, _) = save(&opened, document, &SettledLayout::default());
+        raw(&saved, "/PrvText")
+    };
+    let text: Vec<u16> = "계획\r\n남는 글\r\n".encode_utf16().collect();
+    assert_eq!(preview(&document), units(&text));
+    assert_eq!(preview(&opened.document), "미리보기".as_bytes());
 }
