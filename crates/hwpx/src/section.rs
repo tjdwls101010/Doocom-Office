@@ -1,18 +1,20 @@
 use crate::{
-    ReadError, WriteError, blank, header,
+    ReadError, WriteError, blank,
+    header::{self, ResourceNames},
     package::{Package, TEXT_LIMIT},
     paragraph::{self, InlineSource, InlineSources, ListSource, OpenSpans, ParagraphSource, Reading},
-    xml::{ELEMENT_LIMIT, Element, has_undeclared_prefix, parse},
+    xml::{ELEMENT_LIMIT, Element, Writer, has_undeclared_prefix, parse},
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
     paragraph::{Control, DEEPEST, Inline, List, ListRole, Paragraph},
     position::{ParagraphPath, Position},
+    resource::{Resource, ResourceData},
     save::{self, CONTROL, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
-    style::{NumberingId, Styles},
+    style::{FromOne, NumberingId, Styles},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -48,6 +50,11 @@ pub struct Opened {
 pub struct Source {
     package: Package,
     styles: Arc<Styles>,
+    /// 그림을 가리키는 이름
+    names: ResourceNames,
+    resources: Arc<FromOne<Resource>>,
+    /// 그림과 OLE 개체가 든 파트의 이름
+    files: HashMap<SourceToken, String>,
     /// 문서 순서대로
     order: Vec<SourceToken>,
     sections: HashMap<SourceToken, SectionSource>,
@@ -81,21 +88,26 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     if package.has(MANIFEST) && package.read_text(MANIFEST, &mut size)?.contains("encryption-data") {
         return Err(ReadError::Encrypted);
     }
-    let styles = Arc::new(header::read(&package.read_text(HEADER, &mut size)?, &mut elements)?);
     let content = parse(CONTENT, &package.read_text(CONTENT, &mut size)?, &mut elements)?;
+    let mut tokens = SourceTokens::new();
+    let (names, resources, files) = resources(&package, &content, &mut tokens);
+    let styles = header::read(&package.read_text(HEADER, &mut size)?, &names, &mut elements)?;
+    let (styles, resources) = (Arc::new(styles), Arc::new(resources));
     // 언어는 형식의 뼈대다. 제목과 지은이처럼 사람이 적은 것이 있으면 내용이다.
     let written = |e: &&Element| (e.name == "title" || e.name == "meta") && !e.own_text().trim().is_empty();
     let summary = content.descendants().filter(written).count();
     let parts = section_parts(&package, &content)?;
 
-    let mut tokens = SourceTokens::new();
     let mut inventory = Inventory::default();
     if summary > 0 {
         inventory.add("문서 요약 정보");
     }
     for name in &package.names {
         let own = format!("파트 {name}");
-        if parts.contains(name) || FRAMEWORK.iter().any(|known| name.starts_with(known)) {
+        if files.values().any(|known| known == name) {
+            inventory.add(save::RESOURCE);
+            inventory.add_framework(own);
+        } else if parts.contains(name) || FRAMEWORK.iter().any(|known| name.starts_with(known)) {
             inventory.add_framework(own);
         } else {
             inventory.add(own);
@@ -104,11 +116,15 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     let mut document = Document {
         sections: vec![],
         styles: styles.clone(),
+        resources: resources.clone(),
     };
     let mut lines = HashMap::new();
     let mut source = Source {
         package,
         styles,
+        names,
+        resources,
+        files,
         order: vec![],
         sections: HashMap::new(),
         paragraphs: HashMap::new(),
@@ -187,6 +203,41 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         source,
         inventory,
     })
+}
+
+/// 목차에 적힌 그림과 OLE 개체. 본문과 모양 표는 목차의 이름으로 이것들을 가리킨다.
+fn resources(
+    package: &Package,
+    content: &Element,
+    tokens: &mut SourceTokens,
+) -> (ResourceNames, FromOne<Resource>, HashMap<SourceToken, String>) {
+    let (mut names, mut files, mut resources) = (vec![], HashMap::new(), vec![]);
+    for item in content.descendants().filter(|e| e.name == "item") {
+        let (Some(id), Some(href)) = (item.attribute("id"), item.attribute("href")) else {
+            continue;
+        };
+        if item.attribute("isEmbeded").is_none() && !href.starts_with("BinData/") {
+            continue;
+        }
+        let embedded = item.attribute("isEmbeded") != Some("0");
+        // 밖에 있다고 적고 안에 넣어 둔 것도 있다.
+        let data = if package.has(href) {
+            let token = tokens.issue();
+            files.insert(token, href.to_owned());
+            ResourceData::Stored(token)
+        } else if embedded {
+            ResourceData::Missing
+        } else {
+            ResourceData::Linked(href.to_owned())
+        };
+        let extension = href.rsplit_once('.').map_or("", |(_, extension)| extension);
+        names.push(id.to_owned());
+        resources.push(Resource {
+            extension: extension.to_lowercase(),
+            data,
+        });
+    }
+    (ResourceNames::Listed(names), resources.into(), files)
 }
 
 /// 목차에서 이 이름으로 적힌 파트
@@ -295,24 +346,26 @@ pub fn write(
     if let Some(source) = source {
         return write_over(document, settled, source, inventory);
     }
-    let (styles, images) = save::without_images(&document.styles);
-    let document = &Document {
-        styles: Arc::new(styles),
-        ..document.clone()
-    };
-    let blank = read(&blank::package(&document.styles, &document.sections)?);
+    let count = |styles: &Styles| save::without_images(styles).1;
+    let images = count(&document.styles);
+    let (document, moved) = save::portable(document);
+    // 빈 문서에는 그림이 없으므로, 그림을 뺀 모양 표로 만들고 고친 문서처럼 그림을 더해 저장한다.
+    let (plain, carried) = save::without_images(&document.styles);
+    let blank = read(&blank::package(&plain, &document.sections)?);
     let blank = blank.map_err(|error| WriteError::Package(format!("빈 문서를 만들지 못했다: {error}")))?;
-    let (document, settled, mut lost) = save::adopt(document, settled, &blank.document);
+    let (document, settled, mut lost) = save::adopt(&document, settled, &blank.document);
     let mut source = blank.source;
     // 이 형식이 담지 못하는 모양이 있으면 빈 문서에도 없다.
-    let unfit = blank.document.styles.differences(&document.styles).into_iter();
+    let unfit = blank.document.styles.differences(&plain).into_iter();
     lost.extend(unfit.map(|table| format!("옮기지 못한 {table}")));
-    if images > 0 {
-        lost.push(format!("그림을 쓰는 채우기와 글머리표 {images}개"));
+    if images > carried {
+        lost.push(format!("그림을 쓰는 채우기와 글머리표 {}개", images - carried));
     }
-    source.styles = document.styles.clone();
+    source.styles = Arc::new(plain);
     let (bytes, mut report) = write_over(&document, &settled, &source, Some(&blank.inventory))?;
-    lost.extend(inventory.into_iter().flat_map(Inventory::left_behind));
+    if let Some(inventory) = inventory {
+        lost.extend(inventory.without(save::RESOURCE, moved).left_behind());
+    }
     lost.append(&mut report.lost);
     Ok((bytes, SaveReport { lost, ..report }))
 }
@@ -336,9 +389,16 @@ fn write_over(
     }
 
     let mut report = SaveReport::default();
-    let mut changed = vec![];
+    let mut changed: Vec<(String, Vec<u8>)> = vec![];
+    let mut names = source.names.clone();
+    match save::added_resources(&source.resources, &document.resources) {
+        None => report.lost.push("바뀐 그림 목록".into()),
+        Some([]) => {}
+        Some(added) => changed.extend(source.content_with(added, &mut names, &mut report)?),
+    }
     if document.styles != source.styles {
-        changed.push((HEADER.to_owned(), source.header_with(&document.styles, &mut report)?));
+        let header = source.header_with(&document.styles, &names, &mut report)?;
+        changed.push((HEADER.to_owned(), header.into_bytes()));
     }
     let mut alive = HashSet::new();
     for (index, (section, token)) in document.sections.iter().zip(&source.order).enumerate() {
@@ -375,7 +435,7 @@ fn write_over(
                     part.part
                 )));
             }
-            changed.push((part.part.clone(), xml));
+            changed.push((part.part.clone(), xml.into_bytes()));
         }
     }
     let gone = source.inlines.iter().filter(|(token, _)| !alive.contains(token));
@@ -442,13 +502,84 @@ impl Source {
         }
     }
 
+    /// 원본에 든 그림이나 OLE 개체의 내용. 다른 문서의 것이거나 깨져 있으면 `None`이다.
+    pub fn resource(&self, token: SourceToken) -> Option<Vec<u8>> {
+        self.package.read_bytes(self.files.get(&token)?).ok()
+    }
+
+    /// 그림을 더한 목차와, 그 그림들의 파트. 새 그림의 이름을 `names`에 더한다.
+    fn content_with(
+        &self,
+        added: &[Resource],
+        names: &mut ResourceNames,
+        report: &mut SaveReport,
+    ) -> Result<Vec<(String, Vec<u8>)>, WriteError> {
+        let unreadable = |error: ReadError| WriteError::Package(error.to_string());
+        let (mut size, mut elements) = (TEXT_LIMIT, ELEMENT_LIMIT);
+        let text = self.package.read_text(CONTENT, &mut size).map_err(unreadable)?;
+        let content = parse(CONTENT, &text, &mut elements).map_err(unreadable)?;
+        let manifest = content.child("manifest");
+        let last = manifest.and_then(|manifest| manifest.elements().last());
+        let last = last.ok_or_else(|| WriteError::Package(format!("{CONTENT}에 목록이 없다")))?;
+        let tag = &text[last.open.clone()];
+        let prefix = tag
+            .trim_start_matches('<')
+            .split(':')
+            .next()
+            .filter(|_| tag.contains(':'));
+        let prefix = prefix.map_or(String::new(), |prefix| format!("{prefix}:"));
+        let mut writer = Writer { out: String::new() };
+        let mut parts = vec![];
+        for own in added {
+            let taken = |id: &String| content.descendants().any(|e| e.attribute("id") == Some(id));
+            let id = names.add(taken);
+            let path = format!("BinData/{id}.{}", own.extension);
+            let (path, inside) = match &own.data {
+                ResourceData::New(bytes) => {
+                    parts.push((path.clone(), bytes.to_vec()));
+                    (path, 1)
+                }
+                ResourceData::Linked(path) => (path.clone(), 0),
+                ResourceData::Stored(_) | ResourceData::Missing => {
+                    report.lost.push(format!("내용을 모르는 {}", save::RESOURCE));
+                    (String::new(), 0)
+                }
+            };
+            let media = match &own.extension[..] {
+                "ole" => "application/ole".to_owned(),
+                extension => format!("image/{extension}"),
+            };
+            writer.leaf(
+                &format!("{prefix}item"),
+                &[
+                    ("id", &id),
+                    ("href", &path),
+                    ("media-type", &media),
+                    ("isEmbeded", &inside),
+                ],
+            );
+            report.rewritten.push(save::RESOURCE.into());
+        }
+        let edit = (last.range.end..last.range.end, writer.out);
+        parts.push((
+            CONTENT.to_owned(),
+            splice(&text, 0..text.len(), vec![edit]).into_bytes(),
+        ));
+        Ok(parts)
+    }
+
     /// 모양 표를 고쳐 넣은 `header.xml`
-    fn header_with(&self, styles: &Styles, report: &mut SaveReport) -> Result<String, WriteError> {
+    fn header_with(
+        &self,
+        styles: &Styles,
+        names: &ResourceNames,
+        report: &mut SaveReport,
+    ) -> Result<String, WriteError> {
         let unreadable = |error: ReadError| WriteError::Package(error.to_string());
         let (mut size, mut elements) = (TEXT_LIMIT, ELEMENT_LIMIT);
         let original = self.package.read_text(HEADER, &mut size).map_err(unreadable)?;
-        let written = header::rewrite(&original, &self.styles, styles, &mut elements).map_err(unreadable)?;
-        let read = header::read_styles(&written).map_err(unreadable)?;
+        let written = header::rewrite(&original, &self.styles, styles, names, &mut elements).map_err(unreadable)?;
+        let read = header::read(&written, names, &mut elements).map_err(unreadable)?;
         let lost = read.differences(styles).into_iter();
         report.lost.extend(lost.map(|table| format!("바뀐 {table}")));
         report.rewritten.push("모양 표".into());

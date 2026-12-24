@@ -2,7 +2,7 @@
 
 use super::{
     Names, bit,
-    border_fill::{LINE_KINDS, image, write_image},
+    border_fill::{LINE_KINDS, ResourceNames, image, write_image},
     choose, measure, measure_text, name, value, write_lengths,
 };
 use crate::xml::{Attributes, Element, Writer};
@@ -166,18 +166,18 @@ pub fn write_numbering(writer: &mut Writer, id: usize, numbering: &Numbering) {
     });
 }
 
-pub fn read_bullet(element: &Element) -> Bullet {
+pub fn read_bullet(element: &Element, names: &ResourceNames) -> Bullet {
     let first = |name: &str| element.attribute(name).and_then(|text| text.chars().next());
     let picture = element.child("img").filter(|_| element.flag("useImage"));
     Bullet {
         head: element.child("paraHead").map(read_head).unwrap_or_default(),
         character: first("char").unwrap_or('\0'),
-        image: picture.and_then(image),
+        image: picture.and_then(|picture| image(picture, names)),
         checked_character: first("checkedChar"),
     }
 }
 
-pub fn write_bullet(writer: &mut Writer, id: usize, bullet: &Bullet) {
+pub fn write_bullet(writer: &mut Writer, id: usize, bullet: &Bullet, names: &ResourceNames) {
     let mut attributes: Vec<(&str, &dyn Display)> = vec![("id", &id), ("char", &bullet.character)];
     if let Some(checked) = &bullet.checked_character {
         attributes.push(("checkedChar", checked));
@@ -186,7 +186,7 @@ pub fn write_bullet(writer: &mut Writer, id: usize, bullet: &Bullet) {
     attributes.push(("useImage", &use_image));
     writer.element("hh:bullet", &attributes, |writer| {
         if let Some(image) = bullet.image {
-            write_image(writer, image, 0);
+            write_image(writer, image, 0, names);
         }
         // 글머리표에는 수준이 없어서 한글은 0으로 적는다.
         write_head(writer, None, 0, &bullet.head, bullet.checked_character.is_some(), "");

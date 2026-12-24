@@ -5,6 +5,7 @@
 pub mod document;
 pub mod paragraph;
 pub mod position;
+pub mod resource;
 pub mod save;
 pub mod source_token;
 pub mod step;

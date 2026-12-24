@@ -8,7 +8,9 @@ use crate::{
 use doocom_model::style::Styles;
 use std::collections::BTreeMap;
 
-/// 아이디 매핑에서 언어별 글꼴 수가 시작하는 칸. 0번은 바이너리 데이터의 수다.
+/// 아이디 매핑에서 그림과 OLE 개체의 수가 있는 칸
+const BINARY_COUNT_AT: usize = 0;
+/// 아이디 매핑에서 언어별 글꼴 수가 시작하는 칸
 const FONT_COUNTS_AT: usize = 1;
 /// 아이디 매핑에서 표마다의 칸
 const COUNTS_AT: [(u16, usize); 7] = [
@@ -21,11 +23,12 @@ const COUNTS_AT: [(u16, usize); 7] = [
     (record::STYLE, 14),
 ];
 
+/// `binaries`는 그림과 OLE 개체의 목록 끝에 더할 레코드다.
 pub fn rewrite(
     name: &str,
     original: &[u8],
-    old: &Styles,
-    new: &Styles,
+    (old, new): (&Styles, &Styles),
+    binaries: &[Vec<u8>],
     limit: &mut usize,
 ) -> Result<Vec<u8>, ReadError> {
     let records = record::parse(name, original, limit)?;
@@ -35,6 +38,10 @@ pub fn rewrite(
     };
     let mut tables: BTreeMap<u16, Vec<Vec<u8>>> = BTreeMap::new();
     tables.insert(record::FACE_NAME, fonts(&raw(record::FACE_NAME), old, new));
+    if !binaries.is_empty() {
+        let own = raw(record::BIN_DATA).into_iter().map(<[u8]>::to_vec);
+        tables.insert(record::BIN_DATA, own.chain(binaries.iter().cloned()).collect());
+    }
     macro_rules! table {
         ($tag:expr, $field:ident, $read:path, $write:path) => {
             let (old, new) = (old.$field.as_slice(), new.$field.as_slice());
@@ -183,6 +190,9 @@ fn counts(raw: &[u8], old: &Styles, new: &Styles, tables: &BTreeMap<u16, Vec<Vec
         }
         out[place].copy_from_slice(&(count as u32).to_le_bytes());
     };
+    if let Some(binaries) = tables.get(&record::BIN_DATA) {
+        set(BINARY_COUNT_AT, binaries.len());
+    }
     for (slot, (old, new)) in old.fonts.0.iter().zip(&new.fonts.0).enumerate() {
         if old.len() != new.len() {
             set(FONT_COUNTS_AT + slot, new.len());

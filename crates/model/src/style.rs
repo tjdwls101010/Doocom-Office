@@ -650,6 +650,10 @@ impl<T> FromOne<T> {
         self.0.get_mut((id as usize).checked_sub(1)?)
     }
 
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.0.iter_mut()
+    }
+
     /// 새 항목의 번호를 돌려준다.
     pub fn push(&mut self, value: T) -> u32 {
         self.0.push(value);

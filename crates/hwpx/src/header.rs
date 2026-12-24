@@ -6,6 +6,7 @@ mod list;
 mod para_shape;
 mod rewrite;
 
+pub use border_fill::ResourceNames;
 pub use rewrite::rewrite;
 
 use crate::{
@@ -23,13 +24,13 @@ const ID_LIMIT: usize = 1 << 16;
 
 const FONT_LANGUAGES: [&str; 7] = ["HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER"];
 
-/// 모양 표가 든 `header.xml`의 글을 읽는다.
+/// 모양 표가 든 `header.xml`의 글을 읽는다. 그림의 목록이 없으므로 `image3`을 3번 그림으로 본다.
 pub fn read_styles(text: &str) -> Result<Styles, ReadError> {
     let mut limit = ELEMENT_LIMIT;
-    read(text, &mut limit)
+    read(text, &ResourceNames::Numbered, &mut limit)
 }
 
-pub fn read(text: &str, limit: &mut usize) -> Result<Styles, ReadError> {
+pub fn read(text: &str, names: &ResourceNames, limit: &mut usize) -> Result<Styles, ReadError> {
     let head = parse("header.xml", text, limit)?;
     let mut styles = Styles::default();
     for table in head.descendants() {
@@ -47,14 +48,24 @@ pub fn read(text: &str, limit: &mut usize) -> Result<Styles, ReadError> {
                 styles.para_shapes = entries(table, "paraPr", para_shape::read, ParaShape::default)?;
             }
             "borderFills" => {
-                styles.border_fills = from_one(entries(table, "borderFill", border_fill::read, BorderFill::default)?);
+                styles.border_fills = from_one(entries(
+                    table,
+                    "borderFill",
+                    |e| border_fill::read(e, names),
+                    BorderFill::default,
+                )?);
             }
             "tabProperties" => styles.tab_stops = entries(table, "tabPr", list::read_tabs, TabStops::default)?,
             "numberings" => {
                 styles.numberings = from_one(entries(table, "numbering", list::read_numbering, Numbering::default)?);
             }
             "bullets" => {
-                styles.bullets = from_one(entries(table, "bullet", list::read_bullet, Bullet::default)?);
+                styles.bullets = from_one(entries(
+                    table,
+                    "bullet",
+                    |e| list::read_bullet(e, names),
+                    Bullet::default,
+                )?);
             }
             "styles" => styles.named = entries(table, "style", read_named, NamedStyle::default)?,
             _ => {}
@@ -64,7 +75,12 @@ pub fn read(text: &str, limit: &mut usize) -> Result<Styles, ReadError> {
 }
 
 /// 본문은 차례가 아니라 `id`로 가리키므로 `id` 자리에 놓는다.
-fn entries<T>(table: &Element, name: &str, read: fn(&Element) -> T, filler: fn() -> T) -> Result<Vec<T>, ReadError> {
+fn entries<T>(
+    table: &Element,
+    name: &str,
+    read: impl Fn(&Element) -> T,
+    filler: fn() -> T,
+) -> Result<Vec<T>, ReadError> {
     let mut out = vec![];
     for element in table.elements().filter(|element| element.name == name) {
         let id = element
@@ -138,13 +154,18 @@ fn write_tables(writer: &mut Writer, styles: &Styles) {
         }
     });
     let fills = numbered_from_one(&styles.border_fills);
-    write_table(writer, "hh:borderFills", fills, border_fill::write);
+    let names = &ResourceNames::Numbered;
+    write_table(writer, "hh:borderFills", fills, |w, id, fill| {
+        border_fill::write(w, id, fill, names)
+    });
     write_table(writer, "hh:charProperties", all(&styles.char_shapes), char_shape::write);
     write_table(writer, "hh:tabProperties", all(&styles.tab_stops), list::write_tabs);
     let numberings = numbered_from_one(&styles.numberings);
     write_table(writer, "hh:numberings", numberings, list::write_numbering);
     let bullets = numbered_from_one(&styles.bullets);
-    write_table(writer, "hh:bullets", bullets, list::write_bullet);
+    write_table(writer, "hh:bullets", bullets, |w, id, own| {
+        list::write_bullet(w, id, own, names)
+    });
     write_table(writer, "hh:paraProperties", all(&styles.para_shapes), para_shape::write);
     write_table(writer, "hh:styles", all(&styles.named), write_named);
 }
@@ -157,7 +178,7 @@ fn numbered_from_one<T>(table: &FromOne<T>) -> Vec<(usize, &T)> {
     (1..).zip(table.as_slice()).collect()
 }
 
-fn write_table<T>(writer: &mut Writer, name: &str, entries: Vec<(usize, &T)>, write: fn(&mut Writer, usize, &T)) {
+fn write_table<T>(writer: &mut Writer, name: &str, entries: Vec<(usize, &T)>, write: impl Fn(&mut Writer, usize, &T)) {
     if entries.is_empty() {
         return;
     }

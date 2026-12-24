@@ -1,6 +1,8 @@
 //! 바뀐 모양 표를 원본 `header.xml`에 고쳐 넣는다. 바뀐 항목만 새로 쓰고, 그 안에서도 뜻이 그대로인 속성과 자식 요소, 우리가 모르는 것은 원본 글자째 둔다.
 
-use super::{FONT_LANGUAGES, all, border_fill, char_shape, list, numbered_from_one, para_shape, write_named};
+use super::{
+    FONT_LANGUAGES, ResourceNames, all, border_fill, char_shape, list, numbered_from_one, para_shape, write_named,
+};
 use crate::{
     ReadError,
     xml::{Element, Writer, escape_attribute, parse, with_attribute},
@@ -37,10 +39,16 @@ struct Table<'a, T> {
     count: &'a str,
     old: Vec<(usize, &'a T)>,
     new: Vec<(usize, &'a T)>,
-    write: fn(&mut Writer, usize, &T),
+    write: &'a dyn Fn(&mut Writer, usize, &T),
 }
 
-pub fn rewrite(text: &str, old: &Styles, new: &Styles, limit: &mut usize) -> Result<String, ReadError> {
+pub fn rewrite(
+    text: &str,
+    old: &Styles,
+    new: &Styles,
+    names: &ResourceNames,
+    limit: &mut usize,
+) -> Result<String, ReadError> {
     let head = parse("header.xml", text, limit)?;
     let lists = head
         .child("refList")
@@ -48,13 +56,13 @@ pub fn rewrite(text: &str, old: &Styles, new: &Styles, limit: &mut usize) -> Res
     let mut edits = Edits::new();
     fonts(text, lists, old, new, &mut edits)?;
     macro_rules! table {
-        ($container:expr, $item:expr, $entries:path, $field:ident, $write:path) => {
+        ($container:expr, $item:expr, $entries:path, $field:ident, $write:expr) => {
             let table = Table {
                 item: $item,
                 count: "itemCnt",
                 old: $entries(&old.$field),
                 new: $entries(&new.$field),
-                write: $write,
+                write: &$write,
             };
             match lists.child($container) {
                 Some(container) => table.edit(text, container, &mut edits)?,
@@ -71,7 +79,7 @@ pub fn rewrite(text: &str, old: &Styles, new: &Styles, limit: &mut usize) -> Res
         "borderFill",
         numbered_from_one,
         border_fills,
-        border_fill::write
+        |writer: &mut Writer, id, fill: &_| border_fill::write(writer, id, fill, names)
     );
     table!("charProperties", "charPr", all, char_shapes, char_shape::write);
     table!("tabProperties", "tabPr", all, tab_stops, list::write_tabs);
@@ -82,7 +90,13 @@ pub fn rewrite(text: &str, old: &Styles, new: &Styles, limit: &mut usize) -> Res
         numberings,
         list::write_numbering
     );
-    table!("bullets", "bullet", numbered_from_one, bullets, list::write_bullet);
+    table!(
+        "bullets",
+        "bullet",
+        numbered_from_one,
+        bullets,
+        |writer: &mut Writer, id, bullet: &_| list::write_bullet(writer, id, bullet, names)
+    );
     table!("paraProperties", "paraPr", all, para_shapes, para_shape::write);
     table!("styles", "style", all, named, write_named);
 
@@ -137,7 +151,7 @@ fn fonts(text: &str, lists: &Element, old: &Styles, new: &Styles, edits: &mut Ed
             count: "fontCnt",
             old: all(&old.fonts.0[slot]),
             new: all(&new.fonts.0[slot]),
-            write: char_shape::write_font,
+            write: &char_shape::write_font,
         };
         let own = holder.and_then(|holder| {
             let mut tables = holder.elements();

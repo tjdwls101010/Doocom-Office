@@ -1,7 +1,7 @@
 use crate::{
     ReadError, WriteError, blank,
     container::{Container, Stream},
-    docinfo,
+    docinfo::{self, Binary},
     paragraph::{self, HEADER_LENGTH, InlineSource, InlineSources, ParagraphSource, Reading, Rewriting, TabRests},
     ranges::{Ranges, Span},
     record::{self, CTRL_HEADER, LIST_HEADER, MEMO_LIST, PAGE_DEF, PARA_HEADER, Record, put_moved, u16_at, words},
@@ -11,10 +11,11 @@ use doocom_model::{
     document::{Document, PageSetup, Section},
     paragraph::{Control, ControlKind, DEEPEST, Inline, Paragraph},
     position::{ParagraphPath, Position},
+    resource::{Resource, ResourceData},
     save::{self, CONTROL, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
-    style::{NumberingId, Styles},
+    style::{FromOne, NumberingId, Styles},
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -38,11 +39,18 @@ pub struct Opened {
     pub inventory: Inventory,
 }
 
+/// 그림과 OLE 개체가 든 스트림의 이름과 압축 여부
+type BinaryStreams = HashMap<SourceToken, (String, Option<bool>)>;
+
 /// 원본 저장소. 이름표를 원본 조각과 잇는다.
 #[derive(Debug)]
 pub struct Source {
     container: Container,
     styles: Arc<Styles>,
+    resources: Arc<FromOne<Resource>>,
+    binaries: BinaryStreams,
+    /// 새 그림에 줄 번호. 스트림의 이름이 된다.
+    next_binary: u16,
     /// 문서 순서대로
     order: Vec<SourceToken>,
     sections: HashMap<SourceToken, SectionSource>,
@@ -81,10 +89,20 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     let streams = container.read(&names)?;
 
     let mut tokens = SourceTokens::new();
+    let used = info.binaries.iter().filter_map(|own| match own {
+        Binary::Embedded { id, .. } => Some(*id),
+        Binary::Linked(_) => None,
+    });
+    let next_binary = used.max().unwrap_or(0).saturating_add(1);
+    let (resources, binaries) = resources(info.binaries, &container.names, &mut tokens);
+    let resources = Arc::new(resources);
     let mut inventory = Inventory::default();
     for name in &container.names {
         let own = format!("스트림 {name}");
-        if names.contains(name) || FRAMEWORK.contains(&&name[..]) {
+        if binaries.values().any(|(known, _)| known == name) {
+            inventory.add(save::RESOURCE);
+            inventory.add_framework(own);
+        } else if names.contains(name) || FRAMEWORK.contains(&&name[..]) {
             inventory.add_framework(own);
         } else {
             inventory.add(own);
@@ -93,6 +111,9 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     let mut source = Source {
         container,
         styles: Arc::new(info.styles),
+        resources: resources.clone(),
+        binaries,
+        next_binary,
         order: vec![],
         sections: HashMap::new(),
         paragraphs: HashMap::new(),
@@ -167,6 +188,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     let document = Document {
         sections,
         styles: source.styles.clone(),
+        resources,
     };
     Ok(Opened {
         stored_layout: StoredLayout {
@@ -177,6 +199,49 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         source,
         inventory,
     })
+}
+
+/// 새 그림의 목록 레코드와 스트림
+fn new_binary(id: u16, own: &Resource, report: &mut SaveReport) -> (Vec<u8>, Option<(String, Vec<u8>)>) {
+    let bytes = match &own.data {
+        ResourceData::New(bytes) => bytes,
+        ResourceData::Linked(path) => return (docinfo::linked_binary(path), None),
+        ResourceData::Stored(_) | ResourceData::Missing => {
+            report.lost.push(format!("내용을 모르는 {}", save::RESOURCE));
+            return (docinfo::linked_binary(""), None);
+        }
+    };
+    let (name, record) = docinfo::embedded_binary(id, &own.extension);
+    (record, Some((format!("/BinData/{name}"), bytes.to_vec())))
+}
+
+fn resources(binaries: Vec<Binary>, names: &[String], tokens: &mut SourceTokens) -> (FromOne<Resource>, BinaryStreams) {
+    let mut stored = HashMap::new();
+    let extension = |name: &str| {
+        name.rsplit_once('.')
+            .map_or(String::new(), |(_, own)| own.to_lowercase())
+    };
+    let own = |binary| match binary {
+        Binary::Linked(path) => Resource {
+            extension: extension(&path),
+            data: ResourceData::Linked(path),
+        },
+        Binary::Embedded { name, compressed, .. } => {
+            let path = format!("/BinData/{name}").to_lowercase();
+            let stream = names.iter().find(|known| known.to_lowercase() == path);
+            let data = stream.map_or(ResourceData::Missing, |stream| {
+                let token = tokens.issue();
+                stored.insert(token, (stream.clone(), compressed));
+                ResourceData::Stored(token)
+            });
+            Resource {
+                extension: extension(&name),
+                data,
+            }
+        }
+    };
+    let resources: Vec<Resource> = binaries.into_iter().map(own).collect();
+    (resources.into(), stored)
 }
 
 /// 구역의 레코드를 문단마다 나누고, 마지막 문단 뒤에 있는 구역의 것을 떼어 낸다.
@@ -256,24 +321,26 @@ pub fn write(
     if let Some(source) = source {
         return write_over(document, settled, source, inventory);
     }
-    let (styles, images) = save::without_images(&document.styles);
-    let document = &Document {
-        styles: Arc::new(styles),
-        ..document.clone()
-    };
-    let blank = read(&blank::file(&document.styles, &document.sections)?);
+    let count = |styles: &Styles| save::without_images(styles).1;
+    let images = count(&document.styles);
+    let (document, moved) = save::portable(document);
+    // 빈 문서에는 그림이 없으므로, 그림을 뺀 모양 표로 만들고 고친 문서처럼 그림을 더해 저장한다.
+    let (plain, carried) = save::without_images(&document.styles);
+    let blank = read(&blank::file(&plain, &document.sections)?);
     let blank = blank.map_err(|error| WriteError::Package(format!("빈 문서를 만들지 못했다: {error}")))?;
-    let (document, settled, mut lost) = save::adopt(document, settled, &blank.document);
+    let (document, settled, mut lost) = save::adopt(&document, settled, &blank.document);
     let mut source = blank.source;
     // 이 형식이 담지 못하는 모양이 있으면 빈 문서에도 없다.
-    let unfit = blank.document.styles.differences(&document.styles).into_iter();
+    let unfit = blank.document.styles.differences(&plain).into_iter();
     lost.extend(unfit.map(|table| format!("옮기지 못한 {table}")));
-    if images > 0 {
-        lost.push(format!("그림을 쓰는 채우기와 글머리표 {images}개"));
+    if images > carried {
+        lost.push(format!("그림을 쓰는 채우기와 글머리표 {}개", images - carried));
     }
-    source.styles = document.styles.clone();
+    source.styles = Arc::new(plain);
     let (bytes, mut report) = write_over(&document, &settled, &source, Some(&blank.inventory))?;
-    lost.extend(inventory.into_iter().flat_map(Inventory::left_behind));
+    if let Some(inventory) = inventory {
+        lost.extend(inventory.without(save::RESOURCE, moved).left_behind());
+    }
     lost.append(&mut report.lost);
     Ok((bytes, SaveReport { lost, ..report }))
 }
@@ -298,12 +365,33 @@ fn write_over(
 
     let mut report = SaveReport::default();
     let mut changed = vec![];
+    let mut added = vec![];
+    let mut binaries = vec![];
+    match save::added_resources(&source.resources, &document.resources) {
+        None => report.lost.push("바뀐 그림 목록".into()),
+        Some(resources) => {
+            for (id, own) in (source.next_binary..=u16::MAX).zip(resources) {
+                let (record, stream) = new_binary(id, own, &mut report);
+                binaries.push(record);
+                added.extend(stream);
+            }
+            report
+                .rewritten
+                .extend(resources.iter().map(|_| save::RESOURCE.to_owned()));
+        }
+    }
     let info;
-    if document.styles != source.styles {
+    if document.styles != source.styles || !binaries.is_empty() {
         let unreadable = |error: ReadError| WriteError::Package(error.to_string());
         info = source.container.read(&[DOC_INFO.into()]).map_err(unreadable)?.remove(0);
         let mut limit = PIECE_LIMIT;
-        let written = docinfo::rewrite(DOC_INFO, &info.bytes, &source.styles, &document.styles, &mut limit);
+        let written = docinfo::rewrite(
+            DOC_INFO,
+            &info.bytes,
+            (&source.styles, &document.styles),
+            &binaries,
+            &mut limit,
+        );
         let written = written.map_err(unreadable)?;
         let read = docinfo::read_styles(&written).map_err(unreadable)?;
         let lost = read.differences(&document.styles).into_iter();
@@ -360,7 +448,7 @@ fn write_over(
     report.removed.extend(vec![RANGE_NAME.to_owned(); removed_ranges]);
     report.removed.sort();
 
-    let bytes = source.container.with(&changed)?;
+    let bytes = source.container.with(&changed, &added)?;
     if let Some(inventory) = inventory.filter(|_| !changed.is_empty()) {
         check_inventory(&bytes, inventory, broken_ranges, &mut report)?;
     }
@@ -399,6 +487,12 @@ struct Saving<'a> {
 }
 
 impl Source {
+    /// 원본에 든 그림이나 OLE 개체의 내용. 다른 문서의 것이거나 깨져 있으면 `None`이다.
+    pub fn resource(&self, token: SourceToken) -> Option<Vec<u8>> {
+        let (name, compressed) = self.binaries.get(&token)?;
+        self.container.read_binary(name, *compressed).ok()
+    }
+
     /// 문단을 읽은 원본. 고치지 않았을 때만 있다.
     fn unchanged(&self, paragraph: &Arc<Paragraph>) -> Option<&ParagraphSource> {
         let source = self.paragraphs.get(&paragraph.source?)?;

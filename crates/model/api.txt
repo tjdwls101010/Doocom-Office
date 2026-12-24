@@ -6,11 +6,13 @@ const paragraph::NO_BREAK_SPACE
 const paragraph::OBJECT
 const paragraph::TAB
 const save::CONTROL
+const save::RESOURCE
 const style::Measure::ZERO
 const style::Script::ALL
 enum paragraph::ControlKind { SectionStart, Columns, Table, Shape, Equation, HeaderFooter, Note, Number, PageNumber, Bookmark, FieldBegin, FieldEnd, Form, Mark, Other }
 enum paragraph::Inline { Tab, Control }
 enum paragraph::ListRole { Cell, TextBox, HeaderFooter, Note, MasterPage, Other, Caption }
+enum resource::ResourceData { Stored, New, Linked, Missing }
 enum step::Moved { To, Deleted }
 enum step::Side { Before, After }
 enum step::Step { Text, Split, Join, Remove }
@@ -80,8 +82,12 @@ fn position::ParagraphPath::with_index
 fn save::Inventory::add
 fn save::Inventory::add_framework
 fn save::Inventory::left_behind
+fn save::Inventory::without
+fn save::added_resources
 fn save::adopt
 fn save::place
+fn save::portable
+fn save::with_contents
 fn save::without_images
 fn source_token::SourceTokens::issue
 fn source_token::SourceTokens::new
@@ -92,13 +98,14 @@ fn step::map_through
 fn style::FromOne::as_slice
 fn style::FromOne::get
 fn style::FromOne::get_mut
+fn style::FromOne::iter_mut
 fn style::FromOne::push
 fn style::Styles::char_shape
 fn style::Styles::differences
 fn style::Styles::length
 fn style::Styles::para_shape
 fn table::Table::cell_at
-struct document::Document { sections, styles }
+struct document::Document { sections, styles, resources }
 struct document::PageSetup { width, height, left, right, top, bottom, header, footer, gutter }
 struct document::Section { page, outline, paragraphs, source }
 struct paragraph::Breaks { section, columns, page, column }
@@ -109,6 +116,7 @@ struct paragraph::ShapeRun { start, shape }
 struct paragraph::Tab { width, leader, kind, source }
 struct position::ParagraphPath
 struct position::Position { path, offset }
+struct resource::Resource { extension, data }
 struct save::Inventory { items, framework }
 struct save::SaveReport { preserved, rewritten, removed, lost }
 struct source_token::SourceToken

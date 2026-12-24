@@ -1,6 +1,6 @@
 //! 한글이 저장한 실제 문서를 읽고 다시 써 본다. 손으로 만든 예에 없는 꼴을 찾는 것이 목적이다.
 //!
-//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단의 주소가 그 문단으로 되돌아오고, 그 주소로 안쪽 문단을 고쳐 저장할 수 있는가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. 모양 표를 고치고 더해도 그대로 저장되는가. 다른 형식으로 써도 글과 모양이 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
+//! 고치지 않고 저장하면 파일이 원본과 같은가. 조판을 거치는 `Session`으로 저장해도 같은가. 모든 문단의 주소가 그 문단으로 되돌아오고, 그 주소로 안쪽 문단을 고쳐 저장할 수 있는가. 모든 문단을 새로 써도 다시 읽은 뜻과 줄 배치가 같은가. 모양 표를 고치고 더해도 그대로 저장되는가. 다른 형식으로 써도 글과 모양과 채우기의 그림이 같은가. hwp는 문단 하나만 고치면 그 문단의 레코드만 바뀌는지도 본다.
 
 use crate::corpus::{Entry, Format, List, Protection, Set, read_checked};
 use anyhow::{Result, bail};
@@ -12,7 +12,8 @@ use doocom_model::{
     document::Document,
     paragraph::{ControlKind, Inline, OBJECT, Paragraph, ShapeRun},
     position::ParagraphPath,
-    save::{Inventory, SaveReport},
+    resource::ResourceData,
+    save::{Inventory, SaveReport, with_contents},
     stored_layout::{SettledLayout, StoredLayout},
     style::{BorderFill, CharShape, Numbering, NumberingLevel, ParaShape},
 };
@@ -187,18 +188,24 @@ fn check_file(format: Format, bytes: &[u8]) -> Result<SaveReport, String> {
         let hwpx = codec!(doocom_hwpx, same);
         let report = check(&hwpx, bytes)?;
         check_nested_edit(&hwpx, bytes, one_xml_paragraph)?;
-        check_converted(&(hwpx.read)(bytes)?, |document, inventory| {
+        let mut opened = (hwpx.read)(bytes)?;
+        opened.document = with_contents(&opened.document, |token| opened.source.resource(token));
+        check_converted(&opened, |document, inventory| {
             let (saved, _) = doocom_hwp5::write(document, &SettledLayout::default(), None, Some(inventory))
                 .map_err(|error| error.to_string())?;
-            Ok(doocom_hwp5::read(&saved).map_err(|error| error.to_string())?.document)
+            let again = doocom_hwp5::read(&saved).map_err(|error| error.to_string())?;
+            Ok(with_contents(&again.document, |token| again.source.resource(token)))
         })?;
         return Ok(report);
     }
     let hwp = codec!(doocom_hwp5, same_streams);
-    check_converted(&(hwp.read)(bytes)?, |document, inventory| {
+    let mut opened = (hwp.read)(bytes)?;
+    opened.document = with_contents(&opened.document, |token| opened.source.resource(token));
+    check_converted(&opened, |document, inventory| {
         let (saved, _) = doocom_hwpx::write(document, &SettledLayout::default(), None, Some(inventory))
             .map_err(|error| error.to_string())?;
-        Ok(doocom_hwpx::read(&saved).map_err(|error| error.to_string())?.document)
+        let again = doocom_hwpx::read(&saved).map_err(|error| error.to_string())?;
+        Ok(with_contents(&again.document, |token| again.source.resource(token)))
     })?;
     let report = check(&hwp, bytes)?;
     check_one_edit(&hwp, bytes)?;
@@ -231,7 +238,7 @@ fn check<S>(codec: &Codec<S>, bytes: &[u8]) -> Result<SaveReport, String> {
     Ok(report)
 }
 
-/// 다른 형식으로 써도 문단의 글과 모양 번호가 같다. 컨트롤은 아직 옮기지 못하므로 뺀다.
+/// 다른 형식으로 써도 문단의 글과 모양 번호와 채우기의 그림이 같다. 컨트롤은 아직 옮기지 못하므로 뺀다.
 fn check_converted<S>(
     opened: &Opened<S>,
     convert: impl Fn(&Document, &Inventory) -> Result<Document, String>,
@@ -243,6 +250,17 @@ fn check_converted<S>(
         own.map(|(path, p)| (path.section(), p.plain_text(), p.para_shape, p.style))
             .collect()
     };
+    let pictures = |document: &Document| -> Vec<_> {
+        let fills = document.styles.border_fills.as_slice().iter();
+        let own = |fill: &BorderFill| match &document.resources.get(fill.fill.image?.image.resource.0)?.data {
+            ResourceData::New(bytes) => Some(bytes.clone()),
+            _ => None,
+        };
+        fills.map(own).collect()
+    };
+    if pictures(&opened.document) != pictures(&converted) {
+        return Err("형식을 바꾸니 채우기의 그림이 달라졌다".into());
+    }
     let (before, after) = (texts(&opened.document), texts(&converted));
     if before.len() != after.len() {
         return Err(format!(

@@ -68,6 +68,7 @@ impl Sample {
         let document = Document {
             sections: vec![Arc::new(section)],
             styles,
+            ..Document::default()
         };
         Sample {
             document,
