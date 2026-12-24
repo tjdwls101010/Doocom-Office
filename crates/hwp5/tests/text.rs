@@ -6,7 +6,7 @@ use doocom_geom::unit::HwpUnit;
 use doocom_hwp5::{Opened, ReadError, WriteError, read, write};
 use doocom_model::{
     document::Document,
-    paragraph::{ControlKind, Inline, Paragraph, Tab},
+    paragraph::{ControlKind, Inline, ListRole, Paragraph, Tab},
     position::ParagraphPath,
     save::SaveReport,
     stored_layout::{Line, SettledLayout},
@@ -1420,4 +1420,38 @@ fn 다른_깊이로_옮긴_문단은_수준을_바꿔_적는다() {
     ]
     .concat();
     assert_eq!(section_of(&saved), expected);
+}
+
+/// 칸 안에 표가 또 있으면 그 표의 레코드도 바깥 칸들보다 뒤에 있다. 바깥 칸을 캡션으로 잘못 알면 칸의 순번이 틀어진다.
+#[test]
+fn 칸_안의_표가_바깥_칸을_캡션으로_만들지_않는다() {
+    let list = |level: u32| record(72, level, &[1, 0, 9, 9, 7, 7]);
+    let table = |level: u32, cells: &[Vec<u8>]| {
+        let mut out = [record(71, level, b" lbt"), record(77, level + 1, &[0; 8])].concat();
+        cells
+            .iter()
+            .for_each(|cell| out.extend([list(level + 1), cell.clone()].concat()));
+        out
+    };
+    let deep = table(3, &[cell_paragraph(4, "안", true, &[], &[])]);
+    let outer = table(
+        1,
+        &[
+            cell_paragraph(2, "처음", true, &[], &[]),
+            cell_paragraph(2, "", true, &deep, &control(11, b"tbl ")),
+        ],
+    );
+    let opened = open(&[cell_paragraph(0, "뒤", true, &outer, &control(11, b"tbl "))]);
+    let Inline::Control(table) = &paragraph(&opened.document, 0).inlines()[0] else {
+        panic!()
+    };
+    let cells: Vec<_> = table
+        .lists
+        .iter()
+        .map(|list| (list.role, list.paragraphs[0].plain_text()))
+        .collect();
+    assert_eq!(
+        cells,
+        [(ListRole::Cell, "처음".to_owned()), (ListRole::Cell, String::new())]
+    );
 }

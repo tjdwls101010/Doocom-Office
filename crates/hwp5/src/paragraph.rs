@@ -270,8 +270,10 @@ fn lists(
             continue;
         }
         let captioned = match id {
-            // 표의 캡션은 표 레코드보다 앞에 있고 칸은 뒤에 있다.
-            b"tbl " => records[at..].iter().any(|next| next.tag == TABLE),
+            // 표의 캡션은 표 레코드보다 앞에 있고 칸은 뒤에 있다. 칸 안에 든 표의 레코드는 수준이 더 깊다.
+            b"tbl " => records[at..]
+                .iter()
+                .any(|next| next.tag == TABLE && next.level == header.level),
             // 개체의 캡션은 컨트롤 바로 아래에, 글상자의 글은 개체 요소 아래에 있다.
             b"gso " | b"eqed" => header.level == records[0].level + 1,
             _ => false,
