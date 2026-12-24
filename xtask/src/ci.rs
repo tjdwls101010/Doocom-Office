@@ -15,6 +15,7 @@ pub fn run() -> Result<()> {
     };
     cargo(&["fmt", "--all", "--check"])?;
     crate::layers::run(Path::new("."))?;
+    crate::r#gen::check()?;
     cargo(&on_workspace(&["clippy"], &["--all-targets", "--", "-D", "warnings"]))?;
     cargo(&on_workspace(&["test", "--quiet"], &[]))?;
     Ok(())

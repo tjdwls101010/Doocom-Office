@@ -1,0 +1,228 @@
+// crates/ffi에서 `cargo xtask gen`이 만든다. 손으로 고치지 않는다.
+
+#pragma once
+
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+/**
+ * 커서를 움직이는 방법
+ */
+typedef enum DoocomMotion {
+  DoocomMotion_Left,
+  DoocomMotion_Right,
+  DoocomMotion_Up,
+  DoocomMotion_Down,
+  DoocomMotion_LineStart,
+  DoocomMotion_LineEnd,
+  DoocomMotion_DocumentStart,
+  DoocomMotion_DocumentEnd,
+} DoocomMotion;
+
+/**
+ * 저장이 어떻게 끝났는가
+ */
+typedef enum DoocomSaved {
+  DoocomSaved_Saved,
+  /**
+   * 저장됐지만 그 순간 다른 프로그램도 저장했다. 그 내용이 남은 곳은 `reason`에 있다.
+   */
+  DoocomSaved_SavedWithConflict,
+  /**
+   * 잃는 것이 있어 저장하지 않았다. 사용자가 허락하면 `allow_loss`로 다시 부른다.
+   */
+  DoocomSaved_WouldLose,
+  DoocomSaved_Failed,
+} DoocomSaved;
+
+/**
+ * 연 문서 하나
+ */
+typedef struct DoocomSession DoocomSession;
+
+/**
+ * 쪽의 왼쪽 위에서 잰 네모(포인트)
+ */
+typedef struct DoocomRect {
+  double x;
+  double y;
+  double width;
+  double height;
+} DoocomRect;
+
+typedef struct DoocomPlace {
+  /**
+   * 0부터 센 쪽
+   */
+  uintptr_t page;
+  struct DoocomRect rect;
+} DoocomPlace;
+
+/**
+ * 문단 안의 범위(UTF-16 단위)
+ */
+typedef struct DoocomRange {
+  uintptr_t start;
+  uintptr_t end;
+} DoocomRange;
+
+/**
+ * 확정된 글자를 넣는다. `seconds`는 이벤트의 시각(컴퓨터가 켜진 뒤로 흐른 초)이다. 성공이면 null, 실패면 이유
+ *
+ * # Safety
+ * `text`는 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_type_text(struct DoocomSession *_Nonnull session,
+                                 const char *_Nullable text,
+                                 double seconds);
+
+/**
+ * 조합 중인 글자를 바꾼다. 빈 글이면 조합을 버린다. 성공이면 null, 실패면 이유
+ *
+ * # Safety
+ * `text`는 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_set_composing(struct DoocomSession *_Nonnull session,
+                                     const char *_Nullable text,
+                                     double seconds);
+
+/**
+ * 조합 중이던 글자를 그대로 확정한다.
+ */
+void doocom_commit_composing(struct DoocomSession *_Nonnull session);
+
+/**
+ * 조합 중인 글자의 길이(UTF-16 단위). 조합 중이 아니면 0이다.
+ */
+uintptr_t doocom_composing_length(struct DoocomSession *_Nonnull session);
+
+/**
+ * 선택한 글이나 커서 옆의 한 글자를 지운다. 성공이면 null, 실패면 이유
+ */
+char *_Nullable doocom_delete(struct DoocomSession *_Nonnull session, bool forward);
+
+bool doocom_undo(struct DoocomSession *_Nonnull session);
+
+bool doocom_redo(struct DoocomSession *_Nonnull session);
+
+void doocom_move(struct DoocomSession *_Nonnull session, enum DoocomMotion motion, bool extend);
+
+/**
+ * 쪽 위의 한 점에서 가장 가까운 글자 사이로 커서를 옮긴다.
+ */
+void doocom_move_to_point(struct DoocomSession *_Nonnull session,
+                          uintptr_t page,
+                          double x,
+                          double y,
+                          bool extend);
+
+void doocom_select_all(struct DoocomSession *_Nonnull session);
+
+/**
+ * 커서가 있는 문단 안에서 범위를 고른다. 입력기가 이미 있는 글을 바꿀 때(한자 변환 등) 쓴다. 자리는 UTF-16 단위다.
+ */
+void doocom_select_in_paragraph(struct DoocomSession *_Nonnull session,
+                                uintptr_t start,
+                                uintptr_t end);
+
+/**
+ * 이 헤더와 라이브러리가 맞는지 확인하는 번호. 함수의 꼴이 바뀌면 올린다.
+ */
+uint32_t doocom_abi_version(void);
+
+/**
+ * # Safety
+ * `text`는 이 라이브러리가 준 문자열이거나 null이어야 하고, 한 번만 돌려줘야 한다.
+ */
+void doocom_string_free(char *_Nullable text);
+
+/**
+ * 문서를 연다. 실패하면 null을 주고, `error`가 null이 아니면 이유를 거기에 넣는다.
+ *
+ * # Safety
+ * `path`는 0으로 끝나는 문자열, `error`는 null이거나 쓸 수 있는 자리여야 한다.
+ */
+struct DoocomSession *_Nullable doocom_open(const char *_Nullable path,
+                                            char *_Nullable *_Nullable error);
+
+/**
+ * # Safety
+ * `session`은 `doocom_open`이 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
+ */
+void doocom_close(struct DoocomSession *_Nullable session);
+
+/**
+ * 등록된 명령을 실행한다. `params`는 JSON이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다.
+ *
+ * # Safety
+ * `session`은 열린 세션, `id`와 `params`는 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_command(struct DoocomSession *_Nonnull session,
+                               const char *_Nullable id,
+                               const char *_Nullable params);
+
+/**
+ * 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters"}`
+ */
+char *_Nullable doocom_state(struct DoocomSession *_Nonnull session);
+
+/**
+ * 저장한다. `path`가 null이면 연 파일에, 아니면 그 자리에 저장하고 이후로는 그 파일을 편집한다. 덮어쓸지는 저장 창이 이미 물었다. 문제가 있으면 `reason`에 사용자에게 보여 줄 이유를 넣는다.
+ *
+ * # Safety
+ * `path`는 null이거나 0으로 끝나는 문자열, `reason`은 null이거나 쓸 수 있는 자리여야 한다.
+ */
+enum DoocomSaved doocom_save(struct DoocomSession *_Nonnull session,
+                             const char *_Nullable path,
+                             bool allow_loss,
+                             char *_Nullable *_Nullable reason);
+
+/**
+ * brand.toml의 내용을 JSON으로. 이름과 고지문은 이 파일에만 적는다.
+ */
+char *_Nullable doocom_brand(void);
+
+uintptr_t doocom_page_count(struct DoocomSession *_Nonnull session);
+
+/**
+ * 쪽의 크기. 없는 쪽이면 모두 0이다.
+ */
+struct DoocomRect doocom_page_size(struct DoocomSession *_Nonnull session, uintptr_t page);
+
+/**
+ * 쪽의 내용을 그린다. 그림판의 원점은 쪽의 왼쪽 위여야 하고 y는 아래로, 단위는 포인트여야 한다.
+ *
+ * # Safety
+ * `context`는 살아 있는 `CGContextRef`여야 한다.
+ */
+void doocom_draw_page(struct DoocomSession *_Nonnull session,
+                      uintptr_t page,
+                      const void *_Nullable context);
+
+/**
+ * 커서를 그릴 자리. 조합 중이면 조합 중인 글자의 뒤다. 폭은 0이다.
+ */
+struct DoocomPlace doocom_caret(struct DoocomSession *_Nonnull session);
+
+/**
+ * 선택(`composing`이면 조합 중인 글자)을 덮는 네모들을 `out`에 `capacity`개까지 쓰고, 모두 몇 개인지 준다.
+ *
+ * # Safety
+ * `out`은 `capacity`개를 쓸 수 있는 자리여야 한다. `capacity`가 0이면 null이어도 된다.
+ */
+uintptr_t doocom_selection_rects(struct DoocomSession *_Nonnull session,
+                                 bool composing,
+                                 struct DoocomPlace *_Nullable out,
+                                 uintptr_t capacity);
+
+/**
+ * 커서가 있는 문단의 글. 컨트롤은 U+FFFC 한 글자라 자리가 어긋나지 않는다.
+ */
+char *_Nullable doocom_paragraph_text(struct DoocomSession *_Nonnull session);
+
+/**
+ * 커서가 있는 문단에서 고른 범위. 선택이 다른 문단까지 이어지면 이 문단 안의 부분만이다.
+ */
+struct DoocomRange doocom_paragraph_selection(struct DoocomSession *_Nonnull session);

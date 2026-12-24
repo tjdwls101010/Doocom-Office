@@ -1,0 +1,3 @@
+fn Painter::draw
+fn Painter::new
+struct Painter

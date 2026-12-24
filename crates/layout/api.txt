@@ -3,10 +3,12 @@ fn Layouter::new
 fn Page::glyphs
 fn Page::lines
 fn Page::setup
+fn Pages::areas
 fn Pages::caret
 fn Pages::hit
 fn Pages::iter
 fn Pages::settled
+struct Area { page, x, top, width, height }
 struct Caret { page, x, top, height }
 struct Composing { at, text }
 struct Glyph { character, glyph, x, y, size, stretch, bold, italic, color }

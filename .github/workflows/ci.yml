@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
       - run: cargo xtask ci
   # macOS 실행기는 비공개 저장소에서 10배로 계산되므로 공개 전에는 손으로만 돌린다.
   macos:
@@ -21,4 +22,6 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
       - run: cargo xtask ci
+      - run: cargo xtask mac-test
