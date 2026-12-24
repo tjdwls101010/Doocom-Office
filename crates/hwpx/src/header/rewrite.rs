@@ -1,7 +1,8 @@
 //! 바뀐 모양 표를 원본 `header.xml`에 고쳐 넣는다. 바뀐 항목만 새로 쓰고, 그 안에서도 뜻이 그대로인 속성과 자식 요소, 우리가 모르는 것은 원본 글자째 둔다.
 
 use super::{
-    FONT_LANGUAGES, ResourceNames, all, border_fill, char_shape, list, numbered_from_one, para_shape, write_named,
+    FONT_LANGUAGES, ResourceNames, all, border_fill, char_shape, list, numbered_from_one, para_shape,
+    with_explicit_borders, write_named,
 };
 use crate::{
     ReadError,
@@ -49,6 +50,8 @@ pub fn rewrite(
     names: &ResourceNames,
     limit: &mut usize,
 ) -> Result<String, ReadError> {
+    // 고치지 않은 항목이 달라 보이지 않게 둘 다 바꾼다.
+    let (old, new) = (&*with_explicit_borders(old), &*with_explicit_borders(new));
     let head = parse("header.xml", text, limit)?;
     let lists = head
         .child("refList")

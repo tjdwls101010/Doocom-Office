@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use base64::{Engine, prelude::BASE64_STANDARD};
-use doocom_geom::unit::HwpUnit;
+use doocom_geom::{color::Color, unit::HwpUnit};
 use doocom_hwpx::{Opened, ReadError, WriteError, read, read_with, write};
 use doocom_model::{
     document::Document,
@@ -15,7 +15,10 @@ use doocom_model::{
     save::SaveReport,
     stored_layout::{Line, SettledLayout},
     style::ResourceId,
-    style::{BorderFillId, BreakUnit, CharShapeId, LineSpacing, Script, Wrap},
+    style::{
+        Border, BorderFill, BorderFillId, BreakUnit, CharShape, CharShapeId, LineKind, LineSpacing, ParaShape, Script,
+        Wrap,
+    },
     table::{Cell, CellAlignment, Sides, Table, TableBreak, TextDirection, Zone},
 };
 use std::{
@@ -1145,4 +1148,40 @@ fn 모르는_열쇠_길이는_거절한다() {
     let file = out.finish().unwrap().into_inner();
     let error = read_with(&file, Some(&password("abc123"))).unwrap_err();
     assert!(matches!(error, ReadError::UnknownEncryption(_)), "{error}");
+}
+
+/// 한글이 저장한 hwpx에는 0번 테두리가 한 번도 없다. "테두리 없음"은 선도 채움도 없는 테두리를 가리켜 적는다.
+#[test]
+fn 새로_쓴_문서는_보이지_않는_테두리로_없음을_적는다() {
+    let opened = read(&package(&section(&[SECOND]))).unwrap();
+    let framed = BorderFill {
+        left: Some(Border {
+            kind: LineKind::Solid,
+            width: 0,
+            color: Color::default(),
+        }),
+        ..BorderFill::default()
+    };
+    // 테두리가 하나도 없는 문서와, 1번 테두리에 선이 있는 문서
+    for (borders, none) in [(vec![], 1), (vec![framed, BorderFill::default()], 2)] {
+        let mut document = opened.document.clone();
+        let styles = Arc::make_mut(&mut document.styles);
+        styles.border_fills = borders.into();
+        styles.char_shapes = vec![CharShape::default()];
+        styles.para_shapes = vec![ParaShape::default()];
+        let (saved, report) = write(&document, &SettledLayout::default(), None, None).unwrap();
+        assert_eq!(report.lost, Vec::<String>::new());
+        let text = [
+            part(&saved, "Contents/header.xml"),
+            part(&saved, "Contents/section0.xml"),
+        ]
+        .concat();
+        assert!(!text.contains(r#"borderFillIDRef="0""#));
+        assert_eq!(
+            text.matches(&format!(r#"borderFillIDRef="{none}""#)).count(),
+            5,
+            "글자, 문단, 쪽 셋"
+        );
+        assert!(text.contains(&format!(r#"<hh:borderFill id="{none}""#)));
+    }
 }

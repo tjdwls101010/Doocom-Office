@@ -100,6 +100,7 @@ fn source_token::SourceTokens::since
 fn step::Step::map
 fn step::Step::path
 fn step::map_through
+fn style::BorderFill::is_invisible
 fn style::FromOne::as_slice
 fn style::FromOne::get
 fn style::FromOne::get_mut
@@ -108,6 +109,7 @@ fn style::FromOne::push
 fn style::Styles::char_shape
 fn style::Styles::differences
 fn style::Styles::length
+fn style::Styles::no_border
 fn style::Styles::para_shape
 fn table::Table::cell_at
 struct document::Document { sections, styles, resources, information, protection }

@@ -352,7 +352,10 @@ fn check_converted<S>(
             ResourceData::New(bytes) => Some(bytes.clone()),
             _ => None,
         };
-        fills.map(own).collect()
+        let mut all: Vec<_> = fills.map(own).collect();
+        // 바꾼 문서의 끝에는 보이지 않는 테두리가 더 있을 수 있다.
+        all.truncate(all.iter().rposition(Option::is_some).map_or(0, |last| last + 1));
+        all
     };
     if pictures(&opened.document) != pictures(&converted) {
         return Err("형식을 바꾸니 채우기의 그림이 달라졌다".into());

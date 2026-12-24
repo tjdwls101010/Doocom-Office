@@ -17,7 +17,7 @@ use doocom_model::{
     save::{self, CONTROL, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
-    style::{FromOne, NumberingId, Styles},
+    style::{BorderFill, FromOne, NumberingId, Styles},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -359,7 +359,12 @@ pub fn write(
     }
     let count = |styles: &Styles| save::without_images(styles).1;
     let images = count(&document.styles);
-    let (document, moved) = save::portable(document);
+    let (mut document, moved) = save::portable(document);
+    if document.styles.no_border().is_none() {
+        Arc::make_mut(&mut document.styles)
+            .border_fills
+            .push(BorderFill::default());
+    }
     // 빈 문서에는 그림이 없으므로, 그림을 뺀 모양 표로 만들고 고친 문서처럼 그림을 더해 저장한다.
     let (plain, carried) = save::without_images(&document.styles);
     let blank = read(&blank::package(&plain, &document.sections)?);

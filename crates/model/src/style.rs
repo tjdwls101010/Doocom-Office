@@ -594,13 +594,48 @@ impl From<HwpUnit> for Measure {
     }
 }
 
+impl BorderFill {
+    /// 선도 채움도 없어 아무것도 그리지 않는다.
+    pub fn is_invisible(&self) -> bool {
+        let sides = [self.left, self.right, self.top, self.bottom];
+        let crossed = self.slash.shape != 0 || self.back_slash.shape != 0 || self.center_line != CenterLine::None;
+        sides.iter().all(Option::is_none) && !crossed && !self.shadow && self.fill == Fill::default()
+    }
+}
+
 impl Styles {
+    /// 보이지 않는 테두리. 두 형식이 "테두리 없음"을 다르게 적는다: hwp는 0번, hwpx는 이 테두리다.
+    pub fn no_border(&self) -> Option<BorderFillId> {
+        let at = self.border_fills.as_slice().iter().position(BorderFill::is_invisible)?;
+        Some(BorderFillId(at as u32 + 1))
+    }
+
+    /// 보이지 않는 테두리를 가리키는 것과 가리키지 않는 것은 같다.
+    fn visible(&self, border: Option<BorderFillId>) -> Option<BorderFillId> {
+        border.filter(|id| self.border_fills.get(id.0).is_none_or(|fill| !fill.is_invisible()))
+    }
+
     /// 서로 다른 표의 이름. 저장한 것을 다시 읽어 잃은 것을 사용자에게 말할 때 쓴다.
     pub fn differences(&self, other: &Styles) -> Vec<&'static str> {
+        let char_shapes = |own: &Styles| -> Vec<CharShape> {
+            let shapes = own.char_shapes.iter().cloned();
+            let plain = shapes.map(|shape| CharShape {
+                border_fill: own.visible(shape.border_fill),
+                ..shape
+            });
+            plain.collect()
+        };
+        let para_shapes = |own: &Styles| -> Vec<ParaShape> {
+            let mut shapes = own.para_shapes.clone();
+            for shape in &mut shapes {
+                shape.border.fill = own.visible(shape.border.fill);
+            }
+            shapes
+        };
         let tables = [
             ("글꼴", self.fonts != other.fonts),
-            ("글자 모양", self.char_shapes != other.char_shapes),
-            ("문단 모양", self.para_shapes != other.para_shapes),
+            ("글자 모양", char_shapes(self) != char_shapes(other)),
+            ("문단 모양", para_shapes(self) != para_shapes(other)),
             ("테두리와 배경", self.border_fills != other.border_fills),
             ("탭", self.tab_stops != other.tab_stops),
             ("문단 번호", self.numberings != other.numberings),
