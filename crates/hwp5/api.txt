@@ -1,8 +1,9 @@
-enum ReadError { NotHwp5, Encrypted, Distribution, Damaged }
-enum WriteError { NoSource, SectionsMoved, EmptySection, TooDeep, Package }
+enum ReadError { NotHwp5, Encrypted, WrongPassword, UnknownEncryption, Damaged }
+enum WriteError { NoSource, SectionsMoved, Distribution, EmptySection, TooDeep, Package }
 fn Source::resource
 fn read
 fn read_styles
+fn read_with
 fn write
 fn write_styles
 struct Opened { document, stored_layout, source, inventory }

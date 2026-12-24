@@ -5,6 +5,7 @@
 //! 원본에 있던 것은 두 길로만 저장된다. 뜻이 그대로면 원본 레코드를 복사하고, 바뀌었으면 바뀐 문단만 새로 쓰면서 컨트롤과 모르는 레코드는 원본 바이트째 옮긴다.
 
 mod blank;
+mod cipher;
 mod container;
 mod docinfo;
 mod information;
@@ -15,7 +16,7 @@ mod section;
 mod table;
 
 pub use docinfo::{read_styles, write as write_styles};
-pub use section::{Opened, Source, read, write};
+pub use section::{Opened, Source, read, read_with, write};
 
 use thiserror::Error;
 
@@ -25,8 +26,10 @@ pub enum ReadError {
     NotHwp5,
     #[error("암호가 걸린 문서다")]
     Encrypted,
-    #[error("배포용 문서다")]
-    Distribution,
+    #[error("암호가 맞지 않는다")]
+    WrongPassword,
+    #[error("이 문서의 암호 방식은 지원하지 않는다: {0}")]
+    UnknownEncryption(String),
     #[error("파일이 손상됐다: {0}")]
     Damaged(String),
 }
@@ -38,6 +41,8 @@ pub enum WriteError {
     NoSource,
     #[error("구역을 지우거나 옮기거나 겹쳐 넣은 문서는 아직 저장하지 못한다")]
     SectionsMoved,
+    #[error("배포용 문서는 고치거나 다른 형식으로 저장할 수 없다")]
+    Distribution,
     #[error("구역에는 문단이 하나는 있어야 한다")]
     EmptySection,
     #[error("표와 글상자가 너무 여러 겹으로 들어 있어 저장하지 못한다")]

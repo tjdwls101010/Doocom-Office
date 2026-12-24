@@ -2,6 +2,7 @@ use crate::{
     information::Information,
     paragraph::Paragraph,
     position::ParagraphPath,
+    protection::Protection,
     resource::Resource,
     source_token::SourceToken,
     style::{FromOne, NumberingId, Styles},
@@ -16,6 +17,7 @@ pub struct Document {
     pub styles: Arc<Styles>,
     pub resources: Arc<FromOne<Resource>>,
     pub information: Arc<Information>,
+    pub protection: Protection,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

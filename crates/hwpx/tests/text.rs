@@ -2,13 +2,15 @@
 
 #![allow(clippy::unwrap_used)]
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use doocom_geom::unit::HwpUnit;
-use doocom_hwpx::{Opened, ReadError, WriteError, read, write};
+use doocom_hwpx::{Opened, ReadError, WriteError, read, read_with, write};
 use doocom_model::{
     document::Document,
     information::{Information, Timestamp},
     paragraph::{ControlKind, Inline, ListRole, Paragraph},
     position::ParagraphPath,
+    protection::{Password, Protection},
     resource::ResourceData,
     save::SaveReport,
     stored_layout::{Line, SettledLayout},
@@ -516,13 +518,6 @@ fn 돌려_쓰는_용지는_너비와_높이가_바뀐다() {
 }
 
 #[test]
-fn 암호_문서는_손상과_구별해서_알린다() {
-    let manifest = "<odf:manifest><odf:encryption-data/></odf:manifest>";
-    let file = package_with(&section(&[FIRST]), &[("META-INF/manifest.xml", manifest)]);
-    assert!(matches!(read(&file), Err(ReadError::Encrypted)));
-}
-
-#[test]
 fn 순서가_어긋난_줄은_통째로_버린다() {
     let line = |at: usize| format!(r#"<hp:lineseg textpos="{at}"/>"#);
     let stored = |lines: String| {
@@ -1003,4 +998,151 @@ fn 문서_정보를_읽고_바뀐_것만_새로_적는다() {
         );
     assert_eq!(part(&saved, "Contents/content.hpf"), content(&written));
     assert_eq!(read(&saved).unwrap().document.information, document.information);
+}
+
+/// 구역 파트(문단 `SECOND` 하나)를 우리 코드가 아니라 파이썬 `cryptography`로 잠근 것. 암호는 `abc123`이다.
+const LOCKED: &str = "lcAbQvRbWKgGFIJ/0ms01c4IutSedUFBpzJv8MFtPSANWLeUrbCD5L0R7r6k2afMUbNJWn+PGSccTw4t5WBW+3ECML+LO4mxoOfMXHoQaVE+jbm1iafDHeQoWSHpFIiVmdfE2yi0wYNKEoAZ2LEAML0Eso15H5X3E+1IlE+l8DXTMAGUUCeCuQ2MQu+daACz98uGT7Z5tnRYF5ZA8r8oEYUC9M4oweMJoMtEqdsFkkkRGgB9orapaXkTRYtVXraTtL3Y7niS5ReVcc2K9bJvusgJAWkP/LBfKg6UEKlQCVHRYPfPropaJIjYkdt1HUX4nzH7U0ugE0Y0y6mKFJZPACG4wHinyjABK9QZV/ewwCiGzIS3BrURSfJqZVwzk58jDmVuTqg9nSrchcoDK/XyNynIT0TfHkuVdtvy4q3QEho2atNJ+YkgwlUv4FfRhfLY";
+const LOCKED_SUM: &str = "0lWd4yHJPWXufQqlHb1fnu0Q+Gfxyqbezn5N81Cjwlk=";
+
+fn locked_file(cipher: &str) -> Vec<u8> {
+    let manifest = format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?><odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><odf:file-entry full-path="Contents/section0.xml" media-type="application/xml" size="529"><odf:encryption-data checksum-type="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0#sha256-1k" checksum="{LOCKED_SUM}"><odf:algorithm algorithm-name="{cipher}" initialisation-vector="EBESExQVFhcYGRobHB0eHw=="/><odf:key-derivation key-derivation-name="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0#pbkdf2" key-size="32" iteration-count="1024" salt="AAECAwQFBgcICQoLDA0ODw=="/><odf:start-key-generation start-key-generation-name="http://www.w3.org/2000/09/xmldsig#sha256" key-size="32"/></odf:encryption-data></odf:file-entry></odf:manifest>"##
+    );
+    let file = package_with("자리", &[("META-INF/manifest.xml", &manifest)]);
+    let section = BASE64_STANDARD.decode(LOCKED).unwrap();
+    let mut input = zip::ZipArchive::new(Cursor::new(&file[..])).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(vec![]));
+    for index in 0..input.len() {
+        let own = input.by_index_raw(index).unwrap();
+        if own.name().unwrap() == "Contents/section0.xml" {
+            let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            out.start_file("Contents/section0.xml", stored).unwrap();
+            out.write_all(&section).unwrap();
+        } else {
+            out.raw_copy_file(own).unwrap();
+        }
+    }
+    out.finish().unwrap().into_inner()
+}
+
+const AES: &str = "http://www.w3.org/2001/04/xmlenc#aes256-cbc";
+
+fn password(text: &str) -> Password {
+    Password::new(text)
+}
+
+#[test]
+fn 암호_문서를_열고_고쳐도_암호가_걸려_있다() {
+    let file = locked_file(AES);
+    assert!(matches!(read(&file), Err(ReadError::Encrypted)));
+    assert!(matches!(
+        read_with(&file, Some(&password("abc124"))),
+        Err(ReadError::WrongPassword)
+    ));
+    let opened = read_with(&file, Some(&password("abc123"))).unwrap();
+    assert_eq!(paragraph(&opened.document, 0).plain_text(), "둘째 문단");
+    assert_eq!(save(&opened, &opened.document, &SettledLayout::default()).0, file);
+
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| drop_count(p.insert_text(0, "!", None)));
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, Vec::<String>::new());
+    assert!(matches!(read(&saved), Err(ReadError::Encrypted)));
+    let again = read_with(&saved, Some(&password("abc123"))).unwrap();
+    assert_eq!(paragraph(&again.document, 0).plain_text(), "!둘째 문단");
+
+    let error = read_with(&locked_file("urn:other"), Some(&password("abc123"))).unwrap_err();
+    assert!(
+        matches!(&error, ReadError::UnknownEncryption(name) if name == "urn:other"),
+        "{error}"
+    );
+}
+
+#[test]
+fn 암호를_걸고_바꾸고_푼다() {
+    let extra = [("Preview/PrvImage.png", "그림"), ("BinData/a.png", "비밀 그림")];
+    let opened = read(&package_with(&section(&[SECOND]), &extra)).unwrap();
+    let with = |opened: &Opened, protection: Protection| {
+        let document = Document {
+            protection,
+            ..opened.document.clone()
+        };
+        let (saved, report) = save(opened, &document, &SettledLayout::default());
+        assert_eq!(report.lost, Vec::<String>::new());
+        saved
+    };
+    let bytes = |file: &[u8], name: &str| {
+        let mut zip = zip::ZipArchive::new(Cursor::new(file)).unwrap();
+        let mut own = zip.by_name(name).ok()?;
+        let mut out = vec![];
+        own.read_to_end(&mut out).unwrap();
+        Some(out)
+    };
+    let locked = with(&opened, Protection::Password(password("one")));
+    assert_eq!(
+        bytes(&locked, "Preview/PrvImage.png"),
+        None,
+        "첫 쪽 그림이 읽히면 안 된다"
+    );
+    for name in [
+        "BinData/a.png",
+        "Contents/header.xml",
+        "Contents/section0.xml",
+        "Preview/PrvText.txt",
+    ] {
+        let own = bytes(&locked, name).unwrap();
+        assert!(
+            own != bytes(&package_with(&section(&[SECOND]), &extra), name).unwrap(),
+            "{name}"
+        );
+    }
+    let opened = read_with(&locked, Some(&password("one"))).unwrap();
+    let changed = with(&opened, Protection::Password(password("two")));
+    assert!(matches!(
+        read_with(&changed, Some(&password("one"))),
+        Err(ReadError::WrongPassword)
+    ));
+    let plain = with(&read_with(&changed, Some(&password("two"))).unwrap(), Protection::None);
+    assert_eq!(part(&plain, "Contents/section0.xml"), section(&[SECOND]));
+    assert_eq!(part(&plain, "BinData/a.png"), "비밀 그림");
+    assert!(!part(&plain, "META-INF/manifest.xml").contains("encryption-data"));
+}
+
+/// 다른 압축 프로그램이 넣은 폴더 항목은 파트가 아니라서 잠그지 않는다.
+#[test]
+fn 폴더_항목은_잠그지_않는다() {
+    let opened = read(&package_with(
+        &section(&[SECOND]),
+        &[("BinData/", ""), ("Preview/", "")],
+    ))
+    .unwrap();
+    let document = Document {
+        protection: Protection::Password(password("one")),
+        ..opened.document.clone()
+    };
+    let (locked, _) = save(&opened, &document, &SettledLayout::default());
+    assert!(!part(&locked, "META-INF/manifest.xml").contains(r#"full-path="BinData/""#));
+    assert_eq!(part(&locked, "BinData/"), "");
+}
+
+/// 우리가 아는 것은 32바이트 열쇠뿐이다. 다른 길이를 같은 것으로 보고 풀지 않는다.
+#[test]
+fn 모르는_열쇠_길이는_거절한다() {
+    let file = locked_file(AES);
+    let manifest =
+        part(&file, "META-INF/manifest.xml").replace(r#"key-size="32" iteration"#, r#"key-size="16" iteration"#);
+    let mut input = zip::ZipArchive::new(Cursor::new(&file[..])).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(vec![]));
+    for index in 0..input.len() {
+        let own = input.by_index_raw(index).unwrap();
+        if own.name().unwrap() != "META-INF/manifest.xml" {
+            out.raw_copy_file(own).unwrap();
+        }
+    }
+    out.start_file("META-INF/manifest.xml", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    out.write_all(manifest.as_bytes()).unwrap();
+    let file = out.finish().unwrap().into_inner();
+    let error = read_with(&file, Some(&password("abc123"))).unwrap_err();
+    assert!(matches!(error, ReadError::UnknownEncryption(_)), "{error}");
 }

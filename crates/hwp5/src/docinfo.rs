@@ -42,7 +42,9 @@ pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, Read
         let data = &bytes[data];
         let short = || ReadError::Damaged(format!("{name}: 레코드 {tag}의 내용이 모자란다"));
         match tag {
-            record::DOCUMENT_PROPERTIES => sections = u16_at(data, 0).ok_or_else(short)?.into(),
+            record::DOCUMENT_PROPERTIES => {
+                sections = u16_at(&data[noise(data)..], 0).ok_or_else(short)?.into();
+            }
             // 아이디 매핑의 첫 칸은 바이너리 데이터의 수다.
             record::ID_MAPPINGS => font_counts = words(data).into_iter().skip(1).take(7).collect(),
             record::BIN_DATA => binaries.push(binary(data).ok_or_else(short)?),
@@ -74,6 +76,32 @@ pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, Read
         sections,
         binaries,
     })
+}
+
+/// 한글 2024가 암호를 걸어 저장한 문서는 문서 속성 앞에 뜻 없는 바이트를 둔다. 그 길이다.
+fn noise(properties: &[u8]) -> usize {
+    const NOISE: usize = 256;
+    const PROPERTIES: usize = 26;
+    if properties.len() == NOISE + PROPERTIES {
+        NOISE
+    } else {
+        0
+    }
+}
+
+/// 암호를 풀 때 쓴다. 암호 없는 문서를 읽는 프로그램은 문서 속성 앞의 바이트를 모른다.
+pub fn without_noise(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut limit = PIECE_LIMIT;
+    let records = record::parse("DocInfo", bytes, &mut limit).ok()?;
+    let first = records
+        .first()
+        .filter(|first| first.tag == record::DOCUMENT_PROPERTIES)?;
+    let data = &bytes[first.data.clone()];
+    let noise = Some(noise(data)).filter(|noise| *noise > 0)?;
+    let mut out = bytes[..first.start].to_vec();
+    record::put(&mut out, first.tag, first.level, &data[noise..]);
+    out.extend(&bytes[first.data.end..]);
+    Some(out)
 }
 
 fn binary(data: &[u8]) -> Option<Binary> {

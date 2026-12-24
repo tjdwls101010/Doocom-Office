@@ -1,10 +1,17 @@
 use crate::{
     ReadError, WriteError,
+    cipher::{self, Key, Unlocked, WrongKey},
+    docinfo,
     record::{u16_at, u32_at},
 };
-use cfb::CompoundFile;
+use cfb::{CompoundFile, Version};
+use doocom_model::protection::{Password, Protection};
 use flate2::{Compression, Crc, Decompress, FlushDecompress, Status, write::DeflateEncoder};
-use std::io::{Cursor, Read, Write};
+use std::{
+    borrow::Cow,
+    io::{Cursor, Read, Write},
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 /// 문서 하나에서 푼 스트림을 모두 더한 크기의 상한. 작은 파일이 메모리를 다 쓰게 만드는 압축 폭탄을 막는다.
 const INFLATED_LIMIT: usize = 512 << 20;
@@ -15,6 +22,14 @@ const SIGNATURE: &[u8] = b"HWP Document File";
 const COMPRESSED: u32 = 1;
 const PASSWORD: u32 = 1 << 1;
 const DISTRIBUTION: u32 = 1 << 2;
+/// 파일 인식 정보에서 암호 방식의 번호가 있는 자리와, 지원하는 번호(한글 7.0부터)
+const METHOD_AT: usize = 44;
+const METHOD: u32 = 4;
+const DOC_INFO: &str = "/DocInfo";
+/// 암호 문서에서도 그대로 읽히는 스트림. 한글 2024가 저장한 문서가 그렇다.
+const OPEN: [&str; 3] = [FILE_HEADER, "/\u{5}HwpSummaryInformation", "/DocOptions/"];
+/// 암호 문서에는 두지 않는 미리보기
+pub const PREVIEWS: [&str; 2] = ["/PrvText", "/PrvImage"];
 
 /// 여러 스트림을 담은 복합 파일. 바꾸지 않은 스트림은 건드리지 않는다.
 #[derive(Debug)]
@@ -22,6 +37,10 @@ pub struct Container {
     bytes: Vec<u8>,
     pub names: Vec<String>,
     compressed: bool,
+    pub protection: Protection,
+    /// 암호 문서의 열쇠와, 스트림 뒤에 붙어 있던 표시
+    key: Option<Key>,
+    mark: Option<[u8; 4]>,
 }
 
 /// 푼 스트림
@@ -32,10 +51,16 @@ pub struct Stream {
     checksum: bool,
 }
 
+fn is_open(name: &str) -> bool {
+    OPEN.iter().chain(&PREVIEWS).any(|known| name.starts_with(known))
+}
+
 type File<'a> = CompoundFile<Cursor<&'a [u8]>>;
+/// 스트림의 이름, 파일에 적을 바이트, 압축하기 전의 내용을 받아 잠근다.
+type Lock<'a> = dyn Fn(&str, Vec<u8>, &[u8]) -> Vec<u8> + 'a;
 
 impl Container {
-    pub fn open(bytes: &[u8]) -> Result<Container, ReadError> {
+    pub fn open(bytes: &[u8], password: Option<&Password>) -> Result<Container, ReadError> {
         if !bytes.starts_with(&MAGIC) {
             return Err(ReadError::NotHwp5);
         }
@@ -49,18 +74,98 @@ impl Container {
             return Err(ReadError::NotHwp5);
         }
         let flags = u32_at(&header, 36).ok_or_else(|| ReadError::Damaged("파일 인식 정보가 잘렸다".into()))?;
-        if flags & PASSWORD != 0 {
-            return Err(ReadError::Encrypted);
-        }
-        if flags & DISTRIBUTION != 0 {
-            return Err(ReadError::Distribution);
-        }
         let streams = file.walk().filter(cfb::Entry::is_stream);
-        Ok(Container {
+        let mut container = Container {
             names: streams.map(|entry| entry.path().display().to_string()).collect(),
             bytes: bytes.to_vec(),
             compressed: flags & COMPRESSED != 0,
-        })
+            protection: Protection::None,
+            key: None,
+            mark: None,
+        };
+        if flags & PASSWORD != 0 {
+            let method = u32_at(&header, METHOD_AT).unwrap_or(0);
+            if method != METHOD {
+                return Err(ReadError::UnknownEncryption(format!("암호 방식 {method}번")));
+            }
+            let password = password.ok_or(ReadError::Encrypted)?;
+            let key = Key::new(password);
+            // 문서 정보가 깨졌으면 본문의 확인값으로 암호를 가린다.
+            let section = container.names.iter().find(|name| name.starts_with("/BodyText/"));
+            for name in [DOC_INFO].into_iter().chain(section.map(|name| &name[..])) {
+                let data = raw(&mut file, name, bytes.len())?;
+                container.mark = key.unlock(&data).map_err(|WrongKey| ReadError::WrongPassword)?.mark;
+                if container.mark.is_some() {
+                    break;
+                }
+            }
+            container.key = Some(key);
+            container.protection = Protection::Password(password.clone());
+            // 뒤에 붙은 확인값이 없는 문서는 풀린 내용이 말이 되는지로 안다.
+            if container.mark.is_none() {
+                let info = container.read(&[DOC_INFO.into()]);
+                let sound = |info: Vec<Stream>| info.iter().all(|info| info.bytes.starts_with(&[0x10, 0]));
+                if !info.is_ok_and(sound) {
+                    return Err(ReadError::WrongPassword);
+                }
+            }
+        }
+        if flags & DISTRIBUTION != 0 {
+            let sections = container.names.iter().find(|name| name.starts_with("/ViewText/"));
+            let first = sections.ok_or_else(|| ReadError::Damaged("배포용 문서에 본문이 없다".into()))?;
+            let (_, options) = cipher::open_distributed(first, &raw(&mut file, first, bytes.len())?)?;
+            container.protection = Protection::Distribution {
+                no_copy: options & 1 != 0,
+                no_print: options & 2 != 0,
+            };
+        }
+        Ok(container)
+    }
+
+    /// 구역 스트림이 있는 곳. 배포용 문서는 진짜 본문을 따로 숨겨 두고 이 자리에는 안내 글을 둔다.
+    pub fn section_folder(&self) -> &'static str {
+        match self.protection {
+            Protection::Distribution { .. } => "/ViewText",
+            _ => "/BodyText",
+        }
+    }
+
+    /// 암호를 푼 스트림
+    fn unlocked(&self, file: &mut File, name: &str) -> Result<Unlocked, ReadError> {
+        let data = raw(file, name, self.bytes.len())?;
+        let plain = |data| Unlocked {
+            data,
+            mark: None,
+            sum: None,
+        };
+        if matches!(self.protection, Protection::Distribution { .. }) && name.starts_with("/ViewText/") {
+            return Ok(plain(cipher::open_distributed(name, &data)?.0));
+        }
+        match &self.key {
+            Some(key) if !is_open(name) => {
+                let own = key.unlock(&data);
+                own.map_err(|WrongKey| ReadError::Damaged(format!("{name}의 암호를 풀지 못했다")))
+            }
+            _ => Ok(plain(data)),
+        }
+    }
+
+    /// 스트림의 내용. 암호 문서는 압축하지 않는다고 적힌 그림도 압축해 넣으므로, 암호문과 함께 적힌 CRC32로 가린다.
+    fn content(&self, name: &str, own: &Unlocked, compressed: bool, limit: usize) -> Result<Stream, ReadError> {
+        let whole = || Stream {
+            bytes: own.data.clone(),
+            checksum: false,
+        };
+        match own.sum {
+            _ if compressed => inflate(name, &own.data, limit),
+            Some(sum) => {
+                let content = inflate(name, &own.data, limit).ok();
+                Ok(content
+                    .filter(|content| cipher::crc(&content.bytes) == sum)
+                    .unwrap_or_else(whole))
+            }
+            None => Ok(whole()),
+        }
     }
 
     /// 이름대로 읽어 푼다. 크기의 상한은 모두 더한 것에 건다.
@@ -69,15 +174,8 @@ impl Container {
         let mut left = INFLATED_LIMIT;
         let mut streams = vec![];
         for name in names {
-            let data = raw(&mut file, name, self.bytes.len())?;
-            let stream = if self.compressed {
-                inflate(name, &data, left)?
-            } else {
-                Stream {
-                    bytes: data,
-                    checksum: false,
-                }
-            };
+            let own = self.unlocked(&mut file, name)?;
+            let stream = self.content(name, &own, self.compressed, left)?;
             left = left.checked_sub(stream.bytes.len()).ok_or_else(|| too_big(name))?;
             streams.push(stream);
         }
@@ -93,76 +191,167 @@ impl Container {
     /// 그림이나 OLE 개체 하나. `compressed`가 없으면 파일 전체를 따른다.
     pub fn read_binary(&self, name: &str, compressed: Option<bool>) -> Result<Vec<u8>, ReadError> {
         let mut file = CompoundFile::open(Cursor::new(&self.bytes[..])).map_err(damaged)?;
-        let data = raw(&mut file, name, self.bytes.len())?;
-        if compressed.unwrap_or(self.compressed) {
-            return Ok(inflate(name, &data, INFLATED_LIMIT)?.bytes);
-        }
-        Ok(data)
+        let own = self.unlocked(&mut file, name)?;
+        let compressed = compressed.unwrap_or(self.compressed);
+        Ok(self.content(name, &own, compressed, INFLATED_LIMIT)?.bytes)
     }
 
-    /// `changed`에 있는 스트림만 새 내용으로 바꾸고 그림과 OLE 개체를 더한 파일. `plain`은 압축하지 않는 스트림이다.
+    /// `changed`에 있는 스트림만 새 내용으로 바꾸고 그림과 OLE 개체를 더한 파일. `plain`은 압축하지 않는 스트림이다. 보호가 바뀌었으면 모든 스트림을 새로 잠그거나 푼다. `uncompressed`는 파일과 달리 압축하지 않는다고 적힌 그림들이다.
     pub fn with(
         &self,
         changed: &[(&str, &Stream, Vec<u8>)],
         added: &[(String, Vec<u8>)],
         plain: &[(&str, Vec<u8>)],
+        protection: &Protection,
+        uncompressed: &[&str],
+    ) -> Result<Vec<u8>, WriteError> {
+        // `cfb`는 할당표가 깨진 파일의 옛 자리를 비우다가 패닉한다. 읽히는 문서라 여기까지 온다.
+        let write = AssertUnwindSafe(|| self.rebuilt(changed, added, plain, protection, uncompressed));
+        catch_unwind(write).unwrap_or_else(|_| {
+            Err(WriteError::Package(
+                "파일의 뼈대가 깨져 고쳐 쓰지 못한다. 다른 형식으로 저장한다".into(),
+            ))
+        })
+    }
+
+    fn rebuilt(
+        &self,
+        changed: &[(&str, &Stream, Vec<u8>)],
+        added: &[(String, Vec<u8>)],
+        plain: &[(&str, Vec<u8>)],
+        protection: &Protection,
+        uncompressed: &[&str],
     ) -> Result<Vec<u8>, WriteError> {
         const BINARIES: &str = "/BinData";
-        let mut bytes = self.bytes.clone();
-        if changed.is_empty() && added.is_empty() && plain.is_empty() {
-            return Ok(bytes);
+        let same = *protection == self.protection;
+        if same && changed.is_empty() && added.is_empty() && plain.is_empty() {
+            return Ok(self.bytes.clone());
         }
+        let distributed = |protection: &Protection| matches!(protection, Protection::Distribution { .. });
+        if distributed(&self.protection) || distributed(protection) {
+            return Err(WriteError::Distribution);
+        }
+        let new_key = protection.password().filter(|_| !same).map(Key::new);
+        let key = if same { self.key.as_ref() } else { new_key.as_ref() };
+        let lock = |name: &str, data: Vec<u8>, content: &[u8]| match key {
+            Some(key) if !is_open(name) => key.lock(&data, content, self.mark),
+            _ => data,
+        };
+        let mut bytes = if same {
+            self.bytes.clone()
+        } else {
+            self.relocked(&lock, protection, uncompressed)?
+        };
         bytes.truncate(covered_length(&bytes));
         let mut file = CompoundFile::open(Cursor::new(bytes)).map_err(unwritable)?;
         for (name, original, content) in changed {
+            let clean = (*name == DOC_INFO && !same && key.is_none()).then(|| docinfo::without_noise(content));
+            let content = clean.flatten().map_or(Cow::Borrowed(content), Cow::Owned);
             let data = if self.compressed {
-                deflate(content, original.checksum).map_err(unwritable)?
+                deflate(&content, original.checksum).map_err(unwritable)?
             } else {
-                content.clone()
+                content.to_vec()
             };
-            let mut stream = file.create_stream(name).map_err(unwritable)?;
-            stream.write_all(&data).map_err(unwritable)?;
-            stream.flush().map_err(unwritable)?;
+            put(&mut file, name, &lock(name, data, &content))?;
         }
-        for (name, content) in plain {
-            let mut stream = file.create_stream(name).map_err(unwritable)?;
-            stream.write_all(content).map_err(unwritable)?;
-            stream.flush().map_err(unwritable)?;
+        let hidden = |name: &str| key.is_some() && PREVIEWS.contains(&name);
+        for (name, content) in plain.iter().filter(|(name, _)| !hidden(name)) {
+            put(&mut file, name, content)?;
         }
         if !added.is_empty() && !file.is_storage(BINARIES) {
             file.create_storage(BINARIES).map_err(unwritable)?;
         }
         for (name, content) in added {
             let data = match self.compressed {
-                true => &deflate(content, false).map_err(unwritable)?,
-                false => content,
+                true => deflate(content, false).map_err(unwritable)?,
+                false => content.clone(),
             };
-            let mut stream = file.create_new_stream(name).map_err(unwritable)?;
-            stream.write_all(data).map_err(unwritable)?;
-            stream.flush().map_err(unwritable)?;
+            put(&mut file, name, &lock(name, data, content))?;
+        }
+        file.flush().map_err(unwritable)?;
+        Ok(file.into_inner().into_inner())
+    }
+
+    /// 모든 스트림의 보호를 바꾼 파일. 옛 파일 위에 덮어쓰면 빈 섹터에 암호를 걸기 전의 내용이 남으므로 빈 파일에 새로 담는다.
+    fn relocked(&self, lock: &Lock<'_>, protection: &Protection, uncompressed: &[&str]) -> Result<Vec<u8>, WriteError> {
+        let unreadable = |error: ReadError| WriteError::Package(error.to_string());
+        let locks = protection.password().is_some();
+        let mut original = CompoundFile::open(Cursor::new(&self.bytes[..])).map_err(unwritable)?;
+        let mut file = empty()?;
+        for storage in original.walk().filter(|entry| !entry.is_stream()) {
+            if !storage.is_root() {
+                file.create_storage(storage.path()).map_err(unwritable)?;
+            }
+            file.set_storage_clsid(storage.path(), *storage.clsid())
+                .map_err(unwritable)?;
+        }
+        for name in &self.names {
+            if name == FILE_HEADER {
+                let mut header = raw(&mut original, name, self.bytes.len()).map_err(unreadable)?;
+                let flags = u32_at(&header, 36).unwrap_or(0) & !PASSWORD | if locks { PASSWORD } else { 0 };
+                header.resize(header.len().max(METHOD_AT + 4), 0);
+                header[36..40].copy_from_slice(&flags.to_le_bytes());
+                header[METHOD_AT..METHOD_AT + 4].copy_from_slice(&METHOD.to_le_bytes());
+                put(&mut file, name, &header)?;
+            } else if is_open(name) {
+                // 암호를 걸면 첫 쪽이 읽히지 않게 미리보기를 뺀다.
+                if !(locks && PREVIEWS.contains(&&name[..])) {
+                    let own = raw(&mut original, name, self.bytes.len()).map_err(unreadable)?;
+                    put(&mut file, name, &own)?;
+                }
+            } else {
+                let own = self.unlocked(&mut original, name).map_err(unreadable)?;
+                let compressed = self.compressed && !uncompressed.contains(&&name[..]);
+                let (data, content) = match self.content(name, &own, compressed, INFLATED_LIMIT) {
+                    Ok(mut content) => {
+                        if name == DOC_INFO && !locks {
+                            content.bytes = docinfo::without_noise(&content.bytes).unwrap_or(content.bytes);
+                        }
+                        let data = match compressed || (locks && self.compressed) {
+                            true => deflate(&content.bytes, content.checksum).map_err(unwritable)?,
+                            false => content.bytes.clone(),
+                        };
+                        (data, content.bytes)
+                    }
+                    // 다른 프로그램이 넣은 스트림이나 압축했다고 잘못 적힌 그림이다. 바이트 그대로 잠근다.
+                    Err(_) => (own.data.clone(), own.data),
+                };
+                let own = lock(name, data, &content);
+                put(&mut file, name, &own)?;
+            }
         }
         file.flush().map_err(unwritable)?;
         Ok(file.into_inner().into_inner())
     }
 }
 
+fn put(file: &mut CompoundFile<Cursor<Vec<u8>>>, name: &str, data: &[u8]) -> Result<(), WriteError> {
+    let mut stream = file.create_stream(name).map_err(unwritable)?;
+    stream.write_all(data).map_err(unwritable)?;
+    stream.flush().map_err(unwritable)
+}
+
+/// 빈 복합 파일. 한글이 저장한 파일은 모두 섹터가 512바이트인 3판이다.
+fn empty() -> Result<CompoundFile<Cursor<Vec<u8>>>, WriteError> {
+    CompoundFile::create_with_version(Version::V3, Cursor::new(vec![])).map_err(unwritable)
+}
+
 /// 압축한 새 파일
 pub fn create(info: &[u8], sections: &[Vec<u8>]) -> Result<Vec<u8>, WriteError> {
-    // 버전 5.1.0.1과, 한글이 새 문서에 적는 암호 방식 번호
+    // 버전 5.1.0.1. 암호 방식 번호는 한글이 암호 없는 새 문서에도 적는다.
     const VERSION: u32 = 0x0501_0001;
-    const ENCRYPTION_VERSION: u8 = 4;
     let mut header = SIGNATURE.to_vec();
     header.resize(32, 0);
     header.extend(VERSION.to_le_bytes());
     header.extend(COMPRESSED.to_le_bytes());
-    header.resize(44, 0);
-    header.push(ENCRYPTION_VERSION);
+    header.resize(METHOD_AT, 0);
+    header.push(METHOD as u8);
     header.resize(256, 0);
-    let mut file = CompoundFile::create(Cursor::new(vec![])).map_err(unwritable)?;
+    let mut file = empty()?;
     let mut streams = vec![
         (FILE_HEADER.to_owned(), header),
         ("/PrvText".into(), vec![]),
-        ("/DocInfo".into(), deflate(info, false).map_err(unwritable)?),
+        (DOC_INFO.into(), deflate(info, false).map_err(unwritable)?),
     ];
     file.create_storage("/BodyText").map_err(unwritable)?;
     for (index, section) in sections.iter().enumerate() {
@@ -172,9 +361,7 @@ pub fn create(info: &[u8], sections: &[Vec<u8>]) -> Result<Vec<u8>, WriteError> 
         ));
     }
     for (name, data) in streams {
-        let mut stream = file.create_stream(name).map_err(unwritable)?;
-        stream.write_all(&data).map_err(unwritable)?;
-        stream.flush().map_err(unwritable)?;
+        put(&mut file, &name, &data)?;
     }
     file.flush().map_err(unwritable)?;
     Ok(file.into_inner().into_inner())
