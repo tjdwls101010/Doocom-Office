@@ -98,9 +98,8 @@ pub unsafe extern "C" fn doocom_command(
 pub extern "C" fn doocom_state(session: &mut DoocomSession) -> *mut c_char {
     let state = guard(Value::Null, || {
         let session = &mut session.session;
-        let caret = session.caret().clone();
-        let pages = session.pages();
-        let (count, page) = (pages.iter().len(), pages.caret(&caret).map_or(0, |caret| caret.page));
+        let page = session.caret_place().map_or(0, |caret| caret.page);
+        let count = session.pages().iter().len();
         json!({
             "modified": session.is_modified(),
             "can_undo": session.can_undo(),

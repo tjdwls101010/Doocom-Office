@@ -8,7 +8,7 @@ use crate::{
     save_guard::{self, Expect, SaveError},
 };
 use doocom_fonts::Fonts;
-use doocom_layout::{Composing, Layouter, Pages};
+use doocom_layout::{Caret, Composing, Layouter, PageLine, Pages, Spot};
 use doocom_model::{
     document::{Document, Section},
     paragraph::{ControlKind, Inline, OBJECT, Paragraph},
@@ -44,6 +44,8 @@ pub struct Session {
     /// 선택의 처음. 커서와 같으면 선택이 없다.
     anchor: Position,
     caret: Position,
+    /// 줄이 나뉜 자리에 선 커서를 앞줄의 끝에 보일 것인가
+    line_end: bool,
     composing: Option<Composition>,
     /// 다음에 넣을 글의 모양. 고른 글을 조합으로 바꿔 칠 때, 지운 글의 모양을 확정할 때까지 기억한다.
     typing_shape: Option<CharShapeId>,
@@ -92,6 +94,7 @@ impl Session {
             history: History::default(),
             anchor: start.clone(),
             caret: start,
+            line_end: false,
             composing: None,
             typing_shape: None,
             column: None,
@@ -331,6 +334,38 @@ impl Session {
         &self.caret
     }
 
+    fn spot(&self) -> Spot {
+        Spot {
+            position: self.caret.clone(),
+            line_end: self.line_end,
+        }
+    }
+
+    /// 커서를 그릴 자리. 조합 중이면 조합 중인 글자의 뒤다.
+    pub fn caret_place(&mut self) -> Option<Caret> {
+        let mut spot = self.spot();
+        let composing = self.composing().map_or(0, |text| text.encode_utf16().count());
+        if composing > 0 {
+            spot.position.offset += composing;
+            spot.line_end = false;
+        }
+        self.pages().caret(&spot)
+    }
+
+    /// 쪽 위의 한 점(HWPUNIT)에서 가장 가까운 글자 사이로 커서를 옮긴다. 없는 쪽이면 아무 일도 없다.
+    pub fn move_to_point(&mut self, page: usize, x: f64, y: f64, extend: bool) {
+        // 조합 중인 글자가 밀어낸 자리가 아니라 확정된 뒤의 자리를 찾아야 한다.
+        self.commit_composing();
+        if let Some(spot) = self.pages().hit(page, x, y) {
+            self.move_to_spot(spot, extend);
+        }
+    }
+
+    fn move_to_spot(&mut self, spot: Spot, extend: bool) {
+        self.move_to(spot.position, extend);
+        self.line_end = spot.line_end;
+    }
+
     /// 선택한 범위. 문서 순서대로다.
     pub fn selection(&self) -> Option<Range<Position>> {
         match self.anchor.cmp(&self.caret) {
@@ -345,6 +380,7 @@ impl Session {
         self.commit_composing();
         self.history.seal();
         self.column = None;
+        self.line_end = false;
         self.typing_shape = None;
         let position = self.nearest(position);
         if !extend {
@@ -364,9 +400,19 @@ impl Session {
         };
         let vertical = matches!(motion, Motion::Up | Motion::Down);
         let column = self.column;
-        let target = collapse.unwrap_or_else(|| self.target(motion));
+        let at = |position| Spot {
+            position,
+            line_end: false,
+        };
+        let target = match (collapse, motion) {
+            (Some(position), _) => at(position),
+            (None, Motion::Up | Motion::Down | Motion::LineStart | Motion::LineEnd) => {
+                self.line_target(motion).unwrap_or_else(|| self.spot())
+            }
+            _ => at(self.target(motion)),
+        };
         let kept = self.column;
-        self.move_to(target, extend);
+        self.move_to_spot(target, extend);
         self.column = if vertical { kept.or(column) } else { None };
     }
 
@@ -398,9 +444,8 @@ impl Session {
             },
             Motion::DocumentStart => first_text(&self.document),
             Motion::DocumentEnd => self.document_end(),
-            Motion::Up | Motion::Down | Motion::LineStart | Motion::LineEnd => {
-                self.line_target(motion, &caret).unwrap_or(caret)
-            }
+            // 줄을 따라 움직이는 것은 `line_target`이 한다.
+            Motion::Up | Motion::Down | Motion::LineStart | Motion::LineEnd => caret,
         }
     }
 
@@ -417,52 +462,42 @@ impl Session {
         Some(Position { path, offset })
     }
 
-    fn line_target(&mut self, motion: Motion, caret: &Position) -> Option<Position> {
+    fn line_target(&mut self, motion: Motion) -> Option<Spot> {
         let column = self.column;
+        let spot = self.spot();
         let pages = self.pages().clone();
-        let place = pages.caret(caret)?;
-        let page = pages.iter().nth(place.page)?;
-        let holds = |line: &&doocom_layout::PageLine| {
-            line.path == caret.path && line.line.start <= caret.offset && (caret.offset < line.end || line.last)
+        let (at_page, at_line) = pages.line_of(&spot)?;
+        let lines = |page: usize| pages.iter().nth(page).map(|page| page.lines());
+        let line = lines(at_page)?.get(at_line)?;
+        let path = spot.position.path.clone();
+        let on_line = |offset, line_end| {
+            let position = Position { path, offset };
+            Some(Spot { position, line_end })
         };
         match motion {
-            Motion::LineStart | Motion::LineEnd => {
-                let line = page.lines().iter().find(holds)?;
-                let paragraph = self.document.paragraph(&caret.path)?;
-                let offset = if motion == Motion::LineStart {
-                    line.line.start
-                } else if line.last {
-                    line.end
-                } else {
-                    // 줄 끝의 자리는 다음 줄의 처음과 같은 자리라서, 마지막 글자의 앞에 둔다.
-                    previous_boundary(paragraph.units(), line.end).max(line.line.start)
-                };
-                Some(Position {
-                    path: caret.path.clone(),
-                    offset,
-                })
-            }
+            Motion::LineStart => on_line(line.line.start, false),
+            Motion::LineEnd if line.last => on_line(line.end, false),
+            Motion::LineEnd if line.wraps() => on_line(line.end, true),
+            // 줄 나눔 글자의 앞이 그 줄의 끝이다.
+            Motion::LineEnd => on_line(line.end - 1, false),
             _ => {
-                let x = column.unwrap_or(place.x);
+                let x = column.unwrap_or(pages.caret(&spot)?.x);
                 self.column = Some(x);
-                let up = motion == Motion::Up;
-                let current = page.lines().iter().position(|line| holds(&line))?;
-                let same_page = if up {
-                    current.checked_sub(1)
+                // 그림 양옆으로 나뉜 줄은 높이가 같으므로, 높이가 다른 줄을 찾아간다.
+                let elsewhere = |other: &&PageLine| other.line.top != line.line.top;
+                let (above, below) = (&lines(at_page)?[..at_line], &lines(at_page)?[at_line..]);
+                let (page, line) = if motion == Motion::Up {
+                    match above.iter().rfind(elsewhere) {
+                        Some(line) => (at_page, line),
+                        None => (at_page.checked_sub(1)?, lines(at_page.checked_sub(1)?)?.last()?),
+                    }
                 } else {
-                    Some(current + 1).filter(|n| *n < page.lines().len())
-                };
-                let (page, line) = match same_page {
-                    Some(line) => (place.page, line),
-                    None => {
-                        let page = if up { place.page.checked_sub(1)? } else { place.page + 1 };
-                        let lines = pages.iter().nth(page)?.lines().len();
-                        (page, if up { lines.checked_sub(1)? } else { 0 })
+                    match below.iter().find(elsewhere) {
+                        Some(line) => (at_page, line),
+                        None => (at_page + 1, lines(at_page + 1)?.first()?),
                     }
                 };
-                let target = pages.iter().nth(page)?;
-                let line = target.lines().get(line)?;
-                let setup = target.setup();
+                let setup = pages.iter().nth(page)?.setup();
                 let y = f64::from((setup.top + setup.header + line.line.top).0) + 1.0;
                 pages.hit(page, x, y)
             }
@@ -482,6 +517,7 @@ impl Session {
         self.anchor = caret.clone();
         self.caret = caret;
         self.column = None;
+        self.line_end = false;
         self.typing_shape = None;
     }
 

@@ -131,13 +131,7 @@ pub extern "C" fn doocom_move(session: &mut DoocomSession, motion: DoocomMotion,
 /// 쪽 위의 한 점에서 가장 가까운 글자 사이로 커서를 옮긴다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_move_to_point(session: &mut DoocomSession, page: usize, x: f64, y: f64, extend: bool) {
-    guard((), || {
-        // 조합 중인 글자가 밀어낸 자리가 아니라 확정된 뒤의 자리를 찾아야 한다.
-        session.session.commit_composing();
-        if let Some(position) = session.session.pages().hit(page, x * 100.0, y * 100.0) {
-            session.session.move_to(position, extend);
-        }
-    });
+    guard((), || session.session.move_to_point(page, x * 100.0, y * 100.0, extend));
 }
 
 #[unsafe(no_mangle)]

@@ -6,7 +6,7 @@ mod common;
 
 use common::*;
 use doocom_geom::unit::HwpUnit;
-use doocom_layout::Composing;
+use doocom_layout::{Composing, Spot};
 use doocom_model::{document::Section, stored_layout::Line};
 use std::sync::Arc;
 
@@ -225,32 +225,70 @@ fn 조합_중인_글자는_뒤_글자를_밀지만_문서와_배치를_남기지
     assert_eq!(places(&layouter.layout(&sample.document, None)), ORIGINAL);
 }
 
+fn spot(paragraph: usize, offset: usize) -> Spot {
+    Spot {
+        position: at(paragraph, offset),
+        line_end: false,
+    }
+}
+
+#[test]
+fn 높이가_같은_줄은_누른_쪽의_것을_고른다() {
+    // 그림 양옆으로 나뉜 줄: 왼쪽에 두 글자, 오른쪽에 두 글자, 다음 줄에 나머지
+    let beside = |start, top, left, width| Line {
+        start,
+        top: HwpUnit(top),
+        left: HwpUnit(left),
+        width: HwpUnit(width),
+        ..stored_line()
+    };
+    let lines = vec![
+        beside(0, 0, 0, 2000),
+        beside(2, 0, 7000, 2000),
+        beside(4, 1600, 0, 10000),
+    ];
+    let pages = Sample::new().paragraph_with(&hangul(6), lines, |_| {}).layout();
+    // 본문은 (1000, 2000)에서 시작한다.
+    assert_eq!(pages.hit(0, 2100.0, 2100.0), Some(spot(0, 1)));
+    assert_eq!(pages.hit(0, 9100.0, 2100.0), Some(spot(0, 3)));
+    assert_eq!(pages.hit(0, 7000.0, 2100.0), Some(spot(0, 2)));
+    assert_eq!(pages.caret(&spot(0, 2)).unwrap().x, 8000.0);
+}
+
 #[test]
 fn 커서의_자리와_누른_자리가_서로_맞는다() {
     let sample = disagreeing();
     let pages = sample.layout();
     // 첫 문단 둘째 줄(9번째 글자부터)의 두 글자 뒤. 본문은 (1000, 2000)에서 시작한다.
-    let caret = pages.caret(&at(0, 11)).unwrap();
+    let caret = pages.caret(&spot(0, 11)).unwrap();
     assert_eq!(
         (caret.page, caret.x, caret.top, caret.height),
         (0, 3000.0, 3600.0, 1000.0)
     );
-    assert_eq!(pages.hit(0, 3000.0, 4000.0), Some(at(0, 11)));
+    assert_eq!(pages.hit(0, 3000.0, 4000.0), Some(spot(0, 11)));
     // 글자의 앞 절반은 앞에, 뒤 절반은 뒤에 놓는다.
-    assert_eq!(pages.hit(0, 1400.0, 2100.0), Some(at(0, 0)));
-    assert_eq!(pages.hit(0, 1600.0, 2100.0), Some(at(0, 1)));
-    // 줄 끝 너머는 그 줄의 끝, 글 아래는 마지막 줄이다.
-    assert_eq!(pages.hit(0, 99999.0, 2100.0), Some(at(0, 9)));
-    assert_eq!(pages.hit(1, 1000.0, 99999.0), Some(at(4, 0)));
+    assert_eq!(pages.hit(0, 1400.0, 2100.0), Some(spot(0, 0)));
+    assert_eq!(pages.hit(0, 1600.0, 2100.0), Some(spot(0, 1)));
+    // 줄 끝 너머는 그 줄의 끝이다. 글자 자리로는 다음 줄의 처음과 같지만 앞줄에 보인다.
+    let line_end = Spot {
+        line_end: true,
+        ..spot(0, 9)
+    };
+    assert_eq!(pages.hit(0, 99999.0, 2100.0), Some(line_end.clone()));
+    let place = |spot: &Spot| pages.caret(spot).map(|caret| (caret.x, caret.top));
+    assert_eq!(place(&line_end), Some((10000.0, 2000.0)));
+    assert_eq!(place(&spot(0, 9)), Some((1000.0, 3600.0)));
+    // 글 아래는 마지막 줄이다.
+    assert_eq!(pages.hit(1, 1000.0, 99999.0), Some(spot(4, 0)));
     for page in 0..2 {
         assert!(pages.hit(page, -5.0, -5.0).is_some());
     }
     for (paragraph, length) in [(0, 12), (1, 2), (4, 3)] {
         for offset in 0..=length {
-            let caret = pages.caret(&at(paragraph, offset)).unwrap();
+            let caret = pages.caret(&spot(paragraph, offset)).unwrap();
             assert_eq!(
                 pages.hit(caret.page, caret.x, caret.top + 1.0),
-                Some(at(paragraph, offset))
+                Some(spot(paragraph, offset))
             );
         }
     }
@@ -260,9 +298,9 @@ fn 커서의_자리와_누른_자리가_서로_맞는다() {
 fn 커서는_보충_문자의_가운데에_서지_않는다() {
     let pages = Sample::new().paragraph("가😀나").layout();
     // 시험용 글꼴에 없는 글자는 전각(1000)으로 본다.
-    assert_eq!(pages.caret(&at(0, 3)).unwrap().x, 3000.0);
-    assert_eq!(pages.hit(0, 2100.0, 2100.0), Some(at(0, 1)));
-    assert_eq!(pages.hit(0, 2900.0, 2100.0), Some(at(0, 3)));
+    assert_eq!(pages.caret(&spot(0, 3)).unwrap().x, 3000.0);
+    assert_eq!(pages.hit(0, 2100.0, 2100.0), Some(spot(0, 1)));
+    assert_eq!(pages.hit(0, 2900.0, 2100.0), Some(spot(0, 3)));
 }
 
 #[test]

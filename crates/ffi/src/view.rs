@@ -74,12 +74,6 @@ pub unsafe extern "C" fn doocom_draw_page(session: &mut DoocomSession, page: usi
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_caret(session: &mut DoocomSession) -> DoocomPlace {
     guard(DoocomPlace::default(), || {
-        let mut at = session.session.caret().clone();
-        at.offset += session
-            .session
-            .composing()
-            .map_or(0, |text| text.encode_utf16().count());
-        let caret = session.session.pages().caret(&at);
         let place = |caret: doocom_layout::Caret| DoocomPlace {
             page: caret.page,
             rect: DoocomRect {
@@ -89,7 +83,7 @@ pub extern "C" fn doocom_caret(session: &mut DoocomSession) -> DoocomPlace {
                 height: caret.height * POINTS,
             },
         };
-        caret.map(place).unwrap_or_default()
+        session.session.caret_place().map(place).unwrap_or_default()
     })
 }
 

@@ -7,7 +7,7 @@ use doocom_fonts::{Fonts, GlyphId};
 use doocom_geom::color::Color;
 use doocom_model::{
     document::PageSetup,
-    paragraph::Paragraph,
+    paragraph::{LINE_BREAK, Paragraph},
     position::{ParagraphPath, Position},
     stored_layout::{Line, SettledLayout},
     style::{Alignment, Styles},
@@ -60,6 +60,14 @@ pub struct Glyph {
     pub color: Color,
 }
 
+/// 커서가 서는 곳. 문단 안에서 줄이 나뉘면 같은 글자 자리가 앞줄의 끝이면서 다음 줄의 처음이다. 그래서 어느 쪽에 보일지를 함께 적는다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Spot {
+    pub position: Position,
+    /// 앞줄의 끝에 보인다.
+    pub line_end: bool,
+}
+
 /// 커서를 그릴 자리
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Caret {
@@ -93,21 +101,33 @@ impl Pages {
         &self.settled
     }
 
-    pub fn caret(&self, at: &Position) -> Option<Caret> {
-        self.pages.iter().enumerate().find_map(|(page, content)| {
-            let holds = |line: &&PageLine| {
-                line.path == at.path
-                    && at.offset >= line.line.start
-                    && (at.offset < line.end || line.last && at.offset == line.end)
-            };
-            let line = content.lines.iter().find(holds)?;
-            let x = content.boundaries(line, None)[at.offset - line.line.start];
-            Some(Caret {
-                page,
-                x,
-                top: content.top_of(line),
-                height: f64::from(line.line.height.0),
+    /// 커서가 있는 쪽과, 그 쪽에서 몇 번째 줄인지
+    pub fn line_of(&self, at: &Spot) -> Option<(usize, usize)> {
+        let offset = at.position.offset;
+        let find = |holds: &dyn Fn(&PageLine) -> bool| {
+            self.pages.iter().enumerate().find_map(|(page, content)| {
+                let here = |line: &PageLine| line.path == at.position.path && holds(line);
+                Some((page, content.lines.iter().position(here)?))
             })
+        };
+        let ends_here = |line: &PageLine| line.end == offset && line.wraps();
+        let holds =
+            |line: &PageLine| offset >= line.line.start && (offset < line.end || line.last && offset == line.end);
+        // 고친 뒤라 거기서 더는 줄이 나뉘지 않으면 보통 자리로 본다.
+        let ended = if at.line_end { find(&ends_here) } else { None };
+        ended.or_else(|| find(&holds))
+    }
+
+    pub fn caret(&self, at: &Spot) -> Option<Caret> {
+        let (page, line) = self.line_of(at)?;
+        let content = &self.pages[page];
+        let line = &content.lines[line];
+        let x = content.boundaries(line, None)[at.position.offset - line.line.start];
+        Some(Caret {
+            page,
+            x,
+            top: content.top_of(line),
+            height: f64::from(line.line.height.0),
         })
     }
 
@@ -157,23 +177,41 @@ impl Pages {
     }
 
     /// 좌표에서 가장 가까운 글자 사이. 빈 쪽이나 없는 쪽이면 `None`이다.
-    pub fn hit(&self, page: usize, x: f64, y: f64) -> Option<Position> {
+    pub fn hit(&self, page: usize, x: f64, y: f64) -> Option<Spot> {
         let page = self.pages.get(page)?;
-        let below = page.lines.iter().rposition(|line| page.top_of(line) <= y).unwrap_or(0);
-        let line = page.lines.get(below)?;
+        let above = page.lines.iter().rfind(|line| page.top_of(line) <= y);
+        let top = above.or(page.lines.first())?.line.top;
+        // 그림 양옆으로 나뉜 줄은 높이가 같다. 그 가운데 좌표에 가장 가까운 것을 고른다.
+        let away = |line: &PageLine| {
+            let left = page.left_of(line);
+            (left - x).max(x - left - f64::from(line.line.width.0)).max(0.0)
+        };
+        let level = page.lines.iter().filter(|line| line.line.top == top);
+        let line = level.min_by(|a, b| away(a).total_cmp(&away(b)))?;
         let boundaries = page.boundaries(line, None);
         let mut best = (f64::INFINITY, line.line.start);
         for (index, boundary) in boundaries.iter().enumerate() {
             let offset = line.line.start + index;
+            // 줄 나눔 글자의 뒤는 다음 줄이다.
+            let on_line = offset < line.end || line.last || line.wraps();
             let distance = (boundary - x).abs();
-            if line.paragraph.is_boundary(offset) && distance < best.0 {
+            if on_line && line.paragraph.is_boundary(offset) && distance < best.0 {
                 best = (distance, offset);
             }
         }
-        Some(Position {
+        let position = Position {
             path: line.path.clone(),
             offset: best.1,
-        })
+        };
+        let line_end = best.1 == line.end && line.wraps();
+        Some(Spot { position, line_end })
+    }
+}
+
+impl PageLine {
+    /// 문단이 끝나거나 줄 나눔 글자가 있어서가 아니라, 너비가 차서 다음 줄로 이어지는가
+    pub fn wraps(&self) -> bool {
+        !self.last && self.end > self.line.start && self.paragraph.units()[self.end - 1] != LINE_BREAK
     }
 }
 
@@ -237,6 +275,11 @@ impl Page {
         f64::from((self.setup.top + self.setup.header + line.line.top).0)
     }
 
+    /// 줄이 놓일 수 있는 자리의 왼쪽 끝
+    fn left_of(&self, line: &PageLine) -> f64 {
+        f64::from((self.setup.left + self.setup.gutter + line.line.left).0)
+    }
+
     /// 줄 안의 글자 사이마다의 x. 글자 수보다 하나 많다.
     fn boundaries(&self, line: &PageLine, cells: Option<&[Cell]>) -> Vec<f64> {
         let measured;
@@ -252,7 +295,7 @@ impl Page {
         let indent = indent_of(shape, line.first);
         let alignment = shape.map_or(Alignment::Justify, |shape| shape.alignment);
         let ends_paragraph = line.last || cells.last().is_some_and(|cell| cell.character == Some('\n'));
-        let mut x = f64::from((self.setup.left + self.setup.gutter + line.line.left + indent).0);
+        let mut x = self.left_of(line) + f64::from(indent.0);
         let width = if line.line.width.0 > 0 {
             line.line.width
         } else {
