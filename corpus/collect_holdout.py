@@ -123,12 +123,14 @@ def check(links: tuple[str, str], form: str) -> dict | None:
     try:
         reader = PdfReader(io.BytesIO(pdf))
         made_by_hancom = str((reader.metadata or {}).get("/Producer", "")).startswith("Hancom PDF")
-        pages, paper = len(reader.pages), reader.pages[0].mediabox
+        pages, first = len(reader.pages), reader.pages[0]
+        turned = first.rotation % 180 != 0
+        pdf_landscape = (first.mediabox.width > first.mediabox.height) != turned
         landscape = {"hwp": hwp_is_landscape, "hwpx": hwpx_is_landscape}[form](document)
     except Exception as error:  # 깨진 파일은 정답으로 쓸 수 없다
         print("버림:", links[0], error, file=sys.stderr)
         return None
-    if not made_by_hancom or landscape is None or landscape != (paper.width > paper.height):
+    if not made_by_hancom or landscape is None or landscape != pdf_landscape:
         return None
     return {"document": document, "pdf": pdf, "links": links, "pages": pages, "sha": hashlib.sha256(document).hexdigest()}
 

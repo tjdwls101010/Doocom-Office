@@ -85,7 +85,7 @@ pub fn strip_stored_lines(bytes: &[u8]) -> Result<Vec<u8>> {
 
 /// rhwp가 저장한 파일에 자기가 다시 읽으려고 남기는 표시. 한글이 저장한 파일에는 없다.
 fn left_by_rhwp(entry: &str) -> bool {
-    ["META-INF/rhwp-", "RhwpLineSegTags", "RhwpHwpxOrigin", "XhwpHwpxOrigin"]
+    ["META-INF/rhwp-", "Rhwp", "Xhwp"]
         .iter()
         .any(|mark| entry.starts_with(mark))
 }
