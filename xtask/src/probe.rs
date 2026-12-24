@@ -22,7 +22,7 @@ pub fn run(mode: &str, file: &Path) {
 fn open(file: &Path) -> Result<(Session, f64), String> {
     let fonts = Fonts::installed().map_err(|error| error.to_string())?;
     let start = Instant::now();
-    let mut session = Session::open(file, fonts).map_err(|error| error.to_string())?;
+    let mut session = Session::open(file, None, fonts).map_err(|error| error.to_string())?;
     session.pages();
     Ok((session, milliseconds(start)))
 }
