@@ -1,0 +1,56 @@
+/// 화면이 부르는 엔진 명령의 이름. 엔진의 이름이 바뀌면 여기만 고친다. 인자의 꼴은 `REQUIRES.md`에 있다.
+enum EngineName: String, CaseIterable, Sendable {
+    // 글자 입력은 전용 C 함수로도 간다. 문자표와 바꾸기가 이것을 부른다.
+    case textInsert = "text.insert"
+    case textDelete = "text.delete"
+
+    case charShape = "char.shape"
+    case charAdjust = "char.adjust"
+    case paraShape = "para.shape"
+    case paraAdjust = "para.adjust"
+    case paraTabs = "para.tabs"
+    case paraBorder = "para.border"
+    case paraNumbering = "para.numbering"
+    case styleApply = "style.apply"
+    case styleSave = "style.save"
+    case styleDelete = "style.delete"
+
+    case tableCreate = "table.create"
+    case tableProperties = "table.properties"
+    case tableDelete = "table.delete"
+    case tableInsertLines = "table.insert-lines"
+    case tableDeleteLines = "table.delete-lines"
+    case tableEqualize = "table.equalize"
+    case tableMoveBorder = "table.move-border"
+    case tableFromText = "table.from-text"
+    case tableToText = "table.to-text"
+    case cellProperties = "cell.properties"
+    case cellBorder = "cell.border"
+    case cellMerge = "cell.merge"
+    case cellSplit = "cell.split"
+
+    case pictureInsert = "picture.insert"
+    case shapeInsert = "shape.insert"
+    case objectProperties = "object.properties"
+    case objectResize = "object.resize"
+    case objectOrder = "object.order"
+    case objectDelete = "object.delete"
+
+    case pageSetup = "page.setup"
+    case pageBreak = "page.break"
+    case pageSection = "page.section"
+    case pageColumns = "page.columns"
+    case pageNumber = "page.number"
+    case headerFooter = "page.header-footer"
+    case noteInsert = "note.insert"
+    case noteShape = "note.shape"
+
+    case fieldClickHere = "field.click-here"
+    case fieldBookmark = "field.bookmark"
+    case fieldHyperlink = "field.hyperlink"
+
+    case replace = "find.replace"
+    case clipboardPaste = "clipboard.paste"
+    case selectionBlock = "selection.block"
+    case information = "file.information"
+}

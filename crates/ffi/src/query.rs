@@ -1,0 +1,221 @@
+//! 화면이 문서에게 묻는 것. 문서를 바꾸지 않는다.
+
+use crate::{
+    boundary::{error_text, give, guard, take},
+    session::DoocomSession,
+};
+use doocom_engine::{Address, Password, Session, commands};
+use doocom_layout::Pages;
+use doocom_model::position::Position;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{ffi::c_char, path::Path};
+
+/// 등록된 모든 명령: `[{"id", "title", "description", "example", "schema"}]`
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_commands() -> *mut c_char {
+    let list = guard(vec![], || {
+        let own = |command: &doocom_engine::CommandInfo| {
+            json!({
+                "id": command.id,
+                "title": command.title,
+                "description": command.description,
+                "example": command.example,
+                "schema": command.schema(),
+            })
+        };
+        commands().iter().map(own).collect()
+    });
+    give(Value::Array(list).to_string())
+}
+
+/// 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 엔진이 아직 모르는 물음이면 `"missing": true`가 함께 온다.
+///
+/// - `summary`: 문서의 요약
+/// - `text` `{"from"?, "limit"?, "query"?}`: 문단마다의 글과 주소
+/// - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소
+/// - `paper` `{"page"}`: 쪽의 용지와 여백(포인트)
+/// - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
+///
+/// # Safety
+/// `name`은 0으로 끝나는 문자열, `params`는 0으로 끝나는 문자열이거나 null이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_query(
+    session: &mut DoocomSession,
+    name: *const c_char,
+    params: *const c_char,
+) -> *mut c_char {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let (name, params) = unsafe { (take(name), take(params)) };
+    let answer = guard(json!({ "error": "내부 오류가 났다" }), || {
+        let run = || {
+            let params = params?.map_or(Ok(json!({})), serde_json::from_str);
+            let params = params.map_err(|error| error.to_string())?;
+            ask(&mut session.session, name?.unwrap_or_default(), params)
+        };
+        run().unwrap_or_else(|error| json!({ "error": error }))
+    });
+    give(answer.to_string())
+}
+
+fn ask(session: &mut Session, name: &str, params: Value) -> Result<Value, String> {
+    match name {
+        "summary" => Ok(json!(session.summary())),
+        "text" => text(session, read(params)?),
+        "place" => Ok(place(session)),
+        "paper" => paper(session, &read(params)?),
+        "areas" => areas(session, &read(params)?),
+        _ => Ok(json!({ "error": format!("`{name}`은 엔진이 아직 모르는 물음이다"), "missing": true })),
+    }
+}
+
+fn read<T: for<'a> Deserialize<'a>>(params: Value) -> Result<T, String> {
+    serde_json::from_value(params).map_err(|error| format!("인자가 틀렸다: {error}"))
+}
+
+#[derive(Deserialize)]
+struct Text {
+    from: Option<Address>,
+    limit: Option<usize>,
+    query: Option<String>,
+}
+
+fn text(session: &mut Session, params: Text) -> Result<Value, String> {
+    let limit = params.limit.unwrap_or(usize::MAX);
+    let part = session.text(params.from.as_ref(), limit, params.query.as_deref());
+    part.map(|part| json!(part)).map_err(|error| error.to_string())
+}
+
+fn place(session: &mut Session) -> Value {
+    let caret = session.caret().clone();
+    let (mut line, mut column) = (1, caret.offset + 1);
+    if let Some(shown) = session.caret_place()
+        && let Some(page) = session.pages().iter().nth(shown.page)
+    {
+        // 줄의 끝과 다음 줄의 처음은 글자 자리가 같다. 커서를 그리는 높이가 어느 줄인지 말해 준다.
+        let here = |own: &doocom_layout::PageLine| own.path == caret.path && page.top_of(own) == shown.top;
+        if let Some(index) = page.lines().iter().position(here) {
+            let own = &page.lines()[index];
+            line = index + 1;
+            let start = if own.first {
+                own.paragraph.text_start()
+            } else {
+                own.line.start
+            };
+            column = caret.offset.saturating_sub(start) + 1;
+        }
+    }
+    let selection = session.selection().unwrap_or_else(|| caret.clone()..caret.clone());
+    json!({
+        "section": caret.path.section() + 1,
+        "line": line,
+        "column": column,
+        "from": Address::at(session.document(), &selection.start),
+        "to": Address::at(session.document(), &selection.end),
+    })
+}
+
+#[derive(Deserialize)]
+struct Paper {
+    page: usize,
+}
+
+fn paper(session: &mut Session, params: &Paper) -> Result<Value, String> {
+    let page = session.pages().iter().nth(params.page);
+    let setup = page.map(|page| *page.setup()).ok_or("없는 쪽이다")?;
+    let points = |value: i32| f64::from(value) / 100.0;
+    Ok(json!({
+        "width": points(setup.width.0), "height": points(setup.height.0),
+        "left": points(setup.left.0), "right": points(setup.right.0),
+        "top": points(setup.top.0), "bottom": points(setup.bottom.0),
+        "header": points(setup.header.0), "footer": points(setup.footer.0),
+    }))
+}
+
+#[derive(Deserialize)]
+struct Between {
+    from: Address,
+    to: Address,
+}
+
+fn position(session: &Session, address: &Address) -> Result<Position, String> {
+    let path = address.resolve(session.document())?;
+    let paragraph = session.document().paragraph(&path);
+    let start = paragraph.map_or(0, |paragraph| paragraph.text_start());
+    Ok(Position {
+        path,
+        offset: address.offset.unwrap_or(0).max(start),
+    })
+}
+
+fn areas(session: &mut Session, params: &Between) -> Result<Value, String> {
+    let range = position(session, &params.from)?..position(session, &params.to)?;
+    let pages: &Pages = session.pages();
+    let own = |area: &doocom_layout::Area| {
+        json!({
+            "page": area.page,
+            "x": area.x / 100.0, "y": area.top / 100.0,
+            "width": area.width / 100.0, "height": area.height / 100.0,
+        })
+    };
+    Ok(pages.areas(&range).iter().map(own).collect())
+}
+
+/// 주소로 고른다. 커서는 `to`에 선다. 성공이면 null, 실패면 이유
+///
+/// # Safety
+/// `from`과 `to`는 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_select(
+    session: &mut DoocomSession,
+    from: *const c_char,
+    to: *const c_char,
+) -> *mut c_char {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let (from, to) = unsafe { (take(from), take(to)) };
+    error_text(guard(Err("내부 오류가 났다".into()), || {
+        let session = &mut session.session;
+        let find = |text: Option<&str>| -> Result<Position, String> {
+            let address: Address = text.unwrap_or_default().parse().map_err(|error| format!("{error}"))?;
+            position(session, &address)
+        };
+        let (from, to) = (find(from?)?, find(to?)?);
+        session.move_to(from, false);
+        session.move_to(to, true);
+        Ok(())
+    }))
+}
+
+/// 저장할 때 걸 암호를 바꾼다. null이면 푼다. 성공이면 null, 실패면 이유
+///
+/// # Safety
+/// `password`는 0으로 끝나는 문자열이거나 null이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_set_password(session: &mut DoocomSession, password: *const c_char) -> *mut c_char {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let password = unsafe { take(password) };
+    error_text(guard(Err("내부 오류가 났다".into()), || {
+        let password = password?.map(Password::new);
+        session
+            .session
+            .set_password(password)
+            .map_err(|error| error.to_string())
+    }))
+}
+
+/// 모든 쪽을 PDF 하나로 내보낸다. 덮어쓸지는 저장 창이 이미 물었다. 성공이면 null, 실패면 이유
+///
+/// # Safety
+/// `path`는 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_export_pdf(session: &mut DoocomSession, path: *const c_char) -> *mut c_char {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let path = unsafe { take(path) };
+    error_text(guard(Err("내부 오류가 났다".into()), || {
+        let path = path?.ok_or("내보낼 곳을 말하지 않았다")?;
+        session
+            .session
+            .export_pdf(Path::new(path), true)
+            .map_err(|error| error.to_string())
+    }))
+}

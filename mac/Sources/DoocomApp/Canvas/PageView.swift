@@ -1,32 +1,47 @@
 import AppKit
+import DesignSystem
 import DoocomKit
 
 @MainActor
 protocol PageViewDelegate: AnyObject {
-    /// 문서, 커서, 선택 가운데 무엇이든 바뀌었다.
-    func pageViewDidChange()
+    /// 커서나 선택이 바뀌었다. `contentChanged`면 문서의 내용도 바뀌었을 수 있다.
+    func pageViewDidChange(contentChanged: Bool)
     /// 엔진이 입력을 받지 않았다. `reason`은 사용자에게 보여 줄 문장이다.
     func pageView(_ view: PageView, refused reason: String)
+    /// 단축키면 처리하고 참을 준다. 거짓이면 입력기에 넘긴다.
+    func pageView(_ view: PageView, handles event: NSEvent) -> Bool
+    func pageView(_ view: PageView, run call: EngineCall)
+    func pageView(_ view: PageView, menuFor event: NSEvent) -> NSMenu?
+    func pageViewDidScrollOrZoom()
+    /// 지금 쓸 수 있는 명령인가
+    func pageView(_ view: PageView, allows command: CommandID) -> Bool
 }
 
-/// 쪽들을 세로로 늘어놓고 그린다. 글자 입력은 `PageView+Input.swift`에 있다.
+/// 쪽들을 세로로 늘어놓고 그린다. 글자 입력은 `PageView+Input.swift`, 손잡이는 `PageView+Handles.swift`, 접근성은 `PageView+Accessibility.swift`에 있다.
 @MainActor
 public final class PageView: NSView {
     let session: EngineSession
     weak var delegate: PageViewDelegate?
 
     /// 쪽 사이와 바깥의 여백(포인트, 확대해도 같다)
-    private static let gap: CGFloat = 24
+    static let gap: CGFloat = 24
     private static let zoomRange: ClosedRange<CGFloat> = 0.25...5
 
     private(set) var zoom: CGFloat = 1.25
     /// 쪽마다의 자리. 화면이 바뀔 때마다 다시 만든다.
     private(set) var pageFrames: [CGRect] = []
     private let insertionPoint = NSTextInsertionIndicator()
+    /// F3 뒤로는 커서를 옮기는 만큼 고른다. Esc나 글자를 치면 끝난다.
+    var isExtending = false
+    let handles = CanvasHandles()
+    let spelling = SpellingMarks()
+    /// 화면을 읽어 주는 기능이 묻는 동안만 쓰는 문서 전체의 글
+    var spokenText: SpokenText?
 
     public init(session: EngineSession) {
         self.session = session
         super.init(frame: .zero)
+        insertionPoint.color = Palette.accent
         addSubview(insertionPoint)
         autoresizingMask = [.width]
         layoutPages()
@@ -42,13 +57,20 @@ public final class PageView: NSView {
     // MARK: 바뀐 것을 화면에
 
     /// 엔진의 상태가 바뀐 뒤에 부른다.
-    func refresh(scrollToCaret: Bool = true) {
-        layoutPages()
+    func refresh(scrollToCaret: Bool = true, contentChanged: Bool = false) {
+        if contentChanged {
+            layoutPages()
+            handles.forget()
+            spelling.forget()
+            spokenText = nil
+        }
         updateInsertionPoint()
-        needsDisplay = true
+        // 보이지 않는 쪽까지 다시 그리게 하면 긴 문서에서 느려진다. 스크롤해 들어올 쪽은 AppKit이 미리 그려 두었을 수 있어 내용이 바뀌면 모두 버린다.
+        if contentChanged { needsDisplay = true } else { setNeedsDisplay(visibleRect) }
         inputContext?.invalidateCharacterCoordinates()
         if scrollToCaret { scrollToVisible(viewRect(session.caret).insetBy(dx: -8, dy: -40)) }
-        delegate?.pageViewDidChange()
+        NSAccessibility.post(element: self, notification: contentChanged ? .valueChanged : .selectedTextChanged)
+        delegate?.pageViewDidChange(contentChanged: contentChanged)
     }
 
     func layoutPages() {
@@ -71,6 +93,7 @@ public final class PageView: NSView {
         super.setFrameSize(newSize)
         layoutPages()
         updateInsertionPoint()
+        delegate?.pageViewDidScrollOrZoom()
     }
 
     private func updateInsertionPoint() {
@@ -88,11 +111,14 @@ public final class PageView: NSView {
     }
 
     /// 화면의 점에서 가장 가까운 쪽과 그 쪽 위의 점
-    private func pagePoint(_ point: CGPoint) -> (page: Int, point: CGPoint) {
+    func pagePoint(_ point: CGPoint) -> (page: Int, point: CGPoint) {
         let page = pageFrames.lastIndex { $0.minY - Self.gap / 2 <= point.y } ?? 0
         let origin = pageFrames.indices.contains(page) ? pageFrames[page].origin : .zero
         return (page, CGPoint(x: (point.x - origin.x) / zoom, y: (point.y - origin.y) / zoom))
     }
+
+    /// 화면에 보이는 쪽들
+    var visiblePages: [Int] { pageFrames.indices.filter { pageFrames[$0].intersects(visibleRect) } }
 
     // MARK: 그리기
 
@@ -110,32 +136,39 @@ public final class PageView: NSView {
 
             context.saveGState()
             context.clip(to: frame)
-            NSColor.selectedTextBackgroundColor.setFill()
+            // 종이가 늘 희므로 선택 색도 화면의 밝기를 따르지 않는다.
+            Self.selectionColor(isActive: window?.firstResponder === self).setFill()
             for area in selection where area.page == index { context.fill(viewRect(area)) }
             context.translateBy(x: frame.minX, y: frame.minY)
             context.scaleBy(x: zoom, y: zoom)
             session.draw(page: index, in: context)
             context.restoreGState()
 
-            context.setFillColor(NSColor.controlAccentColor.cgColor)
+            context.setFillColor(NSColor.black.cgColor)
             for area in composing where area.page == index {
                 let r = viewRect(area)
                 context.fill(CGRect(x: r.minX, y: r.maxY, width: r.width, height: 1.5))
             }
         }
+        spelling.draw(in: self, dirtyRect)
+        handles.draw(in: self)
+    }
+
+    private static func selectionColor(isActive: Bool) -> NSColor {
+        isActive ? NSColor(srgbRed: 0.70, green: 0.83, blue: 1, alpha: 1) : NSColor(white: 0.86, alpha: 1)
     }
 
     // MARK: 초점
 
     public override func becomeFirstResponder() -> Bool {
         // 이 순간에는 창의 firstResponder가 아직 바뀌지 않았다.
-        DispatchQueue.main.async { [weak self] in self?.updateInsertionPoint() }
+        DispatchQueue.main.async { [weak self] in self?.focusChanged() }
         return true
     }
 
     public override func resignFirstResponder() -> Bool {
         finishComposing()
-        DispatchQueue.main.async { [weak self] in self?.updateInsertionPoint() }
+        DispatchQueue.main.async { [weak self] in self?.focusChanged() }
         return true
     }
 
@@ -146,66 +179,143 @@ public final class PageView: NSView {
         guard let window else { return }
         center.addObserver(self, selector: #selector(focusChanged), name: NSWindow.didBecomeKeyNotification, object: window)
         center.addObserver(self, selector: #selector(focusLost), name: NSWindow.didResignKeyNotification, object: window)
+        if let clip = enclosingScrollView?.contentView {
+            clip.postsBoundsChangedNotifications = true
+            center.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
+        }
     }
 
-    @objc private func focusChanged() { updateInsertionPoint() }
+    @objc private func focusChanged() {
+        updateInsertionPoint()
+        setNeedsDisplay(visibleRect)
+    }
 
     @objc private func focusLost() {
         finishComposing()
-        updateInsertionPoint()
+        focusChanged()
     }
+
+    @objc private func scrolled() { delegate?.pageViewDidScrollOrZoom() }
 
     // MARK: 마우스
 
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         finishComposing()
-        let target = pagePoint(convert(event.locationInWindow, from: nil))
+        isExtending = false
+        let point = convert(event.locationInWindow, from: nil)
+        if handles.begin(at: point, in: self) { return }
+        let target = pagePoint(point)
         session.move(toPage: target.page, point: target.point, extending: event.modifierFlags.contains(.shift))
+        // 두 번 누르면 낱말을, 세 번 누르면 문단을 고른다.
+        if event.clickCount == 2 { selectWord() } else if event.clickCount > 2 { selectParagraph() }
         refresh(scrollToCaret: false)
     }
 
     public override func mouseDragged(with event: NSEvent) {
-        let target = pagePoint(convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        if handles.isDragging { return handles.drag(to: point, isProportional: !event.modifierFlags.contains(.shift), in: self) }
+        let target = pagePoint(point)
         session.move(toPage: target.page, point: target.point, extending: true)
         autoscroll(with: event)
         refresh(scrollToCaret: false)
     }
 
-    public override func resetCursorRects() {
-        for frame in pageFrames { addCursorRect(frame, cursor: .iBeam) }
+    public override func mouseUp(with event: NSEvent) {
+        if let call = handles.end(in: self) { delegate?.pageView(self, run: call) }
     }
 
-    // MARK: 메뉴
+    public override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard pageFrames.contains(where: { $0.contains(point) }) else { return NSCursor.arrow.set() }
+        (handles.cursor(at: point, in: self) ?? .iBeam).set()
+    }
+
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    public override func cursorUpdate(with event: NSEvent) { mouseMoved(with: event) }
+
+    private func selectWord() {
+        let text = NSAttributedString(string: session.paragraphText)
+        let at = session.paragraphSelection.location
+        guard text.length > 0 else { return }
+        session.selectInParagraph(text.doubleClick(at: min(at, text.length - 1)))
+    }
+
+    private func selectParagraph() { session.selectInParagraph(NSRange(location: 0, length: session.paragraphText.utf16.count)) }
+
+    /// 고르지 않은 곳을 오른쪽 단추로 누르면 거기로 커서를 먼저 옮긴다. 메뉴의 기능은 눌린 곳에서 일어나야 한다.
+    public override func menu(for event: NSEvent) -> NSMenu? {
+        window?.makeFirstResponder(self)
+        finishComposing()
+        let point = convert(event.locationInWindow, from: nil)
+        if !session.selectionAreas.contains(where: { viewRect($0).contains(point) }) {
+            let target = pagePoint(point)
+            session.move(toPage: target.page, point: target.point, extending: false)
+            refresh(scrollToCaret: false)
+        }
+        return delegate?.pageView(self, menuFor: event)
+    }
+
+    // MARK: 확대
+
+    /// 트랙패드에서 두 손가락을 벌린다. 손가락 아래의 글이 제자리에 있어야 한다.
+    public override func magnify(with event: NSEvent) { setZoom(zoom * (1 + event.magnification), around: convert(event.locationInWindow, from: nil)) }
+
+    /// 두 손가락으로 두 번 두드리면 폭 맞춤과 실제 크기를 오간다.
+    public override func smartMagnify(with event: NSEvent) {
+        let fit = fittingZoom(wholePage: false)
+        setZoom(abs(zoom - fit) < 0.01 ? 1 : fit, around: convert(event.locationInWindow, from: nil))
+    }
+
+    /// `anchor`에 있던 글이 화면의 같은 자리에 남게 확대한다. 없으면 커서가 보이면 커서, 아니면 화면 가운데다.
+    func setZoom(_ value: CGFloat, around anchor: CGPoint? = nil) {
+        let value = min(max(value, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
+        guard value != zoom else { return }
+        let caret = viewRect(session.caret)
+        let anchor = anchor ?? (visibleRect.intersects(caret.insetBy(dx: -1, dy: 0)) ? CGPoint(x: visibleRect.midX, y: caret.midY) : CGPoint(x: visibleRect.midX, y: visibleRect.midY))
+        let (page, point) = pagePoint(anchor)
+        let offset = CGPoint(x: anchor.x - visibleRect.minX, y: anchor.y - visibleRect.minY)
+        zoom = value
+        layoutPages()
+        let now = viewRect(PagePlace(page: page, rect: CGRect(origin: point, size: .zero))).origin
+        scroll(CGPoint(x: max(0, now.x - offset.x), y: max(0, now.y - offset.y)))
+        updateInsertionPoint()
+        needsDisplay = true
+        delegate?.pageViewDidScrollOrZoom()
+    }
+
+    func fittingZoom(wholePage: Bool) -> CGFloat {
+        let size = session.pageSize(session.caret.page)
+        guard let room = enclosingScrollView?.contentSize, size.width > 0, size.height > 0 else { return zoom }
+        let width = (room.width - Self.gap * 2) / size.width
+        return wholePage ? min(width, (room.height - Self.gap * 2) / size.height) : width
+    }
+
+    func zoomStep(_ way: CGFloat) { setZoom(way > 0 ? zoom * 1.25 : zoom / 1.25) }
+
+    // MARK: 메뉴가 부르는 것
 
     @objc func undo(_ sender: Any?) {
         inputContext?.discardMarkedText()
         session.undo()
-        refresh()
+        refresh(contentChanged: true)
     }
 
     @objc func redo(_ sender: Any?) {
         inputContext?.discardMarkedText()
         session.redo()
-        refresh()
-    }
-
-    @objc func zoomIn(_ sender: Any?) { setZoom(zoom * 1.25) }
-    @objc func zoomOut(_ sender: Any?) { setZoom(zoom / 1.25) }
-    @objc func zoomToActualSize(_ sender: Any?) { setZoom(1) }
-
-    private func setZoom(_ value: CGFloat) {
-        zoom = min(max(value, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
-        refresh()
+        refresh(contentChanged: true)
     }
 }
 
 extension PageView: NSMenuItemValidation {
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        switch menuItem.action {
-        case #selector(undo(_:)): session.state?.canUndo ?? false
-        case #selector(redo(_:)): session.state?.canRedo ?? false
-        default: true
-        }
+        guard let command = menuItem.representedObject as? MenuCommand else { return true }
+        return delegate?.pageView(self, allows: command.id) ?? true
     }
 }
