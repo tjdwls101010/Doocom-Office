@@ -528,6 +528,7 @@ dependencies = [
  "doocom-geom",
  "doocom-model",
  "flate2",
+ "getrandom",
  "sha1",
  "thiserror",
  "zeroize",

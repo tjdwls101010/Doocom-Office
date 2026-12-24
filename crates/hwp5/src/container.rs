@@ -245,8 +245,11 @@ impl Container {
         bytes.truncate(covered_length(&bytes));
         let mut file = CompoundFile::open(Cursor::new(bytes)).map_err(unwritable)?;
         for (name, original, content) in changed {
-            let clean = (*name == DOC_INFO && !same && key.is_none()).then(|| docinfo::without_noise(content));
-            let content = clean.flatten().map_or(Cow::Borrowed(content), Cow::Owned);
+            let fitted = match *name == DOC_INFO && !same {
+                true => docinfo::with_noise(content, key.is_some()).map_err(unwritable)?,
+                false => None,
+            };
+            let content = fitted.map_or(Cow::Borrowed(content), Cow::Owned);
             let data = if self.compressed {
                 deflate(&content, original.checksum).map_err(unwritable)?
             } else {
@@ -304,8 +307,9 @@ impl Container {
                 let compressed = self.compressed && !uncompressed.contains(&&name[..]);
                 let (data, content) = match self.content(name, &own, compressed, INFLATED_LIMIT) {
                     Ok(mut content) => {
-                        if name == DOC_INFO && !locks {
-                            content.bytes = docinfo::without_noise(&content.bytes).unwrap_or(content.bytes);
+                        if name == DOC_INFO {
+                            let fitted = docinfo::with_noise(&content.bytes, locks).map_err(unreadable)?;
+                            content.bytes = fitted.unwrap_or(content.bytes);
                         }
                         let data = match compressed || (locks && self.compressed) {
                             true => deflate(&content.bytes, content.checksum).map_err(unwritable)?,

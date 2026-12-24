@@ -78,9 +78,11 @@ pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, Read
     })
 }
 
-/// 한글 2024가 암호를 걸어 저장한 문서는 문서 속성 앞에 뜻 없는 바이트를 둔다. 그 길이다.
+/// 한글 2024가 암호를 걸어 저장한 문서는 문서 속성 앞에 난수를 둔다. 한컴은 암호 문서면 이만큼을 언제나 건너뛴다.
+const NOISE: usize = 256;
+
+/// 문서 속성 앞에 있는 난수의 길이
 fn noise(properties: &[u8]) -> usize {
-    const NOISE: usize = 256;
     const PROPERTIES: usize = 26;
     if properties.len() == NOISE + PROPERTIES {
         NOISE
@@ -89,19 +91,31 @@ fn noise(properties: &[u8]) -> usize {
     }
 }
 
-/// 암호를 풀 때 쓴다. 암호 없는 문서를 읽는 프로그램은 문서 속성 앞의 바이트를 모른다.
-pub fn without_noise(bytes: &[u8]) -> Option<Vec<u8>> {
-    let mut limit = PIECE_LIMIT;
-    let records = record::parse("DocInfo", bytes, &mut limit).ok()?;
-    let first = records
-        .first()
-        .filter(|first| first.tag == record::DOCUMENT_PROPERTIES)?;
+/// 암호를 걸거나 풀 때 문서 속성 앞의 난수를 넣거나 뺀다. 이미 그런 꼴이면 `None`이다.
+pub fn with_noise(bytes: &[u8], wanted: bool) -> Result<Option<Vec<u8>>, ReadError> {
+    let records = record::parse("DocInfo", bytes, &mut PIECE_LIMIT.clone())?;
+    let first = records.first().filter(|first| first.tag == record::DOCUMENT_PROPERTIES);
+    let first = first.ok_or_else(|| ReadError::Damaged("DocInfo가 문서 속성으로 시작하지 않는다".into()))?;
     let data = &bytes[first.data.clone()];
-    let noise = Some(noise(data)).filter(|noise| *noise > 0)?;
+    let own = noise(data);
+    if wanted == (own > 0) {
+        return Ok(None);
+    }
+    let mut properties = if wanted { random_runs()? } else { vec![] };
+    properties.extend(&data[own..]);
     let mut out = bytes[..first.start].to_vec();
-    record::put(&mut out, first.tag, first.level, &data[noise..]);
+    record::put(&mut out, first.tag, first.level, &properties);
     out.extend(&bytes[first.data.end..]);
-    Some(out)
+    Ok(Some(out))
+}
+
+/// 한글이 채우는 꼴이다. 난수 하나를 1번에서 16번까지 되풀이한다.
+fn random_runs() -> Result<Vec<u8>, ReadError> {
+    let mut random = [0; NOISE * 2];
+    getrandom::fill(&mut random).map_err(|error| ReadError::Damaged(format!("난수를 얻지 못했다: {error}")))?;
+    let pairs = random.as_chunks::<2>().0.iter();
+    let runs = pairs.flat_map(|[value, count]| std::iter::repeat_n(*value, usize::from(count & 15) + 1));
+    Ok(runs.take(NOISE).collect())
 }
 
 fn binary(data: &[u8]) -> Option<Binary> {
