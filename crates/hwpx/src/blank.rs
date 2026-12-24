@@ -31,6 +31,7 @@ pub fn package(styles: &Styles, sections: &[Arc<Section>]) -> Result<Vec<u8>, Wr
     parts.extend([
         ("settings.xml".into(), format!("{DECLARATION}{SETTINGS}")),
         ("Contents/content.hpf".into(), content(sections.len())),
+        ("Preview/PrvText.txt".into(), String::new()),
         ("META-INF/container.xml".into(), format!("{DECLARATION}{CONTAINER}")),
         ("META-INF/manifest.xml".into(), format!("{DECLARATION}{MANIFEST}")),
     ]);

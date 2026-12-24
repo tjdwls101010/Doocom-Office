@@ -24,11 +24,12 @@ use std::{
 };
 
 const DOC_INFO: &str = "/DocInfo";
+const PREVIEW: &str = "/PrvText";
 /// 문서 하나에서 만들 레코드와 컨트롤의 수. 개발용 문서에서 가장 많은 것이 약 21만 개다.
 const PIECE_LIMIT: usize = 1 << 22;
 const RANGE_NAME: &str = "영역 표시";
 /// 내용이 아니라 형식의 뼈대인 스트림. 미리보기는 본문에서 만들어진다.
-const FRAMEWORK: [&str; 4] = ["/FileHeader", DOC_INFO, "/PrvText", "/PrvImage"];
+const FRAMEWORK: [&str; 4] = ["/FileHeader", DOC_INFO, PREVIEW, "/PrvImage"];
 
 /// 연 문서와, 다시 저장할 때 필요한 것
 #[derive(Debug)]
@@ -47,6 +48,8 @@ type BinaryStreams = HashMap<SourceToken, (String, Option<bool>)>;
 pub struct Source {
     container: Container,
     styles: Arc<Styles>,
+    /// 연 순간의 내용으로 만든 미리보기 글
+    preview: String,
     resources: Arc<FromOne<Resource>>,
     binaries: BinaryStreams,
     /// 새 그림에 줄 번호. 스트림의 이름이 된다.
@@ -111,6 +114,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     let mut source = Source {
         container,
         styles: Arc::new(info.styles),
+        preview: String::new(),
         resources: resources.clone(),
         binaries,
         next_binary,
@@ -190,6 +194,7 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         styles: source.styles.clone(),
         resources,
     };
+    source.preview = save::preview(&document);
     Ok(Opened {
         stored_layout: StoredLayout {
             opened: document.clone(),
@@ -448,7 +453,15 @@ fn write_over(
     report.removed.extend(vec![RANGE_NAME.to_owned(); removed_ranges]);
     report.removed.sort();
 
-    let bytes = source.container.with(&changed, &added)?;
+    // 고친 문서에 옛 미리보기 글이 남으면 지운 내용이 파일에 남는다. 다른 스트림과 달리 압축하지 않는다.
+    let preview = save::preview(document);
+    let preview = (preview != source.preview && source.container.names.iter().any(|name| name == PREVIEW)).then(|| {
+        (
+            PREVIEW,
+            preview.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>(),
+        )
+    });
+    let bytes = source.container.with(&changed, &added, preview)?;
     if let Some(inventory) = inventory.filter(|_| !changed.is_empty()) {
         check_inventory(&bytes, inventory, broken_ranges, &mut report)?;
     }

@@ -400,7 +400,10 @@ fn one_xml_paragraph(before: &[u8], after: &[u8]) -> Result<(), String> {
             let mut file = zip.by_index(index).map_err(|error| error.to_string())?;
             let mut data = vec![];
             file.read_to_end(&mut data).map_err(|error| error.to_string())?;
-            out.push((format!("{index}"), data));
+            // 미리보기 글은 본문을 따라 바뀐다.
+            if file.name().is_ok_and(|name| name != "Preview/PrvText.txt") {
+                out.push((format!("{index}"), data));
+            }
         }
         Ok(out)
     };
@@ -424,7 +427,8 @@ fn one_record_paragraph(before: &[u8], after: &[u8]) -> Result<(), String> {
     let (before, after) = (streams(before)?, streams(after)?);
     let changed: Vec<_> = before
         .iter()
-        .filter(|(name, old)| after.get(*name) != Some(old))
+        // 미리보기 글은 본문을 따라 바뀐다.
+        .filter(|(name, old)| *name != "/PrvText" && after.get(*name) != Some(old))
         .collect();
     let [(name, old)] = changed[..] else {
         return Err(format!("스트림 {}개가 다르다", changed.len()));
@@ -484,7 +488,7 @@ fn check_one_edit<S>(codec: &Codec<S>, bytes: &[u8]) -> Result<(), String> {
     for (name, old) in &before {
         let new = &after[name];
         if !name.starts_with("/BodyText/") {
-            if old != new {
+            if old != new && name != "/PrvText" {
                 return Err(format!("문단 하나를 고쳤는데 {name}이 다르다"));
             }
             continue;

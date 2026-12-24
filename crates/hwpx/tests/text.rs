@@ -920,3 +920,38 @@ fn 그림을_목차의_이름으로_찾는다() {
         "글머리표의 것만 남는다"
     );
 }
+
+/// 지운 글이 미리보기에 남으면 파일을 받은 사람이 읽을 수 있다. 표의 칸은 `<글>`로, 줄마다 줄을 바꿔 적는다.
+#[test]
+fn 본문을_고치면_미리보기_글도_새로_적는다() {
+    let cell = |row: u32, column: u32, rows: u32, text: &str| {
+        format!(
+            r#"<hp:tc><hp:subList><hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="{column}" rowAddr="{row}"/><hp:cellSpan colSpan="1" rowSpan="{rows}"/></hp:tc>"#
+        )
+    };
+    let rows = [
+        [cell(0, 0, 1, "가"), cell(0, 1, 1, "나")],
+        [cell(1, 0, 2, "다"), cell(1, 1, 1, "라")],
+    ]
+    .map(|row| row.concat());
+    let rows = format!(
+        "<hp:tr>{}</hp:tr><hp:tr>{}</hp:tr><hp:tr>{}</hp:tr>",
+        rows[0],
+        rows[1],
+        cell(2, 1, 1, "마")
+    );
+    let table = format!(
+        r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:tbl rowCnt="3" colCnt="2">{rows}</hp:tbl></hp:run></hp:p>"#
+    );
+    let opened = open(&[&table, SECOND, SECOND]);
+    let preview = |document: &Document| {
+        part(
+            &save(&opened, document, &SettledLayout::default()).0,
+            "Preview/PrvText.txt",
+        )
+    };
+    assert_eq!(preview(&opened.document), "미리보기");
+    let mut document = opened.document.clone();
+    edit(&mut document, 1, |p| p.remove(0..p.len()));
+    assert_eq!(preview(&document), "<가><나>\r\n<다><라><마>\r\n\r\n둘째 문단\r\n");
+}

@@ -94,15 +94,16 @@ impl Container {
         Ok(data)
     }
 
-    /// `changed`에 있는 스트림만 새 내용으로 바꾸고 그림과 OLE 개체를 더한 파일
+    /// `changed`에 있는 스트림만 새 내용으로 바꾸고 그림과 OLE 개체를 더한 파일. `plain`은 압축하지 않는 스트림이다.
     pub fn with(
         &self,
         changed: &[(&str, &Stream, Vec<u8>)],
         added: &[(String, Vec<u8>)],
+        plain: Option<(&str, Vec<u8>)>,
     ) -> Result<Vec<u8>, WriteError> {
         const BINARIES: &str = "/BinData";
         let mut bytes = self.bytes.clone();
-        if changed.is_empty() && added.is_empty() {
+        if changed.is_empty() && added.is_empty() && plain.is_none() {
             return Ok(bytes);
         }
         bytes.truncate(covered_length(&bytes));
@@ -115,6 +116,11 @@ impl Container {
             };
             let mut stream = file.create_stream(name).map_err(unwritable)?;
             stream.write_all(&data).map_err(unwritable)?;
+            stream.flush().map_err(unwritable)?;
+        }
+        if let Some((name, content)) = plain {
+            let mut stream = file.create_stream(name).map_err(unwritable)?;
+            stream.write_all(&content).map_err(unwritable)?;
             stream.flush().map_err(unwritable)?;
         }
         if !added.is_empty() && !file.is_storage(BINARIES) {
@@ -149,6 +155,7 @@ pub fn create(info: &[u8], sections: &[Vec<u8>]) -> Result<Vec<u8>, WriteError> 
     let mut file = CompoundFile::create(Cursor::new(vec![])).map_err(unwritable)?;
     let mut streams = vec![
         (FILE_HEADER.to_owned(), header),
+        ("/PrvText".into(), vec![]),
         ("/DocInfo".into(), deflate(info, false).map_err(unwritable)?),
     ];
     file.create_storage("/BodyText").map_err(unwritable)?;
