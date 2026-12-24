@@ -1,0 +1,265 @@
+//! 원칙 1과 2: 저장된 줄은 입력이 같을 때만 쓰는 캐시이고, 쪽 배치는 저장값에 차이를 더한 것이다.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::*;
+use doocom_geom::unit::HwpUnit;
+use doocom_layout::Composing;
+use doocom_model::{document::Section, stored_layout::Line};
+use std::sync::Arc;
+
+/// 한글의 배치가 우리 계산과 조금 다른 문서. 첫 문단은 9자에서 나뉘고(우리는 10자), 문단 사이가 1607이다(우리는 1600).
+fn disagreeing() -> Sample {
+    Sample::new()
+        .stored_paragraph(&hangul(12), &[(0, 0), (9, 1600)])
+        .stored_paragraph("둘째", &[(0, 3207)])
+        .stored_paragraph("셋째", &[(0, 4814)])
+        .stored_paragraph("넷째", &[(0, 0)])
+        .stored_paragraph("다섯째", &[(0, 1607)])
+}
+
+const ORIGINAL: [&[(usize, usize, i32)]; 2] = [
+    &[(0, 0, 0), (0, 9, 1600), (1, 0, 3207), (2, 0, 4814)],
+    &[(3, 0, 0), (4, 0, 1607)],
+];
+
+#[test]
+fn 고치지_않은_문서는_저장된_배치_그대로다() {
+    let sample = disagreeing();
+    let pages = sample.layout();
+    assert_eq!(places(&pages), ORIGINAL);
+    assert_eq!(pages.iter().next().unwrap().lines()[0].line.baseline, HwpUnit(777));
+    let settled = pages.settled();
+    let stored = sample
+        .document
+        .paragraphs()
+        .map(|(path, _)| settled.lines[&path].to_vec());
+    assert_eq!(stored.map(|lines| lines.len()).collect::<Vec<_>>(), [2, 1, 1, 1, 1]);
+}
+
+#[test]
+fn 넣었다_지우면_저장된_배치로_돌아온다() {
+    let sample = disagreeing();
+    let mut layouter = sample.layouter();
+    let inserted = edit(&sample.document, 0, |p| {
+        p.insert_text(3, "가가가가가가가가가가", None);
+    });
+    assert_ne!(places(&layouter.layout(&inserted, None)), ORIGINAL);
+    let removed = edit(&inserted, 0, |p| p.remove(3..13));
+    assert_eq!(places(&layouter.layout(&removed, None)), ORIGINAL);
+}
+
+#[test]
+fn 줄이_늘면_뒤_문단은_저장된_간격을_지키며_밀린다() {
+    let sample = disagreeing();
+    // 22자는 우리 계산으로 세 줄이다. 뒤 문단은 한 줄(1600)만큼만 밀리고 7의 어긋남은 그대로 남는다.
+    let longer = edit(&sample.document, 0, |p| {
+        p.insert_text(12, &hangul(10), None);
+    });
+    let expected: [&[(usize, usize, i32)]; 2] = [
+        &[(0, 0, 0), (0, 10, 1600), (0, 20, 3200), (1, 0, 4807), (2, 0, 6414)],
+        &[(3, 0, 0), (4, 0, 1607)],
+    ];
+    assert_eq!(places(&sample.layouter().layout(&longer, None)), expected);
+}
+
+#[test]
+fn 줄_수가_그대로면_뒤는_움직이지_않는다() {
+    let sample = disagreeing();
+    let same_height = edit(&sample.document, 1, |p| {
+        p.insert_text(2, "글", None);
+    });
+    assert_eq!(places(&sample.layouter().layout(&same_height, None)), ORIGINAL);
+}
+
+/// 6줄이 꽉 찬 첫 쪽과 두 줄이 있는 둘째 쪽
+fn full_page() -> Sample {
+    let mut sample = Sample::new();
+    for i in 0..6 {
+        sample = sample.stored_paragraph("가", &[(0, 1600 * i)]);
+    }
+    sample
+        .stored_paragraph("가", &[(0, 0)])
+        .stored_paragraph("가", &[(0, 1600)])
+}
+
+#[test]
+fn 넘친_줄은_다음_쪽으로_가고_빈_자리가_나면_당겨진다() {
+    let sample = full_page();
+    let longer = edit(&sample.document, 0, |p| {
+        p.insert_text(1, &hangul(10), None);
+    });
+    let pushed = places(&sample.layouter().layout(&longer, None));
+    assert_eq!(pushed[0].last(), Some(&(4, 0, 8000)));
+    assert_eq!(pushed[1], [(5, 0, 0), (6, 0, 1600), (7, 0, 3200)]);
+
+    let mut shorter = sample.document.clone();
+    Arc::make_mut(&mut shorter.sections[0]).paragraphs.remove(0);
+    let pulled = places(&sample.layouter().layout(&shorter, None));
+    assert_eq!(pulled[0].last(), Some(&(5, 0, 8000)));
+    assert_eq!(pulled[1], [(6, 0, 0)]);
+}
+
+#[test]
+fn 한글이_우리보다_많이_넣은_쪽도_그대로_둔다() {
+    // 우리 계산으로는 9600에서 시작하는 줄이 본문(10000)을 넘지만 한글은 넣었다.
+    let sample = Sample::new()
+        .stored_paragraph(
+            &hangul(70),
+            &[
+                (0, 0),
+                (10, 1600),
+                (20, 3200),
+                (30, 4800),
+                (40, 6400),
+                (50, 8000),
+                (60, 9600),
+            ],
+        )
+        .stored_paragraph("뒤", &[(0, 0)]);
+    let changed = edit(&sample.document, 1, |p| {
+        p.insert_text(0, "가", None);
+    });
+    for document in [&sample.document, &changed] {
+        assert_eq!(
+            places(&sample.layouter().layout(document, None))
+                .iter()
+                .map(Vec::len)
+                .collect::<Vec<_>>(),
+            [7, 1]
+        );
+    }
+}
+
+#[test]
+fn 쪽_나누기가_있는_문단은_새_쪽에서_시작한다() {
+    let sample = Sample::new()
+        .paragraph("가")
+        .paragraph_with("나", vec![], |p| p.breaks.page = true);
+    assert_eq!(places(&sample.layout()), [[(0, 0, 0)], [(1, 0, 0)]]);
+}
+
+#[test]
+fn 믿을_수_없는_저장_줄은_쓰지_않는다() {
+    let zero_height = Line {
+        height: HwpUnit(0),
+        ..stored_line()
+    };
+    for (text, line, count) in [("가", zero_height, 1), (&hangul(25), stored_line(), 3)] {
+        let sample = Sample::new().paragraph_with(text, vec![line], |_| {});
+        let pages = sample.layout();
+        let first = pages.iter().next().unwrap();
+        assert_eq!(
+            (first.lines().len(), first.lines()[0].line.baseline),
+            (count, HwpUnit(850)),
+            "우리 계산이어야 한다"
+        );
+        // 손대지 않은 문단이므로 파일에 있던 것을 우리 계산으로 바꿔 적지 않는다.
+        assert!(pages.settled().lines.is_empty());
+    }
+}
+
+/// 줄 정보가 없는 문단이 가운데 낀 문서. 한글은 그 문단에 2000을 썼지만 우리 계산은 1600이다.
+#[test]
+fn 줄_정보가_없는_문단_뒤에서도_저장된_자리를_지킨다() {
+    let sample = Sample::new()
+        .stored_paragraph("첫째", &[(0, 0)])
+        .paragraph("모름")
+        .stored_paragraph("셋째", &[(0, 3600)])
+        .stored_paragraph("넷째", &[(0, 5207)]);
+    let mut layouter = sample.layouter();
+    let untouched = layouter.layout(&sample.document, None);
+    assert_eq!(
+        places(&untouched),
+        [[(0, 0, 0), (1, 0, 1600), (2, 0, 3600), (3, 0, 5207)]]
+    );
+    assert_eq!(
+        untouched.settled().lines.len(),
+        3,
+        "몰랐던 문단에는 줄 정보를 지어내지 않는다"
+    );
+
+    let longer = edit(&sample.document, 0, |p| {
+        p.insert_text(2, &hangul(10), None);
+    });
+    let moved = layouter.layout(&longer, None);
+    assert_eq!(
+        places(&moved),
+        [[(0, 0, 0), (0, 10, 1600), (1, 0, 3200), (2, 0, 5200), (3, 0, 6807)]]
+    );
+}
+
+#[test]
+fn 본문_너비가_바뀌면_저장된_줄을_쓰지_않는다() {
+    let sample = disagreeing();
+    let mut narrower = sample.document.clone();
+    let section: &mut Section = Arc::make_mut(&mut narrower.sections[0]);
+    section.page.right = HwpUnit(6000);
+    let pages = sample.layouter().layout(&narrower, None);
+    assert_eq!(places(&pages)[0][..3], [(0, 0, 0), (0, 5, 1600), (0, 10, 3200)]);
+}
+
+#[test]
+fn 조합_중인_글자는_뒤_글자를_밀지만_문서와_배치를_남기지_않는다() {
+    let sample = disagreeing();
+    let mut layouter = sample.layouter();
+    let composing = Composing {
+        at: at(1, 1),
+        text: "한".into(),
+    };
+    let pages = layouter.layout(&sample.document, Some(&composing));
+    let text: String = pages
+        .iter()
+        .next()
+        .unwrap()
+        .glyphs()
+        .iter()
+        .skip(12)
+        .take(3)
+        .map(|g| g.character)
+        .collect();
+    assert_eq!(text, "둘한째");
+    assert_eq!(places(&layouter.layout(&sample.document, None)), ORIGINAL);
+}
+
+#[test]
+fn 커서의_자리와_누른_자리가_서로_맞는다() {
+    let sample = disagreeing();
+    let pages = sample.layout();
+    // 첫 문단 둘째 줄(9번째 글자부터)의 두 글자 뒤. 본문은 (1000, 2000)에서 시작한다.
+    let caret = pages.caret(&at(0, 11)).unwrap();
+    assert_eq!(
+        (caret.page, caret.x, caret.top, caret.height),
+        (0, 3000.0, 3600.0, 1000.0)
+    );
+    assert_eq!(pages.hit(0, 3000.0, 4000.0), Some(at(0, 11)));
+    // 글자의 앞 절반은 앞에, 뒤 절반은 뒤에 놓는다.
+    assert_eq!(pages.hit(0, 1400.0, 2100.0), Some(at(0, 0)));
+    assert_eq!(pages.hit(0, 1600.0, 2100.0), Some(at(0, 1)));
+    // 줄 끝 너머는 그 줄의 끝, 글 아래는 마지막 줄이다.
+    assert_eq!(pages.hit(0, 99999.0, 2100.0), Some(at(0, 9)));
+    assert_eq!(pages.hit(1, 1000.0, 99999.0), Some(at(4, 0)));
+    for page in 0..2 {
+        assert!(pages.hit(page, -5.0, -5.0).is_some());
+    }
+    for (paragraph, length) in [(0, 12), (1, 2), (4, 3)] {
+        for offset in 0..=length {
+            let caret = pages.caret(&at(paragraph, offset)).unwrap();
+            assert_eq!(
+                pages.hit(caret.page, caret.x, caret.top + 1.0),
+                Some(at(paragraph, offset))
+            );
+        }
+    }
+}
+
+#[test]
+fn 커서는_보충_문자의_가운데에_서지_않는다() {
+    let pages = Sample::new().paragraph("가😀나").layout();
+    // 시험용 글꼴에 없는 글자는 전각(1000)으로 본다.
+    assert_eq!(pages.caret(&at(0, 3)).unwrap().x, 3000.0);
+    assert_eq!(pages.hit(0, 2100.0, 2100.0), Some(at(0, 1)));
+    assert_eq!(pages.hit(0, 2900.0, 2100.0), Some(at(0, 3)));
+}
