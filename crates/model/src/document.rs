@@ -44,6 +44,19 @@ impl Document {
             .then(|| self.sections.get(path.section())?.paragraphs.get(path.index()))?
     }
 
+    /// 컨트롤 안의 것까지 모든 문단을 문서 순서대로. 바깥 문단이 그 안의 문단보다 먼저 나온다.
+    pub fn every_paragraph(&self) -> impl Iterator<Item = (ParagraphPath, &Arc<Paragraph>)> {
+        let mut pending: Vec<_> = self.paragraphs().collect();
+        pending.reverse();
+        std::iter::from_fn(move || {
+            let (path, paragraph) = pending.pop()?;
+            let at = pending.len();
+            pending.extend(paragraph.inside(&path));
+            pending[at..].reverse();
+            Some((path, paragraph))
+        })
+    }
+
     /// 본문 문단을 문서 순서대로
     pub fn paragraphs(&self) -> impl Iterator<Item = (ParagraphPath, &Arc<Paragraph>)> {
         self.sections.iter().enumerate().flat_map(|(section, content)| {

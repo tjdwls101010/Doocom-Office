@@ -146,3 +146,16 @@ pub fn without_images(styles: &Styles) -> (Styles, usize) {
     }
     (styles, count)
 }
+
+/// 저장 보고에서 문단을 부르는 말. "구역 1 문단 3 안의 2번째 글 문단 1"처럼 바깥에서 안으로 적는다.
+pub fn place(path: &ParagraphPath) -> String {
+    match path.owner() {
+        Some((owner, list)) => format!(
+            "{} 안의 {}번째 글 문단 {}",
+            place(&owner.path),
+            list + 1,
+            path.index() + 1
+        ),
+        None => format!("구역 {} 문단 {}", path.section() + 1, path.index() + 1),
+    }
+}

@@ -2,16 +2,16 @@ use crate::{
     ReadError, WriteError, blank,
     container::{Container, Stream},
     docinfo,
-    paragraph::{self, HEADER_LENGTH, InlineSources, ParagraphSource, Reading, Rewriting, TabRests},
+    paragraph::{self, HEADER_LENGTH, InlineSource, InlineSources, ParagraphSource, Reading, Rewriting, TabRests},
     ranges::{Ranges, Span},
-    record::{self, CTRL_HEADER, LIST_HEADER, MEMO_LIST, PAGE_DEF, PARA_HEADER, Record, u16_at, words},
+    record::{self, CTRL_HEADER, LIST_HEADER, MEMO_LIST, PAGE_DEF, PARA_HEADER, Record, put_moved, u16_at, words},
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::{Document, PageSetup, Section},
-    paragraph::{Inline, Paragraph},
-    position::ParagraphPath,
-    save::{self, Inventory, SaveReport},
+    paragraph::{Control, DEEPEST, Inline, Paragraph},
+    position::{ParagraphPath, Position},
+    save::{self, CONTROL, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
     style::{NumberingId, Styles},
@@ -107,31 +107,27 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         let token = tokens.issue();
         let records = record::parse(&name, &stream.bytes, &mut limit)?;
         let (bodies, tail) = split(&name, &stream.bytes, &records)?;
-        let mut inlines = InlineSources::new();
+        let (mut paragraphs, mut inlines) = (HashMap::new(), InlineSources::new());
         let mut reading = Reading {
             tokens: &mut tokens,
+            paragraphs: &mut paragraphs,
             inlines: &mut inlines,
             tabs: &mut source.tabs,
             ranges: &mut source.ranges,
             fields: vec![],
+            depth: 0,
             limit: &mut limit,
         };
-        let mut paragraphs = vec![];
-        let mut order = vec![];
-        for body in bodies {
-            let read = paragraph::read(&stream.bytes, body, &mut reading)?;
-            paragraphs.push(read.paragraph.clone());
+        let body = paragraph::read_list(&stream.bytes, &bodies, &mut reading)?;
+        for (own, read) in paragraphs {
             let tags = read.extra_tags.iter();
             tags.for_each(|tag| inventory.add(format!("모르는 레코드 {tag}")));
-            if let Some(own) = read.paragraph.source {
-                order.push(own);
-                lines.extend(read.lines.clone().map(|stored| (own, stored)));
-                source.homes.insert(own, token);
-                source.paragraphs.insert(own, read);
-            }
+            lines.extend(read.lines.clone().map(|stored| (own, stored)));
+            source.homes.insert(own, token);
+            source.paragraphs.insert(own, read);
         }
         for (own, inline) in inlines {
-            inventory.add(format!("컨트롤 {}", inline.name));
+            inventory.add(format!("{CONTROL}{}", inline.name));
             source.homes.insert(own, token);
             source.inlines.insert(own, inline);
         }
@@ -143,14 +139,14 @@ pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
         sections.push(Arc::new(Section {
             page,
             outline,
-            paragraphs,
+            paragraphs: body.clone(),
             source: Some(token),
         }));
         let own = SectionSource {
             name,
             page,
             outline,
-            paragraphs: order,
+            paragraphs: body.iter().filter_map(|paragraph| paragraph.source).collect(),
             tail,
             header_length: records[0].data.len().max(HEADER_LENGTH),
             stream,
@@ -290,6 +286,10 @@ fn write_over(
     if owns.collect::<Result<Vec<_>, _>>()? != source.order {
         return Err(WriteError::SectionsMoved);
     }
+    let mut paragraphs = document.sections.iter().flat_map(|section| &section.paragraphs);
+    if paragraphs.any(|paragraph| paragraph.nesting() > DEEPEST) {
+        return Err(WriteError::TooDeep);
+    }
 
     let mut report = SaveReport::default();
     let mut changed = vec![];
@@ -308,43 +308,39 @@ fn write_over(
     }
     let mut alive = HashSet::new();
     let mut broken_ranges = 0;
+    let nested_lines = settled.lines.keys().any(|path| !path.is_body());
     for (index, (section, token)) in document.sections.iter().zip(&source.order).enumerate() {
         let own = &source.sections[token];
-        let place = format!("구역 {}", index + 1);
         if section.paragraphs.is_empty() {
             return Err(WriteError::EmptySection);
         }
         if section.page != own.page {
-            report.lost.push(format!("{place}: 바뀐 편집 용지"));
+            report.lost.push(format!("구역 {}: 바뀐 편집 용지", index + 1));
         }
         if section.outline != own.outline {
-            report.lost.push(format!("{place}: 바뀐 개요 번호"));
+            report.lost.push(format!("구역 {}: 바뀐 개요 번호", index + 1));
         }
         alive.extend(section.paragraphs.iter().flat_map(|paragraph| tokens(paragraph)));
         let lines = |at: usize| {
             let path = ParagraphPath::body(index, at);
             settled.lines.get(&path).map(|lines| &lines[..])
         };
-        if source.is_untouched(section, own, &lines) {
+        if !(nested_lines && source.has_nested_changes(section, index, settled))
+            && source.is_untouched(section, own, &lines)
+        {
             report.preserved += section.paragraphs.len();
             continue;
         }
-        let (spans, broken) = source.ranges.spans(&section.paragraphs);
-        broken_ranges += broken.len();
-        let broken = broken
-            .iter()
-            .map(|at| format!("{place} 문단 {}: 한쪽 끝이 지워진 {RANGE_NAME}", at + 1));
-        report.lost.extend(broken);
         let mut content = Vec::with_capacity(own.stream.bytes.len());
-        for (at, paragraph) in section.paragraphs.iter().enumerate() {
-            let start = content.len();
-            let place = format!("{place} 문단 {}", at + 1);
-            source.put_paragraph(paragraph, &place, lines(at), &spans[at], own, &mut content, &mut report);
-            let last = at + 1 == section.paragraphs.len();
-            if paragraph::mark_last(&mut content[start..], last) && report.rewritten.last() != Some(&place) {
-                report.rewritten.push(format!("{place}의 목록 끝 표시"));
-            }
-        }
+        let mut saving = Saving {
+            settled,
+            nested_lines,
+            header_length: own.header_length,
+            report: &mut report,
+            broken_ranges: &mut broken_ranges,
+        };
+        let path = |at| ParagraphPath::body(index, at);
+        source.put_list(&section.paragraphs, &path, 0, &mut content, &mut saving);
         content.extend(&own.stream.bytes[own.tail.clone()]);
         if content != own.stream.bytes {
             changed.push((&own.name[..], &own.stream, content));
@@ -362,6 +358,33 @@ fn write_over(
         check_inventory(&bytes, inventory, broken_ranges, &mut report)?;
     }
     Ok((bytes, report))
+}
+
+/// 원본의 한 자리와 거기에 놓을 새 바이트
+type Edits = Vec<(Range<usize>, Vec<u8>)>;
+
+/// 원본의 `whole`에서 몇 자리만 바꾼 것
+fn splice(stream: &[u8], whole: Range<usize>, mut edits: Edits) -> Vec<u8> {
+    edits.sort_by_key(|(range, _)| range.start);
+    let (mut out, mut done) = (Vec::with_capacity(whole.len()), whole.start);
+    for (range, own) in edits {
+        out.extend(&stream[done..range.start]);
+        out.extend(own);
+        done = range.end;
+    }
+    out.extend(&stream[done..whole.end]);
+    out
+}
+
+/// 구역 하나를 저장하는 동안의 주변
+struct Saving<'a> {
+    settled: &'a SettledLayout,
+    /// 본문 밖의 문단에도 줄 배치가 정해졌는가. 아니면 컨트롤 안을 훑지 않아도 된다.
+    nested_lines: bool,
+    header_length: usize,
+    report: &'a mut SaveReport,
+    /// 한쪽 끝을 잃어 적지 못한 영역의 수
+    broken_ranges: &'a mut usize,
 }
 
 impl Source {
@@ -398,62 +421,197 @@ impl Source {
         Some(&self.sections.get(self.homes.get(&token)?)?.stream.bytes)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "문단 하나를 적는 데 필요한 것이 모두 다른 곳에서 온다"
-    )]
+    /// 이어진 문단들을 적는다. `path`는 목록에서의 순번을 길로 바꾼다.
+    fn put_list(
+        &self,
+        paragraphs: &[Arc<Paragraph>],
+        path: &dyn Fn(usize) -> ParagraphPath,
+        level: u16,
+        out: &mut Vec<u8>,
+        saving: &mut Saving,
+    ) {
+        let (spans, broken) = self.ranges.spans(paragraphs);
+        *saving.broken_ranges += broken.len();
+        let broken = broken
+            .iter()
+            .map(|at| format!("{}: 한쪽 끝이 지워진 {RANGE_NAME}", save::place(&path(*at))));
+        saving.report.lost.extend(broken);
+        for (at, paragraph) in paragraphs.iter().enumerate() {
+            let start = out.len();
+            let path = path(at);
+            self.put_paragraph(paragraph, &path, level, &spans[at], out, saving);
+            let last = at + 1 == paragraphs.len();
+            if paragraph::mark_last(&mut out[start..], last) {
+                let place = save::place(&path);
+                if saving.report.rewritten.last() != Some(&place) {
+                    saving.report.rewritten.push(format!("{place}의 목록 끝 표시"));
+                }
+            }
+        }
+    }
+
     fn put_paragraph(
         &self,
         paragraph: &Arc<Paragraph>,
-        place: &str,
-        lines: Option<&[Line]>,
+        path: &ParagraphPath,
+        level: u16,
         spans: &[Span],
-        home: &SectionSource,
         out: &mut Vec<u8>,
-        report: &mut SaveReport,
+        saving: &mut Saving,
     ) {
+        let lines = saving.settled.lines.get(path).map(|lines| &lines[..]);
         let stream = paragraph.source.and_then(|token| self.stream_of(token));
-        if let (Some(source), Some(stream)) = (self.unchanged(paragraph), stream) {
+        let source = paragraph.source.and_then(|token| self.paragraphs.get(&token));
+        let source = source.filter(|source| {
+            self.ranges.are_own(spans, paragraph)
+                && (Arc::ptr_eq(&source.paragraph, paragraph) || source.paragraph.same_outside(paragraph))
+        });
+        if let (Some(source), Some(stream)) = (source, stream) {
+            // 바깥이 그대로면 컨트롤 안의 바뀐 문단만 원본의 그 자리에 끼운다.
+            let mut edits = self.inside_edits(paragraph, path, saving);
             match lines {
                 Some(lines) if source.lines.as_deref() != Some(lines) => {
                     let cells = |token| self.inlines.get(&token).map_or(0, |inline| inline.units.len());
-                    paragraph::replace_lines(source, stream, lines, &cells, out);
-                    report.rewritten.push(format!("{place}의 줄 배치"));
+                    edits.extend(paragraph::line_edits(source, lines, &cells));
+                    saving.report.rewritten.push(format!("{}의 줄 배치", save::place(path)));
                 }
-                _ => {
-                    out.extend(&stream[source.range.clone()]);
-                    report.preserved += 1;
-                }
+                _ if edits.is_empty() => saving.report.preserved += 1,
+                _ => {}
             }
+            let own = splice(stream, source.range.clone(), edits);
+            put_moved(out, &own, i32::from(level) - i32::from(source.level));
             return;
         }
         let original = paragraph.source.and_then(|token| self.paragraphs.get(&token));
-        let fragment = |token: SourceToken| {
-            let inline = self.inlines.get(&token)?;
-            Some((&inline.units[..], &self.stream_of(token)?[inline.records.clone()]))
-        };
         let rewriting = Rewriting {
             source: original.zip(stream),
-            fragment: &fragment,
             tabs: &self.tabs,
             ranges: &self.ranges,
             spans,
             lines,
-            header_length: home.header_length,
+            level,
+            header_length: saving.header_length,
         };
-        let lost = paragraph::rewrite(paragraph, &rewriting, out);
-        report
-            .lost
-            .extend(lost.into_iter().map(|what| format!("{place}: {what}")));
-        report.rewritten.push(place.to_owned());
+        let mut fragment = |control: &Control, offset: usize| {
+            let token = control.source?;
+            let source = self.inlines.get(&token)?;
+            let at = Position {
+                path: path.clone(),
+                offset,
+            };
+            Some((
+                &source.units[..],
+                self.control_records(control, source, token, &at, level + 1, saving)?,
+            ))
+        };
+        let lost = paragraph::rewrite(paragraph, &rewriting, &mut fragment, out);
+        let place = save::place(path);
+        let lost = lost.into_iter().map(|what| format!("{place}: {what}"));
+        saving.report.lost.extend(lost);
+        saving.report.rewritten.push(place);
+    }
+
+    /// 옮겨 적을 컨트롤의 레코드. 안의 목록이 바뀌었으면 원본에서 그 문단들의 자리만 바꾼다.
+    fn control_records(
+        &self,
+        control: &Control,
+        source: &InlineSource,
+        token: SourceToken,
+        at: &Position,
+        level: u16,
+        saving: &mut Saving,
+    ) -> Option<Vec<u8>> {
+        let edits = self.list_edits(control, source, at, saving);
+        let own = splice(self.stream_of(token)?, source.records.clone(), edits);
+        let mut out = Vec::with_capacity(own.len());
+        put_moved(&mut out, &own, i32::from(level) - i32::from(source.level));
+        Some(out)
+    }
+
+    /// 문단의 컨트롤들에서 안의 글이 바뀐 자리와 새 레코드
+    fn inside_edits(&self, paragraph: &Paragraph, path: &ParagraphPath, saving: &mut Saving) -> Edits {
+        let mut edits = vec![];
+        for (offset, control) in paragraph.controls() {
+            let at = Position {
+                path: path.clone(),
+                offset,
+            };
+            let source = control.source.and_then(|token| self.inlines.get(&token));
+            if let Some(source) = source.filter(|source| !control.lists.is_empty() || !source.lists.is_empty()) {
+                edits.extend(self.list_edits(control, source, &at, saving));
+            }
+        }
+        edits
+    }
+
+    /// 새 레코드의 수준은 원본의 것이다. 조각을 다른 수준으로 옮기는 것은 부르는 쪽이 한꺼번에 한다.
+    fn list_edits(&self, control: &Control, source: &InlineSource, at: &Position, saving: &mut Saving) -> Edits {
+        if control.lists.len() != source.lists.len() {
+            let lost = format!("{}: 안의 글 목록이 늘거나 줄어든 컨트롤", save::place(&at.path));
+            saving.report.lost.push(lost);
+            return vec![];
+        }
+        let mut edits = vec![];
+        for (index, (list, own)) in control.lists.iter().zip(&source.lists).enumerate() {
+            let path = |inside| ParagraphPath::inside(at, index, inside);
+            // 문단이 하나도 없는 목록은 두 형식 모두 적을 수 없다.
+            if list.paragraphs.is_empty() {
+                let lost = format!("{}: {}번째 글을 비운 것", save::place(&at.path), index + 1);
+                saving.report.lost.push(lost);
+                continue;
+            }
+            let new_lines = |saving: &Saving| {
+                let mut own = list.paragraphs.iter().enumerate();
+                own.any(|(inside, p)| self.line_change(p, &path(inside), saving.settled))
+            };
+            if list.paragraphs == own.list.paragraphs && !(saving.nested_lines && new_lines(saving)) {
+                continue;
+            }
+            let Ok(count) = u16::try_from(list.paragraphs.len()) else {
+                let lost = format!("{}: 한 칸에 담을 수 없는 수의 문단", save::place(&at.path));
+                saving.report.lost.push(lost);
+                continue;
+            };
+            let mut body = vec![];
+            self.put_list(&list.paragraphs, &path, own.level, &mut body, saving);
+            edits.push((own.header.start..own.header.start + 2, count.to_le_bytes().to_vec()));
+            edits.push((own.body.clone(), body));
+        }
+        edits
+    }
+
+    /// 이 문단이나 그 안의 문단에 원본과 다른 줄 배치가 정해졌는가
+    fn line_change(&self, paragraph: &Paragraph, path: &ParagraphPath, settled: &SettledLayout) -> bool {
+        let stored = paragraph
+            .source
+            .and_then(|token| self.paragraphs.get(&token)?.lines.as_deref());
+        let own = settled.lines.get(path);
+        own.is_some_and(|lines| Some(&lines[..]) != stored) || self.has_new_lines(paragraph, path, settled)
+    }
+
+    fn has_new_lines(&self, paragraph: &Paragraph, path: &ParagraphPath, settled: &SettledLayout) -> bool {
+        paragraph
+            .inside(path)
+            .any(|(path, inside)| self.line_change(inside, &path, settled))
+    }
+
+    fn has_nested_changes(&self, section: &Section, index: usize, settled: &SettledLayout) -> bool {
+        let mut own = section.paragraphs.iter().enumerate();
+        own.any(|(at, paragraph)| self.has_new_lines(paragraph, &ParagraphPath::body(index, at), settled))
     }
 }
 
-fn tokens(paragraph: &Paragraph) -> impl Iterator<Item = SourceToken> {
-    paragraph.inlines().iter().filter_map(|inline| match inline {
-        Inline::Control(control) => control.source,
-        Inline::Tab(_) => None,
-    })
+/// 문단과 그 안의 문단들에 있는 컨트롤의 이름표
+fn tokens(paragraph: &Paragraph) -> Vec<SourceToken> {
+    let mut out = vec![];
+    for inline in paragraph.inlines() {
+        if let Inline::Control(control) = inline {
+            out.extend(control.source);
+            let inside = control.lists.iter().flat_map(|list| &list.paragraphs);
+            inside.for_each(|paragraph| out.extend(tokens(paragraph)));
+        }
+    }
+    out
 }
 
 /// 읽을 때 적어 둔 목록과 저장한 결과를 대조한다. 쓰는 쪽이 스스로 센 것을 믿지 않고 결과를 다시 읽는다.
@@ -469,7 +627,7 @@ fn check_inventory(
         let item = if name == RANGE_NAME {
             name.clone()
         } else {
-            format!("컨트롤 {name}")
+            format!("{CONTROL}{name}")
         };
         *explained.entry(item).or_default() += 1;
     }

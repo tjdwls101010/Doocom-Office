@@ -19,6 +19,7 @@ pub const PARA_RANGE_TAG: u16 = 70;
 pub const CTRL_HEADER: u16 = 71;
 pub const LIST_HEADER: u16 = 72;
 pub const PAGE_DEF: u16 = 73;
+pub const TABLE: u16 = 77;
 pub const MEMO_LIST: u16 = 93;
 
 /// 레코드 머리의 길이 칸이 이 값이면 진짜 길이가 뒤에 4바이트로 온다.
@@ -63,10 +64,34 @@ pub fn parse(name: &str, bytes: &[u8], limit: &mut usize) -> Result<Vec<Record>,
 }
 
 pub fn spend(limit: &mut usize, count: usize) -> Result<(), ReadError> {
-    *limit = limit
-        .checked_sub(count)
-        .ok_or_else(|| ReadError::Damaged("내용이 너무 많다".into()))?;
-    Ok(())
+    // 한도를 넘은 뒤에는 아무것도 더 읽지 못한다. 깨진 표를 건너뛰는 쪽도 이것으로 한도를 넘은 것을 안다.
+    let left = limit.checked_sub(count);
+    *limit = left.unwrap_or(0);
+    left.map(|_| ())
+        .ok_or_else(|| ReadError::Damaged("내용이 너무 많다".into()))
+}
+
+/// 레코드들의 수준을 `delta`만큼 옮겨 적는다. 표 안에 있던 조각을 표 밖으로 옮기면 수준이 달라진다.
+pub fn put_moved(out: &mut Vec<u8>, records: &[u8], delta: i32) {
+    const LEVELS: u32 = 0x3FF;
+    if delta == 0 {
+        return out.extend(records);
+    }
+    let start = out.len();
+    out.extend(records);
+    let mut at = start;
+    while let Some(word) = u32_at(out, at) {
+        let level = (word >> 10 & LEVELS) as i32 + delta;
+        let moved = word & !(LEVELS << 10) | (level.clamp(0, LEVELS as i32) as u32) << 10;
+        out[at..at + 4].copy_from_slice(&moved.to_le_bytes());
+        let size = (word >> 20) as usize;
+        let (head, size) = if size == LONG {
+            (8, u32_at(out, at + 4).unwrap_or(0) as usize)
+        } else {
+            (4, size)
+        };
+        at += head + size;
+    }
 }
 
 pub fn put(out: &mut Vec<u8>, tag: u16, level: u16, data: &[u8]) {

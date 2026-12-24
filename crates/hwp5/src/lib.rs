@@ -38,6 +38,8 @@ pub enum WriteError {
     SectionsMoved,
     #[error("구역에는 문단이 하나는 있어야 한다")]
     EmptySection,
+    #[error("표와 글상자가 너무 여러 겹으로 들어 있어 저장하지 못한다")]
+    TooDeep,
     #[error("저장할 파일을 만들지 못했다: {0}")]
     Package(String),
 }

@@ -32,6 +32,7 @@ fn table() -> Inline {
         kind: ControlKind::Table,
         pair: None,
         source: None,
+        lists: vec![],
     }))
 }
 

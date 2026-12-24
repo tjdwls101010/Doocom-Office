@@ -6,7 +6,7 @@ use doocom_geom::unit::HwpUnit;
 use doocom_hwpx::{Opened, ReadError, WriteError, read, write};
 use doocom_model::{
     document::Document,
-    paragraph::{ControlKind, Inline, Paragraph},
+    paragraph::{ControlKind, Inline, ListRole, Paragraph},
     position::ParagraphPath,
     save::SaveReport,
     stored_layout::{Line, SettledLayout},
@@ -556,4 +556,142 @@ fn 끝없이_중첩된_파일은_손상으로_알린다() {
         "</hp:run></hp:p>".repeat(100_000)
     );
     assert!(matches!(read(&package(&section(&[&deep]))), Err(ReadError::Damaged(_))));
+}
+
+/// 두 칸과 캡션이 있고 둘째 칸 안에 또 표가 있는 문단. 줄바꿈과 모르는 속성까지 그대로 남아야 한다.
+const NESTED: &str = r#"<hp:p id="9"  paraPrIDRef='0' styleIDRef="0" vendor="x"><hp:run charPrIDRef="0"><hp:t>앞</hp:t><hp:tbl id="55" rowCnt="1"><hp:caption side="TOP"><hp:subList><hp:p id="1" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>캡션</hp:t></hp:run></hp:p></hp:subList></hp:caption><hp:tr><hp:tc name="왼쪽"><hp:subList vertAlign="CENTER">
+  <hp:p id="2" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>하나</hp:t></hp:run></hp:p>
+  <hp:p id="3" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>둘</hp:t></hp:run></hp:p>
+</hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/></hp:tc><hp:tc><hp:subList><hp:p id="4" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:rect><hp:drawText><hp:subList><hp:p id="5" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>깊은 글</hp:t></hp:run></hp:p></hp:subList></hp:drawText></hp:rect></hp:run></hp:p></hp:subList></hp:tc></hp:tr></hp:tbl></hp:run></hp:p>"#;
+
+/// `trail`은 바깥에서 안으로 적은 (컨트롤 순번, 목록, 문단)이다.
+fn inside(
+    paragraph: &mut Paragraph,
+    trail: &[(usize, usize, usize)],
+    change: &mut dyn FnMut(&mut Vec<Arc<Paragraph>>, usize),
+) {
+    let [(at, list, index), rest @ ..] = trail else { return };
+    paragraph.with_control(*at, |control| {
+        let own = &mut control.lists[*list].paragraphs;
+        if rest.is_empty() {
+            change(own, *index);
+        } else {
+            inside(Arc::make_mut(&mut own[*index]), rest, change);
+        }
+    });
+}
+
+#[test]
+fn 컨트롤_안의_글을_순서대로_읽는다() {
+    let opened = open(&[NESTED, SECOND]);
+    let texts: Vec<_> = opened
+        .document
+        .every_paragraph()
+        .map(|(path, p)| (depth(&path), p.plain_text()))
+        .collect();
+    // 캡션은 파일에서 칸보다 앞에 있지만 칸의 순번을 밀지 않게 맨 뒤다.
+    let expected = [
+        (0, "앞"),
+        (1, "하나"),
+        (1, "둘"),
+        (1, ""),
+        (2, "깊은 글"),
+        (1, "캡션"),
+        (0, "둘째 문단"),
+    ];
+    assert_eq!(texts, expected.map(|(depth, text)| (depth, text.to_owned())));
+    let Inline::Control(table) = &paragraph(&opened.document, 0).inlines()[0] else {
+        panic!()
+    };
+    let roles: Vec<ListRole> = table.lists.iter().map(|list| list.role).collect();
+    assert_eq!(roles, [ListRole::Cell, ListRole::Cell, ListRole::Caption]);
+}
+
+fn depth(path: &ParagraphPath) -> usize {
+    path.owner().map_or(0, |(owner, _)| 1 + depth(&owner.path))
+}
+
+#[test]
+fn 안쪽_글을_고치면_그_문단의_글자만_바뀐다() {
+    let opened = open(&[NESTED, SECOND]);
+    let after = |trail: &[(usize, usize, usize)], change: &mut dyn FnMut(&mut Vec<Arc<Paragraph>>, usize)| {
+        let mut document = opened.document.clone();
+        edit(&mut document, 0, |p| inside(p, trail, change));
+        let (saved, report) = save(&opened, &document, &SettledLayout::default());
+        assert_eq!(report.lost, Vec::<String>::new());
+        part(&saved, "Contents/section0.xml")
+    };
+    let mut insert =
+        |own: &mut Vec<Arc<Paragraph>>, at: usize| drop_count(Arc::make_mut(&mut own[at]).insert_text(0, "!", None));
+    for (trail, old) in [
+        (&[(0, 0, 1)][..], "둘<"),
+        (&[(0, 1, 0), (0, 0, 0)], "깊은 글<"),
+        (&[(0, 2, 0)], "캡션<"),
+    ] {
+        let expected = section(&[&NESTED.replace(old, &format!("!{old}")), SECOND]);
+        assert_eq!(after(trail, &mut insert), expected, "{old}");
+    }
+    // 칸에 문단을 더하고 빼는 것도 그 칸 안에서만 일어난다.
+    let removed = after(&[(0, 0, 0)], &mut |own, at| drop(own.remove(at)));
+    let first = r#"<hp:p id="2" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>하나</hp:t></hp:run></hp:p>
+  "#;
+    assert_eq!(removed, section(&[&NESTED.replace(first, ""), SECOND]));
+}
+
+#[test]
+fn 안쪽_글의_줄_배치도_저장한다() {
+    let opened = open(&[NESTED, SECOND]);
+    let (path, _) = opened.document.every_paragraph().nth(4).unwrap();
+    let mut settled = SettledLayout::default();
+    let line = Line {
+        height: HwpUnit(777),
+        ..Line::default()
+    };
+    settled.lines.insert(path, vec![line].into());
+    let (saved, _) = save(&opened, &opened.document, &settled);
+    let text = part(&saved, "Contents/section0.xml");
+    let start = text.find("깊은 글").unwrap();
+    assert!(text[start..start + 200].contains(r#"vertsize="777""#), "{text}");
+    assert_eq!(
+        text.matches("lineseg ").count(),
+        section(&[NESTED, SECOND]).matches("lineseg ").count() + 1
+    );
+}
+
+#[test]
+fn 칸을_비우거나_목록을_없애면_잃었다고_말한다() {
+    let opened = open(&[NESTED, SECOND]);
+    let lost = |change: &dyn Fn(&mut doocom_model::paragraph::Control)| {
+        let mut document = opened.document.clone();
+        edit(&mut document, 0, |p| p.with_control(0, |control| change(control)));
+        save(&opened, &document, &SettledLayout::default()).1.lost
+    };
+    assert_eq!(
+        lost(&|control| control.lists[1].paragraphs.clear()),
+        ["구역 1 문단 1: 2번째 글을 비운 것"]
+    );
+    assert_eq!(
+        lost(&|control| control.lists.clear()),
+        ["구역 1 문단 1: 안의 글 목록이 늘거나 줄어든 컨트롤"]
+    );
+}
+
+/// 속성이 붙은 글(변경 추적 번호 등) 가운데서 문단을 나누고 그 사이에 고치지 않은 문단을 둔 것
+#[test]
+fn 속성이_지나가는_고치지_않은_문단에도_속성을_적는다() {
+    let styled = SECOND.replace(
+        r#"<hp:run charPrIDRef="0">"#,
+        r#"<hp:run charPrIDRef="0" charTcId="4">"#,
+    );
+    let opened = open(&[&styled, SECOND]);
+    let mut document = opened.document.clone();
+    let own = &mut Arc::make_mut(&mut document.sections[0]).paragraphs;
+    let tail = Arc::make_mut(&mut own[0]).split_off(3);
+    own.push(Arc::new(tail));
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, Vec::<String>::new());
+    assert_eq!(
+        part(&saved, "Contents/section0.xml").matches(r#"charTcId="4""#).count(),
+        3
+    );
 }

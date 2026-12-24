@@ -31,6 +31,8 @@ pub enum WriteError {
     NoSource,
     #[error("구역을 지우거나 옮기거나 겹쳐 넣은 문서는 아직 저장하지 못한다")]
     SectionsMoved,
+    #[error("표와 글상자가 너무 여러 겹으로 들어 있어 저장하지 못한다")]
+    TooDeep,
     #[error("저장할 파일을 만들지 못했다: {0}")]
     Package(String),
 }

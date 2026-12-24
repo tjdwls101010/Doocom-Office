@@ -6,7 +6,7 @@ use doocom_geom::unit::HwpUnit;
 use doocom_hwp5::{Opened, ReadError, WriteError, read, write};
 use doocom_model::{
     document::Document,
-    paragraph::{ControlKind, Inline, Paragraph, Tab},
+    paragraph::{ControlKind, Inline, ListRole, Paragraph, Tab},
     position::ParagraphPath,
     save::SaveReport,
     stored_layout::{Line, SettledLayout},
@@ -1295,4 +1295,242 @@ fn 글꼴의_생김새는_이름이_같을_때만_남는다() {
     };
     assert!(keeps(&|font| font.kind = FontKind::TrueType));
     assert!(!keeps(&|font| font.name = "돋움".into()));
+}
+
+/// 문단 하나의 레코드. `last`면 자기 목록의 마지막이다.
+fn cell_paragraph(level: u32, body: &str, last: bool, inside: &[u8], control: &[u16]) -> Vec<u8> {
+    let own = [control, &hangul(body), &[13]].concat();
+    let count = own.len() as u32 | if last { LAST } else { 0 };
+    let mask = if control.is_empty() { 0 } else { 1 << 11 };
+    let mut head = words(&[count, mask]);
+    head.extend([0, 0, 0, 0, 1, 0, 0, 0, 0, 0]);
+    head.extend(TAIL);
+    let mut out = [
+        record(66, level, &head),
+        record(67, level + 1, &units(&own)),
+        record(68, level + 1, &words(&[0, 0])),
+    ]
+    .concat();
+    out.extend(inside);
+    out
+}
+
+/// 캡션과 두 칸이 있고, 둘째 칸 안에 글상자가 있는 표
+fn nested(first: &[Vec<u8>], deep: &str) -> Vec<u8> {
+    let list = |level: u32, count: u16| record(72, level, &[&count.to_le_bytes()[..], &[9, 9, 7, 7]].concat());
+    let shape = [
+        record(71, 3, b" osg"),
+        record(76, 4, &[1; 6]),
+        list(5, 1),
+        cell_paragraph(5, deep, true, &[], &[]),
+    ]
+    .concat();
+    let table = [
+        record(71, 1, b" lbt"),
+        list(2, 1),
+        cell_paragraph(2, "캡션", true, &[], &[]),
+        record(77, 2, &[0; 8]),
+        list(2, first.len() as u16),
+        first.concat(),
+        list(2, 1),
+        cell_paragraph(2, "", true, &shape, &control(11, b"gso ")),
+    ]
+    .concat();
+    cell_paragraph(0, "뒤", true, &table, &control(11, b"tbl "))
+}
+
+fn inside(
+    paragraph: &mut Paragraph,
+    trail: &[(usize, usize, usize)],
+    change: &mut dyn FnMut(&mut Vec<Arc<Paragraph>>, usize),
+) {
+    let [(at, list, index), rest @ ..] = trail else { return };
+    paragraph.with_control(*at, |control| {
+        let own = &mut control.lists[*list].paragraphs;
+        if rest.is_empty() {
+            change(own, *index);
+        } else {
+            inside(Arc::make_mut(&mut own[*index]), rest, change);
+        }
+    });
+}
+
+#[test]
+fn 컨트롤_안의_글을_읽고_고친_문단의_레코드만_바꾼다() {
+    let cell = |text: &str, last| cell_paragraph(2, text, last, &[], &[]);
+    let original = nested(&[cell("하나", false), cell("둘", true)], "깊은 글");
+    let opened = open(std::slice::from_ref(&original));
+    let texts: Vec<_> = opened.document.every_paragraph().map(|(_, p)| p.plain_text()).collect();
+    assert_eq!(texts, ["뒤", "하나", "둘", "", "깊은 글", "캡션"]);
+
+    let after = |trail: &[(usize, usize, usize)], change: &mut dyn FnMut(&mut Vec<Arc<Paragraph>>, usize)| {
+        let mut document = opened.document.clone();
+        edit(&mut document, 0, |p| inside(p, trail, change));
+        let (saved, report) = save(&opened, &document, &SettledLayout::default());
+        assert_eq!(report.lost, Vec::<String>::new());
+        section_of(&saved)
+    };
+    let mut insert = |own: &mut Vec<Arc<Paragraph>>, at: usize| {
+        Arc::make_mut(&mut own[at]).insert_text(0, "!", None);
+    };
+    let both = [cell("하나", false), cell("!둘", true)];
+    assert_eq!(after(&[(0, 0, 1)], &mut insert), nested(&both, "깊은 글"));
+    let both = [cell("하나", false), cell("둘", true)];
+    assert_eq!(after(&[(0, 1, 0), (0, 0, 0)], &mut insert), nested(&both, "!깊은 글"));
+    // 마지막 문단을 지우면 목록 머리의 문단 수와 끝 표시가 따라간다.
+    let removed = after(&[(0, 0, 1)], &mut |own, at| drop(own.remove(at)));
+    assert_eq!(removed, nested(&[cell("하나", true)], "깊은 글"));
+}
+
+/// 표 하나가 깨졌다고 문서를 못 열지 않는다. 그 표는 속을 모르는 것으로 두고 원본대로 저장한다.
+#[test]
+fn 안의_글이_깨진_컨트롤은_속을_모르는_것으로_둔다() {
+    let mut broken = cell_paragraph(2, "하나", true, &[], &[]);
+    // 글자 수를 틀리게 적는다.
+    broken[4] = 99;
+    let original = nested(&[broken], "깊은 글");
+    let opened = open(std::slice::from_ref(&original));
+    assert_eq!(opened.document.every_paragraph().count(), 1);
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| {
+        p.insert_text(p.len(), "!", None);
+    });
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!((report.lost, report.removed), (vec![], vec![]));
+    let table = |bytes: &[u8]| {
+        let at = bytes.windows(4).rposition(|own| own == b" lbt").unwrap();
+        bytes[at..].to_vec()
+    };
+    assert_eq!(table(&section_of(&saved)), table(&original));
+}
+
+/// 표 안에 있던 문단을 본문으로 옮기면 레코드의 수준이 달라진다.
+#[test]
+fn 다른_깊이로_옮긴_문단은_수준을_바꿔_적는다() {
+    let cell = |text: &str, last| cell_paragraph(2, text, last, &[], &[]);
+    let opened = open(&[nested(&[cell("하나", true)], "깊은 글")]);
+    let mut document = opened.document.clone();
+    let (_, moved) = opened.document.every_paragraph().nth(1).unwrap();
+    let moved = moved.clone();
+    paragraphs(&mut document).insert(0, moved);
+    let (saved, _) = save(&opened, &document, &SettledLayout::default());
+    let expected = [
+        cell_paragraph(0, "하나", false, &[], &[]),
+        nested(&[cell("하나", true)], "깊은 글"),
+    ]
+    .concat();
+    assert_eq!(section_of(&saved), expected);
+}
+
+/// 칸 안에 표가 또 있으면 그 표의 레코드도 바깥 칸들보다 뒤에 있다. 바깥 칸을 캡션으로 잘못 알면 칸의 순번이 틀어진다.
+#[test]
+fn 칸_안의_표가_바깥_칸을_캡션으로_만들지_않는다() {
+    let list = |level: u32| record(72, level, &[1, 0, 9, 9, 7, 7]);
+    let table = |level: u32, cells: &[Vec<u8>]| {
+        let mut out = [record(71, level, b" lbt"), record(77, level + 1, &[0; 8])].concat();
+        cells
+            .iter()
+            .for_each(|cell| out.extend([list(level + 1), cell.clone()].concat()));
+        out
+    };
+    let deep = table(3, &[cell_paragraph(4, "안", true, &[], &[])]);
+    let outer = table(
+        1,
+        &[
+            cell_paragraph(2, "처음", true, &[], &[]),
+            cell_paragraph(2, "", true, &deep, &control(11, b"tbl ")),
+        ],
+    );
+    let opened = open(&[cell_paragraph(0, "뒤", true, &outer, &control(11, b"tbl "))]);
+    let Inline::Control(table) = &paragraph(&opened.document, 0).inlines()[0] else {
+        panic!()
+    };
+    let cells: Vec<_> = table
+        .lists
+        .iter()
+        .map(|list| (list.role, list.paragraphs[0].plain_text()))
+        .collect();
+    assert_eq!(
+        cells,
+        [(ListRole::Cell, "처음".to_owned()), (ListRole::Cell, String::new())]
+    );
+}
+
+fn deep_tables(depth: u32) -> Vec<u8> {
+    fn inside(level: u32, left: u32) -> Vec<u8> {
+        if left == 0 {
+            return cell_paragraph(level, "바닥", true, &[], &[]);
+        }
+        let table = [
+            record(71, level + 1, b" lbt"),
+            record(77, level + 2, &[0; 8]),
+            record(72, level + 2, &[1, 0, 0, 0, 0, 0]),
+            inside(level + 2, left - 1),
+        ]
+        .concat();
+        cell_paragraph(level, "", true, &table, &control(11, b"tbl "))
+    }
+    inside(0, depth)
+}
+
+/// 수백 겹의 표가 든 파일이 스택을 넘쳤다. 한도보다 깊은 것은 속을 모르는 것으로 두고 원본대로 저장한다.
+#[test]
+fn 너무_깊은_표가_스택을_넘치게_하지_않는다() {
+    let small_stack = std::thread::Builder::new().stack_size(512 << 10);
+    let run = small_stack.spawn(|| {
+        let opened = open(&[deep_tables(400)]);
+        assert_eq!(opened.document.every_paragraph().count(), 51);
+        let (saved, report) = save(&opened, &opened.document, &SettledLayout::default());
+        assert_eq!((section_of(&saved), report.lost), (deep_tables(400), vec![]));
+    });
+    run.unwrap().join().unwrap();
+}
+
+#[test]
+fn 한도보다_깊이_넣은_문서는_저장하지_않는다() {
+    let opened = open(&[deep_tables(30)]);
+    let mut document = opened.document.clone();
+    let whole = opened.document.sections[0].paragraphs[0].clone();
+    edit(&mut document, 0, |p| {
+        inside(p, &[(0, 0, 0); 30], &mut |own, _| own.push(whole.clone()))
+    });
+    let result = write(
+        &document,
+        &SettledLayout::default(),
+        Some(&opened.source),
+        Some(&opened.inventory),
+    );
+    assert!(matches!(result, Err(WriteError::TooDeep)));
+}
+
+#[test]
+fn 칸의_글을_모두_비우면_잃었다고_말한다() {
+    let cell = cell_paragraph(2, "하나", true, &[], &[]);
+    let opened = open(&[nested(&[cell], "깊은 글")]);
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| inside(p, &[(0, 0, 0)], &mut |own, _| own.clear()));
+    let (_, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, ["구역 1 문단 1: 1번째 글을 비운 것"]);
+}
+
+/// 형광펜 가운데서 문단을 나누고 그 사이에 고치지 않은 문단을 두면, 사이의 문단은 원본을 복사하느라 형광펜을 잃었다.
+#[test]
+fn 영역이_지나가는_고치지_않은_문단에도_영역을_적는다() {
+    let highlighted = marked(&ended("가나다라"), 0, &[[1, 3, 7]]);
+    let opened = open(&[highlighted, simple(&ended("사이"))]);
+    let mut document = opened.document.clone();
+    let own = paragraphs(&mut document);
+    // 시작 표시가 한 자리를 차지한다: 가, 시작, 나 | 다, 끝, 라
+    let tail = Arc::make_mut(&mut own[0]).split_off(3);
+    own.push(Arc::new(tail));
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, Vec::<String>::new());
+    let again = read(&saved).unwrap().document;
+    let marks = |index: usize| {
+        paragraph(&again, index)
+            .controls()
+            .filter(|(_, c)| c.kind == ControlKind::Mark)
+            .count()
+    };
+    assert_eq!([marks(0), marks(1), marks(2)], [2, 2, 2]);
 }

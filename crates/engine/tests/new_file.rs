@@ -177,6 +177,7 @@ fn 형식을_바꾸면_옮기지_못한_것을_말한다() {
         kind: ControlKind::Table,
         pair: None,
         source: original.sections[0].source,
+        lists: vec![],
     }));
     let section = Arc::make_mut(&mut original.sections[0]);
     let mut body = Paragraph::clone(&section.paragraphs[0]);
@@ -306,6 +307,7 @@ fn 컨트롤이_빠진_문단에는_줄_배치를_적지_않는다() {
         kind: ControlKind::Table,
         pair: None,
         source: None,
+        lists: vec![],
     };
     body.insert_inline(1, Inline::Control(Arc::new(table)), None);
     let original = document(vec![vec![paragraph("가", 0, 0), Arc::new(body)]]);

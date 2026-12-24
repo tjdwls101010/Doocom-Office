@@ -2,15 +2,15 @@ use crate::{
     ReadError,
     ranges::{Ranges, Span},
     record::{
-        CTRL_HEADER, PARA_CHAR_SHAPE, PARA_HEADER, PARA_LINE_SEG, PARA_RANGE_TAG, PARA_TEXT, Record, put, spend,
-        u16_at, u32_at, units, words,
+        CTRL_HEADER, LIST_HEADER, PARA_CHAR_SHAPE, PARA_HEADER, PARA_LINE_SEG, PARA_RANGE_TAG, PARA_TEXT, Record,
+        TABLE, put, put_moved, spend, u16_at, u32_at, units, words,
     },
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     paragraph::{
-        Breaks, Control, ControlKind, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, NO_BREAK_SPACE, OBJECT, Paragraph, TAB,
-        Tab,
+        Breaks, Control, ControlKind, DEEPEST, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, List, ListRole, NO_BREAK_SPACE,
+        OBJECT, Paragraph, TAB, Tab,
     },
     source_token::{SourceToken, SourceTokens},
     stored_layout::Line,
@@ -44,6 +44,7 @@ pub struct ParagraphSource {
     pub paragraph: Arc<Paragraph>,
     pub lines: Option<Arc<[Line]>>,
     pub range: Range<usize>,
+    pub level: u16,
     header: Range<usize>,
     /// 줄 배치 레코드의 자리. 없으면 있어야 할 곳의 빈 범위다.
     lines_range: Range<usize>,
@@ -63,7 +64,21 @@ pub struct InlineSource {
     pub units: Vec<u16>,
     /// 컨트롤 머리와 그 하위 레코드의 자리. 확장 컨트롤에만 있다.
     pub records: Range<usize>,
+    /// 컨트롤 머리의 수준
+    pub level: u16,
     pub name: String,
+    pub lists: Vec<ListSource>,
+}
+
+/// 컨트롤 안의 문단 목록 하나의 원본
+#[derive(Debug)]
+pub struct ListSource {
+    /// 목록 머리의 내용. 처음 2바이트가 문단의 수다.
+    pub header: Range<usize>,
+    /// 첫 문단의 처음부터 마지막 문단의 하위 레코드까지
+    pub body: Range<usize>,
+    pub level: u16,
+    pub list: List,
 }
 
 pub type InlineSources = HashMap<SourceToken, InlineSource>;
@@ -74,11 +89,14 @@ pub type TabRests = HashMap<SourceToken, [u16; 4]>;
 /// 읽으면서 채우는 것들
 pub struct Reading<'a> {
     pub tokens: &'a mut SourceTokens,
+    pub paragraphs: &'a mut HashMap<SourceToken, ParagraphSource>,
     pub inlines: &'a mut InlineSources,
     pub tabs: &'a mut TabRests,
     pub ranges: &'a mut Ranges,
     /// 아직 끝나지 않은 필드의 시작. 필드는 문단을 넘기도 한다.
     pub fields: Vec<SourceToken>,
+    /// 지금 컨트롤 안으로 몇 겹 들어와 있는가
+    pub depth: usize,
     pub limit: &'a mut usize,
 }
 
@@ -187,6 +205,15 @@ impl Joining {
     }
 }
 
+/// 컨트롤 하나의 레코드들
+struct ControlRecords<'a> {
+    /// 머리의 내용
+    data: &'a [u8],
+    /// 하위 레코드까지의 자리
+    range: Range<usize>,
+    records: &'a [Record],
+}
+
 /// 문단의 하위 레코드를 종류대로 나눈 것
 #[derive(Default)]
 struct Children<'a> {
@@ -194,13 +221,102 @@ struct Children<'a> {
     shapes: Option<&'a [u8]>,
     lines: Option<(Range<usize>, &'a [u8])>,
     ranges: Option<&'a [u8]>,
-    /// 컨트롤 머리의 내용과, 그 하위 레코드까지의 자리
-    controls: Vec<(&'a [u8], Range<usize>)>,
+    controls: Vec<ControlRecords<'a>>,
     extras: Vec<(u16, Range<usize>)>,
 }
 
+/// 이어진 문단들. 구역의 본문도 컨트롤 안의 목록도 이렇게 읽는다. `bodies`는 문단마다의 레코드다.
+pub fn read_list(stream: &[u8], bodies: &[&[Record]], reading: &mut Reading) -> Result<Vec<Arc<Paragraph>>, ReadError> {
+    // 필드는 문단을 넘지만 목록을 넘지는 않는다.
+    let outside = std::mem::take(&mut reading.fields);
+    let mut paragraphs = Vec::with_capacity(bodies.len());
+    for body in bodies {
+        let read = read(stream, body, reading)?;
+        paragraphs.push(read.paragraph.clone());
+        if let Some(own) = read.paragraph.source {
+            reading.paragraphs.insert(own, read);
+        }
+    }
+    reading.fields = outside;
+    Ok(paragraphs)
+}
+
+/// 컨트롤 안의 문단 목록들
+///
+/// 목록 머리 뒤에 같은 수준의 문단들이 이어진다. 한글이 저장한 개발용 문서의 목록 약 45만 개가 모두 그렇고, 머리에 적힌 문단 수도 모두 맞다. 그래서 컨트롤의 종류마다 따로 읽지 않는다.
+fn lists(
+    stream: &[u8],
+    control: &ControlRecords,
+    id: &[u8],
+    reading: &mut Reading,
+) -> Result<Vec<ListSource>, ReadError> {
+    // 구역 설정에 딸린 바탕쪽은 구역의 것이다.
+    if id == b"secd" {
+        return Ok(vec![]);
+    }
+    let records = control.records;
+    if reading.depth >= DEEPEST {
+        return Err(ReadError::Damaged("글이 너무 깊이 들어 있다".into()));
+    }
+    // 이 표의 레코드. 칸 안에 든 표의 레코드는 수준이 더 깊다.
+    let own_table = records
+        .iter()
+        .position(|record| record.tag == TABLE && record.level == records[0].level + 1);
+    let mut found = vec![];
+    let mut at = 1;
+    while let Some(header) = records.get(at) {
+        at += 1;
+        if header.tag != LIST_HEADER {
+            continue;
+        }
+        let own = |record: &&Record| {
+            record.level > header.level || (record.level == header.level && record.tag == PARA_HEADER)
+        };
+        let count = records[at..].iter().take_while(own).count();
+        let body = &records[at..at + count];
+        let starts = |record: &Record| record.level == header.level;
+        if count == 0 || !starts(&body[0]) || header.data.len() < 2 {
+            continue;
+        }
+        let captioned = match id {
+            // 표의 캡션은 표 레코드보다 앞에 있고 칸은 뒤에 있다.
+            b"tbl " => own_table.is_some_and(|table| at <= table),
+            // 개체의 캡션은 컨트롤 바로 아래에, 글상자의 글은 개체 요소 아래에 있다.
+            b"gso " | b"eqed" => header.level == records[0].level + 1,
+            _ => false,
+        };
+        let role = match id {
+            _ if captioned => ListRole::Caption,
+            b"tbl " => ListRole::Cell,
+            b"gso " => ListRole::TextBox,
+            b"head" | b"foot" => ListRole::HeaderFooter,
+            b"fn  " | b"en  " => ListRole::Note,
+            _ => ListRole::Other,
+        };
+        let bodies: Vec<&[Record]> = body.chunk_by(|_, next| !starts(next)).collect();
+        found.push((header, role, body, bodies));
+        at += count;
+    }
+    // 칸과 글상자를 앞에, 캡션을 맨 뒤에 둔다. 캡션이 있고 없음에 칸의 순번이 밀리지 않는다.
+    found.sort_by_key(|(_, role, ..)| *role == ListRole::Caption);
+    type Found<'a> = (&'a Record, ListRole, &'a [Record], Vec<&'a [Record]>);
+    let read = |(header, role, body, bodies): Found<'_>, reading: &mut Reading| {
+        let paragraphs = read_list(stream, &bodies, reading)?;
+        Ok(ListSource {
+            header: header.data.clone(),
+            body: body[0].start..body[body.len() - 1].data.end,
+            level: header.level,
+            list: List { role, paragraphs },
+        })
+    };
+    reading.depth += 1;
+    let lists = found.into_iter().map(|own| read(own, reading)).collect();
+    reading.depth -= 1;
+    lists
+}
+
 /// `records`의 처음은 문단 머리이고 나머지는 그 하위 레코드다. `stream`은 구역 전체다.
-pub fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<ParagraphSource, ReadError> {
+fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<ParagraphSource, ReadError> {
     let damaged = |what: &str| ReadError::Damaged(format!("구역의 {}바이트째 문단: {what}", records[0].start));
     let header = records[0].data.clone();
     let head = &stream[header.clone()];
@@ -336,12 +452,19 @@ pub fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<
         } else {
             None
         };
-        let id = control_id(own, records.as_ref().map(|(data, _)| *data));
+        let id = control_id(own, records.as_ref().map(|control| control.data));
         let token = reading.tokens.issue();
+        let sources = match &records {
+            Some(control) => lists_or_nothing(stream, control, &id, reading)?,
+            None => vec![],
+        };
+        let lists = sources.iter().map(|source| source.list.clone()).collect();
         let source = InlineSource {
             units: own.to_vec(),
-            records: records.map_or(end..end, |(_, range)| range),
+            level: records.as_ref().map_or(0, |control| control.records[0].level),
+            records: records.map_or(end..end, |control| control.range),
             name: control_name(code, id),
+            lists: sources,
         };
         reading.inlines.insert(token, source);
         let kind = if code < 0x20 {
@@ -358,7 +481,15 @@ pub fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<
             ControlKind::FieldEnd => reading.fields.pop(),
             _ => None,
         };
-        joining.inline(Inline::Control(Arc::new(Control { kind, pair, source })), shape);
+        joining.inline(
+            Inline::Control(Arc::new(Control {
+                kind,
+                pair,
+                source,
+                lists,
+            })),
+            shape,
+        );
     }
     if !plain.is_empty() {
         joining.text(&plain, shape);
@@ -371,13 +502,14 @@ pub fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<
     paragraph.source = Some(reading.tokens.issue());
 
     // 글과 짝이 없는 컨트롤 머리도 버리지 않는다.
-    let unpaired = controls.map(|(_, range)| (CTRL_HEADER, range));
+    let unpaired = controls.map(|control| (CTRL_HEADER, control.range));
     let (extra_tags, extras) = unpaired.chain(children.extras).unzip();
     let (lines_range, lines) = children.lines.unwrap_or_default();
     Ok(ParagraphSource {
         lines: read_lines(lines, &positions),
         paragraph: Arc::new(paragraph),
         range: records[0].start..end,
+        level: records[0].level,
         header,
         lines_range,
         extras,
@@ -387,14 +519,41 @@ pub fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<
     })
 }
 
-fn children<'a>(stream: &'a [u8], records: &[Record], end: usize) -> Children<'a> {
+/// 안의 글을 읽지 못하는 컨트롤은 속을 모르는 것으로 둔다. 표 하나가 깨졌다고 문서를 못 여는 것보다 낫고, 원본 조각은 저장할 때 그대로 남는다. 문서 전체의 한도를 넘은 것은 깨진 표와 달라서 오류다.
+fn lists_or_nothing(
+    stream: &[u8],
+    control: &ControlRecords,
+    id: &[u8],
+    reading: &mut Reading,
+) -> Result<Vec<ListSource>, ReadError> {
+    let first = reading.tokens.issue();
+    let (ranges, depth) = (reading.ranges.len(), reading.depth);
+    let fields = reading.fields.clone();
+    lists(stream, control, id, reading).or_else(|error| {
+        if *reading.limit == 0 {
+            return Err(error);
+        }
+        for token in reading.tokens.since(first) {
+            reading.paragraphs.remove(&token);
+            reading.inlines.remove(&token);
+        }
+        reading.ranges.truncate(ranges, reading.tokens.since(first));
+        (reading.fields, reading.depth) = (fields, depth);
+        Ok(vec![])
+    })
+}
+
+fn children<'a>(stream: &'a [u8], records: &'a [Record], end: usize) -> Children<'a> {
     let mut out = Children::default();
     // 줄 배치는 글과 글자 모양 다음에 온다. 원본에 없으면 여기에 넣는다.
     let mut lines_at = records[0].data.end;
     let mut at = 1;
     while let Some(first) = records.get(at) {
-        let below = records[at + 1..].iter().take_while(|record| record.level > 1).count();
-        at += below + 1;
+        let from = at;
+        let below = records[at + 1..]
+            .iter()
+            .take_while(|record| record.level > records[0].level + 1);
+        at += below.count() + 1;
         let range = first.start..records.get(at).map_or(end, |next| next.start);
         let data = &stream[first.data.clone()];
         match first.tag {
@@ -402,7 +561,11 @@ fn children<'a>(stream: &'a [u8], records: &[Record], end: usize) -> Children<'a
             PARA_CHAR_SHAPE if out.shapes.is_none() => out.shapes = Some(data),
             PARA_LINE_SEG if out.lines.is_none() => out.lines = Some((range.clone(), data)),
             PARA_RANGE_TAG if out.ranges.is_none() => out.ranges = Some(data),
-            CTRL_HEADER => out.controls.push((data, range.clone())),
+            CTRL_HEADER => out.controls.push(ControlRecords {
+                data,
+                range: range.clone(),
+                records: &records[from..at],
+            }),
             tag => out.extras.push((tag, range.clone())),
         }
         if matches!(first.tag, PARA_TEXT | PARA_CHAR_SHAPE) {
@@ -456,6 +619,7 @@ fn range_marks(
             kind: ControlKind::Mark,
             pair: Some(pair),
             source: Some(token),
+            lists: vec![],
         }))
     };
     let marks = marks.into_iter();
@@ -493,24 +657,32 @@ fn read_lines(data: &[u8], positions: &[u32]) -> Option<Arc<[Line]>> {
     (lines[0].start == 0 && in_order).then(|| lines.into())
 }
 
-/// 컨트롤 원본의 내용: 글 속의 단위들과 하위 레코드
-pub type Fragment<'a> = (&'a [u16], &'a [u8]);
+/// 컨트롤 원본의 내용: 글 속의 단위들과, 제 수준으로 옮긴 하위 레코드
+pub type Fragment<'a> = (&'a [u16], Vec<u8>);
+/// 컨트롤과 그것이 놓인 글자 자리를 받아 옮겨 적을 내용을 준다. 원본이 없으면 `None`이다.
+pub type Fragments<'a, 'b> = &'b mut dyn FnMut(&Control, usize) -> Option<Fragment<'a>>;
 
 /// 새로 쓰는 데 필요한 주변
 pub struct Rewriting<'a> {
     /// 문단이 온 원본과 그 구역의 스트림
     pub source: Option<(&'a ParagraphSource, &'a [u8])>,
-    pub fragment: &'a dyn Fn(SourceToken) -> Option<Fragment<'a>>,
     pub tabs: &'a TabRests,
     pub ranges: &'a Ranges,
     pub spans: &'a [Span],
     pub lines: Option<&'a [Line]>,
+    /// 문단 머리를 적을 수준
+    pub level: u16,
     /// 원본이 없는 문단의 머리를 이 길이로 적는다.
     pub header_length: usize,
 }
 
 /// 본문의 뜻이 바뀐 문단을 새로 쓴다. 옮기지 못한 것을 돌려준다.
-pub fn rewrite(paragraph: &Paragraph, context: &Rewriting, out: &mut Vec<u8>) -> Vec<String> {
+pub fn rewrite<'a>(
+    paragraph: &Paragraph,
+    context: &Rewriting<'a>,
+    fragment: Fragments<'a, '_>,
+    out: &mut Vec<u8>,
+) -> Vec<String> {
     let mut lost = context.source.map_or(vec![], |(source, _)| source.unmovable.clone());
     let literals = context
         .source
@@ -525,7 +697,7 @@ pub fn rewrite(paragraph: &Paragraph, context: &Rewriting, out: &mut Vec<u8>) ->
     let mut text: Vec<u16> = vec![];
     let mut positions = Vec::with_capacity(paragraph.len() + 1);
     let mut mask = 0u32;
-    let mut records: Vec<&[u8]> = vec![];
+    let mut records: Vec<Vec<u8>> = vec![];
     let mut inlines = paragraph.inlines().iter();
     for (at, unit) in paragraph.units().iter().enumerate() {
         positions.push(text.len() as u32);
@@ -544,7 +716,7 @@ pub fn rewrite(paragraph: &Paragraph, context: &Rewriting, out: &mut Vec<u8>) ->
                 }
                 Some(Inline::Control(control)) => match control.source {
                     Some(token) if context.ranges.is_mark(token) => {}
-                    token => match token.and_then(context.fragment) {
+                    _ => match fragment(control, at) {
                         Some((units, own)) => {
                             mask |= units.first().filter(|code| **code < 0x20).map_or(0, |code| 1 << code);
                             text.extend(units);
@@ -603,21 +775,21 @@ pub fn rewrite(paragraph: &Paragraph, context: &Rewriting, out: &mut Vec<u8>) ->
         None => header.resize(context.header_length, 0),
     }
 
-    put(out, PARA_HEADER, 0, &header);
+    let below = context.level + 1;
+    put(out, PARA_HEADER, context.level, &header);
     // 끝 표시뿐인 문단에 글 레코드가 있으면 한글은 손상된 파일로 본다.
     if text.len() > 1 {
-        put(out, PARA_TEXT, 1, &bytes_of(&text));
+        put(out, PARA_TEXT, below, &bytes_of(&text));
     }
     let shapes: Vec<u8> = shapes.iter().flatten().flat_map(|word| word.to_le_bytes()).collect();
-    put(out, PARA_CHAR_SHAPE, 1, &shapes);
-    put_lines(lines, &positions, out);
-    context.ranges.put_record(spans, &positions, out);
-    records.iter().for_each(|own| out.extend(*own));
+    put(out, PARA_CHAR_SHAPE, below, &shapes);
+    put_lines(lines, &positions, below, out);
+    context.ranges.put_record(spans, &positions, below, out);
+    records.iter().for_each(|own| out.extend(own));
     if let Some((source, stream)) = context.source {
-        source
-            .extras
-            .iter()
-            .for_each(|extra| out.extend(&stream[extra.clone()]));
+        let delta = i32::from(context.level) - i32::from(source.level);
+        let extras = source.extras.iter();
+        extras.for_each(|extra| put_moved(out, &stream[extra.clone()], delta));
     }
     lost
 }
@@ -653,7 +825,7 @@ fn countable_lines(lines: Option<&[Line]>) -> &[Line] {
     lines.filter(|lines| lines.len() <= u16::MAX.into()).unwrap_or_default()
 }
 
-fn put_lines(lines: &[Line], positions: &[u32], out: &mut Vec<u8>) {
+fn put_lines(lines: &[Line], positions: &[u32], level: u16, out: &mut Vec<u8>) {
     if lines.is_empty() {
         return;
     }
@@ -673,24 +845,23 @@ fn put_lines(lines: &[Line], positions: &[u32], out: &mut Vec<u8>) {
         }
         data.extend(line.flags.to_le_bytes());
     }
-    put(out, PARA_LINE_SEG, 1, &data);
+    put(out, PARA_LINE_SEG, level, &data);
 }
 
-/// 글은 그대로이고 줄 배치만 달라진 문단
-pub fn replace_lines(
+/// 줄 배치만 바꾸는 자리들과 새 바이트: 문단 머리의 줄 수와 줄 배치 레코드
+pub fn line_edits(
     source: &ParagraphSource,
-    stream: &[u8],
     lines: &[Line],
     cells: &dyn Fn(SourceToken) -> usize,
-    out: &mut Vec<u8>,
-) {
+) -> [(Range<usize>, Vec<u8>); 2] {
     let lines = countable_lines(Some(lines));
-    let start = out.len();
-    out.extend(&stream[source.range.start..source.lines_range.start]);
-    let count_at = start + source.header.start - source.range.start + LINE_COUNT_AT;
-    out[count_at..count_at + 2].copy_from_slice(&(lines.len() as u16).to_le_bytes());
-    put_lines(lines, &positions(&source.paragraph, cells), out);
-    out.extend(&stream[source.lines_range.end..source.range.end]);
+    let count_at = source.header.start + LINE_COUNT_AT;
+    let mut own = vec![];
+    put_lines(lines, &positions(&source.paragraph, cells), source.level + 1, &mut own);
+    [
+        (count_at..count_at + 2, (lines.len() as u16).to_le_bytes().to_vec()),
+        (source.lines_range.clone(), own),
+    ]
 }
 
 /// 글자 자리마다의 파일 위치. 마지막은 문단 끝 표시의 위치다.

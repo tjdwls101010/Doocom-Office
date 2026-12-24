@@ -1,3 +1,4 @@
+const paragraph::DEEPEST
 const paragraph::FIXED_SPACE
 const paragraph::HYPHEN
 const paragraph::LINE_BREAK
@@ -9,6 +10,7 @@ const style::Measure::ZERO
 const style::Script::ALL
 enum paragraph::ControlKind { SectionStart, Columns, Table, Shape, Equation, HeaderFooter, Note, Number, PageNumber, Bookmark, FieldBegin, FieldEnd, Form, Mark, Other }
 enum paragraph::Inline { Tab, Control }
+enum paragraph::ListRole { Cell, TextBox, HeaderFooter, Note, Other, Caption }
 enum step::Moved { To, Deleted }
 enum step::Side { Before, After }
 enum step::Step { Text, Split, Join, Remove }
@@ -34,20 +36,25 @@ enum style::TextOffset { Percent, Length }
 enum style::UnderlinePlace { Below, Center, Above }
 enum style::VerticalAlignment { Baseline, Top, Center, Bottom }
 enum style::Wrap { Break, Squeeze, Overflow }
+fn document::Document::every_paragraph
 fn document::Document::paragraph
 fn document::Document::paragraphs
 fn paragraph::ControlKind::is_object
 fn paragraph::Paragraph::append
+fn paragraph::Paragraph::controls
 fn paragraph::Paragraph::inline_index
 fn paragraph::Paragraph::inlines
 fn paragraph::Paragraph::insert_inline
 fn paragraph::Paragraph::insert_text
+fn paragraph::Paragraph::inside
 fn paragraph::Paragraph::is_boundary
 fn paragraph::Paragraph::is_empty
 fn paragraph::Paragraph::len
+fn paragraph::Paragraph::nesting
 fn paragraph::Paragraph::new
 fn paragraph::Paragraph::plain_text
 fn paragraph::Paragraph::remove
+fn paragraph::Paragraph::same_outside
 fn paragraph::Paragraph::set_end_shape
 fn paragraph::Paragraph::set_shape
 fn paragraph::Paragraph::shape_at
@@ -55,6 +62,7 @@ fn paragraph::Paragraph::shapes
 fn paragraph::Paragraph::split_off
 fn paragraph::Paragraph::text_start
 fn paragraph::Paragraph::units
+fn paragraph::Paragraph::with_control
 fn paragraph::has_inline
 fn paragraph::storable
 fn position::ParagraphPath::body
@@ -69,9 +77,11 @@ fn save::Inventory::add
 fn save::Inventory::add_framework
 fn save::Inventory::left_behind
 fn save::adopt
+fn save::place
 fn save::without_images
 fn source_token::SourceTokens::issue
 fn source_token::SourceTokens::new
+fn source_token::SourceTokens::since
 fn step::Step::map
 fn step::Step::path
 fn step::map_through
@@ -87,7 +97,8 @@ struct document::Document { sections, styles }
 struct document::PageSetup { width, height, left, right, top, bottom, header, footer, gutter }
 struct document::Section { page, outline, paragraphs, source }
 struct paragraph::Breaks { section, columns, page, column }
-struct paragraph::Control { kind, pair, source }
+struct paragraph::Control { kind, pair, source, lists }
+struct paragraph::List { role, paragraphs }
 struct paragraph::Paragraph { para_shape, style, breaks, source }
 struct paragraph::ShapeRun { start, shape }
 struct paragraph::Tab { width, leader, kind, source }
