@@ -53,8 +53,9 @@ pub unsafe extern "C" fn doocom_type_text(
     seconds: f64,
 ) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
-    let text = unsafe { take(text) }.unwrap_or_default();
+    let text = unsafe { take(text) };
     error_text(guard(internal(), || {
+        let text = text?.unwrap_or_default();
         session
             .session
             .type_text(text, since_launch(seconds))
@@ -73,8 +74,9 @@ pub unsafe extern "C" fn doocom_set_composing(
     seconds: f64,
 ) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
-    let text = unsafe { take(text) }.unwrap_or_default();
+    let text = unsafe { take(text) };
     error_text(guard(internal(), || {
+        let text = text?.unwrap_or_default();
         session
             .session
             .set_composing(text, since_launch(seconds))

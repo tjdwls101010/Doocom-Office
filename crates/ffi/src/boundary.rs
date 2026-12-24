@@ -16,14 +16,17 @@ pub fn give(text: String) -> *mut c_char {
     CString::new(text.replace('\0', "")).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+/// null이면 `None`, UTF-8이 아니면 이유. 깨진 글을 null로 보면 "연 파일에 저장"처럼 다른 뜻이 된다.
+///
 /// # Safety
 /// `text`는 null이거나 0으로 끝나는 문자열을 가리켜야 하고, 돌려준 값을 쓰는 동안 살아 있어야 한다.
-pub unsafe fn take<'a>(text: *const c_char) -> Option<&'a str> {
+pub unsafe fn take<'a>(text: *const c_char) -> Result<Option<&'a str>, String> {
     if text.is_null() {
-        return None;
+        return Ok(None);
     }
     // SAFETY: 부르는 쪽이 0으로 끝나는 문자열임을 보장한다.
-    unsafe { CStr::from_ptr(text) }.to_str().ok()
+    let text = unsafe { CStr::from_ptr(text) }.to_str();
+    text.map(Some).map_err(|_| "앱이 넘긴 글이 UTF-8이 아니다".into())
 }
 
 /// 성공이면 null, 실패면 사용자에게 보여 줄 이유
