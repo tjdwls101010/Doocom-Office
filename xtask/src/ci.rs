@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use std::process::Command;
+use std::{path::Path, process::Command};
 
 /// Linux CI에서 뺀다. CoreGraphics가 있어야 빌드된다.
 const MACOS_ONLY: [&str; 2] = ["doocom-paint", "doocom-ffi"];
@@ -14,6 +14,7 @@ pub fn run() -> Result<()> {
         [head, &["--workspace", "--locked"], &excludes, tail].concat()
     };
     cargo(&["fmt", "--all", "--check"])?;
+    crate::layers::run(Path::new("."))?;
     cargo(&on_workspace(&["clippy"], &["--all-targets", "--", "-D", "warnings"]))?;
     cargo(&on_workspace(&["test", "--quiet"], &[]))?;
     Ok(())
