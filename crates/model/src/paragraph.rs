@@ -1,4 +1,5 @@
 use crate::{
+    position::{ParagraphPath, Position},
     source_token::SourceToken,
     style::{CharShapeId, ParaShapeId, StyleId},
 };
@@ -64,13 +65,34 @@ pub struct Tab {
     pub source: Option<SourceToken>,
 }
 
-/// 글자가 아닌 것. 지금은 무엇인지만 알고 내용은 원본에 둔다.
+/// 글자가 아닌 것. 무엇인지와 그 안의 글만 알고 나머지는 원본에 둔다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Control {
     pub kind: ControlKind,
     /// 형광펜이나 누름틀처럼 시작과 끝이 짝을 이루는 것이면, 둘이 함께 갖는 이름표(시작 쪽의 `source`)
     pub pair: Option<SourceToken>,
     pub source: Option<SourceToken>,
+    /// 안에 든 문단 목록들. `ParagraphPath`는 이 순번으로 안을 가리킨다. 표는 칸이 앞에서부터이고 캡션이 맨 뒤다.
+    pub lists: Vec<List>,
+}
+
+/// 컨트롤 안의 문단 목록 하나
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct List {
+    pub role: ListRole,
+    pub paragraphs: Vec<Arc<Paragraph>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListRole {
+    /// 표의 칸
+    Cell,
+    TextBox,
+    HeaderFooter,
+    /// 각주와 미주
+    Note,
+    Other,
+    Caption,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +156,62 @@ impl Paragraph {
 
     pub fn shapes(&self) -> &[ShapeRun] {
         &self.shapes
+    }
+
+    /// 컨트롤 안의 글만 빼고 모두 같은가
+    pub fn same_outside(&self, other: &Paragraph) -> bool {
+        let same = |(a, b): (&Inline, &Inline)| match (a, b) {
+            (Inline::Control(a), Inline::Control(b)) => {
+                (a.kind, a.pair, a.source, a.lists.len()) == (b.kind, b.pair, b.source, b.lists.len())
+            }
+            (a, b) => a == b,
+        };
+        self.text == other.text
+            && self.shapes == other.shapes
+            && (self.para_shape, self.style, self.breaks, self.source)
+                == (other.para_shape, other.style, other.breaks, other.source)
+            && self.inlines.len() == other.inlines.len()
+            && self.inlines.iter().zip(&other.inlines).all(same)
+    }
+
+    /// `inlines`의 `at`번째가 컨트롤이면 고친다. 글과 짝이 맞는 채로 남는다.
+    pub fn with_control(&mut self, at: usize, change: impl FnOnce(&mut Control)) {
+        if let Some(Inline::Control(control)) = self.inlines.get_mut(at) {
+            change(Arc::make_mut(control));
+        }
+    }
+
+    /// 컨트롤과 그것이 놓인 글자 자리
+    pub fn controls(&self) -> impl Iterator<Item = (usize, &Arc<Control>)> {
+        let places = (0..self.text.len()).filter(|at| has_inline(self.text[*at]));
+        places.zip(&self.inlines).filter_map(|(at, inline)| match inline {
+            Inline::Control(control) => Some((at, control)),
+            Inline::Tab(_) => None,
+        })
+    }
+
+    /// 바로 안쪽의 문단들과 그 길. `path`는 이 문단의 길이다.
+    pub fn inside<'a>(
+        &'a self,
+        path: &ParagraphPath,
+    ) -> impl Iterator<Item = (ParagraphPath, &'a Arc<Paragraph>)> + use<'a> {
+        let path = path.clone();
+        let places = (0..self.text.len()).filter(|at| has_inline(self.text[*at]));
+        places.zip(&self.inlines).flat_map(move |(offset, inline)| {
+            let lists: &[List] = match inline {
+                Inline::Control(control) => &control.lists,
+                Inline::Tab(_) => &[],
+            };
+            let owner = Position {
+                path: path.clone(),
+                offset,
+            };
+            lists.iter().enumerate().flat_map(move |(list, content)| {
+                let owner = owner.clone();
+                let own = content.paragraphs.iter().enumerate();
+                own.map(move |(index, paragraph)| (ParagraphPath::inside(&owner, list, index), paragraph))
+            })
+        })
     }
 
     pub fn inlines(&self) -> &[Inline] {

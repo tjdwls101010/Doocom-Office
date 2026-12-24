@@ -46,6 +46,16 @@ impl Ranges {
         self.marks.insert(end, Mark { range, begins: false });
     }
 
+    pub fn len(&self) -> usize {
+        self.sources.len()
+    }
+
+    /// 읽다가 그만둔 곳에서 더한 것들을 되돌린다.
+    pub fn truncate(&mut self, len: usize) {
+        self.sources.truncate(len);
+        self.marks.retain(|_, mark| mark.range < len);
+    }
+
     pub fn is_mark(&self, token: SourceToken) -> bool {
         self.marks.contains_key(&token)
     }
@@ -59,7 +69,7 @@ impl Ranges {
         left.iter().filter(|left| !**left).count()
     }
 
-    /// 구역의 문단마다 덮인 곳들과, 짝을 잃어 어디까지인지 알 수 없게 된 영역의 문단 번호.
+    /// 목록의 문단마다 덮인 곳들과, 짝을 잃어 어디까지인지 알 수 없게 된 영역의 문단 번호.
     ///
     /// 영역 한가운데서 문단을 나누면 표시 한 쌍이 두 문단으로 갈라진다. 영역은 문단마다 따로 적으므로, 앞 문단은 끝까지, 사이의 문단은 전부, 뒤 문단은 처음부터 덮는 것으로 나눈다.
     pub fn spans(&self, paragraphs: &[Arc<Paragraph>]) -> (Vec<Vec<Span>>, Vec<usize>) {
@@ -119,7 +129,7 @@ impl Ranges {
     }
 
     /// `positions`는 글자 자리마다의 파일 위치이고 마지막은 문단 끝 표시의 위치다.
-    pub fn put_record(&self, spans: &[Span], positions: &[u32], out: &mut Vec<u8>) {
+    pub fn put_record(&self, spans: &[Span], positions: &[u32], level: u16, out: &mut Vec<u8>) {
         let end_of_paragraph = positions.last().copied().unwrap_or(0) + 1;
         let mut data = Vec::with_capacity(spans.len() * 12);
         for span in spans {
@@ -129,7 +139,7 @@ impl Ranges {
             }
         }
         if !data.is_empty() {
-            put(out, PARA_RANGE_TAG, 1, &data);
+            put(out, PARA_RANGE_TAG, level, &data);
         }
     }
 }

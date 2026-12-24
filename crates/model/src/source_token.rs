@@ -2,8 +2,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 /// 이 노드가 온 원본 조각의 이름표. 어떤 조각인지는 그 문서를 읽은 형식 crate만 안다.
 ///
-/// 원본 저장소마다 번호가 달라서, 다른 문서에서 붙여 넣은 문단의 이름표를 엉뚱한 조각으로 푸는 일이 없다.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// 같은 원본에서는 먼저 발급한 것이 작다. 원본 저장소마다 번호가 달라서, 다른 문서에서 붙여 넣은 문단의 이름표를 엉뚱한 조각으로 푸는 일이 없다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SourceToken {
     store: u32,
     index: u32,

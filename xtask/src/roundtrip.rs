@@ -11,6 +11,7 @@ use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     document::Document,
     paragraph::{ControlKind, Inline, OBJECT, Paragraph, ShapeRun},
+    position::ParagraphPath,
     save::{Inventory, SaveReport},
     stored_layout::{SettledLayout, StoredLayout},
     style::{BorderFill, CharShape, Numbering, NumberingLevel, ParaShape},
@@ -155,6 +156,7 @@ fn check_file(format: Format, bytes: &[u8]) -> Result<SaveReport, String> {
         };
         let hwpx = codec!(doocom_hwpx, same);
         let report = check(&hwpx, bytes)?;
+        check_nested_edit(&hwpx, bytes, one_xml_paragraph)?;
         check_converted(&(hwpx.read)(bytes)?, |document, inventory| {
             let (saved, _) = doocom_hwp5::write(document, &SettledLayout::default(), None, Some(inventory))
                 .map_err(|error| error.to_string())?;
@@ -170,6 +172,7 @@ fn check_file(format: Format, bytes: &[u8]) -> Result<SaveReport, String> {
     })?;
     let report = check(&hwp, bytes)?;
     check_one_edit(&hwp, bytes)?;
+    check_nested_edit(&hwp, bytes, one_record_paragraph)?;
     Ok(report)
 }
 
@@ -267,6 +270,24 @@ fn check_changed_styles<S>(codec: &Codec<S>, opened: &Opened<S>) -> Result<(), S
 
 /// 문단 끝에 글자를 넣는다. 끝에 있는 폭 없는 표시는 파일에 위치로만 적히기도 해서, 그 뒤에 넣으면 다시 읽을 때 순서가 달라질 수 있다.
 fn touch(paragraph: &mut Arc<Paragraph>) {
+    touch_inside(paragraph, &mut |inside| touch(inside));
+    touch_only(paragraph);
+}
+
+/// 바로 안쪽의 문단마다 `change`를 부른다.
+fn touch_inside(paragraph: &mut Arc<Paragraph>, change: &mut dyn FnMut(&mut Arc<Paragraph>)) {
+    let paragraph = Arc::make_mut(paragraph);
+    for at in 0..paragraph.inlines().len() {
+        paragraph.with_control(at, |control| {
+            for list in &mut control.lists {
+                list.paragraphs.iter_mut().for_each(&mut *change);
+            }
+        });
+    }
+}
+
+/// 안쪽의 문단은 두고 이 문단에만 넣는다.
+fn touch_only(paragraph: &mut Arc<Paragraph>) {
     let paragraph = Arc::make_mut(paragraph);
     let is_mark = |inline: &&Inline| matches!(inline, Inline::Control(c) if c.kind == ControlKind::Mark);
     let marks = paragraph.inlines().iter().rev().take_while(is_mark).count();
@@ -279,6 +300,141 @@ fn touch(paragraph: &mut Arc<Paragraph>) {
     paragraph.insert_text(paragraph.len() - marks.min(trailing), "가", None);
 }
 
+/// 컨트롤 안의 문단 하나만 고치면, 원본에서 달라지는 곳은 그 문단의 것뿐이다. `within`은 달라진 곳이 문단 하나 안인지 본다.
+fn check_nested_edit<S>(
+    codec: &Codec<S>,
+    bytes: &[u8],
+    within: fn(&[u8], &[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let opened = (codec.read)(bytes)?;
+    // 안에 또 글을 품은 문단은 새로 적을 때 그 글까지 한 덩어리로 달라 보이므로 뺀다.
+    let plain = |p: &Paragraph| p.controls().all(|(_, control)| control.lists.is_empty());
+    let nested = opened.document.every_paragraph();
+    let nested = nested.filter(|(path, p)| !path.is_body() && plain(p));
+    let nested: Vec<ParagraphPath> = nested.map(|(path, _)| path).collect();
+    // 가운데와 가장 깊은 것
+    let deepest = nested.iter().max_by_key(|path| depth(path));
+    let picks = [nested.get(nested.len() / 2), deepest];
+    for target in picks.into_iter().flatten() {
+        let mut document = opened.document.clone();
+        let section = Arc::make_mut(&mut document.sections[target.section()]);
+        let mut trail = vec![];
+        let mut path = target.clone();
+        while let Some((owner, list)) = path.owner() {
+            trail.push((owner.offset, list, path.index()));
+            path = owner.path;
+        }
+        touch_at(&mut section.paragraphs[path.index()], &trail);
+        let settled = stored_as_settled(&document, &opened.stored_layout);
+        let (saved, report) = (codec.write)(&document, &settled, &opened)?;
+        if !report.lost.is_empty() {
+            return Err(format!("안쪽 문단을 고쳤는데 잃었다고 한다: {:?}", report.lost));
+        }
+        within(bytes, &saved).map_err(|what| format!("안쪽 문단 {target:?}만 고쳤는데 {what}"))?;
+        if meanings(&(codec.read)(&saved)?.document) != meanings(&document) {
+            return Err(format!("안쪽 문단 {target:?}를 고치니 뜻이 달라졌다"));
+        }
+    }
+    Ok(())
+}
+
+fn depth(path: &ParagraphPath) -> usize {
+    path.owner().map_or(0, |(owner, _)| 1 + depth(&owner.path))
+}
+
+/// `trail`은 안에서 바깥으로 적은 길이다.
+fn touch_at(paragraph: &mut Arc<Paragraph>, trail: &[(usize, usize, usize)]) {
+    let Some(((offset, list, index), rest)) = trail.split_last() else {
+        return touch_only(paragraph);
+    };
+    let paragraph = Arc::make_mut(paragraph);
+    let at = paragraph.inline_index(*offset);
+    paragraph.with_control(at, |control| {
+        touch_at(&mut control.lists[*list].paragraphs[*index], rest)
+    });
+}
+
+/// 두 글에서 앞뒤로 같은 곳을 뺀 자리
+fn differing<T: PartialEq>(before: &[T], after: &[T]) -> std::ops::Range<usize> {
+    let head = before.iter().zip(after).take_while(|(a, b)| a == b).count();
+    let rest = before[head..].iter().rev().zip(after[head..].iter().rev());
+    head..before.len() - rest.take_while(|(a, b)| a == b).count()
+}
+
+fn one_xml_paragraph(before: &[u8], after: &[u8]) -> Result<(), String> {
+    let sections = |bytes: &[u8]| -> Result<Vec<(String, Vec<u8>)>, String> {
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
+        let mut out = vec![];
+        for index in 0..zip.len() {
+            let mut file = zip.by_index(index).map_err(|error| error.to_string())?;
+            let mut data = vec![];
+            file.read_to_end(&mut data).map_err(|error| error.to_string())?;
+            out.push((format!("{index}"), data));
+        }
+        Ok(out)
+    };
+    let (before, after) = (sections(before)?, sections(after)?);
+    let changed: Vec<_> = before.iter().zip(&after).filter(|(old, new)| old != new).collect();
+    let [((_, old), (_, new))] = changed[..] else {
+        return Err(format!("파트 {}개가 다르다", changed.len()));
+    };
+    let range = differing(old, new);
+    let start = old[..range.start]
+        .windows(3)
+        .rposition(|tag| tag == b":p " || tag == b"<p ");
+    let touched = String::from_utf8_lossy(&old[range.clone()]).into_owned();
+    if start.is_none() || touched.contains(":p ") || touched.contains(":p>") {
+        return Err(format!("다른 문단까지 {}바이트가 다르다", range.len()));
+    }
+    Ok(())
+}
+
+fn one_record_paragraph(before: &[u8], after: &[u8]) -> Result<(), String> {
+    let (before, after) = (streams(before)?, streams(after)?);
+    let changed: Vec<_> = before
+        .iter()
+        .filter(|(name, old)| after.get(*name) != Some(old))
+        .collect();
+    let [(name, old)] = changed[..] else {
+        return Err(format!("스트림 {}개가 다르다", changed.len()));
+    };
+    let (old, new) = (records(old)?, records(&after[name])?);
+    let range = differing(&old, &new);
+    // 문단 머리와 글, 글자 모양, 줄 배치, 영역 태그의 태그는 66에서 70까지 이어져 있다.
+    let tag = |record: &&[u8]| u16::from_le_bytes([record[0], record[1]]) & 0x3FF;
+    let own = old[range.clone()].iter().map(tag);
+    let (heads, others) = own.fold((0, 0), |(heads, others), tag| match tag {
+        66 => (heads + 1, others),
+        67..=70 => (heads, others),
+        _ => (heads, others + 1),
+    });
+    if heads > 1 || others > 0 {
+        return Err(format!("레코드 {}개가 다르다", range.len()));
+    }
+    Ok(())
+}
+
+/// 머리까지 포함한 레코드들
+fn records(data: &[u8]) -> Result<Vec<&[u8]>, String> {
+    let mut out = vec![];
+    let mut at = 0;
+    while at < data.len() {
+        let size = |at: usize| {
+            let bytes = data.get(at..at + 4).and_then(|bytes| bytes.try_into().ok());
+            bytes.map(u32::from_le_bytes).ok_or("레코드 머리가 잘렸다")
+        };
+        let head = size(at)?;
+        let end = at
+            + match head >> 20 {
+                0xFFF => 8 + size(at + 4)? as usize,
+                size => 4 + size as usize,
+            };
+        out.push(data.get(at..end).ok_or("레코드가 구역 끝을 넘는다")?);
+        at = end;
+    }
+    Ok(out)
+}
+
 /// 구역마다 가운데 문단 하나만 고치면 나머지 문단의 레코드는 그대로다.
 fn check_one_edit<S>(codec: &Codec<S>, bytes: &[u8]) -> Result<(), String> {
     let opened = (codec.read)(bytes)?;
@@ -286,7 +442,7 @@ fn check_one_edit<S>(codec: &Codec<S>, bytes: &[u8]) -> Result<(), String> {
     for section in &mut document.sections {
         let paragraphs = &mut Arc::make_mut(section).paragraphs;
         let middle = paragraphs.len() / 2;
-        touch(&mut paragraphs[middle]);
+        touch_only(&mut paragraphs[middle]);
     }
     let settled = stored_as_settled(&document, &opened.stored_layout);
     let (saved, _) = (codec.write)(&document, &settled, &opened)?;
@@ -380,7 +536,7 @@ fn stored_as_settled(document: &Document, stored: &StoredLayout) -> SettledLayou
     let lines = |paragraph: &Paragraph| stored.lines.get(&paragraph.source?).cloned();
     SettledLayout {
         lines: document
-            .paragraphs()
+            .every_paragraph()
             .filter_map(|(path, p)| Some((path, lines(p)?)))
             .collect(),
     }
@@ -403,5 +559,8 @@ fn meanings(document: &Document) -> Vec<Meaning> {
             rest,
         )
     };
-    document.paragraphs().map(|(_, paragraph)| meaning(paragraph)).collect()
+    document
+        .every_paragraph()
+        .map(|(_, paragraph)| meaning(paragraph))
+        .collect()
 }

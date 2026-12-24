@@ -2,8 +2,8 @@ use crate::xml::{Element, Node, escape_text, other_attributes, with_attribute};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     paragraph::{
-        Breaks, Control, ControlKind, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, NO_BREAK_SPACE, OBJECT, Paragraph, TAB,
-        Tab,
+        Breaks, Control, ControlKind, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, List, ListRole, NO_BREAK_SPACE, OBJECT,
+        Paragraph, TAB, Tab,
     },
     source_token::{SourceToken, SourceTokens},
     stored_layout::Line,
@@ -38,6 +38,26 @@ pub struct InlineSource {
     range: Range<usize>,
     /// `RunSpan`과 `TextSpan`이 덧붙이는 속성. 적힌 그대로다.
     attributes: String,
+    pub lists: Vec<ListSource>,
+}
+
+/// 컨트롤 안의 문단 목록 하나의 원본
+#[derive(Debug)]
+pub struct ListSource {
+    /// 첫 문단의 처음부터 마지막 문단의 끝까지
+    pub body: Range<usize>,
+    pub list: List,
+}
+
+/// 구역 하나를 읽으면서 채우는 것들
+pub struct Reading<'a> {
+    /// 구역 파트의 글
+    pub xml: &'a str,
+    pub tokens: &'a mut SourceTokens,
+    pub paragraphs: HashMap<SourceToken, ParagraphSource>,
+    pub inlines: InlineSources,
+    /// 문단 뒤에서 다음 문단까지 있던 것. 한글은 붙여 쓰지만 다른 프로그램은 줄을 바꾸기도 한다.
+    pub gaps: HashMap<SourceToken, String>,
 }
 
 /// 컨트롤이 `run` 안에서 놓이는 자리
@@ -105,20 +125,17 @@ fn cell_positions(paragraph: &Paragraph) -> Vec<usize> {
     out
 }
 
-struct Building<'a> {
-    /// 구역 파트의 글
-    xml: &'a str,
+struct Building<'a, 'b> {
     unmovable: Vec<String>,
     paragraph: Paragraph,
     shape: CharShapeId,
-    tokens: &'a mut SourceTokens,
-    inlines: &'a mut InlineSources,
+    reading: &'a mut Reading<'b>,
     open: &'a mut OpenPairs,
 }
 
-/// 아직 끝나지 않은 짝의 시작. 짝은 문단을 넘기도 하므로 구역 하나를 읽는 동안 들고 있다.
+/// 아직 끝나지 않은 짝의 시작. 짝은 문단을 넘기도 하므로 문단 목록 하나를 읽는 동안 들고 있다.
 #[derive(Default)]
-pub struct OpenPairs(Vec<(&'static str, Option<String>, SourceToken)>);
+struct OpenPairs(Vec<(&'static str, Option<String>, SourceToken)>);
 
 impl OpenPairs {
     /// 시작이면 자기 이름표, 끝이면 그 시작의 이름표
@@ -145,7 +162,7 @@ impl OpenPairs {
     }
 }
 
-impl Building<'_> {
+impl Building<'_, '_> {
     fn text(&mut self, text: &str) {
         let end = self.paragraph.len();
         let inserted = self.paragraph.insert_text(end, text, Some(self.shape));
@@ -160,46 +177,83 @@ impl Building<'_> {
     }
 
     fn source(&mut self, element: &Element, place: Place) -> SourceToken {
-        let token = self.tokens.issue();
+        let token = self.reading.tokens.issue();
         let source = InlineSource {
             name: element.name.clone(),
             place,
             range: element.range.clone(),
             attributes: String::new(),
+            lists: vec![],
         };
-        self.inlines.insert(token, source);
+        self.reading.inlines.insert(token, source);
         token
+    }
+
+    /// 요소 안의 `subList`들. 더 안쪽의 것은 그 문단이 읽는다.
+    fn lists(&mut self, element: &Element) -> Vec<ListSource> {
+        let mut found = vec![];
+        let mut pending = vec![element];
+        while let Some(parent) = pending.pop() {
+            for child in parent.elements() {
+                if child.name != "subList" {
+                    pending.push(child);
+                    continue;
+                }
+                let own: Vec<&Element> = child.elements().filter(|e| e.name == "p").collect();
+                if let (Some(first), Some(last)) = (own.first(), own.last()) {
+                    found.push((first.range.start..last.range.end, role(&parent.name), own));
+                }
+            }
+        }
+        // 칸과 글상자를 앞에, 캡션을 맨 뒤에 둔다. 캡션이 있고 없음에 칸의 순번이 밀리지 않는다.
+        found.sort_by_key(|(body, role, _)| (*role == ListRole::Caption, body.start));
+        let read = |(body, role, own): (Range<usize>, ListRole, Vec<&Element>)| {
+            let paragraphs = read_list(&own, self.reading);
+            ListSource {
+                body,
+                list: List { role, paragraphs },
+            }
+        };
+        found.into_iter().map(read).collect()
     }
 
     fn control(&mut self, element: &Element, place: Place) {
         let token = self.source(element, place);
         let pair = self.open.pair(element, token);
+        let sources = self.lists(element);
+        let lists = sources.iter().map(|source| source.list.clone()).collect();
+        if let Some(own) = self.reading.inlines.get_mut(&token) {
+            own.lists = sources;
+        }
         self.inline(Inline::Control(Arc::new(Control {
             kind: kind(&element.name),
             pair,
             source: Some(token),
+            lists,
         })));
     }
 
     /// `known`이 아닌 속성이 붙은 요소면 `inside`가 읽는 내용의 앞뒤에 표시 한 쌍을 둔다.
     fn span(&mut self, element: &Element, place: Place, known: &str, inside: impl FnOnce(&mut Self)) {
-        let (names, attributes) = other_attributes(&self.xml[element.open.clone()], known);
+        let (names, attributes) = other_attributes(&self.reading.xml[element.open.clone()], known);
         if names.is_empty() {
             return inside(self);
         }
-        let (begin, end) = (self.tokens.issue(), self.tokens.issue());
+        let (begin, end) = (self.reading.tokens.issue(), self.reading.tokens.issue());
         let mut mark = |own| {
             let source = InlineSource {
                 name: format!("{}의 {}", element.name, names.join(", ")),
                 place,
                 range: element.range.clone(),
                 attributes: attributes.clone(),
+                lists: vec![],
             };
-            self.inlines.insert(own, source);
+            self.reading.inlines.insert(own, source);
             Inline::Control(Arc::new(Control {
                 kind: ControlKind::Mark,
                 pair: Some(begin),
                 source: Some(own),
+                lists: vec![],
             }))
         };
         let (first, last) = (mark(begin), mark(end));
@@ -253,14 +307,37 @@ impl Building<'_> {
     }
 }
 
-/// `xml`은 이 문단이 든 구역 파트의 글이다.
-pub fn read(
-    element: &Element,
-    xml: &str,
-    tokens: &mut SourceTokens,
-    inlines: &mut InlineSources,
-    open: &mut OpenPairs,
-) -> ParagraphSource {
+/// 이어진 문단들. 구역의 본문도 컨트롤 안의 목록도 이렇게 읽는다.
+pub fn read_list(elements: &[&Element], reading: &mut Reading) -> Vec<Arc<Paragraph>> {
+    let mut open = OpenPairs::default();
+    let mut paragraphs = Vec::with_capacity(elements.len());
+    for (at, element) in elements.iter().enumerate() {
+        let read = read(element, reading, &mut open);
+        paragraphs.push(read.paragraph.clone());
+        let Some(own) = read.paragraph.source else { continue };
+        if let Some(next) = elements.get(at + 1)
+            && next.range.start > element.range.end
+        {
+            let gap = reading.xml[element.range.end..next.range.start].to_owned();
+            reading.gaps.insert(own, gap);
+        }
+        reading.paragraphs.insert(own, read);
+    }
+    paragraphs
+}
+
+fn role(parent: &str) -> ListRole {
+    match parent {
+        "tc" => ListRole::Cell,
+        "caption" => ListRole::Caption,
+        "drawText" => ListRole::TextBox,
+        "header" | "footer" => ListRole::HeaderFooter,
+        "footNote" | "endNote" => ListRole::Note,
+        _ => ListRole::Other,
+    }
+}
+
+fn read(element: &Element, reading: &mut Reading, open: &mut OpenPairs) -> ParagraphSource {
     let runs: Vec<&Element> = element.elements().filter(|e| e.name == "run").collect();
     let shape = |run: &&Element| CharShapeId(run.number("charPrIDRef"));
     let paragraph = Paragraph::new(
@@ -269,12 +346,10 @@ pub fn read(
         runs.first().map_or(CharShapeId(0), shape),
     );
     let mut building = Building {
-        xml,
         unmovable: vec![],
         paragraph,
         shape: CharShapeId(0),
-        tokens,
-        inlines,
+        reading,
         open,
     };
     for run in &runs {
@@ -295,7 +370,7 @@ pub fn read(
         column: element.flag("columnBreak"),
         ..Breaks::default()
     };
-    paragraph.source = Some(tokens.issue());
+    paragraph.source = Some(reading.tokens.issue());
 
     let known = |name: &str| name == "run" || name == "linesegarray";
     let lines = element.child("linesegarray");
@@ -356,7 +431,7 @@ pub fn rewrite(
     paragraph: &Paragraph,
     lines: Option<&[Line]>,
     source: Option<(&ParagraphSource, &str)>,
-    fragment: &dyn Fn(SourceToken) -> Option<(InlineSourceRef, String)>,
+    fragment: Fragments<'_>,
     prefix: &str,
     open: &mut OpenSpans,
 ) -> Written {
@@ -399,16 +474,19 @@ pub fn rewrite(
     out
 }
 
-/// 글은 그대로이고 줄 배치만 달라진 문단
-pub fn replace_lines(source: &ParagraphSource, text: &str, lines: Option<&[Line]>, prefix: &str) -> String {
+/// 줄 배치만 바꾸는 자리와 새 글. 자리는 `text`에서 센다.
+pub fn line_edit(source: &ParagraphSource, text: &str, lines: Option<&[Line]>, prefix: &str) -> (Range<usize>, String) {
     let xml = lines_xml(&source.paragraph, lines, prefix);
     let whole = &text[source.range.clone()];
-    let local = |at: usize| at - source.range.start;
     match &source.lines_range {
-        Some(old) => format!("{}{xml}{}", &whole[..local(old.start)], &whole[local(old.end)..]),
+        Some(old) => (old.clone(), xml),
         None => match whole.rfind("</") {
-            Some(close) => format!("{}{xml}{}", &whole[..close], &whole[close..]),
-            None => format!("{}>{xml}</{prefix}p>", whole.trim_end_matches("/>")),
+            Some(close) => (source.range.start + close..source.range.start + close, xml),
+            // 자식이 없는 문단
+            None => {
+                let end = source.range.start + whole.trim_end_matches("/>").len();
+                (end..source.range.end, format!(">{xml}</{prefix}p>"))
+            }
         },
     }
 }
@@ -435,6 +513,11 @@ fn open_tag(paragraph: &Paragraph, source: &ParagraphSource, tag: &str) -> Strin
 pub struct InlineSourceRef(Place);
 
 impl InlineSource {
+    /// 원본에서의 자리. 안의 목록도 이 안에 있다.
+    pub fn range(&self) -> Range<usize> {
+        self.range.clone()
+    }
+
     pub fn place(&self) -> InlineSourceRef {
         InlineSourceRef(self.place)
     }
@@ -526,13 +609,10 @@ impl Runs<'_> {
     }
 }
 
-fn write_runs(
-    paragraph: &Paragraph,
-    fragment: &dyn Fn(SourceToken) -> Option<(InlineSourceRef, String)>,
-    prefix: &str,
-    open: &mut OpenSpans,
-    out: &mut Written,
-) {
+/// 컨트롤이나 탭과 그것이 놓인 글자 자리를 받아, 원본의 자리와 옮겨 적을 글을 준다. 원본이 없으면 `None`이다.
+pub type Fragments<'a> = &'a mut dyn FnMut(&Inline, usize) -> Option<(InlineSourceRef, String)>;
+
+fn write_runs(paragraph: &Paragraph, fragment: Fragments<'_>, prefix: &str, open: &mut OpenSpans, out: &mut Written) {
     let mut inlines = paragraph.inlines().iter();
     let mut runs = Runs {
         xml: &mut out.xml,
@@ -572,11 +652,13 @@ fn write_runs(
                 let _ = write!(runs.xml, "<{prefix}{name}/>");
                 continue;
             }
-            match inlines.next() {
+            let inline = inlines.next();
+            let own = inline.and_then(|inline| fragment(inline, run.start + at - 1));
+            match inline {
                 Some(Inline::Tab(tab)) => {
                     runs.enter_text();
                     let (width, leader, kind) = (tab.width.0, tab.leader, tab.kind);
-                    match tab.source.and_then(fragment) {
+                    match own {
                         Some((_, own)) => runs.xml.push_str(&own),
                         None => {
                             _ = write!(
@@ -586,7 +668,7 @@ fn write_runs(
                         }
                     }
                 }
-                Some(Inline::Control(control)) => match control.source.and_then(fragment) {
+                Some(Inline::Control(control)) => match own {
                     Some((InlineSourceRef(place), own)) => match place {
                         Place::RunSpan | Place::TextSpan => runs.mark(control, place, own),
                         Place::Text => {
