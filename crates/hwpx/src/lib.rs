@@ -27,6 +27,8 @@ pub enum WriteError {
     /// 이 문서를 읽은 원본이 아니다. 다른 문서에서 온 구역이 섞였거나 새 문서다.
     #[error("원본이 없는 구역은 아직 저장하지 못한다")]
     NoSource,
+    #[error("구역을 지우거나 옮기거나 겹쳐 넣은 문서는 아직 저장하지 못한다")]
+    SectionsMoved,
     #[error("저장할 파일을 만들지 못했다: {0}")]
     Package(String),
 }

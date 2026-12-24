@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use doocom_geom::unit::HwpUnit;
-use doocom_hwpx::{Opened, ReadError, read, write};
+use doocom_hwpx::{Opened, ReadError, WriteError, read, write};
 use doocom_model::{
     document::Document,
     paragraph::{ControlKind, Inline, Paragraph},
@@ -229,21 +229,109 @@ fn 변경_추적_표시는_줄_위치에서_자리를_차지하지_않는다() {
 
 const ZERO_LINE: &str = r#"<hp:lineseg textpos="0" vertpos="0" vertsize="0" textheight="0" baseline="0" spacing="0" horzpos="0" horzsize="0" flags="0"/>"#;
 
+/// 변경 추적 번호가 붙은 run과 글자 스타일이 붙은 글
+fn styled(text: &str) -> String {
+    format!(r#"<hp:run charPrIDRef="0" charTcId="4"><hp:t charStyleIDRef="3">{text}</hp:t></hp:run>"#)
+}
+
+fn runs_of(file: &[u8]) -> Vec<String> {
+    let xml = part(file, "Contents/section0.xml");
+    let paragraphs = xml.split("<hp:p ").skip(1);
+    paragraphs
+        .map(|p| p[p.find("<hp:run").unwrap()..p.rfind("</hp:run>").unwrap() + 9].to_owned())
+        .collect()
+}
+
 #[test]
-fn 옮길_수_없는_run_속성은_잃었다고_말한다() {
-    let tracked = SECOND.replace(
-        r#"<hp:run charPrIDRef="0">"#,
-        r#"<hp:run charPrIDRef="0" charTcId="4">"#,
-    );
-    let opened = open(&[&tracked]);
+fn 글자_스타일과_변경_추적_번호는_글을_고치고_나누고_이어도_따라간다() {
+    let plain = r#"<hp:run charPrIDRef="0"><hp:t>둘째 문단</hp:t></hp:run>"#;
+    let opened = open(&[SECOND, &SECOND.replace(plain, &styled("둘째 문단"))]);
+    // 표시 둘이 앞에 있어서 글은 2부터다.
+    assert_eq!(paragraph(&opened.document, 1).len(), 9);
+    let after = |change: &dyn Fn(&mut Document)| {
+        let mut document = opened.document.clone();
+        change(&mut document);
+        let (saved, report) = save(&opened, &document, &SettledLayout::default());
+        assert!(report.lost.is_empty() && report.removed.is_empty(), "{report:?}");
+        runs_of(&saved)
+    };
+    let typed = after(&|document| edit(document, 1, |p| drop_count(p.insert_text(3, "a", None))));
+    assert_eq!(typed, [plain.to_owned(), styled("둘a째 문단")]);
+    let split = after(&|document| {
+        let paragraphs = &mut Arc::make_mut(&mut document.sections[0]).paragraphs;
+        let tail = Arc::make_mut(&mut paragraphs[1]).split_off(4);
+        paragraphs.push(Arc::new(tail));
+    });
+    assert_eq!(split, [plain.to_owned(), styled("둘째"), styled(" 문단")]);
+    let joined = after(&|document| {
+        let below = Arc::make_mut(&mut document.sections[0]).paragraphs.remove(1);
+        edit(document, 0, |p| p.append(&below));
+    });
+    assert_eq!(joined, [format!("{plain}{}", styled("둘째 문단"))]);
+    let emptied = after(&|document| edit(document, 1, |p| p.remove(2..7)));
+    assert_eq!(emptied, [plain.to_owned(), styled("")]);
+}
+
+fn drop_count(_: usize) {}
+
+#[test]
+fn 탭에_모르는_속성이_있어도_남는다() {
+    let tab = r#"<hp:tab width="4000" leader="3" type="1" vendor='x'/>"#;
+    let opened = open(&[&SECOND.replace("둘째 문단", &format!("둘{tab}째"))]);
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| drop_count(p.insert_text(0, "a\t", None)));
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    let new = r#"<hp:tab width="0" leader="0" type="0"/>"#;
+    let expected = format!(r#"<hp:run charPrIDRef="0"><hp:t>a{new}둘{tab}째</hp:t></hp:run>"#);
+    assert_eq!((runs_of(&saved), report.lost.len()), (vec![expected], 0));
+}
+
+#[test]
+fn 저장하지_못하는_변화는_잃었다고_말하거나_거절한다() {
+    let opened = open(&[FIRST, SECOND]);
+    let mut document = opened.document.clone();
+    Arc::make_mut(&mut document.styles).char_shapes.pop();
+    Arc::make_mut(&mut document.sections[0]).page.left = HwpUnit(1);
+    let (_, report) = save(&opened, &document, &stored_lines(&opened));
+    assert_eq!(report.lost, ["바뀐 모양 표", "구역 1: 바뀐 편집 용지"]);
+
+    let write = |document: &Document| write(document, &SettledLayout::default(), &opened.source, &opened.inventory);
+    let mut document = opened.document.clone();
+    document.sections.clear();
+    assert!(matches!(write(&document), Err(WriteError::SectionsMoved)));
+    document.sections = [&opened.document.sections[..], &opened.document.sections[..]].concat();
+    assert!(matches!(write(&document), Err(WriteError::SectionsMoved)));
+}
+
+#[test]
+fn 담을_수_없는_글자나_모르는_자식이_사라지면_알린다() {
+    let odd = SECOND.replace("둘째", "둘\u{fffc}째");
+    let extended = SECOND.replace("<hp:linesegarray>", "<hp:note a='1'/><hp:linesegarray>");
+    let opened = open(&[&odd, &extended]);
     let (_, untouched) = save(&opened, &opened.document, &stored_lines(&opened));
     assert!(untouched.lost.is_empty());
     let mut document = opened.document.clone();
-    edit(&mut document, 0, |p| {
-        p.insert_text(0, "a", None);
-    });
-    let (_, report) = save(&opened, &document, &stored_lines(&opened));
-    assert!(report.lost[0].contains("charTcId"), "{report:?}");
+    let below = Arc::make_mut(&mut document.sections[0]).paragraphs.remove(1);
+    edit(&mut document, 0, |p| p.append(&below));
+    let (_, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(
+        report.lost,
+        ["구역 1 문단 1: 글에 담을 수 없는 글자", "문단의 note 1개"]
+    );
+}
+
+#[test]
+fn 이름_공간_선언이_떨어져_나갈_파일은_만들지_않는다() {
+    let inner = SECOND.replace(
+        "둘째 문단</hp:t>",
+        r#"둘째 문단</hp:t><hp:ctrl xmlns:v="urn:v"><v:thing/></hp:ctrl>"#,
+    );
+    let opened = open(&[&inner]);
+    save(&opened, &opened.document, &stored_lines(&opened));
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| drop_count(p.insert_text(0, "a", None)));
+    let result = write(&document, &SettledLayout::default(), &opened.source, &opened.inventory);
+    assert!(matches!(result, Err(WriteError::Package(why)) if why.contains("이름 공간")));
 }
 
 #[test]

@@ -1,5 +1,5 @@
 enum ReadError { NotHwpx, Encrypted, Damaged }
-enum WriteError { NoSource, Package }
+enum WriteError { NoSource, SectionsMoved, Package }
 fn read
 fn write
 struct Opened { document, stored_layout, source, inventory }
