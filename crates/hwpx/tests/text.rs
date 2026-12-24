@@ -800,3 +800,43 @@ fn expected_table() -> Table {
         fixed: true,
     }
 }
+
+const MASTER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<masterPage xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" id="masterpage0" type="EVEN"><hp:subList vertAlign="TOP"><hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>짝수 쪽</hp:t></hp:run></hp:p>
+<hp:p id="1" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>둘째 줄</hp:t></hp:run></hp:p></hp:subList></masterPage>"#;
+
+/// 바탕쪽은 구역 정의가 이름으로 가리키는 다른 파트에 있다.
+#[test]
+fn 바탕쪽을_읽고_고친다() {
+    let odd = MASTER.replace("짝수", "홀수").replace("masterpage0", "masterpage1");
+    let first = r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:secPr id=""><hp:masterPage idRef="masterpage0"/><hp:masterPage idRef="masterpage1"/><hp:masterPage idRef="masterpage0"/><hp:masterPage idRef="없음"/></hp:secPr><hp:t>본문</hp:t></hp:run></hp:p>"#;
+    let items = [0, 1].map(|n| format!(r#"<opf:item id="masterpage{n}" href="Contents/masterpage{n}.xml"/>"#));
+    let content = CONTENT.replace("</opf:manifest>", &format!("{}</opf:manifest>", items.concat()));
+    let parts = [
+        ("Contents/masterpage0.xml", MASTER),
+        ("Contents/masterpage1.xml", &odd[..]),
+    ];
+    let body = section(&[first, SECOND]);
+    let file = package_from(&body, &content, &parts);
+    let opened = read(&file).unwrap();
+    let texts: Vec<_> = opened.document.every_paragraph().map(|(_, p)| p.plain_text()).collect();
+    assert_eq!(texts, ["본문", "짝수 쪽", "둘째 줄", "홀수 쪽", "둘째 줄", "둘째 문단"]);
+    let (_, settings) = paragraph(&opened.document, 0).controls().next().unwrap();
+    let roles: Vec<ListRole> = settings.lists.iter().map(|list| list.role).collect();
+    assert_eq!(roles, [ListRole::MasterPage; 2]);
+    assert_eq!(save(&opened, &opened.document, &SettledLayout::default()).0, file);
+
+    // 본문과 홀수 쪽을 함께 고쳐도 각자의 파트에서 그 글만 바뀐다.
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |p| {
+        p.insert_text(p.len(), "!", None);
+        inside(p, &[(0, 1, 1)], &mut |own, at| {
+            Arc::make_mut(&mut own[at]).insert_text(0, "?", None);
+        });
+    });
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, Vec::<String>::new());
+    assert_eq!(part(&saved, "Contents/section0.xml"), body.replace("본문", "본문!"));
+    assert_eq!(part(&saved, "Contents/masterpage0.xml"), MASTER);
+    assert_eq!(part(&saved, "Contents/masterpage1.xml"), odd.replace("둘째", "?둘째"));
+}

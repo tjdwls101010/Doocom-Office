@@ -50,6 +50,8 @@ pub struct InlineSource {
 pub struct ListSource {
     /// 첫 문단의 처음부터 마지막 문단의 끝까지
     pub body: Range<usize>,
+    /// 다른 파트에 적힌 것이면 그 파트의 이름표. 바탕쪽이 그렇다.
+    pub home: Option<SourceToken>,
     pub list: List,
 }
 
@@ -62,8 +64,24 @@ pub struct Reading<'a> {
     pub inlines: InlineSources,
     /// 문단 뒤에서 다음 문단까지 있던 것. 한글은 붙여 쓰지만 다른 프로그램은 줄을 바꾸기도 한다.
     pub gaps: HashMap<SourceToken, String>,
+    /// 다른 파트에서 미리 읽어 둔 바탕쪽. 첫 구역 정의가 가져간다.
+    pub masters: Vec<ListSource>,
     /// 지금 컨트롤 안으로 몇 겹 들어와 있는가
     pub depth: usize,
+}
+
+impl<'a> Reading<'a> {
+    pub fn new(xml: &'a str, tokens: &'a mut SourceTokens) -> Self {
+        Reading {
+            xml,
+            tokens,
+            paragraphs: HashMap::new(),
+            inlines: InlineSources::new(),
+            gaps: HashMap::new(),
+            masters: vec![],
+            depth: 0,
+        }
+    }
 }
 
 /// 컨트롤이 `run` 안에서 놓이는 자리
@@ -231,6 +249,7 @@ impl Building<'_, '_> {
             let paragraphs = read_list(&own, reading);
             ListSource {
                 body,
+                home: None,
                 list: List { role, paragraphs },
             }
         };
@@ -243,7 +262,10 @@ impl Building<'_, '_> {
     fn control(&mut self, element: &Element, place: Place) {
         let token = self.source(element, place);
         let pair = self.open.pair(element, token);
-        let sources = self.lists(element);
+        let mut sources = self.lists(element);
+        if element.name == "secPr" && self.reading.depth == 0 {
+            sources.append(&mut self.reading.masters);
+        }
         let lists: Vec<List> = sources.iter().map(|source| source.list.clone()).collect();
         if let Some(own) = self.reading.inlines.get_mut(&token) {
             own.lists = sources;
