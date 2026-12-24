@@ -8,7 +8,7 @@ use crate::{
 use doocom_fonts::Request;
 use doocom_geom::{
     color::Color,
-    drawing::{Drawing, FillRule, Rect, Transform},
+    drawing::{Drawing, FillRule, Point, Rect, Transform},
 };
 use doocom_layout::{BackdropMark, EmbeddedMark, EquationMark, Mark, PictureMark};
 use doocom_model::style::{Image, ImageEffect};
@@ -242,7 +242,7 @@ impl Painter {
         drawn
     }
 
-    /// 규칙 "수식의 자리": 네모의 크기와 상관없이 제 크기로 왼쪽 위에 놓는다. 글꼴이 달라 조금 다른 것은 네모에 맞춘다. 맞추지 않으면 뒤의 글과 겹치거나 벌어진다.
+    /// 규칙 "수식의 자리": 네모의 크기와 상관없이 제 크기로 그린다. 네모는 높이의 85% 자리가 줄의 기준선에 오게 놓여 있고, 한글은 거기서 수식에 적힌 기준선이 줄의 기준선에 오도록 내려 그린다. 떠 있는 수식은 네모의 위에 그대로 그린다.
     fn equation(&mut self, context: &CGContext, own: &EquationMark) {
         let equation = &own.equation;
         let key = (
@@ -255,24 +255,21 @@ impl Painter {
             Some(own) => own.clone(),
             None => {
                 let size = f64::from(equation.size.0);
+                let font = crate::equation::measured_as(&equation.font);
                 let metrics = Ruler(RefCell::new(self));
-                let own = doocom_equation::render(&equation.script, size, equation.color, &equation.font, &metrics);
+                let own = doocom_equation::render(&equation.script, size, equation.color, font, &metrics);
                 let own = Rc::new(own.drawing);
                 self.composed.equations.insert(key, own.clone());
                 own
             }
         };
-        let near = |own: f64, area: f64| if (area / own - 1.0).abs() < 0.25 { area } else { own };
-        let (width, height) = (
-            near(drawing.width, own.area.width),
-            near(drawing.height, own.area.height),
-        );
-        let Rect { x, y, .. } = own.area;
-        self.fitted(
-            context,
-            &drawing,
-            rect(x * POINTS, y * POINTS, width * POINTS, height * POINTS),
-        );
+        let Rect { x, y, height, .. } = own.area;
+        let down = if own.in_line {
+            (0.85 - f64::from(equation.baseline) / 100.0) * height
+        } else {
+            0.0
+        };
+        self.draw_drawing(context, &drawing, Point { x, y: y + down });
     }
 
     /// 그림을 네모에 꼭 맞게 늘여 그린다.
@@ -293,26 +290,7 @@ impl Painter {
 }
 
 /// 수식과 차트가 글자를 재는 자
-struct Ruler<'a>(RefCell<&'a mut Painter>);
-
-impl doocom_equation::FontMetrics for Ruler<'_> {
-    fn glyph(&self, font: &str, ch: char, size: f64, bold: bool, _: bool) -> doocom_equation::GlyphMetrics {
-        let mut painter = self.0.borrow_mut();
-        let face = painter.fonts.face(Request {
-            name: font,
-            bold,
-            ..Request::default()
-        });
-        let own = painter.fonts.drawing(face, ch);
-        let ink = own.and_then(|own| painter.ink(own.file, u16::try_from(own.glyph.0).ok()?));
-        let (above, below) = ink.unwrap_or((0.7, 0.0));
-        doocom_equation::GlyphMetrics {
-            advance: own.map_or(0.5, |own| own.em) * size,
-            above: above * size,
-            below: below * size,
-        }
-    }
-}
+pub(crate) struct Ruler<'a>(pub(crate) RefCell<&'a mut Painter>);
 
 impl doocom_chart::TextMeasure for Ruler<'_> {
     fn width(&self, text: &str, font: &str, size: f64, bold: bool, _: bool) -> f64 {

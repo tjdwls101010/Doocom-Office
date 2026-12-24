@@ -419,9 +419,10 @@ impl<'a> Spread<'a> {
                 let edges = boundaries(&mut self.layouter.measure, self.styles, &line, None, frame.width, left);
                 for (offset, object) in on_line {
                     let x = HwpUnit(edges[offset - line.line.start].round() as i32);
-                    // 개체도 글자처럼 높이의 85% 자리가 기준선에 온다.
-                    let height = object.outer_height();
-                    let above = HwpUnit((f64::from(height.0) * crate::line_break::BASELINE).round() as i32);
+                    // 규칙 "기준선": 개체도 글자처럼, 높이에 대한 비율이 같은 자리가 기준선에 온다. 보통은 85%이고 세로 정렬이 가운데인 문단에서는 50%다.
+                    let shape = self.styles.para_shape(item.paragraph.para_shape);
+                    let height = f64::from(object.outer_height().0);
+                    let above = HwpUnit((height * crate::line_break::baseline_of(shape)).round() as i32);
                     let hung = Hung {
                         item: placed.item,
                         offset,

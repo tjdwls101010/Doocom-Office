@@ -63,6 +63,8 @@ pub struct EmbeddedMark {
 pub struct EquationMark {
     pub equation: Equation,
     pub area: Rect,
+    /// 글자처럼 줄 안에 놓였다. 이때만 수식의 기준선을 줄의 기준선에 맞춘다.
+    pub in_line: bool,
 }
 
 impl Page {
@@ -141,6 +143,7 @@ impl Page {
             Some(Object::Equation(equation)) => out.push(Mark::Equation(EquationMark {
                 equation: equation.clone(),
                 area: object.area.into(),
+                in_line: object.control.frame.as_deref().is_some_and(|frame| frame.as_character),
             })),
             None => {}
         }

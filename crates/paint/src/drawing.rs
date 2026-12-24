@@ -1,6 +1,9 @@
 //! 그리기 명령(`geom::drawing`)을 CoreGraphics로 그린다. 도형, 표의 선, 그림, 수식, 차트, 옛 그림이 모두 이것을 지난다.
 
-use crate::painter::{Look, POINTS, Painter};
+use crate::{
+    equation,
+    painter::{Look, POINTS, Painter},
+};
 use doocom_fonts::Request;
 use doocom_geom::drawing::{
     Cap, Drawing, Fill, FillRule, Gradient, GradientShape, Group, Item, Join, Paint, Path, Pattern, Picture, Pixels,
@@ -111,25 +114,37 @@ impl Painter {
     }
 
     fn text(&mut self, context: &CGContext, text: &Text) {
-        let face = self.fonts.face(Request {
-            name: &text.font,
-            bold: text.bold,
-            ..Request::default()
+        let equation = equation::face(self, &text.font, text.bold, text.italic);
+        let face = equation.unwrap_or_else(|| {
+            self.fonts.face(Request {
+                name: &text.font,
+                bold: text.bold,
+                ..Request::default()
+            })
         });
         let mut natural = 0.0;
         for (index, character) in text.text.chars().enumerate() {
             let x = text.advances.get(index).copied().unwrap_or(natural);
-            let drawing = self.fonts.drawing(face, character);
+            let drawing = match equation {
+                Some(face) => equation::drawing(self, face, character),
+                None => self.fonts.drawing(face, character),
+            };
             natural = x + drawing.map_or(0.5, |own| own.em) * text.size;
+            let (shift, stretch) = match (equation, drawing) {
+                (Some(face), Some(own)) => equation::fitted(self, face, character, own),
+                _ => (0.0, 1.0),
+            };
+            let slanted =
+                equation.is_some() && drawing.is_some_and(|own| self.fonts.file(own.file).name().contains("Italic"));
             let look = Look {
                 character,
                 drawing,
-                x: (text.origin.x + x) * POINTS,
+                x: (text.origin.x + x + shift * text.size) * POINTS,
                 y: text.origin.y * POINTS,
                 size: text.size * POINTS,
-                stretch: 1.0,
+                stretch,
                 bold: text.bold,
-                italic: text.italic,
+                italic: text.italic && !slanted,
                 paint: text.paint,
             };
             self.draw_look(context, &look);

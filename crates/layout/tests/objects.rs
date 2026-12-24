@@ -14,7 +14,7 @@ use doocom_model::{
     paragraph::{Control, ControlKind, Inline, List, ListRole, NoteKind, Paragraph, Setting},
     position::{ParagraphPath, Position},
     stored_layout::Line,
-    style::{CharShapeId, LineSpacing, ParaShape, ParaShapeId, StyleId, Wrap},
+    style::{CharShapeId, LineSpacing, ParaShape, ParaShapeId, StyleId, VerticalAlignment, Wrap},
     table::{Cell, CellAlignment, Sides, Table, TableBreak, TextDirection},
 };
 use std::sync::Arc;
@@ -625,6 +625,29 @@ fn 끝없이_묶인_문단도_놓는다() {
         sample.paragraph("글")
     });
     assert_eq!(sample.layout().iter().len(), 20_000_usize.div_ceil(6));
+}
+
+#[test]
+fn 글자처럼_든_개체도_문단의_세로_정렬을_따른다() {
+    // 큰 그림(3000)이 줄의 높이를 정하고 작은 그림(1000)이 정렬을 따른다: 85% 자리는 2550 - 850, 가운데는 1500 - 500이다.
+    let tops = |vertical_alignment| {
+        let shape = ParaShape {
+            vertical_alignment,
+            ..para_shape()
+        };
+        let sample = Sample::with_shapes(vec![char_shape()], vec![shape]).paragraph_with("", vec![], |paragraph| {
+            for height in [1000, 3000] {
+                let mut own = picture(1000, height, TextWrap::TopAndBottom);
+                own.frame.as_mut().unwrap().as_character = true;
+                paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+            }
+        });
+        let pages = sample.layout();
+        let objects = pages.iter().next().unwrap().objects().to_vec();
+        objects.iter().map(|own| own.area.top.0 - 2000).collect::<Vec<_>>()
+    };
+    assert_eq!(tops(VerticalAlignment::Baseline), [0, 1700]);
+    assert_eq!(tops(VerticalAlignment::Center), [0, 1000]);
 }
 
 #[test]

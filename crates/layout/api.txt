@@ -23,7 +23,7 @@ struct BackdropMark { image, opacity, mode, outline, area }
 struct Caret { page, x, top, height }
 struct Composing { at, text, shape }
 struct EmbeddedMark { resource, chart, place, width, height }
-struct EquationMark { equation, area }
+struct EquationMark { equation, area, in_line }
 struct Frame { left, top, width, height }
 struct Glyph { character, drawing, x, y, size, stretch, bold, italic, color }
 struct Layouter

@@ -5,6 +5,7 @@
 #![cfg(target_os = "macos")]
 
 mod drawing;
+mod equation;
 mod export;
 mod marks;
 mod painter;
