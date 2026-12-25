@@ -8,10 +8,10 @@ use common::*;
 use doocom_geom::unit::HwpUnit;
 use doocom_layout::{Layouter, Page, Pages};
 use doocom_model::{
-    columns::Columns,
+    columns::{ColumnKind, Columns},
     document::Document,
     frame::{Align, Area, Extent, Frame, Position as Place, TextWrap},
-    paragraph::{Control, ControlKind, Inline, List, ListRole, Paragraph, Setting, Tab},
+    paragraph::{Control, ControlKind, Inline, List, ListRole, NoteKind, Paragraph, Setting, Tab},
     source_token::SourceTokens,
     stored_layout::{Line, StoredLayout},
     style::{CharShapeId, Measure, ParaShape, ParaShapeId, StyleId},
@@ -245,30 +245,42 @@ fn 앞줄보다_조금_오른쪽에서_시작하는_줄은_옆에_놓인_줄이_
     assert_eq!(sample.layout().iter().len(), 2);
 }
 
+/// 문단 모양이 둘인 문서. 둘째 것은 외톨이줄 보호를 켠 것이다.
+fn with_widow_control() -> Sample {
+    let kept = ParaShape {
+        widow_orphan: true,
+        ..para_shape()
+    };
+    Sample::with_shapes(vec![char_shape()], vec![para_shape(), kept])
+}
+
 #[test]
 fn 표가_들어가지_않아_넘어간_문단은_자리가_나면_돌아온다() {
     // 앞의 네 줄이 6400을 쓰고, 나뉘지 않는 여섯 줄짜리 표(6000)는 들어가지 않아 새 쪽에 있다. 앞의 두 줄을 지우면 3200부터 9200까지 들어간다. 딸린 빈 줄만 보면 처음부터 들어갔으므로 한글이 일부러 넘긴 줄로 배우면 안 된다.
-    let mut sample = Sample::new();
-    for at in 0..4 {
-        sample = sample.stored_paragraph("가", &[(0, 1600 * at)]);
+    for shape in [0, 1] {
+        let mut sample = with_widow_control();
+        for at in 0..4 {
+            sample = sample.stored_paragraph("가", &[(0, 1600 * at)]);
+        }
+        let mut own = table(&mut sample, &vec![vec![("가", vec![(0, 0)])]; 6]);
+        own.table.as_mut().unwrap().page_break = TableBreak::None;
+        let mut sample = holding(sample, "", 0, own);
+        sample.document = edit(&sample.document, 4, |own| own.para_shape = ParaShapeId(shape));
+        let mut layouter = sample.layouter();
+        assert_eq!(
+            starts(&layouter.layout(&sample.document, None)),
+            [vec![0, 1, 2, 3], vec![4]]
+        );
+        let mut shorter = sample.document.clone();
+        Arc::make_mut(&mut shorter.sections[0]).paragraphs.drain(..2);
+        let pages = layouter.layout(&shorter, None);
+        assert_eq!(starts(&pages), [[0, 1, 2]]);
+        assert_eq!(shown(&reopened(&sample, &shorter, &pages)), shown(&pages));
+        // 한 줄만 지우면 4800부터 10800까지라 여전히 들어가지 않는다.
+        let mut shorter = sample.document.clone();
+        Arc::make_mut(&mut shorter.sections[0]).paragraphs.drain(..1);
+        assert_eq!(starts(&layouter.layout(&shorter, None)), [vec![0, 1, 2], vec![3]]);
     }
-    let mut own = table(&mut sample, &vec![vec![("가", vec![(0, 0)])]; 6]);
-    own.table.as_mut().unwrap().page_break = TableBreak::None;
-    let sample = holding(sample, "", 0, own);
-    let mut layouter = sample.layouter();
-    assert_eq!(
-        starts(&layouter.layout(&sample.document, None)),
-        [vec![0, 1, 2, 3], vec![4]]
-    );
-    let mut shorter = sample.document.clone();
-    Arc::make_mut(&mut shorter.sections[0]).paragraphs.drain(..2);
-    let pages = layouter.layout(&shorter, None);
-    assert_eq!(starts(&pages), [[0, 1, 2]]);
-    assert_eq!(shown(&reopened(&sample, &shorter, &pages)), shown(&pages));
-    // 한 줄만 지우면 4800부터 10800까지라 여전히 들어가지 않는다.
-    let mut shorter = sample.document.clone();
-    Arc::make_mut(&mut shorter.sections[0]).paragraphs.drain(..1);
-    assert_eq!(starts(&layouter.layout(&shorter, None)), [vec![0, 1, 2], vec![3]]);
 }
 
 #[test]
@@ -442,6 +454,24 @@ fn 그림은_줄을_좁히기_전에_제_글자가_들었던_줄에_한_번만_�
 }
 
 #[test]
+fn 위쪽에_다른_그림이_있어도_그림은_좁히기_전의_줄에_있다() {
+    // 첫 문단의 그림(0~1000)은 첫 줄 옆에서 끝난다. 셋째 문단(3200)의 그림은 제 글자가 둘째 줄로 밀려나도 첫 줄에 있다. 위에서 이미 끝난 그림은 셋째 문단의 줄을 좁힌 까닭이 아니다.
+    let picture = |at: usize, width: i32, height: i32| {
+        move |paragraph: &mut Paragraph| {
+            paragraph.insert_inline(at, Inline::Control(Arc::new(beside(0, width, height))), None);
+        }
+    };
+    let sample = Sample::new()
+        .paragraph_with("가", vec![], picture(0, 2000, 1000))
+        .paragraph("나")
+        .paragraph_with(&hangul(20), vec![], picture(9, 4000, 3000));
+    let pages = typed(&sample);
+    assert_eq!(tables(&pages), [[(0, 0), (2, 3200)]]);
+    let again = reopened(&sample, &sample.document, &pages);
+    assert_eq!((tables(&again), shown(&again)), (tables(&pages), shown(&pages)));
+}
+
+#[test]
 fn 새_쪽에서도_갈라지는_묶음은_다시_열어도_옮기지_않는다() {
     // 네 줄 뒤(6400)의 세 줄짜리 문단은 "문단 보호"와 "다음 문단과 함께"가 켜져 있다. 지금 자리에서는 갈라지지만, 새 쪽에서도 뒤의 9000짜리 문단과 갈라지므로 옮겨도 소용없다.
     let kept = ParaShape {
@@ -508,11 +538,12 @@ fn 앞_문단의_표는_뒤_문단이_쪽_아래에_붙인_표를_피해_넘어�
 
 #[test]
 fn 막던_표가_작아져_막지_않으면_표_밑에서_잰_차이도_쓰지_않는다() {
-    // 첫 문단의 표는 0~2000을 막고 둘째의 빈 줄은 우리 자리(2000)보다 400 위에 적혀 있다. 표가 1000이 되면 둘째 줄은 첫 줄에 이어 1600에 온다. 거기서 400을 더 올리면 첫 줄과 겹친다.
+    // 첫 문단의 표는 0~2000을 막고 둘째 줄은 우리 자리(2000)보다 300 아래에 적혀 있다. 300은 표의 크기를 한글과 다르게 잰 만큼이다. 표가 1000이 되면 둘째 줄은 표가 아니라 첫 줄에 이어 1600에 오므로 300은 뜻이 없다.
     let mut sample = Sample::new();
     let own = table(&mut sample, &vec![vec![("가", vec![(0, 0)])]; 2]);
-    let sample = holding(sample, "", 0, own).stored_paragraph("", &[(0, 1600)]);
+    let sample = holding(sample, "", 0, own).stored_paragraph("나", &[(0, 2300)]);
     let mut layouter = sample.layouter();
+    assert_eq!(body(&layouter.layout(&sample.document, None)), [[(0, 0), (1, 2300)]]);
     let smaller = edit_control(&sample.document, 0, |own| {
         let table = own.table.as_mut().unwrap();
         table.rows = 1;
@@ -676,6 +707,40 @@ fn 표_밑의_줄까지는_들어가지_않아_넘어간_문단도_자리가_나
     assert_eq!(shown(&reopened(&sample, &shorter, &pages)), shown(&pages));
 }
 
+/// 나뉘지 않는 표 둘(저마다 `height`)이 달린 문단. 줄은 `top`에 적혀 있다.
+fn holding_two(mut sample: Sample, height: i32, top: i32) -> Sample {
+    let own = [0, 1].map(|_| {
+        let mut own = table(&mut sample, &[vec![("", vec![(0, 0)])]]);
+        let table = own.table.as_mut().unwrap();
+        (table.cells[0].height, table.page_break) = (HwpUnit(height), TableBreak::None);
+        own
+    });
+    sample.paragraph_with("나", vec![line(0, top)], |paragraph| {
+        for own in own {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+        }
+    })
+}
+
+#[test]
+fn 쌓인_표_둘이_들어가지_않아_넘어간_문단도_자리가_나면_돌아온다() {
+    // 앞의 네 줄이 6400을 쓴다. 표(2500)는 하나씩 보면 8900까지 들어가지만 둘을 쌓으면 11400이라 함께 새 쪽에 있다. 앞의 두 줄을 지우면 3200부터 표 둘이 8200까지, 줄이 9200까지 들어간다.
+    let mut sample = Sample::new();
+    for at in 0..4 {
+        sample = sample.stored_paragraph("가", &[(0, 1600 * at)]);
+    }
+    let sample = holding_two(sample, 2500, 5000);
+    let mut layouter = sample.layouter();
+    let pages = layouter.layout(&sample.document, None);
+    assert_eq!(tables(&pages), [vec![], vec![(4, 0), (4, 2500)]]);
+    let mut shorter = sample.document.clone();
+    Arc::make_mut(&mut shorter.sections[0]).paragraphs.drain(..2);
+    let pages = layouter.layout(&shorter, None);
+    assert_eq!(tables(&pages), [[(2, 3200), (2, 5700)]]);
+    assert_eq!(body(&pages), [[(0, 0), (1, 1600), (2, 8200)]]);
+    assert_eq!(shown(&reopened(&sample, &shorter, &pages)), shown(&pages));
+}
+
 #[test]
 fn 새_쪽에서_시작한_표의_바로_밑에_적힌_줄은_앞줄보다_아래여도_새_쪽이다() {
     // 앞의 세 줄이 4800을 쓴다. 표(4500)는 9300까지 들어가지만 그 밑의 줄은 들어가지 않는다. 줄은 4500에 적혀 있다. 이 쪽에서는 앞줄(3200)과 표 사이의 뜻 없는 자리이고, 표와 함께 새 쪽에서 시작하면 정확히 표의 밑이다.
@@ -731,24 +796,27 @@ fn 이어진_표의_밑에서_잰_차이는_앞줄보다_아래면_쓰지_않는
 #[test]
 fn 줄이_들어가지_않아_넘어갔던_표도_자리가_나면_앞_쪽에서_시작한다() {
     // 여섯 줄(9600)이 쪽을 채워 여덟 줄짜리 표가 달린 문단이 새 쪽에 있다. 앞의 세 줄을 지우면 4800부터 표의 다섯 줄이 들어가고 셋은 다음 쪽이며, 줄은 표의 나머지 밑(3000)이다. 넘어간 까닭은 줄이지 표가 아니었다.
-    let mut sample = Sample::new();
-    for at in 0..6 {
-        sample = sample.stored_paragraph("가", &[(0, 1600 * at)]);
+    for shape in [0, 1] {
+        let mut sample = with_widow_control();
+        for at in 0..6 {
+            sample = sample.stored_paragraph("가", &[(0, 1600 * at)]);
+        }
+        let own = table(&mut sample, &vec![vec![("가", vec![(0, 0)])]; 8]);
+        let mut sample = holding(sample, "나", 8000, own);
+        sample.document = edit(&sample.document, 6, |own| own.para_shape = ParaShapeId(shape));
+        let mut layouter = sample.layouter();
+        let pages = layouter.layout(&sample.document, None);
+        assert_eq!(
+            (lines_inside(&pages), body(&pages)[1].clone()),
+            (vec![0, 8], vec![(6, 8000)])
+        );
+        let mut shorter = sample.document.clone();
+        Arc::make_mut(&mut shorter.sections[0]).paragraphs.drain(..3);
+        let pages = layouter.layout(&shorter, None);
+        assert_eq!(lines_inside(&pages), [5, 3]);
+        assert_eq!(body(&pages)[1], [(3, 3000)]);
+        assert_eq!(shown(&reopened(&sample, &shorter, &pages)), shown(&pages));
     }
-    let own = table(&mut sample, &vec![vec![("가", vec![(0, 0)])]; 8]);
-    let sample = holding(sample, "나", 8000, own);
-    let mut layouter = sample.layouter();
-    let pages = layouter.layout(&sample.document, None);
-    assert_eq!(
-        (lines_inside(&pages), body(&pages)[1].clone()),
-        (vec![0, 8], vec![(6, 8000)])
-    );
-    let mut shorter = sample.document.clone();
-    Arc::make_mut(&mut shorter.sections[0]).paragraphs.drain(..3);
-    let pages = layouter.layout(&shorter, None);
-    assert_eq!(lines_inside(&pages), [5, 3]);
-    assert_eq!(body(&pages)[1], [(3, 3000)]);
-    assert_eq!(shown(&reopened(&sample, &shorter, &pages)), shown(&pages));
 }
 
 #[test]
@@ -922,4 +990,169 @@ fn 줄이_없는_단에서_넘어간_줄에는_배운_차이를_쓰지_않는다
     let pages = layouter.layout(&changed, None);
     assert_eq!(body(&pages)[1], [(6, 0)]);
     assert_eq!(shown(&reopened(&sample, &changed, &pages)), shown(&pages));
+}
+
+/// 배치가 갈리는 길을 고루 밟는 문서: 묶음 보호와 외톨이줄 보호, 쪽을 넘는 표, 어울림 그림, 쪽 아래에 붙인 표, 각주, 단 설정, 쪽 끝의 빈 줄. 모든 문단에 저장된 줄이 있다.
+fn varied(hide_empty_lines: bool, kind: ColumnKind) -> Sample {
+    let shape = |change: fn(&mut ParaShape)| {
+        let mut own = para_shape();
+        change(&mut own);
+        own
+    };
+    let shapes = vec![
+        para_shape(),
+        shape(|own| (own.keep_with_next, own.space_before) = (true, Measure::Length(HwpUnit(100)))),
+        shape(|own| own.widow_orphan = true),
+        shape(|own| own.keep_lines = true),
+    ];
+    let mut sample = Sample::with_shapes(vec![char_shape()], shapes);
+    let inside = |count: usize| -> Vec<Text> { (0..count).map(|at| ("가나", vec![(0, at as i32 * 1600)])).collect() };
+    let long = table(&mut sample, &[inside(9), inside(2)]);
+    let (first, second) = (table(&mut sample, &[inside(1)]), table(&mut sample, &[inside(2)]));
+    let (inline, pinned) = (tall(&mut sample, 3000), pinned_to_bottom(&mut sample, 2000, 0));
+    let mut note = table(&mut sample, &[inside(2)]);
+    (note.kind, note.table, note.frame) = (ControlKind::Note, None, None);
+    note.setting = Some(Setting::Note(NoteKind::Footnote));
+    let mut columns = beside(0, 0, 0);
+    (columns.kind, columns.frame) = (ControlKind::Columns, None);
+    columns.setting = Some(Setting::Columns(Columns {
+        count: 2,
+        kind,
+        ..Columns::default()
+    }));
+    let mut add = |shape: u32, text: &str, tops: &[(usize, i32)], held: Vec<Control>| {
+        let own = std::mem::replace(&mut sample, Sample::new());
+        let lines = tops.iter().map(|(start, top)| line(*start, *top)).collect();
+        sample = own.paragraph_with(text, lines, |paragraph| {
+            paragraph.para_shape = ParaShapeId(shape);
+            for held in held {
+                paragraph.insert_inline(0, Inline::Control(Arc::new(held)), None);
+            }
+        });
+    };
+    let three = [(0, 0), (10, 1600), (20, 3200)];
+    add(0, &hangul(25), &three, vec![]);
+    add(1, "가", &[(0, 4900)], vec![]);
+    add(2, &hangul(12), &[(0, 6500), (10, 8100)], vec![]);
+    add(0, "", &[(0, 9700)], vec![]);
+    add(0, "", &[(0, 9700)], vec![]);
+    add(3, &hangul(25), &three, vec![]);
+    add(0, "가", &[(0, 4200)], vec![long]);
+    add(0, "", &[(0, 5800)], vec![]);
+    add(2, "나", &[(0, 0)], vec![first, second]);
+    add(
+        0,
+        &hangul(20),
+        &[(0, 1600), (6, 3200), (12, 4800)],
+        vec![beside(0, 4000, 3000)],
+    );
+    add(1, "다", &[(0, 100)], vec![inline]);
+    add(3, "라", &[(0, 3700)], vec![note]);
+    add(0, "마", &[(0, 5300)], vec![pinned]);
+    add(0, &hangul(12), &[(0, 0), (4, 1600), (8, 3200)], vec![columns]);
+    add(0, "바", &[(0, 4800)], vec![]);
+    Arc::make_mut(&mut sample.document.sections[0]).setup.hide_empty_lines = hide_empty_lines;
+    sample
+}
+
+/// 깨진 줄로 문서를 열고, 고치지 않고 놓고, 고쳐 놓고, 화면이 부르는 것을 모두 불러 본다.
+fn survives(sample: &Sample, stored: StoredLayout) {
+    let mut layouter = Layouter::new(stored, fonts());
+    let changed = edit(&sample.document, 2, |own| {
+        own.insert_text(1, &hangul(10), None);
+    });
+    for document in [&sample.document, &changed] {
+        let pages = layouter.layout(document, None);
+        for (index, page) in pages.iter().enumerate() {
+            page.scene();
+            pages.hit(index, 5000.0, 5000.0);
+        }
+        let last = document.sections[0].paragraphs.len() - 1;
+        pages.areas(&(at(0, 0)..at(last, 1)));
+    }
+}
+
+#[test]
+fn 줄_정보가_깨진_파일로도_죽지_않는다() {
+    const ENDS: [i32; 6] = [i32::MIN, i32::MIN + 1, -1, 0, i32::MAX - 1, i32::MAX];
+    let set = |line: &mut Line, field: usize, value: i32| {
+        let own = [
+            &mut line.top,
+            &mut line.height,
+            &mut line.text_height,
+            &mut line.baseline,
+            &mut line.spacing,
+            &mut line.left,
+            &mut line.width,
+        ];
+        *own.into_iter().nth(field).unwrap() = HwpUnit(value);
+    };
+    for (hides, kind) in [(false, ColumnKind::Normal), (true, ColumnKind::Balanced)] {
+        let sample = varied(hides, kind);
+        let whole = sample.stored_layout();
+        survives(&sample, whole.clone());
+        let mut tokens: Vec<_> = whole.lines.keys().copied().collect();
+        tokens.sort_unstable_by_key(|token| format!("{token:?}"));
+        let with = |change: &dyn Fn(usize, &mut Vec<Line>)| {
+            let mut stored = whole.clone();
+            for (order, token) in tokens.iter().enumerate() {
+                let mut lines = whole.lines[token].to_vec();
+                change(order, &mut lines);
+                stored.lines.insert(*token, lines.into());
+            }
+            survives(&sample, stored);
+        };
+        // 값 하나를 문서 전체에서, 그리고 문단 하나에서만 끝 값과 음수로 바꾼다.
+        for (field, value) in (0..7).flat_map(|field| ENDS.map(|value| (field, value))) {
+            with(&|_, lines| lines.iter_mut().for_each(|line| set(line, field, value)));
+            // 문단 하나씩은 양 끝 값만 본다.
+            let alone = if matches!(value, i32::MIN | i32::MAX) {
+                tokens.len()
+            } else {
+                0
+            };
+            for only in 0..alone {
+                with(&|order, lines| {
+                    if order == only {
+                        lines.iter_mut().for_each(|line| set(line, field, value));
+                    }
+                });
+            }
+        }
+        // 줄이 하나도 없거나, 차례가 뒤집혔거나, 글보다 뒤에서 시작한다.
+        let broken: [fn(&mut Vec<Line>); 7] = [
+            Vec::clear,
+            |lines| lines.reverse(),
+            |lines| lines[1..].reverse(),
+            |lines| lines[1..].iter_mut().for_each(|line| line.start += 99),
+            |lines| lines.iter_mut().for_each(|line| line.start = 0),
+            |lines| lines.iter_mut().for_each(|line| line.start += 7),
+            |lines| lines[0].start = usize::MAX,
+        ];
+        for change in broken {
+            with(&|_, lines| change(lines));
+            for only in 0..tokens.len() {
+                with(&|order, lines| {
+                    if order == only {
+                        change(lines);
+                    }
+                });
+            }
+        }
+        // 여러 값이 함께 깨진 것. 같은 씨앗이라 늘 같은 문서다.
+        let seed = std::cell::Cell::new(1u64);
+        let roll = |count: usize| {
+            seed.set(seed.get().wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1));
+            (seed.get() >> 33) as usize % count
+        };
+        for _ in 0..200 {
+            with(&|_, lines| {
+                for line in lines {
+                    if roll(3) == 0 {
+                        set(line, roll(7), ENDS[roll(ENDS.len())]);
+                    }
+                }
+            });
+        }
+    }
 }

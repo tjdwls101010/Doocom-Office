@@ -1210,6 +1210,62 @@ fn 다단_문서의_미주는_단의_너비로_나뉜다() {
     assert_eq!(notes.collect::<Vec<_>>(), [0, 5]);
 }
 
+/// `text` 뒤에 `own`이 놓인 문단
+fn followed(text_before: &str, own: Control) -> Arc<Paragraph> {
+    let mut paragraph = text(text_before);
+    let changed = Arc::make_mut(&mut paragraph);
+    changed.insert_inline(changed.units().len(), Inline::Control(Arc::new(own)), None);
+    paragraph
+}
+
+fn endnote(words: &str) -> Control {
+    Control {
+        lists: vec![list(ListRole::Note, &[words])],
+        setting: Some(Setting::Note(NoteKind::Endnote)),
+        ..control(ControlKind::Note)
+    }
+}
+
+/// 미주의 줄마다의 (글, 본문 위 끝에서 잰 자리)
+fn endnotes(sample: &Sample, pages: &Pages) -> Vec<(String, i32)> {
+    let lines = pages.iter().flat_map(|page| {
+        let own = page.lines().iter();
+        own.map(|line| (line.path.clone(), page.top_of(line) as i32 - 2000))
+            .collect::<Vec<_>>()
+    });
+    let is_note = |(path, _): &(ParagraphPath, i32)| !path.is_body();
+    let own = lines.filter(is_note).filter_map(|(path, top)| {
+        let text = sample.document.paragraph(&path)?.plain_text();
+        text.starts_with("미주").then_some((text, top))
+    });
+    own.collect()
+}
+
+#[test]
+fn 표의_칸과_글상자에서_단_미주도_문서의_끝에_차례대로_놓인다() {
+    // 규칙 "칸과 글상자의 미주": 한글은 `endnote-01`에서 칸의 3번을 본문의 2번과 4번 사이에, `textbox-notes`에서 글상자의 2번을 본문의 1번 뒤에 놓는다.
+    let mut holder = table(&[&["칸"], &["칸"]], TableBreak::None, false);
+    holder.lists[0].paragraphs = vec![followed("칸", endnote("미주 둘"))];
+    holder.lists[1].paragraphs = vec![text("칸"), followed("칸", endnote("미주 셋"))];
+    let mut shape = picture(3000, 1000, TextWrap::TopAndBottom);
+    shape.lists = vec![List {
+        role: ListRole::TextBox,
+        paragraphs: vec![followed("상자", endnote("미주 넷"))],
+    }];
+    let sample = Sample::new();
+    let sample = holding(sample, "가", endnote("미주 하나"));
+    let sample = holding(sample, "", holder);
+    let sample = holding(sample, "", shape);
+    let sample = holding(sample, "나", endnote("미주 다섯"));
+    let notes = endnotes(&sample, &sample.layout());
+    let words: Vec<&str> = notes.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(words, ["미주 하나", "미주 둘", "미주 셋", "미주 넷", "미주 다섯"]);
+    // 칸에서 단 것이든 본문에서 단 것이든 줄 하나(1000)와 미주 사이의 간격만큼 떨어진다.
+    let between = sample.document.sections[0].setup.endnotes.between_notes.0;
+    let steps: Vec<i32> = notes.windows(2).map(|pair| pair[1].1 - pair[0].1).collect();
+    assert_eq!(steps, [1000 + between; 4]);
+}
+
 fn two_columns(kind: ColumnKind) -> Control {
     Control {
         setting: Some(Setting::Columns(Columns {
