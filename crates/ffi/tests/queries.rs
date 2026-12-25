@@ -441,11 +441,11 @@ fn 되돌릴_일의_이름과_바뀐_곳을_묻는다() {
     let answer = taken(unsafe { doocom_run(opened.session(), ops.as_ptr(), name.as_ptr()) });
     assert!(!answer.contains("error"), "{answer}");
     assert_eq!(names(&mut opened), (json!("진하게"), Value::Null));
-    assert_eq!(opened.ask("touched", &json!({})), json!([]));
+    assert_eq!(opened.ask("touched", &json!({ "pages": [0, 0] })), json!([]));
     assert!(doocom_undo(opened.session()));
     assert_eq!(names(&mut opened), (Value::Null, json!("진하게")));
     // 셋째 문단의 줄이 놓인 네모가 첫 쪽에 있다.
-    let touched = opened.ask("touched", &json!({}));
+    let touched = opened.ask("touched", &json!({ "pages": [0, 0] }));
     assert!(
         touched[0]["page"] == 0 && touched[0]["width"].as_f64().unwrap() > 0.0,
         "{touched}"

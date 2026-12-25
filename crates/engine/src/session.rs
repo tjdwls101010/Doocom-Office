@@ -75,15 +75,23 @@ pub struct Session {
 }
 
 /// 글도 칸도 제자리에 있는가. 고른 것의 자리가 그대로 맞는다.
-fn keeps_places(step: &Step) -> bool {
-    match step {
+fn keeps_places(steps: &[Step]) -> bool {
+    let stays = |step: &Step| match step {
         Step::Format { .. } | Step::NewLists { .. } => true,
         Step::Lists { places, .. } => {
             let mut own = places.iter().enumerate();
             own.all(|(index, place)| matches!(place, ListPlace::At { list, after: 0 } if *list == index))
         }
         _ => false,
-    }
+    };
+    // 표의 맨 끝에 줄을 더하면 옛 칸은 모두 제자리지만, 명령은 새 줄에 커서를 둔다.
+    let adds_cells = |step: &Step| match step {
+        Step::Lists { owner, .. } => steps
+            .iter()
+            .any(|own| matches!(own, Step::NewLists { owner: at, .. } if at == owner)),
+        _ => false,
+    };
+    steps.iter().all(|step| stays(step) && !adds_cells(step))
 }
 
 /// 명령이 아닌 고치기의, 되돌리기가 말할 이름
@@ -282,7 +290,7 @@ impl Session {
     /// 여러 명령으로 만든 변화를 되돌리기 한 번으로 받아들인다. `name`은 되돌리기가 말할 이름이다.
     pub(crate) fn adopt(&mut self, name: &str, draft: Draft, caret: Position, typed: Option<Typed>) {
         // 모양이나 칸의 크기만 바꿨으면 고른 것을 그대로 둔다. 굵게 한 뒤 이어서 크기를 바꾸려는 것이 보통이다.
-        let rewrites = !draft.steps.iter().all(keeps_places);
+        let rewrites = !keeps_places(&draft.steps);
         if draft.document != self.document {
             let before = self.moment();
             self.document = draft.document;
@@ -377,24 +385,28 @@ impl Session {
         own.map(|path| Address::of(&self.document, path)).collect()
     }
 
-    /// `touched`의 문단들과 거기 달린 표와 그림이 놓인 네모들. 쪽의 차례다.
-    pub fn touched_areas(&mut self) -> Vec<Area> {
+    /// `touched`의 문단들과 거기 달린 표와 그림이 놓인 네모들. 문서 전체를 바꿨으면 수천이므로, 보고 있는 쪽들(`shown`)에 있으면 그 쪽들의 것만, 없으면 커서가 있는 쪽의 것, 그것도 없으면 처음 나오는 쪽의 것만 준다.
+    pub fn touched_areas(&mut self, shown: Range<usize>) -> Vec<Area> {
         let own: HashSet<ParagraphPath> = self.touched.iter().cloned().collect();
         if own.is_empty() {
             return vec![];
         }
-        let found = self.pages().areas_of(&own);
+        let mut found = self.pages().areas_of(&own);
         // 고치는 중인 머리말의 줄은 본문의 배치에 없다.
         if found.is_empty() {
-            self.active_pages().areas_of(&own)
-        } else {
-            found
+            found = self.active_pages().areas_of(&own);
         }
+        let caret = self.caret_place().map(|own| own.page);
+        let on = |page: usize| page..page + 1;
+        let first = found.first().map(|own| on(own.page));
+        let choices = [Some(shown), caret.map(on), first].into_iter().flatten();
+        let mut choices = choices.filter(|pages| found.iter().any(|own| pages.contains(&own.page)));
+        let chosen = choices.next().unwrap_or_default();
+        found.retain(|own| chosen.contains(&own.page));
+        found
     }
 
     fn restore(&mut self, moment: Option<Moment>) -> bool {
-        /// 문서 전체의 모양을 바꾼 것이면 바뀐 곳이 수천이다. 보여 줄 곳을 정하는 데는 앞의 것이면 된다.
-        const MOST: usize = 200;
         let Some(moment) = moment else { return false };
         let before = std::mem::replace(&mut self.document, moment.document);
         self.place_caret(moment.caret);
@@ -403,8 +415,7 @@ impl Session {
         self.picked = moment.picked;
         self.pages = None;
         let changes = compare::changes(&before, &self.document);
-        let shown = changes.iter().flat_map(|own| own.after.shown(&self.document));
-        self.touched = shown.take(MOST).collect();
+        self.touched = changes.into_iter().flat_map(|own| own.after.shown()).collect();
         true
     }
 
@@ -550,14 +561,19 @@ impl Session {
     }
 
     pub fn delete_backward(&mut self) -> Result<(), CommandError> {
-        self.delete_toward(Motion::Left)
+        self.delete_toward(Motion::Left, None)
+    }
+
+    /// 고른 것을 지운다. `name`은 되돌리기가 말할 이름이다.
+    pub(crate) fn delete_named(&mut self, name: &str) -> Result<(), CommandError> {
+        self.delete_toward(Motion::Left, Some(name))
     }
 
     pub fn delete_forward(&mut self) -> Result<(), CommandError> {
-        self.delete_toward(Motion::Right)
+        self.delete_toward(Motion::Right, None)
     }
 
-    fn delete_toward(&mut self, motion: Motion) -> Result<(), CommandError> {
+    fn delete_toward(&mut self, motion: Motion, name: Option<&str>) -> Result<(), CommandError> {
         self.commit_composing();
         let command = match self.selected() {
             Selected::Object { object } => Some(("object.delete", json!({ "object": object }))),
@@ -565,7 +581,7 @@ impl Session {
             Selected::Caret { .. } | Selected::Text { .. } => None,
         };
         if let Some((id, params)) = command {
-            return self.run(id, params).map(|_| ());
+            return self.run_named(id, params, name).map(|_| ());
         }
         if self.selection().is_none() {
             let other = self.target(motion);
@@ -582,7 +598,7 @@ impl Session {
         if let (true, Some(own)) = (self.sections_selected().is_empty(), self.selection()) {
             return self.remove_breaks(own);
         }
-        let result = self.edit_at_caret(DELETING, "", None);
+        let result = self.edit_at_caret(name.unwrap_or(DELETING), "", None);
         if result.is_err() {
             self.anchor = self.caret.clone();
         }

@@ -229,7 +229,7 @@ impl Session {
     pub fn cut(&mut self) -> Result<Option<Clip>, CommandError> {
         let own = self.copy();
         if own.is_some() {
-            self.delete_backward()?;
+            self.delete_named("오려 두기")?;
         }
         Ok(own)
     }

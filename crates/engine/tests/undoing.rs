@@ -191,18 +191,18 @@ fn 바뀐_곳이_놓인_네모를_준다() {
         ("<hp:t>다</hp:t>", &[(0, 3200)]),
     ]);
     let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
-    assert!(session.touched_areas().is_empty());
+    assert!(session.touched_areas(0..1).is_empty());
     run(&mut session, "text.insert", json!({ "at": "s1/p2@1", "text": "라마" }));
     session.undo();
     // 여백 1000에 본문이 2000에서 시작하고 줄마다 1600이다.
     let own: Vec<_> = session
-        .touched_areas()
+        .touched_areas(0..1)
         .iter()
         .map(|own| (own.page, own.x, own.top, own.width, own.height))
         .collect();
     assert_eq!(own, [(0, 1000.0, 3600.0, 1000.0, 1000.0)]);
     session.redo();
-    assert_eq!(session.touched_areas()[0].width, 3000.0);
+    assert_eq!(session.touched_areas(0..1)[0].width, 3000.0);
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn 표를_바꾼_것은_표의_네모까지_준다() {
         json!({ "table": "s1/p4/t1", "row": 2, "side": "below" }),
     );
     session.undo();
-    let areas = session.touched_areas();
+    let areas = session.touched_areas(0..1);
     let page = areas.first().unwrap().page;
     let table = session
         .geometry(page)
@@ -260,4 +260,133 @@ fn 칸에_붙인_것을_되돌리고_다시_붙이면_같은_칸에_들어간다
     session.undo();
     paste(&mut session);
     assert!(*session.document() == once);
+}
+
+/// 캡션이 없는 2×2 표 하나. 줄을 끝에 더하면 옛 칸의 순번이 모두 그대로다.
+fn plain_table() -> Session {
+    let mut session = Session::from_bytes(&hwpx(&[("<hp:t>가</hp:t>", &[])]), fonts()).unwrap();
+    run(
+        &mut session,
+        "table.create",
+        json!({ "at": "s1/p1", "rows": 2, "columns": 2, "text": [["a", "b"], ["c", "d"]] }),
+    );
+    session
+}
+
+#[test]
+fn 표의_끝에_줄을_더하면_커서가_새_줄에_있고_이어_친_글이_옛_칸을_지우지_않는다() {
+    let mut session = plain_table();
+    let table: doocom_engine::ObjectAddress = "s1/p1/t1".to_owned().try_into().unwrap();
+    let texts = |session: &Session| -> Vec<String> {
+        let own = session.document().every_paragraph();
+        own.map(|(_, own)| own.plain_text())
+            .filter(|own| !own.is_empty())
+            .collect()
+    };
+    for picks in [true, false] {
+        if picks {
+            session
+                .select_cells(&table, Some("r2c1".to_owned().try_into().unwrap()))
+                .unwrap();
+        }
+        run(
+            &mut session,
+            "table.insert_rows",
+            json!({ "table": "s1/p1/t1", "row": 2, "side": "below" }),
+        );
+        for again in [false, true] {
+            if again {
+                session.undo();
+                session.redo();
+            }
+            assert!(
+                matches!(session.selected(), Selected::Caret { ref at } if at.to_string().starts_with("s1/p1/t1/r3c")),
+                "{:?}",
+                session.selected()
+            );
+        }
+        session.type_text("X", seconds(9)).unwrap();
+        assert!(
+            ["a", "b", "c", "d", "X"]
+                .iter()
+                .all(|own| texts(&session).iter().any(|text| text == own)),
+            "{:?}",
+            texts(&session)
+        );
+        session.undo();
+        session.undo();
+    }
+}
+
+#[test]
+fn 안내문을_고친_뒤에_친_글은_누름틀을_채운다() {
+    let mut session = workshop_with_fields();
+    run(
+        &mut session,
+        "field.format",
+        json!({ "field": { "at": "s1/p8@3" }, "set": { "guide": "새 안내" } }),
+    );
+    session.type_text("홍", seconds(1)).unwrap();
+    let own = serde_json::to_value(session.fields(None, 100, None).unwrap()).unwrap();
+    assert_eq!(
+        (&own["fields"][0]["text"], &own["fields"][0]["filled"]),
+        (&json!("홍"), &json!(true))
+    );
+}
+
+#[test]
+fn 구역을_나눈_것을_되돌리면_뒤_구역은_바뀐_곳이_아니다() {
+    let mut session = workshop();
+    for at in ["s1/p5", "s1/p3"] {
+        run(&mut session, "section.split", json!({ "at": at }));
+    }
+    run(&mut session, "section.split", json!({ "at": "s1/p2" }));
+    session.undo();
+    let own = touched(&session);
+    assert!(
+        !own.is_empty() && own.iter().all(|own| ["s1/p1", "s1/p2"].contains(&&own[..])),
+        "{own:?}"
+    );
+    session.redo();
+    let own = touched(&session);
+    assert!(
+        own.iter().all(|own| own.starts_with("s1/") || own.starts_with("s2/")),
+        "{own:?}"
+    );
+}
+
+#[test]
+fn 오려_두기는_지우기가_아니라_오려_두기다() {
+    let mut session = workshop();
+    pick(&mut session, "r2c1:r2c2");
+    session.cut().unwrap();
+    assert_eq!(session.undo_name(), Some("오려 두기"));
+    session.delete_backward().unwrap();
+    session.undo();
+    session
+        .select_object(&"s1/p5/o1".to_owned().try_into().unwrap())
+        .unwrap();
+    session.cut().unwrap();
+    assert_eq!(session.undo_name(), Some("오려 두기"));
+}
+
+#[test]
+fn 바뀐_곳이_많으면_보고_있는_쪽의_것을_준다() {
+    let text = "가\n".repeat(400);
+    let mut session = Session::from_bytes(&hwpx(&[("<hp:t>가</hp:t>", &[])]), fonts()).unwrap();
+    run(&mut session, "text.insert", json!({ "at": "s1/p1", "text": text }));
+    run(
+        &mut session,
+        "char.format",
+        json!({ "from": "s1/p1", "to": "s1/p400", "set": { "bold": true } }),
+    );
+    session.undo();
+    let pages = |own: Vec<doocom_layout::Area>| {
+        own.iter()
+            .map(|own| own.page)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(pages(session.touched_areas(40..42)), [40, 41].into());
+    // 보는 쪽에 없으면 한 쪽의 것만이다.
+    assert_eq!(pages(session.touched_areas(5000..5001)).len(), 1);
 }

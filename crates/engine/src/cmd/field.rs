@@ -346,6 +346,7 @@ impl Command for Format {
             }
             return Ok(start);
         }
+        let mut caret = start.clone();
         if let Some(mut click) = click {
             if let Some(guide) = &set.guide {
                 click.guide = one_line("guide", guide)?;
@@ -359,7 +360,8 @@ impl Command for Format {
                     ..start.clone()
                 };
                 if context.draft.blank_at(&inside).is_some() {
-                    context.draft.show_guide(&start, &click.guide, None);
+                    // 이어서 치는 글이 누름틀을 채운다. 앞에 서면 누름틀 밖에 들어간다.
+                    caret = context.draft.show_guide(&start, &click.guide, None);
                 }
             }
             click.memo = set.memo.as_deref().map_or(click.memo, storable);
@@ -375,7 +377,7 @@ impl Command for Format {
         if let Some(name) = name {
             rename(context, &own, name);
         }
-        Ok(start)
+        Ok(caret)
     }
 }
 

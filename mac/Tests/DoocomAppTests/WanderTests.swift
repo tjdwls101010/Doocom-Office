@@ -537,7 +537,7 @@ private final class Walker: PageViewDelegate {
             // 쪽보다 큰 표는 종이 밖으로 넘친다.
             guard view.pageFrames[caret.page].intersects(view.viewRect(caret).insetBy(dx: -1, dy: -1)) else { break }
             // 되돌린 뒤에는 커서 대신 바뀐 곳이 보이면 된다.
-            let shown = ([caret] + session.touched).contains { view.visibleRect.intersects(view.viewRect($0).insetBy(dx: -1, dy: -1)) }
+            let shown = ([caret] + session.touched(near: 0...session.pageCount)).contains { view.visibleRect.intersects(view.viewRect($0).insetBy(dx: -1, dy: -1)) }
             if !shown, view.viewRect(caret).minX < view.bounds.maxX { throw Fault(kind: "커서가 화면 밖이다", detail: "\(place) \(view.viewRect(caret)) \(view.visibleRect)") }
         default: break
         }

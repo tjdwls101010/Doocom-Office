@@ -1,7 +1,7 @@
 //! 두 문서를 견주어 바뀐 문단을 찾는다. 고치지 않은 문단은 두 문서가 나누어 갖고 있어(`Arc`), 긴 문서도 가리키는 곳만 견주면 된다.
 
 use doocom_model::{
-    document::Document,
+    document::{Document, Section},
     paragraph::{Control, Paragraph},
     position::{ParagraphPath, Position},
 };
@@ -10,116 +10,122 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 /// 이어진 문단들이 바뀐 곳 하나. 두 문서에서의 자리를 짝지어 준다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
-    /// 앞 문서에서의 문단들. 새로 생긴 것이면 비어 있고, 처음의 번호가 그 앞에 생긴 자리다.
     pub before: Span,
-    /// 뒤 문서에서의 문단들. 지운 것이면 비어 있고, 처음의 번호가 지운 자리의 다음 문단이다.
     pub after: Span,
 }
 
-/// 한 목록(구역의 본문, 표의 칸, 글상자 …) 안에 이어진 문단들
+/// 한 문서에서의 이어진 문단들
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span {
-    /// 목록의 첫 문단
-    pub list: ParagraphPath,
-    pub range: Range<usize>,
+    pub paragraphs: Vec<ParagraphPath>,
+    /// 이 문서에 그 문단이 없으면(새로 생겼거나 지웠다), 그 자리의 이웃. 앞뒤에 아무 문단도 없으면 `None`이다.
+    pub beside: Option<ParagraphPath>,
 }
 
 impl Span {
-    /// 이 자리를 보일 때 볼 문단들. 비어 있으면 그 자리의 이웃이다.
-    pub fn shown(&self, document: &Document) -> Vec<ParagraphPath> {
-        let exists = |index: &usize| document.paragraph(&self.list.with_index(*index)).is_some();
-        let own: Vec<ParagraphPath> = self.range.clone().map(|index| self.list.with_index(index)).collect();
-        if !own.is_empty() {
-            return own;
-        }
-        let beside = [Some(self.range.start), self.range.start.checked_sub(1)];
-        let beside = beside.into_iter().flatten().find(exists);
-        beside.map(|index| self.list.with_index(index)).into_iter().collect()
+    /// 이 자리를 보일 때 볼 문단들
+    pub fn shown(self) -> impl Iterator<Item = ParagraphPath> {
+        self.paragraphs.into_iter().chain(self.beside)
     }
 }
 
 /// `before`에서 `after`로 가며 바뀐 곳들. 문서에 나오는 차례다. 표의 칸 하나가 바뀌었으면 표가 놓인 문단이 아니라 그 칸의 문단을 준다.
 pub fn changes(before: &Document, after: &Document) -> Vec<Change> {
-    let mut out = vec![];
-    // 구역의 수가 다르면 문단을 구역마다 짝지을 수 없다. 앞에서부터 같은 구역들과 뒤에서부터 같은 구역들을 빼고 견준다.
+    // 구역을 나누거나 이으면 뒤 구역의 번호가 밀린다. 앞뒤의 같은 구역들을 빼고 남은 것의 문단을 한 줄로 이어 견준다.
     let (old, new) = (&before.sections, &after.sections);
-    for index in 0..old.len().max(new.len()) {
-        let list = ParagraphPath::body(index, 0);
-        let own = |sections: &[Arc<doocom_model::document::Section>]| sections.get(index).cloned();
-        match (own(old), own(new)) {
-            (Some(a), Some(b)) if Arc::ptr_eq(&a, &b) => {}
-            (a, b) => {
-                let empty: &[Arc<Paragraph>] = &[];
-                compare(
-                    (&list, a.as_deref().map_or(empty, |own| &own.paragraphs)),
-                    (&list, b.as_deref().map_or(empty, |own| &own.paragraphs)),
-                    &mut out,
-                );
-            }
-        }
-    }
+    let head = shared(old.iter().zip(new));
+    let rest = old.len().min(new.len()) - head;
+    let tail = shared(old.iter().rev().zip(new.iter().rev()).take(rest));
+    let mut out = vec![];
+    let middle = |sections: &'_ [Arc<Section>]| head..sections.len() - tail;
+    compare(&List::body(old, middle(old)), &List::body(new, middle(new)), &mut out);
     out
 }
 
-type List<'a> = (&'a ParagraphPath, &'a [Arc<Paragraph>]);
+/// 앞에서부터 나누어 가진 것의 수
+fn shared<'a, T: 'a>(pairs: impl Iterator<Item = (&'a Arc<T>, &'a Arc<T>)>) -> usize {
+    pairs.take_while(|(a, b)| Arc::ptr_eq(a, b)).count()
+}
 
-fn compare((old_list, old): List<'_>, (new_list, new): List<'_>, out: &mut Vec<Change>) {
-    let is_same = |a: &Arc<Paragraph>, b: &Arc<Paragraph>| Arc::ptr_eq(a, b) || a == b;
-    let head = old.iter().zip(new).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
-    let rest = old.len().min(new.len()) - head;
-    let tail = old
-        .iter()
-        .rev()
-        .zip(new.iter().rev())
-        .take(rest)
-        .take_while(|(a, b)| Arc::ptr_eq(a, b))
-        .count();
-    let (old_end, new_end) = (old.len() - tail, new.len() - tail);
-    let mut tell = |a: Range<usize>, b: Range<usize>| {
-        // 수가 같으면 하나씩 짝이다. 안이 바뀐 것이면 바뀐 칸까지 들어간다.
-        if a.len() == b.len() {
-            for (a, b) in a.zip(b).filter(|(a, b)| !is_same(&old[*a], &new[*b])) {
-                let (old_path, new_path) = (old_list.with_index(a), new_list.with_index(b));
-                if !inside((&old_path, &old[a]), (&new_path, &new[b]), out) {
-                    out.push(Change {
-                        before: Span {
-                            list: old_list.clone(),
-                            range: a..a + 1,
-                        },
-                        after: Span {
-                            list: new_list.clone(),
-                            range: b..b + 1,
-                        },
-                    });
-                }
-            }
-        } else {
+/// 견줄 문단들
+struct List<'a> {
+    paragraphs: Vec<&'a Arc<Paragraph>>,
+    /// 이어진 목록마다, 그 첫 문단이 `paragraphs`의 몇 번째이고 문서의 어디인가
+    parts: Vec<(usize, ParagraphPath)>,
+}
+
+impl<'a> List<'a> {
+    fn body(sections: &'a [Arc<Section>], range: Range<usize>) -> Self {
+        let (mut paragraphs, mut parts) = (vec![], vec![]);
+        for (index, own) in sections.iter().enumerate().take(range.end).skip(range.start) {
+            parts.push((paragraphs.len(), ParagraphPath::body(index, 0)));
+            paragraphs.extend(&own.paragraphs);
+        }
+        List { paragraphs, parts }
+    }
+
+    fn inside(owner: &Position, list: usize, paragraphs: &'a [Arc<Paragraph>]) -> Self {
+        List {
+            paragraphs: paragraphs.iter().collect(),
+            parts: vec![(0, ParagraphPath::inside(owner, list, 0))],
+        }
+    }
+
+    fn path(&self, index: usize) -> ParagraphPath {
+        let part = self.parts.partition_point(|(start, _)| *start <= index) - 1;
+        let (start, first) = &self.parts[part];
+        first.with_index(index - start)
+    }
+
+    fn span(&self, range: Range<usize>) -> Span {
+        let is_empty = range.is_empty();
+        let beside = [Some(range.start), range.start.checked_sub(1)];
+        let beside = beside.into_iter().flatten().find(|own| *own < self.paragraphs.len());
+        Span {
+            beside: beside.filter(|_| is_empty).map(|own| self.path(own)),
+            paragraphs: range.map(|own| self.path(own)).collect(),
+        }
+    }
+}
+
+fn compare(old: &List<'_>, new: &List<'_>, out: &mut Vec<Change>) {
+    let (a, b) = (&old.paragraphs, &new.paragraphs);
+    let head = shared(a.iter().copied().zip(b.iter().copied()));
+    let rest = a.len().min(b.len()) - head;
+    let tail = shared(a.iter().rev().copied().zip(b.iter().rev().copied()).take(rest));
+    let (old_end, new_end) = (a.len() - tail, b.len() - tail);
+    let mut tell = |before: Range<usize>, after: Range<usize>| {
+        if before.len() != after.len() {
             out.push(Change {
-                before: Span {
-                    list: old_list.clone(),
-                    range: a,
-                },
-                after: Span {
-                    list: new_list.clone(),
-                    range: b,
-                },
+                before: old.span(before),
+                after: new.span(after),
             });
+            return;
+        }
+        // 수가 같으면 하나씩 짝이다. 안이 바뀐 것이면 바뀐 칸까지 들어간다.
+        for (at, to) in before.zip(after).filter(|(at, to)| a[*at] != b[*to]) {
+            if !inside((&old.path(at), a[at]), (&new.path(to), b[to]), out) {
+                out.push(Change {
+                    before: old.span(at..at + 1),
+                    after: new.span(to..to + 1),
+                });
+            }
         }
     };
     // 가운데에서도 나누어 가진 문단은 바뀌지 않은 것이다. 그것들을 말뚝으로 삼아 사이만 견준다.
-    let places: HashMap<*const Paragraph, usize> = (head..new_end).map(|at| (Arc::as_ptr(&new[at]), at)).collect();
-    let (mut a, mut b) = (head, head);
-    for (at, own) in old.iter().enumerate().take(old_end).skip(head) {
-        let Some(&to) = places.get(&Arc::as_ptr(own)).filter(|to| **to >= b) else {
+    let places: HashMap<*const Paragraph, usize> = (head..new_end).map(|at| (Arc::as_ptr(b[at]), at)).collect();
+    let (mut from, mut to) = (head, head);
+    for (at, own) in a.iter().enumerate().take(old_end).skip(head) {
+        let Some(&place) = places.get(&Arc::as_ptr(own)).filter(|place| **place >= to) else {
             continue;
         };
-        if a < at || b < to {
-            tell(a..at, b..to);
+        if from < at || to < place {
+            tell(from..at, to..place);
         }
-        (a, b) = (at + 1, to + 1);
+        (from, to) = (at + 1, place + 1);
     }
-    if a < old_end || b < new_end {
-        tell(a..old_end, b..new_end);
+    if from < old_end || to < new_end {
+        tell(from..old_end, to..new_end);
     }
 }
 
@@ -139,11 +145,8 @@ fn inside(
         }
         own
     };
-    let lists = |own: &Control| own.lists.len();
-    let same_shape = old
-        .controls()
-        .map(|(at, own)| (at, lists(own)))
-        .eq(new.controls().map(|(at, own)| (at, lists(own))));
+    let lists = |(at, own): (usize, &Arc<Control>)| (at, own.lists.len());
+    let same_shape = old.controls().map(lists).eq(new.controls().map(lists));
     if !same_shape || hollow(old) != hollow(new) {
         return false;
     }
@@ -152,20 +155,14 @@ fn inside(
         if Arc::ptr_eq(a, b) {
             continue;
         }
+        let owner = |path: &ParagraphPath| Position {
+            path: path.clone(),
+            offset,
+        };
         for (list, (a, b)) in a.lists.iter().zip(&b.lists).enumerate() {
-            let first = |path: &ParagraphPath| {
-                ParagraphPath::inside(
-                    &Position {
-                        path: path.clone(),
-                        offset,
-                    },
-                    list,
-                    0,
-                )
-            };
             compare(
-                (&first(old_path), &a.paragraphs),
-                (&first(new_path), &b.paragraphs),
+                &List::inside(&owner(old_path), list, &a.paragraphs),
+                &List::inside(&owner(new_path), list, &b.paragraphs),
                 out,
             );
         }

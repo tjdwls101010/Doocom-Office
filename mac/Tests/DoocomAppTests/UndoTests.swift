@@ -95,8 +95,18 @@ struct UndoTests {
         _ = show(bench.page.pageFrames[2].minY, bench)
         bench.page.undo(nil)
         #expect(bench.page.visiblePages.contains(0))
-        #expect(bench.session.touched.contains { bench.page.viewRect($0).intersects(bench.page.visibleRect) })
-        #expect(!bench.session.touched.isEmpty)
+        #expect(bench.session.touched(near: 0...0).contains { bench.page.viewRect($0).intersects(bench.page.visibleRect) })
+    }
+
+    @Test("문서 전체를 바꾼 것이나 용지를 되돌려도 보던 쪽에 머문다", arguments: [("char.format", ["from": "s1/p1", "to": "s1/p173", "set": ["bold": true]]), ("page.setup", ["at": "s1/p1", "set": ["left": "40mm"]])] as [(String, [String: JSONValue])])
+    func staysOnPage(command: String, params: [String: JSONValue]) throws {
+        let bench = try long(.caret("s1/p1@0"))
+        try bench.session.run([EngineOperation(command, params)])
+        bench.page.refresh(contentChanged: true)
+        try #require(bench.page.pageFrames.count > 3)
+        let shown = show(bench.page.pageFrames[2].minY + 100, bench)
+        bench.page.undo(nil)
+        #expect(bench.page.visibleRect.minY == shown.minY)
     }
 
     @Test("화살표로 옮기면 멀리 있는 커서가 아니라 고른 개체를 따라간다")

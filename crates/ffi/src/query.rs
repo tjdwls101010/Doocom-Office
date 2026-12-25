@@ -76,7 +76,14 @@ fn ask(session: &mut Session, name: &str, params: Value) -> Result<Value, String
                 own.y * 100.0
             )))
         }
-        "touched" => Ok(session.touched_areas().iter().map(area).collect()),
+        "touched" => {
+            let (from, to) = read::<Shown>(params)?.pages;
+            Ok(session
+                .touched_areas(from..to.saturating_add(1))
+                .iter()
+                .map(area)
+                .collect())
+        }
         "repeated" => Ok(repeated(session, &read(params)?)),
         "drawn_font" => Ok(drawn_font(session, &read(params)?)),
         _ => session.query(name, params).map_err(|error| error.to_string()),
