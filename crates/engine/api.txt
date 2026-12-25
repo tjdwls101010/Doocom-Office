@@ -51,6 +51,7 @@ fn Session::export_text
 fn Session::fields
 fn Session::find
 fn Session::find_next
+fn Session::follow
 fn Session::fonts
 fn Session::fonts_in_use
 fn Session::format

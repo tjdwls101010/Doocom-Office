@@ -90,6 +90,21 @@ final class HancomDocument: NSDocument {
         }
     }
 
+    /// 다시 읽으면 세션이 새것이다. 창은 세션 하나에 묶여 있으므로 함께 새로 만든다.
+    override func revert(toContentsOf url: URL, ofType typeName: String) throws {
+        try super.revert(toContentsOf: url, ofType: typeName)
+        let old = windowControllers
+        guard !old.isEmpty else { return }
+        makeWindowControllers()
+        for own in old {
+            let wasShown = own.window?.isVisible == true
+            removeWindowController(own)
+            own.window?.orderOut(nil)
+            if wasShown { showWindows() }
+        }
+        recovery?.discard()
+    }
+
     /// 암호 문서면 열릴 때까지 암호를 묻는다. 취소하면 열지 않는다.
     private static func unlocking(_ name: String, _ open: (_ password: String?) throws -> EngineSession) throws -> EngineSession {
         var password: String?
@@ -131,6 +146,8 @@ final class HancomDocument: NSDocument {
         guard let session else { return completionHandler(CocoaError(.fileWriteUnknown)) }
         // 처음 저장하는 새 문서는 저장할 곳을 엔진도 모른다.
         let target = operation == .saveOperation && fileURL == url ? nil : url
+        // 열어 둔 파일을 옮기거나 이름을 바꾸면 AppKit은 `fileURL`을 바꾸지만 엔진은 연 자리를 기억한다. 옛 자리에 쓰면 옮긴 파일은 옛 내용으로 남는다.
+        if target == nil { session.follow(url) }
         do {
             var result = try session.save(to: target)
             if case .wouldLose(let reason) = result {

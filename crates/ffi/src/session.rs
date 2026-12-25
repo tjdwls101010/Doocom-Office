@@ -179,10 +179,31 @@ fn characters(paragraphs: &[Arc<Paragraph>]) -> usize {
     paragraphs.iter().map(own).sum()
 }
 
+/// 저장하지 않은 것이 있는가. `doocom_state`와 달리 쪽을 만들지 않아, 배치가 실패하는 문서에서도 답한다. 모르면 참이다: 고친 문서를 깨끗하다고 하면 묻지 않고 닫히고 복구본도 지워진다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_is_modified(session: &DoocomSession) -> bool {
+    guard(true, || session.session.is_modified())
+}
+
 /// 되돌릴 일이 생길 때마다 달라지는 수
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_recorded(session: &DoocomSession) -> u64 {
     guard(0, || session.session.recorded())
+}
+
+/// 연 파일이 `path`로 옮겨졌다. 이후 `doocom_save`에 null을 주면 거기에 저장한다.
+///
+/// # Safety
+/// `path`는 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_follow(session: &mut DoocomSession, path: *const c_char) {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let path = unsafe { take(path) };
+    guard((), || {
+        if let Ok(Some(path)) = path {
+            session.session.follow(Path::new(path));
+        }
+    });
 }
 
 /// 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters", "editable"}`. 글자 수는 문서 정보처럼 표, 글상자, 주석의 글까지 세고, 배포용 문서면 `editable`이 거짓이다.

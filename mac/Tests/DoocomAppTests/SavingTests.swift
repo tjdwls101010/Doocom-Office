@@ -49,6 +49,40 @@ struct SavingTests {
         document.close()
     }
 
+    /// 열어 둔 파일의 이름을 바꾸거나 옮기면 AppKit이 `fileURL`을 따라 바꾼다. 저장도 따라가야 한다. 옛 자리에 쓰면 옮긴 파일은 옛 내용으로 남고, 사용자는 저장된 줄 안다.
+    @Test func 열어_둔_파일을_옮기면_옮긴_파일에_저장한다() throws {
+        let (document, url) = try open()
+        let moved = url.deletingLastPathComponent().appending(path: "보고서_최종.hwpx")
+        let before = try Data(contentsOf: url)
+        try FileManager.default.moveItem(at: url, to: moved)
+        document.fileURL = moved
+        try type("새 글", in: document)
+        #expect(save(document, to: moved, .saveOperation) == nil)
+        #expect(!FileManager.default.fileExists(atPath: url.path), "옛 자리에 파일이 다시 생겼다")
+        #expect(try Data(contentsOf: moved) != before)
+        #expect(try EngineSession(opening: moved).paragraphText.contains("새 글"))
+        // 옮긴 뒤에 다른 프로그램이 그 파일을 바꿨으면 덮지 않는다.
+        try before.write(to: moved)
+        try type("또", in: document)
+        #expect(save(document, to: moved, .saveOperation) != nil)
+        #expect(try Data(contentsOf: moved) == before)
+        document.close()
+    }
+
+    /// 밖에서 바뀐 파일을 AppKit이 다시 읽으면(복귀) 문서는 새 세션을 갖는다. 창이 옛 세션을 계속 고치면 저장은 화면에 없는 것을 적는다.
+    @Test func 다시_읽으면_창도_새_내용을_보인다() throws {
+        let (document, url) = try open()
+        try type("버릴 글", in: document)
+        try document.revert(toContentsOf: url, ofType: "한글 문서")
+        #expect(document.windowControllers.count == 1)
+        #expect(try window(document).session === document.session)
+        try type("새 글", in: document)
+        #expect(save(document, to: url, .saveOperation) == nil)
+        let text = try EngineSession(opening: url).paragraphText
+        #expect(text.contains("새 글") && !text.contains("버릴 글"), "\(text)")
+        document.close()
+    }
+
     @Test(arguments: ["hwpx", "hwp"]) func 새_문서를_만들어_저장하고_다시_연다(format: String) throws {
         let document = try HancomDocument(newDocument: format, setup: StartView.Template.landscape.setup)
         document.makeWindowControllers()
