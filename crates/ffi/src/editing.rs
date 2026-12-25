@@ -2,7 +2,7 @@ use crate::{
     boundary::{error_text, guard, take},
     session::DoocomSession,
 };
-use doocom_engine::Motion;
+use doocom_engine::{CellRange, Motion, ObjectAddress};
 use doocom_model::position::Position;
 use std::{ffi::c_char, time::Duration};
 
@@ -176,4 +176,62 @@ pub extern "C" fn doocom_select_in_paragraph(session: &mut DoocomSession, start:
         );
         session.session.move_to(Position { path, offset: end }, true);
     });
+}
+
+/// 고른 글 없이 글자 모양을 바꾼다. 커서를 옮기기 전에 이어서 치는 글이 이 모양을 갖는다. `set`은 `char.format`의 `set`과 같은 JSON이다. 성공이면 null, 실패면 이유
+///
+/// # Safety
+/// `set`은 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_set_typing_format(session: &mut DoocomSession, set: *const c_char) -> *mut c_char {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let set = unsafe { take(set) };
+    error_text(guard(internal(), || {
+        let set = serde_json::from_str(set?.unwrap_or_default()).map_err(|error| error.to_string())?;
+        session
+            .session
+            .set_typing_format(set)
+            .map_err(|error| error.to_string())
+    }))
+}
+
+/// 쪽 위의 한 점을 눌러 그림이나 도형을 고른다. 글상자는 테두리를 눌러야 고른다. 고른 것이 없으면 거짓이고, 그때는 `doocom_move_to_point`로 커서를 옮긴다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_select_object_at(session: &mut DoocomSession, page: usize, x: f64, y: f64) -> bool {
+    guard(false, || session.session.select_object_at(page, x * 100.0, y * 100.0))
+}
+
+/// F5. 셀 블록이 없으면 커서가 있는 칸을 고르고, 이미 있으면 표 전체로 넓힌다. 표 안이 아니면 거짓이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_select_block(session: &mut DoocomSession) -> bool {
+    guard(false, || session.session.select_block())
+}
+
+/// 셀 블록을 옆 칸으로 옮긴다. `extend`면 처음 고른 칸을 두고 늘린다. 셀 블록이 없거나 그쪽에 칸이 없으면 거짓이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_move_cells(session: &mut DoocomSession, motion: DoocomMotion, extend: bool) -> bool {
+    guard(false, || session.session.move_cells(motion.into(), extend))
+}
+
+/// 표의 칸들을 고른다. `cells`는 `r1c1:r2c3` 꼴이고, null이면 표 전체다. 성공이면 null, 실패면 이유
+///
+/// # Safety
+/// `table`은 0으로 끝나는 문자열, `cells`는 0으로 끝나는 문자열이거나 null이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_select_cells(
+    session: &mut DoocomSession,
+    table: *const c_char,
+    cells: *const c_char,
+) -> *mut c_char {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let (table, cells) = unsafe { (take(table), take(cells)) };
+    error_text(guard(internal(), || {
+        let table =
+            ObjectAddress::try_from(table?.unwrap_or_default().to_owned()).map_err(|error| error.to_string())?;
+        let cells = cells?.map(|own| CellRange::try_from(own.to_owned())).transpose()?;
+        session
+            .session
+            .select_cells(&table, cells)
+            .map_err(|error| error.to_string())
+    }))
 }

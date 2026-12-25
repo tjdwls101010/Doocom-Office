@@ -355,6 +355,13 @@ pub struct CellRange {
     pub(crate) last: (usize, usize),
 }
 
+impl CellRange {
+    /// 0부터 센 줄과 칸에서 시작하는 칸이 이 범위에 드는가
+    pub fn holds(&self, row: usize, column: usize) -> bool {
+        (self.first.0..=self.last.0).contains(&row) && (self.first.1..=self.last.1).contains(&column)
+    }
+}
+
 impl TryFrom<String> for CellRange {
     type Error = String;
     fn try_from(text: String) -> Result<Self, String> {

@@ -74,7 +74,7 @@ final class CommandList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         case (.head, _): return nil
         case (.command(let own), "name"): label = Label(own.name)
         case (.command(let own), "place"): label = Label(own.menu.submenu ?? own.menu.menu.rawValue, Typeface.body, Palette.secondaryText)
-        case (.command(let own), _): label = Label(keymap.shortcuts(of: own.id).map { $0.text + ($0.inCells ? " (셀 블록)" : "") }.joined(separator: ",  "), Typeface.body, Palette.secondaryText)
+        case (.command(let own), _): label = Label(keymap.shortcuts(of: own.id).map { $0.fullText }.joined(separator: ",  "), Typeface.body, Palette.secondaryText)
         }
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let holder = row([label, spacer()])

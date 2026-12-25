@@ -2,11 +2,11 @@ import DesignSystem
 import DoocomKit
 
 extension Dialogs {
-    /// 암호는 전용 함수로 건다. 명령의 기록에 암호가 남지 않게 하려는 것이라, `.information`은 칸의 값을 담아 둘 자리일 뿐이다.
+    /// 암호는 명령이 아니라 전용 함수로 건다. 명령의 기록에 암호가 남지 않게 하려는 것이다.
     static let password = DialogSpec(
         title: "문서 암호", width: 380,
-        tabs: [.init("", .information, [
-            .init(nil, [[Field(key: "password", label: "새 암호", kind: .secret)], [Field(key: "again", label: "한 번 더", kind: .secret)]]),
+        tabs: [.init("", .local, [
+            .init(nil, [[Field(path: "password", label: "새 암호", kind: .secret)], [Field(path: "again", label: "한 번 더", kind: .secret)]]),
             .init(nil, [[.note("영문자, 숫자, 기호로 만듭니다. 다음에 저장할 때부터 걸립니다. 암호를 잊으면 문서를 열 수 없습니다.")]]),
         ])],
         confirm: "암호 걸기",
@@ -16,8 +16,8 @@ extension Dialogs {
             owner.say("저장하면 암호가 풀립니다")
             return true
         }],
-        submit: .custom { model, owner in
-            let own = model.scope(.information)
+        act: { model, owner in
+            let own = model.scope(.local)
             guard own.string("password") == own.string("again") else { throw DialogProblem("두 번 넣은 암호가 서로 다릅니다") }
             try owner.session.setPassword(own.string("password"))
             owner.pageView.refresh(contentChanged: true)
@@ -25,32 +25,42 @@ extension Dialogs {
         }
     )
 
+    /// 통계와 파일의 사실은 화면이 열 때 `local`에 채운다.
     static let information = DialogSpec(
         title: "문서 정보", width: 440,
         tabs: [
-            .init("통계", .information, [
+            .init("통계", .local, [
                 .init("분량", [
-                    [.fact("쪽") { "\($0.state.engine.pages.formatted())쪽" }], [.fact("글자(빈칸 포함)") { "\($0.state.engine.characters.formatted())자" }],
-                    [.fact("원고지(200자)") { "\(Int((Double($0.state.engine.characters) / 200).rounded(.up)).formatted())장" }], [.fact("문단") { number($0, "paragraphs") }], [.fact("구역") { number($0, "sections") }],
+                    [count("쪽", "pages", "쪽")], [count("글자(빈칸 포함)", "characters", "자")], [count("글자(빈칸 제외)", "characters_without_spaces", "자")], [count("낱말", "words", "개")],
+                    [.fact("원고지(200자)") { "\(Int(($0.scope(.local).number("characters") / 200).rounded(.up)).formatted())장" }], [count("문단", "paragraphs", "개")], [count("구역", "sections", "개")],
                 ]),
-                .init("파일", [[.fact("형식") { $0.scope(.information).string("format", "–").uppercased() }], [.fact("보호") { ["password": "암호", "distribution": "배포용(읽기만)"][$0.scope(.information).string("protection")] ?? "없음" }]]),
+                .init("파일", [[.fact("형식") { $0.scope(.local).string("format").uppercased() }], [.fact("보호") { ["password": "암호", "distribution": "배포용(읽기만)"][$0.scope(.local).string("protection")] ?? "없음" }]]),
                 .init("들어 있는 것", [[.fact("개체") { model in
-                    let objects = model.scope(.information).values.values["objects"]?.object ?? [:]
-                    return objects.isEmpty ? "없음" : objects.sorted { $0.key < $1.key }.map { "\($0.key) \(Int($0.value.number ?? 0))" }.joined(separator: ", ")
+                    let objects = model.scope(.local)["objects"]?.object ?? [:]
+                    return objects.isEmpty ? "없음" : objects.sorted { $0.key < $1.key }.map { "\(objectNames[$0.key] ?? $0.key) \(Int($0.value.number ?? 0))" }.joined(separator: ", ")
                 }]]),
             ]),
-            .init("설명", .information, [
-                .init(nil, [[information("title", "제목")], [information("author", "지은이")], [information("subject", "주제")], [information("keywords", "찾을 말")], [information("comment", "덧붙임")]]),
-            ]),
-        ],
-        submit: .engine(.document)
+            .init("설명", .information, [.init(nil, [[.text("set.title", "제목")], [.text("set.author", "지은이")], [.text("set.subject", "주제")], [.text("set.keywords", "찾을 말")], [.text("set.comments", "덧붙임")], [.text("set.date", "날짜")]])]),
+        ]
     )
 
-    private static func number(_ model: FormModel, _ key: String) -> String { model.scope(.information).values.number(key).map { Int($0).formatted() + "개" } ?? "–" }
+    /// 엔진이 개체의 종류를 부르는 말과 화면의 말
+    private static let objectNames = [
+        "table": "표", "picture": "그림", "text_box": "글상자", "line": "선", "rectangle": "사각형", "ellipse": "타원", "arc": "호", "polygon": "다각형", "curve": "곡선", "connector": "연결선",
+        "group": "묶은 개체", "embedded": "차트·OLE", "equation": "수식", "note": "각주·미주", "header_footer": "머리말·꼬리말", "form": "양식 개체", "field": "필드", "bookmark": "책갈피", "unknown": "그 밖의 개체",
+    ]
 
-    private static func information(_ key: String, _ label: String) -> Field {
-        var own = Field.text(key, label)
-        own.enabled = { $0.model.state.engineCommands.contains(.information) }
-        return own
+    private static func count(_ label: String, _ key: String, _ unit: String) -> Field { .fact(label) { Int($0.scope(.local).number(key)).formatted() + unit } }
+
+    static func facts(_ session: EngineSession) -> [String: JSONValue] {
+        var out: [String: JSONValue] = [:]
+        if let own = session.statistics {
+            for (key, value) in [("pages", own.pages), ("characters", own.characters), ("characters_without_spaces", own.charactersWithoutSpaces), ("words", own.words), ("paragraphs", own.everyParagraph), ("sections", own.sections)] { out[key] = .number(Double(value)) }
+        }
+        if let own = session.summary {
+            (out["format"], out["protection"]) = (.string(own.format), own.protection.map(JSONValue.string))
+            out["objects"] = .object(own.objects.mapValues { .number(Double($0)) })
+        }
+        return out
     }
 }

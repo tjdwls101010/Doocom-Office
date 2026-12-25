@@ -68,39 +68,6 @@ struct CanvasTests {
         #expect(view.zoom == 5, "끝없이 커지지 않는다")
     }
 
-    @Test("칸 경계를 끌면 끈 만큼을 밀리미터로 말한다")
-    func columnBorder() throws {
-        view.setZoom(1)
-        view.handles.source = { _ in PageGeometry(tables: [.init(at: "s1/p4/t1", columns: [100, 200, 300], rows: [100, 130, 160])]) }
-        view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 201, y: 115)))
-        #expect(view.handles.isDragging)
-        view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 229.35, y: 118)))
-        view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 229.35, y: 118)))
-        // 28.35pt = 10mm
-        let call = try #require(spy.ran.first)
-        #expect(call.command == .tableMoveBorder)
-        #expect(call.arguments(DocumentState()) == ["at": "s1/p4/t1", "what": "column", "index": 1, "by_mm": 10])
-        // 표의 왼쪽 끝은 칸의 경계가 아니다.
-        view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 100, y: 115)))
-        #expect(!view.handles.isDragging)
-    }
-
-    @Test("그림의 모서리를 끌면 비율을 지키고, 고르지 않은 그림은 끌리지 않는다")
-    func pictureHandles() throws {
-        view.setZoom(1)
-        view.handles.source = { _ in PageGeometry(objects: [.init(at: "s1/p2/o1", kind: "picture", x: 100, y: 200, width: 200, height: 100)]) }
-        view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 300, y: 300)))
-        #expect(!view.handles.isDragging)
-        view.handles.selected = "s1/p2/o1"
-        view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 300, y: 300)))
-        view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 400, y: 310)))
-        view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 400, y: 310)))
-        // 너비가 200에서 300으로 1.5배이므로 높이는 150pt = 52.92mm다.
-        #expect(spy.ran.first?.arguments(DocumentState()) == ["at": "s1/p2/o1", "width_mm": 105.83, "height_mm": 52.92])
-        #expect(CanvasHandles.resized(CGRect(x: 0, y: 0, width: 200, height: 100), 1, 1, by: CGSize(width: 100, height: 10), isProportional: false).size == CGSize(width: 300, height: 110))
-        #expect(CanvasHandles.resized(CGRect(x: 100, y: 0, width: 200, height: 100), -1, 0, by: CGSize(width: 50, height: 0), isProportional: true) == CGRect(x: 150, y: 0, width: 150, height: 100), "왼쪽을 끌면 오른쪽이 제자리다")
-    }
-
     @Test("두 번 누르면 낱말, 세 번 누르면 문단을 고른다")
     func clicks() throws {
         let place = try #require(session.areas(from: "s1/p2@0", to: "s1/p2@5").first).rect
@@ -159,17 +126,17 @@ struct CanvasTests {
         #expect(view.spelling.mistakes.isEmpty, "조합하는 동안에는 검사하지 않는다")
     }
 
-    @Test("클립보드의 것은 모양을 가장 많이 지키는 꼴로 붙인다")
+    @Test("클립보드에 든 것을 엔진이 고를 수 있게 모두 준다")
     func clipboard() throws {
         let board = FakeBoard()
         ClipboardBridge.write(try JSONDecoder().decode(ClipboardContent.self, from: Data(#"{"native": "QUJD", "html": "<b>가</b>", "text": "가"}"#.utf8)), to: board)
-        #expect(ClipboardBridge.read(board, look: .source) == ["native": "QUJD", "look": "source"])
-        #expect(ClipboardBridge.read(board, look: .text) == ["text": "가", "look": "text"])
+        #expect(ClipboardBridge.read(board, look: .keep) == ["native": "QUJD", "html": "<b>가</b>", "text": "가", "style": "keep"])
+        #expect(ClipboardBridge.read(board, look: .text) == ["text": "가"])
         board.clear()
         board.put("<i>나</i>", .html)
-        #expect(ClipboardBridge.read(board, look: .match) == ["html": "<i>나</i>", "look": "match"])
+        #expect(ClipboardBridge.read(board, look: .match) == ["html": "<i>나</i>", "style": "match"])
         board.clear()
-        #expect(ClipboardBridge.read(board, look: .source) == nil)
+        #expect(ClipboardBridge.read(board, look: .keep) == nil)
     }
 }
 

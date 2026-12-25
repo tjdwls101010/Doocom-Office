@@ -467,7 +467,12 @@ impl Session {
         }
         draft.document = second.document;
         draft.steps.extend(second.steps);
-        self.adopt(draft, caret, typed);
+        // 같은 글로 바꿔 넣으면 문서는 그대로지만 커서는 넣은 글 뒤로 가야 한다. 골라진 채 두면 다음 글자가 그것을 지운다.
+        let same = !draft.steps.is_empty() && draft.document == self.document;
+        self.adopt(draft, caret.clone(), typed);
+        if same {
+            self.place_caret(caret);
+        }
         Ok(())
     }
 

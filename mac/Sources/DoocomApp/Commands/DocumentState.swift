@@ -1,19 +1,20 @@
 import AppKit
 import DoocomKit
 
-/// 화면이 보여 주는 문서의 상태. 엔진이 아직 모르는 것은 `nil`이고, 그것을 보여 주는 컨트롤은 꺼진다.
+/// 화면이 보여 주는 문서의 상태. 엔진에게 물어 한꺼번에 만든다.
 struct DocumentState: Equatable {
     var engine = EngineState()
-    /// 엔진에 등록된 명령의 이름
+    /// 엔진에 등록된 명령
     var engineCommands: Set<EngineName> = []
-    var place = Place(section: 1, line: 1, column: 1, from: "s1/p1@0", to: "s1/p1@0")
+    var place = Place()
     var context = SelectionContext()
-    /// 고른 곳의 글자 모양과 문단 모양
-    var char: Properties?
-    var para: Properties?
-    /// 고른 곳의 스타일 이름. 섞였으면 `nil`이다.
+    /// 고른 곳의 글자 모양과 문단 모양. 열쇠는 `char.format`과 `para.format`의 `set` 안의 이름이다.
+    var char = Properties()
+    var para = Properties()
+    /// 고른 곳의 스타일과 문단 머리의 종류. 섞였으면 `nil`이다.
     var style: String?
-    var styles: [StyleInfo]?
+    var list: String?
+    var styles: [StyleInfo] = []
     var paper: Paper?
     /// 화면의 설정. 켜고 끄는 메뉴가 읽는다.
     var view = ViewOptions()
@@ -21,9 +22,9 @@ struct DocumentState: Equatable {
     var panels = Panels()
     var zoom: CGFloat = 1
 
-    var hasSelection: Bool { place.from != place.to || context.cells != nil || context.object != nil }
+    var hasSelection: Bool { context.selected.kind != .caret }
     /// 글자 단위로 적은 길이가 가리키는 크기
-    var em: Double { char?.number("size_pt") ?? 10 }
+    var em: Double { char.points("size") ?? 10 }
 }
 
 struct Panels: Equatable {
@@ -42,9 +43,4 @@ struct ViewOptions: Equatable {
     var favored: Panel?
 
     enum Panel { case sidebar, inspector }
-}
-
-extension Properties {
-    func check(_ key: String) -> NSControl.StateValue { isMixed(key) ? .mixed : bool(key) == true ? .on : .off }
-    func check(_ key: String, is value: String) -> NSControl.StateValue { isMixed(key) ? .mixed : string(key) == value ? .on : .off }
 }

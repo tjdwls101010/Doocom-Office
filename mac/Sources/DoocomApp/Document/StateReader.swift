@@ -4,17 +4,15 @@ extension DocumentState {
     /// 엔진의 등록소에서 온 것. 실행하는 동안 바뀌지 않는다.
     private static let known = Set(EngineCommand.registered.compactMap { EngineName(rawValue: $0.id) })
 
-    /// 엔진에게 물어 지금 상태를 만든다. 엔진이 모르는 것은 비운다.
+    /// 엔진에게 물어 지금 상태를 만든다.
     @MainActor
     init(reading session: EngineSession, view: ViewOptions, width: Double, zoom: Double) {
         self.init()
         engine = session.state ?? EngineState()
         engineCommands = Self.known
-        place = session.place ?? place
+        place = session.place ?? Place()
         context = session.context ?? SelectionContext()
-        char = session.properties(of: EngineName.charShape.rawValue)
-        para = session.properties(of: EngineName.paraShape.rawValue)
-        style = session.properties(of: EngineName.styleApply.rawValue)?.string("name")
+        if let own = session.formats { (char, para, style, list) = (own.char, own.para, own.style, own.list) }
         styles = session.styles
         paper = session.paper(ofPage: max(0, engine.page - 1))
         self.view = view

@@ -118,7 +118,7 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         let place = Label(command.menu.path, Typeface.label, Palette.secondaryText)
         let note = reason.map { [Label($0, Typeface.label, Palette.secondaryText)] } ?? []
         note.first?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let keys = host.keymap.shortcuts(of: command.id).prefix(2).map { $0.text + ($0.inCells ? " (셀 블록)" : "") }.joined(separator: ", ")
+        let keys = host.keymap.shortcuts(of: command.id).prefix(2).map { $0.fullText }.joined(separator: ", ")
         let line = row([icon, name, place, spacer()] + note + (keys.isEmpty ? [] : [Label(keys, Typeface.body, Palette.secondaryText)]), spacing: 10)
         line.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 18)
         line.setAccessibilityLabel([command.name, reason, keys].compactMap { $0 }.joined(separator: ", "))

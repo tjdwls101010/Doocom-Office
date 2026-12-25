@@ -14,7 +14,7 @@ extension CommandTable {
         Command("app.hide", "가리기", "Hide", [], .at(.app, 2), .system(#selector(NSApplication.hide(_:))), keys: [.mac("⌘H")]),
         Command("app.hide-others", "기타 가리기", "Hide Others", [], .at(.app, 2), .system(#selector(NSApplication.hideOtherApplications(_:))), keys: [.mac("⌥⌘H")]),
         Command("app.show-all", "모두 보기", "Show All", [], .at(.app, 2), .system(#selector(NSApplication.unhideAllApplications(_:)))),
-        Command("app.quit", "종료", "Quit", ["끝내기"], .at(.app, 3), .system(#selector(NSApplication.terminate(_:))), keys: [.mac("⌘Q")]),
+        Command("app.quit", "종료", "Quit", ["끝내기"], .at(.app, 3), .system(#selector(NSApplication.terminate(_:))), keys: [.mac("⌘Q"), .hancom("⌥X")]),
         Command("window.minimize", "최소화", "Minimize", [], .at(.window, 0), .system(#selector(NSWindow.performMiniaturize(_:))), keys: [.mac("⌘M")]),
         Command("window.zoom", "확대/축소", "Zoom Window", [], .at(.window, 0), .system(#selector(NSWindow.performZoom(_:)))),
         Command("help.shortcuts", "단축키와 도움말", "Keyboard Shortcuts", ["도움말", "단축 글쇠", "단축키 표"], icon: .symbol("keyboard"), .at(.help, 0), .screen(.shortcutHelp), keys: [.hancom("F1")]),

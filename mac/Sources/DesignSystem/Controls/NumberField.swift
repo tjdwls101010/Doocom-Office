@@ -15,6 +15,8 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     private let change: @MainActor (Double) -> Void
     /// 비었으면 값이 섞였거나 모르는 것이다.
     public private(set) var value: Double?
+    /// 칸이 스스로 적은 글. 사용자가 고쳤는지는 이것과 견주어 안다.
+    private var shown = ""
 
     /// `presets`가 있으면 화살표 대신 고를 값을 펼친다.
     public init(
@@ -37,9 +39,15 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     public var input: NSTextField { field }
 
     public func show(_ value: Double?) {
-        guard field.currentEditor() == nil else { return }
+        // 치는 중인 글은 덮지 않는다.
+        guard field.currentEditor() == nil || field.stringValue == shown else { return }
         self.value = value
-        field.stringValue = value.map { Measure.text($0, unit) } ?? ""
+        write(value.map { Measure.text($0, unit) } ?? "")
+    }
+
+    private func write(_ text: String) {
+        shown = text
+        if field.stringValue != text { field.stringValue = text }
     }
 
     override func enabledChanged() { field.isEnabled = isEnabled }
@@ -88,7 +96,7 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     private func set(_ value: Double) {
         let value = min(max(value, range.lowerBound), range.upperBound)
         self.value = value
-        field.stringValue = Measure.text(value, unit)
+        write(Measure.text(value, unit))
         change(value)
     }
 
@@ -96,13 +104,13 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
 
     /// 읽을 수 없는 글이면 알리고 앞의 값으로 되돌린다.
     private func commit() {
-        guard !field.stringValue.isEmpty else { return show(value) }
+        // 보이는 글은 값을 반올림한 것이라, 손대지 않은 칸을 다시 읽으면 값이 조금 바뀐다.
+        guard field.stringValue != shown else { return }
         guard let typed = Measure.parse(field.stringValue, in: unit, em: em) else {
-            NSSound.beep()
-            field.stringValue = value.map { Measure.text($0, unit) } ?? ""
-            return
+            if !field.stringValue.isEmpty { NSSound.beep() }
+            return write(value.map { Measure.text($0, unit) } ?? "")
         }
-        if typed != value { set(typed) } else { field.stringValue = Measure.text(typed, unit) }
+        set(typed)
     }
 
     public func controlTextDidEndEditing(_ notification: Notification) { commit() }

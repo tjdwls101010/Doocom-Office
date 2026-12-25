@@ -1,17 +1,23 @@
 import AppKit
 import DesignSystem
 import DoocomKit
+import UniformTypeIdentifiers
 
 /// 창이 스스로 하는 일들
 extension DocumentWindowController {
     func act(_ action: ScreenAction) {
         switch action {
-        case .newDocument, .closeStart, .settings, .about, .shortcutHelp, .website: NSApplication.shared.actions?.act(action)
+        case .start, .settings, .about, .shortcutHelp, .website: NSApplication.shared.actions?.act(action)
         case .print: printDocument()
-        case .exportPDF: exportPDF()
-        case .extendSelection:
-            pageView.isExtending.toggle()
-            say(pageView.isExtending ? "블록: 커서를 옮기는 만큼 고릅니다(⎋로 끝내기)" : nil)
+        case .exportPDF: export("pdf")
+        case .exportText(let markdown): export(markdown ? "md" : "txt")
+        case .extendSelection: extendSelection()
+        case .deleteWord(let forward): pageView.deleteWord(forward: forward)
+        case .deleteLine: pageView.deleteLine(whole: true)
+        case .deleteToLineEnd: pageView.deleteLine(whole: false)
+        case .selectBlock: session.selectBlock() ? pageView.refresh() : NSSound.beep()
+        case .selectRows: selectLines { CellSpan(rows: $0.rows, columns: 1...$1.columns) }
+        case .selectColumns: selectLines { CellSpan(rows: 1...$1.rows, columns: $0.columns) }
         case .copyFormat: copyFormat()
         case .find: openFind()
         case .findNext: workspace.sidebar.find.step(1)
@@ -61,15 +67,34 @@ extension DocumentWindowController {
         workspace.sidebar.find.start(with: text.count < 60 ? text : nil)
     }
 
-    /// 고른 것이 없으면 커서가 있는 곳의 모양을 집고, 있으면 집어 둔 모양을 입힌다.
+    /// F3: 커서를 옮기는 만큼 고른다. 이어서 누르면 낱말, 문단, 문서 전체로 넓어진다.
+    private func extendSelection() {
+        let presses = blockPresses + 1
+        pageView.isExtending = true
+        switch presses {
+        case 1: say("블록: 커서를 옮기는 만큼 고릅니다(⎋로 끝내기)")
+        case 2: pageView.selectWord()
+        case 3: pageView.selectParagraph()
+        default: session.selectAll()
+        }
+        if presses > 1 { pageView.refresh(scrollToCaret: false) }
+        // 고른 것이 바뀌면 0으로 돌아가므로 마지막에 적는다.
+        blockPresses = presses
+    }
+
+    private func selectLines(_ widen: (CellSpan, (rows: Int, columns: Int)) -> CellSpan) {
+        guard let table = state.context.table, let span = state.context.cells.flatMap(CellSpan.init), let size = session.size(ofTable: table) else { return }
+        do { try session.selectCells(widen(span, size).text, of: table) } catch { return say(error.localizedDescription, isUrgent: true) }
+        pageView.refresh()
+    }
+
+    /// 고른 것이 없으면 커서가 있는 곳의 모양을 집고, 있으면 집어 둔 모양을 입힌다. 섞인 값은 집지 않는다.
     private func copyFormat() {
-        guard let char = state.char, let para = state.para else { return }
         guard state.hasSelection, let picked = pickedFormat else {
-            pickedFormat = (char, para)
+            pickedFormat = state
             return say("모양을 복사했습니다. 입힐 곳을 고르고 다시 누르세요")
         }
-        run(EngineCall(.charShape) { _ in picked.char.values.filter { $0.value != .null } })
-        run(EngineCall(.paraShape) { _ in picked.para.values.filter { $0.value != .null } })
+        run(EngineCall([.charFormat, .paraFormat]) { _ in [(.charFormat, ["set": picked.char.params]), (.paraFormat, ["set": picked.para.params])] })
     }
 
     private func nextMisspelling() {
@@ -100,19 +125,29 @@ extension DocumentWindowController {
 
     // MARK: 내보내기와 인쇄
 
-    private func exportPDF() {
+    /// `kind`는 만들 파일의 확장자다.
+    private func export(_ kind: String) {
         guard let window else { return }
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.pdf]
+        panel.allowedContentTypes = [UTType(filenameExtension: kind)].compactMap { $0 }
         panel.nameFieldStringValue = (window.title as NSString).deletingPathExtension
         panel.beginSheetModal(for: window) { [weak self] answer in
-            guard let self, answer == .OK, let url = panel.url else { return }
-            do {
-                try self.session.exportPDF(to: url)
-                let isLocked = self.session.summary?.protection == "password"
-                self.say(isLocked ? "PDF로 내보냈습니다. PDF에는 암호가 걸리지 않습니다" : "PDF로 내보냈습니다")
-            } catch { self.say(error.localizedDescription, isUrgent: true) }
+            if answer == .OK, let url = panel.url { self?.export(kind, to: url) }
         }
+    }
+
+    func export(_ kind: String, to url: URL) {
+        let isLocked = session.summary?.protection == "password"
+        do {
+            if kind == "pdf" { try session.exportPDF(to: url) } else {
+                let markdown = kind == "md"
+                if case .wouldLose(let reason) = try session.exportText(to: url, markdown: markdown) {
+                    guard HancomDocument.acceptLoss("글만 내보내면 빠지는 것이 있습니다", reason, "그래도 내보내기") else { return }
+                    _ = try session.exportText(to: url, markdown: markdown, allowingLoss: true)
+                }
+            }
+            say("“\(url.lastPathComponent)”로 내보냈습니다" + (isLocked ? ". 이 파일에는 암호가 걸리지 않습니다" : ""))
+        } catch { say(error.localizedDescription, isUrgent: true) }
     }
 
     private func printDocument() {

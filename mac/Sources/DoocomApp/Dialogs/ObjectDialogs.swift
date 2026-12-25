@@ -7,68 +7,93 @@ extension Dialogs {
         title: "그림 넣기", width: 420,
         tabs: [.init("", .pictureInsert, [
             .init(nil, [[.custom { PictureChooser($0) }]]),
-            .init("넣는 방법", [[.check("treat_as_char", "글자처럼 취급")], [.check("fit", "본문 폭보다 크면 줄여 넣기")], [.check("caption", "파일 이름을 캡션으로 넣기")]]),
+            .init("넣는 방법", [[.check("as_character", "글자처럼 취급")], [.check("fit", "본문 폭보다 크면 줄여 넣기")], [.text("caption", "캡션", placeholder: "비워 두면 달지 않습니다")]]),
         ])],
         confirm: "넣기",
-        submit: .custom { model, owner in
-            guard !model.scope(.pictureInsert).string("path").isEmpty else { throw DialogProblem("넣을 그림을 골라 주세요") }
-            try owner.runThrowing(EngineCall(.pictureInsert, on: .caret, with: model.calls.first?.1 ?? [:]))
+        steps: { model in
+            var params = model.arguments(.engine(.pictureInsert)) ?? [:]
+            guard params["file"] != nil else { throw DialogProblem("넣을 그림을 골라 주세요") }
+            if params["caption"] == "" { params["caption"] = nil }
+            return [(.pictureInsert, params)]
         },
-        usual: ["treat_as_char": true, "fit": true, "caption": false]
+        usual: [.engine(.pictureInsert): ["as_character": true, "fit": true]]
     )
 
     /// 그림·도형·표가 함께 쓰는 배치
-    static let placement: [DialogSpec.Section] = [
-        .init("본문과의 배치", [
-            [.check("treat_as_char", "글자처럼 취급")],
-            [Field(key: "wrap", label: "글과의 관계", kind: .icons([
-                .init("square", "어울림", .symbol("text.justify")), .init("top-and-bottom", "자리 차지", .symbol("rectangle.split.1x2")),
-                .init("in-front", "글 앞으로", .symbol("square.2.stack.3d.top.filled")), .init("behind", "글 뒤로", .symbol("square.2.stack.3d.bottom.filled")),
-            ]), enabled: { !$0.bool("treat_as_char") })],
-        ]),
-        .init("자리", [
-            [.choice("horizontal_base", "가로 기준", [("paper", "종이"), ("page", "쪽"), ("column", "단"), ("paragraph", "문단")], if: { !$0.bool("treat_as_char") }), .choice("horizontal_align", "정렬", [("left", "왼쪽"), ("center", "가운데"), ("right", "오른쪽")], if: { !$0.bool("treat_as_char") })],
-            [.number("x_mm", "가로로", .millimeter, -1000...1000, if: { !$0.bool("treat_as_char") })],
-            [.choice("vertical_base", "세로 기준", [("paper", "종이"), ("page", "쪽"), ("paragraph", "문단")], if: { !$0.bool("treat_as_char") }), .choice("vertical_align", "정렬", [("top", "위"), ("center", "가운데"), ("bottom", "아래")], if: { !$0.bool("treat_as_char") })],
-            [.number("y_mm", "세로로", .millimeter, -1000...1000, if: { !$0.bool("treat_as_char") })],
-            [.check("allow_overlap", "다른 개체와 겹쳐도 됨", if: { !$0.bool("treat_as_char") }), .check("keep_in_page", "쪽 밖으로 나가지 않게", if: { !$0.bool("treat_as_char") })],
-        ]),
-        .init("바깥 여백", [
-            [.number("margin_left_mm", "왼쪽", .millimeter, 0...100, step: 0.5), .number("margin_right_mm", "오른쪽", .millimeter, 0...100, step: 0.5)],
-            [.number("margin_top_mm", "위", .millimeter, 0...100, step: 0.5), .number("margin_bottom_mm", "아래", .millimeter, 0...100, step: 0.5)],
-        ]),
-    ]
+    static let placement: [DialogSpec.Section] = {
+        let floats: Field.Condition = { !$0.bool("set.as_character") }
+        return [
+            .init("본문과의 배치", [
+                [.check("set.as_character", "글자처럼 취급")],
+                [.icons("set.wrap", "글과의 관계", [
+                    ("square", "어울림", .symbol("text.justify")), ("top_and_bottom", "자리 차지", .symbol("rectangle.split.1x2")), ("in_front_of_text", "글 앞으로", .symbol("square.2.stack.3d.top.filled")),
+                    ("behind_text", "글 뒤로", .symbol("square.2.stack.3d.bottom.filled")),
+                ], if: floats)],
+            ]),
+            .init("자리", [
+                [.choice("set.horizontal.from", "가로 기준", [("paper", "종이"), ("page", "쪽"), ("column", "단"), ("paragraph", "문단")], if: floats), .choice("set.horizontal.align", "정렬", alignments("왼쪽", "오른쪽"), if: floats)],
+                [.length("set.horizontal.offset", "가로로", .millimeter, -1000...1000, if: floats)],
+                [.choice("set.vertical.from", "세로 기준", [("paper", "종이"), ("page", "쪽"), ("paragraph", "문단")], if: floats), .choice("set.vertical.align", "정렬", alignments("위", "아래"), if: floats)],
+                [.length("set.vertical.offset", "세로로", .millimeter, -1000...1000, if: floats)],
+                [.check("set.allow_overlap", "다른 개체와 겹쳐도 됨", if: floats), .check("set.keep_in_page", "쪽 밖으로 나가지 않게", if: floats)],
+            ]),
+            .init("바깥 여백", sides("set.margin")),
+        ]
+    }()
+
+    private static func alignments(_ start: String, _ end: String) -> [(String, String)] { [("start", start), ("center", "가운데"), ("end", end), ("inside", "안쪽"), ("outside", "바깥쪽")] }
 
     static func object(_ state: DocumentState) -> DialogSpec {
-        let isPicture = state.context.object?.kind == "picture"
-        let picture = DialogSpec.Tab("그림", .objectProperties, [
-            .init("자르기", [
-                [.number("crop_left_mm", "왼쪽", .millimeter, 0...1000, step: 0.5), .number("crop_right_mm", "오른쪽", .millimeter, 0...1000, step: 0.5)],
-                [.number("crop_top_mm", "위", .millimeter, 0...1000, step: 0.5), .number("crop_bottom_mm", "아래", .millimeter, 0...1000, step: 0.5)],
+        let kind = state.context.object?.kind ?? ""
+        let picture = DialogSpec.Tab("그림", .pictureFormat, [
+            .init("자르기(원래 크기에서 잰 길이)", [
+                [.length("left", "왼쪽", .millimeter, 0...5000, step: 0.5).from(.pictureCrop), .length("right", "오른쪽", .millimeter, 0...5000, step: 0.5).from(.pictureCrop)],
+                [.length("top", "위", .millimeter, 0...5000, step: 0.5).from(.pictureCrop), .length("bottom", "아래", .millimeter, 0...5000, step: 0.5).from(.pictureCrop)],
             ]),
-            .init("밝기", [
-                [.number("brightness", "밝기", .percent, -100...100, step: 5), .number("contrast", "대비", .percent, -100...100, step: 5)],
-                [.number("opacity", "불투명도", .percent, 0...100, step: 5), .choice("effect", "색", [("none", "그대로"), ("gray", "회색조"), ("black-white", "흑백")])],
+            .init("밝기와 색", [
+                [.number("set.brightness", "밝기", .percent, -100...100, step: 5), .number("set.contrast", "대비", .percent, -100...100, step: 5)],
+                [.number("set.opacity", "불투명도", .percent, 0...100, step: 5), .choice("set.effect", "색", [("original", "그대로"), ("grayscale", "회색조"), ("black_white", "흑백"), ("pattern", "무늬")])],
             ]),
         ])
-        let shape = DialogSpec.Tab("선과 채우기", .objectProperties, [
-            .init("선", [[.choice("line_kind", "종류", [("none", "없음")] + lineKinds), .number("line_width_mm", "굵기", .millimeter, 0...50, step: 0.1)], [.color("line_color", "색")]]),
-            .init("채우기", [[.color("fill", "면 색", allowsNone: true), .number("opacity", "불투명도", .percent, 0...100, step: 5)]]),
-        ])
+        let isBox = kind == "text_box"
+        let shape = DialogSpec.Tab("선과 채우기", .shapeFormat, [
+            .init("선", [[.line("set.line", "종류"), .length("set.line.width", "굵기", .millimeter, 0...50, step: 0.1, if: { $0.isOn("set.line") })], [.color("set.line.color", "색", if: { $0.isOn("set.line") })]]
+                + (kind == "line" ? [[.check("set.line.start_arrow", "시작에 화살표", if: { $0.isOn("set.line") }), .check("set.line.end_arrow", "끝에 화살표", if: { $0.isOn("set.line") })]] : [])),
+        ] + (kind == "line" ? [] : [.init("채우기", [[.color("set.fill", "면 색", allowsNone: true)] + (kind == "rectangle" || isBox ? [.number("set.roundness", "모서리 둥글게", .percent, 0...50, step: 5)] : [])])])
+            + (isBox ? [.init("글상자의 안 여백", sides("set.padding") + [[.choice("set.vertical_alignment", "세로 정렬", [("top", "위"), ("center", "가운데"), ("bottom", "아래")])]])] : []))
+        let caption = DialogSpec.Tab("캡션", .objectCaption, [.init(nil, [
+            [.custom(captionSide), .length("caption.gap", "개체와의 간격", .millimeter, 0...100, step: 0.5, if: { $0.isOn("caption") })],
+            [.text("text", "글", placeholder: "비워 두면 지금 글을 그대로 둡니다", if: { $0.isOn("caption") })], [.note("“그림 1” 같은 번호는 저절로 앞에 붙습니다.")],
+        ])])
         return DialogSpec(
-            title: isPicture ? "그림 속성" : "도형 속성", width: 460,
+            title: kind == "picture" ? "그림 속성" : isBox ? "글상자 속성" : "개체 속성", width: 460,
             tabs: [
-                .init("기본", .objectProperties, [
-                    .init("크기", [[.number("width_mm", "너비", .millimeter, 0.1...2000), .number("height_mm", "높이", .millimeter, 0.1...2000)], [.check("lock_ratio", "가로세로 비율 지키기"), .check("lock_size", "크기 고정")]]),
-                    .init("돌리기", [[.number("rotation", "각도", .count, -360...360, step: 15), .check("flip_x", "좌우 대칭"), .check("flip_y", "상하 대칭")]]),
-                    .init("설명", [[.text("description", "대체 글", placeholder: "그림을 볼 수 없는 사람에게 읽어 줄 말")]]),
+                .init("기본", .objectResize, [
+                    .init("크기", [[.length("width", "너비", .millimeter, 0.1...2000), .length("height", "높이", .millimeter, 0.1...2000)], [Field.check("lock_ratio", "가로세로 비율 지키기").from(.local)]]),
+                    .init("돌리기", [[.number("degrees", "각도", .count, -360...360, step: 15).from(.objectTurn), .check("flip_horizontal", "좌우 대칭").from(.objectTurn), .check("flip_vertical", "상하 대칭").from(.objectTurn)]]),
                 ]),
-                .init("배치", .objectProperties, placement),
-                isPicture ? picture : shape,
-                .init("캡션", .objectProperties, [.init(nil, [[.choice("caption_side", "자리", [("none", "없음"), ("bottom", "아래"), ("top", "위"), ("left", "왼쪽"), ("right", "오른쪽")])], [.number("caption_gap_mm", "그림과의 간격", .millimeter, 0...100, step: 0.5)]])]),
+                .init("배치", .objectFormat, placement), kind == "picture" ? picture : shape, caption,
             ],
-            submit: .engine(.object)
+            steps: { model in
+                var steps = model.steps.filter { $0.0 != .objectResize }
+                if var size = model.arguments(.engine(.objectResize)) {
+                    // 엔진은 한쪽만 받으면 비율을 지킨다. 비율을 풀었으면 나머지 한쪽도 지금 값으로 적어 준다.
+                    if !model.scope(.local).bool("lock_ratio") { for side in ["width", "height"] where size[side] == nil { size[side] = model.scope(.engine(.objectResize))[side] } }
+                    steps.insert((.objectResize, size), at: 0)
+                }
+                return steps
+            },
+            usual: [.local: ["lock_ratio": true]]
         )
+    }
+
+    /// 캡션이 없으면 `"none"`, 있으면 자리와 간격의 묶음이다.
+    private static func captionSide(_ scope: FormScope) -> NSView {
+        let own = ChoiceField("캡션의 자리", [.init("none", "없음"), .init("bottom", "아래"), .init("top", "위"), .init("left", "왼쪽"), .init("right", "오른쪽")]) {
+            $0 == "none" ? scope.set("caption", "none") : scope.set("caption.side", .string($0))
+        }
+        scope.model.watch { own.show(scope["caption"] == "none" ? "none" : scope["caption.side"]?.string) }
+        return row([Label("자리", Typeface.body, Palette.secondaryText), own])
     }
 }
 
@@ -121,7 +146,7 @@ final class PictureChooser: NSView {
     func use(_ url: URL) {
         guard let image = NSImage(contentsOf: url) else { return NSSound.beep() }
         picture = image
-        scope.set("path", .string(url.path))
+        scope.set("file", .string(url.path))
         needsDisplay = true
     }
 

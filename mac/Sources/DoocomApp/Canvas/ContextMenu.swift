@@ -7,13 +7,13 @@ enum ContextMenu {
     /// 무엇을 눌렀는가에 따라 앞에 오는 것이 다르다.
     static func commands(_ state: DocumentState) -> [[CommandID]] {
         let edit: [CommandID] = ["edit.cut", "edit.copy", "edit.paste", "edit.paste.text"]
-        if state.context.object != nil { return [edit, ["object.properties"], ["object.front", "object.back"], ["object.delete"]] }
+        if state.context.isObjectPicked { return [edit, ["object.properties", "object.caption"], ["object.front", "object.forward", "object.backward", "object.back"], ["object.over-text", "object.behind-text"], ["object.delete"]] }
         let shape: [CommandID] = ["char.shape", "para.shape", "style.dialog"]
         guard state.context.table != nil else { return [edit, shape, state.hasSelection ? ["insert.hyperlink", "edit.format.copy"] : ["insert.character", "insert.footnote", "table.create"]] }
         return [
             edit, ["cell.merge", "cell.split", "table.equalize.widths", "table.equalize.heights"],
             ["table.insert.above", "table.insert.below", "table.insert.left", "table.insert.right"], ["table.delete.row", "table.delete.column", "table.delete"],
-            ["table.properties", "cell.border"], shape,
+            ["table.properties", "cell.border", "object.caption"], shape,
         ]
     }
 

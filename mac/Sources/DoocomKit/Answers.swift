@@ -7,7 +7,6 @@ public struct EngineCommand: Decodable, Sendable {
     public let id: String
     public let title: String
     public let description: String
-    public let example: String
 
     /// 이 앱에 들어 있는 엔진이 아는 모든 명령
     public static let registered: [EngineCommand] = JSONValue(parsing: takeString(doocom_commands()) ?? "").decoded([EngineCommand].self) ?? []
@@ -15,82 +14,91 @@ public struct EngineCommand: Decodable, Sendable {
 
 /// 커서가 있는 곳. 주소의 꼴은 CLI와 같다.
 public struct Place: Decodable, Equatable, Sendable {
-    public var section: Int
-    public var line: Int
-    public var column: Int
-    public var from: String
-    public var to: String
+    public var section = 1
+    public var line = 1
+    public var column = 1
+    /// 고른 글이나 칸들의 두 끝. 고른 것이 없으면 둘 다 커서다.
+    public var from = "s1/p1@0"
+    public var to = "s1/p1@0"
 
-    public init(section: Int, line: Int, column: Int, from: String, to: String) {
-        (self.section, self.line, self.column, self.from, self.to) = (section, line, column, from, to)
-    }
+    public init() {}
 }
 
 /// 쪽의 용지와 여백(포인트)
 public struct Paper: Decodable, Equatable, Sendable {
     public let width, height, left, right, top, bottom, header, footer: Double
-
-    public init(width: Double, height: Double, left: Double, right: Double, top: Double, bottom: Double, header: Double, footer: Double) {
-        (self.width, self.height, self.left, self.right) = (width, height, left, right)
-        (self.top, self.bottom, self.header, self.footer) = (top, bottom, header, footer)
-    }
 }
 
 /// 고른 것이 무엇인가. 어떤 기능을 쓸 수 있는지가 여기서 정해진다.
 public struct SelectionContext: Decodable, Equatable, Sendable {
-    public struct Object: Decodable, Equatable, Sendable {
-        public let at: String
-        /// `picture`, `shape`, `textbox`, `equation`, `chart`
-        public let kind: String
-
-        public init(at: String, kind: String) { (self.at, self.kind) = (at, kind) }
+    public struct Selected: Decodable, Equatable, Sendable {
+        public enum Kind: String, Decodable, Sendable { case caret, text, cells, object }
+        public let kind: Kind
+        /// 셀 블록의 칸들. `r1c1:r2c3`
+        public let cells: String?
     }
 
-    /// 커서를 품은 가장 안쪽 표의 주소
-    public var table: String?
-    /// 셀 블록이면 고른 줄과 칸의 수
-    public var cells: [Int]?
-    public var object: Object?
+    public struct Object: Decodable, Equatable, Sendable {
+        public let object: String
+        /// `picture`, `text_box`, `rectangle`, `line`, `equation`, `embedded`…
+        public let kind: String
+    }
 
-    public init(table: String? = nil, cells: [Int]? = nil, object: Object? = nil) { (self.table, self.cells, self.object) = (table, cells, object) }
+    public let selected: Selected
+    /// 커서를 품은 가장 안쪽 표와, 그 표에서 커서가 있는 칸
+    public let table: String?
+    public let cell: String?
+    /// 고른 개체나, 커서를 품은 글상자
+    public let object: Object?
+
+    public init() { (selected, table, cell, object) = (Selected(kind: .caret, cells: nil), nil, nil, nil) }
+
+    /// 표의 명령이 할 칸들
+    public var cells: String? { selected.cells ?? cell }
+    /// 개체를 통째로 골랐는가. 글상자 안에서 글을 치는 중이면 거짓이다.
+    public var isObjectPicked: Bool { selected.kind == .object }
+}
+
+/// 고른 곳의 모양
+public struct SelectedFormats: Equatable, Sendable {
+    /// 열쇠는 `char.format`과 `para.format`의 `set` 안의 이름이다.
+    public var char: Properties
+    public var para: Properties
+    /// 섞였으면 `nil`이다.
+    public var style: String?
+    /// `none`, `bullet`, `number`, `outline`. 섞였으면 `nil`이다.
+    public var list: String?
 }
 
 public struct OutlineEntry: Decodable, Equatable, Sendable {
     public let at: String
     /// 1부터
     public let level: Int
+    /// 저절로 매겨진 번호
+    public let label: String?
     public let text: String
-    public let page: Int
-
-    public init(at: String, level: Int, text: String, page: Int) { (self.at, self.level, self.text, self.page) = (at, level, text, page) }
+    public let page: Int?
 }
 
 public struct StyleInfo: Decodable, Equatable, Sendable {
     public let name: String
     /// `paragraph`나 `character`
     public let kind: String
-    public let font: String
-    public let sizePt: Double
+    public let font: String?
+    /// `10pt`
+    public let size: String
     public let bold: Bool
     public let color: String
-
-    public init(name: String, kind: String = "paragraph", font: String, sizePt: Double, bold: Bool = false, color: String = "#000000") {
-        (self.name, self.kind, self.font, self.sizePt, self.bold, self.color) = (name, kind, font, sizePt, bold, color)
-    }
 }
 
 /// 찾은 곳 하나
 public struct Match: Decodable, Equatable, Sendable {
     public let from: String
     public let to: String
+    public let text: String
     public let page: Int?
     public let before: String
-    public let match: String
     public let after: String
-
-    public init(from: String, to: String, page: Int?, before: String, match: String, after: String) {
-        (self.from, self.to, self.page, self.before, self.match, self.after) = (from, to, page, before, match, after)
-    }
 }
 
 /// 문단 하나의 글과 주소. 컨트롤은 U+FFFC 한 글자라 자리가 어긋나지 않는다.
@@ -98,48 +106,55 @@ public struct TextParagraph: Decodable, Equatable, Sendable {
     public let at: String
     public let page: Int?
     public let text: String
-    public let editable: Bool
 }
 
 /// 쪽 위에서 끌어 바꿀 수 있는 것들(포인트)
 public struct PageGeometry: Decodable, Equatable, Sendable {
-    public struct Table: Decodable, Equatable, Sendable {
-        public let at: String
-        /// 이 쪽에 보이는 칸 경계의 x와 줄 경계의 y. 처음과 끝은 표의 바깥 선이다.
-        public let columns: [Double]
-        public let rows: [Double]
+    /// 경계선 하나. 번호는 `table.move_border`의 `border`이고, 0번은 표의 왼쪽이나 위쪽 끝이다.
+    public struct Border: Equatable, Sendable {
+        public let number: Int
+        public let at: Double
+    }
 
-        public init(at: String, columns: [Double], rows: [Double]) { (self.at, self.columns, self.rows) = (at, columns, rows) }
+    public struct Table: Decodable, Equatable, Sendable {
+        public let table: String
+        public let columns: [Border]
+        public let rows: [Border]
     }
 
     public struct Object: Decodable, Equatable, Sendable {
-        public let at: String
+        public let object: String
         public let kind: String
         public let x, y, width, height: Double
-
-        public init(at: String, kind: String, x: Double, y: Double, width: Double, height: Double) {
-            (self.at, self.kind, self.x, self.y, self.width, self.height) = (at, kind, x, y, width, height)
-        }
-
         public var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
     }
 
-    public var tables: [Table]
-    public var objects: [Object]
+    public var tables: [Table] = []
+    public var objects: [Object] = []
 
-    public init(tables: [Table] = [], objects: [Object] = []) { (self.tables, self.objects) = (tables, objects) }
+    public init() {}
+}
+
+extension PageGeometry.Border: Decodable {
+    /// 엔진은 `[번호, 자리]`의 짝으로 준다.
+    public init(from decoder: Decoder) throws {
+        var pair = try decoder.unkeyedContainer()
+        (number, at) = (try pair.decode(Int.self), try pair.decode(Double.self))
+    }
 }
 
 /// 문서의 값싼 요약
 public struct Summary: Decodable, Equatable, Sendable {
     public let format: String
     public let protection: String?
-    public let pages, sections, paragraphs, characters: Int
     public let objects: [String: Int]
-    public let warnings: [String]
 }
 
-/// 클립보드에 올릴 것. `native`는 우리끼리 모양까지 옮기는 형식(base64)이다.
+public struct Statistics: Decodable, Equatable, Sendable {
+    public let characters, charactersWithoutSpaces, words, everyParagraph, sections, pages: Int
+}
+
+/// 클립보드에 올릴 것. `native`는 이 앱이 떠 있는 동안 모양까지 옮기는 이름표다.
 public struct ClipboardContent: Decodable, Sendable {
     public let native: String
     public let html: String

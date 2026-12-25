@@ -69,65 +69,49 @@ struct MenuPlace: Sendable {
 enum Action: Sendable {
     /// 엔진의 명령을 바로 부른다.
     case engine(EngineCall)
-    /// 대화상자를 연다. `engine`은 확인을 눌렀을 때 부를 명령이라, 엔진에 없으면 열지 않는다.
-    case dialog(DialogID, engine: EngineName?)
+    /// 대화상자를 연다. 확인을 눌렀을 때 부를 명령 가운데 하나라도 엔진에 없으면 열지 않는다.
+    case dialog(DialogID, engine: [EngineName])
     /// 창이나 앱이 스스로 하는 일
     case screen(ScreenAction)
     /// AppKit이 응답 사슬에서 처리하고 켜고 끄는 것
     case system(Selector)
 
-    var engineCommand: EngineName? {
+    var engineCommands: [EngineName] {
         switch self {
-        case .engine(let call): call.command
+        case .engine(let call): call.commands
         case .dialog(_, let engine): engine
-        case .screen, .system: nil
+        case .screen, .system: []
         }
     }
 }
 
-/// 엔진의 명령 하나와, 지금 상태에서 그 인자를 만드는 법
+/// 엔진에 시킬 일. 명령이 여럿이면 되돌리기 한 번으로 묶인다.
 struct EngineCall: Sendable {
-    let command: EngineName
-    let target: Target
-    let params: @Sendable (DocumentState) -> [String: JSONValue]
+    typealias Step = (EngineName, [String: JSONValue])
 
-    init(_ command: EngineName, on target: Target = .range, _ params: @escaping @Sendable (DocumentState) -> [String: JSONValue] = { _ in [:] }) {
-        (self.command, self.target, self.params) = (command, target, params)
-    }
+    let commands: [EngineName]
+    private let steps: @Sendable (DocumentState) -> [Step]
 
-    /// 인자가 상태에 달려 있지 않은 것
-    init(_ command: EngineName, on target: Target = .range, with params: [String: JSONValue]) { self.init(command, on: target) { _ in params } }
+    init(_ commands: [EngineName], steps: @escaping @Sendable (DocumentState) -> [Step]) { (self.commands, self.steps) = (commands, steps) }
 
-    func arguments(_ state: DocumentState) -> [String: JSONValue] { params(state).merging(target.params(state)) { own, _ in own } }
-}
+    init(_ command: EngineName, _ params: @escaping @Sendable (DocumentState) -> [String: JSONValue]) { self.init([command]) { [(command, params($0))] } }
 
-/// 명령이 어디에 하는 일인가. 인자의 이름은 `text.insert`·`text.delete`와 같다.
-enum Target: Sendable {
-    /// 고른 범위. 고른 것이 없으면 커서의 자리다.
-    case range
-    case caret
-    case table
-    case object
-    case document
+    init(_ command: EngineName, with params: [String: JSONValue] = [:]) { self.init(command) { _ in params } }
 
-    func params(_ state: DocumentState) -> [String: JSONValue] {
-        switch self {
-        case .range: ["from": .string(state.place.from), "to": .string(state.place.to)]
-        case .caret: ["at": .string(state.place.to)]
-        case .table: state.context.table.map { ["at": .string($0)] } ?? [:]
-        case .object: state.context.object.map { ["at": .string($0.at)] } ?? [:]
-        case .document: [:]
-        }
+    /// 고른 곳의 주소까지 채운 것
+    func operations(_ state: DocumentState) -> [EngineOperation] {
+        steps(state).map { command, params in EngineOperation(command.rawValue, params.merging(command.place(state)) { own, _ in own }) }
     }
 }
 
 /// 창이나 앱이 하는 일. 문서를 바꾸지 않거나, 전용 C 함수로 바꾼다.
 enum ScreenAction: Equatable, Sendable {
-    case newDocument, closeStart, print, exportPDF
-    case extendSelection, copyFormat
+    case start, print, exportPDF, exportText(markdown: Bool)
+    case extendSelection, copyFormat, deleteWord(forward: Bool), deleteLine, deleteToLineEnd
     case find, findNext, findPrevious, commandPalette
     case toggleRibbon, setLayout(ChromeLayout), toggleSidebar, toggleInspector, toggleRuler, toggleSpelling
     case zoomIn, zoomOut, zoomActual, zoomWidth, zoomPage
+    case selectBlock, selectRows, selectColumns
     case nextMisspelling
     case settings, about, shortcutHelp, website
 }
@@ -136,23 +120,24 @@ enum ChromeLayout: String, CaseIterable, Sendable { case ribbon, compact }
 
 /// 기능을 쓰려면 있어야 하는 것
 enum Need: Equatable, Sendable {
-    case selection, table, cells, object, picture, undo, redo
-    /// 화면이 하는 일이지만 엔진의 도움이 있어야 하는 것
-    case engine(EngineName)
+    case selection, table, cells, object, figure, undo, redo
+    /// 문서에 적힌 차례로 몇 번째 스타일(1부터)
+    case style(Int)
 
     static let notReady = "아직 준비 중인 기능입니다"
 
     /// 갖춰지지 않았으면 그 이유. 그대로 사용자에게 보인다.
     func missing(in state: DocumentState) -> String? {
-        switch self {
+        let context = state.context
+        return switch self {
         case .selection: state.hasSelection ? nil : "먼저 글을 골라 주세요"
-        case .table: state.context.table != nil ? nil : "커서가 표 안에 있을 때 쓸 수 있습니다"
-        case .cells: state.context.cells != nil ? nil : "셀 블록을 잡은 뒤에 쓸 수 있습니다(F5)"
-        case .object: state.context.object != nil ? nil : "그림이나 도형을 고른 뒤에 쓸 수 있습니다"
-        case .picture: state.context.object?.kind == "picture" ? nil : "그림을 고른 뒤에 쓸 수 있습니다"
+        case .table: context.table != nil ? nil : "커서가 표 안에 있을 때 쓸 수 있습니다"
+        case .cells: context.selected.kind == .cells ? nil : "셀 블록을 잡은 뒤에 쓸 수 있습니다(F5)"
+        case .object: context.object != nil || context.table != nil ? nil : "표나 그림을 고른 뒤에 쓸 수 있습니다"
+        case .figure: context.object != nil ? nil : "그림이나 도형을 고른 뒤에 쓸 수 있습니다"
         case .undo: state.engine.canUndo ? nil : "되돌릴 것이 없습니다"
         case .redo: state.engine.canRedo ? nil : "다시 실행할 것이 없습니다"
-        case .engine(let name): state.engineCommands.contains(name) ? nil : Self.notReady
+        case .style(let number): state.styles.count >= number ? nil : "이 문서에는 스타일이 \(state.styles.count)개 있습니다"
         }
     }
 }
@@ -160,7 +145,7 @@ enum Need: Equatable, Sendable {
 extension Command {
     /// 지금 쓸 수 없는 이유. 쓸 수 있으면 `nil`이다.
     func unavailable(in state: DocumentState) -> String? {
-        if let engine = action.engineCommand, !state.engineCommands.contains(engine) { return Need.notReady }
+        if !state.engineCommands.isSuperset(of: action.engineCommands) { return Need.notReady }
         return needs.lazy.compactMap { $0.missing(in: state) }.first
     }
 }

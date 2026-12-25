@@ -2,6 +2,7 @@ use crate::{
     boundary::{give, guard},
     session::DoocomSession,
 };
+use doocom_engine::{CellRange, ObjectAddress, Selected, Session};
 use objc2_core_graphics::CGContext;
 use std::ffi::c_char;
 
@@ -88,7 +89,7 @@ pub extern "C" fn doocom_caret(session: &mut DoocomSession) -> DoocomPlace {
     })
 }
 
-/// 선택(`composing`이면 조합 중인 글자)을 덮는 네모들을 `out`에 `capacity`개까지 쓰고, 모두 몇 개인지 준다.
+/// 고른 글이나 칸(`composing`이면 조합 중인 글자)을 덮는 네모들을 `out`에 `capacity`개까지 쓰고, 모두 몇 개인지 준다.
 ///
 /// # Safety
 /// `out`은 `capacity`개를 쓸 수 있는 자리여야 한다. `capacity`가 0이면 null이어도 된다.
@@ -101,6 +102,9 @@ pub unsafe extern "C" fn doocom_selection_rects(
 ) -> usize {
     let places = guard(vec![], || {
         let session = &mut session.session;
+        if let (false, Selected::Cells { table, cells, .. }) = (composing, session.selected()) {
+            return cell_areas(session, &table, cells);
+        }
         let range = if composing {
             let length = session.composing().map_or(0, |text| text.encode_utf16().count());
             let start = session.caret().clone();
@@ -127,6 +131,38 @@ pub unsafe extern "C" fn doocom_selection_rects(
         unsafe { out.add(index).write(*place) };
     }
     places.len()
+}
+
+/// 고른 칸들의 네모. 쪽에서 나뉜 표면 쪽마다의 조각이다.
+fn cell_areas(session: &mut Session, table: &ObjectAddress, cells: CellRange) -> Vec<DoocomPlace> {
+    let Ok(owner) = table.resolve(session.document()) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for (page, own) in session.pages().iter().enumerate() {
+        for object in own.objects().iter().filter(|own| own.owner == owner) {
+            let Some(table) = object.control.table.as_deref() else {
+                continue;
+            };
+            for (cell, area) in &object.cells {
+                let chosen = table.cells.get(*cell);
+                let chosen = chosen.is_some_and(|own| cells.holds(own.row.into(), own.column.into()));
+                if chosen {
+                    let points = |own: i32| f64::from(own) * POINTS;
+                    out.push(DoocomPlace {
+                        page,
+                        rect: DoocomRect {
+                            x: points(area.left.0),
+                            y: points(area.top.0),
+                            width: points(area.width.0),
+                            height: points(area.height.0),
+                        },
+                    });
+                }
+            }
+        }
+    }
+    out
 }
 
 /// 커서가 있는 문단의 글. 컨트롤은 U+FFFC 한 글자라 자리가 어긋나지 않는다.

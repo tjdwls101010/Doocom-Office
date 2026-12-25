@@ -515,6 +515,19 @@ fn 앞서_친_글을_나중에_바꾸면_따로_되돌려진다() {
 }
 
 #[test]
+fn 입력기가_같은_글자로_바꿔_넣어도_다음_글자가_그것을_지우지_않는다() {
+    // macOS의 두벌식이 "안녕"을 넣는 차례다. "안"을 "안"으로 한 번 더 바꾼다.
+    let mut session = sample();
+    session.move_to(at(1, 0), false);
+    type_by_replacing(&mut session, 0, &[("ㅇ", 0), ("아", 10), ("안", 20), ("안", 30)]);
+    assert_eq!((session.caret().clone(), session.selection()), (at(1, 1), None));
+    session.type_text("ㄴ", ms(40)).unwrap();
+    assert_eq!(texts(&session)[1], "안ㄴ라마바");
+    session.undo();
+    assert_eq!(texts(&session)[1], "라마바");
+}
+
+#[test]
 fn 되돌린_뒤에_치거나_바꾼_글은_남은_기록에_합쳐지지_않는다() {
     // 이어 치는 글과 입력기가 바꿔 넣는 글 모두
     for replacing in [false, true] {

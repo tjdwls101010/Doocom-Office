@@ -1,4 +1,5 @@
 import AppKit
+import DoocomKit
 
 /// 키 하나와 함께 누른 것. 글자가 아니라 키의 자리라, 한글 입력 상태에서도 같다.
 struct KeyStroke: Hashable, Sendable {
@@ -51,6 +52,8 @@ struct KeyStroke: Hashable, Sendable {
         "9": 0x19, "7": 0x1A, "-": 0x1B, "8": 0x1C, "0": 0x1D, "]": 0x1E, "O": 0x1F, "U": 0x20, "[": 0x21, "I": 0x22, "P": 0x23, "L": 0x25,
         "J": 0x26, "'": 0x27, "K": 0x28, ";": 0x29, "\\": 0x2A, ",": 0x2B, "/": 0x2C, "N": 0x2D, "M": 0x2E, ".": 0x2F, "`": 0x32,
         "↩": 0x24, "⇥": 0x30, "Space": 0x31, "⌫": 0x33, "⎋": 0x35, "⌦": 0x75, "↖": 0x73, "↘": 0x77, "⇞": 0x74, "⇟": 0x79,
+        // PC 자판의 Insert와 숫자판
+        "Insert": 0x72, "Num+": 0x45, "Num-": 0x4E,
         "←": 0x7B, "→": 0x7C, "↓": 0x7D, "↑": 0x7E,
         "F1": 0x7A, "F2": 0x78, "F3": 0x63, "F4": 0x76, "F5": 0x60, "F6": 0x61, "F7": 0x62, "F8": 0x64, "F9": 0x65, "F10": 0x6D, "F11": 0x67, "F12": 0x6F,
     ]
@@ -59,13 +62,40 @@ struct KeyStroke: Hashable, Sendable {
     static let escape = KeyStroke(code: 0x35)
 }
 
+/// 단축키가 듣는 때. 좁은 것이 앞선다: 셀 블록에서 `S`는 나누기이고, 다른 때에는 글자다.
+enum ShortcutScope: Int, Sendable, CaseIterable {
+    case anywhere
+    /// 커서가 표 안에 있다.
+    case table
+    case cells
+    /// 그림이나 도형을 골랐다.
+    case object
+
+    var name: String? {
+        switch self {
+        case .anywhere: nil
+        case .table: "표 안"
+        case .cells: "셀 블록"
+        case .object: "개체"
+        }
+    }
+
+    /// 지금 듣는 것들. 앞의 것이 이긴다.
+    static func active(in context: SelectionContext) -> [ShortcutScope] {
+        switch context.selected.kind {
+        case .cells: [.cells, .table, .anywhere]
+        case .object: [.object, .anywhere]
+        case .caret, .text: context.table == nil ? [.anywhere] : [.table, .anywhere]
+        }
+    }
+}
+
 /// 단축키 하나. 한컴의 `⌃N T`처럼 두 번에 나눠 치는 것도 있다.
 struct Shortcut: Hashable, Sendable {
     let strokes: [KeyStroke]
-    /// 셀 블록에서만 듣는 글쇠. 다른 때에는 그 글자가 본문에 들어간다.
-    var inCells = false
+    var scope = ShortcutScope.anywhere
 
-    init(strokes: [KeyStroke], inCells: Bool = false) { (self.strokes, self.inCells) = (strokes, inCells) }
+    init(strokes: [KeyStroke], scope: ShortcutScope = .anywhere) { (self.strokes, self.scope) = (strokes, scope) }
 
     init?(_ text: String) {
         let strokes = text.split(separator: " ").map { KeyStroke($0) }
@@ -74,6 +104,8 @@ struct Shortcut: Hashable, Sendable {
     }
 
     var text: String { strokes.map(\.text).joined(separator: " ") }
+    /// 언제 듣는지까지 적은 것
+    var fullText: String { text + (scope.name.map { " (\($0))" } ?? "") }
 }
 
 /// 명령 표에 적는 기본 단축키. 어느 쪽의 관례인지 적어 두어야 겹칠 때 Mac을 앞세울 수 있다.
@@ -83,12 +115,11 @@ struct DefaultShortcut: Sendable {
     let origin: Origin
 
     static func mac(_ text: String) -> DefaultShortcut { make(text, .mac) }
-    static func hancom(_ text: String) -> DefaultShortcut { make(text, .hancom) }
-    static func cells(_ text: String) -> DefaultShortcut { make(text, .hancom, inCells: true) }
+    static func hancom(_ text: String, in scope: ShortcutScope = .anywhere) -> DefaultShortcut { make(text, .hancom, scope) }
 
-    private static func make(_ text: String, _ origin: Origin, inCells: Bool = false) -> DefaultShortcut {
+    private static func make(_ text: String, _ origin: Origin, _ scope: ShortcutScope = .anywhere) -> DefaultShortcut {
         guard var shortcut = Shortcut(text) else { preconditionFailure("명령 표의 단축키 `\(text)`를 읽을 수 없다") }
-        shortcut.inCells = inCells
+        shortcut.scope = scope
         return DefaultShortcut(shortcut: shortcut, origin: origin)
     }
 }

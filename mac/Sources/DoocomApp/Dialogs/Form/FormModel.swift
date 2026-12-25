@@ -1,62 +1,117 @@
 import DoocomKit
 
+/// 대화상자의 칸이 읽고 쓰는 값들의 자리
+enum FormSource: Hashable {
+    /// 명령 하나의 인자. 처음 값은 엔진의 `properties`가 준다.
+    case engine(EngineName)
+    case footnotes, endnotes
+    /// 화면만 쓰는 값(무엇에 할지, 암호)
+    case local
+
+    var command: EngineName? {
+        switch self {
+        case .engine(let own): own
+        case .footnotes, .endnotes: .noteFormat
+        case .local: nil
+        }
+    }
+}
+
 /// 대화상자가 고치고 있는 값들. 엔진이 준 지금 값에서 시작하고, 사용자가 손댄 것만 명령의 인자가 된다.
 @MainActor
 final class FormModel {
-    /// 이 대화상자가 부를 명령마다의 값
-    private(set) var values: [EngineName: Properties]
-    private(set) var changed: [EngineName: Set<String>] = [:]
+    private struct Form {
+        /// 엔진이 준 그대로. 손댄 값이 이것과 같아지면 손대지 않은 것으로 본다.
+        let given: Properties
+        var now: Properties
+        var changed: Set<String> = []
+    }
+
+    /// 어디에 하는 일인지를 말하는 인자들. 값을 손대지 않아도 늘 함께 보낸다.
+    private static let places: Set<String> = ["from", "to", "at", "table", "cells", "object", "kind"]
+
     let state: DocumentState
+    /// 지금 보이는 탭
+    var tab = 0
+    private var forms: [FormSource: Form] = [:]
+    /// 손댄 차례. 명령도 이 차례로 부른다.
+    private var order: [FormSource] = []
     private var watchers: [() -> Void] = []
 
-    init(state: DocumentState, values: [EngineName: Properties] = [:]) { (self.state, self.values) = (state, values) }
+    init(state: DocumentState) { self.state = state }
 
-    func scope(_ command: EngineName) -> FormScope { FormScope(model: self, command: command) }
+    func scope(_ source: FormSource) -> FormScope { FormScope(model: self, source: source) }
 
-    fileprivate func set(_ command: EngineName, _ key: String, _ value: JSONValue) {
-        guard values[command]?.values[key] != value else { return }
-        values[command, default: Properties()].values[key] = value
-        changed[command, default: []].insert(key)
+    /// 엔진이 준 지금 값을 채운다.
+    func fill(_ source: FormSource, _ given: Properties) { forms[source] = Form(given: given, now: given) }
+
+    /// 새로 만드는 대화상자의 처음 값. 사용자가 고른 것이 아니어도 함께 보낸다.
+    func start(_ source: FormSource, _ usual: [String: JSONValue]) { for (path, value) in usual { write(source, path, value) } }
+
+    func properties(_ source: FormSource) -> Properties { forms[source]?.now ?? Properties() }
+
+    fileprivate func write(_ source: FormSource, _ path: String, _ value: JSONValue) {
+        var form = forms[source] ?? Form(given: Properties(), now: Properties())
+        form.now.params.set(path, value)
+        form.now.mixed = form.now.mixed.filter { !Properties(mixed: [$0]).isMixed(path) }
+        // 묶음을 통째로 바꾸면 그 안에서 따로 바꾼 것은 묶음에 들어 있다.
+        form.changed = form.changed.filter { !$0.hasPrefix(path + ".") }
+        if form.given[path] == value, !form.given.isMixed(path) { form.changed.remove(path) } else if !form.changed.contains(where: { path.hasPrefix($0 + ".") }) { form.changed.insert(path) }
+        forms[source] = form
+        order.removeAll { $0 == source }
+        order.append(source)
+    }
+
+    fileprivate func set(_ source: FormSource, _ path: String, _ value: JSONValue) {
+        guard properties(source)[path] != value else { return }
+        write(source, path, value)
+        notify()
+    }
+
+    /// 보이는 값만 바꾼다. 다른 칸을 바꾼 결과로 엔진이 함께 바꿀 값이라 보내지 않는다.
+    fileprivate func show(_ source: FormSource, _ path: String, _ value: JSONValue) {
+        forms[source]?.now.params.set(path, value)
         notify()
     }
 
     /// 모든 칸과 미리보기를 다시 그린다.
     func notify() { watchers.forEach { $0() } }
 
-    /// 정해 둔 처음 값. 사용자가 고른 것이 아니어도 함께 보낸다(새로 만드는 대화상자).
-    func start(_ command: EngineName, _ usual: [String: JSONValue]) {
-        for (key, value) in usual where values[command]?.values[key] == nil {
-            values[command, default: Properties()].values[key] = value
-            changed[command, default: []].insert(key)
-        }
-    }
-
     func watch(_ watcher: @escaping () -> Void) {
         watchers.append(watcher)
         watcher()
     }
 
-    /// 손댄 명령과 그 인자들
-    var calls: [(EngineName, [String: JSONValue])] {
-        changed.sorted { $0.key.rawValue < $1.key.rawValue }.compactMap { command, keys in
-            let own = values[command]?.values.filter { keys.contains($0.key) && $0.value != .null } ?? [:]
-            return own.isEmpty ? nil : (command, own)
-        }
+    /// 이 명령에 보낼 인자: 자리와 손댄 값. 손댄 것이 없으면 `nil`이다.
+    func arguments(_ source: FormSource) -> [String: JSONValue]? {
+        guard let form = forms[source], !form.changed.isEmpty else { return nil }
+        var out: JSONValue = .object((form.given.params.object ?? [:]).filter { Self.places.contains($0.key) })
+        for path in form.changed.sorted() { form.now[path].map { out.set(path, $0) } }
+        return out.object
     }
+
+    /// 손댄 명령과 그 인자들
+    var steps: [EngineCall.Step] { order.compactMap { source in source.command.flatMap { command in arguments(source).map { (command, $0) } } } }
 }
 
-/// 명령 하나의 값만 보는 창구
+/// 한 자리의 값만 보는 창구
 @MainActor
 struct FormScope {
     let model: FormModel
-    let command: EngineName
+    let source: FormSource
 
-    var values: Properties { model.values[command] ?? Properties() }
-    func set(_ key: String, _ value: JSONValue) { model.set(command, key, value) }
+    var properties: Properties { model.properties(source) }
+    subscript(path: String) -> JSONValue? { properties[path] }
 
-    func number(_ key: String, _ usual: Double = 0) -> Double { values.number(key) ?? usual }
-    func string(_ key: String, _ usual: String = "") -> String { values.string(key) ?? usual }
-    func bool(_ key: String) -> Bool { values.bool(key) ?? false }
+    func set(_ path: String, _ value: JSONValue) { model.set(source, path, value) }
+    func show(_ path: String, _ value: JSONValue) { model.show(source, path, value) }
+
+    func number(_ path: String, _ usual: Double = 0) -> Double { self[path]?.number ?? usual }
+    func points(_ path: String, _ usual: Double = 0) -> Double { self[path]?.length(in: .point) ?? usual }
+    func string(_ path: String, _ usual: String = "") -> String { self[path]?.string ?? usual }
+    func bool(_ path: String) -> Bool { self[path]?.bool ?? false }
+    /// `"none"`이 아닌 것이 있는가
+    func isOn(_ path: String) -> Bool { properties.check(path) == .on }
 
     // MARK: 언어마다 다를 수 있는 값
 
@@ -64,19 +119,18 @@ struct FormScope {
         ("all", "대표(모든 언어)"), ("hangul", "한글"), ("latin", "영문"), ("hanja", "한자"), ("japanese", "일어"), ("other", "외국어"), ("symbol", "기호"), ("user", "사용자"),
     ]
 
-    func value(_ key: String, language: String) -> JSONValue? {
-        guard let own = values.values[key] else { return nil }
-        guard case .object(let each) = own else { return own }
-        // 대표는 언어마다 다르면 섞인 것이다.
-        return language == "all" ? .null : each[language] ?? .null
+    /// 대표는 모든 언어가 같을 때만 값이 있다.
+    func value(_ path: String, language: String) -> JSONValue? {
+        guard let each = self[path]?.object else { return self[path] }
+        guard language == "all" else { return each[language] }
+        let own = Self.languages.dropFirst().map { each[$0.key] }
+        return own.allSatisfy { $0 == own[0] } ? own[0] : nil
     }
 
-    func set(_ key: String, _ value: JSONValue, language: String) {
-        guard language != "all" else { return set(key, value) }
-        var each = values.values[key]?.object ?? [:]
-        // 모든 언어가 같던 값에서 하나만 바꾸면 나머지는 그대로 적어 준다.
-        if each.isEmpty, let common = values.values[key], common != .null { for own in Self.languages.dropFirst() { each[own.key] = common } }
-        each[language] = value
-        set(key, .object(each))
+    func set(_ path: String, _ value: JSONValue, language: String) {
+        guard language != "all" else { return set(path, value) }
+        // 대표로 바꾼 뒤 한 언어만 다시 바꾸면, 나머지 언어에는 대표로 바꾼 값을 적어 준다.
+        if let common = self[path], common.object == nil { set(path, .object(Dictionary(uniqueKeysWithValues: Self.languages.dropFirst().map { ($0.key, common) }))) }
+        set(path + "." + language, value)
     }
 }

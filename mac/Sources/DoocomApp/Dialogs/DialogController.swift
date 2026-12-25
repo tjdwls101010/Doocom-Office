@@ -9,9 +9,9 @@ final class DialogController {
     private let panel: NSPanel
     let view: DialogView
 
-    init(_ spec: DialogSpec, values: [EngineName: Properties], for owner: DocumentWindowController) {
+    init(_ spec: DialogSpec, _ model: FormModel, for owner: DocumentWindowController) {
         self.owner = owner
-        view = DialogView(spec, model: FormModel(state: owner.state, values: values), fonts: owner.fonts)
+        view = DialogView(spec, model: model, fonts: owner.fonts)
         panel = NSPanel(contentRect: view.frame, styleMask: [.titled, .docModalWindow], backing: .buffered, defer: true)
         panel.title = spec.title
         panel.contentView = view
@@ -21,6 +21,7 @@ final class DialogController {
         view.onConfirm = { [weak self] in self?.confirm() }
         view.onExtra = { [weak self] index in
             guard let self else { return }
+            self.panel.makeFirstResponder(nil)
             self.attempt { if try spec.extras[index].act(self.view.model, owner) { self.close() } }
         }
     }
@@ -43,23 +44,14 @@ final class DialogController {
     func confirm() {
         // 아직 끝내지 않은 칸의 값까지 받는다.
         panel.makeFirstResponder(nil)
+        let (spec, model) = (view.spec, view.model)
         attempt {
-            switch view.spec.submit {
-            case .engine(let target): try send(view.model.calls, on: target)
-            case .custom(let submit): try submit(view.model, owner)
+            if let act = spec.act { try act(model, owner) } else {
+                let steps = try spec.steps?(model) ?? model.steps
+                // 손댄 것이 없으면 문서도 그대로다.
+                if !steps.isEmpty { try owner.runThrowing(EngineCall(steps.map(\.0)) { _ in steps }) }
             }
             close()
-        }
-    }
-
-    /// 여러 명령을 부르는 대화상자에서 뒤의 것이 실패하면 앞의 것도 되돌린다. 반만 바뀐 문서를 남기지 않는다.
-    private func send(_ calls: [(EngineName, [String: JSONValue])], on target: Target) throws {
-        for (index, call) in calls.enumerated() {
-            do { try owner.runThrowing(EngineCall(call.0, on: target, with: call.1)) } catch {
-                for _ in 0..<index { owner.session.undo() }
-                owner.pageView.refresh(contentChanged: true)
-                throw error
-            }
         }
     }
 }
@@ -67,19 +59,41 @@ final class DialogController {
 extension DocumentWindowController {
     func present(_ id: DialogID) {
         guard dialog == nil else { return }
+        refreshNow()
         let spec = Dialogs.spec(id, state)
-        var values: [EngineName: Properties] = [:]
-        for command in Set(spec.tabs.map(\.command)) { values[command] = session.properties(of: command.rawValue) }
-        // 통계는 명령의 속성이 아니라 문서의 요약에서 온다.
-        if id == .information, let summary = session.summary {
-            let facts: [String: JSONValue] = [
-                "format": .string(summary.format), "protection": summary.protection.map(JSONValue.string) ?? .null, "paragraphs": .number(Double(summary.paragraphs)),
-                "sections": .number(Double(summary.sections)), "objects": .object(summary.objects.mapValues { .number(Double($0)) }),
-            ]
-            values[.information, default: Properties()].values.merge(facts) { $1 }
-        }
-        let own = DialogController(spec, values: values, for: self)
+        let own = DialogController(spec, model(for: spec, id), for: self)
+        // 지금 쓰는 목록의 탭으로 연다.
+        if id == .numbering { own.view.select(["number": 1, "outline": 2][state.list ?? ""] ?? 0) }
         dialog = own
         own.open()
+    }
+
+    /// 칸들이 쓰는 명령마다 지금 값을 물어 채운다. 하나로 답할 수 없는 곳이면 자리만 채운 빈 값에서 시작한다.
+    private func model(for spec: DialogSpec, _ id: DialogID) -> FormModel {
+        let model = FormModel(state: state)
+        // 셀의 선은 명령의 인자가 아니라 덧붙은 답에 있어, 칸이 직접 가리키지 않는다.
+        for source in spec.sources.union(id == .cellBorder ? [.engine(.cellBorder)] : []) {
+            switch source {
+            case .footnotes, .endnotes: (try? session.noteProperties(source == .footnotes ? "footnote" : "endnote")).map { model.fill(source, $0) }
+            case .engine(let command):
+                let given = try? session.properties(of: command.rawValue)
+                model.fill(source, given ?? Properties(.object(command.place(state))))
+                // 같게 나눈 칸도 반올림 때문에 너비가 조금씩 달라, 엔진은 하나로 답하지 않는다.
+                if given == nil, command == .tableResizeColumns, let width = evenColumnWidth { model.scope(source).show("width", width) }
+                // 단이 하나면 간격이 없다. 단을 늘리면 엔진이 이 간격을 쓴다.
+                if command == .columnFormat, model.scope(source).number("set.count", 1) == 1 { model.scope(source).show("set.gap", "8mm") }
+            case .local: if id == .information { model.fill(.local, Properties(.object(Dialogs.facts(session)))) }
+            }
+        }
+        return model
+    }
+
+    /// 고른 칸들의 너비가 0.05pt 안에서 같으면 그 너비
+    private var evenColumnWidth: JSONValue? {
+        guard let span = state.context.cells.flatMap(CellSpan.init), let table = session.geometry(ofPage: session.caret.page)?.tables.first(where: { $0.table == state.context.table }) else { return nil }
+        let edges = table.columns.filter { (span.columns.lowerBound - 1...span.columns.upperBound).contains($0.number) }.map(\.at)
+        let widths = zip(edges.dropFirst(), edges).map { $0 - $1 }
+        guard let least = widths.min(), let most = widths.max(), most - least < 0.05 else { return nil }
+        return .points(least)
     }
 }

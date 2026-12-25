@@ -140,15 +140,53 @@ void doocom_select_in_paragraph(struct DoocomSession *_Nonnull session,
                                 uintptr_t end);
 
 /**
+ * 고른 글 없이 글자 모양을 바꾼다. 커서를 옮기기 전에 이어서 치는 글이 이 모양을 갖는다. `set`은 `char.format`의 `set`과 같은 JSON이다. 성공이면 null, 실패면 이유
+ *
+ * # Safety
+ * `set`은 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_set_typing_format(struct DoocomSession *_Nonnull session,
+                                         const char *_Nullable set);
+
+/**
+ * 쪽 위의 한 점을 눌러 그림이나 도형을 고른다. 글상자는 테두리를 눌러야 고른다. 고른 것이 없으면 거짓이고, 그때는 `doocom_move_to_point`로 커서를 옮긴다.
+ */
+bool doocom_select_object_at(struct DoocomSession *_Nonnull session,
+                             uintptr_t page,
+                             double x,
+                             double y);
+
+/**
+ * F5. 셀 블록이 없으면 커서가 있는 칸을 고르고, 이미 있으면 표 전체로 넓힌다. 표 안이 아니면 거짓이다.
+ */
+bool doocom_select_block(struct DoocomSession *_Nonnull session);
+
+/**
+ * 셀 블록을 옆 칸으로 옮긴다. `extend`면 처음 고른 칸을 두고 늘린다. 셀 블록이 없거나 그쪽에 칸이 없으면 거짓이다.
+ */
+bool doocom_move_cells(struct DoocomSession *_Nonnull session,
+                       enum DoocomMotion motion,
+                       bool extend);
+
+/**
+ * 표의 칸들을 고른다. `cells`는 `r1c1:r2c3` 꼴이고, null이면 표 전체다. 성공이면 null, 실패면 이유
+ *
+ * # Safety
+ * `table`은 0으로 끝나는 문자열, `cells`는 0으로 끝나는 문자열이거나 null이어야 한다.
+ */
+char *_Nullable doocom_select_cells(struct DoocomSession *_Nonnull session,
+                                    const char *_Nullable table,
+                                    const char *_Nullable cells);
+
+/**
  * 등록된 모든 명령: `[{"id", "title", "description", "example", "schema"}]`
  */
 char *_Nullable doocom_commands(void);
 
 /**
- * 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 엔진이 아직 모르는 물음이면 `"missing": true`가 함께 온다.
+ * 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 넷을 여기서 더한다.
  *
- * - `summary`: 문서의 요약
- * - `text` `{"from"?, "limit"?, "query"?}`: 문단마다의 글과 주소
+ * - `formats`: 고른 곳의 글자·문단 모양, 스타일, 문단 머리(`Session::selected_formats`)
  * - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소
  * - `paper` `{"page"}`: 쪽의 용지와 여백(포인트)
  * - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
@@ -171,6 +209,17 @@ char *_Nullable doocom_select(struct DoocomSession *_Nonnull session,
                               const char *_Nullable to);
 
 /**
+ * 커서 다음(`backward`면 앞)에서 처음 맞는 곳을 고른다. 끝까지 없으면 처음부터 다시 찾는다. `query`는 `text.replace`의 `find`와 같은 JSON이고, 찾았는지를 `found`에 넣는다. 성공이면 null, 물음이 틀렸으면 이유
+ *
+ * # Safety
+ * `query`는 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_find_next(struct DoocomSession *_Nonnull session,
+                                 const char *_Nullable query,
+                                 bool backward,
+                                 bool *_Nonnull found);
+
+/**
  * 저장할 때 걸 암호를 바꾼다. null이면 푼다. 성공이면 null, 실패면 이유
  *
  * # Safety
@@ -187,6 +236,18 @@ char *_Nullable doocom_set_password(struct DoocomSession *_Nonnull session,
  */
 char *_Nullable doocom_export_pdf(struct DoocomSession *_Nonnull session,
                                   const char *_Nullable path);
+
+/**
+ * 글만 텍스트나 Markdown으로 내보낸다. 담지 못하는 것이 있으면 `allow_loss`가 아닌 한 만들지 않고 `WouldLose`와 함께 `reason`에 무엇이 빠지는지 넣는다. 덮어쓸지는 저장 창이 이미 물었다.
+ *
+ * # Safety
+ * `path`는 0으로 끝나는 문자열, `reason`은 null이거나 쓸 수 있는 자리여야 한다.
+ */
+enum DoocomSaved doocom_export_text(struct DoocomSession *_Nonnull session,
+                                    const char *_Nullable path,
+                                    bool markdown,
+                                    bool allow_loss,
+                                    char *_Nullable *_Nullable reason);
 
 /**
  * 이 헤더와 라이브러리가 맞는지 확인하는 번호. 함수의 꼴이 바뀌면 올린다.
@@ -211,20 +272,28 @@ struct DoocomSession *_Nullable doocom_open(const char *_Nullable path,
                                             bool *_Nullable needs_password);
 
 /**
+ * 빈 문서를 만든다. `format`은 처음 저장할 때의 형식으로 `hwpx`나 `hwp`다. 실패하면 null을 주고, `error`가 null이 아니면 이유를 거기에 넣는다.
+ *
  * # Safety
- * `session`은 `doocom_open`이 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
+ * `format`은 0으로 끝나는 문자열, `error`는 null이거나 쓸 수 있는 자리여야 한다.
+ */
+struct DoocomSession *_Nullable doocom_new(const char *_Nullable format,
+                                           char *_Nullable *_Nullable error);
+
+/**
+ * # Safety
+ * `session`은 `doocom_open`이나 `doocom_new`가 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
  */
 void doocom_close(struct DoocomSession *_Nullable session);
 
 /**
- * 등록된 명령을 실행한다. `params`는 JSON이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다.
+ * 명령들을 되돌리기 한 번으로 실행한다. `ops`는 `[{"do": 이름, "with": 인자}]`이고 주소는 모두 부르기 전의 것이다. 하나라도 실패하면 아무것도 바뀌지 않는다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다.
  *
  * # Safety
- * `session`은 열린 세션, `id`와 `params`는 0으로 끝나는 문자열이어야 한다.
+ * `ops`는 0으로 끝나는 문자열이어야 한다.
  */
-char *_Nullable doocom_command(struct DoocomSession *_Nonnull session,
-                               const char *_Nullable id,
-                               const char *_Nullable params);
+char *_Nullable doocom_run(struct DoocomSession *_Nonnull session,
+                           const char *_Nullable ops);
 
 /**
  * 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters"}`
@@ -232,7 +301,7 @@ char *_Nullable doocom_command(struct DoocomSession *_Nonnull session,
 char *_Nullable doocom_state(struct DoocomSession *_Nonnull session);
 
 /**
- * 저장한다. `path`가 null이면 연 파일에, 아니면 그 자리에 저장하고 이후로는 그 파일을 편집한다. 덮어쓸지는 저장 창이 이미 물었다. 문제가 있으면 `reason`에 사용자에게 보여 줄 이유를 넣는다.
+ * 저장한다. `path`가 null이면 연 파일에, 아니면 그 자리에 저장하고 이후로는 그 파일을 편집한다. 이름의 확장자(hwpx, hwp)가 형식을 정한다. 덮어쓸지는 저장 창이 이미 물었다. 문제가 있으면 `reason`에 사용자에게 보여 줄 이유를 넣는다.
  *
  * # Safety
  * `path`는 null이거나 0으로 끝나는 문자열, `reason`은 null이거나 쓸 수 있는 자리여야 한다.
@@ -270,7 +339,7 @@ void doocom_draw_page(struct DoocomSession *_Nonnull session,
 struct DoocomPlace doocom_caret(struct DoocomSession *_Nonnull session);
 
 /**
- * 선택(`composing`이면 조합 중인 글자)을 덮는 네모들을 `out`에 `capacity`개까지 쓰고, 모두 몇 개인지 준다.
+ * 고른 글이나 칸(`composing`이면 조합 중인 글자)을 덮는 네모들을 `out`에 `capacity`개까지 쓰고, 모두 몇 개인지 준다.
  *
  * # Safety
  * `out`은 `capacity`개를 쓸 수 있는 자리여야 한다. `capacity`가 0이면 null이어도 된다.

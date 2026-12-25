@@ -1,5 +1,5 @@
 use crate::boundary::{give, guard, take};
-use doocom_engine::{OpenError, Password, SaveError, Session};
+use doocom_engine::{FileFormat, OpenError, Operation, Password, SaveError, Session};
 use doocom_fonts::Fonts;
 use doocom_paint::Painter;
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ pub struct DoocomSession {
 /// 이 헤더와 라이브러리가 맞는지 확인하는 번호. 함수의 꼴이 바뀌면 올린다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_abi_version() -> u32 {
-    2
+    3
 }
 
 /// # Safety
@@ -74,8 +74,42 @@ pub unsafe extern "C" fn doocom_open(
     }
 }
 
+/// 빈 문서를 만든다. `format`은 처음 저장할 때의 형식으로 `hwpx`나 `hwp`다. 실패하면 null을 주고, `error`가 null이 아니면 이유를 거기에 넣는다.
+///
 /// # Safety
-/// `session`은 `doocom_open`이 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
+/// `format`은 0으로 끝나는 문자열, `error`는 null이거나 쓸 수 있는 자리여야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_new(format: *const c_char, error: *mut *mut c_char) -> *mut DoocomSession {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let format = unsafe { take(format) };
+    let made = guard(
+        Err("새 문서를 만드는 중 내부 오류가 났다".to_owned()),
+        || {
+            let name = format?.unwrap_or_default();
+            let format = FileFormat::of_name(&Path::new("새 문서").with_extension(name));
+            let format = format.ok_or_else(|| format!("`{name}`이라는 형식은 없다. hwpx나 hwp다"))?;
+            let fonts = Fonts::installed().map_err(|error| error.to_string())?;
+            let painter = Painter::new(&fonts);
+            Ok(DoocomSession {
+                session: Session::new(format, fonts),
+                painter,
+            })
+        },
+    );
+    match made {
+        Ok(made) => Box::into_raw(Box::new(made)),
+        Err(reason) => {
+            if !error.is_null() {
+                // SAFETY: null이 아니면 쓸 수 있는 자리라는 것이 부르는 쪽의 약속이다.
+                unsafe { *error = give(reason) };
+            }
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// # Safety
+/// `session`은 `doocom_open`이나 `doocom_new`가 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn doocom_close(session: *mut DoocomSession) {
     if !session.is_null() {
@@ -84,24 +118,26 @@ pub unsafe extern "C" fn doocom_close(session: *mut DoocomSession) {
     }
 }
 
-/// 등록된 명령을 실행한다. `params`는 JSON이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다.
+/// 명령들을 되돌리기 한 번으로 실행한다. `ops`는 `[{"do": 이름, "with": 인자}]`이고 주소는 모두 부르기 전의 것이다. 하나라도 실패하면 아무것도 바뀌지 않는다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다.
 ///
 /// # Safety
-/// `session`은 열린 세션, `id`와 `params`는 0으로 끝나는 문자열이어야 한다.
+/// `ops`는 0으로 끝나는 문자열이어야 한다.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn doocom_command(
-    session: &mut DoocomSession,
-    id: *const c_char,
-    params: *const c_char,
-) -> *mut c_char {
+pub unsafe extern "C" fn doocom_run(session: &mut DoocomSession, ops: *const c_char) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
-    let (id, params) = unsafe { (take(id), take(params)) };
+    let ops = unsafe { take(ops) };
     let answer = guard(json!({ "error": "내부 오류가 났다" }), || {
         let run = || {
-            let params = params?.map_or(Ok(Value::Null), serde_json::from_str);
-            let params = params.map_err(|error| error.to_string())?;
-            let outcome = session.session.run(id?.unwrap_or_default(), params);
-            outcome.map_err(|error| error.to_string())
+            let ops: Vec<Operation> =
+                serde_json::from_str(ops?.unwrap_or_default()).map_err(|error| error.to_string())?;
+            match <[Operation; 1]>::try_from(ops) {
+                // 하나뿐이면 몇 번째 명령인지 말하지 않는다.
+                Ok([own]) => session
+                    .session
+                    .run(&own.command, own.with)
+                    .map_err(|error| error.to_string()),
+                Err(ops) => session.session.run_all(ops).map_err(|error| error.to_string()),
+            }
         };
         run().map_or_else(|error| json!({ "error": error }), |outcome| json!(outcome))
     });
@@ -139,7 +175,7 @@ pub enum DoocomSaved {
     Failed,
 }
 
-/// 저장한다. `path`가 null이면 연 파일에, 아니면 그 자리에 저장하고 이후로는 그 파일을 편집한다. 덮어쓸지는 저장 창이 이미 물었다. 문제가 있으면 `reason`에 사용자에게 보여 줄 이유를 넣는다.
+/// 저장한다. `path`가 null이면 연 파일에, 아니면 그 자리에 저장하고 이후로는 그 파일을 편집한다. 이름의 확장자(hwpx, hwp)가 형식을 정한다. 덮어쓸지는 저장 창이 이미 물었다. 문제가 있으면 `reason`에 사용자에게 보여 줄 이유를 넣는다.
 ///
 /// # Safety
 /// `path`는 null이거나 0으로 끝나는 문자열, `reason`은 null이거나 쓸 수 있는 자리여야 한다.
@@ -159,19 +195,32 @@ pub unsafe extern "C" fn doocom_save(
     let result = guard(Err(internal), || {
         let session = &mut session.session;
         let path = path.map_err(|reason| (DoocomSaved::Failed, reason))?;
-        let saved = match path {
+        saved(match path {
             Some(path) => session.save_as(Path::new(path), true, allow_loss),
             None => session.save(allow_loss),
-        };
-        saved.map(drop).map_err(|error| {
-            let kind = match error {
-                SaveError::WouldLose(_) => DoocomSaved::WouldLose,
-                SaveError::ChangedDuringSave { .. } => DoocomSaved::SavedWithConflict,
-                _ => DoocomSaved::Failed,
-            };
-            (kind, error.to_string())
         })
     });
+    // SAFETY: 부르는 쪽의 약속이다.
+    unsafe { report(result, reason) }
+}
+
+/// 엔진의 저장 결과를 C의 것으로
+pub(crate) fn saved<T>(result: Result<T, SaveError>) -> Result<(), (DoocomSaved, String)> {
+    result.map(drop).map_err(|error| {
+        let kind = match error {
+            SaveError::WouldLose(_) => DoocomSaved::WouldLose,
+            SaveError::ChangedDuringSave { .. } => DoocomSaved::SavedWithConflict,
+            _ => DoocomSaved::Failed,
+        };
+        (kind, error.to_string())
+    })
+}
+
+/// 저장하지 못했으면 이유를 `reason`에 넣는다.
+///
+/// # Safety
+/// `reason`은 null이거나 쓸 수 있는 자리여야 한다.
+pub(crate) unsafe fn report(result: Result<(), (DoocomSaved, String)>, reason: *mut *mut c_char) -> DoocomSaved {
     let Err((kind, message)) = result else {
         return DoocomSaved::Saved;
     };

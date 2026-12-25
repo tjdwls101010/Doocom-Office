@@ -21,13 +21,13 @@ extension NSPasteboard: ClipboardBoard {
 /// macOS의 클립보드와 엔진의 붙이기 명령 사이
 @MainActor
 enum ClipboardBridge {
-    /// 붙인 글이 따를 모양
+    /// 붙인 글이 따를 모양. `keep`과 `match`는 `text.paste`의 `style`이다.
     enum Look: String, CaseIterable {
-        case source, match, text
+        case keep, match, text
 
         var title: String {
             switch self {
-            case .source: "원래 모양대로"
+            case .keep: "원래 모양대로"
             case .match: "지금 모양에 맞추기"
             case .text: "글자만"
             }
@@ -43,14 +43,17 @@ enum ClipboardBridge {
         board.put(content.text, .string)
     }
 
-    /// 붙일 것 가운데 모양을 가장 많이 지키는 하나를 `clipboard.paste`의 인자로
+    /// 클립보드에 든 것을 `text.paste`의 인자로. 여럿이면 엔진이 모양을 가장 많이 지키는 것을 고른다. 붙일 것이 없으면 `nil`이다.
     static func read(_ board: ClipboardBoard, look: Look) -> [String: JSONValue]? {
-        let own: [String: JSONValue]
-        if look != .text, let text = board.text(native) { own = ["native": .string(text)] }
-        else if look != .text, let text = board.text(.html) { own = ["html": .string(text)] }
-        else if let text = board.text(.string) { own = ["text": .string(text)] }
-        else if let image = board.png { own = ["png": .string(image.base64EncodedString())] }
-        else { return nil }
-        return own.merging(["look": .string(look.rawValue)]) { $1 }
+        var out: [String: JSONValue] = [:]
+        out["text"] = board.text(.string).map(JSONValue.string)
+        if look != .text {
+            out["native"] = board.text(native).map(JSONValue.string)
+            out["html"] = board.text(.html).map(JSONValue.string)
+            out["image"] = board.png.map { .string($0.base64EncodedString()) }
+        }
+        guard !out.isEmpty else { return nil }
+        if look != .text { out["style"] = .string(look.rawValue) }
+        return out
     }
 }

@@ -4,15 +4,21 @@ import DoocomKit
 
 extension Dialogs {
     static let replace = DialogSpec(
-        title: "찾아 바꾸기", width: 480,
+        title: "찾아 바꾸기", width: 500,
         tabs: [
-            .init("글", .replace, [
-                .init(nil, [[.text("query", "찾을 말")], [.text("replacement", "바꿀 말")]]),
-                .init("조건", [[.check("match_case", "대소문자 구별"), .check("whole_word", "온전한 낱말만"), .check("regex", "정규식")], [.check("selection_only", "고른 곳에서만")]]),
+            .init("글", .local, [
+                .init(nil, [[.text("find.text", "찾을 말")], [.text("replace", "바꿀 말")]]),
+                .init("조건", [[.check("find.match_case", "대소문자 구별"), .check("find.whole_word", "온전한 낱말만"), .check("find.regex", "정규식")], [.check("selected_only", "고른 곳에서만")]]),
             ]),
-            .init("모양", .replace, [
-                .init("이 모양인 것만 찾기", [[Field(key: "find_font", label: "글꼴", kind: .font(empty: "아무 글꼴"), width: 220)], [.number("find_size_pt", "크기", .point, 1...4096), .color("find_color", "글자 색", allowsNone: true)], [.check("find_bold", "진하게"), .check("find_italic", "기울임"), .check("find_underline", "밑줄")]]),
-                .init("이 모양으로 바꾸기", [[Field(key: "replace_font", label: "글꼴", kind: .font(empty: "그대로"), width: 220)], [.number("replace_size_pt", "크기", .point, 1...4096), .color("replace_color", "글자 색", allowsNone: true)], [.check("replace_bold", "진하게"), .check("replace_italic", "기울임"), .check("replace_underline", "밑줄")]]),
+            .init("모양", .local, [
+                .init("이 모양인 것만 찾기", [
+                    [.font("find.char.font", "글꼴", empty: "아무 글꼴", width: 220)], [.length("find.char.size", "크기", .point, 1...4096), .color("find.char.color", "글자 색")],
+                    [.check("find.char.bold", "진하게"), .check("find.char.italic", "기울임")],
+                ]),
+                .init("이 모양으로 바꾸기", [
+                    [.font("set.font", "글꼴", empty: "그대로", width: 220)], [.length("set.size", "크기", .point, 1...4096), .color("set.color", "글자 색")],
+                    [.check("set.bold", "진하게"), .check("set.italic", "기울임"), .presence("set.underline", "밑줄", on: ["kind": "solid", "place": "below"])],
+                ]),
             ]),
         ],
         confirm: "모두 바꾸기",
@@ -22,49 +28,70 @@ extension Dialogs {
                 return false
             },
             .init(title: "바꾸고 다음") { model, owner in
-                let range = owner.session.paragraphSelection
-                if range.length > 0 { try owner.runThrowing(EngineCall(.replace, with: params(model, all: false))) }
+                let place = owner.session.place
+                // 지금 고른 것이 찾은 곳일 때만 바꾼다. 아니면 먼저 찾아 보여 준다.
+                if let place, try owner.session.find(query(model)).contains(where: { $0.from == place.from && $0.to == place.to }) {
+                    try owner.runThrowing(EngineCall(.textReplace, with: arguments(model).merging(["from": .string(place.from), "to": .string(place.to)]) { $1 }))
+                }
                 try step(model, owner)
                 return false
             },
         ],
-        submit: .custom { model, owner in try owner.runThrowing(EngineCall(.replace, on: .document, with: params(model, all: true))) }
+        steps: { model in
+            var params = try arguments(model)
+            if model.scope(.local).bool("selected_only") { (params["from"], params["to"]) = (.string(model.state.place.from), .string(model.state.place.to)) }
+            return [(.textReplace, params)]
+        }
     )
 
-    private static func params(_ model: FormModel, all: Bool) -> [String: JSONValue] {
-        (model.calls.first?.1 ?? [:]).merging(["all": .bool(all)]) { $1 }
+    /// 찾을 것. 말도 모양도 적지 않았으면 찾을 수 없다.
+    private static func query(_ model: FormModel) throws -> JSONValue {
+        let own = model.scope(.local)["find"] ?? [:]
+        guard own["text"]?.string?.isEmpty == false || own["char"] != nil else { throw DialogProblem("찾을 말이나 모양을 넣어 주세요") }
+        return own
+    }
+
+    /// 바꿀 말의 칸을 건드리지 않았으면 글은 두고 모양만 바꾼다. 모양도 없으면 찾은 말을 지우는 것이다.
+    private static func arguments(_ model: FormModel) throws -> [String: JSONValue] {
+        let own = model.scope(.local)
+        var params = ["find": try query(model)]
+        params["set"] = own["set"]
+        params["replace"] = own["replace"] ?? (own["set"] == nil ? "" : nil)
+        return params
     }
 
     /// 커서 뒤의 첫 것으로 간다. 뒤에 없으면 처음으로 돌아간다.
     private static func step(_ model: FormModel, _ owner: DocumentWindowController) throws {
-        let query = model.scope(.replace)
-        guard !query.string("query").isEmpty else { throw DialogProblem("찾을 말을 넣어 주세요") }
-        let matches = owner.find(FindQuery(text: query.string("query"), matchesCase: query.bool("match_case"), wholeWord: query.bool("whole_word"), usesPattern: query.bool("regex")))
-        guard let first = matches.first else { throw DialogProblem("“\(query.string("query"))”을(를) 찾지 못했습니다") }
-        let current = matches.firstIndex { $0.from == owner.session.place?.from }
-        let next = current.map { matches[($0 + 1) % matches.count] } ?? first
-        owner.go(to: next.from, next.to)
+        guard try owner.session.findNext(query(model)) else { throw DialogProblem("맞는 곳을 찾지 못했습니다") }
+        owner.pageView.refresh()
     }
 
-    /// 엔진의 명령을 부르지 않는 대화상자다. `.information`은 칸의 값을 담아 둘 자리일 뿐이다.
     static func goTo(_ state: DocumentState) -> DialogSpec {
         DialogSpec(
             title: "찾아가기", width: 300,
-            tabs: [.init("", .information, [.init(nil, [[.number("page", "쪽", .count, 1...Double(max(1, state.engine.pages))), .fact("모두") { "\($0.state.engine.pages)쪽" }]])])],
+            tabs: [.init("", .local, [.init(nil, [[.number("page", "쪽", .count, 1...Double(max(1, state.engine.pages))), .fact("모두") { "\($0.state.engine.pages)쪽" }]])])],
             confirm: "가기",
-            submit: .custom { model, owner in owner.go(toPage: Int(model.scope(.information).number("page", 1)) - 1) },
-            usual: ["page": .number(Double(state.engine.page))]
+            act: { model, owner in owner.go(toPage: Int(model.scope(.local).number("page", 1)) - 1) },
+            usual: [.local: ["page": .number(Double(state.engine.page))]]
         )
     }
+
+    /// 클립보드의 것을 어떤 모양으로 붙일지 고른다.
+    static let pasteSpecial = DialogSpec(
+        title: "골라 붙이기", width: 320,
+        tabs: [.init("", .local, [.init(nil, [[.choice("look", "붙일 모양", ClipboardBridge.Look.allCases.map { ($0.rawValue, $0.title) })]])])],
+        confirm: "붙이기",
+        act: { model, owner in ClipboardBridge.Look(rawValue: model.scope(.local).string("look")).map(owner.pageView.paste) },
+        usual: [.local: ["look": "match"]]
+    )
 
     static let characters = DialogSpec(
         title: "문자표", width: 446,
         tabs: [.init("", .textInsert, [.init(nil, [[.custom { CharacterMap($0) }]])])],
         confirm: "넣기",
-        submit: .custom { model, owner in
-            let text = model.scope(.textInsert).string("text")
-            guard !text.isEmpty else { throw DialogProblem("넣을 글자를 골라 주세요") }
-            try owner.runThrowing(EngineCall(.textInsert, on: .caret, with: ["text": .string(text)]))
+        steps: { model in
+            guard let params = model.arguments(.engine(.textInsert)), params["text"] != "" else { throw DialogProblem("넣을 글자를 골라 주세요") }
+            return [(.textInsert, params)]
         }
     )
 }

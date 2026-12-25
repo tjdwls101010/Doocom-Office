@@ -10,11 +10,11 @@ extension CommandTable {
         Command("view.sidebar", "사이드바", "Sidebar", ["작업 창", "개요 보기", "쪽 모양 보기"], icon: .symbol("sidebar.left"), .at(.view, 2), .screen(.toggleSidebar), keys: [.mac("⌃⌘S")], check: { $0.panels.sidebar ? .on : .off }),
         Command("view.inspector", "속성 패널", "Inspector", ["서식 패널", "작업 창"], icon: .symbol("sidebar.right"), .at(.view, 2), .screen(.toggleInspector), keys: [.mac("⌥⌘I")], check: { $0.panels.inspector ? .on : .off }),
         Command("view.ruler", "눈금자", "Ruler", ["가로 눈금자"], icon: .symbol("ruler"), .at(.view, 2), .screen(.toggleRuler), check: { $0.view.ruler ? .on : .off }),
-        Command("view.zoom.in", "확대", "Zoom In", ["크게 보기"], icon: .symbol("plus.magnifyingglass"), .at(.view, 3), .screen(.zoomIn), keys: [.mac("⌘=")]),
-        Command("view.zoom.out", "축소", "Zoom Out", ["작게 보기"], icon: .symbol("minus.magnifyingglass"), .at(.view, 3), .screen(.zoomOut), keys: [.mac("⌘-")]),
-        Command("view.zoom.actual", "실제 크기", "Actual Size", ["100%"], icon: .symbol("1.magnifyingglass"), .at(.view, 3), .screen(.zoomActual), keys: [.mac("⌘0")]),
+        Command("view.zoom.in", "확대", "Zoom In", ["크게 보기"], icon: .symbol("plus.magnifyingglass"), .at(.view, 3), .screen(.zoomIn), keys: [.mac("⌘="), .hancom("⇧Num+")]),
+        Command("view.zoom.out", "축소", "Zoom Out", ["작게 보기"], icon: .symbol("minus.magnifyingglass"), .at(.view, 3), .screen(.zoomOut), keys: [.mac("⌘-"), .hancom("⇧Num-")]),
+        Command("view.zoom.actual", "실제 크기", "Actual Size", ["100%"], icon: .symbol("1.magnifyingglass"), .at(.view, 3), .screen(.zoomActual), keys: [.mac("⌘0"), .hancom("⌃G Q")]),
         Command("view.zoom.width", "폭 맞춤", "Fit Width", ["폭에 맞추기"], icon: .symbol("arrow.left.and.right"), .at(.view, 3), .screen(.zoomWidth), keys: [.mac("⌘9"), .hancom("⌃G W")]),
         Command("view.zoom.page", "쪽 맞춤", "Fit Page", ["한 쪽 보기"], icon: .symbol("doc"), .at(.view, 3), .screen(.zoomPage), keys: [.mac("⌘8"), .hancom("⌃G P")]),
-        Command("view.full-screen", "전체 화면", "Full Screen", [], .at(.view, 4), .system(#selector(NSWindow.toggleFullScreen(_:))), keys: [.mac("⌃⌘F")]),
+        Command("view.full-screen", "전체 화면", "Full Screen", [], .at(.view, 4), .system(#selector(NSWindow.toggleFullScreen(_:))), keys: [.mac("⌃⌘F"), .hancom("⌃G Z")]),
     ]
 }
