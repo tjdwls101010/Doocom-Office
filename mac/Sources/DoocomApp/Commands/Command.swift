@@ -125,7 +125,7 @@ struct EngineCall: Sendable {
 /// 창이나 앱이 하는 일. 문서를 바꾸지 않거나, 전용 C 함수로 바꾼다.
 enum ScreenAction: Equatable, Sendable {
     case start, print, exportPDF, exportPNG, exportText(markdown: Bool)
-    case extendSelection, copyFormat, deleteWord(forward: Bool), deleteLine, deleteToLineEnd
+    case extendSelection, copyFormat, pasteFormat, brushFormat, deleteWord(forward: Bool), deleteLine, deleteToLineEnd
     case find, findNext, findPrevious, replace, commandPalette
     case toggleRibbon, setLayout(ChromeLayout), toggleSidebar, toggleInspector, toggleRuler, toggleSpelling
     case zoomIn, zoomOut, zoomActual, zoomWidth, zoomPage
@@ -185,7 +185,7 @@ extension Command {
         case .engine: true
         // 문서 정보는 통계를 보려고도 연다.
         case .dialog(let dialog, _): ![.information, .goTo].contains(dialog)
-        case .screen(let own): [.replace, .copyFormat, .deleteWord(forward: true), .deleteWord(forward: false), .deleteLine, .deleteToLineEnd].contains(own)
+        case .screen(let own): [.replace, .pasteFormat, .brushFormat, .deleteWord(forward: true), .deleteWord(forward: false), .deleteLine, .deleteToLineEnd].contains(own)
         case .system(let selector): [#selector(NSText.cut(_:)), #selector(NSText.paste(_:)), #selector(NSText.delete(_:)), #selector(NSTextView.pasteAsPlainText(_:))].contains(selector)
         }
     }

@@ -86,7 +86,7 @@ struct ShortcutTests {
     /// 한컴의 공식 단축키 일람에서 v0.1의 기능에 해당하는 것. Ctrl은 ⌃, Alt는 ⌥, Insert는 PC 자판의 Insert다.
     @Test("공식 일람의 단축키가 그 기능을 부른다", arguments: [
         ("⌥N", "file.new"), ("⌃⌥N", "file.start"), ("⌥O", "file.open"), ("⌥S", "file.save"), ("⌃S", "file.save"), ("⌥V", "file.save-as"), ("⌃Q I", "file.information"), ("⌃Q D", "file.information"), ("⌥P", "file.print"),
-        ("⌥X", "app.quit"), ("⌃Z", "edit.undo"), ("⌃⇧Z", "edit.redo"), ("⌃X", "edit.cut"), ("⇧⌦", "edit.cut"), ("⌃C", "edit.copy"), ("⇧Insert", "edit.paste"), ("⌃⌥V", "edit.paste.special"), ("⌥C", "edit.format.copy"),
+        ("⌥X", "app.quit"), ("⌃Z", "edit.undo"), ("⌃⇧Z", "edit.redo"), ("⌃X", "edit.cut"), ("⇧⌦", "edit.cut"), ("⌃C", "edit.copy"), ("⇧Insert", "edit.paste"), ("⌃⌥V", "edit.paste.special"), ("⌥C", "edit.format.brush"),
         ("F3", "edit.block"), ("⌃T", "edit.delete.word"), ("⌃⌦", "edit.delete.word"), ("⌃⌫", "edit.delete.word-before"), ("⌃Y", "edit.delete.line"), ("⌥Y", "edit.delete.line-rest"), ("⌃Q F", "edit.find"), ("⌃Q A", "edit.replace"),
         ("⌃L", "edit.find.next"), ("⌃Q L", "edit.find.previous"), ("⌥G", "edit.go-to"), ("⌃G P", "view.zoom.page"), ("⌃G W", "view.zoom.width"), ("⌃G Q", "view.zoom.actual"), ("⇧Num+", "view.zoom.in"), ("⌃G Z", "view.full-screen"),
         ("⌃F10", "insert.character"), ("⌃N N", "insert.footnote"), ("⌃N E", "insert.endnote"), ("⌃N I", "insert.picture"), ("⌃N B", "insert.textbox"), ("⌃N C", "object.caption"), ("⌃N K", "object.properties"), ("⌃K B", "insert.bookmark"),

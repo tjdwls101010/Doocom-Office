@@ -14,12 +14,13 @@ extension Dialogs {
             tabs: [.init("", .local, [.init(nil, [[.custom { StyleList($0, styles: state.styles) }]])])],
             confirm: "입히기",
             extras: [
-                .init(title: "추가") { model, owner in
+                // 단추는 아래가 아니라 이름 칸의 옆에 있다.
+                .init(title: "지금 모양으로 만들기", act: { model, owner in
                     let name = model.scope(.local).string("new_name").trimmingCharacters(in: .whitespaces)
                     guard !name.isEmpty else { throw DialogProblem("새 스타일의 이름을 넣어 주세요") }
                     try owner.runThrowing(EngineCall(.styleCreate) { ["name": .string(name), "like": .string($0.place.to)] })
                     return .closes
-                },
+                }, isShown: { _ in false }),
                 .init(title: "지금 모양으로 고치기") { model, owner in
                     let style = try chosen(model)
                     try owner.runThrowing(EngineCall(.styleEdit) { ["style": style, "like": .string($0.place.to)] })
@@ -58,6 +59,7 @@ final class StyleList: NSStackView {
                 (info.name as NSString).draw(in: CGRect(x: rect.minX + 28, y: rect.minY + 6, width: rect.width - 36, height: 16), withAttributes: [.font: Typeface.body, .foregroundColor: color, .paragraphStyle: style])
             }
         }) { scope.set("style", .string($0)) }
+        list.onOpen = { [weak model = scope.model] in model?.press(.confirm) }
         list.show(scope["style"]?.string)
         let scroll = NSScrollView()
         (scroll.documentView, scroll.hasVerticalScroller, scroll.drawsBackground, scroll.autohidesScrollers) = (list, true, false, true)
@@ -67,9 +69,17 @@ final class StyleList: NSStackView {
         scroll.setFrameSize(NSSize(width: 228, height: 208))
         list.revealChosen()
         let detail = StyleDetail(scope: scope, styles: styles).fixed(width: 280, height: 208)
-        let name = TextBox("새 스타일의 이름", placeholder: "새 스타일의 이름", width: 280) { scope.set("new_name", .string($0)) }
+        let make: @MainActor @Sendable () -> Void = { [weak model = scope.model] in model?.press(.extra(0)) }
+        let button = PushButton("지금 모양으로 만들기", act: make)
+        let name = TextBox("새 스타일의 이름", placeholder: "새 스타일의 이름", width: 520 - 40 - button.intrinsicContentSize.width - Space.small) { scope.set("new_name", .string($0)) }
+        // 이름을 치고 누르는 Return은 그 이름으로 만들라는 뜻이다. 고른 스타일을 입히면 지금 모양이 바뀐다.
+        name.onKey = {
+            guard $0 == #selector(NSResponder.insertNewline(_:)) else { return false }
+            make()
+            return true
+        }
         addArrangedSubview(row([scroll, detail], spacing: Space.medium, align: .top))
-        addArrangedSubview(row([Label("새로 만들기", Typeface.body, Palette.secondaryText).fixed(width: 228 + Space.medium - Space.small), name]))
+        addArrangedSubview(row([name, button], spacing: Space.small))
     }
 
     @available(*, unavailable)

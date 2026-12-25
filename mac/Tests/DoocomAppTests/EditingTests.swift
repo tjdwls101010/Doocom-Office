@@ -870,12 +870,28 @@ struct EditingTests {
     @Test("모양 복사는 글자와 문단의 모양을 옮긴다")
     func copyFormat() throws {
         try bench.pick(.caret("s1/p1@2"))
-        bench.window.perform("edit.format.copy")
+        // 한컴의 ⌥C는 하나로 둘 다 한다.
+        bench.window.perform("edit.format.brush")
         try bench.pick(.text("s1/p5", 0, 5))
-        bench.window.perform("edit.format.copy")
+        bench.window.perform("edit.format.brush")
         #expect(bench.value("char.format", "set.size") == "20pt" && bench.value("para.format", "set.alignment") == "center")
         #expect(session.undo())
         #expect(bench.value("char.format", "set.size") == "10pt" && bench.value("para.format", "set.alignment") == "justify", "되돌리기 한 번이다")
+    }
+
+    @Test("모양 복사와 모양 붙이기는 고른 것이 있어도 저마다의 일을 하고, 다른 창에도 붙인다")
+    func formatAcrossWindows() throws {
+        try bench.pick(.text("s1/p1", 0, 3))
+        let recorded = session.recorded
+        for _ in 0..<2 { bench.window.perform("edit.format.copy") }
+        #expect(session.recorded == recorded, "고른 채로 복사해도 붙이지 않는다")
+        let other = try Bench.report(.text("s1/p5", 0, 5))
+        other.window.perform("edit.format.paste")
+        #expect(other.value("char.format", "set.size") == "20pt" && other.value("para.format", "set.alignment") == "center")
+        #expect(other.window.stateNow.engine.undoName == "모양 붙이기")
+        try other.pick(.text("s1/p3", 0, 5))
+        other.window.perform("edit.format.paste")
+        #expect(other.value("char.format", "set.size") == "20pt", "이어서 여러 곳에 붙인다")
     }
 
     // MARK: 지우기와 블록

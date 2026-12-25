@@ -701,7 +701,7 @@ struct DialogTests {
             button.press()
             #expect(bench.window.dialog == nil, "\(title)이 끝나지 않았다")
         }
-        try press("추가") { try $0.set("새 스타일의 이름", "큰 제목") }
+        try press("지금 모양으로 만들기") { try $0.set("새 스타일의 이름", "큰 제목") }
         #expect(bench.session.styles.last { $0.name == "큰 제목" }?.size == "20pt")
         try bench.pick(.text("s1/p3", 0, 3))
         try press("지금 모양으로 고치기") { try $0.set("스타일", "큰 제목") }
@@ -710,6 +710,25 @@ struct DialogTests {
         #expect(!bench.session.styles.contains { $0.name == "큰 제목" })
         for _ in 0..<3 { #expect(bench.session.undo()) }
         #expect(!bench.session.styles.contains { $0.name == "큰 제목" })
+    }
+
+    @Test("새 스타일의 이름을 치고 누르는 Return은 만들기고, 목록을 두 번 누르면 입힌다")
+    func styleReturn() throws {
+        let bench = try Bench.report(.text("s1/p1", 0, 3))
+        let (dialog, hand) = try open(.styles, in: bench)
+        let box = try #require(dialog.view.form.descendants(TextBox.self).first)
+        #expect(box.control(box.input, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(dialog.view.model.problem?.contains("이름을 넣어") == true && bench.window.dialog === dialog)
+        try hand.set("새 스타일의 이름", "큰 제목")
+        let count = bench.session.styles.count
+        _ = box.control(box.input, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        #expect(bench.window.dialog == nil && bench.session.styles.count == count + 1)
+        try bench.pick(.text("s1/p3", 0, 3))
+        let (_, other) = try open(.styles, in: bench)
+        try other.set("스타일", "큰 제목")
+        let grid = try #require(bench.window.dialog?.view.form.descendants(PickGrid.self).first)
+        grid.onOpen?()
+        #expect(bench.window.dialog == nil && bench.window.stateNow.style == "큰 제목")
     }
 
     @Test("번호 모양과 시작 번호, 번호 없애기")

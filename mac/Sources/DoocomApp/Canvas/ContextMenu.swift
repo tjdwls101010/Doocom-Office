@@ -21,7 +21,7 @@ enum ContextMenu {
         let edit: [CommandID] = ["edit.cut", "edit.copy", "edit.paste", "edit.paste.text"]
         if state.context.isObjectPicked { return [edit, ["object.properties", "object.caption"], ["object.front", "object.forward", "object.backward", "object.back"], ["object.over-text", "object.behind-text"], ["object.delete"]] }
         let shape: [CommandID] = ["char.shape", "para.shape", "style.dialog"]
-        guard state.context.table != nil else { return [edit, shape, state.hasSelection ? ["insert.hyperlink", "edit.format.copy"] : ["insert.character", "insert.footnote", "table.create"]] }
+        guard state.context.table != nil else { return [edit, shape, state.hasSelection ? ["insert.hyperlink", "edit.format.copy", "edit.format.paste"] : ["insert.character", "insert.footnote", "table.create"]] }
         return [
             edit, ["cell.merge", "cell.split", "table.equalize.widths", "table.equalize.heights"], ["table.sum", "table.average"],
             ["table.insert.above", "table.insert.below", "table.insert.left", "table.insert.right"], ["table.delete.row", "table.delete.column", "table.delete"],

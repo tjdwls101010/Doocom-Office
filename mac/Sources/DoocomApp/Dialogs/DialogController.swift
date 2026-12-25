@@ -38,6 +38,12 @@ final class DialogController {
                 self.attempt { self.end(try spec.extras[index].act(self.view.model, owner)) }
             }
         }
+        model.press = { [weak self] in
+            switch $0 {
+            case .confirm: self?.confirm()
+            case .extra(let index): self?.view.onExtra(index)
+            }
+        }
         if let trial { model.watch { [weak trial] in trial?.changed() } }
     }
 
