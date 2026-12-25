@@ -542,6 +542,16 @@ pub enum StyleKind {
     Character,
 }
 
+impl CharShape {
+    /// 파일에 적힌 글자 크기. 규칙 "깨진 글자 크기": 명세의 범위(4096pt까지)를 벗어나면 한글처럼 기본 크기로 본다.
+    pub fn size_from_file(written: i32) -> HwpUnit {
+        match written {
+            0..=409_600 => HwpUnit(written),
+            _ => CharShape::default().size,
+        }
+    }
+}
+
 impl Default for CharShape {
     /// 한글이 새 문서에 쓰는 10포인트 검은 글자
     fn default() -> Self {
