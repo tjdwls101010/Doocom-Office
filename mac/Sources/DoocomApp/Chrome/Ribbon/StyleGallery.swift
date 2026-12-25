@@ -99,27 +99,13 @@ final class StyleGallery: NSView {
 
     @objc private func pick(_ item: NSMenuItem) { apply(item.title) }
 
+    private let spoken = SpokenParts()
     override func accessibilityChildren() -> [Any]? {
-        shown.enumerated().map { index, info in
-            let element = StyleElement()
-            element.setAccessibilityParent(self)
-            element.setAccessibilityRole(.button)
-            element.setAccessibilityLabel(info.name)
-            element.setAccessibilitySelected(info.name == state.style)
-            element.setAccessibilityFrameInParentSpace(CGRect(x: frame(index).minX, y: bounds.height - frame(index).maxY, width: Self.chip.width, height: Self.chip.height))
-            let editable = host.state.engine.editable
-            element.setAccessibilityEnabled(editable)
-            element.setAccessibilityHelp(editable ? nil : Need.readOnly)
-            if editable { element.press = { [weak self] in self?.apply(info.name) } }
-            return element
-        }
+        let unavailable = host.state.engine.editable ? nil : Need.readOnly
+        return spoken.elements(of: self, shown.enumerated().map { index, info in
+            SpokenParts.Part(info.name, .button, isChosen: info.name == state.style, frame: frame(index), unavailable: unavailable) { [weak self] in self?.apply(info.name) }
+        })
     }
-}
-
-private final class StyleElement: NSAccessibilityElement {
-    /// 꺼져 있으면 `nil`이다.
-    var press: (() -> Void)?
-    override func accessibilityPerformPress() -> Bool { press?(); return press != nil }
 }
 
 extension StyleInfo {

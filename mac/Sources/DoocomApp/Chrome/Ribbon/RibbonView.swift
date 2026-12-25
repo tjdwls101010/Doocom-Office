@@ -110,24 +110,11 @@ final class RibbonView: NSView {
         select(index)
     }
 
+    private let spoken = SpokenParts()
     override func accessibilityChildren() -> [Any]? {
-        let frames = tabFrames()
-        let own = tabs.enumerated().map { index, tab in
-            let element = TabElement()
-            element.setAccessibilityParent(self)
-            element.setAccessibilityRole(.radioButton)
-            element.setAccessibilitySubrole(.tabButtonSubrole)
-            element.setAccessibilityLabel(tab.title)
-            element.setAccessibilityValue(index == selected)
-            element.setAccessibilityFrameInParentSpace(CGRect(x: frames[index].minX, y: bounds.height - frames[index].maxY, width: frames[index].width, height: frames[index].height))
-            element.press = { [weak self] in self?.select(index) }
-            return element
+        let parts = zip(tabs, tabFrames()).enumerated().map { index, own in
+            SpokenParts.Part(own.0.title, .radioButton, .tabButtonSubrole, isChosen: index == selected, frame: own.1) { [weak self] in self?.select(index) }
         }
-        return own + groups
+        return spoken.elements(of: self, parts) + groups
     }
-}
-
-private final class TabElement: NSAccessibilityElement {
-    var press: () -> Void = {}
-    override func accessibilityPerformPress() -> Bool { press(); return true }
 }
