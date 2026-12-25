@@ -21,7 +21,7 @@ Mac에서 한컴오피스 없이 한글 문서(`.hwp`, `.hwpx`)를 열고, 고�
 macOS 14 이상의 Apple Silicon Mac이 필요합니다.
 
 1. [릴리스](https://github.com/tjdwls101010/Doocom-Office/releases)에서 `Doocom-Office-….dmg`를 내려받아 열고, 앱을 Applications로 끌어다 놓습니다.
-2. 처음 열면 macOS가 막습니다. Apple의 공증을 받지 않은 앱이기 때문입니다. 창을 닫고 **시스템 설정 › 개인정보 보호 및 보안**에서 "그래도 열기"를 누르세요. 다음부터는 그냥 열립니다.
+2. 처음 열면 macOS가 막습니다. Apple의 공증을 받지 않은 앱이기 때문입니다. 창을 닫고 **시스템 설정 › 개인정보 보호 및 보안**에서 "그래도 열기"를 누르고, 다시 묻는 창에서도 "그래도 열기"를 고른 뒤 Mac의 암호나 Touch ID로 확인하세요. 다음부터는 그냥 열립니다.
 
 명령줄 도구만 쓰려면 `doocom-….tar.gz`를 내려받아 풀고 `doocom`을 `PATH`가 가리키는 곳에 두세요.
 
