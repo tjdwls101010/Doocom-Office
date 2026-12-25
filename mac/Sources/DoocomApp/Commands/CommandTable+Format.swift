@@ -59,6 +59,7 @@ extension CommandTable {
         change("para.right.narrower", "오른쪽 여백 줄이기", "Decrease Right Margin", [], nil, "margin_right", { .points(-$0.em) }, [.hancom("⌃⇧F")]),
         change("para.first.indent", "첫 줄 들여쓰기", "Indent First Line", [], nil, "indent", { .points($0.em) }, [.hancom("⌃⇧I")]),
         change("para.first.outdent", "첫 줄 내어쓰기", "Hanging Indent", [], nil, "indent", { .points(-$0.em) }, [.hancom("⌃⇧O")]),
+        Command("para.tighten", "한 줄 당기기", "Pull Up One Line", ["한 줄 줄이기", "자간 줄이기", "줄 수 줄이기", "외톨이 글자"], .at(.format, 2, "문단"), .engine(EngineCall(.paraTighten)), keys: [.mac("⌥⌘J")]),
     ]
 
     // MARK: 목록
@@ -96,7 +97,16 @@ extension CommandTable {
 
     /// 섞인 값도 저마다 같은 만큼 달라지도록 차이만 보낸다.
     private static func adjust(_ id: CommandID, _ title: String, _ english: String, _ terms: [String], _ icon: Icon, _ by: JSONValue, _ keys: [DefaultShortcut]) -> Command {
-        Command(id, title, english, terms, icon: icon, .at(.format, 1, "글자"), .engine(EngineCall(.charAdjust, with: ["by": by])), keys: keys)
+        let key = by.object?.keys.first ?? ""
+        return Command(id, title, english, terms, icon: icon, .at(.format, 1, "글자"), .engine(EngineCall(.charAdjust, with: ["by": by])), keys: keys, tells: { told($0, key) })
+    }
+
+    /// 단축키로 바꾸면 몇인지 보이는 곳이 없으므로 상태줄이 말한다.
+    private static func told(_ state: DocumentState, _ key: String) -> String? {
+        let name = ["size": "글자 크기", "spacing": "자간", "ratio": "장평"][key] ?? ""
+        guard !state.char.isMixed(key), let value = state.char.hangul(key) else { return "\(name): 글자마다 다릅니다" }
+        let shown = key == "size" ? value.length(in: .point).map { Measure.text($0, .point) } : value.number.map { Measure.text($0, .percent) }
+        return shown.map { "\(name) \($0)" }
     }
 
     private static func align(_ value: String, _ title: String, _ english: String, _ terms: [String], _ symbol: String, _ key: String) -> Command {

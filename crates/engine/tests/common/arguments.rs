@@ -109,6 +109,21 @@ pub fn arguments(session: &Session, places: &Places, schema: &Value, dice: &mut 
         let to = own.near(&from);
         out.insert("to".into(), json!(to));
     }
+    // 한 줄 당기기는 넘친 문단이 드문 시험용 문서에서 거의 늘 거절된다. 대개는 첫 구역을 통째로 고르고 한도를 넉넉히 준다.
+    if schema["properties"]["limit"].is_object() && own.dice.often(80) {
+        let count = session.document().sections[0].paragraphs.len();
+        let last = doocom_model::position::ParagraphPath::body(0, count - 1);
+        let last = Address::of(session.document(), &last);
+        out.extend(
+            [
+                ("from", json!("s1/p1")),
+                ("to", json!(last)),
+                ("inside", json!(true)),
+                ("limit", json!(50)),
+            ]
+            .map(|(name, own)| (name.to_owned(), own)),
+        );
+    }
     Value::Object(out)
 }
 

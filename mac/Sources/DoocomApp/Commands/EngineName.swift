@@ -4,7 +4,7 @@ import DoocomKit
 enum EngineName: String, CaseIterable, Sendable {
     case textInsert = "text.insert", textPaste = "text.paste", textReplace = "text.replace"
     case charFormat = "char.format", charAdjust = "char.adjust"
-    case paraFormat = "para.format", paraAdjust = "para.adjust"
+    case paraFormat = "para.format", paraAdjust = "para.adjust", paraTighten = "para.tighten"
     case styleApply = "style.apply", styleCreate = "style.create", styleEdit = "style.edit", styleDelete = "style.delete"
     case listBullet = "list.bullet", listNumber = "list.number", listOutline = "list.outline", listRemove = "list.remove", listLevel = "list.level"
     case tableCreate = "table.create", tableFormat = "table.format", tableResize = "table.resize"
@@ -32,7 +32,7 @@ enum EngineName: String, CaseIterable, Sendable {
 
     private var target: Target {
         switch self {
-        case .charFormat, .charAdjust, .paraFormat, .paraAdjust, .styleApply, .listBullet, .listNumber, .listOutline, .listRemove, .listLevel, .textPaste, .tableFromText, .fieldHyperlink: .range
+        case .charFormat, .charAdjust, .paraFormat, .paraAdjust, .paraTighten, .styleApply, .listBullet, .listNumber, .listOutline, .listRemove, .listLevel, .textPaste, .tableFromText, .fieldHyperlink: .range
         case .textInsert, .tableCreate, .pictureInsert, .shapeInsert, .noteInsert, .pageSetup, .pageBreak, .pageHeader, .pageFooter, .pageNumber, .pageHide, .numberRestart,
             .sectionSplit, .sectionFormat, .columnFormat, .columnBreak, .noteFormat, .fieldClickHere, .fieldBookmark: .caret
         case .tableFormat, .tableResize, .tableInsertRows, .tableInsertColumns, .tableDeleteRows, .tableDeleteColumns, .tableResizeRows, .tableResizeColumns, .tableMoveBorder, .tableToText: .table

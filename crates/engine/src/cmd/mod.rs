@@ -18,6 +18,7 @@ pub mod style;
 pub mod table;
 pub mod table_text;
 pub mod text;
+mod tighten;
 
 use crate::registry::{CommandInfo, register};
 
@@ -31,6 +32,7 @@ pub const ALL: &[CommandInfo] = &[
     register::<para::Format>(),
     register::<para::Adjust>(),
     register::<para::CopyFormat>(),
+    register::<tighten::Tighten>(),
     register::<style::Apply>(),
     register::<style::Create>(),
     register::<style::Edit>(),

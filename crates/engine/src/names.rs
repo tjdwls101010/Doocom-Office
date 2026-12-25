@@ -5,7 +5,7 @@
 use crate::{
     address::{Address, CellRange, ObjectAddress},
     edit::Draft,
-    registry::{CommandError, CommandInfo, Context},
+    registry::{CommandError, CommandInfo, Context, Lay},
     session::{apply, changed},
 };
 use doocom_model::{
@@ -91,6 +91,7 @@ impl<'a> Naming<'a> {
         command: &'static CommandInfo,
         draft: &mut Draft,
         caret: &Position,
+        lay: Lay<'_>,
         name: Option<String>,
         mut with: Value,
     ) -> Result<Position, CommandError> {
@@ -104,7 +105,7 @@ impl<'a> Naming<'a> {
         let merged = self.covered(&fields, &with);
         let removes = with["remove"] == true;
         let caret = match base {
-            None => apply(command, draft, (self.original, &self.done, caret), with)?,
+            None => apply(command, draft, (self.original, &self.done, caret), Some(lay), with)?,
             Some(base) => {
                 let written = self.write_addresses(base, &fields, draft, caret, &mut with)?;
                 let base = &self.made[base];
@@ -114,7 +115,7 @@ impl<'a> Naming<'a> {
                     said: vec![],
                 };
                 let done = self.done_since(base.steps);
-                let caret = apply(command, &mut since, (&base.document, &done, caret), with);
+                let caret = apply(command, &mut since, (&base.document, &done, caret), Some(lay), with);
                 draft.document = since.document;
                 draft.steps.extend(since.steps);
                 draft.said.extend(since.said);
@@ -311,6 +312,7 @@ impl<'a> Naming<'a> {
             original: from,
             done: &self.done_since(steps),
             caret,
+            lay: None,
         };
         let wrong = |error: String| CommandError::BadParams(error);
         match kind {

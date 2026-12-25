@@ -1,6 +1,7 @@
 //! 명령 등록소. 메뉴·⌘K·CLI가 같은 이름으로 같은 명령을 부른다.
 
 use crate::{address::Address, cmd, edit::Draft, wrong_json::told};
+use doocom_layout::Pages;
 use doocom_model::{
     document::Document,
     position::Position,
@@ -80,7 +81,12 @@ pub struct Context<'a> {
     pub done: &'a [Range<usize>],
     /// 명령을 부를 때의 커서. 한 곳을 가리키지 않는 명령(스타일 고치기)은 이것을 그대로 돌려준다.
     pub caret: &'a Position,
+    /// 문서를 쪽에 놓아 본다. 줄 수처럼 배치해 봐야 아는 것을 묻는 명령이 쓴다. 문서를 들여다보기만 할 때는 없다.
+    pub lay: Option<Lay<'a>>,
 }
+
+/// 이 문서를 배치하면 어떤 쪽들이 되는가
+pub type Lay<'a> = &'a mut dyn FnMut(&Document) -> Pages;
 
 impl Context<'_> {
     /// 명령이 끝난 뒤 사람에게 할 말을 남긴다. 명령이 실패하면 함께 버려진다.

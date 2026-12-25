@@ -171,7 +171,9 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         }
         pageView.finishComposing()
         switch command.action {
-        case .engine(let call): run(call.named(command.name))
+        case .engine(let call):
+            guard attempt(call.named(command.name)) else { return }
+            command.tells?(readState()).map { say($0) }
         case .dialog(let dialog, _): present(dialog)
         case .screen(let action): act(action)
         case .system(let selector):
@@ -180,10 +182,17 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         }
     }
 
-    func run(_ call: EngineCall) {
-        do { try runThrowing(call) } catch {
+    func run(_ call: EngineCall) { _ = attempt(call) }
+
+    /// 하지 못했으면 까닭을 상태줄에 보이고 거짓을 준다.
+    private func attempt(_ call: EngineCall) -> Bool {
+        do {
+            try runThrowing(call)
+            return true
+        } catch {
             NSSound.beep()
             say(error.localizedDescription, isUrgent: true)
+            return false
         }
     }
 

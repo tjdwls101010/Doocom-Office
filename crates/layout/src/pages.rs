@@ -20,7 +20,7 @@ use doocom_model::{
     table::TextDirection,
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ops::Range,
     sync::{Arc, OnceLock},
 };
@@ -282,6 +282,19 @@ impl Pages {
                 width: f64::from(own.area.width.0),
                 height: f64::from(own.area.height.0),
             }));
+        }
+        out
+    }
+
+    /// 이 문단들마다의 줄 수. 쪽마다 되풀이해 그린 표의 제목 줄은 한 번만 센다.
+    pub fn line_counts(&self, paragraphs: &HashSet<ParagraphPath>) -> HashMap<ParagraphPath, usize> {
+        let lines = self.pages.iter().flat_map(|page| &page.lines);
+        let own = lines.filter(|line| paragraphs.contains(&line.path));
+        let every: HashSet<(&ParagraphPath, usize, usize)> =
+            own.map(|line| (&line.path, line.line.start, line.end)).collect();
+        let mut out = HashMap::new();
+        for (path, _, _) in every {
+            *out.entry(path.clone()).or_default() += 1;
         }
         out
     }

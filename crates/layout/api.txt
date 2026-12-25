@@ -28,6 +28,7 @@ fn Pages::caret
 fn Pages::emptied
 fn Pages::hit
 fn Pages::iter
+fn Pages::line_counts
 fn Pages::line_of
 fn Pages::repeated_on
 fn Pages::repeats_near

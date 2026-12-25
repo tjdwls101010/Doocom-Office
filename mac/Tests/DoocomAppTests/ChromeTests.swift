@@ -161,6 +161,44 @@ struct ChromeTests {
         #expect(bench.value("para.format", "set.line_spacing") == ["percent": 200])
     }
 
+    @Test("자간·장평·크기를 바꾸면 상태줄이 지금 값을 말하고, 섞였으면 그렇다고 한다")
+    func toldValues() throws {
+        let bench = try Bench.report()
+        func told(_ id: CommandID) -> String? {
+            bench.window.perform(id)
+            return bench.window.workspace.status.message?.text
+        }
+        #expect(told("char.spacing.narrower") == "자간 -1%" && told("char.spacing.narrower") == "자간 -2%")
+        #expect(told("char.ratio.narrower") == "장평 99%" && told("char.larger") == "글자 크기 11 pt")
+        // 제목(20pt)과 본문에 걸치면 저마다 커진다.
+        try bench.pick(.span("s1/p1@0", "s1/p3@2"))
+        #expect(told("char.larger") == "글자 크기: 글자마다 다릅니다")
+        // 고른 글이 없어도 이어 칠 글의 값을 말한다.
+        try bench.pick(.caret("s1/p5@3"))
+        #expect(told("char.spacing.wider") == "자간 1%")
+        // 말할 것이 없는 기능은 앞의 말을 지운다.
+        try bench.pick(.text(Report.body, 0, 5))
+        #expect(told("char.bold") == nil)
+    }
+
+    @Test("한 줄 당기기는 줄 수와 자간을 말하고, 안 되면 까닭을 말한다")
+    func tighten() throws {
+        let bench = try Bench.report(.caret("s1/p2@1"))
+        bench.window.perform("para.tighten")
+        #expect(bench.window.workspace.status.message?.text == "한 줄짜리 문단이라 당길 줄이 없습니다")
+        // 둘째 줄에 한두 글자만 남게 글을 맞춘다.
+        let length = { bench.session.paragraphs.first { $0.at == "s1/p5" }?.text.utf16.count ?? 0 }
+        let lines = { Set(bench.session.areas(from: "s1/p5@0", to: "s1/p5@\(length())").map(\.rect.minY)).count }
+        let first = lines()
+        for _ in 0..<80 where lines() == first { try bench.session.run([EngineOperation("text.insert", ["at": "s1/p5", "text": "가"])]) }
+        let before = lines()
+        bench.page.refresh(contentChanged: true)
+        try bench.pick(.caret("s1/p5@3"))
+        bench.window.perform("para.tighten")
+        #expect(bench.window.workspace.status.message?.text.hasSuffix("줄여 한 줄을 줄였습니다") == true, "\(String(describing: bench.window.workspace.status.message?.text))")
+        #expect(lines() == before - 1 && bench.session.state?.undoName == "한 줄 당기기")
+    }
+
     /// 바로 하는 기능마다: 고르는 곳, 바뀌어야 하는 값
     @Test("바로 하는 서식 단추가 저마다의 값을 바꾸고 한 번에 되돌려진다", arguments: [
         ("char.italic", "char.format|set.italic", "true"), ("char.underline", "char.format|set.underline.kind", "solid"), ("char.strike", "char.format|set.strike.kind", "solid"), ("char.outline", "char.format|set.outline", "solid"),

@@ -23,13 +23,16 @@ struct Command: Sendable {
     let needs: [Need]
     /// 켜고 끄는 기능이 지금 켜져 있는가. 고른 곳 안에서 섞였으면 `.mixed`다.
     let check: (@Sendable (DocumentState) -> NSControl.StateValue)?
+    /// 한 뒤의 상태에서 상태줄에 보일 말
+    let tells: (@Sendable (DocumentState) -> String?)?
 
     init(
         _ id: CommandID, _ title: String, _ english: String, _ terms: [String] = [], icon: Icon? = nil, _ menu: MenuPlace, _ action: Action,
-        keys: [DefaultShortcut] = [], needs: [Need] = [], check: (@Sendable (DocumentState) -> NSControl.StateValue)? = nil
+        keys: [DefaultShortcut] = [], needs: [Need] = [], check: (@Sendable (DocumentState) -> NSControl.StateValue)? = nil,
+        tells: (@Sendable (DocumentState) -> String?)? = nil
     ) {
         (self.id, self.title, self.english, self.terms, self.icon) = (id, title, english, terms, icon)
-        (self.menu, self.action, self.keys, self.needs, self.check) = (menu, action, keys, needs, check)
+        (self.menu, self.action, self.keys, self.needs, self.check, self.tells) = (menu, action, keys, needs, check, tells)
     }
 
     /// 메뉴 밖에서 보일 이름. 메뉴에서 대화상자를 뜻하는 말줄임표를 뺀다.
