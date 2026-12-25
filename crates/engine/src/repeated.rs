@@ -67,6 +67,16 @@ impl Whereabouts {
     pub fn go_back(&mut self, held: Whereabouts) {
         (self.pinned, self.body) = (held.pinned, held.body);
     }
+
+    /// 문서가 바뀌어 기억하던 곳들이 옮겨 갔다. 갈 곳이 없어진 것은 잊는다.
+    pub fn follow(
+        &mut self,
+        path: impl Fn(&ParagraphPath) -> Option<ParagraphPath>,
+        at: impl Fn(&Position) -> Option<Position>,
+    ) {
+        self.pinned = self.pinned.take().and_then(|(own, page)| Some((path(&own)?, page)));
+        self.body = self.body.take().and_then(|own| at(&own));
+    }
 }
 
 fn kind_of(control: &Control, list: usize) -> Option<RepeatedKind> {

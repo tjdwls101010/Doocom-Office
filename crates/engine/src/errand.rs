@@ -1,0 +1,353 @@
+//! 부탁 하나. 다른 스레드에서 문서의 사본에 명령을 실행하고, 끝나면 그 결과를 지금 문서에 넣는다.
+//!
+//! 그동안 사람은 계속 고친다. 아무것도 고치지 않았으면 사본을 그대로 넣고, 고쳤으면 지금 문서의 새 사본에 같은 명령을 다시 실행해 넣는다. 결과 문단을 하나씩 옮겨 넣지 않는다. 문단이 적은 모양 번호는 그 문서의 모양 표에서만 맞다.
+//!
+//! 사람이 그사이 고친 문단을 건드리게 되면 아무것도 넣지 않는다. 명령의 주소가 아니라 결과로 가린다. 스타일을 고치거나 문서 전체에서 바꾸는 명령에는 주소가 없고, 범위를 받는 명령은 사람이 끼운 문단까지 바꾼다.
+
+use crate::{
+    address::{Address, ObjectAddress},
+    follow::{Hands, Scope, Trail, Walked, follow_object, settings_changed},
+    names::addresses_in,
+    picked::Picked,
+    registry::{Outcome, find},
+    script::{Operation, ScriptError},
+    session::Session,
+};
+use doocom_layout::{Layouter, Pages};
+use doocom_model::{
+    document::Document,
+    position::{ParagraphPath, Position},
+    step::{Moved, Step, map_object_through},
+};
+use serde_json::Value;
+use std::{collections::HashSet, sync::Arc};
+use thiserror::Error;
+
+/// 보낸 순간의 문서에서 시작한 일 하나
+pub struct Errand {
+    /// 보낸 순간의 문서
+    start: Document,
+    /// 명령을 실행하는 사본
+    work: Session,
+    batches: Vec<Batch>,
+    /// 고칠 수 있는 곳. 없으면 문서 전체다.
+    scope: Option<Scope>,
+}
+
+/// 한 번에 실행한 명령들
+struct Batch {
+    ops: Vec<Operation>,
+    /// 실행하기 전과 뒤의 문서. 주소는 앞의 것이다.
+    before: Document,
+    after: Document,
+    steps: Vec<Step>,
+    /// 바뀐 문단들. 뒤의 문서에서의 자리다.
+    changed: Vec<ParagraphPath>,
+}
+
+#[derive(Debug, Error)]
+pub enum ErrandError {
+    #[error(transparent)]
+    Script(#[from] ScriptError),
+    /// 고른 곳 밖을 고치려 했다. 아무것도 바뀌지 않았다.
+    #[error("{at}: 고른 곳의 밖이라 고칠 수 없다. 사람이 고른 곳만 고친다")]
+    Outside { at: Address },
+    /// 고른 곳만 고치는 부탁인데 문서 전체의 것을 바꾸려 했다. 아무것도 바뀌지 않았다.
+    #[error("{what}은 고른 곳의 것이 아니라 고칠 수 없다. 사람이 고른 곳만 고친다")]
+    Setting { what: &'static str },
+}
+
+/// 결과를 넣을 수 없는 까닭. 문서는 그대로다.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum Clash {
+    /// 고치려던 곳을 사람이 그사이 고쳤다. 지금 문서의 주소다.
+    #[error("{at}을 그사이 사람이 고쳤다")]
+    Touched { at: Address },
+    /// 고치려던 곳이 지금 문서에 없거나, 어디로 갔는지 알 수 없다. 보낸 순간의 주소다.
+    #[error("고치려던 {at}이 그사이 없어졌거나 옮겨졌다")]
+    Gone { at: String },
+    /// 지금 문서에서는 같은 명령이 되지 않거나 다른 일을 한다.
+    #[error("그사이 바뀐 문서에서는 같은 일을 할 수 없다: {reason}")]
+    Different { reason: String },
+}
+
+/// 지금 문서에 맞춰 만든 결과. `Session::take`가 문서와 배치를 통째로 바꿔 넣는다.
+pub struct Fitted {
+    /// 이것을 만들 때의 문서. 그 뒤에 또 바뀌었으면 넣을 수 없다.
+    from: Document,
+    document: Document,
+    layouter: Layouter,
+    pages: Pages,
+    /// `from`에서 `document`까지의 걸음들. 사람이 보던 곳이 어디로 갔는지 안다.
+    steps: Vec<Step>,
+}
+
+impl Fitted {
+    /// 넣으면 문서가 이렇게 된다.
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+}
+
+/// 만든 결과를 지금 넣을 수 없다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum NotNow {
+    #[error("결과를 만든 뒤에 문서가 또 바뀌었다")]
+    Stale,
+    #[error("글자를 조합하거나 모양을 입혀 보는 중이다")]
+    Busy,
+}
+
+impl Session {
+    /// 지금 문서에서 시작하는 일. `inside`를 주면 그 문단들과 그 안에 든 것만 고칠 수 있다. 입혀 보던 모양과 조합 중인 글자는 아직 문서의 것이 아니어서 빠진다.
+    pub fn errand(&self, inside: Option<&[Address]>) -> Result<Errand, String> {
+        let work = self.duplicate();
+        let start = work.document().clone();
+        let paths = inside.map(|own| own.iter().map(|own| own.resolve(&start)).collect::<Result<Vec<_>, _>>());
+        Ok(Errand {
+            scope: paths
+                .transpose()?
+                .map(|own| Scope::new(&start, own.into_iter().collect())),
+            start,
+            work,
+            batches: vec![],
+        })
+    }
+
+    /// 만들어 둔 결과를 문서로 삼는다. 되돌리기 한 번이고 `name`은 그때 말할 이름이다. 커서, 고른 것, 이어 칠 글의 모양은 사람이 두었던 그 글에 그대로 있다.
+    ///
+    /// 문서가 바뀌지 않았는지 보고 통째로 바꿔 넣기만 한다. 배치도 이미 만들어 둔 것이라 긴 문서에서도 주 스레드를 붙들지 않는다.
+    pub fn take(&mut self, fitted: Fitted, name: &str) -> Result<(), NotNow> {
+        if self.composing().is_some() || self.is_trying() {
+            return Err(NotNow::Busy);
+        }
+        if !is_same(self.document(), &fitted.from) {
+            return Err(NotNow::Stale);
+        }
+        if is_same(&fitted.document, &fitted.from) {
+            return Ok(());
+        }
+        let object = |own: &Position| match map_object_through(&fitted.steps, own) {
+            Moved::To(own) => Some(own),
+            Moved::Deleted(_) => None,
+        };
+        let picked = |own: &Picked| -> Option<Picked> {
+            Some(match own {
+                Picked::Object(at) => Picked::Object(object(at)?),
+                Picked::Cells { table, first, last } => {
+                    let to = object(table)?;
+                    // 줄이나 칸이 달라진 표에서는 순번이 다른 칸을 가리킨다.
+                    (shape_of(&fitted.from, table)? == shape_of(&fitted.document, &to)?).then_some(Picked::Cells {
+                        table: to,
+                        first: *first,
+                        last: *last,
+                    })?
+                }
+            })
+        };
+        self.swap(
+            name,
+            fitted.document.clone(),
+            fitted.layouter,
+            fitted.pages,
+            &fitted.steps,
+            &picked,
+        );
+        Ok(())
+    }
+}
+
+impl Errand {
+    /// 사본. 읽는 일은 모두 여기에 묻는다.
+    pub fn session(&mut self) -> &mut Session {
+        &mut self.work
+    }
+
+    /// 보낸 순간의 문서
+    pub fn start(&self) -> &Document {
+        &self.start
+    }
+
+    pub fn has_changes(&self) -> bool {
+        !is_same(self.work.document(), &self.start)
+    }
+
+    /// 명령들을 한 묶음으로 실행한다. 주소는 지금 사본의 것이다. 실패하면 사본은 그대로다.
+    pub fn run(&mut self, ops: Vec<Operation>) -> Result<Outcome, ErrandError> {
+        let before = self.work.document().clone();
+        let (outcome, steps) = self.work.run_stepped(ops.clone(), None)?;
+        let after = self.work.document().clone();
+        if let Some(broken) = self.scope.as_ref().and_then(|own| own.broken(&after)) {
+            let at = Address::of(&after, &broken);
+            self.work.undo();
+            return Err(ErrandError::Outside { at });
+        }
+        if self.scope.is_some()
+            && let Some((what, _)) = settings_changed(&self.start, &after).into_iter().min()
+        {
+            self.work.undo();
+            return Err(ErrandError::Setting { what });
+        }
+        let changed = outcome.changed.iter().filter_map(|own| own.resolve(&after).ok());
+        self.batches.push(Batch {
+            changed: changed.collect(),
+            steps,
+            ops,
+            before,
+            after,
+        });
+        Ok(outcome)
+    }
+
+    /// 지금 문서에 넣을 결과를 만든다. `now`는 지금 문서의 사본이다. 오래 걸릴 수 있어 주 스레드에서 부르지 않는다.
+    pub fn fit(&mut self, now: Session) -> Result<Fitted, Clash> {
+        let from = now.document().clone();
+        if is_same(&from, &self.start) {
+            let pages = self.work.pages().clone();
+            return Ok(Fitted {
+                steps: self.batches.iter().flat_map(|own| own.steps.clone()).collect(),
+                from,
+                document: self.work.document().clone(),
+                layouter: self.work.layouter().twin(),
+                pages,
+            });
+        }
+        let mut own = now;
+        let mut trail = Trail::between(&self.start, &from);
+        let mut hands = Hands::between(&self.start, &from, &trail);
+        let scope = self.scope.as_ref().map(|own| {
+            let chosen = own.inside().iter().filter_map(|own| trail.path(own).cloned()).collect();
+            Scope::new(&from, hands.between_chosen(&trail, &chosen))
+        });
+        let by_human = settings_changed(&self.start, &from);
+        let mut all = vec![];
+        for batch in &self.batches {
+            let here = own.document().clone();
+            let ops = moved(&batch.ops, &trail, &hands, &batch.before, &here)?;
+            let (outcome, steps) = own.run_stepped(ops, None).map_err(|error| Clash::Different {
+                reason: error.to_string(),
+            })?;
+            let after = own.document();
+            let theirs = Walked { steps: &steps, after };
+            let touched = |path| Clash::Touched {
+                at: Address::of(&from, &path),
+            };
+            hands.pass(&theirs).map_err(touched)?;
+            let mine = Walked {
+                steps: &batch.steps,
+                after: &batch.after,
+            };
+            let elsewhere = || Clash::Different {
+                reason: "다른 곳이 바뀐다".into(),
+            };
+            trail = trail.walk(&mine, &theirs).map_err(|_| elsewhere())?;
+            // 이름이나 쪽 번호로 부른 것은 사람이 고친 문서에서 다른 것을 가리킬 수 있다. 바뀐 문단이 사본에서 바뀐 그 문단인지 본다.
+            let changed: HashSet<_> = outcome
+                .changed
+                .iter()
+                .filter_map(|own| own.resolve(after).ok())
+                .collect();
+            let expected: HashSet<_> = batch
+                .changed
+                .iter()
+                .filter_map(|own| trail.path(own).cloned())
+                .collect();
+            let mut different = changed.symmetric_difference(&expected);
+            if different.any(|own| !hands.holds(own)) {
+                return Err(elsewhere());
+            }
+            if let Some((what, _)) = settings_changed(&here, after).intersection(&by_human).min() {
+                return Err(Clash::Different {
+                    reason: format!("{what}을 사람도 고쳤다"),
+                });
+            }
+            if let Some(broken) = scope.as_ref().and_then(|own| own.broken(after)) {
+                return Err(Clash::Different {
+                    reason: format!("고른 곳의 밖이 바뀐다({})", Address::of(after, &broken)),
+                });
+            }
+            all.extend(steps);
+        }
+        let pages = own.pages().clone();
+        Ok(Fitted {
+            steps: all,
+            document: own.document().clone(),
+            layouter: own.layouter().twin(),
+            pages,
+            from,
+        })
+    }
+}
+
+/// 명령들의 주소를 `from`의 것에서 `to`의 것으로 옮긴다.
+fn moved(
+    ops: &[Operation],
+    trail: &Trail,
+    hands: &Hands,
+    from: &Document,
+    to: &Document,
+) -> Result<Vec<Operation>, Clash> {
+    let mut out = ops.to_vec();
+    for own in &mut out {
+        let Ok(command) = find(&own.command) else { continue };
+        for (field, is_object) in addresses_in(command, &own.with) {
+            let Some(given) = own.with.pointer(&field).and_then(Value::as_str).map(str::to_owned) else {
+                continue;
+            };
+            let gone = || Clash::Gone { at: given.clone() };
+            let new = if is_object {
+                let object = ObjectAddress::try_from(given.clone()).map_err(|_| gone())?;
+                let at = object.resolve(from).map_err(|_| gone())?;
+                let path = trail.path(&at.path).ok_or_else(gone)?.clone();
+                let (old, new) = (from.paragraph(&at.path), to.paragraph(&path));
+                let place = old.zip(new).and_then(|(old, new)| follow_object(old, new, &at, path));
+                let place = place.ok_or_else(gone)?;
+                // 사람이 줄이나 칸을 더한 표에서는 `cells`와 줄의 번호가 다른 곳을 가리킨다.
+                if shape_of(from, &at) != shape_of(to, &place) {
+                    return Err(gone());
+                }
+                ObjectAddress::of(to, &place).ok_or_else(gone)?.to_string()
+            } else {
+                let address: Address = given.parse().map_err(|_| gone())?;
+                let path = address.resolve(from).map_err(|_| gone())?;
+                let path = trail.path(&path).ok_or_else(gone)?;
+                // 글자 자리는 사람이 고친 글에서 다른 글자를 가리킨다.
+                if address.offset.is_some() && hands.holds(path) {
+                    let at = Address::of(to, path);
+                    return Err(Clash::Touched { at });
+                }
+                let mut new = Address::of(to, path);
+                new.offset = address.offset;
+                new.to_string()
+            };
+            if let Some(own) = own.with.pointer_mut(&field) {
+                *own = Value::from(new);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// 표의 칸들이 놓인 꼴. 표가 아니면 빈 것이다.
+fn shape_of(document: &Document, at: &Position) -> Option<Vec<(u16, u16)>> {
+    let paragraph = document.paragraph(&at.path)?;
+    let (_, control) = paragraph.controls().find(|(own, _)| *own == at.offset)?;
+    let cells = control.table.iter().flat_map(|own| &own.cells);
+    Some(cells.map(|own| (own.row, own.column)).collect())
+}
+
+/// 같은 문서인가. 문단을 나누어 갖는지만 보므로 긴 문서도 바로 안다.
+fn is_same(one: &Document, other: &Document) -> bool {
+    let sections = one.sections.iter().zip(&other.sections);
+    let same_text = one.sections.len() == other.sections.len()
+        && sections.into_iter().all(|(a, b)| {
+            Arc::ptr_eq(a, b)
+                || a.paragraphs.len() == b.paragraphs.len()
+                    && a.paragraphs.iter().zip(&b.paragraphs).all(|(a, b)| Arc::ptr_eq(a, b))
+                    && (&a.page, &a.outline, &a.setup) == (&b.page, &b.outline, &b.setup)
+        });
+    same_text
+        && (Arc::ptr_eq(&one.styles, &other.styles) || one.styles == other.styles)
+        && (&one.setup, &one.information, &one.protection) == (&other.setup, &other.information, &other.protection)
+        && (Arc::ptr_eq(&one.resources, &other.resources) || one.resources == other.resources)
+}

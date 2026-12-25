@@ -9,6 +9,7 @@ use crate::{
 };
 use doocom_model::{
     document::Document, paragraph::ControlKind, position::Position, protection::Protection, source_token::SourceToken,
+    step::Step,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -30,7 +31,7 @@ pub struct Script {
     pub ops: Vec<Operation>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Operation {
     /// 명령 이름
@@ -129,6 +130,15 @@ struct Drafted {
 impl Session {
     /// 여러 명령을 되돌리기 한 번으로 실행한다. 하나라도 실패하면 아무것도 바뀌지 않는다. 주소는 모두 부르기 전의 것이고, 저장하지 않은 문서에서도 쓴다. `name`은 되돌리기가 말할 이름이고, 적지 않으면 첫 명령의 이름이다.
     pub fn run_all(&mut self, ops: Vec<Operation>, name: Option<&str>) -> Result<Outcome, ScriptError> {
+        Ok(self.run_stepped(ops, name)?.0)
+    }
+
+    /// `run_all`과 같고, 명령들이 남긴 걸음도 준다.
+    pub(crate) fn run_stepped(
+        &mut self,
+        ops: Vec<Operation>,
+        name: Option<&str>,
+    ) -> Result<(Outcome, Vec<Step>), ScriptError> {
         self.refuse_trying().map_err(|source| ScriptError::Refused { source })?;
         self.commit_composing();
         let name = name.unwrap_or_else(|| title_of(&ops)).to_owned();
@@ -138,9 +148,10 @@ impl Session {
             changed: changed(&draft),
             said: draft.said.clone(),
         };
+        let steps = draft.steps.clone();
         self.adopt(&name, draft, caret, None);
         self.end_typing();
-        Ok(outcome)
+        Ok((outcome, steps))
     }
 
     /// 명령들을 입힌 모습으로 바꾼다. 기록하지 않는다.
@@ -157,6 +168,7 @@ impl Session {
         Ok(outcome)
     }
 
+    /// 명령들을 입힌 초안. 문서는 그대로다.
     fn drafted(&mut self, ops: Vec<Operation>) -> Result<Drafted, ScriptError> {
         let (document, caret, mut lay) = self.workbench();
         let mut draft = Draft::new(document);

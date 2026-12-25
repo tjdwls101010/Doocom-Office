@@ -1,5 +1,6 @@
 //! 두 문서를 견주어 바뀐 문단을 찾는다. 고치지 않은 문단은 두 문서가 나누어 갖고 있어(`Arc`), 긴 문서도 가리키는 곳만 견주면 된다.
 
+use crate::follow::hollow;
 use doocom_model::{
     document::{Document, Section},
     paragraph::{Control, Paragraph},
@@ -135,16 +136,6 @@ fn inside(
     (new_path, new): (&ParagraphPath, &Paragraph),
     out: &mut Vec<Change>,
 ) -> bool {
-    let hollow = |own: &Paragraph| {
-        let mut own = own.clone();
-        let at: Vec<usize> = own.controls().map(|(at, _)| at).collect();
-        for at in at {
-            if let Some(control) = own.control_mut(at) {
-                control.lists.iter_mut().for_each(|own| own.paragraphs.clear());
-            }
-        }
-        own
-    };
     let lists = |(at, own): (usize, &Arc<Control>)| (at, own.lists.len());
     let same_shape = old.controls().map(lists).eq(new.controls().map(lists));
     if !same_shape || hollow(old) != hollow(new) {

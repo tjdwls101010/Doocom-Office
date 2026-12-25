@@ -1,10 +1,13 @@
 const Part::ALL
+enum Clash { Touched, Gone, Different }
 enum CommandError { Unknown, BadParams, BadAddress, Refused, Internal }
+enum ErrandError { Script, Outside, Setting }
 enum ExportError { NoPage, Distribution, Stopped, Drawing, Save }
 enum FileFormat { Hwp, Hwpx }
 enum ListFormat { None, Outline, Number, Bullet }
 enum Lock { None, Locked, WillLock, WillUnlock, WillChange }
 enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
+enum NotNow { Stale, Busy }
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, WrongPassword, UnknownEncryption, Damaged }
 enum Part { Text, Outline, Tables, Styles, Objects, Fields, Formats, Layout, Check }
 enum PasteStyle { Keep, Match }
@@ -20,8 +23,14 @@ fn Clip::html
 fn Clip::name
 fn Clip::text
 fn CommandInfo::schema
+fn Errand::fit
+fn Errand::has_changes
+fn Errand::run
+fn Errand::session
+fn Errand::start
 fn FileFormat::extension
 fn FileFormat::of_name
+fn Fitted::document
 fn ObjectAddress::of
 fn ObjectAddress::resolve
 fn Part::describes
@@ -31,6 +40,9 @@ fn Part::usual
 fn Printed::export_pdf
 fn Printed::pages
 fn Printed::render_page
+fn Scope::broken
+fn Scope::inside
+fn Scope::new
 fn Script::find_files_in
 fn Session::accept_trial
 fn Session::active_pages
@@ -54,6 +66,7 @@ fn Session::delete_passed
 fn Session::document
 fn Session::duplicate
 fn Session::enter_repeated
+fn Session::errand
 fn Session::export_pdf
 fn Session::export_text
 fn Session::fields
@@ -135,6 +148,7 @@ fn Session::step_cell
 fn Session::styles
 fn Session::substituted_fonts
 fn Session::summary
+fn Session::take
 fn Session::text
 fn Session::text_on
 fn Session::to_bytes
@@ -166,10 +180,12 @@ struct CellRange
 struct Clip
 struct CommandInfo { id, title, description, example, failures }
 struct Copied { native, html, text }
+struct Errand
 struct Exported { page, file }
 struct FieldEntry { kind, name, number, at, text, filled, guide, memo, form_editable, link, target, author, comment, command }
 struct FieldPart { rev, fields, next }
 struct FieldRef
+struct Fitted
 struct Formats { char, char_mixed, para, para_mixed, style, style_mixed, list, list_mixed }
 struct Found { from, to, text, page, before, after, cell }
 struct Geometry { tables, objects, text }
