@@ -10,7 +10,9 @@ public final class ToolButton: NSButton, ShowsAccent {
     private let name: String
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     /// 펼침 표시를 붙인다. 누르면 고를 것이 나온다는 뜻이다.
-    public var opensMenu = false { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    public var opensMenu = false { didSet { opensOnPress = opensMenu; invalidateIntrinsicContentSize(); needsDisplay = true } }
+    /// 놓을 때가 아니라 누르는 순간 한다. 펼침 표시 없이 메뉴를 여는 단추는 이것만 켠다.
+    public var opensOnPress = false
     private let act: @MainActor (ToolButton) -> Void
 
     public init(_ name: String, icon: Icon?, look: Look = .icon, isToggle: Bool = false, act: @escaping @MainActor (ToolButton) -> Void) {
@@ -37,9 +39,11 @@ public final class ToolButton: NSButton, ShowsAccent {
 
     @objc private func pressed() { act(self) }
 
+    public override func mouseDown(with event: NSEvent) { if opensOnPress { openOnPress() } else { super.mouseDown(with: event) } }
+
     /// 편집 중인 글에서 초점을 빼앗지 않으면서, 대화상자에서는 Tab으로 갈 수 있게 한다.
     public var takesFocus = false
-    public override var acceptsFirstResponder: Bool { takesFocus && isEnabled }
+    public override var acceptsFirstResponder: Bool { isEnabled && (takesFocus || KeyboardNavigation.reachesButtons) }
     public override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
 
     /// 켜짐·섞임을 보여 준다. 단추를 눌렀다고 스스로 바뀌지 않는다. 문서가 바뀐 뒤에 다시 받는다.

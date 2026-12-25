@@ -217,7 +217,7 @@ final class FormView: NSView {
     static func focusable(in view: NSView) -> [NSView] {
         if let field = view as? NSTextField { return field.isEditable ? [field] : [] }
         if view is ChoiceField || view is CheckBox || view is ColorField || view is TabStrip || view is PushButton || view is PickGrid { return [view] }
-        if let button = view as? ToolButton { return button.takesFocus ? [button] : [] }
+        if let button = view as? ToolButton { return button.takesFocus || KeyboardNavigation.isOn() ? [button] : [] }
         if let font = view as? FontField { return font.takesFocus ? [font] : [] }
         return view.subviews.flatMap(focusable)
     }

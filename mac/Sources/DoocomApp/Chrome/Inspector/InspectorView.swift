@@ -13,7 +13,7 @@ final class InspectorView: Surface {
     private let host: CommandHost
     private var controls: ControlSet
     private let scroll = NSScrollView()
-    private lazy var strip = TabStrip(Self.titles, fills: true) { [weak self] in self?.show($0) }
+    private lazy var strip = TabStrip(Self.titles, name: "속성", fills: true) { [weak self] in self?.show($0) }
 
     init(host: CommandHost) {
         self.host = host

@@ -76,9 +76,10 @@ struct HandsTests {
         let bench = try open(inspector: true)
         let panel = bench.window.workspace.inspector
         let strip = try #require(panel.descendants(TabStrip.self).first)
-        #expect(strip.accessibilityLabel() == "글자, 문단, 쪽, 개체")
+        let names = { (strip.accessibilityChildren() ?? []).compactMap { ($0 as? NSAccessibilityElement)?.accessibilityLabel() } }
+        #expect(names() == ["글자", "문단", "쪽", "개체"] && strip.accessibilityLabel() == "속성")
         try bench.pick(.cells("r2c2:r3c2"))
-        #expect(strip.accessibilityLabel() == "글자, 문단, 쪽, 표" && strip.selected == 0)
+        #expect(names() == ["글자", "문단", "쪽", "표"] && strip.selected == 0)
         panel.select(3)
         func field(_ name: String) throws -> NumberField { try #require(panel.descendants(NumberField.self).first { $0.input.accessibilityLabel() == name }) }
         func type(_ name: String, _ text: String) throws {
@@ -107,7 +108,7 @@ struct HandsTests {
         #expect(bench.value("cell.format", "set.vertical_alignment") == "bottom" && align.value == "bottom")
         // 그림을 고르면 다시 개체다.
         try bench.pick(.object(Report.picture))
-        #expect(strip.accessibilityLabel() == "글자, 문단, 쪽, 개체" && panel.descendants(NumberField.self).isEmpty)
+        #expect(names() == ["글자", "문단", "쪽", "개체"] && panel.descendants(NumberField.self).isEmpty)
     }
 
     @Test("패널에 치던 값은 단추를 누르기 전에 그 칸에 들어가고, 섞인 값은 비어 보이며 화살표로 저마다 옮긴다")

@@ -52,6 +52,7 @@ final class StatusBarView: Surface, ShowsAccent {
         slider.action = #selector(slid)
         slider.setAccessibilityLabel("확대")
         slider.refusesFirstResponder = true
+        percent.opensOnPress = true
         for view in [minus, plus, percent] { view.toolTip = view.title }
         for view in [slider, minus, plus, percent] as [NSView] { addSubview(view) }
         setAccessibilityElement(true)

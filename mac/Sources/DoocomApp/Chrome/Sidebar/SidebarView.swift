@@ -49,7 +49,7 @@ final class SidebarView: Surface {
     static let width: CGFloat = 220
     enum Pane: Int, Sendable { case outline, pages, find }
 
-    private lazy var strip = TabStrip(["개요", "쪽", "찾기"], fills: true) { [weak self] in self?.show(Pane(rawValue: $0) ?? .outline) }
+    private lazy var strip = TabStrip(["개요", "쪽", "찾기"], name: "사이드바", fills: true) { [weak self] in self?.show(Pane(rawValue: $0) ?? .outline) }
     private let outline: OutlinePane
     private let pages: PagesPane
     private var state: DocumentState?

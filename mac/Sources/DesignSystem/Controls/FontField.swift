@@ -36,7 +36,7 @@ public final class FontField: NSButton {
     public override var isFlipped: Bool { true }
     /// 리본에서는 본문의 초점을 빼앗지 않는다.
     public var takesFocus = false
-    public override var acceptsFirstResponder: Bool { takesFocus && isEnabled }
+    public override var acceptsFirstResponder: Bool { isEnabled && (takesFocus || KeyboardNavigation.reachesButtons) }
     public override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
 
     /// 다른 언어에는 다른 글꼴이 섞여 있는가
@@ -64,6 +64,8 @@ public final class FontField: NSButton {
         show(value)
         change(value)
     }
+
+    public override func mouseDown(with event: NSEvent) { openOnPress() }
 
     @objc private func open() {
         let list = FontList(families: families(), selected: value) { [weak self] value in
