@@ -302,10 +302,11 @@ fn is_single(own: &Control) -> bool {
     }
 }
 
-/// 이 표시의 짝을 함께 복사해도 되는가. 변경 추적은 붙인 사람이 한 일이 아니다.
+/// 이 표시를 조각에 담는가. 변경 추적은 붙인 사람이 한 일이 아니다. 문서에 하나만 있어야 하는 책갈피와 메모는 담아 두고 붙일 때 정한다: 오려 냈으면 문서에 없으므로 되살려야 한다.
 fn is_copied(own: &Control) -> bool {
     match &own.setting {
-        Some(Setting::Field(_)) => !is_single(own),
+        Some(Setting::Bookmark(_)) => true,
+        Some(Setting::Field(own)) => !matches!(own.kind, FieldKind::Proofreading(_)),
         Some(Setting::Highlight(_) | Setting::CharStyle(_)) => true,
         _ => false,
     }
@@ -313,7 +314,7 @@ fn is_copied(own: &Control) -> bool {
 
 /// 같은 글을 새 문단들로. 한 문단이나 컨트롤이 문서의 두 곳에 있으면 번호가 섞이고, 원본의 이름표가 겹치면 저장할 때 어느 것이 원본인지 모른다.
 ///
-/// 책갈피와 구역 설정처럼 보이지 않는 것은 뺀다. 같은 이름의 책갈피가 둘이 되거나 붙인 곳의 용지가 바뀐다. 누름틀과 형광펜처럼 두르는 것은 두 끝이 다 있을 때만 옮긴다.
+/// 구역 설정처럼 보이지 않는 것은 뺀다. 붙인 곳의 용지가 바뀐다. 누름틀과 형광펜처럼 두르는 것은 두 끝이 다 있을 때만 옮긴다.
 fn fresh(mut own: Vec<Paragraph>) -> Vec<Paragraph> {
     let controls = || own.iter().flat_map(|own| own.controls()).map(|(_, own)| own);
     let ends: HashSet<_> = controls()
@@ -329,7 +330,10 @@ fn fresh(mut own: Vec<Paragraph>) -> Vec<Paragraph> {
         own.source = None;
         own.breaks = Default::default();
         own.merged = false;
-        let left = |own: &Control| is_visible(own) || own.pair.is_some_and(|own| whole.contains(&own));
+        let left = |own: &Control| match own.pair {
+            Some(own) => whole.contains(&own),
+            None => is_visible(own) || is_copied(own),
+        };
         let dropped: Vec<usize> = own.controls().filter(|(_, own)| !left(own)).map(|(at, _)| at).collect();
         dropped.into_iter().rev().for_each(|at| own.remove(at..at + 1));
         let places: Vec<usize> = own.controls().map(|(at, _)| at).collect();
@@ -377,6 +381,80 @@ pub(crate) fn inherited(list: &List) -> List {
         role: list.role,
         paragraphs: own.into_iter().map(Arc::new).collect(),
     }
+}
+
+/// 문서에 하나만 있어야 하는 것 가운데 이미 있는 것들
+struct Known {
+    bookmarks: HashSet<String>,
+    memos: HashSet<u32>,
+    /// 조각을 떼어 낸 문서인가. 메모의 모양은 문서마다 달라 다른 문서로는 옮기지 않는다.
+    is_same: bool,
+}
+
+impl Known {
+    fn of(document: &Document, clip: &Clip) -> Known {
+        let mut out = Known {
+            bookmarks: HashSet::new(),
+            memos: HashSet::new(),
+            is_same: document.resources.as_slice().starts_with(clip.stored.as_slice()),
+        };
+        for (_, own) in document.every_paragraph() {
+            for (_, own) in own.controls() {
+                match &own.setting {
+                    Some(Setting::Bookmark(name)) => drop(out.bookmarks.insert(name.clone())),
+                    Some(Setting::Field(own)) if own.kind == FieldKind::Bookmark => {
+                        out.bookmarks.insert(own.name.clone());
+                    }
+                    Some(Setting::Field(own)) if own.kind == FieldKind::Memo => drop(out.memos.insert(own.number)),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    fn has(&self, own: &Control) -> bool {
+        match &own.setting {
+            Some(Setting::Bookmark(name)) => self.bookmarks.contains(name),
+            Some(Setting::Field(own)) if own.kind == FieldKind::Bookmark => self.bookmarks.contains(&own.name),
+            Some(Setting::Field(own)) if own.kind == FieldKind::Memo => {
+                !self.is_same || self.memos.contains(&own.number)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// 문서에 이미 있는 책갈피와 메모를 조각에서 뺀다. 두르던 글은 남는다.
+fn drop_known(own: &mut [Paragraph], known: &Known) {
+    let mut pairs = HashSet::new();
+    own.iter_mut().for_each(|own| {
+        visit(own, &mut |own| {
+            if known.has(own) {
+                pairs.extend(own.pair);
+            }
+        });
+    });
+    fn strip(own: &mut Paragraph, unwanted: &impl Fn(&Control) -> bool) {
+        let left: Vec<usize> = own
+            .controls()
+            .filter(|(_, own)| unwanted(own))
+            .map(|(at, _)| at)
+            .collect();
+        left.into_iter().rev().for_each(|at| own.remove(at..at + 1));
+        let places: Vec<usize> = own.controls().map(|(at, _)| at).collect();
+        for at in places {
+            let Some(control) = own.control_mut(at) else { continue };
+            for own in control.lists.iter_mut().flat_map(|list| &mut list.paragraphs) {
+                strip(Arc::make_mut(own), unwanted);
+            }
+        }
+    }
+    let unwanted = |own: &Control| match own.pair {
+        Some(pair) => pairs.contains(&pair),
+        None => known.has(own),
+    };
+    own.iter_mut().for_each(|own| strip(own, &unwanted));
 }
 
 /// 짝마다 새 이름표를 준다. 같은 조각을 두 번 붙여도 짝이 섞이지 않는다.
@@ -452,6 +530,7 @@ fn pictures(control: &mut Control, look: &mut impl FnMut(&mut ResourceId)) {
 /// 조각의 문단들을 이 문서의 모양 번호로 바꾼 것
 fn moved(context: &mut Context<'_>, clip: &Clip, style: PasteStyle, at: &Position) -> Vec<Paragraph> {
     let mut own = clip.paragraphs.clone();
+    drop_known(&mut own, &Known::of(&context.draft.document, clip));
     let document = &mut context.draft.document;
     let mut added: HashMap<ResourceId, ResourceId> = HashMap::new();
     let mut place = |id: ResourceId, document: &mut Document| -> ResourceId {

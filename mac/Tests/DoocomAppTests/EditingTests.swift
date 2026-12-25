@@ -111,6 +111,29 @@ struct EditingTests {
         #expect(parts.map(\.rect.height).reduce(0, +) > now.rect.height + 100, "종이 안에서는 늘어난다")
     }
 
+    @Test("⇧누르기로 고른 셀 블록은 누른 채 손이 떨려도 그대로고, 끌면 처음 칸에서 다시 잰다")
+    func shiftClickBlock() throws {
+        let own = try table()
+        func middle(_ row: Int, _ column: Int) -> CGPoint { CGPoint(x: (own.columns[column].at + own.columns[column + 1].at) / 2, y: (own.rows[row].at + own.rows[row + 1].at) / 2) }
+        try session.select(from: "\(Report.table)/r1c1/p1@0", to: "\(Report.table)/r1c1/p1@0")
+        view.refresh()
+        try drag(middle(2, 2), CGPoint(x: middle(2, 2).x + 0.5, y: middle(2, 2).y), [.shift])
+        #expect(session.context?.selected.cells == "r1c1:r3c3")
+        try session.select(from: "\(Report.table)/r1c1/p1@0", to: "\(Report.table)/r1c1/p1@0")
+        view.refresh()
+        try drag(middle(2, 2), middle(1, 1), [.shift])
+        #expect(session.context?.selected.cells == "r1c1:r2c2")
+    }
+
+    @Test("줄 뒤 지우기는 고른 방향과 상관없이 고른 글부터 지운다", arguments: [true, false])
+    func deleteRest(backward: Bool) throws {
+        let whole = try #require(session.paragraphs.first { $0.at == "s1/p4" }).text
+        try session.select(from: backward ? "s1/p4@3" : "s1/p4@1", to: backward ? "s1/p4@1" : "s1/p4@3")
+        view.refresh()
+        view.deleteLine(whole: false)
+        #expect(session.paragraphs.first { $0.at == "s1/p4" }?.text == String(whole.prefix(1)))
+    }
+
     @Test("끌기는 화면에서 3포인트를 넘어야 시작한다", arguments: [(0.5, 4.0, false), (0.5, 8.0, true), (2.0, 1.0, false), (2.0, 2.0, true)])
     func threshold(zoom: Double, distance: Double, moves: Bool) throws {
         view.setZoom(zoom)

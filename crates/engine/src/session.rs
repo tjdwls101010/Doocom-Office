@@ -1,5 +1,5 @@
 use crate::{
-    address::Address,
+    address::{Address, ObjectAddress},
     cmd,
     edit::{Draft, is_visible},
     files::{self, FileFormat, Loaded, OpenError, Origin},
@@ -494,6 +494,10 @@ impl Session {
             if other == self.caret {
                 return Ok(());
             }
+            // 떠 있는 개체는 커서 옆의 보이지 않는 글자 하나에 달려 있고, 보이는 곳은 멀 수 있다. 말없이 사라지지 않게 먼저 고르고, 한 번 더 누르면 지운다.
+            if let Some(object) = self.floating_between(&other) {
+                return self.select_object(&object);
+            }
             self.anchor = other;
         }
         // 글이 없이 구역이나 단 설정이 나뉜 자리만 골랐다. 지울 것은 그 나눔이다.
@@ -506,6 +510,21 @@ impl Session {
         }
         self.history.seal();
         result
+    }
+
+    /// 커서와 이웃한 자리 `other` 사이에 달린, 글자처럼 놓이지 않은 개체
+    fn floating_between(&self, other: &Position) -> Option<ObjectAddress> {
+        if other.path != self.caret.path {
+            return None;
+        }
+        let at = Position {
+            path: other.path.clone(),
+            offset: other.offset.min(self.caret.offset),
+        };
+        let mut controls = self.document.paragraph(&at.path)?.controls();
+        let (_, control) = controls.find(|(offset, _)| *offset == at.offset)?;
+        let floats = control.kind.is_object() && control.frame.as_deref().is_some_and(|own| !own.as_character);
+        floats.then(|| ObjectAddress::of(&self.document, &at)).flatten()
     }
 
     /// `range`의 두 끝 사이에서 나뉜 구역과 문단 앞 단 설정을 없앤다. 커서는 있던 글에 남는다.

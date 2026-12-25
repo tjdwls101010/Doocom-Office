@@ -5,8 +5,9 @@
 mod common;
 
 use common::*;
-use doocom_engine::{Motion, Session};
+use doocom_engine::{Motion, Selected, Session};
 use doocom_model::position::{ParagraphPath, Position};
+use serde_json::json;
 use std::time::Duration;
 
 fn ms(at: u64) -> Duration {
@@ -545,4 +546,48 @@ fn 되돌린_뒤에_치거나_바꾼_글은_남은_기록에_합쳐지지_않는
         session.undo();
         assert_eq!(texts(&session)[1], "라마바한");
     }
+}
+
+#[test]
+fn 떠_있는_개체는_한_번에_지워지지_않고_먼저_골라진다() {
+    for forward in [false, true] {
+        let mut session = workshop();
+        let shape =
+            json!({ "at": "s1/p2@3", "kind": "rectangle", "width": "10pt", "height": "10pt", "as_character": false });
+        session.run("shape.insert", shape).unwrap();
+        let start = Position {
+            path: ParagraphPath::body(0, 1),
+            offset: if forward { 3 } else { 4 },
+        };
+        let delete = |session: &mut Session| match forward {
+            true => session.delete_forward().unwrap(),
+            false => session.delete_backward().unwrap(),
+        };
+        session.move_to(start, false);
+        let (before, recorded) = (session.document().clone(), session.recorded());
+        delete(&mut session);
+        assert!(*session.document() == before && session.recorded() == recorded);
+        assert!(matches!(session.selected(), Selected::Object { .. }));
+        delete(&mut session);
+        assert_eq!(
+            session
+                .document()
+                .paragraph(&ParagraphPath::body(0, 1))
+                .unwrap()
+                .plain_text(),
+            "바사 아자차"
+        );
+        assert!(session.geometry(0).objects.iter().all(|own| own.kind != "rectangle"));
+    }
+    // 글자처럼 취급하는 그림은 글자 하나다. 보이는 곳이 커서 옆이므로 바로 지운다.
+    let mut session = workshop();
+    session.move_to(
+        Position {
+            path: ParagraphPath::body(0, 4),
+            offset: 3,
+        },
+        false,
+    );
+    session.delete_backward().unwrap();
+    assert!(matches!(session.selected(), Selected::Caret { .. }) && session.can_undo());
 }
