@@ -333,6 +333,47 @@ fn 한_칸을_고르고_치면_그_내용을_바꾼다() {
 }
 
 #[test]
+fn 칸의_내용과_같은_글자로_치기_시작해도_잃지_않는다() {
+    for typing in TYPING {
+        let mut session = workshop();
+        pick_cells(&mut session, "r2c2");
+        session.type_text("1", NOW).unwrap();
+        // 내용이 "1"인 칸을 다시 고르고 "120"을 친다. 첫 글자로는 문서가 달라지지 않는다.
+        pick_cells(&mut session, "r2c2");
+        typing(&mut session, "1").unwrap();
+        session.commit_composing();
+        for digit in ["2", "0"] {
+            session.type_text(digit, NOW).unwrap();
+        }
+        assert!(every(&session).contains(&"120".into()), "{:?}", every(&session));
+    }
+}
+
+#[test]
+fn 그림이나_누름틀이_든_칸은_글로_갈아_치우지_않는다() {
+    let table = json!({ "at": "s1/p4/t1/r2c2/p1", "rows": 1, "columns": 1 });
+    let guide = json!({ "at": "s1/p4/t1/r2c2/p1", "guide": "이름", "name": "이름" });
+    for (command, params) in [("table.create", table), ("field.click_here", guide)] {
+        let mut session = workshop();
+        run(&mut session, command, params);
+        let before = session.document().clone();
+        pick_cells(&mut session, "r2c2");
+        let told = session.type_text("홍", NOW).unwrap_err().to_string();
+        assert!(told.contains("글 말고도"), "{command}: {told}");
+        assert!(*session.document() == before);
+    }
+}
+
+#[test]
+fn 문서에_넣을_수_없는_글자만_오면_고른_칸도_그대로다() {
+    let mut session = workshop();
+    pick_cells(&mut session, "r2c2");
+    session.type_text("\u{7}", NOW).unwrap();
+    assert!(every(&session).contains(&"서울".into()) && !session.can_undo());
+    assert!(matches!(session.selected(), Selected::Cells { .. }));
+}
+
+#[test]
 fn 고른_칸에서_줄바꿈과_탭은_내용을_지우지_않고_여러_칸이면_글도_받지_않는다() {
     for typing in TYPING {
         for (cells, text) in [

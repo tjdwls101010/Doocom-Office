@@ -57,6 +57,10 @@ struct EditingTests {
             #expect(bench.window.workspace.status.message?.text == "개체를 고른 동안에는 글을 넣을 수 없습니다. ⎋를 누르면 글로 돌아갑니다")
             #expect(bench.session.context?.isObjectPicked == true)
         }
+        // 입력기가 다른 범위를 바꾸겠다고 해도 고른 것이 풀리지 않는다.
+        try bench.pick(.object(Report.picture))
+        bench.page.setMarkedText("ㄱ", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 0, length: 0))
+        #expect(bench.session.context?.isObjectPicked == true)
         #expect(Bench.changes(before, try bench.snapshot()).isEmpty)
         #expect(!bench.page.hasMarkedText())
     }
@@ -107,6 +111,8 @@ struct EditingTests {
         bench.page.insertText("1", replacementRange: NSRange(location: NSNotFound, length: 0))
         #expect(cell() == "완료" && bench.window.workspace.status.message?.text.hasPrefix("칸을 여럿 고른 동안에는 글을 넣을 수 없습니다") == true)
         #expect(bench.session.context?.selected.kind == .cells)
+        bench.page.deleteLine(whole: true)
+        #expect(cell() == "" && bench.session.paragraphs.first { $0.at == "\(Report.table)/r2c1/p1" }?.text == "", "고른 칸들이 비워진다")
     }
 
     @Test("칸을 넘어 끌면 셀 블록이 되고, 한 칸 안에서 끌면 글을 고른다")

@@ -346,15 +346,33 @@ impl Session {
             Some(Picked::Cells { .. }) if blank() => {
                 "칸을 고른 동안에는 줄을 바꾸거나 탭을 넣을 수 없다. ⎋를 누르면 글로 돌아간다"
             }
+            Some(Picked::Cells { table, first, .. }) if self.holds_more_than_text(table, *first) => {
+                "이 칸에는 글 말고도 그림이나 누름틀 같은 것이 들어 있어 통째로 바꾸지 않는다. ⎋를 누르면 글로 돌아간다"
+            }
             _ => return Ok(()),
         };
         Err(CommandError::Refused(reason.into()))
+    }
+
+    /// 표의 이 칸에 그림, 안쪽 표, 각주, 누름틀, 링크처럼 글로 다시 칠 수 없는 것이 들어 있는가
+    fn holds_more_than_text(&self, table: &Position, cell: usize) -> bool {
+        let owner = self.document.paragraph(&table.path);
+        let owner = owner.and_then(|own| own.controls().find(|(at, _)| *at == table.offset));
+        let paragraphs = owner.and_then(|(_, own)| own.lists.get(cell));
+        let paragraphs = paragraphs.into_iter().flat_map(|own| &own.paragraphs);
+        paragraphs
+            .flat_map(|own| own.controls())
+            .any(|(_, own)| is_visible(own) && !crate::edit::is_character(own) || own.kind == ControlKind::FieldBegin)
     }
 
     /// 확정된 글자를 커서에 넣는다. 선택이 있으면 바꿔 넣는다. `when`은 앱이 켜진 뒤로 흐른 시간이다.
     ///
     /// 이어서 친 글자는 되돌리기 한 번으로 묶이고, 커서 이동·다른 명령·줄바꿈·1초 이상 쉼에서 끊긴다.
     pub fn type_text(&mut self, text: &str, when: Duration) -> Result<(), CommandError> {
+        // 문서에 넣을 수 없는 글자뿐이면 고른 칸을 비우지 않는다.
+        if self.picked.is_some() && storable(text).is_empty() {
+            return Ok(());
+        }
         self.accepts_typing(text)?;
         let started = self.composing.take().map_or(when, |composition| composition.started);
         self.pages = None;
@@ -633,7 +651,14 @@ impl Session {
         }
         draft.document = second.document;
         draft.steps.extend(second.steps);
+        // 고른 칸의 내용과 같은 글을 치면 문서는 그대로지만, 칸을 고른 채 두면 다음 글자가 그 칸을 다시 비운다.
+        let typed_over_cell = typed.is_some() && matches!(self.picked, Some(Picked::Cells { .. }));
+        let is_same = draft.document == self.document;
+        let end = caret.clone();
         self.adopt(draft, caret, typed);
+        if typed_over_cell && is_same {
+            self.place_caret(end);
+        }
         Ok(())
     }
 

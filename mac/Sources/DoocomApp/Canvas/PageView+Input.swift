@@ -76,7 +76,10 @@ extension PageView: @preconcurrency NSTextInputClient {
     }
 
     /// 입력기가 이미 있는 글을 바꾸려 할 때(한자 변환 등) 그 범위를 고른다. 조합 중이면 바꿀 것은 조합 중인 글자뿐이다.
+    ///
+    /// 개체나 칸을 고른 채면 그대로 둔다. 범위로 옮기면 고른 것이 풀려, 막았어야 할 글이 옆에 들어간다.
     private func select(_ range: NSRange) {
+        guard session.context?.selected.kind != .object, session.context?.selected.kind != .cells else { return }
         if isElsewhere(range) { session.selectInParagraph(range) }
     }
 
@@ -313,7 +316,8 @@ extension PageView: @preconcurrency NSTextInputClient {
 
     /// 커서부터 줄의 끝까지, `whole`이면 줄의 처음부터 지운다.
     func deleteLine(whole: Bool) {
-        if session.context?.isObjectPicked == true { return perform { try session.delete(forward: true) } }
+        // 고른 글의 ⌃Y는 한글처럼 그 줄을 지운다. 개체와 칸은 줄이 아니라 고른 것이다.
+        if let kind = session.context?.selected.kind, kind == .object || kind == .cells { return perform { try session.delete(forward: true) } }
         if whole { session.move(.lineStart, extending: false) }
         session.move(.lineEnd, extending: true)
         guard session.paragraphSelection.length > 0 else { return refresh() }
