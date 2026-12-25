@@ -273,6 +273,7 @@ impl Session {
         match (self.on_disk.password(), self.document.protection.password()) {
             // 저장한 적 없는 문서는 디스크에 암호가 걸린 파일이 없다.
             (_, Some(_)) if self.path.is_none() => Lock::WillLock,
+            (_, None) if self.path.is_none() => Lock::None,
             (None, None) => Lock::None,
             (None, Some(_)) => Lock::WillLock,
             (Some(_), None) => Lock::WillUnlock,

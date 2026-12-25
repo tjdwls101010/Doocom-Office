@@ -3,7 +3,7 @@
 use crate::{
     content::{Block, Column, Hung, Item, Known, Note, Part, Placed, Sheet},
     labels::{Label, formatted},
-    layouter::{Around, Layouter, body_frame, by_item, field},
+    layouter::{Around, Layouter, body_frame, by_item, field, is_mirrored},
     measure::Cell,
     object::{Inside, Margins, Span},
     page_ground::page_ground,
@@ -144,7 +144,10 @@ impl<'a> Spread<'a> {
             }
             let ground = page_ground(self.section, &face, body, self.styles);
             let main = main.with_running(body, ground, around, overlays, rules);
-            out.push(Arc::new(main.with_printed_number(self.printed(&face))));
+            out.push(Arc::new(main.with_face(
+                is_mirrored(&self.section.setup, face.is_even()),
+                self.printed(&face),
+            )));
         }
         self.layouter.measure.labels = labels;
         self.settle(items, sheet.columns.iter().flat_map(|column| &column.lines), &[]);

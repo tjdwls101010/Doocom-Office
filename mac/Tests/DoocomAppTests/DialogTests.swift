@@ -736,10 +736,24 @@ struct DialogTests {
         // 다시 열면 지금 설정이 보이고, 되물릴 수 있다. 전에는 넣기만 하고 없앨 길이 없었다.
         let (again, second) = try open(.pageNumber, in: bench)
         #expect(second.shown("이 쪽의 번호") == "새 번호로 시작" && second.shown("이 쪽의 번호 새 번호") == "5")
+        try second.set("이 쪽의 번호", "새 번호로 시작")
+        #expect(second.shown("이 쪽의 번호 새 번호") == "5", "다시 골라도 그대로다")
         try second.set("이 쪽의 번호", "앞에서 이어서")
         again.confirm()
         #expect(bench.session.printedNumbers.first == "I")
         #expect(bench.session.undo() && bench.session.undo() && bench.value("page.number", "place") == "none")
+        // 한 쪽에 새 번호가 둘이면 '앞에서 이어서'가 둘 다 없앤다.
+        try bench.session.run([
+            EngineOperation("page.number", ["at": "s1/p1"]), EngineOperation("number.restart", ["at": "s1/p1", "kind": "page", "number": 5]), EngineOperation("number.restart", ["at": "s1/p3", "kind": "page", "number": 7]),
+        ])
+        bench.page.refresh(contentChanged: true)
+        #expect(bench.session.printedNumbers.first == "7")
+        let (both, third) = try open(.pageNumber, in: bench)
+        try third.set("이 쪽의 번호", "앞에서 이어서")
+        both.confirm()
+        #expect(bench.session.printedNumbers.first == "1")
+        #expect(bench.session.undo() && bench.session.printedNumbers.first == "7", "한 번에 되돌려진다")
+        #expect(bench.session.undo())
         let (hide, other) = try open(.hide, in: bench)
         try other.set("머리말")
         hide.confirm()

@@ -38,6 +38,8 @@ pub struct Page {
     setup: PageSetup,
     /// 본문이 놓이는 네모. 맞쪽 편집의 짝수 쪽과 제본 여백까지 셈한 것이라 `setup`의 여백과 다를 수 있다.
     body: Frame,
+    /// 맞쪽 편집의 짝수 쪽이라 왼쪽과 오른쪽 여백이 바뀌었는가. 두 여백이 같으면 `body`로는 알 수 없다.
+    mirrored: bool,
     /// 이 쪽에 실제로 찍히는 쪽 번호
     printed: Option<String>,
     frames: Vec<Frame>,
@@ -359,6 +361,7 @@ impl Page {
         Page {
             setup,
             body: Frame::default(),
+            mirrored: false,
             printed: None,
             frames,
             lines,
@@ -440,8 +443,12 @@ impl Page {
         self.printed.as_deref()
     }
 
-    pub(crate) fn with_printed_number(mut self, printed: Option<String>) -> Self {
-        self.printed = printed;
+    pub fn is_mirrored(&self) -> bool {
+        self.mirrored
+    }
+
+    pub(crate) fn with_face(mut self, mirrored: bool, printed: Option<String>) -> Self {
+        (self.mirrored, self.printed) = (mirrored, printed);
         self
     }
 

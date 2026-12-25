@@ -555,8 +555,16 @@ impl Session {
                     "dash": own.dash.is_some(),
                 }))
             }
-            "page.hide" => plain(self.hide_properties()),
-            "number.restart" => plain(self.restart_properties()),
+            "page.hide" => plain(self.hide_properties()?),
+            "number.restart" => {
+                let (params, every) = self.restart_properties()?;
+                let details = (every.len() > 1).then(|| json!({ "every": every }));
+                Ok(Properties {
+                    params,
+                    mixed: vec![],
+                    details,
+                })
+            }
             "document.information" => plain(json!({ "set": json(&InformationFormat::of(&document.information)) })),
             _ => Err(CommandError::BadParams(format!(
                 "`{command}`의 지금 값은 물을 수 없다. 물을 수 있는 명령: {}",
@@ -879,6 +887,48 @@ impl Session {
         })
     }
 
+    /// 커서가 있는 쪽. 배치가 아직 없으면 모른다.
+    fn page_here(&self) -> Option<&doocom_layout::Page> {
+        let caret = self.caret();
+        let body_path = ParagraphPath::body(caret.path.section(), caret.path.body_index());
+        let pages = self.cached_pages()?;
+        // 본문 밖(표 칸·글상자·주석)에 커서가 있으면 그것을 품은 본문 자리로 쪽을 찾는다.
+        let body_pos = std::iter::successors(Some(caret.clone()), |own| own.path.owner().map(|(owner, _)| owner))
+            .last()
+            .unwrap_or_else(|| Position {
+                path: body_path.clone(),
+                offset: 0,
+            });
+        let spot = doocom_layout::Spot {
+            position: body_pos,
+            line_end: false,
+        };
+        let index = pages.line_of(&spot).map(|(page, _)| page).or_else(|| {
+            pages.iter().position(|page| {
+                page.lines().iter().any(|line| line.path == body_path)
+                    || page.objects().iter().any(|own| own.owner.path == body_path)
+            })
+        });
+        pages.iter().nth(index?).map(|own| &**own)
+    }
+
+    /// 이 쪽부터 듣는 설정을 새로 달 본문 문단: 커서의 문단이 이 쪽에서 시작하면 그것, 앞쪽에서 이어진 것이면 이 쪽에서 시작하는 첫 문단. 앞쪽에서 이어진 문단에 달면 앞쪽부터 듣는다.
+    fn starting_here(&self) -> Result<ParagraphPath, CommandError> {
+        let path = ParagraphPath::body(self.caret().path.section(), self.caret().path.body_index());
+        let Some(page) = self.page_here() else { return Ok(path) };
+        let starts = || {
+            let own = page.lines().iter();
+            own.filter(|line| line.first && line.path.is_body() && line.path.section() == path.section())
+        };
+        if starts().any(|line| line.path == path) {
+            return Ok(path);
+        }
+        let first = starts().next().map(|line| line.path.clone());
+        first.ok_or_else(|| {
+            CommandError::Refused("이 쪽에서 시작하는 문단이 없다. 앞쪽에서 이어진 문단에 달면 앞쪽부터 바뀐다".into())
+        })
+    }
+
     /// 커서가 있는 쪽에 놓인 본문 문단들의 설정. 한 쪽에만 듣는 것(감추기)이나 그 쪽부터 듣는 것(새 번호)은 커서의 문단이 아니라 같은 쪽의 다른 문단에 있을 수 있다.
     fn settings_on_page(&self) -> Vec<(ParagraphPath, Setting)> {
         let document = self.document();
@@ -898,25 +948,8 @@ impl Session {
                 out.extend(control.setting.clone().map(|own| (path.clone(), own)));
             }
         };
-        if let Some(pages) = self.cached_pages() {
-            // 본문 밖(표 칸·글상자·주석)에 커서가 있으면 그것을 품은 본문 자리로 쪽을 찾는다.
-            let body_pos = std::iter::successors(Some(caret.clone()), |own| own.path.owner().map(|(owner, _)| owner))
-                .last()
-                .unwrap_or_else(|| Position {
-                    path: body_path.clone(),
-                    offset: 0,
-                });
-            let spot = doocom_layout::Spot {
-                position: body_pos,
-                line_end: false,
-            };
-            let page_index = pages.line_of(&spot).map(|(page, _)| page).or_else(|| {
-                pages.iter().position(|page| {
-                    page.lines().iter().any(|line| line.path == body_path)
-                        || page.objects().iter().any(|own| own.owner.path == body_path)
-                })
-            });
-            if let Some(page) = page_index.and_then(|index| pages.iter().nth(index)) {
+        if self.cached_pages().is_some() {
+            if let Some(page) = self.page_here() {
                 for line in page.lines() {
                     if line.path.is_body() && line.path.section() == section_index {
                         collect(&line.path, line.line.start, line.end, line.first, line.last);
@@ -952,7 +985,7 @@ impl Session {
     }
 
     /// 지금 쪽에서 `page.hide`로 감춘 것들과, 그 설정이 놓인 본문 문단
-    fn hide_properties(&self) -> Value {
+    fn hide_properties(&self) -> Result<Value, CommandError> {
         let mut hidden = Hidden::default();
         let mut owner = None;
         for (path, own) in self.settings_on_page() {
@@ -967,9 +1000,9 @@ impl Session {
             hidden.background |= own.background;
             hidden.page_number |= own.page_number;
         }
-        let body = || ParagraphPath::body(self.caret().path.section(), self.caret().path.body_index());
-        let at = Address::of(self.document(), &owner.unwrap_or_else(body));
-        json!({
+        let at = owner.map_or_else(|| self.starting_here(), Ok)?;
+        let at = Address::of(self.document(), &at);
+        Ok(json!({
             "at": at,
             "header": hidden.header,
             "footer": hidden.footer,
@@ -977,20 +1010,25 @@ impl Session {
             "border": hidden.border,
             "background": hidden.background,
             "page_number": hidden.page_number,
-        })
+        }))
     }
 
-    /// 지금 쪽의 번호를 새로 시작하는가. 한 쪽에 여럿이면 마지막 것이 듣는다.
-    fn restart_properties(&self) -> Value {
-        let mut news = self.settings_on_page().into_iter().filter_map(|(path, own)| match own {
+    /// 지금 쪽의 번호를 새로 시작하는가, 그리고 이 쪽에서 새 번호가 놓인 모든 문단. 한 쪽에 여럿이면 마지막 것이 듣고, 그것만 없애면 앞의 것이 듣는다.
+    fn restart_properties(&self) -> Result<(Value, Vec<Address>), CommandError> {
+        let news = self.settings_on_page().into_iter().filter_map(|(path, own)| match own {
             Setting::NewNumber(own) if own.kind == doocom_model::number::NumberKind::Page => Some((path, own.number)),
             _ => None,
         });
-        let last = news.next_back();
+        let mut news: Vec<_> = news.collect();
+        let every = news
+            .iter()
+            .map(|(path, _)| Address::of(self.document(), path))
+            .collect();
+        let last = news.pop();
         let number = last.as_ref().map_or(json!("none"), |(_, own)| json!(own));
-        let body = || ParagraphPath::body(self.caret().path.section(), self.caret().path.body_index());
-        let at = Address::of(self.document(), &last.map_or_else(body, |(path, _)| path));
-        json!({ "at": at, "kind": "page", "number": number })
+        let at = last.map_or_else(|| self.starting_here(), |(path, _)| Ok(path))?;
+        let at = Address::of(self.document(), &at);
+        Ok((json!({ "at": at, "kind": "page", "number": number }), every))
     }
 
     /// 커서가 있는 문단에서 쓰이고 있는 설정과, 그것이 놓인 문단. 커서의 문단까지 마지막에 놓인 것이다. 없으면 커서의 문단이다.

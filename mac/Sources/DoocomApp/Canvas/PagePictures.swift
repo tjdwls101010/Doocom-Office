@@ -7,6 +7,8 @@ final class PagePictures {
     private var known: [Int: CGImage] = [:]
     /// 기억할 그림의 크기를 모두 더한 것(바이트). 넘으면 지금 보는 데서 먼 것부터 버린다.
     private static let room = 96 << 20
+    /// 지금 화면에 보이는 쪽들. 한도를 넘어도 버리지 않는다. 버리면 다시 그리고, 그러느라 옆의 것을 버리기를 끝없이 되풀이한다.
+    var visible: Set<Int> = []
 
     init(source: SidebarSource) { self.source = source }
 
@@ -39,7 +41,7 @@ final class PagePictures {
     private func trim(around page: Int) {
         var bytes = known.values.reduce(0) { $0 + $1.bytesPerRow * $1.height }
         guard bytes > Self.room else { return }
-        for far in known.keys.sorted(by: { abs($0 - page) > abs($1 - page) }) where bytes > Self.room && far != page {
+        for far in known.keys.sorted(by: { abs($0 - page) > abs($1 - page) }) where bytes > Self.room && far != page && !visible.contains(far) {
             bytes -= known.removeValue(forKey: far).map { $0.bytesPerRow * $0.height } ?? 0
         }
     }

@@ -247,15 +247,19 @@ final class PageGrid: NSView {
     /// 보이는 쪽 가운데 아직 그리지 않은 것을 `slice`만큼 그린다.
     @objc private func drawMore() {
         let start = ProcessInfo.processInfo.systemUptime
+        pictures.visible = Set(visible)
         for page in visible where !pictures.isSharp(page, width: pixels(page)) {
-            pictures.make(page, width: pixels(page))
-            setNeedsDisplay(frames[page])
+            // 그리지 못하는 쪽을 다시 그리라고 하면 끝없이 되풀이한다.
+            if pictures.make(page, width: pixels(page)) != nil { setNeedsDisplay(frames[page]) }
             if ProcessInfo.processInfo.systemUptime - start > Self.slice { return schedule() }
         }
     }
 
     /// 보이는 쪽을 모두 그릴 때까지 기다린다.
-    func finishDrawing() { for page in visible where !pictures.isSharp(page, width: pixels(page)) { pictures.make(page, width: pixels(page)) } }
+    func finishDrawing() {
+        pictures.visible = Set(visible)
+        for page in visible where !pictures.isSharp(page, width: pixels(page)) { pictures.make(page, width: pixels(page)) }
+    }
 
     // MARK: VoiceOver
 

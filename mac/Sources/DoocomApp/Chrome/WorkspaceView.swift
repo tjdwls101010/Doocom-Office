@@ -134,6 +134,7 @@ final class WorkspaceView: NSView {
         let rulerHeight = hasRuler ? RulerView.height : 0
         ruler.isHidden = !hasRuler
         (scroll.isHidden, gridScroll.isHidden) = (options.allPages, !options.allPages)
+        if !options.allPages { pictures.visible = [] }
         let bannerHeight = banner.height(for: right - left)
         banner.isHidden = bannerHeight == 0
         banner.frame = CGRect(x: left, y: body.minY, width: right - left, height: bannerHeight)

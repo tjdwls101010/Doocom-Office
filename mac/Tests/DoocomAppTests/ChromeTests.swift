@@ -414,6 +414,26 @@ struct ChromeTests {
         #expect(bench.value("page.setup", "set.right")?.length(in: .millimeter).map { ($0 * 10).rounded() } == 150)
     }
 
+    @Test("좌우 여백이 같은 맞쪽 편집에서도 짝수 쪽의 손잡이는 끈 쪽의 여백을 고친다")
+    func mirroredWithEqualMargins() throws {
+        let bench = try Bench.report()
+        bench.resize(CGSize(width: 1240, height: 760))
+        try bench.session.run([EngineOperation("page.setup", ["at": "s1/p1", "set": ["binding": "facing", "left": "30mm", "right": "30mm"]]), EngineOperation("page.break", ["at": "s1/p3"])])
+        try bench.session.select(from: "s1/p3@0", to: "s1/p3@0")
+        bench.page.refresh(contentChanged: true)
+        bench.window.refreshNow()
+        let ruler = bench.window.workspace.ruler
+        ruler.follow(pageLeft: 0, zoom: 1)
+        func own(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent { try #require(NSEvent.mouseEvent(with: type, location: ruler.convert(CGPoint(x: x, y: 10), to: nil), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)) }
+        let before = try #require(bench.window.state.paper)
+        let edge = CGFloat(before.body.x + before.body.width)
+        try ruler.mouseDown(with: own(.leftMouseDown, edge))
+        try ruler.mouseDragged(with: own(.leftMouseDragged, edge - 28.35))
+        try ruler.mouseUp(with: own(.leftMouseUp, edge - 28.35))
+        let after = try #require(bench.session.paper(ofPage: 1))
+        #expect(abs(after.body.x - before.body.x) < 0.1 && abs(before.body.width - after.body.width - 28.35) < 0.5, "\(after.body)")
+    }
+
     @Test("조판 부호와 투명 선은 켠 창의 본문에만 보이고, 내보내기와 쪽 목록과 다음 창에는 없다")
     func marks() throws {
         let preferences = Preferences(store: nil)

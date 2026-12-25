@@ -26,8 +26,8 @@ enum Dialogs {
         case .section: section
         case .columns: columns(state)
         case .headerFooter: headerFooter(session, state)
-        case .pageNumber: pageNumber
-        case .hide: hide
+        case .pageNumber: pageNumber(canRestart: (try? session.properties(of: EngineName.numberRestart.rawValue)) != nil)
+        case .hide: hide(canHide: (try? session.properties(of: EngineName.pageHide.rawValue)) != nil)
         case .noteShape: noteShape
         case .replace: replace
         case .goTo: goTo(state, bookmarks: bookmarks)
