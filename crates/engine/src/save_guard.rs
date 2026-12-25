@@ -246,10 +246,17 @@ fn is_unsupported(error: Errno) -> bool {
 }
 
 /// 앱과 CLI가 같은 파일을 동시에 저장하지 못하게 한다. 문서 옆에 잠금 파일을 남기지 않으려고 임시 폴더에 둔다.
+///
+/// 아직 없는 파일은 적힌 이름 그대로 오므로, 있는 폴더를 실제 경로로 바꿔 잠근다. 그러지 않으면 다른 폴더의 같은 이름과 부딪치고, 같은 파일을 다르게 부른 저장은 서로 못 본다.
 fn lock(path: &Path) -> Result<File, SaveError> {
+    let folder = path
+        .parent()
+        .filter(|own| !own.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let own = folder.canonicalize()?.join(path.file_name().unwrap_or_default());
     let folder = std::env::temp_dir().join("doocom-locks");
     fs::create_dir_all(&folder)?;
-    let file = File::create(folder.join(revision(path.as_os_str().as_encoded_bytes())))?;
+    let file = File::create(folder.join(revision(own.as_os_str().as_encoded_bytes())))?;
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(SaveError::Busy(path.to_owned())),
