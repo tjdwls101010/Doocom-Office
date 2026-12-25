@@ -15,8 +15,6 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     private var toolbar: WindowToolbar?
     /// 이 창의 화면 구성. 처음에는 설정을 따르고, 바꾸면 다음 창도 따르게 설정에 적는다.
     private(set) var options: ViewOptions
-    /// 모양 복사로 집어 둔 것
-    var pickedFormat: DocumentState?
     /// F3을 잇달아 누른 횟수
     var blockPresses = 0
     var dialog: DialogController?

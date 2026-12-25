@@ -38,6 +38,9 @@ final class FormModel {
     var tab = 0
     /// 고르는 값이 바로 문서에 보이는가. 그러면 치던 수도 잠깐 쉬면 보낸다.
     var isLive = false
+    /// 칸 안의 단추가 대화상자의 단추를 대신 누른다. 확인이거나 `extras`의 몇 번째다.
+    enum Press { case confirm, extra(Int) }
+    var press: (Press) -> Void = { _ in }
     private var forms: [FormSource: Form] = [:]
     /// 손댄 차례. 명령도 이 차례로 부른다.
     private var order: [FormSource] = []

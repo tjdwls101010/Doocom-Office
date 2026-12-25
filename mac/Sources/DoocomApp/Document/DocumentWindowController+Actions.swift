@@ -20,6 +20,8 @@ extension DocumentWindowController {
         case .selectRows: selectLines { CellSpan(rows: $0.rows, columns: 1...$1.columns) }
         case .selectColumns: selectLines { CellSpan(rows: 1...$1.rows, columns: $0.columns) }
         case .copyFormat: copyFormat()
+        case .pasteFormat: pasteFormat()
+        case .brushFormat: brushFormat()
         case .find: openFind { $0.start(with: $1) }
         case .replace: openFind { $0.startReplacing(with: $1) }
         case .findNext: workspace.sidebar.find.step(1)
@@ -88,13 +90,22 @@ extension DocumentWindowController {
         pageView.refresh()
     }
 
-    /// 고른 것이 없으면 커서가 있는 곳의 모양을 집고, 있으면 집어 둔 모양을 입힌다. 섞인 값은 집지 않는다.
+    /// 커서가 있거나 고른 곳의 모양을 집는다. 섞인 값은 집지 않는다. 다른 창에서도 붙인다.
     private func copyFormat() {
-        guard state.hasSelection, let picked = pickedFormat else {
-            pickedFormat = state
-            return say("모양을 복사했습니다. 입힐 곳을 고르고 다시 누르세요")
-        }
-        run(EngineCall([.charFormat, .paraFormat]) { _ in [(.charFormat, ["set": picked.char.params]), (.paraFormat, ["set": picked.para.params])] }.named("모양 복사"))
+        FormatBrush.picked = (state.char.params, state.para.params)
+        say("모양을 복사했습니다. 입힐 곳을 고르고 ‘모양 붙이기’를 누르세요")
+    }
+
+    private func pasteFormat() {
+        guard let picked = FormatBrush.picked else { return say("먼저 ‘모양 복사’로 모양을 집어 주세요") }
+        run(EngineCall([.charFormat, .paraFormat]) { _ in [(.charFormat, ["set": picked.char]), (.paraFormat, ["set": picked.para])] }.named("모양 붙이기"))
+    }
+
+    /// 한컴의 ⌥C. 고른 것이 없으면 집고, 있으면 집어 둔 것을 입힌다.
+    private func brushFormat() {
+        if state.hasSelection, FormatBrush.picked != nil { return pasteFormat() }
+        copyFormat()
+        say("모양을 복사했습니다. 입힐 곳을 고르고 다시 누르세요")
     }
 
     private func nextMisspelling() {
@@ -257,3 +268,7 @@ final class PasteOptionsButton: Surface {
 
     @objc private func pick(_ item: NSMenuItem) { (item.representedObject as? String).flatMap(ClipboardBridge.Look.init).map(choose) }
 }
+
+/// 복사한 모양. 앱에 하나라 어느 창에서나 붙인다. 붙인 뒤에도 남아 여러 곳에 이어 입힌다.
+@MainActor
+enum FormatBrush { static var picked: (char: JSONValue, para: JSONValue)? }

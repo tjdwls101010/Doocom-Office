@@ -61,7 +61,7 @@ enum RibbonLayout {
     static let tabs: [Tab] = [
         Tab(title: "홈", groups: [
             Group(title: "편집", icon: .symbol("doc.on.clipboard"), importance: 4, blocks: [
-                .split("edit.paste", ["edit.paste", "edit.paste.special", "edit.paste.text"]), .rows([.icon("edit.cut")], [.icon("edit.copy")]), .large("edit.format.copy"),
+                .split("edit.paste", ["edit.paste", "edit.paste.special", "edit.paste.text"]), .rows([.icon("edit.cut")], [.icon("edit.copy")]), .large("edit.format.brush", short: "모양 복사"),
             ]),
             Group(title: "글자", icon: .symbol("textformat"), importance: 6, dialog: "char.shape", blocks: [
                 .rows([.field(.font), .field(.size), .icon("char.larger"), .icon("char.smaller")],
