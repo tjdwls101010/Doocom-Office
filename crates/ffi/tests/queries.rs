@@ -354,3 +354,10 @@ fn 글자_수는_표와_주석의_글까지_센다() {
     assert_eq!(count(&mut own), before + 4);
     assert_eq!(own.ask("statistics", &json!({}))["characters"], before + 4);
 }
+
+#[test]
+fn 고칠_수_있는_문서인지_말한다() {
+    let mut own = Opened::new();
+    let state: Value = serde_json::from_str(&taken(doocom_state(own.session()))).unwrap();
+    assert_eq!(state["editable"], true);
+}

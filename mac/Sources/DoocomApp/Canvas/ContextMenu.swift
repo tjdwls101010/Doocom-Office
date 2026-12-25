@@ -42,7 +42,8 @@ enum ContextMenu {
 
     private static func addSpelling(_ mistake: SpellingMarks.Mistake, to menu: NSMenu, _ window: DocumentWindowController) {
         let guesses = window.pageView.spelling.checker.guesses(for: mistake.word).prefix(5)
-        for guess in guesses { menu.addItem(ClosureItem(guess) { [weak window] in window?.replace(mistake, with: guess) }) }
+        let reason = window.state.engine.editable ? nil : Need.readOnly
+        for guess in guesses { menu.addItem(ClosureItem(guess, unavailable: reason) { [weak window] in window?.replace(mistake, with: guess) }) }
         if guesses.isEmpty {
             let none = NSMenuItem(title: "추천할 말이 없습니다", action: nil, keyEquivalent: "")
             none.isEnabled = false
@@ -57,14 +58,19 @@ enum ContextMenu {
 }
 
 /// 명령 표에 없는, 그 자리에서만 뜻이 있는 항목
-final class ClosureItem: NSMenuItem {
+final class ClosureItem: NSMenuItem, NSMenuItemValidation {
     private let act: () -> Void
+    private let isAvailable: Bool
 
-    init(_ title: String, act: @escaping () -> Void) {
-        self.act = act
+    /// `unavailable`은 지금 쓸 수 없는 까닭이다.
+    init(_ title: String, unavailable: String? = nil, act: @escaping () -> Void) {
+        (self.act, isAvailable) = (act, unavailable == nil)
         super.init(title: title, action: #selector(pressed), keyEquivalent: "")
         target = self
+        (isEnabled, toolTip) = (isAvailable, unavailable)
     }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { isAvailable }
 
     @available(*, unavailable)
     required init(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }

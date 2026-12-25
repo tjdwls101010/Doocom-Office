@@ -97,6 +97,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     func refreshNow() {
         isRefreshing = false
         state = readState()
+        window?.subtitle = state.engine.editable ? "" : "배포용 문서(읽기 전용)"
         pageView.handles.selected = state.context.isObjectPicked ? state.context.object?.object : nil
         workspace.update(state)
         workspace.followScroll()

@@ -129,6 +129,8 @@ enum Need: Equatable, Sendable {
     case style(Int)
 
     static let notReady = "아직 준비 중인 기능입니다"
+    static let readOnly = "배포용 문서라 읽기만 할 수 있습니다"
+    static let noCopies = "배포용 문서는 인쇄하거나 내보낼 수 없습니다"
 
     /// 갖춰지지 않았으면 그 이유. 그대로 사용자에게 보인다.
     func missing(in state: DocumentState) -> String? {
@@ -149,9 +151,28 @@ enum Need: Equatable, Sendable {
 }
 
 extension Command {
+    /// 문서의 내용을 다른 꼴로 꺼내는 기능인가. 만든 이가 막아 둔 것이라 엔진도 거절한다.
+    private var makesCopy: Bool {
+        guard case .screen(let own) = action else { return false }
+        return [.print, .exportPDF, .exportPNG, .exportText(markdown: false), .exportText(markdown: true)].contains(own)
+    }
+
+    /// 문서를 고치는 기능인가. 배포용 문서에서는 이것들을 끈다.
+    private var changesDocument: Bool {
+        switch action {
+        case .engine: true
+        // 문서 정보는 통계를 보려고도 연다.
+        case .dialog(let dialog, _): ![.information, .goTo].contains(dialog)
+        case .screen(let own): [.copyFormat, .deleteWord(forward: true), .deleteWord(forward: false), .deleteLine, .deleteToLineEnd].contains(own)
+        case .system(let selector): [#selector(NSText.cut(_:)), #selector(NSText.paste(_:)), #selector(NSText.delete(_:)), #selector(NSTextView.pasteAsPlainText(_:))].contains(selector)
+        }
+    }
+
     /// 지금 쓸 수 없는 이유. 쓸 수 있으면 `nil`이다.
     func unavailable(in state: DocumentState) -> String? {
         if !state.engineCommands.isSuperset(of: action.engineCommands) { return Need.notReady }
+        if !state.engine.editable, changesDocument { return Need.readOnly }
+        if !state.engine.editable, makesCopy { return Need.noCopies }
         return needs.lazy.compactMap { $0.missing(in: state) }.first
     }
 }

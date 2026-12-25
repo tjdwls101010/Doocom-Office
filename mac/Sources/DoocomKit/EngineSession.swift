@@ -32,10 +32,12 @@ public struct EngineState: Decodable, Equatable, Sendable {
     public var pages: Int
     /// 표, 글상자, 주석의 글까지 센 글자 수
     public var characters: Int
+    /// 배포용 문서면 거짓이다. 읽을 수만 있다.
+    public var editable: Bool
 
-    public init(modified: Bool = false, canUndo: Bool = false, canRedo: Bool = false, page: Int = 1, pages: Int = 1, characters: Int = 0) {
+    public init(modified: Bool = false, canUndo: Bool = false, canRedo: Bool = false, page: Int = 1, pages: Int = 1, characters: Int = 0, editable: Bool = true) {
         (self.modified, self.canUndo, self.canRedo) = (modified, canUndo, canRedo)
-        (self.page, self.pages, self.characters) = (page, pages, characters)
+        (self.page, self.pages, self.characters, self.editable) = (page, pages, characters, editable)
     }
 }
 

@@ -60,6 +60,8 @@ final class HancomDocument: NSDocument {
             onPick($0)
         }
         picker.show(savingFormat)
+        // 배포용 문서는 형식을 바꿀 수 없다.
+        picker.isEnabled = session?.state?.editable ?? true
         let holder = row([Label("형식"), picker])
         holder.edgeInsets = NSEdgeInsets(top: 12, left: 20, bottom: 12, right: 20)
         return holder

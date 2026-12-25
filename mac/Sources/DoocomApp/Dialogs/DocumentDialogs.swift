@@ -2,8 +2,15 @@ import DesignSystem
 import DoocomKit
 
 extension Dialogs {
+    /// 풀 암호가 없는 문서에는 푸는 단추를 두지 않는다.
+    static func password(isLocked: Bool) -> DialogSpec {
+        var own = password
+        if !isLocked { own.extras = [] }
+        return own
+    }
+
     /// 암호는 명령이 아니라 전용 함수로 건다. 명령의 기록에 암호가 남지 않게 하려는 것이다.
-    static let password = DialogSpec(
+    private static let password = DialogSpec(
         title: "문서 암호", width: 380,
         tabs: [.init("", .local, [
             .init(nil, [[Field(path: "password", label: "새 암호", kind: .secret)], [Field(path: "again", label: "한 번 더", kind: .secret)]]),
@@ -18,6 +25,7 @@ extension Dialogs {
         }],
         act: { model, owner in
             let own = model.scope(.local)
+            guard !own.string("password").isEmpty else { throw DialogProblem("새 암호를 넣어 주세요") }
             guard own.string("password") == own.string("again") else { throw DialogProblem("두 번 넣은 암호가 서로 다릅니다") }
             try owner.session.setPassword(own.string("password"))
             owner.pageView.refresh(contentChanged: true)
@@ -26,7 +34,7 @@ extension Dialogs {
     )
 
     /// 통계와 파일의 사실은 화면이 열 때 `local`에 채운다.
-    static let information = DialogSpec(
+    static func information(isLocked: Bool) -> DialogSpec { DialogSpec(
         title: "문서 정보", width: 440,
         tabs: [
             .init("통계", .local, [
@@ -40,9 +48,9 @@ extension Dialogs {
                     return objects.isEmpty ? "없음" : objects.sorted { $0.key < $1.key }.map { "\(objectNames[$0.key] ?? $0.key) \(Int($0.value.number ?? 0))" }.joined(separator: ", ")
                 }]]),
             ]),
-            .init("설명", .information, [.init(nil, [[.text("set.title", "제목")], [.text("set.author", "지은이")], [.text("set.subject", "주제")], [.text("set.keywords", "찾을 말")], [.text("set.comments", "덧붙임")], [.text("set.date", "날짜")]])]),
+            .init("설명", .information, (isLocked ? [.init(nil, [[.note(Need.readOnly)]])] : []) + [.init(nil, [[.text("set.title", "제목")], [.text("set.author", "지은이")], [.text("set.subject", "주제")], [.text("set.keywords", "키워드")], [.text("set.comments", "기타")], [.text("set.date", "날짜")]])]),
         ]
-    )
+    ) }
 
     /// 엔진이 개체의 종류를 부르는 말과 화면의 말
     private static let objectNames = [
