@@ -44,6 +44,12 @@ impl Pages {
         shown.map(|(page, _)| page).min_by_key(|page| page.abs_diff(near))
     }
 
+    /// 아무것도 놓이지 않은 같은 수의 쪽
+    pub fn emptied(&self) -> Pages {
+        let blank = self.iter().map(|page| Arc::new(page.blank()));
+        Pages::new(blank.collect(), SettledLayout::default())
+    }
+
     /// `page`쪽에는 되풀이하는 글 `list`만 있고 다른 쪽은 빈 것. 쪽의 번호는 그대로다. 그 쪽에 그 글이 없으면 `None`이다.
     pub fn repeated_on(&self, page: usize, list: &ParagraphPath) -> Option<Pages> {
         let own = self.iter().nth(page)?.repeated_text(list)?.clone();

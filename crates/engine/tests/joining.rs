@@ -140,3 +140,64 @@ fn 이을_구역이_없으면_까닭을_말한다() {
         assert!(error.to_string().contains("구역"), "{error}");
     }
 }
+
+#[test]
+fn 앞_구역에_개요_번호가_없으면_뒤_구역의_것을_물려받고_주석의_모양은_앞_구역의_것이다() {
+    let mut session = workshop();
+    run(&mut session, "section.split", json!({ "at": "s1/p5" }));
+    run(
+        &mut session,
+        "list.outline",
+        json!({ "from": "s2/p2", "to": "s2/p2", "level": 1 }),
+    );
+    run(
+        &mut session,
+        "note.format",
+        json!({ "at": "s2/p1", "kind": "footnote", "set": { "start": 7, "restart": "each_section" } }),
+    );
+    let sections = &session.document().sections;
+    assert!(sections[0].outline.is_none() && sections[1].outline.is_some());
+    let (outline, notes) = (sections[1].outline, sections[0].setup.footnotes);
+    assert_eq!(session.outline()[0].label.as_deref(), Some("1."));
+    put(&mut session, "s2/p1@0");
+    session.delete_backward().unwrap();
+    joined(&session);
+    let own = &session.document().sections[0];
+    assert_eq!((own.outline, own.setup.footnotes), (outline, notes));
+    assert_eq!(session.outline()[0].label.as_deref(), Some("1."), "번호가 사라졌다");
+    assert!(session.undo() && session.document().sections[0].outline.is_none());
+
+    // 앞 구역에 이미 있으면 앞의 것이다.
+    let own = session.document().sections[1].outline;
+    run(
+        &mut session,
+        "list.outline",
+        json!({ "from": "s1/p2", "to": "s1/p2", "level": 1 }),
+    );
+    assert_eq!(session.document().sections[1].outline, own);
+    let first = session.document().sections[0].outline;
+    put(&mut session, "s2/p1@0");
+    session.delete_backward().unwrap();
+    assert_eq!(session.document().sections[0].outline, first);
+}
+
+#[test]
+fn 세_구역을_한_번에_이은_것은_한_번에_되돌린다() {
+    let mut session = workshop();
+    run(&mut session, "section.split", json!({ "at": "s1/p3" }));
+    run(&mut session, "text.delete", json!({ "from": "s2/p1@0", "to": "s2/p1" }));
+    run(&mut session, "section.split", json!({ "at": "s2/p2" }));
+    assert_eq!(session.document().sections.len(), 3);
+    let before = session.document().clone();
+    put(&mut session, "s1/p2@6");
+    let end = address("s3/p1").resolve(session.document()).unwrap();
+    let offset = session.document().paragraph(&end).unwrap().text_start();
+    session.move_to(Position { path: end, offset }, true);
+    session.delete_backward().unwrap();
+    assert_eq!(session.document().sections.len(), 1);
+    assert_eq!(place(&session), "s1/p4@0", "커서는 있던 글에 남는다");
+    assert!(session.undo());
+    assert_eq!(*session.document(), before, "한 번에 돌아온다");
+    assert!(session.redo());
+    assert_eq!(session.document().sections.len(), 1);
+}

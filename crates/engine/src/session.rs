@@ -464,8 +464,12 @@ impl Session {
 
     /// `range`의 두 끝 사이에서 나뉜 구역과 문단 앞 단 설정을 없앤다. 커서는 있던 글에 남는다.
     fn remove_breaks(&mut self, range: Range<Position>) -> Result<(), CommandError> {
-        let stays = self.caret.path == range.start.path;
-        let caret = self.caret.clone();
+        let caret = &self.caret;
+        let start = |path: &ParagraphPath| self.document.paragraph(path).map_or(0, |own| own.text_start());
+        let inside = caret.offset.saturating_sub(start(&caret.path));
+        // 구역이 이어지면 커서의 문단은 앞 구역들의 문단 수만큼 뒤가 된다.
+        let before = self.document.sections[range.start.path.section()..caret.path.section()].iter();
+        let index = before.map(|own| own.paragraphs.len()).sum::<usize>() + caret.path.body_index();
         self.anchor = self.caret.clone();
         let mut ops = vec![];
         let (first_sec, last_sec) = (range.start.path.section(), range.end.path.section());
@@ -511,9 +515,9 @@ impl Session {
                 other => CommandError::Internal(other.to_string()),
             })?;
         }
-        if stays {
-            self.move_to(caret, false);
-        }
+        let path = ParagraphPath::body(first_sec, index);
+        let offset = self.document.paragraph(&path).map_or(0, |own| own.text_start()) + inside;
+        self.move_to(Position { path, offset }, false);
         Ok(())
     }
 
@@ -827,8 +831,14 @@ impl Session {
         self.column = None;
         self.line_end = false;
         self.typing = None;
-        let widened = matches!(self.picked.take(), Some(Picked::Cells { .. }));
-        let began = self.began.take().filter(|_| widened);
+        // 칸들을 고른 채로 늘리면 처음 고른 칸에서 시작한다. 끌어서 고른 것이면 끌기 시작한 글이다.
+        let began = match (self.picked.take(), self.began.take()) {
+            (Some(Picked::Cells { table, first, .. }), began) => Some(began.unwrap_or(Position {
+                path: ParagraphPath::inside(&table, first, 0),
+                offset: 0,
+            })),
+            _ => None,
+        };
         let position = self.nearest(position);
         if !extend {
             self.anchor = position.clone();

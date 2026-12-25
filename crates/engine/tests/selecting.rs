@@ -245,3 +245,18 @@ fn 고른_글과_같은_글을_붙여도_이어_친_글이_그것을_지우지_�
     session.type_text("!", Duration::ZERO).unwrap();
     assert_eq!(texts(&session)[1], text.replacen("바사", "바사!", 1));
 }
+
+#[test]
+fn 셀_블록에서_이어_고르면_처음_고른_칸부터다() {
+    let mut session = workshop();
+    let table = || "s1/p4/t1".to_owned().try_into().unwrap();
+    session
+        .select_cells(&table(), Some("r2c1:r2c2".to_owned().try_into().unwrap()))
+        .unwrap();
+    let last = address("s1/p4/t1/r3c2/p1").resolve(session.document()).unwrap();
+    session.move_to(Position { path: last, offset: 0 }, true);
+    let doocom_engine::Selected::Cells { cells, .. } = session.selected() else {
+        panic!("{:?}", session.selected())
+    };
+    assert_eq!(String::from(cells), "r2c1:r3c2");
+}

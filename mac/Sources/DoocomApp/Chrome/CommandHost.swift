@@ -10,7 +10,11 @@ protocol CommandHost: AnyObject {
     var fonts: FontCatalog { get }
     func perform(_ id: CommandID)
     func run(_ call: EngineCall)
+    /// 도구의 칸에서 할 일을 마쳤다. 초점을 본문으로 돌린다.
+    func returnToDocument()
 }
+
+extension CommandHost { func returnToDocument() {} }
 
 /// 이 Mac의 글꼴과 문서에 쓰인 글꼴
 @MainActor

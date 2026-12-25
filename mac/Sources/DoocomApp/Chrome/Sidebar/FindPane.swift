@@ -8,7 +8,8 @@ final class FindPane: NSView {
     private weak var source: SidebarSource?
     private(set) var query = FindQuery()
     private(set) var matches: [Match] = []
-    private var current = -1
+    /// 찾은 곳의 수 대신 보일 말
+    private var trouble: String? = ""
     private let list: MatchList
     private let count = Label("", Typeface.label, Palette.secondaryText)
     private(set) lazy var box = TextBox("본문에서 찾을 말", placeholder: "본문에서 찾기", icon: .symbol("magnifyingglass")) { [weak self] in
@@ -21,11 +22,20 @@ final class FindPane: NSView {
         list = MatchList()
         super.init(frame: .zero)
         box.onKey = { [weak self] selector in
+            if selector == #selector(NSResponder.cancelOperation(_:)) {
+                self?.source?.returnToDocument()
+                return true
+            }
             guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
             self?.step(NSEvent.modifierFlags.contains(.shift) ? -1 : 1)
             return true
         }
-        list.onPick = { [weak self] in self?.show($0) }
+        list.onPick = { [weak self] in
+            guard let self, self.matches.indices.contains($0) else { return }
+            self.source?.go(to: self.matches[$0].from, self.matches[$0].to)
+            self.mark()
+            self.source?.returnToDocument()
+        }
         let option = { (title: String, key: WritableKeyPath<FindQuery, Bool>) -> CheckBox in
             CheckBox(title) { [weak self] in
                 self?.query[keyPath: key] = $0
@@ -67,27 +77,25 @@ final class FindPane: NSView {
         let before = matches
         var problem: String?
         do { matches = query.text.isEmpty ? [] : try source?.find(query) ?? [] } catch { (matches, problem) = ([], error.localizedDescription) }
-        count.stringValue = problem == nil ? query.text.isEmpty ? "" : matches.isEmpty ? "찾는 말이 없습니다" : "\(matches.count)곳" : "정규식이 맞지 않습니다"
+        trouble = problem == nil ? query.text.isEmpty ? "" : matches.isEmpty ? "찾는 말이 없습니다" : nil : "정규식이 맞지 않습니다"
         count.toolTip = problem
-        guard matches != before else { return mark() }
-        current = -1
-        list.show(matches)
-    }
-
-    /// 다음이나 이전 것으로 간다. 끝에 닿으면 처음으로 돌아간다.
-    func step(_ by: Int) {
-        guard !matches.isEmpty else { return NSSound.beep() }
-        show(current < 0 && by < 0 ? matches.count - 1 : (current + by + matches.count) % matches.count)
-    }
-
-    /// 지금 보고 있는 것이 몇 번째인지 적는다.
-    private func mark() { if current >= 0 { count.stringValue = "\(current + 1) / \(matches.count)곳" } }
-
-    private func show(_ index: Int) {
-        current = index
+        if matches != before { list.show(matches) }
         mark()
+    }
+
+    /// 커서의 다음이나 이전 것으로 간다. 끝에 닿으면 처음으로 돌아간다. 다른 장을 보는 동안에는 찾은 곳들이 낡았을 수 있어 늘 지금 문서에서 다시 찾는다.
+    func step(_ by: Int) {
+        search()
+        guard !matches.isEmpty, (try? source?.findNext(query, backward: by < 0)) == true else { return NSSound.beep() }
+        mark()
+    }
+
+    /// 고른 글이 찾은 곳 가운데 하나면 몇 번째인지 적고 목록에서도 고른다.
+    func mark() {
+        let here = source?.selected
+        let index = matches.firstIndex { $0.from == here?.from && $0.to == here?.to }
+        count.stringValue = trouble ?? (index.map { "\($0 + 1) / \(matches.count)곳" } ?? "\(matches.count)곳")
         list.select(index)
-        source?.go(to: matches[index].from, matches[index].to)
     }
 }
 
@@ -105,7 +113,9 @@ final class MatchList: SidebarList {
         explain(nil)
     }
 
-    func select(_ index: Int) {
+    func select(_ index: Int?) {
+        guard let index else { return table.deselectAll(nil) }
+        guard table.selectedRow != index else { return }
         table.selectRowIndexes([index], byExtendingSelection: false)
         table.scrollRowToVisible(index)
     }

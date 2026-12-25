@@ -18,6 +18,8 @@ final class CanvasHandles {
         /// 끌기 시작할 때의 자리(쪽 위의 포인트)
         let from: CGPoint
         let given: CGRect
+        /// 글자처럼 취급하는 개체면 문단의 정렬. 그런 개체는 자리를 정할 수 없고 글이 놓은 곳에서 커진다.
+        let flow: String?
         var rect: CGRect
         var to: CGPoint
         /// 거의 움직이지 않았으면 끈 것으로 보지 않는다.
@@ -32,6 +34,8 @@ final class CanvasHandles {
     private var resizable: Bool?
 
     var isDragging: Bool { drag != nil }
+    /// 끄는 동안 보이는 네모(쪽 위의 포인트)
+    var preview: CGRect? { drag?.rect }
     /// 개체를 잡았지만 끌지 않았는가
     var isStill: Bool {
         guard let drag, case .move = drag.grip else { return false }
@@ -79,7 +83,9 @@ final class CanvasHandles {
     func begin(at point: CGPoint, in view: PageView) -> Bool {
         guard let (grip, page, rect) = grip(at: point, in: view) else { return false }
         let own = view.pagePoint(point).point
-        drag = Drag(grip: grip, page: page, from: own, given: rect, rect: rect, to: own)
+        var flow: String?
+        if case .size = grip, (try? view.session.properties(of: EngineName.objectFormat.rawValue))?["set.as_character"] == true { flow = view.session.formats?.para["alignment"]?.string ?? "justify" }
+        drag = Drag(grip: grip, page: page, from: own, given: rect, flow: flow, rect: rect, to: own)
         return true
     }
 
@@ -89,7 +95,13 @@ final class CanvasHandles {
         drag.to = CGPoint(x: (point.x - origin.x) / view.zoom, y: (point.y - origin.y) / view.zoom)
         let moved = CGSize(width: drag.to.x - drag.from.x, height: drag.to.y - drag.from.y)
         switch drag.grip {
-        case .size(_, let x, let y): drag.rect = Self.resized(drag.given, x, y, by: moved, isProportional: isProportional)
+        case .size(_, let x, let y):
+            drag.rect = Self.resized(drag.given, x, y, by: moved, isProportional: isProportional)
+            // 놓으면 있게 될 곳을 보인다.
+            if let flow = drag.flow {
+                let left = flow == "center" ? drag.given.midX - drag.rect.width / 2 : flow == "right" ? drag.given.maxX - drag.rect.width : drag.given.minX
+                drag.rect.origin = CGPoint(x: left, y: drag.given.minY)
+            }
         case .move: drag.rect = drag.given.offsetBy(dx: moved.width, dy: moved.height)
         case .border: break
         }
@@ -107,7 +119,10 @@ final class CanvasHandles {
         switch drag.grip {
         case .border(let table, let axis, let number):
             return EngineCall(.tableMoveBorder, with: ["table": .string(table), "axis": .string(axis), "border": .number(Double(number)), "by": .points(axis == "column" ? moved.width : moved.height)])
-        case .size(let object, _, _): return EngineCall(.objectResize, with: ["object": .string(object), "width": .points(drag.rect.width), "height": .points(drag.rect.height)])
+        case .size(let object, _, _):
+            let size: [String: JSONValue] = ["object": .string(object), "width": .points(drag.rect.width), "height": .points(drag.rect.height)]
+            guard drag.flow == nil, let place = ObjectMove.offsets(view.session, from: drag.given, to: drag.rect) else { return EngineCall(.objectResize, with: size) }
+            return EngineCall([.objectResize, .objectFormat]) { _ in [(.objectResize, size), (.objectFormat, ["object": .string(object), "set": place])] }
         case .move:
             guard let call = ObjectMove.move(view.session, by: moved) else { throw EngineError(reason: ObjectMove.anchored) }
             return call
@@ -150,9 +165,16 @@ final class CanvasHandles {
         CGPoint(x: rect.midX + CGFloat(x) * rect.width / 2, y: rect.midY + CGFloat(y) * rect.height / 2)
     }
 
+    /// 한 변의 새 길이. 끌지 않은 변은 그대로다. 곧은 선은 너비나 높이가 0이고, 손이 떨린 것보다 많이 끌어야 기운다.
+    private static func side(_ now: CGFloat, _ way: Int, by delta: CGFloat) -> CGFloat {
+        let moved = CGFloat(way) * delta
+        if way == 0 { return now }
+        return now > 0 ? max(min(4, now), now + moved) : moved < 4 ? 0 : moved
+    }
+
     /// 모서리를 끌면 가로세로 비를 지킨다. 맞은편은 제자리에 있다.
     static func resized(_ rect: CGRect, _ x: Int, _ y: Int, by delta: CGSize, isProportional: Bool) -> CGRect {
-        var size = CGSize(width: max(4, rect.width + CGFloat(x) * delta.width), height: max(4, rect.height + CGFloat(y) * delta.height))
+        var size = CGSize(width: side(rect.width, x, by: delta.width), height: side(rect.height, y, by: delta.height))
         if x != 0, y != 0, isProportional, rect.width > 0, rect.height > 0 {
             let scale = max(size.width / rect.width, size.height / rect.height)
             size = CGSize(width: rect.width * scale, height: rect.height * scale)
@@ -209,17 +231,26 @@ enum ObjectMove {
 
     /// 글자처럼 취급하는 개체면 `nil`이다.
     static func move(_ session: EngineSession, by delta: CGSize) -> EngineCall? {
+        offsets(session, from: .zero, to: CGRect(origin: CGPoint(x: delta.width, y: delta.height), size: .zero)).map { EngineCall(.objectFormat, with: ["set": $0]) }
+    }
+
+    /// 개체가 `from`에서 `to`로 가게 하는 `object.format`의 `set`. 크기는 이미 `to`라고 본다. 글자처럼 취급하는 개체면 `nil`이다.
+    ///
+    /// 성진: 안쪽과 바깥쪽에 맞춘 개체는 쪽마다 기준이 바뀌는데 왼쪽에 맞춘 것으로 센다, 그런 개체를 끌어 어긋난다는 말이 있으면 쪽 번호로 가른다.
+    static func offsets(_ session: EngineSession, from: CGRect, to: CGRect) -> JSONValue? {
         guard let now = try? session.properties(of: EngineName.objectFormat.rawValue), now["set.as_character"] == false else { return nil }
-        // 오른쪽이나 아래에 맞춘 개체의 거리는 그쪽 끝에서 안으로 잰 것이다.
-        func offset(_ axis: String, _ by: CGFloat) -> JSONValue {
-            let inward: CGFloat = now["set.\(axis).align"] == "end" ? -1 : 1
-            return ["offset": .points((now["set.\(axis).offset"]?.length(in: .point) ?? 0) + by * inward)]
+        // 거리는 맞춘 쪽에서 잰다. 오른쪽이나 아래에 맞춘 것은 그쪽 끝에서 안으로 잰 것이다.
+        func offset(_ axis: String, _ start: CGFloat, _ middle: CGFloat, _ end: CGFloat) -> JSONValue {
+            let by = switch now["set.\(axis).align"] { case "end": -end; case "center": middle; default: start }
+            return ["offset": .points((now["set.\(axis).offset"]?.length(in: .point) ?? 0) + by)]
         }
-        return EngineCall(.objectFormat, with: ["set": ["horizontal": offset("horizontal", delta.width), "vertical": offset("vertical", delta.height)]])
+        return ["horizontal": offset("horizontal", to.minX - from.minX, to.midX - from.midX, to.maxX - from.maxX), "vertical": offset("vertical", to.minY - from.minY, to.midY - from.midY, to.maxY - from.maxY)]
     }
 
     static func resize(_ session: EngineSession, by delta: CGSize) -> EngineCall? {
         guard let now = try? session.properties(of: EngineName.objectResize.rawValue), let width = now["width"]?.length(in: .point), let height = now["height"]?.length(in: .point) else { return nil }
-        return EngineCall(.objectResize, with: ["width": .points(max(4, width + delta.width)), "height": .points(max(4, height + delta.height))])
+        // 늘리지 않는 변은 엔진이 준 그대로 보낸다. 곧은 선은 그 변이 0이다.
+        func side(_ now: Double, _ by: CGFloat) -> JSONValue { .points(by == 0 ? now : max(min(4, now), now + by)) }
+        return EngineCall(.objectResize, with: ["width": side(width, delta.width), "height": side(height, delta.height)])
     }
 }

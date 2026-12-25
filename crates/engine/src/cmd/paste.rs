@@ -90,18 +90,16 @@ impl Command for Paste {
         }
         let at = match &self.to {
             Some(to) => {
-                let start = context.resolve(&self.from, Side::After, |_| 0)?;
-                let ranges = match context.across_sections(&self.from, to)? {
-                    Some(ranges) => ranges
-                        .into_iter()
-                        .flat_map(|own| crate::target::body_ranges(&context.draft.document, own))
-                        .collect(),
-                    None => {
-                        let range = context.range(&self.from, to)?;
-                        crate::target::body_ranges(&context.draft.document, range)
-                    }
+                let whole = match context.across_sections(&self.from, to)? {
+                    Some(ranges) => ranges,
+                    None => vec![context.range(&self.from, to)?],
                 };
-                let mut at = start;
+                // 지울 글이 없어도 넣을 곳은 고른 것의 처음이다. 같은 자리에 앞서 넣은 것이 있으면 그 앞이다.
+                let mut at = whole[0].start.clone();
+                let ranges = whole
+                    .into_iter()
+                    .flat_map(|own| crate::target::body_ranges(&context.draft.document, own));
+                let ranges: Vec<_> = ranges.collect();
                 // 뒤에서부터 지워야 앞의 자리가 그대로고, 처음 자리에 붙는다.
                 for range in ranges.into_iter().rev() {
                     if range.start < range.end {

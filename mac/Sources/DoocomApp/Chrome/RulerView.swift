@@ -108,7 +108,6 @@ final class RulerView: Surface {
         needsDisplay = true
         guard dragging.points != points(dragging.handle) else { return }
         let left = state.para.points("margin_left") ?? 0
-        let indent = state.para.points("indent") ?? 0
         let millimeters = { (points: Double) in JSONValue.millimeters(points / 72 * 25.4) }
         switch dragging.handle {
         case .leftMargin: onChange(EngineCall(.pageSetup, with: ["set": ["left": millimeters(dragging.points)]]))
@@ -117,7 +116,9 @@ final class RulerView: Surface {
         // 나머지 줄만 옮기고 첫 줄은 제자리에 둔다. ⇧를 누르면 함께 옮긴다.
         case .left:
             let moved = dragging.points - paper.left
-            paragraph(event.modifierFlags.contains(.shift) ? ["margin_left": .points(moved)] : ["margin_left": .points(moved), "indent": .points(indent + left - moved)])
+            if event.modifierFlags.contains(.shift) { return paragraph(["margin_left": .points(moved)]) }
+            // 들여쓰기는 문단마다 다를 수 있어, 값을 정하지 않고 저마다의 것에서 뺀다.
+            onChange(EngineCall(.paraAdjust, with: ["by": ["margin_left": .points(moved - left), "indent": .points(left - moved)]]))
         case .right: paragraph(["margin_right": .points(paper.width - paper.right - dragging.points)])
         case .tab(let index):
             var stops = stops

@@ -67,6 +67,64 @@ struct RepeatedTests {
         #expect(session.place?.to.hasPrefix("s1/p2@") == true)
     }
 
+    @Test("두 번 눌러 들어갔다가 Esc로 나오면 누르기 전의 자리다")
+    func leavingToWhereItWas() throws {
+        try bench.pick(.caret("s1/p1@6"))
+        let start = try #require(session.place)
+        try click(try headerPoint(), clicks: 2)
+        #expect(isInHeader)
+        view.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        #expect(session.place == start, "\(String(describing: session.place)) ≠ \(start)")
+        view.insertText("새 ", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(session.paragraphs.first?.text.contains("새 ") == true && session.paragraphs.first?.text.hasSuffix("새 ") == false)
+        // 머리말이 없는 곳을 두 번 누르면 여느 때처럼 거기의 낱말이다.
+        let word = try #require(session.areas(from: "s1/p2@0", to: "s1/p2@2").first).rect
+        try click(CGPoint(x: word.midX, y: word.midY), clicks: 2)
+        #expect(session.place?.from == "s1/p2@0" && session.place?.to == "s1/p2@2")
+    }
+
+    @Test("보이지 않는 머리말에 들어가면 본문처럼 보이지 않고, 그렇다고 말한다")
+    func hiddenHeader() throws {
+        let count = session.paragraphs.filter { !$0.at.dropFirst(3).contains("/") }.count
+        try session.run((1...count).map { EngineOperation("page.hide", ["at": .string("s1/p\($0)"), "header": true]) })
+        view.refresh(contentChanged: true)
+        #expect(try session.findNext(["text": "사업 추진 계획", "para": ["alignment": "right"]]))
+        view.refresh()
+        bench.window.refreshNow()
+        #expect(isInHeader && view.isInRepeated)
+        #expect(bench.window.workspace.status.message?.text.contains("보이지 않습니다") == true)
+        view.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        #expect(!isInHeader && !view.isInRepeated && bench.window.workspace.status.message == nil)
+    }
+
+    @Test("머리말에서 꼬리말이 아닌 다른 머리말로 가면 잡을 것과 그림을 새로 한다")
+    func anotherHeader() throws {
+        try session.run([EngineOperation("section.split", ["at": "s1/p11"])])
+        let first = try #require(session.paragraphs.first { $0.at.contains("/h") }).at
+        try session.run([EngineOperation("page.header", ["at": "s2/p1", "text": "둘째 머리말"])])
+        view.refresh(contentChanged: true)
+        let second = try #require(session.paragraphs.first { $0.text == "둘째 머리말" }).at
+        try session.select(from: first + "@0", to: first + "@0")
+        view.refresh()
+        let before = view.repeatedAt
+        try session.select(from: second + "@0", to: second + "@0")
+        view.refresh()
+        #expect(before == first && view.repeatedAt == second)
+        #expect(session.caret.page == session.pageCount - 1)
+    }
+
+    @Test("머리말의 틀린 낱말에도 밑줄이 그어진다")
+    func spellingInHeader() throws {
+        let header = try #require(session.paragraphs.first { $0.at.contains("/h") }).at
+        try session.run([EngineOperation("text.insert", ["at": .string(header), "text": " 라마바"])])
+        try session.select(from: header + "@0", to: header + "@0")
+        view.refresh(contentChanged: true)
+        view.spelling.checker = FakeChecker()
+        view.spelling.check(in: view)
+        let own = try #require(view.spelling.mistakes.first { $0.from.hasPrefix(header) })
+        #expect(own.areas.count == 1)
+    }
+
     @Test("머리말에서 친 글은 모든 쪽에 보이고, ⌘A와 지우기는 머리말만 비운다")
     func typing() throws {
         #expect(session.enterRepeated(onPage: 0, at: try headerPoint()))

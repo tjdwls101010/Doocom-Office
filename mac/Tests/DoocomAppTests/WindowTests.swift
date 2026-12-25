@@ -102,7 +102,9 @@ struct WindowTests {
     }
 
     @Test("찾기는 진짜 본문에서 찾고, 고르면 그 글이 골라진다")
-    func finding() {
+    func finding() throws {
+        // 커서 뒤의 것부터 찾으므로 문서의 처음에서 시작한다.
+        try session.select(from: "s1/p1@0", to: "s1/p1@0")
         controller.perform("edit.find")
         let pane = controller.workspace.sidebar.find
         pane.start(with: "문단")

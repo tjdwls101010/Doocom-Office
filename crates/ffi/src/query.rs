@@ -6,7 +6,6 @@ use crate::{
 };
 use doocom_engine::{Address, Password, Selected, Session, commands};
 use doocom_fonts::Request;
-use doocom_layout::Pages;
 use doocom_model::position::Position;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -30,13 +29,14 @@ pub extern "C" fn doocom_commands() -> *mut c_char {
     give(Value::Array(list).to_string())
 }
 
-/// 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 여섯을 여기서 더한다.
+/// 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 일곱을 여기서 더한다.
 ///
 /// - `formats`: 고른 곳의 글자·문단 모양, 스타일, 문단 머리(`Session::selected_formats`)
 /// - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소
 /// - `paper` `{"page"}`: 쪽의 용지와 여백(포인트)
 /// - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
-/// - `repeated` `{"page"}`: 머리말·꼬리말·바탕쪽을 고치는 중이면 그 글이 이 쪽에서 차지한 네모 `{"kind", "has_caret", "x", "y", "width", "height"}`(포인트). 본문을 고치는 중이거나 이 쪽에 그 글이 없으면 null이다.
+/// - `repeated` `{"page"}`: 머리말·꼬리말·바탕쪽을 고치는 중이면 그 글이 이 쪽에서 차지한 네모 `{"kind", "at", "has_caret", "x", "y", "width", "height"}`(포인트). 그 글이 어느 쪽에도 보이지 않으면 `{"hidden": true}`, 본문을 고치는 중이거나 이 쪽에만 없으면 null이다.
+/// - `text_on` `{"pages": [처음, 끝]}`: 그 쪽들에 줄이 놓인 문단 `[{"at", "page", "text"}]`. 문서에 나오는 차례고, `page`는 1부터 센다. 고치는 중인 머리말의 문단도 든다. 문서가 길어도 그 쪽들만 본다.
 /// - `drawn_font` `{"name", "text", "bold"?}`: 문서의 글꼴 `name`으로 적힌 `text`의 첫 글자를 이 Mac에서 그리는 글꼴. `name`은 PostScript 이름이고, `heavy`면 이미 굵은 글꼴이다. 그릴 글꼴이 없으면 null이다.
 ///
 /// # Safety
@@ -65,6 +65,7 @@ fn ask(session: &mut Session, name: &str, params: Value) -> Result<Value, String
         "place" => Ok(place(session)),
         "formats" => Ok(json!(session.selected_formats())),
         "paper" => paper(session, &read(params)?),
+        "text_on" => Ok(json!(session.text_on(read::<Shown>(params)?.pages))),
         "areas" => areas(session, &read(params)?),
         "repeated" => Ok(repeated(session, &read(params)?)),
         "drawn_font" => Ok(drawn_font(session, &read(params)?)),
@@ -137,6 +138,11 @@ struct Paper {
     page: usize,
 }
 
+#[derive(Deserialize)]
+struct Shown {
+    pages: (usize, usize),
+}
+
 fn paper(session: &mut Session, params: &Paper) -> Result<Value, String> {
     let page = session.pages().iter().nth(params.page);
     let setup = page.map(|page| *page.setup()).ok_or("없는 쪽이다")?;
@@ -151,11 +157,15 @@ fn paper(session: &mut Session, params: &Paper) -> Result<Value, String> {
 
 fn repeated(session: &mut Session, params: &Paper) -> Value {
     let Some(own) = session.repeated_on(params.page) else {
-        return Value::Null;
+        // 머리말을 고치고 있는데 보이지 않는 것과, 본문을 고치는 것은 다르다.
+        return match session.is_out_of_sight() {
+            true => json!({ "hidden": true }),
+            false => Value::Null,
+        };
     };
     let points = |value: i32| f64::from(value) / 100.0;
     json!({
-        "kind": own.kind, "has_caret": own.has_caret,
+        "kind": own.kind, "at": Address::of(session.document(), &own.list), "has_caret": own.has_caret,
         "x": points(own.area.left.0), "y": points(own.area.top.0),
         "width": points(own.area.width.0), "height": points(own.area.height.0),
     })
@@ -179,7 +189,11 @@ fn position(session: &Session, address: &Address) -> Result<Position, String> {
 
 fn areas(session: &mut Session, params: &Between) -> Result<Value, String> {
     let range = position(session, &params.from)?..position(session, &params.to)?;
-    let pages: &Pages = session.pages();
+    let mut found = session.pages().areas(&range);
+    if found.is_empty() {
+        // 고치는 중인 머리말의 줄은 본문의 배치에 없다.
+        found = session.active_pages().areas(&range);
+    }
     let own = |area: &doocom_layout::Area| {
         json!({
             "page": area.page,
@@ -187,7 +201,7 @@ fn areas(session: &mut Session, params: &Between) -> Result<Value, String> {
             "width": area.width / 100.0, "height": area.height / 100.0,
         })
     };
-    Ok(pages.areas(&range).iter().map(own).collect())
+    Ok(found.iter().map(own).collect())
 }
 
 /// 주소로 고른다. 커서는 `to`에 선다. 성공이면 null, 실패면 이유

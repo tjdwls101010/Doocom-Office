@@ -402,6 +402,30 @@ impl Session {
             next: rest.next().map(|(path, _)| Address::of(self.document(), &path)),
         })
     }
+
+    /// `first`쪽부터 `last`쪽까지(0부터) 줄이 놓인 문단들. 문서에 나오는 차례다. 고치는 중인 머리말의 문단도 든다. 화면에 보이는 것만 볼 때 쓰고, 나머지 쪽은 훑지 않는다.
+    pub fn text_on(&mut self, (first, last): (usize, usize)) -> Vec<TextParagraph> {
+        let mut shown: BTreeMap<ParagraphPath, usize> = BTreeMap::new();
+        let count = last.saturating_add(1).saturating_sub(first);
+        for pages in [self.pages().clone(), self.active_pages()] {
+            for (number, page) in pages.iter().enumerate().skip(first).take(count) {
+                for line in page.lines() {
+                    shown.entry(line.path.clone()).or_insert(number + 1);
+                }
+            }
+        }
+        let document = self.document();
+        let editable = !matches!(document.protection, Protection::Distribution { .. });
+        let own = shown.into_iter().filter_map(|(path, page)| {
+            Some(TextParagraph {
+                page: Some(page),
+                at: Address::of(document, &path),
+                text: addressable_text(document.paragraph(&path)?),
+                editable,
+            })
+        });
+        own.collect()
+    }
 }
 
 fn addressable_text(paragraph: &Paragraph) -> String {
