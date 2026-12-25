@@ -287,7 +287,7 @@ pub unsafe extern "C" fn doocom_save(
 }
 
 /// 엔진의 저장 결과를 C의 것으로
-pub(crate) fn saved<T>(session: &Session, result: Result<T, SaveError>) -> Result<(), (DoocomSaved, String)> {
+pub(crate) fn saved<T>(session: &mut Session, result: Result<T, SaveError>) -> Result<(), (DoocomSaved, String)> {
     let blocked = |error: &std::io::Error| {
         matches!(
             error.kind(),

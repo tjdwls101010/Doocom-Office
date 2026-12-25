@@ -381,7 +381,7 @@ pub unsafe extern "C" fn doocom_export_text(
         let path = path.map_err(|reason| (DoocomSaved::Failed, reason))?;
         let path = path.ok_or((DoocomSaved::Failed, "내보낼 곳을 말하지 않았다".into()))?;
         let result = session.session.export_text(Path::new(path), markdown, true, allow_loss);
-        saved(&session.session, result)
+        saved(&mut session.session, result)
     });
     // SAFETY: 부르는 쪽의 약속이다.
     unsafe { crate::session::report(result, reason) }
