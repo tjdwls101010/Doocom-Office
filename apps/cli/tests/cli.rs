@@ -230,7 +230,10 @@ fn 도움말만_읽고_스크립트를_쓸_수_있다() {
     }
     let (_, found) = f.doocom(&["commands", "--search", "글 지우기"], "");
     assert_eq!(found["commands"].as_array().unwrap().len(), 1);
-    assert!(f.doocom(&["--version"], "").1.as_str().unwrap().contains("0.1.0"));
+    let brand = include_str!("../../../brand.toml").lines();
+    let version = brand.filter_map(|own| own.strip_prefix("version = ")).next().unwrap();
+    let told = f.doocom(&["--version"], "").1;
+    assert!(told.as_str().unwrap().contains(version.trim_matches('"')), "{told}");
 }
 
 /// 암호는 명령줄에 쓰지 않고, 고쳐 저장한 파일에도 같은 암호가 걸린다.
