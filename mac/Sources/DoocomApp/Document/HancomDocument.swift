@@ -132,10 +132,10 @@ final class HancomDocument: NSDocument {
         do {
             var result = try session.save(to: target)
             if case .wouldLose(let reason) = result {
-                guard Self.acceptLoss("저장하면 잃는 것이 있습니다", reason, "그래도 저장") else { return completionHandler(CocoaError(.userCancelled)) }
+                guard Self.acceptLoss("저장하면 잃는 것이 있습니다", Wording.forPeople(reason), "그래도 저장") else { return completionHandler(CocoaError(.userCancelled)) }
                 result = try session.save(to: target, allowingLoss: true)
             }
-            if case .savedWithConflict(let reason) = result { Self.warn("다른 프로그램도 이 파일을 저장했습니다", reason) }
+            if case .savedWithConflict(let reason) = result { Self.warn("다른 프로그램도 이 파일을 저장했습니다", Wording.forPeople(reason)) }
         } catch {
             return completionHandler(error)
         }

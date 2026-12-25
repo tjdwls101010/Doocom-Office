@@ -1,6 +1,7 @@
 //! 누름틀, 책갈피, 하이퍼링크
 
 use super::text;
+use crate::quote::{quoted, quoted_all};
 use crate::{
     address::Address,
     edit::Part,
@@ -506,7 +507,8 @@ fn bookmark_name(context: &Context<'_>, name: &str, own: Option<&str>) -> Result
     let mut others = fields::every(document).into_iter();
     if own != Some(&name) && others.any(|own| own.name == name && own.is_bookmark(document)) {
         return Err(CommandError::Refused(format!(
-            "`{name}`이라는 책갈피가 이미 있다. 다른 이름을 쓴다"
+            "이름이 {}인 책갈피가 이미 있다. 다른 이름을 쓴다",
+            quoted(&name)
         )));
     }
     Ok(name)
@@ -520,7 +522,8 @@ fn link(context: &Context<'_>, kind: LinkKind, target: &str) -> Result<Link, Com
             target = target.strip_prefix("mailto:").unwrap_or(&target).to_owned();
             if !target.contains('@') {
                 return refused(format!(
-                    "전자우편 주소 `{target}`에 @가 없다. `name@example.com`처럼 쓴다"
+                    "전자우편 주소 {}에 @가 없다. `name@example.com`처럼 쓴다",
+                    quoted(&target)
                 ));
             }
         }
@@ -532,7 +535,11 @@ fn link(context: &Context<'_>, kind: LinkKind, target: &str) -> Result<Link, Com
                 let names: Vec<&str> = known.iter().map(|own| &own.name[..]).take(20).collect();
                 return refused(match names.is_empty() {
                     true => "이 문서에는 책갈피가 없다. `field.bookmark`로 먼저 만든다".into(),
-                    false => format!("`{target}`이라는 책갈피가 없다. 있는 책갈피: {}", names.join(", ")),
+                    false => format!(
+                        "이름이 {}인 책갈피가 없다. 있는 책갈피: {}",
+                        quoted(&target),
+                        quoted_all(names)
+                    ),
                 });
             }
         }

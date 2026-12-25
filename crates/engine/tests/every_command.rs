@@ -351,7 +351,7 @@ fn 오류는_있는_값과_될_수_있는_값을_말한다() {
         (
             "style.apply",
             json!({ "from": "s1/p2", "to": "s1/p2", "style": "제목1" }),
-            "바탕글, 제목",
+            "`바탕글`, `제목`",
         ),
         ("table.insert_rows", json!({ "table": "s1/p4/t2", "row": 1 }), "표 1개"),
         ("table.insert_rows", json!({ "table": "s1/p4/t1", "row": 9 }), "3행"),

@@ -45,7 +45,7 @@ impl Command for Insert {
         if inside_note(context, &at) {
             return Err(CommandError::BadAddress {
                 address: self.at.to_string(),
-                reason: "각주, 미주, 머리말, 꼬리말 안에는 주석을 달 수 없다. 본문이나 표의 칸을 가리킨다".into(),
+                reason: "각주, 미주, 머리말, 꼬리말 안에는 주석을 달 수 없다. 본문이나 표의 칸에서만 된다".into(),
             });
         }
         let setup = &context.draft.document.sections[at.path.section()].setup;

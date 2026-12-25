@@ -36,13 +36,23 @@ impl FileFormat {
     }
 }
 
+/// 운영체제가 읽기를 막은 까닭과 할 일. 그 밖의 드문 것은 운영체제의 말을 그대로 전한다.
+pub(crate) fn unread(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => "파일이 그 자리에 없다".into(),
+        std::io::ErrorKind::PermissionDenied => "읽을 권한이 없다. Finder의 정보 창에서 권한을 바꾼다".into(),
+        std::io::ErrorKind::IsADirectory => "파일이 아니라 폴더다".into(),
+        _ => error.to_string(),
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum OpenError {
-    #[error("파일을 읽지 못했다: {0}")]
+    #[error("파일을 읽지 못했다: {}", unread(.0))]
     Io(#[from] std::io::Error),
     #[error("한글 문서(hwp, hwpx)가 아니다")]
     NotHancom,
-    #[error("{0} 문서는 아직 열지 못한다")]
+    #[error("{0} 문서는 아직 열지 못한다. 한컴오피스에서 hwp나 hwpx로 다시 저장하면 열 수 있다")]
     Unsupported(&'static str),
     #[error("암호가 걸린 문서다")]
     Encrypted,

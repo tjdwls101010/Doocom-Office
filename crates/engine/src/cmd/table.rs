@@ -428,7 +428,7 @@ fn lines(
     let to = to.unwrap_or(from);
     if to < from {
         return Err(CommandError::BadParams(format!(
-            "`from`({from})이 `to`({to})보다 뒤에 있다"
+            "처음이 끝보다 뒤에 있다(`from` {from}, `to` {to})"
         )));
     }
     Ok(now(from as u16)?..now(to as u16)? + 1)

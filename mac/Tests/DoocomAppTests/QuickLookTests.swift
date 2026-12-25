@@ -59,7 +59,7 @@ struct QuickLookTests {
         try whole.prefix(whole.count / 2).write(to: folder.appending(path: "깨짐.hwpx"))
         try Data("한글 문서가 아니다".utf8).write(to: folder.appending(path: "가짜.hwp"))
         try Data().write(to: folder.appending(path: "빔.hwp"))
-        for (url, word) in [(fixture("locked.hwpx"), "암호가 걸린"), (folder.appending(path: "깨짐.hwpx"), "손상"), (folder.appending(path: "가짜.hwp"), "한글 문서(hwp, hwpx)가 아니다"), (folder.appending(path: "빔.hwp"), "한글 문서"), (folder.appending(path: "없음.hwp"), "읽지 못")] {
+        for (url, word) in [(fixture("locked.hwpx"), "암호가 걸린"), (folder.appending(path: "깨짐.hwpx"), "손상"), (folder.appending(path: "가짜.hwp"), "한글 문서(hwp, hwpx)가 아닙니다"), (folder.appending(path: "빔.hwp"), "한글 문서"), (folder.appending(path: "없음.hwp"), "읽지 못")] {
             let source = PageSource(url)
             #expect(source.pageCount == 1 && source.reason?.contains(word) == true, "\(url.lastPathComponent): \(source.reason ?? "까닭이 없다")")
             let image = try thumbnail(source)

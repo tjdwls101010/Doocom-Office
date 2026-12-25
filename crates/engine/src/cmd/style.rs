@@ -1,6 +1,7 @@
 //! 이름 있는 스타일을 만들고 고치고 입히는 명령
 
 use super::char::end_of;
+use crate::quote::{quoted, quoted_all};
 use crate::{
     address::Address,
     format::{char::CharFormat, followed, json, para::ParaFormat},
@@ -286,8 +287,8 @@ impl Command for Delete {
         let gone = find(styles, &self.style)?;
         if gone.0 == 0 {
             return Err(CommandError::Refused(format!(
-                "`{}`은 문서의 바탕이 되는 첫 스타일이라 지울 수 없다. 모양이나 이름은 `style.edit`로 바꾼다",
-                self.style
+                "{}은 문서의 바탕이 되는 첫 스타일이라 지울 수 없다. 모양이나 이름은 `style.edit`로 바꾼다",
+                quoted(&self.style)
             )));
         }
         let heir = self
@@ -395,10 +396,11 @@ pub fn find(styles: &Styles, name: &str) -> Result<StyleId, CommandError> {
     let by = |own: fn(&NamedStyle) -> &str| styles.named.iter().position(|style| own(style) == name);
     let found = by(|own| &own.name).or_else(|| by(|own| &own.english_name).filter(|_| !name.is_empty()));
     found.map(|at| StyleId(at as u32)).ok_or_else(|| {
-        let known: Vec<&str> = styles.named.iter().map(|own| &own.name[..]).collect();
+        let known = quoted_all(styles.named.iter().map(|own| &own.name[..]));
+        let name = quoted(name);
         CommandError::BadParams(match known.is_empty() {
-            true => format!("`{name}`라는 스타일이 없다. 이 문서에는 스타일이 없다. `style.create`로 만든다"),
-            false => format!("`{name}`라는 스타일이 없다. 있는 스타일: {}", known.join(", ")),
+            true => format!("이름이 {name}인 스타일이 없다. 이 문서에는 스타일이 없다. `style.create`로 만든다"),
+            false => format!("이름이 {name}인 스타일이 없다. 있는 스타일: {known}"),
         })
     })
 }
@@ -407,7 +409,8 @@ fn checked_name(name: &str) -> Result<String, CommandError> {
     let own = doocom_model::paragraph::storable(name).trim().to_owned();
     if own.is_empty() || own != name || own.contains(['\n', '\t']) {
         return Err(CommandError::BadParams(format!(
-            "스타일 이름 {name:?}은 쓸 수 없다. 앞뒤에 빈칸이 없고 줄바꿈과 탭이 없는 글이어야 한다"
+            "스타일 이름 {}은 쓸 수 없다. 앞뒤에 빈칸이 없고 줄바꿈과 탭이 없는 글이어야 한다",
+            quoted(name)
         )));
     }
     Ok(own)
@@ -416,7 +419,8 @@ fn checked_name(name: &str) -> Result<String, CommandError> {
 fn refuse_taken(styles: &Styles, name: &str) -> Result<(), CommandError> {
     match styles.named.iter().any(|own| own.name == name) {
         true => Err(CommandError::BadParams(format!(
-            "`{name}`라는 스타일이 이미 있다. 다른 이름을 쓰거나 `style.edit`로 고친다"
+            "이름이 {}인 스타일이 이미 있다. 다른 이름을 쓰거나 `style.edit`로 고친다",
+            quoted(name)
         ))),
         false => Ok(()),
     }

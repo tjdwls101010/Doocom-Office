@@ -336,7 +336,7 @@ fn 책갈피의_이름은_하나뿐이고_하이퍼링크는_있는_책갈피로
     assert_eq!(field(&session, "블록").text, "바사");
     let link = |target: &str| json!({ "from": "s1/p3@0", "to": "s1/p3@2", "kind": "bookmark", "target": target });
     let error = refused(&mut session, "field.hyperlink", link("둘째"));
-    assert!(error.contains("셋째, 블록, 첫째"), "{error}");
+    assert!(error.contains("`셋째`, `블록`, `첫째`"), "{error}");
     run(&mut session, "field.hyperlink", link("셋째"));
     run(&mut session, "field.remove", json!({ "field": { "name": "셋째" } }));
     run(&mut session, "field.remove", json!({ "field": { "name": "블록" } }));
@@ -413,7 +413,7 @@ fn 갈래에_없는_값과_없는_필드는_까닭을_말한다() {
         "field.fill",
         json!({ "field": { "name": "이름" }, "text": "" }),
     );
-    assert!(error.contains("성명, 첫째, 주소"), "{error}");
+    assert!(error.contains("`성명`, `첫째`, `주소`"), "{error}");
     let error = refused(
         &mut session,
         "field.fill",

@@ -148,7 +148,7 @@ struct SaveFailureTests {
         var failure: (any Error)?
         document.save(to: url, ofType: DocumentController.type, for: .saveOperation) { failure = $0 }
         let said = try #require(failure).localizedDescription
-        #expect(said.contains("권한이 없") && said.contains("다른 이름으로 저장") && said.contains("원본은 바뀌지 않았다"), "\(said)")
+        #expect(said.contains("권한이 없") && said.contains("다른 이름으로 저장") && said.contains("원본은 바뀌지 않았습니다"), "\(said)")
         #expect(document.isDocumentEdited)
         #expect(try Data(contentsOf: url) == Data(contentsOf: fixture("typing.hwpx")))
         #expect(try FileManager.default.contentsOfDirectory(atPath: store.folder.path).count == 1)

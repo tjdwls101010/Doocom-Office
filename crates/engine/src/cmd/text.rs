@@ -152,7 +152,7 @@ fn refuse_contents(
     if !objects && inside.iter().any(is_object) {
         let address = Address::of(&context.draft.document, path);
         return Err(CommandError::Refused(format!(
-            "{address}에서 지울 범위에 표나 그림 같은 개체가 있다. 함께 지우려면 `objects`를 true로 주고, 남기려면 개체의 앞과 뒤를 따로 지운다"
+            "{address}: 지울 범위에 표나 그림 같은 개체가 있다. 함께 지우려면 `objects`를 true로 주고, 남기려면 개체의 앞과 뒤를 따로 지운다"
         )));
     }
     Ok(())
@@ -167,6 +167,6 @@ fn settings_refused(context: &Context<'_>, path: &ParagraphPath, paragraph: &Par
         },
     );
     CommandError::Refused(format!(
-        "문단 앞의 용지 설정과 단 설정은 지우거나 앞 문단에 이을 수 없다. 그 문단의 글은 {text}부터다"
+        "문단 앞의 용지 설정과 단 설정은 지우거나 앞 문단에 이을 수 없다. 그 앞은 남기고 지운다(글의 처음 {text})"
     ))
 }
