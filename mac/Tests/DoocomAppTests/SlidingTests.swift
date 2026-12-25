@@ -57,9 +57,15 @@ struct SlidingTests {
                 #expect(abs(own.from) == (start ? 0 : panel.frame.width + 1) && abs(own.to) == (start ? panel.frame.width + 1 : 0))
                 #expect((isSidebar ? own.from + own.to < 0 : own.from + own.to > 0), "창의 자기 쪽 끝으로 드나든다")
                 #expect(try slide(view.ruler) == page)
+                // 본문은 움직이는 판의 끝까지만 보인다. 판의 바탕이 비쳐도 그 뒤로 본문이 보이지 않는다.
+                let mask = try #require(view.scroll.superview?.layer?.mask)
+                let width = try #require(mask.animation(forKey: "bounds.size.width") as? CABasicAnimation)
+                let grows = (width.toValue as? CGFloat ?? 0) - (width.fromValue as? CGFloat ?? 0)
+                #expect(abs(grows) == panel.frame.width + 1 && (grows > 0) == start && mask.frame.width == width.toValue as? CGFloat)
                 wait(bench)
             }
             let same = still.window.workspace
+            #expect(view.scroll.superview?.layer?.mask == nil)
             #expect(!view.isSliding && panel.isHidden == start && bench.page.layer?.animation(forKey: "slide") == nil && panel.layer?.animation(forKey: "slide") == nil)
             #expect(view.scroll.frame == same.scroll.frame && view.ruler.frame == same.ruler.frame && bench.page.pageFrames == still.page.pageFrames && view.scroll.contentView.bounds == same.scroll.contentView.bounds)
         }

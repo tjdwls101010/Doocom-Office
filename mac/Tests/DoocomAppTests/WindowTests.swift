@@ -157,6 +157,24 @@ struct WindowTests {
         #expect(!last.state.view.ribbonOpen && !last.state.view.sidebar && last.state.view.layout == .compact)
     }
 
+    @Test("내용은 제목 막대의 아래까지 깔리고, 탭 막대가 생기면 그만큼 내려온다")
+    func contentUnderTheBar() throws {
+        let (one, two) = (try Bench.report(), try Bench.report())
+        for own in [one, two] { own.resize(CGSize(width: 1240, height: 700)) }
+        let (window, view) = (try #require(one.window.window), one.window.workspace)
+        let bar = { window.frame.height - window.contentLayoutRect.height }
+        #expect(view.frame.height == window.frame.height && bar() > 20)
+        #expect(view.convert(view.ribbon.bounds, from: view.ribbon).minY == bar())
+        let before = bar()
+        window.addTabbedWindow(try #require(two.window.window), ordered: .above)
+        window.tabGroup?.selectedWindow = window
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+        view.layoutSubtreeIfNeeded()
+        // 탭 막대를 만들지 않는 곳(화면이 없는 Mac)에서는 그대로여야 한다.
+        #expect(bar() >= before && view.convert(view.ribbon.bounds, from: view.ribbon).minY == bar())
+        two.window.window?.close()
+    }
+
     @Test("폭 맞춤은 창과 판의 폭을 따라가고, 직접 확대하면 풀리며, 다음 창이 따른다. 스크롤 막대가 늘 보이는 Mac에서도 그렇다", arguments: [NSScroller.Style.overlay, .legacy])
     func fitWidth(scrollers: NSScroller.Style) throws {
         let preferences = Preferences(store: nil)

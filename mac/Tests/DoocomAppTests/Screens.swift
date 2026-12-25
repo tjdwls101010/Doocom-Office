@@ -71,8 +71,10 @@ extension Bench {
         return own
     }
 
+    /// 제목 막대를 뺀 내용의 크기
     func resize(_ size: CGSize) {
-        window.window?.setContentSize(size)
+        let bar = window.window.map { $0.frame.height - $0.contentLayoutRect.height } ?? 0
+        window.window?.setContentSize(CGSize(width: size.width, height: size.height + bar))
         settle()
     }
 
