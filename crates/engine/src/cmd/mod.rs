@@ -13,26 +13,32 @@ pub mod para;
 pub mod paste;
 pub mod picture;
 pub mod replace;
+mod rewrite;
 pub mod section;
 pub mod shape;
 pub mod style;
 pub mod table;
+mod table_look;
 mod table_sum;
 pub mod table_text;
 pub mod text;
 mod tighten;
+mod whole;
 
 use crate::registry::{CommandInfo, register};
 
 pub const ALL: &[CommandInfo] = &[
     register::<text::Insert>(),
     register::<text::Delete>(),
+    register::<rewrite::Rewrite>(),
     register::<paste::Paste>(),
     register::<replace::Replace>(),
     register::<char::Format>(),
     register::<char::Adjust>(),
     register::<para::Format>(),
     register::<para::Adjust>(),
+    register::<whole::Delete>(),
+    register::<whole::Move>(),
     register::<para::CopyFormat>(),
     register::<tighten::Tighten>(),
     register::<style::Apply>(),
@@ -56,6 +62,7 @@ pub const ALL: &[CommandInfo] = &[
     register::<table::MoveBorder>(),
     register::<table::EqualizeRows>(),
     register::<table::EqualizeColumns>(),
+    register::<table_look::CopyLook>(),
     register::<table_sum::Sum>(),
     register::<table_text::ToText>(),
     register::<table_text::FromText>(),
@@ -100,9 +107,9 @@ pub const ALL: &[CommandInfo] = &[
 
 /// 영역마다 하는 일. `ALL`에 새 영역의 명령을 더하면 여기에도 적는다.
 pub const AREAS: &[(&str, &str)] = &[
-    ("text", "글을 넣고, 지우고, 붙이고, 찾아 바꾼다"),
+    ("text", "글을 넣고, 지우고, 새로 쓰고, 붙이고, 찾아 바꾼다"),
     ("char", "글자의 글꼴, 크기, 색, 진하게 따위를 바꾼다"),
-    ("para", "문단의 정렬, 여백, 줄 간격, 테두리를 바꾼다"),
+    ("para", "문단의 모양을 바꾸고, 문단을 지우고 옮긴다"),
     ("format", "한 곳의 모양을 다른 곳에 입힌다"),
     ("style", "이름 있는 스타일을 입히고, 만들고, 고친다"),
     ("list", "글머리표, 문단 번호, 개요를 붙이고 없앤다"),

@@ -167,11 +167,15 @@ pub fn workshop_with_fields() -> Session {
     Session::from_bytes(&workshop_bytes(&[FIELDS.0, FIELDS.1]), fonts()).unwrap()
 }
 
-/// 예시를 부르기 전에 있어야 하는 것. 시험용 표에는 더할 수가 없다.
+/// 예시를 부르기 전에 있어야 하는 것. 시험용 표에는 더할 수가 없고, 표는 하나뿐이다.
 pub fn prepare(session: &mut Session, command: &str) {
     if command == "table.sum" {
         let own = serde_json::json!({ "find": { "text": "성진" }, "replace": "12", "from": "s1/p4/t1/r2c1/p1", "to": "s1/p4/t1/r2c1/p1" });
         session.run("text.replace", own).unwrap();
+    }
+    if command == "table.copy_look" {
+        let own = serde_json::json!({ "at": "s1/p7@0", "rows": 4, "columns": 2 });
+        session.run("table.create", own).unwrap();
     }
 }
 

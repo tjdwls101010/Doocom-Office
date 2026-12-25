@@ -4,7 +4,7 @@ use crate::{address::Address, cmd, edit::Draft, wrong_json::told};
 use doocom_layout::Pages;
 use doocom_model::{
     document::Document,
-    position::Position,
+    position::{ParagraphPath, Position},
     step::{Moved, Side, Step, map_through},
 };
 use schemars::JsonSchema;
@@ -133,6 +133,23 @@ impl Context<'_> {
             now.offset = now.offset.max(paragraph.text_start());
         }
         Ok(now)
+    }
+
+    /// 지금 이 문단을 부른 쪽이 아는 주소. 앞 명령이 문단을 늘리거나 줄였으면 지금 주소는 부른 쪽이 본 적이 없는 것이다. 앞 명령이 만든 문단이면 지금 주소다.
+    pub fn known(&self, path: &ParagraphPath) -> Address {
+        let now = |own: &ParagraphPath| {
+            let start = Position {
+                path: own.clone(),
+                offset: 0,
+            };
+            matches!(map_through(&self.draft.steps, &start, Side::Before), Moved::To(at) if at.path == *path)
+        };
+        let mut every = self.original.every_paragraph();
+        let own = every.find(|(own, _)| now(own));
+        own.map_or_else(
+            || Address::of(&self.draft.document, path),
+            |(own, _)| Address::of(self.original, &own),
+        )
     }
 
     /// 연 시점의 자리를 지금 자리로 옮긴다. 지워졌으면 몇 번째 명령이 지웠는지 말한다.

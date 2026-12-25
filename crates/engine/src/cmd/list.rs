@@ -8,7 +8,7 @@ use crate::{
     registry::{Command, CommandError, Context},
 };
 use doocom_model::{
-    position::Position,
+    position::{ParagraphPath, Position},
     style::{Bullet, Heading, Numbering, NumberingId, NumberingLevel, ParaHead},
 };
 use schemars::JsonSchema;
@@ -94,10 +94,13 @@ pub struct LevelFormat {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AddNumber {
-    /// 첫 문단
-    from: Address,
+    /// 첫 문단. `to`와 함께 적는다.
+    from: Option<Address>,
     /// 마지막 문단
-    to: Address,
+    to: Option<Address>,
+    /// 떨어져 있는 문단들. `from`, `to` 대신 적으면 사이의 문단은 건드리지 않고 이것들만 한 번호로 잇는다. 첫 문단에 이미 번호가 있으면 그 번호에 이어 매긴다.
+    #[schemars(length(min = 1))]
+    paragraphs: Option<Vec<Address>>,
     /// 적지 않으면 문단마다 지금 수준을 지킨다.
     level: Option<Level>,
     /// 새 번호 목록을 시작한다. 적지 않으면 바로 앞 문단에 번호가 있을 때 이어 매기고, 없을 때 새로 시작한다.
@@ -112,16 +115,22 @@ pub struct AddNumber {
 impl Command for AddNumber {
     const ID: &'static str = "list.number";
     const TITLE: &'static str = "문단 번호";
-    const DESCRIPTION: &'static str =
-        "범위에 걸친 문단에 번호를 매긴다. `start`나 `levels`를 적으면 새 번호 목록을 시작한다.";
+    const DESCRIPTION: &'static str = "범위에 걸친 문단에 번호를 매긴다. 빈 문단이나 설명이 사이에 끼었으면 `paragraphs`에 번호를 매길 문단만 적는다. `start`나 `levels`를 적으면 새 번호 목록을 시작한다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3", "start": 1, "levels": [{"format": "제^1조"}]}"#;
     const FAILURES: &'static [&'static str] = &[
         "`restart`를 false로 하고 `start`나 `levels`를 적으면 실패한다.",
         "앞 문단에 번호가 없는데 `restart`가 false면 이어 매길 것이 없어 실패한다.",
+        "`from`과 `to`를 함께 적거나 `paragraphs`만 적지 않으면 실패한다.",
         "두 끝이 서로 다른 표의 칸이거나 한쪽만 칸 안이면 실패한다. 칸 안과 밖을 따로 한다.",
     ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let parts = self.parts(context)?;
+        let first = self
+            .from
+            .as_ref()
+            .or(self.paragraphs.as_ref().and_then(|own| own.first()));
+        let first = first.map(ToString::to_string).unwrap_or_default();
         let levels = self.levels.unwrap_or_default();
         if levels.len() > LEVELS.len() {
             return Err(CommandError::BadParams(format!(
@@ -143,28 +152,30 @@ impl Command for AddNumber {
         }
         // `properties`가 준 지금 값을 그대로 다시 부를 때(`restart: false`와 같은 시작·모양)만 지금 목록을 지킨다.
         if self.restart == Some(false) && fresh {
-            let Some(existing) = same_numbering(context, &self.from, &self.to, &wanted, given_levels) else {
+            let Some(existing) = same_numbering(context, &parts, &wanted, given_levels) else {
                 return Err(CommandError::BadParams(
                     "앞 번호에 이어 매길 때(`restart`가 false)는 `start`와 `levels`를 적지 않는다".into(),
                 ));
             };
-            return set_heading(context, &self.from, &self.to, |own| Heading::Number {
+            return set_heading_of(context, &parts, |own| Heading::Number {
                 numbering: existing,
                 level: chosen(self.level, own),
             });
         }
-        let above = above(context, &self.from)?;
+        // 떨어진 문단들이면 첫 문단의 번호가 이미 이을 목록이다.
+        let standing = parts.first().filter(|_| self.paragraphs.is_some());
+        let standing = standing.and_then(|own| numbering_of(context, &own.path));
+        let above = standing.or_else(|| above(context, &parts));
         let known = above.filter(|_| !fresh && self.restart != Some(true));
         if known.is_none() && self.restart == Some(false) {
             return Err(CommandError::Refused(format!(
-                "{}: 앞 문단에 번호가 없어 이어 매길 수 없다. `restart`를 적지 않으면 새로 시작한다",
-                self.from
+                "{first}: 앞 문단에 번호가 없어 이어 매길 수 없다. `restart`를 적지 않으면 새로 시작한다"
             )));
         }
         let numbering = known.unwrap_or_else(|| {
             if !fresh
                 && self.restart != Some(true)
-                && let Some(existing) = same_numbering(context, &self.from, &self.to, &wanted, given_levels)
+                && let Some(existing) = same_numbering(context, &parts, &wanted, given_levels)
             {
                 return existing;
             }
@@ -173,10 +184,30 @@ impl Command for AddNumber {
                 .draft
                 .with_styles(|styles| NumberingId(styles.numberings.push(wanted)))
         });
-        set_heading(context, &self.from, &self.to, |own| Heading::Number {
+        set_heading_of(context, &parts, |own| Heading::Number {
             numbering,
             level: chosen(self.level, own),
         })
+    }
+}
+
+impl AddNumber {
+    fn parts(&self, context: &Context<'_>) -> Result<Vec<Part>, CommandError> {
+        match (&self.from, &self.to, &self.paragraphs) {
+            (Some(from), Some(to), None) => context.span(from, to, false),
+            (None, None, Some(own)) if !own.is_empty() => {
+                let mut parts = vec![];
+                for own in own {
+                    parts.extend(context.span(own, own, false)?);
+                }
+                parts.sort_by(|a, b| a.path.cmp(&b.path));
+                parts.dedup_by(|a, b| a.path == b.path);
+                Ok(parts)
+            }
+            _ => Err(CommandError::BadParams(
+                "`from`과 `to`를 함께 적거나, 떨어진 문단들이면 `paragraphs`만 적는다".into(),
+            )),
+        }
     }
 }
 
@@ -295,13 +326,21 @@ fn set_heading(
     heading: impl Fn(Heading) -> Heading,
 ) -> Result<Position, CommandError> {
     let parts: Vec<Part> = context.span(from, to, false)?;
-    let changed = context.draft.reshape_paras(&paths(&parts), |own, _| {
+    set_heading_of(context, &parts, heading)
+}
+
+fn set_heading_of(
+    context: &mut Context<'_>,
+    parts: &[Part],
+    heading: impl Fn(Heading) -> Heading,
+) -> Result<Position, CommandError> {
+    let changed = context.draft.reshape_paras(&paths(parts), |own, _| {
         let mut own = own.clone();
         own.heading = heading(own.heading);
         Ok(own)
     });
     changed.map_err(CommandError::Internal)?;
-    end_of(&parts)
+    end_of(parts)
 }
 
 fn chosen(given: Option<Level>, now: Heading) -> u8 {
@@ -330,37 +369,28 @@ pub fn default_numbering() -> Numbering {
 }
 
 /// 바로 앞 문단의 번호 목록
-fn above(context: &Context<'_>, from: &Address) -> Result<Option<NumberingId>, CommandError> {
-    let first = context.span(from, from, false)?;
-    let above = first.first().and_then(|part| {
-        let index = part.path.index().checked_sub(1)?;
-        let above = context.draft.paragraph(&part.path.with_index(index))?;
-        let shape = context.draft.document.styles.para_shape(above.para_shape)?;
-        match shape.heading {
-            Heading::Number { numbering, .. } => Some(numbering),
-            _ => None,
-        }
-    });
-    Ok(above)
+fn above(context: &Context<'_>, parts: &[Part]) -> Option<NumberingId> {
+    let first = &parts.first()?.path;
+    numbering_of(context, &first.with_index(first.index().checked_sub(1)?))
+}
+
+fn numbering_of(context: &Context<'_>, path: &ParagraphPath) -> Option<NumberingId> {
+    let own = context.draft.paragraph(path)?;
+    match context.draft.document.styles.para_shape(own.para_shape)?.heading {
+        Heading::Number { numbering, .. } => Some(numbering),
+        _ => None,
+    }
 }
 
 /// 범위의 문단들이 이미 같은 번호 목록을 쓰고 그 모양과 시작 번호가 `wanted`와 같으면 그 번호 목록
 fn same_numbering(
     context: &Context<'_>,
-    from: &Address,
-    to: &Address,
+    parts: &[Part],
     wanted: &Numbering,
     given_levels: usize,
 ) -> Option<NumberingId> {
-    let parts = context.span(from, to, false).ok()?;
     let styles = &context.draft.document.styles;
-    let mut ids = parts.iter().map(|part| {
-        let own = context.draft.paragraph(&part.path)?;
-        match styles.para_shape(own.para_shape)?.heading {
-            Heading::Number { numbering, .. } => Some(numbering),
-            _ => None,
-        }
-    });
+    let mut ids = parts.iter().map(|part| numbering_of(context, &part.path));
     let first = ids.next()??;
     if !ids.all(|id| id == Some(first)) {
         return None;

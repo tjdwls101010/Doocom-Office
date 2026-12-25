@@ -92,6 +92,7 @@ fn Session::located_report
 fn Session::lock
 fn Session::look_at
 fn Session::losses_told
+fn Session::marked_text
 fn Session::marks
 fn Session::matches
 fn Session::missing_fonts

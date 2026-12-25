@@ -429,8 +429,9 @@ fn 등록된_모든_명령의_예가_실행된다() {
     let f = Folder::new();
     fs::write(f.path("a.png"), PNG).unwrap();
     let ops = json!([
-        { "do": "text.insert", "as": "a", "with": { "at": "s1/p1", "text": "머리글이다\n이름, 나이\n성진, 서른\n\n\n끝" } },
+        { "do": "text.insert", "as": "a", "with": { "at": "s1/p1", "text": "머리글이다\n이름, 나이\n성진, 서른\n\n\n끝\n" } },
         { "do": "table.create", "with": { "at": "$a/p4", "rows": 4, "columns": 4, "text": [[], ["120", "가나다라마바사아자차"]] } },
+        { "do": "table.create", "with": { "at": "$a/p7", "rows": 2, "columns": 2 } },
         { "do": "picture.insert", "with": { "at": "$a/p5", "file": "a.png", "width": "30mm" } },
         { "do": "shape.insert", "with": { "at": "$a/p5", "kind": "text_box", "width": "50mm", "height": "10mm" } },
         { "do": "style.create", "with": { "name": "제목" } },

@@ -75,6 +75,23 @@ impl Command for Replace {
         let erases = self.replace.as_deref() == Some("");
         let done = if erases { "지웠다" } else { "바꿨다" };
         context.say(format!("{}곳을 {done}", hits.len()));
+        let mixed = |own: &crate::search::Hit| {
+            let paragraph = context.draft.paragraph(&own.path);
+            let mut shapes = paragraph
+                .into_iter()
+                .flat_map(|own_text| own_text.shapes_in(own.range.clone()));
+            let first = shapes.next().map(|(_, own)| own);
+            shapes.any(|(_, own)| Some(own) != first)
+        };
+        let lost = hits
+            .iter()
+            .filter(|own| own.replacement.as_ref().is_some_and(|own| !own.is_empty()) && mixed(own));
+        let lost = lost.count();
+        if lost > 0 {
+            context.say(format!(
+                "{lost}곳은 찾은 글에 섞여 있던 글자 모양이 첫 글자의 것으로 같아졌다"
+            ));
+        }
         let mut last = None;
         // 뒤에서부터 바꾸면 앞의 자리가 밀리지 않는다.
         for own in hits.into_iter().rev() {

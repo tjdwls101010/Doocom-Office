@@ -75,7 +75,7 @@ enum shown::Shown { Plain, Hidden, Guide, Inserted, Deleted }
 enum step::ListPlace { At, End, Gone }
 enum step::Moved { To, Deleted }
 enum step::Side { Before, After }
-enum step::Step { Text, Split, Join, Remove, Insert, Format, Lists, NewLists, SplitSection, JoinSection }
+enum step::Step { Text, Split, Join, Remove, Insert, Move, Format, Lists, NewLists, SplitSection, JoinSection }
 enum style::Alignment { Justify, Left, Right, Center, Distribute, DistributeWords }
 enum style::BreakUnit { Word, Character }
 enum style::CenterLine { None, Vertical, Horizontal, Cross }

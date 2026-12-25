@@ -1739,6 +1739,7 @@ pub(crate) fn changed(draft: &Draft) -> Vec<Address> {
             // 이은 문단들의 글은 그대로다. 잇는 곳의 문단만 바뀌었다.
             Step::JoinSection { path } => vec![path.clone()],
             Step::Remove { .. } => vec![],
+            Step::Move { to, count, .. } => (0..*count).map(|at| to.with_index(to.index() + at)).collect(),
         };
         touched.extend(paths.into_iter().filter_map(|path| walk.path_since(index, path)));
     }

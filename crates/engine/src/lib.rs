@@ -7,6 +7,7 @@ mod cell_name;
 mod clip;
 mod cmd;
 mod compare;
+mod differ;
 mod edit;
 mod errand;
 #[cfg(target_os = "macos")]
@@ -22,6 +23,7 @@ mod history;
 mod html;
 mod html_read;
 mod inspect;
+mod marked;
 mod marks;
 mod names;
 mod new_document;
