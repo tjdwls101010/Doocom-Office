@@ -2,11 +2,12 @@
 
 use anyhow::{Context, Result, bail};
 use std::{
+    collections::BTreeSet,
     ffi::OsStr,
     fs,
-    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
+    sync::Mutex,
 };
 
 const LIBRARY: &str = "target/release/libdoocom_ffi.a";
@@ -193,42 +194,95 @@ fn sign(target: &Path, entitlements: Option<&str>) -> Result<()> {
     run(command.arg(target))
 }
 
+/// 오래 걸려 함수마다 나누어 돌리는 묶음. 나머지는 묶음째 돌린다.
+const LONG_SUITES: [&str; 3] = ["DialogKeepTests", "DialogTests", "WanderTests"];
+
 /// 창 없이 도는 화면·입력 시험
+///
+/// 화면의 시험은 모두 주 스레드에서 돌아 한 프로세스로는 CPU 하나만 쓴다. 한 번 빌드한 뒤 묶음마다 프로세스를 나누어 함께 돌린다. 시험은 저마다의 임시 폴더와 클립보드를 써서 서로 기대지 않는다.
 pub fn test() -> Result<()> {
     build_library()?;
     forget_older(&products("debug")?.join("DoocomPackageTests.xctest/Contents/MacOS/DoocomPackageTests"))?;
-    let mut args = vec!["--package-path".to_owned(), "mac".into()];
-    args.extend(testing_framework()?);
-    // 시험이 실행 고리를 멈추면 남은 시험을 돌리지 않고도 성공으로 끝난다. 그래서 끝까지 갔다는 줄을 따로 확인한다.
-    let mut child = swift_command("test", &args)?
-        .stderr(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let ended = |stream: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut ended = false;
-            for line in BufReader::new(stream.into_iter().next()?).lines().map_while(Result::ok) {
-                ended |= line.contains("Test run with ");
-                println!("{line}");
-            }
-            Some(ended)
-        })
-    };
-    let streams = [
-        ended(child.stdout.take().map(|own| Box::new(own) as _)),
-        ended(child.stderr.take().map(|own| Box::new(own) as _)),
-    ];
-    let status = child.wait()?;
-    let ended = streams
-        .map(|own| own.join().ok().flatten().unwrap_or(false))
-        .contains(&true);
-    if !status.success() {
-        bail!("시험 실패 ({status})");
+    let mut package = vec!["--package-path".to_owned(), "mac".into()];
+    package.extend(testing_framework()?);
+    run(swift_command("build", &package)?.arg("--build-tests"))?;
+    let listed = swift_command(
+        "test",
+        &[&["list".to_owned()][..], &package, &["--skip-build".into()]].concat(),
+    )?
+    .output()?;
+    if !listed.status.success() {
+        bail!("시험의 목록을 받지 못했다: {}", String::from_utf8_lossy(&listed.stderr));
     }
-    if !ended {
-        bail!("시험이 끝까지 돌지 않았다");
+    let units = test_units(&String::from_utf8(listed.stdout)?);
+    if units.is_empty() {
+        bail!("시험이 하나도 없다");
+    }
+    // 저마다 문서와 글꼴을 메모리에 올리므로 CPU를 다 채우지 않는다.
+    let workers = std::thread::available_parallelism().map_or(2, |own| own.get().saturating_sub(2).clamp(2, 6));
+    let queue = Mutex::new(units.into_iter());
+    let failed = Mutex::new(vec![]);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(unit) = queue.lock().ok().and_then(|mut own| own.next()) {
+                    let result = test_unit(&unit, &package);
+                    if let (Err(error), Ok(mut failed)) = (result, failed.lock()) {
+                        failed.push(format!("{unit}: {error:#}"));
+                    }
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().unwrap_or_else(|own| own.into_inner());
+    if !failed.is_empty() {
+        bail!("화면 시험 실패\n{}", failed.join("\n"));
     }
     Ok(())
+}
+
+/// 따로 돌릴 것들의 이름. `list`는 `swift test list`의 답으로, 한 줄이 `DoocomAppTests.묶음/함수(인자)`다. 긴 묶음을 앞에 두어 끝에 혼자 남지 않게 한다.
+fn test_units(list: &str) -> Vec<String> {
+    let mut long = BTreeSet::new();
+    let mut short = BTreeSet::new();
+    for line in list.lines().filter(|line| line.starts_with("DoocomAppTests.")) {
+        let suite = line.split('/').next().unwrap_or(line);
+        let name = suite.trim_start_matches("DoocomAppTests.");
+        match LONG_SUITES.contains(&name) {
+            true => long.insert(line.split('(').next().unwrap_or(line).to_owned()),
+            false => short.insert(suite.to_owned()),
+        };
+    }
+    long.into_iter().chain(short).collect()
+}
+
+/// 이름이 `unit`인 묶음이나 함수의 시험을 프로세스 하나에서 돌리고, 끝나면 말한 것을 한꺼번에 보인다.
+fn test_unit(unit: &str, package: &[String]) -> Result<()> {
+    // 이름이 다른 이름의 앞부분이어도 섞이지 않게 뒤를 막는다.
+    let filter = format!("^{}[/(]", unit.replace('.', "\\."));
+    let output = swift_command("test", package)?
+        .args(["--skip-build", "--ignore-lock", "--filter", &filter])
+        .output()?;
+    let said = [output.stdout, output.stderr].concat();
+    let said = String::from_utf8_lossy(&said);
+    let is_noise = |line: &&str| line.contains(" started.") || line.contains("Test case passing");
+    // 시험이 실행 고리를 멈추면 남은 시험을 돌리지 않고도 성공으로 끝난다. 그래서 끝까지 갔다는 줄을 따로 확인한다.
+    let ended = said.lines().find(|line| line.contains("Test run with "));
+    match (output.status.success(), ended) {
+        (true, Some(line)) if !line.contains("with 0 tests") => {
+            println!(
+                "{unit}: {}",
+                line.trim_start_matches(|own: char| !own.is_ascii_alphanumeric())
+            );
+            Ok(())
+        }
+        (true, _) => bail!("시험이 끝까지 돌지 않았다"),
+        (false, _) => {
+            let lines: Vec<&str> = said.lines().filter(|line| !is_noise(line)).collect();
+            println!("{unit}\n{}", lines.join("\n"));
+            bail!("{}", output.status)
+        }
+    }
 }
 
 /// Xcode 없이 명령줄 도구만 있으면 `swift test`가 그 안의 Testing 틀을 스스로 찾지 못한다. 찾을 곳을 컴파일할 때와 실행할 때 모두 알려 준다.
