@@ -61,6 +61,33 @@ struct FileMenuTests {
         #expect(try text(place).contains("옮긴 뒤"))
     }
 
+    @Test("공유는 고친 것을 저장한 파일을 넘기고, 저장하지 못하면 넘기지 않는다")
+    func sharing() throws {
+        let present = DocumentWindowController.present
+        defer { DocumentWindowController.present = present }
+        var given: [(file: URL, text: String)] = []
+        DocumentWindowController.present = { url, _ in given.append((url, (try? self.text(url)) ?? "")) }
+        let (document, own, url) = try open()
+        defer { document.close() }
+        own.perform("file.share")
+        #expect(given.count == 1 && given[0].file == url, "고친 것이 없으면 바로 넘긴다")
+        type("방금 고친 글", own)
+        own.perform("file.share")
+        wait { given.count == 2 }
+        #expect(given.count == 2 && given[1].text.contains("방금 고친 글") && !document.isDocumentEdited)
+        // 다른 프로그램이 바꿔 저장이 막혔다.
+        type("또 고친 글", own)
+        try Data(contentsOf: fixture("equation.hwpx")).write(to: url)
+        let asking = HancomDocument.askElsewhere
+        defer { HancomDocument.askElsewhere = asking }
+        var asked = 0
+        HancomDocument.askElsewhere = { _, _ in asked += 1; return false }
+        own.perform("file.share")
+        wait { asked > 0 }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        #expect(asked == 1 && given.count == 2)
+    }
+
     @Test("네 기능은 쓸 수 있을 때만 켜지고 까닭을 말한다")
     func availability() throws {
         let new = Bench(try EngineSession(newDocument: "hwpx"))

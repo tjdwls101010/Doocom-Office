@@ -88,6 +88,9 @@ final class DocumentWindowController: NSWindowController, CommandHost {
 
     var keymap: Keymap { recognizer.keymap }
 
+    /// 공유할 곳을 고르는 창이 붙을 자리
+    var shareAnchor: NSView { toolbar?.button("file.share") ?? workspace.main }
+
     private func installToolbar() {
         let own = WindowToolbar(host: self, layout: options.layout)
         toolbar = own

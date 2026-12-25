@@ -8,6 +8,8 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     private static let insert = NSToolbarItem.Identifier("insert")
     /// 이보다 좁으면 넣기 단추의 이름을 숨긴다. 그래야 문서의 제목이 잘리지 않는다.
     private static let roomForNames: CGFloat = 1160
+    /// 이보다 좁으면 공유 단추를 뺀다.
+    private static let roomForSharing: CGFloat = 760
     private static let compact: [CommandID] = ["table.create", "insert.picture", "insert.textbox", "insert.footnote", "insert.click-here", "page.break.page"]
     private static let leading: [CommandID] = ["view.sidebar", "edit.undo", "edit.redo"]
     private static let short: [CommandID: String] = ["table.create": "표"]
@@ -28,14 +30,24 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
         toolbar.allowsUserCustomization = false
     }
 
+    /// 이 기능의 단추. 좁아서 `»`로 밀려났으면 없다.
+    func button(_ command: CommandID) -> NSView? { toolbar.visibleItems?.first { $0.itemIdentifier == Self.id(command) }?.view }
+
     func update(_ state: DocumentState) { controls.update(state) }
-    func fit(width: CGFloat) { if layout == .compact { tools.showsNames = width >= Self.roomForNames } }
+    func fit(width: CGFloat) {
+        if layout == .compact { tools.showsNames = width >= Self.roomForNames }
+        // 좁은 창에서 공유까지 두면 `»`가 생기고 다시 실행과 속성 패널이 그 안으로 밀려난다. 공유는 파일 메뉴와 ⌘K에 있다.
+        let share = Self.id("file.share")
+        let index = toolbar.items.firstIndex { $0.itemIdentifier == share }
+        if let index, width < Self.roomForSharing { toolbar.removeItem(at: index) }
+        if index == nil, width >= Self.roomForSharing, let inspector = toolbar.items.firstIndex(where: { $0.itemIdentifier == Self.id("view.inspector") }) { toolbar.insertItem(withItemIdentifier: share, at: inspector) }
+    }
 
     private static func id(_ command: CommandID) -> NSToolbarItem.Identifier { .init(command.name) }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         let middle = layout == .compact ? [Self.insert, .flexibleSpace] : []
-        return Self.leading.map(Self.id) + [.flexibleSpace] + middle + [Self.search, Self.id("view.inspector")]
+        return Self.leading.map(Self.id) + [.flexibleSpace] + middle + [Self.search, Self.id("file.share"), Self.id("view.inspector")]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
@@ -69,6 +81,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
         let command = CommandTable[CommandID(id.rawValue)]
         item.view = controls.button(command.id)
         item.label = command.name
+        if command.id == "file.share" { item.visibilityPriority = .low }
         // 창의 제목보다 앞에 온다.
         item.isNavigational = Self.leading.contains(command.id)
         item.menuFormRepresentation = host.map { MainMenu.item(command, keymap: $0.keymap) }
