@@ -57,7 +57,9 @@ fn names(folder: &Path) -> Vec<String> {
 /// 디스크가 차거나 볼륨이 빠진 것을 시험에서 만들 수 없어, 운영체제가 주는 오류의 번호로 본다. 실제로 채운 볼륨은 `cargo xtask full-disk-test`가 본다.
 #[test]
 fn 저장이_막히면_까닭과_할_일을_말한다() {
-    let (no_space, read_only_volume, no_device, quota, denied) = (28, 30, 6, 69, 13);
+    // 할당량을 넘었다는 번호만 두 운영체제에서 다르다.
+    let quota = if cfg!(target_os = "macos") { 69 } else { 122 };
+    let (no_space, read_only_volume, no_device, denied) = (28, 30, 6, 13);
     for (code, cause, remedy) in [
         (no_space, "자리가 모자라", "다른 이름으로 저장"),
         (quota, "자리가 모자라", "다른 이름으로 저장"),
