@@ -30,6 +30,12 @@ public enum Measure {
         return tidy(number * from / to)
     }
 
+    /// 끄는 동안 보일 만큼만 줄인 밀리미터. 0.1mm까지다.
+    public static func short(_ points: Double) -> String {
+        let value = (points / 72 * 254).rounded() / 10
+        return value == value.rounded() ? String(Int(value)) : String(value)
+    }
+
     public static func text(_ value: Double, _ unit: MeasureUnit) -> String {
         let number = tidy(value, 100).formatted(.number.grouping(.never).precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX")))
         switch unit {

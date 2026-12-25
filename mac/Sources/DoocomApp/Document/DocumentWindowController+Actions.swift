@@ -164,11 +164,19 @@ extension DocumentWindowController {
             self.pageView.pasteAgain(look)
         }
         let caret = pageView.viewRect(session.caret)
-        button.setFrameOrigin(NSPoint(x: caret.maxX + 6, y: caret.maxY + 4))
+        // 붙인 글의 끝이 창의 가장자리에 있어도 단추는 보이는 곳에 있다.
+        let room = pageView.visibleRect.insetBy(dx: 6, dy: 6)
+        button.setFrameOrigin(NSPoint(x: max(room.minX, min(caret.maxX + 6, room.maxX - button.frame.width)), y: max(room.minY, min(caret.maxY + 4, room.maxY - button.frame.height))))
         pageView.addSubview(button)
     }
 
-    func hidePasteOptions() { pageView.subviews.forEach { if $0 is PasteOptionsButton { $0.removeFromSuperview() } } }
+    /// 떠 있었으면 참을 준다.
+    @discardableResult
+    func hidePasteOptions() -> Bool {
+        let own = pageView.subviews.filter { $0 is PasteOptionsButton }
+        own.forEach { $0.removeFromSuperview() }
+        return !own.isEmpty
+    }
 
     // MARK: 내보내기와 인쇄
 

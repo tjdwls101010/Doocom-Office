@@ -119,7 +119,7 @@ struct ReadOnlyTests {
             ruler.mouseDragged(with: try event(.leftMouseDragged, left + 40))
             ruler.mouseUp(with: try event(.leftMouseUp, left + 40))
             #expect(asked == (isLocked ? 0 : 1))
-            #expect(ruler.toolTip == (isLocked ? Self.reason : nil))
+            #expect(ruler.toolTip?.contains("탭이 생기고") == !isLocked && (!isLocked || ruler.toolTip == Self.reason))
         }
     }
 }

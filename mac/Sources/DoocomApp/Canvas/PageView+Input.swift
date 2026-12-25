@@ -148,7 +148,7 @@ extension PageView: @preconcurrency NSTextInputClient {
             if hasPicked { perform { try deletePassed(forward: false, isPicked) } }
         case #selector(deleteToEndOfLine(_:)): deleteForward { session.move(.lineEnd, extending: true) }
         case #selector(deleteToEndOfParagraph(_:)): deleteForward { session.move(toOffset: session.paragraphText.utf16.count, extending: true) }
-        case #selector(cancelOperation(_:)): leaveSelection()
+        case #selector(cancelOperation(_:)): if delegate?.pageViewDismisses(self) != true { leaveSelection() }
         // Mac의 ⌃A와 ⌃E, ⌥↑와 ⌥↓의 둘째 걸음
         case #selector(moveToBeginningOfParagraph(_:)): moveInParagraph(forward: false)
         case #selector(moveToEndOfParagraph(_:)): moveInParagraph(forward: true)

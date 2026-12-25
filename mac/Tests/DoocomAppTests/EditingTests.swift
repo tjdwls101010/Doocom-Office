@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import DoocomKit
 import Testing
 
@@ -129,6 +130,59 @@ struct EditingTests {
         view.refresh(contentChanged: true)
         try drag(middle(1, 1), CGPoint(x: middle(1, 1).x + 0.5, y: middle(1, 1).y), [.shift])
         #expect(session.context?.selected.cells == "r1c1:r3c3")
+    }
+
+    @Test("표의 경계와 개체의 크기를 끄는 동안 값이 보이고, 글자처럼 놓인 개체는 끌 수 있는 것처럼 보이지 않는다")
+    func readings() throws {
+        let own = try table()
+        let border = CGPoint(x: own.columns[1].at, y: own.rows[0].at - 1)
+        view.mouseDown(with: try mouse(.leftMouseDown, border, page: 0, []))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: border.x + 28.35, y: border.y), page: 0, []))
+        let width = (own.columns[1].at - own.columns[0].at) / 72 * 25.4 + 10
+        #expect(view.handles.reading(in: view) == "너비 \(Measure.short((width / 25.4) * 72)) mm")
+        #expect(view.cancelDrag() && view.handles.reading(in: view) == nil)
+        // 떠 있는 도형은 잡아 옮긴다.
+        let (page, rect) = try object(Report.box)
+        try bench.pick(.object(Report.box))
+        #expect(Press.at(view.viewRect(PagePlace(page: page, rect: rect)).center, in: view).press == .move(object: Report.box))
+        // 글자처럼 놓인 그림은 글과 함께 움직인다.
+        let (onPage, area) = try object(Report.picture)
+        try bench.session.run([EngineOperation("object.format", ["object": .string(Report.picture), "set": ["as_character": true]])])
+        view.refresh(contentChanged: true)
+        try bench.pick(.object(Report.picture))
+        let now = try object(Report.picture)
+        let press = Press.at(view.viewRect(PagePlace(page: now.page, rect: now.rect)).center, in: view).press
+        #expect(press == .anchored(object: Report.picture) && press.cursor == .arrow, "\(press)")
+        let recorded = session.recorded
+        let middle = CGPoint(x: now.rect.midX, y: now.rect.midY)
+        view.mouseDown(with: try mouse(.leftMouseDown, middle, page: now.page, []))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: middle.x + 60, y: middle.y + 40), page: now.page, []))
+        #expect(view.handles.preview == now.rect && view.handles.draggingCursor == .operationNotAllowed, "옮겨지는 것처럼 따라오지 않는다")
+        view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: middle.x + 60, y: middle.y + 40), page: now.page, []))
+        #expect(session.recorded == recorded && bench.window.workspace.status.message?.text.contains("글과 함께 움직입니다") == true)
+        _ = (onPage, area)
+    }
+
+    @Test("붙이기 옵션은 보이는 곳 안에 놓이고, 커서를 옮기거나 스크롤하거나 ⎋를 누르면 사라진다")
+    func pasteOptionsLeave() throws {
+        let board = FakeBoard()
+        view.board = board
+        func button() -> PasteOptionsButton? { view.descendant(PasteOptionsButton.self) }
+        try bench.pick(.text("s1/p1", 3, 8))
+        ClipboardBridge.write(try copied(), to: board)
+        let ways: [(String, () throws -> Void)] = [
+            ("커서", { self.view.doCommand(by: #selector(NSResponder.moveLeft(_:))) }),
+            ("⎋", { self.view.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }),
+            ("스크롤", { self.view.scroll(CGPoint(x: 0, y: self.view.visibleRect.minY + 40)) }),
+        ]
+        for (name, leave) in ways {
+            try bench.pick(.caret("s1/p5@0"))
+            view.paste(.keep)
+            let own = try #require(button(), "\(name)")
+            #expect(view.visibleRect.contains(own.frame), "\(name): \(own.frame) / \(view.visibleRect)")
+            try leave()
+            #expect(button() == nil, "\(name)")
+        }
     }
 
     @Test("셀 블록의 ⌥화살표는 고른 줄과 칸을 1mm씩 바꾸고, 블록이 남아 이어 누를 수 있다. 글에서는 낱말을 건너뛴다")
@@ -932,3 +986,5 @@ private final class PasteboardFake: ClipboardBoard {
     func text(_ type: NSPasteboard.PasteboardType) -> String? { items[type] }
     var png: Data? { nil }
 }
+
+extension CGRect { fileprivate var center: CGPoint { CGPoint(x: midX, y: midY) } }
