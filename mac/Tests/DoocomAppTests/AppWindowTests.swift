@@ -56,7 +56,12 @@ struct AppWindowTests {
         try button(settings).press()
         #expect(asked == [2] && preferences.shortcuts["char.shape"] == ["⌘P"], "취소하면 그대로다")
         SettingsView.askReset = { _ in true }
+        let window = NSWindow(contentRect: settings.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = settings
+        settings.select(1)
+        window.makeFirstResponder(try button(settings))
         try button(settings).press()
+        #expect(window.firstResponder is NSTableView, "꺼지는 단추에 초점을 두지 않는다")
         #expect(preferences.shortcuts.isEmpty && (try? button(settings).isEnabled) == false)
     }
 

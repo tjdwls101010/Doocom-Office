@@ -96,6 +96,8 @@ final class SettingsView: Surface {
         let count = preferences.keymap.changes
         guard count > 0, Self.askReset(count) else { return }
         preferences.shortcuts = [:]
+        // 단추가 곧 꺼진다. 초점이 창으로 빠지면 키보드로 이어 갈 곳이 없다.
+        if window?.firstResponder === resetAll { window?.makeFirstResponder(list.table) }
         refresh()
     }
 
