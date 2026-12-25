@@ -36,6 +36,8 @@ pub struct Pages {
 
 pub struct Page {
     setup: PageSetup,
+    /// 본문이 놓이는 네모. 맞쪽 편집의 짝수 쪽과 제본 여백까지 셈한 것이라 `setup`의 여백과 다를 수 있다.
+    body: Frame,
     frames: Vec<Frame>,
     lines: Vec<PageLine>,
     objects: Vec<PageObject>,
@@ -139,6 +141,8 @@ pub struct Caret {
     pub x: f64,
     pub top: f64,
     pub height: f64,
+    /// 커서가 든 단이나 칸이나 글상자. 문단의 여백과 탭은 여기서 잰다.
+    pub column: Frame,
 }
 
 /// 줄 하나에서 범위가 덮는 네모
@@ -197,6 +201,7 @@ impl Pages {
             x,
             top: content.top_of(line),
             height: f64::from(line.line.height.0),
+            column: content.frame_of(line),
         })
     }
 
@@ -351,6 +356,7 @@ impl Page {
     ) -> Self {
         Page {
             setup,
+            body: Frame::default(),
             frames,
             lines,
             objects,
@@ -394,20 +400,24 @@ impl Page {
     /// 쪽의 배경과 테두리, 바탕쪽·머리말·꼬리말·쪽 번호, 구분선을 더한다. `overlays`는 본문보다 앞에 온다.
     pub(crate) fn with_running(
         mut self,
+        body: Frame,
         ground: Vec<Mark>,
         running: Vec<Page>,
         overlays: Vec<Page>,
         rules: Vec<Item>,
     ) -> Self {
         let shared = |own: Vec<Page>| own.into_iter().map(Arc::new).collect();
-        (self.ground, self.rules) = (ground, rules);
+        (self.body, self.ground, self.rules) = (body, ground, rules);
         (self.running, self.overlays) = (shared(running), shared(overlays));
         self
     }
 
     /// 아무것도 놓이지 않은 같은 크기의 쪽
     pub(crate) fn blank(&self) -> Self {
-        Page::new(self.setup, vec![], vec![], vec![], &self.styles, &self.measure)
+        Page {
+            body: self.body,
+            ..Page::new(self.setup, vec![], vec![], vec![], &self.styles, &self.measure)
+        }
     }
 
     pub(crate) fn styles(&self) -> &Styles {
@@ -416,6 +426,10 @@ impl Page {
 
     pub fn setup(&self) -> &PageSetup {
         &self.setup
+    }
+
+    pub fn body(&self) -> Frame {
+        self.body
     }
 
     pub fn lines(&self) -> &[PageLine] {

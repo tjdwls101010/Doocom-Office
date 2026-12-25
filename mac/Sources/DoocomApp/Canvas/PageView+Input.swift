@@ -7,6 +7,7 @@ import DoocomKit
 extension PageView: @preconcurrency NSTextInputClient {
     public override func keyDown(with event: NSEvent) {
         if delegate?.pageViewHolds(self) == true { return }
+        hovered = nil
         if event.keyCode == KeyStroke.escape.code, cancelDrag() { return }
         if delegate?.pageView(self, handles: event) == true { return }
         NSCursor.setHiddenUntilMouseMoves(true)
@@ -135,7 +136,7 @@ extension PageView: @preconcurrency NSTextInputClient {
         return index
     }
 
-    private var caretParagraph: String? { session.place.flatMap { $0.to.split(separator: "@").first.map(String.init) } }
+    private var caretParagraph: String? { session.place.flatMap { $0.caret.split(separator: "@").first.map(String.init) } }
 
     // MARK: 입력기가 쓰지 않은 키
 

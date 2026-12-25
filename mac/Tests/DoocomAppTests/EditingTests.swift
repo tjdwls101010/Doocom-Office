@@ -190,6 +190,19 @@ struct EditingTests {
         try bench.pick(.caret("s1/p3@1"))
         try click(CGPoint(x: x, y: next.midY), [.shift])
         #expect(session.place?.from == "s1/p3@1", "앞의 선택을 늘린다")
+        // 두 번 누른 손이 조금 떨려도 문단은 그대로 골라져 있다.
+        view.mouseDown(with: up)
+        view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: x + 0.5, y: last.midY), page: 0, []))
+        view.mouseUp(with: up)
+        #expect(session.place?.from == "s1/p3@0" && session.place?.to == "s1/p3@\(length)", "\(String(describing: session.place))")
+        // 끌던 중에 Esc를 누르면 고르기 전으로 돌아가고, 놓은 뒤의 Esc는 끌기와 상관없다.
+        try bench.pick(.caret("s1/p5@1"))
+        view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: x, y: first.midY), page: 0, []))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: x, y: last.midY), page: 0, []))
+        #expect(view.cancelDrag() && session.place?.from == "s1/p5@1" && session.place?.to == "s1/p5@1")
+        view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: x, y: last.midY), page: 0, []))
+        view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: x, y: last.midY), page: 0, []))
+        #expect(session.place?.from == "s1/p5@1" && !view.cancelDrag())
     }
 
     @Test("링크 위에 잠깐 머물면 주소와 여는 법이 보이고, ⌘을 누르면 손가락 커서다. 커서는 그대로다")
@@ -210,6 +223,15 @@ struct EditingTests {
         #expect(view.hint != nil)
         view.mouseMoved(with: try mouse(.mouseMoved, CGPoint(x: area.midX, y: area.midY + 300), page: 0, []))
         #expect(view.hovered == nil && view.hint == nil)
+        // 포인터가 본문을 떠나거나 글이 바뀌면 남지 않는다.
+        let onLink = try mouse(.mouseMoved, CGPoint(x: area.midX, y: area.midY), page: 0, [])
+        for leave in [{ self.view.mouseExited(with: onLink) }, { self.view.refresh(contentChanged: true) }] {
+            view.mouseMoved(with: onLink)
+            view.showHint()
+            #expect(view.hint != nil)
+            leave()
+            #expect(view.hint == nil)
+        }
     }
 
     @Test("⌘을 누르고 굴리면 확대하고, 그냥 굴리면 배율은 그대로다")

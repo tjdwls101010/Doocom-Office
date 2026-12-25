@@ -298,8 +298,8 @@ struct ChromeTests {
         // 나머지 줄을 10mm로. 첫 줄은 제자리에 남는다: 56.69 - 28.35 = 28.34
         try drag(185.04, 18, to: 185.04 + 28.2)
         #expect(bench.value("para.format", "set.margin_left") == "28.35pt" && bench.value("para.format", "set.indent") == "28.34pt")
-        // 탭은 왼쪽 여백에서 잰다.
-        try drag(185.04 + 28.35 + 100, 18, to: 185.04 + 28.35 + 56.69)
+        // 탭은 문단의 여백과 상관없이 본문의 왼쪽 끝에서 잰다.
+        try drag(185.04 + 100, 18, to: 185.04 + 56.69)
         let tab = try #require(bench.value("para.format", "set.tabs.stops")?.array?.first?["position"]?.length(in: .point))
         #expect(abs(tab - 56.69) < 1.5, "1mm씩 붙는다: \(tab)")
         // 용지의 왼쪽 여백을 20mm로
@@ -346,6 +346,72 @@ struct ChromeTests {
         try send(.leftMouseDown, left + 113.4)
         try send(.leftMouseUp, left + 113.4)
         #expect(bench.session.recorded == recorded && bench.window.workspace.status.message?.text.contains("눈금자로 더할 수 없습니다") == true)
+    }
+
+    @Test("탭은 글자가 실제로 서는 곳에 생긴다. 여백이 있는 문단에서도 표의 칸에서도 같다")
+    func rulerMeasuresFromTheColumn() throws {
+        let bench = try Bench.report()
+        try bench.session.run([EngineOperation("para.format", ["from": "s1/p3", "to": "s1/p3", "set": ["margin_left": "30pt"]])])
+        bench.resize(CGSize(width: 1240, height: 760))
+        let ruler = bench.window.workspace.ruler
+        func press(_ x: CGFloat, _ y: CGFloat = 15, to: CGFloat? = nil, escape: Bool = false) throws {
+            func own(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent { try #require(NSEvent.mouseEvent(with: type, location: ruler.convert(CGPoint(x: x, y: y), to: nil), modifierFlags: .option, timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)) }
+            bench.window.refreshNow()
+            ruler.follow(pageLeft: 0, zoom: 1)
+            ruler.mouseDown(with: try own(.leftMouseDown, x))
+            if let to { ruler.mouseDragged(with: try own(.leftMouseDragged, to)) }
+            if escape { #expect(bench.page.cancelDrag() && bench.page.ruling == nil) }
+            ruler.mouseUp(with: try own(.leftMouseUp, to ?? x))
+        }
+        // 첫 글자 앞에 탭을 넣으면 글은 누른 자리에 선다.
+        for (paragraph, x) in [("s1/p3", CGFloat(200)), ("\(Report.table)/r2c1/p1", 150)] {
+            try bench.session.run([EngineOperation("text.insert", ["at": .string("\(paragraph)@0"), "text": "\t"])])
+            try bench.session.select(from: "\(paragraph)@1", to: "\(paragraph)@1")
+            bench.page.refresh(contentChanged: true)
+            try press(x)
+            #expect(abs(bench.session.caret.rect.minX - x) < 0.2, "\(paragraph): \(bench.session.caret.rect.minX)")
+        }
+        // 탭의 바로 위쪽 반을 눌러도 하나 더 생기지 않고, Esc를 누르면 끌기가 버려진다. 왼쪽 끝 너머로 끌어도 음수가 되지 않는다.
+        func tabs() -> [Double] { bench.value("para.format", "set.tabs.stops")?.array?.compactMap { $0["position"]?.length(in: .point) } ?? [] }
+        let before = tabs()
+        #expect(before.count == 1)
+        try press(150, 3)
+        #expect(tabs() == before)
+        try press(150, to: 170, escape: true)
+        #expect(tabs() == before)
+        try press(150, to: 1)
+        #expect(tabs().count == 1 && tabs()[0] > 0)
+    }
+
+    @Test("맞쪽 편집의 짝수 쪽에서는 눈금자의 왼쪽 손잡이가 오른쪽 여백이고, 본문의 첫 글자는 여백이 아니다")
+    func mirroredPage() throws {
+        let bench = try Bench.report()
+        // 배치하지 않은 눈금자는 높이가 0이라 어디를 눌러도 아래쪽 손잡이가 잡힌다.
+        bench.resize(CGSize(width: 1240, height: 760))
+        try bench.session.run([
+            EngineOperation("page.setup", ["at": "s1/p1", "set": ["binding": "facing", "left": "40mm", "right": "15mm", "gutter": "5mm"]]),
+            EngineOperation("page.break", ["at": "s1/p3"]),
+        ])
+        bench.page.refresh(contentChanged: true)
+        try bench.session.select(from: "s1/p3@0", to: "s1/p3@0")
+        bench.window.refreshNow()
+        let paper = try #require(bench.window.state.paper)
+        #expect(bench.session.caret.page == 1 && paper.mirrored && abs(paper.body.x - 42.52) < 0.05, "\(paper)")
+        let first = bench.session.caret.rect
+        #expect(abs(first.minX - paper.body.x) < 0.1)
+        let at = bench.page.viewRect(PagePlace(page: 1, rect: CGRect(x: first.minX + 20, y: first.midY, width: 0, height: 0))).origin
+        #expect(Press.at(at, in: bench.page).press == .content)
+        let ruler = bench.window.workspace.ruler
+        ruler.follow(pageLeft: 0, zoom: 1)
+        func own(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent { try #require(NSEvent.mouseEvent(with: type, location: ruler.convert(CGPoint(x: x, y: 10), to: nil), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)) }
+        // 오른쪽 손잡이가 왼쪽 여백이다. 오른쪽 끝에서 50mm로 끌면 제본 여백 5mm를 뺀 45mm다.
+        let handle = CGFloat(paper.body.x + paper.body.width)
+        try ruler.mouseDown(with: own(.leftMouseDown, handle))
+        try ruler.mouseDragged(with: own(.leftMouseDragged, CGFloat(paper.width) - 141.73))
+        #expect(bench.page.ruling?.reading == "용지 왼쪽 45 mm")
+        try ruler.mouseUp(with: own(.leftMouseUp, CGFloat(paper.width) - 141.73))
+        #expect(bench.value("page.setup", "set.left")?.length(in: .millimeter).map { ($0 * 10).rounded() } == 450)
+        #expect(bench.value("page.setup", "set.right")?.length(in: .millimeter).map { ($0 * 10).rounded() } == 150)
     }
 
     @Test("조판 부호와 투명 선은 켠 창의 본문에만 보이고, 내보내기와 쪽 목록과 다음 창에는 없다")

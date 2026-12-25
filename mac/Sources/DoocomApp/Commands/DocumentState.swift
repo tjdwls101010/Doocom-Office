@@ -18,6 +18,7 @@ struct DocumentState: Equatable {
     var list: String?
     var styles: [StyleInfo] = []
     var paper: Paper?
+    var column: TextColumn?
     /// 속성 패널이 보일 때만 읽는, 고른 칸과 구역의 지금 값. 하나로 답할 수 없는 명령은 없다. `set` 안의 이름은 `set.`을 붙여 부른다.
     var details: [EngineName: Properties] = [:]
     /// 이 Mac에 없어 다른 것으로 그리는 글꼴. 창이 손이 쉴 때 다시 읽는다.

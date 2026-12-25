@@ -543,6 +543,12 @@ struct HandsTests {
         bench.window.perform("edit.format.copy")
         #expect(bench.value("char.format", "set.size") == "33pt")
         #expect(FormatBrush.picked?.char[path: "size"] == "33pt", "\(String(describing: FormatBrush.picked?.char))")
+        // 다른 데로 가거나 다른 도구를 쓰면, 그보다 먼저 치던 때의 자리에 들어간다.
+        type("21")
+        bench.window.go(to: "s1/p5@0", "s1/p5@2")
+        #expect(bench.value("char.format", "set.size") == "10pt")
+        try bench.pick(.text("s1/p3", 0, 5))
+        #expect(bench.value("char.format", "set.size") == "21pt")
         // 그림을 골랐으면 그 그림이 달린 문단의 모양을 바꾸지 않는다.
         try bench.pick(.object(Report.picture))
         for id in ["edit.format.paste", "edit.format.brush"] as [CommandID] { #expect(CommandTable[id].unavailable(in: bench.window.state) != nil) }

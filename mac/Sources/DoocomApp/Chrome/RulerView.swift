@@ -42,7 +42,7 @@ final class RulerView: Surface {
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.height) }
 
     func update(_ state: DocumentState) {
-        guard state.paper != self.state.paper || state.para != self.state.para || state.locked != self.state.locked else { return }
+        guard state.paper != self.state.paper || state.column != self.state.column || state.para != self.state.para || state.locked != self.state.locked else { return }
         self.state = state
         toolTip = state.locked ?? "빈 곳을 누르면 탭이 생기고, 탭을 끌어내리면 없어집니다"
         setAccessibilityHelp(toolTip)
@@ -60,29 +60,39 @@ final class RulerView: Surface {
 
     private func points(_ handle: Handle) -> Double? {
         if let dragging, dragging.handle == handle { return dragging.points }
-        guard let paper = state.paper else { return nil }
+        guard let paper = state.paper, let column else { return nil }
         let left = state.para.points("margin_left")
         switch handle {
-        case .leftMargin: return paper.left
-        case .rightMargin: return paper.width - paper.right
-        case .left: return left.map { paper.left + $0 }
-        case .firstLine: return left.flatMap { left in state.para.points("indent").map { paper.left + left + $0 } }
-        case .right: return state.para.points("margin_right").map { paper.width - paper.right - $0 }
-        case .tab(let index): return tabs.indices.contains(index) ? paper.left + (left ?? 0) + tabs[index] : nil
+        case .leftMargin: return paper.body.x
+        case .rightMargin: return paper.body.x + paper.body.width
+        case .left: return left.map { column.left + $0 }
+        case .firstLine: return left.flatMap { left in state.para.points("indent").map { column.left + left + $0 } }
+        case .right: return state.para.points("margin_right").map { column.left + column.width - $0 }
+        // 탭은 문단의 왼쪽 여백이 아니라 단이나 칸의 왼쪽 끝에서 잰다.
+        case .tab(let index): return tabs.indices.contains(index) ? column.left + tabs[index] : nil
         }
+    }
+
+    /// 문단의 여백과 탭을 재는 곳. 커서가 표의 칸이나 둘째 단에 있으면 본문의 왼쪽 끝과 다르다.
+    private var column: TextColumn? { state.column ?? state.paper.map { TextColumn(left: $0.body.x, width: $0.body.width) } }
+
+    /// 용지의 여백 손잡이가 고치는 값. 맞쪽 편집의 짝수 쪽에서는 왼쪽에 놓인 것이 오른쪽 여백이고, 제본 여백은 안쪽 여백에 붙어 있다.
+    private func margin(_ handle: Handle, _ points: Double, _ paper: Paper) -> (key: String, name: String, value: Double) {
+        let isLeft = (handle == .leftMargin) != paper.mirrored
+        let room = handle == .leftMargin ? points : paper.width - points
+        return isLeft ? ("left", "용지 왼쪽", max(room - paper.gutter, 0)) : ("right", "용지 오른쪽", room)
     }
 
     /// 끄는 손잡이가 무엇이고 얼마인지. 재는 곳은 문서에 적히는 값과 같다.
     private func reading(_ handle: Handle, _ points: Double) -> String {
-        guard let paper = state.paper else { return "" }
+        guard let paper = state.paper, let column else { return "" }
         let left = state.para.points("margin_left") ?? 0
         let (name, value): (String, Double) = switch handle {
-        case .leftMargin: ("용지 왼쪽", points)
-        case .rightMargin: ("용지 오른쪽", paper.width - points)
-        case .left: ("문단 왼쪽", points - paper.left)
-        case .right: ("문단 오른쪽", paper.width - paper.right - points)
-        case .firstLine: (points < paper.left + left ? "첫 줄 내어쓰기" : "첫 줄 들여쓰기", abs(points - paper.left - left))
-        case .tab: ("탭", points - paper.left - left)
+        case .leftMargin, .rightMargin: { ($0.name, $0.value) }(margin(handle, points, paper))
+        case .left: ("문단 왼쪽", points - column.left)
+        case .right: ("문단 오른쪽", column.left + column.width - points)
+        case .firstLine: (points < column.left + left ? "첫 줄 내어쓰기" : "첫 줄 들여쓰기", abs(points - column.left - left))
+        case .tab: ("탭", points - column.left)
         }
         if isLeaving { return "놓으면 탭이 없어집니다" }
         return "\(name) \(Measure.short(value)) mm"
@@ -100,8 +110,9 @@ final class RulerView: Surface {
             guard let own = points(handle), abs(x(own) - point.x) <= 5 else { return false }
             switch handle {
             case .firstLine: return point.y < bounds.midY
-            case .left, .right, .tab: return point.y >= bounds.midY
-            case .leftMargin, .rightMargin: return true
+            case .left, .right: return point.y >= bounds.midY
+            // 탭의 바로 위를 눌러도 그 탭이다. 새로 만들면 같은 자리에 둘이 겹친다.
+            case .tab, .leftMargin, .rightMargin: return true
             }
         }
     }
@@ -117,12 +128,24 @@ final class RulerView: Surface {
 
     /// 빈 곳을 누르면 거기에 탭이 생긴다. 누른 채 끌어 자리를 고칠 수 있다.
     private func addTab(at point: CGPoint, _ event: NSEvent) {
-        guard !isLocked, let paper = state.paper, point.x > x(paper.left), point.x < x(paper.width - paper.right) else { return }
-        // 문단마다 탭이나 여백이 다르면 무엇에 더할지 모른다. 하나로 정해 보내면 있던 탭이 모두 지워진다.
-        guard !state.para.isMixed("tabs"), let start = points(.left) else { return onRefuse("고른 문단마다 탭이나 왼쪽 여백이 달라 눈금자로 더할 수 없습니다. 한 문단씩 고르거나 탭 설정에서 정해 주세요") }
-        guard point.x > x(start) else { return }
-        dragging = (.tab(tabs.count), snapped(point.x, from: paper.left, event))
+        guard !isLocked, let column, point.x > x(column.left), point.x < x(column.left + column.width) else { return }
+        // 문단마다 탭이 다르면 무엇에 더할지 모른다. 하나로 정해 보내면 있던 탭이 모두 지워진다.
+        guard !state.para.isMixed("tabs") else { return onRefuse("고른 문단마다 탭이 달라 눈금자로 더할 수 없습니다. 한 문단씩 고르거나 탭 설정에서 정해 주세요") }
+        dragging = (.tab(tabs.count), tabPlace(point.x, column, event))
         needsDisplay = true
+    }
+
+    /// 탭은 단이나 칸의 안에만 둔다. 왼쪽 끝에 놓은 탭은 아무것도 밀지 않는다.
+    private func tabPlace(_ x: CGFloat, _ column: TextColumn, _ event: NSEvent) -> Double {
+        min(max(snapped(x, from: column.left, event), column.left + 72 / 25.4), column.left + column.width)
+    }
+
+    /// 끄는 중이면 끌기만 버리고 참을 준다. 놓아도 아무 일이 없다.
+    func cancelDrag() -> Bool {
+        guard dragging != nil else { return false }
+        (dragging, isLeaving) = (nil, false)
+        needsDisplay = true
+        return true
     }
 
     /// 1mm씩 붙는다. ⌥를 누르면 자유롭게 움직인다.
@@ -133,16 +156,20 @@ final class RulerView: Surface {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let dragging, let paper = state.paper else { return }
+        guard let dragging, let column else { return }
         let point = convert(event.locationInWindow, from: nil)
-        if case .tab = dragging.handle { isLeaving = point.y > bounds.maxY + 12 || point.y < -12 }
-        let from = dragging.handle == .leftMargin || dragging.handle == .rightMargin ? 0 : paper.left
-        self.dragging?.points = snapped(point.x, from: from, event)
+        switch dragging.handle {
+        case .tab:
+            isLeaving = point.y > bounds.maxY + 12 || point.y < -12
+            self.dragging?.points = tabPlace(point.x, column, event)
+        case .leftMargin, .rightMargin: self.dragging?.points = snapped(point.x, from: 0, event)
+        case .firstLine, .left, .right: self.dragging?.points = snapped(point.x, from: column.left, event)
+        }
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let dragging, let paper = state.paper else { return }
+        guard let dragging, let paper = state.paper, let column else { return }
         self.dragging = nil
         needsDisplay = true
         if case .tab(let index) = dragging.handle, isLeaving {
@@ -157,19 +184,20 @@ final class RulerView: Surface {
         let left = state.para.points("margin_left") ?? 0
         let millimeters = { (points: Double) in JSONValue.millimeters(points / 72 * 25.4) }
         switch dragging.handle {
-        case .leftMargin: onChange(EngineCall(.pageSetup, with: ["set": ["left": millimeters(dragging.points)]]))
-        case .rightMargin: onChange(EngineCall(.pageSetup, with: ["set": ["right": millimeters(paper.width - dragging.points)]]))
-        case .firstLine: paragraph(["indent": .points(dragging.points - paper.left - left)])
+        case .leftMargin, .rightMargin:
+            let own = margin(dragging.handle, dragging.points, paper)
+            onChange(EngineCall(.pageSetup, with: ["set": .object([own.key: millimeters(own.value)])]))
+        case .firstLine: paragraph(["indent": .points(dragging.points - column.left - left)])
         // 나머지 줄만 옮기고 첫 줄은 제자리에 둔다. ⇧를 누르면 함께 옮긴다.
         case .left:
-            let moved = dragging.points - paper.left
+            let moved = dragging.points - column.left
             if event.modifierFlags.contains(.shift) { return paragraph(["margin_left": .points(moved)]) }
             // 들여쓰기는 문단마다 다를 수 있어, 값을 정하지 않고 저마다의 것에서 뺀다.
             onChange(EngineCall(.paraAdjust, with: ["by": ["margin_left": .points(moved - left), "indent": .points(left - moved)]]))
-        case .right: paragraph(["margin_right": .points(paper.width - paper.right - dragging.points)])
+        case .right: paragraph(["margin_right": .points(column.left + column.width - dragging.points)])
         case .tab(let index):
             var stops = stops
-            let position = JSONValue.points(dragging.points - paper.left - left)
+            let position = JSONValue.points(dragging.points - column.left)
             if stops.indices.contains(index) { stops[index].set("position", position) } else { stops.append(["position": position, "alignment": "left", "leader": "none"]) }
             onChange(EngineCall(.paraFormat, with: ["set": ["tabs": ["stops": .array(stops)]]]).named(stops.count > self.stops.count ? "탭 더하기" : "탭 옮기기"))
         }
@@ -188,13 +216,13 @@ final class RulerView: Surface {
         super.draw(dirtyRect)
         Palette.hairline.setFill()
         CGRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
-        guard let paper = state.paper, let left = points(.leftMargin), let right = points(.rightMargin) else { return }
+        guard let paper = state.paper, let column, let left = points(.leftMargin), let right = points(.rightMargin) else { return }
         let band = CGRect(x: x(0), y: 4, width: CGFloat(paper.width) * zoom, height: 13)
         Palette.hover.setFill()
         NSBezierPath(roundedRect: band, xRadius: 3, yRadius: 3).fill()
         Palette.field.setFill()
         CGRect(x: x(left), y: 4, width: x(right) - x(left), height: 13).fill()
-        drawTicks(from: left, across: paper.width, band)
+        drawTicks(from: column.left, across: paper.width, band)
         let color = isLocked ? Palette.disabledText : Palette.accent
         points(.firstLine).map { marker(x($0), top: true, color) }
         points(.left).map { marker(x($0), top: false, color) }
@@ -204,7 +232,7 @@ final class RulerView: Surface {
         for index in making where !(isLeaving && dragging?.handle == .tab(index)) { points(.tab(index)).map { tab(x($0), color) } }
     }
 
-    /// 0은 본문의 왼쪽 끝이다. 숫자가 겹칠 만큼 작아지면 띄엄띄엄 적는다.
+    /// 0은 커서가 든 단이나 칸의 왼쪽 끝이다. 숫자가 겹칠 만큼 작아지면 띄엄띄엄 적는다.
     private func drawTicks(from origin: Double, across width: Double, _ band: CGRect) {
         let unit = 72 / 25.4 * zoom
         let labels = unit * 10 >= 22 ? 10 : unit * 20 >= 22 ? 20 : 50

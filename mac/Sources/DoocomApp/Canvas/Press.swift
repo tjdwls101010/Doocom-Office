@@ -41,8 +41,10 @@ extension Press {
 
     /// 여백에 놓인 그림과 표는 그것을 누른 것이다. 머리말을 고치는 중에는 본문의 줄을 고를 수 없다.
     private static func isMargin(_ own: CGPoint, on page: Int, _ here: PageGeometry, in view: PageView) -> Bool {
-        guard view.repeatedKind == nil, own.x >= 0, own.y >= 0, let paper = view.session.paper(ofPage: page), own.x < paper.left - 2, own.y <= paper.height else { return false }
-        return !here.objects.contains { !$0.isBehind && $0.rect.contains(own) } && !here.tables.contains { $0.rect.contains(own) }
+        guard view.repeatedKind == nil, own.x >= 0, let body = view.session.paper(ofPage: page)?.body.rect, own.x < body.minX - 2, body.minY...body.maxY ~= own.y else { return false }
+        /// 본문의 절반 넘게 깔린 그림은 바탕이다. 여백에 놓인 작은 그림은 글 뒤에 있어도 누를 수 있다.
+        func isGround(_ object: PageGeometry.Object) -> Bool { object.isBehind && object.rect.intersection(body).width > body.width / 2 }
+        return !here.objects.contains { !isGround($0) && $0.rect.contains(own) } && !here.tables.contains { $0.rect.contains(own) }
     }
 
     /// 경계는 글이 없는 틈과 표의 바깥쪽에서만 잡는다. 기본 표는 글과 경계 사이가 1.4pt뿐이라, 가까운 것만으로 정하면 글을 눌러도 경계가 잡힌다.

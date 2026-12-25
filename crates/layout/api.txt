@@ -5,6 +5,7 @@ fn Layouter::layout
 fn Layouter::learn
 fn Layouter::new
 fn Layouter::print
+fn Page::body
 fn Page::edges
 fn Page::edges_of
 fn Page::extent
@@ -36,7 +37,7 @@ fn Pages::repeats_near
 fn Pages::settled
 struct Area { page, x, top, width, height }
 struct BackdropMark { image, opacity, mode, outline, area }
-struct Caret { page, x, top, height }
+struct Caret { page, x, top, height, column }
 struct Composing { at, text, shape }
 struct EmbeddedMark { resource, chart, place, width, height }
 struct EquationMark { equation, area, in_line }

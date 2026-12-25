@@ -131,13 +131,9 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         set((value ?? usual) + by)
     }
 
-    /// `window`에서 숫자를 치던 중이면 지금 그 값을 받는다. 도구의 단추는 초점을 가져가지 않아, 그대로 두면 단추가 한 일의 뒤에 엉뚱한 곳에 들어간다.
+    /// `window`에서 숫자를 치던 중이면 지금 그 값을 받는다. 도구의 단추는 초점을 가져가지 않아, 그대로 두면 단추가 한 일의 뒤에 엉뚱한 곳에 들어간다. 넣을 수 없는 글이라 알리고 되돌렸으면 거짓이다.
     @discardableResult
-    public static func commitTyping(in window: NSWindow?) -> Bool {
-        guard let own = typing(in: window) else { return false }
-        own.commit()
-        return true
-    }
+    public static func commitTyping(in window: NSWindow?) -> Bool { typing(in: window)?.commit() ?? true }
 
     /// 치고 아직 넣지 않은 수가 있는 칸
     public static func typing(in window: NSWindow?) -> NumberField? {
@@ -146,8 +142,9 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         return own
     }
 
-    /// 읽을 수 없는 글이면 알리고 앞의 값으로 되돌린다.
-    private func commit() {
+    /// 읽을 수 없는 글이면 알리고 앞의 값으로 되돌리고 거짓을 준다.
+    @discardableResult
+    private func commit() -> Bool {
         if restoreIfUntouched() { return accept() }
         beforeTrying = nil
         // 보이는 글은 값을 반올림한 것이라, 손대지 않은 칸을 다시 읽으면 값이 조금 바뀐다.
@@ -163,20 +160,24 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         }
         accept()
         set(typed)
+        return true
     }
 
-    private func refuse(_ reason: String) {
+    private func refuse(_ reason: String) -> Bool {
         NSSound.beep()
-        guard case .tells(let tell) = refusal else { return }
+        guard case .tells(let tell) = refusal else { return false }
         wasRefused = true
         tell(reason)
+        return false
     }
 
     /// 이 칸이 말한 까닭만 거둔다. 다른 칸을 Tab으로 지나가는 것만으로는 지워지지 않는다.
-    private func accept() {
-        guard wasRefused, case .tells(let tell) = refusal else { return }
+    @discardableResult
+    private func accept() -> Bool {
+        guard wasRefused, case .tells(let tell) = refusal else { return true }
         wasRefused = false
         tell(nil)
+        return true
     }
 
     public func controlTextDidEndEditing(_ notification: Notification) {

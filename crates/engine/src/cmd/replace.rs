@@ -53,18 +53,13 @@ impl Command for Replace {
                 "`replace`와 `set` 가운데 하나는 적어야 한다".into(),
             ));
         }
-        let find = |within: Option<&Range<Position>>| {
-            every(&context.draft.document, &self.find, self.replace.as_deref(), within)
-        };
-        let hits = match self.within(context)? {
-            None => find(None)?,
-            Some(ranges) => {
-                let found: Result<Vec<_>, _> = ranges.iter().map(|own| find(Some(own))).collect();
-                let mut found: Vec<_> = found?.into_iter().flatten().collect();
-                found.sort_by_key(start);
-                found
-            }
-        };
+        let within = self.within(context)?;
+        let hits = every(
+            &context.draft.document,
+            &self.find,
+            self.replace.as_deref(),
+            within.as_deref(),
+        )?;
         if hits.is_empty() {
             if self.find.text.is_empty() {
                 return Err(CommandError::Refused(
@@ -144,7 +139,9 @@ impl Replace {
                 let last = paragraphs.len().checked_sub(1)?;
                 Some(place(0, 0)..place(last, paragraphs[last].len()))
             };
-            return Ok(Some(own.cells_in(block).filter_map(whole).collect()));
+            let mut cells: Vec<_> = own.cells_in(block).filter_map(whole).collect();
+            cells.sort_by(|a, b| a.start.cmp(&b.start));
+            return Ok(Some(cells));
         }
         if self.cells.is_some() {
             return Err(CommandError::BadParams("`cells`는 `table`과 함께 적는다".into()));
