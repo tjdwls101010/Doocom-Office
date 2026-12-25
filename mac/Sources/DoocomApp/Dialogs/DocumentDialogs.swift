@@ -1,6 +1,19 @@
 import DesignSystem
 import DoocomKit
 
+extension EngineState.Lock {
+    /// 창 제목 아래에 늘 보이는 말. 상태줄의 알림은 다음 일에 지워진다.
+    var told: String? {
+        switch self {
+        case .none: nil
+        case .locked: "암호 문서"
+        case .willLock: "저장하면 암호가 걸림"
+        case .willUnlock: "저장하면 암호가 풀림"
+        case .willChange: "저장하면 암호가 바뀜"
+        }
+    }
+}
+
 extension Dialogs {
     /// 풀 암호가 없는 문서에는 푸는 단추를 두지 않는다.
     static func password(isLocked: Bool) -> DialogSpec {
@@ -13,6 +26,7 @@ extension Dialogs {
     private static let password = DialogSpec(
         title: "문서 암호", width: 380,
         tabs: [.init("", .local, [
+            .init(nil, [[.fact("지금") { switch $0.state.engine.lock { case .none: "암호 없음"; case .locked: "암호가 걸려 있음"; case let other: other.told ?? "" } }]]),
             .init(nil, [[Field(path: "password", label: "새 암호", kind: .secret)], [Field(path: "again", label: "한 번 더", kind: .secret)]]),
             .init(nil, [[.note("영문자, 숫자, 기호로 만듭니다. 다음에 저장할 때부터 걸립니다. 암호를 잊으면 문서를 열 수 없습니다.")]]),
         ])],
