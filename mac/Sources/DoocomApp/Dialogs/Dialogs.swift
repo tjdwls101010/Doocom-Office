@@ -17,7 +17,7 @@ enum Dialogs {
         case .createTable: createTable
         case .table: table
         case .cellBorder: cellBorder
-        case .splitCell: splitCell
+        case .splitCell: splitCell(state)
         case .insertLines: insertLines
         case .deleteLines: deleteLines
         case .insertPicture: insertPicture
@@ -29,7 +29,7 @@ enum Dialogs {
         case .pageNumber: pageNumber
         case .hide: hide
         case .noteShape: noteShape
-        case .replace: replace
+        case .replace: replace(state)
         case .goTo: goTo(state, bookmarks: bookmarks)
         case .characters: characters
         case .clickHere: clickHere

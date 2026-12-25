@@ -96,7 +96,7 @@ final class DialogView: Surface {
 
     var stops: [NSView] { ([strip].compactMap { $0 } as [NSView]) + form.stops + extras.filter { !$0.isHidden } + [cancel, confirm] }
     /// 열자마자 고칠 수 있게 첫 칸에 초점을 둔다.
-    var firstStop: NSView { form.stops.first ?? confirm }
+    var firstStop: NSView { form.stops.first { ($0 as? NSControl)?.isEnabled ?? true } ?? confirm }
 
     private func nameButtons() {
         func name(_ button: PushButton, _ title: String) {

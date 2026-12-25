@@ -3,50 +3,61 @@ import DesignSystem
 import DoocomKit
 
 extension Dialogs {
-    static let replace = DialogSpec(
-        title: "찾아 바꾸기", width: 500,
-        tabs: [
-            .init("글", .local, [
-                .init(nil, [[.text("find.text", "찾을 말")], [.text("replace", "바꿀 말")]]),
-                .init("조건", [[.check("find.match_case", "대소문자 구별"), .check("find.whole_word", "온전한 낱말만"), .check("find.regex", "정규식")], [.check("selected_only", "고른 곳에서만")]]),
-            ]),
-            .init("모양", .local, [
-                .init("이 모양인 것만 찾기", [
-                    [.font("find.char.font", "글꼴", empty: "아무 글꼴", width: 220)], [.length("find.char.size", "크기", .point, 1...4096), .color("find.char.color", "글자 색")],
-                    [.check("find.char.bold", "진하게"), .check("find.char.italic", "기울임")],
+    static func replace(_ state: DocumentState) -> DialogSpec {
+        DialogSpec(
+            title: "찾아 바꾸기", width: 500,
+            tabs: [
+                .init("글", .local, [
+                    .init(nil, [[.text("find.text", "찾을 말")], [.text("replace", "바꿀 말")]]),
+                    .init("조건", [[.check("find.match_case", "대소문자 구별"), .check("find.whole_word", "온전한 낱말만"), .check("find.regex", "정규식")], [.check("selected_only", "고른 곳에서만", if: { _ in state.hasSelection })]]),
                 ]),
-                .init("이 모양으로 바꾸기", [
-                    [.font("set.font", "글꼴", empty: "그대로", width: 220)], [.length("set.size", "크기", .point, 1...4096), .color("set.color", "글자 색")],
-                    [.check("set.bold", "진하게"), .check("set.italic", "기울임"), .presence("set.underline", "밑줄", on: ["kind": "solid", "place": "below"])],
+                .init("모양", .local, [
+                    .init("이 모양인 것만 찾기", [
+                        [.font("find.char.font", "글꼴", empty: "아무 글꼴", width: 220)], [.length("find.char.size", "크기", .point, 1...4096), .color("find.char.color", "글자 색")],
+                        [.check("find.char.bold", "진하게"), .check("find.char.italic", "기울임")],
+                    ]),
+                    .init("이 모양으로 바꾸기", [
+                        [.font("set.font", "글꼴", empty: "그대로", width: 220)], [.length("set.size", "크기", .point, 1...4096), .color("set.color", "글자 색")],
+                        [.check("set.bold", "진하게"), .check("set.italic", "기울임"), .presence("set.underline", "밑줄", on: ["kind": "solid", "place": "below"])],
+                    ]),
                 ]),
-            ]),
-        ],
-        confirm: "다음 찾기", cancel: "닫기",
-        extras: [
-            .init(naming: { erases($0) && (try? query($0)) != nil ? "모두 지우기" : "모두 바꾸기" }) { model, owner in
-                var params = try arguments(model)
-                let own = model.scope(.local)
-                if own.bool("selected_only") {
-                    // 고른 곳의 주소는 창을 열었을 때의 것이라, 문서를 고친 뒤에는 다른 글을 가리킬 수 있다. 다음 찾기로 고른 것이 옮겨 갔으면 화면에 보이는 곳과 다르다.
-                    guard !own.bool(edited), owner.session.place == model.state.place else { throw DialogProblem("고른 곳이 이미 바뀌었습니다. 창을 닫고 새로 고른 다음 여세요") }
-                    (params["from"], params["to"]) = (.string(model.state.place.from), .string(model.state.place.to))
-                }
-                return .stays(try change(params, model, owner))
-            },
-            .init(naming: { erases($0) && (try? query($0)) != nil ? "지우고 다음" : "바꾸고 다음" }) { model, owner in
-                let place = owner.session.place
-                // 지금 고른 것이 찾은 곳일 때만 바꾼다. 아니면 먼저 찾아 보여 준다.
-                let isFound = try owner.session.find(query(model)).contains { $0.from == place?.from && $0.to == place?.to }
-                if let place, isFound { try change(try arguments(model).merging(["from": .string(place.from), "to": .string(place.to)]) { $1 }, model, owner) }
-                do { try step(model, owner) } catch let problem as DialogProblem {
-                    guard isFound else { throw problem }
-                    return .stays("마지막 곳까지 \(erases(model) ? "지웠습니다" : "바꿨습니다")")
-                }
-                return .stays()
-            },
-        ],
-        act: step, staysOpen: true
-    )
+            ],
+            confirm: "다음 찾기", cancel: "닫기",
+            extras: [
+                .init(naming: { erases($0) && (try? query($0)) != nil ? "모두 지우기" : "모두 바꾸기" }) { model, owner in
+                    var params = try arguments(model)
+                    let own = model.scope(.local)
+                    if own.bool("selected_only") {
+                        // 고른 곳의 주소는 창을 열었을 때의 것이라, 문서를 고친 뒤에는 다른 글을 가리킬 수 있다. 다음 찾기로 고른 것이 옮겨 갔으면 화면에 보이는 곳과 다르다.
+                        guard !own.bool(edited), owner.session.place == model.state.place else { throw DialogProblem("고른 곳이 이미 바뀌었습니다. 창을 닫고 새로 고른 다음 여세요") }
+                        (params["from"], params["to"]) = (.string(model.state.place.from), .string(model.state.place.to))
+                    }
+                    return .stays(try change(params, model, owner))
+                },
+                .init(naming: { erases($0) && (try? query($0)) != nil ? "지우고 다음" : "바꾸고 다음" }) { model, owner in
+                    try refuseInSelection(model)
+                    let place = owner.session.place
+                    // 지금 고른 것이 찾은 곳일 때만 바꾼다. 아니면 먼저 찾아 보여 준다.
+                    let isFound = try owner.session.find(query(model)).contains { $0.from == place?.from && $0.to == place?.to }
+                    if let place, isFound { try change(try arguments(model).merging(["from": .string(place.from), "to": .string(place.to)]) { $1 }, model, owner) }
+                    do { try step(model, owner) } catch let problem as DialogProblem {
+                        guard isFound else { throw problem }
+                        return .stays("마지막 곳까지 \(erases(model) ? "지웠습니다" : "바꿨습니다")")
+                    }
+                    return .stays()
+                },
+            ],
+            act: { model, owner in
+                try refuseInSelection(model)
+                try step(model, owner)
+            }, staysOpen: true
+        )
+    }
+
+    /// 하나씩 찾으면 고른 것이 찾은 곳으로 옮겨 가므로 어디까지가 고른 곳인지 보이지 않는다. 말없이 밖을 바꾸는 대신 까닭을 말한다.
+    private static func refuseInSelection(_ model: FormModel) throws {
+        if model.scope(.local).bool("selected_only") { throw DialogProblem("“고른 곳에서만”은 모두 바꾸기에 쓰입니다. 하나씩 찾으려면 끄세요") }
+    }
 
     /// 이 창을 연 뒤에 문서를 고쳤다는 표시. 명령에는 보내지 않는다.
     private static let edited = "edited"

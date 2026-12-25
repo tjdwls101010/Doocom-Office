@@ -104,16 +104,20 @@ extension Dialogs {
         return row([Label("무늬", Typeface.body, Palette.secondaryText), own])
     }
 
-    static let splitCell = DialogSpec(
-        title: "셀 나누기", width: 340,
-        tabs: [.init("", .cellSplit, [
-            .init(nil, [[.number("rows", "줄 수", .count, 1...100), .number("columns", "칸 수", .count, 1...100)]]),
-            .init(nil, [[Field.check("merge_first", "고른 셀을 합친 뒤 나누기").from(.local)]]),
-        ])],
-        confirm: "나누기",
-        steps: { model in (model.scope(.local).bool("merge_first") ? [(.cellMerge, [:])] : []) + [(.cellSplit, model.arguments(.engine(.cellSplit)) ?? [:])] },
-        usual: [.engine(.cellSplit): ["rows": 1, "columns": 2]]
-    )
+    static func splitCell(_ state: DocumentState) -> DialogSpec {
+        let span = state.context.cells.flatMap(CellSpan.init)
+        let isMany = span.map { $0.rows.count * $0.columns.count > 1 } ?? false
+        return DialogSpec(
+            title: "셀 나누기", width: 340,
+            tabs: [.init("", .cellSplit, [
+                .init(nil, [[.number("rows", "줄 수", .count, 1...100), .number("columns", "칸 수", .count, 1...100)]]),
+                .init(nil, [[Field.check("merge_first", "고른 셀을 합친 뒤 나누기", if: { _ in isMany }).from(.local)]]),
+            ])],
+            confirm: "나누기",
+            steps: { model in (model.scope(.local).bool("merge_first") ? [(.cellMerge, [:])] : []) + [(.cellSplit, model.arguments(.engine(.cellSplit)) ?? [:])] },
+            usual: [.engine(.cellSplit): ["rows": 1, "columns": 2]]
+        )
+    }
 
     static let insertLines = DialogSpec(
         title: "줄·칸 추가하기", width: 440,
