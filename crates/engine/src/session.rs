@@ -3,7 +3,7 @@ use crate::{
     cmd, compare,
     edit::{Draft, floats, is_visible},
     files::{self, FileFormat, Loaded, OpenError, Origin},
-    follow::stand,
+    follow::{Walk, stand},
     format::char::CharFormat,
     formats::Formats,
     history::{History, Moment, Typed},
@@ -1718,6 +1718,7 @@ fn guarded(
 /// 걸음들이 건드린 문단의 지금 주소
 pub(crate) fn changed(draft: &Draft) -> Vec<Address> {
     let mut touched = BTreeSet::new();
+    let walk = Walk::of(&draft.steps);
     for (index, step) in draft.steps.iter().enumerate() {
         let paths = match step {
             Step::Text { path, .. } | Step::Join { path, .. } | Step::Format { path } => vec![path.clone()],
@@ -1739,12 +1740,7 @@ pub(crate) fn changed(draft: &Draft) -> Vec<Address> {
             Step::JoinSection { path } => vec![path.clone()],
             Step::Remove { .. } => vec![],
         };
-        for path in paths {
-            let start = Position { path, offset: 0 };
-            if let Moved::To(now) = map_through(&draft.steps[index + 1..], &start, Side::Before) {
-                touched.insert(now.path);
-            }
-        }
+        touched.extend(paths.into_iter().filter_map(|path| walk.path_since(index, path)));
     }
     let address = |path| Address::of(&draft.document, &path);
     touched.into_iter().map(address).collect()

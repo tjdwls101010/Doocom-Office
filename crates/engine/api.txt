@@ -1,7 +1,7 @@
 const Part::ALL
 enum Clash { Touched, Gone, Different }
 enum CommandError { Unknown, BadParams, BadAddress, Refused, Internal }
-enum ErrandError { Script, Outside }
+enum ErrandError { Script, Outside, Setting }
 enum ExportError { NoPage, Distribution, Stopped, Drawing, Save }
 enum FileFormat { Hwp, Hwpx }
 enum ListFormat { None, Outline, Number, Bullet }
@@ -41,6 +41,7 @@ fn Printed::export_pdf
 fn Printed::pages
 fn Printed::render_page
 fn Scope::broken
+fn Scope::inside
 fn Scope::new
 fn Script::find_files_in
 fn Session::accept_trial

@@ -232,7 +232,7 @@ impl Walk {
     }
 
     /// `step`번째 걸음 바로 뒤에 `path`였던 문단이 끝에 있는 곳
-    pub fn from_step(&self, step: usize, path: ParagraphPath) -> Option<ParagraphPath> {
+    pub fn path_since(&self, step: usize, path: ParagraphPath) -> Option<ParagraphPath> {
         self.path_after(self.after[step], path)
     }
 
