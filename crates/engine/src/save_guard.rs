@@ -10,8 +10,9 @@ use rustix::{
 use std::{
     fs::{self, File, TryLockError},
     io::{self, Write},
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{FileExt, PermissionsExt},
     path::{Path, PathBuf},
+    time::Duration,
 };
 use tempfile::NamedTempFile;
 use thiserror::Error;
@@ -167,16 +168,43 @@ fn replace_by_steps(temporary: NamedTempFile, path: &Path, expected: &[u8]) -> R
 
 /// 밀려난 파일이 예상한 것이면 지우고, 아니면 알아볼 수 있는 이름으로 남긴다.
 fn settle_displaced(path: &Path, displaced: &Path, expected: &[u8]) -> Result<(), SaveError> {
+    let held = File::open(displaced);
     // 읽지 못했으면 무엇인지 모르는 것이므로 지우지 않는다.
     if fs::read(displaced).ok().as_deref() == Some(expected) {
         // 지우지 못해도 저장은 끝났다. 남는 것은 옛 내용의 사본이다.
         let _ = fs::remove_file(displaced);
-        return Ok(());
+        let Some(late) = held.ok().and_then(|held| written_late(&held, expected)) else {
+            return Ok(());
+        };
+        File::create_new(displaced)?.write_all(&late)?;
     }
     Err(SaveError::ChangedDuringSave {
         path: path.to_owned(),
         kept: keep_displaced(path, displaced),
     })
+}
+
+/// 지운 파일에 뒤늦게 쓰인 내용. 우리가 자리를 바꾸기 전에 그 파일을 연 프로그램은 이름이 사라진 뒤에도 거기에 쓴다.
+///
+/// 성진: 열어 둔 채 이만큼도 쓰지 않다가 나중에 쓰는 프로그램의 내용은 구하지 못한다. 다른 편집기가 그렇게 저장하는 것이 드러나면 옛 파일을 더 오래 쥐고 있게 바꾼다.
+fn written_late(held: &File, expected: &[u8]) -> Option<Vec<u8>> {
+    const PAUSE: Duration = Duration::from_millis(50);
+    let read = || {
+        let mut out = vec![0; usize::try_from(held.metadata().ok()?.len()).ok()?];
+        held.read_exact_at(&mut out, 0).ok().map(|()| out)
+    };
+    std::thread::sleep(PAUSE);
+    let mut own = read().filter(|own| own != expected)?;
+    // 쓰는 도중일 수 있어 더 바뀌지 않을 때까지 본다.
+    for _ in 0..100 {
+        std::thread::sleep(PAUSE);
+        match read() {
+            Some(now) if now != own => own = now,
+            Some(_) => break,
+            None => {}
+        }
+    }
+    Some(own)
 }
 
 /// `보고서.hwpx` → `보고서 (다른 프로그램이 저장한 내용).hwpx`. 이름을 바꾸지 못하면 있던 자리에 두고 그 자리를 알린다.
