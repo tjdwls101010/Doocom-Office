@@ -97,6 +97,11 @@ impl Failure {
         };
         match error {
             SaveError::Io(_) | SaveError::Verification(_) | SaveError::NoPath => Failure::run(message),
+            // 거부한 것이 아니라 저장했고, 남이 쓴 것과 부딪쳤다.
+            SaveError::ChangedDuringSave { .. } | SaveError::LostOutside { .. } => Failure {
+                kind: "saved-with-conflict",
+                ..Failure::refused(message)
+            },
             _ => Failure::refused(message),
         }
     }

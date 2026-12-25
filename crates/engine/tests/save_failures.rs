@@ -111,6 +111,84 @@ fn 막힌_채로_저장하기() {
     assert!(session.save(false).is_err() && session.is_modified());
 }
 
+/// Finder의 태그와 댓글, 받은 곳은 파일에 붙은 확장 속성이고, 만든 때는 Finder가 보인다. 저장이 새 파일로 바꿔 끼우는 것이라 옮겨 주지 않으면 사라진다.
+#[cfg(target_os = "macos")]
+#[test]
+fn 저장해도_태그와_만든_때와_권한이_남는다() {
+    use std::os::macos::fs::FileTimesExt;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.hwpx");
+    fs::write(&path, original()).unwrap();
+    let tag = |write: &[&str]| {
+        let mut command = Command::new("/usr/bin/xattr");
+        command.args(write).arg("com.apple.metadata:_kMDItemUserTags");
+        command
+    };
+    let made = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+    let file = fs::File::open(&path).unwrap();
+    file.set_times(fs::FileTimes::new().set_created(made)).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(tag(&["-w"]).arg("빨강").arg(&path).status().unwrap().success());
+    for _ in 0..2 {
+        let mut session = edited(&path);
+        let before = std::time::SystemTime::now();
+        session.save(false).unwrap();
+        let now = fs::metadata(&path).unwrap();
+        assert_eq!(now.created().unwrap(), made);
+        assert!(now.modified().unwrap() + Duration::from_secs(2) >= before);
+        assert_eq!(now.permissions().mode() & 0o777, 0o640);
+        let kept = tag(&["-p"]).arg(&path).output().unwrap();
+        assert_eq!(String::from_utf8(kept.stdout).unwrap().trim_end(), "빨강");
+    }
+}
+
+/// Finder의 정보 창에서 "잠금"을 켠 파일. 권한은 그대로여서 따로 보아야 한다.
+#[cfg(target_os = "macos")]
+#[test]
+fn 잠근_파일은_읽기_전용이라고_말한다() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.hwpx");
+    fs::write(&path, original()).unwrap();
+    let mut session = edited(&path);
+    let lock = |flag: &str| Command::new("/usr/bin/chflags").arg(flag).arg(&path).status().unwrap();
+    assert!(lock("uchg").success());
+    let result = session.save(false);
+    assert!(lock("nouchg").success());
+    assert!(matches!(result, Err(SaveError::ReadOnly(_))), "{result:?}");
+    assert_eq!(
+        (fs::read(&path).unwrap(), names(folder.path())),
+        (original(), vec!["a.hwpx".into()])
+    );
+}
+
+/// 다른 프로그램이 뒤늦게 쓴 내용을 문서 옆에 남기지 못하는 때. 그래도 어디엔가 남기고, 우리 문서가 저장됐다는 것을 틀리게 말하지 않는다.
+#[test]
+fn 뒤늦게_쓴_내용을_옆에_못_남기면_임시_폴더에_남긴다() {
+    use std::os::unix::fs::MetadataExt;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.hwpx");
+    fs::write(&path, original()).unwrap();
+    let mut session = edited(&path);
+    let mut held = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let place = folder.path().to_owned();
+    let intruder = std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        while started.elapsed().as_secs() < 5 && held.metadata().unwrap().nlink() > 0 {}
+        fs::set_permissions(&place, fs::Permissions::from_mode(0o555)).unwrap();
+        held.set_len(0).unwrap();
+        held.write_all("뒤늦게 쓴 내용".as_bytes()).unwrap();
+    });
+    let result = session.save(false);
+    intruder.join().unwrap();
+    fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    let Err(SaveError::ChangedDuringSave { kept, .. }) = result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "뒤늦게 쓴 내용");
+    fs::remove_file(kept).unwrap();
+    assert_ne!(fs::read(&path).unwrap(), original());
+}
+
 /// 파일을 512바이트보다 크게 쓰지 못하게 해서, 임시 파일이 쓰이다 만 때를 만든다.
 #[test]
 fn 쓰다가_막히면_원본이_그대로다() {
