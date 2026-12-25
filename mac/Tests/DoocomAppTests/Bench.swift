@@ -30,7 +30,7 @@ enum Report {
         try run("table.create", ["at": "s1/p7", "rows": 3, "columns": 4, "header": true, "text": [["구분", "1분기", "2분기", "비고"], ["설계", "완료", "", ""], ["개발", "", "진행", ""]]])
         try run("cell.format", ["table": "s1/p7/t1", "cells": "r1c1:r1c4", "set": ["fill": "#E8EEF9"]])
         try run("note.insert", ["at": "s1/p3@5", "kind": "footnote", "text": "각주의 글이다."])
-        try run("page.header", ["at": "s1/p1", "text": "사업 추진 계획", "align": "right"])
+        try run("page.header", ["at": "s1/p1", "text": "사업 추진 계획", "alignment": "right"])
         try session.select(from: "s1/p3@0", to: "s1/p3@0")
         return session
     }
