@@ -68,7 +68,7 @@ final class Banner: Surface {
         onResize()
         // 하나를 닫아 다음 것이 나왔을 때도 읽어 준다.
         guard let now = shown?.text, now != before else { return }
-        NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [.announcement: now, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        Announcer.say(now, from: self)
     }
 
     private func dismiss() {

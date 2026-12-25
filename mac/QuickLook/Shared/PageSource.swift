@@ -37,6 +37,12 @@ final class PageSource {
     /// 열지 못한 까닭. 보일 문서가 있으면 `nil`이다.
     var reason: String? { if case .notice(let notice) = content { "\(notice.title). \(notice.detail)" } else { nil } }
 
+    /// 그 쪽의 글. 화면을 읽어 주는 기능이 쓴다. 표와 그림의 자리는 빈칸으로 둔다.
+    func text(_ page: Int) -> String {
+        guard case .document(let session) = content else { return "" }
+        return session.paragraphs(onPages: page...page).map { $0.text.replacingOccurrences(of: "\u{FFFC}", with: " ").trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
     /// 쪽의 크기(포인트). 까닭을 적은 쪽은 A4다.
     func size(_ page: Int) -> CGSize { if case .document(let session) = content { session.pageSize(page) } else { CGSize(width: 595, height: 842) } }
 

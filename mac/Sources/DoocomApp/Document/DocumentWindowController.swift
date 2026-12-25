@@ -170,7 +170,9 @@ final class DocumentWindowController: NSWindowController, CommandHost {
 
     func refreshNow() {
         isRefreshing = false
+        let before = state.context
         state = readState()
+        Announcer.say(Self.told(from: before, to: state.context), from: pageView)
         invalidateRestorableState()
         window?.subtitle = !state.engine.editable ? "배포용 문서(읽기 전용)" : [isFileLocked ? "읽기 전용 파일" : nil, state.engine.lock.told].compactMap { $0 }.joined(separator: " · ")
         pageView.handles.selected = state.context.isObjectPicked ? state.context.object?.object : nil
@@ -183,6 +185,18 @@ final class DocumentWindowController: NSWindowController, CommandHost {
             // 개요와 쪽 축소판은 치는 동안 따라오지 않아도 된다.
             perform(#selector(reloadSidebar), with: nil, afterDelay: 0.4)
         }
+    }
+
+    /// 커서가 다른 칸에 들어갔거나, 셀 블록이나 개체를 골랐을 때 할 말. 눈으로는 칠해진 것을 보고 안다.
+    static func told(from old: SelectionContext, to new: SelectionContext) -> String? {
+        guard new != old else { return nil }
+        if new.isObjectPicked { return new.object.map { "\(Dialogs.objectNames[$0.kind] ?? "개체") 고름" } }
+        if let span = new.selected.cells.flatMap(CellSpan.init) {
+            let (first, last) = ("\(span.rows.lowerBound)행 \(span.columns.lowerBound)열", "\(span.rows.upperBound)행 \(span.columns.upperBound)열")
+            return first == last ? "\(first) 고름" : "\(first)부터 \(last)까지 고름"
+        }
+        guard new.table != nil else { return old.table == nil ? nil : "표를 벗어남" }
+        return new.table != old.table || new.cell != old.cell ? (old.table == nil ? "표, " : "") + (new.cellName?.spoken ?? "") : nil
     }
 
     @objc private func reloadSidebar() { workspace.sidebar.reload() }

@@ -119,6 +119,7 @@ final class DialogView: Surface {
         problem.textColor = model.problem == nil ? Palette.text : Palette.danger
         problem.isHidden = text == nil && !spec.staysOpen
         window?.setContentSize(fittingSize)
+        Announcer.say(text, from: self)
     }
 }
 

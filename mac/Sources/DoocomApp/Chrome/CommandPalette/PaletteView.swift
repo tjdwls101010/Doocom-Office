@@ -74,7 +74,19 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         table.reloadData()
         empty.isHidden = !results.isEmpty
         if !results.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false); table.scrollRowToVisible(0) }
+        tellRow(count: true)
     }
+
+    /// 초점은 찾는 칸에 있어, 고른 줄이 바뀐 것은 말하지 않으면 모른다.
+    private func tellRow(count: Bool = false) {
+        guard results.indices.contains(table.selectedRow) else { return Announcer.say(results.isEmpty ? empty.stringValue : nil, from: self) }
+        Announcer.say((count ? "\(results.count)개, " : "") + spoken(results[table.selectedRow]), from: self)
+    }
+
+    private func keys(_ command: Command) -> String { host.keymap.shortcuts(of: command.id).prefix(2).map { $0.fullText }.joined(separator: ", ") }
+
+    /// 이름, 쓸 수 없는 까닭, 단축키
+    private func spoken(_ command: Command) -> String { [command.name, command.unavailable(in: host.state), keys(command)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ") }
 
     private func key(_ selector: Selector) -> Bool {
         switch selector {
@@ -92,6 +104,7 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         let row = (table.selectedRow + by + results.count) % results.count
         table.selectRowIndexes([row], byExtendingSelection: false)
         table.scrollRowToVisible(row)
+        tellRow()
     }
 
     @objc private func clicked() { run(table.clickedRow) }
@@ -99,7 +112,10 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     /// 지금 쓸 수 없는 것은 실행하지 않는다. 이유는 이미 그 줄에 보인다.
     private func run(_ index: Int) {
         guard results.indices.contains(index) else { return }
-        guard results[index].unavailable(in: host.state) == nil else { return NSSound.beep() }
+        guard results[index].unavailable(in: host.state) == nil else {
+            tellRow()
+            return NSSound.beep()
+        }
         // 먼저 닫아야 초점이 본문으로 돌아가고, 기능이 본문에서 실행된다.
         close()
         host.perform(results[index].id)
@@ -118,10 +134,10 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         let place = Label(command.menu.path, Typeface.label, Palette.secondaryText)
         let note = reason.map { [Label($0, Typeface.label, Palette.secondaryText)] } ?? []
         note.first?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let keys = host.keymap.shortcuts(of: command.id).prefix(2).map { $0.fullText }.joined(separator: ", ")
+        let keys = keys(command)
         let line = row([icon, name, place, spacer()] + note + (keys.isEmpty ? [] : [Label(keys, Typeface.body, Palette.secondaryText)]), spacing: 10)
         line.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 18)
-        line.setAccessibilityLabel([command.name, reason, keys].compactMap { $0 }.joined(separator: ", "))
+        line.setAccessibilityLabel(spoken(command))
         return line
     }
 }

@@ -184,7 +184,13 @@ final class FindPane: NSView {
         counted = source?.selected
         mark(found.here)
         name()
+        // 치는 동안 글자마다 말하면 친 글자를 읽는 소리를 끊는다. 손이 쉬면 한 번 말한다.
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(tellCount), object: nil)
+        if !query.text.isEmpty { perform(#selector(tellCount), with: nil, afterDelay: 0.6, inModes: [.common]) }
     }
+
+    /// 몇 곳이고 지금이 몇 번째인지. 숨어 있는 동안 문서가 바뀌어 다시 센 것은 말하지 않는다.
+    @objc func tellCount() { if !isHiddenOrHasHiddenAncestor { Announcer.say(count.stringValue, from: self) } }
 
     /// 커서의 다음이나 이전 것으로 간다. 끝에 닿으면 처음으로 돌아간다. 다른 장을 보는 동안에는 찾은 곳들이 낡았을 수 있어 늘 지금 문서에서 다시 찾는다.
     func step(_ by: Int) {

@@ -67,7 +67,7 @@ extension Dialogs {
     ) }
 
     /// 엔진이 개체의 종류를 부르는 말과 화면의 말
-    private static let objectNames = [
+    static let objectNames = [
         "table": "표", "picture": "그림", "text_box": "글상자", "line": "선", "rectangle": "사각형", "ellipse": "타원", "arc": "호", "polygon": "다각형", "curve": "곡선", "connector": "연결선",
         "group": "묶은 개체", "embedded": "차트·OLE", "equation": "수식", "note": "각주·미주", "header_footer": "머리말·꼬리말", "form": "양식 개체", "field": "필드", "bookmark": "책갈피", "unknown": "그 밖의 개체",
     ]

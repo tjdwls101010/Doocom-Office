@@ -131,7 +131,10 @@ public final class FontList: NSView, NSTableViewDataSource, NSTableViewDelegate 
         shown = text.isEmpty ? families : families.filter { $0.name.replacing(" ", with: "").localizedCaseInsensitiveContains(text) }
         table.reloadData()
         if !shown.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false) }
+        Announcer.say(shown.isEmpty ? "찾는 글꼴이 없습니다" : "\(shown.count)개, \(spoken(table.selectedRow))", from: self)
     }
+
+    private func spoken(_ row: Int) -> String { shown.indices.contains(row) ? shown[row].name + (shown[row].isInstalled ? "" : ", 이 Mac에 없음") : "" }
 
     private func key(_ selector: Selector) -> Bool {
         switch selector {
@@ -148,6 +151,7 @@ public final class FontList: NSView, NSTableViewDataSource, NSTableViewDelegate 
         let row = min(max(table.selectedRow + by, 0), shown.count - 1)
         table.selectRowIndexes([row], byExtendingSelection: false)
         table.scrollRowToVisible(row)
+        Announcer.say(spoken(row), from: self)
     }
 
     @objc private func pick() { if shown.indices.contains(table.selectedRow) { choose(shown[table.selectedRow].name) } }

@@ -17,7 +17,7 @@ final class StatusBarView: Surface {
     /// 보이는 것들의 자리. 누를 곳과 도움말과 화면을 읽어 주는 기능이 함께 쓴다.
     private var places: [(item: Item, rect: CGRect)] = []
     private var pressed: Item?
-    private var elements: [StatusItem] = []
+    private let parts = SpokenParts()
     private let host: CommandHost
     private var state = DocumentState()
     private(set) var message: (text: String, isUrgent: Bool)?
@@ -67,9 +67,12 @@ final class StatusBarView: Surface {
         percent.setAccessibilityValue(zoomText)
         // 막대의 값은 비율의 로그라 그대로 읽으면 뜻이 없다.
         slider.setAccessibilityValueDescription(zoomText)
-        setAccessibilityValue(shown.map(text).joined(separator: ", "))
+        tellValue()
         arrange()
     }
+
+    /// 지금 알림도 값에 넣는다. 알리는 순간을 놓쳤어도 상태줄에 가면 읽을 수 있다.
+    private func tellValue() { setAccessibilityValue((shown.map(text) + [message?.text].compactMap { $0 }).joined(separator: ", ")) }
 
     /// 보이는 것들의 자리를 다시 잡는다.
     private func arrange() {
@@ -110,9 +113,10 @@ final class StatusBarView: Surface {
     override func resetCursorRects() { for own in places where own.item.command != nil { addCursorRect(own.rect, cursor: .pointingHand) } }
 
     override func accessibilityChildren() -> [Any]? {
-        let own = places.filter { $0.item.command != nil }
-        elements = own.map { place in StatusItem(label: "\(text(place.item)), \(place.item.help ?? "")", rect: place.rect, in: self) { [host] in place.item.command.map(host.perform) } }
-        return elements + (super.accessibilityChildren() ?? [])
+        let own = places.filter { $0.item.command != nil }.map { place in
+            SpokenParts.Part("\(text(place.item)), \(place.item.help ?? "")", .button, isChosen: false, frame: place.rect) { [host] in place.item.command.map(host.perform) }
+        }
+        return parts.elements(of: self, own) + (super.accessibilityChildren() ?? [])
     }
 
     private var fontsTitle: String? { state.missingFonts.isEmpty ? nil : "대체 글꼴 \(state.missingFonts.count)" }
@@ -134,9 +138,8 @@ final class StatusBarView: Surface {
         message = text.map { ($0, isUrgent) }
         explainCut()
         arrange()
-        if let text {
-            NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
-        }
+        Announcer.say(text, from: self)
+        tellValue()
         needsDisplay = true
     }
 
@@ -210,26 +213,5 @@ final class StatusBarView: Surface {
         }
         let zoom = NSAttributedString(string: zoomText, attributes: [.font: Typeface.digits, .foregroundColor: Palette.secondaryText])
         zoom.draw(at: NSPoint(x: percent.frame.midX - zoom.size().width / 2, y: 6))
-    }
-}
-
-/// 상태줄에서 누를 수 있는 글 하나
-private final class StatusItem: NSAccessibilityElement {
-    private let act: @MainActor () -> Void
-
-    @MainActor
-    init(label: String, rect: CGRect, in view: NSView, act: @escaping @MainActor () -> Void) {
-        self.act = act
-        super.init()
-        setAccessibilityParent(view)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(label)
-        setAccessibilityFrameInParentSpace(rect)
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        let act = act
-        MainActor.assumeIsolated { act() }
-        return true
     }
 }
