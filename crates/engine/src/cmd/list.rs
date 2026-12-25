@@ -130,7 +130,7 @@ impl Command for AddNumber {
         let known = above.filter(|_| !fresh && self.restart != Some(true));
         if known.is_none() && self.restart == Some(false) {
             return Err(CommandError::Refused(format!(
-                "{}의 앞 문단에 번호가 없어 이어 매길 수 없다. `restart`를 적지 않으면 새로 시작한다",
+                "{}: 앞 문단에 번호가 없어 이어 매길 수 없다. `restart`를 적지 않으면 새로 시작한다",
                 self.from
             )));
         }

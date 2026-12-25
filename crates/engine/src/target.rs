@@ -25,12 +25,12 @@ impl Context<'_> {
         let (whole_from, whole_to) = (self.locate(from, |_| 0)?, self.locate(to, |length| length)?);
         if !whole_from.path.same_list(&whole_to.path) {
             return Err(CommandError::Refused(
-                "구역이나 표의 칸을 넘는 범위는 쓸 수 없다. 구역마다, 칸마다 따로 부른다".into(),
+                "구역이나 표의 칸을 넘는 범위는 쓸 수 없다. 구역마다, 칸마다 따로 한다".into(),
             ));
         }
         if whole_from > whole_to {
             return Err(CommandError::Refused(format!(
-                "범위의 처음 {from}이 끝 {to}보다 뒤에 있다"
+                "범위의 처음이 끝보다 뒤에 있다(처음 {from}, 끝 {to})"
             )));
         }
         let from = self.resolve(from, Side::After, |_| 0)?;
@@ -40,7 +40,7 @@ impl Context<'_> {
         }
         if !from.path.same_list(&to.path) {
             return Err(CommandError::Refused(
-                "구역이나 표의 칸을 넘는 범위는 쓸 수 없다. 구역마다, 칸마다 따로 부른다".into(),
+                "구역이나 표의 칸을 넘는 범위는 쓸 수 없다. 구역마다, 칸마다 따로 한다".into(),
             ));
         }
         Ok(from..to)
@@ -150,7 +150,7 @@ impl Context<'_> {
         let table = control.table.as_deref().filter(|_| is_cell(a) && is_cell(b));
         let Some(block) = table.and_then(|table| table.block_of(a, b)) else {
             return Err(CommandError::Refused(format!(
-                "{from}과 {to}는 한 표의 칸이 아니라 함께 고를 수 없다. 따로 부른다"
+                "한 표의 칸이 아니라 함께 고를 수 없다({from}, {to}). 따로 한다"
             )));
         };
         Ok(Some(paragraphs_of(&owner, control, block)))

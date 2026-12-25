@@ -2,11 +2,11 @@ import CDoocom
 import CoreGraphics
 import Foundation
 
-/// 엔진이 말한 실패의 이유. 그대로 사용자에게 보여 줄 수 있는 문장이다.
+/// 엔진이 말한 실패의 이유. 사용자에게는 `localizedDescription`을 보인다.
 public struct EngineError: LocalizedError {
     public let reason: String
     public init(reason: String) { self.reason = reason }
-    public var errorDescription: String? { reason }
+    public var errorDescription: String? { Wording.forPeople(reason) }
 }
 
 /// 암호를 받아 다시 열면 열릴 수 있다.

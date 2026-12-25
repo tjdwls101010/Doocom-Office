@@ -148,13 +148,13 @@ impl Command for FromText {
             if index > first && start > 0 {
                 let address = Address::of(&context.draft.document, &path);
                 return Err(CommandError::Refused(format!(
-                    "{address}에서 구역이나 단이 새로 시작해 한 표로 만들 수 없다. 그 앞과 뒤를 따로 바꾼다"
+                    "{address}: 여기서 구역이나 단이 새로 시작해 한 표로 만들 수 없다. 그 앞과 뒤를 따로 바꾼다"
                 )));
             }
             if crosses_field(own) {
                 let address = Address::of(&context.draft.document, &path);
                 return Err(CommandError::Refused(format!(
-                    "{address}에 누름틀이나 형광펜처럼 시작과 끝이 있는 것이 있어 칸으로 나눌 수 없다"
+                    "{address}: 여기에 누름틀이나 형광펜처럼 시작과 끝이 있는 것이 있어 칸으로 나눌 수 없다"
                 )));
             }
             settings = if index == first { start } else { settings };

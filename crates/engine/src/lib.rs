@@ -21,6 +21,7 @@ mod names;
 mod new_document;
 mod picked;
 mod queries;
+mod quote;
 mod recovery;
 mod registry;
 mod report;

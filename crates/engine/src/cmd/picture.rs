@@ -13,6 +13,7 @@ use crate::{
     registry::{Command, CommandError, Context},
     target::{bad_object, room},
 };
+use crate::{files::unread, quote::quoted};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -63,8 +64,13 @@ impl Command for Insert {
         let at = context.resolve(&self.at, Side::After, |length| length)?;
         let at = context.draft.open(at);
         let bytes = match (&self.file, &self.data) {
-            (Some(file), None) => std::fs::read(file)
-                .map_err(|error| CommandError::Refused(format!("그림 {}을 읽지 못했다: {error}", file.display())))?,
+            (Some(file), None) => std::fs::read(file).map_err(|error| {
+                CommandError::Refused(format!(
+                    "그림 {}을 읽지 못했다: {}",
+                    quoted(file.display()),
+                    unread(&error)
+                ))
+            })?,
             (None, Some(data)) => STANDARD
                 .decode(data)
                 .map_err(|error| CommandError::BadParams(format!("`data`가 base64가 아니다: {error}")))?,

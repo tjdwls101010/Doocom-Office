@@ -3,6 +3,7 @@
 //! 같은 폴더의 임시 파일에 다 쓰고 확인한 뒤에만 자리를 맞바꾼다. 우리 잠금을 모르는 다른 편집기가 확인과 교체 사이에 저장할 수 있으므로, 밀려난 파일까지 확인하고 예상과 다르면 지우지 않고 남긴다.
 
 use crate::files::revision;
+use crate::quote::quoted;
 use rustix::{
     fs::{CWD, RenameFlags, renameat_with},
     io::Errno,
@@ -21,18 +22,20 @@ use thiserror::Error;
 pub enum SaveError {
     #[error("{}", explain(.0))]
     Io(#[from] io::Error),
-    #[error("{0}이 이미 있다")]
+    #[error("{}이 이미 있다", quoted(.0.display()))]
     AlreadyExists(PathBuf),
-    #[error("{0}을 연 뒤에 다른 프로그램이 그 파일을 바꿨다. 덮어쓰지 않았다")]
+    #[error("{}을 연 뒤에 다른 프로그램이 그 파일을 바꿨다. 덮어쓰지 않았다", quoted(.0.display()))]
     ChangedOutside(PathBuf),
     /// 우리 문서는 저장됐고, 그사이 다른 프로그램이 저장한 내용은 `kept`에 있다.
     #[error(
-        "저장하는 순간에 다른 프로그램도 {path}을 바꿨다. 이 문서는 저장됐고, 그 프로그램이 저장한 내용은 {kept}에 남겼다"
+        "저장하는 순간에 다른 프로그램도 {}을 바꿨다. 이 문서는 저장됐고, 그 프로그램이 저장한 내용은 {}에 남겼다",
+        quoted(path.display()),
+        quoted(kept.display())
     )]
     ChangedDuringSave { path: PathBuf, kept: PathBuf },
-    #[error("{0}은 읽기 전용이다. 다른 이름으로 저장하거나 Finder의 정보 창에서 권한을 바꾼다")]
+    #[error("{}은 읽기 전용이다. 다른 이름으로 저장하거나 Finder의 정보 창에서 권한을 바꾼다", quoted(.0.display()))]
     ReadOnly(PathBuf),
-    #[error("다른 창이나 명령이 {0}을 저장하고 있다")]
+    #[error("다른 창이나 명령이 {}을 저장하고 있다", quoted(.0.display()))]
     Busy(PathBuf),
     #[error("저장하면 잃는 것이 있어 멈췄다: {}", .0.join(", "))]
     WouldLose(Vec<String>),

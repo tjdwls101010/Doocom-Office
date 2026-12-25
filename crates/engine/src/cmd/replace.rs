@@ -1,6 +1,7 @@
 //! 찾아 바꾸기
 
 use super::text::insert;
+use crate::quote::quoted;
 use crate::{
     address::Address,
     format::char::CharFormat,
@@ -51,8 +52,8 @@ impl Command for Replace {
         )?;
         if hits.is_empty() {
             return Err(CommandError::Refused(format!(
-                "`{}`에 맞는 곳이 없다. 띄어쓰기와 `match_case`, `whole_word`, 모양 조건을 확인한다",
-                self.find.text
+                "{}에 맞는 곳이 없다. 띄어쓰기와 `match_case`, `whole_word`, 모양 조건을 확인한다",
+                quoted(&self.find.text)
             )));
         }
         let mut last = None;

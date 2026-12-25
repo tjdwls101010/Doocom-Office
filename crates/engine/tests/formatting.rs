@@ -476,7 +476,10 @@ fn 스타일을_만들고_입힌다() {
     for (params, expected) in [
         (json!({ "name": "제목" }), "이미 있다"),
         (json!({ "name": " 제목" }), "빈칸"),
-        (json!({ "name": "가", "base": "없는 것" }), "있는 스타일: 바탕글, 제목"),
+        (
+            json!({ "name": "가", "base": "없는 것" }),
+            "있는 스타일: `바탕글`, `제목`",
+        ),
     ] {
         let error = session.run("style.create", params).unwrap_err().to_string();
         assert!(error.contains(expected), "{error}");

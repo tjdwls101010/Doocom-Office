@@ -46,7 +46,7 @@ impl Session {
 
 /// 연 파일 `file`이 구조 규칙을 지키는가. 문서가 아니라 디스크의 바이트를 본다.
 pub fn check(session: &Session, file: &Path, view: &View) -> Result<Value, CommandError> {
-    let refused = |reason: String| CommandError::Refused(format!("{}: {reason}", file.display()));
+    let refused = |reason: String| CommandError::Refused(format!("{}: {reason}", crate::quote::quoted(file.display())));
     let bytes = std::fs::read(file).map_err(|error| refused(format!("읽지 못했다: {error}")))?;
     if files::revision(&bytes) != session.revision() {
         return Err(refused("여는 동안 파일이 바뀌었다. 다시 한다".into()));

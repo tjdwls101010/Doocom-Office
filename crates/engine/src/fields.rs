@@ -2,6 +2,7 @@
 //!
 //! 필드에는 문서를 다시 열어도 같은 번호가 없다. 한글처럼 이름과, 같은 이름 가운데 몇 번째인지(순번)로 부른다. 이름이 없는 것은 자리로 부른다.
 
+use crate::quote::quoted;
 use crate::{
     address::Address,
     format::names::LinkKind,
@@ -399,7 +400,7 @@ impl FieldRef {
             (Some(at), _) => at.to_string(),
             (None, name) => {
                 let number = self.number.map_or(1, NonZeroUsize::get);
-                format!("필드 `{}` {number}번", name.as_deref().unwrap_or_default())
+                format!("필드 {} {number}번", quoted(name.as_deref().unwrap_or_default()))
             }
         }
     }
@@ -467,8 +468,8 @@ impl Context<'_> {
         for own in every.iter().filter(|own| !own.name.is_empty() && own.number == 1) {
             let count = every.iter().filter(|other| other.name == own.name).count();
             names.push(match count {
-                1 => own.name.clone(),
-                _ => format!("{}({count}개)", own.name),
+                1 => quoted(&own.name),
+                _ => format!("{}({count}개)", quoted(&own.name)),
             });
         }
         let known = match names.len() {

@@ -218,7 +218,7 @@ fn body(context: &Context<'_>, address: &Address, what: &str) -> Result<Position
         true => Ok(at),
         false => Err(CommandError::BadAddress {
             address: address.to_string(),
-            reason: format!("표의 칸이나 글상자 안에서는 {what} 수 없다. 본문의 문단을 가리킨다"),
+            reason: format!("표의 칸이나 글상자 안에서는 {what} 수 없다. 본문의 문단에서만 된다"),
         }),
     }
 }
