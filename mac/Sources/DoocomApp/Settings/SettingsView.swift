@@ -47,25 +47,20 @@ final class SettingsView: Surface {
     private static func makeGeneral(_ preferences: Preferences) -> NSView {
         let layouts = PickGrid("화면 구성", columns: 2, cell: CGSize(width: 246, height: 148), gap: 16, [
             .init(value: ChromeLayout.ribbon.rawValue, name: "리본") { LayoutPicture.draw(.ribbon, in: $0, $1) }, .init(value: ChromeLayout.compact.rawValue, name: "간결") { LayoutPicture.draw(.compact, in: $0, $1) },
-        ]) { value in
-            guard let layout = ChromeLayout(rawValue: value) else { return }
-            preferences.view.layout = layout
-            // 간결 구성에는 리본이 없으니 서식을 바꿀 곳을 함께 연다.
-            if layout == .compact { preferences.view.inspector = true }
-        }
+        ]) { value in ChromeLayout(rawValue: value).map { preferences.view.layout = $0 } }
         layouts.show(preferences.view.layout.rawValue)
         let format = ChoiceField("새 문서의 형식", [.init("hwpx", "HWPX (권장)"), .init("hwp", "HWP")]) { preferences.newDocumentFormat = $0 }
         format.show(preferences.newDocumentFormat)
         let ruler = CheckBox("눈금자 보이기") { preferences.view.ruler = $0 }
         ruler.show(preferences.view.ruler)
-        let spelling = CheckBox("맞춤법이 틀린 낱말에 밑줄 긋기") { preferences.view.spelling = $0 }
-        spelling.show(preferences.view.spelling)
+        let spelling = CheckBox("맞춤법이 틀린 낱말에 밑줄 긋기") { preferences.spelling = $0 }
+        spelling.show(preferences.spelling)
         let note = Label("연 문서는 원래 형식 그대로 저장합니다. 이 설정은 새로 만드는 문서에만 쓰입니다.", Typeface.label, Palette.secondaryText)
         let stack = column([
-            Label("화면 구성", Typeface.strong), layouts, Label("리본은 기능을 늘 펼쳐 두고, 간결은 오른쪽 속성 패널과 ⌘K로 씁니다.", Typeface.label, Palette.secondaryText),
-            Label("보이기", Typeface.strong), ruler, spelling, Label("새 문서", Typeface.strong), row([Label("형식", Typeface.body, Palette.secondaryText), format]), note,
+            Label("화면 구성", Typeface.strong), layouts, Label("리본은 기능을 늘 펼쳐 두고, 간결은 오른쪽 속성 패널과 ⌘K로 씁니다.", Typeface.label, Palette.secondaryText), ruler,
+            Label("다음에 여는 창부터 이렇게 열립니다. 열려 있는 창은 보기 메뉴에서 바꿉니다.", Typeface.label, Palette.secondaryText), Label("맞춤법", Typeface.strong), spelling, Label("새 문서", Typeface.strong), row([Label("형식", Typeface.body, Palette.secondaryText), format]), note,
         ])
-        for index in [2, 5] { stack.setCustomSpacing(Space.huge, after: stack.arrangedSubviews[index]) }
+        for index in [4, 6] { stack.setCustomSpacing(Space.huge, after: stack.arrangedSubviews[index]) }
         return stack
     }
 

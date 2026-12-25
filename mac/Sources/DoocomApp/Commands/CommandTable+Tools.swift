@@ -4,7 +4,7 @@ import DesignSystem
 extension CommandTable {
     static let tools: [Command] = [
         Command("tools.spelling.next", "다음 맞춤법 오류", "Next Misspelling", ["맞춤법 검사", "교정"], icon: .symbol("text.badge.checkmark"), .at(.tools, 0), .screen(.nextMisspelling), keys: [.mac("⌘;"), .hancom("F8")]),
-        Command("tools.spelling", "맞춤법 밑줄 보이기", "Check Spelling While Typing", ["맞춤법 도우미", "빨간 줄"], icon: .symbol("underline"), .at(.tools, 0), .screen(.toggleSpelling), check: { $0.view.spelling ? .on : .off }),
+        Command("tools.spelling", "맞춤법 밑줄 보이기", "Check Spelling While Typing", ["맞춤법 도우미", "빨간 줄"], icon: .symbol("underline"), .at(.tools, 0), .screen(.toggleSpelling), check: { $0.spelling ? .on : .off }),
     ]
 
     /// 앱·윈도우·도움말 메뉴

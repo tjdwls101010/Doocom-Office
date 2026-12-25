@@ -50,7 +50,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         window.initialFirstResponder = pageView
         pageView.delegate = self
         pageView.setZoom(preferences.zoom)
-        pageView.spelling.isOn = options.spelling
+        pageView.spelling.isOn = preferences.spelling
         workspace.ruler.onChange = { [weak self] in self?.run($0) }
         workspace.banner.onSave = { [weak self] warning in
             // 단추가 가져간 초점을 먼저 돌려준다. 저장이 실패하거나 취소돼도 이어서 칠 수 있어야 한다.
@@ -61,6 +61,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         workspace.banner.onClose = { [weak self] in self?.returnToDocument() }
         NotificationCenter.default.addObserver(self, selector: #selector(checkFile), name: NSWindow.didBecomeKeyNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: Preferences.changed, object: preferences)
+        NotificationCenter.default.addObserver(self, selector: #selector(shortcutsChanged), name: Preferences.shortcutsChanged, object: preferences)
         pageViewDidChange(contentChanged: true)
         refreshNow()
     }
@@ -89,17 +90,23 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     override var document: AnyObject? { didSet { checkFile() } }
 
     @objc private func preferencesChanged() {
-        recognizer = ShortcutRecognizer(keymap: preferences.keymap)
-        setOptions(preferences.view)
+        pageView.spelling.isOn = preferences.spelling
+        pageView.spelling.schedule(in: pageView)
+        refreshNow()
     }
 
+    @objc private func shortcutsChanged() {
+        recognizer = ShortcutRecognizer(keymap: preferences.keymap)
+        // 단추의 도움말이 단축키를 말한다.
+        refreshNow()
+    }
+
+    /// 이 창의 모습을 바꾼다. 다른 창은 그대로이고, 다음에 여는 창이 따른다.
     func setOptions(_ options: ViewOptions) {
         guard options != self.options else { return }
         let layoutChanged = options.layout != self.options.layout
+        preferences.view.take(options, from: self.options)
         self.options = options
-        preferences.view = options
-        pageView.spelling.isOn = options.spelling
-        pageView.spelling.schedule(in: pageView)
         if layoutChanged { installToolbar() }
         refreshNow()
     }
@@ -113,7 +120,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         DispatchQueue.main.async { [weak self] in self?.refreshNow() }
     }
 
-    private func readState() -> DocumentState { DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom) }
+    private func readState() -> DocumentState { DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, spelling: preferences.spelling) }
 
     /// 화면은 다음 차례에 고치므로, 방금 한 일까지 말하려면 새로 읽는다.
     var stateNow: DocumentState { readState() }

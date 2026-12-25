@@ -137,6 +137,49 @@ struct WindowTests {
         #expect(controller.keymap.command(for: "⌃⌥M") == "view.compact")
     }
 
+    @Test("한 창의 판과 배율과 구성은 다른 창을 바꾸지 않고, 다음에 여는 창이 따른다")
+    func viewsAreOwn() throws {
+        let open = { DocumentWindowController(session: try EngineSession(opening: fixture("typing.hwpx")), preferences: self.controller.preferences) }
+        let other = try open()
+        let before = (other.state.view, other.pageView.zoom)
+        controller.perform("view.sidebar")
+        controller.perform("view.compact")
+        controller.perform("view.ruler")
+        controller.pageView.setZoom(2)
+        controller.refreshNow()
+        other.refreshNow()
+        #expect(other.state.view == before.0 && other.pageView.zoom == before.1)
+        let next = try open()
+        #expect(!next.state.view.sidebar && next.state.view.layout == .compact && !next.state.view.ruler && next.pageView.zoom == 2)
+        // 다른 창에서 하나를 바꿔도 나머지는 마지막에 바꾼 것이 남는다.
+        other.perform("view.ribbon.open")
+        let last = try open()
+        #expect(!last.state.view.ribbonOpen && !last.state.view.sidebar && last.state.view.layout == .compact)
+    }
+
+    @Test("맞춤법 밑줄과 단축키는 앱의 것이라 열린 창이 모두 바로 따른다")
+    func sharedSettings() throws {
+        let other = DocumentWindowController(session: try EngineSession(opening: fixture("typing.hwpx")), preferences: controller.preferences)
+        controller.perform("tools.spelling")
+        #expect(!other.pageView.spelling.isOn && !other.state.spelling)
+        controller.preferences.shortcuts = ["view.compact": ["⌃⌥M"]]
+        #expect(other.keymap.command(for: "⌃⌥M") == "view.compact")
+        #expect(!other.pageView.spelling.isOn)
+    }
+
+    @Test("속성 패널의 열림은 구성마다 따로 기억한다")
+    func inspectors() throws {
+        #expect(!controller.state.view.inspector)
+        controller.perform("view.compact")
+        #expect(controller.state.view.inspector)
+        controller.perform("view.inspector")
+        controller.perform("view.ribbon")
+        controller.perform("view.inspector")
+        #expect(controller.state.view.inspector)
+        controller.perform("view.compact")
+        #expect(!controller.state.view.inspector)
+    }
+
     @Test("상태줄은 줄과 칸을 엔진이 말한 대로 보인다")
     func place() throws {
         try session.select(from: "s1/p3@2", to: "s1/p3@2")

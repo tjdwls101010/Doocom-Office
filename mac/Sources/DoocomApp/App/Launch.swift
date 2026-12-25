@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     init(preferences: Preferences) {
         self.preferences = preferences
         super.init()
-        NotificationCenter.default.addObserver(self, selector: #selector(installMenu), name: Preferences.changed, object: preferences)
+        NotificationCenter.default.addObserver(self, selector: #selector(installMenu), name: Preferences.shortcutsChanged, object: preferences)
     }
 
     /// 단축키가 바뀌면 메뉴도 다시 만든다.

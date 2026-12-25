@@ -78,6 +78,36 @@ struct AppWindowTests {
         #expect(second.keymap.command(for: "⌘P") == "char.shape")
     }
 
+    @Test("구성을 가리지 않던 때의 속성 패널은 그때 쓰던 구성의 것이 된다", arguments: [("ribbon", true, [ChromeLayout.ribbon, .compact]), ("ribbon", false, [.compact]), ("compact", true, [.compact]), ("compact", false, [])])
+    func oldInspector(layout: String, wasOpen: Bool, open: [ChromeLayout]) throws {
+        let name = "doocom-test-\(UUID().uuidString)"
+        let store = try #require(UserDefaults(suiteName: name))
+        defer { store.removePersistentDomain(forName: name) }
+        store.set(layout, forKey: "layout")
+        store.set(wasOpen, forKey: "inspector")
+        let first = Preferences(store: store)
+        #expect(first.view.inspectors == Set(open))
+        // 새로 적은 것이 옛 값보다 먼저다.
+        first.view.inspectors = [.ribbon]
+        #expect(Preferences(store: store).view.inspectors == [.ribbon])
+    }
+
+    @Test("배율이나 판을 바꿔도 메뉴를 다시 만들지 않고, 단축키를 바꾸면 만든다")
+    func notices() async throws {
+        let preferences = Preferences(store: nil)
+        var told: [Notification.Name] = []
+        let names = [Preferences.changed, Preferences.shortcutsChanged]
+        let watches = names.map { name in NotificationCenter.default.addObserver(forName: name, object: preferences, queue: nil) { _ in MainActor.assumeIsolated { told.append(name) } } }
+        defer { watches.forEach(NotificationCenter.default.removeObserver) }
+        preferences.zoom = 2
+        preferences.view.sidebar.toggle()
+        preferences.newDocumentFormat = "hwp"
+        #expect(told.isEmpty)
+        preferences.shortcuts = ["file.print": []]
+        preferences.spelling.toggle()
+        #expect(told == [Preferences.shortcutsChanged, Preferences.changed])
+    }
+
     @Test("누른 키를 그대로 단축키로 받는다")
     func recording() throws {
         let recorder = ShortcutRecorder()

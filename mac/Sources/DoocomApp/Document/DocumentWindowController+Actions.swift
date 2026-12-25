@@ -25,16 +25,11 @@ extension DocumentWindowController {
         case .findPrevious: workspace.sidebar.find.step(-1)
         case .commandPalette: if workspace.isPaletteOpen { workspace.closePalette() } else { workspace.openPalette(host: self) }
         case .toggleRibbon: change { $0.ribbonOpen.toggle() }
-        case .setLayout(let layout):
-            change {
-                $0.layout = layout
-                // 간결 구성에는 리본이 없으니 서식을 바꿀 곳을 함께 연다.
-                if layout == .compact { $0.inspector = true }
-            }
+        case .setLayout(let layout): change { $0.layout = layout }
         case .toggleSidebar: toggle(\.sidebar, isShown: state.panels.sidebar, .sidebar)
         case .toggleInspector: toggle(\.inspector, isShown: state.panels.inspector, .inspector)
         case .toggleRuler: change { $0.ruler.toggle() }
-        case .toggleSpelling: change { $0.spelling.toggle() }
+        case .toggleSpelling: preferences.spelling.toggle()
         case .zoomIn: pageView.zoomStep(1)
         case .zoomOut: pageView.zoomStep(-1)
         case .zoomActual: pageView.setZoom(1)
