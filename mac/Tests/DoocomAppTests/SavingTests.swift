@@ -238,7 +238,7 @@ struct SavingTests {
         document.close()
     }
 
-    @Test(arguments: [("보고서_v1.2.hwpx", "보고서_v1.2"), ("2026:12:25 회의.hwpx", "2026/12/25 회의"), ("계획.hwpx.hwpx", "계획.hwpx")]) func 내보낼_이름에서_확장자만_뗀다(file: String, name: String) throws {
+    @Test(arguments: [("보고서_v1.2.hwpx", "보고서_v1.2"), ("2026:12:25 회의.hwpx", "2026/12/25 회의"), ("계획.hwpx.hwpx", "계획.hwpx"), ("보고서_v1.2", "보고서_v1.2")]) func 내보낼_이름에서_확장자만_뗀다(file: String, name: String) throws {
         let url = try temporaryFolder().appending(path: file)
         try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: url)
         // Finder에서 확장자를 숨긴 파일이면 창의 제목에 확장자가 없다.

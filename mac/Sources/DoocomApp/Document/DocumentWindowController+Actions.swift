@@ -132,8 +132,9 @@ extension DocumentWindowController {
     /// 창의 제목은 Finder가 확장자를 숨긴 파일이면 이미 확장자가 없다. 거기서 한 번 더 떼면 "보고서_v1.2"가 "보고서_v1"이 된다. 저장한 적 없는 문서의 이름에도 뗄 확장자가 없다.
     var exportName: String {
         guard let file = (document as? NSDocument)?.fileURL else { return (document as? NSDocument)?.displayName ?? window?.title ?? "문서" }
-        // 디스크 이름의 `:`은 화면에서 `/`다.
-        return file.deletingPathExtension().lastPathComponent.replacing(":", with: "/")
+        // 확장자 없이 받은 한글 문서도 열린다. 우리가 아는 확장자만 뗀다. 디스크 이름의 `:`은 화면에서 `/`다.
+        let isKnown = ["hwp", "hwpx"].contains(file.pathExtension.lowercased())
+        return (isKnown ? file.deletingPathExtension() : file).lastPathComponent.replacing(":", with: "/")
     }
 
     /// `kind`는 만들 파일의 확장자다.
