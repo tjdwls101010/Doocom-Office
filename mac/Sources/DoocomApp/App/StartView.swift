@@ -26,6 +26,7 @@ final class StartView: Surface {
     init(recents: [Recent]) {
         self.recents = recents
         super.init(Palette.panel)
+        registerForDraggedTypes([.fileURL])
         setFrameSize(NSSize(width: 760, height: 520))
         let brand = Brand.current
         let side = Surface(Palette.chrome)
@@ -57,6 +58,9 @@ final class StartView: Surface {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { DocumentDrop.files(sender.draggingPasteboard).isEmpty ? [] : .copy }
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { DocumentDrop.take(DocumentDrop.files(sender.draggingPasteboard)) }
 }
 
 /// 새 문서 하나를 뜻하는 작은 종이

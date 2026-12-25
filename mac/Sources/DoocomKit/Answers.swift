@@ -42,6 +42,14 @@ public struct Paper: Decodable, Equatable, Sendable {
     }
 }
 
+/// 글자 사이의 한 자리와, 커서가 거기 서면 놓일 곳
+public struct TextGap: Decodable, Equatable, Sendable {
+    public let at: String
+    private let page: Int
+    private let x, y, height: Double
+    public var place: PagePlace { PagePlace(page: page, rect: CGRect(x: x, y: y, width: 0, height: height)) }
+}
+
 /// 커서가 든 단이나 칸의 왼쪽 끝과 너비(포인트). 문단의 여백과 탭은 여기서 잰다.
 public struct TextColumn: Decodable, Equatable, Sendable {
     public let left, width: Double

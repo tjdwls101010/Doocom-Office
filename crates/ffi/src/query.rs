@@ -80,6 +80,17 @@ fn ask(session: &mut Session, name: &str, params: Value) -> Result<Value, String
                 own.y * 100.0
             )))
         }
+        "gap" => {
+            let own: Spot = read(params)?;
+            Ok(gap(session, &own))
+        }
+        "outside" => {
+            let own: Outside = read(params)?;
+            let place = |own: &Address| position(session, own);
+            let (at, from, to) = (place(&own.at)?, place(&own.from)?, place(&own.to)?);
+            // 두 끝에 놓으면 제자리라 안으로 본다. 범위 안의 표에 든 자리도 안이다.
+            Ok(json!(at < from || at > to))
+        }
         "under" => {
             let own: Spot = read(params)?;
             Ok(json!(session.under(own.page, own.x * 100.0, own.y * 100.0)))
@@ -182,6 +193,14 @@ struct Over {
     y: f64,
 }
 
+/// 한 자리와 범위
+#[derive(Deserialize)]
+struct Outside {
+    at: Address,
+    from: Address,
+    to: Address,
+}
+
 #[derive(Deserialize)]
 struct Shown {
     pages: (usize, usize),
@@ -206,6 +225,21 @@ fn paper(session: &mut Session, params: &Paper) -> Result<Value, String> {
         },
         "gutter": points(beside.0), "mirrored": mirrored,
     }))
+}
+
+/// 점에서 가장 가까운 글자 사이. 커서는 옮기지 않는다.
+fn gap(session: &mut Session, own: &Spot) -> Value {
+    let pages = session.active_pages();
+    let Some(spot) = pages.hit(own.page, own.x * 100.0, own.y * 100.0) else {
+        return Value::Null;
+    };
+    let Some(caret) = pages.caret(&spot) else {
+        return Value::Null;
+    };
+    json!({
+        "at": Address::at(session.document(), &spot.position), "page": caret.page,
+        "x": caret.x / 100.0, "y": caret.top / 100.0, "height": caret.height / 100.0,
+    })
 }
 
 fn repeated(session: &mut Session, params: &Paper) -> Value {

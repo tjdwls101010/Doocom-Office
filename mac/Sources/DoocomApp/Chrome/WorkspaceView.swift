@@ -63,8 +63,14 @@ final class WorkspaceView: NSView {
         }
         banner.onResize = { [weak self] in self?.needsLayout = true }
         status.onZoom = { [weak self] in self?.setZoom($0) }
+        registerForDraggedTypes([.fileURL])
         update(host.state)
     }
+
+    // MARK: 문서를 놓아 열기. 본문에 놓은 것은 본문이 받는다.
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { DocumentDrop.files(sender.draggingPasteboard).isEmpty ? [] : .copy }
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { DocumentDrop.take(DocumentDrop.files(sender.draggingPasteboard)) }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
