@@ -137,12 +137,16 @@ extension DocumentWindowController {
         return (isKnown ? file.deletingPathExtension() : file).lastPathComponent.replacing(":", with: "/")
     }
 
+    /// 암호가 걸렸거나 걸릴 문서를 내보내기 전에 할 말. 다 쓴 뒤에 말하면 암호 없는 파일이 이미 있다.
+    var lockWarning: String? { session.summary?.protection == "password" ? "이 형식에는 암호가 걸리지 않습니다. 만든 파일은 암호 없이 열립니다." : nil }
+
     /// `kind`는 만들 파일의 확장자다.
     private func export(_ kind: String) {
         guard let window else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: kind)].compactMap { $0 }
         panel.nameFieldStringValue = "\(exportName).\(kind)"
+        panel.message = lockWarning ?? ""
         panel.beginSheetModal(for: window) { [weak self] answer in
             if answer == .OK, let url = panel.url { self?.export(kind, to: url) }
         }
@@ -165,7 +169,7 @@ extension DocumentWindowController {
     private func exportPNG() {
         guard let window else { return }
         guard session.summary?.protection != "distribution" else { return say("배포용 문서는 그림으로 내보낼 수 없습니다", isUrgent: true) }
-        let export = ImageExport(session: session, name: exportName)
+        let export = ImageExport(session: session, name: exportName, warning: lockWarning)
         let panel = export.panel
         panel.beginSheetModal(for: window) { [weak self] answer in
             guard answer == .OK, let folder = panel.url else { return }

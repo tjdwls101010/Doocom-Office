@@ -17,9 +17,13 @@ final class ImageExport: NSObject, NSOpenSavePanelDelegate {
     let range = NSTextField(string: "")
     let resolution = NSPopUpButton()
 
-    init(session: EngineSession, name: String) {
+    /// 폴더를 고르는 창에 적는 말. `warning`이 있으면 앞에 온다.
+    let message: String
+
+    init(session: EngineSession, name: String, warning: String? = nil) {
         // 창에 보이는 이름의 `/`는 디스크 이름의 `:`이다. 그대로 두면 하위 폴더가 된다.
         (pages, self.name) = (session.printed(), name.replacing("/", with: ":"))
+        message = [warning, "쪽마다 PNG 파일 하나를 만듭니다. 파일을 둘 폴더를 고르세요."].compactMap { $0 }.joined(separator: "\n")
         super.init()
         range.placeholderString = "모두 (예: 1-3, 7)"
         range.setAccessibilityLabel("내보낼 쪽")
@@ -35,7 +39,7 @@ final class ImageExport: NSObject, NSOpenSavePanelDelegate {
     var panel: NSOpenPanel {
         let panel = NSOpenPanel()
         (panel.canChooseFiles, panel.canChooseDirectories, panel.canCreateDirectories) = (false, true, true)
-        panel.message = "쪽마다 PNG 파일 하나를 만듭니다. 파일을 둘 폴더를 고르세요."
+        panel.message = message
         panel.prompt = "내보내기"
         panel.accessoryView = options
         panel.isAccessoryViewDisclosed = true
