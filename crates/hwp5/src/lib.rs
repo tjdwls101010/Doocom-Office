@@ -23,6 +23,7 @@ mod patch;
 mod ranges;
 mod record;
 mod section;
+mod sectors;
 mod setting;
 mod setup;
 mod shape;

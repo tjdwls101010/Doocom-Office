@@ -52,7 +52,7 @@ pub fn rewrite(
     sections: u16,
     limit: &mut usize,
 ) -> Result<Vec<u8>, ReadError> {
-    let records = record::parse(name, original, limit)?;
+    let records = record::parse_info(name, original, limit)?;
     let raw = |tag: u16| -> Vec<&[u8]> {
         let own = records.iter().filter(|record| record.tag == tag);
         own.map(|record| &original[record.data.clone()]).collect()

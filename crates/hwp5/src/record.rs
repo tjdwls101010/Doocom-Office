@@ -85,6 +85,24 @@ pub fn parse(name: &str, bytes: &[u8], limit: &mut usize) -> Result<Vec<Record>,
     Ok(records)
 }
 
+/// 문서 정보의 레코드들. 한글의 태그는 16부터다. 그보다 작은 태그가 나오면 거기서부터는 스트림의 크기를 채운 찌꺼기로, 한글은 읽지 않는다.
+pub fn parse_info(name: &str, bytes: &[u8], limit: &mut usize) -> Result<Vec<Record>, ReadError> {
+    let mut end = 0;
+    while let Some(word) = u32_at(bytes, end).filter(|word| word & 0x3FF >= DOCUMENT_PROPERTIES.into()) {
+        let (head, size) = match (word >> 20) as usize {
+            LONG => (8, u32_at(bytes, end + 4).unwrap_or(0) as usize),
+            size => (4, size),
+        };
+        end = match end.checked_add(head + size) {
+            Some(next) if next < bytes.len() => next,
+            _ => bytes.len(),
+        };
+    }
+    // 찌꺼기 앞에 아무것도 없으면 깨진 것이다.
+    let end = if end == 0 { bytes.len() } else { end };
+    parse(name, &bytes[..end], limit)
+}
+
 /// 이미 한 번 나눈 스트림의 한 부분. 자리는 스트림에서 센다.
 pub fn part(stream: &[u8], range: Range<usize>) -> Vec<Record> {
     let start = range.start;

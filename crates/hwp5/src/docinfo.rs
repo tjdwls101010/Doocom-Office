@@ -41,7 +41,7 @@ pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, Read
     let mut font_counts = vec![];
     let mut binaries = vec![];
     let (mut changes, mut authors) = (vec![], vec![]);
-    for Record { tag, data, .. } in record::parse(name, bytes, limit)? {
+    for Record { tag, data, .. } in record::parse_info(name, bytes, limit)? {
         let data = &bytes[data];
         let short = || ReadError::Damaged(format!("{name}: 레코드 {tag}의 내용이 모자란다"));
         match tag {
@@ -99,7 +99,7 @@ fn noise(properties: &[u8]) -> usize {
 
 /// 암호를 걸거나 풀 때 문서 속성 앞의 난수를 넣거나 뺀다. 이미 그런 꼴이면 `None`이다.
 pub fn with_noise(bytes: &[u8], wanted: bool) -> Result<Option<Vec<u8>>, ReadError> {
-    let records = record::parse("DocInfo", bytes, &mut PIECE_LIMIT.clone())?;
+    let records = record::parse_info("DocInfo", bytes, &mut PIECE_LIMIT.clone())?;
     let first = records.first().filter(|first| first.tag == record::DOCUMENT_PROPERTIES);
     let first = first.ok_or_else(|| ReadError::Damaged("DocInfo가 문서 속성으로 시작하지 않는다".into()))?;
     let data = &bytes[first.data.clone()];

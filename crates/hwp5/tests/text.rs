@@ -3227,3 +3227,66 @@ fn 변경_추적_문서를_고치면_옛_본문의_사본을_빼고_알린다() 
             .exists("/ViewText/Section0")
     );
 }
+
+/// 쓰이지 않는 섹터를 비었다고 적지 않은 파일. `mix-shape-01.hwp`는 0으로, `issue-10379/nested-rowspan-restart.hwp`는 파일 밖의 섹터를 사슬의 끝으로 적었고, 한컴 뷰어는 둘 다 연다.
+#[test]
+fn 빈_섹터의_표시가_틀린_파일도_열고_고쳐_저장한다() {
+    let mut whole = cfb::CompoundFile::open(Cursor::new(package(&simple(&ended("멀쩡한 글"))))).unwrap();
+    // 스트림을 지우면 그 섹터들이 파일의 가운데에 비어 남는다.
+    whole.remove_stream("/\u{5}HwpSummaryInformation").unwrap();
+    whole.remove_stream("/PrvText").unwrap();
+    whole.flush().unwrap();
+    let whole = whole.into_inner().into_inner();
+    // 할당표는 머리의 76바이트째에 적힌 섹터에 있다.
+    let first = u32::from_le_bytes(whole[76..80].try_into().unwrap()) as usize;
+    let size = 1 << whole[30];
+    let table = (first + 1) * size..(first + 2) * size;
+    for wrong in [0_u32, 0xFFFF_FFFE] {
+        let mut file = whole.clone();
+        let entries = file[table.clone()].as_chunks_mut::<4>().0.iter_mut();
+        let free = entries.filter(|own| **own == [0xFF; 4]);
+        assert!(free.map(|own| own.copy_from_slice(&wrong.to_le_bytes())).count() > 1);
+        // 작은 섹터의 표에서도 같다.
+        let small = u32::from_le_bytes(whole[60..64].try_into().unwrap()) as usize;
+        let entries = file[(small + 1) * size..(small + 2) * size]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut();
+        let free = entries.filter(|own| **own == [0xFF; 4]);
+        assert!(free.map(|own| own.copy_from_slice(&wrong.to_le_bytes())).count() > 1);
+        assert!(cfb::CompoundFile::open(Cursor::new(&file[..])).is_err());
+
+        let opened = read(&file).unwrap();
+        let mut document = opened.document.clone();
+        insert(&mut document, 0, 0, "아주 ");
+        let (saved, report) = save(&opened, &document, &SettledLayout::default());
+        assert!(report.lost.is_empty(), "{report:?}");
+        cfb::CompoundFile::open(Cursor::new(&saved[..])).unwrap();
+        assert_eq!(
+            paragraph(&read(&saved).unwrap().document, 0).plain_text(),
+            "아주 멀쩡한 글"
+        );
+    }
+    // 쓰이는 사슬이 자기를 다시 가리키면 무엇이 맞는지 알 수 없다.
+    let mut file = whole.clone();
+    let directory = u32::from_le_bytes(whole[48..52].try_into().unwrap());
+    let at = table.start + directory as usize * 4;
+    file[at..at + 4].copy_from_slice(&directory.to_le_bytes());
+    assert!(read(&file).is_err());
+}
+
+/// 문서 정보의 끝에 레코드가 아닌 바이트가 남은 파일. `issue9029/seal_registration_docinfo_tail.hwp`에서 떼어 온 끝이고, 한컴 뷰어는 연다.
+#[test]
+fn 문서_정보의_끝에_남은_찌꺼기는_읽지_않는다() {
+    let tail = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1E, 0, 0x40, 0, 0, 0, 0, 0, 0x1F, 4, 0x40, 1, 0,
+    ];
+    let info = [doc_info(1), tail.to_vec()].concat();
+    let file = package_with(1, info, &[deflate(&simple(&ended("글")))]);
+    let opened = read(&file).unwrap();
+    assert_eq!(paragraph(&opened.document, 0).plain_text(), "글");
+    // 레코드가 한가운데서 잘린 것은 여전히 깨진 것이다.
+    let mut cut = doc_info(1);
+    cut.truncate(cut.len() - 3);
+    assert!(read(&package_with(1, cut, &[deflate(&simple(&ended("글")))])).is_err());
+}
