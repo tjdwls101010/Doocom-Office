@@ -332,6 +332,8 @@ extension PageView: @preconcurrency NSTextInputClient {
     func deleteLine(whole: Bool) {
         // 고른 글의 ⌃Y는 한글처럼 그 줄을 지운다. 개체와 칸은 줄이 아니라 고른 것이다.
         if let kind = session.context?.selected.kind, kind == .object || kind == .cells { return perform { try session.delete(forward: true) } }
+        // 뒤에서 앞으로 골랐으면 커서가 앞에 있어, 고른 글을 두고 그 뒤만 지우게 된다.
+        if !whole, session.hasSelection, let place = session.place { try? session.select(from: place.from, to: place.to) }
         if whole { session.move(.lineStart, extending: false) }
         session.move(.lineEnd, extending: true)
         guard session.paragraphSelection.length > 0 else { return refresh() }

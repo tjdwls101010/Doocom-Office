@@ -317,7 +317,7 @@ public final class PageView: NSView {
         if !extending, session.selectObject(onPage: target.page, at: target.point) { return refresh(scrollToCaret: false) }
         session.move(toPage: target.page, point: target.point, extending: extending)
         // 두 번 누르면 낱말을, 세 번 누르면 문단을 고른다.
-        cellAnchor = cell(at: target.page, target.point)
+        cellAnchor = blockAnchor(cell(at: target.page, target.point))
         selectUnit(event.clickCount, at: target.point)
         dragUnit = event.clickCount < 2 ? nil : session.place.map { (event.clickCount, $0.from, $0.to) }
         refresh(scrollToCaret: false)
@@ -414,6 +414,13 @@ public final class PageView: NSView {
         let slack: CGFloat = 8
         if point.y < own.minY - slack { return rect(page - 1) != nil }
         return point.y <= own.maxY + slack || rect(page + 1) != nil
+    }
+
+    /// ⇧를 누르고 눌러 셀 블록이 되었으면, 누른 칸의 맞은편에 있는 칸. 거기서부터 끈 것으로 보아야 손이 떨려도 블록이 줄지 않는다.
+    private func blockAnchor(_ pressed: (table: String, row: Int, column: Int)?) -> (table: String, row: Int, column: Int)? {
+        guard let pressed, let context = session.context, context.selected.kind == .cells, context.table == pressed.table, let span = context.selected.cells.flatMap(CellSpan.init) else { return pressed }
+        func far(_ own: Int, _ range: ClosedRange<Int>) -> Int { own == range.upperBound ? range.lowerBound : range.upperBound }
+        return (pressed.table, far(pressed.row, span.rows), far(pressed.column, span.columns))
     }
 
     /// 누른 칸을 벗어나 끌면 그 사이의 칸들을 고른다. 같은 칸 안이거나 표를 벗어났으면 거짓이고, 엔진이 글과 칸 가운데 고른다.

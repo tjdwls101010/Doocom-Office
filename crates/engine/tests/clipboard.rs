@@ -682,3 +682,56 @@ fn 같은_자리에_이어_붙이면_앞서_붙인_것의_앞에_놓인다() {
     let after = session.document().sections[0].paragraphs[0].plain_text();
     assert!(after.contains("하나둘"), "{before} → {after}");
 }
+
+/// 책갈피의 이름들
+fn bookmarks(session: &Session) -> Vec<String> {
+    let own = serde_json::to_value(session.fields(None, 100, None).unwrap()).unwrap();
+    let own = own["fields"].as_array().unwrap().iter();
+    own.filter(|own| own["kind"] == "bookmark")
+        .map(|own| own["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn 오려_붙인_표와_글은_책갈피를_잃지_않고_복사한_것은_둘이_되지_않는다() {
+    let mut session = workshop();
+    run(
+        &mut session,
+        "field.bookmark",
+        json!({ "at": "s1/p4/t1/r2c1/p1", "name": "표 안" }),
+    );
+    run(
+        &mut session,
+        "field.bookmark",
+        json!({ "at": "s1/p2@0", "to": "s1/p2@2", "name": "글" }),
+    );
+    let every = ["표 안", "글"];
+    let has = |session: &Session, wanted: &[&str]| {
+        let own = bookmarks(session);
+        own.len() == wanted.len() && wanted.iter().all(|name| own.iter().any(|own| own == name))
+    };
+    assert!(has(&session, &every));
+    // 표를 통째로 오려 다른 곳에 붙인다.
+    session
+        .select_object(&"s1/p4/t1".to_owned().try_into().unwrap())
+        .unwrap();
+    let clip = session.cut().unwrap().unwrap();
+    assert!(has(&session, &["글"]));
+    session.move_to(at(6, 0), false);
+    session.paste(&clip, PasteStyle::Keep).unwrap();
+    assert!(has(&session, &every), "{:?}", bookmarks(&session));
+    // 한 번 더 붙이면 이미 있으므로 이름이 둘이 되지 않는다.
+    session.paste(&clip, PasteStyle::Keep).unwrap();
+    assert!(has(&session, &every), "{:?}", bookmarks(&session));
+    // 블록 책갈피도 두 끝이 함께 오간다. 복사한 것을 붙이면 글만 온다.
+    let clip = copy(&mut session, at(1, 0), at(1, 6));
+    session.move_to(at(0, 5), false);
+    session.paste(&clip, PasteStyle::Keep).unwrap();
+    assert!(has(&session, &every), "{:?}", bookmarks(&session));
+    let mut other = workshop();
+    other.paste(&clip, PasteStyle::Keep).unwrap();
+    assert!(has(&other, &["글"]), "다른 문서에는 없으므로 함께 간다");
+    let (bytes, report) = other.to_bytes().unwrap();
+    assert_eq!(report.lost, [""; 0]);
+    assert!(has(&Session::from_bytes(&bytes, fonts()).unwrap(), &["글"]));
+}
