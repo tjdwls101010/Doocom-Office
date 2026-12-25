@@ -152,7 +152,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     func refreshNow() {
         isRefreshing = false
         state = readState()
-        window?.subtitle = !state.engine.editable ? "배포용 문서(읽기 전용)" : isFileLocked ? "읽기 전용 파일" : ""
+        window?.subtitle = !state.engine.editable ? "배포용 문서(읽기 전용)" : [isFileLocked ? "읽기 전용 파일" : nil, state.engine.lock.told].compactMap { $0 }.joined(separator: " · ")
         pageView.handles.selected = state.context.isObjectPicked ? state.context.object?.object : nil
         workspace.update(state)
         workspace.followScroll()

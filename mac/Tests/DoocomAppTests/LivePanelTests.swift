@@ -269,6 +269,32 @@ struct LivePanelTests {
         document.close()
     }
 
+    @Test("암호가 걸렸는지와 저장하면 어떻게 되는지가 창 제목 아래와 암호 창에 늘 보인다")
+    func lockIsShown() throws {
+        let (document, bench, _) = try document()
+        let window = try #require(bench.window.window)
+        func told() throws -> [String] {
+            bench.page.refresh(contentChanged: true)
+            bench.window.refreshNow()
+            bench.window.present(.password)
+            let dialog = try #require(bench.window.dialog)
+            defer { dialog.close() }
+            return [window.subtitle, try #require(dialog.view.descendants(NSTextField.self).map(\.stringValue).first { $0.contains("암호") && $0 != "문서 암호" && !$0.contains("새") })]
+        }
+        #expect(try told() == ["", "암호 없음"])
+        try bench.session.setPassword(UUID().uuidString)
+        #expect(try told() == ["저장하면 암호가 걸림", "저장하면 암호가 걸림"])
+        // 다른 일을 해도 남는다.
+        bench.window.say("다른 말")
+        #expect(window.subtitle == "저장하면 암호가 걸림")
+        document.save(nil)
+        settle(0.2)
+        #expect(try told() == ["암호 문서", "암호가 걸려 있음"])
+        try bench.session.setPassword(nil)
+        #expect(try told() == ["저장하면 암호가 풀림", "저장하면 암호가 풀림"])
+        document.close()
+    }
+
     @Test("도구의 칸에 읽을 수 없는 수를 쳐 두었으면 저장하지 않고 까닭을 말하며, 다시 저장하면 저장된다")
     func refusesUnreadableNumber() throws {
         let (document, bench, url) = try document()

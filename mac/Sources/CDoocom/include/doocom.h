@@ -466,7 +466,7 @@ void doocom_follow(struct DoocomSession *_Nonnull session,
                    const char *_Nullable path);
 
 /**
- * 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters", "editable", "undo_name", "redo_name"}`. 이름은 되돌리거나 다시 실행할 일의 이름이고, 없으면 null이다. 글자 수는 문서 정보처럼 표, 글상자, 주석의 글까지 세고, 배포용 문서면 `editable`이 거짓이다.
+ * 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters", "editable", "undo_name", "redo_name", "lock"}`. `lock`은 파일의 암호와, 저장하면 그것이 어떻게 되는지다(`none`, `locked`, `will_lock`, `will_unlock`, `will_change`). 이름은 되돌리거나 다시 실행할 일의 이름이고, 없으면 null이다. 글자 수는 문서 정보처럼 표, 글상자, 주석의 글까지 세고, 배포용 문서면 `editable`이 거짓이다.
  */
 char *_Nullable doocom_state(struct DoocomSession *_Nonnull session);
 

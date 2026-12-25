@@ -52,6 +52,12 @@ public struct EngineState: Decodable, Equatable, Sendable {
     public var characters: Int
     /// 배포용 문서면 거짓이다. 읽을 수만 있다.
     public var editable: Bool
+    public var lock = Lock.none
+
+    /// 파일의 암호와, 저장하면 그것이 어떻게 되는가
+    public enum Lock: String, Decodable, Sendable {
+        case none, locked, willLock = "will_lock", willUnlock = "will_unlock", willChange = "will_change"
+    }
 
     public init(modified: Bool = false, canUndo: Bool = false, canRedo: Bool = false, page: Int = 1, pages: Int = 1, characters: Int = 0, editable: Bool = true) {
         (self.modified, self.canUndo, self.canRedo) = (modified, canUndo, canRedo)

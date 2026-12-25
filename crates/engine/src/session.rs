@@ -237,6 +237,19 @@ impl Session {
         &self.on_disk
     }
 
+    /// 디스크의 파일과 지금 문서의 암호를 견준 것
+    pub fn lock(&self) -> Lock {
+        match (self.on_disk.password(), self.document.protection.password()) {
+            // 저장한 적 없는 문서는 디스크에 암호가 걸린 파일이 없다.
+            (_, Some(_)) if self.path.is_none() => Lock::WillLock,
+            (None, None) => Lock::None,
+            (None, Some(_)) => Lock::WillLock,
+            (Some(_), None) => Lock::WillUnlock,
+            (Some(old), Some(new)) if old == new => Lock::Locked,
+            (Some(_), Some(_)) => Lock::WillChange,
+        }
+    }
+
     /// 지금 내용은 어디에도 저장한 적이 없고, 저장하면 `revision`인 `path`를 바꾼다. 디스크의 보호는 연 사본의 것으로 남는다.
     pub(crate) fn never_saved(&mut self, path: Option<&Path>, revision: &str) {
         self.saved = None;
@@ -1476,6 +1489,17 @@ impl Session {
         }
         result.map(|()| report)
     }
+}
+
+/// 파일에 암호가 걸려 있는가, 그리고 저장하면 어떻게 되는가. 암호는 저장할 때 걸리고 풀리므로 둘이 다를 수 있다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lock {
+    None,
+    Locked,
+    WillLock,
+    WillUnlock,
+    WillChange,
 }
 
 /// 저장하면서 잃는 것들. 형식을 바꾼 문서는 저장할 때마다 같은 것을 잃으므로, 이미 허락한 것 말고 새로 잃는 것만 다시 묻는다.

@@ -853,3 +853,25 @@ fn 그림을_넣어도_원래_그림의_파일은_그대로다() {
         .unwrap();
     assert_eq!(data, b"original");
 }
+
+#[test]
+fn 암호가_걸려_있는지와_저장하면_어떻게_되는지_안다() {
+    use doocom_engine::Lock;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.hwpx");
+    let mut session = Session::new(doocom_engine::FileFormat::Hwpx, fonts());
+    assert_eq!(session.lock(), Lock::None);
+    let [first, second] = ["x", "y"].map(|own| Password::new(own.repeat(6)));
+    session.set_password(Some(first.clone())).unwrap();
+    assert_eq!(session.lock(), Lock::WillLock);
+    session.save_as(&path, true, false).unwrap();
+    assert_eq!(session.lock(), Lock::Locked);
+    let mut session = Session::open(&path, Some(&first), fonts()).unwrap();
+    assert_eq!(session.lock(), Lock::Locked);
+    session.set_password(Some(second)).unwrap();
+    assert_eq!(session.lock(), Lock::WillChange);
+    session.set_password(None).unwrap();
+    assert_eq!(session.lock(), Lock::WillUnlock);
+    session.save(false).unwrap();
+    assert_eq!(session.lock(), Lock::None);
+}

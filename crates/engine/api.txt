@@ -3,6 +3,7 @@ enum CommandError { Unknown, BadParams, BadAddress, Refused, Internal }
 enum ExportError { NoPage, Distribution, Drawing, Save }
 enum FileFormat { Hwp, Hwpx }
 enum ListFormat { None, Outline, Number, Bullet }
+enum Lock { None, Locked, WillLock, WillUnlock, WillChange }
 enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, WrongPassword, UnknownEncryption, Damaged }
 enum Part { Text, Outline, Tables, Styles, Objects, Fields, Formats, Layout, Check }
@@ -73,6 +74,7 @@ fn Session::leave_repeated
 fn Session::left_out
 fn Session::located
 fn Session::located_report
+fn Session::lock
 fn Session::look_at
 fn Session::losses_told
 fn Session::marks

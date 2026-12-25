@@ -60,6 +60,6 @@ pub use report::{Affected, LocatedReport};
 pub use save_guard::SaveError;
 pub use script::{Operation, PageMove, Script, ScriptError, ScriptOutcome};
 pub use search::{Found, Query};
-pub use session::{Motion, Session};
+pub use session::{Lock, Motion, Session};
 pub use text_export::TextExport;
 pub use wrong_json::told as wrong_json;
