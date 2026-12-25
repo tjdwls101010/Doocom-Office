@@ -29,6 +29,8 @@ pub enum Step {
     Lists { owner: Position, places: Vec<ListPlace> },
     /// 본문의 이 문단부터를 새 구역으로 떼어 냈다.
     SplitSection { path: ParagraphPath },
+    /// 다음 구역의 문단들을 이 구역의 끝에 이었다. `path`는 이은 문단이 처음 놓인 자리다.
+    JoinSection { path: ParagraphPath },
 }
 
 /// 옛 목록이 간 곳
@@ -72,7 +74,8 @@ impl Step {
             | Step::Remove { path }
             | Step::Insert { path, .. }
             | Step::Format { path }
-            | Step::SplitSection { path } => path,
+            | Step::SplitSection { path }
+            | Step::JoinSection { path } => path,
             Step::Lists { owner, .. } => &owner.path,
         }
     }
@@ -81,6 +84,12 @@ impl Step {
         if let Step::SplitSection { path } = self {
             return Moved::To(Position {
                 path: after_section_split(path, &position.path),
+                offset: position.offset,
+            });
+        }
+        if let Step::JoinSection { path } = self {
+            return Moved::To(Position {
+                path: after_section_join(path, &position.path),
                 offset: position.offset,
             });
         }
@@ -169,7 +178,9 @@ impl Step {
                 Ordering::Less => to(index, offset),
                 _ => to(index + count, offset),
             },
-            Step::Format { .. } | Step::Lists { .. } | Step::SplitSection { .. } => to(index, offset),
+            Step::Format { .. } | Step::Lists { .. } | Step::SplitSection { .. } | Step::JoinSection { .. } => {
+                to(index, offset)
+            }
         }
     }
 }
@@ -181,6 +192,15 @@ fn after_section_split(first: &ParagraphPath, path: &ParagraphPath) -> Paragraph
         Ordering::Equal if body < first.body_index() => path.clone(),
         Ordering::Equal => path.with_body(section + 1, body - first.body_index()),
         Ordering::Greater => path.with_body(section + 1, body),
+    }
+}
+
+fn after_section_join(first: &ParagraphPath, path: &ParagraphPath) -> ParagraphPath {
+    let (section, body) = (path.section(), path.body_index());
+    match section.cmp(&(first.section() + 1)) {
+        Ordering::Less => path.clone(),
+        Ordering::Equal => path.with_body(first.section(), first.body_index() + body),
+        Ordering::Greater => path.with_body(section - 1, body),
     }
 }
 

@@ -362,12 +362,6 @@ fn 모두_고르면_구역이_여럿이어도_지우고_치고_꾸민다() {
     session.select_all();
     session.delete_backward().unwrap();
     assert_eq!(every(&session), ["", ""]);
-    // 구역이 나뉜 자리 자체는 지울 수 없다. 까닭을 말하고 아무것도 고르지 않은 채로 둔다.
-    let mut session = two();
-    put(&mut session, "s2/p1@0");
-    let caret = session.caret().clone();
-    assert!(session.delete_backward().unwrap_err().to_string().contains("구역"));
-    assert_eq!((session.caret(), session.selection()), (&caret, None));
     // 모양도 두 구역에 모두 입힌다.
     let mut session = two();
     let Selected::Text { from, to } = session.selected() else {

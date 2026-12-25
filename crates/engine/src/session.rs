@@ -427,11 +427,9 @@ impl Session {
             }
             self.anchor = other;
         }
-        if self.sections_selected().is_empty() {
-            self.anchor = self.caret.clone();
-            return Err(CommandError::Refused(
-                "여기서 구역이 나뉜다. 나눈 구역을 하나로 합치는 것은 아직 할 수 없다".into(),
-            ));
+        // 글이 없이 구역이 나뉜 자리만 골랐다. 지울 것은 그 나눔이다.
+        if let (true, Some(own)) = (self.sections_selected().is_empty(), self.selection()) {
+            return self.join_sections(own);
         }
         let result = self.edit_at_caret("", None);
         if result.is_err() {
@@ -439,6 +437,25 @@ impl Session {
         }
         self.history.seal();
         result
+    }
+
+    /// `range`의 두 끝 사이에서 나뉜 구역을 앞 구역에 잇는다. 커서는 있던 글에 남는다.
+    fn join_sections(&mut self, range: Range<Position>) -> Result<(), CommandError> {
+        let stays = self.caret.path.section() == range.start.path.section();
+        let caret = self.caret.clone();
+        self.anchor = self.caret.clone();
+        for section in (range.start.path.section() + 1..=range.end.path.section()).rev() {
+            let first = Position {
+                path: ParagraphPath::body(section, 0),
+                offset: 0,
+            };
+            let at = Address::at(&self.document, &first);
+            self.run("section.split", json!({ "at": at, "remove": true }))?;
+        }
+        if stays {
+            self.move_to(caret, false);
+        }
+        Ok(())
     }
 
     /// 선택한 글의 첫 글자 모양. 문단 끝부터 골랐으면 따를 글자가 없다. 앞에 낀 폭 없는 표시의 모양은 보이지 않으므로 따르지 않는다.
@@ -1156,6 +1173,8 @@ pub(crate) fn changed(draft: &Draft) -> Vec<Address> {
             Step::Split { path, .. } => {
                 vec![path.clone(), path.with_index(path.index() + 1)]
             }
+            // 이은 문단들의 글은 그대로다. 잇는 곳의 문단만 바뀌었다.
+            Step::JoinSection { path } => vec![path.clone()],
             Step::Remove { .. } => vec![],
         };
         for path in paths {
