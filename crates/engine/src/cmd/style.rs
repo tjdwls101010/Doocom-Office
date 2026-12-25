@@ -229,16 +229,20 @@ fn follow(context: &mut Context<'_>, id: StyleId, old: &NamedStyle) -> Result<()
     let using = using.filter(|(_, own)| own.style == id).map(|(path, _)| path);
     let paths: Vec<_> = using.collect();
     if old.para_shape != new.para_shape {
-        let of = |id: ParaShapeId| {
-            json(&ParaFormat::of(
-                &styles.para_shape(id).cloned().unwrap_or_default(),
-                &styles,
-            ))
-        };
-        let (before, after) = (of(old.para_shape), of(new.para_shape));
+        let shape = |id: ParaShapeId| styles.para_shape(id).cloned().unwrap_or_default();
+        let (old_shape, new_shape) = (shape(old.para_shape), shape(new.para_shape));
+        let (before, after) = (
+            json(&ParaFormat::of(&old_shape, &styles)),
+            json(&ParaFormat::of(&new_shape, &styles)),
+        );
         context.draft.reshape_paras(&paths, |own, styles| {
             let change: ParaFormat = parsed(followed(&before, &after, &json(&ParaFormat::of(own, styles))))?;
-            change.apply(own, styles)
+            let mut updated = change.apply(own, styles)?;
+            // `ParaFormat`에는 문단 머리(글머리표·번호·개요)가 없어 따로 옮긴다. 문단에서 따로 바꾼 것은 남긴다.
+            if old_shape.heading != new_shape.heading && own.heading == old_shape.heading {
+                updated.heading = new_shape.heading;
+            }
+            Ok(updated)
         })?;
     }
     if old.char_shape != new.char_shape {
