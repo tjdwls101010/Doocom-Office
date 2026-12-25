@@ -7,7 +7,17 @@ final class StatusBarView: Surface {
     static let height: CGFloat = 26
 
     /// 폭이 모자라면 뒤의 것부터 숨긴다.
-    private enum Item: Int, CaseIterable { case page, characters, place }
+    enum Item: Int, CaseIterable {
+        case page, characters, place
+
+        /// 누르면 할 일과 그 도움말
+        var command: CommandID? { switch self { case .page: "edit.go-to"; case .characters: "file.information"; case .place: nil } }
+        var help: String? { switch self { case .page: "다른 쪽으로 가기"; case .characters: "문서 정보와 통계 보기"; case .place: nil } }
+    }
+    /// 보이는 것들의 자리. 누를 곳과 도움말과 화면을 읽어 주는 기능이 함께 쓴다.
+    private var places: [(item: Item, rect: CGRect)] = []
+    private var pressed: Item?
+    private var elements: [StatusItem] = []
     private let host: CommandHost
     private var state = DocumentState()
     private(set) var message: (text: String, isUrgent: Bool)?
@@ -57,8 +67,52 @@ final class StatusBarView: Surface {
         percent.setAccessibilityValue(zoomText)
         // 막대의 값은 비율의 로그라 그대로 읽으면 뜻이 없다.
         slider.setAccessibilityValueDescription(zoomText)
-        setAccessibilityValue(shown.joined(separator: ", "))
+        setAccessibilityValue(shown.map(text).joined(separator: ", "))
+        arrange()
+    }
+
+    /// 보이는 것들의 자리를 다시 잡는다.
+    private func arrange() {
+        var x: CGFloat = 14
+        let old = places
+        places = shown.map { item in
+            defer { x += width(text(item)) + 20 }
+            return (item, CGRect(x: x - 6, y: 0, width: width(text(item)) + 12, height: bounds.height))
+        }
+        if places.map(\.item) != old.map(\.item) || places.map(\.rect) != old.map(\.rect) {
+            // 상태줄 전체의 도움말도 함께 지워진다. 아래에서 다시 정한다.
+            toolTip = nil
+            removeAllToolTips()
+            for own in places where own.item.help != nil { addToolTip(own.rect, owner: self, userData: nil) }
+            window?.invalidateCursorRects(for: self)
+            explainCut()
+        }
         needsDisplay = true
+    }
+
+    @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String { item(at: point)?.help ?? "" }
+
+    private func item(at point: CGPoint) -> Item? { places.first { $0.rect.contains(point) && $0.item.command != nil }?.item }
+
+    override func mouseDown(with event: NSEvent) {
+        pressed = item(at: convert(event.locationInWindow, from: nil))
+        needsDisplay = true
+    }
+
+    /// 누른 채 벗어나서 놓으면 그만둔다.
+    override func mouseUp(with event: NSEvent) {
+        let own = pressed
+        pressed = nil
+        needsDisplay = true
+        if let own, item(at: convert(event.locationInWindow, from: nil)) == own { own.command.map(host.perform) }
+    }
+
+    override func resetCursorRects() { for own in places where own.item.command != nil { addCursorRect(own.rect, cursor: .pointingHand) } }
+
+    override func accessibilityChildren() -> [Any]? {
+        let own = places.filter { $0.item.command != nil }
+        elements = own.map { place in StatusItem(label: "\(text(place.item)), \(place.item.help ?? "")", rect: place.rect, in: self) { [host] in place.item.command.map(host.perform) } }
+        return elements + (super.accessibilityChildren() ?? [])
     }
 
     private var fontsTitle: String? { state.missingFonts.isEmpty ? nil : "대체 글꼴 \(state.missingFonts.count)" }
@@ -79,6 +133,7 @@ final class StatusBarView: Surface {
         guard message?.text != text else { return }
         message = text.map { ($0, isUrgent) }
         explainCut()
+        arrange()
         if let text {
             NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
@@ -89,7 +144,7 @@ final class StatusBarView: Surface {
 
     private var zoomText: String { "\(Int((state.zoom * 100).rounded()))%" }
 
-    private func text(_ item: Item) -> String {
+    func text(_ item: Item) -> String {
         switch item {
         case .page: "\(state.page) / \(state.engine.pages) 쪽"
         case .characters: "\(state.engine.characters.formatted())자"
@@ -110,18 +165,19 @@ final class StatusBarView: Surface {
     /// 자리가 모자라 다 보이지 못하는 알림은 도움말로도 보인다.
     private func explainCut() { toolTip = message.flatMap { width($0.text) > room ? $0.text : nil } }
 
-    private var shown: [String] {
+    private var shown: [Item] {
         let room = self.room - (message.map { width($0.text) + 24 } ?? 0)
         // 모든 쪽 보기에서는 커서가 보이지 않아 줄과 칸을 말할 것이 없다.
         let items = Item.allCases.filter { !state.view.allPages || $0 != .place }
         let groups = items.map { Folding.Group(widths: [width(text($0)) + 20, 0], importance: -$0.rawValue) }
-        return zip(items, Folding.levels(groups, in: room)).filter { $1 == 0 }.map { text($0.0) }
+        return zip(items, Folding.levels(groups, in: room)).filter { $1 == 0 }.map(\.0)
     }
 
     override func layout() {
         super.layout()
         slider.isHidden = bounds.width < 620
         explainCut()
+        arrange()
         let y = (bounds.height - Height.control) / 2
         fonts?.frame = CGRect(x: right, y: y, width: zoomLeft - right - 8, height: Height.control)
         minus.frame = CGRect(x: zoomLeft - 2, y: y, width: 26, height: Height.control)
@@ -139,7 +195,13 @@ final class StatusBarView: Surface {
             (text as NSString).draw(at: NSPoint(x: x, y: 6), withAttributes: [.font: Typeface.digits, .foregroundColor: color])
             x += width(text) + 20
         }
-        for text in shown { put(text, Palette.secondaryText) }
+        for own in places {
+            if own.item == pressed {
+                Palette.pressed.setFill()
+                NSBezierPath(roundedRect: own.rect.insetBy(dx: 0, dy: 3), xRadius: Radius.control, yRadius: Radius.control).fill()
+            }
+            put(text(own.item), Palette.secondaryText)
+        }
         if let message {
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
@@ -148,5 +210,26 @@ final class StatusBarView: Surface {
         }
         let zoom = NSAttributedString(string: zoomText, attributes: [.font: Typeface.digits, .foregroundColor: Palette.secondaryText])
         zoom.draw(at: NSPoint(x: percent.frame.midX - zoom.size().width / 2, y: 6))
+    }
+}
+
+/// 상태줄에서 누를 수 있는 글 하나
+private final class StatusItem: NSAccessibilityElement {
+    private let act: @MainActor () -> Void
+
+    @MainActor
+    init(label: String, rect: CGRect, in view: NSView, act: @escaping @MainActor () -> Void) {
+        self.act = act
+        super.init()
+        setAccessibilityParent(view)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(label)
+        setAccessibilityFrameInParentSpace(rect)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        let act = act
+        MainActor.assumeIsolated { act() }
+        return true
     }
 }

@@ -34,6 +34,8 @@ struct DocumentState: Equatable {
     var zoom: CGFloat = 1
     /// 지금 화면이 보일 수 있는 배율
     var zoomRange: ClosedRange<CGFloat> = PageView.zoomRange
+    /// 사이드바에 보이는 장
+    var pane = SidebarView.Pane.outline
     /// 보고 있는 쪽(1부터). 본문에서는 커서가 있는 쪽, 모든 쪽 보기에서는 고른 쪽이다.
     var page = 1
     /// 배율이 창의 폭을 따르는가

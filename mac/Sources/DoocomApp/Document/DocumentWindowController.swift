@@ -160,6 +160,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
 
     private func readState() -> DocumentState {
         var own = DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, fitsWidth: pageView.fitsWidth, spelling: preferences.spelling, trying: trying?.title, missingFonts: missingFonts, grid: options.allPages ? workspace.grid : nil)
+        own.pane = workspace.sidebar.pane
         own.hasFile = (document as? NSDocument)?.fileURL != nil
         return own
     }

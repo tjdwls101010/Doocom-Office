@@ -1,5 +1,6 @@
 import AppKit
 import DesignSystem
+import DoocomKit
 
 extension CommandTable {
     static let tools: [Command] = [
@@ -9,16 +10,17 @@ extension CommandTable {
         Command("tools.missing-fonts", "대체 글꼴 보기", "Show Substituted Fonts", ["없는 글꼴", "글꼴 바뀜", "글꼴 설치"], .at(.tools, 1), .screen(.showMissingFonts), needs: [.missingFonts]),
     ]
 
-    /// 앱·윈도우·도움말 메뉴
+    /// 앱·윈도우·도움말 메뉴. 이름은 macOS가 모든 앱에서 쓰는 말이다.
     static let application: [Command] = [
-        Command("app.about", "이 앱에 관하여", "About", ["버전", "정보"], .at(.app, 0), .screen(.about)),
+        Command("app.about", "\(Brand.current.name)에 관하여", "About", ["버전", "정보"], .at(.app, 0), .screen(.about)),
         Command("app.settings", "설정…", "Settings", ["환경 설정", "단축키 바꾸기"], icon: .symbol("gearshape"), .at(.app, 1), .screen(.settings), keys: [.mac("⌘,")]),
-        Command("app.hide", "가리기", "Hide", [], .at(.app, 2), .system(#selector(NSApplication.hide(_:))), keys: [.mac("⌘H")]),
+        Command("app.hide", "\(Brand.current.name) 가리기", "Hide", [], .at(.app, 2), .system(#selector(NSApplication.hide(_:))), keys: [.mac("⌘H")]),
         Command("app.hide-others", "기타 가리기", "Hide Others", [], .at(.app, 2), .system(#selector(NSApplication.hideOtherApplications(_:))), keys: [.mac("⌥⌘H")]),
         Command("app.show-all", "모두 보기", "Show All", [], .at(.app, 2), .system(#selector(NSApplication.unhideAllApplications(_:)))),
-        Command("app.quit", "종료", "Quit", ["끝내기"], .at(.app, 3), .system(#selector(NSApplication.terminate(_:))), keys: [.mac("⌘Q"), .hancom("⌥X")]),
+        Command("app.quit", "\(Brand.current.name) 종료", "Quit", ["끝내기"], .at(.app, 3), .system(#selector(NSApplication.terminate(_:))), keys: [.mac("⌘Q"), .hancom("⌥X")]),
         Command("window.minimize", "최소화", "Minimize", [], .at(.window, 0), .system(#selector(NSWindow.performMiniaturize(_:))), keys: [.mac("⌘M")]),
         Command("window.zoom", "확대/축소", "Zoom Window", [], .at(.window, 0), .system(#selector(NSWindow.performZoom(_:)))),
+        Command("window.front", "모두 앞으로 가져오기", "Bring All to Front", [], .at(.window, 1), .system(#selector(NSApplication.arrangeInFront(_:)))),
         Command("help.shortcuts", "단축키와 도움말", "Keyboard Shortcuts", ["도움말", "단축 글쇠", "단축키 표"], icon: .symbol("keyboard"), .at(.help, 0), .screen(.shortcutHelp), keys: [.hancom("F1")]),
         Command("help.website", "프로젝트 누리집", "Project Website", ["깃허브", "문제 알리기"], .at(.help, 0), .screen(.website)),
     ]

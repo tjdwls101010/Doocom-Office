@@ -26,6 +26,14 @@ enum MainMenu {
                 menu.insertItem(RecentMenu.shared.item(), at: open + 1)
                 menu.delegate = RecentMenu.shared
             }
+            if name == .app, let settings = menu.items.firstIndex(where: { ($0.representedObject as? MenuCommand)?.id == "app.settings" }) {
+                // 설정과 가리기 사이가 macOS에서 서비스의 자리다. 내용은 시스템이 채운다.
+                let services = NSMenuItem(title: "서비스", action: nil, keyEquivalent: "")
+                services.submenu = NSMenu(title: services.title)
+                menu.insertItem(services, at: settings + 1)
+                menu.insertItem(.separator(), at: settings + 1)
+                NSApplication.shared.servicesMenu = services.submenu
+            }
             holder.submenu = menu
             bar.addItem(holder)
             switch name {

@@ -47,7 +47,7 @@ struct FindQuery: Equatable {
 @MainActor
 final class SidebarView: Surface {
     static let width: CGFloat = 220
-    enum Pane: Int { case outline, pages, find }
+    enum Pane: Int, Sendable { case outline, pages, find }
 
     private lazy var strip = TabStrip(["개요", "쪽", "찾기"], fills: true) { [weak self] in self?.show(Pane(rawValue: $0) ?? .outline) }
     private let outline: OutlinePane
@@ -86,6 +86,13 @@ final class SidebarView: Surface {
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
     func select(_ pane: Pane) { strip.select(pane.rawValue) }
+
+    /// 그 장을 열고 목록에 초점을 둔다. 개요가 없는 문서에서 빈 개요를 보이지 않고 쪽을 보인다.
+    func open(_ pane: Pane) {
+        let own = pane == .outline && !outline.hasEntries ? .pages : pane
+        select(own)
+        window?.makeFirstResponder((own == .pages ? pages : outline).table)
+    }
 
     private func show(_ pane: Pane) {
         (outline.isHidden, pages.isHidden, find.isHidden) = (pane != .outline, pane != .pages, pane != .find)
@@ -151,6 +158,26 @@ class SidebarList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         table.enclosingScrollView?.isHidden = text != nil
     }
 
+    /// 화면이 스스로 고르는 중이다. 사람이 고른 것이 아니므로 본문을 옮기지 않는다.
+    private var isShowing = false
+
+    func show(row: Int?) {
+        isShowing = true
+        defer { isShowing = false }
+        guard let row else { return table.deselectAll(nil) }
+        guard table.selectedRow != row else { return }
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+    }
+
+    /// 화살표로 옮긴 줄. 초점은 목록에 둔 채 본문이 따라온다.
+    func follow(_ index: Int) {}
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !isShowing, table.window?.firstResponder === table, NSApplication.shared.currentEvent?.type != .leftMouseDown, table.selectedRow >= 0 else { return }
+        follow(table.selectedRow)
+    }
+
     var count: Int { 0 }
     func cell(_ index: Int) -> NSView { NSView() }
     func pick(_ index: Int) {}
@@ -185,6 +212,8 @@ final class OutlinePane: SidebarList {
         super.init("개요")
     }
 
+    var hasEntries: Bool { !(source?.outline ?? []).isEmpty }
+
     func reload() {
         let known = source?.outline ?? []
         guard known != entries || entries.isEmpty else { return }
@@ -198,10 +227,8 @@ final class OutlinePane: SidebarList {
         // 주소의 수들을 앞에서부터 견주면 문서에 나오는 차례다.
         func place(_ address: String) -> [Int] { address.split { !$0.isNumber }.compactMap { Int($0) } }
         let here = place(address)
-        guard let index = entries.lastIndex(where: { !here.lexicographicallyPrecedes(place($0.at)) }) else { return table.deselectAll(nil) }
-        guard table.selectedRow != index else { return }
-        table.selectRowIndexes([index], byExtendingSelection: false)
-        table.scrollRowToVisible(index)
+        guard let index = entries.lastIndex(where: { !here.lexicographicallyPrecedes(place($0.at)) }) else { return show(row: nil) }
+        show(row: index)
     }
 
     override var count: Int { entries.count }
@@ -218,9 +245,11 @@ final class OutlinePane: SidebarList {
     }
 
     override func pick(_ index: Int) {
-        source?.go(to: entries[index].at, entries[index].at)
+        follow(index)
         source?.returnToDocument()
     }
+
+    override func follow(_ index: Int) { source?.go(to: entries[index].at, entries[index].at) }
 }
 
 @MainActor
@@ -238,13 +267,11 @@ final class PagesPane: SidebarList {
     func reload() {
         let row = table.selectedRow
         table.reloadData()
-        if (0..<count).contains(row) { table.selectRowIndexes([row], byExtendingSelection: false) }
+        if (0..<count).contains(row) { show(row: row) }
     }
 
     func show(current: Int) {
-        guard table.selectedRow != current, current < count else { return }
-        table.selectRowIndexes([current], byExtendingSelection: false)
-        table.scrollRowToVisible(current)
+        if current < count { show(row: current) }
     }
 
     override var count: Int { source?.pageCount ?? 0 }
@@ -269,9 +296,11 @@ final class PagesPane: SidebarList {
     }
 
     override func pick(_ index: Int) {
-        source?.go(toPage: index)
+        follow(index)
         source?.returnToDocument()
     }
+
+    override func follow(_ index: Int) { source?.go(toPage: index) }
 }
 
 /// 쪽 하나를 작게 그린 것
