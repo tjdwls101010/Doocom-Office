@@ -82,6 +82,7 @@ final class InspectorView: Surface {
             holder.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), holder.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             holder.widthAnchor.constraint(equalToConstant: Self.width),
         ])
+        FocusOrder.link(self)
     }
 
     // MARK: 장마다의 내용

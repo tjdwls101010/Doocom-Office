@@ -1,5 +1,6 @@
 import AppKit
 import DoocomKit
+import UniformTypeIdentifiers
 
 /// 끌어다 놓은 한글 문서를 연다. 본문, 창의 다른 곳, 첫 화면이 함께 쓴다.
 @MainActor
@@ -79,14 +80,19 @@ extension PageView {
         return session.gap(onPage: target.page, at: target.point)
     }
 
+    /// 받을 만한 것인가. 끄는 동안 거듭 불리므로 내용은 읽지 않고 갈래와 확장자만 본다. 사진 하나를 읽어 바꾸는 데 0.4초가 든다. 그림이 아닌 파일은 이름만 글로 붙게 되므로 받지 않는다.
+    static func looksDroppable(_ board: NSPasteboard) -> Bool {
+        let files = board.files
+        if !files.isEmpty { return files.allSatisfy { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true } }
+        return board.availableType(from: droppable.filter { $0 != .fileURL }) != nil
+    }
+
     /// 놓으면 할 일. 문서를 여는 것은 `generic`이다. 받을 수 없으면 비어 있다.
     private func operation(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let board = sender.draggingPasteboard
         if !DocumentDrop.files(board).isEmpty { return .generic }
         // 모양 창이 떠 있거나 대화상자가 덮고 있으면 붙일 수 없을 때와 같다. 끄는 동안 거듭 불리므로 소리를 내거나 창을 부르지 않는다.
-        guard isEditable, delegate?.pageView(self, allows: "edit.paste") == true, ClipboardBridge.read(board, look: .keep) != nil else { return [] }
-        // 그림이 아닌 파일은 이름만 글로 붙게 된다.
-        if !board.files.isEmpty, ClipboardBridge.read(board, look: .keep)?["image"] == nil { return [] }
+        guard isEditable, delegate?.pageView(self, allows: "edit.paste") == true, Self.looksDroppable(board) else { return [] }
         guard draggedText != nil, sender.draggingSource as? PageView === self else { return .copy }
         return sender.draggingSourceOperationMask.contains(.move) ? .move : .copy
     }

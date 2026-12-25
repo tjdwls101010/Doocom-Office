@@ -18,8 +18,12 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// F3을 잇달아 누른 횟수
     var blockPresses = 0
     var dialog: DialogController?
-    /// 뒤에서 하고 있는 내보내기
-    var exporting: ExportJob?
+    /// 뒤에서 하고 있는 내보내기. 문서가 갖고, 문서 없는 창이면 창이 갖는다.
+    var exporting: ExportJob? {
+        get { (document as? HancomDocument)?.exporting ?? ownExport }
+        set { if let own = document as? HancomDocument { own.exporting = newValue } else { ownExport = newValue } }
+    }
+    private var ownExport: ExportJob?
     private var isRefreshing = false
     /// 칠 때마다 디스크에 묻지 않게, 파일이 바뀌었을 수 있을 때만 다시 본다.
     private var isFileLocked = false
@@ -91,7 +95,9 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     var keymap: Keymap { recognizer.keymap }
 
     /// 공유할 곳을 고르는 창이 붙을 자리
-    var shareAnchor: NSView { toolbar?.button("file.share") ?? workspace.main }
+    ///
+    /// 단추가 없으면 창 내용의 오른쪽 위다. 본문은 창보다 훨씬 길어 거기에 붙이면 화면 밖에 뜬다.
+    var shareAnchor: (view: NSView, rect: CGRect) { toolbar?.button("file.share").map { ($0, $0.bounds) } ?? (workspace, CGRect(x: workspace.bounds.maxX - 60, y: 0, width: 1, height: 1)) }
 
     private func installToolbar() {
         let own = WindowToolbar(host: self, layout: options.layout)

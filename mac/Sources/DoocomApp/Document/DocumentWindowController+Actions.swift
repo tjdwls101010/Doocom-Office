@@ -290,21 +290,30 @@ extension DocumentWindowController {
         guard exporting == nil else { return say("앞의 내보내기가 끝난 뒤에 다시 해 주세요", isUrgent: true) }
         let job = ExportJob()
         exporting = job
-        let status = workspace.status
-        let stop: StatusBarView.Act = ("멈추기", { [weak job] in job?.stop() })
-        status.say("\(kind)로 내보내는 중", act: stop, stays: true, fraction: 0)
-        job.onProgress = { [weak self] done, count in
-            guard self?.exporting === job else { return }
-            status.say("\(kind)로 내보내는 중: \(done)/\(count)쪽", act: stop, stays: true, isQuiet: true, fraction: Double(done) / Double(max(count, 1)))
+        let owner = document as? HancomDocument
+        // 만드는 동안 창을 닫거나 되돌려 새 창이 될 수 있다. 말할 창은 그때그때 찾는다.
+        let window = { [weak self, weak owner] () -> DocumentWindowController? in
+            guard let owner else { return self?.document == nil && self?.window?.contentView != nil ? self : nil }
+            return owner.windowControllers.last as? DocumentWindowController
         }
-        job.run(work) { [weak self] end in
-            self?.exporting = nil
+        let stop: StatusBarView.Act = ("멈추기", { [weak job] in job?.stop() })
+        workspace.status.say("\(kind)로 내보내는 중", act: stop, stays: true, fraction: 0)
+        job.onProgress = { done, count in
+            guard let own = window(), own.exporting === job else { return }
+            own.workspace.status.say("\(kind)로 내보내는 중: \(done)/\(count)쪽", act: stop, stays: true, isQuiet: true, fraction: Double(done) / Double(max(count, 1)))
+        }
+        job.run(work) { [weak self, weak owner] end in
+            if let owner { owner.exporting = nil } else { self?.exporting = nil }
+            let status = window()?.workspace.status
             let reveal: StatusBarView.Act = ("Finder에서 보기", { StartView.reveal(place) })
             let made = { (count: Int) in kind == "PDF" ? "“\(place.lastPathComponent)”로 내보냈습니다" : "PNG 파일 \(count)개를 만들었습니다" }
             switch end {
-            case .done(let count): status.say(made(count) + note, act: reveal)
-            case .stopped(let count): status.say("내보내기를 멈췄습니다. " + (count == 0 ? "만든 파일은 없습니다" : made(count)), act: count == 0 ? nil : reveal)
-            case .failed(let reason, let count): status.say((count == 0 ? "" : "\(count)개를 만든 뒤 멈췄습니다: ") + reason, isUrgent: true, act: count == 0 ? nil : reveal)
+            case .done(let count): status?.say(made(count) + note, act: reveal)
+            case .stopped(let count): status?.say("내보내기를 멈췄습니다. " + (count == 0 ? "만든 파일은 없습니다" : made(count)), act: count == 0 ? nil : reveal)
+            case .failed(let reason, let count):
+                let told = (count == 0 ? "" : "\(count)개를 만든 뒤 멈췄습니다: ") + reason
+                // 창이 없으면 상태줄도 없다. 만든 줄 알고 보내러 갈 파일이 없다는 것은 꼭 알아야 한다.
+                if let status { status.say(told, isUrgent: true, act: count == 0 ? nil : reveal) } else { HancomDocument.warn("“\(place.lastPathComponent)”로 내보내지 못했습니다", told) }
             }
         }
     }

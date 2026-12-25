@@ -110,29 +110,36 @@ final class FindPane: NSView {
 
     /// `text`를 찾을 말로 삼는다. 고른 글 그대로여야 하므로 정규식은 끈다.
     func use(_ text: String) {
-        (box.text, query.text) = (text, text)
-        if query.usesPattern {
-            query.usesPattern = false
-            pattern.show(false)
-        }
+        take(text)
         share(text)
         search()
     }
+
+    /// 목록에서 ⎋를 누르면 여기로 온다. 받지 않으면 AppKit에는 이것을 받을 곳이 없어 앱이 죽는다.
+    override func cancelOperation(_ sender: Any?) { source?.returnToDocument() }
 
     // MARK: 다른 앱과 나누는 찾을 말
 
     /// Mac의 앱들은 찾을 말을 하나의 클립보드로 나눈다. 앱이 켜질 때 그것으로 바꾼다. 시험이 이 Mac의 것을 건드리지 않게 처음에는 우리만의 것이다.
     static var shared = NSPasteboard.withUniqueName()
     /// 마지막으로 읽거나 쓴 때. 그 뒤로 다른 앱이 바꿨을 때만 받는다.
-    private var seen = FindPane.shared.changeCount
+    private var seen = -1
 
     /// 다른 앱에서 찾던 말이 있으면 이어받는다.
     private func takeShared() {
         guard Self.shared.changeCount != seen else { return }
         seen = Self.shared.changeCount
         guard let text = Self.shared.string(forType: .string), !text.isEmpty, text.count < 200, !text.contains(where: \.isNewline), text != query.text else { return }
-        (box.text, query.text) = (text, text)
+        take(text)
         search()
+    }
+
+    /// 글 그대로 찾을 말이다. 정규식으로 읽으면 "(주)"의 괄호가 묶음이 된다.
+    private func take(_ text: String) {
+        (box.text, query.text) = (text, text)
+        guard query.usesPattern else { return }
+        query.usesPattern = false
+        pattern.show(false)
     }
 
     private func share(_ text: String) {

@@ -142,6 +142,9 @@ final class HancomDocument: NSDocument {
         }
     }
 
+    /// 메뉴는 문서를 바로 부른다. 떠 있는 모양 창이 있으면 그것부터 정하게 한다.
+    override func revertToSaved(_ sender: Any?) { if !holdsClosing() { super.revertToSaved(sender) } }
+
     /// 다시 읽으면 세션이 새것이다. 창은 세션 하나에 묶여 있으므로 함께 새로 만든다.
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
         try super.revert(toContentsOf: url, ofType: typeName)
@@ -150,6 +153,8 @@ final class HancomDocument: NSDocument {
         makeWindowControllers()
         for own in old {
             let wasShown = own.window?.isVisible == true
+            // 옛 창에 매달린 대화상자는 주인이 없어진다.
+            (own as? DocumentWindowController)?.dialog?.close()
             removeWindowController(own)
             own.window?.orderOut(nil)
             if wasShown { showWindows() }
@@ -193,23 +198,32 @@ final class HancomDocument: NSDocument {
     }
 
     override func save(
-        to url: URL, ofType typeName: String, for operation: NSDocument.SaveOperationType, completionHandler: @escaping (Error?) -> Void
+        to url: URL, ofType typeName: String, for operation: NSDocument.SaveOperationType, completionHandler finish: @escaping (Error?) -> Void
     ) {
+        // 취소하거나 실패해도 "저장하는 중"이 남지 않게, 끝나는 길은 모두 여기를 지난다.
+        let completionHandler = { [weak self] (error: Error?) in
+            self?.endSlowSave(isSaved: error == nil)
+            finish(error)
+        }
         guard let session else { return completionHandler(CocoaError(.fileWriteUnknown)) }
         // 처음 저장하는 새 문서는 저장할 곳을 엔진도 모른다.
         let target = operation == .saveOperation && fileURL == url ? nil : url
         // 열어 둔 파일을 옮기거나 이름을 바꾸면 AppKit은 `fileURL`을 바꾸지만 엔진은 연 자리를 기억한다. 옛 자리에 쓰면 옮긴 파일은 옛 내용으로 남는다.
         if target == nil { session.follow(url) }
         tellSlowSave(url)
-        let start = ContinuousClock.now
-        defer { saveTook = ContinuousClock.now - start }
+        // 사람이 물음에 답하는 동안은 세지 않는다.
+        func timed(_ save: () throws -> EngineSession.SaveResult) rethrows -> EngineSession.SaveResult {
+            let start = ContinuousClock.now
+            defer { saveTook = ContinuousClock.now - start }
+            return try save()
+        }
         do {
-            var result = try session.save(to: target)
+            var result = try timed { try session.save(to: target) }
             if case .wouldLose(let losses) = result {
                 switch Self.askLoss(.init(title: "저장하면 잃는 것이 있습니다", detail: Wording.forPeople(losses), confirm: target == nil ? "잃고 원본에 저장" : "그래도 저장", offersCopy: target == nil)) {
                 case .cancel: return completionHandler(CocoaError(.userCancelled))
                 case .saveCopy: return saveElsewhere(completionHandler, tried: target)
-                case .accept: result = try session.save(to: target, allowingLoss: true)
+                case .accept: result = try timed { try session.save(to: target, allowingLoss: true) }
                 }
             }
             if case .savedWithConflict(let reason) = result { Self.warn("다른 프로그램도 이 파일을 저장했습니다", Wording.forPeople(reason)) }
@@ -228,7 +242,6 @@ final class HancomDocument: NSDocument {
         recovery?.discard()
         for own in windows {
             Warning.allCases.forEach(own.settle)
-            if own.workspace.status.message?.text == "저장하는 중…" { own.say("저장했습니다") }
             // 저장하면 암호와 고친 표시가 달라진다. 다음 일을 기다리지 않고 보인다.
             own.refreshNow()
         }
@@ -247,6 +260,11 @@ final class HancomDocument: NSDocument {
             own.workspace.status.displayIfNeeded()
         }
     }
+
+    private func endSlowSave(isSaved: Bool) { for own in windows where own.workspace.status.message?.text == "저장하는 중…" { own.say(isSaved ? "저장했습니다" : nil) } }
+
+    /// 뒤에서 하고 있는 내보내기. 되돌려 창을 새로 만들어도 이어진다.
+    var exporting: ExportJob?
 
     /// 저장 창이 처음에 보일 이름(확장자 없이)과 자리. 막힌 저장을 다른 곳에 하러 갈 때만 있다. 확장자는 저장 창이 형식을 정한 뒤에 붙인다.
     private(set) var suggested: (name: String, folder: URL?)?
@@ -384,7 +402,7 @@ final class HancomDocument: NSDocument {
         return (alert, choices.map(\.1))
     }
 
-    private static func warn(_ title: String, _ detail: String) {
+    static var warn: (_ title: String, _ detail: String) -> Void = { title, detail in
         let alert = NSAlert()
         (alert.messageText, alert.informativeText) = (title, detail)
         alert.runModal()
