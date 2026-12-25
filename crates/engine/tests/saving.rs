@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use doocom_engine::{OpenError, Password, SaveError, Session};
+use doocom_engine::{FileFormat, OpenError, Password, SaveError, Session};
 use serde_json::json;
 use std::io::{Cursor, Write};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
@@ -484,17 +484,184 @@ fn 암호를_걸면_저장한_파일에_걸리고_되돌릴_수_있다() {
     assert!(Session::open(&path, None, fonts()).is_ok());
 }
 
-/// 속은 hwpx인데 이름은 hwp인 파일을 말없이 만들지 않는다.
+/// 이름의 확장자가 형식을 정한다. 속과 이름이 다른 파일을 만들지 않는다.
 #[test]
-fn 다른_형식의_확장자로는_저장하지_않는다() {
+fn 다른_형식의_이름으로_저장하면_형식이_바뀐다() {
     let folder = tempfile::tempdir().unwrap();
-    let mut session = sample();
+    let mut session = workshop();
+    let before = texts(&session);
     let path = folder.path().join("바꿈.HWP");
-    let error = session.save_as(&path, false, true).unwrap_err();
-    assert!(matches!(error, SaveError::OtherFormat { own: "hwpx", .. }), "{error}");
-    assert!(!path.exists());
-    // 형식을 말하지 않는 이름은 그대로 저장한다.
-    for name in ["사본.HWPX", "사본", "사본.bak"] {
-        session.save_as(&folder.path().join(name), false, false).unwrap();
+    session.save_as(&path, false, false).unwrap();
+    assert!(fs::read(&path).unwrap().starts_with(&[0xD0, 0xCF, 0x11, 0xE0]));
+    assert_eq!(session.format(), FileFormat::Hwp);
+    let again = Session::open(&path, None, fonts()).unwrap();
+    assert_eq!((again.format(), texts(&again)), (FileFormat::Hwp, before.clone()));
+
+    // 바꾼 뒤에도 이어서 고치고 되돌리고 저장할 수 있다. 그림도 남아 있다.
+    session
+        .run("text.insert", json!({ "at": "s1/p1@0", "text": "뒤" }))
+        .unwrap();
+    session.save(false).unwrap();
+    assert!(session.undo());
+    session.save(false).unwrap();
+    let again = Session::open(&path, None, fonts()).unwrap();
+    assert_eq!(texts(&again), before);
+    let pictures = |own: &Session| own.document().resources.as_slice().len();
+    assert_eq!(pictures(&again), pictures(&session));
+
+    // 형식을 말하지 않는 이름은 지금의 형식이다.
+    for name in ["사본", "사본.bak"] {
+        let path = folder.path().join(name);
+        session.save_as(&path, false, false).unwrap();
+        assert!(fs::read(&path).unwrap().starts_with(&[0xD0, 0xCF, 0x11, 0xE0]));
     }
+    let back = folder.path().join("돌아옴.hwpx");
+    session.save_as(&back, false, false).unwrap();
+    assert!(fs::read(&back).unwrap().starts_with(b"PK"));
+    assert_eq!(texts(&Session::open(&back, None, fonts()).unwrap()), before);
+}
+
+/// 암호 문서는 어떤 형식으로 저장하든 암호가 유지된다(계획의 원칙 5).
+#[test]
+fn 형식을_바꿔도_암호가_유지된다() {
+    let folder = tempfile::tempdir().unwrap();
+    let password = Password::new("secret-1");
+    let mut session = workshop();
+    session.set_password(Some(password.clone())).unwrap();
+    for name in ["가.hwp", "나.hwpx"] {
+        let path = folder.path().join(name);
+        session.save_as(&path, false, false).unwrap();
+        assert!(
+            matches!(Session::open(&path, None, fonts()), Err(OpenError::Encrypted)),
+            "{name}"
+        );
+        assert!(Session::open(&path, Some(&password), fonts()).is_ok(), "{name}");
+    }
+}
+
+/// 형식을 바꾸면서 잃는 것은 먼저 말하고, 허락받은 뒤에는 저장할 때마다 다시 묻지 않는다.
+#[test]
+fn 허락한_손실은_다시_묻지_않는다() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut session = workshop();
+    let hwp = folder.path().join("가.hwp");
+    session.save_as(&hwp, false, false).unwrap();
+    // hwpx에는 쪽 번호를 직접 정하는 자리가 없다.
+    session
+        .run("section.format", json!({ "at": "s1/p1", "set": { "page_start": 5 } }))
+        .unwrap();
+    session.save(false).unwrap();
+    let hwpx = folder.path().join("나.hwpx");
+    assert!(matches!(
+        session.save_as(&hwpx, false, false),
+        Err(SaveError::WouldLose(_))
+    ));
+    assert!(
+        !hwpx.exists() && session.format() == FileFormat::Hwp,
+        "묻기만 하고 바꾸지 않았다"
+    );
+    session.save_as(&hwpx, false, true).unwrap();
+    session
+        .run("text.insert", json!({ "at": "s1/p1@0", "text": "뒤" }))
+        .unwrap();
+    session.save(false).unwrap();
+}
+
+/// 고치지 않은 문단의 저장된 줄은 형식을 바꿔도 그대로여야 한다. 한글이 적은 줄 자리(600)는 우리가 나누면 나오지 않는 값이다.
+#[test]
+fn 형식을_바꿔도_저장된_줄이_남는다() {
+    let folder = tempfile::tempdir().unwrap();
+    let bytes = hwpx(&[("가나다라마바사", &[(0, 600), (3, 2200)]), ("아자차카", &[(0, 3800)])]);
+    let tops = |own: &mut Session| -> Vec<Vec<(usize, i32)>> {
+        let pages = own.pages();
+        let lines = |page: &doocom_layout::Page| {
+            page.lines()
+                .iter()
+                .map(|own| (own.line.start, own.line.top.0))
+                .collect()
+        };
+        pages.iter().map(|page| lines(page)).collect()
+    };
+    let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+    let before = tops(&mut session);
+    for name in ["가.hwp", "나.hwpx"] {
+        let path = folder.path().join(name);
+        session.save_as(&path, false, false).unwrap();
+        assert_eq!(
+            tops(&mut Session::open(&path, None, fonts()).unwrap()),
+            before,
+            "{name}"
+        );
+    }
+}
+
+/// 연 형식은 내용으로 정한다. 이름이 다른 파일이나 링크를 그냥 저장하는 것은 형식을 바꾸라는 말이 아니다.
+#[test]
+fn 그냥_저장은_이름과_상관없이_연_형식을_지킨다() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut session = workshop();
+    let hwp = folder.path().join("속.hwp");
+    session.save_as(&hwp, false, false).unwrap();
+    let misnamed = folder.path().join("이름만.hwpx");
+    fs::copy(&hwp, &misnamed).unwrap();
+    let link = folder.path().join("링크.hwpx");
+    std::os::unix::fs::symlink(&hwp, &link).unwrap();
+    for path in [&misnamed, &link] {
+        let mut session = Session::open(path, None, fonts()).unwrap();
+        session
+            .run("text.insert", json!({ "at": "s1/p1@0", "text": "뒤" }))
+            .unwrap();
+        session.save(false).unwrap();
+        assert_eq!(session.format(), FileFormat::Hwp);
+        assert!(
+            fs::read(path).unwrap().starts_with(&[0xD0, 0xCF, 0x11, 0xE0]),
+            "{}",
+            path.display()
+        );
+    }
+    // 덮어쓰는 링크도, 실제로 쓰이는 파일의 이름이 형식을 정한다.
+    let bare = folder.path().join("확장자 없는 링크");
+    std::os::unix::fs::symlink(&hwp, &bare).unwrap();
+    workshop().save_as(&bare, true, false).unwrap();
+    assert!(fs::read(&hwp).unwrap().starts_with(&[0xD0, 0xCF, 0x11, 0xE0]));
+}
+
+/// 다른 형식에 들렀다 돌아와도 처음의 원본에 고친 것만 적는다.
+#[test]
+fn 원래_형식으로_돌아오면_원본이_남아_있다() {
+    let folder = tempfile::tempdir().unwrap();
+    let original = sample_bytes();
+    let mut session = Session::from_bytes(&original, fonts()).unwrap();
+    session.save_as(&folder.path().join("가.hwp"), false, true).unwrap();
+    let back = folder.path().join("나.hwpx");
+    let report = session.save_as(&back, false, false).unwrap();
+    assert_eq!(report.lost, Vec::<String>::new());
+    assert_eq!(fs::read(&back).unwrap(), original);
+}
+
+/// 허락한 것은 그 문단의 손실이다. 다른 문단에서 같은 종류를 새로 잃으면 다시 묻는다.
+#[test]
+fn 다른_곳의_같은_손실은_다시_묻는다() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut session = workshop();
+    let path = folder.path().join("가.hwpx");
+    let pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let run = |own: &mut Session, id: &str, params| own.run(id, params).map(|_| ()).unwrap();
+    run(&mut session, "picture.insert", json!({ "at": "s1/p2", "data": pixel }));
+    session.save_as(&path, false, false).unwrap();
+    // hwpx에는 무늬 효과의 이름이 없다.
+    let effect = |object: &str, name: &str| json!({ "object": object, "set": { "effect": name } });
+    run(&mut session, "picture.format", effect("s1/p5/o1", "pattern"));
+    assert!(matches!(session.save(false), Err(SaveError::WouldLose(_))));
+    session.save(true).unwrap();
+    // 앞에 문단이 끼어 자리가 밀려도 같은 손실이다.
+    run(
+        &mut session,
+        "text.insert",
+        json!({ "at": "s1/p1", "text": "새 문단\n" }),
+    );
+    session.save(false).unwrap();
+    run(&mut session, "picture.format", effect("s1/p6/o1", "original"));
+    run(&mut session, "picture.format", effect("s1/p3/o1", "pattern"));
+    assert!(matches!(session.save(false), Err(SaveError::WouldLose(lost)) if lost.len() == 1));
 }

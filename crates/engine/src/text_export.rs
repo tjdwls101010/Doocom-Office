@@ -1,14 +1,19 @@
 //! 문서를 텍스트와 Markdown으로 내보낸다. 담지 못하는 것은 무엇을 몇 개 뺐는지 함께 돌려준다.
 
-use crate::{heads::Heads, session::Session};
+use crate::{
+    heads::Heads,
+    save_guard::{self, Expect, SaveError},
+    session::Session,
+};
 use doocom_model::{
     document::Document,
     object::{Object, ShapeKind},
     paragraph::{Control, ControlKind, Inline, LINE_BREAK, ListRole, NoteKind, Paragraph, Setting, TAB},
+    protection::Protection,
     style::{CharShape, Heading, ScriptPosition},
     table::Table,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 /// 내보낸 글
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -35,6 +40,28 @@ impl Session {
             self.document().sections.iter().flat_map(|own| &own.paragraphs),
             true,
         )
+    }
+
+    /// 글을 파일로. 담지 못하는 것이 있으면 `allow_loss`가 아닌 한 만들지 않고 무엇이 빠지는지 알린다. 뺀 것을 돌려준다. 암호 문서의 글에도 암호가 걸리지 않는다.
+    pub fn export_text(
+        &self,
+        path: &Path,
+        markdown: bool,
+        overwrite: bool,
+        allow_loss: bool,
+    ) -> Result<Vec<String>, SaveError> {
+        if matches!(self.document().protection, Protection::Distribution { .. }) {
+            return Err(SaveError::Distribution);
+        }
+        let made = if markdown { self.to_markdown() } else { self.to_text() };
+        if !made.left_out.is_empty() && !allow_loss {
+            return Err(SaveError::WouldLose(made.left_out));
+        }
+        let expect = if overwrite { Expect::Anything } else { Expect::Nothing };
+        let bytes = made.text.as_bytes();
+        let same = |written: &[u8]| (written == bytes).then_some(()).ok_or("쓴 내용이 다르다".to_owned());
+        save_guard::save(path, bytes, expect, same)?;
+        Ok(made.left_out)
     }
 }
 

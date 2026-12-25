@@ -18,14 +18,15 @@ use doocom_model::{
     paragraph::{ControlKind, Inline, OBJECT, Paragraph, storable},
     position::{ParagraphPath, Position},
     protection::{Password, Protection},
-    save::SaveReport,
+    save::{self, SaveReport},
+    source_token::SourceToken,
     step::{Moved, Side, Step, map_through},
     stored_layout::StoredLayout,
     style::{CharShapeId, Styles},
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet, HashMap},
     ops::Range,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
@@ -59,6 +60,8 @@ pub struct Session {
     pub(crate) picked: Option<Picked>,
     /// 위아래로 움직일 때 지키는 가로 위치
     column: Option<f64>,
+    /// 마지막으로 저장하면서 허락한 손실
+    accepted: Losses,
 }
 
 /// 커서를 움직이는 방법
@@ -137,6 +140,7 @@ impl Session {
             typing: None,
             picked: None,
             column: None,
+            accepted: Losses::default(),
         }
     }
 
@@ -761,7 +765,8 @@ impl Session {
     pub fn save(&mut self, allow_loss: bool) -> Result<SaveReport, SaveError> {
         let path = self.path.clone().ok_or(SaveError::NoPath)?;
         let revision = self.revision.clone();
-        self.save_with(&path, Expect::Revision(&revision), allow_loss)
+        // 연 형식은 이름이 아니라 내용으로 정했다. 이름이 다르더라도 그냥 저장이 형식을 바꾸지 않는다.
+        self.save_with(&path, self.format(), Expect::Revision(&revision), allow_loss)
     }
 
     /// 문서를 재고 그리는 글꼴
@@ -769,42 +774,122 @@ impl Session {
         self.layouter.fonts()
     }
 
-    /// 다른 곳에 같은 형식으로 저장하고, 이후로는 그 파일을 편집하는 것으로 본다. 다른 형식의 확장자가 붙은 이름은 거절한다.
+    /// 다른 곳에 저장하고, 이후로는 그 파일을 편집하는 것으로 본다. 이름의 확장자가 형식을 정한다. 형식을 말하지 않는 이름이면 지금의 형식이다.
     pub fn save_as(&mut self, path: &Path, overwrite: bool, allow_loss: bool) -> Result<SaveReport, SaveError> {
-        let own = self.origin.extension();
-        let given = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-        if given != own && ["hwp", "hwpx"].contains(&&given[..]) {
-            let path = path.to_owned();
-            return Err(SaveError::OtherFormat { path, own });
-        }
         let expect = if overwrite { Expect::Anything } else { Expect::Nothing };
-        self.save_with(path, expect, allow_loss)
+        let format = FileFormat::of_name(path).unwrap_or(self.format());
+        self.save_with(path, format, expect, allow_loss)
     }
 
     /// 저장했을 때의 바이트와 보고. 디스크에는 쓰지 않는다.
     pub fn to_bytes(&mut self) -> Result<(Vec<u8>, SaveReport), SaveError> {
+        self.to_bytes_as(self.format())
+    }
+
+    /// `format`으로 저장했을 때의 바이트와 보고. 디스크에는 쓰지 않는다.
+    pub fn to_bytes_as(&mut self, format: FileFormat) -> Result<(Vec<u8>, SaveReport), SaveError> {
         self.commit_composing();
+        // 배포용 문서는 만든 이가 고치지 못하게 한 것이라, 형식을 바꾸면 그 뜻이 사라진다.
+        if format != self.format() && matches!(self.document.protection, Protection::Distribution { .. }) {
+            return Err(SaveError::Distribution);
+        }
         let settled = self.pages().settled().clone();
         self.origin
-            .write(&self.document, &settled)
+            .write(&self.document, &settled, format)
             .map_err(SaveError::Verification)
     }
 
-    fn save_with(&mut self, path: &Path, expect: Expect<'_>, allow_loss: bool) -> Result<SaveReport, SaveError> {
-        let (bytes, report) = self.to_bytes()?;
-        if !report.lost.is_empty() && !allow_loss {
-            return Err(SaveError::WouldLose(report.lost));
+    fn save_with(
+        &mut self,
+        path: &Path,
+        format: FileFormat,
+        expect: Expect<'_>,
+        allow_loss: bool,
+    ) -> Result<SaveReport, SaveError> {
+        let (bytes, report) = self.to_bytes_as(format)?;
+        let lost = Losses::of(&self.document, format, &report.lost);
+        let news = lost.beyond(&self.accepted);
+        if !news.is_empty() && !allow_loss {
+            return Err(SaveError::WouldLose(news));
         }
-        let result = save_guard::save(path, &bytes, expect, |written| {
-            files::check_saved(written, &self.document)
+        let rewritten = self.origin.is_rewritten(format);
+        let result = save_guard::save(path, &bytes, expect, |written| match rewritten {
+            true => files::check_rewritten(written, &self.document, &report),
+            false => files::check_saved(written, &self.document),
         });
         // 저장하는 순간에 다른 프로그램이 끼어든 경우에도 우리 문서는 저장됐다.
         if matches!(result, Ok(()) | Err(SaveError::ChangedDuringSave { .. })) {
             self.revision = files::revision(&bytes);
             self.saved = self.document.clone();
             self.path = Some(path.to_owned());
+            self.accepted = lost;
+            if format != self.format() {
+                self.origin.convert(format);
+            }
         }
         result.map(|()| report)
+    }
+}
+
+/// 저장하면서 잃는 것들. 형식을 바꾼 문서는 저장할 때마다 같은 것을 잃으므로, 이미 허락한 것 말고 새로 잃는 것만 다시 묻는다.
+#[derive(Default)]
+struct Losses {
+    format: Option<FileFormat>,
+    /// 잃는 것과 사용자에게 보일 말
+    own: Vec<(Loss, String)>,
+}
+
+/// 앞의 글을 고치면 보고에 적힌 자리("구역 1 문단 3")가 밀린다. 그래서 자리 대신 그 문단의 이름표로 같은 손실인지 안다. 이름표가 없는 새 문단이면 적힌 그대로다.
+#[derive(PartialEq, Eq, PartialOrd, Ord, Clone)]
+enum Loss {
+    Of(SourceToken, String),
+    Plain(String),
+}
+
+impl Losses {
+    fn of(document: &Document, format: FileFormat, lost: &[String]) -> Self {
+        let mut places = HashMap::new();
+        if !lost.is_empty() {
+            let every = document.every_paragraph();
+            places.extend(every.filter_map(|(path, own)| Some((save::place(&path), own.source?))));
+        }
+        let loss = |own: &String| {
+            let Some((place, what)) = own.split_once(": ") else {
+                return Loss::Plain(own.clone());
+            };
+            // "구역 1 문단 3의 2번째 컨트롤"
+            let (paragraph, control) = match places.contains_key(place) {
+                true => (place, ""),
+                false => place.rsplit_once('의').unwrap_or((place, "")),
+            };
+            match places.get(paragraph) {
+                Some(token) => Loss::Of(*token, format!("{control}: {what}")),
+                None => Loss::Plain(own.clone()),
+            }
+        };
+        Losses {
+            format: Some(format),
+            own: lost.iter().map(|own| (loss(own), own.clone())).collect(),
+        }
+    }
+
+    /// 이 가운데 `accepted`에 없는 것
+    fn beyond(&self, accepted: &Losses) -> Vec<String> {
+        let mut known: BTreeMap<&Loss, usize> = BTreeMap::new();
+        if self.format == accepted.format {
+            accepted
+                .own
+                .iter()
+                .for_each(|(own, _)| *known.entry(own).or_default() += 1);
+        }
+        let is_new = |(own, _): &&(Loss, String)| match known.get_mut(own) {
+            Some(rest) if *rest > 0 => {
+                *rest -= 1;
+                false
+            }
+            _ => true,
+        };
+        self.own.iter().filter(is_new).map(|(_, text)| text.clone()).collect()
     }
 }
 

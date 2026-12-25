@@ -342,3 +342,50 @@ fn 쪽을_그림과_pdf로_만든다() {
     assert_eq!(f.doocom(&["convert", "b.hwpx", "b.pdf"], "").0, 3);
     assert_eq!(f.doocom(&["convert", "b.hwpx", "b.docx"], "").0, 2);
 }
+
+#[test]
+fn 다른_형식으로_바꾼다() {
+    let f = Folder::new();
+    let (code, made) = f.doocom(&["convert", "a.hwpx", "a.hwp"], "");
+    assert_eq!((code, &made["lost"]), (0, &json!([])), "{made}");
+    assert!(
+        fs::read(f.path("a.hwp"))
+            .unwrap()
+            .starts_with(&[0xD0, 0xCF, 0x11, 0xE0])
+    );
+    assert_eq!(f.rev("a.hwp"), made["rev"].as_str().unwrap());
+    let texts = |file: &str| -> Vec<Value> {
+        let (_, own) = f.doocom(&["inspect", file, "--part", "text"], "");
+        let own = own["paragraphs"].as_array().unwrap();
+        own.iter()
+            .map(|own| own["text"].as_str().unwrap().replace('\u{FFFC}', "").into())
+            .collect()
+    };
+    assert_eq!(texts("a.hwp"), texts("a.hwpx"));
+    // 있는 파일을 덮지 않고, 원본 위에 쓰지 않는다.
+    assert_eq!(f.doocom(&["convert", "a.hwpx", "a.hwp"], "").0, 3);
+    assert_eq!(f.doocom(&["convert", "a.hwp", "./a.hwp", "--overwrite"], "").0, 3);
+
+    assert_eq!(f.doocom(&["convert", "a.hwp", "a.txt"], "").0, 0);
+    assert_eq!(
+        fs::read_to_string(f.path("a.txt")).unwrap(),
+        "첫 문단\n둘째 문단\n셋째 문단\n"
+    );
+    assert_eq!(f.doocom(&["convert", "a.hwp", "a.md"], "").0, 0);
+    assert_eq!(
+        fs::read_to_string(f.path("a.md")).unwrap(),
+        "첫 문단\n\n둘째 문단\n\n셋째 문단\n"
+    );
+
+    // 글에는 암호를 걸 수 없으므로 그렇다고 알린다. hwp에는 같은 암호가 남는다.
+    f.lock("비밀.hwpx", "secret-1");
+    fs::write(f.path("암호"), "secret-1").unwrap();
+    let (code, made) = f.doocom(&["convert", "비밀.hwpx", "비밀.txt", "--password-file", "암호"], "");
+    assert!(code == 0 && made["note"].is_string(), "{made}");
+    assert_eq!(
+        f.doocom(&["convert", "비밀.hwpx", "비밀.hwp", "--password-file", "암호"], "")
+            .0,
+        0
+    );
+    assert_eq!(f.doocom(&["inspect", "비밀.hwp"], "").0, 4);
+}

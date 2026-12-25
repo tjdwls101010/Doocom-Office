@@ -36,3 +36,19 @@ pub struct StoredLayout {
 pub struct SettledLayout {
     pub lines: HashMap<ParagraphPath, Arc<[Line]>>,
 }
+
+impl SettledLayout {
+    /// 이 문단과 그 안에 든 모든 글의 줄을 잊는다. 문단 앞에 무엇을 끼우면 안의 글을 부르는 길까지 밀려, 남겨 두면 다른 글의 줄이 된다. 한글은 줄이 없는 문단을 다시 조판한다.
+    pub fn forget(&mut self, paragraph: &ParagraphPath) {
+        self.lines.retain(|path, _| {
+            let mut outer = Some(path.clone());
+            while let Some(own) = outer {
+                if own == *paragraph {
+                    return false;
+                }
+                outer = own.owner().map(|(at, _)| at.path);
+            }
+            true
+        });
+    }
+}

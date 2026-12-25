@@ -266,7 +266,43 @@ fn 사용자가_적은_일이_없는_매크로를_가른다() {
         "var Button = Document.XHwpFormPushButtons.ItemFromName(\"이름\");\n",
         "function OnDocument_New()\n{\n\tDocument.Close();\n}\n",
         "function OnDocument_New() { Document.Close(); }\n",
+        "function OnDocument_New(x = doWork())\n{\n}\n",
+        "var x = 1; document.Title = 2;\n",
+        "var password = \"적어 둔 값\";\n",
     ] {
         assert!(!is_idle_macro(busy), "{busy}");
     }
+}
+
+/// 첫 문단 앞에 정의를 끼우면 안의 글을 부르는 길이 밀린다. 그 줄을 남겨 두면 다른 칸의 줄이 된다.
+#[test]
+fn 정의를_끼운_문단_안의_줄은_옮기지_않는다() {
+    let list = |text: &str| List {
+        role: ListRole::Cell,
+        paragraphs: vec![Arc::new({
+            let mut own = Paragraph::new(Default::default(), Default::default(), Default::default());
+            own.insert_text(0, text, None);
+            own
+        })],
+    };
+    let table = |text: &str| Control {
+        lists: vec![list(text)],
+        ..control(ControlKind::Table, None)
+    };
+    let own = document(vec![paragraph(vec![table("가"), table("나")]), paragraph(vec![])], None);
+    let blank = document(
+        vec![paragraph(vec![
+            control(ControlKind::SectionStart, None),
+            control(ControlKind::Columns, None),
+        ])],
+        None,
+    );
+    let paths: Vec<ParagraphPath> = own.every_paragraph().map(|(path, _)| path).collect();
+    let line: Arc<[Line]> = Arc::from([]);
+    let settled = SettledLayout {
+        lines: paths.iter().map(|path| (path.clone(), line.clone())).collect(),
+    };
+    let (_, settled, _) = adopt(&own, &settled, &blank);
+    let left: Vec<_> = settled.lines.keys().collect();
+    assert_eq!(left, [&ParagraphPath::body(0, 1)]);
 }

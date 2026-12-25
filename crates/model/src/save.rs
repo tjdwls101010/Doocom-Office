@@ -55,12 +55,15 @@ impl Inventory {
     }
 }
 
-/// 매크로에 사용자가 적은 일이 하나도 없는가. 한글은 빈 문서에도 변수 선언과, 설명만 든 빈 함수를 적어 둔다.
+/// 매크로에 사용자가 적은 것이 하나도 없는가. 한글은 빈 문서에도 문서를 가리키는 변수 둘과, 설명만 든 빈 함수를 적어 둔다.
 pub fn is_idle_macro(text: &str) -> bool {
     text.lines().all(|line| {
         let line = line.trim();
-        let declares = line.starts_with("var ") && line.contains(" = ") && !line.contains('(');
-        let opens = line.starts_with("function ") && line.ends_with(')');
+        let declared = line.strip_prefix("var ").and_then(|own| own.split_once(" = "));
+        let declares =
+            declared.is_some_and(|(_, value)| matches!(value, "XHwpDocuments;" | "Documents.Active_XHwpDocument;"));
+        let named = line.strip_prefix("function ").and_then(|own| own.strip_suffix("()"));
+        let opens = named.is_some_and(|own| own.chars().all(|c| c.is_alphanumeric() || c == '_'));
         line.is_empty() || line.starts_with("//") || matches!(line, "{" | "}") || declares || opens
     })
 }
@@ -97,8 +100,7 @@ pub fn adopt(document: &Document, settled: &SettledLayout, blank: &Document) -> 
         let kinds = [ControlKind::SectionStart, ControlKind::Columns];
         let defaults = kinds.map(|kind| find(&blank_first, kind).map(|(_, own)| own));
         if define(&mut first, defaults.iter().flatten()) {
-            // 글자의 자리가 밀렸다. 한글은 줄 배치가 없는 문단을 다시 조판한다.
-            settled.lines.remove(&ParagraphPath::body(index, 0));
+            settled.forget(&ParagraphPath::body(index, 0));
         }
         for default in defaults.iter().flatten() {
             let place = find(&first, default.kind).map(|(at, _)| at);

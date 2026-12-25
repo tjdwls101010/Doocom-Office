@@ -5,7 +5,7 @@ enum ListFormat { None, Outline, Number, Bullet }
 enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, WrongPassword, UnknownEncryption, Damaged }
 enum PasteStyle { Keep, Match }
-enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, ReadOnly, Busy, WouldLose, Verification, NoPath, OtherFormat }
+enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, ReadOnly, Busy, WouldLose, Verification, NoPath, Distribution }
 enum ScriptError { StaleRevision, Unsaved, Command }
 enum Selected { Caret, Text, Cells, Object }
 fn Address::at
@@ -15,6 +15,8 @@ fn Clip::html
 fn Clip::name
 fn Clip::text
 fn CommandInfo::schema
+fn FileFormat::extension
+fn FileFormat::of_name
 fn ObjectAddress::of
 fn ObjectAddress::resolve
 fn Session::around
@@ -32,6 +34,7 @@ fn Session::delete_backward
 fn Session::delete_forward
 fn Session::document
 fn Session::export_pdf
+fn Session::export_text
 fn Session::find
 fn Session::find_next
 fn Session::fonts
@@ -81,6 +84,7 @@ fn Session::styles
 fn Session::summary
 fn Session::text
 fn Session::to_bytes
+fn Session::to_bytes_as
 fn Session::to_markdown
 fn Session::to_text
 fn Session::type_over
