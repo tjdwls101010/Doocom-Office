@@ -12,11 +12,17 @@ final class ThumbnailProvider: QLThumbnailProvider {
             let source = PageSource(url)
             let size = Self.fitting(source.size(0), in: limit)
             // 그리는 때는 시스템이 정한다. 그때까지 문서를 쥐고 있는다.
-            nonisolated(unsafe) let reply = QLThumbnailReply(contextSize: size) { context in
-                let paint = { MainActor.assumeIsolated { Self.draw(source, in: context) } }
-                return Thread.isMainThread ? paint() : DispatchQueue.main.sync(execute: paint)
-            }
+            nonisolated(unsafe) let reply = QLThumbnailReply(contextSize: size, drawing: Self.drawing(source))
             done(reply, nil)
+        }
+    }
+
+    /// 시스템은 아무 스레드에서나 그리게 한다. 주 스레드의 함수 안에서 만든 클로저는 주 스레드의 것으로 묶여 다른 스레드에서 부르면 죽으므로, 묶이지 않은 함수에서 만든다.
+    nonisolated static func drawing(_ source: PageSource) -> @Sendable (CGContext) -> Bool {
+        { context in
+            nonisolated(unsafe) let context = context
+            let paint: @Sendable () -> Bool = { MainActor.assumeIsolated { draw(source, in: context) } }
+            return Thread.isMainThread ? paint() : DispatchQueue.main.sync(execute: paint)
         }
     }
 

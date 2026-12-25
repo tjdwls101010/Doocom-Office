@@ -40,6 +40,18 @@ struct QuickLookTests {
         try save(image, "훑어보기-축소판")
     }
 
+    /// 시스템은 축소판을 주 스레드가 아닌 곳에서 그리게 한다(2026-12-25에 Finder가 부른 확장이 여기서 죽었다).
+    @Test("다른 스레드에서 그리게 해도 그린다")
+    func background() async throws {
+        let drawing = ThumbnailProvider.drawing(PageSource(fixture("typing.hwpx")))
+        nonisolated(unsafe) let context = try #require(CGContext(data: nil, width: 181, height: 256, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let isDrawn = await withCheckedContinuation { done in
+            DispatchQueue.global().async { done.resume(returning: drawing(context)) }
+        }
+        #expect(isDrawn)
+        #expect(ink(NSBitmapImageRep(cgImage: try #require(context.makeImage()))) > 20)
+    }
+
     @Test("암호 문서와 깨진 문서와 다른 파일은 까닭을 적은 쪽을 보인다")
     func notices() throws {
         let folder = try temporaryFolder()
