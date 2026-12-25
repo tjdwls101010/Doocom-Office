@@ -352,7 +352,8 @@ struct RecoveryTests {
             try child.run()
             defer { if child.isRunning { kill(child.processIdentifier, SIGKILL) } }
             let slots = { (try? FileManager.default.contentsOfDirectory(at: store.folder, includingPropertiesForKeys: nil)) ?? [] }
-            let hasCopy = { slots().contains { FileManager.default.fileExists(atPath: $0.appending(path: "1").path) || FileManager.default.fileExists(atPath: $0.appending(path: "2").path) } }
+            // 다 쓴 복구본의 이름은 1부터 커진다. 느린 기계에서는 처음 볼 때 이미 3을 넘었을 수 있다.
+            let hasCopy = { slots().contains { slot in ((try? FileManager.default.contentsOfDirectory(atPath: slot.path)) ?? []).contains { Int($0) != nil } } }
             try #require(wait(20, until: { hasCopy() || !child.isRunning }) && child.isRunning, "고치는 쪽이 복구본을 쓰지 못했다")
             #expect(store.leftovers().isEmpty, "살아 있는 앱의 것을 되살리겠다고 한다")
             // 기계가 바쁘면 글자 하나를 치는 데도 오래 걸린다. 넉넉히 벌려야 저마다 다른 때에 죽는다.

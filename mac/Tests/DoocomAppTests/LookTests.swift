@@ -80,7 +80,8 @@ struct LookTests {
             view.appearance = NSAppearance(named: .aqua)
             return try Screen.shoot(view, "그림-\(id.name)")
         }
-        for one in ids.indices { for other in ids.indices where other > one { #expect(difference(pictures[one], pictures[other]) > 0.01, "\(ids[one])와 \(ids[other])의 그림이 같아 보인다") } }
+        // 같은 그림이면 0이다. 화면이 없는 CI에서는 심벌이 흐려져 이 Mac에서 0.020인 것이 0.008까지 준다(macos-26 실행기에서 잼).
+        for one in ids.indices { for other in ids.indices where other > one { #expect(difference(pictures[one], pictures[other]) > 0.004, "\(ids[one])와 \(ids[other])의 그림이 같아 보인다") } }
     }
 
     @Test("무엇을 할지 고르는 그림 단추에는 이름이 보인다")
