@@ -190,7 +190,7 @@ fn format_section(value: f64, section: &str) -> Option<String> {
                     None => continue,
                 }
             }
-            'G' if section.contains("General") => {
+            'G' if chars.clone().collect::<String>().starts_with("eneral") => {
                 for _ in 0.."eneral".len() {
                     chars.next();
                 }

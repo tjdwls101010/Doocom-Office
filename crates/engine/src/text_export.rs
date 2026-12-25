@@ -216,13 +216,9 @@ impl Writer<'_> {
             let shape = self.document.styles.char_shape(shape).filter(|_| self.markdown);
             match shape {
                 // 제목은 이미 굵게 보인다.
-                Some(shape) => out.push_str(&emphasized(&run, shape, plain)),
+                Some(shape) => join(&mut out, &emphasized(&run, shape, plain)),
                 None => out.push_str(&run),
             }
-        }
-        // 이웃한 조각이 같은 강조로 끝나고 시작하면 표시가 맞붙는다.
-        for marks in ["****", "~~~~"] {
-            out = out.replace(marks, "");
         }
         out
     }
@@ -350,6 +346,25 @@ fn start_escaped(text: &str) -> String {
         true => format!("{}\\{}", &body[..digits], &body[digits..]),
         // 앞의 빈칸 넷은 코드가 된다.
         false => body.to_owned(),
+    }
+}
+
+/// 이웃한 조각의 강조 표시가 맞붙으면, 둘에 함께 있는 표시는 닫았다 열지 않고 잇는다.
+fn join(out: &mut String, next: &str) {
+    // 굵게가 별 둘, 기울임이 별 하나라 별의 수가 곧 켜진 것이다. 글에 있던 별은 앞에 역빗금이 붙어 있어 세지 않는다.
+    let text = out.trim_end_matches('*');
+    let closing = out.len() - text.len() - usize::from(text.ends_with('\\') && text.len() < out.len());
+    let opening = next.len() - next.trim_start_matches('*').len();
+    let shared = closing & opening;
+    out.truncate(out.len() - shared);
+    let next = &next[shared..];
+    // 취소선은 별의 안쪽에 있다.
+    match (closing == opening).then(|| Some((out.strip_suffix("~~")?.len(), next.strip_prefix("~~")?))) {
+        Some(Some((kept, rest))) => {
+            out.truncate(kept);
+            out.push_str(rest);
+        }
+        _ => out.push_str(next),
     }
 }
 
