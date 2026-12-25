@@ -229,6 +229,8 @@ impl<'a> Spread<'a> {
                 (Position { path, offset }, control)
             }));
         }
+        // 떠 있는 개체는 줄보다 나중에 펼치므로 문서의 차례로 되돌린다. 머리말은 뒤의 것이 앞의 것을 대신한다.
+        out.sort_by(|(a, _), (b, _): &(Position, Arc<Control>)| a.cmp(b));
         out
     }
 

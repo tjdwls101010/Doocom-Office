@@ -246,6 +246,30 @@ fn 표_칸에_든_머리말은_저장된_줄을_그대로_둔다() {
     );
 }
 
+/// `hwpx_sample2`와 `issue6031/3249937`은 떠 있는 표에 머리말이 있고 그 뒤의 글자처럼 놓인 표에 빈 머리말이 있다. 한글의 PDF에는 앞의 머리말이 어느 쪽에도 없다.
+#[test]
+fn 떠_있는_표에_든_머리말도_문서의_차례로_대신한다() {
+    let held = |own: &str| {
+        let mut own = table(running(PageEdge::Top, Pages::Every, CellAlignment::Top, text(own)));
+        // 머리말이 든 칸만 남긴다.
+        let table = own.table.as_mut().unwrap();
+        (table.rows, table.cells) = (1, vec![table.cells[0].clone()]);
+        own.lists = vec![own.lists[12].clone()];
+        own
+    };
+    let mut in_line = held("뒤");
+    in_line.frame.as_mut().unwrap().as_character = true;
+    let sample = Sample::new()
+        .paragraph_with("가", vec![], |own| {
+            own.insert_inline(0, Inline::Control(Arc::new(held("앞"))), None)
+        })
+        .paragraph_with("나", vec![], |own| {
+            own.insert_inline(0, Inline::Control(Arc::new(in_line)), None)
+        });
+    let first = &letters(&sample.layout())[0];
+    assert!(first.contains('뒤') && !first.contains('앞'), "{first}");
+}
+
 #[test]
 fn 표_칸에_든_새_번호와_감추기는_그_칸이_놓인_쪽에_쓰인다() {
     let with = |setting: Setting| {
