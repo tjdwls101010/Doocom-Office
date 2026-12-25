@@ -7,7 +7,7 @@ use doocom_fonts::Fonts;
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{Cursor, Write},
+    io::{Cursor, ErrorKind, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -51,7 +51,9 @@ impl Folder {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        // 인자만 보고 거절하면 입력을 읽기 전에 끝난다. 그때 끊긴 관은 실패가 아니고, 답은 종료 코드에 있다.
+        let given = child.stdin.take().unwrap().write_all(input.as_bytes());
+        assert!(given.is_ok() || given.is_err_and(|error| error.kind() == ErrorKind::BrokenPipe));
         let out = child.wait_with_output().unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
         (
