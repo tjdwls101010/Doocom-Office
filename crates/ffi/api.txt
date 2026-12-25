@@ -12,6 +12,7 @@ fn doocom_delete
 fn doocom_delete_passed
 fn doocom_draw_page
 fn doocom_draw_repeated
+fn doocom_duplicate
 fn doocom_enter_repeated
 fn doocom_export_pdf
 fn doocom_export_text

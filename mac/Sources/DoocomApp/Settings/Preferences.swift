@@ -25,6 +25,7 @@ final class Preferences {
         shortcuts = Dictionary(uniqueKeysWithValues: saved.map { (CommandID($0), $1) })
         newDocumentFormat = store?.string(forKey: "newDocumentFormat") ?? "hwpx"
         zoom = store?.object(forKey: "zoom") as? Double ?? 1.25
+        if let own = store?.array(forKey: "windowSize") as? [Double], own.count == 2 { windowSize = CGSize(width: own[0], height: own[1]) }
         // 처음 창에서 가로로 네다섯 쪽이다.
         gridZoom = store?.object(forKey: "gridZoom") as? Double ?? 0.34
         // 배율을 정해 쓰던 사람에게는 그 배율이 남는다.
@@ -71,6 +72,9 @@ final class Preferences {
 
     /// 모든 쪽 보기의 배율. 본문의 것과 따로다.
     var gridZoom: Double { didSet { save(["gridZoom": gridZoom]) } }
+
+    /// 마지막으로 쓰던 문서 창의 크기. 새 창이 따른다.
+    var windowSize: CGSize? { didSet { windowSize.map { save(["windowSize": [$0.width, $0.height]]) } } }
 
     /// 모양 창을 사람이 옮겨 둔 자리. 문서 창의 왼쪽 위에서 창의 왼쪽 위까지다.
     var livePanelOffset: CGPoint? { didSet { livePanelOffset.map { save(["livePanelOffset": [$0.x, $0.y]]) } } }

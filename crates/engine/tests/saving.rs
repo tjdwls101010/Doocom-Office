@@ -875,3 +875,36 @@ fn 암호가_걸려_있는지와_저장하면_어떻게_되는지_안다() {
     session.save(false).unwrap();
     assert_eq!(session.lock(), Lock::None);
 }
+
+#[test]
+fn 복제한_문서는_내용과_배치가_같고_저장한_적이_없다() {
+    use doocom_engine::Lock;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.hwpx");
+    fs::write(&path, hwpx(&[(GA, &[(0, 0)]), (GA, &[(0, 1900)]), (GA, &[(0, 3800)])])).unwrap();
+    let mut session = Session::open(&path, None, fonts()).unwrap();
+    session
+        .run("text.insert", json!({ "at": "s1/p3", "text": "고친 " }))
+        .unwrap();
+    session.set_password(Some(Password::new("x".repeat(6)))).unwrap();
+    let mut twin = session.duplicate();
+    let tops = |session: &mut Session| -> Vec<f64> {
+        let page = session.pages().iter().next().unwrap().clone();
+        page.lines().iter().map(|line| page.top_of(line)).collect()
+    };
+    assert_eq!(tops(&mut twin), tops(&mut session));
+    // 한글이 300씩 띄워 적은 줄의 자리를 이어받는다. 우리가 다시 나누면 1600씩이다.
+    assert_eq!(tops(&mut twin)[1] - tops(&mut twin)[0], 1900.0);
+    assert_eq!(texts(&twin), texts(&session));
+    assert!(twin.is_modified() && !twin.can_undo());
+    assert_eq!(twin.lock(), Lock::WillLock);
+    assert!(
+        matches!(twin.save(false), Err(SaveError::NoPath)),
+        "저장할 자리를 모른다"
+    );
+    twin.run("text.insert", json!({ "at": "s1/p1", "text": "사본 " }))
+        .unwrap();
+    twin.save_as(&folder.path().join("b.hwpx"), true, false).unwrap();
+    assert!(!texts(&session)[0].contains("사본") && !twin.is_modified());
+    assert!(session.is_modified());
+}

@@ -1,0 +1,135 @@
+import AppKit
+import Testing
+@testable import DoocomApp
+@testable import DoocomKit
+
+/// 파일 메뉴의 복제·이름 변경·이동·복귀와, 다시 켰을 때 보던 자리
+@MainActor
+@Suite(.serialized)
+struct FileMenuTests {
+    private func open(_ name: String = "보고서.hwpx") throws -> (HancomDocument, DocumentWindowController, URL) {
+        let url = try temporaryFolder().appending(path: name)
+        try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: url)
+        let document = try HancomDocument(contentsOf: url, ofType: DocumentController.type)
+        document.recovery = nil
+        document.makeWindowControllers()
+        return (document, try window(document), url)
+    }
+
+    private func window(_ document: NSDocument) throws -> DocumentWindowController { try #require(document.windowControllers.first as? DocumentWindowController) }
+    private func type(_ text: String, _ window: DocumentWindowController) { window.pageView.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+    private func text(_ url: URL) throws -> String { try EngineSession(opening: url).paragraphs.map(\.text).joined(separator: "\n") }
+    private func wait(until isDone: () -> Bool) { for _ in 0..<200 where !isDone() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01)) } }
+
+    @Test("복제는 화면에 보이는 내용의 저장한 적 없는 새 문서이고, 원본과 원본 파일은 그대로다")
+    func duplicating() throws {
+        let (document, own, url) = try open()
+        let before = try Data(contentsOf: url)
+        type("고친 글", own)
+        own.pageView.setMarkedText("하", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        let copy = try #require(try document.duplicate() as? HancomDocument)
+        defer { copy.close(); document.close() }
+        copy.recovery = nil
+        let twin = try window(copy)
+        #expect(copy.fileURL == nil && copy.isDocumentEdited && copy.displayName == "보고서 사본")
+        #expect(twin.session.paragraphs.map(\.text) == own.session.paragraphs.map(\.text) && twin.session.paragraphs.contains { $0.text.contains("고친 글하") })
+        #expect(twin.session.state?.canUndo == false && twin.session.state?.modified == true && twin.session.pageCount == own.session.pageCount)
+        // 서로 남이다.
+        type("사본에만 ", twin)
+        #expect(!own.session.paragraphs.contains { $0.text.contains("사본에만") })
+        #expect(try Data(contentsOf: url) == before)
+        // 처음 저장은 새 자리에 한다.
+        let place = url.deletingLastPathComponent().appending(path: "보고서 사본.hwpx")
+        var failure: Error?
+        copy.save(to: place, ofType: DocumentController.type, for: .saveAsOperation) { failure = $0 }
+        #expect(failure == nil && copy.fileURL == place)
+        #expect(try text(place).contains("사본에만") && Data(contentsOf: url) == before)
+    }
+
+    @Test("옮기거나 이름을 바꾼 뒤의 ⌘S는 새 자리에 쓴다")
+    func moving() async throws {
+        let (document, own, url) = try open()
+        defer { document.close() }
+        type("옮기기 전 ", own)
+        let place = url.deletingLastPathComponent().appending(path: "새 이름.hwpx")
+        try await document.move(to: place)
+        #expect(document.fileURL?.lastPathComponent == "새 이름.hwpx" && !FileManager.default.fileExists(atPath: url.path))
+        type("옮긴 뒤 ", own)
+        document.save(nil)
+        for _ in 0..<100 where document.isDocumentEdited { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!document.isDocumentEdited && !FileManager.default.fileExists(atPath: url.path))
+        #expect(try text(place).contains("옮긴 뒤"))
+    }
+
+    @Test("네 기능은 쓸 수 있을 때만 켜지고 까닭을 말한다")
+    func availability() throws {
+        let new = Bench(try EngineSession(newDocument: "hwpx"))
+        for id in ["file.rename", "file.move", "file.revert"] as [CommandID] { #expect(CommandTable[id].unavailable(in: new.window.stateNow) == "아직 저장한 적이 없는 문서입니다") }
+        #expect(CommandTable["file.duplicate"].unavailable(in: new.window.stateNow) == nil)
+        let (document, own, _) = try open()
+        defer { document.close() }
+        #expect(CommandTable["file.rename"].unavailable(in: own.stateNow) == nil)
+        // AppKit도 자동 저장을 끈 문서에서 이 메뉴들을 켜 준다.
+        for selector in [#selector(NSDocument.duplicate(_:)), #selector(NSDocument.rename(_:)), #selector(NSDocument.move(_:))] { #expect(document.validateUserInterfaceItem(NSMenuItem(title: "", action: selector, keyEquivalent: "")), "\(selector)") }
+        #expect(CommandTable["file.revert"].unavailable(in: own.stateNow) == "저장한 뒤로 고친 것이 없습니다")
+        type("글", own)
+        #expect(CommandTable["file.revert"].unavailable(in: own.stateNow) == nil)
+    }
+
+    @Test("복귀하면 저장한 내용의 창이 되고, 고친 것이 없는 문서가 된다")
+    func reverting() throws {
+        let (document, own, url) = try open()
+        defer { document.close() }
+        type("버릴 글", own)
+        try document.revert(toContentsOf: url, ofType: DocumentController.type)
+        document.updateChangeCount(.changeCleared)
+        let now = try window(document)
+        #expect(now !== own && !now.session.paragraphs.contains { $0.text.contains("버릴 글") } && now.session.state?.modified == false)
+    }
+
+    /// 시스템이 창의 상태를 적고 되읽는 길을 그대로 지난다.
+    private func remember(_ own: DocumentWindowController) throws -> Data {
+        let writer = NSKeyedArchiver(requiringSecureCoding: true)
+        own.encodeRestorableState(with: writer)
+        writer.finishEncoding()
+        return writer.encodedData
+    }
+
+    @Test("다시 켜면 쪽과 커서와 확대와 사이드바의 장이 그대로다. 새 창의 설정은 바꾸지 않고, 암호 문서는 적지 않는다")
+    func restoring() throws {
+        func bench() throws -> Bench {
+            let session = try EngineSession(newDocument: "hwpx")
+            try session.run([EngineOperation("text.insert", ["at": "s1/p1", "text": .string((1...200).map { "\($0)째 줄의 글" }.joined(separator: "\n"))])])
+            try session.select(from: "s1/p1@0", to: "s1/p1@0")
+            let own = Bench(session)
+            own.resize(CGSize(width: 1100, height: 700))
+            return own
+        }
+        let first = try bench()
+        first.page.setZoom(0.9)
+        try first.session.select(from: "s1/p150@3", to: "s1/p150@3")
+        first.page.refresh()
+        first.page.scroll(CGPoint(x: 0, y: first.page.pageFrames[3].minY + 111))
+        first.window.workspace.sidebar.select(.pages)
+        let data = try remember(first.window)
+        let second = try bench()
+        let reader = try NSKeyedUnarchiver(forReadingFrom: data)
+        second.window.restoreState(with: reader)
+        #expect(second.session.place?.caret == "s1/p150@3" && abs(second.page.zoom - 0.9) < 0.001 && !second.page.fitsWidth)
+        #expect(abs(second.page.visibleRect.minY - first.page.visibleRect.minY) < 1 && second.window.workspace.sidebar.pane == .pages)
+        #expect(second.window.preferences.view == ViewOptions())
+        try first.session.setPassword(UUID().uuidString)
+        #expect(try !NSKeyedUnarchiver(forReadingFrom: remember(first.window)).containsValue(forKey: "doocom.caret"))
+    }
+
+    @Test("새 창은 마지막 창의 크기를 따르고 화면보다 크지 않다")
+    func windowSize() throws {
+        let preferences = Preferences(store: nil)
+        preferences.windowSize = CGSize(width: 900, height: 640)
+        let own = DocumentWindowController(session: try EngineSession(newDocument: "hwpx"), preferences: preferences)
+        let room = try #require(own.window?.screen ?? NSScreen.main).visibleFrame.size
+        #expect(own.window?.frame.size == CGSize(width: min(900, room.width), height: min(640, room.height)))
+        #expect(DocumentWindowController.size(CGSize(width: 9000, height: 9000), on: NSScreen.main) == room)
+        #expect(own.window?.tabbingMode == .automatic)
+    }
+}

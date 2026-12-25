@@ -24,6 +24,28 @@ final class HancomDocument: NSDocument {
         (self.session, savingFormat, fileType) = (session, format, DocumentController.type)
     }
 
+    /// `original`의 지금 내용으로 만든, 저장한 적 없는 문서. 표준 복제는 임시 파일에 저장했다 읽는데, 우리는 저장을 엔진에 맡겨 그 길이 없다.
+    private convenience init(duplicating original: HancomDocument, _ session: EngineSession) throws {
+        self.init()
+        (self.session, savingFormat, fileType) = (try EngineSession(duplicating: session), original.session?.summary?.format ?? original.savingFormat, original.fileType)
+        let name = original.fileURL?.deletingPathExtension().lastPathComponent ?? original.displayName ?? "문서"
+        displayName = "\(name) 사본"
+        // 저장 창도 같은 이름과 원본의 옆자리에서 시작한다.
+        suggested = ("\(name) 사본", original.fileURL?.deletingLastPathComponent())
+        updateChangeCount(.changeDone)
+        recovery?.changed()
+    }
+
+    override func duplicate() throws -> NSDocument {
+        // 치던 글과 입혀 보던 모양까지 화면에 보이는 대로 복제한다.
+        guard let session, settleTyping(), settleTrials() else { throw CocoaError(.userCancelled) }
+        let copy = try HancomDocument(duplicating: self, session)
+        NSDocumentController.shared.addDocument(copy)
+        copy.makeWindowControllers()
+        copy.showWindows()
+        return copy
+    }
+
     /// 시험은 저장소를 끼운 것으로 바꾼다.
     lazy var recovery = DocumentController.recovery.map { RecoveryKeeper(for: self, slot: $0.slot()) }
 
