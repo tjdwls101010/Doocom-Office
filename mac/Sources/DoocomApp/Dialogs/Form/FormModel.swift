@@ -144,7 +144,7 @@ struct FormScope {
 
     // MARK: 언어마다 다를 수 있는 값
 
-    static let languages: [(key: String, name: String)] = [
+    nonisolated static let languages: [(key: String, name: String)] = [
         ("all", "대표(모든 언어)"), ("hangul", "한글"), ("latin", "영문"), ("hanja", "한자"), ("japanese", "일어"), ("other", "외국어"), ("symbol", "기호"), ("user", "사용자"),
     ]
 

@@ -38,6 +38,7 @@ extension DocumentWindowController {
         case .zoomPage: pageView.setZoom(pageView.fittingZoom(wholePage: true))
         case .nextMisspelling: nextMisspelling()
         case .suggestSpelling: suggestSpelling()
+        case .showMissingFonts: showMissingFonts()
         case .openLink: state.field.map(openLink)
         }
     }
@@ -117,6 +118,25 @@ extension DocumentWindowController {
         ContextMenu.addSpelling(mistake, to: menu, self)
         let place = pageView.viewRect(mistake.areas.first ?? session.caret)
         Self.popUp(menu, NSPoint(x: place.minX, y: place.maxY + 4), pageView)
+    }
+
+    /// 원래 글꼴과 대신 그리는 글꼴을 늘어놓는다. 고르면 그 글꼴로 쓴 첫 글로 간다.
+    private func showMissingFonts() {
+        let menu = NSMenu()
+        func note(_ text: String) {
+            let own = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+            own.isEnabled = false
+            menu.addItem(own)
+        }
+        note("이 Mac에 없는 글꼴 → 대신 그리는 글꼴")
+        for own in state.missingFonts {
+            menu.addItem(ClosureItem("\(own.font) → \(state.substitute(for: own.font) ?? "")") { [weak self] in self?.go(to: own.from, own.to) })
+        }
+        menu.addItem(.separator())
+        note("줄과 쪽은 원래 글꼴의 폭으로 나눕니다")
+        note("원래 글꼴을 설치하면 그 글꼴로 보입니다")
+        let place = workspace.status.fontsPlace
+        Self.popUp(menu, NSPoint(x: place.minX, y: place.minY - 4), workspace.status)
     }
 
     /// 시험은 메뉴를 펼치지 않고 이것을 바꾼다. 펼친 메뉴는 고를 때까지 돌아오지 않는다.

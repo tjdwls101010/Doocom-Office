@@ -46,7 +46,7 @@ pub use export::{ExportError, Exported, Printed};
 pub use fields::{FieldEntry, FieldPart, FieldRef};
 pub use files::{FileFormat, OpenError};
 pub use formats::{CellFormats, Formats, ListFormat};
-pub use inspect::{Part, Scope, StyleUse, SubstitutedFont, Summary, TextParagraph, TextPart, View};
+pub use inspect::{MissingFont, Part, Scope, StyleUse, SubstitutedFont, Summary, TextParagraph, TextPart, View};
 pub use names::MergedCell;
 pub use picked::Selected;
 pub use queries::{

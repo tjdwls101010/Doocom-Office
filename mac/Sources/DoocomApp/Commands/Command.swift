@@ -130,7 +130,7 @@ enum ScreenAction: Equatable, Sendable {
     case toggleRibbon, setLayout(ChromeLayout), toggleSidebar, toggleInspector, toggleRuler, toggleSpelling
     case zoomIn, zoomOut, zoomActual, zoomWidth, zoomPage
     case selectBlock, selectRows, selectColumns
-    case nextMisspelling, suggestSpelling, openLink
+    case nextMisspelling, suggestSpelling, showMissingFonts, openLink
     case settings, about, shortcutHelp, website
 }
 
@@ -139,6 +139,8 @@ enum ChromeLayout: String, CaseIterable, Sendable { case ribbon, compact }
 /// 기능을 쓰려면 있어야 하는 것
 enum Need: Equatable, Sendable {
     case selection, table, cells, object, figure, undo, redo
+    /// 이 Mac에 없는 글꼴
+    case missingFonts
     /// 글을 넣을 자리. 고른 개체에는 없다.
     case writing
     /// 커서가 든 필드의 갈래(`FieldEntry.kind`)
@@ -163,6 +165,7 @@ enum Need: Equatable, Sendable {
         case .writing: context.isObjectPicked ? "글을 고르거나 글 안에 커서를 둔 뒤에 쓸 수 있습니다" : nil
         case .field(let kind): state.field?.kind == kind ? nil : "커서가 \(["click_here": "누름틀", "hyperlink": "하이퍼링크"][kind] ?? "책갈피")에 있을 때 쓸 수 있습니다"
         case .undo: state.engine.canUndo ? nil : "되돌릴 것이 없습니다"
+        case .missingFonts: state.missingFonts.isEmpty ? "이 문서의 글꼴은 모두 이 Mac에 있습니다" : nil
         case .redo: state.engine.canRedo ? nil : "다시 실행할 것이 없습니다"
         case .style(let number): state.styles.count >= number ? nil : "이 문서에는 스타일이 \(state.styles.count)개 있습니다"
         }
@@ -209,7 +212,7 @@ extension Command {
         }
         guard case .screen(let own) = action else { return .waits }
         return switch own {
-        case .start, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .toggleInspector, .toggleRuler, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage: .goes
+        case .start, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .toggleInspector, .toggleRuler, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage, .showMissingFonts: .goes
         default: .waits
         }
     }

@@ -119,6 +119,16 @@ public struct StyleInfo: Decodable, Equatable, Sendable {
     public let color: String
 }
 
+/// 이 Mac에 없어 다른 것으로 그리는 글꼴
+public struct MissingFont: Decodable, Equatable, Sendable {
+    /// 문서에 적힌 이름
+    public let font: String
+    /// 대신 그리는 글꼴의 PostScript 이름. 그릴 것이 없으면 `nil`이다.
+    public let drawnWith: String?
+    /// 그 글꼴로 쓴 첫 글
+    public let from, to: String
+}
+
 /// 글자를 그리는 글꼴
 public struct DrawnFont: Decodable, Equatable, Sendable {
     /// PostScript 이름

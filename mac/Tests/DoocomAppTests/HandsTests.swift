@@ -185,6 +185,60 @@ struct HandsTests {
         #expect(abs(last - 60) < 0.05, "\(last)")
     }
 
+    /// 이 Mac에 무엇이 깔렸는지와 상관없이 늘 없는 글꼴을 쓴다.
+    @Test("이 Mac에 없는 글꼴은 글꼴 칸과 상태줄에서 드러나고, 누르면 그 글꼴로 쓴 첫 글로 간다. 없으면 아무것도 보이지 않는다")
+    func missingFonts() throws {
+        let bench = try open(.caret("s1/p1@0"))
+        let session = bench.session
+        // 처음에는 모두 이 Mac에 있는 글꼴이다.
+        try session.run([EngineOperation("char.format", ["from": "s1/p1", "to": .string(try #require(session.paragraphs.last { $0.at.split(separator: "/").count == 2 }).at), "set": ["font": "Apple SD Gothic Neo"]])])
+        try bench.pick(.caret("s1/p3@1"))
+        let field = try #require(bench.window.workspace.ribbon.descendants(FontField.self).first)
+        #expect(field.text == "Apple SD Gothic Neo" && field.substitute == nil)
+        try session.run([EngineOperation("char.format", ["from": "s1/p3@2", "to": "s1/p3@5", "set": ["font": "없는 글꼴"]])])
+        bench.page.refresh(contentChanged: true)
+        bench.window.readFonts()
+        try bench.pick(.caret("s1/p3@4"))
+        #expect(field.text == "없는 글꼴" && field.substitute != nil && field.toolTip?.contains("이 Mac에 없는 글꼴입니다") == true)
+        #expect((field.accessibilityValue() as? String)?.contains("이 Mac에 없는") == true)
+        let count = bench.window.state.missingFonts.count
+        #expect(bench.window.workspace.status.descendants(ToolButton.self).contains { $0.title == "대체 글꼴 \(count)" })
+        try bench.pick(.caret("s1/p1@0"))
+        var menus: [NSMenu] = []
+        let popUp = DocumentWindowController.popUp
+        defer { DocumentWindowController.popUp = popUp }
+        DocumentWindowController.popUp = { menu, _, _ in menus.append(menu) }
+        bench.window.perform("tools.missing-fonts")
+        let menu = try #require(menus.first)
+        let index = try #require(menu.items.firstIndex { $0.title.hasPrefix("없는 글꼴 → ") })
+        #expect(menu.items.contains { $0.title == "줄과 쪽은 원래 글꼴의 폭으로 나눕니다" })
+        menu.performActionForItem(at: index)
+        #expect(session.place?.from == "s1/p3@2" && session.place?.to == "s1/p3@5")
+        // 모두 있으면 말할 것이 없다.
+        let plain = Bench(try EngineSession(newDocument: "hwpx"))
+        plain.resize(CGSize(width: 1240, height: 760))
+        try plain.session.run([EngineOperation("text.insert", ["at": "s1/p1", "text": "글"])])
+        try plain.session.run([EngineOperation("char.format", ["from": "s1/p1", "to": "s1/p1", "set": ["font": "Apple SD Gothic Neo"]])])
+        plain.page.refresh(contentChanged: true)
+        plain.window.readFonts()
+        plain.window.refreshNow()
+        #expect(!plain.window.workspace.status.descendants(ToolButton.self).contains { $0.title.hasPrefix("대체 글꼴") })
+        #expect(CommandTable["tools.missing-fonts"].unavailable(in: plain.window.state) != nil)
+    }
+
+    @Test("언어마다 글꼴이 다르면 도구와 글자 모양 창이 똑같이 한글 글꼴과 '외'로 말한다")
+    func fontsPerLanguage() throws {
+        let bench = try open(.text("s1/p3", 0, 5), inspector: true)
+        try bench.session.run([EngineOperation("char.format", ["from": "s1/p3@0", "to": "s1/p3@5", "set": ["font": ["hangul": "휴먼명조", "latin": "Times New Roman"]]])])
+        try bench.pick(.text("s1/p3", 0, 5))
+        let field = try #require(bench.window.workspace.inspector.descendants(FontField.self).first)
+        #expect(field.text == "휴먼명조 외")
+        bench.window.present(.charShape)
+        let dialog = try #require(bench.window.dialog)
+        #expect(dialog.view.form.descendants(FontField.self).first?.text == "휴먼명조 외")
+        dialog.close()
+    }
+
     @Test("쪽 장의 여백을 바로 고치고, 엔진이 거절한 값은 남기지 않는다")
     func pageMargins() throws {
         let bench = try open(inspector: true)

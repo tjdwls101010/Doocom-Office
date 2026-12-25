@@ -156,7 +156,12 @@ final class FormView: NSView {
         case .font(let empty):
             let own = FontField(field.label, width: field.width ?? 200, emptyText: empty, families: { [fonts, model] in fonts.families(usedIn: model.state) }) { set(.string($0)) }
             own.takesFocus = true
-            return follow(own) { $0.show(value()?.string); $0.isEnabled = $1 }
+            return follow(own) { [weak self, model] in
+                // 대표를 볼 때는 도구의 글꼴 칸과 같은 것을 말한다.
+                let (name, andMore) = field.isPerLanguage && self?.language ?? "all" == "all" ? scope.properties.font(path) : (value()?.string, false)
+                $0.show(name, andMore: andMore, substitute: model.state.substitute(for: name))
+                $0.isEnabled = $1
+            }
         case .text(let placeholder, let isOptional):
             let own = TextBox(field.label, placeholder: placeholder, width: field.width ?? width - labelColumn - Space.small) { set(.string(isOptional && $0.isEmpty ? "none" : $0)) }
             return follow(own, stops: [own.input]) {
