@@ -127,12 +127,21 @@ extension DocumentWindowController {
 
     // MARK: 내보내기와 인쇄
 
+    /// 내보낼 파일의 이름. 확장자는 뺀다.
+    ///
+    /// 창의 제목은 Finder가 확장자를 숨긴 파일이면 이미 확장자가 없다. 거기서 한 번 더 떼면 "보고서_v1.2"가 "보고서_v1"이 된다. 저장한 적 없는 문서의 이름에도 뗄 확장자가 없다.
+    var exportName: String {
+        guard let file = (document as? NSDocument)?.fileURL else { return (document as? NSDocument)?.displayName ?? window?.title ?? "문서" }
+        // 디스크 이름의 `:`은 화면에서 `/`다.
+        return file.deletingPathExtension().lastPathComponent.replacing(":", with: "/")
+    }
+
     /// `kind`는 만들 파일의 확장자다.
     private func export(_ kind: String) {
         guard let window else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: kind)].compactMap { $0 }
-        panel.nameFieldStringValue = (window.title as NSString).deletingPathExtension
+        panel.nameFieldStringValue = "\(exportName).\(kind)"
         panel.beginSheetModal(for: window) { [weak self] answer in
             if answer == .OK, let url = panel.url { self?.export(kind, to: url) }
         }
@@ -155,7 +164,7 @@ extension DocumentWindowController {
     private func exportPNG() {
         guard let window else { return }
         guard session.summary?.protection != "distribution" else { return say("배포용 문서는 그림으로 내보낼 수 없습니다", isUrgent: true) }
-        let export = ImageExport(session: session, name: (window.title as NSString).deletingPathExtension)
+        let export = ImageExport(session: session, name: exportName)
         let panel = export.panel
         panel.beginSheetModal(for: window) { [weak self] answer in
             guard answer == .OK, let folder = panel.url else { return }
