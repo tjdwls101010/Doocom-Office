@@ -3,7 +3,7 @@ import DesignSystem
 
 /// 리본: 탭 한 줄과 그 탭의 묶음들
 @MainActor
-final class RibbonView: NSView {
+final class RibbonView: NSView, ShowsAccent {
     private static let tabHeight: CGFloat = 30
 
     private let host: CommandHost
@@ -87,12 +87,12 @@ final class RibbonView: NSView {
         for (index, frame) in tabFrames().enumerated() {
             let on = index == selected && isOpen
             let isContextual = tabs[index].need != nil
-            let color = on || isContextual ? Palette.accent : Palette.text
+            let color = on || isContextual ? accents.ink : Palette.text
             let label = NSAttributedString(string: tabs[index].title, attributes: [.font: on ? Typeface.strong : Typeface.body, .foregroundColor: color])
             let size = label.size()
             label.draw(at: NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2))
             if on {
-                Palette.accent.setFill()
+                accents.fill.setFill()
                 NSBezierPath(roundedRect: CGRect(x: frame.midX - size.width / 2 - 2, y: frame.maxY - 3, width: size.width + 4, height: 2), xRadius: 1, yRadius: 1).fill()
             }
         }

@@ -4,7 +4,7 @@ import DoocomKit
 
 /// 가로 눈금자. 여백과 들여쓰기와 탭을 끌어서 바꾼다. 단위는 밀리미터다.
 @MainActor
-final class RulerView: Surface {
+final class RulerView: Surface, ShowsAccent {
     static let height: CGFloat = 22
 
     /// 끌 수 있는 것
@@ -229,13 +229,15 @@ final class RulerView: Surface {
         Palette.field.setFill()
         CGRect(x: x(left), y: 4, width: x(right) - x(left), height: 13).fill()
         drawTicks(from: column.left, across: paper.width, band)
-        let color = isLocked ? Palette.disabledText : Palette.accent
-        points(.firstLine).map { marker(x($0), top: true, color) }
-        points(.left).map { marker(x($0), top: false, color) }
-        points(.right).map { marker(x($0), top: false, color) }
+        // 쉬는 손잡이는 중립색이다. 강조색은 끌고 있는 것에만 쓴다.
+        let resting = isLocked ? Palette.disabledText : Palette.secondaryText
+        let color = { (handle: Handle) in self.dragging?.handle == handle ? self.accents.fill : resting }
+        points(.firstLine).map { marker(x($0), top: true, color(.firstLine)) }
+        points(.left).map { marker(x($0), top: false, color(.left)) }
+        points(.right).map { marker(x($0), top: false, color(.right)) }
         // 만들고 있는 탭은 아직 문서에 없다.
         let making: Range<Int> = if case .tab(let index)? = dragging?.handle { 0..<max(tabs.count, index + 1) } else { tabs.indices }
-        for index in making where !(isLeaving && dragging?.handle == .tab(index)) { points(.tab(index)).map { tab(x($0), color) } }
+        for index in making where !(isLeaving && dragging?.handle == .tab(index)) { points(.tab(index)).map { tab(x($0), color(.tab(index))) } }
     }
 
     /// 0은 커서가 든 단이나 칸의 왼쪽 끝이다. 숫자가 겹칠 만큼 작아지면 띄엄띄엄 적는다.

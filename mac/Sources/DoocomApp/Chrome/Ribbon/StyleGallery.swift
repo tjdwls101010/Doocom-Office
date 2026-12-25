@@ -4,7 +4,7 @@ import DoocomKit
 
 /// 스타일을 그 모양대로 보여 주고 눌러서 입힌다.
 @MainActor
-final class StyleGallery: NSView {
+final class StyleGallery: NSView, ShowsAccent {
     private static let chip = CGSize(width: 78, height: 52)
     private let count: Int
     private let host: CommandHost
@@ -51,7 +51,7 @@ final class StyleGallery: NSView {
             let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: Radius.control, yRadius: Radius.control)
             Palette.field.setFill()
             shape.fill()
-            (on ? Palette.accent : Palette.hairline).setStroke()
+            (on ? accents.fill : Palette.hairline).setStroke()
             shape.lineWidth = on ? 1.5 : 1
             shape.stroke()
             NSGraphicsContext.saveGraphicsState()

@@ -99,7 +99,7 @@ public final class ColorField: NSButton {
 
 /// 색표. 화살표로 옮기고 Return으로 고른다.
 @MainActor
-public final class ColorGrid: NSView {
+public final class ColorGrid: NSView, ShowsAccent {
     private static let columns = 10
     /// 회색 한 줄과, 색상마다 밝은 것부터 어두운 것까지. 사무 문서에서 인쇄해도 구별되는 색들이다.
     static let colors: [String] = {
@@ -155,7 +155,7 @@ public final class ColorGrid: NSView {
         if index >= Self.colors.count {
             let ring = NSBezierPath(roundedRect: others[index - Self.colors.count].frame.insetBy(dx: -1, dy: -1), xRadius: Radius.control + 1, yRadius: Radius.control + 1)
             ring.lineWidth = 2
-            Palette.accent.setStroke()
+            accents.fill.setStroke()
             ring.stroke()
         }
         for (index, hex) in Self.colors.enumerated() {
@@ -168,7 +168,7 @@ public final class ColorGrid: NSView {
             if index == self.index || hex == selected?.lowercased() {
                 let ring = NSBezierPath(roundedRect: rect.insetBy(dx: -1.5, dy: -1.5), xRadius: 4, yRadius: 4)
                 ring.lineWidth = 2
-                Palette.accent.setStroke()
+                accents.fill.setStroke()
                 ring.stroke()
             }
         }

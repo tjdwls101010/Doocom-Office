@@ -4,7 +4,7 @@ import DoocomKit
 
 /// 모든 쪽 보기. 돌려보내기 전에 빈 쪽, 잘린 표, 혼자 남은 제목, 쪽 번호를 한눈에 본다. 고치는 화면이 아니라 쪽을 골라 그리로 간다.
 @MainActor
-final class PageGrid: NSView {
+final class PageGrid: NSView, ShowsAccent {
     /// 쪽 사이의 틈과, 쪽 아래에 번호를 적는 자리
     private static let gap: CGFloat = 24
     private static let caption: CGFloat = 22
@@ -222,7 +222,7 @@ final class PageGrid: NSView {
             if page == selected {
                 let ring = NSBezierPath(roundedRect: rect.insetBy(dx: -4, dy: -4), xRadius: 4, yRadius: 4)
                 ring.lineWidth = 3
-                (window?.firstResponder === self && window?.isKeyWindow == true ? Palette.accent : Palette.secondaryText).setStroke()
+                (window?.firstResponder === self ? accents.fill : Palette.secondaryText).setStroke()
                 ring.stroke()
             }
             let text = caption(page)

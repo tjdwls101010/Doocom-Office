@@ -2,11 +2,34 @@ import AppKit
 
 /// 색. 밝음과 어둠의 짝을 여기서만 정한다.
 public enum Palette {
-    /// 켜진 상태, 고른 것, 기본 단추에만 쓰는 하나뿐인 강조색
-    public static let accent = pair(rgb(0.16, 0.42, 0.86), rgb(0.40, 0.62, 1.0))
-    /// 강조색 바탕 위의 글자
-    public static let onAccent = pair(.white, rgb(0.06, 0.09, 0.16))
-    public static let accentSoft = pair(rgb(0.16, 0.42, 0.86, 0.12), rgb(0.40, 0.62, 1.0, 0.22))
+    /// 켜진 상태, 고른 것, 기본 단추에만 쓰는 하나뿐인 강조색. 그리는 뷰는 `NSView.accents`로 받아, 쓰지 않는 창에서는 회색이 된다.
+    public static let accent = NSColor(name: nil) { chosen($0) ?? (isDark($0) ? rgb(0.40, 0.62, 1.0) : rgb(0.16, 0.42, 0.86)) }
+    /// 바탕 위에 강조색으로 쓰는 글자와 그림
+    static let accentInk = NSColor(name: nil) { appearance in
+        let (fill, dark) = (resolved(accent, appearance), isDark(appearance))
+        let backs = [chrome, panel, field].map { resolved($0, appearance) }
+        // 옅은 면 위에서도 읽혀야 한다.
+        let soft = backs.map { Contrast.over(fill.withAlphaComponent(dark ? 0.22 : 0.12), $0) }
+        return Contrast.legible(fill, on: backs + soft, toward: dark ? .white : .black, least: isRaised(appearance) ? 7 : 4.5)
+    }
+    /// 강조색 바탕 위의 글자. 희거나 검은 것 가운데 잘 읽히는 쪽이다.
+    public static let onAccent = NSColor(name: nil) { appearance in
+        let fill = resolved(accent, appearance)
+        let black = rgb(0.06, 0.09, 0.16)
+        return Contrast.ratio(.white, fill) >= Contrast.ratio(black, fill) ? .white : black
+    }
+    public static let accentSoft = NSColor(name: nil) { resolved(accent, $0).withAlphaComponent((isDark($0) ? 0.22 : 0.12) * (isRaised($0) ? 1.6 : 1)) }
+    /// 쓰지 않는 창에서 강조색을 대신하는 회색과 그 위의 글자
+    static let restingFill = pair(rgb(0.60, 0.61, 0.63), rgb(0.46, 0.47, 0.49))
+    static let restingOn = pair(.white, .white)
+
+    /// 시스템 설정에서 고른 강조색. '여러 색'이면 앱이 제 색을 쓰라는 뜻이라 없다. 이 앱은 자산 묶음을 만들지 않아 앱의 색을 시스템에 알릴 수 없으므로 직접 본다.
+    private static func chosen(_ appearance: NSAppearance) -> NSColor? {
+        systemAccent().map { resolved($0, appearance) }
+    }
+
+    /// 시험은 이 Mac의 설정 대신 이것을 바꾼다.
+    nonisolated(unsafe) static var systemAccent: () -> NSColor? = { UserDefaults.standard.object(forKey: "AppleAccentColor") == nil ? nil : .controlAccentColor }
 
     /// 리본·상태줄·사이드바의 바탕
     public static let chrome = pair(rgb(0.973, 0.975, 0.980), rgb(0.145, 0.149, 0.160))
@@ -24,7 +47,7 @@ public enum Palette {
 
     /// 글자색 셋은 `chrome` 위에서 대비 4.5 이상이다. 꺼진 것만 예외다.
     public static let text = pair(rgb(0.11, 0.12, 0.14), rgb(0.93, 0.935, 0.95))
-    public static let secondaryText = pair(rgb(0.36, 0.38, 0.42), rgb(0.70, 0.715, 0.75))
+    public static let secondaryText = NSColor(name: nil) { isRaised($0) ? (isDark($0) ? rgb(0.86, 0.87, 0.90) : rgb(0.20, 0.21, 0.24)) : (isDark($0) ? rgb(0.70, 0.715, 0.75) : rgb(0.36, 0.38, 0.42)) }
     /// 꺼진 글과 안내하는 글은 비치지 않는 색이다. `NSTextField`는 초점이 없을 때 글을 겹쳐 그려, 비치는 색이면 초점이 있을 때보다 진해진다.
     public static let disabledText = pair(rgb(0.715, 0.718, 0.724), rgb(0.42, 0.425, 0.44))
     public static let placeholder = pair(rgb(0.59, 0.595, 0.605), rgb(0.545, 0.55, 0.565))
@@ -37,12 +60,24 @@ public enum Palette {
     /// `contrast`는 시스템의 "대비 증가"를 켰을 때 선을 몇 배 진하게 할지다.
     private static func pair(_ light: NSColor, _ dark: NSColor, contrast: CGFloat = 1) -> NSColor {
         NSColor(name: nil) { appearance in
-            let names: [NSAppearance.Name] = [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]
-            let match = appearance.bestMatch(from: names) ?? .aqua
-            let color = match == .darkAqua || match == .accessibilityHighContrastDarkAqua ? dark : light
-            let raised = match == .accessibilityHighContrastAqua || match == .accessibilityHighContrastDarkAqua
-            return raised && contrast > 1 ? color.withAlphaComponent(min(1, color.alphaComponent * contrast)) : color
+            let color = isDark(appearance) ? dark : light
+            return isRaised(appearance) && contrast > 1 ? color.withAlphaComponent(min(1, color.alphaComponent * contrast)) : color
         }
+    }
+
+    private static func match(_ appearance: NSAppearance) -> NSAppearance.Name { appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) ?? .aqua }
+    private static func isDark(_ appearance: NSAppearance) -> Bool { [.darkAqua, .accessibilityHighContrastDarkAqua].contains(match(appearance)) }
+    /// 시스템의 '대비 증가'를 켰는가
+    private static func isRaised(_ appearance: NSAppearance) -> Bool { increasesContrast() || [.accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua].contains(match(appearance)) }
+
+    /// 이름으로 만든 모습에는 대비 증가가 실리지 않아 시스템에도 묻는다. 시험은 이것을 바꾼다.
+    nonisolated(unsafe) static var increasesContrast: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
+
+    /// 그 모습에서의 실제 색
+    static func resolved(_ color: NSColor, _ appearance: NSAppearance) -> NSColor {
+        var own = color
+        appearance.performAsCurrentDrawingAppearance { own = color.usingColorSpace(.sRGB) ?? color }
+        return own
     }
 }
 
