@@ -57,7 +57,8 @@ final class WorkspaceView: NSView {
         gridScroll.documentView = grid
         (gridScroll.hasVerticalScroller, gridScroll.autohidesScrollers, gridScroll.backgroundColor, gridScroll.isHidden) = (true, true, Palette.desk, true)
         ribbonBack.addSubview(ribbon)
-        for view in [ribbonBack, sidebar, scroll, gridScroll, ruler, banner, inspector, status] as [NSView] + lines {
+        // 판은 본문의 위로 미끄러진다.
+        for view in [ribbonBack, scroll, gridScroll, ruler, banner, sidebar, inspector, status] as [NSView] + lines {
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)
         }
@@ -88,6 +89,7 @@ final class WorkspaceView: NSView {
         status.update(state)
         ruler.update(state)
         if state.view != options {
+            isAsked = (state.view.sidebar, state.view.inspector) != (options.sidebar, options.inspector) && state.view.layout == options.layout
             options = state.view
             needsLayout = true
         }
@@ -117,6 +119,32 @@ final class WorkspaceView: NSView {
 
     override func layout() {
         super.layout()
+        let shown = PanelRule.visible(options, width: bounds.width)
+        if shown != panels {
+            // 초점이 있던 판이 숨으면 창이 초점을 가져가거나 보이지 않는 칸으로 넘긴다. 숨기기 전에, 움직이기 시작할 때 본문으로 돌린다. 끝날 때 돌리면 그사이에 친 글이 사라지는 칸으로 간다.
+            if [(sidebar as NSView, shown.sidebar), (inspector, shown.inspector)].contains(where: { !$1 && FocusOrder.holds($0, in: window) }) { window?.makeFirstResponder(main) }
+            let before = panels
+            panels = shown
+            // 처음 놓을 때, 창이 좁아져 저절로 접힐 때, 줄을 바꿔 놓는 '모든 쪽 보기'에서는 바로 바뀐다.
+            if isAsked, !options.allPages, slide.map({ $0.size == bounds.size }) ?? (laidOut == bounds.size), Self.canMove(self) { return begin(from: before) }
+            stop()
+        } else if let slide, slide.size != bounds.size || options.allPages {
+            stop()
+        }
+        isAsked = false
+        laidOut = bounds.size
+        place()
+        if slide == nil { settle() }
+    }
+
+    /// 지금 보이는(또는 보이러 가는) 판들
+    private(set) var panels = Panels()
+    /// 사람이 방금 판을 켜거나 껐다.
+    private var isAsked = false
+    private var laidOut: CGSize?
+
+    /// 모든 것의 자리를 잡는다. 판이 움직이는 동안 본문은 넓은 쪽의 자리에 놓이고, 판이 그 위를 지나간다.
+    private func place() {
         ribbon.isOpen = options.ribbonOpen
         let hasRibbon = options.layout == .ribbon
         let top = hasRibbon ? ribbon.intrinsicContentSize.height : 0
@@ -127,17 +155,16 @@ final class WorkspaceView: NSView {
         status.frame = CGRect(x: 0, y: bottom, width: bounds.width, height: StatusBarView.height)
         lines[0].frame = CGRect(x: 0, y: top, width: bounds.width, height: 1)
         let body = CGRect(x: 0, y: top + 1, width: bounds.width, height: max(0, bottom - top - 1))
-        let shown = PanelRule.visible(options, width: bounds.width)
-        // 초점이 있던 판이 숨으면 창이 초점을 가져가거나 보이지 않는 칸으로 넘긴다. 숨기기 전에 본문으로 돌린다.
-        if [(sidebar as NSView, shown.sidebar), (inspector, shown.inspector)].contains(where: { !$1 && FocusOrder.holds($0, in: window) }) { window?.makeFirstResponder(main) }
-        (sidebar.isHidden, lines[1].isHidden) = (!shown.sidebar, !shown.sidebar)
-        (inspector.isHidden, lines[2].isHidden) = (!shown.inspector, !shown.inspector)
-        let left = shown.sidebar ? SidebarView.width + 1 : 0
-        let right = bounds.width - (shown.inspector ? InspectorView.width + 1 : 0)
+        let drawn = slide.map { Panels(sidebar: panels.sidebar || $0.before.sidebar, inspector: panels.inspector || $0.before.inspector) } ?? panels
+        (sidebar.isHidden, lines[1].isHidden) = (!drawn.sidebar, !drawn.sidebar)
+        (inspector.isHidden, lines[2].isHidden) = (!drawn.inspector, !drawn.inspector)
+        let kept = slide.map { Panels(sidebar: panels.sidebar && $0.before.sidebar, inspector: panels.inspector && $0.before.inspector) } ?? panels
+        let left = kept.sidebar ? SidebarView.width + 1 : 0
+        let right = bounds.width - (kept.inspector ? InspectorView.width + 1 : 0)
         sidebar.frame = CGRect(x: 0, y: body.minY, width: SidebarView.width, height: body.height)
         lines[1].frame = CGRect(x: SidebarView.width, y: body.minY, width: 1, height: body.height)
-        lines[2].frame = CGRect(x: right, y: body.minY, width: 1, height: body.height)
-        inspector.frame = CGRect(x: right + 1, y: body.minY, width: InspectorView.width, height: body.height)
+        lines[2].frame = CGRect(x: bounds.width - InspectorView.width - 1, y: body.minY, width: 1, height: body.height)
+        inspector.frame = CGRect(x: bounds.width - InspectorView.width, y: body.minY, width: InspectorView.width, height: body.height)
         let hasRuler = options.ruler && !options.allPages
         let rulerHeight = hasRuler ? RulerView.height : 0
         ruler.isHidden = !hasRuler
@@ -154,16 +181,114 @@ final class WorkspaceView: NSView {
             grid.arrange()
         }
         page.setFrameSize(page.frame.size)
-        page.refit()
         palette?.frame = paletteFrame
         followScroll()
+    }
+
+    /// 자리가 정해진 뒤에 한 번 하는 일
+    private func settle() {
+        page.refit()
+        followScroll()
+    }
+
+    // MARK: 판의 움직임
+
+    /// 판을 켜고 끄는 동안. 무엇이 어디로 갔는지 보이고 읽던 줄을 놓치지 않게, 판은 창의 자기 쪽 끝에서 미끄러지고 종이는 새 가운데로 옮겨 간다.
+    ///
+    /// 옮기는 것은 이미 그린 그림이다. 쪽을 다시 놓지 않으므로 긴 문서에서도 끊기지 않고, 그동안에도 글을 칠 수 있다.
+    private struct Slide {
+        let before: Panels
+        let size: CGSize
+        /// 끝났을 때 본문이 가로로 굴러 있을 곳
+        let scrolled: CGPoint
+        let id: Int
+    }
+
+    private var slide: Slide?
+    var isSliding: Bool { slide != nil }
+    private static let duration: CGFloat = 0.2
+    private static let key = "slide"
+
+    /// 시스템의 '동작 줄이기'가 켜져 있거나 창이 화면에 없으면 움직이지 않는다. 시험은 이것을 바꾼다.
+    static var canMove: (WorkspaceView) -> Bool = { $0.window?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    /// 옮겨지는 것들과 저마다 있는 곳. 옮기는 동안에 물으면 화면에 보이는 곳이다.
+    private func offset(_ view: NSView) -> CGFloat { view.layer?.presentation()?.value(forKeyPath: "transform.translation.x") as? CGFloat ?? 0 }
+
+    /// 종이의 가운데가 이 화면의 어디에 있는가
+    private var paper: CGFloat {
+        let at = page.session.caret.page
+        guard page.pageFrames.indices.contains(at) else { return bounds.midX }
+        return convert(CGPoint(x: page.pageFrames[at].midX, y: 0), from: page).x
+    }
+
+    private func begin(from before: Panels) {
+        isAsked = false
+        let moving = slide != nil
+        let from = (paper: paper + (moving ? offset(page) : 0), sidebar: moving ? offset(sidebar) : before.sidebar ? 0 : -SidebarView.width - 1, inspector: moving ? offset(inspector) : before.inspector ? 0 : InspectorView.width + 1)
+        // 되돌아가는 길이면 앞서 떠난 판도 함께 있어야 한다.
+        let old = Panels(sidebar: before.sidebar || slide?.before.sidebar == true, inspector: before.inspector || slide?.before.inspector == true)
+        // 다 옮긴 뒤의 자리를 먼저 놓아 보고, 거기까지 갈 거리를 잰다.
+        slide = nil
+        place()
+        let (target, scrolled) = (paper, scroll.contentView.bounds.origin)
+        let id = (lastSlide &+ 1)
+        lastSlide = id
+        slide = Slide(before: old, size: bounds.size, scrolled: scrolled, id: id)
+        place()
+        let still = paper
+        let moves: [(NSView, CGFloat, CGFloat)] = [
+            (page, from.paper - still, target - still), (ruler, from.paper - still, target - still), (sidebar, from.sidebar, panels.sidebar ? 0 : -SidebarView.width - 1), (lines[1], from.sidebar, panels.sidebar ? 0 : -SidebarView.width - 1),
+            (inspector, from.inspector, panels.inspector ? 0 : InspectorView.width + 1), (lines[2], from.inspector, panels.inspector ? 0 : InspectorView.width + 1),
+        ]
+        // 도중에 되돌리면 온 만큼만 걸린다.
+        let way = max(abs(moves[2].2 - moves[2].1) / SidebarView.width, abs(moves[4].2 - moves[4].1) / InspectorView.width)
+        let time = Self.duration * min(max(way, 0.2), 1)
+        for (view, from, to) in moves {
+            let move = CABasicAnimation(keyPath: "transform.translation.x")
+            (move.fromValue, move.toValue, move.duration) = (from, to, time)
+            move.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            // 다 간 뒤에 마지막 자리를 놓을 때까지 거기에 머문다.
+            (move.fillMode, move.isRemovedOnCompletion) = (.forwards, false)
+            view.layer?.add(move, forKey: Self.key)
+        }
+        // 애니메이션이 끝났다는 알림은 창이 가려져 있으면 오지 않는다. 시계로 끝낸다. 움직임은 이 장면을 다 그린 뒤에 시작하므로 조금 넉넉히 기다린다. 그동안 마지막 자리에 머물러 있어 보이는 차이는 없다.
+        let end = Timer(timeInterval: time + 0.05, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.finish(id) } }
+        RunLoop.main.add(end, forMode: .common)
+        laidOut = bounds.size
+    }
+
+    private var lastSlide = 0
+
+    /// 옮기던 것을 그만두고 바로 마지막 자리로 간다.
+    private func stop() {
+        guard slide != nil else { return }
+        slide = nil
+        still()
+    }
+
+    /// 다 옮겼으면 마지막 자리를 한 번 놓는다. 그림을 옮겨 둔 것과 새로 놓은 것이 같은 자리라 바뀌는 것이 보이지 않는다.
+    private func finish(_ id: Int) {
+        guard let slide, slide.id == id else { return }
+        self.slide = nil
+        place()
+        scroll.contentView.scroll(to: CGPoint(x: slide.scrolled.x, y: scroll.contentView.bounds.minY))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        settle()
+        still()
+    }
+
+    private func still() {
+        for view in [page, ruler, sidebar, inspector, lines[1], lines[2]] as [NSView] {
+            view.layer?.removeAnimation(forKey: Self.key)
+        }
     }
 
     // MARK: 초점
 
     /// 본문 → 사이드바 → 속성 패널을 돈다. 닫힌 판은 건너뛴다. 갈 데가 없으면 거짓이다.
     func moveFocus(_ way: Int) -> Bool {
-        let panes = [main] + [sidebar, inspector].filter { !$0.isHidden }
+        let panes = [main] + (panels.sidebar ? [sidebar] : []) + (panels.inspector ? [inspector] : [])
         guard panes.count > 1 else { return false }
         let here = panes.firstIndex { FocusOrder.holds($0, in: window) } ?? 0
         switch panes[(here + way + panes.count) % panes.count] {
