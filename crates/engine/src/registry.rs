@@ -1,6 +1,6 @@
 //! 명령 등록소. 메뉴·⌘K·CLI가 같은 이름으로 같은 명령을 부른다.
 
-use crate::{address::Address, cmd, edit::Draft};
+use crate::{address::Address, cmd, edit::Draft, wrong_json::told};
 use doocom_model::{
     document::Document,
     position::Position,
@@ -20,6 +20,8 @@ pub struct CommandInfo {
     pub description: &'static str,
     /// 그대로 부를 수 있는 인자
     pub example: &'static str,
+    /// 자주 나는 실패와 그때 할 일
+    pub failures: &'static [&'static str],
     schema: fn() -> Value,
     run: fn(&mut Context<'_>, Value) -> Result<Position, CommandError>,
 }
@@ -34,6 +36,11 @@ impl CommandInfo {
 /// 등록된 모든 명령
 pub fn commands() -> &'static [CommandInfo] {
     cmd::ALL
+}
+
+/// 명령의 이름에서 점 앞의 말(영역)과, 그 영역이 하는 일. 등록한 차례다.
+pub fn areas() -> &'static [(&'static str, &'static str)] {
+    cmd::AREAS
 }
 
 #[derive(Debug, Error)]
@@ -150,6 +157,8 @@ pub trait Command: DeserializeOwned + JsonSchema {
     const TITLE: &'static str;
     const DESCRIPTION: &'static str;
     const EXAMPLE: &'static str;
+    /// 자주 나는 실패와 그때 할 일. `doocom commands 이름`이 보여 준다.
+    const FAILURES: &'static [&'static str];
 
     /// 문서를 바꾸고 커서가 있을 자리를 돌려준다.
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError>;
@@ -161,10 +170,12 @@ pub const fn register<C: Command>() -> CommandInfo {
         title: C::TITLE,
         description: C::DESCRIPTION,
         example: C::EXAMPLE,
+        failures: C::FAILURES,
         schema: || schemars::schema_for!(C).to_value(),
         run: |context, params| {
-            let command: C = serde_json::from_value(params)
-                .map_err(|error| CommandError::BadParams(format!("{error}. `{}`의 인자 예: {}", C::ID, C::EXAMPLE)))?;
+            let command: C = serde_json::from_value(params).map_err(|error| {
+                CommandError::BadParams(format!("{}. `{}`의 인자 예: {}", told(&error), C::ID, C::EXAMPLE))
+            })?;
             command.run(context)
         },
     }

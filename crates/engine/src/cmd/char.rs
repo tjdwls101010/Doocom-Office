@@ -31,6 +31,11 @@ impl Command for Format {
     const DESCRIPTION: &'static str = "범위의 글자 모양을 바꾼다. 적지 않은 것은 글자마다 지금 값을 지킨다.";
     const EXAMPLE: &'static str =
         r##"{"from": "s1/p3@0", "to": "s1/p3@4", "set": {"bold": true, "size": "12pt", "color": "#FF0000"}}"##;
+    const FAILURES: &'static [&'static str] = &[
+        "길이를 단위 없이 적으면 실패한다. `12`가 아니라 `\"12pt\"`다.",
+        "두 끝이 서로 다른 표의 칸이거나 한쪽만 칸 안이면 실패한다. 칸 안과 밖을 따로 한다.",
+        "`from`이 `to`보다 뒤면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let parts = context.span(&self.from, &self.to, self.inside)?;
@@ -62,6 +67,11 @@ impl Command for Adjust {
     const TITLE: &'static str = "글자 크기·장평·자간 늘리고 줄이기";
     const DESCRIPTION: &'static str = "글자마다 지금 값에 더한다. 크기가 섞인 글도 차이를 지키며 함께 커진다. 쓸 수 있는 끝값에 닿으면 거기서 멈춘다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p3", "to": "s1/p3", "by": {"size": "1pt", "spacing": -1}}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`size`를 단위 없이 적으면 실패한다. `1`이 아니라 `\"1pt\"`다. `ratio`와 `spacing`은 수다.",
+        "두 끝이 서로 다른 표의 칸이거나 한쪽만 칸 안이면 실패한다. 칸 안과 밖을 따로 한다.",
+        "`from`이 `to`보다 뒤면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let parts = context.span(&self.from, &self.to, self.inside)?;

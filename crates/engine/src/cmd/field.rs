@@ -47,6 +47,7 @@ impl Command for InsertClickHere {
     const DESCRIPTION: &'static str =
         "안내문이 보이는 빈자리를 넣는다. 거기에 글을 넣으면 안내문이 사라지고 누름틀은 남는다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p3", "guide": "담당자의 이름", "name": "담당자"}"#;
+    const FAILURES: &'static [&'static str] = &["누름틀 안에 넣으면 실패한다.", "`guide`가 비면 실패한다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.resolve(&self.at, Side::After, |length| length)?;
@@ -98,6 +99,10 @@ impl Command for InsertBookmark {
     const TITLE: &'static str = "책갈피 넣기";
     const DESCRIPTION: &'static str = "글의 한 자리나 범위에 이름을 붙인다. 화면에는 보이지 않고, 하이퍼링크가 이 이름으로 찾아온다. 이름은 `field.format`으로 바꾸고 `field.remove`로 지운다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p2", "name": "추진 일정"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "같은 이름의 책갈피가 이미 있으면 실패한다.",
+        "`at`과 `to` 사이에 글이 없으면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let name = bookmark_name(context, &self.name, None)?;
@@ -148,6 +153,11 @@ impl Command for InsertHyperlink {
     const DESCRIPTION: &'static str = "글에 웹 주소, 전자우편, 책갈피, 파일로 가는 링크를 건다. 글은 파란색에 밑줄이 그어진다. 주소는 `field.format`으로, 글은 `field.fill`로 고치고 `field.remove`로 푼다.";
     const EXAMPLE: &'static str =
         r#"{"from": "s1/p2@0", "to": "s1/p2@2", "kind": "web", "target": "https://www.korea.kr"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "범위가 문단을 넘으면 실패한다. 문단마다 따로 건다.",
+        "이미 링크가 걸린 글이면 실패한다. `field.format`으로 고친다.",
+        "`kind`가 `bookmark`인데 그 책갈피가 없으면 실패하고, 있는 책갈피를 말한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let link = link(context, self.kind, &self.target)?;
@@ -206,8 +216,13 @@ pub struct Fill {
 impl Command for Fill {
     const ID: &'static str = "field.fill";
     const TITLE: &'static str = "필드 채우기";
-    const DESCRIPTION: &'static str = "이름이나 자리로 부른 필드의 글을 바꾼다. 필드는 그대로 남아 다시 채울 수 있고, 글의 모양은 있던 글을 따른다. 필드의 이름과 지금 값은 `doocom inspect FILE --part fields`가 보여 준다.";
+    const DESCRIPTION: &'static str = "이름이나 자리로 부른 필드의 글을 바꾼다. 필드는 그대로 남아 다시 채울 수 있다. 글의 모양은 있던 글을 따르고, 안내문만 있던 누름틀이면 안내문이 아니라 누름틀 둘레의 글을 따른다. 필드의 이름과 지금 값은 `doocom inspect FILE --part fields`가 보여 준다.";
     const EXAMPLE: &'static str = r#"{"field": {"name": "성명"}, "text": "홍길동"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "그 이름의 필드가 없으면 실패하고, 있는 이름을 말한다. 이름과 순번은 `inspect --part fields`가 준다.",
+        "필드 안에 표나 그림이 있으면 실패한다.",
+        "날짜나 계산식처럼 저절로 채워지는 필드면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let own = context.field(&self.field)?;
@@ -234,7 +249,11 @@ impl Command for Fill {
                 "필드 안에 표나 그림이 있어 글로 바꾸지 않았다. 그것을 먼저 `object.delete`로 지운다".into(),
             ));
         }
-        let shape = shape_inside(context, &from, &to);
+        // 안내문은 빨갛게 기울인 자기 모양을 갖기도 한다. 채운 글은 그것이 아니라 누름틀이 시작하는 표시의 모양, 곧 둘레 본문의 모양이다.
+        let shape = match context.draft.blank_at(&from) {
+            Some(blank) => context.draft.paragraph(&from.path).map(|own| own.shape_at(blank.begin)),
+            None => shape_inside(context, &from, &to),
+        };
         let at = context.draft.delete(&from, &to, false);
         let guide = own.click_here(&context.draft.document).filter(|_| self.text.is_empty());
         match guide {
@@ -280,6 +299,9 @@ impl Command for Format {
     const TITLE: &'static str = "필드 속성";
     const DESCRIPTION: &'static str = "누름틀의 이름과 안내문, 책갈피의 이름, 하이퍼링크의 주소를 바꾼다. 책갈피의 이름을 바꿔도 그 책갈피로 가던 하이퍼링크는 따라 바뀌지 않는다.";
     const EXAMPLE: &'static str = r#"{"field": {"name": "성명"}, "set": {"guide": "신청인의 이름", "name": "신청인"}}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "그 갈래에 없는 값을 적으면 실패한다. 누름틀은 `name`, `guide`, `memo`, `form_editable`, 책갈피와 칸은 `name`, 하이퍼링크는 `kind`와 `target`이다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let own = context.field(&self.field)?;
@@ -370,6 +392,7 @@ impl Command for Remove {
     const TITLE: &'static str = "필드 풀기";
     const DESCRIPTION: &'static str = "누름틀, 책갈피, 하이퍼링크, 메모를 없애고 그것이 두르던 글은 남긴다. 채우지 않은 누름틀의 안내문은 함께 없어지고, 칸은 이름만 없어진다.";
     const EXAMPLE: &'static str = r#"{"field": {"name": "성명"}}"#;
+    const FAILURES: &'static [&'static str] = &["그 이름의 필드가 없으면 실패하고, 있는 이름을 말한다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let own = context.field(&self.field)?;

@@ -425,23 +425,10 @@ impl Session {
             }
             "cell.format" => {
                 let (table, cells) = self.chosen_cells()?;
-                let own = self.cell_formats(&table, Some(cells))?;
-                let settable = |name: &str| {
-                    let root = name.split('.').next().unwrap_or(name);
-                    !["width", "height", "left", "right", "top", "bottom", "own_padding"].contains(&root)
-                };
-                let mut set = own.cells;
-                if let Some(set) = set.as_object_mut() {
-                    // 표의 여백을 따르는 칸에 그 값을 되돌려주면 따로 정한 칸이 된다.
-                    if set.get("own_padding") == Some(&json!(false)) {
-                        set.insert("padding".into(), json!("none"));
-                    }
-                    set.retain(|name, _| settable(name));
-                }
-                let mixed = own.mixed.into_iter().filter(|name| settable(name)).collect();
+                let own = self.cell_formats(&table, Some(cells))?.settable();
                 Ok(Properties {
-                    params: json!({ "table": table, "cells": cells, "set": set }),
-                    mixed,
+                    params: json!({ "table": table, "cells": cells, "set": own.cells }),
+                    mixed: own.mixed,
                     details: None,
                 })
             }

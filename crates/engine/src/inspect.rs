@@ -2,6 +2,7 @@
 
 mod check;
 mod contents;
+mod formats;
 mod laid_out;
 mod scope;
 
@@ -23,6 +24,7 @@ use std::{
 };
 
 pub use check::SubstitutedFont;
+pub(crate) use laid_out::Whereabouts;
 pub use scope::Scope;
 
 /// `inspect`로 볼 수 있는 부분
@@ -34,18 +36,20 @@ pub enum Part {
     Styles,
     Objects,
     Fields,
+    Formats,
     Layout,
     Check,
 }
 
 impl Part {
-    pub const ALL: [Part; 8] = [
+    pub const ALL: [Part; 9] = [
         Part::Text,
         Part::Outline,
         Part::Tables,
         Part::Styles,
         Part::Objects,
         Part::Fields,
+        Part::Formats,
         Part::Layout,
         Part::Check,
     ];
@@ -58,6 +62,7 @@ impl Part {
             Part::Styles => "styles",
             Part::Objects => "objects",
             Part::Fields => "fields",
+            Part::Formats => "formats",
             Part::Layout => "layout",
             Part::Check => "check",
         }
@@ -66,18 +71,32 @@ impl Part {
     /// 무엇이 나오는지. 도움말에 쓴다.
     pub fn describes(self) -> &'static str {
         match self {
-            Part::Text => "문단마다의 주소와 글. 표 칸, 글상자, 각주, 머리말 안의 문단까지",
+            Part::Text => {
+                "문단마다의 주소와 글. 표 칸, 글상자, 각주, 머리말 안의 문단까지. --query로 찾으면 문단마다 맞은 자리(matches의 from, to)가 있어 그 한 곳만 text.replace나 char.format에 줄 수 있고, 맨 위의 matches는 맞은 횟수다(total은 문단의 수)"
+            }
             Part::Outline => "개요 문단(제목)의 주소, 수준, 번호, 글",
             Part::Tables => {
-                "표마다의 주소, 행과 열의 수, 칸마다의 주소와 글. 빈칸도 나온다. 합친 칸에는 덮는 행이나 열의 수(rows, columns)가 있다. at은 칸의 첫 문단이고, 문단이 여럿인 칸에는 그 수(paragraphs)가 있으며 text는 모든 문단을 이은 것이다. paragraphs가 3인 칸을 통째로 바꾸려면 text.delete의 from에 …/p1, to에 …/p3을 적어 지우고 …/p1에 text.insert로 넣는다"
+                "표마다의 주소, 행과 열의 수, 칸마다의 주소와 글. 빈칸도 나온다. 합친 칸에는 덮는 행이나 열의 수(rows, columns)가 있다. at은 칸의 첫 문단이고, 문단이 여럿인 칸에는 그 수(paragraphs)가 있으며 text는 모든 문단을 이은 것이다. paragraphs가 3인 칸을 통째로 바꾸려면 text.delete의 from에 …/p1, to에 …/p3을 적어 지우고 …/p1에 text.insert로 넣는다. 그러면 첫 글자의 모양만 남으므로, 모양이 섞인 칸은 바꿀 말만 text.replace로 바꾼다"
             }
             Part::Styles => "스타일의 이름, 쓰인 문단의 수, 글자 크기. 글자 스타일은 쓰인 곳을 세지 못해 null이다",
             Part::Objects => "그림, 도형, 글상자, 수식, 차트의 주소, 종류, 크기. 차트와 OLE 개체의 kind는 embedded다",
             Part::Fields => {
-                "누름틀, 하이퍼링크, 책갈피, 이름이 있는 칸, 메모와 그 밖의 필드. 이름, 순번, 지금 값, 주소를 준다. 누름틀은 field.fill로 채우고, field에 name과 number를 그대로 적거나 이름이 없으면 at을 적는다"
+                "누름틀, 하이퍼링크, 책갈피, 이름이 있는 칸, 메모와 그 밖의 필드. 이름, 순번, 지금 값, 주소와 같은 문단에서 앞뒤의 글(before, after)을 준다. 순번은 파일에 적힌 차례라 화면에 보이는 차례와 다를 수 있으니 앞뒤의 글로 가려낸다. 누름틀은 field.fill로 채우고, field에 name과 number를 그대로 적거나 이름이 없으면 at을 적는다"
+            }
+            Part::Formats => {
+                "문단마다의 모양. 이름과 값의 꼴이 명령에 주는 것과 같아 그대로 넣는다. para는 para.format의 set, char는 문단의 모든 글자가 함께 갖는 char.format의 set이다. 한 문단에 글자 모양이 여럿이면 다른 것만 runs에 구간(from, to, 글의 앞 40자)마다 있고, 그 구간의 온전한 모양은 runs의 char를 문단의 char에 얹은 것이다. list는 번호나 글머리표다. 칸의 첫 문단에는 cell이 있다: set은 cell.format의 set(배경은 fill), border의 left·right·top·bottom은 cell.border의 line. 구역의 첫 문단에는 page가 있다: page.setup의 set(용지의 크기와 여백)"
             }
             Part::Layout => "쪽마다 놓인 본문 문단과, 종이나 칸을 넘친 곳(overflow)",
             Part::Check => "파일의 구조가 규칙에 어긋난 곳(findings)과, 이 컴퓨터에 없어 다른 것으로 그리는 글꼴",
+        }
+    }
+
+    /// `--limit`을 적지 않으면 한 번에 볼 수. 문단, 칸, 쪽처럼 그 부분이 늘어놓는 것의 수다. 더 큰 수를 막지는 않는다.
+    pub fn usual(self) -> usize {
+        match self {
+            Part::Tables => 300,
+            Part::Formats | Part::Layout => 20,
+            _ => 100,
         }
     }
 
@@ -91,7 +110,7 @@ impl Part {
     /// 범위를 좁히는 것 가운데 이 부분에 쓸 수 있는 것: `at`, `pages`, `query`
     fn takes(self) -> [bool; 3] {
         match self {
-            Part::Text | Part::Outline | Part::Tables | Part::Fields => [true, true, true],
+            Part::Text | Part::Outline | Part::Tables | Part::Fields | Part::Formats => [true, true, true],
             Part::Objects | Part::Layout => [true, true, false],
             Part::Styles => [false, false, true],
             Part::Check => [false, false, false],
@@ -147,7 +166,7 @@ fn cut<T>(
     mut items: Vec<T>,
     key: impl Fn(&T) -> String,
     view: &View,
-    usual: usize,
+    part: Part,
 ) -> Result<(Vec<T>, usize, Option<String>), CommandError> {
     let total = items.len();
     if let Some(cursor) = &view.cursor {
@@ -158,7 +177,7 @@ fn cut<T>(
         })?;
         items.drain(..start);
     }
-    let rest = items.split_off(view.limit.unwrap_or(usual).min(items.len()));
+    let rest = items.split_off(view.limit.unwrap_or(part.usual()).min(items.len()));
     Ok((items, total, rest.first().map(key)))
 }
 
@@ -317,6 +336,7 @@ impl Session {
         } else {
             let looking = contents::Looking {
                 document,
+                part,
                 places: laid_out::Whereabouts::of(&pages),
                 within,
                 view,
@@ -327,6 +347,7 @@ impl Session {
                 Part::Styles => looking.styles()?,
                 Part::Objects => looking.objects()?,
                 Part::Fields => looking.fields()?,
+                Part::Formats => looking.formats(self)?,
                 _ => looking.text()?,
             }
         };
@@ -384,8 +405,11 @@ impl Session {
 }
 
 fn addressable_text(paragraph: &Paragraph) -> String {
-    let units = paragraph
-        .units()
+    addressable(paragraph.units())
+}
+
+fn addressable(units: &[u16]) -> String {
+    let units = units
         .iter()
         .map(|unit| if *unit == LINE_BREAK { 0x2028 } else { *unit });
     char::decode_utf16(units)

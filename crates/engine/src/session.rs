@@ -245,7 +245,10 @@ impl Session {
     /// 여러 명령으로 만든 변화를 되돌리기 한 번으로 받아들인다.
     pub(crate) fn adopt(&mut self, draft: Draft, caret: Position, typed: Option<Typed>) {
         // 모양만 바꿨으면 고른 것을 그대로 둔다. 굵게 한 뒤 이어서 크기를 바꾸려는 것이 보통이다.
-        let rewrites = !draft.steps.iter().all(|step| matches!(step, Step::Format { .. }));
+        let rewrites = !draft
+            .steps
+            .iter()
+            .all(|step| matches!(step, Step::Format { .. } | Step::NewLists { .. }));
         if draft.document != self.document {
             let before = self.moment();
             self.document = draft.document;
@@ -1297,6 +1300,13 @@ pub(crate) fn changed(draft: &Draft) -> Vec<Address> {
             Step::Insert { path, count } => (0..*count).map(|at| path.with_index(path.index() + at)).collect(),
             // 칸을 다시 놓은 것은 그 표가 놓인 문단이 바뀐 것으로 말한다.
             Step::Lists { owner, .. } => vec![owner.path.clone()],
+            Step::NewLists { owner, lists } => {
+                let paths = |(list, count): &(usize, usize)| {
+                    let first = ParagraphPath::inside(owner, *list, 0);
+                    (0..*count).map(move |index| first.with_index(index))
+                };
+                lists.iter().flat_map(paths).collect()
+            }
             Step::Split { path, .. } => {
                 vec![path.clone(), path.with_index(path.index() + 1)]
             }

@@ -188,7 +188,8 @@ fn 이름이_틀리면_아무것도_만들지_않고_어느_명령인지_말한�
     for (ops, which, why) in cases {
         let (code, value) = f.new_document(ops.clone());
         let told = value["error"]["message"].as_str().unwrap_or_default();
-        assert_eq!(code, 1, "{ops}: {value}");
+        // 이름의 글자는 문서를 보지 않아도 아는 틀린 인자다.
+        assert_eq!(code, if why == "빈칸" { 2 } else { 1 }, "{ops}: {value}");
         assert!(told.contains(which) && told.contains(why), "{ops}: {told}");
         assert!(!f.path("new.hwpx").exists());
     }

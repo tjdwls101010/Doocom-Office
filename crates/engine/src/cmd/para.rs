@@ -34,6 +34,11 @@ impl Command for Format {
     const TITLE: &'static str = "문단 모양";
     const DESCRIPTION: &'static str = "범위에 걸친 문단의 모양을 바꾼다. 적지 않은 것은 문단마다 지금 값을 지킨다. 번호와 글머리표는 `list` 명령으로 바꾼다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3", "set": {"alignment": "center", "margin_left": "10pt", "line_spacing": {"percent": 180}}}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "여백이나 간격이 음수면 실패한다. 내어쓰기는 `indent`를 음수로 적는다.",
+        "두 끝이 서로 다른 표의 칸이거나 한쪽만 칸 안이면 실패한다. 칸 안과 밖을 따로 한다.",
+        "`from`이 `to`보다 뒤면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let parts = context.span(&self.from, &self.to, self.inside)?;
@@ -66,6 +71,11 @@ impl Command for Adjust {
     const DESCRIPTION: &'static str = "문단마다 지금 값에 더한다. 여백과 줄 간격은 0에서 멈춘다.";
     const EXAMPLE: &'static str =
         r#"{"from": "s1/p2", "to": "s1/p3", "by": {"margin_left": "10pt", "line_spacing": 10}}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`margin_left` 같은 길이를 단위 없이 적으면 실패한다. `line_spacing`은 단위 없는 수다.",
+        "두 끝이 서로 다른 표의 칸이거나 한쪽만 칸 안이면 실패한다. 칸 안과 밖을 따로 한다.",
+        "`from`이 `to`보다 뒤면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let parts = context.span(&self.from, &self.to, self.inside)?;
@@ -105,6 +115,11 @@ impl Command for CopyFormat {
     const DESCRIPTION: &'static str =
         "한 곳의 글자 모양이나 문단 모양을 다른 곳에 입힌다. 문단 모양을 입히면 그 문단의 스타일도 따라간다.";
     const EXAMPLE: &'static str = r#"{"like": "s1/p1", "from": "s1/p3", "to": "s1/p4", "char": true, "para": true}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`char`와 `para`가 모두 false면 실패한다.",
+        "두 끝이 서로 다른 표의 칸이거나 한쪽만 칸 안이면 실패한다. 칸 안과 밖을 따로 한다.",
+        "`from`이 `to`보다 뒤면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         if !self.char && !self.para {

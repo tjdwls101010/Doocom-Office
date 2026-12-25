@@ -271,6 +271,24 @@ impl Found {
         out.join("\n")
     }
 
+    /// 필드의 바로 앞과 뒤에서 같은 문단에 있는 글(스무 글자까지). 이름이 같은 누름틀을 가려내는 데 쓴다. 칸의 앞뒤에는 글이 없다.
+    pub(crate) fn around(&self, document: &Document) -> Option<(String, String)> {
+        const MOST: usize = 20;
+        let (begin, end) = match &self.place {
+            Place::Span { begin, end } => (begin, end.as_ref().unwrap_or(begin)),
+            Place::Point(at) | Place::Object(at) => (at, at),
+            Place::Cell { .. } => return None,
+        };
+        let before = live_text(document.paragraph(&begin.path)?, 0..begin.offset);
+        let last = document.paragraph(&end.path)?;
+        let after = live_text(last, end.offset + 1..last.len());
+        let skipped = before.chars().count().saturating_sub(MOST);
+        Some((
+            before.chars().skip(skipped).collect(),
+            after.chars().take(MOST).collect(),
+        ))
+    }
+
     pub(crate) fn entry(&self, document: &Document) -> FieldEntry {
         let field = self.field(document);
         let click = self.click_here(document);

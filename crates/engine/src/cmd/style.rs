@@ -45,7 +45,12 @@ impl Command for Apply {
     const ID: &'static str = "style.apply";
     const TITLE: &'static str = "스타일";
     const DESCRIPTION: &'static str = "스타일을 입힌다. 문단 스타일이면 범위에 걸친 문단 전체의 문단 모양과 글자 모양이, 글자 스타일이면 범위의 글자 모양만 바뀐다.";
-    const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3", "style": "제목"}"#;
+    const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3", "style": "바탕글"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "그 이름의 스타일이 없으면 실패하고, 있는 스타일을 모두 말한다. 받은 문서에는 `개요 1`이 없을 수 있다. 없으면 `style.create`로 만든다.",
+        "두 끝이 서로 다른 표의 칸이거나 한쪽만 칸 안이면 실패한다. 칸 안과 밖을 따로 한다.",
+        "`from`이 `to`보다 뒤면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let styles = &context.draft.document.styles;
@@ -106,6 +111,10 @@ impl Command for Create {
     const TITLE: &'static str = "스타일 추가";
     const DESCRIPTION: &'static str = "이름 있는 스타일을 만든다. 만들기만 하고 입히지는 않는다.";
     const EXAMPLE: &'static str = r#"{"name": "큰 제목", "char": {"size": "20pt", "bold": true}, "para": {"alignment": "center"}, "next": "바탕글"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "같은 이름의 스타일이 이미 있으면 실패한다. `style.edit`로 고치거나 다른 이름을 쓴다.",
+        "`base`와 `like`를 함께 적으면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let name = checked_name(&self.name)?;
@@ -186,6 +195,10 @@ impl Command for Edit {
     const DESCRIPTION: &'static str = "스타일의 이름이나 모양을 바꾼다. 그 스타일을 쓰는 문단이 함께 바뀌고, 문단에서 따로 바꿔 둔 값은 남는다. 글자 스타일이면 이미 입힌 글자는 바뀌지 않는다.";
     const EXAMPLE: &'static str =
         r#"{"style": "바탕글", "char": {"size": "11pt"}, "para": {"line_spacing": {"percent": 170}}}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "그 이름의 스타일이 없으면 실패하고, 있는 스타일을 모두 말한다.",
+        "바꿀 이름을 다른 스타일이 이미 쓰고 있으면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let id = find(&context.draft.document.styles, &self.style)?;
@@ -292,6 +305,10 @@ impl Command for Delete {
     const TITLE: &'static str = "스타일 지우기";
     const DESCRIPTION: &'static str = "스타일을 없앤다. 그 스타일을 쓰던 문단은 지금 모양을 지킨 채 다른 스타일의 문단이 된다. 첫 스타일(바탕글)은 지울 수 없다.";
     const EXAMPLE: &'static str = r#"{"style": "제목"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "첫 스타일(바탕글)은 지울 수 없다.",
+        "`replace_with`가 지울 스타일과 같거나 없는 스타일이면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let styles = &context.draft.document.styles;

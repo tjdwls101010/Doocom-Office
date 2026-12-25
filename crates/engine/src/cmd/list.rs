@@ -51,6 +51,11 @@ impl Command for AddBullet {
     const TITLE: &'static str = "글머리표";
     const DESCRIPTION: &'static str = "범위에 걸친 문단에 글머리표를 붙인다. 문단 번호나 개요였으면 글머리표로 바뀐다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3", "character": "■"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "글머리표가 두 글자 이상이거나 빈칸이면 실패한다.",
+        "두 끝이 서로 다른 표의 칸이거나 한쪽만 칸 안이면 실패한다. 칸 안과 밖을 따로 한다.",
+        "`from`이 `to`보다 뒤면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let character = self.character.unwrap_or('●');
@@ -110,6 +115,11 @@ impl Command for AddNumber {
     const DESCRIPTION: &'static str =
         "범위에 걸친 문단에 번호를 매긴다. `start`나 `levels`를 적으면 새 번호 목록을 시작한다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3", "start": 1, "levels": [{"format": "제^1조"}]}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`restart`를 false로 하고 `start`나 `levels`를 적으면 실패한다.",
+        "앞 문단에 번호가 없는데 `restart`가 false면 이어 매길 것이 없어 실패한다.",
+        "두 끝이 서로 다른 표의 칸이거나 한쪽만 칸 안이면 실패한다. 칸 안과 밖을 따로 한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let levels = self.levels.unwrap_or_default();
@@ -187,6 +197,11 @@ impl Command for AddOutline {
     const TITLE: &'static str = "개요";
     const DESCRIPTION: &'static str = "범위에 걸친 문단을 개요로 만든다. 번호의 모양은 구역이 정한 개요 번호를 따르고, 정한 것이 없으면 한글의 기본 모양을 쓴다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p2", "level": 1}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`level`이 1에서 10까지가 아니면 실패한다.",
+        "두 끝이 서로 다른 표의 칸이거나 한쪽만 칸 안이면 실패한다. 칸 안과 밖을 따로 한다.",
+        "`from`이 `to`보다 뒤면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = set_heading(context, &self.from, &self.to, |own| Heading::Outline {
@@ -223,6 +238,10 @@ impl Command for Remove {
     const TITLE: &'static str = "번호·글머리표 없애기";
     const DESCRIPTION: &'static str = "범위에 걸친 문단에서 글머리표, 문단 번호, 개요를 없앤다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "두 끝이 서로 다른 표의 칸이거나 한쪽만 칸 안이면 실패한다. 칸 안과 밖을 따로 한다.",
+        "`from`이 `to`보다 뒤면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         set_heading(context, &self.from, &self.to, |_| Heading::None)
@@ -247,6 +266,10 @@ impl Command for ChangeLevel {
     const DESCRIPTION: &'static str =
         "글머리표, 문단 번호, 개요의 수준을 바꾼다. 문단 머리가 없는 문단은 그대로 두고, 1수준과 10수준에서 멈춘다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3", "by": 1}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "두 끝이 서로 다른 표의 칸이거나 한쪽만 칸 안이면 실패한다. 칸 안과 밖을 따로 한다.",
+        "`from`이 `to`보다 뒤면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let moved = |level: u8| (i32::from(level) + self.by.0).clamp(0, 9) as u8;

@@ -33,6 +33,7 @@ mod search;
 mod session;
 mod target;
 mod text_export;
+mod wrong_json;
 
 pub use address::{Address, AddressError, CellRange, ObjectAddress};
 pub use clip::{Clip, PasteStyle};
@@ -43,16 +44,18 @@ pub use fields::{FieldEntry, FieldPart, FieldRef};
 pub use files::{FileFormat, OpenError};
 pub use formats::{CellFormats, Formats, ListFormat};
 pub use inspect::{Part, Scope, StyleUse, SubstitutedFont, Summary, TextParagraph, TextPart, View};
+pub use names::MergedCell;
 pub use picked::Selected;
 pub use queries::{
     Around, Copied, Geometry, Heading, ObjectPlace, PickedObject, Properties, Statistics, StyleEntry, TableLines,
 };
 pub use recovery::Snapshot;
-pub use registry::{CommandError, CommandInfo, Outcome, commands};
+pub use registry::{CommandError, CommandInfo, Outcome, areas, commands};
 pub use repeated::{RepeatedKind, RepeatedText};
 pub use report::{Affected, LocatedReport};
 pub use save_guard::SaveError;
-pub use script::{Operation, Script, ScriptError, ScriptOutcome};
+pub use script::{Operation, PageMove, Script, ScriptError, ScriptOutcome};
 pub use search::{Found, Query};
 pub use session::{Motion, Session};
 pub use text_export::TextExport;
+pub use wrong_json::told as wrong_json;

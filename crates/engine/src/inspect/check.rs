@@ -1,6 +1,6 @@
 //! 파일의 구조 검사와, 다른 것으로 그리는 글꼴
 
-use super::{View, cut};
+use super::{Part, View, cut};
 use crate::{files, registry::CommandError, session::Session};
 use doocom_fonts::{FontKind, Fonts, Request, Widths};
 use doocom_model::{
@@ -58,7 +58,7 @@ pub fn check(session: &Session, file: &Path, view: &View) -> Result<Value, Comma
     };
     let findings = findings.map_err(|error| refused(format!("구조를 검사하지 못했다: {error}")))?;
     let numbered = findings.iter().enumerate().collect();
-    let (shown, total, next) = cut(numbered, |(index, _)| (index + 1).to_string(), view, 100)?;
+    let (shown, total, next) = cut(numbered, |(index, _)| (index + 1).to_string(), view, Part::Check)?;
     let shown = shown
         .into_iter()
         .map(|(_, own)| json!({ "rule": own.rule, "place": own.place, "detail": own.detail }));

@@ -99,6 +99,18 @@ pub fn hwpx(paragraphs: &[&str]) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
+/// `doocom commands`가 보인 모든 명령의 이름. 엔진에 등록된 것과 같아야 한다.
+pub fn ids(map: &Value) -> Vec<String> {
+    let areas = map["areas"].as_array().unwrap().iter();
+    let own: Vec<String> = areas
+        .flat_map(|own| own["commands"].as_object().unwrap().keys().cloned())
+        .collect();
+    let every: Vec<&str> = doocom_engine::commands().iter().map(|own| own.id).collect();
+    assert_eq!(own.len(), every.len());
+    assert!(every.iter().all(|id| own.iter().any(|own| own == id)));
+    own
+}
+
 pub fn insert(rev: &str, at: &str, text: &str) -> String {
     json!({ "rev": rev, "ops": [{ "do": "text.insert", "with": { "at": at, "text": text } }] }).to_string()
 }

@@ -38,6 +38,8 @@ impl Command for Insert {
     const DESCRIPTION: &'static str =
         "글에 각주나 미주를 단다. 번호는 문서에 나오는 차례로 매겨지고, 뒤의 번호는 저절로 하나씩 밀린다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p2@2", "kind": "footnote", "text": "2026년 기준"}"#;
+    const FAILURES: &'static [&'static str] =
+        &["각주, 미주, 머리말, 꼬리말 안에 달면 실패한다. 본문이나 표의 칸에 단다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.resolve(&self.at, Side::After, |length| length)?;

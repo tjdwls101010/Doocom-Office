@@ -29,6 +29,8 @@ impl Command for Insert {
     const DESCRIPTION: &'static str =
         "글을 넣는다. 앞 글자의 모양을 따르고, 새로 생긴 문단은 나뉜 문단의 모양을 따른다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p3", "text": " 덧붙인 글"}"#;
+    const FAILURES: &'static [&'static str] =
+        &["글자 자리(@)가 문단의 글자 수를 넘으면 실패하고, 몇 글자까지인지 말한다. 적지 않으면 문단 끝이다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.resolve(&self.at, Side::After, |length| length)?;
@@ -75,6 +77,11 @@ impl Command for Delete {
     const TITLE: &'static str = "글 지우기";
     const DESCRIPTION: &'static str = "두 자리 사이의 글을 지운다. 문단을 넘으면 사이의 문단이 없어지고 앞뒤가 이어진다. 구역과 표의 칸은 넘을 수 없다. 범위에 든 책갈피와 한쪽만 든 형광펜과 누름틀은 지우지 않고 남긴다. 누름틀의 안내문은 글이 아니라서 지울 수 없다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p3@0", "to": "s1/p3@4"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "두 끝이 서로 다른 구역이나 서로 다른 칸에 있으면 구역이나 칸을 넘는 범위라 실패한다. 구역마다, 칸마다 따로 지운다.",
+        "범위에 표나 그림이 있으면 실패한다. 함께 지우려면 `objects`를 true로 준다.",
+        "구역의 첫 문단에서 @0부터 지우라고 하면 용지 설정이 들어 실패한다. @를 적지 않으면 글의 처음부터다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let (whole_from, whole_to) = (

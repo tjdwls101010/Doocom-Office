@@ -36,6 +36,11 @@ impl Command for Replace {
     const TITLE: &'static str = "찾아 바꾸기";
     const DESCRIPTION: &'static str = "맞는 곳을 모두 바꾼다. 표의 칸, 글상자, 각주, 머리말 안까지 바꾼다. 바꾼 글은 찾은 글의 첫 글자 모양을 따른다. 맞는 곳이 없으면 실패한다.";
     const EXAMPLE: &'static str = r#"{"find": {"text": "성진"}, "replace": "박성진", "set": {"bold": true}}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "맞는 곳이 없으면 실패한다. 띄어쓰기와 `match_case`, `whole_word`, 모양 조건을 확인한다. 문단을 넘는 글은 찾지 못한다.",
+        "`replace`와 `set`을 둘 다 적지 않으면 실패한다.",
+        "`from`과 `to` 가운데 하나만 적으면 실패한다. 한 문단이면 둘에 같은 주소를 적는다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         if self.replace.is_none() && self.set.is_none() {

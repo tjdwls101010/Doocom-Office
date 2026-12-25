@@ -50,6 +50,8 @@ impl Command for EditInformation {
     const TITLE: &'static str = "문서 정보";
     const DESCRIPTION: &'static str = "문서의 제목, 주제, 지은이, 날짜, 키워드, 기타를 바꾼다. 본문은 바뀌지 않는다.";
     const EXAMPLE: &'static str = r#"{"set": {"title": "사업 보고서", "author": "성진"}}"#;
+    const FAILURES: &'static [&'static str] =
+        &["값은 모두 글이다. 수나 목록을 적으면 실패한다. 비우려면 빈 글을 적는다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let mut own = Information::clone(&context.draft.document.information);

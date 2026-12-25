@@ -5,11 +5,11 @@ enum FileFormat { Hwp, Hwpx }
 enum ListFormat { None, Outline, Number, Bullet }
 enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, WrongPassword, UnknownEncryption, Damaged }
-enum Part { Text, Outline, Tables, Styles, Objects, Fields, Layout, Check }
+enum Part { Text, Outline, Tables, Styles, Objects, Fields, Formats, Layout, Check }
 enum PasteStyle { Keep, Match }
 enum RepeatedKind { Header, Footer, MasterPage }
 enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, LostOutside, ReadOnly, Busy, WouldLose, Verification, NoPath, Distribution }
-enum ScriptError { StaleRevision, NoRevision, NewDocument, Unsaved, Command }
+enum ScriptError { StaleRevision, NoRevision, NewDocument, Unsaved, Distribution, Command }
 enum Selected { Caret, Text, Cells, Object }
 fn Address::at
 fn Address::of
@@ -26,6 +26,7 @@ fn ObjectAddress::resolve
 fn Part::describes
 fn Part::name
 fn Part::taking
+fn Part::usual
 fn Printed::pages
 fn Printed::render_page
 fn Script::find_files_in
@@ -62,6 +63,7 @@ fn Session::geometry
 fn Session::inspect
 fn Session::is_modified
 fn Session::leave_repeated
+fn Session::left_out
 fn Session::located
 fn Session::located_report
 fn Session::look_at
@@ -125,7 +127,9 @@ fn Session::words_at_caret
 fn Snapshot::revision
 fn Snapshot::write
 fn View::fits
+fn areas
 fn commands
+fn wrong_json
 struct Address { offset }
 struct AddressError
 struct Affected { at, what }
@@ -133,7 +137,7 @@ struct Around { selected, table, cell, cells, object }
 struct CellFormats { cells, mixed }
 struct CellRange
 struct Clip
-struct CommandInfo { id, title, description, example }
+struct CommandInfo { id, title, description, example, failures }
 struct Copied { native, html, text }
 struct Exported { page, file }
 struct FieldEntry { kind, name, number, at, text, filled, guide, memo, form_editable, link, target, author, comment, command }
@@ -143,11 +147,13 @@ struct Formats { char, char_mixed, para, para_mixed, style, style_mixed, list, l
 struct Found { from, to, text, page, before, after }
 struct Geometry { tables, objects }
 struct Heading { at, level, label, text, page }
-struct LocatedReport { preserved, rewritten, removed, lost }
+struct LocatedReport { preserved, rewritten, relined, removed, lost }
+struct MergedCell { op, given, used }
 struct ObjectAddress
 struct ObjectPlace { object, kind, x, y, width, height }
 struct Operation { command, name, with }
 struct Outcome { caret, changed }
+struct PageMove { at, page_before, page_after }
 struct PickedObject { object, kind }
 struct Printed
 struct Properties { params, mixed, details }
@@ -155,7 +161,7 @@ struct Query { text, regex, match_case, whole_word, char, para, style }
 struct RepeatedText { kind, area, has_caret }
 struct Scope
 struct Script { rev, ops }
-struct ScriptOutcome { pages_before, pages_after, changed, changed_tables, names, substituted_fonts, unknown }
+struct ScriptOutcome { pages_before, pages_after, changed, changed_tables, names, first_moved, merged_cells, substituted_fonts, unknown }
 struct Session
 struct Snapshot
 struct Statistics { characters, characters_without_spaces, words, paragraphs, every_paragraph, sections, pages, tables, pictures }

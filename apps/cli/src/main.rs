@@ -6,11 +6,12 @@ mod schema;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use doocom_engine::{
-    CommandError, FileFormat, Part, Password, Scope, Script, ScriptError, Session, Summary, View, commands,
+    CommandError, FileFormat, Part, Password, SaveError, Scope, Script, ScriptError, Session, Summary, View, areas,
+    commands,
 };
 use doocom_fonts::Fonts;
 use output::Failure;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{io::Read, path::PathBuf, process::ExitCode};
 
 #[derive(Parser)]
@@ -32,11 +33,11 @@ enum Command {
     /// 문서를 바꾸지 않고 들여다본다. --part 없이 부르면 요약만 준다.
     #[command(after_help = help::inspect())]
     Inspect(Inspect),
-    /// 문서를 고치는 명령의 목록. 이름을 주면 그 명령의 인자 스키마와 예를 준다.
+    /// 문서를 고치는 명령들을 영역으로 묶어 보인다. 이름을 주면 그 명령의 인자 스키마와 예와 자주 나는 실패를 준다.
     Commands {
         /// 명령의 이름. 예: table.create
         name: Option<String>,
-        /// 이름과 설명에 이 말이 든 명령만
+        /// 이름과 설명에 이 말이 든 명령과 그 설명만
         #[arg(long, value_name = "말")]
         search: Option<String>,
         /// 이 명령의 스키마에서 줄여 적은 묶음 하나를 모두 펼친다. 예: doocom commands char.format --expand CharFormat
@@ -65,6 +66,8 @@ enum Command {
         /// 저장하면 잃는 것이 있어도 저장한다. 무엇을 잃는지는 이 옵션 없이 실행하면 알려 준다.
         #[arg(long)]
         allow_loss: bool,
+        #[arg(long, help = help::full())]
+        full: bool,
     },
     /// 쪽을 PNG 그림으로 만든다. 고친 결과가 어떻게 보이는지 눈으로 확인할 때 쓴다.
     #[command(after_help = help::RENDER)]
@@ -80,7 +83,7 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
         /// 1인치의 점 수
-        #[arg(long, default_value_t = 144, value_parser = clap::value_parser!(u16).range(1..))]
+        #[arg(long, default_value_t = 144, value_parser = dpi)]
         dpi: u16,
         /// 같은 이름의 파일이 있어도 덮어쓴다.
         #[arg(long)]
@@ -153,8 +156,7 @@ struct Inspect {
     /// 앞 결과의 next. 거기서부터 이어 읽는다.
     #[arg(long, value_name = "토큰")]
     cursor: Option<String>,
-    /// 한 번에 볼 수: 문단, 칸(tables), 쪽(layout). 적지 않으면 부분마다 알맞은 수다.
-    #[arg(long, value_parser = limit)]
+    #[arg(long, value_name = "수", value_parser = limit, help = help::limits())]
     limit: Option<usize>,
 }
 
@@ -162,6 +164,11 @@ fn part(name: &str) -> Result<Part, String> {
     let known = || Part::ALL.map(Part::name).join(", ");
     let found = Part::ALL.into_iter().find(|part| part.name() == name);
     found.ok_or_else(|| format!("쓸 수 있는 것: {}", known()))
+}
+
+fn dpi(text: &str) -> Result<u16, String> {
+    let number = text.parse().ok().filter(|number| *number > 0);
+    number.ok_or_else(|| format!("1부터 {}까지의 수를 적는다", u16::MAX))
 }
 
 fn limit(text: &str) -> Result<usize, String> {
@@ -233,8 +240,9 @@ fn main() -> ExitCode {
             target,
             overwrite,
             allow_loss,
+            full,
         } => match file.is_some() || new {
-            true => run(file.as_deref(), &secret, &script, target, overwrite, allow_loss),
+            true => run(file.as_deref(), &secret, &script, target, (overwrite, allow_loss, full)),
             false => Err(Failure::usage(
                 "고칠 문서 FILE이나, 빈 문서에서 시작하는 --new 가운데 하나를 준다".into(),
             )),
@@ -259,16 +267,13 @@ fn main() -> ExitCode {
 
 /// 틀린 인자와, 그 명령의 도움말을 부르는 법
 fn wrong_arguments(error: &clap::Error) -> String {
-    let told = error.to_string();
-    let told = told
-        .split("\n\nFor more information")
-        .next()
-        .unwrap_or_default()
-        .to_owned();
     let given = std::env::args().nth(1).unwrap_or_default();
     let known = Cli::command().find_subcommand(&given).is_some();
     let command = if known { format!("{given} ") } else { String::new() };
-    format!("{told}\n\n쓰는 법은 `doocom {command}--help`에 있다")
+    format!(
+        "{}. 쓰는 법은 `doocom {command}--help`에 있다",
+        output::wrong_argument(error, Cli::command().get_subcommands().map(clap::Command::get_name))
+    )
 }
 
 fn fonts() -> Result<Fonts, Failure> {
@@ -363,23 +368,29 @@ fn list_commands(name: Option<String>, search: Option<String>, expand: Option<St
             "title": command.title,
             "description": command.description,
             "params": schema::params(command.id, command.schema()),
-            "example": { "do": command.id, "with": example }
+            "example": { "do": command.id, "with": example },
+            "failures": command.failures
         }));
     }
-    let matching = commands().iter().filter(|c| {
-        search.as_ref().is_none_or(|s| {
-            [c.id, c.title, c.description]
-                .iter()
-                .any(|text| text.contains(s.as_str()))
-        })
-    });
+    let Some(search) = search else {
+        let areas = areas().iter().map(|(area, about)| {
+            let inside = commands().iter().filter(|own| own.id.split('.').next() == Some(*area));
+            let inside: Map<String, Value> = inside.map(|own| (own.id.to_owned(), json!(own.title))).collect();
+            json!({ "area": area, "about": about, "commands": inside })
+        });
+        return Ok(json!({ "areas": areas.collect::<Vec<_>>(), "next": "doocom commands ID" }));
+    };
+    let has = |own: &str| own.contains(&search[..]);
+    let matching = commands()
+        .iter()
+        .filter(|own| [own.id, own.title, own.description].into_iter().any(has));
     let list: Vec<Value> = matching
-        .map(|c| json!({ "id": c.id, "title": c.title, "description": c.description }))
+        .map(|own| json!({ "id": own.id, "title": own.title, "description": own.description }))
         .collect();
     if list.is_empty() {
         return Ok(json!({
             "commands": list,
-            "note": "이 말이 이름이나 설명에 든 명령이 없다. 다른 말로 찾거나, `doocom commands`로 모든 명령을 본다"
+            "note": "이 말이 이름이나 설명에 든 명령이 없다. 다른 말로 찾거나, `doocom commands`로 모든 명령을 영역별로 본다"
         }));
     }
     Ok(json!({ "commands": list, "next": "doocom commands ID" }))
@@ -391,8 +402,7 @@ fn run(
     secret: &Secret,
     script: &str,
     target: Target,
-    overwrite: bool,
-    allow_loss: bool,
+    (overwrite, allow_loss, full): (bool, bool, bool),
 ) -> Result<Value, Failure> {
     let format = target.out.as_ref().map(|out| {
         FileFormat::of_name(out).ok_or_else(|| {
@@ -412,30 +422,33 @@ fn run(
         ));
     }
 
+    let out = target.out.as_deref().map(whole_path).transpose()?;
+
     let mut session = match file {
         Some(file) => open(file, secret)?,
         None => Session::new(format.unwrap_or(FileFormat::Hwpx), fonts()?),
     };
     let before = session.document().clone();
-    let outcome = session.run_script(script).map_err(|error| {
-        let schema = match &error {
-            ScriptError::Command {
-                command,
-                source: CommandError::BadParams(_),
-                ..
-            } => format!(". 인자의 뜻은 `doocom commands {command}`에 있다"),
-            _ => String::new(),
-        };
-        match error {
-            // 파일이 바뀐 것을 저장하기 전에 알았을 뿐, 저장하다 안 것과 같은 거절이다.
-            ScriptError::StaleRevision { .. } => Failure::refused(error.to_string()),
-            _ => Failure::run(format!("{error}{schema}")),
-        }
+    let outcome = session.run_script(script).map_err(|error| match &error {
+        // 파일이 바뀐 것을 저장하기 전에 알았을 뿐, 저장하다 안 것과 같은 거절이다.
+        ScriptError::StaleRevision { .. } | ScriptError::Distribution => Failure::refused(error.to_string()),
+        ScriptError::Command {
+            command,
+            source: CommandError::BadParams(_),
+            ..
+        } => Failure::usage(format!("{error}. 인자의 뜻은 `doocom commands {command}`에 있다")),
+        ScriptError::Command {
+            source: CommandError::Unknown { .. },
+            ..
+        } => Failure::usage(error.to_string()),
+        _ => Failure::run(error.to_string()),
     })?;
     let (report, saved) = match &target {
         Target { dry_run: true, .. } => (session.to_bytes().map(|(_, report)| report), Value::Null),
-        Target { out: Some(out), .. } => (session.save_as(&whole_path(out)?, overwrite, allow_loss), json!(out)),
-        _ => (session.save(allow_loss), json!(file)),
+        _ => match &out {
+            Some(whole) => (session.save_as(whole, overwrite, allow_loss), json!(target.out)),
+            None => (session.save(allow_loss), json!(file)),
+        },
     };
     let report = report.map_err(|error| Failure::save(&session, &error))?;
     let mut result = json!({ "saved": saved });
@@ -445,11 +458,14 @@ fn run(
     if let (Some(result), Value::Object(outcome)) = (result.as_object_mut(), output::value(outcome)?) {
         result.extend(outcome);
     }
+    let most = |own: usize| if full { usize::MAX } else { own };
+    output::shorten(&mut result, "changed", most(output::MOST_CHANGED));
     let report = session.located_report(&report, &before);
     result["save"] = match file {
         Some(_) => json!({
             "preserved": report.preserved,
-            "rewritten": output::first(report.rewritten, 20),
+            "rewritten": output::first(report.rewritten, most(output::MOST_REWRITTEN)),
+            "relined": output::first(report.relined, most(output::MOST_REWRITTEN)),
             "removed": report.removed,
             "lost": report.lost
         }),
@@ -476,7 +492,8 @@ fn read_script(from: &str, file: Option<&std::path::Path>) -> Result<Script, Fai
     }
     let mut script: Script = serde_json::from_str(&text).map_err(|error| {
         Failure::usage(format!(
-            "스크립트의 꼴이 틀렸다: {error}. 꼴과 예는 `doocom run --help`에 있다"
+            "스크립트의 꼴이 틀렸다: {}. 꼴과 예는 `doocom run --help`에 있다",
+            doocom_engine::wrong_json(&error)
         ))
     })?;
     match (file, &script.rev) {
@@ -559,9 +576,13 @@ fn convert(
             result["pages"] = json!(session.pages().iter().len());
         }
         text => {
-            let left_out = session.export_text(place, text == "md", overwrite, allow_loss);
-            let left_out = left_out.map_err(|error| Failure::save(&session, &error))?;
-            result["lost"] = json!(session.located(&left_out));
+            let markdown = text == "md";
+            let made = session.export_text(place, markdown, overwrite, allow_loss);
+            made.map_err(|error| match error {
+                SaveError::WouldLose(_) => Failure::would_lose(session.left_out(markdown)),
+                error => Failure::save(&session, &error),
+            })?;
+            result["lost"] = json!(session.left_out(markdown));
         }
     }
     if session.document().protection.password().is_some() && !extension.starts_with("hwp") {
@@ -572,7 +593,19 @@ fn convert(
 
 /// 저장 잠금은 새 파일을 적힌 경로로 알아본다. 상대 경로면 다른 폴더에서 같은 이름으로 저장하는 명령과 서로를 막는다.
 fn whole_path(out: &std::path::Path) -> Result<PathBuf, Failure> {
-    std::path::absolute(out).map_err(|error| Failure::usage(format!("{}: {error}", out.display())))
+    let whole = std::path::absolute(out).map_err(|error| Failure::usage(format!("{}: {error}", out.display())))?;
+    // 저장하면서 알게 되면 디스크가 빠진 것과 구별하지 못한다.
+    match out
+        .parent()
+        .filter(|_| whole.parent().is_some_and(|folder| !folder.is_dir()))
+    {
+        Some(folder) => Err(Failure::run(format!(
+            "저장할 폴더 {}가 없다. 이름을 확인하거나 `mkdir -p {}`로 만든 뒤 다시 한다",
+            folder.display(),
+            output::quoted(folder)
+        ))),
+        None => Ok(whole),
+    }
 }
 
 fn is_same_file(a: &std::path::Path, b: &std::path::Path) -> bool {

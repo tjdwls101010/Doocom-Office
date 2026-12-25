@@ -22,8 +22,7 @@ impl Folder {
 
     fn ids(&self) -> Vec<String> {
         let (_, list) = self.doocom(&["commands"], "");
-        let own = list["commands"].as_array().unwrap().iter();
-        own.map(|own| own["id"].as_str().unwrap().to_owned()).collect()
+        ids(&list)
     }
 
     fn make(&self, file: &str, ops: &Value) -> Value {
@@ -124,7 +123,7 @@ fn 범위를_좁히는_옵션마다의_부분_목록이_맞는다() {
     let f = Folder::new();
     let help = f.help("inspect");
     let parts = [
-        "text", "outline", "tables", "styles", "objects", "fields", "layout", "check",
+        "text", "outline", "tables", "styles", "objects", "fields", "formats", "layout", "check",
     ];
     let list = Regex::new(r"쓸 수 있는 부분: ([a-z, ]+)").unwrap();
     for (option, value) in [("--at", "s1/p1"), ("--pages", "1"), ("--query", "문단")] {
@@ -316,8 +315,8 @@ fn 도움말이_되풀이하지_않고_인자의_이름이_같다() {
     let run = f.help("run");
     // 이름은 모두 있되, 설명은 `commands`에 맡긴다.
     let (_, list) = f.doocom(&["commands"], "");
-    for own in list["commands"].as_array().unwrap() {
-        let (area, name) = own["id"].as_str().unwrap().split_once('.').unwrap();
+    for own in ids(&list) {
+        let (area, name) = own.split_once('.').unwrap();
         let line = run
             .lines()
             .find(|line| line.starts_with(&format!("  {area}: ")))

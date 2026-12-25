@@ -37,6 +37,10 @@ impl Command for Merge {
     const TITLE: &'static str = "셀 합치기";
     const DESCRIPTION: &'static str = "네모로 이어진 칸들을 하나로 합친다. 글은 차례대로 한 칸에 모이고, 모양은 첫 칸을 따른다. 이미 합친 칸이 걸치면 그 칸까지 넓혀 합친다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "cells": "r2c1:r2c2"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "칸 하나만 부르면 합칠 것이 없어 실패한다. `r1c1:r1c2`처럼 두 모서리를 적는다.",
+        "표에 없는 행이나 열을 부르면 실패하고, 표가 몇 행 몇 열인지 말한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let block = context.cells(&self.table, Some(self.cells))?;
@@ -54,18 +58,22 @@ pub struct Split {
     table: ObjectAddress,
     /// 나눌 칸들. 칸마다 따로 나눈다.
     cells: CellRange,
-    /// 나눌 줄 수
+    /// 나눌 줄(행) 수
     rows: Within<1, 100>,
-    /// 나눌 칸 수
+    /// 나눌 칸(열) 수
     columns: Within<1, 100>,
 }
 
 impl Command for Split {
     const ID: &'static str = "cell.split";
     const TITLE: &'static str = "셀 나누기";
-    const DESCRIPTION: &'static str =
-        "칸을 같은 크기의 여러 칸으로 나눈다. 글은 첫 칸에 남는다. 같은 줄과 열에 있는 다른 칸은 그대로 보인다.";
+    const DESCRIPTION: &'static str = "칸을 같은 크기의 여러 칸으로 나눈다. 글은 첫 칸에 남는다. 같은 줄과 열에 있는 다른 칸은 그대로 보인다. `as`로 이름을 붙이면 뒤 명령이 나눈 뒤의 행과 열로 새 칸을 `$이름/r1c2/p1`처럼 가리켜 채운다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "cells": "r1c1", "rows": 1, "columns": 2}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`rows`와 `columns`가 모두 1이면 실패한다.",
+        "칸이 너무 작으면 실패하고, 몇 개까지 나눌 수 있는지 말한다.",
+        "표에 없는 행이나 열을 부르면 실패하고, 표가 몇 행 몇 열인지 말한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let block = context.cells(&self.table, Some(self.cells))?;
@@ -92,6 +100,7 @@ impl Command for Clear {
     const DESCRIPTION: &'static str =
         "칸 안의 글과 개체를 지우고 칸은 남긴다. 칸마다 첫 글자의 모양을 가진 빈 문단이 하나 남는다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "cells": "r2c1:r2c2"}"#;
+    const FAILURES: &'static [&'static str] = &["표에 없는 행이나 열을 부르면 실패하고, 표가 몇 행 몇 열인지 말한다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let block = context.cells(&self.table, self.cells)?;
@@ -156,6 +165,10 @@ impl Command for Format {
     const TITLE: &'static str = "셀 속성";
     const DESCRIPTION: &'static str = "칸의 안 여백, 세로 정렬, 글자 방향, 제목 셀, 이름, 배경색을 바꾼다. 글의 모양은 `char.format`과 `para.format`으로 바꾼다.";
     const EXAMPLE: &'static str = r##"{"table": "s1/p4/t1", "cells": "r1c1:r1c2", "set": {"fill": "#DDEEFF", "vertical_alignment": "center", "header": true}}"##;
+    const FAILURES: &'static [&'static str] = &[
+        "표에 없는 행이나 열을 부르면 실패하고, 표가 몇 행 몇 열인지 말한다.",
+        "색은 `\"#RRGGBB\"`나 `\"none\"`이다. 색의 이름을 적으면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let block = context.cells(&self.table, self.cells)?;
@@ -243,6 +256,11 @@ impl Command for Border {
     const DESCRIPTION: &'static str =
         "칸들의 테두리를 긋거나 없앤다. 맞닿은 이웃 칸의 선도 함께 바꿔, 두 칸이 다른 선을 갖지 않게 한다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "cells": "r1c1:r1c2", "edges": ["bottom", "top"], "line": {"kind": "double", "width": "0.5mm"}}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`edges`가 비면 실패한다.",
+        "선의 굵기는 정해진 값만 된다. 다른 값이면 실패하고, 쓸 수 있는 값을 말한다.",
+        "표에 없는 행이나 열을 부르면 실패하고, 표가 몇 행 몇 열인지 말한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         if self.edges.is_empty() {

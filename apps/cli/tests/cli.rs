@@ -217,8 +217,8 @@ fn 도움말만_읽고_스크립트를_쓸_수_있다() {
     assert_eq!(code, 0);
     let (_, help) = f.doocom(&["run", "--help"], "");
     let help = help.as_str().unwrap();
-    for command in list["commands"].as_array().unwrap() {
-        let id = command["id"].as_str().unwrap();
+    for id in ids(&list) {
+        let id = &id[..];
         let (_, detail) = f.doocom(&["commands", id], "");
         assert!(
             detail["params"]["properties"].is_object() && detail["example"]["do"] == id,
@@ -409,7 +409,7 @@ fn 도움말의_예와_결과의_이름이_실제와_같다() {
     }
     let (_, help) = f.doocom(&["inspect", "--help"], "");
     for part in [
-        "text", "outline", "tables", "styles", "objects", "fields", "layout", "check",
+        "text", "outline", "tables", "styles", "objects", "fields", "formats", "layout", "check",
     ] {
         assert!(help.as_str().unwrap().contains(&format!("\n  {part}  ")), "{part}");
         let (code, own) = f.doocom(&["inspect", "e.hwpx", "--part", part], "");
@@ -442,8 +442,8 @@ fn 등록된_모든_명령의_예가_실행된다() {
     let rev = f.rev("all.hwpx");
     let (_, list) = f.doocom(&["commands"], "");
     let mut failed = vec![];
-    for command in list["commands"].as_array().unwrap() {
-        let id = command["id"].as_str().unwrap();
+    for id in ids(&list) {
+        let id = &id[..];
         let (_, detail) = f.doocom(&["commands", id], "");
         let script = json!({ "rev": rev, "ops": [detail["example"]] }).to_string();
         let (code, value) = f.doocom(&["run", "all.hwpx", "--script", "-", "--dry-run"], &script);
@@ -462,6 +462,8 @@ fn 등록된_모든_명령의_예가_실행된다() {
             "picture.insert" | "shape.insert" => Some("s1/p2/o1"),
             "page.header" | "page.footer" => Some("s1/p1/h1"),
             "note.insert" => Some("s1/p2/n1"),
+            // 줄과 칸을 새로 만드는 명령의 이름은 새 틀의 그 표다.
+            "table.insert_rows" | "table.insert_columns" | "cell.split" => Some("s1/p4/t1"),
             _ => None,
         };
         let mut named = detail["example"].clone();
@@ -512,7 +514,7 @@ fn 찾은_명령이_없거나_인자가_틀리면_다음에_할_일을_말한다
     let (code, value) = f.doocom(&["run", "--new", "--script", "-", "--dry-run"], &script);
     let told = value["error"]["message"].as_str().unwrap();
     assert!(
-        code == 1 && told.contains("rows") && told.contains("doocom commands table.create"),
+        code == 2 && told.contains("rows") && told.contains("doocom commands table.create"),
         "{told}"
     );
 }

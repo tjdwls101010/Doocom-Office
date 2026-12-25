@@ -136,6 +136,25 @@ pub struct CellFormats {
     pub mixed: Vec<String>,
 }
 
+impl CellFormats {
+    /// `cell.format`의 `set`에 그대로 줄 수 있는 것만
+    pub(crate) fn settable(mut self) -> CellFormats {
+        let settable = |name: &str| {
+            let root = name.split('.').next().unwrap_or(name);
+            !["width", "height", "left", "right", "top", "bottom", "own_padding"].contains(&root)
+        };
+        if let Some(set) = self.cells.as_object_mut() {
+            // 표의 여백을 따르는 칸에 그 값을 되돌려주면 따로 정한 칸이 된다.
+            if set.get("own_padding") == Some(&json!(false)) {
+                set.insert("padding".into(), json!("none"));
+            }
+            set.retain(|name, _| settable(name));
+        }
+        self.mixed.retain(|name| settable(name));
+        self
+    }
+}
+
 impl Session {
     /// 칸들의 속성. 칸을 적지 않으면 표 전체다.
     pub fn cell_formats(&self, table: &ObjectAddress, cells: Option<CellRange>) -> Result<CellFormats, CommandError> {

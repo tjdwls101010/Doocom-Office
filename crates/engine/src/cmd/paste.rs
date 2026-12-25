@@ -54,6 +54,10 @@ impl Command for Paste {
     const DESCRIPTION: &'static str = "HTML, 그림, 글을 문단과 표로 넣는다. `html`, `image`, `text` 가운데 하나를 적고, 여럿을 적으면 이 차례로 처음 것을 붙인다. HTML의 제목은 개요 스타일이 되고, CSS 클래스와 링크의 주소는 옮기지 않는다.";
     const EXAMPLE: &'static str =
         r#"{"from": "s1/p2@2", "html": "<h2>현황</h2><ul><li>하나</li><li><b>둘</b></li></ul>"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`html`, `image`, `text`를 하나도 적지 않으면 실패한다.",
+        "`image`가 base64로 적은 PNG, JPEG, GIF, BMP가 아니면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let clip = self.native.as_deref().and_then(Clip::named);
@@ -123,7 +127,7 @@ impl Command for Paste {
         if let Some(image) = self.image {
             let bytes = STANDARD
                 .decode(image)
-                .map_err(|error| CommandError::BadParams(format!("`image`가 base64가 아니다: {error}")))?;
+                .map_err(|_| CommandError::BadParams("`image`가 base64가 아니다".into()))?;
             let control = picture(context, &at.path, bytes, (None, None), true)?;
             return context
                 .draft

@@ -1,17 +1,20 @@
 use crate::{
     address::{Address, ObjectAddress},
     edit::Draft,
-    inspect::SubstitutedFont,
-    names::Naming,
+    inspect::{SubstitutedFont, Whereabouts},
+    names::{MergedCell, Naming},
+    queries::page_of,
     registry::{CommandError, Outcome, find},
     session::{Session, changed},
 };
-use doocom_model::{document::Document, paragraph::ControlKind, position::Position};
+use doocom_model::{
+    document::Document, paragraph::ControlKind, position::Position, protection::Protection, source_token::SourceToken,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::Path,
     sync::Arc,
 };
@@ -68,6 +71,8 @@ pub enum ScriptError {
     NewDocument,
     #[error("저장하지 않은 변경이 있어 주소가 다른 문단을 가리킬 수 있다. 저장하거나 되돌린 뒤 실행한다")]
     Unsaved,
+    #[error("배포용 문서라 고칠 수 없다. 들여다보고 그리는 것만 된다")]
+    Distribution,
     #[error("{index}번째 명령 `{command}`: {source}")]
     Command {
         index: usize,
@@ -86,17 +91,41 @@ pub struct ScriptOutcome {
     pub changed_tables: Vec<ObjectAddress>,
     /// `as`로 붙인 이름마다, 만든 것의 저장한 파일에서의 주소. 여러 문단이면 첫 문단이고, 뒤 명령이 지웠으면 `null`이다.
     pub names: BTreeMap<String, Option<String>>,
-    /// 이 컴퓨터에 없어 다른 것으로 그리는 글꼴. 문서에 적힌 이름은 그대로다.
+    /// 있던 문단, 표, 그림 가운데 시작하는 쪽이 달라진 첫 것. 없으면 적지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_moved: Option<PageMove>,
+    /// 합친 칸에 가려진 자리로 부른 칸들. 없으면 적지 않는다.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub merged_cells: Vec<MergedCell>,
+    /// 이 컴퓨터에 없어 다른 것으로 그리는 글꼴. 문서에 적힌 이름은 그대로다. 있던 문서면 고치기 전에는 없던 것만이다. 나머지는 요약이 이미 말했다.
     pub substituted_fonts: Vec<SubstitutedFont>,
     /// 이 결과로는 알 수 없는 것
     pub unknown: Vec<&'static str>,
+}
+
+/// 문단이나 표가 시작하는 쪽이 달라진 것
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PageMove {
+    /// 고친 문서에서의 주소
+    pub at: String,
+    pub page_before: usize,
+    pub page_after: usize,
+}
+
+/// 명령들을 차례로 적용한 것
+struct Drafted {
+    draft: Draft,
+    caret: Position,
+    /// 붙인 이름마다의 주소
+    names: BTreeMap<String, Option<String>>,
+    merged_cells: Vec<MergedCell>,
 }
 
 impl Session {
     /// 여러 명령을 되돌리기 한 번으로 실행한다. 하나라도 실패하면 아무것도 바뀌지 않는다. 주소는 모두 부르기 전의 것이고, 저장하지 않은 문서에서도 쓴다.
     pub fn run_all(&mut self, ops: Vec<Operation>) -> Result<Outcome, ScriptError> {
         self.commit_composing();
-        let (draft, caret, _) = self.drafted(ops)?;
+        let Drafted { draft, caret, .. } = self.drafted(ops)?;
         let outcome = Outcome {
             caret: Address::at(&draft.document, &caret),
             changed: changed(&draft),
@@ -106,9 +135,7 @@ impl Session {
         Ok(outcome)
     }
 
-    /// 명령들을 차례로 적용한 초안과 마지막 커서, 붙인 이름마다의 주소
-    #[allow(clippy::type_complexity)]
-    fn drafted(&self, ops: Vec<Operation>) -> Result<(Draft, Position, BTreeMap<String, Option<String>>), ScriptError> {
+    fn drafted(&self, ops: Vec<Operation>) -> Result<Drafted, ScriptError> {
         let mut draft = Draft::new(self.document());
         let mut naming = Naming::new(self.document());
         let mut caret = self.caret().clone();
@@ -120,8 +147,12 @@ impl Session {
                 source,
             })?;
         }
-        let names = naming.addresses(&draft);
-        Ok((draft, caret, names))
+        Ok(Drafted {
+            names: naming.addresses(&draft),
+            merged_cells: naming.merged_cells,
+            draft,
+            caret,
+        })
     }
 
     /// 스크립트를 실행한다. 되돌리기 한 번으로 묶인다.
@@ -137,23 +168,98 @@ impl Session {
         if self.is_modified() || self.composing().is_some() {
             return Err(ScriptError::Unsaved);
         }
+        if matches!(self.document().protection, Protection::Distribution { .. }) {
+            return Err(ScriptError::Distribution);
+        }
         let pages_before = self.pages().iter().len();
-        let (draft, caret, names) = self.drafted(script.ops)?;
+        let known_fonts = match self.revision() {
+            "" => vec![],
+            _ => self.substituted_fonts(),
+        };
+        let starts = self.first_pages();
+        let Drafted {
+            draft,
+            caret,
+            names,
+            merged_cells,
+        } = self.drafted(script.ops)?;
         let changed = changed(&draft);
         let changed_tables = changed_tables(self.document(), &draft.document, &changed);
         let unknown = vec!["쪽수는 이 엔진의 계산이다. 한컴 편집기에서 실제로 나뉘는 자리는 확인하지 못한다"];
         self.adopt(draft, caret, None);
         let pages_after = self.pages().iter().len();
+        let mut substituted_fonts = self.substituted_fonts();
+        substituted_fonts.retain(|own| !known_fonts.contains(own));
         Ok(ScriptOutcome {
             pages_before,
             pages_after,
             changed,
             changed_tables,
             names,
-            substituted_fonts: self.substituted_fonts(),
+            first_moved: self.first_moved(starts),
+            merged_cells,
+            substituted_fonts,
             unknown,
         })
     }
+
+    /// 파일에서 온 본문의 문단과 거기 놓인 표와 그림마다 시작하는 쪽. 문서에 나오는 차례다.
+    fn first_pages(&mut self) -> Vec<(Origin, usize)> {
+        let starts = self.page_starts();
+        let places = Whereabouts::of(self.pages());
+        let mut out = vec![];
+        for (path, own) in self.document().paragraphs() {
+            let page = page_of(&starts, &path, own.text_start());
+            out.extend(
+                own.source
+                    .zip(page)
+                    .map(|(token, page)| (Origin::Paragraph(token), page)),
+            );
+            // 글자처럼 취급하는 표는 문단이 앞쪽에 남은 채 다음 쪽으로 넘어가기도 한다.
+            for (offset, control) in own.controls().filter(|(_, own)| own.kind.is_object()) {
+                let path = path.clone();
+                let page = places.of_object(&Position { path, offset }).first().copied();
+                out.extend(
+                    control
+                        .source
+                        .zip(page)
+                        .map(|(token, page)| (Origin::Object(token), page)),
+                );
+            }
+        }
+        out
+    }
+
+    /// `before`와 시작하는 쪽이 달라진 첫 문단이나 표. 새로 넣은 것은 견줄 것이 없다.
+    fn first_moved(&mut self, before: Vec<(Origin, usize)>) -> Option<PageMove> {
+        let mut before: HashMap<Origin, usize> = before.into_iter().collect();
+        // 문단을 나누면 뒷문단에도 같은 이름표가 남을 수 있다. 있던 문단은 앞의 것이라 한 번 견준 것은 뺀다.
+        let mut now = self.first_pages().into_iter();
+        let (origin, page_before, page_after) = now.find_map(|(origin, after)| {
+            let page = before.remove(&origin)?;
+            (page != after).then_some((origin, page, after))
+        })?;
+        let document = self.document();
+        let at = document.paragraphs().find_map(|(path, own)| match origin {
+            Origin::Paragraph(token) => (own.source == Some(token)).then(|| Address::of(document, &path).to_string()),
+            Origin::Object(token) => {
+                let (offset, _) = own.controls().find(|(_, own)| own.source == Some(token))?;
+                Some(ObjectAddress::of(document, &Position { path, offset })?.to_string())
+            }
+        })?;
+        Some(PageMove {
+            at,
+            page_before,
+            page_after,
+        })
+    }
+}
+
+/// 연 파일에 있던 것 하나
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Origin {
+    Paragraph(SourceToken),
+    Object(SourceToken),
 }
 
 /// 바뀐 문단에 놓인 표와 바뀐 문단을 품은 표 가운데, 고치기 전의 것과 다른 것. 고치지 않은 표는 두 문서가 나누어 갖는다.
