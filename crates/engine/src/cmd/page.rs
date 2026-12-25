@@ -296,16 +296,22 @@ impl Command for ColumnBreak {
 pub struct SplitSection {
     /// 새 구역이 시작할 자리. 글자 자리를 적지 않으면 문단 처음이다.
     at: Address,
+    /// 이 문단 앞에 있는 구역 나누기를 없애고 앞 구역에 잇는다. 구역의 첫 문단을 가리킨다.
+    #[serde(default)]
+    remove: bool,
 }
 
 impl Command for SplitSection {
     const ID: &'static str = "section.split";
     const TITLE: &'static str = "구역 나누기";
-    const DESCRIPTION: &'static str = "여기서부터 새 구역으로 나눈다. 새 구역은 새 쪽에서 시작하고, 편집 용지와 단과 바탕쪽은 앞 구역의 것을 물려받는다.";
+    const DESCRIPTION: &'static str = "여기서부터 새 구역으로 나눈다. 새 구역은 새 쪽에서 시작하고, 편집 용지와 단과 바탕쪽은 앞 구역의 것을 물려받는다. `remove`로 이으면 앞 구역의 용지, 단, 바탕쪽, 번호가 남고 뒤 구역의 것은 버린다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p3"}"#;
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = body(context, &self.at, "구역을 나눌")?;
+        if self.remove {
+            return join(context, &at.path);
+        }
         let at = context.draft.outside_guide(at);
         if fields::crosses(&context.draft.document, &at) {
             return Err(CommandError::Refused(
@@ -368,6 +374,37 @@ impl Command for SplitSection {
         let offset = context.draft.paragraph(&path).map_or(0, |own| own.text_start());
         Ok(Position { path, offset })
     }
+}
+
+/// `path`에서 시작하는 구역을 앞 구역에 잇는다.
+///
+/// 한글이 어느 구역의 설정을 남기는지는 확인하지 못했다. 앞에서 이어 읽는 글이라 앞 구역의 것을 남긴다. 뒤 구역의 문단에 놓인 머리말과 단 설정은 문단과 함께 온다.
+fn join(context: &mut Context<'_>, path: &ParagraphPath) -> Result<Position, CommandError> {
+    let section = path.section();
+    if section == 0 || path.index() > 0 {
+        return Err(CommandError::Refused(
+            "이 문단 앞에는 구역 나누기가 없다. 둘째 구역부터의 첫 문단을 가리킨다".into(),
+        ));
+    }
+    let settings: Vec<usize> = context.draft.paragraph(path).map_or(vec![], |own| {
+        let start = own.text_start();
+        let controls = own.controls().filter(|(at, _)| *at < start);
+        let controls = controls.filter(|(_, own)| matches!(own.kind, ControlKind::SectionStart | ControlKind::Columns));
+        controls.map(|(at, _)| at).collect()
+    });
+    for at in settings.into_iter().rev() {
+        context.draft.replace(path, at..at + 1, "", None);
+    }
+    let next = context.draft.document.sections.remove(section);
+    let own = Arc::make_mut(&mut context.draft.document.sections[section - 1]);
+    let path = ParagraphPath::body(section - 1, own.paragraphs.len());
+    own.paragraphs.extend(next.paragraphs.iter().cloned());
+    context.draft.steps.push(Step::JoinSection { path: path.clone() });
+    context.draft.format(&path, |own| {
+        (own.breaks.section, own.breaks.columns) = (false, false);
+        (own.breaks.page, own.breaks.column) = (false, false);
+    });
+    Ok(Position { path, offset: 0 })
 }
 
 /// 단 하나의 너비와 그 뒤의 간격

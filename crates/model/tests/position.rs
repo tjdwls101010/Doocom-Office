@@ -210,6 +210,14 @@ fn 끼운_문단과_나뉜_구역의_자리도_따라간다() {
         offset: 5,
     };
     assert_eq!(cell.path, ParagraphPath::inside(&owner, 1, 3));
+
+    // 문단이 셋인 0번 구역에 1번 구역을 잇는다.
+    let join = Step::JoinSection {
+        path: ParagraphPath::body(0, 3),
+    };
+    assert_eq!(moved(join.clone(), &at(0, 2)), Moved::To(at(0, 2)));
+    assert_eq!(moved(join.clone(), &at(1, 1)), Moved::To(at(0, 4)));
+    assert_eq!(moved(join, &at(2, 1)), Moved::To(at(1, 1)));
 }
 
 #[test]
