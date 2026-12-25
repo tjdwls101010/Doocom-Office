@@ -13,7 +13,7 @@ extension Dialogs {
                 ])]]),
                 .init("여백과 첫 줄", [
                     [.length("set.margin_left", "왼쪽", .point, 0...2000, step: 5), .length("set.margin_right", "오른쪽", .point, 0...2000, step: 5)],
-                    [.length("set.indent", "첫 줄", .point, -1000...1000, step: 5), .note("양수는 들여쓰기, 음수는 내어쓰기")],
+                    [.custom(firstLine)],
                 ]),
                 .init("간격", [
                     [.custom(lineSpacing)],
@@ -38,6 +38,25 @@ extension Dialogs {
         ],
         preview: .init(height: 112, draw: ParaPreview.draw), isLive: true
     )
+
+    /// 엔진은 들여쓰기를 양수로, 내어쓰기를 음수로 센다. 화면에서는 종류를 고르고 수는 늘 양수다.
+    private static func firstLine(_ scope: FormScope) -> NSView {
+        let indent = { scope["set.indent"]?.length(in: .point) }
+        let size = scope.numberField("첫 줄", unit: .point, range: -1000...1000, step: 5) { new in
+            // 보통인 채로 수를 넣으면 들여쓰려는 것이고, 음수를 치면 내어쓰려는 것이다.
+            scope.set("set.indent", .points(new > 0 && indent() ?? 0 < 0 ? -new : new))
+        }
+        let kind = ChoiceField("첫 줄의 종류", [.init("none", "보통"), .init("in", "들여쓰기"), .init("out", "내어쓰기")]) { new in
+            let now = abs(indent() ?? 0)
+            let some = now == 0 ? 10 : now
+            scope.set("set.indent", .points(new == "none" ? 0 : new == "in" ? some : -some))
+        }
+        scope.model.watch {
+            kind.show(indent().map { $0 == 0 ? "none" : $0 > 0 ? "in" : "out" })
+            size.show(indent().map(abs))
+        }
+        return row([Label("첫 줄", Typeface.body, Palette.secondaryText), kind, size])
+    }
 
     /// 줄 간격은 종류마다 이름과 단위가 다르다: `{"percent": 160}`, `{"fixed": "20pt"}`
     private static func lineSpacing(_ scope: FormScope) -> NSView {

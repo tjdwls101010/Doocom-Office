@@ -68,6 +68,7 @@ fn 지금_값을_물어_그대로_부르면_문서가_그대로다() {
         "column.format",
         "page.number",
         "page.hide",
+        "number.restart",
         "note.format",
         "document.information",
     ] {
@@ -789,7 +790,7 @@ fn 커서의_모양을_묻는_것은_1밀리초_안이다() {
 
 #[test]
 fn 모든_고른_곳에서_properties가_준_인자를_그대로_부르면_문서가_바뀌지_않는다() {
-    const ALL: [&str; 26] = [
+    const ALL: [&str; 27] = [
         "char.format",
         "para.format",
         "style.apply",
@@ -814,6 +815,7 @@ fn 모든_고른_곳에서_properties가_준_인자를_그대로_부르면_문�
         "column.format",
         "page.number",
         "page.hide",
+        "number.restart",
         "note.format",
         "document.information",
     ];

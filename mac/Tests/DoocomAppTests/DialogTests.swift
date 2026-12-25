@@ -90,7 +90,7 @@ struct DialogTests {
         .init(id: .pageSetup, field: "용지 종류", before: "A4 (210 × 297 mm)", input: "B5 (182 × 257 mm)", path: "page.setup|width", after: "515.91pt", along: ["page.setup.height", "table"]),
         .init(id: .pageSetup, field: "가로", before: "끔", input: "", path: "page.setup|landscape", after: true, along: ["page.setup.width", "page.setup.height"]),
         .init(id: .pageSetup, field: "제본", before: "한쪽", input: "맞쪽", path: "page.setup|binding", after: "facing"),
-        .init(id: .section, field: "그림", before: "0", input: "3", path: "section.format|figure_start", after: 3),
+        .init(id: .section, field: "그림", before: "앞에서 이어서", input: "새 번호로 시작", path: "section.format|figure_start", after: 1),
         .init(id: .section, field: "구역의 첫 쪽", before: "어느 쪽이나", input: "홀수 쪽에서", path: "section.format|starts_on", after: "odd"),
         .init(id: .section, field: "머리말", before: "끔", input: "", path: "section.format|hide_header", after: true),
         .init(id: .section, field: "기본 탭 간격", before: "40 pt", input: "30", path: "section.format|default_tab", after: "30pt"),
@@ -674,16 +674,72 @@ struct DialogTests {
         #expect(bench.session.undo() && texts() == before)
     }
 
+    @Test("확장 탭에서도 밑줄과 취소선과 그림자를 켜고 끈다")
+    func linesFromTheSecondTab() throws {
+        let bench = try Bench.report()
+        let (dialog, hand) = try open(.charShape, in: bench, tab: 1)
+        #expect(hand.shown("밑줄") == "없음")
+        try hand.set("밑줄", "물결")
+        try hand.set("밑줄 자리", "위")
+        try hand.set("취소선", "두 줄")
+        try hand.set("그림자 넣기")
+        dialog.confirm()
+        #expect(bench.value("char.format", "set.underline") == ["kind": "wave", "place": "above", "color": "#000000"])
+        #expect(bench.value("char.format", "set.strike.kind") == "double" && bench.value("char.format", "set.shadow.x") == 10)
+        let (again, second) = try open(.charShape, in: bench, tab: 1)
+        try second.set("밑줄", "없음")
+        again.confirm()
+        #expect(bench.value("char.format", "set.underline") == "none" && bench.value("char.format", "set.strike.kind") == "double")
+    }
+
+    @Test("첫 줄은 종류와 양수로 고치고, 음수를 쳐도 내어쓰기로 안다")
+    func firstLine() throws {
+        let bench = try Bench.report()
+        /// 창을 열어 보인 것을 적어 두고 하나를 고쳐 확인한다.
+        func change(_ name: String, _ new: String) throws -> [String?] {
+            let (dialog, hand) = try open(.paraShape, in: bench)
+            let shown = [hand.shown("첫 줄의 종류"), hand.shown("첫 줄")]
+            try hand.set(name, new)
+            dialog.confirm()
+            return shown + [bench.value("para.format", "set.indent")?.string]
+        }
+        #expect(try change("첫 줄", "20") == ["보통", "0 pt", "20pt"])
+        #expect(try change("첫 줄의 종류", "내어쓰기") == ["들여쓰기", "20 pt", "-20pt"])
+        #expect(try change("첫 줄", "15") == ["내어쓰기", "20 pt", "-15pt"])
+        #expect(try change("첫 줄의 종류", "보통") == ["내어쓰기", "15 pt", "0pt"])
+        #expect(try change("첫 줄", "-8") == ["보통", "0 pt", "-8pt"])
+    }
+
+    @Test("A4의 길이는 297mm로 보이고, 손대지 않으면 문서의 값은 그대로다")
+    func namedPaper() throws {
+        let bench = try Bench.report()
+        let before = bench.value("page.setup", "set.height")
+        let (dialog, hand) = try open(.pageSetup, in: bench)
+        #expect(hand.shown("너비") == "210 mm" && hand.shown("길이") == "297 mm")
+        try hand.set("위쪽", "30")
+        dialog.confirm()
+        #expect(bench.value("page.setup", "set.height") == before && before?.length(in: .millimeter).map { abs($0 - 297) > 0.001 } == true)
+    }
+
     @Test("쪽 번호와 새 번호, 감추기")
     func pageNumbers() throws {
         let bench = try Bench.report()
         let (dialog, hand) = try open(.pageNumber, in: bench)
         try hand.set("쪽 번호의 자리", "바깥쪽 위")
         try hand.set("번호", "I, II, III")
-        try hand.set("이 쪽부터 새 번호", "5")
+        #expect(hand.shown("이 쪽의 번호") == "앞에서 이어서")
+        try hand.set("이 쪽의 번호", "새 번호로 시작")
+        try hand.set("이 쪽의 번호 새 번호", "5")
         dialog.confirm()
         #expect(bench.value("page.number", "place") == ["edge": "top", "align": "outside"] && bench.value("page.number", "number") == "roman_capital")
-        #expect(bench.session.undo() && bench.value("page.number", "place") == "none")
+        #expect(bench.session.printedNumbers.first == "V")
+        // 다시 열면 지금 설정이 보이고, 되물릴 수 있다. 전에는 넣기만 하고 없앨 길이 없었다.
+        let (again, second) = try open(.pageNumber, in: bench)
+        #expect(second.shown("이 쪽의 번호") == "새 번호로 시작" && second.shown("이 쪽의 번호 새 번호") == "5")
+        try second.set("이 쪽의 번호", "앞에서 이어서")
+        again.confirm()
+        #expect(bench.session.printedNumbers.first == "I")
+        #expect(bench.session.undo() && bench.session.undo() && bench.value("page.number", "place") == "none")
         let (hide, other) = try open(.hide, in: bench)
         try other.set("머리말")
         hide.confirm()

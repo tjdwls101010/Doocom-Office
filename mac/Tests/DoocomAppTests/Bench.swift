@@ -112,7 +112,7 @@ struct Bench {
         }
         let commands = [
             "char.format", "para.format", "list.number", "list.bullet", "list.outline", "table.format", "table.resize", "table.resize_columns", "table.resize_rows", "cell.format", "cell.border", "object.format", "object.resize",
-            "object.turn", "object.caption", "shape.format", "picture.format", "picture.crop", "page.setup", "section.format", "column.format", "page.number", "page.hide", "document.information", "field.format",
+            "object.turn", "object.caption", "shape.format", "picture.format", "picture.crop", "page.setup", "section.format", "column.format", "page.number", "page.hide", "number.restart", "document.information", "field.format",
         ]
         for command in commands {
             guard let own = try? session.properties(of: command) else { continue }

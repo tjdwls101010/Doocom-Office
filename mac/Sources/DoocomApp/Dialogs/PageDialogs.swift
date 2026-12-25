@@ -9,12 +9,15 @@ extension Dialogs {
         ("b5", "B5 (182 × 257 mm)", (182, 257)), ("letter", "레터 (215.9 × 279.4 mm)", (215.9, 279.4)), ("legal", "리걸 (215.9 × 355.6 mm)", (215.9, 355.6)), ("custom", "직접 정하기", nil),
     ]
 
+    /// 문서는 길이를 1/7200인치로 적어 A4의 길이가 296.99mm가 된다. 용지 이름의 값으로 보인다.
+    static let paperSides = papers.compactMap(\.size).flatMap { [$0.0, $0.1] }
+
     static let pageSetup = DialogSpec(
         title: "편집 용지", width: 460,
         tabs: [.init("", .pageSetup, [
             .init("용지", [
                 [.custom(paperKind)],
-                [.length("set.width", "너비", .millimeter, 10...1500), .length("set.height", "길이", .millimeter, 10...1500)],
+                [.length("set.width", "너비", .millimeter, 10...1500).near(paperSides), .length("set.height", "길이", .millimeter, 10...1500).near(paperSides)],
                 [.custom(orientation), .choice("set.binding", "제본", [("left", "한쪽"), ("facing", "맞쪽"), ("top", "위로")])],
             ]),
             .init("여백", [
@@ -97,10 +100,11 @@ extension Dialogs {
     static let section = DialogSpec(
         title: "구역", width: 460,
         tabs: [.init("", .sectionFormat, [
-            .init("시작 번호(0이면 앞 구역에 이어서)", [
+            .init("시작 번호", [
                 // 홀수나 짝수에서 시작하기와 시작 쪽 번호는 함께 정할 수 없다.
-                [.choice("set.starts_on", "구역의 첫 쪽", [("every", "어느 쪽이나"), ("odd", "홀수 쪽에서"), ("even", "짝수 쪽에서")], if: { $0["set.page_start"] == "none" }), .optionalNumber("set.page_start", "쪽", if: { $0.string("set.starts_on", "every") == "every" })],
-                [.optionalNumber("set.figure_start", "그림"), .optionalNumber("set.table_start", "표")], [.optionalNumber("set.equation_start", "수식")],
+                [.choice("set.starts_on", "구역의 첫 쪽", [("every", "어느 쪽이나"), ("odd", "홀수 쪽에서"), ("even", "짝수 쪽에서")], if: { $0["set.page_start"] == "none" })],
+                [.restart("set.page_start", "쪽", if: { $0.string("set.starts_on", "every") == "every" })],
+                [.restart("set.figure_start", "그림")], [.restart("set.table_start", "표")], [.restart("set.equation_start", "수식")],
             ]),
             .init("첫 쪽에서 감추기", [[.check("set.hide_header", "머리말"), .check("set.hide_footer", "꼬리말"), .check("set.hide_page_number", "쪽 번호"), .check("set.hide_master_page", "바탕쪽")]]),
             .init("보이는 쪽", [[.choice("set.border", "쪽 테두리", shownOn), .choice("set.background", "쪽 배경", shownOn)]]),
@@ -317,13 +321,8 @@ extension Dialogs {
         title: "쪽 번호", width: 420,
         tabs: [.init("", .pageNumber, [
             .init("자리", [[.custom(numberPlace)]]),
-            .init("모양", [[.choice("number", "번호", numberFormats), .check("dash", "양옆에 줄표 넣기")], [.optionalNumber("restart", "이 쪽부터 새 번호").from(.local), .note("0이면 이어서 셉니다")]]),
-        ])],
-        steps: { model in
-            let restart = model.scope(.local)["restart"]?.number.map { [(EngineName.numberRestart, ["kind": "page", "number": .number($0)] as [String: JSONValue])] } ?? []
-            return model.steps + restart
-        },
-        usual: [.local: ["restart": "none"]]
+            .init("모양", [[.choice("number", "번호", numberFormats), .check("dash", "양옆에 줄표 넣기")], [.restart("number", "이 쪽의 번호").from(.numberRestart)]]),
+        ])]
     )
 
     /// 종이의 어디에 번호가 놓일지를 그림으로 고른다.

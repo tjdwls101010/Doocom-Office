@@ -805,3 +805,65 @@ fn 쪽마다_실제로_찍히는_번호를_안다() {
         [None, Some("1".to_owned()), Some("2".to_owned())]
     );
 }
+
+#[test]
+fn 새_번호를_없애면_앞에서_이어서_세고_지금_값을_안다() {
+    let mut session = workshop();
+    for at in ["s1/p2", "s1/p3"] {
+        run(&mut session, "page.break", json!({ "at": at }));
+    }
+    run(&mut session, "page.number", json!({ "at": "s1/p1" }));
+    let before = session.document().clone();
+    let now = |session: &mut Session, paragraph: usize| {
+        let path = ParagraphPath::body(0, paragraph);
+        session.move_to(doocom_model::position::Position { path, offset: 0 }, false);
+        session.pages();
+        session.properties("number.restart").unwrap().params
+    };
+    assert_eq!(
+        now(&mut session, 1),
+        json!({ "at": "s1/p2", "kind": "page", "number": "none" })
+    );
+    // 없는 것을 없애도 문서는 그대로다.
+    run(
+        &mut session,
+        "number.restart",
+        json!({ "at": "s1/p2", "kind": "page", "number": "none" }),
+    );
+    assert!(*session.document() == before);
+    run(
+        &mut session,
+        "number.restart",
+        json!({ "at": "s1/p2", "kind": "page", "number": 7 }),
+    );
+    // 다른 번호는 남는다.
+    run(
+        &mut session,
+        "number.restart",
+        json!({ "at": "s1/p2", "kind": "table", "number": 3 }),
+    );
+    assert_eq!(
+        session.printed_numbers()[..3],
+        ["1", "7", "8"].map(|own| Some(own.to_owned()))
+    );
+    assert_eq!(now(&mut session, 1)["number"], 7);
+    // 같은 쪽의 다른 문단에서도 그 쪽의 것을 말한다. 앞뒤 쪽의 것은 아니다.
+    assert_eq!(now(&mut session, 0)["number"], "none");
+    assert_eq!(now(&mut session, 2)["number"], "none");
+    let at = now(&mut session, 1);
+    run(
+        &mut session,
+        "number.restart",
+        json!({ "at": at["at"], "kind": "page", "number": "none" }),
+    );
+    assert_eq!(
+        session.printed_numbers()[..3],
+        ["1", "2", "3"].map(|own| Some(own.to_owned()))
+    );
+    let left = settings(&session, 0, 1);
+    assert!(
+        left.iter()
+            .any(|own| matches!(own, Setting::NewNumber(own) if own.kind == doocom_model::number::NumberKind::Table)),
+        "{left:?}"
+    );
+}

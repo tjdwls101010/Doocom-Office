@@ -109,7 +109,7 @@ struct DialogKeepTests {
         switch field.kind {
         case .length(let unit, let range, let by): return step(now?.length(in: unit), range, by, unit)
         case .number(let unit, let range, let by): return step(now?.number, range, by, unit)
-        case .optionalNumber: return "7"
+        case .restart: return now == "none" ? "새 번호로 시작" : "앞에서 이어서"
         case .choice(let options): return options.first { $0.value != now }?.title
         case .icons(let options, _): return options.first { $0.value != now }?.title
         case .check, .presence: return ""
@@ -141,7 +141,8 @@ struct DialogKeepTests {
         "table.format.spacing": ["table.resize"], "table.format.padding.top": ["cell.format.padding"], "table.format.padding.bottom": ["cell.format.padding"], "table.format.padding.left": ["cell.format.padding"], "table.format.padding.right": ["cell.format.padding"], "cell.format.name": ["field.format", "필드"],
         // 수준이 섞였던 목록이 한 수준이 되면 하나로 답할 수 있게 된다.
         "list.bullet.level": ["목록"], "list.number.level": ["목록"],
-        // 감추기는 보이지 않는 부호 하나로 놓인다.
+        // 감추기와 새 번호는 보이지 않는 부호 하나로 놓인다.
+        "number.restart.number": ["글"],
         "page.hide.header": ["글"], "page.hide.footer": ["글"], "page.hide.page_number": ["글"], "page.hide.master_page": ["글"], "page.hide.border": ["글"], "page.hide.background": ["글"],
         // 문단이 다른 쪽으로 넘어가면 그 쪽에서 감춘 것을 답한다.
         "para.format.page_break_before": ["page.hide"],
@@ -149,7 +150,7 @@ struct DialogKeepTests {
 
     /// 그 대화상자에만 있는 칸들. 탭, 이름, 넣을 것, 순번, 바뀌어야 하는 길
     private static let customs: [DialogID: [(tab: Int, name: String, input: String, number: Int, path: String)]] = [
-        .paraShape: [(0, "줄 간격", "30", 0, "para.format.line_spacing.fixed"), (0, "줄 간격 종류", "최소", 0, "para.format.line_spacing"), (0, "최소 공백", "50", 0, "para.format.condense")],
+        .paraShape: [(0, "첫 줄", "35", 0, "para.format.indent"), (0, "첫 줄의 종류", "보통", 0, "para.format.indent"), (0, "줄 간격", "30", 0, "para.format.line_spacing.fixed"), (0, "줄 간격 종류", "최소", 0, "para.format.line_spacing"), (0, "최소 공백", "50", 0, "para.format.condense")],
         .tabs: [(0, "탭 자리", "90", 0, "para.format.tabs.stops"), (0, "종류", "가운데", 0, "para.format.tabs.stops"), (0, "채울 모양", "실선 ――", 1, "para.format.tabs.stops")],
         .paraBorder: [(0, "선을 그을 변/위", "", 0, "para.format.border.top"), (0, "선을 그을 변/왼쪽", "", 0, "para.format.border.left")],
         .numbering: [(1, "번호 모양", "①, ㉮, ⓐ", 0, "list.number.levels"), (0, "글머리표", "별", 0, "list.bullet.character")],
