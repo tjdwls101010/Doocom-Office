@@ -85,6 +85,12 @@ extension EngineSession {
         return ask("text", as: Part.self)?.paragraphs ?? []
     }
 
+    /// 그 문단부터 문서의 차례로 `limit`개까지. 긴 문서에서 한 곳만 볼 때 쓴다.
+    public func paragraphs(from address: String, limit: Int) -> [TextParagraph] {
+        struct Part: Decodable { let paragraphs: [TextParagraph] }
+        return ask("text", ["from": .string(address), "limit": .number(Double(limit))], as: Part.self)?.paragraphs ?? []
+    }
+
     /// 그 쪽들에 줄이 놓인 문단. 문서가 길어도 그 쪽들만 보므로, 스크롤을 멈출 때마다 물어도 된다. 고치는 중인 머리말의 문단도 든다.
     public func paragraphs(onPages pages: ClosedRange<Int>) -> [TextParagraph] { ask("text_on", ["pages": [.number(Double(pages.lowerBound)), .number(Double(pages.upperBound))]]) ?? [] }
 

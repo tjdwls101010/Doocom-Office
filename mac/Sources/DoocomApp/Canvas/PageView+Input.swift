@@ -290,7 +290,7 @@ extension PageView: @preconcurrency NSTextInputClient {
     private func enterPicked() -> Bool {
         guard let context = session.context, isEditable else { return false }
         let inside: String? = switch context.selected.kind {
-        case .object: context.object.flatMap { own in own.kind == "text_box" ? session.paragraphs.last { $0.at.hasPrefix("\(own.object)/p") && !$0.at.dropFirst(own.object.count + 1).contains("/") }?.at : nil }
+        case .object: context.object.flatMap { own in own.kind == "text_box" ? session.paragraphs(from: "\(own.object)/p1", limit: 200).last { $0.at.hasPrefix("\(own.object)/p") && !$0.at.dropFirst(own.object.count + 1).contains("/") }?.at : nil }
         // 처음과 끝의 문단이 한 칸 안이면 고른 칸은 하나다. 합친 칸은 범위로는 여럿이어도 하나다.
         case .cells: session.place.flatMap { $0.from.split(separator: "/").dropLast() == $0.to.split(separator: "/").dropLast() ? $0.to : nil }
         case .caret, .text: nil
