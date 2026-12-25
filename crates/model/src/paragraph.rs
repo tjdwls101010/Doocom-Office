@@ -194,7 +194,7 @@ pub enum ControlKind {
 impl ControlKind {
     /// 줄에서 자리를 차지하는 개체인가. 나머지는 폭이 없어 화면에 보이지 않는다.
     ///
-    /// 성진: 각주 번호와 쪽 번호도 한글에서는 보이지만 아직 그리지 않는다. 그리게 되면(M5) 여기에 더한다.
+    /// 각주 번호와 쪽 번호처럼 글자로 바뀌어 보이는 것은 개체가 아니다. 배치가 글자로 놓는다.
     pub fn is_object(self) -> bool {
         use ControlKind::*;
         matches!(self, Table | Shape | Equation | Form | Overlap | Ruby | Other)

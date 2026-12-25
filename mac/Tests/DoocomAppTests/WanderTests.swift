@@ -494,7 +494,7 @@ private final class Walker: PageViewDelegate {
         guard own(after as String) == own(expected) else { throw Fault(kind: "친 글 말고 다른 것이 바뀌었다", detail: "‘\(expected)’이어야 하는데 ‘\(after)’") }
     }
 
-    /// 성진: 표 안의 미주는 조판이 아직 놓지 않아 화면에 없다. 조판이 놓으면 이 예외를 뺀다.
+    /// 캡션 안의 미주와, 감추었거나 다른 것으로 바뀐 머리말은 어느 쪽에도 놓이지 않는다.
     static func isOffScreen(_ address: String, in session: EngineSession) -> Bool {
         if address.contains("/t"), address.contains("/n") { return session.caret.rect.height == 0 }
         // 다른 머리말로 바뀌었거나 감추어 어느 쪽에도 보이지 않는 것
