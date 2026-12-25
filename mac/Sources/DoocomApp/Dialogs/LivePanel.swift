@@ -26,23 +26,58 @@ final class LivePanel: NSPanel {
         super.sendEvent(event)
     }
 
-    /// 고른 글을 가리지 않는 자리(왼쪽 아래 모서리). 오른쪽, 왼쪽, 아래, 위의 차례로 찾고, 어디에도 없으면 가장 덜 가리는 곳이다. 모두 화면의 좌표다.
-    static func place(_ size: CGSize, beside target: CGRect, on screen: CGRect, remembered: CGPoint? = nil) -> CGPoint {
-        let gap: CGFloat = 20
-        func held(_ point: CGPoint) -> CGRect {
-            CGRect(x: max(screen.minX, min(point.x, screen.maxX - size.width)), y: max(screen.minY, min(point.y, screen.maxY - size.height)), width: size.width, height: size.height)
+    // MARK: 메뉴의 되돌리기와 닫기
+
+    // 키 창이라 이 둘을 먼저 받는다. AppKit에 맡기면 판의 빈 기록과 없는 닫기 단추 때문에 메뉴가 꺼진다.
+    @objc func undo(_ sender: Any?) { page?.undo(sender) }
+
+    override func performClose(_ sender: Any?) { document?.performClose(sender) }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(undo(_:)): page?.validateMenuItem(menuItem) ?? false
+        case #selector(performClose(_:)): document != nil
+        default: super.validateMenuItem(menuItem)
         }
+    }
+
+    /// 이 판이 고치는 문서의 창
+    var document: DocumentWindow? { page?.window as? DocumentWindow }
+
+    // MARK: 자리
+
+    /// 까닭을 보이느라 커지면 아래로 자란다. 단추가 화면 밖으로 밀리지 않게 올린다.
+    override func setContentSize(_ size: NSSize) {
+        super.setContentSize(size)
+        guard let screen = screen?.visibleFrame, frame.minY < screen.minY else { return }
+        setFrameOrigin(Self.held(frame, on: screen).origin)
+    }
+
+    /// 화면 안에 넣는다. 화면보다 크면 제목이 보이게 위를 맞춘다.
+    private static func held(_ own: CGRect, on screen: CGRect) -> CGRect {
+        CGRect(x: max(screen.minX, min(own.minX, screen.maxX - own.width)), y: min(max(own.minY, screen.minY), screen.maxY - own.height), width: own.width, height: own.height)
+    }
+
+    /// 고른 글을 가리지 않는 자리(왼쪽 아래 모서리). 사람이 옮겨 둔 자리(`remembered`)가 가리지 않으면 거기고, 아니면 오른쪽, 왼쪽, 아래, 위의 차례로 찾는다. 어디에도 없으면 가장 덜 가리는 곳이다. 모두 화면의 좌표고, `screens`의 첫째가 문서 창이 있는 화면이다.
+    static func place(_ size: CGSize, beside target: CGRect, on screens: [CGRect], remembered: CGPoint? = nil) -> CGPoint {
+        func shared(_ a: CGRect, _ b: CGRect) -> CGFloat {
+            let own = a.intersection(b)
+            return own.isNull ? 0 : own.width * own.height
+        }
+        guard let here = screens.first else { return .zero }
+        let gap: CGFloat = 20
         let top = target.maxY - size.height
         let beside = [
             CGPoint(x: target.maxX + gap, y: top), CGPoint(x: target.minX - gap - size.width, y: top), CGPoint(x: target.midX - size.width / 2, y: target.minY - gap - size.height),
             CGPoint(x: target.midX - size.width / 2, y: target.maxY + gap),
         ]
-        let places = ([remembered].compactMap { $0 } + beside).map(held)
-        func covered(_ own: CGRect) -> CGFloat {
-            let shared = own.intersection(target)
-            return shared.isNull ? 0 : shared.width * shared.height
+        // 다른 화면에 옮겨 두었으면 그 화면에 둔다.
+        let kept = remembered.map { point in
+            let own = CGRect(origin: point, size: size)
+            return held(own, on: screens.max { shared($0, own) < shared($1, own) } ?? here)
         }
-        return places.first { covered($0) == 0 }?.origin ?? places.min { covered($0) < covered($1) }!.origin
+        let places = [kept].compactMap { $0 } + beside.map { held(CGRect(origin: $0, size: size), on: here) }
+        return places.first { shared($0, target) == 0 }?.origin ?? places.min { shared($0, target) < shared($1, target) }!.origin
     }
 }
 
@@ -53,6 +88,8 @@ final class LiveTrial {
     private let steps: () throws -> [EngineCall.Step]
     private let model: FormModel
     private var isWaiting = false
+    /// 끝난 뒤에 늦게 온 값이 다음에 연 창의 문서에 들어가지 않게 한다.
+    private var isEnded = false
     private var last: [EngineOperation] = []
 
     /// 엔진이 시작하지 못하면 없다. 그러면 창은 전처럼 확인한 뒤에 바꾼다.
@@ -64,19 +101,20 @@ final class LiveTrial {
 
     /// 값이 바뀌었다. 한 번에 여러 칸이 바뀌어도 한 번만 입힌다.
     func changed() {
-        guard !isWaiting else { return }
+        guard !isWaiting, !isEnded else { return }
         isWaiting = true
         RunLoop.main.perform(inModes: [.common]) { [weak self] in MainActor.assumeIsolated { self?.catchUp() } }
     }
 
     private func catchUp() {
-        guard isWaiting else { return }
+        guard isWaiting, !isEnded else { return }
         isWaiting = false
         do { try show() } catch { model.tell(error.localizedDescription) }
     }
 
     /// 지금 칸의 값을 입힌다. 붙들어 둔 곳과 그때의 상태에 하므로, 몇 번을 해도 쌓이지 않는다.
     func show() throws {
+        guard !isEnded else { return }
         isWaiting = false
         let (steps, state) = (try steps(), model.state)
         let call = EngineCall(steps.map(\.0)) { _ in steps }
@@ -89,8 +127,11 @@ final class LiveTrial {
     }
 
     func end(accepting: Bool) {
-        isWaiting = false
-        owner.session.endTrial(accepting: accepting)
-        owner.pageView.refresh(scrollToCaret: false, contentChanged: true)
+        isEnded = true
+        // 그만뒀으면 고친 문서가 아니다.
+        if owner.session.endTrial(accepting: accepting) { owner.pageView.refresh(scrollToCaret: false, contentChanged: true) } else {
+            owner.pageView.refreshTrial()
+            owner.pageView.refresh(scrollToCaret: false)
+        }
     }
 }

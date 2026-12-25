@@ -37,7 +37,7 @@ struct Command: Sendable {
 
     /// 지금 무엇을 할지까지 말하는 이름: `되돌리기: 셀 합치기`
     func name(in state: DocumentState) -> String {
-        let own = needs.contains(.undo) ? state.engine.undoName : needs.contains(.redo) ? state.engine.redoName : nil
+        let own = needs.contains(.undo) ? state.trying ?? state.engine.undoName : needs.contains(.redo) ? state.engine.redoName : nil
         return own.map { "\(name): \($0)" } ?? name
     }
 }
@@ -199,6 +199,11 @@ extension Command {
     var whileTrying: WhileTrying {
         if needs.contains(.undo) { return .cancels }
         if makesCopy { return .settles }
+        if case .system(let selector) = action {
+            // 앱과 창의 일은 그대로 한다. 닫거나 끝내려는 것은 문서가 막고 묻는다.
+            if [#selector(NSDocument.save(_:) as (NSDocument) -> (Any?) -> Void), #selector(NSDocument.saveAs(_:))].contains(selector) { return .settles }
+            return changesDocument || needs.contains(.redo) || selector == #selector(NSResponder.selectAll(_:)) ? .waits : .goes
+        }
         guard case .screen(let own) = action else { return .waits }
         return switch own {
         case .start, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .toggleInspector, .toggleRuler, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage: .goes
@@ -209,7 +214,13 @@ extension Command {
     /// 지금 쓸 수 없는 이유. 쓸 수 있으면 `nil`이다.
     func unavailable(in state: DocumentState) -> String? {
         if !state.engineCommands.isSuperset(of: action.engineCommands) { return Need.notReady }
-        if state.isTrying, whileTrying == .waits { return Need.trying }
+        if state.isTrying {
+            switch whileTrying {
+            case .waits: return Need.trying
+            case .cancels: return nil
+            case .goes, .settles: break
+            }
+        }
         if !state.engine.editable, changesDocument { return Need.readOnly }
         if !state.engine.editable, makesCopy { return Need.noCopies }
         return needs.lazy.compactMap { $0.missing(in: state) }.first

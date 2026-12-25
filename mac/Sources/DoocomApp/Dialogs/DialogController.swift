@@ -8,7 +8,7 @@ final class DialogController {
     private unowned let owner: DocumentWindowController
     private let panel: NSPanel
     private let trial: LiveTrial?
-    /// 우리가 놓은 자리. 다른 곳에서 닫혔으면 사람이 옮긴 것이다.
+    /// 우리가 놓은 자리. 문서 창의 왼쪽 위에서 잰다: 문서 창을 옮기면 판도 따라간다.
     private var placed: CGPoint?
     let view: DialogView
 
@@ -42,6 +42,7 @@ final class DialogController {
 
     /// 본문 옆에 떠 있는가. 아니면 창에 붙어 본문을 가린다.
     var isLive: Bool { trial != nil }
+    var title: String { view.spec.title }
 
     func open() {
         // 만든 뒤에 다른 장을 골랐을 수 있다. 가려진 장의 칸에는 초점을 둘 수 없다.
@@ -54,15 +55,16 @@ final class DialogController {
         owner.pageView.outlinesSelection = true
         // 시험의 창은 화면에 없다.
         guard window.isVisible else { return }
-        let screen = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
-        let offset = owner.preferences.livePanelOffset
-        let remembered = offset.map { CGPoint(x: window.frame.minX + $0.x, y: window.frame.maxY + $0.y - panel.frame.height) }
-        let origin = LivePanel.place(panel.frame.size, beside: owner.pageView.workOnScreen, on: screen, remembered: remembered)
-        panel.setFrameOrigin(origin)
-        placed = panel.frame.origin
+        let screens = ([window.screen ?? NSScreen.main].compactMap { $0 } + NSScreen.screens).map(\.visibleFrame)
+        let remembered = owner.preferences.livePanelOffset.map { CGPoint(x: window.frame.minX + $0.x, y: window.frame.maxY + $0.y - panel.frame.height) }
+        panel.setFrameOrigin(LivePanel.place(panel.frame.size, beside: owner.pageView.workOnScreen, on: screens, remembered: remembered))
+        placed = offset(from: window)
         window.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
     }
+
+    /// 문서 창의 왼쪽 위에서 판의 왼쪽 위까지. 까닭을 보이느라 아래로 커져도 그대로다.
+    private func offset(from window: NSWindow) -> CGPoint { CGPoint(x: panel.frame.minX - window.frame.minX, y: panel.frame.maxY - window.frame.maxY) }
 
     func close() { close(accepting: false) }
 
@@ -72,7 +74,9 @@ final class DialogController {
         if let trial {
             owner.pageView.outlinesSelection = false
             trial.end(accepting: accepting)
-            if let window = owner.window, let placed, panel.frame.origin != placed { owner.preferences.livePanelOffset = CGPoint(x: panel.frame.minX - window.frame.minX, y: panel.frame.maxY - window.frame.maxY) }
+            // 치던 칸을 놓아 준다. 쉬면 보내려던 수가 남아 있으면 닫은 뒤에 울린다.
+            panel.makeFirstResponder(nil)
+            if let window = owner.window, let placed, case let now = offset(from: window), abs(now.x - placed.x) + abs(now.y - placed.y) > 2 { owner.preferences.livePanelOffset = now }
             owner.window?.removeChildWindow(panel)
             panel.orderOut(nil)
             // 곧바로 부르는 기능이 아직 모양 창이 떠 있다고 보지 않게 한다.

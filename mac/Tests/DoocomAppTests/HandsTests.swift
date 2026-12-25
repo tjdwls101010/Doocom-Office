@@ -367,9 +367,9 @@ struct HandsTests {
         bench.window.present(.styles)
         for item in items { check(!bench.page.validateMenuItem(item), item.title) }
         bench.window.dialog?.close()
-        // 옆에 떠 있는 모양 창에서는 되돌리기만 된다. 창을 그만둔다.
+        // 옆에 떠 있는 모양 창에서는 창을 그만두는 되돌리기와, 보이는 글을 옮겨 가는 복사만 된다.
         bench.window.present(.charShape)
-        for item in items { check(bench.page.validateMenuItem(item) == (item.title == "되돌리기"), item.title) }
+        for item in items { check(bench.page.validateMenuItem(item) == ["되돌리기", "복사하기"].contains(item.title), item.title) }
         bench.window.dialog?.close()
         bench.window.refreshNow()
         check(items.last.map(bench.page.validateMenuItem) == true)

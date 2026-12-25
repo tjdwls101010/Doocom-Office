@@ -359,7 +359,10 @@ public final class PageView: NSView {
     // MARK: 마우스
 
     public override func mouseDown(with event: NSEvent) {
-        if delegate?.pageViewHolds(self) == true { return }
+        if delegate?.pageViewHolds(self) == true {
+            ignoresDrag = true
+            return
+        }
         window?.makeFirstResponder(self)
         finishComposing()
         delegate?.pageViewStopsKeys(self)

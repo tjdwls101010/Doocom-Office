@@ -247,16 +247,10 @@ final class HancomDocument: NSDocument {
     }
 
     /// 조합 중인 글자뿐이면 엔진에는 고친 것이 없다. AppKit은 고친 문서에만 `canClose`를 부르므로, 끝낼 때 그 글자가 묻지 않고 사라지지 않게 한다.
-    override var isDocumentEdited: Bool { super.isDocumentEdited || windowControllers.contains { ($0 as? DocumentWindowController)?.pageView.hasMarkedText() == true } }
-
-    /// 닫거나 끝낼지 묻기 전에 조합 중인 글자를 확정한다.
-    override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
-        windowControllers.forEach { ($0 as? DocumentWindowController)?.pageView.finishComposing() }
-        super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
-    }
+    override var isDocumentEdited: Bool { super.isDocumentEdited || windows.contains { $0.pageView.hasMarkedText() } }
 
     override func runModalSavePanel(for operation: NSDocument.SaveOperationType, delegate: Any?, didSave selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
-        guard settleTrials() else { return }
+        guard settleTrials() else { return answer(delegate, selector, false, contextInfo) }
         super.runModalSavePanel(for: operation, delegate: delegate, didSave: selector, contextInfo: contextInfo)
     }
 
@@ -269,11 +263,16 @@ final class HancomDocument: NSDocument {
     func holdsClosing() -> Bool { windows.contains { $0.holdsClosing() } }
 
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
-        guard holdsClosing() else { return super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
-        // 닫지 않는다고 답한다. 답하지 않으면 앱을 끝내던 일이 멈춘 채 기다린다.
+        // 조합 중인 글자뿐이면 고치지 않은 문서로 보여, 묻지 않고 닫힌다.
+        windows.forEach { $0.pageView.finishComposing() }
+        holdsClosing() ? answer(delegate, selector, false, contextInfo) : super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+    }
+
+    /// 저장하거나 닫을지를 물은 쪽에 답한다. 답하지 않으면 앱을 끝내던 일이 멈춘 채 기다린다.
+    private func answer(_ delegate: Any?, _ selector: Selector?, _ does: Bool, _ contextInfo: UnsafeMutableRawPointer?) {
         guard let selector, let delegate = delegate as? NSObject, let method = delegate.method(for: selector) else { return }
         typealias Answer = @convention(c) (NSObject, Selector, NSDocument, Bool, UnsafeMutableRawPointer?) -> Void
-        unsafeBitCast(method, to: Answer.self)(delegate, selector, self, false, contextInfo)
+        unsafeBitCast(method, to: Answer.self)(delegate, selector, self, does, contextInfo)
     }
 
     /// 메일에서 바로 연 첨부처럼, 고칠 수는 있지만 그 자리에 저장할 수 없는 파일인가. 저장은 같은 폴더에 쓴 뒤 자리를 바꾸는 것이라 폴더에도 쓸 수 있어야 한다.

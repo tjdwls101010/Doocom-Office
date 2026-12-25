@@ -96,6 +96,90 @@ struct LivePanelTests {
         dialog.close()
     }
 
+    @Test("보낸 수를 처음의 글로 되돌려 치면 문서도 처음 값이다", arguments: [true, false])
+    func typingBack(pauses: Bool) throws {
+        let bench = try Bench.report()
+        let (dialog, _) = try open(.charShape, in: bench)
+        let field = try #require(dialog.view.form.descendants(NumberField.self).first { $0.input.accessibilityLabel() == "크기" })
+        dialog.view.layoutSubtreeIfNeeded()
+        #expect(dialog.view.window?.makeFirstResponder(field.input) == true)
+        let editor = try #require(field.input.currentEditor() as? NSTextView)
+        for text in ["24", "10 pt"] {
+            editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+            if text == "24" || pauses { settle(0.6) }
+        }
+        let recorded = bench.session.recorded
+        dialog.confirm()
+        #expect(size(bench) == "10pt" && bench.session.recorded == recorded)
+    }
+
+    @Test("닫은 창에서 늦게 온 수가 다음에 연 창의 문서에 들어가지 않는다")
+    func lateNumber() throws {
+        let bench = try Bench.report()
+        let (dialog, _) = try open(.charShape, in: bench)
+        let field = try #require(dialog.view.form.descendants(NumberField.self).first { $0.input.accessibilityLabel() == "크기" })
+        dialog.view.layoutSubtreeIfNeeded()
+        #expect(dialog.view.window?.makeFirstResponder(field.input) == true)
+        let editor = try #require(field.input.currentEditor() as? NSTextView)
+        editor.insertText("36", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+        dialog.close()
+        let (next, _) = try open(.paraShape, in: bench)
+        settle(0.7)
+        #expect(size(bench) == "10pt")
+        next.close()
+        withExtendedLifetime(dialog) {}
+    }
+
+    @Test("창이 키 창일 때 메뉴의 되돌리기는 창을 그만두고, 닫기는 묻는다")
+    func menuFromPanel() throws {
+        let (document, bench, _) = try document()
+        let (dialog, _) = try open(.charShape, in: bench)
+        let panel = try #require(dialog.view.window as? LivePanel)
+        let item = { (id: CommandID) in MainMenu.item(CommandTable[id], keymap: bench.window.keymap) }
+        // 고친 적이 없는 문서다. 되돌릴 것이 없어도 창은 그만둘 수 있어야 한다.
+        #expect(bench.session.state?.canUndo == false && panel.validateMenuItem(item("edit.undo")) && panel.validateMenuItem(item("file.close")))
+        #expect(CommandTable["edit.undo"].name(in: bench.window.stateNow) == "되돌리기: 글자 모양")
+        #expect(!panel.validateMenuItem(item("edit.redo")))
+        panel.undo(nil)
+        #expect(bench.window.dialog == nil)
+        document.close()
+    }
+
+    @Test("떠 있는 동안에도 리본과 단축키의 저장이 된다")
+    func savesByCommand() throws {
+        let (document, bench, _) = try document()
+        let (dialog, hand) = try open(.charShape, in: bench)
+        try hand.set("크기", "33")
+        settle()
+        bench.window.refreshNow()
+        for id in ["file.save", "file.save-as", "file.close", "app.quit", "window.minimize", "edit.copy"] as [CommandID] { #expect(CommandTable[id].unavailable(in: bench.window.state) == nil, "\(id.name)") }
+        for id in ["edit.cut", "edit.paste", "edit.redo", "edit.select-all"] as [CommandID] { #expect(CommandTable[id].unavailable(in: bench.window.state) == Need.trying, "\(id.name)") }
+        #expect(CommandTable["file.save"].whileTrying == .settles)
+        #expect(bench.window.settleTrial() && bench.window.dialog == nil && size(bench) == "33pt")
+        withExtendedLifetime(dialog) {}
+        document.close()
+    }
+
+    @Test("떠 있는 동안 본문을 끌거나 화면 낭독기가 골라도 고른 곳이 그대로고, 그만두면 고친 문서가 아니다")
+    func holdsSelection() throws {
+        let (document, bench, _) = try document()
+        let place = bench.session.place
+        let (dialog, hand) = try open(.charShape, in: bench)
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: bench.page.convert(CGPoint(x: x, y: 300), to: nil), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        bench.page.mouseDown(with: try mouse(.leftMouseDown, 300))
+        bench.page.mouseDragged(with: try mouse(.leftMouseDragged, 420))
+        bench.page.mouseUp(with: try mouse(.leftMouseUp, 420))
+        bench.page.setAccessibilitySelectedTextRange(NSRange(location: 0, length: 2))
+        #expect(bench.session.place == place && bench.window.dialog === dialog)
+        try hand.set("크기", "33")
+        settle()
+        dialog.close()
+        #expect(!document.isDocumentEdited && size(bench) != "33pt")
+        document.close()
+    }
+
     @Test("떠 있는 동안 본문에 치거나 누르거나 다른 기능을 불러도 문서가 그대로다")
     func holdsEditing() throws {
         let bench = try Bench.report()
@@ -224,7 +308,7 @@ struct LivePanelTests {
     @Test("고른 글을 가리지 않는 곳에 놓고, 옮겨 둔 자리가 가리지 않으면 거기에 놓는다")
     func placing() {
         let (screen, size) = (CGRect(x: 0, y: 0, width: 1500, height: 900), CGSize(width: 500, height: 600))
-        let place = { (target: CGRect, remembered: CGPoint?) in CGRect(origin: LivePanel.place(size, beside: target, on: screen, remembered: remembered), size: size) }
+        let place = { (target: CGRect, remembered: CGPoint?) in CGRect(origin: LivePanel.place(size, beside: target, on: [screen, CGRect(x: 1500, y: 0, width: 1000, height: 700)], remembered: remembered), size: size) }
         // 오른쪽에 자리가 있으면 오른쪽, 없으면 왼쪽이다.
         #expect(place(CGRect(x: 300, y: 500, width: 400, height: 60), nil).minX == 720)
         #expect(place(CGRect(x: 700, y: 500, width: 700, height: 60), nil).maxX == 680)
@@ -236,7 +320,11 @@ struct LivePanelTests {
         }
         #expect(place(CGRect(x: 300, y: 500, width: 400, height: 60), CGPoint(x: 900, y: 100)).origin == CGPoint(x: 900, y: 100))
         #expect(place(CGRect(x: 300, y: 500, width: 400, height: 60), CGPoint(x: 350, y: 100)).minX == 720)
-        #expect(screen.contains(place(CGRect(x: 100, y: 500, width: 100, height: 60), CGPoint(x: 5000, y: -300))))
+        #expect(screen.contains(place(CGRect(x: 100, y: 500, width: 100, height: 60), CGPoint(x: -5000, y: -300))))
+        // 다른 화면에 옮겨 두었으면 거기에 둔다.
+        #expect(place(CGRect(x: 300, y: 500, width: 400, height: 60), CGPoint(x: 1900, y: 50)).origin == CGPoint(x: 1900, y: 50))
+        // 화면보다 크면 제목이 있는 위쪽이 보인다.
+        #expect(CGRect(origin: LivePanel.place(size, beside: .zero, on: [CGRect(x: 0, y: 0, width: 1500, height: 500)]), size: size).maxY == 500)
     }
 
     @Test("고른 줄들은 한 덩어리로 두르고, 먼 것은 따로 두른다")

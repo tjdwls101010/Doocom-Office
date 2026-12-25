@@ -6,7 +6,7 @@ extension DocumentState {
 
     /// 엔진에게 물어 지금 상태를 만든다.
     @MainActor
-    init(reading session: EngineSession, view: ViewOptions, width: Double, zoom: Double, spelling: Bool = true, isTrying: Bool = false) {
+    init(reading session: EngineSession, view: ViewOptions, width: Double, zoom: Double, spelling: Bool = true, trying: String? = nil) {
         self.init()
         // 배치가 실패해 상태를 모르면, 고친 것과 되돌리기는 막지 않는다.
         engine = session.state ?? EngineState(modified: session.isModified, canUndo: true)
@@ -19,6 +19,6 @@ extension DocumentState {
         paper = session.paper(ofPage: max(0, engine.page - 1))
         self.view = view
         panels = PanelRule.visible(view, width: width)
-        (self.zoom, self.spelling, self.isTrying) = (zoom, spelling, isTrying)
+        (self.zoom, self.spelling, self.trying) = (zoom, spelling, trying)
     }
 }
