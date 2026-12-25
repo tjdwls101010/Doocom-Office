@@ -157,6 +157,9 @@ public final class EngineSession {
     /// 셀 블록을 옆 칸으로 옮기거나(`extending`) 늘린다. 셀 블록이 없으면 거짓이다.
     public func moveCells(_ motion: Motion, extending: Bool) -> Bool { doocom_move_cells(raw, motion.raw, extending) }
 
+    /// 표의 앞이나 뒤 칸의 처음으로 커서를 옮긴다(Tab). 표 안이 아니거나 그쪽에 칸이 없으면 거짓이다.
+    public func stepCell(forward: Bool) -> Bool { doocom_step_cell(raw, forward) }
+
     /// `r1c1:r2c3` 꼴의 칸들을 고른다. 적지 않으면 표 전체다.
     public func selectCells(_ cells: String?, of table: String) throws { try check(doocom_select_cells(raw, table, cells)) }
 
@@ -178,6 +181,15 @@ public final class EngineSession {
     public func selectInParagraph(_ range: NSRange) {
         doocom_select_in_paragraph(raw, UInt(range.location), UInt(NSMaxRange(range)))
     }
+
+    /// 커서가 있는 문단에서 커서의 자리(UTF-16 단위). 고른 것이 있으면 두 끝 가운데 움직이는 쪽이다.
+    public var caretOffset: Int { Int(doocom_caret_offset(raw)) }
+
+    /// 커서가 있는 문단 안에서 커서를 옮긴다.
+    public func move(toOffset offset: Int, extending: Bool) { doocom_move_in_paragraph(raw, UInt(max(0, offset)), extending) }
+
+    /// 낱말을 찾을 때 쓰는 문단의 글. 자리는 `paragraphText`와 같고, 보이지 않는 것이 낱말을 끊지 않는다.
+    public var paragraphWords: String { takeString(doocom_paragraph_words(raw)) ?? "" }
 
     public var caret: PagePlace { PagePlace(doocom_caret(raw)) }
     /// 고른 글이나 칸이 있는가. 긴 문서를 모두 고르면 네모가 수만 개라, 있는지만 볼 때는 만들지 않는다.

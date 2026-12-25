@@ -25,6 +25,7 @@ mod quote;
 mod recovery;
 mod registry;
 mod report;
+mod rows;
 mod save_guard;
 mod script;
 mod search;

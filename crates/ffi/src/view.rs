@@ -3,6 +3,7 @@ use crate::{
     session::DoocomSession,
 };
 use doocom_engine::{CellRange, ObjectAddress, Selected, Session};
+use doocom_model::position::Position;
 use objc2_core_graphics::CGContext;
 use std::{ffi::c_char, ops::Range};
 
@@ -126,9 +127,8 @@ pub unsafe extern "C" fn doocom_selection_rects(
         } else {
             session.selection()
         };
-        let areas = range
-            .map(|range| session.pages().areas_on(&range, pages))
-            .unwrap_or_default();
+        let Some(range) = range else { return vec![] };
+        let areas = session.pages().areas_on(&range, pages.clone());
         let place = |area: &doocom_layout::Area| DoocomPlace {
             page: area.page,
             rect: DoocomRect {
@@ -138,13 +138,42 @@ pub unsafe extern "C" fn doocom_selection_rects(
                 height: area.height * POINTS,
             },
         };
-        areas.iter().map(place).collect::<Vec<_>>()
+        let mut out: Vec<_> = areas.iter().map(place).collect();
+        if !composing {
+            out.extend(floating_areas(session, &range, pages));
+        }
+        out
     });
     for (index, place) in places.iter().take(capacity).enumerate() {
         // SAFETY: `capacity`개까지 쓸 수 있다는 것이 부르는 쪽의 약속이다.
         unsafe { out.add(index).write(*place) };
     }
     places.len()
+}
+
+/// 고른 글 사이에 놓인, 글자처럼 취급하지 않는 개체의 네모. 줄에는 자리가 없어 따로 보이지 않으면 모르고 함께 지운다.
+fn floating_areas(session: &mut Session, range: &Range<Position>, pages: Range<usize>) -> Vec<DoocomPlace> {
+    let mut out = vec![];
+    for (page, own) in session.pages().iter().enumerate().take(pages.end).skip(pages.start) {
+        let floats = |own: &&doocom_layout::PageObject| {
+            range.contains(&own.owner) && own.control.frame.as_ref().is_some_and(|frame| !frame.as_character)
+        };
+        out.extend(own.objects().iter().filter(floats).map(|own| DoocomPlace {
+            page,
+            rect: rect_of(own.area),
+        }));
+    }
+    out
+}
+
+fn rect_of(area: doocom_layout::Frame) -> DoocomRect {
+    let points = |own: i32| f64::from(own) * POINTS;
+    DoocomRect {
+        x: points(area.left.0),
+        y: points(area.top.0),
+        width: points(area.width.0),
+        height: points(area.height.0),
+    }
 }
 
 /// 고른 칸들의 네모. 쪽에서 나뉜 표면 쪽마다의 조각이다.
@@ -162,15 +191,9 @@ fn cell_areas(session: &mut Session, table: &ObjectAddress, cells: CellRange, pa
                 let chosen = table.cells.get(*cell);
                 let chosen = chosen.is_some_and(|own| cells.holds(own.row.into(), own.column.into()));
                 if chosen {
-                    let points = |own: i32| f64::from(own) * POINTS;
                     out.push(DoocomPlace {
                         page,
-                        rect: DoocomRect {
-                            x: points(area.left.0),
-                            y: points(area.top.0),
-                            width: points(area.width.0),
-                            height: points(area.height.0),
-                        },
+                        rect: rect_of(*area),
                     });
                 }
             }
@@ -189,6 +212,20 @@ pub extern "C" fn doocom_paragraph_text(session: &mut DoocomSession) -> *mut c_c
             .map(|paragraph| String::from_utf16_lossy(paragraph.units()))
             .unwrap_or_default()
     }))
+}
+
+/// 커서가 있는 문단의 글에서 낱말을 찾을 때 쓰는 꼴. 자리는 그대로고, 보이지 않는 것(책갈피, 형광펜의 끝, 감춘 글)만 낱말을 끊지 않는 U+2060이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_paragraph_words(session: &mut DoocomSession) -> *mut c_char {
+    give(guard(String::new(), || {
+        String::from_utf16_lossy(&session.session.words_at_caret())
+    }))
+}
+
+/// 커서가 있는 문단에서 커서의 자리(UTF-16 단위). 고른 것이 있으면 그 두 끝 가운데 움직이는 쪽이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_caret_offset(session: &DoocomSession) -> usize {
+    guard(0, || session.session.caret().offset)
 }
 
 /// 커서가 있는 문단에서 고른 범위. 선택이 다른 문단까지 이어지면 이 문단 안의 부분만이다.

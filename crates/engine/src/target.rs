@@ -46,30 +46,50 @@ impl Context<'_> {
         Ok(from..to)
     }
 
+    /// 모양을 바꿀 본문의 두 자리가 서로 다른 구역에 있으면, 구역마다의 범위. 모양은 구역의 틀을 건드리지 않아 한 번에 바꿀 수 있다.
+    fn across_sections(&self, from: &Address, to: &Address) -> Result<Option<Vec<Range<Position>>>, CommandError> {
+        let from = self.resolve(from, Side::After, |_| 0)?;
+        let to = self.resolve(to, Side::Before, |length| length)?;
+        let (first, last) = (from.path.section(), to.path.section());
+        if !from.path.is_body() || !to.path.is_body() || first >= last {
+            return Ok(None);
+        }
+        let part = |section: usize| {
+            let count = self.draft.document.sections.get(section)?.paragraphs.len();
+            let start = if section == first {
+                from.clone()
+            } else {
+                Position {
+                    path: ParagraphPath::body(section, 0),
+                    offset: 0,
+                }
+            };
+            let end = if section == last {
+                to.clone()
+            } else {
+                let path = ParagraphPath::body(section, count.checked_sub(1)?);
+                let offset = self.draft.paragraph(&path)?.len();
+                Position { path, offset }
+            };
+            Some(start..end)
+        };
+        Ok(Some((first..=last).filter_map(part).collect()))
+    }
+
     /// 모양을 바꿀 곳들. 한 표의 두 칸을 가리키면 그 둘을 모서리로 하는 네모의 칸 모두다. `inside`면 범위에 놓인 표와 글상자 안의 글까지 든다.
     pub fn span(&self, from: &Address, to: &Address, inside: bool) -> Result<Vec<Part>, CommandError> {
         let mut parts: Vec<Part> = match self.cell_block(from, to)? {
             Some(paths) => paths.iter().filter_map(|path| self.whole(path)).collect(),
-            None => {
-                let Range { start, end } = self.range(from, to)?;
-                (start.path.index()..=end.path.index())
-                    .filter_map(|index| {
-                        let own = self.whole(&start.path.with_index(index))?;
-                        let first = if index == start.path.index() { start.offset } else { 0 };
-                        let last = if index == end.path.index() {
-                            end.offset
-                        } else {
-                            own.range.end
-                        };
-                        let to_end = index != end.path.index() || first <= own.range.start && last == own.range.end;
-                        Some(Part {
-                            range: first.min(last)..last,
-                            to_end,
-                            ..own
-                        })
-                    })
-                    .collect()
-            }
+            None => match self.across_sections(from, to)? {
+                Some(ranges) => ranges
+                    .iter()
+                    .flat_map(|own| self.between(&own.start, &own.end))
+                    .collect(),
+                None => {
+                    let Range { start, end } = self.range(from, to)?;
+                    self.between(&start, &end)
+                }
+            },
         };
         if inside {
             let mut all = vec![];

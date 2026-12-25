@@ -8,7 +8,18 @@ extension PageView: @preconcurrency NSTextInputClient {
     public override func keyDown(with event: NSEvent) {
         if delegate?.pageView(self, handles: event) == true { return }
         NSCursor.setHiddenUntilMouseMoves(true)
+        if moveToLineEdge(event) { return }
         interpretKeyEvents([event])
+    }
+
+    /// Home과 End는 한글처럼 줄의 처음과 끝, ⌃나 ⌘과 함께면 문서의 처음과 끝이다. macOS가 정한 뜻(커서를 두고 화면만 옮기기, ⇧와 함께면 문서 끝까지 고르기)은 ⌘↑↓로도 할 수 있다.
+    private func moveToLineEdge(_ event: NSEvent) -> Bool {
+        let (home, end): (UInt16, UInt16) = (0x73, 0x77)
+        guard event.keyCode == home || event.keyCode == end else { return false }
+        finishComposing()
+        let wholeDocument = !event.modifierFlags.isDisjoint(with: [.control, .command])
+        move(event.keyCode == home ? (wholeDocument ? .documentStart : .lineStart) : (wholeDocument ? .documentEnd : .lineEnd), extending: event.modifierFlags.contains(.shift))
+        return true
     }
 
     /// ⌘나 ⌃가 든 키는 여기로 먼저 온다. 메뉴보다 앞서 보아야 설정에서 바꾼 단축키와 두 단계 단축키가 듣는다.
@@ -114,24 +125,35 @@ extension PageView: @preconcurrency NSTextInputClient {
 
     public override func doCommand(by selector: Selector) {
         switch selector {
-        case #selector(insertNewline(_:)): perform { try session.type("\n", at: now) }
+        case #selector(insertNewline(_:)), #selector(insertNewlineIgnoringFieldEditor(_:)): perform { try session.type("\n", at: now) }
         case #selector(insertLineBreak(_:)): perform { try session.type("\u{2028}", at: now) }
         case #selector(insertTab(_:)): if !moveToCell(forward: true) { perform { try session.type("\t", at: now) } }
+        // 표 안에서 ⌥Tab은 탭 글자를 넣는다.
+        case #selector(insertTabIgnoringFieldEditor(_:)): perform { try session.type("\t", at: now) }
         case #selector(insertBacktab(_:)): if !moveToCell(forward: false) { super.doCommand(by: selector) }
         case #selector(deleteBackward(_:)): perform { try session.delete(forward: false) }
         case #selector(deleteForward(_:)): perform { try session.delete(forward: true) }
         case #selector(deleteWordBackward(_:)): deleteWord(forward: false)
         case #selector(deleteWordForward(_:)): deleteWord(forward: true)
+        case #selector(deleteToBeginningOfLine(_:)):
+            if !session.hasSelection { session.move(.lineStart, extending: true) }
+            if session.hasSelection { perform { try session.delete(forward: false) } }
+        case #selector(deleteToEndOfLine(_:)): deleteForward { session.move(.lineEnd, extending: true) }
+        case #selector(deleteToEndOfParagraph(_:)): deleteForward { session.move(toOffset: session.paragraphText.utf16.count, extending: true) }
         case #selector(cancelOperation(_:)): leaveSelection()
-        // Mac의 ⌃A와 ⌃E
-        case #selector(moveToBeginningOfParagraph(_:)): moveInParagraph(to: 0)
-        case #selector(moveToEndOfParagraph(_:)): moveInParagraph(to: session.paragraphText.utf16.count)
-        case #selector(moveLeft(_:)): move(.left)
-        case #selector(moveRight(_:)): move(.right)
+        // Mac의 ⌃A와 ⌃E, ⌥↑와 ⌥↓의 둘째 걸음
+        case #selector(moveToBeginningOfParagraph(_:)): moveInParagraph(forward: false)
+        case #selector(moveToEndOfParagraph(_:)): moveInParagraph(forward: true)
+        case #selector(moveToBeginningOfParagraphAndModifySelection(_:)): moveInParagraph(forward: false, extending: true)
+        case #selector(moveToEndOfParagraphAndModifySelection(_:)): moveInParagraph(forward: true, extending: true)
+        case #selector(moveParagraphBackwardAndModifySelection(_:)): extendParagraph(forward: false)
+        case #selector(moveParagraphForwardAndModifySelection(_:)): extendParagraph(forward: true)
+        case #selector(moveLeft(_:)), #selector(moveBackward(_:)): move(.left)
+        case #selector(moveRight(_:)), #selector(moveForward(_:)): move(.right)
         case #selector(moveUp(_:)): move(.up)
         case #selector(moveDown(_:)): move(.down)
-        case #selector(moveLeftAndModifySelection(_:)): move(.left, extending: true)
-        case #selector(moveRightAndModifySelection(_:)): move(.right, extending: true)
+        case #selector(moveLeftAndModifySelection(_:)), #selector(moveBackwardAndModifySelection(_:)): move(.left, extending: true)
+        case #selector(moveRightAndModifySelection(_:)), #selector(moveForwardAndModifySelection(_:)): move(.right, extending: true)
         case #selector(moveUpAndModifySelection(_:)): move(.up, extending: true)
         case #selector(moveDownAndModifySelection(_:)): move(.down, extending: true)
         case #selector(moveToBeginningOfLine(_:)), #selector(moveToLeftEndOfLine(_:)): move(.lineStart)
@@ -144,10 +166,10 @@ extension PageView: @preconcurrency NSTextInputClient {
         case #selector(moveToEndOfDocument(_:)): move(.documentEnd)
         case #selector(moveToBeginningOfDocumentAndModifySelection(_:)): move(.documentStart, extending: true)
         case #selector(moveToEndOfDocumentAndModifySelection(_:)): move(.documentEnd, extending: true)
-        case #selector(moveWordLeft(_:)): moveWord(forward: false)
-        case #selector(moveWordRight(_:)): moveWord(forward: true)
-        case #selector(moveWordLeftAndModifySelection(_:)): moveWord(forward: false, extending: true)
-        case #selector(moveWordRightAndModifySelection(_:)): moveWord(forward: true, extending: true)
+        case #selector(moveWordLeft(_:)), #selector(moveWordBackward(_:)): moveWord(forward: false)
+        case #selector(moveWordRight(_:)), #selector(moveWordForward(_:)): moveWord(forward: true)
+        case #selector(moveWordLeftAndModifySelection(_:)), #selector(moveWordBackwardAndModifySelection(_:)): moveWord(forward: false, extending: true)
+        case #selector(moveWordRightAndModifySelection(_:)), #selector(moveWordForwardAndModifySelection(_:)): moveWord(forward: true, extending: true)
         case #selector(pageDown(_:)), #selector(scrollPageDown(_:)): movePage(1)
         case #selector(pageUp(_:)), #selector(scrollPageUp(_:)): movePage(-1)
         case #selector(pageDownAndModifySelection(_:)): movePage(1, extending: true)
@@ -160,15 +182,25 @@ extension PageView: @preconcurrency NSTextInputClient {
         switch session.context?.selected.kind {
         // 셀 블록에서는 칸을 옮겨 다닌다. 더 갈 칸이 없으면 그대로 있는다.
         case .cells: _ = session.moveCells(motion, extending: extending || isExtending)
-        case .object: if !nudgeObject(motion, resizing: extending) { fallthrough }
+        // 고칠 수 없는 문서에서는 개체를 두고 커서를 옮긴다.
+        case .object: if !isEditable || !nudgeObject(motion, resizing: extending) { fallthrough }
         default: session.move(motion, extending: extending || isExtending)
         }
         refresh()
     }
 
-    private func moveInParagraph(to offset: Int) {
-        session.selectInParagraph(NSRange(location: offset, length: 0))
+    private func moveInParagraph(forward: Bool, extending: Bool = false) {
+        session.move(toOffset: forward ? session.paragraphText.utf16.count : 0, extending: extending || isExtending)
         refresh()
+    }
+
+    /// ⌥⇧↑와 ⌥⇧↓. 이미 문단의 끝이면 다음 문단의 끝까지다.
+    private func extendParagraph(forward: Bool) {
+        let before = session.caretOffset
+        moveInParagraph(forward: forward, extending: true)
+        guard session.caretOffset == before else { return }
+        session.move(forward ? .right : .left, extending: true)
+        moveInParagraph(forward: forward, extending: true)
     }
 
     /// 셀 블록이나 고른 개체에서 글로 돌아간다.
@@ -191,55 +223,64 @@ extension PageView: @preconcurrency NSTextInputClient {
         default: return false
         }
         guard let call = resizing ? ObjectMove.resize(session, by: delta) : ObjectMove.move(session, by: delta) else {
-            delegate?.pageView(self, refused: ObjectMove.anchored)
+            delegate?.pageView(self, refused: resizing ? ObjectMove.fixed : ObjectMove.anchored)
             return true
         }
         delegate?.pageView(self, run: call)
         return true
     }
 
-    /// 표에서 다음 칸으로 간다. 마지막 칸이면 줄을 하나 늘린다. 표 안이 아니면 거짓이다.
+    /// 표에서 다음 칸으로 간다. 마지막 칸이면 줄을 하나 늘린다. 표의 칸 안이 아니면 거짓이다.
     private func moveToCell(forward: Bool) -> Bool {
-        guard let context = session.context, context.selected.kind != .object, let table = context.table, let cell = context.cell.flatMap(CellSpan.init), let size = session.size(ofTable: table) else { return false }
+        // 칸 안의 글상자나 각주에서는 칸을 옮기지 않는다.
+        guard let context = session.context, context.selected.kind != .object, let table = context.table, let place = session.place, place.to.dropFirst(table.count + 1).split(separator: "/").count == 2, place.to.hasPrefix("\(table)/r") else { return false }
         finishComposing()
-        func go(_ row: Int, _ column: Int) -> Bool { (try? session.selectCells("r\(row)c\(column)", of: table)) != nil }
-        try? session.selectCells(context.cell, of: table)
-        var moved = session.moveCells(forward ? .right : .left, extending: false)
-        let row = cell.rows.lowerBound + (forward ? 1 : -1)
-        if !moved, (1...size.rows).contains(row) { moved = go(row, forward ? 1 : size.columns) }
-        if !moved, forward {
-            delegate?.pageView(self, run: EngineCall(.tableInsertRows, with: ["row": .number(Double(size.rows)), "side": "below"]))
-            moved = go(size.rows + 1, 1)
+        if !session.stepCell(forward: forward), forward {
+            if !isEditable { delegate?.pageView(self, refused: "배포용 문서라 표에 줄을 더할 수 없습니다") } else if let size = session.size(ofTable: table) {
+                delegate?.pageView(self, run: EngineCall(.tableInsertRows, with: ["row": .number(Double(size.rows)), "side": "below"]))
+                try? session.select(from: "\(table)/r\(size.rows + 1)c1/p1@0", to: "\(table)/r\(size.rows + 1)c1/p1@0")
+            }
         }
-        // 칸을 고른 채로 두지 않고 그 칸의 글에 커서를 둔다.
-        if let place = session.place { try? session.select(from: place.from, to: place.from) }
         refresh()
         return true
     }
 
-    /// 낱말 하나를 건너뛴다. 문단의 끝에서는 다음 문단으로 넘어간다.
+    /// 낱말 하나를 건너뛴다. macOS의 글 상자처럼 빈칸과 문장부호만 지나서는 멈추지 않고, 문단의 끝에서는 다음 문단의 첫 낱말로 이어진다. 표나 그림은 낱말 하나로 센다.
     private func moveWord(forward: Bool, extending: Bool = false) {
         let extending = extending || isExtending
-        let motion: Motion = forward ? .right : .left
-        if !extending, session.hasSelection { session.move(motion, extending: false) }
-        let text = session.paragraphText
-        // 선택이 있으면 커서는 그 한쪽 끝에 있다. 한 글자 옮겨 보지 않고는 어느 쪽인지 알 수 없어 글자마다 다시 묻는다.
-        session.move(motion, extending: extending)
-        guard session.paragraphText == text else { return refresh() }
-        let start = caretOffset(forward: forward)
-        let end = NSAttributedString(string: text).nextWord(from: forward ? max(0, start - 1) : start + 1, forward: forward)
-        for _ in 0..<text.utf16.count where forward ? caretOffset(forward: true) < end : caretOffset(forward: false) > end { session.move(motion, extending: extending) }
+        let step: Motion = forward ? .right : .left
+        if !extending, session.hasSelection { session.move(step, extending: false) }
+        while true {
+            let (text, at) = (NSAttributedString(string: session.paragraphWords), session.caretOffset)
+            // 끝에서 끝 너머를 물으면 AppKit이 죽는다.
+            if forward ? at < text.length : at > 0 {
+                var end = text.nextWord(from: at, forward: forward)
+                // `12.5`처럼 두 번 눌러 하나로 골라지는 것의 가운데에는 서지 않는다.
+                if end > 0, end < text.length {
+                    let word = text.doubleClick(at: end)
+                    if word.location < end { end = forward ? NSMaxRange(word) : word.location }
+                }
+                session.move(toOffset: end, extending: extending)
+                let passed = (text.string as NSString).substring(with: NSRange(location: min(at, end), length: abs(end - at)))
+                if passed.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) || $0 == "\u{FFFC}" }) { break }
+                if session.caretOffset != at { continue }
+            }
+            let place = session.place
+            session.move(step, extending: extending)
+            if session.place == place, session.caretOffset == at { break }
+        }
         refresh()
-    }
-
-    private func caretOffset(forward: Bool) -> Int {
-        let range = session.paragraphSelection
-        return forward ? NSMaxRange(range) : range.location
     }
 
     func deleteWord(forward: Bool) {
         if !session.hasSelection { moveWord(forward: forward, extending: true) }
         perform { try session.delete(forward: forward) }
+    }
+
+    /// 고른 것이 있으면 그것을, 없으면 `extend`가 고르는 데까지 지운다. 이미 끝이라 고를 것이 없으면 다음 줄을 잇는다.
+    private func deleteForward(to extend: () -> Void) {
+        if !session.hasSelection { extend() }
+        perform { try session.delete(forward: true) }
     }
 
     /// 커서부터 줄의 끝까지, `whole`이면 줄의 처음부터 지운다.
@@ -274,7 +315,7 @@ extension PageView: @preconcurrency NSTextInputClient {
     private func putOnPasteboard() -> Bool {
         finishComposing()
         guard let content = session.clipboard else { return false }
-        ClipboardBridge.write(content, to: NSPasteboard.general)
+        ClipboardBridge.write(content, to: board)
         return true
     }
 
@@ -284,7 +325,7 @@ extension PageView: @preconcurrency NSTextInputClient {
 
     func paste(_ look: ClipboardBridge.Look) {
         finishComposing()
-        guard let params = ClipboardBridge.read(NSPasteboard.general, look: look) else { return NSSound.beep() }
+        guard let params = ClipboardBridge.read(board, look: look) else { return NSSound.beep() }
         delegate?.pageView(self, run: EngineCall(.textPaste, with: params))
     }
 

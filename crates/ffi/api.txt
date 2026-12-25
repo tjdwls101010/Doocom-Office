@@ -3,6 +3,7 @@ enum DoocomSaved { Saved, SavedWithConflict, WouldLose, Failed }
 fn doocom_abi_version
 fn doocom_brand
 fn doocom_caret
+fn doocom_caret_offset
 fn doocom_close
 fn doocom_commands
 fn doocom_commit_composing
@@ -15,6 +16,7 @@ fn doocom_find_next
 fn doocom_has_selection
 fn doocom_move
 fn doocom_move_cells
+fn doocom_move_in_paragraph
 fn doocom_move_to_point
 fn doocom_new
 fn doocom_open
@@ -22,6 +24,7 @@ fn doocom_page_count
 fn doocom_page_size
 fn doocom_paragraph_selection
 fn doocom_paragraph_text
+fn doocom_paragraph_words
 fn doocom_printed
 fn doocom_printed_count
 fn doocom_printed_draw
@@ -47,6 +50,7 @@ fn doocom_snapshot
 fn doocom_snapshot_free
 fn doocom_snapshot_write
 fn doocom_state
+fn doocom_step_cell
 fn doocom_string_free
 fn doocom_type_over
 fn doocom_type_text

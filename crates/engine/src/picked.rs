@@ -201,6 +201,55 @@ impl Session {
         known.last().unwrap_or_else(|| path.clone())
     }
 
+    /// 줄마다 왼쪽부터 셀 때 커서가 있는 칸의 앞이나 뒤 칸에서, 이쪽에 가까운 글의 끝. 합친 칸은 한 번만 센다.
+    pub(crate) fn beside_cell(&self, forward: bool) -> Option<Position> {
+        let (owner, own) = self.caret().path.owner()?;
+        let table = self.table_at(&owner)?;
+        let here = table.cells.get(own).map(|cell| (cell.row, cell.column))?;
+        let cells = table.cells.iter().enumerate();
+        let cells = cells.map(|(list, cell)| ((cell.row, cell.column), list));
+        let (_, next) = if forward {
+            cells.filter(|(at, _)| *at > here).min()?
+        } else {
+            cells.filter(|(at, _)| *at < here).max()?
+        };
+        let first = ParagraphPath::inside(&owner, next, 0);
+        let path = if forward { first } else { self.last_of(&first) };
+        let offset = if forward {
+            0
+        } else {
+            self.document().paragraph(&path)?.len()
+        };
+        Some(Position { path, offset })
+    }
+
+    /// 앞이나 뒤 칸의 처음으로 커서를 옮긴다(Tab). 표 안이 아니거나 그쪽에 칸이 없으면 거짓이다.
+    pub fn step_cell(&mut self, forward: bool) -> bool {
+        self.commit_composing();
+        let Some(next) = self.beside_cell(forward) else {
+            return false;
+        };
+        let start = Position {
+            path: next.path.with_index(0),
+            offset: 0,
+        };
+        self.move_to(start, false);
+        true
+    }
+
+    /// 선택의 두 끝이 같은 표의 다른 칸에 있으면 그 표와 두 칸
+    pub(crate) fn cells_apart(&self) -> Option<(Position, usize, usize)> {
+        let around = |own: &Position| -> Vec<(Position, usize)> {
+            std::iter::successors(own.path.owner(), |(own, _)| own.path.owner()).collect()
+        };
+        let (first, last) = (around(self.anchor()), around(self.caret()));
+        first.into_iter().find_map(|(table, first)| {
+            let (_, last) = last.iter().find(|(own, _)| *own == table)?;
+            let cells = self.table_at(&table)?.cells.len();
+            (first != *last && first < cells && *last < cells).then_some((table, first, *last))
+        })
+    }
+
     fn table_at(&self, owner: &Position) -> Option<&Table> {
         let paragraph = self.document().paragraph(&owner.path)?;
         let (_, control) = paragraph.controls().find(|(at, _)| *at == owner.offset)?;
@@ -208,7 +257,7 @@ impl Session {
     }
 
     /// 커서는 마지막으로 고른 칸에 둔다. 블록을 풀고 글을 치면 거기에 들어간다.
-    fn pick_cells(&mut self, table: Position, first: usize, last: usize) {
+    pub(crate) fn pick_cells(&mut self, table: Position, first: usize, last: usize) {
         let caret = Position {
             path: ParagraphPath::inside(&table, last, 0),
             offset: 0,

@@ -150,6 +150,19 @@ void doocom_select_in_paragraph(struct DoocomSession *_Nonnull session,
                                 uintptr_t end);
 
 /**
+ * 커서가 있는 문단 안의 `offset`(UTF-16 단위)으로 커서를 옮긴다. `extend`면 고른 것의 처음을 두고 늘리거나 줄인다.
+ */
+void doocom_move_in_paragraph(struct DoocomSession *_Nonnull session,
+                              uintptr_t offset,
+                              bool extend);
+
+/**
+ * 표의 앞이나 뒤 칸의 처음으로 커서를 옮긴다(Tab). 합친 칸은 한 번만 지난다. 표 안이 아니거나 그쪽에 칸이 없으면 거짓이다.
+ */
+bool doocom_step_cell(struct DoocomSession *_Nonnull session,
+                      bool forward);
+
+/**
  * 고른 글 없이 글자 모양을 바꾼다. 커서를 옮기기 전에 이어서 치는 글이 이 모양을 갖는다. `set`은 `char.format`의 `set`과 같은 JSON이다. 성공이면 null, 실패면 이유
  *
  * # Safety
@@ -445,6 +458,16 @@ uintptr_t doocom_selection_rects(struct DoocomSession *_Nonnull session,
  * 커서가 있는 문단의 글. 컨트롤은 U+FFFC 한 글자라 자리가 어긋나지 않는다.
  */
 char *_Nullable doocom_paragraph_text(struct DoocomSession *_Nonnull session);
+
+/**
+ * 커서가 있는 문단의 글에서 낱말을 찾을 때 쓰는 꼴. 자리는 그대로고, 보이지 않는 것(책갈피, 형광펜의 끝, 감춘 글)만 낱말을 끊지 않는 U+2060이다.
+ */
+char *_Nullable doocom_paragraph_words(struct DoocomSession *_Nonnull session);
+
+/**
+ * 커서가 있는 문단에서 커서의 자리(UTF-16 단위). 고른 것이 있으면 그 두 끝 가운데 움직이는 쪽이다.
+ */
+uintptr_t doocom_caret_offset(const struct DoocomSession *_Nonnull session);
 
 /**
  * 커서가 있는 문단에서 고른 범위. 선택이 다른 문단까지 이어지면 이 문단 안의 부분만이다.

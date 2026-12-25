@@ -77,6 +77,21 @@ struct EditingTests {
         #expect(try table() == before)
     }
 
+    @Test("커서가 멀리 있어도 표의 경계를 끈 뒤 화면이 튀지 않는다")
+    func bordersFarFromCaret() throws {
+        try bench.pick(.caret("s1/p1@3"))
+        view.setZoom(3)
+        let own = try table()
+        let y = (own.rows[1].at + own.rows[2].at) / 2
+        let border = view.viewRect(PagePlace(page: 0, rect: CGRect(x: own.columns[1].at, y: y, width: 0, height: 0))).origin
+        view.scroll(CGPoint(x: 0, y: border.y - 100))
+        let shown = view.visibleRect
+        #expect(!shown.intersects(view.viewRect(session.caret).insetBy(dx: -1, dy: 0)))
+        try drag(CGPoint(x: own.columns[1].at, y: y), CGPoint(x: own.columns[1].at + 20, y: y))
+        #expect(abs(try table().columns[1].at - own.columns[1].at - 20) < 0.5)
+        #expect(view.visibleRect == shown)
+    }
+
     @Test("F5로 칸을 잡고 화살표로 옮기고 늘리고, 글쇠 하나로 합치고 나눈다")
     func cellBlock() throws {
         try bench.pick(.caret("\(Report.table)/r2c1/p1@0"))
@@ -113,6 +128,28 @@ struct EditingTests {
         try bench.pick(.caret("s1/p3@0"))
         view.doCommand(by: #selector(NSResponder.insertTab(_:)))
         #expect(session.paragraphText.hasPrefix("\t"))
+    }
+
+    @Test("합친 칸이 있어도 Tab은 모든 칸을 한 번씩 지난다")
+    func tabbingThroughMergedCells() throws {
+        // 첫 칸을 아래로 합치면 둘째 줄은 둘째 칸부터다.
+        try session.run([EngineOperation("cell.merge", ["table": .string(Report.table), "cells": "r1c1:r2c1"])])
+        try bench.pick(.caret("\(Report.table)/r1c1/p1@0"))
+        var seen: [String] = []
+        for _ in 0..<10 {
+            try press(0x30, "\t")
+            seen.append(String(try #require(session.place).from.split(separator: "/")[3]))
+        }
+        #expect(seen == ["r1c2", "r1c3", "r1c4", "r2c2", "r2c3", "r2c4", "r3c1", "r3c2", "r3c3", "r3c4"])
+        for expected in seen.dropLast().reversed() + ["r1c1"] {
+            try press(0x30, "\u{19}", .shift)
+            #expect(session.place?.from.contains("/\(expected)/") == true)
+        }
+        // 첫 칸에서 ⇧Tab은 그대로고, ⌥Tab은 칸 안에 탭 글자를 넣는다.
+        try press(0x30, "\u{19}", .shift)
+        #expect(session.place?.from == "\(Report.table)/r1c1/p1@0")
+        try press(0x30, "\t", .option)
+        #expect(session.paragraphText.hasPrefix("\t") && session.place?.from == "\(Report.table)/r1c1/p1@1")
     }
 
     @Test("줄·칸 단추와 표 안의 단축키")
@@ -176,11 +213,117 @@ struct EditingTests {
         #expect(abs(try object(Report.box).rect.height - after.height - 72 / 25.4) < 0.1)
     }
 
+    @Test("고른 글상자의 안쪽을 누르면 그 글에 커서가 선다")
+    func enterTextBox() throws {
+        try bench.pick(.caret("s1/p5@0"))
+        bench.window.perform("insert.textbox")
+        let boxes = (0..<session.pageCount).compactMap { page in session.geometry(ofPage: page)?.objects.first { $0.kind == "text_box" }.map { (page: page, object: $0) } }
+        let own = try #require(boxes.first)
+        let edge = CGPoint(x: own.object.rect.minX + 1, y: own.object.rect.midY)
+        try drag(edge, edge, page: own.page)
+        #expect(session.context?.isObjectPicked == true)
+        let middle = CGPoint(x: own.object.rect.midX, y: own.object.rect.midY)
+        try drag(middle, middle, page: own.page)
+        #expect(session.context?.selected.kind == .caret && session.place?.from.hasPrefix("\(own.object.object)/") == true, "\(String(describing: session.place))")
+        view.insertText("상자", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(session.paragraphText == "상자")
+    }
+
+    @Test("글과 함께 고른, 글자처럼 취급하지 않는 개체도 고른 것으로 보인다")
+    func floatingInSelection() throws {
+        let (page, rect) = try object(Report.box)
+        try bench.pick(.span("s1/p9@0", "s1/p10@0"))
+        #expect(session.selectionAreas(on: page).contains { $0.rect == rect })
+        try bench.pick(.span("s1/p5@0", "s1/p5@4"))
+        #expect(!session.selectionAreas(on: page).contains { $0.rect == rect })
+    }
+
+    @Test("바탕색이 있는 칸과 채운 도형도 고르면 고른 색이 보인다")
+    func highlightOverFill() throws {
+        let own = try table()
+        let (page, box) = try object(Report.box)
+        /// 화면에 그려진 한 점의 색
+        func color(_ point: CGPoint, page: Int = 0) throws -> NSColor {
+            let scroll = try #require(view.enclosingScrollView)
+            let at = view.convert(view.viewRect(PagePlace(page: page, rect: CGRect(origin: point, size: .zero))).origin, to: scroll)
+            return try #require(try Screen.shoot(scroll, "highlight", scale: 1).colorAt(x: Int(at.x), y: Int(at.y))?.usingColorSpace(.sRGB))
+        }
+        // 제목 줄의 빈 곳과 도형의 한가운데
+        let shaded = CGPoint(x: own.columns[1].at - 6, y: (own.rows[0].at + own.rows[1].at) / 2)
+        let middle = CGPoint(x: box.midX, y: box.midY)
+        try bench.pick(.caret("s1/p3@0"))
+        let plain = (try color(shaded), try color(middle, page: page))
+        try bench.pick(.cells("r1c1:r1c2"))
+        let cell = try color(shaded)
+        try bench.pick(.span("s1/p9@0", "s1/p10@0"))
+        let shape = try color(middle, page: page)
+        // 고른 색은 붉은빛을 가장 많이 덜어 낸다.
+        #expect(cell.redComponent < plain.0.redComponent - 0.1, "\(plain.0) → \(cell)")
+        #expect(shape.redComponent < plain.1.redComponent - 0.1, "\(plain.1) → \(shape)")
+    }
+
     @Test("글자처럼 취급하는 그림은 끌리지 않고 까닭을 말한다")
     func anchored() throws {
         let (page, rect) = try object(Report.picture)
         let before = try bench.snapshot()
         try drag(CGPoint(x: rect.midX, y: rect.midY), CGPoint(x: rect.midX + 40, y: rect.midY), page: page)
+        try bench.pick(.caret("s1/p3@0"))
+        #expect(Bench.changes(before, try bench.snapshot()).isEmpty)
+    }
+
+    @Test("크기를 바꿀 수 없는 수식에는 크기 손잡이가 없다")
+    func equation() throws {
+        let own = Bench(try EngineSession(opening: fixture("equation.hwpx")))
+        own.resize(CGSize(width: 1240, height: 900))
+        let equation = try #require(own.session.geometry(ofPage: 0)?.objects.first { $0.kind == "equation" })
+        #expect(own.session.selectObject(onPage: 0, at: CGPoint(x: equation.rect.midX, y: equation.rect.midY)))
+        own.page.refresh()
+        own.window.refreshNow()
+        let corner = own.page.viewRect(PagePlace(page: 0, rect: CGRect(x: equation.rect.maxX, y: equation.rect.maxY, width: 0, height: 0))).origin
+        #expect(own.page.handles.knobs(equation, in: own.page).isEmpty)
+        #expect(own.page.handles.cursor(at: corner, in: own.page) != .crosshair)
+        #expect(own.session.context?.isObjectPicked == true, "고르는 것은 된다")
+    }
+
+    @Test("작은 개체는 손잡이를 줄여 그림이 보이고, 안쪽을 잡아 옮길 수 있다", arguments: [("50mm", 8), ("6mm", 4), ("3mm", 1)])
+    func knobs(side: String, count: Int) throws {
+        try session.run([EngineOperation("object.resize", ["object": .string(Report.box), "width": .string(side), "height": .string(side)])])
+        view.refresh(contentChanged: true)
+        try bench.pick(.object(Report.box))
+        let own = try #require(session.geometry(ofPage: try object(Report.box).page)?.objects.first { $0.object == Report.box })
+        #expect(view.handles.knobs(own, in: view).count == count)
+        let middle = view.viewRect(PagePlace(page: try object(Report.box).page, rect: own.rect))
+        #expect(view.handles.cursor(at: CGPoint(x: middle.midX, y: middle.midY), in: view) == .openHand)
+        #expect(view.handles.cursor(at: CGPoint(x: middle.maxX + 2, y: middle.maxY + 2), in: view) == .crosshair)
+    }
+
+    /// 배포용 문서는 엔진이 고치기를 거절한다. 할 수 없는 일은 시작부터 되는 것처럼 보이지 않아야 한다.
+    @Test("고칠 수 없는 문서에서는 끌기와 옮기기를 시작하지 않고, 고르기와 복사와 커서는 그대로다")
+    func readOnly() throws {
+        view.isEditable = false
+        let before = try bench.snapshot()
+        let own = try table()
+        let y = (own.rows[1].at + own.rows[2].at) / 2
+        let border = view.viewRect(PagePlace(page: 0, rect: CGRect(x: own.columns[1].at, y: y, width: 0, height: 0))).origin
+        #expect(view.handles.cursor(at: border, in: view) == nil)
+        try drag(CGPoint(x: own.columns[1].at, y: y), CGPoint(x: own.columns[1].at + 28, y: y))
+        #expect(try table() == own)
+        // 개체는 골라지지만 손잡이가 없고, 화살표는 커서를 옮긴다.
+        let (page, rect) = try object(Report.box)
+        try drag(CGPoint(x: rect.midX, y: rect.midY), CGPoint(x: rect.midX + 40, y: rect.midY), page: page)
+        try bench.pick(.object(Report.box))
+        #expect(session.clipboard != nil)
+        let picked = try #require(session.geometry(ofPage: page)?.objects.first { $0.object == Report.box })
+        #expect(view.handles.knobs(picked, in: view).isEmpty)
+        try press(0x7C, "\u{F703}", .function)
+        #expect(session.context?.isObjectPicked == false)
+        // 마지막 칸의 Tab은 줄을 늘리지 않고, 그 앞의 칸에서는 다음 칸으로 간다.
+        try bench.pick(.caret("\(Report.table)/r3c3/p1@0"))
+        try press(0x30, "\t")
+        #expect(session.place?.from.hasPrefix("\(Report.table)/r3c4/") == true)
+        try press(0x30, "\t")
+        #expect(session.place?.from.hasPrefix("\(Report.table)/r3c4/") == true)
+        #expect(session.size(ofTable: Report.table)! == (3, 4))
         try bench.pick(.caret("s1/p3@0"))
         #expect(Bench.changes(before, try bench.snapshot()).isEmpty)
     }

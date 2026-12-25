@@ -38,7 +38,13 @@ public final class PageView: NSView {
     let handles = CanvasHandles()
     /// 끌기 시작한 칸
     private var cellAnchor: (table: String, row: Int, column: Int)?
+    /// 두 번이나 세 번 누른 채 끌고 있으면, 누른 횟수와 처음 고른 낱말이나 문단
+    private var dragUnit: (clicks: Int, from: String, to: String)?
     let spelling = SpellingMarks()
+    /// 복사하고 붙이는 곳. 시험은 사용자의 클립보드 대신 다른 것을 준다.
+    var board: ClipboardBoard = NSPasteboard.general
+    /// 배포용 문서면 거짓이다. 여는 순간 정해지고 바뀌지 않는다.
+    lazy var isEditable = session.state?.editable ?? true
     /// 화면을 읽어 주는 기능이 묻는 동안만 쓰는 문서 전체의 글
     var spokenText: SpokenText?
 
@@ -138,12 +144,17 @@ public final class PageView: NSView {
 
             context.saveGState()
             context.clip(to: frame)
-            // 종이가 늘 희므로 선택 색도 화면의 밝기를 따르지 않는다.
-            Self.selectionColor(isActive: window?.firstResponder === self).setFill()
-            for area in session.selectionAreas(on: index) { context.fill(viewRect(area)) }
+            context.saveGState()
             context.translateBy(x: frame.minX, y: frame.minY)
             context.scaleBy(x: zoom, y: zoom)
             session.draw(page: index, in: context)
+            context.restoreGState()
+            // 바탕색이 있는 칸과 그림에서도 보이게 내용 위에 곱한다. 글자는 검은 채로 남는다. 종이가 늘 희므로 선택 색도 화면의 밝기를 따르지 않는다.
+            context.setBlendMode(.multiply)
+            Self.selectionColor(isActive: window?.firstResponder === self).setFill()
+            // 줄과 거기 놓인 글상자처럼 겹치는 네모가 두 번 칠해지지 않게 한 번에 채운다.
+            context.addRects(session.selectionAreas(on: index).map(viewRect))
+            context.fillPath()
             context.restoreGState()
 
             context.setFillColor(NSColor.black.cgColor)
@@ -219,21 +230,43 @@ public final class PageView: NSView {
         session.move(toPage: target.page, point: target.point, extending: event.modifierFlags.contains(.shift))
         // 두 번 누르면 낱말을, 세 번 누르면 문단을 고른다.
         cellAnchor = cell(at: target.page, target.point)
-        if event.clickCount == 2 { selectWord() } else if event.clickCount > 2 { selectParagraph() }
+        selectUnit(event.clickCount, at: target.point)
+        dragUnit = event.clickCount < 2 ? nil : session.place.map { (event.clickCount, $0.from, $0.to) }
         refresh(scrollToCaret: false)
     }
+
+    private func selectUnit(_ clicks: Int, at point: CGPoint) { if clicks == 2 { selectWord(at: point) } else if clicks > 2 { selectParagraph() } }
 
     public override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if handles.isDragging { return handles.drag(to: point, isProportional: !event.modifierFlags.contains(.shift), in: self) }
         let target = pagePoint(point)
-        if !dragCells(to: target.page, target.point) { session.move(toPage: target.page, point: target.point, extending: true) }
-        autoscroll(with: event)
+        if !dragCells(to: target.page, target.point), !dragUnits(to: target.page, target.point) { session.move(toPage: target.page, point: target.point, extending: true) }
+        let isScrolling = autoscroll(with: event)
         refresh(scrollToCaret: false)
+        // 화면 밖에서 손을 멈추면 사건이 오지 않는다. 놓거나 더 넘길 것이 없을 때까지 스스로 잇는다.
+        stopHolding()
+        if isScrolling { perform(#selector(mouseDragged(with:)), with: event, afterDelay: 0.05, inModes: [.common]) }
     }
 
+    private func stopHolding() { NSObject.cancelPreviousPerformRequests(withTarget: self) }
+
     public override func mouseUp(with event: NSEvent) {
+        stopHolding()
+        let (still, isDraggingObject) = (handles.isStill, handles.isDragging)
+        // 표의 경계는 커서가 어디 있든 끌 수 있다. 명령이 끝나고 커서를 보이러 가면 끌던 표가 사라진다.
+        let shown = visibleRect.origin
+        defer { if isDraggingObject { scroll(shown) } }
         do { if let call = try handles.end(in: self) { delegate?.pageView(self, run: call) } } catch { delegate?.pageView(self, refused: error.localizedDescription) }
+        if still { enterTextBox(at: convert(event.locationInWindow, from: nil)) }
+    }
+
+    /// 이미 고른 글상자의 안쪽을 끌지 않고 누르기만 했으면 그 글을 고치려는 것이다. 테두리를 누르면 고른 채로 둔다.
+    private func enterTextBox(at point: CGPoint) {
+        let target = pagePoint(point)
+        guard let picked = session.context, picked.isObjectPicked, picked.object?.kind == "text_box", !session.selectObject(onPage: target.page, at: target.point) else { return }
+        session.move(toPage: target.page, point: target.point, extending: false)
+        refresh(scrollToCaret: false)
     }
 
     public override func mouseMoved(with event: NSEvent) {
@@ -269,11 +302,31 @@ public final class PageView: NSView {
         return (try? session.selectCells(span.text, of: from.table)) != nil
     }
 
-    func selectWord() {
-        let text = NSAttributedString(string: session.paragraphText)
-        let at = session.paragraphSelection.location
+    /// 두 번이나 세 번 누른 채 끄는 동안 처음 고른 것과 지금 자리의 낱말이나 문단을 함께 고른다. 그냥 끄는 중이면 거짓이다.
+    private func dragUnits(to page: Int, _ point: CGPoint) -> Bool {
+        guard let first = dragUnit else { return false }
+        session.move(toPage: page, point: point, extending: false)
+        selectUnit(first.clicks, at: point)
+        guard let now = session.place else { return true }
+        // 어느 쪽이 앞인지는 엔진이 안다. 고른 것의 두 끝은 늘 문서의 차례로 온다.
+        try? session.select(from: first.from, to: now.from)
+        let isBackward = session.place?.from != first.from
+        try? session.select(from: isBackward ? first.to : first.from, to: isBackward ? now.from : now.to)
+        return true
+    }
+
+    /// 커서 뒤의 글자가 든 낱말을 고른다. `point`를 주면 그 점이 놓인 글자다. 커서는 글자 사이에 서므로 글자의 오른쪽을 눌렀으면 커서 앞의 글자다.
+    func selectWord(at point: CGPoint? = nil) {
+        let text = NSAttributedString(string: session.paragraphWords)
         guard text.length > 0 else { return }
-        session.selectInParagraph(text.doubleClick(at: min(at, text.length - 1)))
+        let caret = session.caretOffset
+        let isBefore = point.map { $0.x < session.caret.rect.minX } ?? false
+        // 한 글자를 골라 보면 보이지 않는 표시를 건너뛴 글자의 자리를 안다.
+        session.move(isBefore || caret >= text.length ? .left : .right, extending: true)
+        let letter = session.paragraphSelection
+        session.move(toOffset: caret, extending: false)
+        guard letter.length > 0 else { return }
+        session.selectInParagraph(text.doubleClick(at: caret == letter.location ? NSMaxRange(letter) - 1 : letter.location))
     }
 
     func selectParagraph() { session.selectInParagraph(NSRange(location: 0, length: session.paragraphText.utf16.count)) }

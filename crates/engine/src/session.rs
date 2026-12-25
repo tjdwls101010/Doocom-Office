@@ -9,17 +9,18 @@ use crate::{
     new_document,
     picked::{Picked, Selected},
     registry::{self, CommandError, CommandInfo, Context, Outcome},
+    rows::Rows,
     save_guard::{self, Expect, SaveError},
 };
 use doocom_fonts::Fonts;
-use doocom_layout::{Caret, Composing, Layouter, PageLine, Pages, Spot};
+use doocom_layout::{Caret, Composing, Layouter, Pages, Spot};
 use doocom_model::{
     document::{Document, Section},
     paragraph::{ControlKind, Inline, OBJECT, Paragraph, storable},
     position::{ParagraphPath, Position},
     protection::{Password, Protection},
     save::{self, SaveReport},
-    shown::{Shown, blanks, shown},
+    shown::{Blank, Shown, blanks, shown},
     source_token::SourceToken,
     step::{Moved, Side, Step, map_through},
     stored_layout::StoredLayout,
@@ -426,6 +427,12 @@ impl Session {
             }
             self.anchor = other;
         }
+        if self.sections_selected().is_empty() {
+            self.anchor = self.caret.clone();
+            return Err(CommandError::Refused(
+                "여기서 구역이 나뉜다. 나눈 구역을 하나로 합치는 것은 아직 할 수 없다".into(),
+            ));
+        }
         let result = self.edit_at_caret("", None);
         if result.is_err() {
             self.anchor = self.caret.clone();
@@ -473,12 +480,24 @@ impl Session {
         let mut draft = Draft::new(&self.document);
         let typing = self.typing.as_ref().map(|typing| typing.styles.clone());
         let mut caret = self.caret.clone();
-        let removal = match self.selected() {
-            Selected::Text { from, to } => Some(("text.delete", json!({ "from": from, "to": to, "objects": true }))),
-            Selected::Object { object } => Some(("object.delete", json!({ "object": object }))),
-            Selected::Caret { .. } | Selected::Cells { .. } => None,
+        let removals = match self.selected() {
+            // 구역의 설정은 지우지 않으므로 구역마다 나누어 지운다. 뒤에서부터 지워 커서는 처음 자리에 남는다.
+            Selected::Text { .. } => self
+                .sections_selected()
+                .into_iter()
+                .rev()
+                .map(|own| {
+                    let (from, to) = (
+                        Address::at(&self.document, &own.start),
+                        Address::at(&self.document, &own.end),
+                    );
+                    ("text.delete", json!({ "from": from, "to": to, "objects": true }))
+                })
+                .collect(),
+            Selected::Object { object } => vec![("object.delete", json!({ "object": object }))],
+            Selected::Caret { .. } | Selected::Cells { .. } => vec![],
         };
-        if let Some((id, params)) = removal {
+        for (id, params) in removals {
             let given = (&self.document, &[][..], &self.caret);
             caret = apply(registry::find(id)?, &mut draft, given, params)?;
         }
@@ -578,6 +597,11 @@ impl Session {
         &self.caret
     }
 
+    /// 고르기 시작한 자리. 고른 것이 없으면 커서다.
+    pub(crate) fn anchor(&self) -> &Position {
+        &self.anchor
+    }
+
     fn spot(&self) -> Spot {
         Spot {
             position: self.caret.clone(),
@@ -588,6 +612,12 @@ impl Session {
     /// 커서를 그릴 자리. 조합 중이면 조합 중인 글자의 뒤다.
     pub fn caret_place(&mut self) -> Option<Caret> {
         let mut spot = self.spot();
+        // 비어 있는 누름틀의 안내문은 시작 표시가 차지하는 너비다. 커서는 그 앞에 보인다.
+        let paragraph = self.document.paragraph(&spot.position.path);
+        let blank = paragraph.and_then(|own| blanks(own).into_iter().find(|own| own.holds(spot.position.offset)));
+        if let (Some(own), None) = (blank, &self.composing) {
+            spot.position.offset = own.begin;
+        }
         let composing = self.composing().map_or(0, |text| text.encode_utf16().count());
         if composing > 0 {
             spot.position.offset += composing;
@@ -601,22 +631,119 @@ impl Session {
         // 조합 중인 글자가 밀어낸 자리가 아니라 확정된 뒤의 자리를 찾아야 한다.
         self.commit_composing();
         if let Some(spot) = self.pages().hit(page, x, y) {
+            let spot = self.beside_letter(spot, x);
             self.move_to_spot(spot, extend);
         }
+    }
+
+    /// 가로 자리로 찾은 곳을 커서가 설 수 있는 곳으로 고친다. 배치는 글자마다의 자리만 알아서, 자모를 이어 적은 옛한글이나 이모지의 가운데와 누름틀의 안내문 앞을 준다.
+    fn beside_letter(&mut self, spot: Spot, x: f64) -> Spot {
+        let at = spot.position.offset;
+        let Some(paragraph) = self.document.paragraph(&spot.position.path).cloned() else {
+            return spot;
+        };
+        let pages = self.pages().clone();
+        let place = |offset: usize| {
+            let position = Position {
+                path: spot.position.path.clone(),
+                offset,
+            };
+            let caret = pages.caret(&Spot {
+                position,
+                line_end: spot.line_end && offset == at,
+            });
+            caret.map(|caret| (caret.page, caret.top, caret.x))
+        };
+        let moved = |offset| Spot {
+            position: Position {
+                path: spot.position.path.clone(),
+                offset,
+            },
+            line_end: spot.line_end && offset == at,
+        };
+        // 안내문은 어디를 눌러도 누름틀 안이다.
+        let on_guide = |own: &Blank| {
+            let near = (own.begin..=own.end + 1).contains(&at);
+            let ends = place(own.begin).zip(place(own.end));
+            near && ends.is_some_and(|(left, right)| left.1 != right.1 || (left.2..=right.2).contains(&x))
+        };
+        if let Some(own) = blanks(&paragraph).iter().find(|own| on_guide(own)) {
+            return moved(own.begin + 1);
+        }
+        if at == 0 || at >= paragraph.len() {
+            return spot;
+        }
+        let start = previous_boundary(paragraph.units(), at);
+        let end = next_boundary(paragraph.units(), start);
+        if end <= at {
+            return spot;
+        }
+        let away = |offset| place(offset).map_or(f64::INFINITY, |own| (own.2 - x).abs());
+        moved(if away(start) < away(end) { start } else { end })
     }
 
     fn move_to_spot(&mut self, spot: Spot, extend: bool) {
         self.move_to(spot.position, extend);
         self.line_end = spot.line_end;
+        // 칸을 넘는 글은 지우거나 바꿀 수 없다. 거기까지 고르려는 것은 그 칸들이다.
+        if let (true, Some((table, first, last))) = (extend, self.cells_apart()) {
+            self.pick_cells(table, first, last);
+        }
     }
 
-    /// 선택한 범위. 문서 순서대로다.
+    /// 선택한 범위. 문서 순서대로다. 두 끝은 늘 같은 글에 있다: 한쪽이 표나 글상자나 주석 안에 있으면 그것을 통째로 고른 것이다.
+    ///
+    /// 고르기 시작한 자리와 커서는 그대로 둔다. 표 밖으로 끌었다가 돌아오면 칸 안의 글만 고른 것이 되어야 한다.
     pub fn selection(&self) -> Option<Range<Position>> {
-        match self.anchor.cmp(&self.caret) {
-            std::cmp::Ordering::Equal => None,
-            std::cmp::Ordering::Less => Some(self.anchor.clone()..self.caret.clone()),
-            std::cmp::Ordering::Greater => Some(self.caret.clone()..self.anchor.clone()),
+        if self.anchor == self.caret {
+            return None;
         }
+        let outward = |own: &Position| -> Vec<Position> {
+            std::iter::successors(Some(own.clone()), |own| own.path.owner().map(|(owner, _)| owner)).collect()
+        };
+        let (anchors, carets) = (outward(&self.anchor), outward(&self.caret));
+        let together = |a: &Position, b: &Position| a.path.is_body() && b.path.is_body() || a.path.same_list(&b.path);
+        let (one, other) = anchors.iter().enumerate().find_map(|(depth, own)| {
+            let at = carets.iter().position(|other| together(own, other))?;
+            Some(((own, depth > 0), (&carets[at], at > 0)))
+        })?;
+        let (start, end) = if one.0 <= other.0 { (one, other) } else { (other, one) };
+        // 품은 개체는 그 글자 자리의 뒤까지다.
+        let after = |(own, holds): (&Position, bool)| Position {
+            path: own.path.clone(),
+            offset: own.offset + usize::from(holds),
+        };
+        let end = if start.0 == end.0 {
+            after(start).max(after(end))
+        } else {
+            after(end)
+        };
+        Some(start.0.clone()..end)
+    }
+
+    /// 선택한 범위를 구역마다 나눈 것. 한 구역 안이면 하나다. 빈 조각은 뺀다.
+    fn sections_selected(&self) -> Vec<Range<Position>> {
+        let Some(own) = self.selection() else { return vec![] };
+        let (first, last) = (own.start.path.section(), own.end.path.section());
+        let part = |section: usize| {
+            let paragraphs = &self.document.sections.get(section)?.paragraphs;
+            let edge = |index: usize, offset: usize| Position {
+                path: ParagraphPath::body(section, index),
+                offset,
+            };
+            let start = if section == first {
+                own.start.clone()
+            } else {
+                edge(0, paragraphs.first()?.text_start())
+            };
+            let end = if section == last {
+                own.end.clone()
+            } else {
+                edge(paragraphs.len() - 1, paragraphs.last()?.len())
+            };
+            (start < end).then_some(start..end)
+        };
+        (first..=last).filter_map(part).collect()
     }
 
     /// 커서를 옮긴다. `extend`면 선택을 늘린다. 문서에 없는 자리는 가장 가까운 자리로 고친다.
@@ -632,11 +759,46 @@ impl Session {
             self.anchor = position.clone();
         }
         self.caret = position;
+        // 폭 없는 표시만 골랐으면 화면에는 고른 것도 커서도 없고, 지우면 보이지 않는 것이 사라진다.
+        if extend && self.covers_nothing() {
+            self.anchor = self.caret.clone();
+        }
+    }
+
+    /// 커서가 있는 문단의 글자들. 보이지 않는 것은 폭이 없고 낱말을 끊지 않는 글자(U+2060)로 바꾸어, 형광펜이나 책갈피가 낀 낱말도 하나로 센다.
+    pub fn words_at_caret(&self) -> Vec<u16> {
+        let Some(paragraph) = self.document.paragraph(&self.caret.path) else {
+            return vec![];
+        };
+        let hidden = hidden(paragraph);
+        let units = paragraph.units().iter().enumerate();
+        units
+            .map(|(at, unit)| if hidden(at) { 0x2060 } else { *unit })
+            .collect()
+    }
+
+    fn covers_nothing(&self) -> bool {
+        let Some(range) = self.selection() else { return false };
+        let Some(paragraph) = self.document.paragraph(&range.start.path) else {
+            return false;
+        };
+        range.start.path == range.end.path && (range.start.offset..range.end.offset).all(hidden(paragraph))
     }
 
     pub fn move_caret(&mut self, motion: Motion, extend: bool) {
         self.commit_composing();
         self.history.seal();
+        // 고른 채로 위아래로 가면 고른 것의 위나 아래로 나간다. 커서가 그 반대쪽 끝에 있어도 같다.
+        if let (Motion::Up | Motion::Down, false, Some(selected)) = (motion, extend, self.selection()) {
+            let start = if motion == Motion::Up {
+                selected.start
+            } else {
+                selected.end
+            };
+            if start != self.caret {
+                self.move_to(start, false);
+            }
+        }
         // 선택이 있을 때 좌우 화살표는 선택의 끝으로 간다.
         let collapse = match (motion, self.selection()) {
             (Motion::Left, Some(selected)) if !extend => Some(selected.start),
@@ -654,7 +816,13 @@ impl Session {
             (None, Motion::Up | Motion::Down | Motion::LineStart | Motion::LineEnd) => {
                 self.line_target(motion).unwrap_or_else(|| self.spot())
             }
-            _ => at(self.target(motion)),
+            _ => {
+                let target = self.target(motion);
+                // 칸의 끝에서는 옆 칸으로 이어진다. 고르거나 지울 때는 칸 안에 머문다.
+                let stuck = !extend && target == self.caret && matches!(motion, Motion::Left | Motion::Right);
+                let beside = stuck.then(|| self.beside_cell(motion == Motion::Right)).flatten();
+                at(beside.unwrap_or(target))
+            }
         };
         let kept = self.column;
         self.move_to_spot(target, extend);
@@ -741,22 +909,11 @@ impl Session {
             _ => {
                 let x = column.unwrap_or(pages.caret(&spot)?.x);
                 self.column = Some(x);
-                // 그림 양옆으로 나뉜 줄은 높이가 같으므로, 높이가 다른 줄을 찾아간다.
-                let elsewhere = |other: &&PageLine| other.frame != line.frame || other.line.top != line.line.top;
-                let (above, below) = (&lines(at_page)?[..at_line], &lines(at_page)?[at_line..]);
-                let (page, line) = if motion == Motion::Up {
-                    match above.iter().rfind(elsewhere) {
-                        Some(line) => (at_page, line),
-                        None => (at_page.checked_sub(1)?, lines(at_page.checked_sub(1)?)?.last()?),
-                    }
-                } else {
-                    match below.iter().find(elsewhere) {
-                        Some(line) => (at_page, line),
-                        None => (at_page + 1, lines(at_page + 1)?.first()?),
-                    }
-                };
-                let y = pages.iter().nth(page)?.top_of(line) + 1.0;
-                pages.hit(page, x, y)
+                let down = motion == Motion::Down;
+                // 첫 줄에서 위로는 줄의 처음, 마지막 줄에서 아래로는 줄의 끝이다.
+                let edge = || on_line(if down { line.end } else { line.line.start }, false);
+                let next = Rows { pages: &pages, x, down }.next(&spot).or_else(edge)?;
+                Some(self.beside_letter(next, x))
             }
         }
     }
@@ -1050,8 +1207,9 @@ fn next_stop(paragraph: &Paragraph, mut at: usize) -> Option<usize> {
 fn previous_stop(paragraph: &Paragraph, mut at: usize) -> Option<usize> {
     let start = paragraph.text_start();
     let blanks = blanks(paragraph);
+    // 오른쪽으로 갈 때처럼 누름틀의 앞에도 한 번 선다.
     if let Some(own) = blanks.iter().find(|own| own.holds(at)) {
-        at = own.begin;
+        return Some(own.begin).filter(|at| *at >= start);
     }
     let hidden = hidden(paragraph);
     while at > start && hidden(at - 1) {
