@@ -95,7 +95,7 @@ final class ControlSet {
         _ name: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, _ step: Double, presets: [Double] = [], label: String? = nil, width: CGFloat = 96, _ command: EngineName, _ path: String
     ) -> NumberField {
         let isLength = unit == .point || unit == .millimeter
-        let own = NumberField(name, unit: unit, range: range, step: step, presets: presets, label: label, width: width) { [weak self] value in
+        let own = NumberField(name, unit: unit, range: range, step: step, presets: presets, label: label, width: width, refusal: .clamps) { [weak self] value in
             var set: JSONValue = [:]
             set.set(path, isLength ? .length(value, unit) : .number(value))
             self?.host?.run(EngineCall(command, with: ["set": set]))

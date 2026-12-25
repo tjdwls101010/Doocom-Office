@@ -1,4 +1,6 @@
+import DesignSystem
 import DoocomKit
+import Foundation
 
 /// 대화상자의 칸이 읽고 쓰는 값들의 자리
 enum FormSource: Hashable {
@@ -37,6 +39,9 @@ final class FormModel {
     /// 손댄 차례. 명령도 이 차례로 부른다.
     private var order: [FormSource] = []
     private var watchers: [() -> Void] = []
+    /// 받지 못한 값이나 하지 못한 일의 까닭. 확인할 때 이것이 있으면 닫지 않고, 무엇이든 고치면 지운다.
+    private(set) var problem: String?
+    var onProblem: (String?) -> Void = { _ in }
 
     init(state: DocumentState) { self.state = state }
 
@@ -63,6 +68,7 @@ final class FormModel {
     }
 
     fileprivate func set(_ source: FormSource, _ path: String, _ value: JSONValue) {
+        tell(nil)
         guard properties(source)[path] != value else { return }
         write(source, path, value)
         notify()
@@ -72,6 +78,13 @@ final class FormModel {
     fileprivate func show(_ source: FormSource, _ path: String, _ value: JSONValue) {
         forms[source]?.now.params.set(path, value)
         notify()
+    }
+
+    /// 까닭을 보인다. `nil`이면 앞의 것을 지운다.
+    func tell(_ reason: String?) {
+        guard problem != reason else { return }
+        problem = reason
+        onProblem(reason)
     }
 
     /// 모든 칸과 미리보기를 다시 그린다.
@@ -132,5 +145,14 @@ struct FormScope {
         // 대표로 바꾼 뒤 한 언어만 다시 바꾸면, 나머지 언어에는 대표로 바꾼 값을 적어 준다.
         if let common = self[path], common.object == nil { set(path, .object(Dictionary(uniqueKeysWithValues: Self.languages.dropFirst().map { ($0.key, common) }))) }
         set(path + "." + language, value)
+    }
+}
+
+extension FormScope {
+    /// 대화상자의 수 칸은 모두 이것으로 만든다. 받지 못한 값의 까닭을 대화상자에 보이고, "2글자"를 고른 글자의 크기로 읽는다.
+    func numberField(_ name: String, unit: MeasureUnit, range: ClosedRange<Double>, step: Double = 1, width: CGFloat = 92, change: @escaping @MainActor (Double) -> Void) -> NumberField {
+        let own = NumberField(name, unit: unit, range: range, step: step, width: width, refusal: .tells { [weak model] reason in model?.tell(reason.map { "“\(name)”\($0)" }) }, change: change)
+        own.em = model.state.em
+        return own
     }
 }

@@ -9,7 +9,7 @@ extension Dialogs {
             .init("줄과 칸", [[.number("rows", "줄", .count, 1...5000), .number("columns", "칸", .count, 1...250)]]),
             .init("크기", [
                 [.choice("width", "너비", [("fit", "본문 폭에 맞춤"), ("exact", "직접 정하기")]).from(.local), .length("width_value", "값", .millimeter, 5...1000, if: { $0.string("width") == "exact" }).from(.local)],
-                [.choice("height", "높이", [("fit", "글에 맞춰 자동"), ("exact", "직접 정하기")]).from(.local), .length("height_value", "값", .millimeter, 5...5000, if: { $0.string("height") == "exact" }).from(.local)],
+                [.choice("height", "높이", [("fit", "글에 맞춰 자동"), ("exact", "직접 정하기")]).from(.local), .length("height_value", "값", .millimeter, 5...3500, if: { $0.string("height") == "exact" }).from(.local)],
             ]),
             .init("그 밖에", [[.check("as_character", "글자처럼 취급")], [.check("header", "첫 줄을 제목 줄로 하고 쪽마다 되풀이하기")]]),
         ])],
@@ -44,7 +44,7 @@ extension Dialogs {
         title: "표·셀 속성", width: 460,
         tabs: [
             .init("표", .tableFormat, [
-                .init("크기", [[.length("width", "너비", .millimeter, 5...2000).from(.tableResize), .length("height", "높이", .millimeter, 5...5000).from(.tableResize)], [.check("set.fixed", "셀 크기 고정: 글이 늘어도 칸이 커지지 않게")]]),
+                .init("크기", [[.length("width", "너비", .millimeter, 5...2000).from(.tableResize), .length("height", "높이", .millimeter, 5...3500).from(.tableResize)], [.check("set.fixed", "셀 크기 고정: 글이 늘어도 칸이 커지지 않게")]]),
                 .init("쪽 경계에서", [
                     [.choice("set.page_break", "나누기", [("inside_cells", "셀 안에서도 나누기"), ("between_cells", "줄 단위로 나누기"), ("none", "나누지 않기")])],
                     [.check("set.repeat_header", "제목 줄을 쪽마다 되풀이하기")],

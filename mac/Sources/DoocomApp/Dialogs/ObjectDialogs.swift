@@ -47,8 +47,8 @@ extension Dialogs {
         let kind = state.context.object?.kind ?? ""
         let picture = DialogSpec.Tab("그림", .pictureFormat, [
             .init("자르기(원래 크기에서 잰 길이)", [
-                [.length("left", "왼쪽", .millimeter, 0...5000, step: 0.5).from(.pictureCrop), .length("right", "오른쪽", .millimeter, 0...5000, step: 0.5).from(.pictureCrop)],
-                [.length("top", "위", .millimeter, 0...5000, step: 0.5).from(.pictureCrop), .length("bottom", "아래", .millimeter, 0...5000, step: 0.5).from(.pictureCrop)],
+                [.length("left", "왼쪽", .millimeter, 0...3500, step: 0.5).from(.pictureCrop), .length("right", "오른쪽", .millimeter, 0...3500, step: 0.5).from(.pictureCrop)],
+                [.length("top", "위", .millimeter, 0...3500, step: 0.5).from(.pictureCrop), .length("bottom", "아래", .millimeter, 0...3500, step: 0.5).from(.pictureCrop)],
             ]),
             .init("밝기와 색", [
                 [.number("set.brightness", "밝기", .percent, -100...100, step: 5), .number("set.contrast", "대비", .percent, -100...100, step: 5)],

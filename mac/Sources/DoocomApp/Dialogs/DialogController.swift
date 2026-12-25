@@ -21,7 +21,7 @@ final class DialogController {
         view.onConfirm = { [weak self] in self?.confirm() }
         view.onExtra = { [weak self] index in
             guard let self else { return }
-            self.panel.makeFirstResponder(nil)
+            guard self.takesTyped() else { return }
             self.attempt { if try spec.extras[index].act(self.view.model, owner) { self.close() } }
         }
     }
@@ -37,13 +37,19 @@ final class DialogController {
     private func attempt(_ work: () throws -> Void) {
         do { try work() } catch {
             NSSound.beep()
-            view.explain(error.localizedDescription)
+            view.model.tell(error.localizedDescription)
         }
     }
 
-    func confirm() {
-        // 아직 끝내지 않은 칸의 값까지 받는다.
+    /// 아직 끝내지 않은 칸의 값까지 받는다. 받을 수 없는 값이면 까닭을 보이고 거짓을 준다.
+    private func takesTyped() -> Bool {
+        view.model.tell(nil)
         panel.makeFirstResponder(nil)
+        return view.model.problem == nil
+    }
+
+    func confirm() {
+        guard takesTyped() else { return }
         let (spec, model) = (view.spec, view.model)
         attempt {
             if let act = spec.act { try act(model, owner) } else {

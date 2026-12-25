@@ -47,8 +47,8 @@ extension Dialogs {
             // 종류를 바꾸면 그 종류에서 흔한 값으로 시작한다.
             scope.set("set.line_spacing", [new: new == "percent" ? 160 : new == "between" ? "5pt" : .points(scope.model.state.em * 1.6)])
         }
-        let percent = NumberField("줄 간격", unit: .percent, range: 0...500, step: 10, width: 92) { scope.set("set.line_spacing", ["percent": .number($0)]) }
-        let points = NumberField("줄 간격", unit: .point, range: 0...1000, width: 92) { value in kind().map { scope.set("set.line_spacing", [$0: .points(value)]) } }
+        let percent = scope.numberField("줄 간격", unit: .percent, range: 0...500, step: 10) { scope.set("set.line_spacing", ["percent": .number($0)]) }
+        let points = scope.numberField("줄 간격", unit: .point, range: 0...1000) { value in kind().map { scope.set("set.line_spacing", [$0: .points(value)]) } }
         scope.model.watch {
             choice.show(kind())
             (percent.isHidden, points.isHidden) = (kind() != "percent" && kind() != nil, kind() == "percent" || kind() == nil)
@@ -60,7 +60,7 @@ extension Dialogs {
 
     /// 화면은 한글처럼 "빈칸을 얼마까지 남기는가"로, 엔진은 "얼마를 줄이는가"로 센다.
     private static func leastSpace(_ scope: FormScope) -> NSView {
-        let own = NumberField("최소 공백", unit: .percent, range: 25...100, step: 5, width: 92) { scope.set("set.condense", .number(100 - $0)) }
+        let own = scope.numberField("최소 공백", unit: .percent, range: 25...100, step: 5) { scope.set("set.condense", .number(100 - $0)) }
         scope.model.watch { own.show(scope["set.condense"]?.number.map { 100 - $0 }) }
         return row([Label("최소 공백", Typeface.body, Palette.secondaryText), own])
     }
@@ -131,12 +131,14 @@ final class TabStopEditor: NSStackView {
     private static let kinds: [ChoiceField.Option] = [.init("left", "왼쪽"), .init("right", "오른쪽"), .init("center", "가운데"), .init("decimal", "소수점")]
     private static let leaders: [ChoiceField.Option] = [.init("none", "채우지 않음"), .init("dot", "점선 ······"), .init("dash", "파선 - - -"), .init("solid", "실선 ――"), .init("dash_dot", "일점쇄선 -·-"), .init("circle", "원형 점선 ●●●")]
     private let scope: FormScope
+    private var rows = -1
 
     init(_ scope: FormScope) {
         self.scope = scope
         super.init(frame: .zero)
         (orientation, alignment, spacing) = (.vertical, .leading, Space.small)
-        rebuild()
+        // 탭의 수가 달라졌을 때만 줄을 다시 만든다. 대화상자가 Tab의 차례를 잇기 전에 끝나야 한다.
+        scope.model.watch { [weak self] in self.map { if $0.rows != $0.stops.count { $0.rebuild() } } }
     }
 
     @available(*, unavailable)
@@ -145,9 +147,10 @@ final class TabStopEditor: NSStackView {
     private var stops: [JSONValue] { scope["set.tabs.stops"]?.array ?? [] }
 
     private func rebuild() {
+        rows = stops.count
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (index, stop) in stops.enumerated() {
-            let at = NumberField("탭 자리", unit: .point, range: 0...2000, step: 5, width: 92) { [weak self] in self?.edit(index, "position", .points($0)) }
+            let at = scope.numberField("탭 자리", unit: .point, range: 0...2000, step: 5) { [weak self] in self?.edit(index, "position", .points($0)) }
             at.show(stop["position"]?.length(in: .point))
             let kind = ChoiceField("종류", Self.kinds) { [weak self] in self?.edit(index, "alignment", .string($0)) }
             kind.show(stop["alignment"]?.string)
@@ -173,13 +176,11 @@ final class TabStopEditor: NSStackView {
     private func add() {
         let last = stops.last?["position"]?.length(in: .point) ?? 0
         scope.set("set.tabs.stops", .array(stops + [["position": .points(last + 40), "alignment": "left", "leader": "none"]]))
-        rebuild()
     }
 
     private func remove(_ index: Int) {
         var own = stops
         own.remove(at: index)
         scope.set("set.tabs.stops", .array(own))
-        rebuild()
     }
 }
