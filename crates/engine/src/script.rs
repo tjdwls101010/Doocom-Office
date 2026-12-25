@@ -73,6 +73,8 @@ pub enum ScriptError {
     Unsaved,
     #[error("배포용 문서라 고칠 수 없다. 들여다보고 그리는 것만 된다")]
     Distribution,
+    #[error("{source}")]
+    Refused { source: CommandError },
     #[error("{index}번째 명령 `{command}`: {source}")]
     Command {
         index: usize,
@@ -127,6 +129,7 @@ struct Drafted {
 impl Session {
     /// 여러 명령을 되돌리기 한 번으로 실행한다. 하나라도 실패하면 아무것도 바뀌지 않는다. 주소는 모두 부르기 전의 것이고, 저장하지 않은 문서에서도 쓴다. `name`은 되돌리기가 말할 이름이고, 적지 않으면 첫 명령의 이름이다.
     pub fn run_all(&mut self, ops: Vec<Operation>, name: Option<&str>) -> Result<Outcome, ScriptError> {
+        self.refuse_trying().map_err(|source| ScriptError::Refused { source })?;
         self.commit_composing();
         let name = name.unwrap_or_else(|| title_of(&ops)).to_owned();
         let Drafted { draft, caret, .. } = self.drafted(ops)?;
@@ -137,6 +140,20 @@ impl Session {
         };
         self.adopt(&name, draft, caret, None);
         self.end_typing();
+        Ok(outcome)
+    }
+
+    /// 명령들을 입힌 모습으로 바꾼다. 기록하지 않는다.
+    pub(crate) fn show(&mut self, ops: Vec<Operation>) -> Result<Outcome, ScriptError> {
+        let Drafted { draft, caret, .. } = self.drafted(ops)?;
+        let outcome = Outcome {
+            caret: Address::at(&draft.document, &caret),
+            changed: changed(&draft),
+            said: draft.said.clone(),
+        };
+        if draft.document != *self.document() {
+            self.wear(draft, caret);
+        }
         Ok(outcome)
     }
 
@@ -170,7 +187,7 @@ impl Session {
             (Some(_), now) => return Err(ScriptError::StaleRevision { now: now.to_owned() }),
         }
         // `rev`는 파일의 것이라, 연 뒤에 고친 문서에는 그 주소가 맞지 않는다. 조합 중인 글자도 곧 문서를 고칠 것이다.
-        if self.is_modified() || self.composing().is_some() {
+        if self.is_modified() || self.composing().is_some() || self.is_trying() {
             return Err(ScriptError::Unsaved);
         }
         if matches!(self.document().protection, Protection::Distribution { .. }) {

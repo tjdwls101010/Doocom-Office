@@ -9,7 +9,7 @@ enum Part { Text, Outline, Tables, Styles, Objects, Fields, Formats, Layout, Che
 enum PasteStyle { Keep, Match }
 enum RepeatedKind { Header, Footer, MasterPage }
 enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, LostOutside, ReadOnly, Busy, WouldLose, Verification, NoPath, Distribution }
-enum ScriptError { StaleRevision, NoRevision, NewDocument, Unsaved, Distribution, Command }
+enum ScriptError { StaleRevision, NoRevision, NewDocument, Unsaved, Distribution, Refused, Command }
 enum Selected { Caret, Text, Cells, Object }
 fn Address::at
 fn Address::of
@@ -30,10 +30,13 @@ fn Part::usual
 fn Printed::pages
 fn Printed::render_page
 fn Script::find_files_in
+fn Session::accept_trial
 fn Session::active_pages
 fn Session::around
+fn Session::begin_trial
 fn Session::can_redo
 fn Session::can_undo
+fn Session::cancel_trial
 fn Session::caret
 fn Session::caret_place
 fn Session::cell_formats
@@ -65,6 +68,7 @@ fn Session::inspect
 fn Session::is_modified
 fn Session::is_out_of_sight
 fn Session::is_text_over
+fn Session::is_trying
 fn Session::leave_repeated
 fn Session::left_out
 fn Session::located
@@ -131,6 +135,8 @@ fn Session::to_markdown
 fn Session::to_text
 fn Session::touched
 fn Session::touched_areas
+fn Session::try_out
+fn Session::try_typing
 fn Session::type_over
 fn Session::type_text
 fn Session::undo

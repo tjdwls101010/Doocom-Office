@@ -34,6 +34,7 @@ mod search;
 mod session;
 mod target;
 mod text_export;
+mod trial;
 mod wrong_json;
 
 pub use address::{Address, AddressError, CellRange, ObjectAddress};

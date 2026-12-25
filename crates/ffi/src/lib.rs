@@ -10,6 +10,7 @@ mod printing;
 mod query;
 mod recovery;
 mod session;
+mod trial;
 mod view;
 
 pub use editing::{
@@ -32,6 +33,7 @@ pub use session::{
     DoocomSaved, DoocomSession, doocom_abi_version, doocom_brand, doocom_close, doocom_new, doocom_open, doocom_run,
     doocom_save, doocom_start_here, doocom_state, doocom_string_free,
 };
+pub use trial::{doocom_trial_begin, doocom_trial_end, doocom_trial_run, doocom_trial_typing};
 pub use view::{
     DoocomPlace, DoocomRange, DoocomRect, doocom_caret, doocom_caret_offset, doocom_draw_page, doocom_draw_repeated,
     doocom_has_selection, doocom_page_count, doocom_page_size, doocom_paragraph_selection, doocom_paragraph_text,

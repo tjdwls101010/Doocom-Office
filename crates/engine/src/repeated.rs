@@ -52,7 +52,7 @@ pub struct Running {
 }
 
 /// 되풀이하는 글을 드나들 때 기억할 것
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Whereabouts {
     /// 화면에 보이는 쪽
     viewed: Option<usize>,
@@ -60,6 +60,13 @@ pub(crate) struct Whereabouts {
     pinned: Option<(ParagraphPath, usize)>,
     /// 본문에 마지막으로 있던 자리. 나올 때 돌아간다.
     body: Option<Position>,
+}
+
+impl Whereabouts {
+    /// 붙들었던 때로 돌아간다. 그사이 스크롤해서 보고 있는 쪽은 그대로다.
+    pub fn go_back(&mut self, held: Whereabouts) {
+        (self.pinned, self.body) = (held.pinned, held.body);
+    }
 }
 
 fn kind_of(control: &Control, list: usize) -> Option<RepeatedKind> {

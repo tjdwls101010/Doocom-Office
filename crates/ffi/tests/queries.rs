@@ -451,3 +451,30 @@ fn 되돌릴_일의_이름과_바뀐_곳을_묻는다() {
         "{touched}"
     );
 }
+
+#[test]
+fn 입혀_보고_받거나_그만둔다() {
+    let mut opened = Opened::new();
+    opened.select("s1/p3@0", "s1/p3@3");
+    let bold =
+        json!([{ "do": "char.format", "with": { "from": "s1/p3@0", "to": "s1/p3@3", "set": { "bold": true } } }]);
+    let ops = CString::new(bold.to_string()).unwrap();
+    let is_bold = |opened: &mut Opened| {
+        opened.ask("properties", &json!({ "command": "char.format" }))["params"]["set"]["bold"].clone()
+    };
+    let name = CString::new("글자 모양").unwrap();
+    for stays in [false, true] {
+        assert!(unsafe { doocom_trial_begin(opened.session(), name.as_ptr()) });
+        let answer = taken(unsafe { doocom_trial_run(opened.session(), ops.as_ptr()) });
+        assert!(!answer.contains("error"), "{answer}");
+        assert_eq!(is_bold(&mut opened), true);
+        assert!(
+            opened.run(&bold)["error"].is_string(),
+            "끝낼 때까지 다른 편집은 받지 않는다"
+        );
+        assert_eq!(doocom_trial_end(opened.session(), stays), stays);
+        assert_eq!(is_bold(&mut opened), stays);
+    }
+    assert!(doocom_undo(opened.session()));
+    assert_eq!(is_bold(&mut opened), false);
+}

@@ -12,6 +12,7 @@ use crate::{
     repeated::Whereabouts,
     rows::Rows,
     save_guard::{self, Expect, SaveError},
+    trial::{Held, Trial},
 };
 use doocom_fonts::Fonts;
 use doocom_layout::{Area, Caret, Composing, Layouter, Pages, Spot};
@@ -72,6 +73,8 @@ pub struct Session {
     /// 마지막으로 저장하면서 허락한 손실
     accepted: Losses,
     pub(crate) whereabouts: Whereabouts,
+    /// 모양을 입혀 보는 중이면, 시작할 때 붙든 것
+    pub(crate) trial: Option<Trial>,
 }
 
 /// 글도 칸도 제자리에 있는가. 고른 것의 자리가 그대로 맞는다.
@@ -112,7 +115,8 @@ pub enum Motion {
 }
 
 /// 다음에 넣을 글의 모양
-struct Typing {
+#[derive(Clone)]
+pub struct Typing {
     /// 그 모양이 든 표. 글을 넣기 전에는 문서를 바꾸지 않으므로 따로 들고 있는다.
     styles: Arc<Styles>,
     shape: CharShapeId,
@@ -179,6 +183,7 @@ impl Session {
             touched: vec![],
             accepted: Losses::default(),
             whereabouts: Whereabouts::default(),
+            trial: None,
         }
     }
 
@@ -204,8 +209,15 @@ impl Session {
         self.history.recorded()
     }
 
+    /// 저장하지 않은 것이 있는가. 입혀 보는 중인 모양은 아직 고친 것이 아니다.
     pub fn is_modified(&self) -> bool {
-        self.saved.as_ref() != Some(&self.document)
+        self.saved.as_ref() != Some(self.kept())
+    }
+
+    /// 편집으로 남은 문서. 입혀 보는 중이면 시작할 때의 것이다.
+    pub(crate) fn kept(&self) -> &Document {
+        let held = self.trial.as_ref();
+        held.map_or(&self.document, |own| &own.held.moment.document)
     }
 
     /// 연 파일
@@ -274,6 +286,7 @@ impl Session {
     /// `run`과 같고, 되돌리기가 말할 이름을 부르는 쪽이 준다. 앱의 '진하게'는 엔진에서 '글자 모양'이다.
     pub fn run_named(&mut self, id: &str, params: Value, name: Option<&str>) -> Result<Outcome, CommandError> {
         let command = registry::find(id)?;
+        self.refuse_trying()?;
         self.commit_composing();
         let mut draft = Draft::new(&self.document);
         let caret = apply(command, &mut draft, (&self.document, &[], &self.caret), params)?;
@@ -289,15 +302,9 @@ impl Session {
 
     /// 여러 명령으로 만든 변화를 되돌리기 한 번으로 받아들인다. `name`은 되돌리기가 말할 이름이다.
     pub(crate) fn adopt(&mut self, name: &str, draft: Draft, caret: Position, typed: Option<Typed>) {
-        // 모양이나 칸의 크기만 바꿨으면 고른 것을 그대로 둔다. 굵게 한 뒤 이어서 크기를 바꾸려는 것이 보통이다.
-        let rewrites = !keeps_places(&draft.steps);
         if draft.document != self.document {
             let before = self.moment();
-            self.document = draft.document;
-            if rewrites {
-                self.place_caret(caret);
-            }
-            self.typing = None;
+            self.wear(draft, caret);
             self.history.record(name, before, self.moment(), typed);
             self.touched = vec![];
         } else if self.selection().is_some_and(|own| replaces(&draft, &own)) {
@@ -305,6 +312,65 @@ impl Session {
             self.place_caret(caret);
         }
         self.pages = None;
+    }
+
+    /// 만든 변화를 문서로 삼는다. 기록하지 않는다.
+    pub(crate) fn wear(&mut self, draft: Draft, caret: Position) {
+        // 모양이나 칸의 크기만 바꿨으면 고른 것을 그대로 둔다. 굵게 한 뒤 이어서 크기를 바꾸려는 것이 보통이다.
+        let rewrites = !keeps_places(&draft.steps);
+        self.document = draft.document;
+        if rewrites {
+            self.place_caret(caret);
+        }
+        self.typing = None;
+        self.pages = None;
+    }
+
+    /// `before`부터 지금까지를 되돌리기 한 번으로 남긴다. 문서가 같으면 남기지 않고 거짓을 준다.
+    pub(crate) fn record(&mut self, name: &str, before: Moment) -> bool {
+        if before.document == self.document {
+            return false;
+        }
+        self.history.record(name, before, self.moment(), None);
+        self.touched = vec![];
+        true
+    }
+
+    /// 돌아올 수 있게 지금을 붙든다.
+    pub(crate) fn hold(&self) -> Held {
+        Held {
+            moment: self.moment(),
+            typing: self.typing.clone(),
+            line_end: self.line_end,
+            began: self.began.clone(),
+            column: self.column,
+            whereabouts: self.whereabouts.clone(),
+            pages: self.pages.clone(),
+        }
+    }
+
+    pub(crate) fn put(&mut self, held: Held) {
+        let Moment {
+            document,
+            anchor,
+            caret,
+            picked,
+        } = held.moment;
+        self.document = document;
+        (self.anchor, self.caret, self.picked) = (anchor, caret, picked);
+        (self.typing, self.pages) = (held.typing, held.pages);
+        (self.line_end, self.began, self.column) = (held.line_end, held.began, held.column);
+        self.whereabouts.go_back(held.whereabouts);
+    }
+
+    /// 입혀 보는 동안의 편집은 붙든 문서와 어긋나, 그만둘 때 함께 사라진다. 여는 곳이 막지 못한 것까지 여기서 막는다.
+    pub(crate) fn refuse_trying(&self) -> Result<(), CommandError> {
+        match self.trial {
+            Some(_) => Err(CommandError::Refused(
+                "모양을 입혀 보는 중이다. 먼저 받거나 그만둔다".into(),
+            )),
+            None => Ok(()),
+        }
     }
 
     /// 뒤에 치는 글자를 방금 한 일과 묶지 않는다.
@@ -333,6 +399,7 @@ impl Session {
         if !password.as_ref().is_none_or(typed) {
             return Err(CommandError::Refused("암호는 영문자와 숫자와 기호로 만든다".into()));
         }
+        self.refuse_trying()?;
         self.commit_composing();
         let mut draft = Draft::new(&self.document);
         refuse_distributed(&draft.document)?;
@@ -350,12 +417,18 @@ impl Session {
     // ---- 되돌리기 ----
 
     pub fn undo(&mut self) -> bool {
+        if self.trial.is_some() {
+            return false;
+        }
         self.discard_composing();
         let moment = self.history.undo();
         self.restore(moment)
     }
 
     pub fn redo(&mut self) -> bool {
+        if self.trial.is_some() {
+            return false;
+        }
         self.discard_composing();
         let moment = self.history.redo();
         self.restore(moment)
@@ -381,14 +454,14 @@ impl Session {
 
     /// 방금 되돌리거나 다시 실행해서 바뀐 문단들. 지금 문서의 주소이고, 문단이 사라졌으면 그 자리의 이웃이다. 그 뒤에 문서를 고쳤으면 없다.
     pub fn touched(&self) -> Vec<Address> {
-        let own = self.touched.iter();
+        let own = self.touched.iter().filter(|_| self.trial.is_none());
         own.map(|path| Address::of(&self.document, path)).collect()
     }
 
     /// `touched`의 문단들과 거기 달린 표와 그림이 놓인 네모들. 문서 전체를 바꿨으면 수천이므로, 보고 있는 쪽들(`shown`)에 있으면 그 쪽들의 것만, 없으면 커서가 있는 쪽의 것, 그것도 없으면 처음 나오는 쪽의 것만 준다.
     pub fn touched_areas(&mut self, shown: Range<usize>) -> Vec<Area> {
         let own: HashSet<ParagraphPath> = self.touched.iter().cloned().collect();
-        if own.is_empty() {
+        if own.is_empty() || self.trial.is_some() {
             return vec![];
         }
         let mut found = self.pages().areas_of(&own);
@@ -425,6 +498,7 @@ impl Session {
     ///
     /// 글을 받는 길은 모두 시작할 때 이것을 묻는다. 조합을 받은 뒤에 거절하면 화면에 보이던 글자가 사라진다.
     fn accepts_typing(&self, text: &str) -> Result<(), CommandError> {
+        self.refuse_trying()?;
         refuse_distributed(&self.document)?;
         let blank = || text.chars().all(|own| matches!(own, '\n' | '\r' | '\t' | '\u{2028}'));
         let reason = match &self.picked {
@@ -574,6 +648,7 @@ impl Session {
     }
 
     fn delete_toward(&mut self, motion: Motion, name: Option<&str>) -> Result<(), CommandError> {
+        self.refuse_trying()?;
         self.commit_composing();
         let command = match self.selected() {
             Selected::Object { object } => Some(("object.delete", json!({ "object": object }))),
@@ -745,6 +820,7 @@ impl Session {
         typed: Option<Typed>,
         edit: impl FnOnce(&mut Context<'_>, Position) -> Result<Position, CommandError>,
     ) -> Result<(), CommandError> {
+        self.refuse_trying()?;
         let mut draft = Draft::new(&self.document);
         let typing = self.typing.as_ref().map(|typing| typing.styles.clone());
         let mut caret = self.caret.clone();
@@ -810,6 +886,7 @@ impl Session {
         name: &str,
         edit: impl FnOnce(&mut Context<'_>) -> Result<Position, CommandError>,
     ) -> Result<(), CommandError> {
+        self.refuse_trying()?;
         self.commit_composing();
         let mut draft = Draft::new(&self.document);
         let caret = guarded(&mut draft, (&self.document, &[], &self.caret), edit)?;
@@ -820,7 +897,12 @@ impl Session {
 
     /// 고른 글 없이 글자 모양을 바꾼다. 문서는 그대로고, 커서를 옮기기 전에 이어서 넣는 글이 이 모양을 갖는다. `set`의 꼴은 `char.format`의 `set`과 같다.
     pub fn set_typing_format(&mut self, set: Value) -> Result<(), CommandError> {
+        self.refuse_trying()?;
         self.commit_composing();
+        self.shape_typing(set)
+    }
+
+    pub(crate) fn shape_typing(&mut self, set: Value) -> Result<(), CommandError> {
         let format: CharFormat =
             serde_json::from_value(set).map_err(|error| CommandError::BadParams(error.to_string()))?;
         let (styles, shape) = self.typing_shape();
@@ -1358,6 +1440,8 @@ impl Session {
         expect: Expect<'_>,
         allow_loss: bool,
     ) -> Result<SaveReport, SaveError> {
+        // 보이는 대로 저장한다. 입혀 보던 것을 두면, 저장한 파일에 있는 것을 그만둘 때 되돌리기 기록도 없이 잃는다.
+        self.accept_trial();
         let (bytes, report) = self.to_bytes_as(format)?;
         let lost = Losses::of(&self.document, format, &report.lost);
         let news = lost.beyond(&self.accepted);
