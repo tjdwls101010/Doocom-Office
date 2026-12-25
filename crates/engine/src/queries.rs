@@ -167,7 +167,7 @@ pub struct Copied {
 }
 
 /// 물음의 이름들
-const QUERIES: [&str; 17] = [
+const QUERIES: [&str; 18] = [
     "summary",
     "text",
     "fields",
@@ -185,6 +185,7 @@ const QUERIES: [&str; 17] = [
     "object",
     "cells",
     "export",
+    "running",
 ];
 
 #[derive(Deserialize)]
@@ -206,6 +207,13 @@ struct AskProperties {
 struct AskFind {
     find: Query,
     limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskRunning {
+    page: usize,
+    at: Option<Address>,
 }
 
 #[derive(Deserialize)]
@@ -280,6 +288,10 @@ impl Session {
             }
             "geometry" => json!(self.geometry(read::<AskPage>(params)?.page)),
             "statistics" => json!(self.statistics()),
+            "running" => {
+                let own: AskRunning = read(params)?;
+                json!(self.running_on(own.page, own.at.as_ref()))
+            }
             "copy" => json!(self.copied()),
             "notes" => {
                 let own = |kind| self.note_properties(kind);

@@ -28,7 +28,11 @@ final class DialogController {
         }
     }
 
-    func open() { owner.window?.beginSheet(panel) }
+    func open() {
+        // 만든 뒤에 다른 장을 골랐을 수 있다. 가려진 장의 칸에는 초점을 둘 수 없다.
+        panel.initialFirstResponder = view.firstStop
+        owner.window?.beginSheet(panel)
+    }
 
     func close() {
         owner.window?.endSheet(panel)
@@ -97,6 +101,7 @@ extension DocumentWindowController {
         let own = DialogController(spec, model(for: spec, id), for: self)
         // 지금 쓰는 목록의 탭으로 연다.
         if id == .numbering { own.view.select(Dialogs.listTab(own.view.model)) }
+        if id == .headerFooter, pageView.repeatedKind == .footer { own.view.select(1) }
         dialog = own
         own.open()
     }

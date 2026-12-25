@@ -15,16 +15,14 @@ use crate::{
     },
     queries::kind_of,
     registry::{CommandError, Context},
-    repeated::RepeatedKind,
     session::Session,
     target::bad_object,
 };
 use doocom_model::{
     document::Document,
     frame::Extent,
-    number::PageEdge,
     object::{Object, ShapeKind},
-    paragraph::{Control, Setting},
+    paragraph::Control,
     style::{CharShapeId, Heading, ParaShapeId, Styles},
     table::{Cell, Sides, Table},
 };
@@ -233,14 +231,6 @@ fn object_format(own: &Control) -> Value {
         out["format"] = json(&ObjectFormat::of(frame));
         (out["width"], out["height"]) = (length(frame.width), length(frame.height));
         out["caption"] = frame.caption.map_or(json!("none"), |own| json(&CaptionFormat::of(own)));
-    }
-    if let Some(Setting::HeaderFooter(running)) = &own.setting {
-        // 화면이 이미 있는 머리말을 알아보는 데 쓴다. 이름은 `repeated`의 `kind`와 `page.header`의 `pages`다.
-        let kind = match running.edge {
-            PageEdge::Top => RepeatedKind::Header,
-            PageEdge::Bottom => RepeatedKind::Footer,
-        };
-        out["running"] = json!({ "kind": kind, "pages": crate::format::names::Pages::from(running.pages) });
     }
     if let Some(table) = own.table.as_deref() {
         out["table"] = json!({

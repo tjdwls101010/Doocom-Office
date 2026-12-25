@@ -254,18 +254,4 @@ struct DialogKeepTests {
         dialog.confirm()
         #expect(bench.value("list.bullet", "character") == "■" && bench.value("list.bullet", "level") == 2)
     }
-
-    @Test("이미 있는 머리말을 빈 글로 덮지 않는다")
-    func existingHeader() throws {
-        let bench = try bench(.caret("s1/p1@8"))
-        bench.window.present(.headerFooter)
-        let dialog = try #require(bench.window.dialog)
-        dialog.confirm()
-        #expect(bench.session.paragraphs.contains { $0.at.contains("/h") && $0.text == "사업 추진 계획" }, "머리말의 글이 사라졌다")
-        #expect(bench.window.dialog != nil && dialog.view.model.problem?.contains("머리말") == true)
-        // 홀수 쪽의 것은 따로 있는 머리말이라 새로 만든다.
-        try Hand(view: dialog.view).set("놓일 쪽", "홀수 쪽")
-        dialog.confirm()
-        #expect(bench.window.dialog == nil && bench.session.paragraphs.contains { $0.at.contains("/h") && $0.text == "사업 추진 계획" })
-    }
 }

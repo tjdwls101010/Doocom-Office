@@ -71,11 +71,20 @@ public struct RepeatedText: Decodable, Equatable, Sendable {
     public var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
-/// 문단에 적어 둔 머리말이나 꼬리말
+/// 한 쪽에 쓰이거나 그 쪽의 문단에 달린 머리말이나 꼬리말
 public struct RunningText: Decodable, Equatable, Sendable {
+    /// 이 쪽에 실제로 보이는가. 감추었거나 다른 쪽의 것이면 문단에 달려 있어도 보이지 않는다.
+    public let shown: Bool
     public let kind: RepeatedText.Kind
     /// 놓일 쪽: `every`, `odd`, `even`
     public let pages: String
+    /// 그 개체의 주소. 앞쪽의 문단에 달려 있을 수 있다.
+    public let object: String
+    /// 여기서부터 쓰인다(1부터 센 쪽).
+    public let fromPage: Int
+    /// 글만 바꿔도 잃는 것이 없을 때만 있다. 번호는 `{page}`와 `{pages}`다.
+    public let text: String?
+    public let alignment: String?
 }
 
 /// 고른 곳의 모양

@@ -24,7 +24,7 @@ final class DialogView: Surface {
         for (source, usual) in spec.usual { model.start(source, usual) }
         forms = spec.tabs.map { FormView($0, model: model, fonts: fonts, width: spec.width) }
         super.init(Palette.panel)
-        confirm = PushButton(spec.confirm, isPrimary: true, key: "\r") { [weak self] in self?.onConfirm() }
+        confirm = PushButton(spec.confirmTitle?(model) ?? spec.confirm, isPrimary: true, key: "\r") { [weak self] in self?.onConfirm() }
         cancel = PushButton(spec.cancel, key: "\u{1b}") { [weak self] in self?.onCancel() }
         extras = spec.extras.enumerated().map { index, extra in PushButton(extra.title(model)) { [weak self] in self?.onExtra(index) } }
 
@@ -68,8 +68,8 @@ final class DialogView: Surface {
         model.onMessage = { [weak self] in self?.explain() }
         show(0)
         model.watch { [weak self] in
+            self?.nameButtons()
             self?.linkStops()
-            self?.nameExtras()
         }
         setFrameSize(fittingSize)
     }
@@ -84,6 +84,7 @@ final class DialogView: Surface {
     private func show(_ index: Int) {
         model.tab = index
         for (position, form) in forms.enumerated() { form.isHidden = position != index }
+        nameButtons()
         linkStops()
     }
 
@@ -93,14 +94,20 @@ final class DialogView: Surface {
         for (index, view) in all.enumerated() { view.nextKeyView = all[(index + 1) % all.count] }
     }
 
-    var stops: [NSView] { ([strip].compactMap { $0 } as [NSView]) + form.stops + extras + [cancel, confirm] }
+    var stops: [NSView] { ([strip].compactMap { $0 } as [NSView]) + form.stops + extras.filter { !$0.isHidden } + [cancel, confirm] }
     /// 열자마자 고칠 수 있게 첫 칸에 초점을 둔다.
     var firstStop: NSView { form.stops.first ?? confirm }
 
-    private func nameExtras() {
-        for (button, extra) in zip(extras, spec.extras) where button.title != extra.title(model) {
-            button.title = extra.title(model)
+    private func nameButtons() {
+        func name(_ button: PushButton, _ title: String) {
+            guard button.title != title else { return }
+            button.title = title
             button.invalidateIntrinsicContentSize()
+        }
+        spec.confirmTitle.map { name(confirm, $0(model)) }
+        for (button, extra) in zip(extras, spec.extras) {
+            name(button, extra.title(model))
+            button.isHidden = !extra.isShown(model)
         }
     }
 

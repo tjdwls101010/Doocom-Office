@@ -94,13 +94,8 @@ extension EngineSession {
     /// 그 쪽들에 줄이 놓인 문단. 문서가 길어도 그 쪽들만 보므로, 스크롤을 멈출 때마다 물어도 된다. 고치는 중인 머리말의 문단도 든다.
     public func paragraphs(onPages pages: ClosedRange<Int>) -> [TextParagraph] { ask("text_on", ["pages": [.number(Double(pages.lowerBound)), .number(Double(pages.upperBound))]]) ?? [] }
 
-    /// 이 자리의 본문 문단에 적어 둔 머리말과 꼬리말
-    public func runningTexts(in address: String) -> [RunningText] {
-        let paragraph = address.split(separator: "@")[0].split(separator: "/").prefix(2).joined(separator: "/")
-        var out: [RunningText] = []
-        while let own = (try? ask("object", ["object": .string("\(paragraph)/h\(out.count + 1)")]))?["running"]?.decoded(RunningText.self) { out.append(own) }
-        return out
-    }
+    /// 이 쪽(0부터)에 실제로 쓰이는 머리말과 꼬리말. 앞쪽의 문단에 달린 것도 든다. 본문 문단 `address`에 달렸지만 보이지 않는 것이 뒤에 온다.
+    public func runningTexts(onPage page: Int, at address: String) -> [RunningText] { ask("running", ["page": .number(Double(page)), "at": .string(address)]) ?? [] }
 
     /// 두 주소 사이를 덮는 네모들
     public func areas(from: String, to: String) -> [PagePlace] {

@@ -33,9 +33,11 @@ struct DialogSpec {
         /// 칸의 값에 따라 하는 일이 달라지면 이름도 달라진다.
         let title: @MainActor (FormModel) -> String
         let act: @MainActor (FormModel, DocumentWindowController) throws -> Ending
+        /// 지금 할 수 없는 일이면 단추를 두지 않는다.
+        let isShown: @MainActor (FormModel) -> Bool
 
-        init(title: String, act: @escaping @MainActor (FormModel, DocumentWindowController) throws -> Ending) { self.init(naming: { _ in title }, act: act) }
-        init(naming title: @escaping @MainActor (FormModel) -> String, act: @escaping @MainActor (FormModel, DocumentWindowController) throws -> Ending) { (self.title, self.act) = (title, act) }
+        init(title: String, act: @escaping @MainActor (FormModel, DocumentWindowController) throws -> Ending, isShown: @escaping @MainActor (FormModel) -> Bool = { _ in true }) { self.init(naming: { _ in title }, act: act, isShown: isShown) }
+        init(naming title: @escaping @MainActor (FormModel) -> String, act: @escaping @MainActor (FormModel, DocumentWindowController) throws -> Ending, isShown: @escaping @MainActor (FormModel) -> Bool = { _ in true }) { (self.title, self.act, self.isShown) = (title, act, isShown) }
     }
 
     let title: String
@@ -43,6 +45,8 @@ struct DialogSpec {
     let tabs: [Tab]
     var preview: Preview?
     var confirm = "설정"
+    /// 칸의 값에 따라 확인이 하는 일이 달라지면 이름도 달라진다.
+    var confirmTitle: (@MainActor (FormModel) -> String)?
     /// 이미 한 일이 남는 대화상자는 "닫기"라고 한다.
     var cancel = "취소"
     var extras: [Extra] = []

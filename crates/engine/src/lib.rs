@@ -51,7 +51,7 @@ pub use queries::{
 };
 pub use recovery::Snapshot;
 pub use registry::{CommandError, CommandInfo, Outcome, areas, commands};
-pub use repeated::{RepeatedKind, RepeatedText};
+pub use repeated::{RepeatedKind, RepeatedText, Running};
 pub use report::{Affected, LocatedReport};
 pub use save_guard::SaveError;
 pub use script::{Operation, PageMove, Script, ScriptError, ScriptOutcome};

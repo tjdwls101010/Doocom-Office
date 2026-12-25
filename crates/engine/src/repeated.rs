@@ -1,6 +1,11 @@
 //! 쪽마다 되풀이하는 글(머리말, 꼬리말, 바탕쪽)을 고치기. 본문을 고치는 동안에는 눌러도 들어가지 않고, 들어가 있는 동안에는 눌리고 보이는 것이 그 글뿐이다.
 
-use crate::session::Session;
+use crate::{
+    address::{Address, ObjectAddress},
+    cmd::page::plain_text,
+    format::names::{Alignment, Pages as Shown},
+    session::Session,
+};
 use doocom_layout::{Frame, Page, Pages};
 use doocom_model::{
     number::PageEdge,
@@ -27,6 +32,23 @@ pub struct RepeatedText {
     pub area: Frame,
     /// 커서가 보이는 쪽인가. 같은 글이 다른 쪽에도 보인다.
     pub has_caret: bool,
+}
+
+/// 한 쪽에 쓰이거나 그 쪽의 문단에 달린 머리말이나 꼬리말
+#[derive(Clone, Debug, Serialize)]
+pub struct Running {
+    /// 이 쪽에 실제로 보이는가. 문단에 달려 있어도 감추었거나 다른 쪽의 것이면 보이지 않는다. 거기에 새로 달면 그것을 바꾸게 된다.
+    pub shown: bool,
+    pub kind: RepeatedKind,
+    /// 놓일 쪽. 이름은 `page.header`의 `pages`다.
+    pub pages: Shown,
+    pub object: ObjectAddress,
+    /// 이것을 달아 둔 문단이 놓인 쪽(1부터). 여기서부터 쓰인다.
+    pub from_page: usize,
+    /// 글만 한 문단이고 모양이 하나면 그 글. 번호는 `{page}`와 `{pages}`다. `page.header`에 도로 주어도 잃는 것이 없을 때만 있다.
+    pub text: Option<String>,
+    /// 첫 문단의 정렬
+    pub alignment: Option<Alignment>,
 }
 
 /// 되풀이하는 글을 드나들 때 기억할 것
@@ -174,6 +196,53 @@ impl Session {
         });
         self.move_to(body, false);
         true
+    }
+
+    /// 이 쪽에 실제로 쓰이는 머리말과 꼬리말. 앞쪽의 문단에 달린 것도 찾는다. `at`을 주면 그 본문 문단에 달렸지만 이 쪽에 보이지 않는 것도 뒤에 준다.
+    pub fn running_on(&mut self, page: usize, at: Option<&Address>) -> Vec<Running> {
+        let pages = self.pages().clone();
+        let Some(own) = pages.iter().nth(page) else {
+            return vec![];
+        };
+        let shown = own.repeated().filter_map(|own| Some(own.repeats()?.owner()?.0));
+        let shown: Vec<Position> = shown.collect();
+        let document = self.document();
+        let here = at
+            .and_then(|own| own.resolve(document).ok())
+            .filter(ParagraphPath::is_body);
+        let mut hidden: Vec<Position> = vec![];
+        if let Some((path, paragraph)) = here.and_then(|path| Some((path.clone(), document.paragraph(&path)?))) {
+            let owners = paragraph.controls().map(|(offset, _)| Position {
+                path: path.clone(),
+                offset,
+            });
+            hidden.extend(owners.filter(|own| !shown.contains(own)));
+            // 한 문단에 같은 것이 둘이면 뒤의 것이 쓰인다.
+            hidden.reverse();
+        }
+        let tell = |owner: &Position, is_shown: bool| {
+            let paragraph = document.paragraph(&owner.path)?;
+            let (_, control) = paragraph.controls().find(|(at, _)| *at == owner.offset)?;
+            let Some(Setting::HeaderFooter(own)) = &control.setting else {
+                return None;
+            };
+            let list = ParagraphPath::inside(owner, 0, 0);
+            let shape = document.styles.para_shape(document.paragraph(&list)?.para_shape);
+            Some(Running {
+                shown: is_shown,
+                kind: kind_of(control, 0)?,
+                pages: own.pages.into(),
+                object: ObjectAddress::of(document, owner)?,
+                from_page: self.page_defining(&pages, &list) + 1,
+                // 표의 칸에 달린 것은 `page.header`로 고칠 수 없다.
+                text: plain_text(control).filter(|_| owner.path.is_body()),
+                alignment: shape.map(|own| own.alignment.into()),
+            })
+        };
+        let shown = shown.iter().filter_map(|own| tell(own, true));
+        let mut found: Vec<Running> = shown.chain(hidden.iter().filter_map(|own| tell(own, false))).collect();
+        found.sort_by_key(|own| own.kind != RepeatedKind::Header);
+        found
     }
 
     /// 되풀이하는 글을 고치는 중이면, 그 글이 `page`쪽에서 차지한 자리. 그 쪽에 그 글이 없으면 `None`이다.
