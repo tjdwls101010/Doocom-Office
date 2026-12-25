@@ -266,7 +266,8 @@ fn 결과가_바뀐_곳과_쪽수와_글꼴과_모르는_것을_말한다() {
     let fonts = made["substituted_fonts"].as_array().unwrap();
     assert_eq!(fonts[0]["font"], "함초롬바탕");
     assert!(fonts[0]["drawn_with"].is_string());
-    assert_eq!(made["save"]["lost"], json!([]));
+    // 새 문서에는 견줄 원본이 없다.
+    assert_eq!(made["save"], json!({ "lost": [] }));
     assert!(made["unknown"].to_string().contains("한컴"), "{made}");
     // 칸이 커져 늘어난 쪽도 쪽수에 들어 있다. 용지 하나에 들어가지 않는 글이다.
     let (_, grown) = f.new_document(json!([

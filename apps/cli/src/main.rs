@@ -446,12 +446,16 @@ fn run(
         result.extend(outcome);
     }
     let report = session.located_report(&report, &before);
-    result["save"] = json!({
-        "preserved": report.preserved,
-        "rewritten": output::first(report.rewritten, 20),
-        "removed": report.removed,
-        "lost": report.lost
-    });
+    result["save"] = match file {
+        Some(_) => json!({
+            "preserved": report.preserved,
+            "rewritten": output::first(report.rewritten, 20),
+            "removed": report.removed,
+            "lost": report.lost
+        }),
+        // 새 문서에는 견줄 원본이 없어 모든 문단이 다시 쓴 것으로 나온다.
+        None => json!({ "lost": report.lost }),
+    };
     Ok(result)
 }
 

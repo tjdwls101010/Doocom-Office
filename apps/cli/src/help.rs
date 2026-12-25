@@ -88,7 +88,7 @@ pub fn run() -> String {
 있는 문서에는 rev가 반드시 있어야 한다.
 {EDIT}
 
-결과: saved(저장한 파일), rev(저장한 파일의 새 rev), pages_before와 pages_after(쪽수), changed(바뀐 문단)와 changed_tables(바뀐 표)와 names(이름마다 만든 것)의 저장한 파일에서의 주소, substituted_fonts(이 컴퓨터에 없어 다른 것으로 그린 글꼴), save(원본에서 지킨 것의 수 preserved와, 다시 쓴 것 rewritten, 지운 것 removed, 잃은 것 lost. 셋은 주소 at과 무엇인지 what의 목록이고, removed의 주소는 고치기 전의 것이다), unknown(이 결과로는 알 수 없는 것). 이어서 또 고치려면 새 rev와 저장한 파일에서의 주소를 쓴다.
+결과: saved(저장한 파일), rev(저장한 파일의 새 rev), pages_before와 pages_after(쪽수), changed(바뀐 문단)와 changed_tables(바뀐 표)와 names(이름마다 만든 것)의 저장한 파일에서의 주소, substituted_fonts(이 컴퓨터에 없어 다른 것으로 그린 글꼴), save(원본에서 지킨 것의 수 preserved와, 다시 쓴 것 rewritten, 지운 것 removed, 잃은 것 lost. 셋은 주소 at과 무엇인지 what의 목록이고, removed의 주소는 고치기 전의 것이다. 새 문서에는 lost만 있다), unknown(이 결과로는 알 수 없는 것). 이어서 또 고치려면 새 rev와 저장한 파일에서의 주소를 쓴다.
 
 쓸 수 있는 명령. 앞의 말과 점으로 이어 text.insert처럼 적는다. 하는 일은 doocom commands, 인자의 뜻과 예는 doocom commands text.insert처럼 본다.
 {}",
