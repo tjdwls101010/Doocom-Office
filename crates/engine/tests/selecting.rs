@@ -260,3 +260,138 @@ fn 셀_블록에서_이어_고르면_처음_고른_칸부터다() {
     };
     assert_eq!(String::from(cells), "r2c1:r3c2");
 }
+
+// ---- 고른 개체와 칸에 글을 칠 때 ----
+
+const NOW: Duration = Duration::from_secs(10);
+
+/// 글을 넣는 세 길. macOS의 두벌식은 첫째와 둘째로, 표시로 조합하는 입력기는 셋째로 온다.
+type Typing = fn(&mut Session, &str) -> Result<(), doocom_engine::CommandError>;
+const TYPING: [Typing; 3] = [
+    |session, text| session.type_text(text, NOW),
+    |session, text| session.type_over(0..0, text, NOW),
+    |session, text| session.set_composing(text, NOW),
+];
+
+fn pick_cells(session: &mut Session, cells: &str) {
+    let table = "s1/p4/t1".to_owned().try_into().unwrap();
+    session
+        .select_cells(&table, Some(cells.to_owned().try_into().unwrap()))
+        .unwrap();
+}
+
+#[test]
+fn 고른_개체에_글을_쳐도_개체는_남고_까닭을_말한다() {
+    for typing in TYPING {
+        for text in ["가", " ", "\n"] {
+            let mut session = workshop();
+            let before = session.document().clone();
+            let picture: doocom_engine::ObjectAddress = "s1/p5/o1".to_owned().try_into().unwrap();
+            session.select_object(&picture).unwrap();
+            let told = typing(&mut session, text).unwrap_err().to_string();
+            assert!(told.contains("개체를 고른"), "{told}");
+            session.commit_composing();
+            assert!(*session.document() == before && !session.can_undo(), "{text:?}");
+            assert_eq!(session.selected(), Selected::Object { object: picture });
+        }
+    }
+}
+
+#[test]
+fn 한_칸을_고르고_치면_그_내용을_바꾼다() {
+    let cell = "s1/p4/t1/r2c2/p1";
+    for typing in TYPING {
+        let mut session = workshop();
+        pick_cells(&mut session, "r2c2");
+        typing(&mut session, "1").unwrap();
+        session.commit_composing();
+        // 이어 친 글은 그 뒤에 붙는다.
+        session.type_text("20", NOW).unwrap();
+        let path = address(cell).resolve(session.document()).unwrap();
+        assert_eq!(session.document().paragraph(&path).unwrap().plain_text(), "120");
+        assert_eq!(
+            session.selected(),
+            Selected::Caret {
+                at: address(&format!("{cell}@3"))
+            }
+        );
+        session.undo();
+        while session.can_undo() {
+            session.undo();
+        }
+        assert!(every(&session).contains(&"서울".into()));
+    }
+    // 합친 칸은 두 칸에 걸쳐 있어도 하나다.
+    let mut session = workshop();
+    pick_cells(&mut session, "r1c1");
+    let Selected::Cells { cells, .. } = session.selected() else {
+        panic!()
+    };
+    assert_eq!(String::from(cells), "r1c1:r1c2");
+    session.type_text("7", NOW).unwrap();
+    assert!(every(&session).contains(&"7".into()) && !every(&session).contains(&"이름".into()));
+}
+
+#[test]
+fn 칸의_내용과_같은_글자로_치기_시작해도_잃지_않는다() {
+    for typing in TYPING {
+        let mut session = workshop();
+        pick_cells(&mut session, "r2c2");
+        session.type_text("1", NOW).unwrap();
+        // 내용이 "1"인 칸을 다시 고르고 "120"을 친다. 첫 글자로는 문서가 달라지지 않는다.
+        pick_cells(&mut session, "r2c2");
+        typing(&mut session, "1").unwrap();
+        session.commit_composing();
+        for digit in ["2", "0"] {
+            session.type_text(digit, NOW).unwrap();
+        }
+        assert!(every(&session).contains(&"120".into()), "{:?}", every(&session));
+    }
+}
+
+#[test]
+fn 그림이나_누름틀이_든_칸은_글로_갈아_치우지_않는다() {
+    let table = json!({ "at": "s1/p4/t1/r2c2/p1", "rows": 1, "columns": 1 });
+    let guide = json!({ "at": "s1/p4/t1/r2c2/p1", "guide": "이름", "name": "이름" });
+    for (command, params) in [("table.create", table), ("field.click_here", guide)] {
+        let mut session = workshop();
+        run(&mut session, command, params);
+        let before = session.document().clone();
+        pick_cells(&mut session, "r2c2");
+        let told = session.type_text("홍", NOW).unwrap_err().to_string();
+        assert!(told.contains("글 말고도"), "{command}: {told}");
+        assert!(*session.document() == before);
+    }
+}
+
+#[test]
+fn 문서에_넣을_수_없는_글자만_오면_고른_칸도_그대로다() {
+    let mut session = workshop();
+    pick_cells(&mut session, "r2c2");
+    session.type_text("\u{7}", NOW).unwrap();
+    assert!(every(&session).contains(&"서울".into()) && !session.can_undo());
+    assert!(matches!(session.selected(), Selected::Cells { .. }));
+}
+
+#[test]
+fn 고른_칸에서_줄바꿈과_탭은_내용을_지우지_않고_여러_칸이면_글도_받지_않는다() {
+    for typing in TYPING {
+        for (cells, text) in [
+            ("r2c2", "\n"),
+            ("r2c2", "\t"),
+            ("r2c2", "\u{2028}"),
+            ("r2c1:r2c2", "1"),
+            ("r2c1:r2c2", "\n"),
+        ] {
+            let mut session = workshop();
+            let before = session.document().clone();
+            pick_cells(&mut session, cells);
+            let picked = session.selected();
+            let told = typing(&mut session, text).unwrap_err().to_string();
+            assert!(told.contains("칸을"), "{told}");
+            session.commit_composing();
+            assert!(*session.document() == before && !session.can_undo(), "{cells} {text:?}");
+            assert_eq!(session.selected(), picked);
+        }
+    }
+}

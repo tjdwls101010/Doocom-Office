@@ -76,7 +76,10 @@ extension PageView: @preconcurrency NSTextInputClient {
     }
 
     /// 입력기가 이미 있는 글을 바꾸려 할 때(한자 변환 등) 그 범위를 고른다. 조합 중이면 바꿀 것은 조합 중인 글자뿐이다.
+    ///
+    /// 개체나 칸을 고른 채면 그대로 둔다. 범위로 옮기면 고른 것이 풀려, 막았어야 할 글이 옆에 들어간다.
     private func select(_ range: NSRange) {
+        guard session.context?.selected.kind != .object, session.context?.selected.kind != .cells else { return }
         if isElsewhere(range) { session.selectInParagraph(range) }
     }
 
@@ -127,7 +130,7 @@ extension PageView: @preconcurrency NSTextInputClient {
         // 조합하던 글자를 두고 온 키다. 엔진만 확정하면 입력기는 조합이 이어지는 줄 안다.
         finishComposing()
         switch selector {
-        case #selector(insertNewline(_:)), #selector(insertNewlineIgnoringFieldEditor(_:)): perform { try session.type("\n", at: now) }
+        case #selector(insertNewline(_:)), #selector(insertNewlineIgnoringFieldEditor(_:)): if !enterPicked() { perform { try session.type("\n", at: now) } }
         case #selector(insertLineBreak(_:)): perform { try session.type("\u{2028}", at: now) }
         case #selector(insertTab(_:)): if !moveToCell(forward: true) { perform { try session.type("\t", at: now) } }
         // 표 안에서 ⌥Tab은 탭 글자를 넣는다.
@@ -138,8 +141,8 @@ extension PageView: @preconcurrency NSTextInputClient {
         case #selector(deleteWordBackward(_:)): deleteWord(forward: false)
         case #selector(deleteWordForward(_:)): deleteWord(forward: true)
         case #selector(deleteToBeginningOfLine(_:)):
-            if !session.hasSelection { session.move(.lineStart, extending: true) }
-            if session.hasSelection { perform { try session.delete(forward: false) } }
+            if !hasPicked { session.move(.lineStart, extending: true) }
+            if hasPicked { perform { try session.delete(forward: false) } }
         case #selector(deleteToEndOfLine(_:)): deleteForward { session.move(.lineEnd, extending: true) }
         case #selector(deleteToEndOfParagraph(_:)): deleteForward { session.move(toOffset: session.paragraphText.utf16.count, extending: true) }
         case #selector(cancelOperation(_:)): leaveSelection()
@@ -280,19 +283,41 @@ extension PageView: @preconcurrency NSTextInputClient {
         refresh()
     }
 
+    /// 고른 글이나 칸이나 개체가 있는가. 그러면 어느 지우기 글쇠든 그것만 지운다. 개체를 고른 채 줄이나 낱말로 넓히면 개체는 남고 옆의 글이 지워진다.
+    private var hasPicked: Bool { session.hasSelection || session.context?.isObjectPicked == true }
+
+    /// 고른 글상자나 칸 하나에서 Return을 누르면 그 안의 글의 끝으로 들어간다. 그런 것이 아니면 거짓이다.
+    private func enterPicked() -> Bool {
+        guard let context = session.context, isEditable else { return false }
+        let inside: String? = switch context.selected.kind {
+        case .object: context.object.flatMap { own in own.kind == "text_box" ? session.paragraphs(from: "\(own.object)/p1", limit: 200).last { $0.at.hasPrefix("\(own.object)/p") && !$0.at.dropFirst(own.object.count + 1).contains("/") }?.at : nil }
+        // 처음과 끝의 문단이 한 칸 안이면 고른 칸은 하나다. 합친 칸은 범위로는 여럿이어도 하나다.
+        case .cells: session.place.flatMap { $0.from.split(separator: "/").dropLast() == $0.to.split(separator: "/").dropLast() ? $0.to : nil }
+        case .caret, .text: nil
+        }
+        guard let inside else { return false }
+        isExtending = false
+        do { try session.select(from: inside, to: inside) } catch { return false }
+        session.move(toOffset: session.paragraphText.utf16.count, extending: false)
+        refresh()
+        return true
+    }
+
     func deleteWord(forward: Bool) {
-        if !session.hasSelection { moveWord(forward: forward, extending: true) }
+        if !hasPicked { moveWord(forward: forward, extending: true) }
         perform { try session.delete(forward: forward) }
     }
 
     /// 고른 것이 있으면 그것을, 없으면 `extend`가 고르는 데까지 지운다. 이미 끝이라 고를 것이 없으면 다음 줄을 잇는다.
     private func deleteForward(to extend: () -> Void) {
-        if !session.hasSelection { extend() }
+        if !hasPicked { extend() }
         perform { try session.delete(forward: true) }
     }
 
     /// 커서부터 줄의 끝까지, `whole`이면 줄의 처음부터 지운다.
     func deleteLine(whole: Bool) {
+        // 고른 글의 ⌃Y는 한글처럼 그 줄을 지운다. 개체와 칸은 줄이 아니라 고른 것이다.
+        if let kind = session.context?.selected.kind, kind == .object || kind == .cells { return perform { try session.delete(forward: true) } }
         if whole { session.move(.lineStart, extending: false) }
         session.move(.lineEnd, extending: true)
         guard session.paragraphSelection.length > 0 else { return refresh() }
