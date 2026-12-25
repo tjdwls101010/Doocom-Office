@@ -180,6 +180,28 @@ struct RecoveryTests {
         (restored + [named, unnamed]).forEach { $0.close() }
     }
 
+    /// 되살린 직후에 또 죽으면 AppKit이 같은 파일의 창을 둘 다시 연다. 하나라도 남으면 고치기 전 내용을 되살린 것으로 알고 고치게 된다.
+    @Test("되살리면 같은 파일을 연 옛 창은 모두 닫힌다")
+    func replacesEveryStaleWindow() throws {
+        let document = try open()
+        let url = try #require(document.fileURL)
+        try type("새 ", in: document)
+        #expect(wait { !written().isEmpty })
+        let copies = try afterCrash().leftovers()
+        document.close()
+        let controller = NSDocumentController.shared
+        let stale = try (0..<2).map { _ in try shown(HancomDocument(contentsOf: url, ofType: DocumentController.type)) }
+        stale.forEach(controller.addDocument)
+        let (asking, showing) = (RecoveryOffer.ask, RecoveryOffer.show)
+        defer { (RecoveryOffer.ask, RecoveryOffer.show) = (asking, showing) }
+        RecoveryOffer.show = { _ in }
+        RecoveryOffer.ask = { .restore($0) }
+        let restored = RecoveryOffer.present(copies)
+        #expect(controller.documents.filter { $0.fileURL == url } == restored)
+        #expect(restored.map(first) == ["새 글자 입력 시험"])
+        (restored + stale).forEach { $0.close() }
+    }
+
     @Test("나중에를 고르면 다시 묻고, 버리면 없어진다")
     func answers() throws {
         let document = try open()
