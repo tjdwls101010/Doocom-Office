@@ -444,22 +444,35 @@ fn 열쇠의_이름과_칸의_뜻을_말한다() {
     }
 }
 
-/// "지우고 넣기"는 첫 글자의 모양만 남긴다. 그렇게 권하는 곳에서 그렇다고 말한다.
+/// 도움말이 문단을 고쳐 쓰는 길로 권하는 명령은 섞인 모양을 지킨다. 글을 지우고 넣는 길은 모양을 잃는다고 말한다.
 #[test]
-fn 지우고_넣기가_잃는_것을_말하고_예가_새_문서에서_돈다() {
+fn 문단을_고쳐_쓰는_길이_모양을_지키고_예가_새_문서에서_돈다() {
     let f = Folder::new();
     let (_, help) = f.doocom(&["run", "--help"], "");
-    let line = help
-        .as_str()
-        .unwrap()
-        .lines()
-        .find(|line| line.contains("통째로 바꾸려면"))
-        .unwrap()
-        .to_owned();
+    let help = help.as_str().unwrap().to_owned();
+    let line = help.lines().find(|line| line.contains("고쳐 쓰려면")).unwrap();
     assert!(
-        line.contains("첫 글자의 모양") && line.contains("text.replace"),
+        line.contains("text.rewrite") && line.contains("para.move") && line.contains("모양을 잃는다"),
         "{line}"
     );
+    f.make(
+        "m.hwpx",
+        &json!([
+            { "do": "text.insert", "as": "a", "with": { "at": "s1/p1", "text": "\n예산은 백만 원이다" } },
+            { "do": "text.replace", "with": { "find": { "text": "백만 원" }, "set": { "bold": true } } },
+        ]),
+    );
+    let rewrite = json!([{ "do": "text.rewrite", "with": { "at": "s1/p2", "text": "올해 예산은 이백만 원이다" } }]);
+    let (code, made) = f.change("m.hwpx", &["--in-place"], &rewrite);
+    assert_eq!((code, &made["said"]), (0, &Value::Null), "{made}");
+    let (_, formats) = f.doocom(&["inspect", "m.hwpx", "--part", "formats", "--at", "s1/p2"], "");
+    let runs = formats["paragraphs"][0]["runs"].as_array().unwrap();
+    let bold: Vec<&str> = runs
+        .iter()
+        .filter(|own| own["char"]["bold"] == true)
+        .filter_map(|own| own["text"].as_str())
+        .collect();
+    assert_eq!(bold, ["이백만 원"], "{formats}");
     let (_, own) = f.doocom(&["commands", "style.apply"], "");
     f.make(
         "n.hwpx",

@@ -25,6 +25,8 @@ enum EngineName: String, CaseIterable, Sendable {
     /// 화면이 다른 길로 하는 일이라 부르지 않는 명령과, 그 길
     static let elsewhere: [String: String] = [
         "cell.clear": "셀 블록에서 지우기 키가 비운다", "format.copy": "모양 복사는 다른 문서로도 옮기려고 값을 집어 `char.format`과 `para.format`으로 입힌다",
+        // 사람은 글을 고르고 치거나 끌어다 놓는다. 주소로 부르는 쪽(두컴 AI와 스크립트)은 그럴 수 없어 문단을 통째로 다루는 명령이 따로 있다.
+        "text.rewrite": "문단의 글을 고쳐 친다", "para.delete": "문단을 고르고 지운다", "para.move": "고른 글을 끌거나 오려 붙인다", "table.copy_look": "모양 복사로 칸의 모양을 옮긴다",
     ]
 
     /// 명령이 어디에 하는 일인가. 인자의 이름은 엔진이 정했다.
