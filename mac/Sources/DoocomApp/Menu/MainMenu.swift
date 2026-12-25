@@ -23,7 +23,8 @@ enum MainMenu {
             let menu = NSMenu(title: holder.title)
             fill(menu, with: CommandTable.all.filter { $0.menu.menu == name }, keymap: keymap)
             if name == .file, let open = menu.items.firstIndex(where: { ($0.representedObject as? MenuCommand)?.id == "file.open" }) {
-                menu.insertItem(recentDocuments(), at: open + 1)
+                menu.insertItem(RecentMenu.shared.item(), at: open + 1)
+                menu.delegate = RecentMenu.shared
             }
             holder.submenu = menu
             bar.addItem(holder)
@@ -76,14 +77,40 @@ enum MainMenu {
         }
         return item
     }
+}
 
-    /// AppKit은 이 동작이 든 메뉴를 "최근 항목 열기"로 알아보고 스스로 채운다.
-    private static func recentDocuments() -> NSMenuItem {
-        let holder = NSMenuItem(title: "최근 문서", action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: holder.title)
-        menu.addItem(withTitle: "목록 지우기", action: #selector(NSDocumentController.clearRecentDocuments(_:)), keyEquivalent: "")
-        holder.submenu = menu
+/// 파일 메뉴의 "최근 사용 열기". 어떤 macOS는 열기 바로 아래에 제 것을 스스로 넣는데, 코드로 만든 메뉴에서 늘 그런다는 보장이 없다. 우리 것을 두고 메뉴를 펼 때마다 채우며, 시스템의 것이 있으면 감춘다.
+@MainActor
+final class RecentMenu: NSObject, NSMenuDelegate {
+    static let shared = RecentMenu()
+    var recents: () -> [URL] = { NSDocumentController.shared.recentDocumentURLs }
+
+    fileprivate func item() -> NSMenuItem {
+        let holder = NSMenuItem(title: "최근 사용 열기", action: nil, keyEquivalent: "")
+        holder.submenu = NSMenu(title: holder.title)
+        holder.identifier = Self.name
         return holder
+    }
+
+    private static let name = NSUserInterfaceItemIdentifier("recent")
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard let holder = menu.items.first(where: { $0.identifier == Self.name }), let own = holder.submenu else { return }
+        let clear = #selector(NSDocumentController.clearRecentDocuments(_:))
+        holder.isHidden = menu.items.contains { $0 !== holder && $0.submenu?.items.contains { $0.action == clear } == true }
+        own.removeAllItems()
+        for file in recents() {
+            // 단축키를 누를 때도 불리므로 디스크에 묻지 않는다.
+            let item = own.addItem(withTitle: file.lastPathComponent, action: #selector(open), keyEquivalent: "")
+            (item.target, item.representedObject, item.toolTip) = (self, file, file.path)
+        }
+        if !own.items.isEmpty { own.addItem(.separator()) }
+        own.addItem(withTitle: "메뉴 지우기", action: clear, keyEquivalent: "")
+    }
+
+    @objc private func open(_ sender: NSMenuItem) {
+        guard let file = sender.representedObject as? URL else { return }
+        NSDocumentController.shared.openDocument(withContentsOf: file, display: true) { _, _, error in if let error { NSApp.presentError(error) } }
     }
 }
 
