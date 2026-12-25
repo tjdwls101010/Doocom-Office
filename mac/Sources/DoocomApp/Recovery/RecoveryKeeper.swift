@@ -15,7 +15,7 @@ final class RecoveryKeeper {
     private let timing: Timing
     /// 아직 복구본에 없는 것을 처음 고친 때와 마지막으로 고친 때
     private var pending: (first: Date, last: Date)?
-    /// 조합 중이라 못 쓴 뒤에 다시 볼 때
+    /// 떼어 내지 못한 뒤에 다시 볼 때
     private var retry: Date?
     private var isWaiting = false
     private var isWriting = false
@@ -32,6 +32,9 @@ final class RecoveryKeeper {
         pending = (pending?.first ?? now, now)
         wait()
     }
+
+    /// 파일이 옮겨졌거나 이름이 바뀌었다. 복구본에는 되살려 저장할 자리도 적혀 있다.
+    func moved() { if document?.session?.isModified == true { changed() } }
 
     /// 저장했거나 버리기로 했다.
     func discard() {
@@ -61,11 +64,10 @@ final class RecoveryKeeper {
         guard now >= pending.last.addingTimeInterval(timing.pause) || now >= pending.first.addingTimeInterval(timing.limit) else { return wait() }
         // 되돌려서 저장된 내용과 같아졌으면 되살릴 것이 없다.
         guard session.isModified else { return discard() }
-        // 글자를 조합하는 동안에는 떼어 낼 수 없다. 조금 뒤에 다시 본다.
+        // 배치하지 못하는 문서면 떼어 낼 수 없다. 이어서 고치면 풀릴 수 있어 조금 뒤에 다시 본다.
         guard let snapshot = session.snapshot() else {
             // 한도의 셈은 이어 간다. 처음부터 다시 세면 쉬지 않고 치는 동안 끝없이 밀린다.
             retry = now.addingTimeInterval(min(timing.pause, 0.5))
-            // 조합은 이렇게 오래 이어지지 않는다. 배치가 실패해 떼어 내지 못하는 것이다.
             if now >= pending.first.addingTimeInterval(timing.limit * 3) { warn("문서의 사본을 만들지 못합니다") }
             return wait()
         }

@@ -238,6 +238,39 @@ struct SavingTests {
         document.close()
     }
 
+    /// AppKit에 맡기면 처음 연 이름과 달라졌다며 저장할 때마다 묻는다.
+    @Test(.timeLimit(.minutes(1))) func 다른_이름으로_저장한_뒤의_저장은_묻지_않고_그_파일에_한다() throws {
+        let (document, url) = try open()
+        let other = url.deletingLastPathComponent().appending(path: "다른 이름.hwpx")
+        #expect(save(document, to: other, .saveAsOperation) == nil)
+        for text in ["가", "나"] {
+            try type(text, in: document)
+            document.save(nil)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+            #expect(!document.isDocumentEdited && document.fileURL == other)
+            #expect(try EngineSession(opening: other).paragraphs.contains { $0.text.contains(text) })
+        }
+        // Finder에서 이름을 바꾼 뒤에도 같다.
+        let renamed = url.deletingLastPathComponent().appending(path: "바꾼 이름.hwpx")
+        try FileManager.default.moveItem(at: other, to: renamed)
+        document.fileURL = renamed
+        try type("다", in: document)
+        document.save(nil)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        #expect(!document.isDocumentEdited && !FileManager.default.fileExists(atPath: other.path))
+        document.close()
+    }
+
+    @Test func 가로로_만든_새_문서는_되돌려도_가로고_고치지_않은_문서다() throws {
+        let setup = [EngineOperation("page.setup", ["at": "s1/p1", "set": ["landscape": true]])]
+        let document = try HancomDocument(newDocument: "hwpx", setup: setup)
+        let session = try #require(document.session)
+        #expect(session.pageSize(0).width > session.pageSize(0).height && session.state?.canUndo == false && !session.isModified)
+        session.undo()
+        #expect(session.pageSize(0).width > session.pageSize(0).height)
+        document.close()
+    }
+
     @Test(arguments: [("보고서_v1.2.hwpx", "보고서_v1.2"), ("2026:12:25 회의.hwpx", "2026/12/25 회의"), ("계획.hwpx.hwpx", "계획.hwpx"), ("보고서_v1.2", "보고서_v1.2")]) func 내보낼_이름에서_확장자만_뗀다(file: String, name: String) throws {
         let url = try temporaryFolder().appending(path: file)
         try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: url)

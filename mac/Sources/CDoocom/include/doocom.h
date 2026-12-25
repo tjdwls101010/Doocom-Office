@@ -356,7 +356,7 @@ enum DoocomSaved doocom_export_text(struct DoocomSession *_Nonnull session,
                                     char *_Nullable *_Nullable reason);
 
 /**
- * 지금 문서를 떼어 낸다. 글자를 조합하는 동안에는 null이다. 끝난 뒤에 다시 부른다.
+ * 지금 문서를 떼어 낸다. 조합 중인 글자는 빠지고, 조합은 이어진다. 배치하지 못하는 문서면 null이다.
  */
 struct DoocomSnapshot *_Nullable doocom_snapshot(struct DoocomSession *_Nonnull session);
 
@@ -418,6 +418,11 @@ struct DoocomSession *_Nullable doocom_open(const char *_Nullable path,
  */
 struct DoocomSession *_Nullable doocom_new(const char *_Nullable format,
                                            char *_Nullable *_Nullable error);
+
+/**
+ * 새 문서를 내놓기 전에 한 준비까지를 처음 모습으로 삼는다. 되돌리기의 기록이 비고, 고치지 않은 문서가 된다.
+ */
+void doocom_start_here(struct DoocomSession *_Nonnull session);
 
 /**
  * # Safety

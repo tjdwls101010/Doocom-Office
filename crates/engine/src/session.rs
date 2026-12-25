@@ -205,6 +205,18 @@ impl Session {
         self.layouter.print(&self.document)
     }
 
+    /// 조합 중인 글자를 뺀 배치
+    pub(crate) fn settled_pages(&mut self) -> Pages {
+        self.layouter.layout(&self.document, None)
+    }
+
+    /// 지금을 이 문서의 처음으로 삼는다. 앱이 새 문서를 내놓기 전에 한 준비(가로 용지)를 사람이 되돌리거나, 저장할지 묻게 하지 않는다.
+    pub fn start_here(&mut self) {
+        self.commit_composing();
+        self.history = History::default();
+        self.saved = Some(self.document.clone());
+    }
+
     /// 이미 만들어 둔 배치. 새로 조판하지 않는다.
     pub(crate) fn cached_pages(&self) -> Option<&Pages> {
         self.pages.as_ref()

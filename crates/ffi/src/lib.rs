@@ -30,7 +30,7 @@ pub use query::{
 pub use recovery::{DoocomSnapshot, doocom_recover, doocom_snapshot, doocom_snapshot_free, doocom_snapshot_write};
 pub use session::{
     DoocomSaved, DoocomSession, doocom_abi_version, doocom_brand, doocom_close, doocom_new, doocom_open, doocom_run,
-    doocom_save, doocom_state, doocom_string_free,
+    doocom_save, doocom_start_here, doocom_state, doocom_string_free,
 };
 pub use view::{
     DoocomPlace, DoocomRange, DoocomRect, doocom_caret, doocom_caret_offset, doocom_draw_page, doocom_draw_repeated,

@@ -130,6 +130,12 @@ pub unsafe extern "C" fn doocom_new(format: *const c_char, error: *mut *mut c_ch
     }
 }
 
+/// 새 문서를 내놓기 전에 한 준비까지를 처음 모습으로 삼는다. 되돌리기의 기록이 비고, 고치지 않은 문서가 된다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_start_here(session: &mut DoocomSession) {
+    guard((), || session.session.start_here());
+}
+
 /// # Safety
 /// `session`은 `doocom_open`이나 `doocom_new`가 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
 #[unsafe(no_mangle)]
