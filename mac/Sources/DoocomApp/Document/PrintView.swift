@@ -11,8 +11,12 @@ final class PrintView: NSView {
     /// 인쇄 창에서 고른 배율. 그리는 것은 AppKit이 이만큼 키우거나 줄인다.
     private var scaling: CGFloat = 1
 
-    static func operation(for session: EngineSession, title: String) -> NSPrintOperation {
-        let info = NSPrintInfo()
+    /// `usual`은 이 사람이 쓰는 프린터와 그 설정이다. 종이는 문서의 것에서 시작한다.
+    static func operation(for session: EngineSession, title: String, usual: NSPrintInfo = .shared) -> NSPrintOperation {
+        // 고친 것이 다음 인쇄와 다른 앱에 남지 않게 베껴 쓴다.
+        let info = usual.copy() as? NSPrintInfo ?? NSPrintInfo()
+        // 앞서 다른 문서에 쓴 배율로 시작하면 안 된다.
+        info.scalingFactor = 1
         let view = PrintView(session)
         let size = view.pages.size(0)
         info.paperSize = size
@@ -20,6 +24,8 @@ final class PrintView: NSView {
         (info.topMargin, info.bottomMargin, info.leftMargin, info.rightMargin) = (0, 0, 0, 0)
         let operation = NSPrintOperation(view: view, printInfo: info)
         operation.jobTitle = title
+        // 종이의 크기와 방향과 배율을 인쇄 창에서 고른다. 그리는 쪽은 셋을 모두 따른다.
+        operation.printPanel.options.formUnion([.showsPaperSize, .showsOrientation, .showsScaling])
         return operation
     }
 

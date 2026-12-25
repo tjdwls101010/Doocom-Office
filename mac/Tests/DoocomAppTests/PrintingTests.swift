@@ -72,6 +72,19 @@ struct PrintingTests {
         #expect(CGPoint.zero.applying(PrintView.placing(CGSize(width: 842, height: 595), on: a4)) == CGPoint(x: 595, y: 0))
     }
 
+    @Test("이 사람의 프린터 설정에서 시작하고, 종이의 크기와 방향과 배율을 인쇄 창에서 고른다")
+    func startsFromTheUsualSettings() throws {
+        let usual = NSPrintInfo()
+        usual.dictionary()[NSPrintInfo.AttributeKey.copies] = 3
+        (usual.scalingFactor, usual.paperSize, usual.topMargin) = (0.5, CGSize(width: 420, height: 595), 90)
+        let operation = PrintView.operation(for: session, title: "시험", usual: usual)
+        #expect(operation.printInfo.dictionary()[NSPrintInfo.AttributeKey.copies] as? Int == 3)
+        // 종이와 여백과 배율은 문서의 것이고, 쓰던 설정은 그대로 남는다.
+        #expect(operation.printInfo.scalingFactor == 1 && operation.printInfo.topMargin == 0 && abs(operation.printInfo.paperSize.width - 595.28) < 1)
+        #expect(usual.scalingFactor == 0.5 && usual.topMargin == 90)
+        #expect(operation.printPanel.options.isSuperset(of: [.showsPaperSize, .showsOrientation, .showsScaling, .showsCopies, .showsPageRange, .showsPreview]))
+    }
+
     @Test("인쇄 창에서 고른 쪽만 인쇄한다")
     func range() throws {
         let url = try printed {
