@@ -37,6 +37,7 @@ extension DocumentWindowController {
             workspace.layoutSubtreeIfNeeded()
             workspace.sidebar.open(pane)
             refreshNow()
+        case .moveFocus(let way): if !workspace.moveFocus(way) { say("열려 있는 사이드바나 속성 패널이 없습니다") }
         case .toggleInspector: toggle(\.inspector, isShown: state.panels.inspector, .inspector)
         case .toggleRuler: change { $0.ruler.toggle() }
         case .toggleMarks: change { $0.marks.toggle() }

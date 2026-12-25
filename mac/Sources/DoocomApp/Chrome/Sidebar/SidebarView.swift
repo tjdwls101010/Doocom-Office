@@ -53,6 +53,7 @@ final class SidebarView: Surface {
     private let outline: OutlinePane
     private let pages: PagesPane
     private var state: DocumentState?
+    private weak var source: SidebarSource?
     let find: FindPane
     var pane: Pane { Pane(rawValue: strip.selected) ?? .outline }
 
@@ -60,6 +61,7 @@ final class SidebarView: Surface {
         outline = OutlinePane(source: source)
         pages = PagesPane(source: source, pictures: pictures)
         find = FindPane(source: source)
+        self.source = source
         super.init(Palette.chrome)
         fixed(width: Self.width)
         strip.translatesAutoresizingMaskIntoConstraints = false
@@ -87,15 +89,29 @@ final class SidebarView: Surface {
 
     func select(_ pane: Pane) { strip.select(pane.rawValue) }
 
+    override func layout() {
+        super.layout()
+        FocusOrder.link(self)
+    }
+
+    /// 보이는 장에서 바로 쓸 것에 초점을 둔다.
+    func takeFocus() {
+        FocusOrder.link(self)
+        window?.makeFirstResponder(pane == .find ? find.box.input : (pane == .pages ? pages : outline).table)
+    }
+
+    override func cancelOperation(_ sender: Any?) { source?.returnToDocument() }
+
     /// 그 장을 열고 목록에 초점을 둔다. 개요가 없는 문서에서 빈 개요를 보이지 않고 쪽을 보인다.
     func open(_ pane: Pane) {
         let own = pane == .outline && !outline.hasEntries ? .pages : pane
         select(own)
-        window?.makeFirstResponder((own == .pages ? pages : outline).table)
+        takeFocus()
     }
 
     private func show(_ pane: Pane) {
         (outline.isHidden, pages.isHidden, find.isHidden) = (pane != .outline, pane != .pages, pane != .find)
+        FocusOrder.link(self)
         reload()
     }
 
@@ -185,7 +201,16 @@ class SidebarList: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     @objc private func picked() { if table.clickedRow >= 0 { pick(table.clickedRow) } }
     /// 화살표로 고른 줄로 Return을 눌러 간다.
-    override func keyDown(with event: NSEvent) { if event.keyCode == 0x24, table.selectedRow >= 0 { pick(table.selectedRow) } else { super.keyDown(with: event) } }
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 0x24 where table.selectedRow >= 0: pick(table.selectedRow)
+        // 표는 Tab과 ⎋를 쓰지 않고 넘긴다.
+        case 0x30: event.modifierFlags.contains(.shift) ? window?.selectKeyView(preceding: table) : window?.selectKeyView(following: table)
+        case 0x35: cancelOperation(nil)
+        default: super.keyDown(with: event)
+        }
+    }
+    override func cancelOperation(_ sender: Any?) { superview?.cancelOperation(sender) }
     func numberOfRows(in tableView: NSTableView) -> Int { count }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? { cell(row) }
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { rowHeight(row) }

@@ -77,7 +77,7 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     public override func layout() {
         super.layout()
         let left = label.map { ($0 as NSString).size(withAttributes: [.font: Typeface.label]).width.rounded(.up) + 8 } ?? 5
-        field.frame = CGRect(x: left, y: 4, width: bounds.width - left - 18, height: 16)
+        field.frame = CGRect(x: left, y: 4, width: bounds.width - left - Self.grip, height: 16)
     }
 
     public override func draw(_ dirtyRect: NSRect) {
@@ -94,9 +94,35 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
 
     public override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        guard isEnabled, arrows.contains(point) else { return }
-        if presets.isEmpty { move((point.y < arrows.midY ? 1 : -1) * (event.modifierFlags.contains(.shift) ? Self.leap : 1)) } else { openPresets() }
+        guard isEnabled, point.x >= bounds.maxX - Self.grip else { return }
+        guard presets.isEmpty else { return openPresets() }
+        let step = (point.y < bounds.midY ? 1 : -1) * (event.modifierFlags.contains(.shift) ? Self.leap : 1)
+        held = (step, 0, typed)
+        grow()
     }
+
+    /// 누르고 있는 화살표: 한 번에 가는 걸음, 지금까지 간 걸음, 누르기 전에 고쳐 친 수
+    private var held: (step: Double, steps: Double, from: Double?)?
+
+    /// 누르고 있는 동안 수만 보이고, 놓을 때 한 번 보낸다. 걸음마다 보내면 되돌리기도 걸음마다 눌러야 한다.
+    @objc private func grow() {
+        guard var own = held else { return }
+        let isFirst = own.steps == 0
+        own.steps += own.step
+        held = own
+        if let from = own.from ?? value { write(Measure.text(min(max(from + own.steps * step, range.lowerBound), range.upperBound), unit)) }
+        perform(#selector(grow), with: nil, afterDelay: isFirst ? 0.4 : 0.07, inModes: [.common])
+    }
+
+    public override func mouseUp(with event: NSEvent) {
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(grow), object: nil)
+        guard let own = held else { return }
+        held = nil
+        move(own.steps, from: own.from)
+    }
+
+    /// 화살표를 누를 수 있는 폭. 그림보다 넓게 잡는다.
+    private static let grip: CGFloat = 22
 
     private func openPresets() {
         let menu = NSMenu()
@@ -123,10 +149,15 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         change(value)
     }
 
-    private func move(_ steps: Double) {
+    /// 고쳐 치고 아직 넣지 않은 수
+    private var typed: Double? { field.stringValue == shown ? nil : Measure.parse(field.stringValue, in: unit, em: em) }
+
+    private func move(_ steps: Double) { move(steps, from: typed) }
+
+    /// 고쳐 친 수가 있으면 거기서 센다.
+    private func move(_ steps: Double, from typed: Double?) {
         let by = steps * step
-        // 고쳐 친 수가 있으면 거기서 센다.
-        if field.stringValue != shown, let typed = Measure.parse(field.stringValue, in: unit, em: em) { return set(typed + by) }
+        if let typed { return set(typed + by) }
         if adjust?(by) == true { return }
         set((value ?? usual) + by)
     }

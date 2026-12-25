@@ -11,6 +11,8 @@ extension CommandTable {
         Command("view.outline", "개요", "Outline", ["개요 보기", "제목 목록", "문서 구조"], icon: .symbol("list.bullet.indent"), .at(.view, 2), .screen(.showPane(.outline)), check: { $0.panels.sidebar && $0.pane == .outline ? .on : .off }),
         Command("view.pages", "쪽", "Page Thumbnails", ["쪽 모양 보기", "축소판", "쪽 목록"], icon: .symbol("sidebar.squares.left"), .at(.view, 2), .screen(.showPane(.pages)), check: { $0.panels.sidebar && $0.pane == .pages ? .on : .off }),
         Command("view.inspector", "속성 패널", "Inspector", ["서식 패널", "작업 창"], icon: .symbol("sidebar.right"), .at(.view, 2), .screen(.toggleInspector), keys: [.mac("⌥⌘I")], check: { $0.panels.inspector ? .on : .off }),
+        Command("view.focus.next", "다음 영역으로 이동", "Focus Next Area", ["사이드바로 초점", "속성 패널로 초점", "초점 옮기기"], .at(.view, 2), .screen(.moveFocus(1)), keys: [.mac("⌃⌘]")]),
+        Command("view.focus.previous", "이전 영역으로 이동", "Focus Previous Area", ["초점 옮기기"], .at(.view, 2), .screen(.moveFocus(-1)), keys: [.mac("⌃⌘[")]),
         Command("view.ruler", "눈금자", "Ruler", ["가로 눈금자"], icon: .symbol("ruler"), .at(.view, 2), .screen(.toggleRuler), check: { $0.view.ruler ? .on : .off }),
         Command("view.marks", "조판 부호 보이기", "Show Invisibles", ["문단 부호", "숨은 문자", "빈칸 보기", "쪽 나눔 보기"], icon: .symbol("paragraphsign"), .at(.view, 2), .screen(.toggleMarks), keys: [.mac("⇧⌘I"), .hancom("⌃G C")], check: { $0.view.marks ? .on : .off }),
         Command("view.bare-lines", "투명 선 보이기", "Show Invisible Borders", ["테두리 없는 표", "칸 경계 보기"], icon: .symbol("squareshape.dashed.squareshape"), .at(.view, 2), .screen(.toggleBareLines), keys: [.hancom("⌃G T")], check: { $0.view.bareLines ? .on : .off }),
