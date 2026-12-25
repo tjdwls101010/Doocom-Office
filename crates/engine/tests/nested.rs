@@ -142,9 +142,9 @@ fn 칸과_글상자와_각주의_글을_고친다() {
     assert!(!session.is_modified());
 }
 
-/// 차트는 새 형식과 옛 형식이 갈래로 함께 적혀 있고, 캡션도 갈래마다 있다.
+/// 차트는 새 형식과 옛 형식이 갈래로 함께 적혀 있고, 캡션도 갈래마다 되풀이된다. 문서의 글은 지금의 한글이 고르는 첫 갈래의 것이고, 다른 갈래는 파일에 그대로 남는다.
 #[test]
-fn 차트는_그림으로_세고_갈래마다의_캡션을_따로_부른다() {
+fn 차트는_그림으로_세고_캡션은_첫_갈래의_것을_부른다() {
     let caption = |text: &str| {
         format!(
             r#"<hp:caption><hp:subList><hp:p id="9" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p></hp:subList></hp:caption>"#
@@ -157,13 +157,14 @@ fn 차트는_그림으로_세고_갈래마다의_캡션을_따로_부른다() {
     );
     let mut session = Session::from_bytes(&hwpx(&[(&chart, &[(0, 0)])]), fonts()).unwrap();
     assert_eq!(session.summary().objects.get("embedded"), Some(&1));
-    for (at, changed) in [
-        ("s1/p1/o1/caption/p1", ["", "새!", "옛"]),
-        ("s1/p1/o1/b2/p1", ["", "새!", "옛!"]),
-    ] {
-        assert_eq!(insert(&mut session, at, "!").unwrap().changed, [address(at)]);
-        assert_eq!(every_text(&session), changed);
-    }
+    let at = "s1/p1/o1/caption/p1";
+    assert_eq!(insert(&mut session, at, "!").unwrap().changed, [address(at)]);
+    assert_eq!(every_text(&session), ["", "새!"]);
+    assert!(insert(&mut session, "s1/p1/o1/b2/p1", "!").is_err());
+    let (saved, _) = session.to_bytes().unwrap();
+    let written = section(&saved);
+    assert!(written.contains("새!") && written.contains("옛"), "{written}");
+    assert_eq!(every_text(&Session::from_bytes(&saved, fonts()).unwrap()), ["", "새!"]);
 }
 
 #[test]
