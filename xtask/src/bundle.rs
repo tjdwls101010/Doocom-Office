@@ -2,9 +2,11 @@
 
 use anyhow::{Context, Result, bail};
 use std::{
+    ffi::OsStr,
     fs,
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 const LIBRARY: &str = "target/release/libdoocom_ffi.a";
@@ -195,7 +197,36 @@ pub fn test() -> Result<()> {
     build_library()?;
     let mut args = vec!["--package-path".to_owned(), "mac".into()];
     args.extend(testing_framework()?);
-    swift("test", &args.iter().map(String::as_str).collect::<Vec<_>>())
+    // 시험이 실행 고리를 멈추면 남은 시험을 돌리지 않고도 성공으로 끝난다. 그래서 끝까지 갔다는 줄을 따로 확인한다.
+    let mut child = swift_command("test", &args)?
+        .stderr(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let ended = |stream: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut ended = false;
+            for line in BufReader::new(stream.into_iter().next()?).lines().map_while(Result::ok) {
+                ended |= line.contains("Test run with ");
+                println!("{line}");
+            }
+            Some(ended)
+        })
+    };
+    let streams = [
+        ended(child.stdout.take().map(|own| Box::new(own) as _)),
+        ended(child.stderr.take().map(|own| Box::new(own) as _)),
+    ];
+    let status = child.wait()?;
+    let ended = streams
+        .map(|own| own.join().ok().flatten().unwrap_or(false))
+        .contains(&true);
+    if !status.success() {
+        bail!("시험 실패 ({status})");
+    }
+    if !ended {
+        bail!("시험이 끝까지 돌지 않았다");
+    }
+    Ok(())
 }
 
 /// Xcode 없이 명령줄 도구만 있으면 `swift test`가 그 안의 Testing 틀을 스스로 찾지 못한다. 찾을 곳을 컴파일할 때와 실행할 때 모두 알려 준다.
@@ -224,8 +255,14 @@ fn build_library() -> Result<()> {
 }
 
 fn swift(action: &str, args: &[&str]) -> Result<()> {
+    run(&mut swift_command(action, args)?)
+}
+
+fn swift_command(action: &str, args: &[impl AsRef<OsStr>]) -> Result<Command> {
     let library = fs::canonicalize(LIBRARY).with_context(|| format!("{LIBRARY}가 없다"))?;
-    run(Command::new("swift").arg(action).args(args).env("DOOCOM_LIB", library))
+    let mut command = Command::new("swift");
+    command.arg(action).args(args).env("DOOCOM_LIB", library);
+    Ok(command)
 }
 
 fn run(command: &mut Command) -> Result<()> {

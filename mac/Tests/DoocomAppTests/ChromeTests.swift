@@ -93,7 +93,7 @@ struct ChromeTests {
         let controls = ControlSet(host: bench.window)
         let bold = controls.button("char.bold")
         #expect(bold.state == .off)
-        bold.performClick(nil)
+        bold.press()
         #expect(bench.value("char.format", "set.bold") == true)
         controls.update(bench.window.state)
         let size = try #require(controls.field(.size) as? NumberField)

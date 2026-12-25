@@ -386,7 +386,7 @@ struct DialogTests {
             let (dialog, hand) = try open(.styles, in: bench)
             try prepare(hand)
             let button = try #require(dialog.view.stops.compactMap { $0 as? PushButton }.first { $0.title == title })
-            button.performClick(nil)
+            button.press()
             #expect(bench.window.dialog == nil, "\(title)이 끝나지 않았다")
         }
         try press("추가") { try $0.set("새 스타일의 이름", "큰 제목") }
@@ -413,7 +413,7 @@ struct DialogTests {
         dialog.confirm()
         #expect(bench.value("list.number", "start") == 3 && bench.value("list.number", "levels")?.array?.first == ["format": "^1", "number": "circled_digit"])
         let (again, _) = try open(.numbering, in: bench)
-        try #require(again.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "번호 없애기" }).performClick(nil)
+        try #require(again.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "번호 없애기" }).press()
         #expect(bench.session.formats?.list == "none")
         #expect(bench.session.undo() && bench.session.undo() && bench.value("list.number", "start") == 1)
     }
@@ -424,7 +424,7 @@ struct DialogTests {
         let (dialog, hand) = try open(.replace, in: bench)
         try hand.set("찾을 말", "문서")
         try hand.set("바꿀 말", "글월")
-        func press(_ title: String) throws { try #require(dialog.view.stops.compactMap { $0 as? PushButton }.first { $0.title == title }).performClick(nil) }
+        func press(_ title: String) throws { try #require(dialog.view.stops.compactMap { $0 as? PushButton }.first { $0.title == title }).press() }
         try press("다음 찾기")
         #expect((bench.session.paragraphText as NSString).substring(with: bench.session.paragraphSelection) == "문서")
         try press("바꾸고 다음")

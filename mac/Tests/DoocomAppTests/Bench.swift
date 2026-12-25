@@ -184,7 +184,7 @@ struct Hand {
         } else {
             let own = try #require(find(NSButton.self, name, number), "\(name)이라는 칸이 없다")
             #expect(own.isEnabled, "\(name) 단추가 꺼져 있다")
-            own.performClick(nil)
+            own.press()
         }
     }
 }
