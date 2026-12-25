@@ -237,7 +237,7 @@ impl<'a> Rows<'a> {
     /// 표를 놓은 글뿐이라 빈 줄이 그 표와 겹쳐 있는가. 거기 보이는 것은 표다.
     fn is_seat(&self, page: &'a Page, line: &'a PageLine) -> bool {
         Self::seated(page, line).any(|own| overlap(page, &Row::Table(own), &Row::Line(line)))
-            && self.x_of(line, line.line.start) == self.x_of(line, line.end)
+            && page.edges(line).windows(2).all(|own| own[0] == own[1])
     }
 
     /// 표가 놓인 틀. 표를 놓은 글이 이 쪽에 없으면 표의 처음이 든 틀 가운데 첫 것이다.
@@ -307,7 +307,7 @@ impl<'a> Rows<'a> {
                 };
                 match self.nearest(self.tables_in(page, line).filter(over)) {
                     Some(table) => self.enter(number, table),
-                    None => self.on(line),
+                    None => self.on(page, line),
                 }
             }
         }
@@ -325,9 +325,11 @@ impl<'a> Rows<'a> {
         let (Some(first), Some(last)) = (owners().min(), owners().max()) else {
             return false;
         };
+        let edges = page.edges(line);
+        let x = |offset: usize| edges.get(offset - line.line.start);
         let empty = |from: usize, to: usize| {
             let units = line.paragraph.units().get(from..to).unwrap_or_default();
-            units.iter().all(|unit| *unit == u16::from(b' ')) || self.x_of(line, from) == self.x_of(line, to)
+            units.iter().all(|unit| *unit == u16::from(b' ')) || x(from) == x(to)
         };
         empty(line.line.start, first) && empty(last + 1, line.end)
     }
@@ -363,7 +365,7 @@ impl<'a> Rows<'a> {
         self.page(number)?.objects().iter().find(|own| own.owner == *owner)
     }
 
-    /// 표의 `row`번째 줄에서 가로로 가장 가까운 칸. 좁은 칸에서 글이 넘쳐 나와 있어도 `from`의 너비 안에서 견주고, 경계에 걸치면 `from`과 세로로 이어진 칸이다. 표가 쪽에서 나뉘었으면 옆 쪽에 있을 수 있다.
+    /// 표의 `row`번째 줄에서 가로로 가장 가까운 칸. 좁은 칸에서 글이 넘쳐 나와 있어도 `from`의 너비 안에서 견주고, 경계에 걸치면 `from`과 세로로 이어진 칸이다. 표가 쪽에서 나뉘었으면 다른 쪽에 있을 수 있다.
     fn cell_on(&self, number: usize, owner: &Position, row: u16, from: usize) -> Option<(usize, usize)> {
         let here = self.fragment(number, owner)?;
         let area = here
@@ -374,12 +376,17 @@ impl<'a> Rows<'a> {
         let (left, right) = (f64::from(area.left.0), f64::from((area.left + area.width).0));
         let x = self.x.min(right).max(left);
         let from = table_of(here)?.cells.get(from)?.block();
-        let beside = if self.down {
-            Some(number + 1)
-        } else {
-            number.checked_sub(1)
+        // 옆 칸의 글이 길면 표의 다음 줄은 여러 쪽 뒤에 있다. 표의 조각이 이어지는 데까지 본다.
+        let on = |number: &usize| {
+            if self.down {
+                Some(number + 1)
+            } else {
+                number.checked_sub(1)
+            }
         };
-        [Some(number), beside].into_iter().flatten().find_map(|number| {
+        let mut shown =
+            std::iter::successors(Some(number), on).take_while(|number| self.fragment(*number, owner).is_some());
+        shown.find_map(|number| {
             let table = self.fragment(number, owner)?;
             let cells = &table_of(table)?.cells;
             let holds = |cell: usize| {
@@ -425,14 +432,10 @@ impl<'a> Rows<'a> {
         }
     }
 
-    fn x_of(&self, line: &PageLine, offset: usize) -> f64 {
-        let caret = self.pages.caret(&Self::spot(line, offset));
-        caret.map_or(f64::INFINITY, |caret| caret.x)
-    }
-
     /// 줄에서 가로로 가장 가까운 글자 사이. 같은 자리에 여럿이면 처음 것이다.
-    fn on(&self, line: &PageLine) -> Option<Spot> {
-        let x = |offset: usize| self.x_of(line, offset);
+    fn on(&self, page: &Page, line: &PageLine) -> Option<Spot> {
+        let edges = page.edges(line);
+        let x = |offset: usize| edges.get(offset - line.line.start).copied().unwrap_or(f64::INFINITY);
         // 줄 나눔 글자의 뒤는 다음 줄이다.
         let last = if line.last || line.wraps() {
             line.end
@@ -441,16 +444,8 @@ impl<'a> Rows<'a> {
         };
         // 글자 사이는 왼쪽부터 차례로 놓인다.
         let reaching = |goal: f64| {
-            let (mut low, mut high) = (line.line.start, last);
-            while low < high {
-                let middle = usize::midpoint(low, high);
-                if x(middle) < goal {
-                    low = middle + 1
-                } else {
-                    high = middle
-                }
-            }
-            low
+            let mut offsets = line.line.start..last;
+            offsets.find(|own| x(*own) >= goal).unwrap_or(last)
         };
         let right = reaching(self.x);
         let mut best = right;

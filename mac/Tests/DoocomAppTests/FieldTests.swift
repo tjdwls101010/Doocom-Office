@@ -31,6 +31,17 @@ struct FieldTests {
         return own
     }
 
+    @Test("채우지 않은 누름틀에서도 ⌥→와 ⌥←로 빠져나온다")
+    func wordsThroughGuide() throws {
+        let own = try bench(Self.click)
+        let inside = own.session.caretOffset
+        own.page.doCommand(by: #selector(NSResponder.moveWordRight(_:)))
+        #expect(own.session.place?.to != "s1/p12@\(inside)", "뒤로 나간다")
+        try own.pick(.caret(Self.click))
+        own.page.doCommand(by: #selector(NSResponder.moveWordLeft(_:)))
+        #expect(own.session.place?.to.hasPrefix("s1/p12@") == true && own.session.caretOffset < inside, "앞으로 나간다")
+    }
+
     private func open(_ command: CommandID, in bench: Bench) throws -> (DialogController, Hand) {
         bench.window.perform(command)
         let dialog = try #require(bench.window.dialog, "\(command)이 열리지 않았다")

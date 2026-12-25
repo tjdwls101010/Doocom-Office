@@ -897,9 +897,9 @@ impl Session {
         names.into_iter().filter(|own| !own.is_empty()).cloned().collect()
     }
 
-    /// 쪽 하나(0부터)에 놓인 표의 선과 개체의 네모. 칸 경계 끌기와 그림의 손잡이가 쓴다.
+    /// 쪽 하나(0부터)에 놓인 표의 선과 개체의 네모. 칸 경계 끌기와 그림의 손잡이가 쓴다. 머리말처럼 되풀이하는 글을 고치는 중이면 그 안의 것만이다.
     pub fn geometry(&mut self, page: usize) -> Geometry {
-        let pages = self.pages().clone();
+        let pages = self.active_pages();
         let document = self.document();
         let mut out = Geometry::default();
         let Some(page) = pages.iter().nth(page) else { return out };

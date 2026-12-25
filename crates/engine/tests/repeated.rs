@@ -1,0 +1,212 @@
+//! 쪽마다 되풀이하는 글(머리말, 꼬리말, 바탕쪽)의 안을 고치기. 용지는 12000×14000이고 본문은 (1000, 2000)에서 10000×10000이다. 머리말 영역은 그 위의 1500~2000, 꼬리말 영역은 12000~12500이다.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::*;
+use doocom_engine::{Motion, Session};
+use doocom_model::position::Position;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+fn run(session: &mut Session, id: &str, params: Value) {
+    session
+        .run(id, params.clone())
+        .unwrap_or_else(|error| panic!("{id} {params}: {error}"));
+}
+
+fn put(session: &mut Session, at: &str, extend: bool) {
+    let (path, offset) = at.split_once('@').unwrap();
+    let path = address(path).resolve(session.document()).unwrap();
+    let offset = offset.parse().unwrap();
+    session.move_to(Position { path, offset }, extend);
+}
+
+fn place(session: &Session) -> String {
+    doocom_engine::Address::at(session.document(), session.caret()).to_string()
+}
+
+/// 세 쪽짜리 문서. 머리말 "머리", 꼬리말 "꼬리"가 모든 쪽에 있다.
+fn three_pages() -> Session {
+    let mut session = workshop();
+    run(&mut session, "page.header", json!({ "at": "s1/p1", "text": "머리" }));
+    run(&mut session, "page.footer", json!({ "at": "s1/p1", "text": "꼬리" }));
+    assert_eq!(session.pages().iter().len(), 3);
+    session
+}
+
+/// 바탕쪽에 "바탕"이 있는 문서
+fn with_master() -> Session {
+    let page = format!(
+        r#"<masterPage {HP} id="masterpage0" type="BOTH"><hp:subList><hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>바탕</hp:t></hp:run></hp:p></hp:subList></masterPage>"#
+    );
+    let link = |own: String| {
+        own.replace("</hp:pagePr>", r#"</hp:pagePr><hp:masterPage idRef="masterpage0"/>"#).replace(
+            "</opf:manifest>",
+            r#"<opf:item id="masterpage0" href="Contents/masterpage0.xml" media-type="application/xml"/></opf:manifest>"#,
+        )
+    };
+    let bytes = patched(&workshop_bytes(&[]), link, &[("Contents/masterpage0.xml", &page)]);
+    Session::from_bytes(&bytes, fonts()).unwrap()
+}
+
+/// 이 글이 든 되풀이하는 글의 주소
+fn holding(session: &Session, text: &str) -> String {
+    let mut every = session.document().every_paragraph();
+    let (path, _) = every.find(|(_, own)| own.plain_text() == text).unwrap();
+    doocom_engine::Address::of(session.document(), &path).to_string()
+}
+
+#[test]
+fn 머리말과_꼬리말과_바탕쪽에서도_커서가_보인다() {
+    for (mut session, text, top) in [
+        (three_pages(), "머리", 1500.0..=2000.0),
+        (three_pages(), "꼬리", 12000.0..=12500.0),
+        (with_master(), "바탕", 2000.0..=2000.0),
+    ] {
+        let at = holding(&session, text);
+        put(&mut session, &format!("{at}@0"), false);
+        let start = session.caret_place().expect(text);
+        assert!(start.height > 0.0 && top.contains(&start.top), "{text} {start:?}");
+        assert_eq!(start.x, 1000.0, "{text}");
+        session.move_caret(Motion::Right, false);
+        // 10pt 한글 한 글자의 너비다.
+        assert_eq!(session.caret_place().unwrap().x, 2000.0, "{text}");
+        session.move_caret(Motion::LineEnd, false);
+        assert_eq!(session.caret_place().unwrap().x, 3000.0, "{text}");
+        session.move_caret(Motion::LineStart, false);
+        assert_eq!(place(&session), format!("{at}@0"));
+    }
+}
+
+/// 한 쪽에 보이는 글자들
+fn letters(session: &mut Session, page: usize) -> String {
+    let glyphs = session.pages().iter().nth(page).unwrap().glyphs();
+    glyphs.iter().map(|own| own.character).collect()
+}
+
+#[test]
+fn 두_번_눌러야_들어가고_다른_곳을_누르거나_나오라면_본문이다() {
+    let mut session = three_pages();
+    put(&mut session, "s1/p2@1", false);
+    // 둘째 쪽 머리말의 첫 글자 오른쪽
+    session.move_to_point(1, 1900.0, 1600.0, false);
+    assert!(
+        place(&session).matches('/').count() == 1,
+        "한 번 눌러서는 본문이다: {}",
+        place(&session)
+    );
+    put(&mut session, "s1/p2@1", false);
+    assert!(session.enter_repeated(1, 1900.0, 1600.0));
+    let header = holding(&session, "머리");
+    assert_eq!(place(&session), format!("{header}@1"));
+    assert_eq!(session.caret_place().unwrap().page, 1, "누른 쪽에 보인다");
+    // 들어가 있는 동안에는 한 번 눌러도 그 안에서 옮겨 다니고, 다른 쪽의 같은 머리말로도 간다.
+    session.move_to_point(2, 1100.0, 1600.0, false);
+    assert_eq!(place(&session), format!("{header}@0"));
+    assert_eq!(session.caret_place().unwrap().page, 2);
+    // 나오면 있던 자리로 돌아간다.
+    assert!(session.leave_repeated());
+    assert_eq!(place(&session), "s1/p2@1");
+    assert!(!session.leave_repeated(), "이미 본문이다");
+    // 본문을 누르면 거기로 나온다.
+    assert!(session.enter_repeated(0, 1100.0, 1600.0));
+    session.move_to_point(0, 1100.0, 2200.0, false);
+    assert!(place(&session).starts_with("s1/p1@"), "{}", place(&session));
+    // 머리말의 자리가 아니면 두 번 눌러도 들어가지 않는다.
+    assert!(!session.enter_repeated(0, 1100.0, 5000.0));
+    assert!(session.enter_repeated(0, 1100.0, 12100.0));
+    assert_eq!(place(&session).split('@').next(), Some(&holding(&session, "꼬리")[..]));
+}
+
+#[test]
+fn 바탕쪽은_글을_눌러야_들어가고_본문의_글이_먼저다() {
+    let mut session = with_master();
+    // 바탕쪽의 글은 본문의 첫 줄과 겹쳐 있다. 첫 줄은 14pt 다섯 글자라 8000까지다.
+    assert!(!session.enter_repeated(0, 1500.0, 2500.0), "본문의 글 위다");
+    run(&mut session, "text.delete", json!({ "from": "s1/p1@0", "to": "s1/p1" }));
+    assert!(!session.enter_repeated(0, 8000.0, 2500.0), "바탕쪽의 글이 없는 곳이다");
+    assert!(session.enter_repeated(0, 1900.0, 2500.0));
+    assert_eq!(place(&session), format!("{}@1", holding(&session, "바탕")));
+}
+
+#[test]
+fn 고친_머리말은_모든_쪽에서_바뀌고_커서는_한_쪽에만_있다() {
+    let mut session = three_pages();
+    session.look_at(2);
+    let header = holding(&session, "머리");
+    put(&mut session, &format!("{header}@2"), false);
+    assert_eq!(session.caret_place().unwrap().page, 2, "보던 쪽이다");
+    session.look_at(0);
+    session.type_text("말", Duration::ZERO).unwrap();
+    for page in 0..3 {
+        assert!(letters(&mut session, page).contains("머리말"), "{page}");
+        let own = session.repeated_on(page).unwrap();
+        assert_eq!(own.has_caret, page == 2, "치는 동안 다른 쪽으로 옮겨 가지 않는다");
+        assert_eq!((own.area.left.0, own.area.top.0), (1000, 1500));
+    }
+    // 고른 것도 그 쪽에만 보인다.
+    session.select_all();
+    let range = session.selection().unwrap();
+    let pages = session.active_pages();
+    let areas = pages.areas(&range);
+    assert_eq!(areas.len(), 1);
+    assert_eq!((areas[0].page, areas[0].x, areas[0].width), (2, 1000.0, 3000.0));
+    // 조합 중인 글자도 그 자리에 보인다.
+    session.move_caret(Motion::Right, false);
+    session.set_composing("가", Duration::ZERO).unwrap();
+    assert_eq!(session.caret_place().unwrap().x, 5000.0);
+    assert!(letters(&mut session, 0).contains("머리말가"));
+    assert!(session.undo() && letters(&mut session, 0).contains("머리"));
+}
+
+#[test]
+fn 머리말에서_모두_고르고_지워도_본문은_그대로다() {
+    let mut session = three_pages();
+    let body = texts(&session);
+    let header = holding(&session, "머리");
+    put(&mut session, &format!("{header}@0"), false);
+    session.type_text("앞\n", Duration::ZERO).unwrap();
+    session.move_caret(Motion::DocumentStart, false);
+    assert_eq!(place(&session), format!("{header}@0"));
+    session.move_caret(Motion::DocumentEnd, false);
+    assert_eq!(session.caret().offset, 2);
+    session.select_all();
+    session.delete_backward().unwrap();
+    assert_eq!(texts(&session), body);
+    assert!(!letters(&mut session, 0).contains('앞'));
+    assert!(session.caret_place().unwrap().height > 0.0, "비워도 커서가 보인다");
+}
+
+#[test]
+fn 본문을_고치는_동안_머리말의_줄은_본문의_줄이_아니다() {
+    let mut session = three_pages();
+    let header = holding(&session, "머리");
+    for at in ["s1/p2@1".to_owned(), format!("{header}@1")] {
+        put(&mut session, &at, false);
+        let lines: Vec<_> = session.pages().iter().flat_map(|page| page.lines().to_vec()).collect();
+        assert!(lines.iter().all(|line| !place_of(&session, line).contains("/h")));
+    }
+}
+
+fn place_of(session: &Session, line: &doocom_layout::PageLine) -> String {
+    doocom_engine::Address::of(session.document(), &line.path).to_string()
+}
+
+/// 짝수 쪽에만 있는 머리말
+#[test]
+fn 보던_쪽에_없는_머리말은_가장_가까운_쪽에_커서가_보인다() {
+    let mut session = workshop();
+    run(
+        &mut session,
+        "page.header",
+        json!({ "at": "s1/p1", "text": "짝수", "pages": "even" }),
+    );
+    assert_eq!(session.pages().iter().len(), 3);
+    session.look_at(2);
+    let header = holding(&session, "짝수");
+    put(&mut session, &format!("{header}@0"), false);
+    assert_eq!(session.caret_place().unwrap().page, 1);
+    assert!(session.repeated_on(0).is_none() && session.repeated_on(1).is_some());
+}

@@ -10,7 +10,7 @@ import Testing
 @MainActor
 struct WanderTests {
     private nonisolated static let environment = ProcessInfo.processInfo.environment
-    private nonisolated static let documents: [String] = environment["DOOCOM_WANDER_DOCUMENTS"]?.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) ?? ["", Mixed.name]
+    private nonisolated static let documents: [String] = environment["DOOCOM_WANDER_DOCUMENTS"]?.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) ?? ["", Mixed.name, Mixed.long]
     private nonisolated static let seeds: [UInt64] = {
         let ends = (environment["DOOCOM_WANDER_SEEDS"] ?? "18-19").split(separator: "-").compactMap { UInt64($0) }
         return Array(ends[0]...(ends.last ?? ends[0]))
@@ -44,7 +44,7 @@ extension WanderTests {
     /// 글이 이어지는 묶음(본문, 칸, 각주, 글상자)마다의 첫 문단
     private static func starts(_ session: EngineSession) -> [String] {
         var seen: Set<Substring> = []
-        return session.paragraphs.map(\.at).filter { at in !Walker.isOffScreen(at) && seen.insert(at.prefix(upTo: at.lastIndex(of: "/") ?? at.endIndex)).inserted }
+        return session.paragraphs.map(\.at).filter { at in seen.insert(at.prefix(upTo: at.lastIndex(of: "/") ?? at.endIndex)).inserted }
     }
 
 
@@ -54,6 +54,7 @@ extension WanderTests {
         var faults: [String] = []
         for start in Self.starts(session).prefix(150) {
             try session.select(from: "\(start)@0", to: "\(start)@0")
+            if Walker.isOffScreen(start, in: session) { continue }
             var way = [(session.place!.to, session.caret)]
             for _ in 0..<300 {
                 session.move(.right, extending: false)
@@ -80,6 +81,7 @@ extension WanderTests {
         for start in Self.starts(session).prefix(150) {
             for offset in [0, 7] {
                 try session.select(from: "\(start)@\(offset)", to: "\(start)@\(offset)")
+                if Walker.isOffScreen(start, in: session) { continue }
                 var way = [(session.place!.to, session.caret)]
                 for _ in 0..<40 {
                     session.move(.down, extending: false)
@@ -109,16 +111,36 @@ extension WanderTests {
 @MainActor
 private enum Mixed {
     nonisolated static let name = "뒤섞은 문서"
+    /// 구역 둘, 머리말과 꼬리말, 안쪽 표, 칸에 달린 각주, 쪽을 여럿 걸친 표, 빈 누름틀이 있는 문서
+    nonisolated static let long = "긴 문서"
     static let guide = "이름을 쓰세요"
 
     /// 빈 이름이면 시험용 보고서다.
     static func open(_ document: String) throws -> EngineSession {
-        guard document.isEmpty || document == name else { return try EngineSession(opening: URL(filePath: document)) }
+        guard document.isEmpty || document == name || document == long else { return try EngineSession(opening: URL(filePath: document)) }
         // 만든 일이 되돌리기 기록에 남지 않게 저장했다가 연다.
         let file = try temporaryFolder().appending(path: "a.hwpx")
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        _ = try (document.isEmpty ? Report.make() : make()).save(to: file, allowingLoss: true)
+        _ = try (document.isEmpty ? Report.make() : document == name ? make() : makeLong()).save(to: file, allowingLoss: true)
         return try EngineSession(opening: file)
+    }
+
+    private static func makeLong() throws -> EngineSession {
+        let session = try EngineSession(newDocument: "hwpx")
+        func run(_ name: String, _ params: [String: JSONValue]) throws { try session.run([EngineOperation(name, params)]) }
+        try run("text.insert", ["at": "s1/p1", "text": "첫 구역의 글이다\n바깥 표 앞\n\n이름: 입니다\n긴 표 앞\n\n둘째 구역의 글이다\n끝"])
+        try run("field.click_here", ["at": "s1/p4@4", "guide": .string(guide), "name": "이름"])
+        // 왼쪽 칸은 짧고 오른쪽 칸은 두 쪽을 넘는다.
+        try run("table.create", ["at": "s1/p6", "rows": 3, "columns": 2, "text": [["짧은 칸", ""], ["아래 줄", "둘"], ["마지막", "셋"]]])
+        try run("text.insert", ["at": "s1/p6/t1/r1c2/p1@0", "text": .string((1...130).map { "\($0)째 줄" }.joined(separator: "\n"))])
+        try run("object.format", ["object": "s1/p6/t1", "set": ["as_character": false]])
+        try run("table.create", ["at": "s1/p3", "rows": 2, "columns": 2, "text": [["바깥 하나", "바깥 둘"], ["바깥 셋", "바깥 넷"]]])
+        try run("table.create", ["at": "s1/p3/t1/r1c1/p1", "rows": 2, "columns": 2, "text": [["안 하나", "안 둘"], ["안 셋", "안 넷"]]])
+        try run("note.insert", ["at": "s1/p3/t1/r2c2/p1@2", "kind": "footnote", "text": "칸의 각주"])
+        try run("page.header", ["at": "s1/p1", "text": "되풀이하는 머리말"])
+        try run("page.footer", ["at": "s1/p1", "text": "{page}쪽"])
+        try run("section.split", ["at": "s1/p7"])
+        return session
     }
 
     private static func make() throws -> EngineSession {
@@ -161,12 +183,20 @@ private enum Step {
     /// 보이는 화면 안의 비율
     case click(CGPoint, count: Int, NSEvent.ModifierFlags)
     case drag(CGPoint, CGPoint)
+    /// 글이 있는 곳에서 두 번이나 세 번 누른 채 다른 글까지 끈다. 0과 1 사이의 수로 보이는 쪽의 문단을 고른다.
+    case dragUnits(Double, Double, clicks: Int)
+    /// 보이는 쪽의 머리말이나 꼬리말 자리를 두 번 누른다.
+    case enter(Double, footer: Bool)
     /// 표의 경계나 개체를 잡아 끈다.
     case grip(Double, CGSize)
     /// 개체를 눌러 고른다.
     case pick(Double)
     /// 문서의 다른 문단(표 칸, 머리말, 각주, 글상자)으로 간다.
     case go(Double, Double)
+    /// 빈 누름틀 안에 섰다가 ⌥←→로 나온다.
+    case throughGuide(forward: Bool)
+    /// 모두 고르고, 붙이거나 친다.
+    case replaceAll(paste: Bool)
     case zoom(CGFloat)
     case command(CommandID)
 
@@ -200,11 +230,15 @@ private enum Step {
             return .key(code, typed, modifiers)
         case 66..<72: return .click(spot(), count: 1, Int.random(in: 0..<4, using: &random) == 0 ? .shift : [])
         case 72..<75: return .click(spot(), count: Int.random(in: 2...3, using: &random), [])
-        case 75..<78: return .drag(spot(), spot())
-        case 78..<80: return .grip(Double.random(in: 0..<1, using: &random), CGSize(width: Double.random(in: -30...30, using: &random), height: Double.random(in: -30...30, using: &random)))
-        case 80..<81: return .pick(Double.random(in: 0..<1, using: &random))
-        case 81..<85: return .go(Double.random(in: 0..<1, using: &random), Double.random(in: 0...1, using: &random))
-        case 85..<86: return .zoom([0.5, 1, 1.25, 2].randomElement(using: &random)!)
+        case 75..<76: return .drag(spot(), spot())
+        case 76..<79: return .dragUnits(Double.random(in: 0..<1, using: &random), Double.random(in: 0..<1, using: &random), clicks: Int.random(in: 2...3, using: &random))
+        case 79..<80: return .enter(Double.random(in: 0...1, using: &random), footer: Bool.random(using: &random))
+        case 80..<81: return .grip(Double.random(in: 0..<1, using: &random), CGSize(width: Double.random(in: -30...30, using: &random), height: Double.random(in: -30...30, using: &random)))
+        case 81..<82: return .pick(Double.random(in: 0..<1, using: &random))
+        case 82..<85: return .go(Double.random(in: 0..<1, using: &random), Double.random(in: 0...1, using: &random))
+        case 85..<87: return .throughGuide(forward: Bool.random(using: &random))
+        case 87..<89: return .replaceAll(paste: Bool.random(using: &random))
+        case 89..<90: return .zoom([0.5, 1, 1.25, 2].randomElement(using: &random)!)
         default: return .command(commands.randomElement(using: &random)!)
         }
     }
@@ -272,10 +306,16 @@ private final class Walker: PageViewDelegate {
         case .key(let code, let typed, let modifiers):
             view.finishComposing()
             let row = session.caret
+            let place = session.place
             press(code, typed, modifiers)
+            // ⌥←→가 제자리면 ←→로도 더 갈 데가 없어야 한다.
+            if [0x7B, 0x7C].contains(code), modifiers.contains(.option), !modifiers.contains(.shift), !view.isExtending, session.context?.selected.kind == .caret, let place, place == session.place {
+                session.move(code == 0x7C ? .right : .left, extending: false)
+                if session.place != place { throw Fault(kind: "⌥←→가 갇혔다", detail: place.to) }
+            }
             // 줄의 처음과 끝은 같은 줄이다. 앞줄의 끝과 다음 줄의 처음은 글자 자리가 같아도 다른 곳이다.
             let isEdge = code == 0x73 || code == 0x77 || [0x7B, 0x7C].contains(code) && modifiers.contains(.command)
-            if isEdge, isPlain, !Self.isOffScreen(session.place?.to ?? ""), session.caret.page != row.page || session.caret.rect.minY != row.rect.minY { throw Fault(kind: "줄의 끝으로 갔는데 다른 줄이다", detail: "\(row) → \(session.caret)") }
+            if isEdge, isPlain, !Self.isOffScreen(session.place?.to ?? "", in: session), session.caret.page != row.page || session.caret.rect.minY != row.rect.minY { throw Fault(kind: "줄의 끝으로 갔는데 다른 줄이다", detail: "\(row) → \(session.caret)") }
         case .text(let text): try typing(text) { view.insertText(text, replacementRange: nowhere) }
         case .hangul(let text, let marked): try typing(text) { marked ? compose(text) : replace(text) }
         case .half(let text, let isEnded):
@@ -285,6 +325,26 @@ private final class Walker: PageViewDelegate {
             mouse(.leftMouseDown, inside(at), count, modifiers)
             mouse(.leftMouseUp, inside(at), count, modifiers)
         case .drag(let from, let to): drag(inside(from), inside(to))
+        case .dragUnits(let from, let to, let clicks):
+            let page = view.visiblePages.first ?? 0
+            // 이 쪽에서 글이 보이는 문단들의 첫 글자
+            let shown = session.paragraphs.compactMap { own in session.areas(from: "\(own.at)@0", to: "\(own.at)@1").first { $0.page == page && $0.rect.width > 2 }.map { (own.at, $0) } }
+            guard shown.count > 1, session.repeated(onPage: page) == nil else { return view.finishComposing() }
+            let (start, end) = (shown[Int(from * Double(shown.count))], shown[Int(to * Double(shown.count))])
+            func middle(_ place: PagePlace) -> CGPoint { let own = view.viewRect(place); return CGPoint(x: own.midX, y: own.midY) }
+            let before = session.place
+            drag(middle(start.1), middle(end.1), clicks)
+            // 한 표 안의 두 글을 골랐으면 그 표가 통째로 골라지지 않는다.
+            window.refreshNow()
+            if let table = Self.table(around: start.0, end.0), let place = session.place, place != before, session.hasSelection, !place.from.hasPrefix(table + "/") { throw Fault(kind: "표 안에서 끌었는데 표가 통째로 골라졌다", detail: "\(start.0) → \(end.0): \(place)") }
+        case .enter(let across, let footer):
+            let page = view.visiblePages.first ?? 0
+            guard let paper = session.paper(ofPage: page) else { return }
+            let point = CGPoint(x: paper.left + across * (paper.width - paper.left - paper.right), y: footer ? paper.height - paper.bottom - paper.footer + 4 : paper.top + 4)
+            let own = view.viewRect(PagePlace(page: page, rect: CGRect(origin: point, size: .zero))).origin
+            let wasInside = session.repeated(onPage: page) != nil
+            for count in 1...2 { mouse(.leftMouseDown, own, count, []); mouse(.leftMouseUp, own, count, []) }
+            if !wasInside, let kind = session.repeated(onPage: page)?.kind, kind != (footer ? .footer : .header) { throw Fault(kind: "두 번 누른 곳과 다른 글에 들어갔다", detail: "\(kind)") }
         case .grip(let which, let by):
             let page = view.visiblePages.first ?? 0
             guard let own = session.geometry(ofPage: page) else { return view.finishComposing() }
@@ -311,6 +371,23 @@ private final class Walker: PageViewDelegate {
             let at = "\(own.at)@\(offset < text.length ? text.rangeOfComposedCharacterSequence(at: offset).location : offset)"
             try? session.select(from: at, to: at)
             view.refresh()
+        case .throughGuide(let forward):
+            view.finishComposing()
+            guard let field = session.fields.first(where: { $0.kind == "click_here" && $0.text.isEmpty }) else { return }
+            let parts = field.at.split(separator: "@")
+            let inside = "\(parts[0])@\((Int(parts.last ?? "0") ?? 0) + 1)"
+            try session.select(from: inside, to: inside)
+            view.refresh()
+            let place = session.place
+            press(forward ? 0x7C : 0x7B, forward ? "\u{F703}" : "\u{F702}", [.option, .function, .numericPad])
+            if session.place == place { throw Fault(kind: "⌥←→가 갇혔다", detail: inside) }
+        case .replaceAll(let paste):
+            view.finishComposing()
+            view.selectAll(nil)
+            guard paste else { return try typing("새 글") { view.insertText("새 글", replacementRange: nowhere) } }
+            view.board.clear()
+            view.board.put("붙인 글", .string)
+            try typing("붙인 글") { view.paste(nil) }
         case .zoom(let zoom): view.setZoom(zoom)
         case .command(let id):
             window.refreshNow()
@@ -353,11 +430,17 @@ private final class Walker: PageViewDelegate {
         }
     }
 
-    private func drag(_ from: CGPoint, _ to: CGPoint) {
-        mouse(.leftMouseDown, from, 1, [])
+    private func drag(_ from: CGPoint, _ to: CGPoint, _ clicks: Int = 1) {
+        mouse(.leftMouseDown, from, clicks, [])
         window.refreshNow()
-        for part in [0.3, 0.7, 1] { mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part), 1, []) }
-        mouse(.leftMouseUp, to, 1, [])
+        for part in [0.3, 0.7, 1] { mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part), clicks, []) }
+        mouse(.leftMouseUp, to, clicks, [])
+    }
+
+    /// 두 주소를 함께 품은 가장 안쪽 표
+    private static func table(around a: String, _ b: String) -> String? {
+        let common = zip(a.split(separator: "/"), b.split(separator: "/")).prefix { $0 == $1 }.map(\.0)
+        return common.lastIndex { $0.hasPrefix("t") }.map { common[...$0].joined(separator: "/") }
     }
 
     // MARK: 글자 넣기
@@ -396,8 +479,10 @@ private final class Walker: PageViewDelegate {
         let kind = session.context?.selected.kind
         let isPlain = kind == .caret || kind == .text && isInParagraph
         refusals = []
+        let first = kind == .text ? session.place.map { Self.path($0.from) } : nil
         work()
         guard refusals.isEmpty else { return }
+        if let first, let now = session.place, Self.path(now.to) != first { throw Fault(kind: "고른 것의 처음이 아닌 곳에 들어갔다", detail: "\(first)이어야 하는데 \(now.to)") }
         let (after, now) = (session.paragraphText as NSString, session.paragraphSelection)
         guard now.length == 0 else { throw Fault(kind: "친 뒤에 고른 것이 남았다", detail: "\(now)") }
         let width = text.utf16.count
@@ -409,8 +494,12 @@ private final class Walker: PageViewDelegate {
         guard own(after as String) == own(expected) else { throw Fault(kind: "친 글 말고 다른 것이 바뀌었다", detail: "‘\(expected)’이어야 하는데 ‘\(after)’") }
     }
 
-    /// 성진: 머리말, 꼬리말, 바탕쪽, 표 안의 주석은 `Pages`가 그 줄을 커서에게 주지 않아 화면에 자리가 없다. 조판이 그 줄도 주면 이 예외를 뺀다.
-    static func isOffScreen(_ address: String) -> Bool { ["/h", "/f", "/m"].contains(where: address.contains) || address.contains("/t") && address.contains("/n") }
+    /// 성진: 표 안의 미주는 조판이 아직 놓지 않아 화면에 없다. 조판이 놓으면 이 예외를 뺀다.
+    static func isOffScreen(_ address: String, in session: EngineSession) -> Bool {
+        if address.contains("/t"), address.contains("/n") { return session.caret.rect.height == 0 }
+        // 다른 머리말로 바뀌었거나 감추어 어느 쪽에도 보이지 않는 것
+        return ["/h", "/f", "/m"].contains(where: address.contains) && !(0..<session.pageCount).contains { session.repeated(onPage: $0) != nil }
+    }
 
     /// 커서가 있는 문단의 글만 골랐는가. 표 안의 커서로 표를 통째로 골랐으면 커서의 문단은 고른 글이 아니다.
     private var isInParagraph: Bool {
@@ -425,10 +514,12 @@ private final class Walker: PageViewDelegate {
 
     private func check(_ step: Step, from before: Place?) throws {
         if let own = refusals.first(where: { $0.contains("내부 오류") }) { throw Fault(kind: "엔진 안에서 오류가 났다", detail: own) }
+        // 화면에서 고를 수 있는 것은 모두 고칠 수 있어야 한다.
+        if let own = refusals.first(where: { $0.contains("칸을 넘는") }) { throw Fault(kind: "고를 수 있는데 고칠 수 없다", detail: own) }
         if ProcessInfo.processInfo.environment["DOOCOM_WANDER_REFUSALS"] != nil { refusals.forEach { print("거절: \($0) ← \(step)") } }
         let caret = session.caret
         guard let place = session.place, let context = session.context else { throw Fault(kind: "커서의 자리를 말하지 못한다", detail: "") }
-        if Self.isOffScreen(place.to) { return }
+        if Self.isOffScreen(place.to, in: session) { return }
         guard caret.rect.height > 0, caret.rect.minX.isFinite, view.pageFrames.indices.contains(caret.page) else { throw Fault(kind: "커서를 그릴 네모가 없다", detail: "\(place) \(caret)") }
         let range = session.paragraphSelection
         guard NSMaxRange(range) <= session.paragraphText.utf16.count else { throw Fault(kind: "선택이 문단 밖이다", detail: "\(range)") }

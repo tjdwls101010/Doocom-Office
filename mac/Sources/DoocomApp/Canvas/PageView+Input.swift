@@ -124,6 +124,8 @@ extension PageView: @preconcurrency NSTextInputClient {
     // MARK: 입력기가 쓰지 않은 키
 
     public override func doCommand(by selector: Selector) {
+        // 조합하던 글자를 두고 온 키다. 엔진만 확정하면 입력기는 조합이 이어지는 줄 안다.
+        finishComposing()
         switch selector {
         case #selector(insertNewline(_:)), #selector(insertNewlineIgnoringFieldEditor(_:)): perform { try session.type("\n", at: now) }
         case #selector(insertLineBreak(_:)): perform { try session.type("\u{2028}", at: now) }
@@ -206,7 +208,11 @@ extension PageView: @preconcurrency NSTextInputClient {
     /// 셀 블록이나 고른 개체에서 글로 돌아간다.
     private func leaveSelection() {
         isExtending = false
-        guard let context = session.context, context.selected.kind == .cells || context.selected.kind == .object, let place = session.place else { return }
+        guard let context = session.context, context.selected.kind == .cells || context.selected.kind == .object, let place = session.place else {
+            // 머리말·꼬리말·바탕쪽에서는 본문으로 나온다.
+            if session.leaveRepeated() { refresh() }
+            return
+        }
         try? session.select(from: place.to, to: place.to)
         refresh()
     }
@@ -261,6 +267,8 @@ extension PageView: @preconcurrency NSTextInputClient {
                     if word.location < end { end = forward ? NSMaxRange(word) : word.location }
                 }
                 session.move(toOffset: end, extending: extending)
+                // 채우지 않은 누름틀의 안내문 속에는 서지 않는다. 안내문은 글자 하나로 지나간다.
+                if session.caretOffset == at { session.move(step, extending: extending); break }
                 let passed = (text.string as NSString).substring(with: NSRange(location: min(at, end), length: abs(end - at)))
                 if passed.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) || $0 == "\u{FFFC}" }) { break }
                 if session.caretOffset != at { continue }

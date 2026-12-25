@@ -5,10 +5,16 @@ fn Layouter::layout
 fn Layouter::learn
 fn Layouter::new
 fn Layouter::print
+fn Page::edges
+fn Page::extent
 fn Page::frames
 fn Page::glyphs
+fn Page::is_filled_at
 fn Page::lines
 fn Page::objects
+fn Page::repeated
+fn Page::repeated_text
+fn Page::repeats
 fn Page::scene
 fn Page::setup
 fn Page::top_of
@@ -19,6 +25,8 @@ fn Pages::caret
 fn Pages::hit
 fn Pages::iter
 fn Pages::line_of
+fn Pages::repeated_on
+fn Pages::repeats_near
 fn Pages::settled
 struct Area { page, x, top, width, height }
 struct BackdropMark { image, opacity, mode, outline, area }

@@ -19,15 +19,18 @@ use doocom_model::{
     style::{Alignment, CharShape, CharShapeId, LineKind, Styles},
     table::TextDirection,
 };
-use std::{ops::Range, sync::Arc};
+use std::{
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
 
 /// 조판한 문서. 만들어진 뒤에는 바뀌지 않아서 그리는 스레드가 잠금 없이 읽는다.
 ///
-/// 좌표는 쪽의 왼쪽 위에서 잰 HWPUNIT이고 아래로 커진다.
+/// 좌표는 쪽의 왼쪽 위에서 잰 HWPUNIT이고 아래로 커진다. 커서를 옮길 때마다 복제하므로 쪽들도 파일에 적을 줄도 나누어 갖는다.
 #[derive(Clone)]
 pub struct Pages {
-    pages: Vec<Arc<Page>>,
-    settled: SettledLayout,
+    pages: Arc<Vec<Arc<Page>>>,
+    settled: Arc<SettledLayout>,
 }
 
 pub struct Page {
@@ -41,12 +44,14 @@ pub struct Page {
     vertical: Vec<(usize, TextDirection)>,
     /// 쪽의 배경과 테두리
     ground: Vec<Mark>,
-    running: Vec<Page>,
+    running: Vec<Arc<Page>>,
     /// 본문보다 앞에 그리는 바탕쪽
-    overlays: Vec<Page>,
+    overlays: Vec<Arc<Page>>,
     rules: Vec<Item>,
     styles: Arc<Styles>,
     measure: Measure,
+    /// 줄들의 문단 가운데 문서의 차례로 처음과 마지막인 것의 줄. 처음 물을 때 구한다.
+    span: OnceLock<Option<(usize, usize)>>,
 }
 
 /// 쪽에 놓인 개체 하나. 품은 개체가 안의 개체보다 앞에 온다.
@@ -145,7 +150,10 @@ pub struct Area {
 
 impl Pages {
     pub(crate) fn new(pages: Vec<Arc<Page>>, settled: SettledLayout) -> Self {
-        Pages { pages, settled }
+        Pages {
+            pages: Arc::new(pages),
+            settled: Arc::new(settled),
+        }
     }
 
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &Arc<Page>> {
@@ -161,7 +169,9 @@ impl Pages {
     pub fn line_of(&self, at: &Spot) -> Option<(usize, usize)> {
         let offset = at.position.offset;
         let find = |holds: &dyn Fn(&PageLine) -> bool| {
-            self.pages.iter().enumerate().find_map(|(page, content)| {
+            let shown = self.pages.iter().enumerate();
+            let mut shown = shown.filter(|(_, page)| page.may_hold(&at.position.path));
+            shown.find_map(|(page, content)| {
                 let here = |line: &PageLine| line.path == at.position.path && holds(line);
                 Some((page, content.lines.iter().position(here)?))
             })
@@ -304,7 +314,18 @@ impl Page {
             rules: vec![],
             styles: styles.clone(),
             measure: measure.sharing(),
+            span: OnceLock::new(),
         }
+    }
+
+    /// 이 문단의 줄이 여기 있을 수 있는가. 거짓이면 없다. 긴 문서에서 줄 하나를 찾을 때 쪽마다 모든 줄을 보지 않게 한다.
+    fn may_hold(&self, path: &ParagraphPath) -> bool {
+        let span = self.span.get_or_init(|| {
+            let lines = || self.lines.iter().enumerate();
+            let first = lines().min_by(|a, b| a.1.path.cmp(&b.1.path))?.0;
+            Some((first, lines().max_by(|a, b| a.1.path.cmp(&b.1.path))?.0))
+        });
+        span.is_some_and(|(first, last)| self.lines[first].path <= *path && *path <= self.lines[last].path)
     }
 
     pub(crate) fn with_vertical(mut self, vertical: Vec<(usize, TextDirection)>) -> Self {
@@ -326,8 +347,15 @@ impl Page {
         overlays: Vec<Page>,
         rules: Vec<Item>,
     ) -> Self {
-        (self.ground, self.running, self.overlays, self.rules) = (ground, running, overlays, rules);
+        let shared = |own: Vec<Page>| own.into_iter().map(Arc::new).collect();
+        (self.ground, self.rules) = (ground, rules);
+        (self.running, self.overlays) = (shared(running), shared(overlays));
         self
+    }
+
+    /// 아무것도 놓이지 않은 같은 크기의 쪽
+    pub(crate) fn blank(&self) -> Self {
+        Page::new(self.setup, vec![], vec![], vec![], &self.styles, &self.measure)
     }
 
     pub(crate) fn styles(&self) -> &Styles {
@@ -641,12 +669,12 @@ impl Page {
         self.scene().into_iter().filter_map(glyph).collect()
     }
 
-    /// 쪽마다 되풀이하는 것들. 저마다 줄과 개체를 갖지만 본문이 아니라서 커서가 서지 않는다.
-    pub(crate) fn running(&self) -> &[Page] {
+    /// 쪽마다 되풀이하는 것들. 저마다 줄과 개체를 갖지만 본문이 아니라서, 그 안에 커서를 두려면 `Pages::repeated_on`으로 따로 꺼낸다.
+    pub(crate) fn running(&self) -> &[Arc<Page>] {
         &self.running
     }
 
-    pub(crate) fn overlays(&self) -> &[Page] {
+    pub(crate) fn overlays(&self) -> &[Arc<Page>] {
         &self.overlays
     }
 
@@ -704,8 +732,13 @@ impl Page {
         with_text.min_by(|a, b| away(&self.frames[*a]).total_cmp(&away(&self.frames[*b])).then(b.cmp(a)))
     }
 
+    /// 줄 안의 글자 사이마다의 x. 글자 수보다 하나 많다. 한 줄의 여러 자리를 볼 때는 자리마다 `Pages::caret`을 묻지 않고 이것을 한 번 부른다.
+    pub fn edges(&self, line: &PageLine) -> Vec<f64> {
+        self.boundaries(line, None)
+    }
+
     /// 줄 안의 글자 사이마다의 x. 글자 수보다 하나 많다.
-    fn boundaries(&self, line: &PageLine, cells: Option<&[Cell]>) -> Vec<f64> {
+    pub(crate) fn boundaries(&self, line: &PageLine, cells: Option<&[Cell]>) -> Vec<f64> {
         let mut measure = self.measure.sharing();
         let column = self.frame_of(line).width;
         boundaries(&mut measure, &self.styles, line, cells, column, self.left_of(line))

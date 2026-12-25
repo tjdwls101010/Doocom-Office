@@ -373,8 +373,7 @@ impl Session {
         };
         let Some(next) = next else { return Ok(false) };
         let (start, end) = (start(next), end(next));
-        self.move_to(start, false);
-        self.move_to(end, true);
+        self.select(start, end);
         Ok(true)
     }
 }

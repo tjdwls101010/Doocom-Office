@@ -163,6 +163,25 @@ bool doocom_step_cell(struct DoocomSession *_Nonnull session,
                       bool forward);
 
 /**
+ * 화면에 보이는 쪽을 알린다. 머리말처럼 쪽마다 되풀이하는 글에 들어갈 때 여기서 가장 가까운 쪽에 커서를 보인다.
+ */
+void doocom_look_at(struct DoocomSession *_Nonnull session,
+                    uintptr_t page);
+
+/**
+ * 쪽 위의 한 점을 두 번 눌렀을 때, 거기 머리말·꼬리말·바탕쪽의 글이 있으면 그 안에 커서를 두고 참을 준다. 배포용 문서면 거짓이다.
+ */
+bool doocom_enter_repeated(struct DoocomSession *_Nonnull session,
+                           uintptr_t page,
+                           double x,
+                           double y);
+
+/**
+ * 머리말·꼬리말·바탕쪽에서 본문의 있던 자리로 나온다. 본문에 있었으면 거짓이다.
+ */
+bool doocom_leave_repeated(struct DoocomSession *_Nonnull session);
+
+/**
  * 고른 글 없이 글자 모양을 바꾼다. 커서를 옮기기 전에 이어서 치는 글이 이 모양을 갖는다. `set`은 `char.format`의 `set`과 같은 JSON이다. 성공이면 null, 실패면 이유
  *
  * # Safety
@@ -248,12 +267,13 @@ char *_Nullable doocom_printed_png(struct DoocomPrinted *_Nonnull printed,
 char *_Nullable doocom_commands(void);
 
 /**
- * 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 다섯을 여기서 더한다.
+ * 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 여섯을 여기서 더한다.
  *
  * - `formats`: 고른 곳의 글자·문단 모양, 스타일, 문단 머리(`Session::selected_formats`)
  * - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소
  * - `paper` `{"page"}`: 쪽의 용지와 여백(포인트)
  * - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
+ * - `repeated` `{"page"}`: 머리말·꼬리말·바탕쪽을 고치는 중이면 그 글이 이 쪽에서 차지한 네모 `{"kind", "has_caret", "x", "y", "width", "height"}`(포인트). 본문을 고치는 중이거나 이 쪽에 그 글이 없으면 null이다.
  * - `drawn_font` `{"name", "text", "bold"?}`: 문서의 글꼴 `name`으로 적힌 `text`의 첫 글자를 이 Mac에서 그리는 글꼴. `name`은 PostScript 이름이고, `heavy`면 이미 굵은 글꼴이다. 그릴 글꼴이 없으면 null이다.
  *
  * # Safety
@@ -272,6 +292,18 @@ char *_Nullable doocom_query(struct DoocomSession *_Nonnull session,
 char *_Nullable doocom_select(struct DoocomSession *_Nonnull session,
                               const char *_Nullable from,
                               const char *_Nullable to);
+
+/**
+ * 두 범위(`first`에서 `first_to`, `now`에서 `now_to`)를 함께 덮게 고른다. 낱말이나 문단 단위로 끌 때 쓴다. 커서는 `now`의 바깥쪽 끝에 있다. 성공이면 null, 실패면 이유
+ *
+ * # Safety
+ * 넷 모두 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_select_both(struct DoocomSession *_Nonnull session,
+                                   const char *_Nullable first,
+                                   const char *_Nullable first_to,
+                                   const char *_Nullable now,
+                                   const char *_Nullable now_to);
 
 /**
  * 커서 다음(`backward`면 앞)에서 처음 맞는 곳을 고른다. 끝까지 없으면 처음부터 다시 찾는다. `query`는 `text.replace`의 `find`와 같은 JSON이고, 찾았는지를 `found`에 넣는다. 성공이면 null, 물음이 틀렸으면 이유
@@ -430,6 +462,16 @@ struct DoocomRect doocom_page_size(struct DoocomSession *_Nonnull session, uintp
 void doocom_draw_page(struct DoocomSession *_Nonnull session,
                       uintptr_t page,
                       const void *_Nullable context);
+
+/**
+ * 머리말·꼬리말·바탕쪽을 고치는 중이면, 그 글만 `page`쪽의 제자리에 그린다. 옅게 한 본문 위에 다시 그리는 것이다. 그런 글이 없으면 아무것도 그리지 않는다.
+ *
+ * # Safety
+ * `context`는 살아 있는 `CGContextRef`여야 한다.
+ */
+void doocom_draw_repeated(struct DoocomSession *_Nonnull session,
+                          uintptr_t page,
+                          const void *_Nullable context);
 
 /**
  * 커서를 그릴 자리. 조합 중이면 조합 중인 글자의 뒤다. 폭은 0이다.

@@ -183,12 +183,17 @@ impl Command for AddOutline {
         let at = set_heading(context, &self.from, &self.to, |own| Heading::Outline {
             level: chosen(self.level, own),
         })?;
-        let section = at.path.section();
-        if context.draft.document.sections[section].outline.is_none() {
-            let own = context
-                .draft
-                .with_styles(|styles| styles.intern_numbering(default_numbering()));
-            Arc::make_mut(&mut context.draft.document.sections[section]).outline = Some(own);
+        let first = context
+            .resolve(&self.from, doocom_model::step::Side::After, |_| 0)?
+            .path
+            .section();
+        for section in first..=at.path.section() {
+            if context.draft.document.sections[section].outline.is_none() {
+                let own = context
+                    .draft
+                    .with_styles(|styles| styles.intern_numbering(default_numbering()));
+                Arc::make_mut(&mut context.draft.document.sections[section]).outline = Some(own);
+            }
         }
         Ok(at)
     }

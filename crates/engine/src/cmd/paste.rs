@@ -71,15 +71,21 @@ impl Command for Paste {
         }
         let at = match &self.to {
             Some(to) => {
-                let range = context.range(&self.from, to)?;
-                match range.start < range.end {
-                    true => {
+                let ranges = match context.across_sections(&self.from, to)? {
+                    Some(ranges) => ranges,
+                    None => vec![context.range(&self.from, to)?],
+                };
+                let mut at = ranges[0].start.clone();
+                // 뒤에서부터 지워야 앞의 자리가 그대로고, 처음 자리에 붙는다.
+                for range in ranges.into_iter().rev() {
+                    at = range.start.clone();
+                    if range.start < range.end {
                         super::text::refuse_range(context, &range, true)?;
                         let range = super::text::outside_guides(context, range)?;
-                        context.draft.delete(&range.start, &range.end, true)
+                        at = context.draft.delete(&range.start, &range.end, true);
                     }
-                    false => range.start,
                 }
+                at
             }
             None => context.resolve(&self.from, Side::After, |_| 0)?,
         };
