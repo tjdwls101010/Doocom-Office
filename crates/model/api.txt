@@ -178,6 +178,7 @@ fn step::Step::map_character
 fn step::Step::path
 fn step::map_object_through
 fn step::map_through
+fn stored_layout::SettledLayout::forget
 fn style::BorderFill::is_invisible
 fn style::FromOne::as_slice
 fn style::FromOne::get

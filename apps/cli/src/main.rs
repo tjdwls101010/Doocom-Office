@@ -3,7 +3,7 @@
 mod output;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use doocom_engine::{Address, Password, Script, Session, commands};
+use doocom_engine::{Address, Password, SaveError, Script, Session, commands};
 use doocom_fonts::Fonts;
 use output::Failure;
 use serde_json::{Value, json};
@@ -73,9 +73,9 @@ enum Command {
         #[arg(long)]
         overwrite: bool,
     },
-    /// 문서를 다른 형식의 새 파일로 만든다. 지금은 PDF로만 만든다.
+    /// 문서를 다른 형식의 새 파일로 만든다: hwp, hwpx, pdf, md, txt.
     #[command(
-        after_help = "OUT의 확장자가 형식을 정한다. 글자를 고르고 찾을 수 있는 PDF가 나온다. 암호 문서로 만든 PDF에는 암호가 걸리지 않는다. 배포용 문서는 거절한다."
+        after_help = "OUT의 확장자가 형식을 정한다. 옮기지 못하는 것이 있으면 만들지 않고 무엇인지 알려 준다. 그래도 되면 --allow-loss를 붙인다. md와 txt는 글과 표만 담으므로 글자의 꾸밈은 말없이 빠지고, 그림이나 도형은 옮기지 못하는 것으로 알린다. 암호 문서를 hwp나 hwpx로 바꾸면 같은 암호가 걸리고, pdf·md·txt에는 암호가 걸리지 않는다. 배포용 문서는 거절한다."
     )]
     Convert {
         /// 원본 문서
@@ -87,6 +87,9 @@ enum Command {
         /// OUT이 이미 있어도 덮어쓴다.
         #[arg(long)]
         overwrite: bool,
+        /// 옮기지 못하는 것이 있어도 만든다. 무엇인지는 이 옵션 없이 실행하면 알려 준다.
+        #[arg(long)]
+        allow_loss: bool,
     },
 }
 
@@ -176,7 +179,7 @@ impl Secret {
 #[derive(clap::Args)]
 #[group(required = true, multiple = false)]
 struct Target {
-    /// 결과를 저장할 새 파일. 형식은 원본과 같다.
+    /// 결과를 저장할 새 파일. 확장자가 hwp나 hwpx면 그 형식으로 쓴다.
     #[arg(long)]
     out: Option<PathBuf>,
     /// 원본에 저장한다.
@@ -250,7 +253,8 @@ fn main() -> ExitCode {
             output,
             secret,
             overwrite,
-        } => convert(&input, &output, &secret, overwrite),
+            allow_loss,
+        } => convert(&input, &output, &secret, overwrite, allow_loss),
     })
 }
 
@@ -338,10 +342,7 @@ fn run(
             "스크립트의 꼴이 틀렸다: {error}. 꼴과 예는 `doocom run --help`에 있다"
         ))
     })?;
-    if let Some(out) = &target.out
-        && let (Ok(a), Ok(b)) = (out.canonicalize(), file.canonicalize())
-        && a == b
-    {
+    if target.out.as_ref().is_some_and(|out| is_same_file(out, file)) {
         return Err(Failure::refused(
             "--out이 원본과 같은 파일이다. 원본에 저장하려면 --in-place를 쓴다".into(),
         ));
@@ -394,20 +395,57 @@ fn render(
     Ok(json!({ "pages": session.pages().iter().len(), "rendered": made }))
 }
 
-#[cfg(target_os = "macos")]
-fn convert(input: &std::path::Path, out: &std::path::Path, secret: &Secret, overwrite: bool) -> Result<Value, Failure> {
+fn convert(
+    input: &std::path::Path,
+    out: &std::path::Path,
+    secret: &Secret,
+    overwrite: bool,
+    allow_loss: bool,
+) -> Result<Value, Failure> {
     let extension = out.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-    if extension != "pdf" {
+    if !["hwp", "hwpx", "pdf", "md", "txt"].contains(&&extension[..]) {
         return Err(Failure::usage(format!(
-            "{}의 형식으로는 만들지 못한다. 지금 쓸 수 있는 확장자: .pdf",
+            "{}의 형식으로는 만들지 못한다. 쓸 수 있는 확장자: .hwp, .hwpx, .pdf, .md, .txt",
             out.display()
         )));
     }
+    if is_same_file(input, out) {
+        return Err(Failure::refused(
+            "만들 파일이 원본과 같은 파일이다. 다른 이름을 준다".into(),
+        ));
+    }
     let mut session = open(input, secret)?;
-    session
-        .export_pdf(out, overwrite)
-        .map_err(|error| Failure::export(&error))?;
-    Ok(json!({ "saved": out, "pages": session.pages().iter().len() }))
+    let refused = |error: SaveError| Failure::save(&error);
+    let mut result = json!({ "saved": out });
+    match &extension[..] {
+        "hwp" | "hwpx" => {
+            let report = session.save_as(out, overwrite, allow_loss).map_err(refused)?;
+            result["lost"] = json!(report.lost);
+            result["rev"] = json!(session.revision());
+        }
+        "pdf" => {
+            export_pdf(&mut session, out, overwrite)?;
+            result["pages"] = json!(session.pages().iter().len());
+        }
+        text => {
+            let left_out = session.export_text(out, text == "md", overwrite, allow_loss);
+            result["lost"] = json!(left_out.map_err(refused)?);
+        }
+    }
+    if session.document().protection.password().is_some() && !extension.starts_with("hwp") {
+        result["note"] = json!("원본에는 암호가 걸려 있지만 이 파일에는 암호가 없다");
+    }
+    Ok(result)
+}
+
+fn is_same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+#[cfg(target_os = "macos")]
+fn export_pdf(session: &mut Session, out: &std::path::Path, overwrite: bool) -> Result<(), Failure> {
+    let made = session.export_pdf(out, overwrite);
+    made.map_err(|error| Failure::export(&error))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -423,6 +461,6 @@ fn render(
 }
 
 #[cfg(not(target_os = "macos"))]
-fn convert(_: &std::path::Path, _: &std::path::Path, _: &Secret, _: bool) -> Result<Value, Failure> {
+fn export_pdf(_: &mut Session, _: &std::path::Path, _: bool) -> Result<(), Failure> {
     Err(Failure::run("PDF를 만드는 일은 macOS에서만 한다".into()))
 }

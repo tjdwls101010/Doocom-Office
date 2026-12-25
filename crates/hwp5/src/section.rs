@@ -585,8 +585,7 @@ fn with_definition<'a>(
         first.insert_inline(0, Inline::Control(Arc::new(new_definition())), Some(shape));
         (first.breaks.section, first.breaks.columns) = (true, true);
     }
-    // 글자의 자리가 밀렸다. 한글은 줄 배치가 없는 문단을 다시 조판한다.
-    settled.lines.remove(&path(0));
+    settled.forget(&path(0));
     let at = Position {
         path: path(0),
         offset: 0,
