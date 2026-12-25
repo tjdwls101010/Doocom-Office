@@ -466,6 +466,70 @@ struct ChromeTests {
         }
     }
 
+    @Test("보기 메뉴의 개요와 쪽은 그 장을 열고 목록에 초점을 두며, 화살표를 움직이면 본문이 따라온다. 개요가 없으면 쪽이다")
+    func sidebarFromMenu() throws {
+        let bench = try Bench.report(.caret("s1/p1@0"))
+        bench.window.setOptions(ViewOptions(sidebar: false))
+        bench.resize(CGSize(width: 1240, height: 760))
+        bench.window.perform("view.outline")
+        let sidebar = bench.window.workspace.sidebar
+        let list = try #require(bench.window.window?.firstResponder as? NSTableView)
+        #expect(bench.window.options.sidebar && sidebar.pane == .outline && CommandTable["view.outline"].check?(bench.window.state) == .on)
+        let before = try #require(bench.session.place?.to)
+        list.selectRowIndexes([1], byExtendingSelection: false)
+        #expect(bench.session.place?.to != before && bench.window.window?.firstResponder === list, "초점은 목록에 남는다")
+        // 커서를 옮겨 목록이 따라온 것은 본문을 다시 옮기지 않는다.
+        try bench.pick(.caret("s1/p5@3"))
+        #expect(bench.session.place?.to == "s1/p5@3")
+        bench.window.perform("view.pages")
+        #expect(sidebar.pane == .pages && CommandTable["view.pages"].check?(bench.window.state) == .on)
+        let plain = Bench(try EngineSession(newDocument: "hwpx"))
+        plain.resize(CGSize(width: 1240, height: 760))
+        plain.window.perform("view.outline")
+        #expect(plain.window.workspace.sidebar.pane == .pages)
+    }
+
+    @Test("상태줄의 쪽을 누르면 찾아가기, 글자 수를 누르면 문서 정보다. 벗어나서 놓으면 그만둔다")
+    func statusBarPresses() throws {
+        let bench = try Bench.report()
+        bench.resize(CGSize(width: 1240, height: 760))
+        let status = bench.window.workspace.status
+        func press(_ x: CGFloat, release: CGFloat? = nil) throws {
+            for (type, at) in [(NSEvent.EventType.leftMouseDown, x), (.leftMouseUp, release ?? x)] {
+                let event = try #require(NSEvent.mouseEvent(with: type, location: status.convert(CGPoint(x: at, y: 13), to: nil), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                if type == .leftMouseDown { status.mouseDown(with: event) } else { status.mouseUp(with: event) }
+            }
+        }
+        try press(20, release: 700)
+        #expect(bench.window.dialog == nil)
+        try press(20)
+        #expect(bench.window.dialog?.view.spec.title == CommandTable["edit.go-to"].name)
+        bench.window.dialog?.close()
+        let parts = try #require(status.accessibilityChildren()).compactMap { $0 as? NSAccessibilityElement }
+        #expect(parts.compactMap { $0.accessibilityLabel() } == ["\(status.text(.page)), 다른 쪽으로 가기", "\(status.text(.characters)), 문서 정보와 통계 보기"])
+        #expect(parts[1].accessibilityPerformPress() && bench.window.dialog?.view.spec.title == "문서 정보")
+        bench.window.dialog?.close()
+    }
+
+    @Test("앱과 윈도우 메뉴는 시스템의 말이고 서비스가 제자리에 있다. 서비스에 고른 글을 주고 돌려받은 글로 바꾼다")
+    func systemMenus() throws {
+        let bar = MainMenu.make(appName: Brand.current.name, keymap: Keymap())
+        let titles = { (index: Int) in bar.items[index].submenu?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? [] }
+        let name = Brand.current.name
+        #expect(titles(0) == ["\(name)에 관하여", "-", "설정…", "-", "서비스", "-", "\(name) 가리기", "기타 가리기", "모두 보기", "-", "\(name) 종료"])
+        #expect(bar.items.first { $0.title == "윈도우" }?.submenu?.items.contains { $0.title == "모두 앞으로 가져오기" } == true)
+        let bench = try Bench.report(.text(Report.body, 0, 2))
+        #expect(bench.page.validRequestor(forSendType: .string, returnType: .string) as? PageView === bench.page)
+        let board = NSPasteboard.withUniqueName()
+        #expect(bench.page.writeSelection(to: board, types: [.string]) && board.string(forType: .string) == "우리")
+        board.clearContents()
+        board.setString("너희", forType: .string)
+        #expect(bench.page.readSelection(from: board) && bench.session.paragraphs.contains { $0.text.contains("너희 기관") })
+        #expect(bench.session.undo())
+        try bench.pick(.caret("s1/p3@0"))
+        #expect(!(bench.page.validRequestor(forSendType: .string, returnType: nil) is PageView))
+    }
+
     @Test("개요와 쪽 목록은 문서의 것을 보이고 누르면 그리로 간다")
     func sidebar() throws {
         let bench = try Bench.report()

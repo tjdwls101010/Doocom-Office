@@ -32,6 +32,11 @@ extension DocumentWindowController {
         case .toggleRibbon: change { $0.ribbonOpen.toggle() }
         case .setLayout(let layout): change { $0.layout = layout }
         case .toggleSidebar: toggle(\.sidebar, isShown: state.panels.sidebar, .sidebar)
+        case .showPane(let pane):
+            change { ($0.sidebar, $0.favored) = (true, .sidebar) }
+            workspace.layoutSubtreeIfNeeded()
+            workspace.sidebar.open(pane)
+            refreshNow()
         case .toggleInspector: toggle(\.inspector, isShown: state.panels.inspector, .inspector)
         case .toggleRuler: change { $0.ruler.toggle() }
         case .toggleMarks: change { $0.marks.toggle() }

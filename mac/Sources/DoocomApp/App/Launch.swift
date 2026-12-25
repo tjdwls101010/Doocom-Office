@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.activate()
+        NSApp.registerServicesMenuSendTypes([.string, .html], returnTypes: [.string, .html])
         // 앱이 갑자기 끝난 뒤에는 AppKit도 열려 있던 문서를 다시 연다. 그 뒤에 물어야 같은 문서가 두 번 열리지 않는다.
         perform(#selector(offerRecovery), with: nil, afterDelay: 0)
     }

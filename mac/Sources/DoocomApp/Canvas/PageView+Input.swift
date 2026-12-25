@@ -390,6 +390,28 @@ extension PageView: @preconcurrency NSTextInputClient {
 
     @objc func paste(_ sender: Any?) { paste(.keep) }
 
+    // MARK: 서비스 메뉴. 고른 글을 다른 앱에 주고, 돌려받은 글로 바꾼다.
+
+    public override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {
+        let texts: [NSPasteboard.PasteboardType] = [.string, .html]
+        let canSend = sendType.map { texts.contains($0) && session.hasSelection } ?? true
+        let canTake = returnType.map { texts.contains($0) && delegate?.pageView(self, allows: "edit.paste") == true } ?? true
+        return canSend && canTake && (sendType ?? returnType) != nil ? self : super.validRequestor(forSendType: sendType, returnType: returnType)
+    }
+
+    @objc func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        finishComposing()
+        guard let content = session.clipboard else { return false }
+        ClipboardBridge.write(content, to: board)
+        return true
+    }
+
+    @objc func readSelection(from board: NSPasteboard) -> Bool {
+        guard let call = ClipboardBridge.call(KeptBoard(board), look: .match) else { return false }
+        delegate?.pageView(self, run: call)
+        return true
+    }
+
     @objc func pasteAsPlainText(_ sender: Any?) { paste(.text) }
 
     func paste(_ look: ClipboardBridge.Look) {
