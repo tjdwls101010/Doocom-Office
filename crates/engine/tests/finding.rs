@@ -340,3 +340,29 @@ fn 찾은_범위의_양끝에_숨은_컨트롤을_넣지_않는다() {
     // SectionStart(0), Columns(1), Hidden(2), '가'(3)
     assert_eq!(found(&mut session, json!({ "char": { "bold": true } })), ["s1/p1@3-4"]);
 }
+
+/// 범위를 주면 그 안에서부터 찾는다. 문단 처음부터 찾아 거르면, 이어진 빈칸의 가운데처럼 앞에서부터 센 것과 어긋나는 자리를 놓친다.
+#[test]
+fn 범위를_준_바꾸기는_범위_안에서_찾기_시작한다() {
+    let replaced = |text: &str, from: usize, to: usize, find: serde_json::Value| {
+        let mut session = Session::from_bytes(&hwpx(&[(&format!("<hp:t>{text}</hp:t>"), &[])]), fonts()).unwrap();
+        // 첫 문단에는 보이지 않는 구역 설정이 앞에 있다.
+        let start = session.document().sections[0].paragraphs[0].text_start();
+        let at = |own: usize| format!("s1/p1@{}", start + own);
+        let params = json!({ "find": find, "replace": "가", "from": at(from), "to": at(to) });
+        session
+            .run("text.replace", params)
+            .map(|_| texts(&session)[0].trim_start_matches('\u{FFFC}').to_owned())
+    };
+    assert_eq!(
+        replaced("          ", 3, 8, json!({ "text": "     " })).unwrap(),
+        "   가  "
+    );
+    assert_eq!(replaced("aaaa", 1, 3, json!({ "text": "aa" })).unwrap(), "a가a");
+    // 범위의 끝은 넘지 않고, 앞의 글은 정규식이 볼 수 있다.
+    assert_eq!(
+        replaced("aaaa", 1, 3, json!({ "text": "a+", "regex": true })).unwrap(),
+        "a가a"
+    );
+    assert!(replaced("xab", 1, 3, json!({ "text": r"\bab", "regex": true })).is_err());
+}

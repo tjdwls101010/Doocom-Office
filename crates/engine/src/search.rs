@@ -118,8 +118,14 @@ impl<'a> Finder<'a> {
         })
     }
 
-    /// 문단 하나에서 찾은 것들. 앞에서부터이고 서로 겹치지 않는다.
-    pub fn hits(&mut self, path: &ParagraphPath, own: &Paragraph, replace: Option<&str>) -> Vec<Hit> {
+    /// 문단의 `within`(글자 자리)에 온전히 든 것들. 앞에서부터이고 서로 겹치지 않는다.
+    pub fn hits(
+        &mut self,
+        path: &ParagraphPath,
+        own: &Paragraph,
+        within: Range<usize>,
+        replace: Option<&str>,
+    ) -> Vec<Hit> {
         if self.style.is_some_and(|id| id != own.style.0) || !self.para_fits(own.para_shape) {
             return vec![];
         }
@@ -131,9 +137,8 @@ impl<'a> Finder<'a> {
         };
         let Some(pattern) = self.pattern.clone() else {
             // 모양만 찾으면 그 모양이 이어진 글이 하나다.
-            let whole = own.text_start()..own.len();
             let mut runs: Vec<Range<usize>> = vec![];
-            for (range, id) in own.shapes_in(whole) {
+            for (range, id) in own.shapes_in(within) {
                 if !self.char_fits(id) {
                     continue;
                 }
@@ -157,11 +162,28 @@ impl<'a> Finder<'a> {
             return found.collect();
         };
         let (text, starts, ends) = searchable(own);
+        // 범위의 처음에서 찾기 시작하고 끝을 넘지 않는다. 앞의 글은 정규식이 낱말의 경계를 아는 데 쓰게 둔다.
+        let inside = |places: &HashMap<usize, usize>, fits: &dyn Fn(usize) -> bool| -> Vec<usize> {
+            let own = places.iter().filter(|(_, at)| fits(**at));
+            own.map(|(byte, _)| *byte).collect()
+        };
+        let first = inside(&starts, &|at| at >= within.start).into_iter().min();
+        let last = inside(&ends, &|at| at <= within.end).into_iter().max();
+        let (Some(mut from), Some(until)) = (first, last) else {
+            return vec![];
+        };
         let mut out = vec![];
-        for captures in pattern.captures_iter(&text) {
-            let Some(whole) = captures.get(0).filter(|own| !own.is_empty()) else {
-                continue;
+        while from < until {
+            let Some(captures) = pattern.captures_at(&text[..until], from) else {
+                break;
             };
+            let Some(whole) = captures.get(0) else { break };
+            if whole.is_empty() {
+                let next = text[whole.end()..].chars().next().map_or(1, char::len_utf8);
+                from = whole.end() + next;
+                continue;
+            }
+            from = whole.end();
             if self.whole_word && !is_whole_word(&text, whole.range()) {
                 continue;
             }
@@ -250,12 +272,30 @@ fn is_whole_word(text: &str, range: Range<usize>) -> bool {
     !joins(text[..range.start].chars().next_back()) && !joins(text[range.end..].chars().next())
 }
 
-/// 문서에서 찾은 모든 것. 문서에 나오는 차례다.
-pub fn every(document: &Document, query: &Query, replace: Option<&str>) -> Result<Vec<Hit>, CommandError> {
+/// 문서에서 찾은 모든 것. 문서에 나오는 차례다. `within`을 주면 그 안에 온전히 든 것만이고, 두 끝은 한 목록 안에 있다.
+pub fn every(
+    document: &Document,
+    query: &Query,
+    replace: Option<&str>,
+    within: Option<&Range<Position>>,
+) -> Result<Vec<Hit>, CommandError> {
     let mut finder = Finder::new(document, query)?;
     let mut out = vec![];
     for (path, own) in document.every_paragraph() {
-        out.extend(finder.hits(&path, own, replace));
+        let mut inside = own.text_start()..own.len();
+        if let Some(Range { start, end }) = within {
+            if path == start.path {
+                inside.start = inside.start.max(start.offset);
+            }
+            if path == end.path {
+                inside.end = inside.end.min(end.offset);
+            }
+        }
+        out.extend(finder.hits(&path, own, inside, replace));
+    }
+    if let Some(within) = within {
+        // 표의 칸은 표가 놓인 글자와 함께 범위에 든다.
+        out.retain(|own| start(own) >= within.start && end(own) <= within.end);
     }
     out.sort_by_key(start);
     Ok(out)
@@ -278,7 +318,7 @@ pub fn end(own: &Hit) -> Position {
 impl Session {
     /// 문서에서 `query`에 맞는 곳. 문서에 나오는 차례로 `limit`개까지다.
     pub fn find(&mut self, query: &Query, limit: usize) -> Result<Vec<Found>, CommandError> {
-        let hits = every(self.document(), query, None)?;
+        let hits = every(self.document(), query, None, None)?;
         let starts = if hits.is_empty() {
             HashMap::new()
         } else {
@@ -310,7 +350,7 @@ impl Session {
     /// 커서 다음(`backward`면 앞)에서 처음 맞는 곳을 고른다. 끝까지 없으면 처음부터 다시 찾는다. 하나도 없으면 고른 것은 그대로고 거짓을 돌려준다.
     pub fn find_next(&mut self, query: &Query, backward: bool) -> Result<bool, CommandError> {
         self.commit_composing();
-        let hits = every(self.document(), query, None)?;
+        let hits = every(self.document(), query, None, None)?;
         let (from, to) = self
             .selection()
             .map_or((self.caret().clone(), self.caret().clone()), |own| (own.start, own.end));

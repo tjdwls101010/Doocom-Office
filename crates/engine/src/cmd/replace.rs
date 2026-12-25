@@ -5,7 +5,7 @@ use crate::{
     address::Address,
     format::char::CharFormat,
     registry::{Command, CommandError, Context},
-    search::{Query, end, every, start},
+    search::{Query, every, start},
 };
 use doocom_model::{
     position::Position,
@@ -42,27 +42,13 @@ impl Command for Replace {
                 "`replace`와 `set` 가운데 하나는 적어야 한다".into(),
             ));
         }
-        let mut hits = every(&context.draft.document, &self.find, self.replace.as_deref())?;
-        if let Some((from, to)) = self.range(context)? {
-            // 표의 칸은 표가 놓인 글자와 함께 범위에 든다. 모양만 찾을 때는 범위에서 잘라 그 안의 부분만 바꾼다.
-            let format_only = self.find.text.is_empty();
-            hits.retain_mut(|own| {
-                if format_only && own.path.same_list(&from.path) {
-                    if own.path < from.path || own.path > to.path {
-                        return false;
-                    }
-                    if own.path == from.path {
-                        own.range.start = own.range.start.max(from.offset);
-                    }
-                    if own.path == to.path {
-                        own.range.end = own.range.end.min(to.offset);
-                    }
-                    own.range.start < own.range.end
-                } else {
-                    start(own) >= from && end(own) <= to
-                }
-            });
-        }
+        let within = self.range(context)?.map(|(from, to)| from..to);
+        let hits = every(
+            &context.draft.document,
+            &self.find,
+            self.replace.as_deref(),
+            within.as_ref(),
+        )?;
         if hits.is_empty() {
             return Err(CommandError::Refused(format!(
                 "`{}`에 맞는 곳이 없다. 띄어쓰기와 `match_case`, `whole_word`, 모양 조건을 확인한다",
