@@ -212,3 +212,67 @@ fn 형식이_담지_못하는_모양은_잃었다고_말한다() {
     });
     assert_eq!(report.lost, ["바뀐 테두리와 배경"]);
 }
+
+/// 한글이 아닌 프로그램이 만든 표에는 건너뛴 번호가 있다. 그 자리를 새로 가리키면 항목도 있어야 한다. 새 항목은 번호의 차례에 놓는다.
+#[test]
+fn 건너뛴_번호를_새로_가리키면_그_항목을_제자리에_적는다() {
+    let tables = r##"<hh:numberings itemCnt="1"><hh:numbering id="2" start="0"/></hh:numberings><hh:bullets itemCnt="1"><hh:bullet id="2" char="*"/></hh:bullets>"##;
+    let own = lists(OTHER, 1, OLD_PARA).replace("<hh:paraProperties", &format!("{tables}<hh:paraProperties"));
+    let own = own.replace(r#"<hh:font id="0""#, r#"<hh:font id="1""#);
+    let original = header(&own);
+    let ids = |text: &str, item: &str| -> Vec<String> {
+        let tag = format!("<hh:{item} id=\"");
+        let found = text.split(&tag).skip(1);
+        found.map(|own| own.split('"').next().unwrap().to_owned()).collect()
+    };
+    let heading = |heading: Heading| save(&original, |styles| styles.para_shapes[0].heading = heading);
+    let (text, report) = heading(Heading::Number {
+        numbering: NumberingId(1),
+        level: 0,
+    });
+    assert_eq!(
+        (ids(&text, "numbering"), report.lost),
+        (vec!["1".into(), "2".into()], vec![])
+    );
+    assert!(text.contains(r#"<hh:numberings itemCnt="2">"#), "{text}");
+    assert_eq!(ids(&text, "bullet"), ["2"], "가리키지 않는 것은 더하지 않는다");
+    let (text, report) = heading(Heading::Bullet {
+        bullet: BulletId(1),
+        level: 0,
+    });
+    assert_eq!(
+        (ids(&text, "bullet"), report.lost),
+        (vec!["1".into(), "2".into()], vec![])
+    );
+    assert_eq!(ids(&text, "numbering"), ["2"]);
+
+    // 1번 글자 모양은 한글 글꼴 1번을 쓰고 있었다.
+    let wide = original.replace(
+        r##"textColor="#000000"/>"##,
+        r##"textColor="#000000"><hh:fontRef hangul="1"/></hh:charPr>"##,
+    );
+    let (text, report) = save(&wide, |styles| styles.char_shapes[1].font.0[0] = 0);
+    assert_eq!(
+        (ids(&text, "font"), report.lost),
+        (vec!["0".into(), "1".into()], vec![])
+    );
+    assert!(text.contains(r#"lang="HANGUL" fontCnt="2""#), "{text}");
+}
+
+/// 개요 번호는 모양 표가 아니라 구역이 가리킨다.
+#[test]
+fn 건너뛴_번호를_구역이_개요로_가리켜도_적는다() {
+    let table = r#"<hh:numberings itemCnt="1"><hh:numbering id="2" start="0"/></hh:numberings>"#;
+    let own = lists(OTHER, 1, OLD_PARA).replace("<hh:paraProperties", &format!("{table}<hh:paraProperties"));
+    let opened = read(&package(&header(&own))).unwrap();
+    let mut document = opened.document.clone();
+    Arc::make_mut(&mut document.sections[0]).outline = Some(NumberingId(1));
+    let (saved, _) = write(&document, &SettledLayout::default(), Some(&opened.source), None).unwrap();
+    let mut text = String::new();
+    let mut zip = zip::ZipArchive::new(Cursor::new(&saved)).unwrap();
+    zip.by_name("Contents/header.xml")
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    assert!(text.contains(r#"<hh:numbering id="1""#), "{text}");
+}

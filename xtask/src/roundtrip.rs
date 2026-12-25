@@ -21,8 +21,9 @@ use doocom_model::{
     paragraph::{ControlKind, Inline, OBJECT, Paragraph, ShapeRun},
     position::ParagraphPath,
     protection,
-    resource::ResourceData,
+    resource::{Resource, ResourceData},
     save::{Inventory, SaveReport, with_contents},
+    saved::{self, Compared},
     source_token::SourceToken,
     stored_layout::{SettledLayout, StoredLayout},
     style::{BorderFill, CharShape, Image, Numbering, NumberingLevel, ParaShape},
@@ -35,6 +36,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::BTreeMap,
+    hash::{DefaultHasher, Hash, Hasher},
     io::{Cursor, Read},
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
@@ -359,8 +361,8 @@ fn check_addresses(mut session: Session, rules: &mut Rules) -> Result<(), String
     let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
     let file = folder.path().join("고친 문서");
     let report = match session.save_as(&file, false, false) {
-        Err(SaveError::WouldLose(lost)) if lost == [REVIEW] => session.save_as(&file, false, true),
-        other => other,
+        Err(SaveError::WouldLose(lost)) if unexplained(&lost).is_empty() => session.save_as(&file, false, true),
+        report => report,
     };
     report.map_err(|error| failed(error.to_string()))?;
     let saved = std::fs::read(&file).map_err(|error| failed(error.to_string()))?;
@@ -508,8 +510,9 @@ fn check_changed_values<S>(
 ) -> Result<(), String> {
     let settled = stored_as_settled(&document, &opened.stored_layout);
     let (saved, report) = (codec.write)(&document, &settled, opened)?;
-    if report.lost.iter().any(|own| own != REVIEW) {
-        return Err(format!("{CHANGED} 잃었다고 한다: {:?}", report.lost));
+    let lost = unexplained(&report.lost);
+    if !lost.is_empty() {
+        return Err(format!("{CHANGED} 잃었다고 한다: {lost:?}"));
     }
     rules.saved(CHANGED, &saved)?;
     let changed = (codec.changed)(bytes, &saved).map_err(|what| format!("{CHANGED} {what}"))?;
@@ -530,17 +533,29 @@ fn check_changed_values<S>(
 fn changed_tags(before: &[u8], after: &[u8]) -> Result<usize, String> {
     let open = |bytes| zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| error.to_string());
     let (mut before, mut after) = (open(before)?, open(after)?);
+    // 고치면 첫 쪽의 그림은 빠지고, 나머지 파트의 차례는 그대로다.
+    let parts = |zip: &zip::ZipArchive<_>| -> Vec<usize> {
+        let is_kept = |index: &usize| match zip.name_for_index(*index) {
+            Some(Ok(name)) => !is_image(&name),
+            _ => true,
+        };
+        (0..zip.len()).filter(is_kept).collect()
+    };
+    let (olds, news) = (parts(&before), parts(&after));
+    if olds.len() != news.len() {
+        return Err("파트의 수가 다르다".into());
+    }
     let mut count = 0;
-    for index in 0..before.len() {
+    for (old_at, new_at) in olds.into_iter().zip(news) {
         // 압축한 채로 같으면 풀어 볼 것이 없다.
-        let packed = |zip: &mut zip::ZipArchive<_>| -> Result<(String, Vec<u8>), String> {
+        let packed = |zip: &mut zip::ZipArchive<_>, index: usize| -> Result<(String, Vec<u8>), String> {
             let mut file = zip.by_index_raw(index).map_err(|error| error.to_string())?;
             let mut data = vec![];
             file.read_to_end(&mut data).map_err(|error| error.to_string())?;
             let name = file.name().map_err(|error| error.to_string())?.into_owned();
             Ok((name, data))
         };
-        let (old, new) = (packed(&mut before)?, packed(&mut after)?);
+        let (old, new) = (packed(&mut before, old_at)?, packed(&mut after, new_at)?);
         if old == new {
             continue;
         }
@@ -548,13 +563,13 @@ fn changed_tags(before: &[u8], after: &[u8]) -> Result<usize, String> {
         if name != new.0 {
             return Err(format!("{name}의 자리에 {}이 있다", new.0));
         }
-        let text = |zip: &mut zip::ZipArchive<_>| -> Result<String, String> {
+        let text = |zip: &mut zip::ZipArchive<_>, index: usize| -> Result<String, String> {
             let mut file = zip.by_index(index).map_err(|error| error.to_string())?;
             let mut text = String::new();
             file.read_to_string(&mut text).map_err(|error| error.to_string())?;
             Ok(text)
         };
-        let (old, new) = (text(&mut before)?, text(&mut after)?);
+        let (old, new) = (text(&mut before, old_at)?, text(&mut after, new_at)?);
         if !name.starts_with("Contents/section") && !name.starts_with("Contents/masterpage") && old != new {
             return Err(format!("{name}이 다르다"));
         }
@@ -564,10 +579,16 @@ fn changed_tags(before: &[u8], after: &[u8]) -> Result<usize, String> {
         }
         count += old.iter().zip(&new).filter(|(old, new)| old != new).count();
     }
-    match before.len() == after.len() {
-        true => Ok(count),
-        false => Err("파트의 수가 다르다".into()),
-    }
+    Ok(count)
+}
+
+/// 두 형식의 첫 쪽 그림. 문서를 고치면 옛것이라 빠진다.
+fn is_image(name: &str) -> bool {
+    name == "/PrvImage" || name.starts_with("Preview/PrvImage")
+}
+
+fn is_preview(name: &str) -> bool {
+    is_image(name) || matches!(name, "/PrvText" | "Preview/PrvText.txt")
 }
 
 type Converted = Result<(Document, Vec<String>), String>;
@@ -584,6 +605,13 @@ fn check_converted<S>(
     let (converted, lost) =
         convert(&document, &opened.inventory, rules, stage).map_err(|error| format!("{stage} 실패: {error}"))?;
     rules.compared(stage, model::differences(&document, &converted, true), &lost);
+    // 앱이 저장한 뒤에 하는 확인이 멀쩡한 문서를 막지 않는다.
+    let report = SaveReport {
+        lost,
+        ..SaveReport::default()
+    };
+    saved::compare_rewritten(&compared(&converted), &compared(&document), &report)
+        .map_err(|error| format!("{stage} 저장 뒤의 확인이 멈춘다: {error}"))?;
     let texts = |document: &Document| -> Vec<_> {
         let own = document.paragraphs();
         own.map(|(path, p)| (path.section(), p.plain_text(), p.para_shape, p.style))
@@ -621,13 +649,26 @@ fn check_converted<S>(
     }
 }
 
+/// 그림의 내용까지 담은 문서를 견줄 수 있게 한 것
+fn compared(document: &Document) -> Compared<'_> {
+    let content = |own: &Resource| match &own.data {
+        ResourceData::New(bytes) => {
+            let mut hasher = DefaultHasher::new();
+            bytes.hash(&mut hasher);
+            Some(hasher.finish().to_string())
+        }
+        ResourceData::Linked(path) => Some(path.clone()),
+        ResourceData::Stored(_) | ResourceData::Missing => None,
+    };
+    Compared {
+        document,
+        contents: document.resources.as_slice().iter().map(content).collect(),
+    }
+}
+
 /// 두 hwp에서 서로 다른 레코드의 수. 스트림이나 레코드의 수부터 다르면 오류다.
 fn changed_records(before: &[u8], after: &[u8]) -> Result<usize, String> {
-    let is_same = before == after;
-    let (mut before, after) = (streams(before)?, streams(after)?);
-    if !is_same {
-        before = without_review(before);
-    }
+    let (before, after) = edited_streams(before, after)?;
     if !before.keys().eq(after.keys()) {
         return Err("스트림의 목록이 다르다".into());
     }
@@ -687,8 +728,9 @@ fn check_changed_styles<S>(codec: &Codec<S>, opened: &Opened<S>, rules: &mut Rul
     information.title.push_str("<새> 제목");
     information.modified = Some(Timestamp(1_798_119_659));
     let (saved, report) = (codec.write)(&document, &SettledLayout::default(), opened)?;
-    if !report.lost.is_empty() {
-        return Err(format!("모양 표를 고치고 저장했는데 잃었다고 한다: {:?}", report.lost));
+    let lost = unexplained(&report.lost);
+    if !lost.is_empty() {
+        return Err(format!("모양 표를 고치고 저장했는데 잃었다고 한다: {lost:?}"));
     }
     rules.saved("모양 표를 고치니", &saved)?;
     let again = (codec.read)(&saved)?.document;
@@ -760,8 +802,9 @@ fn check_nested_edit<S>(
         touch_only(own.ok_or("고칠 문단이 없다")?);
         let settled = stored_as_settled(&document, &opened.stored_layout);
         let (saved, report) = (codec.write)(&document, &settled, opened)?;
-        if report.lost.iter().any(|own| own != REVIEW) {
-            return Err(format!("안쪽 문단을 고쳤는데 잃었다고 한다: {:?}", report.lost));
+        let lost = unexplained(&report.lost);
+        if !lost.is_empty() {
+            return Err(format!("안쪽 문단을 고쳤는데 잃었다고 한다: {lost:?}"));
         }
         rules.saved("안쪽 문단 하나를 고치니", &saved)?;
         within(bytes, &saved).map_err(|what| format!("안쪽 문단 {target:?}만 고쳤는데 {what}"))?;
@@ -791,9 +834,10 @@ fn one_xml_paragraph(before: &[u8], after: &[u8]) -> Result<(), String> {
             let mut file = zip.by_index(index).map_err(|error| error.to_string())?;
             let mut data = vec![];
             file.read_to_end(&mut data).map_err(|error| error.to_string())?;
-            // 미리보기 글은 본문을 따라 바뀐다.
-            if file.name().is_ok_and(|name| name != "Preview/PrvText.txt") {
-                out.push((format!("{index}"), data));
+            // 미리보기 글은 본문을 따라 바뀌고 그림은 빠진다.
+            let name = file.name().map_err(|error| error.to_string())?.into_owned();
+            if !is_preview(&name) {
+                out.push((name, data));
             }
         }
         Ok(out)
@@ -815,11 +859,11 @@ fn one_xml_paragraph(before: &[u8], after: &[u8]) -> Result<(), String> {
 }
 
 fn one_record_paragraph(before: &[u8], after: &[u8]) -> Result<(), String> {
-    let (before, after) = (without_review(streams(before)?), streams(after)?);
+    let (before, after) = edited_streams(before, after)?;
     let changed: Vec<_> = before
         .iter()
-        // 미리보기 글은 본문을 따라 바뀐다.
-        .filter(|(name, old)| *name != "/PrvText" && after.get(*name) != Some(old))
+        // 미리보기 글은 본문을 따라 바뀌고 그림은 빠진다.
+        .filter(|(name, old)| !is_preview(name) && after.get(*name) != Some(old))
         .collect();
     let [(name, old)] = changed[..] else {
         return Err(format!("스트림 {}개가 다르다", changed.len()));
@@ -872,7 +916,7 @@ fn check_one_edit<S>(codec: &Codec<S>, bytes: &[u8], opened: &Opened<S>, rules: 
     let settled = stored_as_settled(&document, &opened.stored_layout);
     let (saved, _) = (codec.write)(&document, &settled, opened)?;
     rules.saved("문단 하나를 고치니", &saved)?;
-    let (before, after) = (without_review(streams(bytes)?), streams(&saved)?);
+    let (before, after) = edited_streams(bytes, &saved)?;
     if !before.keys().eq(after.keys()) {
         return Err("문단 하나를 고쳤는데 스트림의 목록이 다르다".into());
     }
@@ -905,19 +949,10 @@ fn same_streams(before: &[u8], after: &[u8]) -> Result<(), String> {
     }
 }
 
-/// 변경 추적 문서를 고치면 남아야 하는 스트림들. 따로 둔 옛 본문과, 그것이 있다는 표시(파일 머리의 14번 비트)가 빠진다.
-fn without_review(mut own: BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
-    if let Some(flags) = own.get_mut("/FileHeader").and_then(|header| header.get_mut(37))
-        && *flags & 0x40 != 0
-    {
-        *flags &= !0x40;
-        own.retain(|name, _| !name.starts_with("/ViewText/"));
-    }
-    own
-}
+type Streams = BTreeMap<String, Vec<u8>>;
 
 /// hwp 파일의 모든 스트림을 압축을 푼 내용으로. 시험하는 crate의 읽기를 쓰지 않는다.
-fn streams(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
+fn streams(bytes: &[u8]) -> Result<Streams, String> {
     let failed = |error: std::io::Error| format!("복합 파일을 열지 못했다: {error}");
     let mut file = cfb::CompoundFile::open(Cursor::new(bytes)).map_err(failed)?;
     let entries: Vec<_> = file.walk().filter(cfb::Entry::is_stream).collect();
@@ -941,6 +976,26 @@ fn streams(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
         }
     }
     Ok(out)
+}
+
+/// 고치기 전과 고친 뒤의 스트림. 고치면 빠지는 것, 곧 첫 쪽의 그림과 변경 추적 문서가 따로 둔 옛 본문은 뺀다. 그 본문과 함께 꺼지는 파일 머리의 14번 비트도 끈 것으로 본다.
+fn edited_streams(before: &[u8], after: &[u8]) -> Result<(Streams, Streams), String> {
+    let (mut before, mut after) = (streams(before)?, streams(after)?);
+    before.retain(|name, _| !is_image(name));
+    after.retain(|name, _| !is_image(name));
+    let is_review = |name: &String| name.starts_with("/ViewText/");
+    if before.keys().any(is_review) && !after.keys().any(is_review) {
+        before.retain(|name, _| !is_review(name));
+        if let Some(flags) = before.get_mut("/FileHeader").and_then(|own| own.get_mut(37)) {
+            *flags &= !(1 << 6);
+        }
+    }
+    Ok((before, after))
+}
+
+/// 잃었다고 한 것 가운데 까닭을 모르는 것. 변경 추적 문서를 고치면 따로 둔 옛 본문은 빠지고, 저장은 그것을 말하고 허락을 받는다.
+fn unexplained(lost: &[String]) -> Vec<&String> {
+    lost.iter().filter(|own| *own != REVIEW).collect()
 }
 
 /// 구역의 레코드를 가장 바깥 문단마다 나눈다.

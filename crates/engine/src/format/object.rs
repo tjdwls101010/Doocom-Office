@@ -154,6 +154,7 @@ impl CaptionFormat {
             gap: self.gap.map_or(now.gap, |own| own.0),
             width: width.transpose()?.unwrap_or(now.width),
             over_margin: self.over_margin.unwrap_or(now.over_margin),
+            ..now
         })
     }
 }

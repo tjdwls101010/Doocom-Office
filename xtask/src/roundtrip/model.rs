@@ -317,6 +317,7 @@ pub fn differences(before: &Document, after: &Document, converted: bool) -> Vec<
             });
         }
     }
+    comparing.compare(WHOLE, "문서 전체의 설정", &before.setup, &after.setup);
     comparing.compare(WHOLE, "구역의 수", &before.sections.len(), &after.sections.len());
     for (index, (old, new)) in before.sections.iter().zip(&after.sections).enumerate() {
         comparing.section(index, old, new);

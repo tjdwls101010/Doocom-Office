@@ -1619,6 +1619,7 @@ fn 돌린_그림과_테두리를_적는다() {
             x: HwpUnit(375),
             y: HwpUnit(750),
         },
+        turns_image: true,
     };
     own.placing = Placing::default();
     let line = |alignment| Line {
@@ -1776,6 +1777,7 @@ fn 캡션이_있는_개체는_29번_비트를_켜고_더하거나_빼면_따라�
         width: HwpUnit(4000),
         gap: HwpUnit(850),
         over_margin: false,
+        vertical_alignment: CellAlignment::Top,
     };
     let table_control = |with_caption: bool| Control {
         lists: if with_caption {
@@ -2383,4 +2385,72 @@ fn 줄이_없던_문단의_그림을_고치고_줄도_적는다() {
     let (_, drawn) = own.controls().find(|(_, own)| own.object.is_some()).unwrap();
     assert_eq!(drawn.frame.as_deref().unwrap().z_order, 7);
     assert_eq!(again.stored_layout.lines[&own.source.unwrap()][0].height, HwpUnit(1000));
+}
+
+/// 캡션의 목록 머리에서도 세로 정렬은 칸과 같은 21번 비트부터다.
+#[test]
+fn 캡션의_세로_정렬을_읽고_적는다() {
+    let cell = |place: [u16; 4], width: i32, own: u16, list: i32, border: u16| {
+        let mut out = shorts(&[1]);
+        out.extend(ints(&[list]));
+        out.extend(shorts(&[own]));
+        out.extend(shorts(&place));
+        out.extend(ints(&[width, 1000]));
+        out.extend(shorts(&[510, 510, 141, 141, border]));
+        out.extend(ints(&[width]));
+        out.extend([0; 9]);
+        out
+    };
+    let attributes = 2 << 3 | 4 << 15 | 2 << 18 | 1 << 26 | 1 << 29;
+    let mut table = ints(&[2]);
+    table.extend(shorts(&[1, 1, 0, 0, 0, 0, 0, 1, 1, 0]));
+    let mut caption = shorts(&[1, 0, 1 << 5, 0]);
+    caption.extend(ints(&[0, 8504]));
+    caption.extend(shorts(&[850]));
+    caption.extend(ints(&[1000]));
+    caption.extend([0; 8]);
+    let mut below = vec![(
+        CONTROL,
+        1,
+        object(b"tbl ", attributes, [0, 0, 1000, 500, 0], [0; 4], 77),
+    )];
+    below.push((LIST, 2, caption));
+    below.extend(inner(2, "표"));
+    below.push((77, 2, table));
+    below.push((LIST, 2, cell([0, 0, 1, 1], 1000, 0, 0, 1)));
+    below.extend(inner(2, "칸"));
+    let read = rewritten_alike(11, b"tbl ", below);
+    let caption = read.frame.unwrap().caption.unwrap();
+    assert_eq!(
+        (caption.side, caption.vertical_alignment),
+        (CaptionSide::Left, CellAlignment::Center)
+    );
+}
+
+/// 속성의 19번 비트. 두 형식의 짝에서 돌린 개체 29개가 모두 HWPX의 `rotateimage`와 같다.
+#[test]
+fn 그림도_함께_돌리는지를_읽고_적는다() {
+    for turns_image in [false, true] {
+        let mut own = picture(1);
+        let ShapeKind::Picture(inside) = &mut own.kind else {
+            panic!()
+        };
+        inside.image = None;
+        own.rotation = Rotation {
+            degrees: 30,
+            turns_image,
+            ..Rotation::default()
+        };
+        let (file, report) = fresh(&document(vec![vec![holding("", vec![drawn(own)])]]));
+        assert_eq!(report.lost, [""; 0]);
+        let written = section(&file, 0);
+        let flags = u32::from_le_bytes(nth(&written, COMPONENT, 0)[8 + 28..8 + 32].try_into().unwrap());
+        assert_eq!(flags >> 19 & 1 == 1, turns_image);
+        let read = read(&file).unwrap().document;
+        let (_, control) = read.sections[0].paragraphs[0].controls().last().unwrap();
+        let Some(Object::Shape(shape)) = control.object.as_deref() else {
+            panic!()
+        };
+        assert_eq!(shape.rotation.turns_image, turns_image);
+    }
 }

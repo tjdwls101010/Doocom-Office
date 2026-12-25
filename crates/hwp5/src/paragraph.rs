@@ -623,10 +623,10 @@ fn children<'a>(stream: &'a [u8], records: &'a [Record], end: usize) -> Children
     out
 }
 
-/// 글자처럼 보이지만 문서의 글에 담을 수 없는 단위: 컨트롤 자리와 구별되지 않는 U+FFFC와, 짝이 없는 서로게이트
+/// 글자처럼 보이지만 문서의 글에 담을 수 없는 단위: 컨트롤 자리와 구별되지 않는 U+FFFC와, XML에 적을 수 없는 U+FFFE와 U+FFFF와, 짝이 없는 서로게이트
 fn needs_source(units: &[u16], at: usize) -> bool {
     match units[at] {
-        OBJECT => true,
+        OBJECT | 0xFFFE | 0xFFFF => true,
         0xD800..0xE000 => !is_pair(units, at),
         _ => false,
     }

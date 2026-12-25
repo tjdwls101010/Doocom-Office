@@ -8,7 +8,7 @@ use crate::{
     setup::{self, Definition},
     shape,
     shell::Shell,
-    table,
+    sub_list, table,
     xml::Element,
 };
 use doocom_model::{
@@ -101,7 +101,7 @@ pub fn unmodeled(element: &Element) -> Vec<(Option<usize>, &'static str)> {
         }
         ControlKind::Shape => whole(shape::unmodeled(element)).collect(),
         ControlKind::Equation => whole(frame::unmodeled(element)).collect(),
-        _ => vec![],
+        _ => whole(sub_list::unmodeled(element).into_iter().collect()).collect(),
     }
 }
 

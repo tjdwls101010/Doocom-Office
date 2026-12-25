@@ -14,7 +14,7 @@ use doocom_model::{
     object::{Object, Shape, ShapeKind},
     paragraph::DEEPEST,
     protection::Protection,
-    save::{self, CONTROL, Inventory, SaveReport},
+    save::{self, CHANGED_SETUP, CONTROL, Inventory, SaveReport},
     source_token::SourceToken,
     stored_layout::SettledLayout,
     style::{BorderFill, BorderFillId, ResourceId, Styles},
@@ -64,7 +64,7 @@ pub fn write(
     }
     // 빈 문서에는 그림이 없으므로, 그림을 뺀 모양 표로 만들고 고친 문서처럼 그림을 더해 저장한다.
     let (plain, carried) = save::without_images(&document.styles);
-    let blank = read(&blank::package(&plain, &document.sections)?);
+    let blank = read(&blank::package(&plain, &document.setup, &document.sections)?);
     let blank = blank.map_err(|error| WriteError::Package(format!("빈 문서를 만들지 못했다: {error}")))?;
     let (document, settled, mut lost) = save::adopt(&document, settled, &blank.document);
     let mut source = blank.source;
@@ -370,6 +370,9 @@ fn write_over(
         }
         changed.push((HEADER.to_owned(), header.into_bytes()));
     }
+    if document.setup != source.setup {
+        report.lost.push(CHANGED_SETUP.into());
+    }
     let resized = !changes.sections.is_empty() || changes.removed.iter().any(|part| manifest::is_section(part));
     if resized && source.package.has(RELATIONS) {
         let parts: Vec<String> = [HEADER.to_owned()].into_iter().chain(paths).collect();
@@ -394,15 +397,32 @@ fn write_over(
     if preview != source.preview && source.package.has(PREVIEW) {
         changed.push((PREVIEW.to_owned(), preview.into_bytes()));
     }
-    let bytes = source.package.with(&changed, &changes.removed, &document.protection)?;
+    // 첫 쪽의 그림은 여기서 새로 그릴 수 없다. 옛것을 두면 지운 내용이 그림으로 남는다. 없어도 한글은 문서를 연다.
+    let is_shown = |name: &str| name != CONTENT && name != PREVIEW;
+    let is_edited = changed.iter().any(|(name, _)| is_shown(name)) || !changes.removed.is_empty();
+    let images = source
+        .package
+        .names
+        .iter()
+        .filter(|name| name.starts_with(PREVIEW_IMAGE));
+    let mut removed = changes.removed.clone();
+    removed.extend(images.filter(|_| is_edited).cloned());
+    let bytes = source.package.with(&changed, &removed, &document.protection)?;
     if let Some(inventory) = inventory {
-        let hidden = source.package.protection == Protection::None && document.protection != Protection::None;
+        let locks = source.package.protection == Protection::None && document.protection != Protection::None;
         let gone = |item: &str| {
             let part = item.strip_prefix("파트 ");
             let part = part.is_some_and(|part| changes.removed.iter().any(|own| own == part));
             unmodeled.iter().filter(|name| **name == item).count() + usize::from(part)
         };
-        check_inventory(&bytes, &document.protection, inventory, hidden, gone, &mut report)?;
+        check_inventory(
+            &bytes,
+            &document.protection,
+            inventory,
+            locks || is_edited,
+            gone,
+            &mut report,
+        )?;
     }
     Ok((bytes, report))
 }
@@ -497,7 +517,7 @@ impl Source {
 }
 
 /// 읽을 때 적어 둔 목록과 저장한 결과를 대조한다. 쓰는 쪽이 스스로 센 것을 믿지 않고 결과를 다시 읽는다.
-/// `hidden`이면 암호를 걸면서 미리보기 그림을 뺐다. `gone`은 사용자가 지운 것에 딸려 없어진 수다.
+/// `hidden`이면 암호를 걸거나 문서를 고치면서 미리보기 그림을 뺐다. `gone`은 사용자가 지운 것에 딸려 없어진 수다.
 fn check_inventory(
     bytes: &[u8],
     protection: &Protection,

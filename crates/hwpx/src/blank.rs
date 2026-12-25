@@ -10,6 +10,7 @@ use crate::{
 };
 use doocom_model::{
     document::Section,
+    document_setup::DocumentSetup,
     style::{BorderFillId, Styles},
 };
 use std::{fmt::Write, sync::Arc};
@@ -24,12 +25,15 @@ const COLUMNS: &str =
     r#"<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>"#;
 
 /// 구역마다 빈 문단 하나가 있는 꾸러미
-pub fn package(styles: &Styles, sections: &[Arc<Section>]) -> Result<Vec<u8>, WriteError> {
+pub fn package(styles: &Styles, setup: &DocumentSetup, sections: &[Arc<Section>]) -> Result<Vec<u8>, WriteError> {
     let mut parts: Vec<(String, String)> = vec![
         // 형식을 알아보는 파트라 맨 앞에 압축하지 않고 둔다.
         ("mimetype".into(), "application/hwp+zip".into()),
         ("version.xml".into(), format!("{DECLARATION}{VERSION}")),
-        ("Contents/header.xml".into(), header::write(styles, sections.len())),
+        (
+            "Contents/header.xml".into(),
+            header::write(styles, setup, sections.len()),
+        ),
     ];
     let border = styles.no_border().unwrap_or(BorderFillId(0));
     let bodies = sections.iter().enumerate();

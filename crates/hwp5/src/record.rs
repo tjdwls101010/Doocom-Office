@@ -13,6 +13,9 @@ pub const NUMBERING: u16 = 23;
 pub const BULLET: u16 = 24;
 pub const PARA_SHAPE: u16 = 25;
 pub const STYLE: u16 = 26;
+pub const COMPATIBLE_DOCUMENT: u16 = 30;
+pub const LAYOUT_COMPATIBILITY: u16 = 31;
+pub const TRACKCHANGE: u16 = 32;
 pub const PARA_HEADER: u16 = 66;
 pub const PARA_TEXT: u16 = 67;
 pub const PARA_CHAR_SHAPE: u16 = 68;
@@ -21,6 +24,7 @@ pub const PARA_RANGE_TAG: u16 = 70;
 pub const CTRL_HEADER: u16 = 71;
 pub const LIST_HEADER: u16 = 72;
 pub const MEMO_SHAPE: u16 = 92;
+pub const FORBIDDEN_CHAR: u16 = 94;
 pub const TRACK_CHANGE: u16 = 96;
 pub const TRACK_CHANGE_AUTHOR: u16 = 97;
 /// 양식 개체의 내용

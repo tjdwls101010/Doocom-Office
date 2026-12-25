@@ -2,6 +2,7 @@
 
 use doocom_model::{
     document::Document,
+    document_setup::FirstNumbers,
     number::{AutoNumber, NumberFormat, NumberKind, number_text},
     paragraph::{Control, ControlKind, ListRole, NoteKind, Paragraph, Setting},
     section_setup::NoteNumbering,
@@ -76,7 +77,7 @@ impl Labels {
             outline: None,
             notes: [NumberFormat::default(); 2],
             each_page: false,
-            counts: Counts::default(),
+            counts: Counts::new(document.setup.first_numbers),
             levels: HashMap::new(),
             labels: HashMap::new(),
             inside: HashMap::new(),
@@ -126,13 +127,26 @@ pub(crate) fn formatted(format: &NumberFormat, number: u32) -> String {
     format!("{}{own}{}", edge(format.prefix), edge(format.suffix))
 }
 
-#[derive(Default)]
 struct Counts {
     figure: u32,
     table: u32,
     equation: u32,
     footnote: u32,
     endnote: u32,
+}
+
+impl Counts {
+    /// 규칙 "문서의 시작 번호": 구역이 따로 정하지 않은 번호는 문서의 시작 번호부터 센다.
+    fn new(first: FirstNumbers) -> Self {
+        let before = |own: u16| u32::from(own).saturating_sub(1);
+        Counts {
+            figure: before(first.figure),
+            table: before(first.table),
+            equation: before(first.equation),
+            footnote: before(first.footnote),
+            endnote: before(first.endnote),
+        }
+    }
 }
 
 /// 문단을 품은 것의 번호

@@ -4,7 +4,10 @@ use crate::{
     xml::parse,
 };
 use doocom_model::protection::{Password, Protection};
-use std::io::{Cursor, Read, Write};
+use std::{
+    collections::HashSet,
+    io::{Cursor, Read, Write},
+};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 /// 문서 하나에서 풀어 읽을 XML의 크기. 작은 파일이 메모리를 다 쓰게 만드는 압축 폭탄을 막는다. 개발용 문서에서 가장 큰 것이 13MB다.
@@ -24,6 +27,7 @@ pub const PREVIEW_IMAGE: &str = "Preview/PrvImage";
 pub struct Package {
     bytes: Vec<u8>,
     pub names: Vec<String>,
+    known: HashSet<String>,
     pub protection: Protection,
     locks: Vec<Lock>,
 }
@@ -43,6 +47,7 @@ impl Package {
         }
         let mut package = Package {
             bytes: bytes.to_vec(),
+            known: names.iter().cloned().collect(),
             names,
             protection: Protection::None,
             locks: vec![],
@@ -62,7 +67,7 @@ impl Package {
     }
 
     pub fn has(&self, name: &str) -> bool {
-        self.names.iter().any(|known| known == name)
+        self.known.contains(name)
     }
 
     /// `limit`은 앞으로 더 풀어도 되는 크기이고, 푼 만큼 줄어든다.

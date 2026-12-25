@@ -70,6 +70,8 @@ pub struct ListSource {
 
 /// 다른 파트에서 미리 읽어 둔 바탕쪽 하나
 pub struct MasterSource {
+    /// 모델에 담지 않는 것의 이름
+    pub unmodeled: Option<&'static str>,
     pub text: ListSource,
     pub page: MasterPage,
 }
@@ -287,12 +289,13 @@ impl Building<'_, '_> {
         let token = self.source(element, place);
         let pair = self.open.pair(element, token);
         let mut sources = self.lists(element);
-        let mut pages = vec![];
+        let (mut pages, mut unmodeled) = (vec![], content::unmodeled(element));
         if element.name == "secPr" {
             self.reading.definition.get_or_insert(token);
             if self.reading.depth == 0 {
                 let masters = std::mem::take(&mut self.reading.masters);
                 pages.extend(masters.iter().map(|own| own.page));
+                unmodeled.extend(masters.iter().filter_map(|own| Some((None, own.unmodeled?))));
                 sources.extend(masters.into_iter().map(|own| own.text));
             }
         }
@@ -325,7 +328,7 @@ impl Building<'_, '_> {
         });
         if let Some(own) = self.reading.inlines.get_mut(&token) {
             own.lists = sources;
-            own.unmodeled = content::unmodeled(element);
+            own.unmodeled = unmodeled;
             own.control = Some(control.clone());
         }
         self.inline(Inline::Control(control));

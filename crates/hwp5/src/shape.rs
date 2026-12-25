@@ -42,7 +42,7 @@ const FLIP_VERTICAL: Bits = Bits::one(1);
 /// 뜻은 모르지만 한글이 묶음과 그림에 거의 늘 켜 두는 비트들
 const OF_GROUP: u32 = 1 << 16;
 const OF_PICTURE: u32 = 1 << 29 | 1 << 26;
-/// 돌리면 그림도 돈다(HWPX의 `rotateimage`).
+/// 돌리면 그림도 돈다(HWPX의 `rotateimage`). 네 문서의 짝에서 돌린 개체 29개가 모두 같다. 돌리지 않은 것은 한글이 두 형식에 다르게 적기도 하는데 뜻이 없다.
 const ROTATES_IMAGE: Bits = Bits::one(19);
 /// 글상자가 있다. 짝의 도형 1,593개에서 모두 맞다.
 const HAS_TEXT: Bits = Bits::one(24);
@@ -230,6 +230,7 @@ fn head(own: &[u8]) -> Option<Head> {
         rotation: Rotation {
             degrees: u16_at(own, ANGLE_AT)?.cast_signed().into(),
             center: point(own, CENTER_AT)?,
+            turns_image: ROTATES_IMAGE.is_set(flags),
         },
         offset: [i32_at(own, OFFSET_AT)?, i32_at(own, OFFSET_AT + 4)?],
         has_text: HAS_TEXT.is_set(flags),
@@ -244,7 +245,7 @@ fn head_bytes(head: &Head, name: &[u8; 4], depth: usize) -> Vec<u8> {
     };
     let flags = FLIP_HORIZONTAL.put(head.flip.horizontal)
         | FLIP_VERTICAL.put(head.flip.vertical)
-        | ROTATES_IMAGE.put(true)
+        | ROTATES_IMAGE.put(head.rotation.turns_image)
         | HAS_TEXT.put(head.has_text)
         | common;
     let mut out = vec![0; MATRICES_AT];

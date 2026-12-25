@@ -4,6 +4,7 @@ use crate::{
     codes::{Bits, Codes, set},
     parameters::string,
     record::{i32_at, u16_at, u32_at, units},
+    table,
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -241,6 +242,7 @@ pub fn read_caption(header: &[u8]) -> Caption {
         over_margin: OVER_MARGIN.is_set(attributes),
         width: length(header, CAPTION_WIDTH_AT),
         gap: short_length(header, CAPTION_GAP_AT),
+        vertical_alignment: table::placed(header).2,
     }
 }
 
@@ -248,6 +250,8 @@ pub fn read_caption(header: &[u8]) -> Caption {
 pub fn write_caption(caption: &Caption, object: HwpUnit) -> Vec<u8> {
     let attributes = SIDE.put(SIDES.code(caption.side)) | OVER_MARGIN.put(caption.over_margin);
     let mut out = vec![0; CAPTION_LENGTH];
+    let text = (Default::default(), Default::default(), caption.vertical_alignment);
+    table::put_placed(&mut out, text);
     set(&mut out, CAPTION_AT, &attributes.to_le_bytes());
     set(&mut out, CAPTION_WIDTH_AT, &caption.width.0.to_le_bytes());
     set(&mut out, CAPTION_GAP_AT, &short(caption.gap));

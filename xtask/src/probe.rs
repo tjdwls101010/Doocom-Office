@@ -130,7 +130,8 @@ fn save(session: &mut Session) -> Result<Value, String> {
     Ok(json!({
         "pages_before": session.pages().iter().len(),
         "pages_after": again.pages().iter().len(),
-        "content_same": report.lost.is_empty() && census(session) == census(&again)
+        // 변경 추적 문서를 고치면 따로 둔 옛 본문을 빼고 그렇게 말한다. 말없이 달라진 것만 센다.
+        "content_same": report.lost.iter().all(|own| own == "변경 추적에서 지운 글의 기록") && census(session) == census(&again)
     }))
 }
 

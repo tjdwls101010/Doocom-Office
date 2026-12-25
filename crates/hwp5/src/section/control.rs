@@ -287,7 +287,7 @@ impl Writing<'_, '_, '_> {
                 side: Default::default(),
                 width: HwpUnit::ZERO,
                 gap: HwpUnit::ZERO,
-                over_margin: false,
+                ..Caption::default()
             }),
             description: String::new(),
             ..frame.clone()

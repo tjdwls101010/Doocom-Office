@@ -248,10 +248,10 @@ pub fn unmodeled(stream: &[u8], id: &[u8; 4], records: &[Record], lists: &[Liste
             None => Some("개체에 덧붙은 자료"),
         }));
     }
-    // 캡션과 머리말의 글이 놓이는 방식은 머리말의 세로 정렬 말고는 모델에 없다.
+    // 칸과 글상자 밖의 글이 놓이는 방식은 머리말과 캡션의 세로 정렬 말고는 모델에 없다.
     let plain = |own: &&Listed| {
         let (direction, wrap, alignment) = table::placed(&stream[own.header.data.clone()]);
-        let known = own.role == ListRole::HeaderFooter || alignment == Default::default();
+        let known = matches!(own.role, ListRole::HeaderFooter | ListRole::Caption) || alignment == Default::default();
         direction == Default::default() && wrap == Default::default() && known
     };
     let others = lists

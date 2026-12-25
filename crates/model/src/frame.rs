@@ -1,6 +1,9 @@
 //! 개체의 틀: 표, 그림·글상자·도형·OLE·차트, 수식, 양식이 함께 갖는 크기와 자리
 
-use crate::{number::NumberKind, table::Sides};
+use crate::{
+    number::NumberKind,
+    table::{CellAlignment, Sides},
+};
 use doocom_geom::unit::HwpUnit;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -119,6 +122,10 @@ pub struct Caption {
     pub gap: HwpUnit,
     /// 위나 아래에 놓을 때 개체의 바깥 여백까지 펼친다.
     pub over_margin: bool,
+    /// 왼쪽이나 오른쪽에 놓을 때 글이 개체의 높이 안에서 붙는 곳
+    ///
+    /// 성진: 옮기고 보존하기만 하고 조판은 언제나 위에 붙인다. 가운데나 아래로 정한 캡션(개발용 문서 하나)의 자리를 맞출 때 조판이 읽게 한다.
+    pub vertical_alignment: CellAlignment,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -1,4 +1,5 @@
 use crate::{
+    document_setup::DocumentSetup,
     information::Information,
     paragraph::Paragraph,
     position::ParagraphPath,
@@ -15,6 +16,7 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Document {
     pub sections: Vec<Arc<Section>>,
+    pub setup: DocumentSetup,
     pub styles: Arc<Styles>,
     pub resources: Arc<FromOne<Resource>>,
     pub information: Arc<Information>,
