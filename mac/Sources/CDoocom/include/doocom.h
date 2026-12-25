@@ -485,6 +485,38 @@ enum DoocomSaved doocom_save(struct DoocomSession *_Nonnull session,
  */
 char *_Nullable doocom_brand(void);
 
+/**
+ * 바로 보기를 시작한다. 끝낼 때까지 다른 편집과 되돌리기는 거절된다.
+ */
+void doocom_trial_begin(struct DoocomSession *_Nonnull session);
+
+/**
+ * 시작할 때의 문서에 명령들을 입힌 모습으로 바꾼다. 앞의 시도는 버린다. 인자와 답은 `doocom_run`과 같고, 실패하면 앞의 시도가 남는다.
+ *
+ * # Safety
+ * `ops`는 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_trial_run(struct DoocomSession *_Nonnull session,
+                                 const char *_Nullable ops);
+
+/**
+ * 고른 글이 없을 때 이어 칠 글의 모양을 시도한다. 문서는 그대로다. 성공이면 null, 실패면 이유
+ *
+ * # Safety
+ * `set`은 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_trial_typing(struct DoocomSession *_Nonnull session,
+                                    const char *_Nullable set);
+
+/**
+ * 바로 보기를 끝낸다. `name`이 있으면 보이는 것을 그 이름의 되돌리기 한 번으로 남기고, null이면 시작하기 전으로 돌아간다. 문서가 바뀌었으면 참이다.
+ *
+ * # Safety
+ * `name`은 null이거나 0으로 끝나는 문자열이어야 한다.
+ */
+bool doocom_trial_end(struct DoocomSession *_Nonnull session,
+                      const char *_Nullable name);
+
 uintptr_t doocom_page_count(struct DoocomSession *_Nonnull session);
 
 /**

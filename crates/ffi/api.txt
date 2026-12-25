@@ -59,6 +59,10 @@ fn doocom_start_here
 fn doocom_state
 fn doocom_step_cell
 fn doocom_string_free
+fn doocom_trial_begin
+fn doocom_trial_end
+fn doocom_trial_run
+fn doocom_trial_typing
 fn doocom_type_over
 fn doocom_type_text
 fn doocom_undo

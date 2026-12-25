@@ -26,13 +26,15 @@ pub struct Snapshot {
 impl Session {
     /// 지금 문서를 떼어 낸다. 조합 중인 글자는 아직 문서의 것이 아니어서 빠지고, 조합은 이어진다.
     pub fn snapshot(&mut self) -> Snapshot {
-        // 화면의 배치에는 조합 중인 글자가 들어 있어 문서와 줄이 다르다.
-        let settled = match self.composing() {
-            Some(_) => self.settled_pages(),
-            None => self.pages().clone(),
+        // 입혀 보는 중이면 붙든 문서와 그 배치를 짝지어 뜬다. 조합 중이면 화면의 배치에 조합 중인 글자가 들어 있다. 섞으면 줄 정보가 글과 어긋난다.
+        let held = self.trial.as_ref().and_then(|own| own.pages.clone());
+        let pages = match (held, self.composing()) {
+            (Some(own), _) => own,
+            (None, Some(_)) => self.settled_pages(),
+            (None, None) => self.pages().clone(),
         };
-        let settled = settled.settled().clone();
-        let mut document = self.document().clone();
+        let settled = pages.settled().clone();
+        let mut document = self.kept().clone();
         let mut relocked = false;
         if let (Protection::None, Protection::Password(password)) = (&document.protection, self.saved_protection()) {
             document.protection = Protection::Password(password.clone());

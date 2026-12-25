@@ -158,6 +158,36 @@ public final class EngineSession {
         return answer
     }
 
+    // MARK: 바로 보기
+
+    /// 끝낼 때까지 다른 편집과 되돌리기는 거절된다.
+    public private(set) var isTrying = false
+
+    public func beginTrial() {
+        doocom_trial_begin(raw)
+        isTrying = true
+    }
+
+    /// 시작할 때의 문서에 입힌 모습을 보인다. 앞의 시도는 버리고, 실패하면 남긴다.
+    @discardableResult
+    public func tryOut(_ operations: [EngineOperation]) throws -> JSONValue {
+        let answer = JSONValue(parsing: takeString(doocom_trial_run(raw, JSONValue.array(operations.map(\.json)).text)) ?? "")
+        if let reason = answer["error"]?.string { throw EngineError(reason: reason) }
+        return answer
+    }
+
+    /// 고른 글이 없을 때 이어 칠 글의 모양을 시도한다.
+    public func tryTyping(_ set: JSONValue) throws { try check(doocom_trial_typing(raw, set.text)) }
+
+    /// 보이는 것을 `name`이라는 되돌리기 한 번으로 남긴다. 이름이 없으면 시작하기 전으로 돌아간다. 문서가 바뀌었으면 참이다.
+    @discardableResult
+    public func endTrial(accepting name: String?) -> Bool {
+        isTrying = false
+        return doocom_trial_end(raw, name)
+    }
+
+    // MARK: 이어 칠 모양
+
     /// 고른 글 없이 글자 모양을 바꾼다. 커서를 옮기기 전에 이어서 치는 글이 이 모양을 갖는다.
     public func setTypingFormat(_ set: JSONValue) throws { try check(doocom_set_typing_format(raw, set.text)) }
 
