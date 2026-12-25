@@ -26,11 +26,12 @@ final class StartView: Surface {
     var onOpen: () -> Void = {}
     var onRecent: (URL) -> Void = { _ in }
 
-    init(recents: [Recent]) {
+    /// `looks`는 모습을 고른 적이 없는 사람에게만 보일 카드다.
+    init(recents: [Recent], looks: NSView? = nil) {
         self.recents = recents
         super.init(Palette.sheet)
         registerForDraggedTypes([.fileURL])
-        setFrameSize(NSSize(width: 760, height: 600))
+        setFrameSize(NSSize(width: 760, height: looks == nil ? 600 : 740))
         let brand = Brand.current
         Backdrop(solid: Palette.panel).lay(under: self)
         let (side, page) = (Surface(Palette.frame), Surface(Palette.panel))
@@ -40,7 +41,8 @@ final class StartView: Surface {
         open.keyEquivalentModifierMask = .command
         let (new, known) = ([Label("새 문서", Typeface.title), tiles] as [NSView], [Label("최근 문서", Typeface.title), list] as [NSView])
         // 연 것이 없으면 새로 만드는 것이 먼저다.
-        let main = column(recents.isEmpty ? new + known : known + new, spacing: Space.medium)
+        let main = column((looks.map { [$0] } ?? []) + (recents.isEmpty ? new + known : known + new), spacing: Space.medium)
+        if let looks { main.setCustomSpacing(Space.huge + Space.tiny, after: looks) }
         main.setCustomSpacing(Space.huge + Space.tiny, after: recents.isEmpty ? tiles : list)
         start = recents.isEmpty ? tiles.arrangedSubviews.first : list.table
         let name = column([Label(brand.name, .systemFont(ofSize: 19, weight: .semibold)), Label("버전 \(brand.version)", Typeface.label, Palette.secondaryText)], spacing: Space.tiny)

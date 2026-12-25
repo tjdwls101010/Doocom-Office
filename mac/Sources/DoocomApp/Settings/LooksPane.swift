@@ -42,7 +42,7 @@ final class LooksPane: NSView {
     private static let card = CGSize(width: 246, height: 148)
 
     /// 창틀의 모습을 고르는 카드 두 장. 쓸 수 없는 macOS에서는 리퀴드가 꺼져 있다.
-    private static func cards(_ pick: @escaping @MainActor (Look.Style) -> Void) -> PickGrid {
+    static func cards(_ pick: @escaping @MainActor (Look.Style) -> Void) -> PickGrid {
         PickGrid("창틀의 모습", columns: 2, cell: card, gap: Space.large, Look.Style.allCases.map { style in
             .init(value: style.rawValue, name: LayoutPicture.spoken(style), isEnabled: style == .solid || Look.obstacle() != .oldSystem) { LayoutPicture.draw(style, in: $0, $1) }
         }) { Look.Style(rawValue: $0).map(pick) }
@@ -60,6 +60,22 @@ final class LooksPane: NSView {
         slider.setAccessibilityValueDescription("\(Int((slider.doubleValue * 100).rounded()))%")
         reason.stringValue = obstacle == .oldSystem || choice.style == .liquid ? obstacle?.told ?? "창틀에 바탕화면이 비칩니다. 종이와 대화상자는 그대로입니다." : "창틀이 한 가지 색입니다."
     }
+}
+
+/// 처음 켠 사람이 모습을 고르는 카드. 고를 때까지 첫 화면에 남고, 정하기 전에는 솔리드다.
+@MainActor
+final class LookCards: NSView {
+    static func needed(_ preferences: Preferences) -> Bool { preferences.look == nil && Look.obstacle() == nil }
+
+    init(_ preferences: Preferences) {
+        super.init(frame: .zero)
+        let grid = LooksPane.cards { preferences.look = Look.Choice($0) }
+        grid.onPreview = { style in Look.wear(style.flatMap(Look.Style.init).map { Look.Choice($0) } ?? preferences.look ?? Look.Choice()) }
+        column([Label("어떤 모습이 좋으세요?", Typeface.title), grid, Label("고르면 바로 바뀝니다. 설정의 ‘모습’에서 언제든 다시 고를 수 있습니다.", Typeface.label, Palette.secondaryText)], spacing: Space.medium).pin(to: self, insets: NSEdgeInsets())
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 }
 
 extension LayoutPicture {

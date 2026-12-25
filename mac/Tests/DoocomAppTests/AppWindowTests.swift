@@ -111,6 +111,44 @@ struct AppWindowTests {
         #expect(old.look == nil && pane.descendants(NSTextField.self).contains { $0.stringValue.contains("macOS 26") })
     }
 
+    @Test("모습을 고른 적이 없으면 첫 화면이 묻는다. 화살표는 미리 보기이고 누르거나 Return으로 정하며, 정하지 않고 떠나면 솔리드로 돌아온다")
+    func firstLook() throws {
+        let obstacle = Look.obstacle
+        defer { Look.obstacle = obstacle; Look.wear(.init(.solid)) }
+        Look.obstacle = { nil }
+        let preferences = Preferences(store: nil)
+        let app = AppDelegate(preferences: preferences)
+        app.act(.start)
+        let window = try #require(app.panel(Brand.current.name))
+        defer { window.close() }
+        let start = try #require(window.contentView as? StartView)
+        #expect(window.firstResponder !== start && !(window.firstResponder is PickGrid), "첫 초점은 하려던 일에 둔다")
+        let grid = try #require(start.descendant(PickGrid.self))
+        func key(_ code: UInt16) throws { grid.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))) }
+        #expect(grid.value == nil && Look.now.cover == nil)
+        window.makeFirstResponder(grid)
+        try key(0x7C)
+        try key(0x7C)
+        #expect(Look.now.cover == Look.usualCover && !window.isOpaque && preferences.look == nil, "보기만 했다")
+        window.makeFirstResponder(start.start)
+        #expect(Look.now.cover == nil && window.isOpaque && preferences.look == nil)
+        window.makeFirstResponder(grid)
+        try key(0x7C)
+        try key(0x7C)
+        try key(0x24)
+        #expect(preferences.look == .init(.liquid) && grid.value == "liquid" && Look.now.cover == Look.usualCover)
+        window.makeFirstResponder(start.start)
+        #expect(Look.now.cover == Look.usualCover)
+        // 고른 뒤에 다시 열면 묻지 않는다. 쓸 수 없는 곳에서도 묻지 않는다.
+        app.act(.start)
+        #expect(app.panel(Brand.current.name)?.contentView?.descendant(PickGrid.self) == nil)
+        Look.obstacle = { .oldSystem }
+        #expect(!LookCards.needed(Preferences(store: nil)))
+        Look.obstacle = { nil }
+        Look.wear(.init(.solid))
+        try check(StartView(recents: [], looks: LookCards(Preferences(store: nil))), "첫 화면-모습 고르기")
+    }
+
     @Test("모두 처음 값으로는 바꾼 수를 묻고, 바꾼 것이 없으면 꺼진다")
     func resettingShortcuts() throws {
         let preferences = Preferences(store: nil)
