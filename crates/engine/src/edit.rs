@@ -2,10 +2,10 @@
 
 use doocom_model::{
     document::Document,
-    paragraph::{Control, ControlKind, DEEPEST, Inline, Paragraph, Setting, has_inline},
+    paragraph::{Breaks, Control, ControlKind, DEEPEST, Inline, Paragraph, Setting, has_inline},
     position::{ParagraphPath, Position},
     shown::{Blank, blanks},
-    step::{ListPlace, Step},
+    step::{ListPlace, Moved, Side, Step, map_through},
     style::{CharShape, CharShapeId, ParaShape, ParaShapeId, Styles},
     table_edit::{TableEdit, TableError},
 };
@@ -410,6 +410,149 @@ impl Draft {
             path: from.path.clone(),
             offset: from.offset + inside,
         }
+    }
+
+    /// `path`가 든 목록에 문단이 몇 개인가
+    pub fn count_beside(&self, path: &ParagraphPath) -> usize {
+        match path.owner() {
+            None => self
+                .document
+                .sections
+                .get(path.section())
+                .map_or(0, |own| own.paragraphs.len()),
+            Some((owner, list)) => {
+                let own = self.control(&owner).and_then(|own| own.lists.get(list));
+                own.map_or(0, |own| own.paragraphs.len())
+            }
+        }
+    }
+
+    /// 문단들을 통째로 없앤다. 그 자리의 구역과 단 설정, 머리말처럼 보이지 않는 것은 다음 문단의 앞으로, 다음이 없으면 앞 문단의 뒤로 옮긴다. 다른 문단이 없으면 글을 비운 문단 하나를 남긴다. 커서가 있을 자리를 돌려준다.
+    pub fn delete_whole(&mut self, first: &ParagraphPath, count: usize) -> Position {
+        let last = first.with_index(first.index() + count - 1);
+        let from = Position {
+            path: first.clone(),
+            offset: self.paragraph(first).map_or(0, |own| own.text_start()),
+        };
+        let to = Position {
+            offset: self.paragraph(&last).map_or(0, |own| own.len()),
+            path: last.clone(),
+        };
+        let length = self.count_beside(first);
+        let (below, above) = (last.index() + 1 < length, first.index().checked_sub(1));
+        if !below && above.is_none() {
+            return self.delete(&from, &to, true);
+        }
+        let from = Position { offset: 0, ..from };
+        let kept = self.controls_to_keep(&from, &to, is_visible);
+        let target = match above {
+            Some(above) if !below => {
+                let path = first.with_index(above);
+                let offset = self.paragraph(&path).map_or(0, |own| own.len());
+                Position { path, offset }
+            }
+            _ => Position {
+                path: first.with_index(last.index() + 1),
+                offset: 0,
+            },
+        };
+        if below {
+            self.hand_over_breaks(first, &target.path);
+        }
+        for (at, (_, own)) in (target.offset..).zip(kept) {
+            self.insert_inline(&target.path, at, own);
+        }
+        for index in (first.index()..=last.index()).rev() {
+            self.remove(&first.with_index(index));
+        }
+        let path = if below { first.clone() } else { target.path };
+        let offset = self
+            .paragraph(&path)
+            .map_or(0, |own| if below { own.text_start() } else { own.len() });
+        Position { path, offset }
+    }
+
+    /// 문단들을 통째로 `to`의 앞으로 옮긴다. `to`는 목록의 끝일 수도 있고, 옮길 문단들 가운데가 아니어야 한다. 구역과 단 설정은 문단이 아니라 자리의 것이라 두고 간다. `leads`면 `to`의 문단이 갖고 있던 설정을 이어받아 그 구역과 단의 첫 문단이 된다. 옮긴 첫 문단을 돌려준다.
+    pub fn move_whole(
+        &mut self,
+        first: &ParagraphPath,
+        count: usize,
+        to: &ParagraphPath,
+        leads: bool,
+    ) -> Option<ParagraphPath> {
+        let before = self.steps.len();
+        let length = self.count_beside(first);
+        let last = first.index() + count - 1;
+        // 자리의 설정은 그 자리에 새로 올 문단이 이어받는다.
+        if first.index() == 0 && count == length {
+            let blank = Arc::new(self.paragraph(first)?.blank_like());
+            self.insert_whole(&first.with_index(length), vec![blank]);
+        }
+        if last + 1 < self.count_beside(first) {
+            self.hand_over(first, &first.with_index(last + 1));
+        }
+        // 들어낸 뒤에 `to`가 있는 곳. 설정을 옮기면서 그 안의 표가 밀렸을 수도 있다.
+        let mut steps = self.steps[before..].to_vec();
+        steps.extend(vec![Step::Remove { path: first.clone() }; count]);
+        let at = Position {
+            path: to.clone(),
+            offset: 0,
+        };
+        let to = match map_through(&steps, &at, Side::Before) {
+            Moved::To(at) | Moved::Deleted(at) => at.path,
+        };
+        let list = self.document.list_mut(first)?;
+        let own: Vec<_> = list.drain(first.index()..=last).collect();
+        let index = to.index();
+        self.document.list_mut(&to)?.splice(index..index, own);
+        self.steps.push(Step::Move {
+            from: first.clone(),
+            count,
+            to: to.clone(),
+        });
+        let below = to.with_index(index + count);
+        if leads && below.index() < self.count_beside(&to) {
+            self.hand_over(&below, &to);
+        }
+        Some(to)
+    }
+
+    /// 문단 앞에 놓인 구역과 단 설정을 다른 문단의 앞으로 옮긴다.
+    fn hand_over(&mut self, from: &ParagraphPath, to: &ParagraphPath) {
+        let Some(own) = self.paragraph(from) else { return };
+        let count = own.text_start();
+        let kept: Vec<Inline> = own.inlines()[..count].to_vec();
+        self.hand_over_breaks(from, to);
+        for (at, own) in kept.into_iter().enumerate() {
+            self.insert_inline(to, at, own);
+        }
+        if count > 0 {
+            self.replace(from, 0..count, "", None);
+        }
+    }
+
+    /// 구역이나 단이 여기서 바뀐다는 표시를 다른 문단으로 옮긴다. 구역을 시작하는 문단이면 쪽과 단의 나눔도 구역의 것이다.
+    fn hand_over_breaks(&mut self, from: &ParagraphPath, to: &ParagraphPath) {
+        let Some(own) = self.paragraph(from).map(|own| own.breaks) else {
+            return;
+        };
+        if !own.section && !own.columns {
+            return;
+        }
+        self.format(to, |to| {
+            if own.section {
+                to.breaks = own;
+            } else {
+                to.breaks.columns = true;
+            }
+        });
+        self.format(from, |from| {
+            if own.section {
+                from.breaks = Breaks::default();
+            } else {
+                from.breaks.columns = false;
+            }
+        });
     }
 
     /// 문단을 통째로 없앤다. 목록에 다른 문단이 남아 있어야 한다.

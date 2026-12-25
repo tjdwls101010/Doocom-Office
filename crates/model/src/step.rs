@@ -23,6 +23,12 @@ pub enum Step {
     Remove { path: ParagraphPath },
     /// 새 문단 `count`개를 `path`의 앞에 끼웠다.
     Insert { path: ParagraphPath, count: usize },
+    /// `from`부터 문단 `count`개를 통째로 들어내 `to`의 앞에 놓았다. `to`는 들어낸 뒤의 자리다. 안에 든 것도 함께 간다.
+    Move {
+        from: ParagraphPath,
+        count: usize,
+        to: ParagraphPath,
+    },
     /// 글은 그대로고 모양이나 안에 든 개체의 설정만 바꿨다.
     Format { path: ParagraphPath },
     /// 컨트롤 하나의 목록들을 다시 놓았다. 표에 줄을 끼우거나 칸을 합치면 칸의 순번이 달라진다.
@@ -78,6 +84,7 @@ impl Step {
             | Step::Join { path, .. }
             | Step::Remove { path }
             | Step::Insert { path, .. }
+            | Step::Move { from: path, .. }
             | Step::Format { path }
             | Step::SplitSection { path }
             | Step::JoinSection { path } => path,
@@ -95,6 +102,12 @@ impl Step {
         if let Step::JoinSection { path } = self {
             return Moved::To(Position {
                 path: after_section_join(path, &position.path),
+                offset: position.offset,
+            });
+        }
+        if let Step::Move { from, count, to } = self {
+            return Moved::To(Position {
+                path: after_move(&position.path, from, *count, to),
                 offset: position.offset,
             });
         }
@@ -183,13 +196,38 @@ impl Step {
                 Ordering::Less => to(index, offset),
                 _ => to(index + count, offset),
             },
-            Step::Format { .. }
+            Step::Move { .. }
+            | Step::Format { .. }
             | Step::Lists { .. }
             | Step::NewLists { .. }
             | Step::SplitSection { .. }
             | Step::JoinSection { .. } => to(index, offset),
         }
     }
+}
+
+/// 문단들을 옮긴 뒤의 길. 옮긴 문단의 안에 있었으면 함께 따라간다.
+fn after_move(path: &ParagraphPath, from: &ParagraphPath, count: usize, to: &ParagraphPath) -> ParagraphPath {
+    let index = path.index();
+    if path.same_list(from) && (from.index()..from.index() + count).contains(&index) {
+        return to.with_index(to.index() + index - from.index());
+    }
+    let inside = path.owner().map(|(owner, list)| {
+        let owner = Position {
+            path: after_move(&owner.path, from, count, to),
+            offset: owner.offset,
+        };
+        ParagraphPath::inside(&owner, list, index)
+    });
+    // 들어낸 자리를 메우고, 놓은 자리를 벌린다. 바깥의 문단이 밀렸으면 이 목록을 부르는 길도 달라져 있다.
+    let mut out = inside.unwrap_or_else(|| path.clone());
+    if path.same_list(from) && index > from.index() {
+        out = out.with_index(index - count);
+    }
+    if out.same_list(to) && out.index() >= to.index() {
+        out = out.with_index(out.index() + count);
+    }
+    out
 }
 
 fn after_section_split(first: &ParagraphPath, path: &ParagraphPath) -> ParagraphPath {

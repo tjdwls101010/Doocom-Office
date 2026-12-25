@@ -157,7 +157,7 @@ fn refuse_contents(
     }
     let is_object = |inline: &Inline| matches!(inline, Inline::Control(c) if c.kind.is_object() && !is_character(c));
     if !objects && inside.iter().any(is_object) {
-        let address = Address::of(&context.draft.document, path);
+        let address = context.known(path);
         return Err(CommandError::Refused(format!(
             "{address}: 지울 범위에 표나 그림 같은 개체가 있다. 함께 지우려면 `objects`를 true로 주고, 남기려면 개체의 앞과 뒤를 따로 지운다"
         )));
@@ -166,13 +166,8 @@ fn refuse_contents(
 }
 
 fn settings_refused(context: &Context<'_>, path: &ParagraphPath, paragraph: &Paragraph) -> CommandError {
-    let text = Address::at(
-        &context.draft.document,
-        &Position {
-            path: path.clone(),
-            offset: paragraph.text_start(),
-        },
-    );
+    let mut text = context.known(path);
+    text.offset = Some(paragraph.text_start());
     CommandError::Refused(format!(
         "문단 앞의 용지 설정과 단 설정은 지우거나 앞 문단에 이을 수 없다. 그 앞은 남기고 지운다(글의 처음 {text})"
     ))
