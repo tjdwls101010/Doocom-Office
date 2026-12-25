@@ -96,7 +96,7 @@ extension DocumentWindowController {
             pickedFormat = state
             return say("모양을 복사했습니다. 입힐 곳을 고르고 다시 누르세요")
         }
-        run(EngineCall([.charFormat, .paraFormat]) { _ in [(.charFormat, ["set": picked.char.params]), (.paraFormat, ["set": picked.para.params])] })
+        run(EngineCall([.charFormat, .paraFormat]) { _ in [(.charFormat, ["set": picked.char.params]), (.paraFormat, ["set": picked.para.params])] }.named("모양 복사"))
     }
 
     private func nextMisspelling() {

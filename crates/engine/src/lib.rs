@@ -5,6 +5,7 @@
 mod address;
 mod clip;
 mod cmd;
+mod compare;
 mod edit;
 #[cfg(target_os = "macos")]
 mod export;

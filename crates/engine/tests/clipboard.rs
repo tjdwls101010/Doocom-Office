@@ -678,7 +678,7 @@ fn 같은_자리에_이어_붙이면_앞서_붙인_것의_앞에_놓인다() {
     let paste = |text: &str| json!({ "do": "text.paste", "with": { "from": at, "to": at, "text": text } });
     let ops = serde_json::from_value(json!([paste("둘"), paste("하나")])).unwrap();
     let before = session.document().sections[0].paragraphs[0].plain_text();
-    session.run_all(ops).unwrap();
+    session.run_all(ops, None).unwrap();
     let after = session.document().sections[0].paragraphs[0].plain_text();
     assert!(after.contains("하나둘"), "{before} → {after}");
 }

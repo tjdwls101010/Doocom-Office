@@ -361,7 +361,7 @@ fn 묶음에서_열이나_행을_지워도_남은_행과_열은_계속_가리킨
         { "do": "table.insert_rows", "with": { "table": "s1/p1/t1", "row": 2, "side": "below" } }
     ]))
     .unwrap();
-    session.run_all(ops).unwrap();
+    session.run_all(ops, None).unwrap();
     assert_eq!(cell_texts(&session, 0), ["b", "d", ""]);
 
     let mut session = doocom_engine::Session::new(doocom_engine::FileFormat::Hwpx, fonts());
@@ -375,7 +375,7 @@ fn 묶음에서_열이나_행을_지워도_남은_행과_열은_계속_가리킨
         { "do": "table.insert_columns", "with": { "table": "s1/p1/t1", "column": 2, "side": "right" } }
     ]))
     .unwrap();
-    session.run_all(ops).unwrap();
+    session.run_all(ops, None).unwrap();
     assert_eq!(cell_texts(&session, 0), ["c", "d", ""]);
 
     // 정말 지워진 행은 여전히 지워졌다고 거절한다.
@@ -390,7 +390,7 @@ fn 묶음에서_열이나_행을_지워도_남은_행과_열은_계속_가리킨
         { "do": "table.insert_rows", "with": { "table": "s1/p1/t1", "row": 2, "side": "below" } }
     ]))
     .unwrap();
-    let err = session.run_all(ops).unwrap_err();
+    let err = session.run_all(ops, None).unwrap_err();
     assert!(err.to_string().contains("1번째 명령이 지운"), "{err}");
 }
 
@@ -407,7 +407,7 @@ fn 합쳐서_사라진_빈_칸을_가리키면_남은_칸의_글_끝으로_간�
         { "do": "text.insert", "with": { "at": "s1/p1/t1/r1c2/p1@0", "text": "B" } }
     ]))
     .unwrap();
-    session.run_all(ops).unwrap();
+    session.run_all(ops, None).unwrap();
     assert_eq!(cell_texts(&session, 0), ["AB"]);
 }
 

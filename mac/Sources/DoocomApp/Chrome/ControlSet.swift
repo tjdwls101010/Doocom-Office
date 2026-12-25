@@ -59,7 +59,7 @@ final class ControlSet {
 
     private func tip(_ command: Command, _ state: DocumentState) -> String {
         let keys = host?.keymap.shortcuts(of: command.id).first?.text
-        return [[command.name, keys].compactMap { $0 }.joined(separator: "  "), command.unavailable(in: state)].compactMap { $0 }.joined(separator: "\n")
+        return [[command.name(in: state), keys].compactMap { $0 }.joined(separator: "  "), command.unavailable(in: state)].compactMap { $0 }.joined(separator: "\n")
     }
 
     // MARK: 서식 칸
@@ -69,7 +69,7 @@ final class ControlSet {
         let label = { (text: String) in labeled ? text : nil }
         switch field {
         case .font:
-            let own = FontField("글꼴", width: width ?? 148, families: { [weak self] in self?.host.map { $0.fonts.families(usedIn: $0.state) } ?? [] }) { [weak self] in self?.char("font", .string($0)) }
+            let own = FontField("글꼴", width: width ?? 148, families: { [weak self] in self?.host.map { $0.fonts.families(usedIn: $0.state) } ?? [] }) { [weak self] in self?.char("글꼴", "font", .string($0)) }
             follow { own.show($0.char.hangul("font")?.string); own.isEnabled = $0.engine.editable }
             return own
         case .size:
@@ -80,11 +80,11 @@ final class ControlSet {
         case .lineSpacing:
             return number("줄 간격", .percent, 0...500, 10, presets: [100, 130, 150, 160, 180, 200, 250, 300], label: label("줄 간격"), width: width ?? 108, usual: 160, .paraFormat, "line_spacing.percent")
         case .color:
-            let own = ColorField("글자 색", icon: labeled ? .symbol("character") : nil) { [weak self] in self?.char("color", .string($0)) }
+            let own = ColorField("글자 색", icon: labeled ? .symbol("character") : nil) { [weak self] in self?.char("글자 색", "color", .string($0)) }
             follow { own.show($0.char["color"]?.string); own.isEnabled = $0.engine.editable }
             return own
         case .highlight:
-            let own = ColorField("음영 색", icon: labeled ? .symbol("highlighter") : nil, allowsNone: true) { [weak self] in self?.char("shade", .string($0)) }
+            let own = ColorField("음영 색", icon: labeled ? .symbol("highlighter") : nil, allowsNone: true) { [weak self] in self?.char("음영 색", "shade", .string($0)) }
             follow { own.show($0.char["shade"]?.string); own.isEnabled = $0.engine.editable }
             return own
         }
@@ -98,7 +98,7 @@ final class ControlSet {
         let own = NumberField(name, unit: unit, range: range, step: step, presets: presets, label: label, width: width, usual: usual, refusal: .clamps) { [weak self] value in
             var set: JSONValue = [:]
             set.set(path, isLength ? .length(value, unit) : .number(value))
-            self?.host?.run(EngineCall(command, with: ["set": set]))
+            self?.host?.run(EngineCall(command, with: ["set": set]).named(name))
         }
         let isPara = command == .paraFormat
         if let key = Self.adjustable[path] {
@@ -107,7 +107,7 @@ final class ControlSet {
                 let properties = isPara ? host.state.para : host.state.char
                 // "고정 값" 줄 간격처럼 다른 꼴의 값이면 더할 것이 없다.
                 guard properties.hangul(path) != nil || properties.isMixed(path) || properties.isMixed(key) else { return false }
-                host.run(EngineCall(isPara ? .paraAdjust : .charAdjust, with: ["by": [key: isLength ? .length(by, unit) : .number(by)]]))
+                host.run(EngineCall(isPara ? .paraAdjust : .charAdjust, with: ["by": [key: isLength ? .length(by, unit) : .number(by)]]).named(name))
                 return true
             }
         }
@@ -124,5 +124,5 @@ final class ControlSet {
     /// `char.adjust`와 `para.adjust`가 지금 값에 더할 수 있는 것들. 값은 거기서 부르는 이름이다.
     private static let adjustable = ["size": "size", "ratio": "ratio", "spacing": "spacing", "margin_left": "margin_left", "margin_right": "margin_right", "indent": "indent", "line_spacing.percent": "line_spacing"]
 
-    private func char(_ key: String, _ value: JSONValue) { host?.run(EngineCall(.charFormat, with: ["set": [key: value]])) }
+    private func char(_ name: String, _ key: String, _ value: JSONValue) { host?.run(EngineCall(.charFormat, with: ["set": [key: value]]).named(name)) }
 }

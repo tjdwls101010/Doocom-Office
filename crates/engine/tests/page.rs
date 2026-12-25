@@ -291,7 +291,7 @@ fn 문단이나_구역을_나눈_뒤에도_범위가_뒤집히지_않고_커서�
         { "do": "char.format", "with": { "from": "s1/p2", "to": "s1/p2", "set": { "bold": true } } }
     ]))
     .unwrap();
-    let outcome = session.run_all(ops).unwrap();
+    let outcome = session.run_all(ops, None).unwrap();
     let s2_p1 = session.document().sections[1].paragraphs[0].clone();
     assert!(
         outcome.caret.offset.unwrap() >= s2_p1.text_start(),
@@ -316,7 +316,7 @@ fn 문단이나_구역을_나눈_뒤에도_범위가_뒤집히지_않고_커서�
         { "do": "char.format", "with": { "from": "s1/p1@3", "to": "s1/p1@3", "set": { "bold": true } } }
     ]))
     .unwrap();
-    let outcome = session.run_all(ops).unwrap();
+    let outcome = session.run_all(ops, None).unwrap();
     assert!(outcome.caret.resolve(session.document()).is_ok());
 
     // 3) 구역 나누기 뒤 빈 범위에 text.delete -> 커서가 구역 설정 뒤
@@ -327,7 +327,7 @@ fn 문단이나_구역을_나눈_뒤에도_범위가_뒤집히지_않고_커서�
         { "do": "text.delete", "with": { "from": "s1/p2", "to": "s1/p2" } }
     ]))
     .unwrap();
-    let outcome = session.run_all(ops).unwrap();
+    let outcome = session.run_all(ops, None).unwrap();
     let s2_p1 = &session.document().sections[1].paragraphs[0];
     assert!(
         outcome.caret.offset.unwrap() >= s2_p1.text_start(),
@@ -548,7 +548,7 @@ fn 머리말이나_새_번호를_넣은_문단에서_쪽과_단과_구역을_나
         { "do": "page.break", "with": { "at": "s1/p2" } }
     ]))
     .unwrap();
-    session.run_all(ops).unwrap();
+    session.run_all(ops, None).unwrap();
     assert_eq!(session.document().sections[0].paragraphs.len(), count);
     assert!(
         settings(&session, 0, 1)
@@ -569,7 +569,7 @@ fn 머리말이나_새_번호를_넣은_문단에서_쪽과_단과_구역을_나
         { "do": "page.break", "with": { "at": "s1/p2" } }
     ]))
     .unwrap();
-    session.run_all(ops).unwrap();
+    session.run_all(ops, None).unwrap();
     assert_eq!(session.document().sections[0].paragraphs.len(), count);
     let pages = page_texts(&mut session);
     assert!(
@@ -584,7 +584,7 @@ fn 머리말이나_새_번호를_넣은_문단에서_쪽과_단과_구역을_나
         { "do": "page.break", "with": { "at": "s1/p2" } }
     ]))
     .unwrap();
-    session.run_all(ops).unwrap();
+    session.run_all(ops, None).unwrap();
     assert_eq!(session.document().sections[0].paragraphs.len(), count);
     assert_eq!(texts(&session)[1], "제1장 바사 아자차");
     assert_eq!(page_of(&mut session, 0, 1), 1);
@@ -597,7 +597,7 @@ fn 머리말이나_새_번호를_넣은_문단에서_쪽과_단과_구역을_나
             { "do": command, "with": { "at": "s1/p2" } }
         ]))
         .unwrap();
-        session.run_all(ops).unwrap();
+        session.run_all(ops, None).unwrap();
         assert_eq!(session.document().paragraphs().count(), count, "{command}");
         let pages = page_texts(&mut session);
         assert!(

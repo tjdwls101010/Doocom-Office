@@ -80,7 +80,7 @@ final class DialogController {
             if let act = spec.act { try act(model, owner) } else {
                 let steps = try spec.steps?(model) ?? model.steps
                 // 손댄 것이 없으면 문서도 그대로다.
-                if !steps.isEmpty { said = try owner.runThrowing(EngineCall(steps.map(\.0)) { _ in steps }) }
+                if !steps.isEmpty { said = try owner.runThrowing(EngineCall(steps.map(\.0)) { _ in steps }.named(spec.title)) }
             }
             end(spec.staysOpen ? .stays(said) : .closes)
         }

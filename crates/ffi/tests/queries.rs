@@ -42,7 +42,10 @@ impl Opened {
 
     fn run(&mut self, ops: &Value) -> Value {
         let ops = CString::new(ops.to_string()).unwrap();
-        serde_json::from_str(&taken(unsafe { doocom_run(self.session(), ops.as_ptr()) })).unwrap()
+        serde_json::from_str(&taken(unsafe {
+            doocom_run(self.session(), ops.as_ptr(), std::ptr::null())
+        }))
+        .unwrap()
     }
 
     fn select(&mut self, from: &str, to: &str) -> Option<String> {
@@ -423,4 +426,28 @@ fn 머리말_안의_자리와_보이는_쪽의_글을_준다() {
         .collect();
     let both = opened.ask("text_on", &json!({ "pages": [0, 99] }));
     assert_eq!(both, json!(bodies), "모든 쪽을 물으면 `text`와 같은 글이다");
+}
+
+#[test]
+fn 되돌릴_일의_이름과_바뀐_곳을_묻는다() {
+    let mut opened = Opened::new();
+    let names = |opened: &mut Opened| {
+        let state: Value = serde_json::from_str(&taken(doocom_state(opened.session()))).unwrap();
+        (state["undo_name"].clone(), state["redo_name"].clone())
+    };
+    assert_eq!(names(&mut opened), (Value::Null, Value::Null));
+    let ops = json!([{ "do": "char.format", "with": { "from": "s1/p3", "to": "s1/p3", "set": { "bold": true } } }]);
+    let (ops, name) = (CString::new(ops.to_string()).unwrap(), CString::new("진하게").unwrap());
+    let answer = taken(unsafe { doocom_run(opened.session(), ops.as_ptr(), name.as_ptr()) });
+    assert!(!answer.contains("error"), "{answer}");
+    assert_eq!(names(&mut opened), (json!("진하게"), Value::Null));
+    assert_eq!(opened.ask("touched", &json!({})), json!([]));
+    assert!(doocom_undo(opened.session()));
+    assert_eq!(names(&mut opened), (Value::Null, json!("진하게")));
+    // 셋째 문단의 줄이 놓인 네모가 첫 쪽에 있다.
+    let touched = opened.ask("touched", &json!({}));
+    assert!(
+        touched[0]["page"] == 0 && touched[0]["width"].as_f64().unwrap() > 0.0,
+        "{touched}"
+    );
 }

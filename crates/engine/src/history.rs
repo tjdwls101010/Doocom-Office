@@ -1,3 +1,4 @@
+use crate::picked::Picked;
 use doocom_model::{document::Document, position::Position};
 use std::{collections::VecDeque, time::Duration};
 
@@ -14,9 +15,13 @@ pub struct Moment {
     /// 선택의 처음. 커서와 같으면 선택이 없다.
     pub anchor: Position,
     pub caret: Position,
+    /// 고른 칸이나 개체
+    pub picked: Option<Picked>,
 }
 
 struct Entry {
+    /// 사람에게 보일, 한 일의 이름. "되돌리기: 셀 합치기"처럼 쓴다.
+    name: String,
     before: Moment,
     after: Moment,
     /// 글자 입력이면 마지막으로 친 때. 이어서 치면 이 기록에 합친다.
@@ -45,8 +50,8 @@ impl History {
         self.recorded
     }
 
-    /// `typed`는 글자 입력일 때만 준다. 앞 글자를 친 때부터 이 글자를 치기 시작한 때까지 쉰 시간으로 묶을지 정한다. 커서가 다른 곳으로 가면 `seal`을 불러야 다음 글자와 묶이지 않는다.
-    pub fn record(&mut self, before: Moment, after: Moment, typed: Option<Typed>) {
+    /// `name`은 한 일의 이름이다. `typed`는 글자 입력일 때만 준다. 앞 글자를 친 때부터 이 글자를 치기 시작한 때까지 쉰 시간으로 묶을지 정한다. 커서가 다른 곳으로 가면 `seal`을 불러야 다음 글자와 묶이지 않는다.
+    pub fn record(&mut self, name: &str, before: Moment, after: Moment, typed: Option<Typed>) {
         self.undone.clear();
         if let (Some(typed), Some(last)) = (typed, self.done.back_mut())
             && let Some(then) = last.typed_at
@@ -58,6 +63,7 @@ impl History {
         }
         self.recorded += 1;
         self.done.push_back(Entry {
+            name: name.to_owned(),
             before,
             after,
             typed_at: typed.map(|typed| typed.ended),
@@ -94,6 +100,16 @@ impl History {
         let moment = entry.after.clone();
         self.done.push_back(entry);
         Some(moment)
+    }
+
+    /// 되돌리면 없어질 일의 이름
+    pub fn undo_name(&self) -> Option<&str> {
+        self.done.back().map(|own| &own.name[..])
+    }
+
+    /// 다시 실행하면 돌아올 일의 이름
+    pub fn redo_name(&self) -> Option<&str> {
+        self.undone.last().map(|own| &own.name[..])
     }
 
     pub fn can_undo(&self) -> bool {

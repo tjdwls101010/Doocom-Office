@@ -34,6 +34,12 @@ struct Command: Sendable {
 
     /// 메뉴 밖에서 보일 이름. 메뉴에서 대화상자를 뜻하는 말줄임표를 뺀다.
     var name: String { title.hasSuffix("…") ? String(title.dropLast()) : title }
+
+    /// 지금 무엇을 할지까지 말하는 이름: `되돌리기: 셀 합치기`
+    func name(in state: DocumentState) -> String {
+        let own = needs.contains(.undo) ? state.engine.undoName : needs.contains(.redo) ? state.engine.redoName : nil
+        return own.map { "\(name): \($0)" } ?? name
+    }
 }
 
 enum MenuName: String, CaseIterable, Sendable {
@@ -90,6 +96,8 @@ struct EngineCall: Sendable {
     typealias Step = (EngineName, [String: JSONValue])
 
     let commands: [EngineName]
+    /// 되돌리기가 말할 이름. 없으면 엔진이 첫 명령의 이름을 쓴다.
+    private(set) var name: String?
     private let steps: @Sendable (DocumentState) -> [Step]
 
     init(_ commands: [EngineName], steps: @escaping @Sendable (DocumentState) -> [Step]) { (self.commands, self.steps) = (commands, steps) }
@@ -97,6 +105,13 @@ struct EngineCall: Sendable {
     init(_ command: EngineName, _ params: @escaping @Sendable (DocumentState) -> [String: JSONValue]) { self.init([command]) { [(command, params($0))] } }
 
     init(_ command: EngineName, with params: [String: JSONValue] = [:]) { self.init(command) { _ in params } }
+
+    /// 이름을 정한 것. 이미 있으면 그대로 둔다: 부른 자리가 더 잘 안다.
+    func named(_ name: String) -> EngineCall {
+        var own = self
+        own.name = own.name ?? name
+        return own
+    }
 
     /// 고른 곳의 주소까지 채운 것
     func operations(_ state: DocumentState) -> [EngineOperation] {

@@ -153,7 +153,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         }
         pageView.finishComposing()
         switch command.action {
-        case .engine(let call): run(call)
+        case .engine(let call): run(call.named(command.name))
         case .dialog(let dialog, _): present(dialog)
         case .screen(let action): act(action)
         case .system(let selector):
@@ -169,15 +169,6 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         }
     }
 
-    /// 앞의 상태에서 고른 것을 다시 고른다.
-    private func select(_ before: DocumentState) {
-        switch before.context.selected.kind {
-        case .cells: if let table = before.context.table { try? session.selectCells(before.context.cells, of: table) }
-        case .caret, .text: try? session.select(from: before.place.from, to: before.place.to)
-        case .object: break
-        }
-    }
-
     /// 명령이 한 말이 있으면 상태줄에 보이고 돌려준다. 대화상자는 그 말과 실패의 이유를 자기 안에 보인다.
     @discardableResult
     func runThrowing(_ call: EngineCall) throws -> String? {
@@ -188,8 +179,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         let recorded = session.recorded
         var said: String?
         if state.context.selected.kind == .caret, let set = TypingFormat.set(for: call, state) { try session.setTypingFormat(set) } else {
-            said = try session.run(call.operations(state))["said"]?.array.map { $0.compactMap(\.string).map(Wording.forPeople).joined(separator: ". ") }
-            if call.commands.allSatisfy(\.keepsSelection) { select(state) }
+            said = try session.run(call.operations(state), named: call.name)["said"]?.array.map { $0.compactMap(\.string).map(Wording.forPeople).joined(separator: ". ") }
         }
         say(said)
         pageView.refresh(contentChanged: true)

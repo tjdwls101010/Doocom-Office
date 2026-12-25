@@ -1,6 +1,6 @@
 use crate::{
     address::{Address, ObjectAddress},
-    cmd,
+    cmd, compare,
     edit::{Draft, floats, is_visible},
     files::{self, FileFormat, Loaded, OpenError, Origin},
     format::char::CharFormat,
@@ -14,7 +14,7 @@ use crate::{
     save_guard::{self, Expect, SaveError},
 };
 use doocom_fonts::Fonts;
-use doocom_layout::{Caret, Composing, Layouter, Pages, Spot};
+use doocom_layout::{Area, Caret, Composing, Layouter, Pages, Spot};
 use doocom_model::{
     document::{Document, Section},
     paragraph::{ControlKind, Inline, OBJECT, Paragraph, storable},
@@ -23,13 +23,13 @@ use doocom_model::{
     save::{self, SaveReport},
     shown::{Blank, Shown, blanks, shown},
     source_token::SourceToken,
-    step::{Moved, Side, Step, map_through},
+    step::{ListPlace, Moved, Side, Step, map_through},
     stored_layout::StoredLayout,
     style::{CharShapeId, Styles},
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ops::Range,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
@@ -67,10 +67,28 @@ pub struct Session {
     began: Option<Position>,
     /// 위아래로 움직일 때 지키는 가로 위치
     column: Option<f64>,
+    /// 마지막으로 되돌리거나 다시 실행해서 바뀐 문단들
+    touched: Vec<ParagraphPath>,
     /// 마지막으로 저장하면서 허락한 손실
     accepted: Losses,
     pub(crate) whereabouts: Whereabouts,
 }
+
+/// 글도 칸도 제자리에 있는가. 고른 것의 자리가 그대로 맞는다.
+fn keeps_places(step: &Step) -> bool {
+    match step {
+        Step::Format { .. } | Step::NewLists { .. } => true,
+        Step::Lists { places, .. } => {
+            let mut own = places.iter().enumerate();
+            own.all(|(index, place)| matches!(place, ListPlace::At { list, after: 0 } if *list == index))
+        }
+        _ => false,
+    }
+}
+
+/// 명령이 아닌 고치기의, 되돌리기가 말할 이름
+const TYPING: &str = "입력";
+const DELETING: &str = "지우기";
 
 /// 커서를 움직이는 방법
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,6 +168,7 @@ impl Session {
             picked: None,
             began: None,
             column: None,
+            touched: vec![],
             accepted: Losses::default(),
             whereabouts: Whereabouts::default(),
         }
@@ -241,6 +260,11 @@ impl Session {
 
     /// 등록된 명령을 실행한다. 실패하거나 패닉이 나면 문서는 실행 전 그대로다.
     pub fn run(&mut self, id: &str, params: Value) -> Result<Outcome, CommandError> {
+        self.run_named(id, params, None)
+    }
+
+    /// `run`과 같고, 되돌리기가 말할 이름을 부르는 쪽이 준다. 앱의 '진하게'는 엔진에서 '글자 모양'이다.
+    pub fn run_named(&mut self, id: &str, params: Value, name: Option<&str>) -> Result<Outcome, CommandError> {
         let command = registry::find(id)?;
         self.commit_composing();
         let mut draft = Draft::new(&self.document);
@@ -250,18 +274,15 @@ impl Session {
             changed: changed(&draft),
             said: draft.said.clone(),
         };
-        self.adopt(draft, caret, None);
+        self.adopt(name.unwrap_or(command.title), draft, caret, None);
         self.history.seal();
         Ok(outcome)
     }
 
-    /// 여러 명령으로 만든 변화를 되돌리기 한 번으로 받아들인다.
-    pub(crate) fn adopt(&mut self, draft: Draft, caret: Position, typed: Option<Typed>) {
-        // 모양만 바꿨으면 고른 것을 그대로 둔다. 굵게 한 뒤 이어서 크기를 바꾸려는 것이 보통이다.
-        let rewrites = !draft
-            .steps
-            .iter()
-            .all(|step| matches!(step, Step::Format { .. } | Step::NewLists { .. }));
+    /// 여러 명령으로 만든 변화를 되돌리기 한 번으로 받아들인다. `name`은 되돌리기가 말할 이름이다.
+    pub(crate) fn adopt(&mut self, name: &str, draft: Draft, caret: Position, typed: Option<Typed>) {
+        // 모양이나 칸의 크기만 바꿨으면 고른 것을 그대로 둔다. 굵게 한 뒤 이어서 크기를 바꾸려는 것이 보통이다.
+        let rewrites = !draft.steps.iter().all(keeps_places);
         if draft.document != self.document {
             let before = self.moment();
             self.document = draft.document;
@@ -269,7 +290,8 @@ impl Session {
                 self.place_caret(caret);
             }
             self.typing = None;
-            self.history.record(before, self.moment(), typed);
+            self.history.record(name, before, self.moment(), typed);
+            self.touched = vec![];
         } else if self.selection().is_some_and(|own| replaces(&draft, &own)) {
             // 같은 글로 바꿔 넣으면 문서는 그대로지만 커서는 넣은 글 뒤로 가야 한다. 골라진 채 두면 다음 글자가 그것을 지운다.
             self.place_caret(caret);
@@ -287,6 +309,7 @@ impl Session {
             document: self.document.clone(),
             anchor: self.anchor.clone(),
             caret: self.caret.clone(),
+            picked: self.picked.clone(),
         }
     }
 
@@ -305,8 +328,13 @@ impl Session {
         self.commit_composing();
         let mut draft = Draft::new(&self.document);
         refuse_distributed(&draft.document)?;
+        let name = if password.is_some() {
+            "암호 걸기"
+        } else {
+            "암호 풀기"
+        };
         draft.document.protection = password.map_or(Protection::None, Protection::Password);
-        self.adopt(draft, self.caret.clone(), None);
+        self.adopt(name, draft, self.caret.clone(), None);
         self.history.seal();
         Ok(())
     }
@@ -333,12 +361,50 @@ impl Session {
         self.history.can_redo()
     }
 
+    /// 되돌리면 없어질 일의 이름
+    pub fn undo_name(&self) -> Option<&str> {
+        self.history.undo_name()
+    }
+
+    /// 다시 실행하면 돌아올 일의 이름
+    pub fn redo_name(&self) -> Option<&str> {
+        self.history.redo_name()
+    }
+
+    /// 방금 되돌리거나 다시 실행해서 바뀐 문단들. 지금 문서의 주소이고, 문단이 사라졌으면 그 자리의 이웃이다. 그 뒤에 문서를 고쳤으면 없다.
+    pub fn touched(&self) -> Vec<Address> {
+        let own = self.touched.iter();
+        own.map(|path| Address::of(&self.document, path)).collect()
+    }
+
+    /// `touched`의 문단들과 거기 달린 표와 그림이 놓인 네모들. 쪽의 차례다.
+    pub fn touched_areas(&mut self) -> Vec<Area> {
+        let own: HashSet<ParagraphPath> = self.touched.iter().cloned().collect();
+        if own.is_empty() {
+            return vec![];
+        }
+        let found = self.pages().areas_of(&own);
+        // 고치는 중인 머리말의 줄은 본문의 배치에 없다.
+        if found.is_empty() {
+            self.active_pages().areas_of(&own)
+        } else {
+            found
+        }
+    }
+
     fn restore(&mut self, moment: Option<Moment>) -> bool {
+        /// 문서 전체의 모양을 바꾼 것이면 바뀐 곳이 수천이다. 보여 줄 곳을 정하는 데는 앞의 것이면 된다.
+        const MOST: usize = 200;
         let Some(moment) = moment else { return false };
-        self.document = moment.document;
+        let before = std::mem::replace(&mut self.document, moment.document);
         self.place_caret(moment.caret);
         self.anchor = self.nearest(moment.anchor);
+        // 그때의 문서로 돌아왔으므로 그때 고른 칸과 개체도 그대로 있다.
+        self.picked = moment.picked;
         self.pages = None;
+        let changes = compare::changes(&before, &self.document);
+        let shown = changes.iter().flat_map(|own| own.after.shown(&self.document));
+        self.touched = shown.take(MOST).collect();
         true
     }
 
@@ -388,7 +454,7 @@ impl Session {
         self.accepts_typing(text)?;
         let started = self.composing.take().map_or(when, |composition| composition.started);
         self.pages = None;
-        self.edit_at_caret(text, Some(Typed { started, ended: when }))?;
+        self.edit_at_caret(TYPING, text, Some(Typed { started, ended: when }))?;
         if text.contains(['\n', '\r']) {
             self.history.seal();
         }
@@ -414,7 +480,7 @@ impl Session {
         };
         (self.anchor, self.caret) = (at(range.start), at(range.end));
         let started = self.history.typed_at().unwrap_or(when);
-        let result = self.edit_at_caret(text, Some(Typed { started, ended: when }));
+        let result = self.edit_at_caret(TYPING, text, Some(Typed { started, ended: when }));
         if result.is_err() {
             (self.anchor, self.caret) = before;
         }
@@ -435,7 +501,7 @@ impl Session {
                     ended: when,
                 };
                 let replaced = self.shape_of_selection();
-                self.edit_at_caret("", Some(typed))?;
+                self.edit_at_caret(TYPING, "", Some(typed))?;
                 // 빈 칸이면 지운 것이 없어 고른 채로 남는다.
                 self.picked = None;
                 self.typing = replaced.map(|shape| Typing {
@@ -478,7 +544,7 @@ impl Session {
         if let Some(Composition { text, started, latest }) = self.composing.take() {
             self.pages = None;
             // 이 자리에 넣을 수 있다는 것은 조합을 시작할 때 확인했다.
-            let _ = self.edit_at_caret(&text, Some(Typed { started, ended: latest }));
+            let _ = self.edit_at_caret(TYPING, &text, Some(Typed { started, ended: latest }));
             self.history.seal();
         }
     }
@@ -516,7 +582,7 @@ impl Session {
         if let (true, Some(own)) = (self.sections_selected().is_empty(), self.selection()) {
             return self.remove_breaks(own);
         }
-        let result = self.edit_at_caret("", None);
+        let result = self.edit_at_caret(DELETING, "", None);
         if result.is_err() {
             self.anchor = self.caret.clone();
         }
@@ -614,7 +680,7 @@ impl Session {
             }
         }
         if !ops.is_empty() {
-            self.run_all(ops).map_err(|error| match error {
+            self.run_all(ops, Some(DELETING)).map_err(|error| match error {
                 crate::script::ScriptError::Command { source, .. } => source,
                 other => CommandError::Internal(other.to_string()),
             })?;
@@ -635,11 +701,11 @@ impl Session {
     }
 
     /// 선택한 글을 `text`로 바꾼다. 넣는 글은 지운 글의 모양을 따른다.
-    fn edit_at_caret(&mut self, text: &str, typed: Option<Typed>) -> Result<(), CommandError> {
+    fn edit_at_caret(&mut self, name: &str, text: &str, typed: Option<Typed>) -> Result<(), CommandError> {
         let shape = self
             .shape_of_selection()
             .or(self.typing.as_ref().map(|typing| typing.shape));
-        self.replace_with(typed, |context, at| match text.is_empty() {
+        self.replace_with(name, typed, |context, at| match text.is_empty() {
             true => Ok(at),
             false => cmd::text::insert(context, at, text, shape),
         })
@@ -648,16 +714,18 @@ impl Session {
     /// 선택한 글을 지우고 그 자리에서 `edit`를 한다. 되돌리기 한 번이고, 뒤에 치는 글과 묶이지 않는다.
     pub(crate) fn replace_selection(
         &mut self,
+        name: &str,
         edit: impl FnOnce(&mut Context<'_>, Position) -> Result<Position, CommandError>,
     ) -> Result<(), CommandError> {
         self.commit_composing();
-        self.replace_with(None, edit)?;
+        self.replace_with(name, None, edit)?;
         self.history.seal();
         Ok(())
     }
 
     fn replace_with(
         &mut self,
+        name: &str,
         typed: Option<Typed>,
         edit: impl FnOnce(&mut Context<'_>, Position) -> Result<Position, CommandError>,
     ) -> Result<(), CommandError> {
@@ -713,7 +781,7 @@ impl Session {
         let typed_over_cell = typed.is_some() && matches!(self.picked, Some(Picked::Cells { .. }));
         let is_same = draft.document == self.document;
         let end = caret.clone();
-        self.adopt(draft, caret, typed);
+        self.adopt(name, draft, caret, typed);
         if typed_over_cell && is_same {
             self.place_caret(end);
         }
@@ -723,12 +791,13 @@ impl Session {
     /// 명령이 아닌 고치기 하나. 되돌리기 한 번이다.
     pub(crate) fn edit_with(
         &mut self,
+        name: &str,
         edit: impl FnOnce(&mut Context<'_>) -> Result<Position, CommandError>,
     ) -> Result<(), CommandError> {
         self.commit_composing();
         let mut draft = Draft::new(&self.document);
         let caret = guarded(&mut draft, (&self.document, &[], &self.caret), edit)?;
-        self.adopt(draft, caret, None);
+        self.adopt(name, draft, caret, None);
         self.history.seal();
         Ok(())
     }

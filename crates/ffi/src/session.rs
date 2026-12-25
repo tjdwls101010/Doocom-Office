@@ -23,7 +23,7 @@ pub struct DoocomSession {
 /// 이 헤더와 라이브러리가 맞는지 확인하는 번호. 함수의 꼴이 바뀌면 올린다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_abi_version() -> u32 {
-    6
+    7
 }
 
 /// # Safety
@@ -146,25 +146,30 @@ pub unsafe extern "C" fn doocom_close(session: *mut DoocomSession) {
     }
 }
 
-/// 명령들을 되돌리기 한 번으로 실행한다. `ops`는 `[{"do": 이름, "with": 인자}]`이고 주소는 모두 부르기 전의 것이다. 하나라도 실패하면 아무것도 바뀌지 않는다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다.
+/// 명령들을 되돌리기 한 번으로 실행한다. `ops`는 `[{"do": 이름, "with": 인자}]`이고 주소는 모두 부르기 전의 것이다. 하나라도 실패하면 아무것도 바뀌지 않는다. `name`은 되돌리기가 말할 이름이고, null이면 첫 명령의 이름이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다.
 ///
 /// # Safety
-/// `ops`는 0으로 끝나는 문자열이어야 한다.
+/// `ops`는 0으로 끝나는 문자열, `name`은 null이거나 0으로 끝나는 문자열이어야 한다.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn doocom_run(session: &mut DoocomSession, ops: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn doocom_run(
+    session: &mut DoocomSession,
+    ops: *const c_char,
+    name: *const c_char,
+) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
-    let ops = unsafe { take(ops) };
+    let (ops, name) = unsafe { (take(ops), take(name)) };
     let answer = guard(json!({ "error": "내부 오류가 났다" }), || {
         let run = || {
             let ops: Vec<Operation> =
                 serde_json::from_str(ops?.unwrap_or_default()).map_err(|error| error.to_string())?;
+            let name = name.ok().flatten();
             match <[Operation; 1]>::try_from(ops) {
                 // 하나뿐이면 몇 번째 명령인지 말하지 않는다.
                 Ok([own]) => session
                     .session
-                    .run(&own.command, own.with)
+                    .run_named(&own.command, own.with, name)
                     .map_err(|error| error.to_string()),
-                Err(ops) => session.session.run_all(ops).map_err(|error| error.to_string()),
+                Err(ops) => session.session.run_all(ops, name).map_err(|error| error.to_string()),
             }
         };
         run().map_or_else(|error| json!({ "error": error }), |outcome| json!(outcome))
@@ -213,7 +218,7 @@ pub unsafe extern "C" fn doocom_follow(session: &mut DoocomSession, path: *const
     });
 }
 
-/// 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters", "editable"}`. 글자 수는 문서 정보처럼 표, 글상자, 주석의 글까지 세고, 배포용 문서면 `editable`이 거짓이다.
+/// 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters", "editable", "undo_name", "redo_name"}`. 이름은 되돌리거나 다시 실행할 일의 이름이고, 없으면 null이다. 글자 수는 문서 정보처럼 표, 글상자, 주석의 글까지 세고, 배포용 문서면 `editable`이 거짓이다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_state(session: &mut DoocomSession) -> *mut c_char {
     let state = guard(Value::Null, || {
@@ -224,6 +229,8 @@ pub extern "C" fn doocom_state(session: &mut DoocomSession) -> *mut c_char {
             "modified": session.is_modified(),
             "can_undo": session.can_undo(),
             "can_redo": session.can_redo(),
+            "undo_name": session.undo_name(),
+            "redo_name": session.redo_name(),
             "page": page + 1,
             "pages": count,
             "characters": session.document().sections.iter().map(|own| characters(&own.paragraphs)).sum::<usize>(),

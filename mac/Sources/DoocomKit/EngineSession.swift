@@ -42,6 +42,9 @@ public struct EngineState: Decodable, Equatable, Sendable {
     public var modified: Bool
     public var canUndo: Bool
     public var canRedo: Bool
+    /// 되돌리거나 다시 실행할 일의 이름
+    public var undoName: String?
+    public var redoName: String?
     /// 커서가 있는 쪽. 1부터 센다.
     public var page: Int
     public var pages: Int
@@ -147,10 +150,10 @@ public final class EngineSession {
     @discardableResult
     public func redo() -> Bool { doocom_redo(raw) }
 
-    /// 명령들을 되돌리기 한 번으로 실행하고 결과를 준다. 하나라도 실패하면 아무것도 바뀌지 않는다.
+    /// 명령들을 되돌리기 한 번으로 실행하고 결과를 준다. 하나라도 실패하면 아무것도 바뀌지 않는다. `name`은 되돌리기가 말할 이름이고, 없으면 엔진이 첫 명령의 이름을 쓴다.
     @discardableResult
-    public func run(_ operations: [EngineOperation]) throws -> JSONValue {
-        let answer = JSONValue(parsing: takeString(doocom_run(raw, JSONValue.array(operations.map(\.json)).text)) ?? "")
+    public func run(_ operations: [EngineOperation], named name: String? = nil) throws -> JSONValue {
+        let answer = JSONValue(parsing: takeString(doocom_run(raw, JSONValue.array(operations.map(\.json)).text, name)) ?? "")
         if let reason = answer["error"]?.string { throw EngineError(reason: reason) }
         return answer
     }

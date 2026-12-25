@@ -76,6 +76,7 @@ fn ask(session: &mut Session, name: &str, params: Value) -> Result<Value, String
                 own.y * 100.0
             )))
         }
+        "touched" => Ok(session.touched_areas().iter().map(area).collect()),
         "repeated" => Ok(repeated(session, &read(params)?)),
         "drawn_font" => Ok(drawn_font(session, &read(params)?)),
         _ => session.query(name, params).map_err(|error| error.to_string()),
@@ -212,14 +213,15 @@ fn areas(session: &mut Session, params: &Between) -> Result<Value, String> {
         // 고치는 중인 머리말의 줄은 본문의 배치에 없다.
         found = session.active_pages().areas(&range);
     }
-    let own = |area: &doocom_layout::Area| {
-        json!({
-            "page": area.page,
-            "x": area.x / 100.0, "y": area.top / 100.0,
-            "width": area.width / 100.0, "height": area.height / 100.0,
-        })
-    };
-    Ok(found.iter().map(own).collect())
+    Ok(found.iter().map(area).collect())
+}
+
+fn area(own: &doocom_layout::Area) -> Value {
+    json!({
+        "page": own.page,
+        "x": own.x / 100.0, "y": own.top / 100.0,
+        "width": own.width / 100.0, "height": own.height / 100.0,
+    })
 }
 
 /// 주소로 고른다. 커서는 `to`에 선다. 성공이면 null, 실패면 이유
