@@ -180,7 +180,7 @@ extension Dialogs {
                     return .closes
                 }, isShown: { if case .change = tabs[$0.tab].plan($0) { true } else { false } }),
                 .init(title: "지우기", act: { model, owner in
-                    if let own = tabs[model.tab].existing(model) { try owner.runThrowing(EngineCall(.objectDelete, with: ["object": .string(own.object)])) }
+                    if let own = tabs[model.tab].existing(model) { try owner.runThrowing(EngineCall(.objectDelete, with: ["object": .string(own.object)]).named(own.kind == .header ? "머리말 지우기" : "꼬리말 지우기")) }
                     return .closes
                 }, isShown: { tabs[$0.tab].existing($0) != nil }),
             ],

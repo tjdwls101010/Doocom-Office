@@ -246,7 +246,7 @@ extension PageView: @preconcurrency NSTextInputClient {
     }
 
     /// 고른 개체가 놓인 쪽과 네모. 거의 언제나 커서가 있는 쪽이나 보이는 쪽이다.
-    private func pickedPlace() -> (page: Int, rect: CGRect)? {
+    func pickedPlace() -> (page: Int, rect: CGRect)? {
         guard let object = session.context?.object?.object else { return nil }
         for page in [session.caret.page] + visiblePages + Array(0..<session.pageCount) {
             if let own = handles.geometry(page, self).objects.first(where: { $0.object == object }) { return (page, own.rect) }

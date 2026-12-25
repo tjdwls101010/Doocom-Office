@@ -20,6 +20,7 @@ use doocom_model::{
     table::TextDirection,
 };
 use std::{
+    collections::HashSet,
     ops::Range,
     sync::{Arc, OnceLock},
 };
@@ -250,6 +251,37 @@ impl Pages {
                     });
                 }
             }
+        }
+        out
+    }
+
+    /// 이 문단들의 줄과, 거기 달린 표와 그림이 놓인 네모들. 문단이 여럿이어도 쪽을 한 번만 훑는다.
+    pub fn areas_of(&self, paragraphs: &HashSet<ParagraphPath>) -> Vec<Area> {
+        let mut out = vec![];
+        for (page, content) in self.pages.iter().enumerate() {
+            let lines = content.lines.iter().filter(|line| paragraphs.contains(&line.path));
+            out.extend(lines.map(|line| {
+                let boundaries = content.boundaries(line, None);
+                let (left, right) = (boundaries[0], boundaries[boundaries.len() - 1]);
+                Area {
+                    page,
+                    x: left,
+                    top: content.top_of(line),
+                    width: right - left,
+                    height: f64::from(line.line.height.0),
+                }
+            }));
+            let objects = content
+                .objects
+                .iter()
+                .filter(|own| paragraphs.contains(&own.owner.path));
+            out.extend(objects.map(|own| Area {
+                page,
+                x: f64::from(own.area.left.0),
+                top: f64::from(own.area.top.0),
+                width: f64::from(own.area.width.0),
+                height: f64::from(own.area.height.0),
+            }));
         }
         out
     }

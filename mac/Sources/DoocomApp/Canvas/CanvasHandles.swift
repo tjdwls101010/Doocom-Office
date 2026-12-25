@@ -233,7 +233,7 @@ enum ObjectMove {
 
     /// 글자처럼 취급하는 개체면 `nil`이다.
     static func move(_ session: EngineSession, from: CGRect, to: CGRect) -> EngineCall? {
-        offsets(session, from: from, to: to).map { EngineCall(.objectFormat, with: ["set": $0]) }
+        offsets(session, from: from, to: to).map { EngineCall(.objectFormat, with: ["set": $0]).named("개체 옮기기") }
     }
 
     /// 종이를 벗어나지 않게 물린 자리. 벗어나면 보이지도 잡히지도 않는다. 표지의 그림처럼 처음부터 종이에 걸쳐 있던 것은 걸친 만큼까지 그대로 둔다.

@@ -125,16 +125,17 @@ struct Drafted {
 }
 
 impl Session {
-    /// 여러 명령을 되돌리기 한 번으로 실행한다. 하나라도 실패하면 아무것도 바뀌지 않는다. 주소는 모두 부르기 전의 것이고, 저장하지 않은 문서에서도 쓴다.
-    pub fn run_all(&mut self, ops: Vec<Operation>) -> Result<Outcome, ScriptError> {
+    /// 여러 명령을 되돌리기 한 번으로 실행한다. 하나라도 실패하면 아무것도 바뀌지 않는다. 주소는 모두 부르기 전의 것이고, 저장하지 않은 문서에서도 쓴다. `name`은 되돌리기가 말할 이름이고, 적지 않으면 첫 명령의 이름이다.
+    pub fn run_all(&mut self, ops: Vec<Operation>, name: Option<&str>) -> Result<Outcome, ScriptError> {
         self.commit_composing();
+        let name = name.unwrap_or_else(|| title_of(&ops)).to_owned();
         let Drafted { draft, caret, .. } = self.drafted(ops)?;
         let outcome = Outcome {
             caret: Address::at(&draft.document, &caret),
             changed: changed(&draft),
             said: draft.said.clone(),
         };
-        self.adopt(draft, caret, None);
+        self.adopt(&name, draft, caret, None);
         self.end_typing();
         Ok(outcome)
     }
@@ -181,17 +182,21 @@ impl Session {
             _ => self.substituted_fonts(),
         };
         let starts = self.first_pages();
+        let name;
         let Drafted {
             draft,
             caret,
             names,
             merged_cells,
-        } = self.drafted(script.ops)?;
+        } = {
+            name = title_of(&script.ops);
+            self.drafted(script.ops)?
+        };
         let changed = changed(&draft);
         let changed_tables = changed_tables(self.document(), &draft.document, &changed);
         let unknown = vec!["쪽수는 이 엔진의 계산이다. 한컴 편집기에서 실제로 나뉘는 자리는 확인하지 못한다"];
         let said = draft.said.clone();
-        self.adopt(draft, caret, None);
+        self.adopt(name, draft, caret, None);
         let pages_after = self.pages().iter().len();
         let mut substituted_fonts = self.substituted_fonts();
         substituted_fonts.retain(|own| !known_fonts.contains(own));
@@ -259,6 +264,13 @@ impl Session {
             page_after,
         })
     }
+}
+
+/// 묶음의 이름: 첫 명령의 제목
+fn title_of(ops: &[Operation]) -> &'static str {
+    ops.first()
+        .and_then(|own| find(&own.command).ok())
+        .map_or("편집", |own| own.title)
 }
 
 /// 연 파일에 있던 것 하나

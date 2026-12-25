@@ -105,8 +105,15 @@ extension EngineSession {
 
     /// 두 주소 사이를 덮는 네모들
     public func areas(from: String, to: String) -> [PagePlace] {
+        places("areas", ["from": .string(from), "to": .string(to)])
+    }
+
+    /// 방금 되돌리거나 다시 실행해서 바뀐 글과 표와 그림이 놓인 네모들. 보고 있는 쪽들(`pages`)에 있으면 그것만, 없으면 갈 만한 한 쪽의 것이다. 바뀐 글이 없거나(용지, 암호) 그 뒤에 문서를 고쳤으면 비어 있다.
+    public func touched(near pages: ClosedRange<Int>) -> [PagePlace] { places("touched", ["pages": [.number(Double(pages.lowerBound)), .number(Double(pages.upperBound))]]) }
+
+    private func places(_ name: String, _ params: JSONValue = [:]) -> [PagePlace] {
         struct Area: Decodable { let page: Int; let x, y, width, height: Double }
-        let areas = ask("areas", ["from": .string(from), "to": .string(to)], as: [Area].self) ?? []
+        let areas = ask(name, params, as: [Area].self) ?? []
         return areas.map { PagePlace(page: $0.page, rect: CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)) }
     }
 

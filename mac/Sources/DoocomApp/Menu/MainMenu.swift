@@ -29,6 +29,7 @@ enum MainMenu {
             holder.submenu = menu
             bar.addItem(holder)
             switch name {
+            case .edit: menu.delegate = UndoTitles.shared
             case .window: NSApplication.shared.windowsMenu = menu
             case .help: NSApplication.shared.helpMenu = menu
             default: break
@@ -66,16 +67,23 @@ enum MainMenu {
         if case .system(let selector) = command.action { item.action = selector }
         item.representedObject = MenuCommand(command.id)
         item.image = command.icon.map { $0.image(points: 13) }
+        show(command.title, on: item, keymap: keymap)
+        return item
+    }
+
+    /// 이름과 단축키를 보인다.
+    fileprivate static func show(_ name: String, on item: NSMenuItem, keymap: Keymap) {
+        guard let command = item.representedObject as? MenuCommand else { return }
+        (item.title, item.attributedTitle) = (name, nil)
         let shortcuts = keymap.shortcuts(of: command.id).filter { $0.scope == .anywhere }
         if let key = shortcuts.lazy.compactMap(\.menuKey).first {
             (item.keyEquivalent, item.keyEquivalentModifierMask) = key
         } else if let chord = shortcuts.first {
             // 메뉴는 두 단계 단축키를 스스로 보여 주지 못한다.
-            let title = NSMutableAttributedString(string: command.title, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+            let title = NSMutableAttributedString(string: name, attributes: [.font: NSFont.menuFont(ofSize: 0)])
             title.append(NSAttributedString(string: "    \(chord.text)", attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.tertiaryLabelColor]))
             item.attributedTitle = title
         }
-        return item
     }
 }
 
@@ -111,6 +119,22 @@ final class RecentMenu: NSObject, NSMenuDelegate {
     @objc private func open(_ sender: NSMenuItem) {
         guard let file = sender.representedObject as? URL else { return }
         NSDocumentController.shared.openDocument(withContentsOf: file, display: true) { _, _, error in if let error { NSApp.presentError(error) } }
+    }
+}
+
+/// 편집 메뉴의 되돌리기와 다시 실행이 무엇을 할지 말하게 한다. 글을 치는 칸이나 다른 창에 있으면 본문의 것이 아니므로, 메뉴를 열 때마다 본문이 받을 것인지부터 본다.
+@MainActor
+private final class UndoTitles: NSObject, NSMenuDelegate {
+    static let shared = UndoTitles()
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        for item in menu.items {
+            guard let id = (item.representedObject as? MenuCommand)?.id, ["edit.undo", "edit.redo"].contains(id), let action = item.action else { continue }
+            // 목록이나 단추에 초점이 있으면 창이 받아 본문에 넘긴다.
+            let taker = NSApplication.shared.target(forAction: action, to: nil, from: item)
+            let window = ((taker as? PageView)?.window ?? taker as? DocumentWindow)?.windowController as? DocumentWindowController
+            MainMenu.show(window.map { CommandTable[id].name(in: $0.stateNow) } ?? CommandTable[id].title, on: item, keymap: window?.keymap ?? DocumentController.preferences.keymap)
+        }
     }
 }
 

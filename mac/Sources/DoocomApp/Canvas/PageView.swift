@@ -102,9 +102,22 @@ public final class PageView: NSView {
         // 보이지 않는 쪽까지 다시 그리게 하면 긴 문서에서 느려진다. 스크롤해 들어올 쪽은 AppKit이 미리 그려 두었을 수 있어 내용이 바뀌면 모두 버린다.
         if contentChanged { needsDisplay = true } else { setNeedsDisplay(visibleRect) }
         inputContext?.invalidateCharacterCoordinates()
-        if scrollToCaret { scrollToVisible(viewRect(session.caret).insetBy(dx: -8, dy: -40)) }
+        if scrollToCaret { reveal(workingPlace) }
         NSAccessibility.post(element: self, notification: contentChanged ? .valueChanged : .selectedTextChanged)
         delegate?.pageViewDidChange(contentChanged: contentChanged)
+    }
+
+    /// 다음 글쇠가 듣는 자리. 개체를 골랐으면 커서는 그것이 달린 문단에 있어 멀 수 있으므로 개체의 네모다.
+    private var workingPlace: CGRect {
+        let picked = session.context?.isObjectPicked == true ? pickedPlace() : nil
+        return viewRect(picked.map { PagePlace(page: $0.page, rect: $0.rect) } ?? session.caret)
+    }
+
+    /// 화면보다 큰 것은 조금이라도 보이면 그대로 둔다.
+    private func reveal(_ rect: CGRect) {
+        let isLarge = rect.width > visibleRect.width || rect.height > visibleRect.height
+        if isLarge, visibleRect.intersects(rect) { return }
+        scrollToVisible((isLarge ? CGRect(origin: rect.origin, size: CGSize(width: 1, height: 1)) : rect).insetBy(dx: -8, dy: -40))
     }
 
     func layoutPages() {
@@ -525,14 +538,24 @@ public final class PageView: NSView {
 
     @objc func undo(_ sender: Any?) {
         inputContext?.discardMarkedText()
-        session.undo()
-        refresh(contentChanged: true)
+        if session.undo() { showTouched() }
     }
 
     @objc func redo(_ sender: Any?) {
         inputContext?.discardMarkedText()
-        session.redo()
-        refresh(contentChanged: true)
+        if session.redo() { showTouched() }
+    }
+
+    /// 되돌리거나 다시 실행한 뒤에 바뀐 곳을 보인다. 하나라도 이미 보이면 화면을 움직이지 않는다: 보고 있던 것이 달아나면 무엇이 되돌려졌는지 알 수 없다.
+    private func showTouched() {
+        refresh(scrollToCaret: false, contentChanged: true)
+        // 빈 문단의 네모는 너비가 없어 조금 넓혀야 화면과 겹친다.
+        let shown = visiblePages
+        let places = session.touched(near: (shown.first ?? 0)...(shown.last ?? 0)).map { viewRect($0).insetBy(dx: -1, dy: 0) }
+        if places.isEmpty || places.contains(where: visibleRect.insetBy(dx: 0, dy: 4).intersects) { return }
+        // 여러 쪽에 걸친 표라면 처음이 아니라 고치던 칸이다.
+        let work = workingPlace
+        reveal(places.contains { $0.intersects(work.insetBy(dx: -1, dy: 0)) } ? work : places.first ?? work)
     }
 }
 

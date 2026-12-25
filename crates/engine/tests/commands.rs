@@ -278,7 +278,7 @@ mod script {
             { "do": "text.replace", "with": { "from": "$새글/p2", "to": "$새글/p2", "find": { "text": "새" }, "replace": "헌" } }
         ]);
         let ops = serde_json::from_value(ops).unwrap();
-        let outcome = session.run_all(ops);
+        let outcome = session.run_all(ops, None);
         let said = outcome.map(|own| own.said).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(said, ["1곳을 지웠다", "2곳을 바꿨다"]);
         assert!(session.undo());

@@ -690,13 +690,13 @@ fn 여러_명령을_한_번에_되돌린다() {
         .unwrap()
     };
     // 저장하지 않은 문서에서도 되고, 주소는 모두 부르기 전의 것이다.
-    let outcome = session.run_all(ops("s1/p4/t1")).unwrap();
+    let outcome = session.run_all(ops("s1/p4/t1"), None).unwrap();
     assert_eq!(
         (session.document().sections.len(), outcome.caret.to_string()),
         (2, "s2/p2/t1/r1c1/p1@0".to_owned())
     );
     assert!(session.undo() && *session.document() == before);
-    assert!(session.run_all(ops("s1/p4/t9")).is_err());
+    assert!(session.run_all(ops("s1/p4/t9"), None).is_err());
     assert!(*session.document() == before, "하나라도 실패하면 그대로다");
 }
 

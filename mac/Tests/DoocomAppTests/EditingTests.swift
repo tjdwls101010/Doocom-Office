@@ -816,6 +816,14 @@ struct EditingTests {
         ClipboardBridge.write(try copied(), to: board)
         view.paste(.keep)
         #expect(button() == nil)
+        // 고른 칸들에 붙인 것은 다시 붙여도 같은 칸들에 들어간다.
+        try bench.pick(.cells("r1c1:r1c2"))
+        ClipboardBridge.write(try copied(), to: board)
+        try bench.pick(.cells("r3c1:r3c2"))
+        view.paste(.keep)
+        try #require(button()).choose(.match)
+        let texts = Dictionary(uniqueKeysWithValues: session.paragraphs.filter { $0.at.hasPrefix(Report.table) }.map { ($0.at, $0.text) })
+        #expect(["r2c1", "r2c2", "r3c1", "r3c2", "r3c3"].map { texts["\(Report.table)/\($0)/p1"] } == ["설계", "완료", "구분", "1분기", "진행"])
     }
 
     @Test("고른 칸들을 복사해 표로 붙이고, 고른 그림을 복사해 붙인다")

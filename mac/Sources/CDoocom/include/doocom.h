@@ -436,13 +436,14 @@ void doocom_start_here(struct DoocomSession *_Nonnull session);
 void doocom_close(struct DoocomSession *_Nullable session);
 
 /**
- * 명령들을 되돌리기 한 번으로 실행한다. `ops`는 `[{"do": 이름, "with": 인자}]`이고 주소는 모두 부르기 전의 것이다. 하나라도 실패하면 아무것도 바뀌지 않는다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다.
+ * 명령들을 되돌리기 한 번으로 실행한다. `ops`는 `[{"do": 이름, "with": 인자}]`이고 주소는 모두 부르기 전의 것이다. 하나라도 실패하면 아무것도 바뀌지 않는다. `name`은 되돌리기가 말할 이름이고, null이면 첫 명령의 이름이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다.
  *
  * # Safety
- * `ops`는 0으로 끝나는 문자열이어야 한다.
+ * `ops`는 0으로 끝나는 문자열, `name`은 null이거나 0으로 끝나는 문자열이어야 한다.
  */
 char *_Nullable doocom_run(struct DoocomSession *_Nonnull session,
-                           const char *_Nullable ops);
+                           const char *_Nullable ops,
+                           const char *_Nullable name);
 
 /**
  * 저장하지 않은 것이 있는가. `doocom_state`와 달리 쪽을 만들지 않아, 배치가 실패하는 문서에서도 답한다. 모르면 참이다: 고친 문서를 깨끗하다고 하면 묻지 않고 닫히고 복구본도 지워진다.
@@ -464,7 +465,7 @@ void doocom_follow(struct DoocomSession *_Nonnull session,
                    const char *_Nullable path);
 
 /**
- * 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters", "editable"}`. 글자 수는 문서 정보처럼 표, 글상자, 주석의 글까지 세고, 배포용 문서면 `editable`이 거짓이다.
+ * 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters", "editable", "undo_name", "redo_name"}`. 이름은 되돌리거나 다시 실행할 일의 이름이고, 없으면 null이다. 글자 수는 문서 정보처럼 표, 글상자, 주석의 글까지 세고, 배포용 문서면 `editable`이 거짓이다.
  */
 char *_Nullable doocom_state(struct DoocomSession *_Nonnull session);
 

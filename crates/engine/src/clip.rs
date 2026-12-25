@@ -229,7 +229,7 @@ impl Session {
     pub fn cut(&mut self) -> Result<Option<Clip>, CommandError> {
         let own = self.copy();
         if own.is_some() {
-            self.delete_backward()?;
+            self.delete_named("오려 두기")?;
         }
         Ok(own)
     }
@@ -238,7 +238,7 @@ impl Session {
     pub fn paste(&mut self, clip: &Clip, style: PasteStyle) -> Result<(), CommandError> {
         if let (true, Selected::Cells { table, cells, .. }) = (clip.cells, self.selected()) {
             let at = table.resolve(self.document()).map_err(CommandError::Refused)?;
-            return self.edit_with(|context| {
+            return self.edit_with(PASTING, |context| {
                 let block = context.cells(&table, Some(cells))?;
                 fill_cells(context, clip, style, &at, (block.top, block.left))
             });
@@ -250,17 +250,22 @@ impl Session {
             let control = own.and_then(|own| own.controls().find(|(at, _)| *at == owner.offset));
             let cell = control.and_then(|(_, own)| own.table.as_deref()?.cells.get(list));
             if let Some(corner) = cell.map(|cell| (cell.row, cell.column)) {
-                return self.edit_with(|context| fill_cells(context, clip, style, &owner, corner));
+                return self.edit_with(PASTING, |context| fill_cells(context, clip, style, &owner, corner));
             }
         }
-        self.replace_selection(|context, at| clip.insert(context, style, at))
+        self.replace_selection(PASTING, |context, at| clip.insert(context, style, at))
     }
 
     /// 다른 프로그램에서 복사한 HTML을 붙인다.
     pub fn paste_html(&mut self, html: &str, style: PasteStyle) -> Result<(), CommandError> {
-        self.replace_selection(|context, at| crate::cmd::paste::insert(context, at, html, style))
+        self.replace_selection(PASTING, |context, at| {
+            crate::cmd::paste::insert(context, at, html, style)
+        })
     }
 }
+
+/// 되돌리기가 말할 이름
+const PASTING: &str = "붙이기";
 
 /// 글이 없는 구역. 조각의 개요 번호가 무엇인지 알려면 구역의 설정이 있어야 한다.
 fn empty(own: &Arc<doocom_model::document::Section>) -> Arc<doocom_model::document::Section> {

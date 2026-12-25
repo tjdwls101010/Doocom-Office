@@ -65,14 +65,6 @@ enum EngineName: String, CaseIterable, Sendable {
         }
     }
 
-    /// 칸과 글의 수가 그대로여서, 부른 뒤에도 고른 곳을 지켜야 하는가. 엔진은 표의 첫 칸이나 필드의 처음으로 커서를 옮긴다.
-    var keepsSelection: Bool {
-        switch self {
-        case .tableFormat, .tableResize, .tableResizeRows, .tableResizeColumns, .tableMoveBorder, .tableEqualizeRows, .tableEqualizeColumns, .cellFormat, .cellBorder, .fieldFormat: true
-        default: false
-        }
-    }
-
     /// 지금 고른 곳을 가리키는 인자
     func place(_ state: DocumentState) -> [String: JSONValue] {
         let context = state.context

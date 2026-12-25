@@ -90,12 +90,14 @@ fn Session::query
 fn Session::recorded
 fn Session::recover
 fn Session::redo
+fn Session::redo_name
 fn Session::render_pages
 fn Session::repeated_on
 fn Session::repeated_page
 fn Session::revision
 fn Session::run
 fn Session::run_all
+fn Session::run_named
 fn Session::run_script
 fn Session::running_on
 fn Session::save
@@ -127,9 +129,12 @@ fn Session::to_bytes
 fn Session::to_bytes_as
 fn Session::to_markdown
 fn Session::to_text
+fn Session::touched
+fn Session::touched_areas
 fn Session::type_over
 fn Session::type_text
 fn Session::undo
+fn Session::undo_name
 fn Session::words_at_caret
 fn Snapshot::revision
 fn Snapshot::write
