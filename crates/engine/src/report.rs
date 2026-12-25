@@ -72,7 +72,10 @@ impl Session {
             let place = place.rsplit_once('의').filter(|(_, nth)| nth.ends_with("번째 컨트롤"));
             let place = place.map_or(own[..at].trim_end_matches(": "), |(place, _)| place);
             let (_, control) = locate(self.document(), &places, own);
-            format!("{place}: {}", control.map_or("종류를 모르는 것", |own| on_screen(&own)))
+            format!(
+                "{place}: {}",
+                on_screen(&own[at + NOT_WRITTEN.len()..], control.as_deref())
+            )
         });
         told.collect()
     }
@@ -178,8 +181,12 @@ fn locate(document: &Document, places: &Places<'_>, sentence: &str) -> (Affected
     let is_counted = |own: &Control| !matches!(own.kind, ControlKind::SectionStart | ControlKind::Columns);
     let mut controls = paragraph.controls().filter(|(_, own)| is_counted(own));
     let control = match (nth, kind) {
-        (Some(nth), _) => controls.nth(nth.saturating_sub(1)),
-        (None, Some(_)) => controls.next(),
+        (Some(nth), None) => controls.nth(nth.saturating_sub(1)),
+        // 순번 없이 적는 것 가운데 영역 표시처럼 문단의 컨트롤로 세지 않는 것이 있다. 말한 종류와 다르면 그것이 아니다.
+        (Some(nth), Some(kind)) => controls
+            .nth(nth.saturating_sub(1))
+            .filter(|(_, own)| is_kind(own, kind)),
+        (None, Some(kind)) => controls.find(|(_, own)| is_kind(own, kind)),
         (None, None) => None,
     };
     let affected = Affected {
@@ -203,30 +210,35 @@ fn locate(document: &Document, places: &Places<'_>, sentence: &str) -> (Affected
     (affected, control.map(|(_, own)| own.clone()))
 }
 
-/// 화면과 메뉴에서 부르는 이름
-fn on_screen(own: &Control) -> &'static str {
-    match own.kind {
-        ControlKind::Table => "표",
-        ControlKind::Shape => match word(own) {
-            "picture" => "그림",
-            "text_box" => "글상자",
-            "embedded" => "차트나 OLE 개체",
-            _ => "도형",
+/// 형식 crate가 적은 종류의 이름과 같은 것인가
+fn is_kind(own: &Control, kind: &str) -> bool {
+    format!("{:?}", own.kind) == kind
+}
+
+/// 화면과 메뉴에서 부르는 이름. `kind`는 형식 crate가 적은 `ControlKind`의 이름이고, 컨트롤을 찾았으면 그림과 글상자와 도형을 가른다.
+fn on_screen(kind: &str, own: Option<&Control>) -> &'static str {
+    match kind {
+        "Table" => "표",
+        "Shape" => match own.map(word) {
+            Some("picture") => "그림",
+            Some("text_box") => "글상자",
+            Some("embedded") => "차트나 OLE 개체",
+            _ => "그림이나 도형",
         },
-        ControlKind::Equation => "수식",
-        ControlKind::HeaderFooter => "머리말이나 꼬리말",
-        ControlKind::Note => "각주나 미주",
-        ControlKind::Form => "양식 개체",
-        ControlKind::FieldBegin | ControlKind::FieldEnd => "누름틀이나 하이퍼링크 같은 필드",
-        ControlKind::Bookmark => "책갈피",
-        ControlKind::Mark => "형광펜이나 변경 추적 같은 표시",
-        ControlKind::PageNumber => "쪽 번호",
-        ControlKind::Number => "저절로 매기는 번호",
-        ControlKind::Overlap => "글자 겹침",
-        ControlKind::Ruby => "덧말",
-        ControlKind::HiddenComment => "숨은 설명",
-        ControlKind::SectionStart | ControlKind::Columns => "구역이나 단의 설정",
-        ControlKind::Other => "종류를 모르는 것",
+        "Equation" => "수식",
+        "HeaderFooter" => "머리말이나 꼬리말",
+        "Note" => "각주나 미주",
+        "Form" => "양식 개체",
+        "FieldBegin" | "FieldEnd" => "누름틀이나 하이퍼링크 같은 필드",
+        "Bookmark" => "책갈피",
+        "Mark" => "형광펜이나 변경 추적 같은 표시",
+        "PageNumber" => "쪽 번호",
+        "Number" => "저절로 매기는 번호",
+        "Overlap" => "글자 겹침",
+        "Ruby" => "덧말",
+        "HiddenComment" => "숨은 설명",
+        "SectionStart" | "Columns" => "구역이나 단의 설정",
+        _ => "종류를 모르는 것",
     }
 }
 

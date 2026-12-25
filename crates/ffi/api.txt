@@ -1,5 +1,5 @@
 enum DoocomMotion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
-enum DoocomSaved { Saved, SavedWithConflict, WouldLose, Failed }
+enum DoocomSaved { Saved, SavedWithConflict, WouldLose, ChangedOutside, NotWritable, Failed }
 fn doocom_abi_version
 fn doocom_brand
 fn doocom_caret

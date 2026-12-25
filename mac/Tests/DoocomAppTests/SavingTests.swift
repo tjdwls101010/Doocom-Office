@@ -161,7 +161,7 @@ struct SavingTests {
         HancomDocument.askLoss = { asked.append($0); return .saveCopy }
         #expect((save(document, to: url, .saveOperation) as? CocoaError)?.code == .userCancelled)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
-        #expect(opened == 1 && document.suggested?.name == "보고서.v2 사본.hwpx" && document.suggested?.folder?.path == url.deletingLastPathComponent().path)
+        #expect(opened == 1 && document.suggested?.name == "보고서.v2 사본" && document.suggested?.folder?.path == url.deletingLastPathComponent().path)
         let question = try #require(asked.first)
         #expect(question.offersCopy && question.confirm == "잃고 원본에 저장" && question.detail.hasPrefix("구역 1 문단 "), "\(question)")
         #expect(try Data(contentsOf: url) == before && document.isDocumentEdited)
@@ -202,6 +202,21 @@ struct SavingTests {
         wait { !same.isDocumentEdited }
         #expect(!same.isDocumentEdited && said.count == 1)
         same.close()
+    }
+
+    @Test func 저장_창에서_고른_자리가_막히면_적은_이름을_그대로_권한다() throws {
+        let (document, url) = try open()
+        try type("새 글", in: document)
+        let closed = url.deletingLastPathComponent().appending(path: "잠긴 폴더")
+        try FileManager.default.createDirectory(at: closed, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o555])
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: closed.path) }
+        let (asking, opening) = (HancomDocument.askElsewhere, HancomDocument.openSavePanel)
+        defer { (HancomDocument.askElsewhere, HancomDocument.openSavePanel) = (asking, opening) }
+        HancomDocument.askElsewhere = { _, _ in true }
+        HancomDocument.openSavePanel = { _ in }
+        #expect(save(document, to: closed.appending(path: "내가 적은 이름.v3.hwpx")) != nil)
+        #expect(document.suggested?.name == "내가 적은 이름.v3" && document.suggested?.folder == .documentsDirectory)
+        document.close()
     }
 
     @Test func 쓸_수_없는_파일은_열_때부터_말하고_다른_곳에_저장하면_거둔다() throws {
@@ -273,7 +288,7 @@ struct SaveFailureTests {
         #expect(said.contains("권한이 없") && said.contains("고친 내용은 이 창에 그대로") && said.contains("원본은 바뀌지 않았습니다"), "\(said)")
         #expect((failure as? CocoaError)?.code == .userCancelled && opened == 0, "앞의 저장이 끝난 다음에 연다")
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
-        #expect(opened == 1 && document.suggested?.name == "보고서 사본.hwpx" && document.suggested?.folder == .documentsDirectory)
+        #expect(opened == 1 && document.suggested?.name == "보고서 사본" && document.suggested?.folder == .documentsDirectory)
         #expect(document.isDocumentEdited)
         #expect(try Data(contentsOf: url) == Data(contentsOf: fixture("typing.hwpx")))
         #expect(try FileManager.default.contentsOfDirectory(atPath: store.folder.path).count == 1)

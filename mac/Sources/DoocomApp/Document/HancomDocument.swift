@@ -53,7 +53,7 @@ final class HancomDocument: NSDocument {
         use(savingFormat)
         if let copy = suggested {
             // 같은 이름을 권하면 막힌 그 파일을 덮게 된다.
-            savePanel.nameFieldStringValue = copy.name
+            savePanel.nameFieldStringValue = "\(copy.name).\(savingFormat)"
             copy.folder.map { savePanel.directoryURL = $0 }
             suggested = nil
         }
@@ -162,7 +162,7 @@ final class HancomDocument: NSDocument {
             if case .wouldLose(let losses) = result {
                 switch Self.askLoss(.init(title: "저장하면 잃는 것이 있습니다", detail: Wording.forPeople(losses), confirm: target == nil ? "잃고 원본에 저장" : "그래도 저장", offersCopy: target == nil)) {
                 case .cancel: return completionHandler(CocoaError(.userCancelled))
-                case .saveCopy: return saveElsewhere(completionHandler)
+                case .saveCopy: return saveElsewhere(completionHandler, tried: target)
                 case .accept: result = try session.save(to: target, allowingLoss: true)
                 }
             }
@@ -170,7 +170,7 @@ final class HancomDocument: NSDocument {
         } catch let blocked as SaveBlocked {
             let title = switch blocked.cause { case .changedOutside: "다른 프로그램이 이 파일을 바꿨습니다"; case .notWritable: "여기에는 저장할 수 없습니다" }
             guard Self.askElsewhere(title, "\(blocked.localizedDescription)\n\n고친 내용은 이 창에 그대로 있습니다.") else { return completionHandler(CocoaError(.userCancelled)) }
-            return saveElsewhere(completionHandler, isBlocked: blocked.cause == .notWritable)
+            return saveElsewhere(completionHandler, tried: target)
         } catch {
             return completionHandler(error)
         }
@@ -182,15 +182,17 @@ final class HancomDocument: NSDocument {
         completionHandler(nil)
     }
 
-    /// 저장 창이 처음에 보일 이름과 자리. 원본이 아닌 곳에 저장하러 갈 때만 있다.
+    /// 저장 창이 처음에 보일 이름(확장자 없이)과 자리. 막힌 저장을 다른 곳에 하러 갈 때만 있다. 확장자는 저장 창이 형식을 정한 뒤에 붙인다.
     private(set) var suggested: (name: String, folder: URL?)?
 
     /// 지금 저장은 그만두고 저장 창을 연다. AppKit이 앞의 저장(창을 닫으며 하던 것일 수도 있다)을 끝낸 다음 차례에 연다.
-    private func saveElsewhere(_ finish: (Error?) -> Void, isBlocked: Bool = false) {
-        let name = fileURL?.deletingPathExtension().lastPathComponent ?? displayName ?? "문서"
-        let folder = fileURL?.deletingLastPathComponent()
+    ///
+    /// `tried`는 저장 창에서 골랐다가 막힌 자리다. 방금 적은 이름이므로 그대로 권한다. 연 파일에 저장하다 막혔으면 `nil`이고, 원본을 덮지 않게 사본의 이름을 권한다.
+    private func saveElsewhere(_ finish: (Error?) -> Void, tried: URL?) {
+        let folder = (tried ?? fileURL)?.deletingLastPathComponent()
         let isOpen = folder.map { FileManager.default.isWritableFile(atPath: $0.path) } ?? false
-        suggested = ("\(name) 사본.\(savingFormat)", isBlocked && !isOpen ? .documentsDirectory : folder)
+        let name = tried?.deletingPathExtension().lastPathComponent ?? fileURL.map { "\($0.deletingPathExtension().lastPathComponent) 사본" } ?? displayName ?? "문서"
+        suggested = (name, isOpen ? folder : .documentsDirectory)
         finish(CocoaError(.userCancelled))
         Self.later { Self.openSavePanel(self) }
     }
@@ -219,8 +221,9 @@ final class HancomDocument: NSDocument {
 
     /// 메일에서 바로 연 첨부처럼, 고칠 수는 있지만 그 자리에 저장할 수 없는 파일인가. 저장은 같은 폴더에 쓴 뒤 자리를 바꾸는 것이라 폴더에도 쓸 수 있어야 한다.
     var isFileLocked: Bool {
-        guard let fileURL, FileManager.default.fileExists(atPath: fileURL.path) else { return false }
-        return !FileManager.default.isWritableFile(atPath: fileURL.path) || !FileManager.default.isWritableFile(atPath: fileURL.deletingLastPathComponent().path)
+        // 엔진은 링크가 가리키는 진짜 파일의 폴더에 쓴다.
+        guard let file = fileURL?.resolvingSymlinksInPath(), FileManager.default.fileExists(atPath: file.path) else { return false }
+        return !FileManager.default.isWritableFile(atPath: file.path) || !FileManager.default.isWritableFile(atPath: file.deletingLastPathComponent().path)
     }
 
     // MARK: 잃는 것이 있을 때
