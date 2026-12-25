@@ -15,6 +15,7 @@ cargo xtask lines --learn # 다시 나눈 줄을 한글이 저장한 줄과 견�
 cargo xtask roundtrip # 개발용 문서 전부를 읽고 써 본다(약 15초). 읽기·쓰기·조판을 고친 PR마다 돌린다
 cargo xtask mac-test  # 창 없이 도는 화면·입력 시험(macOS)
 cargo xtask exfat-test # 저장 보호를 임시 exFAT 볼륨에서 시험(macOS). save_guard를 고쳤을 때 돌린다
+cargo xtask full-disk-test # 가득 찬 디스크에 저장해 본다(macOS). save_guard를 고쳤을 때 돌린다
 cargo xtask bundle    # dist/에 앱을 만든다(macOS)
 cargo xtask dmg       # dist/에 릴리스 파일(앱의 dmg, CLI, 해시)을 만든다(macOS)
 cargo xtask gen       # ffi가 바뀌었을 때 C 헤더를 다시 만든다
