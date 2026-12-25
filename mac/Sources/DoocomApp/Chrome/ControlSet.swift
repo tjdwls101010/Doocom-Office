@@ -113,6 +113,8 @@ final class ControlSet {
         }
         let own = NumberField(name, unit: .millimeter, range: range, step: 1, width: 96, usual: range.lowerBound, refusal: .clamps, change: send)
         field = own
+        own.startsFrom = { [weak self] in self?.host.flatMap { usual($0.state) } }
+        own.movesEach = [.tableResizeColumns, .tableResizeRows].contains(command)
         // 값이 서로 다르면 화살표는 저마다의 지금 값에서 옮긴다.
         own.adjust = { [weak self] by in
             guard let host = self?.host, value(host.state) == nil else { return false }
@@ -153,6 +155,7 @@ final class ControlSet {
         }
         let isPara = command == .paraFormat
         if let key = Self.adjustable[path] {
+            own.movesEach = true
             own.adjust = { [weak self] by in
                 guard let host = self?.host else { return false }
                 let properties = isPara ? host.state.para : host.state.char

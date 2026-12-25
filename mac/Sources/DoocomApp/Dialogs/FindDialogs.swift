@@ -89,7 +89,7 @@ final class CharacterMap: NSStackView {
 
     init(_ scope: FormScope) {
         self.scope = scope
-        chosen = TextBox("넣을 글자", placeholder: "넣을 글자", width: 300) { scope.set("text", .string($0)) }
+        chosen = TextBox("넣을 글자", placeholder: "넣을 글자", width: 446 - 72 - Space.small) { scope.set("text", .string($0)) }
         super.init(frame: .zero)
         (orientation, alignment, spacing) = (.vertical, .leading, Space.medium)
         let kinds = ChoiceField("갈래", Self.groups.enumerated().map { .init("\($0.offset)", $0.element.name) }) { [weak self] in self?.show(Int($0) ?? 0) }

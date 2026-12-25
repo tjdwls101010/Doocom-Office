@@ -87,7 +87,7 @@ final class RibbonView: NSView, ShowsAccent {
         for (index, frame) in tabFrames().enumerated() {
             let on = index == selected && isOpen
             let isContextual = tabs[index].need != nil
-            let color = on || isContextual ? accents.ink : Palette.text
+            let color = on || isContextual ? accents.ink : Activity.isActive(window) ? Palette.text : Palette.secondaryText
             let label = NSAttributedString(string: tabs[index].title, attributes: [.font: on ? Typeface.strong : Typeface.body, .foregroundColor: color])
             let size = label.size()
             label.draw(at: NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2))

@@ -245,7 +245,7 @@ final class CanvasHandles {
     // MARK: 그리기
 
     func draw(in view: PageView) {
-        Palette.accent.setStroke()
+        view.accents.fill.setStroke()
         for page in view.visiblePages {
             for object in geometry(page, view).objects where object.object == selected {
                 let rect = drag?.page == page ? drag?.rect ?? object.rect : object.rect

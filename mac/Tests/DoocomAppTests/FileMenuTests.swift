@@ -152,6 +152,9 @@ struct FileMenuTests {
         #expect(has(one) && has(two))
         one.resize(CGSize(width: 700, height: 700))
         #expect(!has(one) && has(two))
+        // 가장 좁은 창에서도 되돌리기와 다시 실행과 두 판의 단추가 모두 보인다.
+        let search = one.window.window?.toolbar?.items.first { $0.itemIdentifier.rawValue == "search" }?.view as? PaletteButton
+        #expect(search?.shrinks == true)
     }
 
     /// 시스템이 창의 상태를 적고 되읽는 길을 그대로 지난다.

@@ -209,6 +209,12 @@ struct ReachTests {
         field.show(nil)
         field.mouseDown(with: try mouse(.leftMouseDown, x: 88, y: 4))
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.55))
+        // 모두에 같은 값이 들어가는 칸은 그 값을, 저마다 옮기는 칸은 옮길 만큼을 보인다.
+        #expect(!field.input.stringValue.isEmpty && !field.input.stringValue.hasPrefix("+"))
+        field.viewDidMoveToWindow()
+        field.movesEach = true
+        field.show(nil)
+        field.mouseDown(with: try mouse(.leftMouseDown, x: 88, y: 4))
         #expect(field.input.stringValue.hasPrefix("+"))
         field.viewDidMoveToWindow()
         field.mouseUp(with: try mouse(.leftMouseUp, x: 88, y: 4))

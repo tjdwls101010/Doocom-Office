@@ -80,8 +80,10 @@ public final class ToolButton: NSButton, ShowsAccent {
             markEdge(NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.control, yRadius: Radius.control))
         }
         if isEnabled, isHighlighted { Palette.pressed.setFill(); shape.fill() } else if isEnabled, isHovering { Palette.hover.setFill(); shape.fill() }
-        let color = !isEnabled ? Palette.disabledText : on ? accents.ink : Palette.text
-        let labelColor = !isEnabled ? Palette.disabledText : on ? accents.ink : look == .large ? Palette.secondaryText : Palette.text
+        // 쓰지 않는 창에서는 시스템의 도구 막대처럼 그림도 한 걸음 물러난다.
+        let quiet = Activity.isActive(window) ? Palette.text : Palette.secondaryText
+        let color = !isEnabled ? Palette.disabledText : on ? accents.ink : quiet
+        let labelColor = !isEnabled ? Palette.disabledText : on ? accents.ink : look == .large ? Palette.secondaryText : quiet
         let label = NSAttributedString(string: name, attributes: [.font: font_, .foregroundColor: labelColor])
         let size = label.size()
         switch look {

@@ -103,6 +103,11 @@ extension PageView {
         defer { dropPlace = nil }
         if own == .generic { return DocumentDrop.take(DocumentDrop.files(board)) }
         guard !own.isEmpty, let gap = gap(at: convert(sender.draggingLocation, from: nil)) else { return false }
+        // 확장자는 그림인데 읽을 수 없는 파일이면 이름만 글로 붙는다.
+        if !board.files.isEmpty, ClipboardBridge.read(board, look: .keep)?["image"] == nil {
+            delegate?.pageView(self, refused: "그림으로 읽을 수 없는 파일입니다")
+            return false
+        }
         finishComposing()
         window?.makeFirstResponder(self)
         if own == .move, let draggedText { return move(draggedText, to: gap.at) }

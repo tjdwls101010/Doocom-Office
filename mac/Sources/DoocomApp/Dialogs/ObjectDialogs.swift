@@ -62,7 +62,7 @@ extension Dialogs {
         ] + (kind == "line" ? [] : [.init("채우기", [[.color("set.fill", "면 색", allowsNone: true)] + (kind == "rectangle" || isBox ? [.number("set.roundness", "모서리 둥글게", .percent, 0...50, step: 5)] : [])])])
             + (isBox ? [.init("글상자의 안 여백", sides("set.padding") + [[.choice("set.vertical_alignment", "세로 정렬", [("top", "위"), ("center", "가운데"), ("bottom", "아래")])]])] : []))
         let caption = DialogSpec.Tab("캡션", .objectCaption, [.init(nil, [
-            [.custom(captionSide), .length("caption.gap", "개체와의 간격", .millimeter, 0...100, step: 0.5, if: { $0.isOn("caption") })],
+            [.custom("자리", captionSide), .length("caption.gap", "개체와의 간격", .millimeter, 0...100, step: 0.5, if: { $0.isOn("caption") })],
             [.text("text", "글", placeholder: "비워 두면 지금 글을 그대로 둡니다", if: { $0.isOn("caption") })], [.note("“\(kind == "equation" ? "수식" : "그림") 1” 같은 번호는 저절로 앞에 붙습니다.")],
         ])])
         return DialogSpec(
@@ -101,7 +101,7 @@ extension Dialogs {
             $0 == "none" ? scope.set("caption", "none") : scope.set("caption.side", .string($0))
         }
         scope.model.watch { own.show(scope["caption"] == "none" ? "none" : scope["caption.side"]?.string) }
-        return row([Label("자리", Typeface.body, Palette.secondaryText), own])
+        return own
     }
 }
 

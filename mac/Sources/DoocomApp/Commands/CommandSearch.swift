@@ -9,8 +9,9 @@ enum CommandSearch {
     /// `name`은 지금 보일 이름이다. 스타일처럼 문서마다 다른 것이 있다.
     static func find(_ query: String, in commands: [Command], name: (Command) -> String = \.name) -> [Result] {
         let found = commands.enumerated().compactMap { index, command in score(query, command, name(command)).map { (index, Result(command: command, score: $0)) } }
-        // 점수가 같으면 메뉴의 차례다.
-        return found.sorted { ($0.1.score, $0.0) < ($1.1.score, $1.0) }.map(\.1)
+        // 점수가 같으면 메뉴의 차례다. 기능과 이름이 같은 스타일('쪽 번호')은 그 뒤다. 앞에 오면 Return이 말없이 문단의 모양을 바꾼다.
+        let last = { (own: (Int, Result)) in own.1.command.id.name.hasPrefix("style.apply.") ? 1 : 0 }
+        return found.sorted { ($0.1.score, last($0), $0.0) < ($1.1.score, last($1), $1.0) }.map(\.1)
     }
 
     /// 이름의 앞에서 맞은 것이 가장 가깝고, 다른 이름, 영어, 메뉴의 이름 차례다. 같은 급에서는 짧은 이름이 더 가깝다.

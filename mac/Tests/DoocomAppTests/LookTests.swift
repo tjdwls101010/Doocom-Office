@@ -1,5 +1,5 @@
 import AppKit
-import DesignSystem
+@testable import DesignSystem
 import DoocomKit
 import Testing
 
@@ -108,7 +108,19 @@ struct LookTests {
         // 띠는 x 5~21, 위에서 18~21pt에 있다. 그 둘레에 바탕보다 밝은 선이 있어야 한다.
         let ground = try #require(image.colorAt(x: 2, y: 2)).brightnessComponent
         let edge = (34...44).compactMap { image.colorAt(x: 26, y: $0)?.brightnessComponent }.max() ?? 0
-        #expect(edge > ground + 0.08, "\(edge) \(ground)")
+        #expect(edge > ground + 0.3, "\(edge) \(ground)")
+    }
+
+    @Test("안내하는 글, 빈 체크 상자의 둘레, 고른 장은 밝고 어두운 화면에서 바탕과 구별된다")
+    func contrastOfQuietParts() throws {
+        for (name, look) in Screen.appearances {
+            let look = try #require(NSAppearance(named: look))
+            let color = { (own: NSColor) in Palette.resolved(own, look) }
+            let (field, panel, chrome) = (color(Palette.field), color(Palette.panel), color(Palette.chrome))
+            #expect(Contrast.ratio(color(Palette.placeholder), field) >= 4.5, "\(name)")
+            for back in [panel, chrome] { #expect(Contrast.ratio(Contrast.over(color(Palette.checkBorder), field), back) >= 3, "\(name)") }
+            if name == "dark" { #expect(Contrast.ratio(color(Palette.chosenTab), Contrast.over(color(Palette.hover), panel)) > 1.5) }
+        }
     }
 
     @Test("안내하는 글과 꺼진 칸의 값은 넣은 값보다 뚜렷이 옅다")
@@ -126,9 +138,9 @@ struct LookTests {
             let image = try Screen.shoot(surface, "그림-\(name)")
             return (16...240).flatMap { x in (12...40).map { y in image.colorAt(x: x, y: y)?.brightnessComponent ?? 1 } }.min() ?? 1
         }
-        // 흰 바탕에서 글자는 0.14, 안내하는 글은 0.6, 꺼진 글은 0.7쯤이어야 한다(Palette의 값).
+        // 흰 바탕에서 글자는 0.14, 안내하는 글은 0.45(대비 4.5), 꺼진 글은 0.7쯤이어야 한다(Palette의 값).
         #expect(try darkest(filled, "넣은 값") < 0.3)
-        #expect(try darkest(hint, "안내하는 글") > 0.52)
+        #expect(try darkest(hint, "안내하는 글") > 0.38)
         #expect(try darkest(off, "꺼진 값") > 0.5)
     }
 
@@ -266,7 +278,7 @@ struct LookTests {
     }
 
     @Test("쪽 번호의 부호는 이름으로 보이고, 이름의 한쪽을 지우면 통째로 지워진다")
-    func pieces() {
+    func pieces() throws {
         var sent: [String] = []
         let box = TextBox("글") { sent.append($0) }
         box.pieces = [("{pages}", "‹전체 쪽수›"), ("{page}", "‹쪽 번호›")]
@@ -279,7 +291,16 @@ struct LookTests {
         }
         #expect(type("- ‹쪽 번호 / ‹전체 쪽수› -") == "-  / {pages} -")
         #expect(type("- ‹쪽 번호› / 전체 쪽수› -") == "- {page} /  -")
-        #expect(type("쪽 번호는 그대로 둔다") == "쪽 번호는 그대로 둔다" && box.input.stringValue == "쪽 번호는 그대로 둔다")
+        // 사람이 친 같은 괄호는 건드리지 않는다.
+        box.text = "‹기획팀› {page} 홈 › 문서"
+        #expect(type("‹기획팀› ‹쪽 번호› 홈 › 문서!") == "‹기획팀› {page} 홈 › 문서!")
+        #expect(type("‹기획팀› ‹쪽 번호 홈 › 문서!") == "‹기획팀›  홈 › 문서!")
+        #expect(type("새로 친 글") == "새로 친 글")
+        // 이름의 안쪽에 친 글은 남고, 커서는 지운 자리에 있다.
+        let own = try #require(TextBox.mended("- ‹쪽 번호› / ‹전체 쪽수› -", "- ‹쪽 번호 / ‹전체 쪽수› -", ["‹전체 쪽수›", "‹쪽 번호›"]))
+        #expect(own.text == "-  / ‹전체 쪽수› -" && own.caret == 2)
+        let typed = try #require(TextBox.mended("가‹쪽 번호›나", "가‹쪽ㅋ 번호›나", ["‹쪽 번호›"]))
+        #expect(typed.text == "가ㅋ나" && typed.caret == 2)
     }
 
     @Test("한컴의 말로 부른다: 문서 정보의 키워드, 목록을 없애는 단추")

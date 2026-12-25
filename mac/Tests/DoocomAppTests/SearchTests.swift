@@ -48,6 +48,9 @@ struct SearchTests {
         let found = CommandSearch.find("개요 1", in: CommandTable.all) { $0.name(in: state) }
         let first = try #require(found.first).command
         #expect(first.id.name.hasPrefix("style.apply.") && first.name(in: state) == "개요 1", "\(found.prefix(3).map(\.command.title))")
+        // 기능과 이름이 같은 스타일은 기능의 뒤다. Return이 말없이 문단의 모양을 바꾸면 안 된다.
+        let same = CommandSearch.find("쪽 번호", in: CommandTable.all) { $0.id == "style.apply.10" ? "쪽 번호" : $0.name(in: state) }
+        #expect(same.first?.command.id == "page.number" && same.contains { $0.command.id == "style.apply.10" })
     }
 
     @Test("없는 말이면 아무것도 주지 않는다")

@@ -247,7 +247,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         pageView.finishComposing()
         switch command.action {
         case .engine(let call):
-            guard attempt(call.named(command.name)) else { return }
+            guard attempt(call.named(command.name(in: state))) else { return }
             command.tells?(readState()).map { say($0) }
         case .dialog(let dialog, _): present(dialog)
         case .screen(let action): act(action)
@@ -319,10 +319,10 @@ extension DocumentWindowController {
     }
 
     /// 창을 닫거나 앱을 끝내려 한다. 떠 있는 모양 창을 어떻게 할지는 사람이 정한다.
-    func holdsClosing() -> Bool {
+    func holdsClosing(before what: String = "닫기") -> Bool {
         guard let trying else { return false }
         window?.makeKeyAndOrderFront(nil)
-        trying.comeForward(saying: "닫기 전에 이 모양을 어떻게 할지 골라 주세요: “설정” 또는 “취소”")
+        trying.comeForward(saying: "\(what) 전에 이 모양을 어떻게 할지 골라 주세요: “설정” 또는 “취소”")
         return true
     }
 

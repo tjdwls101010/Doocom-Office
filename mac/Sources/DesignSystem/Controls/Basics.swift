@@ -93,7 +93,7 @@ public final class CheckBox: NSButton, ShowsAccent {
         if state == .off {
             (isEnabled ? Palette.field : Palette.hover).setFill()
             shape.fill()
-            (isEnabled ? Palette.fieldBorder : Palette.hairline).setStroke()
+            (isEnabled ? Palette.checkBorder : Palette.hairline).setStroke()
             shape.stroke()
         } else {
             (isEnabled ? accents.fill : Palette.fieldBorder).setFill()
@@ -233,7 +233,7 @@ public final class TabStrip: NSView {
             if index == pressed, isInside, !on { Palette.pressed.setFill(); NSBezierPath(roundedRect: frame, xRadius: Radius.inner, yRadius: Radius.inner).fill() }
             if on {
                 let shape = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.inner, yRadius: Radius.inner)
-                Palette.field.setFill(); shape.fill(); Palette.hairline.setStroke(); shape.stroke()
+                Palette.chosenTab.setFill(); shape.fill(); Palette.hairline.setStroke(); shape.stroke()
             }
             let label = NSAttributedString(string: titles[index], attributes: [.font: on ? Typeface.strong : Typeface.body, .foregroundColor: on ? Palette.text : Palette.secondaryText])
             let size = label.size()
@@ -334,17 +334,39 @@ public final class TextBox: FieldBox, NSTextFieldDelegate {
         set {
             let shown = pieces.reduce(newValue) { $0.replacingOccurrences(of: $1.code, with: $1.name) }
             if input.stringValue != shown { input.stringValue = shown }
+            seen = shown
         }
     }
 
-    /// 이름의 앞이나 뒤를 지웠으면 남은 조각까지 지운다. 반만 남은 이름은 부호로 돌아가지 못해 글로 들어간다.
-    static func mended(_ text: String, _ names: [String]) -> String {
-        let hole = { (index: Int) in String(UnicodeScalar(0xF8000 + UInt32(index)) ?? " ") }
-        var own = names.enumerated().reduce(text) { $0.replacingOccurrences(of: $1.element, with: hole($1.offset)) }
-        // 여는 괄호로 시작하는 앞부분과 닫는 괄호로 끝나는 뒷부분. 긴 것부터 지워야 다른 이름의 짧은 조각이 괄호만 떼어 가지 않는다.
-        let scraps = names.flatMap { name in (1..<name.count).flatMap { [String(name.prefix($0)), String(name.suffix($0))] } }
-        for scrap in scraps.sorted(by: { $0.count > $1.count }) { own = own.replacingOccurrences(of: scrap, with: "") }
-        return names.enumerated().reduce(own) { $0.replacingOccurrences(of: hole($1.offset), with: $1.element) }
+    /// 마지막으로 본 글. 무엇을 고쳤는지는 이것과 견주어 안다.
+    private var seen = ""
+
+    /// 이름의 안쪽을 고쳤으면 그 이름을 통째로 뺀다. 반만 남은 이름은 부호로 돌아가지 못해 글로 들어간다. 고치지 않은 곳은 건드리지 않는다. 사람이 친 글에도 같은 괄호가 있을 수 있다.
+    ///
+    /// 고친 뒤의 글과, 커서가 있을 자리(UTF-16)를 준다. 고칠 것이 없으면 비어 있다.
+    static func mended(_ old: String, _ new: String, _ names: [String]) -> (text: String, caret: Int)? {
+        let (before, after) = (Array(old.utf16), Array(new.utf16))
+        var head = 0
+        while head < min(before.count, after.count), before[head] == after[head] { head += 1 }
+        var tail = 0
+        while tail < min(before.count, after.count) - head, before[before.count - 1 - tail] == after[after.count - 1 - tail] { tail += 1 }
+        // 앞의 글에서 바뀐 곳과, 거기에 새로 든 글
+        var (start, end) = (head, before.count - tail)
+        let put = String(decoding: after[head..<(after.count - tail)], as: UTF16.self)
+        let text = old as NSString
+        var isTorn = false
+        for name in names {
+            var from = 0
+            while case let place = text.range(of: name, options: .literal, range: NSRange(location: from, length: text.length - from)), place.location != NSNotFound {
+                from = NSMaxRange(place)
+                let isInside = start < NSMaxRange(place) && end > place.location
+                let isWhole = start <= place.location && end >= NSMaxRange(place)
+                guard isInside, !isWhole else { continue }
+                (start, end, isTorn) = (min(start, place.location), max(end, NSMaxRange(place)), true)
+            }
+        }
+        guard isTorn else { return nil }
+        return (text.replacingCharacters(in: NSRange(location: start, length: end - start), with: put), start + (put as NSString).length)
     }
 
     override func enabledChanged() { input.isEnabled = isEnabled }
@@ -365,8 +387,12 @@ public final class TextBox: FieldBox, NSTextFieldDelegate {
     public func controlTextDidChange(_ notification: Notification) {
         // 조합 중인 글자를 건드리면 입력기가 자리를 잃는다.
         if !pieces.isEmpty, (input.currentEditor() as? NSTextView)?.hasMarkedText() != true {
-            let mended = Self.mended(input.stringValue, pieces.map(\.name))
-            if mended != input.stringValue { input.stringValue = mended }
+            if let own = Self.mended(seen, input.stringValue, pieces.map(\.name)) {
+                input.stringValue = own.text
+                // 글을 갈아 넣으면 커서가 옛 자리에 남아, 이어 지울 때 옆의 것까지 지운다.
+                input.currentEditor()?.selectedRange = NSRange(location: own.caret, length: 0)
+            }
+            seen = input.stringValue
         }
         change(text)
     }

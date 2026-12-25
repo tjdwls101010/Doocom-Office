@@ -151,8 +151,8 @@ struct Field {
     static func length(_ path: String, _ label: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, step: Double = 1, usual: Double? = nil, if enabled: Condition? = nil) -> Field {
         Field(path: path, label: label, kind: .length(unit, range, step: step), enabled: enabled, usual: usual)
     }
-    static func number(_ path: String, _ label: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, step: Double = 1, if enabled: Condition? = nil) -> Field {
-        Field(path: path, label: label, kind: .number(unit, range, step: step), enabled: enabled)
+    static func number(_ path: String, _ label: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, step: Double = 1, usual: Double? = nil, if enabled: Condition? = nil) -> Field {
+        Field(path: path, label: label, kind: .number(unit, range, step: step), enabled: enabled, usual: usual)
     }
     static func restart(_ path: String, _ label: String, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .restart(1...65535), enabled: enabled) }
     static func perLanguage(_ path: String, _ label: String, _ range: ClosedRange<Double>, usual: Double = 0) -> Field { Field(path: path, label: label, kind: .number(.percent, range, step: 1), isPerLanguage: true, usual: usual) }
@@ -177,5 +177,7 @@ struct Field {
     static func fact(_ label: String, _ text: @escaping @MainActor (FormModel) -> String) -> Field { Field(path: "", label: label, kind: .fact(text)) }
     static func note(_ text: String) -> Field { Field(path: "", label: "", kind: .note(text)) }
     static let language = Field(path: "", label: "언어", kind: .language)
-    static func custom(_ make: @escaping @MainActor (FormScope) -> NSView) -> Field { Field(path: "", label: "", kind: .custom(make)) }
+    /// 이름을 주면 다른 칸들과 같은 줄에 맞춰 놓는다. 이름이 없으면 한 줄을 다 쓴다.
+    static func custom(_ label: String, _ make: @escaping @MainActor (FormScope) -> NSView) -> Field { Field(path: "", label: label, kind: .custom(make)) }
+    static func custom(_ make: @escaping @MainActor (FormScope) -> NSView) -> Field { custom("", make) }
 }

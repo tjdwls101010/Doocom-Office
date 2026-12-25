@@ -13,15 +13,15 @@ extension Dialogs {
                 ])]]),
                 .init("여백과 첫 줄", [
                     [.length("set.margin_left", "왼쪽", .point, 0...2000, step: 5), .length("set.margin_right", "오른쪽", .point, 0...2000, step: 5)],
-                    [.custom(firstLine)],
+                    [.custom("첫 줄", firstLine)],
                 ]),
                 .init("간격", [
-                    [.custom(lineSpacing)],
+                    [.custom("줄 간격", lineSpacing)],
                     [.length("set.space_before", "문단 위", .point, 0...1000), .length("set.space_after", "문단 아래", .point, 0...1000)],
                 ]),
                 .init("줄 나눔", [
                     [.choice("set.hangul_break", "한글", [("word", "어절"), ("character", "글자")]), .choice("set.latin_break", "영어", [("word", "단어"), ("hyphen", "하이픈"), ("character", "글자")])],
-                    [.custom(leastSpace)],
+                    [.custom("최소 공백", leastSpace)],
                 ]),
             ]),
             .init("확장", .paraFormat, [
@@ -55,7 +55,7 @@ extension Dialogs {
             kind.show(indent().map { $0 == 0 ? "none" : $0 > 0 ? "in" : "out" })
             size.show(indent().map(abs))
         }
-        return row([Label("첫 줄", Typeface.body, Palette.secondaryText), kind, size])
+        return row([kind, size])
     }
 
     /// 줄 간격은 종류마다 이름과 단위가 다르다: `{"percent": 160}`, `{"fixed": "20pt"}`
@@ -74,14 +74,14 @@ extension Dialogs {
             percent.show(scope["set.line_spacing.percent"]?.number)
             points.show(kind().flatMap { scope["set.line_spacing.\($0)"]?.length(in: .point) })
         }
-        return row([Label("줄 간격", Typeface.body, Palette.secondaryText), choice, percent, points])
+        return row([choice, percent, points])
     }
 
     /// 화면은 한글처럼 "빈칸을 얼마까지 남기는가"로, 엔진은 "얼마를 줄이는가"로 센다.
     private static func leastSpace(_ scope: FormScope) -> NSView {
         let own = scope.numberField("최소 공백", unit: .percent, range: 25...100, step: 5, usual: 100) { scope.set("set.condense", .number(100 - $0)) }
         scope.model.watch { own.show(scope["set.condense"]?.number.map { 100 - $0 }) }
-        return row([Label("최소 공백", Typeface.body, Palette.secondaryText), own])
+        return own
     }
 
     static let tabs = DialogSpec(
