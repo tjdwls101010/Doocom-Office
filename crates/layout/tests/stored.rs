@@ -310,7 +310,7 @@ fn 커서의_자리와_누른_자리가_서로_맞는다() {
 
 #[test]
 fn 커서는_보충_문자의_가운데에_서지_않는다() {
-    let pages = Sample::new().paragraph("가😀나").layout();
+    let pages = Sample::new().paragraph("가𠀀나").layout();
     // 시험용 글꼴에 없는 글자는 전각(1000)으로 본다.
     assert_eq!(pages.caret(&spot(0, 3)).unwrap().x, 3000.0);
     assert_eq!(pages.hit(0, 2100.0, 2100.0), Some(spot(0, 1)));
