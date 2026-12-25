@@ -79,7 +79,7 @@ struct CommandTableTests {
         let missing = EngineName.allCases.filter { !registered.contains($0.rawValue) }
         #expect(missing.isEmpty, "엔진에 없는 이름: \(missing)")
         // 줄·칸 경계 끌기, 붙이기, 도형 모양처럼 단추가 아닌 데서 부르는 것
-        let elsewhere: Set<EngineName> = [.tableMoveBorder, .textPaste, .objectTurn, .pictureFormat, .pictureCrop, .shapeFormat]
+        let elsewhere: Set<EngineName> = [.objectMove, .tableMoveBorder, .textPaste, .objectTurn, .pictureFormat, .pictureCrop, .shapeFormat]
         let used = Set(CommandTable.all.flatMap(\.action.engineCommands)).union(elsewhere)
         #expect(EngineName.allCases.filter { !used.contains($0) }.isEmpty)
     }

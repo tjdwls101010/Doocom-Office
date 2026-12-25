@@ -7,6 +7,7 @@ pub mod field;
 pub mod list;
 pub mod note;
 pub mod object;
+pub mod object_move;
 pub mod page;
 pub mod para;
 pub mod paste;
@@ -67,6 +68,7 @@ pub const ALL: &[CommandInfo] = &[
     register::<object::Resize>(),
     register::<object::Turn>(),
     register::<object::Reorder>(),
+    register::<object_move::Move>(),
     register::<object::SetCaption>(),
     register::<object::Delete>(),
     register::<picture::Insert>(),

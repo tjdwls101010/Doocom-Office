@@ -12,7 +12,7 @@ enum EngineName: String, CaseIterable, Sendable {
     case tableResizeRows = "table.resize_rows", tableResizeColumns = "table.resize_columns", tableMoveBorder = "table.move_border"
     case tableEqualizeRows = "table.equalize_rows", tableEqualizeColumns = "table.equalize_columns", tableSum = "table.sum", tableToText = "table.to_text", tableFromText = "table.from_text"
     case cellMerge = "cell.merge", cellSplit = "cell.split", cellFormat = "cell.format", cellBorder = "cell.border"
-    case objectFormat = "object.format", objectResize = "object.resize", objectTurn = "object.turn", objectOrder = "object.order", objectCaption = "object.caption", objectDelete = "object.delete"
+    case objectFormat = "object.format", objectResize = "object.resize", objectTurn = "object.turn", objectOrder = "object.order", objectMove = "object.move", objectCaption = "object.caption", objectDelete = "object.delete"
     case pictureInsert = "picture.insert", pictureFormat = "picture.format", pictureCrop = "picture.crop"
     case shapeInsert = "shape.insert", shapeFormat = "shape.format"
     case pageSetup = "page.setup", pageBreak = "page.break", pageHeader = "page.header", pageFooter = "page.footer", pageNumber = "page.number", pageHide = "page.hide"
@@ -37,7 +37,7 @@ enum EngineName: String, CaseIterable, Sendable {
             .sectionSplit, .sectionFormat, .columnFormat, .columnBreak, .noteFormat, .fieldClickHere, .fieldBookmark: .caret
         case .tableFormat, .tableResize, .tableInsertRows, .tableInsertColumns, .tableDeleteRows, .tableDeleteColumns, .tableResizeRows, .tableResizeColumns, .tableMoveBorder, .tableToText: .table
         case .tableSum, .cellMerge, .cellSplit, .cellFormat, .cellBorder, .tableEqualizeRows, .tableEqualizeColumns: .cells
-        case .objectFormat, .objectResize, .objectTurn, .objectOrder, .objectCaption, .objectDelete, .pictureFormat, .pictureCrop, .shapeFormat: .object
+        case .objectFormat, .objectResize, .objectTurn, .objectOrder, .objectMove, .objectCaption, .objectDelete, .pictureFormat, .pictureCrop, .shapeFormat: .object
         case .fieldFill, .fieldFormat, .fieldRemove: .field
         case .textReplace, .styleCreate, .styleEdit, .styleDelete, .information: .document
         }

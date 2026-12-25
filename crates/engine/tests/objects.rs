@@ -510,3 +510,79 @@ fn 길이가_0인_축만_바꾸면_그_축만_바뀐다() {
         (Extent::Length(HwpUnit(4000)), Extent::Length(HwpUnit(1500)))
     );
 }
+
+/// 문단마다 한 쪽씩인 세 쪽짜리 문서. 둘째 쪽에는 문단이 둘이다.
+fn pages() -> Session {
+    let mut session = Session::from_bytes(
+        &hwpx(&[
+            ("<hp:t>하나</hp:t>", &[]),
+            ("<hp:t>둘</hp:t>", &[]),
+            ("<hp:t>둘째</hp:t>", &[]),
+            ("<hp:t>셋</hp:t>", &[]),
+        ]),
+        fonts(),
+    )
+    .unwrap();
+    for at in ["s1/p2", "s1/p4"] {
+        run(&mut session, "page.break", json!({ "at": at }));
+    }
+    session
+}
+
+#[test]
+fn 떠_있는_개체를_다른_쪽의_자리로_옮긴다() {
+    let mut session = pages();
+    assert_eq!(session.statistics().pages, 3);
+    // 문단에서, 종이에서, 오른쪽 아래에서 잰 것 모두 놓은 곳에 있다.
+    for place in [
+        json!({}),
+        json!({ "horizontal": { "from": "paper", "align": "start", "offset": "0pt" }, "vertical": { "from": "paper", "align": "start", "offset": "0pt" } }),
+        json!({ "horizontal": { "from": "page", "align": "end", "offset": "0pt" }, "vertical": { "from": "paper", "align": "end", "offset": "0pt" } }),
+    ] {
+        let mut session = pages();
+        run(
+            &mut session,
+            "shape.insert",
+            json!({ "at": "s1/p1", "kind": "rectangle", "width": "20pt", "height": "10pt", "as_character": false }),
+        );
+        run(
+            &mut session,
+            "object.format",
+            json!({ "object": "s1/p1/o1", "set": place }),
+        );
+        let before = session.document().clone();
+        let own = json!({ "object": "s1/p1/o1", "page": 2, "x": "30pt", "y": "45pt" });
+        run(&mut session, "object.move", own);
+        let own = session.geometry(1).objects;
+        assert_eq!(own.len(), 1, "{place}");
+        assert!(
+            (own[0].x - 30.0).abs() < 0.6 && (own[0].y - 45.0).abs() < 0.6,
+            "{place} {own:?}"
+        );
+        assert!(session.geometry(0).objects.is_empty());
+        let at = own[0].object.to_string();
+        assert!(at == "s1/p2/o1" || at == "s1/p3/o1", "{at}");
+        assert_eq!(texts(&session), ["하나", "둘", "둘째", "셋"]);
+        assert!(session.undo());
+        assert!(*session.document() == before);
+    }
+    // 글자처럼 취급하던 것도 옮기면 떠 있는 것이 된다.
+    let mut session = pages();
+    let own = json!({ "at": "s1/p1", "kind": "rectangle", "width": "20pt", "height": "10pt", "as_character": true });
+    run(&mut session, "shape.insert", own);
+    run(
+        &mut session,
+        "object.move",
+        json!({ "object": "s1/p1/o1", "page": 3, "x": "10pt", "y": "60pt" }),
+    );
+    let own = session.geometry(2).objects;
+    assert!(
+        (own[0].x - 10.0).abs() < 0.6 && (own[0].y - 60.0).abs() < 0.6,
+        "{own:?}"
+    );
+    let error = session.run(
+        "object.move",
+        json!({ "object": own[0].object, "page": 9, "x": "0pt", "y": "0pt" }),
+    );
+    assert!(error.unwrap_err().to_string().contains("9쪽이 없다. 이 문서는 3쪽이다"));
+}
