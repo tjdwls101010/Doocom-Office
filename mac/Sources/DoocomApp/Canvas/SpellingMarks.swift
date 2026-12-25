@@ -18,7 +18,12 @@ struct SystemSpellChecker: SpellChecking {
     func mistakes(in text: String) -> [NSRange] {
         let range = NSRange(location: 0, length: text.utf16.count)
         let found = NSSpellChecker.shared.check(text, range: range, types: NSTextCheckingResult.CheckingType.spelling.rawValue, options: nil, inSpellDocumentWithTag: tag, orthography: nil, wordCount: nil)
-        return found.map(\.range)
+        return found.map(\.range).filter { range in
+            // 한국어로 본 글에서는 영어 낱말이 모두 틀린 것으로 나온다. 한글이 없는 낱말은 영어로 다시 본다.
+            let word = (text as NSString).substring(with: range)
+            if word.unicodeScalars.contains(where: { ("가"..."힣").contains($0) || ("ㄱ"..."ㆎ").contains($0) }) { return true }
+            return NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: tag, wordCount: nil).length > 0
+        }
     }
 
     func guesses(for word: String) -> [String] {

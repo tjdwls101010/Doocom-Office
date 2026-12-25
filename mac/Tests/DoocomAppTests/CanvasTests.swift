@@ -127,6 +127,12 @@ struct CanvasTests {
         #expect(view.spelling.mistakes.isEmpty, "조합하는 동안에는 검사하지 않는다")
     }
 
+    /// macOS의 검사기는 한국어 글에 섞인 영어 낱말을 모두 틀렸다고 한다. 실제 검사기로 본다.
+    @Test("한국어에 섞인 바른 영어에는 밑줄을 긋지 않는다", arguments: [("이 문서의 numbers are mixed in to check spacing 부분", []), ("이 문서의 recieve 부분", ["recieve"])])
+    func english(_ text: String, _ wrong: [String]) {
+        #expect(SystemSpellChecker().mistakes(in: text).map { (text as NSString).substring(with: $0) } == wrong)
+    }
+
     @Test("클립보드에 든 것을 엔진이 고를 수 있게 모두 준다")
     func clipboard() throws {
         let board = FakeBoard()
