@@ -173,7 +173,7 @@ pub struct Copied {
 }
 
 /// 물음의 이름들
-const QUERIES: [&str; 21] = [
+const QUERIES: [&str; 22] = [
     "summary",
     "text",
     "fields",
@@ -195,6 +195,7 @@ const QUERIES: [&str; 21] = [
     "running",
     "missing_fonts",
     "marks",
+    "printed_numbers",
 ];
 
 #[derive(Deserialize)]
@@ -254,6 +255,7 @@ impl Session {
     /// 이름과 JSON으로 묻는다. 아래의 질의들을 그대로 부른다. `ffi`처럼 글로만 주고받는 곳에서 쓴다.
     ///
     /// - `summary`, `outline`, `styles`, `fonts`, `statistics`, `context`: 인자가 없다.
+    /// - `printed_numbers`: 쪽마다 실제로 찍히는 쪽 번호. 없거나 감춘 쪽은 `null`이다.
     /// - `text` `{"from"?, "limit"?, "query"?}`
     /// - `fields` `{"from"?, "limit"?, "query"?}`
     /// - `field`: 커서를 품은 필드 하나. `fields`의 것에서 순번(`number`)이 빠진다. 없으면 `null`
@@ -302,6 +304,7 @@ impl Session {
             "geometry" => json!(self.geometry(read::<AskPage>(params)?.page)),
             "statistics" => json!(self.statistics()),
             "missing_fonts" => json!(self.missing_fonts()),
+            "printed_numbers" => json!(self.printed_numbers()),
             "marks" => json!(self.marks(read::<AskPage>(params)?.page)),
             "running" => {
                 let own: AskRunning = read(params)?;
@@ -979,6 +982,12 @@ impl Session {
         let (index, own) = found.map_or((caret.body_index(), None), |(index, own)| (index, Some(own)));
         let path = ParagraphPath::body(caret.section(), index);
         (Address::of(self.document(), &path), own)
+    }
+
+    /// 쪽마다 실제로 찍히는 쪽 번호. 없거나 감춘 쪽은 비어 있다.
+    pub fn printed_numbers(&mut self) -> Vec<Option<String>> {
+        let own = |page: &std::sync::Arc<doocom_layout::Page>| page.printed_number().map(str::to_owned);
+        self.pages().iter().map(own).collect()
     }
 
     /// 개요 문단들. 표와 글상자 안의 것도 든다.

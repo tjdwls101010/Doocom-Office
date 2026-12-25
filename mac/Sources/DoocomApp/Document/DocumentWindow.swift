@@ -29,7 +29,7 @@ final class DocumentWindow: NSWindow {
         let isErasing = event.keyCode == 0x33 || event.keyCode == 0x75
         // Tab과 Return과 Esc 같은 것은 창이 쓰고, 화살표 같은 기능 키는 U+F700부터다.
         let isTyping = event.characters?.unicodeScalars.first.map { $0.value > 0x20 && $0.value != 0x7F && !(0xF700...0xF8FF).contains($0.value) } ?? false
-        guard isPlain, isErasing || isTyping, let page, firstResponder !== page, makeFirstResponder(page) else { return super.keyDown(with: event) }
+        guard isPlain, isErasing || isTyping, let page, firstResponder !== page, !page.isHiddenOrHasHiddenAncestor, makeFirstResponder(page) else { return super.keyDown(with: event) }
         page.keyDown(with: event)
     }
 }

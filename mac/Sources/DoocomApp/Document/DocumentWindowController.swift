@@ -11,7 +11,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     let pageView: PageView
     private(set) var state = DocumentState()
     private(set) var recognizer: ShortcutRecognizer
-    private(set) lazy var workspace = WorkspaceView(page: pageView, host: self, source: self)
+    private(set) lazy var workspace = WorkspaceView(page: pageView, host: self, source: self, gridZoom: preferences.gridZoom)
     private var toolbar: WindowToolbar?
     /// 이 창의 화면 구성. 처음에는 설정을 따르고, 바꾸면 다음 창도 따르게 설정에 적는다.
     private(set) var options: ViewOptions
@@ -23,6 +23,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     private var isFileLocked = false
     private var contentIsStale = true
     private var missingFonts: [MissingFont] = []
+    /// 모든 쪽 보기를 열기 전에 본문이 보던 자리(쪽과 그 위의 점)
+    var reading: (page: Int, point: CGPoint)?
 
     init(session: EngineSession, preferences: Preferences) {
         (self.session, self.preferences, fonts) = (session, preferences, FontCatalog(session))
@@ -60,6 +62,15 @@ final class DocumentWindowController: NSWindowController, CommandHost {
             self?.returnToDocument()
             let document = self?.document as? HancomDocument
             switch warning { case .noRecoveryCopy: document?.save(nil as Any?); case .recoveredWithLoss: document?.saveAs(nil) }
+        }
+        workspace.grid.onKey = { [weak self] event in self.map { $0.pageView($0.pageView, handles: event) } ?? false }
+        workspace.grid.onOpen = { [weak self] in self?.leaveAllPages(to: $0) }
+        workspace.grid.onClose = { [weak self] in self?.leaveAllPages() }
+        workspace.grid.onSelect = { [weak self] in self?.scheduleRefresh() }
+        workspace.grid.onZoom = { [weak self] in
+            guard let self else { return }
+            self.preferences.gridZoom = self.workspace.grid.zoom
+            self.scheduleRefresh()
         }
         workspace.banner.onClose = { [weak self] in self?.returnToDocument() }
         NotificationCenter.default.addObserver(self, selector: #selector(checkFile), name: NSWindow.didBecomeKeyNotification, object: window)
@@ -133,7 +144,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         DispatchQueue.main.async { [weak self] in self?.refreshNow() }
     }
 
-    private func readState() -> DocumentState { DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, fitsWidth: pageView.fitsWidth, spelling: preferences.spelling, trying: trying?.title, missingFonts: missingFonts) }
+    private func readState() -> DocumentState { DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, fitsWidth: pageView.fitsWidth, spelling: preferences.spelling, trying: trying?.title, missingFonts: missingFonts, grid: options.allPages ? workspace.grid : nil) }
 
     /// 화면은 다음 차례에 고치므로, 방금 한 일까지 말하려면 새로 읽는다.
     var stateNow: DocumentState { readState() }
@@ -244,7 +255,7 @@ extension DocumentWindowController {
         say(nil)
     }
 
-    func returnToDocument() { window?.makeFirstResponder(pageView) }
+    func returnToDocument() { window?.makeFirstResponder(workspace.main) }
 
     /// 대화상자가 떠 있는가. 그동안에는 본문의 기능을 쓰지 않는다.
     private var isCovered: Bool { dialog?.isFloating == false || window?.attachedSheet != nil }
@@ -289,6 +300,7 @@ extension DocumentWindowController: PageViewDelegate {
 
     func pageViewDidTry(_ view: PageView) {
         contentIsStale = true
+        workspace.contentChanged()
         scheduleRefresh()
     }
 
@@ -303,6 +315,9 @@ extension DocumentWindowController: PageViewDelegate {
             document?.updateChangeCount(session.isModified ? .changeDone : .changeCleared)
             (document as? HancomDocument)?.recovery?.changed()
             contentIsStale = true
+            workspace.contentChanged()
+            // 되돌린 곳이 어느 쪽인지 보인다.
+            if options.allPages, case let page = workspace.grid.selected, case let touched = session.touched(near: page...page).map(\.page), !touched.contains(page), let first = touched.first { workspace.grid.select(first) }
             pageView.spelling.schedule(in: pageView)
             NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(readFonts), object: nil)
             perform(#selector(readFonts), with: nil, afterDelay: 1, inModes: [.common])
@@ -343,6 +358,11 @@ extension DocumentWindowController: PageViewDelegate {
         pageView.spelling.schedule(in: pageView)
         toolbar?.fit(width: workspace.bounds.width)
         let panels = PanelRule.visible(options, width: workspace.bounds.width)
+        // 본문은 뒤에 있다. 보이는 배율은 모든 쪽 보기의 것이다.
+        if options.allPages {
+            if state.panels != panels { scheduleRefresh() }
+            return
+        }
         // 폭 맞춤이 정한 배율은 이 창의 폭에서만 뜻이 있다.
         if pageView.fitsWidth { if !state.fitsWidth { preferences.fitsWidth = true } } else if state.zoom != pageView.zoom || state.fitsWidth { preferences.zoom = pageView.zoom }
         if state.zoom != pageView.zoom || state.fitsWidth != pageView.fitsWidth || state.panels != panels { scheduleRefresh() }
@@ -367,6 +387,8 @@ extension DocumentWindowController: SidebarSource {
     var pageCount: Int { session.pageCount }
     func pageSize(_ page: Int) -> CGSize { session.pageSize(page) }
     func drawPage(_ page: Int, in context: CGContext) { session.draw(page: page, in: context) }
+    var printedNumbers: [String?] { session.printedNumbers }
+    func firstLine(ofPage page: Int) -> String? { session.paragraphs(onPages: page...page).lazy.map { $0.text.replacing("\u{FFFC}", with: " ").trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }.map { String($0.prefix(60)) } }
     func matches(_ query: FindQuery, limit: Int) throws -> Matches { try session.matches(query.json, limit: limit) }
     var canReplace: Bool { CommandTable["edit.replace"].unavailable(in: state) == nil }
     func replaceAll(_ replacement: Replacement) throws -> String? { try replacement.all(in: self) }
@@ -378,13 +400,17 @@ extension DocumentWindowController: SidebarSource {
         if pageViewHolds(pageView) { return true }
         NumberField.commitTyping(in: window)
         pageView.finishComposing()
-        defer { pageView.refresh() }
+        defer {
+            leaveAllPages(restoring: false)
+            pageView.refresh()
+        }
         return try session.findNext(query.json, backward: backward)
     }
 
     var selected: (from: String, to: String)? { session.place.map { ($0.from, $0.to) } }
 
     func go(toPage page: Int) {
+        if options.allPages { return workspace.grid.select(page) }
         // 모양 창이 떠 있으면 커서는 두고 보기만 한다.
         if trying == nil {
             NumberField.commitTyping(in: window)
@@ -400,6 +426,7 @@ extension DocumentWindowController: SidebarSource {
         NumberField.commitTyping(in: window)
         pageView.finishComposing()
         do { try session.select(from: address, to: end) } catch { return say(error.localizedDescription, isUrgent: true) }
+        leaveAllPages(restoring: false)
         pageView.refresh()
     }
 }

@@ -14,6 +14,7 @@ fn Page::glyphs
 fn Page::is_filled_at
 fn Page::lines
 fn Page::objects
+fn Page::printed_number
 fn Page::repeated
 fn Page::repeated_text
 fn Page::repeats

@@ -31,6 +31,10 @@ final class WorkspaceView: NSView {
     let ruler = RulerView()
     let banner = Banner()
     let scroll = NSScrollView()
+    /// 모든 쪽 보기. 본문의 자리에 놓이고, 본문은 보던 자리 그대로 뒤에 남는다.
+    let grid: PageGrid
+    let gridScroll = NSScrollView()
+    private let pictures: PagePictures
     private let page: PageView
     private var options = ViewOptions()
     private var lastState: DocumentState?
@@ -38,23 +42,27 @@ final class WorkspaceView: NSView {
     private let ribbonBack = Surface(Palette.chrome)
     private let lines = (0..<3).map { _ in Hairline() }
 
-    init(page: PageView, host: CommandHost, source: SidebarSource) {
+    init(page: PageView, host: CommandHost, source: SidebarSource, gridZoom: CGFloat) {
         self.page = page
+        pictures = PagePictures(source: source)
+        grid = PageGrid(source: source, pictures: pictures, zoom: gridZoom)
         ribbon = RibbonView(host: host)
-        sidebar = SidebarView(source: source)
+        sidebar = SidebarView(source: source, pictures: pictures)
         inspector = InspectorView(host: host)
         status = StatusBarView(host: host)
         super.init(frame: CGRect(x: 0, y: 0, width: 1240, height: 820))
         scroll.documentView = page
         (scroll.hasVerticalScroller, scroll.hasHorizontalScroller, scroll.autohidesScrollers) = (true, true, true)
         scroll.backgroundColor = Palette.desk
+        gridScroll.documentView = grid
+        (gridScroll.hasVerticalScroller, gridScroll.autohidesScrollers, gridScroll.backgroundColor, gridScroll.isHidden) = (true, true, Palette.desk, true)
         ribbonBack.addSubview(ribbon)
-        for view in [ribbonBack, sidebar, scroll, ruler, banner, inspector, status] as [NSView] + lines {
+        for view in [ribbonBack, sidebar, scroll, gridScroll, ruler, banner, inspector, status] as [NSView] + lines {
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)
         }
         banner.onResize = { [weak self] in self?.needsLayout = true }
-        status.onZoom = { [weak page] in page?.setZoom($0) }
+        status.onZoom = { [weak self] in self?.setZoom($0) }
         update(host.state)
     }
 
@@ -77,6 +85,21 @@ final class WorkspaceView: NSView {
             options = state.view
             needsLayout = true
         }
+    }
+
+    // MARK: 지금 화면
+
+    /// 초점과 글쇠를 받을 화면
+    var main: NSView { options.allPages ? grid : page }
+
+    /// 상태줄의 막대와 확대 명령은 보이는 화면의 것이다.
+    func setZoom(_ value: CGFloat) { options.allPages ? grid.setZoom(value) : page.setZoom(value) }
+    func zoomStep(_ way: CGFloat) { options.allPages ? grid.zoomStep(way) : page.zoomStep(way) }
+
+    /// 문서의 내용이 바뀌었다. 그려 둔 쪽은 모두 낡았다.
+    func contentChanged() {
+        pictures.forget()
+        if options.allPages { grid.reload() }
     }
 
     /// 눈금자가 본문의 스크롤과 확대를 따라가게 한다.
@@ -107,14 +130,20 @@ final class WorkspaceView: NSView {
         lines[1].frame = CGRect(x: SidebarView.width, y: body.minY, width: 1, height: body.height)
         lines[2].frame = CGRect(x: right, y: body.minY, width: 1, height: body.height)
         inspector.frame = CGRect(x: right + 1, y: body.minY, width: InspectorView.width, height: body.height)
-        let rulerHeight = options.ruler ? RulerView.height : 0
-        ruler.isHidden = !options.ruler
+        let hasRuler = options.ruler && !options.allPages
+        let rulerHeight = hasRuler ? RulerView.height : 0
+        ruler.isHidden = !hasRuler
+        (scroll.isHidden, gridScroll.isHidden) = (options.allPages, !options.allPages)
         let bannerHeight = banner.height(for: right - left)
         banner.isHidden = bannerHeight == 0
         banner.frame = CGRect(x: left, y: body.minY, width: right - left, height: bannerHeight)
         let pageTop = body.minY + bannerHeight
         ruler.frame = CGRect(x: left, y: pageTop, width: right - left, height: rulerHeight)
         scroll.frame = CGRect(x: left, y: pageTop + rulerHeight, width: right - left, height: max(0, body.maxY - pageTop - rulerHeight))
+        if options.allPages {
+            gridScroll.frame = scroll.frame
+            grid.arrange()
+        }
         page.setFrameSize(page.frame.size)
         page.refit()
         palette?.frame = paletteFrame
@@ -144,7 +173,7 @@ final class WorkspaceView: NSView {
     func closePalette() {
         palette?.removeFromSuperview()
         palette = nil
-        window?.makeFirstResponder(page)
+        window?.makeFirstResponder(main)
     }
 
     /// 판 바깥을 누르면 닫는다.

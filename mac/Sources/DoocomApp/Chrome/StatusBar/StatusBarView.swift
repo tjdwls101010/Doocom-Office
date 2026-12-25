@@ -31,7 +31,7 @@ final class StatusBarView: Surface {
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: button)
         }
         super.init(Palette.chrome)
-        (slider.minValue, slider.maxValue, slider.controlSize, slider.trackFillColor) = (log(0.25), log(5), .mini, Palette.fieldBorder)
+        (slider.controlSize, slider.trackFillColor) = (.mini, Palette.fieldBorder)
         slider.target = self
         slider.action = #selector(slid)
         slider.setAccessibilityLabel("확대")
@@ -52,6 +52,7 @@ final class StatusBarView: Surface {
         guard state != self.state else { return }
         self.state = state
         if fonts?.title != fontsTitle { makeFonts() }
+        (slider.minValue, slider.maxValue) = (log(state.zoomRange.lowerBound), log(state.zoomRange.upperBound))
         slider.doubleValue = log(state.zoom)
         percent.setAccessibilityValue(zoomText)
         // 막대의 값은 비율의 로그라 그대로 읽으면 뜻이 없다.
@@ -90,7 +91,7 @@ final class StatusBarView: Surface {
 
     private func text(_ item: Item) -> String {
         switch item {
-        case .page: "\(state.engine.page) / \(state.engine.pages) 쪽"
+        case .page: "\(state.page) / \(state.engine.pages) 쪽"
         case .characters: "\(state.engine.characters.formatted())자"
         case .place: "\(state.place.section)구역 · \(state.place.line)줄 · \(state.place.column)칸"
         }
@@ -111,8 +112,10 @@ final class StatusBarView: Surface {
 
     private var shown: [String] {
         let room = self.room - (message.map { width($0.text) + 24 } ?? 0)
-        let groups = Item.allCases.map { Folding.Group(widths: [width(text($0)) + 20, 0], importance: -$0.rawValue) }
-        return zip(Item.allCases, Folding.levels(groups, in: room)).filter { $1 == 0 }.map { text($0.0) }
+        // 모든 쪽 보기에서는 커서가 보이지 않아 줄과 칸을 말할 것이 없다.
+        let items = Item.allCases.filter { !state.view.allPages || $0 != .place }
+        let groups = items.map { Folding.Group(widths: [width(text($0)) + 20, 0], importance: -$0.rawValue) }
+        return zip(items, Folding.levels(groups, in: room)).filter { $1 == 0 }.map { text($0.0) }
     }
 
     override func layout() {
