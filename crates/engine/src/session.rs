@@ -12,7 +12,7 @@ use crate::{
     repeated::Whereabouts,
     rows::Rows,
     save_guard::{self, Expect, SaveError},
-    trial::Held,
+    trial::{Held, Trial},
 };
 use doocom_fonts::Fonts;
 use doocom_layout::{Area, Caret, Composing, Layouter, Pages, Spot};
@@ -74,7 +74,7 @@ pub struct Session {
     accepted: Losses,
     pub(crate) whereabouts: Whereabouts,
     /// 모양을 입혀 보는 중이면, 시작할 때 붙든 것
-    pub(crate) trial: Option<Held>,
+    pub(crate) trial: Option<Trial>,
 }
 
 /// 글도 칸도 제자리에 있는가. 고른 것의 자리가 그대로 맞는다.
@@ -217,7 +217,7 @@ impl Session {
     /// 편집으로 남은 문서. 입혀 보는 중이면 시작할 때의 것이다.
     pub(crate) fn kept(&self) -> &Document {
         let held = self.trial.as_ref();
-        held.map_or(&self.document, |own| &own.moment.document)
+        held.map_or(&self.document, |own| &own.held.moment.document)
     }
 
     /// 연 파일
@@ -341,6 +341,10 @@ impl Session {
         Held {
             moment: self.moment(),
             typing: self.typing.clone(),
+            line_end: self.line_end,
+            began: self.began.clone(),
+            column: self.column,
+            whereabouts: self.whereabouts.clone(),
             pages: self.pages.clone(),
         }
     }
@@ -355,7 +359,8 @@ impl Session {
         self.document = document;
         (self.anchor, self.caret, self.picked) = (anchor, caret, picked);
         (self.typing, self.pages) = (held.typing, held.pages);
-        (self.column, self.line_end, self.began) = (None, false, None);
+        (self.line_end, self.began, self.column) = (held.line_end, held.began, held.column);
+        self.whereabouts.go_back(held.whereabouts);
     }
 
     /// 입혀 보는 동안의 편집은 붙든 문서와 어긋나, 그만둘 때 함께 사라진다. 여는 곳이 막지 못한 것까지 여기서 막는다.
@@ -449,14 +454,14 @@ impl Session {
 
     /// 방금 되돌리거나 다시 실행해서 바뀐 문단들. 지금 문서의 주소이고, 문단이 사라졌으면 그 자리의 이웃이다. 그 뒤에 문서를 고쳤으면 없다.
     pub fn touched(&self) -> Vec<Address> {
-        let own = self.touched.iter();
+        let own = self.touched.iter().filter(|_| self.trial.is_none());
         own.map(|path| Address::of(&self.document, path)).collect()
     }
 
     /// `touched`의 문단들과 거기 달린 표와 그림이 놓인 네모들. 문서 전체를 바꿨으면 수천이므로, 보고 있는 쪽들(`shown`)에 있으면 그 쪽들의 것만, 없으면 커서가 있는 쪽의 것, 그것도 없으면 처음 나오는 쪽의 것만 준다.
     pub fn touched_areas(&mut self, shown: Range<usize>) -> Vec<Area> {
         let own: HashSet<ParagraphPath> = self.touched.iter().cloned().collect();
-        if own.is_empty() {
+        if own.is_empty() || self.trial.is_some() {
             return vec![];
         }
         let mut found = self.pages().areas_of(&own);
@@ -1435,6 +1440,8 @@ impl Session {
         expect: Expect<'_>,
         allow_loss: bool,
     ) -> Result<SaveReport, SaveError> {
+        // 보이는 대로 저장한다. 입혀 보던 것을 두면, 저장한 파일에 있는 것을 그만둘 때 되돌리기 기록도 없이 잃는다.
+        self.accept_trial();
         let (bytes, report) = self.to_bytes_as(format)?;
         let lost = Losses::of(&self.document, format, &report.lost);
         let news = lost.beyond(&self.accepted);

@@ -8,10 +8,18 @@ use doocom_engine::{Operation, ScriptError};
 use serde_json::json;
 use std::ffi::c_char;
 
-/// 바로 보기를 시작한다. 끝낼 때까지 다른 편집과 되돌리기는 거절된다.
+/// 바로 보기를 시작한다. 끝낼 때까지 다른 편집과 되돌리기는 거절된다. `name`은 받았을 때 되돌리기가 말할 이름이다. 시작하지 못했으면 거짓이고, 그때의 시도는 모두 거절된다.
+///
+/// # Safety
+/// `name`은 0으로 끝나는 문자열이어야 한다.
 #[unsafe(no_mangle)]
-pub extern "C" fn doocom_trial_begin(session: &mut DoocomSession) {
-    guard((), || session.session.begin_trial());
+pub unsafe extern "C" fn doocom_trial_begin(session: &mut DoocomSession, name: *const c_char) -> bool {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let name = unsafe { take(name) }.ok().flatten().unwrap_or_default();
+    guard(false, || {
+        session.session.begin_trial(name);
+        session.session.is_trying()
+    })
 }
 
 /// 시작할 때의 문서에 명령들을 입힌 모습으로 바꾼다. 앞의 시도는 버린다. 인자와 답은 `doocom_run`과 같고, 실패하면 앞의 시도가 남는다.
@@ -52,19 +60,14 @@ pub unsafe extern "C" fn doocom_trial_typing(session: &mut DoocomSession, set: *
     }))
 }
 
-/// 바로 보기를 끝낸다. `name`이 있으면 보이는 것을 그 이름의 되돌리기 한 번으로 남기고, null이면 시작하기 전으로 돌아간다. 문서가 바뀌었으면 참이다.
-///
-/// # Safety
-/// `name`은 null이거나 0으로 끝나는 문자열이어야 한다.
+/// 바로 보기를 끝낸다. `accepts`면 보이는 것을 되돌리기 한 번으로 남기고, 아니면 시작하기 전으로 돌아간다. 문서가 바뀌었으면 참이다. 저장은 시도하던 것을 스스로 받으므로 그 뒤에 불러도 된다.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn doocom_trial_end(session: &mut DoocomSession, name: *const c_char) -> bool {
-    // SAFETY: 부르는 쪽의 약속이다.
-    let name = unsafe { take(name) }.ok().flatten();
-    guard(false, || match name {
-        Some(name) => session.session.accept_trial(name),
-        None => {
-            session.session.cancel_trial();
-            false
+pub extern "C" fn doocom_trial_end(session: &mut DoocomSession, accepts: bool) -> bool {
+    guard(false, || {
+        if accepts {
+            return session.session.accept_trial();
         }
+        session.session.cancel_trial();
+        false
     })
 }

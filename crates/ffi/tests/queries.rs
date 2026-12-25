@@ -463,8 +463,8 @@ fn 입혀_보고_받거나_그만둔다() {
         opened.ask("properties", &json!({ "command": "char.format" }))["params"]["set"]["bold"].clone()
     };
     let name = CString::new("글자 모양").unwrap();
-    for (name, stays) in [(std::ptr::null(), false), (name.as_ptr(), true)] {
-        doocom_trial_begin(opened.session());
+    for stays in [false, true] {
+        assert!(unsafe { doocom_trial_begin(opened.session(), name.as_ptr()) });
         let answer = taken(unsafe { doocom_trial_run(opened.session(), ops.as_ptr()) });
         assert!(!answer.contains("error"), "{answer}");
         assert_eq!(is_bold(&mut opened), true);
@@ -472,7 +472,7 @@ fn 입혀_보고_받거나_그만둔다() {
             opened.run(&bold)["error"].is_string(),
             "끝낼 때까지 다른 편집은 받지 않는다"
         );
-        assert_eq!(unsafe { doocom_trial_end(opened.session(), name) }, stays);
+        assert_eq!(doocom_trial_end(opened.session(), stays), stays);
         assert_eq!(is_bold(&mut opened), stays);
     }
     assert!(doocom_undo(opened.session()));

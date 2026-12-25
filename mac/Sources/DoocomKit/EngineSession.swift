@@ -160,13 +160,8 @@ public final class EngineSession {
 
     // MARK: 바로 보기
 
-    /// 끝낼 때까지 다른 편집과 되돌리기는 거절된다.
-    public private(set) var isTrying = false
-
-    public func beginTrial() {
-        doocom_trial_begin(raw)
-        isTrying = true
-    }
+    /// 끝낼 때까지 다른 편집과 되돌리기는 거절된다. `name`은 받았을 때 되돌리기가 말할 이름이다. 시작하지 못했으면 거짓이다.
+    public func beginTrial(named name: String) -> Bool { doocom_trial_begin(raw, name) }
 
     /// 시작할 때의 문서에 입힌 모습을 보인다. 앞의 시도는 버리고, 실패하면 남긴다.
     @discardableResult
@@ -179,12 +174,9 @@ public final class EngineSession {
     /// 고른 글이 없을 때 이어 칠 글의 모양을 시도한다.
     public func tryTyping(_ set: JSONValue) throws { try check(doocom_trial_typing(raw, set.text)) }
 
-    /// 보이는 것을 `name`이라는 되돌리기 한 번으로 남긴다. 이름이 없으면 시작하기 전으로 돌아간다. 문서가 바뀌었으면 참이다.
+    /// 받으면 보이는 것을 되돌리기 한 번으로 남기고, 아니면 시작하기 전으로 돌아간다. 문서가 바뀌었으면 참이다.
     @discardableResult
-    public func endTrial(accepting name: String?) -> Bool {
-        isTrying = false
-        return doocom_trial_end(raw, name)
-    }
+    public func endTrial(accepting: Bool) -> Bool { doocom_trial_end(raw, accepting) }
 
     // MARK: 이어 칠 모양
 
