@@ -30,6 +30,10 @@ struct DocumentState: Equatable {
     /// 틀린 낱말에 밑줄을 긋는가. 창이 아니라 앱의 설정이다.
     var spelling = true
     var zoom: CGFloat = 1
+    /// 지금 화면이 보일 수 있는 배율
+    var zoomRange: ClosedRange<CGFloat> = PageView.zoomRange
+    /// 보고 있는 쪽(1부터). 본문에서는 커서가 있는 쪽, 모든 쪽 보기에서는 고른 쪽이다.
+    var page = 1
     /// 배율이 창의 폭을 따르는가
     var fitsWidth = false
 
@@ -62,6 +66,8 @@ struct ViewOptions: Equatable {
     var ruler = true
     /// 조판 부호와 투명 선. 문서를 살필 때만 켜는 것이라 다음 창에 넘기지 않는다.
     var marks = false
+    /// 본문 대신 모든 쪽을 늘어놓는다. 잠깐 둘러보는 화면이라 다음 창에 넘기지 않는다.
+    var allPages = false
     var bareLines = false
     /// 속성 패널을 열어 둔 구성들. 간결 구성에는 리본이 없으니 서식을 바꿀 곳이 처음부터 열려 있다.
     var inspectors: Set<ChromeLayout> = [.compact]

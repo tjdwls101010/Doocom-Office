@@ -107,6 +107,9 @@ extension EngineSession {
     /// 이 쪽(0부터)에 실제로 쓰이는 머리말과 꼬리말. 앞쪽의 문단에 달린 것도 든다. 본문 문단 `address`에 달렸지만 보이지 않는 것이 뒤에 온다.
     public func runningTexts(onPage page: Int, at address: String) -> [RunningText] { ask("running", ["page": .number(Double(page)), "at": .string(address)]) ?? [] }
 
+    /// 쪽마다 실제로 찍히는 쪽 번호. 없거나 감춘 쪽은 `nil`이다.
+    public var printedNumbers: [String?] { ask("printed_numbers") ?? [] }
+
     /// 화면에만 보일 조판 부호와 투명 선의 자리
     public func marks(onPage page: Int) -> PageMarks? { ask("marks", ["page": .number(Double(page))]) }
 

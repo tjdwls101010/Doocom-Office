@@ -9,7 +9,7 @@ use crate::{
     page_ground::page_ground,
     pages::{Frame, Page, PageLine, PageObject, boundaries},
     paragraph_box::share_box,
-    running::{Face, Running, column_lines, note_line, page_number_text},
+    running::{Face, Running, column_lines, note_line, page_number_text, plain_page_number},
     table::{Grid, Slice, grows, padding},
     text_room::TextRoom,
 };
@@ -143,7 +143,8 @@ impl<'a> Spread<'a> {
                 around.push(self.page());
             }
             let ground = page_ground(self.section, &face, body, self.styles);
-            out.push(Arc::new(main.with_running(body, ground, around, overlays, rules)));
+            let main = main.with_running(body, ground, around, overlays, rules);
+            out.push(Arc::new(main.with_printed_number(self.printed(&face))));
         }
         self.layouter.measure.labels = labels;
         self.settle(items, sheet.columns.iter().flat_map(|column| &column.lines), &[]);
@@ -285,6 +286,31 @@ impl<'a> Spread<'a> {
                 self.number_pages(control, face, total);
             }
         }
+    }
+
+    /// 이 쪽에 찍히는 쪽 번호. 쪽 번호 매기기로 넣은 것이 먼저이고, 없으면 머리말·꼬리말·바탕쪽에 넣은 번호다.
+    fn printed(&self, face: &Face) -> Option<String> {
+        if let Some(own) = &face.page_number {
+            return Some(plain_page_number(own, face.number));
+        }
+        let repeated = [&face.header, &face.footer].into_iter().flatten().map(|own| &*own.1);
+        let masters = face.masters.iter().map(|own| &*own.placed.1);
+        let mut every = repeated.chain(masters);
+        every.find_map(|own| self.printed_in(own, face.number))
+    }
+
+    fn printed_in(&self, control: &Control, number: u32) -> Option<String> {
+        let mut paragraphs = control.lists.iter().flat_map(|list| &list.paragraphs);
+        paragraphs.find_map(|paragraph| {
+            let label = self.layouter.measure.labels.of(paragraph);
+            let mut pages = label
+                .iter()
+                .flat_map(|own| &own.inline)
+                .filter_map(|(_, own)| own.page.as_ref());
+            let own = pages.find(|(kind, _)| *kind != NumberKind::TotalPages);
+            own.map(|(_, format)| formatted(format, number))
+                .or_else(|| paragraph.controls().find_map(|(_, own)| self.printed_in(own, number)))
+        })
     }
 
     /// 본문과 따로 놓는 목록. 너비는 본문의 것이다. 쪽마다 되풀이하므로, 쪽 번호의 자릿수가 같아 줄이 달라질 수 없으면 앞 쪽에서 놓은 것을 쓴다.

@@ -763,3 +763,45 @@ fn 구역_가운데의_단_설정을_없애고_지우기와_모두_고르기도_
     assert_eq!(texts(&session)[0], "붙인 글");
     assert_eq!(rules::broken(session.document()), Default::default());
 }
+
+#[test]
+fn 쪽마다_실제로_찍히는_번호를_안다() {
+    let mut session = workshop();
+    for at in ["s1/p2", "s1/p3"] {
+        run(&mut session, "page.break", json!({ "at": at }));
+    }
+    let numbers = |session: &mut Session| -> Vec<Option<String>> { session.printed_numbers() };
+    assert!(numbers(&mut session).iter().all(Option::is_none), "넣지 않았다");
+    // 꼬리말에 넣은 번호도 찍힌다. 전체 쪽수는 번호가 아니다.
+    run(
+        &mut session,
+        "page.footer",
+        json!({ "at": "s1/p1", "text": "모두 {pages}쪽" }),
+    );
+    assert!(numbers(&mut session).iter().all(Option::is_none));
+    run(
+        &mut session,
+        "page.footer",
+        json!({ "at": "s1/p1", "text": "{page}/{pages}" }),
+    );
+    assert_eq!(
+        numbers(&mut session)[..3],
+        ["1", "2", "3"].map(|own| Some(own.to_owned()))
+    );
+    // 쪽 번호 매기기. 표지는 감추고 둘째 쪽부터 1이다.
+    let mut session = workshop();
+    for at in ["s1/p2", "s1/p3"] {
+        run(&mut session, "page.break", json!({ "at": at }));
+    }
+    run(&mut session, "page.number", json!({ "at": "s1/p1" }));
+    run(&mut session, "page.hide", json!({ "at": "s1/p1", "page_number": true }));
+    run(
+        &mut session,
+        "number.restart",
+        json!({ "at": "s1/p2", "kind": "page", "number": 1 }),
+    );
+    assert_eq!(
+        numbers(&mut session)[..3],
+        [None, Some("1".to_owned()), Some("2".to_owned())]
+    );
+}

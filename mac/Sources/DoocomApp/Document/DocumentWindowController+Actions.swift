@@ -35,11 +35,12 @@ extension DocumentWindowController {
         case .toggleMarks: change { $0.marks.toggle() }
         case .toggleBareLines: change { $0.bareLines.toggle() }
         case .toggleSpelling: preferences.spelling.toggle()
-        case .zoomIn: pageView.zoomStep(1)
-        case .zoomOut: pageView.zoomStep(-1)
+        case .zoomIn: workspace.zoomStep(1)
+        case .zoomOut: workspace.zoomStep(-1)
         case .zoomActual: pageView.setZoom(1)
         case .zoomWidth: pageView.fitWidth()
         case .zoomPage: pageView.setZoom(pageView.fittingZoom(wholePage: true))
+        case .allPages: options.allPages ? leaveAllPages() : showAllPages()
         case .nextMisspelling: nextMisspelling()
         case .suggestSpelling: suggestSpelling()
         case .showMissingFonts: showMissingFonts()
@@ -59,6 +60,34 @@ extension DocumentWindowController {
         var own = options
         edit(&own)
         setOptions(own)
+    }
+
+    // MARK: 모든 쪽 보기
+
+    /// 읽던 쪽이 골라진 채로 연다.
+    private func showAllPages() {
+        let shown = pageView.visibleRect
+        reading = pageView.pagePoint(shown.origin)
+        let page = pageView.pagePoint(CGPoint(x: shown.midX, y: shown.midY)).page
+        change { $0.allPages = true }
+        workspace.grid.reload()
+        workspace.layoutSubtreeIfNeeded()
+        workspace.grid.select(page, reveals: false)
+        workspace.grid.center()
+        refreshNow()
+        returnToDocument()
+    }
+
+    /// 본문으로 돌아온다. `page`를 주면 그 쪽으로 가고, 아니면 보던 자리다. 찾은 곳처럼 곧 다른 데를 보일 것이면 `restoring`이 거짓이다.
+    func leaveAllPages(to page: Int? = nil, restoring: Bool = true) {
+        guard options.allPages else { return }
+        // 찾기 칸에서 넘어왔으면 초점을 빼앗지 않는다.
+        let hadFocus = window?.firstResponder === workspace.grid
+        change { $0.allPages = false }
+        workspace.layoutSubtreeIfNeeded()
+        if hadFocus || restoring { returnToDocument() }
+        if let page { go(toPage: page) } else if restoring, let reading { pageView.scroll(pageView.viewRect(PagePlace(page: reading.page, rect: CGRect(origin: reading.point, size: .zero))).origin) }
+        reading = nil
     }
 
     /// 고른 글이 있으면 그것을 찾을 말로 넣는다.

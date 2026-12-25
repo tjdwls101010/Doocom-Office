@@ -6,7 +6,7 @@ extension DocumentState {
 
     /// 엔진에게 물어 지금 상태를 만든다.
     @MainActor
-    init(reading session: EngineSession, view: ViewOptions, width: Double, zoom: Double, fitsWidth: Bool = false, spelling: Bool = true, trying: String? = nil, missingFonts: [MissingFont] = []) {
+    init(reading session: EngineSession, view: ViewOptions, width: Double, zoom: Double, fitsWidth: Bool = false, spelling: Bool = true, trying: String? = nil, missingFonts: [MissingFont] = [], grid: PageGrid? = nil) {
         self.init()
         // 배치가 실패해 상태를 모르면, 고친 것과 되돌리기는 막지 않는다.
         engine = session.state ?? EngineState(modified: session.isModified, canUndo: true)
@@ -22,6 +22,8 @@ extension DocumentState {
         panels = PanelRule.visible(view, width: width)
         self.fitsWidth = fitsWidth
         (self.zoom, self.spelling, self.trying, self.missingFonts) = (zoom, spelling, trying, missingFonts)
+        page = engine.page
+        if let grid { (self.zoom, zoomRange, self.fitsWidth, page) = (grid.shownZoom, grid.zoomRange, false, grid.selected + 1) }
         guard panels.inspector else { return }
         let ofTable: [EngineName] = context.table == nil ? [] : [.tableFormat, .cellFormat, .tableResizeColumns, .tableResizeRows]
         for name in [.pageSetup] + ofTable { details[name] = try? session.properties(of: name.rawValue) }

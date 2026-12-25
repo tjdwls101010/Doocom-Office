@@ -195,13 +195,18 @@ impl Running {
     }
 }
 
-/// 쪽 번호의 글. 줄표가 있으면 번호의 양옆에 한 칸씩 띄어 붙인다.
-pub(crate) fn page_number_text(own: &PageNumber, number: u32) -> String {
+/// 줄표를 뺀 쪽 번호의 글
+pub(crate) fn plain_page_number(own: &PageNumber, number: u32) -> String {
     let format = NumberFormat {
         number_kind: own.number_kind,
         ..NumberFormat::default()
     };
-    let text = formatted(&format, number);
+    formatted(&format, number)
+}
+
+/// 쪽 번호의 글. 줄표가 있으면 번호의 양옆에 한 칸씩 띄어 붙인다.
+pub(crate) fn page_number_text(own: &PageNumber, number: u32) -> String {
+    let text = plain_page_number(own, number);
     match own.dash {
         Some(dash) => format!("{dash} {text} {dash}"),
         None => text,

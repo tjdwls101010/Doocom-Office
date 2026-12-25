@@ -128,7 +128,7 @@ enum ScreenAction: Equatable, Sendable {
     case extendSelection, copyFormat, pasteFormat, brushFormat, deleteWord(forward: Bool), deleteLine, deleteToLineEnd
     case find, findNext, findPrevious, replace, commandPalette
     case toggleRibbon, setLayout(ChromeLayout), toggleSidebar, toggleInspector, toggleRuler, toggleMarks, toggleBareLines, toggleSpelling
-    case zoomIn, zoomOut, zoomActual, zoomWidth, zoomPage
+    case zoomIn, zoomOut, zoomActual, zoomWidth, zoomPage, allPages
     case selectBlock, selectRows, selectColumns
     case nextMisspelling, suggestSpelling, showMissingFonts, openLink
     case settings, about, shortcutHelp, website
@@ -151,6 +151,7 @@ enum Need: Equatable, Sendable {
     static let notReady = "아직 준비 중인 기능입니다"
     static let readOnly = "배포용 문서라 읽기만 할 수 있습니다"
     static let trying = "모양 창에서 “설정”이나 “취소”를 누른 뒤에 쓸 수 있습니다"
+    static let allPages = "모든 쪽 보기에서는 쓸 수 없습니다. 쪽을 두 번 누르면 그 쪽으로 갑니다"
     static let noCopies = "배포용 문서는 인쇄하거나 내보낼 수 없습니다"
 
     /// 갖춰지지 않았으면 그 이유. 그대로 사용자에게 보인다.
@@ -212,8 +213,23 @@ extension Command {
         }
         guard case .screen(let own) = action else { return .waits }
         return switch own {
-        case .start, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .toggleInspector, .toggleRuler, .toggleMarks, .toggleBareLines, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage, .showMissingFonts: .goes
+        case .start, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .toggleInspector, .toggleRuler, .toggleMarks, .toggleBareLines, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage, .allPages, .showMissingFonts: .goes
         default: .waits
+        }
+    }
+
+    /// 모든 쪽 보기에서도 하는 일인가: 파일과 되돌리기와 보기, 그리고 한 곳으로 가는 것. 커서가 보이지 않으므로 고른 곳에 하는 일은 하지 않는다.
+    private var worksOnAllPages: Bool {
+        if needs.contains(.undo) || needs.contains(.redo) || makesCopy { return true }
+        return switch action {
+        case .engine: false
+        case .dialog(let own, _): [.information, .goTo].contains(own)
+        case .system(let selector): !changesDocument && ![#selector(NSText.copy(_:)), #selector(NSResponder.selectAll(_:))].contains(selector)
+        case .screen(let own):
+            switch own {
+            case .start, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .toggleInspector, .toggleSpelling, .zoomIn, .zoomOut, .allPages, .find, .findNext, .findPrevious, .commandPalette, .nextMisspelling, .showMissingFonts: true
+            default: false
+            }
         }
     }
 
@@ -227,6 +243,7 @@ extension Command {
             case .goes, .settles: break
             }
         }
+        if state.view.allPages, !worksOnAllPages { return Need.allPages }
         if !state.engine.editable, changesDocument { return Need.readOnly }
         if !state.engine.editable, makesCopy { return Need.noCopies }
         return needs.lazy.compactMap { $0.missing(in: state) }.first

@@ -91,6 +91,7 @@ fn Session::pages
 fn Session::paste
 fn Session::paste_html
 fn Session::printed
+fn Session::printed_numbers
 fn Session::printed_pages
 fn Session::properties
 fn Session::query

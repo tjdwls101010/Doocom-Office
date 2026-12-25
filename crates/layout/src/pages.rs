@@ -38,6 +38,8 @@ pub struct Page {
     setup: PageSetup,
     /// 본문이 놓이는 네모. 맞쪽 편집의 짝수 쪽과 제본 여백까지 셈한 것이라 `setup`의 여백과 다를 수 있다.
     body: Frame,
+    /// 이 쪽에 실제로 찍히는 쪽 번호
+    printed: Option<String>,
     frames: Vec<Frame>,
     lines: Vec<PageLine>,
     objects: Vec<PageObject>,
@@ -357,6 +359,7 @@ impl Page {
         Page {
             setup,
             body: Frame::default(),
+            printed: None,
             frames,
             lines,
             objects,
@@ -430,6 +433,16 @@ impl Page {
 
     pub fn body(&self) -> Frame {
         self.body
+    }
+
+    /// 이 쪽에 실제로 찍히는 쪽 번호. 줄표는 뺀다. 번호를 넣지 않았거나 감춘 쪽이면 없다.
+    pub fn printed_number(&self) -> Option<&str> {
+        self.printed.as_deref()
+    }
+
+    pub(crate) fn with_printed_number(mut self, printed: Option<String>) -> Self {
+        self.printed = printed;
+        self
     }
 
     pub fn lines(&self) -> &[PageLine] {

@@ -48,7 +48,7 @@ public final class PageView: NSView {
 
     /// 쪽 사이와 바깥의 여백(포인트, 확대해도 같다)
     static let gap: CGFloat = 24
-    private static let zoomRange: ClosedRange<CGFloat> = 0.25...5
+    nonisolated static let zoomRange: ClosedRange<CGFloat> = 0.25...5
 
     private(set) var zoom: CGFloat = 1.25
     /// 쪽마다의 자리. 화면이 바뀔 때마다 다시 만든다.

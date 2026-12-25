@@ -17,6 +17,7 @@ extension CommandTable {
         Command("view.zoom.actual", "실제 크기", "Actual Size", ["100%"], icon: .symbol("1.magnifyingglass"), .at(.view, 3), .screen(.zoomActual), keys: [.mac("⌘0"), .hancom("⌃G Q")]),
         Command("view.zoom.width", "폭 맞춤", "Fit Width", ["폭에 맞추기"], icon: .symbol("arrow.left.and.right"), .at(.view, 3), .screen(.zoomWidth), keys: [.mac("⌘9"), .hancom("⌃G W")], check: { $0.fitsWidth ? .on : .off }),
         Command("view.zoom.page", "쪽 맞춤", "Fit Page", ["한 쪽 보기"], icon: .symbol("doc"), .at(.view, 3), .screen(.zoomPage), keys: [.mac("⌘8"), .hancom("⌃G P")]),
+        Command("view.pages.all", "모든 쪽 보기", "All Pages", ["여러 쪽 보기", "쪽 모아 보기", "한눈에 보기", "축소판"], icon: .symbol("square.grid.3x2"), .at(.view, 4), .screen(.allPages), keys: [.mac("⌥⌘6")], check: { $0.view.allPages ? .on : .off }),
         Command("view.full-screen", "전체 화면", "Full Screen", [], .at(.view, 4), .system(#selector(NSWindow.toggleFullScreen(_:))), keys: [.mac("⌃⌘F"), .hancom("⌃G Z")]),
     ]
 }

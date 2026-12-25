@@ -9,6 +9,10 @@ protocol SidebarSource: AnyObject {
     var pageCount: Int { get }
     func pageSize(_ page: Int) -> CGSize
     func drawPage(_ page: Int, in context: CGContext)
+    /// 쪽마다 실제로 찍히는 쪽 번호
+    var printedNumbers: [String?] { get }
+    /// 그 쪽에서 처음 읽을 글
+    func firstLine(ofPage page: Int) -> String?
     /// 앞의 `limit`개만 자세히 받는다. 정규식이 틀렸으면 까닭을 던진다.
     func matches(_ query: FindQuery, limit: Int) throws -> Matches
     /// 커서 뒤(`backward`면 앞)의 첫 것을 고른다. 끝까지 없으면 처음부터다.
@@ -52,9 +56,9 @@ final class SidebarView: Surface {
     let find: FindPane
     var pane: Pane { Pane(rawValue: strip.selected) ?? .outline }
 
-    init(source: SidebarSource) {
+    init(source: SidebarSource, pictures: PagePictures) {
         outline = OutlinePane(source: source)
-        pages = PagesPane(source: source)
+        pages = PagesPane(source: source, pictures: pictures)
         find = FindPane(source: source)
         super.init(Palette.chrome)
         fixed(width: Self.width)
@@ -100,7 +104,7 @@ final class SidebarView: Surface {
 
     func update(_ state: DocumentState) {
         self.state = state
-        if pane == .pages { pages.show(current: state.engine.page - 1) }
+        if pane == .pages { pages.show(current: state.page - 1) }
         if pane == .outline { outline.show(at: state.place.from) }
         if pane == .find {
             find.mark()
@@ -222,10 +226,11 @@ final class OutlinePane: SidebarList {
 @MainActor
 final class PagesPane: SidebarList {
     private weak var source: SidebarSource?
+    private let pictures: PagePictures
     private static let picture: CGFloat = 116
 
-    init(source: SidebarSource) {
-        self.source = source
+    init(source: SidebarSource, pictures: PagePictures) {
+        (self.source, self.pictures) = (source, pictures)
         super.init("쪽")
     }
 
@@ -253,7 +258,7 @@ final class PagesPane: SidebarList {
     override func rowHeight(_ index: Int) -> CGFloat { max(size(index).height, 20) + 38 }
 
     override func cell(_ index: Int) -> NSView {
-        let picture = PageThumbnail(page: index, source: source).fixed(width: size(index).width, height: size(index).height)
+        let picture = PageThumbnail(page: index, pictures: pictures).fixed(width: size(index).width, height: size(index).height)
         let stack = column([picture, Label("\(index + 1)", Typeface.digits, Palette.secondaryText)], spacing: 5, align: .centerX)
         stack.edgeInsets = NSEdgeInsets(top: 10, left: 0, bottom: 6, right: 0)
         let holder = NSView()
@@ -273,10 +278,10 @@ final class PagesPane: SidebarList {
 @MainActor
 final class PageThumbnail: NSView {
     private let page: Int
-    private weak var source: SidebarSource?
+    private let pictures: PagePictures
 
-    init(page: Int, source: SidebarSource?) {
-        (self.page, self.source) = (page, source)
+    init(page: Int, pictures: PagePictures) {
+        (self.page, self.pictures) = (page, pictures)
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
@@ -289,15 +294,11 @@ final class PageThumbnail: NSView {
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext, let source else { return }
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.setFillColor(.white)
         context.fill(bounds)
-        context.saveGState()
-        context.clip(to: bounds)
-        let size = source.pageSize(page)
-        if size.width > 0 { context.scaleBy(x: bounds.width / size.width, y: bounds.height / size.height) }
-        source.drawPage(page, in: context)
-        context.restoreGState()
+        let width = Int((bounds.width * (window?.backingScaleFactor ?? 2)).rounded(.up))
+        if let own = pictures.isSharp(page, width: width) ? pictures.drawn(page) : pictures.make(page, width: width) { PagePictures.put(own, in: bounds, context) }
         Palette.fieldBorder.setStroke()
         NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
     }
