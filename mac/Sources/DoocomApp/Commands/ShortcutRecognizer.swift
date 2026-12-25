@@ -16,6 +16,9 @@ struct ShortcutRecognizer {
     var keymap: Keymap
     private var pending: [KeyStroke] = []
 
+    /// 둘째 키를 기다리는가
+    var isWaiting: Bool { !pending.isEmpty }
+
     init(keymap: Keymap) { self.keymap = keymap }
 
     /// `scopes`는 지금 듣는 것들이고 앞의 것이 이긴다.
@@ -35,6 +38,6 @@ struct ShortcutRecognizer {
         return command.map(Answer.command) ?? .unknown(Shortcut(strokes: [first, bare]).text)
     }
 
-    /// 창을 떠나면 기다리던 것을 잊는다.
+    /// 다른 곳을 누르거나 창을 떠나면 기다리던 것을 잊는다.
     mutating func reset() { pending = [] }
 }

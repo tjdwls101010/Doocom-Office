@@ -52,10 +52,10 @@ extension EngineSession {
     /// `query`의 꼴은 `text.replace`의 `find`와 같다. 정규식이 틀렸으면 까닭을 던진다.
     public func find(_ query: JSONValue) throws -> [Match] { try ask("find", ["find": query]).decoded([Match].self) ?? [] }
 
-    /// 커서 뒤의 첫 것을 고른다. 끝까지 없으면 처음부터 다시 찾는다. 하나도 없으면 거짓이다.
-    public func findNext(_ query: JSONValue) throws -> Bool {
+    /// 커서 뒤(`backward`면 앞)의 첫 것을 고른다. 끝까지 없으면 처음부터 다시 찾는다. 하나도 없으면 거짓이다.
+    public func findNext(_ query: JSONValue, backward: Bool = false) throws -> Bool {
         var found = false
-        try check(doocom_find_next(raw, query.text, false, &found))
+        try check(doocom_find_next(raw, query.text, backward, &found))
         return found
     }
 
@@ -85,6 +85,17 @@ extension EngineSession {
         return ask("text", as: Part.self)?.paragraphs ?? []
     }
 
+    /// 그 쪽들에 줄이 놓인 문단. 문서가 길어도 그 쪽들만 보므로, 스크롤을 멈출 때마다 물어도 된다. 고치는 중인 머리말의 문단도 든다.
+    public func paragraphs(onPages pages: ClosedRange<Int>) -> [TextParagraph] { ask("text_on", ["pages": [.number(Double(pages.lowerBound)), .number(Double(pages.upperBound))]]) ?? [] }
+
+    /// 이 자리의 본문 문단에 적어 둔 머리말과 꼬리말
+    public func runningTexts(in address: String) -> [RunningText] {
+        let paragraph = address.split(separator: "@")[0].split(separator: "/").prefix(2).joined(separator: "/")
+        var out: [RunningText] = []
+        while let own = (try? ask("object", ["object": .string("\(paragraph)/h\(out.count + 1)")]))?["running"]?.decoded(RunningText.self) { out.append(own) }
+        return out
+    }
+
     /// 두 주소 사이를 덮는 네모들
     public func areas(from: String, to: String) -> [PagePlace] {
         struct Area: Decodable { let page: Int; let x, y, width, height: Double }
@@ -99,6 +110,9 @@ extension EngineSession {
 
     /// 머리말·꼬리말·바탕쪽을 고치는 중이면 그 글이 이 쪽에서 차지한 자리
     public func repeated(onPage page: Int) -> RepeatedText? { ask("repeated", ["page": .number(Double(page))]) }
+
+    /// 머리말을 고치는 중인데 그 글이 어느 쪽에도 보이지 않는가. 감추었거나 놓일 쪽이 없어졌을 때다.
+    public var isRepeatedHidden: Bool { (try? ask("repeated", ["page": 0]))?["hidden"] == true }
 
     /// 저장할 때 걸 암호. `nil`이면 푼다.
     public func setPassword(_ password: String?) throws { try check(doocom_set_password(raw, password)) }

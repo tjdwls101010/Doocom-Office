@@ -669,3 +669,16 @@ fn 셀_블록을_합친_칸에_붙여도_들어갈_칸이_없는_글을_빠뜨�
     assert_eq!(cell_texts(&session, 1), ["비고", "서울"]);
     assert_eq!(rules::broken(session.document()), Default::default());
 }
+
+/// 화면은 그림 여럿을 뒤의 것부터 같은 자리에 붙인다. 앞서 붙인 것의 앞에 놓여야 차례가 지켜진다.
+#[test]
+fn 같은_자리에_이어_붙이면_앞서_붙인_것의_앞에_놓인다() {
+    let mut session = workshop();
+    let at = json!("s1/p1@1");
+    let paste = |text: &str| json!({ "do": "text.paste", "with": { "from": at, "to": at, "text": text } });
+    let ops = serde_json::from_value(json!([paste("둘"), paste("하나")])).unwrap();
+    let before = session.document().sections[0].paragraphs[0].plain_text();
+    session.run_all(ops).unwrap();
+    let after = session.document().sections[0].paragraphs[0].plain_text();
+    assert!(after.contains("하나둘"), "{before} → {after}");
+}

@@ -28,10 +28,11 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         options = preferences.view
         recognizer = ShortcutRecognizer(keymap: preferences.keymap)
         pageView = PageView(session: session)
-        let window = NSWindow(
+        let window = DocumentWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1240, height: 900),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true
         )
+        window.page = pageView
         super.init(window: window)
         state = readState()
         window.minSize = NSSize(width: 640, height: 420)
@@ -118,6 +119,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
 
     /// 단추·메뉴·단축키·⌘K가 모두 이 길로 온다.
     func perform(_ id: CommandID) {
+        forgetStroke()
         let command = CommandTable[id]
         if let reason = command.unavailable(in: state) {
             NSSound.beep()
@@ -168,7 +170,25 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     }
 }
 
+extension DocumentWindowController {
+    /// 두 단계 단축키의 첫 키를 기다리던 것을 그만둔다.
+    private func forgetStroke() {
+        guard recognizer.isWaiting else { return }
+        recognizer.reset()
+        say(nil)
+    }
+
+    func returnToDocument() { window?.makeFirstResponder(pageView) }
+
+    /// 대화상자가 떠 있는가. 그동안에는 본문의 기능을 쓰지 않는다.
+    private var isCovered: Bool { dialog != nil || window?.attachedSheet != nil }
+}
+
 extension DocumentWindowController: PageViewDelegate {
+    func pageViewStopsKeys(_ view: PageView) { forgetStroke() }
+
+    func pageView(_ view: PageView, isOutOfSight: Bool) { say(isOutOfSight ? "고치고 있는 머리말이나 꼬리말이 지금은 어느 쪽에도 보이지 않습니다. ⎋를 누르면 본문으로 나옵니다" : nil, isUrgent: isOutOfSight) }
+
     func pageViewDidChange(contentChanged: Bool) {
         // 되돌려서 처음 내용이 되면 고치지 않은 문서다.
         if contentChanged {
@@ -204,7 +224,7 @@ extension DocumentWindowController: PageViewDelegate {
 
     func pageView(_ view: PageView, run call: EngineCall) { run(call) }
     func pageView(_ view: PageView, menuFor event: NSEvent) -> NSMenu? { ContextMenu.make(for: self, at: view.convert(event.locationInWindow, from: nil)) }
-    func pageView(_ view: PageView, allows command: CommandID) -> Bool { CommandTable[command].unavailable(in: state) == nil }
+    func pageView(_ view: PageView, allows command: CommandID) -> Bool { CommandTable[command].unavailable(in: state) == nil && !isCovered }
 
     func pageViewDidScrollOrZoom() {
         workspace.followScroll()
@@ -225,8 +245,7 @@ extension DocumentWindowController: CommandReceiver, NSMenuItemValidation {
         menuItem.state = command.check?(state) ?? .off
         let reason = command.unavailable(in: state)
         menuItem.toolTip = reason
-        // 대화상자가 떠 있는 동안에는 본문의 기능을 쓰지 않는다.
-        return reason == nil && window?.attachedSheet == nil
+        return reason == nil && !isCovered
     }
 }
 
@@ -236,6 +255,14 @@ extension DocumentWindowController: SidebarSource {
     func pageSize(_ page: Int) -> CGSize { session.pageSize(page) }
     func drawPage(_ page: Int, in context: CGContext) { session.draw(page: page, in: context) }
     func find(_ query: FindQuery) throws -> [Match] { try session.find(query.json) }
+
+    func findNext(_ query: FindQuery, backward: Bool) throws -> Bool {
+        pageView.finishComposing()
+        defer { pageView.refresh() }
+        return try session.findNext(query.json, backward: backward)
+    }
+
+    var selected: (from: String, to: String)? { session.place.map { ($0.from, $0.to) } }
 
     func go(toPage page: Int) {
         pageView.finishComposing()

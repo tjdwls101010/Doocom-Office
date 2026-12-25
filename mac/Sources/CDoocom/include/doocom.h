@@ -267,13 +267,14 @@ char *_Nullable doocom_printed_png(struct DoocomPrinted *_Nonnull printed,
 char *_Nullable doocom_commands(void);
 
 /**
- * 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 여섯을 여기서 더한다.
+ * 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 일곱을 여기서 더한다.
  *
  * - `formats`: 고른 곳의 글자·문단 모양, 스타일, 문단 머리(`Session::selected_formats`)
  * - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소
  * - `paper` `{"page"}`: 쪽의 용지와 여백(포인트)
  * - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
- * - `repeated` `{"page"}`: 머리말·꼬리말·바탕쪽을 고치는 중이면 그 글이 이 쪽에서 차지한 네모 `{"kind", "has_caret", "x", "y", "width", "height"}`(포인트). 본문을 고치는 중이거나 이 쪽에 그 글이 없으면 null이다.
+ * - `repeated` `{"page"}`: 머리말·꼬리말·바탕쪽을 고치는 중이면 그 글이 이 쪽에서 차지한 네모 `{"kind", "at", "has_caret", "x", "y", "width", "height"}`(포인트). 그 글이 어느 쪽에도 보이지 않으면 `{"hidden": true}`, 본문을 고치는 중이거나 이 쪽에만 없으면 null이다.
+ * - `text_on` `{"pages": [처음, 끝]}`: 그 쪽들에 줄이 놓인 문단 `[{"at", "page", "text"}]`. 문서에 나오는 차례고, `page`는 1부터 센다. 고치는 중인 머리말의 문단도 든다. 문서가 길어도 그 쪽들만 본다.
  * - `drawn_font` `{"name", "text", "bold"?}`: 문서의 글꼴 `name`으로 적힌 `text`의 첫 글자를 이 Mac에서 그리는 글꼴. `name`은 PostScript 이름이고, `heavy`면 이미 굵은 글꼴이다. 그릴 글꼴이 없으면 null이다.
  *
  * # Safety

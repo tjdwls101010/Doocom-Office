@@ -339,8 +339,8 @@ extension PageView: @preconcurrency NSTextInputClient {
     /// 마지막에 붙인 것을 다른 모양으로 다시 붙인다. 그사이 다른 앱에서 복사했으면 클립보드에는 다른 것이 있다.
     func pasteAgain(_ look: ClipboardBridge.Look) {
         finishComposing()
-        guard let pasted, let params = ClipboardBridge.read(pasted, look: look) else { return NSSound.beep() }
-        delegate?.pageView(self, run: EngineCall(.textPaste, with: params))
+        guard let pasted, let call = ClipboardBridge.call(pasted, look: look) else { return NSSound.beep() }
+        delegate?.pageView(self, run: call)
     }
 
     public override func selectAll(_ sender: Any?) {

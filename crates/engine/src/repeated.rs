@@ -19,9 +19,11 @@ pub enum RepeatedKind {
 }
 
 /// 지금 고치는, 쪽마다 되풀이하는 글이 한 쪽에서 차지한 자리
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepeatedText {
     pub kind: RepeatedKind,
+    /// 그 글의 첫 문단. 같은 갈래의 다른 글과 가른다.
+    pub list: ParagraphPath,
     pub area: Frame,
     /// 커서가 보이는 쪽인가. 같은 글이 다른 쪽에도 보인다.
     pub has_caret: bool,
@@ -70,7 +72,7 @@ impl Session {
         self.whereabouts.viewed = Some(page);
     }
 
-    /// 커서와 고른 것을 찾을 쪽들. 되풀이하는 글을 고치는 중이면 한 쪽에 그 글만 있고, 아니면 문서의 배치 그대로다.
+    /// 커서와 고른 것을 찾을 쪽들. 되풀이하는 글을 고치는 중이면 한 쪽에 그 글만 있고(보이지 않으면 아무것도 없고), 아니면 문서의 배치 그대로다.
     pub fn active_pages(&mut self) -> Pages {
         let list = self.repeated_text();
         let pages = self.pages().clone();
@@ -79,18 +81,25 @@ impl Session {
             return pages;
         };
         let near = match &self.whereabouts.pinned {
-            Some((_, page)) => *page,
-            None => self
+            Some((own, page)) if *own == list => *page,
+            _ => self
                 .whereabouts
                 .viewed
                 .unwrap_or_else(|| self.page_defining(&pages, &list)),
         };
-        // 감추었거나 다른 머리말로 바뀌어 어느 쪽에도 보이지 않을 수 있다.
+        // 감추었거나 다른 머리말로 바뀌어 어느 쪽에도 보이지 않을 수 있다. 본문의 쪽을 주면 고치는 것과 다른 것이 잡힌다.
         let Some(page) = pages.repeats_near(&list, near) else {
-            return pages;
+            self.whereabouts.pinned = None;
+            return pages.emptied();
         };
         self.whereabouts.pinned = Some((list.clone(), page));
         pages.repeated_on(page, &list).unwrap_or(pages)
+    }
+
+    /// 커서가 되풀이하는 글에 있는데 그 글이 지금 어느 쪽에도 보이지 않는가. 감추었거나, 놓일 쪽이 없어졌거나, 찾기로 들어갔을 때다.
+    pub fn is_out_of_sight(&mut self) -> bool {
+        let Some(list) = self.repeated_text() else { return false };
+        self.pages().repeats_near(&list, 0).is_none()
     }
 
     /// 되풀이하는 글을 적어 둔 본문 문단이 놓인 쪽
@@ -152,7 +161,7 @@ impl Session {
         let pages = self.pages().clone();
         let own = pages.iter().nth(page);
         let text = own.and_then(|own| Some((own, own.repeated_text(&list)?)));
-        text.is_some_and(|(own, text)| is_pressed(text, kind, own, (x, y)))
+        text.is_some_and(|(own, text)| is_pressed_inside(text, kind, own, (x, y)))
             && self.put_in_repeated(&pages, page, list, (x, y))
     }
 
@@ -175,6 +184,7 @@ impl Session {
         let area = self.pages().iter().nth(page)?.repeated_text(&list)?.extent();
         Some(RepeatedText {
             kind,
+            list,
             area,
             has_caret: pinned == Some(page),
         })
@@ -195,6 +205,40 @@ fn is_pressed(text: &Page, kind: RepeatedKind, page: &Page, (x, y): (f64, f64)) 
             own.is_some_and(|own| holds(own, x, y)) || holds(&text.extent(), x, y) && !page.is_filled_at(x, y)
         }
         RepeatedKind::MasterPage => text.is_filled_at(x, y) && !page.is_filled_at(x, y),
+    }
+}
+
+/// 이미 고치고 있는 글이 눌렸는가. 들어갈 때와 달리 본문과 겹쳐도 그 글이 먼저다.
+fn is_pressed_inside(text: &Page, kind: RepeatedKind, page: &Page, (x, y): (f64, f64)) -> bool {
+    let filled = text.is_filled_at(x, y);
+    let beside = || {
+        text.lines().iter().find(|line| {
+            let top = text.top_of(line);
+            y >= top && y <= top + f64::from(line.line.height.0)
+        })
+    };
+    match kind {
+        // 영역에 걸친 줄은 영역 안에서 누를 수 있으므로, 거기서 본문으로 삐져나온 끝은 본문이다. 온전히 넘친 줄은 거기서만 누를 수 있다.
+        RepeatedKind::Header | RepeatedKind::Footer => {
+            let reaches = |own: &Frame, top: f64, height: i32| {
+                let (start, end) = (f64::from(own.top.0), f64::from((own.top + own.height).0));
+                top < end && top + f64::from(height) > start
+            };
+            let within = beside().is_some_and(|line| {
+                let area = text.frames().first();
+                area.is_some_and(|own| reaches(own, text.top_of(line), line.line.height.0))
+            });
+            is_pressed(text, kind, page, (x, y)) || filled && !within
+        }
+        // 바탕쪽의 틀은 쪽 전체다. 글이 없는 곳은 그 줄의 옆이면서 본문도 비어 있을 때만 그 글로 본다.
+        RepeatedKind::MasterPage => {
+            filled
+                || !page.is_filled_at(x, y)
+                    && beside().is_some_and(|line| {
+                        let frame = text.frames().get(line.frame);
+                        frame.is_some_and(|own| x >= f64::from(own.left.0) && x <= f64::from((own.left + own.width).0))
+                    })
+        }
     }
 }
 

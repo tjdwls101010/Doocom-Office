@@ -210,3 +210,96 @@ fn 보던_쪽에_없는_머리말은_가장_가까운_쪽에_커서가_보인다
     assert_eq!(session.caret_place().unwrap().page, 1);
     assert!(session.repeated_on(0).is_none() && session.repeated_on(1).is_some());
 }
+
+#[test]
+fn 바탕쪽을_고치는_동안에는_본문과_겹쳐도_그_글이_눌린다() {
+    let mut session = with_master();
+    run(&mut session, "text.delete", json!({ "from": "s1/p1@0", "to": "s1/p1" }));
+    assert!(session.enter_repeated(0, 1100.0, 2500.0));
+    let master = holding(&session, "바탕");
+    // 다시 본문의 글을 그 위에 놓는다. "바탕"은 1000부터 3000까지고 본문의 첫 줄은 그 위를 덮는다.
+    run(
+        &mut session,
+        "text.insert",
+        json!({ "at": "s1/p1", "text": "덮는 글이다" }),
+    );
+    put(&mut session, &format!("{master}@0"), false);
+    session.move_to_point(0, 2900.0, 2500.0, false);
+    assert_eq!(place(&session), format!("{master}@2"), "본문으로 튕겨 나갔다");
+    // 바탕쪽의 줄에서 글이 없는 오른쪽은, 본문의 글도 없으면 그 줄의 끝이다.
+    session.move_to_point(0, 10500.0, 2500.0, false);
+    assert_eq!(place(&session), format!("{master}@2"));
+    // 본문의 글이 있고 바탕쪽의 글이 없는 곳을 누르면 본문으로 나온다.
+    session.move_to_point(0, 1100.0, 5000.0, false);
+    assert!(!place(&session).starts_with(&master), "{}", place(&session));
+}
+
+#[test]
+fn 본문까지_넘친_머리말도_고치는_동안에는_어디든_눌린다() {
+    let mut session = three_pages();
+    let header = holding(&session, "머리");
+    put(&mut session, &format!("{header}@2"), false);
+    // 머리말 영역은 한 줄 높이도 되지 않아 둘째 줄부터 본문의 첫 줄과 겹친다.
+    session.type_text("\n둘째\n셋째", Duration::ZERO).unwrap();
+    let third = format!("{}/p3", header.rsplit_once('/').unwrap().0);
+    put(&mut session, &format!("{third}@0"), false);
+    let own = session.caret_place().unwrap();
+    assert!(own.top > 2000.0, "본문의 자리에 있다");
+    session.move_to_point(own.page, 1900.0, own.top + 100.0, false);
+    assert_eq!(place(&session), format!("{third}@1"));
+}
+
+#[test]
+fn 어느_쪽에도_보이지_않는_머리말에_있으면_본문을_잡지_않고_그렇다고_말한다() {
+    let mut session = workshop();
+    run(
+        &mut session,
+        "page.header",
+        json!({ "at": "s1/p1", "text": "감춘 머리말" }),
+    );
+    let header = holding(&session, "감춘 머리말");
+    assert!(!session.is_out_of_sight());
+    for index in 1..=7 {
+        run(
+            &mut session,
+            "page.hide",
+            json!({ "at": format!("s1/p{index}"), "header": true }),
+        );
+    }
+    put(&mut session, &format!("{header}@1"), false);
+    let count = session.pages().iter().len();
+    let shown = (0..count).any(|page| session.repeated_on(page).is_some());
+    assert!(!shown, "모든 쪽에서 감추었다");
+    assert!(session.is_out_of_sight());
+    let pages = session.active_pages();
+    assert!(
+        pages
+            .iter()
+            .all(|page| page.lines().is_empty() && page.objects().is_empty()),
+        "본문이 잡힌다"
+    );
+    assert_eq!(pages.iter().len(), session.pages().iter().len());
+    assert!(session.caret_place().is_none() && session.object_at(0, 1500.0, 6500.0).is_none());
+    // 본문을 누르거나 나오면 본문이다.
+    session.move_to_point(0, 1100.0, 2200.0, false);
+    assert!(place(&session).starts_with("s1/p1@") && !session.is_out_of_sight());
+}
+
+#[test]
+fn 머리말에서_다른_머리말로_바로_가면_보던_쪽의_것에_커서가_보인다() {
+    let mut session = three_pages();
+    let header = holding(&session, "머리");
+    let footer = holding(&session, "꼬리");
+    assert!(session.enter_repeated(0, 1100.0, 1600.0));
+    assert_eq!(place(&session).split('@').next(), Some(&header[..]));
+    assert_eq!(session.caret_place().unwrap().page, 0);
+    session.look_at(2);
+    let found = session.find_next(&serde_json::from_value(json!({ "text": "꼬리" })).unwrap(), false);
+    assert!(found.unwrap());
+    assert_eq!(place(&session).split('@').next(), Some(&footer[..]));
+    assert_eq!(
+        session.caret_place().unwrap().page,
+        2,
+        "앞의 머리말을 보이던 쪽이 아니다"
+    );
+}

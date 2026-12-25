@@ -11,8 +11,14 @@ protocol SidebarSource: AnyObject {
     func drawPage(_ page: Int, in context: CGContext)
     /// 정규식이 틀렸으면 까닭을 던진다.
     func find(_ query: FindQuery) throws -> [Match]
+    /// 커서 뒤(`backward`면 앞)의 첫 것을 고른다. 끝까지 없으면 처음부터다.
+    func findNext(_ query: FindQuery, backward: Bool) throws -> Bool
+    /// 지금 고른 것의 두 끝
+    var selected: (from: String, to: String)? { get }
     func go(toPage page: Int)
     func go(to address: String, _ end: String)
+    /// 고를 것을 골랐다. 초점을 본문으로 돌린다.
+    func returnToDocument()
 }
 
 struct FindQuery: Equatable {
@@ -88,6 +94,7 @@ final class SidebarView: Surface {
         self.state = state
         if pane == .pages { pages.show(current: state.engine.page - 1) }
         if pane == .outline { outline.show(at: state.place.from) }
+        if pane == .find { find.mark() }
     }
 }
 
@@ -195,7 +202,10 @@ final class OutlinePane: SidebarList {
         return line
     }
 
-    override func pick(_ index: Int) { source?.go(to: entries[index].at, entries[index].at) }
+    override func pick(_ index: Int) {
+        source?.go(to: entries[index].at, entries[index].at)
+        source?.returnToDocument()
+    }
 }
 
 @MainActor
@@ -242,7 +252,10 @@ final class PagesPane: SidebarList {
         return holder
     }
 
-    override func pick(_ index: Int) { source?.go(toPage: index) }
+    override func pick(_ index: Int) {
+        source?.go(toPage: index)
+        source?.returnToDocument()
+    }
 }
 
 /// 쪽 하나를 작게 그린 것

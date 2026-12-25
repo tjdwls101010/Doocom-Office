@@ -377,3 +377,50 @@ fn 글자를_그릴_글꼴의_이름을_말한다() {
     );
     assert_eq!(name("Helvetica", "A"), "Helvetica");
 }
+
+#[test]
+fn 머리말_안의_자리와_보이는_쪽의_글을_준다() {
+    let mut opened = Opened::new();
+    opened.run(&json!([{ "do": "page.header", "with": { "at": "s1/p1", "text": "머리말의 글" } }, { "do": "page.break", "with": { "at": "s1/p3" } }]));
+    let every = opened.ask("text", &json!({}));
+    let every = every["paragraphs"].as_array().unwrap().clone();
+    let header = every.iter().find(|own| own["text"] == "머리말의 글").unwrap()["at"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(opened.select(&format!("{header}@0"), &format!("{header}@0")), None);
+    let areas = opened.ask(
+        "areas",
+        &json!({ "from": format!("{header}@0"), "to": format!("{header}@3") }),
+    );
+    assert_eq!(
+        areas.as_array().map(Vec::len),
+        Some(1),
+        "머리말의 줄을 보지 않는다: {areas}"
+    );
+    // 머리말을 고치는 동안에도 본문의 자리는 그대로 답한다.
+    let body = opened.ask("areas", &json!({ "from": "s1/p3@0", "to": "s1/p3@2" }));
+    assert_eq!((body.as_array().map(Vec::len), &body[0]["page"]), (Some(1), &json!(1)));
+
+    // 그 쪽에 줄이 놓인 문단만, 문서에 나오는 차례로. 고치는 중인 머리말도 든다.
+    let texts = |own: &Value| -> Vec<String> {
+        let own = own.as_array().unwrap().iter();
+        own.map(|own| own["at"].as_str().unwrap().to_owned()).collect()
+    };
+    let first = opened.ask("text_on", &json!({ "pages": [0, 0] }));
+    assert_eq!(texts(&first), ["s1/p1", &header, "s1/p2"]);
+    assert_eq!(
+        (&first[1]["text"], &first[1]["page"]),
+        (&json!("머리말의 글"), &json!(1))
+    );
+    assert_eq!(opened.select("s1/p3@0", "s1/p3@0"), None);
+    let second = opened.ask("text_on", &json!({ "pages": [1, 1] }));
+    assert_eq!(texts(&second)[0], "s1/p3");
+    let bodies: Vec<_> = every
+        .iter()
+        .filter(|own| !own["at"].as_str().unwrap().contains("/h"))
+        .cloned()
+        .collect();
+    let both = opened.ask("text_on", &json!({ "pages": [0, 99] }));
+    assert_eq!(both, json!(bodies), "모든 쪽을 물으면 `text`와 같은 글이다");
+}

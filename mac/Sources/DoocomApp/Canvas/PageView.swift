@@ -17,6 +17,15 @@ protocol PageViewDelegate: AnyObject {
     func pageView(_ view: PageView, opensLinkOnPage page: Int, at point: CGPoint) -> Bool
     /// 지금 쓸 수 있는 명령인가
     func pageView(_ view: PageView, allows command: CommandID) -> Bool
+    /// 마우스로 다른 일을 하거나 초점을 잃었다. 기다리던 둘째 키는 오지 않는다.
+    func pageViewStopsKeys(_ view: PageView)
+    /// 고치고 있는 머리말이 어느 쪽에도 보이지 않게 되었거나, 다시 보이거나 거기서 나왔다.
+    func pageView(_ view: PageView, isOutOfSight: Bool)
+}
+
+extension PageViewDelegate {
+    func pageViewStopsKeys(_ view: PageView) {}
+    func pageView(_ view: PageView, isOutOfSight: Bool) {}
 }
 
 /// 쪽들을 세로로 늘어놓고 그린다. 글자 입력은 `PageView+Input.swift`, 손잡이는 `PageView+Handles.swift`, 접근성은 `PageView+Accessibility.swift`에 있다.
@@ -49,6 +58,14 @@ public final class PageView: NSView {
     lazy var isEditable = session.state?.editable ?? true
     /// 고치는 중인 머리말·꼬리말·바탕쪽. 본문을 고치는 중이면 `nil`이다.
     private(set) var repeatedKind: RepeatedText.Kind?
+    /// 고치는 중인 그 글의 주소
+    private(set) var repeatedAt: String?
+    /// 고치고 있는 머리말이 어느 쪽에도 보이지 않는다.
+    private(set) var isOutOfSight = false
+    /// 본문이 아닌 것을 고치고 있는가. 그동안 본문은 옅다.
+    var isInRepeated: Bool { repeatedKind != nil || isOutOfSight }
+    /// 마지막으로 한 번 누르기 전에 고른 것. 두 번 누르기의 첫 누름은 머리말에 들어가려던 것이라, 나올 때 이리로 돌아온다.
+    private var beforeClick: Place?
     /// 화면을 읽어 주는 기능이 묻는 동안만 쓰는 문서 전체의 글
     var spokenText: SpokenText?
 
@@ -79,7 +96,7 @@ public final class PageView: NSView {
             spokenText = nil
         }
         updateInsertionPoint()
-        followRepeated()
+        followRepeated(contentChanged)
         // 보이지 않는 쪽까지 다시 그리게 하면 긴 문서에서 느려진다. 스크롤해 들어올 쪽은 AppKit이 미리 그려 두었을 수 있어 내용이 바뀌면 모두 버린다.
         if contentChanged { needsDisplay = true } else { setNeedsDisplay(visibleRect) }
         inputContext?.invalidateCharacterCoordinates()
@@ -122,10 +139,13 @@ public final class PageView: NSView {
     }
 
     /// 본문과 머리말 사이를 오갔으면, 옅게 한 본문과 잡을 수 있는 것들을 다시 정한다.
-    private func followRepeated() {
-        let now = session.repeated(onPage: session.caret.page)?.kind
-        guard now != repeatedKind else { return }
-        repeatedKind = now
+    private func followRepeated(_ contentChanged: Bool) {
+        let now = session.repeated(onPage: session.caret.page)
+        let isHidden = now == nil && session.isRepeatedHidden
+        // 보이지 않는 채로 고쳐지면 거듭 알린다.
+        if isHidden != isOutOfSight || isHidden && contentChanged { delegate?.pageView(self, isOutOfSight: isHidden) }
+        guard (now?.at, isHidden) != (repeatedAt, isOutOfSight) else { return }
+        (repeatedKind, repeatedAt, isOutOfSight) = (now?.kind, now?.at, isHidden)
         handles.forget()
         needsDisplay = true
     }
@@ -166,7 +186,7 @@ public final class PageView: NSView {
             context.translateBy(x: frame.minX, y: frame.minY)
             context.scaleBy(x: zoom, y: zoom)
             session.draw(page: index, in: context)
-            if repeatedKind != nil { drawRepeated(on: index, in: context) }
+            if isInRepeated { drawRepeated(on: index, in: context) }
             context.restoreGState()
             // 바탕색이 있는 칸과 그림에서도 보이게 내용 위에 곱한다. 글자는 검은 채로 남는다. 종이가 늘 희므로 선택 색도 화면의 밝기를 따르지 않는다.
             context.setBlendMode(.multiply)
@@ -226,6 +246,7 @@ public final class PageView: NSView {
     public override func resignFirstResponder() -> Bool {
         finishComposing()
         stopHolding()
+        delegate?.pageViewStopsKeys(self)
         DispatchQueue.main.async { [weak self] in self?.focusChanged() }
         return true
     }
@@ -250,6 +271,7 @@ public final class PageView: NSView {
 
     @objc private func focusLost() {
         finishComposing()
+        delegate?.pageViewStopsKeys(self)
         // 놓았다는 사건은 다른 창으로 간다.
         stopHolding()
         focusChanged()
@@ -262,12 +284,14 @@ public final class PageView: NSView {
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         finishComposing()
+        delegate?.pageViewStopsKeys(self)
         isExtending = false
+        if event.clickCount == 1 { beforeClick = session.place }
         let point = convert(event.locationInWindow, from: nil)
         let target = pagePoint(point)
         if event.modifierFlags.contains(.command), delegate?.pageView(self, opensLinkOnPage: target.page, at: target.point) == true { return }
         // 본문을 고치는 중에 머리말을 두 번 누르면 거기로 들어간다. 이미 들어가 있으면 낱말을 고르는 것이다.
-        if event.clickCount == 2, repeatedKind == nil, session.enterRepeated(onPage: target.page, at: target.point) {
+        if event.clickCount == 2, repeatedKind == nil, enterRepeated(onPage: target.page, at: target.point) {
             (cellAnchor, dragUnit) = (nil, nil)
             return refresh(scrollToCaret: false)
         }
@@ -285,6 +309,14 @@ public final class PageView: NSView {
         selectUnit(event.clickCount, at: target.point)
         dragUnit = event.clickCount < 2 ? nil : session.place.map { (event.clickCount, $0.from, $0.to) }
         refresh(scrollToCaret: false)
+    }
+
+    /// 머리말에 들어간다. 나오면 첫 누름이 옮긴 자리가 아니라 누르기 전의 자리다.
+    private func enterRepeated(onPage page: Int, at point: CGPoint) -> Bool {
+        guard session.enterRepeated(onPage: page, at: point) else { return false }
+        guard let beforeClick, session.leaveRepeated() else { return true }
+        try? session.select(from: beforeClick.from, to: beforeClick.to)
+        return session.enterRepeated(onPage: page, at: point)
     }
 
     private func selectUnit(_ clicks: Int, at point: CGPoint) { if clicks == 2 { selectWord(at: point) } else if clicks > 2 { selectParagraph() } }
@@ -403,6 +435,7 @@ public final class PageView: NSView {
     public override func menu(for event: NSEvent) -> NSMenu? {
         window?.makeFirstResponder(self)
         finishComposing()
+        delegate?.pageViewStopsKeys(self)
         let point = convert(event.locationInWindow, from: nil)
         let target = pagePoint(point)
         if session.selectObject(onPage: target.page, at: target.point) { refresh(scrollToCaret: false) } else if !session.selectionAreas(on: target.page).contains(where: { viewRect($0).contains(point) }) {

@@ -363,7 +363,7 @@ pub struct SplitSection {
 impl Command for SplitSection {
     const ID: &'static str = "section.split";
     const TITLE: &'static str = "구역 나누기";
-    const DESCRIPTION: &'static str = "여기서부터 새 구역으로 나눈다. 새 구역은 새 쪽에서 시작하고, 편집 용지와 단과 바탕쪽은 앞 구역의 것을 물려받는다. 구역 없애기도 이 명령이다: 없앨 구역의 첫 문단에 `remove`를 true로 부르면 그 앞의 구역 나누기를 없애고 앞 구역에 잇는다. 그때는 앞 구역의 용지, 단, 바탕쪽, 번호가 남고 뒤 구역의 것은 버린다.";
+    const DESCRIPTION: &'static str = "여기서부터 새 구역으로 나눈다. 새 구역은 새 쪽에서 시작하고, 편집 용지와 단과 바탕쪽은 앞 구역의 것을 물려받는다. 구역 없애기도 이 명령이다: 없앨 구역의 첫 문단에 `remove`를 true로 부르면 그 앞의 구역 나누기를 없애고 앞 구역에 잇는다. 그때는 앞 구역의 용지, 단, 바탕쪽, 번호가 남고 뒤 구역의 것은 버린다. 개요 번호는 앞 구역에 없으면 뒤 구역의 것을 물려받는다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p3"}"#;
     const FAILURES: &'static [&'static str] = &[
         "`remove`를 true로 하고 둘째 구역부터의 첫 문단(`s2/p1` 꼴)이 아닌 곳을 부르면 실패한다. 구역의 첫 문단을 가리킨다.",
@@ -452,7 +452,7 @@ impl Command for SplitSection {
 /// `path`에서 시작하는 구역을 앞 구역에 잇는다.
 ///
 /// 한글이 어느 구역의 설정을 남기는지는 확인하지 못했다. 앞에서 이어 읽는 글이라 앞 구역의 것을 남긴다. 뒤 구역의 문단에 놓인 머리말과 단 설정은 문단과 함께 온다.
-fn join(context: &mut Context<'_>, path: &ParagraphPath) -> Result<Position, CommandError> {
+pub fn join(context: &mut Context<'_>, path: &ParagraphPath) -> Result<Position, CommandError> {
     let section = path.section();
     if section == 0 || path.index() > 0 {
         return Err(CommandError::Refused(
@@ -472,6 +472,8 @@ fn join(context: &mut Context<'_>, path: &ParagraphPath) -> Result<Position, Com
     let own = Arc::make_mut(&mut context.draft.document.sections[section - 1]);
     let path = ParagraphPath::body(section - 1, own.paragraphs.len());
     own.paragraphs.extend(next.paragraphs.iter().cloned());
+    // 앞 구역에 개요 번호가 없으면 남길 것이 없다. 뒤 구역의 개요 문단이 번호를 잃지 않게 물려받는다.
+    own.outline = own.outline.or(next.outline);
     context.draft.steps.push(Step::JoinSection { path: path.clone() });
     context.draft.format(&path, |own| {
         (own.breaks.section, own.breaks.columns) = (false, false);

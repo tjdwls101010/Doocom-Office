@@ -62,6 +62,7 @@ fn Session::from_locked_bytes
 fn Session::geometry
 fn Session::inspect
 fn Session::is_modified
+fn Session::is_out_of_sight
 fn Session::leave_repeated
 fn Session::left_out
 fn Session::located
@@ -116,6 +117,7 @@ fn Session::styles
 fn Session::substituted_fonts
 fn Session::summary
 fn Session::text
+fn Session::text_on
 fn Session::to_bytes
 fn Session::to_bytes_as
 fn Session::to_markdown
@@ -158,7 +160,7 @@ struct PickedObject { object, kind }
 struct Printed
 struct Properties { params, mixed, details }
 struct Query { text, regex, match_case, whole_word, char, para, style }
-struct RepeatedText { kind, area, has_caret }
+struct RepeatedText { kind, list, area, has_caret }
 struct Scope
 struct Script { rev, ops }
 struct ScriptOutcome { pages_before, pages_after, changed, changed_tables, names, first_moved, merged_cells, substituted_fonts, unknown }

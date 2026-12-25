@@ -63,10 +63,19 @@ public struct SelectionContext: Decodable, Equatable, Sendable {
 public struct RepeatedText: Decodable, Equatable, Sendable {
     public enum Kind: String, Decodable, Sendable { case header, footer, masterPage = "master_page" }
     public let kind: Kind
+    /// 그 글의 첫 문단. 같은 갈래의 다른 글과 가른다.
+    public let at: String
     /// 커서가 보이는 쪽인가
     public let hasCaret: Bool
     public let x, y, width, height: Double
     public var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
+/// 문단에 적어 둔 머리말이나 꼬리말
+public struct RunningText: Decodable, Equatable, Sendable {
+    public let kind: RepeatedText.Kind
+    /// 놓일 쪽: `every`, `odd`, `even`
+    public let pages: String
 }
 
 /// 고른 곳의 모양

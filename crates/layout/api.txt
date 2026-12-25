@@ -22,6 +22,7 @@ fn PageLine::wraps
 fn Pages::areas
 fn Pages::areas_on
 fn Pages::caret
+fn Pages::emptied
 fn Pages::hit
 fn Pages::iter
 fn Pages::line_of
