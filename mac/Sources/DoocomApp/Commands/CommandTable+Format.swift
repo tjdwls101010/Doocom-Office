@@ -64,13 +64,15 @@ extension CommandTable {
 
     // MARK: 목록
 
+    // 한컴의 키는 Insert와 숫자판이라 맥북의 자판에 없다. 맥북에서 누를 수 있는 키를 하나씩 더 둔다.
+
     private static let lists: [Command] = [
-        list("bullet", .listBullet, "글머리표", "Bulleted List", ["불릿", "점 목록"], .symbol("list.bullet"), "⌃⇧⌦"),
-        list("number", .listNumber, "문단 번호", "Numbered List", ["번호 목록"], .symbol("list.number"), "⌃⇧Insert"),
-        list("outline", .listOutline, "개요", "Outline Numbering", ["개요 번호"], .outline, "⌃Insert"),
-        Command("para.list.restart", "새 번호로 시작", "Restart Numbering", ["문단 번호 새로 시작"], .at(.format, 3, "목록"), .engine(EngineCall(.listNumber, with: ["restart": true])), keys: [.hancom("⌥⇧Insert")]),
-        Command("para.level.up", "한 수준 위로", "Promote", ["수준 증가"], icon: .symbol("arrow.left.to.line"), .at(.format, 3, "목록"), .engine(EngineCall(.listLevel, with: ["by": -1])), keys: [.hancom("⌃Num-")]),
-        Command("para.level.down", "한 수준 아래로", "Demote", ["수준 감소"], icon: .symbol("arrow.right.to.line"), .at(.format, 3, "목록"), .engine(EngineCall(.listLevel, with: ["by": 1])), keys: [.hancom("⌃Num+")]),
+        list("bullet", .listBullet, "글머리표", "Bulleted List", ["불릿", "점 목록"], .symbol("list.bullet"), "⌃⇧⌦", "⇧⌘8"),
+        list("number", .listNumber, "문단 번호", "Numbered List", ["번호 목록"], .symbol("list.number"), "⌃⇧Insert", "⇧⌘7"),
+        list("outline", .listOutline, "개요", "Outline Numbering", ["개요 번호"], .outline, "⌃Insert", "⇧⌘9"),
+        Command("para.list.restart", "새 번호로 시작", "Restart Numbering", ["문단 번호 새로 시작"], .at(.format, 3, "목록"), .engine(EngineCall(.listNumber, with: ["restart": true])), keys: [.hancom("⌥⇧Insert"), .mac("⌥⇧⌘7")]),
+        Command("para.level.up", "한 수준 위로", "Promote", ["수준 증가"], icon: .symbol("arrow.left.to.line"), .at(.format, 3, "목록"), .engine(EngineCall(.listLevel, with: ["by": -1])), keys: [.hancom("⌃Num-"), .mac("⌥⌘[")]),
+        Command("para.level.down", "한 수준 아래로", "Demote", ["수준 감소"], icon: .symbol("arrow.right.to.line"), .at(.format, 3, "목록"), .engine(EngineCall(.listLevel, with: ["by": 1])), keys: [.hancom("⌃Num+"), .mac("⌥⌘]")]),
     ]
 
     /// 문서에 적힌 차례로 열 번째까지의 스타일
@@ -120,8 +122,8 @@ extension CommandTable {
         Command(id, title, english, terms, icon: icon, .at(.format, 2, "문단"), .engine(EngineCall(.paraAdjust) { ["by": [key: by($0)]] }), keys: keys)
     }
 
-    private static func list(_ kind: String, _ command: EngineName, _ title: String, _ english: String, _ terms: [String], _ icon: Icon, _ key: String) -> Command {
+    private static func list(_ kind: String, _ command: EngineName, _ title: String, _ english: String, _ terms: [String], _ icon: Icon, _ key: String, _ mac: String) -> Command {
         Command(CommandID("para.list.\(kind)"), title, english, terms, icon: icon, .at(.format, 3, "목록"), .engine(EngineCall([command, .listRemove]) { [($0.list == kind ? .listRemove : command, [:])] }),
-                keys: [.hancom(key)], check: { $0.list == kind ? .on : .off })
+                keys: [.hancom(key), .mac(mac)], check: { $0.list == kind ? .on : .off })
     }
 }

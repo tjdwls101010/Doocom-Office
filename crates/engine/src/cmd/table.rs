@@ -610,7 +610,17 @@ impl Command for ResizeColumns {
 
 /// 줄들에 줄 크기. `keep`이면 다음 줄이 늘어난 만큼 준다.
 fn sizes(now: &[HwpUnit], lines: Range<u16>, size: HwpUnit, keep: bool) -> Result<Vec<(u16, HwpUnit)>, CommandError> {
-    let mut out: Vec<_> = lines.clone().map(|at| (at, size)).collect();
+    let out = lines.clone().map(|at| (at, size)).collect();
+    balanced(now, lines, out, keep)
+}
+
+/// 새 크기들에 다음 줄의 것을 더한다. `keep`이면 다음 줄이 늘어난 만큼 준다.
+fn balanced(
+    now: &[HwpUnit],
+    lines: Range<u16>,
+    mut out: Vec<(u16, HwpUnit)>,
+    keep: bool,
+) -> Result<Vec<(u16, HwpUnit)>, CommandError> {
     if keep {
         let next = usize::from(lines.end);
         let Some(room) = now.get(next) else {
@@ -623,6 +633,33 @@ fn sizes(now: &[HwpUnit], lines: Range<u16>, size: HwpUnit, keep: bool) -> Resul
         out.push((lines.end, *room + before - after));
     }
     Ok(out)
+}
+
+/// 본문의 표가 `size`만큼 커지면 종이를 벗어나는가. 글자처럼 취급하는 표는 쪽에서 나뉘지 않아 본문의 높이까지다.
+fn refuse_beyond_paper(
+    context: &Context<'_>,
+    table: &ObjectAddress,
+    axis: Axis,
+    size: HwpUnit,
+) -> Result<(), CommandError> {
+    let (at, _) = context.table(table)?;
+    let page = context.original.sections.get(at.path.section()).map(|own| own.page);
+    let frame = context.draft.control(&at).and_then(|own| own.frame.clone());
+    let (Some(page), Some(frame), true) = (page, frame, at.path.is_body()) else {
+        return Ok(());
+    };
+    let (room, reason) = match axis {
+        Axis::Column => (page.width, "표가 종이보다 넓어진다"),
+        Axis::Row if frame.as_character => (
+            page.height - page.top - page.bottom - page.header - page.footer,
+            "글자처럼 취급하는 표라 쪽에서 나뉘지 않는데 본문보다 높아진다",
+        ),
+        Axis::Row => return Ok(()),
+    };
+    match size > room {
+        true => Err(CommandError::Refused(reason.into())),
+        false => Ok(()),
+    }
 }
 
 /// 줄이나 칸
@@ -645,6 +682,8 @@ pub struct MoveBorder {
     border: Rows,
     /// 옮길 거리. 양수면 아래나 오른쪽이다.
     by: Length,
+    /// 여러 줄이나 칸을 함께 바꿀 때 그 첫째. 여기부터 `border`까지가 저마다 `by`만큼 커진다. 적지 않으면 `border` 하나다.
+    from: Option<Rows>,
 }
 
 impl Command for MoveBorder {
@@ -655,6 +694,7 @@ impl Command for MoveBorder {
     const FAILURES: &'static [&'static str] = &[
         "줄의 높이나 칸의 너비가 1mm보다 작아지면 실패한다.",
         "표에 없는 경계를 부르면 실패한다. `border`는 1부터이고 줄이나 칸의 수까지다.",
+        "표가 종이보다 넓어지거나, 글자처럼 취급하는 표가 본문보다 높아지면 실패한다. 넘친 칸은 보이지도 찍히지도 않는다.",
     ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
@@ -669,9 +709,21 @@ impl Command for MoveBorder {
                 context.table(&self.table)?.1.column_widths(),
             ),
         };
-        let line = usize::from(at);
-        let inner = matches!(self.axis, Axis::Column) && line + 1 < now.len();
-        let sizes = sizes(&now, at..at + 1, now[line] + self.by.0, inner)?;
+        let first = self.from.map_or(Ok(at), |own| match self.axis {
+            Axis::Row => context.row(&self.table, own.0 as u16),
+            Axis::Column => context.column(&self.table, own.0 as u16),
+        })?;
+        if first > at {
+            return Err(CommandError::BadParams("`from`이 `border`보다 뒤에 있다".into()));
+        }
+        let inner = matches!(self.axis, Axis::Column) && usize::from(at) + 1 < now.len();
+        let new = (first..=at).map(|at| (at, now[usize::from(at)] + self.by.0)).collect();
+        let sizes = balanced(&now, first..at + 1, new, inner)?;
+        if !inner && self.by.0 > HwpUnit(0) {
+            let whole: HwpUnit = now.iter().copied().sum();
+            let grown = whole + HwpUnit(self.by.0.0 * i32::from(at + 1 - first));
+            refuse_beyond_paper(context, &self.table, self.axis, grown)?;
+        }
         match self.axis {
             Axis::Row => edit(context, &self.table, (at, 0), |table| table.resize_rows(&sizes)),
             Axis::Column => edit(context, &self.table, (0, at), |table| table.resize_columns(&sizes)),
