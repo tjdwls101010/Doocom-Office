@@ -141,7 +141,7 @@ fn 범위를_덮는_네모는_고른_네모와_같다() {
 #[test]
 fn 칸_안의_글도_덮는_네모를_준다() {
     let mut opened = Opened::new();
-    let made = opened.run(&json!([{ "do": "table.create", "with": { "at": "s1/p3", "rows": 2, "columns": 2, "text": [["구분", "비고"], ["", ""]] } }]));
+    let made = opened.run(&json!([{ "do": "table.create", "as": "t", "with": { "at": "s1/p3", "rows": 2, "columns": 2, "text": [["구분", "비고"], ["", ""]] } }]));
     assert!(made.get("error").is_none(), "{made}");
     let table = opened.ask("context", &json!({}))["table"].as_str().unwrap().to_owned();
     let between = json!({ "from": format!("{table}/r1c2/p1@0"), "to": format!("{table}/r1c2/p1@2") });
@@ -205,7 +205,7 @@ fn 고른_글이_없으면_이어_치는_글이_새_모양을_갖는다() {
 fn 칸을_고르면_칸의_네모를_준다() {
     let mut opened = Opened::new();
     let made = opened
-        .run(&json!([{ "do": "table.create", "with": { "at": "s1/p3", "rows": 2, "columns": 3, "width": "90mm" } }]));
+        .run(&json!([{ "do": "table.create", "as": "t", "with": { "at": "s1/p3", "rows": 2, "columns": 3, "width": "90mm" } }]));
     assert!(made.get("error").is_none(), "{made}");
     assert!(doocom_select_block(opened.session()), "새 표의 첫 칸에 커서가 있다");
     let around = opened.ask("context", &json!({}));
@@ -335,4 +335,22 @@ fn 다음_찾기는_끝에서_처음으로_돌아간다() {
         )
     };
     assert!(!taken(wrong).is_empty());
+}
+
+#[test]
+fn 글자_수는_표와_주석의_글까지_센다() {
+    let mut own = Opened::new();
+    let count = |own: &mut Opened| {
+        let state: Value = serde_json::from_str(&taken(doocom_state(own.session()))).unwrap();
+        state["characters"].as_u64().unwrap()
+    };
+    let before = count(&mut own);
+    let made = own.run(&json!([
+        { "do": "table.create", "as": "t", "with": { "at": "s1/p4", "rows": 1, "columns": 2 } },
+        { "do": "text.insert", "with": { "at": "$t/r1c2/p1", "text": "라마바사" } }
+    ]));
+    assert_eq!(made["error"], Value::Null);
+    // 상태줄과 문서 정보가 같은 문서를 다르게 세면 안 된다.
+    assert_eq!(count(&mut own), before + 4);
+    assert_eq!(own.ask("statistics", &json!({}))["characters"], before + 4);
 }

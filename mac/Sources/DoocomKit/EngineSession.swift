@@ -30,6 +30,7 @@ public struct EngineState: Decodable, Equatable, Sendable {
     /// 커서가 있는 쪽. 1부터 센다.
     public var page: Int
     public var pages: Int
+    /// 표, 글상자, 주석의 글까지 센 글자 수
     public var characters: Int
 
     public init(modified: Bool = false, canUndo: Bool = false, canRedo: Bool = false, page: Int = 1, pages: Int = 1, characters: Int = 0) {
@@ -59,6 +60,8 @@ public enum Motion {
 @MainActor
 public final class EngineSession {
     let raw: OpaquePointer
+    /// `styles`의 마지막 답과 그것을 푼 것
+    var knownStyles: (answer: String, styles: [StyleInfo]) = ("", [])
 
     /// 암호가 없거나 틀렸으면 `PasswordNeeded`를 던진다.
     public convenience init(opening url: URL, password: String? = nil) throws {
