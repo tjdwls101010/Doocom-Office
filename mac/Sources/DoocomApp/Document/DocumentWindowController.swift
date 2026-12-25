@@ -156,13 +156,15 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         pageView.finishComposing()
         // 앞의 입력이 아직 상태에 반영되지 않았을 수 있다. 엉뚱한 범위에 하지 않도록 다시 읽는다.
         state = readState()
+        let recorded = session.recorded
         if state.context.selected.kind == .caret, let set = TypingFormat.set(for: call, state) { try session.setTypingFormat(set) } else {
             try session.run(call.operations(state))
             if call.commands.allSatisfy(\.keepsSelection) { select(state) }
         }
         say(nil)
         pageView.refresh(contentChanged: true)
-        if call.commands == [.textPaste] { showPasteOptions() }
+        // 같은 것을 붙여 바뀐 것이 없으면, 옵션이 되돌릴 것은 그 앞의 편집이다.
+        if call.commands == [.textPaste], session.recorded != recorded { showPasteOptions() }
     }
 }
 

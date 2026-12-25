@@ -116,7 +116,7 @@ extension DocumentWindowController {
             // 방금 붙인 것을 되돌리고 다른 모양으로 다시 붙인다.
             self.session.undo()
             self.pageView.refresh(contentChanged: true)
-            self.pageView.paste(look)
+            self.pageView.pasteAgain(look)
         }
         let caret = pageView.viewRect(session.caret)
         button.setFrameOrigin(NSPoint(x: caret.maxX + 6, y: caret.maxY + 4))
@@ -179,7 +179,7 @@ extension DocumentWindowController {
 /// 붙인 글 옆에 잠깐 뜨는 단추
 @MainActor
 final class PasteOptionsButton: Surface {
-    private let choose: (ClipboardBridge.Look) -> Void
+    let choose: (ClipboardBridge.Look) -> Void
     private var button: ToolButton?
 
     init(choose: @escaping (ClipboardBridge.Look) -> Void) {

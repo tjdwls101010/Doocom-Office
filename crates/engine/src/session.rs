@@ -172,6 +172,11 @@ impl Session {
         &self.revision
     }
 
+    /// 되돌릴 일이 생길 때마다 달라지는 수. 명령이 문서를 정말 바꿨는지 앞뒤로 견준다.
+    pub fn recorded(&self) -> u64 {
+        self.history.recorded()
+    }
+
     pub fn is_modified(&self) -> bool {
         self.saved.as_ref() != Some(&self.document)
     }

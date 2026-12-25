@@ -35,9 +35,16 @@ pub struct Typed {
 pub struct History {
     done: VecDeque<Entry>,
     undone: Vec<Entry>,
+    /// 지금까지 남긴 기록의 수. 오래된 것을 버려도 줄지 않는다.
+    recorded: u64,
 }
 
 impl History {
+    /// 문서를 바꾼 일마다 달라지는 수. 이어 친 글자는 하나로 센다.
+    pub fn recorded(&self) -> u64 {
+        self.recorded
+    }
+
     /// `typed`는 글자 입력일 때만 준다. 앞 글자를 친 때부터 이 글자를 치기 시작한 때까지 쉰 시간으로 묶을지 정한다. 커서가 다른 곳으로 가면 `seal`을 불러야 다음 글자와 묶이지 않는다.
     pub fn record(&mut self, before: Moment, after: Moment, typed: Option<Typed>) {
         self.undone.clear();
@@ -49,6 +56,7 @@ impl History {
             last.typed_at = Some(typed.ended);
             return;
         }
+        self.recorded += 1;
         self.done.push_back(Entry {
             before,
             after,
