@@ -88,6 +88,12 @@ struct AppWindowTests {
         #expect(recorder.shortcut == nil, "글자 하나는 단축키가 될 수 없다")
         try press(0x2D, "ㅜ", .control)
         #expect(recorder.shortcut?.text == "⌃N")
+        // ⎋는 비우기다. 둘째 키로 받으면 본문에서 부를 수 없는 단축키가 된다. ⇧⇥는 앞 칸으로 간다.
+        try press(0x35, "\u{1b}")
+        #expect(recorder.shortcut == nil)
+        try press(0x2D, "ㅜ", .control)
+        try press(0x30, "\u{19}", .shift)
+        #expect(recorder.shortcut?.text == "⌃N")
         try press(0x25, "ㅣ")
         #expect(recorder.shortcut?.text == "⌃N L")
     }

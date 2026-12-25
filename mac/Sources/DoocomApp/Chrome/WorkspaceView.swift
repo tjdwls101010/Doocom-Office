@@ -6,6 +6,8 @@ import DoocomKit
 @MainActor
 enum PanelRule {
     static let pageRoom: CGFloat = 520
+    /// 사람이 방금 연 판은 본문이 이만큼만 남아도 둔다. 숨기면 단추와 ⌘F를 눌러도 아무 일이 없다. 가장 좁은 창(640)에서도 하나는 열린다.
+    static let leastRoom: CGFloat = 370
 
     /// 간결 구성에서는 속성 패널이 서식의 전부라 사이드바를 먼저 접는다. 리본에서는 거꾸로다.
     static func visible(_ options: ViewOptions, width: CGFloat) -> Panels {
@@ -13,8 +15,8 @@ enum PanelRule {
         let keepsInspector = options.favored.map { $0 == .inspector } ?? (options.layout == .compact)
         func room() -> CGFloat { width - (sidebar ? SidebarView.width + 1 : 0) - (inspector ? InspectorView.width + 1 : 0) }
         if room() < pageRoom, sidebar, inspector { if keepsInspector { sidebar = false } else { inspector = false } }
-        if room() < pageRoom { sidebar = false }
-        if room() < pageRoom { inspector = false }
+        if room() < (options.favored == .sidebar ? leastRoom : pageRoom) { sidebar = false }
+        if room() < (options.favored == .inspector ? leastRoom : pageRoom) { inspector = false }
         return Panels(sidebar: sidebar, inspector: inspector)
     }
 }
@@ -114,20 +116,24 @@ final class WorkspaceView: NSView {
         ruler.frame = CGRect(x: left, y: pageTop, width: right - left, height: rulerHeight)
         scroll.frame = CGRect(x: left, y: pageTop + rulerHeight, width: right - left, height: max(0, body.maxY - pageTop - rulerHeight))
         page.setFrameSize(page.frame.size)
-        palette?.setFrameOrigin(paletteOrigin)
+        palette?.frame = paletteFrame
         followScroll()
     }
 
     // MARK: ⌘K
 
-    private var paletteOrigin: NSPoint { NSPoint(x: ((bounds.width - PaletteView.size.width) / 2).rounded(), y: min(64, max(8, bounds.height - PaletteView.size.height - 8))) }
+/// 낮거나 좁은 창에서는 그만큼 줄인다. 넘치면 아래의 결과가 창 밖으로 잘린다.
+    private var paletteFrame: CGRect {
+        let size = CGSize(width: min(PaletteView.size.width, bounds.width - 16), height: min(PaletteView.size.height, bounds.height - 16))
+        return CGRect(origin: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: min(64, max(8, bounds.height - size.height - 8))), size: size)
+    }
     var isPaletteOpen: Bool { palette != nil }
 
     @discardableResult
     func openPalette(host: CommandHost) -> PaletteView {
         if let palette { return palette }
         let own = PaletteView(host: host) { [weak self] in self?.closePalette() }
-        own.setFrameOrigin(paletteOrigin)
+        own.frame = paletteFrame
         addSubview(own)
         palette = own
         window?.makeFirstResponder(own.box.input)

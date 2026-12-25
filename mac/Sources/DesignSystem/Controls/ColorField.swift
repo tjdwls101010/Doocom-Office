@@ -81,8 +81,14 @@ public final class ColorField: NSButton {
         change(value)
     }
 
+    /// 이 칸이 고치는 문서의 창을 쓰고 있는가. 대화상자의 칸이면 그것이 붙은 문서 창을 본다.
+    private var isInMainWindow: Bool {
+        guard let window, window.isVisible else { return false }
+        return NSApplication.shared.mainWindow === (window.sheetParent ?? window.parent ?? window)
+    }
+
     @objc private func open() {
-        let grid = ColorGrid(selected: value, allowsNone: allowsNone) { [weak self] value in
+        let grid = ColorGrid(selected: value, allowsNone: allowsNone, isOurs: { [weak self] in self?.isInMainWindow ?? false }) { [weak self] value in
             self?.popover?.close()
             self?.choose(value)
         }
@@ -112,8 +118,11 @@ public final class ColorGrid: NSView {
     private var index: Int
     private let selected: String?
 
-    public init(selected: String?, allowsNone: Bool, choose: @escaping @MainActor (String) -> Void) {
-        (self.selected, self.allowsNone, self.choose) = (selected, allowsNone, choose)
+    /// 이 표가 고치는 문서의 창이 지금 쓰는 창인가. 색 창은 앱에 하나라, 다른 문서로 옮겨 간 뒤에도 앞의 표에 색을 보낸다.
+    private let isOurs: @MainActor () -> Bool
+
+    public init(selected: String?, allowsNone: Bool, isOurs: @escaping @MainActor () -> Bool = { true }, choose: @escaping @MainActor (String) -> Void) {
+        (self.selected, self.allowsNone, self.isOurs, self.choose) = (selected, allowsNone, isOurs, choose)
         index = Self.colors.firstIndex { $0 == selected?.lowercased() } ?? 0
         super.init(frame: CGRect(x: 0, y: 0, width: 244, height: allowsNone ? 212 : 184))
         let more = ToolButton("다른 색…", icon: .symbol("eyedropper"), look: .named) { [weak self] _ in self?.openPanel() }
@@ -187,7 +196,10 @@ public final class ColorGrid: NSView {
     }
 
     private static var owner: UInt8 = 0
-    @objc private func picked(_ panel: NSColorPanel) { choose(panel.color.hex) }
+    @objc private func picked(_ panel: NSColorPanel) { take(panel.color) }
+
+    /// 색 창에서 고른 색. 다른 문서를 쓰고 있으면 뒤에 있는 문서를 바꾸게 되므로 버린다.
+    public func take(_ color: NSColor) { if isOurs() { choose(color.hex) } }
 }
 
 extension NSColor {

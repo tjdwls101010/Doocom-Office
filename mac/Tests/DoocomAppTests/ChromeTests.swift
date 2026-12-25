@@ -45,6 +45,11 @@ struct ChromeTests {
         #expect(PanelRule.visible(options, width: 1000) == Panels(sidebar: false, inspector: true), "간결 구성에서는 속성 패널이 서식의 전부다")
         options.favored = .sidebar
         #expect(PanelRule.visible(options, width: 1000) == Panels(sidebar: true, inspector: false), "마지막에 연 판이 남는다")
+        // 가장 좁은 창에서도 방금 연 판은 열린다. 그러지 않으면 ⌘F를 눌러도 아무 일이 없다.
+        #expect(PanelRule.visible(options, width: 640) == Panels(sidebar: true, inspector: false))
+        options.favored = .inspector
+        #expect(PanelRule.visible(options, width: 640) == Panels(sidebar: false, inspector: true))
+        options.favored = nil
         #expect(PanelRule.visible(options, width: 640) == Panels(sidebar: false, inspector: false))
     }
 
@@ -85,6 +90,44 @@ struct ChromeTests {
             $0.window.workspace.inspector.select(1)
             try $0.pick(.span("s1/p1@0", "s1/p3@5"))
         }
+    }
+
+    @Test("가장 작은 창에서도 ⌘F가 찾기 칸을 열고, ⌘K의 판이 창 안에 있다")
+    func smallest() throws {
+        let bench = try Bench.shown(size: CGSize(width: 640, height: 420))
+        bench.window.perform("edit.find")
+        bench.window.refreshNow()
+        bench.window.workspace.layoutSubtreeIfNeeded()
+        #expect(bench.window.state.panels.sidebar && !bench.window.workspace.sidebar.isHidden && bench.window.workspace.sidebar.pane == .find)
+        let palette = bench.window.workspace.openPalette(host: bench.window)
+        #expect(bench.window.workspace.bounds.contains(palette.frame), "\(palette.frame)")
+        try Screen.shoot(bench.window.workspace, "가장 작은 창-⌘K")
+        bench.window.workspace.closePalette()
+    }
+
+    @Test("색 창의 색은 그 칸의 문서를 쓰고 있을 때만 받는다")
+    func colorPanel() {
+        var (chosen, isOurs): ([String], Bool) = ([], true)
+        let grid = ColorGrid(selected: nil, allowsNone: false, isOurs: { isOurs }) { chosen.append($0) }
+        grid.take(NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        isOurs = false
+        grid.take(NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+        #expect(chosen == ["#ff0000"])
+    }
+
+    @Test("그림 단추의 묶음은 화살표로 옮겨 고른다")
+    func iconArrows() throws {
+        var chosen: [String] = []
+        let picker = IconPicker("방향", [.init("a", "가", .symbol("bold")), .init("b", "나", .symbol("italic")), .init("c", "다", .symbol("underline"))]) { chosen.append($0) }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 60), styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView?.addSubview(picker)
+        let buttons = picker.descendants(ToolButton.self)
+        #expect(window.makeFirstResponder(buttons[0]))
+        for code in [0x7C, 0x7C, 0x7C, 0x7B] as [UInt16] {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
+            window.firstResponder?.keyDown(with: event)
+        }
+        #expect(chosen == ["b", "c", "b"] && window.firstResponder === buttons[1])
     }
 
     @Test("단추와 칸이 문서를 바꾸고, 값은 단위를 읽는다")
