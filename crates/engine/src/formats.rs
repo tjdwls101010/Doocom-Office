@@ -123,7 +123,7 @@ impl Formats {
 
 impl ListFormat {
     /// 수준은 명령과 같이 1부터 센다.
-    fn of(id: ParaShapeId, styles: &Styles) -> ListFormat {
+    pub(crate) fn of(id: ParaShapeId, styles: &Styles) -> ListFormat {
         match styles.para_shape(id).map(|own| own.heading).unwrap_or_default() {
             Heading::None => ListFormat::None,
             Heading::Outline { level } => ListFormat::Outline { level: level + 1 },

@@ -6,12 +6,14 @@
 
 use crate::{
     address::{Address, ObjectAddress},
-    follow::{Hands, Scope, Trail, Walked, follow_object, settings_changed},
+    follow::{Hands, Scope, Trail, Walked, follow_object},
     names::addresses_in,
     picked::Picked,
     registry::{Outcome, find},
+    review::Review,
     script::{Operation, ScriptError},
     session::Session,
+    settings::settings_changed,
 };
 use doocom_layout::{Layouter, Pages};
 use doocom_model::{
@@ -80,6 +82,9 @@ pub struct Fitted {
     pages: Pages,
     /// `from`에서 `document`까지의 걸음들. 사람이 보던 곳이 어디로 갔는지 안다.
     steps: Vec<Step>,
+    /// 이것을 만들 때 확인하지 않은 채 있던 고침들과, 거기에 이번 것을 더한 것
+    older: Option<Arc<Review>>,
+    review: Arc<Review>,
 }
 
 impl Fitted {
@@ -121,7 +126,11 @@ impl Session {
         if self.composing().is_some() || self.is_trying() {
             return Err(NotNow::Busy);
         }
-        if !is_same(self.document(), &fitted.from) {
+        let same_review = match (&self.review, &fitted.older) {
+            (Some(own), Some(other)) => Arc::ptr_eq(own, other),
+            (own, other) => own.is_none() && other.is_none(),
+        };
+        if !same_review || !is_same(self.document(), &fitted.from) {
             return Err(NotNow::Stale);
         }
         if is_same(&fitted.document, &fitted.from) {
@@ -151,6 +160,7 @@ impl Session {
             fitted.layouter,
             fitted.pages,
             &fitted.steps,
+            fitted.review.clone(),
             &picked,
         );
         Ok(())
@@ -183,10 +193,10 @@ impl Errand {
             return Err(ErrandError::Outside { at });
         }
         if self.scope.is_some()
-            && let Some((what, _)) = settings_changed(&self.start, &after).into_iter().min()
+            && let Some(own) = settings_changed(&self.start, &after).first()
         {
             self.work.undo();
-            return Err(ErrandError::Setting { what });
+            return Err(ErrandError::Setting { what: own.name() });
         }
         let changed = outcome.changed.iter().filter_map(|own| own.resolve(&after).ok());
         self.batches.push(Batch {
@@ -199,19 +209,23 @@ impl Errand {
         Ok(outcome)
     }
 
-    /// 지금 문서에 넣을 결과를 만든다. `now`는 지금 문서의 사본이다. 오래 걸릴 수 있어 주 스레드에서 부르지 않는다.
+    /// 지금 문서에 넣을 결과를 만든다. `now`는 지금 문서의 사본(`Session::twin`)이다. 오래 걸릴 수 있어 주 스레드에서 부르지 않는다.
     pub fn fit(&mut self, now: Session) -> Result<Fitted, Clash> {
         let from = now.document().clone();
         if is_same(&from, &self.start) {
             let pages = self.work.pages().clone();
+            let steps: Vec<Step> = self.batches.iter().flat_map(|own| own.steps.clone()).collect();
             return Ok(Fitted {
-                steps: self.batches.iter().flat_map(|own| own.steps.clone()).collect(),
+                review: next_review(&now, &from, self.work.document(), &steps),
+                older: now.review.clone(),
+                steps,
                 from,
                 document: self.work.document().clone(),
                 layouter: self.work.layouter().twin(),
                 pages,
             });
         }
+        let older = (now.review.clone(), now.confirmed.clone());
         let mut own = now;
         let mut trail = Trail::between(&self.start, &from);
         let mut hands = Hands::between(&self.start, &from, &trail);
@@ -256,9 +270,9 @@ impl Errand {
             if different.any(|own| !hands.holds(own)) {
                 return Err(elsewhere());
             }
-            if let Some((what, _)) = settings_changed(&here, after).intersection(&by_human).min() {
+            if let Some(own) = settings_changed(&here, after).intersection(&by_human).next() {
                 return Err(Clash::Different {
-                    reason: format!("{what}을 사람도 고쳤다"),
+                    reason: format!("{}을 사람도 고쳤다", own.name()),
                 });
             }
             if let Some(broken) = scope.as_ref().and_then(|own| own.broken(after)) {
@@ -269,7 +283,11 @@ impl Errand {
             all.extend(steps);
         }
         let pages = own.pages().clone();
+        // 명령들이 실행되는 동안 사본의 표시도 함께 움직였다. 처음의 것에서 센다.
+        (own.review, own.confirmed) = older;
         Ok(Fitted {
+            review: next_review(&own, &from, own.document(), &all),
+            older: own.review.clone(),
             steps: all,
             document: own.document().clone(),
             layouter: own.layouter().twin(),
@@ -277,6 +295,12 @@ impl Errand {
             from,
         })
     }
+}
+
+/// 확인하지 않은 고침들에 `from`에서 `to`까지의 것을 더한 것
+fn next_review(own: &Session, from: &Document, to: &Document, steps: &[Step]) -> Arc<Review> {
+    let older = own.review.as_ref().map(|review| review.without(&own.confirmed));
+    Arc::new(Review::next(older.as_ref(), from, to, steps))
 }
 
 /// 명령들의 주소를 `from`의 것에서 `to`의 것으로 옮긴다.

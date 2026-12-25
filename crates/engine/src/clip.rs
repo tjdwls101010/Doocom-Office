@@ -570,6 +570,7 @@ fn moved(
             from: &clip.document.styles,
             to: &mut styles,
             picture: &mut |id| place(id, document),
+            is_older: false,
             chars: HashMap::new(),
             paras: HashMap::new(),
             borders: HashMap::new(),
@@ -638,11 +639,34 @@ fn resource(document: &mut Document, own: &Resource) -> ResourceId {
     )
 }
 
+/// 같은 문서의 옛 문단들이 가리키는 모양을 지금의 표로 옮긴다. 문단마다 그때의 표를 준다. 그림은 늘기만 하므로 번호가 그대로다.
+pub(crate) fn transplant<'a>(own: impl IntoIterator<Item = (&'a Styles, &'a mut Paragraph)>, to: &mut Styles) {
+    let mut groups: HashMap<*const Styles, (&Styles, Vec<&mut Paragraph>)> = HashMap::new();
+    for (from, own) in own {
+        groups.entry(from).or_insert((from, vec![])).1.push(own);
+    }
+    for (from, own) in groups.into_values() {
+        let mut transfer = Transfer {
+            from,
+            to,
+            picture: &mut |id| id,
+            is_older: true,
+            chars: HashMap::new(),
+            paras: HashMap::new(),
+            borders: HashMap::new(),
+            styles: HashMap::new(),
+        };
+        own.into_iter().for_each(|own| transfer.paragraph(own));
+    }
+}
+
 /// 다른 문서의 모양을 이 문서의 표로 옮긴다. 뜻이 같은 모양이 있으면 그것을 다시 쓴다.
 struct Transfer<'a> {
     from: &'a Styles,
     to: &'a mut Styles,
     picture: &'a mut dyn FnMut(ResourceId) -> ResourceId,
+    /// `from`이 `to`의 옛것인가. 그러면 번호가 같고 내용이 같은 것은 그대로 쓴다. 내용만 같은 다른 번호 목록을 고르면 번호가 거기에 이어진다.
+    is_older: bool,
     chars: HashMap<CharShapeId, CharShapeId>,
     paras: HashMap<ParaShapeId, ParaShapeId>,
     borders: HashMap<BorderFillId, BorderFillId>,
@@ -658,25 +682,39 @@ impl Transfer<'_> {
         let end = own.shape_at(own.len());
         own.map_shapes(0..own.len(), |id| map.get(&id).copied().unwrap_or(id));
         own.set_end_shape(map.get(&end).copied().unwrap_or(end));
-        let places: Vec<usize> = own.controls().map(|(at, _)| at).collect();
-        for at in places {
-            let Some(control) = own.control_mut(at) else { continue };
-            if let Some(table) = control.table.as_deref_mut() {
-                self.table(table);
+        let places: Vec<(usize, Arc<Control>)> = own.controls().map(|(at, own)| (at, own.clone())).collect();
+        for (at, old) in places {
+            // 옮길 것이 없으면 그대로 나누어 갖는다. 문단들이 주고받은 설정은 가리키는 곳으로 알아본다.
+            let mut new = Control::clone(&old);
+            self.control(&mut new);
+            if new != *old
+                && let Some(own) = own.control_mut(at)
+            {
+                *own = new;
             }
-            if let Some(Object::Form(own)) = control.object.as_deref_mut() {
-                own.char_shape = self.char(own.char_shape);
+        }
+    }
+
+    fn control(&mut self, control: &mut Control) {
+        if let Some(table) = control.table.as_deref_mut() {
+            self.table(table);
+        }
+        if let Some(Object::Form(own)) = control.object.as_deref_mut() {
+            own.char_shape = self.char(own.char_shape);
+        }
+        match &mut control.setting {
+            Some(Setting::Overlap(own)) => {
+                own.shapes.iter_mut().flatten().for_each(|id| *id = self.char(*id));
             }
-            match &mut control.setting {
-                Some(Setting::Overlap(own)) => {
-                    own.shapes.iter_mut().flatten().for_each(|id| *id = self.char(*id));
-                }
-                Some(Setting::Ruby(own)) => own.style = self.style(own.style),
-                Some(Setting::CharStyle(id)) => *id = self.style(*id),
-                _ => {}
-            }
-            for own in control.lists.iter_mut().flat_map(|list| &mut list.paragraphs) {
-                self.paragraph(Arc::make_mut(own));
+            Some(Setting::Ruby(own)) => own.style = self.style(own.style),
+            Some(Setting::CharStyle(id)) => *id = self.style(*id),
+            _ => {}
+        }
+        for own in control.lists.iter_mut().flat_map(|list| &mut list.paragraphs) {
+            let mut new = Paragraph::clone(own);
+            self.paragraph(&mut new);
+            if new != **own {
+                *own = Arc::new(new);
             }
         }
     }
@@ -694,6 +732,9 @@ impl Transfer<'_> {
     fn char(&mut self, id: CharShapeId) -> CharShapeId {
         if let Some(known) = self.chars.get(&id) {
             return *known;
+        }
+        if self.is_older && self.from.char_shape(id) == self.to.char_shape(id) {
+            return id;
         }
         let own = self.from.char_shape(id).cloned().unwrap_or_default();
         let mut font = PerScript::default();
@@ -723,6 +764,9 @@ impl Transfer<'_> {
         if let Some(known) = self.paras.get(&id) {
             return *known;
         }
+        if self.is_older && self.from.para_shape(id) == self.to.para_shape(id) {
+            return id;
+        }
         let mut own: ParaShape = self.from.para_shape(id).cloned().unwrap_or_default();
         let tabs = self.from.tab_stops(own.tab_stops).cloned().unwrap_or_default();
         own.tab_stops = self.to.intern_tab_stops(tabs);
@@ -747,6 +791,9 @@ impl Transfer<'_> {
         if let Some(known) = self.borders.get(&id) {
             return *known;
         }
+        if self.is_older && self.from.border_fills.get(id.0) == self.to.border_fills.get(id.0) {
+            return id;
+        }
         let mut own: BorderFill = self.from.border_fills.get(id.0).cloned().unwrap_or_default();
         if let Some(image) = &mut own.fill.image {
             image.image.resource = (self.picture)(image.image.resource);
@@ -761,6 +808,9 @@ impl Transfer<'_> {
     }
 
     fn numbering(&mut self, id: NumberingId) -> Option<NumberingId> {
+        if self.is_older && self.from.numberings.get(id.0) == self.to.numberings.get(id.0) {
+            return Some(id);
+        }
         let mut own = self.from.numberings.get(id.0)?.clone();
         own.levels.iter_mut().for_each(|level| self.head(&mut level.head));
         Some(self.to.intern_numbering(own))

@@ -63,7 +63,7 @@ pub(crate) fn hunks(old: &[u16], new: &[u16]) -> Vec<Hunk> {
 }
 
 /// 차례를 지키며 가장 많이 같은 것끼리의 짝
-fn common<T>(a: &[T], b: &[T], same: impl Fn(&T, &T) -> bool) -> Vec<(usize, usize)> {
+pub(crate) fn common<T>(a: &[T], b: &[T], same: impl Fn(&T, &T) -> bool) -> Vec<(usize, usize)> {
     let width = b.len() + 1;
     let mut best = vec![0u32; (a.len() + 1) * width];
     for i in (0..a.len()).rev() {

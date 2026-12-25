@@ -96,7 +96,15 @@ impl Trail {
     fn inside(&mut self, old: &Placed, new: &Placed) {
         let (olds, news) = (boxes(old), boxes(new));
         if olds.len() == news.len() {
-            olds.iter().zip(&news).for_each(|(a, b)| self.pair(a, b));
+            for (a, b) in olds.iter().zip(&news) {
+                let (cells, others) = (lists(a), lists(b));
+                // 칸의 수가 같으면 칸끼리 짝짓는다. 한데 이어 견주면 글을 지운 칸이 원래 빈칸이던 옆 칸과 짝이 된다.
+                if cells.len() == others.len() {
+                    cells.iter().zip(&others).for_each(|(a, b)| self.pair(a, b));
+                } else {
+                    self.pair(a, b);
+                }
+            }
             return;
         }
         // 사람이 표나 각주를 더하거나 뺐다. 안의 문단을 나누어 가진 것끼리 짝짓는다.
@@ -231,13 +239,18 @@ impl Walk {
         Walk { stages, after }
     }
 
+    /// 자리를 바꾼 `step`번째 걸음 바로 앞에 `path`였던 문단이 끝에 있는 곳
+    pub fn path_before(&self, step: usize, path: ParagraphPath) -> Option<ParagraphPath> {
+        self.path_after(self.after[step] - 1, path)
+    }
+
     /// `step`번째 걸음 바로 뒤에 `path`였던 문단이 끝에 있는 곳
     pub fn path_since(&self, step: usize, path: ParagraphPath) -> Option<ParagraphPath> {
         self.path_after(self.after[step], path)
     }
 
     /// 이 문단이 간 곳. 지워졌거나 앞 문단에 이어졌으면 없다.
-    fn path(&self, path: &ParagraphPath) -> Option<ParagraphPath> {
+    pub fn path(&self, path: &ParagraphPath) -> Option<ParagraphPath> {
         self.path_after(0, path.clone())
     }
 
@@ -355,7 +368,7 @@ fn alike(old: &[Placed], olds: &[usize], new: &[Placed], news: &[usize]) -> Vec<
 }
 
 /// 두 문단이 얼마나 닮았는가(1000분의). 반이 안 되면 없다. 표가 든 문단은 바깥에 글이 거의 없으므로 안에 든 문단을 나누어 가졌는지로 본다.
-fn likeness(old: &Arc<Paragraph>, new: &Arc<Paragraph>, alone: bool) -> Option<usize> {
+pub fn likeness(old: &Arc<Paragraph>, new: &Arc<Paragraph>, alone: bool) -> Option<usize> {
     if has_box(old) || has_box(new) {
         let inner = |own: &Arc<Paragraph>| {
             let own = boxes(&(ParagraphPath::body(0, 0), own.clone()));
@@ -429,6 +442,11 @@ fn boxes((path, own): &Placed) -> Vec<Vec<Placed>> {
     out.into_iter().map(|(_, own)| own).collect()
 }
 
+/// 한 상자의 문단들을 칸마다 나눈 것
+fn lists(own: &[Placed]) -> Vec<&[Placed]> {
+    own.chunk_by(|(a, _), (b, _)| a.same_list(b)).collect()
+}
+
 /// 안에 든 글을 비운 문단. 바깥만 견줄 때 쓴다.
 pub fn hollow(own: &Paragraph) -> Paragraph {
     let mut own = own.clone();
@@ -441,7 +459,7 @@ pub fn hollow(own: &Paragraph) -> Paragraph {
     own
 }
 
-fn same_outside(old: &Arc<Paragraph>, new: &Arc<Paragraph>) -> bool {
+pub fn same_outside(old: &Arc<Paragraph>, new: &Arc<Paragraph>) -> bool {
     Arc::ptr_eq(old, new) || old.units() == new.units() && hollow(old) == hollow(new)
 }
 
@@ -759,43 +777,6 @@ impl Scope {
         };
         of(&self.start, old) == of(after, new)
     }
-}
-
-/// 문단이 아닌 것 가운데 달라진 것의 이름. 문서 정보, 구역마다의 용지와 설정, 있던 스타일이다. 새로 더해진 스타일은 달라진 것이 아니다.
-pub fn settings_changed(old: &Document, new: &Document) -> HashSet<(&'static str, usize)> {
-    let mut out = HashSet::new();
-    let mut put = |changed: bool, name: &'static str, at: usize| {
-        if changed {
-            out.insert((name, at));
-        }
-    };
-    put(old.information != new.information, "문서 정보", 0);
-    put(old.setup != new.setup, "문서 설정", 0);
-    let same_count = old.sections.len() == new.sections.len();
-    for (index, (a, b)) in old.sections.iter().zip(&new.sections).enumerate() {
-        put(same_count && a.page != b.page, "편집 용지", index);
-        put(
-            same_count && (&a.setup, &a.outline) != (&b.setup, &b.outline),
-            "구역 설정",
-            index,
-        );
-    }
-    put(!same_count, "구역", 0);
-    if !Arc::ptr_eq(&old.styles, &new.styles) {
-        let looks = |document: &Document, index: usize| {
-            let own = document.styles.named.get(index)?;
-            let styles = &document.styles;
-            Some((
-                own.clone(),
-                styles.para_shape(own.para_shape).cloned(),
-                styles.char_shape(own.char_shape).cloned(),
-            ))
-        };
-        for index in 0..old.styles.named.len() {
-            put(looks(old, index) != looks(new, index), "스타일", index);
-        }
-    }
-    out
 }
 
 /// 문단에 놓인 것을 따라간다. 몇 번째 것인지로 찾고, 수나 종류가 달라졌으면 `None`이다.

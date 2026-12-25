@@ -412,6 +412,137 @@ impl Draft {
         }
     }
 
+    /// 문단을 옛것으로 바꾼다. `whole`이 아니면 안에 든 표의 칸과 글상자의 글은 지금 것을 둔다. `borrowed`는 다른 문단에서 넘어온 것이라 남기고, 옛 문단에 있었지만 지금은 다른 문단에 있는 설정은 거기 둔다.
+    pub fn put_back(&mut self, path: &ParagraphPath, own: Paragraph, whole: bool, borrowed: &[Arc<Control>]) {
+        let Some(now) = self.paragraph(path).cloned() else {
+            return;
+        };
+        let mut own = own;
+        let elsewhere = self.unseen_elsewhere(&own, path, Some(path));
+        let moved_setting = |own: &Arc<Control>| matches!(own.kind, ControlKind::SectionStart | ControlKind::Columns);
+        if elsewhere.iter().map(|(_, own)| own).chain(borrowed).any(moved_setting) {
+            (own.breaks.section, own.breaks.columns) = (now.breaks.section, now.breaks.columns);
+        }
+        let taken: Vec<usize> = own
+            .controls()
+            .filter(|(_, own)| elsewhere.iter().any(|(_, other)| Arc::ptr_eq(own, other)))
+            .map(|(at, _)| at)
+            .collect();
+        for at in taken.into_iter().rev() {
+            own.remove(at..at + 1);
+        }
+        let shape = own.shape_at(0);
+        // 되살린 문단이 이미 돌려받은 것은 넣지 않는다.
+        let still = |control: &&Arc<Control>| now.controls().any(|(_, own)| Arc::ptr_eq(own, control));
+        for (at, control) in borrowed.iter().filter(still).enumerate() {
+            own.insert_inline(at, Inline::Control(control.clone()), Some(shape));
+        }
+        if whole {
+            // 틀이 달라져 안의 자리를 따라갈 수 없다. 문단의 글이 통째로 바뀐 것으로 남긴다.
+            self.steps.push(Step::Text {
+                path: path.clone(),
+                at: 0,
+                removed: now.len(),
+                inserted: own.len(),
+            });
+            if let Some(list) = self.list(path) {
+                list[path.index()] = Arc::new(own);
+            }
+            return;
+        }
+        // 안의 글은 틀이 같으므로 차례대로 지금 것을 넣는다.
+        let boxes = |own: &Paragraph| {
+            own.controls()
+                .filter(|(_, own)| !own.lists.is_empty())
+                .map(|(at, own)| (at, own.clone()))
+                .collect::<Vec<_>>()
+        };
+        for ((at, _), (_, now)) in boxes(&own).into_iter().zip(boxes(&now)) {
+            if let Some(own) = own.control_mut(at) {
+                own.lists.clone_from(&now.lists);
+            }
+        }
+        if own.units() == now.units() {
+            self.format(path, |now| *now = own);
+            return;
+        }
+        let (old, new) = (now.units(), own.units());
+        let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        let rest = old.len().min(new.len()) - head;
+        let tail = old.iter().rev().zip(new.iter().rev()).take(rest);
+        let tail = tail.take_while(|(a, b)| a == b).count();
+        self.steps.push(Step::Text {
+            path: path.clone(),
+            at: head,
+            removed: old.len() - head - tail,
+            inserted: new.len() - head - tail,
+        });
+        if let Some(list) = self.list(path) {
+            list[path.index()] = Arc::new(own);
+        }
+    }
+
+    /// 더했던 문단을 없앤다. `borrowed`는 옆 문단으로 돌아가고, 함께 만들어진 책갈피나 머리말은 같이 없어진다.
+    pub fn remove_added(&mut self, path: &ParagraphPath, borrowed: &[Arc<Control>]) {
+        let own = self
+            .paragraph(path)
+            .map(|own| own.controls().map(|(at, own)| (at, own.clone())).collect::<Vec<_>>());
+        for (at, control) in own.into_iter().flatten().rev() {
+            if !is_visible(&control) && !borrowed.iter().any(|own| Arc::ptr_eq(own, &control)) {
+                self.replace(path, at..at + 1, "", None);
+            }
+        }
+        self.delete_whole(path, 1);
+    }
+
+    /// 없앴던 문단들을 `path` 앞에 되살린다. 그때 이웃 문단으로 넘긴 구역 설정과 머리말은 돌려받는다.
+    pub fn bring_back(&mut self, path: &ParagraphPath, own: Vec<Paragraph>) {
+        for own in &own {
+            for (place, control) in self.unseen_elsewhere(own, path, None) {
+                // 앞의 것을 빼면서 밀렸을 수 있다.
+                let at = self.paragraph(&place).and_then(|own| {
+                    own.controls()
+                        .find(|(_, own)| Arc::ptr_eq(own, &control))
+                        .map(|(at, _)| at)
+                });
+                let Some(at) = at else { continue };
+                self.replace(&place, at..at + 1, "", None);
+                self.format(&place, |place| {
+                    place.breaks.section &= control.kind != ControlKind::SectionStart || !own.breaks.section;
+                    place.breaks.columns &= control.kind != ControlKind::Columns || !own.breaks.columns;
+                });
+            }
+        }
+        self.insert_whole(path, own.into_iter().map(Arc::new).collect());
+    }
+
+    /// `own`에 든 보이지 않는 것 가운데 `path`가 든 목록의 다른 문단에 있는 것과 그 문단. 이웃 문단으로만 넘어가므로 그 목록에서만 찾는다. `here`에도 있으면 넘어간 것이 아니다.
+    fn unseen_elsewhere(
+        &self,
+        own: &Paragraph,
+        path: &ParagraphPath,
+        here: Option<&ParagraphPath>,
+    ) -> Vec<(ParagraphPath, Arc<Control>)> {
+        let unseen = own.controls().map(|(_, own)| own);
+        let unseen: Vec<_> = unseen.filter(|own| !is_visible(own) && !is_character(own)).collect();
+        if unseen.is_empty() {
+            return vec![];
+        }
+        let holds = |place: &ParagraphPath, control: &Arc<Control>| {
+            let own = self.paragraph(place);
+            own.is_some_and(|own| own.controls().any(|(_, own)| Arc::ptr_eq(own, control)))
+        };
+        let places: Vec<ParagraphPath> = (0..self.count_beside(path))
+            .map(|index| path.with_index(index))
+            .collect();
+        let left = unseen
+            .into_iter()
+            .filter(|control| !here.is_some_and(|here| holds(here, control)));
+        let found =
+            left.filter_map(|control| Some((places.iter().find(|own| holds(own, control))?.clone(), control.clone())));
+        found.collect()
+    }
+
     /// `path`가 든 목록에 문단이 몇 개인가
     pub fn count_beside(&self, path: &ParagraphPath) -> usize {
         match path.owner() {
@@ -511,7 +642,8 @@ impl Draft {
             to: to.clone(),
         });
         let below = to.with_index(index + count);
-        if leads && below.index() < self.count_beside(&to) {
+        // 구역의 첫 문단이 된 것은 늘 그 구역의 설정을 갖는다.
+        if (leads || index == 0) && below.index() < self.count_beside(&to) {
             self.hand_over(&below, &to);
         }
         Some(to)

@@ -11,6 +11,7 @@ use crate::{
     picked::{Picked, Selected},
     registry::{self, CommandError, CommandInfo, Context, Lay, Outcome},
     repeated::Whereabouts,
+    review::{Review, SpotId},
     rows::Rows,
     save_guard::{self, Expect, SaveError},
     trial::{Held, Trial},
@@ -73,6 +74,9 @@ pub struct Session {
     touched: Vec<ParagraphPath>,
     /// 마지막으로 저장하면서 허락한 손실
     accepted: Losses,
+    /// 아직 문서에 있는 AI의 고침들과, 그 가운데 사람이 확인한 것
+    pub(crate) review: Option<Arc<Review>>,
+    pub(crate) confirmed: HashSet<SpotId>,
     pub(crate) whereabouts: Whereabouts,
     /// 모양을 입혀 보는 중이면, 시작할 때 붙든 것
     pub(crate) trial: Option<Trial>,
@@ -183,6 +187,8 @@ impl Session {
             column: None,
             touched: vec![],
             accepted: Losses::default(),
+            review: None,
+            confirmed: HashSet::new(),
             whereabouts: Whereabouts::default(),
             trial: None,
         }
@@ -214,9 +220,42 @@ impl Session {
             column: None,
             touched: vec![],
             accepted: Losses::default(),
+            review: None,
+            confirmed: HashSet::new(),
             whereabouts: Whereabouts::default(),
             trial: None,
         }
+    }
+
+    /// `Errand::fit`에 줄 사본. 확인하지 않은 AI의 고침까지 들고 간다. 새 결과가 거기에 더해진다.
+    pub fn twin(&self) -> Session {
+        Session {
+            review: self.review.clone(),
+            confirmed: self.confirmed.clone(),
+            ..self.duplicate()
+        }
+    }
+
+    /// 마지막으로 한 일들이 모두 `review`의 고침들을 넣은 것이면, 그것들을 되돌리고 참을 준다.
+    pub(crate) fn undo_reviewed(&mut self, review: &Arc<Review>) -> bool {
+        let mut expected = Some(review.clone());
+        let mut count = 0;
+        for (before, after) in self.history.past() {
+            let Some(own) = &expected else { break };
+            let is_take = after.review.as_ref().is_some_and(|other| Arc::ptr_eq(other, own))
+                && !before.review.as_ref().is_some_and(|other| Arc::ptr_eq(other, own))
+                && (count > 0 || after.document == self.document);
+            if !is_take {
+                return false;
+            }
+            count += 1;
+            // 확인을 마친 옛 고침만 남은 순간이면 거기까지다.
+            expected = before
+                .review
+                .clone()
+                .filter(|own| !own.is_done(&before.document, &self.confirmed));
+        }
+        expected.is_none() && count > 0 && (0..count).all(|_| self.undo())
     }
 
     /// 초안을 만들며 함께 쓰는 것들: 문서, 커서, 배치하는 일
@@ -368,6 +407,18 @@ impl Session {
         self.pages = None;
     }
 
+    /// `adopt`와 같고, 확인할 고침들도 이것으로 바꾼다. 되돌리면 함께 돌아온다.
+    pub(crate) fn adopt_reviewed(&mut self, name: &str, draft: Draft, caret: Position, review: Arc<Review>) {
+        let before = self.moment();
+        let is_same = draft.document == self.document;
+        self.wear(draft, caret);
+        self.review = Some(review);
+        if !is_same {
+            self.history.record(name, before, self.moment(), None);
+        }
+        self.touched = vec![];
+    }
+
     /// 만든 변화를 문서로 삼는다. 기록하지 않는다.
     pub(crate) fn wear(&mut self, draft: Draft, caret: Position) {
         // 모양이나 칸의 크기만 바꿨으면 고른 것을 그대로 둔다. 굵게 한 뒤 이어서 크기를 바꾸려는 것이 보통이다.
@@ -409,9 +460,10 @@ impl Session {
             anchor,
             caret,
             picked,
+            review,
         } = held.moment;
         self.document = document;
-        (self.anchor, self.caret, self.picked) = (anchor, caret, picked);
+        (self.anchor, self.caret, self.picked, self.review) = (anchor, caret, picked, review);
         (self.typing, self.pages) = (held.typing, held.pages);
         (self.line_end, self.began, self.column) = (held.line_end, held.began, held.column);
         self.whereabouts.go_back(held.whereabouts);
@@ -440,6 +492,7 @@ impl Session {
         layouter: Layouter,
         pages: Pages,
         steps: &[Step],
+        review: Arc<Review>,
         pick: &dyn Fn(&Picked) -> Option<Picked>,
     ) {
         let before = self.moment();
@@ -480,6 +533,7 @@ impl Session {
         };
         self.whereabouts.follow(path, kept);
         self.touched = vec![];
+        self.review = Some(review);
         drop(old);
         let after = self.moment();
         self.history.record(name, before, after, None);
@@ -497,6 +551,7 @@ impl Session {
             anchor: self.anchor.clone(),
             caret: self.caret.clone(),
             picked: self.picked.clone(),
+            review: self.review.clone(),
         }
     }
 
@@ -599,6 +654,7 @@ impl Session {
         self.anchor = self.nearest(moment.anchor);
         // 그때의 문서로 돌아왔으므로 그때 고른 칸과 개체도 그대로 있다.
         self.picked = moment.picked;
+        self.review = moment.review;
         self.pages = None;
         let changes = compare::changes(&before, &self.document);
         self.touched = changes.into_iter().flat_map(|own| own.after.shown()).collect();
