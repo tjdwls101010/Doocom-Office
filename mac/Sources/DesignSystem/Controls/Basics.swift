@@ -239,6 +239,13 @@ public final class TabStrip: NSView {
         }
     }
 
+    private let spoken = SpokenParts()
+    public override func accessibilityChildren() -> [Any]? {
+        spoken.elements(of: self, frames().enumerated().map { index, frame in
+            SpokenParts.Part(titles[index], .radioButton, .tabButtonSubrole, isChosen: index == selected, frame: frame) { [weak self] in self?.select(index) }
+        })
+    }
+
     public func select(_ index: Int) {
         guard titles.indices.contains(index), index != selected else { return }
         selected = index

@@ -111,22 +111,10 @@ final class PickGrid: NSView {
         }
     }
 
+    private let spoken = SpokenParts()
     override func accessibilityChildren() -> [Any]? {
-        options.enumerated().map { index, option in
-            let element = GridElement()
-            element.setAccessibilityParent(self)
-            element.setAccessibilityRole(.radioButton)
-            element.setAccessibilityLabel(option.name)
-            element.setAccessibilityValue(option.value == value)
-            let own = frame(index)
-            element.setAccessibilityFrameInParentSpace(CGRect(x: own.minX, y: bounds.height - own.maxY, width: own.width, height: own.height))
-            element.press = { [weak self] in self?.choose(index) }
-            return element
-        }
+        spoken.elements(of: self, options.enumerated().map { index, option in
+            SpokenParts.Part(option.name, .radioButton, isChosen: option.value == value, frame: frame(index)) { [weak self] in self?.choose(index) }
+        })
     }
-}
-
-private final class GridElement: NSAccessibilityElement {
-    var press: () -> Void = {}
-    override func accessibilityPerformPress() -> Bool { press(); return true }
 }

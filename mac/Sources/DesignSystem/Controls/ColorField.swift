@@ -18,6 +18,8 @@ public final class ColorField: NSButton {
         focusRingType = .exterior
         target = self
         action = #selector(open)
+        // 그리지는 않지만, 정하지 않으면 "버튼"이라고 읽힌다.
+        title = name
         toolTip = name
         setAccessibilityLabel(name)
         setAccessibilityRole(.colorWell)

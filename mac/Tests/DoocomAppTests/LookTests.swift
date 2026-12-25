@@ -144,6 +144,38 @@ struct LookTests {
         #expect(slider.accessibilityValueDescription() == "100%")
     }
 
+    /// 화면을 읽는 프로그램은 조각의 목록을 받아 두었다가 나중에 하나씩 묻는다. 그때까지 조각이 살아 있어야 하고, 다시 물어도 같은 조각이어야 한다.
+    @Test("직접 그린 탭과 스타일과 모눈의 조각마다 이름이 있고, 물은 뒤에도 살아 있으며, 누르면 골라진다")
+    func spokenParts() throws {
+        let bench = try Bench.report()
+        bench.resize(CGSize(width: 1600, height: 760))
+        let strip = TabStrip(["개요", "쪽"]) { _ in }
+        strip.frame = CGRect(x: 0, y: 0, width: 200, height: 26)
+        let grid = PickGrid("모눈", columns: 2, cell: CGSize(width: 20, height: 20), [.init(value: "a", name: "하나") { _, _ in }, .init(value: "b", name: "둘") { _, _ in }]) { _ in }
+        let ribbon = bench.window.workspace.ribbon
+        let views: [(NSView, [String])] = [(strip, ["개요", "쪽"]), (grid, ["하나", "둘"]), (ribbon, ["홈", "입력"]), (try #require(ribbon.descendant(StyleGallery.self)), ["바탕글", "본문"])]
+        for (view, names) in views {
+            func parts() -> [NSAccessibilityElement] { (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement } }
+            weak var first: NSAccessibilityElement?
+            try autoreleasepool {
+                let own = parts()
+                #expect(own.prefix(2).map { $0.accessibilityLabel() } == names)
+                first = try #require(own.first)
+            }
+            #expect(first != nil, "\(type(of: view)): 물은 뒤에 사라진다")
+            #expect(first === parts().first, "\(type(of: view)): 물을 때마다 다른 것이다")
+        }
+        #expect(((strip.accessibilityChildren() ?? [])[1] as? NSAccessibilityElement)?.accessibilityPerformPress() == true && strip.selected == 1)
+        #expect(((strip.accessibilityChildren() ?? [])[1] as? NSAccessibilityElement)?.accessibilityValue() as? Bool == true)
+    }
+
+    /// 제목을 정하지 않은 `NSButton`은 제목이 "버튼"이라, 화면을 읽는 프로그램이 이름 대신 그것을 읽는다.
+    @Test("직접 그린 칸들의 제목은 칸의 이름이다")
+    func fieldTitles() {
+        let fields: [NSButton] = [ColorField("글자 색") { _ in }, FontField("글꼴", width: 100, families: { [] }) { _ in }, ChoiceField("언어", []) { _ in }]
+        #expect(fields.map(\.title) == ["글자 색", "글꼴", "언어"])
+    }
+
     @Test("개요, 쪽, 찾은 곳의 목록에서 화살표로 고르고 Return으로 간다")
     func keyboardLists() throws {
         let bench = try Bench.report(.caret("s1/p1@0"))
@@ -213,7 +245,7 @@ struct LookTests {
             return dialog.view.stops.contains { ($0 as? PushButton)?.title == title }
         }
         #expect(try !has("암호 풀기"))
-        try bench.session.setPassword("시험")
+        try bench.session.setPassword(String(repeating: "x", count: 6))
         #expect(try has("암호 풀기"))
     }
 
