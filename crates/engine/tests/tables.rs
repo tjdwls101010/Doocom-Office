@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use doocom_engine::Session;
+use doocom_engine::{Address, Session};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{frame::Extent, paragraph::Control, position::*, style::*, table::*};
 use serde_json::{Value, json};
@@ -469,4 +469,44 @@ fn 글_끝에서_만든_표는_그_글의_아래에_온다() {
         )
         .unwrap();
     assert_eq!(texts(&session).len(), before.len());
+}
+
+#[test]
+fn 줄이나_칸을_더하고_지운_뒤의_커서는_있던_칸이나_줄을_지킨다() {
+    // workshop의 표: 1행은 1~2열을 합쳤고, 3열은 1~2행을 합쳤다.
+    let after = |at: &str, id: &str, params: Value| {
+        let mut session = workshop();
+        let start: Address = at.to_owned().try_into().unwrap();
+        let path = start.resolve(session.document()).unwrap();
+        session.move_to(doocom_model::position::Position { path, offset: 0 }, false);
+        session.run(id, params).unwrap();
+        Address::of(session.document(), &session.caret().path).to_string()
+    };
+    let rows = |row: u16, side: &str| json!({ "table": "s1/p4/t1", "row": row, "side": side });
+    let columns = |column: u16, side: &str| json!({ "table": "s1/p4/t1", "column": column, "side": side });
+    let lines = |from: u16| json!({ "table": "s1/p4/t1", "from": from });
+    let cell = |own: &str| format!("s1/p4/t1/{own}/p1");
+    for (at, id, params, expected) in [
+        (cell("r3c2"), "table.insert_rows", rows(3, "below"), cell("r4c2")),
+        (cell("r3c3"), "table.insert_rows", rows(3, "above"), cell("r3c3")),
+        (cell("r3c2"), "table.insert_columns", columns(2, "right"), cell("r3c3")),
+        (cell("r3c1"), "table.insert_columns", columns(3, "right"), cell("r3c4")),
+        // 새 칸은 기준 칸을 따라 1~2행이 합쳐진다. 그 칸의 처음이 대표다.
+        (cell("r2c1"), "table.insert_columns", columns(3, "right"), cell("r1c4")),
+        (cell("r3c2"), "table.delete_rows", lines(2), cell("r2c2")),
+        (cell("r3c3"), "table.delete_rows", lines(3), cell("r1c3")),
+        (cell("r3c1"), "table.delete_columns", lines(1), cell("r3c1")),
+        // 2행의 셋째 칸은 1행부터 합친 칸이다. 그 칸의 처음이 대표다.
+        (cell("r2c2"), "table.delete_columns", lines(2), cell("r1c2")),
+        // 표 밖에서 부르면 새 줄의 첫 칸, 새 칸의 첫 줄이다.
+        ("s1/p1".into(), "table.insert_rows", rows(3, "below"), cell("r4c1")),
+        (
+            "s1/p1".into(),
+            "table.insert_columns",
+            columns(3, "right"),
+            cell("r1c4"),
+        ),
+    ] {
+        assert_eq!(after(&at, id, params.clone()), expected, "{at} {id} {params}");
+    }
 }

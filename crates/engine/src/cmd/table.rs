@@ -309,6 +309,20 @@ pub fn edit(
     Ok(first_of(&at, list.unwrap_or(0)))
 }
 
+/// 커서가 이 표의 칸(이나 그 안의 글상자)에 있으면 그 칸의 처음 줄과 칸, 아니면 표의 처음. 줄을 더하면 새 줄의 같은 칸에서 이어 쓰게 한다.
+fn standing(context: &Context<'_>, address: &ObjectAddress) -> Result<(u16, u16), CommandError> {
+    let (at, table) = context.table(address)?;
+    let mut inside = context.caret.path.owner();
+    while let Some((owner, list)) = inside {
+        if owner == at {
+            let cell = table.cells.get(list);
+            return Ok(cell.map_or((0, 0), |own| (own.row, own.column)));
+        }
+        inside = owner.path.owner();
+    }
+    Ok((0, 0))
+}
+
 /// 표의 어느 쪽인가
 #[derive(Clone, Copy, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -356,7 +370,8 @@ impl Command for InsertRows {
             RowSide::Below => like + 1,
         };
         let count = self.count.map_or(1, |own| own.0 as u16);
-        edit(context, &self.table, (at, 0), |table| {
+        let (_, column) = standing(context, &self.table)?;
+        edit(context, &self.table, (at, column), |table| {
             table.insert_rows(at, count, like)
         })
     }
@@ -392,7 +407,8 @@ impl Command for InsertColumns {
             ColumnSide::Right => like + 1,
         };
         let count = self.count.map_or(1, |own| own.0 as u16);
-        edit(context, &self.table, (0, at), |table| {
+        let (row, _) = standing(context, &self.table)?;
+        edit(context, &self.table, (row, at), |table| {
             table.insert_columns(at, count, like)
         })
     }
@@ -425,7 +441,10 @@ impl Command for DeleteRows {
         let rows = lines(self.from.0, self.to.map(|own| own.0), |row| {
             context.row(&self.table, row)
         })?;
-        edit(context, &self.table, (rows.start, 0), |table| table.delete_rows(rows))
+        let (_, column) = standing(context, &self.table)?;
+        edit(context, &self.table, (rows.start, column), |table| {
+            table.delete_rows(rows)
+        })
     }
 }
 
@@ -456,7 +475,10 @@ impl Command for DeleteColumns {
         let own = lines(self.from.0, self.to.map(|own| own.0), |at| {
             context.column(&self.table, at)
         })?;
-        edit(context, &self.table, (0, own.start), |table| table.delete_columns(own))
+        let (row, _) = standing(context, &self.table)?;
+        edit(context, &self.table, (row, own.start), |table| {
+            table.delete_columns(own)
+        })
     }
 }
 
