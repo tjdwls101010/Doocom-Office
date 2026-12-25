@@ -17,7 +17,7 @@ const MAX_BYTES: usize = 16 << 20;
 const MAX_DEPTH: usize = 40;
 const MAX_CLASSES: usize = 128;
 const MAX_CELLS: usize = 50_000;
-/// 격자의 여러 칸이 긴 글 하나를 함께 가리킬 수 있으므로 옮겨 적는 길이를 막는다.
+/// 격자의 여러 칸이나 계열이 긴 글 하나를 함께 가리킬 수 있으므로 옮겨 적는 길이를 막는다.
 const MAX_NAME: usize = 256;
 const DEFAULT_FONT: &str = "함초롬돋움";
 
@@ -45,7 +45,7 @@ enum Object {
     Nothing,
     Array(Vec<Rc<Object>>),
     Grid(Grid),
-    Text(String),
+    Text(Rc<str>),
     Number(f64),
     Backdrop(Backdrop),
     Fill(Option<Ink>),
@@ -81,7 +81,8 @@ struct Backdrop {
 
 #[derive(Clone)]
 struct Font {
-    name: String,
+    /// 글꼴과 글은 한 객체를 수만 곳에서 가리킬 수 있어, 읽는 동안에는 옮겨 적지 않고 함께 가리킨다.
+    name: Rc<str>,
     size: f64,
     style: u16,
     color: Color,
@@ -89,7 +90,7 @@ struct Font {
 
 #[derive(Clone)]
 struct Block {
-    text: String,
+    text: Rc<str>,
     font: Option<Font>,
     /// 글 한 줄을 쟀던 높이
     height: f64,
@@ -388,7 +389,7 @@ impl Archive<'_> {
                     String::new()
                 };
                 self.base()?;
-                Object::Text(text)
+                Object::Text(text.into())
             }
             "VtDouble" => {
                 let value = self.f64()?;
@@ -455,7 +456,7 @@ impl Archive<'_> {
                 Object::Block(Block {
                     text: match &*text {
                         Object::Text(text) => text.clone(),
-                        _ => String::new(),
+                        _ => "".into(),
                     },
                     font: match &*font {
                         Object::Font(font) => Some(font.clone()),
@@ -760,6 +761,11 @@ fn kind_name(kind: i16) -> &'static str {
         .unwrap_or("모르는 종류")
 }
 
+/// 계열과 조각마다 되풀이되는 글. 여럿이 긴 글 하나를 함께 가리켜도 불어나지 않게 자른다.
+fn short(text: &str) -> String {
+    text.chars().take(MAX_NAME).collect()
+}
+
 fn style(font: Option<&Font>) -> TextStyle {
     let font = font.cloned().unwrap_or(Font {
         name: DEFAULT_FONT.into(),
@@ -768,8 +774,8 @@ fn style(font: Option<&Font>) -> TextStyle {
         color: Color::BLACK,
     });
     TextStyle {
-        font: font.name.clone(),
-        latin: font.name,
+        font: font.name.to_string(),
+        latin: font.name.to_string(),
         size: font.size,
         bold: font.style & 1 != 0,
         italic: font.style & 2 != 0,
@@ -904,7 +910,7 @@ fn axis(record: &AxisRecord, percent: bool, notes: &mut Notes) -> Axis {
             .as_ref()
             .filter(|title| record.titled && !title.text.trim().is_empty())
             .map(|title| Title {
-                text: title.text.clone(),
+                text: title.text.to_string(),
                 style: style(title.font.as_ref()),
                 shape: Shape::default(),
                 overlay: false,
@@ -1007,7 +1013,7 @@ fn build(root: Root) -> Result<Chart, ChartError> {
             .map(|record| {
                 let (label, place) = label_of(record)?;
                 Some(SliceLabel {
-                    text: label.text.clone(),
+                    text: short(&label.text),
                     style: style(label.font.as_ref()),
                     outside: place == 6,
                 })
@@ -1068,7 +1074,7 @@ fn build(root: Root) -> Result<Chart, ChartError> {
             name: record
                 .name
                 .as_ref()
-                .map(|name| name.text.clone())
+                .map(|name| short(&name.text))
                 .filter(|name| !name.trim().is_empty())
                 .unwrap_or_else(|| name_of(column)),
             categories: rows.clone(),
@@ -1188,12 +1194,13 @@ fn build(root: Root) -> Result<Chart, ChartError> {
             legend: section(&legend_record),
             key: if key > 0.0 { key } else { legend_style.size * 1.2 },
             title: section(&title.as_ref().map_or(hidden, |(_, record)| record.clone())),
-            footnote: footnote.map(|(block, record)| (section(&record), block.text, style(block.font.as_ref()))),
+            footnote: footnote
+                .map(|(block, record)| (section(&record), block.text.to_string(), style(block.font.as_ref()))),
             slices,
         }),
         title: title.filter(|(_, record)| record.visible).map(|(block, _)| Title {
             style: style(block.font.as_ref()),
-            text: block.text,
+            text: block.text.to_string(),
             shape: Shape::default(),
             overlay: false,
         }),

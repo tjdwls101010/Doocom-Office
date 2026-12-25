@@ -42,5 +42,8 @@ pub(crate) const MAX_EMFPLUS_CONT_BYTES: usize = 16 * 1024 * 1024;
 /// DC 하나에 쌓을 수 있는 최대 자르기 단계 수.
 pub(crate) const MAX_CLIP_LAYERS: usize = 256;
 
+/// 그리지 않고 쌓고 있는 경로 하나의 최대 세그먼트 수.
+pub(crate) const MAX_PATH_SEGMENTS: usize = 1_000_000;
+
 /// 파일 전체에서 자르기 경로에 허용하는 누적 세그먼트 수.
 pub(crate) const MAX_TOTAL_CLIP_SEGMENTS: usize = 500_000;

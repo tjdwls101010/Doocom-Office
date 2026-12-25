@@ -281,7 +281,12 @@ impl<'a> Parser<'a> {
             "bold" => self.bold = true,
             "unbold" => self.bold = false,
             "scale" => {
-                let Some(scale) = self.tokens.get(self.next + 1).and_then(|t| t.raw.parse::<f64>().ok()) else {
+                let Some(scale) = self
+                    .tokens
+                    .get(self.next + 1)
+                    .and_then(|t| t.raw.parse::<f64>().ok())
+                    .filter(|own| !own.is_nan())
+                else {
                     return false;
                 };
                 *style = style.scaled((scale.clamp(1.0, 400.0) / 100.0).min(MAX_SIZE / style.size));

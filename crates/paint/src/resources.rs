@@ -131,7 +131,11 @@ fn decode(bytes: &[u8]) -> Option<CFRetained<CGImage>> {
 }
 
 fn adjust(original: &CGImage, look: &Image) -> Option<CFRetained<CGImage>> {
+    /// 몇십 KB의 압축 그림이 수십억 점일 수 있다. 이보다 크면 줄여서 바꾼다. A4에 가득 찬 그림이 600dpi에서 3,500만 점이다.
+    const MOST: f64 = 40e6;
     let (width, height) = (CGImage::width(Some(original)), CGImage::height(Some(original)));
+    let shrink = (MOST / (width as f64 * height as f64)).sqrt().min(1.0);
+    let [width, height] = [width, height].map(|own| ((own as f64 * shrink) as usize).max(own.min(1)));
     let mut data = pixels(original, width, height)?;
     let gray = |pixel: &[u8]| 0.299 * f64::from(pixel[0]) + 0.587 * f64::from(pixel[1]) + 0.114 * f64::from(pixel[2]);
     // 성진: 밝기와 명암의 식은 어림한 것이다. 한글의 PDF에서 재면 바꾼다.

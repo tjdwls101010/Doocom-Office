@@ -284,7 +284,14 @@ impl Writer<'_> {
     }
 
     fn table(&mut self, own: &Control, table: &Table) -> String {
-        let mut grid = vec![vec![String::new(); usize::from(table.columns)]; usize::from(table.rows)];
+        /// 깨진 문서는 칸 하나로 65535×65535라고 적을 수 있다. 칸마다의 자리를 다 잡으면 100GB가 넘는다.
+        const MOST_CELLS: usize = 1_000_000;
+        let (rows, columns) = (usize::from(table.rows), usize::from(table.columns));
+        let kept = rows.min(MOST_CELLS / columns.max(1));
+        if kept < rows {
+            self.leave("너무 큰 표의 뒷줄");
+        }
+        let mut grid = vec![vec![String::new(); columns]; kept];
         for (cell, list) in table.cells.iter().zip(&own.lists) {
             let mut inside = vec![];
             list.paragraphs.iter().for_each(|own| self.paragraph(own, &mut inside));

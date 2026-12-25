@@ -118,3 +118,19 @@ fn 마크다운은_제목과_목록과_표와_강조를_옮긴다() {
     ];
     assert_eq!(session.to_markdown().text, expected.join("\n\n") + "\n");
 }
+
+/// 깨진 문서는 칸 하나로 65535×65535라고 적을 수 있다. 적힌 대로 자리를 잡으면 100GB가 넘는다.
+#[test]
+fn 칸보다_훨씬_큰_표를_적힌_대로_내보내지_않는다() {
+    let cell = r#"<hp:tr><hp:tc><hp:subList><hp:p id="1" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>칸</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/></hp:tc></hp:tr>"#;
+    let table = format!(r#"<hp:tbl rowCnt="4000" colCnt="4000">{cell}</hp:tbl>"#);
+    let session = Session::from_bytes(&hwpx(&[(&table, &[(0, 0)])]), fonts()).unwrap();
+    for own in [session.to_text(), session.to_markdown()] {
+        assert!(
+            own.text.contains('칸') && own.text.len() < 9 << 20,
+            "{}",
+            own.text.len()
+        );
+        assert_eq!(own.left_out, ["너무 큰 표의 뒷줄 1개"]);
+    }
+}
