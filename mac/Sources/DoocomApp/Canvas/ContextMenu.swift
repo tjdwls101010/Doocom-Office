@@ -23,7 +23,7 @@ enum ContextMenu {
         let shape: [CommandID] = ["char.shape", "para.shape", "style.dialog"]
         guard state.context.table != nil else { return [edit, shape, state.hasSelection ? ["insert.hyperlink", "edit.format.copy"] : ["insert.character", "insert.footnote", "table.create"]] }
         return [
-            edit, ["cell.merge", "cell.split", "table.equalize.widths", "table.equalize.heights"],
+            edit, ["cell.merge", "cell.split", "table.equalize.widths", "table.equalize.heights"], ["table.sum", "table.average"],
             ["table.insert.above", "table.insert.below", "table.insert.left", "table.insert.right"], ["table.delete.row", "table.delete.column", "table.delete"],
             ["table.properties", "cell.border", "object.caption"], shape,
         ]

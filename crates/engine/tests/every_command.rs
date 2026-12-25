@@ -90,6 +90,7 @@ fn 예시는_모두_그대로_부를_수_있고_되돌리면_처음으로_돌아
             );
         }
         let mut session = workshop_with_fields();
+        prepare(&mut session, command.id);
         let before = session.document().clone();
         assert_eq!(broken(&before), Default::default());
         if let Err(error) = session.run(command.id, example.clone()) {
@@ -117,7 +118,16 @@ fn wander(session: &mut Session, dice: &mut Dice, steps: usize, rules: bool, tal
             while session.undo() {}
         }
         let (command, schema) = dice.pick(&schemas);
-        let params = arguments(session, &Places::of(session), schema, dice);
+        let mut params = arguments(session, &Places::of(session), schema, dice);
+        // 무작위 글에는 수가 드물다. 대개는 첫 칸에 수를 넣고 그 칸부터 더한다.
+        if let (true, Some(table)) = (command.id == "table.sum" && dice.often(80), params["table"].as_str()) {
+            let first = json!({ "at": format!("{table}/r1c1/p1"), "text": " 7" });
+            let clear = json!({ "table": table, "cells": "r1c1" });
+            let ready = session.run("cell.clear", clear).is_ok() && session.run("text.insert", first).is_ok();
+            if ready {
+                params["cells"] = json!(dice.pick(&["r1c1", "r1c1:r1c2", "r1c1:r2c1", "r1c1:r2c2"]));
+            }
+        }
         let accepted = call(session, command, &params, rules, step % 10 == 0);
         let own = tally.entry(command.id).or_default();
         *if accepted { &mut own.0 } else { &mut own.1 } += 1;

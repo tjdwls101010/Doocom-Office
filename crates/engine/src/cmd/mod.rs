@@ -16,6 +16,7 @@ pub mod section;
 pub mod shape;
 pub mod style;
 pub mod table;
+mod table_sum;
 pub mod table_text;
 pub mod text;
 mod tighten;
@@ -54,6 +55,7 @@ pub const ALL: &[CommandInfo] = &[
     register::<table::MoveBorder>(),
     register::<table::EqualizeRows>(),
     register::<table::EqualizeColumns>(),
+    register::<table_sum::Sum>(),
     register::<table_text::ToText>(),
     register::<table_text::FromText>(),
     register::<cell::Merge>(),

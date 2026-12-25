@@ -181,6 +181,26 @@ struct ChromeTests {
         #expect(told("char.bold") == nil)
     }
 
+    @Test("블록 합계는 셀 블록에서만 되고, 빈칸에 적고 말한다")
+    func sums() throws {
+        let bench = try Bench.report()
+        for (at, text) in [("r2c2", "1,200"), ("r3c2", "300")] {
+            try bench.session.run([EngineOperation("cell.clear", ["table": .string(Report.table), "cells": .string(at)]), EngineOperation("text.insert", ["at": .string("\(Report.table)/\(at)/p1"), "text": .string(text)])])
+        }
+        try bench.session.run([EngineOperation("table.insert_rows", ["table": .string(Report.table), "row": 3])])
+        bench.page.refresh(contentChanged: true)
+        try bench.pick(.caret("\(Report.table)/r2c2/p1"))
+        #expect(CommandTable["table.sum"].unavailable(in: bench.window.state) != nil)
+        try bench.pick(.cells("r2c2:r4c2"))
+        bench.window.perform("table.sum")
+        #expect(bench.window.workspace.status.message?.text == "2칸을 더했습니다: 1,500")
+        #expect(bench.session.paragraphs.contains { $0.at == "\(Report.table)/r4c2/p1" && $0.text == "1,500" })
+        try bench.pick(.cells("r2c2:r3c2"))
+        bench.window.perform("table.average")
+        #expect(bench.window.workspace.status.message?.text == "2칸의 평균을 냈습니다: 750. 끝에 빈칸을 함께 고르지 않아 표에는 적지 않았습니다")
+        #expect(bench.session.context?.selected.cells == "r2c2:r3c2", "적지 않았으면 고른 것도 그대로다")
+    }
+
     @Test("한 줄 당기기는 줄 수와 자간을 말하고, 안 되면 까닭을 말한다")
     func tighten() throws {
         let bench = try Bench.report(.caret("s1/p2@1"))

@@ -10,6 +10,7 @@ mod edit;
 #[cfg(target_os = "macos")]
 mod export;
 mod fields;
+mod figures;
 mod files;
 mod format;
 mod formats;
