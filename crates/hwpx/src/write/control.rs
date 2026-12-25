@@ -7,7 +7,7 @@ use super::{
     splice,
 };
 use crate::{
-    content,
+    content, frame,
     merge::{FROM, LIST, Merge, PLACE},
     paragraph::{self, Fragment, InlineSource, ListSource, OpenSpans, Place, same_but_controls},
     section::{PartKind, SectionSource, Source},
@@ -236,8 +236,14 @@ impl Source {
                 (Inline::Tab(_), Some((token, source))) => Some(source.fragment(self.text_of(token)?)),
                 (Inline::Control(control), Some((token, source))) => {
                     let duplicated = !saving.fresh.ids.mark_control(token);
-                    let is_copy = duplicated && control.kind == ControlKind::Mark && control.setting.is_some();
-                    if saving.closes_new(control) || is_copy {
+                    let begins =
+                        control.kind == ControlKind::Mark && control.pair.is_some() && control.setting.is_some();
+                    // 뜻이 바뀐 구간은 원본의 표시를 고치지 않고 새 짝으로 적는다.
+                    let is_changed = source
+                        .control
+                        .as_deref()
+                        .is_some_and(|own| own.setting != control.setting);
+                    if saving.closes_new(control) || begins && (duplicated || is_changed) {
                         return saving.paired(control);
                     }
                     let changed = self.changed_control(control, source, token, duplicated, &at, &place, saving);
@@ -476,6 +482,7 @@ impl Source {
             let inside = own.body.start - start..own.body.end - start;
             edits.extend(edit.map(|(_, xml)| (inside, xml)));
         }
+        edits.extend(frame::length_edit(&raw, text, &now));
         let patched = if edits.is_empty() {
             Cow::Borrowed(text)
         } else {

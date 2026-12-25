@@ -52,7 +52,7 @@ pub struct InlineSource {
     /// `RunSpan`과 `TextSpan`이 덧붙이는 속성. 적힌 그대로다.
     attributes: String,
     pub lists: Vec<ListSource>,
-    /// 읽은 그대로의 컨트롤. 틀이나 설정이 바뀌었는지 견주는 데 쓴다. 표시와 탭에는 없다.
+    /// 읽은 그대로의 컨트롤. 틀이나 설정이 바뀌었는지 견주는 데 쓴다. 탭에는 없다.
     pub control: Option<Arc<Control>>,
     /// 원본에만 있고 모델에는 없는 것과, 표의 칸에 있는 것이면 그 칸의 순번
     pub unmodeled: Vec<(Option<usize>, &'static str)>,
@@ -347,21 +347,22 @@ impl Building<'_, '_> {
             _ => None,
         };
         let mut mark = |own, setting| {
+            let control = Arc::new(Control {
+                pair: Some(begin),
+                source: Some(own),
+                ..Control::of(ControlKind::Mark, setting)
+            });
             let source = InlineSource {
                 name: format!("{}의 {}", element.name, names.join(", ")),
                 place,
                 range: element.range.clone(),
                 attributes: attributes.clone(),
                 lists: vec![],
-                control: None,
+                control: Some(control.clone()),
                 unmodeled: vec![],
             };
             self.reading.inlines.insert(own, source);
-            Inline::Control(Arc::new(Control {
-                pair: Some(begin),
-                source: Some(own),
-                ..Control::of(ControlKind::Mark, setting)
-            }))
+            Inline::Control(control)
         };
         let (first, last) = (mark(begin, setting), mark(end, None));
         self.inline(first);
@@ -417,7 +418,11 @@ impl Building<'_, '_> {
 /// 컨트롤의 설정과 안의 글만 빼고 모두 같은가. 그러면 원본에서 컨트롤의 자리만 고칠 수 있다.
 pub fn same_but_controls(a: &Paragraph, b: &Paragraph) -> bool {
     let same = |(a, b): (&Inline, &Inline)| match (a, b) {
-        (Inline::Control(a), Inline::Control(b)) => (a.kind, a.pair, a.source) == (b.kind, b.pair, b.source),
+        // 구간을 두르는 표시의 뜻은 `run`이나 `t`의 속성에 있기도 해서, 바뀌면 문단을 새로 적어야 한다.
+        (Inline::Control(a), Inline::Control(b)) => {
+            let is_span = a.kind == ControlKind::Mark && a.pair.is_some();
+            (a.kind, a.pair, a.source) == (b.kind, b.pair, b.source) && (!is_span || a.setting == b.setting)
+        }
         (a, b) => a == b,
     };
     a.units() == b.units()

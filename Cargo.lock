@@ -477,6 +477,7 @@ dependencies = [
  "doocom-layout",
  "doocom-model",
  "doocom-paint",
+ "flate2",
  "imagesize",
  "regex",
  "rustix",

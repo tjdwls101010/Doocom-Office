@@ -331,9 +331,32 @@ pub fn with_contents(document: &Document, read: impl Fn(SourceToken) -> Option<V
     }
 }
 
+/// 그림 목록의 끝에 더하고 그 번호를 돌려준다. 다른 프로그램이 만든 문서는 목록에 없는 번호를 가리키기도 하는데, 그것이 새 그림의 번호가 되면 비어 있던 자리에 새 그림이 나타난다. 그래서 그런 것은 먼저 가리키지 않게 한다.
+pub fn add_resource(document: &mut Document, own: Resource) -> ResourceId {
+    let count = document.resources.as_slice().len();
+    let is_missing = |id: ResourceId| id.0 as usize > count;
+    let mut dangles = false;
+    map_resources(document, &mut |id| {
+        dangles |= is_missing(id);
+        Some(id)
+    });
+    if dangles {
+        *document = map_resources(document, &mut |id| (!is_missing(id)).then_some(id));
+    }
+    ResourceId(Arc::make_mut(&mut document.resources).push(own))
+}
+
 /// 원본의 그림 목록 뒤에 더한 것들. 원본의 것을 바꾸거나 뺐으면 `None`이다. 본문의 컨트롤이 번호나 이름으로 가리키고 있어 뺄 수 없다.
 pub fn added_resources<'a>(original: &FromOne<Resource>, now: &'a FromOne<Resource>) -> Option<&'a [Resource]> {
     now.as_slice().strip_prefix(original.as_slice())
+}
+
+/// 그림을 가리키는 채우기와 글머리표의 수. 한글은 그림을 고르지 않은 그림 채우기도 0번을 가리키는 것으로 적는데, 거기에는 옮길 것이 없다.
+pub fn images_in_styles(styles: &Styles) -> usize {
+    let fills = styles.border_fills.as_slice().iter();
+    let fills = fills.filter_map(|own| Some(own.fill.image?.image));
+    let bullets = styles.bullets.as_slice().iter().filter_map(|own| own.image);
+    fills.chain(bullets).filter(|own| own.resource != ResourceId(0)).count()
 }
 
 /// 그림을 가리키는 채우기와 글머리표를 뺀 모양 표와, 뺀 수

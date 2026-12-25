@@ -50,8 +50,10 @@ pub fn write(
     if let Some(source) = source {
         return write_over(document, settled, source, inventory, false);
     }
-    let in_styles = |styles: &Styles| save::without_images(styles).1;
-    let (styled, placed) = (in_styles(&document.styles), save::resources_in_body(document));
+    let (styled, placed) = (
+        save::images_in_styles(&document.styles),
+        save::resources_in_body(document),
+    );
     let (portable, moved) = save::portable(document);
     let unused = save::unused_resources(document, moved);
     let mut document = portable;
@@ -243,9 +245,20 @@ fn write_over(
     };
     let known = source.resources.as_slice().len();
     let is_chart = |at: usize| charts.contains(&ResourceId((known + at + 1) as u32));
+    let referenced = if added.is_empty() {
+        HashSet::new()
+    } else {
+        let header = source
+            .package
+            .read_text(HEADER, &mut TEXT_LIMIT.clone())
+            .map_err(unreadable)?;
+        let bodies = source.sections.values().map(|own| own.text.as_str());
+        manifest::referenced(bodies.chain([header.as_str()]))
+    };
     let mut changed = manifest::add_resources(
         &source.package,
         &content,
+        &referenced,
         added,
         is_chart,
         &mut names,
@@ -334,10 +347,22 @@ fn write_over(
     if known_border.is_none() && uses_no_border {
         styles.to_mut().border_fills.push(BorderFill::default());
     }
-    let restyled = *styles != *source.styles || paths.len() != source.order.len();
+    let needed = if changed.is_empty() {
+        header::Unlisted::new()
+    } else {
+        let text = source
+            .package
+            .read_text(HEADER, &mut TEXT_LIMIT.clone())
+            .map_err(unreadable)?;
+        let header = parse(HEADER, &text, &mut elements).map_err(unreadable)?;
+        let written = changed.iter().filter_map(|(_, own)| str::from_utf8(own).ok());
+        let olds = source.sections.values().map(|own| own.text.as_str());
+        &header::unlisted(&header, written) - &header::unlisted(&header, olds)
+    };
+    let restyled = *styles != *source.styles || paths.len() != source.order.len() || !needed.is_empty();
     if restyled || tracking.has_added() {
         let mut header = match restyled {
-            true => source.header_with(&styles, paths.len(), &names, &mut report)?,
+            true => source.header_with(&styles, paths.len(), &names, &needed, &mut report)?,
             false => source.package.read_text(HEADER, &mut size).map_err(unreadable)?,
         };
         if tracking.has_added() {
@@ -439,11 +464,13 @@ impl Source {
         styles: &Styles,
         sections: usize,
         names: &ResourceNames,
+        needed: &header::Unlisted,
         report: &mut SaveReport,
     ) -> Result<String, WriteError> {
         let (mut size, mut elements) = (TEXT_LIMIT, ELEMENT_LIMIT);
         let original = self.package.read_text(HEADER, &mut size).map_err(unreadable)?;
-        let written = header::rewrite(&original, &self.styles, styles, names, &mut elements).map_err(unreadable)?;
+        let written =
+            header::rewrite(&original, &self.styles, styles, names, needed, &mut elements).map_err(unreadable)?;
         let read = header::read(&written, names, &mut elements).map_err(unreadable)?;
         let written = if sections == self.order.len() {
             written

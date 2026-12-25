@@ -133,13 +133,16 @@ pub fn write(old: Option<(&[u8], &Drawn<Picture>)>, new: &Drawn<Picture>, lost: 
     };
     let raw = old.map(|(raw, _)| raw);
     let old_front = old.map(|(_, was)| front(was));
-    let raw_front = raw.map(|raw| &raw[..raw.len().min(EFFECTS_AT)]);
+    let raw_front = old.map(|(raw, was)| {
+        let front = raw[..raw.len().min(EFFECTS_AT)].to_vec();
+        with_line(front, 0, (was.1, new.1))
+    });
     let read_front = |data: &[u8]| {
         let (_, line, id) = read(data);
         Some((head(data)?, line, id))
     };
     let mut out = patch::settled(
-        raw_front.zip(old_front.as_ref()),
+        raw_front.as_deref().zip(old_front.as_ref()),
         &front(new),
         head_bytes,
         read_front,
@@ -244,7 +247,18 @@ pub fn write_embedded(
         let (own, line, id) = read_embedded(data);
         Some((own?, line, id))
     };
-    patch::settled(old, new, bytes, read, lost)
+    let raw = old.map(|(raw, was)| with_line(raw.to_vec(), OLE_LINE_AT, (was.1, new.1)));
+    patch::settled(raw.as_deref().zip(old.map(|(_, was)| was)), new, bytes, read, lost)
+}
+
+/// `at`에 있는 테두리에서, 없던 것에 남아 있던 값을 치운 레코드
+fn with_line(mut raw: Vec<u8>, at: usize, (was, now): (Option<Line>, Option<Line>)) -> Vec<u8> {
+    let written = outline::border_bytes(was);
+    if let Some(own) = raw.get(at..at + written.len()) {
+        let own = outline::without_leftovers(own, was, now, &written);
+        raw[at..at + written.len()].copy_from_slice(&own);
+    }
+    raw
 }
 
 /// 0은 가리키는 것이 없다는 뜻이다. 자리가 없으면 `None`이다.

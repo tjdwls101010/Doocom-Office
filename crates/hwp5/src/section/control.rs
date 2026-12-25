@@ -310,8 +310,9 @@ impl Writing<'_, '_, '_> {
         let mut reversed = *name;
         reversed.reverse();
         let mut lost = vec![];
+        let raw = self.original.map(|own| frame::with_lengths(own.header(), frame));
         let header = patch::settled(
-            self.original.map(|own| own.header()).zip(old.as_ref()),
+            raw.as_deref().zip(old.as_ref()),
             &new,
             |(frame, id)| frame::write(frame, reversed, *id),
             |data| {

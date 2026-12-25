@@ -189,10 +189,12 @@ fn save::Inventory::add
 fn save::Inventory::add_framework
 fn save::Inventory::left_behind
 fn save::Inventory::without
+fn save::add_resource
 fn save::added_resources
 fn save::adopt
 fn save::control_place
 fn save::define
+fn save::images_in_styles
 fn save::is_idle_macro
 fn save::map_embedded
 fn save::place

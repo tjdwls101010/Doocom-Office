@@ -549,9 +549,12 @@ fn looks(shape: &Shape, id: u32, old: Option<(&Shape, &[u8])>, lost: &mut Vec<St
     let opaque = |line: Option<Line>| line.map(|line| Line { alpha: 0, ..line });
     let line = opaque(shape.line);
     let was = old.map(|(was, _)| opaque(was.line));
-    let raw_line = old.map(|(_, raw)| &raw[..outline::LINE_LENGTH.min(raw.len())]);
+    let raw_line = old.zip(was).map(|((_, raw), was)| {
+        let raw = &raw[..outline::LINE_LENGTH.min(raw.len())];
+        outline::without_leftovers(raw, was, line, &outline::line_bytes(was))
+    });
     let mut out = patch::settled(
-        raw_line.zip(was.as_ref()),
+        raw_line.as_deref().zip(was.as_ref()),
         &line,
         |line| outline::line_bytes(*line),
         |data| Some(outline::line(data)),

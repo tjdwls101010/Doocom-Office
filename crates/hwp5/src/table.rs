@@ -106,12 +106,20 @@ pub fn read_record(data: &[u8], cells: Vec<Cell>) -> Option<Table> {
 pub fn rewrite(old: Option<(&[u8], &Table)>, new: &Table, lost: &mut Vec<String>) -> Vec<u8> {
     let after = write(new);
     let Some((raw, was)) = old else { return after };
+    // 라벨 용지는 이 레코드에 없다. 다르다고 보면 고친 레코드를 버리고 모르는 비트를 잃는다.
+    let read_record = |data: &[u8]| {
+        let own = read_record(data, new.cells.clone())?;
+        Some(Table {
+            label: new.label,
+            ..own
+        })
+    };
     if raw.len() < COUNTS_AT || write(was)[COUNTS_AT..] == after[COUNTS_AT..] {
-        let read = |data: &[u8]| read_record(data, new.cells.clone());
+        let read = |data: &[u8]| read_record(data);
         return patch::settled(Some((raw, was)), new, write, read, lost);
     }
     let head = |table: &Table| write(table)[..COUNTS_AT].to_vec();
-    let read = |data: &[u8]| read_record(&[data, &after[COUNTS_AT..]].concat(), new.cells.clone());
+    let read = |data: &[u8]| read_record(&[data, &after[COUNTS_AT..]].concat());
     let mut out = patch::settled(Some((&raw[..COUNTS_AT], was)), new, head, read, lost);
     out.extend(&after[COUNTS_AT..]);
     out

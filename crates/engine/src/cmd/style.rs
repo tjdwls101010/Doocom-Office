@@ -48,21 +48,28 @@ impl Command for Apply {
     const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3", "style": "제목"}"#;
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
-        let id = find(&context.draft.document.styles, &self.style)?;
-        let style = context.draft.document.styles.named[id.0 as usize].clone();
+        let styles = &context.draft.document.styles;
+        let id = find(styles, &self.style)?;
+        let style = styles.named[id.0 as usize].clone();
+        // 스타일이 없는 모양을 가리키면 그 모양은 지금 것을 둔다. 그대로 입히면 본문까지 없는 것을 가리킨다.
+        let para = styles.para_shape(style.para_shape).map(|_| style.para_shape);
+        let char = styles.char_shape(style.char_shape).map(|_| style.char_shape);
         let parts = context.span(&self.from, &self.to, false)?;
         for part in &parts {
             let whole = context.whole(&part.path);
             context.draft.format(&part.path, |own| match style.kind {
                 StyleKind::Paragraph => {
-                    (own.para_shape, own.style) = (style.para_shape, id);
-                    own.set_shape(whole.map_or(0..0, |part| part.range), style.char_shape);
-                    own.set_end_shape(style.char_shape);
+                    (own.para_shape, own.style) = (para.unwrap_or(own.para_shape), id);
+                    if let Some(char) = char {
+                        own.set_shape(whole.map_or(0..0, |part| part.range), char);
+                        own.set_end_shape(char);
+                    }
                 }
                 StyleKind::Character => {
-                    own.set_shape(part.range.clone(), style.char_shape);
+                    let Some(char) = char else { return };
+                    own.set_shape(part.range.clone(), char);
                     if part.to_end {
-                        own.set_end_shape(style.char_shape);
+                        own.set_end_shape(char);
                     }
                 }
             });

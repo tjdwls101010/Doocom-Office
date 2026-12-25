@@ -10,7 +10,7 @@ pub use border_fill::{
     LINE_KINDS, ResourceNames, alpha, border, fill, image, width_text, write_border, write_fill, write_image,
 };
 pub use list::NUMBER_KINDS;
-pub use rewrite::rewrite;
+pub use rewrite::{Unlisted, rewrite, unlisted};
 
 use crate::{
     ReadError,

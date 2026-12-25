@@ -833,14 +833,16 @@ fn 폭_없는_표시에만_걸린_글자_모양은_적지_않는다() {
 }
 
 #[test]
-fn 문단_끝까지_덮은_영역은_글을_더해도_끝까지_덮는다() {
-    // 끝 위치가 글자 수와 같으면 문단 끝 표시까지 덮은 것이다.
-    let opened = open(&[marked(&ended("가나"), 0, &[[1, 3, PEN]])]);
-    let mut document = opened.document.clone();
-    let end = paragraph(&document, 0).len();
-    insert(&mut document, 0, end, "다");
-    let (saved, _) = save(&opened, &document, &SettledLayout::default());
-    assert_eq!(section_of(&saved), marked(&ended("가나다"), 0, &[[1, 4, PEN]]));
+fn 문단_끝까지_덮은_영역은_뒤에_더한_글을_덮지_않는다() {
+    // 끝 위치가 글자 수와 같으면 문단 끝 표시까지 덮은 것이다. 더한 글은 화면에서 영역 밖이므로 다시 열어도 밖이어야 한다.
+    for own in [PEN, 0x0100_0001] {
+        let opened = open(&[marked(&ended("가나"), 0, &[[1, 3, own]])]);
+        let mut document = opened.document.clone();
+        let end = paragraph(&document, 0).len();
+        insert(&mut document, 0, end, "다");
+        let (saved, _) = save(&opened, &document, &SettledLayout::default());
+        assert_eq!(section_of(&saved), marked(&ended("가나다"), 0, &[[1, 2, own]]));
+    }
 }
 
 #[test]

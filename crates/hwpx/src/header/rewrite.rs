@@ -30,6 +30,46 @@ const TABLES: [&str; 8] = [
     "styles",
 ];
 
+/// 모양 표와 그 항목의 이름, 그리고 항목을 번호로 가리키는 속성들
+const REFERENCES: [(&str, &str, &[&str]); 5] = [
+    ("borderFills", "borderFill", &["borderFillIDRef"]),
+    ("charProperties", "charPr", &["charPrIDRef"]),
+    ("tabProperties", "tabPr", &["tabPrIDRef"]),
+    ("paraProperties", "paraPr", &["paraPrIDRef"]),
+    ("styles", "style", &["styleIDRef", "nextStyleIDRef", "charStyleIDRef"]),
+];
+
+/// 모양 표의 이름과 번호
+pub type Unlisted = HashSet<(&'static str, usize)>;
+
+/// `texts`가 가리키는데 `header`에는 없는 항목들. 번호를 건너뛴 파일을 읽으면 그 자리를 빈 값으로 채우므로, 명령이 그 자리를 골라 쓰면 파일에 없는 항목을 가리키게 된다.
+pub fn unlisted<'a>(header: &Element, texts: impl IntoIterator<Item = &'a str>) -> Unlisted {
+    let lists = header.child("refList");
+    let tables = REFERENCES.map(|(container, item, names)| {
+        let own = lists.and_then(|lists| lists.child(container));
+        let items = own
+            .into_iter()
+            .flat_map(Element::elements)
+            .filter(|own| own.name == item);
+        let ids = items
+            .enumerate()
+            .map(|(at, own)| own.attribute("id").and_then(|id| id.parse().ok()).unwrap_or(at));
+        (container, ids.collect::<HashSet<usize>>(), names)
+    });
+    let mut out = Unlisted::new();
+    for text in texts {
+        for (container, ids, names) in &tables {
+            for name in *names {
+                let name = format!(" {name}=\"");
+                let used = text.split(&name).skip(1);
+                let used = used.filter_map(|rest| rest.split('"').next()?.parse().ok());
+                out.extend(used.filter(|id| !ids.contains(id)).map(|id| (*container, id)));
+            }
+        }
+    }
+    out
+}
+
 /// 원본의 한 자리를 새 글로 바꾼다. 빈 자리면 끼워 넣는 것이다.
 type Edits = Vec<(Range<usize>, String)>;
 
@@ -41,13 +81,40 @@ struct Table<'a, T> {
     old: Vec<(usize, &'a T)>,
     new: Vec<(usize, &'a T)>,
     write: &'a dyn Fn(&mut Writer, usize, &T),
+    /// 바뀌지 않았어도 적어야 하는, 파일에 없던 번호들
+    needed: HashSet<usize>,
 }
 
+/// `needed`는 본문이 새로 가리키는, 파일에 없던 항목들이다.
 pub fn rewrite(
     text: &str,
     old: &Styles,
     new: &Styles,
     names: &ResourceNames,
+    needed: &Unlisted,
+    limit: &mut usize,
+) -> Result<String, ReadError> {
+    let unlisted =
+        |text: &str| Ok::<_, ReadError>(unlisted(&parse("header.xml", text, &mut usize::MAX.clone())?, [text]));
+    let before = unlisted(text)?;
+    let mut needed = needed.clone();
+    // 새로 적은 모양이 다시 없던 항목을 가리킬 수 있다. 스타일이 문단 모양을, 문단 모양이 탭과 테두리를 가리킨다.
+    loop {
+        let out = rewrite_once(text, old, new, names, &needed, limit)?;
+        let more = &(&unlisted(&out)? - &before) - &needed;
+        if more.is_empty() {
+            return Ok(out);
+        }
+        needed.extend(more);
+    }
+}
+
+fn rewrite_once(
+    text: &str,
+    old: &Styles,
+    new: &Styles,
+    names: &ResourceNames,
+    needed: &Unlisted,
     limit: &mut usize,
 ) -> Result<String, ReadError> {
     // 고치지 않은 항목이 달라 보이지 않게 둘 다 바꾼다.
@@ -66,6 +133,11 @@ pub fn rewrite(
                 old: $entries(&old.$field),
                 new: $entries(&new.$field),
                 write: &$write,
+                needed: needed
+                    .iter()
+                    .filter(|(own, _)| *own == $container)
+                    .map(|(_, id)| *id)
+                    .collect(),
             };
             match lists.child($container) {
                 Some(container) => table.edit(text, container, &mut edits)?,
@@ -155,6 +227,7 @@ fn fonts(text: &str, lists: &Element, old: &Styles, new: &Styles, edits: &mut Ed
             old: all(&old.fonts.0[slot]),
             new: all(&new.fonts.0[slot]),
             write: &char_shape::write_font,
+            needed: HashSet::new(),
         };
         let own = holder.and_then(|holder| {
             let mut tables = holder.elements();
@@ -216,7 +289,7 @@ impl<T: PartialEq> Table<'_, T> {
     }
 
     fn edit(&self, text: &str, container: &Element, edits: &mut Edits) -> Result<(), ReadError> {
-        if self.old == self.new {
+        if self.old == self.new && self.needed.is_empty() {
             return Ok(());
         }
         let find = |table: &[(usize, &T)], id: usize| table.iter().position(|(known, _)| *known == id);
@@ -236,8 +309,8 @@ impl<T: PartialEq> Table<'_, T> {
         }
         let mut added = String::new();
         for (id, value) in &self.new {
-            // 번호를 건너뛴 자리를 채운 빈 값은 고쳤을 때만 쓴다.
-            let same = find(&self.old, *id).is_some_and(|at| self.old[at].1 == *value);
+            // 번호를 건너뛴 자리를 채운 빈 값은 고쳤거나 쓰일 때만 적는다.
+            let same = !self.needed.contains(id) && find(&self.old, *id).is_some_and(|at| self.old[at].1 == *value);
             if !seen.contains(id) && !same {
                 seen.insert(*id);
                 added.push_str(&self.text_of(*id, value));

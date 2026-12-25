@@ -239,12 +239,14 @@ pub fn label_bytes(label: &Label) -> Vec<u8> {
     root(LABEL, Value::Set(own))
 }
 
-/// 아는 것도 없고 내용도 없는가. 한글은 하이퍼링크를 지운 개체에 빈 묶음을 남긴다.
+/// 아는 것도 없고 내용도 없는가. 한글은 하이퍼링크를 지운 개체에 빈 묶음을, 이름이 없는 누름틀에 빈 이름을 남긴다.
 pub fn is_empty(data: &[u8]) -> bool {
     fn hollow(own: &Set) -> bool {
-        own.items
-            .iter()
-            .all(|(_, value)| matches!(value, Value::Set(own) if hollow(own)))
+        own.items.iter().all(|(_, value)| match value {
+            Value::Set(own) => hollow(own),
+            Value::Text(own) => own.is_empty(),
+            _ => false,
+        })
     }
     read(data).is_some_and(|(own, _)| hollow(&own))
 }

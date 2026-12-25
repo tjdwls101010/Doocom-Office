@@ -5,15 +5,19 @@ use crate::{
     shape,
     shell::{Pairs, Shell, named},
     sub_list::TextFrame,
-    xml::{Attributes, Element, wrapped},
+    xml::{Attributes, Element, with_attribute, wrapped},
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     frame::{Align, Area, Caption, CaptionSide, Extent, Frame, Position, TextFlow, TextWrap},
     number::NumberKind,
-    paragraph::ListRole,
+    paragraph::{Control, ListRole},
     table::Sides,
 };
+use std::ops::Range;
+
+/// 크기를 길이로 적었다는 이름
+const LENGTH: &str = "ABSOLUTE";
 
 /// 없는 이름(`ABSOLUTE`와, 다른 프로그램이 적은 `AT_LEAST`)이면 크기를 길이로 적은 것이다.
 const AREAS: &Names<Area> = &[
@@ -74,14 +78,29 @@ const CAPTION_SIDES: &Names<CaptionSide> = &[
     ("BOTTOM", CaptionSide::Bottom),
 ];
 
+/// 너비와 높이의 기준이 모두 종이인가. 이런 개체를 글자처럼 취급하면 크기를 길이로 적은 것이다. HWP에서 기준을 비운 개체와 같다(`issue8733/original`의 표 13개가 두 형식에서 그렇다).
+fn is_on_paper(size: &Element) -> bool {
+    let paper = |base: &str| value(AREAS, size, base) == Some(Area::Paper);
+    paper("widthRelTo") && paper("heightRelTo")
+}
+
+/// 글자처럼 취급하던 개체를 떼어 놓으면, 길이로 읽은 크기가 종이의 비율이 되지 않게 고쳐 적을 자리와 새 태그. `xml`은 `raw`를 읽은 글이다.
+pub fn length_edit(raw: &Element, xml: &str, now: &Control) -> Option<(Range<usize>, String)> {
+    let size = raw.child("sz")?;
+    let was_character = raw.child("pos").is_some_and(|place| place.flag("treatAsChar"));
+    let is_character = now.frame.as_deref()?.as_character;
+    (was_character && !is_character && is_on_paper(size)).then(|| {
+        let tag = with_attribute(&xml[size.open.clone()], "widthRelTo", LENGTH);
+        (size.open.clone(), with_attribute(&tag, "heightRelTo", LENGTH))
+    })
+}
+
 /// 개체 요소. 크기가 없으면 `None`이다. 묶음 안의 개체가 그렇다.
 pub fn read(element: &Element) -> Option<Frame> {
     let size = element.child("sz")?;
     let place = element.child("pos");
     let flag = |name: &str| place.is_some_and(|place| place.flag(name));
-    // 너비와 높이의 기준이 모두 종이인, 글자처럼 취급한 개체는 크기를 길이로 적은 것이다. HWP에서 기준을 비운 개체와 같다(`issue8733/original`의 표 13개가 두 형식에서 그렇다).
-    let paper = |base: &str| value(AREAS, size, base) == Some(Area::Paper);
-    let plain = flag("treatAsChar") && paper("widthRelTo") && paper("heightRelTo");
+    let plain = flag("treatAsChar") && is_on_paper(size);
     let extent = |areas: &Names<Area>, length: &str, base: &str| match value(areas, size, base).filter(|_| !plain) {
         Some(area) => Extent::Share {
             area,
@@ -161,8 +180,8 @@ pub fn attributes(frame: Option<&Frame>, id: u32, usual: &'static str) -> Pairs 
 /// 크기, 자리, 바깥 여백, 설명문의 요소
 pub fn write_place(shell: &mut Shell, frame: &Frame) {
     let extent = |extent: Extent, areas: &Names<Area>| match extent {
-        Extent::Length(length) => (wrapped(length), "ABSOLUTE"),
-        Extent::Share { area, share } => (wrapped(HwpUnit(share)), named(areas, &area, "ABSOLUTE")),
+        Extent::Length(length) => (wrapped(length), LENGTH),
+        Extent::Share { area, share } => (wrapped(HwpUnit(share)), named(areas, &area, LENGTH)),
     };
     let (width, width_base) = extent(frame.width, AREAS);
     let (height, height_base) = extent(frame.height, HEIGHT_AREAS);

@@ -140,6 +140,7 @@ impl Ranges {
         let mut found = Spans::default();
         let mut open: Vec<(Option<SourceToken>, Tag, usize)> = vec![];
         for (index, own) in marks.iter().enumerate() {
+            let length = paragraphs[index].len();
             let mut out = vec![];
             let mut put = |own: Tag, start: usize, end: Option<usize>| {
                 out.extend(own.tag.map(|tag| Span {
@@ -159,7 +160,10 @@ impl Ranges {
                     }
                     (false, Some(known)) => {
                         let (_, tag, start) = open.remove(known);
-                        put(tag, start, (!tag.covers_end).then_some(*at));
+                        // 문단 끝까지 덮던 영역도 뒤에 글이 이어 붙으면 여기서 끝난다. 끝까지 덮으면 다시 열었을 때 뒤의 글까지 형광펜이 칠해지거나 넣고 지운 글이 된다. 뒤에 폭 없는 표시만 있으면 아직 문단의 끝이다.
+                        let is_last = length - at == own.len() - nth;
+                        let to_end = tag.covers_end && is_last;
+                        put(tag, start, (!to_end).then_some(*at));
                     }
                     (true, Some(_)) | (false, None) => found.broken.push(index),
                 }

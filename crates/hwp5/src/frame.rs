@@ -196,6 +196,20 @@ pub fn write(frame: &Frame, name: [u8; 4], id: u32) -> Vec<u8> {
     out
 }
 
+/// 원본의 머리(`raw`)에서, 글자처럼 취급하던 개체를 떼어 놓을 때 비어 있던 크기의 기준을 길이라고 적은 것. 그대로 두면 같은 수가 종이의 비율이 된다.
+pub fn with_lengths(raw: &[u8], now: &Frame) -> Vec<u8> {
+    let mut out = raw.to_vec();
+    let Some(attributes) = u32_at(raw, ATTRIBUTES_AT) else {
+        return out;
+    };
+    let is_empty = WIDTH_AREA.of(attributes) == 0 && HEIGHT_AREA.of(attributes) == 0;
+    if AS_CHARACTER.is_set(attributes) && !now.as_character && is_empty {
+        let attributes = attributes | WIDTH_AREA.put(WIDTH_IS_LENGTH) | HEIGHT_AREA.put(HEIGHT_IS_LENGTH);
+        set(&mut out, ATTRIBUTES_AT, &attributes.to_le_bytes());
+    }
+    out
+}
+
 fn description(data: &[u8]) -> String {
     let count = usize::from(u16_at(data, DESCRIPTION_AT).unwrap_or(0));
     let text = data.get(LENGTH..LENGTH + count * 2).unwrap_or_default();

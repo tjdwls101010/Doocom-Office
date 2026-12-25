@@ -283,8 +283,22 @@ pub fn write(new: &Definition, original: Option<&Original>, lost: &mut Vec<Strin
         (own.outline, setup)
     };
     let old_head = old.map(head);
+    let mut raw_header = original.map(|own| own.header.to_vec());
+    // 직접 정했다는 갈래와 번호는 둘이 함께 있어야 뜻이 있다. 하나만 남아 있던 것은 시작 쪽을 바꿀 때 치운다.
+    let start = |own: &Definition| (own.setup.starts_on, own.setup.start_numbers.page);
+    if let (Some(raw), Some(was)) = (&mut raw_header, old)
+        && was.setup.start_numbers.page.is_none()
+        && start(was) != start(new)
+        && raw.len() >= PAGE_NUMBER_AT + 2
+    {
+        set(raw, PAGE_NUMBER_AT, &[0; 2]);
+        if let Some(attributes) = u32_at(raw, ATTRIBUTES_AT).filter(|own| STARTS_ON.of(*own) == OWN_NUMBER) {
+            let attributes = attributes & !STARTS_ON.put(OWN_NUMBER);
+            set(raw, ATTRIBUTES_AT, &attributes.to_le_bytes());
+        }
+    }
     let header = patch::settled(
-        original.map(|own| own.header).zip(old_head.as_ref()),
+        raw_header.as_deref().zip(old_head.as_ref()),
         &head(new),
         definition_bytes,
         |data| Some(read_definition(data)),
@@ -304,8 +318,17 @@ pub fn write(new: &Definition, original: Option<&Original>, lost: &mut Vec<Strin
     for (index, own) in notes(new).iter().enumerate() {
         let endnotes = index == 1;
         let old = old.map(|old| notes(old)[index]);
+        // 선이 없을 때 남아 있는 굵기와 색은 뜻이 없다. 선을 그으면 덮는다.
+        let mut raw = raw(original, FOOTNOTE_SHAPE, index).map(<[u8]>::to_vec);
+        if let (Some(raw), Some(NoteShape { line: None, .. }), Some(_)) = (&mut raw, old, own.line) {
+            let bare = docinfo::line_bytes(None);
+            raw.iter_mut()
+                .skip(LINE_AT)
+                .zip(bare)
+                .for_each(|(own, bare)| *own = bare);
+        }
         let data = patch::settled(
-            raw(original, FOOTNOTE_SHAPE, index).zip(old.as_ref()),
+            raw.as_deref().zip(old.as_ref()),
             own,
             |own| note_bytes(own, endnotes),
             |data| Some(note(data, endnotes)),
