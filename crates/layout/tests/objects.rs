@@ -9,7 +9,7 @@ use doocom_geom::unit::HwpUnit;
 use doocom_layout::{Layouter, Pages, Spot};
 use doocom_model::{
     columns::{ColumnKind, ColumnWidths, Columns},
-    document::Document,
+    document::{Document, PageSetup},
     frame::{Align, Area, Caption, CaptionSide, Extent, Frame, Position as Place, TextWrap},
     object::{Object, Shape, TextBox},
     paragraph::{Control, ControlKind, Inline, List, ListRole, NoteKind, Paragraph, Setting},
@@ -1160,6 +1160,51 @@ fn 앞의_글이_늘어_문단이_넘어가면_고정된_그림도_따라간다(
     assert_eq!(body(&pages)[1], [(4, 0, 1000)]);
 }
 
+/// 글의 `offset`번째 자리에 고정된 그림이 든 문단
+fn holding_at(sample: Sample, words: &str, offset: usize, own: Control) -> Sample {
+    sample.paragraph_with(words, vec![], |paragraph| {
+        paragraph.insert_inline(offset, Inline::Control(Arc::new(own)), None);
+    })
+}
+
+#[test]
+fn 문단의_가운데에_달린_고정된_그림도_제_줄이_넘어간_뒤에_그_쪽에_남는다() {
+    // 그림이 없으면 둘째 문단의 셋째 줄이 첫 쪽의 마지막 줄(8000)이므로, 거기 달린 그림은 첫 쪽의 것이다. 그림이 맨 위의 3000을 막아 첫 쪽에는 네 줄만 남고, 문단은 첫 쪽에서 시작한 채 그림이 달린 줄만 넘어간다.
+    let sample = holding_at(Sample::new().paragraph(&hangul(30)), &hangul(50), 25, pinned(0, 3000));
+    let pages = sample.layout();
+    let expected: [&[(usize, usize, i32)]; 2] = [
+        &[(0, 0, 3000), (0, 10, 4600), (0, 20, 6200), (1, 0, 7800)],
+        // 그림의 글자는 폭이 없어 셋째 줄에 열한 자리가 있다.
+        &[(1, 10, 0), (1, 20, 1600), (1, 31, 3200), (1, 41, 4800)],
+    ];
+    assert_eq!(body(&pages), expected);
+    assert_eq!(objects_a_page(&pages), [1, 0]);
+    assert_eq!(reopened(&sample, &sample.document, &pages), (body(&pages), vec![1, 0]));
+}
+
+#[test]
+fn 고정된_그림은_어느_줄에_달려도_제_쪽에_한_번_놓이고_글을_덮지_않는다() {
+    // 한 쪽에 여섯 줄이 들어간다. 그림이 없을 때 달린 줄이 놓이는 쪽이 그림의 쪽이다.
+    for line in 0..9 {
+        for (down, height) in [(0, 1000), (0, 5000), (0, 9000), (3000, 3000), (6000, 4000)] {
+            let sample = holding_at(Sample::new(), &hangul(90), line * 10 + 5, pinned(down, height));
+            let pages = sample.layout();
+            let case = format!("{line}번째 줄, 위치 {down}, 높이 {height}: {:?}", body(&pages));
+            let mut objects = vec![0; pages.iter().len()];
+            objects[line / 6] = 1;
+            assert_eq!(objects_a_page(&pages), objects, "{case}");
+            let covered = |own: &&(usize, usize, i32)| own.2 < down + height && own.2 + 1000 > down;
+            assert_eq!(body(&pages)[line / 6].iter().find(covered), None, "{case}");
+            assert_eq!(body(&pages).concat().len(), 9, "{case}");
+            assert_eq!(
+                reopened(&sample, &sample.document, &pages),
+                (body(&pages), objects),
+                "{case}"
+            );
+        }
+    }
+}
+
 #[test]
 fn 수식은_빈칸을_줄여서_끼워_넣지_않는다() {
     // 4000 + 500 + 3000 + 500 뒤에 폭 2100이 오면 10100이라 100이 넘친다. 빈칸을 절반까지 줄이면 들어간다. 한글은 그림은 넣고 수식은 다음 줄로 보낸다.
@@ -1438,4 +1483,110 @@ fn 칸_안의_나뉜_표가_막은_곳에_적힌_빈_줄도_표의_나머지_밑
     let mut tops: Vec<_> = own.map(|line| last.top_of(line) as i32 - 2000).collect();
     tops.sort_unstable();
     assert_eq!((pages.iter().len(), tops), (2, vec![0, 1000, 2600]));
+}
+
+/// 한컴 뷰어에서 확인했다. 본문이 한 줄도 남지 않은 쪽에서 두 단을 시작하면 다음 쪽의 첫 단부터 채우고, 한 줄이 남았으면 두 단에 한 줄씩 놓고 넘어간다.
+#[test]
+fn 쪽_끝에서_시작한_다단은_들어갈_자리가_없으면_다음_쪽에서_시작한다() {
+    let columns = Columns {
+        count: 2,
+        widths: ColumnWidths::Equal { gap: HwpUnit(1000) },
+        ..Columns::default()
+    };
+    let setting = Control {
+        setting: Some(Setting::Columns(columns)),
+        ..control(ControlKind::Columns)
+    };
+    // 여섯 줄이 9000까지 찬다. 간격이 0이면 한 줄(10000까지)이 들어가고, 500이면 들어가지 않는다.
+    for (gap, expected) in [(0, vec![vec![1000, 6500], vec![1000]]), (500, vec![vec![], vec![1000]])] {
+        let mut sample = (0..6).fold(Sample::new(), |sample, _| sample.paragraph("글"));
+        sample = holding(sample, &hangul(20), setting.clone());
+        Arc::make_mut(&mut sample.document.sections[0]).setup.column_gap = HwpUnit(gap);
+        let pages = sample.layout();
+        let lefts = |page: &Arc<doocom_layout::Page>| {
+            let own = page.lines().iter().filter(|line| line.path.index() == 6);
+            let bottom = |line: &doocom_layout::PageLine| page.top_of(line) as i32 + line.line.text_height.0;
+            assert!(own.clone().all(|line| bottom(line) <= 12_000), "본문 밖에 놓였다");
+            own.map(|line| page.frames()[line.frame].left.0)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let lefts: Vec<Vec<i32>> = pages.iter().map(|page| lefts(page).into_iter().collect()).collect();
+        assert_eq!(lefts, expected, "{gap}");
+    }
+}
+
+/// 한컴 뷰어에서 확인했다. 쪽을 다 막는 그림은 그 쪽에 남고 제 문단의 글은 다음 쪽에서 시작한다.
+#[test]
+fn 쪽을_다_막은_그림은_남고_제_글만_다음_쪽으로_간다() {
+    let pages = holding(Sample::new(), &hangul(15), pinned(0, 10_000))
+        .paragraph("뒤")
+        .layout();
+    let expected: [&[(usize, usize, i32)]; 2] = [&[], &[(0, 0, 0), (0, 11, 1600), (1, 0, 3200)]];
+    assert_eq!(body(&pages), expected);
+    assert_eq!(objects_a_page(&pages), [1, 0]);
+}
+
+#[test]
+fn 세로_가운데나_아래로_맞춘_칸은_빈_곳을_눌러도_그_칸이다() {
+    for alignment in [CellAlignment::Top, CellAlignment::Center, CellAlignment::Bottom] {
+        let mut own = table(&[&["가"]], TableBreak::None, false);
+        let cell = &mut own.table.as_mut().unwrap().cells[0];
+        (cell.height, cell.vertical_alignment) = (HwpUnit(6000), alignment);
+        let pages = holding(Sample::new(), "뒤의 글", own).layout();
+        let page = pages.iter().next().unwrap();
+        let area = page.objects()[0].area;
+        let middle = f64::from(area.left.0 + area.width.0 / 2);
+        for down in [100, 3000, area.height.0 - 100] {
+            let spot = pages.hit(0, middle, f64::from(area.top.0 + down)).unwrap();
+            assert!(!spot.position.path.is_body(), "{alignment:?} {down}: {spot:?}");
+        }
+    }
+}
+
+#[test]
+fn 쪽의_비율로_적은_개체는_용지를_바꾸면_다시_잰다() {
+    let mut own = picture(3000, 0, TextWrap::TopAndBottom);
+    own.frame.as_mut().unwrap().height = Extent::Share {
+        area: Area::Paper,
+        share: 5000,
+    };
+    let mut sample = holding(Sample::new(), "글", own);
+    let mut layouter = sample.layouter();
+    let height = |pages: &Pages| pages.iter().next().unwrap().objects()[0].area.height.0;
+    assert_eq!(height(&layouter.layout(&sample.document, None)), 7000);
+    Arc::make_mut(&mut sample.document.sections[0]).page.height = HwpUnit(24_000);
+    assert_eq!(height(&layouter.layout(&sample.document, None)), 12_000);
+}
+
+#[test]
+fn 용지의_크기가_0이면_가장_흔한_용지에_놓는다() {
+    let mut sample = Sample::new().paragraph("글");
+    Arc::make_mut(&mut sample.document.sections[0]).page = PageSetup::default();
+    let pages = sample.layout();
+    let page = pages.iter().next().unwrap();
+    assert_eq!(
+        (page.setup().width, page.setup().height),
+        (PageSetup::A4.width, PageSetup::A4.height)
+    );
+    assert_eq!(page.lines().len(), 1);
+    // 한 방향만 이상하면 그 방향만 바꾼다.
+    let mut sample = Sample::new().paragraph("글");
+    Arc::make_mut(&mut sample.document.sections[0]).page.height = HwpUnit(0);
+    let pages = sample.layout();
+    let page = pages.iter().next().unwrap();
+    assert_eq!(
+        (page.setup().width, page.setup().height),
+        (HwpUnit(12_000), PageSetup::A4.height)
+    );
+}
+
+/// 본문이 표의 조각만큼 얇은 깨진 파일이다. 놓지 못한 나머지를 버리더라도 끝나야 한다.
+#[test]
+fn 본문이_아주_얇아도_표를_끝없이_나누지_않는다() {
+    let mut own = table(&[&["가"]], TableBreak::InsideCells, false);
+    own.table.as_mut().unwrap().cells[0].height = HwpUnit(100_000_000);
+    let mut sample = holding(Sample::new(), "", own);
+    let page = &mut Arc::make_mut(&mut sample.document.sections[0]).page;
+    page.height = HwpUnit(4000 + 2835);
+    assert!(sample.layout().iter().count() < 40_000);
 }

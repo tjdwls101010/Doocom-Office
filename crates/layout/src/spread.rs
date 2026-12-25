@@ -50,6 +50,8 @@ pub(crate) struct Spread<'a> {
     apart: HashMap<(usize, u32), Arc<Block>>,
     /// 세로로 쓰는 틀
     vertical: Vec<(usize, TextDirection)>,
+    /// 글이 놓이는 네모보다 넓은 틀의, 칸이나 글상자의 네모
+    reach: Vec<(usize, Frame)>,
 }
 
 impl<'a> Spread<'a> {
@@ -75,6 +77,7 @@ impl<'a> Spread<'a> {
             is_apart: false,
             apart: HashMap::new(),
             vertical: vec![],
+            reach: vec![],
         }
     }
 
@@ -157,7 +160,7 @@ impl<'a> Spread<'a> {
             self.styles,
             &self.layouter.measure,
         )
-        .with_vertical(std::mem::take(&mut self.vertical))
+        .with_frames_of_text(std::mem::take(&mut self.vertical), std::mem::take(&mut self.reach))
     }
 
     /// 단 하나의 본문을 펼친다. 단의 틀을 돌려준다.
@@ -224,6 +227,7 @@ impl<'a> Spread<'a> {
         self.frames.clear();
         self.objects.clear();
         self.vertical.clear();
+        self.reach.clear();
         let mut out = vec![];
         for own in std::mem::take(&mut self.lines) {
             let controls = controls_in(&own.paragraph, own.line.start, own.end, own.first, own.last);
@@ -585,6 +589,7 @@ impl<'a> Spread<'a> {
                         }
                     };
                     let pieces = grows(cell).then(|| part.pieces.clone());
+                    self.reach.push((self.frames.len(), area));
                     self.inside(
                         &owner,
                         part.cell,
@@ -603,6 +608,10 @@ impl<'a> Spread<'a> {
                         self.vertical.push((self.frames.len(), room.direction));
                     }
                     let room = room.aligned(block.height);
+                    // 묶음에는 글상자가 여럿일 수 있다. 묶음의 네모를 저마다의 것으로 보면 마지막 것만 눌린다.
+                    if texts.len() == 1 {
+                        self.reach.push((self.frames.len(), area));
+                    }
                     let frame = Frame {
                         left: left + room.left,
                         top: top + room.top,

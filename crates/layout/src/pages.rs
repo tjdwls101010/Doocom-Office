@@ -42,6 +42,8 @@ pub struct Page {
     ///
     /// 성진: 커서와 고른 자리는 눕힌 좌표 그대로여서 글과 맞지 않는다. 세로로 쓴 글을 화면에서 고치게 되면 함께 돌린다.
     vertical: Vec<(usize, TextDirection)>,
+    /// 글이 놓이는 네모보다 넓은 틀과, 누르면 그 틀의 글이 받는 네모: 칸과 글상자의 바깥 끝까지
+    reach: Vec<(usize, Frame)>,
     /// 쪽의 배경과 테두리
     ground: Vec<Mark>,
     running: Vec<Arc<Page>>,
@@ -308,6 +310,7 @@ impl Page {
             lines,
             objects,
             vertical: vec![],
+            reach: vec![],
             ground: vec![],
             running: vec![],
             overlays: vec![],
@@ -328,8 +331,12 @@ impl Page {
         span.is_some_and(|(first, last)| self.lines[first].path <= *path && *path <= self.lines[last].path)
     }
 
-    pub(crate) fn with_vertical(mut self, vertical: Vec<(usize, TextDirection)>) -> Self {
-        self.vertical = vertical;
+    pub(crate) fn with_frames_of_text(
+        mut self,
+        vertical: Vec<(usize, TextDirection)>,
+        reach: Vec<(usize, Frame)>,
+    ) -> Self {
+        (self.vertical, self.reach) = (vertical, reach);
         self
     }
 
@@ -717,7 +724,7 @@ impl Page {
         self.frames.get(line.frame).copied().unwrap_or_default()
     }
 
-    /// 좌표를 품은 틀 가운데 가장 안쪽 것. 어느 틀에도 들지 않으면 가장 가까운 것이다. 글이 없는 틀은 고르지 않는다.
+    /// 좌표를 품은 틀 가운데 가장 안쪽 것. 어느 틀에도 들지 않으면 가장 가까운 것이다. 글이 없는 틀은 고르지 않는다. 칸은 글의 위아래에 남은 자리와 안 여백까지 그 칸이다.
     fn frame_at(&self, x: f64, y: f64) -> Option<usize> {
         let away = |frame: &Frame| {
             let outside = |at: f64, start: HwpUnit, size: HwpUnit| {
@@ -726,10 +733,15 @@ impl Page {
             };
             outside(x, frame.left, frame.width).hypot(outside(y, frame.top, frame.height))
         };
+        // 넓힌 네모는 그 안을 눌렀을 때만 쓴다. 밖에서 재면 쪽의 맨 위에 있는 표가 쪽 여백을 누른 것까지 받는다.
+        let far = |index: usize| {
+            let inside = self.reach.iter().any(|(own, area)| *own == index && away(area) == 0.0);
+            if inside { 0.0 } else { away(&self.frames[index]) }
+        };
         let holds_text = |index: &usize| self.lines.iter().any(|line| line.frame == *index);
         let with_text = (0..self.frames.len()).filter(holds_text);
         // 거리가 같으면 뒤의 것, 곧 안쪽 틀이다.
-        with_text.min_by(|a, b| away(&self.frames[*a]).total_cmp(&away(&self.frames[*b])).then(b.cmp(a)))
+        with_text.min_by(|a, b| far(*a).total_cmp(&far(*b)).then(b.cmp(a)))
     }
 
     /// 줄 안의 글자 사이마다의 x. 글자 수보다 하나 많다. 한 줄의 여러 자리를 볼 때는 자리마다 `Pages::caret`을 묻지 않고 이것을 한 번 부른다.
