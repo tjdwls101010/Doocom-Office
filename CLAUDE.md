@@ -16,6 +16,7 @@ cargo xtask roundtrip # 개발용 문서 전부를 읽고 써 본다(약 15초).
 cargo xtask mac-test  # 창 없이 도는 화면·입력 시험(macOS)
 cargo xtask exfat-test # 저장 보호를 임시 exFAT 볼륨에서 시험(macOS). save_guard를 고쳤을 때 돌린다
 cargo xtask bundle    # dist/에 앱을 만든다(macOS)
+cargo xtask dmg       # dist/에 릴리스 파일(앱의 dmg, CLI, 해시)을 만든다(macOS)
 cargo xtask gen       # ffi가 바뀌었을 때 C 헤더를 다시 만든다
 cargo xtask api       # 공개 입구가 바뀌었을 때 crates/*/api.txt를 다시 만든다. 넓힌 이유를 PR의 "왜"에 적는다
 ```

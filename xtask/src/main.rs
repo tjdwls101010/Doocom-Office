@@ -7,6 +7,7 @@ mod corpus;
 mod r#gen;
 mod layers;
 mod lines;
+mod package;
 mod probe;
 mod roundtrip;
 mod volume;
@@ -33,6 +34,8 @@ enum Command {
     Gen,
     /// dist/에 앱 묶음을 만든다.
     Bundle,
+    /// 릴리스에 올릴 파일을 dist/에 만든다: 앱의 dmg, CLI의 압축 파일, 해시.
+    Dmg,
     /// 창 없이 도는 화면·입력 시험을 돌린다.
     MacTest,
     /// 저장 보호를 exFAT 볼륨에서 시험한다(macOS). 볼륨은 임시로 만들고 지운다.
@@ -79,6 +82,7 @@ fn main() -> anyhow::Result<()> {
         Command::Api(Root { root }) => api::update(&root),
         Command::Gen => r#gen::write(),
         Command::Bundle => bundle::bundle(),
+        Command::Dmg => package::package(),
         Command::MacTest => bundle::test(),
         Command::ExfatTest => volume::exfat(),
         Command::FullDiskTest => volume::full_disk(),
