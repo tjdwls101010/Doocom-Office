@@ -462,6 +462,7 @@ fn 등록된_모든_명령의_예가_실행된다() {
             "section.split" => Some("s2/p1"),
             // 앞에 글이 있으면 그 아래의 새 문단에 놓인다.
             "table.create" => Some("s1/p3/t1"),
+            "object.move" => Some("s1/p1/o1"),
             "table.from_text" => Some("s1/p2/t1"),
             "picture.insert" | "shape.insert" => Some("s1/p2/o1"),
             "page.header" | "page.footer" => Some("s1/p1/h1"),

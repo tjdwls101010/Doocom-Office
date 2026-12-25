@@ -16,6 +16,8 @@ final class CanvasHandles {
         let flow: String?
         var rect: CGRect
         var to: CGPoint
+        /// 옮기는 개체가 지금 놓일 쪽. `rect`는 이 쪽에서 잰다.
+        var over: Int
         /// 끌기로 볼 만큼 움직인 적이 있는가. 손이 떨린 것은 누르기다.
         var hasMoved = false
     }
@@ -33,6 +35,8 @@ final class CanvasHandles {
     var isDragging: Bool { drag != nil }
     /// 끄는 동안 보이는 네모(쪽 위의 포인트)
     var preview: CGRect? { drag?.rect }
+    /// 끌던 개체를 놓을 쪽과 네모
+    var landing: (page: Int, rect: CGRect)? { drag.flatMap { if case .move = $0.press, $0.hasMoved { ($0.over, $0.rect) } else { nil } } }
     func forget() { (known, resizable, anchored) = ([:], nil, nil) }
 
     func geometry(_ page: Int, _ view: PageView) -> PageGeometry {
@@ -50,7 +54,7 @@ final class CanvasHandles {
         var flow: String?
         if case .size = press, (try? view.session.properties(of: EngineName.objectFormat.rawValue))?["set.as_character"] == true { flow = view.session.formats?.para["alignment"]?.string ?? "justify" }
         let own = view.pagePoint(point).point
-        drag = Drag(press: press, page: page, paper: view.session.pageSize(page), from: own, given: rect, flow: flow, rect: rect, to: own)
+        drag = Drag(press: press, page: page, paper: view.session.pageSize(page), from: own, given: rect, flow: flow, rect: rect, to: own, over: page)
         return true
     }
 
@@ -75,7 +79,14 @@ final class CanvasHandles {
                 let left = flow == "center" ? drag.given.midX - drag.rect.width / 2 : flow == "right" ? drag.given.maxX - drag.rect.width : drag.given.minX
                 drag.rect.origin = CGPoint(x: left, y: drag.given.minY)
             }
-        case .move: drag.rect = ObjectMove.held(drag.given.offsetBy(dx: moved.width, dy: moved.height), from: drag.given, on: drag.paper)
+        case .move:
+            // 다른 쪽으로 넘어가면 그 쪽에서 잡은 만큼 떨어진 자리다. 포인터가 있는 쪽이 놓일 쪽이다.
+            let (page, own) = view.pagePoint(point)
+            drag.over = page
+            if page == drag.page { drag.rect = ObjectMove.held(drag.given.offsetBy(dx: moved.width, dy: moved.height), from: drag.given, on: drag.paper) } else {
+                let at = CGPoint(x: own.x - (drag.from.x - drag.given.minX), y: own.y - (drag.from.y - drag.given.minY))
+                drag.rect = ObjectMove.held(CGRect(origin: at, size: drag.given.size), from: CGRect(origin: .zero, size: drag.given.size), on: view.session.pageSize(page))
+            }
         case .border(let table, let axis, let number):
             // 놓을 곳이 보이는 선이므로 선부터 종이 안에 세운다.
             let own = geometry(drag.page, view).tables.first { $0.table == table }
@@ -118,6 +129,8 @@ final class CanvasHandles {
             let size: [String: JSONValue] = ["object": .string(object), "width": .points(drag.rect.width), "height": .points(drag.rect.height)]
             guard drag.flow == nil, let place = ObjectMove.offsets(session, from: drag.given, to: drag.rect) else { return EngineCall(.objectResize, with: size) }
             return EngineCall([.objectResize, .objectFormat]) { _ in [(.objectResize, size), (.objectFormat, ["object": .string(object), "set": place])] }
+        case .move(let object) where drag.over != drag.page:
+            return EngineCall(.objectMove, with: ["object": .string(object), "page": .number(Double(drag.over + 1)), "x": .points(drag.rect.minX), "y": .points(drag.rect.minY)])
         case .move:
             guard let call = ObjectMove.move(session, from: drag.given, to: drag.rect) else { throw EngineError(reason: ObjectMove.anchored) }
             return ObjectMove.isSame(drag.rect, drag.given) ? nil : call
@@ -145,7 +158,8 @@ final class CanvasHandles {
             let isColumn = axis == "column"
             guard let start = (isColumn ? own.columns : own.rows).first(where: { $0.number == number - 1 }) else { return nil }
             return "\(isColumn ? "너비" : "높이") \(Measure.short(max(0, (isColumn ? drag.to.x : drag.to.y) - start.at))) mm"
-        case .move, .anchored, .margin, .content: return nil
+        case .move: return drag.over == drag.page ? nil : "\(drag.over + 1)쪽으로"
+        case .anchored, .margin, .content: return nil
         }
     }
 
@@ -235,7 +249,7 @@ final class CanvasHandles {
         for page in view.visiblePages {
             for object in geometry(page, view).objects where object.object == selected {
                 let rect = drag?.page == page ? drag?.rect ?? object.rect : object.rect
-                let frame = view.viewRect(PagePlace(page: page, rect: rect))
+                let frame = view.viewRect(PagePlace(page: drag?.page == page ? drag?.over ?? page : page, rect: rect))
                 let outline = NSBezierPath(rect: frame)
                 outline.lineWidth = 1
                 outline.stroke()

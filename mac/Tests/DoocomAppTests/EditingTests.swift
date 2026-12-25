@@ -244,6 +244,33 @@ struct EditingTests {
         #expect(rect.contains(try screen("s1/p3", 7)))
     }
 
+    @Test("떠 있는 도형을 다음 쪽으로 끌면 그 쪽의 문단에 옮겨 달리고, 고른 채로 남으며, 되돌리기 한 번이다")
+    func dragToNextPage() throws {
+        try session.run([EngineOperation("page.break", ["at": "s1/p11"])])
+        view.refresh(contentChanged: true)
+        #expect(session.pageCount == 2)
+        let (page, rect) = try object(Report.box)
+        #expect(page == 0)
+        try bench.pick(.object(Report.box))
+        view.setZoom(0.5)
+        let start = view.viewRect(PagePlace(page: 0, rect: CGRect(x: rect.midX, y: rect.midY, width: 0, height: 0))).origin
+        let end = view.viewRect(PagePlace(page: 1, rect: CGRect(x: rect.midX + 40, y: 300, width: 0, height: 0))).origin
+        func event(_ type: NSEvent.EventType, _ at: CGPoint) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: view.convert(at, to: nil), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        // 글상자의 안쪽은 글이므로 도형의 몸통을 잡는다.
+        view.mouseDown(with: try event(.leftMouseDown, start))
+        view.mouseDragged(with: try event(.leftMouseDragged, end))
+        #expect(view.handles.landing?.page == 1 && view.handles.reading(in: view) == "2쪽으로")
+        view.mouseUp(with: try event(.leftMouseUp, end))
+        let moved = try #require(session.geometry(ofPage: 1)?.objects.first { abs($0.rect.width - rect.width) < 0.5 }, "\(bench.window.workspace.status.message?.text ?? "")")
+        #expect(abs(moved.rect.midX - rect.midX - 40) < 1.5 && abs(moved.rect.midY - 300) < 1.5, "\(moved.rect)")
+        #expect(session.context?.object?.object == moved.object && session.context?.isObjectPicked == true)
+        #expect(session.undo())
+        view.refresh(contentChanged: true)
+        #expect(try object(Report.box).page == 0)
+    }
+
     @Test("붙이기 옵션은 보이는 곳 안에 놓이고, 커서를 옮기거나 스크롤하거나 ⎋를 누르면 사라진다")
     func pasteOptionsLeave() throws {
         let board = FakeBoard()
@@ -375,7 +402,8 @@ struct EditingTests {
     @Test("떠 있는 개체는 끌어도, 화살표로 옮겨도, 키워도 종이를 벗어나지 않는다")
     func staysOnPaper() throws {
         let paper = CGRect(origin: .zero, size: session.pageSize(0)).insetBy(dx: -0.05, dy: -0.05)
-        for target in [CGPoint(x: 300, y: 2000), CGPoint(x: -400, y: -300), CGPoint(x: 3000, y: 300)] {
+        // 다음 쪽에 닿기 전까지는 이 쪽의 일이다.
+        for target in [CGPoint(x: 300, y: 846), CGPoint(x: -400, y: 5), CGPoint(x: 3000, y: 300)] {
             let (page, rect) = try object(Report.box)
             try click(CGPoint(x: rect.midX, y: rect.midY), page: page)
             try drag(CGPoint(x: rect.midX, y: rect.midY), target, page: page)

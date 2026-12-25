@@ -439,6 +439,9 @@ public final class PageView: NSView {
         if handles.isDragging {
             handles.drag(to: point, isProportional: !event.modifierFlags.contains(.shift), in: self)
             handles.draggingCursor?.set()
+            // 보이지 않는 쪽으로도 끌어다 놓게 본문이 따라 굴러간다.
+            stopHolding()
+            if handles.landing != nil, autoscroll(with: event) { perform(#selector(mouseDragged(with:)), with: event, afterDelay: 0.05, inModes: [.common]) }
             return
         }
         let target = pagePoint(point)
@@ -465,16 +468,31 @@ public final class PageView: NSView {
         ignoresDrag = false
         // 표의 경계는 커서가 어디 있든 끌 수 있다. 명령이 끝나고 커서를 보이러 가면 끌던 표가 사라진다.
         let shown = visibleRect.origin
+        let landing = handles.landing
         do {
             switch try handles.end(in: self) {
             case .dragged(let call?):
                 delegate?.pageView(self, run: call)
                 scroll(shown)
+                // 옮겨 단 개체는 주소가 달라져 고른 것이 풀린다. 이어서 고칠 수 있게 다시 고른다. 글상자는 테두리를 눌러야 골라진다.
+                if call.commands == [.objectMove], let landing { pickAgain(landing) }
             case .pressed(.move), .pressed(.anchored): enterTextBox(at: convert(event.locationInWindow, from: nil))
             case .pressed(.border): click(event)
             case .pressed, .dragged, nil: break
             }
         } catch { delegate?.pageView(self, refused: error.localizedDescription) }
+    }
+
+    private func pickAgain(_ own: (page: Int, rect: CGRect)) {
+        let object = handles.geometry(own.page, self).objects.first { abs($0.rect.minX - own.rect.minX) < 2 && abs($0.rect.minY - own.rect.minY) < 2 && abs($0.rect.width - own.rect.width) < 1 }
+        guard let object else { return }
+        for point in [CGPoint(x: object.rect.midX, y: object.rect.midY), CGPoint(x: object.rect.minX + 1, y: object.rect.midY)] {
+            guard session.selectObject(onPage: own.page, at: point) else { continue }
+            if session.context?.object?.object == object.object { return refresh(scrollToCaret: false) }
+        }
+        // 다른 것이 덮고 있으면 고르지 않은 채로 둔다.
+        if let place = session.place { try? session.select(from: place.to, to: place.to) }
+        refresh(scrollToCaret: false)
     }
 
     /// 끄는 중이면 끌기만 버리고 참을 준다.
