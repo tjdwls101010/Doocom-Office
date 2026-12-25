@@ -12,7 +12,9 @@ let package = Package(
         .target(name: "DoocomKit", dependencies: ["CDoocom"]),
         .target(name: "DesignSystem"),
         .target(name: "DoocomApp", dependencies: ["DoocomKit", "DesignSystem"]),
+        // 훑어보기 확장은 SwiftPM이 만들지 못해 `cargo xtask bundle`이 swiftc로 만든다. 여기서는 시험만 한다.
+        .target(name: "QuickLookPages", dependencies: ["DoocomKit"], path: "QuickLook", exclude: ["Preview/Info.plist", "Thumbnail/Info.plist", "Extension.entitlements"]),
         .executableTarget(name: "Doocom", dependencies: ["DoocomApp"]),
-        .testTarget(name: "DoocomAppTests", dependencies: ["DoocomApp"]),
+        .testTarget(name: "DoocomAppTests", dependencies: ["DoocomApp", "QuickLookPages"]),
     ]
 )

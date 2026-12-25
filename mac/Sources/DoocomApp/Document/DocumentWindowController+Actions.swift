@@ -10,6 +10,7 @@ extension DocumentWindowController {
         case .start, .settings, .about, .shortcutHelp, .website: NSApplication.shared.actions?.act(action)
         case .print: printDocument()
         case .exportPDF: export("pdf")
+        case .exportPNG: exportPNG()
         case .exportText(let markdown): export(markdown ? "md" : "txt")
         case .extendSelection: extendSelection()
         case .deleteWord(let forward): pageView.deleteWord(forward: forward)
@@ -148,6 +149,23 @@ extension DocumentWindowController {
             }
             say("“\(url.lastPathComponent)”로 내보냈습니다" + (isLocked ? ". 이 파일에는 암호가 걸리지 않습니다" : ""))
         } catch { say(error.localizedDescription, isUrgent: true) }
+    }
+
+    private func exportPNG() {
+        guard let window else { return }
+        guard session.summary?.protection != "distribution" else { return say("배포용 문서는 그림으로 내보낼 수 없습니다", isUrgent: true) }
+        let export = ImageExport(session: session, name: (window.title as NSString).deletingPathExtension)
+        let panel = export.panel
+        panel.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .OK, let folder = panel.url else { return }
+            Task { @MainActor in
+                do {
+                    let count = try await export.write(to: folder) { self?.say("PNG로 내보내는 중: \($0)/\($1)쪽") }
+                    let isLocked = self?.session.summary?.protection == "password"
+                    self?.say("PNG 파일 \(count)개를 만들었습니다" + (isLocked ? ". 그림에는 암호가 걸리지 않습니다" : ""))
+                } catch { self?.say(error.localizedDescription, isUrgent: true) }
+            }
+        }
     }
 
     private func printDocument() {

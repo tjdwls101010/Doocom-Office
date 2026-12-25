@@ -19,7 +19,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum SaveError {
-    #[error("{0}")]
+    #[error("{}", explain(.0))]
     Io(#[from] io::Error),
     #[error("{0}이 이미 있다")]
     AlreadyExists(PathBuf),
@@ -44,6 +44,26 @@ pub enum SaveError {
     /// 만든 이가 고치지 못하게 배포한 문서다.
     #[error("배포용 문서라 다른 형식으로 바꿀 수 없다")]
     Distribution,
+}
+
+/// 운영체제가 저장을 막은 까닭과 사용자가 할 수 있는 일. 자리를 맞바꾸기 전에 막히므로 원본은 그대로다.
+fn explain(error: &io::Error) -> String {
+    const ELSEWHERE: &str = "다른 이름으로 저장해 다른 곳에 둔다";
+    let gone = [Errno::NXIO, Errno::NODEV, Errno::IO].map(|own| Some(own.raw_os_error()));
+    let cause = match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+            format!("디스크에 남은 자리가 모자라 저장하지 못했다. 자리를 비우고 다시 저장하거나, {ELSEWHERE}")
+        }
+        io::ErrorKind::PermissionDenied => {
+            format!("이 폴더에 쓸 권한이 없어 저장하지 못했다. Finder의 정보 창에서 권한을 바꾸거나, {ELSEWHERE}")
+        }
+        io::ErrorKind::ReadOnlyFilesystem => format!("읽기 전용 디스크라 저장하지 못했다. {ELSEWHERE}"),
+        kind if kind == io::ErrorKind::NotFound || gone.contains(&error.raw_os_error()) => {
+            format!("저장할 폴더나 디스크를 찾지 못했다. 디스크의 연결을 확인하고 다시 저장하거나, {ELSEWHERE}")
+        }
+        _ => return format!("저장하지 못했다: {error}"),
+    };
+    format!("{cause}. 원본은 바뀌지 않았다")
 }
 
 /// 저장할 자리에 지금 무엇이 있어야 하는가

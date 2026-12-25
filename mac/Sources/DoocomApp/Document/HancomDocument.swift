@@ -21,6 +21,9 @@ final class HancomDocument: NSDocument {
         (self.session, savingFormat, fileType) = (session, format, DocumentController.type)
     }
 
+    /// 시험은 저장소를 끼운 것으로 바꾼다.
+    lazy var recovery = DocumentController.recovery.map { RecoveryKeeper(for: self, slot: $0.slot()) }
+
     override class var autosavesInPlace: Bool { false }
     override class var readableTypes: [String] { [] }
 
@@ -42,7 +45,7 @@ final class HancomDocument: NSDocument {
 
     override func prepareSavePanel(_ savePanel: NSSavePanel) -> Bool {
         // 앞서 형식을 바꾸다 취소했으면 지금 파일의 형식에서 다시 시작한다.
-        if let own = fileURL?.pathExtension.lowercased() { savingFormat = own }
+        if fileURL != nil, let own = session?.summary?.format { savingFormat = own }
         // 형식을 바꾸면 저장 창의 파일 이름도 따라 바뀐다.
         let use = { [weak savePanel] (format: String) -> Void in savePanel?.allowedContentTypes = [UTType(filenameExtension: format)].compactMap { $0 } }
         savePanel.accessoryView = formatPicker(onPick: use)
@@ -62,22 +65,38 @@ final class HancomDocument: NSDocument {
         return holder
     }
 
+    /// 복구본에서 되살린다. 고친 상태로 열리고, 저장하면 원래 있던 자리의 파일을 바꾼다.
+    convenience init(recovering copy: RecoveryCopy) throws {
+        self.init()
+        session = try Self.unlocking(copy.info.name) { try EngineSession(recovering: copy.document, original: copy.info.original, revision: copy.info.revision, password: $0) }
+        (fileType, fileURL, savingFormat) = (DocumentController.type, copy.info.original, session?.summary?.format ?? savingFormat)
+        if copy.info.original == nil { displayName = copy.info.name }
+        recovery = RecoveryKeeper(for: self, slot: copy.slot)
+        updateChangeCount(.changeDone)
+    }
+
+    override func close() {
+        recovery?.discard()
+        super.close()
+    }
+
     override nonisolated func read(from url: URL, ofType typeName: String) throws {
         // AppKit은 `canConcurrentlyReadDocuments`가 false면 주 스레드에서 부른다.
-        try MainActor.assumeIsolated { try open(url) }
+        try MainActor.assumeIsolated {
+            session = try Self.unlocking(url.lastPathComponent) { try EngineSession(opening: url, password: $0) }
+            savingFormat = session?.summary?.format ?? savingFormat
+        }
     }
 
     /// 암호 문서면 열릴 때까지 암호를 묻는다. 취소하면 열지 않는다.
-    private func open(_ url: URL) throws {
+    private static func unlocking(_ name: String, _ open: (_ password: String?) throws -> EngineSession) throws -> EngineSession {
         var password: String?
         while true {
             do {
-                session = try EngineSession(opening: url, password: password)
-                savingFormat = url.pathExtension.lowercased()
-                return
+                return try open(password)
             } catch let locked as PasswordNeeded {
                 let title = password == nil ? "암호가 걸린 문서입니다" : "암호가 맞지 않습니다"
-                guard let typed = Self.askPassword(title, "“\(url.lastPathComponent)”의 암호를 넣어 주세요.") else {
+                guard let typed = askPassword(title, "“\(name)”의 암호를 넣어 주세요.") else {
                     throw CocoaError(.userCancelled, userInfo: [NSLocalizedFailureReasonErrorKey: locked.reason])
                 }
                 password = typed
@@ -123,6 +142,7 @@ final class HancomDocument: NSDocument {
         fileURL = url
         fileModificationDate = try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
         updateChangeCount(.changeCleared)
+        recovery?.discard()
         completionHandler(nil)
     }
 

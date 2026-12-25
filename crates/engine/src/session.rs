@@ -40,8 +40,8 @@ use unicode_segmentation::UnicodeSegmentation;
 /// 조합 중인 글자는 문서에 넣지 않고 따로 들고 있다가 조판에만 얹는다. 확정되면 그때 명령 하나로 들어가므로, 조합하는 동안에는 되돌리기 기록이 생기지 않는다.
 pub struct Session {
     document: Document,
-    /// 마지막으로 열거나 저장한 내용
-    saved: Document,
+    /// 마지막으로 열거나 저장한 내용. 사본에서 되살려 아직 저장한 적이 없으면 `None`이다.
+    saved: Option<Document>,
     origin: Origin,
     path: Option<PathBuf>,
     revision: String,
@@ -125,7 +125,7 @@ impl Session {
     fn with(loaded: Loaded, revision: String, fonts: Fonts) -> Session {
         let start = first_text(&loaded.document);
         Session {
-            saved: loaded.document.clone(),
+            saved: Some(loaded.document.clone()),
             document: loaded.document,
             origin: loaded.origin,
             path: None,
@@ -162,7 +162,25 @@ impl Session {
     }
 
     pub fn is_modified(&self) -> bool {
-        self.document != self.saved
+        self.saved.as_ref() != Some(&self.document)
+    }
+
+    /// 연 파일
+    #[cfg(target_os = "macos")]
+    pub(crate) fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// 디스크에 있는 문서의 보호
+    pub(crate) fn saved_protection(&self) -> Option<&Protection> {
+        self.saved.as_ref().map(|saved| &saved.protection)
+    }
+
+    /// 지금 내용은 어디에도 저장한 적이 없고, 저장하면 `revision`인 `path`를 바꾼다.
+    pub(crate) fn never_saved(&mut self, path: Option<&Path>, revision: &str) {
+        self.saved = None;
+        self.path = path.map(Path::to_owned);
+        self.revision = revision.to_owned();
     }
 
     /// 지금 문서의 배치. 조합 중인 글자도 들어 있다.
@@ -817,15 +835,13 @@ impl Session {
         if !news.is_empty() && !allow_loss {
             return Err(SaveError::WouldLose(news));
         }
-        let rewritten = self.origin.is_rewritten(format);
-        let result = save_guard::save(path, &bytes, expect, |written| match rewritten {
-            true => files::check_rewritten(written, &self.document, &report),
-            false => files::check_saved(written, &self.document),
+        let result = save_guard::save(path, &bytes, expect, |written| {
+            self.origin.check(written, &self.document, &report, format)
         });
         // 저장하는 순간에 다른 프로그램이 끼어든 경우에도 우리 문서는 저장됐다.
         if matches!(result, Ok(()) | Err(SaveError::ChangedDuringSave { .. })) {
             self.revision = files::revision(&bytes);
-            self.saved = self.document.clone();
+            self.saved = Some(self.document.clone());
             self.path = Some(path.to_owned());
             self.accepted = lost;
             if format != self.format() {

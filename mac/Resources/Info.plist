@@ -9,6 +9,7 @@
 	<key>CFBundleShortVersionString</key><string>@version@</string>
 	<key>CFBundleVersion</key><string>@version@</string>
 	<key>CFBundleExecutable</key><string>Doocom</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleDevelopmentRegion</key><string>ko</string>
@@ -21,12 +22,14 @@
 		<dict>
 			<key>CFBundleTypeName</key><string>한글 문서</string>
 			<key>CFBundleTypeRole</key><string>Editor</string>
+			<!-- 이미 쓰던 기본 앱을 빼앗지 않는다. -->
 			<key>LSHandlerRank</key><string>Alternate</string>
 			<key>LSItemContentTypes</key>
-			<array><string>@bundle_id@.hwpx</string><string>@bundle_id@.hwp</string></array>
+			<array>@hwpx_types@@hwp_types@</array>
 			<key>NSDocumentClass</key><string>HancomDocument</string>
 		</dict>
 	</array>
+	<!-- 이 형식의 주인은 우리가 아니므로 내보내지 않고 가져온다. 다른 앱이 같은 확장자의 이름을 내보내면 그 이름이 쓰인다. -->
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>

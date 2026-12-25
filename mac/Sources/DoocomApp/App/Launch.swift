@@ -31,6 +31,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.activate()
+        // 앱이 갑자기 끝난 뒤에는 AppKit도 열려 있던 문서를 다시 연다. 그 뒤에 물어야 같은 문서가 두 번 열리지 않는다.
+        perform(#selector(offerRecovery), with: nil, afterDelay: 0)
+    }
+
+    /// 스스로 끝내는 것은 저장할지 이미 물은 뒤다.
+    func applicationWillTerminate(_ notification: Notification) {
+        NSDocumentController.shared.documents.forEach { ($0 as? HancomDocument)?.recovery?.discard() }
+        DocumentController.recovery?.finish()
+    }
+
+    @objc private func offerRecovery() {
+        guard let store = DocumentController.recovery else { return }
+        let restored = RecoveryOffer.present(store.leftovers())
+        if !restored.isEmpty { panels[Brand.current.name]?.close() }
     }
 
     /// 빈 문서 대신 첫 화면을 띄운다.

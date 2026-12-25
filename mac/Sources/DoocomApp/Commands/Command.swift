@@ -106,7 +106,7 @@ struct EngineCall: Sendable {
 
 /// 창이나 앱이 하는 일. 문서를 바꾸지 않거나, 전용 C 함수로 바꾼다.
 enum ScreenAction: Equatable, Sendable {
-    case start, print, exportPDF, exportText(markdown: Bool)
+    case start, print, exportPDF, exportPNG, exportText(markdown: Bool)
     case extendSelection, copyFormat, deleteWord(forward: Bool), deleteLine, deleteToLineEnd
     case find, findNext, findPrevious, commandPalette
     case toggleRibbon, setLayout(ChromeLayout), toggleSidebar, toggleInspector, toggleRuler, toggleSpelling

@@ -20,6 +20,7 @@ mod names;
 mod new_document;
 mod picked;
 mod queries;
+mod recovery;
 mod registry;
 mod report;
 mod save_guard;
@@ -41,6 +42,7 @@ pub use picked::Selected;
 pub use queries::{
     Around, Copied, Geometry, Heading, ObjectPlace, PickedObject, Properties, Statistics, StyleEntry, TableLines,
 };
+pub use recovery::Snapshot;
 pub use registry::{CommandError, CommandInfo, Outcome, commands};
 pub use report::{Affected, LocatedReport};
 pub use save_guard::SaveError;

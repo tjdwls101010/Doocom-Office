@@ -7,6 +7,7 @@
 mod boundary;
 mod editing;
 mod query;
+mod recovery;
 mod session;
 mod view;
 
@@ -17,9 +18,10 @@ pub use editing::{
     doocom_type_over, doocom_type_text, doocom_undo,
 };
 pub use query::{
-    doocom_commands, doocom_export_pdf, doocom_export_text, doocom_find_next, doocom_query, doocom_select,
-    doocom_set_password,
+    doocom_commands, doocom_export_pdf, doocom_export_png, doocom_export_text, doocom_find_next, doocom_query,
+    doocom_select, doocom_set_password,
 };
+pub use recovery::{DoocomSnapshot, doocom_recover, doocom_snapshot, doocom_snapshot_free, doocom_snapshot_write};
 pub use session::{
     DoocomSaved, DoocomSession, doocom_abi_version, doocom_brand, doocom_close, doocom_new, doocom_open, doocom_run,
     doocom_save, doocom_state, doocom_string_free,

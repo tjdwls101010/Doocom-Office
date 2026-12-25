@@ -41,17 +41,33 @@ pub unsafe extern "C" fn doocom_open(
     error: *mut *mut c_char,
     needs_password: *mut bool,
 ) -> *mut DoocomSession {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let (path, password) = unsafe { (take(path), take(password)) };
+    let open = |password: Option<&Password>, fonts: Fonts| {
+        let path = path?.ok_or("열 파일을 말하지 않았다")?;
+        Ok(Session::open(Path::new(path), password, fonts))
+    };
+    // SAFETY: 부르는 쪽의 약속이다.
+    unsafe { opened(password, open, error, needs_password) }
+}
+
+/// `open`으로 연 세션을 내보낸다. 실패하면 null을 주고 이유를 남긴다. `open`의 바깥 오류는 잘못 부른 것이고, 안쪽 오류는 열지 못한 것이다.
+///
+/// # Safety
+/// `error`와 `needs_password`는 null이거나 쓸 수 있는 자리여야 한다.
+pub(crate) unsafe fn opened(
+    password: Result<Option<&str>, String>,
+    open: impl FnOnce(Option<&Password>, Fonts) -> Result<Result<Session, OpenError>, String>,
+    error: *mut *mut c_char,
+    needs_password: *mut bool,
+) -> *mut DoocomSession {
     let internal = (false, "문서를 여는 중 내부 오류가 났다".to_owned());
     let opened = guard(Err(internal), || {
         let other = |reason: String| (false, reason);
-        // SAFETY: 부르는 쪽의 약속이다.
-        let (path, password) = unsafe { (take(path), take(password)) };
-        let path = path.map_err(other)?;
-        let path = path.ok_or_else(|| other("열 파일을 말하지 않았다".into()))?;
         let password = password.map_err(other)?.map(Password::new);
         let fonts = Fonts::installed().map_err(|error| other(error.to_string()))?;
         let painter = Painter::new(&fonts);
-        let session = Session::open(Path::new(path), password.as_ref(), fonts).map_err(|error| {
+        let session = open(password.as_ref(), fonts).map_err(other)?.map_err(|error| {
             let needs_password = matches!(error, OpenError::Encrypted | OpenError::WrongPassword);
             (needs_password, error.to_string())
         })?;

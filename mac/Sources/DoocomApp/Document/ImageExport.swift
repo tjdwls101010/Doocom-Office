@@ -1,0 +1,91 @@
+import AppKit
+import DoocomKit
+
+/// 쪽들을 PNG 파일로 내보낸다. 폴더를 고르는 창에 쪽 범위와 해상도를 묻는 칸을 붙인다.
+@MainActor
+final class ImageExport: NSObject, NSOpenSavePanelDelegate {
+    struct Problem: LocalizedError {
+        let errorDescription: String?
+        init(_ reason: String) { errorDescription = reason }
+    }
+
+    static let resolutions = [96, 150, 300, 600]
+
+    private let session: EngineSession
+    /// 파일 이름의 앞부분
+    private let name: String
+    let range = NSTextField(string: "")
+    let resolution = NSPopUpButton()
+
+    init(session: EngineSession, name: String) {
+        (self.session, self.name) = (session, name)
+        super.init()
+        range.placeholderString = "모두 (예: 1-3, 7)"
+        range.setAccessibilityLabel("내보낼 쪽")
+        range.widthAnchor.constraint(equalToConstant: 160).isActive = true
+        for dpi in Self.resolutions {
+            resolution.addItem(withTitle: "\(dpi) dpi")
+            resolution.lastItem?.tag = dpi
+        }
+        resolution.selectItem(withTag: 150)
+        resolution.setAccessibilityLabel("해상도")
+    }
+
+    var panel: NSOpenPanel {
+        let panel = NSOpenPanel()
+        (panel.canChooseFiles, panel.canChooseDirectories, panel.canCreateDirectories) = (false, true, true)
+        panel.message = "쪽마다 PNG 파일 하나를 만듭니다. 파일을 둘 폴더를 고르세요."
+        panel.prompt = "내보내기"
+        panel.accessoryView = options
+        panel.isAccessoryViewDisclosed = true
+        panel.delegate = self
+        return panel
+    }
+
+    /// 창에 붙이는 칸들
+    private(set) lazy var options: NSView = {
+        let options = NSStackView(views: [NSTextField(labelWithString: "쪽"), range, NSTextField(labelWithString: "해상도"), resolution])
+        options.edgeInsets = NSEdgeInsets(top: 12, left: 20, bottom: 12, right: 20)
+        options.setFrameSize(options.fittingSize)
+        return options
+    }()
+
+    /// 창을 닫기 전에 잘못을 말한다.
+    func panel(_ sender: Any, validate url: URL) throws { _ = try files(in: url) }
+
+    /// 0부터 센 쪽과 그 쪽을 담을 파일들. 있는 파일은 덮지 않는다.
+    func files(in folder: URL) throws -> [(page: Int, file: URL)] {
+        let files = try Self.pages(range.stringValue, count: session.pageCount).map { page in
+            (page - 1, folder.appending(path: "\(name)-\(String(format: "%03d", page)).png"))
+        }
+        if let taken = files.first(where: { FileManager.default.fileExists(atPath: $0.1.path) }) {
+            throw Problem("이 폴더에 “\(taken.1.lastPathComponent)” 파일이 이미 있습니다. 다른 폴더를 고르거나 새 폴더를 만드세요.")
+        }
+        return files
+    }
+
+    /// 한 쪽을 마칠 때마다 `progress`를 부르고, 그사이 창이 멈추지 않게 쉰다. 중간에 실패하면 이미 만든 파일은 둔다.
+    func write(to folder: URL, progress: (_ done: Int, _ count: Int) -> Void) async throws -> Int {
+        let files = try files(in: folder)
+        for (index, own) in files.enumerated() {
+            try session.exportPNG(page: own.page, dpi: Double(resolution.selectedTag()), to: own.file)
+            progress(index + 1, files.count)
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        return files.count
+    }
+
+    /// `1-3, 7`을 쪽 번호들로. 비어 있으면 모든 쪽이다.
+    static func pages(_ text: String, count: Int) throws -> [Int] {
+        let parts = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if parts.isEmpty { return Array(1...max(1, count)) }
+        var pages = Set<Int>()
+        for part in parts {
+            let ends = part.split(whereSeparator: { "-–~".contains($0) }).map { Int($0.trimmingCharacters(in: .whitespaces)) }
+            guard (1...2).contains(ends.count), let first = ends[0], let last = ends[ends.count - 1], first <= last else { throw Problem("“\(part)”은 쪽 범위가 아닙니다. 1-3, 7처럼 적으세요.") }
+            guard first >= 1, last <= count else { throw Problem("이 문서는 \(count)쪽까지입니다.") }
+            pages.formUnion(first...last)
+        }
+        return pages.sorted()
+    }
+}

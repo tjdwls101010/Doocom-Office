@@ -4,12 +4,12 @@ mod api;
 mod bundle;
 mod ci;
 mod corpus;
-mod exfat;
 mod r#gen;
 mod layers;
 mod lines;
 mod probe;
 mod roundtrip;
+mod volume;
 
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
@@ -37,6 +37,8 @@ enum Command {
     MacTest,
     /// 저장 보호를 exFAT 볼륨에서 시험한다(macOS). 볼륨은 임시로 만들고 지운다.
     ExfatTest,
+    /// 가득 찬 디스크에 저장해 원본이 그대로인지 본다(macOS). 볼륨은 임시로 만들고 지운다.
+    FullDiskTest,
     /// 엔진의 조판을 한글이 만든 PDF와 비교한다. 규칙은 docs/fidelity.md에 있다.
     Corpus(corpus::RunArgs),
     /// 문서와 정답 PDF의 짝을 찾아 목록을 만든다.
@@ -78,7 +80,8 @@ fn main() -> anyhow::Result<()> {
         Command::Gen => r#gen::write(),
         Command::Bundle => bundle::bundle(),
         Command::MacTest => bundle::test(),
-        Command::ExfatTest => exfat::test(),
+        Command::ExfatTest => volume::exfat(),
+        Command::FullDiskTest => volume::full_disk(),
         Command::Corpus(args) => corpus::run(args),
         Command::CorpusList(args) => corpus::list(args),
         Command::Lines(args) => lines::run(args),

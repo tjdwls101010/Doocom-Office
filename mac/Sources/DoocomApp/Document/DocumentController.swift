@@ -1,4 +1,5 @@
 import AppKit
+import DoocomKit
 
 /// hwp와 hwpx는 확장자로 알아본다.
 ///
@@ -11,6 +12,10 @@ final class DocumentController: NSDocumentController {
     /// 문서는 AppKit이 만들어 설정을 건네줄 수 없으므로, 앱에 하나인 이 관리자에게서 받는다. 시험에서는 이 Mac의 설정을 쓰지 않는다.
     static var preferences: Preferences { (shared as? DocumentController)?.preferences ?? Preferences(store: nil) }
     private let preferences = Preferences(store: .standard)
+
+    /// 복구본을 두는 곳. 시험에서는 이 Mac의 폴더를 쓰지 않는다.
+    static var recovery: RecoveryStore? { (shared as? DocumentController)?.recoveryStore }
+    private let recoveryStore = RecoveryStore(folder: URL.applicationSupportDirectory.appending(path: "\(Brand.current.bundleId)/Recovery"))
 
     override func typeForContents(of url: URL) throws -> String {
         Self.fileExtensions.contains(url.pathExtension.lowercased()) ? Self.type : try super.typeForContents(of: url)
