@@ -33,13 +33,9 @@ const HWP_ELSEWHERE: [&str; 4] = [
 pub fn bundle() -> Result<()> {
     build_library()?;
     let package = ["--package-path", "mac", "--configuration", "release"];
+    let built = products("release")?.join("Doocom");
+    forget_older(&built)?;
     swift("build", &package)?;
-    let shown = Command::new("swift")
-        .arg("build")
-        .args(package)
-        .arg("--show-bin-path")
-        .output()?;
-    let built = PathBuf::from(String::from_utf8(shown.stdout)?.trim()).join("Doocom");
 
     let brand = Brand::read()?;
     let app = Path::new("dist").join(format!("{}.app", brand.name));
@@ -200,6 +196,7 @@ fn sign(target: &Path, entitlements: Option<&str>) -> Result<()> {
 /// 창 없이 도는 화면·입력 시험
 pub fn test() -> Result<()> {
     build_library()?;
+    forget_older(&products("debug")?.join("DoocomPackageTests.xctest/Contents/MacOS/DoocomPackageTests"))?;
     let mut args = vec!["--package-path".to_owned(), "mac".into()];
     args.extend(testing_framework()?);
     // 시험이 실행 고리를 멈추면 남은 시험을 돌리지 않고도 성공으로 끝난다. 그래서 끝까지 갔다는 줄을 따로 확인한다.
@@ -257,6 +254,34 @@ fn testing_framework() -> Result<Vec<String>> {
 
 fn build_library() -> Result<()> {
     run(Command::new(env!("CARGO")).args(["build", "--release", "--locked", "--package", "doocom-ffi"]))
+}
+
+/// SwiftPM이 만든 것을 두는 폴더
+fn products(configuration: &str) -> Result<PathBuf> {
+    let args = [
+        "--package-path",
+        "mac",
+        "--configuration",
+        configuration,
+        "--show-bin-path",
+    ];
+    let shown = swift_command("build", &args)?.output()?;
+    if !shown.status.success() {
+        bail!(
+            "swift build --show-bin-path 실패: {}",
+            String::from_utf8_lossy(&shown.stderr)
+        );
+    }
+    Ok(String::from_utf8(shown.stdout)?.trim().into())
+}
+
+/// 엔진보다 먼저 만든 실행 파일을 지운다. SwiftPM은 엔진의 라이브러리가 바뀐 것을 몰라, Swift 소스가 그대로면 옛 엔진이 든 실행 파일을 그대로 둔다.
+fn forget_older(executable: &Path) -> Result<()> {
+    let made = |path: &Path| fs::metadata(path).and_then(|own| own.modified());
+    match made(executable) {
+        Ok(built) if built < made(Path::new(LIBRARY))? => Ok(fs::remove_file(executable)?),
+        _ => Ok(()),
+    }
 }
 
 fn swift(action: &str, args: &[&str]) -> Result<()> {
