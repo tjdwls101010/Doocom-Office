@@ -371,6 +371,31 @@ struct HandsTests {
         check(items.last.map(bench.page.validateMenuItem) == true)
     }
 
+    @Test("글 뒤에 깔린 도형 위의 글을 누르고 끌고 두 번 눌러도 글이 잡히고 도형은 그대로다")
+    func textOverGround() throws {
+        let bench = try open()
+        try bench.session.run([EngineOperation("object.format", ["object": .string(Report.box), "set": ["wrap": "behind_text", "vertical": ["from": "page", "align": "start", "offset": "0pt"], "horizontal": ["from": "page", "align": "start", "offset": "0pt"]]]), EngineOperation("object.resize", ["object": .string(Report.box), "width": "150mm", "height": "200mm"])])
+        bench.page.refresh(contentChanged: true)
+        let place = { () throws -> CGRect in try #require(bench.session.geometry(ofPage: 0)?.objects.first { $0.object == Report.box }).rect }
+        let (rect, count) = (try place(), bench.session.geometry(ofPage: 0)?.objects.count)
+        let letter = try #require(bench.session.areas(from: "\(Report.body)@1", to: "\(Report.body)@3").first?.rect)
+        let at = CGPoint(x: letter.midX, y: letter.midY)
+        for picked in [false, true] {
+            if picked {
+                // 글이 없는 아래쪽을 누르면 깔린 도형이 골라진다.
+                #expect(bench.session.selectObject(onPage: 0, at: CGPoint(x: rect.midX, y: rect.maxY - 5)))
+                bench.page.refresh(scrollToCaret: false)
+                bench.window.refreshNow()
+            }
+            #expect((bench.session.context?.isObjectPicked == true) == picked)
+            _ = try drag(0, at, by: CGSize(width: 60, height: 0), in: bench)
+            #expect(bench.session.context?.selected.kind == .text && bench.session.place?.from.hasPrefix(Report.body) == true, "\(String(describing: bench.session.context?.selected))")
+            #expect(try place() == rect)
+        }
+        bench.page.deleteLine(whole: false)
+        #expect(bench.session.geometry(ofPage: 0)?.objects.count == count)
+    }
+
     // MARK: 두 단계 키
 
     @Test("첫 키를 누르고 다른 곳을 누르거나 창을 떠나면 그 키를 잊는다", arguments: ["누르기", "창", "초점"])

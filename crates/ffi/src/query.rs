@@ -4,7 +4,7 @@ use crate::{
     boundary::{error_text, give, guard, take},
     session::{DoocomSaved, DoocomSession, saved},
 };
-use doocom_engine::{Address, Password, Selected, Session, commands};
+use doocom_engine::{Address, ObjectAddress, Password, Selected, Session, commands};
 use doocom_fonts::Request;
 use doocom_model::position::Position;
 use serde::Deserialize;
@@ -67,6 +67,15 @@ fn ask(session: &mut Session, name: &str, params: Value) -> Result<Value, String
         "paper" => paper(session, &read(params)?),
         "text_on" => Ok(json!(session.text_on(read::<Shown>(params)?.pages))),
         "areas" => areas(session, &read(params)?),
+        "text_over" => {
+            let own: Over = read(params)?;
+            Ok(json!(session.is_text_over(
+                &own.object,
+                own.page,
+                own.x * 100.0,
+                own.y * 100.0
+            )))
+        }
         "repeated" => Ok(repeated(session, &read(params)?)),
         "drawn_font" => Ok(drawn_font(session, &read(params)?)),
         _ => session.query(name, params).map_err(|error| error.to_string()),
@@ -136,6 +145,15 @@ fn drawn_font(session: &Session, params: &Lettering) -> Value {
 #[derive(Deserialize)]
 struct Paper {
     page: usize,
+}
+
+/// 쪽 위의 한 점(포인트)
+#[derive(Deserialize)]
+struct Over {
+    object: ObjectAddress,
+    page: usize,
+    x: f64,
+    y: f64,
 }
 
 #[derive(Deserialize)]
