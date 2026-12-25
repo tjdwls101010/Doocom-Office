@@ -20,5 +20,20 @@ extension DocumentState {
         self.view = view
         panels = PanelRule.visible(view, width: width)
         (self.zoom, self.spelling, self.trying) = (zoom, spelling, trying)
+        guard panels.inspector else { return }
+        let ofTable: [EngineName] = context.table == nil ? [] : [.tableFormat, .cellFormat, .tableResizeColumns, .tableResizeRows]
+        for name in [.pageSetup] + ofTable { details[name] = try? session.properties(of: name.rawValue) }
+        // 같게 나눈 칸도 반올림 때문에 너비가 조금씩 달라, 엔진은 하나로 답하지 않는다.
+        if !ofTable.isEmpty, details[.tableResizeColumns] == nil, let width = Self.evenColumnWidth(session, context) { details[.tableResizeColumns] = Properties(["width": width]) }
+    }
+
+    /// 고른 칸들의 너비가 0.05pt 안에서 같으면 그 너비
+    @MainActor
+    static func evenColumnWidth(_ session: EngineSession, _ context: SelectionContext) -> JSONValue? {
+        guard let span = context.cells.flatMap(CellSpan.init), let table = session.geometry(ofPage: session.caret.page)?.tables.first(where: { $0.table == context.table }) else { return nil }
+        let edges = table.columns.filter { (span.columns.lowerBound - 1...span.columns.upperBound).contains($0.number) }.map(\.at)
+        let widths = zip(edges.dropFirst(), edges).map { $0 - $1 }
+        guard let least = widths.min(), let most = widths.max(), most - least < 0.05 else { return nil }
+        return .points(least)
     }
 }

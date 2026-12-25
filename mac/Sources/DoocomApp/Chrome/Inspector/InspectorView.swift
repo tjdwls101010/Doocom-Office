@@ -40,7 +40,10 @@ final class InspectorView: Surface {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
-    func update(_ state: DocumentState) { controls.update(state) }
+    func update(_ state: DocumentState) {
+        strip.rename(3, Shown(state) == .table ? "표" : Self.titles[3])
+        controls.update(state)
+    }
     func select(_ index: Int) { strip.select(index) }
 
     private func show(_ index: Int) {
@@ -117,43 +120,56 @@ final class InspectorView: Surface {
     }
 
     private func page() -> [NSView] {
-        let size = paperLabel { "\(Measure.text($0.width / 72 * 25.4, .millimeter)) × \(Measure.text($0.height / 72 * 25.4, .millimeter))" }
-        let side = { (key: KeyPath<Paper, Double>) in self.paperLabel { Measure.text($0[keyPath: key] / 72 * 25.4, .millimeter) } }
+        let size = Label("", Typeface.body)
+        controls.follow { [weak size] in
+            let text = { (points: Double) in Measure.text(points / 72 * 25.4, .millimeter) }
+            size?.stringValue = $0.paper.map { "\(text($0.width)) × \(text($0.height))" } ?? "–"
+        }
+        let side = { (name: String, full: String, key: String) in self.line(name, self.controls.length(full, 0...500, .pageSetup, "set.\(key)")) }
         return [
             section("용지", [line("크기", size), open("page.setup")]),
-            section("여백", [line("위", side(\.top)), line("아래", side(\.bottom)), line("왼쪽", side(\.left)), line("오른쪽", side(\.right)), line("머리말", side(\.header)), line("꼬리말", side(\.footer))]),
+            section("여백", [
+                side("위", "위쪽 여백", "top"), side("아래", "아래쪽 여백", "bottom"), side("왼쪽", "왼쪽 여백", "left"), side("오른쪽", "오른쪽 여백", "right"), side("머리말", "머리말 여백", "header"),
+                side("꼬리말", "꼬리말 여백", "footer"),
+            ]),
             section("쪽 꾸미기", [open("page.header-footer"), open("page.number"), open("page.hide"), open("page.columns"), open("page.section")]),
         ]
     }
 
-    private func paperLabel(_ text: @escaping (Paper) -> String) -> NSView {
-        let label = Label("", Typeface.body)
-        controls.follow { [weak label] in label?.stringValue = $0.paper.map(text) ?? "–" }
-        return label
+    /// 마지막 장이 무엇을 보이는가
+    private enum Shown {
+        case nothing, table, object
+        init(_ state: DocumentState) { self = state.context.object != nil ? .object : state.context.table != nil ? .table : .nothing }
     }
+    private var shown = Shown.nothing
 
     /// 표 안이면 표와 셀을, 그림이나 도형을 골랐으면 그것을 보인다.
     private func object() -> [NSView] {
-        let state = host.state
-        if state.context.object != nil {
+        shown = Shown(host.state)
+        if shown == .object {
             return [
                 section("그림·도형", [open("object.properties"), open("object.caption")]),
                 section("순서", [tools(["object.front", "object.forward", "object.backward", "object.back", "object.over-text", "object.behind-text"]), open("object.delete")]),
             ]
         }
-        guard state.context.table != nil else {
+        guard shown == .table else {
             let note = Label("표 안에 커서를 두거나 그림을 고르면 여기에 그 속성이 나타납니다.", Typeface.body, Palette.secondaryText, wraps: true)
             return [section("고른 것이 없음", [note, open("table.create"), open("insert.picture")])]
         }
+        let side = { (name: String, key: String) in self.line(name, self.controls.length("셀 안 여백 \(name)", 0...500, .cellFormat, "set.padding.\(key)", fallback: .tableFormat)) }
         return [
-            section("표", [open("table.properties"), open("cell.border")]),
+            section("셀", [
+                line("너비", controls.length("셀 너비", 1...2000, .tableResizeColumns, "width")), line("높이", controls.length("셀 높이", 1...2000, .tableResizeRows, "height")),
+                line("세로 정렬", controls.cellAlignment()), tools(["cell.merge", "cell.split", "table.equalize.widths", "table.equalize.heights"]),
+            ]),
+            section("셀 안 여백", [side("왼쪽", "left"), side("오른쪽", "right"), side("위", "top"), side("아래", "bottom")]),
             section("줄과 칸", [tools(["table.insert.above", "table.insert.below", "table.insert.left", "table.insert.right", "table.delete.row", "table.delete.column"])]),
-            section("셀", [tools(["cell.merge", "cell.split", "table.equalize.widths", "table.equalize.heights"])]),
+            section("자세히", [open("table.properties"), open("cell.border")]),
         ]
     }
 
-    /// 고른 것의 종류가 바뀌면 개체 장의 내용이 달라진다.
-    func contextChanged() { if strip.selected == 3 { show(3) } }
+    /// 고른 것의 종류가 바뀌면 마지막 장의 내용이 달라진다. 칸을 옮겨 다니는 동안에는 그대로 두어 치던 칸을 지킨다.
+    func contextChanged() { if strip.selected == 3, shown != Shown(host.state) { show(3) } }
 }
 
 /// 스크롤의 내용이 위에서부터 놓이게 한다.

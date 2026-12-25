@@ -71,6 +71,67 @@ struct HandsTests {
         #expect(bench.value("char.format", "set.ratio.hangul") == 121 && bench.value("char.format", "set.ratio.latin") == 121)
     }
 
+    @Test("표에 들어가면 마지막 장이 표가 되고, 셀의 크기와 안 여백과 세로 정렬을 바로 고친다. 보던 장은 그대로다")
+    func tablePanel() throws {
+        let bench = try open(inspector: true)
+        let panel = bench.window.workspace.inspector
+        let strip = try #require(panel.descendants(TabStrip.self).first)
+        #expect(strip.accessibilityLabel() == "글자, 문단, 쪽, 개체")
+        try bench.pick(.cells("r2c2:r3c2"))
+        #expect(strip.accessibilityLabel() == "글자, 문단, 쪽, 표" && strip.selected == 0)
+        panel.select(3)
+        func field(_ name: String) throws -> NumberField { try #require(panel.descendants(NumberField.self).first { $0.input.accessibilityLabel() == name }) }
+        func type(_ name: String, _ text: String) throws {
+            let own = try field(name)
+            own.input.stringValue = text
+            own.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification))
+            bench.window.refreshNow()
+        }
+        let width = try field("셀 너비")
+        try type("셀 너비", "30")
+        #expect(bench.value("table.resize_columns", "width")?.length(in: .millimeter).map { abs($0 - 30) < 0.05 } == true)
+        #expect(try field("셀 너비") === width, "값을 고쳐도 칸을 다시 만들지 않아야 초점이 남는다")
+        try type("셀 높이", "15")
+        #expect(bench.value("table.resize_rows", "height")?.length(in: .millimeter).map { abs($0 - 15) < 0.05 } == true)
+        // 칸이 따로 정하지 않았으면 표의 안 여백을 보이고, 한 변을 고치면 나머지는 그 값을 지킨다.
+        #expect(bench.value("cell.format", "set.padding") == "none")
+        let table = try #require(bench.value("table.format", "set.padding.right")?.length(in: .millimeter))
+        #expect(try field("셀 안 여백 오른쪽").value.map { abs($0 - table) < 0.01 } == true)
+        try type("셀 안 여백 왼쪽", "4")
+        #expect(bench.value("cell.format", "set.padding.left")?.length(in: .millimeter).map { abs($0 - 4) < 0.05 } == true)
+        #expect(bench.value("cell.format", "set.padding.right") == bench.value("table.format", "set.padding.right"))
+        let align = try #require(panel.descendants(IconPicker.self).first)
+        #expect(align.value == bench.value("cell.format", "set.vertical_alignment")?.string)
+        try #require(align.descendants(ToolButton.self).first { $0.toolTip == "아래" }).accessibilityPerformPress()
+        bench.window.refreshNow()
+        #expect(bench.value("cell.format", "set.vertical_alignment") == "bottom" && align.value == "bottom")
+        // 그림을 고르면 다시 개체다.
+        try bench.pick(.object(Report.picture))
+        #expect(strip.accessibilityLabel() == "글자, 문단, 쪽, 개체" && panel.descendants(NumberField.self).isEmpty)
+    }
+
+    @Test("쪽 장의 여백을 바로 고치고, 엔진이 거절한 값은 남기지 않는다")
+    func pageMargins() throws {
+        let bench = try open(inspector: true)
+        let panel = bench.window.workspace.inspector
+        panel.select(2)
+        let field = try #require(panel.descendants(NumberField.self).first { $0.input.accessibilityLabel() == "왼쪽 여백" })
+        let before = try #require(field.value)
+        func type(_ text: String) {
+            field.input.stringValue = text
+            field.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification))
+            bench.window.refreshNow()
+        }
+        type("25")
+        #expect(bench.value("page.setup", "set.left")?.length(in: .millimeter).map { abs($0 - 25) < 0.05 } == true && before != 25)
+        type("400")
+        #expect(bench.value("page.setup", "set.left")?.length(in: .millimeter).map { abs($0 - 25) < 0.05 } == true)
+        #expect(field.input.stringValue == "25 mm")
+        #expect(bench.session.undo())
+        bench.window.refreshNow()
+        #expect(field.value == before)
+    }
+
     @Test("대화상자의 섞인 칸은 보통의 값에서 시작한다", arguments: [(DialogID.charShape, "장평", "101%"), (.charShape, "자간", "1%"), (.charShape, "크기", "11 pt"), (.paraShape, "첫 줄", "5 pt"), (.paraShape, "왼쪽", "5 pt"), (.paraShape, "줄 간격", "170%")])
     func mixedArrowsInDialog(id: DialogID, name: String, expected: String) throws {
         let bench = try open()

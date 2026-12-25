@@ -18,6 +18,8 @@ struct DocumentState: Equatable {
     var list: String?
     var styles: [StyleInfo] = []
     var paper: Paper?
+    /// 속성 패널이 보일 때만 읽는, 고른 칸과 구역의 지금 값. 하나로 답할 수 없는 명령은 없다. `set` 안의 이름은 `set.`을 붙여 부른다.
+    var details: [EngineName: Properties] = [:]
     /// 화면의 설정. 켜고 끄는 메뉴가 읽는다.
     var view = ViewOptions()
     /// 켜 두었더라도 창이 좁으면 숨는다. 지금 실제로 보이는가

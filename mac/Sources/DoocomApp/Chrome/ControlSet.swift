@@ -90,6 +90,42 @@ final class ControlSet {
         }
     }
 
+    /// 고른 칸이나 구역의 길이 하나를 바로 고치는 칸. `path`는 명령의 인자에서 부르는 길이고, `fallback`은 따로 정하지 않은 값이 따르는 곳이다.
+    func length(_ name: String, _ range: ClosedRange<Double>, _ command: EngineName, _ path: String, fallback: EngineName? = nil) -> NumberField {
+        let value = { (state: DocumentState) in
+            let own = state.details[command]?[path]
+            return (own ?? fallback.flatMap { state.details[$0]?[path] })?.length(in: .millimeter)
+        }
+        weak var field: NumberField?
+        let own = NumberField(name, unit: .millimeter, range: range, step: 1, width: 96, usual: range.lowerBound, refusal: .clamps) { [weak self] new in
+            guard let host = self?.host else { return }
+            var params: JSONValue = [:]
+            params.set(path, .length(new, .millimeter))
+            host.run(EngineCall(command, with: params.object ?? [:]).named(name))
+            // 엔진이 거절했으면 친 값이 아니라 문서의 값을 보인다.
+            field?.show(value(host.state))
+        }
+        field = own
+        own.onFinish = { [weak self] in self?.host?.returnToDocument() }
+        follow {
+            own.isEnabled = $0.locked == nil && (command == .pageSetup || $0.context.table != nil)
+            own.show(value($0))
+        }
+        return own
+    }
+
+    /// 고른 칸의 글을 위, 가운데, 아래에 놓는다.
+    func cellAlignment() -> IconPicker {
+        let own = IconPicker("세로 정렬", Dialogs.cellAlignments.map { .init($0.0.string ?? "", $0.1, $0.2) }) { [weak self] in
+            self?.host?.run(EngineCall(.cellFormat, with: ["set": ["vertical_alignment": .string($0)]]).named("세로 정렬"))
+        }
+        follow {
+            own.isEnabled = $0.locked == nil && $0.context.table != nil
+            own.show($0.details[.cellFormat]?["set.vertical_alignment"]?.string)
+        }
+        return own
+    }
+
     /// 글자나 문단 모양의 값 하나를 바로 고치는 숫자 칸. 길이 단위면 길이로, 아니면 수로 보낸다.
     func number(
         _ name: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, _ step: Double, presets: [Double] = [], label: String? = nil, width: CGFloat = 96, usual: Double = 0, _ command: EngineName, _ path: String
