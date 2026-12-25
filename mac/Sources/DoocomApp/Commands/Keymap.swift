@@ -33,13 +33,24 @@ struct Keymap: Sendable {
         }
     }
 
+    /// 설정에서 `id`의 단축키를 `shortcut`으로 바꾼다. 다른 기능에 정해 둔 것과 겹치면 거기서 뺀다. 둘 다 정해 둔 것이면 명령 표에서 앞선 쪽이 이기기 때문이다.
+    static func assign(_ shortcut: Shortcut, to id: CommandID, in overrides: inout [CommandID: [String]]) {
+        for (other, texts) in overrides where other != id {
+            overrides[other] = texts.filter { text in Shortcut(text).map { !clash($0, shortcut) } ?? true }
+        }
+        overrides[id] = [shortcut.text]
+    }
+
+    /// 한쪽이 다른 쪽과 같거나 그 첫 키여서 함께 켤 수 없는가
+    private static func clash(_ one: Shortcut, _ other: Shortcut) -> Bool {
+        one.scope == other.scope && (one.strokes.starts(with: other.strokes) || other.strokes.starts(with: one.strokes))
+    }
+
+
     /// `shortcut`과 함께 켤 수 없는 명령
     func rival(of shortcut: Shortcut) -> CommandID? {
         if let same = commands[shortcut] { return same }
-        func startsWith(_ long: Shortcut, _ short: Shortcut) -> Bool {
-            long.scope == short.scope && long.strokes.starts(with: short.strokes)
-        }
-        return commands.first { startsWith($0.key, shortcut) || startsWith(shortcut, $0.key) }?.value
+        return commands.first { Self.clash($0.key, shortcut) }?.value
     }
 
     func command(for shortcut: Shortcut) -> CommandID? { commands[shortcut] }
