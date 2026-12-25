@@ -27,6 +27,7 @@ struct FakeChecker: SpellChecking {
     }
     func guesses(for word: String) -> [String] { ["나마바"] }
     func learn(_ word: String) {}
+    func ignore(_ word: String) {}
 }
 
 /// 본문 위의 마우스·트랙패드·VoiceOver

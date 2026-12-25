@@ -142,4 +142,5 @@ private struct OneWord: SpellChecking {
     func mistakes(in text: String) -> [NSRange] { let own = (text as NSString).range(of: word); return own.length > 0 ? [own] : [] }
     func guesses(for word: String) -> [String] { ["추천"] }
     func learn(_ word: String) {}
+    func ignore(_ word: String) {}
 }

@@ -130,7 +130,7 @@ enum ScreenAction: Equatable, Sendable {
     case toggleRibbon, setLayout(ChromeLayout), toggleSidebar, toggleInspector, toggleRuler, toggleSpelling
     case zoomIn, zoomOut, zoomActual, zoomWidth, zoomPage
     case selectBlock, selectRows, selectColumns
-    case nextMisspelling, openLink
+    case nextMisspelling, suggestSpelling, openLink
     case settings, about, shortcutHelp, website
 }
 
