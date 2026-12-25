@@ -121,10 +121,27 @@ impl Command for AddNumber {
             )));
         }
         let fresh = self.start.is_some() || !levels.is_empty();
+        let given_levels = levels.len();
+        let mut wanted = default_numbering();
+        for (level, given) in wanted.levels.iter_mut().zip(levels) {
+            level.format = doocom_model::paragraph::storable(&given.format);
+            level.head.number_kind = given.number.unwrap_or_default().into();
+        }
+        if let Some(Within(start)) = self.start {
+            wanted.start = start as u16;
+            wanted.levels[0].start = start as u32;
+        }
+        // `properties`가 준 지금 값을 그대로 다시 부를 때(`restart: false`와 같은 시작·모양)만 지금 목록을 지킨다.
         if self.restart == Some(false) && fresh {
-            return Err(CommandError::BadParams(
-                "앞 번호에 이어 매길 때(`restart`가 false)는 `start`와 `levels`를 적지 않는다".into(),
-            ));
+            let Some(existing) = same_numbering(context, &self.from, &self.to, &wanted, given_levels) else {
+                return Err(CommandError::BadParams(
+                    "앞 번호에 이어 매길 때(`restart`가 false)는 `start`와 `levels`를 적지 않는다".into(),
+                ));
+            };
+            return set_heading(context, &self.from, &self.to, |own| Heading::Number {
+                numbering: existing,
+                level: chosen(self.level, own),
+            });
         }
         let above = above(context, &self.from)?;
         let known = above.filter(|_| !fresh && self.restart != Some(true));
@@ -135,24 +152,16 @@ impl Command for AddNumber {
             )));
         }
         let numbering = known.unwrap_or_else(|| {
-            let mut own = default_numbering();
-            for (level, given) in own.levels.iter_mut().zip(levels) {
-                level.format = doocom_model::paragraph::storable(&given.format);
-                level.head.number_kind = given.number.unwrap_or_default().into();
-            }
-            if let Some(Within(start)) = self.start {
-                own.start = start as u16;
-                own.levels[0].start = start as u32;
-            }
-            if self.restart != Some(true)
-                && let Some(existing) = same_numbering(context, &self.from, &self.to, &own)
+            if !fresh
+                && self.restart != Some(true)
+                && let Some(existing) = same_numbering(context, &self.from, &self.to, &wanted, given_levels)
             {
                 return existing;
             }
             // 같은 목록을 쓰면 번호를 함께 세므로, 새로 시작할 때는 값이 같아도 새 항목이다.
             context
                 .draft
-                .with_styles(|styles| NumberingId(styles.numberings.push(own)))
+                .with_styles(|styles| NumberingId(styles.numberings.push(wanted)))
         });
         set_heading(context, &self.from, &self.to, |own| Heading::Number {
             numbering,
@@ -313,7 +322,13 @@ fn above(context: &Context<'_>, from: &Address) -> Result<Option<NumberingId>, C
 }
 
 /// 범위의 문단들이 이미 같은 번호 목록을 쓰고 그 모양과 시작 번호가 `wanted`와 같으면 그 번호 목록
-fn same_numbering(context: &Context<'_>, from: &Address, to: &Address, wanted: &Numbering) -> Option<NumberingId> {
+fn same_numbering(
+    context: &Context<'_>,
+    from: &Address,
+    to: &Address,
+    wanted: &Numbering,
+    given_levels: usize,
+) -> Option<NumberingId> {
     let parts = context.span(from, to, false).ok()?;
     let styles = &context.draft.document.styles;
     let mut ids = parts.iter().map(|part| {
@@ -330,11 +345,16 @@ fn same_numbering(context: &Context<'_>, from: &Address, to: &Address, wanted: &
     let existing = styles.numberings.get(first.0)?;
     let same_start = existing.levels.first().map_or(1, |own| own.start.max(1))
         == wanted.levels.first().map_or(1, |own| own.start.max(1));
-    let same_levels = existing.levels.len() == wanted.levels.len()
+    let compare = if given_levels > 0 {
+        &wanted.levels[..given_levels]
+    } else {
+        &wanted.levels[..]
+    };
+    let same_levels = existing.levels.len() == compare.len()
         && existing
             .levels
             .iter()
-            .zip(&wanted.levels)
+            .zip(compare)
             .all(|(a, b)| a.format == b.format && a.head.number_kind == b.head.number_kind);
     (same_start && same_levels).then_some(first)
 }

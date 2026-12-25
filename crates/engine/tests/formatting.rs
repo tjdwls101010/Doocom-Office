@@ -498,3 +498,89 @@ fn 되돌리기_기록은_천_번까지다() {
     }
     assert_eq!((count, texts(&session)[1].chars().count()), (1000, 4 + 5));
 }
+
+#[test]
+fn start나_levels를_적으면_같은_모양이어도_새_번호_목록을_시작한다() {
+    let numbering = |session: &Session, at| match para_of(session, at).heading {
+        Heading::Number { numbering, .. } => numbering,
+        other => panic!("{other:?}"),
+    };
+    let screen = |session: &mut Session| -> String {
+        session
+            .pages()
+            .iter()
+            .flat_map(|page| page.glyphs())
+            .map(|glyph| glyph.character)
+            .collect()
+    };
+
+    let mut session = Session::new(doocom_engine::FileFormat::Hwpx, fonts());
+    run(
+        &mut session,
+        "text.insert",
+        json!({ "at": "s1/p1", "text": "하나\n둘\n셋\n넷\n다섯" }),
+    );
+    run(&mut session, "list.number", json!({ "from": "s1/p1", "to": "s1/p5" }));
+    let first = numbering(&session, 0);
+    assert_eq!(numbering(&session, 3), first);
+
+    // 1) start: 1을 적으면 같은 시작 번호와 모양이어도 새 번호 목록이다.
+    run(
+        &mut session,
+        "list.number",
+        json!({ "from": "s1/p4", "to": "s1/p5", "start": 1 }),
+    );
+    assert_ne!(numbering(&session, 3), first);
+    assert_eq!(numbering(&session, 3), numbering(&session, 4));
+    let shown = screen(&mut session);
+    assert!(shown.contains("1.넷") && shown.contains("2.다섯"), "{shown}");
+
+    // 2) levels만 적어도 같은 모양이어도 새 번호 목록이다.
+    session.undo();
+    assert_eq!(numbering(&session, 3), first);
+    run(
+        &mut session,
+        "list.number",
+        json!({ "from": "s1/p4", "to": "s1/p5", "levels": [{ "format": "^1." }] }),
+    );
+    assert_ne!(numbering(&session, 3), first);
+    assert_eq!(numbering(&session, 3), numbering(&session, 4));
+
+    // 3) properties의 답을 그대로 다시 부르면 첫 문단·가운데 문단·수준이 2개인 문서 모두 바뀌지 않는다.
+    session.undo();
+    for index in [0, 1] {
+        session.move_to(
+            Position {
+                path: ParagraphPath::body(0, index),
+                offset: 0,
+            },
+            false,
+        );
+        let before = session.document().clone();
+        let params = session.properties("list.number").unwrap().params;
+        run(&mut session, "list.number", params.clone());
+        assert!(*session.document() == before, "문단 {}: {params}", index + 1);
+    }
+    let mut own = workshop();
+    own.move_to(
+        Position {
+            path: ParagraphPath::body(0, 2),
+            offset: 0,
+        },
+        false,
+    );
+    let before = own.document().clone();
+    let params = own.properties("list.number").unwrap().params;
+    run(&mut own, "list.number", params.clone());
+    assert!(*own.document() == before, "workshop s1/p3: {params}");
+
+    // 4) restart: false와 다른 start를 함께 적으면 여전히 거절한다.
+    assert!(
+        session
+            .run(
+                "list.number",
+                json!({ "from": "s1/p4", "to": "s1/p5", "restart": false, "start": 5 })
+            )
+            .is_err()
+    );
+}

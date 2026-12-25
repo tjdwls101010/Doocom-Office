@@ -205,6 +205,11 @@ impl Session {
         self.layouter.print(&self.document)
     }
 
+    /// 이미 만들어 둔 배치. 새로 조판하지 않는다.
+    pub(crate) fn cached_pages(&self) -> Option<&Pages> {
+        self.pages.as_ref()
+    }
+
     /// 지금 문서의 배치. 조합 중인 글자도 들어 있다.
     pub fn pages(&mut self) -> &Pages {
         let composing = self.composing.as_ref().map(|composition| Composing {
