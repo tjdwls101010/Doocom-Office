@@ -555,7 +555,7 @@ pub struct Header {
     #[serde(default)]
     text: String,
     /// 정렬. 적지 않으면 스타일을 따른다.
-    align: Option<Alignment>,
+    alignment: Option<Alignment>,
 }
 
 impl Command for Header {
@@ -565,7 +565,13 @@ impl Command for Header {
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "text": "사업 보고서"}"#;
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
-        running(context, &self.at, PageEdge::Top, self.pages, (&self.text, self.align))
+        running(
+            context,
+            &self.at,
+            PageEdge::Top,
+            self.pages,
+            (&self.text, self.alignment),
+        )
     }
 }
 
@@ -581,7 +587,7 @@ pub struct Footer {
     #[serde(default)]
     text: String,
     /// 정렬. 적지 않으면 스타일을 따른다.
-    align: Option<Alignment>,
+    alignment: Option<Alignment>,
 }
 
 impl Command for Footer {
@@ -597,7 +603,7 @@ impl Command for Footer {
             &self.at,
             PageEdge::Bottom,
             self.pages,
-            (&self.text, self.align),
+            (&self.text, self.alignment),
         )
     }
 }

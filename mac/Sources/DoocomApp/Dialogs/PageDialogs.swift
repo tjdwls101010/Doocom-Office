@@ -156,7 +156,7 @@ extension Dialogs {
         tabs: [.init("", .local, [
             .init("만들 것", [
                 [.icons("kind", "종류", [("header", "머리말", .symbol("rectangle.topthird.inset.filled")), ("footer", "꼬리말", .symbol("rectangle.bottomthird.inset.filled"))], named: true), .choice("pages", "놓일 쪽", [("every", "모든 쪽"), ("odd", "홀수 쪽"), ("even", "짝수 쪽")])],
-                [.icons("align", "정렬", [("left", "왼쪽", .symbol("text.alignleft")), ("center", "가운데", .symbol("text.aligncenter")), ("right", "오른쪽", .symbol("text.alignright"))])],
+                [.icons("alignment", "정렬", [("left", "왼쪽", .symbol("text.alignleft")), ("center", "가운데", .symbol("text.aligncenter")), ("right", "오른쪽", .symbol("text.alignright"))])],
                 [.text("text", "글", placeholder: "비워 두면 빈칸으로 시작합니다")],
             ]),
             .init(nil, [[.custom(headerParts)], [.note("{page}는 그 쪽의 번호, {pages}는 전체 쪽수가 됩니다. 만들고 나면 커서가 그 안으로 들어가 이어 고칠 수 있습니다.")]]),
@@ -164,9 +164,9 @@ extension Dialogs {
         confirm: "만들기",
         steps: { model in
             let own = model.scope(.local)
-            return [(own.string("kind") == "header" ? .pageHeader : .pageFooter, ["pages": own["pages"] ?? "every", "align": own["align"] ?? "left", "text": own["text"] ?? ""])]
+            return [(own.string("kind") == "header" ? .pageHeader : .pageFooter, ["pages": own["pages"] ?? "every", "alignment": own["alignment"] ?? "left", "text": own["text"] ?? ""])]
         },
-        usual: [.local: ["kind": "header", "pages": "every", "align": "left", "text": ""]]
+        usual: [.local: ["kind": "header", "pages": "every", "alignment": "left", "text": ""]]
     )
 
     /// 자주 넣는 것을 글 뒤에 붙인다.

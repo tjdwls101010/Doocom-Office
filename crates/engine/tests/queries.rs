@@ -607,7 +607,7 @@ fn 머리말에_쪽_번호와_전체_쪽수를_넣는다() {
     run(
         &mut session,
         "page.footer",
-        json!({ "at": "s1/p1", "text": "{page} / {pages}", "align": "right" }),
+        json!({ "at": "s1/p1", "text": "{page} / {pages}", "alignment": "right" }),
     );
     let own = control(&session, "s1/p1/h1");
     let paragraph = &own.lists[0].paragraphs[0];
