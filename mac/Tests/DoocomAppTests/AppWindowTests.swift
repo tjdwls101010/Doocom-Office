@@ -29,6 +29,45 @@ struct AppWindowTests {
         try check(StartView(recents: []), "첫 화면-처음")
     }
 
+    @Test("이름의 앞을 치면 그 문서가 골라진다. 두벌식의 낱자와 첫소리와 영어를 모두 안다")
+    func typingNames() {
+        let names = ["2026년 사업 추진 계획.hwpx", "회의록(12월).hwp", "Report.hwp", "값과 몫.hwpx", "사업 회의.hwp"]
+        for (typed, row) in [("ㅎㅗㅣㅇㅡㅣ", 1), ("ㅎㅇㄹ", 1), ("ㅎ", 1), ("rep", 2), ("ㄱㅏㅂㅅ", 3), ("ㅅㅏㅇㅓㅂ", 4), ("20", 0), ("추진", 0)] { #expect(Hangul.first(typed: typed, in: names) == row, "\(typed)") }
+        #expect(Hangul.first(typed: "ㅎㅇ", in: names.map(\.decomposedStringWithCanonicalMapping)) == 1, "Finder의 이름은 풀어쓴 한글일 때가 많다")
+        #expect(Hangul.first(typed: "ㅋㅋ", in: names) == nil && Hangul.first(typed: "", in: names) == nil)
+    }
+
+    @Test("첫 화면은 첫 줄에 초점을 두고 Return으로 연다. 문서 창이 나타나야 닫히고, 다시 불러도 창은 하나다")
+    func startKeys() throws {
+        let picture = StartView.picture
+        defer { StartView.picture = picture }
+        var asked: [String] = []
+        StartView.picture = { url, _, done in asked.append(url.lastPathComponent); done(NSImage(size: CGSize(width: 38, height: 52))) }
+        let recents = ["가.hwpx", "나.hwp", "다.hwp"].map { StartView.Recent(url: URL(filePath: "/tmp/\($0)"), modified: nil) }
+        let view = StartView(recents: recents)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        let table = try #require(view.start as? NSTableView)
+        #expect(table.selectedRow == 0 && Set(asked) == ["가.hwpx", "나.hwp", "다.hwp"])
+        var opened: [String] = []
+        view.onRecent = { opened.append($0.lastPathComponent) }
+        func press(_ code: UInt16, _ text: String) throws { table.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))) }
+        try press(0x24, "\r")
+        try press(0x25, "ㄷ")
+        try press(0x24, "\r")
+        #expect(opened == ["가.hwpx", "다.hwp"])
+        #expect(table.menu?.items.map(\.title) == ["열기", "Finder에서 보기"])
+        // 창은 하나다.
+        let app = AppDelegate(preferences: Preferences(store: nil))
+        app.show("첫 화면", isFresh: true) { StartView(recents: recents) }
+        let first = try #require(app.panel("첫 화면"))
+        defer { first.close() }
+        app.show("첫 화면", isFresh: true) { StartView(recents: []) }
+        #expect(app.panel("첫 화면") === first && (first.contentView as? StartView)?.start is NSButton)
+    }
+
     @Test("설정과 도움말")
     func settings() throws {
         let settings = SettingsView(preferences: Preferences(store: nil))

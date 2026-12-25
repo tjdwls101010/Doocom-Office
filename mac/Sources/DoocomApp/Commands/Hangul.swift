@@ -1,3 +1,5 @@
+import Foundation
+
 /// 첫소리와 치다 만 글자로 찾기
 enum Hangul {
     private static let leads = Array("ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ")
@@ -27,7 +29,23 @@ enum Hangul {
         }
     }
 
-    private static func normalized(_ text: String) -> [Character] { Array(text.lowercased()).filter { !$0.isWhitespace } }
+    private static let vowels = ["ㅏ", "ㅐ", "ㅑ", "ㅒ", "ㅓ", "ㅔ", "ㅕ", "ㅖ", "ㅗ", "ㅗㅏ", "ㅗㅐ", "ㅗㅣ", "ㅛ", "ㅜ", "ㅜㅓ", "ㅜㅔ", "ㅜㅣ", "ㅠ", "ㅡ", "ㅡㅣ", "ㅣ"]
+    private static let tails = ["", "ㄱ", "ㄲ", "ㄱㅅ", "ㄴ", "ㄴㅈ", "ㄴㅎ", "ㄷ", "ㄹ", "ㄹㄱ", "ㄹㅁ", "ㄹㅂ", "ㄹㅅ", "ㄹㅌ", "ㄹㅍ", "ㄹㅎ", "ㅁ", "ㅂ", "ㅂㅅ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"]
+
+    /// 두벌식으로 누르는 차례대로의 낱자
+    private static func keys(_ text: String) -> String {
+        normalized(text).map { parts($0).map { "\(leads[$0.lead])\(vowels[$0.vowel])\(tails[$0.tail])" } ?? merged[$0] ?? String($0) }.joined()
+    }
+
+    /// 입력기를 거치지 않고 누른 키들(`ㅎㅗㅣㅇㅡㅣ`나 `ㅎㅇㄹ`)로 시작하거나 그것이 든 것. 목록에서 이름을 쳐 고를 때 쓴다. 시작하는 것이 먼저다.
+    static func first(typed: String, in names: [String]) -> Int? {
+        guard !typed.isEmpty else { return nil }
+        let own = keys(typed)
+        return names.firstIndex { keys($0).hasPrefix(own) || position(of: typed, in: $0) == 0 } ?? names.firstIndex { keys($0).contains(own) || matches(typed, in: $0) }
+    }
+
+    /// 파일의 이름은 낱자로 풀린 채(NFD) 올 때가 많다. 합쳐야 음절로 볼 수 있다.
+    private static func normalized(_ text: String) -> [Character] { Array(text.precomposedStringWithCanonicalMapping.lowercased()).filter { !$0.isWhitespace } }
 
     private static func same(_ typed: Character, _ own: Character, isLast: Bool) -> Bool {
         if typed == own { return true }
