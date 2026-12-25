@@ -34,8 +34,8 @@ enum RecoveryOffer {
     private static func open(_ copy: RecoveryCopy) throws -> HancomDocument {
         let document = try HancomDocument(recovering: copy)
         let controller = NSDocumentController.shared
-        // AppKit이 원본을 먼저 열어 두었으면 그 창을 갈음한다.
-        if let original = copy.info.original, let shown = controller.document(for: original), !shown.isDocumentEdited { shown.close() }
+        // AppKit이 원본을 먼저 열어 두었으면 그 창을 갈음한다. 되살린 직후에 또 죽었으면 같은 파일의 창이 둘 이상이다.
+        if let original = copy.info.original { controller.documents.filter { $0.fileURL == original && !$0.isDocumentEdited }.forEach { $0.close() } }
         controller.addDocument(document)
         document.makeWindowControllers()
         show(document)
