@@ -8,6 +8,7 @@ extension DocumentWindowController {
     func act(_ action: ScreenAction) {
         switch action {
         case .start, .settings, .about, .shortcutHelp, .website: NSApplication.shared.actions?.act(action)
+        case .share: share()
         case .print: printDocument()
         case .exportPDF: export("pdf")
         case .exportPNG: exportPNG()
