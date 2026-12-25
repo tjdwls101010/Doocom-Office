@@ -56,11 +56,9 @@ final class SpellingMarks {
 
     func check(in view: PageView) {
         guard isOn, !view.hasMarkedText() else { return }
-        let pages = Set(view.visiblePages.map { $0 + 1 })
-        guard let first = pages.min(), let last = pages.max() else { return }
-        // 앞쪽에서 시작해 이어지는 문단까지 본다.
-        let shown = view.session.paragraphs.filter { ($0.page ?? 0) >= first - 1 && ($0.page ?? .max) <= last }
-        mistakes = shown.flatMap { find(in: $0, view) }
+        let pages = view.visiblePages
+        guard let first = pages.first, let last = pages.last else { return }
+        mistakes = view.session.paragraphs(onPages: first...last).flatMap { find(in: $0, view) }
         view.setNeedsDisplay(view.visibleRect)
     }
 

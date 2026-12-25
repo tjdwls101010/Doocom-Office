@@ -66,7 +66,7 @@ public final class PageView: NSView {
     var isInRepeated: Bool { repeatedKind != nil || isOutOfSight }
     /// 마지막으로 한 번 누르기 전에 고른 것. 두 번 누르기의 첫 누름은 머리말에 들어가려던 것이라, 나올 때 이리로 돌아온다.
     private var beforeClick: Place?
-    /// 화면을 읽어 주는 기능이 묻는 동안만 쓰는 문서 전체의 글
+    /// 화면을 읽어 주는 기능이 묻는 동안만 쓰는, 보이는 쪽들의 글
     var spokenText: SpokenText?
 
     public init(session: EngineSession) {
@@ -277,7 +277,10 @@ public final class PageView: NSView {
         focusChanged()
     }
 
-    @objc private func scrolled() { delegate?.pageViewDidScrollOrZoom() }
+    @objc private func scrolled() {
+        forgetSpokenPages()
+        delegate?.pageViewDidScrollOrZoom()
+    }
 
     // MARK: 마우스
 
