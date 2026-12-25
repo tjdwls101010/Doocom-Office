@@ -17,7 +17,12 @@ extension EngineSession {
     public var summary: Summary? { ask("summary") }
     public var statistics: Statistics? { ask("statistics") }
     public var outline: [OutlineEntry] { ask("outline") ?? [] }
-    public var styles: [StyleInfo] { ask("styles") ?? [] }
+    /// 칠 때마다 묻지만 거의 바뀌지 않는다. 엔진의 답이 앞의 것과 같은 글이면 풀어 둔 것을 그대로 주므로, 문서가 어떻게 바뀌어도 낡지 않는다.
+    public var styles: [StyleInfo] {
+        let answer = takeString(doocom_query(raw, "styles", nil)) ?? ""
+        if answer != knownStyles.answer { knownStyles = (answer, JSONValue(parsing: answer).decoded([StyleInfo].self) ?? []) }
+        return knownStyles.styles
+    }
 
     public func paper(ofPage page: Int) -> Paper? { ask("paper", ["page": .number(Double(page))]) }
     public func geometry(ofPage page: Int) -> PageGeometry? { ask("geometry", ["page": .number(Double(page))]) }
@@ -52,10 +57,7 @@ extension EngineSession {
     }
 
     /// 커서를 품은 가장 안쪽의 필드. 개체를 골랐으면 그 개체에 건 링크다.
-    public var field: FieldEntry? {
-        guard let at = (try? properties(of: "field.format"))?["field.at"]?.string else { return nil }
-        return fields(["from": .string(at), "limit": 1]).first
-    }
+    public var field: FieldEntry? { ask("field") }
 
     /// 문서의 모든 필드
     public var fields: [FieldEntry] { fields([:]) }

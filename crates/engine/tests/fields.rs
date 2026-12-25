@@ -751,3 +751,57 @@ fn 찾기는_안내문과_지운_글을_보이지_않고_바꾸기는_찾은_글
     assert_eq!(session.to_text().text.lines().nth(1), Some("바하 아자차"));
     assert_eq!(field(&session, "칸").filled, Some(false));
 }
+
+/// 화면은 커서를 옮길 때마다 묻는다. 문서를 모두 훑는 `fields`와 같은 것을 골라야 한다.
+#[test]
+fn 커서가_있는_필드를_빨리_찾아도_모두_훑은_것과_같다() {
+    let mut session = workshop_with_fields();
+    run(
+        &mut session,
+        "cell.format",
+        json!({ "table": "s1/p4/t1", "cells": "r2c1", "set": { "name": "성명" } }),
+    );
+    // 칸 안의 누름틀, 여러 문단에 걸친 누름틀, 겹친 책갈피
+    run(
+        &mut session,
+        "field.click_here",
+        json!({ "at": "s1/p4/t1/r2c1/p1", "guide": "안", "name": "칸 안" }),
+    );
+    run(
+        &mut session,
+        "field.fill",
+        json!({ "field": { "name": "주소" }, "text": "부산\n중구\n1번지" }),
+    );
+    let paths: Vec<_> = session
+        .document()
+        .every_paragraph()
+        .map(|(path, own)| (path, own.len()))
+        .collect();
+    let mut found = 0;
+    for (path, length) in paths {
+        for offset in 0..=length {
+            session.move_to(
+                Position {
+                    path: path.clone(),
+                    offset,
+                },
+                false,
+            );
+            let here = session.query("field", json!({})).unwrap();
+            let slow = session.properties("field.format").ok();
+            let at = slow.map_or(Value::Null, |own| own.params["field"]["at"].clone());
+            assert_eq!(here["at"], at, "{path:?}@{offset}");
+            if here.is_null() {
+                continue;
+            }
+            found += 1;
+            // 순번은 문서를 모두 세야 알 수 있어 적지 않는다. 나머지는 같다.
+            let from = address(at.as_str().unwrap());
+            let mut whole = serde_json::to_value(session.fields(Some(&from), 1, None).unwrap()).unwrap();
+            let whole = whole["fields"][0].as_object_mut().unwrap();
+            assert!(whole.remove("number").is_some());
+            assert_eq!(here.as_object().unwrap(), whole);
+        }
+    }
+    assert!(found > 20, "{found}");
+}

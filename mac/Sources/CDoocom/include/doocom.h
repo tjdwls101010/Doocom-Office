@@ -380,7 +380,7 @@ char *_Nullable doocom_run(struct DoocomSession *_Nonnull session,
                            const char *_Nullable ops);
 
 /**
- * 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters"}`
+ * 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters"}`. 글자 수는 문서 정보처럼 표, 글상자, 주석의 글까지 센다.
  */
 char *_Nullable doocom_state(struct DoocomSession *_Nonnull session);
 

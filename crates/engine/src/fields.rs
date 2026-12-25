@@ -37,7 +37,8 @@ pub struct FieldEntry {
     pub kind: &'static str,
     /// 이름이 없으면 빈 글이다.
     pub name: String,
-    /// 같은 이름 가운데 몇 번째인가. 1부터 센다.
+    /// 같은 이름 가운데 몇 번째인가. 1부터 센다. 세지 않은 물음(`field`)이면 0이고 적지 않는다.
+    #[serde(skip_serializing_if = "is_uncounted")]
     pub number: usize,
     /// 필드가 시작하는 자리. 칸이면 그 첫 문단이다.
     pub at: Address,
@@ -67,6 +68,11 @@ pub struct FieldEntry {
     /// 그 밖의 필드가 파일에 적힌 글. 날짜의 꼴이나 계산식이 여기 있다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde가 참조로 부른다.
+fn is_uncounted(number: &usize) -> bool {
+    *number == 0
 }
 
 /// 필드 하나를 가리키는 법. 이름(과 순번)이나 자리 가운데 하나를 적는다.
@@ -379,6 +385,14 @@ impl Session {
 }
 
 impl Session {
+    /// 커서를 품은 가장 안쪽의 필드. 개체를 골랐으면 그 개체에 건 링크다.
+    pub(crate) fn field_here(&self) -> Option<FieldEntry> {
+        let document = self.document();
+        let mut at = self.caret().clone();
+        at.offset = at.offset.max(document.paragraph(&at.path)?.text_start());
+        Some(here(document, &at)?.entry(document))
+    }
+
     /// 이 자리를 품은 필드
     pub(crate) fn fields_at(&self, at: &Address) -> Result<FieldEntry, CommandError> {
         let own = self.looking(|context| context.field(&FieldRef::at(at.clone())))?;
@@ -495,6 +509,57 @@ fn innermost(own: Vec<Found>, at: &Position) -> Option<Found> {
     // 칸은 그 안의 필드보다 먼저 나온다.
     let last = last.or_else(|| own.iter().rposition(holds));
     last.and_then(|last| own.into_iter().nth(last))
+}
+
+/// `innermost(every(document), at)`과 같은 것을 문서를 모두 훑지 않고 찾는다. 커서를 품을 수 있는 것은 그 목록에서 앞에 시작한 필드와 그 목록이 이루는 칸뿐이다. 순번은 문서를 모두 세야 알 수 있어 0으로 둔다.
+fn here(document: &Document, at: &Position) -> Option<Found> {
+    let found = |(place, name)| Found { place, name, number: 0 };
+    if let Some(own) = control(document, at) {
+        let mut starting = vec![];
+        of_control(document, at.clone(), own, &mut starting);
+        let own = starting
+            .into_iter()
+            .rfind(|(place, _)| !matches!(place, Place::Cell { .. }));
+        if own.is_some() {
+            return own.map(found);
+        }
+    }
+    // 뒤에서부터 보면, 끝을 먼저 만난 짝은 커서 앞에서 닫힌 것이다.
+    let mut closed = std::collections::HashSet::new();
+    for index in (0..=at.path.index()).rev() {
+        let path = at.path.with_index(index);
+        let Some(paragraph) = document.paragraph(&path).filter(|own| !own.inlines().is_empty()) else {
+            continue;
+        };
+        let before = if index == at.path.index() {
+            at.offset
+        } else {
+            paragraph.len() + 1
+        };
+        let mut controls: Vec<_> = paragraph.controls().filter(|(offset, _)| *offset < before).collect();
+        while let Some((offset, own)) = controls.pop() {
+            if own.kind == ControlKind::FieldEnd {
+                closed.extend(own.pair);
+            }
+            let Some(field) = own
+                .field()
+                .filter(|_| own.pair.is_some_and(|pair| !closed.contains(&pair)))
+            else {
+                continue;
+            };
+            let begin = Position {
+                path: path.clone(),
+                offset,
+            };
+            let end = end_of(document, &begin, own);
+            if end.as_ref().is_some_and(|end| at <= end) {
+                return Some(found((Place::Span { begin, end }, field.name.clone())));
+            }
+        }
+    }
+    let (owner, list) = at.path.owner()?;
+    let cell = control(document, &owner)?.table.as_deref()?.cells.get(list)?;
+    (!cell.name.is_empty()).then(|| found((Place::Cell { owner, list }, cell.name.clone())))
 }
 
 /// 이 자리가 짝의 두 끝 사이인가. 여기서 목록을 둘로 가르면 짝이 갈라진다. 형광펜과 변경 추적의 짝도 본다.

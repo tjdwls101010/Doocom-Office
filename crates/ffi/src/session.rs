@@ -1,11 +1,13 @@
 use crate::boundary::{give, guard, take};
 use doocom_engine::{FileFormat, OpenError, Operation, Password, SaveError, Session};
 use doocom_fonts::Fonts;
+use doocom_model::paragraph::{Inline, OBJECT, Paragraph};
 use doocom_paint::Painter;
 use serde_json::{Value, json};
 use std::{
     ffi::{CString, c_char},
     path::Path,
+    sync::Arc,
 };
 
 /// 연 문서 하나
@@ -160,7 +162,21 @@ pub unsafe extern "C" fn doocom_run(session: &mut DoocomSession, ops: *const c_c
     give(answer.to_string())
 }
 
-/// 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters"}`
+/// 표, 글상자, 주석의 글까지 센 글자 수. 화면이 칠 때마다 물어, 주소를 만들며 도는 `every_paragraph`를 쓰지 않는다.
+fn characters(paragraphs: &[Arc<Paragraph>]) -> usize {
+    let own = |paragraph: &Arc<Paragraph>| {
+        let inside = paragraph.inlines().iter().map(|inline| match inline {
+            Inline::Control(control) => control.lists.iter().map(|list| characters(&list.paragraphs)).sum(),
+            Inline::Tab(_) => 0,
+        });
+        // 글의 글자 수는 `plain_text`와 같다. 글을 만들지 않고 센다.
+        let units = paragraph.units().iter().copied().filter(|unit| *unit != OBJECT);
+        char::decode_utf16(units).count() + inside.sum::<usize>()
+    };
+    paragraphs.iter().map(own).sum()
+}
+
+/// 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters"}`. 글자 수는 문서 정보처럼 표, 글상자, 주석의 글까지 센다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_state(session: &mut DoocomSession) -> *mut c_char {
     let state = guard(Value::Null, || {
@@ -173,7 +189,7 @@ pub extern "C" fn doocom_state(session: &mut DoocomSession) -> *mut c_char {
             "can_redo": session.can_redo(),
             "page": page + 1,
             "pages": count,
-            "characters": session.document().paragraphs().map(|(_, p)| p.plain_text().chars().count()).sum::<usize>()
+            "characters": session.document().sections.iter().map(|own| characters(&own.paragraphs)).sum::<usize>()
         })
     });
     give(state.to_string())

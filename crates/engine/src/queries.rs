@@ -155,10 +155,11 @@ pub struct Copied {
 }
 
 /// 물음의 이름들
-const QUERIES: [&str; 16] = [
+const QUERIES: [&str; 17] = [
     "summary",
     "text",
     "fields",
+    "field",
     "properties",
     "context",
     "outline",
@@ -226,6 +227,7 @@ impl Session {
     /// - `summary`, `outline`, `styles`, `fonts`, `statistics`, `context`: 인자가 없다.
     /// - `text` `{"from"?, "limit"?, "query"?}`
     /// - `fields` `{"from"?, "limit"?, "query"?}`
+    /// - `field`: 커서를 품은 필드 하나. `fields`의 것에서 순번(`number`)이 빠진다. 없으면 `null`
     /// - `properties` `{"command": "char.format"}`
     /// - `find` `{"find": {"text": "…", "regex"?, "match_case"?, "whole_word"?, "char"?, "para"?, "style"?}, "limit"?}`
     /// - `geometry` `{"page": 0}`
@@ -247,6 +249,7 @@ impl Session {
                 let own: AskText = read(params)?;
                 json!(self.fields(own.from.as_ref(), own.limit.unwrap_or(usize::MAX), own.query.as_deref())?)
             }
+            "field" => json!(self.field_here()),
             "properties" => json!(self.properties(&read::<AskProperties>(params)?.command)?),
             "context" => json!(self.around()),
             "outline" => json!(self.outline()),
