@@ -472,6 +472,8 @@ struct Hand {
     own: Arc<Paragraph>,
     /// 글만 고쳤는가. 모양까지 고쳤으면 그 위에 다른 모양을 입히지 않는다.
     only_writes: bool,
+    /// Return으로 떼어 낸 뒷부분이 있으면, 그것이 몇 번째 것인가. 둘은 한 문단이었으므로 모양을 함께 입거나 함께 입지 않는다.
+    tail: Option<usize>,
 }
 
 /// `base`에서 `now`까지 사람이 직접 고치거나 새로 넣은 문단들. 안쪽 글만 바뀐 바깥 문단은 들지 않는다.
@@ -482,6 +484,23 @@ pub struct Hands(Vec<Hand>);
 impl Hands {
     pub fn between(base: &Document, now: &Document, trail: &Trail) -> Hands {
         let before: HashMap<&ParagraphPath, &ParagraphPath> = trail.0.iter().map(|(a, b)| (b, a)).collect();
+        // 짝을 잃은 옛 문단의 글이, 고친 문단에서 늘어난 글에 들어 있으면 그 문단을 이어 붙인 것이다. 이은 글에는 명령을 내린 적이 없다.
+        let gone: Vec<&Arc<Paragraph>> = base
+            .every_paragraph()
+            .filter(|(path, own)| !own.is_empty() && trail.path(path).is_none())
+            .map(|(_, own)| own)
+            .collect();
+        let mut joined: HashSet<usize> = HashSet::new();
+        for (path, own) in now.every_paragraph() {
+            let was = before.get(&path).and_then(|own| base.paragraph(own));
+            if let Some(was) = was.filter(|was| !gone.is_empty() && was.units() != own.units()) {
+                let (head, end) = around(was.units(), own.units());
+                let grown = &own.units()[head..own.len() - end];
+                if gone.iter().any(|gone| holds_text(grown, gone.units())) {
+                    joined.insert(key(own));
+                }
+            }
+        }
         let mut out = vec![];
         for (path, own) in now.every_paragraph() {
             let was = before.get(&path).and_then(|own| base.paragraph(own));
@@ -504,8 +523,21 @@ impl Hands {
                 now: path.clone(),
                 first: path,
                 own: own.clone(),
-                only_writes,
+                only_writes: only_writes && !joined.contains(&key(own)),
+                tail: None,
             });
+        }
+        for index in 0..out.len() {
+            let Some(was) = before.get(&out[index].first).and_then(|own| base.paragraph(own)) else {
+                continue;
+            };
+            let next = out[index].first.with_index(out[index].first.index() + 1);
+            let is_new = |own: &Hand| own.first == next && !before.contains_key(&own.first);
+            let tail = out.iter().position(is_new);
+            // 앞 조각에서 빠진 글이 새 문단에 있으면 둘로 나눈 것이다.
+            let (head, end) = around(was.units(), out[index].own.units());
+            let lost = &was.units()[head..was.len() - end];
+            out[index].tail = tail.filter(|tail| !lost.is_empty() && holds_text(out[*tail].own.units(), lost));
         }
         Hands(out)
     }
@@ -517,6 +549,7 @@ impl Hands {
     /// 명령 묶음 하나를 지난 뒤의 것들로 옮긴다. 사람의 글이 바뀌었거나 사라졌으면 그 자리를 준다.
     pub fn pass(&mut self, walked: &Walked<'_>) -> Result<(), ParagraphPath> {
         let walk = Walk::of(walked.steps);
+        let mut dressed = vec![];
         for hand in &mut self.0 {
             let now = walk
                 .path(&hand.now)
@@ -530,9 +563,15 @@ impl Hands {
             let Some((new, path)) = now.filter(|(own, _)| keeps(own)) else {
                 return Err(hand.first.clone());
             };
+            dressed.push(!same_outside(&hand.own, &new));
             (hand.now, hand.own) = (path, new);
         }
-        Ok(())
+        let torn = self
+            .0
+            .iter()
+            .enumerate()
+            .find(|(index, own)| own.tail.is_some_and(|tail| dressed[*index] != dressed[tail]));
+        torn.map_or(Ok(()), |(_, own)| Err(own.first.clone()))
     }
 
     /// 새로 넣은 문단인데 `path`들 사이에 있는 것까지 더한다. 고른 문단들 사이에 사람이 끼운 문단은 고른 곳의 것이다.
@@ -582,6 +621,10 @@ fn writes_only(was: &Paragraph, own: &Paragraph) -> bool {
     shapes(was, 0..head) == shapes(own, 0..head)
         && shapes(was, a - tail..a) == shapes(own, b - tail..b)
         && own.shapes().iter().all(|own| old.contains(&own.shape))
+}
+
+fn holds_text(own: &[u16], text: &[u16]) -> bool {
+    !text.is_empty() && own.windows(text.len()).any(|own| own == text)
 }
 
 fn looks_like(own: &Paragraph, other: &Paragraph) -> bool {
@@ -790,9 +833,9 @@ pub fn follow_object(old: &Paragraph, new: &Paragraph, at: &Position, path: Para
     Some(Position { path, offset })
 }
 
-/// 걸음들을 따라간 자리. 지워진 곳에 있었으면 그 자리에 올라온 글의 앞이고, 거기 아무것도 없으면 바로 앞이나 바깥의 문단이다.
-pub fn stand(steps: &[Step], document: &Document, own: &Position) -> Option<Position> {
-    let (Moved::To(at) | Moved::Deleted(at)) = map_through(steps, own, Side::Before);
+/// 걸음들을 따라간 자리. 지워진 곳에 있었으면 그 자리에 올라온 글의 앞이고, 거기 아무것도 없으면 바로 앞이나 바깥의 문단이다. 바로 그 자리에 글이 들어왔으면 `side`가 어느 쪽에 설지 정한다.
+pub fn stand(steps: &[Step], document: &Document, own: &Position, side: Side) -> Option<Position> {
+    let (Moved::To(at) | Moved::Deleted(at)) = map_through(steps, own, side);
     let mut at = Some(at);
     while let Some(own) = at {
         if document.paragraph(&own.path).is_some() {

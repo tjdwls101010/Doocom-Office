@@ -1169,7 +1169,7 @@ impl Session {
         let chosen: HashSet<SpotId> = ids.iter().copied().collect();
         let mut draft = Draft::new(self.document());
         let done = review.put_back(&mut draft, &chosen);
-        let caret = stand(&draft.steps, &draft.document, self.caret());
+        let caret = stand(&draft.steps, &draft.document, self.caret(), Side::Before);
         let caret = caret.unwrap_or_else(|| self.caret().clone());
         let left = review.after_revert(self.document(), &draft.document, &draft.steps, &chosen);
         self.adopt_reviewed("두컴 AI의 편집 되돌리기", draft, caret, Arc::new(left));

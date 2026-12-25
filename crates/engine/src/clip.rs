@@ -660,6 +660,21 @@ pub(crate) fn transplant<'a>(own: impl IntoIterator<Item = (&'a Styles, &'a mut 
     }
 }
 
+/// 글자 모양 하나를 다른 표로 옮긴다. 두 표가 갈라진 뒤에 저마다 글꼴을 더했으면 같은 번호가 다른 글꼴이다.
+pub(crate) fn transplant_shape(shape: CharShapeId, from: &Styles, to: &mut Styles) -> CharShapeId {
+    let mut transfer = Transfer {
+        from,
+        to,
+        picture: &mut |id| id,
+        is_older: false,
+        chars: HashMap::new(),
+        paras: HashMap::new(),
+        borders: HashMap::new(),
+        styles: HashMap::new(),
+    };
+    transfer.char(shape)
+}
+
 /// 다른 문서의 모양을 이 문서의 표로 옮긴다. 뜻이 같은 모양이 있으면 그것을 다시 쓴다.
 struct Transfer<'a> {
     from: &'a Styles,

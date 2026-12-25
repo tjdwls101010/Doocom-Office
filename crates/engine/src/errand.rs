@@ -13,7 +13,7 @@ use crate::{
     review::Review,
     script::{Operation, ScriptError},
     session::Session,
-    settings::settings_changed,
+    settings::{SettingKey, settings_changed},
 };
 use doocom_layout::{Layouter, Pages};
 use doocom_model::{
@@ -22,7 +22,10 @@ use doocom_model::{
     step::{Moved, Step, map_object_through},
 };
 use serde_json::Value;
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 use thiserror::Error;
 
 /// 보낸 순간의 문서에서 시작한 일 하나
@@ -270,7 +273,18 @@ impl Errand {
             if different.any(|own| !hands.holds(own)) {
                 return Err(elsewhere());
             }
-            if let Some(own) = settings_changed(&here, after).intersection(&by_human).next() {
+            let by_batch = settings_changed(&here, after);
+            // 한쪽이 구역을 나누거나 이었으면 몇 번째 구역이 어느 것인지 달라져, 같은 용지를 고쳤는지 알 수 없다.
+            let recut = |own: &BTreeSet<SettingKey>| own.contains(&SettingKey::Sections);
+            let of_section = |own: &&SettingKey| own.is_of_section();
+            let both = by_batch.intersection(&by_human).next().or_else(|| {
+                let mut batches = self.batches.iter();
+                let torn = batches.any(|own| own.before.sections.len() != own.after.sections.len());
+                let own = by_batch.iter().find(of_section)?;
+                let other = by_human.iter().find(of_section);
+                other.filter(|_| torn || recut(&by_human)).map(|_| own)
+            });
+            if let Some(own) = both {
                 return Err(Clash::Different {
                     reason: format!("{}을 사람도 고쳤다", own.name()),
                 });

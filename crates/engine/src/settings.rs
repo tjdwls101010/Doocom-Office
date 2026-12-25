@@ -48,6 +48,14 @@ impl SettingKey {
         }
     }
 
+    /// 구역의 것인가
+    pub fn is_of_section(&self) -> bool {
+        matches!(
+            self,
+            SettingKey::Sections | SettingKey::Page(_) | SettingKey::Section(_)
+        )
+    }
+
     /// 보여 줄 구역
     pub fn section(&self) -> usize {
         match self {
