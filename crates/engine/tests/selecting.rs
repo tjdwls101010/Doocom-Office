@@ -203,7 +203,7 @@ fn 표의_줄이_여러_쪽에_걸쳐도_다음_줄을_찾아간다() {
     run(
         &mut session,
         "table.create",
-        json!({ "at": "s1/p7", "rows": 2, "columns": 2, "text": [["짧다", ""], ["아래", "끝"]] }),
+        json!({ "at": "s1/p7@0", "rows": 2, "columns": 2, "text": [["짧다", ""], ["아래", "끝"]] }),
     );
     run(
         &mut session,

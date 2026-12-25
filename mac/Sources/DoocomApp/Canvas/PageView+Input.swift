@@ -142,8 +142,9 @@ extension PageView: @preconcurrency NSTextInputClient {
         case #selector(deleteWordBackward(_:)): deleteWord(forward: false)
         case #selector(deleteWordForward(_:)): deleteWord(forward: true)
         case #selector(deleteToBeginningOfLine(_:)):
-            if !hasPicked { session.move(.lineStart, extending: true) }
-            if hasPicked { perform { try session.delete(forward: false) } }
+            let isPicked = hasPicked
+            if !isPicked { session.move(.lineStart, extending: true) }
+            if hasPicked { perform { try deletePassed(forward: false, isPicked) } }
         case #selector(deleteToEndOfLine(_:)): deleteForward { session.move(.lineEnd, extending: true) }
         case #selector(deleteToEndOfParagraph(_:)): deleteForward { session.move(toOffset: session.paragraphText.utf16.count, extending: true) }
         case #selector(cancelOperation(_:)): leaveSelection()
@@ -318,15 +319,20 @@ extension PageView: @preconcurrency NSTextInputClient {
     }
 
     func deleteWord(forward: Bool) {
-        if !hasPicked { moveWord(forward: forward, extending: true) }
-        perform { try session.delete(forward: forward) }
+        let isPicked = hasPicked
+        if !isPicked { moveWord(forward: forward, extending: true) }
+        perform { try deletePassed(forward: forward, isPicked) }
     }
 
     /// 고른 것이 있으면 그것을, 없으면 `extend`가 고르는 데까지 지운다. 이미 끝이라 고를 것이 없으면 다음 줄을 잇는다.
     private func deleteForward(to extend: () -> Void) {
-        if !hasPicked { extend() }
-        perform { try session.delete(forward: true) }
+        let isPicked = hasPicked
+        if !isPicked { extend() }
+        perform { try deletePassed(forward: true, isPicked) }
     }
+
+    /// 사람이 고른 것이면 모두 지우고, 글쇠가 커서를 옮기며 고른 것이면 그 사이에 달린 떠 있는 개체는 남긴다.
+    private func deletePassed(forward: Bool, _ isPicked: Bool) throws { if isPicked || !session.hasSelection { try session.delete(forward: forward) } else { try session.deletePassed() } }
 
     /// 커서부터 줄의 끝까지, `whole`이면 줄의 처음부터 지운다.
     func deleteLine(whole: Bool) {
@@ -334,10 +340,11 @@ extension PageView: @preconcurrency NSTextInputClient {
         if let kind = session.context?.selected.kind, kind == .object || kind == .cells { return perform { try session.delete(forward: true) } }
         // 뒤에서 앞으로 골랐으면 커서가 앞에 있어, 고른 글을 두고 그 뒤만 지우게 된다.
         if !whole, session.hasSelection, let place = session.place { try? session.select(from: place.from, to: place.to) }
+        let isPicked = !whole && session.hasSelection
         if whole { session.move(.lineStart, extending: false) }
         session.move(.lineEnd, extending: true)
         guard session.paragraphSelection.length > 0 else { return refresh() }
-        perform { try session.delete(forward: true) }
+        perform { try deletePassed(forward: true, isPicked) }
     }
 
     /// 한 화면만큼 커서와 화면을 함께 옮긴다.

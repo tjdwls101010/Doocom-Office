@@ -340,6 +340,16 @@ struct DialogTests {
         #expect(try bench.session.properties(of: "cell.border").details?[path: "lines.left.width"] == "0.12mm" && bench.value("cell.format", "set.fill") == "none")
     }
 
+    @Test("칸 안에서 만드는 표는 글과 함께 흐르고, 본문에서는 쪽을 넘으면 나뉜다", arguments: [true, false])
+    func newTableInside(inside: Bool) throws {
+        let bench = try Bench.report(.caret(inside ? "\(Report.table)/r2c1/p1" : "s1/p5@0"))
+        let (create, _) = try open(.createTable, in: bench)
+        create.confirm()
+        let table = try #require(bench.session.context?.table)
+        #expect(table.hasPrefix(Report.table) == inside)
+        #expect(bench.session.flowsWithText(table) == inside)
+    }
+
     @Test("표 만들기, 줄·칸 추가와 지우기, 셀 나누기")
     func tables() throws {
         let bench = try Bench.report(.caret("s1/p5@0"))

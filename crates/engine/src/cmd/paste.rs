@@ -4,7 +4,7 @@ use super::{
     list::default_numbering,
     object::add_caption_on,
     picture::picture,
-    table::{Content, new_table},
+    table::{Content, below_text, new_table},
 };
 use crate::{
     address::Address,
@@ -174,6 +174,11 @@ pub fn insert(
     if paragraphs.is_empty() {
         return Err(CommandError::Refused("HTML에 넣을 글이나 표가 없다".into()));
     }
+    let first = paragraphs[0].controls().next().map(|(_, own)| own.clone());
+    let at = match first {
+        Some(own) => below_text(context, at, &own)?,
+        None => at,
+    };
     let own = paragraphs.into_iter().map(|own| Paragraph::clone(&own)).collect();
     context.draft.insert_paragraphs(&at, own).map_err(CommandError::Refused)
 }

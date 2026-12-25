@@ -591,3 +591,74 @@ fn 떠_있는_개체는_한_번에_지워지지_않고_먼저_골라진다() {
     session.delete_backward().unwrap();
     assert!(matches!(session.selected(), Selected::Caret { .. }) && session.can_undo());
 }
+
+#[test]
+fn 숨은_표시가_사이에_있어도_떠_있는_개체를_먼저_고른다() {
+    for forward in [false, true] {
+        let mut session = workshop();
+        let shape =
+            json!({ "at": "s1/p2@3", "kind": "rectangle", "width": "10pt", "height": "10pt", "as_character": false });
+        session.run("shape.insert", shape).unwrap();
+        for at in ["s1/p2@3", "s1/p2@5"] {
+            session
+                .run("field.bookmark", json!({ "at": at, "name": format!("표시 {at}") }))
+                .unwrap();
+        }
+        // 바사_[책갈피][도형][책갈피]아자차
+        let offset = if forward { 3 } else { 6 };
+        let path = ParagraphPath::body(0, 1);
+        session.move_to(Position { path, offset }, false);
+        let before = session.document().clone();
+        match forward {
+            true => session.delete_forward().unwrap(),
+            false => session.delete_backward().unwrap(),
+        }
+        assert!(*session.document() == before, "{forward}");
+        assert!(matches!(session.selected(), Selected::Object { .. }), "{forward}");
+    }
+}
+
+#[test]
+fn 낱말과_줄을_지우는_글쇠는_사이에_달린_떠_있는_개체를_남긴다() {
+    let floating = |own: &mut Session| {
+        own.geometry(0)
+            .objects
+            .iter()
+            .filter(|own| own.kind == "rectangle")
+            .count()
+    };
+    let ready = || {
+        let mut session = workshop();
+        let shape =
+            json!({ "at": "s1/p2@4", "kind": "rectangle", "width": "10pt", "height": "10pt", "as_character": false });
+        session.run("shape.insert", shape).unwrap();
+        let path = ParagraphPath::body(0, 1);
+        session.move_to(
+            Position {
+                path: path.clone(),
+                offset: 3,
+            },
+            false,
+        );
+        session.move_to(Position { path, offset: 7 }, true);
+        session
+    };
+    let mut session = ready();
+    session.delete_passed().unwrap();
+    assert_eq!(
+        (texts(&session)[1].clone(), floating(&mut session)),
+        ("바사 ".to_owned(), 1)
+    );
+    assert!(session.undo());
+    assert_eq!(
+        (texts(&session)[1].clone(), floating(&mut session)),
+        ("바사 아자차".to_owned(), 1)
+    );
+    // 사람이 고른 것이면 고른 대로 모두 지운다.
+    let mut session = ready();
+    session.delete_forward().unwrap();
+    assert_eq!(
+        (texts(&session)[1].clone(), floating(&mut session)),
+        ("바사 ".to_owned(), 0)
+    );
+}

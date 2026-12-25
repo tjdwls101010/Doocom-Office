@@ -3,27 +3,31 @@ import DesignSystem
 import DoocomKit
 
 extension Dialogs {
-    static let createTable = DialogSpec(
-        title: "표 만들기", width: 420,
-        tabs: [.init("", .tableCreate, [
-            .init("줄과 칸", [[.number("rows", "줄", .count, 1...5000), .number("columns", "칸", .count, 1...250)]]),
-            .init("크기", [
-                [.choice("width", "너비", [("fit", "본문 폭에 맞춤"), ("exact", "직접 정하기")]).from(.local), .length("width_value", "값", .millimeter, 5...1000, if: { $0.string("width") == "exact" }).from(.local)],
-                [.choice("height", "높이", [("fit", "글에 맞춰 자동"), ("exact", "직접 정하기")]).from(.local), .length("height_value", "값", .millimeter, 5...3500, if: { $0.string("height") == "exact" }).from(.local)],
-            ]),
-            .init("그 밖에", [[.check("as_character", "글자처럼 취급")], [.check("header", "첫 줄을 제목 줄로 하고 쪽마다 되풀이하기")]]),
-        ])],
-        preview: .init(height: 104, draw: drawGrid), confirm: "만들기",
-        steps: { model in
-            let (own, size) = (model.scope(.engine(.tableCreate)), model.scope(.local))
-            var params = model.arguments(.engine(.tableCreate)) ?? [:]
-            if size.string("width") == "exact" { params["width"] = size["width_value"] }
-            // 엔진은 줄 하나의 높이를 받는다.
-            if size.string("height") == "exact", let height = size["height_value"]?.length(in: .millimeter) { params["row_height"] = .millimeters(height / max(1, own.number("rows", 1))) }
-            return [(.tableCreate, params)]
-        },
-        usual: [.engine(.tableCreate): ["rows": 3, "columns": 4, "as_character": false, "header": false], .local: ["width": "fit", "width_value": "150mm", "height": "fit", "height_value": "30mm"]]
-    )
+    static func createTable(_ state: DocumentState) -> DialogSpec {
+        // 칸이나 글상자, 머리말 안에서는 글과 함께 흐르는 것이 낫다. 엔진이 정하는 처음 값과 같다.
+        let isInside = state.place.to.split(separator: "@")[0].split(separator: "/").count > 2
+        return DialogSpec(
+            title: "표 만들기", width: 420,
+            tabs: [.init("", .tableCreate, [
+                .init("줄과 칸", [[.number("rows", "줄", .count, 1...5000), .number("columns", "칸", .count, 1...250)]]),
+                .init("크기", [
+                    [.choice("width", "너비", [("fit", "본문 폭에 맞춤"), ("exact", "직접 정하기")]).from(.local), .length("width_value", "값", .millimeter, 5...1000, if: { $0.string("width") == "exact" }).from(.local)],
+                    [.choice("height", "높이", [("fit", "글에 맞춰 자동"), ("exact", "직접 정하기")]).from(.local), .length("height_value", "값", .millimeter, 5...3500, if: { $0.string("height") == "exact" }).from(.local)],
+                ]),
+                .init("그 밖에", [[.check("as_character", "글자처럼 취급")], [.check("header", "첫 줄을 제목 줄로 하고 쪽마다 되풀이하기")]]),
+            ])],
+            preview: .init(height: 104, draw: drawGrid), confirm: "만들기",
+            steps: { model in
+                let (own, size) = (model.scope(.engine(.tableCreate)), model.scope(.local))
+                var params = model.arguments(.engine(.tableCreate)) ?? [:]
+                if size.string("width") == "exact" { params["width"] = size["width_value"] }
+                // 엔진은 줄 하나의 높이를 받는다.
+                if size.string("height") == "exact", let height = size["height_value"]?.length(in: .millimeter) { params["row_height"] = .millimeters(height / max(1, own.number("rows", 1))) }
+                return [(.tableCreate, params)]
+            },
+            usual: [.engine(.tableCreate): ["rows": 3, "columns": 4, "as_character": .bool(isInside), "header": false], .local: ["width": "fit", "width_value": "150mm", "height": "fit", "height_value": "30mm"]]
+        )
+    }
 
     private static func drawGrid(_ model: FormModel, _ rect: CGRect) {
         let scope = model.scope(.engine(.tableCreate))

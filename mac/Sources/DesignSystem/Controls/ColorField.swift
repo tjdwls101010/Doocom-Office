@@ -81,14 +81,10 @@ public final class ColorField: NSButton {
         change(value)
     }
 
-    /// 이 칸이 고치는 문서의 창을 쓰고 있는가. 대화상자의 칸이면 그것이 붙은 문서 창을 본다.
-    private var isInMainWindow: Bool {
-        guard let window, window.isVisible else { return false }
-        return NSApplication.shared.mainWindow === (window.sheetParent ?? window.parent ?? window)
-    }
-
     @objc private func open() {
-        let grid = ColorGrid(selected: value, allowsNone: allowsNone, isOurs: { [weak self] in self?.isInMainWindow ?? false }) { [weak self] value in
+        // 접힌 묶음의 판에 있는 칸이면 색 창을 누르는 순간 판이 닫혀 창이 없어진다. 열 때의 문서 창을 기억한다.
+        let home = window.map { $0.sheetParent ?? $0.parent ?? $0 }
+        let grid = ColorGrid(selected: value, allowsNone: allowsNone, isOurs: { [weak home] in home?.isVisible == true && NSApplication.shared.mainWindow === home }) { [weak self] value in
             self?.popover?.close()
             self?.choose(value)
         }

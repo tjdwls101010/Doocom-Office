@@ -149,7 +149,7 @@ fn 모양을_보고_그대로_명령에_넣는다() {
             { "do": "text.insert", "as": "a", "with": { "at": "s1/p1", "text": "가나다라마\n둘째\n" } },
             { "do": "char.format", "with": { "from": "$a/p2@0", "to": "$a/p2@1", "set": char } },
             { "do": "para.format", "with": { "from": "$a/p2", "to": "$a/p2", "set": { "alignment": "center", "line_spacing": { "percent": 200 } } } },
-            { "do": "table.create", "as": "t", "with": { "at": "$a/p3", "rows": 2, "columns": 2 } },
+            { "do": "table.create", "as": "t", "with": { "at": "$a/p3@0", "rows": 2, "columns": 2 } },
             { "do": "cell.format", "with": { "table": "$t", "cells": "r2c2", "set": { "fill": "#DDEEFF", "vertical_alignment": "bottom" } } },
             { "do": "cell.border", "with": { "table": "$t", "cells": "r2c2", "edges": ["bottom"], "line": border } },
             { "do": "page.setup", "with": { "at": "s1/p1", "set": { "paper": "a5", "left": "50pt" } } },
@@ -390,7 +390,7 @@ fn 문단은_남고_표만_밀리면_표를_말한다() {
     let f = Folder::new();
     let ops = json!([
         { "do": "text.insert", "as": "a", "with": { "at": "s1/p1", "text": "머리\n가" } },
-        { "do": "table.create", "with": { "at": "$a/p2", "rows": 1, "columns": 1 } },
+        { "do": "table.create", "with": { "at": "$a/p2", "rows": 1, "columns": 1, "as_character": true } },
     ]);
     f.make("t.hwpx", &ops);
     // 표는 본문만큼 넓어 `가`의 다음 줄에 놓인다. 앞에 빈 줄을 하나씩 늘리면 `가`보다 표가 먼저 쪽의 끝을 넘는다.
@@ -536,7 +536,7 @@ fn 글로_바꾸며_뺀_것마다_주소가_있다() {
     fs::write(f.path("a.png"), PNG).unwrap();
     let ops = json!([
         { "do": "text.insert", "as": "a", "with": { "at": "s1/p1", "text": "가\n나\n다" } },
-        { "do": "table.create", "as": "t", "with": { "at": "$a/p2", "rows": 1, "columns": 1 } },
+        { "do": "table.create", "as": "t", "with": { "at": "$a/p2@0", "rows": 1, "columns": 1 } },
         { "do": "picture.insert", "with": { "at": "$t/r1c1/p1", "file": "a.png" } },
         { "do": "picture.insert", "with": { "at": "$a/p3", "file": "a.png" } },
         { "do": "page.header", "with": { "at": "$a/p1", "text": "머리" } },
@@ -671,7 +671,7 @@ fn 명령을_영역으로_묶어_보이고_하나를_보면_실패를_말한다(
     ];
     let ops = json!([
         { "do": "text.insert", "as": "a", "with": { "at": "s1/p1", "text": "가\n" } },
-        { "do": "table.create", "with": { "at": "$a/p2", "rows": 1, "columns": 1 } },
+        { "do": "table.create", "with": { "at": "$a/p2@0", "rows": 1, "columns": 1 } },
     ]);
     f.make("x.hwpx", &ops);
     for (id, with, word) in cases {

@@ -735,3 +735,61 @@ fn 오려_붙인_표와_글은_책갈피를_잃지_않고_복사한_것은_둘�
     assert_eq!(report.lost, [""; 0]);
     assert!(has(&Session::from_bytes(&bytes, fonts()).unwrap(), &["글"]));
 }
+
+#[test]
+fn 책갈피가_든_칸을_복사해_그_칸에_붙여도_책갈피가_남는다() {
+    let mut session = workshop();
+    let own = json!({ "at": "s1/p4/t1/r2c1/p1", "name": "칸" });
+    run(&mut session, "field.bookmark", own);
+    let clip = copy_cells(&mut session, "r2c1:r3c2");
+    session.paste(&clip, PasteStyle::Keep).unwrap();
+    assert_eq!(bookmarks(&session), ["칸"]);
+    // 다른 칸에 붙이면 이미 있으므로 글만 간다.
+    let table = "s1/p4/t1".to_owned().try_into().unwrap();
+    let below = "r3c1:r3c1".to_owned().try_into().unwrap();
+    let one = copy_cells(&mut session, "r2c1:r2c1");
+    session.select_cells(&table, Some(below)).unwrap();
+    session.paste(&one, PasteStyle::Keep).unwrap();
+    assert_eq!(bookmarks(&session), ["칸"]);
+}
+
+/// 그림이 하나도 없고 메모가 하나 든 문서
+fn with_memo() -> Session {
+    let memo = r#"<hp:t>앞</hp:t><hp:ctrl><hp:fieldBegin id="7" type="MEMO" name="" editable="1" dirty="1" zorder="1" fieldid="623209829"><hp:parameters cnt="1" name=""><hp:integerParam name="Number">3</hp:integerParam></hp:parameters><hp:subList><hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>살펴볼 것</hp:t></hp:run></hp:p></hp:subList></hp:fieldBegin></hp:ctrl><hp:t>본디</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="7" fieldid="623209829"/></hp:ctrl><hp:t>뒤</hp:t>"#;
+    Session::from_bytes(&hwpx(&[(memo, &[]), ("<hp:t>끝</hp:t>", &[])]), fonts()).unwrap()
+}
+
+#[test]
+fn 메모는_오린_문서에만_돌아가고_다른_문서로는_글만_간다() {
+    let memos = |session: &Session| {
+        let own = serde_json::to_value(session.fields(None, 100, None).unwrap()).unwrap();
+        let own = own["fields"].as_array().unwrap().iter();
+        own.filter(|own| own["kind"] == "memo").count()
+    };
+    let mut session = with_memo();
+    assert_eq!(memos(&session), 1);
+    session.move_to(at(0, 0), false);
+    let length = session.document().paragraph(&at(0, 0).path).unwrap().len();
+    session.move_to(at(0, length), true);
+    let clip = session.cut().unwrap().unwrap();
+    assert_eq!(memos(&session), 0);
+    let mut other = Session::from_bytes(&hwpx(&[("<hp:t>딴 글</hp:t>", &[])]), fonts()).unwrap();
+    other.paste(&clip, PasteStyle::Keep).unwrap();
+    assert_eq!((memos(&other), every(&other)), (0, vec!["앞본디뒤딴 글".to_owned()]));
+    session.paste(&clip, PasteStyle::Keep).unwrap();
+    assert_eq!(memos(&session), 1);
+}
+
+#[test]
+fn 글_끝에_붙인_표는_그_글의_아래에_온다() {
+    let mut session = workshop();
+    let end = session.document().paragraph(&at(0, 0).path).unwrap().len();
+    session.move_to(at(0, end), false);
+    session
+        .paste_html("<table><tr><td>하나</td><td>둘</td></tr></table>", PasteStyle::Keep)
+        .unwrap();
+    let texts = texts(&session);
+    assert_eq!(texts[0], "가나다라마");
+    let table = session.geometry(0).tables[0].clone();
+    assert_eq!(table.table.to_string(), "s1/p2/t1");
+}

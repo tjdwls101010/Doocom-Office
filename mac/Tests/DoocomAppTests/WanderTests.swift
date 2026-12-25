@@ -152,7 +152,7 @@ private enum Mixed {
         try run("field.bookmark", ["at": "s1/p3@5", "name": "가운데"])
         try run("field.hyperlink", ["from": "s1/p3@9", "to": "s1/p3@12", "kind": "web", "target": "https://example.com"])
         try run("shape.insert", ["at": "s1/p6@2", "kind": "text_box", "width": "60mm", "height": "20mm", "text": "상자 안의 글\n둘째 줄"])
-        try run("table.create", ["at": "s1/p7@1", "rows": 4, "columns": 3, "text": [["가", "나", "다"], ["라", "마", "바"], ["사\n아", "자 😀", "차"], ["카", "타", "파"]]])
+        try run("table.create", ["at": "s1/p7@0", "rows": 4, "columns": 3, "text": [["가", "나", "다"], ["라", "마", "바"], ["사\n아", "자 😀", "차"], ["카", "타", "파"]]])
         try run("cell.merge", ["table": "s1/p7/t1", "cells": "r1c1:r2c1"])
         try run("cell.merge", ["table": "s1/p7/t1", "cells": "r3c2:r4c3"])
         return session

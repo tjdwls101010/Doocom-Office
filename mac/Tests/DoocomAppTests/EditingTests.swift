@@ -125,6 +125,25 @@ struct EditingTests {
         #expect(session.context?.selected.cells == "r1c1:r2c2")
     }
 
+    @Test("낱말과 줄을 지우는 글쇠는 그 사이에 달린 떠 있는 도형을 남기고, 고른 것이면 모두 지운다", arguments: ["deleteWordForward:", "deleteToEndOfLine:", "deleteToEndOfParagraph:", "deleteWordBackward:", "deleteToBeginningOfLine:"])
+    func keepFloating(key: String) throws {
+        let text = { try #require(self.session.paragraphs.first { $0.at == "s1/p4" }).text.filter { $0 != "\u{FFFC}" } }
+        let whole = try text()
+        try session.run([EngineOperation("shape.insert", ["at": "s1/p4@2", "kind": "rectangle", "width": "10pt", "height": "10pt", "as_character": false])])
+        let shapes = { self.session.geometry(ofPage: 0)?.objects.filter { $0.kind == "rectangle" }.count ?? 0 }
+        let before = shapes()
+        let isBackward = key.contains("Backward") || key.contains("Beginning")
+        try session.select(from: isBackward ? "s1/p4@4" : "s1/p4@1", to: isBackward ? "s1/p4@4" : "s1/p4@1")
+        view.refresh()
+        view.doCommand(by: Selector(key))
+        #expect(try text().count < whole.count && shapes() == before)
+        #expect(session.undo())
+        try session.select(from: "s1/p4@1", to: "s1/p4@4")
+        view.refresh()
+        view.doCommand(by: Selector(key))
+        #expect(shapes() == before - 1)
+    }
+
     @Test("줄 뒤 지우기는 고른 방향과 상관없이 고른 글부터 지운다", arguments: [true, false])
     func deleteRest(backward: Bool) throws {
         let whole = try #require(session.paragraphs.first { $0.at == "s1/p4" }).text
