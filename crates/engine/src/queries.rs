@@ -695,7 +695,7 @@ impl Session {
         Ok((table, cells))
     }
 
-    /// 고른 칸들의 네 바깥 변과 안쪽 선, 대각선의 지금 선. `lines`의 이름은 `cell.border`의 `edges`에 적는 이름이다.
+    /// 고른 칸들의 네 바깥 변과 안쪽 선, 대각선의 지금 선. `lines`의 이름은 `cell.border`의 `edges`에 적는 이름이다. `drawn`은 칸마다 선이 있는 변이다. 선이 서로 달라 `lines`에 없는 변도 굵기만 바꿀 수 있는지 안다.
     fn border_properties(&self) -> Result<Properties, CommandError> {
         let (table, cells) = self.chosen_cells()?;
         let at = table
@@ -748,8 +748,11 @@ impl Session {
                 found.entry(name).or_default().push(line);
             }
         }
-        let (mut lines, mut mixed) = (Map::new(), vec![]);
+        let (mut lines, mut mixed, mut drawn) = (Map::new(), vec![], vec![]);
         for (name, own) in found {
+            if own.iter().all(Option::is_some) {
+                drawn.push(name);
+            }
             match own.windows(2).all(|pair| pair[0] == pair[1]) {
                 true => drop(lines.insert(name.into(), json(&own.first().copied().and_then(line)))),
                 false => mixed.push(name.to_owned()),
@@ -776,7 +779,7 @@ impl Session {
         Ok(Properties {
             params: json!({ "table": table, "cells": cells, "edges": [edge], "line": sample_line }),
             mixed,
-            details: Some(json!({ "lines": lines })),
+            details: Some(json!({ "lines": lines, "drawn": drawn })),
         })
     }
 
