@@ -20,6 +20,8 @@ public struct Place: Decodable, Equatable, Sendable {
     /// 고른 글이나 칸들의 두 끝. 고른 것이 없으면 둘 다 커서다.
     public var from = "s1/p1@0"
     public var to = "s1/p1@0"
+    /// 커서가 있는 자리. 거꾸로 골랐으면 `to`가 아니라 `from`이다.
+    public var caret = "s1/p1@0"
 
     public init() {}
 }
@@ -27,6 +29,23 @@ public struct Place: Decodable, Equatable, Sendable {
 /// 쪽의 용지와 여백(포인트)
 public struct Paper: Decodable, Equatable, Sendable {
     public let width, height, left, right, top, bottom, header, footer: Double
+    /// 본문이 실제로 놓인 네모. 맞쪽 편집의 짝수 쪽과 제본 여백까지 셈한 것이다.
+    public let body: Body
+    /// 옆에 붙는 제본 여백
+    public let gutter: Double
+    /// 맞쪽 편집이라 왼쪽과 오른쪽 여백이 바뀐 쪽
+    public let mirrored: Bool
+
+    public struct Body: Decodable, Equatable, Sendable {
+        public let x, y, width, height: Double
+        public var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+    }
+}
+
+/// 커서가 든 단이나 칸의 왼쪽 끝과 너비(포인트). 문단의 여백과 탭은 여기서 잰다.
+public struct TextColumn: Decodable, Equatable, Sendable {
+    public let left, width: Double
+    public init(left: Double, width: Double) { (self.left, self.width) = (left, width) }
 }
 
 /// 고른 것이 무엇인가. 어떤 기능을 쓸 수 있는지가 여기서 정해진다.

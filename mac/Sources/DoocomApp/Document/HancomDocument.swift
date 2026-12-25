@@ -230,8 +230,7 @@ final class HancomDocument: NSDocument {
 
     /// AppKit은 파일의 시각이 달라졌으면 덮어쓸지 먼저 묻고, 덮어쓰겠다고 해도 엔진은 내용이 달라졌으면 거절한다. 물음이 둘이 되지 않게 시각을 맞춰 두고, 내용을 보는 엔진에게 맡긴다.
     override func save(withDelegate delegate: Any?, didSave selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
-        settleTyping()
-        guard settleTrials() else { return }
+        guard settleTyping(), settleTrials() else { return answer(delegate, selector, false, contextInfo) }
         if let now = fileURL.flatMap({ try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }) { fileModificationDate = now }
         // AppKit은 처음 연 이름을 따로 기억하고, 우리가 저장을 직접 하므로 그 기억이 고쳐지지 않는다. 맡기면 다른 이름으로 저장한 뒤로 ⌘S마다 "이름이 바뀌었다"고 묻는다. 휴지통에 든 파일만은 AppKit이 알리게 둔다: 거기 저장하면 비울 때 사라진다.
         guard let fileURL, let fileType, !Self.isTrashed(fileURL) else { return super.save(withDelegate: delegate, didSave: selector, contextInfo: contextInfo) }
@@ -251,16 +250,17 @@ final class HancomDocument: NSDocument {
     override var isDocumentEdited: Bool { super.isDocumentEdited || windows.contains { $0.pageView.hasMarkedText() || NumberField.typing(in: $0.window) != nil } }
 
     override func runModalSavePanel(for operation: NSDocument.SaveOperationType, delegate: Any?, didSave selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
-        settleTyping()
-        guard settleTrials() else { return answer(delegate, selector, false, contextInfo) }
+        guard settleTyping(), settleTrials() else { return answer(delegate, selector, false, contextInfo) }
         super.runModalSavePanel(for: operation, delegate: delegate, didSave: selector, contextInfo: contextInfo)
     }
 
-    /// 조합 중인 글자와 도구의 칸에 치던 수를 문서에 넣는다. 저장하거나 닫을 때 화면에 보이던 것이 빠지지 않는다.
-    private func settleTyping() {
-        for own in windows {
+    /// 조합 중인 글자와 도구의 칸에 치던 수를 문서에 넣는다. 저장하거나 닫을 때 화면에 보이던 것이 빠지지 않는다. 읽을 수 없는 수를 쳐 두었으면 까닭을 알리고 거짓을 준다.
+    private func settleTyping() -> Bool {
+        windows.reduce(true) { isSettled, own in
             own.pageView.finishComposing()
-            NumberField.commitTyping(in: own.window)
+            guard !NumberField.commitTyping(in: own.window) else { return isSettled }
+            own.say("칸에 친 글이 수가 아니라 앞의 값으로 되돌리고 멈췄습니다. 다시 해 주세요", isUrgent: true)
+            return false
         }
     }
 
@@ -274,8 +274,7 @@ final class HancomDocument: NSDocument {
 
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         // 조합 중인 글자뿐이면 고치지 않은 문서로 보여, 묻지 않고 닫힌다.
-        settleTyping()
-        holdsClosing() ? answer(delegate, selector, false, contextInfo) : super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+        !settleTyping() || holdsClosing() ? answer(delegate, selector, false, contextInfo) : super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
     }
 
     /// 저장하거나 닫을지를 물은 쪽에 답한다. 답하지 않으면 앱을 끝내던 일이 멈춘 채 기다린다.

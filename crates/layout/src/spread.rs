@@ -143,7 +143,7 @@ impl<'a> Spread<'a> {
                 around.push(self.page());
             }
             let ground = page_ground(self.section, &face, body, self.styles);
-            out.push(Arc::new(main.with_running(ground, around, overlays, rules)));
+            out.push(Arc::new(main.with_running(body, ground, around, overlays, rules)));
         }
         self.layouter.measure.labels = labels;
         self.settle(items, sheet.columns.iter().flat_map(|column| &column.lines), &[]);

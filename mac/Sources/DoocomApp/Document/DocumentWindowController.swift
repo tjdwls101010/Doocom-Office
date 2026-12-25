@@ -53,6 +53,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         pageView.spelling.isOn = preferences.spelling
         workspace.ruler.onChange = { [weak self] in self?.run($0) }
         workspace.ruler.onDrag = { [weak self] own in self?.pageView.ruling = own.map { (CGFloat($0.points), $0.reading) } }
+        pageView.cancelsElsewhere = { [weak self] in self?.workspace.ruler.cancelDrag() ?? false }
         workspace.ruler.onRefuse = { [weak self] in self?.say($0, isUrgent: true) }
         workspace.banner.onSave = { [weak self] warning in
             // 단추가 가져간 초점을 먼저 돌려준다. 저장이 실패하거나 취소돼도 이어서 칠 수 있어야 한다.
@@ -170,7 +171,10 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         forgetStroke()
         let command = CommandTable[id]
         // 치던 글을 되돌리는 것은 그 칸의 일이다.
-        if !command.needs.contains(.undo), !command.needs.contains(.redo), NumberField.commitTyping(in: window) { state = readState() }
+        if !command.needs.contains(.undo), !command.needs.contains(.redo), NumberField.typing(in: window) != nil {
+            NumberField.commitTyping(in: window)
+            state = readState()
+        }
         if let trying {
             switch command.whileTrying {
             case .goes: break
@@ -213,6 +217,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// 명령이 한 말이 있으면 상태줄에 보이고 돌려준다. 대화상자는 그 말과 실패의 이유를 자기 안에 보인다.
     @discardableResult
     func runThrowing(_ call: EngineCall) throws -> String? {
+        // 칸에 치던 수는 이 명령보다 먼저, 치던 때의 자리에 들어간다. 읽을 수 없는 글이면 칸이 알리고 되돌린다.
+        NumberField.commitTyping(in: window)
         // 리본의 칸은 초점을 가져가지 않아 조합이 이어지고 있을 수 있다. 확정한 뒤의 자리에 해야 한다.
         pageView.finishComposing()
         // 앞의 입력이 아직 상태에 반영되지 않았을 수 있다. 엉뚱한 범위에 하지 않도록 다시 읽는다.
@@ -370,6 +376,7 @@ extension DocumentWindowController: SidebarSource {
 
     func findNext(_ query: FindQuery, backward: Bool) throws -> Bool {
         if pageViewHolds(pageView) { return true }
+        NumberField.commitTyping(in: window)
         pageView.finishComposing()
         defer { pageView.refresh() }
         return try session.findNext(query.json, backward: backward)
@@ -380,6 +387,7 @@ extension DocumentWindowController: SidebarSource {
     func go(toPage page: Int) {
         // 모양 창이 떠 있으면 커서는 두고 보기만 한다.
         if trying == nil {
+            NumberField.commitTyping(in: window)
             pageView.finishComposing()
             session.move(toPage: page, point: .zero, extending: false)
             pageView.refresh()
@@ -389,6 +397,7 @@ extension DocumentWindowController: SidebarSource {
 
     func go(to address: String, _ end: String) {
         if pageViewHolds(pageView) { return }
+        NumberField.commitTyping(in: window)
         pageView.finishComposing()
         do { try session.select(from: address, to: end) } catch { return say(error.localizedDescription, isUrgent: true) }
         pageView.refresh()

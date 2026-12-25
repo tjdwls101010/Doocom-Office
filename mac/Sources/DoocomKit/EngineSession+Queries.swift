@@ -24,6 +24,7 @@ extension EngineSession {
         return knownStyles.styles
     }
 
+    public var column: TextColumn? { ask("column") }
     public func paper(ofPage page: Int) -> Paper? { ask("paper", ["page": .number(Double(page))]) }
     public func geometry(ofPage page: Int) -> PageGeometry? { ask("geometry", ["page": .number(Double(page))]) }
 

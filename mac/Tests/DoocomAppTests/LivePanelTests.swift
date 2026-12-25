@@ -269,6 +269,26 @@ struct LivePanelTests {
         document.close()
     }
 
+    @Test("도구의 칸에 읽을 수 없는 수를 쳐 두었으면 저장하지 않고 까닭을 말하며, 다시 저장하면 저장된다")
+    func refusesUnreadableNumber() throws {
+        let (document, bench, url) = try document()
+        try bench.session.run([EngineOperation("text.insert", ["at": "s1/p1@0", "text": "고침"])])
+        let before = try Data(contentsOf: url)
+        bench.window.setOptions(ViewOptions(inspector: true))
+        bench.window.refreshNow()
+        let field = try #require(bench.window.workspace.inspector.descendants(NumberField.self).first { $0.input.accessibilityLabel() == "글자 크기" })
+        bench.window.window?.makeFirstResponder(field.input)
+        field.input.stringValue = "가나"
+        document.save(nil)
+        settle(0.2)
+        #expect(try Data(contentsOf: url) == before)
+        #expect(bench.window.workspace.status.message?.text.contains("수가 아니라") == true, "\(bench.window.workspace.status.message?.text ?? "")")
+        document.save(nil)
+        settle(0.2)
+        #expect(try Data(contentsOf: url) != before)
+        document.close()
+    }
+
     @Test("받을 수 없는 값이 있으면 저장하지 않고 창에 까닭을 보인다")
     func refusesToSave() throws {
         let (document, bench, url) = try document()

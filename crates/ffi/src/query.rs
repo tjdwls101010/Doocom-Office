@@ -33,7 +33,8 @@ pub extern "C" fn doocom_commands() -> *mut c_char {
 ///
 /// - `formats`: 고른 곳의 글자·문단 모양, 스타일, 문단 머리(`Session::selected_formats`)
 /// - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소
-/// - `paper` `{"page"}`: 쪽의 용지와 여백(포인트)
+/// - `paper` `{"page"}`: 쪽의 용지와 여백(포인트). `body`는 본문이 실제로 놓인 네모이고, `mirrored`는 맞쪽 편집이라 왼쪽과 오른쪽 여백이 바뀐 쪽이다
+/// - `column`: 커서가 든 단이나 칸의 왼쪽 끝과 너비(포인트)
 /// - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
 /// - `repeated` `{"page"}`: 머리말·꼬리말·바탕쪽을 고치는 중이면 그 글이 이 쪽에서 차지한 네모 `{"kind", "at", "has_caret", "x", "y", "width", "height"}`(포인트). 그 글이 어느 쪽에도 보이지 않으면 `{"hidden": true}`, 본문을 고치는 중이거나 이 쪽에만 없으면 null이다.
 /// - `text_on` `{"pages": [처음, 끝]}`: 그 쪽들에 줄이 놓인 문단 `[{"at", "page", "text"}]`. 문서에 나오는 차례고, `page`는 1부터 센다. 고치는 중인 머리말의 문단도 든다. 문서가 길어도 그 쪽들만 본다.
@@ -65,6 +66,9 @@ fn ask(session: &mut Session, name: &str, params: Value) -> Result<Value, String
         "place" => Ok(place(session)),
         "formats" => Ok(json!(session.selected_formats())),
         "paper" => paper(session, &read(params)?),
+        "column" => Ok(session.caret_place().map_or(Value::Null, |own| {
+            json!({ "left": f64::from(own.column.left.0) / 100.0, "width": f64::from(own.column.width.0) / 100.0 })
+        })),
         "text_on" => Ok(json!(session.text_on(read::<Shown>(params)?.pages))),
         "areas" => areas(session, &read(params)?),
         "text_over" => {
@@ -118,6 +122,7 @@ fn place(session: &mut Session) -> Value {
         }
     }
     let here = Address::at(session.document(), &caret);
+    let own = here.clone();
     let (from, to) = match session.selected() {
         Selected::Text { from, to } | Selected::Cells { from, to, .. } => (from, to),
         Selected::Caret { at } => (at.clone(), at),
@@ -129,6 +134,7 @@ fn place(session: &mut Session) -> Value {
         "column": column,
         "from": from,
         "to": to,
+        "caret": own,
     })
 }
 
@@ -183,13 +189,20 @@ struct Shown {
 
 fn paper(session: &mut Session, params: &Paper) -> Result<Value, String> {
     let page = session.pages().iter().nth(params.page);
-    let setup = page.map(|page| *page.setup()).ok_or("없는 쪽이다")?;
+    let (setup, body) = page.map(|page| (*page.setup(), page.body())).ok_or("없는 쪽이다")?;
+    // 제본 여백이 옆에 있으면 본문이 그만큼 좁다.
+    let beside = setup.width - setup.left - setup.right - body.width;
     let points = |value: i32| f64::from(value) / 100.0;
     Ok(json!({
         "width": points(setup.width.0), "height": points(setup.height.0),
         "left": points(setup.left.0), "right": points(setup.right.0),
         "top": points(setup.top.0), "bottom": points(setup.bottom.0),
         "header": points(setup.header.0), "footer": points(setup.footer.0),
+        "body": {
+            "x": points(body.left.0), "y": points(body.top.0),
+            "width": points(body.width.0), "height": points(body.height.0),
+        },
+        "gutter": points(beside.0), "mirrored": body.left != setup.left + beside,
     }))
 }
 

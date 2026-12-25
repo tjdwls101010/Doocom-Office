@@ -110,6 +110,7 @@ public final class PageView: NSView {
             spelling.forget()
             marks.forget()
             spokenText = nil
+            hovered = nil
         }
         updateInsertionPoint()
         followRepeated(contentChanged)
@@ -371,6 +372,7 @@ public final class PageView: NSView {
     @objc private func focusLost() {
         finishComposing()
         delegate?.pageViewStopsKeys(self)
+        hovered = nil
         // 놓았다는 사건은 다른 창으로 간다.
         stopHolding()
         focusChanged()
@@ -378,6 +380,7 @@ public final class PageView: NSView {
 
     @objc private func scrolled() {
         forgetSpokenPages()
+        hovered = nil
         delegate?.pageViewDidScrollOrZoom()
     }
 
@@ -469,7 +472,10 @@ public final class PageView: NSView {
 
     public override func mouseUp(with event: NSEvent) {
         stopHolding()
-        ignoresDrag = false
+        (ignoresDrag, marginDrag) = (false, nil)
+        // 잡은 손이나 금지 표시가 남지 않게 지금 자리의 커서로 돌린다.
+        let wasDragging = handles.isDragging
+        defer { if wasDragging { point(at: convert(event.locationInWindow, from: nil), event.modifierFlags) } }
         // 표의 경계는 커서가 어디 있든 끌 수 있다. 명령이 끝나고 커서를 보이러 가면 끌던 표가 사라진다.
         let shown = visibleRect.origin
         let landing = handles.landing
@@ -501,11 +507,25 @@ public final class PageView: NSView {
 
     /// 끄는 중이면 끌기만 버리고 참을 준다.
     func cancelDrag() -> Bool {
+        if cancelsElsewhere?() == true { return true }
+        if marginDrag != nil {
+            // 줄을 고르기 전의 자리로 돌아간다.
+            if let beforeClick { try? session.select(from: beforeClick.from, to: beforeClick.to) }
+            (marginDrag, ignoresDrag) = (nil, true)
+            stopHolding()
+            refresh(scrollToCaret: false)
+            return true
+        }
         guard handles.isDragging else { return false }
         handles.cancel(in: self)
         ignoresDrag = true
+        stopHolding()
+        if let window { point(at: convert(window.mouseLocationOutsideOfEventStream, from: nil), []) }
         return true
     }
+
+    /// 본문 밖에서 끄는 것(눈금자)이 있으면 그 끌기를 버리고 참을 준다. 키는 본문이 받는다.
+    var cancelsElsewhere: (() -> Bool)?
 
     /// 이미 고른 글상자의 안쪽을 끌지 않고 누르기만 했으면 그 글을 고치려는 것이다. 테두리를 누르면 고른 채로 둔다.
     private func enterTextBox(at point: CGPoint) {
@@ -540,7 +560,7 @@ public final class PageView: NSView {
     // MARK: 링크 위
 
     /// 포인터가 올라간 링크. 잠깐 머물면 주소를 보인다. 누르기 전에 어디로 가는지 알아야 한다.
-    private(set) var hovered: (link: FieldEntry, at: CGPoint)? {
+    var hovered: (link: FieldEntry, at: CGPoint)? {
         didSet {
             guard hovered?.link.at != oldValue?.link.at else { return }
             showsHint = false
@@ -564,6 +584,8 @@ public final class PageView: NSView {
         if clicks > 1 {
             session.move(toPage: target.page, point: target.point, extending: false)
             selectParagraph()
+            // 누른 채 손이 떨리거나 끌면 문단 단위로 늘린다.
+            dragUnit = session.place.map { (3, $0.from, $0.to) }
         } else {
             marginDrag = target
             selectLines(from: target, to: target)
@@ -578,15 +600,19 @@ public final class PageView: NSView {
             session.move(.lineEnd, extending: true)
             return session.place.map { ($0.from, $0.to) }
         }
+        let before = session.place
         guard let first = line(from), let last = line(to) else { return }
-        try? session.select(from: first, through: last)
+        // 본문에서 각주까지처럼 이어 고를 수 없는 곳이면 지금까지 고른 것을 둔다.
+        do { try session.select(from: first, through: last) } catch { if let before { try? session.select(from: before.from, to: before.to) } }
     }
 
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
+
+    public override func mouseExited(with event: NSEvent) { hovered = nil }
 
     public override func cursorUpdate(with event: NSEvent) { mouseMoved(with: event) }
 
