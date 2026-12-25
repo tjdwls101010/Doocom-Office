@@ -92,6 +92,25 @@ struct EditingTests {
         guard case .border = Press.at(view.viewRect(PagePlace(page: 0, rect: CGRect(origin: line, size: .zero))).origin, in: view).press else { return #expect(Bool(false), "경계를 잡지 못한다") }
     }
 
+    @Test("경계를 종이 밖으로 끌어도 표는 종이 안에 있다. 글자처럼 취급하는 표는 아래의 줄까지 남는다", arguments: [true, false])
+    func borderOnPaper(flows: Bool) throws {
+        try session.run([EngineOperation("object.format", ["object": .string(Report.table), "set": ["as_character": .bool(flows)]])])
+        view.refresh(contentChanged: true)
+        #expect(session.flowsWithText(Report.table) == flows)
+        let own = try table()
+        let paper = session.pageSize(0)
+        let right = CGPoint(x: try #require(own.columns.last).at, y: (own.rows[1].at + own.rows[2].at) / 2)
+        try drag(right, CGPoint(x: right.x + 400, y: right.y))
+        #expect(try table().rect.maxX <= paper.width + 0.5)
+        let now = try table()
+        let line = CGPoint(x: (now.columns[0].at + now.columns[1].at) / 2 + 20, y: now.rows[1].at)
+        try drag(line, CGPoint(x: line.x, y: line.y + 900))
+        // 남은 자리보다 커지면 통째로 다음 쪽에 놓인다.
+        let parts = (0..<session.pageCount).flatMap { session.geometry(ofPage: $0)?.tables.filter { $0.table == Report.table } ?? [] }
+        #expect(parts.flatMap(\.rows).allSatisfy { $0.at <= paper.height + 0.5 }, "\(parts.map(\.rows))")
+        #expect(parts.map(\.rect.height).reduce(0, +) > now.rect.height + 100, "종이 안에서는 늘어난다")
+    }
+
     @Test("끌기는 화면에서 3포인트를 넘어야 시작한다", arguments: [(0.5, 4.0, false), (0.5, 8.0, true), (2.0, 1.0, false), (2.0, 2.0, true)])
     func threshold(zoom: Double, distance: Double, moves: Bool) throws {
         view.setZoom(zoom)

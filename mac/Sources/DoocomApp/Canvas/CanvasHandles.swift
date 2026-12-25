@@ -75,10 +75,22 @@ final class CanvasHandles {
                 drag.rect.origin = CGPoint(x: left, y: drag.given.minY)
             }
         case .move: drag.rect = ObjectMove.held(drag.given.offsetBy(dx: moved.width, dy: moved.height), from: drag.given, on: drag.paper)
-        case .border, .content: break
+        case .border(let table, let axis, let number):
+            // 놓을 곳이 보이는 선이므로 선부터 종이 안에 세운다.
+            let own = geometry(drag.page, view).tables.first { $0.table == table }
+            let whole = axis == "row" ? wholeHeight(table, on: drag.page, view.session) : nil
+            let room = ObjectMove.room(forBorder: axis, number, of: own, on: drag.paper, whole: whole)
+            if axis == "column" { drag.to.x = min(drag.to.x, drag.from.x + room) } else { drag.to.y = min(drag.to.y, drag.from.y + room) }
+        case .content: break
         }
         self.drag = drag
         view.setNeedsDisplay(view.visibleRect)
+    }
+
+    /// 글자처럼 취급하는 표가 통째로 들어가야 하는 본문의 높이. 그런 표는 쪽에서 나뉘지 않아 넘친 줄이 보이지 않는다. 나뉘는 표면 없다.
+    private func wholeHeight(_ table: String, on page: Int, _ session: EngineSession) -> CGFloat? {
+        guard session.flowsWithText(table), let paper = session.paper(ofPage: page) else { return nil }
+        return paper.height - paper.top - paper.bottom - paper.header - paper.footer
     }
 
     enum Release {
@@ -230,6 +242,14 @@ enum ObjectMove {
             max(min(low, max(end, given.upperBound) - length), min(0, given.lowerBound))
         }
         return CGRect(x: along(to.minX, to.width, from.minX...from.maxX, paper.width), y: along(to.minY, to.height, from.minY...from.maxY, paper.height), width: to.width, height: to.height)
+    }
+
+    /// 표의 경계를 오른쪽이나 아래로 얼마까지 끌 수 있는가. 칸 사이의 경계는 표의 너비를 바꾸지 않으므로 맨 끝의 것만 종이에 걸린다. 처음부터 종이를 벗어난 표는 더 벗어나지만 않게 한다.
+    static func room(forBorder axis: String, _ number: Int, of table: PageGeometry.Table?, on paper: CGSize, whole: CGFloat?) -> CGFloat {
+        guard let table else { return .infinity }
+        if axis == "column" { return number == table.columns.map(\.number).max() ? max(0, paper.width - table.rect.maxX) : .infinity }
+        if let whole { return max(0, whole - table.rect.height) }
+        return max(0, paper.height - (table.rows.first { $0.number == number }?.at ?? table.rect.maxY))
     }
 
     /// 종이까지만 키운 네모. 끌지 않은 변은 제자리에 있다.

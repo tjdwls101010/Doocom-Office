@@ -22,7 +22,7 @@ extension Dialogs {
             if size.string("height") == "exact", let height = size["height_value"]?.length(in: .millimeter) { params["row_height"] = .millimeters(height / max(1, own.number("rows", 1))) }
             return [(.tableCreate, params)]
         },
-        usual: [.engine(.tableCreate): ["rows": 3, "columns": 4, "as_character": true, "header": false], .local: ["width": "fit", "width_value": "150mm", "height": "fit", "height_value": "30mm"]]
+        usual: [.engine(.tableCreate): ["rows": 3, "columns": 4, "as_character": false, "header": false], .local: ["width": "fit", "width_value": "150mm", "height": "fit", "height_value": "30mm"]]
     )
 
     private static func drawGrid(_ model: FormModel, _ rect: CGRect) {

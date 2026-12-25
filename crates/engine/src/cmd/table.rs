@@ -64,7 +64,7 @@ pub struct Create {
     /// 첫 줄을 제목 줄로 한다. 표가 쪽을 넘으면 되풀이된다.
     #[serde(default)]
     header: bool,
-    /// 글자처럼 취급. 적지 않으면 그렇게 한다.
+    /// 글자처럼 취급. 적지 않으면 본문에서는 아니고, 칸이나 글상자 안에서는 그렇다. 글자처럼 취급하는 표는 쪽에서 나뉘지 않는다.
     as_character: Option<bool>,
 }
 
@@ -72,7 +72,7 @@ impl Command for Create {
     const ID: &'static str = "table.create";
     const TITLE: &'static str = "표 만들기";
     const DESCRIPTION: &'static str =
-        "글자처럼 취급하는 표를 만든다. 칸의 글은 바탕글 스타일이고, 네 변에 0.12mm 실선이 있다.";
+        "표를 만든다. 쪽을 넘으면 줄에서 나뉜다. 칸의 글은 바탕글 스타일이고, 네 변에 0.12mm 실선이 있다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p2", "rows": 2, "columns": 3, "text": [["이름", "나이", "비고"], ["성진", "30"]], "header": true}"#;
     const FAILURES: &'static [&'static str] = &[
         "`text`의 줄이나 칸이 `rows`, `columns`보다 많으면 표에 들어가지 않는다며 실패한다. 모자라는 것은 빈 칸이 된다.",
@@ -187,7 +187,8 @@ pub fn new_table(
         width: Extent::Length(width),
         height: Extent::Length(HwpUnit(height.0.saturating_mul(count as i32))),
         margin: MARGIN,
-        as_character: true,
+        // 글자처럼 취급하는 표는 쪽에서 나뉘지 않아, 한 쪽을 넘으면 넘친 줄이 보이지도 찍히지도 않는다. 칸이나 글상자 안에서는 글과 함께 흐르는 것이 낫다.
+        as_character: !path.is_body(),
         wrap: TextWrap::TopAndBottom,
         keep_in_page: true,
         numbering: Some(NumberKind::Table),
