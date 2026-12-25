@@ -17,7 +17,7 @@ pub struct DoocomSession {
 /// 이 헤더와 라이브러리가 맞는지 확인하는 번호. 함수의 꼴이 바뀌면 올린다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_abi_version() -> u32 {
-    3
+    4
 }
 
 /// # Safety

@@ -217,6 +217,45 @@ struct RecoveryTests {
         document.close()
     }
 
+    @Test("다른 앱이 남은 복구본을 찾는 동안에도 새 자리에 쓰고, 지운 것은 되살리겠다고 하지 않는다")
+    func busyNeighbors() throws {
+        let session = try EngineSession(opening: fixture("typing.hwpx"))
+        let snapshot = try #require(session.snapshot())
+        // 앱마다 저장소를 따로 연다. 잠금은 연 것마다 따로라 한 프로세스 안에서도 서로를 막는다.
+        let done = Flag()
+        let neighbors = DispatchGroup()
+        let found = Failures()
+        for _ in 0..<4 {
+            let other = RecoveryStore(folder: store.folder)
+            DispatchQueue.global().async(group: neighbors) { while !done.isSet { other.leftovers().forEach { found.add($0.info.name) } } }
+        }
+        let failures = Failures()
+        for round in 0..<100 {
+            let slot = store.slot()
+            slot.write(snapshot, RecoveryInfo(name: "\(round)", original: nil, written: Date())) { $0.map(failures.add) }
+            slot.remove()
+        }
+        store.finish()
+        done.set()
+        neighbors.wait()
+        #expect(failures.all.isEmpty, "\(failures.all.count)번 쓰지 못했다: \(failures.all.first ?? "")")
+        #expect(found.all.isEmpty, "살아 있는 앱의 것을 가져갔다: \(found.all)")
+    }
+
+    @Test("딸린 것을 쓰다 실패하면 쓰다 만 것을 치우고 앞의 복구본은 둔다")
+    func halfWritten() throws {
+        let session = try EngineSession(opening: fixture("typing.hwpx"))
+        let snapshot = try #require(session.snapshot())
+        let (slot, failures) = (store.slot(), Failures())
+        // 끝없는 때는 JSON으로 적을 수 없어, 문서를 다 쓴 뒤 `info.json`에서 실패한다. 가득 찬 디스크도 같은 자리에서 실패한다.
+        for written in [Date(), Date(timeIntervalSinceReferenceDate: .infinity)] {
+            slot.write(snapshot, RecoveryInfo(name: "보고서", original: nil, written: written)) { $0.map(failures.add) }
+        }
+        store.finish()
+        #expect(failures.all.count == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: slot.folder.path).sorted() == ["1", "lock"])
+    }
+
     @Test("복구본을 쓸 수 없으면 알리고, 편집은 이어진다")
     func unwritable() throws {
         try Data().write(to: store.folder)
@@ -300,4 +339,19 @@ struct RecoveryTests {
         while let at = own.firstIndex(of: "--filter") { own.removeSubrange(at...min(at + 1, own.count - 1)) }
         return own + ["--filter", name]
     }
+}
+
+/// 여러 스레드에서 적는 글들
+private final class Failures: @unchecked Sendable {
+    private let lock = NSLock()
+    private var own: [String] = []
+    func add(_ text: String) { lock.withLock { own.append(text) } }
+    var all: [String] { lock.withLock { own } }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var own = false
+    func set() { lock.withLock { own = true } }
+    var isSet: Bool { lock.withLock { own } }
 }

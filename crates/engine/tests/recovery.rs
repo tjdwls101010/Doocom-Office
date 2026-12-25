@@ -140,6 +140,38 @@ fn 암호_문서의_사본에도_암호가_걸린다() {
     assert!(matches!(Session::open(&path, None, fonts()), Err(OpenError::Encrypted)));
 }
 
+/// 되살린 문서는 저장한 적이 없지만 디스크의 원본과 사본은 잠겨 있다.
+#[test]
+fn 되살린_암호_문서에서_암호를_풀어도_저장하기_전의_사본은_잠겨_있다() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("잠긴 문서.hwpx");
+    fs::copy("../../tests/fixtures/locked.hwpx", &path).unwrap();
+    let password = Password::new("abc123");
+    let is_locked = |bytes: &[u8]| {
+        let opened = Session::from_locked_bytes(bytes, None, fonts());
+        matches!(opened, Err(OpenError::Encrypted))
+    };
+    let mut session = Session::open(&path, Some(&password), fonts()).unwrap();
+    session.type_text("비밀", Duration::ZERO).unwrap();
+    let revision = session.revision().to_owned();
+    let mut bytes = copied(&mut session, &folder);
+    // 되살린 것이 또 갑자기 끝나도 같다.
+    for round in 0..2 {
+        let mut again = Session::recover(&bytes, Some(&password), Some(&path), &revision, fonts()).unwrap();
+        assert!(again.is_modified());
+        again.set_password(None).unwrap();
+        bytes = copied(&mut again, &folder);
+        assert!(is_locked(&bytes), "{round}");
+    }
+    // 저장하면 암호를 푼 것이 확정된다.
+    let mut again = Session::recover(&bytes, Some(&password), Some(&path), &revision, fonts()).unwrap();
+    again.set_password(None).unwrap();
+    again.save(true).unwrap();
+    assert!(!is_locked(&fs::read(&path).unwrap()));
+    again.type_text("!", Duration::ZERO).unwrap();
+    assert!(!is_locked(&copied(&mut again, &folder)));
+}
+
 #[test]
 fn 조합하는_동안에는_떼어_내지_않고_조합을_이어_둔다() {
     let (_folder, _, mut session) = on_disk();

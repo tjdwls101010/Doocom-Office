@@ -235,12 +235,13 @@ struct FieldTests {
     // MARK: 링크 열기
 
     /// 창을 띄우거나 앱을 열지 않고, 무엇을 묻고 열었는지만 적는다.
-    private func watching(_ answer: Bool = false, _ work: () throws -> Void) rethrows -> (asked: [String], opened: [String]) {
-        let (confirm, launch) = (LinkTarget.confirm, LinkTarget.launch)
-        defer { (LinkTarget.confirm, LinkTarget.launch) = (confirm, launch) }
-        var out: (asked: [String], opened: [String]) = ([], [])
+    private func watching(_ answer: Bool = false, _ work: () throws -> Void) rethrows -> (asked: [String], opened: [String], shown: [String]) {
+        let (confirm, launch, show) = (LinkTarget.confirm, LinkTarget.launch, LinkTarget.show)
+        defer { (LinkTarget.confirm, LinkTarget.launch, LinkTarget.show) = (confirm, launch, show) }
+        var out: (asked: [String], opened: [String], shown: [String]) = ([], [], [])
         LinkTarget.confirm = { out.asked.append($0); return answer }
         LinkTarget.launch = { out.opened.append($0.absoluteString) }
+        LinkTarget.show = { out.shown.append($0.path) }
         try work()
         return out
     }
@@ -273,16 +274,64 @@ struct FieldTests {
         }
         func isOpen(_ own: LinkTarget) -> Bool { if case .open = own { true } else { false } }
         func isAsk(_ own: LinkTarget) -> Bool { if case .ask = own { true } else { false } }
+        func isShown(_ own: LinkTarget) -> Bool { if case .reveal = own { true } else { false } }
         func isRefused(_ own: LinkTarget) -> Bool { if case .refuse = own { true } else { false } }
         for (link, target) in [("web", "https://www.korea.kr/a?b=1"), ("web", "HTTP://example.com"), ("web", "mailto:a@example.com"), ("mail", "a@example.com"), ("file", "https://example.com/a.hwp")] { #expect(isOpen(try read(link, target)), "\(target)") }
         for (link, target) in [
             ("web", "www.example.com"), ("web", "www.example.com:8080"), ("web", "javascript:alert(1)"), ("web", "ssh://example.com"), ("web", "x-apple.systempreferences:"), ("web", "smb://example.com/a"), ("file", "표.hwpx"), ("file", folder.path + "/메모.txt"),
             ("web", folder.appending(path: "메모.txt").absoluteString),
         ] { #expect(isAsk(try read(link, target)), "\(target)") }
-        for (link, target) in [("file", "실행.command"), ("file", "없는 것.hwp"), ("file", "C:\\자료\\표.hwp"), ("web", "C:\\자료\\표.hwp"), ("file", "/System/Applications/Calculator.app"), ("file", "/bin/ls"), ("file", ""), ("web", "file:///bin/ls")] { #expect(isRefused(try read(link, target)), "\(target)") }
+        for (link, target) in [("file", "실행.command"), ("file", "/System/Applications/Calculator.app"), ("file", "/bin/ls"), ("web", "file:///bin/ls"), ("web", "file://server/bin/ls?a.txt")] { #expect(isShown(try read(link, target)), "\(target)") }
+        for (link, target) in [("file", "없는 것.hwp"), ("file", "C:\\자료\\표.hwp"), ("web", "C:\\자료\\표.hwp"), ("file", "")] { #expect(isRefused(try read(link, target)), "\(target)") }
         #expect(try read("bookmark", "효과") == .bookmark("효과"))
         let odd = try #require(URL(filePath: "/tmp/a\u{202E}xcod.hwp") as URL?)
         #expect(LinkTarget.shown(odd) == "/tmp/a\\u{202e}xcod.hwp", "글의 방향을 뒤집는 글자를 드러낸다")
+    }
+
+    @Test("앱이나 스크립트나 꾸러미일 수 있는 것은 열지 않고 있는 곳만 보인다")
+    func unsafeFiles() throws {
+        let folder = try temporaryFolder().resolvingSymlinksInPath()
+        let files = FileManager.default
+        func made(_ name: String, isFolder: Bool = false) throws -> URL {
+            let url = folder.appending(path: name)
+            if isFolder { try files.createDirectory(at: url, withIntermediateDirectories: false) } else { try Data("x".utf8).write(to: url) }
+            return url
+        }
+        var unsafe = try ["설치.pkg", "설치.mpkg", "동작.action", "a.jar", "a.command", "a.terminal", "a.webloc", "a.inetloc", "a.fileloc", "a.dmg", "a.mobileconfig", "a.scpt", "a.html", "a.svg", "a.docm", "이름만", "a.pdf.app"].map { try made($0) }
+        unsafe += try ["흐름.workflow", "번들.pkg", "폴더", "표.pdf", "묶음.app"].map { try made($0, isFolder: true) }
+        let running = try made("실행.txt")
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: running.path)
+        unsafe.append(running)
+        // 심볼릭 링크와 가명은 이름이 문서여도 다른 것을 연다.
+        let link = folder.appending(path: "링크.hwpx")
+        try files.createSymbolicLink(at: link, withDestinationURL: folder.appending(path: "a.command"))
+        unsafe.append(link)
+        let alias = folder.appending(path: "가명.pdf")
+        try URL.writeBookmarkData(try folder.appending(path: "a.command").bookmarkData(options: .suitableForBookmarkFile), to: alias)
+        unsafe.append(alias)
+        let dangling = folder.appending(path: "끊긴.hwpx")
+        try files.createSymbolicLink(at: dangling, withDestinationURL: folder.appending(path: "없다.hwpx"))
+        unsafe.append(dangling)
+        let bench = try bench()
+        func open(_ url: URL) throws -> (asked: [String], opened: [String], shown: [String]) {
+            try bench.session.run([EngineOperation("field.format", ["field": ["at": .string(Self.link)], "set": ["kind": "file", "target": .string(url.path)]])])
+            try bench.pick(.caret(Self.link))
+            return watching(true) { bench.window.perform("field.link.open") }
+        }
+        for url in unsafe {
+            let own = try open(url)
+            #expect(own.asked.isEmpty && own.opened.isEmpty, "\(url.lastPathComponent)")
+            #expect(own.shown.count == 1, "\(url.lastPathComponent)")
+        }
+        let safe = try ["표.HWPX", "a.hwp", "a.pdf", "a.png", "a.txt", "a.xlsx"].map { try made($0) }
+        for url in safe {
+            let own = try open(url)
+            #expect(own.asked.count == 1 && own.opened.count == 1, "\(url.lastPathComponent)")
+        }
+        // 안전한 것을 가리키는 심볼릭 링크는 가리키는 것을 묻고 연다.
+        let good = folder.appending(path: "좋은 링크")
+        try files.createSymbolicLink(at: good, withDestinationURL: safe[2])
+        #expect(try open(good).asked == [safe[2].path])
     }
 
     @Test("물었을 때 취소하면 열지 않는다")

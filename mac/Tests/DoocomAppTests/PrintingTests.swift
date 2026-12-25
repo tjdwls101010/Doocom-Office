@@ -137,6 +137,31 @@ struct PrintingTests {
         #expect(!FileManager.default.fileExists(atPath: work.appending(path: "보고서-003.png").path))
     }
 
+    @Test("인쇄한 것과 내보낸 PDF와 PNG는 같은 쪽이고, 채우지 않은 누름틀의 안내문이 없다")
+    func guides() async throws {
+        let guide = String(repeating: "여기에 담당 부서의 이름과 연락처를 빠짐없이 적으세요. ", count: 120)
+        try session.run([EngineOperation("field.click_here", ["at": "s1/p1", "guide": .string(guide), "name": "담당"])])
+        try #require(session.pageCount > 5, "안내문이 화면에서 쪽을 늘려야 한다")
+        let exported = work.appending(path: "내보낸 것.pdf")
+        try session.exportPDF(to: exported)
+        let expected = try pages(exported)
+        #expect(expected.count == 5 && !expected.contains { $0.contains("연락처") })
+        let own = try pages(try printed { _ in })
+        #expect(own.count == 5 && !own.contains { $0.contains("연락처") }, "\(own.count)쪽")
+        #expect(zip(own, Self.words).allSatisfy { $0.contains($1) })
+        #expect(try await ImageExport(session: session, name: "그림").write(to: work) { _, _ in } == 5)
+        #expect(session.pageCount > 5, "화면은 그대로다")
+    }
+
+    /// Finder는 디스크 이름의 `:`을 `/`로 보인다.
+    @Test("이름에 /가 보이는 문서도 PNG로 내보낸다")
+    func slashInName() async throws {
+        let export = ImageExport(session: session, name: "2026/12/25")
+        export.range.stringValue = "1"
+        #expect(try await export.write(to: work) { _, _ in } == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: work.path) == ["2026:12:25-001.png"])
+    }
+
     @Test("쪽 범위를 읽고, 틀리면 까닭을 말한다")
     func ranges() throws {
         #expect(try ImageExport.pages("", count: 3) == [1, 2, 3])

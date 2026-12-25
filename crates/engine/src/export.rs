@@ -1,11 +1,14 @@
 //! 문서를 고치지 않고 다른 꼴로 내보낸다. 화면과 같은 그리기 코드를 쓴다.
 
 use crate::{
+    files::Origin,
     save_guard::{self, Expect, SaveError},
     session::Session,
 };
-use doocom_layout::Page;
-use doocom_model::{protection::Protection, resource::ResourceData, source_token::SourceToken, style::ResourceId};
+use doocom_layout::{Page, Pages};
+use doocom_model::{
+    document::Document, protection::Protection, resource::ResourceData, source_token::SourceToken, style::ResourceId,
+};
 use doocom_paint::{Painter, Resources};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -41,8 +44,59 @@ impl Resources for Session {
     }
 }
 
+/// 인쇄하거나 내보낼 쪽들과 거기에 든 그림. 떼어 낸 것이라 세션이 그 뒤로 바뀌거나 닫혀도 그대로다.
+pub struct Printed {
+    pages: Pages,
+    document: Document,
+    origin: Origin,
+}
+
+impl Resources for Printed {
+    fn data(&self, id: ResourceId) -> Option<&ResourceData> {
+        self.document.resources.get(id.0).map(|own| &own.data)
+    }
+
+    fn stored(&self, token: SourceToken) -> Option<Vec<u8>> {
+        self.origin.resource(token)
+    }
+}
+
+impl Printed {
+    pub fn pages(&self) -> &Pages {
+        &self.pages
+    }
+
+    /// 쪽 하나(1부터)를 `file`이라는 PNG로 만든다. `painter`는 이 문서를 그리던 것을 이어 쓴다.
+    pub fn render_page(
+        &self,
+        painter: &mut Painter,
+        page: usize,
+        dpi: f64,
+        file: &Path,
+        overwrite: bool,
+    ) -> Result<(), ExportError> {
+        let own = page.checked_sub(1).and_then(|index| self.pages.iter().nth(index));
+        let own = own.ok_or_else(|| ExportError::NoPage(page, self.pages.iter().len()))?;
+        write(file, &png(painter, own, self, dpi)?, overwrite)
+    }
+}
+
+fn png(painter: &mut Painter, page: &Page, resources: &dyn Resources, dpi: f64) -> Result<Vec<u8>, ExportError> {
+    let bytes = painter.png(page, resources, dpi);
+    bytes.ok_or(ExportError::Drawing("종이의 크기가 이상하다"))
+}
+
 impl Session {
-    /// 쪽마다 PNG 하나를 `folder`에 만든다. `pages`는 1부터 센 쪽이고 비어 있으면 모든 쪽이다. 파일의 이름은 `name-003.png` 꼴이다.
+    /// 지금 문서를 인쇄할 쪽들을 떼어 낸다. 조합 중인 글자는 확정된다.
+    pub fn printed(&mut self) -> Printed {
+        Printed {
+            pages: self.printed_pages(),
+            document: self.document().clone(),
+            origin: self.origin().clone(),
+        }
+    }
+
+    /// 화면에 보이는 대로 쪽마다 PNG 하나를 `folder`에 만든다. `pages`는 1부터 센 쪽이고 비어 있으면 모든 쪽이다. 파일의 이름은 `name-003.png` 꼴이다.
     pub fn render_pages(
         &mut self,
         pages: &[usize],
@@ -67,26 +121,13 @@ impl Session {
                 continue;
             }
             let file = folder.join(format!("{name}-{page_number:03}.png"));
-            write(&file, &self.png(&mut painter, page, dpi)?, overwrite)?;
+            write(&file, &png(&mut painter, page, &*self, dpi)?, overwrite)?;
             out.push(Exported {
                 page: page_number,
                 file,
             });
         }
         Ok(out)
-    }
-
-    /// 쪽 하나(1부터)를 `file`이라는 PNG로 만든다.
-    pub fn render_page(&mut self, page: usize, dpi: f64, file: &Path, overwrite: bool) -> Result<(), ExportError> {
-        let pages = self.pages().clone();
-        let own = page.checked_sub(1).and_then(|index| pages.iter().nth(index));
-        let own = own.ok_or_else(|| ExportError::NoPage(page, pages.iter().len()))?;
-        write(file, &self.png(&mut Painter::new(self.fonts()), own, dpi)?, overwrite)
-    }
-
-    fn png(&self, painter: &mut Painter, page: &Page, dpi: f64) -> Result<Vec<u8>, ExportError> {
-        let bytes = painter.png(page, self, dpi);
-        bytes.ok_or(ExportError::Drawing("종이의 크기가 이상하다"))
     }
 
     /// 모든 쪽을 PDF 하나로 내보낸다. 암호 문서에서 만든 PDF에는 암호가 걸리지 않는다.

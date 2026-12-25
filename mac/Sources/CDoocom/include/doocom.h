@@ -38,6 +38,11 @@ typedef enum DoocomSaved {
 } DoocomSaved;
 
 /**
+ * 인쇄할 쪽들. PDF로 내보낸 것과 같은 쪽이고, 채우지 않은 누름틀의 안내문처럼 화면에만 보이는 것이 없다. 떼어 낸 뒤에 문서를 고치거나 세션을 닫아도 그대로다. 한 번에 한 스레드만 쓴다. `doocom_printed_free`로 돌려준다.
+ */
+typedef struct DoocomPrinted DoocomPrinted;
+
+/**
  * 연 문서 하나
  */
 typedef struct DoocomSession DoocomSession;
@@ -184,6 +189,47 @@ char *_Nullable doocom_select_cells(struct DoocomSession *_Nonnull session,
                                     const char *_Nullable cells);
 
 /**
+ * 지금 문서를 인쇄할 쪽들을 떼어 낸다. 세션의 스레드에서 부른다. 조합 중인 글자는 확정된다. 내부 오류가 나면 null이다. 받은 것은 `doocom_printed_free`로 돌려준다.
+ */
+struct DoocomPrinted *_Nullable doocom_printed(struct DoocomSession *_Nonnull session);
+
+/**
+ * 세션보다 먼저 돌려주든 나중에 돌려주든 된다. 다른 스레드가 쓰고 있지 않을 때 부른다.
+ *
+ * # Safety
+ * `printed`는 `doocom_printed`가 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
+ */
+void doocom_printed_free(struct DoocomPrinted *_Nullable printed);
+
+uintptr_t doocom_printed_count(const struct DoocomPrinted *_Nonnull printed);
+
+/**
+ * 쪽(0부터)의 크기. 없는 쪽이면 모두 0이다.
+ */
+struct DoocomRect doocom_printed_size(const struct DoocomPrinted *_Nonnull printed, uintptr_t page);
+
+/**
+ * 쪽(0부터)의 내용을 그린다. 그림판의 약속은 `doocom_draw_page`와 같다.
+ *
+ * # Safety
+ * `context`는 살아 있는 `CGContextRef`여야 한다.
+ */
+void doocom_printed_draw(struct DoocomPrinted *_Nonnull printed,
+                         uintptr_t page,
+                         const void *_Nullable context);
+
+/**
+ * 쪽 하나(0부터)를 PNG로 `path`에 내보낸다. `dpi`는 1인치의 점 수다. 있던 파일은 덮는다. 성공이면 null, 실패면 이유
+ *
+ * # Safety
+ * `path`는 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_printed_png(struct DoocomPrinted *_Nonnull printed,
+                                   uintptr_t page,
+                                   double dpi,
+                                   const char *_Nullable path);
+
+/**
  * 등록된 모든 명령: `[{"id", "title", "description", "example", "schema"}]`
  */
 char *_Nullable doocom_commands(void);
@@ -253,17 +299,6 @@ enum DoocomSaved doocom_export_text(struct DoocomSession *_Nonnull session,
                                     bool markdown,
                                     bool allow_loss,
                                     char *_Nullable *_Nullable reason);
-
-/**
- * 쪽 하나(0부터)를 PNG로 `path`에 내보낸다. `dpi`는 1인치의 점 수다. 있던 파일은 덮는다. 성공이면 null, 실패면 이유
- *
- * # Safety
- * `path`는 0으로 끝나는 문자열이어야 한다.
- */
-char *_Nullable doocom_export_png(struct DoocomSession *_Nonnull session,
-                                  uintptr_t page,
-                                  double dpi,
-                                  const char *_Nullable path);
 
 /**
  * 지금 문서를 떼어 낸다. 글자를 조합하는 동안에는 null이다. 끝난 뒤에 다시 부른다.
@@ -373,7 +408,7 @@ uintptr_t doocom_page_count(struct DoocomSession *_Nonnull session);
 struct DoocomRect doocom_page_size(struct DoocomSession *_Nonnull session, uintptr_t page);
 
 /**
- * 쪽의 내용을 그린다. 그림판의 원점은 쪽의 왼쪽 위여야 하고 y는 아래로, 단위는 포인트여야 한다.
+ * 화면에 보일 쪽의 내용을 그린다. 인쇄에는 `doocom_printed`를 쓴다. 그림판의 원점은 쪽의 왼쪽 위여야 하고 y는 아래로, 단위는 포인트여야 한다.
  *
  * # Safety
  * `context`는 살아 있는 `CGContextRef`여야 한다.

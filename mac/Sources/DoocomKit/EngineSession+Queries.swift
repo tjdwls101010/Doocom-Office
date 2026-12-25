@@ -93,7 +93,4 @@ extension EngineSession {
     public func setPassword(_ password: String?) throws { try check(doocom_set_password(raw, password)) }
 
     public func exportPDF(to url: URL) throws { try check(doocom_export_pdf(raw, url.path)) }
-
-    /// 쪽 하나(0부터)를 PNG로. `dpi`는 1인치의 점 수다.
-    public func exportPNG(page: Int, dpi: Double, to url: URL) throws { try check(doocom_export_png(raw, UInt(page), dpi, url.path)) }
 }

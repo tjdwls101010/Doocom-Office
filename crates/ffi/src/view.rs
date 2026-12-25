@@ -43,18 +43,20 @@ pub extern "C" fn doocom_page_count(session: &mut DoocomSession) -> usize {
 /// 쪽의 크기. 없는 쪽이면 모두 0이다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_page_size(session: &mut DoocomSession, page: usize) -> DoocomRect {
-    guard(DoocomRect::default(), || {
-        let setup = session.session.pages().iter().nth(page).map(|page| *page.setup());
-        let size = |setup: doocom_model::document::PageSetup| DoocomRect {
-            width: f64::from(setup.width.0) * POINTS,
-            height: f64::from(setup.height.0) * POINTS,
-            ..DoocomRect::default()
-        };
-        setup.map(size).unwrap_or_default()
-    })
+    guard(DoocomRect::default(), || size_of(session.session.pages(), page))
 }
 
-/// 쪽의 내용을 그린다. 그림판의 원점은 쪽의 왼쪽 위여야 하고 y는 아래로, 단위는 포인트여야 한다.
+pub(crate) fn size_of(pages: &doocom_layout::Pages, page: usize) -> DoocomRect {
+    let setup = pages.iter().nth(page).map(|page| *page.setup());
+    let size = |setup: doocom_model::document::PageSetup| DoocomRect {
+        width: f64::from(setup.width.0) * POINTS,
+        height: f64::from(setup.height.0) * POINTS,
+        ..DoocomRect::default()
+    };
+    setup.map(size).unwrap_or_default()
+}
+
+/// 화면에 보일 쪽의 내용을 그린다. 인쇄에는 `doocom_printed`를 쓴다. 그림판의 원점은 쪽의 왼쪽 위여야 하고 y는 아래로, 단위는 포인트여야 한다.
 ///
 /// # Safety
 /// `context`는 살아 있는 `CGContextRef`여야 한다.

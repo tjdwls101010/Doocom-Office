@@ -92,13 +92,16 @@ fn 쪽_하나를_정한_해상도의_png로_내보낸다() {
             null_mut(),
             null_mut(),
         );
-        assert!(doocom_export_png(session, 0, 144.0, c(&file).as_ptr()).is_null());
+        let printed = &mut *doocom_printed(session);
+        // 떼어 낸 쪽들은 문서를 닫은 뒤에도 쓴다.
+        doocom_close(session);
+        assert!(doocom_printed_png(printed, 0, 144.0, c(&file).as_ptr()).is_null());
         let bytes = std::fs::read(&file).unwrap();
         // PNG의 너비와 높이는 16번째 바이트부터 네 바이트씩이다. make.py의 용지 595.28×841.86pt의 두 배다.
         let size = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
         assert_eq!((size(16), size(20)), (1191, 1684));
-        let missing = taken(doocom_export_png(session, 1, 144.0, c(&file).as_ptr()));
+        let missing = taken(doocom_printed_png(printed, 1, 144.0, c(&file).as_ptr()));
         assert!(missing.contains("1쪽까지"), "{missing}");
-        doocom_close(session);
+        doocom_printed_free(printed);
     }
 }
