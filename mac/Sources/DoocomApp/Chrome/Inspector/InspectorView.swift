@@ -46,6 +46,19 @@ final class InspectorView: Surface {
     }
     func select(_ index: Int) { strip.select(index) }
 
+    override func layout() {
+        super.layout()
+        FocusOrder.link(self)
+    }
+
+    /// 첫 칸에 초점을 둔다.
+    func takeFocus() {
+        FocusOrder.link(self)
+        window?.makeFirstResponder(strip)
+    }
+
+    override func cancelOperation(_ sender: Any?) { host.returnToDocument() }
+
     private func show(_ index: Int) {
         // 치던 값은 받고, 앞 장의 칸들은 더 고칠 것이 없으므로 함께 버린다.
         NumberField.commitTyping(in: window)

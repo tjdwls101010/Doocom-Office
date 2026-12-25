@@ -106,8 +106,8 @@ final class RulerView: Surface {
     /// 들여쓰기 손잡이는 여백의 경계보다 먼저 잡힌다. 첫 줄은 위쪽 반, 나머지 줄은 아래쪽 반이다.
     func handle(at point: CGPoint) -> Handle? {
         guard !isLocked else { return nil }
-        return handles.first { handle in
-            guard let own = points(handle), abs(x(own) - point.x) <= 5 else { return false }
+        let near = handles.filter { handle in
+            guard let own = points(handle), abs(x(own) - point.x) <= Self.reach else { return false }
             switch handle {
             case .firstLine: return point.y < bounds.midY
             case .left, .right: return point.y >= bounds.midY
@@ -115,7 +115,13 @@ final class RulerView: Surface {
             case .tab, .leftMargin, .rightMargin: return true
             }
         }
+        // 넓게 잡으면 둘이 함께 걸린다. 가까운 것이고, 같으면 앞의 것이다.
+        let away = { (handle: Handle) in self.points(handle).map { abs(self.x($0) - point.x) } ?? .infinity }
+        return near.enumerated().min { (away($0.element), $0.offset) < (away($1.element), $1.offset) }?.element
     }
+
+    /// 그림(8pt)보다 넓게 잡는다.
+    private static let reach: CGFloat = 8
 
     // MARK: 끌기
 
@@ -207,7 +213,7 @@ final class RulerView: Surface {
 
     override func resetCursorRects() {
         guard !isLocked else { return }
-        for handle in handles { points(handle).map { addCursorRect(CGRect(x: x($0) - 4, y: 0, width: 8, height: bounds.height), cursor: .resizeLeftRight) } }
+        for handle in handles { points(handle).map { addCursorRect(CGRect(x: x($0) - Self.reach, y: 0, width: Self.reach * 2, height: bounds.height), cursor: .resizeLeftRight) } }
     }
 
     // MARK: 그리기

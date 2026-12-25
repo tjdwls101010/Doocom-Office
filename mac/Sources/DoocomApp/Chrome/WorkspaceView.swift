@@ -128,6 +128,8 @@ final class WorkspaceView: NSView {
         lines[0].frame = CGRect(x: 0, y: top, width: bounds.width, height: 1)
         let body = CGRect(x: 0, y: top + 1, width: bounds.width, height: max(0, bottom - top - 1))
         let shown = PanelRule.visible(options, width: bounds.width)
+        // 초점이 있던 판이 숨으면 창이 초점을 가져가거나 보이지 않는 칸으로 넘긴다. 숨기기 전에 본문으로 돌린다.
+        if [(sidebar as NSView, shown.sidebar), (inspector, shown.inspector)].contains(where: { !$1 && FocusOrder.holds($0, in: window) }) { window?.makeFirstResponder(main) }
         (sidebar.isHidden, lines[1].isHidden) = (!shown.sidebar, !shown.sidebar)
         (inspector.isHidden, lines[2].isHidden) = (!shown.inspector, !shown.inspector)
         let left = shown.sidebar ? SidebarView.width + 1 : 0
@@ -155,6 +157,21 @@ final class WorkspaceView: NSView {
         page.refit()
         palette?.frame = paletteFrame
         followScroll()
+    }
+
+    // MARK: 초점
+
+    /// 본문 → 사이드바 → 속성 패널을 돈다. 닫힌 판은 건너뛴다. 갈 데가 없으면 거짓이다.
+    func moveFocus(_ way: Int) -> Bool {
+        let panes = [main] + [sidebar, inspector].filter { !$0.isHidden }
+        guard panes.count > 1 else { return false }
+        let here = panes.firstIndex { FocusOrder.holds($0, in: window) } ?? 0
+        switch panes[(here + way + panes.count) % panes.count] {
+        case sidebar: sidebar.takeFocus()
+        case inspector: inspector.takeFocus()
+        default: window?.makeFirstResponder(main)
+        }
+        return true
     }
 
     // MARK: ⌘K
