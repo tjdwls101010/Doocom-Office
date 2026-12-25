@@ -2,7 +2,7 @@ import AppKit
 
 /// 도구 단추. 그림만, 그림 옆 이름, 그림 아래 이름의 세 꼴이 있다.
 @MainActor
-public final class ToolButton: NSButton {
+public final class ToolButton: NSButton, ShowsAccent {
     public enum Look: Sendable { case icon, named, large, menu }
 
     public let look: Look
@@ -70,10 +70,14 @@ public final class ToolButton: NSButton {
     public override func draw(_ dirtyRect: NSRect) {
         let on = state != .off && allowsMixedState
         let shape = NSBezierPath(roundedRect: bounds, xRadius: Radius.control, yRadius: Radius.control)
-        if on { Palette.accentSoft.setFill(); shape.fill() }
+        if on {
+            accents.soft.setFill()
+            shape.fill()
+            markEdge(NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.control, yRadius: Radius.control))
+        }
         if isEnabled, isHighlighted { Palette.pressed.setFill(); shape.fill() } else if isEnabled, isHovering { Palette.hover.setFill(); shape.fill() }
-        let color = !isEnabled ? Palette.disabledText : on ? Palette.accent : Palette.text
-        let labelColor = !isEnabled ? Palette.disabledText : on ? Palette.accent : look == .large ? Palette.secondaryText : Palette.text
+        let color = !isEnabled ? Palette.disabledText : on ? accents.ink : Palette.text
+        let labelColor = !isEnabled ? Palette.disabledText : on ? accents.ink : look == .large ? Palette.secondaryText : Palette.text
         let label = NSAttributedString(string: name, attributes: [.font: font_, .foregroundColor: labelColor])
         let size = label.size()
         switch look {

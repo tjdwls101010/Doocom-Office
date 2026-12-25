@@ -58,7 +58,7 @@ open class Surface: NSView {
 
 /// 켜고 끄는 칸. Tab으로 갈 수 있고 Space로 바꾼다.
 @MainActor
-public final class CheckBox: NSButton {
+public final class CheckBox: NSButton, ShowsAccent {
     private let change: @MainActor (Bool) -> Void
 
     public init(_ title: String, change: @escaping @MainActor (Bool) -> Void) {
@@ -96,7 +96,7 @@ public final class CheckBox: NSButton {
             (isEnabled ? Palette.fieldBorder : Palette.hairline).setStroke()
             shape.stroke()
         } else {
-            (isEnabled ? Palette.accent : Palette.fieldBorder).setFill()
+            (isEnabled ? accents.fill : Palette.fieldBorder).setFill()
             shape.fill()
             let mark = NSBezierPath()
             if state == .mixed {
@@ -106,7 +106,7 @@ public final class CheckBox: NSButton {
             }
             mark.lineWidth = 1.7
             (mark.lineCapStyle, mark.lineJoinStyle) = (.round, .round)
-            Palette.onAccent.setStroke()
+            accents.on.setStroke()
             mark.stroke()
         }
         if isHighlighted { Palette.pressed.setFill(); shape.fill() }
@@ -131,7 +131,7 @@ public final class CheckBox: NSButton {
 
 /// 대화상자 아래의 단추. 기본 단추만 강조색으로 칠한다.
 @MainActor
-public final class PushButton: NSButton {
+public final class PushButton: NSButton, ShowsAccent {
     private let isPrimary: Bool
     private let act: @MainActor () -> Void
 
@@ -163,12 +163,13 @@ public final class PushButton: NSButton {
 
     public override func draw(_ dirtyRect: NSRect) {
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-        let filled = isPrimary && isEnabled
-        (filled ? Palette.accent : isEnabled ? Palette.field : Palette.hover).setFill()
+        // 쓰지 않는 창에서는 시스템의 기본 단추처럼 보통 단추로 보인다.
+        let filled = isPrimary && isEnabled && Activity.isActive(window)
+        (filled ? accents.fill : isEnabled ? Palette.field : Palette.hover).setFill()
         shape.fill()
         if !filled { Palette.fieldBorder.setStroke(); shape.stroke() }
         if isHighlighted { Palette.pressed.setFill(); shape.fill() }
-        let color = !isEnabled ? Palette.disabledText : filled ? Palette.onAccent : Palette.text
+        let color = !isEnabled ? Palette.disabledText : filled ? accents.on : Palette.text
         let label = NSAttributedString(string: title, attributes: [.font: isPrimary ? Typeface.strong : Typeface.body, .foregroundColor: color])
         let size = label.size()
         label.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))

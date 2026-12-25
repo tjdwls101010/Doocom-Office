@@ -218,10 +218,12 @@ class SidebarList: NSView, NSTableViewDataSource, NSTableViewDelegate {
 }
 
 /// 고른 줄을 옅은 강조색으로 둥글게 칠한다.
-final class SoftRow: NSTableRowView {
+final class SoftRow: NSTableRowView, ShowsAccent {
     override func drawSelection(in dirtyRect: NSRect) {
-        Palette.accentSoft.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 1), xRadius: Radius.control, yRadius: Radius.control).fill()
+        accents.soft.setFill()
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 1), xRadius: Radius.control, yRadius: Radius.control)
+        shape.fill()
+        markEdge(shape)
     }
     /// 고른 줄의 글이 흰색으로 바뀌지 않게 한다.
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }

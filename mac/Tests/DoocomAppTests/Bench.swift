@@ -59,6 +59,8 @@ struct Bench {
     init(_ session: EngineSession, view: ViewOptions = ViewOptions(), zoom: Double = 1) {
         // 앱 객체가 없으면 단추가 동작을 보내지 못한다. 시험의 차례에 따라 아직 없을 수 있다.
         _ = NSApplication.shared
+        // 시험의 창은 화면에 없다. 쓰는 창의 모습을 보는 것이 보통이다.
+        Activity.isActive = { _ in true }
         let preferences = Preferences(store: nil)
         (preferences.view, preferences.zoom) = (view, zoom)
         window = DocumentWindowController(session: session, preferences: preferences)

@@ -9,9 +9,13 @@ import DoocomKit
 enum Screen {
     static let folder = ProcessInfo.processInfo.environment["DOOCOM_SCREENS"].map { URL(filePath: $0) }
 
+    /// 뒤에 있는 창의 모습을 그리는 시험만 참으로 바꾼다.
+    static var keepsActivity = false
+
     @discardableResult
     static func shoot(_ view: NSView, _ name: String, scale: CGFloat = 2) throws -> NSBitmapImageRep {
         view.layoutSubtreeIfNeeded()
+        if !keepsActivity { Activity.isActive = { _ in true } }
         let size = view.bounds.size
         let image = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8, samplesPerPixel: 4,

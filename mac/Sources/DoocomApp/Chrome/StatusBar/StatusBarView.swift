@@ -3,7 +3,7 @@ import DesignSystem
 
 /// 아래의 상태줄: 쪽·구역·줄·칸·글자 수, 알릴 말, 확대
 @MainActor
-final class StatusBarView: Surface {
+final class StatusBarView: Surface, ShowsAccent {
     static let height: CGFloat = 26
 
     /// 폭이 모자라면 뒤의 것부터 숨긴다.
@@ -238,13 +238,13 @@ final class StatusBarView: Surface {
         if let message {
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
-            let look: [NSAttributedString.Key: Any] = [.font: Typeface.digits, .foregroundColor: message.isUrgent ? Palette.danger : Palette.accent, .paragraphStyle: style]
+            let look: [NSAttributedString.Key: Any] = [.font: Typeface.digits, .foregroundColor: message.isUrgent ? Palette.danger : Palette.text, .paragraphStyle: style]
             (message.text as NSString).draw(in: CGRect(x: x, y: 6, width: min(textRoom, width(message.text) + 1), height: 16), withAttributes: look)
             if let fraction {
                 let track = CGRect(x: x + min(textRoom, width(message.text)) + 10, y: bounds.midY - 2, width: Self.bar, height: 4)
                 Palette.pressed.setFill()
                 NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
-                Palette.accent.setFill()
+                accents.fill.setFill()
                 NSBezierPath(roundedRect: CGRect(x: track.minX, y: track.minY, width: max(4, track.width * fraction), height: 4), xRadius: 2, yRadius: 2).fill()
             }
         }

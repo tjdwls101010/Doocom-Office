@@ -3,7 +3,7 @@ import DesignSystem
 
 /// 그림을 보고 하나를 고르는 모눈(글머리표, 번호 모양, 쪽 번호 자리, 문자표). 화살표로 옮기고 Space로 고른다.
 @MainActor
-final class PickGrid: NSView {
+final class PickGrid: NSView, ShowsAccent {
     struct Option {
         let value: String
         let name: String
@@ -66,11 +66,11 @@ final class PickGrid: NSView {
             let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: Radius.control, yRadius: Radius.control)
             Palette.field.setFill()
             shape.fill()
-            if on { Palette.accentSoft.setFill(); shape.fill() }
-            (on ? Palette.accent : Palette.hairline).setStroke()
+            if on { accents.soft.setFill(); shape.fill() }
+            (on ? accents.fill : Palette.hairline).setStroke()
             shape.lineWidth = on ? 1.5 : 1
             shape.stroke()
-            option.draw(rect, on ? Palette.accent : Palette.text)
+            option.draw(rect, on ? accents.ink : Palette.text)
         }
     }
 

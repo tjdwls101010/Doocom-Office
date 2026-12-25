@@ -42,7 +42,7 @@ extension PageViewDelegate {
 
 /// 쪽들을 세로로 늘어놓고 그린다. 글자 입력은 `PageView+Input.swift`, 손잡이는 `PageView+Handles.swift`, 접근성은 `PageView+Accessibility.swift`에 있다.
 @MainActor
-public final class PageView: NSView {
+public final class PageView: NSView, ShowsAccent {
     let session: EngineSession
     weak var delegate: PageViewDelegate?
 
@@ -264,7 +264,7 @@ public final class PageView: NSView {
             } else {
                 // 바탕색이 있는 칸과 그림에서도 보이게 내용 위에 곱한다. 글자는 검은 채로 남는다. 종이가 늘 희므로 선택 색도 화면의 밝기를 따르지 않는다.
                 context.setBlendMode(.multiply)
-                Self.selectionColor(isActive: window?.firstResponder === self).setFill()
+                Self.selectionColor(isActive: window?.firstResponder === self && Activity.isActive(window)).setFill()
                 // 줄과 거기 놓인 글상자처럼 겹치는 네모가 두 번 칠해지지 않게 한 번에 채운다.
                 context.addRects(selected)
                 context.fillPath()
