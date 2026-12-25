@@ -124,12 +124,15 @@ fn untold_values(document: &Document) -> Vec<&'static str> {
     out
 }
 
-/// 저장하면서 잃거나 달라진 것
+/// 저장하면서 잃거나 달라진 것. 저장할 때 스스로 하는 확인까지 거친다.
 fn harm(session: &mut Session) -> Option<String> {
-    let (bytes, report) = match session.to_bytes() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("저장");
+    let report = match session.save_as(&path, true, true) {
         Ok(own) => own,
         Err(error) => return Some(error.to_string()),
     };
+    let bytes = std::fs::read(&path).unwrap();
     let untold = untold_values(session.document());
     if report
         .lost

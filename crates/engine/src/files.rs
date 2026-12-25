@@ -1,6 +1,6 @@
 use doocom_model::{
     document::Document,
-    paragraph::{Control, ControlKind, Inline, Paragraph, has_inline},
+    paragraph::{Breaks, Control, ControlKind, Inline, Paragraph, has_inline},
     protection::Password,
     save::{self, Inventory, SaveReport},
     source_token::SourceToken,
@@ -238,9 +238,8 @@ pub fn revision(bytes: &[u8]) -> String {
 
 /// 저장한 바이트를 다시 읽은 문서가 저장하려던 문서와 같은 뜻인가. 다르면 무엇이 다른지 말한다.
 pub fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
-    let saved = load(bytes, expected.protection.password())
-        .map_err(|error| error.to_string())?
-        .document;
+    let saved = load(bytes, expected.protection.password()).map_err(|error| error.to_string())?;
+    let (saved, format) = (saved.document, saved.origin.format);
     let own = |document: &Document| -> Vec<usize> { document.sections.iter().map(|s| s.paragraphs.len()).collect() };
     let count = |document: &Document| document.every_paragraph().count();
     if own(&saved) != own(expected) || count(&saved) != count(expected) {
@@ -255,8 +254,17 @@ pub fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
     if saved.resources.as_slice().len() != expected.resources.as_slice().len() {
         return Err("그림의 수가 다르다".into());
     }
+    // 구역과 단이 바뀐다는 표시는 hwp에만 따로 있다. hwpx는 구역 정의와 단 설정이 그 뜻이다.
+    let breaks = |own: &Paragraph| match format {
+        FileFormat::Hwp => own.breaks,
+        FileFormat::Hwpx => Breaks {
+            section: false,
+            columns: false,
+            ..own.breaks
+        },
+    };
     for ((_, saved), (path, expected)) in saved.every_paragraph().zip(expected.every_paragraph()) {
-        if !same_meaning(saved, expected) {
+        if !same_meaning(saved, expected) || breaks(saved) != breaks(expected) {
             return Err(format!("{}의 내용이 다르다", save::place(&path)));
         }
     }
@@ -299,7 +307,7 @@ pub fn check_rewritten(bytes: &[u8], expected: &Document, report: &SaveReport) -
     Ok(())
 }
 
-/// 안에 든 글은 몇 개씩인지만 본다. 그 글의 뜻은 `check_saved`가 문단마다 견준다.
+/// 안에 든 글은 몇 개씩인지만 본다. 그 글의 뜻과 나누는 표시는 `check_saved`가 문단마다 견준다.
 fn same_meaning(a: &Paragraph, b: &Paragraph) -> bool {
     let (a, b) = (without_marks(a), without_marks(b));
     let same = |(a, b): (&Inline, &Inline)| match (a, b) {
@@ -318,7 +326,7 @@ fn same_meaning(a: &Paragraph, b: &Paragraph) -> bool {
         && a.shapes() == b.shapes()
         && a.inlines().len() == b.inlines().len()
         && a.inlines().iter().zip(b.inlines()).all(same)
-        && (a.para_shape, a.style, a.breaks) == (b.para_shape, b.style, b.breaks)
+        && (a.para_shape, a.style) == (b.para_shape, b.style)
 }
 
 /// 형광펜처럼 폭 없는 표시를 뺀 문단. hwp는 표시한 영역을 문단마다 따로 적어서, 영역 가운데서 문단을 나누면 한 쌍이던 표시가 두 쌍이 된다. 영역이 사라지지 않았는지는 표시를 아는 `hwp5`와 `hwpx`가 저장한 결과에서 센다.
