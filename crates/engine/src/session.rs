@@ -187,6 +187,37 @@ impl Session {
         }
     }
 
+    /// 지금 내용과 같은, 저장한 적 없는 새 문서. 입혀 보던 모양과 조합 중인 글자는 아직 문서의 것이 아니어서 빠지고, 이 문서의 것은 그대로 이어진다. 암호는 함께 가고 되돌리기 기록은 가지 않는다.
+    ///
+    /// 파일로 쓰고 다시 읽는 길은 쓰지 않는다. 담지 못하는 것을 말없이 잃고, 저장된 줄에서 배운 배치도 잃는다.
+    pub fn duplicate(&self) -> Session {
+        let document = self.kept().clone();
+        let start = first_text(&document);
+        Session {
+            saved: None,
+            on_disk: Protection::None,
+            document,
+            origin: self.origin.clone(),
+            path: None,
+            revision: String::new(),
+            layouter: self.layouter.twin(),
+            pages: None,
+            history: History::default(),
+            anchor: start.clone(),
+            caret: start,
+            line_end: false,
+            composing: None,
+            typing: None,
+            picked: None,
+            began: None,
+            column: None,
+            touched: vec![],
+            accepted: Losses::default(),
+            whereabouts: Whereabouts::default(),
+            trial: None,
+        }
+    }
+
     /// 초안을 만들며 함께 쓰는 것들: 문서, 커서, 배치하는 일
     pub(crate) fn workbench(&mut self) -> (&Document, &Position, impl FnMut(&Document) -> Pages) {
         let layouter = &mut self.layouter;

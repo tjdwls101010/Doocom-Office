@@ -70,6 +70,7 @@ pub struct Layouter {
 }
 
 /// 연 순간의 문단과 그 배치. 이것이 차이를 재는 기준이다.
+#[derive(Clone)]
 struct OpenedParagraph {
     paragraph: Arc<Paragraph>,
     /// 바로 앞 문단과 뒤 문단
@@ -137,6 +138,23 @@ pub(crate) struct Around<'a> {
 }
 
 impl Layouter {
+    /// 같은 순간에 연 것으로 치는 조판기. 연 순간의 배치에서 배운 것을 나눠 갖고, 스스로 나눈 줄은 새로 센다.
+    pub fn twin(&self) -> Self {
+        Layouter {
+            measure: self.measure.sharing(),
+            opened: self.opened.clone(),
+            untouched: self.untouched.clone(),
+            foreign: self.foreign.clone(),
+            counts: self.counts.clone(),
+            pins: self.pins.clone(),
+            character: self.character,
+            broken: HashMap::new(),
+            objects: HashMap::new(),
+            old_broken: HashMap::new(),
+            old_objects: HashMap::new(),
+        }
+    }
+
     pub fn new(stored: StoredLayout, fonts: Fonts) -> Self {
         let mut layouter = Layouter {
             measure: Measure::new(fonts),

@@ -146,6 +146,16 @@ pub unsafe extern "C" fn doocom_close(session: *mut DoocomSession) {
     }
 }
 
+/// 지금 내용과 같은, 저장한 적 없는 새 문서. 이 문서는 그대로다. 만들지 못하면 null이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_duplicate(session: &DoocomSession) -> *mut DoocomSession {
+    guard(std::ptr::null_mut(), || {
+        let own = session.session.duplicate();
+        let painter = Painter::new(own.fonts());
+        Box::into_raw(Box::new(DoocomSession { session: own, painter }))
+    })
+}
+
 /// 명령들을 되돌리기 한 번으로 실행한다. `ops`는 `[{"do": 이름, "with": 인자}]`이고 주소는 모두 부르기 전의 것이다. 하나라도 실패하면 아무것도 바뀌지 않는다. `name`은 되돌리기가 말할 이름이고, null이면 첫 명령의 이름이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다.
 ///
 /// # Safety

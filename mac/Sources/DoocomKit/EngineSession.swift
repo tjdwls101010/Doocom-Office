@@ -112,6 +112,12 @@ public final class EngineSession {
         self.raw = raw
     }
 
+    /// 지금 내용과 같은, 저장한 적 없는 새 문서. `original`은 그대로다.
+    public init(duplicating original: EngineSession) throws {
+        guard let raw = doocom_duplicate(original.raw) else { throw EngineError(reason: "문서를 복제하지 못했다") }
+        self.raw = raw
+    }
+
     /// 지금까지 한 준비를 이 문서의 처음 모습으로 삼는다. 되돌릴 것이 없고, 고치지 않은 문서가 된다.
     public func startHere() { doocom_start_here(raw) }
 

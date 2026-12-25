@@ -51,6 +51,7 @@ fn Session::delete_backward
 fn Session::delete_forward
 fn Session::delete_passed
 fn Session::document
+fn Session::duplicate
 fn Session::enter_repeated
 fn Session::export_pdf
 fn Session::export_text

@@ -40,13 +40,15 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         missingFonts = session.missingFonts
         state = readState()
         window.minSize = NSSize(width: 640, height: 420)
-        window.tabbingMode = .preferred
+        // 새 창을 탭으로 열지는 시스템 설정의 '탭 선호'가 정한다.
+        window.tabbingMode = .automatic
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.titlebarAppearsTransparent = true
         window.backgroundColor = Palette.chrome
         window.toolbarStyle = .unified
         window.contentView = workspace
         installToolbar()
+        window.setFrame(CGRect(origin: window.frame.origin, size: Self.size(preferences.windowSize, on: window.screen ?? .main)), display: false)
         window.center()
         shouldCascadeWindows = true
         window.initialFirstResponder = pageView
@@ -73,6 +75,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
             self.scheduleRefresh()
         }
         workspace.banner.onClose = { [weak self] in self?.returnToDocument() }
+        NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSWindow.didResizeNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(checkFile), name: NSWindow.didBecomeKeyNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: Preferences.changed, object: preferences)
         NotificationCenter.default.addObserver(self, selector: #selector(shortcutsChanged), name: Preferences.shortcutsChanged, object: preferences)
@@ -127,6 +130,14 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         refreshNow()
     }
 
+    /// 앱을 다시 켜며 되살린 모습. 새 창이 따를 것은 아니라 설정에는 적지 않는다.
+    func restoreOptions(_ change: (inout ViewOptions) -> Void) {
+        let old = options.layout
+        change(&options)
+        if options.layout != old { installToolbar() }
+        refreshNow()
+    }
+
     // MARK: 상태를 화면에
 
     /// 이 Mac에 없는 글꼴을 다시 읽는다. 문서를 처음부터 보므로, 치는 동안이 아니라 손이 쉴 때 한다.
@@ -144,7 +155,11 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         DispatchQueue.main.async { [weak self] in self?.refreshNow() }
     }
 
-    private func readState() -> DocumentState { DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, fitsWidth: pageView.fitsWidth, spelling: preferences.spelling, trying: trying?.title, missingFonts: missingFonts, grid: options.allPages ? workspace.grid : nil) }
+    private func readState() -> DocumentState {
+        var own = DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, fitsWidth: pageView.fitsWidth, spelling: preferences.spelling, trying: trying?.title, missingFonts: missingFonts, grid: options.allPages ? workspace.grid : nil)
+        own.hasFile = (document as? NSDocument)?.fileURL != nil
+        return own
+    }
 
     /// 화면은 다음 차례에 고치므로, 방금 한 일까지 말하려면 새로 읽는다.
     var stateNow: DocumentState { readState() }
@@ -152,6 +167,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     func refreshNow() {
         isRefreshing = false
         state = readState()
+        invalidateRestorableState()
         window?.subtitle = !state.engine.editable ? "배포용 문서(읽기 전용)" : [isFileLocked ? "읽기 전용 파일" : nil, state.engine.lock.told].compactMap { $0 }.joined(separator: " · ")
         pageView.handles.selected = state.context.isObjectPicked ? state.context.object?.object : nil
         workspace.update(state)
@@ -353,6 +369,7 @@ extension DocumentWindowController: PageViewDelegate {
     func pageView(_ view: PageView, allows command: CommandID) -> Bool { CommandTable[command].unavailable(in: state) == nil && !isCovered }
 
     func pageViewDidScrollOrZoom() {
+        invalidateRestorableState()
         hidePasteOptions()
         workspace.followScroll()
         pageView.spelling.schedule(in: pageView)

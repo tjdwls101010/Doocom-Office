@@ -5,6 +5,7 @@ fn Layouter::layout
 fn Layouter::learn
 fn Layouter::new
 fn Layouter::print
+fn Layouter::twin
 fn Page::body
 fn Page::edges
 fn Page::edges_of

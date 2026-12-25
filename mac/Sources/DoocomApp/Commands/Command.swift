@@ -141,6 +141,10 @@ enum Need: Equatable, Sendable {
     case selection, table, cells, object, figure, undo, redo
     /// 이 Mac에 없는 글꼴
     case missingFonts
+    /// 디스크에 있는 문서
+    case file
+    /// 저장한 뒤로 고친 것
+    case edited
     /// 글을 넣을 자리. 고른 개체에는 없다.
     case writing
     /// 커서가 든 필드의 갈래(`FieldEntry.kind`)
@@ -167,6 +171,8 @@ enum Need: Equatable, Sendable {
         case .field(let kind): state.field?.kind == kind ? nil : "커서가 \(["click_here": "누름틀", "hyperlink": "하이퍼링크"][kind] ?? "책갈피")에 있을 때 쓸 수 있습니다"
         case .undo: state.engine.canUndo ? nil : "되돌릴 것이 없습니다"
         case .missingFonts: state.missingFonts.isEmpty ? "이 문서의 글꼴은 모두 이 Mac에 있습니다" : nil
+        case .file: state.hasFile ? nil : "아직 저장한 적이 없는 문서입니다"
+        case .edited: state.engine.modified ? nil : "저장한 뒤로 고친 것이 없습니다"
         case .redo: state.engine.canRedo ? nil : "다시 실행할 것이 없습니다"
         case .style(let number): state.styles.count >= number ? nil : "이 문서에는 스타일이 \(state.styles.count)개 있습니다"
         }
@@ -208,7 +214,9 @@ extension Command {
         if makesCopy { return .settles }
         if case .system(let selector) = action {
             // 앱과 창의 일은 그대로 한다. 닫거나 끝내려는 것은 문서가 막고 묻는다.
-            if [#selector(NSDocument.save(_:) as (NSDocument) -> (Any?) -> Void), #selector(NSDocument.saveAs(_:))].contains(selector) { return .settles }
+            if [#selector(NSDocument.save(_:) as (NSDocument) -> (Any?) -> Void), #selector(NSDocument.saveAs(_:)), #selector(NSDocument.duplicate(_:))].contains(selector) { return .settles }
+            // 입혀 보던 것도 버릴 것이다. 먼저 정하게 한다.
+            if selector == #selector(NSDocument.revertToSaved(_:)) { return .waits }
             return changesDocument || needs.contains(.redo) || selector == #selector(NSResponder.selectAll(_:)) ? .waits : .goes
         }
         guard case .screen(let own) = action else { return .waits }
