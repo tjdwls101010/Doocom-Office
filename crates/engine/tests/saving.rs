@@ -674,14 +674,12 @@ fn 먼저_열어_둔_프로그램이_뒤늦게_쓴_내용도_남는다() {
         let (folder, path, mut session) = on_disk();
         let theirs = format!("뒤늦게 쓴 내용 {round}");
         let mut held = fs::OpenOptions::new().write(true).open(&path).unwrap();
-        let before = held.metadata().unwrap().ino();
         let intruder = std::thread::spawn({
-            let (path, theirs) = (path.clone(), theirs.clone());
+            let theirs = theirs.clone();
             move || {
-                // 자리가 바뀌고, 확인을 마친 옛 파일의 이름이 사라진 뒤에 쓴다.
+                // 자리가 바뀌고, 확인을 마친 옛 파일의 이름이 사라진 바로 뒤에 쓴다.
                 let started = std::time::Instant::now();
-                while started.elapsed().as_secs() < 5 && fs::metadata(&path).is_ok_and(|own| own.ino() == before) {}
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                while started.elapsed().as_secs() < 5 && held.metadata().unwrap().nlink() > 0 {}
                 held.set_len(0).unwrap();
                 held.write_all(theirs.as_bytes()).unwrap();
             }
