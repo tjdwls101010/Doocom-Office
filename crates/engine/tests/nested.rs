@@ -232,9 +232,9 @@ fn 스크립트의_칸_주소는_앞_명령이_옮긴_표를_따라간다() {
     ];
     assert_eq!(outcome.changed, expected.map(address));
     assert_eq!(every_text(&session)[4..8], ["하나", "사이", "둘!", "셋"]);
-    // 표가 커지고 줄어든 것은 아직 쪽수에 들어가지 않는다고 말해야 한다.
+    // 쪽수에는 커진 표가 들어 있으므로, 모르는 것은 한컴 편집기의 쪽 나눔뿐이다.
     assert!(
-        outcome.unknown.iter().any(|note| note.contains("표")),
+        matches!(&outcome.unknown[..], [note] if note.contains("한컴")),
         "{:?}",
         outcome.unknown
     );

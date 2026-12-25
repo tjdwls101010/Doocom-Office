@@ -1,12 +1,14 @@
+const Part::ALL
 enum CommandError { Unknown, BadParams, BadAddress, Refused, Internal }
 enum ExportError { NoPage, Distribution, Drawing, Save }
 enum FileFormat { Hwp, Hwpx }
 enum ListFormat { None, Outline, Number, Bullet }
 enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, WrongPassword, UnknownEncryption, Damaged }
+enum Part { Text, Outline, Tables, Styles, Objects, Layout, Check }
 enum PasteStyle { Keep, Match }
 enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, ReadOnly, Busy, WouldLose, Verification, NoPath, Distribution }
-enum ScriptError { StaleRevision, Unsaved, Command }
+enum ScriptError { StaleRevision, NoRevision, NewDocument, Unsaved, Command }
 enum Selected { Caret, Text, Cells, Object }
 fn Address::at
 fn Address::of
@@ -19,6 +21,9 @@ fn FileFormat::extension
 fn FileFormat::of_name
 fn ObjectAddress::of
 fn ObjectAddress::resolve
+fn Part::describes
+fn Part::name
+fn Script::find_files_in
 fn Session::around
 fn Session::can_redo
 fn Session::can_undo
@@ -44,6 +49,7 @@ fn Session::formats
 fn Session::from_bytes
 fn Session::from_locked_bytes
 fn Session::geometry
+fn Session::inspect
 fn Session::is_modified
 fn Session::move_caret
 fn Session::move_cells
@@ -81,6 +87,7 @@ fn Session::set_password
 fn Session::set_typing_format
 fn Session::statistics
 fn Session::styles
+fn Session::substituted_fonts
 fn Session::summary
 fn Session::text
 fn Session::to_bytes
@@ -90,6 +97,7 @@ fn Session::to_text
 fn Session::type_over
 fn Session::type_text
 fn Session::undo
+fn View::fits
 fn commands
 struct Address { offset }
 struct AddressError
@@ -106,19 +114,23 @@ struct Geometry { tables, objects }
 struct Heading { at, level, label, text, page }
 struct ObjectAddress
 struct ObjectPlace { object, kind, x, y, width, height }
-struct Operation { command, with }
+struct Operation { command, name, with }
 struct Outcome { caret, changed }
 struct PickedObject { object, kind }
 struct Properties { params, mixed, details }
 struct Query { text, regex, match_case, whole_word, char, para, style }
+struct Scope
 struct Script { rev, ops }
-struct ScriptOutcome { pages_before, pages_after, changed, unknown }
+struct ScriptOutcome { pages_before, pages_after, changed, changed_tables, names, substituted_fonts, unknown }
 struct Session
 struct Statistics { characters, characters_without_spaces, words, paragraphs, every_paragraph, sections, pages, tables, pictures }
 struct StyleEntry { name, english_name, kind, font, size, bold, italic, color, next }
-struct Summary { format, rev, protection, pages, sections, paragraphs, inside, characters, objects, warnings }
+struct StyleUse { name, paragraphs }
+struct SubstitutedFont { font, drawn_with }
+struct Summary { format, rev, protection, pages, sections, paragraphs, inside, characters, objects, styles, warnings }
 struct TableLines { table, columns, rows }
 struct TextExport { text, left_out }
 struct TextParagraph { at, page, text, editable }
 struct TextPart { rev, paragraphs, next }
+struct View { at, pages, query, cursor, limit }
 use doocom_model::protection::Password

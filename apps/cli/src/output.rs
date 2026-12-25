@@ -1,6 +1,6 @@
 use doocom_engine::{OpenError, SaveError};
 use serde_json::{Value, json};
-use std::{path::Path, process::ExitCode};
+use std::{io::Write, path::Path, process::ExitCode};
 
 /// 실패의 이유와 종료 코드
 pub struct Failure {
@@ -79,17 +79,39 @@ impl Failure {
 pub fn finish(result: Result<Value, Failure>) -> ExitCode {
     match result {
         Ok(value) => {
-            println!("{value:#}");
+            say(&format!("{value:#}\n"));
             ExitCode::SUCCESS
         }
         Err(Failure { kind, code, message }) => {
-            println!(
-                "{:#}",
-                json!({ "error": { "kind": kind, "message": message.trim_end() } })
-            );
+            let error = json!({ "error": { "kind": kind, "message": message.trim_end() } });
+            say(&format!("{error:#}\n"));
             ExitCode::from(code)
         }
     }
+}
+
+/// 표준 출력에 적는다. 받는 쪽이 `head`처럼 다 읽지 않고 닫아도 할 일은 끝났으므로 실패가 아니다.
+pub fn say(text: &str) {
+    let _ = std::io::stdout().lock().write_all(text.as_bytes());
+}
+
+/// 앞의 `most`개와, 나머지가 몇인지
+pub fn first(all: &[String], most: usize) -> Vec<String> {
+    let mut out: Vec<String> = all.iter().take(most).cloned().collect();
+    if all.len() > most {
+        out.push(format!("그 밖에 {}곳", all.len() - most));
+    }
+    out
+}
+
+/// 셸에 그대로 붙여 넣을 수 있는 파일 이름
+pub fn quoted(file: &Path) -> String {
+    let name = file.to_string_lossy();
+    let plain = |c: char| c.is_alphanumeric() || "/._-+,=:@".contains(c);
+    if !name.is_empty() && name.chars().all(plain) {
+        return name.into_owned();
+    }
+    format!("'{}'", name.replace('\'', r"'\''"))
 }
 
 pub fn value(content: impl serde::Serialize) -> Result<Value, Failure> {

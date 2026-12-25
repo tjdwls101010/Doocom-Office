@@ -1,9 +1,12 @@
 //! `doocom` 명령. 인자를 해석하고 `engine`을 불러 결과를 JSON으로 내보낸다. 무엇을 어떻게 할지는 여기서 정하지 않는다.
 
+mod help;
 mod output;
 
-use clap::{Parser, Subcommand, ValueEnum};
-use doocom_engine::{Address, Password, SaveError, Script, Session, commands};
+use clap::{CommandFactory, Parser, Subcommand};
+use doocom_engine::{
+    CommandError, FileFormat, Part, Password, SaveError, Scope, Script, ScriptError, Session, Summary, View, commands,
+};
 use doocom_fonts::Fonts;
 use output::Failure;
 use serde_json::{Value, json};
@@ -14,11 +17,9 @@ use std::{io::Read, path::PathBuf, process::ExitCode};
     name = "doocom",
     version = output::version(),
     about = "한글 문서(hwp, hwpx)를 읽고 고친다. 원본에서 건드리지 않은 부분은 바이트 그대로 남는다.",
-    after_help = "\
-차례: inspect로 요약과 rev를 받고 → inspect --part text로 고칠 곳의 주소를 찾고 → commands로 명령의 인자를 보고 → run으로 실행하고 → render로 모습을 확인한다.
-
-출력은 언제나 표준 출력의 JSON 하나다. 실패하면 {\"error\": {\"kind\", \"message\"}}이고 종료 코드가 이유를 나눈다.
-0 성공 · 1 실행 실패 · 2 인자가 틀림 · 3 저장을 거부함(이미 있는 파일, 밖에서 바뀐 파일, 잃는 것이 있음) · 4 암호가 필요하거나 틀림"
+    after_help = help::MAP,
+    // 폭에 맞춰 접으면 문단이 줄마다 끊겨, 줄 단위로 찾는 쪽이 조각을 얻는다.
+    term_width = 0
 )]
 struct Cli {
     #[command(subcommand)]
@@ -28,19 +29,25 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// 문서를 바꾸지 않고 들여다본다. --part 없이 부르면 요약만 준다.
-    #[command(after_help = INSPECT_HELP)]
+    #[command(after_help = help::inspect())]
     Inspect(Inspect),
     /// 문서를 고치는 명령의 목록. 이름을 주면 그 명령의 인자 스키마와 예를 준다.
     Commands {
+        /// 명령의 이름. 예: table.create
         name: Option<String>,
         /// 이름과 설명에 이 말이 든 명령만
         #[arg(long)]
         search: Option<String>,
     },
     /// 스크립트의 명령들을 한 묶음으로 실행한다. 하나라도 실패하면 아무것도 저장하지 않는다.
-    #[command(after_long_help = script_help())]
+    #[command(after_help = help::run())]
     Run {
-        file: PathBuf,
+        /// 고칠 문서. 새 문서를 만들려면 대신 --new를 쓴다.
+        #[arg(conflicts_with = "new")]
+        file: Option<PathBuf>,
+        /// 빈 문서에서 시작한다. --out의 확장자가 형식을 정한다.
+        #[arg(long, conflicts_with_all = ["in_place", "password_env", "password_file"])]
+        new: bool,
         #[command(flatten)]
         secret: Secret,
         /// 스크립트 파일. `-`면 표준 입력에서 읽는다.
@@ -56,7 +63,9 @@ enum Command {
         allow_loss: bool,
     },
     /// 쪽을 PNG 그림으로 만든다. 고친 결과가 어떻게 보이는지 눈으로 확인할 때 쓴다.
+    #[command(after_help = help::RENDER)]
     Render {
+        /// 그릴 문서
         file: PathBuf,
         #[command(flatten)]
         secret: Secret,
@@ -74,9 +83,7 @@ enum Command {
         overwrite: bool,
     },
     /// 문서를 다른 형식의 새 파일로 만든다: hwp, hwpx, pdf, md, txt.
-    #[command(
-        after_help = "OUT의 확장자가 형식을 정한다. 옮기지 못하는 것이 있으면 만들지 않고 무엇인지 알려 준다. 그래도 되면 --allow-loss를 붙인다. md와 txt는 글과 표만 담으므로 글자의 꾸밈은 말없이 빠지고, 그림이나 도형은 옮기지 못하는 것으로 알린다. 암호 문서를 hwp나 hwpx로 바꾸면 같은 암호가 걸리고, pdf·md·txt에는 암호가 걸리지 않는다. 배포용 문서는 거절한다."
-    )]
+    #[command(after_help = help::CONVERT)]
     Convert {
         /// 원본 문서
         input: PathBuf,
@@ -95,7 +102,6 @@ enum Command {
 
 /// `1-3,7` 꼴의 쪽들
 #[derive(Clone)]
-#[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "쪽은 macOS에서만 그린다"))]
 struct PageRanges(Vec<usize>);
 
 impl std::str::FromStr for PageRanges {
@@ -127,24 +133,39 @@ impl std::str::FromStr for PageRanges {
 
 #[derive(clap::Args)]
 struct Inspect {
+    /// 볼 문서
     file: PathBuf,
     #[command(flatten)]
     secret: Secret,
-    /// 볼 것
-    #[arg(long, value_enum)]
+    /// 볼 부분. 아래의 범위만 주면 text다.
+    #[arg(long, value_parser = part)]
     part: Option<Part>,
-    /// 이 문단 하나만 본다. 예: s1/p12
-    #[arg(long, conflicts_with_all = ["cursor", "query"])]
-    at: Option<Address>,
-    /// 이 말이 든 문단만 본다.
+    /// 이 주소와 거기 든 것만. s1(구역), s1/p12(문단), s1/p12/t1(표나 개체), s1/p12/t1/r2c3(칸)
+    #[arg(long, value_name = "주소")]
+    at: Option<Scope>,
+    /// 이 쪽에 보이는 것만. 예: 1-3,7
     #[arg(long)]
+    pages: Option<PageRanges>,
+    /// 이 말이 든 문단, 칸, 스타일만. 대소문자를 가린다.
+    #[arg(long, value_name = "말")]
     query: Option<String>,
     /// 앞 결과의 next. 거기서부터 이어 읽는다.
-    #[arg(long)]
-    cursor: Option<Address>,
-    /// 한 번에 볼 문단의 수
-    #[arg(long, default_value_t = 100)]
-    limit: usize,
+    #[arg(long, value_name = "토큰")]
+    cursor: Option<String>,
+    /// 한 번에 볼 수: 문단, 칸(tables), 쪽(layout). 적지 않으면 부분마다 알맞은 수다.
+    #[arg(long, value_parser = limit)]
+    limit: Option<usize>,
+}
+
+fn part(name: &str) -> Result<Part, String> {
+    let known = || Part::ALL.map(Part::name).join(", ");
+    let found = Part::ALL.into_iter().find(|part| part.name() == name);
+    found.ok_or_else(|| format!("쓸 수 있는 것: {}", known()))
+}
+
+fn limit(text: &str) -> Result<usize, String> {
+    let number = text.parse().ok().filter(|number| *number > 0);
+    number.ok_or_else(|| "1부터의 수를 적는다".to_owned())
 }
 
 /// 암호를 명령줄에 바로 쓰게 하지 않는다. 다른 프로그램이 실행 중인 명령을 볼 수 있고 셸의 기록에도 남는다.
@@ -179,7 +200,7 @@ impl Secret {
 #[derive(clap::Args)]
 #[group(required = true, multiple = false)]
 struct Target {
-    /// 결과를 저장할 새 파일. 확장자가 hwp나 hwpx면 그 형식으로 쓴다.
+    /// 결과를 저장할 새 파일. 확장자(.hwp, .hwpx)가 형식을 정한다.
     #[arg(long)]
     out: Option<PathBuf>,
     /// 원본에 저장한다.
@@ -190,56 +211,33 @@ struct Target {
     dry_run: bool,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum Part {
-    /// 글과 주소. 표 칸과 글상자 안의 글까지
-    Text,
-}
-
-const INSPECT_HELP: &str = "\
-주소: s1/p12는 첫 구역의 12번째 문단, s1/p12@5는 그 문단의 다섯 글자 뒤다. 글자 자리만 0부터 UTF-16 단위로 세고 나머지는 1부터 센다. 모든 출력과 명령이 같은 꼴을 쓴다.
-
-표·글상자·각주 안의 글은 그것이 놓인 문단에서 이어 적는다. s1/p12/t1/r2c3/p1은 그 문단에 든 첫 표의 2행 3열 칸의 첫 문단이다. 행과 열은 화면에 보이는 대로이고, 합친 칸은 덮는 자리 어디로 불러도 된다. 표는 t, 그림·글상자·도형은 o, 수식은 e, 각주·미주는 n, 머리말·꼬리말은 h, 바탕쪽은 m, 글을 품은 다른 것은 x다. 캡션은 s1/p12/t1/caption/p1, 묶인 도형의 둘째 글상자는 s1/p12/o1/b2/p1, 첫 구역의 둘째 바탕쪽은 s1/p1/m1/b2/p1이다.
-
---part text의 text는 글자 자리와 맞게 적는다. 표·그림·구역 정보 같은 컨트롤은 U+FFFC 한 글자, 문단 안의 줄 나눔은 U+2028이다. 첫 문단의 글은 보통 U+FFFC 뒤에서 시작한다.
-
-예: doocom inspect 보고서.hwpx --part text --query 예산";
-
-fn script_help() -> String {
-    let schema = schemars::schema_for!(Script);
-    let schema = serde_json::to_string_pretty(&schema).unwrap_or_default();
-    let known: Vec<String> = commands().iter().map(|c| format!("  {}  {}", c.id, c.title)).collect();
-    let example = json!({
-        "rev": "inspect가 준 rev",
-        "ops": commands().iter().filter_map(|c| Some(json!({ "do": c.id, "with": serde_json::from_str::<Value>(c.example).ok()? }))).collect::<Vec<_>>()
-    });
-    format!(
-        "주소는 모두 문서를 연 시점의 것이다. 앞 명령이 문단을 늘리거나 줄여도 다시 계산하지 말고 inspect가 준 주소를 그대로 쓴다. 앞 명령이 지운 곳을 가리키면 전체가 실패한다.\n\n쓸 수 있는 명령 (인자는 `doocom commands 이름`):\n{}\n\n스크립트의 예:\n{example:#}\n\n스크립트의 스키마:\n{schema}",
-        known.join("\n")
-    )
-}
-
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         // 도움말과 버전은 오류가 아니다.
         Err(help) if !help.use_stderr() => {
-            print!("{help}");
+            output::say(&help.to_string());
             return ExitCode::SUCCESS;
         }
-        Err(error) => return output::finish(Err(Failure::usage(error.to_string()))),
+        Err(error) => return output::finish(Err(Failure::usage(wrong_arguments(&error)))),
     };
     output::finish(match cli.command {
         Command::Inspect(args) => inspect(args),
         Command::Commands { name, search } => list_commands(name, search),
         Command::Run {
             file,
+            new,
             secret,
             script,
             target,
             overwrite,
             allow_loss,
-        } => run(&file, &secret, &script, target, overwrite, allow_loss),
+        } => match file.is_some() || new {
+            true => run(file.as_deref(), &secret, &script, target, overwrite, allow_loss),
+            false => Err(Failure::usage(
+                "고칠 문서 FILE이나, 빈 문서에서 시작하는 --new 가운데 하나를 준다".into(),
+            )),
+        },
         Command::Render {
             file,
             secret,
@@ -258,39 +256,87 @@ fn main() -> ExitCode {
     })
 }
 
+/// 틀린 인자와, 그 명령의 도움말을 부르는 법
+fn wrong_arguments(error: &clap::Error) -> String {
+    let told = error.to_string();
+    let told = told
+        .split("\n\nFor more information")
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let given = std::env::args().nth(1).unwrap_or_default();
+    let known = Cli::command().find_subcommand(&given).is_some();
+    let command = if known { format!("{given} ") } else { String::new() };
+    format!("{told}\n\n쓰는 법은 `doocom {command}--help`에 있다")
+}
+
+fn fonts() -> Result<Fonts, Failure> {
+    Fonts::installed().map_err(|error| Failure::run(error.to_string()))
+}
+
 fn open(file: &std::path::Path, secret: &Secret) -> Result<Session, Failure> {
     let password = secret.read()?;
-    let fonts = Fonts::installed().map_err(|error| Failure::run(error.to_string()))?;
-    Session::open(file, password.as_ref(), fonts).map_err(|error| Failure::open(file, &error))
+    Session::open(file, password.as_ref(), fonts()?).map_err(|error| Failure::open(file, &error))
 }
 
 fn inspect(args: Inspect) -> Result<Value, Failure> {
-    let Inspect {
-        file,
-        secret,
-        part,
-        at,
-        query,
-        cursor,
-        limit,
-    } = args;
+    let view = View {
+        at: args.at,
+        pages: args.pages.map_or(vec![], |PageRanges(pages)| pages),
+        query: args.query,
+        cursor: args.cursor,
+        limit: args.limit,
+    };
     // 볼 곳을 정했으면 요약이 아니라 글을 보려는 것이다.
-    let wants_text = part.is_some() || at.is_some() || query.is_some() || cursor.is_some();
-    let mut session = open(&file, &secret)?;
-    if !wants_text {
-        let mut summary = output::value(session.summary())?;
-        summary["next"] = json!("doocom inspect FILE --part text");
+    let narrowed = view.at.is_some()
+        || !view.pages.is_empty()
+        || view.query.is_some()
+        || view.cursor.is_some()
+        || view.limit.is_some();
+    let part = args.part.or(narrowed.then_some(Part::Text));
+    let wrong = |error: CommandError| match error {
+        CommandError::BadParams(_) => Failure::usage(error.to_string()),
+        _ => Failure::run(error.to_string()),
+    };
+    if let Some(part) = part {
+        view.fits(part).map_err(wrong)?;
+    }
+    let mut session = open(&args.file, &args.secret)?;
+    let Some(part) = part else {
+        let summary = session.summary();
+        let next = what_next(&mut session, &args.file, &summary);
+        let mut summary = output::value(summary)?;
+        summary["next"] = json!(next);
         return Ok(summary);
+    };
+    session.inspect(part, &view, &args.file).map_err(wrong)
+}
+
+/// 이 문서에 있는 것을 보는 명령들
+fn what_next(session: &mut Session, file: &std::path::Path, summary: &Summary) -> Vec<String> {
+    let file = output::quoted(file);
+    let mut out = vec![];
+    if !session.outline().is_empty() {
+        out.push(format!(
+            "doocom inspect {file} --part outline  (제목으로 짜임새를 본다)"
+        ));
     }
-    let only = at.is_some();
-    let (from, limit) = if only { (at, 1) } else { (cursor, limit) };
-    let text = session.text(from.as_ref(), limit, query.as_deref());
-    let mut text = output::value(text.map_err(|error| Failure::run(error.to_string()))?)?;
-    if only {
-        // --at은 한 문단만 보는 것이라 이어 읽을 곳이 없다.
-        text["next"] = Value::Null;
+    out.push(format!(
+        "doocom inspect {file} --part text  (글과 주소를 차례로 읽는다)"
+    ));
+    out.push(format!("doocom inspect {file} --query 말  (그 말이 든 문단을 찾는다)"));
+    let kinds = &summary.objects;
+    if kinds.contains_key("표") {
+        out.push(format!(
+            "doocom inspect {file} --part tables  (표마다 칸의 주소와 글. 빈칸도 나온다)"
+        ));
     }
-    Ok(text)
+    if kinds.contains_key("그림·도형") || kinds.contains_key("수식") {
+        out.push(format!(
+            "doocom inspect {file} --part objects  (그림, 도형, 수식의 주소와 크기)"
+        ));
+    }
+    out
 }
 
 fn list_commands(name: Option<String>, search: Option<String>) -> Result<Value, Failure> {
@@ -319,57 +365,110 @@ fn list_commands(name: Option<String>, search: Option<String>) -> Result<Value, 
     let list: Vec<Value> = matching
         .map(|c| json!({ "id": c.id, "title": c.title, "description": c.description }))
         .collect();
+    if list.is_empty() {
+        return Ok(json!({
+            "commands": list,
+            "note": "이 말이 이름이나 설명에 든 명령이 없다. 다른 말로 찾거나, `doocom commands`로 모든 명령을 본다"
+        }));
+    }
     Ok(json!({ "commands": list, "next": "doocom commands ID" }))
 }
 
+/// `file`이 없으면 새 문서다.
 fn run(
-    file: &std::path::Path,
+    file: Option<&std::path::Path>,
     secret: &Secret,
     script: &str,
     target: Target,
     overwrite: bool,
     allow_loss: bool,
 ) -> Result<Value, Failure> {
-    let text = if script == "-" {
-        let mut text = String::new();
-        std::io::stdin().read_to_string(&mut text).map(|_| text)
-    } else {
-        std::fs::read_to_string(script)
-    };
-    let text = text.map_err(|error| Failure::usage(format!("스크립트 {script}를 읽지 못했다: {error}")))?;
-    let script: Script = serde_json::from_str(&text).map_err(|error| {
-        Failure::usage(format!(
-            "스크립트의 꼴이 틀렸다: {error}. 꼴과 예는 `doocom run --help`에 있다"
-        ))
-    })?;
-    if target.out.as_ref().is_some_and(|out| is_same_file(out, file)) {
+    let format = target.out.as_ref().map(|out| {
+        FileFormat::of_name(out).ok_or_else(|| {
+            Failure::usage(format!(
+                "--out {}의 형식을 알 수 없다. 쓸 수 있는 확장자: .hwp, .hwpx. pdf, md, txt는 저장한 뒤 doocom convert로 만든다",
+                out.display()
+            ))
+        })
+    });
+    let format = format.transpose()?;
+    let script = read_script(script, file)?;
+    if let (Some(out), Some(file)) = (&target.out, file)
+        && is_same_file(out, file)
+    {
         return Err(Failure::refused(
             "--out이 원본과 같은 파일이다. 원본에 저장하려면 --in-place를 쓴다".into(),
         ));
     }
 
-    let mut session = open(file, secret)?;
-    let outcome = session
-        .run_script(script)
-        .map_err(|error| Failure::run(error.to_string()))?;
-    let mut result = output::value(outcome)?;
+    let mut session = match file {
+        Some(file) => open(file, secret)?,
+        None => Session::new(format.unwrap_or(FileFormat::Hwpx), fonts()?),
+    };
+    let outcome = session.run_script(script).map_err(|error| {
+        let schema = match &error {
+            ScriptError::Command {
+                command,
+                source: CommandError::BadParams(_),
+                ..
+            } => format!(". 인자의 뜻은 `doocom commands {command}`에 있다"),
+            _ => String::new(),
+        };
+        Failure::run(format!("{error}{schema}"))
+    })?;
     let (report, saved) = match &target {
         Target { dry_run: true, .. } => (session.to_bytes().map(|(_, report)| report), Value::Null),
-        Target { out: Some(out), .. } => (session.save_as(out, overwrite, allow_loss), json!(out)),
+        Target { out: Some(out), .. } => (session.save_as(&whole_path(out)?, overwrite, allow_loss), json!(out)),
         _ => (session.save(allow_loss), json!(file)),
     };
     let report = report.map_err(|error| Failure::save(&error))?;
-    result["saved"] = saved;
+    let mut result = json!({ "saved": saved });
     if !target.dry_run {
         result["rev"] = json!(session.revision());
     }
+    if let (Some(result), Value::Object(outcome)) = (result.as_object_mut(), output::value(outcome)?) {
+        result.extend(outcome);
+    }
     result["save"] = json!({
         "preserved": report.preserved,
-        "rewritten": report.rewritten,
+        "rewritten": output::first(&report.rewritten, 20),
         "removed": report.removed,
         "lost": report.lost
     });
     Ok(result)
+}
+
+/// 스크립트를 읽고, 파일을 열지 않고도 알 수 있는 잘못을 먼저 말한다.
+fn read_script(from: &str, file: Option<&std::path::Path>) -> Result<Script, Failure> {
+    let text = if from == "-" {
+        let mut text = String::new();
+        std::io::stdin().read_to_string(&mut text).map(|_| text)
+    } else {
+        std::fs::read_to_string(from)
+    };
+    let text = text.map_err(|error| Failure::usage(format!("스크립트 {from}를 읽지 못했다: {error}")))?;
+    let mut script: Script = serde_json::from_str(&text).map_err(|error| {
+        Failure::usage(format!(
+            "스크립트의 꼴이 틀렸다: {error}. 꼴과 예는 `doocom run --help`에 있다"
+        ))
+    })?;
+    match (file, &script.rev) {
+        (Some(file), None) => {
+            return Err(Failure::usage(format!(
+                "{}. `doocom inspect {}`가 준다",
+                ScriptError::NoRevision,
+                output::quoted(file)
+            )));
+        }
+        (None, Some(_)) => return Err(Failure::usage(ScriptError::NewDocument.to_string())),
+        _ => {}
+    }
+    if from != "-"
+        && let Some(folder) = std::path::Path::new(from).parent()
+    {
+        script.find_files_in(folder);
+    }
+    Ok(script)
 }
 
 #[cfg(target_os = "macos")]
@@ -386,11 +485,11 @@ fn render(
         .map_err(|error| Failure::run(format!("폴더 {}를 만들지 못했다: {error}", out.display())))?;
     let name = file.file_stem().unwrap_or_default().to_string_lossy();
     let pages = pages.map_or(vec![], |PageRanges(pages)| pages);
-    let made = session.render_pages(&pages, f64::from(dpi), out, &name, overwrite);
+    let made = session.render_pages(&pages, f64::from(dpi), &whole_path(out)?, &name, overwrite);
     let made = made.map_err(|error| Failure::export(&error))?;
     let made: Vec<Value> = made
         .iter()
-        .map(|own| json!({ "page": own.page, "file": own.file }))
+        .map(|own| json!({ "page": own.page, "file": out.join(own.file.file_name().unwrap_or_default()) }))
         .collect();
     Ok(json!({ "pages": session.pages().iter().len(), "rendered": made }))
 }
@@ -416,19 +515,20 @@ fn convert(
     }
     let mut session = open(input, secret)?;
     let refused = |error: SaveError| Failure::save(&error);
+    let place = &whole_path(out)?;
     let mut result = json!({ "saved": out });
     match &extension[..] {
         "hwp" | "hwpx" => {
-            let report = session.save_as(out, overwrite, allow_loss).map_err(refused)?;
+            let report = session.save_as(place, overwrite, allow_loss).map_err(refused)?;
             result["lost"] = json!(report.lost);
             result["rev"] = json!(session.revision());
         }
         "pdf" => {
-            export_pdf(&mut session, out, overwrite)?;
+            export_pdf(&mut session, place, overwrite)?;
             result["pages"] = json!(session.pages().iter().len());
         }
         text => {
-            let left_out = session.export_text(out, text == "md", overwrite, allow_loss);
+            let left_out = session.export_text(place, text == "md", overwrite, allow_loss);
             result["lost"] = json!(left_out.map_err(refused)?);
         }
     }
@@ -436,6 +536,11 @@ fn convert(
         result["note"] = json!("원본에는 암호가 걸려 있지만 이 파일에는 암호가 없다");
     }
     Ok(result)
+}
+
+/// 저장 잠금은 새 파일을 적힌 경로로 알아본다. 상대 경로면 다른 폴더에서 같은 이름으로 저장하는 명령과 서로를 막는다.
+fn whole_path(out: &std::path::Path) -> Result<PathBuf, Failure> {
+    std::path::absolute(out).map_err(|error| Failure::usage(format!("{}: {error}", out.display())))
 }
 
 fn is_same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
