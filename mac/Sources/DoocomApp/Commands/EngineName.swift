@@ -43,6 +43,19 @@ enum EngineName: String, CaseIterable, Sendable {
         }
     }
 
+    /// 적지 않으면 지금 값을 두지 않는 인자들. 엔진의 도움말(`doocom commands`)이 "적지 않으면"의 뒤에 기본값을 적거나, 묶음을 통째로 받거나, 늘 있어야 한다고 한 것이다. 화면은 손대지 않은 것까지 지금 값을 모두 보낸다.
+    var wholes: Set<String> {
+        switch self {
+        case .pageHide: ["header", "footer", "master_page", "border", "background", "page_number"]
+        case .pageNumber: ["place", "number", "dash"]
+        case .listBullet: ["character"]
+        case .listNumber: ["start", "levels"]
+        case .objectCaption: ["caption"]
+        case .cellFormat: ["set.hatch"]
+        default: []
+        }
+    }
+
     /// 줄이나 칸을 통째로 다루는 명령이면 고른 칸들이 걸친 줄이나 칸
     private func lines(_ state: DocumentState) -> [String: JSONValue] {
         switch self {

@@ -47,7 +47,7 @@ extension Dialogs {
             // 종류를 바꾸면 그 종류에서 흔한 값으로 시작한다.
             scope.set("set.line_spacing", [new: new == "percent" ? 160 : new == "between" ? "5pt" : .points(scope.model.state.em * 1.6)])
         }
-        let percent = scope.numberField("줄 간격", unit: .percent, range: 0...500, step: 10) { scope.set("set.line_spacing", ["percent": .number($0)]) }
+        let percent = scope.numberField("줄 간격", unit: .percent, range: 0...500, step: 10, usual: 160) { scope.set("set.line_spacing", ["percent": .number($0)]) }
         let points = scope.numberField("줄 간격", unit: .point, range: 0...1000) { value in kind().map { scope.set("set.line_spacing", [$0: .points(value)]) } }
         scope.model.watch {
             choice.show(kind())
@@ -60,7 +60,7 @@ extension Dialogs {
 
     /// 화면은 한글처럼 "빈칸을 얼마까지 남기는가"로, 엔진은 "얼마를 줄이는가"로 센다.
     private static func leastSpace(_ scope: FormScope) -> NSView {
-        let own = scope.numberField("최소 공백", unit: .percent, range: 25...100, step: 5) { scope.set("set.condense", .number(100 - $0)) }
+        let own = scope.numberField("최소 공백", unit: .percent, range: 25...100, step: 5, usual: 100) { scope.set("set.condense", .number(100 - $0)) }
         scope.model.watch { own.show(scope["set.condense"]?.number.map { 100 - $0 }) }
         return row([Label("최소 공백", Typeface.body, Palette.secondaryText), own])
     }

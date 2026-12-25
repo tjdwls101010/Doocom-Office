@@ -999,3 +999,84 @@ fn 지금_쪽에서_감춘_것을_page_hide_인자_모양으로_답한다() {
         (json!("s1/p1"), json!(true))
     );
 }
+
+#[test]
+fn 이미_감춘_것을_답하고_수준만_섞인_목록은_나머지를_답한다() {
+    let mut session = workshop();
+    session.move_to(at(0, 1), false);
+    let own = session.properties("page.hide").unwrap().params;
+    assert_eq!((&own["header"], &own["page_number"]), (&json!(false), &json!(false)));
+    run(
+        &mut session,
+        "page.hide",
+        json!({ "at": "s1/p1", "header": true, "border": true }),
+    );
+    session.move_to(at(0, 1), false);
+    let own = session.properties("page.hide").unwrap().params;
+    assert_eq!(
+        own,
+        json!({ "at": "s1/p1", "header": true, "footer": false, "master_page": false, "border": true, "background": false, "page_number": false })
+    );
+
+    let mut list = Session::new(FileFormat::Hwpx, fonts());
+    run(
+        &mut list,
+        "text.insert",
+        json!({ "at": "s1/p1", "text": "하나\n둘\n셋" }),
+    );
+    let all = json!({ "from": "s1/p1", "to": "s1/p3" });
+    for (command, given, look) in [
+        ("list.bullet", json!({ "character": "■" }), "character"),
+        (
+            "list.number",
+            json!({ "start": 3, "levels": [{ "format": "제^1장" }] }),
+            "levels",
+        ),
+    ] {
+        let mut params = all.clone();
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(given.as_object().unwrap().clone());
+        run(&mut list, command, params);
+        run(
+            &mut list,
+            "list.level",
+            json!({ "from": "s1/p2", "to": "s1/p2", "by": 1 }),
+        );
+        list.move_to(at(0, 0), false);
+        list.move_to(at(2, 1), true);
+        let own = list.properties(command).unwrap();
+        assert_eq!(own.mixed, ["level"], "{command}");
+        assert!(own.params.get("level").is_none());
+        match look {
+            "character" => assert_eq!(own.params[look], json!("■")),
+            _ => assert_eq!(own.params[look][0]["format"], json!("제^1장")),
+        }
+        let before = list.document().clone();
+        list.run(command, own.params).unwrap();
+        assert!(
+            *list.document() == before,
+            "{command}: 답한 인자를 그대로 부르면 그대로다"
+        );
+        run(
+            &mut list,
+            "list.level",
+            json!({ "from": "s1/p2", "to": "s1/p2", "by": -1 }),
+        );
+    }
+    // 글머리표가 서로 다르면 하나로 답할 수 없다.
+    run(
+        &mut list,
+        "list.bullet",
+        json!({ "from": "s1/p1", "to": "s1/p1", "character": "●" }),
+    );
+    run(
+        &mut list,
+        "list.bullet",
+        json!({ "from": "s1/p2", "to": "s1/p3", "character": "■" }),
+    );
+    list.move_to(at(0, 0), false);
+    list.move_to(at(2, 1), true);
+    assert!(list.properties("list.bullet").is_err());
+}

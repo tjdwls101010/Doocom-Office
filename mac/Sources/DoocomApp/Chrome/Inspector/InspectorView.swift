@@ -91,7 +91,7 @@ final class InspectorView: Surface {
             section("색", [line("글자 색", controls.field(.color, labeled: false)), line("음영 색", controls.field(.highlight, labeled: false))]),
             section("글자 폭과 자리", [
                 line("장평", controls.field(.ratio, labeled: false, width: 96)), line("자간", controls.field(.spacing, labeled: false, width: 96)),
-                line("상대 크기", controls.number("상대 크기", .percent, 10...250, 5, .charFormat, "relative_size")),
+                line("상대 크기", controls.number("상대 크기", .percent, 10...250, 5, usual: 100, .charFormat, "relative_size")),
                 line("글자 위치", controls.number("글자 위치", .percent, -100...100, 5, .charFormat, "offset")),
             ]),
             section("자세히", [open("char.shape"), open("char.plain")]),

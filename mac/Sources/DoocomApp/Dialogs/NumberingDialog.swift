@@ -3,6 +3,16 @@ import DesignSystem
 import DoocomKit
 
 extension Dialogs {
+    private static let lists: [EngineName] = [.listBullet, .listNumber, .listOutline]
+
+    /// 고른 문단들이 쓰는 목록의 탭. 목록이 아니거나 하나로 답할 수 없으면 첫 탭이다.
+    static func listTab(_ model: FormModel) -> Int {
+        lists.firstIndex { command in
+            let given = model.given(.engine(command))
+            return given["level"] != nil || given.isMixed("level")
+        } ?? 0
+    }
+
     /// 세 탭은 서로 다른 명령이다. 확인하면 보이는 탭의 것만 한다.
     static func numbering(_ state: DocumentState) -> DialogSpec {
         DialogSpec(
@@ -23,9 +33,22 @@ extension Dialogs {
                 return true
             }],
             steps: { model in
-                let command: EngineName = [.listBullet, .listNumber, .listOutline][model.tab]
-                if command == .listBullet, let sign = model.scope(.engine(command))["character"]?.string, sign.count != 1 { throw DialogProblem("글머리표는 한 글자로 넣어 주세요") }
-                return [(command, model.arguments(.engine(command)) ?? [:])]
+                let command = lists[model.tab]
+                let (source, scope) = (FormSource.engine(command), model.scope(.engine(command)))
+                // 다른 탭으로 옮긴 것은 목록의 갈래를 바꾸는 것이다. 연 그대로면 바꿀 것이 없다.
+                if model.changed(source).isEmpty, model.tab == listTab(model) { return [] }
+                if command == .listBullet, let sign = scope["character"]?.string, sign.count != 1 { throw DialogProblem("글머리표는 한 글자로 넣어 주세요") }
+                // 수준만 바꾸면 목록은 그대로 둔다. 다시 만들면 그림 글머리표처럼 화면이 모르는 모양을 잃는다.
+                if model.changed(source) == ["level"], let now = model.given(source)["level"]?.number, let new = scope["level"]?.number { return [(.listLevel, ["by": .number(new - now)])] }
+                // 이미 목록인데 그 모양을 하나로 알 수 없으면, 말없이 기본 모양으로 바꾸지 않는다.
+                if state.list == nil || "list." + (state.list ?? "") == command.rawValue {
+                    if command == .listBullet, scope["character"] == nil { throw DialogProblem("고른 문단들의 글머리표를 하나로 알 수 없습니다. 글머리표를 골라 주세요") }
+                    if command == .listNumber, scope["levels"] == nil { throw DialogProblem("고른 문단들의 번호 모양을 하나로 알 수 없습니다. 번호 모양을 골라 주세요") }
+                }
+                var params = model.arguments(source) ?? [:]
+                // 잇는 것이 엔진의 보통이고, 잇는다고 적으면 번호 모양을 함께 받지 않는다.
+                if params["restart"] == false { params["restart"] = nil }
+                return [(command, params)]
             }
         )
     }

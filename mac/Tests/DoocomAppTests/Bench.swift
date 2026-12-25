@@ -108,8 +108,8 @@ struct Bench {
             if case .object(let inner) = value, !inner.isEmpty { inner.forEach { keep("\(name).\($0)", $1) } } else { out[name] = value }
         }
         let commands = [
-            "char.format", "para.format", "list.number", "list.bullet", "table.format", "table.resize", "table.resize_columns", "table.resize_rows", "cell.format", "cell.border", "object.format", "object.resize",
-            "object.turn", "object.caption", "shape.format", "picture.format", "picture.crop", "page.setup", "section.format", "column.format", "page.number", "document.information", "field.format",
+            "char.format", "para.format", "list.number", "list.bullet", "list.outline", "table.format", "table.resize", "table.resize_columns", "table.resize_rows", "cell.format", "cell.border", "object.format", "object.resize",
+            "object.turn", "object.caption", "shape.format", "picture.format", "picture.crop", "page.setup", "section.format", "column.format", "page.number", "page.hide", "document.information", "field.format",
         ]
         for command in commands {
             guard let own = try? session.properties(of: command) else { continue }

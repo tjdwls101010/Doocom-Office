@@ -22,6 +22,12 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     private let label: String?
     private let field = InnerField()
     private let change: @MainActor (Double) -> Void
+    /// 화살표가 시작할 값. 값이 섞였거나 모를 때 쓴다.
+    private let usual: Double
+    /// 화살표를 눌렀을 때 값 하나를 정하는 대신 지금 값에 더한다. 섞인 값이 저마다의 차이를 지킨다. 더할 수 없으면 거짓을 준다.
+    public var adjust: (@MainActor (Double) -> Bool)?
+    /// Return으로 넣거나 Esc로 그만둔 뒤에 할 일. 있으면 이 칸이 두 키를 받고, 없으면 대화상자의 단추가 받는다.
+    public var onFinish: (@MainActor () -> Void)?
     /// 비었으면 값이 섞였거나 모르는 것이다.
     public private(set) var value: Double?
     /// 칸이 스스로 적은 글. 사용자가 고쳤는지는 이것과 견주어 안다.
@@ -29,10 +35,11 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
 
     /// `presets`가 있으면 화살표 대신 고를 값을 펼친다. `refusal`은 빠뜨리면 말없이 고치는 칸이 되므로 늘 적는다.
     public init(
-        _ name: String, unit: MeasureUnit, range: ClosedRange<Double>, step: Double = 1, presets: [Double] = [], label: String? = nil, width: CGFloat = 76, refusal: Refusal,
+        _ name: String, unit: MeasureUnit, range: ClosedRange<Double>, step: Double = 1, presets: [Double] = [], label: String? = nil, width: CGFloat = 76, usual: Double? = nil, refusal: Refusal,
         change: @escaping @MainActor (Double) -> Void
     ) {
         (self.unit, self.range, self.step, self.presets, self.label, self.refusal, self.change) = (unit, range, step, presets, label, refusal, change)
+        self.usual = min(max(usual ?? 0, range.lowerBound), range.upperBound)
         super.init(frame: .zero)
         fixWidth(width)
         field.delegate = self
@@ -109,7 +116,13 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         change(value)
     }
 
-    private func move(_ steps: Double) { set((Measure.parse(field.stringValue, in: unit, em: em) ?? value ?? range.lowerBound) + steps * step) }
+    private func move(_ steps: Double) {
+        let by = steps * step
+        // 고쳐 친 수가 있으면 거기서 센다.
+        if field.stringValue != shown, let typed = Measure.parse(field.stringValue, in: unit, em: em) { return set(typed + by) }
+        if adjust?(by) == true { return }
+        set((value ?? usual) + by)
+    }
 
     /// 읽을 수 없는 글이면 알리고 앞의 값으로 되돌린다.
     private func commit() {
@@ -148,6 +161,14 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         switch selector {
         case #selector(NSResponder.moveUp(_:)): move(1)
         case #selector(NSResponder.moveDown(_:)): move(-1)
+        case #selector(NSResponder.insertNewline(_:)):
+            guard let onFinish else { return false }
+            commit()
+            onFinish()
+        case #selector(NSResponder.cancelOperation(_:)):
+            guard let onFinish else { return false }
+            write(value.map { Measure.text($0, unit) } ?? "")
+            onFinish()
         default: return false
         }
         return true

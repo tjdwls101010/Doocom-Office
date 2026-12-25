@@ -1,0 +1,533 @@
+import AppKit
+import DesignSystem
+import DoocomKit
+import Testing
+
+@testable import DoocomApp
+
+/// 손이 닿는 곳에서 말없이 달라지던 것들: 섞인 값의 화살표, 눈금자, 손잡이, 찾기, 초점, 두 단계 키, 붙이기
+@MainActor
+struct HandsTests {
+    private func open(_ pick: Bench.Pick = .caret("s1/p3@0"), inspector: Bool = false) throws -> Bench {
+        let own = Bench(try Report.make(), view: ViewOptions(inspector: inspector))
+        own.resize(CGSize(width: 1240, height: 900))
+        try own.pick(pick)
+        return own
+    }
+
+    private func press(_ selector: Selector, in field: NumberField) { _ = field.control(field.input, textView: NSTextView(), doCommandBy: selector) }
+    private let up = #selector(NSResponder.moveUp(_:))
+    private let down = #selector(NSResponder.moveDown(_:))
+
+    private func values(_ bench: Bench, _ command: String, _ path: String, _ places: [String]) throws -> [JSONValue?] {
+        try places.map { at in
+            try bench.pick(.text(at, 0, 2))
+            return bench.value(command, path)
+        }
+    }
+
+    // MARK: 섞인 값
+
+    /// 칸, 명령, 문단마다의 처음 값, 위쪽 화살표를 한 번 누른 뒤의 값
+    nonisolated static let arrows: [(name: String, path: String, before: [JSONValue], after: [JSONValue])] = [
+        ("장평", "char.format|ratio", [90, 110], [91, 111]), ("자간", "char.format|spacing", [-5, 3], [-4, 4]), ("글자 크기", "char.format|size", ["20pt", "12pt"], ["21pt", "13pt"]),
+        ("왼쪽 여백", "para.format|margin_left", ["10pt", "30pt"], ["15pt", "35pt"]), ("오른쪽 여백", "para.format|margin_right", ["0pt", "20pt"], ["5pt", "25pt"]),
+        ("첫 줄 들여쓰기. 음수면 내어쓰기", "para.format|indent", ["-10pt", "20pt"], ["-5pt", "25pt"]), ("줄 간격", "para.format|line_spacing", [["percent": 130], ["percent": 200]], [["percent": 140], ["percent": 210]]),
+        // 엔진에 더하는 명령이 없는 것은 보통의 값에서 시작한다.
+        ("글자 위치", "char.format|offset", [-20, 10], [5, 5]), ("상대 크기", "char.format|relative_size", [80, 120], [105, 105]), ("문단 위 간격", "para.format|space_before", ["3pt", "9pt"], ["1pt", "1pt"]),
+    ]
+
+    @Test("값이 섞인 칸에서 화살표를 누르면 저마다의 지금 값에서 한 걸음이다", arguments: HandsTests.arrows.indices)
+    func mixedArrows(index: Int) throws {
+        let own = Self.arrows[index]
+        let bench = try open(inspector: true)
+        let parts = own.path.split(separator: "|").map(String.init)
+        let (command, key) = (parts[0], parts[1])
+        for (at, value) in zip(["s1/p3", "s1/p5"], own.before) { try bench.session.run([EngineOperation(command, ["from": .string(at), "to": .string(at), "set": .object([key: value])])]) }
+        try bench.pick(.span("s1/p3@0", "s1/p5@5"))
+        bench.window.workspace.inspector.select(command == "char.format" ? 0 : 1)
+        bench.window.refreshNow()
+        let field = try #require(bench.window.workspace.inspector.descendants(NumberField.self).first { $0.input.accessibilityLabel() == own.name })
+        #expect(field.value == nil && field.input.stringValue == "", "섞였으면 비어 있다")
+        press(up, in: field)
+        let path = "set.\(key)" + (["ratio", "spacing", "offset", "relative_size"].contains(key) ? ".hangul" : "")
+        #expect(try values(bench, command, path, ["s1/p3", "s1/p5"]) == own.after)
+    }
+
+    @Test("한 문단 안에서 언어마다 장평이 달라도 화살표는 저마다의 값을 옮긴다")
+    func arrowsPerLanguage() throws {
+        let bench = try open(.text(Report.body, 0, 5), inspector: true)
+        bench.window.run(EngineCall(.charFormat, with: ["set": ["ratio": ["latin": 80]]]))
+        bench.window.refreshNow()
+        let field = try #require(bench.window.workspace.inspector.descendants(NumberField.self).first { $0.input.accessibilityLabel() == "장평" })
+        press(down, in: field)
+        #expect(bench.value("char.format", "set.ratio.hangul") == 99 && bench.value("char.format", "set.ratio.latin") == 79)
+        // 같은 칸을 이어 눌러도 그렇고, 친 수는 모두에 넣는다.
+        bench.window.refreshNow()
+        press(down, in: field)
+        #expect(bench.value("char.format", "set.ratio.latin") == 78)
+        field.input.stringValue = "120"
+        press(up, in: field)
+        #expect(bench.value("char.format", "set.ratio.hangul") == 121 && bench.value("char.format", "set.ratio.latin") == 121)
+    }
+
+    @Test("대화상자의 섞인 칸은 보통의 값에서 시작한다", arguments: [(DialogID.charShape, "장평", "101%"), (.charShape, "자간", "1%"), (.charShape, "크기", "11 pt"), (.paraShape, "첫 줄", "5 pt"), (.paraShape, "왼쪽", "5 pt"), (.paraShape, "줄 간격", "170%")])
+    func mixedArrowsInDialog(id: DialogID, name: String, expected: String) throws {
+        let bench = try open()
+        try bench.session.run([
+            EngineOperation("char.format", ["from": "s1/p3", "to": "s1/p3", "set": ["ratio": 90, "spacing": -5, "size": "20pt"]]),
+            EngineOperation("para.format", ["from": "s1/p3", "to": "s1/p3", "set": ["indent": "20pt", "margin_left": "30pt", "line_spacing": ["percent": 130]]]),
+        ])
+        try bench.pick(.span("s1/p3@0", "s1/p5@5"))
+        bench.window.present(id)
+        let dialog = try #require(bench.window.dialog)
+        let field = try #require(dialog.view.form.descendants(NumberField.self).first { !$0.isHiddenOrHasHiddenAncestor && $0.input.accessibilityLabel() == name })
+        #expect(field.input.stringValue == "")
+        press(up, in: field)
+        #expect(field.input.stringValue == expected)
+        dialog.close()
+    }
+
+    @Test("눈금자의 왼쪽 여백을 끌어도 서로 다른 첫 줄 들여쓰기는 저마다 제자리다")
+    func rulerKeepsIndents() throws {
+        let bench = try open()
+        for (at, indent) in [("s1/p3", "10pt"), ("s1/p5", "30pt")] { try bench.session.run([EngineOperation("para.format", ["from": .string(at), "to": .string(at), "set": ["indent": .string(indent), "margin_left": "20pt"]])]) }
+        try bench.pick(.span("s1/p3@0", "s1/p5@5"))
+        try bench.session.run([EngineOperation("para.format", ["from": "s1/p4", "to": "s1/p4", "set": ["indent": "0pt", "margin_left": "20pt"]])])
+        try bench.pick(.span("s1/p3@0", "s1/p5@5"))
+        let ruler = bench.window.workspace.ruler
+        ruler.follow(pageLeft: 100, zoom: 1)
+        // 왼쪽 여백 30mm = 85.04pt에 문단의 20pt를 더한 자리를 본문에서 10mm(28.35pt) 떨어진 곳으로
+        for (type, x) in [(NSEvent.EventType.leftMouseDown, 205.04), (.leftMouseDragged, 213.4), (.leftMouseUp, 213.4)] {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: ruler.convert(CGPoint(x: x, y: 18), to: nil), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            switch type { case .leftMouseDown: ruler.mouseDown(with: event); case .leftMouseDragged: ruler.mouseDragged(with: event); default: ruler.mouseUp(with: event) }
+        }
+        #expect(try values(bench, "para.format", "set.margin_left", ["s1/p3", "s1/p5"]) == ["28.35pt", "28.35pt"])
+        // 첫 줄은 본문에서 30pt와 50pt 떨어진 채다: 30 - 28.35, 50 - 28.35
+        #expect(try values(bench, "para.format", "set.indent", ["s1/p3", "s1/p5"]) == ["1.65pt", "21.65pt"])
+    }
+
+    // MARK: 손잡이
+
+    private func event(_ type: NSEvent.EventType, _ point: CGPoint, page: Int, clicks: Int = 1, _ modifiers: NSEvent.ModifierFlags = [], in bench: Bench) throws -> NSEvent {
+        let view = bench.page
+        let place = view.viewRect(PagePlace(page: page, rect: CGRect(origin: point, size: .zero))).origin
+        return try #require(NSEvent.mouseEvent(with: type, location: view.convert(place, to: nil), modifierFlags: modifiers, timestamp: 0, windowNumber: bench.window.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
+    }
+
+    private func object(_ bench: Bench, where fits: (PageGeometry.Object) -> Bool) throws -> (page: Int, address: String, rect: CGRect) {
+        for page in 0..<bench.session.pageCount { if let own = bench.session.geometry(ofPage: page)?.objects.first(where: fits) { return (page, own.object, own.rect) } }
+        throw EngineError(reason: "개체가 없다")
+    }
+    private func object(_ kind: String, _ bench: Bench) throws -> (page: Int, address: String, rect: CGRect) { try object(bench) { $0.kind == kind } }
+
+    /// 끌고 놓는다. 놓기 직전에 보이던 네모를 준다.
+    private func drag(_ page: Int, _ from: CGPoint, by: CGSize, _ modifiers: NSEvent.ModifierFlags = [], in bench: Bench) throws -> CGRect? {
+        let to = CGPoint(x: from.x + by.width, y: from.y + by.height)
+        bench.page.mouseDown(with: try event(.leftMouseDown, from, page: page, modifiers, in: bench))
+        bench.page.mouseDragged(with: try event(.leftMouseDragged, to, page: page, modifiers, in: bench))
+        let shown = bench.page.handles.preview
+        bench.page.mouseUp(with: try event(.leftMouseUp, to, page: page, modifiers, in: bench))
+        bench.window.refreshNow()
+        return shown
+    }
+
+    @Test("가로와 세로 직선은 길이를 바꿔도 기울지 않고, 비스듬히 끌면 끈 만큼 기운다", arguments: [("40mm", "0mm"), ("0mm", "40mm")])
+    func straightLine(width: String, height: String) throws {
+        let bench = try open(.caret("s1/p13@4"))
+        bench.window.run(EngineCall(.shapeInsert, with: ["kind": "line", "width": .string(width), "height": .string(height), "as_character": false]))
+        let isFlat = height == "0mm"
+        let line = try object("line", bench)
+        try bench.pick(.object(line.address))
+        let (thin, long) = isFlat ? ("height", "width") : ("width", "height")
+        #expect(bench.value("object.resize", thin) == "0pt")
+        let end = CGPoint(x: line.rect.maxX, y: line.rect.maxY)
+        // 손이 조금 떨려도 곧다.
+        let shown = try drag(line.page, end, by: isFlat ? CGSize(width: 30, height: 1) : CGSize(width: 1, height: 30), in: bench)
+        #expect(bench.value("object.resize", thin) == "0pt", "기울어졌다")
+        // 40mm = 113.39pt
+        #expect(abs((bench.value("object.resize", long)?.length(in: .point) ?? 0) - 143.39) < 0.1)
+        let after = try object("line", bench).rect
+        #expect(shown.map { abs($0.width - after.width) < 0.1 && abs($0.height - after.height) < 0.1 } == true)
+        // ⇧와 화살표도 그쪽만 바꾼다.
+        bench.page.doCommand(by: isFlat ? #selector(NSResponder.moveRightAndModifySelection(_:)) : #selector(NSResponder.moveDownAndModifySelection(_:)))
+        #expect(bench.value("object.resize", thin) == "0pt")
+        #expect(abs((bench.value("object.resize", long)?.length(in: .point) ?? 0) - 146.22) < 0.1)
+        let now = try object("line", bench)
+        _ = try drag(now.page, CGPoint(x: now.rect.maxX, y: now.rect.maxY), by: CGSize(width: 20, height: 20), in: bench)
+        #expect(abs((bench.value("object.resize", thin)?.length(in: .point) ?? 0) - 20) < 0.1)
+    }
+
+    @Test("얇은 도형의 옆을 끌어도 두께는 그대로다")
+    func thinShape() throws {
+        let bench = try open(.caret("s1/p13@4"))
+        bench.window.run(EngineCall(.shapeInsert, with: ["kind": "rectangle", "width": "40mm", "height": "2pt", "as_character": false]))
+        let own = try object(bench) { $0.kind == "rectangle" && $0.object != Report.box }
+        try bench.pick(.object(own.address))
+        _ = try drag(own.page, CGPoint(x: own.rect.maxX, y: own.rect.maxY), by: CGSize(width: 30, height: 0), [.shift], in: bench)
+        #expect(bench.value("object.resize", "height") == "2pt")
+        #expect(abs((bench.value("object.resize", "width")?.length(in: .point) ?? 0) - 143.39) < 0.1)
+    }
+
+    @Test("어느 손잡이를 끌어도 맞은편이 제자리고, 놓은 자리가 미리 보인 자리다", arguments: ["start", "center", "end"], [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1)])
+    func handles(align: String, knob: (Int, Int)) throws {
+        let bench = try open()
+        try bench.session.run([EngineOperation("object.format", ["object": .string(Report.box), "set": ["wrap": "in_front_of_text", "horizontal": ["from": "page", "align": .string(align), "offset": "20pt"], "vertical": ["from": "page", "align": .string(align), "offset": "30pt"]]])])
+        try bench.pick(.object(Report.box))
+        func now() throws -> (page: Int, address: String, rect: CGRect) { try object(bench) { $0.object == Report.box } }
+        let (page, _, rect) = try now()
+        let grip = CGPoint(x: rect.midX + CGFloat(knob.0) * rect.width / 2, y: rect.midY + CGFloat(knob.1) * rect.height / 2)
+        // ⇧를 누르면 비율을 풀어, 두 변이 끈 만큼 바뀐다. 바깥으로 24, 12만큼 끈다.
+        let shown = try drag(page, grip, by: CGSize(width: CGFloat(knob.0) * 24, height: CGFloat(knob.1) * 12), [.shift], in: bench)
+        let expected = CGRect(
+            x: rect.minX - (knob.0 < 0 ? 24 : 0), y: rect.minY - (knob.1 < 0 ? 12 : 0), width: rect.width + (knob.0 == 0 ? 0 : 24), height: rect.height + (knob.1 == 0 ? 0 : 12)
+        )
+        func near(_ own: CGRect) -> Bool { abs(own.minX - expected.minX) < 0.1 && abs(own.minY - expected.minY) < 0.1 && abs(own.width - expected.width) < 0.1 && abs(own.height - expected.height) < 0.1 }
+        #expect(shown.map(near) == true, "미리 보인 것: \(String(describing: shown)) ≠ \(expected)")
+        let after = try now()
+        #expect(near(after.rect) && after.page == page, "놓은 뒤: \(after.rect) ≠ \(expected)")
+        #expect(bench.session.undo())
+        #expect(try now().rect == rect, "되돌리기 한 번이다")
+    }
+
+    @Test("글자처럼 취급하는 그림은 글 안의 제자리에서 커지고, 미리 보이는 것도 그렇다", arguments: ["left", "center", "right"])
+    func inlineHandles(alignment: String) throws {
+        let bench = try open()
+        try bench.session.run([EngineOperation("para.format", ["from": "s1/p10", "to": "s1/p10", "set": ["alignment": .string(alignment)]])])
+        try bench.pick(.object(Report.picture))
+        let own = try object("picture", bench)
+        let shown = try #require(try drag(own.page, CGPoint(x: own.rect.minX, y: own.rect.midY), by: CGSize(width: -40, height: 0), in: bench))
+        let after = try object("picture", bench).rect
+        #expect(abs(after.width - own.rect.width - 40) < 0.1)
+        #expect(abs(shown.minX - after.minX) < 0.5 && abs(shown.width - after.width) < 0.5, "\(shown) ≠ \(after)")
+    }
+
+    // MARK: 찾기
+
+    @Test("⌘G는 고친 자리에서 이어 가고, 처음 찾을 때도 커서 뒤의 것이다")
+    func findNextAfterEditing() throws {
+        let bench = try open(.caret("s1/p5@0"))
+        let find = bench.window.workspace.sidebar.find
+        bench.window.perform("edit.find")
+        find.start(with: "문서")
+        let all = find.matches.map(\.from)
+        #expect(all.count == 4)
+        bench.window.perform("edit.find.next")
+        let second = try #require(bench.session.place)
+        #expect(second.from == all.first { $0 > "s1/p5" }, "커서 뒤의 첫 것이다")
+        // 찾은 것을 고쳐 친다. 남은 것은 셋이고, 다음은 고친 자리의 뒤다.
+        bench.page.insertText("글월", replacementRange: NSRange(location: NSNotFound, length: 0))
+        bench.window.perform("edit.find.next")
+        let index = try #require(all.firstIndex(of: second.from))
+        #expect(bench.session.place?.from == all[(index + 1) % all.count], "\(all) \(String(describing: bench.session.place?.from))")
+        bench.window.perform("edit.find.previous")
+        #expect(bench.session.place?.from == all[(index + all.count - 1) % all.count], "앞의 것도 지금 자리에서 센다")
+    }
+
+    @Test("다른 탭을 보는 동안 본문을 고쳐도 ⌘G는 진짜 그 말을 고른다")
+    func findNextOnAnotherPane() throws {
+        let bench = try open(.caret("s1/p1@0"))
+        let sidebar = bench.window.workspace.sidebar
+        bench.window.perform("edit.find")
+        sidebar.find.start(with: "문서")
+        sidebar.select(.outline)
+        try bench.pick(.caret("s1/p3@0"))
+        bench.page.insertText("앞에 끼워 넣은 글 ", replacementRange: NSRange(location: NSNotFound, length: 0))
+        for _ in 0..<5 {
+            bench.window.perform("edit.find.next")
+            #expect((bench.session.paragraphText as NSString).substring(with: bench.session.paragraphSelection) == "문서")
+        }
+    }
+
+    // MARK: 초점
+
+    /// `#expect`에 창이나 화면을 바로 넘기면, 실패했을 때 시험 틀이 그것을 통째로 풀어 적다가 죽는다. 참거짓만 넘긴다.
+    private func check(_ fits: Bool, _ what: String = "", at place: SourceLocation = #_sourceLocation) { #expect(fits, "\(what)", sourceLocation: place) }
+    private func isOnPage(_ bench: Bench) -> Bool { bench.window.window?.firstResponder === bench.page }
+
+    private func size(_ bench: Bench) throws -> NumberField { try #require(bench.window.workspace.ribbon.descendants(NumberField.self).first { $0.input.accessibilityLabel() == "글자 크기" && !$0.isHiddenOrHasHiddenAncestor }) }
+    private func edit(_ field: NSTextField, _ bench: Bench) throws -> NSTextView {
+        #expect(bench.window.window?.makeFirstResponder(field) == true)
+        return try #require(field.currentEditor() as? NSTextView)
+    }
+    private func type(_ text: String, _ editor: NSTextView) { editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+
+    /// 메뉴가 하듯, 초점이 있는 곳에서 바깥으로 처음 받는 것을 찾는다. 받을 수 있는지도 묻는다.
+    private func menu(_ id: CommandID, _ bench: Bench) -> Bool {
+        let item = MainMenu.item(CommandTable[id], keymap: bench.window.keymap)
+        guard let action = item.action else { return false }
+        bench.window.refreshNow()
+        var here: NSResponder? = bench.window.window?.firstResponder
+        while let own = here, !own.responds(to: action) { here = own.nextResponder }
+        guard let here else { return false }
+        if let judge = here as? NSMenuItemValidation, !judge.validateMenuItem(item) { return false }
+        if !(here is NSMenuItemValidation), let judge = here as? NSUserInterfaceValidations, !judge.validateUserInterfaceItem(item) { return false }
+        return here.tryToPerform(action, with: item)
+    }
+
+    @Test("리본의 수 칸에서 Return이나 Esc를 누르면 초점이 본문으로 돌아온다")
+    func numberFieldGivesFocusBack() throws {
+        let bench = try open(.text(Report.body, 0, 5))
+        let window = try #require(bench.window.window)
+        let field = try size(bench)
+        var editor = try edit(field.input, bench)
+        editor.selectAll(nil)
+        type("14", editor)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        check(isOnPage(bench))
+        #expect(bench.value("char.format", "set.size") == "14pt")
+        editor = try edit(field.input, bench)
+        editor.selectAll(nil)
+        type("99", editor)
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        check(isOnPage(bench))
+        #expect(bench.value("char.format", "set.size") == "14pt" && field.input.stringValue == "14 pt", "Esc는 친 것을 버린다")
+    }
+
+    @Test("개요, 쪽, 찾은 곳을 고르면 초점이 본문으로 돌아온다")
+    func sidebarGivesFocusBack() throws {
+        let bench = try open()
+        let window = try #require(bench.window.window)
+        let sidebar = bench.window.workspace.sidebar
+        sidebar.find.start(with: "문서")
+        for (pane, list) in [(SidebarView.Pane.outline, sidebar.descendant(OutlinePane.self) as SidebarList?), (.pages, sidebar.descendant(PagesPane.self)), (.find, sidebar.descendant(MatchList.self))] {
+            sidebar.select(pane)
+            bench.settle()
+            let list = try #require(list)
+            #expect(window.makeFirstResponder(list.table))
+            list.pick(0)
+            check(isOnPage(bench), "\(pane)")
+        }
+        // 찾는 칸의 Return은 다음 것으로 갈 뿐이고, Esc가 본문으로 간다.
+        let editor = try edit(sidebar.find.box.input, bench)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        check(!isOnPage(bench) && bench.session.hasSelection)
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        check(isOnPage(bench))
+    }
+
+    @Test("글 칸에서 치는 중이면 되돌리기와 복사가 그 칸의 것이고, 아니면 문서의 것이다")
+    func undoFollowsTyping() throws {
+        let bench = try open(.text(Report.body, 0, 5))
+        let board = RichBoard()
+        bench.page.board = board
+        bench.window.perform("char.bold")
+        #expect(bench.value("char.format", "set.bold") == true)
+        let find = bench.window.workspace.sidebar.find
+        bench.window.workspace.sidebar.select(.find)
+        let editor = try edit(find.box.input, bench)
+        // 칸에 들어가기만 했다. 되돌릴 것도 복사할 것도 문서의 것이다.
+        check(menu("edit.copy", bench))
+        #expect(board.text(.string) == "우리 기관")
+        check(menu("edit.undo", bench))
+        #expect(bench.value("char.format", "set.bold") == false, "문서가 되돌려지지 않았다")
+        bench.window.perform("char.bold")
+        // 치는 중이면 친 글이 되돌려지고 문서는 그대로다.
+        _ = try edit(find.box.input, bench)
+        type("찾는 말", editor)
+        #expect(find.box.text == "찾는 말")
+        let kept = bench.session.paragraphText
+        check(!menu("edit.cut", bench) && !menu("edit.delete", bench) && bench.session.paragraphText == kept, "칸에서 고른 글이 없다고 문서의 글을 자르지 않는다")
+        check(menu("edit.undo", bench))
+        #expect(find.box.text == "", "친 글이 되돌려지지 않았다: \(find.box.text)")
+        check(!menu("edit.undo", bench) && bench.value("char.format", "set.bold") == true, "칸의 것을 다 되돌려도 문서로 넘어가지 않는다")
+        check(menu("edit.redo", bench) && find.box.text == "찾는 말")
+        // 칸에서 고른 글이 있으면 자르기와 지우기도 그 칸의 것이다.
+        editor.selectAll(nil)
+        board.clear()
+        let text = bench.session.paragraphText
+        check(menu("edit.delete", bench))
+        #expect(find.box.text == "" && bench.session.paragraphText == text)
+    }
+
+    @Test("목록에 초점이 있어도 복사와 되돌리기와 지우기와 치기는 문서의 것이다")
+    func listsPassKeysOn() throws {
+        let bench = try open(.text(Report.body, 0, 5))
+        let board = RichBoard()
+        bench.page.board = board
+        let window = try #require(bench.window.window)
+        let list = try #require(bench.window.workspace.sidebar.descendant(OutlinePane.self))
+        #expect(window.makeFirstResponder(list.table))
+        check(menu("edit.copy", bench) && board.text(.string) == "우리 기관")
+        bench.window.perform("char.bold")
+        check(menu("edit.undo", bench) && bench.value("char.format", "set.bold") == false)
+        #expect(window.makeFirstResponder(list.table))
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{7F}", charactersIgnoringModifiers: "\u{7F}", isARepeat: false, keyCode: 0x33))
+        list.table.keyDown(with: event)
+        check(!bench.session.paragraphText.contains("우리 기관") && isOnPage(bench))
+    }
+
+    @Test("대화상자가 열린 동안에는 메뉴의 붙이기와 지우기가 뒤의 본문에 닿지 않는다")
+    func menuBehindDialog() throws {
+        let bench = try open(.text(Report.body, 0, 5))
+        let items = (["edit.paste", "edit.delete", "edit.cut", "edit.undo", "edit.copy"] as [CommandID]).map { MainMenu.item(CommandTable[$0], keymap: bench.window.keymap) }
+        bench.window.perform("char.bold")
+        bench.window.refreshNow()
+        for item in items where item.action != #selector(NSText.paste(_:)) { check(bench.page.validateMenuItem(item), item.title) }
+        bench.window.present(.charShape)
+        for item in items { check(!bench.page.validateMenuItem(item), item.title) }
+        bench.window.dialog?.close()
+        bench.window.refreshNow()
+        check(items.last.map(bench.page.validateMenuItem) == true)
+    }
+
+    // MARK: 두 단계 키
+
+    @Test("첫 키를 누르고 다른 곳을 누르거나 창을 떠나면 그 키를 잊는다", arguments: ["누르기", "창", "초점"])
+    func forgetsFirstStroke(way: String) throws {
+        let bench = try open()
+        let window = try #require(bench.window.window)
+        func key(_ code: UInt16, _ text: String, _ modifiers: NSEvent.ModifierFlags = []) throws {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            if !bench.page.performKeyEquivalent(with: event) { bench.page.keyDown(with: event) }
+        }
+        try key(0x28, "k", .control)
+        #expect(bench.window.workspace.status.message?.text.contains("다음 키") == true)
+        switch way {
+        case "누르기":
+            let place = try #require(bench.session.areas(from: "s1/p5@0", to: "s1/p5@1").first)
+            bench.page.mouseDown(with: try event(.leftMouseDown, CGPoint(x: place.rect.minX + 1, y: place.rect.midY), page: place.page, in: bench))
+            bench.page.mouseUp(with: try event(.leftMouseUp, CGPoint(x: place.rect.minX + 1, y: place.rect.midY), page: place.page, in: bench))
+        case "창": NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        default:
+            window.makeFirstResponder(bench.window.workspace.sidebar.find.box.input)
+            window.makeFirstResponder(bench.page)
+        }
+        #expect(bench.window.workspace.status.message == nil, "기다린다는 말도 거둔다")
+        let second = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "n", charactersIgnoringModifiers: "n", isARepeat: false, keyCode: 0x2D))
+        check(!bench.window.pageView(bench.page, handles: second), "처음 친 글자를 먹었다")
+        check(bench.window.dialog == nil)
+    }
+
+    @Test("편집 용지에서 친 너비는 방향을 바꿔도 남는다")
+    func paperWidthSurvivesTurning() throws {
+        let bench = try open()
+        bench.window.present(.pageSetup)
+        let dialog = try #require(bench.window.dialog)
+        let hand = Hand(view: dialog.view)
+        try hand.set("너비", "200")
+        try hand.set("가로")
+        #expect(hand.shown("너비") == "297 mm" && hand.shown("길이") == "200 mm")
+        dialog.confirm()
+        // 297mm = 841.89pt, 200mm = 566.93pt
+        #expect(abs((bench.value("page.setup", "set.width")?.length(in: .millimeter) ?? 0) - 297) < 0.1)
+        #expect(abs((bench.value("page.setup", "set.height")?.length(in: .millimeter) ?? 0) - 200) < 0.1)
+        #expect(bench.value("page.setup", "set.landscape") == true)
+    }
+
+    // MARK: 붙이기
+
+    @Test("그림만 든 HTML과 그림이 함께 오면 그림을, 글이나 표가 든 HTML이면 HTML을 붙인다")
+    func copiedPicture() throws {
+        let bench = try open(.caret("s1/p5@0"))
+        let board = RichBoard()
+        bench.page.board = board
+        board.picture = Data(base64Encoded: Report.png)
+        board.put("<meta charset='utf-8'><!-- 주석 --><img src=\"https://www.example.com/a.png\" alt=\"사진\"/>", .html)
+        func pictures() -> Int { (0..<bench.session.pageCount).reduce(0) { $0 + (bench.session.geometry(ofPage: $1)?.objects.filter { $0.kind == "picture" }.count ?? 0) } }
+        let before = pictures()
+        bench.page.paste(.keep)
+        #expect(pictures() == before + 1, "\(bench.window.workspace.status.message?.text ?? "")")
+        #expect(bench.session.undo())
+        // 표를 복사하면 그 모습을 그린 그림도 함께 오곤 한다.
+        for html in ["<table><tr><td>가</td><td></td></tr></table>", "<p>글 <img src=\"https://www.example.com/a.png\"></p>", "<table><tr><td></td></tr></table>"] {
+            board.put(html, .html)
+            #expect(ClipboardBridge.read(board, look: .keep)?["html"] == .string(html), "\(html)")
+        }
+    }
+
+    @Test("Finder에서 복사한 그림 파일은 그림으로, 다른 파일은 이름으로 붙는다")
+    func copiedFiles() throws {
+        let bench = try open(.caret("s1/p5@0"))
+        let folder = try temporaryFolder()
+        let (picture, note) = (folder.appending(path: "사진.png"), folder.appending(path: "메모.txt"))
+        try #require(Data(base64Encoded: Report.png)).write(to: picture)
+        try Data("메모의 글".utf8).write(to: note)
+        let board = RichBoard()
+        bench.page.board = board
+        // 파일의 그림이 아니라 아이콘이 함께 온 것으로 친다.
+        board.picture = Data("아이콘".utf8)
+        (board.files) = [picture]
+        board.put("사진.png", .string)
+        let own = try #require(ClipboardBridge.read(board, look: .keep))
+        #expect(own["image"] == .string(Report.png))
+        bench.page.paste(.keep)
+        #expect(!bench.session.paragraphs.contains { $0.text.contains("사진.png") }, "파일 이름이 들어갔다")
+        #expect(bench.session.undo())
+        board.files = [note]
+        board.put("메모.txt", .string)
+        bench.page.paste(.keep)
+        #expect(bench.session.paragraphs.contains { $0.text.contains("메모.txt") })
+        #expect(ClipboardBridge.read(board, look: .keep)?["image"] == nil, "아이콘은 붙이지 않는다")
+        #expect(bench.session.undo())
+        // 그림 둘. 차례를 지키고 한 번에 되돌려진다.
+        let small = folder.appending(path: "작은 것.png")
+        let image = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 20, pixelsHigh: 40, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try #require(image.representation(using: .png, properties: [:])).write(to: small)
+        board.files = [picture, small]
+        for picked in [5, 0] {
+            try bench.pick(.text("s1/p5", 0, picked))
+            let before = bench.session.paragraphText
+            bench.page.paste(.keep)
+            let shapes = try [1, 2].map { index in try object(bench) { $0.object == "s1/p5/o\(index)" }.rect }
+            #expect(shapes[0].width > shapes[0].height && shapes[1].width < shapes[1].height, "\(picked): \(shapes)")
+            #expect(bench.session.paragraphs.contains { $0.at == "s1/p5" && $0.text == "\u{FFFC}\u{FFFC}" + (before as NSString).substring(from: picked) }, "\(picked)")
+            #expect(bench.session.undo() && bench.session.paragraphs.contains { $0.at == "s1/p5" && $0.text == before })
+        }
+    }
+
+    // MARK: 긴 문서
+
+    @Test("맞춤법과 화면 읽기는 보이는 쪽의 문단만 본다")
+    func onlyVisiblePages() throws {
+        let bench = try open(.caret("s1/p1@0"))
+        // 문단마다 새 쪽인 쪽 스무 개
+        let lines = (1...20).map { "\($0)번째 라마바 문단" }.joined(separator: "\n")
+        try bench.session.run([EngineOperation("text.insert", ["at": "s1/p13", "text": .string("\n" + lines)])])
+        try bench.session.run((14...33).map { EngineOperation("page.break", ["at": .string("s1/p\($0)")]) })
+        try bench.pick(.caret("s1/p20@0"))
+        let view = bench.page
+        view.refresh(contentChanged: true)
+        view.scroll(CGPoint(x: 0, y: view.pageFrames[10].minY))
+        view.spelling.checker = CountingChecker.shared
+        CountingChecker.shared.seen = []
+        view.spelling.check(in: view)
+        let shown = view.visiblePages
+        // 본문의 첫 쪽들 뒤로는 한 쪽에 한 문단이다. 머리말은 고치는 중이 아니면 보지 않는다.
+        #expect(CountingChecker.shared.seen.count == shown.count, "\(shown) \(CountingChecker.shared.seen)")
+        #expect(view.spelling.mistakes.count == shown.count)
+        let text = try #require(view.accessibilityValue() as? String)
+        #expect(text.contains("라마바") && text.split(separator: "\n").count <= shown.count + 1, "\(text)")
+        // 커서가 있는 문단은 보이지 않아도 든다.
+        #expect(view.accessibilitySelectedTextRange().location == (text as NSString).range(of: "7번째").location)
+        // 다른 쪽으로 굴리면 그 쪽을 읽는다.
+        view.scroll(CGPoint(x: 0, y: view.pageFrames[17].minY))
+        let later = try #require(view.accessibilityValue() as? String)
+        #expect(later != text && later.contains("7번째"))
+    }
+}
+
+/// 그림과 파일까지 든 클립보드의 대역
+@MainActor
+final class RichBoard: ClipboardBoard {
+    private var items: [NSPasteboard.PasteboardType: String] = [:]
+    var picture: Data?
+    var files: [URL] = []
+    var png: Data? { picture }
+    func clear() { (items, picture, files) = ([:], nil, []) }
+    func put(_ text: String, _ type: NSPasteboard.PasteboardType) { items[type] = text }
+    func text(_ type: NSPasteboard.PasteboardType) -> String? { items[type] }
+}
+
+/// 무엇을 물었는지 적어 두는 검사기
+final class CountingChecker: SpellChecking {
+    static let shared = CountingChecker()
+    var seen: [String] = []
+    func mistakes(in text: String) -> [NSRange] {
+        seen.append(text)
+        let range = (text as NSString).range(of: "라마바")
+        return range.location == NSNotFound ? [] : [range]
+    }
+    func guesses(for word: String) -> [String] { [] }
+    func learn(_ word: String) {}
+}

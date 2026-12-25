@@ -92,6 +92,8 @@ struct Field {
     /// 다른 칸의 값에 따라 켜고 끈다. 자기 자리의 값을 본다.
     var enabled: Condition?
     var width: CGFloat?
+    /// 값이 섞인 수 칸에서 화살표가 시작할 값. 없으면 0이거나 0에 가장 가까운 끝이다.
+    var usual: Double?
 
     /// 다른 명령의 값
     func from(_ command: EngineName) -> Field { from(.engine(command)) }
@@ -101,14 +103,14 @@ struct Field {
         return own
     }
 
-    static func length(_ path: String, _ label: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, step: Double = 1, if enabled: Condition? = nil) -> Field {
-        Field(path: path, label: label, kind: .length(unit, range, step: step), enabled: enabled)
+    static func length(_ path: String, _ label: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, step: Double = 1, usual: Double? = nil, if enabled: Condition? = nil) -> Field {
+        Field(path: path, label: label, kind: .length(unit, range, step: step), enabled: enabled, usual: usual)
     }
     static func number(_ path: String, _ label: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, step: Double = 1, if enabled: Condition? = nil) -> Field {
         Field(path: path, label: label, kind: .number(unit, range, step: step), enabled: enabled)
     }
     static func optionalNumber(_ path: String, _ label: String, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .optionalNumber(0...65535), enabled: enabled) }
-    static func perLanguage(_ path: String, _ label: String, _ range: ClosedRange<Double>) -> Field { Field(path: path, label: label, kind: .number(.percent, range, step: 1), isPerLanguage: true) }
+    static func perLanguage(_ path: String, _ label: String, _ range: ClosedRange<Double>, usual: Double = 0) -> Field { Field(path: path, label: label, kind: .number(.percent, range, step: 1), isPerLanguage: true, usual: usual) }
     static func choice(_ path: String, _ label: String, _ options: [(String, String)], if enabled: Condition? = nil) -> Field {
         Field(path: path, label: label, kind: .choice(options.map { (.string($0.0), $0.1) }), enabled: enabled)
     }
