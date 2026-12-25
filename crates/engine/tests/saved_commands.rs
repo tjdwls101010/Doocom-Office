@@ -84,7 +84,15 @@ fn difference(before: &Document, after: &Document) -> Option<String> {
         let shapes = |own: &Paragraph| {
             // 구역과 단이 바뀐다는 표시는 hwp에만 따로 있다. hwpx는 구역 정의와 단 설정이 그 뜻이다.
             let breaks = (own.breaks.page, own.breaks.column);
-            (own.para_shape, own.style, breaks, own.shapes().to_vec())
+            // hwp에는 형광펜처럼 폭 없는 표시의 글자 모양을 적을 자리가 없다. 보이지 않으므로 그 자리의 모양은 견주지 않는다.
+            let marks: Vec<usize> = own
+                .controls()
+                .filter(|(_, own)| own.kind == ControlKind::Mark)
+                .map(|(at, _)| at)
+                .collect();
+            let seen = (0..own.len()).filter(|at| !marks.contains(at));
+            let looks: Vec<_> = seen.map(|at| own.shape_at(at)).collect();
+            (own.para_shape, own.style, breaks, looks)
         };
         if a.units() != b.units() || shapes(a) != shapes(b) {
             return Some(format!(
