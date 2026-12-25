@@ -6,7 +6,7 @@ mod common;
 
 use common::*;
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::fs;
 
 #[test]
 fn 요약에서_시작해_고치고_저장한_결과를_다시_본다() {
@@ -217,7 +217,7 @@ fn 암호_문서를_읽고_고친다() {
 #[test]
 fn 쪽을_그림과_pdf로_만든다() {
     let f = Folder::new();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/typing.hwpx");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/typing.hwpx");
     fs::copy(fixture, f.path("b.hwpx")).unwrap();
     // `a.hwpx`에는 종이의 크기가 없다. 한글처럼 A4로 본다.
     assert_eq!(f.doocom(&["render", "a.hwpx", "--out", "그림"], "").0, 0);
