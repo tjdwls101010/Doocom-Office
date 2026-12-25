@@ -21,6 +21,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     var blockPresses = 0
     var dialog: DialogController?
     private var isRefreshing = false
+    /// 칠 때마다 디스크에 묻지 않게, 파일이 바뀌었을 수 있을 때만 다시 본다.
+    private var isFileLocked = false
     private var contentIsStale = true
 
     init(session: EngineSession, preferences: Preferences) {
@@ -57,6 +59,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
             switch warning { case .noRecoveryCopy: document?.save(nil as Any?); case .recoveredWithLoss: document?.saveAs(nil) }
         }
         workspace.banner.onClose = { [weak self] in self?.returnToDocument() }
+        NotificationCenter.default.addObserver(self, selector: #selector(checkFile), name: NSWindow.didBecomeKeyNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: Preferences.changed, object: preferences)
         pageViewDidChange(contentChanged: true)
         refreshNow()
@@ -74,6 +77,16 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         own.fit(width: workspace.bounds.width)
         window?.toolbar = own.toolbar
     }
+
+    /// 파일의 자리나 권한이 바뀌었을 수 있다: 열었을 때, 저장한 뒤, 이름을 바꾼 뒤, Finder에 다녀온 뒤.
+    @objc func checkFile() {
+        let now = (document as? HancomDocument)?.isFileLocked ?? false
+        guard now != isFileLocked else { return }
+        isFileLocked = now
+        scheduleRefresh()
+    }
+
+    override var document: AnyObject? { didSet { checkFile() } }
 
     @objc private func preferencesChanged() {
         recognizer = ShortcutRecognizer(keymap: preferences.keymap)
@@ -105,7 +118,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     func refreshNow() {
         isRefreshing = false
         state = readState()
-        window?.subtitle = state.engine.editable ? "" : "배포용 문서(읽기 전용)"
+        window?.subtitle = !state.engine.editable ? "배포용 문서(읽기 전용)" : isFileLocked ? "읽기 전용 파일" : ""
         pageView.handles.selected = state.context.isObjectPicked ? state.context.object?.object : nil
         workspace.update(state)
         workspace.followScroll()

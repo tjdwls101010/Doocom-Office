@@ -9,6 +9,7 @@ use doocom_paint::Painter;
 use serde_json::{Value, json};
 use std::{
     ffi::{CString, c_char},
+    io::ErrorKind,
     path::Path,
     sync::Arc,
 };
@@ -22,7 +23,7 @@ pub struct DoocomSession {
 /// 이 헤더와 라이브러리가 맞는지 확인하는 번호. 함수의 꼴이 바뀌면 올린다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_abi_version() -> u32 {
-    5
+    6
 }
 
 /// # Safety
@@ -233,8 +234,12 @@ pub enum DoocomSaved {
     Saved,
     /// 저장됐지만 그 순간 다른 프로그램도 저장했다. 그 내용이 남은 곳은 `reason`에 있다.
     SavedWithConflict,
-    /// 잃는 것이 있어 저장하지 않았다. 사용자가 허락하면 `allow_loss`로 다시 부른다.
+    /// 잃는 것이 있어 저장하지 않았다. `reason`은 잃는 것의 목록으로, 한 줄에 하나다. 사용자가 허락하면 `allow_loss`로 다시 부른다.
     WouldLose,
+    /// 연 뒤에 다른 프로그램이 그 파일을 바꿔 저장하지 않았다. 다른 이름으로는 저장할 수 있다.
+    ChangedOutside,
+    /// 그 자리에 쓸 수 없다(읽기 전용 파일, 권한, 읽기 전용 디스크). 다른 곳에는 저장할 수 있다.
+    NotWritable,
     Failed,
 }
 
@@ -258,21 +263,31 @@ pub unsafe extern "C" fn doocom_save(
     let result = guard(Err(internal), || {
         let session = &mut session.session;
         let path = path.map_err(|reason| (DoocomSaved::Failed, reason))?;
-        saved(match path {
+        let result = match path {
             Some(path) => session.save_as(Path::new(path), true, allow_loss),
             None => session.save(allow_loss),
-        })
+        };
+        saved(session, result)
     });
     // SAFETY: 부르는 쪽의 약속이다.
     unsafe { report(result, reason) }
 }
 
 /// 엔진의 저장 결과를 C의 것으로
-pub(crate) fn saved<T>(result: Result<T, SaveError>) -> Result<(), (DoocomSaved, String)> {
+pub(crate) fn saved<T>(session: &Session, result: Result<T, SaveError>) -> Result<(), (DoocomSaved, String)> {
+    let blocked = |error: &std::io::Error| {
+        matches!(
+            error.kind(),
+            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+        )
+    };
     result.map(drop).map_err(|error| {
-        let kind = match error {
-            SaveError::WouldLose(_) => DoocomSaved::WouldLose,
+        let kind = match &error {
+            SaveError::WouldLose(lost) => return (DoocomSaved::WouldLose, session.losses_told(lost).join("\n")),
             SaveError::ChangedDuringSave { .. } | SaveError::LostOutside { .. } => DoocomSaved::SavedWithConflict,
+            SaveError::ChangedOutside(_) => DoocomSaved::ChangedOutside,
+            SaveError::ReadOnly(_) => DoocomSaved::NotWritable,
+            SaveError::Io(error) if blocked(error) => DoocomSaved::NotWritable,
             _ => DoocomSaved::Failed,
         };
         (kind, error.to_string())

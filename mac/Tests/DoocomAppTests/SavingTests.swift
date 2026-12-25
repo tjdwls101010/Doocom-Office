@@ -64,7 +64,11 @@ struct SavingTests {
         // 옮긴 뒤에 다른 프로그램이 그 파일을 바꿨으면 덮지 않는다.
         try before.write(to: moved)
         try type("또", in: document)
-        #expect(save(document, to: moved, .saveOperation) != nil)
+        let asking = HancomDocument.askElsewhere
+        defer { HancomDocument.askElsewhere = asking }
+        var asked = 0
+        HancomDocument.askElsewhere = { _, _ in asked += 1; return false }
+        #expect(save(document, to: moved, .saveOperation) != nil && asked == 1)
         #expect(try Data(contentsOf: moved) == before)
         document.close()
     }
@@ -122,13 +126,14 @@ struct SavingTests {
         // 도형이 든 문서를 글만 내보내면 도형이 빠진다.
         let bench = try Bench.report()
         let url = try temporaryFolder().appending(path: "보고서.md")
-        let original = HancomDocument.acceptLoss
-        defer { HancomDocument.acceptLoss = original }
-        var told: [String] = []
-        HancomDocument.acceptLoss = { _, detail, _ in told.append(detail); return false }
+        let original = HancomDocument.askLoss
+        defer { HancomDocument.askLoss = original }
+        var asked: [HancomDocument.LossQuestion] = []
+        HancomDocument.askLoss = { asked.append($0); return .cancel }
         bench.window.export("md", to: url)
-        #expect(told.count == 1 && !told[0].isEmpty && !FileManager.default.fileExists(atPath: url.path))
-        HancomDocument.acceptLoss = { _, _, _ in true }
+        #expect(asked.count == 1 && !asked[0].offersCopy && !FileManager.default.fileExists(atPath: url.path))
+        #expect(asked[0].detail.contains("도형") && !asked[0].detail.contains("저장"), "내보내기는 저장이 아니다: \(asked[0].detail)")
+        HancomDocument.askLoss = { _ in .accept }
         bench.window.export("md", to: url)
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(text.contains("# 1. 사업 개요") && text.contains("| 구분 |"))
@@ -138,6 +143,84 @@ struct SavingTests {
         let pdf = url.deletingPathExtension().appendingPathExtension("pdf")
         bench.window.export("pdf", to: pdf)
         #expect(try Data(contentsOf: pdf).starts(with: Data("%PDF".utf8)))
+    }
+
+    @Test func 연_파일에_저장하며_잃으면_원본을_지키는_길이_먼저다() throws {
+        // 모델이 컨트롤의 자리로 쓰는 글자라 글로는 담지 못한다.
+        let url = try temporaryFolder().appending(path: "보고서.v2.hwpx")
+        try FileManager.default.copyItem(at: fixture("unsayable.hwpx"), to: url)
+        let document = try HancomDocument(contentsOf: url, ofType: "한글 문서")
+        document.makeWindowControllers()
+        let before = try Data(contentsOf: url)
+        try type("새 글", in: document)
+        let (asking, opening) = (HancomDocument.askLoss, HancomDocument.openSavePanel)
+        defer { (HancomDocument.askLoss, HancomDocument.openSavePanel) = (asking, opening) }
+        var asked: [HancomDocument.LossQuestion] = []
+        var opened = 0
+        HancomDocument.openSavePanel = { _ in opened += 1 }
+        HancomDocument.askLoss = { asked.append($0); return .saveCopy }
+        #expect((save(document, to: url, .saveOperation) as? CocoaError)?.code == .userCancelled)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        #expect(opened == 1 && document.suggested?.name == "보고서.v2 사본.hwpx" && document.suggested?.folder?.path == url.deletingLastPathComponent().path)
+        let question = try #require(asked.first)
+        #expect(question.offersCopy && question.confirm == "잃고 원본에 저장" && question.detail.hasPrefix("구역 1 문단 "), "\(question)")
+        #expect(try Data(contentsOf: url) == before && document.isDocumentEdited)
+        let (alert, answers) = HancomDocument.lossAlert(question)
+        #expect(alert.buttons.map(\.title) == ["다른 이름으로 저장…", "잃고 원본에 저장", "취소"] && answers == [.saveCopy, .accept, .cancel])
+        #expect(alert.buttons[0].keyEquivalent == "\r" && alert.buttons[2].keyEquivalent == "\u{1b}")
+        // 다른 이름으로 저장할 때는 원본을 잃을 일이 없다.
+        HancomDocument.askLoss = { asked.append($0); return .accept }
+        let copy = url.deletingLastPathComponent().appending(path: "보고서.v2 사본.hwpx")
+        #expect(save(document, to: copy) == nil)
+        #expect(asked.last?.offersCopy == false && asked.last?.confirm == "그래도 저장")
+        #expect(try Data(contentsOf: url) == before && document.fileURL == copy)
+        document.close()
+    }
+
+    /// AppKit은 시각이 달라진 파일을 덮을지 먼저 묻는다. 그 창이 뜨면 시험이 멈춘다.
+    @Test func 밖에서_바뀐_파일은_덮지_않고_다른_이름을_권한다() throws {
+        let (document, url) = try open()
+        try type("새 글", in: document)
+        let outside = try Data(contentsOf: fixture("equation.hwpx"))
+        try outside.write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: url.path)
+        let (asking, opening) = (HancomDocument.askElsewhere, HancomDocument.openSavePanel)
+        defer { (HancomDocument.askElsewhere, HancomDocument.openSavePanel) = (asking, opening) }
+        var said: [String] = []
+        HancomDocument.askElsewhere = { said.append("\($0) \($1)"); return false }
+        HancomDocument.openSavePanel = { _ in Issue.record("취소했는데 저장 창을 연다") }
+        document.save(nil)
+        wait { !said.isEmpty }
+        #expect(said.count == 1 && said[0].contains("다른 프로그램이 이 파일을 바꿨습니다") && said[0].contains("그대로 있습니다"), "\(said)")
+        #expect(try Data(contentsOf: url) == outside && document.isDocumentEdited)
+        document.close()
+        // 시각만 바뀌고 내용이 같으면 묻지 않고 저장한다.
+        let (same, own) = try open()
+        try type("새 글", in: same)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: own.path)
+        same.save(nil)
+        wait { !same.isDocumentEdited }
+        #expect(!same.isDocumentEdited && said.count == 1)
+        same.close()
+    }
+
+    @Test func 쓸_수_없는_파일은_열_때부터_말하고_다른_곳에_저장하면_거둔다() throws {
+        let (first, url) = try open()
+        #expect(try window(first).window?.subtitle == "")
+        first.close()
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
+        let document = try HancomDocument(contentsOf: url, ofType: "한글 문서")
+        document.makeWindowControllers()
+        let own = try window(document)
+        own.refreshNow()
+        #expect(own.window?.subtitle == "읽기 전용 파일" && own.state.engine.editable)
+        try type("새 글", in: document)
+        #expect(save(document, to: url.deletingLastPathComponent().appending(path: "다른 이름.hwpx")) == nil)
+        // 자리가 바뀐 것은 다음 차례에 보고, 화면은 그 뒤에 고친다.
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        own.refreshNow()
+        #expect(own.window?.subtitle == "")
+        document.close()
     }
 
     /// 암호는 `abc123`이다. 틀리면 다시 묻고, 취소하면 열지 않는다.
@@ -179,10 +262,18 @@ struct SaveFailureTests {
         let limit = Date(timeIntervalSinceNow: 20)
         while (try? FileManager.default.contentsOfDirectory(atPath: store.folder.path).isEmpty) != false, Date() < limit { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) }
         store.finish()
+        #expect(document.isFileLocked && (document.windowControllers.first as? DocumentWindowController)?.window?.subtitle != "배포용 문서(읽기 전용)")
+        let (asking, opening) = (HancomDocument.askElsewhere, HancomDocument.openSavePanel)
+        defer { (HancomDocument.askElsewhere, HancomDocument.openSavePanel) = (asking, opening) }
+        var (said, opened) = ("", 0)
+        HancomDocument.askElsewhere = { said = "\($0) \($1)"; return true }
+        HancomDocument.openSavePanel = { _ in opened += 1 }
         var failure: (any Error)?
         document.save(to: url, ofType: DocumentController.type, for: .saveOperation) { failure = $0 }
-        let said = try #require(failure).localizedDescription
-        #expect(said.contains("권한이 없") && said.contains("다른 이름으로 저장") && said.contains("원본은 바뀌지 않았습니다"), "\(said)")
+        #expect(said.contains("권한이 없") && said.contains("고친 내용은 이 창에 그대로") && said.contains("원본은 바뀌지 않았습니다"), "\(said)")
+        #expect((failure as? CocoaError)?.code == .userCancelled && opened == 0, "앞의 저장이 끝난 다음에 연다")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        #expect(opened == 1 && document.suggested?.name == "보고서 사본.hwpx" && document.suggested?.folder == .documentsDirectory)
         #expect(document.isDocumentEdited)
         #expect(try Data(contentsOf: url) == Data(contentsOf: fixture("typing.hwpx")))
         #expect(try FileManager.default.contentsOfDirectory(atPath: store.folder.path).count == 1)

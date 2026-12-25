@@ -31,9 +31,17 @@ typedef enum DoocomSaved {
    */
   DoocomSaved_SavedWithConflict,
   /**
-   * 잃는 것이 있어 저장하지 않았다. 사용자가 허락하면 `allow_loss`로 다시 부른다.
+   * 잃는 것이 있어 저장하지 않았다. `reason`은 잃는 것의 목록으로, 한 줄에 하나다. 사용자가 허락하면 `allow_loss`로 다시 부른다.
    */
   DoocomSaved_WouldLose,
+  /**
+   * 연 뒤에 다른 프로그램이 그 파일을 바꿔 저장하지 않았다. 다른 이름으로는 저장할 수 있다.
+   */
+  DoocomSaved_ChangedOutside,
+  /**
+   * 그 자리에 쓸 수 없다(읽기 전용 파일, 권한, 읽기 전용 디스크). 다른 곳에는 저장할 수 있다.
+   */
+  DoocomSaved_NotWritable,
   DoocomSaved_Failed,
 } DoocomSaved;
 

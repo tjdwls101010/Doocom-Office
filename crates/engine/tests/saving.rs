@@ -250,6 +250,31 @@ fn 잃는_것이_있으면_알리고_멈춘다() {
 }
 
 #[test]
+fn 잃는_것을_화면에서_부르는_이름으로_말한다() {
+    let session = workshop();
+    // 형식 crate가 적는 꼴 그대로다. 4번 문단에는 표가, 5번 문단에는 그림과 글상자가 있다.
+    let lost = [
+        "구역 1 문단 4: 원본이 없는 컨트롤 Table",
+        "구역 1 문단 5의 1번째 컨트롤: 원본이 없는 컨트롤 Shape",
+        "구역 1 문단 5의 2번째 컨트롤: 원본이 없는 컨트롤 Shape",
+        "구역 1 문단 6: 원본이 없는 컨트롤 Note",
+        "구역 1 문단 2: 스타일 번호 299",
+        "구역 9 문단 1: 원본이 없는 컨트롤 Mark",
+    ];
+    assert_eq!(
+        session.losses_told(&lost.map(str::to_owned)),
+        [
+            "구역 1 문단 4: 표",
+            "구역 1 문단 5: 그림",
+            "구역 1 문단 5: 글상자",
+            "구역 1 문단 6: 각주나 미주",
+            "구역 1 문단 2: 스타일 번호 299",
+            "구역 9 문단 1: 종류를 모르는 것",
+        ]
+    );
+}
+
+#[test]
 fn 열_수_없는_파일은_이유를_말한다() {
     let open = |bytes: &[u8]| Session::from_bytes(bytes, fonts()).err().unwrap();
     assert!(matches!(open(b"hello"), OpenError::NotHancom));

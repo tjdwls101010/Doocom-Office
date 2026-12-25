@@ -51,6 +51,12 @@ final class HancomDocument: NSDocument {
         savePanel.accessoryView = formatPicker(onPick: use)
         savePanel.isExtensionHidden = false
         use(savingFormat)
+        if let copy = suggested {
+            // 같은 이름을 권하면 막힌 그 파일을 덮게 된다.
+            savePanel.nameFieldStringValue = copy.name
+            copy.folder.map { savePanel.directoryURL = $0 }
+            suggested = nil
+        }
         return true
     }
 
@@ -76,6 +82,9 @@ final class HancomDocument: NSDocument {
         recovery = RecoveryKeeper(for: self, slot: copy.slot)
         updateChangeCount(.changeDone)
     }
+
+    /// 밖에서 옮겨진 파일은 AppKit이 다른 스레드에서 바꾸기도 한다.
+    override var fileURL: URL? { didSet { Self.later { [weak self] in self?.windowControllers.forEach { ($0 as? DocumentWindowController)?.checkFile() } } } }
 
     override func close() {
         recovery?.discard()
@@ -150,11 +159,18 @@ final class HancomDocument: NSDocument {
         if target == nil { session.follow(url) }
         do {
             var result = try session.save(to: target)
-            if case .wouldLose(let reason) = result {
-                guard Self.acceptLoss("저장하면 잃는 것이 있습니다", Wording.forPeople(reason), "그래도 저장") else { return completionHandler(CocoaError(.userCancelled)) }
-                result = try session.save(to: target, allowingLoss: true)
+            if case .wouldLose(let losses) = result {
+                switch Self.askLoss(.init(title: "저장하면 잃는 것이 있습니다", detail: Wording.forPeople(losses), confirm: target == nil ? "잃고 원본에 저장" : "그래도 저장", offersCopy: target == nil)) {
+                case .cancel: return completionHandler(CocoaError(.userCancelled))
+                case .saveCopy: return saveElsewhere(completionHandler)
+                case .accept: result = try session.save(to: target, allowingLoss: true)
+                }
             }
             if case .savedWithConflict(let reason) = result { Self.warn("다른 프로그램도 이 파일을 저장했습니다", Wording.forPeople(reason)) }
+        } catch let blocked as SaveBlocked {
+            let title = switch blocked.cause { case .changedOutside: "다른 프로그램이 이 파일을 바꿨습니다"; case .notWritable: "여기에는 저장할 수 없습니다" }
+            guard Self.askElsewhere(title, "\(blocked.localizedDescription)\n\n고친 내용은 이 창에 그대로 있습니다.") else { return completionHandler(CocoaError(.userCancelled)) }
+            return saveElsewhere(completionHandler, isBlocked: blocked.cause == .notWritable)
         } catch {
             return completionHandler(error)
         }
@@ -166,20 +182,87 @@ final class HancomDocument: NSDocument {
         completionHandler(nil)
     }
 
-    /// 무엇을 잃는지 보여 주고 고르게 한다. 시험은 창을 띄우지 않고 이것을 바꾼다.
-    static var acceptLoss: (_ title: String, _ detail: String, _ confirm: String) -> Bool = { title, detail, confirm in
+    /// 저장 창이 처음에 보일 이름과 자리. 원본이 아닌 곳에 저장하러 갈 때만 있다.
+    private(set) var suggested: (name: String, folder: URL?)?
+
+    /// 지금 저장은 그만두고 저장 창을 연다. AppKit이 앞의 저장(창을 닫으며 하던 것일 수도 있다)을 끝낸 다음 차례에 연다.
+    private func saveElsewhere(_ finish: (Error?) -> Void, isBlocked: Bool = false) {
+        let name = fileURL?.deletingPathExtension().lastPathComponent ?? displayName ?? "문서"
+        let folder = fileURL?.deletingLastPathComponent()
+        let isOpen = folder.map { FileManager.default.isWritableFile(atPath: $0.path) } ?? false
+        suggested = ("\(name) 사본.\(savingFormat)", isBlocked && !isOpen ? .documentsDirectory : folder)
+        finish(CocoaError(.userCancelled))
+        Self.later { Self.openSavePanel(self) }
+    }
+
+    /// 지금 하는 일을 마친 다음 차례에, 주 스레드에서 한다. 메뉴나 모달 창이 떠 있어도 돈다.
+    private nonisolated static func later(_ work: @escaping @MainActor () -> Void) {
+        RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated(work) }
+    }
+
+    /// 시험은 창을 띄우지 않고 이것들을 바꾼다.
+    static var openSavePanel: (HancomDocument) -> Void = { $0.saveAs(nil) }
+
+    static var askElsewhere: (_ title: String, _ detail: String) -> Bool = { title, detail in
         let alert = NSAlert()
-        alert.messageText = title
+        (alert.messageText, alert.informativeText) = (title, detail)
+        alert.addButton(withTitle: "다른 이름으로 저장…")
+        alert.addButton(withTitle: "취소").keyEquivalent = "\u{1b}"
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// AppKit은 파일의 시각이 달라졌으면 덮어쓸지 먼저 묻고, 덮어쓰겠다고 해도 엔진은 내용이 달라졌으면 거절한다. 물음이 둘이 되지 않게 시각을 맞춰 두고, 내용을 보는 엔진에게 맡긴다.
+    override func save(withDelegate delegate: Any?, didSave selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        if let now = fileURL.flatMap({ try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }) { fileModificationDate = now }
+        super.save(withDelegate: delegate, didSave: selector, contextInfo: contextInfo)
+    }
+
+    /// 메일에서 바로 연 첨부처럼, 고칠 수는 있지만 그 자리에 저장할 수 없는 파일인가. 저장은 같은 폴더에 쓴 뒤 자리를 바꾸는 것이라 폴더에도 쓸 수 있어야 한다.
+    var isFileLocked: Bool {
+        guard let fileURL, FileManager.default.fileExists(atPath: fileURL.path) else { return false }
+        return !FileManager.default.isWritableFile(atPath: fileURL.path) || !FileManager.default.isWritableFile(atPath: fileURL.deletingLastPathComponent().path)
+    }
+
+    // MARK: 잃는 것이 있을 때
+
+    struct LossQuestion {
+        let title: String
+        /// 잃는 것이 한 줄에 하나씩
+        let detail: String
+        let confirm: String
+        /// 원본을 지키는 길이 있는가. 연 파일에 저장할 때만 뜻이 있다.
+        var offersCopy = false
+    }
+
+    enum LossAnswer { case cancel, saveCopy, accept }
+
+    /// 무엇을 잃는지 보여 주고 고르게 한다. 시험은 창을 띄우지 않고 이것을 바꾼다.
+    static var askLoss: (LossQuestion) -> LossAnswer = { question in
+        let (alert, answers) = lossAlert(question)
+        let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        return answers.indices.contains(index) ? answers[index] : .cancel
+    }
+
+    /// 창과, 단추마다의 답
+    static func lossAlert(_ question: LossQuestion) -> (NSAlert, [LossAnswer]) {
+        let alert = NSAlert()
+        alert.messageText = question.title
         // 문서가 크면 목록도 길다. 창이 화면을 넘지 않게 굴려 보게 한다.
         let text = NSTextView(frame: CGRect(x: 0, y: 0, width: 360, height: 140))
-        (text.string, text.isEditable, text.font, text.textContainerInset) = (detail, false, Typeface.body, NSSize(width: 4, height: 6))
+        (text.string, text.isEditable, text.font, text.textContainerInset) = (question.detail, false, Typeface.body, NSSize(width: 4, height: 6))
         text.setAccessibilityLabel("잃는 것")
         let scroll = NSScrollView(frame: text.frame)
         (scroll.documentView, scroll.hasVerticalScroller, scroll.borderType) = (text, true, .lineBorder)
         alert.accessoryView = scroll
-        alert.addButton(withTitle: "취소")
-        alert.addButton(withTitle: confirm)
-        return alert.runModal() == .alertSecondButtonReturn
+        // Return은 언제나 잃지 않는 쪽이다.
+        let choices: [(String, LossAnswer)] = question.offersCopy ? [("다른 이름으로 저장…", .saveCopy), (question.confirm, .accept), ("취소", .cancel)] : [("취소", .cancel), (question.confirm, .accept)]
+        for (title, answer) in choices {
+            let button = alert.addButton(withTitle: title)
+            button.hasDestructiveAction = answer == .accept
+            // AppKit은 시스템 언어로 '취소'인 단추에만 Esc를 준다.
+            if answer == .cancel, choices.count > 2 { button.keyEquivalent = "\u{1b}" }
+        }
+        return (alert, choices.map(\.1))
     }
 
     private static func warn(_ title: String, _ detail: String) {
