@@ -141,7 +141,9 @@ struct SaveFailureTests {
         try #require(document.windowControllers.first as? DocumentWindowController).pageView.insertText("새 ", replacementRange: NSRange(location: NSNotFound, length: 0))
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        // 복구본은 치기를 멈춘 뒤에 쓰인다. 기계가 바쁘면 늦으므로 놓일 때까지 기다린다.
+        let limit = Date(timeIntervalSinceNow: 20)
+        while (try? FileManager.default.contentsOfDirectory(atPath: store.folder.path).isEmpty) != false, Date() < limit { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) }
         store.finish()
         var failure: (any Error)?
         document.save(to: url, ofType: DocumentController.type, for: .saveOperation) { failure = $0 }

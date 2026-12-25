@@ -10,6 +10,15 @@ func temporaryFolder() throws -> URL {
 
 func fixture(_ name: String) -> URL { URL(filePath: #filePath).appending(path: "../../../../tests/fixtures/\(name)").standardized }
 
+/// 단추를 누른다. `performClick`은 눌린 모습을 보이느라 실행 고리를 돌리고 멈추게 하는데, 그 멈춤이 늦으면 시험을 돌리는 바깥 고리를 멈춘다. 그러면 남은 시험을 돌리지 않고도 성공으로 끝난다.
+extension NSButton {
+    func press() {
+        guard isEnabled else { return }
+        if let cell = cell as? NSButtonCell, !cell.showsStateBy.isEmpty { setNextState() }
+        sendAction(action, to: target)
+    }
+}
+
 extension NSView {
     func descendants<V: NSView>(_ type: V.Type) -> [V] { subviews.flatMap { (($0 as? V).map { [$0] } ?? []) + $0.descendants(type) } }
     func descendant<V: NSView>(_ type: V.Type) -> V? { descendants(type).first }
