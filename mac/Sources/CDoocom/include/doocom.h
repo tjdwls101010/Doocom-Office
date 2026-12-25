@@ -235,12 +235,13 @@ char *_Nullable doocom_printed_png(struct DoocomPrinted *_Nonnull printed,
 char *_Nullable doocom_commands(void);
 
 /**
- * 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 넷을 여기서 더한다.
+ * 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 다섯을 여기서 더한다.
  *
  * - `formats`: 고른 곳의 글자·문단 모양, 스타일, 문단 머리(`Session::selected_formats`)
  * - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소
  * - `paper` `{"page"}`: 쪽의 용지와 여백(포인트)
  * - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
+ * - `drawn_font` `{"name", "text", "bold"?}`: 문서의 글꼴 `name`으로 적힌 `text`의 첫 글자를 이 Mac에서 그리는 글꼴. `name`은 PostScript 이름이고, `heavy`면 이미 굵은 글꼴이다. 그릴 글꼴이 없으면 null이다.
  *
  * # Safety
  * `name`은 0으로 끝나는 문자열, `params`는 0으로 끝나는 문자열이거나 null이어야 한다.

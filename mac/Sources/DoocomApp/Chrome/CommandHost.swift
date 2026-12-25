@@ -15,6 +15,21 @@ protocol CommandHost: AnyObject {
 /// 이 Mac의 글꼴과 문서에 쓰인 글꼴
 @MainActor
 final class FontCatalog {
+    private let session: EngineSession?
+    private var drawn: [String: DrawnFont?] = [:]
+
+    init(_ session: EngineSession? = nil) { self.session = session }
+
+    /// 문서의 글꼴로 적은 글이 본문에서 보일 모습. 이 Mac에 없는 글꼴은 본문이 대신 쓰는 글꼴로 보인다.
+    func look(_ family: String, for text: String, bold: Bool, size: CGFloat) -> [NSAttributedString.Key: Any] {
+        let key = "\(family)|\(text.prefix(1))|\(bold)"
+        let own = drawn[key] ?? session?.drawnFont(family, for: text, bold: bold)
+        drawn[key] = .some(own)
+        guard let own, let font = NSFont(name: own.name, size: size) else { return [.font: NSFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)] }
+        // 굵은 벌이 없는 글꼴은 본문처럼 획에 테두리를 덧그린다.
+        return bold && !own.heavy ? [.font: font, .strokeWidth: -3] : [.font: font]
+    }
+
     private lazy var installed: [String] = {
         let manager = NSFontManager.shared
         let names = manager.availableFontFamilies.filter { !$0.hasPrefix(".") }.map { manager.localizedName(forFamily: $0, face: nil) }

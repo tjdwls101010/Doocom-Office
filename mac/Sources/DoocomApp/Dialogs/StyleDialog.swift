@@ -49,11 +49,13 @@ final class StyleList: NSStackView {
     init(_ scope: FormScope, styles: [StyleInfo]) {
         super.init(frame: .zero)
         (orientation, alignment, spacing) = (.vertical, .leading, Space.medium)
-        let list = PickGrid("스타일", columns: 1, cell: CGSize(width: 218, height: 28), gap: 2, styles.map { info in
+        let list = PickGrid("스타일", columns: 1, cell: CGSize(width: 210, height: 28), gap: 2, styles.map { info in
             PickGrid.Option(value: info.name, name: info.name) { rect, color in
                 let mark = info.kind == "character" ? "가" : "¶"
                 (mark as NSString).draw(at: NSPoint(x: rect.minX + 9, y: rect.minY + 7), withAttributes: [.font: Typeface.label, .foregroundColor: Palette.secondaryText])
-                (info.name as NSString).draw(at: NSPoint(x: rect.minX + 28, y: rect.minY + 6), withAttributes: [.font: Typeface.body, .foregroundColor: color])
+                let style = NSMutableParagraphStyle()
+                style.lineBreakMode = .byTruncatingTail
+                (info.name as NSString).draw(in: CGRect(x: rect.minX + 28, y: rect.minY + 6, width: rect.width - 36, height: 16), withAttributes: [.font: Typeface.body, .foregroundColor: color, .paragraphStyle: style])
             }
         }) { scope.set("style", .string($0)) }
         list.show(scope["style"]?.string)
@@ -61,6 +63,9 @@ final class StyleList: NSStackView {
         (scroll.documentView, scroll.hasVerticalScroller, scroll.drawsBackground, scroll.autohidesScrollers) = (list, true, false, true)
         list.frame.size = list.intrinsicContentSize
         scroll.fixed(width: 228, height: 208)
+        // 스타일이 많아도 지금 것이 보이는 곳에서 연다. 배치하기 전이라 크기를 먼저 준다.
+        scroll.setFrameSize(NSSize(width: 228, height: 208))
+        list.revealChosen()
         let detail = StyleDetail(scope: scope, styles: styles).fixed(width: 280, height: 208)
         let name = TextBox("새 스타일의 이름", placeholder: "새 스타일의 이름", width: 280) { scope.set("new_name", .string($0)) }
         addArrangedSubview(row([scroll, detail], spacing: Space.medium, align: .top))
@@ -98,8 +103,8 @@ private final class StyleDetail: NSView {
         shape.stroke()
         guard let info = styles.first(where: { $0.name == scope.string("style") }) else { return }
         let size = min(info.points * 1.3, 30)
-        let font = NSFontManager.shared.font(withFamily: info.font ?? "", traits: info.bold ? .boldFontMask : [], weight: 5, size: size) ?? .systemFont(ofSize: size, weight: info.bold ? .bold : .regular)
-        ("가나다 ABC 123" as NSString).draw(in: bounds.insetBy(dx: 14, dy: 16), withAttributes: [.font: font, .foregroundColor: NSColor(hex: info.color) ?? .black])
+        let look = scope.model.fonts.look(info.font ?? "", for: "가", bold: info.bold, size: size)
+        ("가나다 ABC 123" as NSString).draw(in: bounds.insetBy(dx: 14, dy: 16), withAttributes: look.merging([.foregroundColor: NSColor(hex: info.color) ?? .black]) { $1 })
         // 종이 위라 화면의 글자색을 쓰지 않는다.
         let gray = NSColor(white: 0.40, alpha: 1)
         let facts = [info.kind == "character" ? "글자 스타일" : "문단 스타일", info.font ?? "", Measure.text(info.points, .point) + (info.bold ? ", 진하게" : "")]

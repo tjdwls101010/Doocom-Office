@@ -43,3 +43,7 @@ def document(name: str, paragraphs: list[tuple[int, int, str]]) -> None:
 LONG = "두컴오피스는 한글 문서를 열고 고치고 저장하는 편집기다. 이 문단은 여러 줄에 걸쳐 이어지도록 길게 썼다. 가운데에 글자를 넣으면 뒤의 글자가 밀리고, 줄이 넘치면 다음 줄로 내려간다. English words and 1234 numbers are mixed in to check spacing."
 
 document("typing.hwpx", [(1, 1, "글자 입력 시험"), (0, 0, LONG), (0, 0, "라마바"), (0, 0, ""), (0, 0, "사이에 😀 이모지"), (0, 0, LONG)])
+
+EQUATION = '<hp:equation id="1" zOrder="0" numberingType="EQUATION" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" version="Equation Version 60" baseLine="71" textColor="#000000" baseUnit="1000" lineMode="CHAR" font="HYhwpEQ"><hp:sz width="3850" widthRelTo="ABSOLUTE" height="2440" heightRelTo="ABSOLUTE" protect="0"/><hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:script>a over b</hp:script></hp:equation>'
+
+document("equation.hwpx", [(0, 0, f"수식 </hp:t>{EQUATION}<hp:t> 뒤의 글")])

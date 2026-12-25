@@ -71,7 +71,7 @@ enum RibbonLayout {
                 .rows([.icon("para.list.bullet"), .icon("para.list.number"), .icon("para.list.outline"), .gap, .icon("para.outdent"), .icon("para.indent")],
                       [.icon("para.align.justify"), .icon("para.align.left"), .icon("para.align.center"), .icon("para.align.right"), .gap, .field(.lineSpacing)]),
             ]),
-            Group(title: "스타일", icon: .symbol("textformat.alt"), importance: 2, dialog: "style.dialog", blocks: [.styles]),
+            Group(title: "스타일", icon: .styles, importance: 2, dialog: "style.dialog", blocks: [.styles]),
             Group(title: "넣기", icon: .symbol("plus.square"), importance: 3, blocks: [.large("table.create", short: "표"), .large("insert.picture"), .large("insert.textbox")]),
             Group(title: "찾기", icon: .symbol("magnifyingglass"), importance: 1, blocks: [.rows([.named("edit.find")], [.named("edit.replace")])]),
         ]),
@@ -80,7 +80,7 @@ enum RibbonLayout {
             Group(title: "그림·도형", icon: .symbol("photo"), importance: 5, blocks: [
                 .large("insert.picture"), .large("insert.textbox"), .rows([.named("insert.shape.rectangle"), .named("insert.shape.line")], [.named("insert.shape.ellipse")]),
             ]),
-            Group(title: "문자", icon: .symbol("command.square"), importance: 2, blocks: [.large("insert.character")]),
+            Group(title: "문자", icon: .characters, importance: 2, blocks: [.large("insert.character")]),
             Group(title: "주석", icon: .footnote, importance: 4, blocks: [.large("insert.footnote"), .large("insert.endnote")]),
             Group(title: "필드와 연결", icon: .clickHere, importance: 3, blocks: [.large("insert.click-here"), .rows([.named("insert.bookmark")], [.named("insert.hyperlink")])]),
             Group(title: "나누기", icon: .symbol("arrow.down.to.line.compact"), importance: 1, blocks: [.rows([.named("page.break.page"), .named("page.break.section")], [.named("page.break.column")])]),

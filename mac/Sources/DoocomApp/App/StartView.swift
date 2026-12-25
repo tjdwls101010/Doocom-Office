@@ -31,7 +31,7 @@ final class StartView: Surface {
         let side = Surface(Palette.chrome)
         let list = RecentList(recents) { [weak self] in self?.onRecent($0) }
         let tiles = row(Template.allCases.map { template in TemplateTile(template) { [weak self] in self?.onNew(template) } } + [spacer()], spacing: Space.medium, align: .top)
-        let open = PushButton("다른 문서 열기…", isPrimary: true, key: "o") { [weak self] in self?.onOpen() }
+        let open = PushButton(recents.isEmpty ? "문서 열기…" : "다른 문서 열기…", isPrimary: true, key: "o") { [weak self] in self?.onOpen() }
         open.keyEquivalentModifierMask = .command
         let main = column([Label("새 문서", Typeface.title), tiles, Label("최근 문서", Typeface.title), list], spacing: Space.medium)
         main.setCustomSpacing(Space.huge + Space.tiny, after: tiles)

@@ -40,7 +40,7 @@ extension Dialogs {
 
     /// 방향을 바꾸면 엔진이 너비와 길이를 서로 바꾼다. 보이는 숫자도 그렇게 바꾸되, 사용자가 고친 것으로는 치지 않는다.
     private static func orientation(_ scope: FormScope) -> NSView {
-        let own = IconPicker("용지 방향", [.init("portrait", "세로", .symbol("rectangle.portrait")), .init("landscape", "가로", .symbol("rectangle"))]) { new in
+        let own = IconPicker("용지 방향", [.init("portrait", "세로", .symbol("rectangle.portrait")), .init("landscape", "가로", .symbol("rectangle"))], named: true) { new in
             let wide = new == "landscape"
             guard scope.bool("set.landscape") != wide else { return }
             let (width, height) = (scope["set.width"] ?? .null, scope["set.height"] ?? .null)
@@ -155,7 +155,7 @@ extension Dialogs {
         title: "머리말·꼬리말", width: 420,
         tabs: [.init("", .local, [
             .init("만들 것", [
-                [.icons("kind", "종류", [("header", "머리말", .symbol("rectangle.topthird.inset.filled")), ("footer", "꼬리말", .symbol("rectangle.bottomthird.inset.filled"))]), .choice("pages", "놓일 쪽", [("every", "모든 쪽"), ("odd", "홀수 쪽"), ("even", "짝수 쪽")])],
+                [.icons("kind", "종류", [("header", "머리말", .symbol("rectangle.topthird.inset.filled")), ("footer", "꼬리말", .symbol("rectangle.bottomthird.inset.filled"))], named: true), .choice("pages", "놓일 쪽", [("every", "모든 쪽"), ("odd", "홀수 쪽"), ("even", "짝수 쪽")])],
                 [.icons("align", "정렬", [("left", "왼쪽", .symbol("text.alignleft")), ("center", "가운데", .symbol("text.aligncenter")), ("right", "오른쪽", .symbol("text.alignright"))])],
                 [.text("text", "글", placeholder: "비워 두면 빈칸으로 시작합니다")],
             ]),

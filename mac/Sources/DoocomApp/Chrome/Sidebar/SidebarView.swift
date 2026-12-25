@@ -34,6 +34,7 @@ final class SidebarView: Surface {
     private lazy var strip = TabStrip(["개요", "쪽", "찾기"], fills: true) { [weak self] in self?.show(Pane(rawValue: $0) ?? .outline) }
     private let outline: OutlinePane
     private let pages: PagesPane
+    private var state: DocumentState?
     let find: FindPane
     var pane: Pane { Pane(rawValue: strip.selected) ?? .outline }
 
@@ -80,9 +81,11 @@ final class SidebarView: Surface {
         case .pages: pages.reload()
         case .find: find.search()
         }
+        state.map(update)
     }
 
     func update(_ state: DocumentState) {
+        self.state = state
         if pane == .pages { pages.show(current: state.engine.page - 1) }
         if pane == .outline { outline.show(at: state.place.from) }
     }
@@ -132,6 +135,8 @@ class SidebarList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     func rowHeight(_ index: Int) -> CGFloat { 26 }
 
     @objc private func picked() { if table.clickedRow >= 0 { pick(table.clickedRow) } }
+    /// 화살표로 고른 줄로 Return을 눌러 간다.
+    override func keyDown(with event: NSEvent) { if event.keyCode == 0x24, table.selectedRow >= 0 { pick(table.selectedRow) } else { super.keyDown(with: event) } }
     func numberOfRows(in tableView: NSTableView) -> Int { count }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? { cell(row) }
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { rowHeight(row) }
@@ -172,7 +177,9 @@ final class OutlinePane: SidebarList {
         func place(_ address: String) -> [Int] { address.split { !$0.isNumber }.compactMap { Int($0) } }
         let here = place(address)
         guard let index = entries.lastIndex(where: { !here.lexicographicallyPrecedes(place($0.at)) }) else { return table.deselectAll(nil) }
-        if table.selectedRow != index { table.selectRowIndexes([index], byExtendingSelection: false) }
+        guard table.selectedRow != index else { return }
+        table.selectRowIndexes([index], byExtendingSelection: false)
+        table.scrollRowToVisible(index)
     }
 
     override var count: Int { entries.count }
@@ -201,7 +208,12 @@ final class PagesPane: SidebarList {
         super.init("쪽")
     }
 
-    func reload() { table.reloadData() }
+    /// 다시 읽어도 고른 쪽과 굴려 둔 자리는 그대로다.
+    func reload() {
+        let row = table.selectedRow
+        table.reloadData()
+        if (0..<count).contains(row) { table.selectRowIndexes([row], byExtendingSelection: false) }
+    }
 
     func show(current: Int) {
         guard table.selectedRow != current, current < count else { return }

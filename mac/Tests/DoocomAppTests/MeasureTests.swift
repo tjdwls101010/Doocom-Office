@@ -38,6 +38,7 @@ struct MeasureTests {
     @Test("보일 때는 필요한 자리까지만 적는다")
     func text() {
         #expect(Measure.text(10, .point) == "10 pt")
+        #expect(Measure.text(-90, .degree) == "-90°")
         #expect(Measure.text(12.5, .millimeter) == "12.5 mm")
         #expect(Measure.text(29.999, .millimeter) == "30 mm")
         #expect(Measure.text(100, .percent) == "100%")

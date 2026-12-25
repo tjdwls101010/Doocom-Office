@@ -413,7 +413,7 @@ struct DialogTests {
         dialog.confirm()
         #expect(bench.value("list.number", "start") == 3 && bench.value("list.number", "levels")?.array?.first == ["format": "^1", "number": "circled_digit"])
         let (again, _) = try open(.numbering, in: bench)
-        try #require(again.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "번호 없애기" }).press()
+        try #require(again.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "글머리표·번호 없애기" }).press()
         #expect(bench.session.formats?.list == "none")
         #expect(bench.session.undo() && bench.session.undo() && bench.value("list.number", "start") == 1)
     }

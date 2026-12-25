@@ -5,6 +5,7 @@ public enum MeasureUnit: String, Sendable, CaseIterable {
     case point = "pt"
     case millimeter = "mm"
     case percent = "%"
+    case degree = "°"
     /// 그 자리 글자의 크기 하나
     case character = "글자"
     /// 단위가 없는 수(줄 수, 시작 번호)
@@ -23,7 +24,7 @@ public enum Measure {
         let digits = plain.prefix { $0.isASCII && ($0.isNumber || "+-.".contains($0)) }
         guard let number = Double(digits) else { return nil }
         let name = plain.dropFirst(digits.count).trimmingCharacters(in: .whitespaces)
-        if name.isEmpty || name == unit.rawValue { return number }
+        if name.isEmpty || name == unit.rawValue || unit == .degree && name == "도" { return number }
         let from = characters.contains(name) ? em : points[name]
         guard let from, let to = pointsPer(unit, em) else { return nil }
         return tidy(number * from / to)
@@ -33,7 +34,7 @@ public enum Measure {
         let number = tidy(value, 100).formatted(.number.grouping(.never).precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX")))
         switch unit {
         case .count: return number
-        case .percent: return number + "%"
+        case .percent, .degree: return number + unit.rawValue
         case .point, .millimeter, .character: return "\(number) \(unit.rawValue)"
         }
     }
@@ -42,7 +43,7 @@ public enum Measure {
         switch unit {
         case .point, .millimeter: points[unit.rawValue]
         case .character: em
-        case .percent, .count: nil
+        case .percent, .degree, .count: nil
         }
     }
 

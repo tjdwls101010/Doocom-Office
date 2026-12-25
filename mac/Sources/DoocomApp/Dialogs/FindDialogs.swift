@@ -21,7 +21,7 @@ extension Dialogs {
                 ]),
             ]),
         ],
-        confirm: "모두 바꾸기",
+        confirm: "모두 바꾸기", cancel: "닫기",
         extras: [
             .init(title: "다음 찾기") { model, owner in
                 try step(model, owner)

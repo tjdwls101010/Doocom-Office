@@ -4,8 +4,8 @@ import DoocomKit
 extension CommandTable {
     static let table: [Command] = [
         Command("table.create", "표 만들기…", "Insert Table", ["표 넣기"], icon: .symbol("tablecells"), .at(.table, 0), .dialog(.createTable, engine: [.tableCreate]), keys: [.hancom("⌃N T")]),
-        Command("table.from-text", "글을 표로 바꾸기", "Convert Text to Table", ["문자열을 표로"], icon: .symbol("tablecells.badge.ellipsis"), .at(.table, 0), .engine(EngineCall(.tableFromText)), needs: [.selection]),
-        Command("table.to-text", "표를 글로 바꾸기", "Convert Table to Text", ["표를 문자열로"], icon: .symbol("text.alignleft"), .at(.table, 0), .engine(EngineCall(.tableToText)), needs: [.table]),
+        Command("table.from-text", "글을 표로 바꾸기", "Convert Text to Table", ["문자열을 표로"], icon: .textToTable, .at(.table, 0), .engine(EngineCall(.tableFromText)), needs: [.selection]),
+        Command("table.to-text", "표를 글로 바꾸기", "Convert Table to Text", ["표를 문자열로"], icon: .tableToText, .at(.table, 0), .engine(EngineCall(.tableToText)), needs: [.table]),
         Command("table.block", "셀 블록", "Select Cells", ["셀 고르기", "칸 블록"], icon: .symbol("rectangle.dashed"), .at(.table, 1), .screen(.selectBlock), keys: [.hancom("F5")], needs: [.table]),
         Command("table.block.column", "칸 전체 블록", "Select Column", ["열 고르기"], .at(.table, 1), .screen(.selectColumns), keys: [.hancom("F7", in: .cells)], needs: [.table]),
         Command("table.block.row", "줄 전체 블록", "Select Row", ["행 고르기"], .at(.table, 1), .screen(.selectRows), keys: [.hancom("F8", in: .cells)], needs: [.table]),

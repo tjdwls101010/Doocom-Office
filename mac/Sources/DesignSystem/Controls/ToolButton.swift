@@ -25,7 +25,7 @@ public final class ToolButton: NSButton {
         target = self
         action = #selector(pressed)
         setAccessibilityLabel(name)
-        if isToggle { setAccessibilityRole(.checkBox); setAccessibilitySubrole(.toggle) }
+        if isToggle { setAccessibilityRole(.checkBox); setAccessibilitySubrole(.toggle); setAccessibilityValue("끔") }
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .vertical)

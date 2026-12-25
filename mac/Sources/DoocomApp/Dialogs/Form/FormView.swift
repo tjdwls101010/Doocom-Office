@@ -140,14 +140,17 @@ final class FormView: NSView {
         case .choice(let options):
             let own = ChoiceField(field.label, options.enumerated().map { .init("\($0.offset)", $0.element.title) }, width: field.width) { Int($0).map { set(options[$0].value) } }
             return follow(own) { $0.show(index(options.map(\.value))); $0.isEnabled = $1 }
-        case .icons(let options):
-            let own = IconPicker(field.label, options.enumerated().map { .init("\($0.offset)", $0.element.title, $0.element.icon) }) { Int($0).map { set(options[$0].value) } }
+        case .icons(let options, let named):
+            let own = IconPicker(field.label, options.enumerated().map { .init("\($0.offset)", $0.element.title, $0.element.icon) }, named: named) { Int($0).map { set(options[$0].value) } }
             return follow(own, stops: own.subviews) { $0.show(index(options.map(\.value))); $0.isEnabled = $1 }
         case .check: return follow(CheckBox(field.label) { set(.bool($0)) }) { $0.show(scope.properties.isMixed(path) ? nil : value()?.bool ?? false); $0.isEnabled = $1 }
         case .presence(let on):
             return follow(CheckBox(field.label) { set($0 ? on : "none") }) { $0.show(scope.properties.isMixed(path) ? nil : scope.isOn(path)); $0.isEnabled = $1 }
         case .line:
-            let own = ChoiceField(field.label, ([("none", "없음")] + Dialogs.lineKinds).map { .init($0.0, $0.1) }) { $0 == "none" ? scope.set(path, "none") : scope.set(path + ".kind", .string($0)) }
+            let own = ChoiceField(field.label, ([("none", "없음")] + Dialogs.lineKinds).map { .init($0.0, $0.1) }) {
+                // 없던 선을 그으면 엔진이 채울 굵기와 색을 칸에도 바로 보인다.
+                if $0 == "none" { scope.set(path, "none") } else if scope[path] == "none" { scope.set(path, ["kind": .string($0), "width": "0.12mm", "color": "#000000"]) } else { scope.set(path + ".kind", .string($0)) }
+            }
             return follow(own) { $0.show(scope[path] == "none" ? "none" : scope[path + ".kind"]?.string); $0.isEnabled = $1 }
         case .color(let allowsNone): return follow(ColorField(field.label, allowsNone: allowsNone) { set(.string($0)) }) { $0.show(value()?.string); $0.isEnabled = $1 }
         case .font(let empty):

@@ -193,6 +193,7 @@ public final class TabStrip: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
         setAccessibilityLabel(titles.joined(separator: ", "))
+        setAccessibilityValue(titles.first)
         setContentHuggingPriority(fills ? .defaultLow : .required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
     }

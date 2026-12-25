@@ -56,7 +56,9 @@ public final class ColorField: NSButton {
         if let color = value.flatMap(NSColor.init(hex:)) {
             color.withAlphaComponent(isEnabled ? 1 : 0.35).setFill()
             swatch.fill()
-            if picture == nil { Palette.hairline.setStroke(); NSBezierPath(rect: swatch).stroke() }
+            // 바탕과 같은 색(어두운 화면의 검정, 밝은 화면의 흰색)도 어디 있는지 보이게 한다.
+            (picture == nil ? Palette.hairline : Palette.fieldBorder).setStroke()
+            NSBezierPath(rect: picture == nil ? swatch : swatch.insetBy(dx: -0.5, dy: -0.5)).stroke()
         } else if value == "none" {
             Palette.fieldBorder.setStroke()
             NSBezierPath(rect: swatch.insetBy(dx: 0.5, dy: 0.5)).stroke()

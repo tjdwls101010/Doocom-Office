@@ -80,6 +80,8 @@ final class PickGrid: NSView {
     }
     override var focusRingMaskBounds: NSRect { bounds }
 
+    func revealChosen() { options.firstIndex { $0.value == value }.map { _ = scrollToVisible(frame($0)) } }
+
     private func choose(_ index: Int) {
         guard options.indices.contains(index) else { return }
         show(options[index].value)

@@ -7,7 +7,7 @@ import DoocomKit
 final class DocumentWindowController: NSWindowController, CommandHost {
     let session: EngineSession
     let preferences: Preferences
-    let fonts = FontCatalog()
+    let fonts: FontCatalog
     let pageView: PageView
     private(set) var state = DocumentState()
     private(set) var recognizer: ShortcutRecognizer
@@ -24,7 +24,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     private var contentIsStale = true
 
     init(session: EngineSession, preferences: Preferences) {
-        (self.session, self.preferences) = (session, preferences)
+        (self.session, self.preferences, fonts) = (session, preferences, FontCatalog(session))
         options = preferences.view
         recognizer = ShortcutRecognizer(keymap: preferences.keymap)
         pageView = PageView(session: session)

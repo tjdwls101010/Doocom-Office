@@ -58,6 +58,9 @@ final class InnerField: NSTextField {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
+    /// 시스템은 꺼진 칸의 글을 거의 흐리지 않는다. 고르는 칸과 같은 색으로 맞춘다.
+    override var isEnabled: Bool { didSet { textColor = isEnabled ? Palette.text : Palette.disabledText } }
+
     /// 안내 글은 넣은 값보다 뚜렷하게 옅어야 한다.
     static func placeholder(_ text: String) -> NSAttributedString { NSAttributedString(string: text, attributes: [.font: Typeface.body, .foregroundColor: Palette.placeholder]) }
 
