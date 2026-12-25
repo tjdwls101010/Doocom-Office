@@ -1,6 +1,6 @@
 //! 배치한 쪽에서 문단과 개체를 찾는다.
 
-use super::{View, cut, scope::Found};
+use super::{Part, View, cut, scope::Found};
 use crate::{
     address::{Address, ObjectAddress},
     registry::CommandError,
@@ -72,7 +72,12 @@ pub fn layout(document: &Document, pages: &Pages, within: &Found, view: &View) -
         .iter()
         .enumerate()
         .filter(|(index, page)| view.shows([index + 1].into()) && (matches!(within, Found::Everything) || holds(page)));
-    let (chosen, total, next) = cut(chosen.collect(), |(index, _)| (index + 1).to_string(), view, 20)?;
+    let (chosen, total, next) = cut(
+        chosen.collect(),
+        |(index, _)| (index + 1).to_string(),
+        view,
+        Part::Layout,
+    )?;
     let pages = chosen.into_iter().map(|(index, page)| {
         let mut paragraphs: Vec<(&PageLine, usize, bool)> = vec![];
         for line in page.lines().iter().filter(|line| line.path.is_body()) {

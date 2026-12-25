@@ -47,6 +47,10 @@ fn take_defs(schema: &mut Value) -> Map<String, Value> {
     defs
 }
 
+/// 엔진의 설명은 문법을 모두 적어 명령마다 되풀이하면 길다. 꼴은 예와 `pattern`이 말하므로, 예만으로 알 수 없는 것만 남긴다.
+const PLACE_TOLD: &str = "문서의 한 곳. `@`는 글자 자리(0부터)이고, 구역의 첫 문단은 앞에 용지와 단의 설정이 U+FFFC로 들어 글이 `@0`이 아니라 그 뒤에서 시작한다. `@`를 적지 않은 처음은 늘 글의 처음이다.";
+const OBJECT_TOLD: &str = "문단에 놓인 표, 그림, 도형 하나.";
+
 /// 주소 자리에는 앞 명령이 붙인 이름도 온다. 이름은 스크립트의 것이라 엔진의 주소 타입은 모른다.
 fn accept_names(address: &mut Value) {
     const PARAGRAPH: &str = "s[1-9][0-9]*/p[1-9][0-9]*";
@@ -65,7 +69,7 @@ fn accept_names(address: &mut Value) {
         true => "앞 명령이 `as`로 이름을 붙인 것은 `$이름`이다.",
         false => "앞 명령이 `as`로 이름을 붙인 것은 `$글/p2`, `$표/r2c3/p1`처럼 이름에서 시작한다.",
     };
-    let told = address["description"].as_str().unwrap_or_default();
+    let told = if is_object { OBJECT_TOLD } else { PLACE_TOLD };
     address["description"] = json!(format!("{told} {more}"));
     address["pattern"] = json!(pattern);
 }

@@ -1,6 +1,6 @@
 //! 저장 보고의 자리를 주소로 옮긴다.
 //!
-//! 형식 crate는 자리를 사람이 읽는 말("구역 1 문단 3 안의 2번째 글 문단 1")로 적고, 앱은 그 문장을 그대로 보여 준다. CLI를 읽는 쪽은 그 자리를 다시 가리켜야 하므로 여기서 같은 말을 만드는 `save::place`로 문단을 되찾는다.
+//! 형식 crate는 자리를 사람이 읽는 말("구역 1 문단 3의 5번째 글자 안의 2번째 글 문단 1")로 적고, 앱은 그 문장을 그대로 보여 준다. CLI를 읽는 쪽은 그 자리를 다시 가리켜야 하므로 여기서 같은 말을 만드는 `save::place`로 문단을 되찾는다.
 
 use crate::{
     address::{Address, ObjectAddress},
@@ -33,10 +33,15 @@ pub struct LocatedReport {
     /// 원본 그대로 둔 것의 수
     pub preserved: usize,
     pub rewritten: Vec<Affected>,
+    /// 글은 원본 그대로고 저장된 줄의 자리만 새로 적은 문단. 앞의 글이 바뀌어 밀린 것이라 고친 곳이 아니다.
+    pub relined: Vec<Affected>,
     /// 주소는 고치기 전 문서의 것이다.
     pub removed: Vec<Affected>,
     pub lost: Vec<Affected>,
 }
+
+/// 형식 crate가 문단의 줄만 새로 적었을 때 쓰는 말
+const LINES: &str = "줄 배치";
 
 /// 형식 crate가 원본 없이 쓰지 못하는 컨트롤을 부르는 말. 뒤에 `ControlKind`의 이름이 온다.
 const NOT_WRITTEN: &str = "원본이 없는 컨트롤 ";
@@ -72,9 +77,14 @@ impl Session {
             removed.push(Affected { at: None, what });
         }
         removed.extend(self.located(&others));
+        let (relined, rewritten) = self
+            .located(&report.rewritten)
+            .into_iter()
+            .partition(|own| own.what == LINES);
         LocatedReport {
             preserved: report.preserved,
-            rewritten: self.located(&report.rewritten),
+            rewritten,
+            relined,
             removed,
             lost: self.located(&report.lost),
         }
@@ -111,7 +121,7 @@ fn control_at<'a>(document: &'a Document, at: &Position) -> Option<&'a Arc<Contr
 }
 
 /// 개체면 개체의 주소, 주소로 부르지 않는 컨트롤이면 그 글자 자리
-fn address(document: &Document, at: &Position) -> String {
+pub fn address(document: &Document, at: &Position) -> String {
     ObjectAddress::of(document, at).map_or_else(|| Address::at(document, at).to_string(), |own| own.to_string())
 }
 

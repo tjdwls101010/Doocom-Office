@@ -51,9 +51,9 @@ type Columns = Within<1, 250>;
 pub struct Create {
     /// 표를 넣을 자리. 글자 자리를 적지 않으면 문단 끝이다.
     at: Address,
-    /// 줄 수
+    /// 줄(행) 수
     rows: Rows,
-    /// 칸 수
+    /// 칸(열) 수
     columns: Columns,
     /// 표의 너비. 적지 않으면 글이 놓이는 너비에 맞춘다.
     width: Option<Length>,
@@ -74,6 +74,10 @@ impl Command for Create {
     const DESCRIPTION: &'static str =
         "글자처럼 취급하는 표를 만든다. 칸의 글은 바탕글 스타일이고, 네 변에 0.12mm 실선이 있다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p2", "rows": 2, "columns": 3, "text": [["이름", "나이", "비고"], ["성진", "30"]], "header": true}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`text`의 줄이나 칸이 `rows`, `columns`보다 많으면 표에 들어가지 않는다며 실패한다. 모자라는 것은 빈 칸이 된다.",
+        "줄은 5000, 칸(열)은 250까지다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.resolve(&self.at, Side::After, |length| length)?;
@@ -314,8 +318,10 @@ pub struct InsertRows {
 impl Command for InsertRows {
     const ID: &'static str = "table.insert_rows";
     const TITLE: &'static str = "줄 추가하기";
-    const DESCRIPTION: &'static str = "표에 줄을 끼운다. 끼우는 자리를 가로지르는 합친 칸은 그만큼 늘어난다.";
+    const DESCRIPTION: &'static str = "표에 줄을 끼운다. 끼우는 자리를 가로지르는 합친 칸은 그만큼 늘어난다. `as`로 이름을 붙이면 뒤 명령이 끼운 뒤의 행과 열로 새 칸을 `$이름/r3c1/p1`처럼 가리켜 채운다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "row": 2, "side": "below", "count": 1}"#;
+    const FAILURES: &'static [&'static str] =
+        &["표에 없는 줄을 기준으로 부르면 실패하고, 표가 몇 행인지 말한다. 번호는 문서를 연 때의 것이다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let like = context.row(&self.table, self.row.0 as u16)?;
@@ -341,16 +347,17 @@ pub struct InsertColumns {
     /// 기준 칸의 왼쪽이나 오른쪽. 적지 않으면 오른쪽이다.
     #[serde(default)]
     side: ColumnSide,
-    /// 추가할 칸의 수. 적지 않으면 하나다.
+    /// 추가할 칸(열)의 수. 적지 않으면 하나다.
     count: Option<Within<1, 250>>,
 }
 
 impl Command for InsertColumns {
     const ID: &'static str = "table.insert_columns";
     const TITLE: &'static str = "칸 추가하기";
-    const DESCRIPTION: &'static str =
-        "표에 칸(열)을 끼운다. 표는 그만큼 넓어진다. 너비를 지키려면 이어서 `table.resize`를 부른다.";
+    const DESCRIPTION: &'static str = "표에 칸(열)을 끼운다. 표는 그만큼 넓어진다. 너비를 지키려면 이어서 `table.resize`를 부른다. `as`로 이름을 붙이면 뒤 명령이 끼운 뒤의 행과 열로 새 칸을 `$이름/r1c2/p1`처럼 가리켜 채운다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "column": 1, "side": "left"}"#;
+    const FAILURES: &'static [&'static str] =
+        &["표에 없는 칸(열)을 기준으로 부르면 실패하고, 표가 몇 열인지 말한다. 번호는 문서를 연 때의 것이다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let like = context.column(&self.table, self.column.0 as u16)?;
@@ -383,6 +390,10 @@ impl Command for DeleteRows {
     const DESCRIPTION: &'static str =
         "표의 줄을 글과 함께 지운다. 걸친 합친 칸은 그만큼 준다. 모든 줄을 지우려면 `object.delete`로 표를 지운다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "from": 2}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "모든 줄을 지우려 하면 실패한다. 표를 없애려면 `object.delete`를 부른다.",
+        "표에 없는 줄이거나 `from`이 `to`보다 크면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let rows = lines(self.from.0, self.to.map(|own| own.0), |row| {
@@ -410,6 +421,10 @@ impl Command for DeleteColumns {
     const DESCRIPTION: &'static str =
         "표의 칸(열)을 글과 함께 지운다. 모든 칸을 지우려면 `object.delete`로 표를 지운다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "from": 1}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "모든 칸을 지우려 하면 실패한다. 표를 없애려면 `object.delete`를 부른다.",
+        "표에 없는 칸이거나 `from`이 `to`보다 크면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let own = lines(self.from.0, self.to.map(|own| own.0), |at| {
@@ -451,6 +466,10 @@ impl Command for Resize {
     const TITLE: &'static str = "표 전체 크기";
     const DESCRIPTION: &'static str = "표 전체의 너비와 높이를 정한다. 줄과 칸은 비율대로 커지거나 작아진다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "width": "80pt"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`width`와 `height`를 둘 다 적지 않으면 실패한다.",
+        "줄이나 칸 하나가 1mm보다 작아질 크기면 실패하고, 얼마부터인지 말한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         if self.width.is_none() && self.height.is_none() {
@@ -487,6 +506,10 @@ impl Command for ResizeRows {
     const TITLE: &'static str = "줄 높이";
     const DESCRIPTION: &'static str = "줄의 높이를 정한다. 표는 그만큼 커지거나 작아진다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "from": 1, "to": 2, "height": "20pt"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "줄의 높이나 칸의 너비가 1mm보다 작아지면 실패한다.",
+        "`keep_size`를 true로 하고 마지막 줄을 부르면 높이를 뺄 다음 줄이 없어 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let rows = lines(self.from.0, self.to.map(|own| own.0), |row| {
@@ -520,6 +543,10 @@ impl Command for ResizeColumns {
     const TITLE: &'static str = "칸 너비";
     const DESCRIPTION: &'static str = "칸(열)의 너비를 정한다. 표는 그만큼 넓어지거나 좁아진다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "from": 1, "width": "25pt"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "줄의 높이나 칸의 너비가 1mm보다 작아지면 실패한다.",
+        "`keep_size`를 true로 하고 마지막 칸을 부르면 너비를 뺄 다음 칸이 없어 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let own = lines(self.from.0, self.to.map(|own| own.0), |at| {
@@ -577,6 +604,10 @@ impl Command for MoveBorder {
     const TITLE: &'static str = "줄·칸 경계 옮기기";
     const DESCRIPTION: &'static str = "경계선을 끌어 옮긴 것과 같다. 칸 사이의 경계는 양옆 칸이 서로 주고받아 표의 너비가 그대로고, 맨 오른쪽 경계와 줄 사이의 경계는 표를 키우거나 줄인다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "axis": "column", "border": 1, "by": "5pt"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "줄의 높이나 칸의 너비가 1mm보다 작아지면 실패한다.",
+        "표에 없는 경계를 부르면 실패한다. `border`는 1부터이고 줄이나 칸의 수까지다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let given = self.border.0 as u16;
@@ -616,6 +647,7 @@ impl Command for EqualizeRows {
     const DESCRIPTION: &'static str =
         "칸들이 걸친 줄의 높이를 같게 한다. 합친 높이는 그대로고, 그 줄의 다른 칸도 함께 바뀐다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1"}"#;
+    const FAILURES: &'static [&'static str] = &["표에 없는 행이나 열을 부르면 실패하고, 표가 몇 행 몇 열인지 말한다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let block = context.cells(&self.table, self.cells)?;
@@ -641,6 +673,7 @@ impl Command for EqualizeColumns {
     const DESCRIPTION: &'static str =
         "칸들이 걸친 열의 너비를 같게 한다. 합친 너비는 그대로고, 그 열의 다른 칸도 함께 바뀐다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "cells": "r1c1:r1c2"}"#;
+    const FAILURES: &'static [&'static str] = &["표에 없는 행이나 열을 부르면 실패하고, 표가 몇 행 몇 열인지 말한다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let block = context.cells(&self.table, self.cells)?;
@@ -681,6 +714,10 @@ impl Command for Format {
     const TITLE: &'static str = "표 속성";
     const DESCRIPTION: &'static str = "쪽 경계에서 나누는 방식, 제목 줄 반복, 셀 간격, 안 여백을 바꾼다. 표의 자리와 배치는 `object.format`으로 바꾼다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "set": {"page_break": "between_cells", "repeat_header": true, "padding": {"left": "3pt", "right": "3pt"}}}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "그 자리에 표나 그림이 없으면 실패하고, 그 문단에 든 것의 수를 말한다.",
+        "`spacing`이나 `padding`이 음수면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let (at, table) = context.table(&self.table)?;

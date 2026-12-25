@@ -82,3 +82,60 @@ fn 주소는_문장_가운데에_나오지_않는다() {
     );
     assert_eq!(error, "범위의 처음이 끝보다 뒤에 있다(처음 s1/p3, 끝 s1/p1)");
 }
+
+/// 인자의 꼴이 틀렸을 때도 라이브러리의 영어 문장이 새어 나오지 않는다. 모든 명령의 모든 인자에 틀린 값을 준다.
+#[test]
+fn 틀린_인자의_까닭도_우리말이다() {
+    let junk = [
+        json!(null),
+        json!(-1),
+        json!(1.5),
+        json!(true),
+        json!("없는 값"),
+        json!([1]),
+        json!({ "a": 1 }),
+        json!({}),
+        json!({ "a": 1, "b": 2 }),
+    ];
+    let english = regex::Regex::new(r"(?i)\b(unknown|invalid|expected|missing|field|variant|duplicate|type|value|length|struct|enum|map|sequence|integer|string|boolean|data|match|any)\b").unwrap();
+    let mut session = workshop_with_fields();
+    let mut leaked = std::collections::BTreeSet::new();
+    for command in doocom_engine::commands() {
+        let example: Value = serde_json::from_str(command.example).unwrap();
+        let mut try_with = |params: Value| {
+            if let Err(error) = session.run(command.id, params) {
+                let told = error.to_string();
+                let prose = told.split("의 인자 예:").next().unwrap();
+                // 백틱 안은 인자의 이름과 값이다.
+                let prose: String = prose.split('`').step_by(2).collect();
+                if english.is_match(&prose) {
+                    leaked.insert(prose);
+                }
+            }
+            while session.undo() {}
+        };
+        let schema = command.schema();
+        for name in schema["properties"].as_object().unwrap().keys() {
+            for value in &junk {
+                let mut params = example.clone();
+                params[name] = value.clone();
+                try_with(params);
+            }
+            for (key, value) in example[name]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .flat_map(|(key, _)| junk.iter().map(move |own| (key, own)))
+            {
+                let mut params = example.clone();
+                params[name][key] = value.clone();
+                try_with(params);
+            }
+            let mut params = example.clone();
+            params.as_object_mut().unwrap().remove(name);
+            try_with(params);
+        }
+        junk.iter().cloned().for_each(&mut try_with);
+    }
+    assert!(leaked.is_empty(), "{leaked:#?}");
+}

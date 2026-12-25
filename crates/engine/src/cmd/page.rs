@@ -111,6 +111,10 @@ impl Command for Setup {
     const DESCRIPTION: &'static str = "구역의 용지 크기, 방향, 여백, 제본을 바꾼다.";
     const EXAMPLE: &'static str =
         r#"{"at": "s1/p1", "set": {"paper": "a4", "landscape": true, "left": "20mm", "right": "20mm"}}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`paper`는 `width`나 `height`와 함께 쓸 수 없다.",
+        "여백을 빼고 남는 본문이 가로세로 10mm보다 작으면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.resolve(&self.at, Side::After, |_| 0)?;
@@ -305,6 +309,7 @@ impl Command for Break {
     const TITLE: &'static str = "쪽 나누기";
     const DESCRIPTION: &'static str = "여기서부터 새 쪽으로 나눈다. 문단 가운데면 문단도 둘로 나뉜다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p3"}"#;
+    const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let mut at = body(context, &self.at, "쪽을 나눌")?;
@@ -332,6 +337,7 @@ impl Command for ColumnBreak {
     const TITLE: &'static str = "단 나누기";
     const DESCRIPTION: &'static str = "여기서부터 다음 단으로 나눈다. 단이 하나면 다음 쪽으로 간다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p3"}"#;
+    const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let mut at = body(context, &self.at, "단을 나눌")?;
@@ -357,8 +363,13 @@ pub struct SplitSection {
 impl Command for SplitSection {
     const ID: &'static str = "section.split";
     const TITLE: &'static str = "구역 나누기";
-    const DESCRIPTION: &'static str = "여기서부터 새 구역으로 나눈다. 새 구역은 새 쪽에서 시작하고, 편집 용지와 단과 바탕쪽은 앞 구역의 것을 물려받는다. `remove`로 이으면 앞 구역의 용지, 단, 바탕쪽, 번호가 남고 뒤 구역의 것은 버린다.";
+    const DESCRIPTION: &'static str = "여기서부터 새 구역으로 나눈다. 새 구역은 새 쪽에서 시작하고, 편집 용지와 단과 바탕쪽은 앞 구역의 것을 물려받는다. 구역 없애기도 이 명령이다: 없앨 구역의 첫 문단에 `remove`를 true로 부르면 그 앞의 구역 나누기를 없애고 앞 구역에 잇는다. 그때는 앞 구역의 용지, 단, 바탕쪽, 번호가 남고 뒤 구역의 것은 버린다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p3"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`remove`를 true로 하고 둘째 구역부터의 첫 문단(`s2/p1` 꼴)이 아닌 곳을 부르면 실패한다. 구역의 첫 문단을 가리킨다.",
+        "누름틀 같은 필드의 가운데에서는 나눌 수 없다.",
+        "표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = body(context, &self.at, "구역을 나눌")?;
@@ -527,6 +538,11 @@ impl Command for FormatColumns {
     const TITLE: &'static str = "단 설정";
     const DESCRIPTION: &'static str = "이 문단부터 단의 수와 너비를 바꾼다. 구역 전체를 바꾸려면 구역의 첫 문단을 가리킨다. `remove`로 구역 가운데의 단 설정을 없애면 앞의 단 설정으로 돌아간다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "set": {"count": 2, "gap": "8mm", "line": {"kind": "solid"}}}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`gap`과 `widths`를 함께 적으면 실패한다.",
+        "`widths`의 수가 단의 수와 다르면 실패한다.",
+        "표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = body(context, &self.at, "단을 정할")?;
@@ -713,6 +729,7 @@ impl Command for Header {
     const TITLE: &'static str = "머리말";
     const DESCRIPTION: &'static str = "이 문단이 놓인 쪽부터 되풀이할 머리말을 넣는다. 같은 문단에 같은 쪽의 머리말이 있으면 그 글을 바꾼다. `as`로 이름을 붙이면 뒤 명령이 그 글을 `$이름/p1`로 이어 고친다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "text": "사업 보고서"}"#;
+    const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         running(
@@ -746,6 +763,7 @@ impl Command for Footer {
     const DESCRIPTION: &'static str =
         "이 문단이 놓인 쪽부터 되풀이할 꼬리말을 넣는다. 같은 문단에 같은 쪽의 꼬리말이 있으면 그 글을 바꾼다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "text": "2026년 12월", "pages": "odd"}"#;
+    const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         running(
@@ -888,6 +906,7 @@ impl Command for Number {
     const TITLE: &'static str = "쪽 번호 매기기";
     const DESCRIPTION: &'static str = "이 문단이 놓인 쪽부터 쪽 번호를 놓는다. 시작 번호는 `number.restart`로 바꾼다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "place": {"edge": "bottom", "align": "center"}, "dash": true}"#;
+    const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = body(context, &self.at, "쪽 번호를 매길")?;
@@ -958,6 +977,7 @@ impl Command for Hide {
     const TITLE: &'static str = "감추기";
     const DESCRIPTION: &'static str = "이 문단이 놓인 쪽에서만 머리말, 꼬리말, 쪽 번호 따위를 감춘다. 이미 감춘 것이 있으면 여기 적은 것으로 바꾸고, 모두 false면 감추기를 없앤다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "header": true, "page_number": true}"#;
+    const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = body(context, &self.at, "감출")?;
@@ -1011,6 +1031,10 @@ impl Command for Restart {
     const TITLE: &'static str = "새 번호로 시작";
     const DESCRIPTION: &'static str = "이 문단부터 쪽, 각주, 미주, 그림, 표, 수식의 번호를 새로 센다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p3", "kind": "page", "number": 1}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`kind`가 `total_pages`면 실패한다. 전체 쪽수는 새로 셀 수 없다.",
+        "표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = body(context, &self.at, "새 번호를 시작할")?;

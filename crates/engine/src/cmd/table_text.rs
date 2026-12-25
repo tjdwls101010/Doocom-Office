@@ -64,6 +64,7 @@ impl Command for ToText {
     const TITLE: &'static str = "표를 문자열로";
     const DESCRIPTION: &'static str = "표를 없애고 칸의 글을 본문에 남긴다. 표의 한 줄이 문단 하나가 되고, 칸 안의 여러 문단은 줄 바꿈으로 이어진다. 캡션은 마지막 문단이 된다. 합친 칸의 글은 첫 줄에 한 번만 나온다.";
     const EXAMPLE: &'static str = r#"{"table": "s1/p4/t1", "separator": ","}"#;
+    const FAILURES: &'static [&'static str] = &["`separator`는 글자 하나다. 줄바꿈은 쓸 수 없다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let (at, table) = context.table(&self.table)?;
@@ -133,6 +134,11 @@ impl Command for FromText {
     const DESCRIPTION: &'static str =
         "문단들을 표로 바꾼다. 문단 하나가 표의 한 줄이 되고, 나누는 글자마다 칸이 바뀐다. 글의 모양은 남는다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3", "separator": " "}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "누름틀이나 형광펜처럼 시작과 끝이 있는 것이 든 문단이면 실패한다.",
+        "범위의 가운데에서 구역이나 단이 새로 시작하면 실패한다.",
+        "`from`이 `to`보다 뒤면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let range = context.range(&whole(&self.from), &whole(&self.to))?;

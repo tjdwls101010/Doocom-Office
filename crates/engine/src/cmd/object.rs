@@ -41,6 +41,10 @@ impl Command for Format {
     const DESCRIPTION: &'static str =
         "표, 그림, 도형, 수식의 배치를 바꾼다: 글자처럼 취급, 본문과의 배치, 자리, 바깥 여백, 앞뒤 차례.";
     const EXAMPLE: &'static str = r#"{"object": "s1/p4/t1", "set": {"as_character": false, "wrap": "square", "horizontal": {"from": "page", "align": "end", "offset": "0pt"}}}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "그 자리에 표나 그림이 없으면 실패하고, 그 문단에 든 것의 수를 말한다.",
+        "각주나 머리말처럼 크기와 자리가 없는 것이면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = framed(context, &self.object)?;
@@ -70,6 +74,10 @@ impl Command for Resize {
     const DESCRIPTION: &'static str =
         "그림과 도형의 크기를 바꾼다. 하나만 적으면 가로세로 비율을 지킨다. 표의 크기는 `table.resize`로 바꾼다.";
     const EXAMPLE: &'static str = r#"{"object": "s1/p5/o1", "width": "40pt"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "표면 실패한다. 표의 크기는 `table.resize`로 바꾼다.",
+        "`width`와 `height`를 둘 다 적지 않거나 너무 작으면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = framed(context, &self.object)?;
@@ -204,6 +212,10 @@ impl Command for Reorder {
     const TITLE: &'static str = "개체 순서";
     const DESCRIPTION: &'static str = "겹친 개체의 앞뒤를 바꾼다. 같은 구역의 개체들과 견준다. `forward`와 `backward`는 바로 앞이나 뒤의 것과 자리를 바꾸고, 이미 끝이면 그대로 둔다.";
     const EXAMPLE: &'static str = r#"{"object": "s1/p5/o1", "to": "front"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "그 자리에 표나 그림이 없으면 실패하고, 그 문단에 든 것의 수를 말한다.",
+        "각주나 머리말처럼 크기와 자리가 없는 것이면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = framed(context, &self.object)?;
@@ -278,6 +290,7 @@ impl Command for Turn {
     const TITLE: &'static str = "개체 돌리기·뒤집기";
     const DESCRIPTION: &'static str = "그림이나 도형을 가운데를 중심으로 돌리고 뒤집는다. 개체가 차지하는 네모는 돌린 모양에 맞게 바뀐다. 묶은 개체는 돌릴 수 없다.";
     const EXAMPLE: &'static str = r#"{"object": "s1/p5/o1", "degrees": 90}"#;
+    const FAILURES: &'static [&'static str] = &["표, 수식, 묶은 개체면 실패한다. 그림과 도형만 돌린다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = framed(context, &self.object)?;
@@ -331,6 +344,10 @@ impl Command for Delete {
     const TITLE: &'static str = "개체 지우기";
     const DESCRIPTION: &'static str = "개체 하나를 그 안의 글과 함께 지운다. 개체가 놓인 문단은 남는다.";
     const EXAMPLE: &'static str = r#"{"object": "s1/p5/o1"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "그 자리에 표나 그림이 없으면 실패하고, 그 문단에 든 것의 수를 말한다.",
+        "바탕쪽이 든 구역 설정이나, 시작과 끝이 짝을 이루는 것이면 실패한다. 필드는 `field.remove`로 푼다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.object(&self.object)?;
@@ -363,6 +380,10 @@ impl Command for SetCaption {
     const TITLE: &'static str = "캡션";
     const DESCRIPTION: &'static str = "개체에 캡션을 달거나, 캡션의 자리를 바꾸거나, 없앤다. 새 캡션은 `표 1`이나 `그림 1`처럼 저절로 매겨지는 번호로 시작한다.";
     const EXAMPLE: &'static str = r#"{"object": "s1/p5/o1", "caption": {"side": "bottom"}, "text": "분기별 매출"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "`caption`을 `\"none\"`으로 하면서 `text`를 적으면 실패한다.",
+        "각주나 머리말처럼 크기와 자리가 없는 것이면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = framed(context, &self.object)?;

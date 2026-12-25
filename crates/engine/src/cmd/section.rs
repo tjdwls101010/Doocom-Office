@@ -162,6 +162,8 @@ impl Command for Format {
     const TITLE: &'static str = "구역 설정";
     const DESCRIPTION: &'static str = "구역의 시작 번호, 첫 쪽에서 감출 것, 빈 줄 감추기, 기본 탭 간격, 격자를 바꾼다. 용지와 여백은 `page.setup`으로 바꾼다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "set": {"page_start": 5, "hide_header": true}}"#;
+    const FAILURES: &'static [&'static str] =
+        &["`starts_on`을 짝수나 홀수로 하면서 `page_start`를 적으면 실패한다. 하나만 적는다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.resolve(&self.at, Side::After, |_| 0)?;
@@ -327,6 +329,10 @@ impl Command for FormatNotes {
     const TITLE: &'static str = "각주·미주 모양";
     const DESCRIPTION: &'static str = "구역에 있는 각주나 미주의 번호 모양, 번호 매기기, 구분선, 간격, 놓는 자리를 바꾼다. 이미 단 주석의 번호 모양도 함께 바뀐다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "kind": "footnote", "set": {"number": "circled_digit", "suffix": "none", "line_length": "column"}}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "미주에 `restart`를 `each_page`로 하면 실패한다.",
+        "`place`가 그 주석에 없는 자리면 실패하고, 쓸 수 있는 자리를 말한다. 각주와 미주의 자리가 다르다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.resolve(&self.at, Side::After, |_| 0)?;

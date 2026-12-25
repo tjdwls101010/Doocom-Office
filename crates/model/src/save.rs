@@ -380,12 +380,13 @@ pub fn without_images(styles: &Styles) -> (Styles, usize) {
     (styles, count)
 }
 
-/// 저장 보고에서 문단을 부르는 말. "구역 1 문단 3 안의 2번째 글 문단 1"처럼 바깥에서 안으로 적는다.
+/// 저장 보고에서 문단을 부르는 말. "구역 1 문단 3의 5번째 글자 안의 2번째 글 문단 1"처럼 바깥에서 안으로 적는다. 한 문단에 글상자가 여럿일 수 있어, 어느 것의 안인지 놓인 글자 자리로 말한다.
 pub fn place(path: &ParagraphPath) -> String {
     match path.owner() {
         Some((owner, list)) => format!(
-            "{} 안의 {}번째 글 문단 {}",
+            "{}의 {}번째 글자 안의 {}번째 글 문단 {}",
             place(&owner.path),
+            owner.offset + 1,
             list + 1,
             path.index() + 1
         ),

@@ -67,6 +67,10 @@ impl Command for Insert {
     const DESCRIPTION: &'static str = "글상자나 기본 도형을 글자처럼 취급하는 개체로 넣는다. 0.12mm 검은 선이고, 글상자·직사각형·타원은 흰색으로 채운다. 모양은 `shape.format`, 배치는 `object.format`으로 바꾼다.";
     const EXAMPLE: &'static str =
         r#"{"at": "s1/p2", "kind": "text_box", "width": "50pt", "height": "30pt", "text": "안내"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "너비나 높이가 너무 작으면 실패하고, 얼마부터인지 말한다.",
+        "`kind`가 `text_box`가 아닌데 `text`를 적으면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.resolve(&self.at, Side::After, |length| length)?;
@@ -182,6 +186,8 @@ impl Command for Format {
     const DESCRIPTION: &'static str =
         "도형의 선, 채우기, 모서리와 글상자의 안 여백, 세로 정렬을 바꾼다. 그림에서는 테두리 선만 바꿀 수 있다.";
     const EXAMPLE: &'static str = r##"{"object": "s1/p5/o2", "set": {"line": {"color": "#0000FF", "width": "1mm"}, "fill": "#FFFFCC", "roundness": 20}}"##;
+    const FAILURES: &'static [&'static str] =
+        &["도형이나 그림이 아니면 실패한다. 칸의 배경은 `cell.format`, 테두리는 `cell.border`로 바꾼다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.object(&self.object)?;

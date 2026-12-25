@@ -67,6 +67,15 @@ impl Failure {
         }
     }
 
+    /// 저장하면 `lost`를 잃어 저장하지 않았다.
+    pub fn would_lose(lost: Vec<Affected>) -> Self {
+        let refused = Failure::refused(format!(
+            "저장하면 잃는 것이 {}가지 있어 멈췄다. 무엇인지는 lost에 있다. 잃어도 되면 --allow-loss를 붙인다",
+            lost.len()
+        ));
+        Failure { lost, ..refused }
+    }
+
     pub fn save(session: &Session, error: &SaveError) -> Self {
         let hint = match error {
             SaveError::AlreadyExists(_) => ". 덮어쓰려면 --overwrite를 붙인다",
@@ -74,16 +83,7 @@ impl Failure {
             _ => "",
         };
         let message = match error {
-            SaveError::WouldLose(lost) => {
-                let refused = Failure::refused(format!(
-                    "저장하면 잃는 것이 {}가지 있어 멈췄다. 무엇인지는 lost에 있다. 잃어도 되면 --allow-loss를 붙인다",
-                    lost.len()
-                ));
-                return Failure {
-                    lost: session.located(lost),
-                    ..refused
-                };
-            }
+            SaveError::WouldLose(lost) => return Failure::would_lose(session.located(lost)),
             SaveError::Verification(reason) => {
                 let own = session.located(std::slice::from_ref(reason));
                 let own = own.iter().map(|own| match &own.at {
@@ -134,12 +134,82 @@ pub fn say(text: &str) {
     let _ = std::io::stdout().lock().write_all(text.as_bytes());
 }
 
+/// `run`의 결과에서 바뀐 문단과 다시 쓴 것을 여기까지만 적는다. `--full`이면 모두다.
+pub const MOST_CHANGED: usize = 50;
+pub const MOST_REWRITTEN: usize = 20;
+
+/// `value`의 목록 `name`을 `most`개까지 자르고, 잘랐으면 모두 몇인지 `이름_total`에 적는다.
+pub fn shorten(value: &mut Value, name: &str, most: usize) {
+    let Some(list) = value[name].as_array_mut().filter(|list| list.len() > most) else {
+        return;
+    };
+    let total = list.len();
+    list.truncate(most);
+    value[format!("{name}_total")] = json!(total);
+}
+
+/// `clap`의 오류를 우리말로. 영어 문장이 아니라 오류의 갈래와 거기 딸린 이름을 본다.
+pub fn wrong_argument<'a>(error: &clap::Error, commands: impl Iterator<Item = &'a str>) -> String {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    let list = |kind| match error.get(kind) {
+        Some(ContextValue::String(own)) => vec![own.clone()],
+        Some(ContextValue::Strings(own)) => own.clone(),
+        _ => vec![],
+    };
+    let quoted = |own: Vec<String>| own.iter().map(|own| format!("`{own}`")).collect::<Vec<_>>().join(", ");
+    let name = quoted(list(ContextKind::InvalidArg));
+    let value = list(ContextKind::InvalidValue).join(" ");
+    match error.kind() {
+        ErrorKind::InvalidValue if value.is_empty() => format!("{name}에 값을 적지 않았다"),
+        ErrorKind::InvalidValue => {
+            let known = quoted(list(ContextKind::ValidValue));
+            format!("{name}에 `{value}`는 쓸 수 없다. 쓸 수 있는 것: {known}")
+        }
+        ErrorKind::ValueValidation => {
+            let reason = std::error::Error::source(error).map(ToString::to_string);
+            format!("{name}에 `{value}`는 쓸 수 없다. {}", reason.unwrap_or_default())
+        }
+        ErrorKind::UnknownArgument => {
+            let near = quoted(list(ContextKind::SuggestedArg));
+            let near = if near.is_empty() {
+                near
+            } else {
+                format!(". 비슷한 것: {near}")
+            };
+            format!("{name}은 받지 않는 인자다{near}")
+        }
+        ErrorKind::InvalidSubcommand => format!(
+            "{}라는 명령은 없다. 있는 명령: {}",
+            quoted(list(ContextKind::InvalidSubcommand)),
+            commands.collect::<Vec<_>>().join(", ")
+        ),
+        ErrorKind::MissingRequiredArgument => format!("꼭 있어야 하는 인자가 빠졌다: {name}"),
+        ErrorKind::ArgumentConflict => match quoted(list(ContextKind::PriorArg)) {
+            prior if prior == name || prior.is_empty() => format!("{name}은 한 번만 적는다"),
+            prior => {
+                let is_new = [&name, &prior].iter().any(|own| own.contains("--new"));
+                let hint = if is_new {
+                    ". 새 문서는 --new와 함께 --out으로 만들 파일을 적는다"
+                } else {
+                    ""
+                };
+                format!("{name}은 {prior}와 함께 쓰지 못한다{hint}")
+            }
+        },
+        _ => {
+            let told = error.to_string();
+            let told = told.split("\n\nFor more information").next().unwrap_or_default();
+            told.trim().to_owned()
+        }
+    }
+}
+
 /// 앞의 `most`개와, 나머지가 몇인지
 pub fn first(mut all: Vec<Affected>, most: usize) -> Vec<Affected> {
     let rest = all.len().saturating_sub(most);
     all.truncate(most);
     if rest > 0 {
-        let what = format!("그 밖에 {rest}곳");
+        let what = format!("그 밖에 {rest}곳. 모두 보려면 --full을 붙인다");
         all.push(Affected { at: None, what });
     }
     all

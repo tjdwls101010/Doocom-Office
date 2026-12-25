@@ -278,9 +278,13 @@ fn 값_하나가_달라도_무엇이_달라졌는지_말한다() {
                 .push(paragraph("", vec![]))
         }),
         (third_ctrl, "빠진 컨트롤 Equation", |own| first(own).remove(4..5)),
-        ("구역 1 문단 1 안의 2번째 글 문단 1", "글", |own| {
-            Arc::make_mut(&mut at(own, ControlKind::Table).lists[1].paragraphs[0]).insert_text(0, "가", None);
-        }),
+        (
+            "구역 1 문단 1의 3번째 글자 안의 2번째 글 문단 1",
+            "글",
+            |own| {
+                Arc::make_mut(&mut at(own, ControlKind::Table).lists[1].paragraphs[0]).insert_text(0, "가", None);
+            },
+        ),
     ];
     for (place, what, change) in cases {
         for converted in [false, true] {
@@ -393,7 +397,11 @@ fn 자리와_무엇이_모두_맞는_보고만_까닭이_된다() {
     assert!(is_told("구역 1 문단 2", "개체의 내용", object));
     assert!(!is_told("구역 1 문단 2", "표의 틀", object));
     assert!(!is_told("구역 1 문단 21", "개체의 내용", object));
-    assert!(!is_told("구역 1 문단 2 안의 1번째 글 문단 1", "개체의 내용", object));
+    assert!(!is_told(
+        "구역 1 문단 2의 1번째 글자 안의 1번째 글 문단 1",
+        "개체의 내용",
+        object
+    ));
     let setup = "구역 1 문단 1: 담지 못한 구역 설정";
     assert!(is_told("구역 1", "구역 설정", setup));
     assert!(!is_told("구역 1", "편집 용지", setup));

@@ -1,7 +1,9 @@
 //! 문서를 텍스트와 Markdown으로 내보낸다. 담지 못하는 것은 무엇을 몇 개 뺐는지 함께 돌려준다.
 
 use crate::{
+    address::Address,
     heads::Heads,
+    report::{Affected, address},
     save_guard::{self, Expect, SaveError},
     session::Session,
 };
@@ -10,6 +12,7 @@ use doocom_model::{
     field::FieldKind,
     object::{Object, ShapeKind},
     paragraph::{Control, ControlKind, Inline, LINE_BREAK, ListRole, NoteKind, Paragraph, Setting, TAB},
+    position::Position,
     protection::Protection,
     shown::{Shown, live, shown},
     style::{CharShape, Heading, ScriptPosition},
@@ -44,6 +47,42 @@ impl Session {
         )
     }
 
+    /// 글이나 Markdown에 담지 못하는 것마다의 주소와 이름. 문서에 나오는 차례다.
+    pub fn left_out(&self, markdown: bool) -> Vec<Affected> {
+        let document = self.document();
+        let mut writer = Writer::new(document, markdown);
+        let paragraphs = document.sections.iter().flat_map(|own| &own.paragraphs);
+        writer.write(paragraphs);
+        let mut left = writer.left;
+        let mut out = vec![];
+        let mut tell = |own: *const (), at: &dyn Fn() -> String| {
+            while let Some(index) = left.iter().position(|(other, _)| *other == own) {
+                let what = left.remove(index).1.to_owned();
+                out.push(Affected { at: Some(at()), what });
+            }
+        };
+        for (path, own) in document.every_paragraph() {
+            tell(Arc::as_ptr(own).cast(), &|| Address::of(document, &path).to_string());
+            for (offset, control) in own.controls() {
+                let path = path.clone();
+                tell(Arc::as_ptr(control).cast(), &|| {
+                    address(
+                        document,
+                        &Position {
+                            path: path.clone(),
+                            offset,
+                        },
+                    )
+                });
+            }
+        }
+        out.extend(left.into_iter().map(|(_, what)| Affected {
+            at: None,
+            what: what.to_owned(),
+        }));
+        out
+    }
+
     /// 글을 파일로. 담지 못하는 것이 있으면 `allow_loss`가 아닌 한 만들지 않고 무엇이 빠지는지 알린다. 뺀 것을 돌려준다. 암호 문서의 글에도 암호가 걸리지 않는다.
     pub fn export_text(
         &self,
@@ -73,35 +112,17 @@ pub fn export<'d>(
     paragraphs: impl Iterator<Item = &'d Arc<Paragraph>>,
     markdown: bool,
 ) -> TextExport {
-    let mut writer = Writer {
-        document,
-        heads: Heads::of(document),
-        markdown,
-        notes: vec![],
-        left_out: BTreeMap::new(),
-    };
-    let mut blocks = vec![];
-    paragraphs.for_each(|own| writer.paragraph(own, &mut blocks));
-    let mut at = 0;
-    // 주석 안에 표가 있을 수 있어, 적는 동안에도 늘어난다.
-    let mut notes = vec![];
-    while at < writer.notes.len() {
-        let own = writer.notes[at].clone();
-        at += 1;
-        let mut inside = vec![];
-        let lists = own.lists.iter().flat_map(|list| &list.paragraphs);
-        lists.for_each(|own| writer.paragraph(own, &mut inside));
-        let text = joined(&inside, markdown);
-        notes.push(match markdown {
-            true => format!("[^{at}]: {}", text.trim().replace('\n', "\n    ")),
-            false => format!("{at}) {}", text.trim()),
-        });
-    }
-    blocks.extend(notes.into_iter().map(|text| Block { text, item: false }));
-    let left_out = writer.left_out.iter().map(|(name, count)| format!("{name} {count}개"));
+    let mut writer = Writer::new(document, markdown);
+    let text = writer.write(paragraphs);
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    writer
+        .left
+        .iter()
+        .for_each(|(_, name)| *counts.entry(name).or_default() += 1);
+    let left_out = counts.iter().map(|(name, count)| format!("{name} {count}개"));
     TextExport {
         left_out: left_out.collect(),
-        text: joined(&blocks, markdown),
+        text,
     }
 }
 
@@ -137,12 +158,45 @@ struct Writer<'d> {
     heads: Heads,
     markdown: bool,
     notes: Vec<Arc<Control>>,
-    left_out: BTreeMap<&'static str, usize>,
+    /// 담지 못해 뺀 것마다, 그 컨트롤이나 문단이 놓인 메모리와 이름. 자리는 문서와 견주어 찾는다.
+    left: Vec<(*const (), &'static str)>,
 }
 
-impl Writer<'_> {
-    fn leave(&mut self, name: &'static str) {
-        *self.left_out.entry(name).or_default() += 1;
+impl<'d> Writer<'d> {
+    fn new(document: &'d Document, markdown: bool) -> Self {
+        Writer {
+            document,
+            heads: Heads::of(document),
+            markdown,
+            notes: vec![],
+            left: vec![],
+        }
+    }
+
+    fn write<'p>(&mut self, paragraphs: impl Iterator<Item = &'p Arc<Paragraph>>) -> String {
+        let mut blocks = vec![];
+        paragraphs.for_each(|own| self.paragraph(own, &mut blocks));
+        let mut at = 0;
+        // 주석 안에 표가 있을 수 있어, 적는 동안에도 늘어난다.
+        let mut notes = vec![];
+        while at < self.notes.len() {
+            let own = self.notes[at].clone();
+            at += 1;
+            let mut inside = vec![];
+            let lists = own.lists.iter().flat_map(|list| &list.paragraphs);
+            lists.for_each(|own| self.paragraph(own, &mut inside));
+            let text = joined(&inside, self.markdown);
+            notes.push(match self.markdown {
+                true => format!("[^{at}]: {}", text.trim().replace('\n', "\n    ")),
+                false => format!("{at}) {}", text.trim()),
+            });
+        }
+        blocks.extend(notes.into_iter().map(|text| Block { text, item: false }));
+        joined(&blocks, self.markdown)
+    }
+
+    fn leave<T>(&mut self, own: &T, name: &'static str) {
+        self.left.push((std::ptr::from_ref(own).cast(), name));
     }
 
     fn paragraph(&mut self, own: &Arc<Paragraph>, out: &mut Vec<Block>) {
@@ -186,7 +240,7 @@ impl Writer<'_> {
     fn inline(&mut self, own: &Paragraph, after: &mut Vec<Block>, plain: bool) -> String {
         let mut out = String::new();
         if shown(own, false).contains(&Shown::Deleted) {
-            self.leave("변경 추적으로 지운 글");
+            self.leave(own, "변경 추적으로 지운 글");
         }
         let own = &*live(own);
         let mut inlines = own.inlines().iter();
@@ -224,6 +278,7 @@ impl Writer<'_> {
     }
 
     fn control(&mut self, own: &Arc<Control>, out: &mut String, after: &mut Vec<Block>) {
+        let control = own;
         let captions = own.lists.iter().filter(|list| list.role == ListRole::Caption);
         let captions: Vec<_> = captions.flat_map(|list| &list.paragraphs).cloned().collect();
         match (&own.setting, own.kind) {
@@ -254,13 +309,14 @@ impl Writer<'_> {
                     out.push_str(&if self.markdown { format!("`{script}`") } else { script });
                 }
             }
-            (_, ControlKind::HeaderFooter) => self.leave("머리말·꼬리말"),
+            (_, ControlKind::HeaderFooter) => self.leave(&**own, "머리말·꼬리말"),
             (_, ControlKind::Shape) => {
-                self.leave(match own.object.as_deref() {
+                let name = match own.object.as_deref() {
                     Some(Object::Shape(shape)) if matches!(shape.kind, ShapeKind::Picture(_)) => "그림",
                     Some(Object::Shape(shape)) if shape.text.is_some() => "글상자의 틀",
                     _ => "도형",
-                });
+                };
+                self.leave(&**own, name);
                 let boxes = own.lists.iter().filter(|list| list.role == ListRole::TextBox);
                 let boxes: Vec<_> = boxes.flat_map(|list| &list.paragraphs).cloned().collect();
                 boxes.iter().for_each(|own| self.paragraph(own, after));
@@ -271,9 +327,9 @@ impl Writer<'_> {
             },
             (Some(Setting::Overlap(own)), _) if self.markdown => out.push_str(&escaped(&own.text)),
             (Some(Setting::Overlap(own)), _) => out.push_str(&own.text),
-            (Some(Setting::Field(own)), _) if own.kind == FieldKind::Memo => self.leave("메모"),
-            (_, ControlKind::HiddenComment) => self.leave("숨은 설명"),
-            (_, ControlKind::Form | ControlKind::Other) => self.leave("양식 개체와 알 수 없는 개체"),
+            (Some(Setting::Field(own)), _) if own.kind == FieldKind::Memo => self.leave(&**control, "메모"),
+            (_, ControlKind::HiddenComment) => self.leave(&**own, "숨은 설명"),
+            (_, ControlKind::Form | ControlKind::Other) => self.leave(&**own, "양식 개체와 알 수 없는 개체"),
             _ => {}
         }
         captions.iter().for_each(|own| self.paragraph(own, after));
@@ -285,7 +341,7 @@ impl Writer<'_> {
         let (rows, columns) = (usize::from(table.rows), usize::from(table.columns));
         let kept = rows.min(MOST_CELLS / columns.max(1));
         if kept < rows {
-            self.leave("너무 큰 표의 뒷줄");
+            self.leave(own, "너무 큰 표의 뒷줄");
         }
         let mut grid = vec![vec![String::new(); columns]; kept];
         for (cell, list) in table.cells.iter().zip(&own.lists) {

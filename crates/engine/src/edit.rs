@@ -59,11 +59,25 @@ impl Draft {
 
     /// 컨트롤 하나의 설정을 바꾼다. 안의 글과 목록의 차례는 바꾸지 않는다.
     pub fn edit_control(&mut self, at: &Position, change: impl FnOnce(&mut Control)) {
+        let mut before = 0;
         self.format(&at.path, |paragraph| {
             if let Some(control) = paragraph.control_mut(at.offset) {
+                before = control.lists.len();
                 change(control);
             }
         });
+        self.tell_new_lists(at, |list| list >= before);
+    }
+
+    /// `is_new`인 목록이 있으면 그렇다고 남긴다.
+    fn tell_new_lists(&mut self, at: &Position, is_new: impl Fn(usize) -> bool) {
+        let lists = self.control(at).map_or(&[][..], |own| &own.lists);
+        let lists = lists.iter().enumerate().filter(|(list, _)| is_new(*list));
+        let lists: Vec<_> = lists.map(|(list, own)| (list, own.paragraphs.len())).collect();
+        if !lists.is_empty() {
+            let owner = at.clone();
+            self.steps.push(Step::NewLists { owner, lists });
+        }
     }
 
     /// 표의 줄과 칸을 고친다. 실패하면 표는 그대로다.
@@ -87,10 +101,16 @@ impl Draft {
         let paragraph = Arc::make_mut(&mut list[at.path.index()]);
         if let Some(control) = paragraph.control_mut(at.offset) {
             let places = change(control);
+            let known = |list: usize| {
+                let mut places = places.iter();
+                places.any(|own| matches!(own, ListPlace::At { list: own, .. } | ListPlace::End { list: own, .. } if *own == list))
+            };
+            let known: Vec<bool> = (0..control.lists.len()).map(known).collect();
             self.steps.push(Step::Lists {
                 owner: at.clone(),
                 places,
             });
+            self.tell_new_lists(at, |list| !known[list]);
         }
     }
 

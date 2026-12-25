@@ -3,7 +3,7 @@
 //! 연 시점의 주소가 연 문서를 기준으로 하듯, 이름으로 쓴 주소는 그것을 만든 바로 뒤의 문서를 기준으로 한다. 그래서 그 문서를 이름과 함께 들고 있다가, 이름을 쓰는 명령에게 연 시점의 문서 대신 준다.
 
 use crate::{
-    address::{Address, ObjectAddress},
+    address::{Address, CellRange, ObjectAddress},
     edit::Draft,
     registry::{CommandError, CommandInfo, Context},
     session::{apply, changed},
@@ -14,6 +14,7 @@ use doocom_model::{
     position::{ParagraphPath, Position},
     step::{Moved, Side, Step, map_object_through, map_through},
 };
+use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -30,6 +31,18 @@ pub struct Naming<'a> {
     /// 명령마다 만든 걸음의 범위
     done: Vec<Range<usize>>,
     made: Vec<Made>,
+    pub merged_cells: Vec<MergedCell>,
+}
+
+/// 합친 칸에 가려진 자리로 부른 칸. 부른 이가 다른 칸이라고 여겼을 수 있어 어느 칸을 썼는지 알린다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MergedCell {
+    /// 몇 번째(1부터) 명령인가
+    pub op: usize,
+    /// 스크립트에 적힌 주소나 칸의 범위
+    pub given: String,
+    /// 실제로 쓴 것
+    pub used: String,
 }
 
 /// 이름이 붙은 것 하나
@@ -68,6 +81,7 @@ impl<'a> Naming<'a> {
             original,
             done: vec![],
             made: vec![],
+            merged_cells: vec![],
         }
     }
 
@@ -87,6 +101,7 @@ impl<'a> Naming<'a> {
         let before = name.is_some().then(|| draft.document.clone());
         let fields = address_fields(command);
         let base = self.latest(&fields, &with)?;
+        let merged = self.covered(&fields, &with);
         let removes = with["remove"] == true;
         let caret = match base {
             None => apply(command, draft, (self.original, &self.done, caret), with)?,
@@ -107,7 +122,7 @@ impl<'a> Naming<'a> {
         if let (Some(name), Some(before)) = (name, before) {
             let things = made_by(command, &before, draft, start, (&caret, removes)).ok_or_else(|| {
                 CommandError::Refused(format!(
-                    "주소로 가리킬 만든 것이 없어 이름 `{name}`을 붙이지 못한다. `as`는 글, 표, 그림, 도형, 각주, 머리말을 넣는 명령과 쪽, 단, 구역을 나누는 명령에 쓴다"
+                    "주소로 가리킬 만든 것이 없어 이름 `{name}`을 붙이지 못한다. `as`는 글, 표, 그림, 도형, 각주, 머리말, 표의 줄과 칸을 넣는 명령과 칸, 쪽, 단, 구역을 나누는 명령에 쓴다"
                 ))
             })?;
             self.made.push(Made {
@@ -119,7 +134,56 @@ impl<'a> Naming<'a> {
             });
         }
         self.done.push(start..draft.steps.len());
+        self.merged_cells.extend(merged);
         Ok(caret)
+    }
+
+    /// 인자의 주소와 칸의 범위 가운데 합친 칸에 가려진 자리를 부른 것. 틀린 주소는 명령이 까닭을 말한다.
+    fn covered(&self, fields: &[(String, Kind)], with: &Value) -> Vec<MergedCell> {
+        let mut out = vec![];
+        let mut tell = |given: &str, used: String| {
+            out.push(MergedCell {
+                op: self.done.len() + 1,
+                given: given.to_owned(),
+                used,
+            });
+        };
+        for (field, kind) in fields {
+            let Some(given) = with[field].as_str() else { continue };
+            // 이름에서 시작한 주소는 이름에서 시작한 것으로 답해야 그대로 다시 쓸 수 있다.
+            let (document, address, name) = match given.starts_with(MARK) {
+                false => (self.original, Ok(given.to_owned()), None),
+                true => {
+                    let Ok(own) = self.parse(given) else { continue };
+                    let made = &self.made[own.made];
+                    let name = match &made.things {
+                        Things::Object(object) => Some((object.to_string(), format!("{MARK}{}", made.name))),
+                        Things::Paragraphs(_) => None,
+                    };
+                    (&made.document, made.address(own.rest, *kind), name)
+                }
+            };
+            let Ok(address) = address else { continue };
+            let place = address.split('@').next().unwrap_or(&address);
+            let used = match kind {
+                Kind::Paragraph => place.parse::<Address>().ok().and_then(|own| {
+                    let path = own.resolve(document).ok()?;
+                    Some(Address::of(document, &path).to_string())
+                }),
+                Kind::Object => ObjectAddress::try_from(place.to_owned()).ok().and_then(|own| {
+                    let at = own.resolve(document).ok()?;
+                    if let Some((given, used)) = widened(document, &at, &with["cells"]) {
+                        tell(&given, used);
+                    }
+                    Some(ObjectAddress::of(document, &at)?.to_string())
+                }),
+            };
+            if let Some(used) = used.filter(|used| used != place) {
+                let rest = name.and_then(|(object, name)| Some(name + used.strip_prefix(&object)?));
+                tell(given.split('@').next().unwrap_or(given), rest.unwrap_or(used));
+            }
+        }
+        out
     }
 
     /// 이름마다 만든 것의 지금 주소. 문단이 여럿이면 첫 문단이고, 그 뒤에 지워졌으면 `None`이다.
@@ -315,6 +379,25 @@ impl Made {
     }
 }
 
+/// `cells`가 부른 칸들과 실제로 쓰는 칸들. 부른 범위에서 시작하는 칸뿐이면 없다.
+fn widened(document: &Document, table: &Position, cells: &Value) -> Option<(String, String)> {
+    let given = CellRange::try_from(cells.as_str()?.to_owned()).ok()?;
+    let paragraph = document.paragraph(&table.path)?;
+    let (_, control) = paragraph.controls().find(|(at, _)| *at == table.offset)?;
+    let own = control.table.as_deref()?;
+    let cell = |(row, column): (usize, usize)| own.cell_at(row.try_into().ok()?, column.try_into().ok()?);
+    let block = own.block_of(cell(given.first)?, cell(given.last)?)?;
+    let is_given = |list: usize| {
+        let own = &own.cells[list];
+        given.holds(own.row.into(), own.column.into())
+    };
+    let used = CellRange {
+        first: (block.top.into(), block.left.into()),
+        last: (usize::from(block.bottom) - 1, usize::from(block.right) - 1),
+    };
+    (!own.cells_in(block).all(is_given)).then(|| (given.into(), used.into()))
+}
+
 /// 주소를 받는 인자들. 글에 든 `$`를 이름으로 잘못 보지 않도록 명령의 스키마에서 찾는다.
 fn address_fields(command: &CommandInfo) -> Vec<(String, Kind)> {
     fn kind(own: &Value) -> Option<Kind> {
@@ -357,6 +440,11 @@ fn made_by(
         // 나눈 뒤의 커서는 새 쪽, 단, 구역의 처음에 선다.
         "page.break" | "column.break" | "section.split" => {
             (!removes).then(|| Things::Paragraphs(vec![Address::of(after, &caret.path)]))
+        }
+        // 새 줄과 칸은 여럿이라 표로 부른다. 이름은 만든 바로 뒤의 문서를 기준으로 하므로, 끼운 뒤의 행과 열로 새 칸을 가리킨다.
+        "table.insert_rows" | "table.insert_columns" | "cell.split" => {
+            let (owner, _) = caret.path.owner()?;
+            ObjectAddress::of(after, &owner).map(Things::Object)
         }
         // 있던 머리말의 글을 바꿨으면 새 개체는 없지만, 커서는 그 머리말 안에 선다.
         "page.header" | "page.footer" => {

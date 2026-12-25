@@ -805,3 +805,44 @@ fn 커서가_있는_필드를_빨리_찾아도_모두_훑은_것과_같다() {
     }
     assert!(found > 20, "{found}");
 }
+
+/// 안내문은 빨갛고 기울인 자기 모양을 갖고 파일에 적힌다. 한글이 채운 글은 누름틀이 시작하는 표시의 모양, 곧 둘레 본문의 모양이다. 참고 hwpx에서 채워진(`dirty="1"`) 누름틀 317개 가운데 299개가 그렇고, 안내문이 보이는 14개는 모두 시작 표시와 다른 모양이다.
+#[test]
+fn 채운_글은_안내문이_아니라_둘레_본문의_모양이다() {
+    const RUN: &str = r#"</hp:run><hp:run charPrIDRef="1">"#;
+    let back = RUN.replace('1', "0");
+    let begin = "</hp:fieldBegin></hp:ctrl>";
+    let end = r#"<hp:ctrl><hp:fieldEnd beginIDRef="11""#;
+    let body = FIELDS.0.replacen(begin, &format!("{begin}{RUN}"), 1);
+    let body = body.replacen(end, &format!("{back}{end}"), 1);
+    // `workshop`의 1번 글자 모양은 14pt에 진하게다.
+    for text in ["홍길동", "홍길동\n성춘향"] {
+        let mut session = Session::from_bytes(&workshop_bytes(&[&body, FIELDS.1]), fonts()).unwrap();
+        let own = paragraph(&session, 7);
+        let begin = own.controls().next().unwrap().0;
+        let (outside, guide) = (own.shape_at(begin), own.shape_at(begin + 1));
+        assert_ne!(outside, guide, "안내문만 다른 모양이다");
+        run(
+            &mut session,
+            "field.fill",
+            json!({ "field": { "name": "성명" }, "text": text }),
+        );
+        let own = paragraph(&session, 7);
+        assert!((begin + 1..begin + 4).all(|at| own.shape_at(at) == outside), "{text}");
+        // 이미 채운 글을 바꾸면 있던 글의 모양을 따른다.
+        let at = format!("s1/p8@{}", begin + 1);
+        let to = format!("s1/p8@{}", begin + 4);
+        run(
+            &mut session,
+            "char.format",
+            json!({ "from": at, "to": to, "set": { "italic": true } }),
+        );
+        let shaped = paragraph(&session, 7).shape_at(begin + 1);
+        run(
+            &mut session,
+            "field.fill",
+            json!({ "field": { "name": "성명" }, "text": "임꺽정" }),
+        );
+        assert_eq!(paragraph(&session, 7).shape_at(begin + 1), shaped);
+    }
+}

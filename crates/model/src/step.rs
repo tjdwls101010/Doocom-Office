@@ -27,6 +27,11 @@ pub enum Step {
     Format { path: ParagraphPath },
     /// 컨트롤 하나의 목록들을 다시 놓았다. 표에 줄을 끼우거나 칸을 합치면 칸의 순번이 달라진다.
     Lists { owner: Position, places: Vec<ListPlace> },
+    /// 있던 컨트롤에 새 목록이 생겼다. 표에 끼운 칸이나 새 캡션이다. 목록마다의 순번과 문단 수이고, 있던 자리는 바뀌지 않는다.
+    NewLists {
+        owner: Position,
+        lists: Vec<(usize, usize)>,
+    },
     /// 본문의 이 문단부터를 새 구역으로 떼어 냈다.
     SplitSection { path: ParagraphPath },
     /// 다음 구역의 문단들을 이 구역의 끝에 이었다. `path`는 이은 문단이 처음 놓인 자리다.
@@ -76,7 +81,7 @@ impl Step {
             | Step::Format { path }
             | Step::SplitSection { path }
             | Step::JoinSection { path } => path,
-            Step::Lists { owner, .. } => &owner.path,
+            Step::Lists { owner, .. } | Step::NewLists { owner, .. } => &owner.path,
         }
     }
 
@@ -178,9 +183,11 @@ impl Step {
                 Ordering::Less => to(index, offset),
                 _ => to(index + count, offset),
             },
-            Step::Format { .. } | Step::Lists { .. } | Step::SplitSection { .. } | Step::JoinSection { .. } => {
-                to(index, offset)
-            }
+            Step::Format { .. }
+            | Step::Lists { .. }
+            | Step::NewLists { .. }
+            | Step::SplitSection { .. }
+            | Step::JoinSection { .. } => to(index, offset),
         }
     }
 }

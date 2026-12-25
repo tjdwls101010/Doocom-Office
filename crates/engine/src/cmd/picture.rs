@@ -60,6 +60,11 @@ impl Command for Insert {
     const DESCRIPTION: &'static str =
         "PNG, JPEG, GIF, BMP 그림을 글자처럼 취급하는 개체로 넣는다. 그림은 문서 안에 저장된다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p2", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "width": "30mm"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "그림 파일이 없으면 실패하고, 어디에서 찾았는지 말한다. 상대 경로는 스크립트 파일이 있는 폴더가 기준이다.",
+        "PNG, JPEG, GIF, BMP가 아니면 실패한다.",
+        "`file`과 `data`를 함께 적거나 둘 다 적지 않으면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.resolve(&self.at, Side::After, |length| length)?;
@@ -74,7 +79,7 @@ impl Command for Insert {
             })?,
             (None, Some(data)) => STANDARD
                 .decode(data)
-                .map_err(|error| CommandError::BadParams(format!("`data`가 base64가 아니다: {error}")))?,
+                .map_err(|_| CommandError::BadParams("`data`가 base64가 아니다".into()))?,
             _ => {
                 return Err(CommandError::BadParams(
                     "`file`과 `data` 가운데 하나만 적어야 한다".into(),
@@ -267,6 +272,10 @@ impl Command for CropPicture {
     const DESCRIPTION: &'static str =
         "그림의 네 변에서 보이지 않게 할 길이를 정한다. 그림 자체는 줄지 않아, 나중에 되살릴 수 있다.";
     const EXAMPLE: &'static str = r#"{"object": "s1/p5/o1", "left": "5pt", "top": "2pt"}"#;
+    const FAILURES: &'static [&'static str] = &[
+        "잘라 낼 길이가 그림을 벗어나거나 음수면 실패하고, 그림의 원래 크기를 말한다.",
+        "그림이 아니면 실패한다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.object(&self.object)?;
@@ -369,6 +378,7 @@ impl Command for Format {
     const DESCRIPTION: &'static str = "그림의 밝기, 대비, 불투명도, 효과를 바꾼다. 그림 자체는 바뀌지 않는다.";
     const EXAMPLE: &'static str =
         r#"{"object": "s1/p5/o1", "set": {"brightness": 10, "opacity": 50, "effect": "grayscale"}}"#;
+    const FAILURES: &'static [&'static str] = &["그림이 아니면 실패한다. 도형의 모양은 `shape.format`으로 바꾼다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.object(&self.object)?;

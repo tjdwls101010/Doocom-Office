@@ -1,6 +1,6 @@
 //! 문단, 표의 칸, 개체를 주소와 함께 적는다.
 
-use super::{View, addressable_text, cut, laid_out::Whereabouts, length, scope::Found, word};
+use super::{Part, View, addressable_text, cut, laid_out::Whereabouts, length, scope::Found, word};
 use crate::{
     address::{Address, ObjectAddress},
     fields::FieldEntry,
@@ -11,18 +11,19 @@ use doocom_model::{
     document::Document,
     frame::Extent,
     object::Object,
-    paragraph::{Control, ControlKind, ListRole, Paragraph},
+    paragraph::{Control, ControlKind, ListRole, OBJECT, Paragraph},
     position::{ParagraphPath, Position},
     style::StyleKind,
 };
 use serde_json::{Map, Value, json};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 /// 칸이나 글상자의 글을 여기까지만 보여 준다. 나머지는 `--at`으로 읽는다.
 const LONGEST: usize = 300;
 
 pub struct Looking<'a> {
     pub document: &'a Document,
+    pub part: Part,
     pub places: Whereabouts,
     pub within: Found,
     pub view: &'a View,
@@ -37,22 +38,58 @@ impl Looking<'_> {
         self.view.has_words(&paragraph.plain_text())
     }
 
-    pub fn text(&self) -> Result<Value, CommandError> {
-        let shown = self.paragraphs().filter(|(path, own)| {
+    fn chosen_paragraphs(&self) -> impl Iterator<Item = (ParagraphPath, &Arc<Paragraph>)> {
+        self.paragraphs().filter(|(path, own)| {
             self.within.holds(path) && self.has_words(own) && self.view.shows(self.places.of_paragraph(path))
-        });
+        })
+    }
+
+    /// 볼 범위에 든 문단들에서 이번에 보일 것과, 모두의 수와, 이어 읽을 곳
+    #[allow(clippy::type_complexity)]
+    pub fn shown_paragraphs(
+        &self,
+    ) -> Result<(Vec<(ParagraphPath, &Arc<Paragraph>)>, usize, Option<String>), CommandError> {
+        cut(
+            self.chosen_paragraphs().collect(),
+            |(path, _)| Address::of(self.document, path).to_string(),
+            self.view,
+            self.part,
+        )
+    }
+
+    pub fn text(&self) -> Result<Value, CommandError> {
+        let found: Vec<&Arc<Paragraph>> = match self.view.query {
+            Some(_) => self.chosen_paragraphs().map(|(_, own)| own).collect(),
+            None => vec![],
+        };
+        let (shown, total, next) = self.shown_paragraphs()?;
         let address = |path: &ParagraphPath| Address::of(self.document, path);
-        let (shown, total, next) = cut(shown.collect(), |(path, _)| address(path).to_string(), self.view, 100)?;
         let shown = shown.into_iter().map(|(path, own)| {
             let style = self.document.styles.named.get(own.style.0 as usize);
-            json!({
+            let mut out = json!({
                 "at": address(&path),
                 "page": self.places.of_paragraph(&path).first(),
                 "style": style.map(|own| &own.name),
                 "text": addressable_text(own),
-            })
+            });
+            if let Some(query) = &self.view.query {
+                let at = |offset| {
+                    let path = path.clone();
+                    Address::at(self.document, &Position { path, offset })
+                };
+                let places = places_of(own, query).into_iter();
+                out["matches"] = places
+                    .map(|own| json!({ "from": at(own.start), "to": at(own.end) }))
+                    .collect();
+            }
+            out
         });
-        Ok(json!({ "total": total, "next": next, "paragraphs": shown.collect::<Vec<_>>() }))
+        let mut out = json!({ "total": total, "next": next });
+        if let Some(query) = &self.view.query {
+            out["matches"] = json!(found.iter().map(|own| places_of(own, query).len()).sum::<usize>());
+        }
+        out["paragraphs"] = shown.collect();
+        Ok(out)
     }
 
     pub fn outline(&self, headings: Vec<Heading>) -> Result<Value, CommandError> {
@@ -64,7 +101,7 @@ impl Looking<'_> {
             let shown = self.within.holds(&path) && self.view.has_words(&own.text) && self.view.shows(pages);
             shown.then_some(own)
         });
-        let (shown, total, next) = cut(shown.collect(), |own| own.at.to_string(), self.view, 100)?;
+        let (shown, total, next) = cut(shown.collect(), |own| own.at.to_string(), self.view, self.part)?;
         let mut out = json!({ "total": total, "next": next, "headings": shown });
         if empty {
             out["note"] = json!(
@@ -96,7 +133,12 @@ impl Looking<'_> {
             }
         }
         let address = |path: &ParagraphPath| Address::of(self.document, path);
-        let (cells, total, next) = cut(cells, |(_, _, _, first)| address(first).to_string(), self.view, 300)?;
+        let (cells, total, next) = cut(
+            cells,
+            |(_, _, _, first)| address(first).to_string(),
+            self.view,
+            self.part,
+        )?;
         let mut tables: Vec<(Position, Map<String, Value>, Vec<Value>)> = vec![];
         for (owner, control, list, first) in cells {
             if tables.last().is_none_or(|(last, _, _)| *last != owner) {
@@ -156,7 +198,7 @@ impl Looking<'_> {
                 own.filter(|(_, at, _)| self.within.holds_object(at) && self.view.shows(self.places.of_object(at))),
             );
         }
-        let (found, total, next) = cut(found, |(address, _, _)| address.to_string(), self.view, 100)?;
+        let (found, total, next) = cut(found, |(address, _, _)| address.to_string(), self.view, self.part)?;
         let found = found.into_iter().map(|(address, at, control)| {
             let frame = control.frame.as_deref();
             let size = |own: Option<Extent>| match own {
@@ -192,9 +234,9 @@ impl Looking<'_> {
     pub fn fields(&self) -> Result<Value, CommandError> {
         let every = crate::fields::every(self.document).into_iter().map(|own| {
             let path = own.place.start().path;
-            (path, own.entry(self.document))
+            (path, own.entry(self.document), own.around(self.document))
         });
-        let shown = every.filter(|(path, own)| {
+        let shown = every.filter(|(path, own, _)| {
             let words = [
                 Some(&own.name),
                 Some(&own.text),
@@ -207,10 +249,14 @@ impl Looking<'_> {
                 && words.into_iter().flatten().any(|own| self.view.has_words(own))
         });
         // 한 칸에 필드가 여럿이면 주소가 같을 수 있어 순번까지 붙인다.
-        let key = |(_, own): &(ParagraphPath, FieldEntry)| format!("{}#{}", own.at, own.number);
-        let (shown, total, next) = cut(shown.collect(), key, self.view, 100)?;
-        let shown = shown.into_iter().map(|(path, own)| {
+        let key =
+            |(_, own, _): &(ParagraphPath, FieldEntry, Option<(String, String)>)| format!("{}#{}", own.at, own.number);
+        let (shown, total, next) = cut(shown.collect(), key, self.view, self.part)?;
+        let shown = shown.into_iter().map(|(path, own, around)| {
             let mut out = json!(own);
+            if let Some((before, after)) = around {
+                (out["before"], out["after"]) = (json!(before), json!(after));
+            }
             out["page"] = json!(self.places.of_paragraph(&path).first());
             out
         });
@@ -224,7 +270,12 @@ impl Looking<'_> {
         }
         let named = self.document.styles.named.iter().enumerate();
         let named = named.filter(|(_, own)| self.view.has_words(&own.name));
-        let (named, total, next) = cut(named.collect(), |(index, _)| (index + 1).to_string(), self.view, 100)?;
+        let (named, total, next) = cut(
+            named.collect(),
+            |(index, _)| (index + 1).to_string(),
+            self.view,
+            self.part,
+        )?;
         let named = named.into_iter().map(|(index, own)| {
             let shape = self.document.styles.char_shape(own.char_shape);
             let is_paragraph = own.kind == StyleKind::Paragraph;
@@ -240,8 +291,26 @@ impl Looking<'_> {
     }
 }
 
+/// 문단에서 `query`가 나오는 자리들. 겹치지 않게 앞에서부터다. 보이지 않는 것이 낀 말도 찾는 것은 `has_words`와 같다.
+fn places_of(own: &Paragraph, query: &str) -> Vec<Range<usize>> {
+    let letters: Vec<usize> = (0..own.len()).filter(|at| own.units()[*at] != OBJECT).collect();
+    let text: Vec<u16> = letters.iter().map(|at| own.units()[*at]).collect();
+    let wanted: Vec<u16> = query.encode_utf16().collect();
+    let mut out = vec![];
+    let mut from = 0;
+    while !wanted.is_empty() && from + wanted.len() <= text.len() {
+        if text[from..].starts_with(&wanted) {
+            out.push(letters[from]..letters[from + wanted.len() - 1] + 1);
+            from += wanted.len();
+        } else {
+            from += 1;
+        }
+    }
+    out
+}
+
 /// 문단들의 글을 줄바꿈으로 이어 적는다. 길면 자르고, 잘랐다고 적는다.
-fn say_text(out: &mut Value, name: &str, paragraphs: &[Arc<Paragraph>]) {
+pub fn say_text(out: &mut Value, name: &str, paragraphs: &[Arc<Paragraph>]) {
     let whole: Vec<String> = paragraphs.iter().map(|own| addressable_text(own)).collect();
     let whole = whole.join("\n");
     let end = whole.char_indices().nth(LONGEST).map(|(at, _)| at);
