@@ -362,6 +362,36 @@ fn 표의_선이_놓인_자리를_주고_그_선을_끌어_옮긴다() {
         )
         .unwrap_err();
     assert!(error.to_string().contains("1mm"), "{error}");
+    // 여러 칸을 함께 키우면 저마다 그만큼이고, 다음 칸이 모두 내준다. [3500, 1500, 3000]
+    run(
+        &mut session,
+        "table.move_border",
+        json!({ "table": "s1/p4/t1", "axis": "column", "from": 1, "border": 2, "by": "2pt" }),
+    );
+    assert_eq!(widths(&session), [3700, 1700, 2600]);
+    run(
+        &mut session,
+        "table.move_border",
+        json!({ "table": "s1/p4/t1", "axis": "column", "from": 1, "border": 3, "by": "1pt" }),
+    );
+    assert_eq!(widths(&session), [3800, 1800, 2700]);
+    for (params, word) in [
+        (
+            json!({ "table": "s1/p4/t1", "axis": "column", "from": 3, "border": 2, "by": "1pt" }),
+            "from",
+        ),
+        (
+            json!({ "table": "s1/p4/t1", "axis": "column", "border": 3, "by": "500pt" }),
+            "종이보다",
+        ),
+        (
+            json!({ "table": "s1/p4/t1", "axis": "row", "border": 3, "by": "500pt" }),
+            "본문보다",
+        ),
+    ] {
+        let error = session.run("table.move_border", params).unwrap_err();
+        assert!(error.to_string().contains(word), "{error}");
+    }
 }
 
 #[test]

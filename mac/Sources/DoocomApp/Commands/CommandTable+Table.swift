@@ -11,7 +11,7 @@ extension CommandTable {
         Command("table.block.row", "줄 전체 블록", "Select Row", ["행 고르기"], .at(.table, 1), .screen(.selectRows), keys: [.hancom("F8", in: .cells)], needs: [.table]),
         Command("table.properties", "표·셀 속성…", "Table Properties", ["셀 속성", "표 크기", "쪽 경계에서"], icon: .symbol("slider.horizontal.3"), .at(.table, 1), .dialog(.table, engine: [.tableFormat, .tableResize, .cellFormat, .tableResizeRows, .tableResizeColumns, .objectFormat]), keys: [.hancom("P", in: .cells)], needs: [.table]),
         Command("cell.border", "셀 테두리·배경…", "Cell Borders and Shading", ["선 모양", "셀 배경색", "대각선"], icon: .symbol("square.grid.2x2"), .at(.table, 1), .dialog(.cellBorder, engine: [.cellBorder, .cellFormat]), keys: [.hancom("L", in: .cells), .hancom("C", in: .cells)], needs: [.table]),
-        Command("table.insert", "줄·칸 추가하기…", "Insert Rows or Columns", ["행 삽입", "열 삽입"], .at(.table, 2), .dialog(.insertLines, engine: [.tableInsertRows, .tableInsertColumns]), keys: [.hancom("⌥Insert", in: .table)], needs: [.table]),
+        Command("table.insert", "줄·칸 추가하기…", "Insert Rows or Columns", ["행 삽입", "열 삽입"], .at(.table, 2), .dialog(.insertLines, engine: [.tableInsertRows, .tableInsertColumns]), keys: [.hancom("⌥Insert", in: .table), .mac("⌥⌘T")], needs: [.table]),
         add("above", .tableInsertRows, "위에 줄 추가", "Insert Row Above", .rowAbove),
         add("below", .tableInsertRows, "아래에 줄 추가", "Insert Row Below", .rowBelow, [.hancom("⌃↩", in: .table)]),
         add("left", .tableInsertColumns, "왼쪽에 칸 추가", "Insert Column Left", .columnLeft),
@@ -24,9 +24,23 @@ extension CommandTable {
         Command("cell.split", "셀 나누기…", "Split Cells", ["칸 나누기", "분할"], icon: .splitCell, .at(.table, 4), .dialog(.splitCell, engine: [.cellSplit, .cellMerge]), keys: [.hancom("S", in: .cells)], needs: [.table]),
         Command("table.equalize.widths", "셀 너비를 같게", "Distribute Columns", ["칸 너비 같게"], icon: .equalWidths, .at(.table, 4), .engine(EngineCall(.tableEqualizeColumns)), keys: [.hancom("W", in: .cells)], needs: [.cells]),
         Command("table.equalize.heights", "셀 높이를 같게", "Distribute Rows", ["줄 높이 같게"], icon: .equalHeights, .at(.table, 4), .engine(EngineCall(.tableEqualizeRows)), keys: [.hancom("H", in: .cells)], needs: [.cells]),
+        nudge("wider", "너비 1mm 늘리기", "Widen Columns", "column", 1, "⌥→"),
+        nudge("narrower", "너비 1mm 줄이기", "Narrow Columns", "column", -1, "⌥←"),
+        nudge("taller", "높이 1mm 늘리기", "Heighten Rows", "row", 1, "⌥↓"),
+        nudge("shorter", "높이 1mm 줄이기", "Shorten Rows", "row", -1, "⌥↑"),
         Command("table.sum", "블록 합계", "Sum of Selected Cells", ["더하기", "합산", "계산", "블록 계산식", "계산식"], icon: .symbol("sum"), .at(.table, 5), .engine(EngineCall(.tableSum)), keys: [.hancom("⌃⇧S", in: .cells)], needs: [.cells]),
         Command("table.average", "블록 평균", "Average of Selected Cells", ["평균값", "계산", "블록 계산식"], .at(.table, 5), .engine(EngineCall(.tableSum, with: ["kind": "average"])), keys: [.hancom("⌃⇧A", in: .cells)], needs: [.cells]),
     ]
+
+    /// 고른 칸들이 걸친 줄이나 칸을 저마다 키우거나 줄인다. 셀 블록에서만 듣는다. 글을 치는 동안의 ⌥화살표는 낱말과 문단을 건너간다.
+    private static func nudge(_ name: String, _ title: String, _ english: String, _ axis: String, _ by: Double, _ key: String) -> Command {
+        Command(CommandID("cell.\(name)"), title, english, axis == "column" ? ["칸 너비", "열 너비"] : ["줄 높이", "행 높이"], .at(.table, 4, "셀 크기"),
+                .engine(EngineCall(.tableMoveBorder) { state in
+                    guard let span = state.context.cells.flatMap(CellSpan.init) else { return [:] }
+                    let lines = axis == "column" ? span.columns : span.rows
+                    return ["axis": .string(axis), "from": .number(Double(lines.lowerBound)), "border": .number(Double(lines.upperBound)), "by": .millimeters(by)]
+                }), keys: [.hancom(key, in: .cells)], needs: [.table])
+    }
 
     private static func add(_ side: String, _ command: EngineName, _ title: String, _ english: String, _ icon: Icon, _ keys: [DefaultShortcut] = []) -> Command {
         Command(CommandID("table.insert.\(side)"), title, english, [command == .tableInsertRows ? "행 삽입" : "열 삽입"], icon: icon, .at(.table, 2),

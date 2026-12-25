@@ -131,6 +131,31 @@ struct EditingTests {
         #expect(session.context?.selected.cells == "r1c1:r3c3")
     }
 
+    @Test("셀 블록의 ⌥화살표는 고른 줄과 칸을 1mm씩 바꾸고, 블록이 남아 이어 누를 수 있다. 글에서는 낱말을 건너뛴다")
+    func nudgeCells() throws {
+        func sizes() throws -> (width: Double, height: Double, whole: Double) {
+            let own = try table()
+            return (own.columns[2].at - own.columns[1].at, own.rows[2].at - own.rows[1].at, own.rect.width)
+        }
+        try bench.pick(.cells("r2c2:r2c2"))
+        let before = try sizes()
+        for _ in 0..<3 { try press(0x7C, "\u{F703}", [.option, .function, .numericPad]) }
+        try press(0x7D, "\u{F701}", [.option, .function, .numericPad])
+        #expect(session.context?.selected.cells == "r2c2:r2c2" || session.context?.selected.cells == "r2c2", "\(session.context?.selected.cells ?? "")")
+        let after = try sizes()
+        let step = 72 / 25.4
+        #expect(abs(after.width - before.width - 3 * step) < 0.1 && abs(after.height - before.height - step) < 0.1, "\(before) → \(after)")
+        #expect(abs(after.whole - before.whole) < 0.1, "안쪽 칸은 옆 칸과 주고받는다")
+        for _ in 0..<4 { #expect(session.undo()) }
+        view.refresh(contentChanged: true)
+        #expect(try abs(sizes().width - before.width) < 0.01)
+        // 커서만 있으면 낱말을 옮긴다.
+        try session.select(from: "s1/p4@0", to: "s1/p4@0")
+        view.refresh()
+        try press(0x7C, "\u{F703}", [.option, .function, .numericPad])
+        #expect(session.place?.to.hasPrefix("s1/p4@") == true && session.place?.to != "s1/p4@0")
+    }
+
     @Test("낱말과 줄을 지우는 글쇠는 그 사이에 달린 떠 있는 도형을 남기고, 고른 것이면 모두 지운다", arguments: ["deleteWordForward:", "deleteToEndOfLine:", "deleteToEndOfParagraph:", "deleteWordBackward:", "deleteToBeginningOfLine:"])
     func keepFloating(key: String) throws {
         let text = { try #require(self.session.paragraphs.first { $0.at == "s1/p4" }).text.filter { $0 != "\u{FFFC}" } }

@@ -138,6 +138,46 @@ struct ShortcutTests {
     @Test("기본 단축키끼리는 겹치지 않는다")
     func noDefaultConflicts() { #expect(Keymap().losers.isEmpty, "\(Keymap().losers)") }
 
+    @Test("모든 명령에 맥북의 자판으로 누를 수 있는 단축키가 있거나 처음부터 없다")
+    func macBookKeys() {
+        let keymap = Keymap()
+        // Home, End, Page Up/Down과 앞으로 지우기는 fn과 함께 누를 수 있다. Insert와 숫자판은 없다.
+        func isThere(_ own: Shortcut) -> Bool { !own.strokes.contains { [0x72, 0x45, 0x4E].contains($0.code) } }
+        let stuck = CommandTable.all.map(\.id).filter { id in !keymap.shortcuts(of: id).isEmpty && !keymap.shortcuts(of: id).contains(where: isThere) }
+        #expect(stuck.isEmpty, "\(stuck)")
+    }
+
+    @Test("Mac의 단축키로 적은 것은 macOS의 글 편집이 쓰는 키를 뺏지 않는다")
+    func keepsTextKeys() throws {
+        let file = URL(filePath: "/System/Library/Frameworks/AppKit.framework/Resources/StandardKeyBinding.dict")
+        let known = try #require(try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Any]).filter { ($0.value as? String) != "noop:" }
+        let arrows: [String: Int] = ["←": NSLeftArrowFunctionKey, "→": NSRightArrowFunctionKey, "↑": NSUpArrowFunctionKey, "↓": NSDownArrowFunctionKey]
+        func binding(_ own: KeyStroke) -> String {
+            let name = KeyStroke(code: own.code).text
+            let key = arrows[name].map { String(Character(Unicode.Scalar($0)!)) } ?? (name == "↩" ? "\r" : name.lowercased())
+            return [(KeyStroke.Modifiers.control, "^"), (.option, "~"), (.shift, "$"), (.command, "@")].filter { own.modifiers.contains($0.0) }.map(\.1).joined() + key
+        }
+        func norm(_ own: String) -> String { String(own.prefix { "^~$@".contains($0) }.sorted()) + own.drop { "^~$@".contains($0) } }
+        let taken = Set(known.keys.map(norm))
+        #expect(taken.contains(norm("~\(Character(Unicode.Scalar(NSRightArrowFunctionKey)!))")), "이 시험이 표를 읽는다")
+        let clashes = CommandTable.all.flatMap { command in command.keys.filter { $0.origin == .mac && $0.shortcut.scope == .anywhere }.map { (command.id, $0.shortcut) } }
+            .filter { taken.contains(norm(binding($0.1.strokes[0]))) }
+        #expect(clashes.isEmpty, "\(clashes.map { "\($0.0) \($0.1.text)" })")
+    }
+
+    @Test("⌥화살표는 셀 블록에서만 크기를 바꾼다. 글에서는 낱말을 건너뛴다")
+    func optionArrows() throws {
+        let keymap = Keymap()
+        for (key, id) in [("⌥→", "cell.wider"), ("⌥←", "cell.narrower"), ("⌥↓", "cell.taller"), ("⌥↑", "cell.shorter")] as [(String, CommandID)] {
+            var own = try #require(Shortcut(key))
+            #expect(keymap.command(for: own) == nil)
+            own.scope = .table
+            #expect(keymap.command(for: own) == nil)
+            own.scope = .cells
+            #expect(keymap.command(for: own) == id)
+        }
+    }
+
     @Test("단축키를 글로 적고 다시 읽는다", arguments: ["⌥L", "⌃N T", "⌥⇧N", "⌘⌥R", "F5", "⌘]", "⌃↩", "⇧⌘S"])
     func text(own: String) throws {
         let parsed = try #require(Shortcut(own))
