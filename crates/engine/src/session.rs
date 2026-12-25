@@ -442,9 +442,9 @@ impl Session {
             }
             self.anchor = other;
         }
-        // 글이 없이 구역이 나뉜 자리만 골랐다. 지울 것은 그 나눔이다.
+        // 글이 없이 구역이나 단 설정이 나뉜 자리만 골랐다. 지울 것은 그 나눔이다.
         if let (true, Some(own)) = (self.sections_selected().is_empty(), self.selection()) {
-            return self.join_sections(own);
+            return self.remove_breaks(own);
         }
         let result = self.edit_at_caret("", None);
         if result.is_err() {
@@ -454,18 +454,54 @@ impl Session {
         result
     }
 
-    /// `range`의 두 끝 사이에서 나뉜 구역을 앞 구역에 잇는다. 커서는 있던 글에 남는다.
-    fn join_sections(&mut self, range: Range<Position>) -> Result<(), CommandError> {
-        let stays = self.caret.path.section() == range.start.path.section();
+    /// `range`의 두 끝 사이에서 나뉜 구역과 문단 앞 단 설정을 없앤다. 커서는 있던 글에 남는다.
+    fn remove_breaks(&mut self, range: Range<Position>) -> Result<(), CommandError> {
+        let stays = self.caret.path == range.start.path;
         let caret = self.caret.clone();
         self.anchor = self.caret.clone();
-        for section in (range.start.path.section() + 1..=range.end.path.section()).rev() {
-            let first = Position {
-                path: ParagraphPath::body(section, 0),
-                offset: 0,
+        let mut ops = vec![];
+        let (first_sec, last_sec) = (range.start.path.section(), range.end.path.section());
+        for section in (first_sec..=last_sec).rev() {
+            let Some(paragraphs) = self.document.sections.get(section).map(|own| &own.paragraphs) else {
+                continue;
             };
-            let at = Address::at(&self.document, &first);
-            self.run("section.split", json!({ "at": at, "remove": true }))?;
+            let first = if section == first_sec {
+                range.start.path.index()
+            } else {
+                0
+            };
+            let last = if section == last_sec {
+                range.end.path.index()
+            } else {
+                paragraphs.len().saturating_sub(1)
+            };
+            for index in (first..=last).rev() {
+                let path = ParagraphPath::body(section, index);
+                if path == range.start.path {
+                    continue;
+                }
+                if index == 0 {
+                    let at = Address::of(&self.document, &path);
+                    ops.push(crate::script::Operation {
+                        command: "section.split".into(),
+                        name: None,
+                        with: json!({ "at": at, "remove": true }),
+                    });
+                } else if crate::target::has_leading_columns(&paragraphs[index]) {
+                    let at = Address::of(&self.document, &path);
+                    ops.push(crate::script::Operation {
+                        command: "column.format".into(),
+                        name: None,
+                        with: json!({ "at": at, "remove": true }),
+                    });
+                }
+            }
+        }
+        if !ops.is_empty() {
+            self.run_all(ops).map_err(|error| match error {
+                crate::script::ScriptError::Command { source, .. } => source,
+                other => CommandError::Internal(other.to_string()),
+            })?;
         }
         if stays {
             self.move_to(caret, false);
@@ -533,9 +569,9 @@ impl Session {
             let given = (&self.document, &[][..], &self.caret);
             caret = apply(registry::find(id)?, &mut draft, given, params)?;
         }
-        // 첫 구역에 지울 글이 없으면 지운 것은 뒤 구역의 글이다. 넣을 곳은 그래도 고른 것의 처음이다.
+        // 첫 조각에 지울 글이 없으면 지운 것은 뒤 구역이나 뒤 단의 글이다. 넣을 곳은 그래도 고른 것의 처음이다.
         if let (Selected::Text { .. }, Some(own)) = (self.selected(), self.selection())
-            && own.start.path.section() != caret.path.section()
+            && own.start.path != caret.path
         {
             caret = own.start;
         }
@@ -770,29 +806,10 @@ impl Session {
         Some(start.0..end)
     }
 
-    /// 선택한 범위를 구역마다 나눈 것. 한 구역 안이면 하나다. 빈 조각은 뺀다.
+    /// 선택한 범위를 구역과 문단 앞 단 설정마다 나눈 것. 빈 조각은 뺀다.
     fn sections_selected(&self) -> Vec<Range<Position>> {
         let Some(own) = self.selection() else { return vec![] };
-        let (first, last) = (own.start.path.section(), own.end.path.section());
-        let part = |section: usize| {
-            let paragraphs = &self.document.sections.get(section)?.paragraphs;
-            let edge = |index: usize, offset: usize| Position {
-                path: ParagraphPath::body(section, index),
-                offset,
-            };
-            let start = if section == first {
-                own.start.clone()
-            } else {
-                edge(0, paragraphs.first()?.text_start())
-            };
-            let end = if section == last {
-                own.end.clone()
-            } else {
-                edge(paragraphs.len() - 1, paragraphs.last()?.len())
-            };
-            (start < end).then_some(start..end)
-        };
-        (first..=last).filter_map(part).collect()
+        crate::target::body_ranges(&self.document, own)
     }
 
     /// 커서를 옮긴다. `extend`면 선택을 늘린다. 문서에 없는 자리는 가장 가까운 자리로 고친다.

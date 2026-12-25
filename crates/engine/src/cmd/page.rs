@@ -211,9 +211,13 @@ impl PageFormat {
     }
 }
 
-/// 본문의 자리만 받는다.
+/// 본문의 자리만 받는다. 글자 자리를 적지 않으면 앞 명령이 문단 처음에 넣은 것보다도 앞인 문단 처음이다.
 fn body(context: &Context<'_>, address: &Address, what: &str) -> Result<Position, CommandError> {
-    let at = context.resolve(address, Side::After, |_| 0)?;
+    let side = match address.offset {
+        Some(_) => Side::After,
+        None => Side::Before,
+    };
+    let at = context.resolve(address, side, |_| 0)?;
     match at.path.is_body() {
         true => Ok(at),
         false => Err(CommandError::BadAddress {
@@ -223,17 +227,66 @@ fn body(context: &Context<'_>, address: &Address, what: &str) -> Result<Position
     }
 }
 
-/// 문단 앞에서 나누게 한다. 문단 가운데면 거기서 문단도 나눈다. 안내문 속이면 누름틀의 앞에서 나눈다.
-fn break_at(context: &mut Context<'_>, at: Position) -> Position {
+/// `at` 앞에 보이는 글이나 개체가 없고 앞 문단에서 열린 짝을 닫는 표시도 없으면 문단의 처음이다.
+fn at_visible_start(paragraph: &Paragraph, at: usize) -> bool {
+    let start = paragraph.text_start();
+    if at <= start {
+        return true;
+    }
+    let hidden = crate::session::hidden(paragraph);
+    if !(start..at).all(&hidden) {
+        return false;
+    }
+    // 앞 문단에서 열린 짝의 끝 표시 뒤라면, 그 앞으로 물러나면 짝의 가운데가 된다.
+    let mut opened = std::collections::HashSet::new();
+    for (offset, own) in paragraph.controls() {
+        if offset < start || offset >= at {
+            continue;
+        }
+        if let Some(pair) = own.pair {
+            if own.begins_pair() {
+                opened.insert(pair);
+            } else if !opened.remove(&pair) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// 실제로 나눌 자리와, 문단 처음의 보이지 않는 부호 때문에 앞으로 물린 거리
+fn break_origin(context: &Context<'_>, at: Position) -> (Position, usize) {
     let at = context.draft.outside_guide(at);
+    let Some(paragraph) = context.draft.paragraph(&at.path) else {
+        return (at, 0);
+    };
+    let start = paragraph.text_start();
+    if at_visible_start(paragraph, at.offset) {
+        let skipped = at.offset.saturating_sub(start);
+        return (
+            Position {
+                path: at.path,
+                offset: start,
+            },
+            skipped,
+        );
+    }
+    (at, 0)
+}
+
+/// 문단 앞에서 나누게 한다. 문단 가운데면 거기서 문단도 나눈다. 안내문 속이면 누름틀의 앞에서 나눈다. 앞에 글이 없고 보이지 않는 부호만 있는 자리에서도 문단을 가르지 않는다.
+fn break_at(context: &mut Context<'_>, at: Position) -> Position {
+    let (at, skipped) = break_origin(context, at);
     let start = context.draft.paragraph(&at.path).map_or(0, |own| own.text_start());
     if at.offset <= start && at.path.index() > 0 {
         return Position {
             path: at.path,
-            offset: start,
+            offset: start + skipped,
         };
     }
-    context.draft.split(&at)
+    let mut next = context.draft.split(&at);
+    next.offset += skipped;
+    next
 }
 
 /// 쪽 나누기
@@ -312,7 +365,7 @@ impl Command for SplitSection {
         if self.remove {
             return join(context, &at.path);
         }
-        let at = context.draft.outside_guide(at);
+        let (at, _) = break_origin(context, at);
         if fields::crosses(&context.draft.document, &at) {
             return Err(CommandError::Refused(
                 "필드가 두르고 있는 글의 가운데에서는 구역을 나눌 수 없다. 필드의 앞이나 뒤를 가리키거나 `field.remove`로 먼저 푼다".into(),
@@ -444,25 +497,47 @@ pub struct ColumnFormat {
     line: Option<OrNone<LineFormat>>,
 }
 
+impl ColumnFormat {
+    fn is_empty(&self) -> bool {
+        self.count.is_none()
+            && self.kind.is_none()
+            && self.order.is_none()
+            && self.gap.is_none()
+            && self.widths.is_none()
+            && self.line.is_none()
+    }
+}
+
 /// 단 설정
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FormatColumns {
     /// 새 단 설정이 시작할 문단. 다음 단 설정이나 구역의 끝까지 쓰인다.
     at: Address,
-    /// 바꿀 것만 적는다.
+    /// 바꿀 것만 적는다. `remove`가 true면 적지 않는다.
+    #[serde(default)]
     set: ColumnFormat,
+    /// 이 문단 앞에 있는 단 설정을 없애고 앞의 단 설정으로 돌아간다. 구역의 첫 문단은 안 된다.
+    #[serde(default)]
+    remove: bool,
 }
 
 impl Command for FormatColumns {
     const ID: &'static str = "column.format";
     const TITLE: &'static str = "단 설정";
-    const DESCRIPTION: &'static str =
-        "이 문단부터 단의 수와 너비를 바꾼다. 구역 전체를 바꾸려면 구역의 첫 문단을 가리킨다.";
+    const DESCRIPTION: &'static str = "이 문단부터 단의 수와 너비를 바꾼다. 구역 전체를 바꾸려면 구역의 첫 문단을 가리킨다. `remove`로 구역 가운데의 단 설정을 없애면 앞의 단 설정으로 돌아간다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "set": {"count": 2, "gap": "8mm", "line": {"kind": "solid"}}}"#;
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = body(context, &self.at, "단을 정할")?;
+        if self.remove {
+            if !self.set.is_empty() {
+                return Err(CommandError::BadParams(
+                    "단 설정을 없애면서(`remove`가 true) `set`을 함께 적을 수는 없다".into(),
+                ));
+            }
+            return remove_columns(context, &at.path);
+        }
         let sections = &context.draft.document.sections[at.path.section()];
         let until = sections.paragraphs[..=at.path.index()]
             .iter()
@@ -503,6 +578,35 @@ impl Command for FormatColumns {
         let offset = context.draft.paragraph(&at.path).map_or(0, |own| own.text_start());
         Ok(Position { path: at.path, offset })
     }
+}
+
+/// 구역 가운데의 문단에 놓인 단 설정을 없애고 앞의 단 설정으로 돌아간다.
+fn remove_columns(context: &mut Context<'_>, path: &ParagraphPath) -> Result<Position, CommandError> {
+    if path.index() == 0 {
+        return Err(CommandError::Refused(
+            "구역의 첫 문단에 있는 단 설정은 없앨 수 없다. 한 단으로 바꾸려면 `set`의 `count`를 1로 바꾼다".into(),
+        ));
+    }
+    let places: Vec<usize> = context.draft.paragraph(path).map_or(vec![], |own| {
+        own.controls()
+            .filter(|(_, control)| control.kind == ControlKind::Columns)
+            .map(|(at, _)| at)
+            .collect()
+    });
+    if places.is_empty() {
+        return Err(CommandError::Refused(
+            "이 문단에는 없앨 단 설정이 없다. 단이 바뀌는 문단을 가리킨다".into(),
+        ));
+    }
+    for at in places.into_iter().rev() {
+        context.draft.replace(path, at..at + 1, "", None);
+    }
+    context.draft.format(path, |own| own.breaks.columns = false);
+    let offset = context.draft.paragraph(path).map_or(0, |own| own.text_start());
+    Ok(Position {
+        path: path.clone(),
+        offset,
+    })
 }
 
 impl ColumnFormat {
