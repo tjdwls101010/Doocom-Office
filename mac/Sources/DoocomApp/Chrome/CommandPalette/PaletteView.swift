@@ -4,7 +4,16 @@ import DesignSystem
 /// ⌘K: 모든 기능을 찾아 바로 실행한다.
 @MainActor
 final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
-    static let size = CGSize(width: 580, height: 428)
+    private static let width: CGFloat = 580
+    private static let line: CGFloat = 32
+    /// 목록의 위(찾는 칸)와 아래(안내)가 차지하는 높이
+    private static let around: CGFloat = 12 + Height.control + 8 + 32
+    /// 이 자리에 들어가는 크기. 목록은 늘 줄 높이의 배수로 끝난다. 줄이 반쯤 잘리면 고장 난 것처럼 보인다.
+    static func size(in room: CGSize) -> CGSize {
+        let lines = min(11, max(1, ((room.height - around) / line).rounded(.down)))
+        return CGSize(width: min(width, room.width), height: around + lines * line)
+    }
+
     private let host: CommandHost
     private let close: @MainActor () -> Void
     private var results: [Command] = []
@@ -18,7 +27,7 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     init(host: CommandHost, close: @escaping @MainActor () -> Void) {
         (self.host, self.close) = (host, close)
-        super.init(frame: CGRect(origin: .zero, size: Self.size))
+        super.init(frame: CGRect(origin: .zero, size: Self.size(in: CGSize(width: Self.width, height: 1000))))
         wantsLayer = true
         shadow = NSShadow()
         layer?.shadowOpacity = 0.3
@@ -26,7 +35,7 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         layer?.shadowOffset = CGSize(width: 0, height: -8)
         box.onKey = { [weak self] in self?.key($0) ?? false }
         table.addTableColumn(NSTableColumn(identifier: .init("only")))
-        (table.headerView, table.backgroundColor, table.style, table.rowHeight, table.intercellSpacing) = (nil, .clear, .plain, 34, .zero)
+        (table.headerView, table.backgroundColor, table.style, table.rowHeight, table.intercellSpacing) = (nil, .clear, .plain, Self.line, .zero)
         (table.dataSource, table.delegate, table.target, table.refusesFirstResponder) = (self, self, self, true)
         table.action = #selector(clicked)
         table.setAccessibilityLabel("찾은 기능")
@@ -38,10 +47,10 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
             addSubview(view)
         }
         NSLayoutConstraint.activate([
-            box.topAnchor.constraint(equalTo: topAnchor, constant: 14), box.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), box.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            scroll.topAnchor.constraint(equalTo: box.bottomAnchor, constant: 8), scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6), scroll.bottomAnchor.constraint(equalTo: foot.topAnchor, constant: -8),
-            foot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18), foot.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            box.topAnchor.constraint(equalTo: topAnchor, constant: Space.medium), box.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.medium), box.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.medium),
+            scroll.topAnchor.constraint(equalTo: box.bottomAnchor, constant: 8), scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.tiny),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.tiny), scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -32),
+            foot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.huge), foot.centerYAnchor.constraint(equalTo: bottomAnchor, constant: -Space.large),
             empty.centerXAnchor.constraint(equalTo: centerXAnchor), empty.topAnchor.constraint(equalTo: box.bottomAnchor, constant: 48),
         ])
         setAccessibilityElement(true)
@@ -56,13 +65,13 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.panel, yRadius: Radius.panel)
         Palette.panel.setFill()
         shape.fill()
         Palette.fieldBorder.setStroke()
         shape.stroke()
         Palette.hairline.setFill()
-        CGRect(x: 0, y: bounds.maxY - 33, width: bounds.width, height: 1).fill()
+        CGRect(x: 0, y: bounds.maxY - 32, width: bounds.width, height: 1).fill()
     }
 
     /// 뒤의 문서가 눌리지 않게 한다.
@@ -131,13 +140,13 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         let icon = NSImageView(image: command.icon?.image(points: 13) ?? NSImage())
         icon.contentTintColor = reason == nil ? Palette.text : Palette.disabledText
         icon.fixed(width: 22, height: 20)
-        let name = Label(name(command), .systemFont(ofSize: 13), reason == nil ? Palette.text : Palette.secondaryText)
+        let name = Label(name(command), Typeface.body, reason == nil ? Palette.text : Palette.secondaryText)
         let place = Label(command.menu.path, Typeface.label, Palette.secondaryText)
         let note = reason.map { [Label($0, Typeface.label, Palette.secondaryText)] } ?? []
         note.first?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let keys = keys(command)
-        let line = row([icon, name, place, spacer()] + note + (keys.isEmpty ? [] : [Label(keys, Typeface.body, Palette.secondaryText)]), spacing: 10)
-        line.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 18)
+        let line = row([icon, name, place, spacer()] + note + (keys.isEmpty ? [] : [Label(keys, Typeface.body, Palette.secondaryText)]), spacing: Space.small)
+        line.edgeInsets = NSEdgeInsets(top: 0, left: Space.large, bottom: 0, right: Space.large)
         line.setAccessibilityLabel(spoken(command))
         return line
     }

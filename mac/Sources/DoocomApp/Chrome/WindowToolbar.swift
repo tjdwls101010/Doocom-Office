@@ -130,7 +130,7 @@ final class PaletteButton: NSButton {
 
     init(act: @escaping () -> Void) {
         self.act = act
-        super.init(frame: CGRect(x: 0, y: 0, width: 208, height: 26))
+        super.init(frame: CGRect(x: 0, y: 0, width: 208, height: Height.control))
         title = CommandTable["view.palette"].name
         isBordered = false
         refusesFirstResponder = true
@@ -138,7 +138,7 @@ final class PaletteButton: NSButton {
         action = #selector(pressed)
         toolTip = "모든 기능 검색  ⌘K"
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 26).isActive = true
+        heightAnchor.constraint(equalToConstant: Height.control).isActive = true
         let width = widthAnchor.constraint(equalToConstant: 208)
         width.priority = .defaultHigh
         NSLayoutConstraint.activate([width, widthAnchor.constraint(greaterThanOrEqualToConstant: 104)])
@@ -149,19 +149,19 @@ final class PaletteButton: NSButton {
 
     @objc private func pressed() { act() }
     override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { NSSize(width: 104, height: 26) }
+    override var intrinsicContentSize: NSSize { NSSize(width: 104, height: Height.control) }
 
     override func draw(_ dirtyRect: NSRect) {
         (isHighlighted ? Palette.pressed : Palette.hover).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: Radius.card, yRadius: Radius.card).fill()
+        NSBezierPath(roundedRect: bounds, xRadius: Radius.control, yRadius: Radius.control).fill()
         let icon = Icon.symbol("magnifyingglass").image(points: 11)
         icon.isTemplate = true
         Palette.secondaryText.set()
         let look: [NSAttributedString.Key: Any] = [.font: Typeface.body, .foregroundColor: Palette.secondaryText]
         icon.colored(Palette.secondaryText, in: self).draw(in: CGRect(x: 9, y: (bounds.height - icon.size.height) / 2, width: icon.size.width, height: icon.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         // 좁으면 짧은 이름만 남긴다.
-        ((bounds.width < 168 ? "검색" : title) as NSString).draw(at: NSPoint(x: 28, y: 5), withAttributes: look)
+        ((bounds.width < 168 ? "검색" : title) as NSString).draw(at: NSPoint(x: 28, y: 4), withAttributes: look)
         let key = NSAttributedString(string: "⌘K", attributes: look)
-        key.draw(at: NSPoint(x: bounds.maxX - key.size().width - 9, y: 5))
+        key.draw(at: NSPoint(x: bounds.maxX - key.size().width - 9, y: 4))
     }
 }

@@ -77,7 +77,7 @@ final class FindPane: NSView {
                 self?.search()
             }
         }
-        let options = column([option("대소문자 구별", \.matchesCase), option("온전한 낱말만", \.wholeWord), pattern], spacing: 5)
+        let options = column([option("대소문자 구별", \.matchesCase), option("온전한 낱말만", \.wholeWord), pattern], spacing: Space.tiny)
         let previous = ToolButton("이전 찾기", icon: .symbol("chevron.up")) { [weak self] _ in self?.step(-1) }
         let next = ToolButton("다음 찾기", icon: .symbol("chevron.down")) { [weak self] _ in self?.step(1) }
         for button in [previous, next] { button.toolTip = button.title }
@@ -278,7 +278,7 @@ final class MatchList: SidebarList {
     }
 
     override var count: Int { matches.count }
-    override func rowHeight(_ index: Int) -> CGFloat { matches[index].cell == nil ? 50 : 66 }
+    override func rowHeight(_ index: Int) -> CGFloat { matches[index].cell == nil ? 52 : 68 }
     override func pick(_ index: Int) { onPick(index) }
 
     /// 엔진은 찾은 곳의 앞뒤를 스무 글자까지 준다. 다 찼으면 뒤가 더 있는 것으로 본다.
@@ -293,14 +293,14 @@ final class MatchList: SidebarList {
         line.attributedStringValue = text
         line.maximumNumberOfLines = 2
         line.cell?.truncatesLastVisibleLine = true
-        line.preferredMaxLayoutWidth = SidebarView.width - 62
+        line.preferredMaxLayoutWidth = SidebarView.width - 58
         // 표의 칸은 "완료"처럼 짧아 앞뒤의 글이 없다. 무엇에 대한 칸인지로 가려낸다.
         let place = match.cell.map { Label($0.short, Typeface.label, Palette.secondaryText) }
         place?.toolTip = match.cell?.short
         place?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let words = column([line, place].compactMap { $0 }, spacing: 2)
         let holder = row([words, spacer(), Label(match.page.map { "\($0)" } ?? "", Typeface.digits, Palette.secondaryText)], align: .top)
-        holder.edgeInsets = NSEdgeInsets(top: 8, left: 18, bottom: 6, right: 18)
+        holder.edgeInsets = NSEdgeInsets(top: Space.small, left: Space.large, bottom: Space.small, right: Space.large)
         return holder
     }
 }

@@ -21,7 +21,7 @@ final class CommandList: NSView, NSTableViewDataSource, NSTableViewDelegate {
             own.width = width
             table.addTableColumn(own)
         }
-        (table.headerView, table.rowHeight, table.backgroundColor, table.style, table.intercellSpacing) = (nil, 26, .clear, .plain, NSSize(width: 0, height: 0))
+        (table.headerView, table.rowHeight, table.backgroundColor, table.style, table.intercellSpacing) = (nil, Height.control, .clear, .plain, NSSize(width: 0, height: 0))
         (table.dataSource, table.delegate) = (self, self)
         table.setAccessibilityLabel("기능과 단축키")
         let scroll = NSScrollView()

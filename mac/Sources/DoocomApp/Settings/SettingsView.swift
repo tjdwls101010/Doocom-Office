@@ -22,7 +22,7 @@ final class SettingsView: Surface {
         setFrameSize(NSSize(width: 560, height: 560))
         strip.translatesAutoresizingMaskIntoConstraints = false
         addSubview(strip)
-        NSLayoutConstraint.activate([strip.topAnchor.constraint(equalTo: topAnchor, constant: 16), strip.centerXAnchor.constraint(equalTo: centerXAnchor), strip.heightAnchor.constraint(equalToConstant: 26)])
+        NSLayoutConstraint.activate([strip.topAnchor.constraint(equalTo: topAnchor, constant: 16), strip.centerXAnchor.constraint(equalTo: centerXAnchor), strip.heightAnchor.constraint(equalToConstant: Height.control)])
         makeShortcuts()
         for view in [general, shortcuts] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -139,7 +139,7 @@ final class ShortcutRecorder: NSView {
 
     init() {
         super.init(frame: .zero)
-        fixed(width: 132, height: 26)
+        fixed(width: 132, height: Height.control)
         focusRingType = .exterior
         setAccessibilityElement(true)
         setAccessibilityRole(.textField)
@@ -193,7 +193,7 @@ final class ShortcutRecorder: NSView {
         Palette.fieldBorder.setStroke()
         shape.stroke()
         let text = NSAttributedString(string: shortcut?.text ?? "누를 키", attributes: [.font: Typeface.body, .foregroundColor: shortcut == nil ? Palette.placeholder : Palette.text])
-        text.draw(at: NSPoint(x: (bounds.width - text.size().width) / 2, y: 5))
+        text.draw(at: NSPoint(x: (bounds.width - text.size().width) / 2, y: 4))
     }
 
     override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Radius.control, yRadius: Radius.control).fill() }
@@ -205,7 +205,7 @@ final class ShortcutRecorder: NSView {
 enum LayoutPicture {
     static func draw(_ layout: ChromeLayout, in rect: CGRect, _ color: NSColor) {
         let screen = CGRect(x: rect.minX + 28, y: rect.minY + 14, width: rect.width - 56, height: 98)
-        let frame = NSBezierPath(roundedRect: screen, xRadius: 5, yRadius: 5)
+        let frame = NSBezierPath(roundedRect: screen, xRadius: Radius.inner, yRadius: Radius.inner)
         Palette.chrome.setFill()
         frame.fill()
         NSGraphicsContext.saveGraphicsState()

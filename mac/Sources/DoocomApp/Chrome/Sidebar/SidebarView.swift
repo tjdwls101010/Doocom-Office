@@ -68,7 +68,7 @@ final class SidebarView: Surface {
         addSubview(strip)
         NSLayoutConstraint.activate([
             strip.topAnchor.constraint(equalTo: topAnchor, constant: Space.medium), strip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.medium),
-            strip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.medium), strip.heightAnchor.constraint(equalToConstant: 26),
+            strip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.medium), strip.heightAnchor.constraint(equalToConstant: Height.control),
         ])
         for view in [outline, pages, find] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -199,7 +199,7 @@ class SidebarList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     var count: Int { 0 }
     func cell(_ index: Int) -> NSView { NSView() }
     func pick(_ index: Int) {}
-    func rowHeight(_ index: Int) -> CGFloat { 26 }
+    func rowHeight(_ index: Int) -> CGFloat { Height.control }
 
     @objc private func picked() { if table.clickedRow >= 0 { pick(table.clickedRow) } }
     /// 화살표로 고른 줄로 Return을 눌러 간다.
@@ -265,11 +265,11 @@ final class OutlinePane: SidebarList {
     override func cell(_ index: Int) -> NSView {
         let entry = entries[index]
         let title = [entry.label, entry.text].compactMap { $0 }.joined(separator: " ")
-        let text = Label(title, entry.level == 1 ? .systemFont(ofSize: 12, weight: .medium) : Typeface.body, entry.level == 1 ? Palette.text : Palette.secondaryText)
+        let text = Label(title, entry.level == 1 ? Typeface.strong : Typeface.body, entry.level == 1 ? Palette.text : Palette.secondaryText)
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         text.toolTip = title
         let line = row([text, spacer(), Label(entry.page.map { "\($0)" } ?? "", Typeface.digits, Palette.secondaryText)])
-        line.edgeInsets = NSEdgeInsets(top: 0, left: 18 + CGFloat(min(entry.level, 6) - 1) * 14, bottom: 0, right: 18)
+        line.edgeInsets = NSEdgeInsets(top: 0, left: Space.large + CGFloat(min(entry.level, 6) - 1) * Space.medium, bottom: 0, right: Space.large)
         return line
     }
 
@@ -311,12 +311,12 @@ final class PagesPane: SidebarList {
         return CGSize(width: (own.width * scale).rounded(), height: (own.height * scale).rounded())
     }
 
-    override func rowHeight(_ index: Int) -> CGFloat { max(size(index).height, 20) + 38 }
+    override func rowHeight(_ index: Int) -> CGFloat { max(size(index).height, 20) + 36 }
 
     override func cell(_ index: Int) -> NSView {
         let picture = PageThumbnail(page: index, pictures: pictures).fixed(width: size(index).width, height: size(index).height)
-        let stack = column([picture, Label("\(index + 1)", Typeface.digits, Palette.secondaryText)], spacing: 5, align: .centerX)
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 0, bottom: 6, right: 0)
+        let stack = column([picture, Label("\(index + 1)", Typeface.digits, Palette.secondaryText)], spacing: Space.tiny, align: .centerX)
+        stack.edgeInsets = NSEdgeInsets(top: Space.small, left: 0, bottom: Space.small, right: 0)
         let holder = NSView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         holder.addSubview(stack)

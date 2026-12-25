@@ -245,6 +245,8 @@ final class RulerView: Surface, ShowsAccent {
         let unit = 72 / 25.4 * zoom
         let labels = unit * 10 >= 22 ? 10 : unit * 20 >= 22 ? 20 : 50
         let ticks = unit * 5 >= 7 ? 5 : 10
+        // 손잡이의 자리에는 숫자를 적지 않는다. 겹치면 둘 다 읽히지 않는다.
+        let marks = handles.filter { $0 != .leftMargin && $0 != .rightMargin }.compactMap { points($0).map(x) }
         for step in Int((-origin / 72 * 25.4 / Double(ticks)).rounded(.up))...Int(((width - origin) / 72 * 25.4 / Double(ticks)).rounded(.down)) {
             let millimeters = step * ticks
             let at = x(origin) + CGFloat(millimeters) * unit
@@ -252,7 +254,8 @@ final class RulerView: Surface, ShowsAccent {
             if millimeters % labels == 0 {
                 let text = NSAttributedString(string: "\(abs(millimeters))", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .regular), .foregroundColor: Palette.secondaryText])
                 // 종이의 끝에 걸린 숫자는 반이 잘려 보인다.
-                if at > band.minX + 8, at < band.maxX - 8 { text.draw(at: NSPoint(x: at - text.size().width / 2, y: 4)) }
+                let half = text.size().width / 2
+                if at > band.minX + 8, at < band.maxX - 8, !marks.contains(where: { abs($0 - at) < half + 5 }) { text.draw(at: NSPoint(x: at - half, y: 4)) }
             } else {
                 Palette.fieldBorder.setFill()
                 CGRect(x: at, y: 9, width: 1, height: 4).fill()

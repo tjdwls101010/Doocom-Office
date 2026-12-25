@@ -91,8 +91,12 @@ public enum Space {
 }
 
 public enum Radius {
+    /// 단추와 칸, 그림을 담은 카드
     public static let control: CGFloat = 5
-    public static let card: CGFloat = 7
+    /// 컨트롤 안에서 테두리와 2pt 떨어진 것. 안쪽 반지름은 바깥 반지름에서 그 사이를 뺀 값이라야 곡선이 나란하다.
+    public static let inner: CGFloat = 3
+    /// 본문 위에 떠 있는 판
+    public static let panel: CGFloat = 10
 }
 
 /// 컨트롤의 높이

@@ -94,7 +94,7 @@ final class CharacterMap: NSStackView {
         (orientation, alignment, spacing) = (.vertical, .leading, Space.medium)
         let kinds = ChoiceField("갈래", Self.groups.enumerated().map { .init("\($0.offset)", $0.element.name) }) { [weak self] in self?.show(Int($0) ?? 0) }
         kinds.show("0")
-        grid = PickGrid("글자", columns: 13, cell: CGSize(width: 30, height: 30), gap: 3, []) { [weak self] in self?.picked = $0 }
+        grid = PickGrid("글자", columns: 13, cell: CGSize(width: 28, height: 28), gap: Space.tiny, []) { [weak self] in self?.picked = $0 }
         grid.onOpen = { [weak self] in self?.add() }
         (scroll.documentView, scroll.hasVerticalScroller, scroll.drawsBackground, scroll.autohidesScrollers) = (grid, true, false, true)
         scroll.fixed(width: 446, height: 228)

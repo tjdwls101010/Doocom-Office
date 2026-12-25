@@ -162,13 +162,13 @@ public final class ColorGrid: NSView, ShowsAccent {
         }
         for (index, hex) in Self.colors.enumerated() {
             let rect = cell(index)
-            let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
+            let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.inner, yRadius: Radius.inner)
             NSColor(hex: hex)?.setFill()
             shape.fill()
             Palette.hairline.setStroke()
             shape.stroke()
             if index == self.index || hex == selected?.lowercased() {
-                let ring = NSBezierPath(roundedRect: rect.insetBy(dx: -1.5, dy: -1.5), xRadius: 4, yRadius: 4)
+                let ring = NSBezierPath(roundedRect: rect.insetBy(dx: -1.5, dy: -1.5), xRadius: Radius.inner + 2, yRadius: Radius.inner + 2)
                 ring.lineWidth = 2
                 accents.fill.setStroke()
                 ring.stroke()

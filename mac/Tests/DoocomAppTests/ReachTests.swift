@@ -142,6 +142,46 @@ struct ReachTests {
         #expect(stops.last?.nextKeyView === stops.first)
     }
 
+    @Test("⌘K의 목록은 어느 창에서나 줄 높이의 배수로 끝난다")
+    func paletteEndsOnARow() throws {
+        let bench = try open()
+        for height in [300, 471, 520, 820] as [CGFloat] {
+            bench.resize(CGSize(width: 1000, height: height))
+            bench.window.perform("view.palette")
+            let palette = try #require(bench.window.workspace.descendant(PaletteView.self))
+            palette.layoutSubtreeIfNeeded()
+            let scroll = try #require(palette.descendant(NSScrollView.self))
+            let table = try #require(palette.descendant(NSTableView.self))
+            #expect(scroll.frame.height.truncatingRemainder(dividingBy: table.rowHeight) == 0 && scroll.frame.height >= table.rowHeight, "\(height): \(scroll.frame.height)")
+            #expect(bench.window.workspace.bounds.contains(palette.frame), "\(height): \(palette.frame)")
+            bench.window.workspace.closePalette()
+        }
+    }
+
+    @Test("속성 패널의 칸들은 늘 보이는 스크롤 막대가 있을 때만 그만큼 좁아지고, 가려지지 않는다")
+    func inspectorKeepsClearOfTheScroller() throws {
+        let bench = try open()
+        let inspector = bench.window.workspace.inspector
+        let scroll = try #require(inspector.descendant(NSScrollView.self))
+        for index in 0..<4 {
+            inspector.select(index)
+            for style in [NSScroller.Style.overlay, .legacy] {
+                (scroll.scrollerStyle, scroll.autohidesScrollers) = (style, style == .overlay)
+                inspector.layoutSubtreeIfNeeded()
+                scroll.tile()
+                inspector.layoutSubtreeIfNeeded()
+                let room = scroll.contentView.bounds.width
+                #expect(style == .overlay ? room == InspectorView.width : room < InspectorView.width - 10)
+                let holder = try #require(scroll.documentView)
+                #expect(holder.frame.width == room)
+                for view in holder.descendants(NSControl.self) where !(view is NSTextField) || (view as? NSTextField)?.isEditable == true {
+                    let frame = view.convert(view.bounds, to: holder)
+                    #expect(frame.maxX <= room - Space.medium + 0.5 && frame.minX >= Space.medium - 0.5, "\(index) \(style.rawValue) \(type(of: view)): \(frame)")
+                }
+            }
+        }
+    }
+
     @Test("숫자 칸의 화살표를 누르고 있으면 이어서 바뀌고, 놓을 때 한 번만 보낸다. 누르는 곳은 그림보다 넓다")
     func holdingArrows() throws {
         var sent: [Double] = []

@@ -158,11 +158,11 @@ public final class PushButton: NSButton, ShowsAccent {
     public override var acceptsFirstResponder: Bool { isEnabled }
     public override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
     public override var intrinsicContentSize: NSSize {
-        NSSize(width: max(72, (title as NSString).size(withAttributes: [.font: Typeface.body]).width.rounded(.up) + 28), height: 26)
+        NSSize(width: max(72, (title as NSString).size(withAttributes: [.font: Typeface.body]).width.rounded(.up) + 28), height: Height.control)
     }
 
     public override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.control, yRadius: Radius.control)
         // 쓰지 않는 창에서는 시스템의 기본 단추처럼 보통 단추로 보인다.
         let filled = isPrimary && isEnabled && Activity.isActive(window)
         (filled ? accents.fill : isEnabled ? Palette.field : Palette.hover).setFill()
@@ -175,7 +175,7 @@ public final class PushButton: NSButton, ShowsAccent {
         label.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
     }
 
-    public override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }
+    public override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Radius.control, yRadius: Radius.control).fill() }
     public override var focusRingMaskBounds: NSRect { bounds }
 }
 
@@ -209,12 +209,12 @@ public final class TabStrip: NSView {
     }
 
     public override var intrinsicContentSize: NSSize {
-        NSSize(width: titles.map { (($0 as NSString).size(withAttributes: [.font: Typeface.strong]).width + 24).rounded(.up) }.reduce(4, +), height: 26)
+        NSSize(width: titles.map { (($0 as NSString).size(withAttributes: [.font: Typeface.strong]).width + 24).rounded(.up) }.reduce(4, +), height: Height.control)
     }
     public override var isFlipped: Bool { true }
     public override var acceptsFirstResponder: Bool { true }
     public override var focusRingType: NSFocusRingType { get { .exterior } set {} }
-    public override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Radius.card, yRadius: Radius.card).fill() }
+    public override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Radius.control, yRadius: Radius.control).fill() }
     public override var focusRingMaskBounds: NSRect { bounds }
 
     private func frames() -> [CGRect] {
@@ -227,12 +227,12 @@ public final class TabStrip: NSView {
 
     public override func draw(_ dirtyRect: NSRect) {
         Palette.hover.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: Radius.card, yRadius: Radius.card).fill()
+        NSBezierPath(roundedRect: bounds, xRadius: Radius.control, yRadius: Radius.control).fill()
         for (index, frame) in frames().enumerated() {
             let on = index == selected
-            if index == pressed, isInside, !on { Palette.pressed.setFill(); NSBezierPath(roundedRect: frame, xRadius: Radius.control, yRadius: Radius.control).fill() }
+            if index == pressed, isInside, !on { Palette.pressed.setFill(); NSBezierPath(roundedRect: frame, xRadius: Radius.inner, yRadius: Radius.inner).fill() }
             if on {
-                let shape = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.control, yRadius: Radius.control)
+                let shape = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.inner, yRadius: Radius.inner)
                 Palette.field.setFill(); shape.fill(); Palette.hairline.setStroke(); shape.stroke()
             }
             let label = NSAttributedString(string: titles[index], attributes: [.font: on ? Typeface.strong : Typeface.body, .foregroundColor: on ? Palette.text : Palette.secondaryText])
