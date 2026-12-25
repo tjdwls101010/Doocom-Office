@@ -11,7 +11,8 @@ pub(crate) fn turns_page(above: &Line, below: &Line, ours: HwpUnit, follows: Fol
     let at_top = below.top == HwpUnit::ZERO;
     let level_turn = match follows {
         Follows::Line => at_top && !is_beside(above, below),
-        Follows::Paragraph => at_top,
+        // 위 간격은 쪽의 맨 위에서도 남으므로 거기까지가 맨 위다.
+        Follows::Paragraph { before } => below.top <= before,
         Follows::ParagraphWithObject => true,
     };
     below.top < above.top || below.top == above.top && ours > HwpUnit::ZERO && level_turn
@@ -22,7 +23,8 @@ pub(crate) fn turns_page(above: &Line, below: &Line, ours: HwpUnit, follows: Fol
 pub(crate) enum Follows {
     /// 같은 문단
     Line,
-    Paragraph,
+    /// 다른 문단. `before`는 그 문단의 위 간격이다.
+    Paragraph { before: HwpUnit },
     /// 표나 그림을 거느린 다른 문단
     ParagraphWithObject,
 }
@@ -33,7 +35,9 @@ impl Follows {
         if controls.any(|(_, control)| control.kind.is_object()) {
             Follows::ParagraphWithObject
         } else {
-            Follows::Paragraph
+            Follows::Paragraph {
+                before: item.rules.before,
+            }
         }
     }
 }

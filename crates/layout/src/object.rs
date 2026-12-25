@@ -1,9 +1,9 @@
 //! 글 밖의 개체(표, 그림, 글상자, 수식)의 크기와, 글이 비켜 갈 자리
 
 use crate::{
-    content::{Block, Part, Remark},
+    content::{Block, Remark},
     flow::Field,
-    table::{Breaker, Fragment, Grid, Slice},
+    table::{Breaker, Grid, Slice},
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -99,6 +99,17 @@ impl Object {
         self.frame.margin.top + self.frame.margin.bottom + self.caption_height()
     }
 
+    /// 쪽에서 나뉜 조각의 위아래로 차지하는 길이. 아래의 캡션은 마지막 조각에만 있다.
+    pub fn around_part(&self, last: bool) -> HwpUnit {
+        let below = self.frame.caption.is_some_and(|own| own.side == CaptionSide::Bottom);
+        let absent = if below && !last {
+            self.caption_height()
+        } else {
+            HwpUnit::ZERO
+        };
+        self.around() - absent
+    }
+
     /// 위나 아래에 놓인 캡션과 그 간격
     pub fn caption_height(&self) -> HwpUnit {
         let own = self
@@ -168,41 +179,19 @@ impl Object {
         start + top - column_top
     }
 
-    /// 안의 글에 달린 각주. `fragment`가 있으면 거기에 놓인 줄의 것만이다. `offset`은 이 개체가 놓인 자리다.
-    pub fn remarks(&self, offset: usize, fragment: Option<&Fragment>) -> Vec<Remark> {
+    /// 안의 글에 달린 각주. `offset`은 이 개체가 놓인 자리다.
+    pub fn remarks(&self, offset: usize) -> Vec<Remark> {
+        let texts: Vec<(usize, &Block)> = match &self.inside {
+            Inside::Texts(texts) => texts.iter().map(|(list, block)| (*list, &**block)).collect(),
+            Inside::Table { cells, .. } => cells.iter().map(|block| &**block).enumerate().collect(),
+        };
         let mut out = vec![];
-        let mut add = |list: usize, block: &Block, shown: &dyn Fn(usize) -> bool| {
-            for (line, paragraph, remark) in block.remarks.iter().filter(|(line, ..)| shown(*line)) {
-                let _ = line;
+        for (list, block) in texts {
+            for (paragraph, remark) in &block.remarks {
                 let mut remark = remark.clone();
                 remark.route.insert(0, (offset, list, *paragraph));
                 out.push(remark);
             }
-        };
-        match &self.inside {
-            Inside::Texts(texts) => texts.iter().for_each(|(list, block)| add(*list, block, &|_| true)),
-            Inside::Table { cells, .. } => match fragment {
-                None => cells
-                    .iter()
-                    .enumerate()
-                    .for_each(|(list, block)| add(list, block, &|_| true)),
-                Some(fragment) => {
-                    for part in fragment.cells.iter().filter(|part| !part.repeated) {
-                        let block = &cells[part.cell];
-                        if block.remarks.is_empty() {
-                            continue;
-                        }
-                        let pieces = &block.pieces;
-                        let shown = &pieces[part.pieces.start.min(pieces.len())..part.pieces.end.min(pieces.len())];
-                        let has = |line: usize| {
-                            shown
-                                .iter()
-                                .any(|(_, own)| matches!(own, Part::Line(own) if *own == line))
-                        };
-                        add(part.cell, block, &has);
-                    }
-                }
-            },
         }
         out
     }
@@ -266,7 +255,7 @@ impl Zone {
     }
 
     /// 이 개체의 옆에는 줄을 놓을 수 없는가
-    fn blocks(&self, column: Span) -> bool {
+    pub fn blocks(&self, column: Span) -> bool {
         let width = column.right - column.left;
         let outside = self.span.right <= HwpUnit::ZERO || self.span.left >= width;
         let whole = Span {

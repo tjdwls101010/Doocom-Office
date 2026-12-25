@@ -6,14 +6,15 @@ mod common;
 
 use common::*;
 use doocom_geom::unit::HwpUnit;
-use doocom_layout::{Pages, Spot};
+use doocom_layout::{Layouter, Pages, Spot};
 use doocom_model::{
-    columns::{ColumnWidths, Columns},
-    frame::{Area, Caption, CaptionSide, Extent, Frame, Position as Place, TextWrap},
+    columns::{ColumnKind, ColumnWidths, Columns},
+    document::Document,
+    frame::{Align, Area, Caption, CaptionSide, Extent, Frame, Position as Place, TextWrap},
     object::{Object, Shape, TextBox},
     paragraph::{Control, ControlKind, Inline, List, ListRole, NoteKind, Paragraph, Setting},
     position::{ParagraphPath, Position},
-    stored_layout::Line,
+    stored_layout::{Line, StoredLayout},
     style::{CharShapeId, LineSpacing, ParaShape, ParaShapeId, StyleId, VerticalAlignment, Wrap},
     table::{Cell, CellAlignment, Sides, Table, TableBreak, TextDirection},
 };
@@ -474,6 +475,16 @@ fn 떠_있는_개체의_높이를_적은_줄은_믿지_않는다() {
 }
 
 #[test]
+fn 이어진_표만_있는_단에서는_단_나누기로_다시_넘기지_않는다() {
+    // 열 줄짜리 칸이 첫 쪽에 여섯(9000 가까이), 둘째 쪽에 넷(3 × 1600 + 1000) 놓인다. 표의 나머지가 넘어온 단이 이미 새 단이다.
+    let long = table(&[&["칸"; 10]], TableBreak::InsideCells, false);
+    let pages = holding(Sample::new(), "", long)
+        .paragraph_with("나", vec![], |own| own.breaks.column = true)
+        .layout();
+    assert_eq!(body(&pages), [vec![(0, 0, 0)], vec![(1, 0, 5800)]]);
+}
+
+#[test]
 fn 나누지_않는_표는_통째로_다음_쪽으로_간다() {
     let rows: [&[&str]; 1] = [&["1", "2", "3", "4"]];
     let sample = (0..4).fold(Sample::new(), |sample, _| sample.paragraph("앞"));
@@ -563,14 +574,30 @@ fn 각주는_쪽의_아래에_놓이고_본문의_자리를_줄인다() {
 
 #[test]
 fn 글을_다_놓은_줄은_남은_높이를_다음_쪽으로_넘기지_않는다() {
-    // 한 줄짜리 글이 든, 높이를 12000으로 적은 칸. 본문은 10000이다.
+    // 한 줄짜리 글이 든, 높이를 11000으로 적은 칸. 본문은 10000이다.
     let mut own = table(&[&["글"]], TableBreak::InsideCells, false);
-    own.table.as_mut().unwrap().cells[0].height = HwpUnit(12000);
+    own.table.as_mut().unwrap().cells[0].height = HwpUnit(11_000);
     let pages = holding(Sample::new(), "", own).layout();
     assert_eq!(pages.iter().len(), 1);
     let page = pages.iter().next().unwrap();
     // 칸은 여유(101)만 남기고 쪽 끝까지 찬다.
     assert_eq!(page.objects()[0].area.height, HwpUnit(9899));
+}
+
+#[test]
+fn 글을_다_놓은_줄의_나머지가_빈_줄보다_크면_다음_쪽에_빈_조각이_놓인다() {
+    // 쪽 끝에 101을 비우므로 첫 조각은 9899다. 적힌 높이에서 남는 것이 1282면 버리고 그보다 크면 다음 쪽에 놓는다.
+    let pages = |height: i32| {
+        let mut own = table(&[&["칸"]], TableBreak::InsideCells, false);
+        own.table.as_mut().unwrap().cells[0].height = HwpUnit(height);
+        let pages = holding(Sample::new(), "", own).layout();
+        let heights = pages
+            .iter()
+            .map(|page| page.objects().iter().map(|own| own.area.height.0).collect::<Vec<_>>());
+        heights.collect::<Vec<_>>()
+    };
+    assert_eq!(pages(9899 + 1282), [[9899]]);
+    assert_eq!(pages(9899 + 1303), [[9899], [1303]]);
 }
 
 #[test]
@@ -653,7 +680,7 @@ fn 글자처럼_든_개체도_문단의_세로_정렬을_따른다() {
 #[test]
 fn 쪽보다_큰_글자처럼_취급한_표는_빈_쪽을_만들지_않는다() {
     let mut own = table(&[&["글"]], TableBreak::InsideCells, false);
-    own.table.as_mut().unwrap().cells[0].height = HwpUnit(12000);
+    own.table.as_mut().unwrap().cells[0].height = HwpUnit(11_000);
     own.frame.as_mut().unwrap().as_character = true;
     let pages = holding(Sample::new(), "", own).layout();
     assert_eq!(pages.iter().len(), 1);
@@ -717,24 +744,641 @@ fn 이어진_표_밑으로_옮긴_줄의_다음_줄도_표_밑에_온다() {
     assert_eq!(after, [(1, 0, 2600), (2, 0, 4200)]);
 }
 
-#[test]
-fn 제_문단을_밀어내는_고정된_그림은_앞의_글을_밀지_않는다() {
-    // 쪽의 5000부터 끝까지 막은 그림이 여섯째 문단에 달려 있다. 앞의 글까지 밀면 제 문단이 다음 쪽으로 가서 막을 까닭이 없어진다.
-    let mut own = picture(10_000, 5000, TextWrap::TopAndBottom);
+/// 쪽의 맨 위에서 `down`만큼 내려온 곳에 고정된 자리 차지 그림
+fn pinned(down: i32, height: i32) -> Control {
+    let mut own = picture(10_000, height, TextWrap::TopAndBottom);
     own.frame.as_mut().unwrap().vertical = Place {
         area: Area::Page,
-        offset: HwpUnit(5000),
+        offset: HwpUnit(down),
         ..Place::default()
     };
+    own
+}
+
+fn objects_a_page(pages: &Pages) -> Vec<usize> {
+    pages.iter().map(|page| page.objects().len()).collect()
+}
+
+#[test]
+fn 고정된_그림은_제_문단을_다음_쪽으로_밀어도_그_쪽에_남아_글을_민다() {
+    // 쪽의 5000부터 끝까지 막는 그림이 여섯째 문단에 달려 있다. 그림이 없을 때 그 문단은 첫 쪽(8000)에 있으므로 그림은 첫 쪽의 것이다. 세 줄(4200까지)만 남고 나머지는 제 문단까지 다음 쪽으로 밀린다.
     let five = (0..5).fold(Sample::new(), |sample, _| sample.paragraph("가"));
-    let pages = holding(five, "나", own).layout();
+    let pages = holding(five, "나", pinned(5000, 5000)).layout();
     let expected: [&[(usize, usize, i32)]; 2] = [
-        &[(0, 0, 0), (1, 0, 1600), (2, 0, 3200), (3, 0, 4800), (4, 0, 6400)],
-        &[(5, 0, 0)],
+        &[(0, 0, 0), (1, 0, 1600), (2, 0, 3200)],
+        &[(3, 0, 0), (4, 0, 1600), (5, 0, 3200)],
     ];
     assert_eq!(body(&pages), expected);
+    assert_eq!(objects_a_page(&pages), [1, 0]);
+}
+
+#[test]
+fn 저장된_줄이_고정된_그림의_밑에_닿아_있으면_그림은_그_쪽에_있다() {
+    // 첫 쪽의 첫 줄이 4000에 적혀 있다. 거기까지 막는 것은 둘째 쪽에 적힌 다섯째 문단의 그림뿐이다. 고쳐도 그림은 첫 쪽에 남는다.
+    let first = (0..4).fold(Sample::new(), |sample, line| {
+        sample.stored_paragraph("가", &[(0, 4000 + 1600 * line)])
+    });
+    let sample = first
+        .paragraph_with("나", vec![stored_line()], |paragraph| {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(pinned(0, 4000))), None);
+        })
+        .stored_paragraph("다", &[(0, 1600)]);
+    let mut layouter = sample.layouter();
+    let pages = layouter.layout(&sample.document, None);
+    let tops = |pages: &Pages| body(pages).iter().map(|page| page[0].2).collect::<Vec<_>>();
+    assert_eq!((tops(&pages), objects_a_page(&pages)), (vec![4000, 0], vec![1, 0]));
+    let edited = edit(&sample.document, 5, |paragraph| {
+        paragraph.insert_text(0, "라", None);
+    });
+    let pages = layouter.layout(&edited, None);
+    assert_eq!((tops(&pages), objects_a_page(&pages)), (vec![4000, 0], vec![1, 0]));
+}
+
+#[test]
+fn 칸_안의_그림은_다음_쪽으로_가도_그림이_달린_줄은_앞_쪽에_남는다() {
+    // 세 줄 밑(4800)의 칸은 8000으로 적혀 있고, 빈 문단에 높이 6000인 그림이 달렸다. 줄은 들어가므로 칸은 여기서 시작해 쪽 끝까지(5099) 차고, 다음 쪽에서는 남은 2901보다 큰 그림의 높이만 쓴다.
+    let mut own = table(&[&[""]], TableBreak::InsideCells, false);
+    own.table.as_mut().unwrap().cells[0].height = HwpUnit(8000);
+    let mut host = Paragraph::new(ParaShapeId(0), StyleId(0), CharShapeId(0));
+    let drawing = picture(3000, 6000, TextWrap::TopAndBottom);
+    host.insert_inline(0, Inline::Control(Arc::new(drawing)), None);
+    own.lists[0].paragraphs = vec![Arc::new(host)];
+    let three = (0..3).fold(Sample::new(), |sample, _| sample.paragraph("가"));
+    let pages = holding(three, "", own).paragraph("나").layout();
     assert_eq!(
-        pages.iter().map(|page| page.objects().len()).collect::<Vec<_>>(),
-        [1, 0]
+        body(&pages),
+        [
+            vec![(0, 0, 0), (1, 0, 1600), (2, 0, 3200), (3, 0, 4800)],
+            vec![(4, 0, 6000)]
+        ]
     );
+}
+
+#[test]
+fn 칸_안에서_쪽이_바뀐_줄에_개체가_달려도_앞의_글이_남는다() {
+    // 한글은 표가 쪽을 넘은 자리부터 칸 안의 줄을 다시 0에서 잰다. 그 줄에 글 앞의 그림이 달렸다.
+    let mut sample = Sample::new();
+    let mut own = table(&[&["가", "나", "다"]], TableBreak::InsideCells, false);
+    let anchored = Arc::make_mut(&mut own.lists[0].paragraphs[2]);
+    let drawing = picture(1000, 500, TextWrap::InFrontOfText);
+    anchored.insert_inline(0, Inline::Control(Arc::new(drawing)), None);
+    for (paragraph, top) in own.lists[0].paragraphs.iter_mut().zip([0, 1600, 0]) {
+        let line = Line {
+            top: HwpUnit(top),
+            ..stored_line()
+        };
+        sample.stored_inside(Arc::make_mut(paragraph), vec![line]);
+    }
+    let pages = holding(sample, "", own).layout();
+    assert_eq!(inside(&pages), [[(0, 0, 0), (0, 1, 1600), (0, 2, 3200)]]);
+}
+
+#[test]
+fn 개체가_둘_달린_빈_문단의_줄은_겹치는_그림에_밀린다() {
+    // 개체가 하나면 빈 문단의 줄은 그림과 겹쳐 제자리(1600)에 남는다. 글 앞의 그림이 하나 더 달리면 자리 차지 그림(3000) 밑으로 간다.
+    let sample = |second: bool| {
+        Sample::new().paragraph("가").paragraph_with("", vec![], |paragraph| {
+            let own = picture(3000, 3000, TextWrap::TopAndBottom);
+            paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+            if second {
+                let front = picture(1000, 500, TextWrap::InFrontOfText);
+                paragraph.insert_inline(1, Inline::Control(Arc::new(front)), None);
+            }
+        })
+    };
+    assert_eq!(body(&sample(false).layout()), [[(0, 0, 0), (1, 0, 1600)]]);
+    assert_eq!(body(&sample(true).layout()), [[(0, 0, 0), (1, 0, 4600)]]);
+}
+
+#[test]
+fn 여러_겹으로_든_표도_줄_사이에서_나뉜다() {
+    // 안 여백이 100이라 가장 안쪽 표의 줄은 1200이다. 쪽 끝에 101을 비우고 바깥 두 겹의 위아래 여백 400을 두면 일곱 줄(8400)이 들어간다.
+    let padded = |rows: &[&[&str]]| {
+        let mut own = table(rows, TableBreak::InsideCells, false);
+        let side = HwpUnit(100);
+        own.table.as_mut().unwrap().padding = Sides {
+            left: side,
+            right: side,
+            top: side,
+            bottom: side,
+        };
+        own
+    };
+    let around = |inner: Control| {
+        let mut own = padded(&[&[""]]);
+        let mut host = Paragraph::new(ParaShapeId(0), StyleId(0), CharShapeId(0));
+        host.insert_inline(0, Inline::Control(Arc::new(inner)), None);
+        own.lists[0].paragraphs = vec![Arc::new(host)];
+        own
+    };
+    let rows: [&[&str]; 12] = [&["칸"]; 12];
+    let pages = holding(Sample::new(), "", around(around(padded(&rows)))).layout();
+    let tops = |page: &Arc<doocom_layout::Page>| {
+        let own = page.lines().iter().filter(|line| line.end > line.line.start);
+        let own = own.filter(|line| line.paragraph.controls().next().is_none());
+        own.map(|line| page.top_of(line) as i32 - 2000).collect::<Vec<_>>()
+    };
+    let expected = |count: i32| (0..count).map(|row| 300 + 1200 * row).collect::<Vec<_>>();
+    assert_eq!(pages.iter().map(tops).collect::<Vec<_>>(), [expected(7), expected(5)]);
+}
+
+#[test]
+fn 제_표_바로_밑에_적힌_빈_문단의_줄은_표를_끌어내리지_않는다() {
+    // 빈 문단의 줄은 대개 표와 겹친 채 제자리(1600)에 남지만, 이 파일에는 표(2600) 밑의 4200에 적혀 있다. 표는 1600에 있다.
+    let line = Line {
+        top: HwpUnit(4200),
+        ..stored_line()
+    };
+    let own = table(&[&["칸", "칸"]], TableBreak::InsideCells, false);
+    let sample = Sample::new()
+        .stored_paragraph("가", &[(0, 0)])
+        .paragraph_with("", vec![line], |paragraph| {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+        });
+    let pages = sample.layout();
+    assert_eq!(body(&pages), [[(0, 0, 0), (1, 0, 4200)]]);
+    assert_eq!(pages.iter().next().unwrap().objects()[0].area.top, HwpUnit(2000 + 1600));
+}
+
+#[test]
+fn 자리_차지_표는_앞_문단의_표와_겹치지_않게_다음_쪽으로_간다() {
+    // 첫 표는 달린 줄에서 5000 아래의 5000~10000을 막는다. 둘째 문단의 줄(1600)은 그 위에 남지만, 높이 4000인 둘째 표는 겹치므로 다음 쪽으로 간다.
+    let mut low = table(&[&["칸"]], TableBreak::None, false);
+    low.table.as_mut().unwrap().cells[0].height = HwpUnit(5000);
+    low.frame.as_mut().unwrap().vertical.offset = HwpUnit(5000);
+    let mut tall = table(&[&["칸"]], TableBreak::None, false);
+    tall.table.as_mut().unwrap().cells[0].height = HwpUnit(4000);
+    let pages = holding(holding(Sample::new(), "", low), "", tall).layout();
+    let tops = pages.iter().map(|page| {
+        page.objects()
+            .iter()
+            .map(|own| own.area.top.0 - 2000)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(tops.collect::<Vec<_>>(), [[5000], [0]]);
+}
+
+#[test]
+fn 넘긴_표는_앞_표의_나머지_밑에_통째로_들어갈_때만_거기_놓인다() {
+    // 첫 표(열 줄)는 첫 쪽에 여섯 줄이 들어가고 나머지 넷(5800)이 둘째 쪽에 온다. 같은 문단의 둘째 표는 높이 4000이면 그 밑에 놓이고, 나누어야 하는 다섯 줄(7400)이면 셋째 쪽의 맨 위로 간다.
+    let tops = |rows: &[&str]| {
+        let first = table(&[&["칸"; 10]], TableBreak::InsideCells, false);
+        let second = table(&[rows], TableBreak::InsideCells, false);
+        let pages = Sample::new()
+            .paragraph_with("", vec![], |paragraph| {
+                paragraph.insert_inline(0, Inline::Control(Arc::new(first)), None);
+                paragraph.insert_inline(1, Inline::Control(Arc::new(second)), None);
+            })
+            .layout();
+        let of_page = |page: &Arc<doocom_layout::Page>| {
+            let own = page
+                .objects()
+                .iter()
+                .map(|own| (own.owner.offset, own.area.top.0 - 2000));
+            own.collect::<Vec<_>>()
+        };
+        pages.iter().map(of_page).collect::<Vec<_>>()
+    };
+    assert_eq!(tops(&["칸"; 2]), [vec![(0, 0)], vec![(0, 0), (1, 5800)]]);
+    assert_eq!(tops(&["칸"; 5]), [vec![(0, 0)], vec![(0, 0)], vec![(1, 0)]]);
+}
+
+#[test]
+fn 글자처럼_든_표의_줄은_본문의_끝을_지나_적혀도_새_쪽에_놓인다() {
+    // 쪽보다 큰 표(11000)가 글자처럼 든 줄이 셋이고, 둘째 줄은 앞줄에 이어 11600에, 셋째는 0에 적혀 있다. 한 쪽에 하나씩이다.
+    let sample = [0, 11_600, 0].into_iter().fold(Sample::new(), |sample, top| {
+        let mut own = table(&[&["칸"]], TableBreak::InsideCells, false);
+        own.table.as_mut().unwrap().cells[0].height = HwpUnit(11_000);
+        own.frame.as_mut().unwrap().as_character = true;
+        let line = Line {
+            top: HwpUnit(top),
+            height: HwpUnit(11_000),
+            text_height: HwpUnit(11_000),
+            ..stored_line()
+        };
+        sample.paragraph_with("", vec![line], |paragraph| {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+        })
+    });
+    assert_eq!(body(&sample.layout()), [[(0, 0, 0)], [(1, 0, 0)], [(2, 0, 0)]]);
+}
+
+#[test]
+fn 글상자의_글은_상자마다의_여백을_뺀_너비로_나뉜다() {
+    // 너비가 2100인 상자에 두 글자다. 여백이 없으면 한 줄이고, 양옆이 100씩이면 1900이라 두 줄이다.
+    let lines = |side: i32| {
+        let margin = Sides {
+            left: HwpUnit(side),
+            right: HwpUnit(side),
+            ..Sides::default()
+        };
+        let shape = Shape {
+            text: Some(TextBox {
+                list: Some(0),
+                margin,
+                width: HwpUnit(2100),
+                vertical_alignment: CellAlignment::Top,
+                direction: TextDirection::Horizontal,
+                wrap: Wrap::Break,
+            }),
+            ..Shape::default()
+        };
+        let own = Control {
+            lists: vec![list(ListRole::TextBox, &["가나"])],
+            object: Some(Box::new(Object::Shape(shape))),
+            ..picture(2100, 1000, TextWrap::TopAndBottom)
+        };
+        inside(&holding(Sample::new(), "", own).layout())[0].len()
+    };
+    assert_eq!((lines(0), lines(100)), (1, 2));
+}
+
+/// 첫 칸의 첫 문단에 각주를 단다.
+fn with_note(mut own: Control, note: &str) -> Control {
+    let note = Control {
+        lists: vec![list(ListRole::Note, &[note])],
+        setting: Some(Setting::Note(NoteKind::Footnote)),
+        ..control(ControlKind::Note)
+    };
+    let first = Arc::make_mut(&mut own.lists[0].paragraphs[0]);
+    first.insert_inline(0, Inline::Control(Arc::new(note)), None);
+    own
+}
+
+#[test]
+fn 나뉜_표의_각주는_자리가_있으면_모두_표가_시작한_쪽에_놓인다() {
+    // 5000과 6000인 두 줄을 줄 사이에서만 나눈다. 첫 조각 밑의 5000에 각주 두 줄과 사이(283), 구분선의 여백(1417)이 들어간다. 둘째 각주는 다음 쪽의 칸에 달려 있다.
+    let mut own = table(&[&["가"], &["나"]], TableBreak::BetweenCells, false);
+    let rows = &mut own.table.as_mut().unwrap().cells;
+    (rows[0].height, rows[1].height) = (HwpUnit(5000), HwpUnit(6000));
+    let mut own = with_note(own, "주");
+    own.lists.swap(0, 1);
+    let mut own = with_note(own, "주");
+    own.lists.swap(0, 1);
+    let pages = holding(Sample::new(), "", own).layout();
+    let notes = pages.iter().map(|page| {
+        let own = page.lines().iter().filter(|line| !line.path.is_body());
+        let deep = own.filter(|line| line.path.owner().is_some_and(|(at, _)| !at.path.is_body()));
+        deep.map(|line| page.top_of(line) as i32 - 2000).collect::<Vec<_>>()
+    });
+    assert_eq!(notes.collect::<Vec<_>>(), [vec![7717, 9000], vec![]]);
+}
+
+#[test]
+fn 표의_각주가_넘쳐도_표_위의_글은_그_쪽에_남는다() {
+    // 문단의 두 줄은 표(3200) 위에 있다. 표가 쪽을 다 채워 각주는 다음 쪽으로 가지만 둘째 줄까지 데려가지 않는다.
+    let mut own = with_note(table(&[&["칸"; 9]], TableBreak::InsideCells, false), "주");
+    own.frame.as_mut().unwrap().vertical.offset = HwpUnit(3200);
+    let pages = holding(Sample::new(), &hangul(12), own).layout();
+    assert_eq!(body(&pages)[0], [(0, 0, 0), (0, 11, 1600)]);
+}
+
+/// 고친 문서를 저장하고 다시 연 배치: 본문의 줄과 쪽마다의 개체 수
+#[allow(clippy::type_complexity)]
+fn reopened(sample: &Sample, document: &Document, pages: &Pages) -> (Vec<Vec<(usize, usize, i32)>>, Vec<usize>) {
+    let mut stored = StoredLayout {
+        opened: document.clone(),
+        ..sample.stored_layout()
+    };
+    for (path, lines) in &pages.settled().lines {
+        if let Some(token) = document.paragraph(path).unwrap().source {
+            stored.lines.insert(token, lines.clone());
+        }
+    }
+    let pages = Layouter::new(stored, fonts()).layout(document, None);
+    (body(&pages), objects_a_page(&pages))
+}
+
+#[test]
+fn 고정된_그림에_밀린_배치는_다시_열어도_같다() {
+    // 다섯 줄 가운데 셋째까지가 그림(5000) 위에 있고, 넷째부터와 그림이 달린 문단은 다음 쪽이다. 앞 쪽에 남은 자리는 그림이 거기 있어야만 설명된다.
+    let four = (0..4).fold(Sample::new(), |sample, line| {
+        sample.stored_paragraph("가", &[(0, 1600 * line)])
+    });
+    let line = Line {
+        top: HwpUnit(0),
+        ..stored_line()
+    };
+    let sample = four.paragraph_with("나", vec![line], |paragraph| {
+        paragraph.insert_inline(0, Inline::Control(Arc::new(pinned(7000, 3000))), None);
+    });
+    let mut layouter = sample.layouter();
+    assert_eq!(objects_a_page(&layouter.layout(&sample.document, None)), [1, 0]);
+    let longer = edit(&sample.document, 0, |paragraph| {
+        paragraph.insert_text(1, &hangul(10), None);
+    });
+    let pages = layouter.layout(&longer, None);
+    assert_eq!(objects_a_page(&pages), [1, 0]);
+    assert_eq!(reopened(&sample, &longer, &pages), (body(&pages), vec![1, 0]));
+}
+
+#[test]
+fn 쪽_아래에_붙인_개체는_제_문단과_함께_다음_쪽으로_간다() {
+    // 넷째 줄(4800)까지는 쪽 아래의 표(7000부터) 위에 있다. 한 줄 늘면 표가 달린 줄이 6400~8000이 되어 표와 겹친다. 표도 함께 간다.
+    let mut own = picture(10_000, 3000, TextWrap::TopAndBottom);
+    own.frame.as_mut().unwrap().vertical = Place {
+        area: Area::Page,
+        align: Align::End,
+        ..Place::default()
+    };
+    let three = (0..3).fold(Sample::new(), |sample, line| {
+        sample.stored_paragraph("가", &[(0, 1600 * line)])
+    });
+    let line = Line {
+        top: HwpUnit(4800),
+        ..stored_line()
+    };
+    let sample = three.paragraph_with("나", vec![line], |paragraph| {
+        paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+    });
+    let mut layouter = sample.layouter();
+    assert_eq!(objects_a_page(&layouter.layout(&sample.document, None)), [1]);
+    let longer = edit(&sample.document, 0, |paragraph| {
+        paragraph.insert_text(1, &hangul(10), None);
+    });
+    let pages = layouter.layout(&longer, None);
+    assert_eq!(objects_a_page(&pages), [0, 1]);
+    assert_eq!(reopened(&sample, &longer, &pages), (body(&pages), vec![0, 1]));
+}
+
+#[test]
+fn 쪽_끝에_남아_있던_빈_문단도_표가_이어지게_되면_표를_따라간다() {
+    // 표(7600)가 9200에서 끝나고 빈 문단이 쪽 끝에 걸쳐 남아 있다. 한 줄 늘면 표가 다음 쪽으로 이어지므로 빈 문단도 나머지의 밑에 온다.
+    let mut own = table(&[&["칸"; 5]], TableBreak::InsideCells, false);
+    own.table.as_mut().unwrap().cells[0].height = HwpUnit(7600);
+    let line = Line {
+        top: HwpUnit(1600),
+        ..stored_line()
+    };
+    let sample = Sample::new()
+        .stored_paragraph("가", &[(0, 0)])
+        .paragraph_with("", vec![line], |paragraph| {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+        })
+        .stored_paragraph("", &[(0, 9200)])
+        .stored_paragraph("나", &[(0, 0)]);
+    let mut layouter = sample.layouter();
+    let before = body(&layouter.layout(&sample.document, None));
+    assert_eq!(before, [vec![(0, 0, 0), (1, 0, 1600), (2, 0, 9200)], vec![(3, 0, 0)]]);
+    let longer = edit(&sample.document, 0, |paragraph| {
+        paragraph.insert_text(1, &hangul(10), None);
+    });
+    let pages = layouter.layout(&longer, None);
+    assert!(
+        body(&pages)[1].iter().any(|line| line.0 == 2),
+        "빈 문단이 표의 나머지를 따라간다"
+    );
+    assert_eq!(
+        reopened(&sample, &longer, &pages),
+        (body(&pages), objects_a_page(&pages))
+    );
+}
+
+#[test]
+fn 앞의_글이_늘어_문단이_넘어가면_고정된_그림도_따라간다() {
+    // 여섯째 문단의 그림은 쪽의 맨 위(0~1000)만 막으므로 제 문단을 밀어내지 못한다. 앞의 글이 한 줄 늘어 문단이 둘째 쪽으로 가면 그림도 둘째 쪽의 것이다.
+    let top = |line: i32| 1000 + 1600 * line;
+    let four = (0..4).fold(Sample::new(), |sample, line| {
+        sample.stored_paragraph("가", &[(0, top(line))])
+    });
+    let line = Line {
+        top: HwpUnit(top(4)),
+        ..stored_line()
+    };
+    let sample = four.paragraph_with("나", vec![line], |paragraph| {
+        paragraph.insert_inline(0, Inline::Control(Arc::new(pinned(0, 1000))), None);
+    });
+    let mut layouter = sample.layouter();
+    assert_eq!(objects_a_page(&layouter.layout(&sample.document, None)), [1]);
+    let longer = edit(&sample.document, 0, |paragraph| {
+        paragraph.insert_text(1, &hangul(29), None);
+    });
+    // 그림이 없는 첫 쪽에는 여섯 줄이 들어간다.
+    let pages = layouter.layout(&longer, None);
+    assert_eq!(objects_a_page(&pages), [0, 1]);
+    assert_eq!(body(&pages)[1], [(4, 0, 1000)]);
+}
+
+#[test]
+fn 수식은_빈칸을_줄여서_끼워_넣지_않는다() {
+    // 4000 + 500 + 3000 + 500 뒤에 폭 2100이 오면 10100이라 100이 넘친다. 빈칸을 절반까지 줄이면 들어간다. 한글은 그림은 넣고 수식은 다음 줄로 보낸다.
+    let starts = |kind: ControlKind, width: i32| {
+        let shape = ParaShape {
+            condense: 50,
+            ..para_shape()
+        };
+        let mut own = Control {
+            kind,
+            ..picture(width, 1000, TextWrap::TopAndBottom)
+        };
+        own.frame.as_mut().unwrap().as_character = true;
+        let sample = Sample::with_shapes(vec![char_shape()], vec![shape]);
+        let sample = sample.paragraph_with("가가가가 나나나 ", vec![], |paragraph| {
+            paragraph.insert_inline(9, Inline::Control(Arc::new(own)), None);
+        });
+        body(&sample.layout())[0].iter().map(|line| line.1).collect::<Vec<_>>()
+    };
+    assert_eq!(starts(ControlKind::Equation, 2000), [0]);
+    assert_eq!(starts(ControlKind::Equation, 2100), [0, 9]);
+    assert_eq!(starts(ControlKind::Shape, 2100), [0]);
+}
+
+#[test]
+fn 다단_문서의_미주는_단의_너비로_나뉜다() {
+    // 두 단이라 단의 너비가 5000이다. 여덟 자는 다섯과 셋으로 나뉜다.
+    let columns = Control {
+        setting: Some(Setting::Columns(Columns {
+            count: 2,
+            widths: ColumnWidths::Equal { gap: HwpUnit::ZERO },
+            ..Columns::default()
+        })),
+        ..control(ControlKind::Columns)
+    };
+    let note = Control {
+        lists: vec![list(ListRole::Note, &["가나다라마바사아"])],
+        setting: Some(Setting::Note(NoteKind::Endnote)),
+        ..control(ControlKind::Note)
+    };
+    let sample = Sample::new().paragraph_with("글", vec![], |paragraph| {
+        paragraph.insert_inline(0, Inline::Control(Arc::new(columns)), None);
+        paragraph.insert_inline(2, Inline::Control(Arc::new(note)), None);
+    });
+    let pages = sample.layout();
+    let lines = pages.iter().flat_map(|page| page.lines().to_vec());
+    let notes = lines.filter(|line| !line.path.is_body()).map(|line| line.line.start);
+    assert_eq!(notes.collect::<Vec<_>>(), [0, 5]);
+}
+
+fn two_columns(kind: ColumnKind) -> Control {
+    Control {
+        setting: Some(Setting::Columns(Columns {
+            kind,
+            count: 2,
+            widths: ColumnWidths::Equal { gap: HwpUnit::ZERO },
+            ..Columns::default()
+        })),
+        ..control(ControlKind::Columns)
+    }
+}
+
+/// 쪽마다 본문 줄의 (문단, 단의 왼쪽 끝, 본문 위 끝에서 잰 자리)
+fn placed(pages: &Pages) -> Vec<Vec<(usize, i32, i32)>> {
+    let of_page = |page: &Arc<doocom_layout::Page>| {
+        let own = page.lines().iter();
+        own.map(|line| {
+            (
+                line.path.index(),
+                page.frames()[line.frame].left.0 - 1000,
+                page.top_of(line) as i32 - 2000,
+            )
+        })
+        .collect()
+    };
+    pages.iter().map(of_page).collect()
+}
+
+#[test]
+fn 단_묶음_사이에는_구역이_정한_간격을_둔다() {
+    // 앞 묶음의 글은 1000에서 끝난다. 줄 간격(600)은 세지 않고 구역의 간격(2000)을 둔다.
+    let mut sample = holding(Sample::new().paragraph("가"), "나", two_columns(ColumnKind::Normal));
+    Arc::make_mut(&mut sample.document.sections[0]).setup.column_gap = HwpUnit(2000);
+    assert_eq!(placed(&sample.layout()), [[(0, 0, 0), (1, 0, 3000)]]);
+}
+
+#[test]
+fn 옆에_자리가_없는_어울림_표도_같은_문단의_표와_쌓인다() {
+    // 본문 너비를 다 쓰는 어울림 표(3000) 밑에 자리 차지 표(2000)가 온다.
+    let wide = |height: i32, wrap: TextWrap| {
+        let mut own = table(&[&["칸"]], TableBreak::None, false);
+        let cell = &mut own.table.as_mut().unwrap().cells[0];
+        (cell.width, cell.height) = (HwpUnit(10_000), HwpUnit(height));
+        own.frame.as_mut().unwrap().wrap = wrap;
+        own
+    };
+    let pages = Sample::new()
+        .paragraph_with("", vec![], |paragraph| {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(wide(3000, TextWrap::Square))), None);
+            paragraph.insert_inline(1, Inline::Control(Arc::new(wide(2000, TextWrap::TopAndBottom))), None);
+        })
+        .layout();
+    let page = pages.iter().next().unwrap();
+    let tops: Vec<_> = page.objects().iter().map(|own| own.area.top.0 - 2000).collect();
+    assert_eq!(tops, [0, 3000]);
+}
+
+#[test]
+fn 칸_안의_표는_바깥_아래_여백이_쪽을_넘쳐도_그_쪽에_남는다() {
+    // 바깥 표의 칸에 높이 9700인 안쪽 표가 들었다. 쪽 끝에 101을 비우므로 9899까지 쓸 수 있다. 안쪽 표의 아래 여백 283은 넘쳐도 된다.
+    let outer = |height: i32| {
+        let mut inner = table(&[&["칸"]], TableBreak::None, false);
+        inner.table.as_mut().unwrap().cells[0].height = HwpUnit(height);
+        inner.frame.as_mut().unwrap().margin.bottom = HwpUnit(283);
+        let mut own = table(&[&["", "나"]], TableBreak::InsideCells, false);
+        let first = Arc::make_mut(&mut own.lists[0].paragraphs[0]);
+        first.insert_inline(0, Inline::Control(Arc::new(inner)), None);
+        let pages = holding(Sample::new(), "", own).layout();
+        pages.iter().map(|page| page.objects().len()).collect::<Vec<_>>()
+    };
+    // 첫 쪽에 바깥 표와 안쪽 표가 있고, 둘째 쪽에는 바깥 표의 나머지만 있다.
+    assert_eq!(outer(9700), [2, 1]);
+}
+
+#[test]
+fn 이어지는_표_뒤의_빈_줄은_감추지_않고_표의_나머지_밑에_놓는다() {
+    // "빈 줄 감추기"가 켜져 있다. 아홉 줄짜리 표는 둘째 쪽의 4200에서 끝나고, 빈 줄(1600)과 글이 그 밑에 온다.
+    let own = table(&[&["칸"; 9]], TableBreak::InsideCells, false);
+    let mut sample = holding(Sample::new(), "", own).paragraph("").paragraph("나");
+    Arc::make_mut(&mut sample.document.sections[0]).setup.hide_empty_lines = true;
+    assert_eq!(
+        body(&sample.layout()),
+        [vec![(0, 0, 0)], vec![(1, 0, 4200), (2, 0, 5800)]]
+    );
+}
+
+#[test]
+fn 앞_개체에_밀린_문단의_개체도_위_간격을_넣기_전부터_잰다() {
+    // 앞 그림은 2000~5000. 둘째 문단의 줄은 밀려 5000에 오고, 문단의 위 끝은 위 간격(500)만큼 위인 4500이다. 그 그림은 1500 아래인 6000~8000이고 다음 줄은 8000이다.
+    let below = |down: i32, height: i32| {
+        let mut own = picture(10_000, height, TextWrap::TopAndBottom);
+        own.frame.as_mut().unwrap().vertical = Place {
+            area: Area::Paragraph,
+            offset: HwpUnit(down),
+            ..Place::default()
+        };
+        own
+    };
+    let spaced = ParaShape {
+        space_before: HwpUnit(500).into(),
+        ..para_shape()
+    };
+    let sample = Sample::with_shapes(vec![char_shape()], vec![para_shape(), spaced]);
+    let sample = holding(sample, "가", below(2000, 3000));
+    let sample = sample.paragraph_with("", vec![], |paragraph| {
+        paragraph.para_shape = ParaShapeId(1);
+        paragraph.insert_inline(0, Inline::Control(Arc::new(below(1500, 2000))), None);
+    });
+    let sample = sample.paragraph("다");
+    let pages = sample.layout();
+    let page = pages.iter().next().unwrap();
+    let tops: Vec<_> = page.objects().iter().map(|own| own.area.top.0 - 2000).collect();
+    assert_eq!(tops, [2000, 6000]);
+    assert_eq!(body(&pages), [[(0, 0, 0), (1, 0, 5000), (2, 0, 8000)]]);
+}
+
+#[test]
+fn 앞_쪽의_줄이_앞_그림의_밑에_적혀_있으면_다음_그림은_다음_쪽에_있다() {
+    // 첫 쪽은 그림이 2000부터 끝까지 막는다. 둘째 쪽의 줄은 그 쪽의 그림(7000)의 밑에, 셋째 쪽의 줄은 그 쪽의 그림(7200)의 밑에 적혀 있다. 셋째 쪽의 그림을 둘째 쪽에 두고 보면 둘째 쪽의 줄이 7200으로 밀리지만, 파일에 적힌 자리는 7000이다.
+    let line = |top: i32| Line {
+        top: HwpUnit(top),
+        ..stored_line()
+    };
+    let own = |sample: Sample, top: i32, down: i32, height: i32| {
+        sample.paragraph_with("", vec![line(top)], |paragraph| {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(pinned(down, height))), None);
+        })
+    };
+    let sample = own(Sample::new(), 0, 2000, 8000);
+    let sample = own(sample.stored_paragraph("", &[(0, 7000)]), 8600, 0, 7000);
+    let sample = own(sample.stored_paragraph("", &[(0, 7200)]), 8800, 0, 7200);
+    let pages = sample.layout();
+    assert_eq!(objects_a_page(&pages), [1, 1, 1]);
+    let expected: [&[(usize, usize, i32)]; 3] = [
+        &[(0, 0, 0)],
+        &[(1, 0, 7000), (2, 0, 8600)],
+        &[(3, 0, 7200), (4, 0, 8800)],
+    ];
+    assert_eq!(body(&pages), expected);
+}
+
+#[test]
+fn 칸_안의_나뉜_표가_막은_곳에_적힌_빈_줄도_표의_나머지_밑에_온다() {
+    // 안쪽 표(일곱 줄, 10600)는 여섯째 줄(9000)에서 나뉘고 둘째 쪽에는 한 줄(1000)만 온다. 빈 줄은 그 밑의 1000에 적혀 있고, 다음 글은 2600이다.
+    let mut sample = Sample::new();
+    let line = |top: i32| Line {
+        top: HwpUnit(top),
+        ..stored_line()
+    };
+    let mut paragraph = |words: &str, top: i32, own: Option<Control>| {
+        let mut paragraph = Paragraph::new(ParaShapeId(0), StyleId(0), CharShapeId(0));
+        paragraph.insert_text(0, words, None);
+        if let Some(own) = own {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+        }
+        sample.stored_inside(&mut paragraph, vec![line(top)]);
+        Arc::new(paragraph)
+    };
+    let inner = table(&[&["칸"; 7]], TableBreak::InsideCells, false);
+    let texts = vec![
+        paragraph("", 0, Some(inner)),
+        paragraph("", 1000, None),
+        paragraph("나", 2600, None),
+    ];
+    let mut own = table(&[&["가"]], TableBreak::InsideCells, false);
+    own.lists[0].paragraphs = texts;
+    let pages = holding(sample, "", own).layout();
+    let last = pages.iter().last().unwrap();
+    let own = last.lines().iter().filter(|line| !line.path.is_body());
+    let mut tops: Vec<_> = own.map(|line| last.top_of(line) as i32 - 2000).collect();
+    tops.sort_unstable();
+    assert_eq!((pages.iter().len(), tops), (2, vec![0, 1000, 2600]));
 }
