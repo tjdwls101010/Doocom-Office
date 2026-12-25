@@ -1,0 +1,872 @@
+//! 쪽과 구역과 단: 편집 용지, 나누기, 머리말과 꼬리말, 쪽 번호, 감추기
+
+use super::{
+    object::{setting, styled_paragraph},
+    table::{first_of, paragraphs_of_text},
+};
+use crate::{
+    address::Address,
+    format::{
+        border::LineFormat,
+        names::{Align, Alignment, Binding, ColumnKind, ColumnOrder, NumberKind, PageEdge, Pages},
+        number::NumberShape,
+        para::not_negative,
+        value::{Length, OrNone, Within},
+    },
+    registry::{Command, CommandError, Context},
+};
+use doocom_geom::unit::HwpUnit;
+use doocom_model::{
+    columns::{ColumnWidth, ColumnWidths, Columns},
+    document::{PageSetup, Section},
+    number::{AutoNumber, HeaderFooter, Hidden, NewNumber, PageNumber, PageNumberPlace},
+    paragraph::{Control, ControlKind, Inline, List, ListRole, Paragraph, Setting},
+    position::{ParagraphPath, Position},
+    step::{Side, Step},
+    style::ParaShape,
+    table::CellAlignment,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// 용지 종류
+#[derive(Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Paper {
+    A3,
+    A4,
+    A5,
+    B4,
+    B5,
+    Letter,
+    Legal,
+}
+
+impl Paper {
+    /// 세로로 놓은 너비와 높이(0.1mm)
+    fn size(self) -> (HwpUnit, HwpUnit) {
+        let (width, height) = match self {
+            Paper::A4 => return (PageSetup::A4.width, PageSetup::A4.height),
+            Paper::A3 => (2970, 4200),
+            Paper::A5 => (1480, 2100),
+            Paper::B4 => (2570, 3640),
+            Paper::B5 => (1820, 2570),
+            Paper::Letter => (2159, 2794),
+            Paper::Legal => (2159, 3556),
+        };
+        let units = |tenths: i32| HwpUnit((f64::from(tenths) * 7200.0 / 254.0).round() as i32);
+        (units(width), units(height))
+    }
+}
+
+/// 편집 용지. 적은 것만 바뀐다.
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PageFormat {
+    /// 용지 종류. `width`, `height`와 함께 쓰지 않는다.
+    paper: Option<Paper>,
+    /// 용지의 너비(보이는 그대로)
+    width: Option<Length>,
+    /// 용지의 높이(보이는 그대로)
+    height: Option<Length>,
+    /// 용지 방향: 넓게. 바꾸면 너비와 높이가 서로 바뀐다.
+    landscape: Option<bool>,
+    /// 왼쪽 여백
+    left: Option<Length>,
+    /// 오른쪽 여백
+    right: Option<Length>,
+    /// 위쪽 여백
+    top: Option<Length>,
+    /// 아래쪽 여백
+    bottom: Option<Length>,
+    /// 머리말 여백. 본문은 위쪽 여백과 머리말 여백을 더한 자리부터다.
+    header: Option<Length>,
+    /// 꼬리말 여백
+    footer: Option<Length>,
+    /// 제본 여백
+    gutter: Option<Length>,
+    /// 제본
+    binding: Option<Binding>,
+}
+
+/// 편집 용지
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Setup {
+    /// 바꿀 구역에 있는 아무 문단
+    at: Address,
+    /// 문서의 모든 구역을 바꾼다.
+    #[serde(default)]
+    whole_document: bool,
+    /// 바꿀 것만 적는다.
+    set: PageFormat,
+}
+
+impl Command for Setup {
+    const ID: &'static str = "page.setup";
+    const TITLE: &'static str = "편집 용지";
+    const DESCRIPTION: &'static str = "구역의 용지 크기, 방향, 여백, 제본을 바꾼다.";
+    const EXAMPLE: &'static str =
+        r#"{"at": "s1/p1", "set": {"paper": "a4", "landscape": true, "left": "20mm", "right": "20mm"}}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let at = context.resolve(&self.at, Side::After, |_| 0)?;
+        let sections = match self.whole_document {
+            true => 0..context.draft.document.sections.len(),
+            false => at.path.section()..at.path.section() + 1,
+        };
+        for index in sections {
+            let own = &context.draft.document.sections[index];
+            let (page, landscape) = self.set.over(own).map_err(CommandError::BadParams)?;
+            let binding = self.set.binding.map_or(own.setup.binding, Into::into);
+            if (page, landscape, binding) == (own.page, own.setup.landscape, own.setup.binding) {
+                continue;
+            }
+            let own = Arc::make_mut(&mut context.draft.document.sections[index]);
+            (own.page, own.setup.landscape, own.setup.binding) = (page, landscape, binding);
+            context.draft.steps.push(Step::Format {
+                path: ParagraphPath::body(index, 0),
+            });
+        }
+        Ok(at)
+    }
+}
+
+/// 본문이 놓일 너비와 높이의 최솟값(10mm)
+const LEAST_BODY: HwpUnit = HwpUnit(2835);
+
+impl PageFormat {
+    /// 용지의 종류는 적지 않는다. 크기와 함께 줄 수 없는 것이라, 읽은 것을 그대로 되돌려줄 수 없게 된다.
+    pub fn of(section: &Section) -> Self {
+        let own = |length| Some(Length(length));
+        let page = &section.page;
+        PageFormat {
+            width: own(page.width),
+            height: own(page.height),
+            landscape: Some(section.setup.landscape),
+            left: own(page.left),
+            right: own(page.right),
+            top: own(page.top),
+            bottom: own(page.bottom),
+            header: own(page.header),
+            footer: own(page.footer),
+            gutter: own(page.gutter),
+            binding: Some(section.setup.binding.into()),
+            ..PageFormat::default()
+        }
+    }
+
+    fn over(&self, section: &Section) -> Result<(PageSetup, bool), String> {
+        let mut page = section.page;
+        if self.paper.is_some() && (self.width.is_some() || self.height.is_some()) {
+            return Err("`paper`와 `width`·`height`는 함께 쓸 수 없다. 하나만 적는다".into());
+        }
+        if let Some(paper) = self.paper {
+            let (width, height) = paper.size();
+            (page.width, page.height) = match section.setup.landscape {
+                true => (height, width),
+                false => (width, height),
+            };
+        }
+        let landscape = self.landscape.unwrap_or(section.setup.landscape);
+        if landscape != section.setup.landscape {
+            (page.width, page.height) = (page.height, page.width);
+        }
+        page.width = self.width.map_or(page.width, |own| own.0);
+        page.height = self.height.map_or(page.height, |own| own.0);
+        for (name, given, own) in [
+            ("왼쪽 여백", self.left, &mut page.left),
+            ("오른쪽 여백", self.right, &mut page.right),
+            ("위쪽 여백", self.top, &mut page.top),
+            ("아래쪽 여백", self.bottom, &mut page.bottom),
+            ("머리말 여백", self.header, &mut page.header),
+            ("꼬리말 여백", self.footer, &mut page.footer),
+            ("제본 여백", self.gutter, &mut page.gutter),
+        ] {
+            *own = given.map_or(Ok(*own), |given| not_negative(given, name))?;
+        }
+        let on_top =
+            self.binding.map_or(section.setup.binding, Into::into) == doocom_model::section_setup::Binding::Top;
+        let (beside, above) = if on_top {
+            (HwpUnit::ZERO, page.gutter)
+        } else {
+            (page.gutter, HwpUnit::ZERO)
+        };
+        let width = page.width - page.left - page.right - beside;
+        let height = page.height - page.top - page.bottom - page.header - page.footer - above;
+        if width < LEAST_BODY || height < LEAST_BODY {
+            return Err(format!(
+                "여백을 빼면 본문이 {}pt × {}pt라 너무 작다. 용지는 {}pt × {}pt이고, 본문은 가로세로 {}pt 이상이어야 한다",
+                width.to_points(),
+                height.to_points(),
+                page.width.to_points(),
+                page.height.to_points(),
+                LEAST_BODY.to_points()
+            ));
+        }
+        Ok((page, landscape))
+    }
+}
+
+/// 본문의 자리만 받는다.
+fn body(context: &Context<'_>, address: &Address, what: &str) -> Result<Position, CommandError> {
+    let at = context.resolve(address, Side::After, |_| 0)?;
+    match at.path.is_body() {
+        true => Ok(at),
+        false => Err(CommandError::BadAddress {
+            address: address.to_string(),
+            reason: format!("표의 칸이나 글상자 안에서는 {what} 수 없다. 본문의 문단을 가리킨다"),
+        }),
+    }
+}
+
+/// 문단 앞에서 나누게 한다. 문단 가운데면 거기서 문단도 나눈다.
+fn break_at(context: &mut Context<'_>, at: Position) -> Position {
+    let start = context.draft.paragraph(&at.path).map_or(0, |own| own.text_start());
+    if at.offset <= start && at.path.index() > 0 {
+        return Position {
+            path: at.path,
+            offset: start,
+        };
+    }
+    context.draft.split(&at)
+}
+
+/// 쪽 나누기
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Break {
+    /// 새 쪽이 시작할 자리. 글자 자리를 적지 않으면 문단 처음이다.
+    at: Address,
+    /// 이 문단 앞에 있는 쪽 나누기를 없앤다.
+    #[serde(default)]
+    remove: bool,
+}
+
+impl Command for Break {
+    const ID: &'static str = "page.break";
+    const TITLE: &'static str = "쪽 나누기";
+    const DESCRIPTION: &'static str = "여기서부터 새 쪽으로 나눈다. 문단 가운데면 문단도 둘로 나뉜다.";
+    const EXAMPLE: &'static str = r#"{"at": "s1/p3"}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let mut at = body(context, &self.at, "쪽을 나눌")?;
+        if !self.remove {
+            at = break_at(context, at);
+        }
+        context.draft.format(&at.path, |own| own.breaks.page = !self.remove);
+        Ok(at)
+    }
+}
+
+/// 단 나누기
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ColumnBreak {
+    /// 새 단이 시작할 자리. 글자 자리를 적지 않으면 문단 처음이다.
+    at: Address,
+    /// 이 문단 앞에 있는 단 나누기를 없앤다.
+    #[serde(default)]
+    remove: bool,
+}
+
+impl Command for ColumnBreak {
+    const ID: &'static str = "column.break";
+    const TITLE: &'static str = "단 나누기";
+    const DESCRIPTION: &'static str = "여기서부터 다음 단으로 나눈다. 단이 하나면 다음 쪽으로 간다.";
+    const EXAMPLE: &'static str = r#"{"at": "s1/p3"}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let mut at = body(context, &self.at, "단을 나눌")?;
+        if !self.remove {
+            at = break_at(context, at);
+        }
+        context.draft.format(&at.path, |own| own.breaks.column = !self.remove);
+        Ok(at)
+    }
+}
+
+/// 구역 나누기
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SplitSection {
+    /// 새 구역이 시작할 자리. 글자 자리를 적지 않으면 문단 처음이다.
+    at: Address,
+}
+
+impl Command for SplitSection {
+    const ID: &'static str = "section.split";
+    const TITLE: &'static str = "구역 나누기";
+    const DESCRIPTION: &'static str = "여기서부터 새 구역으로 나눈다. 새 구역은 새 쪽에서 시작하고, 편집 용지와 단과 바탕쪽은 앞 구역의 것을 물려받는다.";
+    const EXAMPLE: &'static str = r#"{"at": "s1/p3"}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let at = body(context, &self.at, "구역을 나눌")?;
+        let start = break_at(context, at);
+        let (section, index) = (start.path.section(), start.path.index());
+        let own = &context.draft.document.sections[section];
+        // 여기까지 쓰던 단 설정을 이어 쓴다.
+        let settings = own.paragraphs[..index].iter().flat_map(|own| own.controls());
+        let columns = settings.filter(|(_, own)| own.kind == ControlKind::Columns).last();
+        let columns = columns.map(|(_, own)| Control {
+            source: None,
+            ..Control::clone(own)
+        });
+        let columns = columns.unwrap_or_else(|| setting(ControlKind::Columns, Setting::Columns(Columns::default())));
+        let masters = own.paragraphs.first().and_then(|own| {
+            let mut controls = own.controls();
+            controls.find(|(_, own)| own.kind == ControlKind::SectionStart)
+        });
+        let lists = masters.map_or(vec![], |(_, own)| copied(&own.lists));
+        let first = Control {
+            kind: ControlKind::SectionStart,
+            pair: None,
+            source: None,
+            lists,
+            table: None,
+            frame: None,
+            object: None,
+            setting: None,
+        };
+        let own = Arc::make_mut(&mut context.draft.document.sections[section]);
+        let paragraphs = own.paragraphs.split_off(index);
+        let mut next = Section {
+            page: own.page,
+            outline: own.outline,
+            setup: own.setup,
+            paragraphs,
+            source: None,
+        };
+        let has_columns = next.paragraphs.first().is_some_and(|own| {
+            let mut controls = own.controls();
+            controls.any(|(at, control)| at < own.text_start() && control.kind == ControlKind::Columns)
+        });
+        // 쪽 번호를 새로 시작하게 한 것은 앞 구역의 일이다.
+        next.setup.start_numbers = Default::default();
+        context.draft.document.sections.insert(section + 1, Arc::new(next));
+        context.draft.steps.push(Step::SplitSection { path: start.path });
+        let path = ParagraphPath::body(section + 1, 0);
+        let settings = [Some(first), (!has_columns).then_some(columns)];
+        for (at, control) in settings.into_iter().flatten().enumerate() {
+            context.draft.insert_setting(&path, at, control);
+        }
+        context.draft.format(&path, |own| {
+            own.breaks.page = false;
+            own.breaks.column = false;
+            (own.breaks.section, own.breaks.columns) = (true, true);
+        });
+        let offset = context.draft.paragraph(&path).map_or(0, |own| own.text_start());
+        Ok(Position { path, offset })
+    }
+}
+
+/// 같은 글을 새 문단으로 옮긴 목록들. 한 문단이 문서의 두 곳에 있으면 번호가 섞인다.
+fn copied(lists: &[List]) -> Vec<List> {
+    let paragraph = |own: &Arc<Paragraph>| {
+        let mut own = Paragraph::clone(own);
+        own.source = None;
+        Arc::new(own)
+    };
+    let list = |own: &List| List {
+        role: own.role,
+        paragraphs: own.paragraphs.iter().map(paragraph).collect(),
+    };
+    lists.iter().map(list).collect()
+}
+
+/// 단 하나의 너비와 그 뒤의 간격
+#[derive(Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OwnWidth {
+    /// 단의 너비
+    width: Length,
+    /// 다음 단과의 간격. 마지막 단에는 적지 않는다.
+    gap: Option<Length>,
+}
+
+/// 단 설정. 적은 것만 바뀐다.
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ColumnFormat {
+    /// 단의 수
+    count: Option<Within<1, 255>>,
+    /// 단의 종류
+    kind: Option<ColumnKind>,
+    /// 단을 채우는 차례
+    order: Option<ColumnOrder>,
+    /// 단 너비가 모두 같을 때의 간격
+    gap: Option<Length>,
+    /// 단마다의 너비. 단의 수만큼 적는다. 서로의 비율로 쓰여, 합이 본문 너비와 달라도 된다.
+    widths: Option<Vec<OwnWidth>>,
+    /// 단 사이의 구분선
+    line: Option<OrNone<LineFormat>>,
+}
+
+/// 단 설정
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FormatColumns {
+    /// 새 단 설정이 시작할 문단. 다음 단 설정이나 구역의 끝까지 쓰인다.
+    at: Address,
+    /// 바꿀 것만 적는다.
+    set: ColumnFormat,
+}
+
+impl Command for FormatColumns {
+    const ID: &'static str = "column.format";
+    const TITLE: &'static str = "단 설정";
+    const DESCRIPTION: &'static str =
+        "이 문단부터 단의 수와 너비를 바꾼다. 구역 전체를 바꾸려면 구역의 첫 문단을 가리킨다.";
+    const EXAMPLE: &'static str = r#"{"at": "s1/p1", "set": {"count": 2, "gap": "8mm", "line": {"kind": "solid"}}}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let at = body(context, &self.at, "단을 정할")?;
+        let sections = &context.draft.document.sections[at.path.section()];
+        let until = sections.paragraphs[..=at.path.index()]
+            .iter()
+            .flat_map(|own| own.controls());
+        let now = until.filter_map(|(_, control)| match &control.setting {
+            Some(Setting::Columns(own)) => Some(own.clone()),
+            _ => None,
+        });
+        let now = now.last().unwrap_or_default();
+        let columns = self.set.over(now.clone()).map_err(CommandError::BadParams)?;
+        let paragraph = context.draft.paragraph(&at.path).cloned();
+        let Some(paragraph) = paragraph else { return Ok(at) };
+        let start = paragraph.text_start();
+        let mut leading = paragraph.controls().take_while(|(offset, _)| *offset < start);
+        let known = leading
+            .find(|(_, own)| own.kind == ControlKind::Columns)
+            .map(|(offset, _)| offset);
+        if known.is_none() && columns == now {
+            // 이미 이대로 쓰이고 있는데 단 설정을 하나 더 놓으면 거기서 단이 새로 시작한다.
+            return Ok(at);
+        }
+        let new = Setting::Columns(columns);
+        match known {
+            Some(offset) => {
+                let owner = Position {
+                    path: at.path.clone(),
+                    offset,
+                };
+                context.draft.edit_control(&owner, |own| own.setting = Some(new));
+            }
+            None => context
+                .draft
+                .insert_setting(&at.path, start, setting(ControlKind::Columns, new)),
+        }
+        if at.path.index() > 0 {
+            context.draft.format(&at.path, |own| own.breaks.columns = true);
+        }
+        let offset = context.draft.paragraph(&at.path).map_or(0, |own| own.text_start());
+        Ok(Position { path: at.path, offset })
+    }
+}
+
+impl ColumnFormat {
+    pub fn of(own: &Columns) -> Self {
+        let share = |own: u32| Length(HwpUnit(i32::try_from(own).unwrap_or(i32::MAX)));
+        let (gap, widths) = match &own.widths {
+            ColumnWidths::Equal { gap } => (Some(Length(*gap)), None),
+            ColumnWidths::Each(shares) => {
+                let each = shares.iter().map(|own| OwnWidth {
+                    width: share(own.width),
+                    gap: Some(share(own.gap)),
+                });
+                (None, Some(each.collect()))
+            }
+        };
+        ColumnFormat {
+            count: Some(Within(own.count.into())),
+            kind: Some(own.kind.into()),
+            order: Some(own.order.into()),
+            gap,
+            widths,
+            line: Some(own.line.map(LineFormat::of).into()),
+        }
+    }
+
+    fn over(&self, now: Columns) -> Result<Columns, String> {
+        let count = self.count.map_or(now.count, |own| own.0 as u16);
+        if self.gap.is_some() && self.widths.is_some() {
+            return Err(
+                "`gap`과 `widths`는 함께 쓸 수 없다. 단마다 너비가 다르면 `widths`의 `gap`에 간격을 적는다".into(),
+            );
+        }
+        if count == 1 && self.widths.is_some() {
+            return Err("단이 하나면 너비를 따로 정할 수 없다. 본문의 너비는 `page.setup`의 여백으로 바꾼다".into());
+        }
+        let widths = match (&self.widths, self.gap) {
+            (Some(own), _) if own.len() != usize::from(count) => {
+                return Err(format!(
+                    "단이 {count}개인데 `widths`에 {}개를 적었다. 수를 맞춘다",
+                    own.len()
+                ));
+            }
+            (Some(own), _) => {
+                let share = |at: usize, own: &OwnWidth| -> Result<ColumnWidth, String> {
+                    let last = at + 1 == usize::from(count);
+                    let gap = own
+                        .gap
+                        .filter(|_| !last)
+                        .map_or(Ok(HwpUnit::ZERO), |gap| not_negative(gap, "단 간격"))?;
+                    let width = not_negative(own.width, "단 너비")?;
+                    if width == HwpUnit::ZERO {
+                        return Err("단의 너비는 0보다 커야 한다".into());
+                    }
+                    Ok(ColumnWidth {
+                        width: width.0.unsigned_abs(),
+                        gap: gap.0.unsigned_abs(),
+                    })
+                };
+                let shares = own.iter().enumerate().map(|(at, own)| share(at, own));
+                ColumnWidths::each(shares.collect::<Result<_, _>>()?)
+            }
+            (None, Some(gap)) => ColumnWidths::Equal {
+                gap: not_negative(gap, "단 간격")?,
+            },
+            (None, None) if count == now.count => now.widths,
+            // 한글이 단을 나눌 때의 기본 간격 8mm
+            (None, None) => ColumnWidths::Equal {
+                gap: match now.widths {
+                    ColumnWidths::Equal { gap } if now.count > 1 => gap,
+                    _ => HwpUnit(2268),
+                },
+            },
+        };
+        Ok(Columns {
+            kind: self.kind.map_or(now.kind, Into::into),
+            count,
+            widths,
+            order: self.order.map_or(now.order, Into::into),
+            line: match self.line {
+                Some(line) => line.into_option().map(|line| line.over(now.line)),
+                None => now.line,
+            },
+        })
+    }
+}
+
+/// 머리말 넣기
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Header {
+    /// 머리말이 시작할 문단. 이 문단이 놓인 쪽부터 쓰인다.
+    at: Address,
+    /// 적용할 쪽. 적지 않으면 양쪽이다.
+    pages: Option<Pages>,
+    /// 머리말의 글. 줄바꿈(\n)마다 새 문단이 된다. `{page}`는 그 쪽의 번호, `{pages}`는 전체 쪽수가 된다.
+    #[serde(default)]
+    text: String,
+    /// 정렬. 적지 않으면 스타일을 따른다.
+    align: Option<Alignment>,
+}
+
+impl Command for Header {
+    const ID: &'static str = "page.header";
+    const TITLE: &'static str = "머리말";
+    const DESCRIPTION: &'static str = "이 문단이 놓인 쪽부터 되풀이할 머리말을 넣는다. 같은 문단에 같은 쪽의 머리말이 있으면 그 글을 바꾼다. 글은 결과의 `caret`이 가리키는 주소로 이어 고칠 수 있다.";
+    const EXAMPLE: &'static str = r#"{"at": "s1/p1", "text": "사업 보고서"}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        running(context, &self.at, PageEdge::Top, self.pages, (&self.text, self.align))
+    }
+}
+
+/// 꼬리말 넣기
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Footer {
+    /// 꼬리말이 시작할 문단. 이 문단이 놓인 쪽부터 쓰인다.
+    at: Address,
+    /// 적용할 쪽. 적지 않으면 양쪽이다.
+    pages: Option<Pages>,
+    /// 꼬리말의 글. 줄바꿈(\n)마다 새 문단이 된다. `{page}`는 그 쪽의 번호, `{pages}`는 전체 쪽수가 된다.
+    #[serde(default)]
+    text: String,
+    /// 정렬. 적지 않으면 스타일을 따른다.
+    align: Option<Alignment>,
+}
+
+impl Command for Footer {
+    const ID: &'static str = "page.footer";
+    const TITLE: &'static str = "꼬리말";
+    const DESCRIPTION: &'static str =
+        "이 문단이 놓인 쪽부터 되풀이할 꼬리말을 넣는다. 같은 문단에 같은 쪽의 꼬리말이 있으면 그 글을 바꾼다.";
+    const EXAMPLE: &'static str = r#"{"at": "s1/p1", "text": "2026년 12월", "pages": "odd"}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        running(
+            context,
+            &self.at,
+            PageEdge::Bottom,
+            self.pages,
+            (&self.text, self.align),
+        )
+    }
+}
+
+fn running(
+    context: &mut Context<'_>,
+    address: &Address,
+    edge: PageEdge,
+    pages: Option<Pages>,
+    (text, align): (&str, Option<Alignment>),
+) -> Result<Position, CommandError> {
+    let name = match edge {
+        PageEdge::Top => "머리말",
+        PageEdge::Bottom => "꼬리말",
+    };
+    let at = body(context, address, &format!("{name}을 넣을"))?;
+    let own = HeaderFooter {
+        edge: edge.into(),
+        pages: pages.unwrap_or(Pages::Every).into(),
+        vertical_alignment: CellAlignment::Top,
+    };
+    let mut blank = styled_paragraph(&context.draft.document, &at, name);
+    if let Some(align) = align {
+        blank.para_shape = context.draft.with_styles(|styles| {
+            let own = styles.para_shape(blank.para_shape).cloned().unwrap_or_default();
+            styles.intern_para_shape(ParaShape {
+                alignment: align.into(),
+                ..own
+            })
+        });
+    }
+    let mut paragraphs = paragraphs_of_text(&blank, text);
+    paragraphs.iter_mut().for_each(|own| fill_numbers(Arc::make_mut(own)));
+    let control = Control {
+        lists: vec![List {
+            role: ListRole::HeaderFooter,
+            paragraphs,
+        }],
+        ..setting(ControlKind::HeaderFooter, Setting::HeaderFooter(own))
+    };
+    let same = |other: &Setting| matches!(other, Setting::HeaderFooter(other) if (other.edge, other.pages) == (own.edge, own.pages));
+    let at = replace_setting(context, &at.path, control, same);
+    let mut end = first_of(&at, 0);
+    let last = text.replace("\r\n", "\n").matches(['\n', '\r']).count();
+    end.path = end.path.with_index(last);
+    end.offset = context.draft.paragraph(&end.path).map_or(0, |own| own.len());
+    Ok(end)
+}
+
+/// `{page}`와 `{pages}`를 저절로 매겨지는 번호로 바꾼다.
+fn fill_numbers(own: &mut Paragraph) {
+    for (mark, kind) in [
+        ("{page}", doocom_model::number::NumberKind::Page),
+        ("{pages}", doocom_model::number::NumberKind::TotalPages),
+    ] {
+        let mark: Vec<u16> = mark.encode_utf16().collect();
+        while let Some(at) = own.units().windows(mark.len()).position(|own| own == mark) {
+            let number = Setting::AutoNumber(AutoNumber {
+                kind,
+                number: 1,
+                ..AutoNumber::default()
+            });
+            own.remove(at..at + mark.len());
+            own.insert_inline(
+                at,
+                Inline::Control(Arc::new(setting(ControlKind::Number, number))),
+                None,
+            );
+        }
+    }
+}
+
+/// 문단의 글 앞에 조판 부호를 놓는다. `same`인 것이 이미 있으면 그것을 바꾼다. 놓인 자리를 돌려준다.
+fn replace_setting(
+    context: &mut Context<'_>,
+    path: &ParagraphPath,
+    control: Control,
+    same: impl Fn(&Setting) -> bool,
+) -> Position {
+    let own = context.draft.paragraph(path);
+    let known = own.and_then(|own| {
+        let mut controls = own.controls();
+        controls
+            .find(|(_, own)| own.setting.as_ref().is_some_and(&same))
+            .map(|(at, _)| at)
+    });
+    let start = own.map_or(0, |own| own.text_start());
+    if let Some(at) = known {
+        context.draft.replace(path, at..at + 1, "", None);
+    }
+    let offset = known.unwrap_or(start);
+    context.draft.insert_setting(path, offset, control);
+    Position {
+        path: path.clone(),
+        offset,
+    }
+}
+
+impl crate::edit::Draft {
+    /// 보이지 않는 조판 부호 하나를 문단에 놓는다. 글의 모양과 문단의 모양은 그대로다.
+    pub fn insert_setting(&mut self, path: &ParagraphPath, at: usize, control: Control) {
+        self.insert_inline(path, at, Inline::Control(Arc::new(control)));
+    }
+}
+
+/// 쪽 번호의 자리
+#[derive(Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NumberPlace {
+    /// 쪽의 위나 아래
+    pub edge: PageEdge,
+    /// 왼쪽(start), 가운데, 오른쪽(end), 안쪽, 바깥쪽
+    pub align: Align,
+}
+
+/// 쪽 번호 매기기
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Number {
+    /// 쪽 번호가 시작할 문단. 이 문단이 놓인 쪽부터 쓰인다.
+    at: Address,
+    /// 번호의 자리. `"none"`이면 이 쪽부터 번호를 놓지 않는다. 적지 않으면 아래 가운데다.
+    place: Option<OrNone<NumberPlace>>,
+    /// 번호의 종류. 적지 않으면 1, 2, 3이다.
+    number: Option<NumberShape>,
+    /// 번호 양옆에 줄표를 넣는다. 적지 않으면 넣는다.
+    dash: Option<bool>,
+}
+
+impl Command for Number {
+    const ID: &'static str = "page.number";
+    const TITLE: &'static str = "쪽 번호 매기기";
+    const DESCRIPTION: &'static str = "이 문단이 놓인 쪽부터 쪽 번호를 놓는다. 시작 번호는 `number.restart`로 바꾼다.";
+    const EXAMPLE: &'static str = r#"{"at": "s1/p1", "place": {"edge": "bottom", "align": "center"}, "dash": true}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let at = body(context, &self.at, "쪽 번호를 매길")?;
+        let default = NumberPlace {
+            edge: PageEdge::Bottom,
+            align: Align::Center,
+        };
+        let place = self.place.unwrap_or(OrNone::Some(default)).into_option();
+        let own = PageNumber {
+            place: place.map(|own| PageNumberPlace {
+                edge: own.edge.into(),
+                align: own.align.into(),
+            }),
+            number_kind: self.number.unwrap_or_default().into(),
+            dash: self.dash.unwrap_or(true).then_some('-'),
+        };
+        let section = &context.draft.document.sections[at.path.section()];
+        let until = section.paragraphs[..=at.path.index()]
+            .iter()
+            .flat_map(|own| own.controls());
+        let active = until
+            .filter_map(|(_, control)| match &control.setting {
+                Some(Setting::PageNumber(own)) => Some(*own),
+                _ => None,
+            })
+            .last();
+        let has_here = context.draft.paragraph(&at.path).is_some_and(|own| {
+            own.controls()
+                .any(|(_, control)| matches!(control.setting, Some(Setting::PageNumber(_))))
+        });
+        if !has_here && active.is_none_or(|now| now.place.is_none()) && own.place.is_none() {
+            return Ok(start_of(context, at));
+        }
+        let control = setting(ControlKind::PageNumber, Setting::PageNumber(own));
+        replace_setting(context, &at.path, control, |own| matches!(own, Setting::PageNumber(_)));
+        Ok(start_of(context, at))
+    }
+}
+
+/// 감추기
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Hide {
+    /// 감출 쪽에 놓인 문단
+    at: Address,
+    /// 머리말
+    #[serde(default)]
+    header: bool,
+    /// 꼬리말
+    #[serde(default)]
+    footer: bool,
+    /// 바탕쪽
+    #[serde(default)]
+    master_page: bool,
+    /// 쪽 테두리
+    #[serde(default)]
+    border: bool,
+    /// 쪽 배경
+    #[serde(default)]
+    background: bool,
+    /// 쪽 번호
+    #[serde(default)]
+    page_number: bool,
+}
+
+impl Command for Hide {
+    const ID: &'static str = "page.hide";
+    const TITLE: &'static str = "감추기";
+    const DESCRIPTION: &'static str = "이 문단이 놓인 쪽에서만 머리말, 꼬리말, 쪽 번호 따위를 감춘다. 이미 감춘 것이 있으면 여기 적은 것으로 바꾸고, 모두 false면 감추기를 없앤다.";
+    const EXAMPLE: &'static str = r#"{"at": "s1/p1", "header": true, "page_number": true}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let at = body(context, &self.at, "감출")?;
+        let own = Hidden {
+            header: self.header,
+            footer: self.footer,
+            master_page: self.master_page,
+            border: self.border,
+            background: self.background,
+            page_number: self.page_number,
+        };
+        let is_hidden = |own: &Setting| matches!(own, Setting::Hidden(_));
+        if own == Hidden::default() {
+            context.draft.remove_settings(&at.path, is_hidden);
+        } else {
+            let control = setting(ControlKind::PageNumber, Setting::Hidden(own));
+            replace_setting(context, &at.path, control, is_hidden);
+        }
+        Ok(start_of(context, at))
+    }
+}
+
+/// 새 번호로 시작
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Restart {
+    /// 새 번호가 시작할 문단
+    at: Address,
+    /// 번호의 종류. `total_pages`는 쓸 수 없다.
+    kind: NumberKind,
+    /// 새 번호
+    number: Within<1, 65535>,
+}
+
+impl Command for Restart {
+    const ID: &'static str = "number.restart";
+    const TITLE: &'static str = "새 번호로 시작";
+    const DESCRIPTION: &'static str = "이 문단부터 쪽, 각주, 미주, 그림, 표, 수식의 번호를 새로 센다.";
+    const EXAMPLE: &'static str = r#"{"at": "s1/p3", "kind": "page", "number": 1}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let at = body(context, &self.at, "새 번호를 시작할")?;
+        if self.kind == NumberKind::TotalPages {
+            return Err(CommandError::BadParams(
+                "전체 쪽수는 새로 셀 수 없다. `page`, `footnote`, `endnote`, `figure`, `table`, `equation` 가운데 하나를 적는다".into(),
+            ));
+        }
+        let own = NewNumber {
+            kind: self.kind.into(),
+            number: self.number.0 as u16,
+        };
+        let same = |other: &Setting| matches!(other, Setting::NewNumber(other) if other.kind == own.kind);
+        let control = setting(ControlKind::Number, Setting::NewNumber(own));
+        replace_setting(context, &at.path, control, same);
+        Ok(start_of(context, at))
+    }
+}
+
+/// 조판 부호를 놓은 뒤에 커서가 설, 문단의 글이 시작하는 자리
+fn start_of(context: &Context<'_>, at: Position) -> Position {
+    let offset = context.draft.paragraph(&at.path).map_or(0, |own| own.text_start());
+    Position { path: at.path, offset }
+}

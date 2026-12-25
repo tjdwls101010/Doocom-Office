@@ -1056,6 +1056,10 @@ impl<'a> Flow<'a> {
                     if back < at && back == 0 && whole {
                         back = at;
                     }
+                    // 데리고 넘어온 단에서도 넘쳤으면 다시 데리고 가도 넘친다. 쪽보다 큰 표가 든 문단에서 끝없이 넘기지 않게 한다.
+                    if turned == Some(back) {
+                        back = at;
+                    }
                 }
                 // 줄만 보면 들어가는데 제 개체에 밀려 넘친 줄이면, 개체는 이 단에 남고 줄만 넘어간다.
                 let free = below(

@@ -152,14 +152,39 @@ fn 선택한_글_위에서_조합하면_바꿔_치고_한_번에_되돌린다() 
     assert!(!session.is_modified());
 }
 
+/// "가", 단 설정, "나"가 한 문단에 있다. 단 설정은 지울 수 없다.
+fn columns_between() -> Session {
+    let body = r#"<hp:t>가</hp:t><hp:ctrl><hp:colPr type="NEWSPAPER" colCount="2"/></hp:ctrl><hp:t>나</hp:t>"#;
+    Session::from_bytes(&hwpx(&[("<hp:t>앞</hp:t>", &[]), (body, &[])]), fonts()).unwrap()
+}
+
 #[test]
-fn 고칠_수_없는_곳에서는_조합을_시작하지_않는다() {
-    let mut session = sample();
-    session.move_to(at(2, 1), false);
+fn 지울_수_없는_것을_고른_채로는_조합을_시작하지_않는다() {
+    let mut session = columns_between();
+    session.move_to(at(1, 0), false);
+    session.move_to(at(1, 3), true);
     assert!(session.set_composing("ㅎ", ms(0)).is_err());
     assert_eq!(session.composing(), None);
     assert!(session.type_text("a", ms(0)).is_err());
     assert!(!session.is_modified());
+}
+
+#[test]
+fn 표가_든_문단에도_글을_넣고_표는_글자처럼_지운다() {
+    let mut session = sample();
+    // "표 " 뒤에 표가 있다.
+    session.move_to(at(2, 3), false);
+    session.type_text("뒤", ms(0)).unwrap();
+    assert_eq!(texts(&session)[2], "표 뒤");
+    session.move_caret(Motion::Left, false);
+    session.delete_backward().unwrap();
+    let paragraph = session.document().paragraph(&at(2, 0).path).unwrap().clone();
+    assert_eq!((paragraph.controls().count(), paragraph.len()), (0, 3));
+    session.undo();
+    assert_eq!(
+        session.document().paragraph(&at(2, 0).path).unwrap().controls().count(),
+        1
+    );
 }
 
 #[test]
@@ -482,10 +507,11 @@ fn 앞서_친_글을_나중에_바꾸면_따로_되돌려진다() {
     session.type_over(3..4, "韓", ms(100)).unwrap();
     session.undo();
     assert_eq!(texts(&session)[1], "라마바한");
-    // 고칠 수 없는 문단이면 선택도 그대로다.
-    session.move_to(at(2, 1), false);
-    assert!(session.type_over(0..1, "가", ms(200)).is_err());
-    assert_eq!((session.caret().clone(), session.selection()), (at(2, 1), None));
+    // 바꿀 수 없는 범위면 선택도 그대로다.
+    let mut session = columns_between();
+    session.move_to(at(1, 1), false);
+    assert!(session.type_over(0..3, "가", ms(200)).is_err());
+    assert_eq!((session.caret().clone(), session.selection()), (at(1, 1), None));
 }
 
 #[test]

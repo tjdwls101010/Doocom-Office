@@ -21,6 +21,31 @@ pub enum Step {
     Join { path: ParagraphPath, at: usize },
     /// 문단을 통째로 지웠다.
     Remove { path: ParagraphPath },
+    /// 새 문단 `count`개를 `path`의 앞에 끼웠다.
+    Insert { path: ParagraphPath, count: usize },
+    /// 글은 그대로고 모양이나 안에 든 개체의 설정만 바꿨다.
+    Format { path: ParagraphPath },
+    /// 컨트롤 하나의 목록들을 다시 놓았다. 표에 줄을 끼우거나 칸을 합치면 칸의 순번이 달라진다.
+    Lists { owner: Position, places: Vec<ListPlace> },
+    /// 본문의 이 문단부터를 새 구역으로 떼어 냈다.
+    SplitSection { path: ParagraphPath },
+}
+
+/// 옛 목록이 간 곳
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListPlace {
+    /// `list`번째 목록이 됐고, 그 앞에 다른 목록의 문단 `after`개가 있다.
+    At {
+        list: usize,
+        after: usize,
+    },
+    /// 합쳐서 사라진 빈 목록이 남은 목록의 글 끝으로 갔다.
+    End {
+        list: usize,
+        index: usize,
+        offset: usize,
+    },
+    Gone,
 }
 
 /// 바뀐 문서에서의 자리
@@ -41,13 +66,24 @@ pub enum Side {
 impl Step {
     pub fn path(&self) -> &ParagraphPath {
         match self {
-            Step::Text { path, .. } | Step::Split { path, .. } | Step::Join { path, .. } | Step::Remove { path } => {
-                path
-            }
+            Step::Text { path, .. }
+            | Step::Split { path, .. }
+            | Step::Join { path, .. }
+            | Step::Remove { path }
+            | Step::Insert { path, .. }
+            | Step::Format { path }
+            | Step::SplitSection { path } => path,
+            Step::Lists { owner, .. } => &owner.path,
         }
     }
 
     pub fn map(&self, position: &Position, side: Side) -> Moved {
+        if let Step::SplitSection { path } = self {
+            return Moved::To(Position {
+                path: after_section_split(path, &position.path),
+                offset: position.offset,
+            });
+        }
         if self.path().same_list(&position.path) {
             return self.map_in_list(position, side);
         }
@@ -55,20 +91,25 @@ impl Step {
         let Some((owner, list)) = position.path.owner() else {
             return Moved::To(position.clone());
         };
+        let (list, index, offset) = match self {
+            Step::Lists { owner: own, places } if *own == owner => match places.get(list) {
+                Some(ListPlace::At { list, after }) => (*list, position.path.index() + *after, position.offset),
+                Some(ListPlace::End { list, index, offset }) => (*list, *index, *offset),
+                _ => return Moved::Deleted(owner),
+            },
+            _ => (list, position.path.index(), position.offset),
+        };
         match self.map_character(&owner) {
             Moved::To(owner) => {
-                let path = ParagraphPath::inside(&owner, list, position.path.index());
-                Moved::To(Position {
-                    path,
-                    offset: position.offset,
-                })
+                let path = ParagraphPath::inside(&owner, list, index);
+                Moved::To(Position { path, offset })
             }
             deleted => deleted,
         }
     }
 
-    /// 글자 하나의 새 자리. 글자 사이가 아니라 글자를 따라가므로, 그 글자가 지워졌으면 지워진 것이다.
-    fn map_character(&self, at_character: &Position) -> Moved {
+    /// 글자 하나나 거기 놓인 컨트롤의 새 자리. 글자 사이가 아니라 글자를 따라가므로, 그 글자가 지워졌으면 지워진 것이다.
+    pub fn map_character(&self, at_character: &Position) -> Moved {
         if let Step::Text { path, at, removed, .. } = self
             && *path == at_character.path
             && (*at..at + removed).contains(&at_character.offset)
@@ -124,16 +165,40 @@ impl Step {
                 Ordering::Equal => Moved::Deleted(Position { path, offset: 0 }),
                 Ordering::Greater => to(index - 1, offset),
             },
+            Step::Insert { count, .. } => match order {
+                Ordering::Less => to(index, offset),
+                _ => to(index + count, offset),
+            },
+            Step::Format { .. } | Step::Lists { .. } | Step::SplitSection { .. } => to(index, offset),
         }
+    }
+}
+
+fn after_section_split(first: &ParagraphPath, path: &ParagraphPath) -> ParagraphPath {
+    let (section, body) = (path.section(), path.body_index());
+    match section.cmp(&first.section()) {
+        Ordering::Less => path.clone(),
+        Ordering::Equal if body < first.body_index() => path.clone(),
+        Ordering::Equal => path.with_body(section + 1, body - first.body_index()),
+        Ordering::Greater => path.with_body(section + 1, body),
     }
 }
 
 /// 여러 걸음을 차례로 따라간다. 한 번 지워진 자리는 계속 지워진 자리다.
 pub fn map_through(steps: &[Step], position: &Position, side: Side) -> Moved {
+    follow(steps, position, |step, at| step.map(at, side))
+}
+
+/// 글자 자리 `position`에 놓인 컨트롤을 따라간다.
+pub fn map_object_through(steps: &[Step], position: &Position) -> Moved {
+    follow(steps, position, Step::map_character)
+}
+
+fn follow(steps: &[Step], position: &Position, map: impl Fn(&Step, &Position) -> Moved) -> Moved {
     let mut deleted = false;
     let mut at = position.clone();
     for step in steps {
-        match step.map(&at, side) {
+        match map(step, &at) {
             Moved::To(moved) => at = moved,
             Moved::Deleted(moved) => {
                 deleted = true;

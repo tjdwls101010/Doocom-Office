@@ -1,0 +1,1045 @@
+//! 화면이 문서에게 묻는 것. 문서를 바꾸지 않는다. 값의 꼴과 주소는 명령에 주는 것과 같아, 답을 고쳐 그대로 명령에 줄 수 있다.
+
+use crate::{
+    address::{Address, CellRange, ObjectAddress},
+    cmd::{
+        document::InformationFormat,
+        page::{ColumnFormat, NumberPlace, PageFormat},
+        picture::opacity,
+        section::{NoteFormat, SectionFormat},
+        table::border_of,
+    },
+    format::{
+        border::line,
+        json,
+        names::{ImageEffect, NoteKind},
+        number::NumberShape,
+        value::{Color, Length, OrNone},
+    },
+    formats::ListFormat,
+    heads::Heads,
+    picked::Selected,
+    registry::CommandError,
+    search::Query,
+    session::Session,
+    target::bad_object,
+};
+use doocom_geom::unit::HwpUnit;
+use doocom_model::{
+    columns::Columns,
+    document::Document,
+    number::PageNumber,
+    object::{Object, ShapeKind},
+    paragraph::{Control, ControlKind, Setting},
+    position::{ParagraphPath, Position},
+    style::{Border, Heading as ParaHeading, Script, StyleKind},
+    table::Block,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// 명령 하나의 인자에 지금 값을 채운 것
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Properties {
+    /// 그 명령에 그대로 줄 수 있는 인자. 고른 곳의 주소가 들어 있고, 섞인 값은 빠져 있다.
+    pub params: Value,
+    /// 고른 곳에서 서로 다른 값의 이름. `size`, `font.hangul`
+    pub mixed: Vec<String>,
+    /// 명령 인자와 꼴이 다른 지금 값. `cell.border`의 변별 선(`lines`)처럼 화면이 보여 주는 데 쓴다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
+}
+
+/// 커서와 고른 것이 무엇인가. 어느 단추를 켤지 정하는 데 쓴다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Around {
+    pub selected: Selected,
+    /// 커서를 품은 가장 안쪽 표
+    pub table: Option<ObjectAddress>,
+    /// 그 표에서 커서가 있는 칸
+    pub cell: Option<CellRange>,
+    /// 셀 블록이면 그 줄 수와 칸 수
+    pub cells: Option<(usize, usize)>,
+    /// 고른 개체나, 커서를 품은 글상자
+    pub object: Option<PickedObject>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PickedObject {
+    pub object: ObjectAddress,
+    /// `table`, `equation`, `picture`, `text_box`, `embedded`(OLE와 차트), `rectangle`처럼 `object_formats`의 `kind`와 같다.
+    pub kind: &'static str,
+}
+
+/// 개요 문단 하나
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Heading {
+    pub at: Address,
+    /// 1부터
+    pub level: u8,
+    /// 저절로 매겨진 번호. `1.`, `가.`
+    pub label: Option<String>,
+    pub text: String,
+    pub page: Option<usize>,
+}
+
+/// 스타일 하나와 그 모양의 요약
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct StyleEntry {
+    pub name: String,
+    pub english_name: String,
+    /// `paragraph`나 `character`
+    pub kind: &'static str,
+    /// 한글 글꼴
+    pub font: Option<String>,
+    pub size: Length,
+    pub bold: bool,
+    pub italic: bool,
+    pub color: Color,
+    /// 다음 문단에 쓸 스타일
+    pub next: Option<String>,
+}
+
+/// 쪽 하나에 놓인 표의 선과 개체의 네모. 길이는 쪽의 왼쪽 위에서 잰 포인트다.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Geometry {
+    pub tables: Vec<TableLines>,
+    pub objects: Vec<ObjectPlace>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TableLines {
+    pub table: ObjectAddress,
+    /// 이 쪽에 보이는 세로 경계들의 (`table.move_border`의 `border`, 자리). 0번은 표의 왼쪽 끝이라 옮길 수 없다.
+    pub columns: Vec<(u16, f64)>,
+    /// 이 쪽에 보이는 가로 경계들
+    pub rows: Vec<(u16, f64)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ObjectPlace {
+    pub object: ObjectAddress,
+    pub kind: &'static str,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// 문서의 통계
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Statistics {
+    /// 빈칸을 넣은 글자 수. 표와 각주 안의 글도 센다.
+    pub characters: usize,
+    pub characters_without_spaces: usize,
+    /// 빈칸으로 나눈 낱말 수
+    pub words: usize,
+    /// 본문의 문단 수
+    pub paragraphs: usize,
+    /// 안에 든 것까지의 문단 수
+    pub every_paragraph: usize,
+    pub sections: usize,
+    pub pages: usize,
+    pub tables: usize,
+    pub pictures: usize,
+}
+
+/// 붙임판에 놓을 것
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Copied {
+    /// `text.paste`의 `native`에 줄 이름표
+    pub native: String,
+    pub html: String,
+    pub text: String,
+}
+
+/// 물음의 이름들
+const QUERIES: [&str; 15] = [
+    "summary",
+    "text",
+    "properties",
+    "context",
+    "outline",
+    "styles",
+    "fonts",
+    "find",
+    "geometry",
+    "statistics",
+    "copy",
+    "notes",
+    "object",
+    "cells",
+    "export",
+];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskText {
+    from: Option<Address>,
+    limit: Option<usize>,
+    query: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskProperties {
+    command: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskFind {
+    find: Query,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskPage {
+    page: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskObject {
+    object: ObjectAddress,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskCells {
+    table: ObjectAddress,
+    cells: Option<CellRange>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskExport {
+    markdown: bool,
+}
+
+impl Session {
+    /// 이름과 JSON으로 묻는다. 아래의 질의들을 그대로 부른다. `ffi`처럼 글로만 주고받는 곳에서 쓴다.
+    ///
+    /// - `summary`, `outline`, `styles`, `fonts`, `statistics`, `context`: 인자가 없다.
+    /// - `text` `{"from"?, "limit"?, "query"?}`
+    /// - `properties` `{"command": "char.format"}`
+    /// - `find` `{"find": {"text": "…", "regex"?, "match_case"?, "whole_word"?, "char"?, "para"?, "style"?}, "limit"?}`
+    /// - `geometry` `{"page": 0}`
+    /// - `object` `{"object": "s1/p5/o1"}`, `cells` `{"table": "s1/p4/t1", "cells"?: "r1c1:r2c2"}`
+    /// - `copy`: 고른 것이 없으면 `null`
+    /// - `notes`: 각주와 미주의 `note.format` 인자를 함께
+    /// - `export` `{"markdown": true}`
+    pub fn query(&mut self, name: &str, params: Value) -> Result<Value, CommandError> {
+        fn read<T: DeserializeOwned>(params: Value) -> Result<T, CommandError> {
+            serde_json::from_value(params).map_err(|error| CommandError::BadParams(error.to_string()))
+        }
+        Ok(match name {
+            "summary" => json!(self.summary()),
+            "text" => {
+                let own: AskText = read(params)?;
+                json!(self.text(own.from.as_ref(), own.limit.unwrap_or(usize::MAX), own.query.as_deref())?)
+            }
+            "properties" => json!(self.properties(&read::<AskProperties>(params)?.command)?),
+            "context" => json!(self.around()),
+            "outline" => json!(self.outline()),
+            "styles" => json!(self.styles()),
+            "fonts" => json!(self.fonts_in_use()),
+            "find" => {
+                let own: AskFind = read(params)?;
+                json!(self.find(&own.find, own.limit.unwrap_or(usize::MAX))?)
+            }
+            "geometry" => json!(self.geometry(read::<AskPage>(params)?.page)),
+            "statistics" => json!(self.statistics()),
+            "copy" => json!(self.copied()),
+            "notes" => {
+                let own = |kind| self.note_properties(kind);
+                json!({ "footnote": own(NoteKind::Footnote), "endnote": own(NoteKind::Endnote) })
+            }
+            "object" => self.object_formats(&read::<AskObject>(params)?.object)?,
+            "cells" => {
+                let own: AskCells = read(params)?;
+                json!(self.cell_formats(&own.table, own.cells)?)
+            }
+            "export" => {
+                let own = match read::<AskExport>(params)?.markdown {
+                    true => self.to_markdown(),
+                    false => self.to_text(),
+                };
+                json!({ "text": own.text, "left_out": own.left_out })
+            }
+            _ => {
+                return Err(CommandError::BadParams(format!(
+                    "`{name}`라는 물음은 없다. 있는 물음: {}",
+                    QUERIES.join(", ")
+                )));
+            }
+        })
+    }
+
+    /// 고른 것을 붙임판에 놓을 세 꼴로. 고른 것이 없으면 `None`이다.
+    pub fn copied(&mut self) -> Option<Copied> {
+        let own = self.copy()?;
+        Some(Copied {
+            html: own.html(),
+            text: own.text(),
+            native: own.name(),
+        })
+    }
+
+    pub fn around(&self) -> Around {
+        let document = self.document();
+        let selected = self.selected();
+        let owners = std::iter::successors(self.caret().path.owner(), |(owner, _)| owner.path.owner());
+        let owners: Vec<_> = owners
+            .filter_map(|(owner, list)| Some((control(document, &owner)?, owner, list)))
+            .collect();
+        let table = owners.iter().find(|(own, _, _)| own.table.is_some());
+        let cell = table.and_then(|(own, _, list)| own.table.as_deref()?.cells.get(*list));
+        let place = |object: &ObjectAddress| {
+            let at = object.resolve(document).ok()?;
+            Some(PickedObject {
+                object: object.clone(),
+                kind: kind_of(control(document, &at)?),
+            })
+        };
+        let text_box = owners.iter().find(|(own, _, _)| own.kind == ControlKind::Shape);
+        Around {
+            table: table.and_then(|(_, owner, _)| ObjectAddress::of(document, owner)),
+            cell: cell.map(|own| {
+                let corner = (usize::from(own.row), usize::from(own.column));
+                CellRange {
+                    first: corner,
+                    last: corner,
+                }
+            }),
+            cells: match &selected {
+                Selected::Cells { cells, .. } => {
+                    Some((cells.last.0 - cells.first.0 + 1, cells.last.1 - cells.first.1 + 1))
+                }
+                _ => None,
+            },
+            object: match &selected {
+                Selected::Object { object } => place(object),
+                _ => text_box
+                    .and_then(|(_, owner, _)| ObjectAddress::of(document, owner))
+                    .and_then(|own| place(&own)),
+            },
+            selected,
+        }
+    }
+
+    /// 명령 하나의 인자에 고른 곳의 지금 값을 채운다. 커서가 움직일 때마다 불러도 될 만큼 싸다.
+    pub fn properties(&self, command: &str) -> Result<Properties, CommandError> {
+        let document = self.document();
+        let (from, to) = self.span_addresses();
+        let section = &document.sections[self.caret().path.section()];
+        let here = Address::of(document, &self.caret().path);
+        let plain = |params: Value| {
+            Ok(Properties {
+                params,
+                mixed: vec![],
+                details: None,
+            })
+        };
+        match command {
+            "char.format" => {
+                let own = self.selected_formats();
+                let params = json!({ "from": from, "to": to, "set": own.char });
+                Ok(Properties {
+                    params,
+                    mixed: own.char_mixed,
+                    details: None,
+                })
+            }
+            "para.format" => {
+                let own = self.selected_formats();
+                let params = json!({ "from": from, "to": to, "set": own.para });
+                Ok(Properties {
+                    params,
+                    mixed: own.para_mixed,
+                    details: None,
+                })
+            }
+            "style.apply" => {
+                let own = self.selected_formats();
+                let Some(name) = own.style else {
+                    return Err(CommandError::Refused(
+                        "고른 문단들의 스타일이 서로 다르거나 이름이 없어 하나로 답할 수 없다".into(),
+                    ));
+                };
+                if !self.matches_style(&from, &to, &name)? {
+                    return Err(CommandError::Refused(format!(
+                        "`{name}` 스타일 위에 따로 바꾼 모양이 있어 그대로 입히면 모양이 바뀐다"
+                    )));
+                }
+                plain(json!({ "from": from, "to": to, "style": name }))
+            }
+            "list.bullet" | "list.number" | "list.outline" => self.list_properties(command, &from, &to),
+            "table.format" | "table.resize" => {
+                let table = self.chosen_table()?;
+                let own = self.object_formats(&table)?;
+                if command == "table.resize" {
+                    let params =
+                        without_nulls(&json!({ "table": table, "width": own["width"], "height": own["height"] }));
+                    if params.get("width").is_none() && params.get("height").is_none() {
+                        return Err(CommandError::Refused(
+                            "표의 크기가 비율로 정해져 있어 길이로 답할 수 없다".into(),
+                        ));
+                    }
+                    return plain(params);
+                }
+                let mut set = own["table"].clone();
+                if let Some(set) = set.as_object_mut() {
+                    ["rows", "columns"].iter().for_each(|key| drop(set.remove(*key)));
+                }
+                plain(json!({ "table": table, "set": set }))
+            }
+            "cell.format" => {
+                let (table, cells) = self.chosen_cells()?;
+                let own = self.cell_formats(&table, Some(cells))?;
+                let settable = |name: &str| {
+                    let root = name.split('.').next().unwrap_or(name);
+                    !["width", "height", "left", "right", "top", "bottom", "own_padding"].contains(&root)
+                };
+                let mut set = own.cells;
+                if let Some(set) = set.as_object_mut() {
+                    // 표의 여백을 따르는 칸에 그 값을 되돌려주면 따로 정한 칸이 된다.
+                    if set.get("own_padding") == Some(&json!(false)) {
+                        set.insert("padding".into(), json!("none"));
+                    }
+                    set.retain(|name, _| settable(name));
+                }
+                let mixed = own.mixed.into_iter().filter(|name| settable(name)).collect();
+                Ok(Properties {
+                    params: json!({ "table": table, "cells": cells, "set": set }),
+                    mixed,
+                    details: None,
+                })
+            }
+            "cell.border" => self.border_properties(),
+            "table.resize_columns" | "table.resize_rows" => {
+                let (table, cells) = self.chosen_cells()?;
+                let at = table.resolve(document).map_err(|reason| bad_object(&table, reason))?;
+                let own = control(document, &at).and_then(|own| own.table.as_deref());
+                let own = own.ok_or_else(|| bad_object(&table, "칸의 자리를 읽지 못한 표다".into()))?;
+                let (name, from, to, sizes) = match command {
+                    "table.resize_columns" => ("width", cells.first.1, cells.last.1, own.column_widths()),
+                    _ => ("height", cells.first.0, cells.last.0, own.row_heights()),
+                };
+                let chosen = sizes.get(from..=to).unwrap_or(&[]);
+                let Some(&first) = chosen.first() else {
+                    return Err(bad_object(&table, "고른 줄(열)이 표의 범위를 벗어난다".into()));
+                };
+                if !chosen.iter().all(|&size| size == first) {
+                    return Err(CommandError::Refused(
+                        "고른 줄(열)의 크기가 서로 달라 하나의 값으로 답할 수 없다".into(),
+                    ));
+                }
+                if first < doocom_model::table::Table::LEAST {
+                    return Err(CommandError::Refused(
+                        "줄(열)의 크기가 1mm보다 작아 그대로 부를 수 없다".into(),
+                    ));
+                }
+                plain(json!({ "table": table, "from": from + 1, "to": to + 1, name: Length(first) }))
+            }
+            "object.format" | "object.resize" | "object.turn" | "object.caption" | "shape.format"
+            | "picture.format" | "picture.crop" => plain(self.object_properties(command)?),
+            "page.setup" => plain(json!({ "at": here, "set": json(&PageFormat::of(section)) })),
+            "section.format" => plain(json!({ "at": here, "set": json(&SectionFormat::of(&section.setup)) })),
+            "note.format" => {
+                // 커서가 미주 안이면 미주의 모양이다.
+                let owner = self
+                    .caret()
+                    .path
+                    .owner()
+                    .and_then(|(owner, _)| control(document, &owner));
+                let endnote = matches!(
+                    owner.and_then(|own| own.setting.as_ref()),
+                    Some(Setting::Note(doocom_model::paragraph::NoteKind::Endnote))
+                );
+                let kind = if endnote { NoteKind::Endnote } else { NoteKind::Footnote };
+                plain(self.note_properties(kind))
+            }
+            "column.format" => {
+                let (at, own) = self.effective(|own| match own {
+                    Setting::Columns(own) => Some(own.clone()),
+                    _ => None,
+                });
+                let own = own.unwrap_or_else(Columns::default);
+                plain(json!({ "at": at, "set": json(&ColumnFormat::of(&own)) }))
+            }
+            "page.number" => {
+                let (at, own) = self.effective(|own| match own {
+                    Setting::PageNumber(own) => Some(*own),
+                    _ => None,
+                });
+                let own = own.unwrap_or(PageNumber::default());
+                let place = own.place.map(|own| NumberPlace {
+                    edge: own.edge.into(),
+                    align: own.align.into(),
+                });
+                plain(json!({
+                    "at": at,
+                    "place": json(&OrNone::from(place)),
+                    "number": NumberShape::of(own.number_kind).unwrap_or_default(),
+                    "dash": own.dash.is_some(),
+                }))
+            }
+            "document.information" => plain(json!({ "set": json(&InformationFormat::of(&document.information)) })),
+            _ => Err(CommandError::BadParams(format!(
+                "`{command}`의 지금 값은 물을 수 없다. 물을 수 있는 명령: {}",
+                WITH_PROPERTIES.join(", ")
+            ))),
+        }
+    }
+
+    /// 이 종류의 주석 모양
+    fn note_properties(&self, kind: NoteKind) -> Value {
+        let setup = &self.document().sections[self.caret().path.section()].setup;
+        let own = match kind {
+            NoteKind::Footnote => &setup.footnotes,
+            NoteKind::Endnote => &setup.endnotes,
+        };
+        let here = Address::of(self.document(), &self.caret().path);
+        json!({ "at": here, "kind": kind, "set": json(&NoteFormat::of(own)) })
+    }
+
+    /// 고른 글의 두 끝. 고른 것이 없으면 둘 다 커서다.
+    fn span_addresses(&self) -> (Address, Address) {
+        match self.selected() {
+            Selected::Text { from, to } | Selected::Cells { from, to, .. } => (from, to),
+            Selected::Caret { at } => (at.clone(), at),
+            Selected::Object { .. } => {
+                let at = Address::at(self.document(), self.caret());
+                (at.clone(), at)
+            }
+        }
+    }
+
+    fn matches_style(&self, from: &Address, to: &Address, name: &str) -> Result<bool, CommandError> {
+        let styles = &self.document().styles;
+        let id = crate::cmd::style::find(styles, name)?;
+        let style = &styles.named[id.0 as usize];
+        let parts = self.looking(|context| context.span(from, to, false))?;
+        Ok(parts.iter().all(|part| {
+            let Some(own) = self.document().paragraph(&part.path) else {
+                return false;
+            };
+            match style.kind {
+                StyleKind::Paragraph => {
+                    own.style == id
+                        && own.para_shape == style.para_shape
+                        && own.shape_at(own.len()) == style.char_shape
+                        && own
+                            .shapes_in(own.text_start()..own.len())
+                            .all(|(_, shape)| shape == style.char_shape)
+                }
+                StyleKind::Character => {
+                    own.shapes_in(part.range.clone())
+                        .all(|(_, shape)| shape == style.char_shape)
+                        && (!part.to_end || own.shape_at(own.len()) == style.char_shape)
+                }
+            }
+        }))
+    }
+
+    fn list_properties(&self, command: &str, from: &Address, to: &Address) -> Result<Properties, CommandError> {
+        let own = self.selected_formats();
+        let mut params = json!({ "from": from, "to": to });
+        match (command, &own.list) {
+            ("list.bullet", Some(ListFormat::Bullet { level, character })) => {
+                if character.is_control() || character.is_whitespace() {
+                    return Err(CommandError::Refused(
+                        "보이는 글자 글머리표가 아니라 그대로 부를 수 없다".into(),
+                    ));
+                }
+                (params["level"], params["character"]) = (json!(level), json!(character));
+            }
+            ("list.number", Some(ListFormat::Number { level })) => {
+                params["level"] = json!(level);
+                let styles = &self.document().styles;
+                let parts = self.looking(|context| context.span(from, to, false))?;
+                let mut ids = parts.iter().map(|part| {
+                    let paragraph = self.document().paragraph(&part.path)?;
+                    match styles.para_shape(paragraph.para_shape)?.heading {
+                        ParaHeading::Number { numbering, .. } => Some(numbering),
+                        _ => None,
+                    }
+                });
+                let Some(Some(first)) = ids.next() else {
+                    return Err(CommandError::Refused("문단 번호가 있는 문단이 아니다".into()));
+                };
+                if !ids.all(|id| id == Some(first)) {
+                    return Err(CommandError::Refused(
+                        "고른 문단들이 서로 다른 번호 목록이라 하나로 답할 수 없다".into(),
+                    ));
+                }
+                let Some(numbering) = styles.numberings.get(first.0) else {
+                    return Err(CommandError::Refused("문단 번호 정의를 찾지 못했다".into()));
+                };
+                params["start"] = json!(numbering.levels.first().map_or(1, |own| own.start.max(1)));
+                let levels = numbering.levels.iter().map(|own| {
+                    let number = NumberShape::of(own.head.number_kind).unwrap_or_default();
+                    json!({ "format": own.format, "number": number })
+                });
+                params["levels"] = levels.collect();
+            }
+            ("list.outline", Some(ListFormat::Outline { level })) => {
+                if self.document().sections[self.caret().path.section()].outline.is_none() {
+                    return Err(CommandError::Refused(
+                        "구역에 개요 번호 정의가 없어 그대로 부르면 개요 정의가 새로 생긴다".into(),
+                    ));
+                }
+                params["level"] = json!(level);
+            }
+            ("list.bullet", _) => {
+                return Err(CommandError::Refused(
+                    "글머리표가 있는 문단이 아니거나 모양이 섞여 있다".into(),
+                ));
+            }
+            ("list.number", _) => {
+                return Err(CommandError::Refused(
+                    "문단 번호가 있는 문단이 아니거나 수준이 섞여 있다".into(),
+                ));
+            }
+            _ => {
+                return Err(CommandError::Refused("개요 문단이 아니거나 수준이 섞여 있다".into()));
+            }
+        }
+        Ok(Properties {
+            params,
+            mixed: vec![],
+            details: None,
+        })
+    }
+
+    /// 명령을 받을 표: 고른 칸의 표, 고른 표, 커서를 품은 가장 안쪽 표
+    fn chosen_table(&self) -> Result<ObjectAddress, CommandError> {
+        let own = self.around();
+        let picked = own.object.filter(|own| own.kind == "table").map(|own| own.object);
+        let cells = match own.selected {
+            Selected::Cells { table, .. } => Some(table),
+            _ => None,
+        };
+        let chosen = cells.or(picked).or(own.table);
+        chosen.ok_or_else(|| CommandError::Refused("커서가 표 안에 있지 않고 고른 표도 없다".into()))
+    }
+
+    fn chosen_cells(&self) -> Result<(ObjectAddress, CellRange), CommandError> {
+        let table = self.chosen_table()?;
+        let own = self.around();
+        let cells = match own.selected {
+            Selected::Cells { cells, .. } => Some(cells),
+            _ => own.cell.filter(|_| own.table.as_ref() == Some(&table)),
+        };
+        // 표를 통째로 골랐으면 모든 칸이다.
+        let whole = || {
+            let at = table
+                .resolve(self.document())
+                .map_err(|reason| bad_object(&table, reason))?;
+            let own = control(self.document(), &at).and_then(|own| own.table.as_deref());
+            let own = own.ok_or_else(|| bad_object(&table, "칸의 자리를 읽지 못한 표다".into()))?;
+            Ok::<_, CommandError>(CellRange {
+                first: (0, 0),
+                last: (usize::from(own.rows) - 1, usize::from(own.columns) - 1),
+            })
+        };
+        let cells = cells.map_or_else(whole, Ok)?;
+        Ok((table, cells))
+    }
+
+    /// 고른 칸들의 네 바깥 변과 안쪽 선, 대각선의 지금 선. `lines`의 이름은 `cell.border`의 `edges`에 적는 이름이다.
+    fn border_properties(&self) -> Result<Properties, CommandError> {
+        let (table, cells) = self.chosen_cells()?;
+        let at = table
+            .resolve(self.document())
+            .map_err(|reason| bad_object(&table, reason))?;
+        let own = control(self.document(), &at).and_then(|own| own.table.as_deref());
+        let own = own.ok_or_else(|| bad_object(&table, "칸의 자리를 읽지 못한 표다".into()))?;
+        let block = self.looking(|context| context.cells(&table, Some(cells)))?;
+        let mut found: BTreeMap<&str, Vec<Option<Border>>> = BTreeMap::new();
+        for list in own.cells_in(block) {
+            let cell = own.cells[list].block();
+            let border = border_of(self.document(), own.cells[list].border_fill);
+            let crossed = |shape: u8| border.diagonal.filter(|_| shape != 0);
+            for (name, line) in [
+                (
+                    if cell.left == block.left {
+                        "left"
+                    } else {
+                        "inside_vertical"
+                    },
+                    border.left,
+                ),
+                (
+                    if cell.right == block.right {
+                        "right"
+                    } else {
+                        "inside_vertical"
+                    },
+                    border.right,
+                ),
+                (
+                    if cell.top == block.top {
+                        "top"
+                    } else {
+                        "inside_horizontal"
+                    },
+                    border.top,
+                ),
+                (
+                    if cell.bottom == block.bottom {
+                        "bottom"
+                    } else {
+                        "inside_horizontal"
+                    },
+                    border.bottom,
+                ),
+                ("diagonal_down", crossed(border.back_slash.shape)),
+                ("diagonal_up", crossed(border.slash.shape)),
+            ] {
+                found.entry(name).or_default().push(line);
+            }
+        }
+        let (mut lines, mut mixed) = (Map::new(), vec![]);
+        for (name, own) in found {
+            match own.windows(2).all(|pair| pair[0] == pair[1]) {
+                true => drop(lines.insert(name.into(), json(&own.first().copied().and_then(line)))),
+                false => mixed.push(name.to_owned()),
+            }
+        }
+        let preferred = [
+            "left",
+            "right",
+            "top",
+            "bottom",
+            "inside_horizontal",
+            "inside_vertical",
+            "diagonal_down",
+            "diagonal_up",
+        ];
+        let sample = preferred
+            .iter()
+            .find_map(|edge| lines.get(*edge).map(|line| (*edge, line.clone())));
+        let Some((edge, sample_line)) = sample else {
+            return Err(CommandError::Refused(
+                "고른 칸들의 테두리가 변마다 서로 달라 하나의 값으로 답할 수 없다".into(),
+            ));
+        };
+        Ok(Properties {
+            params: json!({ "table": table, "cells": cells, "edges": [edge], "line": sample_line }),
+            mixed,
+            details: Some(json!({ "lines": lines })),
+        })
+    }
+
+    fn object_properties(&self, command: &str) -> Result<Value, CommandError> {
+        let own = self.around();
+        let picked = own.object.map(|own| own.object).or(own.table);
+        let object = picked.ok_or_else(|| CommandError::Refused("고른 개체가 없다".into()))?;
+        let own = self.object_formats(&object)?;
+        let at = object
+            .resolve(self.document())
+            .map_err(|reason| bad_object(&object, reason))?;
+        let shape = control(self.document(), &at).and_then(|own| match own.object.as_deref() {
+            Some(Object::Shape(own)) => Some(own),
+            _ => None,
+        });
+        let missing = |what: &str| bad_object(&object, format!("{what}이 아니다"));
+        let picture = shape.and_then(|own| match &own.kind {
+            ShapeKind::Picture(own) => Some(own),
+            _ => None,
+        });
+        Ok(match command {
+            "object.format" => json!({ "object": object, "set": own["format"] }),
+            "object.resize" => {
+                shape.ok_or_else(|| missing("그림이나 도형"))?;
+                if own["width"].is_null() || own["height"].is_null() {
+                    return Err(bad_object(
+                        &object,
+                        "크기를 쪽이나 단에 대한 비율로 정한 개체라 길이로 답할 수 없다".into(),
+                    ));
+                }
+                json!({ "object": object, "width": own["width"], "height": own["height"] })
+            }
+            "object.caption" => json!({ "object": object, "caption": own["caption"] }),
+            "object.turn" => {
+                let own = shape.ok_or_else(|| missing("그림이나 도형"))?;
+                if matches!(own.kind, ShapeKind::Group(_)) {
+                    return Err(bad_object(&object, "묶은 개체라 돌릴 수 없다".into()));
+                }
+                json!({
+                    "object": object,
+                    "degrees": own.rotation.degrees % 360,
+                    "flip_horizontal": own.flip.horizontal,
+                    "flip_vertical": own.flip.vertical,
+                })
+            }
+            "shape.format" => {
+                shape.ok_or_else(|| missing("도형"))?;
+                json!({ "object": object, "set": without_nulls(&own["shape"]) })
+            }
+            "picture.crop" => {
+                let picture = picture.ok_or_else(|| missing("그림"))?;
+                if picture.source.is_none() {
+                    return Err(bad_object(
+                        &object,
+                        "그림의 원래 크기가 적혀 있지 않아 자를 수 없다".into(),
+                    ));
+                }
+                let mut params = without_nulls(&own["picture"]["crop"]);
+                params["object"] = json!(object);
+                params
+            }
+            _ => {
+                let picture = picture.ok_or_else(|| missing("그림"))?;
+                let image = picture.image.as_ref();
+                json!({ "object": object, "set": {
+                    "brightness": image.map_or(0, |own| own.brightness),
+                    "contrast": image.map_or(0, |own| own.contrast),
+                    "opacity": opacity(picture.alpha),
+                    "effect": ImageEffect::from(image.map(|own| own.effect).unwrap_or_default()),
+                }})
+            }
+        })
+    }
+
+    /// 커서가 있는 문단에서 쓰이고 있는 설정과, 그것이 놓인 문단. 커서의 문단까지 마지막에 놓인 것이다. 없으면 커서의 문단이다.
+    fn effective<T>(&self, pick: impl Fn(&Setting) -> Option<T>) -> (Address, Option<T>) {
+        let caret = &self.caret().path;
+        let section = &self.document().sections[caret.section()];
+        let until = section.paragraphs.iter().enumerate().take(caret.body_index() + 1);
+        let settings = until.flat_map(|(index, own)| own.controls().map(move |(_, own)| (index, own)));
+        let found = settings
+            .filter_map(|(index, own)| Some((index, pick(own.setting.as_ref()?)?)))
+            .last();
+        let (index, own) = found.map_or((caret.body_index(), None), |(index, own)| (index, Some(own)));
+        let path = ParagraphPath::body(caret.section(), index);
+        (Address::of(self.document(), &path), own)
+    }
+
+    /// 개요 문단들. 표와 글상자 안의 것도 든다.
+    pub fn outline(&mut self) -> Vec<Heading> {
+        let starts = self.page_starts();
+        let document = self.document();
+        let heads = Heads::of(document);
+        let mut out = vec![];
+        for (path, own) in document.every_paragraph() {
+            let shape = document.styles.para_shape(own.para_shape);
+            if let Some(ParaHeading::Outline { level }) = shape.map(|own| own.heading) {
+                out.push(Heading {
+                    page: page_of(&starts, &path, own.text_start()),
+                    at: Address::of(document, &path),
+                    level: level + 1,
+                    label: heads.of_paragraph(own),
+                    text: own.plain_text().replace(['\n', '\t'], " ").trim().to_owned(),
+                });
+            }
+        }
+        out
+    }
+
+    /// 문서의 스타일들. 문서에 적힌 차례다.
+    pub fn styles(&self) -> Vec<StyleEntry> {
+        let styles = &self.document().styles;
+        let entry = |own: &doocom_model::style::NamedStyle| {
+            let shape = styles.char_shape(own.char_shape).cloned().unwrap_or_default();
+            let font = styles.fonts[Script::Hangul].get(usize::from(shape.font[Script::Hangul]));
+            StyleEntry {
+                name: own.name.clone(),
+                english_name: own.english_name.clone(),
+                kind: match own.kind {
+                    StyleKind::Paragraph => "paragraph",
+                    StyleKind::Character => "character",
+                },
+                font: font.map(|own| own.name.clone()),
+                size: Length(shape.size),
+                bold: shape.bold,
+                italic: shape.italic,
+                color: Color(shape.color),
+                next: styles.named.get(own.next.0 as usize).map(|own| own.name.clone()),
+            }
+        };
+        styles.named.iter().map(entry).collect()
+    }
+
+    /// 문서의 글자 모양이 쓰는 글꼴의 이름들. 가나다차례다.
+    pub fn fonts_in_use(&self) -> Vec<String> {
+        let styles = &self.document().styles;
+        let names = styles.char_shapes.iter().flat_map(|own| {
+            Script::ALL
+                .into_iter()
+                .filter_map(|script| styles.fonts[script].get(usize::from(own.font[script])))
+        });
+        let names: BTreeSet<&String> = names.map(|own| &own.name).collect();
+        names.into_iter().filter(|own| !own.is_empty()).cloned().collect()
+    }
+
+    /// 쪽 하나(0부터)에 놓인 표의 선과 개체의 네모. 칸 경계 끌기와 그림의 손잡이가 쓴다.
+    pub fn geometry(&mut self, page: usize) -> Geometry {
+        let pages = self.pages().clone();
+        let document = self.document();
+        let mut out = Geometry::default();
+        let Some(page) = pages.iter().nth(page) else { return out };
+        for own in page.objects() {
+            let Some(address) = ObjectAddress::of(document, &own.owner) else {
+                continue;
+            };
+            let points = |length: HwpUnit| f64::from(length.0) / 100.0;
+            if let Some(table) = own.control.table.as_deref() {
+                let (mut columns, mut rows) = (BTreeMap::new(), BTreeMap::new());
+                for (cell, area) in &own.cells {
+                    let Some(cell) = table.cells.get(*cell) else { continue };
+                    let Block {
+                        top,
+                        left,
+                        bottom,
+                        right,
+                    } = cell.block();
+                    columns.insert(left, points(area.left));
+                    columns.insert(right, points(area.left + area.width));
+                    rows.insert(top, points(area.top));
+                    rows.insert(bottom, points(area.top + area.height));
+                }
+                out.tables.push(TableLines {
+                    table: address.clone(),
+                    columns: columns.into_iter().collect(),
+                    rows: rows.into_iter().collect(),
+                });
+            }
+            out.objects.push(ObjectPlace {
+                object: address,
+                kind: kind_of(&own.control),
+                x: points(own.area.left),
+                y: points(own.area.top),
+                width: points(own.area.width),
+                height: points(own.area.height),
+            });
+        }
+        out
+    }
+
+    pub fn statistics(&mut self) -> Statistics {
+        let pages = self.pages().iter().len();
+        let document = self.document();
+        let mut out = Statistics {
+            characters: 0,
+            characters_without_spaces: 0,
+            words: 0,
+            paragraphs: document.paragraphs().count(),
+            every_paragraph: 0,
+            sections: document.sections.len(),
+            pages,
+            tables: 0,
+            pictures: 0,
+        };
+        for (_, own) in document.every_paragraph() {
+            let text = own.plain_text();
+            out.every_paragraph += 1;
+            out.characters += text.chars().count();
+            out.characters_without_spaces += text.chars().filter(|own| !own.is_whitespace()).count();
+            out.words += text.split_whitespace().count();
+            for (_, own) in own.controls() {
+                out.tables += usize::from(own.kind == ControlKind::Table);
+                out.pictures += usize::from(kind_of(own) == "picture");
+            }
+        }
+        out
+    }
+
+    /// 본문과 안쪽 문단마다의, 줄이 시작하는 자리와 쪽
+    pub(crate) fn page_starts(&mut self) -> HashMap<ParagraphPath, Vec<(usize, usize)>> {
+        let mut starts: HashMap<ParagraphPath, Vec<(usize, usize)>> = HashMap::new();
+        for (number, page) in self.pages().iter().enumerate() {
+            for line in page.lines() {
+                starts
+                    .entry(line.path.clone())
+                    .or_default()
+                    .push((line.line.start, number + 1));
+            }
+            for own in page.objects() {
+                // 칸의 글은 줄에 없을 수 있어, 품은 개체가 놓인 쪽을 쓴다.
+                let lists = 0..own.control.lists.len();
+                for list in lists {
+                    let inside = ParagraphPath::inside(&own.owner, list, 0);
+                    starts.entry(inside).or_default().push((0, number + 1));
+                }
+            }
+        }
+        starts
+    }
+}
+
+/// 문단의 한 자리가 놓인 쪽
+pub(crate) fn page_of(
+    starts: &HashMap<ParagraphPath, Vec<(usize, usize)>>,
+    path: &ParagraphPath,
+    offset: usize,
+) -> Option<usize> {
+    if let Some(own) = starts.get(path) {
+        let before = own
+            .iter()
+            .filter(|(start, _)| *start <= offset)
+            .max_by_key(|(start, _)| *start);
+        return before.or(own.first()).map(|(_, page)| *page);
+    }
+    if let Some(own) = starts.get(&path.with_index(0)).filter(|_| !path.is_body()) {
+        return own.first().map(|(_, page)| *page);
+    }
+    let (owner, _) = path.owner()?;
+    page_of(starts, &owner.path, owner.offset)
+}
+
+/// 지금 값을 물을 수 있는 명령들
+const WITH_PROPERTIES: [&str; 25] = [
+    "char.format",
+    "para.format",
+    "style.apply",
+    "list.bullet",
+    "list.number",
+    "list.outline",
+    "table.format",
+    "table.resize",
+    "table.resize_columns",
+    "table.resize_rows",
+    "cell.format",
+    "cell.border",
+    "object.format",
+    "object.resize",
+    "object.turn",
+    "object.caption",
+    "shape.format",
+    "picture.format",
+    "picture.crop",
+    "page.setup",
+    "section.format",
+    "column.format",
+    "page.number",
+    "note.format",
+    "document.information",
+];
+
+fn control<'d>(document: &'d Document, at: &Position) -> Option<&'d Control> {
+    let paragraph = document.paragraph(&at.path)?;
+    let found = paragraph.controls().find(|(offset, _)| *offset == at.offset);
+    found.map(|(_, own)| &**own)
+}
+
+fn without_nulls(own: &Value) -> Value {
+    json(own)
+}
+
+/// 개체의 종류. 글상자는 글이 든 사각형이라 따로 부른다.
+pub(crate) fn kind_of(own: &Control) -> &'static str {
+    match (own.kind, own.object.as_deref()) {
+        (ControlKind::Table, _) => "table",
+        (ControlKind::Equation, _) => "equation",
+        (ControlKind::Note, _) => "note",
+        (ControlKind::HeaderFooter, _) => "header_footer",
+        (ControlKind::Shape, Some(Object::Shape(own))) if own.text.is_some() => "text_box",
+        (ControlKind::Shape, Some(Object::Shape(own))) => crate::formats::shape_kind(&own.kind),
+        _ => "unknown",
+    }
+}

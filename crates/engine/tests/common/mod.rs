@@ -2,6 +2,9 @@
 
 #![allow(dead_code, clippy::unwrap_used)]
 
+pub mod arguments;
+pub mod rules;
+
 use doocom_engine::{Address, Session};
 use doocom_fonts::Fonts;
 use std::io::{Cursor, Write};
@@ -19,9 +22,13 @@ pub fn hwpx(paragraphs: &[(&str, &[(usize, i32)])]) -> Vec<u8> {
 
 /// 만든 구역 XML을 `change`로 고친 hwpx
 pub fn hwpx_with(paragraphs: &[(&str, &[(usize, i32)])], change: impl FnOnce(String) -> String) -> Vec<u8> {
-    let header = format!(
-        r#"<hh:head {HP}><hh:refList><hh:charProperties itemCnt="1"><hh:charPr id="0" height="1000"/></hh:charProperties><hh:paraProperties itemCnt="1"><hh:paraPr id="0"><hh:align horizontal="LEFT"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/><hh:lineSpacing type="PERCENT" value="160"/></hh:paraPr></hh:paraProperties></hh:refList></hh:head>"#
-    );
+    package(LISTS, &hwpx_section(paragraphs, change))
+}
+
+/// 글자 모양과 문단 모양이 하나씩인 모양 표
+const LISTS: &str = r#"<hh:refList><hh:charProperties itemCnt="1"><hh:charPr id="0" height="1000"/></hh:charProperties><hh:paraProperties itemCnt="1"><hh:paraPr id="0"><hh:align horizontal="LEFT"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/><hh:lineSpacing type="PERCENT" value="160"/></hh:paraPr></hh:paraProperties></hh:refList>"#;
+
+pub fn hwpx_section(paragraphs: &[(&str, &[(usize, i32)])], change: impl FnOnce(String) -> String) -> String {
     let page = r#"<hp:secPr><hp:pagePr landscape="WIDELY" width="12000" height="14000"><hp:margin header="500" footer="500" gutter="0" left="1000" right="1000" top="1500" bottom="1500"/></hp:pagePr></hp:secPr>"#;
     let mut section = format!("<hs:sec {HP}>");
     for (index, (body, lines)) in paragraphs.iter().enumerate() {
@@ -35,19 +42,112 @@ pub fn hwpx_with(paragraphs: &[(&str, &[(usize, i32)])], change: impl FnOnce(Str
         );
     }
     section += "</hs:sec>";
-    let section = change(section);
-    let content = r#"<opf:package><opf:manifest><opf:item id="s" href="Contents/section0.xml"/></opf:manifest><opf:spine><opf:itemref idref="s"/></opf:spine></opf:package>"#;
+    change(section)
+}
+
+/// 모양 표(`refList`)와 구역 하나로 만든 꾸러미. 그림 `image1`이 하나 들어 있다.
+pub fn package(lists: &str, section: &str) -> Vec<u8> {
+    let header = format!("<hh:head {HP}>{lists}</hh:head>");
+    let content = r#"<opf:package><opf:manifest><opf:item id="s" href="Contents/section0.xml"/><opf:item id="image1" href="BinData/image1.png" media-type="image/png" isEmbeded="1"/></opf:manifest><opf:spine><opf:itemref idref="s"/></opf:spine></opf:package>"#;
     let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
     for (name, body) in [
         ("mimetype", "application/hwp+zip"),
         ("Contents/header.xml", &header),
-        ("Contents/section0.xml", &section),
+        ("Contents/section0.xml", section),
         ("Contents/content.hpf", content),
     ] {
         zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
         zip.write_all(body.as_bytes()).unwrap();
     }
+    zip.start_file("BinData/image1.png", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(&PNG).unwrap();
     zip.finish().unwrap().into_inner()
+}
+
+/// 1×1 화소의 PNG
+pub const PNG: [u8; 70] = [
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8,
+    6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0x64, 0xF8, 0xCF,
+    0x50, 0x0F, 0, 0x03, 0x86, 0x01, 0x80, 0x5A, 0x34, 0x7D, 0x6B, 0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42,
+    0x60, 0x82,
+];
+
+/// `PNG`를 base64로 적은 것
+pub const PNG_TEXT: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+/// 문단 하나만 든 안쪽 글
+fn inner(text: &str) -> String {
+    format!(
+        r#"<hp:subList vertAlign="CENTER" lineWrap="BREAK"><hp:p id="9" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p></hp:subList>"#
+    )
+}
+
+/// 여러 가지가 하나씩 든 문서. 명령의 예시는 모두 이 문서에서 부를 수 있다.
+///
+/// 1~3번 문단은 글(3번에는 번호가 있다), 4번은 캡션이 있는 3행 3열 표(첫 줄의 두 칸과 마지막 열의 두 칸을 합쳤다. 칸의 너비는 3000, 2000, 4000이고 줄의 높이는 1200, 1200, 1500이다), 5번은 그림과 글상자, 6번은 각주, 7번은 글이다. 스타일은 "바탕글"과 "제목"이다.
+pub fn workshop_bytes() -> Vec<u8> {
+    let cell = |text: &str, row: u16, column: u16, tall: u16, wide: u16| {
+        format!(
+            r#"<hp:tc header="0" hasMargin="0" borderFillIDRef="1">{}<hp:cellAddr colAddr="{column}" rowAddr="{row}"/><hp:cellSpan colSpan="{wide}" rowSpan="{tall}"/><hp:cellSz width="{}" height="{}"/><hp:cellMargin left="100" right="100" top="100" bottom="100"/></hp:tc>"#,
+            inner(text),
+            [3000, 2000, 4000][usize::from(column)..usize::from(column + wide)]
+                .iter()
+                .sum::<i32>(),
+            [1200, 1200, 1500][usize::from(row)..usize::from(row + tall)]
+                .iter()
+                .sum::<i32>()
+        )
+    };
+    let place = r#"<hp:sz width="9000" widthRelTo="ABSOLUTE" height="3900" heightRelTo="ABSOLUTE" protect="0"/><hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/>"#;
+    let table = format!(
+        r#"<hp:tbl id="1" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" pageBreak="CELL" repeatHeader="1" rowCnt="3" colCnt="3" cellSpacing="0" borderFillIDRef="1">{place}<hp:caption side="BOTTOM" fullSz="0" width="9000" gap="850" lastWidth="9000">{}</hp:caption><hp:inMargin left="100" right="100" top="100" bottom="100"/><hp:tr>{}{}</hp:tr><hp:tr>{}{}</hp:tr><hp:tr>{}{}{}</hp:tr></hp:tbl>"#,
+        inner("표 이름"),
+        cell("이름", 0, 0, 1, 2),
+        cell("비고", 0, 2, 2, 1),
+        cell("성진", 1, 0, 1, 1),
+        cell("서울", 1, 1, 1, 1),
+        cell("", 2, 0, 1, 1),
+        cell("부산", 2, 1, 1, 1),
+        cell("없음", 2, 2, 1, 1),
+    );
+    let place = place.replace("9000", "3000").replace("3900", "1500");
+    let shape = r#"<hp:offset x="0" y="0"/><hp:orgSz width="3000" height="1500"/><hp:curSz width="3000" height="1500"/><hp:flip horizontal="0" vertical="0"/><hp:rotationInfo angle="0" centerX="1500" centerY="750"/>"#;
+    let picture = format!(
+        r#"<hp:pic id="2" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM">{shape}<hp:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="3000" y="0"/><hc:pt2 x="3000" y="1500"/><hc:pt3 x="0" y="1500"/></hp:imgRect><hp:imgClip left="0" right="3000" top="0" bottom="1500"/><hp:imgDim dimwidth="3000" dimheight="1500"/><hc:img binaryItemIDRef="image1" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/>{place}</hp:pic>"#
+    );
+    let text_box = format!(
+        r##"<hp:rect id="3" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" ratio="0">{shape}<hp:lineShape color="#000000" width="33" style="SOLID" endCap="FLAT"/><hp:drawText lastWidth="3000">{}<hp:textMargin left="283" right="283" top="283" bottom="283"/></hp:drawText><hc:pt0 x="0" y="0"/><hc:pt1 x="3000" y="0"/><hc:pt2 x="3000" y="1500"/><hc:pt3 x="0" y="1500"/>{place}</hp:rect>"##,
+        inner("상자")
+    );
+    let bodies = [
+        "<hp:t>가나다라마</hp:t>".to_owned(),
+        "<hp:t>바사 아자차</hp:t>".into(),
+        "<hp:t>카타 파하</hp:t>".into(),
+        table,
+        format!("<hp:t>그림</hp:t>{picture}<hp:t>상자</hp:t>{text_box}"),
+        format!(
+            r#"<hp:t>주석</hp:t><hp:ctrl><hp:footNote>{}</hp:footNote></hp:ctrl><hp:t>뒤</hp:t>"#,
+            inner("각주")
+        ),
+        "<hp:t>끝</hp:t>".into(),
+    ];
+    let paragraphs: Vec<(&str, &[(usize, i32)])> = bodies.iter().map(|body| (&body[..], &[][..])).collect();
+    let line = r##"type="SOLID" width="0.12 mm" color="#000000""##;
+    let head = format!(
+        r##"<hh:refList><hh:borderFills itemCnt="1"><hh:borderFill id="1"><hh:leftBorder {line}/><hh:rightBorder {line}/><hh:topBorder {line}/><hh:bottomBorder {line}/></hh:borderFill></hh:borderFills><hh:charProperties itemCnt="2"><hh:charPr id="0" height="1000"/><hh:charPr id="1" height="1400"><hh:bold/></hh:charPr></hh:charProperties><hh:tabProperties itemCnt="1"><hh:tabPr id="0"/></hh:tabProperties><hh:numberings itemCnt="1"><hh:numbering id="1" start="1"><hh:paraHead start="1" level="1" align="LEFT" useInstWidth="1" autoIndent="1" numFormat="DIGIT">^1.</hh:paraHead><hh:paraHead start="1" level="2" align="LEFT" useInstWidth="1" autoIndent="1" numFormat="HANGUL_SYLLABLE">^2.</hh:paraHead></hh:numbering></hh:numberings><hh:paraProperties itemCnt="2"><hh:paraPr id="0" tabPrIDRef="0"><hh:align horizontal="LEFT"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/><hh:lineSpacing type="PERCENT" value="160"/></hh:paraPr><hh:paraPr id="1" tabPrIDRef="0"><hh:align horizontal="LEFT"/><hh:heading type="NUMBER" idRef="1" level="0"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/><hh:lineSpacing type="PERCENT" value="160"/></hh:paraPr></hh:paraProperties><hh:styles itemCnt="2"><hh:style id="0" type="PARA" name="바탕글" engName="Normal" paraPrIDRef="0" charPrIDRef="0" nextStyleIDRef="0" langID="1042" lockForm="0"/><hh:style id="1" type="PARA" name="제목" engName="Title" paraPrIDRef="0" charPrIDRef="1" nextStyleIDRef="0" langID="1042" lockForm="0"/></hh:styles></hh:refList>"##
+    );
+    // 첫 문단만 굵은 14pt고, 셋째 문단에만 번호가 있다.
+    let shaped = |section: String| {
+        let bold = section.replacen(r#"charPrIDRef="0""#, r#"charPrIDRef="1""#, 1);
+        bold.replace(r#"<hp:p id="2" paraPrIDRef="0""#, r#"<hp:p id="2" paraPrIDRef="1""#)
+    };
+    package(&head, &hwpx_section(&paragraphs, shaped))
+}
+
+pub fn workshop() -> Session {
+    Session::from_bytes(&workshop_bytes(), fonts()).unwrap()
 }
 
 pub const TABLE: &str = r#"<hp:t>표 </hp:t><hp:tbl id="1"/>"#;

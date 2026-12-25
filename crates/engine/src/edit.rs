@@ -2,12 +2,26 @@
 
 use doocom_model::{
     document::Document,
-    paragraph::{Control, Inline, Paragraph, has_inline},
+    paragraph::{Control, ControlKind, DEEPEST, Inline, Paragraph, Setting, has_inline},
     position::{ParagraphPath, Position},
-    step::Step,
-    style::CharShapeId,
+    step::{ListPlace, Step},
+    style::{CharShape, CharShapeId, ParaShape, ParaShapeId, Styles},
+    table_edit::{TableEdit, TableError},
 };
-use std::{ops::Range, sync::Arc};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    ops::Range,
+    sync::Arc,
+};
+
+/// 한 문단에서 모양을 바꿀 곳
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub path: ParagraphPath,
+    pub range: Range<usize>,
+    /// 문단 끝 표시까지 든다. 끝 표시의 모양이 빈 문단의 높이와 이어 쓸 글의 모양을 정한다.
+    pub to_end: bool,
+}
 
 /// 명령 하나가 만드는 변화. 끝까지 성공해야 문서에 반영되므로 도중에 실패해도 문서는 그대로다.
 pub struct Draft {
@@ -31,6 +45,237 @@ impl Draft {
 
     pub fn paragraph(&self, path: &ParagraphPath) -> Option<&Arc<Paragraph>> {
         self.document.paragraph(path)
+    }
+
+    /// 글자 자리에 놓인 컨트롤
+    pub fn control(&self, at: &Position) -> Option<&Arc<Control>> {
+        let paragraph = self.paragraph(&at.path)?;
+        paragraph
+            .controls()
+            .find(|(own, _)| *own == at.offset)
+            .map(|(_, control)| control)
+    }
+
+    /// 컨트롤 하나의 설정을 바꾼다. 안의 글과 목록의 차례는 바꾸지 않는다.
+    pub fn edit_control(&mut self, at: &Position, change: impl FnOnce(&mut Control)) {
+        self.format(&at.path, |paragraph| {
+            if let Some(control) = paragraph.control_mut(at.offset) {
+                change(control);
+            }
+        });
+    }
+
+    /// 표의 줄과 칸을 고친다. 실패하면 표는 그대로다.
+    pub fn edit_table(
+        &mut self,
+        at: &Position,
+        change: impl FnOnce(&mut TableEdit) -> Result<(), String>,
+    ) -> Result<(), TableError> {
+        let mut control = Control::clone(self.control(at).ok_or_else(|| "표가 없다".to_owned())?);
+        let places = control.edit_table(change)?;
+        self.rearrange(at, |own| {
+            *own = control;
+            places
+        });
+        Ok(())
+    }
+
+    /// 컨트롤의 목록을 다시 놓는다. `change`는 옛 목록이 간 곳들을 돌려준다.
+    pub fn rearrange(&mut self, at: &Position, change: impl FnOnce(&mut Control) -> Vec<ListPlace>) {
+        let Some(list) = self.list(&at.path) else { return };
+        let paragraph = Arc::make_mut(&mut list[at.path.index()]);
+        if let Some(control) = paragraph.control_mut(at.offset) {
+            let places = change(control);
+            self.steps.push(Step::Lists {
+                owner: at.clone(),
+                places,
+            });
+        }
+    }
+
+    /// 글자 자리 하나를 차지하는 것을 끼운다. 문단의 모양은 그대로다.
+    pub fn insert_inline(&mut self, path: &ParagraphPath, at: usize, inline: Inline) {
+        let Some(list) = self.list(path) else { return };
+        let paragraph = Arc::make_mut(&mut list[path.index()]);
+        let shape = paragraph.shape_at(at);
+        paragraph.insert_inline(at, inline, Some(shape));
+        self.steps.push(Step::Text {
+            path: path.clone(),
+            at,
+            removed: 0,
+            inserted: 1,
+        });
+    }
+
+    /// 문단에서 이런 조판 부호를 모두 없앤다.
+    pub fn remove_settings(&mut self, path: &ParagraphPath, chosen: impl Fn(&Setting) -> bool) {
+        let Some(own) = self.paragraph(path) else { return };
+        let places = own
+            .controls()
+            .filter(|(_, own)| own.setting.as_ref().is_some_and(&chosen));
+        let places: Vec<usize> = places.map(|(at, _)| at).collect();
+        for at in places.into_iter().rev() {
+            self.replace(path, at..at + 1, "", None);
+        }
+    }
+
+    /// 글자 하나처럼 컨트롤을 끼우고 그 뒤를 돌려준다.
+    pub fn insert_control(&mut self, at: &Position, control: Control) -> Result<Position, String> {
+        let host = self.paragraph(&at.path).ok_or("없는 문단이다")?;
+        let mut own = Paragraph::new(host.para_shape, host.style, host.shape_at(at.offset));
+        own.insert_inline(0, Inline::Control(Arc::new(control)), None);
+        self.insert_paragraphs(at, vec![own])
+    }
+
+    /// 문단들을 글처럼 끼운다. 첫 문단은 앞의 글에, 마지막 문단은 뒤의 글에 이어진다. 이어진 곳에서는 원래 있던 문단의 모양이 남고, 그 문단이 비어 있으면 끼운 것의 모양을 따른다. 끼운 것의 끝을 돌려준다.
+    pub fn insert_paragraphs(&mut self, at: &Position, mut own: Vec<Paragraph>) -> Result<Position, String> {
+        let deep = own.iter().map(Paragraph::nesting).max().unwrap_or(0);
+        if depth(&at.path) + deep > DEEPEST {
+            return Err(format!("표와 글상자를 {DEEPEST}겹보다 깊이 넣을 수 없다"));
+        }
+        if own.is_empty() {
+            return Ok(at.clone());
+        }
+        let last = (own.len() > 1).then(|| own.pop()).flatten();
+        let first = own.remove(0);
+        let end = self.insert_inside(at, &first, true);
+        let Some(last) = last else { return Ok(end) };
+        let tail = self.split(&end);
+        let count = own.len();
+        self.insert_whole(&tail.path, own.into_iter().map(Arc::new).collect());
+        let tail = Position {
+            path: tail.path.with_index(tail.path.index() + count),
+            offset: 0,
+        };
+        Ok(self.insert_inside(&tail, &last, false))
+    }
+
+    /// 문단들을 `path` 앞에 통째로 끼운다. `path`는 목록의 끝일 수도 있다.
+    pub fn insert_whole(&mut self, path: &ParagraphPath, own: Vec<Arc<Paragraph>>) {
+        let (count, index) = (own.len(), path.index());
+        let list = self.document.list_mut(path).filter(|list| index <= list.len());
+        if let Some(list) = list.filter(|_| count > 0) {
+            list.splice(index..index, own);
+            self.steps.push(Step::Insert {
+                path: path.clone(),
+                count,
+            });
+        }
+    }
+
+    /// 문단 하나의 글을 다른 문단 안에 끼운다. `starts`면 끼우는 것들의 첫 문단이다. 여러 문단을 끼울 때 마지막 것이 비어 있으면 뒤에 오던 글이 그대로 다음 문단이 된다.
+    fn insert_inside(&mut self, at: &Position, own: &Paragraph, starts: bool) -> Position {
+        let end = Position {
+            path: at.path.clone(),
+            offset: at.offset + own.len(),
+        };
+        let Some(list) = self.list(&at.path) else { return end };
+        let paragraph = Arc::make_mut(&mut list[at.path.index()]);
+        let blank = paragraph.len() == paragraph.text_start() && (!own.is_empty() || !starts);
+        if blank {
+            (paragraph.para_shape, paragraph.style) = (own.para_shape, own.style);
+        }
+        paragraph.insert_paragraph(at.offset, own);
+        if !own.is_empty() {
+            self.steps.push(Step::Text {
+                path: at.path.clone(),
+                at: at.offset,
+                removed: 0,
+                inserted: own.len(),
+            });
+        } else if blank {
+            self.steps.push(Step::Format { path: at.path.clone() });
+        }
+        end
+    }
+
+    /// 글은 그대로 두고 문단의 모양을 바꾼다. 바뀐 것이 없으면 문단을 그대로 나누어 갖는다.
+    pub fn format(&mut self, path: &ParagraphPath, change: impl FnOnce(&mut Paragraph)) {
+        let Some(before) = self.paragraph(path) else { return };
+        let mut after = Paragraph::clone(before);
+        change(&mut after);
+        if after == **before {
+            return;
+        }
+        if let Some(list) = self.list(path) {
+            list[path.index()] = Arc::new(after);
+            self.steps.push(Step::Format { path: path.clone() });
+        }
+    }
+
+    /// 모양 표에 더한다. 더한 것이 없으면 표를 그대로 나누어 갖는다. 표가 새것이면 배치가 기억해 둔 것을 모두 버린다.
+    pub fn with_styles<T>(&mut self, change: impl FnOnce(&mut Styles) -> T) -> T {
+        let mut styles = Styles::clone(&self.document.styles);
+        let out = change(&mut styles);
+        if styles != *self.document.styles {
+            self.document.styles = Arc::new(styles);
+        }
+        out
+    }
+
+    /// 범위의 글자 모양마다 `change`한 것으로 바꾼다.
+    pub fn reshape_chars(
+        &mut self,
+        parts: &[Part],
+        change: impl Fn(&CharShape, &mut Styles) -> Result<CharShape, String>,
+    ) -> Result<(), String> {
+        let mut ids = vec![];
+        for part in parts {
+            let Some(paragraph) = self.paragraph(&part.path) else {
+                continue;
+            };
+            ids.extend(paragraph.shapes_in(part.range.clone()).map(|(_, id)| id));
+            ids.extend(part.to_end.then(|| paragraph.shape_at(paragraph.len())));
+        }
+        let map = self.reshaped(ids, |id, styles| {
+            let own = styles.char_shape(id).cloned().unwrap_or_default();
+            let new = change(&own, styles)?;
+            Ok(if new == own { id } else { styles.intern_char_shape(new) })
+        })?;
+        for part in parts {
+            self.format(&part.path, |paragraph| {
+                paragraph.map_shapes(part.range.clone(), |id| map[&id]);
+                if part.to_end {
+                    paragraph.set_end_shape(map[&paragraph.shape_at(paragraph.len())]);
+                }
+            });
+        }
+        Ok(())
+    }
+
+    /// 문단들의 문단 모양을 저마다 `change`한 것으로 바꾼다.
+    pub fn reshape_paras(
+        &mut self,
+        paths: &[ParagraphPath],
+        change: impl Fn(&ParaShape, &mut Styles) -> Result<ParaShape, String>,
+    ) -> Result<(), String> {
+        let ids = paths.iter().filter_map(|path| Some(self.paragraph(path)?.para_shape));
+        let map = self.reshaped(ids.collect(), |id: ParaShapeId, styles| {
+            let own = styles.para_shape(id).cloned().unwrap_or_default();
+            let new = change(&own, styles)?;
+            Ok(if new == own { id } else { styles.intern_para_shape(new) })
+        })?;
+        for path in paths {
+            self.format(path, |paragraph| paragraph.para_shape = map[&paragraph.para_shape]);
+        }
+        Ok(())
+    }
+
+    /// 모양 번호마다 바뀐 번호. 같은 모양은 한 번만 셈한다.
+    fn reshaped<Id: Copy + Eq + std::hash::Hash>(
+        &mut self,
+        ids: Vec<Id>,
+        change: impl Fn(Id, &mut Styles) -> Result<Id, String>,
+    ) -> Result<HashMap<Id, Id>, String> {
+        self.with_styles(|styles| {
+            let mut map = HashMap::new();
+            for id in ids {
+                if let Entry::Vacant(place) = map.entry(id) {
+                    place.insert(change(id, styles)?);
+                }
+            }
+            Ok(map)
+        })
     }
 
     /// 범위를 지우고 그 자리에 글을 넣는다. 넣은 글의 끝을 돌려준다.
@@ -96,11 +341,11 @@ impl Draft {
 
     /// 두 자리 사이를 지운다. 같은 목록 안이어야 한다.
     ///
-    /// 짝을 이루는 표시(형광펜, 누름틀)는 양쪽이 다 지우는 범위에 있을 때만 지운다. 한쪽만 지우면 어디까지인지 알 수 없는 영역이 된다. 책갈피와 각주처럼 화면에 보이지 않는 것도 남긴다. 사용자는 거기 그것이 있는 줄 모르고 지운다.
+    /// 짝을 이루는 표시(형광펜, 누름틀)는 양쪽이 다 지우는 범위에 있을 때만 지운다. 한쪽만 지우면 어디까지인지 알 수 없는 영역이 된다. 책갈피처럼 화면에 보이지 않는 것도 남긴다. 사용자는 거기 그것이 있는 줄 모르고 지운다. 표, 그림, 각주처럼 보이는 것은 `objects`일 때만 지운다.
     ///
     /// 지운 자리에 새 글을 넣을 곳을 돌려준다. 형광펜이 시작하자마자 지웠으면 남긴 시작 표시의 뒤다. 그래야 바꿔 친 글도 형광펜 안에 있다.
-    pub fn delete(&mut self, from: &Position, to: &Position) -> Position {
-        let kept = self.controls_to_keep(from, to);
+    pub fn delete(&mut self, from: &Position, to: &Position, objects: bool) -> Position {
+        let kept = self.controls_to_keep(from, to, objects);
         let begins = self.begins_at(from);
         let inside = kept.iter().take_while(|(_, inline)| begins.contains(inline)).count();
         let (first, last) = (from.path.index(), to.path.index());
@@ -131,7 +376,8 @@ impl Draft {
         }
     }
 
-    fn remove(&mut self, path: &ParagraphPath) {
+    /// 문단을 통째로 없앤다. 목록에 다른 문단이 남아 있어야 한다.
+    pub fn remove(&mut self, path: &ParagraphPath) {
         if let Some(list) = self.list(path) {
             list.remove(path.index());
             self.steps.push(Step::Remove { path: path.clone() });
@@ -150,7 +396,7 @@ impl Draft {
         inlines.take(count).take_while(begins).cloned().collect()
     }
 
-    fn controls_to_keep(&self, from: &Position, to: &Position) -> Vec<(Position, Inline)> {
+    fn controls_to_keep(&self, from: &Position, to: &Position, objects: bool) -> Vec<(Position, Inline)> {
         let mut inside = vec![];
         for index in from.path.index()..=to.path.index() {
             let path = from.path.with_index(index);
@@ -171,21 +417,20 @@ impl Draft {
         let is_whole = |control: &Control| {
             control.pair.is_some() && inside.iter().filter(|(_, other)| other.pair == control.pair).count() == 2
         };
-        let kept = inside.iter().filter(|(_, control)| !is_whole(control));
+        let removed = |control: &Control| is_whole(control) || objects && is_visible(control);
+        let kept = inside.iter().filter(|(_, control)| !removed(control));
         kept.map(|(at, control)| (at.clone(), Inline::Control(control.clone())))
             .collect()
     }
 }
 
-/// 글을 고치지 못하게 하는 문단인가
-///
-/// 성진: 표·그림의 배치를 모르는 동안에는 개체가 든 본문 문단을 막는다. 고치면 개체가 차지하던 높이를 잃은 줄이 저장된다. M4에서 푼다. 표 칸과 글상자 안의 문단은 막지 않는다. 고친 문단을 줄 정보 없이 저장하면 한글이 열 때 그 칸과 바깥을 다시 배치한다.
-pub fn is_locked(path: &ParagraphPath, paragraph: &Paragraph) -> bool {
-    path.is_body() && has_objects(paragraph.inlines())
+/// 몇 겹 안의 문단인가. 본문이면 0이다.
+fn depth(path: &ParagraphPath) -> usize {
+    std::iter::successors(path.owner(), |(owner, _)| owner.path.owner()).count()
 }
 
-/// 줄에서 자리를 차지하는 개체가 있는가
-pub fn has_objects(inlines: &[Inline]) -> bool {
-    let is_object = |inline: &Inline| matches!(inline, Inline::Control(control) if control.kind.is_object());
-    inlines.iter().any(is_object)
+/// 화면에 보이는 컨트롤인가. 커서가 글자처럼 하나씩 지나가고, 고른 글과 함께 지워진다.
+pub fn is_visible(control: &Control) -> bool {
+    let number = matches!(control.setting, Some(Setting::AutoNumber(_)));
+    control.kind.is_object() || control.kind == ControlKind::Note || number
 }

@@ -1,6 +1,5 @@
 use crate::{
     address::Address,
-    edit::{has_objects, is_locked},
     registry::{Command, CommandError, Context},
 };
 use doocom_model::{
@@ -11,6 +10,7 @@ use doocom_model::{
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
+use std::ops::Range;
 
 /// 글 넣기
 #[derive(Deserialize, JsonSchema)]
@@ -42,7 +42,6 @@ pub fn insert(
     text: &str,
     shape: Option<CharShapeId>,
 ) -> Result<Position, CommandError> {
-    refuse_objects(context, &at.path)?;
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     for (index, piece) in text.split('\n').enumerate() {
         if index > 0 {
@@ -62,12 +61,15 @@ pub struct Delete {
     from: Address,
     /// 지울 곳의 끝. 글자 자리를 적지 않으면 문단 끝이다. 다른 문단이면 두 문단이 하나로 이어진다.
     to: Address,
+    /// 범위에 든 표, 그림, 각주도 함께 지운다. 적지 않으면 표나 그림이 든 범위는 지우지 않고 거절하고, 각주는 남긴다.
+    #[serde(default)]
+    objects: bool,
 }
 
 impl Command for Delete {
     const ID: &'static str = "text.delete";
     const TITLE: &'static str = "글 지우기";
-    const DESCRIPTION: &'static str = "두 자리 사이의 글을 지운다. 문단을 넘으면 사이의 문단이 없어지고 앞뒤가 이어진다. 구역과 표의 칸은 넘을 수 없다. 범위에 든 책갈피와 각주, 한쪽만 든 형광펜과 누름틀은 지우지 않고 남긴다.";
+    const DESCRIPTION: &'static str = "두 자리 사이의 글을 지운다. 문단을 넘으면 사이의 문단이 없어지고 앞뒤가 이어진다. 구역과 표의 칸은 넘을 수 없다. 범위에 든 책갈피와 한쪽만 든 형광펜과 누름틀은 지우지 않고 남긴다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p3@0", "to": "s1/p3@4"}"#;
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
@@ -75,20 +77,7 @@ impl Command for Delete {
             context.locate(&self.from, |_| 0)?,
             context.locate(&self.to, |length| length)?,
         );
-        if whole_from.path.same_list(&whole_to.path) && whole_from > whole_to {
-            return Err(CommandError::Refused(format!(
-                "지울 곳의 처음 {}이 끝 {}보다 뒤에 있다",
-                self.from, self.to
-            )));
-        }
-        // 앞 명령이 경계에 넣은 글은 지우라고 한 글이 아니므로, 양 끝을 안쪽으로 찾는다.
-        let from = context.resolve(&self.from, Side::After, |_| 0)?;
-        let to = context.resolve(&self.to, Side::Before, |length| length)?;
-        if !from.path.same_list(&to.path) {
-            return Err(CommandError::Refused(
-                "구역이나 표의 칸을 넘어 지울 수 없다. 구역마다, 칸마다 따로 지운다".into(),
-            ));
-        }
+        let Range { start: from, end: to } = context.range(&self.from, &self.to)?;
         if from > to {
             // 빈 범위에 글이 들어왔다. 지울 것이 없다.
             return Ok(to);
@@ -102,34 +91,27 @@ impl Command for Delete {
         {
             return Err(settings_refused(context, &to.path, paragraph));
         }
-        for index in from.path.index()..=to.path.index() {
-            let path = from.path.with_index(index);
-            refuse_objects(context, &path)?;
-            refuse_contents(context, &path, &from, &to)?;
-        }
-        Ok(context.draft.delete(&from, &to))
+        refuse_range(context, &(from.clone()..to.clone()), self.objects)?;
+        Ok(context.draft.delete(&from, &to, self.objects))
     }
 }
 
-fn refuse_objects(context: &Context<'_>, path: &ParagraphPath) -> Result<(), CommandError> {
-    let paragraph = context.draft.paragraph(path);
-    if paragraph.is_some_and(|paragraph| is_locked(path, paragraph)) {
-        let address = Address::of(&context.draft.document, path);
-        return Err(CommandError::Refused(format!(
-            "{address}에는 표나 그림 같은 개체가 있어 아직 글을 고칠 수 없다"
-        )));
+/// 이 범위에 지울 수 없는 것이 있으면 까닭을 말한다. `objects`면 표와 그림은 지울 수 있는 것이다.
+pub fn refuse_range(context: &Context<'_>, range: &Range<Position>, objects: bool) -> Result<(), CommandError> {
+    let (from, to) = (&range.start, &range.end);
+    for index in from.path.index()..=to.path.index() {
+        refuse_contents(context, &from.path.with_index(index), from, to, objects)?;
     }
     Ok(())
 }
 
 /// 용지 설정을 지우면 구역이 깨지고, 단 설정이 있는 문단을 앞 문단에 이으면 말없이 단이 바뀐다. 표나 그림은 글을 지우라는 말에 함께 지우라는 뜻이 있는지 알 수 없다.
-///
-/// 성진: 단 설정을 바꾸는 명령과 개체를 지우는 명령이 생기면(M5) 여기서 막는 대신 그 명령으로 안내한다.
 fn refuse_contents(
     context: &Context<'_>,
     path: &ParagraphPath,
     from: &Position,
     to: &Position,
+    objects: bool,
 ) -> Result<(), CommandError> {
     let Some(paragraph) = context.draft.paragraph(path) else {
         return Ok(());
@@ -141,10 +123,11 @@ fn refuse_contents(
     if inside.iter().any(is_setting) {
         return Err(settings_refused(context, path, paragraph));
     }
-    if has_objects(inside) {
+    let is_object = |inline: &Inline| matches!(inline, Inline::Control(c) if c.kind.is_object());
+    if !objects && inside.iter().any(is_object) {
         let address = Address::of(&context.draft.document, path);
         return Err(CommandError::Refused(format!(
-            "{address}에서 지울 범위에 표나 그림 같은 개체가 있다. 개체의 앞과 뒤를 따로 지운다"
+            "{address}에서 지울 범위에 표나 그림 같은 개체가 있다. 함께 지우려면 `objects`를 true로 주고, 남기려면 개체의 앞과 뒤를 따로 지운다"
         )));
     }
     Ok(())

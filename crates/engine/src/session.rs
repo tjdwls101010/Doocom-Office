@@ -1,9 +1,13 @@
 use crate::{
     address::Address,
     cmd,
-    edit::Draft,
-    files::{self, FileFormat, OpenError, Origin},
+    edit::{Draft, is_visible},
+    files::{self, FileFormat, Loaded, OpenError, Origin},
+    format::char::CharFormat,
+    formats::Formats,
     history::{History, Moment, Typed},
+    new_document,
+    picked::{Picked, Selected},
     registry::{self, CommandError, CommandInfo, Context, Outcome},
     save_guard::{self, Expect, SaveError},
 };
@@ -16,7 +20,8 @@ use doocom_model::{
     protection::{Password, Protection},
     save::SaveReport,
     step::{Moved, Side, Step, map_through},
-    style::CharShapeId,
+    stored_layout::StoredLayout,
+    style::{CharShapeId, Styles},
 };
 use serde_json::{Value, json};
 use std::{
@@ -48,8 +53,10 @@ pub struct Session {
     /// 줄이 나뉜 자리에 선 커서를 앞줄의 끝에 보일 것인가
     line_end: bool,
     composing: Option<Composition>,
-    /// 다음에 넣을 글의 모양. 고른 글을 조합으로 바꿔 칠 때, 지운 글의 모양을 확정할 때까지 기억한다.
-    typing_shape: Option<CharShapeId>,
+    /// 다음에 넣을 글의 모양. 고른 글을 조합으로 바꿔 칠 때 지운 글의 모양이거나, 고른 글 없이 글자 모양을 바꿨을 때의 모양이다.
+    typing: Option<Typing>,
+    /// 글 대신 고른 칸이나 개체. 커서는 그 칸이나 개체 앞에 있다.
+    pub(crate) picked: Option<Picked>,
     /// 위아래로 움직일 때 지키는 가로 위치
     column: Option<f64>,
 }
@@ -65,6 +72,13 @@ pub enum Motion {
     LineEnd,
     DocumentStart,
     DocumentEnd,
+}
+
+/// 다음에 넣을 글의 모양
+struct Typing {
+    /// 그 모양이 든 표. 글을 넣기 전에는 문서를 바꾸지 않으므로 따로 들고 있는다.
+    styles: Arc<Styles>,
+    shape: CharShapeId,
 }
 
 /// 입력기가 조합하고 있는 글자
@@ -87,13 +101,32 @@ impl Session {
 
     pub fn from_locked_bytes(bytes: &[u8], password: Option<&Password>, fonts: Fonts) -> Result<Session, OpenError> {
         let loaded = files::load(bytes, password)?;
+        let revision = files::revision(bytes);
+        Ok(Session::with(loaded, revision, fonts))
+    }
+
+    /// 빈 문서. 처음 저장할 때 `format`으로 쓴다. 이 문서의 `revision`은 빈 글이다.
+    pub fn new(format: FileFormat, fonts: Fonts) -> Session {
+        let document = new_document::document();
+        let loaded = Loaded {
+            stored_layout: StoredLayout {
+                opened: document.clone(),
+                ..StoredLayout::default()
+            },
+            document,
+            origin: Origin::new(format),
+        };
+        Session::with(loaded, String::new(), fonts)
+    }
+
+    fn with(loaded: Loaded, revision: String, fonts: Fonts) -> Session {
         let start = first_text(&loaded.document);
-        Ok(Session {
+        Session {
             saved: loaded.document.clone(),
             document: loaded.document,
             origin: loaded.origin,
             path: None,
-            revision: files::revision(bytes),
+            revision,
             layouter: Layouter::new(loaded.stored_layout, fonts),
             pages: None,
             history: History::default(),
@@ -101,16 +134,16 @@ impl Session {
             caret: start,
             line_end: false,
             composing: None,
-            typing_shape: None,
+            typing: None,
+            picked: None,
             column: None,
-        })
+        }
     }
 
     pub fn document(&self) -> &Document {
         &self.document
     }
 
-    #[cfg(target_os = "macos")]
     pub(crate) fn origin(&self) -> &Origin {
         &self.origin
     }
@@ -133,11 +166,14 @@ impl Session {
         let composing = self.composing.as_ref().map(|composition| Composing {
             at: self.caret.clone(),
             text: composition.text.clone(),
-            shape: self.typing_shape,
+            shape: self.typing.as_ref().map(|typing| typing.shape),
         });
-        let (layouter, document) = (&mut self.layouter, &self.document);
+        let (layouter, mut document) = (&mut self.layouter, self.document.clone());
+        if let (Some(_), Some(typing)) = (&composing, &self.typing) {
+            document.styles = typing.styles.clone();
+        }
         self.pages
-            .get_or_insert_with(|| layouter.layout(document, composing.as_ref()))
+            .get_or_insert_with(|| layouter.layout(&document, composing.as_ref()))
     }
 
     // ---- 명령 ----
@@ -147,7 +183,7 @@ impl Session {
         let command = registry::find(id)?;
         self.commit_composing();
         let mut draft = Draft::new(&self.document);
-        let caret = apply(command, &mut draft, &self.document, &[], params)?;
+        let caret = apply(command, &mut draft, (&self.document, &[], &self.caret), params)?;
         let outcome = Outcome {
             caret: Address::at(&draft.document, &caret),
             changed: changed(&draft),
@@ -160,19 +196,29 @@ impl Session {
     /// 여러 명령으로 만든 변화를 되돌리기 한 번으로 받아들인다.
     pub(crate) fn adopt(&mut self, draft: Draft, caret: Position, typed: Option<Typed>) {
         if draft.document != self.document {
-            let before = Moment {
-                document: self.document.clone(),
-                caret: self.caret.clone(),
-            };
-            let after = Moment {
-                document: draft.document.clone(),
-                caret: caret.clone(),
-            };
-            self.history.record(before, after, typed);
+            let before = self.moment();
             self.document = draft.document;
+            // 글이 그대로면 고른 것도 그대로 둔다. 굵게 한 뒤 이어서 크기를 바꾸려는 것이 보통이다.
+            if !draft.steps.iter().all(|step| matches!(step, Step::Format { .. })) {
+                self.place_caret(caret);
+            }
+            self.typing = None;
+            self.history.record(before, self.moment(), typed);
         }
-        self.place_caret(caret);
         self.pages = None;
+    }
+
+    /// 뒤에 치는 글자를 방금 한 일과 묶지 않는다.
+    pub(crate) fn end_typing(&mut self) {
+        self.history.seal();
+    }
+
+    fn moment(&self) -> Moment {
+        Moment {
+            document: self.document.clone(),
+            anchor: self.anchor.clone(),
+            caret: self.caret.clone(),
+        }
     }
 
     // ---- 암호 ----
@@ -222,6 +268,7 @@ impl Session {
         let Some(moment) = moment else { return false };
         self.document = moment.document;
         self.place_caret(moment.caret);
+        self.anchor = self.nearest(moment.anchor);
         self.pages = None;
         true
     }
@@ -277,15 +324,17 @@ impl Session {
                 };
                 let replaced = self.shape_of_selection();
                 self.edit_at_caret("", Some(typed))?;
-                self.typing_shape = replaced;
+                self.typing = replaced.map(|shape| Typing {
+                    styles: self.document.styles.clone(),
+                    shape,
+                });
             }
             // 넣을 수 없는 곳에서 조합을 받으면 확정할 때 글자가 사라진다. 시작할 때 거절한다.
             let params = json!({ "at": Address::at(&self.document, &self.caret), "text": text });
             apply(
                 registry::find("text.insert")?,
                 &mut Draft::new(&self.document),
-                &self.document,
-                &[],
+                (&self.document, &[], &self.caret),
                 params,
             )?;
         }
@@ -330,6 +379,14 @@ impl Session {
 
     fn delete_toward(&mut self, motion: Motion) -> Result<(), CommandError> {
         self.commit_composing();
+        let command = match self.selected() {
+            Selected::Object { object } => Some(("object.delete", json!({ "object": object }))),
+            Selected::Cells { table, cells, .. } => Some(("cell.clear", json!({ "table": table, "cells": cells }))),
+            Selected::Caret { .. } | Selected::Text { .. } => None,
+        };
+        if let Some((id, params)) = command {
+            return self.run(id, params).map(|_| ());
+        }
         if self.selection().is_none() {
             let other = self.target(motion);
             if other == self.caret {
@@ -355,33 +412,126 @@ impl Session {
 
     /// 선택한 글을 `text`로 바꾼다. 넣는 글은 지운 글의 모양을 따른다.
     fn edit_at_caret(&mut self, text: &str, typed: Option<Typed>) -> Result<(), CommandError> {
-        let shape = self.shape_of_selection().or(self.typing_shape);
+        let shape = self
+            .shape_of_selection()
+            .or(self.typing.as_ref().map(|typing| typing.shape));
+        self.replace_with(typed, |context, at| match text.is_empty() {
+            true => Ok(at),
+            false => cmd::text::insert(context, at, text, shape),
+        })
+    }
+
+    /// 선택한 글을 지우고 그 자리에서 `edit`를 한다. 되돌리기 한 번이고, 뒤에 치는 글과 묶이지 않는다.
+    pub(crate) fn replace_selection(
+        &mut self,
+        edit: impl FnOnce(&mut Context<'_>, Position) -> Result<Position, CommandError>,
+    ) -> Result<(), CommandError> {
+        self.commit_composing();
+        self.replace_with(None, edit)?;
+        self.history.seal();
+        Ok(())
+    }
+
+    fn replace_with(
+        &mut self,
+        typed: Option<Typed>,
+        edit: impl FnOnce(&mut Context<'_>, Position) -> Result<Position, CommandError>,
+    ) -> Result<(), CommandError> {
         let mut draft = Draft::new(&self.document);
+        let typing = self.typing.as_ref().map(|typing| typing.styles.clone());
         let mut caret = self.caret.clone();
-        let mut done = vec![];
-        if let Some(selected) = self.selection() {
-            let params = json!({ "from": Address::at(&self.document, &selected.start), "to": Address::at(&self.document, &selected.end) });
-            caret = apply(
-                registry::find("text.delete")?,
-                &mut draft,
-                &self.document,
-                &done,
-                params,
-            )?;
-            done.push(0..draft.steps.len());
+        let removal = match self.selected() {
+            Selected::Text { from, to } => Some(("text.delete", json!({ "from": from, "to": to, "objects": true }))),
+            Selected::Object { object } => Some(("object.delete", json!({ "object": object }))),
+            Selected::Caret { .. } | Selected::Cells { .. } => None,
+        };
+        if let Some((id, params)) = removal {
+            let given = (&self.document, &[][..], &self.caret);
+            caret = apply(registry::find(id)?, &mut draft, given, params)?;
         }
-        if !text.is_empty() {
-            // 지운 뒤의 자리에 넣어야 하므로 지운 문서를 기준으로 다시 시작한다.
-            let base = draft.document.clone();
-            let mut second = Draft::new(&base);
-            caret = guarded(&mut second, &base, &[], |context| {
-                cmd::text::insert(context, caret, text, shape)
-            })?;
-            draft.document = second.document;
-            draft.steps.extend(second.steps);
+        // 지운 뒤의 자리에서 고쳐야 하므로 지운 문서를 기준으로 다시 시작한다.
+        let mut base = draft.document.clone();
+        if let Some(styles) = typing {
+            base.styles = styles;
         }
+        let mut second = Draft::new(&base);
+        let at = caret.clone();
+        caret = guarded(&mut second, (&base, &[], &caret), |context| edit(context, at))?;
+        // 넣은 글이 없으면 거기 쓰려던 모양도 문서에 남기지 않는다.
+        if second.steps.is_empty() {
+            second.document.styles = draft.document.styles.clone();
+        }
+        draft.document = second.document;
+        draft.steps.extend(second.steps);
         self.adopt(draft, caret, typed);
         Ok(())
+    }
+
+    /// 명령이 아닌 고치기 하나. 되돌리기 한 번이다.
+    pub(crate) fn edit_with(
+        &mut self,
+        edit: impl FnOnce(&mut Context<'_>) -> Result<Position, CommandError>,
+    ) -> Result<(), CommandError> {
+        self.commit_composing();
+        let mut draft = Draft::new(&self.document);
+        let caret = guarded(&mut draft, (&self.document, &[], &self.caret), edit)?;
+        self.adopt(draft, caret, None);
+        self.history.seal();
+        Ok(())
+    }
+
+    /// 고른 글 없이 글자 모양을 바꾼다. 문서는 그대로고, 커서를 옮기기 전에 이어서 넣는 글이 이 모양을 갖는다. `set`의 꼴은 `char.format`의 `set`과 같다.
+    pub fn set_typing_format(&mut self, set: Value) -> Result<(), CommandError> {
+        self.commit_composing();
+        let format: CharFormat =
+            serde_json::from_value(set).map_err(|error| CommandError::BadParams(error.to_string()))?;
+        let (styles, shape) = self.typing_shape();
+        let mut styles = Styles::clone(&styles);
+        let own = styles.char_shape(shape).cloned().unwrap_or_default();
+        let new = format.apply(&own, &mut styles).map_err(CommandError::BadParams)?;
+        let shape = if new == own {
+            shape
+        } else {
+            styles.intern_char_shape(new)
+        };
+        let styles = if styles == *self.document.styles {
+            self.document.styles.clone()
+        } else {
+            Arc::new(styles)
+        };
+        self.typing = Some(Typing { styles, shape });
+        Ok(())
+    }
+
+    /// 지금 글을 넣으면 갖게 될 모양
+    fn typing_shape(&self) -> (Arc<Styles>, CharShapeId) {
+        if let Some(typing) = &self.typing {
+            return (typing.styles.clone(), typing.shape);
+        }
+        let own = self.document.paragraph(&self.caret.path);
+        let at = self.caret.offset;
+        let shape = own.map_or(CharShapeId(0), |own| {
+            own.shape_at(if at > own.text_start() { at - 1 } else { at })
+        });
+        (self.document.styles.clone(), shape)
+    }
+
+    /// 범위의 모양. 서로 다른 값은 "섞임"으로 이름만 준다. 대화상자와 도구 막대가 쓴다. 처음과 끝이 같으면 거기에 글을 넣을 때의 모양이다.
+    pub fn formats(&self, from: &Address, to: &Address) -> Result<Formats, CommandError> {
+        let parts = self.looking(|context| context.span(from, to, false))?;
+        Ok(Formats::of(&self.document, &parts))
+    }
+
+    /// 고른 글이나 커서의 모양
+    pub fn selected_formats(&self) -> Formats {
+        let at = |own: &Position| Address::at(&self.document, own);
+        let range = self.selection().unwrap_or(self.caret.clone()..self.caret.clone());
+        let mut out = self.formats(&at(&range.start), &at(&range.end)).unwrap_or_default();
+        if range.start == range.end {
+            let (styles, shape) = self.typing_shape();
+            out.set_char(&styles, shape);
+        }
+        out
     }
 
     // ---- 커서와 선택 ----
@@ -437,7 +587,8 @@ impl Session {
         self.history.seal();
         self.column = None;
         self.line_end = false;
-        self.typing_shape = None;
+        self.typing = None;
+        self.picked = None;
         let position = self.nearest(position);
         if !extend {
             self.anchor = position.clone();
@@ -586,7 +737,8 @@ impl Session {
         self.caret = caret;
         self.column = None;
         self.line_end = false;
-        self.typing_shape = None;
+        self.typing = None;
+        self.picked = None;
     }
 
     fn nearest(&self, position: Position) -> Position {
@@ -656,15 +808,17 @@ impl Session {
     }
 }
 
+/// 명령이 보는 것들: 연 시점의 문서, 앞 명령들의 걸음, 커서
+type Given<'a> = (&'a Document, &'a [Range<usize>], &'a Position);
+
 /// 명령 하나를 초안에 적용한다. 실패하거나 패닉이 나면 초안은 버려야 한다.
 pub(crate) fn apply(
     command: &CommandInfo,
     draft: &mut Draft,
-    original: &Document,
-    done: &[Range<usize>],
+    given: Given<'_>,
     params: Value,
 ) -> Result<Position, CommandError> {
-    guarded(draft, original, done, |context| command.run(context, params))
+    guarded(draft, given, |context| command.run(context, params))
 }
 
 /// 만든 이가 고치지 못하게 배포한 문서다.
@@ -678,19 +832,23 @@ fn refuse_distributed(document: &Document) -> Result<(), CommandError> {
 /// 초안을 고치는 일 하나를 하고, 패닉과 문서의 틀을 깨는 변화를 오류로 바꾼다.
 fn guarded(
     draft: &mut Draft,
-    original: &Document,
-    done: &[Range<usize>],
+    (original, done, caret): Given<'_>,
     edit: impl FnOnce(&mut Context<'_>) -> Result<Position, CommandError>,
 ) -> Result<Position, CommandError> {
     refuse_distributed(original)?;
     let run = AssertUnwindSafe(|| {
-        let caret = edit(&mut Context { draft, original, done })?;
+        let end = edit(&mut Context {
+            draft,
+            original,
+            done,
+            caret,
+        })?;
         // 구역 설정이 첫 문단을 떠나면 한글이 그 구역의 용지를 잃는다. 원래 그런 문서도 있어서, 명령이 옮겼을 때만 막는다.
         let moved = |(before, after): (&Arc<Section>, &Arc<Section>)| starts_section(before) && !starts_section(after);
         if original.sections.iter().zip(&draft.document.sections).any(moved) {
             return Err(CommandError::Internal("구역 설정이 첫 문단에서 밀려났다".into()));
         }
-        Ok(caret)
+        Ok(end)
     });
     catch_unwind(run).unwrap_or_else(|panic| {
         let reason = panic
@@ -708,7 +866,11 @@ pub(crate) fn changed(draft: &Draft) -> Vec<Address> {
     let mut touched = BTreeSet::new();
     for (index, step) in draft.steps.iter().enumerate() {
         let paths = match step {
-            Step::Text { path, .. } | Step::Join { path, .. } => vec![path.clone()],
+            Step::Text { path, .. } | Step::Join { path, .. } | Step::Format { path } => vec![path.clone()],
+            Step::SplitSection { path } => vec![path.with_body(path.section() + 1, 0)],
+            Step::Insert { path, count } => (0..*count).map(|at| path.with_index(path.index() + at)).collect(),
+            // 칸을 다시 놓은 것은 그 표가 놓인 문단이 바뀐 것으로 말한다.
+            Step::Lists { owner, .. } => vec![owner.path.clone()],
             Step::Split { path, .. } => {
                 vec![path.clone(), path.with_index(path.index() + 1)]
             }
@@ -760,7 +922,7 @@ fn previous_stop(paragraph: &Paragraph, mut at: usize) -> Option<usize> {
 
 fn is_hidden(paragraph: &Paragraph, at: usize) -> bool {
     paragraph.units().get(at) == Some(&OBJECT)
-        && matches!(&paragraph.inlines()[paragraph.inline_index(at)], Inline::Control(control) if !control.kind.is_object())
+        && matches!(&paragraph.inlines()[paragraph.inline_index(at)], Inline::Control(control) if !is_visible(control))
 }
 
 fn next_boundary(units: &[u16], at: usize) -> usize {

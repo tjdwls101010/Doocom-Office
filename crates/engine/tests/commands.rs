@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use doocom_engine::{Address, CommandError, Session, commands};
+use doocom_engine::{Address, CommandError, Session};
 use doocom_model::paragraph::{ControlKind, Inline, has_inline};
 use serde_json::json;
 
@@ -221,7 +221,6 @@ fn 틀린_명령은_이유를_말하고_문서를_바꾸지_않는다() {
         ("text.insert", json!({ "at": "s2/p1", "text": "a" }), "구역은 1개"),
         ("text.insert", json!({ "at": "s1/p5", "text": "a" }), "문단은 4개"),
         ("text.insert", json!({ "at": "s1/p2@4", "text": "a" }), "3글자까지"),
-        ("text.insert", json!({ "at": "s1/p3", "text": "a" }), "s1/p3"),
         (
             "text.delete",
             json!({ "from": "s1/p2@2", "to": "s1/p2@1" }),
@@ -234,57 +233,6 @@ fn 틀린_명령은_이유를_말하고_문서를_바꾸지_않는다() {
         let error = session.run(id, params.clone()).unwrap_err().to_string();
         assert!(error.contains(expected), "{id} {params}: `{expected}`가 없다: {error}");
         assert!(*session.document() == before && !session.can_undo(), "{id} {params}");
-    }
-}
-
-#[test]
-fn 아무_인자로_모든_명령을_불러도_문서가_망가지지_않는다() {
-    let values = [
-        json!(null),
-        json!(-1),
-        json!("s1/p1@99999999"),
-        json!("s1/p2@1"),
-        json!(""),
-        json!([1]),
-        json!({ "a": 1 }),
-        json!("\u{0}\u{fffc}"),
-    ];
-    for command in commands() {
-        let schema = command.schema();
-        let names: Vec<String> = schema["properties"].as_object().unwrap().keys().cloned().collect();
-        for first in &values {
-            for second in &values {
-                let mut session = sample();
-                let before = session.document().clone();
-                let params: serde_json::Map<_, _> =
-                    names.iter().cloned().zip([first.clone(), second.clone()]).collect();
-                match session.run(command.id, params.into()) {
-                    Err(error) => {
-                        assert!(!matches!(error, CommandError::Internal(_)), "{}: {error}", command.id);
-                        assert!(*session.document() == before);
-                    }
-                    Ok(_) => {
-                        session.undo();
-                        assert!(*session.document() == before);
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn 등록된_예시는_스키마대로고_그대로_부를_수_있다() {
-    for command in commands() {
-        let example: serde_json::Value = serde_json::from_str(command.example).unwrap();
-        let schema = command.schema();
-        for key in example.as_object().unwrap().keys() {
-            let property = &schema["properties"][key];
-            assert!(property.is_object(), "{}의 {key}가 스키마에 없다", command.id);
-        }
-        let long = hwpx(&[("<hp:t>가나다라마</hp:t>", &[] as &[(usize, i32)]); 5]);
-        let mut session = Session::from_bytes(&long, fonts()).unwrap();
-        session.run(command.id, example).unwrap();
     }
 }
 

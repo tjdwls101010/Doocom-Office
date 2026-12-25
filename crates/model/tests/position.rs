@@ -1,6 +1,6 @@
 use doocom_model::{
     position::{ParagraphPath, Position},
-    step::{Moved, Side, Step, map_through},
+    step::{ListPlace, Moved, Side, Step, map_through},
 };
 
 fn body(index: usize, offset: usize) -> Position {
@@ -177,4 +177,63 @@ fn 한_번_지워진_자리는_계속_지워진_자리다() {
         Moved::Deleted(body(0, 3))
     );
     assert_eq!(map_through(&steps, &body(0, 6), Side::After), Moved::To(body(0, 3)));
+}
+
+#[test]
+fn 끼운_문단과_나뉜_구역의_자리도_따라간다() {
+    let insert = Step::Insert {
+        path: ParagraphPath::body(0, 2),
+        count: 3,
+    };
+    assert_eq!(moved(insert.clone(), &body(1, 4)), Moved::To(body(1, 4)));
+    assert_eq!(moved(insert.clone(), &body(2, 4)), Moved::To(body(5, 4)));
+    let Moved::To(cell) = moved(insert, &in_cell(4)) else {
+        panic!("칸이 사라졌다")
+    };
+    assert_eq!(cell.path.owner(), Some((body(5, 5), 1)));
+
+    let split = Step::SplitSection {
+        path: ParagraphPath::body(0, 2),
+    };
+    let at = |section, index| Position {
+        path: ParagraphPath::body(section, index),
+        offset: 4,
+    };
+    assert_eq!(moved(split.clone(), &at(0, 1)), Moved::To(at(0, 1)));
+    assert_eq!(moved(split.clone(), &at(0, 3)), Moved::To(at(1, 1)));
+    assert_eq!(moved(split.clone(), &at(1, 0)), Moved::To(at(2, 0)));
+    let Moved::To(cell) = moved(split, &in_cell(4)) else {
+        panic!("칸이 사라졌다")
+    };
+    let owner = Position {
+        path: ParagraphPath::body(1, 0),
+        offset: 5,
+    };
+    assert_eq!(cell.path, ParagraphPath::inside(&owner, 1, 3));
+}
+
+#[test]
+fn 칸을_다시_놓으면_그_안의_자리가_새_칸으로_간다() {
+    let step = |places: Vec<ListPlace>| Step::Lists {
+        owner: body(2, 5),
+        places,
+    };
+    let at = |list, index| {
+        Moved::To(Position {
+            path: ParagraphPath::inside(&body(2, 5), list, index),
+            offset: 4,
+        })
+    };
+    let keep = ListPlace::At { list: 0, after: 0 };
+    // 앞에 줄이 끼어 1번 칸이 4번이 됐다.
+    let moved_on = step(vec![keep, ListPlace::At { list: 4, after: 0 }]);
+    assert_eq!(moved(moved_on.clone(), &in_cell(4)), at(4, 3));
+    assert_eq!(moved(moved_on, &body(2, 6)), Moved::To(body(2, 6)));
+    // 0번 칸과 합쳐져 그 칸의 문단 둘 뒤에 놓였다.
+    let merged = step(vec![keep, ListPlace::At { list: 0, after: 2 }]);
+    assert_eq!(moved(merged, &in_cell(4)), at(0, 5));
+    assert_eq!(
+        moved(step(vec![keep, ListPlace::Gone]), &in_cell(4)),
+        Moved::Deleted(body(2, 5))
+    );
 }

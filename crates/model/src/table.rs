@@ -103,3 +103,79 @@ impl Table {
             .position(|cell| covers(cell.row, cell.row_span, row) && covers(cell.column, cell.column_span, column))
     }
 }
+
+/// 표에서 네모로 이어진 칸들. 줄과 칸은 0부터 세고, `bottom`과 `right`는 들지 않는다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub top: u16,
+    pub left: u16,
+    pub bottom: u16,
+    pub right: u16,
+}
+
+impl Cell {
+    /// 이 칸이 덮는 자리
+    pub fn block(&self) -> Block {
+        Block {
+            top: self.row,
+            left: self.column,
+            bottom: self.row.saturating_add(self.row_span.max(1)),
+            right: self.column.saturating_add(self.column_span.max(1)),
+        }
+    }
+}
+
+impl Block {
+    pub fn covers(&self, other: &Block) -> bool {
+        self.top <= other.top && self.left <= other.left && self.bottom >= other.bottom && self.right >= other.right
+    }
+
+    fn meets(&self, other: &Block) -> bool {
+        self.top < other.bottom && other.top < self.bottom && self.left < other.right && other.left < self.right
+    }
+
+    fn with(&self, other: &Block) -> Block {
+        Block {
+            top: self.top.min(other.top),
+            left: self.left.min(other.left),
+            bottom: self.bottom.max(other.bottom),
+            right: self.right.max(other.right),
+        }
+    }
+}
+
+impl Table {
+    pub fn whole(&self) -> Block {
+        Block {
+            top: 0,
+            left: 0,
+            bottom: self.rows,
+            right: self.columns,
+        }
+    }
+
+    /// 두 칸을 모두 품는 가장 작은 네모. 합친 칸이 걸치면 그 칸을 가르지 않도록 넓힌다. 없는 칸이면 `None`이다.
+    pub fn block_of(&self, a: usize, b: usize) -> Option<Block> {
+        let block = self.cells.get(a)?.block().with(&self.cells.get(b)?.block());
+        Some(self.widened(block))
+    }
+
+    /// 걸친 칸을 모두 품을 때까지 넓힌 네모
+    pub fn widened(&self, mut block: Block) -> Block {
+        loop {
+            let crossing = self.cells.iter().map(Cell::block);
+            let crossing = crossing.filter(|cell| block.meets(cell));
+            let wider = crossing.fold(block, |block, cell| block.with(&cell));
+            if wider == block {
+                return block;
+            }
+            block = wider;
+        }
+    }
+
+    /// 네모에 온전히 든 칸들의 순번
+    pub fn cells_in(&self, block: Block) -> impl Iterator<Item = usize> + '_ {
+        let inside = move |(_, cell): &(usize, &Cell)| block.covers(&cell.block());
+        self.cells.iter().enumerate().filter(inside).map(|(at, _)| at)
+    }
+}

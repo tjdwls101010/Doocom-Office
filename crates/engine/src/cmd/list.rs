@@ -1,0 +1,335 @@
+//! 문단 머리: 글머리표, 문단 번호, 개요
+
+use super::{char::end_of, para::paths};
+use crate::{
+    address::Address,
+    edit::Part,
+    format::{number::NumberShape, value::Within},
+    registry::{Command, CommandError, Context},
+};
+use doocom_model::{
+    position::Position,
+    style::{Bullet, Heading, Numbering, NumberingId, NumberingLevel, ParaHead},
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use std::sync::Arc;
+
+/// 한글이 새 문서에 두는 문단 번호. 개발용 hwpx 362개 가운데 178개의 첫 번호 목록이 이것이다. 뒤의 두 수준에는 글이 없다.
+const LEVELS: [(&str, u8); 10] = [
+    ("^1.", 0),
+    ("^2.", 8),
+    ("^3)", 0),
+    ("^4)", 8),
+    ("(^5)", 0),
+    ("(^6)", 8),
+    ("^7", 1),
+    ("^8", 9),
+    ("", 10),
+    ("", 3),
+];
+
+/// 수준. 1이 가장 높다.
+type Level = Within<1, 10>;
+
+/// 글머리표
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddBullet {
+    /// 첫 문단
+    from: Address,
+    /// 마지막 문단
+    to: Address,
+    /// 글머리표 글자 하나. 적지 않으면 `●`이다.
+    character: Option<char>,
+    /// 적지 않으면 문단마다 지금 수준을 지킨다.
+    level: Option<Level>,
+}
+
+impl Command for AddBullet {
+    const ID: &'static str = "list.bullet";
+    const TITLE: &'static str = "글머리표";
+    const DESCRIPTION: &'static str = "범위에 걸친 문단에 글머리표를 붙인다. 문단 번호나 개요였으면 글머리표로 바뀐다.";
+    const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3", "character": "■"}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let character = self.character.unwrap_or('●');
+        if character.is_control() || character.is_whitespace() {
+            return Err(CommandError::BadParams(
+                "글머리표로 빈칸이나 제어 문자는 쓸 수 없다. 보이는 글자 하나를 적는다".into(),
+            ));
+        }
+        let bullet = Bullet {
+            head: ParaHead {
+                auto_indent: true,
+                ..ParaHead::default()
+            },
+            character,
+            ..Bullet::default()
+        };
+        let bullet = context.draft.with_styles(|styles| styles.intern_bullet(bullet));
+        set_heading(context, &self.from, &self.to, |own| Heading::Bullet {
+            bullet,
+            level: chosen(self.level, own),
+        })
+    }
+}
+
+/// 수준 하나의 번호 모양
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LevelFormat {
+    /// 번호의 글. `^1`은 1수준의 번호가 들어갈 자리다. 2수준의 `^1.^2`는 `1.1`이 된다.
+    format: String,
+    /// 번호의 종류. 적지 않으면 1, 2, 3이다.
+    number: Option<NumberShape>,
+}
+
+/// 문단 번호
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddNumber {
+    /// 첫 문단
+    from: Address,
+    /// 마지막 문단
+    to: Address,
+    /// 적지 않으면 문단마다 지금 수준을 지킨다.
+    level: Option<Level>,
+    /// 새 번호 목록을 시작한다. 적지 않으면 바로 앞 문단에 번호가 있을 때 이어 매기고, 없을 때 새로 시작한다.
+    restart: Option<bool>,
+    /// 새 번호 목록의 첫 번호
+    start: Option<Within<1, 65535>>,
+    /// 새 번호 목록의 번호 모양. 1수준부터 적고, 적지 않은 수준은 한글의 기본 모양이다.
+    #[schemars(length(max = 10))]
+    levels: Option<Vec<LevelFormat>>,
+}
+
+impl Command for AddNumber {
+    const ID: &'static str = "list.number";
+    const TITLE: &'static str = "문단 번호";
+    const DESCRIPTION: &'static str =
+        "범위에 걸친 문단에 번호를 매긴다. `start`나 `levels`를 적으면 새 번호 목록을 시작한다.";
+    const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3", "start": 1, "levels": [{"format": "제^1조"}]}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let levels = self.levels.unwrap_or_default();
+        if levels.len() > LEVELS.len() {
+            return Err(CommandError::BadParams(format!(
+                "`levels`는 {}개까지다. {}개를 적었다",
+                LEVELS.len(),
+                levels.len()
+            )));
+        }
+        let fresh = self.start.is_some() || !levels.is_empty();
+        if self.restart == Some(false) && fresh {
+            return Err(CommandError::BadParams(
+                "앞 번호에 이어 매길 때(`restart`가 false)는 `start`와 `levels`를 적지 않는다".into(),
+            ));
+        }
+        let above = above(context, &self.from)?;
+        let known = above.filter(|_| !fresh && self.restart != Some(true));
+        if known.is_none() && self.restart == Some(false) {
+            return Err(CommandError::Refused(format!(
+                "{}의 앞 문단에 번호가 없어 이어 매길 수 없다. `restart`를 적지 않으면 새로 시작한다",
+                self.from
+            )));
+        }
+        let numbering = known.unwrap_or_else(|| {
+            let mut own = default_numbering();
+            for (level, given) in own.levels.iter_mut().zip(levels) {
+                level.format = doocom_model::paragraph::storable(&given.format);
+                level.head.number_kind = given.number.unwrap_or_default().into();
+            }
+            if let Some(Within(start)) = self.start {
+                own.start = start as u16;
+                own.levels[0].start = start as u32;
+            }
+            if self.restart != Some(true)
+                && let Some(existing) = same_numbering(context, &self.from, &self.to, &own)
+            {
+                return existing;
+            }
+            // 같은 목록을 쓰면 번호를 함께 세므로, 새로 시작할 때는 값이 같아도 새 항목이다.
+            context
+                .draft
+                .with_styles(|styles| NumberingId(styles.numberings.push(own)))
+        });
+        set_heading(context, &self.from, &self.to, |own| Heading::Number {
+            numbering,
+            level: chosen(self.level, own),
+        })
+    }
+}
+
+/// 개요
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddOutline {
+    /// 첫 문단
+    from: Address,
+    /// 마지막 문단
+    to: Address,
+    /// 적지 않으면 문단마다 지금 수준을 지킨다.
+    level: Option<Level>,
+}
+
+impl Command for AddOutline {
+    const ID: &'static str = "list.outline";
+    const TITLE: &'static str = "개요";
+    const DESCRIPTION: &'static str = "범위에 걸친 문단을 개요로 만든다. 번호의 모양은 구역이 정한 개요 번호를 따르고, 정한 것이 없으면 한글의 기본 모양을 쓴다.";
+    const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p2", "level": 1}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let at = set_heading(context, &self.from, &self.to, |own| Heading::Outline {
+            level: chosen(self.level, own),
+        })?;
+        let section = at.path.section();
+        if context.draft.document.sections[section].outline.is_none() {
+            let own = context
+                .draft
+                .with_styles(|styles| styles.intern_numbering(default_numbering()));
+            Arc::make_mut(&mut context.draft.document.sections[section]).outline = Some(own);
+        }
+        Ok(at)
+    }
+}
+
+/// 문단 머리 없애기
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Remove {
+    /// 첫 문단
+    from: Address,
+    /// 마지막 문단
+    to: Address,
+}
+
+impl Command for Remove {
+    const ID: &'static str = "list.remove";
+    const TITLE: &'static str = "번호·글머리표 없애기";
+    const DESCRIPTION: &'static str = "범위에 걸친 문단에서 글머리표, 문단 번호, 개요를 없앤다.";
+    const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3"}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        set_heading(context, &self.from, &self.to, |_| Heading::None)
+    }
+}
+
+/// 수준 바꾸기
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeLevel {
+    /// 첫 문단
+    from: Address,
+    /// 마지막 문단
+    to: Address,
+    /// 수준에 더할 수. 1이면 한 수준 아래로(1. → 가.), -1이면 한 수준 위로 간다.
+    by: Within<-9, 9>,
+}
+
+impl Command for ChangeLevel {
+    const ID: &'static str = "list.level";
+    const TITLE: &'static str = "한 수준 증가·감소";
+    const DESCRIPTION: &'static str =
+        "글머리표, 문단 번호, 개요의 수준을 바꾼다. 문단 머리가 없는 문단은 그대로 두고, 1수준과 10수준에서 멈춘다.";
+    const EXAMPLE: &'static str = r#"{"from": "s1/p2", "to": "s1/p3", "by": 1}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        let moved = |level: u8| (i32::from(level) + self.by.0).clamp(0, 9) as u8;
+        set_heading(context, &self.from, &self.to, |own| match own {
+            Heading::None => Heading::None,
+            Heading::Outline { level } => Heading::Outline { level: moved(level) },
+            Heading::Number { numbering, level } => Heading::Number {
+                numbering,
+                level: moved(level),
+            },
+            Heading::Bullet { bullet, level } => Heading::Bullet {
+                bullet,
+                level: moved(level),
+            },
+        })
+    }
+}
+
+fn set_heading(
+    context: &mut Context<'_>,
+    from: &Address,
+    to: &Address,
+    heading: impl Fn(Heading) -> Heading,
+) -> Result<Position, CommandError> {
+    let parts: Vec<Part> = context.span(from, to, false)?;
+    let changed = context.draft.reshape_paras(&paths(&parts), |own, _| {
+        let mut own = own.clone();
+        own.heading = heading(own.heading);
+        Ok(own)
+    });
+    changed.map_err(CommandError::Internal)?;
+    end_of(&parts)
+}
+
+fn chosen(given: Option<Level>, now: Heading) -> u8 {
+    let now = match now {
+        Heading::None => 0,
+        Heading::Outline { level } | Heading::Number { level, .. } | Heading::Bullet { level, .. } => level,
+    };
+    given.map_or(now, |Within(level)| level as u8 - 1)
+}
+
+pub fn default_numbering() -> Numbering {
+    let level = |(format, number_kind): (&str, u8)| NumberingLevel {
+        head: ParaHead {
+            number_kind,
+            own_width: true,
+            auto_indent: true,
+            ..ParaHead::default()
+        },
+        format: format.to_owned(),
+        start: 1,
+    };
+    Numbering {
+        start: 1,
+        levels: LEVELS.map(level).to_vec(),
+    }
+}
+
+/// 바로 앞 문단의 번호 목록
+fn above(context: &Context<'_>, from: &Address) -> Result<Option<NumberingId>, CommandError> {
+    let first = context.span(from, from, false)?;
+    let above = first.first().and_then(|part| {
+        let index = part.path.index().checked_sub(1)?;
+        let above = context.draft.paragraph(&part.path.with_index(index))?;
+        let shape = context.draft.document.styles.para_shape(above.para_shape)?;
+        match shape.heading {
+            Heading::Number { numbering, .. } => Some(numbering),
+            _ => None,
+        }
+    });
+    Ok(above)
+}
+
+/// 범위의 문단들이 이미 같은 번호 목록을 쓰고 그 모양과 시작 번호가 `wanted`와 같으면 그 번호 목록
+fn same_numbering(context: &Context<'_>, from: &Address, to: &Address, wanted: &Numbering) -> Option<NumberingId> {
+    let parts = context.span(from, to, false).ok()?;
+    let styles = &context.draft.document.styles;
+    let mut ids = parts.iter().map(|part| {
+        let own = context.draft.paragraph(&part.path)?;
+        match styles.para_shape(own.para_shape)?.heading {
+            Heading::Number { numbering, .. } => Some(numbering),
+            _ => None,
+        }
+    });
+    let first = ids.next()??;
+    if !ids.all(|id| id == Some(first)) {
+        return None;
+    }
+    let existing = styles.numberings.get(first.0)?;
+    let same_start = existing.levels.first().map_or(1, |own| own.start.max(1))
+        == wanted.levels.first().map_or(1, |own| own.start.max(1));
+    let same_levels = existing.levels.len() == wanted.levels.len()
+        && existing
+            .levels
+            .iter()
+            .zip(&wanted.levels)
+            .all(|(a, b)| a.format == b.format && a.head.number_kind == b.head.number_kind);
+    (same_start && same_levels).then_some(first)
+}

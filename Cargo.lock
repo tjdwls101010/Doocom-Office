@@ -467,6 +467,7 @@ dependencies = [
 name = "doocom-engine"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "cfb",
  "doocom-fonts",
  "doocom-geom",
@@ -475,6 +476,8 @@ dependencies = [
  "doocom-layout",
  "doocom-model",
  "doocom-paint",
+ "imagesize",
+ "regex",
  "rustix",
  "schemars",
  "serde",
@@ -777,6 +780,12 @@ checksum = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89"
 dependencies = [
  "typenum",
 ]
+
+[[package]]
+name = "imagesize"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09e54e57b4c48b40f7aec75635392b12b3421fa26fe8b4332e63138ed278459c"
 
 [[package]]
 name = "indexmap"

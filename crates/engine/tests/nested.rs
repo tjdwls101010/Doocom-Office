@@ -88,7 +88,7 @@ fn 안쪽_글까지_주소와_함께_차례로_보여_준다() {
         .collect();
     let expected = [
         ("s1/p1", "처음", true),
-        ("s1/p2", "표", false),
+        ("s1/p2", "표", true),
         ("s1/p2/t1/r1c1/p1", "제목", true),
         ("s1/p2/t1/r2c1/p1", "하나", true),
         ("s1/p2/t1/r2c1/p2", "둘", true),

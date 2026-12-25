@@ -1,13 +1,18 @@
 use doocom_model::{document::Document, position::Position};
-use std::time::Duration;
+use std::{collections::VecDeque, time::Duration};
 
 /// 이어서 친 글자를 되돌리기 한 번으로 묶는 시간
 const TYPING_PAUSE: Duration = Duration::from_secs(1);
+
+/// 되돌릴 수 있는 횟수. 넘으면 가장 오래된 것부터 버린다. 문단은 나누어 갖지만 순간마다 문단 목록이 하나씩 있어서, 만 문단 문서의 순간 하나가 약 80KB다.
+const LONGEST: usize = 1000;
 
 /// 되돌아갈 수 있는 한 순간. 문단을 공유하므로 문서를 통째로 들고 있어도 싸다.
 #[derive(Clone, Debug)]
 pub struct Moment {
     pub document: Document,
+    /// 선택의 처음. 커서와 같으면 선택이 없다.
+    pub anchor: Position,
     pub caret: Position,
 }
 
@@ -28,7 +33,7 @@ pub struct Typed {
 
 #[derive(Default)]
 pub struct History {
-    done: Vec<Entry>,
+    done: VecDeque<Entry>,
     undone: Vec<Entry>,
 }
 
@@ -36,7 +41,7 @@ impl History {
     /// `typed`는 글자 입력일 때만 준다. 앞 글자를 친 때부터 이 글자를 치기 시작한 때까지 쉰 시간으로 묶을지 정한다. 커서가 다른 곳으로 가면 `seal`을 불러야 다음 글자와 묶이지 않는다.
     pub fn record(&mut self, before: Moment, after: Moment, typed: Option<Typed>) {
         self.undone.clear();
-        if let (Some(typed), Some(last)) = (typed, self.done.last_mut())
+        if let (Some(typed), Some(last)) = (typed, self.done.back_mut())
             && let Some(then) = last.typed_at
             && typed.started.saturating_sub(then) < TYPING_PAUSE
         {
@@ -44,27 +49,30 @@ impl History {
             last.typed_at = Some(typed.ended);
             return;
         }
-        self.done.push(Entry {
+        self.done.push_back(Entry {
             before,
             after,
             typed_at: typed.map(|typed| typed.ended),
         });
+        if self.done.len() > LONGEST {
+            self.done.pop_front();
+        }
     }
 
     /// 이어서 치면 합칠 기록이 있으면, 거기에 마지막으로 친 때
     pub fn typed_at(&self) -> Option<Duration> {
-        self.done.last()?.typed_at
+        self.done.back()?.typed_at
     }
 
     /// 다음에 치는 글자를 앞의 기록과 묶지 않는다.
     pub fn seal(&mut self) {
-        if let Some(last) = self.done.last_mut() {
+        if let Some(last) = self.done.back_mut() {
             last.typed_at = None;
         }
     }
 
     pub fn undo(&mut self) -> Option<Moment> {
-        let mut entry = self.done.pop()?;
+        let mut entry = self.done.pop_back()?;
         entry.typed_at = None;
         let moment = entry.before.clone();
         self.undone.push(entry);
@@ -76,7 +84,7 @@ impl History {
     pub fn redo(&mut self) -> Option<Moment> {
         let entry = self.undone.pop()?;
         let moment = entry.after.clone();
-        self.done.push(entry);
+        self.done.push_back(entry);
         Some(moment)
     }
 

@@ -72,6 +72,20 @@ impl ParagraphPath {
         path
     }
 
+    /// 같은 곳인데 바깥의 본문 문단만 다른 것
+    pub fn with_body(&self, section: usize, index: usize) -> Self {
+        ParagraphPath {
+            section,
+            body: index,
+            inside: self.inside.clone(),
+        }
+    }
+
+    /// 바깥에 있는 본문 문단이 구역에서 몇 번째인가
+    pub fn body_index(&self) -> usize {
+        self.body
+    }
+
     pub fn same_list(&self, other: &ParagraphPath) -> bool {
         // 마지막 순번만 다르면 같은 목록이다.
         self.inside.len() == other.inside.len() && self.with_index(0) == other.with_index(0)

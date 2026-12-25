@@ -1,6 +1,6 @@
 //! 문서를 바꾸지 않고 들여다본다. CLI의 `inspect`가 내보내는 것을 여기서 만든다.
 
-use crate::{address::Address, edit::is_locked, files::FileFormat, registry::CommandError, session::Session};
+use crate::{address::Address, files::FileFormat, registry::CommandError, session::Session};
 use doocom_model::{
     paragraph::{ControlKind, Inline, LINE_BREAK, Paragraph},
     position::ParagraphPath,
@@ -46,7 +46,7 @@ pub struct TextParagraph {
     pub page: Option<usize>,
     /// 주소의 글자 자리와 맞도록 컨트롤은 U+FFFC 한 글자로, 문단 안의 줄 나눔은 U+2028로 적는다.
     pub text: String,
-    /// 개체가 있어 아직 글을 고칠 수 없으면 `false`다.
+    /// 배포용 문서라 고칠 수 없으면 `false`다.
     pub editable: bool,
 }
 
@@ -55,10 +55,8 @@ impl Session {
         let pages = self.pages().iter().len();
         let mut objects = BTreeMap::new();
         let mut characters = 0;
-        let mut locked = 0;
-        for (path, paragraph) in self.document().every_paragraph() {
+        for (_, paragraph) in self.document().every_paragraph() {
             characters += paragraph.plain_text().chars().count();
-            locked += usize::from(is_locked(&path, paragraph));
             for inline in paragraph.inlines() {
                 if let Inline::Control(control) = inline
                     && let Some(name) = object_name(control.kind)
@@ -66,12 +64,6 @@ impl Session {
                     *objects.entry(name).or_default() += 1;
                 }
             }
-        }
-        let mut warnings = vec![];
-        if locked > 0 {
-            warnings.push(format!(
-                "표나 그림 같은 개체가 있는 본문 문단 {locked}개는 아직 배치를 계산하지 못한다. 쪽수가 실제와 다를 수 있고, 그 문단의 글은 고칠 수 없다. 그 표의 칸과 글상자 안의 글은 고칠 수 있다"
-            ));
         }
         Summary {
             format: match self.format() {
@@ -94,7 +86,7 @@ impl Session {
                 .count(),
             characters,
             objects,
-            warnings,
+            warnings: vec![],
         }
     }
 
@@ -109,7 +101,7 @@ impl Session {
             address
                 .resolve(self.document())
                 .map_err(|reason| CommandError::BadAddress {
-                    address: address.clone(),
+                    address: address.to_string(),
                     reason,
                 })
         });
@@ -133,7 +125,7 @@ impl Session {
                 page: starts.get(&path).copied(),
                 at: Address::of(self.document(), &path),
                 text: addressable_text(paragraph),
-                editable: !distributed && !is_locked(&path, paragraph),
+                editable: !distributed,
             })
             .collect();
         Ok(TextPart {
