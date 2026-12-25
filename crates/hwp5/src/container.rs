@@ -25,6 +25,10 @@ const SIGNATURE: &[u8] = b"HWP Document File";
 const COMPRESSED: u32 = 1;
 const PASSWORD: u32 = 1 << 1;
 const DISTRIBUTION: u32 = 1 << 2;
+/// 변경 추적 문서. 켜져 있으면 한글은 `REVIEW`에 둔 본문을 읽고 `/BodyText`를 보지 않는다.
+const TRACKED: u32 = 1 << 14;
+/// 배포용 문서의 진짜 본문이나, 변경 추적 문서의 지운 글까지 든 본문이 있는 곳
+const REVIEW: &str = "/ViewText";
 /// 파일 인식 정보에서 암호 방식의 번호가 있는 자리와, 지원하는 번호(한글 7.0부터)
 const METHOD_AT: usize = 44;
 const METHOD: u32 = 4;
@@ -82,6 +86,8 @@ pub struct Container {
     /// 파일 인식 정보의 길이
     pub header_size: usize,
     compressed: bool,
+    /// 지운 글까지 든 본문을 `REVIEW`에 따로 둔 변경 추적 문서인가
+    is_tracked: bool,
     pub protection: Protection,
     /// 암호 문서의 열쇠와, 스트림 뒤에 붙어 있던 표시
     key: Option<Key>,
@@ -103,7 +109,7 @@ fn is_open(name: &str) -> bool {
 /// 새 내용으로 바꾸거나 새로 만들 스트림
 #[derive(Debug)]
 pub struct Changed {
-    name: String,
+    pub name: String,
     content: Vec<u8>,
     /// 압축한 내용 뒤에 CRC32와 길이를 붙인다.
     checksum: bool,
@@ -144,6 +150,7 @@ impl Container {
             header_size: header.len(),
             bytes: bytes.to_vec(),
             compressed: flags & COMPRESSED != 0,
+            is_tracked: flags & (TRACKED | DISTRIBUTION) == TRACKED,
             protection: Protection::None,
             key: None,
             mark: None,
@@ -190,9 +197,14 @@ impl Container {
     /// 구역 스트림이 있는 곳. 배포용 문서는 진짜 본문을 따로 숨겨 두고 이 자리에는 안내 글을 둔다.
     pub fn section_folder(&self) -> &'static str {
         match self.protection {
-            Protection::Distribution { .. } => "/ViewText",
+            Protection::Distribution { .. } => REVIEW,
             _ => "/BodyText",
         }
+    }
+
+    /// 변경 추적 문서가 따로 둔, 지운 글까지 든 본문
+    pub fn is_review(&self, name: &str) -> bool {
+        self.is_tracked && name.strip_prefix(REVIEW).is_some_and(|rest| rest.starts_with('/'))
     }
 
     /// 암호를 푼 스트림
@@ -330,6 +342,15 @@ impl Container {
         let mut file = CompoundFile::open(Cursor::new(bytes)).map_err(unwritable)?;
         for name in removed {
             file.remove_stream(name).map_err(unwritable)?;
+        }
+        if removed.iter().any(|name| self.is_review(name)) {
+            file.remove_storage(REVIEW).map_err(unwritable)?;
+            let mut header = vec![];
+            let mut own = file.open_stream(FILE_HEADER).map_err(unwritable)?;
+            own.read_to_end(&mut header).map_err(unwritable)?;
+            let flags = u32_at(&header, 36).unwrap_or(0) & !TRACKED;
+            header[36..40].copy_from_slice(&flags.to_le_bytes());
+            put(&mut file, FILE_HEADER, &header)?;
         }
         for Changed {
             name,

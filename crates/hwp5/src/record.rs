@@ -20,6 +20,7 @@ pub const PARA_LINE_SEG: u16 = 69;
 pub const PARA_RANGE_TAG: u16 = 70;
 pub const CTRL_HEADER: u16 = 71;
 pub const LIST_HEADER: u16 = 72;
+pub const MEMO_SHAPE: u16 = 92;
 pub const TRACK_CHANGE: u16 = 96;
 pub const TRACK_CHANGE_AUTHOR: u16 = 97;
 /// 양식 개체의 내용

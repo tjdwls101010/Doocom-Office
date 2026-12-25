@@ -45,6 +45,7 @@ const RANGE_NAME: &str = "영역 표시";
 const UNKNOWN_RANGE_NAME: &str = "뜻을 모르는 영역 표시";
 const TAIL_NAME: &str = "구역 끝의 목록";
 const MEMO_NAME: &str = "메모";
+const REVIEW_NAME: &str = "변경 추적에서 지운 글의 기록";
 const ORPHAN_NAME: &str = "필드가 없는 메모";
 /// 내용이 아니라 형식의 뼈대이거나 모델에 담기는 스트림. 미리보기는 본문에서 만들어진다.
 const FRAMEWORK: [&str; 5] = ["/FileHeader", DOC_INFO, PREVIEW, "/PrvImage", INFORMATION];
@@ -128,16 +129,24 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
     let (resources, binaries) = resources(info.binaries, &container.names, &mut tokens);
     let resources = Arc::new(resources);
     let mut inventory = Inventory::default();
+    let mut has_review = false;
     for name in &container.names {
         let own = format!("스트림 {name}");
         if binaries.values().any(|(known, _)| known == name) {
             inventory.add(save::RESOURCE);
             inventory.add_framework(own);
+        } else if container.is_review(name) {
+            // 구역마다 하나씩이지만 쓰는 사람에게는 하나다.
+            inventory.add_framework(own);
+            has_review = true;
         } else if names.contains(name) || FRAMEWORK.contains(&&name[..]) || container.is_empty_stream(name) {
             inventory.add_framework(own);
         } else {
             inventory.add(own);
         }
+    }
+    if has_review {
+        inventory.add(REVIEW_NAME);
     }
     let mut source = Source {
         container,
@@ -524,9 +533,22 @@ fn write_over(
     let sources = source.sections.iter().filter(|(_, own)| !own.tail.is_empty());
     let retold = sources.filter(|(token, own)| retold.contains(token) || !kept.contains(token) || moved_memos(own));
     let retold = retold.count();
-    let removed: Vec<String> = (tokens.len()..source.order.len())
+    let mut removed: Vec<String> = (tokens.len()..source.order.len())
         .map(|index| format!("{folder}/Section{index}"))
         .collect();
+    // 본문을 고치면 변경 추적 문서가 따로 둔 본문은 옛것이 된다. 남겨 두면 한글이 그것을 읽어 고친 글이 보이지 않는다.
+    // 성진: 거기에만 있는 지운 글을 잃는다. 변경 추적을 고치는 기능을 넣을 때 그 본문을 읽고 함께 고친다.
+    let is_body_changed = !removed.is_empty() || changed.iter().any(|own| own.name.starts_with(folder));
+    let review = source
+        .container
+        .names
+        .iter()
+        .filter(|name| source.container.is_review(name));
+    let review: Vec<String> = review.filter(|_| is_body_changed).cloned().collect();
+    if !review.is_empty() {
+        report.lost.push(REVIEW_NAME.into());
+    }
+    removed.extend(review);
 
     let gone = source.inlines.iter().filter(|(token, _)| !alive.contains(token));
     let gone: Vec<_> = gone.map(|(_, inline)| inline).collect();
@@ -566,6 +588,7 @@ fn write_over(
             (RANGE_NAME.into(), broken_ranges),
             (TAIL_NAME.into(), retold),
             (MEMO_NAME.into(), memos.gone + memos.unplaced),
+            (REVIEW_NAME.into(), 1),
         ]);
         explained.extend(
             gone.iter()

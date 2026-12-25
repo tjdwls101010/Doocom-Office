@@ -491,6 +491,10 @@ fn 변경_추적의_기록과_만든_이를_적는다() {
     );
     let counts = tagged(&info, 17)[0];
     assert_eq!(counts[64..72], words(&[3, 1]));
+    // 한글이 적은 아홉 문서가 모두 만든 이, 기록, 금칙 글자(94) 차례다. 표들의 끝(30, 31) 뒤에 두면 한컴 뷰어가 손상된 파일이라고 한다.
+    let mut order: Vec<u32> = info.iter().map(|own| own.0).filter(|tag| *tag > 26).collect();
+    order.dedup();
+    assert_eq!(order[..4], [AUTHOR, CHANGE, 94, 30]);
     let tags: Vec<u8> = tagged(&body(&file), RANGES)[0]
         .chunks(12)
         .flat_map(|own| &own[8..])

@@ -12,7 +12,7 @@ mod rules;
 use crate::corpus::{Entry, Format, List, Protection, Set, in_parallel, read_checked};
 use anyhow::{Result, bail};
 use clap::Args;
-use doocom_engine::{Address, Password, Session};
+use doocom_engine::{Address, Password, SaveError, Session};
 use doocom_fonts::Fonts;
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -129,6 +129,8 @@ pub fn run(args: RoundtripArgs) -> Result<()> {
 const MODEL_ONLY: &str = "모델만으로 다시 쓰니";
 const CHANGED: &str = "값을 바꾸니";
 const LOCKED: &str = "corpus/password.toml";
+/// 변경 추적 문서를 고치면 따로 둔 옛 본문을 빼고 이렇게 알린다. 남기면 한글이 그것을 읽어 고친 글이 보이지 않는다.
+const REVIEW: &str = "변경 추적에서 지운 글의 기록";
 
 /// 한글이 암호를 걸어 저장한 문서. 정답 PDF가 없어 채점용 목록에는 없다.
 #[derive(Deserialize)]
@@ -356,7 +358,10 @@ fn check_addresses(mut session: Session, rules: &mut Rules) -> Result<(), String
         .map_err(|error| failed(error.to_string()))?;
     let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
     let file = folder.path().join("고친 문서");
-    let report = session.save_as(&file, false, false);
+    let report = match session.save_as(&file, false, false) {
+        Err(SaveError::WouldLose(lost)) if lost == [REVIEW] => session.save_as(&file, false, true),
+        other => other,
+    };
     report.map_err(|error| failed(error.to_string()))?;
     let saved = std::fs::read(&file).map_err(|error| failed(error.to_string()))?;
     rules.split("안쪽 문단에 글을 넣으니", &saved)
@@ -503,7 +508,7 @@ fn check_changed_values<S>(
 ) -> Result<(), String> {
     let settled = stored_as_settled(&document, &opened.stored_layout);
     let (saved, report) = (codec.write)(&document, &settled, opened)?;
-    if !report.lost.is_empty() {
+    if report.lost.iter().any(|own| own != REVIEW) {
         return Err(format!("{CHANGED} 잃었다고 한다: {:?}", report.lost));
     }
     rules.saved(CHANGED, &saved)?;
@@ -618,7 +623,11 @@ fn check_converted<S>(
 
 /// 두 hwp에서 서로 다른 레코드의 수. 스트림이나 레코드의 수부터 다르면 오류다.
 fn changed_records(before: &[u8], after: &[u8]) -> Result<usize, String> {
-    let (before, after) = (streams(before)?, streams(after)?);
+    let is_same = before == after;
+    let (mut before, after) = (streams(before)?, streams(after)?);
+    if !is_same {
+        before = without_review(before);
+    }
     if !before.keys().eq(after.keys()) {
         return Err("스트림의 목록이 다르다".into());
     }
@@ -751,7 +760,7 @@ fn check_nested_edit<S>(
         touch_only(own.ok_or("고칠 문단이 없다")?);
         let settled = stored_as_settled(&document, &opened.stored_layout);
         let (saved, report) = (codec.write)(&document, &settled, opened)?;
-        if !report.lost.is_empty() {
+        if report.lost.iter().any(|own| own != REVIEW) {
             return Err(format!("안쪽 문단을 고쳤는데 잃었다고 한다: {:?}", report.lost));
         }
         rules.saved("안쪽 문단 하나를 고치니", &saved)?;
@@ -806,7 +815,7 @@ fn one_xml_paragraph(before: &[u8], after: &[u8]) -> Result<(), String> {
 }
 
 fn one_record_paragraph(before: &[u8], after: &[u8]) -> Result<(), String> {
-    let (before, after) = (streams(before)?, streams(after)?);
+    let (before, after) = (without_review(streams(before)?), streams(after)?);
     let changed: Vec<_> = before
         .iter()
         // 미리보기 글은 본문을 따라 바뀐다.
@@ -863,7 +872,7 @@ fn check_one_edit<S>(codec: &Codec<S>, bytes: &[u8], opened: &Opened<S>, rules: 
     let settled = stored_as_settled(&document, &opened.stored_layout);
     let (saved, _) = (codec.write)(&document, &settled, opened)?;
     rules.saved("문단 하나를 고치니", &saved)?;
-    let (before, after) = (streams(bytes)?, streams(&saved)?);
+    let (before, after) = (without_review(streams(bytes)?), streams(&saved)?);
     if !before.keys().eq(after.keys()) {
         return Err("문단 하나를 고쳤는데 스트림의 목록이 다르다".into());
     }
@@ -894,6 +903,17 @@ fn same_streams(before: &[u8], after: &[u8]) -> Result<(), String> {
         Some((name, _)) => Err(format!("{name}의 내용이 다르다")),
         None => Ok(()),
     }
+}
+
+/// 변경 추적 문서를 고치면 남아야 하는 스트림들. 따로 둔 옛 본문과, 그것이 있다는 표시(파일 머리의 14번 비트)가 빠진다.
+fn without_review(mut own: BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
+    if let Some(flags) = own.get_mut("/FileHeader").and_then(|header| header.get_mut(37))
+        && *flags & 0x40 != 0
+    {
+        *flags &= !0x40;
+        own.retain(|name, _| !name.starts_with("/ViewText/"));
+    }
+    own
 }
 
 /// hwp 파일의 모든 스트림을 압축을 푼 내용으로. 시험하는 crate의 읽기를 쓰지 않는다.
