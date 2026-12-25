@@ -28,9 +28,15 @@ use doocom_model::{
     style::{self, CharShapeId, Heading, ParaShape, Styles, Wrap},
     table::{Table, TextDirection},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 const ONE_CHARACTER: style::Measure = style::Measure::Characters(100);
+
+/// 저장된 자리가 본문 높이의 몇 배를 넘으면 쪽을 나누지 않은 구역으로 보는가
+const UNPAGED: i32 = 2;
 
 /// 입력기가 조합하고 있어 아직 문서에 들어가지 않은 글자
 #[derive(Clone, Debug)]
@@ -47,6 +53,10 @@ pub struct Layouter {
     opened: HashMap<SourceToken, OpenedParagraph>,
     /// 연 순간의 모든 문단. 저장된 줄이 없던 것도 든다.
     pub(crate) untouched: HashMap<SourceToken, Arc<Paragraph>>,
+    /// 저장된 줄이 있지만 한글이 조판한 것이 아니라 쓰지 않는 문단. 구역을 고치면 모두 새로 적어야 다시 열 때도 같은 줄이 된다.
+    pub(crate) foreign: HashSet<SourceToken>,
+    /// 연 순간에 구역마다 있던 문단의 수
+    counts: HashMap<SourceToken, usize>,
     /// 연 순간에 고정된 개체가 놓인 쪽. 구역마다다.
     pins: HashMap<usize, Vec<Pin>>,
     /// 연 순간에 글자 수로 적은 길이 한 글자(`Measure::Characters(100)`)의 길이
@@ -129,6 +139,8 @@ impl Layouter {
             measure: Measure::new(fonts),
             opened: HashMap::new(),
             untouched: HashMap::new(),
+            foreign: HashSet::new(),
+            counts: HashMap::new(),
             pins: HashMap::new(),
             character: stored.opened.styles.length(ONE_CHARACTER),
             broken: HashMap::new(),
@@ -197,6 +209,21 @@ impl Layouter {
     fn flow(&mut self, document: &Document, index: usize, stored: Option<&StoredLines>) -> (Vec<Item>, Sheet) {
         let section = &document.sections[index];
         let field = field(section);
+        let nothing = StoredLines::new();
+        if stored.is_some() {
+            let count = section.source.map(|token| (token, section.paragraphs.len()));
+            self.counts.extend(count);
+        }
+        let foreign = stored.filter(|stored| is_foreign(section, &document.styles, &field, stored));
+        if let Some(stored) = foreign {
+            let mut left: Vec<&Arc<Paragraph>> = section.paragraphs.iter().collect();
+            while let Some(paragraph) = left.pop() {
+                self.foreign
+                    .extend(paragraph.source.filter(|token| stored.contains_key(token)));
+                let lists = paragraph.controls().flat_map(|(_, control)| &control.lists);
+                left.extend(lists.flat_map(|list| &list.paragraphs));
+            }
+        }
         let around = Around {
             styles: &document.styles,
             field: &field,
@@ -204,9 +231,16 @@ impl Layouter {
             page_column: field.width,
             wrap: Wrap::Break,
             body: true,
-            stored,
+            stored: if foreign.is_some() { Some(&nothing) } else { stored },
         };
         let mut items = self.items(&section.paragraphs, &around);
+        // 미주는 본문의 마지막 단에 이어지므로 그 너비로 나눈다.
+        let column = items.last().map_or(around.column, |item| item.column);
+        let around = Around {
+            column,
+            page_column: column,
+            ..around
+        };
         self.endnotes(document, index, &around, &mut items);
         let mut flow = Flow::new(&mut self.measure, &document.styles, field, &items);
         flow.followed = index + 1 < document.sections.len();
@@ -293,6 +327,16 @@ impl Layouter {
                 }
             }
         }
+    }
+
+    /// 연 뒤에 고친 구역인가
+    pub(crate) fn is_edited(&self, section: &Section) -> bool {
+        let same = |paragraph: &Arc<Paragraph>| {
+            let own = paragraph.source.and_then(|token| self.untouched.get(&token));
+            own.is_some_and(|own| Arc::ptr_eq(own, paragraph))
+        };
+        let count = section.source.and_then(|token| self.counts.get(&token));
+        count != Some(&section.paragraphs.len()) || !section.paragraphs.iter().all(same)
     }
 
     /// 저장된 줄이 있던 문단을 번호의 폭이 바뀌어서 다시 나눴는가. 너비와 개체가 그대로인데 우리가 나눴으면 까닭은 번호뿐이다.
@@ -383,7 +427,7 @@ impl Layouter {
                 let object = self.object(control, around);
                 if object.frame.as_character {
                     inlines.push((offset, object.outer_height()));
-                    footnotes.extend(object.remarks(offset, None).into_iter().map(|remark| (offset, remark)));
+                    footnotes.extend(object.remarks(offset).into_iter().map(|remark| (offset, remark)));
                 }
                 objects.push((offset, object));
             }
@@ -598,18 +642,16 @@ impl Layouter {
             self.remember(around.styles, &items, &learned, lines.iter(), &cuts);
         }
         let mut remarks = vec![];
-        for (at, placed) in lines.iter().enumerate() {
+        for placed in &lines {
             let own = items[placed.item].footnotes.iter();
             let own = own.filter(|(offset, _)| {
                 (placed.first || *offset >= placed.line.start) && (placed.last || *offset < placed.end)
             });
-            remarks.extend(own.map(|(_, remark)| (at, placed.item, remark.clone())));
+            remarks.extend(own.map(|(_, remark)| (placed.item, remark.clone())));
         }
         for hung in objects.iter().filter(|hung| !hung.object.frame.as_character) {
-            // 떠 있는 개체의 각주는 그 문단의 첫 줄과 함께 간다.
-            let at = lines.iter().position(|placed| placed.item == hung.item).unwrap_or(0);
-            let own = hung.object.remarks(hung.offset, None).into_iter();
-            remarks.extend(own.map(|remark| (at, hung.item, remark)));
+            let own = hung.object.remarks(hung.offset).into_iter();
+            remarks.extend(own.map(|remark| (hung.item, remark)));
         }
         let bottoms = lines.iter().map(|placed| placed.line.top + placed.line.height);
         let hung = objects.iter().filter(|hung| hung.object.fills_cell());
@@ -757,6 +799,45 @@ fn counts_characters(paragraph: &Paragraph, styles: &Styles) -> bool {
     lengths.any(|length| matches!(length, style::Measure::Characters(_)))
 }
 
+/// 규칙 "한글이 조판하지 않은 구역": 쪽을 나누지 않고 자리를 이어 적었거나 줄의 너비가 대부분 본문의 너비와 다르면 다른 프로그램이 적은 줄이다. 한글은 줄까지 새로 나눈다.
+fn is_foreign(section: &Section, styles: &Styles, field: &Field, stored: &StoredLines) -> bool {
+    let own = section.paragraphs.iter();
+    let own = own.filter_map(|own| Some((own, stored.get(&own.source?)?)));
+    let deepest = own
+        .clone()
+        .flat_map(|(_, lines)| lines.iter())
+        .map(|line| line.top)
+        .max();
+    if deepest.is_some_and(|top| top.0 > field.height.0.saturating_mul(UNPAGED)) {
+        return true;
+    }
+    // 단이 여럿이면 줄의 너비는 단의 것이다.
+    let mut controls = section.paragraphs.iter().flat_map(|own| own.controls());
+    if controls.any(|(_, control)| matches!(&control.setting, Some(Setting::Columns(own)) if own.count > 1)) {
+        return false;
+    }
+    let (mut whole, mut other) = (0, 0);
+    for (paragraph, lines) in own {
+        // 개체의 옆이면 줄이 좁다.
+        let framed = paragraph.controls().any(|(_, control)| control.frame.is_some());
+        let (Some(line), Some(shape)) = (lines.first(), styles.para_shape(paragraph.para_shape)) else {
+            continue;
+        };
+        if framed || line.left != styles.length(shape.margin_left) {
+            continue;
+        }
+        let right = line.left + line.width + styles.length(shape.margin_right);
+        // 줄의 너비는 격자로 내린 것이라 조금 좁다.
+        if (field.width - right).0.abs() <= 8 {
+            whole += 1;
+        } else {
+            other += 1;
+        }
+    }
+    // 문단 한둘로는 그림 옆처럼 좁아진 까닭이 따로 있는지 알 수 없다.
+    other > whole.max(2)
+}
+
 /// 조합 중인 글자를 넣은 문서
 fn with_composing(document: &Document, composing: &Composing) -> Option<Document> {
     let mut document = document.clone();
@@ -779,6 +860,7 @@ pub(crate) fn field(section: &Section) -> Field {
         paper_top: body.top,
         endless: false,
         hide_empty_lines: setup.hide_empty_lines,
+        column_gap: setup.column_gap,
         footnotes: setup.footnotes,
     }
 }

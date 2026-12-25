@@ -2,7 +2,7 @@
 
 use crate::{
     object::{Margins, Object},
-    table::{Fragment, Piece},
+    table::{Fragment, Piece, Slice},
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{columns::Columns, paragraph::Paragraph, position::ParagraphPath, stored_layout::Line, style::Wrap};
@@ -88,6 +88,8 @@ impl Known {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Shift {
     pub down: HwpUnit,
+    /// 단의 맨 앞에 놓인 줄이라 `down`이 단의 위 끝에서 잰 것이다.
+    pub opens: bool,
     pub turn: Turn,
     /// 단을 바꾼 것이 줄뿐이고, 거기 달린 개체는 앞 단에 남는다.
     pub apart: bool,
@@ -204,8 +206,8 @@ pub(crate) struct Block {
     pub width: HwpUnit,
     /// 저장된 줄에서 쪽이 바뀐 자리. 그 뒤에 오는 줄의 순번이다.
     pub cuts: Vec<usize>,
-    /// 달린 각주와, 그것이 달린 줄(`lines`의 순번)과 문단
-    pub remarks: Vec<(usize, usize, Remark)>,
+    /// 달린 각주와 그것이 달린 문단
+    pub remarks: Vec<(usize, Remark)>,
     /// 표가 나뉠 때 갈라지지 않는 것들. 위에서부터다.
     pub pieces: Vec<(Piece, Part)>,
 }
@@ -215,8 +217,8 @@ pub(crate) struct Block {
 pub(crate) enum Part {
     Line(usize),
     Object(usize),
-    /// 안에 든 표에서 위아래가 이만큼인 조각. 품은 칸이 쪽에서 나뉘면 안의 표도 나뉜다.
-    Slice(usize, std::ops::Range<HwpUnit>),
+    /// 안에 든 표의 조각. 품은 칸이 쪽에서 나뉘면 안의 표도 나뉜다.
+    Slice(usize, Slice),
 }
 
 impl Block {
@@ -231,6 +233,8 @@ impl Block {
                 top: placed.line.top,
                 bottom: placed.line.top + placed.line.height,
                 lead,
+                tail: HwpUnit::ZERO,
+                hangs: HwpUnit::ZERO,
             };
             (piece, Part::Line(index))
         });
@@ -240,12 +244,15 @@ impl Block {
             let object = &hung.object;
             let top = (hung.top - object.body_top()).max(HwpUnit::ZERO);
             let bottom = top + object.outer_height();
+            let hangs = object.frame.margin.bottom;
             let slices = object.slices();
             if slices.len() < 2 {
                 let piece = Piece {
                     top,
                     bottom,
                     lead: HwpUnit::ZERO,
+                    tail: HwpUnit::ZERO,
+                    hangs,
                 };
                 out.push((piece, Part::Object(index)));
                 continue;
@@ -259,10 +266,12 @@ impl Block {
                     lead: if at == 0 {
                         HwpUnit::ZERO
                     } else {
-                        object.frame.margin.top
+                        object.frame.margin.top + own.lead
                     },
+                    tail: own.tail,
+                    hangs: own.hangs + if at == last { hangs } else { HwpUnit::ZERO },
                 };
-                out.push((piece, Part::Slice(index, own.top..own.bottom)));
+                out.push((piece, Part::Slice(index, own)));
             }
         }
         // 줄은 순번의 차례를 지킨다. 겹치거나 나란히 놓인 줄도 앞의 것부터 떼어 내야 나뉜 칸의 글이 이어진다.
@@ -276,7 +285,7 @@ impl Block {
                 keyed.push((piece.top, (piece, part)));
             }
         }
-        keyed.sort_by_key(|(key, (_, part))| (*key, matches!(part, Part::Line(_))));
+        keyed.sort_by_key(|(key, (_, part))| (*key, !matches!(part, Part::Line(_))));
         self.pieces = keyed.into_iter().map(|(_, own)| own).collect();
     }
 

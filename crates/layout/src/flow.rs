@@ -3,7 +3,7 @@
 //! 한글이 저장한 줄의 자리가 있으면, 연 순간에 같은 규칙으로 놓아 보며 "우리 예측과 저장값의 차이"를 줄마다 적어 둔다(배우기). 다시 놓을 때는 예측에 그 차이를 더한다. 그래서 고치지 않은 문서는 저장된 배치 그대로이고, 고치면 고친 만큼만 움직인다.
 
 use crate::{
-    content::{Column, Hung, Item, Known, Note, Placed, Remark, Sheet, Shift, Turn},
+    content::{Column, Hung, Item, Known, Note, Placed, Sheet, Shift, Turn},
     line_break::Shaper,
     measure::Measure,
     object::{Margins, Object, Span, Zone, below, openings},
@@ -20,10 +20,7 @@ use doocom_model::{
     stored_layout::Line,
     style::Styles,
 };
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 /// 다시 놓으며 쪽이 바뀌는 것을 되풀이해 맞추는 한도
 const TURNS: usize = 8;
@@ -50,6 +47,8 @@ pub(crate) struct Field {
     pub endless: bool,
     /// 쪽의 맨 위에 오는 빈 줄을 감춘다.
     pub hide_empty_lines: bool,
+    /// 한 쪽에 있는 단 묶음 사이의 간격
+    pub column_gap: HwpUnit,
     pub footnotes: NoteShape,
 }
 
@@ -65,6 +64,7 @@ impl Field {
             paper_top: HwpUnit::ZERO,
             endless: true,
             hide_empty_lines: false,
+            column_gap: HwpUnit::ZERO,
             footnotes: NoteShape::FOOTNOTE,
         }
     }
@@ -91,8 +91,8 @@ struct Cursor {
     low: HwpUnit,
     zones: Vec<Zone>,
     notes: Vec<HwpUnit>,
-    /// 각주가 넘쳐 더 놓을 자리가 없다.
-    full: bool,
+    /// 각주가 넘쳤으면, 그때 본문이 찬 자리. 그 밑에는 아무것도 더 놓지 않는다.
+    full: Option<HwpUnit>,
     /// 다음 단의 맨 위로 넘긴 개체
     waiting: Vec<Waiting>,
     /// 다음 단으로 넘긴 각주
@@ -107,6 +107,8 @@ struct Cursor {
     turned_from: Option<Last>,
     /// 저장된 자리에 더해야 이 단의 자리가 되는 값. 저장된 자리를 믿지 않고 다시 놓은 줄부터 0이 아니다.
     base: HwpUnit,
+    /// 줄 정보가 없는 문단을 지났다. 쪽 나누기가 있을 때까지 뒤의 저장된 자리를 쓰지 않는다.
+    unmoored: bool,
 }
 
 /// 놓은 줄
@@ -136,8 +138,6 @@ struct Waiting {
     continued: bool,
     /// 첫 조각을 놓은 단
     began: usize,
-    /// 앞 조각들에 든 각주
-    remarks: Vec<Remark>,
 }
 
 /// 개체가 달린 줄
@@ -156,6 +156,8 @@ struct Fixed {
     object: Arc<Object>,
     margins: Margins,
     column: usize,
+    /// 제 문단은 뒤의 쪽에 있다.
+    stays: bool,
 }
 
 /// 문단에 달린 고정된 개체와 그것이 놓인 쪽
@@ -165,6 +167,7 @@ pub(crate) struct Pin {
     offset: usize,
     page: usize,
     column: usize,
+    stays: bool,
 }
 
 pub(crate) struct Flow<'a> {
@@ -217,6 +220,7 @@ impl<'a> Flow<'a> {
                 object: object.clone(),
                 margins: own.rules.margins,
                 column: pin.column,
+                stays: pin.stays,
             });
         }
     }
@@ -231,58 +235,158 @@ impl<'a> Flow<'a> {
                 offset: own.offset,
                 page,
                 column: own.column,
+                stays: own.stays,
             })
         })
         .collect()
     }
 
     /// 처음부터 끝까지 놓는다.
+    ///
+    /// 규칙 "고정된 개체의 쪽": 쪽이나 종이에 자리를 정한 개체는 제 문단이 처음 놓이는 쪽의 것이고 그 쪽의 글을 민다. 제 문단까지 다음 쪽으로 밀려나도 따라가지 않는다.
     pub fn run(&mut self) -> Sheet {
         let places = |fixed: &HashMap<usize, Vec<Fixed>>| {
             let own = fixed.iter();
-            let own = own.flat_map(|(page, own)| own.iter().map(move |f| (f.item, f.offset, *page, f.column)));
+            let own = own.flat_map(|(page, own)| own.iter().map(move |f| (f.item, f.offset, *page, f.column, f.stays)));
             let mut own: Vec<_> = own.collect();
             own.sort_unstable();
             own
         };
-        // 앞의 글을 밀면 제 문단까지 다른 쪽으로 밀려나는 개체. 앞의 글은 밀지 않게 해야 되풀이가 끝난다.
-        let mut loose: HashSet<(usize, usize)> = HashSet::new();
-        let mut before = places(&self.fixed);
-        for _ in 1..TURNS {
+        // 처음에 아는 쪽은 고치기 전의 것이라, 달라졌어도 저에게 밀린 것인지 알 수 없다.
+        let guessed = !self.fixed.is_empty();
+        for turn in 1..TURNS {
             let sheet = self.run_once();
             if self.field.endless {
                 return sheet;
             }
-            let mut fixed: HashMap<usize, Vec<Fixed>> = HashMap::new();
-            for column in &sheet.columns {
-                let own = column.objects.iter();
-                let own = own.filter(|hung| hung.object.is_fixed() && hung.object.pushes_text());
-                let own = own.map(|hung| Fixed {
+            let mut found = self.found(&sheet);
+            let (before, after) = (places(&self.fixed), places(&found));
+            if before == after {
+                return sheet;
+            }
+            // 달라진 것 가운데 가장 앞의 개체는 저에게 밀린 것이다. 그 앞에서는 달라진 것이 없다.
+            let was = before.iter().find(|own| !after.contains(own));
+            let new = after.iter().find(|own| !before.contains(own));
+            let along = |own: &(usize, usize, usize, usize, bool)| {
+                let mut objects = self.items[own.0].objects.iter();
+                objects.any(|(offset, object)| *offset == own.1 && goes_along(object))
+            };
+            if let (Some(was), Some(new)) = (was, new)
+                && (was.0, was.1) == (new.0, new.1)
+                && new.2 > was.2
+                && !(guessed && turn == 1)
+                // 저장된 줄이 있으면 어느 쪽의 것인지는 `stands_above`가 안다.
+                && !matches!(self.items[was.0].known, Known::Stored)
+                && !along(new)
+                && let Some(own) = found.get_mut(&new.2)
+                && let Some(at) = own.iter().position(|own| (own.item, own.offset) == (was.0, was.1))
+            {
+                let own = own.remove(at);
+                found.entry(was.2).or_default().push(Fixed {
+                    column: was.3,
+                    stays: true,
+                    ..own
+                });
+            }
+            self.fixed = found;
+        }
+        self.run_once()
+    }
+
+    /// 놓인 결과에서, 글을 미는 고정된 개체가 놓인 쪽
+    fn found(&self, sheet: &Sheet) -> HashMap<usize, Vec<Fixed>> {
+        let mut found: HashMap<usize, Vec<Fixed>> = HashMap::new();
+        for column in &sheet.columns {
+            let own = column.objects.iter();
+            for hung in own.filter(|hung| hung.object.is_fixed() && hung.object.pushes_text()) {
+                let above = self.stands_above(sheet, column, hung);
+                // 앞 쪽에 남긴 개체도 제 문단이 바로 다음 쪽에 있을 때만 그대로 둔다. 고쳐서 문단이 멀어졌으면 문단의 쪽에서 다시 정한다.
+                let of_paragraph = self.is_kept(column.page, hung).then(|| {
+                    let mut lines = sheet
+                        .columns
+                        .iter()
+                        .filter(|column| column.lines.iter().any(|own| own.item == hung.item));
+                    lines.next().map_or(column.page, |column| column.page)
+                });
+                let (page, stays) = match of_paragraph {
+                    Some(page) if page == column.page + 1 => (column.page, true),
+                    Some(page) => (page, false),
+                    None if above => (column.page - 1, true),
+                    None => (column.page, false),
+                };
+                found.entry(page).or_default().push(Fixed {
                     item: hung.item,
                     offset: hung.offset,
                     object: hung.object.clone(),
                     margins: self.items[hung.item].rules.margins,
-                    column: self.index_of(column, &sheet),
+                    column: self.index_of(column, sheet),
+                    stays,
                 });
-                let own: Vec<Fixed> = own.collect();
-                if !own.is_empty() {
-                    fixed.entry(column.page).or_default().extend(own);
-                }
             }
-            let found = places(&fixed);
-            let moved = before.iter().filter(|own| !found.contains(own));
-            loose.extend(moved.map(|(item, offset, ..)| (*item, *offset)));
-            for own in fixed.values_mut() {
-                own.retain(|own| !loose.contains(&(own.item, own.offset)));
-            }
-            let found = places(&fixed);
-            if found == before {
-                return sheet;
-            }
-            before = found;
-            self.fixed = fixed;
         }
-        self.run_once()
+        found
+    }
+
+    /// 저장된 줄로 보아 이 개체가 앞 쪽의 것인가. 앞 쪽의 줄이 이 개체의 아래 끝에 정확히 닿아 있거나, 이 쪽의 첫 줄이 앞 쪽에 들어가지 못한 까닭이 이 개체뿐이면 그렇다.
+    fn stands_above(&self, sheet: &Sheet, column: &Column, hung: &Hung) -> bool {
+        let stored = |item: usize| matches!(self.items[item].known, Known::Stored);
+        if !stored(hung.item) || goes_along(&hung.object) {
+            return false;
+        }
+        let before = |placed: &Placed| {
+            if placed.first {
+                self.items[placed.item].rules.before
+            } else {
+                HwpUnit::ZERO
+            }
+        };
+        let previous = sheet.columns.iter().filter(|own| own.page + 1 == column.page);
+        let zone_on = |own: &Column, object: &Object| {
+            let top = object.top(&self.field, HwpUnit::ZERO, own.top);
+            let span = Span {
+                left: own.left,
+                right: own.left + own.width,
+            };
+            self.zone(object, top, span, Margins::default(), (hung.item, hung.offset))
+        };
+        previous.into_iter().any(|own| {
+            let zone = zone_on(own, &hung.object);
+            let mut end = HwpUnit::ZERO;
+            let touches = own.lines.iter().any(|placed| {
+                let apart = end + before(placed) < placed.line.top;
+                end = placed.line.top + placed.line.text_height + placed.line.spacing;
+                // 놓은 자리는 이 개체를 앞 쪽에 있다고 보고 민 것일 수 있어, 파일에 적힌 자리로 본다.
+                let mut written = self.items[placed.item].lines.iter();
+                let written = written.any(|own| own.start == placed.line.start && own.top == zone.bottom);
+                stored(placed.item) && apart && written
+            });
+            if touches {
+                let mut others = own.objects.iter().filter(|other| other.object.is_fixed());
+                return !others.any(|other| zone_on(own, &other.object).bottom == zone.bottom);
+            }
+            let Some(next) = column.lines.first().filter(|next| stored(next.item)) else {
+                return false;
+            };
+            let rules = self.items[next.item].rules;
+            let turns_itself = next.first && (rules.starts_page || rules.starts_column);
+            let heights: Vec<HwpUnit> = own.notes.iter().map(|note| note.height).collect();
+            let limit = self.field.height - own.top - self.notes_height(&heights);
+            let fits = |top: HwpUnit| top + next.line.height.min(next.line.text_height) <= limit;
+            let top = end + before(next);
+            let span = Span {
+                left: own.left,
+                right: own.left + own.width,
+            };
+            let pushed = below([&zone].into_iter(), span, top, next.line.height);
+            !turns_itself && fits(top) && !fits(pushed)
+        })
+    }
+
+    /// 제 문단과 떨어뜨려 `page`에 남긴 개체인가
+    fn is_kept(&self, page: usize, hung: &Hung) -> bool {
+        let own = self.fixed.get(&page).into_iter().flatten();
+        own.into_iter()
+            .any(|own| own.stays && (own.item, own.offset) == (hung.item, hung.offset))
     }
 
     /// 한 단 묶음 안에서 몇 번째 단인가
@@ -312,7 +416,7 @@ impl<'a> Flow<'a> {
             low: HwpUnit::ZERO,
             zones: vec![],
             notes: vec![],
-            full: false,
+            full: None,
             waiting: vec![],
             notes_left: vec![],
             setting,
@@ -321,6 +425,7 @@ impl<'a> Flow<'a> {
             last: None,
             turned_from: None,
             base: HwpUnit::ZERO,
+            unmoored: false,
         };
         // 첫 단은 첫 문단의 단 설정을 읽고 연다.
         if let Some(first) = self.items.first().and_then(|item| item.columns.last()) {
@@ -373,16 +478,20 @@ impl<'a> Flow<'a> {
         cursor.placed = 0;
         cursor.carried = !(cursor.waiting.is_empty() && cursor.notes_left.is_empty());
         cursor.hidden = 0;
-        cursor.full = false;
+        cursor.full = None;
         cursor.turned_from = cursor.last.take().or(cursor.turned_from);
         cursor.base = HwpUnit::ZERO;
         cursor.zones.clear();
-        let mut top = HwpUnit::ZERO;
+        let (mut top, mut used) = (HwpUnit::ZERO, HwpUnit::ZERO);
+        let mut notes = std::mem::take(&mut cursor.notes_left);
         for waiting in std::mem::take(&mut cursor.waiting) {
-            top = self.hang_waiting(cursor, waiting, top, sheet.as_deref_mut());
+            let filled;
+            (top, filled) = self.hang_waiting(cursor, waiting, top, &mut notes, sheet.as_deref_mut());
+            used = used.max(filled);
         }
-        for note in std::mem::take(&mut cursor.notes_left) {
-            self.add_note(cursor, note, HwpUnit::ZERO, sheet.as_deref_mut());
+        // 규칙 "표 안의 각주": 표가 시작한 쪽에서 조각의 밑에 남은 자리만큼 모두 놓고, 넘친 것은 다음 쪽에서 먼저 온다.
+        for note in notes {
+            self.add_note(cursor, note, used, sheet.as_deref_mut());
         }
         let fixed = self.fixed.get(&cursor.page).into_iter().flatten();
         let fixed = fixed.filter(|own| {
@@ -392,16 +501,36 @@ impl<'a> Flow<'a> {
             );
             of_paper || own.column == cursor.column
         });
-        let zones = fixed.map(|own| {
+        for own in fixed {
             let top = own.object.top(&self.field, HwpUnit::ZERO, cursor.top);
-            self.zone(&own.object, top, span, own.margins, (own.item, own.offset))
-        });
-        cursor.zones.extend(zones);
+            let zone = self.zone(&own.object, top, span, own.margins, (own.item, own.offset));
+            let hung = Hung {
+                item: own.item,
+                offset: own.offset,
+                left: zone.span.left + own.object.frame.margin.left,
+                top: top + own.object.body_top(),
+                object: own.object.clone(),
+                fragment: None,
+                continued: false,
+                goes_on: false,
+            };
+            cursor.zones.push(zone);
+            // 제 문단이 다음 쪽에 있는 개체는 여기서 놓는다. 한 쪽의 단마다 막지만 한 번만 놓는다.
+            if own.stays
+                && let Some(sheet) = sheet.as_deref_mut()
+            {
+                let mut placed = sheet.columns.iter().flat_map(|column| &column.objects);
+                let again = placed.any(|other| (other.item, other.offset) == (own.item, own.offset));
+                if !again && let Some(column) = sheet.columns.last_mut() {
+                    column.objects.push(hung);
+                }
+            }
+        }
     }
 
     /// 다음 단으로 간다. `page`면 다음 쪽의 첫 단이다.
     fn turn(&mut self, cursor: &mut Cursor, page: bool, sheet: Option<&mut Sheet>) {
-        cursor.low = cursor.low.max(cursor.top + cursor.y);
+        cursor.low = cursor.low.max(cursor.top + self.filled(cursor));
         let across = self.field.footnotes.place == doocom_model::section_setup::NotePlace::AcrossColumns;
         if page || cursor.column + 1 >= usize::from(cursor.setting.count) {
             cursor.page += 1;
@@ -418,9 +547,9 @@ impl<'a> Flow<'a> {
         self.open(cursor, sheet);
     }
 
-    /// 규칙 "단 묶음": 한 쪽에서 단 설정이 바뀌면 앞 단들의 가장 아래에서 새 단들이 시작한다.
+    /// 규칙 "단 묶음": 한 쪽에서 단 설정이 바뀌면 앞 단들의 가장 아래에서 구역이 정한 간격만큼 내려와 새 단들이 시작한다.
     fn new_block(&mut self, cursor: &mut Cursor, setting: &Arc<Columns>, sheet: Option<&mut Sheet>) {
-        cursor.top = cursor.low.max(cursor.top + cursor.y);
+        cursor.top = cursor.low.max(cursor.top + self.filled(cursor)) + self.field.column_gap;
         cursor.low = cursor.top;
         cursor.block += 1;
         cursor.column = 0;
@@ -429,10 +558,23 @@ impl<'a> Flow<'a> {
         cursor.placed = 1;
     }
 
+    /// 단에서 글과 줄을 따라다니는 자리 차지 개체가 찬 아래 끝. 마지막 줄의 줄 간격은 세지 않는다.
+    fn filled(&self, cursor: &Cursor) -> HwpUnit {
+        let spacing = cursor
+            .last
+            .map_or(HwpUnit::ZERO, |last| last.line.spacing.max(HwpUnit::ZERO));
+        let fixed = |zone: &Zone| {
+            let mut objects = self.items[zone.owner.0].objects.iter();
+            objects.any(|(offset, object)| *offset == zone.owner.1 && object.is_fixed())
+        };
+        let zones = cursor.zones.iter().filter(|zone| zone.whole && !fixed(zone));
+        zones.map(|zone| zone.bottom).fold(cursor.y - spacing, HwpUnit::max)
+    }
+
     /// 단에 글이 들어갈 수 있는 아래쪽 끝
     fn limit(&self, cursor: &Cursor) -> HwpUnit {
-        if cursor.full {
-            return HwpUnit(-1);
+        if let Some(full) = cursor.full {
+            return full;
         }
         cursor
             .cap
@@ -460,8 +602,9 @@ impl<'a> Flow<'a> {
         heights.push(HwpUnit::ZERO);
         let room = self.field.height - cursor.top - y - self.notes_height(&heights);
         // 비어 있는 단에도 들어가지 않는 줄은 그대로 놓는다. 아니면 끝없이 넘어간다.
-        let least = usize::from(cursor.placed == 0 && cursor.notes.is_empty() && !cursor.full);
-        let fits = if cursor.full {
+        let empty = cursor.placed == 0 && cursor.notes.is_empty() && y <= HwpUnit::ZERO;
+        let least = usize::from(empty && cursor.full.is_none());
+        let fits = if cursor.full.is_some() {
             0
         } else {
             rows.iter().take_while(|row| row.1 - first <= room).count().max(least)
@@ -479,7 +622,7 @@ impl<'a> Flow<'a> {
             }
         }
         if split < note.lines.end {
-            cursor.full = true;
+            cursor.full.get_or_insert(y);
             cursor.notes_left.push(Note {
                 lines: split..note.lines.end,
                 ..note
@@ -504,27 +647,26 @@ impl<'a> Flow<'a> {
         cursor: &Cursor,
         breaker: &mut Breaker,
         object: &Object,
-        offset: usize,
         top: HwpUnit,
         at_top: bool,
-    ) -> Option<(Fragment, Vec<Remark>)> {
+    ) -> Option<Fragment> {
         let room = self.limit(cursor) - top - object.around();
         // 떼어 내지 못하면 다음 단에서 처음부터 다시 한다.
         let mut trial = breaker.clone();
         let fragment = trial.next(room, at_top)?;
         *breaker = trial;
-        let remarks = object.remarks(offset, Some(&fragment));
-        Some((fragment, remarks))
+        Some(fragment)
     }
 
-    /// 앞 단에서 넘어온 개체를 `top`에 놓고, 그다음에 올 수 있는 자리를 낸다.
+    /// 앞 단에서 넘어온 개체를 `top`에 놓고, 그다음에 올 수 있는 자리와 실제로 찬 자리를 낸다. 안의 각주는 `notes`에 더한다.
     fn hang_waiting(
         &mut self,
         cursor: &mut Cursor,
         mut waiting: Waiting,
         top: HwpUnit,
-        mut sheet: Option<&mut Sheet>,
-    ) -> HwpUnit {
+        notes: &mut Vec<Note>,
+        sheet: Option<&mut Sheet>,
+    ) -> (HwpUnit, HwpUnit) {
         let span = self.column(cursor);
         let object = waiting.object.clone();
         // 규칙 "나뉜 표의 캡션": 위의 캡션은 첫 조각에만, 아래의 캡션은 마지막 조각에만 있다. 이어진 조각은 위의 캡션이 있던 자리부터 쓴다.
@@ -532,12 +674,20 @@ impl<'a> Flow<'a> {
         let top = if waiting.continued { top - above } else { top };
         let mut zone = self.zone(&object, top, span, waiting.margins, (waiting.item, waiting.offset));
         let mut fragment = None;
-        let mut remarks = object.remarks(waiting.offset, None);
+        // 조각이 실제로 찬 아래 끝. 이어지는 조각의 구간은 단의 끝까지 막는다.
+        let mut used = zone.bottom;
+        // 규칙 "넘긴 표의 시작": 넘긴 표는 단의 맨 위에서만 나뉘기 시작한다. 앞 표의 나머지 밑에 통째로 들어가지 않으면 한 단 더 미루고, 이 단은 글로 채운다.
+        let whole = !self.field.endless && zone.bottom <= self.limit(cursor);
+        if waiting.breaker.is_some() && !waiting.continued && top > HwpUnit::ZERO && !whole {
+            cursor.waiting.push(waiting);
+            return (top, top);
+        }
         if let Some(breaker) = &mut waiting.breaker {
-            match self.cut(cursor, breaker, &object, waiting.offset, top, top <= HwpUnit::ZERO) {
-                Some((own, notes)) => {
+            match self.cut(cursor, breaker, &object, top, top <= HwpUnit::ZERO) {
+                Some(own) => {
                     zone.bottom = top + own.height + object.around();
-                    (fragment, remarks) = (Some(own), notes);
+                    used = top + own.height + object.around_part(breaker.finished());
+                    fragment = Some(own);
                     if !breaker.finished() {
                         zone.bottom = zone.bottom.max(self.limit(cursor));
                     }
@@ -546,13 +696,13 @@ impl<'a> Flow<'a> {
                 None => {
                     let used = if waiting.continued { top + above } else { top };
                     cursor.waiting.push(waiting);
-                    return used;
+                    return (used, used);
                 }
             }
         }
         let filled = zone.bottom;
         let goes_on = waiting.breaker.as_ref().is_some_and(|breaker| !breaker.finished());
-        if let Some(column) = sheet.as_deref_mut().and_then(|sheet| sheet.columns.last_mut()) {
+        if let Some(column) = sheet.and_then(|sheet| sheet.columns.last_mut()) {
             column.objects.push(Hung {
                 item: waiting.item,
                 offset: waiting.offset,
@@ -568,17 +718,15 @@ impl<'a> Flow<'a> {
         if pushes {
             cursor.zones.push(zone);
         }
-        // 규칙 "표 안의 각주": 표가 끝나는 쪽에 모아 놓는다.
-        waiting.remarks.extend(remarks);
+        if !waiting.continued {
+            let remarks = object.remarks(waiting.offset).into_iter();
+            notes.extend(remarks.map(|remark| Note::whole(waiting.item, remark)));
+        }
         if goes_on {
             waiting.continued = true;
             cursor.waiting.push(waiting);
-        } else {
-            for remark in waiting.remarks {
-                self.add_note(cursor, Note::whole(waiting.item, remark), filled, sheet.as_deref_mut());
-            }
         }
-        if pushes { filled } else { top.max(HwpUnit::ZERO) }
+        (if pushes { filled } else { top.max(HwpUnit::ZERO) }, used)
     }
 
     /// 문단 하나를 놓는다. 놓기 전에 단 설정과 쪽 나누기를 따른다.
@@ -604,8 +752,9 @@ impl<'a> Flow<'a> {
                     }
                 }
             }
-            // 넘친 표의 나머지가 다음 쪽에 놓이면 그 쪽도 지나야 한다.
-            while begun(cursor) && (item.rules.starts_page || item.rules.starts_column && !fresh) {
+            // 넘친 표의 나머지가 다음 쪽에 놓이면 그 쪽도 지나야 한다. 단 나누기는 그렇지 않다. 표가 넘어온 단이 이미 새 단이다.
+            let breaks = item.rules.starts_column && !item.rules.starts_page && !fresh;
+            while begun(cursor) && item.rules.starts_page || cursor.placed > 0 && breaks {
                 self.turn(cursor, item.rules.starts_page, Some(sheet));
             }
             if !item.columns.is_empty() || cursor.capped != Some((cursor.page, cursor.block)) {
@@ -616,6 +765,7 @@ impl<'a> Flow<'a> {
                 }
             }
         }
+        cursor.unmoored &= !item.rules.starts_page;
         cursor.y += item.gap;
         let shifts = self.place(cursor, index, Some(sheet));
         self.learned.push(shifts.into());
@@ -632,6 +782,13 @@ impl<'a> Flow<'a> {
             return None;
         }
         let height = self.field.height - cursor.top;
+        // 첫 줄은 언제나 첫 단에 들어가야 한다.
+        let first = &self.items[index];
+        let line = first
+            .lines
+            .first()
+            .map_or(HwpUnit::ZERO, |line| line.height.min(line.text_height));
+        let least = first.rules.before + line;
         let mut fits = |cap: Option<HwpUnit>| {
             let mut trial = cursor.clone();
             trial.cap = cap;
@@ -643,7 +800,7 @@ impl<'a> Flow<'a> {
         if !fits(None) {
             return None;
         }
-        let (mut low, mut high) = (0, height.0);
+        let (mut low, mut high) = (least.0 - 1, height.0);
         while high - low > 4 {
             let middle = low + (high - low) / 2;
             if fits(Some(HwpUnit(middle))) {
@@ -684,7 +841,7 @@ impl<'a> Flow<'a> {
     fn place(&mut self, cursor: &mut Cursor, index: usize, mut sheet: Option<&mut Sheet>) -> Vec<Shift> {
         let item = &self.items[index];
         if cursor.placed > 0 && !self.field.endless && (item.rules.keep_lines || item.rules.keep_with_next) {
-            let stored_first = match (&item.known, sheet.is_some()) {
+            let stored_first = match (&item.known, sheet.is_some() && !cursor.unmoored) {
                 (Known::Stored, true) => Some(self.stored_turn(cursor, item, 0).is_some()),
                 (known, _) => match known.at(0).map(|shift| shift.turn) {
                     Some(Turn::Stays(_)) => Some(false),
@@ -731,25 +888,40 @@ impl<'a> Flow<'a> {
         turns.then_some(line.top)
     }
 
+    /// 문단의 저장된 자리가 앞 문단에 이어 놓은 자리나 다음 단의 맨 위와 같은가
+    fn is_moored(&self, cursor: &Cursor, item: &Item) -> bool {
+        let Some(line) = item.lines.first() else {
+            return false;
+        };
+        let natural = cursor.y + item.rules.before;
+        let natural = below(cursor.zones.iter(), self.column(cursor), natural, line.height);
+        let fits = self.field.endless || natural + line.height.min(line.text_height) <= self.limit(cursor);
+        line.top == if fits { natural } else { item.rules.before }
+    }
+
     /// 문단의 줄과 거기 달린 개체를 놓는다. 첫 줄이 놓인 단과 줄마다의 차이를 낸다.
     fn place_lines(&mut self, cursor: &mut Cursor, index: usize, mut sheet: Option<&mut Sheet>) -> (usize, Vec<Shift>) {
         let items = self.items;
         let item = &items[index];
         let rules = item.rules;
         // 미주의 줄은 저장된 것을 쓰되 자리는 규칙으로 정한다. 미주의 간격만 바꾸고 다시 조판하지 않은 문서가 있다.
-        let learning = matches!(item.known, Known::Stored) && sheet.is_some() && item.path.is_none();
+        // 규칙 "줄 정보가 없는 문단의 뒤": 글이 바뀌어 줄 정보가 지워진 문단이 있으면 한글은 거기서부터 다시 조판한다. 그 뒤의 자리는 글이 바뀌기 전의 것이다. 이어 놓은 자리와 같으면 바뀐 뒤의 것이다.
+        cursor.unmoored |= matches!(item.known, Known::Ours(_));
+        if cursor.unmoored && matches!(item.known, Known::Stored) {
+            cursor.unmoored = !self.is_moored(cursor, item);
+        }
+        let learning =
+            matches!(item.known, Known::Stored) && sheet.is_some() && item.path.is_none() && !cursor.unmoored;
         let mut lines: Vec<Line> = item.lines.to_vec();
         let mut shifts = vec![Shift::default(); lines.len()];
         let mut shaper = None;
         // 글자처럼 취급한 개체는 줄과 함께 놓인다.
         let pushing = item.objects.iter().filter(|(_, object)| !object.frame.as_character);
         let pushing: Vec<(usize, Arc<Object>)> = pushing.cloned().collect();
-        let floats = pushing.iter().filter(|(_, object)| object.pushes_text());
-        let restless = floats.clone().count() > 1
-            || floats
-                .clone()
-                .any(|(_, object)| object.frame.allow_overlap && object.frame.keep_in_page);
-        // 글이 없는 문단의 줄은 제 개체에 밀리지 않고 제자리에 남는다.
+        let mut floats = pushing.iter().filter(|(_, object)| object.pushes_text());
+        let restless =
+            pushing.len() > 1 || floats.any(|(_, object)| object.frame.allow_overlap && object.frame.keep_in_page);
+        // 글이 없는 문단의 줄은 달린 개체가 하나면 거기 밀리지 않고 제자리에 남는다. 글의 앞이나 뒤에 놓인 것도 센다.
         let stays = rules.blank && !rules.yields && !restless;
 
         let mut y = cursor.y + rules.before;
@@ -819,15 +991,12 @@ impl<'a> Flow<'a> {
             let room = self.limit(cursor);
             let fits_here = || self.field.endless || below(cursor.zones.iter(), column, y, line.height) + fit <= room;
             // 쪽의 아래에 붙은 제 개체와 겹치는 줄은 이 쪽에 들어가지 않는다.
-            let over = first
-                && cursor.placed > 0
+            let over = cursor.placed > 0
                 && !self.field.endless
                 && mine.iter().any(|(offset, object)| {
-                    let fixed = object.is_fixed() && object.frame.keep_in_page;
                     let owner = (index, *offset);
                     let top = object.top(&self.field, HwpUnit::ZERO, cursor.top);
-                    fixed
-                        && object.frame.vertical.align == Align::End
+                    goes_along(object)
                         && y + line.text_height + line.spacing
                             > self.zone(object, top, column, rules.margins, owner).top
                 });
@@ -854,14 +1023,14 @@ impl<'a> Flow<'a> {
             let next = lines.get(group.end).map(|next| next.top);
             let next = next.or_else(|| items.get(index + 1)?.lines.first().map(|next| next.top));
             let goes_on = raw + fit > bottom && next.is_some_and(|next| next > line.top);
-            // 규칙 "쪽 끝의 빈 문단": 쪽을 넘친 빈 문단들은 같은 자리에 겹쳐 적힌 채 그 쪽에 남고, 다음 글이 새 쪽에서 시작한다. 구역이 그대로 끝나도 그렇다. 다만 본문의 아래 끝을 지나서 시작하는 문단이 문서의 마지막이면 새 쪽을 만든다.
+            // 규칙 "쪽 끝의 빈 문단": 쪽을 넘친 빈 문단들은 같은 자리에 겹쳐 적힌 채 그 쪽에 남고, 다음 글이 새 쪽에서 시작한다. 구역이 그대로 끝나도 그렇다. 다만 "빈 줄 감추기"가 꺼져 있고, 본문의 아래 끝을 지나서 시작하는 문단이 문서의 마지막이면 새 쪽을 만든다.
             let place = |item: &Item| first_top(item) - item.rules.before;
-            let spills = |item: &Item| item.rules.blank && item.objects.is_empty() && place(item) == place(item);
+            let spills = |other: &Item| other.rules.blank && other.objects.is_empty() && place(other) == place(item);
             let ends_blank = !self.field.endless && spills(item) && raw + fit > bottom && {
                 let mut rest = items[index + 1..].iter().skip_while(|next| spills(next));
                 match rest.next() {
-                    Some(next) => first_top(next) == HwpUnit::ZERO,
-                    None => self.followed || raw < bottom,
+                    Some(next) => place(next) == HwpUnit::ZERO,
+                    None => self.followed || raw < bottom || self.field.hide_empty_lines,
                 }
             };
             // 다음 글이 쪽의 맨 위로 돌아가면 이 줄은 쪽 끝에서 넘친 채 앞 쪽에 남은 것이다. 그 사이의 빈 문단도 그렇다.
@@ -877,12 +1046,15 @@ impl<'a> Flow<'a> {
                 let Some(next) = rest.next() else {
                     return ends_blank;
                 };
-                next.lines.first().is_some_and(|next| next.top == HwpUnit::ZERO)
+                !next.lines.is_empty() && place(next) == HwpUnit::ZERO
             };
-            let beyond = raw >= bottom && !returns();
-            // 각주 위까지 찬 표가 다음 단으로 이어지면, 그 한도 밑에 적힌 줄은 표를 따라가 나머지의 밑에 놓인 것이다.
-            let after_rest = !cursor.waiting.is_empty() && raw >= room;
-            let undivided = learning && !self.field.endless && (beyond || goes_on || after_rest);
+            // 글이나 글자처럼 든 표가 있는 줄은 쪽 끝에서 넘친 채 남지 않는다.
+            let beyond = raw >= bottom && !(rules.blank && item.inlines.is_empty() && returns());
+            // 앞 문단의 표가 다음 단으로 이어지고 있다. 이 단에 들어가지 않는 줄은 제 개체까지 데리고 그 나머지를 따라간다.
+            let goes_past = cursor.waiting.iter().any(|own| own.continued && own.item != index);
+            // 앞 문단의 표가 다음 단으로 이어지면, 이 단에 들어가지 않는 줄은 표를 따라가 나머지의 밑에 놓인 것이다. 적힌 자리가 이 단의 자리처럼 보여도 그렇다.
+            let after_rest = goes_past && !fits_here();
+            let undivided = learning && !self.field.endless && ((beyond || goes_on) && !ends_blank || after_rest);
             // 다시 놓은 앞줄보다 위에 적혔는데 새 쪽은 아니다.
             let behind = learning
                 && stored.is_none()
@@ -935,7 +1107,7 @@ impl<'a> Flow<'a> {
                 if turns >= TURNS_A_LINE {
                     return (false, false);
                 }
-                let follow = if learning && cursor.last.is_some() {
+                let follow = if learning && (cursor.last.is_some() || ends_blank && cursor.waiting.is_empty()) {
                     stored.is_some() || (undivided || collides || unfilled || behind) && ours && turned != Some(at)
                 } else {
                     match known.map(|known| known.turn) {
@@ -946,18 +1118,21 @@ impl<'a> Flow<'a> {
                                 && cursor.last.is_some_and(|last| last.line.top == HwpUnit::ZERO);
                             cursor.placed > 0 && !(zeros && !ours)
                         }
+                        // 연 때 넘치고도 남아 있던 줄이라도, 표가 다음 단으로 이어지게 됐으면 표를 따라간다.
                         Some(Turn::Stays(until)) => {
-                            ours && top + known.map_or(HwpUnit::ZERO, |known| known.down) > until
+                            ours && (goes_past || top + known.map_or(HwpUnit::ZERO, |known| known.down) > until)
                         }
                         _ => ours,
                     }
                 };
                 (ours, follow)
             };
-            let hides = self.field.hide_empty_lines && rules.empty;
+            // 앞 문단의 표가 다음 단으로 이어지면 빈 줄도 표를 따라간다.
+            let hides = self.field.hide_empty_lines && rules.empty && !goes_past;
 
-            let stays_apart = apart && stored.is_some() || known.is_some_and(|known| known.apart);
+            let stays_apart = apart && stored.is_some() || known.is_some_and(|known| known.apart) && !goes_past;
             if !mine.is_empty()
+                && !self.field.endless
                 && !hides
                 && !rules.widow_orphan
                 && !stays_apart
@@ -965,7 +1140,12 @@ impl<'a> Flow<'a> {
             {
                 let top = below(cursor.zones.iter(), column, y, line.height);
                 let (ours, follow) = decide(self, cursor, top, collides);
-                let over = over && matches!(item.known, Known::Ours(_));
+                // 연 문서에서 겹친 채 남아 있던 줄은 그 자리까지는 그대로 둔다.
+                let over = over
+                    && match known.map(|known| known.turn) {
+                        Some(Turn::Stays(until)) => y > until,
+                        _ => !learning,
+                    };
                 if follow || over {
                     shifts[at].turn = if ours || over { Turn::Here } else { Turn::Forced };
                     own_turn = stored.is_none().then_some(at);
@@ -1087,7 +1267,14 @@ impl<'a> Flow<'a> {
                 cursor.waiting.retain(|waiting| {
                     waiting.item != index || !retract(waiting.offset) || waiting.continued && waiting.began != serial
                 });
+                // 데려가는 개체의 각주도 여기 두지 않는다.
+                let leaves = |note: &Note| {
+                    let inside = note.remark.route.first();
+                    note.item == index && inside.is_some_and(|(offset, ..)| retract(*offset))
+                };
+                cursor.notes_left.retain(|note| !leaves(note));
                 if let Some(own) = sheet.as_deref_mut().and_then(|sheet| sheet.columns.last_mut()) {
+                    own.notes.retain(|note| !leaves(note));
                     own.objects
                         .retain(|own| own.item != index || own.continued || !retract(own.offset));
                     own.lines.retain(|own| own.item != index || own.line.start < from);
@@ -1112,13 +1299,15 @@ impl<'a> Flow<'a> {
                 at = back;
                 y = if back == 0 { rules.before } else { HwpUnit::ZERO };
                 continue;
-            } else if ours {
+            } else if ours || over && learning {
                 shifts[at].turn = Turn::Stays(if learning { line.top + cursor.base } else { top });
             }
 
-            // 앞 문단의 개체가 막은 곳에 적혔는데 우리 규칙으로는 이 단에 들어간다. 적힌 자리를 믿지 않는다. 제 개체와 겹치면 틀린 것은 우리가 놓은 개체의 자리다.
+            // 앞 문단의 개체가 막은 곳에 적혔는데 우리 규칙으로는 이 단에 들어간다. 적힌 자리를 믿지 않는다. 제 개체와 겹치면 틀린 것은 우리가 놓은 개체의 자리다. 제 개체를 거느리고 제자리에 남는 빈 줄도 그렇다.
             let others = cursor.zones.iter().filter(|zone| zone.owner.0 != index);
-            let misplaced = collides && !stays && below(others, column, raw, line.height) > raw;
+            let misplaced = collides
+                && (!stays || self.field.endless && mine.is_empty())
+                && below(others, column, raw, line.height) > raw;
             if undivided || misplaced || behind || carried || unfilled && !only_fixed {
                 cursor.base = top - line.top;
             }
@@ -1130,14 +1319,18 @@ impl<'a> Flow<'a> {
                     false => stored,
                 };
                 shifts[at].down = stored - top;
+                shifts[at].opens = cursor.last.is_none();
+                // 적힌 자리를 믿지 않고 다시 놓았으면 그 자리까지가 남아 있던 자리다.
+                if let Turn::Stays(until) = &mut shifts[at].turn {
+                    *until = (*until).max(stored);
+                }
                 stored
             } else {
-                // 새 단의 위 끝에서 잰 차이다. 앞줄 밑에 놓이게 됐으면 뜻이 없다.
-                let known = known.filter(|known| !known.turn.turns() || cursor.last.is_none());
+                // 새 단의 위 끝에서 잰 차이는 앞줄 밑에 놓이게 됐으면 뜻이 없고, 앞줄에서 잰 차이는 단의 맨 앞에 오면 뜻이 없다.
+                let known = known.filter(|known| known.opens == cursor.last.is_none());
                 let down = known.map_or(HwpUnit::ZERO, |known| known.down);
-                // 이 단에 들어가는 줄을 본문의 아래 끝 너머로 밀지 않는다. 쪽 끝에 넘친 채 남은 빈 문단이 아니면, 거기 적은 것은 다시 열 때 나누지 않은 자리로 읽힌다.
-                let beyond =
-                    !self.field.endless && top + fit <= self.limit(cursor) && top + down >= bottom && !returns();
+                // 이 단에 들어가는 줄을 본문의 아래 끝 너머로 밀지 않는다. 거기 적으면 다시 열 때 나누지 않은 자리로 읽힌다.
+                let beyond = !self.field.endless && top + fit <= self.limit(cursor) && top + down >= bottom;
                 let down = if beyond { HwpUnit::ZERO } else { down };
                 // 앞의 넘친 빈 문단이 아직 제자리에 있으면 이 빈 문단도 거기 겹쳐 둔다.
                 let above = cursor
@@ -1148,8 +1341,9 @@ impl<'a> Flow<'a> {
                     false => self.readable(cursor, item, at, top, down, &line),
                 }
             };
-            // 제 개체도 줄과 함께 움직인다. 표에 밀리지 않고 제자리에 남은 줄이면 표를 놓기 전의 자리에서 잰다.
-            let by = [final_top - top, final_top - unpushed]
+            // 제 개체도 줄과 함께 움직인다. 표에 밀리지 않고 제자리에 남은 줄이면 표를 놓기 전의 자리에서, 밀린 줄이면 표의 바로 밑에서 잰다.
+            let pushed_down = below(cursor.zones.iter(), column, y, line.height);
+            let by = [final_top - top, final_top - unpushed, final_top - pushed_down]
                 .into_iter()
                 .min_by_key(|by| by.0.abs())
                 .unwrap_or_default();
@@ -1176,6 +1370,10 @@ impl<'a> Flow<'a> {
             at = group.end;
         }
         cursor.y = y + rules.after;
+        // 저장된 자리를 쓰지 않고 놓은 문단에는 배운 것이 없다. 다시 놓을 때도 우리 규칙만 따른다.
+        if matches!(item.known, Known::Stored) && !learning {
+            shifts.clear();
+        }
         (first_serial.unwrap_or(cursor.serial), shifts)
     }
 
@@ -1271,12 +1469,15 @@ impl<'a> Flow<'a> {
         }
         let column = self.column(cursor);
         let margins = self.items[index].rules.margins;
-        // 줄이 앞 개체에 밀려 내려가면 개체도 밀린 자리에서 잰다.
-        let free = below(cursor.zones.iter(), column, y + before, height);
-        let line = if free == y + before { y } else { free };
+        // 줄이 앞 개체에 밀려 내려가면 개체도 밀린 자리에서 잰다. 밀린 자리에서도 기준은 위 간격을 넣기 전이다.
+        let line = below(cursor.zones.iter(), column, y + before, height) - before;
         for (offset, object) in objects {
             let owner = (index, *offset);
             let fixed = object.is_fixed();
+            let kept = |own: &Fixed| own.stays && (own.item, own.offset) == owner;
+            if fixed && self.fixed.values().flatten().any(kept) {
+                continue;
+            }
             let mut zone = self.zone(
                 object,
                 object.top(&self.field, line, cursor.top),
@@ -1287,12 +1488,12 @@ impl<'a> Flow<'a> {
             let pushes = object.pushes_text() && !(self.field.endless && object.is_on_paper());
             // 칸 안에서는 겹침을 허용한 개체는 쌓지 않는다.
             let stacks = !self.field.endless || !object.frame.allow_overlap;
-            if pushes && !fixed && zone.whole && stacks {
+            if pushes && !fixed && zone.blocks(column) && stacks {
                 // 규칙 "한 문단의 자리 차지 개체": 가로로 겹치면 서로 겹치지 않게 아래로 쌓인다.
                 loop {
                     let met = cursor.zones.iter().find(|other| {
-                        other.owner.0 == index
-                            && other.whole
+                        (other.owner.0 == index || !self.field.endless && !object.frame.allow_overlap)
+                            && other.blocks(column)
                             && zone.top < other.bottom
                             && zone.bottom > other.top
                             && zone.span.left < other.span.right
@@ -1309,11 +1510,12 @@ impl<'a> Flow<'a> {
             }
             let (mut fragment, mut goes_on) = (None, false);
             let limit = self.limit(cursor);
-            let mut remarks = if self.field.endless {
+            let remarks = if self.field.endless {
                 vec![]
             } else {
-                object.remarks(*offset, None)
+                object.remarks(*offset)
             };
+            let mut used = zone.bottom;
             // 글의 앞이나 뒤에 놓인 것도 쪽에 들어가지 않으면 나뉘거나 다음 쪽으로 간다.
             if !fixed && !self.field.endless && zone.bottom > limit {
                 let mut waiting = Waiting {
@@ -1324,19 +1526,18 @@ impl<'a> Flow<'a> {
                     breaker: object.breaker(),
                     continued: false,
                     began: cursor.serial,
-                    remarks: vec![],
                 };
                 let at_top = cursor.placed == 0 && zone.top <= HwpUnit::ZERO;
                 if let Some(breaker) = &mut waiting.breaker {
-                    match self.cut(cursor, breaker, object, *offset, zone.top, at_top) {
-                        Some((own, notes)) => {
+                    match self.cut(cursor, breaker, object, zone.top, at_top) {
+                        Some(own) => {
                             zone.bottom = zone.top + own.height + object.around();
-                            (fragment, remarks) = (Some(own), notes);
+                            used = zone.top + own.height + object.around_part(breaker.finished());
+                            fragment = Some(own);
                             if !breaker.finished() {
                                 zone.bottom = zone.bottom.max(limit);
                                 waiting.continued = true;
                                 goes_on = true;
-                                waiting.remarks = std::mem::take(&mut remarks);
                                 cursor.waiting.push(waiting);
                             }
                         }
@@ -1367,7 +1568,7 @@ impl<'a> Flow<'a> {
                 self.add_note(
                     cursor,
                     Note::whole(index, remark),
-                    zone.bottom.min(limit),
+                    used.min(limit),
                     sheet.as_deref_mut(),
                 );
             }
@@ -1379,6 +1580,11 @@ impl<'a> Flow<'a> {
             }
         }
     }
+}
+
+/// 쪽의 아래에 붙인 개체인가. 달린 줄이 저와 겹치면 앞 쪽에 남지 않고 줄과 함께 다음 쪽으로 간다.
+fn goes_along(object: &Object) -> bool {
+    object.is_fixed() && object.frame.keep_in_page && object.frame.vertical.align == Align::End
 }
 
 /// 앞줄의 상자 안에 통째로 드는 자리에 적힌 줄인가. 큰 표가 글자처럼 든 줄의 다음 줄이 그렇고, 다음 단에서 잰 것이다.

@@ -265,6 +265,8 @@ impl<'a> Breaker<'a> {
             // 규칙 "새 낱말은 자연 폭 안에서만": 이미 빈칸을 줄여서 채운 줄에는 다음 낱말을 넣지 않는다.
             let full = before == Some(Placed(' ')) && inked && gap_at >= room;
             // 줄의 마지막 글자는 자간을 세지 않는다.
+            // 규칙 "수식 앞의 빈칸": 수식은 자연 폭으로 들어갈 때만 놓는다. 빈칸을 줄여 넣지 않는다.
+            let squeeze = if cell.equation { 0 } else { squeeze };
             let overflows = (x + i64::from(cell.width)) * 100 > room * 100 + squeeze;
             if before.is_some() && (full || overflows) {
                 return Some(candidate.unwrap_or(at));

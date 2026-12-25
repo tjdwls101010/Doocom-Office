@@ -7,7 +7,7 @@ use doocom_fonts::{Advance, Drawing, FaceId, FontKind, Fonts, Request, Widths};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     frame::{CaptionSide, Extent, Frame},
-    paragraph::{Control, Inline, OBJECT, Paragraph, TAB},
+    paragraph::{Control, ControlKind, Inline, OBJECT, Paragraph, TAB},
     style::{self, CharShape, CharShapeId, FontFace, Heading, ParaHead, Script, Styles, TextOffset},
 };
 use std::{collections::HashMap, sync::Arc};
@@ -68,6 +68,8 @@ pub fn number_shape(number: &Number, shape: &CharShape) -> CharShape {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Cell {
     pub character: Option<char>,
+    /// 글자처럼 든 수식
+    pub equation: bool,
     /// 자간을 뺀 폭
     pub width: i32,
     /// 이 글자 뒤의 자간
@@ -119,6 +121,7 @@ impl Measure {
                     Some(Inline::Control(control)) => match control.frame.as_deref().filter(|own| own.as_character) {
                         Some(own) => Cell {
                             character: Some(OBJECT_CHARACTER),
+                            equation: control.kind == ControlKind::Equation,
                             width: outer_width(control, own).0,
                             ..Cell::default()
                         },

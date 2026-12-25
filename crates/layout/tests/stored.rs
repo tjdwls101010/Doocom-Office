@@ -12,7 +12,7 @@ use doocom_model::{
     paragraph::{Control, ControlKind, Inline, Paragraph},
     source_token::SourceTokens,
     stored_layout::{Line, StoredLayout},
-    style::{LineSpacing, ParaShape},
+    style::{LineSpacing, Measure, ParaShape, ParaShapeId},
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -167,33 +167,41 @@ fn 믿을_수_없는_저장_줄은_쓰지_않는다() {
     }
 }
 
-/// 줄 정보가 없는 문단이 가운데 낀 문서. 한글은 그 문단에 2000을 썼지만 우리 계산은 1600이다.
+/// 줄 정보가 없는 문단은 글이 바뀐 것이고, 한글은 거기서부터 다시 조판한다(`issue6535/36339092`의 PDF). 가운데 문단은 우리 계산으로 1600을 쓴다.
 #[test]
-fn 줄_정보가_없는_문단_뒤에서도_저장된_자리를_지킨다() {
-    let sample = Sample::new()
-        .stored_paragraph("첫째", &[(0, 0)])
-        .paragraph("모름")
-        .stored_paragraph("셋째", &[(0, 3600)])
-        .stored_paragraph("넷째", &[(0, 5207)]);
-    let mut layouter = sample.layouter();
-    let untouched = layouter.layout(&sample.document, None);
+fn 줄_정보가_없는_문단_뒤의_자리는_이어_놓은_자리와_같을_때만_믿는다() {
+    let sample = |third: i32| {
+        Sample::new()
+            .stored_paragraph("첫째", &[(0, 0)])
+            .paragraph("모름")
+            .stored_paragraph("셋째", &[(0, third)])
+            .stored_paragraph("넷째", &[(0, third + 1607)])
+    };
+    // 2000을 쓰던 글이 바뀌었다. 뒤의 3600과 5207은 바뀌기 전의 자리다.
+    let stale = sample(3600);
+    let untouched = stale.layout();
     assert_eq!(
         places(&untouched),
-        [[(0, 0, 0), (1, 0, 1600), (2, 0, 3600), (3, 0, 5207)]]
+        [[(0, 0, 0), (1, 0, 1600), (2, 0, 3200), (3, 0, 4800)]]
     );
     assert_eq!(
         untouched.settled().lines.len(),
         3,
         "몰랐던 문단에는 줄 정보를 지어내지 않는다"
     );
-
-    let longer = edit(&sample.document, 0, |p| {
+    // 3200이면 바뀐 뒤에 조판한 것이므로 그 뒤의 어긋남(7)도 지킨다.
+    let fresh = sample(3200);
+    let mut layouter = fresh.layouter();
+    assert_eq!(
+        places(&layouter.layout(&fresh.document, None)),
+        [[(0, 0, 0), (1, 0, 1600), (2, 0, 3200), (3, 0, 4807)]]
+    );
+    let longer = edit(&fresh.document, 0, |p| {
         p.insert_text(2, &hangul(10), None);
     });
-    let moved = layouter.layout(&longer, None);
     assert_eq!(
-        places(&moved),
-        [[(0, 0, 0), (0, 10, 1600), (1, 0, 3200), (2, 0, 5200), (3, 0, 6807)]]
+        places(&layouter.layout(&longer, None)),
+        [[(0, 0, 0), (0, 10, 1600), (1, 0, 3200), (2, 0, 4800), (3, 0, 6407)]]
     );
 }
 
@@ -624,12 +632,13 @@ fn 좁은_문단_뒤에_깊이_들여_쓴_문단이_새_쪽이면_새_쪽이다(
 
 #[test]
 fn 구역_끝의_빈_줄은_뒤에_구역이_있으면_빈_쪽을_만들지_않는다() {
-    let pages = |followed: bool| {
+    let pages = |followed: bool, hides: bool| {
         let six = (0..6).fold(Sample::new(), |sample, line| {
             sample.stored_paragraph("가", &[(0, line * 1600)])
         });
         // 한글은 구역 끝의 빈 문단이 본문의 아래 끝(10000)을 넘어도 그 쪽에 이어 적었다.
         let mut sample = six.stored_paragraph("", &[(0, 10_200)]);
+        Arc::make_mut(&mut sample.document.sections[0]).setup.hide_empty_lines = hides;
         if followed {
             let next = sample.document.sections[0].clone();
             sample.document.sections.push(next);
@@ -638,7 +647,9 @@ fn 구역_끝의_빈_줄은_뒤에_구역이_있으면_빈_쪽을_만들지_않�
         sample.layout().iter().len()
     };
     // 뒤의 구역은 한 쪽이다. 문서의 끝에 있는 빈 문단은 새 쪽으로 간다.
-    assert_eq!((pages(true), pages(false)), (2, 2));
+    assert_eq!((pages(true, false), pages(false, false)), (2, 2));
+    // "빈 줄 감추기"가 켜져 있으면 문서의 끝에서도 그 쪽에 남는다.
+    assert_eq!(pages(false, true), 1);
 }
 
 #[test]
@@ -654,6 +665,45 @@ fn 쪽을_넘쳐_겹쳐_적힌_빈_줄들은_그_쪽에_남는다() {
         .layout();
     let counts: Vec<_> = pages.iter().map(|page| page.lines().len()).collect();
     assert_eq!(counts, [8, 1]);
+}
+
+/// 둘째 문단 모양은 위 간격이 `before`다.
+fn with_space_before(before: i32) -> Sample {
+    let spaced = ParaShape {
+        space_before: Measure::Length(HwpUnit(before)),
+        ..para_shape()
+    };
+    Sample::with_shapes(vec![char_shape()], vec![para_shape(), spaced])
+}
+
+fn spaced(sample: Sample, text: &str, top: i32) -> Sample {
+    let line = Line {
+        top: HwpUnit(top),
+        ..stored_line()
+    };
+    sample.paragraph_with(text, vec![line], |paragraph| paragraph.para_shape = ParaShapeId(1))
+}
+
+#[test]
+fn 위_간격이_다른_빈_문단들이_쪽_끝에_겹쳐_적혀도_그_쪽에_남는다() {
+    // 여섯 줄 밑(9600)의 빈 문단은 본문(10000)을 넘친다. 간격을 뺀 자리가 같으면 겹친 것이고, 다음 글은 새 쪽의 맨 위다.
+    let six = || {
+        (0..6).fold(with_space_before(500), |own, at| {
+            own.stored_paragraph("가", &[(0, 1600 * at)])
+        })
+    };
+    let higher_first = spaced(six().stored_paragraph("", &[(0, 9600)]), "", 10_100);
+    let lower_first = spaced(six(), "", 10_100).stored_paragraph("", &[(0, 9600)]);
+    for sample in [higher_first, lower_first] {
+        let pages = places(&sample.stored_paragraph("나", &[(0, 0)]).layout());
+        assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [8, 1]);
+    }
+}
+
+#[test]
+fn 위_간격이_있는_문단이_둘_다_쪽의_맨_위에_있으면_새_쪽이다() {
+    let sample = spaced(spaced(with_space_before(300), "가", 300), "나", 300);
+    assert_eq!(places(&sample.layout()), [[(0, 0, 300)], [(1, 0, 300)]]);
 }
 
 #[test]
@@ -685,4 +735,38 @@ fn 밀려난_줄을_쪽의_아래_끝_너머에_두지_않는다() {
     let pages = sample.layouter().layout(&longer, None);
     assert_eq!(places(&pages), [[(0, 0, 0), (0, 10, 1600), (1, 0, 3200)]]);
     assert_eq!(reopened(&longer, &pages), places(&pages));
+}
+
+#[test]
+fn 쪽을_나누지_않고_이어_적은_구역은_줄까지_새로_나눈다() {
+    // 본문은 10000인데 자리가 20800까지 이어진다. 첫 문단은 아홉 자에서 나뉘어 있지만 열 자가 들어간다.
+    let last = |top: i32| {
+        let sample = Sample::new().stored_paragraph(&hangul(12), &[(0, 0), (9, 1600)]);
+        let sample = (2..top / 1600 + 1).fold(sample, |sample, line| {
+            sample.stored_paragraph("가", &[(0, 1600 * line)])
+        });
+        places(&sample.layout())[0][1]
+    };
+    assert_eq!(last(20_800), (0, 10, 1600));
+    // 한 쪽에 드는 것은 저장된 그대로다.
+    assert_eq!(last(8000), (0, 9, 1600));
+}
+
+#[test]
+fn 줄의_너비가_본문과_다른_구역은_줄까지_새로_나눈다() {
+    // 본문 너비가 9000이던 때에 아홉 자씩 나눈 줄이 남아 있다. 지금은 10000이라 열 자가 들어간다.
+    let starts = |width: i32| {
+        let line = |start: usize, top: i32| Line {
+            start,
+            top: HwpUnit(top),
+            width: HwpUnit(width),
+            ..stored_line()
+        };
+        let sample = (0..3).fold(Sample::new(), |sample, at| {
+            let lines = vec![line(0, at * 3200), line(9, at * 3200 + 1600)];
+            sample.paragraph_with(&hangul(12), lines, |_| {})
+        });
+        places(&sample.layout())[0][1].1
+    };
+    assert_eq!((starts(9000), starts(10_000)), (10, 9));
 }

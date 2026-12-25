@@ -8,6 +8,8 @@ use std::{ops::Range, sync::Arc};
 /// 표가 쪽의 끝에 닿기 전에 비워 두는 길이. 칸의 크기를 고정한 표는 `RESERVE_FIXED`만 비운다.
 const RESERVE: HwpUnit = HwpUnit(101);
 const RESERVE_FIXED: HwpUnit = HwpUnit(2);
+/// 다음 쪽에 따로 놓지 않고 버리는 빈 나머지의 한도. 버린 1259와 놓은 1303 사이에서, 10pt 빈 줄 하나에 기본 안 여백(141씩)을 두른 높이로 정했다.
+const EMPTY_ROW: HwpUnit = HwpUnit(1282);
 
 /// 칸 안에서 쪽이 바뀌어도 갈라지지 않는 것 하나: 줄이나 떠 있는 개체
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +18,10 @@ pub(crate) struct Piece {
     pub bottom: HwpUnit,
     /// 나뉜 칸의 맨 위에 올 때 위에 두는 간격
     pub lead: HwpUnit,
+    /// 나뉜 칸의 맨 아래에 올 때 아래에 두는 간격
+    pub tail: HwpUnit,
+    /// 쪽의 끝에서는 넘쳐도 되는 아래쪽. 떠 있는 개체의 바깥 아래 여백이다.
+    pub hangs: HwpUnit,
 }
 
 /// 글까지 잰 표
@@ -52,11 +58,17 @@ pub(crate) struct CellPart {
     pub repeated: bool,
 }
 
-/// 칸 안에 든 표에서 갈라지지 않는 것 하나
+/// 칸 안에 든 표에서 갈라지지 않는 것 하나. 여러 겹으로 든 표도 있으므로, 갈라질 때만 두는 안 여백을 자리에 넣지 않는다. 넣으면 이웃한 것끼리 겹쳐 가를 곳이 없어진다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Slice {
     pub top: HwpUnit,
     pub bottom: HwpUnit,
+    /// 앞에서 갈라지면 위에 두는 안 여백
+    pub lead: HwpUnit,
+    /// 뒤에서 갈라지면 아래에 두는 안 여백
+    pub tail: HwpUnit,
+    /// 글 아래에 남은 높이. 쪽의 끝에서는 넘쳐도 되고, 넘친 만큼 버린다.
+    pub hangs: HwpUnit,
 }
 
 /// 표를 앞에서부터 쪽마다 떼어 낸다.
@@ -76,6 +88,13 @@ pub(crate) struct Breaker {
 struct Header {
     rows: usize,
     height: HwpUnit,
+}
+
+impl Slice {
+    /// 이것만 놓을 때 차지하는 자리
+    pub fn area(self) -> Range<HwpUnit> {
+        self.top - self.lead..self.bottom + self.tail
+    }
 }
 
 impl Grid {
@@ -122,42 +141,56 @@ impl Grid {
     /// 합친 칸을 가르지 않는 줄 묶음 하나를, 어느 칸의 글도 가르지 않는 곳에서 나눈다.
     fn slices_in(&self, rows: Range<usize>, whole: Range<HwpUnit>, edges: &[HwpUnit]) -> Vec<Slice> {
         let cells = (0..self.table.cells.len()).filter(|cell| rows.contains(&self.rows_of(*cell).start));
-        let mut pieces: Vec<(HwpUnit, HwpUnit, Sides)> = vec![];
+        let mut pieces: Vec<Slice> = vec![];
         if self.table.page_break == TableBreak::InsideCells {
             for cell in cells {
                 let padding = padding(&self.table, &self.table.cells[cell]);
                 let text = edges[self.rows_of(cell).start] + padding.top;
-                let own = self.contents[cell].iter();
-                pieces.extend(own.map(|piece| (text + piece.top, text + piece.bottom, padding)));
+                pieces.extend(self.contents[cell].iter().map(|piece| Slice {
+                    top: text + piece.top,
+                    bottom: text + piece.bottom,
+                    lead: padding.top + piece.lead,
+                    tail: padding.bottom + piece.tail,
+                    hangs: piece.hangs,
+                }));
             }
         }
-        pieces.sort_by_key(|(top, bottom, _)| (*top, *bottom));
+        pieces.sort_by_key(|piece| (piece.top, piece.bottom));
         // 겹치는 것들은 함께 간다.
-        let mut groups: Vec<(HwpUnit, HwpUnit, Sides)> = vec![];
-        for (top, bottom, padding) in pieces {
+        let mut groups: Vec<Slice> = vec![];
+        for piece in pieces {
             match groups.last_mut() {
-                Some(last) if top < last.1 => last.1 = last.1.max(bottom),
-                _ => groups.push((top, bottom, padding)),
+                Some(last) if piece.top < last.bottom => {
+                    if piece.bottom >= last.bottom {
+                        (last.bottom, last.tail, last.hangs) = (piece.bottom, piece.tail, piece.hangs);
+                    }
+                }
+                _ => groups.push(piece),
             }
         }
         if groups.len() < 2 {
             return vec![Slice {
                 top: whole.start,
                 bottom: whole.end,
+                lead: HwpUnit::ZERO,
+                tail: HwpUnit::ZERO,
+                hangs: HwpUnit::ZERO,
             }];
         }
-        let last = groups.len() - 1;
-        let slice = |(at, (top, bottom, padding)): (usize, (HwpUnit, HwpUnit, Sides))| {
-            let top = if at == 0 { whole.start } else { top - padding.top };
-            let bottom = if at == last { whole.end } else { bottom + padding.bottom };
-            Slice { top, bottom }
-        };
-        groups.into_iter().enumerate().map(slice).collect()
+        if let Some(first) = groups.first_mut() {
+            (first.top, first.lead) = (whole.start, HwpUnit::ZERO);
+        }
+        if let Some(last) = groups.last_mut() {
+            // 남은 높이는 여백이 아니라 표의 높이라 넘치지 않는다.
+            (last.bottom, last.tail, last.hangs) = (whole.end, HwpUnit::ZERO, HwpUnit::ZERO);
+        }
+        groups
     }
 
-    /// `area`에 든 것만 있는 조각. `slices`의 하나나 이어진 여럿의 처음과 끝이어야 한다.
-    pub fn part(&self, area: Range<HwpUnit>) -> Fragment {
+    /// `slices`의 하나나 이어진 여럿을 합친 것만 있는 조각
+    pub fn part(&self, own: Slice) -> Fragment {
         let edges = self.rows();
+        let area = own.area();
         let part = |cell: usize| {
             let span = self.rows_of(cell);
             let top = edges[span.start];
@@ -168,8 +201,7 @@ impl Grid {
             let text = top + padding(&self.table, &self.table.cells[cell]).top;
             let all = self.contents[cell].iter();
             let before = |edge: HwpUnit| all.clone().take_while(|piece| text + piece.top < edge).count();
-            // 이어진 조각의 위 끝은 첫 글보다 안 여백만큼 위다.
-            let pieces = before(area.start)..before(area.end);
+            let pieces = before(own.top)..before(own.bottom);
             let (from, to) = (top.max(area.start), bottom.min(area.end));
             Some(CellPart {
                 cell,
@@ -254,7 +286,8 @@ impl Grid {
     /// 이 글들만 놓았을 때의 높이
     fn text(&self, cell: usize, pieces: Range<usize>) -> HwpUnit {
         let origin = self.origin(cell, pieces.start);
-        let bottoms = self.contents[cell][pieces].iter().map(|piece| piece.bottom - origin);
+        let pieces = self.contents[cell][pieces].iter();
+        let bottoms = pieces.map(|piece| piece.bottom + piece.tail - origin);
         bottoms.fold(HwpUnit::ZERO, HwpUnit::max)
     }
 
@@ -267,7 +300,9 @@ impl Grid {
     fn fitting(&self, cell: usize, from: usize, room: HwpUnit) -> usize {
         let (origin, around) = (self.origin(cell, from), self.around(cell));
         let rest = self.contents[cell][from..].iter();
-        from + rest.take_while(|piece| piece.bottom - origin + around <= room).count()
+        from + rest
+            .take_while(|piece| piece.bottom - piece.hangs + piece.tail - origin + around <= room)
+            .count()
     }
 }
 
@@ -434,19 +469,32 @@ impl Breaker {
         for (cell, end) in crossing.iter().zip(&cut) {
             let top = edges[start_of(*cell)];
             let left = self.grid.own_height_left(*cell, self.placed[*cell], self.used[*cell]);
-            let text = match *end > self.placed[*cell] {
-                true => self.grid.text(*cell, self.placed[*cell]..*end) + self.grid.around(*cell),
-                false => HwpUnit::ZERO,
-            };
             // 칸에 적힌 높이가 남은 자리보다 크면 쪽 끝까지 채운다.
             let here = room - top;
+            let pieces = self.placed[*cell]..*end;
+            let hangs = pieces
+                .clone()
+                .next_back()
+                .map_or(HwpUnit::ZERO, |last| grid.contents[*cell][last].hangs);
+            let text = match pieces.is_empty() {
+                true => HwpUnit::ZERO,
+                false => self.grid.text(*cell, pieces) + self.grid.around(*cell),
+            };
+            // 넘쳐도 되는 만큼은 쪽 끝에서 자른다.
+            let text = if text > here { (text - hangs).max(here) } else { text };
             bottom = bottom.max(top + if left > here { here } else { left.max(text) });
         }
-        // 규칙 "빈 나머지": 걸린 줄에서 끝나는 칸들의 글을 다 놓았으면 그 줄에 적힌 높이의 나머지는 버린다. 빈 조각만 있는 쪽을 만들지 않는다.
+        // 규칙 "빈 나머지": 걸린 줄에서 끝나는 칸들의 글을 다 놓았거나 칸이 비어 있고, 그 줄에 적힌 높이의 나머지가 `EMPTY_ROW`보다 크지 않으면 버린다. 더 크면 빈 조각이 다음 쪽에 놓인다.
         let used_up = crossing
             .iter()
             .zip(&cut)
-            .all(|(cell, end)| end_of(*cell) > whole + 1 || *end == grid.contents[*cell].len());
+            .filter(|(cell, _)| end_of(**cell) == whole + 1)
+            .all(|(cell, end)| {
+                let used = bottom - edges[start_of(*cell)];
+                let left = grid.own_height_left(*cell, self.placed[*cell], self.used[*cell]) - used;
+                let texts = &grid.contents[*cell];
+                *end == texts.len() && left <= EMPTY_ROW
+            });
         let before = (self.placed.clone(), self.used.clone());
         self.take_rows(&mut fragment, &live, whole, &edges, base);
         for (cell, end) in crossing.iter().zip(&cut) {

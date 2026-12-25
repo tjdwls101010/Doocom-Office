@@ -10,7 +10,7 @@ use crate::{
     pages::{Frame, Page, PageLine, PageObject, boundaries},
     paragraph_box::share_box,
     running::{Face, Running, column_lines, note_line, page_number_text},
-    table::{Grid, grows, padding},
+    table::{Grid, Slice, grows, padding},
     text_room::TextRoom,
 };
 use doocom_geom::unit::HwpUnit;
@@ -34,6 +34,8 @@ pub(crate) struct Spread<'a> {
     layouter: &'a mut Layouter,
     styles: &'a Arc<Styles>,
     section: &'a Section,
+    /// 연 뒤에 고친 구역이다.
+    is_edited: bool,
     /// 지금 펼치는 목록의 첫 문단
     path: ParagraphPath,
     settled: &'a mut SettledLayout,
@@ -56,8 +58,10 @@ impl<'a> Spread<'a> {
         index: usize,
         settled: &'a mut SettledLayout,
     ) -> Self {
+        let is_edited = layouter.is_edited(&document.sections[index]);
         Spread {
             layouter,
+            is_edited,
             styles: &document.styles,
             section: &document.sections[index],
             path: ParagraphPath::body(index, 0),
@@ -656,24 +660,31 @@ impl<'a> Spread<'a> {
             let first = lines.next();
             shown = first.map_or(0..0, |first| first..lines.next_back().unwrap_or(first) + 1);
             objects.clear();
-            let mut slices: BTreeMap<usize, std::ops::Range<HwpUnit>> = BTreeMap::new();
+            let mut slices: BTreeMap<usize, Slice> = BTreeMap::new();
             for (_, part) in own {
                 match part {
                     Part::Line(_) => {}
                     Part::Object(index) => objects.push(block.objects[*index].clone()),
-                    Part::Slice(index, own) => slices.entry(*index).or_insert(own.clone()).end = own.end,
+                    Part::Slice(index, own) => {
+                        let whole = slices.entry(*index).or_insert(*own);
+                        (whole.bottom, whole.tail, whole.hangs) = (own.bottom, own.tail, own.hangs);
+                    }
                 }
             }
-            for (index, own) in slices {
+            for (index, mut own) in slices {
                 let hung = &block.objects[index];
+                // 글 아래에 남은 높이가 쪽을 넘치면 넘친 만큼 버린다.
+                let over = hung.top + own.area().end - origin - frame.height;
+                own.bottom -= over.max(HwpUnit::ZERO).min(own.hangs);
                 let Inside::Table { grid, .. } = &hung.object.inside else {
                     continue;
                 };
                 let edges = grid.rows();
+                let area = own.area();
                 objects.push(Hung {
-                    top: hung.top + own.start,
-                    continued: own.start > HwpUnit::ZERO,
-                    goes_on: edges.last().is_some_and(|end| own.end < *end),
+                    top: hung.top + area.start,
+                    continued: area.start > HwpUnit::ZERO,
+                    goes_on: edges.last().is_some_and(|end| area.end < *end),
                     fragment: Some(grid.part(own)),
                     ..hung.clone()
                 });
@@ -731,7 +742,8 @@ impl<'a> Spread<'a> {
             };
             let renumbered = self.layouter.is_renumbered(item) && !label.is_some_and(|label| of_page(label));
             let untouched = self.layouter.untouched.get(&token);
-            !renumbered && untouched.is_some_and(|own| Arc::ptr_eq(own, &item.paragraph))
+            let replaced = self.is_edited && self.layouter.foreign.contains(&token);
+            !renumbered && !replaced && untouched.is_some_and(|own| Arc::ptr_eq(own, &item.paragraph))
         })
     }
 }
