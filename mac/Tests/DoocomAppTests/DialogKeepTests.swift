@@ -116,7 +116,7 @@ struct DialogKeepTests {
         case .line: return scope[field.path + ".kind"] == "solid" ? "파선" : "실선"
         case .color: return "#123456"
         case .font: return "맑은 고딕"
-        case .text: return field.path.hasSuffix("fix") ? "<" : field.path == "character" ? "◆" : field.path.hasSuffix("target") ? "https://www.example.com" : "다른 말"
+        case .text(_, let isOptional): return isOptional ? "※" : field.path.hasSuffix("fix") ? "<" : field.path == "character" ? "◆" : field.path.hasSuffix("target") ? "https://www.example.com" : "다른 말"
         case .secret, .fact, .note, .language, .custom: return nil
         }
     }

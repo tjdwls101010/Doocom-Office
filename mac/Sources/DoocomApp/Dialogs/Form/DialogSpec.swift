@@ -88,7 +88,8 @@ struct Field {
         case line
         case color(allowsNone: Bool)
         case font(empty: String)
-        case text(placeholder: String)
+        /// `isOptional`이면 빈 칸이 "없음"이다.
+        case text(placeholder: String, isOptional: Bool)
         case secret
         /// 보기만 하는 값
         case fact(@MainActor (FormModel) -> String)
@@ -143,8 +144,8 @@ struct Field {
     static func font(_ path: String, _ label: String, empty: String, isPerLanguage: Bool = false, width: CGFloat) -> Field {
         Field(path: path, label: label, kind: .font(empty: empty), isPerLanguage: isPerLanguage, width: width)
     }
-    static func text(_ path: String, _ label: String, placeholder: String = "", width: CGFloat? = nil, if enabled: Condition? = nil) -> Field {
-        Field(path: path, label: label, kind: .text(placeholder: placeholder), enabled: enabled, width: width)
+    static func text(_ path: String, _ label: String, placeholder: String = "", isOptional: Bool = false, width: CGFloat? = nil, if enabled: Condition? = nil) -> Field {
+        Field(path: path, label: label, kind: .text(placeholder: placeholder, isOptional: isOptional), enabled: enabled, width: width)
     }
     static func fact(_ label: String, _ text: @escaping @MainActor (FormModel) -> String) -> Field { Field(path: "", label: label, kind: .fact(text)) }
     static func note(_ text: String) -> Field { Field(path: "", label: "", kind: .note(text)) }

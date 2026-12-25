@@ -123,6 +123,12 @@ struct EditingTests {
         view.refresh()
         try drag(middle(2, 2), middle(1, 1), [.shift])
         #expect(session.context?.selected.cells == "r1c1:r2c2")
+        // 합친 칸을 눌러도 처음 칸이 남는다.
+        try session.run([EngineOperation("cell.merge", ["table": .string(Report.table), "cells": "r2c2:r3c3"])])
+        try session.select(from: "\(Report.table)/r1c1/p1@0", to: "\(Report.table)/r1c1/p1@0")
+        view.refresh(contentChanged: true)
+        try drag(middle(1, 1), CGPoint(x: middle(1, 1).x + 0.5, y: middle(1, 1).y), [.shift])
+        #expect(session.context?.selected.cells == "r1c1:r3c3")
     }
 
     @Test("낱말과 줄을 지우는 글쇠는 그 사이에 달린 떠 있는 도형을 남기고, 고른 것이면 모두 지운다", arguments: ["deleteWordForward:", "deleteToEndOfLine:", "deleteToEndOfParagraph:", "deleteWordBackward:", "deleteToBeginningOfLine:"])

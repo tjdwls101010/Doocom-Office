@@ -793,3 +793,25 @@ fn 글_끝에_붙인_표는_그_글의_아래에_온다() {
     let table = session.geometry(0).tables[0].clone();
     assert_eq!(table.table.to_string(), "s1/p2/t1");
 }
+
+#[test]
+fn 붙인_표의_칸에_든_표는_글과_함께_흐른다() {
+    let mut session = workshop();
+    let html = "<table><tr><td>밖<table><tr><td>안</td></tr></table></td></tr></table>";
+    session.move_to(at(6, 0), false);
+    session.paste_html(html, PasteStyle::Keep).unwrap();
+    let floats = |path: &ParagraphPath, own: &Paragraph| -> Vec<(bool, bool)> {
+        let tables = own.controls().filter(|(_, own)| own.table.is_some());
+        tables
+            .map(|(_, own)| (path.is_body(), own.frame.as_ref().unwrap().as_character))
+            .collect()
+    };
+    let every = session
+        .document()
+        .every_paragraph()
+        .filter(|(path, _)| path.section() == 0);
+    let mut every: Vec<_> = every.flat_map(|(path, own)| floats(&path, own)).collect();
+    // 문서에 있던 표는 글자처럼 취급한다.
+    every.sort_unstable();
+    assert_eq!(every, [(false, true), (true, false), (true, true)]);
+}

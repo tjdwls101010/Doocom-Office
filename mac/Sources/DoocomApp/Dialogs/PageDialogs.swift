@@ -374,7 +374,7 @@ extension Dialogs {
         return .init(title, source, [
             .init("번호", [
                 [.choice("set.number", "모양", numberFormats), .choice("set.restart", "매기기", restarts)],
-                [.text("set.prefix", "앞 글자", width: 64), .text("set.suffix", "뒤 글자", width: 64)],
+                [.text("set.prefix", "앞 글자", isOptional: true, width: 64), .text("set.suffix", "뒤 글자", isOptional: true, width: 64)],
                 [.number("set.start", "시작 번호", .count, 1...65535, if: { $0.string("set.restart") == "each_section" }), .check("set.superscript", "주석의 번호를 위 첨자로")],
             ]),
             .init("구분선", [[.line("set.line", "종류"), .lineWidth("set.line", "굵기")], [.color("set.line.color", "색", if: { $0.isOn("set.line") }), .custom(lineLength)]]),

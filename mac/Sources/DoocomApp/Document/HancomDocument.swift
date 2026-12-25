@@ -236,13 +236,19 @@ final class HancomDocument: NSDocument {
         save(to: fileURL, ofType: fileType, for: .saveOperation, delegate: delegate, didSave: selector, contextInfo: contextInfo)
     }
 
-    private static func isTrashed(_ file: URL) -> Bool {
+    static func isTrashed(_ file: URL) -> Bool {
         var relation = FileManager.URLRelationship.other
-        try? FileManager.default.getRelationship(&relation, of: .trashDirectory, in: [], toItemAt: file)
-        return relation == .contains
+        // 휴지통을 비웠으면 파일이 없어 물을 수 없다. 남은 폴더로 본다.
+        var folder = file.deletingLastPathComponent()
+        while !FileManager.default.fileExists(atPath: folder.path), folder.pathComponents.count > 1 { folder.deleteLastPathComponent() }
+        try? FileManager.default.getRelationship(&relation, of: .trashDirectory, in: [], toItemAt: folder)
+        return relation == .contains || relation == .same
     }
 
-    /// 닫거나 끝낼지 묻기 전에 조합 중인 글자를 확정한다. 그 글자뿐이면 고치지 않은 문서로 보여, 묻지 않고 닫힌다.
+    /// 조합 중인 글자뿐이면 엔진에는 고친 것이 없다. AppKit은 고친 문서에만 `canClose`를 부르므로, 끝낼 때 그 글자가 묻지 않고 사라지지 않게 한다.
+    override var isDocumentEdited: Bool { super.isDocumentEdited || windowControllers.contains { ($0 as? DocumentWindowController)?.pageView.hasMarkedText() == true } }
+
+    /// 닫거나 끝낼지 묻기 전에 조합 중인 글자를 확정한다.
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         windowControllers.forEach { ($0 as? DocumentWindowController)?.pageView.finishComposing() }
         super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
