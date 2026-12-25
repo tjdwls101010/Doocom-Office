@@ -128,7 +128,7 @@ impl Draft {
         self.insert_paragraphs(at, vec![own])
     }
 
-    /// 문단들을 글처럼 끼운다. 첫 문단은 앞의 글에, 마지막 문단은 뒤의 글에 이어진다. 이어진 곳에서는 원래 있던 문단의 모양이 남고, 그 문단이 비어 있으면 끼운 것의 모양을 따른다. 끼운 것의 끝을 돌려준다.
+    /// 문단들을 글처럼 끼운다. 채우지 않은 누름틀 안이면 안내문을 대신한다. 첫 문단은 앞의 글에, 마지막 문단은 뒤의 글에 이어진다. 이어진 곳에서는 원래 있던 문단의 모양이 남고, 그 문단이 비어 있으면 끼운 것의 모양을 따른다. 끼운 것의 끝을 돌려준다.
     pub fn insert_paragraphs(&mut self, at: &Position, mut own: Vec<Paragraph>) -> Result<Position, String> {
         let deep = own.iter().map(Paragraph::nesting).max().unwrap_or(0);
         if depth(&at.path) + deep > DEEPEST {
@@ -137,6 +137,7 @@ impl Draft {
         if own.is_empty() {
             return Ok(at.clone());
         }
+        let at = &self.open(at.clone());
         let last = (own.len() > 1).then(|| own.pop()).flatten();
         let first = own.remove(0);
         let end = self.insert_inside(at, &first, true);
@@ -404,6 +405,49 @@ impl Draft {
             }
         });
         self.replace(&begin.path, blank.begin + 1..blank.end, "", None)
+    }
+
+    /// 누름틀의 내용이 되지 않는 것을 놓거나 문단을 나눌 자리. 안내문 속이면 누름틀의 앞이다. 안내문이 갈라지거나 다른 것과 섞이면 채운 내용이 된다.
+    pub fn outside_guide(&self, mut at: Position) -> Position {
+        if let Some(blank) = self.blank_at(&at) {
+            at.offset = blank.begin;
+        }
+        at
+    }
+
+    /// 글을 비웠거나 안내문만 든 누름틀을 `guide`가 보이는 처음 상태로 만들고, 안내문이 시작하는 자리를 돌려준다. `begin`은 누름틀이 시작하는 컨트롤의 자리다.
+    ///
+    /// 안내문만 있어야 안내문으로 읽힌다. 글을 지우고도 안에 남은 책갈피, 각주, 형광펜의 한쪽은 차례대로 누름틀의 앞으로 옮긴다.
+    ///
+    /// 성진: 옮긴 것을 같은 스크립트의 뒤 명령이 부르면 지워졌다고 답한다. 그런 스크립트를 만나면 자리를 옮기는 `Step`을 더한다.
+    pub fn show_guide(&mut self, begin: &Position, guide: &str, shape: Option<CharShapeId>) -> Position {
+        let mut at = begin.clone();
+        let Some(paragraph) = self.paragraph(&at.path) else {
+            return at;
+        };
+        let pair = self.control(begin).and_then(|own| own.pair);
+        let inside = paragraph.controls().filter(|(own, _)| *own > begin.offset);
+        let inside = inside.take_while(|(_, own)| own.pair != pair);
+        let left: Vec<_> = inside.map(|(own, control)| (own, control.clone())).collect();
+        for (own, _) in left.iter().rev() {
+            self.replace(&at.path, *own..own + 1, "", None);
+        }
+        for (_, control) in left {
+            self.insert_inline(&at.path, at.offset, Inline::Control(control));
+            at.offset += 1;
+        }
+        self.edit_control(&at, |own| {
+            if let Some(Setting::Field(own)) = &mut own.setting {
+                own.modified = false;
+            }
+        });
+        let end = self.paragraph(&at.path).and_then(|own| {
+            let mut later = own.controls().filter(|(own, _)| *own > at.offset);
+            later.next().map(|(own, _)| own)
+        });
+        at.offset += 1;
+        self.replace(&at.path, at.offset..end.unwrap_or(at.offset), guide, shape);
+        at
     }
 
     /// 바로 이 자리에 잇달아 놓인, 짝의 시작 표시들

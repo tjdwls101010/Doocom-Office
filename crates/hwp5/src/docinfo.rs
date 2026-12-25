@@ -6,7 +6,7 @@ mod shapes;
 pub use rewrite::{Added, rewrite};
 
 use crate::{
-    ReadError,
+    ReadError, parameters,
     record::{self, Record, u16_at, words},
     track::{self, Tracking},
 };
@@ -341,11 +341,7 @@ impl<'a> Fields<'a> {
 }
 
 pub fn put_string(out: &mut Vec<u8>, value: &str) {
-    let length = value.encode_utf16().count().min(usize::from(u16::MAX));
-    out.extend((length as u16).to_le_bytes());
-    for unit in value.encode_utf16().take(length) {
-        out.extend(unit.to_le_bytes());
-    }
+    out.extend(parameters::string(value));
 }
 
 /// 명세(표 25)는 1을 "긴 점선", 2를 "점선"이라 하지만, 한글은 같은 문서를 HWPX로 저장할 때 1을 `DOT`, 2를 `DASH`로 적는다. 두 형식에서 같은 선이 되게 한글을 따른다.

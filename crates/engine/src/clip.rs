@@ -14,7 +14,7 @@ use doocom_model::{
     document::Document,
     field::FieldKind,
     object::{Object, Shape, ShapeKind},
-    paragraph::{Control, Paragraph, Setting, new_pair_token},
+    paragraph::{Control, List, Paragraph, Setting, new_pair_token},
     position::{ParagraphPath, Position},
     resource::{Resource, ResourceData},
     shown::{Shown, blanks, shown},
@@ -289,13 +289,22 @@ fn piece(own: &Paragraph, from: usize, to: usize) -> Paragraph {
     out
 }
 
-/// 이 표시의 짝을 함께 복사해도 되는가. 책갈피는 이름이 둘이 되고, 메모와 교정 부호는 번호로 이어져 있고, 변경 추적은 붙인 사람이 한 일이 아니다.
-fn is_copied(own: &Control) -> bool {
+/// 문서에 하나만 있어야 하는가. 책갈피는 이름이 둘이 되고, 메모와 교정 부호는 번호로 이어져 있다.
+fn is_single(own: &Control) -> bool {
     match &own.setting {
-        Some(Setting::Field(own)) => !matches!(
+        Some(Setting::Bookmark(_)) => true,
+        Some(Setting::Field(own)) => matches!(
             own.kind,
             FieldKind::Bookmark | FieldKind::Memo | FieldKind::Proofreading(_)
         ),
+        _ => false,
+    }
+}
+
+/// 이 표시의 짝을 함께 복사해도 되는가. 변경 추적은 붙인 사람이 한 일이 아니다.
+fn is_copied(own: &Control) -> bool {
+    match &own.setting {
+        Some(Setting::Field(_)) => !is_single(own),
         Some(Setting::Highlight(_) | Setting::CharStyle(_)) => true,
         _ => false,
     }
@@ -329,13 +338,44 @@ fn fresh(mut own: Vec<Paragraph>) -> Vec<Paragraph> {
                 control.source = None;
             }
             for list in &mut control.lists {
-                let inside = fresh(list.paragraphs.iter().map(|own| Paragraph::clone(own)).collect());
+                // 여기서도 지운 글의 표시를 떼므로 그 글을 먼저 뺀다.
+                let inside = list.paragraphs.iter().map(|own| piece(own, 0, own.len()));
+                let inside = fresh(inside.collect());
                 list.paragraphs = inside.into_iter().map(Arc::new).collect();
             }
         }
     }
     renew_pairs(&mut own);
     own
+}
+
+/// 새 구역이 물려받는 바탕쪽의 글. 같은 문단이나 짝이 문서의 두 곳에 있지 않게 새로 만들고, 하나만 있어야 하는 것은 앞 구역에 남긴다. 나머지는 보이지 않는 것까지 그대로다.
+pub(crate) fn inherited(list: &List) -> List {
+    let mut own: Vec<Paragraph> = list.paragraphs.iter().map(|own| Paragraph::clone(own)).collect();
+    let controls = own.iter().flat_map(|own| own.controls()).map(|(_, own)| own);
+    let single: HashSet<_> = controls
+        .filter(|own| is_single(own))
+        .filter_map(|own| own.pair)
+        .collect();
+    for own in &mut own {
+        own.source = None;
+        let left = |own: &Control| is_single(own) || own.pair.is_some_and(|own| single.contains(&own));
+        let left: Vec<usize> = own.controls().filter(|(_, own)| left(own)).map(|(at, _)| at).collect();
+        left.into_iter().rev().for_each(|at| own.remove(at..at + 1));
+        let places: Vec<usize> = own.controls().map(|(at, _)| at).collect();
+        for at in places {
+            let Some(control) = own.control_mut(at) else { continue };
+            if control.pair.is_some() {
+                control.source = None;
+            }
+            control.lists = control.lists.iter().map(inherited).collect();
+        }
+    }
+    renew_pairs(&mut own);
+    List {
+        role: list.role,
+        paragraphs: own.into_iter().map(Arc::new).collect(),
+    }
 }
 
 /// 짝마다 새 이름표를 준다. 같은 조각을 두 번 붙여도 짝이 섞이지 않는다.

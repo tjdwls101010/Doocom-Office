@@ -579,3 +579,175 @@ fn 스타일을_지우면_글자_스타일과_덧말이_가리키던_번호도_�
     assert_eq!(used(&session), [1, 0]);
     assert_eq!(paragraph(&session, FIRST).plain_text(), "가나다라");
 }
+
+/// 둘째 문단에 채우지 않은 누름틀 "칸"을 넣은 문서: 바사0-1 시작2 안내문3- 끝 ` 아자차`
+fn with_blank(guide: &str) -> Session {
+    let mut session = workshop();
+    let own = json!({ "at": "s1/p2@2", "guide": guide, "name": "칸" });
+    run(&mut session, "field.click_here", own);
+    session
+}
+
+fn is_blank(session: &mut Session, guide: &str) {
+    let own = field(session, "칸");
+    assert_eq!((&own.text[..], own.filled), ("", Some(false)));
+    assert_eq!(own.guide.as_deref(), Some(guide));
+    assert!(!session.to_text().text.contains(guide));
+    let find = serde_json::from_value(json!({ "text": guide })).unwrap();
+    assert!(session.find(&find, 9).unwrap().is_empty());
+    let shown = session.pages().iter().flat_map(|page| page.glyphs());
+    assert_eq!(shown.filter(|own| own.italic).count(), guide.chars().count());
+    assert_eq!(broken(session.document()), Default::default());
+}
+
+#[test]
+fn 채웠다가_비운_누름틀의_안내문을_바꿔도_안내문이다() {
+    let mut session = with_blank("안내문");
+    caret(&mut session, 1, 3);
+    session.type_text("김", Duration::ZERO).unwrap();
+    session.delete_backward().unwrap();
+    is_blank(&mut session, "안내문");
+    let set = json!({ "field": { "name": "칸" }, "set": { "guide": "새안내" } });
+    run(&mut session, "field.format", set);
+    is_blank(&mut session, "새안내");
+}
+
+#[test]
+fn 안내문의_가운데에서_나누면_누름틀의_앞에서_나뉜다() {
+    for (command, at) in [
+        ("page.break", 3),
+        ("page.break", 5),
+        ("column.break", 5),
+        ("column.break", 9),
+        ("section.split", 5),
+    ] {
+        let mut session = with_blank("안내문입니다");
+        run(&mut session, command, json!({ "at": format!("s1/p2@{at}") }));
+        assert_eq!(texts(&session)[1..3], ["바사", "안내문입니다 아자차"], "{command} {at}");
+        is_blank(&mut session, "안내문입니다");
+    }
+    // 표를 넣거나 문단을 나누는 것은 누름틀을 채우는 일이다.
+    for (id, own) in [
+        ("table.create", json!({ "at": "s1/p2@5", "rows": 1, "columns": 1 })),
+        ("text.insert", json!({ "at": "s1/p2@5", "text": "\n" })),
+        ("note.insert", json!({ "at": "s1/p2@5", "kind": "footnote" })),
+    ] {
+        let mut session = with_blank("안내문입니다");
+        run(&mut session, id, own);
+        assert!(!session.to_text().text.contains("안내"), "{id}");
+        assert!(texts(&session).iter().all(|own| !own.contains("안내")), "{id}");
+    }
+}
+
+#[test]
+fn 안내문의_자리에_놓은_책갈피는_누름틀의_앞에_놓인다() {
+    let mut session = with_blank("안내문");
+    run(
+        &mut session,
+        "field.bookmark",
+        json!({ "at": "s1/p2@4", "name": "표시" }),
+    );
+    assert_eq!(field(&session, "표시").at.to_string(), "s1/p2@2");
+    is_blank(&mut session, "안내문");
+}
+
+#[test]
+fn 커서로_붙인_것은_안내문을_대신한다() {
+    let mut source = workshop();
+    caret(&mut source, 0, 0);
+    let path = ParagraphPath::body(0, 0);
+    source.move_to(Position { path, offset: 3 }, true);
+    let clip = source.copy().unwrap();
+    for native in [true, false] {
+        let mut session = with_blank("안내문");
+        caret(&mut session, 1, 3);
+        match native {
+            true => session.paste(&clip, PasteStyle::Keep).unwrap(),
+            false => session.paste_html("<b>가나</b>", PasteStyle::Keep).unwrap(),
+        }
+        assert_eq!(field(&session, "칸").text, "가나");
+        assert_eq!(texts(&session)[1], "바사가나 아자차");
+    }
+}
+
+#[test]
+fn 책갈피나_형광펜의_한쪽이_든_누름틀도_비우면_안내문이_보인다() {
+    let mut session = with_blank("안내문");
+    let fill = |text: &str| json!({ "field": { "name": "칸" }, "text": text });
+    run(&mut session, "field.fill", fill("홍길동"));
+    run(
+        &mut session,
+        "field.bookmark",
+        json!({ "at": "s1/p2@4", "name": "표시" }),
+    );
+    run(&mut session, "field.fill", fill(""));
+    is_blank(&mut session, "안내문");
+    assert_eq!(field(&session, "표시").at.to_string(), "s1/p2@2");
+    run(&mut session, "field.fill", fill("성진"));
+    assert_eq!(field(&session, "칸").text, "성진");
+    // 누름틀 안에서 시작해 밖에서 끝나는 형광펜
+    let own = FIELDS.0.replace(
+        "이름 쓰기</hp:t>",
+        r##"홍<hp:markpenBegin color="#FFFF00"/>길동</hp:t>"##,
+    );
+    let own = own.replace("<hp:t> 뒤 ", "<hp:t> 뒤<hp:markpenEnd/> ");
+    let mut session = Session::from_bytes(&workshop_bytes(&[&own, FIELDS.1]), fonts()).unwrap();
+    assert_eq!(field(&session, "성명").text, "홍길동");
+    let own = json!({ "field": { "name": "성명" }, "text": "" });
+    run(&mut session, "field.fill", own);
+    assert_eq!(field(&session, "성명").filled, Some(false));
+    assert!(!session.to_text().text.contains("쓰기"));
+}
+
+#[test]
+fn 조합하는_글자가_안내문과_같아도_내용으로_보인다() {
+    let mut session = with_blank("가");
+    caret(&mut session, 1, 3);
+    session.set_composing("가", Duration::ZERO).unwrap();
+    let glyphs = session.pages().iter().flat_map(|page| page.glyphs());
+    assert_eq!(glyphs.filter(|own| own.italic).count(), 0);
+}
+
+#[test]
+fn 찾기는_안내문과_지운_글을_보이지_않고_바꾸기는_찾은_글만_바꾼다() {
+    let deleted = r#"<hp:t>산<hp:deleteBegin Id="7" TcId="1"/>비밀<hp:deleteEnd Id="7" TcId="1"/>글</hp:t>"#;
+    let open = || {
+        let mut session = Session::from_bytes(&workshop_bytes(&[deleted]), fonts()).unwrap();
+        run(
+            &mut session,
+            "field.click_here",
+            json!({ "at": "s1/p2@1", "guide": "안내문", "name": "칸" }),
+        );
+        session
+    };
+    let mut session = open();
+    let mut find = |own: Value| session.find(&serde_json::from_value(own).unwrap(), 99).unwrap();
+    let every = find(json!({ "char": { "size": "10pt" } }));
+    assert!(every.iter().any(|own| own.text == "바사 아자차"), "{every:?}");
+    assert!(every.iter().any(|own| own.text == "산글"), "{every:?}");
+    let own = &find(json!({ "text": "사" }))[0];
+    assert_eq!((&own.before[..], &own.after[..]), ("바", " 아자차"));
+    let own = &find(json!({ "text": "바" }))[0];
+    assert_eq!(own.after, "사 아자차");
+    assert_eq!(find(json!({ "text": "글" }))[0].before, "산");
+    // 글로 찾든 모양으로 찾든 누름틀과 지운 글의 기록은 남는다.
+    let replace = |find: Value| json!({ "find": find, "replace": "하" });
+    run(&mut session, "text.replace", replace(json!({ "text": "바사" })));
+    assert_eq!(session.to_text().text.lines().nth(1), Some("하 아자차"));
+    is_blank(&mut session, "안내문");
+    run(&mut session, "text.replace", replace(json!({ "text": "산글" })));
+    assert_eq!(paragraph(&session, FIRST).plain_text(), "하비밀");
+    let text = session.to_text().text;
+    assert!(text.lines().any(|own| own == "하") && !text.contains("비밀"), "{text}");
+    let mut session = open();
+    let shape = json!({ "char": { "size": "10pt" }, "style": "바탕글" });
+    run(&mut session, "text.replace", replace(shape));
+    assert_eq!(field(&session, "칸").filled, Some(false));
+    // 채운 누름틀을 가로지르면 누름틀은 비어서 남는다.
+    let mut session = with_blank("안내문");
+    let own = json!({ "field": { "name": "칸" }, "text": "홍" });
+    run(&mut session, "field.fill", own);
+    run(&mut session, "text.replace", replace(json!({ "text": "사홍" })));
+    assert_eq!(session.to_text().text.lines().nth(1), Some("바하 아자차"));
+    assert_eq!(field(&session, "칸").filled, Some(false));
+}

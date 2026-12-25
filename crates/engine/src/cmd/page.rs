@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     address::Address,
+    clip::inherited,
     fields,
     format::{
         border::LineFormat,
@@ -222,8 +223,9 @@ fn body(context: &Context<'_>, address: &Address, what: &str) -> Result<Position
     }
 }
 
-/// 문단 앞에서 나누게 한다. 문단 가운데면 거기서 문단도 나눈다.
+/// 문단 앞에서 나누게 한다. 문단 가운데면 거기서 문단도 나눈다. 안내문 속이면 누름틀의 앞에서 나눈다.
 fn break_at(context: &mut Context<'_>, at: Position) -> Position {
+    let at = context.draft.outside_guide(at);
     let start = context.draft.paragraph(&at.path).map_or(0, |own| own.text_start());
     if at.offset <= start && at.path.index() > 0 {
         return Position {
@@ -304,6 +306,7 @@ impl Command for SplitSection {
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = body(context, &self.at, "구역을 나눌")?;
+        let at = context.draft.outside_guide(at);
         if fields::crosses(&context.draft.document, &at) {
             return Err(CommandError::Refused(
                 "필드가 두르고 있는 글의 가운데에서는 구역을 나눌 수 없다. 필드의 앞이나 뒤를 가리키거나 `field.remove`로 먼저 푼다".into(),
@@ -324,7 +327,7 @@ impl Command for SplitSection {
             let mut controls = own.controls();
             controls.find(|(_, own)| own.kind == ControlKind::SectionStart)
         });
-        let lists = masters.map_or(vec![], |(_, own)| copied(&own.lists));
+        let lists = masters.map_or(vec![], |(_, own)| own.lists.iter().map(inherited).collect());
         let first = Control {
             kind: ControlKind::SectionStart,
             pair: None,
@@ -365,20 +368,6 @@ impl Command for SplitSection {
         let offset = context.draft.paragraph(&path).map_or(0, |own| own.text_start());
         Ok(Position { path, offset })
     }
-}
-
-/// 같은 글을 새 문단으로 옮긴 목록들. 한 문단이 문서의 두 곳에 있으면 번호가 섞인다.
-fn copied(lists: &[List]) -> Vec<List> {
-    let paragraph = |own: &Arc<Paragraph>| {
-        let mut own = Paragraph::clone(own);
-        own.source = None;
-        Arc::new(own)
-    };
-    let list = |own: &List| List {
-        role: own.role,
-        paragraphs: own.paragraphs.iter().map(paragraph).collect(),
-    };
-    lists.iter().map(list).collect()
 }
 
 /// 단 하나의 너비와 그 뒤의 간격

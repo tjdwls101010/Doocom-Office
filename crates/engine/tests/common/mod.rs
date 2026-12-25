@@ -189,3 +189,26 @@ pub fn texts(session: &Session) -> Vec<String> {
 pub fn address(text: &str) -> Address {
     text.parse().unwrap()
 }
+
+/// 꾸러미 안의 글 파일(`.xml`, `.hpf`)마다 `change`로 고치고 `more`(이름, 글)를 더한 hwpx
+pub fn patched(bytes: &[u8], change: impl Fn(String) -> String, more: &[(&str, &str)]) -> Vec<u8> {
+    let mut old = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut new = zip::ZipWriter::new(Cursor::new(vec![]));
+    let options = zip::write::SimpleFileOptions::default();
+    for at in 0..old.len() {
+        let mut file = old.by_index(at).unwrap();
+        let name = file.name().unwrap().into_owned();
+        let mut own = vec![];
+        std::io::Read::read_to_end(&mut file, &mut own).unwrap();
+        if name.ends_with(".xml") || name.ends_with(".hpf") {
+            own = change(String::from_utf8(own).unwrap()).into_bytes();
+        }
+        new.start_file(name, options).unwrap();
+        new.write_all(&own).unwrap();
+    }
+    for (name, own) in more {
+        new.start_file(*name, options).unwrap();
+        new.write_all(own.as_bytes()).unwrap();
+    }
+    new.finish().unwrap().into_inner()
+}

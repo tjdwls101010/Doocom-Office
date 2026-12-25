@@ -65,6 +65,8 @@ pub struct Found {
 pub struct Hit {
     pub path: ParagraphPath,
     pub range: Range<usize>,
+    /// 범위에서 실제로 찾은 글자들. 그 사이에 낀 보이지 않는 표시와 안내문과 지운 글은 찾은 것이 아니다.
+    pub parts: Vec<Range<usize>>,
     pub text: String,
     pub replacement: Option<String>,
 }
@@ -129,8 +131,16 @@ impl<'a> Finder<'a> {
         if self.style.is_some_and(|id| id != own.style.0) || !self.para_fits(own.para_shape) {
             return vec![];
         }
+        let hidden = unsearchable(own);
         let hit = |range: Range<usize>, text: &str, replacement| Hit {
             path: path.clone(),
+            parts: range
+                .clone()
+                .collect::<Vec<_>>()
+                .chunk_by(|a, b| hidden(*a) == hidden(*b))
+                .filter(|own| !hidden(own[0]))
+                .map(|own| own[0]..own[0] + own.len())
+                .collect(),
             range,
             text: text.to_owned(),
             replacement,
@@ -147,7 +157,6 @@ impl<'a> Finder<'a> {
                     None => runs.push(range),
                 }
             }
-            let hidden = unsearchable(own);
             let found = runs.into_iter().filter_map(|mut range| {
                 while range.start < range.end && hidden(range.start) {
                     range.start += 1;
@@ -156,7 +165,8 @@ impl<'a> Finder<'a> {
                     range.end -= 1;
                 }
                 (!range.is_empty()).then(|| {
-                    let text = String::from_utf16_lossy(&own.units()[range.clone()]);
+                    let units = range.clone().filter(|at| !hidden(*at)).map(|at| own.units()[at]);
+                    let text = String::from_utf16_lossy(&units.collect::<Vec<u16>>());
                     hit(range, &text, replace.map(str::to_owned))
                 })
             });
@@ -327,9 +337,12 @@ impl Session {
         let document = self.document();
         let found = hits.into_iter().take(limit).map(|own| {
             let around = |range: Range<usize>| {
-                let units = document.paragraph(&own.path).map(|own| own.units()).unwrap_or_default();
-                let units = units[range].iter().copied().filter(|unit| *unit != OBJECT);
-                units.collect::<Vec<u16>>()
+                let Some(own) = document.paragraph(&own.path) else {
+                    return vec![];
+                };
+                let hidden = unsearchable(own);
+                let units = range.filter(|at| !hidden(*at)).map(|at| own.units()[at]);
+                units.filter(|unit| *unit != OBJECT).collect::<Vec<u16>>()
             };
             let length = document.paragraph(&own.path).map_or(0, |own| own.len());
             let before = String::from_utf16_lossy(&around(0..own.range.start));

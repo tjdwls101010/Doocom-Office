@@ -645,3 +645,60 @@ fn 앞_문단에_이어진_문단의_표시를_읽고_적는다() {
     let (file, report) = save(&opened, &document);
     assert_eq!((marks(&file), report.lost), (vec![0, 0], vec![]));
 }
+
+/// 이 형식의 변경 기록에는 분까지만 있다.
+#[test]
+fn 변경_추적_시각의_초를_잃으면_한_번만_말한다() {
+    let change = |at: &str| {
+        Setting::Tracked(TrackedChange {
+            at: Some(at.parse().unwrap()),
+            ..TrackedChange::unrecorded(ChangeKind::Deleted)
+        })
+    };
+    let lost = |times: &[&str]| {
+        let mut own = text("가나다");
+        for (at, time) in times.iter().enumerate().rev() {
+            wrap(&mut own, at..at + 1, change(time));
+        }
+        let (_, report) = write(&document(vec![own]), &SettledLayout::default(), None, None).unwrap();
+        report.lost
+    };
+    let own = lost(&["2026-09-01T04:42:35Z", "2026-09-01T04:43:01Z", "2026-09-01T04:44:00Z"]);
+    assert_eq!(own.len(), 1, "{own:?}");
+    assert!(own[0].contains("변경 추적") && own[0].contains('초'), "{own:?}");
+    assert_eq!(lost(&["2026-09-01T04:42:00Z"]), [""; 0]);
+}
+
+#[test]
+fn 너무_긴_글을_잘라도_글자를_반으로_자르지_않는다() {
+    let name = format!("{}😀", "a".repeat(65_534));
+    let mut own = text("글");
+    put(
+        &mut own,
+        0,
+        Control::of(ControlKind::Bookmark, Some(Setting::Bookmark(name))),
+    );
+    let field = Field {
+        kind: FieldKind::UserInformation,
+        command: "😀".repeat(32_768),
+        ..Field::default()
+    };
+    wrap(&mut own, 1..2, Setting::Field(field));
+    let mut document = document(vec![own]);
+    let font = doocom_model::style::FontFace {
+        name: format!("{}😀", "가".repeat(65_534)),
+        ..Default::default()
+    };
+    let styles = Arc::make_mut(&mut document.styles);
+    styles.fonts = doocom_model::style::PerScript(std::array::from_fn(|_| vec![font.clone()]));
+    let (file, report) = write(&document, &SettledLayout::default(), None, None).unwrap();
+    assert!(!report.lost.is_empty());
+    let opened = read(&file).unwrap().document;
+    let [Setting::Bookmark(name), Setting::Field(field)] = &settings(&opened)[..] else {
+        panic!()
+    };
+    assert_eq!(*name, "a".repeat(65_534));
+    assert_eq!(field.command, "😀".repeat(32_767));
+    let fonts = &opened.styles.fonts[doocom_model::style::Script::Hangul];
+    assert!(fonts.iter().any(|own| own.name == "가".repeat(65_534)));
+}

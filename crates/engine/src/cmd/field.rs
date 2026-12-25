@@ -102,6 +102,7 @@ impl Command for InsertBookmark {
         let name = bookmark_name(context, &self.name, None)?;
         let Some(to) = &self.to else {
             let at = context.resolve(&self.at, Side::After, |_| 0)?;
+            let at = context.draft.outside_guide(at);
             let own = Control::of(ControlKind::Bookmark, Some(Setting::Bookmark(name)));
             context
                 .draft
@@ -235,13 +236,12 @@ impl Command for Fill {
         let shape = shape_inside(context, &from, &to);
         let at = context.draft.delete(&from, &to, false);
         let guide = own.click_here(&context.draft.document).filter(|_| self.text.is_empty());
-        mark_filled(context, &own, guide.is_none());
         match guide {
-            Some(own) => {
-                context.draft.replace(&at.path, at.offset..at.offset, &own.guide, shape);
-                Ok(at)
+            Some(guide) => Ok(context.draft.show_guide(&own.place.start(), &guide.guide, shape)),
+            None => {
+                mark_filled(context, &own);
+                text::insert(context, at, &self.text, shape)
             }
-            None => text::insert(context, at, &self.text, shape),
         }
     }
 }
@@ -335,9 +335,8 @@ impl Command for Format {
                     offset: start.offset + 1,
                     ..start.clone()
                 };
-                if let Some(blank) = context.draft.blank_at(&inside) {
-                    let range = blank.begin + 1..blank.end;
-                    context.draft.replace(&start.path, range, &click.guide, None);
+                if context.draft.blank_at(&inside).is_some() {
+                    context.draft.show_guide(&start, &click.guide, None);
                 }
             }
             click.memo = set.memo.as_deref().map_or(click.memo, storable);
@@ -434,11 +433,11 @@ fn rename(context: &mut Context<'_>, own: &Found, name: String) {
     });
 }
 
-fn mark_filled(context: &mut Context<'_>, own: &Found, filled: bool) {
+fn mark_filled(context: &mut Context<'_>, own: &Found) {
     if let Place::Span { begin, .. } = &own.place {
         context.draft.edit_control(begin, |control| {
             if let Some(Setting::Field(own)) = &mut control.setting {
-                own.modified = filled;
+                own.modified = true;
             }
         });
     }

@@ -272,7 +272,7 @@ impl Writer<'_> {
             for paragraph in &list.paragraphs {
                 let shape = paragraph.shape_at(0);
                 let shape = self.document.styles.char_shape(shape).cloned().unwrap_or_default();
-                self.run(&format!(" {}", paragraph.plain_text()), &shape);
+                self.run(&format!(" {}", live(paragraph).plain_text()), &shape);
             }
         }
     }
