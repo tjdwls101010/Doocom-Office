@@ -744,20 +744,37 @@ fn fill_cells(
     }
     let mut last = 0;
     for (cell, list) in source.cells.iter().zip(&control.lists) {
-        // 합친 칸의 가운데에 놓이는 글은 그 칸이 시작하는 자리의 것만 넣는다.
         let (row, column) = (top + cell.row, left + cell.column);
-        let place = table
-            .cells
-            .iter()
-            .position(|own| (own.row, own.column) == (row, column));
-        let Some(place) = place else { continue };
+        let Some(place) = table.cell_at(row, column) else {
+            continue;
+        };
+        let target_cell = &table.cells[place];
         last = place;
-        context.draft.replace_list(owner, place, list.paragraphs.clone());
+        if (target_cell.row, target_cell.column) == (row, column) {
+            context.draft.replace_list(owner, place, list.paragraphs.clone());
+        } else if has_content(&list.paragraphs) {
+            // 합친 칸의 가운데로 떨어져 들어갈 칸이 없는 글은 말없이 빠뜨리지 않고 그 합친 칸에 이어 넣는다.
+            let empty = context
+                .draft
+                .control(owner)
+                .and_then(|own| own.lists.get(place))
+                .is_some_and(|own| !has_content(&own.paragraphs));
+            if empty {
+                context.draft.replace_list(owner, place, list.paragraphs.clone());
+            } else {
+                context.draft.append_list(owner, place, list.paragraphs.clone());
+            }
+        }
     }
     Ok(Position {
         path: ParagraphPath::inside(owner, last, 0),
         offset: 0,
     })
+}
+
+/// 빈 문단 하나뿐이 아닌, 남길 글이나 개체가 있는 목록인가
+fn has_content(paragraphs: &[Arc<Paragraph>]) -> bool {
+    paragraphs.len() > 1 || paragraphs.first().is_some_and(|own| !own.is_empty())
 }
 
 impl crate::edit::Draft {
@@ -772,5 +789,17 @@ impl crate::edit::Draft {
         };
         self.insert_whole(&first.with_index(count), own);
         (0..count).for_each(|_| self.remove(&first));
+    }
+
+    /// 목록 하나의 뒤에 문단들을 이어 붙인다.
+    fn append_list(&mut self, owner: &Position, list: usize, own: Vec<Arc<Paragraph>>) {
+        let first = ParagraphPath::inside(owner, list, 0);
+        let Some(count) = self
+            .control(owner)
+            .and_then(|own| Some(own.lists.get(list)?.paragraphs.len()))
+        else {
+            return;
+        };
+        self.insert_whole(&first.with_index(count), own);
     }
 }

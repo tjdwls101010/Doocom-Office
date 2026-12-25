@@ -463,13 +463,18 @@ pub fn caption_text(document: &Document, at: &Position, kind: NumberKind, text: 
 
 /// 새 개체의 아래에 캡션을 단다.
 pub fn add_caption(control: &mut Control, paragraphs: Vec<Arc<Paragraph>>) {
+    add_caption_on(control, paragraphs, CaptionSide::Bottom);
+}
+
+/// 새 개체의 지정한 쪽에 캡션을 단다.
+pub fn add_caption_on(control: &mut Control, paragraphs: Vec<Arc<Paragraph>>, side: CaptionSide) {
     control.lists.push(List {
         role: ListRole::Caption,
         paragraphs,
     });
     if let Some(frame) = &mut control.frame {
         frame.caption = Some(Caption {
-            side: CaptionSide::Bottom,
+            side,
             width: SIDE_WIDTH,
             gap: GAP,
             over_margin: false,

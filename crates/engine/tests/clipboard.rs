@@ -467,3 +467,205 @@ fn 캡션과_글상자의_안내문은_html로도_나가지_않는다() {
     assert!(clip.html().contains("표 이름") && clip.html().contains("상자"));
     assert!(!clip.text().contains("숨길") && !clip.html().contains("숨길"));
 }
+
+#[test]
+fn 칸_안의_글을_고르고_셀_블록을_붙이면_고른_자리만_바뀐다() {
+    let mut session = workshop();
+    run(
+        &mut session,
+        "text.insert",
+        json!({ "at": "s1/p4/t1/r2c1/p1", "text": "다라" }),
+    );
+    // r2c1은 "성진다라"다. r2c2("서울") 한 칸을 셀 블록으로 복사한다.
+    let clip = copy_cells(&mut session, "r2c2");
+    let native = clip.name();
+    // "진"(@1..@2)만 골라 text.paste로 붙인다.
+    run(
+        &mut session,
+        "text.paste",
+        json!({ "from": "s1/p4/t1/r2c1/p1@1", "to": "s1/p4/t1/r2c1/p1@2", "native": native }),
+    );
+    let cell = session
+        .document()
+        .paragraph(&ParagraphPath::inside(&at(3, 0), 2, 0))
+        .unwrap()
+        .clone();
+    assert_eq!(cell.plain_text(), "성다라", "고르지 않은 글이 남는다");
+    let inner = cell.controls().next().unwrap().1.table.as_ref().unwrap();
+    assert_eq!((inner.rows, inner.columns), (1, 1));
+    assert_eq!(
+        cell.controls().next().unwrap().1.lists[0].paragraphs[0].plain_text(),
+        "서울"
+    );
+    assert_eq!(rules::broken(session.document()), Default::default());
+
+    // 같은 상황에서 Session::paste와 결과가 같다.
+    let via_cmd = session.document().clone();
+    session.undo();
+    let path = ParagraphPath::inside(&at(3, 0), 2, 0);
+    session.select(
+        Position {
+            path: path.clone(),
+            offset: 1,
+        },
+        Position { path, offset: 2 },
+    );
+    session.paste(&clip, PasteStyle::Keep).unwrap();
+    assert_eq!(*session.document(), via_cmd);
+
+    // 고른 글이 없으면(from == to, to 없음, 또는 글자 자리 없는 셀 블록 선택) 칸을 채운다.
+    for params in [
+        json!({ "from": "s1/p4/t1/r2c1/p1@1", "to": "s1/p4/t1/r2c1/p1@1", "native": clip.name() }),
+        json!({ "from": "s1/p4/t1/r2c1/p1@1", "native": clip.name() }),
+        json!({ "from": "s1/p4/t1/r2c1/p1", "to": "s1/p4/t1/r2c1/p1", "native": clip.name() }),
+    ] {
+        let mut session = workshop();
+        run(&mut session, "text.paste", params.clone());
+        let cell = session
+            .document()
+            .paragraph(&ParagraphPath::inside(&at(3, 0), 2, 0))
+            .unwrap();
+        assert_eq!(cell.plain_text(), "서울", "{params}");
+        assert_eq!(cell.controls().count(), 0, "{params}");
+    }
+}
+
+#[test]
+fn html의_pre_빈_줄과_표의_캡션을_잃지_않는다() {
+    use doocom_model::frame::CaptionSide;
+
+    // 1) <pre> 안의 빈 줄과 인라인 태그
+    for (html, expected) in [
+        (
+            "<pre>첫 줄\n\n셋째 줄\n\n\n여섯째 줄</pre>",
+            vec!["첫 줄", "", "셋째 줄", "", "", "여섯째 줄"],
+        ),
+        ("<pre>\n첫 줄\n\n셋째 줄\n</pre>", vec!["첫 줄", "", "셋째 줄"]),
+        ("<pre><b>가</b>\n\n<i>나</i></pre>", vec!["가", "", "나"]),
+    ] {
+        let mut session = Session::new(doocom_engine::FileFormat::Hwpx, fonts());
+        session.paste_html(html, PasteStyle::Keep).unwrap();
+        assert_eq!(texts(&session), expected, "{html}");
+        assert_eq!(rules::broken(session.document()), Default::default(), "{html}");
+    }
+
+    // 2) 표의 <caption>은 우리 표의 캡션이 된다.
+    let mut session = Session::new(doocom_engine::FileFormat::Hwpx, fonts());
+    session
+        .paste_html(
+            "<table><caption><b>표 1.</b> 분기별 매출</caption><tr><td>1분기</td><td>100</td></tr></table>",
+            PasteStyle::Keep,
+        )
+        .unwrap();
+    assert_eq!(rules::broken(session.document()), Default::default());
+    let control = session.document().sections[0].paragraphs[0]
+        .controls()
+        .find(|(_, own)| own.table.is_some())
+        .unwrap()
+        .1
+        .clone();
+    assert_eq!(control.frame.as_ref().unwrap().caption.unwrap().side, CaptionSide::Top);
+    let caption = control.lists.iter().find(|own| own.role == ListRole::Caption).unwrap();
+    assert_eq!(caption.paragraphs[0].plain_text(), "표 1. 분기별 매출");
+    assert!(
+        session
+            .document()
+            .styles
+            .char_shape(caption.paragraphs[0].shape_at(0))
+            .unwrap()
+            .bold
+    );
+    assert!(address("s1/p1/t1/caption/p1").resolve(session.document()).is_ok());
+    let (saved, report) = session.to_bytes().unwrap();
+    assert!(report.lost.is_empty(), "{:?}", report.lost);
+    let reopened = Session::from_bytes(&saved, fonts()).unwrap();
+    let caption_path = address("s1/p1/t1/caption/p1").resolve(reopened.document()).unwrap();
+    assert_eq!(
+        reopened.document().paragraph(&caption_path).unwrap().plain_text(),
+        "표 1. 분기별 매출"
+    );
+
+    // 3) 닫지 않은 <caption>과 아래쪽 캡션도 잃지 않는다.
+    let mut session = Session::new(doocom_engine::FileFormat::Hwpx, fonts());
+    session
+        .paste_html(
+            "<table><caption style=\"caption-side:bottom\">아래 캡션<tr><td>가</td></tr></table>",
+            PasteStyle::Keep,
+        )
+        .unwrap();
+    assert_eq!(rules::broken(session.document()), Default::default());
+    let control = session.document().sections[0].paragraphs[0]
+        .controls()
+        .find(|(_, own)| own.table.is_some())
+        .unwrap()
+        .1
+        .clone();
+    assert_eq!(
+        control.frame.as_ref().unwrap().caption.unwrap().side,
+        CaptionSide::Bottom
+    );
+    let caption = control.lists.iter().find(|own| own.role == ListRole::Caption).unwrap();
+    assert_eq!(caption.paragraphs[0].plain_text(), "아래 캡션");
+    assert_eq!(control.lists[0].paragraphs[0].plain_text(), "가");
+}
+
+#[test]
+fn 셀_블록을_합친_칸에_붙여도_들어갈_칸이_없는_글을_빠뜨리지_않는다() {
+    let cell_texts = |session: &Session, list: usize| -> Vec<String> {
+        let control = session.document().sections[0].paragraphs[3]
+            .controls()
+            .next()
+            .unwrap()
+            .1;
+        control.lists[list]
+            .paragraphs
+            .iter()
+            .map(|own| own.plain_text())
+            .collect()
+    };
+
+    // 1) "성진 | 서울" 두 칸을 가로 합친 칸 r1c1(r1c1:r1c2)에 붙이면 "서울"이 이어 들어간다.
+    let mut session = workshop();
+    let before = session.document().clone();
+    let clip = copy_cells(&mut session, "r2c1:r2c2");
+    let table = "s1/p4/t1".to_owned().try_into().unwrap();
+    session
+        .select_cells(&table, Some("r1c1".to_owned().try_into().unwrap()))
+        .unwrap();
+    session.paste(&clip, PasteStyle::Keep).unwrap();
+    assert_eq!(cell_texts(&session, 0), ["성진", "서울"]);
+    assert_eq!(rules::broken(session.document()), Default::default());
+    assert!(session.undo() && *session.document() == before);
+
+    // 2) 첫 칸이 비고 둘째 칸만 글이 있는 블록("" | "부산")을 가로 합친 칸에 붙이면 "부산"만 남는다.
+    let mut session = workshop();
+    let clip = copy_cells(&mut session, "r3c1:r3c2");
+    let table = "s1/p4/t1".to_owned().try_into().unwrap();
+    session
+        .select_cells(&table, Some("r1c1".to_owned().try_into().unwrap()))
+        .unwrap();
+    session.paste(&clip, PasteStyle::Keep).unwrap();
+    assert_eq!(cell_texts(&session, 0), ["부산"]);
+
+    // 3) 둘째 칸이 빈 블록("성진" / "")을 세로 합친 칸 r1c3(r1c3:r2c3)에 붙이면 빈 줄을 덧붙이지 않는다.
+    let mut session = workshop();
+    let clip = copy_cells(&mut session, "r2c1:r3c1");
+    let table = "s1/p4/t1".to_owned().try_into().unwrap();
+    session
+        .select_cells(&table, Some("r1c3".to_owned().try_into().unwrap()))
+        .unwrap();
+    session.paste(&clip, PasteStyle::Keep).unwrap();
+    assert_eq!(cell_texts(&session, 1), ["성진"]);
+
+    // 4) r2c2에 두 칸("성진 | 서울")을 붙이면 r2c3를 덮는 합친 칸 r1c3("비고")에 "서울"이 이어 들어간다.
+    let mut session = workshop();
+    let clip = copy_cells(&mut session, "r2c1:r2c2");
+    let table = "s1/p4/t1".to_owned().try_into().unwrap();
+    session
+        .select_cells(&table, Some("r2c2".to_owned().try_into().unwrap()))
+        .unwrap();
+    session.paste(&clip, PasteStyle::Keep).unwrap();
+    assert_eq!(cell_texts(&session, 3), ["성진"]);
+    assert_eq!(cell_texts(&session, 1), ["비고", "서울"]);
+    assert_eq!(rules::broken(session.document()), Default::default());
+}
