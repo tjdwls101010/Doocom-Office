@@ -61,6 +61,15 @@ pub struct Found {
     pub after: String,
 }
 
+/// 찾은 것들. `find`와 달리 모두 자세히 적지는 않는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Matches {
+    pub total: usize,
+    /// 지금 고른 글이 찾은 것 가운데 몇 번째인가. 0부터 센다.
+    pub here: Option<usize>,
+    pub found: Vec<Found>,
+}
+
 /// 문단 하나에서 찾은 범위와, 정규식의 묶음을 채운 바꿀 글
 pub struct Hit {
     pub path: ParagraphPath,
@@ -329,7 +338,25 @@ impl Session {
     /// 문서에서 `query`에 맞는 곳. 문서에 나오는 차례로 `limit`개까지다.
     pub fn find(&mut self, query: &Query, limit: usize) -> Result<Vec<Found>, CommandError> {
         let hits = every(self.document(), query, None, None)?;
-        let starts = if hits.is_empty() {
+        Ok(self.described(hits, limit))
+    }
+
+    /// 화면의 찾기가 한 번에 묻는 것. 흔한 글자 하나는 수만 곳에 있으므로 앞의 `limit`개만 자세히 답하고, 모두 몇 곳이고 지금 고른 것이 몇 번째인지는 센다.
+    pub fn matches(&mut self, query: &Query, limit: usize) -> Result<Matches, CommandError> {
+        let hits = every(self.document(), query, None, None)?;
+        let here = self.selection().and_then(|own| {
+            hits.iter()
+                .position(|hit| start(hit) == own.start && end(hit) == own.end)
+        });
+        Ok(Matches {
+            total: hits.len(),
+            here,
+            found: self.described(hits, limit),
+        })
+    }
+
+    fn described(&mut self, hits: Vec<Hit>, limit: usize) -> Vec<Found> {
+        let starts = if hits.is_empty() || limit == 0 {
             HashMap::new()
         } else {
             self.page_starts()
@@ -357,7 +384,7 @@ impl Session {
                 text: own.text,
             }
         });
-        Ok(found.collect())
+        found.collect()
     }
 
     /// 커서 다음(`backward`면 앞)에서 처음 맞는 곳을 고른다. 끝까지 없으면 처음부터 다시 찾는다. 하나도 없으면 고른 것은 그대로고 거짓을 돌려준다.

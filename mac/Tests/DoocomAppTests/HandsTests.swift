@@ -285,6 +285,95 @@ struct HandsTests {
         #expect(bench.session.place?.from == all[(index + all.count - 1) % all.count], "앞의 것도 지금 자리에서 센다")
     }
 
+    /// 사이드바의 찾기와, 거기서 치고 누르는 손
+    private func replacing(_ bench: Bench) throws -> (pane: FindPane, type: (TextBox, String) -> Void, press: (String) throws -> Void, says: () -> [String]) {
+        bench.window.perform("edit.replace")
+        let pane = bench.window.workspace.sidebar.find
+        let type = { (box: TextBox, text: String) in
+            box.text = text
+            box.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        }
+        let press = { (title: String) in try #require(pane.descendants(PushButton.self).first { $0.title == title && $0.isEnabled }, "\(title) 단추가 없다").press() }
+        return (pane, type, press, { pane.descendants(Label.self).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue) })
+    }
+
+    @Test("찾아 바꾸기는 본문을 가리지 않고 사이드바에서 한다: 하나씩, 모두, 지우기, 고른 곳에서만")
+    func replaceInSidebar() throws {
+        let bench = try open(.caret("s1/p1@0"))
+        let every = { bench.session.paragraphs.map(\.text).joined(separator: "\n") }
+        let count = every().components(separatedBy: "문서").count - 1
+        let (pane, type, press, says) = try replacing(bench)
+        #expect(bench.window.dialog == nil && pane.isReplacing && bench.window.workspace.sidebar.pane == .find)
+        #expect(!pane.descendants(PushButton.self).contains { $0.isEnabled }, "찾을 말이 없으면 바꿀 것도 없다")
+        type(pane.box, "문서")
+        #expect(pane.descendants(PushButton.self).map(\.title) == ["지우고 다음", "모두 지우기"])
+        type(pane.replacementBox, "글월")
+        // Return은 다음 찾기다. 문서를 바꾸는 단추에는 키가 없다.
+        let before = every()
+        for box in [pane.box, pane.replacementBox] {
+            #expect(box.control(box.input, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+            #expect((bench.session.paragraphText as NSString).substring(with: bench.session.paragraphSelection) == "문서")
+        }
+        #expect(every() == before && pane.descendants(PushButton.self).allSatisfy { $0.keyEquivalent.isEmpty })
+        try press("바꾸고 다음")
+        #expect(every().components(separatedBy: "글월").count - 1 == 1)
+        #expect((bench.session.paragraphText as NSString).substring(with: bench.session.paragraphSelection) == "문서", "다음 것이 골라져 있다")
+        try press("모두 바꾸기")
+        #expect(says().contains("\(count - 1)곳을 바꿨습니다") && !every().contains("문서"))
+        #expect(bench.session.undo() && every().components(separatedBy: "문서").count - 1 == count - 1, "모두 바꾸기는 되돌리기 한 번이다")
+        bench.window.refreshNow()
+        // 고른 곳에서만은 그 안만 바꾸고, 하나씩은 까닭을 말한다.
+        let target = try #require(bench.session.paragraphs.first { $0.text.contains("문서") }).at
+        try bench.pick(.span("\(target)@0", "\(target)@\(bench.session.paragraphs.first { $0.at == target }!.text.utf16.count)"))
+        let inside = bench.session.paragraphs.first { $0.at == target }!.text.components(separatedBy: "문서").count - 1
+        try #require(pane.descendants(CheckBox.self).first { $0.title == "고른 곳에서만" }).press()
+        try press("바꾸고 다음")
+        #expect(says().contains { $0.contains("모두 바꾸기에 쓰입니다") })
+        try bench.pick(.span("\(target)@0", "\(target)@\(bench.session.paragraphs.first { $0.at == target }!.text.utf16.count)"))
+        try press("모두 바꾸기")
+        #expect(says().contains("\(inside)곳을 바꿨습니다") && every().contains("문서"))
+        type(pane.box, "글월")
+        #expect(!says().contains { $0.contains("바꿨습니다") }, "찾을 말을 고치면 앞의 결과는 지운다")
+    }
+
+    @Test("모양으로 찾아 바꾸는 창은 떠 있는 동안 본문을 막지 않고, 사이드바의 말을 이어받고, 다른 창을 열면 비킨다")
+    func floatingReplace() throws {
+        let bench = try open(.caret("s1/p1@0"))
+        let (pane, type, _, _) = try replacing(bench)
+        type(pane.box, "문서")
+        type(pane.replacementBox, "글월")
+        bench.window.perform("edit.replace.shape")
+        let first = try #require(bench.window.dialog)
+        #expect(first.isFloating && !first.isLive)
+        #expect(first.view.form.descendants(TextBox.self).prefix(2).map(\.text) == ["문서", "글월"])
+        first.confirm()
+        #expect((bench.session.paragraphText as NSString).substring(with: bench.session.paragraphSelection) == "문서")
+        bench.page.insertText("고침", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(bench.session.paragraphText.contains("고침") && bench.window.dialog === first)
+        bench.window.perform("edit.replace.shape")
+        #expect(bench.window.dialog === first)
+        bench.window.perform("char.shape")
+        #expect(bench.window.dialog !== first && bench.window.dialog?.isLive == true)
+        bench.window.dialog?.close()
+        #expect(bench.window.dialog == nil)
+    }
+
+    @Test("흔한 글자는 앞의 500곳만 늘어놓되, 모두 몇 곳이고 몇 번째인지는 센다")
+    func manyMatches() throws {
+        let session = try EngineSession(newDocument: "hwpx")
+        try session.run([EngineOperation("text.insert", ["at": "s1/p1", "text": .string(Array(repeating: "가나 가", count: 400).joined(separator: "\n"))])])
+        let bench = Bench(session)
+        bench.resize(CGSize(width: 1240, height: 900))
+        let (pane, type, _, says) = try replacing(bench)
+        try session.select(from: "s1/p1@0", to: "s1/p1@0")
+        type(pane.box, "가")
+        #expect(pane.matches.count == 500 && says().contains("800곳 · 목록에는 앞의 500곳"), "\(says())")
+        pane.step(-1)
+        #expect(says().contains("800 / 800곳 · 목록에는 앞의 500곳"), "\(says())")
+        bench.window.refreshNow()
+        #expect(says().contains("800 / 800곳 · 목록에는 앞의 500곳"), "화면을 다시 읽어도 몇 번째인지 남는다")
+    }
+
     @Test("다른 탭을 보는 동안 본문을 고쳐도 ⌘G는 진짜 그 말을 고른다")
     func findNextOnAnotherPane() throws {
         let bench = try open(.caret("s1/p1@0"))

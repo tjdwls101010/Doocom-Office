@@ -227,7 +227,7 @@ extension DocumentWindowController {
     func returnToDocument() { window?.makeFirstResponder(pageView) }
 
     /// 대화상자가 떠 있는가. 그동안에는 본문의 기능을 쓰지 않는다.
-    private var isCovered: Bool { dialog != nil && trying == nil || window?.attachedSheet != nil }
+    private var isCovered: Bool { dialog?.isFloating == false || window?.attachedSheet != nil }
 
     /// 본문 옆에 떠서 고르는 값을 입혀 보이는 창
     var trying: DialogController? { dialog.flatMap { $0.isLive ? $0 : nil } }
@@ -250,7 +250,7 @@ extension DocumentWindowController {
     }
 
     override func close() {
-        trying?.close()
+        if dialog?.isFloating == true { dialog?.close() }
         super.close()
     }
 }
@@ -341,7 +341,11 @@ extension DocumentWindowController: SidebarSource {
     var pageCount: Int { session.pageCount }
     func pageSize(_ page: Int) -> CGSize { session.pageSize(page) }
     func drawPage(_ page: Int, in context: CGContext) { session.draw(page: page, in: context) }
-    func find(_ query: FindQuery) throws -> [Match] { try session.find(query.json) }
+    func matches(_ query: FindQuery, limit: Int) throws -> Matches { try session.matches(query.json, limit: limit) }
+    var canReplace: Bool { CommandTable["edit.replace"].unavailable(in: state) == nil }
+    func replaceAll(_ replacement: Replacement) throws -> String? { try replacement.all(in: self) }
+    func replaceOne(_ replacement: Replacement) throws -> String? { try replacement.one(in: self) }
+    func openReplaceDialog() { perform("edit.replace.shape") }
 
     func findNext(_ query: FindQuery, backward: Bool) throws -> Bool {
         if pageViewHolds(pageView) { return true }

@@ -251,10 +251,13 @@ struct DialogTests {
         }
         #expect(bench.session.paragraphs.map(\.text) == texts)
         dialog.close()
-        // 고른 글이 없으면 켤 수 없다.
+        // 떠 있는 동안 고른 것이 바뀔 수 있으므로, 고른 글이 없으면 누를 때 말한다.
         try bench.pick(.caret("s1/p3@0"))
-        let (again, _) = try open(.replace, in: bench)
-        #expect(again.view.form.descendants(CheckBox.self).first { $0.title == "고른 곳에서만" }?.isEnabled == false)
+        let (again, other) = try open(.replace, in: bench)
+        try other.set("찾을 말", "계획")
+        try other.set("고른 곳에서만")
+        try #require(again.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "모두 지우기" }).press()
+        #expect(again.view.model.problem?.contains("먼저 고칠 곳을") == true && bench.session.paragraphs.map(\.text) == texts)
         again.close()
     }
 
@@ -838,9 +841,9 @@ struct DialogTests {
         try hand.set("찾을 말", "를")
         try press("모두 지우기")
         #expect(bench.session.paragraphs.map(\.text) == after)
-        #expect(dialog.view.model.problem?.contains("새로 고른") == true)
+        #expect(dialog.view.model.problem?.contains("먼저 고칠 곳을") == true)
         dialog.close()
-        // 다음 찾기로 고른 것이 옮겨 가면, 화면에 보이는 곳이 아니라 앞서 고른 곳을 바꾸게 된다.
+        // 다음 찾기로 고른 것이 옮겨 가면, 앞서 고른 곳이 아니라 화면에 골라져 보이는 것만 바꾼다.
         try bench.pick(.span("s1/p3@0", "s1/p3@12"))
         let (moved, second, push, _) = try replacing(bench)
         try second.set("찾을 말", "문서")
@@ -848,7 +851,8 @@ struct DialogTests {
         try push("다음 찾기")
         try second.set("고른 곳에서만")
         try push("모두 지우기")
-        #expect(bench.session.paragraphs.map(\.text) == after && moved.view.model.problem?.contains("새로 고른") == true)
+        let count = { (texts: [String]) in texts.joined().components(separatedBy: "문서").count - 1 }
+        #expect(count(bench.session.paragraphs.map(\.text)) == count(after) - 1 && moved.view.model.note == "1곳을 지웠습니다")
         moved.close()
     }
 

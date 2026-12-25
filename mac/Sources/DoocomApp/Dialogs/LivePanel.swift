@@ -5,6 +5,8 @@ import DoocomKit
 /// 본문 옆에 띄우는 모양 창의 판. 옮길 수 있고, 떠 있는 동안에도 본문을 굴려 볼 수 있다.
 @MainActor
 final class LivePanel: NSPanel {
+    /// ⌘W가 문서가 아니라 이 판을 닫아야 하면
+    var onClose: (() -> Void)?
     /// Page Up과 Page Down이 굴릴 본문
     weak var page: PageView?
 
@@ -31,7 +33,7 @@ final class LivePanel: NSPanel {
     // 키 창이라 이 둘을 먼저 받는다. AppKit에 맡기면 판의 빈 기록과 없는 닫기 단추 때문에 메뉴가 꺼진다.
     @objc func undo(_ sender: Any?) { page?.undo(sender) }
 
-    override func performClose(_ sender: Any?) { document?.performClose(sender) }
+    override func performClose(_ sender: Any?) { if let onClose { onClose() } else { document?.performClose(sender) } }
 
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
