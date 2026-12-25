@@ -543,6 +543,9 @@ fn frame(width: i32, height: i32) -> Frame {
         numbering: None,
         z_order: 0,
         caption: None,
+        description: String::new(),
+        fixed_size: false,
+        locked: false,
     }
 }
 
@@ -1179,6 +1182,7 @@ fn 담지_못하는_값은_잃었다고_말한다() {
                 page_break: TableBreak::None,
                 repeat_header: false,
                 fixed: false,
+                label: None,
             })),
             frame: Some(Box::new(frame(1000, 1000))),
             ..control(ControlKind::Table)
@@ -1221,9 +1225,9 @@ fn 담지_못하는_값은_잃었다고_말한다() {
     );
 }
 
-/// 모델에 없는 설명문은 원본 없이 쓰면 사라진다. 한글이 저절로 적는 설명은 세지 않는다.
+/// 설명문과 칸의 이름은 원본 없이도 옮긴다. 모델에 없는 매개변수는 잃었다고 말한다.
 #[test]
-fn 모델에_없는_것도_잃으면_말한다() {
+fn 설명문과_칸의_이름을_옮기고_모르는_매개변수는_말한다() {
     let opened = |text: &str| {
         let units: Vec<u16> = text.encode_utf16().collect();
         let mut header = object(b"gso ", GRAPHIC, [0, 0, 400, 300, 0], [0; 4], 9);
@@ -1238,35 +1242,46 @@ fn 모델에_없는_것도_잃으면_말한다() {
     let own = opened("매출 그래프");
     let moved = |own: &Opened| {
         let document = &own.document;
-        write(document, &SettledLayout::default(), None, Some(&own.inventory))
-            .unwrap()
-            .1
-            .lost
+        let (file, report) = write(document, &SettledLayout::default(), None, Some(&own.inventory)).unwrap();
+        (read(&file).unwrap(), report.lost)
     };
-    assert_eq!(moved(&own), ["개체의 설명문 1개"]);
+    let (again, lost) = moved(&own);
+    assert_eq!(lost, [""; 0]);
+    let described = |own: &Opened| {
+        let (_, control) = own.document.sections[0].paragraphs[1].controls().next().unwrap();
+        control.frame.as_deref().unwrap().description.clone()
+    };
+    assert_eq!([described(&own), described(&again)], ["매출 그래프"; 2]);
     assert_eq!(save(&own, &own.document).1.lost, [""; 0]);
-    // 필드 이름이 붙은 칸. 목록 머리 뒤에 이름표(10바이트)와 글자 수, 글이 있다. 한글 문서의 칸 4,140개가 그렇다.
+    // 필드 이름이 붙은 칸. 목록 머리 뒤에 표시 한 바이트와 이름을 담은 매개변수 묶음이 있다. 개발용 문서의 칸 4,935개가 그렇다.
     let mut header = shorts(&[1, 0, 0, 0, 0, 0, 1, 1]);
     header.extend(ints(&[4000, 1000]));
     header.extend(shorts(&[0, 0, 0, 0, 1]));
     header.extend(ints(&[4000]));
-    header.extend([0xFF, 0x1B, 2, 1, 0, 0, 0, 0x40, 1, 0]);
+    header.extend([0xFF, 0x1B, 2, 1, 0, 0, 0, 0, 0x40, 1, 0]);
     header.extend(shorts(&[2, 0xC774, 0xB984]));
-    header.resize(67, 0);
+    header.resize(61, 0);
     let mut table = ints(&[0]);
     table.extend(shorts(&[1, 1, 0, 0, 0, 0, 0, 1, 1, 0]));
     let frame = object(b"tbl ", 1 | 4 << 15 | 2 << 18, [0, 0, 4000, 1000, 0], [0; 4], 5);
-    let mut below = vec![(CONTROL, 1, frame), (77, 2, table), (LIST, 2, header)];
+    // 매개변수 묶음 0x3003 안의 0x7001. 뜻을 모른다.
+    let mut unknown = shorts(&[0x21B, 1, 0, 0x3003, 0x8000, 0x3003, 1, 0, 0x7001, 9]);
+    unknown.extend(ints(&[1]));
+    let mut below = vec![(CONTROL, 1, frame), (87, 2, unknown), (77, 2, table), (LIST, 2, header)];
     below.extend(inner(2, "칸"));
     let named = read(&with_section(&[opening(), host(11, b"tbl ", true, below)].concat())).unwrap();
-    assert_eq!(moved(&named), ["칸이나 글상자의 이름 1개"]);
+    let (again, lost) = moved(&named);
+    assert_eq!(lost, ["개체에 덧붙은 자료 1개"]);
+    let cell = |own: &Opened| {
+        let (_, control) = own.document.sections[0].paragraphs[1].controls().next().unwrap();
+        control.table.as_deref().unwrap().cells[0].name.clone()
+    };
+    assert_eq!([cell(&named), cell(&again)], ["이름"; 2]);
     assert_eq!(save(&named, &named.document).1.lost, [""; 0]);
     // 개체를 지우면 설명문도 지운 것이다.
     let mut without = own.document.clone();
     Arc::make_mut(&mut without.sections[0]).paragraphs[1] = Arc::new(paragraph("지움"));
     assert_eq!(save(&own, &without).1.lost, [""; 0]);
-    let automatic = opened("사각형입니다.");
-    assert_eq!(moved(&automatic), [""; 0]);
 }
 
 /// 캡션 안에 든 표의 레코드를 바깥 표의 것으로 읽으면 표의 크기가 뒤바뀐다.
@@ -1293,6 +1308,7 @@ fn 캡션에_든_표를_바깥_표로_읽지_않는다() {
                 page_break: TableBreak::None,
                 repeat_header: false,
                 fixed: false,
+                label: None,
             })),
             frame: Some(Box::new(frame(1000, 1000))),
             ..control(ControlKind::Table)
@@ -1520,6 +1536,7 @@ fn 캡션이_있는_개체는_29번_비트를_켜고_더하거나_빼면_따라�
             page_break: TableBreak::None,
             repeat_header: false,
             fixed: false,
+            label: None,
         })),
         frame: Some(Box::new(Frame {
             width: Extent::Length(HwpUnit(4000)),
@@ -1640,6 +1657,7 @@ fn 표_영역이_65535를_넘으면_잘라_적고_잃었다고_말한다() {
             page_break: TableBreak::None,
             repeat_header: false,
             fixed: false,
+            label: None,
         })),
         frame: Some(Box::new(Frame {
             width: Extent::Length(HwpUnit(3000)),
@@ -1792,6 +1810,7 @@ fn 테두리가_없는_표는_보이지_않는_테두리를_가리킨다() {
             page_break: TableBreak::None,
             repeat_header: false,
             fixed: false,
+            label: None,
         })),
         frame: Some(Box::new(Frame {
             width: Extent::Length(HwpUnit(3000)),
@@ -1841,6 +1860,7 @@ fn 표의_새_칸은_지운_칸의_비트를_물려받지_않는다() {
             page_break: TableBreak::None,
             repeat_header: false,
             fixed: false,
+            label: None,
         })),
         frame: Some(Box::new(Frame {
             width: Extent::Length(HwpUnit(3000)),

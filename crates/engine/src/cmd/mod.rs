@@ -3,6 +3,7 @@
 pub mod cell;
 pub mod char;
 pub mod document;
+pub mod field;
 pub mod list;
 pub mod note;
 pub mod object;
@@ -82,5 +83,11 @@ pub const ALL: &[CommandInfo] = &[
     register::<page::ColumnBreak>(),
     register::<note::Insert>(),
     register::<section::FormatNotes>(),
+    register::<field::InsertClickHere>(),
+    register::<field::InsertBookmark>(),
+    register::<field::InsertHyperlink>(),
+    register::<field::Fill>(),
+    register::<field::Format>(),
+    register::<field::Remove>(),
     register::<document::EditInformation>(),
 ];

@@ -269,6 +269,8 @@ impl TableEdit {
                         row: at + row,
                         row_span: 1,
                         height,
+                        // 같은 이름의 칸이 둘이 되면 이름으로 부를 수 없다.
+                        name: String::new(),
                         ..own.cell.clone()
                     },
                     paragraphs: vec![blank_like(&own.paragraphs)],
@@ -440,6 +442,7 @@ impl TableEdit {
                             column_span: columns[1] - columns[0],
                             width: *width,
                             height,
+                            name: if first { own.cell.name.clone() } else { String::new() },
                             ..own.cell.clone()
                         },
                         paragraphs: match first {

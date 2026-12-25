@@ -154,6 +154,7 @@ impl Page {
                 area: object.area.into(),
                 in_line: object.control.frame.as_deref().is_some_and(|frame| frame.as_character),
             })),
+            Some(Object::Form(form)) => self.form(form, object, out),
             None => {}
         }
     }

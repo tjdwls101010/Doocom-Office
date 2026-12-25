@@ -8,6 +8,7 @@ use doocom_model::{
     object::{Object, ShapeKind},
     paragraph::{Control, ControlKind, Inline, LINE_BREAK, ListRole, OBJECT, Paragraph, Setting, TAB},
     resource::ResourceData,
+    shown::live,
     style::{Alignment, CharShape, Heading, LineSpacing, ResourceId, Script, ScriptPosition},
     table::{CellAlignment, Table},
 };
@@ -132,6 +133,7 @@ impl Writer<'_> {
         }
         // 표는 `p` 안에 들 수 없다. 표를 만나면 문단을 닫고 다시 연다.
         let open = format!("<{name}>");
+        let own = &*live(own);
         let mut inlines = own.inlines().iter();
         let mut empty = true;
         for (range, id) in own.shapes_in(0..own.len()) {
@@ -233,6 +235,16 @@ impl Writer<'_> {
                 escape(&text, &mut self.out);
                 return;
             }
+            (Some(Setting::Overlap(own)), _) => return escape(&own.text, &mut self.out),
+            (Some(Setting::Ruby(own)), _) => {
+                self.out.push_str("<ruby>");
+                escape(&own.text, &mut self.out);
+                self.out.push_str("<rt>");
+                escape(&own.above, &mut self.out);
+                self.out.push_str("</rt></ruby>");
+                return;
+            }
+            (_, ControlKind::HiddenComment) => return,
             _ => {}
         }
         match (own.kind, own.table.as_deref(), own.object.as_deref()) {

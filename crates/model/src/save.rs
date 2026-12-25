@@ -99,8 +99,8 @@ pub fn adopt(document: &Document, settled: &SettledLayout, blank: &Document) -> 
             .map_or_else(|| blank_first.clone(), |p| Paragraph::clone(p));
         let kinds = [ControlKind::SectionStart, ControlKind::Columns];
         let defaults = kinds.map(|kind| find(&blank_first, kind).map(|(_, own)| own));
-        if define(&mut first, defaults.iter().flatten()) {
-            settled.forget(&ParagraphPath::body(index, 0));
+        for at in define(&mut first, defaults.iter().flatten()) {
+            settled.shift(&ParagraphPath::body(index, 0), at);
         }
         for default in defaults.iter().flatten() {
             let place = find(&first, default.kind).map(|(at, _)| at);
@@ -121,9 +121,9 @@ pub fn adopt(document: &Document, settled: &SettledLayout, blank: &Document) -> 
     (document, settled, vec![])
 }
 
-/// 구역의 첫 문단에 없는 정의(구역 정의와 단 설정)를 앞에 놓는다. 하나라도 놓았으면 참이다.
-pub fn define<'a>(first: &mut Paragraph, definitions: impl IntoIterator<Item = &'a Arc<Control>>) -> bool {
-    let mut added = false;
+/// 구역의 첫 문단에 없는 정의(구역 정의와 단 설정)를 앞에 놓는다. 놓은 자리들을 놓은 차례로 돌려준다.
+pub fn define<'a>(first: &mut Paragraph, definitions: impl IntoIterator<Item = &'a Arc<Control>>) -> Vec<usize> {
+    let mut added = vec![];
     // 단 설정은 구역 정의의 바로 뒤에 둔다. 구역 정의가 맨 앞이 아닌 문서도 있다.
     let mut place = 0;
     for own in definitions {
@@ -132,7 +132,7 @@ pub fn define<'a>(first: &mut Paragraph, definitions: impl IntoIterator<Item = &
             None => {
                 let shape = first.shape_at(place);
                 first.insert_inline(place, Inline::Control(own.clone()), Some(shape));
-                added = true;
+                added.push(place);
                 place + 1
             }
         };

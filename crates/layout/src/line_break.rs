@@ -2,6 +2,7 @@
 
 use crate::{
     measure::{Cell, Measure, OBJECT_CHARACTER},
+    overlap::ruby_room,
     tabs::TabRuler,
 };
 use doocom_geom::unit::HwpUnit;
@@ -131,13 +132,18 @@ impl<'a> Shaper<'a> {
             .iter()
             .filter(|(at, _)| *at >= start && end.is_none_or(|end| *at < end));
         let height = own.map(|(_, height)| *height).fold(text, HwpUnit::max);
+        // 규칙 "덧말의 줄": 위에 붙인 덧말은 줄을 글자 크기의 절반만큼, 아래에 붙인 것은 0.408배만큼 높이고, 비율로 정한 줄 간격도 늘어난 높이에서 구한다.
+        let controls = self.paragraph.controls();
+        let controls = controls.filter(|(at, _)| *at >= start && end.is_none_or(|end| *at < end));
+        let (above, below) = ruby_room(controls.map(|(_, own)| &**own), text);
+        let room = above + below;
         Line {
             start,
             top: HwpUnit::ZERO,
             height,
-            text_height: height,
-            baseline: HwpUnit((f64::from(height.0) * baseline_of(shape)).round() as i32),
-            spacing: spacing(shape.map_or(LineSpacing::Percent(160), |s| s.line_spacing), text),
+            text_height: height + room,
+            baseline: HwpUnit((f64::from(height.0) * baseline_of(shape)).round() as i32) + above,
+            spacing: spacing(shape.map_or(LineSpacing::Percent(160), |s| s.line_spacing), text + room),
             left,
             width,
             flags: WHOLE_LINE,

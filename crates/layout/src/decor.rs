@@ -127,6 +127,14 @@ fn border_line(border: &Border, from: Point, to: Point, across: Point) -> impl I
 }
 
 /// 한 색으로 칠한 네모. 왼쪽, 위, 오른쪽, 아래의 차례다.
+pub(crate) fn solid(segments: Vec<Segment>, color: Color) -> Item {
+    Item::Path(Path {
+        segments,
+        fill: Some(Fill::Solid(paint(color))),
+        ..Path::default()
+    })
+}
+
 pub(crate) fn filled([left, top, right, bottom]: [f64; 4], color: Color) -> Item {
     let area = Edges {
         left,

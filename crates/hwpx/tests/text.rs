@@ -808,6 +808,7 @@ fn expected_table() -> Table {
                 header: true,
                 protected: true,
                 editable: true,
+                name: String::new(),
             },
             Cell {
                 column: 2,
@@ -832,6 +833,7 @@ fn expected_table() -> Table {
         page_break: TableBreak::BetweenCells,
         repeat_header: true,
         fixed: true,
+        label: None,
     }
 }
 
@@ -1328,6 +1330,9 @@ fn 개체의_크기와_자리와_캡션을_읽는다() {
             gap: length(-283),
             over_margin: true,
         }),
+        description: String::new(),
+        fixed_size: false,
+        locked: false,
     };
     assert_eq!(control.frame.as_deref(), Some(&expected));
 }
@@ -1358,6 +1363,9 @@ fn 갈래로_적은_개체와_모자란_개체의_틀을_읽는다() {
         z_order: 0,
         numbering: None,
         caption: None,
+        description: String::new(),
+        fixed_size: false,
+        locked: false,
     };
     assert_eq!(only_control(odd).frame.as_deref(), Some(&expected));
     assert_eq!(only_control(r#"<hp:rect zOrder="1"/>"#).frame, None);

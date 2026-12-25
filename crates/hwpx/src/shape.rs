@@ -137,6 +137,7 @@ impl Reader<'_> {
                 .map_or(Fill::default(), |own| fill(own, self.names)),
             shadow: element.child("shadow").and_then(shadow),
             text: element.child("drawText").map(|own| self.text_box(own)),
+            link: link(element),
         })
     }
 
@@ -251,7 +252,7 @@ fn write_component(shell: &mut Shell, shape: &Shape, frame: Option<&Frame>, dept
     let counted = if depth == 0 { "PICTURE" } else { "NONE" };
     let mut attributes = frame::attributes(frame, id, counted);
     attributes.extend([
-        ("href", String::new()),
+        ("href", shape.link.clone().unwrap_or_default()),
         ("groupLevel", depth.to_string()),
         ("instid", shape.id.to_string()),
     ]);
@@ -425,6 +426,24 @@ fn write_point(shell: &mut Shell, tag: &str, point: Point) {
     shell.leaf(tag, &[("x", &point.x.0), ("y", &point.y.0)]);
 }
 
+/// 개체에 건 하이퍼링크의 명령 글. 묶음에는 HWP의 매개변수를 십진수로 옮긴 꼴로 적기도 한다.
+pub fn link(element: &Element) -> Option<String> {
+    const OBJECT: &str = "623";
+    const LINK: &str = "613";
+    let of = |parent: &Element, name: &str| {
+        parent
+            .elements()
+            .find(|own| own.attribute("name") == Some(name))
+            .cloned()
+    };
+    let own = element
+        .attribute("href")
+        .filter(|own| !own.is_empty())
+        .map(str::to_owned);
+    own.or_else(|| Some(of(&of(element.child("parameterset")?, OBJECT)?, LINK)?.own_text()))
+        .filter(|own| !own.is_empty())
+}
+
 /// 모델에 담지 않는 것. 묶음 안의 개체까지 본다.
 pub fn unmodeled(element: &Element) -> Vec<&'static str> {
     // 갈래로 적은 차트는 두 갈래가 같은 값을 되풀이한다.
@@ -440,7 +459,10 @@ pub fn unmodeled(element: &Element) -> Vec<&'static str> {
     }
     if element.name == "container" {
         let children = element.elements().filter(|own| own.child("renderingInfo").is_some());
-        found.extend(children.flat_map(unmodeled));
+        for child in children {
+            found.extend(unmodeled(child));
+            found.extend(frame::inner_description(child));
+        }
     }
     found
 }

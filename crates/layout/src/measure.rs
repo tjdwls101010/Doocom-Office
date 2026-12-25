@@ -1,6 +1,7 @@
 use crate::{
     labels::{Labels, Number},
     line_break::indent_of,
+    overlap::composed,
     table::Grid,
 };
 use doocom_fonts::{Advance, Drawing, FaceId, FontKind, Fonts, Request, Widths};
@@ -8,6 +9,7 @@ use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     frame::{CaptionSide, Extent, Frame},
     paragraph::{Control, ControlKind, Inline, OBJECT, Paragraph, TAB},
+    shown::{Shown, shown},
     style::{self, CharShape, CharShapeId, FontFace, Heading, ParaHead, Script, Styles, TextOffset},
 };
 use std::{collections::HashMap, sync::Arc};
@@ -40,6 +42,8 @@ pub struct Measure {
     readings: Arc<HashMap<FontFace, Widths>>,
     /// 문단마다의 번호. 번호의 폭도 줄을 나누는 데 든다.
     pub labels: Labels,
+    /// 인쇄할 쪽을 만든다. 누름틀의 안내문이 빠진다.
+    pub printing: bool,
 }
 
 /// 문단 머리에 놓는 글머리표나 번호
@@ -92,6 +96,7 @@ impl Measure {
             widths: HashMap::new(),
             readings: Arc::default(),
             labels: Labels::default(),
+            printing: false,
         }
     }
 
@@ -127,7 +132,7 @@ impl Measure {
                         },
                         None => match label.as_ref().and_then(|label| label.at(out.len())) {
                             Some(number) => self.number(number, shape, styles),
-                            None => Cell::default(),
+                            None => self.composed(control, shape, styles),
                         },
                     },
                     None => self.character(c, shape, styles),
@@ -138,7 +143,23 @@ impl Measure {
                 }
             }
         }
+        // 보이지 않는 글은 자리도 없다.
+        for (cell, own) in out.iter_mut().zip(shown(paragraph, self.printing)) {
+            if own == Shown::Hidden {
+                *cell = Cell::default();
+            }
+        }
         out
+    }
+
+    /// 겹친 글자와 덧말은 글자 하나처럼 놓인다. 다른 컨트롤에는 폭이 없다.
+    fn composed(&mut self, control: &Control, shape: Option<&CharShape>, styles: &Styles) -> Cell {
+        let own = shape.and_then(|shape| composed(self, control, shape, styles));
+        own.map_or(Cell::default(), |own| Cell {
+            character: Some(OBJECT_CHARACTER),
+            width: own.width,
+            ..Cell::default()
+        })
     }
 
     /// 첫 줄과 나머지 줄에서 글이 시작하기 전에 비는 폭. `width`는 문단 여백을 뺀 줄의 너비다.
@@ -293,6 +314,7 @@ impl Measure {
         Measure {
             readings: self.readings.clone(),
             labels: self.labels.clone(),
+            printing: self.printing,
             ..Measure::new(self.fonts.clone())
         }
     }

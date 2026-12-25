@@ -35,6 +35,8 @@ pub struct Places {
     pictures: Vec<ObjectAddress>,
     shapes: Vec<ObjectAddress>,
     styles: Vec<String>,
+    /// 필드를 가리키는 인자들
+    fields: Vec<Value>,
     /// 문서에 나오는 글자들. 찾기가 늘 헛돌지 않게 한다.
     letters: Vec<String>,
 }
@@ -48,9 +50,16 @@ impl Places {
             tables: vec![],
             pictures: vec![],
             shapes: vec![],
+            fields: vec![],
             letters: vec!["가".into()],
             styles: document.styles.named.iter().map(|own| own.name.clone()).collect(),
         };
+        for own in session.fields(None, usize::MAX, None).unwrap().fields {
+            if !own.name.is_empty() {
+                out.fields.push(json!({ "name": own.name, "number": own.number }));
+            }
+            out.fields.push(json!({ "at": own.at }));
+        }
         for (path, own) in document.every_paragraph() {
             for (offset, control) in own.controls() {
                 let at = Position {
@@ -157,6 +166,9 @@ impl Maker<'_> {
                 } else {
                     json!(self.dice.pick(own))
                 }
+            }
+            "field" if !self.places.fields.is_empty() && self.dice.often(90) => {
+                self.dice.pick(&self.places.fields).clone()
             }
             "table" if !self.places.tables.is_empty() => json!(self.dice.pick(&self.places.tables)),
             "text" if self.dice.often(50) && schema["type"] == "string" => json!(self.dice.pick(&self.places.letters)),

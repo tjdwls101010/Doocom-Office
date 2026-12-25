@@ -22,12 +22,23 @@ const table::Table::MOST_ROWS
 enum columns::ColumnKind { Normal, Balanced, Parallel }
 enum columns::ColumnOrder { FromLeft, FromRight, Mirrored }
 enum columns::ColumnWidths { Equal, Each }
+enum field::FieldKind { ClickHere, Hyperlink, Bookmark, Formula, CrossReference, Date, DocumentDate, Path, Summary, UserInformation, MailMerge, Memo, Proofreading, PrivateInformation, TableOfContents, Citation, Bibliography, Metadata, Unknown }
+enum field::LinkKind { Web, Mail, Bookmark, File }
+enum field::Proofreading { Sign, Delete, Attach, Clipping, Sawtooth, Thinking, Praise, Line, SimpleChange, Hyperlink, LineAttach, LineLink, LineTransfer, RightMove, LeftMove, Transfer, SimpleInsert, Split, Change }
+enum form::ButtonState { Off, On, Mixed }
+enum form::EditAlignment { Left, Center, Right }
+enum form::FormKind { PushButton, CheckBox, RadioButton, ComboBox, Edit }
+enum form::ScrollBars { None, Vertical, Horizontal, Both }
 enum frame::Align { Start, Center, End, Inside, Outside }
 enum frame::Area { Paper, Page, Column, Paragraph }
 enum frame::CaptionSide { Left, Right, Top, Bottom }
 enum frame::Extent { Length, Share }
 enum frame::TextFlow { Both, Left, Right, Larger }
 enum frame::TextWrap { Square, TopAndBottom, BehindText, InFrontOfText, Tight, Through }
+enum mark::ChangeKind { Inserted, Deleted, CharShape, ParaShape }
+enum mark::OverlapOutline { None, Circle, FilledCircle, Rectangle, FilledRectangle, Triangle, FilledTriangle, Light, Diamond, FilledDiamond, RoundedRectangle, Recycle, ThinRecycle, ThickRecycle }
+enum mark::RubyAlign { Justify, Left, Right, Center, Distribute, DistributeSpace }
+enum mark::RubyPlace { Top, Bottom, Center }
 enum number::MasterPages { Every, Even, Odd, Last, At }
 enum number::NumberKind { Page, Footnote, Endnote, Figure, Table, Equation, TotalPages }
 enum number::PageEdge { Top, Bottom }
@@ -40,15 +51,15 @@ enum object::Corner { LeftTop, RightTop, LeftBottom, RightBottom }
 enum object::EmbeddedKind { Unknown, Embedded, Link, Static, Equation }
 enum object::LineAlignment { Center, Outside, Inside }
 enum object::LineCap { Round, Flat }
-enum object::Object { Shape, Equation }
+enum object::Object { Shape, Equation, Form }
 enum object::Route { Straight, Bent, Curved }
 enum object::ShadowKind { Parallel, Shear, Perspective, Smaller, Larger }
 enum object::ShapeKind { Line, Rectangle, Ellipse, Arc, Polygon, Curve, Connector, Picture, Embedded, Group, Unknown }
-enum paragraph::ControlKind { SectionStart, Columns, Table, Shape, Equation, HeaderFooter, Note, Number, PageNumber, Bookmark, FieldBegin, FieldEnd, Form, Mark, Other }
+enum paragraph::ControlKind { SectionStart, Columns, Table, Shape, Equation, HeaderFooter, Note, Number, PageNumber, Bookmark, FieldBegin, FieldEnd, Form, Mark, Overlap, Ruby, HiddenComment, Other }
 enum paragraph::Inline { Tab, Control }
-enum paragraph::ListRole { Cell, TextBox, HeaderFooter, Note, MasterPage, Other, Caption }
+enum paragraph::ListRole { Cell, TextBox, HeaderFooter, Note, MasterPage, Memo, Other, Caption }
 enum paragraph::NoteKind { Footnote, Endnote }
-enum paragraph::Setting { Columns, AutoNumber, NewNumber, PageNumber, Hidden, HeaderFooter, Note, MasterPages, Highlight }
+enum paragraph::Setting { Columns, AutoNumber, NewNumber, PageNumber, PageParity, Hidden, HeaderFooter, Note, MasterPages, Highlight, CharStyle, Tracked, TitleMark, Field, Bookmark, IndexMark, HiddenComment, Overlap, Ruby }
 enum protection::Protection { None, Password, Distribution }
 enum resource::ResourceData { Stored, New, Linked, Missing }
 enum section_setup::BackgroundArea { Paper, Page, Border }
@@ -58,6 +69,7 @@ enum section_setup::NoteLineLength { Length, ThirdOfColumn, Column }
 enum section_setup::NoteNumbering { Continuous, EachSection, EachPage }
 enum section_setup::NotePlace { EachColumn, AcrossColumns, RightmostColumn, DocumentEnd, SectionEnd }
 enum section_setup::Shown { EveryPage, ExceptFirst, OnlyFirst }
+enum shown::Shown { Plain, Hidden, Guide, Inserted, Deleted }
 enum step::ListPlace { At, End, Gone }
 enum step::Moved { To, Deleted }
 enum step::Side { Before, After }
@@ -93,8 +105,21 @@ fn document::Document::every_paragraph
 fn document::Document::list_mut
 fn document::Document::paragraph
 fn document::Document::paragraphs
+fn field::ClickHere::command
+fn field::ClickHere::parse
+fn field::Field::as_click_here
+fn field::Field::as_link
+fn field::Field::as_memo
+fn field::Field::click_here
+fn field::Field::hyperlink
+fn field::Link::command
+fn field::Link::parse
+fn field::MemoStamp::parse
+fn mark::TrackedChange::unrecorded
 fn number::number_text
 fn object::Crop::new
+fn object::Link::command
+fn object::Link::parse
 fn object::Matrix::new
 fn object::Matrix::transform
 fn object::Placing::new
@@ -107,9 +132,15 @@ fn object::Shape::turned
 fn object::Step::map
 fn object::Step::map_character
 fn object::Step::path
+fn paragraph::Control::begins_pair
 fn paragraph::Control::changed_settings
 fn paragraph::Control::edit_table
+fn paragraph::Control::field
+fn paragraph::Control::letters
+fn paragraph::Control::new_pair
+fn paragraph::Control::of
 fn paragraph::ControlKind::is_object
+fn paragraph::ControlKind::setting_name
 fn paragraph::Paragraph::append
 fn paragraph::Paragraph::blank_like
 fn paragraph::Paragraph::control_mut
@@ -139,6 +170,7 @@ fn paragraph::Paragraph::split_off
 fn paragraph::Paragraph::text_start
 fn paragraph::Paragraph::units
 fn paragraph::has_inline
+fn paragraph::new_pair_token
 fn paragraph::storable
 fn position::ParagraphPath::body
 fn position::ParagraphPath::body_index
@@ -170,6 +202,14 @@ fn save::resources_in_body
 fn save::unused_resources
 fn save::with_contents
 fn save::without_images
+fn shown::Blank::holds
+fn shown::blanks
+fn shown::differs_in_print
+fn shown::guides
+fn shown::live
+fn shown::live_text
+fn shown::shown
+fn shown::vanishes
 fn source_token::SourceTokens::issue
 fn source_token::SourceTokens::new
 fn source_token::SourceTokens::since
@@ -178,7 +218,7 @@ fn step::Step::map_character
 fn step::Step::path
 fn step::map_object_through
 fn step::map_through
-fn stored_layout::SettledLayout::forget
+fn stored_layout::SettledLayout::shift
 fn style::BorderFill::is_invisible
 fn style::FromOne::as_slice
 fn style::FromOne::get
@@ -227,12 +267,22 @@ struct columns::Columns { kind, count, widths, order, line }
 struct document::Document { sections, styles, resources, information, protection }
 struct document::PageSetup { width, height, left, right, top, bottom, header, footer, gutter }
 struct document::Section { page, outline, setup, paragraphs, source }
+struct field::ClickHere { guide, memo }
+struct field::Field { kind, name, command, form_editable, modified, number }
+struct field::Link { kind, target }
+struct field::MemoStamp { author, created }
+struct form::Button { state, radio_group, three_states, opaque }
+struct form::Edit { multiple_lines, password, max_length, scroll_bars, inserts_tab, numbers_only, read_only, alignment }
+struct form::Form { kind, name, group, command, text, color, background, char_shape, follows_context, auto_size, word_wrap, tab_stop, tab_order, enabled, editable, printable, draws_frame, border }
 struct frame::Caption { side, width, gap, over_margin }
-struct frame::Frame { width, height, margin, as_character, affects_line_spacing, wrap, flow, horizontal, vertical, keep_in_page, allow_overlap, keep_with_anchor, z_order, numbering, caption }
+struct frame::Frame { width, height, margin, as_character, affects_line_spacing, wrap, flow, horizontal, vertical, keep_in_page, allow_overlap, keep_with_anchor, z_order, numbering, caption, description, fixed_size, locked }
 struct frame::Position { area, align, offset }
 struct information::Information { title, subject, author, date, keywords, comments, last_saved_by, created, modified }
 struct information::NotTimestamp
 struct information::Timestamp { 0 }
+struct mark::Overlap { text, outline, size, spread, shapes }
+struct mark::Ruby { text, above, place, size, option, style, align }
+struct mark::TrackedChange { kind, author, at, hidden, covers_break }
 struct number::AutoNumber { kind, number, format }
 struct number::HeaderFooter { edge, pages, vertical_alignment }
 struct number::Hidden { header, footer, master_page, border, background, page_number }
@@ -258,14 +308,14 @@ struct object::Point { x, y }
 struct object::Rotation { degrees, center }
 struct object::Segment { to, curved }
 struct object::Shadow { kind, color, x, y, alpha }
-struct object::Shape { kind, id, original, current, flip, rotation, placing, line, fill, shadow, text }
+struct object::Shape { kind, id, original, current, flip, rotation, placing, line, fill, shadow, text, link }
 struct object::Size { width, height }
 struct object::Step { scale, turn }
 struct object::TextBox { list, margin, width, vertical_alignment, direction, wrap }
 struct paragraph::Breaks { section, columns, page, column }
 struct paragraph::Control { kind, pair, source, lists, table, frame, object, setting }
 struct paragraph::List { role, paragraphs }
-struct paragraph::Paragraph { para_shape, style, breaks, source }
+struct paragraph::Paragraph { para_shape, style, breaks, merged, source }
 struct paragraph::ShapeRun { start, shape }
 struct paragraph::Tab { width, leader, kind, source }
 struct position::ParagraphPath
@@ -280,6 +330,7 @@ struct section_setup::PageBorder { border_fill, from, margin, around_header, aro
 struct section_setup::PageBorders { every, even, odd }
 struct section_setup::SectionSetup { landscape, binding, starts_on, start_numbers, first_page, hide_empty_lines, line_grid, character_grid, column_gap, default_tab, direction, footnotes, endnotes, borders }
 struct section_setup::StartNumbers { page, figure, table, equation }
+struct shown::Blank { begin, end, guide }
 struct source_token::SourceToken
 struct source_token::SourceTokens
 struct stored_layout::Line { start, top, height, text_height, baseline, spacing, left, width, flags }
@@ -312,9 +363,10 @@ struct style::TabStop { position, alignment, leader }
 struct style::TabStops { stops, auto_left, auto_right }
 struct style::Underline { place, kind, color }
 struct table::Block { top, left, bottom, right }
-struct table::Cell { row, column, row_span, column_span, width, height, padding, own_padding, border_fill, vertical_alignment, wrap, direction, header, protected, editable }
+struct table::Cell { row, column, row_span, column_span, width, height, padding, own_padding, border_fill, vertical_alignment, wrap, direction, header, protected, editable, name }
+struct table::Label { top, left, width, height, column_gap, row_gap, columns, rows, landscape, page_width, page_height }
 struct table::Sides { left, right, top, bottom }
-struct table::Table { rows, columns, cells, spacing, padding, border_fill, zones, page_break, repeat_header, fixed }
+struct table::Table { rows, columns, cells, spacing, padding, border_fill, zones, page_break, repeat_header, fixed, label }
 struct table::Zone { first_row, first_column, last_row, last_column, border_fill }
 struct table_edit::TableEdit
 struct validate::CellPlace { row, column, row_span, column_span }

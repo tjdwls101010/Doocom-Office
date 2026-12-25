@@ -198,6 +198,7 @@ fn 표는_배경을_먼저_칠하고_가로선이_모서리를_채운다() {
             page_break: TableBreak::None,
             repeat_header: false,
             fixed: false,
+            label: None,
         })),
         object: None,
         frame: Some(Box::default()),

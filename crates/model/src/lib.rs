@@ -4,9 +4,12 @@
 
 pub mod columns;
 pub mod document;
+pub mod field;
+pub mod form;
 pub mod frame;
 pub mod information;
 mod intern;
+pub mod mark;
 pub mod number;
 pub mod object;
 pub mod paragraph;
@@ -16,6 +19,7 @@ pub mod resource;
 pub mod save;
 pub mod section_setup;
 mod shape_edit;
+pub mod shown;
 pub mod source_token;
 pub mod step;
 pub mod stored_layout;

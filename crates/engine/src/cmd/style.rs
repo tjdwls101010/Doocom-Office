@@ -7,6 +7,7 @@ use crate::{
     registry::{Command, CommandError, Context},
 };
 use doocom_model::{
+    paragraph::{Control, Setting},
     position::Position,
     step::Side,
     style::{CharShapeId, NamedStyle, ParaShapeId, StyleId, StyleKind, Styles},
@@ -14,6 +15,7 @@ use doocom_model::{
 use schemars::JsonSchema;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// 스타일의 종류
 #[derive(Clone, Copy, Default, Deserialize, JsonSchema)]
@@ -315,7 +317,47 @@ impl Command for Delete {
         for path in paths {
             context.draft.format(&path, |own| own.style = moved(own.style));
         }
+        move_marks(context, gone, &moved);
         Ok(context.caret.clone())
+    }
+}
+
+/// 글 속에서 스타일을 가리키는 것들의 번호를 옮긴다. 지운 글자 스타일의 표시는 없앤다. 글자의 모양은 글에 이미 있고, 대신할 스타일은 문단의 것일 수 있다.
+fn move_marks(context: &mut Context<'_>, gone: StyleId, moved: &impl Fn(StyleId) -> StyleId) {
+    let every = || {
+        let document = &context.draft.document;
+        document.every_paragraph().flat_map(|(path, own)| {
+            let at = move |offset| Position {
+                path: path.clone(),
+                offset,
+            };
+            own.controls().map(move |(offset, own)| (at(offset), own))
+        })
+    };
+    let points = |own: &Control| matches!(&own.setting, Some(Setting::CharStyle(id)) if *id == gone);
+    let dropped: HashSet<_> = every()
+        .filter(|(_, own)| points(own))
+        .filter_map(|(_, own)| own.pair)
+        .collect();
+    let held = every().filter(|(_, own)| match &own.setting {
+        Some(Setting::CharStyle(id)) => *id > gone,
+        Some(Setting::Ruby(own)) => own.style >= gone,
+        _ => false,
+    });
+    let held: Vec<Position> = held.map(|(at, _)| at).collect();
+    let gone_marks = every().filter(|(_, own)| own.pair.is_some_and(|own| dropped.contains(&own)));
+    let gone_marks: Vec<Position> = gone_marks.map(|(at, _)| at).collect();
+    for at in held {
+        context.draft.edit_control(&at, |own| match &mut own.setting {
+            Some(Setting::CharStyle(id)) => *id = moved(*id),
+            Some(Setting::Ruby(own)) if own.style == gone => own.style = StyleId(0),
+            Some(Setting::Ruby(own)) => own.style = moved(own.style),
+            _ => {}
+        });
+    }
+    // 뒤에서부터 지워야 앞의 자리가 밀리지 않는다.
+    for at in gone_marks.into_iter().rev() {
+        context.draft.replace(&at.path, at.offset..at.offset + 1, "", None);
     }
 }
 

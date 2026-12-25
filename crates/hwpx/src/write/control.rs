@@ -2,6 +2,7 @@
 
 use super::{
     Edit, Edits, Fresh,
+    mark::Opened,
     section::{CORE, values_of},
     splice,
 };
@@ -57,9 +58,11 @@ impl Saving<'_, '_> {
         self.report.lost.push(format!("{place}: {what}"));
     }
 
-    /// 모델만으로 적은 컨트롤의 요소. 안의 글은 자리만 있다.
-    fn shape(&mut self, control: &Control, id: u32, definition: Option<(&Definition, &[String])>) -> Shaped {
-        let mut shell = Shell {
+    pub fn shell<'c>(&self, control: &'c Control, id: u32) -> Shell<'c>
+    where
+        Self: 'c,
+    {
+        Shell {
             writer: Writer { out: String::new() },
             names: self.fresh.names,
             lists: &control.lists,
@@ -68,11 +71,35 @@ impl Saving<'_, '_> {
             no_border: self.fresh.no_border,
             uses_no_border: false,
             lost: vec![],
-        };
+        }
+    }
+
+    /// 이 파트의 접두사로 바꾼 조각
+    pub fn fitted(&self, xml: String) -> String {
+        fit(xml, self.home)
+    }
+
+    /// 모델만으로 적은 컨트롤의 요소. 안의 글은 자리만 있다.
+    fn shape(&mut self, control: &Control, id: u32, definition: Option<(&Definition, &[String])>) -> Shaped {
+        let mut shell = self.shell(control, id);
         content::write(&mut shell, control, definition);
-        self.fresh.uses_no_border |= shell.uses_no_border;
-        let xml = fit(shell.writer.out, self.home);
-        Shaped { xml, lost: shell.lost }
+        let Shell {
+            writer,
+            uses_no_border,
+            lost,
+            ..
+        } = shell;
+        self.fresh.uses_no_border |= uses_no_border;
+        let xml = self.fitted(writer.out);
+        Shaped { xml, lost }
+    }
+
+    /// 새 번호로 적은 필드의 시작을 기억해 둔다. 끝이 그 번호를 가리킨다.
+    fn remember(&mut self, control: &Control, id: u32) {
+        if let (Some(pair), Some(own)) = (control.pair, control.field()) {
+            let opened = Opened::Field { id, kind: own.kind };
+            self.fresh.open.insert(pair, opened);
+        }
     }
 }
 
@@ -209,6 +236,10 @@ impl Source {
                 (Inline::Tab(_), Some((token, source))) => Some(source.fragment(self.text_of(token)?)),
                 (Inline::Control(control), Some((token, source))) => {
                     let duplicated = !saving.fresh.ids.mark_control(token);
+                    let is_copy = duplicated && control.kind == ControlKind::Mark && control.setting.is_some();
+                    if saving.closes_new(control) || is_copy {
+                        return saving.paired(control);
+                    }
                     let changed = self.changed_control(control, source, token, duplicated, &at, &place, saving);
                     let xml = match changed {
                         Some(xml) => xml,
@@ -268,6 +299,9 @@ impl Source {
     /// 원본이 없는 컨트롤. 모델에 뜻이 담기지 않은 종류면 `None`이다.
     fn new_control(&self, control: &Control, at: &Position, place: &str, saving: &mut Saving) -> Option<Fragment> {
         let is_definition = saving.definition.is_some_and(|own| std::ptr::eq(own, control));
+        if matches!(control.kind, ControlKind::FieldEnd | ControlKind::Mark) && control.pair.is_some() {
+            return saving.paired(control);
+        }
         if !is_definition && !content::is_whole(control) {
             return None;
         }
@@ -276,10 +310,10 @@ impl Source {
             saving.lose(place, "다른 문서에서 온 컨트롤의, 모델에 없는 값");
         }
         let xml = self.whole_control(control, is_definition, at, place, saving);
-        let place = if content::stands_alone(control.kind) {
-            Place::Run
-        } else {
-            Place::Ctrl
+        let place = match control.kind {
+            ControlKind::Mark => Place::Text,
+            kind if content::stands_alone(kind) => Place::Run,
+            _ => Place::Ctrl,
         };
         Some(Fragment {
             place,
@@ -302,6 +336,7 @@ impl Source {
             saving.fresh.ids.dedup_shape(shape, false);
         }
         let id = saving.fresh.ids.next();
+        saving.remember(&control, id);
         let shaped = if is_definition {
             let masters = self.masters(&control, None, &[], at, saving);
             saving.shape(&control, id, Some((&values_of(saving.section), &masters)))
@@ -380,7 +415,10 @@ impl Source {
         if what.is_empty() && !duplicated {
             return None;
         }
-        let kind_kept = own.kind == control.kind && (is_definition || control.kind != ControlKind::SectionStart);
+        // 구간을 두르는 표시의 뜻은 요소가 아니라 속성에 있기도 해서 그 자리에서 고칠 수 없다. 바꾸려면 새 짝을 놓는다.
+        let is_mark = control.kind == ControlKind::Mark && control.pair.is_some();
+        let kind_kept =
+            own.kind == control.kind && !is_mark && (is_definition || control.kind != ControlKind::SectionStart);
         if !kind_kept {
             if !what.is_empty() {
                 let lost = what.iter().map(|what| format!("{place}: 바뀐 {what}"));
@@ -407,6 +445,9 @@ impl Source {
         }
         // 바뀌지 않은 것은 두 조각에서 같아야 하므로 번호는 0으로 둔다. 복사본이면 새 번호를 준다.
         let new_id = if duplicated { saving.fresh.ids.next() } else { 0 };
+        if duplicated {
+            saving.remember(control, new_id);
+        }
         let (old, new) = if is_definition {
             let known = |own: &ListSource| match &self.sections.get(&own.home?)?.kind {
                 PartKind::Master { id, .. } => Some(id.clone()),

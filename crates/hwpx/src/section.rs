@@ -5,7 +5,8 @@ use crate::{
     manifest::{self, CONTENT},
     package::{Package, TEXT_LIMIT},
     paragraph::{self, InlineSources, ListSource, MasterSource, ParagraphSource, Reading},
-    setup::{self, Definition},
+    setup::{self, Definition, MEMO_SHAPE},
+    track::Tracking,
     xml::{ELEMENT_LIMIT, Element, name_of, parse},
 };
 use doocom_model::{
@@ -69,6 +70,7 @@ pub struct Source {
     homes: HashMap<SourceToken, SourceToken>,
     /// 문단 뒤에서 다음 문단까지 있던 것. 한글은 붙여 쓰지만 다른 프로그램은 줄을 바꾸기도 한다.
     pub(crate) gaps: HashMap<SourceToken, String>,
+    pub(crate) tracking: Tracking,
 }
 
 /// 구역이나 바탕쪽 파트의 원본
@@ -130,7 +132,12 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
     let content = parse(CONTENT, &package.read_text(CONTENT, &mut size)?, &mut elements)?;
     let mut tokens = SourceTokens::new();
     let (names, resources, files) = manifest::resources(&package, &content, &mut tokens);
-    let styles = header::read(&package.read_text(HEADER, &mut size)?, &names, &mut elements)?;
+    let header = package.read_text(HEADER, &mut size)?;
+    let styles = header::read(&header, &names, &mut elements)?;
+    let tracking = match header.contains("trackChange ") {
+        true => Tracking::read(&parse(HEADER, &header, &mut elements)?),
+        false => Tracking::default(),
+    };
     let (styles, resources) = (Arc::new(styles), Arc::new(resources));
     let information = Arc::new(information::read(&content));
     let parts = manifest::section_parts(&package, &content)?;
@@ -162,7 +169,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
         protection: package.protection.clone(),
     };
     let mut lines = HashMap::new();
-    let listed = names.clone();
+    let (listed, tracked) = (names.clone(), tracking.clone());
     let mut source = Source {
         package,
         styles,
@@ -177,6 +184,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
         inlines: HashMap::new(),
         homes: HashMap::new(),
         gaps: HashMap::new(),
+        tracking,
     };
     let mut master_parts = HashSet::new();
     for part in parts {
@@ -208,7 +216,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
                 continue;
             };
             let home = tokens.issue();
-            let mut reading = Reading::new(&text, &listed, &mut tokens);
+            let mut reading = Reading::new(&text, &listed, &tracked, &root, &mut tokens);
             reading.depth = 1;
             let paragraphs = paragraph::read_list(&bodies, &mut reading);
             let page = setup::read_master(&root);
@@ -233,7 +241,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
             source.sections.insert(home, own);
         }
         let bodies: Vec<&Element> = root.elements().filter(|e| e.name == "p").collect();
-        let mut reading = Reading::new(&text, &listed, &mut tokens);
+        let mut reading = Reading::new(&text, &listed, &tracked, &root, &mut tokens);
         reading.masters = masters;
         let paragraphs = paragraph::read_list(&bodies, &mut reading);
         let definition = reading.definition;
@@ -256,6 +264,10 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
         lines,
     };
     source.preview = save::preview(&document);
+    // 메모가 없는 문서의 메모 모양은 내용이 아니다. 한글은 새 문서에도 기본값을 적는다.
+    if !source.inlines.values().any(|own| own.is_memo()) {
+        inventory.framework.insert(MEMO_SHAPE.to_owned());
+    }
     Ok(Opened {
         document,
         stored_layout,

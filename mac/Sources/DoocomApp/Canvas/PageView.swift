@@ -13,6 +13,8 @@ protocol PageViewDelegate: AnyObject {
     func pageView(_ view: PageView, run call: EngineCall)
     func pageView(_ view: PageView, menuFor event: NSEvent) -> NSMenu?
     func pageViewDidScrollOrZoom()
+    /// ⌘을 누른 채 누른 곳에 링크가 있으면 열고 참을 준다.
+    func pageView(_ view: PageView, opensLinkOnPage page: Int, at point: CGPoint) -> Bool
     /// 지금 쓸 수 있는 명령인가
     func pageView(_ view: PageView, allows command: CommandID) -> Bool
 }
@@ -207,6 +209,7 @@ public final class PageView: NSView {
         isExtending = false
         let point = convert(event.locationInWindow, from: nil)
         let target = pagePoint(point)
+        if event.modifierFlags.contains(.command), delegate?.pageView(self, opensLinkOnPage: target.page, at: target.point) == true { return }
         if handles.begin(at: point, in: self) { return }
         if session.selectObject(onPage: target.page, at: target.point) {
             refresh(scrollToCaret: false)

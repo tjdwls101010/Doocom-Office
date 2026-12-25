@@ -8,15 +8,16 @@ use doocom_model::{
     document::{Document, Section},
     number::Pages,
     object::{Crop, Embedded, Object, Shape, ShapeKind},
-    paragraph::{Breaks, Control, ControlKind, Inline, Paragraph, Setting, Tab, has_inline},
+    paragraph::{Breaks, Control, ControlKind, Inline, OBJECT, Paragraph, Setting, Tab, has_inline},
     position::{ParagraphPath, Position},
     resource::ResourceData,
     save,
     section_setup::{PageBorder, PageBorders},
+    source_token::SourceToken,
     style::{BorderFillId, Image, ResourceId, Styles},
 };
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt::Debug,
     io::{Cursor, Read},
     sync::Arc,
@@ -98,13 +99,27 @@ fn explains(reason: &str, what: &str) -> bool {
     }
 }
 
-/// 모델만으로 쓸 수 있어야 하는 컨트롤. 나머지는 뜻이 모델에 없어 원본이 있어야 한다.
-fn is_written(kind: ControlKind) -> bool {
+/// 모델만으로 쓸 수 있어야 하는 컨트롤. 나머지는 뜻이 모델에 없어 원본이 있어야 한다. `known`은 시작하는 쪽의 뜻을 아는 짝들이다.
+fn is_written(own: &Control, known: &HashSet<SourceToken>) -> bool {
     use ControlKind::*;
-    matches!(
-        kind,
-        SectionStart | Columns | Table | Shape | Equation | HeaderFooter | Note | Number | PageNumber
-    )
+    match own.pair {
+        Some(pair) => known.contains(&pair),
+        None => match own.kind {
+            SectionStart | Columns | Table | Shape | Equation | HeaderFooter | Note | Number | PageNumber => true,
+            Form => own.object.is_some(),
+            _ => own.setting.is_some(),
+        },
+    }
+}
+
+/// 시작하는 쪽의 뜻이 모델에 있는 짝들
+fn known_pairs(document: &Document) -> HashSet<SourceToken> {
+    let mut out = HashSet::new();
+    for (_, paragraph) in document.every_paragraph() {
+        let begins = paragraph.controls().filter(|(_, own)| own.setting.is_some());
+        out.extend(begins.filter_map(|(_, own)| own.pair));
+    }
+    out
 }
 
 /// 문단과 탭과, 모델만으로 쓸 수 있는 컨트롤의 이름표를 모두 뗀 문서. 저장하는 쪽은 이것들을 새로 만든 것으로 본다.
@@ -127,8 +142,9 @@ pub fn without_tokens(document: &Document) -> Document {
             own.insert_inline(at, Inline::Tab(Tab { source: None, ..tab }), Some(shape));
         }
     }
+    let known = known_pairs(document);
     let mut document = each_control(document, &mut |control| {
-        if is_written(control.kind) {
+        if is_written(control, &known) {
             control.source = None;
         }
         let inside = control.lists.iter_mut().flat_map(|list| &mut list.paragraphs);
@@ -259,6 +275,12 @@ fn change_value(own: &mut Control) -> bool {
                 _ => Pages::Even,
             };
         }
+        (_, Some(Object::Form(own)), _) => own.tab_order += 1,
+        (.., Some(Setting::Field(own))) => own.modified = !own.modified,
+        (.., Some(Setting::Bookmark(name))) => name.push('가'),
+        (.., Some(Setting::IndexMark { first, .. })) => first.push('가'),
+        (.., Some(Setting::Overlap(own))) => own.size -= 1,
+        (.., Some(Setting::Ruby(own))) => own.size += 1,
         _ => return false,
     }
     true
@@ -269,6 +291,7 @@ pub fn differences(before: &Document, after: &Document, converted: bool) -> Vec<
     let mut comparing = Comparing {
         before,
         after,
+        spans: [spans(before), spans(after)],
         converted,
         seen_old_ids: HashSet::new(),
         seen_new_ids: HashSet::new(),
@@ -304,6 +327,8 @@ pub fn differences(before: &Document, after: &Document, converted: bool) -> Vec<
 struct Comparing<'a> {
     before: &'a Document,
     after: &'a Document,
+    /// 문단마다의 표시한 구간들
+    spans: [HashMap<ParagraphPath, Vec<Span>>; 2],
     converted: bool,
     seen_old_ids: HashSet<u32>,
     seen_new_ids: HashSet<u32>,
@@ -380,7 +405,14 @@ impl Comparing<'_> {
                 )
             })
             .collect();
-        let (mut old, mut new) = (old, new);
+        self.marks(path, &old_places, old);
+        old_places = {
+            let kinds = old.controls().map(|(_, own)| is_span(own));
+            let own = old_places.into_iter().zip(kinds);
+            own.filter(|(_, is_span)| !is_span).map(|(own, _)| own).collect()
+        };
+        let plain = (without_spans(old), without_spans(new));
+        let (mut old, mut new) = (&plain.0, &plain.1);
         let (old_kept, new_kept);
         if kinds(old) != kinds(new) {
             let dropped_old = missing_indices(old, new);
@@ -430,7 +462,9 @@ impl Comparing<'_> {
         };
         let breaks = (breaks(old), breaks(new));
         self.compare(&place, "나누기", &breaks.0, &breaks.1);
+        self.compare(&place, "앞 문단에 이어진 표시", &old.merged, &new.merged);
         self.compare(&place, "글자 모양", &old.shapes(), &new.shapes());
+        self.compare(&place, "시작과 끝의 짝", &pairs_in(old), &pairs_in(new));
         let places = (0..old.len()).filter(|at| has_inline(old.units()[*at]));
         let mut control_index = 0;
         for (offset, pair) in places.zip(old.inlines().iter().zip(new.inlines())) {
@@ -453,6 +487,29 @@ impl Comparing<'_> {
         }
     }
 
+    /// 표시한 구간들이 같은가. 같은 구간을 두 형식이 다른 수의 표시로 적으므로 표시 하나하나가 아니라 덮는 글로 견준다.
+    fn marks(&mut self, path: &ParagraphPath, places: &[String], old: &Paragraph) {
+        let [mut before, mut after] = self.spans.each_mut().map(|own| own.remove(path).unwrap_or_default());
+        before.retain(|own| {
+            let same = after.iter().position(|other| other == own);
+            same.map(|at| after.remove(at)).is_none()
+        });
+        let begins = |own: &Span| {
+            let mut controls = old.controls().enumerate();
+            controls.find_map(|(nth, (_, control))| {
+                (control.setting == own.setting && is_span(control) && control.begins_pair()).then_some(nth)
+            })
+        };
+        for own in before {
+            let place = begins(&own).and_then(|nth| places.get(nth).cloned());
+            self.found.push(Difference {
+                place: place.unwrap_or_else(|| save::place(path)),
+                what: format!("{MISSING} {:?}", ControlKind::Mark),
+                example: format!("{own:?} → {after:?}"),
+            });
+        }
+    }
+
     fn control(&mut self, place: &str, at: &Position, old: &Control, new: &Control) {
         self.compare(place, "컨트롤의 종류", &old.kind, &new.kind);
         let plain = |own: &Control| Control {
@@ -469,6 +526,14 @@ impl Comparing<'_> {
                     .for_each(|own| *own = visible(document, *own));
             }
         }
+        for own in [&mut old_own, &mut new_own] {
+            // hwpx의 양식 개체에는 글을 피하는 방식과 겹치는 차례가 없다. 글자처럼 취급하면 쓰이지도 않는다.
+            if let (ControlKind::Form, Some(frame)) = (own.kind, own.frame.as_deref_mut())
+                && frame.as_character
+            {
+                (frame.wrap, frame.flow, frame.z_order) = Default::default();
+            }
+        }
         if let (Some(Object::Shape(old)), Some(Object::Shape(new))) =
             (old_own.object.as_deref_mut(), new_own.object.as_deref_mut())
         {
@@ -477,7 +542,7 @@ impl Comparing<'_> {
         self.compare(place, "표의 틀", &old_own.table, &new_own.table);
         self.compare(place, "개체의 크기와 자리", &old_own.frame, &new_own.frame);
         self.compare(place, "개체의 내용", &old_own.object, &new_own.object);
-        self.compare(place, "번호나 단의 설정", &old_own.setting, &new_own.setting);
+        self.compare(place, old.kind.setting_name(), &old_own.setting, &new_own.setting);
         let roles = |own: &Control| -> Vec<_> {
             let lists = own.lists.iter();
             lists.map(|list| (list.role, list.paragraphs.len())).collect()
@@ -602,6 +667,99 @@ fn storage(bytes: &[u8]) -> Option<BTreeMap<String, Vec<u8>>> {
         out.insert(entry.path().display().to_string(), data);
     }
     Some(out)
+}
+
+/// 문단 하나에서 표시한 구간. 자리는 구간을 두르는 표시를 뺀 글에서 센다.
+#[derive(Clone, Debug, PartialEq)]
+struct Span {
+    /// 뜻을 모르는 표시면 없다.
+    setting: Option<Setting>,
+    start: usize,
+    end: usize,
+}
+
+/// 구간을 두르는 표시인가
+fn is_span(own: &Control) -> bool {
+    own.kind == ControlKind::Mark && own.pair.is_some()
+}
+
+fn without_spans(paragraph: &Paragraph) -> Paragraph {
+    let mut own = paragraph.clone();
+    let places: Vec<usize> = paragraph
+        .controls()
+        .filter(|(_, own)| is_span(own))
+        .map(|(at, _)| at)
+        .collect();
+    places.into_iter().rev().for_each(|at| own.remove(at..at + 1));
+    own
+}
+
+/// 문단마다의 구간들. hwp는 문단마다, hwpx는 글자 모양이 바뀔 때마다 구간을 나누어 적으므로 이어진 같은 뜻의 구간은 하나로 본다. 글이 없는 구간은 뜻이 없다. 문단의 끝을 지운 변경 추적만 남긴다.
+fn spans(document: &Document) -> HashMap<ParagraphPath, Vec<Span>> {
+    let mut out: HashMap<ParagraphPath, Vec<Span>> = HashMap::new();
+    let mut open: Vec<(Option<SourceToken>, Option<Setting>, usize)> = vec![];
+    let mut list: Option<ParagraphPath> = None;
+    for (path, paragraph) in document.every_paragraph() {
+        if paragraph.controls().all(|(_, own)| !is_span(own)) && open.is_empty() {
+            continue;
+        }
+        if list.as_ref().is_some_and(|own| !own.same_list(&path)) {
+            open.clear();
+        }
+        let mut own: Vec<Span> = vec![];
+        // 짝을 잃은 표시는 옮기지 않고 잃었다고 말하는 것이라, 자리를 세는 데 넣지 않는다.
+        let is_orphan = |own: &Control| own.kind == ControlKind::Mark && own.pair.is_none() && own.setting.is_none();
+        let left_out = |own: &Control| is_span(own) || is_orphan(own);
+        let marks = paragraph.controls().enumerate().filter(|(_, (_, own))| left_out(own));
+        let plain = without_indices(paragraph, &marks.map(|(nth, _)| nth).collect::<Vec<_>>());
+        let plain = plain.units();
+        let mut put = |setting: Option<Setting>, start: usize, end: usize| {
+            let covers_break = matches!(&setting, Some(Setting::Tracked(own)) if own.covers_break);
+            if start == end && !covers_break {
+                return;
+            }
+            // hwpx의 글자 스타일은 글의 속성이라 컨트롤만 덮은 것은 적을 자리가 없다. 컨트롤의 모양은 글자 모양에 이미 있다.
+            if matches!(setting, Some(Setting::CharStyle(_))) && plain[start..end].iter().all(|own| *own == OBJECT) {
+                return;
+            }
+            match own.iter_mut().find(|own| own.setting == setting && own.end == start) {
+                Some(before) => before.end = end,
+                None => own.push(Span { setting, start, end }),
+            }
+        };
+        let mut before = 0;
+        for (at, control) in paragraph.controls().filter(|(_, own)| left_out(own)) {
+            let at = at - before;
+            before += 1;
+            if is_orphan(control) {
+                continue;
+            }
+            if control.begins_pair() {
+                open.push((control.pair, control.setting.clone(), at));
+            } else if let Some(nth) = open.iter().rposition(|(pair, ..)| *pair == control.pair) {
+                let (_, setting, start) = open.remove(nth);
+                put(setting, start, at);
+            }
+        }
+        for (_, setting, start) in &mut open {
+            put(setting.clone(), std::mem::take(start), paragraph.len() - before);
+        }
+        list = Some(path.clone());
+        out.insert(path, own);
+    }
+    out
+}
+
+/// 이 문단에서 끝나는 짝마다, 문단에서 몇 번째 컨트롤이 시작인지. 앞 문단에서 시작했으면 없다.
+fn pairs_in(own: &Paragraph) -> Vec<Option<usize>> {
+    let begin = |end: &Control| {
+        let mut controls = own.controls();
+        controls.position(|(_, own)| own.pair == end.pair && own.begins_pair())
+    };
+    let ends = own
+        .controls()
+        .filter(|(_, own)| own.pair.is_some() && !own.begins_pair());
+    ends.map(|(_, own)| begin(own)).collect()
 }
 
 fn kinds(own: &Paragraph) -> Vec<ControlKind> {

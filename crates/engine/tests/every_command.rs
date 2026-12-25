@@ -89,7 +89,7 @@ fn 예시는_모두_그대로_부를_수_있고_되돌리면_처음으로_돌아
                 command.id
             );
         }
-        let mut session = workshop();
+        let mut session = workshop_with_fields();
         let before = session.document().clone();
         assert_eq!(broken(&before), Default::default());
         if let Err(error) = session.run(command.id, example.clone()) {
@@ -131,7 +131,7 @@ fn 무작위_명령을_이어_불러도_구조가_깨지지_않는다() {
             .map(|seed| {
                 scope.spawn(move || {
                     let (mut dice, mut tally) = (Dice(seed * 0x9E37_79B9), Tally::new());
-                    wander(&mut workshop(), &mut dice, 1000, true, &mut tally);
+                    wander(&mut workshop_with_fields(), &mut dice, 1000, true, &mut tally);
                     tally
                 })
             })
@@ -266,7 +266,7 @@ fn 아무_값이나_주어도_까닭을_말하고_문서를_바꾸지_않는다(
         json!({ "a": 1 }),
         json!("\u{0}\u{fffc}"),
     ];
-    let mut session = workshop();
+    let mut session = workshop_with_fields();
     let mut dice = Dice(77);
     for command in commands() {
         let schema = command.schema();
@@ -376,7 +376,7 @@ fn 오류는_있는_값과_될_수_있는_값을_말한다() {
             "0.12mm",
         ),
     ];
-    let mut session = workshop();
+    let mut session = workshop_with_fields();
     for (id, params, expected) in cases {
         let error = session.run(command(id).id, params.clone()).unwrap_err().to_string();
         assert!(error.contains(expected), "{id} {params}: `{expected}`가 없다: {error}");

@@ -3,11 +3,12 @@ mod heads;
 mod rewrite;
 mod shapes;
 
-pub use rewrite::rewrite;
+pub use rewrite::{Added, rewrite};
 
 use crate::{
     ReadError,
     record::{self, Record, u16_at, words},
+    track::{self, Tracking},
 };
 use doocom_geom::{color::Color, unit::HwpUnit};
 use doocom_model::style::{Border, Fill, FontFace, FontKind, ImageEffect, LineKind, Measure, Styles};
@@ -18,6 +19,7 @@ pub struct DocInfo {
     pub styles: Styles,
     pub sections: usize,
     pub binaries: Vec<Binary>,
+    pub tracking: Tracking,
 }
 
 /// 그림과 OLE 개체의 목록에 적힌 것 하나. `ResourceId`는 이 목록의 차례를 1부터 센다.
@@ -38,6 +40,7 @@ pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, Read
     let mut fonts = vec![];
     let mut font_counts = vec![];
     let mut binaries = vec![];
+    let (mut changes, mut authors) = (vec![], vec![]);
     for Record { tag, data, .. } in record::parse(name, bytes, limit)? {
         let data = &bytes[data];
         let short = || ReadError::Damaged(format!("{name}: 레코드 {tag}의 내용이 모자란다"));
@@ -62,6 +65,8 @@ pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, Read
                 styles.bullets.push(heads::read_bullet(data).unwrap_or_default());
             }
             record::PARA_SHAPE => styles.para_shapes.push(shapes::read_para(data).ok_or_else(short)?),
+            record::TRACK_CHANGE => changes.push(track::read(data)),
+            record::TRACK_CHANGE_AUTHOR => authors.push(track::read_author(data).unwrap_or_default()),
             record::STYLE => styles.named.push(heads::read_named(data).unwrap_or_default()),
             _ => {}
         }
@@ -75,6 +80,7 @@ pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, Read
         styles,
         sections,
         binaries,
+        tracking: Tracking::new(changes, authors),
     })
 }
 

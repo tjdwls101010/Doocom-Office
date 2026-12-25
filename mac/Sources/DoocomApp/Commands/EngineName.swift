@@ -19,8 +19,8 @@ enum EngineName: String, CaseIterable, Sendable {
     case numberRestart = "number.restart", sectionSplit = "section.split", sectionFormat = "section.format", columnFormat = "column.format", columnBreak = "column.break"
     case noteInsert = "note.insert", noteFormat = "note.format"
     case information = "document.information"
-    /// 성진: 엔진이 아직 필드를 만들지 못한다. 이 이름으로 등록되면 켜지고, 인자가 다르면 `FieldDialogs.swift`를 맞춘다.
     case fieldClickHere = "field.click_here", fieldBookmark = "field.bookmark", fieldHyperlink = "field.hyperlink"
+    case fieldFill = "field.fill", fieldFormat = "field.format", fieldRemove = "field.remove"
 
     /// 화면이 다른 길로 하는 일이라 부르지 않는 명령과, 그 길
     static let elsewhere: [String: String] = [
@@ -28,7 +28,7 @@ enum EngineName: String, CaseIterable, Sendable {
     ]
 
     /// 명령이 어디에 하는 일인가. 인자의 이름은 엔진이 정했다.
-    private enum Target { case range, caret, table, cells, object, document }
+    private enum Target { case range, caret, table, cells, object, field, document }
 
     private var target: Target {
         switch self {
@@ -38,6 +38,7 @@ enum EngineName: String, CaseIterable, Sendable {
         case .tableFormat, .tableResize, .tableInsertRows, .tableInsertColumns, .tableDeleteRows, .tableDeleteColumns, .tableResizeRows, .tableResizeColumns, .tableMoveBorder, .tableToText: .table
         case .cellMerge, .cellSplit, .cellFormat, .cellBorder, .tableEqualizeRows, .tableEqualizeColumns: .cells
         case .objectFormat, .objectResize, .objectTurn, .objectOrder, .objectCaption, .objectDelete, .pictureFormat, .pictureCrop, .shapeFormat: .object
+        case .fieldFill, .fieldFormat, .fieldRemove: .field
         case .textReplace, .styleCreate, .styleEdit, .styleDelete, .information: .document
         }
     }
@@ -51,10 +52,10 @@ enum EngineName: String, CaseIterable, Sendable {
         }
     }
 
-    /// 칸과 글의 수가 그대로여서, 부른 뒤에도 고른 곳을 지켜야 하는가. 엔진은 표의 첫 칸으로 커서를 옮긴다.
+    /// 칸과 글의 수가 그대로여서, 부른 뒤에도 고른 곳을 지켜야 하는가. 엔진은 표의 첫 칸이나 필드의 처음으로 커서를 옮긴다.
     var keepsSelection: Bool {
         switch self {
-        case .tableFormat, .tableResize, .tableResizeRows, .tableResizeColumns, .tableMoveBorder, .tableEqualizeRows, .tableEqualizeColumns, .cellFormat, .cellBorder: true
+        case .tableFormat, .tableResize, .tableResizeRows, .tableResizeColumns, .tableMoveBorder, .tableEqualizeRows, .tableEqualizeColumns, .cellFormat, .cellBorder, .fieldFormat: true
         default: false
         }
     }
@@ -69,6 +70,7 @@ enum EngineName: String, CaseIterable, Sendable {
         case .table: ["table": table].compactMapValues { $0 }.merging(lines(state)) { own, _ in own }
         case .cells: ["table": table, "cells": context.cells.map(JSONValue.string)].compactMapValues { $0 }
         case .object: ["object": context.object.map { .string($0.object) } ?? table].compactMapValues { $0 }
+        case .field: ["field": state.field.map { ["at": .string($0.at)] }].compactMapValues { $0 }
         case .document: [:]
         }
     }

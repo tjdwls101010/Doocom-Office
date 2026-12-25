@@ -5,7 +5,19 @@ import DoocomKit
 @MainActor
 enum ContextMenu {
     /// 무엇을 눌렀는가에 따라 앞에 오는 것이 다르다.
-    static func commands(_ state: DocumentState) -> [[CommandID]] {
+    static func commands(_ state: DocumentState) -> [[CommandID]] { field(state) + place(state) }
+
+    /// 눌린 필드에 하는 일
+    private static func field(_ state: DocumentState) -> [[CommandID]] {
+        switch state.field?.kind {
+        case "hyperlink": [["field.link.open", "field.link.edit", "field.link.remove"]]
+        case "click_here": [["field.click-here.edit", "field.click-here.remove"]]
+        case "bookmark": [["field.bookmark.edit", "field.bookmark.remove"]]
+        default: []
+        }
+    }
+
+    private static func place(_ state: DocumentState) -> [[CommandID]] {
         let edit: [CommandID] = ["edit.cut", "edit.copy", "edit.paste", "edit.paste.text"]
         if state.context.isObjectPicked { return [edit, ["object.properties", "object.caption"], ["object.front", "object.forward", "object.backward", "object.back"], ["object.over-text", "object.behind-text"], ["object.delete"]] }
         let shape: [CommandID] = ["char.shape", "para.shape", "style.dialog"]

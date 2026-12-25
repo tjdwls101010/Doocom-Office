@@ -113,6 +113,7 @@ fn sample() -> Document {
             page_break: Default::default(),
             repeat_header: false,
             fixed: false,
+            label: None,
         })),
         frame: Some(Box::default()),
         ..control(ControlKind::Table)

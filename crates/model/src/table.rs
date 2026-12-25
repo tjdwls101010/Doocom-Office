@@ -21,6 +21,24 @@ pub struct Table {
     pub repeat_header: bool,
     /// 글이 늘어도 칸의 크기를 바꾸지 않는다.
     pub fixed: bool,
+    /// 라벨 문서로 만든 표면 그 용지의 규격
+    pub label: Option<Label>,
+}
+
+/// 라벨 용지. 한글은 표를 다시 만들 때 쓰려고 적어 두고 조판에는 쓰지 않는다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Label {
+    pub top: HwpUnit,
+    pub left: HwpUnit,
+    pub width: HwpUnit,
+    pub height: HwpUnit,
+    pub column_gap: HwpUnit,
+    pub row_gap: HwpUnit,
+    pub columns: i32,
+    pub rows: i32,
+    pub landscape: bool,
+    pub page_width: HwpUnit,
+    pub page_height: HwpUnit,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -64,6 +82,8 @@ pub struct Cell {
     pub protected: bool,
     /// 양식 모드에서 고칠 수 있다.
     pub editable: bool,
+    /// 누름틀처럼 부르는 칸의 필드 이름
+    pub name: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

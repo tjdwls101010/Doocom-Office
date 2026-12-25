@@ -61,8 +61,8 @@ impl<'a> Writing<'a> {
         let home = own.unwrap_or(&self.source.sections[&self.source.order[0]]);
         let (paragraphs, shifted) = defined(section, own);
         let mut settled = Cow::Borrowed(self.settled);
-        if shifted {
-            settled.to_mut().lines.remove(&ParagraphPath::body(index, 0));
+        for at in shifted {
+            settled.to_mut().shift(&ParagraphPath::body(index, 0), at);
         }
         self.alive.extend(paragraphs.iter().flat_map(|own| tokens(own)));
         let mut saving = Saving {
@@ -112,15 +112,15 @@ fn with_core(xml: String, home: &SectionSource) -> String {
     splice(&xml, 0..xml.len(), vec![(home.root.clone(), tag)])
 }
 
-/// 구역의 문단들과, 앞에 정의를 놓아 첫 문단의 글자 자리가 밀렸는지
-fn defined<'a>(section: &'a Section, own: Option<&SectionSource>) -> (Cow<'a, [Arc<Paragraph>]>, bool) {
+/// 구역의 문단들과, 첫 문단에서 정의를 놓은 자리들
+fn defined<'a>(section: &'a Section, own: Option<&SectionSource>) -> (Cow<'a, [Arc<Paragraph>]>, Vec<usize>) {
     let kept = match own.map(|own| &own.kind) {
         // 정의가 없던 구역은 값을 바꿨을 때만 놓는다.
         Some(PartKind::Section { values, definition }) => definition.is_none() && *values == values_of(section),
         _ => false,
     };
     if kept || own.is_some() && first_definition(&section.paragraphs).is_some() {
-        return (Cow::Borrowed(&section.paragraphs), false);
+        return (Cow::Borrowed(&section.paragraphs), vec![]);
     }
     let control = |kind, setting| {
         Arc::new(Control {
@@ -143,11 +143,12 @@ fn defined<'a>(section: &'a Section, own: Option<&SectionSource>) -> (Cow<'a, [A
         paragraphs.push(Arc::new(blank));
     }
     let mut first = Paragraph::clone(&paragraphs[0]);
-    if !save::define(&mut first, &definitions[..needed]) {
-        return (Cow::Borrowed(&section.paragraphs), false);
+    let added = save::define(&mut first, &definitions[..needed]);
+    if added.is_empty() {
+        return (Cow::Borrowed(&section.paragraphs), added);
     }
     paragraphs[0] = Arc::new(first);
-    (Cow::Owned(paragraphs), true)
+    (Cow::Owned(paragraphs), added)
 }
 
 pub fn values_of(section: &Section) -> Definition {

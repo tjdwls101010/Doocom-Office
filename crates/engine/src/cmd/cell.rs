@@ -1,6 +1,9 @@
 //! 표의 칸을 합치고 나누고 꾸미는 명령
 
-use super::table::{border_of, edit, first_of, over};
+use super::{
+    field::one_line,
+    table::{border_of, edit, first_of, over},
+};
 use crate::{
     address::{CellRange, ObjectAddress},
     format::{
@@ -126,6 +129,8 @@ struct CellFormat {
     protected: Option<bool>,
     /// 양식 모드에서 편집 가능
     editable: Option<bool>,
+    /// 필드로 쓸 이름. `field.fill`이 이 이름으로 칸을 채운다. 빈 글이면 이름을 없앤다.
+    name: Option<String>,
     /// 배경색
     fill: Option<OrNone<Color>>,
     /// 배경 무늬
@@ -147,7 +152,7 @@ pub struct Format {
 impl Command for Format {
     const ID: &'static str = "cell.format";
     const TITLE: &'static str = "셀 속성";
-    const DESCRIPTION: &'static str = "칸의 안 여백, 세로 정렬, 글자 방향, 제목 셀, 배경색을 바꾼다. 글의 모양은 `char.format`과 `para.format`으로 바꾼다.";
+    const DESCRIPTION: &'static str = "칸의 안 여백, 세로 정렬, 글자 방향, 제목 셀, 이름, 배경색을 바꾼다. 글의 모양은 `char.format`과 `para.format`으로 바꾼다.";
     const EXAMPLE: &'static str = r##"{"table": "s1/p4/t1", "cells": "r1c1:r1c2", "set": {"fill": "#DDEEFF", "vertical_alignment": "center", "header": true}}"##;
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
@@ -155,6 +160,7 @@ impl Command for Format {
         let (at, table) = context.table(&self.table)?;
         let mut own = table.clone();
         let set = &self.set;
+        let name = set.name.as_deref().map(|own| one_line("name", own)).transpose()?;
         for list in table.cells_in(block) {
             let cell = &mut own.cells[list];
             match &set.padding {
@@ -171,6 +177,7 @@ impl Command for Format {
             cell.header = set.header.unwrap_or(cell.header);
             cell.protected = set.protected.unwrap_or(cell.protected);
             cell.editable = set.editable.unwrap_or(cell.editable);
+            cell.name = name.clone().unwrap_or(std::mem::take(&mut cell.name));
         }
         let first = table.cells_in(block).next().unwrap_or(0);
         if set.fill.is_some() || set.hatch.is_some() {

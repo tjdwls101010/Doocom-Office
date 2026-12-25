@@ -59,6 +59,50 @@ fn 긴_문서는_잘라서_주고_이어_읽을_곳을_알려_준다() {
 }
 
 #[test]
+fn 누름틀을_찾아_이름과_순번으로_채운다() {
+    let f = Folder::new();
+    let ops = json!([
+        { "do": "field.click_here", "with": { "at": "s1/p1", "guide": "이름을 쓰세요", "name": "성명" } },
+        { "do": "field.click_here", "with": { "at": "s1/p3", "guide": "이름을 쓰세요", "name": "성명" } },
+    ]);
+    let script = json!({ "rev": f.rev("a.hwpx"), "ops": ops }).to_string();
+    let (code, made) = f.doocom(&["run", "a.hwpx", "--script", "-", "--out", "form.hwpx"], &script);
+    assert_eq!(code, 0, "{made}");
+    let (code, own) = f.doocom(&["inspect", "form.hwpx", "--part", "fields"], "");
+    let second = &own["fields"][1];
+    assert_eq!(
+        (
+            code,
+            &second["name"],
+            &second["number"],
+            &second["filled"],
+            &second["text"]
+        ),
+        (0, &json!("성명"), &json!(2), &json!(false), &json!(""))
+    );
+    let field = json!({ "name": second["name"], "number": second["number"] });
+    let ops = json!([{ "do": "field.fill", "with": { "field": field, "text": "홍길동" } }]);
+    let script = json!({ "rev": own["rev"], "ops": ops }).to_string();
+    // hwp로 바꿔 저장해도 누름틀은 남는다.
+    let (code, saved) = f.doocom(&["run", "form.hwpx", "--script", "-", "--out", "done.hwp"], &script);
+    assert_eq!((code, &saved["save"]["lost"]), (0, &json!([])), "{saved}");
+    let (_, own) = f.doocom(&["inspect", "done.hwp", "--part", "fields", "--query", "홍길동"], "");
+    assert_eq!(
+        (&own["fields"][0]["number"], own["fields"].as_array().unwrap().len()),
+        (&json!(2), 1)
+    );
+    // 다른 부분처럼 범위를 좁히고, 잘린 뒤를 이어 읽는다.
+    let look = |more: &[&str]| {
+        f.doocom(&[&["inspect", "form.hwpx", "--part", "fields"], more].concat(), "")
+            .1
+    };
+    assert_eq!(look(&["--at", "s1/p1"])["total"], 1);
+    let first = look(&["--limit", "1"]);
+    let rest = look(&["--cursor", first["next"].as_str().unwrap()]);
+    assert_eq!((&rest["fields"][0]["number"], &rest["next"]), (&json!(2), &Value::Null));
+}
+
+#[test]
 fn 실행만_해_보거나_원본에_저장한다() {
     let f = Folder::new();
     let before = fs::read(f.path("a.hwpx")).unwrap();
@@ -359,7 +403,9 @@ fn 도움말의_예와_결과의_이름이_실제와_같다() {
         );
     }
     let (_, help) = f.doocom(&["inspect", "--help"], "");
-    for part in ["text", "outline", "tables", "styles", "objects", "layout", "check"] {
+    for part in [
+        "text", "outline", "tables", "styles", "objects", "fields", "layout", "check",
+    ] {
         assert!(help.as_str().unwrap().contains(&format!("\n  {part}  ")), "{part}");
         let (code, own) = f.doocom(&["inspect", "e.hwpx", "--part", part], "");
         assert!(
@@ -381,6 +427,7 @@ fn 등록된_모든_명령의_예가_실행된다() {
         { "do": "shape.insert", "with": { "at": "$a/p5", "kind": "text_box", "width": "50mm", "height": "10mm" } },
         { "do": "style.create", "with": { "name": "제목" } },
         { "do": "note.insert", "with": { "at": "$a/p2", "kind": "footnote", "text": "주" } },
+        { "do": "field.click_here", "with": { "at": "$a/p6", "guide": "이름을 쓰세요", "name": "성명" } },
     ]);
     let (code, made) = f.doocom(
         &["run", "--new", "--script", "-", "--out", "all.hwpx"],

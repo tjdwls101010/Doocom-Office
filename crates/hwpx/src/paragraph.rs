@@ -1,10 +1,13 @@
 use crate::{
     content,
     header::ResourceNames,
+    track::Tracking,
     xml::{Element, Node, escape_text, other_attributes, with_attribute},
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
+    field::FieldKind,
+    mark::{ChangeKind, TrackedChange},
     number::MasterPage,
     paragraph::{
         Breaks, Control, ControlKind, DEEPEST, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, List, ListRole, NO_BREAK_SPACE,
@@ -14,7 +17,12 @@ use doocom_model::{
     stored_layout::Line,
     style::{CharShapeId, ParaShapeId, StyleId},
 };
-use std::{collections::HashMap, fmt::Write, ops::Range, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write,
+    ops::Range,
+    sync::Arc,
+};
 
 /// 줄 위치(`textpos`)에서 컨트롤과 탭이 차지하는 칸. 다른 글자는 한 칸이다.
 const CONTROL_CELLS: usize = 8;
@@ -79,6 +87,9 @@ pub struct Reading<'a> {
     pub gaps: HashMap<SourceToken, String>,
     /// 다른 파트에서 미리 읽어 둔 바탕쪽. 첫 구역 정의가 가져간다.
     pub masters: Vec<MasterSource>,
+    pub tracking: &'a Tracking,
+    /// 문단이 끝나는 자리까지 덮는 변경 추적의 끝 표시들의 `Id`
+    covers_break: HashSet<String>,
     /// 구역의 값을 정하는 첫 구역 정의
     pub definition: Option<SourceToken>,
     /// 지금 컨트롤 안으로 몇 겹 들어와 있는가
@@ -86,7 +97,19 @@ pub struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    pub fn new(xml: &'a str, names: &'a ResourceNames, tokens: &'a mut SourceTokens) -> Self {
+    pub fn new(
+        xml: &'a str,
+        names: &'a ResourceNames,
+        tracking: &'a Tracking,
+        root: &Element,
+        tokens: &'a mut SourceTokens,
+    ) -> Self {
+        // 끝 표시에만 적혀 있지만 뜻은 시작 표시에 둔다.
+        let is_end = |own: &&Element| matches!(own.name.as_str(), "insertEnd" | "deleteEnd") && own.flag("paraend");
+        let is_tracked = !tracking.is_empty() || xml.contains("deleteEnd") || xml.contains("insertEnd");
+        let ends = is_tracked.then(|| root.descendants().filter(is_end));
+        let ends = ends.into_iter().flatten().filter_map(|own| own.attribute("Id"));
+
         Reading {
             xml,
             names,
@@ -95,6 +118,8 @@ impl<'a> Reading<'a> {
             inlines: InlineSources::new(),
             gaps: HashMap::new(),
             masters: vec![],
+            tracking,
+            covers_break: ends.map(str::to_owned).collect(),
             definition: None,
             depth: 0,
         }
@@ -121,7 +146,11 @@ pub type InlineSources = HashMap<SourceToken, InlineSource>;
 fn cells(unit: u16, inline: Option<&Inline>) -> usize {
     match inline {
         // 형광펜과 변경 추적 표시는 글의 한 지점을 가리킬 뿐 자리를 차지하지 않는다.
-        Some(Inline::Control(control)) if control.kind == ControlKind::Mark => 0,
+        Some(Inline::Control(control)) if control.kind == ControlKind::Mark => match control.setting {
+            // 제목 차례 표시는 HWP에서 글 속의 컨트롤이다.
+            Some(Setting::TitleMark { .. }) => CONTROL_CELLS,
+            _ => 0,
+        },
         _ if unit == OBJECT || unit == TAB => CONTROL_CELLS,
         _ => 1,
     }
@@ -263,6 +292,20 @@ impl Building<'_, '_> {
         let starts: Vec<(ListRole, usize)> = sources.iter().map(|own| (own.list.role, own.body.start)).collect();
         let content = content::read(element, self.reading.names, &starts);
         let masters = (!pages.is_empty()).then_some(Setting::MasterPages(pages));
+        let tracked = match element.name.as_str() {
+            "insertBegin" => Some(ChangeKind::Inserted),
+            "deleteBegin" => Some(ChangeKind::Deleted),
+            _ => None,
+        };
+        // 가리키는 기록이 없어도 넣고 지운 글인지는 안다. 지운 글이 산 글처럼 보이면 안 된다.
+        let tracked = tracked.map(|kind| {
+            let id = element.attribute("Id").unwrap_or_default();
+            let known = self.reading.tracking.get(element.number("TcId"));
+            Setting::Tracked(TrackedChange {
+                covers_break: self.reading.covers_break.contains(id),
+                ..known.unwrap_or(TrackedChange::unrecorded(kind))
+            })
+        });
         let control = Arc::new(Control {
             kind: content.kind,
             pair,
@@ -271,7 +314,7 @@ impl Building<'_, '_> {
             table: content.table.map(Box::new),
             frame: content.frame.map(Box::new),
             object: content.object.map(Box::new),
-            setting: content.setting.or(masters),
+            setting: content.setting.or(masters).or(tracked),
         });
         if let Some(own) = self.reading.inlines.get_mut(&token) {
             own.lists = sources;
@@ -288,7 +331,15 @@ impl Building<'_, '_> {
             return inside(self);
         }
         let (begin, end) = (self.reading.tokens.issue(), self.reading.tokens.issue());
-        let mut mark = |own| {
+        let setting = match &names[..] {
+            [name] if name == "charStyleIDRef" => Some(Setting::CharStyle(StyleId(element.number(name)))),
+            [name] if name == "charTcId" => {
+                let own = self.reading.tracking.get(element.number(name));
+                own.map(Setting::Tracked)
+            }
+            _ => None,
+        };
+        let mut mark = |own, setting| {
             let source = InlineSource {
                 name: format!("{}의 {}", element.name, names.join(", ")),
                 place,
@@ -300,17 +351,12 @@ impl Building<'_, '_> {
             };
             self.reading.inlines.insert(own, source);
             Inline::Control(Arc::new(Control {
-                kind: ControlKind::Mark,
                 pair: Some(begin),
                 source: Some(own),
-                lists: vec![],
-                table: None,
-                frame: None,
-                object: None,
-                setting: None,
+                ..Control::of(ControlKind::Mark, setting)
             }))
         };
-        let (first, last) = (mark(begin), mark(end));
+        let (first, last) = (mark(begin, setting), mark(end, None));
         self.inline(first);
         inside(self);
         self.inline(last);
@@ -370,6 +416,7 @@ pub fn same_but_controls(a: &Paragraph, b: &Paragraph) -> bool {
     a.units() == b.units()
         && a.shapes() == b.shapes()
         && (a.para_shape, a.style, a.breaks, a.source) == (b.para_shape, b.style, b.breaks, b.source)
+        && a.merged == b.merged
         && a.inlines().len() == b.inlines().len()
         && a.inlines().iter().zip(b.inlines()).all(same)
 }
@@ -400,6 +447,7 @@ fn role(parent: &str) -> ListRole {
         "drawText" => ListRole::TextBox,
         "header" | "footer" => ListRole::HeaderFooter,
         "footNote" | "endNote" => ListRole::Note,
+        "fieldBegin" => ListRole::Memo,
         _ => ListRole::Other,
     }
 }
@@ -437,12 +485,17 @@ fn read(element: &Element, reading: &mut Reading, open: &mut OpenPairs) -> Parag
         column: element.flag("columnBreak"),
         ..Breaks::default()
     };
+    paragraph.merged = element.flag("merged");
     paragraph.source = Some(reading.tokens.issue());
 
     let known = |name: &str| name == "run" || name == "linesegarray";
     let lines = element.child("linesegarray");
     let extras = element.elements().filter(|e| !known(&e.name));
-    let (extra_names, extras) = extras.map(|e| (e.name.clone(), e.range.clone())).unzip();
+    let (mut extra_names, extras): (Vec<_>, _) = extras.map(|e| (e.name.clone(), e.range.clone())).unzip();
+    // 문단 요소의 속성이라 고쳐 적어도 원본대로 남지만 모델에는 없다.
+    if element.attribute("paraTcId").is_some() {
+        extra_names.push("모양을 바꾼 기록".into());
+    }
     ParagraphSource {
         lines: lines.and_then(|lines| read_lines(lines, &paragraph)),
         paragraph: Arc::new(paragraph),
@@ -518,11 +571,12 @@ pub fn rewrite(
             }
             let _ = write!(
                 out.xml,
-                r#"<{prefix}p id="0" paraPrIDRef="{}" styleIDRef="{}" pageBreak="{}" columnBreak="{}" merged="0">"#,
+                r#"<{prefix}p id="0" paraPrIDRef="{}" styleIDRef="{}" pageBreak="{}" columnBreak="{}" merged="{}">"#,
                 paragraph.para_shape.0,
                 paragraph.style.0,
                 u8::from(breaks.page),
-                u8::from(breaks.column)
+                u8::from(breaks.column),
+                u8::from(paragraph.merged)
             );
         }
     }
@@ -570,6 +624,7 @@ fn open_tag(paragraph: &Paragraph, source: &ParagraphSource, tag: &str) -> Strin
     set("styleIDRef", old.style.0, paragraph.style.0);
     set("pageBreak", old.breaks.page.into(), paragraph.breaks.page.into());
     set("columnBreak", old.breaks.column.into(), paragraph.breaks.column.into());
+    set("merged", old.merged.into(), paragraph.merged.into());
     match tag.strip_suffix("/>") {
         Some(empty) => format!("{empty}>"),
         None => tag,
@@ -588,6 +643,11 @@ impl InlineSource {
     /// 원본에서의 자리. 안의 목록도 이 안에 있다.
     pub fn range(&self) -> Range<usize> {
         self.range.clone()
+    }
+
+    pub fn is_memo(&self) -> bool {
+        let field = self.control.as_deref().and_then(Control::field);
+        field.is_some_and(|own| own.kind == FieldKind::Memo)
     }
 
     pub fn place(&self) -> Place {
@@ -636,7 +696,11 @@ struct Runs<'a> {
 impl Runs<'_> {
     fn attributes(&self, place: Place) -> String {
         let own = self.spans.0.iter().filter(|span| span.1 == place);
-        own.map(|span| &span.2[..]).collect()
+        let own: Vec<&str> = own.map(|span| &span.2[..]).collect();
+        // 같은 속성을 둘 적으면 읽을 수 없는 파일이 된다. HWP에서는 글자 스타일의 영역이 겹칠 수 있다. 안쪽 것을 쓴다.
+        let name = |own: &str| own.split('=').next().unwrap_or_default().to_owned();
+        let last = |at: usize| own[at + 1..].iter().all(|later| name(later) != name(own[at]));
+        (0..own.len()).filter(|at| last(*at)).map(|at| own[at]).collect()
     }
 
     fn enter_run(&mut self) {
@@ -683,7 +747,7 @@ impl Runs<'_> {
     /// 영역의 처음이나 끝. 글이 없는 영역도 사라지지 않게, 끝날 때는 한 번이라도 연다.
     fn mark(&mut self, control: &Control, place: Place, attributes: String) {
         let Some(pair) = control.pair else { return };
-        if control.source == Some(pair) {
+        if control.begins_pair() {
             self.spans.0.push((pair, place, attributes));
         } else if let Some(at) = self.spans.0.iter().rposition(|span| span.0 == pair) {
             let on_run = place == Place::RunSpan;
@@ -774,7 +838,8 @@ fn write_runs(paragraph: &Paragraph, fragment: Fragments<'_>, prefix: &str, open
                             runs.enter_run();
                             runs.leave_text();
                             runs.xml.push_str(&own.xml);
-                            runs.ends_with_object = own.is_new && control.kind != ControlKind::SectionStart;
+                            let is_object = !matches!(control.kind, ControlKind::SectionStart | ControlKind::Overlap);
+                            runs.ends_with_object = own.is_new && is_object;
                         }
                     },
                     None => {

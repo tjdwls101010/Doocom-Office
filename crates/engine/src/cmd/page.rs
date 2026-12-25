@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     address::Address,
+    fields,
     format::{
         border::LineFormat,
         names::{Align, Alignment, Binding, ColumnKind, ColumnOrder, NumberKind, PageEdge, Pages},
@@ -303,6 +304,11 @@ impl Command for SplitSection {
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = body(context, &self.at, "구역을 나눌")?;
+        if fields::crosses(&context.draft.document, &at) {
+            return Err(CommandError::Refused(
+                "필드가 두르고 있는 글의 가운데에서는 구역을 나눌 수 없다. 필드의 앞이나 뒤를 가리키거나 `field.remove`로 먼저 푼다".into(),
+            ));
+        }
         let start = break_at(context, at);
         let (section, index) = (start.path.section(), start.path.index());
         let own = &context.draft.document.sections[section];

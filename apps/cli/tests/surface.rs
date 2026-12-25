@@ -123,7 +123,9 @@ fn 앱에서만_뜻이_있는_말이_없다() {
 fn 범위를_좁히는_옵션마다의_부분_목록이_맞는다() {
     let f = Folder::new();
     let help = f.help("inspect");
-    let parts = ["text", "outline", "tables", "styles", "objects", "layout", "check"];
+    let parts = [
+        "text", "outline", "tables", "styles", "objects", "fields", "layout", "check",
+    ];
     let list = Regex::new(r"쓸 수 있는 부분: ([a-z, ]+)").unwrap();
     for (option, value) in [("--at", "s1/p1"), ("--pages", "1"), ("--query", "문단")] {
         let line = help.lines().find(|line| line.trim_start().starts_with(option)).unwrap();

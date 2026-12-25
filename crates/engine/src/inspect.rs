@@ -26,8 +26,6 @@ pub use check::SubstitutedFont;
 pub use scope::Scope;
 
 /// `inspect`로 볼 수 있는 부분
-///
-/// 누름틀 같은 필드(`fields`)는 문서 모델이 필드를 갖게 되면 여기에 더한다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Text,
@@ -35,17 +33,19 @@ pub enum Part {
     Tables,
     Styles,
     Objects,
+    Fields,
     Layout,
     Check,
 }
 
 impl Part {
-    pub const ALL: [Part; 7] = [
+    pub const ALL: [Part; 8] = [
         Part::Text,
         Part::Outline,
         Part::Tables,
         Part::Styles,
         Part::Objects,
+        Part::Fields,
         Part::Layout,
         Part::Check,
     ];
@@ -57,6 +57,7 @@ impl Part {
             Part::Tables => "tables",
             Part::Styles => "styles",
             Part::Objects => "objects",
+            Part::Fields => "fields",
             Part::Layout => "layout",
             Part::Check => "check",
         }
@@ -72,6 +73,9 @@ impl Part {
             }
             Part::Styles => "스타일의 이름, 쓰인 문단의 수, 글자 크기. 글자 스타일은 쓰인 곳을 세지 못해 null이다",
             Part::Objects => "그림, 도형, 글상자, 수식, 차트의 주소, 종류, 크기. 차트와 OLE 개체의 kind는 embedded다",
+            Part::Fields => {
+                "누름틀, 하이퍼링크, 책갈피, 이름이 있는 칸, 메모와 그 밖의 필드. 이름, 순번, 지금 값, 주소를 준다. 누름틀은 field.fill로 채우고, field에 name과 number를 그대로 적거나 이름이 없으면 at을 적는다"
+            }
             Part::Layout => "쪽마다 놓인 본문 문단과, 종이나 칸을 넘친 곳(overflow)",
             Part::Check => "파일의 구조가 규칙에 어긋난 곳(findings)과, 이 컴퓨터에 없어 다른 것으로 그리는 글꼴",
         }
@@ -87,7 +91,7 @@ impl Part {
     /// 범위를 좁히는 것 가운데 이 부분에 쓸 수 있는 것: `at`, `pages`, `query`
     fn takes(self) -> [bool; 3] {
         match self {
-            Part::Text | Part::Outline | Part::Tables => [true, true, true],
+            Part::Text | Part::Outline | Part::Tables | Part::Fields => [true, true, true],
             Part::Objects | Part::Layout => [true, true, false],
             Part::Styles => [false, false, true],
             Part::Check => [false, false, false],
@@ -322,6 +326,7 @@ impl Session {
                 Part::Tables => looking.tables()?,
                 Part::Styles => looking.styles()?,
                 Part::Objects => looking.objects()?,
+                Part::Fields => looking.fields()?,
                 _ => looking.text()?,
             }
         };
@@ -392,6 +397,9 @@ fn addressable_text(paragraph: &Paragraph) -> String {
 pub(crate) fn word(own: &Control) -> &'static str {
     match own.kind {
         ControlKind::Form => "form",
+        ControlKind::Overlap => "overlapped_characters",
+        ControlKind::Ruby => "ruby",
+        ControlKind::HiddenComment => "hidden_comment",
         ControlKind::FieldBegin => "field",
         ControlKind::FieldEnd => "field_end",
         ControlKind::Bookmark => "bookmark",
@@ -414,6 +422,6 @@ fn is_counted(kind: ControlKind) -> bool {
     use ControlKind::*;
     matches!(
         kind,
-        Table | Shape | Equation | HeaderFooter | Note | FieldBegin | Form | Bookmark
+        Table | Shape | Equation | HeaderFooter | Note | FieldBegin | Form | Bookmark | Overlap | Ruby | HiddenComment
     )
 }

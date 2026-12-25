@@ -7,9 +7,11 @@ use crate::{
 };
 use doocom_model::{
     document::Document,
+    field::FieldKind,
     object::{Object, ShapeKind},
     paragraph::{Control, ControlKind, Inline, LINE_BREAK, ListRole, NoteKind, Paragraph, Setting, TAB},
     protection::Protection,
+    shown::{Shown, live, shown},
     style::{CharShape, Heading, ScriptPosition},
     table::Table,
 };
@@ -183,6 +185,10 @@ impl Writer<'_> {
     /// 문단의 글. 표와 글상자의 글은 `after`에 덩어리로 놓는다.
     fn inline(&mut self, own: &Paragraph, after: &mut Vec<Block>, plain: bool) -> String {
         let mut out = String::new();
+        if shown(own, false).contains(&Shown::Deleted) {
+            self.leave("변경 추적으로 지운 글");
+        }
+        let own = &*live(own);
         let mut inlines = own.inlines().iter();
         for (range, shape) in own.shapes_in(0..own.len()) {
             let mut run = String::new();
@@ -263,6 +269,14 @@ impl Writer<'_> {
                 let boxes: Vec<_> = boxes.flat_map(|list| &list.paragraphs).cloned().collect();
                 boxes.iter().for_each(|own| self.paragraph(own, after));
             }
+            (Some(Setting::Ruby(ruby)), _) => match self.markdown {
+                true => out.push_str(&escaped(&format!("{}({})", ruby.text, ruby.above))),
+                false => out.push_str(&format!("{}({})", ruby.text, ruby.above)),
+            },
+            (Some(Setting::Overlap(own)), _) if self.markdown => out.push_str(&escaped(&own.text)),
+            (Some(Setting::Overlap(own)), _) => out.push_str(&own.text),
+            (Some(Setting::Field(own)), _) if own.kind == FieldKind::Memo => self.leave("메모"),
+            (_, ControlKind::HiddenComment) => self.leave("숨은 설명"),
             (_, ControlKind::Form | ControlKind::Other) => self.leave("양식 개체와 알 수 없는 개체"),
             _ => {}
         }

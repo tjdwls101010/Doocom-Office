@@ -1539,7 +1539,7 @@ fn 칸의_글을_모두_비우면_잃었다고_말한다() {
 /// 형광펜 가운데서 문단을 나누고 그 사이에 고치지 않은 문단을 두면, 사이의 문단은 원본을 복사하느라 형광펜을 잃었다.
 #[test]
 fn 영역이_지나가는_고치지_않은_문단에도_영역을_적는다() {
-    let highlighted = marked(&ended("가나다라"), 0, &[[1, 3, 7]]);
+    let highlighted = marked(&ended("가나다라"), 0, &[[1, 3, PEN]]);
     let opened = open(&[highlighted, simple(&ended("사이"))]);
     let mut document = opened.document.clone();
     let own = paragraphs(&mut document);
@@ -1629,6 +1629,7 @@ fn expected_table() -> Table {
                 header: true,
                 protected: true,
                 editable: true,
+                name: String::new(),
             },
             Cell {
                 column: 2,
@@ -1653,6 +1654,7 @@ fn expected_table() -> Table {
         page_break: TableBreak::BetweenCells,
         repeat_header: true,
         fixed: true,
+        label: None,
     }
 }
 
@@ -1683,9 +1685,9 @@ fn 바탕쪽을_읽고_고친다() {
     let opened = open(&[content("짝수 쪽", "마지막 쪽")]);
     let texts: Vec<_> = opened.document.every_paragraph().map(|(_, p)| p.plain_text()).collect();
     assert_eq!(texts, ["본문", "짝수 쪽", "틀", "마지막 쪽", "끝"]);
-    // 바탕쪽은 모델에 있어 다른 형식으로도 옮긴다. 메모의 글은 읽지 않아 잃는다고 말해야 한다.
+    // 바탕쪽은 모델에 있어 다른 형식으로도 옮긴다. 가리키는 필드가 없는 메모는 본문에 자리가 없어 잃는다고 말해야 한다.
     let left: Vec<String> = opened.inventory.left_behind().collect();
-    assert_eq!(left, ["메모 1개"]);
+    assert_eq!(left, ["필드가 없는 메모 1개"]);
     let (_, settings) = paragraph(&opened.document, 0).controls().next().unwrap();
     let roles: Vec<ListRole> = settings.lists.iter().map(|list| list.role).collect();
     assert_eq!(roles, [ListRole::MasterPage; 2]);
@@ -2246,6 +2248,9 @@ fn 개체의_크기와_자리와_캡션을_읽는다() {
             gap: length(850),
             over_margin: true,
         }),
+        description: String::new(),
+        fixed_size: false,
+        locked: false,
     };
     assert_eq!(control.frame.as_deref(), Some(&expected));
 }

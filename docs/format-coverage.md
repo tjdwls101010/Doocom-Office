@@ -35,15 +35,15 @@
 | 84 | OLE | 92 | 모델 `Embedded`. 저장소 안의 차트는 아직 꺼내지 않음 |
 | 85 | PICTURE | 248 | 모델 `Picture`. 네온·반사 같은 효과는 보존 |
 | 86 | CONTAINER | 0 | 보존. 묶음은 SHAPE_COMPONENT로 읽음 |
-| 87 | CTRL_DATA | 121 | 보존. 개체에 붙은 것은 원본 없이 쓰면 잃었다고 말함. 누름틀의 이름 등(M5) |
+| 87 | CTRL_DATA | 121 | 필드·책갈피·칸의 이름, 개체의 하이퍼링크, 라벨 용지, 프레젠테이션은 모델(아래 「덧붙은 자료」). 나머지는 보존 |
 | 88 | EQEDIT | 50 | 모델 `Equation` |
 | 90 | TEXTART | 0 | 보존 |
-| 91 | FORM_OBJECT | 5 | 보존 |
-| 92 | MEMO_SHAPE | 55 | 보존 |
-| 93 | MEMO_LIST | 3 | 보존. 메모의 글(25개)은 `inspect`에 보이지 않고, 다른 형식으로 바꾸면 잃었다고 말함 |
+| 91 | FORM_OBJECT | 5 | 모델 `Form` |
+| 92 | MEMO_SHAPE | 55 | 보존. 메모가 없는 문서의 메모 모양은 내용이 아니라서 바꿀 때 말하지 않음 |
+| 93 | MEMO_LIST | 3 | 메모의 글은 그 메모를 단 필드의 `ListRole::Memo` |
 | 94 | FORBIDDEN_CHAR | 614 | 보존. 금칙은 한글의 기본 목록을 씀. 문서에 든 목록은 아직 읽지 않음 |
 | 95 | CHART_DATA | 0 | 보존. 한글의 차트는 OLE에 있음 |
-| 96 97 | TRACK_CHANGE, TRACK_CHANGE_AUTHOR | 5 | 보존 |
+| 96 97 | TRACK_CHANGE, TRACK_CHANGE_AUTHOR | 5 | 모델 `TrackedChange`(변경마다 누가, 언제, 감춤). 문단 모양을 바꾼 기록은 보존 |
 | 98 | VIDEO_DATA | 0 | 보존 |
 | 115 | SHAPE_COMPONENT_UNKNOWN | 1 | 보존 |
 
@@ -59,12 +59,12 @@
 | head foot | header footer | 77, 42 / 39, 19 | 글과 어느 쪽에 쓰는지, 글의 세로 정렬은 모델 |
 | fn en | footNote endNote | 58, 16 / 33, 15 | 글과 갈래는 모델. 번호의 글은 `atno`이고, 머리에 다시 적는 번호와 장식은 거기서 가져옴 |
 | atno nwno | autoNum newNum | 110, 113 / 68, 61 | 모델 `AutoNumber`, `NewNumber` |
-| pgnp pghd pgct | pageNum pageHiding | 156, 95, 4 / 116, 45 | 모델 `PageNumber`, `Hidden`. 홀짝 조정(pgct)은 자리만 |
-| %clk %hlk %fmu %bmk %xrf %usr %unk | fieldBegin fieldEnd | 46까지 / 129 | 처음과 끝의 짝을 모델. 종류와 명령은 보존(M5) |
-| tcps tcmt | compose, dutmal, titleMark 등 | 18 / 19 | 자리만 모델 |
-| bokm idxm | bookmark indexmark | 16, 2 / 17, 2 | 자리만 모델 |
-| form | btn, checkBtn, edit 등 | 5 / 5 | 자리만 모델 |
-| 영역 태그 | markpenBegin, insertBegin, deleteBegin 등 | 36 / 7, 3 | 처음과 끝의 짝을 모델 |
+| pgnp pghd pgct | pageNum pageHiding | 156, 95, 4 / 116, 45 | 모델 `PageNumber`, `Hidden`, `PageParity`(pgct, `pageNumCtrl`) |
+| %clk %hlk %fmu %bmk %xrf %usr %unk | fieldBegin fieldEnd | 46까지 / 129 | 모델 `Field`. 갈래와 이름과 명령 글을 갖고, 누름틀·하이퍼링크·메모의 값은 명령 글에서 푼다 |
+| tcps tdut tcmt | compose, dutmal, hiddenComment, titleMark | 18 / 19 | 모델 `Overlap`, `Ruby`, `HiddenComment`, `TitleMark` |
+| bokm idxm | bookmark indexmark | 16, 2 / 17, 2 | 모델 `Bookmark`, `IndexMark` |
+| form | btn, checkBtn, edit 등 | 5 / 5 | 모델 `Form` |
+| 영역 태그 | markpenBegin, insertBegin, deleteBegin, `t`의 charStyleIDRef | 36 / 7, 3 | 모델 `Highlight`, `Tracked`, `CharStyle`. 뜻을 모르는 태그는 처음과 끝의 짝만 |
 
 ## 파일의 다른 부분
 
@@ -82,7 +82,7 @@
 
 ## hwpx 모양 표
 
-`fontfaces`, `borderFills`, `charProperties`, `tabProperties`, `numberings`, `bullets`, `paraProperties`, `styles`는 모델이다. `memoProperties`(125), `forbiddenWordList`(77), `trackChanges`(3), `compatibleDocument`, `docOption`, `trackchageConfig`, `beginNum`, `metaTag`(73)는 보존한다.
+`fontfaces`, `borderFills`, `charProperties`, `tabProperties`, `numberings`, `bullets`, `paraProperties`, `styles`는 모델이다. `trackChanges`(3)는 기록을 단 표시마다 모델에 있다. `memoProperties`(125), `forbiddenWordList`(77), `compatibleDocument`, `docOption`, `trackchageConfig`, `beginNum`, `metaTag`(73)는 보존한다.
 
 ## 쓰기
 
@@ -96,13 +96,12 @@
 
 | 무엇 | hwp에서 온 것 | hwpx에서 온 것 |
 |---|---|---|
-| 모델에 뜻이 없는 컨트롤 | 책갈피, 필드, 양식, 영역 표시, 겹친 글자, 홀짝 조정 | 책갈피, 필드, 양식, 표시, 겹친 글자 등 |
+| 모델에 뜻이 없는 컨트롤 | 뜻을 모르는 영역 태그, 짝을 잃은 표시, 옛 문서의 알 수 없는 컨트롤 | 짝을 잃은 표시 |
 | 내용을 모르는 개체 | 글맵시, 동영상 | 글맵시, 동영상 |
-| 개체 | 그림의 효과, 설명문(한글이 저절로 적은 "○○입니다."는 뺀다), 크기 고정, 덧붙은 자료(`CTRL_DATA`) | 그림의 효과, 설명문, 개체 보호, 크기 고정, 하이퍼링크, 매개변수와 메타태그 |
-| 칸과 글상자 | 이름 | 필드 이름, 칸의 메타태그 |
-| 구역 | 첫 문단이 아닌 곳에 든 구역 정의 | 첫 문단이 아닌 곳에 든 구역 정의, 라벨 용지, 메모 모양, 원고지, 줄 번호, 프레젠테이션 설정, 다른 구역과 함께 쓰는 바탕쪽 |
+| 개체 | 그림의 효과, 뜻을 모르는 매개변수 | 그림의 효과, 뜻을 모르는 매개변수와 메타태그 |
+| 칸과 글상자 | 글상자의 이름 | 글상자의 필드 이름, 칸의 메타태그 |
+| 구역 | 첫 문단이 아닌 곳에 든 구역 정의 | 첫 문단이 아닌 곳에 든 구역 정의, 메모가 있는 구역의 메모 모양, 원고지, 줄 번호, 다른 구역과 함께 쓰는 바탕쪽 |
 | 글 목록 | 캡션·머리말·주석·바탕쪽 글의 방향과 줄바꿈과 세로 정렬(머리말과 꼬리말의 세로 정렬은 모델에 있다) | |
-| 메모 | 메모의 수 | 메모를 단 필드로 말한다 |
 | 아무도 가리키지 않는 그림 | 그림의 수 | 그림의 수 |
 | 파일의 다른 부분 | 스크립트, 문서 이력, `_LinkDoc` 등 스트림의 이름 | 스크립트 등 파트의 이름 |
 
@@ -111,7 +110,31 @@
 - **hwp**: 본문의 앞에 놓는 바탕쪽(자리를 모른다), 그림과 OLE의 테두리가 놓이는 쪽, 2바이트를 넘는 여백, 단에 맞춘 세로 자리, 너비와 높이를 모두 종이의 비율로 정한 글자처럼 취급하는 개체.
 - **hwpx**: 직접 정한 구역의 시작 쪽 번호. `pageStartsOn`의 알려진 세 값에서는 한글이 적힌 번호를 쓰지 않아 적을 방법을 모른다.
 
-뜻을 몰라 말없이 기본값이 되는 비트가 hwp에 있다: 표 속성의 25·26번, 칸 속성의 8·10번, 개체 속성의 28·30·31번, 요소 속성의 16·17·26·29번 비트. 한글 문서마다 값이 다르고 HWPX에는 짝이 되는 속성이 없다.
+뜻을 몰라 말없이 기본값이 되는 비트가 hwp에 있다: 표 속성의 25·26번, 칸 속성의 8·10번, 개체 속성의 28·31번, 요소 속성의 16·17·26·29번 비트. 한글 문서마다 값이 다르고 HWPX에는 짝이 되는 속성이 없다.
+
+### 필드와 표시의 두 형식
+
+`cargo xtask roundtrip`이 필드와 표시를 다른 형식으로 바꿔 견주고, 구간은 덮는 글로 견준다.
+
+| 무엇 | hwp | hwpx |
+|---|---|---|
+| 필드의 갈래 | 네 글자 이름(`%clk`). 메모와 교정 부호는 컨트롤 머리에 `%unk`이고 글 속의 8단위에 제 이름이 있다 | `type`과, 그 네 글자를 수로 적은 `fieldid` |
+| 고친 적이 있는가 | 속성의 15번 비트 | `dirty` |
+| 양식 모드에서 고칠 수 있는가 | 속성의 0번 비트 | `editable` |
+| 하이퍼링크의 보기 상태(눌러 본 색) | 속성의 11~14번 비트. 문서의 내용이 아니라 옮기지 않는다 | 없음 |
+| 기타 속성(명세에 뜻이 없다) | 누름틀 9, 계산식과 사용자 정보 8, 책갈피 2, 나머지 0 | 매개변수 `Prop`. 같은 수다 |
+| 메모와 교정 부호의 번호 | 필드의 마지막 4바이트 | `zorder`. 없으면 -1 |
+| 메모의 글 | 마지막 구역의 끝(`MEMO_LIST`, 번호로 잇는다) | 필드 안의 `subList` |
+| 메모를 단 때 | 명령 글 속의 FILETIME(세계시) | 매개변수 `CreateDateTime`. 한국 시각에 `Z`를 붙인다(`aift.hwpx`) |
+| 영역 태그의 위 8비트 | 0 글자 스타일이 있는 문단의 글 전체(뜻이 없다, 427개 가운데 422개), 1 글자 스타일, 2 형광펜, 0x10 넣음, 0x11 지움, 0x12 글자 모양, 0x13 문단 모양. 뒤의 넷은 아래 24비트가 1부터 센 기록의 번호 | `charStyleIDRef`, `markpenBegin`, `insertBegin`·`deleteBegin`의 `TcId`, `run`의 `charTcId`, `p`의 `paraTcId` |
+| 변경의 기록 | 96: 갈래, 연·월·일·시·분, 만든 이의 번호, 덧붙은 길이, 감춤. 97: 이름, 1, 색 | `trackChange`, `trackChangeAuthor` |
+| 앞 문단에 이어진 문단 | 문단 머리의 22바이트째 | `merged` |
+| 제목 차례에 넣기와 빼기 | 글 속의 코드 8 `titM`, `ngiM` | `titleMark`의 `ignore`가 1과 0 |
+| 크기 고정, 개체 보호 | 개체 속성의 20번과 30번 비트. 30번은 `lock`과 2,122개가 모두 같다(켜진 것은 하나) | `sz`의 `protect`, `lock` |
+
+**덧붙은 자료(`CTRL_DATA`)**: 묶음 0x21B의 0x4000이 필드와 책갈피의 이름이고, 0x26F 안의 0x265가 개체의 하이퍼링크다. 표의 0x242는 라벨 용지, 구역 정의의 0x219는 프레젠테이션이다. 칸의 이름은 레코드가 아니라 목록 머리의 38바이트째 `0xFF` 뒤에 같은 묶음으로 있다(4,935칸).
+
+**미해결**: `143E433F503322BD33.hwp`의 개체에 붙은 0x3003 묶음 안의 0x7001은 뜻을 모른다.
 
 ### 한글이 hwpx에 적는 꼴
 

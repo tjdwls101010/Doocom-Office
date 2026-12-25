@@ -3,7 +3,7 @@
 use doocom_model::{
     document::Document,
     number::{AutoNumber, NumberFormat, NumberKind, number_text},
-    paragraph::{Control, ListRole, NoteKind, Paragraph, Setting},
+    paragraph::{Control, ControlKind, ListRole, NoteKind, Paragraph, Setting},
     section_setup::NoteNumbering,
     style::{Heading, NumberingId, ParaHead, Styles},
 };
@@ -27,6 +27,8 @@ pub(crate) struct Number {
     pub page: Option<(NumberKind, NumberFormat)>,
     /// 쪽마다 새로 세는 각주면 그 꼴
     pub each_page: Option<NumberFormat>,
+    /// 번호가 아니라 빈 누름틀에 보이는 안내문이다.
+    pub guide: bool,
 }
 
 impl Label {
@@ -67,8 +69,8 @@ impl Labels {
         self.page.insert(key(paragraph), Arc::new(label));
     }
 
-    /// 문서의 처음부터 끝까지 번호를 매긴다.
-    pub fn of_document(document: &Document) -> Self {
+    /// 문서의 처음부터 끝까지 번호를 매긴다. `guides`면 빈 누름틀의 안내문도 놓는다.
+    pub fn of_document(document: &Document, guides: bool) -> Self {
         let mut counting = Counting {
             styles: &document.styles,
             outline: None,
@@ -78,6 +80,7 @@ impl Labels {
             levels: HashMap::new(),
             labels: HashMap::new(),
             inside: HashMap::new(),
+            guides,
         };
         for section in &document.sections {
             counting.outline = section.outline;
@@ -152,6 +155,7 @@ struct Counting<'a> {
     levels: HashMap<NumberingId, Vec<Option<u32>>>,
     labels: HashMap<usize, Arc<Label>>,
     inside: HashMap<usize, u64>,
+    guides: bool,
 }
 
 impl Counting<'_> {
@@ -186,6 +190,7 @@ impl Counting<'_> {
                         reference: true,
                         page: None,
                         each_page: (self.each_page && *kind == NoteKind::Footnote).then_some(format),
+                        guide: false,
                     };
                     label.inline.push((offset, own));
                 }
@@ -198,7 +203,9 @@ impl Counting<'_> {
                 *count
             });
             let mut within: u64 = 0;
-            for list in &control.lists {
+            // 메모와 숨은 설명의 글은 본문에 놓이지 않으므로 번호도 세지 않는다.
+            let is_apart = matches!(control.kind, ControlKind::FieldBegin | ControlKind::HiddenComment);
+            for list in control.lists.iter().filter(|_| !is_apart) {
                 let inner = Holder {
                     caption: own.filter(|_| list.role == ListRole::Caption),
                     ..inner
@@ -211,6 +218,18 @@ impl Counting<'_> {
                 self.inside.insert(key(&**control), within);
                 sum = mixed(sum, within);
             }
+        }
+        if self.guides {
+            let guides = doocom_model::shown::guides(paragraph).map(|(offset, text)| {
+                let own = Number {
+                    text,
+                    guide: true,
+                    ..Number::default()
+                };
+                (offset, own)
+            });
+            label.inline.extend(guides);
+            label.inline.sort_by_key(|(offset, _)| *offset);
         }
         if label.head.is_some() || !label.inline.is_empty() {
             let texts = label.inline.iter().map(|(_, own)| &own.text);
@@ -253,6 +272,7 @@ impl Counting<'_> {
             reference: false,
             page: is_page.then_some((own.kind, own.format)),
             each_page: (self.each_page && own.kind == NumberKind::Footnote).then_some(own.format),
+            guide: false,
         }
     }
 

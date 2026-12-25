@@ -61,6 +61,7 @@ impl Command for Insert {
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.resolve(&self.at, Side::After, |length| length)?;
+        let at = context.draft.open(at);
         let bytes = match (&self.file, &self.data) {
             (Some(file), None) => std::fs::read(file)
                 .map_err(|error| CommandError::Refused(format!("그림 {}을 읽지 못했다: {error}", file.display())))?,

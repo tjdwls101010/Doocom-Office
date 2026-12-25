@@ -60,7 +60,13 @@ extension DocumentWindowController {
     func present(_ id: DialogID) {
         guard dialog == nil else { return }
         refreshNow()
-        let spec = Dialogs.spec(id, state)
+        // 링크 안에서 또 링크를 걸거나 누름틀 안에 누름틀을 넣을 수는 없다. 있는 것을 고친다.
+        let id = switch (id, state.field?.kind) {
+        case (.hyperlink, "hyperlink"): DialogID.editHyperlink
+        case (.clickHere, "click_here"): DialogID.editClickHere
+        default: id
+        }
+        let spec = Dialogs.spec(id, state, session)
         let own = DialogController(spec, model(for: spec, id), for: self)
         // 지금 쓰는 목록의 탭으로 연다.
         if id == .numbering { own.view.select(["number": 1, "outline": 2][state.list ?? ""] ?? 0) }
@@ -78,6 +84,8 @@ extension DocumentWindowController {
             case .engine(let command):
                 let given = try? session.properties(of: command.rawValue)
                 model.fill(source, given ?? Properties(.object(command.place(state))))
+                // 필드의 글은 물음이 따로 답한다. 처음 값으로 두면 고쳤을 때만 보낸다.
+                if command == .fieldFill, let field = state.field { model.fill(source, Properties(.object(command.place(state).merging(["text": .string(field.text)]) { own, _ in own }))) }
                 // 같게 나눈 칸도 반올림 때문에 너비가 조금씩 달라, 엔진은 하나로 답하지 않는다.
                 if given == nil, command == .tableResizeColumns, let width = evenColumnWidth { model.scope(source).show("width", width) }
                 // 단이 하나면 간격이 없다. 단을 늘리면 엔진이 이 간격을 쓴다.

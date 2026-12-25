@@ -81,6 +81,7 @@ fn table(rows: &[&[&str]], page_break: TableBreak, repeat_header: bool) -> Contr
             page_break,
             repeat_header,
             fixed: false,
+            label: None,
         })),
         frame: Some(Box::new(frame(TextWrap::TopAndBottom))),
         ..control(ControlKind::Table)

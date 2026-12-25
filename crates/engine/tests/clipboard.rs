@@ -215,19 +215,19 @@ fn 셀_블록은_칸마다_채우고_본문에는_표로_붙는다() {
 }
 
 #[test]
-fn 누름틀은_표시를_빼고_글만_옮긴다() {
+fn 누름틀은_두_끝을_다_골랐을_때만_누름틀로_옮긴다() {
     let field = r#"<hp:ctrl><hp:fieldBegin id="7" type="CLICK_HERE" name="이름"/></hp:ctrl><hp:t>홍길동</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="7"/></hp:ctrl>"#;
     let bytes = hwpx(&[("<hp:t>앞</hp:t>", &[]), (field, &[])]);
     let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
-    let clip = copy(&mut session, at(1, 0), at(1, 5));
-    session.move_to(at(0, 2), false);
-    session.paste(&clip, PasteStyle::Keep).unwrap();
-    let own = &session.document().sections[0].paragraphs[0];
-    assert_eq!(
-        (own.plain_text().as_str(), own.controls().count()),
-        ("앞홍길동", 1),
-        "구역 설정만 있다"
-    );
+    for (from, controls) in [(1, 1), (0, 3)] {
+        let clip = copy(&mut session, at(1, from), at(1, 5));
+        session.move_to(at(0, 2), false);
+        session.paste(&clip, PasteStyle::Keep).unwrap();
+        let own = &session.document().sections[0].paragraphs[0];
+        // 하나는 구역 설정이다.
+        assert_eq!((&own.plain_text()[..], own.controls().count()), ("앞홍길동", controls));
+        session.undo();
+    }
 }
 
 /// 워드와 브라우저가 놓는 것을 줄인 것

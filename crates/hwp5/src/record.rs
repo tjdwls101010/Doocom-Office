@@ -20,6 +20,10 @@ pub const PARA_LINE_SEG: u16 = 69;
 pub const PARA_RANGE_TAG: u16 = 70;
 pub const CTRL_HEADER: u16 = 71;
 pub const LIST_HEADER: u16 = 72;
+pub const TRACK_CHANGE: u16 = 96;
+pub const TRACK_CHANGE_AUTHOR: u16 = 97;
+/// 양식 개체의 내용
+pub const FORM_OBJECT: u16 = 91;
 pub const PAGE_DEF: u16 = 73;
 pub const FOOTNOTE_SHAPE: u16 = 74;
 pub const PAGE_BORDER_FILL: u16 = 75;

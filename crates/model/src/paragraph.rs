@@ -1,10 +1,12 @@
 use crate::{
     columns::Columns,
+    field::Field,
     frame::Frame,
-    number::{AutoNumber, HeaderFooter, Hidden, MasterPage, NewNumber, PageNumber},
+    mark::{Overlap, Ruby, TrackedChange},
+    number::{AutoNumber, HeaderFooter, Hidden, MasterPage, NewNumber, PageNumber, Pages},
     object::Object,
     position::{ParagraphPath, Position},
-    source_token::SourceToken,
+    source_token::{SourceToken, SourceTokens},
     style::{CharShapeId, ParaShapeId, StyleId},
     table::Table,
 };
@@ -37,6 +39,8 @@ pub struct Paragraph {
     pub para_shape: ParaShapeId,
     pub style: StyleId,
     pub breaks: Breaks,
+    /// 변경 추적으로 앞 문단의 끝을 지워 그 문단에 이어졌다. 변경을 받아들이기 전이라 문단은 그대로 있다.
+    pub merged: bool,
     pub source: Option<SourceToken>,
 }
 
@@ -77,7 +81,7 @@ pub struct Tab {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Control {
     pub kind: ControlKind,
-    /// 형광펜이나 누름틀처럼 시작과 끝이 짝을 이루는 것이면, 둘이 함께 갖는 이름표(시작 쪽의 `source`)
+    /// 형광펜이나 누름틀처럼 시작과 끝이 짝을 이루는 것이면, 둘이 함께 갖는 이름표. 읽은 것이면 시작 쪽의 `source`이고 새로 만든 것이면 `Control::new_pair`가 준 것이다.
     pub pair: Option<SourceToken>,
     pub source: Option<SourceToken>,
     /// 안에 든 문단 목록들. `ParagraphPath`는 이 순번으로 안을 가리킨다. 표는 칸이 앞에서부터이고 캡션이 맨 뒤다.
@@ -88,17 +92,19 @@ pub struct Control {
     pub frame: Option<Box<Frame>>,
     /// 그림·도형·글상자·OLE·차트·수식이면 그 내용
     pub object: Option<Box<Object>>,
-    /// 번호나 단을 정하는 컨트롤이면 그 내용. 구역 정의에는 바탕쪽이 쓰이는 곳만 있고 나머지 구역 설정은 `Section`에 있다.
+    /// 번호, 단, 필드, 표시처럼 개체가 아닌 컨트롤의 내용. 짝을 이루는 것이면 시작하는 쪽에만 있다. 구역 정의에는 바탕쪽이 쓰이는 곳만 있고 나머지 구역 설정은 `Section`에 있다.
     pub setting: Option<Setting>,
 }
 
-/// 글이나 개체가 아니라 조판을 정하는 컨트롤의 내용
+/// 개체가 아닌 컨트롤의 내용
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Setting {
     Columns(Columns),
     AutoNumber(AutoNumber),
     NewNumber(NewNumber),
     PageNumber(PageNumber),
+    /// 홀짝 조정: 이 쪽을 홀수 쪽이나 짝수 쪽으로 만든다.
+    PageParity(Pages),
     Hidden(Hidden),
     HeaderFooter(HeaderFooter),
     Note(NoteKind),
@@ -106,6 +112,27 @@ pub enum Setting {
     MasterPages(Vec<MasterPage>),
     /// 형광펜의 색. `ControlKind::Mark`인 한 쌍 가운데 시작하는 쪽에만 있다.
     Highlight(Color),
+    /// 글자 스타일. `ControlKind::Mark`인 한 쌍이 두른다. 글자 모양은 이미 글에 있다.
+    CharStyle(StyleId),
+    /// 변경 추적. `ControlKind::Mark`인 한 쌍이 두른다.
+    Tracked(TrackedChange),
+    /// 제목 차례를 만들 때 이 문단을 넣거나(제목 차례 표시) 뺀다(차례 숨기기).
+    TitleMark {
+        listed: bool,
+    },
+    /// 필드의 뜻. `ControlKind::FieldBegin`에 있다.
+    Field(Field),
+    /// 한 지점에 붙은 책갈피의 이름
+    Bookmark(String),
+    /// 찾아보기에 실을 낱말과 그 아래 낱말
+    IndexMark {
+        first: String,
+        second: String,
+    },
+    /// 숨은 설명. 글은 `Control::lists`에 있다.
+    HiddenComment,
+    Overlap(Overlap),
+    Ruby(Ruby),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +158,8 @@ pub enum ListRole {
     Note,
     /// 구역 정의에 딸린 바탕쪽. 양쪽·짝수 쪽·홀수 쪽이 이 차례로 있는 것만 있고, 마지막 쪽과 임의 쪽의 것이 그 뒤다.
     MasterPage,
+    /// 메모 필드의 글
+    Memo,
     Other,
     Caption,
 }
@@ -153,6 +182,12 @@ pub enum ControlKind {
     Form,
     /// 형광펜, 제목 차례 표시, 변경 추적처럼 본문의 한 지점을 표시하는 것
     Mark,
+    /// 글자 겹침
+    Overlap,
+    /// 덧말
+    Ruby,
+    /// 숨은 설명
+    HiddenComment,
     Other,
 }
 
@@ -162,17 +197,97 @@ impl ControlKind {
     /// 성진: 각주 번호와 쪽 번호도 한글에서는 보이지만 아직 그리지 않는다. 그리게 되면(M5) 여기에 더한다.
     pub fn is_object(self) -> bool {
         use ControlKind::*;
-        matches!(self, Table | Shape | Equation | Form | Other)
+        matches!(self, Table | Shape | Equation | Form | Overlap | Ruby | Other)
+    }
+
+    /// 저장 보고에서 이 종류의 `Control::setting`을 부르는 말
+    pub fn setting_name(self) -> &'static str {
+        use ControlKind::*;
+        match self {
+            FieldBegin | FieldEnd => "필드의 값",
+            Bookmark => "책갈피나 찾아보기의 글",
+            Mark => "표시의 뜻",
+            Overlap => "겹친 글자",
+            Ruby => "덧말",
+            _ => "번호나 단의 설정",
+        }
     }
 }
 
+/// 어느 원본의 것과도 겹치지 않는 짝의 이름표
+pub fn new_pair_token() -> SourceToken {
+    SourceTokens::new().issue()
+}
+
 impl Control {
+    /// 내용이 이것뿐인 컨트롤. 원본이 없고 안에 글도 없다.
+    pub fn of(kind: ControlKind, setting: Option<Setting>) -> Control {
+        Control {
+            kind,
+            pair: None,
+            source: None,
+            lists: vec![],
+            table: None,
+            frame: None,
+            object: None,
+            setting,
+        }
+    }
+
+    /// 구간을 두르는 새 컨트롤 한 쌍: 시작과 끝
+    pub fn new_pair(setting: Setting) -> [Control; 2] {
+        let is_field = matches!(setting, Setting::Field(_));
+        let (begin, end) = match is_field {
+            true => (ControlKind::FieldBegin, ControlKind::FieldEnd),
+            false => (ControlKind::Mark, ControlKind::Mark),
+        };
+        let pair = Some(new_pair_token());
+        [
+            Control {
+                pair,
+                ..Control::of(begin, Some(setting))
+            },
+            Control {
+                pair,
+                ..Control::of(end, None)
+            },
+        ]
+    }
+
+    /// 짝을 이루는 둘 가운데 시작하는 쪽인가
+    pub fn begins_pair(&self) -> bool {
+        self.pair.is_some()
+            && match self.kind {
+                ControlKind::FieldBegin => true,
+                ControlKind::FieldEnd => false,
+                // 뜻을 모르는 표시의 시작에는 설정이 없다.
+                _ => self.setting.is_some() || self.pair == self.source,
+            }
+    }
+
+    /// 필드의 시작이면 그 뜻
+    pub fn field(&self) -> Option<&Field> {
+        match &self.setting {
+            Some(Setting::Field(own)) => Some(own),
+            _ => None,
+        }
+    }
+
+    /// 글처럼 읽는 컨트롤이면 그 글: 겹친 글자와 덧말의 본말
+    pub fn letters(&self) -> Option<&str> {
+        match &self.setting {
+            Some(Setting::Overlap(own)) => Some(&own.text),
+            Some(Setting::Ruby(own)) => Some(&own.text),
+            _ => None,
+        }
+    }
+
     /// `other`와 다른 설정들의 이름. 안의 글은 보지 않는다. 저장할 때 잃은 것을 말하는 데 쓴다.
     pub fn changed_settings(&self, other: &Control) -> Vec<&'static str> {
         let settings = [
             ("표의 틀", self.table != other.table),
             ("개체의 크기와 자리", self.frame != other.frame),
-            ("번호나 단의 설정", self.setting != other.setting),
+            (self.kind.setting_name(), self.setting != other.setting),
             ("개체의 내용", self.object != other.object),
         ];
         let changed = settings.into_iter().filter(|(_, differs)| *differs);
@@ -192,6 +307,7 @@ impl Paragraph {
             para_shape,
             style,
             breaks: Breaks::default(),
+            merged: false,
             source: None,
         }
     }
@@ -233,7 +349,8 @@ impl Paragraph {
         };
         self.text == other.text
             && self.shapes == other.shapes
-            && (self.para_shape, self.breaks, self.source) == (other.para_shape, other.breaks, other.source)
+            && (self.para_shape, self.breaks, self.merged, self.source)
+                == (other.para_shape, other.breaks, other.merged, other.source)
             && self.inlines.len() == other.inlines.len()
             && self.inlines.iter().zip(&other.inlines).all(same)
     }
@@ -489,6 +606,7 @@ impl Paragraph {
         let mut tail = self.clone();
         tail.source = None;
         tail.breaks = Breaks::default();
+        tail.merged = false;
         tail.remove(0..at);
         self.remove(at..self.len());
         // 나뉜 자리의 끝 표시는 새 글을 이어 쓸 모양, 곧 바로 앞 글자의 모양을 갖는다.

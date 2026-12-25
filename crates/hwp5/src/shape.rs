@@ -8,10 +8,10 @@ use crate::{
     codes::{Bits, set},
     docinfo,
     frame::{sides, sides_bytes},
-    patch,
+    parameters, patch,
     record::{
-        LIST_HEADER, PARA_HEADER, Record, SHAPE_COMPONENT, SHAPE_OLE, SHAPE_PICTURE, i32_at, put, put_moved, u16_at,
-        u32_at,
+        CTRL_DATA, LIST_HEADER, PARA_HEADER, Record, SHAPE_COMPONENT, SHAPE_OLE, SHAPE_PICTURE, i32_at, put, put_moved,
+        u16_at, u32_at,
     },
     table,
 };
@@ -131,6 +131,7 @@ impl<'a> Reader<'a> {
             fill: Fill::default(),
             shadow: None,
             text: None,
+            link: parameters::below(self.stream, records).and_then(parameters::link),
         };
         let detail = |tag: u16| {
             let own = below(records).find(|own| own[0].tag == tag);
@@ -433,10 +434,16 @@ fn component(
     }
     put(out, SHAPE_COMPONENT, level, &header);
 
+    let new_link = was.map_or(shape.link.is_some(), |was| was.link != shape.link);
     let parts = || original.into_iter().flat_map(|own| below(own.records));
     let known = |part: &&[Record]| {
-        [LIST_HEADER, PARA_HEADER, SHAPE_COMPONENT].contains(&part[0].tag) || Some(part[0].tag) == tag
+        [LIST_HEADER, PARA_HEADER, SHAPE_COMPONENT].contains(&part[0].tag)
+            || Some(part[0].tag) == tag
+            || (new_link && part[0].tag == CTRL_DATA)
     };
+    if let Some(link) = shape.link.as_deref().filter(|_| new_link) {
+        put(out, CTRL_DATA, level + 1, &parameters::link_bytes(link));
+    }
     for extra in parts().filter(|part| !known(part)) {
         let bytes = original.map(|own| &own.stream[extra[0].start..extra[extra.len() - 1].data.end]);
         let delta = i32::from(level + 1) - i32::from(extra[0].level);
