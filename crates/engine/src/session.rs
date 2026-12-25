@@ -236,6 +236,7 @@ impl Session {
         let outcome = Outcome {
             caret: Address::at(&draft.document, &caret),
             changed: changed(&draft),
+            said: draft.said.clone(),
         };
         self.adopt(draft, caret, None);
         self.history.seal();

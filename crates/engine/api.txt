@@ -154,7 +154,7 @@ struct MergedCell { op, given, used }
 struct ObjectAddress
 struct ObjectPlace { object, kind, x, y, width, height }
 struct Operation { command, name, with }
-struct Outcome { caret, changed }
+struct Outcome { caret, changed, said }
 struct PageMove { at, page_before, page_after }
 struct PickedObject { object, kind }
 struct Printed
@@ -163,7 +163,7 @@ struct Query { text, regex, match_case, whole_word, char, para, style }
 struct RepeatedText { kind, list, area, has_caret }
 struct Scope
 struct Script { rev, ops }
-struct ScriptOutcome { pages_before, pages_after, changed, changed_tables, names, first_moved, merged_cells, substituted_fonts, unknown }
+struct ScriptOutcome { pages_before, pages_after, changed, said, changed_tables, names, first_moved, merged_cells, substituted_fonts, unknown }
 struct Session
 struct Snapshot
 struct Statistics { characters, characters_without_spaces, words, paragraphs, every_paragraph, sections, pages, tables, pictures }

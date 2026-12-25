@@ -61,6 +61,10 @@ impl Command for Replace {
                 quoted(&self.find.text)
             )));
         }
+        // 같은 말이 한 문단에 여럿일 수 있어, 바뀐 문단의 수로는 몇 곳인지 알 수 없다.
+        let erases = self.set.is_none() && self.replace.as_deref() == Some("");
+        let done = if erases { "지웠다" } else { "바꿨다" };
+        context.say(format!("{}곳을 {done}", hits.len()));
         let mut last = None;
         // 뒤에서부터 바꾸면 앞의 자리가 밀리지 않는다.
         for own in hits.into_iter().rev() {

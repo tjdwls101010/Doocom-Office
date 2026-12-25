@@ -28,6 +28,8 @@ pub struct Part {
 pub struct Draft {
     pub document: Document,
     pub steps: Vec<Step>,
+    /// 명령들이 사람에게 할 말. 한 차례다.
+    pub said: Vec<String>,
 }
 
 impl Draft {
@@ -35,6 +37,7 @@ impl Draft {
         Draft {
             document: document.clone(),
             steps: vec![],
+            said: vec![],
         }
     }
 

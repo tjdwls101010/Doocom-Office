@@ -93,7 +93,7 @@ pub fn run() -> String {
 있는 문서에는 rev가 반드시 있어야 한다.
 {EDIT}
 
-결과: saved(저장한 파일), rev(저장한 파일의 새 rev), pages_before와 pages_after(쪽수), first_moved(시작하는 쪽이 달라진 첫 문단이나 표), changed(바뀌거나 새로 생긴 문단. 새 표나 글상자는 놓인 문단만. 잘랐으면 모두의 수가 changed_total)와 changed_tables(바뀐 표)와 names(이름마다 만든 것)의 저장한 파일에서의 주소, merged_cells(op번째 명령이 부른 given이 합친 칸에 가려져 used를 고쳤다), substituted_fonts(이 컴퓨터에 없어 다른 것으로 그린 글꼴. 있던 문서면 새로 생긴 것만), save(원본에서 지킨 것의 수 preserved와, 다시 쓴 것 rewritten, 줄의 자리만 다시 적은 문단 relined, 지운 것 removed, 잃은 것 lost. 주소 at과 무엇인지 what의 목록이고, 한 곳이 아니면 at은 null이다. removed의 주소는 고치기 전의 것이다. 새 문서에는 lost만 있다), unknown(이 결과로는 알 수 없는 것). first_moved와 merged_cells는 있을 때만 나온다. 이어서 고치려면 새 rev와 저장한 파일의 주소를 쓴다.
+결과: saved(저장한 파일), rev(새 rev), pages_before와 pages_after(쪽수), first_moved(시작하는 쪽이 달라진 첫 문단이나 표), said(명령이 한 말), changed(바뀌거나 새로 생긴 문단. 새 표나 글상자는 놓인 문단만. 잘랐으면 모두의 수가 changed_total)와 changed_tables(바뀐 표)와 names(이름마다 만든 것)의 저장한 파일에서의 주소, merged_cells(op번째 명령이 부른 given이 합친 칸에 가려져 used를 고쳤다), substituted_fonts(이 컴퓨터에 없어 대신 그린 글꼴. 있던 문서면 새로 생긴 것만), save(원본에서 지킨 것의 수 preserved와, 다시 쓴 것 rewritten, 줄의 자리만 다시 적은 문단 relined, 지운 것 removed, 잃은 것 lost. 주소 at과 무엇인지 what의 목록이고, 한 곳이 아니면 at은 null이다. removed의 주소는 고치기 전의 것이다. 새 문서에는 lost만 있다), unknown(이 결과로는 알 수 없는 것). first_moved, said, merged_cells는 있을 때만 나온다. 이어서 고치려면 새 rev와 저장한 파일의 주소를 쓴다.
 
 쓸 수 있는 명령. 앞의 말과 점으로 이어 text.insert처럼 적는다. 인자와 예와 실패는 doocom commands text.insert로 본다.
 {}",
