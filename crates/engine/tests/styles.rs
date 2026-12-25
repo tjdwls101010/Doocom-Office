@@ -187,3 +187,60 @@ fn 바탕글의_글자_크기가_바뀌면_글자_수로_잰_여백을_쓰는_�
     session.undo();
     assert_eq!(starts(&mut session, 1), [0, 10]);
 }
+
+#[test]
+fn 지금_모양으로_스타일을_고치면_글머리표와_번호도_쓰던_문단에_옮겨진다() {
+    use doocom_model::style::Heading;
+
+    let heading_of = |session: &Session, paragraph: usize| {
+        let own = session
+            .document()
+            .paragraph(&ParagraphPath::body(0, paragraph))
+            .unwrap();
+        session.document().styles.para_shape(own.para_shape).unwrap().heading
+    };
+
+    // 셋 모두 "바탕글" 스타일이다. 1번에는 글머리표, 3번에는 따로 문단 번호를 붙인다.
+    let mut session = document(&[(0, 0, &[(0, "하나")]), (0, 0, &[(0, "둘")]), (0, 0, &[(0, "셋")])]);
+    session
+        .run(
+            "list.bullet",
+            json!({ "from": "s1/p1", "to": "s1/p1", "character": "■" }),
+        )
+        .unwrap();
+    session
+        .run("list.number", json!({ "from": "s1/p3", "to": "s1/p3" }))
+        .unwrap();
+    let bullet = heading_of(&session, 0);
+    let custom_number = heading_of(&session, 2);
+    assert!(matches!(bullet, Heading::Bullet { .. }));
+    assert!(matches!(custom_number, Heading::Number { .. }));
+
+    // 1번 문단의 지금 모양으로 "바탕글"을 고치면 2번에도 글머리표가 옮겨지고, 따로 바꾼 3번은 남는다.
+    session
+        .run("style.edit", json!({ "style": "바탕글", "like": "s1/p1" }))
+        .unwrap();
+    assert_eq!(heading_of(&session, 1), bullet);
+    assert_eq!(heading_of(&session, 2), custom_number);
+
+    // 글머리표를 없앤 1번 문단으로 다시 고치면 2번도 없어지고, 따로 바꾼 3번은 여전히 남는다.
+    session
+        .run("list.remove", json!({ "from": "s1/p1", "to": "s1/p1" }))
+        .unwrap();
+    session
+        .run("style.edit", json!({ "style": "바탕글", "like": "s1/p1" }))
+        .unwrap();
+    assert_eq!(heading_of(&session, 1), Heading::None);
+    assert_eq!(heading_of(&session, 2), custom_number);
+
+    // 번호 목록으로 고쳐도 2번에 옮겨진다.
+    session
+        .run("list.number", json!({ "from": "s1/p1", "to": "s1/p1" }))
+        .unwrap();
+    let style_number = heading_of(&session, 0);
+    session
+        .run("style.edit", json!({ "style": "바탕글", "like": "s1/p1" }))
+        .unwrap();
+    assert_eq!(heading_of(&session, 1), style_number);
+    assert_eq!(heading_of(&session, 2), custom_number);
+}
