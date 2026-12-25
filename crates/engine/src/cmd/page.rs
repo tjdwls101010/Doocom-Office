@@ -566,7 +566,7 @@ pub struct Header {
 impl Command for Header {
     const ID: &'static str = "page.header";
     const TITLE: &'static str = "머리말";
-    const DESCRIPTION: &'static str = "이 문단이 놓인 쪽부터 되풀이할 머리말을 넣는다. 같은 문단에 같은 쪽의 머리말이 있으면 그 글을 바꾼다. 글은 결과의 `caret`이 가리키는 주소로 이어 고칠 수 있다.";
+    const DESCRIPTION: &'static str = "이 문단이 놓인 쪽부터 되풀이할 머리말을 넣는다. 같은 문단에 같은 쪽의 머리말이 있으면 그 글을 바꾼다. `as`로 이름을 붙이면 뒤 명령이 그 글을 `$이름/p1`로 이어 고친다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "text": "사업 보고서"}"#;
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {

@@ -23,6 +23,7 @@ fn ObjectAddress::of
 fn ObjectAddress::resolve
 fn Part::describes
 fn Part::name
+fn Part::taking
 fn Script::find_files_in
 fn Session::around
 fn Session::can_redo
@@ -51,6 +52,8 @@ fn Session::from_locked_bytes
 fn Session::geometry
 fn Session::inspect
 fn Session::is_modified
+fn Session::located
+fn Session::located_report
 fn Session::move_caret
 fn Session::move_cells
 fn Session::move_to
@@ -101,6 +104,7 @@ fn View::fits
 fn commands
 struct Address { offset }
 struct AddressError
+struct Affected { at, what }
 struct Around { selected, table, cell, cells, object }
 struct CellFormats { cells, mixed }
 struct CellRange
@@ -112,6 +116,7 @@ struct Formats { char, char_mixed, para, para_mixed, style, style_mixed, list, l
 struct Found { from, to, text, page, before, after }
 struct Geometry { tables, objects }
 struct Heading { at, level, label, text, page }
+struct LocatedReport { preserved, rewritten, removed, lost }
 struct ObjectAddress
 struct ObjectPlace { object, kind, x, y, width, height }
 struct Operation { command, name, with }
@@ -127,7 +132,7 @@ struct Statistics { characters, characters_without_spaces, words, paragraphs, ev
 struct StyleEntry { name, english_name, kind, font, size, bold, italic, color, next }
 struct StyleUse { name, paragraphs }
 struct SubstitutedFont { font, drawn_with }
-struct Summary { format, rev, protection, pages, sections, paragraphs, inside, characters, objects, styles, warnings }
+struct Summary { format, rev, protection, pages, sections, paragraphs, paragraphs_inside, characters, objects, styles, warnings }
 struct TableLines { table, columns, rows }
 struct TextExport { text, left_out }
 struct TextParagraph { at, page, text, editable }

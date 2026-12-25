@@ -1,4 +1,4 @@
-use doocom_engine::{OpenError, SaveError};
+use doocom_engine::{Affected, OpenError, SaveError, Session};
 use serde_json::{Value, json};
 use std::{io::Write, path::Path, process::ExitCode};
 
@@ -7,6 +7,8 @@ pub struct Failure {
     kind: &'static str,
     code: u8,
     message: String,
+    /// 저장하면 잃는 것들
+    lost: Vec<Affected>,
 }
 
 impl Failure {
@@ -15,6 +17,7 @@ impl Failure {
             kind: "failed",
             code: 1,
             message,
+            lost: vec![],
         }
     }
 
@@ -23,6 +26,7 @@ impl Failure {
             kind: "usage",
             code: 2,
             message,
+            lost: vec![],
         }
     }
 
@@ -31,6 +35,7 @@ impl Failure {
             kind: "save-refused",
             code: 3,
             message,
+            lost: vec![],
         }
     }
 
@@ -45,30 +50,51 @@ impl Failure {
                 kind: "password",
                 code: 4,
                 message,
+                lost: vec![],
             },
             _ => Failure::run(message),
         }
     }
 
     #[cfg(target_os = "macos")]
-    pub fn export(error: &doocom_engine::ExportError) -> Self {
+    pub fn export(session: &Session, error: &doocom_engine::ExportError) -> Self {
         use doocom_engine::ExportError;
         match error {
-            ExportError::Save(error) => Failure::save(error),
+            ExportError::Save(error) => Failure::save(session, error),
             ExportError::NoPage(..) => Failure::usage(error.to_string()),
             ExportError::Distribution => Failure::refused(error.to_string()),
             ExportError::Drawing(_) => Failure::run(error.to_string()),
         }
     }
 
-    pub fn save(error: &SaveError) -> Self {
+    pub fn save(session: &Session, error: &SaveError) -> Self {
         let hint = match error {
             SaveError::AlreadyExists(_) => ". 덮어쓰려면 --overwrite를 붙인다",
             SaveError::ChangedOutside(_) => ". inspect로 지금 내용과 새 rev를 받아 다시 한다",
-            SaveError::WouldLose(_) => ". 잃어도 되면 --allow-loss를 붙인다",
             _ => "",
         };
-        let message = format!("{error}{hint}");
+        let message = match error {
+            SaveError::WouldLose(lost) => {
+                let refused = Failure::refused(format!(
+                    "저장하면 잃는 것이 {}가지 있어 멈췄다. 무엇인지는 lost에 있다. 잃어도 되면 --allow-loss를 붙인다",
+                    lost.len()
+                ));
+                return Failure {
+                    lost: session.located(lost),
+                    ..refused
+                };
+            }
+            SaveError::Verification(reason) => {
+                let own = session.located(std::slice::from_ref(reason));
+                let own = own.iter().map(|own| match &own.at {
+                    Some(at) => format!("{at}: {}", own.what),
+                    None => own.what.clone(),
+                });
+                let own: Vec<String> = own.collect();
+                SaveError::Verification(own.join(", ")).to_string()
+            }
+            _ => format!("{error}{hint}"),
+        };
         match error {
             SaveError::Io(_) | SaveError::Verification(_) | SaveError::NoPath => Failure::run(message),
             _ => Failure::refused(message),
@@ -82,8 +108,16 @@ pub fn finish(result: Result<Value, Failure>) -> ExitCode {
             say(&format!("{value:#}\n"));
             ExitCode::SUCCESS
         }
-        Err(Failure { kind, code, message }) => {
-            let error = json!({ "error": { "kind": kind, "message": message.trim_end() } });
+        Err(Failure {
+            kind,
+            code,
+            message,
+            lost,
+        }) => {
+            let mut error = json!({ "error": { "kind": kind, "message": message.trim_end() } });
+            if !lost.is_empty() {
+                error["error"]["lost"] = json!(lost);
+            }
             say(&format!("{error:#}\n"));
             ExitCode::from(code)
         }
@@ -96,12 +130,14 @@ pub fn say(text: &str) {
 }
 
 /// 앞의 `most`개와, 나머지가 몇인지
-pub fn first(all: &[String], most: usize) -> Vec<String> {
-    let mut out: Vec<String> = all.iter().take(most).cloned().collect();
-    if all.len() > most {
-        out.push(format!("그 밖에 {}곳", all.len() - most));
+pub fn first(mut all: Vec<Affected>, most: usize) -> Vec<Affected> {
+    let rest = all.len().saturating_sub(most);
+    all.truncate(most);
+    if rest > 0 {
+        let what = format!("그 밖에 {rest}곳");
+        all.push(Affected { at: None, what });
     }
-    out
+    all
 }
 
 /// 셸에 그대로 붙여 넣을 수 있는 파일 이름

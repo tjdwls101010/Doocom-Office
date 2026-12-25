@@ -87,6 +87,7 @@ impl<'a> Naming<'a> {
         let before = name.is_some().then(|| draft.document.clone());
         let fields = address_fields(command);
         let base = self.latest(&fields, &with)?;
+        let removes = with["remove"] == true;
         let caret = match base {
             None => apply(command, draft, (self.original, &self.done, caret), with)?,
             Some(base) => {
@@ -104,9 +105,9 @@ impl<'a> Naming<'a> {
             }
         };
         if let (Some(name), Some(before)) = (name, before) {
-            let things = made_by(command, &before, draft, start).ok_or_else(|| {
+            let things = made_by(command, &before, draft, start, (&caret, removes)).ok_or_else(|| {
                 CommandError::Refused(format!(
-                    "주소로 가리킬 만든 것이 없어 이름 `{name}`을 붙이지 못한다. `as`는 글, 표, 그림, 도형, 각주, 머리말을 넣는 명령에 쓴다"
+                    "주소로 가리킬 만든 것이 없어 이름 `{name}`을 붙이지 못한다. `as`는 글, 표, 그림, 도형, 각주, 머리말을 넣는 명령과 쪽, 단, 구역을 나누는 명령에 쓴다"
                 ))
             })?;
             self.made.push(Made {
@@ -330,24 +331,41 @@ fn address_fields(command: &CommandInfo) -> Vec<(String, Kind)> {
         .collect()
 }
 
-/// `start`번째 걸음부터가 만든 것. 글을 다루는 명령이면 문단들이고, 나머지는 새 개체가 먼저다.
-fn made_by(command: &CommandInfo, before: &Document, draft: &Draft, start: usize) -> Option<Things> {
+/// `start`번째 걸음부터가 만든 것. 무엇을 가리키는지 분명한 명령에만 이름을 붙인다. 걸음만 보고 고르면 조판 부호를 놓은 문단처럼 만들지 않은 것을 가리킨다.
+fn made_by(
+    command: &CommandInfo,
+    before: &Document,
+    draft: &Draft,
+    start: usize,
+    (caret, removes): (&Position, bool),
+) -> Option<Things> {
     let steps = &draft.steps[start..];
-    if !command.id.starts_with("text.")
-        && let Some(object) = new_object(before, &draft.document, steps)
-    {
-        return Some(Things::Object(object));
+    let after = &draft.document;
+    match command.id {
+        "text.insert" | "text.paste" | "table.to_text" => {
+            let creates = |step: &Step| match step {
+                Step::Text { inserted, .. } => *inserted > 0,
+                Step::Split { .. } | Step::Insert { .. } => true,
+                _ => false,
+            };
+            let own = Draft {
+                document: after.clone(),
+                steps: steps.to_vec(),
+            };
+            steps.iter().any(creates).then(|| Things::Paragraphs(changed(&own)))
+        }
+        // 나눈 뒤의 커서는 새 쪽, 단, 구역의 처음에 선다.
+        "page.break" | "column.break" | "section.split" => {
+            (!removes).then(|| Things::Paragraphs(vec![Address::of(after, &caret.path)]))
+        }
+        // 있던 머리말의 글을 바꿨으면 새 개체는 없지만, 커서는 그 머리말 안에 선다.
+        "page.header" | "page.footer" => {
+            let (owner, _) = caret.path.owner()?;
+            ObjectAddress::of(after, &owner).map(Things::Object)
+        }
+        "text.replace" => None,
+        _ => new_object(before, after, steps).map(Things::Object),
     }
-    let creates = |step: &Step| match step {
-        Step::Text { inserted, .. } => *inserted > 0,
-        Step::Split { .. } | Step::Insert { .. } => true,
-        _ => false,
-    };
-    let own = Draft {
-        document: draft.document.clone(),
-        steps: steps.to_vec(),
-    };
-    steps.iter().any(creates).then(|| Things::Paragraphs(changed(&own)))
 }
 
 /// 걸음들이 처음 놓은 개체. 원래 있던 것을 옮긴 것은 새것이 아니다.

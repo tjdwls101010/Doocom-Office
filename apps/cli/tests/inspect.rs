@@ -48,8 +48,9 @@ fn 요약이_크기와_쓰인_스타일과_다음에_볼_것을_말한다() {
         (&json!(2), &json!(1), &json!(6))
     );
     assert_eq!(
-        (&own["objects"]["표"], &own["objects"]["그림·도형"]),
-        (&json!(1), &json!(2))
+        (&own["objects"], &own["paragraphs_inside"]),
+        // 표 칸 여덟의 문단 아홉, 글상자의 문단 하나, 캡션의 문단 하나
+        (&json!({ "picture": 1, "table": 1, "text_box": 1 }), &json!(11))
     );
     let styles = own["styles"].as_array().unwrap();
     assert_eq!(styles[0]["name"], "바탕글", "많이 쓴 것부터다");

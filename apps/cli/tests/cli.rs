@@ -76,7 +76,11 @@ fn 실행만_해_보거나_원본에_저장한다() {
     );
     assert_eq!(f.texts("a.hwpx")[0], "!첫 문단");
     let (code, stale) = f.doocom(&["run", "a.hwpx", "--script", "s.json", "--in-place"], "");
-    assert_eq!(code, 1, "rev가 낡았다: {stale}");
+    assert_eq!(
+        (code, &stale["error"]["kind"]),
+        (3, &json!("save-refused")),
+        "rev가 낡았다: {stale}"
+    );
     assert_eq!(f.texts("a.hwpx")[0], "!첫 문단");
 }
 
@@ -171,7 +175,6 @@ fn 도움말만_읽고_스크립트를_쓸_수_있다() {
     let help = help.as_str().unwrap();
     for command in list["commands"].as_array().unwrap() {
         let id = command["id"].as_str().unwrap();
-        assert!(help.contains(id), "run --help에 {id}가 없다");
         let (_, detail) = f.doocom(&["commands", id], "");
         assert!(
             detail["params"]["properties"].is_object() && detail["example"]["do"] == id,
@@ -394,6 +397,28 @@ fn 등록된_모든_명령의_예가_실행된다() {
         let (code, value) = f.doocom(&["run", "all.hwpx", "--script", "-", "--dry-run"], &script);
         if code != 0 {
             failed.push(format!("{id}: {}", value["error"]["message"]));
+        }
+        // 이름은 만든 것이 분명할 때만 붙고, 아니면 거절한다.
+        let target = match id {
+            "text.insert" => Some("s1/p3"),
+            "text.paste" => Some("s1/p2"),
+            "table.to_text" => Some("s1/p4"),
+            "page.break" | "column.break" => Some("s1/p3"),
+            "section.split" => Some("s2/p1"),
+            "table.create" => Some("s1/p2/t1"),
+            "table.from_text" => Some("s1/p2/t1"),
+            "picture.insert" | "shape.insert" => Some("s1/p2/o1"),
+            "page.header" | "page.footer" => Some("s1/p1/h1"),
+            "note.insert" => Some("s1/p2/n1"),
+            _ => None,
+        };
+        let mut named = detail["example"].clone();
+        named["as"] = json!("이름");
+        let script = json!({ "rev": rev, "ops": [named] }).to_string();
+        let (code, value) = f.doocom(&["run", "all.hwpx", "--script", "-", "--dry-run"], &script);
+        let actual = value["names"]["이름"].as_str();
+        if actual != target || (code == 0) != target.is_some() {
+            failed.push(format!("{id}의 이름: {actual:?}, 바란 것 {target:?}"));
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");

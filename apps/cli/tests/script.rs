@@ -294,3 +294,43 @@ fn 결과가_바뀐_곳과_쪽수와_글꼴과_모르는_것을_말한다() {
         (&json!([holder]), &json!([]))
     );
 }
+
+/// 나누는 명령의 이름은 새 쪽, 단, 구역이 시작하는 문단이다. 문단 가운데서 나누어도 앞쪽이 아니다.
+#[test]
+fn 나누는_명령의_이름은_나뉜_뒤를_가리킨다() {
+    let f = Folder::new();
+    for (command, at, start) in [
+        ("section.split", "$a/p2", "s2/p1"),
+        ("section.split", "$a/p2@1", "s2/p1"),
+        ("page.break", "$a/p2", "s1/p2"),
+        ("page.break", "$a/p2@1", "s1/p3"),
+        ("column.break", "$a/p2", "s1/p2"),
+        ("column.break", "$a/p2@1", "s1/p3"),
+    ] {
+        let (code, made) = f.new_document(json!([
+            named("text.insert", "a", json!({ "at": "s1/p1", "text": "앞\n가나" })),
+            named(command, "새", json!({ "at": at })),
+            op("text.insert", json!({ "at": "$새", "text": "!" })),
+        ]));
+        assert_eq!(
+            (code, &made["names"]["새"]),
+            (0, &json!(start)),
+            "{command} {at}: {made}"
+        );
+        let found = f.found("new.hwpx");
+        let own = &found.iter().find(|own| own.0 == start).unwrap().1;
+        assert!(own.ends_with('!'), "{command} {at}: {found:?}");
+    }
+    let (code, told) = f.new_document(json!([
+        op("page.break", json!({ "at": "s1/p1" })),
+        named("page.break", "x", json!({ "at": "s1/p1", "remove": true })),
+    ]));
+    assert!(
+        code == 1 && told["error"]["message"].as_str().unwrap().contains("이름 `x`"),
+        "{told}"
+    );
+    // 같은 쪽의 머리말을 다시 넣으면 새것이 앞의 것을 대신한다. 이름은 새 머리말이고, 앞의 것은 지워졌다.
+    let header = |text: &str, name: &str| named("page.header", name, json!({ "at": "s1/p1", "text": text }));
+    let (_, made) = f.new_document(json!([header("가", "h1"), header("나", "h2")]));
+    assert_eq!(made["names"], json!({ "h1": null, "h2": "s1/p1/h1" }));
+}
