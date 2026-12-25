@@ -17,7 +17,14 @@ const DEEPEST: usize = 100;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
     Text(TextBlock),
-    Table(Vec<Vec<Cell>>),
+    Table(HtmlTable),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HtmlTable {
+    pub rows: Vec<Vec<Cell>>,
+    pub caption: Vec<Block>,
+    pub caption_below: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -260,6 +267,12 @@ impl Builder {
             for (at, line) in text.split('\n').enumerate() {
                 if at > 0 {
                     self.push(&std::mem::take(&mut out), look);
+                    // 빈 줄은 글이 없어도 한 문단이다.
+                    self.open.get_or_insert_with(|| TextBlock {
+                        runs: vec![],
+                        alignment: look.alignment,
+                        kind: look.kind,
+                    });
                     self.close();
                 }
                 out.push_str(line.trim_end_matches('\r'));
@@ -383,6 +396,10 @@ impl Reader {
                         Some("li") => name == "li",
                         Some("p") => BLOCKS.contains(&&name[..]) || name == "table",
                         Some("td" | "th") => ["td", "th", "tr"].contains(&&name[..]),
+                        Some("caption") => [
+                            "tr", "td", "th", "thead", "tbody", "tfoot", "colgroup", "col", "caption",
+                        ]
+                        .contains(&&name[..]),
                         _ => false,
                     };
                     if ends {
@@ -424,9 +441,11 @@ impl Reader {
             "hr" => return out.close(),
             "table" => {
                 out.close();
-                let rows = self.table(look, depth);
-                if !rows.is_empty() {
-                    out.blocks.push(Block::Table(rows));
+                let table = self.table(look, depth);
+                if !table.rows.is_empty() {
+                    out.blocks.push(Block::Table(table));
+                } else {
+                    out.blocks.extend(table.caption);
                 }
                 return;
             }
@@ -454,6 +473,13 @@ impl Reader {
             return;
         }
         let before = out.blocks.len();
+        // HTML 규격대로 `<pre>` 바로 뒤의 첫 줄바꿈 하나는 태그 줄바꿈이라 본문 빈 줄이 아니다.
+        if name == "pre"
+            && let Some(Token::Text(text)) = self.tokens.get_mut(self.at)
+            && let Some(rest) = text.strip_prefix("\r\n").or_else(|| text.strip_prefix('\n'))
+        {
+            *text = rest.to_owned();
+        }
         self.open.push(name.to_owned());
         self.inside(out, &own, Some(name), depth + 1);
         self.open.pop();
@@ -470,13 +496,45 @@ impl Reader {
         }
     }
 
-    fn table(&mut self, look: &Look, depth: usize) -> Vec<Vec<Cell>> {
+    fn table(&mut self, look: &Look, depth: usize) -> HtmlTable {
         let mut rows: Vec<Vec<Cell>> = vec![];
+        let mut caption: Vec<Block> = vec![];
+        let mut caption_below = false;
         self.open.extend(["table".to_owned(), "tr".into()]);
         while let Some(token) = self.tokens.get(self.at).cloned() {
             self.at += 1;
             match token {
                 Token::Close(name) if name == "table" => break,
+                Token::Open(name, attributes) if name == "caption" => {
+                    let get = |key: &str| {
+                        attributes
+                            .iter()
+                            .find(|(own, _)| own == key)
+                            .map(|(_, value)| &value[..])
+                    };
+                    let mut own = Look {
+                        lists: vec![],
+                        kind: Kind::Plain,
+                        ..look.clone()
+                    };
+                    own.alignment = get("align").and_then(alignment).or(own.alignment);
+                    let style = get("style").unwrap_or("");
+                    apply_style(style, &mut own);
+                    if get("align").is_some_and(|own| own.eq_ignore_ascii_case("bottom"))
+                        || declarations(style)
+                            .into_iter()
+                            .any(|(key, value)| key == "caption-side" && value.eq_ignore_ascii_case("bottom"))
+                    {
+                        caption_below = true;
+                    }
+                    let mut inside = Builder::default();
+                    if depth < DEEPEST {
+                        self.open.push(name);
+                        self.inside(&mut inside, &own, Some("caption"), depth + 1);
+                        self.open.pop();
+                    }
+                    caption.extend(inside.finish());
+                }
                 Token::Open(name, _) if name == "tr" => rows.push(vec![]),
                 Token::Open(name, attributes) if name == "td" || name == "th" => {
                     let get = |key: &str| {
@@ -529,7 +587,11 @@ impl Reader {
             }
         }
         self.open.truncate(self.open.len() - 2);
-        rows
+        HtmlTable {
+            rows,
+            caption,
+            caption_below,
+        }
     }
 }
 

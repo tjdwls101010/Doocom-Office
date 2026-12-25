@@ -2,6 +2,7 @@
 
 use super::{
     list::default_numbering,
+    object::add_caption_on,
     picture::picture,
     table::{Content, new_table},
 };
@@ -9,11 +10,12 @@ use crate::{
     address::Address,
     clip::{Clip, PasteStyle},
     format::{char::CharFormat, value::Length},
-    html_read::{Block, Cell, Kind, Run, TextBlock, read},
+    html_read::{Block, Cell, HtmlTable, Kind, Run, TextBlock, read},
     registry::{Command, CommandError, Context},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use doocom_model::{
+    frame::CaptionSide,
     paragraph::{Control, Inline, Paragraph},
     position::{ParagraphPath, Position},
     step::Side,
@@ -31,7 +33,6 @@ pub struct Paste {
     /// 붙일 자리. 글자 자리를 적지 않으면 문단 처음이다.
     from: Address,
     /// 바꿔 넣을 범위의 끝. 적지 않으면 아무것도 지우지 않는다.
-    // 셀 블록을 붙일 때는 보지 않는다.
     to: Option<Address>,
     /// 이 앱에서 복사한 조각의 이름표. 앱이 떠 있는 동안에만 통한다. 이름표가 낡았으면 아래에 적은 것을 붙인다.
     #[schemars(extend("x-app-only" = true))]
@@ -66,23 +67,46 @@ impl Command for Paste {
         if let Some(clip) = clip.as_ref().filter(|clip| clip.is_cells()) {
             let at = context.resolve(&self.from, Side::After, |_| 0)?;
             if let Some((owner, corner)) = cell_of(context, &at) {
-                return clip.fill(context, self.style, &owner, corner);
+                // 고른 글이 없을 때와 셀 블록을 골랐을 때만 칸을 채우고, 칸 안에서 글을 골랐으면 그 자리를 바꿔 넣는다.
+                let fills = match &self.to {
+                    None => true,
+                    Some(to) if self.from.offset.is_none() && to.offset.is_none() => {
+                        let end = context.resolve(to, Side::Before, |length| length)?;
+                        cell_of(context, &end).is_some_and(|(other, _)| other == owner)
+                    }
+                    Some(to) => {
+                        let range = context.range(&self.from, to)?;
+                        range.start == range.end
+                    }
+                };
+                if fills {
+                    return clip.fill(context, self.style, &owner, corner);
+                }
             }
         }
         let at = match &self.to {
             Some(to) => {
+                let start = context.resolve(&self.from, Side::After, |_| 0)?;
                 let ranges = match context.across_sections(&self.from, to)? {
-                    Some(ranges) => ranges,
-                    None => vec![context.range(&self.from, to)?],
+                    Some(ranges) => ranges
+                        .into_iter()
+                        .flat_map(|own| crate::target::body_ranges(&context.draft.document, own))
+                        .collect(),
+                    None => {
+                        let range = context.range(&self.from, to)?;
+                        crate::target::body_ranges(&context.draft.document, range)
+                    }
                 };
-                let mut at = ranges[0].start.clone();
+                let mut at = start;
                 // 뒤에서부터 지워야 앞의 자리가 그대로고, 처음 자리에 붙는다.
                 for range in ranges.into_iter().rev() {
-                    at = range.start.clone();
                     if range.start < range.end {
                         super::text::refuse_range(context, &range, true)?;
                         let range = super::text::outside_guides(context, range)?;
-                        at = context.draft.delete(&range.start, &range.end, true);
+                        let left = context.draft.delete(&range.start, &range.end, true);
+                        if range.start.path == at.path {
+                            at = left;
+                        }
                     }
                 }
                 at
@@ -168,7 +192,7 @@ impl Writer {
         for block in blocks {
             let own = match block {
                 Block::Text(own) => self.text(context, own)?,
-                Block::Table(rows) => match self.table(context, rows)? {
+                Block::Table(table) => match self.table(context, table)? {
                     Some(control) => {
                         let mut own = self.host.clone();
                         own.insert_inline(0, Inline::Control(Arc::new(control)), None);
@@ -274,12 +298,12 @@ impl Writer {
         });
     }
 
-    fn table(&mut self, context: &mut Context<'_>, rows: Vec<Vec<Cell>>) -> Result<Option<Control>, CommandError> {
+    fn table(&mut self, context: &mut Context<'_>, table: HtmlTable) -> Result<Option<Control>, CommandError> {
         let Placed {
             cells: placed,
             height,
             width,
-        } = places(&rows)?;
+        } = places(&table.rows)?;
         if width == 0 || height == 0 {
             return Ok(None);
         }
@@ -318,6 +342,17 @@ impl Writer {
                     }
                 }
             });
+        }
+        if !table.caption.is_empty() {
+            let paragraphs = self.blocks(context, table.caption)?;
+            if !paragraphs.is_empty() {
+                let side = if table.caption_below {
+                    CaptionSide::Bottom
+                } else {
+                    CaptionSide::Top
+                };
+                add_caption_on(&mut control, paragraphs, side);
+            }
         }
         Ok(Some(control))
     }

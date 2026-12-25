@@ -375,6 +375,72 @@ pub fn bad_object(address: &ObjectAddress, reason: String) -> CommandError {
     }
 }
 
+/// 문단 맨 앞(글 시작 앞)에 단 설정이 놓여 있는가
+pub(crate) fn has_leading_columns(paragraph: &Paragraph) -> bool {
+    let start = paragraph.text_start();
+    paragraph
+        .controls()
+        .take_while(|(at, _)| *at < start)
+        .any(|(_, own)| own.kind == doocom_model::paragraph::ControlKind::Columns)
+}
+
+/// 본문의 범위를 구역 경계와 구역 가운데의 문단 앞 단 설정에서 나눈다. 각 조각은 설정을 건드리지 않고 지울 수 있다. 빈 조각은 뺀다.
+pub(crate) fn body_ranges(document: &Document, range: Range<Position>) -> Vec<Range<Position>> {
+    if range.start >= range.end {
+        return vec![];
+    }
+    if !range.start.path.is_body() || !range.end.path.is_body() {
+        return vec![range];
+    }
+    let (first_section, last_section) = (range.start.path.section(), range.end.path.section());
+    let mut out = vec![];
+    for section in first_section..=last_section {
+        let Some(paragraphs) = document.sections.get(section).map(|own| &own.paragraphs) else {
+            continue;
+        };
+        if paragraphs.is_empty() {
+            continue;
+        }
+        let first = if section == first_section {
+            range.start.path.index()
+        } else {
+            0
+        };
+        let last = if section == last_section {
+            range.end.path.index()
+        } else {
+            paragraphs.len() - 1
+        };
+        let edge = |index: usize, offset: usize| Position {
+            path: ParagraphPath::body(section, index),
+            offset,
+        };
+        let mut start = if section == first_section {
+            range.start.clone()
+        } else {
+            edge(0, paragraphs[0].text_start())
+        };
+        for index in first + 1..=last {
+            if has_leading_columns(&paragraphs[index]) {
+                let end = edge(index - 1, paragraphs[index - 1].len());
+                if start < end {
+                    out.push(start..end);
+                }
+                start = edge(index, paragraphs[index].text_start());
+            }
+        }
+        let end = if section == last_section {
+            range.end.clone()
+        } else {
+            edge(last, paragraphs[last].len())
+        };
+        if start < end {
+            out.push(start..end);
+        }
+    }
+    out
+}
+
 /// 칸 묶음에 든 문단들의 길
 pub fn paragraphs_of(owner: &Position, control: &Control, block: Block) -> Vec<ParagraphPath> {
     let table = control.table.as_deref();
