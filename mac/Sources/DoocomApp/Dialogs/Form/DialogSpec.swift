@@ -7,9 +7,11 @@ import DoocomKit
 struct DialogSpec {
     struct Tab {
         let title: String
-        let command: EngineName
+        /// 칸들이 따로 말하지 않으면 쓰는 자리
+        let source: FormSource
         let sections: [Section]
-        init(_ title: String, _ command: EngineName, _ sections: [Section]) { (self.title, self.command, self.sections) = (title, command, sections) }
+        init(_ title: String, _ source: FormSource, _ sections: [Section]) { (self.title, self.source, self.sections) = (title, source, sections) }
+        init(_ title: String, _ command: EngineName, _ sections: [Section]) { self.init(title, .engine(command), sections) }
     }
 
     struct Section {
@@ -17,13 +19,6 @@ struct DialogSpec {
         let rows: [[Field]]
         /// `rows`의 한 줄에 여러 칸을 적으면 옆으로 나란히 놓고, 위아래의 이름과 칸을 맞춘다.
         init(_ title: String? = nil, _ rows: [[Field]]) { (self.title, self.rows) = (title, rows) }
-    }
-
-    /// 확인을 눌렀을 때 하는 일
-    enum Submit {
-        /// 손댄 값을 명령으로 보낸다.
-        case engine(Target)
-        case custom(@MainActor (FormModel, DocumentWindowController) throws -> Void)
     }
 
     /// 아래 왼쪽의 단추. 참을 주면 대화상자를 닫는다.
@@ -38,25 +33,40 @@ struct DialogSpec {
     var preview: Preview?
     var confirm = "설정"
     var extras: [Extra] = []
-    var submit: Submit = .engine(.range)
-    /// 새로 만드는 것이라 처음 값도 모두 보내야 하면 적는다.
-    var usual: [String: JSONValue] = [:]
+    /// 확인을 눌렀을 때 부를 명령들. 적지 않으면 손댄 값을 저마다의 명령으로 보낸다. 되돌리기 한 번으로 묶인다.
+    var steps: (@MainActor (FormModel) throws -> [EngineCall.Step])?
+    /// 명령을 부르지 않는 대화상자가 확인을 눌렀을 때 하는 일
+    var act: (@MainActor (FormModel, DocumentWindowController) throws -> Void)?
+    /// 새로 만드는 대화상자의 처음 값
+    var usual: [FormSource: [String: JSONValue]] = [:]
 
     /// 값이 바뀔 때마다 다시 그리는 미리보기
     struct Preview {
         let height: CGFloat
         let draw: @MainActor (FormModel, CGRect) -> Void
     }
+
+    /// 칸들이 쓰는 모든 자리
+    var sources: Set<FormSource> { Set(tabs.flatMap { tab in [tab.source] + tab.sections.flatMap(\.rows).joined().compactMap(\.source) }) }
 }
 
-/// 양식의 칸 하나
+/// 양식의 칸 하나. `path`는 명령의 인자 안에서의 길이다(`set.underline.kind`).
 @MainActor
 struct Field {
+    typealias Condition = @MainActor (FormScope) -> Bool
+
     enum Kind {
+        case length(MeasureUnit, ClosedRange<Double>, step: Double)
         case number(MeasureUnit, ClosedRange<Double>, step: Double)
-        case choice([ChoiceField.Option])
-        case icons([IconPicker.Option])
+        /// 0이면 `"none"`인 수
+        case optionalNumber(ClosedRange<Double>)
+        case choice([(value: JSONValue, title: String)])
+        case icons([(value: JSONValue, title: String, icon: Icon)])
         case check
+        /// 끄면 `"none"`, 켜면 `on`
+        case presence(on: JSONValue)
+        /// 선의 종류. 선이 없으면 `path`가 `"none"`이고, 있으면 `path` 안에 `kind`·`width`·`color`가 있다.
+        case line
         case color(allowsNone: Bool)
         case font(empty: String)
         case text(placeholder: String)
@@ -70,34 +80,53 @@ struct Field {
         case custom(@MainActor (FormScope) -> NSView)
     }
 
-    let key: String
+    let path: String
     let label: String
     let kind: Kind
+    /// 탭의 것과 다른 명령의 값이면 적는다.
+    var source: FormSource?
     /// 언어마다 다를 수 있는 값이면, 지금 고른 언어의 것을 보인다.
     var isPerLanguage = false
-    /// 다른 칸의 값에 따라 켜고 끈다.
-    var enabled: (@MainActor (FormScope) -> Bool)?
+    /// 다른 칸의 값에 따라 켜고 끈다. 자기 자리의 값을 본다.
+    var enabled: Condition?
     var width: CGFloat?
 
-    static func number(_ key: String, _ label: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, step: Double = 1, if enabled: (@MainActor (FormScope) -> Bool)? = nil) -> Field {
-        Field(key: key, label: label, kind: .number(unit, range, step: step), enabled: enabled)
+    /// 다른 명령의 값
+    func from(_ command: EngineName) -> Field { from(.engine(command)) }
+    func from(_ source: FormSource) -> Field {
+        var own = self
+        own.source = source
+        return own
     }
-    static func perLanguage(_ key: String, _ label: String, _ range: ClosedRange<Double>) -> Field {
-        Field(key: key, label: label, kind: .number(.percent, range, step: 1), isPerLanguage: true)
+
+    static func length(_ path: String, _ label: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, step: Double = 1, if enabled: Condition? = nil) -> Field {
+        Field(path: path, label: label, kind: .length(unit, range, step: step), enabled: enabled)
     }
-    static func choice(_ key: String, _ label: String, _ options: [(String, String)], if enabled: (@MainActor (FormScope) -> Bool)? = nil) -> Field {
-        Field(key: key, label: label, kind: .choice(options.map { .init($0.0, $0.1) }), enabled: enabled)
+    static func number(_ path: String, _ label: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, step: Double = 1, if enabled: Condition? = nil) -> Field {
+        Field(path: path, label: label, kind: .number(unit, range, step: step), enabled: enabled)
     }
-    static func icons(_ key: String, _ label: String, _ options: [(String, String, Icon)]) -> Field {
-        Field(key: key, label: label, kind: .icons(options.map { .init($0.0, $0.1, $0.2) }))
+    static func optionalNumber(_ path: String, _ label: String, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .optionalNumber(0...65535), enabled: enabled) }
+    static func perLanguage(_ path: String, _ label: String, _ range: ClosedRange<Double>) -> Field { Field(path: path, label: label, kind: .number(.percent, range, step: 1), isPerLanguage: true) }
+    static func choice(_ path: String, _ label: String, _ options: [(String, String)], if enabled: Condition? = nil) -> Field {
+        Field(path: path, label: label, kind: .choice(options.map { (.string($0.0), $0.1) }), enabled: enabled)
     }
-    static func check(_ key: String, _ label: String, if enabled: (@MainActor (FormScope) -> Bool)? = nil) -> Field { Field(key: key, label: label, kind: .check, enabled: enabled) }
-    static func color(_ key: String, _ label: String, allowsNone: Bool = false, if enabled: (@MainActor (FormScope) -> Bool)? = nil) -> Field {
-        Field(key: key, label: label, kind: .color(allowsNone: allowsNone), enabled: enabled)
+    static func icons(_ path: String, _ label: String, _ options: [(JSONValue, String, Icon)], if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .icons(options), enabled: enabled) }
+    static func check(_ path: String, _ label: String, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .check, enabled: enabled) }
+    static func presence(_ path: String, _ label: String, on: JSONValue) -> Field { Field(path: path, label: label, kind: .presence(on: on)) }
+    static func line(_ path: String, _ label: String, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .line, enabled: enabled) }
+    /// 문서가 아는 열여섯 굵기 가운데 하나
+    static func lineWidth(_ path: String, _ label: String, if enabled: Condition? = nil) -> Field {
+        .choice(path + ".width", label, Dialogs.lineWidths.map { ("\($0)mm", "\($0) mm") }, if: enabled ?? { $0.isOn(path) })
     }
-    static func text(_ key: String, _ label: String, placeholder: String = "", width: CGFloat? = nil) -> Field { Field(key: key, label: label, kind: .text(placeholder: placeholder), width: width) }
-    static func fact(_ label: String, _ text: @escaping @MainActor (FormModel) -> String) -> Field { Field(key: "", label: label, kind: .fact(text)) }
-    static func note(_ text: String) -> Field { Field(key: "", label: "", kind: .note(text)) }
-    static let language = Field(key: "", label: "언어", kind: .language)
-    static func custom(_ make: @escaping @MainActor (FormScope) -> NSView) -> Field { Field(key: "", label: "", kind: .custom(make)) }
+    static func color(_ path: String, _ label: String, allowsNone: Bool = false, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .color(allowsNone: allowsNone), enabled: enabled) }
+    static func font(_ path: String, _ label: String, empty: String, isPerLanguage: Bool = false, width: CGFloat) -> Field {
+        Field(path: path, label: label, kind: .font(empty: empty), isPerLanguage: isPerLanguage, width: width)
+    }
+    static func text(_ path: String, _ label: String, placeholder: String = "", width: CGFloat? = nil, if enabled: Condition? = nil) -> Field {
+        Field(path: path, label: label, kind: .text(placeholder: placeholder), enabled: enabled, width: width)
+    }
+    static func fact(_ label: String, _ text: @escaping @MainActor (FormModel) -> String) -> Field { Field(path: "", label: label, kind: .fact(text)) }
+    static func note(_ text: String) -> Field { Field(path: "", label: "", kind: .note(text)) }
+    static let language = Field(path: "", label: "언어", kind: .language)
+    static func custom(_ make: @escaping @MainActor (FormScope) -> NSView) -> Field { Field(path: "", label: "", kind: .custom(make)) }
 }

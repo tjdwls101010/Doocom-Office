@@ -116,12 +116,16 @@ extension PageView: @preconcurrency NSTextInputClient {
         switch selector {
         case #selector(insertNewline(_:)): perform { try session.type("\n", at: now) }
         case #selector(insertLineBreak(_:)): perform { try session.type("\u{2028}", at: now) }
-        case #selector(insertTab(_:)): perform { try session.type("\t", at: now) }
+        case #selector(insertTab(_:)): if !moveToCell(forward: true) { perform { try session.type("\t", at: now) } }
+        case #selector(insertBacktab(_:)): if !moveToCell(forward: false) { super.doCommand(by: selector) }
         case #selector(deleteBackward(_:)): perform { try session.delete(forward: false) }
         case #selector(deleteForward(_:)): perform { try session.delete(forward: true) }
         case #selector(deleteWordBackward(_:)): deleteWord(forward: false)
         case #selector(deleteWordForward(_:)): deleteWord(forward: true)
-        case #selector(cancelOperation(_:)): isExtending = false
+        case #selector(cancelOperation(_:)): leaveSelection()
+        // Mac의 ⌃A와 ⌃E
+        case #selector(moveToBeginningOfParagraph(_:)): moveInParagraph(to: 0)
+        case #selector(moveToEndOfParagraph(_:)): moveInParagraph(to: session.paragraphText.utf16.count)
         case #selector(moveLeft(_:)): move(.left)
         case #selector(moveRight(_:)): move(.right)
         case #selector(moveUp(_:)): move(.up)
@@ -153,8 +157,64 @@ extension PageView: @preconcurrency NSTextInputClient {
     }
 
     private func move(_ motion: Motion, extending: Bool = false) {
-        session.move(motion, extending: extending || isExtending)
+        switch session.context?.selected.kind {
+        // 셀 블록에서는 칸을 옮겨 다닌다. 더 갈 칸이 없으면 그대로 있는다.
+        case .cells: _ = session.moveCells(motion, extending: extending || isExtending)
+        case .object: if !nudgeObject(motion, resizing: extending) { fallthrough }
+        default: session.move(motion, extending: extending || isExtending)
+        }
         refresh()
+    }
+
+    private func moveInParagraph(to offset: Int) {
+        session.selectInParagraph(NSRange(location: offset, length: 0))
+        refresh()
+    }
+
+    /// 셀 블록이나 고른 개체에서 글로 돌아간다.
+    private func leaveSelection() {
+        isExtending = false
+        guard let context = session.context, context.selected.kind == .cells || context.selected.kind == .object, let place = session.place else { return }
+        try? session.select(from: place.to, to: place.to)
+        refresh()
+    }
+
+    /// 고른 개체를 화살표로 1mm씩 옮기고, ⇧와 함께 누르면 크기를 바꾼다.
+    private func nudgeObject(_ motion: Motion, resizing: Bool) -> Bool {
+        let step = 72 / 25.4
+        let delta: CGSize
+        switch motion {
+        case .left: delta = CGSize(width: -step, height: 0)
+        case .right: delta = CGSize(width: step, height: 0)
+        case .up: delta = CGSize(width: 0, height: -step)
+        case .down: delta = CGSize(width: 0, height: step)
+        default: return false
+        }
+        guard let call = resizing ? ObjectMove.resize(session, by: delta) : ObjectMove.move(session, by: delta) else {
+            delegate?.pageView(self, refused: ObjectMove.anchored)
+            return true
+        }
+        delegate?.pageView(self, run: call)
+        return true
+    }
+
+    /// 표에서 다음 칸으로 간다. 마지막 칸이면 줄을 하나 늘린다. 표 안이 아니면 거짓이다.
+    private func moveToCell(forward: Bool) -> Bool {
+        guard let context = session.context, context.selected.kind != .object, let table = context.table, let cell = context.cell.flatMap(CellSpan.init), let size = session.size(ofTable: table) else { return false }
+        finishComposing()
+        func go(_ row: Int, _ column: Int) -> Bool { (try? session.selectCells("r\(row)c\(column)", of: table)) != nil }
+        try? session.selectCells(context.cell, of: table)
+        var moved = session.moveCells(forward ? .right : .left, extending: false)
+        let row = cell.rows.lowerBound + (forward ? 1 : -1)
+        if !moved, (1...size.rows).contains(row) { moved = go(row, forward ? 1 : size.columns) }
+        if !moved, forward {
+            delegate?.pageView(self, run: EngineCall(.tableInsertRows, with: ["row": .number(Double(size.rows)), "side": "below"]))
+            moved = go(size.rows + 1, 1)
+        }
+        // 칸을 고른 채로 두지 않고 그 칸의 글에 커서를 둔다.
+        if let place = session.place { try? session.select(from: place.from, to: place.from) }
+        refresh()
+        return true
     }
 
     /// 낱말 하나를 건너뛴다. 문단의 끝에서는 다음 문단으로 넘어간다.
@@ -177,9 +237,17 @@ extension PageView: @preconcurrency NSTextInputClient {
         return forward ? NSMaxRange(range) : range.location
     }
 
-    private func deleteWord(forward: Bool) {
+    func deleteWord(forward: Bool) {
         if session.selectionAreas.isEmpty { moveWord(forward: forward, extending: true) }
         perform { try session.delete(forward: forward) }
+    }
+
+    /// 커서부터 줄의 끝까지, `whole`이면 줄의 처음부터 지운다.
+    func deleteLine(whole: Bool) {
+        if whole { session.move(.lineStart, extending: false) }
+        session.move(.lineEnd, extending: true)
+        guard session.paragraphSelection.length > 0 else { return refresh() }
+        perform { try session.delete(forward: true) }
     }
 
     /// 한 화면만큼 커서와 화면을 함께 옮긴다.
@@ -205,26 +273,19 @@ extension PageView: @preconcurrency NSTextInputClient {
 
     private func putOnPasteboard() -> Bool {
         finishComposing()
-        guard let content = session.clipboard else {
-            delegate?.pageView(self, refused: Need.notReady)
-            return false
-        }
+        guard let content = session.clipboard else { return false }
         ClipboardBridge.write(content, to: NSPasteboard.general)
         return true
     }
 
-    @objc func paste(_ sender: Any?) { paste(.source) }
+    @objc func paste(_ sender: Any?) { paste(.keep) }
 
-    @objc func pasteAsPlainText(_ sender: Any?) {
-        guard let text = NSPasteboard.general.string(forType: .string) else { return NSSound.beep() }
-        finishComposing()
-        perform { try session.type(text, at: now) }
-    }
+    @objc func pasteAsPlainText(_ sender: Any?) { paste(.text) }
 
     func paste(_ look: ClipboardBridge.Look) {
         finishComposing()
         guard let params = ClipboardBridge.read(NSPasteboard.general, look: look) else { return NSSound.beep() }
-        delegate?.pageView(self, run: EngineCall(.clipboardPaste, with: params))
+        delegate?.pageView(self, run: EngineCall(.textPaste, with: params))
     }
 
     public override func selectAll(_ sender: Any?) {

@@ -1,56 +1,75 @@
-/// 화면이 부르는 엔진 명령의 이름. 엔진의 이름이 바뀌면 여기만 고친다. 인자의 꼴은 `REQUIRES.md`에 있다.
+import DoocomKit
+
+/// 화면이 부르는 엔진 명령. 이름과 인자의 정본은 엔진의 등록소(`doocom commands`)다.
 enum EngineName: String, CaseIterable, Sendable {
-    // 글자 입력은 전용 C 함수로도 간다. 문자표와 바꾸기가 이것을 부른다.
-    case textInsert = "text.insert"
-    case textDelete = "text.delete"
+    case textInsert = "text.insert", textPaste = "text.paste", textReplace = "text.replace"
+    case charFormat = "char.format", charAdjust = "char.adjust"
+    case paraFormat = "para.format", paraAdjust = "para.adjust"
+    case styleApply = "style.apply", styleCreate = "style.create", styleEdit = "style.edit", styleDelete = "style.delete"
+    case listBullet = "list.bullet", listNumber = "list.number", listOutline = "list.outline", listRemove = "list.remove", listLevel = "list.level"
+    case tableCreate = "table.create", tableFormat = "table.format", tableResize = "table.resize"
+    case tableInsertRows = "table.insert_rows", tableInsertColumns = "table.insert_columns", tableDeleteRows = "table.delete_rows", tableDeleteColumns = "table.delete_columns"
+    case tableResizeRows = "table.resize_rows", tableResizeColumns = "table.resize_columns", tableMoveBorder = "table.move_border"
+    case tableEqualizeRows = "table.equalize_rows", tableEqualizeColumns = "table.equalize_columns", tableToText = "table.to_text", tableFromText = "table.from_text"
+    case cellMerge = "cell.merge", cellSplit = "cell.split", cellFormat = "cell.format", cellBorder = "cell.border"
+    case objectFormat = "object.format", objectResize = "object.resize", objectTurn = "object.turn", objectOrder = "object.order", objectCaption = "object.caption", objectDelete = "object.delete"
+    case pictureInsert = "picture.insert", pictureFormat = "picture.format", pictureCrop = "picture.crop"
+    case shapeInsert = "shape.insert", shapeFormat = "shape.format"
+    case pageSetup = "page.setup", pageBreak = "page.break", pageHeader = "page.header", pageFooter = "page.footer", pageNumber = "page.number", pageHide = "page.hide"
+    case numberRestart = "number.restart", sectionSplit = "section.split", sectionFormat = "section.format", columnFormat = "column.format", columnBreak = "column.break"
+    case noteInsert = "note.insert", noteFormat = "note.format"
+    case information = "document.information"
+    /// 성진: 엔진이 아직 필드를 만들지 못한다. 이 이름으로 등록되면 켜지고, 인자가 다르면 `FieldDialogs.swift`를 맞춘다.
+    case fieldClickHere = "field.click_here", fieldBookmark = "field.bookmark", fieldHyperlink = "field.hyperlink"
 
-    case charShape = "char.shape"
-    case charAdjust = "char.adjust"
-    case paraShape = "para.shape"
-    case paraAdjust = "para.adjust"
-    case paraTabs = "para.tabs"
-    case paraBorder = "para.border"
-    case paraNumbering = "para.numbering"
-    case styleApply = "style.apply"
-    case styleSave = "style.save"
-    case styleDelete = "style.delete"
+    /// 화면이 다른 길로 하는 일이라 부르지 않는 명령과, 그 길
+    static let elsewhere: [String: String] = [
+        "text.delete": "지우기 키가 전용 함수로 지운다", "cell.clear": "셀 블록에서 지우기 키가 비운다", "format.copy": "모양 복사는 다른 문서로도 옮기려고 값을 집어 `char.format`과 `para.format`으로 입힌다",
+    ]
 
-    case tableCreate = "table.create"
-    case tableProperties = "table.properties"
-    case tableDelete = "table.delete"
-    case tableInsertLines = "table.insert-lines"
-    case tableDeleteLines = "table.delete-lines"
-    case tableEqualize = "table.equalize"
-    case tableMoveBorder = "table.move-border"
-    case tableFromText = "table.from-text"
-    case tableToText = "table.to-text"
-    case cellProperties = "cell.properties"
-    case cellBorder = "cell.border"
-    case cellMerge = "cell.merge"
-    case cellSplit = "cell.split"
+    /// 명령이 어디에 하는 일인가. 인자의 이름은 엔진이 정했다.
+    private enum Target { case range, caret, table, cells, object, document }
 
-    case pictureInsert = "picture.insert"
-    case shapeInsert = "shape.insert"
-    case objectProperties = "object.properties"
-    case objectResize = "object.resize"
-    case objectOrder = "object.order"
-    case objectDelete = "object.delete"
+    private var target: Target {
+        switch self {
+        case .charFormat, .charAdjust, .paraFormat, .paraAdjust, .styleApply, .listBullet, .listNumber, .listOutline, .listRemove, .listLevel, .textPaste, .tableFromText, .fieldHyperlink: .range
+        case .textInsert, .tableCreate, .pictureInsert, .shapeInsert, .noteInsert, .pageSetup, .pageBreak, .pageHeader, .pageFooter, .pageNumber, .pageHide, .numberRestart,
+            .sectionSplit, .sectionFormat, .columnFormat, .columnBreak, .noteFormat, .fieldClickHere, .fieldBookmark: .caret
+        case .tableFormat, .tableResize, .tableInsertRows, .tableInsertColumns, .tableDeleteRows, .tableDeleteColumns, .tableResizeRows, .tableResizeColumns, .tableMoveBorder, .tableToText: .table
+        case .cellMerge, .cellSplit, .cellFormat, .cellBorder, .tableEqualizeRows, .tableEqualizeColumns: .cells
+        case .objectFormat, .objectResize, .objectTurn, .objectOrder, .objectCaption, .objectDelete, .pictureFormat, .pictureCrop, .shapeFormat: .object
+        case .textReplace, .styleCreate, .styleEdit, .styleDelete, .information: .document
+        }
+    }
 
-    case pageSetup = "page.setup"
-    case pageBreak = "page.break"
-    case pageSection = "page.section"
-    case pageColumns = "page.columns"
-    case pageNumber = "page.number"
-    case headerFooter = "page.header-footer"
-    case noteInsert = "note.insert"
-    case noteShape = "note.shape"
+    /// 줄이나 칸을 통째로 다루는 명령이면 고른 칸들이 걸친 줄이나 칸
+    private func lines(_ state: DocumentState) -> [String: JSONValue] {
+        switch self {
+        case .tableResizeRows, .tableDeleteRows: TableLines.rows(state)
+        case .tableResizeColumns, .tableDeleteColumns: TableLines.columns(state)
+        default: [:]
+        }
+    }
 
-    case fieldClickHere = "field.click-here"
-    case fieldBookmark = "field.bookmark"
-    case fieldHyperlink = "field.hyperlink"
+    /// 칸과 글의 수가 그대로여서, 부른 뒤에도 고른 곳을 지켜야 하는가. 엔진은 표의 첫 칸으로 커서를 옮긴다.
+    var keepsSelection: Bool {
+        switch self {
+        case .tableFormat, .tableResize, .tableResizeRows, .tableResizeColumns, .tableMoveBorder, .tableEqualizeRows, .tableEqualizeColumns, .cellFormat, .cellBorder: true
+        default: false
+        }
+    }
 
-    case replace = "find.replace"
-    case clipboardPaste = "clipboard.paste"
-    case selectionBlock = "selection.block"
-    case information = "file.information"
+    /// 지금 고른 곳을 가리키는 인자
+    func place(_ state: DocumentState) -> [String: JSONValue] {
+        let context = state.context
+        let table = context.table.map(JSONValue.string)
+        return switch target {
+        case .range: ["from": .string(state.place.from), "to": .string(state.place.to)]
+        case .caret: ["at": .string(state.place.to)]
+        case .table: ["table": table].compactMapValues { $0 }.merging(lines(state)) { own, _ in own }
+        case .cells: ["table": table, "cells": context.cells.map(JSONValue.string)].compactMapValues { $0 }
+        case .object: ["object": context.object.map { .string($0.object) } ?? table].compactMapValues { $0 }
+        case .document: [:]
+        }
+    }
 }

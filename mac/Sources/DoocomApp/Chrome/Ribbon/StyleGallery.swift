@@ -27,29 +27,23 @@ final class StyleGallery: NSView {
     override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(count) * (Self.chip.width + 4) + 20, height: Self.chip.height) }
 
     private func show(_ state: DocumentState) {
-        guard state.styles != self.state.styles || state.style != self.state.style || state.engineCommands != self.state.engineCommands else { return }
+        guard state.styles != self.state.styles || state.style != self.state.style else { return }
         self.state = state
         needsDisplay = true
     }
 
     /// 지금 스타일이 언제나 보이게 한다.
     private var shown: [StyleInfo] {
-        let all = (state.styles ?? []).filter { $0.kind == "paragraph" }
+        let all = state.styles.filter { $0.kind == "paragraph" }
         var first = Array(all.prefix(count))
         if let current = all.first(where: { $0.name == state.style }), !first.contains(current), !first.isEmpty { first[first.count - 1] = current }
         return first
     }
 
-    private var isEnabled: Bool { state.engineCommands.contains(.styleApply) }
     private func frame(_ index: Int) -> CGRect { CGRect(origin: NSPoint(x: CGFloat(index) * (Self.chip.width + 4), y: 0), size: Self.chip) }
     private var more: CGRect { CGRect(x: bounds.maxX - 18, y: 0, width: 18, height: bounds.height) }
 
     override func draw(_ dirtyRect: NSRect) {
-        if state.styles == nil {
-            let style = NSMutableParagraphStyle()
-            style.alignment = .center
-            ("스타일 목록은\n아직 준비 중입니다" as NSString).draw(in: CGRect(x: 0, y: 11, width: more.minX, height: 32), withAttributes: [.font: Typeface.label, .foregroundColor: Palette.disabledText, .paragraphStyle: style])
-        }
         for (index, info) in shown.enumerated() {
             let rect = frame(index)
             let on = info.name == state.style
@@ -64,13 +58,13 @@ final class StyleGallery: NSView {
             draw(info, in: rect)
             NSGraphicsContext.restoreGraphicsState()
         }
-        Chevron.draw(at: NSPoint(x: more.midX, y: more.midY), color: isEnabled ? Palette.secondaryText : Palette.disabledText)
+        Chevron.draw(at: NSPoint(x: more.midX, y: more.midY), color: Palette.secondaryText)
     }
 
     private func draw(_ info: StyleInfo, in rect: CGRect) {
         // 큰 제목 스타일도 칸 안에 들어가되, 서로의 크기 차이는 보이게 한다.
-        let size = min(max(info.sizePt * 1.05, 10), 17)
-        let base = NSFontManager.shared.font(withFamily: info.font, traits: info.bold ? .boldFontMask : [], weight: 5, size: size) ?? .systemFont(ofSize: size, weight: info.bold ? .bold : .regular)
+        let size = min(max(info.points * 1.05, 10), 17)
+        let base = NSFontManager.shared.font(withFamily: info.font ?? "", traits: info.bold ? .boldFontMask : [], weight: 5, size: size) ?? .systemFont(ofSize: size, weight: info.bold ? .bold : .regular)
         // 검은 글씨는 어두운 화면에서 보이지 않으므로 화면의 글자색을 따른다.
         let color = info.color == "#000000" ? Palette.text : NSColor(hex: info.color) ?? Palette.text
         let sample = NSAttributedString(string: "가나다", attributes: [.font: base, .foregroundColor: color])
@@ -82,17 +76,16 @@ final class StyleGallery: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard isEnabled else { return }
         let point = convert(event.locationInWindow, from: nil)
         if more.contains(point) { return openAll() }
         if let index = shown.indices.first(where: { frame($0).contains(point) }) { apply(shown[index].name) }
     }
 
-    private func apply(_ name: String) { host.run(EngineCall(.styleApply, with: ["name": .string(name)])) }
+    private func apply(_ name: String) { host.run(EngineCall(.styleApply, with: ["style": .string(name)])) }
 
     private func openAll() {
         let menu = NSMenu()
-        for info in state.styles ?? [] {
+        for info in state.styles {
             let item = NSMenuItem(title: info.name, action: #selector(pick(_:)), keyEquivalent: "")
             item.target = self
             item.state = info.name == state.style ? .on : .off
@@ -122,4 +115,8 @@ final class StyleGallery: NSView {
 private final class StyleElement: NSAccessibilityElement {
     var press: () -> Void = {}
     override func accessibilityPerformPress() -> Bool { press(); return true }
+}
+
+extension StyleInfo {
+    var points: Double { JSONValue.string(size).length(in: .point) ?? 10 }
 }

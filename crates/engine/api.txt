@@ -13,6 +13,7 @@ enum Selected { Caret, Text, Cells, Object }
 fn Address::at
 fn Address::of
 fn Address::resolve
+fn CellRange::holds
 fn Clip::html
 fn Clip::name
 fn Clip::text

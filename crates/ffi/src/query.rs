@@ -2,9 +2,9 @@
 
 use crate::{
     boundary::{error_text, give, guard, take},
-    session::DoocomSession,
+    session::{DoocomSaved, DoocomSession, saved},
 };
-use doocom_engine::{Address, Password, Session, commands};
+use doocom_engine::{Address, Password, Selected, Session, commands};
 use doocom_layout::Pages;
 use doocom_model::position::Position;
 use serde::Deserialize;
@@ -29,10 +29,9 @@ pub extern "C" fn doocom_commands() -> *mut c_char {
     give(Value::Array(list).to_string())
 }
 
-/// 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 엔진이 아직 모르는 물음이면 `"missing": true`가 함께 온다.
+/// 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 넷을 여기서 더한다.
 ///
-/// - `summary`: 문서의 요약
-/// - `text` `{"from"?, "limit"?, "query"?}`: 문단마다의 글과 주소
+/// - `formats`: 고른 곳의 글자·문단 모양, 스타일, 문단 머리(`Session::selected_formats`)
 /// - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소
 /// - `paper` `{"page"}`: 쪽의 용지와 여백(포인트)
 /// - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
@@ -60,30 +59,16 @@ pub unsafe extern "C" fn doocom_query(
 
 fn ask(session: &mut Session, name: &str, params: Value) -> Result<Value, String> {
     match name {
-        "summary" => Ok(json!(session.summary())),
-        "text" => text(session, read(params)?),
         "place" => Ok(place(session)),
+        "formats" => Ok(json!(session.selected_formats())),
         "paper" => paper(session, &read(params)?),
         "areas" => areas(session, &read(params)?),
-        _ => Ok(json!({ "error": format!("`{name}`은 엔진이 아직 모르는 물음이다"), "missing": true })),
+        _ => session.query(name, params).map_err(|error| error.to_string()),
     }
 }
 
 fn read<T: for<'a> Deserialize<'a>>(params: Value) -> Result<T, String> {
     serde_json::from_value(params).map_err(|error| format!("인자가 틀렸다: {error}"))
-}
-
-#[derive(Deserialize)]
-struct Text {
-    from: Option<Address>,
-    limit: Option<usize>,
-    query: Option<String>,
-}
-
-fn text(session: &mut Session, params: Text) -> Result<Value, String> {
-    let limit = params.limit.unwrap_or(usize::MAX);
-    let part = session.text(params.from.as_ref(), limit, params.query.as_deref());
-    part.map(|part| json!(part)).map_err(|error| error.to_string())
 }
 
 fn place(session: &mut Session) -> Value {
@@ -105,13 +90,18 @@ fn place(session: &mut Session) -> Value {
             column = caret.offset.saturating_sub(start) + 1;
         }
     }
-    let selection = session.selection().unwrap_or_else(|| caret.clone()..caret.clone());
+    let here = Address::at(session.document(), &caret);
+    let (from, to) = match session.selected() {
+        Selected::Text { from, to } | Selected::Cells { from, to, .. } => (from, to),
+        Selected::Caret { at } => (at.clone(), at),
+        Selected::Object { .. } => (here.clone(), here),
+    };
     json!({
         "section": caret.path.section() + 1,
         "line": line,
         "column": column,
-        "from": Address::at(session.document(), &selection.start),
-        "to": Address::at(session.document(), &selection.end),
+        "from": from,
+        "to": to,
     })
 }
 
@@ -186,6 +176,27 @@ pub unsafe extern "C" fn doocom_select(
     }))
 }
 
+/// 커서 다음(`backward`면 앞)에서 처음 맞는 곳을 고른다. 끝까지 없으면 처음부터 다시 찾는다. `query`는 `text.replace`의 `find`와 같은 JSON이고, 찾았는지를 `found`에 넣는다. 성공이면 null, 물음이 틀렸으면 이유
+///
+/// # Safety
+/// `query`는 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_find_next(
+    session: &mut DoocomSession,
+    query: *const c_char,
+    backward: bool,
+    found: &mut bool,
+) -> *mut c_char {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let query = unsafe { take(query) };
+    error_text(guard(Err("내부 오류가 났다".into()), || {
+        let query = serde_json::from_str(query?.unwrap_or_default()).map_err(|error| error.to_string())?;
+        let own = session.session.find_next(&query, backward);
+        *found = own.map_err(|error| error.to_string())?;
+        Ok(())
+    }))
+}
+
 /// 저장할 때 걸 암호를 바꾼다. null이면 푼다. 성공이면 null, 실패면 이유
 ///
 /// # Safety
@@ -218,4 +229,27 @@ pub unsafe extern "C" fn doocom_export_pdf(session: &mut DoocomSession, path: *c
             .export_pdf(Path::new(path), true)
             .map_err(|error| error.to_string())
     }))
+}
+
+/// 글만 텍스트나 Markdown으로 내보낸다. 담지 못하는 것이 있으면 `allow_loss`가 아닌 한 만들지 않고 `WouldLose`와 함께 `reason`에 무엇이 빠지는지 넣는다. 덮어쓸지는 저장 창이 이미 물었다.
+///
+/// # Safety
+/// `path`는 0으로 끝나는 문자열, `reason`은 null이거나 쓸 수 있는 자리여야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_export_text(
+    session: &mut DoocomSession,
+    path: *const c_char,
+    markdown: bool,
+    allow_loss: bool,
+    reason: *mut *mut c_char,
+) -> DoocomSaved {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let path = unsafe { take(path) };
+    let result = guard(Err((DoocomSaved::Failed, "내부 오류가 났다".into())), || {
+        let path = path.map_err(|reason| (DoocomSaved::Failed, reason))?;
+        let path = path.ok_or((DoocomSaved::Failed, "내보낼 곳을 말하지 않았다".into()))?;
+        saved(session.session.export_text(Path::new(path), markdown, true, allow_loss))
+    });
+    // SAFETY: 부르는 쪽의 약속이다.
+    unsafe { crate::session::report(result, reason) }
 }

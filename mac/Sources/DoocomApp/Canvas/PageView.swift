@@ -34,6 +34,8 @@ public final class PageView: NSView {
     /// F3 뒤로는 커서를 옮기는 만큼 고른다. Esc나 글자를 치면 끝난다.
     var isExtending = false
     let handles = CanvasHandles()
+    /// 끌기 시작한 칸
+    private var cellAnchor: (table: String, row: Int, column: Int)?
     let spelling = SpellingMarks()
     /// 화면을 읽어 주는 기능이 묻는 동안만 쓰는 문서 전체의 글
     var spokenText: SpokenText?
@@ -99,7 +101,7 @@ public final class PageView: NSView {
     private func updateInsertionPoint() {
         insertionPoint.frame = viewRect(session.caret).insetBy(dx: -1, dy: 0)
         let focused = window?.firstResponder === self && window?.isKeyWindow == true
-        insertionPoint.displayMode = focused && session.selectionAreas.isEmpty ? .automatic : .hidden
+        insertionPoint.displayMode = focused && session.selectionAreas.isEmpty && handles.selected == nil ? .automatic : .hidden
     }
 
     /// 쪽 위의 네모가 이 화면의 어디인가
@@ -204,10 +206,18 @@ public final class PageView: NSView {
         finishComposing()
         isExtending = false
         let point = convert(event.locationInWindow, from: nil)
-        if handles.begin(at: point, in: self) { return }
         let target = pagePoint(point)
+        if handles.begin(at: point, in: self) { return }
+        if session.selectObject(onPage: target.page, at: target.point) {
+            refresh(scrollToCaret: false)
+            // 고른 채로 바로 끌면 옮긴다.
+            handles.selected = session.context?.object?.object
+            _ = handles.begin(at: point, in: self)
+            return
+        }
         session.move(toPage: target.page, point: target.point, extending: event.modifierFlags.contains(.shift))
         // 두 번 누르면 낱말을, 세 번 누르면 문단을 고른다.
+        cellAnchor = cell(at: target.page, target.point)
         if event.clickCount == 2 { selectWord() } else if event.clickCount > 2 { selectParagraph() }
         refresh(scrollToCaret: false)
     }
@@ -216,13 +226,13 @@ public final class PageView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         if handles.isDragging { return handles.drag(to: point, isProportional: !event.modifierFlags.contains(.shift), in: self) }
         let target = pagePoint(point)
-        session.move(toPage: target.page, point: target.point, extending: true)
+        if !dragCells(to: target.page, target.point) { session.move(toPage: target.page, point: target.point, extending: true) }
         autoscroll(with: event)
         refresh(scrollToCaret: false)
     }
 
     public override func mouseUp(with event: NSEvent) {
-        if let call = handles.end(in: self) { delegate?.pageView(self, run: call) }
+        do { if let call = try handles.end(in: self) { delegate?.pageView(self, run: call) } } catch { delegate?.pageView(self, refused: error.localizedDescription) }
     }
 
     public override func mouseMoved(with event: NSEvent) {
@@ -239,22 +249,41 @@ public final class PageView: NSView {
 
     public override func cursorUpdate(with event: NSEvent) { mouseMoved(with: event) }
 
-    private func selectWord() {
+    // MARK: 칸 끌어 고르기
+
+    /// 쪽 위의 점이 든 칸. 줄과 칸의 번호는 이 쪽에 보이는 경계선에서 센다.
+    private func cell(at page: Int, _ point: CGPoint, of table: String? = nil) -> (table: String, row: Int, column: Int)? {
+        let tables = handles.geometry(page, self).tables
+        // 표 안의 표가 뒤에 온다.
+        guard let own = tables.last(where: { table == nil ? $0.contains(point) : $0.table == table }) else { return nil }
+        func line(_ borders: [PageGeometry.Border], _ at: CGFloat) -> Int { (borders.dropLast().last { $0.at <= at } ?? borders.first).map { $0.number + 1 } ?? 1 }
+        return (own.table, line(own.rows, point.y), line(own.columns, point.x))
+    }
+
+    /// 누른 칸을 벗어나 끌면 그 사이의 칸들을 고른다. 같은 칸 안이면 거짓이고 글을 고른다.
+    private func dragCells(to page: Int, _ point: CGPoint) -> Bool {
+        guard let from = cellAnchor, let to = cell(at: page, point, of: from.table) else { return false }
+        guard (from.row, from.column) != (to.row, to.column) || session.context?.selected.kind == .cells else { return false }
+        let span = CellSpan(rows: min(from.row, to.row)...max(from.row, to.row), columns: min(from.column, to.column)...max(from.column, to.column))
+        return (try? session.selectCells(span.text, of: from.table)) != nil
+    }
+
+    func selectWord() {
         let text = NSAttributedString(string: session.paragraphText)
         let at = session.paragraphSelection.location
         guard text.length > 0 else { return }
         session.selectInParagraph(text.doubleClick(at: min(at, text.length - 1)))
     }
 
-    private func selectParagraph() { session.selectInParagraph(NSRange(location: 0, length: session.paragraphText.utf16.count)) }
+    func selectParagraph() { session.selectInParagraph(NSRange(location: 0, length: session.paragraphText.utf16.count)) }
 
     /// 고르지 않은 곳을 오른쪽 단추로 누르면 거기로 커서를 먼저 옮긴다. 메뉴의 기능은 눌린 곳에서 일어나야 한다.
     public override func menu(for event: NSEvent) -> NSMenu? {
         window?.makeFirstResponder(self)
         finishComposing()
         let point = convert(event.locationInWindow, from: nil)
-        if !session.selectionAreas.contains(where: { viewRect($0).contains(point) }) {
-            let target = pagePoint(point)
+        let target = pagePoint(point)
+        if session.selectObject(onPage: target.page, at: target.point) { refresh(scrollToCaret: false) } else if !session.selectionAreas.contains(where: { viewRect($0).contains(point) }) {
             session.move(toPage: target.page, point: target.point, extending: false)
             refresh(scrollToCaret: false)
         }

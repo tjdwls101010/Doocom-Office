@@ -6,7 +6,7 @@ import AppKit
 @MainActor
 final class DocumentController: NSDocumentController {
     static let fileExtensions = ["hwpx", "hwp"]
-    private static let type = "한글 문서"
+    static let type = "한글 문서"
 
     /// 문서는 AppKit이 만들어 설정을 건네줄 수 없으므로, 앱에 하나인 이 관리자에게서 받는다. 시험에서는 이 Mac의 설정을 쓰지 않는다.
     static var preferences: Preferences { (shared as? DocumentController)?.preferences ?? Preferences(store: nil) }
@@ -19,6 +19,19 @@ final class DocumentController: NSDocumentController {
     override func documentClass(forType typeName: String) -> AnyClass? { HancomDocument.self }
 
     override func displayName(forType typeName: String) -> String? { Self.type }
+
+    /// ⌘N은 빈 문서를 바로 연다. 서식은 첫 화면에서 고른다.
+    override func newDocument(_ sender: Any?) { make(.blank) }
+
+    /// 새 문서를 열어 창을 보인다. 형식은 설정을 따른다.
+    func make(_ template: StartView.Template) {
+        do {
+            let document = try HancomDocument(newDocument: preferences.newDocumentFormat, setup: template.setup)
+            addDocument(document)
+            document.makeWindowControllers()
+            document.showWindows()
+        } catch { presentError(error) }
+    }
 
     override func beginOpenPanel(_ openPanel: NSOpenPanel, forTypes inTypes: [String]?) async -> Int {
         openPanel.allowedContentTypes = Self.fileExtensions.compactMap { .init(filenameExtension: $0) }

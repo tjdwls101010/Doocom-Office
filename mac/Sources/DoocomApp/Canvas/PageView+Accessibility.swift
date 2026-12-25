@@ -36,7 +36,7 @@ struct SpokenText {
 extension PageView {
     private var spoken: SpokenText {
         if let spokenText { return spokenText }
-        let own = SpokenText(session.paragraphs())
+        let own = SpokenText(session.paragraphs)
         spokenText = own
         return own
     }

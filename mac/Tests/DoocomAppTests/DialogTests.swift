@@ -5,122 +5,516 @@ import Testing
 
 @testable import DoocomApp
 
-/// 대화상자마다 엔진이 줄 만한 값. 열쇠는 `REQUIRES.md`에 적은 인자와 같다.
-@MainActor
-enum SampleValues {
-    static let all: [EngineName: Properties] = [
-        .charShape: Properties(DocumentState.sample.char!.values.merging(["font": ["hangul": "함초롬바탕", "latin": "Times New Roman"], "underline": true, "shade": "none", "relief": "none", "emphasis": "none", "shadow_kind": "drop", "underline_position": "bottom", "underline_kind": "solid", "strike_kind": "solid"]) { $1 }),
-        .paraShape: Properties(DocumentState.sample.para!.values.merging(["break_hangul": "letter", "break_latin": "word", "condense": 100, "vertical_align": "baseline", "widow_orphan": true]) { $1 }),
-        .paraTabs: Properties(["tabs": [["at_pt": 80, "kind": "left", "leader": "none"], ["at_pt": 420, "kind": "right", "leader": "dot"]], "auto_left": true]),
-        .paraBorder: Properties(["borders": ["bottom": ["kind": "solid", "width_mm": 0.5, "color": "#1f5fbf"]], "fill": "#f2f2f2", "gap_left_mm": 1, "gap_right_mm": 1, "gap_top_mm": 0.5, "gap_bottom_mm": 0.5]),
-        .styleApply: Properties(["name": "개요 1"]),
-        .paraNumbering: Properties(["kind": "bullet", "bullet": "●", "level": 1, "start": 1]),
-        .tableProperties: Properties(["width_mm": 150, "height_mm": 42.3, "page_break": "row", "repeat_header": true, "padding_left_mm": 1.8, "padding_right_mm": 1.8, "padding_top_mm": 0.5, "padding_bottom_mm": 0.5, "cell_gap_mm": 0]),
-        .cellProperties: Properties(["width_mm": 37.5, "height_mm": 14.1, "vertical_align": "center", "direction": "horizontal", "own_padding": false, "is_header": .null]),
-        .cellBorder: Properties(["borders": .object(Dictionary(uniqueKeysWithValues: ["left", "right", "top", "bottom", "vertical", "horizontal"].map { ($0, ["kind": "solid", "width_mm": 0.12, "color": "#000000"]) })), "fill": "#eaf1fb", "pattern": "none", "scope": "block"]),
-        .objectProperties: Properties(["width_mm": 82.5, "height_mm": 46, "lock_ratio": true, "rotation": 0, "treat_as_char": false, "wrap": "square", "horizontal_base": "column", "horizontal_align": "left", "x_mm": 0, "vertical_base": "paragraph", "vertical_align": "top", "y_mm": 3, "keep_in_page": true, "margin_left_mm": 0, "margin_right_mm": 0, "margin_top_mm": 0, "margin_bottom_mm": 0, "caption_side": "bottom", "caption_gap_mm": 3, "effect": "none", "opacity": 100, "brightness": 0, "contrast": 0, "crop_left_mm": 0, "crop_right_mm": 0, "crop_top_mm": 0, "crop_bottom_mm": 0, "line_kind": "solid", "line_width_mm": 0.1, "line_color": "#000000", "fill": "#ffffff"]),
-        .pageSetup: Properties(["width_mm": 210, "height_mm": 297, "orientation": "portrait", "binding": "single", "top_mm": 20, "bottom_mm": 15, "left_mm": 30, "right_mm": 30, "header_mm": 15, "footer_mm": 15, "gutter_mm": 0, "scope": "section"]),
-        .pageSection: Properties(["start_kind": "continue", "figure_start": 0, "table_start": 0, "hide_header": true, "direction": "horizontal", "default_tab_pt": 40]),
-        .pageColumns: Properties(["count": 2, "gap_mm": 8, "kind": "newspaper", "equal_width": true, "line_kind": "solid", "line_color": "#7f7f7f", "scope": "section"]),
-        .pageNumber: Properties(["position": "bottom-center", "format": "1", "dash": true, "start": 1]),
-        .noteShape: Properties(["footnote_format": "1", "footnote_restart": "continue", "footnote_after": ")", "footnote_line_kind": "solid", "footnote_line_color": "#000000", "footnote_line_length_mm": 50, "footnote_line_width_mm": 0.1, "footnote_above_mm": 3, "footnote_below_mm": 2, "footnote_between_mm": 1, "footnote_place": "each", "endnote_format": "i", "endnote_place": "document"]),
-        .replace: Properties(["query": "추진 계획", "replacement": "추진 방안"]),
-        .information: Properties(["format": "hwpx", "protection": "password", "paragraphs": 214, "sections": 2, "objects": ["표": 14, "그림·도형": 6, "각주·미주": 9, "머리말·꼬리말": 2], "title": "2026년 사업 추진 계획", "author": "기획조정실"]),
-    ]
+/// 대화상자 하나를 진짜 문서에서 열어 한 가지를 바꾸는 일. `before`는 열었을 때 그 칸에 보여야 하는 것이고, `after`는 확인한 뒤 엔진이 답해야 하는 값이다.
+struct DialogCase: Sendable, CustomTestStringConvertible {
+    enum Place: Sendable { case text, cells, picture, box }
+    let id: DialogID
+    var place = Place.text
+    var tab = 0
+    let field: String
+    var number = 0
+    let before: String
+    let input: String
+    /// `명령|길`: 문서에서 바뀌어야 하는 단 하나
+    let path: String
+    let after: JSONValue
+    /// 엔진이 함께 바꾸는 것이 당연한 것들
+    var along: [String] = []
+
+    var testDescription: String { "\(id.rawValue) \(field)" }
 }
 
-/// 대화상자가 다 보이고, 키보드로 돌고, 손댄 것만 보내는가
 @MainActor
 struct DialogTests {
-    private let host = FakeHost()
-
-    private func view(_ id: DialogID, _ appearance: NSAppearance.Name = .aqua, state: DocumentState = .sample) -> DialogView {
-        let spec = Dialogs.spec(id, state)
-        let view = DialogView(spec, model: FormModel(state: state, values: SampleValues.all), fonts: host.fonts)
-        view.appearance = NSAppearance(named: appearance)
-        view.layoutSubtreeIfNeeded()
-        return view
-    }
-
-    @Test("모든 대화상자의 모든 탭이 잘리거나 겹치지 않는다", arguments: DialogID.allCases)
-    func fits(id: DialogID) throws {
-        var state = DocumentState.sample
-        state.context.object = .init(at: "s1/p5/o1", kind: "picture")
-        for (look, appearance) in Screen.appearances {
-            let own = view(id, appearance, state: state)
-            for index in 0..<own.tabCount {
-                own.select(index)
-                #expect(Screen.faults(in: own).isEmpty, "\(id) \(index): \(Screen.faults(in: own))")
-                try Screen.shoot(own, "대화상자-\(id.rawValue)-\(index + 1)-\(look)")
-            }
+    private func pick(_ place: DialogCase.Place) -> Bench.Pick {
+        switch place {
+        case .text: .text(Report.body, 0, 5)
+        case .cells: .cells("r2c1:r3c2")
+        case .picture: .object(Report.picture)
+        case .box: .object(Report.box)
         }
     }
 
-    @Test("Tab만으로 모든 칸과 단추를 한 바퀴 돈다", arguments: DialogID.allCases)
-    func keyboard(id: DialogID) {
-        let own = view(id)
-        for index in 0..<own.tabCount {
-            own.select(index)
-            let stops = own.stops
-            #expect(Set(stops.map(ObjectIdentifier.init)).count == stops.count)
-            #expect(stops.contains(own.confirm) && stops.contains(own.cancel))
-            for stop in stops where (stop as? NSControl)?.isEnabled ?? true { #expect(stop.acceptsFirstResponder, "\(id) \(index): \(type(of: stop))에 초점이 가지 않는다") }
-            var seen: Set<ObjectIdentifier> = []
-            var here: NSView? = stops.first
-            while let view = here, seen.insert(ObjectIdentifier(view)).inserted { here = view.nextKeyView }
-            #expect(seen.isSuperset(of: stops.map(ObjectIdentifier.init)), "\(id) \(index): 한 바퀴에 빠진 칸이 있다")
+    private func open(_ id: DialogID, in bench: Bench, tab: Int = 0) throws -> (DialogController, Hand) {
+        bench.window.present(id)
+        let dialog = try #require(bench.window.dialog)
+        dialog.view.select(tab)
+        return (dialog, Hand(view: dialog.view))
+    }
+
+    nonisolated static let cases: [DialogCase] = [
+        .init(id: .charShape, field: "크기", before: "10 pt", input: "12.5", path: "char.format|size", after: "12.5pt"),
+        .init(id: .charShape, field: "글꼴", before: "함초롬바탕", input: "맑은 고딕", path: "char.format|font", after: "맑은 고딕"),
+        .init(id: .charShape, field: "장평", before: "100%", input: "90", path: "char.format|ratio", after: 90),
+        .init(id: .charShape, field: "진하게", before: "끔", input: "", path: "char.format|bold", after: true),
+        .init(id: .charShape, field: "첨자", before: "없음", input: "위 첨자", path: "char.format|script", after: "superscript"),
+        .init(id: .charShape, field: "글자 색", before: "#000000", input: "#ff0000", path: "char.format|color", after: "#FF0000"),
+        .init(id: .charShape, field: "음영 색", before: "none", input: "#ffff00", path: "char.format|shade", after: "#FFFF00"),
+        .init(id: .charShape, tab: 1, field: "외곽선", before: "없음", input: "점선", path: "char.format|outline", after: "dot"),
+        .init(id: .charShape, tab: 1, field: "양각·음각", before: "없음", input: "양각", path: "char.format|relief", after: "raised"),
+        .init(id: .charShape, tab: 1, field: "강조점", before: "없음", input: "흰 동그라미", path: "char.format|emphasis", after: 2),
+        .init(id: .charShape, tab: 1, field: "커닝", before: "끔", input: "", path: "char.format|kerning", after: true),
+        .init(id: .paraShape, field: "가운데 정렬", before: "끔", input: "", path: "para.format|alignment", after: "center"),
+        .init(id: .paraShape, field: "왼쪽", before: "0 pt", input: "20", path: "para.format|margin_left", after: "20pt"),
+        .init(id: .paraShape, field: "첫 줄", before: "0 pt", input: "-1글자", path: "para.format|indent", after: "-10pt"),
+        .init(id: .paraShape, field: "줄 간격", before: "160%", input: "180", path: "para.format|line_spacing.percent", after: 180),
+        .init(id: .paraShape, field: "한글", before: "글자", input: "어절", path: "para.format|hangul_break", after: "word"),
+        .init(id: .paraShape, field: "최소 공백", before: "100%", input: "75", path: "para.format|condense", after: 25),
+        .init(id: .paraShape, tab: 1, field: "문단 앞에서 항상 쪽 나누기", before: "끔", input: "", path: "para.format|page_break_before", after: true),
+        .init(id: .paraShape, tab: 1, field: "줄이 넘치면", before: "줄을 바꿈", input: "한 줄에 좁혀 넣음", path: "para.format|wrap", after: "squeeze"),
+        .init(id: .tabs, field: "내어쓰기 자리에 자동 탭", before: "끔", input: "", path: "para.format|tabs.auto_left", after: true),
+        .init(id: .paraBorder, field: "선을 그을 변/아래", before: "끔", input: "", path: "para.format|border.bottom.kind", after: "solid", along: ["para.format.border.bottom"]),
+        .init(id: .paraBorder, field: "면 색", before: "none", input: "#eeeeee", path: "para.format|border.fill", after: "#EEEEEE"),
+        .init(id: .paraBorder, field: "왼쪽", before: "0 mm", input: "2", path: "para.format|border_padding.left", after: "5.67pt"),
+        .init(id: .table, place: .cells, field: "나누기", before: "셀 안에서도 나누기", input: "나누지 않기", path: "table.format|page_break", after: "none"),
+        .init(id: .table, place: .cells, field: "셀 사이/간격", before: "0 mm", input: "1", path: "table.format|spacing", after: "2.83pt", along: ["table.resize"]),
+        .init(id: .table, place: .cells, field: "너비", before: "148 mm", input: "120", path: "table.resize|width", after: "340.16pt", along: ["table.resize_columns", "table.resize"]),
+        .init(id: .table, place: .cells, tab: 1, field: "가운데", before: "켬", input: "", path: "cell.format|vertical_alignment", after: "center"),
+        .init(id: .table, place: .cells, tab: 1, field: "세로 정렬/아래", before: "끔", input: "", path: "cell.format|vertical_alignment", after: "bottom"),
+        .init(id: .table, place: .cells, tab: 1, field: "셀 보호: 글을 고치지 못하게", before: "끔", input: "", path: "cell.format|protected", after: true),
+        .init(id: .table, place: .cells, tab: 1, field: "너비", before: "37 mm", input: "30", path: "table.resize_columns|width", after: "85.04pt", along: ["table.resize"]),
+        .init(id: .table, place: .cells, tab: 2, field: "글자처럼 취급", before: "켬", input: "", path: "object.format|as_character", after: false),
+        .init(id: .cellBorder, place: .cells, field: "대각선 ＼", before: "끔", input: "", path: "cell.border|lines.diagonal_down.kind", after: "solid", along: ["cell.border.lines.diagonal_down"]),
+        .init(id: .cellBorder, place: .cells, field: "면 색", before: "none", input: "#ddeeff", path: "cell.format|fill", after: "#DDEEFF"),
+        .init(id: .cellBorder, place: .cells, field: "무늬", before: "없음", input: "십자", path: "cell.format|hatch.kind", after: "cross", along: ["cell.format.hatch"]),
+        .init(id: .object, place: .picture, field: "너비", before: "50 mm", input: "60", path: "object.resize|width", after: "170.08pt", along: ["object.resize", "object.caption"]),
+        .init(id: .object, place: .picture, field: "좌우 대칭", before: "끔", input: "", path: "object.turn|flip_horizontal", after: true),
+        .init(id: .object, place: .picture, tab: 2, field: "밝기", before: "0%", input: "20", path: "picture.format|brightness", after: 20),
+        .init(id: .object, place: .picture, tab: 2, field: "색", before: "그대로", input: "회색조", path: "picture.format|effect", after: "grayscale"),
+        .init(id: .object, place: .picture, tab: 3, field: "개체와의 간격", before: "3 mm", input: "5", path: "object.caption|caption.gap", after: "14.17pt"),
+        .init(id: .object, place: .box, tab: 1, field: "글 뒤로", before: "끔", input: "", path: "object.format|wrap", after: "behind_text"),
+        .init(id: .object, place: .box, tab: 1, field: "정렬", before: "왼쪽", input: "오른쪽", path: "object.format|horizontal.align", after: "end"),
+        .init(id: .object, place: .box, tab: 2, field: "면 색", before: "#FFFFFF", input: "none", path: "shape.format|fill", after: "none"),
+        .init(id: .object, place: .box, tab: 2, field: "종류", before: "실선", input: "파선", path: "shape.format|line.kind", after: "dash"),
+        .init(id: .pageSetup, field: "위쪽", before: "20 mm", input: "25", path: "page.setup|top", after: "70.87pt"),
+        .init(id: .pageSetup, field: "용지 종류", before: "A4 (210 × 297 mm)", input: "B5 (182 × 257 mm)", path: "page.setup|width", after: "515.91pt", along: ["page.setup.height", "table"]),
+        .init(id: .pageSetup, field: "가로", before: "끔", input: "", path: "page.setup|landscape", after: true, along: ["page.setup.width", "page.setup.height"]),
+        .init(id: .pageSetup, field: "제본", before: "한쪽", input: "맞쪽", path: "page.setup|binding", after: "facing"),
+        .init(id: .section, field: "그림", before: "0", input: "3", path: "section.format|figure_start", after: 3),
+        .init(id: .section, field: "구역의 첫 쪽", before: "어느 쪽이나", input: "홀수 쪽에서", path: "section.format|starts_on", after: "odd"),
+        .init(id: .section, field: "머리말", before: "끔", input: "", path: "section.format|hide_header", after: true),
+        .init(id: .section, field: "기본 탭 간격", before: "40 pt", input: "30", path: "section.format|default_tab", after: "30pt"),
+        .init(id: .columns, field: "개수", before: "1", input: "2", path: "column.format|count", after: 2, along: ["column.format.gap"]),
+        .init(id: .pageNumber, field: "쪽 번호의 자리", before: "없음", input: "가운데 아래", path: "page.number|place.align", after: "center", along: ["page.number.place", "page.number.dash", "글"]),
+        .init(id: .noteShape, field: "모양", before: "1, 2, 3", input: "①, ②, ③", path: "note.footnote|number", after: "circled_digit"),
+        .init(id: .noteShape, field: "구분선 위", before: "3 mm", input: "4", path: "note.footnote|above_line", after: "11.34pt"),
+        .init(id: .noteShape, tab: 1, field: "놓을 곳", before: "문서의 끝", input: "구역의 끝", path: "note.endnote|place", after: "section_end"),
+        .init(id: .information, tab: 1, field: "제목", before: "", input: "사업 계획", path: "document.information|title", after: "사업 계획"),
+        .init(id: .styles, field: "스타일", before: "바탕글", input: "본문", path: "스타일|", after: "본문", along: ["para.format.margin_left"]),
+        .init(id: .numbering, field: "글머리표", before: "", input: "검은 네모", path: "목록|", after: "bullet", along: ["list.bullet", "para.format"]),
+    ]
+
+    @Test("지금 값을 보이고, 하나를 바꾸면 문서의 그것만 바뀌고, 한 번에 되돌려진다", arguments: cases)
+    func changesOneThing(own: DialogCase) throws {
+        let bench = try Bench.report(pick(own.place))
+        let before = try bench.snapshot()
+        let (dialog, hand) = try open(own.id, in: bench, tab: own.tab)
+        #expect(hand.shown(own.field, own.number) == own.before, "열었을 때 보이는 값")
+        try hand.set(own.field, own.input, own.number)
+        dialog.confirm()
+        #expect(bench.window.dialog == nil, "대화상자가 닫히지 않았다")
+        let after = try bench.snapshot()
+        let parts = own.path.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        let name = parts[1].isEmpty ? parts[0] : "\(parts[0]).\(parts[1])"
+        // 언어마다 있는 값은 일곱 언어가 함께 바뀐다.
+        let now = after[name] ?? after[name + ".hangul"]
+        #expect(now == own.after)
+        let allowed = [name] + own.along
+        let others = Bench.changes(before, after).filter { change in !allowed.contains { change == $0 || change.hasPrefix($0) } }
+        #expect(others.isEmpty, "한 번에 함께 바뀐 것: \(others.map { "\($0): \(before[$0] ?? "없음") → \(after[$0] ?? "없음")" })")
+        if own.before != "켬" || own.field != "가운데" { #expect(!Bench.changes(before, after).isEmpty) }
+        guard before != after else { return }
+        #expect(bench.session.undo())
+        try bench.pick(pick(own.place))
+        let left = Bench.changes(before, try bench.snapshot())
+        #expect(left.isEmpty, "되돌리기 한 번으로 돌아오지 않았다: \(left)")
+    }
+
+    @Test("손대지 않고 확인하면 문서도 되돌리기 기록도 그대로다", arguments: [DialogID.charShape, .paraShape, .tabs, .paraBorder, .pageSetup, .section, .columns, .pageNumber, .noteShape, .information, .table, .cellBorder, .object])
+    func untouched(id: DialogID) throws {
+        let place: DialogCase.Place = [.table, .cellBorder].contains(id) ? .cells : id == .object ? .picture : .text
+        let bench = try Bench.report(pick(place))
+        let before = try bench.snapshot()
+        let (dialog, _) = try open(id, in: bench)
+        dialog.confirm()
+        #expect(bench.window.dialog == nil)
+        let after = try bench.snapshot()
+        let changed = Bench.changes(before, after)
+        #expect(changed.isEmpty, "\(changed.map { "\($0): \(before[$0] ?? "없음") → \(after[$0] ?? "없음")" })")
+    }
+
+    // MARK: 섞인 값
+
+    @Test("섞인 곳에서는 섞였다고 보이고, 바꾼 것만 모두 같아지고 나머지는 저마다 그대로다")
+    func mixedCharacters() throws {
+        // 제목은 20pt 진하게, 본문은 10pt 보통이다.
+        let bench = try Bench.report(.span("s1/p1@0", "s1/p3@5"))
+        let (dialog, hand) = try open(.charShape, in: bench)
+        #expect(hand.shown("크기") == "" && hand.shown("진하게") == "섞임" && hand.shown("자간") == "0%")
+        try hand.set("자간", "-5")
+        dialog.confirm()
+        for (at, size, bold) in [("s1/p1", "20pt", true), ("s1/p2", "14pt", true), ("s1/p3", "10pt", false)] {
+            try bench.pick(.text(at, 0, 2))
+            #expect(bench.value("char.format", "set.spacing.hangul") == -5)
+            #expect(bench.value("char.format", "set.size") == .string(size) && bench.value("char.format", "set.bold") == .bool(bold), "\(at)의 다른 값이 바뀌었다")
         }
-        #expect(own.confirm.keyEquivalent == "\r" && own.cancel.keyEquivalent == "\u{1b}")
+        // 섞인 것을 고르면 모두 그 값이 된다.
+        try bench.pick(.span("s1/p1@0", "s1/p3@5"))
+        let (again, other) = try open(.charShape, in: bench)
+        try other.set("진하게")
+        again.confirm()
+        #expect(bench.value("char.format", "set.bold") == true)
+        #expect(bench.session.undo() && bench.session.undo())
+        try bench.pick(.text("s1/p3", 0, 2))
+        #expect(bench.value("char.format", "set.spacing.hangul") == 0 && bench.value("char.format", "set.bold") == false)
     }
 
-    @Test("모든 칸에 화면을 읽어 줄 이름이 있다", arguments: DialogID.allCases)
-    func names(id: DialogID) {
-        let own = view(id)
-        for index in 0..<own.tabCount {
-            own.select(index)
-            for stop in own.stops { #expect(stop.accessibilityLabel()?.isEmpty == false || stop.accessibilityTitle()?.isEmpty == false, "\(id) \(index): \(type(of: stop))") }
-        }
-    }
+    @Test("섞인 문단과 섞인 칸에서도 그렇다")
+    func mixedParagraphsAndCells() throws {
+        let bench = try Bench.report(.span("s1/p1@0", "s1/p3@5"))
+        let (dialog, hand) = try open(.paraShape, in: bench)
+        #expect(hand.shown("가운데 정렬") == "끔" && hand.shown("양쪽 정렬") == "끔", "정렬이 섞였으면 아무것도 켜지 않는다")
+        #expect(hand.shown("문단 아래") == "")
+        try hand.set("오른쪽", "5")
+        dialog.confirm()
+        try bench.pick(.text("s1/p1", 0, 2))
+        #expect(bench.value("para.format", "set.alignment") == "center" && bench.value("para.format", "set.space_after") == "10pt" && bench.value("para.format", "set.margin_right") == "5pt")
 
-    @Test("손대지 않은 값은 보내지 않는다")
-    func onlyChanges() {
-        let model = FormModel(state: .sample, values: SampleValues.all)
-        #expect(model.calls.isEmpty)
-        let scope = model.scope(.paraShape)
-        scope.set("left_pt", 20)
-        scope.set("align", "justify")
-        #expect(model.calls.count == 1)
-        #expect(model.calls.first?.0 == .paraShape)
-        #expect(model.calls.first?.1 == ["left_pt": 20], "같은 값을 다시 고른 것은 바꾼 것이 아니다")
-    }
-
-    @Test("새로 만드는 대화상자는 처음 값도 모두 보낸다")
-    func startingValues() throws {
-        let spec = Dialogs.spec(.createTable, .sample)
-        let model = FormModel(state: .sample)
-        _ = DialogView(spec, model: model, fonts: host.fonts)
-        let params = try #require(model.calls.first?.1)
-        #expect(params["rows"] == 3 && params["columns"] == 4 && params["treat_as_char"] == true)
+        // 첫 줄은 면 색과 제목 셀이 있고 둘째 줄은 없다.
+        try bench.pick(.cells("r1c1:r2c1"))
+        let (cells, fields) = try open(.table, in: bench, tab: 1)
+        #expect(fields.shown("제목 셀") == "섞임")
+        try fields.set("세로 정렬/위")
+        cells.confirm()
+        try bench.pick(.cells("r1c1"))
+        #expect(bench.value("cell.format", "set.vertical_alignment") == "top" && bench.value("cell.format", "set.header") == true && bench.value("cell.format", "set.fill") == "#E8EEF9")
+        try bench.pick(.cells("r2c1"))
+        #expect(bench.value("cell.format", "set.vertical_alignment") == "top" && bench.value("cell.format", "set.header") == false)
     }
 
     @Test("한 언어의 글꼴만 바꾸면 나머지 언어는 그대로다")
-    func perLanguage() {
-        let model = FormModel(state: .sample, values: [.charShape: Properties(["font": "함초롬바탕", "ratio": ["hangul": 90, "latin": 100]])])
-        let scope = model.scope(.charShape)
-        #expect(scope.value("font", language: "latin") == "함초롬바탕")
-        #expect(scope.value("ratio", language: "all") == .null, "언어마다 다르면 대표 값은 섞인 것이다")
-        scope.set("font", "Arial", language: "latin")
-        #expect(model.calls.first?.1["font"]?["latin"] == "Arial")
-        #expect(model.calls.first?.1["font"]?["hangul"] == "함초롬바탕")
-        scope.set("font", "맑은 고딕", language: "all")
-        #expect(model.calls.first?.1["font"] == "맑은 고딕")
+    func perLanguage() throws {
+        let bench = try Bench.report()
+        let (dialog, hand) = try open(.charShape, in: bench)
+        try hand.set("언어", "영문")
+        try hand.set("글꼴", "Arial")
+        try hand.set("언어", "대표(모든 언어)")
+        #expect(hand.shown("글꼴") == "", "언어마다 다르면 대표 값은 없다")
+        dialog.confirm()
+        #expect(bench.value("char.format", "set.font.latin") == "Arial" && bench.value("char.format", "set.font.hangul") == "함초롬바탕")
     }
 
-    @Test("실패의 이유는 대화상자 안에 보인다")
-    func problems() {
-        let own = view(.bookmark)
-        let before = own.fittingSize.height
-        own.explain("책갈피의 이름을 넣어 주세요")
-        #expect(own.fittingSize.height > before)
+    @Test("고른 글이 없으면 이어서 치는 글의 모양이 바뀐다")
+    func typingFormat() throws {
+        let bench = try Bench.report(.caret("s1/p3@3"))
+        let (dialog, hand) = try open(.charShape, in: bench)
+        try hand.set("진하게")
+        dialog.confirm()
+        bench.window.perform("char.larger")
+        bench.page.insertText("새", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try bench.pick(.text("s1/p3", 3, 4))
+        #expect(bench.value("char.format", "set.bold") == true && bench.value("char.format", "set.size") == "11pt")
+        try bench.pick(.text("s1/p3", 0, 3))
+        #expect(bench.value("char.format", "set.bold") == false && bench.value("char.format", "set.size") == "10pt")
+    }
+
+    // MARK: 여러 가지를 함께 하는 것들
+
+    @Test("탭을 더하고 고친다")
+    func tabStops() throws {
+        let bench = try Bench.report()
+        let (dialog, hand) = try open(.tabs, in: bench)
+        try hand.set("탭 추가")
+        try hand.set("탭 자리", "100")
+        try hand.set("종류", "오른쪽")
+        try hand.set("채울 모양", "점선 ······")
+        dialog.confirm()
+        #expect(bench.value("para.format", "set.tabs.stops") == [["position": "100pt", "alignment": "right", "leader": "dot"]])
+        #expect(bench.session.undo() && bench.value("para.format", "set.tabs.stops") == [])
+    }
+
+    @Test("펜을 고르고 여러 변에 그은 셀 테두리는 되돌리기 한 번이다")
+    func cellBorders() throws {
+        let bench = try Bench.report(.cells("r2c1:r3c2"))
+        let (dialog, hand) = try open(.cellBorder, in: bench)
+        #expect(hand.shown("왼쪽") == "켬" && hand.shown("안쪽 세로") == "켬")
+        try hand.set("굵기", "0.5 mm")
+        try hand.set("선 종류", "두 줄")
+        try hand.set("왼쪽")
+        try hand.set("오른쪽")
+        try hand.set("면 색", "#ffeecc")
+        dialog.confirm()
+        let lines = try bench.session.properties(of: "cell.border").details
+        #expect(lines?[path: "lines.left.width"] == "0.5mm" && lines?[path: "lines.right.kind"] == "double")
+        #expect(lines?[path: "lines.top.width"] == "0.12mm", "누르지 않은 변이 바뀌었다")
+        #expect(bench.value("cell.format", "set.fill") == "#FFEECC")
+        #expect(bench.session.undo())
+        try bench.pick(.cells("r2c1:r3c2"))
+        #expect(try bench.session.properties(of: "cell.border").details?[path: "lines.left.width"] == "0.12mm" && bench.value("cell.format", "set.fill") == "none")
+    }
+
+    @Test("표 만들기, 줄·칸 추가와 지우기, 셀 나누기")
+    func tables() throws {
+        let bench = try Bench.report(.caret("s1/p5@0"))
+        let (create, first) = try open(.createTable, in: bench)
+        #expect(first.shown("줄") == "3" && first.shown("칸") == "4")
+        try first.set("줄", "2")
+        try first.set("너비", "직접 정하기")
+        try first.set("값", "90")
+        try first.set("높이", "직접 정하기")
+        try first.set("값", "40", 1)
+        create.confirm()
+        let table = try #require(bench.session.context?.table)
+        #expect(bench.session.size(ofTable: table)! == (2, 4))
+        #expect(bench.value("table.resize", "width") == "255.12pt" && bench.value("table.resize", "height") == "113.38pt" || bench.value("table.resize", "height") == "113.4pt", "\(bench.value("table.resize", "height") ?? "")")
+        // 새 표의 첫 칸에 커서가 있다.
+        let (insert, second) = try open(.insertLines, in: bench)
+        try second.set("오른쪽에 칸")
+        try second.set("몇 개", "2")
+        insert.confirm()
+        #expect(bench.session.size(ofTable: table)! == (2, 6))
+        let (split, third) = try open(.splitCell, in: bench)
+        try third.set("칸 수", "3")
+        split.confirm()
+        #expect(bench.session.size(ofTable: table)! == (2, 8))
+        let (delete, _) = try open(.deleteLines, in: bench)
+        delete.confirm()
+        // 나눈 줄이 없어지면 그 줄만 쓰던 칸막이도 없어진다.
+        #expect(bench.session.size(ofTable: table)! == (1, 6))
+        for _ in 0..<3 { #expect(bench.session.undo()) }
+        #expect(bench.session.size(ofTable: table)! == (2, 4))
+        #expect(bench.session.undo())
+        #expect(bench.session.size(ofTable: "s1/p5/t1") == nil, "표를 만든 것도 한 번에 되돌려진다")
+    }
+
+    @Test("합친 뒤 나누기는 되돌리기 한 번이다")
+    func mergeAndSplit() throws {
+        let bench = try Bench.report(.cells("r2c1:r3c2"))
+        let (dialog, hand) = try open(.splitCell, in: bench)
+        try hand.set("고른 셀을 합친 뒤 나누기")
+        try hand.set("칸 수", "3")
+        dialog.confirm()
+        #expect(bench.window.dialog == nil, "\(Hand(view: dialog.view).view.stops.count)")
+        #expect(bench.session.size(ofTable: Report.table)!.columns > 4 || bench.session.size(ofTable: Report.table)!.rows < 4)
+        #expect(bench.session.undo())
+        #expect(bench.session.size(ofTable: Report.table)! == (3, 4))
+        #expect(bench.session.paragraphs.contains { $0.text == "진행" })
+    }
+
+    @Test("그림을 골라 넣는다")
+    func insertPicture() throws {
+        let bench = try Bench.report(.caret("s1/p5@0"))
+        let url = try temporaryFolder().appending(path: "그림.png")
+        try #require(Data(base64Encoded: Report.png)).write(to: url)
+        let (dialog, hand) = try open(.insertPicture, in: bench)
+        dialog.confirm()
+        #expect(bench.window.dialog != nil, "그림을 고르지 않으면 넣지 않고 말한다")
+        try #require(dialog.view.form.descendant(PictureChooser.self)).use(url)
+        try hand.set("캡션", "새 그림")
+        dialog.confirm()
+        #expect(bench.session.context?.object?.kind == "picture" || bench.session.geometry(ofPage: 0)!.objects.filter { $0.kind == "picture" }.count >= 1)
+        #expect(bench.session.paragraphs.contains { $0.text.contains("새 그림") })
+        #expect(bench.session.undo() && !bench.session.paragraphs.contains { $0.text.contains("새 그림") })
+    }
+
+    @Test("비율을 풀면 한쪽 크기만 바뀐다")
+    func freeRatio() throws {
+        let bench = try Bench.report(.object(Report.picture))
+        let (dialog, hand) = try open(.object, in: bench)
+        try hand.set("가로세로 비율 지키기")
+        try hand.set("너비", "60")
+        dialog.confirm()
+        // 25mm = 70.87pt
+        #expect(bench.value("object.resize", "width") == "170.08pt" && bench.value("object.resize", "height") == "70.87pt")
+    }
+
+    @Test("문서 전체와 여기부터의 편집 용지")
+    func pageSetupScopes() throws {
+        let bench = try Bench.report(.caret("s1/p5@0"))
+        let (dialog, hand) = try open(.pageSetup, in: bench)
+        try hand.set("위쪽", "30")
+        try hand.set("범위", "여기부터 새 구역으로")
+        dialog.confirm()
+        #expect(bench.session.place?.section == 2)
+        #expect(bench.value("page.setup", "set.top") == "85.04pt")
+        try bench.pick(.caret("s1/p1@0"))
+        #expect(bench.value("page.setup", "set.top") == "56.68pt", "앞 구역은 그대로다")
+        let (whole, fields) = try open(.pageSetup, in: bench)
+        try fields.set("왼쪽", "20")
+        try fields.set("범위", "문서 전체")
+        whole.confirm()
+        try bench.pick(.caret("s2/p1@0"))
+        #expect(bench.value("page.setup", "set.left") == "56.69pt" && bench.value("page.setup", "set.top") == "85.04pt")
+        #expect(bench.session.undo() && bench.session.undo() && bench.session.statistics?.sections == 1)
+    }
+
+    @Test("머리말·꼬리말을 만들면 커서가 그 안으로 간다")
+    func headerFooter() throws {
+        let bench = try Bench.report()
+        let (dialog, hand) = try open(.headerFooter, in: bench)
+        try hand.set("꼬리말")
+        try hand.set("글", "계획안")
+        try hand.set("쪽 번호 / 전체")
+        #expect(hand.shown("글") == "계획안 {page} / {pages}")
+        dialog.confirm()
+        #expect(bench.session.place?.from.contains("/h") == true)
+        #expect(bench.session.paragraphText.hasPrefix("계획안"))
+        #expect(bench.session.undo() && !bench.session.paragraphs.contains { $0.text.hasPrefix("계획안") })
+    }
+
+    @Test("쪽 번호와 새 번호, 감추기")
+    func pageNumbers() throws {
+        let bench = try Bench.report()
+        let (dialog, hand) = try open(.pageNumber, in: bench)
+        try hand.set("쪽 번호의 자리", "바깥쪽 위")
+        try hand.set("번호", "I, II, III")
+        try hand.set("이 쪽부터 새 번호", "5")
+        dialog.confirm()
+        #expect(bench.value("page.number", "place") == ["edge": "top", "align": "outside"] && bench.value("page.number", "number") == "roman_capital")
+        #expect(bench.session.undo() && bench.value("page.number", "place") == "none")
+        let (hide, other) = try open(.hide, in: bench)
+        try other.set("머리말")
+        hide.confirm()
+        #expect(bench.window.dialog == nil && bench.session.state?.canRedo == false)
+        #expect(bench.session.undo())
+    }
+
+    @Test("스타일을 추가하고 고치고 지운다")
+    func styles() throws {
+        let bench = try Bench.report(.text("s1/p1", 0, 3))
+        func press(_ title: String, _ prepare: (Hand) throws -> Void) throws {
+            let (dialog, hand) = try open(.styles, in: bench)
+            try prepare(hand)
+            let button = try #require(dialog.view.stops.compactMap { $0 as? PushButton }.first { $0.title == title })
+            button.performClick(nil)
+            #expect(bench.window.dialog == nil, "\(title)이 끝나지 않았다")
+        }
+        try press("추가") { try $0.set("새 스타일의 이름", "큰 제목") }
+        #expect(bench.session.styles.last { $0.name == "큰 제목" }?.size == "20pt")
+        try bench.pick(.text("s1/p3", 0, 3))
+        try press("지금 모양으로 고치기") { try $0.set("스타일", "큰 제목") }
+        #expect(bench.session.styles.last { $0.name == "큰 제목" }?.size == "10pt")
+        try press("지우기") { try $0.set("스타일", "큰 제목") }
+        #expect(!bench.session.styles.contains { $0.name == "큰 제목" })
+        for _ in 0..<3 { #expect(bench.session.undo()) }
+        #expect(!bench.session.styles.contains { $0.name == "큰 제목" })
+    }
+
+    @Test("번호 모양과 시작 번호, 번호 없애기")
+    func numbering() throws {
+        let bench = try Bench.report(.span("s1/p11@0", "s1/p13@2"))
+        bench.window.present(.numbering)
+        let dialog = try #require(bench.window.dialog)
+        let hand = Hand(view: dialog.view)
+        #expect(dialog.view.model.tab == 1, "번호가 있는 문단이면 문단 번호 탭으로 열린다")
+        #expect(hand.shown("시작 번호") == "1" && hand.shown("수준") == "1")
+        try hand.set("번호 모양", "①, ㉮, ⓐ")
+        try hand.set("시작 번호", "3")
+        dialog.confirm()
+        #expect(bench.value("list.number", "start") == 3 && bench.value("list.number", "levels")?.array?.first == ["format": "^1", "number": "circled_digit"])
+        let (again, _) = try open(.numbering, in: bench)
+        try #require(again.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "번호 없애기" }).performClick(nil)
+        #expect(bench.session.formats?.list == "none")
+        #expect(bench.session.undo() && bench.session.undo() && bench.value("list.number", "start") == 1)
+    }
+
+    @Test("찾아 바꾸기: 하나씩, 모두, 모양까지")
+    func replacing() throws {
+        let bench = try Bench.report(.caret("s1/p1@0"))
+        let (dialog, hand) = try open(.replace, in: bench)
+        try hand.set("찾을 말", "문서")
+        try hand.set("바꿀 말", "글월")
+        func press(_ title: String) throws { try #require(dialog.view.stops.compactMap { $0 as? PushButton }.first { $0.title == title }).performClick(nil) }
+        try press("다음 찾기")
+        #expect((bench.session.paragraphText as NSString).substring(with: bench.session.paragraphSelection) == "문서")
+        try press("바꾸고 다음")
+        #expect(bench.session.paragraphs.filter { $0.text.contains("글월") }.count == 1)
+        dialog.view.select(1)
+        try hand.set("진하게", "", 1)
+        dialog.confirm()
+        #expect(!bench.session.paragraphs.contains { $0.text.contains("문서") })
+        #expect(try bench.session.findNext(["text": "글월", "char": ["bold": true]]))
+        #expect(bench.session.undo() && bench.session.paragraphs.contains { $0.text.contains("문서") }, "모두 바꾸기는 되돌리기 한 번이다")
+    }
+
+    @Test("문서 정보는 지금 문서의 통계를 보인다")
+    func information() throws {
+        let bench = try Bench.report()
+        let (dialog, _) = try open(.information, in: bench)
+        let texts = dialog.view.form.descendants(NSTextField.self).map(\.stringValue)
+        let own = try #require(bench.session.statistics)
+        #expect(texts.contains("\(own.characters.formatted())자") && texts.contains("HWPX") && texts.contains { $0.contains("표 1") })
+        dialog.close()
+    }
+
+    @Test("문자표, 찾아가기, 암호")
+    func others() throws {
+        let bench = try Bench.report(.caret("s1/p3@0"))
+        let (characters, hand) = try open(.characters, in: bench)
+        try hand.set("글자", "REFERENCE MARK")
+        try hand.set("더하기")
+        characters.confirm()
+        #expect(bench.session.paragraphText.hasPrefix("※"))
+        let (goTo, fields) = try open(.goTo, in: bench)
+        #expect(fields.shown("쪽") == "1")
+        goTo.confirm()
+        #expect(bench.window.dialog == nil)
+        let (password, secrets) = try open(.password, in: bench)
+        try secrets.set("새 암호", "abc123")
+        try secrets.set("한 번 더", "abc124")
+        password.confirm()
+        #expect(bench.window.dialog != nil && bench.session.summary?.protection == nil)
+        try secrets.set("한 번 더", "abc123")
+        password.confirm()
+        #expect(bench.window.dialog == nil && bench.session.summary?.protection == "password")
+    }
+
+    @Test("엔진이 받지 않으면 까닭이 대화상자 안에 보이고 문서는 그대로다")
+    func refused() throws {
+        let bench = try Bench.report()
+        let (dialog, hand) = try open(.numbering, in: bench)
+        try hand.set("다른 글머리표", "두 글자")
+        dialog.confirm()
+        #expect(bench.window.dialog != nil)
+        #expect(dialog.view.descendants(NSTextField.self).contains { !$0.isHidden && $0.textColor == Palette.danger && !$0.stringValue.isEmpty })
+        #expect(bench.session.formats?.list == "none")
+        dialog.close()
+    }
+
+    // MARK: 화면
+
+    /// 무엇을 고르고 열어야 칸이 차는가
+    private func place(for id: DialogID) -> Bench.Pick {
+        switch id {
+        case .table, .cellBorder, .splitCell, .insertLines, .deleteLines: .cells("r2c1:r3c2")
+        case .object: .object(Report.picture)
+        case .numbering: .span("s1/p11@0", "s1/p13@2")
+        default: .text(Report.body, 0, 5)
+        }
+    }
+
+    @Test("모든 대화상자의 모든 탭이 잘리거나 겹치지 않고, 키보드로 돌고, 이름이 있다", arguments: DialogID.allCases)
+    func faces(id: DialogID) throws {
+        let bench = try Bench.report(place(for: id))
+        let (dialog, _) = try open(id, in: bench)
+        let own = dialog.view
+        for index in 0..<own.tabCount {
+            own.select(index)
+            #expect(Screen.faults(in: own).isEmpty, "\(id) \(index): \(Screen.faults(in: own))")
+            let stops = own.stops
+            #expect(Set(stops.map(ObjectIdentifier.init)).count == stops.count)
+            for stop in stops where (stop as? NSControl)?.isEnabled ?? true { #expect(stop.acceptsFirstResponder, "\(id) \(index): \(type(of: stop))에 초점이 가지 않는다") }
+            for stop in stops { #expect(stop.accessibilityLabel()?.isEmpty == false || stop.accessibilityTitle()?.isEmpty == false, "\(id) \(index): \(type(of: stop))의 이름이 없다") }
+            var seen: Set<ObjectIdentifier> = []
+            var here: NSView? = stops.first
+            while let view = here, seen.insert(ObjectIdentifier(view)).inserted { here = view.nextKeyView }
+            #expect(seen.isSuperset(of: stops.map(ObjectIdentifier.init)), "\(id) \(index): Tab으로 돌 때 빠진 칸이 있다")
+            for (look, appearance) in Screen.appearances {
+                own.appearance = NSAppearance(named: appearance)
+                try Screen.shoot(own, "대화상자-\(id.rawValue)-\(index + 1)-\(look)")
+            }
+        }
+        #expect(own.confirm.keyEquivalent == "\r" && own.cancel.keyEquivalent == "\u{1b}")
+        dialog.close()
     }
 }

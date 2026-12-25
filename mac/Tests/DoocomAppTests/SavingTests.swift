@@ -1,20 +1,33 @@
 import AppKit
+import DesignSystem
 import DoocomKit
 import Testing
 
 @testable import DoocomApp
 
-/// 메뉴와 단축키가 부르는 길로 저장한다. 엔진의 저장은 엔진의 시험이 본다.
+/// 메뉴와 단축키가 부르는 길로 만들고 저장하고 내보낸다. 엔진의 저장은 엔진의 시험이 본다.
 @MainActor
 @Suite(.serialized)
 struct SavingTests {
     private func open() throws -> (HancomDocument, URL) {
         let url = try temporaryFolder().appending(path: "저장.hwpx")
-        let fixture = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../tests/fixtures/typing.hwpx")
-        try FileManager.default.copyItem(at: fixture, to: url)
+        try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: url)
         let document = try HancomDocument(contentsOf: url, ofType: "한글 문서")
         document.makeWindowControllers()
         return (document, url)
+    }
+
+    private func window(_ document: HancomDocument) throws -> DocumentWindowController { try #require(document.windowControllers.first as? DocumentWindowController) }
+
+    private func type(_ text: String, in document: HancomDocument) throws {
+        try window(document).pageView.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    /// 저장 창이 고른 자리를 준 뒤에 AppKit이 부르는 것
+    private func save(_ document: HancomDocument, to url: URL, _ operation: NSDocument.SaveOperationType = .saveAsOperation) -> Error? {
+        var result: Error??
+        document.save(to: url, ofType: "한글 문서", for: operation) { result = $0 }
+        return result ?? CocoaError(.fileWriteUnknown)
     }
 
     private func wait(until done: () -> Bool) {
@@ -25,9 +38,8 @@ struct SavingTests {
     @Test func 고친_문서는_저장_메뉴로_저장된다() throws {
         let (document, url) = try open()
         let before = try Data(contentsOf: url)
-        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
         let item = NSMenuItem(title: "저장", action: #selector(NSDocument.save(_:)), keyEquivalent: "s")
-        controller.pageView.insertText("새 글", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try type("새 글", in: document)
         #expect(document.isDocumentEdited)
         #expect(document.validateUserInterfaceItem(item), "고친 문서에서 저장 메뉴가 꺼져 있다")
         document.save(nil)
@@ -37,9 +49,65 @@ struct SavingTests {
         document.close()
     }
 
+    @Test(arguments: ["hwpx", "hwp"]) func 새_문서를_만들어_저장하고_다시_연다(format: String) throws {
+        let document = try HancomDocument(newDocument: format, setup: StartView.Template.landscape.setup)
+        document.makeWindowControllers()
+        #expect(document.session?.paper(ofPage: 0)?.width == 841.88, "가로 용지")
+        #expect(document.savingFormat == format && document.fileURL == nil)
+        try type("처음 쓴 글", in: document)
+        let url = try temporaryFolder().appending(path: "새 문서.\(format)")
+        // 새 문서의 ⌘S는 저장 창을 거쳐 이 갈래로 온다.
+        #expect(save(document, to: url, .saveOperation) == nil)
+        #expect(document.fileURL == url && !document.isDocumentEdited)
+        try type("!", in: document)
+        #expect(save(document, to: url, .saveOperation) == nil)
+        let again = try EngineSession(opening: url)
+        #expect(again.paragraphs.contains { $0.text.contains("처음 쓴 글!") })
+        #expect(again.summary?.format == format)
+        document.close()
+    }
+
+    @Test func 다른_이름으로_저장에서_형식을_바꾼다() throws {
+        let (document, first) = try open()
+        #expect(document.savingFormat == "hwpx")
+        // 저장 창 자체는 창 없이 만들 수 없어 그 안에 놓일 칸만 본다.
+        var picked: String?
+        let picker = try #require(document.formatPicker { picked = $0 }.descendant(ChoiceField.self))
+        #expect(picker.accessibilityValue() as? String == "한글 문서(hwpx)")
+        picker.choose("hwp")
+        #expect(picked == "hwp" && document.savingFormat == "hwp")
+        #expect(document.fileNameExtension(forType: "한글 문서", saveOperation: .saveAsOperation) == "hwp")
+        let url = first.deletingPathExtension().appendingPathExtension("hwp")
+        #expect(save(document, to: url) == nil)
+        #expect(document.session?.summary?.format == "hwp" && document.fileURL == url)
+        #expect(try EngineSession(opening: url).paragraphs.map(\.text).contains("라마바"))
+        document.close()
+    }
+
+    @Test func 잃는_것이_있으면_보여_주고_고른_대로_한다() throws {
+        // 도형이 든 문서를 글만 내보내면 도형이 빠진다.
+        let bench = try Bench.report()
+        let url = try temporaryFolder().appending(path: "보고서.md")
+        let original = HancomDocument.acceptLoss
+        defer { HancomDocument.acceptLoss = original }
+        var told: [String] = []
+        HancomDocument.acceptLoss = { _, detail, _ in told.append(detail); return false }
+        bench.window.export("md", to: url)
+        #expect(told.count == 1 && !told[0].isEmpty && !FileManager.default.fileExists(atPath: url.path))
+        HancomDocument.acceptLoss = { _, _, _ in true }
+        bench.window.export("md", to: url)
+        let text = try String(contentsOf: url, encoding: .utf8)
+        #expect(text.contains("# 1. 사업 개요") && text.contains("| 구분 |"))
+        let plain = url.deletingPathExtension().appendingPathExtension("txt")
+        bench.window.export("txt", to: plain)
+        #expect(try String(contentsOf: plain, encoding: .utf8).contains("2026년 사업 추진 계획"))
+        let pdf = url.deletingPathExtension().appendingPathExtension("pdf")
+        bench.window.export("pdf", to: pdf)
+        #expect(try Data(contentsOf: pdf).starts(with: Data("%PDF".utf8)))
+    }
+
     /// 암호는 `abc123`이다. 틀리면 다시 묻고, 취소하면 열지 않는다.
     @Test func 암호_문서는_맞을_때까지_암호를_묻는다() throws {
-        let locked = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../tests/fixtures/locked.hwpx")
         let original = HancomDocument.askPassword
         defer { HancomDocument.askPassword = original }
         var asked: [String] = []
@@ -48,10 +116,10 @@ struct SavingTests {
             asked.append(title)
             return answers.removeFirst()
         }
-        let document = try HancomDocument(contentsOf: locked, ofType: "한글 문서")
+        let document = try HancomDocument(contentsOf: fixture("locked.hwpx"), ofType: "한글 문서")
         #expect(document.session != nil)
         #expect(asked == ["암호가 걸린 문서입니다", "암호가 맞지 않습니다"])
         answers = [nil]
-        #expect(throws: CocoaError.self) { try HancomDocument(contentsOf: locked, ofType: "한글 문서") }
+        #expect(throws: CocoaError.self) { try HancomDocument(contentsOf: fixture("locked.hwpx"), ofType: "한글 문서") }
     }
 }

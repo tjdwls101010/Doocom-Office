@@ -13,19 +13,13 @@ final class RulerView: Surface {
         case tab(Int)
     }
 
-    /// 손을 놓았을 때 바꿀 것
-    enum Change: Equatable {
-        case page([String: JSONValue])
-        case paragraph([String: JSONValue])
-        case tabs([JSONValue])
-    }
-
     private var state = DocumentState()
     /// 지금 쪽의 왼쪽 끝이 놓인 자리와 확대. 본문의 스크롤을 따라간다.
     private var pageLeft: CGFloat = 0
     private var zoom: CGFloat = 1
     private var dragging: (handle: Handle, points: Double)?
-    var onChange: (Change) -> Void = { _ in }
+    /// 손을 놓았을 때 바꿀 것
+    var onChange: (EngineCall) -> Void = { _ in }
 
     init() {
         super.init(Palette.chrome)
@@ -40,7 +34,7 @@ final class RulerView: Surface {
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.height) }
 
     func update(_ state: DocumentState) {
-        guard state.paper != self.state.paper || state.para != self.state.para || state.engineCommands != self.state.engineCommands else { return }
+        guard state.paper != self.state.paper || state.para != self.state.para else { return }
         self.state = state
         needsDisplay = true
     }
@@ -56,33 +50,26 @@ final class RulerView: Surface {
     private func points(_ handle: Handle) -> Double? {
         if let dragging, dragging.handle == handle { return dragging.points }
         guard let paper = state.paper else { return nil }
-        let left = state.para?.number("left_pt")
+        let left = state.para.points("margin_left")
         switch handle {
         case .leftMargin: return paper.left
         case .rightMargin: return paper.width - paper.right
         case .left: return left.map { paper.left + $0 }
-        case .firstLine: return left.flatMap { left in state.para?.number("indent_pt").map { paper.left + left + $0 } }
-        case .right: return state.para?.number("right_pt").map { paper.width - paper.right - $0 }
+        case .firstLine: return left.flatMap { left in state.para.points("indent").map { paper.left + left + $0 } }
+        case .right: return state.para.points("margin_right").map { paper.width - paper.right - $0 }
         case .tab(let index): return tabs.indices.contains(index) ? paper.left + (left ?? 0) + tabs[index] : nil
         }
     }
 
-    private var tabs: [Double] { state.para?.values["tabs"]?.array?.compactMap { $0["at_pt"]?.number } ?? [] }
+    private var stops: [JSONValue] { state.para["tabs.stops"]?.array ?? [] }
+    private var tabs: [Double] { stops.compactMap { $0["position"]?.length(in: .point) } }
     private var handles: [Handle] { [.firstLine, .left, .right] + tabs.indices.map { .tab($0) } + [.leftMargin, .rightMargin] }
     private func x(_ points: Double) -> CGFloat { pageLeft + CGFloat(points) * zoom }
-
-    private func isAllowed(_ handle: Handle) -> Bool {
-        switch handle {
-        case .leftMargin, .rightMargin: state.engineCommands.contains(.pageSetup)
-        case .tab: state.engineCommands.contains(.paraTabs)
-        case .firstLine, .left, .right: state.engineCommands.contains(.paraShape)
-        }
-    }
 
     /// 들여쓰기 손잡이는 여백의 경계보다 먼저 잡힌다. 첫 줄은 위쪽 반, 나머지 줄은 아래쪽 반이다.
     func handle(at point: CGPoint) -> Handle? {
         handles.first { handle in
-            guard let own = points(handle), abs(x(own) - point.x) <= 5, isAllowed(handle) else { return false }
+            guard let own = points(handle), abs(x(own) - point.x) <= 5 else { return false }
             switch handle {
             case .firstLine: return point.y < bounds.midY
             case .left, .right, .tab: return point.y >= bounds.midY
@@ -114,30 +101,30 @@ final class RulerView: Surface {
         self.dragging = nil
         needsDisplay = true
         guard dragging.points != points(dragging.handle) else { return }
-        let left = state.para?.number("left_pt") ?? 0
-        let indent = state.para?.number("indent_pt") ?? 0
-        let round = { (value: Double) in JSONValue.number((value * 100).rounded() / 100) }
-        let millimeters = { (value: Double) in JSONValue.number((value / 72 * 25.4 * 100).rounded() / 100) }
+        let left = state.para.points("margin_left") ?? 0
+        let indent = state.para.points("indent") ?? 0
+        let millimeters = { (points: Double) in JSONValue.millimeters(points / 72 * 25.4) }
         switch dragging.handle {
-        case .leftMargin: onChange(.page(["left_mm": millimeters(dragging.points)]))
-        case .rightMargin: onChange(.page(["right_mm": millimeters(paper.width - dragging.points)]))
-        case .firstLine: onChange(.paragraph(["indent_pt": round(dragging.points - paper.left - left)]))
+        case .leftMargin: onChange(EngineCall(.pageSetup, with: ["set": ["left": millimeters(dragging.points)]]))
+        case .rightMargin: onChange(EngineCall(.pageSetup, with: ["set": ["right": millimeters(paper.width - dragging.points)]]))
+        case .firstLine: paragraph(["indent": .points(dragging.points - paper.left - left)])
         // 나머지 줄만 옮기고 첫 줄은 제자리에 둔다. ⇧를 누르면 함께 옮긴다.
         case .left:
             let moved = dragging.points - paper.left
-            onChange(.paragraph(event.modifierFlags.contains(.shift) ? ["left_pt": round(moved)] : ["left_pt": round(moved), "indent_pt": round(indent + left - moved)]))
-        case .right: onChange(.paragraph(["right_pt": round(paper.width - paper.right - dragging.points)]))
+            paragraph(event.modifierFlags.contains(.shift) ? ["margin_left": .points(moved)] : ["margin_left": .points(moved), "indent": .points(indent + left - moved)])
+        case .right: paragraph(["margin_right": .points(paper.width - paper.right - dragging.points)])
         case .tab(let index):
-            var tabs = state.para?.values["tabs"]?.array ?? []
-            guard case .object(var tab)? = tabs.indices.contains(index) ? tabs[index] : nil else { return }
-            tab["at_pt"] = round(dragging.points - paper.left - left)
-            tabs[index] = .object(tab)
-            onChange(.tabs(tabs))
+            var stops = stops
+            guard stops.indices.contains(index) else { return }
+            stops[index].set("position", .points(dragging.points - paper.left - left))
+            paragraph(["tabs": ["stops": .array(stops)]])
         }
     }
 
+    private func paragraph(_ set: JSONValue) { onChange(EngineCall(.paraFormat, with: ["set": set])) }
+
     override func resetCursorRects() {
-        for handle in handles where isAllowed(handle) { points(handle).map { addCursorRect(CGRect(x: x($0) - 4, y: 0, width: 8, height: bounds.height), cursor: .resizeLeftRight) } }
+        for handle in handles { points(handle).map { addCursorRect(CGRect(x: x($0) - 4, y: 0, width: 8, height: bounds.height), cursor: .resizeLeftRight) } }
     }
 
     // MARK: 그리기
@@ -153,8 +140,7 @@ final class RulerView: Surface {
         Palette.field.setFill()
         CGRect(x: x(left), y: 4, width: x(right) - x(left), height: 13).fill()
         drawTicks(from: left, across: paper.width, band)
-        let on = state.engineCommands.contains(.paraShape)
-        let color = on ? Palette.accent : Palette.disabledText
+        let color = Palette.accent
         points(.firstLine).map { marker(x($0), top: true, color) }
         points(.left).map { marker(x($0), top: false, color) }
         points(.right).map { marker(x($0), top: false, color) }

@@ -24,8 +24,8 @@ struct AppWindowTests {
     func start() throws {
         let day = Date(timeIntervalSinceNow: -86400)
         let recents = ["2026년 사업 추진 계획.hwpx", "회의록(12월 3주).hwp", "출장 신청서 양식.hwp"].enumerated().map { StartView.Recent(url: URL(filePath: "/Users/someone/Documents/업무/2026/\($0.element)"), modified: day.addingTimeInterval(Double($0.offset) * -200_000)) }
-        try check(StartView(recents: recents, reason: nil), "첫 화면")
-        try check(StartView(recents: [], reason: "새 문서 만들기는 아직 준비 중입니다. 지금은 있는 문서를 열어 고칠 수 있습니다."), "첫 화면-준비 중")
+        try check(StartView(recents: recents), "첫 화면")
+        try check(StartView(recents: []), "첫 화면-처음")
     }
 
     @Test("설정과 도움말")

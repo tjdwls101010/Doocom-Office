@@ -37,7 +37,7 @@ struct Keymap: Sendable {
     func rival(of shortcut: Shortcut) -> CommandID? {
         if let same = commands[shortcut] { return same }
         func startsWith(_ long: Shortcut, _ short: Shortcut) -> Bool {
-            long.inCells == short.inCells && long.strokes.starts(with: short.strokes)
+            long.scope == short.scope && long.strokes.starts(with: short.strokes)
         }
         return commands.first { startsWith($0.key, shortcut) || startsWith(shortcut, $0.key) }?.value
     }

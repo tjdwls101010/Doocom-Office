@@ -5,14 +5,13 @@ import Testing
 
 @testable import DoocomApp
 
-/// 리본·속성 패널·상태줄이 상태를 보여 주고 일을 맡기는가
+/// 리본·속성 패널·눈금자·상태줄이 진짜 문서의 상태를 보여 주고, 누르면 문서가 바뀌는가
 @MainActor
 struct ChromeTests {
     @Test("리본의 모든 탭은 어느 폭에서도 잘리거나 겹치지 않는다", arguments: [CGFloat(720), 1000, 1240, 1600])
     func ribbonFits(width: CGFloat) throws {
-        var state = DocumentState.sample
-        state.context.object = .init(at: "s1/p5/o1", kind: "picture")
-        let ribbon = RibbonView(host: FakeHost(state))
+        let bench = try Bench.report(.object(Report.picture))
+        let ribbon = RibbonView(host: bench.window)
         for index in RibbonLayout.tabs.indices {
             ribbon.select(index)
             ribbon.frame = CGRect(x: 0, y: 0, width: width, height: ribbon.intrinsicContentSize.height)
@@ -30,13 +29,9 @@ struct ChromeTests {
     @Test("창 전체가 두 구성, 밝음과 어둠, 세 폭에서 잘리거나 겹치지 않는다", arguments: ChromeLayout.allCases, [CGFloat(1000), 1240, 1600])
     func windowFits(layout: ChromeLayout, width: CGFloat) throws {
         for (look, appearance) in Screen.appearances {
-            var state = DocumentState.sample
-            state.view.layout = layout
-            state.view.inspector = layout == .compact
-            state.panels = PanelRule.visible(state.view, width: width)
-            let window = try FakeWindow(state, size: CGSize(width: width, height: 760), appearance: appearance)
-            #expect(Screen.faults(in: window.workspace).isEmpty, "\(layout) \(width): \(Screen.faults(in: window.workspace))")
-            try Screen.shoot(window.frame, "창-\(layout == .ribbon ? "리본" : "간결")-\(look)-\(Int(width))")
+            let bench = try Bench.shown(ViewOptions(layout: layout, inspector: layout == .compact), size: CGSize(width: width, height: 760), appearance: appearance)
+            #expect(Screen.faults(in: bench.window.workspace).isEmpty, "\(layout) \(width): \(Screen.faults(in: bench.window.workspace))")
+            try Screen.shoot(bench.frame, "창-\(layout == .ribbon ? "리본" : "간결")-\(look)-\(Int(width))")
         }
     }
 
@@ -53,113 +48,183 @@ struct ChromeTests {
         #expect(PanelRule.visible(options, width: 640) == Panels(sidebar: false, inspector: false))
     }
 
-    @Test("⌘K 판, 찾기, 쪽 축소판, 속성 패널의 나머지 장, 아직 준비 중인 상태")
+    @Test("⌘K 판, 찾기, 표, 개체, 섞인 값의 창")
     func otherFaces() throws {
-        func shoot(_ name: String, _ state: DocumentState = .sample, _ prepare: (FakeWindow) -> Void) throws {
+        func shoot(_ name: String, inspector: Bool = false, _ prepare: (Bench) throws -> Void) throws {
             for (look, appearance) in Screen.appearances {
-                let own = try FakeWindow(state, size: CGSize(width: 1240, height: 760), appearance: appearance)
-                prepare(own)
-                own.frame.layoutSubtreeIfNeeded()
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+                let own = Bench(try Report.make(), view: ViewOptions(inspector: inspector))
+                own.window.window?.appearance = NSAppearance(named: appearance)
+                own.window.window?.title = "2026년 사업 추진 계획.hwpx"
+                own.resize(CGSize(width: 1240, height: 760))
+                try prepare(own)
+                own.settle()
+                #expect(Screen.faults(in: own.window.workspace).isEmpty, "\(name): \(Screen.faults(in: own.window.workspace))")
                 try Screen.shoot(own.frame, "창-\(name)-\(look)")
             }
         }
-        try shoot("기능 검색") { $0.workspace.openPalette(host: $0.host).search("ㅈㄱ") }
-        try shoot("기능 검색-처음") { $0.workspace.openPalette(host: $0.host) }
+        try shoot("기능 검색") { $0.window.workspace.openPalette(host: $0.window).search("ㅈㄱ") }
         try shoot("찾기") {
-            $0.workspace.sidebar.select(.find)
-            $0.workspace.sidebar.find.start(with: "글자")
+            $0.window.perform("edit.find")
+            $0.window.workspace.sidebar.find.start(with: "문서")
+            $0.window.workspace.sidebar.find.step(1)
+            $0.window.workspace.sidebar.find.search()
+            #expect($0.window.workspace.sidebar.find.descendants(NSTextField.self).contains { $0.stringValue == "1 / 4곳" }, "찾은 것이 그대로면 다시 읽어도 자리를 지킨다")
         }
-        var table = DocumentState.sample
-        table.view.inspector = true
-        table.panels.inspector = true
-        table.context = SelectionContext(table: "s1/p4/t1", cells: [2, 3])
-        try shoot("표", table) {
-            $0.workspace.sidebar.select(.pages)
-            $0.workspace.ribbon.select(titled: "표")
-            $0.workspace.inspector.select(3)
+        try shoot("표", inspector: true) {
+            $0.window.workspace.sidebar.select(.pages)
+            $0.window.workspace.ribbon.select(titled: "표")
+            $0.window.workspace.inspector.select(3)
+            try $0.pick(.cells("r2c2:r3c3"))
         }
-        var paragraph = DocumentState.sample
-        paragraph.view.inspector = true
-        paragraph.panels.inspector = true
-        paragraph.para?.values["align"] = .null
-        paragraph.char?.values["bold"] = .null
-        paragraph.char?.values["font"] = .null
-        try shoot("섞인 값", paragraph) { $0.workspace.inspector.select(1) }
-        // 지금 엔진이 주는 것만으로 본 모습
-        var now = DocumentState()
-        now.engine = DocumentState.sample.engine
-        now.engineCommands = [.textInsert, .textDelete]
-        now.paper = DocumentState.sample.paper
-        now.view.inspector = true
-        now.panels.inspector = true
-        try shoot("준비 중", now) { $0.source.outline = nil; $0.workspace.sidebar.reload() }
+        try shoot("개체", inspector: true) {
+            $0.window.workspace.inspector.select(3)
+            try $0.pick(.object(Report.box))
+            $0.window.workspace.ribbon.select(titled: "그림·도형")
+        }
+        try shoot("섞인 값", inspector: true) {
+            $0.window.workspace.inspector.select(1)
+            try $0.pick(.span("s1/p1@0", "s1/p3@5"))
+        }
     }
 
-    @Test("단추와 칸은 명령을 부르고, 값은 단위를 읽어 보낸다")
+    @Test("단추와 칸이 문서를 바꾸고, 값은 단위를 읽는다")
     func controls() throws {
-        let host = FakeHost()
-        let controls = ControlSet(host: host)
-        controls.button("char.bold").performClick(nil)
-        #expect(host.performed == ["char.bold"])
+        let bench = try Bench.report()
+        let controls = ControlSet(host: bench.window)
+        let bold = controls.button("char.bold")
+        #expect(bold.state == .off)
+        bold.performClick(nil)
+        #expect(bench.value("char.format", "set.bold") == true)
+        controls.update(bench.window.state)
         let size = try #require(controls.field(.size) as? NumberField)
-        #expect(size.value == 11)
-        size.input.stringValue = "5mm"
-        size.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification))
+        #expect(size.value == 10)
+        func enter(_ text: String) {
+            size.input.stringValue = text
+            size.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification))
+        }
+        enter("5mm")
         // 5mm = 14.17pt
-        #expect(host.ran.first?.0 == .charShape)
-        #expect(abs((host.ran.first?.1["size_pt"]?.number ?? 0) - 14.1732) < 0.001)
-        size.input.stringValue = "엉뚱한 말"
-        size.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification))
-        #expect(host.ran.count == 1, "읽을 수 없는 값은 보내지 않는다")
+        #expect(bench.value("char.format", "set.size") == "14.17pt")
+        enter("엉뚱한 말")
+        #expect(bench.value("char.format", "set.size") == "14.17pt", "읽을 수 없는 값은 보내지 않는다")
+        (controls.field(.font) as? FontField)?.choose("맑은 고딕")
+        #expect(bench.value("char.format", "set.font.latin") == "맑은 고딕")
+        (controls.field(.highlight) as? ColorField)?.choose("#ffee00")
+        #expect(bench.value("char.format", "set.shade") == "#FFEE00")
+        let spacing = try #require(controls.field(.lineSpacing) as? NumberField)
+        #expect(spacing.value == 160)
+        spacing.input.stringValue = "200"
+        spacing.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification))
+        #expect(bench.value("para.format", "set.line_spacing") == ["percent": 200])
     }
 
-    @Test("켜짐·섞임·꺼진 이유가 화면을 읽어 주는 사람에게도 전해진다")
-    func buttonStates() {
-        let host = FakeHost()
-        let controls = ControlSet(host: host)
+    /// 바로 하는 기능마다: 고르는 곳, 바뀌어야 하는 값
+    @Test("바로 하는 서식 단추가 저마다의 값을 바꾸고 한 번에 되돌려진다", arguments: [
+        ("char.italic", "char.format|set.italic", "true"), ("char.underline", "char.format|set.underline.kind", "solid"), ("char.strike", "char.format|set.strike.kind", "solid"), ("char.outline", "char.format|set.outline", "solid"),
+        ("char.superscript", "char.format|set.script", "superscript"), ("char.subscript", "char.format|set.script", "subscript"), ("char.larger", "char.format|set.size", "11pt"), ("char.smaller", "char.format|set.size", "9pt"),
+        ("char.spacing.wider", "char.format|set.spacing.hangul", "1"), ("char.spacing.narrower", "char.format|set.spacing.latin", "-1"), ("char.ratio.wider", "char.format|set.ratio.hangul", "101"), ("char.ratio.narrower", "char.format|set.ratio.hangul", "99"),
+        ("char.color.red", "char.format|set.color", "#FF0000"), ("para.align.right", "para.format|set.alignment", "right"), ("para.align.distribute", "para.format|set.alignment", "distribute"), ("para.spacing.wider", "para.format|set.line_spacing.percent", "170"),
+        ("para.indent", "para.format|set.margin_left", "10pt"), ("para.right.wider", "para.format|set.margin_right", "10pt"), ("para.first.indent", "para.format|set.indent", "10pt"), ("para.first.outdent", "para.format|set.indent", "-10pt"),
+        ("style.apply.2", "style.apply|style", "본문"),
+    ])
+    func directCommands(id: String, path: String, expected: String) throws {
+        let bench = try Bench.report()
+        let parts = path.split(separator: "|").map(String.init)
+        func now() -> String? {
+            switch bench.value(parts[0], parts[1]) {
+            case .bool(let own)?: "\(own)"
+            case .number(let own)?: "\(Int(own))"
+            case .string(let own)?: own
+            default: nil
+            }
+        }
+        let before = now()
+        bench.window.perform(CommandID(id))
+        #expect(now() == expected && before != expected)
+        #expect(bench.session.undo())
+        #expect(now() == before)
+    }
+
+    @Test("목록 단추는 켜고 끄고 바꾼다")
+    func lists() throws {
+        let bench = try Bench.report()
+        for (id, kind) in [("para.list.bullet", "bullet"), ("para.list.number", "number"), ("para.list.outline", "outline"), ("para.list.outline", "none")] {
+            bench.window.perform(CommandID(id))
+            bench.window.refreshNow()
+            #expect(bench.session.formats?.list == kind)
+        }
+        try bench.pick(.caret("s1/p12@0"))
+        bench.window.perform("para.level.down")
+        #expect(bench.value("list.number", "level") == 2)
+        bench.window.perform("para.level.up")
+        #expect(bench.value("list.number", "level") == 1)
+    }
+
+    @Test("켜짐과 섞임이 화면을 읽어 주는 사람에게도 전해진다")
+    func buttonStates() throws {
+        let bench = try Bench.report(.text(Report.title, 0, 3))
+        let controls = ControlSet(host: bench.window)
         let bold = controls.button("char.bold")
         #expect(bold.state == .on && bold.accessibilityValue() as? String == "켬" && bold.accessibilityLabel() == "진하게")
-        host.state.char?.values["bold"] = .null
-        controls.update(host.state)
+        try bench.pick(.span("s1/p1@0", "s1/p3@5"))
+        controls.update(bench.window.state)
         #expect(bold.state == .mixed && bold.accessibilityValue() as? String == "섞임")
-        host.state.engineCommands = []
-        controls.update(host.state)
-        #expect(!bold.isEnabled && bold.accessibilityHelp() == "아직 준비 중인 기능입니다")
+        let merge = controls.button("cell.merge")
+        #expect(!merge.isEnabled && merge.accessibilityHelp() == "셀 블록을 잡은 뒤에 쓸 수 있습니다(F5)")
     }
 
-    @Test("눈금자에서 끈 자리가 여백과 들여쓰기가 된다")
+    @Test("눈금자에서 끈 자리가 문서의 여백과 들여쓰기와 탭이 된다")
     func ruler() throws {
-        let ruler = RulerView()
-        ruler.frame = CGRect(x: 0, y: 0, width: 800, height: RulerView.height)
-        let window = NSWindow(contentRect: ruler.frame, styleMask: [.titled], backing: .buffered, defer: true)
-        window.contentView = ruler
-        var state = DocumentState.sample
-        // 왼쪽 여백 30mm = 85.04pt, 왼쪽 0, 첫 줄 10pt
-        state.para?.values["tabs"] = [["at_pt": 100, "kind": "left"]]
-        ruler.update(state)
+        let bench = try Bench.report()
+        try bench.session.run([EngineOperation("para.format", ["from": "s1/p3", "to": "s1/p3", "set": ["indent": "10pt", "tabs": ["stops": [["position": "100pt"]]]]])])
+        bench.resize(CGSize(width: 1240, height: 760))
+        let ruler = bench.window.workspace.ruler
         ruler.follow(pageLeft: 100, zoom: 1)
-        var changes: [RulerView.Change] = []
-        ruler.onChange = { changes.append($0) }
-        func drag(_ from: CGPoint, to: CGPoint, _ modifiers: NSEvent.ModifierFlags = []) throws {
-            func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
-                try #require(NSEvent.mouseEvent(with: type, location: ruler.convert(point, to: nil), modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        func drag(_ from: CGFloat, _ y: CGFloat, to: CGFloat, _ modifiers: NSEvent.ModifierFlags = []) throws {
+            func event(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+                try #require(NSEvent.mouseEvent(with: type, location: ruler.convert(CGPoint(x: x, y: y), to: nil), modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             }
+            // 앞의 끌기로 문서가 바뀌면 눈금자는 본문을 따라 제자리로 간다.
+            bench.window.refreshNow()
+            ruler.follow(pageLeft: 100, zoom: 1)
             ruler.mouseDown(with: try event(.leftMouseDown, from))
             ruler.mouseDragged(with: try event(.leftMouseDragged, to))
             ruler.mouseUp(with: try event(.leftMouseUp, to))
         }
-        // 첫 줄을 본문 왼쪽에서 20mm(56.69pt) 떨어진 곳으로
-        try drag(CGPoint(x: 195.04, y: 4), to: CGPoint(x: 100 + 85.04 + 56.9, y: 4))
-        #expect(changes.last == .paragraph(["indent_pt": 56.69]))
-        // 나머지 줄을 10mm로. 첫 줄은 제자리에 남는다: 10 - 28.35 = -18.35
-        try drag(CGPoint(x: 185.04, y: 18), to: CGPoint(x: 185.04 + 28.2, y: 18))
-        #expect(changes.last == .paragraph(["left_pt": 28.35, "indent_pt": -18.35]))
-        try drag(CGPoint(x: 285.04, y: 18), to: CGPoint(x: 185.04 + 85, y: 18))
-        #expect(changes.last == .tabs([["at_pt": 85.04, "kind": "left"]]))
-        // 엔진이 모르면 끌리지 않는다.
-        state.engineCommands = []
-        ruler.update(state)
-        #expect(ruler.handle(at: CGPoint(x: 195.04, y: 4)) == nil)
+        // 왼쪽 여백 30mm = 85.04pt. 첫 줄을 본문 왼쪽에서 20mm(56.69pt) 떨어진 곳으로
+        try drag(195.04, 4, to: 100 + 85.04 + 56.9)
+        #expect(bench.value("para.format", "set.indent") == "56.69pt")
+        // 나머지 줄을 10mm로. 첫 줄은 제자리에 남는다: 56.69 - 28.35 = 28.34
+        try drag(185.04, 18, to: 185.04 + 28.2)
+        #expect(bench.value("para.format", "set.margin_left") == "28.35pt" && bench.value("para.format", "set.indent") == "28.34pt")
+        // 탭은 왼쪽 여백에서 잰다.
+        try drag(185.04 + 28.35 + 100, 18, to: 185.04 + 28.35 + 56.69)
+        let tab = try #require(bench.value("para.format", "set.tabs.stops")?.array?.first?["position"]?.length(in: .point))
+        #expect(abs(tab - 56.69) < 1.5, "1mm씩 붙는다: \(tab)")
+        // 용지의 왼쪽 여백을 20mm로
+        try drag(185.04, 10, to: 100 + 56.6)
+        #expect(bench.value("page.setup", "set.left") == "56.69pt")
+    }
+
+    @Test("개요와 쪽 목록은 문서의 것을 보이고 누르면 그리로 간다")
+    func sidebar() throws {
+        let bench = try Bench.report()
+        bench.resize(CGSize(width: 1240, height: 760))
+        let outline = bench.window.outline
+        #expect(outline.map(\.text) == ["사업 개요", "추진 배경", "세부 추진 계획", "기대 효과"] && outline.map(\.level) == [1, 2, 1, 1])
+        #expect(outline.first?.label == "1.")
+        let list = try #require(bench.window.workspace.sidebar.descendant(OutlinePane.self))
+        // 커서가 든 절의 제목이 칠해진다. 모두 한 쪽에 있어도 그렇다.
+        for (at, row) in [("s1/p1@3", -1), ("s1/p3@4", 0), ("s1/p5@0", 1), ("\(Report.table)/r2c1/p1@0", 2), ("s1/p12@0", 3)] {
+            try bench.pick(.caret(at))
+            #expect(list.table.selectedRow == row, "\(at)")
+        }
+        bench.window.go(to: outline[2].at, outline[2].at)
+        #expect(bench.session.paragraphText == "세부 추진 계획")
+        bench.window.workspace.sidebar.select(.pages)
+        bench.settle()
+        #expect(bench.window.workspace.sidebar.descendants(PageThumbnail.self).count == min(bench.session.pageCount, 4) || bench.session.pageCount > 4)
+        bench.window.perform("para.list.outline")
+        #expect(bench.window.outline.count == 3, "개요를 풀면 목록에서도 빠진다")
     }
 }

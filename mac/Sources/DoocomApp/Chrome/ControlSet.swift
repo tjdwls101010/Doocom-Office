@@ -69,53 +69,43 @@ final class ControlSet {
         switch field {
         case .font:
             let own = FontField("글꼴", width: width ?? 148, families: { [weak self] in self?.host.map { $0.fonts.families(usedIn: $0.state) } ?? [] }) { [weak self] in self?.char("font", .string($0)) }
-            bind(.charShape, own) { own.show($0.char?.string("font")); own.isEnabled = $1 }
+            follow { own.show($0.char.hangul("font")?.string) }
             return own
         case .size:
             let sizes: [Double] = [8, 9, 10, 10.5, 11, 12, 13, 14, 15, 16, 18, 20, 24, 28, 32, 40, 54, 72]
-            return number("글자 크기", .point, 1...4096, 1, presets: sizes, width: width ?? 68, .charShape, "size_pt") { $0.char }
-        case .ratio:
-            return number("장평", .percent, 50...200, 1, label: label("장평"), width: width ?? 90, .charShape, "ratio") { $0.char }
-        case .spacing:
-            return number("자간", .percent, -50...50, 1, label: label("자간"), width: width ?? 82, .charShape, "spacing") { $0.char }
+            return number("글자 크기", .point, 1...4096, 1, presets: sizes, width: width ?? 68, .charFormat, "size")
+        case .ratio: return number("장평", .percent, 50...200, 1, label: label("장평"), width: width ?? 90, .charFormat, "ratio")
+        case .spacing: return number("자간", .percent, -50...50, 1, label: label("자간"), width: width ?? 82, .charFormat, "spacing")
         case .lineSpacing:
-            return number("줄 간격", .percent, 0...500, 10, presets: [100, 130, 150, 160, 180, 200, 250, 300], label: label("줄 간격"), width: width ?? 108, .paraShape, "line_spacing") { $0.para }
+            return number("줄 간격", .percent, 0...500, 10, presets: [100, 130, 150, 160, 180, 200, 250, 300], label: label("줄 간격"), width: width ?? 108, .paraFormat, "line_spacing.percent")
         case .color:
             let own = ColorField("글자 색", icon: labeled ? .symbol("character") : nil) { [weak self] in self?.char("color", .string($0)) }
-            bind(.charShape, own) { own.show($0.char?.string("color")); own.isEnabled = $1 }
+            follow { own.show($0.char["color"]?.string) }
             return own
         case .highlight:
             let own = ColorField("음영 색", icon: labeled ? .symbol("highlighter") : nil, allowsNone: true) { [weak self] in self?.char("shade", .string($0)) }
-            bind(.charShape, own) { own.show($0.char?.string("shade")); own.isEnabled = $1 }
+            follow { own.show($0.char["shade"]?.string) }
             return own
         }
     }
 
-    /// 문단 모양처럼 이름이 있는 값 하나를 바로 고치는 숫자 칸
+    /// 글자나 문단 모양의 값 하나를 바로 고치는 숫자 칸. 길이 단위면 길이로, 아니면 수로 보낸다.
     func number(
-        _ name: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, _ step: Double, presets: [Double] = [], label: String? = nil, width: CGFloat = 96,
-        _ command: EngineName, _ key: String, from properties: @escaping (DocumentState) -> Properties?
+        _ name: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, _ step: Double, presets: [Double] = [], label: String? = nil, width: CGFloat = 96, _ command: EngineName, _ path: String
     ) -> NumberField {
-        let own = NumberField(name, unit: unit, range: range, step: step, presets: presets, label: label, width: width) { [weak self] in
-            self?.host?.run(EngineCall(command) { [value = JSONValue.number($0)] _ in [key: value] })
+        let isLength = unit == .point || unit == .millimeter
+        let own = NumberField(name, unit: unit, range: range, step: step, presets: presets, label: label, width: width) { [weak self] value in
+            var set: JSONValue = [:]
+            set.set(path, isLength ? .length(value, unit) : .number(value))
+            self?.host?.run(EngineCall(command, with: ["set": set]))
         }
-        bind(command, own) {
-            own.em = $0.em
-            own.show(properties($0)?.number(key))
-            own.isEnabled = $1
+        follow { state in
+            let properties = command == .charFormat ? state.char : state.para
+            own.em = state.em
+            own.show(isLength ? properties[path]?.length(in: unit) : properties.hangul(path)?.number)
         }
         return own
     }
 
-    private func char(_ key: String, _ value: JSONValue) { host?.run(EngineCall(.charShape, with: [key: value])) }
-
-    /// 엔진에 없는 명령의 칸은 끄고 까닭을 말한다.
-    private func bind(_ command: EngineName, _ view: NSView, _ show: @escaping (DocumentState, Bool) -> Void) {
-        let name = view.toolTip ?? ""
-        follow { [weak view] state in
-            let isKnown = state.engineCommands.contains(command)
-            show(state, isKnown)
-            view?.toolTip = isKnown ? name : name + "\n" + Need.notReady
-        }
-    }
+    private func char(_ key: String, _ value: JSONValue) { host?.run(EngineCall(.charFormat, with: ["set": [key: value]])) }
 }

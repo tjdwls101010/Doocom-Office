@@ -13,8 +13,8 @@ struct ShortcutTests {
         )!
     }
 
-    private func command(_ recognizer: inout ShortcutRecognizer, _ event: NSEvent, cells: Bool = false) -> ShortcutRecognizer.Answer {
-        recognizer.feed(event, inCellBlock: cells)
+    private func command(_ recognizer: inout ShortcutRecognizer, _ event: NSEvent, _ scopes: [ShortcutScope] = [.anywhere]) -> ShortcutRecognizer.Answer {
+        recognizer.feed(event, in: scopes)
     }
 
     @Test("한글 입력 상태에서도 같은 키면 같은 기능이다")
@@ -43,15 +43,48 @@ struct ShortcutTests {
         #expect(command(&recognizer, key(0x11, "t")) == .pass)
     }
 
+    private let cells: [ShortcutScope] = [.cells, .table, .anywhere]
+
     @Test("셀 블록에서만 S·M·W·H가 기능이 된다")
     func cellBlock() {
         var recognizer = ShortcutRecognizer(keymap: Keymap())
         #expect(command(&recognizer, key(0x01, "ㄴ")) == .pass)
-        #expect(command(&recognizer, key(0x01, "ㄴ"), cells: true) == .command("cell.split"))
-        #expect(command(&recognizer, key(0x2E, "ㅡ"), cells: true) == .command("cell.merge"))
-        #expect(command(&recognizer, key(0x0D, "ㅈ"), cells: true) == .command("table.equalize.widths"))
-        #expect(command(&recognizer, key(0x04, "ㅗ"), cells: true) == .command("table.equalize.heights"))
+        #expect(command(&recognizer, key(0x01, "ㄴ"), cells) == .command("cell.split"))
+        #expect(command(&recognizer, key(0x2E, "ㅡ"), cells) == .command("cell.merge"))
+        #expect(command(&recognizer, key(0x0D, "ㅈ"), cells) == .command("table.equalize.widths"))
+        #expect(command(&recognizer, key(0x04, "ㅗ"), cells) == .command("table.equalize.heights"))
     }
+
+    @Test("같은 키도 표 안과 셀 블록, 고른 개체에서 저마다의 일을 한다")
+    func scopes() {
+        var recognizer = ShortcutRecognizer(keymap: Keymap())
+        let enter = key(0x24, "\r", .control)
+        #expect(command(&recognizer, enter) == .command("page.break.page"))
+        #expect(command(&recognizer, enter, [.table, .anywhere]) == .command("table.insert.below"))
+        #expect(command(&recognizer, key(0x62, "", .function)) == .command("page.setup"))
+        #expect(command(&recognizer, key(0x62, "", .function), cells) == .command("table.block.column"))
+        // ⇧Home은 글에서는 줄 처음까지 고르기라 지나간다.
+        #expect(command(&recognizer, key(0x73, "", [.shift, .function])) == .pass)
+        #expect(command(&recognizer, key(0x73, "", [.shift, .function]), [.object, .anywhere]) == .command("object.over-text"))
+    }
+
+    /// 한컴의 공식 단축키 일람에서 v0.1의 기능에 해당하는 것. Ctrl은 ⌃, Alt는 ⌥, Insert는 PC 자판의 Insert다.
+    @Test("공식 일람의 단축키가 그 기능을 부른다", arguments: [
+        ("⌥N", "file.new"), ("⌃⌥N", "file.start"), ("⌥O", "file.open"), ("⌥S", "file.save"), ("⌃S", "file.save"), ("⌥V", "file.save-as"), ("⌃Q I", "file.information"), ("⌃Q D", "file.information"), ("⌥P", "file.print"),
+        ("⌥X", "app.quit"), ("⌃Z", "edit.undo"), ("⌃⇧Z", "edit.redo"), ("⌃X", "edit.cut"), ("⇧⌦", "edit.cut"), ("⌃C", "edit.copy"), ("⇧Insert", "edit.paste"), ("⌃⌥V", "edit.paste.special"), ("⌥C", "edit.format.copy"),
+        ("F3", "edit.block"), ("⌃T", "edit.delete.word"), ("⌃⌦", "edit.delete.word"), ("⌃⌫", "edit.delete.word-before"), ("⌃Y", "edit.delete.line"), ("⌥Y", "edit.delete.line-rest"), ("⌃Q F", "edit.find"), ("⌃Q A", "edit.replace"),
+        ("⌃L", "edit.find.next"), ("⌃Q L", "edit.find.previous"), ("⌥G", "edit.go-to"), ("⌃G P", "view.zoom.page"), ("⌃G W", "view.zoom.width"), ("⌃G Q", "view.zoom.actual"), ("⇧Num+", "view.zoom.in"), ("⌃G Z", "view.full-screen"),
+        ("⌃F10", "insert.character"), ("⌃N N", "insert.footnote"), ("⌃N E", "insert.endnote"), ("⌃N I", "insert.picture"), ("⌃N B", "insert.textbox"), ("⌃N C", "object.caption"), ("⌃N K", "object.properties"), ("⌃K B", "insert.bookmark"),
+        ("⌃K H", "insert.hyperlink"), ("⌃K E", "insert.click-here"), ("F1", "help.shortcuts"), ("⌥L", "char.shape"), ("⌥T", "para.shape"), ("⌃K N", "para.numbering"), ("⌃K O", "para.numbering"), ("F6", "style.dialog"),
+        ("⌃⇧Insert", "para.list.number"), ("⌥⇧Insert", "para.list.restart"), ("⌃⇧⌦", "para.list.bullet"), ("⌃Insert", "para.list.outline"), ("⌃Num-", "para.level.up"), ("⌃Num+", "para.level.down"), ("⌃1", "style.apply.1"), ("⌃0", "style.apply.10"),
+        ("⌥⇧E", "char.larger"), ("⌃]", "char.larger"), ("⌥⇧R", "char.smaller"), ("⌃[", "char.smaller"), ("⌥⇧W", "char.spacing.wider"), ("⌥⇧N", "char.spacing.narrower"), ("⌥⇧J", "char.ratio.narrower"), ("⌥⇧K", "char.ratio.wider"),
+        ("⌃U", "char.underline"), ("⌥⇧B", "char.bold"), ("⌃I", "char.italic"), ("⌥⇧P", "char.superscript"), ("⌥⇧S", "char.subscript"), ("⌥⇧C", "char.plain"), ("⌃M R", "char.color.red"), ("⌃M K", "char.color.black"),
+        ("⌃⇧E", "para.outdent"), ("⌃⇧G", "para.indent"), ("⌃⇧D", "para.right.wider"), ("⌃⇧F", "para.right.narrower"), ("⌃⇧O", "para.first.outdent"), ("⌃⇧I", "para.first.indent"), ("⌥⇧Z", "para.spacing.wider"), ("⌃⇧W", "para.spacing.wider"),
+        ("⌥⇧A", "para.spacing.narrower"), ("⌃⇧Q", "para.spacing.narrower"), ("⌃⇧M", "para.align.justify"), ("⌃⇧L", "para.align.left"), ("⌃⇧R", "para.align.right"), ("⌃⇧C", "para.align.center"), ("⌃⇧T", "para.align.distribute"),
+        ("F7", "page.setup"), ("⌃N H", "page.header-footer"), ("⌃N P", "page.number"), ("⌃N S", "page.hide"), ("⌃N G", "page.section"), ("⌃↩", "page.break.page"), ("⌃J", "page.break.page"), ("⌃⇧↩", "page.break.column"), ("⌥⇧↩", "page.break.section"),
+        ("F8", "tools.spelling.next"), ("⌃N T", "table.create"), ("F5", "table.block"),
+    ])
+    func official(keys: String, id: String) { #expect(Keymap().command(for: keys)?.name == id) }
 
     @Test("기능 키", arguments: [(UInt16(0x60), "table.block"), (0x61, "style.dialog"), (0x62, "page.setup"), (0x63, "edit.block")])
     func functionKeys(code: UInt16, id: String) {

@@ -27,15 +27,10 @@ final class FindPane: NSView {
         }
         list.onPick = { [weak self] in self?.show($0) }
         let option = { (title: String, key: WritableKeyPath<FindQuery, Bool>) -> CheckBox in
-            let own = CheckBox(title) { [weak self] in
+            CheckBox(title) { [weak self] in
                 self?.query[keyPath: key] = $0
                 self?.search()
             }
-            if source.findsPlainTextOnly {
-                own.isEnabled = false
-                own.toolTip = Need.notReady
-            }
-            return own
         }
         let options = column([option("대소문자 구별", \.matchesCase), option("온전한 낱말만", \.wholeWord), option("정규식", \.usesPattern)], spacing: 5)
         let previous = ToolButton("이전 찾기", icon: .symbol("chevron.up")) { [weak self] _ in self?.step(-1) }
@@ -67,10 +62,15 @@ final class FindPane: NSView {
         box.input.selectText(nil)
     }
 
-    private func search() {
-        matches = query.text.isEmpty ? [] : source?.find(query) ?? []
+    /// 문서가 바뀌면 찾은 곳의 주소가 어긋나므로 그때도 다시 찾는다.
+    func search() {
+        let before = matches
+        var problem: String?
+        do { matches = query.text.isEmpty ? [] : try source?.find(query) ?? [] } catch { (matches, problem) = ([], error.localizedDescription) }
+        count.stringValue = problem == nil ? query.text.isEmpty ? "" : matches.isEmpty ? "찾는 말이 없습니다" : "\(matches.count)곳" : "정규식이 맞지 않습니다"
+        count.toolTip = problem
+        guard matches != before else { return mark() }
         current = -1
-        count.stringValue = query.text.isEmpty ? "" : matches.isEmpty ? "찾는 말이 없습니다" : "\(matches.count)곳"
         list.show(matches)
     }
 
@@ -80,9 +80,12 @@ final class FindPane: NSView {
         show(current < 0 && by < 0 ? matches.count - 1 : (current + by + matches.count) % matches.count)
     }
 
+    /// 지금 보고 있는 것이 몇 번째인지 적는다.
+    private func mark() { if current >= 0 { count.stringValue = "\(current + 1) / \(matches.count)곳" } }
+
     private func show(_ index: Int) {
         current = index
-        count.stringValue = "\(index + 1) / \(matches.count)곳"
+        mark()
         list.select(index)
         source?.go(to: matches[index].from, matches[index].to)
     }
@@ -114,7 +117,7 @@ final class MatchList: SidebarList {
     override func cell(_ index: Int) -> NSView {
         let match = matches[index]
         let text = NSMutableAttributedString(string: String(match.before.suffix(12)), attributes: [.font: Typeface.body, .foregroundColor: Palette.secondaryText])
-        text.append(NSAttributedString(string: match.match, attributes: [.font: Typeface.strong, .foregroundColor: Palette.text]))
+        text.append(NSAttributedString(string: match.text, attributes: [.font: Typeface.strong, .foregroundColor: Palette.text]))
         text.append(NSAttributedString(string: String(match.after.prefix(40)), attributes: [.font: Typeface.body, .foregroundColor: Palette.secondaryText]))
         let line = Label("", Typeface.body, wraps: true)
         line.attributedStringValue = text

@@ -48,11 +48,15 @@ public final class FontField: NSButton {
     public override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Radius.control, yRadius: Radius.control).fill() }
     public override var focusRingMaskBounds: NSRect { bounds }
 
+    public func choose(_ value: String) {
+        show(value)
+        change(value)
+    }
+
     @objc private func open() {
         let list = FontList(families: families(), selected: value) { [weak self] value in
             self?.popover?.close()
-            self?.show(value)
-            self?.change(value)
+            self?.choose(value)
         }
         let popover = NSPopover()
         popover.behavior = .transient

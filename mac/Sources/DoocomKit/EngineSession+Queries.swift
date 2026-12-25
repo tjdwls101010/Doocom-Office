@@ -2,40 +2,68 @@ import CDoocom
 import CoreGraphics
 import Foundation
 
-/// 문서에게 묻는 것. 엔진이 아직 모르는 물음이면 `nil`이고, 화면은 그 기능을 끈 채 이유를 보인다.
+/// 문서에게 묻는 것. 문서를 바꾸지 않는다.
 extension EngineSession {
-    private func ask<T: Decodable>(_ name: String, _ params: [String: JSONValue] = [:], as type: T.Type = T.self) -> T? {
-        let answer = JSONValue(parsing: takeString(doocom_query(raw, name, JSONValue.object(params).text)) ?? "")
-        return answer["error"] == nil ? answer.decoded(type) : nil
+    private func ask(_ name: String, _ params: JSONValue = [:]) throws -> JSONValue {
+        let answer = JSONValue(parsing: takeString(doocom_query(raw, name, params.text)) ?? "")
+        if let reason = answer["error"]?.string { throw EngineError(reason: reason) }
+        return answer
     }
+
+    private func ask<T: Decodable>(_ name: String, _ params: JSONValue = [:], as type: T.Type = T.self) -> T? { (try? ask(name, params))?.decoded(type) }
 
     public var place: Place? { ask("place") }
     public var context: SelectionContext? { ask("context") }
     public var summary: Summary? { ask("summary") }
-    public var outline: [OutlineEntry]? { ask("outline") }
-    public var styles: [StyleInfo]? { ask("styles") }
+    public var statistics: Statistics? { ask("statistics") }
+    public var outline: [OutlineEntry] { ask("outline") ?? [] }
+    public var styles: [StyleInfo] { ask("styles") ?? [] }
 
     public func paper(ofPage page: Int) -> Paper? { ask("paper", ["page": .number(Double(page))]) }
     public func geometry(ofPage page: Int) -> PageGeometry? { ask("geometry", ["page": .number(Double(page))]) }
 
-    /// 고른 곳의 지금 값. 열쇠는 `command`의 인자와 같다.
-    public func properties(of command: String) -> Properties? {
-        ask("properties", ["command": .string(command)], as: JSONValue.self)?.object.map(Properties.init)
+    /// 고른 곳의 글자·문단 모양과 스타일. 커서가 움직일 때마다 물어도 된다.
+    public var formats: SelectedFormats? {
+        guard let own = try? ask("formats") else { return nil }
+        let mixed = { (key: String) in Set(own[key]?.array?.compactMap(\.string) ?? []) }
+        return SelectedFormats(
+            char: Properties(own["char"] ?? [:], mixed: mixed("char_mixed")), para: Properties(own["para"] ?? [:], mixed: mixed("para_mixed")),
+            style: own["style"]?.string, list: own["list"]?["kind"]?.string
+        )
     }
 
-    public func find(_ params: [String: JSONValue]) -> [Match]? { ask("find", params) }
+    /// 명령의 인자에 고른 곳의 지금 값을 채운 것. 하나로 답할 수 없는 곳이면 까닭을 던진다.
+    public func properties(of command: String) throws -> Properties {
+        let answer = try ask("properties", ["command": .string(command)])
+        return Properties(answer["params"] ?? [:], mixed: Set(answer["mixed"]?.array?.compactMap(\.string) ?? []), details: answer["details"])
+    }
 
-    /// 고른 것을 클립보드에 올릴 꼴로
-    public var clipboard: ClipboardContent? { ask("clipboard") }
+    /// 각주(`footnote`)와 미주(`endnote`)의 `note.format` 인자
+    public func noteProperties(_ kind: String) throws -> Properties { Properties(try ask("notes")[kind] ?? [:]) }
 
-    /// `from`부터 문단 `limit`개. `query`가 있으면 그 말이 든 문단만 준다.
-    public func paragraphs(from: String? = nil, limit: Int? = nil, query: String? = nil) -> [TextParagraph] {
+    /// `query`의 꼴은 `text.replace`의 `find`와 같다. 정규식이 틀렸으면 까닭을 던진다.
+    public func find(_ query: JSONValue) throws -> [Match] { try ask("find", ["find": query]).decoded([Match].self) ?? [] }
+
+    /// 커서 뒤의 첫 것을 고른다. 끝까지 없으면 처음부터 다시 찾는다. 하나도 없으면 거짓이다.
+    public func findNext(_ query: JSONValue) throws -> Bool {
+        var found = false
+        try check(doocom_find_next(raw, query.text, false, &found))
+        return found
+    }
+
+    /// 표의 줄 수와 칸 수
+    public func size(ofTable table: String) -> (rows: Int, columns: Int)? {
+        guard let own = try? ask("object", ["object": .string(table)])["table"], let rows = own["rows"]?.number, let columns = own["columns"]?.number else { return nil }
+        return (Int(rows), Int(columns))
+    }
+
+    /// 고른 것을 클립보드에 올릴 꼴로. 고른 것이 없으면 `nil`이다.
+    public var clipboard: ClipboardContent? { ask("copy") }
+
+    /// 문서의 모든 문단. 표 칸과 글상자 안의 것도 든다.
+    public var paragraphs: [TextParagraph] {
         struct Part: Decodable { let paragraphs: [TextParagraph] }
-        var params: [String: JSONValue] = [:]
-        params["from"] = from.map(JSONValue.string)
-        params["limit"] = limit.map { .number(Double($0)) }
-        params["query"] = query.map(JSONValue.string)
-        return ask("text", params, as: Part.self)?.paragraphs ?? []
+        return ask("text", as: Part.self)?.paragraphs ?? []
     }
 
     /// 두 주소 사이를 덮는 네모들

@@ -72,17 +72,53 @@ extension JSONValue: ExpressibleByStringLiteral, ExpressibleByFloatLiteral, Expr
     public init(dictionaryLiteral elements: (String, JSONValue)...) { self = .object(Dictionary(elements) { $1 }) }
 }
 
-/// 고른 곳의 속성들. 열쇠는 그것을 바꾸는 명령의 인자 이름과 같다. 없는 열쇠는 엔진이 모르는 것이고, `null`은 고른 곳 안에서 값이 섞인 것이다.
-public struct Properties: Equatable, Sendable {
-    public var values: [String: JSONValue]
+// MARK: 안쪽의 값
 
-    public init(_ values: [String: JSONValue] = [:]) { self.values = values }
+extension JSONValue {
+    /// `set.underline.kind`처럼 점으로 이은 길로 안쪽의 값을 본다.
+    public subscript(path path: String) -> JSONValue? {
+        path.split(separator: ".").reduce(Optional(self)) { $0?[String($1)] }
+    }
 
-    public func knows(_ key: String) -> Bool { values[key] != nil }
-    public func isMixed(_ key: String) -> Bool { values[key] == .null }
-    public func bool(_ key: String) -> Bool? { values[key]?.bool }
-    public func number(_ key: String) -> Double? { values[key]?.number }
-    /// 언어마다 다를 수 있는 값이면 한글의 것
-    public func string(_ key: String) -> String? { values[key]?.string ?? values[key]?["hangul"]?.string }
-    public func perLanguage(_ key: String, _ language: String) -> JSONValue? { values[key]?.object.map { $0[language] ?? .null } ?? values[key] }
+    /// 길의 값을 바꾼다. 가는 길에 없거나 묶음이 아닌 것(`"none"`)은 새 묶음이 된다.
+    public mutating func set(_ path: String, _ value: JSONValue) {
+        let parts = path.split(separator: ".", maxSplits: 1).map(String.init)
+        var own = object ?? [:]
+        if parts.count == 1 { own[parts[0]] = value } else {
+            var inner = own[parts[0]] ?? [:]
+            inner.set(parts[1], value)
+            own[parts[0]] = inner
+        }
+        self = .object(own)
+    }
+}
+
+/// 엔진이 답한 지금 값과, 고른 곳에서 서로 달라 답에서 빠진 것의 이름
+public struct Properties: Equatable, Sendable, Decodable {
+    /// 그 명령에 그대로 줄 수 있는 인자
+    public var params: JSONValue
+    /// `size`, `font.hangul`처럼 `set` 안에서의 이름
+    public var mixed: Set<String>
+    /// 인자와 꼴이 다른 지금 값(`cell.border`의 변마다의 선)
+    public var details: JSONValue?
+
+    public init(_ params: JSONValue = [:], mixed: Set<String> = [], details: JSONValue? = nil) { (self.params, self.mixed, self.details) = (params, mixed, details) }
+
+    public subscript(path: String) -> JSONValue? { params[path: path] }
+
+    /// 이 값이나 이 값을 품거나 이 값에 든 것이 섞였는가
+    public func isMixed(_ path: String) -> Bool {
+        let name = path.hasPrefix("set.") ? String(path.dropFirst(4)) : path
+        return mixed.contains { $0 == name || $0.hasPrefix(name + ".") || name.hasPrefix($0 + ".") }
+    }
+}
+
+/// 엔진에 시킬 일 하나
+public struct EngineOperation: Equatable, Sendable {
+    public let command: String
+    public var params: [String: JSONValue]
+
+    public init(_ command: String, _ params: [String: JSONValue]) { (self.command, self.params) = (command, params) }
+
+    var json: JSONValue { ["do": .string(command), "with": .object(params)] }
 }

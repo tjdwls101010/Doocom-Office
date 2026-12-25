@@ -2,14 +2,14 @@ import AppKit
 import DesignSystem
 import DoocomKit
 
-/// 본문 위에서 끌어 바꾸는 것: 표의 칸 경계와 그림의 크기. 자리는 엔진의 `geometry`가 준다.
+/// 본문 위에서 끌어 바꾸는 것: 표의 줄·칸 경계, 고른 개체의 크기와 자리. 자리는 엔진의 `geometry`가 준다.
 @MainActor
 final class CanvasHandles {
     enum Grip: Equatable {
-        case column(table: String, index: Int)
-        case row(table: String, index: Int)
-        /// 그림의 여덟 손잡이. -1, 0, 1은 왼쪽(위)·가운데·오른쪽(아래)이다.
-        case object(at: String, x: Int, y: Int)
+        case border(table: String, axis: String, number: Int)
+        /// 개체의 여덟 손잡이. -1, 0, 1은 왼쪽(위)·가운데·오른쪽(아래)이다.
+        case size(object: String, x: Int, y: Int)
+        case move(object: String)
     }
 
     private struct Drag {
@@ -17,55 +17,52 @@ final class CanvasHandles {
         let page: Int
         /// 끌기 시작할 때의 자리(쪽 위의 포인트)
         let from: CGPoint
+        let given: CGRect
         var rect: CGRect
         var to: CGPoint
     }
 
     private static let reach: CGFloat = 4
-    private var geometry: [Int: PageGeometry] = [:]
+    private var known: [Int: PageGeometry] = [:]
     private var drag: Drag?
-    /// 엔진 대신 자리를 주는 것. 시험이 바꾼다.
-    var source: ((Int) -> PageGeometry?)?
-    /// 고른 그림의 주소. 손잡이는 이것에만 보인다.
+    /// 고른 개체의 주소. 손잡이는 이것에만 보인다.
     var selected: String?
 
     var isDragging: Bool { drag != nil }
-    func forget() { geometry = [:] }
+    func forget() { known = [:] }
 
-    private func geometry(_ page: Int, _ view: PageView) -> PageGeometry {
-        if let own = geometry[page] { return own }
-        let own = (source.map { $0(page) } ?? view.session.geometry(ofPage: page)) ?? PageGeometry()
-        geometry[page] = own
+    func geometry(_ page: Int, _ view: PageView) -> PageGeometry {
+        if let own = known[page] { return own }
+        let own = view.session.geometry(ofPage: page) ?? PageGeometry()
+        known[page] = own
         return own
     }
 
     // MARK: 잡기
 
-    func grip(at point: CGPoint, in view: PageView) -> (grip: Grip, page: Int, rect: CGRect)? {
+    private func grip(at point: CGPoint, in view: PageView) -> (grip: Grip, page: Int, rect: CGRect)? {
         let (page, own) = view.pagePoint(point)
         let near = Self.reach / view.zoom
         let here = geometry(page, view)
-        for object in here.objects where object.at == selected {
+        if let object = here.objects.first(where: { $0.object == selected }) {
             for (x, y) in Self.corners where hypot(own.x - Self.knob(object.rect, x, y).x, own.y - Self.knob(object.rect, x, y).y) <= near * 2 {
-                return (.object(at: object.at, x: x, y: y), page, object.rect)
+                return (.size(object: object.object, x: x, y: y), page, object.rect)
             }
+            if object.rect.contains(own) { return (.move(object: object.object), page, object.rect) }
         }
-        for table in here.tables {
-            guard let left = table.columns.first, let right = table.columns.last, let top = table.rows.first, let bottom = table.rows.last else { continue }
-            let rect = CGRect(x: left, y: top, width: right - left, height: bottom - top)
-            guard rect.insetBy(dx: -near, dy: -near).contains(own) else { continue }
-            // 왼쪽 끝과 위쪽 끝은 표의 자리라 끌어도 칸의 크기가 바뀌지 않는다.
-            if let index = table.columns.indices.dropFirst().first(where: { abs(table.columns[$0] - own.x) <= near }) { return (.column(table: table.at, index: index), page, rect) }
-            if let index = table.rows.indices.dropFirst().first(where: { abs(table.rows[$0] - own.y) <= near }) { return (.row(table: table.at, index: index), page, rect) }
+        // 표 안의 표가 뒤에 온다. 0번 경계는 표의 자리라 끌어도 칸의 크기가 바뀌지 않는다.
+        for table in here.tables.reversed() where table.rect.insetBy(dx: -near, dy: -near).contains(own) {
+            if let border = table.columns.first(where: { $0.number > 0 && abs($0.at - own.x) <= near }) { return (.border(table: table.table, axis: "column", number: border.number), page, table.rect) }
+            if let border = table.rows.first(where: { $0.number > 0 && abs($0.at - own.y) <= near }) { return (.border(table: table.table, axis: "row", number: border.number), page, table.rect) }
         }
         return nil
     }
 
     func cursor(at point: CGPoint, in view: PageView) -> NSCursor? {
         switch grip(at: point, in: view)?.grip {
-        case .column: .resizeLeftRight
-        case .row: .resizeUpDown
-        case .object(_, let x, let y): x == 0 ? .resizeUpDown : y == 0 ? .resizeLeftRight : .crosshair
+        case .border(_, let axis, _): axis == "column" ? .resizeLeftRight : .resizeUpDown
+        case .size(_, let x, let y): x == 0 ? .resizeUpDown : y == 0 ? .resizeLeftRight : .crosshair
+        case .move: .openHand
         case nil: nil
         }
     }
@@ -73,7 +70,7 @@ final class CanvasHandles {
     func begin(at point: CGPoint, in view: PageView) -> Bool {
         guard let (grip, page, rect) = grip(at: point, in: view) else { return false }
         let own = view.pagePoint(point).point
-        drag = Drag(grip: grip, page: page, from: own, rect: rect, to: own)
+        drag = Drag(grip: grip, page: page, from: own, given: rect, rect: rect, to: own)
         return true
     }
 
@@ -81,33 +78,34 @@ final class CanvasHandles {
         guard var drag else { return }
         let origin = view.pageFrames[drag.page].origin
         drag.to = CGPoint(x: (point.x - origin.x) / view.zoom, y: (point.y - origin.y) / view.zoom)
-        if case .object(let at, let x, let y) = drag.grip, let object = geometry(drag.page, view).objects.first(where: { $0.at == at }) {
-            drag.rect = Self.resized(object.rect, x, y, by: CGSize(width: drag.to.x - drag.from.x, height: drag.to.y - drag.from.y), isProportional: isProportional)
+        let moved = CGSize(width: drag.to.x - drag.from.x, height: drag.to.y - drag.from.y)
+        switch drag.grip {
+        case .size(_, let x, let y): drag.rect = Self.resized(drag.given, x, y, by: moved, isProportional: isProportional)
+        case .move: drag.rect = drag.given.offsetBy(dx: moved.width, dy: moved.height)
+        case .border: break
         }
         self.drag = drag
         view.setNeedsDisplay(view.visibleRect)
     }
 
-    /// 손을 놓으면 바꿀 명령을 준다. 거의 움직이지 않았으면 아무것도 하지 않는다.
-    func end(in view: PageView) -> EngineCall? {
+    /// 손을 놓으면 바꿀 명령을 준다. 거의 움직이지 않았으면 아무것도 하지 않는다. 옮길 수 없으면 까닭을 던진다.
+    func end(in view: PageView) throws -> EngineCall? {
         guard let drag else { return nil }
         self.drag = nil
         view.setNeedsDisplay(view.visibleRect)
         let moved = CGSize(width: drag.to.x - drag.from.x, height: drag.to.y - drag.from.y)
         guard abs(moved.width) + abs(moved.height) > 1 else { return nil }
-        let millimeters = { (points: CGFloat) in JSONValue.number((Double(points) / 72 * 25.4 * 100).rounded() / 100) }
         switch drag.grip {
-        case .column(let table, let index):
-            return EngineCall(.tableMoveBorder, on: .document, with: ["at": .string(table), "what": "column", "index": .number(Double(index)), "by_mm": millimeters(moved.width)])
-        case .row(let table, let index):
-            return EngineCall(.tableMoveBorder, on: .document, with: ["at": .string(table), "what": "row", "index": .number(Double(index)), "by_mm": millimeters(moved.height)])
-        case .object(let at, _, _):
-            let size = drag.rect.size
-            return EngineCall(.objectResize, on: .document, with: ["at": .string(at), "width_mm": millimeters(size.width), "height_mm": millimeters(size.height)])
+        case .border(let table, let axis, let number):
+            return EngineCall(.tableMoveBorder, with: ["table": .string(table), "axis": .string(axis), "border": .number(Double(number)), "by": .points(axis == "column" ? moved.width : moved.height)])
+        case .size(let object, _, _): return EngineCall(.objectResize, with: ["object": .string(object), "width": .points(drag.rect.width), "height": .points(drag.rect.height)])
+        case .move:
+            guard let call = ObjectMove.move(view.session, by: moved) else { throw EngineError(reason: ObjectMove.anchored) }
+            return call
         }
     }
 
-    // MARK: 그림의 손잡이
+    // MARK: 크기 손잡이
 
     private static let corners = [(-1, -1), (1, -1), (-1, 1), (1, 1), (0, -1), (0, 1), (-1, 0), (1, 0)]
 
@@ -130,7 +128,7 @@ final class CanvasHandles {
     func draw(in view: PageView) {
         Palette.accent.setStroke()
         for page in view.visiblePages {
-            for object in geometry(page, view).objects where object.at == selected {
+            for object in geometry(page, view).objects where object.object == selected {
                 let rect = drag?.page == page ? drag?.rect ?? object.rect : object.rect
                 let frame = view.viewRect(PagePlace(page: page, rect: rect))
                 let outline = NSBezierPath(rect: frame)
@@ -146,17 +144,44 @@ final class CanvasHandles {
                 }
             }
         }
-        guard let drag else { return }
+        guard let drag, case .border(_, let axis, _) = drag.grip else { return }
         // 끄는 동안의 안내선
         let guide = NSBezierPath()
         let rect = view.viewRect(PagePlace(page: drag.page, rect: drag.rect))
         let to = view.viewRect(PagePlace(page: drag.page, rect: CGRect(origin: drag.to, size: .zero))).origin
-        switch drag.grip {
-        case .column: guide.move(to: NSPoint(x: to.x, y: rect.minY)); guide.line(to: NSPoint(x: to.x, y: rect.maxY))
-        case .row: guide.move(to: NSPoint(x: rect.minX, y: to.y)); guide.line(to: NSPoint(x: rect.maxX, y: to.y))
-        case .object: return
-        }
+        if axis == "column" { guide.move(to: NSPoint(x: to.x, y: rect.minY)); guide.line(to: NSPoint(x: to.x, y: rect.maxY)) } else { guide.move(to: NSPoint(x: rect.minX, y: to.y)); guide.line(to: NSPoint(x: rect.maxX, y: to.y)) }
         guide.lineWidth = 1.5
         guide.stroke()
+    }
+}
+
+extension PageGeometry.Table {
+    var rect: CGRect {
+        guard let left = columns.first, let right = columns.last, let top = rows.first, let bottom = rows.last else { return .zero }
+        return CGRect(x: left.at, y: top.at, width: right.at - left.at, height: bottom.at - top.at)
+    }
+
+    func contains(_ point: CGPoint) -> Bool { rect.contains(point) }
+}
+
+/// 고른 개체의 자리와 크기를 조금 바꾸는 명령. 끌 때와 화살표가 함께 쓴다.
+@MainActor
+enum ObjectMove {
+    static let anchored = "글자처럼 취급하는 개체는 글과 함께 움직입니다. 개체 속성의 배치에서 바꿀 수 있습니다"
+
+    /// 글자처럼 취급하는 개체면 `nil`이다.
+    static func move(_ session: EngineSession, by delta: CGSize) -> EngineCall? {
+        guard let now = try? session.properties(of: EngineName.objectFormat.rawValue), now["set.as_character"] == false else { return nil }
+        // 오른쪽이나 아래에 맞춘 개체의 거리는 그쪽 끝에서 안으로 잰 것이다.
+        func offset(_ axis: String, _ by: CGFloat) -> JSONValue {
+            let inward: CGFloat = now["set.\(axis).align"] == "end" ? -1 : 1
+            return ["offset": .points((now["set.\(axis).offset"]?.length(in: .point) ?? 0) + by * inward)]
+        }
+        return EngineCall(.objectFormat, with: ["set": ["horizontal": offset("horizontal", delta.width), "vertical": offset("vertical", delta.height)]])
+    }
+
+    static func resize(_ session: EngineSession, by delta: CGSize) -> EngineCall? {
+        guard let now = try? session.properties(of: EngineName.objectResize.rawValue), let width = now["width"]?.length(in: .point), let height = now["height"]?.length(in: .point) else { return nil }
+        return EngineCall(.objectResize, with: ["width": .points(max(4, width + delta.width)), "height": .points(max(4, height + delta.height))])
     }
 }

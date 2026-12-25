@@ -5,13 +5,12 @@ import DoocomKit
 /// 사이드바가 문서에게 묻고 시키는 것
 @MainActor
 protocol SidebarSource: AnyObject {
-    var outline: [OutlineEntry]? { get }
+    var outline: [OutlineEntry] { get }
     var pageCount: Int { get }
     func pageSize(_ page: Int) -> CGSize
     func drawPage(_ page: Int, in context: CGContext)
-    func find(_ query: FindQuery) -> [Match]
-    /// 찾는 조건 가운데 엔진이 아직 모르는 것이 있으면 참이다.
-    var findsPlainTextOnly: Bool { get }
+    /// 정규식이 틀렸으면 까닭을 던진다.
+    func find(_ query: FindQuery) throws -> [Match]
     func go(toPage page: Int)
     func go(to address: String, _ end: String)
 }
@@ -21,6 +20,9 @@ struct FindQuery: Equatable {
     var matchesCase = false
     var wholeWord = false
     var usesPattern = false
+
+    /// `text.replace`의 `find`와 같은 꼴
+    var json: JSONValue { ["text": .string(text), "match_case": .bool(matchesCase), "whole_word": .bool(wholeWord), "regex": .bool(usesPattern)] }
 }
 
 /// 왼쪽의 개요·쪽·찾기
@@ -76,13 +78,13 @@ final class SidebarView: Surface {
         switch pane {
         case .outline: outline.reload()
         case .pages: pages.reload()
-        case .find: break
+        case .find: find.search()
         }
     }
 
     func update(_ state: DocumentState) {
         if pane == .pages { pages.show(current: state.engine.page - 1) }
-        if pane == .outline { outline.show(at: state.place.from, page: state.engine.page) }
+        if pane == .outline { outline.show(at: state.place.from) }
     }
 }
 
@@ -104,6 +106,7 @@ class SidebarList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         let scroll = NSScrollView()
         (scroll.documentView, scroll.hasVerticalScroller, scroll.drawsBackground, scroll.autohidesScrollers) = (table, true, false, true)
         scroll.pin(to: self)
+        note.isHidden = true
         note.translatesAutoresizingMaskIntoConstraints = false
         addSubview(note)
         NSLayoutConstraint.activate([
@@ -117,7 +120,11 @@ class SidebarList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
     /// 보여 줄 것이 없는 까닭
-    func explain(_ text: String?) { note.stringValue = text ?? ""; note.isHidden = text == nil }
+    func explain(_ text: String?) {
+        note.stringValue = text ?? ""
+        note.isHidden = text == nil
+        table.enclosingScrollView?.isHidden = text != nil
+    }
 
     var count: Int { 0 }
     func cell(_ index: Int) -> NSView { NSView() }
@@ -152,16 +159,19 @@ final class OutlinePane: SidebarList {
     }
 
     func reload() {
-        let known = source?.outline
+        let known = source?.outline ?? []
         guard known != entries || entries.isEmpty else { return }
-        entries = known ?? []
+        entries = known
         table.reloadData()
-        explain(known == nil ? "개요 보기는 아직 준비 중입니다." : entries.isEmpty ? "개요가 없습니다. 제목에 “개요 1” 같은 스타일을 주면 여기에 모입니다." : nil)
+        explain(entries.isEmpty ? "개요가 없습니다. 제목에 “개요 1” 같은 스타일을 주면 여기에 모입니다." : nil)
     }
 
     /// 커서가 든 제목을 고른 것으로 보인다.
-    func show(at address: String, page: Int) {
-        guard let index = entries.lastIndex(where: { $0.at == address || $0.page <= page }) else { return }
+    func show(at address: String) {
+        // 주소의 수들을 앞에서부터 견주면 문서에 나오는 차례다.
+        func place(_ address: String) -> [Int] { address.split { !$0.isNumber }.compactMap { Int($0) } }
+        let here = place(address)
+        guard let index = entries.lastIndex(where: { !here.lexicographicallyPrecedes(place($0.at)) }) else { return table.deselectAll(nil) }
         if table.selectedRow != index { table.selectRowIndexes([index], byExtendingSelection: false) }
     }
 
@@ -169,10 +179,11 @@ final class OutlinePane: SidebarList {
 
     override func cell(_ index: Int) -> NSView {
         let entry = entries[index]
-        let text = Label(entry.text, entry.level == 1 ? .systemFont(ofSize: 12, weight: .medium) : Typeface.body, entry.level == 1 ? Palette.text : Palette.secondaryText)
+        let title = [entry.label, entry.text].compactMap { $0 }.joined(separator: " ")
+        let text = Label(title, entry.level == 1 ? .systemFont(ofSize: 12, weight: .medium) : Typeface.body, entry.level == 1 ? Palette.text : Palette.secondaryText)
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        text.toolTip = entry.text
-        let line = row([text, spacer(), Label("\(entry.page)", Typeface.digits, Palette.secondaryText)])
+        text.toolTip = title
+        let line = row([text, spacer(), Label(entry.page.map { "\($0)" } ?? "", Typeface.digits, Palette.secondaryText)])
         line.edgeInsets = NSEdgeInsets(top: 0, left: 18 + CGFloat(min(entry.level, 6) - 1) * 14, bottom: 0, right: 18)
         return line
     }

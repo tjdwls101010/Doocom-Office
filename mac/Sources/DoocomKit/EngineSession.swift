@@ -5,6 +5,7 @@ import Foundation
 /// 엔진이 말한 실패의 이유. 그대로 사용자에게 보여 줄 수 있는 문장이다.
 public struct EngineError: LocalizedError {
     public let reason: String
+    public init(reason: String) { self.reason = reason }
     public var errorDescription: String? { reason }
 }
 
@@ -59,9 +60,6 @@ public enum Motion {
 public final class EngineSession {
     let raw: OpaquePointer
 
-    /// 성진: 엔진에 새 문서를 만드는 입구가 없다. 생기면 ffi에 `doocom_new`를 더하고 이것을 지운다(REQUIRES.md).
-    public static let canCreate = false
-
     /// 암호가 없거나 틀렸으면 `PasswordNeeded`를 던진다.
     public init(opening url: URL, password: String? = nil) throws {
         var error: UnsafeMutablePointer<CChar>?
@@ -71,6 +69,13 @@ public final class EngineSession {
             if needsPassword { throw PasswordNeeded(reason: reason) }
             throw EngineError(reason: reason)
         }
+        self.raw = raw
+    }
+
+    /// 빈 문서. `format`(`hwpx`, `hwp`)은 처음 저장할 때의 형식이다.
+    public init(newDocument format: String) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        guard let raw = doocom_new(format, &error) else { throw EngineError(reason: takeString(error) ?? "새 문서를 만들지 못했다") }
         self.raw = raw
     }
 
@@ -112,13 +117,16 @@ public final class EngineSession {
     @discardableResult
     public func redo() -> Bool { doocom_redo(raw) }
 
-    /// 등록된 명령을 실행하고 결과를 준다.
+    /// 명령들을 되돌리기 한 번으로 실행하고 결과를 준다. 하나라도 실패하면 아무것도 바뀌지 않는다.
     @discardableResult
-    public func run(_ command: String, _ params: [String: JSONValue]) throws -> JSONValue {
-        let answer = JSONValue(parsing: takeString(doocom_command(raw, command, JSONValue.object(params).text)) ?? "")
+    public func run(_ operations: [EngineOperation]) throws -> JSONValue {
+        let answer = JSONValue(parsing: takeString(doocom_run(raw, JSONValue.array(operations.map(\.json)).text)) ?? "")
         if let reason = answer["error"]?.string { throw EngineError(reason: reason) }
         return answer
     }
+
+    /// 고른 글 없이 글자 모양을 바꾼다. 커서를 옮기기 전에 이어서 치는 글이 이 모양을 갖는다.
+    public func setTypingFormat(_ set: JSONValue) throws { try check(doocom_set_typing_format(raw, set.text)) }
 
     // MARK: 커서와 선택
 
@@ -129,6 +137,19 @@ public final class EngineSession {
     public func move(toPage page: Int, point: CGPoint, extending: Bool) {
         doocom_move_to_point(raw, UInt(page), point.x, point.y, extending)
     }
+
+    /// 누른 자리의 그림이나 도형을 고른다. 없으면 거짓이고 아무것도 바뀌지 않는다.
+    public func selectObject(onPage page: Int, at point: CGPoint) -> Bool { doocom_select_object_at(raw, UInt(page), point.x, point.y) }
+
+    /// 셀 블록을 잡는다. 이미 잡았으면 표 전체로 넓힌다(F5). 표 안이 아니면 거짓이다.
+    @discardableResult
+    public func selectBlock() -> Bool { doocom_select_block(raw) }
+
+    /// 셀 블록을 옆 칸으로 옮기거나(`extending`) 늘린다. 셀 블록이 없으면 거짓이다.
+    public func moveCells(_ motion: Motion, extending: Bool) -> Bool { doocom_move_cells(raw, motion.raw, extending) }
+
+    /// `r1c1:r2c3` 꼴의 칸들을 고른다. 적지 않으면 표 전체다.
+    public func selectCells(_ cells: String?, of table: String) throws { try check(doocom_select_cells(raw, table, cells)) }
 
     public func selectAll() {
         doocom_select_all(raw)
@@ -191,10 +212,19 @@ public final class EngineSession {
         case wouldLose(String)
     }
 
-    /// 연 파일에, 또는 `url`에 저장한다. `url`에 저장하면 이후로는 그 파일을 편집한다.
+    /// 연 파일에, 또는 `url`에 저장한다. `url`에 저장하면 이후로는 그 파일을 편집하고, 확장자가 형식을 정한다.
     public func save(to url: URL? = nil, allowingLoss: Bool = false) throws -> SaveResult {
         var raw: UnsafeMutablePointer<CChar>?
-        let result = doocom_save(self.raw, url?.path, allowingLoss, &raw)
+        return try saved(doocom_save(self.raw, url?.path, allowingLoss, &raw), raw)
+    }
+
+    /// 글만 텍스트나 Markdown으로 내보낸다. 담지 못하는 것이 있으면 먼저 `.wouldLose`로 말한다.
+    public func exportText(to url: URL, markdown: Bool, allowingLoss: Bool = false) throws -> SaveResult {
+        var raw: UnsafeMutablePointer<CChar>?
+        return try saved(doocom_export_text(self.raw, url.path, markdown, allowingLoss, &raw), raw)
+    }
+
+    private func saved(_ result: DoocomSaved, _ raw: UnsafeMutablePointer<CChar>?) throws -> SaveResult {
         let reason = takeString(raw) ?? ""
         switch result {
         case DoocomSaved_Saved: return .saved

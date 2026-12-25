@@ -196,21 +196,26 @@ impl Pages {
                 if at(line.end) < range.start || at(line.line.start) >= range.end {
                     continue;
                 }
-                let start = if range.start > at(line.line.start) {
-                    range.start.offset
+                // 범위의 끝이 이 줄에 놓인 표나 글상자의 안이면, 그 컨트롤의 글자는 고른 것이 아니다.
+                let mut offsets = line.line.start..=line.end;
+                let start = if range.start.path == line.path {
+                    range.start.offset.max(line.line.start)
                 } else {
-                    line.line.start
+                    offsets.clone().find(|&own| at(own) >= range.start).unwrap_or(line.end)
                 };
-                let end = if range.end < at(line.end) {
-                    range.end.offset
+                let end = if range.end.path == line.path {
+                    range.end.offset.min(line.end)
                 } else {
-                    line.end
+                    offsets.rfind(|&own| at(own) <= range.end).unwrap_or(line.line.start)
                 };
+                if start > end {
+                    continue;
+                }
                 let boundaries = content.boundaries(line, None);
                 let (left, right) = (boundaries[start - line.line.start], boundaries[end - line.line.start]);
                 let height = f64::from(line.line.height.0);
                 // 문단 끝까지 고르고 다음 문단으로 이어지면 끝 표시도 고른 것이다.
-                let mark = if line.last && range.end.path > line.path {
+                let mark = if line.last && range.end.path > line.path && range.end > at(line.end) {
                     height * 0.25
                 } else {
                     0.0

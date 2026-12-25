@@ -5,7 +5,8 @@ import DoocomKit
 /// 탭 한 장의 칸들
 @MainActor
 final class FormView: NSView {
-    private let scope: FormScope
+    private let model: FormModel
+    private let tab: DialogSpec.Tab
     private let fonts: FontCatalog
     /// 언어마다 다를 수 있는 칸이 보여 줄 언어
     private var language = "all"
@@ -15,8 +16,7 @@ final class FormView: NSView {
     private(set) var stops: [NSView] = []
 
     init(_ tab: DialogSpec.Tab, model: FormModel, fonts: FontCatalog, width: CGFloat) {
-        scope = model.scope(tab.command)
-        self.fonts = fonts
+        (self.model, self.tab, self.fonts) = (model, tab, fonts)
         super.init(frame: .zero)
         let stack = column([], spacing: Space.large)
         for section in tab.sections {
@@ -36,6 +36,10 @@ final class FormView: NSView {
     private func make(_ section: DialogSpec.Section, width: CGFloat) -> NSView {
         let stack = column([], spacing: Space.small)
         if let title = section.title {
+            // 같은 이름의 칸(여백의 위와 정렬의 위)이 어느 절의 것인지 화면을 읽어 줄 때도 알 수 있게 한다.
+            stack.setAccessibilityElement(true)
+            stack.setAccessibilityRole(.group)
+            stack.setAccessibilityLabel(title)
             let head = row([Label(title, Typeface.strong), rule()], spacing: Space.small)
             stack.addArrangedSubview(head)
             head.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -81,75 +85,79 @@ final class FormView: NSView {
         return holder
     }
 
-    private static func isChecks(_ fields: [Field]) -> Bool { fields.contains { if case .check = $0.kind { true } else { false } } }
+    private static func isChecks(_ fields: [Field]) -> Bool { fields.contains(where: isCheck) }
 
-    /// 이름 없이 한 줄을 다 쓰는 칸
-    private static func isWide(_ field: Field) -> Bool {
+    /// 이름이 체크 상자 뒤에 붙는 칸
+    private static func isCheck(_ field: Field) -> Bool {
         switch field.kind {
-        case .note, .custom, .check: true
+        case .check, .presence: true
         default: false
         }
     }
 
+    /// 이름 없이 한 줄을 다 쓰는 칸
+    private static func isWide(_ field: Field) -> Bool {
+        switch field.kind {
+        case .note, .custom: true
+        default: isCheck(field)
+        }
+    }
+
     private static func labelWidth(_ field: Field) -> CGFloat {
-        if case .check = field.kind { return 0 }
-        guard !field.label.isEmpty else { return 0 }
+        guard !isCheck(field), !field.label.isEmpty else { return 0 }
         return (field.label as NSString).size(withAttributes: [.font: Typeface.body]).width.rounded(.up) + 2
     }
 
     // MARK: 칸
 
     private func make(_ field: Field, width: CGFloat) -> NSView {
-        let key = field.key
+        let scope = model.scope(field.source ?? tab.source)
+        let path = field.path
         let set = { [weak self] (value: JSONValue) in
-            guard let self else { return }
-            if field.isPerLanguage { self.scope.set(key, value, language: self.language) } else { self.scope.set(key, value) }
+            if field.isPerLanguage, let self { scope.set(path, value, language: self.language) } else { scope.set(path, value) }
         }
-        let value = { [weak self] () -> JSONValue? in
-            guard let self else { return nil }
-            return field.isPerLanguage ? self.scope.value(key, language: self.language) : self.scope.values.values[key]
+        let value = { [weak self] () -> JSONValue? in field.isPerLanguage ? scope.value(path, language: self?.language ?? "all") : scope[path] }
+        /// 값이 바뀔 때마다 칸을 고친다. 켜고 끄는 것까지 함께 한다.
+        func follow<V: NSView>(_ view: V, stops: [NSView]? = nil, _ show: @escaping (V, Bool) -> Void) -> V {
+            model.watch { [weak view] in view.map { show($0, field.enabled?(scope) ?? true) } }
+            self.stops += stops ?? [view]
+            return view
         }
-        func follow(_ update: @escaping (Bool) -> Void) {
-            scope.model.watch { [scope] in update(field.enabled?(scope) ?? true) }
+        func numberField(_ unit: MeasureUnit, _ range: ClosedRange<Double>, _ step: Double, read: @escaping (JSONValue) -> Double?, write: @escaping (Double) -> JSONValue) -> NSView {
+            let own = NumberField(field.label, unit: unit, range: range, step: step, width: field.width ?? 92) { set(write($0)) }
+            own.em = model.state.em
+            return follow(own, stops: [own.input]) { $0.show(value().flatMap(read)); $0.isEnabled = $1 }
         }
+        /// 고를 것들의 값은 글이 아닐 수도 있어 차례로 가리킨다.
+        func index(_ values: [JSONValue]) -> String? { value().flatMap { own in values.firstIndex(of: own).map(String.init) } }
         switch field.kind {
-        case .number(let unit, let range, let step):
-            let own = NumberField(field.label, unit: unit, range: range, step: step, width: field.width ?? 92) { set(.number($0)) }
-            own.em = scope.model.state.em
-            follow { own.show(value()?.number); own.isEnabled = $0 }
-            stops.append(own.input)
-            return own
+        case .length(let unit, let range, let step): return numberField(unit, range, step, read: { $0.length(in: unit) }, write: { .length($0, unit) })
+        case .number(let unit, let range, let step): return numberField(unit, range, step, read: \.number, write: { .number($0) })
+        case .optionalNumber(let range): return numberField(.count, range, 1, read: { $0.number ?? ($0 == "none" ? 0 : nil) }, write: { $0 == 0 ? "none" : .number($0) })
         case .choice(let options):
-            let own = ChoiceField(field.label, options, width: field.width) { set(.string($0)) }
-            follow { own.show(value()?.string); own.isEnabled = $0 }
-            stops.append(own)
-            return own
+            let own = ChoiceField(field.label, options.enumerated().map { .init("\($0.offset)", $0.element.title) }, width: field.width) { Int($0).map { set(options[$0].value) } }
+            return follow(own) { $0.show(index(options.map(\.value))); $0.isEnabled = $1 }
         case .icons(let options):
-            let own = IconPicker(field.label, options) { set(.string($0)) }
-            follow { own.show(value()?.string); own.isEnabled = $0 }
-            stops += own.subviews
-            return own
-        case .check:
-            let own = CheckBox(field.label) { set(.bool($0)) }
-            follow { own.show(value() == .null ? nil : value()?.bool ?? false); own.isEnabled = $0 }
-            stops.append(own)
-            return own
-        case .color(let allowsNone):
-            let own = ColorField(field.label, allowsNone: allowsNone) { set(.string($0)) }
-            follow { own.show(value()?.string); own.isEnabled = $0 }
-            stops.append(own)
-            return own
+            let own = IconPicker(field.label, options.enumerated().map { .init("\($0.offset)", $0.element.title, $0.element.icon) }) { Int($0).map { set(options[$0].value) } }
+            return follow(own, stops: own.subviews) { $0.show(index(options.map(\.value))); $0.isEnabled = $1 }
+        case .check: return follow(CheckBox(field.label) { set(.bool($0)) }) { $0.show(scope.properties.isMixed(path) ? nil : value()?.bool ?? false); $0.isEnabled = $1 }
+        case .presence(let on):
+            return follow(CheckBox(field.label) { set($0 ? on : "none") }) { $0.show(scope.properties.isMixed(path) ? nil : scope.isOn(path)); $0.isEnabled = $1 }
+        case .line:
+            let own = ChoiceField(field.label, ([("none", "없음")] + Dialogs.lineKinds).map { .init($0.0, $0.1) }) { $0 == "none" ? scope.set(path, "none") : scope.set(path + ".kind", .string($0)) }
+            return follow(own) { $0.show(scope[path] == "none" ? "none" : scope[path + ".kind"]?.string); $0.isEnabled = $1 }
+        case .color(let allowsNone): return follow(ColorField(field.label, allowsNone: allowsNone) { set(.string($0)) }) { $0.show(value()?.string); $0.isEnabled = $1 }
         case .font(let empty):
-            let own = FontField(field.label, width: field.width ?? 200, emptyText: empty, families: { [fonts, scope] in fonts.families(usedIn: scope.model.state) }) { set(.string($0)) }
+            let own = FontField(field.label, width: field.width ?? 200, emptyText: empty, families: { [fonts, model] in fonts.families(usedIn: model.state) }) { set(.string($0)) }
             own.takesFocus = true
-            follow { own.show(value()?.string); own.isEnabled = $0 }
-            stops.append(own)
-            return own
+            return follow(own) { $0.show(value()?.string); $0.isEnabled = $1 }
         case .text(let placeholder):
             let own = TextBox(field.label, placeholder: placeholder, width: field.width ?? width - labelColumn - Space.small) { set(.string($0)) }
-            follow { if own.input.currentEditor() == nil { own.text = value()?.string ?? "" }; own.isEnabled = $0 }
-            stops.append(own.input)
-            return own
+            return follow(own, stops: [own.input]) {
+                let text = value()?.string.map { $0 == "none" ? "" : $0 } ?? ""
+                if $0.text != text { $0.text = text }
+                $0.isEnabled = $1
+            }
         case .secret:
             let own = TextBox(field.label, isSecret: true, width: field.width ?? width - labelColumn - Space.small) { set(.string($0)) }
             stops.append(own.input)
@@ -158,8 +166,7 @@ final class FormView: NSView {
             let own = Label("", Typeface.body)
             own.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             own.isSelectable = true
-            follow { [scope] _ in own.stringValue = text(scope.model) }
-            return own
+            return follow(own, stops: []) { [model] own, _ in own.stringValue = text(model) }
         case .note(let text):
             let own = Label(text, Typeface.label, Palette.secondaryText, wraps: true)
             own.preferredMaxLayoutWidth = width
@@ -167,7 +174,7 @@ final class FormView: NSView {
         case .language:
             let own = ChoiceField(field.label, FormScope.languages.map { .init($0.key, $0.name) }) { [weak self] in
                 self?.language = $0
-                self?.scope.model.notify()
+                self?.model.notify()
             }
             own.show(language)
             stops.append(own)

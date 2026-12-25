@@ -26,7 +26,7 @@ final class FontCatalog {
     /// 문서에 쓰인 것부터
     func families(usedIn state: DocumentState) -> [FontList.Family] {
         var used: [String] = []
-        for name in [state.char?.string("font")] + (state.styles ?? []).map({ $0.font }) {
+        for name in [state.char.hangul("font")?.string] + state.styles.map(\.font) {
             if let name, !used.contains(name) { used.append(name) }
         }
         return used.map { FontList.Family($0, isInstalled: installed.contains($0)) } + installed.filter { !used.contains($0) }.map { FontList.Family($0) }

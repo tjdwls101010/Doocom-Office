@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 
     /// 빈 문서 대신 첫 화면을 띄운다.
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        act(.newDocument)
+        act(.start)
         return false
     }
 
@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     func act(_ action: ScreenAction) {
         switch action {
         case .about: showAbout()
-        case .newDocument: showStart()
+        case .start: showStart()
         case .settings: show("설정") { [preferences] in SettingsView(preferences: preferences) }
         case .shortcutHelp:
             // 단축키를 바꾼 뒤 열면 바뀐 것이 보이도록 매번 새로 만든다.
@@ -79,7 +79,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             let recents = NSDocumentController.shared.recentDocumentURLs.map { url in
                 StartView.Recent(url: url, modified: try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
             }
-            let view = StartView(recents: recents, reason: EngineSession.canCreate ? nil : "새 문서 만들기는 아직 준비 중입니다. 지금은 있는 문서를 열어 고칠 수 있습니다.")
+            let view = StartView(recents: recents)
+            view.onNew = { [weak self] template in
+                self?.panels[title]?.close()
+                (NSDocumentController.shared as? DocumentController)?.make(template)
+            }
             view.onOpen = { [weak self] in
                 self?.panels[title]?.close()
                 NSDocumentController.shared.openDocument(nil)
@@ -117,6 +121,6 @@ extension AppDelegate: NSMenuItemValidation {
     /// 문서가 있어야 하는 기능은 끈다.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let own = menuItem.representedObject as? MenuCommand, case .screen(let action) = CommandTable[own.id].action else { return false }
-        return [.newDocument, .settings, .about, .shortcutHelp, .website].contains(action)
+        return [.start, .settings, .about, .shortcutHelp, .website].contains(action)
     }
 }

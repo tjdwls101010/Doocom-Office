@@ -18,11 +18,11 @@ struct ShortcutRecognizer {
 
     init(keymap: Keymap) { self.keymap = keymap }
 
-    mutating func feed(_ event: NSEvent, inCellBlock: Bool) -> Answer {
+    /// `scopes`는 지금 듣는 것들이고 앞의 것이 이긴다.
+    mutating func feed(_ event: NSEvent, in scopes: [ShortcutScope]) -> Answer {
         let stroke = KeyStroke(event)
         guard let first = pending.first else {
-            if inCellBlock, let command = keymap.command(for: Shortcut(strokes: [stroke], inCells: true)) { return .command(command) }
-            if let command = keymap.command(for: Shortcut(strokes: [stroke])) { return .command(command) }
+            if let command = scopes.lazy.compactMap({ [keymap] in keymap.command(for: Shortcut(strokes: [stroke], scope: $0)) }).first { return .command(command) }
             guard keymap.continues([stroke]) else { return .pass }
             pending = [stroke]
             return .waiting(stroke.text)

@@ -1,5 +1,7 @@
 import AppKit
+import DesignSystem
 import DoocomKit
+import UniformTypeIdentifiers
 
 /// 연 한글 문서 하나
 ///
@@ -8,6 +10,16 @@ import DoocomKit
 @MainActor
 final class HancomDocument: NSDocument {
     private(set) var session: EngineSession?
+    /// 저장 창에서 고른 형식(확장자)
+    private(set) var savingFormat = "hwpx"
+
+    /// 빈 문서. `setup`은 창을 열기 전에 할 일이다(가로 용지).
+    convenience init(newDocument format: String, setup: [EngineOperation]) throws {
+        self.init()
+        let session = try EngineSession(newDocument: format)
+        if !setup.isEmpty { try session.run(setup) }
+        (self.session, savingFormat, fileType) = (session, format, DocumentController.type)
+    }
 
     override class var autosavesInPlace: Bool { false }
     override class var readableTypes: [String] { [] }
@@ -19,7 +31,35 @@ final class HancomDocument: NSDocument {
     override func writableTypes(for saveOperation: NSDocument.SaveOperationType) -> [String] { fileType.map { [$0] } ?? [] }
 
     override func fileNameExtension(forType typeName: String, saveOperation: NSDocument.SaveOperationType) -> String? {
-        fileURL?.pathExtension
+        // AppKit은 저장 창을 준비하며 주 스레드에서 부른다.
+        MainActor.assumeIsolated { savingFormat }
+    }
+
+    // MARK: 형식 고르기
+
+    /// AppKit의 형식 칸은 형식의 이름(UTI)으로 고르는데, 이 Mac에 깔린 앱마다 이름이 달라 쓰지 않는다. 확장자로 직접 고른다.
+    override var shouldRunSavePanelWithAccessoryView: Bool { false }
+
+    override func prepareSavePanel(_ savePanel: NSSavePanel) -> Bool {
+        // 앞서 형식을 바꾸다 취소했으면 지금 파일의 형식에서 다시 시작한다.
+        if let own = fileURL?.pathExtension.lowercased() { savingFormat = own }
+        // 형식을 바꾸면 저장 창의 파일 이름도 따라 바뀐다.
+        let use = { [weak savePanel] (format: String) -> Void in savePanel?.allowedContentTypes = [UTType(filenameExtension: format)].compactMap { $0 } }
+        savePanel.accessoryView = formatPicker(onPick: use)
+        savePanel.isExtensionHidden = false
+        use(savingFormat)
+        return true
+    }
+
+    func formatPicker(onPick: @escaping (String) -> Void) -> NSView {
+        let picker = ChoiceField("형식", [.init("hwpx", "한글 문서(hwpx)"), .init("hwp", "한글 97-2018 문서(hwp)")]) { [weak self] in
+            self?.savingFormat = $0
+            onPick($0)
+        }
+        picker.show(savingFormat)
+        let holder = row([Label("형식"), picker])
+        holder.edgeInsets = NSEdgeInsets(top: 12, left: 20, bottom: 12, right: 20)
+        return holder
     }
 
     override nonisolated func read(from url: URL, ofType typeName: String) throws {
@@ -33,6 +73,7 @@ final class HancomDocument: NSDocument {
         while true {
             do {
                 session = try EngineSession(opening: url, password: password)
+                savingFormat = url.pathExtension.lowercased()
                 return
             } catch let locked as PasswordNeeded {
                 let title = password == nil ? "암호가 걸린 문서입니다" : "암호가 맞지 않습니다"
@@ -67,16 +108,15 @@ final class HancomDocument: NSDocument {
         to url: URL, ofType typeName: String, for operation: NSDocument.SaveOperationType, completionHandler: @escaping (Error?) -> Void
     ) {
         guard let session else { return completionHandler(CocoaError(.fileWriteUnknown)) }
-        let target = operation == .saveOperation ? nil : url
+        // 처음 저장하는 새 문서는 저장할 곳을 엔진도 모른다.
+        let target = operation == .saveOperation && fileURL == url ? nil : url
         do {
             var result = try session.save(to: target)
             if case .wouldLose(let reason) = result {
-                guard ask("저장하면 잃는 것이 있습니다", reason, confirm: "그래도 저장") else {
-                    return completionHandler(CocoaError(.userCancelled))
-                }
+                guard Self.acceptLoss("저장하면 잃는 것이 있습니다", reason, "그래도 저장") else { return completionHandler(CocoaError(.userCancelled)) }
                 result = try session.save(to: target, allowingLoss: true)
             }
-            if case .savedWithConflict(let reason) = result { ask("다른 프로그램도 이 파일을 저장했습니다", reason, confirm: nil) }
+            if case .savedWithConflict(let reason) = result { Self.warn("다른 프로그램도 이 파일을 저장했습니다", reason) }
         } catch {
             return completionHandler(error)
         }
@@ -86,14 +126,25 @@ final class HancomDocument: NSDocument {
         completionHandler(nil)
     }
 
-    /// `confirm`이 없으면 알리기만 한다. 사용자가 `confirm`을 골랐으면 참이다.
-    @discardableResult
-    private func ask(_ title: String, _ detail: String, confirm: String?) -> Bool {
+    /// 무엇을 잃는지 보여 주고 고르게 한다. 시험은 창을 띄우지 않고 이것을 바꾼다.
+    static var acceptLoss: (_ title: String, _ detail: String, _ confirm: String) -> Bool = { title, detail, confirm in
         let alert = NSAlert()
         alert.messageText = title
-        alert.informativeText = detail
-        alert.addButton(withTitle: confirm == nil ? "확인" : "취소")
-        if let confirm { alert.addButton(withTitle: confirm) }
+        // 문서가 크면 목록도 길다. 창이 화면을 넘지 않게 굴려 보게 한다.
+        let text = NSTextView(frame: CGRect(x: 0, y: 0, width: 360, height: 140))
+        (text.string, text.isEditable, text.font, text.textContainerInset) = (detail, false, Typeface.body, NSSize(width: 4, height: 6))
+        text.setAccessibilityLabel("잃는 것")
+        let scroll = NSScrollView(frame: text.frame)
+        (scroll.documentView, scroll.hasVerticalScroller, scroll.borderType) = (text, true, .lineBorder)
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "취소")
+        alert.addButton(withTitle: confirm)
         return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    private static func warn(_ title: String, _ detail: String) {
+        let alert = NSAlert()
+        (alert.messageText, alert.informativeText) = (title, detail)
+        alert.runModal()
     }
 }

@@ -21,7 +21,7 @@ final class DialogView: Surface {
 
     init(_ spec: DialogSpec, model: FormModel, fonts: FontCatalog) {
         (self.spec, self.model) = (spec, model)
-        if let command = spec.tabs.first?.command { model.start(command, spec.usual) }
+        for (source, usual) in spec.usual { model.start(source, usual) }
         forms = spec.tabs.map { FormView($0, model: model, fonts: fonts, width: spec.width) }
         super.init(Palette.panel)
         confirm = PushButton(spec.confirm, isPrimary: true, key: "\r") { [weak self] in self?.onConfirm() }
@@ -76,6 +76,7 @@ final class DialogView: Surface {
     func select(_ index: Int) { strip?.select(index) }
 
     private func show(_ index: Int) {
+        model.tab = index
         for (position, form) in forms.enumerated() { form.isHidden = position != index }
         linkStops()
     }

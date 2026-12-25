@@ -65,7 +65,7 @@ enum MainMenu {
         if case .system(let selector) = command.action { item.action = selector }
         item.representedObject = MenuCommand(command.id)
         item.image = command.icon.map { $0.image(points: 13) }
-        let shortcuts = keymap.shortcuts(of: command.id).filter { !$0.inCells }
+        let shortcuts = keymap.shortcuts(of: command.id).filter { $0.scope == .anywhere }
         if let key = shortcuts.lazy.compactMap(\.menuKey).first {
             (item.keyEquivalent, item.keyEquivalentModifierMask) = key
         } else if let chord = shortcuts.first {

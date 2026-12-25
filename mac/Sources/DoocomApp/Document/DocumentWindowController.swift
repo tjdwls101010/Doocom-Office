@@ -16,7 +16,9 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// 이 창의 화면 구성. 처음에는 설정을 따르고, 바꾸면 다음 창도 따르게 설정에 적는다.
     private(set) var options: ViewOptions
     /// 모양 복사로 집어 둔 것
-    var pickedFormat: (char: Properties, para: Properties)?
+    var pickedFormat: DocumentState?
+    /// F3을 잇달아 누른 횟수
+    var blockPresses = 0
     var dialog: DialogController?
     private var isRefreshing = false
     private var contentIsStale = true
@@ -46,7 +48,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         pageView.delegate = self
         pageView.setZoom(preferences.zoom)
         pageView.spelling.isOn = options.spelling
-        workspace.ruler.onChange = { [weak self] in self?.change($0) }
+        workspace.ruler.onChange = { [weak self] in self?.run($0) }
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: Preferences.changed, object: preferences)
         pageViewDidChange(contentChanged: true)
         refreshNow()
@@ -95,7 +97,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     func refreshNow() {
         isRefreshing = false
         state = readState()
-        pageView.handles.selected = state.context.object?.at
+        pageView.handles.selected = state.context.isObjectPicked ? state.context.object?.object : nil
         workspace.update(state)
         workspace.followScroll()
         toolbar?.update(state)
@@ -138,24 +140,28 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         }
     }
 
+    /// 앞의 상태에서 고른 것을 다시 고른다.
+    private func select(_ before: DocumentState) {
+        switch before.context.selected.kind {
+        case .cells: if let table = before.context.table { try? session.selectCells(before.context.cells, of: table) }
+        case .caret, .text: try? session.select(from: before.place.from, to: before.place.to)
+        case .object: break
+        }
+    }
+
     /// 대화상자는 실패의 이유를 자기 안에 보인다.
     func runThrowing(_ call: EngineCall) throws {
         // 리본의 칸은 초점을 가져가지 않아 조합이 이어지고 있을 수 있다. 확정한 뒤의 자리에 해야 한다.
         pageView.finishComposing()
         // 앞의 입력이 아직 상태에 반영되지 않았을 수 있다. 엉뚱한 범위에 하지 않도록 다시 읽는다.
         state = readState()
-        try session.run(call.command.rawValue, call.arguments(state))
+        if state.context.selected.kind == .caret, let set = TypingFormat.set(for: call, state) { try session.setTypingFormat(set) } else {
+            try session.run(call.operations(state))
+            if call.commands.allSatisfy(\.keepsSelection) { select(state) }
+        }
         say(nil)
         pageView.refresh(contentChanged: true)
-        if call.command == .clipboardPaste { showPasteOptions() }
-    }
-
-    private func change(_ change: RulerView.Change) {
-        switch change {
-        case .page(let params): run(EngineCall(.pageSetup, with: params))
-        case .paragraph(let params): run(EngineCall(.paraShape, with: params))
-        case .tabs(let tabs): run(EngineCall(.paraTabs, with: ["tabs": .array(tabs)]))
-        }
+        if call.commands == [.textPaste] { showPasteOptions() }
     }
 }
 
@@ -168,6 +174,7 @@ extension DocumentWindowController: PageViewDelegate {
             pageView.spelling.schedule(in: pageView)
             hidePasteOptions()
         }
+        blockPresses = 0
         scheduleRefresh()
     }
 
@@ -177,7 +184,7 @@ extension DocumentWindowController: PageViewDelegate {
     }
 
     func pageView(_ view: PageView, handles event: NSEvent) -> Bool {
-        switch recognizer.feed(event, inCellBlock: state.context.cells != nil) {
+        switch recognizer.feed(event, in: ShortcutScope.active(in: session.context ?? SelectionContext())) {
         case .command(let id):
             say(nil)
             perform(id)
@@ -220,16 +227,11 @@ extension DocumentWindowController: CommandReceiver, NSMenuItemValidation {
 }
 
 extension DocumentWindowController: SidebarSource {
-    var outline: [OutlineEntry]? { session.outline }
+    var outline: [OutlineEntry] { session.outline }
     var pageCount: Int { session.pageCount }
     func pageSize(_ page: Int) -> CGSize { session.pageSize(page) }
     func drawPage(_ page: Int, in context: CGContext) { session.draw(page: page, in: context) }
-    var findsPlainTextOnly: Bool { !state.engineCommands.contains(.replace) }
-
-    func find(_ query: FindQuery) -> [Match] {
-        let params: [String: JSONValue] = ["query": .string(query.text), "match_case": .bool(query.matchesCase), "whole_word": .bool(query.wholeWord), "regex": .bool(query.usesPattern)]
-        return session.find(params) ?? PlainFind.matches(of: query.text, in: session.paragraphs(query: query.text))
-    }
+    func find(_ query: FindQuery) throws -> [Match] { try session.find(query.json) }
 
     func go(toPage page: Int) {
         pageView.finishComposing()
@@ -242,23 +244,5 @@ extension DocumentWindowController: SidebarSource {
         pageView.finishComposing()
         do { try session.select(from: address, to: end) } catch { return say(error.localizedDescription, isUrgent: true) }
         pageView.refresh()
-    }
-}
-
-/// 찾는 말이 든 문단에서 그 자리들을 가린다. 엔진의 `find`가 생기기 전까지 쓴다.
-enum PlainFind {
-    static func matches(of query: String, in paragraphs: [TextParagraph]) -> [Match] {
-        paragraphs.flatMap { paragraph in
-            let text = paragraph.text as NSString
-            var out: [Match] = []
-            var start = 0
-            while start < text.length {
-                let found = text.range(of: query, options: [], range: NSRange(location: start, length: text.length - start))
-                guard found.location != NSNotFound else { break }
-                start = NSMaxRange(found)
-                out.append(Match(from: "\(paragraph.at)@\(found.location)", to: "\(paragraph.at)@\(start)", page: paragraph.page, before: text.substring(to: found.location), match: query, after: text.substring(from: start)))
-            }
-            return out
-        }
     }
 }

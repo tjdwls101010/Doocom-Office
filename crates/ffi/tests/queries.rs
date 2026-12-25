@@ -40,6 +40,11 @@ impl Opened {
         serde_json::from_str(&taken(answer)).unwrap()
     }
 
+    fn run(&mut self, ops: &Value) -> Value {
+        let ops = CString::new(ops.to_string()).unwrap();
+        serde_json::from_str(&taken(unsafe { doocom_run(self.session(), ops.as_ptr()) })).unwrap()
+    }
+
     fn select(&mut self, from: &str, to: &str) -> Option<String> {
         let (from, to) = (CString::new(from).unwrap(), CString::new(to).unwrap());
         let error = unsafe { doocom_select(self.session(), from.as_ptr(), to.as_ptr()) };
@@ -134,10 +139,155 @@ fn 범위를_덮는_네모는_고른_네모와_같다() {
 }
 
 #[test]
-fn 모르는_물음에는_없다고_말한다() {
+fn 칸_안의_글도_덮는_네모를_준다() {
+    let mut opened = Opened::new();
+    let made = opened.run(&json!([{ "do": "table.create", "with": { "at": "s1/p3", "rows": 2, "columns": 2, "text": [["구분", "비고"], ["", ""]] } }]));
+    assert!(made.get("error").is_none(), "{made}");
+    let table = opened.ask("context", &json!({}))["table"].as_str().unwrap().to_owned();
+    let between = json!({ "from": format!("{table}/r1c2/p1@0"), "to": format!("{table}/r1c2/p1@2") });
+    let areas = opened.ask("areas", &between);
+    // 10pt 한글 두 자
+    assert_eq!(areas.as_array().map(Vec::len), Some(1), "{areas}");
+    assert!((areas[0]["width"].as_f64().unwrap() - 20.0).abs() < 1.0, "{areas}");
+}
+
+#[test]
+fn 모르는_물음에는_있는_물음을_말한다() {
     let mut opened = Opened::new();
     let answer = opened.ask("no-such-thing", &json!({}));
-    assert_eq!(answer["missing"], true);
+    assert!(answer["error"].as_str().unwrap().contains("geometry"));
+}
+
+#[test]
+fn 묶어_부른_명령은_한_번에_되돌려지고_하나라도_틀리면_그대로다() {
+    let mut opened = Opened::new();
+    let bold = json!({ "do": "char.format", "with": { "from": "s1/p3@0", "to": "s1/p3@3", "set": { "bold": true } } });
+    let center =
+        json!({ "do": "para.format", "with": { "from": "s1/p3", "to": "s1/p3", "set": { "alignment": "center" } } });
+    assert!(opened.run(&json!([bold, center])).get("error").is_none());
+    opened.select("s1/p3@0", "s1/p3@3");
+    let set = |opened: &mut Opened, name: &str| {
+        opened.ask("properties", &json!({ "command": name }))["params"]["set"].clone()
+    };
+    assert_eq!(set(&mut opened, "char.format")["bold"], true);
+    assert_eq!(set(&mut opened, "para.format")["alignment"], "center");
+    assert!(doocom_undo(opened.session()));
+    // 되돌리면 고른 곳도 명령 전으로 돌아간다.
+    opened.select("s1/p3@0", "s1/p3@3");
+    assert_eq!(set(&mut opened, "char.format")["bold"], false);
+    assert_eq!(set(&mut opened, "para.format")["alignment"], "justify");
+    let wrong = json!({ "do": "cell.merge", "with": { "table": "s1/p3/t1", "cells": "r1c1:r1c2" } });
+    let why = opened.run(&json!([bold, wrong]));
+    assert!(why["error"].as_str().unwrap().contains("2번째"), "{why}");
+    assert_eq!(set(&mut opened, "char.format")["bold"], false);
+}
+
+#[test]
+fn 고른_글이_없으면_이어_치는_글이_새_모양을_갖는다() {
+    let mut opened = Opened::new();
+    opened.select("s1/p3@3", "s1/p3@3");
+    assert!(unsafe { doocom_set_typing_format(opened.session(), c"{\"bold\": true}".as_ptr()) }.is_null());
+    assert!(unsafe { doocom_type_text(opened.session(), c"새".as_ptr(), 0.0) }.is_null());
+    opened.select("s1/p3@3", "s1/p3@4");
+    assert_eq!(
+        opened.ask("properties", &json!({ "command": "char.format" }))["params"]["set"]["bold"],
+        true
+    );
+    opened.select("s1/p3@0", "s1/p3@3");
+    assert_eq!(
+        opened.ask("properties", &json!({ "command": "char.format" }))["params"]["set"]["bold"],
+        false
+    );
+    assert!(taken(unsafe { doocom_set_typing_format(opened.session(), c"{\"size\": 3}".as_ptr()) }).len() > 5);
+}
+
+#[test]
+fn 칸을_고르면_칸의_네모를_준다() {
+    let mut opened = Opened::new();
+    let made = opened
+        .run(&json!([{ "do": "table.create", "with": { "at": "s1/p3", "rows": 2, "columns": 3, "width": "90mm" } }]));
+    assert!(made.get("error").is_none(), "{made}");
+    assert!(doocom_select_block(opened.session()), "새 표의 첫 칸에 커서가 있다");
+    let around = opened.ask("context", &json!({}));
+    assert_eq!(around["cells"], json!([1, 1]));
+    assert!(doocom_move_cells(opened.session(), DoocomMotion::Right, true));
+    let table = CString::new(around["table"].as_str().unwrap()).unwrap();
+    let mut places = [DoocomPlace::default(); 8];
+    let mut areas =
+        |opened: &mut Opened| unsafe { doocom_selection_rects(opened.session(), false, places.as_mut_ptr(), 8) };
+    assert_eq!(areas(&mut opened), 2);
+    assert!(unsafe { doocom_select_cells(opened.session(), table.as_ptr(), c"r1c1:r2c2".as_ptr()) }.is_null());
+    assert_eq!(areas(&mut opened), 4);
+    // 90mm를 셋으로 나눈 30mm는 85.04pt다.
+    assert!((places[0].rect.width - 85.04).abs() < 0.02, "{}", places[0].rect.width);
+    assert!(taken(unsafe { doocom_select_cells(opened.session(), table.as_ptr(), c"r9c9".as_ptr()) }).len() > 5);
+}
+
+#[test]
+fn 누른_그림을_고르고_글을_누르면_고르지_않는다() {
+    let mut opened = Opened::new();
+    let shape = json!({ "at": "s1/p4", "kind": "rectangle", "width": "100pt", "height": "50pt", "as_character": true });
+    assert!(
+        opened
+            .run(&json!([{ "do": "shape.insert", "with": shape }]))
+            .get("error")
+            .is_none()
+    );
+    let place = opened.ask("geometry", &json!({ "page": 0 }))["objects"][0].clone();
+    let (x, y) = (place["x"].as_f64().unwrap(), place["y"].as_f64().unwrap());
+    assert!(doocom_select_object_at(opened.session(), 0, x + 20.0, y + 20.0));
+    assert_eq!(opened.ask("context", &json!({}))["object"]["kind"], "rectangle");
+    assert!(!doocom_select_object_at(opened.session(), 0, x + 20.0, 1.0));
+}
+
+#[test]
+fn 새_문서를_만들어_형식을_골라_저장한다() {
+    let folder = tempfile::tempdir().unwrap();
+    for (format, name) in [(c"hwpx", "a.hwpx"), (c"hwp", "b.hwp"), (c"hwpx", "c.hwp")] {
+        let session = unsafe { doocom_new(format.as_ptr(), std::ptr::null_mut()) };
+        assert!(!session.is_null());
+        let own = unsafe { &mut *session };
+        assert!(unsafe { doocom_type_text(own, c"새 글".as_ptr(), 0.0) }.is_null());
+        let path = CString::new(folder.path().join(name).to_str().unwrap()).unwrap();
+        assert!(unsafe { doocom_save(own, path.as_ptr(), false, std::ptr::null_mut()) } == DoocomSaved::Saved);
+        unsafe { doocom_close(session) };
+        let opened = unsafe {
+            doocom_open(
+                path.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(
+            taken(doocom_paragraph_text(unsafe { &mut *opened })).trim_matches('\u{FFFC}'),
+            "새 글",
+            "{name}"
+        );
+        unsafe { doocom_close(opened) };
+    }
+    let mut why = std::ptr::null_mut();
+    assert!(unsafe { doocom_new(c"doc".as_ptr(), &raw mut why) }.is_null());
+    assert!(taken(why).contains("hwpx"));
+}
+
+#[test]
+fn 글만_내보낼_때_빠지는_것이_있으면_먼저_말한다() {
+    let mut opened = Opened::new();
+    let shape = json!({ "at": "s1/p4", "kind": "rectangle", "width": "100pt", "height": "50pt" });
+    opened.run(&json!([{ "do": "shape.insert", "with": shape }]));
+    let path = opened.folder.path().join("a.md");
+    let name = CString::new(path.to_str().unwrap()).unwrap();
+    let mut why = std::ptr::null_mut();
+    assert!(
+        unsafe { doocom_export_text(opened.session(), name.as_ptr(), true, false, &raw mut why) }
+            == DoocomSaved::WouldLose
+    );
+    assert!(!taken(why).is_empty() && !path.exists());
+    assert!(
+        unsafe { doocom_export_text(opened.session(), name.as_ptr(), true, true, &raw mut why) } == DoocomSaved::Saved
+    );
+    assert!(std::fs::read_to_string(path).unwrap().contains("라마바"));
 }
 
 #[test]
@@ -156,4 +306,29 @@ fn pdf로_내보낸다() {
     let name = CString::new(path.to_str().unwrap()).unwrap();
     assert!(unsafe { doocom_export_pdf(opened.session(), name.as_ptr()) }.is_null());
     assert!(std::fs::read(path).unwrap().starts_with(b"%PDF"));
+}
+
+#[test]
+fn 다음_찾기는_끝에서_처음으로_돌아간다() {
+    let mut opened = Opened::new();
+    opened.select("s1/p1@0", "s1/p1@0");
+    let mut found = false;
+    let mut from = vec![];
+    for backward in [false, false, false, true] {
+        let why =
+            unsafe { doocom_find_next(opened.session(), c"{\"text\": \"문단\"}".as_ptr(), backward, &mut found) };
+        assert!(why.is_null() && found);
+        from.push(opened.ask("place", &json!({}))["from"].as_str().unwrap().to_owned());
+    }
+    // make.py의 긴 문단 둘에 한 번씩 있다.
+    assert_eq!(from, ["s1/p2@34", "s1/p6@34", "s1/p2@34", "s1/p6@34"]);
+    let wrong = unsafe {
+        doocom_find_next(
+            opened.session(),
+            c"{\"text\": \"(\", \"regex\": true}".as_ptr(),
+            false,
+            &mut found,
+        )
+    };
+    assert!(!taken(wrong).is_empty());
 }

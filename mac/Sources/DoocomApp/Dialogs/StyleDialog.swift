@@ -3,28 +3,35 @@ import DesignSystem
 import DoocomKit
 
 extension Dialogs {
+    /// 고른 스타일과 새 이름은 화면만 쓰는 값이다. 무엇을 할지는 누른 단추가 정한다.
     static func styles(_ state: DocumentState) -> DialogSpec {
-        DialogSpec(
-            title: "스타일", width: 460,
-            tabs: [.init("", .styleApply, [.init(nil, [[.custom { StyleList($0, styles: state.styles ?? []) }]])])],
+        let chosen = { (model: FormModel) throws -> JSONValue in
+            guard let name = model.scope(.local)["style"] else { throw DialogProblem("스타일을 골라 주세요") }
+            return name
+        }
+        return DialogSpec(
+            title: "스타일", width: 520,
+            tabs: [.init("", .local, [.init(nil, [[.custom { StyleList($0, styles: state.styles) }]])])],
             confirm: "입히기",
             extras: [
-                .init(title: "지금 모양으로 만들기") { model, owner in
-                    let name = model.scope(.styleApply).string("new_name").trimmingCharacters(in: .whitespaces)
+                .init(title: "추가") { model, owner in
+                    let name = model.scope(.local).string("new_name").trimmingCharacters(in: .whitespaces)
                     guard !name.isEmpty else { throw DialogProblem("새 스타일의 이름을 넣어 주세요") }
-                    try owner.runThrowing(EngineCall(.styleSave, with: ["name": .string(name)]))
+                    try owner.runThrowing(EngineCall(.styleCreate) { ["name": .string(name), "like": .string($0.place.to)] })
+                    return true
+                },
+                .init(title: "지금 모양으로 고치기") { model, owner in
+                    let style = try chosen(model)
+                    try owner.runThrowing(EngineCall(.styleEdit) { ["style": style, "like": .string($0.place.to)] })
                     return true
                 },
                 .init(title: "지우기") { model, owner in
-                    try owner.runThrowing(EngineCall(.styleDelete, on: .document, with: ["name": .string(model.scope(.styleApply).string("name"))]))
+                    try owner.runThrowing(EngineCall(.styleDelete, with: ["style": try chosen(model)]))
                     return true
                 },
             ],
-            submit: .custom { model, owner in
-                let name = model.scope(.styleApply).string("name")
-                guard !name.isEmpty else { throw DialogProblem("입힐 스타일을 골라 주세요") }
-                try owner.runThrowing(EngineCall(.styleApply, with: ["name": .string(name)]))
-            }
+            steps: { [(.styleApply, ["style": try chosen($0)])] },
+            usual: state.style.map { [.local: ["style": .string($0)]] } ?? [:]
         )
     }
 }
@@ -42,22 +49,22 @@ final class StyleList: NSStackView {
     init(_ scope: FormScope, styles: [StyleInfo]) {
         super.init(frame: .zero)
         (orientation, alignment, spacing) = (.vertical, .leading, Space.medium)
-        let list = PickGrid("스타일", columns: 1, cell: CGSize(width: 178, height: 28), gap: 2, styles.map { info in
+        let list = PickGrid("스타일", columns: 1, cell: CGSize(width: 218, height: 28), gap: 2, styles.map { info in
             PickGrid.Option(value: info.name, name: info.name) { rect, color in
                 let mark = info.kind == "character" ? "가" : "¶"
                 (mark as NSString).draw(at: NSPoint(x: rect.minX + 9, y: rect.minY + 7), withAttributes: [.font: Typeface.label, .foregroundColor: Palette.secondaryText])
                 (info.name as NSString).draw(at: NSPoint(x: rect.minX + 28, y: rect.minY + 6), withAttributes: [.font: Typeface.body, .foregroundColor: color])
             }
-        }) { scope.set("name", .string($0)) }
-        list.show(scope.values.string("name"))
+        }) { scope.set("style", .string($0)) }
+        list.show(scope["style"]?.string)
         let scroll = NSScrollView()
         (scroll.documentView, scroll.hasVerticalScroller, scroll.drawsBackground, scroll.autohidesScrollers) = (list, true, false, true)
         list.frame.size = list.intrinsicContentSize
-        scroll.fixed(width: 188, height: 208)
-        let detail = StyleDetail(scope: scope, styles: styles).fixed(width: 260, height: 208)
-        let name = TextBox("새 스타일의 이름", placeholder: "새 스타일의 이름", width: 260) { scope.set("new_name", .string($0)) }
+        scroll.fixed(width: 228, height: 208)
+        let detail = StyleDetail(scope: scope, styles: styles).fixed(width: 280, height: 208)
+        let name = TextBox("새 스타일의 이름", placeholder: "새 스타일의 이름", width: 280) { scope.set("new_name", .string($0)) }
         addArrangedSubview(row([scroll, detail], spacing: Space.medium, align: .top))
-        addArrangedSubview(row([Label("새로 만들기", Typeface.body, Palette.secondaryText).fixed(width: 188 + Space.medium - Space.small), name]))
+        addArrangedSubview(row([Label("새로 만들기", Typeface.body, Palette.secondaryText).fixed(width: 228 + Space.medium - Space.small), name]))
     }
 
     @available(*, unavailable)
@@ -89,13 +96,13 @@ private final class StyleDetail: NSView {
         shape.fill()
         Palette.fieldBorder.setStroke()
         shape.stroke()
-        guard let info = styles.first(where: { $0.name == scope.string("name") }) else { return }
-        let size = min(info.sizePt * 1.3, 30)
-        let font = NSFontManager.shared.font(withFamily: info.font, traits: info.bold ? .boldFontMask : [], weight: 5, size: size) ?? .systemFont(ofSize: size, weight: info.bold ? .bold : .regular)
+        guard let info = styles.first(where: { $0.name == scope.string("style") }) else { return }
+        let size = min(info.points * 1.3, 30)
+        let font = NSFontManager.shared.font(withFamily: info.font ?? "", traits: info.bold ? .boldFontMask : [], weight: 5, size: size) ?? .systemFont(ofSize: size, weight: info.bold ? .bold : .regular)
         ("가나다 ABC 123" as NSString).draw(in: bounds.insetBy(dx: 14, dy: 16), withAttributes: [.font: font, .foregroundColor: NSColor(hex: info.color) ?? .black])
         // 종이 위라 화면의 글자색을 쓰지 않는다.
         let gray = NSColor(white: 0.40, alpha: 1)
-        let facts = [info.kind == "character" ? "글자 스타일" : "문단 스타일", info.font, Measure.text(info.sizePt, .point) + (info.bold ? ", 진하게" : "")]
+        let facts = [info.kind == "character" ? "글자 스타일" : "문단 스타일", info.font ?? "", Measure.text(info.points, .point) + (info.bold ? ", 진하게" : "")]
         for (index, fact) in facts.enumerated() { (fact as NSString).draw(at: NSPoint(x: 14, y: bounds.maxY - 64 + CGFloat(index) * 17), withAttributes: [.font: Typeface.label, .foregroundColor: gray]) }
     }
 }

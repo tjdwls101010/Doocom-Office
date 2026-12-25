@@ -89,8 +89,8 @@ final class InspectorView: Surface {
             section("색", [line("글자 색", controls.field(.color, labeled: false)), line("음영 색", controls.field(.highlight, labeled: false))]),
             section("글자 폭과 자리", [
                 line("장평", controls.field(.ratio, labeled: false, width: 96)), line("자간", controls.field(.spacing, labeled: false, width: 96)),
-                line("상대 크기", controls.number("상대 크기", .percent, 10...250, 5, .charShape, "relative_size") { $0.char }),
-                line("글자 위치", controls.number("글자 위치", .percent, -100...100, 5, .charShape, "offset") { $0.char }),
+                line("상대 크기", controls.number("상대 크기", .percent, 10...250, 5, .charFormat, "relative_size")),
+                line("글자 위치", controls.number("글자 위치", .percent, -100...100, 5, .charFormat, "offset")),
             ]),
             section("자세히", [open("char.shape"), open("char.plain")]),
         ]
@@ -101,13 +101,13 @@ final class InspectorView: Surface {
             section("정렬", [tools(["para.align.justify", "para.align.left", "para.align.center", "para.align.right", "para.align.distribute"])]),
             section("줄과 간격", [
                 line("줄 간격", controls.field(.lineSpacing, labeled: false, width: 96)),
-                line("문단 위", controls.number("문단 위 간격", .point, 0...1000, 1, .paraShape, "before_pt") { $0.para }),
-                line("문단 아래", controls.number("문단 아래 간격", .point, 0...1000, 1, .paraShape, "after_pt") { $0.para }),
+                line("문단 위", controls.number("문단 위 간격", .point, 0...1000, 1, .paraFormat, "space_before")),
+                line("문단 아래", controls.number("문단 아래 간격", .point, 0...1000, 1, .paraFormat, "space_after")),
             ]),
             section("여백과 첫 줄", [
-                line("왼쪽", controls.number("왼쪽 여백", .point, 0...2000, 5, .paraShape, "left_pt") { $0.para }),
-                line("오른쪽", controls.number("오른쪽 여백", .point, 0...2000, 5, .paraShape, "right_pt") { $0.para }),
-                line("첫 줄 들여쓰기", controls.number("첫 줄 들여쓰기. 음수면 내어쓰기", .point, -1000...1000, 5, .paraShape, "indent_pt") { $0.para }),
+                line("왼쪽", controls.number("왼쪽 여백", .point, 0...2000, 5, .paraFormat, "margin_left")),
+                line("오른쪽", controls.number("오른쪽 여백", .point, 0...2000, 5, .paraFormat, "margin_right")),
+                line("첫 줄 들여쓰기", controls.number("첫 줄 들여쓰기. 음수면 내어쓰기", .point, -1000...1000, 5, .paraFormat, "indent")),
             ]),
             section("목록", [tools(["para.list.bullet", "para.list.number", "para.list.outline", "para.level.up", "para.level.down"])]),
             section("자세히", [open("para.shape"), open("para.numbering"), open("para.tabs"), open("para.border")]),
@@ -120,7 +120,7 @@ final class InspectorView: Surface {
         return [
             section("용지", [line("크기", size), open("page.setup")]),
             section("여백", [line("위", side(\.top)), line("아래", side(\.bottom)), line("왼쪽", side(\.left)), line("오른쪽", side(\.right)), line("머리말", side(\.header)), line("꼬리말", side(\.footer))]),
-            section("쪽 꾸미기", [open("page.header-footer"), open("page.number"), open("page.columns"), open("page.section")]),
+            section("쪽 꾸미기", [open("page.header-footer"), open("page.number"), open("page.hide"), open("page.columns"), open("page.section")]),
         ]
     }
 
@@ -135,8 +135,8 @@ final class InspectorView: Surface {
         let state = host.state
         if state.context.object != nil {
             return [
-                section("그림·도형", [open("object.properties")]),
-                section("순서", [tools(["object.front", "object.back"]), open("object.delete")]),
+                section("그림·도형", [open("object.properties"), open("object.caption")]),
+                section("순서", [tools(["object.front", "object.forward", "object.backward", "object.back", "object.over-text", "object.behind-text"]), open("object.delete")]),
             ]
         }
         guard state.context.table != nil else {
