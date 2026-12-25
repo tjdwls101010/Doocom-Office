@@ -172,6 +172,17 @@ public struct Match: Decodable, Equatable, Sendable {
     public let page: Int?
     public let before: String
     public let after: String
+    /// 표의 칸이면 그 자리와 이름
+    public let cell: CellName?
+}
+
+/// 표의 칸 하나의 자리(1부터)와, 첫 열과 첫 행에 적힌 이름
+public struct CellName: Decodable, Equatable, Sendable {
+    public let row, column: Int
+    public let rowName, columnName: String?
+
+    /// "개발 · 기한". 이름이 없는 쪽은 "3행"이나 "4열"이다.
+    public var short: String { "\(rowName ?? "\(row)행") · \(columnName ?? "\(column)열")" }
 }
 
 /// 찾은 것들. 모두 자세히 적지는 않는다.

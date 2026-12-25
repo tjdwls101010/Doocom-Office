@@ -25,6 +25,7 @@ extension DocumentWindowController {
         case .brushFormat: brushFormat()
         case .find: openFind { $0.start(with: $1) }
         case .replace: openFind { $0.startReplacing(with: $1) }
+        case .findSelection: findSelection()
         case .findNext: workspace.sidebar.find.step(1)
         case .findPrevious: workspace.sidebar.find.step(-1)
         case .commandPalette: if workspace.isPaletteOpen { workspace.closePalette() } else { workspace.openPalette(host: self) }
@@ -99,6 +100,14 @@ extension DocumentWindowController {
         let range = session.paragraphSelection
         let text = (session.paragraphText as NSString).substring(with: range)
         start(workspace.sidebar.find, text.count < 60 ? text : nil)
+    }
+
+    /// 고른 글을 찾을 말로 삼기만 한다. 화면은 그대로이고 ⌘G로 이어 찾는다. 다른 앱에서도 그 말로 찾을 수 있다.
+    private func findSelection() {
+        let text = (session.paragraphText as NSString).substring(with: session.paragraphSelection)
+        guard !text.isEmpty else { return say("한 문단 안의 글을 골라 주세요") }
+        workspace.sidebar.find.use(text)
+        say("“\(text.count > 20 ? text.prefix(20) + "…" : text)” · ⌘G로 이어 찾습니다")
     }
 
     /// F3: 커서를 옮기는 만큼 고른다. 이어서 누르면 낱말, 문단, 문서 전체로 넓어진다.

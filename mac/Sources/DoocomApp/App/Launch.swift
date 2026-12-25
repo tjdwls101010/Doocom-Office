@@ -12,6 +12,7 @@ public func runDoocom() {
     app.delegate = delegate
     app.setActivationPolicy(.regular)
     delegate.installMenu()
+    FindPane.shared = NSPasteboard(name: .find)
     withExtendedLifetime(delegate) { app.run() }
 }
 

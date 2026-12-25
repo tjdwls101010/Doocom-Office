@@ -36,6 +36,10 @@ final class FindPane: NSView {
     private lazy var every = PushButton("모두 바꾸기") { [weak self] in self?.replace { try $0.replaceAll($1) } }
     private lazy var shape = ToolButton("모양으로 찾아 바꾸기…", icon: nil, look: .menu) { [weak self] _ in self?.source?.openReplaceDialog() }
     private lazy var replacing = column([replacementBox, onlySelected, row([one, every], spacing: Space.small), shape, outcome], spacing: Space.small)
+    private lazy var pattern = CheckBox("정규식") { [weak self] in
+        self?.query.usesPattern = $0
+        self?.search()
+    }
     /// 바꿀 말과 단추들을 펼쳤는가
     var isReplacing = false {
         didSet {
@@ -73,7 +77,7 @@ final class FindPane: NSView {
                 self?.search()
             }
         }
-        let options = column([option("대소문자 구별", \.matchesCase), option("온전한 낱말만", \.wholeWord), option("정규식", \.usesPattern)], spacing: 5)
+        let options = column([option("대소문자 구별", \.matchesCase), option("온전한 낱말만", \.wholeWord), pattern], spacing: 5)
         let previous = ToolButton("이전 찾기", icon: .symbol("chevron.up")) { [weak self] _ in self?.step(-1) }
         let next = ToolButton("다음 찾기", icon: .symbol("chevron.down")) { [weak self] _ in self?.step(1) }
         for button in [previous, next] { button.toolTip = button.title }
@@ -99,12 +103,43 @@ final class FindPane: NSView {
 
     /// 고른 글을 찾을 말로 넣고 시작할 때 쓴다.
     func start(with text: String?) {
-        if let text, !text.isEmpty {
-            (box.text, query.text) = (text, text)
-            search()
-        }
+        if let text, !text.isEmpty { use(text) } else { takeShared() }
         window?.makeFirstResponder(box.input)
         box.input.selectText(nil)
+    }
+
+    /// `text`를 찾을 말로 삼는다. 고른 글 그대로여야 하므로 정규식은 끈다.
+    func use(_ text: String) {
+        (box.text, query.text) = (text, text)
+        if query.usesPattern {
+            query.usesPattern = false
+            pattern.show(false)
+        }
+        share(text)
+        search()
+    }
+
+    // MARK: 다른 앱과 나누는 찾을 말
+
+    /// Mac의 앱들은 찾을 말을 하나의 클립보드로 나눈다. 앱이 켜질 때 그것으로 바꾼다. 시험이 이 Mac의 것을 건드리지 않게 처음에는 우리만의 것이다.
+    static var shared = NSPasteboard.withUniqueName()
+    /// 마지막으로 읽거나 쓴 때. 그 뒤로 다른 앱이 바꿨을 때만 받는다.
+    private var seen = FindPane.shared.changeCount
+
+    /// 다른 앱에서 찾던 말이 있으면 이어받는다.
+    private func takeShared() {
+        guard Self.shared.changeCount != seen else { return }
+        seen = Self.shared.changeCount
+        guard let text = Self.shared.string(forType: .string), !text.isEmpty, text.count < 200, !text.contains(where: \.isNewline), text != query.text else { return }
+        (box.text, query.text) = (text, text)
+        search()
+    }
+
+    private func share(_ text: String) {
+        guard !text.isEmpty, Self.shared.string(forType: .string) != text else { return }
+        Self.shared.clearContents()
+        Self.shared.setString(text, forType: .string)
+        seen = Self.shared.changeCount
     }
 
     /// 바꾸기까지 펼치고, 찾을 말이 있으면 바꿀 말에 초점을 둔다.
@@ -123,6 +158,8 @@ final class FindPane: NSView {
 
     /// 글자마다 찾는다. 긴 문서라 찾는 데 오래 걸리면 손이 잠깐 쉴 때 한 번만 찾는다.
     private func typed() {
+        // 방금 친 말이 다른 앱에서 찾던 말보다 새것이다.
+        seen = Self.shared.changeCount
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(searchTyped), object: nil)
         if took < .milliseconds(12) { search() } else { perform(#selector(searchTyped), with: nil, afterDelay: 0.2, inModes: [.common]) }
     }
@@ -151,6 +188,8 @@ final class FindPane: NSView {
 
     /// 커서의 다음이나 이전 것으로 간다. 끝에 닿으면 처음으로 돌아간다. 다른 장을 보는 동안에는 찾은 곳들이 낡았을 수 있어 늘 지금 문서에서 다시 찾는다.
     func step(_ by: Int) {
+        takeShared()
+        share(query.text)
         guard !query.text.isEmpty, (try? source?.findNext(query, backward: by < 0)) == true else {
             search()
             return NSSound.beep()
@@ -226,7 +265,7 @@ final class MatchList: SidebarList {
     }
 
     override var count: Int { matches.count }
-    override func rowHeight(_ index: Int) -> CGFloat { 50 }
+    override func rowHeight(_ index: Int) -> CGFloat { matches[index].cell == nil ? 50 : 66 }
     override func pick(_ index: Int) { onPick(index) }
 
     /// 엔진은 찾은 곳의 앞뒤를 스무 글자까지 준다. 다 찼으면 뒤가 더 있는 것으로 본다.
@@ -242,7 +281,12 @@ final class MatchList: SidebarList {
         line.maximumNumberOfLines = 2
         line.cell?.truncatesLastVisibleLine = true
         line.preferredMaxLayoutWidth = SidebarView.width - 62
-        let holder = row([line, spacer(), Label(match.page.map { "\($0)" } ?? "", Typeface.digits, Palette.secondaryText)], align: .top)
+        // 표의 칸은 "완료"처럼 짧아 앞뒤의 글이 없다. 무엇에 대한 칸인지로 가려낸다.
+        let place = match.cell.map { Label($0.short, Typeface.label, Palette.secondaryText) }
+        place?.toolTip = match.cell?.short
+        place?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let words = column([line, place].compactMap { $0 }, spacing: 2)
+        let holder = row([words, spacer(), Label(match.page.map { "\($0)" } ?? "", Typeface.digits, Palette.secondaryText)], align: .top)
         holder.edgeInsets = NSEdgeInsets(top: 8, left: 18, bottom: 6, right: 18)
         return holder
     }

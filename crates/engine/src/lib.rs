@@ -3,6 +3,7 @@
 //! 화면과 CLI는 전달과 표시만 하고, 무엇을 어떻게 바꿀지는 모두 여기서 정한다.
 
 mod address;
+mod cell_name;
 mod clip;
 mod cmd;
 mod compare;

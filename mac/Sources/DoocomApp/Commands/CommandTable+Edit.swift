@@ -21,6 +21,7 @@ extension CommandTable {
         Command("edit.select-all", "모두 선택", "Select All", ["전체 선택"], .at(.edit, 4), .system(#selector(NSResponder.selectAll(_:))), keys: [.mac("⌘A")]),
         Command("edit.block", "블록 설정", "Extend Selection", ["블록 잡기", "낱말 블록", "문단 블록"], .at(.edit, 4), .screen(.extendSelection), keys: [.hancom("F3")]),
         Command("edit.find", "찾기…", "Find", ["본문 찾기", "탐색"], icon: .symbol("magnifyingglass"), .at(.edit, 5), .screen(.find), keys: [.mac("⌘F"), .hancom("⌃Q F")]),
+        Command("edit.find.selection", "선택 부분으로 찾기", "Use Selection for Find", ["고른 글 찾기"], .at(.edit, 5), .screen(.findSelection), keys: [.mac("⌘E")], needs: [.selection]),
         Command("edit.find.next", "다음 찾기", "Find Next", ["다시 찾기"], .at(.edit, 5), .screen(.findNext), keys: [.mac("⌘G"), .hancom("⌃L")]),
         Command("edit.find.previous", "이전 찾기", "Find Previous", ["거꾸로 찾기"], .at(.edit, 5), .screen(.findPrevious), keys: [.mac("⇧⌘G"), .hancom("⌃Q L")]),
         Command("edit.replace", "찾아 바꾸기…", "Find and Replace", ["바꾸기", "모두 바꾸기"], icon: .symbol("arrow.left.arrow.right"), .at(.edit, 5), .screen(.replace), keys: [.mac("⌥⌘F"), .hancom("⌃Q A")]),
