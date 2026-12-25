@@ -21,28 +21,45 @@ extension Dialogs {
                 ]),
             ]),
         ],
-        confirm: "모두 바꾸기", cancel: "닫기",
+        confirm: "다음 찾기", cancel: "닫기",
         extras: [
-            .init(title: "다음 찾기") { model, owner in
-                try step(model, owner)
-                return false
+            .init(naming: { erases($0) && (try? query($0)) != nil ? "모두 지우기" : "모두 바꾸기" }) { model, owner in
+                var params = try arguments(model)
+                let own = model.scope(.local)
+                if own.bool("selected_only") {
+                    // 고른 곳의 주소는 창을 열었을 때의 것이라, 문서를 고친 뒤에는 다른 글을 가리킬 수 있다.
+                    guard !own.bool(edited) else { throw DialogProblem("고른 곳이 이미 바뀌었습니다. 창을 닫고 새로 고른 다음 여세요") }
+                    (params["from"], params["to"]) = (.string(model.state.place.from), .string(model.state.place.to))
+                }
+                return .stays(try change(params, model, owner))
             },
             .init(title: "바꾸고 다음") { model, owner in
                 let place = owner.session.place
                 // 지금 고른 것이 찾은 곳일 때만 바꾼다. 아니면 먼저 찾아 보여 준다.
-                if let place, try owner.session.find(query(model)).contains(where: { $0.from == place.from && $0.to == place.to }) {
-                    try owner.runThrowing(EngineCall(.textReplace, with: arguments(model).merging(["from": .string(place.from), "to": .string(place.to)]) { $1 }))
+                let isFound = try owner.session.find(query(model)).contains { $0.from == place?.from && $0.to == place?.to }
+                if let place, isFound { try change(try arguments(model).merging(["from": .string(place.from), "to": .string(place.to)]) { $1 }, model, owner) }
+                do { try step(model, owner) } catch let problem as DialogProblem {
+                    guard isFound else { throw problem }
+                    return .stays("마지막 곳까지 바꿨습니다")
                 }
-                try step(model, owner)
-                return false
+                return .stays()
             },
         ],
-        steps: { model in
-            var params = try arguments(model)
-            if model.scope(.local).bool("selected_only") { (params["from"], params["to"]) = (.string(model.state.place.from), .string(model.state.place.to)) }
-            return [(.textReplace, params)]
-        }
+        act: step, staysOpen: true
     )
+
+    /// 이 창을 연 뒤에 문서를 고쳤다는 표시. 명령에는 보내지 않는다.
+    private static let edited = "edited"
+
+    @discardableResult
+    private static func change(_ params: [String: JSONValue], _ model: FormModel, _ owner: DocumentWindowController) throws -> String? {
+        let said = try owner.runThrowing(EngineCall(.textReplace, with: params))
+        model.scope(.local).set(edited, true)
+        return said
+    }
+
+    /// 바꿀 말도 모양도 없으면 찾은 말을 지우는 것이다.
+    private static func erases(_ model: FormModel) -> Bool { model.scope(.local).string("replace").isEmpty && model.scope(.local)["set"] == nil }
 
     /// 찾을 것. 말도 모양도 적지 않았으면 찾을 수 없다.
     private static func query(_ model: FormModel) throws -> JSONValue {
@@ -51,12 +68,13 @@ extension Dialogs {
         return own
     }
 
-    /// 바꿀 말의 칸을 건드리지 않았으면 글은 두고 모양만 바꾼다. 모양도 없으면 찾은 말을 지우는 것이다.
+    /// 바꿀 말의 칸이 비었으면 글은 두고 모양만 바꾼다. 쳤다가 지운 빈칸도 같다.
     private static func arguments(_ model: FormModel) throws -> [String: JSONValue] {
         let own = model.scope(.local)
         var params = ["find": try query(model)]
         params["set"] = own["set"]
-        params["replace"] = own["replace"] ?? (own["set"] == nil ? "" : nil)
+        let typed = own.string("replace")
+        params["replace"] = !typed.isEmpty || erases(model) ? .string(typed) : nil
         return params
     }
 

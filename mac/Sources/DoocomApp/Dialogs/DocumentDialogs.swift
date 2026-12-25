@@ -21,7 +21,7 @@ extension Dialogs {
             try owner.session.setPassword(nil)
             owner.pageView.refresh(contentChanged: true)
             owner.say("저장하면 암호가 풀립니다")
-            return true
+            return .closes
         }],
         act: { model, owner in
             let own = model.scope(.local)

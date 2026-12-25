@@ -30,7 +30,7 @@ extension Dialogs {
             ],
             extras: [.init(title: "글머리표·번호 없애기") { _, owner in
                 try owner.runThrowing(EngineCall(.listRemove))
-                return true
+                return .closes
             }],
             steps: { model in
                 let command = lists[model.tab]

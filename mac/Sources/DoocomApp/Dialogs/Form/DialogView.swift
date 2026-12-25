@@ -11,7 +11,7 @@ final class DialogView: Surface {
     let model: FormModel
     private let forms: [FormView]
     private var strip: TabStrip?
-    private let problem = Label("", Typeface.body, Palette.danger, wraps: true)
+    private let problem = Label(" ", Typeface.body, Palette.danger, wraps: true)
     private(set) var confirm: PushButton!
     private(set) var cancel: PushButton!
     private var extras: [PushButton] = []
@@ -26,7 +26,7 @@ final class DialogView: Surface {
         super.init(Palette.panel)
         confirm = PushButton(spec.confirm, isPrimary: true, key: "\r") { [weak self] in self?.onConfirm() }
         cancel = PushButton(spec.cancel, key: "\u{1b}") { [weak self] in self?.onCancel() }
-        extras = spec.extras.enumerated().map { index, extra in PushButton(extra.title) { [weak self] in self?.onExtra(index) } }
+        extras = spec.extras.enumerated().map { index, extra in PushButton(extra.title(model)) { [weak self] in self?.onExtra(index) } }
 
         let head = Label(spec.title, Typeface.title)
         let stack = column([head], spacing: Space.large)
@@ -55,7 +55,8 @@ final class DialogView: Surface {
             own.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         problem.preferredMaxLayoutWidth = spec.width
-        problem.isHidden = true
+        // 거듭 누르는 단추가 말이 뜰 때마다 포인터 밑에서 밀려나지 않게 자리를 비워 둔다.
+        problem.isHidden = !spec.staysOpen
         stack.addArrangedSubview(problem)
         let foot = row(extras + [spacer(), cancel, confirm])
         stack.addArrangedSubview(foot)
@@ -64,9 +65,12 @@ final class DialogView: Surface {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(spec.title)
-        model.onProblem = { [weak self] in self?.explain($0) }
+        model.onMessage = { [weak self] in self?.explain() }
         show(0)
-        model.watch { [weak self] in self?.linkStops() }
+        model.watch { [weak self] in
+            self?.linkStops()
+            self?.nameExtras()
+        }
         setFrameSize(fittingSize)
     }
 
@@ -93,10 +97,19 @@ final class DialogView: Surface {
     /// 열자마자 고칠 수 있게 첫 칸에 초점을 둔다.
     var firstStop: NSView { form.stops.first ?? confirm }
 
-    /// 실패의 이유를 단추 위에 보인다. 대화상자는 닫지 않는다.
-    private func explain(_ text: String?) {
-        problem.stringValue = text ?? ""
-        problem.isHidden = text == nil
+    private func nameExtras() {
+        for (button, extra) in zip(extras, spec.extras) where button.title != extra.title(model) {
+            button.title = extra.title(model)
+            button.invalidateIntrinsicContentSize()
+        }
+    }
+
+    /// 실패의 이유나 한 일을 단추 위에 보인다. 대화상자는 닫지 않는다.
+    private func explain() {
+        let text = model.problem ?? model.note
+        problem.stringValue = text ?? (spec.staysOpen ? " " : "")
+        problem.textColor = model.problem == nil ? Palette.text : Palette.danger
+        problem.isHidden = text == nil && !spec.staysOpen
         window?.setContentSize(fittingSize)
     }
 }

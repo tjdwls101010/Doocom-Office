@@ -18,16 +18,16 @@ extension Dialogs {
                     let name = model.scope(.local).string("new_name").trimmingCharacters(in: .whitespaces)
                     guard !name.isEmpty else { throw DialogProblem("새 스타일의 이름을 넣어 주세요") }
                     try owner.runThrowing(EngineCall(.styleCreate) { ["name": .string(name), "like": .string($0.place.to)] })
-                    return true
+                    return .closes
                 },
                 .init(title: "지금 모양으로 고치기") { model, owner in
                     let style = try chosen(model)
                     try owner.runThrowing(EngineCall(.styleEdit) { ["style": style, "like": .string($0.place.to)] })
-                    return true
+                    return .closes
                 },
                 .init(title: "지우기") { model, owner in
                     try owner.runThrowing(EngineCall(.styleDelete, with: ["style": try chosen(model)]))
-                    return true
+                    return .closes
                 },
             ],
             steps: { [(.styleApply, ["style": try chosen($0)])] },

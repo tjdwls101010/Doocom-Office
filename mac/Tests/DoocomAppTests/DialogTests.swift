@@ -431,10 +431,119 @@ struct DialogTests {
         #expect(bench.session.paragraphs.filter { $0.text.contains("글월") }.count == 1)
         dialog.view.select(1)
         try hand.set("진하게", "", 1)
-        dialog.confirm()
+        try press("모두 바꾸기")
         #expect(!bench.session.paragraphs.contains { $0.text.contains("문서") })
         #expect(try bench.session.findNext(["text": "글월", "char": ["bold": true]]))
         #expect(bench.session.undo() && bench.session.paragraphs.contains { $0.text.contains("문서") }, "모두 바꾸기는 되돌리기 한 번이다")
+    }
+
+    /// 찾아 바꾸기 창과, 거기서 단추를 누르는 손
+    private func replacing(_ bench: Bench) throws -> (dialog: DialogController, hand: Hand, press: (String) throws -> Void, note: () -> String?) {
+        let (dialog, hand) = try open(.replace, in: bench)
+        let press = { (title: String) throws in try #require(dialog.view.stops.compactMap { $0 as? PushButton }.first { $0.title == title }, "\(title) 단추가 없다").press() }
+        return (dialog, hand, press, { dialog.view.model.note })
+    }
+
+    @Test("찾아 바꾸기에서 Return은 다음 찾기다. 문서를 바꾸지 않고 창도 남는다")
+    func returnFindsNext() throws {
+        let bench = try Bench.report(.caret("s1/p1@0"))
+        let (dialog, hand, _, _) = try replacing(bench)
+        try hand.set("찾을 말", "문서")
+        let before = bench.session.paragraphs.map(\.text)
+        #expect(dialog.view.confirm.keyEquivalent == "\r" && dialog.view.confirm.title == "다음 찾기")
+        #expect(dialog.view.stops.compactMap { $0 as? PushButton }.filter { !$0.keyEquivalent.isEmpty }.count == 2, "키가 있는 단추는 다음 찾기와 닫기뿐이다")
+        var places: [String] = []
+        for _ in 0..<2 {
+            dialog.confirm()
+            places.append(try #require(bench.session.place).from)
+        }
+        #expect(Set(places).count == 2, "거듭 누르면 다음 것으로 간다")
+        #expect(bench.session.paragraphs.map(\.text) == before && bench.session.state?.canUndo == bench.session.isModified)
+        #expect(bench.window.dialog === dialog)
+        dialog.close()
+    }
+
+    @Test("바꿀 말이 비면 이름이 모두 지우기고, 몇 곳인지 말한 뒤 창을 닫지 않는다")
+    func erasing() throws {
+        let bench = try Bench.report(.caret("s1/p1@0"))
+        let (dialog, hand, press, note) = try replacing(bench)
+        let every = { bench.session.paragraphs.map(\.text).joined(separator: "\n") }
+        let count = every().components(separatedBy: "문서").count - 1
+        #expect(count > 1)
+        try hand.set("찾을 말", "문서")
+        try hand.set("바꿀 말", "글월")
+        try press("모두 바꾸기")
+        #expect(note() == "\(count)곳을 바꿨습니다" && bench.window.workspace.status.message?.text == note())
+        #expect(bench.window.dialog === dialog)
+        try hand.set("찾을 말", "글월")
+        #expect(note() == nil, "칸을 고치면 앞의 결과는 지운다")
+        try hand.set("바꿀 말", "")
+        try press("모두 지우기")
+        #expect(note() == "\(count)곳을 지웠습니다" && !every().contains("글월"))
+        dialog.close()
+    }
+
+    @Test("찾아 바꾸기의 상태마다 글이 잘리거나 겹치지 않는다")
+    func replacingLooks() throws {
+        for (name, appearance) in Screen.appearances {
+            let bench = try Bench.report(.caret("s1/p1@0"))
+            let (dialog, hand, press, _) = try replacing(bench)
+            dialog.view.appearance = NSAppearance(named: appearance)
+            var height: CGFloat?
+            func shoot(_ state: String) throws {
+                dialog.view.setFrameSize(dialog.view.fittingSize)
+                #expect(height == nil || height == dialog.view.frame.height, "말이 뜨면 단추가 밀려난다")
+                height = dialog.view.frame.height
+                #expect(Screen.faults(in: dialog.view).isEmpty, "\(state)")
+                try Screen.shoot(dialog.view, "찾아 바꾸기-\(state)-\(name)")
+            }
+            #expect(dialog.view.stops.contains { ($0 as? PushButton)?.title == "모두 바꾸기" }, "찾을 말도 없는데 지우겠다고 한다")
+            try shoot("처음")
+            try hand.set("찾을 말", "문서")
+            try hand.set("바꿀 말", "글월")
+            try press("모두 바꾸기")
+            try shoot("바꾼 뒤")
+            try press("다음 찾기")
+            try shoot("못 찾음")
+            try hand.set("찾을 말", "추진 배경")
+            try press("바꾸고 다음")
+            try press("바꾸고 다음")
+            #expect(dialog.view.model.problem == nil && dialog.view.model.note == "마지막 곳까지 바꿨습니다")
+            dialog.close()
+        }
+    }
+
+    @Test("바꿀 말을 쳤다가 지우고 모양만 고르면 글은 남는다")
+    func shapeOnly() throws {
+        let bench = try Bench.report(.caret("s1/p1@0"))
+        let (dialog, hand, press, _) = try replacing(bench)
+        try hand.set("찾을 말", "문서")
+        try hand.set("바꿀 말", "글")
+        try hand.set("바꿀 말", "")
+        dialog.view.select(1)
+        try hand.set("진하게", "", 1)
+        let before = bench.session.paragraphs.map(\.text)
+        try press("모두 바꾸기")
+        #expect(bench.session.paragraphs.map(\.text) == before)
+        #expect(try bench.session.findNext(["text": "문서", "char": ["bold": true]]))
+        dialog.close()
+    }
+
+    @Test("고른 곳에서만 바꾼 뒤 다시 누르면, 밀린 자리의 다른 글을 바꾸지 않는다")
+    func selectionOnce() throws {
+        let bench = try Bench.report(.span("s1/p3@0", "s1/p3@12"))
+        let (dialog, hand, press, _) = try replacing(bench)
+        try hand.set("찾을 말", "우리")
+        try hand.set("바꿀 말", "")
+        try hand.set("고른 곳에서만")
+        try press("모두 지우기")
+        let after = bench.session.paragraphs.map(\.text)
+        // "문서" 바로 뒤의 "를"은 고르지 않은 글이다. 앞에서 두 글자를 지워 낡은 주소 안으로 밀려 들어왔다.
+        try hand.set("찾을 말", "를")
+        try press("모두 지우기")
+        #expect(bench.session.paragraphs.map(\.text) == after)
+        #expect(dialog.view.model.problem?.contains("새로 고른") == true)
+        dialog.close()
     }
 
     @Test("문서 정보는 지금 문서의 통계를 보인다")
