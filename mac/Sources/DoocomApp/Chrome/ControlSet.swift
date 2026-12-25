@@ -70,7 +70,11 @@ final class ControlSet {
         switch field {
         case .font:
             let own = FontField("글꼴", width: width ?? 148, families: { [weak self] in self?.host.map { $0.fonts.families(usedIn: $0.state) } ?? [] }) { [weak self] in self?.char("글꼴", "font", .string($0)) }
-            follow { own.show($0.char.hangul("font")?.string); own.isEnabled = $0.locked == nil }
+            follow {
+                let (name, andMore) = $0.char.font("font")
+                own.show(name, andMore: andMore, substitute: $0.substitute(for: name))
+                own.isEnabled = $0.locked == nil
+            }
             return own
         case .size:
             let sizes: [Double] = [8, 9, 10, 10.5, 11, 12, 13, 14, 15, 16, 18, 20, 24, 28, 32, 40, 54, 72]

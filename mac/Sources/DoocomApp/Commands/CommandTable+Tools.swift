@@ -6,6 +6,7 @@ extension CommandTable {
         Command("tools.spelling.next", "다음 맞춤법 오류", "Next Misspelling", ["맞춤법 검사", "교정"], icon: .symbol("text.badge.checkmark"), .at(.tools, 0), .screen(.nextMisspelling), keys: [.mac("⌘;"), .hancom("F8")]),
         Command("tools.spelling.suggest", "추천 말 보기", "Show Suggestions", ["맞춤법 고치기", "교정", "맞춤법 추천"], .at(.tools, 0), .screen(.suggestSpelling), keys: [.mac("⇧⌘;")]),
         Command("tools.spelling", "맞춤법 밑줄 보이기", "Check Spelling While Typing", ["맞춤법 도우미", "빨간 줄"], icon: .symbol("underline"), .at(.tools, 0), .screen(.toggleSpelling), check: { $0.spelling ? .on : .off }),
+        Command("tools.missing-fonts", "대체 글꼴 보기", "Show Substituted Fonts", ["없는 글꼴", "글꼴 바뀜", "글꼴 설치"], .at(.tools, 1), .screen(.showMissingFonts), needs: [.missingFonts]),
     ]
 
     /// 앱·윈도우·도움말 메뉴

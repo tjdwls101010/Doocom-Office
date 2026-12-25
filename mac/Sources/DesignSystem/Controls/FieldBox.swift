@@ -11,13 +11,19 @@ enum FieldFrame {
         shape.stroke()
     }
 
-    /// 고르는 칸의 글과 펼침 표시
-    static func drawChoice(_ text: String, isPlaceholder: Bool = false, in bounds: CGRect, isEnabled: Bool) {
+    /// 고르는 칸의 글과 펼침 표시. `note`는 오른쪽에 작게 덧붙이는 말이다.
+    static func drawChoice(_ text: String, isPlaceholder: Bool = false, note: String? = nil, in bounds: CGRect, isEnabled: Bool) {
         draw(in: bounds, isEnabled: isEnabled)
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
         let color = !isEnabled ? Palette.disabledText : isPlaceholder ? Palette.placeholder : Palette.text
-        (text as NSString).draw(in: CGRect(x: 8, y: 4, width: bounds.width - 26, height: 16), withAttributes: [.font: Typeface.body, .foregroundColor: color, .paragraphStyle: style])
+        var room = bounds.width - 26
+        if let note {
+            let own = NSAttributedString(string: note, attributes: [.font: Typeface.caption, .foregroundColor: isEnabled ? Palette.secondaryText : Palette.disabledText])
+            room -= own.size().width + 6
+            own.draw(at: NSPoint(x: 8 + room + 4, y: (bounds.height - own.size().height) / 2))
+        }
+        (text as NSString).draw(in: CGRect(x: 8, y: 4, width: room, height: 16), withAttributes: [.font: Typeface.body, .foregroundColor: color, .paragraphStyle: style])
         Chevron.draw(at: NSPoint(x: bounds.maxX - 10, y: bounds.midY), color: isEnabled ? Palette.secondaryText : Palette.disabledText)
     }
 }

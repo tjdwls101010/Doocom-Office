@@ -23,7 +23,7 @@ use std::{
     path::Path,
 };
 
-pub use check::SubstitutedFont;
+pub use check::{MissingFont, SubstitutedFont};
 pub(crate) use laid_out::Whereabouts;
 pub use scope::Scope;
 

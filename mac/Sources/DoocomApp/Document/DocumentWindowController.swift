@@ -24,6 +24,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// 칠 때마다 디스크에 묻지 않게, 파일이 바뀌었을 수 있을 때만 다시 본다.
     private var isFileLocked = false
     private var contentIsStale = true
+    private var missingFonts: [MissingFont] = []
 
     init(session: EngineSession, preferences: Preferences) {
         (self.session, self.preferences, fonts) = (session, preferences, FontCatalog(session))
@@ -36,6 +37,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         )
         window.page = pageView
         super.init(window: window)
+        missingFonts = session.missingFonts
         state = readState()
         window.minSize = NSSize(width: 640, height: 420)
         window.tabbingMode = .preferred
@@ -113,6 +115,14 @@ final class DocumentWindowController: NSWindowController, CommandHost {
 
     // MARK: 상태를 화면에
 
+    /// 이 Mac에 없는 글꼴을 다시 읽는다. 문서를 처음부터 보므로, 치는 동안이 아니라 손이 쉴 때 한다.
+    @objc func readFonts() {
+        let now = session.missingFonts
+        guard now != missingFonts else { return }
+        missingFonts = now
+        scheduleRefresh()
+    }
+
     /// 한 번 치는 동안 여러 번 바뀌어도 화면은 한 번만 고친다.
     private func scheduleRefresh() {
         guard !isRefreshing else { return }
@@ -120,7 +130,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         DispatchQueue.main.async { [weak self] in self?.refreshNow() }
     }
 
-    private func readState() -> DocumentState { DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, spelling: preferences.spelling, trying: trying?.title) }
+    private func readState() -> DocumentState { DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, spelling: preferences.spelling, trying: trying?.title, missingFonts: missingFonts) }
 
     /// 화면은 다음 차례에 고치므로, 방금 한 일까지 말하려면 새로 읽는다.
     var stateNow: DocumentState { readState() }
@@ -284,6 +294,8 @@ extension DocumentWindowController: PageViewDelegate {
             (document as? HancomDocument)?.recovery?.changed()
             contentIsStale = true
             pageView.spelling.schedule(in: pageView)
+            NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(readFonts), object: nil)
+            perform(#selector(readFonts), with: nil, afterDelay: 1, inModes: [.common])
             hidePasteOptions()
         }
         blockPresses = 0

@@ -199,7 +199,7 @@ struct DialogTests {
         try hand.set("언어", "영문")
         try hand.set("글꼴", "Arial")
         try hand.set("언어", "대표(모든 언어)")
-        #expect(hand.shown("글꼴") == "", "언어마다 다르면 대표 값은 없다")
+        #expect(dialog.view.form.descendants(FontField.self).first?.text == "함초롬바탕 외", "언어마다 다르면 한글의 것과 '외'로 말한다")
         dialog.confirm()
         #expect(bench.value("char.format", "set.font.latin") == "Arial" && bench.value("char.format", "set.font.hangul") == "함초롬바탕")
     }

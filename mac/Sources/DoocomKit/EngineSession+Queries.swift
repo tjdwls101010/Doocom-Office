@@ -43,6 +43,9 @@ extension EngineSession {
         return Properties(answer["params"] ?? [:], mixed: Set(answer["mixed"]?.array?.compactMap(\.string) ?? []), details: answer["details"])
     }
 
+    /// 문서의 글이 쓰는 글꼴 가운데 이 Mac에 없는 것. 문서에 나오는 차례다. 문서를 처음부터 보므로 긴 문서에서는 칠 때마다 묻지 않는다.
+    public var missingFonts: [MissingFont] { ask("missing_fonts") ?? [] }
+
     /// 문서의 글꼴 `name`으로 적힌 글을 이 Mac에서 그리는 글꼴. 그릴 것이 없으면 `nil`이다.
     public func drawnFont(_ name: String, for text: String, bold: Bool) -> DrawnFont? { ask("drawn_font", ["name": .string(name), "text": .string(text), "bold": .bool(bold)]) }
 

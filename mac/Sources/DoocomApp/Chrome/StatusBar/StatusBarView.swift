@@ -15,6 +15,9 @@ final class StatusBarView: Surface {
     private let minus: ToolButton
     private let plus: ToolButton
     private let percent: ToolButton
+    /// 이 Mac에 없는 글꼴이 있을 때만 있다. 단추의 이름은 바꿀 수 없어 수가 바뀌면 새로 만든다.
+    private var fonts: ToolButton?
+    var fontsPlace: CGRect { fonts?.frame ?? CGRect(x: zoomLeft, y: 0, width: 0, height: bounds.height) }
     /// 확대를 정한다.
     var onZoom: (CGFloat) -> Void = { _ in }
 
@@ -48,12 +51,26 @@ final class StatusBarView: Surface {
     func update(_ state: DocumentState) {
         guard state != self.state else { return }
         self.state = state
+        if fonts?.title != fontsTitle { makeFonts() }
         slider.doubleValue = log(state.zoom)
         percent.setAccessibilityValue(zoomText)
         // 막대의 값은 비율의 로그라 그대로 읽으면 뜻이 없다.
         slider.setAccessibilityValueDescription(zoomText)
         setAccessibilityValue(shown.joined(separator: ", "))
         needsDisplay = true
+    }
+
+    private var fontsTitle: String? { state.missingFonts.isEmpty ? nil : "대체 글꼴 \(state.missingFonts.count)" }
+
+    private func makeFonts() {
+        fonts?.removeFromSuperview()
+        fonts = fontsTitle.map { title in
+            let own = ToolButton(title, icon: nil, look: .menu) { [host] _ in host.perform("tools.missing-fonts") }
+            own.toolTip = "이 Mac에 없어 다른 글꼴로 그리는 것들"
+            addSubview(own)
+            return own
+        }
+        needsLayout = true
     }
 
     /// 다음에 문서가 바뀔 때까지 보인다. 화면을 읽어 주는 사람에게도 알린다.
@@ -84,7 +101,10 @@ final class StatusBarView: Surface {
     /// 확대 도구의 왼쪽 끝
     private var zoomLeft: CGFloat { bounds.width - (slider.isHidden ? 104 : 204) }
 
-    private var room: CGFloat { zoomLeft - 28 }
+    /// 알릴 말이 쓸 수 있는 오른쪽 끝
+    private var right: CGFloat { zoomLeft - (fonts.map { $0.intrinsicContentSize.width + 8 } ?? 0) }
+
+    private var room: CGFloat { right - 28 }
 
     /// 자리가 모자라 다 보이지 못하는 알림은 도움말로도 보인다.
     private func explainCut() { toolTip = message.flatMap { width($0.text) > room ? $0.text : nil } }
@@ -100,6 +120,7 @@ final class StatusBarView: Surface {
         slider.isHidden = bounds.width < 620
         explainCut()
         let y = (bounds.height - Height.control) / 2
+        fonts?.frame = CGRect(x: right, y: y, width: zoomLeft - right - 8, height: Height.control)
         minus.frame = CGRect(x: zoomLeft - 2, y: y, width: 26, height: Height.control)
         slider.frame = CGRect(x: zoomLeft + 26, y: y + 4, width: 100, height: 16)
         plus.frame = CGRect(x: bounds.width - 78, y: y, width: 26, height: Height.control)
@@ -120,7 +141,7 @@ final class StatusBarView: Surface {
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
             let look: [NSAttributedString.Key: Any] = [.font: Typeface.digits, .foregroundColor: message.isUrgent ? Palette.danger : Palette.accent, .paragraphStyle: style]
-            (message.text as NSString).draw(in: CGRect(x: x, y: 6, width: max(0, zoomLeft - 12 - x), height: 16), withAttributes: look)
+            (message.text as NSString).draw(in: CGRect(x: x, y: 6, width: max(0, right - 12 - x), height: 16), withAttributes: look)
         }
         let zoom = NSAttributedString(string: zoomText, attributes: [.font: Typeface.digits, .foregroundColor: Palette.secondaryText])
         zoom.draw(at: NSPoint(x: percent.frame.midX - zoom.size().width / 2, y: 6))

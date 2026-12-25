@@ -76,6 +76,7 @@ fn Session::located_report
 fn Session::look_at
 fn Session::losses_told
 fn Session::matches
+fn Session::missing_fonts
 fn Session::move_caret
 fn Session::move_cells
 fn Session::move_to
@@ -168,6 +169,7 @@ struct Geometry { tables, objects, text }
 struct Heading { at, level, label, text, page }
 struct LocatedReport { preserved, rewritten, relined, removed, lost }
 struct MergedCell { op, given, used }
+struct MissingFont { own, from, to }
 struct ObjectAddress
 struct ObjectPlace { object, kind, behind, x, y, width, height }
 struct Operation { command, name, with }

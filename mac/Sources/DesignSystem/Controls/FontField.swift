@@ -39,13 +39,23 @@ public final class FontField: NSButton {
     public override var acceptsFirstResponder: Bool { takesFocus && isEnabled }
     public override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
 
-    public func show(_ value: String?) {
-        self.value = value
-        setAccessibilityValue(value ?? "섞임")
+    /// 다른 언어에는 다른 글꼴이 섞여 있는가
+    private var hasMore = false
+    /// 이 Mac에 없어 대신 그리는 글꼴의 이름
+    public private(set) var substitute: String?
+
+    public func show(_ value: String?, andMore: Bool = false, substitute: String? = nil) {
+        (self.value, hasMore, self.substitute) = (value, andMore, substitute)
+        let missing = substitute.map { "이 Mac에 없는 글꼴입니다. 대신 그리는 글꼴: \($0). 줄과 쪽은 원래 글꼴의 폭으로 나눕니다" }
+        toolTip = [title, missing].compactMap { $0 }.joined(separator: "\n")
+        setAccessibilityValue(value.map { [hasMore ? "\($0) 외" : $0, missing].compactMap { $0 }.joined(separator: ", ") } ?? "섞임")
         needsDisplay = true
     }
 
-    public override func draw(_ dirtyRect: NSRect) { FieldFrame.drawChoice(value ?? (isEnabled ? emptyText : ""), isPlaceholder: value == nil, in: bounds, isEnabled: isEnabled) }
+    /// 칸에 보이는 글
+    public var text: String { value.map { hasMore ? "\($0) 외" : $0 } ?? (isEnabled ? emptyText : "") }
+
+    public override func draw(_ dirtyRect: NSRect) { FieldFrame.drawChoice(text, isPlaceholder: value == nil, note: substitute == nil ? nil : "대체", in: bounds, isEnabled: isEnabled) }
 
     public override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Radius.control, yRadius: Radius.control).fill() }
     public override var focusRingMaskBounds: NSRect { bounds }

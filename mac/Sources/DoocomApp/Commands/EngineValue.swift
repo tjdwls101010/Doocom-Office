@@ -24,6 +24,13 @@ extension Properties {
     /// 언어마다 있는 값이면 한글의 것
     func hangul(_ path: String) -> JSONValue? { self[path + ".hangul"] ?? self[path] }
 
+    /// 글꼴은 언어마다 있다. 한글의 것을 말하고, 다른 언어의 것이 다르거나 섞였으면 `andMore`다.
+    func font(_ path: String) -> (name: String?, andMore: Bool) {
+        guard let each = self[path]?.object else { return (self[path]?.string, false) }
+        let every = FormScope.languages.dropFirst().map { each[$0.key] }
+        return (each["hangul"]?.string, !every.allSatisfy { $0 == every[0] })
+    }
+
     /// 켜고 끄는 값: 참거짓이거나, 꺼지면 `"none"`이고 켜지면 다른 것
     func check(_ path: String) -> NSControl.StateValue {
         if isMixed(path) { return .mixed }

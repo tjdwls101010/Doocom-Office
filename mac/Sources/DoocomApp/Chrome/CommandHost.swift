@@ -34,6 +34,12 @@ final class FontCatalog {
         return bold && !own.heavy ? [.font: font, .strokeWidth: -3] : [.font: font]
     }
 
+    /// PostScript 이름을 사람이 아는 이름으로
+    nonisolated static func title(_ name: String) -> String {
+        guard let family = NSFont(name: name, size: 12)?.familyName else { return name }
+        return NSFontManager.shared.localizedName(forFamily: family, face: nil)
+    }
+
     private lazy var installed: [String] = {
         let manager = NSFontManager.shared
         let names = manager.availableFontFamilies.filter { !$0.hasPrefix(".") }.map { manager.localizedName(forFamily: $0, face: nil) }
