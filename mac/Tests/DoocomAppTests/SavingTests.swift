@@ -238,6 +238,24 @@ struct SavingTests {
         document.close()
     }
 
+    @Test(arguments: [("보고서_v1.2.hwpx", "보고서_v1.2"), ("2026:12:25 회의.hwpx", "2026/12/25 회의"), ("계획.hwpx.hwpx", "계획.hwpx"), ("보고서_v1.2", "보고서_v1.2")]) func 내보낼_이름에서_확장자만_뗀다(file: String, name: String) throws {
+        let url = try temporaryFolder().appending(path: file)
+        try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: url)
+        // Finder에서 확장자를 숨긴 파일이면 창의 제목에 확장자가 없다.
+        for hidden in [false, true] {
+            try FileManager.default.setAttributes([.extensionHidden: hidden], ofItemAtPath: url.path)
+            let document = try HancomDocument(contentsOf: url, ofType: DocumentController.type)
+            document.makeWindowControllers()
+            #expect(try window(document).exportName == name, "\(document.displayName ?? "")")
+            document.close()
+        }
+        let new = try HancomDocument(newDocument: "hwpx", setup: [])
+        new.displayName = "제목 없음 1.5"
+        new.makeWindowControllers()
+        #expect(try window(new).exportName == "제목 없음 1.5")
+        new.close()
+    }
+
     /// 암호는 `abc123`이다. 틀리면 다시 묻고, 취소하면 열지 않는다.
     @Test func 암호_문서는_맞을_때까지_암호를_묻는다() throws {
         let original = HancomDocument.askPassword
