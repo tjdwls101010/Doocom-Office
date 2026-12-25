@@ -52,8 +52,18 @@ final class SettingsView: Surface {
         let spelling = CheckBox(CommandTable["tools.spelling"].name) { preferences.spelling = $0 }
         spelling.show(preferences.spelling)
         let note = Label("연 문서는 원래 형식 그대로 저장합니다. 이 설정은 새로 만드는 문서에만 쓰입니다.", Typeface.label, Palette.secondaryText)
-        let stack = column([Label("맞춤법", Typeface.strong), spelling, Label("새 문서", Typeface.strong), row([Label("형식", Typeface.body, Palette.secondaryText), format]), note])
-        stack.setCustomSpacing(Space.huge, after: spelling)
+        let icons = PickGrid("앱 아이콘", columns: 2, cell: CGSize(width: 116, height: 116), gap: Space.large, Logo.allCases.map { logo in
+            .init(value: logo.rawValue, name: logo.name) { rect, color in
+                logo.draw(in: CGRect(x: rect.midX - 38, y: rect.minY + 8, width: 76, height: 76))
+                let name = NSAttributedString(string: logo.name, attributes: [.font: Typeface.body, .foregroundColor: color])
+                name.draw(at: NSPoint(x: rect.midX - name.size().width / 2, y: rect.maxY - 26))
+            }
+        }) { Logo(rawValue: $0).map { preferences.icon = $0 } }
+        icons.show(preferences.icon.rawValue)
+        let stack = column([Label("맞춤법", Typeface.strong), spelling, Label("새 문서", Typeface.strong), row([Label("형식", Typeface.body, Palette.secondaryText), format]), note,
+            Label("앱 아이콘", Typeface.strong), icons, Label("앱이 켜져 있는 동안 Dock의 아이콘이 바뀝니다.", Typeface.label, Palette.secondaryText),
+        ])
+        for own in [spelling, note] { stack.setCustomSpacing(Space.huge, after: own) }
         return stack
     }
 

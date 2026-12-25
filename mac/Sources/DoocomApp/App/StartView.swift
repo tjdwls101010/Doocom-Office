@@ -45,7 +45,9 @@ final class StartView: Surface {
         if let looks { main.setCustomSpacing(Space.huge + Space.tiny, after: looks) }
         main.setCustomSpacing(Space.huge + Space.tiny, after: recents.isEmpty ? tiles : list)
         start = recents.isEmpty ? tiles.arrangedSubviews.first : list.table
-        let name = column([Label(brand.name, .systemFont(ofSize: 19, weight: .semibold)), Label("버전 \(brand.version)", Typeface.label, Palette.secondaryText)], spacing: Space.tiny)
+        let logo = LogoView(.leaf)
+        let name = column([logo, Label(brand.name, .systemFont(ofSize: 19, weight: .semibold)), Label("버전 \(brand.version)", Typeface.label, Palette.secondaryText)], spacing: Space.tiny)
+        name.setCustomSpacing(Space.medium, after: logo)
         let notice = Label(brand.independenceNotice, Typeface.caption, Palette.secondaryText, wraps: true)
         notice.preferredMaxLayoutWidth = 176
         let line = Hairline(vertical: true)
@@ -233,4 +235,22 @@ private final class RecentList: NSView, NSTableViewDataSource, NSTableViewDelega
 fileprivate final class RecentTable: NSTableView {
     var onKey: (NSEvent) -> Bool = { _ in false }
     override func keyDown(with event: NSEvent) { if !onKey(event) { super.keyDown(with: event) } }
+}
+
+/// 첫 화면의 로고. 그림일 뿐이라 화면을 읽어 주는 기능은 지나친다. 이름은 바로 아래에 있다.
+@MainActor
+private final class LogoView: NSView {
+    private let logo: Logo
+
+    init(_ logo: Logo) {
+        self.logo = logo
+        super.init(frame: .zero)
+        fixed(width: 56, height: 56)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    // 잎은 틀의 가장자리까지 차지 않는다. 왼쪽 끝을 아래의 이름과 맞춘다.
+    override func draw(_ dirtyRect: NSRect) { logo.draw(in: bounds.insetBy(dx: -5, dy: -5)) }
 }

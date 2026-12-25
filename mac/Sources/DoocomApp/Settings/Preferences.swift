@@ -22,6 +22,7 @@ final class Preferences {
         if let old = store?.object(forKey: "inspector") as? Bool { view.inspector = old }
         if let own = store?.stringArray(forKey: "inspectors") { view.inspectors = Set(own.compactMap(ChromeLayout.init)) }
         look = store?.string(forKey: "look").flatMap(Look.Style.init).map { Look.Choice($0, cover: (store?.object(forKey: "lookCover") as? Double).map { CGFloat($0) } ?? Look.usualCover) }
+        icon = store?.string(forKey: "icon").flatMap(Logo.init) ?? .square
         spelling = flag("spelling", true)
         let saved = store?.dictionary(forKey: "shortcuts") as? [String: [String]] ?? [:]
         shortcuts = Dictionary(uniqueKeysWithValues: saved.map { (CommandID($0), $1) })
@@ -48,6 +49,15 @@ final class Preferences {
         didSet {
             guard let look, look != oldValue else { return }
             save(["look": look.style.rawValue, "lookCover": Double(look.cover)])
+            tell(Self.changed)
+        }
+    }
+
+    /// 켜져 있는 동안 Dock에 보일 아이콘
+    var icon: Logo {
+        didSet {
+            guard icon != oldValue else { return }
+            save(["icon": icon.rawValue])
             tell(Self.changed)
         }
     }

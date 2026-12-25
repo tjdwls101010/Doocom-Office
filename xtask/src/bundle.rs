@@ -165,11 +165,14 @@ fn build_extension([name, class, framework]: [&str; 3], extension: &Path, brand:
     run(Command::new("strip").args(["-S", "-x"]).arg(&executable))
 }
 
-/// 그림은 `mac/Icon/main.swift`가 그린다.
+/// 그림은 앱과 같은 `Logo.swift`가 그린다.
 fn icon(to: &Path) -> Result<()> {
     let folder = tempfile::tempdir()?;
     let (tool, set) = (folder.path().join("icon"), folder.path().join("AppIcon.iconset"));
-    run(swiftc().arg("mac/Icon/main.swift").arg("-o").arg(&tool))?;
+    run(swiftc()
+        .args(["mac/Icon/main.swift", "mac/Sources/DesignSystem/Logo.swift"])
+        .arg("-o")
+        .arg(&tool))?;
     run(Command::new(&tool).arg(&set))?;
     run(Command::new("iconutil")
         .args(["--convert", "icns", "--output"])
