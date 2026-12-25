@@ -464,6 +464,12 @@ fn read_script(from: &str, file: Option<&std::path::Path>) -> Result<Script, Fai
         std::fs::read_to_string(from)
     };
     let text = text.map_err(|error| Failure::usage(format!("스크립트 {from}를 읽지 못했다: {error}")))?;
+    // 배열을 객체의 필드 목록으로 읽어 보려다 나는 오류는 무엇이 틀렸는지 말해 주지 않는다.
+    if text.trim_start().starts_with('[') {
+        let message =
+            "스크립트의 맨 위는 명령의 배열이 아니라 {\"ops\": [명령, …]}이다. 있는 문서를 고치면 rev도 함께 적는다";
+        return Err(Failure::usage(message.into()));
+    }
     let mut script: Script = serde_json::from_str(&text).map_err(|error| {
         Failure::usage(format!(
             "스크립트의 꼴이 틀렸다: {error}. 꼴과 예는 `doocom run --help`에 있다"

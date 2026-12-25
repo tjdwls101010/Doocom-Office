@@ -339,3 +339,12 @@ fn 도움말이_되풀이하지_않고_인자의_이름이_같다() {
         "{convert}"
     );
 }
+
+#[test]
+fn 배열만_준_스크립트에는_꼴을_말해_준다() {
+    let f = Folder::new();
+    let script = r#"[{"do": "text.insert", "with": {"at": "s1/p1", "text": "가"}}]"#;
+    let (code, value) = f.doocom(&["run", "--new", "--script", "-", "--out", "a.hwpx"], script);
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(code == 2 && message.contains(r#"{"ops": ["#), "{message}");
+}
