@@ -41,7 +41,7 @@ final class WorkspaceView: NSView {
     private var palette: PaletteView?
     /// 본문과 그 위의 눈금자와 경고. 판이 드나드는 동안 판의 끝까지만 보인다.
     private let stage = Stage()
-    private let ribbonBack = Surface(Palette.chrome)
+    private let ribbonBack = Surface(Palette.frame)
     private let lines = (0..<3).map { _ in Hairline() }
 
     init(page: PageView, host: CommandHost, source: SidebarSource, gridZoom: CGFloat) {
@@ -61,6 +61,7 @@ final class WorkspaceView: NSView {
         // 제목 막대를 피해 스스로 밀지 않게 한다. 자리는 여기서 모두 정한다.
         for own in [scroll, gridScroll] { own.automaticallyAdjustsContentInsets = false }
         ribbonBack.addSubview(ribbon)
+        Backdrop(solid: Palette.chrome).lay(under: self)
         for view in [stage, ribbonBack, sidebar, inspector, status] as [NSView] + lines {
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)

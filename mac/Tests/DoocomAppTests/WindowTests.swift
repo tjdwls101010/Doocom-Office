@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import DoocomKit
 import Testing
 
@@ -165,6 +166,21 @@ struct WindowTests {
         let bar = { window.frame.height - window.contentLayoutRect.height }
         #expect(view.frame.height == window.frame.height && bar() > 20)
         #expect(view.convert(view.ribbon.bounds, from: view.ribbon).minY == bar())
+        // 내용이 제목 막대의 뒤에 있어야 거기 놓인 단추가 보이고 눌린다. 모습을 바꿔도 그렇다.
+        let obstacle = Look.obstacle
+        defer { Look.obstacle = obstacle; Look.wear(.init(.solid)) }
+        Look.obstacle = { nil }
+        for style in Look.Style.allCases + [.solid] {
+            Look.wear(.init(style))
+            for own in [window, try #require(try Bench.report().window.window)] {
+                own.layoutIfNeeded()
+                let button = try #require(own.toolbar?.items.first { $0.itemIdentifier.rawValue == "view.sidebar" }?.view)
+                let frame = try #require(own.contentView?.superview)
+                let hit = frame.hitTest(frame.convert(button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil), from: nil))
+                #expect(hit === button, "\(style) \(hit.map { "\(type(of: $0))" } ?? "없음")")
+                #expect(own.isOpaque == (style == .solid))
+            }
+        }
         let before = bar()
         window.addTabbedWindow(try #require(two.window.window), ordered: .above)
         window.tabGroup?.selectedWindow = window

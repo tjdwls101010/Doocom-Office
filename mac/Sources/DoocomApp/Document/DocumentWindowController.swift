@@ -51,9 +51,9 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         window.tabbingMode = .automatic
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.titlebarAppearsTransparent = true
-        window.backgroundColor = Palette.chrome
         window.toolbarStyle = .unified
         window.contentView = workspace
+        Backdrop.dress(window)
         // 탭 막대가 생기거나 전체 화면을 오가면 제목 막대의 높이가 달라진다.
         barHeight = window.observe(\.contentLayoutRect) { [weak workspace] _, _ in MainActor.assumeIsolated { workspace?.needsLayout = true } }
         installToolbar()

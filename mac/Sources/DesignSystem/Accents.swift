@@ -38,7 +38,10 @@ public enum Activity {
     public static func watch() {
         let redraw: @Sendable (Notification) -> Void = { note in
             let window = note.object as? NSWindow
-            MainActor.assumeIsolated { (window.map(family) ?? NSApplication.shared.windows).forEach { refresh($0.contentView?.superview) } }
+            MainActor.assumeIsolated {
+                Look.wear()
+                (window.map(family) ?? NSApplication.shared.windows).forEach { refresh($0.contentView?.superview) }
+            }
         }
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification, NSColor.systemColorsDidChangeNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main, using: redraw)

@@ -7,7 +7,7 @@ public enum Palette {
     /// 바탕 위에 강조색으로 쓰는 글자와 그림
     static let accentInk = NSColor(name: nil) { appearance in
         let (fill, dark) = (resolved(accent, appearance), isDark(appearance))
-        let backs = [chrome, panel, field].map { resolved($0, appearance) }
+        let backs = [chrome, panel, field].map { resolved($0, appearance) } + (Look.now.cover == nil ? [] : [worstGlass(isDark: dark)])
         // 옅은 면 위에서도 읽혀야 한다. 대비 증가에서는 그 면도 진해진다.
         let soft = backs.map { Contrast.over(resolved(accentSoft, appearance), $0) }
         return Contrast.legible(fill, on: backs + soft, toward: dark ? .white : .black, least: isRaised(appearance) ? 7 : 4.5)
@@ -31,12 +31,19 @@ public enum Palette {
     /// 시험은 이 Mac의 설정 대신 이것을 바꾼다.
     nonisolated(unsafe) static var systemAccent: () -> NSColor? = { UserDefaults.standard.object(forKey: "AppleAccentColor") == nil ? nil : .controlAccentColor }
 
+    /// 창틀이 스스로 칠하는 색. 리퀴드에서는 칠하지 않아 창의 바닥(`Backdrop`)이 비친다.
+    public static let frame = NSColor(name: nil) { Look.now.cover == nil ? resolved(chrome, $0) : .clear }
+    /// 설정처럼 창 전체가 판 하나인 창의 바탕
+    public static let sheet = NSColor(name: nil) { Look.now.cover == nil ? resolved(panel, $0) : .clear }
+    /// 덮는 색이 없을 때 유리가 가장 어두워지는(밝은 화면), 가장 밝아지는(어두운 화면) 정도. 흑백 격자를 뒤에 두고 잰 값이다. 창틀의 글자는 이 위에서도 읽혀야 한다.
+    static func worstGlass(isDark: Bool) -> NSColor { isDark ? rgb(0.33, 0.33, 0.33) : rgb(0.82, 0.82, 0.82) }
+
     /// 리본·상태줄·사이드바의 바탕
     public static let chrome = pair(rgb(0.973, 0.975, 0.980), rgb(0.145, 0.149, 0.160))
     /// 대화상자와 떠 있는 판의 바탕
     public static let panel = pair(rgb(0.985, 0.986, 0.990), rgb(0.165, 0.169, 0.180))
     /// 글을 넣거나 고르는 칸의 바탕
-    public static let field = pair(.white, rgb(0.215, 0.220, 0.235))
+    public static let field = pair(.white, rgb(0.215, 0.220, 0.235), glass: (rgb(1, 1, 1, 0.62), rgb(1, 1, 1, 0.10)))
     /// 종이가 놓이는 책상
     public static let desk = pair(rgb(0.905, 0.910, 0.920), rgb(0.090, 0.092, 0.100))
 
@@ -51,19 +58,24 @@ public enum Palette {
 
     /// 글자색은 놓이는 바탕 위에서 대비 4.5 이상이다. 꺼진 것만 예외다.
     public static let text = pair(rgb(0.11, 0.12, 0.14), rgb(0.93, 0.935, 0.95))
-    public static let secondaryText = NSColor(name: nil) { isRaised($0) ? (isDark($0) ? rgb(0.86, 0.87, 0.90) : rgb(0.20, 0.21, 0.24)) : (isDark($0) ? rgb(0.70, 0.715, 0.75) : rgb(0.36, 0.38, 0.42)) }
+    public static let secondaryText = NSColor(name: nil) { appearance in
+        // 비치는 바탕은 어디가 어두울지 모르므로 한 걸음 진하다.
+        if isRaised(appearance) || Look.now.cover != nil { return isDark(appearance) ? (isRaised(appearance) ? rgb(0.86, 0.87, 0.90) : rgb(0.90, 0.905, 0.93)) : isRaised(appearance) ? rgb(0.20, 0.21, 0.24) : rgb(0.29, 0.31, 0.35) }
+        return isDark(appearance) ? rgb(0.70, 0.715, 0.75) : rgb(0.36, 0.38, 0.42)
+    }
     /// 꺼진 글과 안내하는 글은 비치지 않는 색이다. `NSTextField`는 초점이 없을 때 글을 겹쳐 그려, 비치는 색이면 초점이 있을 때보다 진해진다.
     public static let disabledText = pair(rgb(0.715, 0.718, 0.724), rgb(0.42, 0.425, 0.44))
     public static let placeholder = pair(rgb(0.44, 0.445, 0.455), rgb(0.655, 0.66, 0.675))
-    public static let danger = pair(rgb(0.78, 0.16, 0.14), rgb(1.0, 0.50, 0.46))
+    public static let danger = pair(rgb(0.78, 0.16, 0.14), rgb(1.0, 0.50, 0.46), glass: (rgb(0.64, 0.10, 0.08), rgb(1.0, 0.76, 0.72)))
 
     private static func rgb(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
     }
 
-    /// `contrast`는 시스템의 "대비 증가"를 켰을 때 선을 몇 배 진하게 할지다.
-    private static func pair(_ light: NSColor, _ dark: NSColor, contrast: CGFloat = 1) -> NSColor {
+    /// `contrast`는 시스템의 "대비 증가"를 켰을 때 선을 몇 배 진하게 할지고, `glass`는 창틀에 바탕화면이 비칠 때의 색이다.
+    private static func pair(_ light: NSColor, _ dark: NSColor, contrast: CGFloat = 1, glass: (light: NSColor, dark: NSColor)? = nil) -> NSColor {
         NSColor(name: nil) { appearance in
+            if let glass, Look.now.cover != nil { return isDark(appearance) ? glass.dark : glass.light }
             let color = isDark(appearance) ? dark : light
             return isRaised(appearance) && contrast > 1 ? color.withAlphaComponent(min(1, color.alphaComponent * contrast)) : color
         }

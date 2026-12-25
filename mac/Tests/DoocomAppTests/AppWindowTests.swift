@@ -71,10 +71,44 @@ struct AppWindowTests {
     @Test("설정과 도움말")
     func settings() throws {
         let settings = SettingsView(preferences: Preferences(store: nil))
-        try check(settings, "설정-일반")
+        try check(settings, "설정-모습")
         settings.select(1)
+        try check(settings, "설정-일반")
+        settings.select(2)
         try check(settings, "설정-단축키")
         try check(HelpView(keymap: Keymap()), "도움말")
+    }
+
+    @Test("설정에서 고른 모습은 남고, 비침은 리퀴드일 때만 움직이며, 시스템이 막으면 까닭을 말하고 고른 것은 지우지 않는다")
+    func choosingTheLook() throws {
+        let obstacle = Look.obstacle
+        defer { Look.obstacle = obstacle }
+        Look.obstacle = { nil }
+        let store = try #require(UserDefaults(suiteName: "look-\(UUID().uuidString)"))
+        let preferences = Preferences(store: store)
+        #expect(preferences.look == nil)
+        let settings = SettingsView(preferences: preferences)
+        let grid = try #require(settings.descendants(PickGrid.self).first { $0.accessibilityLabel() == "창틀의 모습" })
+        let slider = try #require(settings.descendant(NSSlider.self))
+        let cards = { (grid.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement } }
+        func says(_ text: String) -> Bool { settings.descendants(NSTextField.self).contains { $0.stringValue.contains(text) } }
+        #expect(cards().map { $0.accessibilityLabel() } == ["솔리드, 창틀이 한 가지 색", "리퀴드, 바탕화면이 비침"] && !slider.isEnabled && preferences.look == nil)
+        _ = cards()[1].accessibilityPerformPress()
+        #expect(preferences.look == .init(.liquid) && slider.isEnabled && abs(slider.doubleValue - (1 - 0.30 / 0.85)) < 0.001)
+        slider.doubleValue = 1
+        slider.sendAction(slider.action, to: slider.target)
+        #expect(preferences.look == .init(.liquid, cover: 0) && Preferences(store: store).look == preferences.look)
+        // 시스템이 막아도 고른 것은 그대로다.
+        Look.obstacle = { .reducedTransparency }
+        NotificationCenter.default.post(name: Preferences.changed, object: preferences)
+        #expect(!slider.isEnabled && says("투명도 줄이기") && preferences.look?.style == .liquid)
+        // 쓸 수 없는 macOS에서는 카드가 꺼져 있다.
+        Look.obstacle = { .oldSystem }
+        let old = Preferences(store: nil)
+        let pane = LooksPane(preferences: old)
+        let two = try #require(pane.descendants(PickGrid.self).first)
+        _ = (two.accessibilityChildren()?[1] as? NSAccessibilityElement)?.accessibilityPerformPress()
+        #expect(old.look == nil && pane.descendants(NSTextField.self).contains { $0.stringValue.contains("macOS 26") })
     }
 
     @Test("모두 처음 값으로는 바꾼 수를 묻고, 바꾼 것이 없으면 꺼진다")
@@ -97,7 +131,7 @@ struct AppWindowTests {
         SettingsView.askReset = { _ in true }
         let window = NSWindow(contentRect: settings.frame, styleMask: [.titled], backing: .buffered, defer: true)
         window.contentView = settings
-        settings.select(1)
+        settings.select(2)
         window.makeFirstResponder(try button(settings))
         try button(settings).press()
         #expect(window.firstResponder is NSTableView, "꺼지는 단추에 초점을 두지 않는다")

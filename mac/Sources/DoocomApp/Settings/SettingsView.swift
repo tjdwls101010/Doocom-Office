@@ -2,29 +2,31 @@ import AppKit
 import DesignSystem
 import DoocomKit
 
-/// 설정: 화면 구성, 새 문서, 단축키
+/// 설정: 모습, 맞춤법과 새 문서, 단축키
 @MainActor
 final class SettingsView: Surface {
     private let preferences: Preferences
     private let list: CommandList
     private let recorder = ShortcutRecorder()
     private let note = Label("", Typeface.label, Palette.secondaryText, wraps: true)
+    private let looks: LooksPane
     private let general: NSView
     private let shortcuts = NSView()
     private lazy var resetAll = PushButton("모두 처음 값으로") { [weak self] in self?.resetShortcuts() }
-    private lazy var strip = TabStrip(["일반", "단축키"], name: "설정") { [weak self] in self?.show($0) }
+    private lazy var strip = TabStrip(["모습", "일반", "단축키"], name: "설정") { [weak self] in self?.show($0) }
 
     init(preferences: Preferences) {
         self.preferences = preferences
         list = CommandList(keymap: preferences.keymap)
-        general = Self.makeGeneral(preferences)
-        super.init(Palette.panel)
-        setFrameSize(NSSize(width: 560, height: 560))
+        (looks, general) = (LooksPane(preferences: preferences), Self.makeGeneral(preferences))
+        super.init(Palette.sheet)
+        Backdrop(solid: Palette.panel).lay(under: self)
+        setFrameSize(NSSize(width: 560, height: 620))
         strip.translatesAutoresizingMaskIntoConstraints = false
         addSubview(strip)
-        NSLayoutConstraint.activate([strip.topAnchor.constraint(equalTo: topAnchor, constant: 16), strip.centerXAnchor.constraint(equalTo: centerXAnchor), strip.heightAnchor.constraint(equalToConstant: Height.control)])
+        NSLayoutConstraint.activate([strip.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 16), strip.centerXAnchor.constraint(equalTo: centerXAnchor), strip.heightAnchor.constraint(equalToConstant: Height.control)])
         makeShortcuts()
-        for view in [general, shortcuts] {
+        for view in [looks, general, shortcuts] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
             NSLayoutConstraint.activate([
@@ -40,27 +42,18 @@ final class SettingsView: Surface {
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
     func select(_ index: Int) { strip.select(index) }
-    private func show(_ index: Int) { (general.isHidden, shortcuts.isHidden) = (index != 0, index != 1) }
+    private func show(_ index: Int) { (looks.isHidden, general.isHidden, shortcuts.isHidden) = (index != 0, index != 1, index != 2) }
 
     // MARK: 일반
 
     private static func makeGeneral(_ preferences: Preferences) -> NSView {
-        let layouts = PickGrid("화면 구성", columns: 2, cell: CGSize(width: 246, height: 148), gap: 16, [
-            .init(value: ChromeLayout.ribbon.rawValue, name: "리본") { LayoutPicture.draw(.ribbon, in: $0, $1) }, .init(value: ChromeLayout.compact.rawValue, name: "간결") { LayoutPicture.draw(.compact, in: $0, $1) },
-        ]) { value in ChromeLayout(rawValue: value).map { preferences.view.layout = $0 } }
-        layouts.show(preferences.view.layout.rawValue)
         let format = ChoiceField("새 문서의 형식", HancomDocument.formats.map { .init($0.key, $0.key == "hwpx" ? "\($0.name), 권장" : $0.name) }) { preferences.newDocumentFormat = $0 }
         format.show(preferences.newDocumentFormat)
-        let ruler = CheckBox("눈금자 보이기") { preferences.view.ruler = $0 }
-        ruler.show(preferences.view.ruler)
         let spelling = CheckBox(CommandTable["tools.spelling"].name) { preferences.spelling = $0 }
         spelling.show(preferences.spelling)
         let note = Label("연 문서는 원래 형식 그대로 저장합니다. 이 설정은 새로 만드는 문서에만 쓰입니다.", Typeface.label, Palette.secondaryText)
-        let stack = column([
-            Label("화면 구성", Typeface.strong), layouts, Label("리본은 기능을 늘 펼쳐 두고, 간결은 오른쪽 속성 패널과 ⌘K로 씁니다.", Typeface.label, Palette.secondaryText), ruler,
-            Label("다음에 여는 창부터 이렇게 열립니다. 열려 있는 창은 보기 메뉴에서 바꿉니다.", Typeface.label, Palette.secondaryText), Label("맞춤법", Typeface.strong), spelling, Label("새 문서", Typeface.strong), row([Label("형식", Typeface.body, Palette.secondaryText), format]), note,
-        ])
-        for index in [4, 6] { stack.setCustomSpacing(Space.huge, after: stack.arrangedSubviews[index]) }
+        let stack = column([Label("맞춤법", Typeface.strong), spelling, Label("새 문서", Typeface.strong), row([Label("형식", Typeface.body, Palette.secondaryText), format]), note])
+        stack.setCustomSpacing(Space.huge, after: spelling)
         return stack
     }
 

@@ -74,6 +74,38 @@ struct AccentTests {
         #expect(try edge() > 2)
     }
 
+    @Test("바탕화면이 비치는 창틀에서도, 유리가 가장 나쁘게 비치는 곳에서 글자의 대비가 4.5를 넘는다. 솔리드의 색은 그대로다")
+    func legibleOnGlass() throws {
+        let (obstacle, raises) = (Look.obstacle, Palette.increasesContrast)
+        defer { Look.obstacle = obstacle; Palette.increasesContrast = raises; Look.wear(.init(.solid)) }
+        (Look.obstacle, Palette.increasesContrast) = ({ nil }, { false })
+        for (name, look) in Screen.appearances {
+            let look = try #require(NSAppearance(named: look))
+            let color = { (own: NSColor) in Palette.resolved(own, look) }
+            Look.wear(.init(.solid))
+            let solid = [Palette.text, Palette.secondaryText, Palette.danger, Palette.field, Palette.accentInk].map(color)
+            Look.wear(.init(.liquid, cover: 0))
+            let ground = Palette.worstGlass(isDark: name == "dark")
+            let grounds = [ground] + [Palette.hover, Palette.accentSoft].map { Contrast.over(color($0), ground) }
+            for (what, ink) in [("본문", Palette.text), ("보조", Palette.secondaryText), ("강조", Palette.accentInk), ("오류", Palette.danger)] {
+                for back in what == "오류" ? [ground] : grounds { #expect(Contrast.ratio(color(ink), back) >= 4.5, "\(name) \(what) \(Contrast.ratio(color(ink), back))") }
+            }
+            #expect(color(Palette.frame).alphaComponent == 0 && color(Palette.sheet).alphaComponent == 0)
+            // 종이와 책상과 대화상자의 바탕은 비치지 않는다.
+            for own in [Palette.desk, Palette.panel, Palette.chrome] { #expect(color(own).alphaComponent == 1) }
+            Look.wear(.init(.solid))
+            #expect([Palette.text, Palette.secondaryText, Palette.danger, Palette.field, Palette.accentInk].map(color) == solid && color(Palette.frame) == color(Palette.chrome))
+        }
+    }
+
+    @Test("모습은 고른 것과 시스템의 설정으로 정해지고, 쓸 수 없는 까닭을 말하며, 고른 것은 남는다")
+    func decidingTheLook() {
+        let liquid = Look.Choice(.liquid, cover: 0.2)
+        #expect(Look.decide(liquid, nil).cover == 0.2 && Look.decide(.init(.solid), nil).cover == nil)
+        for own in [Look.Obstacle.oldSystem, .reducedTransparency, .increasedContrast] { #expect(Look.decide(liquid, own).cover == nil && !own.told.isEmpty) }
+        #expect(Look.Choice(.liquid, cover: 7).cover == Look.mostCover)
+    }
+
     @Test("옆에 띄운 창과 시트는 문서의 창과 함께 물러나고 돌아온다")
     func families() {
         let (document, side) = (NSWindow(), NSWindow())
