@@ -2,7 +2,7 @@
 
 use crate::{
     address::{Address, CellRange, ObjectAddress},
-    queries::kind_of,
+    queries::{is_behind, kind_of},
     registry::CommandError,
     session::{Motion, Session},
 };
@@ -124,9 +124,24 @@ impl Session {
             let area = own.area;
             inside(area.left.0, area.width.0, x) && inside(area.top.0, area.height.0, y)
         });
+        // 글 뒤에 깔린 그림은 그 위의 글을 누를 때 고르지 않는다. 고르면 글을 끌어 고르려던 것이 그림을 옮기고, ⌫가 그림을 지운다.
+        let hits = hits.filter(|own| !(is_behind(&own.control) && page.text_covers(&own.area, x, y)));
         let deep = |at: &Position| std::iter::successors(at.path.owner(), |(own, _)| own.path.owner()).count();
         let found = hits.max_by_key(|own| deep(&own.owner))?;
         ObjectAddress::of(self.document(), &found.owner)
+    }
+
+    /// 글 뒤에 깔린 개체의 이 점을 글이 덮고 있는가. 이미 고른 것의 몸통을 잡은 것인지 그 위의 글을 누른 것인지 가른다.
+    pub fn is_text_over(&mut self, object: &ObjectAddress, page: usize, x: f64, y: f64) -> bool {
+        let Ok(owner) = object.resolve(self.document()) else {
+            return false;
+        };
+        let pages = self.active_pages();
+        let Some(page) = pages.iter().nth(page) else {
+            return false;
+        };
+        let mut own = page.objects().iter().filter(|own| own.owner == owner);
+        own.any(|own| is_behind(&own.control) && page.text_covers(&own.area, x, y))
     }
 
     /// 쪽 위의 한 점을 눌러 그림, 도형, 수식을 고른다. 글상자는 테두리를 눌러야 고르고, 안쪽을 누르면 글을 고치려는 것이다. 표는 칸을 고치는 일이 많아 고르지 않는다. 고른 것이 없으면 거짓이고 아무것도 바뀌지 않는다.

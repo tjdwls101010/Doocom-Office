@@ -139,6 +139,12 @@ pub struct ObjectPlace {
     pub height: f64,
 }
 
+/// 글 뒤에 깔린 개체인가
+pub(crate) fn is_behind(control: &Control) -> bool {
+    let frame = control.frame.as_deref();
+    frame.is_some_and(|own| !own.as_character && own.wrap == TextWrap::BehindText)
+}
+
 /// 문서의 통계
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Statistics {
@@ -1043,11 +1049,7 @@ impl Session {
             out.objects.push(ObjectPlace {
                 object: address,
                 kind: kind_of(&own.control),
-                behind: own
-                    .control
-                    .frame
-                    .as_deref()
-                    .is_some_and(|own| !own.as_character && own.wrap == TextWrap::BehindText),
+                behind: is_behind(&own.control),
                 x: points(own.area.left),
                 y: points(own.area.top),
                 width: points(own.area.width),

@@ -1103,3 +1103,55 @@ fn 이미_감춘_것을_답하고_수준만_섞인_목록은_나머지를_답한
     list.move_to(at(2, 1), true);
     assert!(list.properties("list.bullet").is_err());
 }
+
+/// 글자가 한 줄에 10자인 문서의 둘째 문단에 글 뒤로 깐 도형. 첫 문단의 줄 위에 놓인다.
+fn behind(width: &str) -> (Session, doocom_engine::ObjectPlace) {
+    let bytes = hwpx(&[("<hp:t>가나다라마</hp:t>", &[]), ("<hp:t>바사</hp:t>", &[]), ("", &[])]);
+    let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+    run(
+        &mut session,
+        "shape.insert",
+        json!({ "at": "s1/p3", "kind": "rectangle", "width": width, "height": "60pt", "as_character": false }),
+    );
+    let set = json!({ "wrap": "behind_text", "vertical": { "from": "page", "align": "start", "offset": "0pt" }, "horizontal": { "from": "page", "align": "start", "offset": "0pt" } });
+    run(
+        &mut session,
+        "object.format",
+        json!({ "object": "s1/p3/o1", "set": set }),
+    );
+    let own = session.geometry(0).objects.into_iter().find(|own| own.behind).unwrap();
+    (session, own)
+}
+
+#[test]
+fn 글_뒤에_깔린_것은_그_위의_글을_누르면_고르지_않는다() {
+    // 여백 10pt, 본문은 20pt에서 시작하고 한 자가 10pt다. 첫 줄의 글은 가로 10~60, 세로 20~30이다.
+    let (mut session, own) = behind("80pt");
+    assert_eq!((own.x, own.y), (10.0, 20.0));
+    let mut at = |x: f64, y: f64| session.select_object_at(0, x * 100.0, y * 100.0);
+    assert!(!at(25.0, 25.0), "글 위");
+    assert!(at(75.0, 25.0), "줄에 글이 없는 곳");
+    assert!(at(25.0, 57.0), "아래의 빈 곳");
+    let object = own.object.clone();
+    assert!(session.is_text_over(&object, 0, 2500.0, 2500.0) && !session.is_text_over(&object, 0, 7500.0, 2500.0));
+    // 단을 채운 바탕이면 줄의 빈 곳도 글이다. 커서를 줄 끝에 둘 수 있어야 한다.
+    let (mut session, _) = behind("100pt");
+    assert!(!session.select_object_at(0, 7500.0, 2500.0));
+    assert!(session.select_object_at(0, 7500.0, 7500.0), "줄이 없는 아래");
+}
+
+#[test]
+fn 글_뒤에_깔린_것_위의_표에서는_빈칸도_표다() {
+    let (mut session, _) = behind("80pt");
+    run(
+        &mut session,
+        "table.create",
+        json!({ "at": "s1/p1@0", "rows": 1, "columns": 2 }),
+    );
+    let table = session.geometry(0).tables[0].clone();
+    let (x, y) = (
+        (table.columns[0].1 + table.columns[1].1) / 2.0,
+        (table.rows[0].1 + table.rows[1].1) / 2.0,
+    );
+    assert!(!session.select_object_at(0, x * 100.0, y * 100.0));
+}

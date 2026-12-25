@@ -97,6 +97,9 @@ extension EngineSession {
     /// 이 쪽(0부터)에 실제로 쓰이는 머리말과 꼬리말. 앞쪽의 문단에 달린 것도 든다. 본문 문단 `address`에 달렸지만 보이지 않는 것이 뒤에 온다.
     public func runningTexts(onPage page: Int, at address: String) -> [RunningText] { ask("running", ["page": .number(Double(page)), "at": .string(address)]) ?? [] }
 
+    /// 글 뒤에 깔린 개체의 이 점을 글이 덮고 있는가
+    public func isText(over object: String, onPage page: Int, at point: CGPoint) -> Bool { ask("text_over", ["object": .string(object), "page": .number(Double(page)), "x": .number(point.x), "y": .number(point.y)]) ?? false }
+
     /// 두 주소 사이를 덮는 네모들
     public func areas(from: String, to: String) -> [PagePlace] {
         struct Area: Decodable { let page: Int; let x, y, width, height: Double }

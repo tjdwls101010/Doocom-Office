@@ -790,6 +790,39 @@ impl Page {
         out
     }
 
+    /// 글 뒤에 깔린 개체(`behind`)의 이 점을 글이 덮고 있는가. 덮은 글을 누르려던 것인지 개체를 누르려던 것인지 가른다.
+    ///
+    /// 글자가 놓인 곳과 표의 칸은 덮은 것이다. 개체가 단을 거의 채운 바탕이면 줄의 빈 곳까지 덮은 것으로 본다. 그렇지 않으면 바탕을 깐 문서에서는 줄 끝을 눌러 커서를 둘 수 없다.
+    pub fn text_covers(&self, behind: &Frame, x: f64, y: f64) -> bool {
+        let within = |from: f64, size: f64, at: f64| from <= at && at <= from + size;
+        let holds = |own: &Frame| {
+            within(own.left.0.into(), own.width.0.into(), x) && within(own.top.0.into(), own.height.0.into(), y)
+        };
+        if self
+            .objects
+            .iter()
+            .flat_map(|own| &own.cells)
+            .any(|(_, area)| holds(area))
+        {
+            return true;
+        }
+        self.lines.iter().any(|line| {
+            let frame = self.frame_of(line);
+            let (top, height) = (self.top_of(line), f64::from((line.line.height + line.line.spacing).0));
+            let is_ground = i64::from(behind.width.0) * 10 >= i64::from(frame.width.0) * 9;
+            if is_ground || self.vertical(line.frame).is_some() {
+                return holds(&frame) && (self.vertical(line.frame).is_some() || within(top, height, y));
+            }
+            let edges = self.edges(line);
+            let units = &line.paragraph.units()[line.line.start..line.end];
+            let letters = units.iter().zip(edges.windows(2)).filter(|(unit, _)| **unit != OBJECT);
+            within(top, f64::from(line.line.height.0), y)
+                && letters
+                    .into_iter()
+                    .any(|(_, sides)| within(sides[0], sides[1] - sides[0], x))
+        })
+    }
+
     /// 줄 안의 글자 사이마다의 x. 글자 수보다 하나 많다. 한 줄의 여러 자리를 볼 때는 자리마다 `Pages::caret`을 묻지 않고 이것을 한 번 부른다.
     pub fn edges(&self, line: &PageLine) -> Vec<f64> {
         self.boundaries(line, None)

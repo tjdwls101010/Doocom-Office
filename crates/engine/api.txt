@@ -63,6 +63,7 @@ fn Session::geometry
 fn Session::inspect
 fn Session::is_modified
 fn Session::is_out_of_sight
+fn Session::is_text_over
 fn Session::leave_repeated
 fn Session::left_out
 fn Session::located

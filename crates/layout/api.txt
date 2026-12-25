@@ -18,6 +18,7 @@ fn Page::repeats
 fn Page::scene
 fn Page::setup
 fn Page::text_by_tables
+fn Page::text_covers
 fn Page::top_of
 fn PageLine::wraps
 fn Pages::areas

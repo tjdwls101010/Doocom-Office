@@ -26,7 +26,8 @@ extension Press {
         let here = view.handles.geometry(page, view)
         if let object = here.objects.first(where: { $0.object == view.handles.selected }) {
             if let (x, y) = view.handles.knob(of: object, at: own, in: view) { return (.size(object: object.object, x: x, y: y), page, object.rect) }
-            if !extending, object.rect.contains(own) { return (.move(object: object.object), page, object.rect) }
+            // 글 뒤에 깔린 것은 그 위의 글을 누르면 글이다.
+            if !extending, object.rect.contains(own), !(object.isBehind && view.session.isText(over: object.object, onPage: page, at: own)) { return (.move(object: object.object), page, object.rect) }
         }
         // ⇧누르기는 앞의 선택을 여기까지 늘리려는 것이다.
         if !extending, let (table, press) = border(at: own, in: here, near: reach / view.zoom) { return (press, page, table.rect) }
