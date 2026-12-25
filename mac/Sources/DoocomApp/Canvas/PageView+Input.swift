@@ -6,6 +6,7 @@ import DoocomKit
 /// 입력기에게는 커서가 있는 문단 하나를 문서 전체인 것처럼 보여 준다. 범위는 모두 그 문단 안의 UTF-16 자리다.
 extension PageView: @preconcurrency NSTextInputClient {
     public override func keyDown(with event: NSEvent) {
+        if delegate?.pageViewHolds(self) == true { return }
         if event.keyCode == KeyStroke.escape.code, cancelDrag() { return }
         if delegate?.pageView(self, handles: event) == true { return }
         NSCursor.setHiddenUntilMouseMoves(true)

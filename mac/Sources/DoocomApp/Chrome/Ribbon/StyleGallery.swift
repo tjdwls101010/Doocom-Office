@@ -27,7 +27,7 @@ final class StyleGallery: NSView {
     override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(count) * (Self.chip.width + 4) + 20, height: Self.chip.height) }
 
     private func show(_ state: DocumentState) {
-        alphaValue = state.engine.editable ? 1 : 0.4
+        alphaValue = state.locked == nil ? 1 : 0.4
         guard state.styles != self.state.styles || state.style != self.state.style else { return }
         self.state = state
         needsDisplay = true
@@ -76,7 +76,7 @@ final class StyleGallery: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard host.state.engine.editable else { return NSSound.beep() }
+        guard host.state.locked == nil else { return NSSound.beep() }
         let point = convert(event.locationInWindow, from: nil)
         if more.contains(point) { return openAll() }
         if let index = shown.indices.first(where: { frame($0).contains(point) }) { apply(shown[index].name) }
@@ -101,7 +101,7 @@ final class StyleGallery: NSView {
 
     private let spoken = SpokenParts()
     override func accessibilityChildren() -> [Any]? {
-        let unavailable = host.state.engine.editable ? nil : Need.readOnly
+        let unavailable = host.state.locked
         return spoken.elements(of: self, shown.enumerated().map { index, info in
             SpokenParts.Part(info.name, .button, isChosen: info.name == state.style, frame: frame(index), unavailable: unavailable) { [weak self] in self?.apply(info.name) }
         })

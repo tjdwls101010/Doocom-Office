@@ -65,6 +65,9 @@ struct Bench {
         window.window?.makeFirstResponder(window.pageView)
     }
 
+    /// 이미 만든 창
+    init(showing window: DocumentWindowController) { self.window = window }
+
     /// 보고서를 열고 한 곳을 고른 창
     static func report(_ pick: Pick = .text(Report.body, 0, 5)) throws -> Bench {
         let own = Bench(try Report.make())

@@ -35,6 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         perform(#selector(offerRecovery), with: nil, afterDelay: 0)
     }
 
+    /// 고치지 않은 문서는 AppKit이 묻지 않고 닫는다. 떠 있는 모양 창이 있으면 먼저 정하게 한다.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        NSDocumentController.shared.documents.contains { ($0 as? HancomDocument)?.holdsClosing() == true } ? .terminateCancel : .terminateNow
+    }
+
     /// 스스로 끝내는 것은 저장할지 이미 물은 뒤다.
     func applicationWillTerminate(_ notification: Notification) {
         NSDocumentController.shared.documents.forEach { ($0 as? HancomDocument)?.recovery?.discard() }

@@ -40,7 +40,7 @@ extension Dialogs {
                 ]),
             ]),
         ],
-        preview: .init(height: 72, draw: CharPreview.draw)
+        preview: .init(height: 72, draw: CharPreview.draw), isLive: true
     )
 
     /// 강조점은 문서에 번호로 적힌다. 번호의 모양은 공식 명세(HWP 5.0)의 글자 모양 표에 있다.

@@ -70,7 +70,7 @@ final class ControlSet {
         switch field {
         case .font:
             let own = FontField("글꼴", width: width ?? 148, families: { [weak self] in self?.host.map { $0.fonts.families(usedIn: $0.state) } ?? [] }) { [weak self] in self?.char("글꼴", "font", .string($0)) }
-            follow { own.show($0.char.hangul("font")?.string); own.isEnabled = $0.engine.editable }
+            follow { own.show($0.char.hangul("font")?.string); own.isEnabled = $0.locked == nil }
             return own
         case .size:
             let sizes: [Double] = [8, 9, 10, 10.5, 11, 12, 13, 14, 15, 16, 18, 20, 24, 28, 32, 40, 54, 72]
@@ -81,11 +81,11 @@ final class ControlSet {
             return number("줄 간격", .percent, 0...500, 10, presets: [100, 130, 150, 160, 180, 200, 250, 300], label: label("줄 간격"), width: width ?? 108, usual: 160, .paraFormat, "line_spacing.percent")
         case .color:
             let own = ColorField("글자 색", icon: labeled ? .symbol("character") : nil) { [weak self] in self?.char("글자 색", "color", .string($0)) }
-            follow { own.show($0.char["color"]?.string); own.isEnabled = $0.engine.editable }
+            follow { own.show($0.char["color"]?.string); own.isEnabled = $0.locked == nil }
             return own
         case .highlight:
             let own = ColorField("음영 색", icon: labeled ? .symbol("highlighter") : nil, allowsNone: true) { [weak self] in self?.char("음영 색", "shade", .string($0)) }
-            follow { own.show($0.char["shade"]?.string); own.isEnabled = $0.engine.editable }
+            follow { own.show($0.char["shade"]?.string); own.isEnabled = $0.locked == nil }
             return own
         }
     }
@@ -115,7 +115,7 @@ final class ControlSet {
         follow { state in
             let properties = isPara ? state.para : state.char
             own.em = state.em
-            own.isEnabled = state.engine.editable
+            own.isEnabled = state.locked == nil
             own.show(isLength ? properties[path]?.length(in: unit) : properties.hangul(path)?.number)
         }
         return own

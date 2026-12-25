@@ -28,6 +28,8 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     public var adjust: (@MainActor (Double) -> Bool)?
     /// Return으로 넣거나 Esc로 그만둔 뒤에 할 일. 있으면 이 칸이 두 키를 받고, 없으면 대화상자의 단추가 받는다.
     public var onFinish: (@MainActor () -> Void)?
+    /// 치다가 잠깐 쉬면 칸을 떠나지 않아도 그 수를 보낸다. 글은 친 그대로 두고, 읽을 수 없거나 넘친 수는 아직 치는 중으로 본다.
+    public var triesWhileTyping = false
     /// 비었으면 값이 섞였거나 모르는 것이다.
     public private(set) var value: Double?
     /// 칸이 스스로 적은 글. 사용자가 고쳤는지는 이것과 견주어 안다.
@@ -155,7 +157,23 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         tell(nil)
     }
 
-    public func controlTextDidEndEditing(_ notification: Notification) { commit() }
+    public func controlTextDidEndEditing(_ notification: Notification) {
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(tryTyped), object: nil)
+        commit()
+    }
+
+    public func controlTextDidChange(_ notification: Notification) {
+        guard triesWhileTyping else { return }
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(tryTyped), object: nil)
+        perform(#selector(tryTyped), with: nil, afterDelay: 0.4, inModes: [.common])
+    }
+
+    /// 치던 수를 칸은 두고 보낸다.
+    @objc public func tryTyped() {
+        guard field.stringValue != shown, let typed = Measure.parse(field.stringValue, in: unit, em: em), range.contains(typed), typed != value else { return }
+        value = typed
+        change(typed)
+    }
 
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {

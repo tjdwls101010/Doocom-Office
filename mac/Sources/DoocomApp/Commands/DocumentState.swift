@@ -26,6 +26,11 @@ struct DocumentState: Equatable {
     var spelling = true
     var zoom: CGFloat = 1
 
+    /// 모양 창이 떠서 고르는 값을 입혀 보이는 중인가
+    var isTrying = false
+
+    /// 지금 문서를 고칠 수 없는 까닭. 고칠 수 있으면 `nil`이다.
+    var locked: String? { isTrying ? Need.trying : engine.editable ? nil : Need.readOnly }
     var hasSelection: Bool { context.selected.kind != .caret }
     /// 글자 단위로 적은 길이가 가리키는 크기
     var em: Double { char.points("size") ?? 10 }

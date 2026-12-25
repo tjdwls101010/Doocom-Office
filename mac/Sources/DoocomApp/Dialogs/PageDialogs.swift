@@ -39,6 +39,7 @@ extension Dialogs {
             params["at"] = .string(model.state.place.to)
             return [(.sectionSplit, [:]), (.pageSetup, params)]
         },
+        isLive: true,
         usual: [.local: ["scope": "section"]]
     )
 

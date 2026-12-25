@@ -56,6 +56,10 @@ struct DialogSpec {
     var act: (@MainActor (FormModel, DocumentWindowController) throws -> Void)?
     /// 확인을 눌러도 닫지 않는다. 거듭 누르는 일이 주된 대화상자의 것이다.
     var staysOpen = false
+    /// 본문 옆에 띄우고, 고르는 값을 바로 문서에 입혀 보인다.
+    var isLive = false
+    /// 제목 아래에 적는, 무엇에 하는 일인지에 대한 말
+    var hint: String?
     /// 새로 만드는 대화상자의 처음 값
     var usual: [FormSource: [String: JSONValue]] = [:]
 

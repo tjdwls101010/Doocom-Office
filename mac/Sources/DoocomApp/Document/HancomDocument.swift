@@ -230,6 +230,7 @@ final class HancomDocument: NSDocument {
 
     /// AppKit은 파일의 시각이 달라졌으면 덮어쓸지 먼저 묻고, 덮어쓰겠다고 해도 엔진은 내용이 달라졌으면 거절한다. 물음이 둘이 되지 않게 시각을 맞춰 두고, 내용을 보는 엔진에게 맡긴다.
     override func save(withDelegate delegate: Any?, didSave selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        guard settleTrials() else { return }
         if let now = fileURL.flatMap({ try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }) { fileModificationDate = now }
         // AppKit은 처음 연 이름을 따로 기억하고, 우리가 저장을 직접 하므로 그 기억이 고쳐지지 않는다. 맡기면 다른 이름으로 저장한 뒤로 ⌘S마다 "이름이 바뀌었다"고 묻는다. 휴지통에 든 파일만은 AppKit이 알리게 둔다: 거기 저장하면 비울 때 사라진다.
         guard let fileURL, let fileType, !Self.isTrashed(fileURL) else { return super.save(withDelegate: delegate, didSave: selector, contextInfo: contextInfo) }
@@ -252,6 +253,27 @@ final class HancomDocument: NSDocument {
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         windowControllers.forEach { ($0 as? DocumentWindowController)?.pageView.finishComposing() }
         super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+    }
+
+    override func runModalSavePanel(for operation: NSDocument.SaveOperationType, delegate: Any?, didSave selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        guard settleTrials() else { return }
+        super.runModalSavePanel(for: operation, delegate: delegate, didSave: selector, contextInfo: contextInfo)
+    }
+
+    private var windows: [DocumentWindowController] { windowControllers.compactMap { $0 as? DocumentWindowController } }
+
+    /// 떠 있는 모양 창의 것을 받는다. 보이는 대로 저장해야 한다. 받을 수 없는 값이 있으면 거짓이고, 그때는 저장하지 않는다.
+    private func settleTrials() -> Bool { windows.allSatisfy { $0.settleTrial() } }
+
+    /// 떠 있는 모양 창이 있으면 앞으로 가져오고 참을 준다.
+    func holdsClosing() -> Bool { windows.contains { $0.holdsClosing() } }
+
+    override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        guard holdsClosing() else { return super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
+        // 닫지 않는다고 답한다. 답하지 않으면 앱을 끝내던 일이 멈춘 채 기다린다.
+        guard let selector, let delegate = delegate as? NSObject, let method = delegate.method(for: selector) else { return }
+        typealias Answer = @convention(c) (NSObject, Selector, NSDocument, Bool, UnsafeMutableRawPointer?) -> Void
+        unsafeBitCast(method, to: Answer.self)(delegate, selector, self, false, contextInfo)
     }
 
     /// 메일에서 바로 연 첨부처럼, 고칠 수는 있지만 그 자리에 저장할 수 없는 파일인가. 저장은 같은 폴더에 쓴 뒤 자리를 바꾸는 것이라 폴더에도 쓸 수 있어야 한다.
