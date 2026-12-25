@@ -268,6 +268,25 @@ mod script {
     }
 
     #[test]
+    fn 명령들이_한_말을_차례로_모은다() {
+        let mut session = sample();
+        let replace = |find: &str| json!({ "do": "text.replace", "with": { "find": { "text": find }, "replace": "" } });
+        // 가운데 명령은 이름을 만들고, 뒤의 명령은 그 이름을 만든 때부터 다시 센다. 그래도 앞의 말이 남는다.
+        let ops = json!([
+            replace("가"),
+            { "do": "text.insert", "as": "새글", "with": { "at": "s1/p2", "text": "\n새 새" } },
+            { "do": "text.replace", "with": { "from": "$새글/p2", "to": "$새글/p2", "find": { "text": "새" }, "replace": "헌" } }
+        ]);
+        let ops = serde_json::from_value(ops).unwrap();
+        let outcome = session.run_all(ops);
+        let said = outcome.map(|own| own.said).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(said, ["1곳을 지웠다", "2곳을 바꿨다"]);
+        assert!(session.undo());
+        let outcome = run(&mut session, json!([replace("나")])).unwrap();
+        assert_eq!(outcome.said, ["1곳을 지웠다"]);
+    }
+
+    #[test]
     fn 하나라도_실패하면_아무것도_바뀌지_않는다() {
         let mut session = sample();
         let error = run(

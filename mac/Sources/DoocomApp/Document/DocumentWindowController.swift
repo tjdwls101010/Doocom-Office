@@ -152,21 +152,24 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         }
     }
 
-    /// 대화상자는 실패의 이유를 자기 안에 보인다.
-    func runThrowing(_ call: EngineCall) throws {
+    /// 명령이 한 말이 있으면 상태줄에 보이고 돌려준다. 대화상자는 그 말과 실패의 이유를 자기 안에 보인다.
+    @discardableResult
+    func runThrowing(_ call: EngineCall) throws -> String? {
         // 리본의 칸은 초점을 가져가지 않아 조합이 이어지고 있을 수 있다. 확정한 뒤의 자리에 해야 한다.
         pageView.finishComposing()
         // 앞의 입력이 아직 상태에 반영되지 않았을 수 있다. 엉뚱한 범위에 하지 않도록 다시 읽는다.
         state = readState()
         let recorded = session.recorded
+        var said: String?
         if state.context.selected.kind == .caret, let set = TypingFormat.set(for: call, state) { try session.setTypingFormat(set) } else {
-            try session.run(call.operations(state))
+            said = try session.run(call.operations(state))["said"]?.array.map { $0.compactMap(\.string).map(Wording.forPeople).joined(separator: ". ") }
             if call.commands.allSatisfy(\.keepsSelection) { select(state) }
         }
-        say(nil)
+        say(said)
         pageView.refresh(contentChanged: true)
         // 같은 것을 붙여 바뀐 것이 없으면, 옵션이 되돌릴 것은 그 앞의 편집이다.
         if call.commands == [.textPaste], session.recorded != recorded { showPasteOptions() }
+        return said
     }
 }
 

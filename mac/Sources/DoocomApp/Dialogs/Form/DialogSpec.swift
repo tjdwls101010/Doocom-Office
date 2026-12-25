@@ -21,10 +21,21 @@ struct DialogSpec {
         init(_ title: String? = nil, _ rows: [[Field]]) { (self.title, self.rows) = (title, rows) }
     }
 
-    /// 아래 왼쪽의 단추. 참을 주면 대화상자를 닫는다.
+    /// 단추가 할 일을 마친 뒤의 대화상자
+    enum Ending {
+        case closes
+        /// 열어 둔다. 할 말이 있으면 단추 위에 보인다.
+        case stays(String? = nil)
+    }
+
+    /// 아래 왼쪽의 단추. 키가 없다.
     struct Extra {
-        let title: String
-        let act: @MainActor (FormModel, DocumentWindowController) throws -> Bool
+        /// 칸의 값에 따라 하는 일이 달라지면 이름도 달라진다.
+        let title: @MainActor (FormModel) -> String
+        let act: @MainActor (FormModel, DocumentWindowController) throws -> Ending
+
+        init(title: String, act: @escaping @MainActor (FormModel, DocumentWindowController) throws -> Ending) { self.init(naming: { _ in title }, act: act) }
+        init(naming title: @escaping @MainActor (FormModel) -> String, act: @escaping @MainActor (FormModel, DocumentWindowController) throws -> Ending) { (self.title, self.act) = (title, act) }
     }
 
     let title: String
@@ -39,6 +50,8 @@ struct DialogSpec {
     var steps: (@MainActor (FormModel) throws -> [EngineCall.Step])?
     /// 명령을 부르지 않는 대화상자가 확인을 눌렀을 때 하는 일
     var act: (@MainActor (FormModel, DocumentWindowController) throws -> Void)?
+    /// 확인을 눌러도 닫지 않는다. 거듭 누르는 일이 주된 대화상자의 것이다.
+    var staysOpen = false
     /// 새로 만드는 대화상자의 처음 값
     var usual: [FormSource: [String: JSONValue]] = [:]
 

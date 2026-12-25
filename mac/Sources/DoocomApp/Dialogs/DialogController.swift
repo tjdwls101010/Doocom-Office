@@ -21,8 +21,10 @@ final class DialogController {
         view.onConfirm = { [weak self] in self?.confirm() }
         view.onExtra = { [weak self] index in
             guard let self else { return }
-            guard self.takesTyped() else { return }
-            self.attempt { if try spec.extras[index].act(self.view.model, owner) { self.close() } }
+            self.keepingFocus {
+                guard self.takesTyped() else { return }
+                self.attempt { self.end(try spec.extras[index].act(self.view.model, owner)) }
+            }
         }
     }
 
@@ -32,6 +34,22 @@ final class DialogController {
         owner.window?.endSheet(panel)
         owner.dialog = nil
         owner.window?.makeFirstResponder(owner.pageView)
+    }
+
+    private func end(_ ending: DialogSpec.Ending) {
+        switch ending {
+        case .closes: close()
+        case .stays(let said): view.model.note(said)
+        }
+    }
+
+    /// 값을 받느라 거둔 초점을, 대화상자가 남아 있으면 있던 칸에 돌려준다.
+    private func keepingFocus(_ work: () -> Void) {
+        let now = panel.firstResponder
+        // 글을 치는 칸의 초점은 창이 함께 쓰는 편집기에 있다.
+        let own = (now as? NSTextView)?.delegate as? NSView ?? now as? NSView
+        work()
+        if owner.dialog === self, let own, own.window === panel, !own.isHiddenOrHasHiddenAncestor { panel.makeFirstResponder(own) }
     }
 
     private func attempt(_ work: () throws -> Void) {
@@ -48,16 +66,19 @@ final class DialogController {
         return view.model.problem == nil
     }
 
-    func confirm() {
+    func confirm() { keepingFocus(accept) }
+
+    private func accept() {
         guard takesTyped() else { return }
         let (spec, model) = (view.spec, view.model)
         attempt {
+            var said: String?
             if let act = spec.act { try act(model, owner) } else {
                 let steps = try spec.steps?(model) ?? model.steps
                 // 손댄 것이 없으면 문서도 그대로다.
-                if !steps.isEmpty { try owner.runThrowing(EngineCall(steps.map(\.0)) { _ in steps }) }
+                if !steps.isEmpty { said = try owner.runThrowing(EngineCall(steps.map(\.0)) { _ in steps }) }
             }
-            close()
+            end(spec.staysOpen ? .stays(said) : .closes)
         }
     }
 }

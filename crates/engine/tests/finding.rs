@@ -209,6 +209,32 @@ fn 여러_곳을_바꾼_뒤의_커서는_마지막으로_나온_것에_있다() 
 }
 
 #[test]
+fn 몇_곳을_바꾸거나_지웠는지_말한다() {
+    // 첫 문단에 두 곳, 둘째에 한 곳이다. 바뀐 문단은 둘이지만 곳은 셋이다.
+    let bytes = hwpx(&[("<hp:t>가,나,다</hp:t>", &[]), ("<hp:t>라,마</hp:t>", &[])]);
+    let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+    let mut said = |params| session.run("text.replace", params).unwrap().said;
+    assert_eq!(
+        said(json!({ "find": { "text": "," }, "replace": "·" })),
+        ["3곳을 바꿨다"]
+    );
+    let shaped = json!({ "find": { "text": "가" }, "set": { "bold": true } });
+    assert_eq!(said(shaped), ["1곳을 바꿨다"]);
+    assert_eq!(
+        said(json!({ "find": { "text": "·" }, "replace": "" })),
+        ["3곳을 지웠다"]
+    );
+    // 지울 글에 입힌 모양은 남는 곳이 없다. 한 일은 지운 것이다.
+    let styled = json!({ "find": { "text": "나" }, "replace": "", "set": { "bold": true } });
+    assert_eq!(said(styled), ["1곳을 지웠다"]);
+    // 할 말이 없는 명령은 아무 말도 하지 않는다.
+    let silent = session
+        .run("text.insert", json!({ "at": "s1/p1", "text": "!" }))
+        .unwrap();
+    assert!(silent.said.is_empty());
+}
+
+#[test]
 fn 다음_찾기는_끝에서_처음으로_돌아온다() {
     let mut session = workshop();
     let text = |session: &Session| match session.selected() {

@@ -42,7 +42,9 @@ final class FormModel {
     private var watchers: [() -> Void] = []
     /// 받지 못한 값이나 하지 못한 일의 까닭. 확인할 때 이것이 있으면 닫지 않고, 무엇이든 고치면 지운다.
     private(set) var problem: String?
-    var onProblem: (String?) -> Void = { _ in }
+    /// 방금 한 일의 결과. 까닭과 같은 자리에 보이고, 무엇이든 고치면 지운다.
+    private(set) var note: String?
+    var onMessage: () -> Void = {}
 
     init(state: DocumentState, fonts: FontCatalog) { (self.state, self.fonts) = (state, fonts) }
 
@@ -83,9 +85,15 @@ final class FormModel {
 
     /// 까닭을 보인다. `nil`이면 앞의 것을 지운다.
     func tell(_ reason: String?) {
-        guard problem != reason else { return }
-        problem = reason
-        onProblem(reason)
+        guard problem != reason || note != nil else { return }
+        (problem, note) = (reason, nil)
+        onMessage()
+    }
+
+    func note(_ text: String?) {
+        guard note != text || problem != nil else { return }
+        (problem, note) = (nil, text)
+        onMessage()
     }
 
     /// 모든 칸과 미리보기를 다시 그린다.

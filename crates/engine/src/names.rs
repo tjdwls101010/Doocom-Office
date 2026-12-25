@@ -111,11 +111,13 @@ impl<'a> Naming<'a> {
                 let mut since = Draft {
                     document: std::mem::take(&mut draft.document),
                     steps: draft.steps.split_off(base.steps),
+                    said: vec![],
                 };
                 let done = self.done_since(base.steps);
                 let caret = apply(command, &mut since, (&base.document, &done, caret), with);
                 draft.document = since.document;
                 draft.steps.extend(since.steps);
+                draft.said.extend(since.said);
                 caret.map_err(|error| as_written(error, &written))?
             }
         };
@@ -302,6 +304,7 @@ impl<'a> Naming<'a> {
         let mut then = Draft {
             document: base.document.clone(),
             steps: draft.steps[steps..base.steps].to_vec(),
+            said: vec![],
         };
         let context = Context {
             draft: &mut then,
@@ -434,6 +437,7 @@ fn made_by(
             let own = Draft {
                 document: after.clone(),
                 steps: steps.to_vec(),
+                said: vec![],
             };
             steps.iter().any(creates).then(|| Things::Paragraphs(changed(&own)))
         }

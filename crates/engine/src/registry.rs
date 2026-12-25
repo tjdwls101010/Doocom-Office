@@ -65,6 +65,9 @@ pub struct Outcome {
     pub caret: Address,
     /// 내용이 바뀌거나 새로 생긴 문단. 바뀐 뒤의 주소다.
     pub changed: Vec<Address>,
+    /// 사람에게 할 말: 몇 곳을 바꿨는지처럼 문서만 보아서는 알기 어려운 것. 없으면 적지 않는다.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<String>,
 }
 
 /// 명령이 보는 문서
@@ -80,6 +83,11 @@ pub struct Context<'a> {
 }
 
 impl Context<'_> {
+    /// 명령이 끝난 뒤 사람에게 할 말을 남긴다. 명령이 실패하면 함께 버려진다.
+    pub fn say(&mut self, text: impl Into<String>) {
+        self.draft.said.push(text.into());
+    }
+
     /// 연 시점의 문서에서 주소가 가리키는 자리. 글자 자리를 적지 않은 주소는 `default`가 정한다. 인자는 문단의 길이다.
     pub fn locate(&self, address: &Address, default: fn(usize) -> usize) -> Result<Position, CommandError> {
         let bad = |reason: String| CommandError::BadAddress {

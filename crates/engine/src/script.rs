@@ -87,6 +87,9 @@ pub struct ScriptOutcome {
     pub pages_after: usize,
     /// 내용이 바뀌거나 새로 생긴 문단. 저장한 파일에서의 주소다.
     pub changed: Vec<Address>,
+    /// 명령들이 한 말: 몇 곳을 바꿨는지처럼 주소로는 알기 어려운 것. 없으면 적지 않는다.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<String>,
     /// 새로 생기거나, 틀이나 칸의 글이 바뀐 표
     pub changed_tables: Vec<ObjectAddress>,
     /// `as`로 붙인 이름마다, 만든 것의 저장한 파일에서의 주소. 여러 문단이면 첫 문단이고, 뒤 명령이 지웠으면 `null`이다.
@@ -129,6 +132,7 @@ impl Session {
         let outcome = Outcome {
             caret: Address::at(&draft.document, &caret),
             changed: changed(&draft),
+            said: draft.said.clone(),
         };
         self.adopt(draft, caret, None);
         self.end_typing();
@@ -186,6 +190,7 @@ impl Session {
         let changed = changed(&draft);
         let changed_tables = changed_tables(self.document(), &draft.document, &changed);
         let unknown = vec!["쪽수는 이 엔진의 계산이다. 한컴 편집기에서 실제로 나뉘는 자리는 확인하지 못한다"];
+        let said = draft.said.clone();
         self.adopt(draft, caret, None);
         let pages_after = self.pages().iter().len();
         let mut substituted_fonts = self.substituted_fonts();
@@ -194,6 +199,7 @@ impl Session {
             pages_before,
             pages_after,
             changed,
+            said,
             changed_tables,
             names,
             first_moved: self.first_moved(starts),
