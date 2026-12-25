@@ -1,6 +1,6 @@
-use crate::picked::Picked;
+use crate::{picked::Picked, review::Review};
 use doocom_model::{document::Document, position::Position};
-use std::{collections::VecDeque, time::Duration};
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 /// 이어서 친 글자를 되돌리기 한 번으로 묶는 시간
 const TYPING_PAUSE: Duration = Duration::from_secs(1);
@@ -17,6 +17,8 @@ pub struct Moment {
     pub caret: Position,
     /// 고른 칸이나 개체
     pub picked: Option<Picked>,
+    /// 아직 문서에 있는 AI의 고침들
+    pub review: Option<Arc<Review>>,
 }
 
 struct Entry {
@@ -71,6 +73,11 @@ impl History {
         if self.done.len() > LONGEST {
             self.done.pop_front();
         }
+    }
+
+    /// 되돌리면 지나갈 순간들(앞, 뒤). 마지막 일부터다.
+    pub fn past(&self) -> impl Iterator<Item = (&Moment, &Moment)> {
+        self.done.iter().rev().map(|own| (&own.before, &own.after))
     }
 
     /// 이어서 치면 합칠 기록이 있으면, 거기에 마지막으로 친 때

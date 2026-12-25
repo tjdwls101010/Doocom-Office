@@ -1,0 +1,137 @@
+//! 문단이 아닌 것들: 문서 정보, 구역마다의 용지와 설정, 있던 스타일. 두 문서에서 무엇이 달라졌는지 가려내고 옛것으로 돌린다.
+
+use crate::{clip::transplant, edit::Draft};
+use doocom_model::{
+    document::Document,
+    paragraph::Paragraph,
+    style::{CharShape, NamedStyle, ParaShape, StyleId},
+};
+use std::{collections::BTreeSet, sync::Arc};
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum SettingKey {
+    /// 구역을 나누거나 이었다.
+    Sections,
+    Page(usize),
+    Section(usize),
+    Style(String),
+    Document,
+    Information,
+}
+
+/// 스타일 하나를 다른 문서의 것과 견줄 수 있게 푼 것. 번호는 문서마다 다르다.
+type Told = (NamedStyle, Option<ParaShape>, Option<CharShape>, Option<String>);
+
+fn style(document: &Document, name: &str) -> Option<Told> {
+    let styles = &document.styles;
+    let own = styles.named.iter().find(|own| own.name == name)?;
+    let mut bare = own.clone();
+    (bare.para_shape, bare.char_shape, bare.next) = Default::default();
+    let next = styles.named.get(own.next.0 as usize).map(|own| own.name.clone());
+    Some((
+        bare,
+        styles.para_shape(own.para_shape).cloned(),
+        styles.char_shape(own.char_shape).cloned(),
+        next,
+    ))
+}
+
+impl SettingKey {
+    pub fn name(&self) -> &'static str {
+        match self {
+            SettingKey::Sections => "구역",
+            SettingKey::Page(_) => "편집 용지",
+            SettingKey::Section(_) => "구역 설정",
+            SettingKey::Style(_) => "스타일",
+            SettingKey::Document => "문서 설정",
+            SettingKey::Information => "문서 정보",
+        }
+    }
+
+    /// 보여 줄 구역
+    pub fn section(&self) -> usize {
+        match self {
+            SettingKey::Page(own) | SettingKey::Section(own) => *own,
+            _ => 0,
+        }
+    }
+
+    /// 두 문서에서 이것이 같은가
+    pub fn is_same(&self, one: &Document, other: &Document) -> bool {
+        let sections = |own: usize| (one.sections.get(own), other.sections.get(own));
+        match self {
+            SettingKey::Sections => one.sections.len() == other.sections.len(),
+            SettingKey::Page(own) => match sections(*own) {
+                (Some(a), Some(b)) => a.page == b.page,
+                (a, b) => a.is_none() && b.is_none(),
+            },
+            SettingKey::Section(own) => match sections(*own) {
+                (Some(a), Some(b)) => (&a.setup, &a.outline) == (&b.setup, &b.outline),
+                (a, b) => a.is_none() && b.is_none(),
+            },
+            SettingKey::Style(name) => {
+                Arc::ptr_eq(&one.styles, &other.styles) || style(one, name) == style(other, name)
+            }
+            SettingKey::Document => one.setup == other.setup,
+            SettingKey::Information => one.information == other.information,
+        }
+    }
+
+    /// `was`의 것으로 바꾼다. 문단들까지 얽혀 따로 되돌릴 수 없으면 거짓이다.
+    pub fn put_back(&self, draft: &mut Draft, was: &Document) -> bool {
+        let old = was.sections.get(self.section()).cloned();
+        match (self, old, draft.document.sections.get_mut(self.section())) {
+            (SettingKey::Sections, ..) => return false,
+            (SettingKey::Information, ..) => draft.document.information = was.information.clone(),
+            (SettingKey::Document, ..) => draft.document.setup = was.setup.clone(),
+            (SettingKey::Page(_), Some(old), Some(now)) => Arc::make_mut(now).page = old.page,
+            (SettingKey::Section(_), Some(old), Some(now)) => {
+                let now = Arc::make_mut(now);
+                (now.setup, now.outline) = (old.setup, old.outline);
+            }
+            (SettingKey::Style(name), ..) => {
+                let Some(own) = was.styles.named.iter().find(|own| own.name == *name).cloned() else {
+                    return false;
+                };
+                let next = was.styles.named.get(own.next.0 as usize).map(|own| own.name.clone());
+                draft.with_styles(|styles| {
+                    // 스타일의 모양은 문단의 것과 같은 표에 있다. 그 모양을 입힌 문단처럼 옮긴다.
+                    let mut like = Paragraph::new(own.para_shape, StyleId(0), own.char_shape);
+                    transplant([(&*was.styles, &mut like)], styles);
+                    let known = styles.named.iter().position(|own| own.name == *name);
+                    let at = known.unwrap_or(styles.named.len());
+                    let next = styles
+                        .named
+                        .iter()
+                        .position(|own| Some(&own.name) == next.as_ref())
+                        .unwrap_or(at);
+                    let new = NamedStyle {
+                        para_shape: like.para_shape,
+                        char_shape: like.shape_at(0),
+                        next: StyleId(next as u32),
+                        ..own
+                    };
+                    match styles.named.get_mut(at) {
+                        Some(place) => *place = new,
+                        None => styles.named.push(new),
+                    }
+                });
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// `old`에 있던 것 가운데 `new`에서 달라진 것. 새로 더해진 스타일은 달라진 것이 아니다.
+pub(crate) fn settings_changed(old: &Document, new: &Document) -> BTreeSet<SettingKey> {
+    let mut every = vec![SettingKey::Information, SettingKey::Document, SettingKey::Sections];
+    // 구역의 수가 다르면 몇 번째가 어느 것인지 알 수 없다.
+    if old.sections.len() == new.sections.len() {
+        every.extend((0..old.sections.len()).flat_map(|own| [SettingKey::Page(own), SettingKey::Section(own)]));
+    }
+    if !Arc::ptr_eq(&old.styles, &new.styles) {
+        every.extend(old.styles.named.iter().map(|own| SettingKey::Style(own.name.clone())));
+    }
+    every.into_iter().filter(|own| !own.is_same(old, new)).collect()
+}
