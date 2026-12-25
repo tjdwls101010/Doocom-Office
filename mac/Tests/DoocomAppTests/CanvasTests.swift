@@ -78,6 +78,84 @@ struct CanvasTests {
         #expect(session.paragraphSelection.length == session.paragraphText.utf16.count)
     }
 
+    /// 둘째 문단의 글자 하나의 한가운데
+    private func middle(_ paragraph: String, _ at: Int) throws -> CGPoint {
+        let rect = try #require(session.areas(from: "\(paragraph)@\(at)", to: "\(paragraph)@\(at + 1)").first).rect
+        return CGPoint(x: rect.midX, y: rect.midY)
+    }
+
+    @Test("두 번 누른 채 끌면 낱말씩, 세 번 누른 채 끌면 문단씩 고른다")
+    func draggingByUnit() throws {
+        // "두컴오피스는 …"의 첫 낱말은 여섯 글자다. 손이 조금 떨려도 낱말은 그대로다.
+        try session.select(from: "s1/p2@0", to: "s1/p2@0")
+        let text = session.paragraphText as NSString
+        let words = text.components(separatedBy: " ")
+        let (first, second) = (words[0].utf16.count, words[1].utf16.count)
+        let (start, near) = (try middle("s1/p2", 2), try middle("s1/p2", 3))
+        view.mouseDown(with: try mouse(.leftMouseDown, start, clicks: 2))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, near, clicks: 2))
+        #expect(session.paragraphSelection == NSRange(location: 0, length: first))
+        // 둘째 낱말의 가운데까지 끌면 두 낱말이다.
+        view.mouseDragged(with: try mouse(.leftMouseDragged, try middle("s1/p2", first + 2), clicks: 2))
+        #expect(session.paragraphSelection == NSRange(location: 0, length: first + 1 + second))
+        view.mouseUp(with: try mouse(.leftMouseUp, near, clicks: 2))
+        // 거꾸로 끌어도 처음 낱말은 남는다.
+        view.mouseDown(with: try mouse(.leftMouseDown, try middle("s1/p2", first + 2), clicks: 2))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, start, clicks: 2))
+        #expect(session.paragraphSelection == NSRange(location: 0, length: first + 1 + second))
+        view.mouseUp(with: try mouse(.leftMouseUp, start, clicks: 2))
+        // 문단
+        view.mouseDown(with: try mouse(.leftMouseDown, start, clicks: 3))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, try middle("s1/p3", 1), clicks: 3))
+        #expect(session.place?.from == "s1/p2@0" && session.place?.to == "s1/p3@3", "라마바의 끝까지")
+        view.mouseUp(with: try mouse(.leftMouseUp, start, clicks: 3))
+        // 놓은 뒤의 보통 끌기는 글자 단위다.
+        view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: start.x - 20, y: start.y)))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, start))
+        #expect(session.paragraphSelection.length < first)
+    }
+
+    @Test("화면 밖까지 끌고 멈춰 있어도 계속 넘기며 고르고, 놓으면 멈춘다")
+    func scrollsWhileHolding() async throws {
+        // `autoscroll`은 화면의 가장자리도 본다. 창을 가장자리에서 떼어 둔다.
+        window.setFrameOrigin(CGPoint(x: 200, y: 300))
+        view.setZoom(3)
+        view.scroll(.zero)
+        func event(_ type: NSEvent.EventType, _ y: CGFloat) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: CGPoint(x: 350, y: y), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        view.mouseDown(with: try event(.leftMouseDown, 100))
+        // 창의 아래쪽 끝보다 30포인트 밑
+        view.mouseDragged(with: try event(.leftMouseDragged, -30))
+        let first = view.visibleRect.minY
+        // 다른 시험과 주 스레드를 나누어 써서 얼마나 걸릴지 모른다. 움직일 때까지 기다린다.
+        for _ in 0..<500 where view.visibleRect.minY <= first + 20 { try await Task.sleep(for: .milliseconds(20)) }
+        let held = view.visibleRect.minY
+        #expect(held > first + 20, "\(first) → \(held)")
+        view.mouseUp(with: try event(.leftMouseUp, -30))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(view.visibleRect.minY == held)
+    }
+
+    @Test("Home과 End는 줄의 끝으로, ⌃와 함께면 문서의 끝으로 가고, ⇧는 거기까지 고른다")
+    func homeAndEnd() throws {
+        func press(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws {
+            let typed = code == 0x73 ? "\u{F729}" : "\u{F72B}"
+            view.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers.union(.function), timestamp: 0, windowNumber: 0, context: nil, characters: typed, charactersIgnoringModifiers: typed, isARepeat: false, keyCode: code)))
+        }
+        try session.select(from: "s1/p3@1", to: "s1/p3@1")
+        try press(0x77)
+        #expect(session.place?.to == "s1/p3@3")
+        try press(0x73)
+        #expect(session.place?.to == "s1/p3@0")
+        try press(0x77, .shift)
+        #expect(session.place?.from == "s1/p3@0" && session.place?.to == "s1/p3@3")
+        try press(0x73, .control)
+        #expect(session.place?.to.hasPrefix("s1/p1@") == true && !session.hasSelection)
+        try press(0x77, .control)
+        #expect(session.place?.to.hasPrefix("s1/p\(session.paragraphs.count)@") == true)
+    }
+
     @Test("⌥와 화살표로 낱말을 건너뛰고, F3 뒤에는 옮기는 만큼 고른다")
     func words() throws {
         // "사이에 😀 이모지"
@@ -149,7 +227,7 @@ struct CanvasTests {
 
 /// 클립보드의 대역. 진짜 클립보드는 사용자가 쓰고 있어 시험이 건드리지 않는다.
 @MainActor
-private final class FakeBoard: ClipboardBoard {
+final class FakeBoard: ClipboardBoard {
     private var items: [NSPasteboard.PasteboardType: String] = [:]
     func clear() { items = [:] }
     func put(_ text: String, _ type: NSPasteboard.PasteboardType) { items[type] = text }

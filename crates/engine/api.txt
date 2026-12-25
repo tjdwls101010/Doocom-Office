@@ -98,6 +98,7 @@ fn Session::set_password
 fn Session::set_typing_format
 fn Session::snapshot
 fn Session::statistics
+fn Session::step_cell
 fn Session::styles
 fn Session::substituted_fonts
 fn Session::summary
@@ -109,6 +110,7 @@ fn Session::to_text
 fn Session::type_over
 fn Session::type_text
 fn Session::undo
+fn Session::words_at_caret
 fn Snapshot::revision
 fn Snapshot::write
 fn View::fits

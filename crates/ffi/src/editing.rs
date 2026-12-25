@@ -178,6 +178,21 @@ pub extern "C" fn doocom_select_in_paragraph(session: &mut DoocomSession, start:
     });
 }
 
+/// 커서가 있는 문단 안의 `offset`(UTF-16 단위)으로 커서를 옮긴다. `extend`면 고른 것의 처음을 두고 늘리거나 줄인다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_move_in_paragraph(session: &mut DoocomSession, offset: usize, extend: bool) {
+    guard((), || {
+        let path = session.session.caret().path.clone();
+        session.session.move_to(Position { path, offset }, extend);
+    });
+}
+
+/// 표의 앞이나 뒤 칸의 처음으로 커서를 옮긴다(Tab). 합친 칸은 한 번만 지난다. 표 안이 아니거나 그쪽에 칸이 없으면 거짓이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_step_cell(session: &mut DoocomSession, forward: bool) -> bool {
+    guard(false, || session.session.step_cell(forward))
+}
+
 /// 고른 글 없이 글자 모양을 바꾼다. 커서를 옮기기 전에 이어서 치는 글이 이 모양을 갖는다. `set`은 `char.format`의 `set`과 같은 JSON이다. 성공이면 null, 실패면 이유
 ///
 /// # Safety

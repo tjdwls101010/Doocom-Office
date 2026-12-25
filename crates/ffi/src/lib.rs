@@ -14,9 +14,9 @@ mod view;
 
 pub use editing::{
     DoocomMotion, doocom_commit_composing, doocom_composing_length, doocom_delete, doocom_move, doocom_move_cells,
-    doocom_move_to_point, doocom_redo, doocom_select_all, doocom_select_block, doocom_select_cells,
-    doocom_select_in_paragraph, doocom_select_object_at, doocom_set_composing, doocom_set_typing_format,
-    doocom_type_over, doocom_type_text, doocom_undo,
+    doocom_move_in_paragraph, doocom_move_to_point, doocom_redo, doocom_select_all, doocom_select_block,
+    doocom_select_cells, doocom_select_in_paragraph, doocom_select_object_at, doocom_set_composing,
+    doocom_set_typing_format, doocom_step_cell, doocom_type_over, doocom_type_text, doocom_undo,
 };
 pub use printing::{
     DoocomPrinted, doocom_printed, doocom_printed_count, doocom_printed_draw, doocom_printed_free, doocom_printed_png,
@@ -32,6 +32,7 @@ pub use session::{
     doocom_save, doocom_state, doocom_string_free,
 };
 pub use view::{
-    DoocomPlace, DoocomRange, DoocomRect, doocom_caret, doocom_draw_page, doocom_has_selection, doocom_page_count,
-    doocom_page_size, doocom_paragraph_selection, doocom_paragraph_text, doocom_selection_rects,
+    DoocomPlace, DoocomRange, DoocomRect, doocom_caret, doocom_caret_offset, doocom_draw_page, doocom_has_selection,
+    doocom_page_count, doocom_page_size, doocom_paragraph_selection, doocom_paragraph_text, doocom_paragraph_words,
+    doocom_selection_rects,
 };

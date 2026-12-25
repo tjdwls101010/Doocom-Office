@@ -20,16 +20,24 @@ final class CanvasHandles {
         let given: CGRect
         var rect: CGRect
         var to: CGPoint
+        /// 거의 움직이지 않았으면 끈 것으로 보지 않는다.
+        var hasMoved: Bool { abs(to.x - from.x) + abs(to.y - from.y) > 1 }
     }
 
     private static let reach: CGFloat = 4
     private var known: [Int: PageGeometry] = [:]
     private var drag: Drag?
     /// 고른 개체의 주소. 손잡이는 이것에만 보인다.
-    var selected: String?
+    var selected: String? { didSet { if selected != oldValue { resizable = nil } } }
+    private var resizable: Bool?
 
     var isDragging: Bool { drag != nil }
-    func forget() { known = [:] }
+    /// 개체를 잡았지만 끌지 않았는가
+    var isStill: Bool {
+        guard let drag, case .move = drag.grip else { return false }
+        return !drag.hasMoved
+    }
+    func forget() { (known, resizable) = ([:], nil) }
 
     func geometry(_ page: Int, _ view: PageView) -> PageGeometry {
         if let own = known[page] { return own }
@@ -41,11 +49,12 @@ final class CanvasHandles {
     // MARK: 잡기
 
     private func grip(at point: CGPoint, in view: PageView) -> (grip: Grip, page: Int, rect: CGRect)? {
+        guard view.isEditable else { return nil }
         let (page, own) = view.pagePoint(point)
         let near = Self.reach / view.zoom
         let here = geometry(page, view)
         if let object = here.objects.first(where: { $0.object == selected }) {
-            for (x, y) in Self.corners where hypot(own.x - Self.knob(object.rect, x, y).x, own.y - Self.knob(object.rect, x, y).y) <= near * 2 {
+            for (x, y) in knobs(object, in: view) where Self.isGrabbed(Self.knob(object.rect, x, y), by: own, of: object.rect, view.zoom) {
                 return (.size(object: object.object, x: x, y: y), page, object.rect)
             }
             if object.rect.contains(own) { return (.move(object: object.object), page, object.rect) }
@@ -94,7 +103,7 @@ final class CanvasHandles {
         self.drag = nil
         view.setNeedsDisplay(view.visibleRect)
         let moved = CGSize(width: drag.to.x - drag.from.x, height: drag.to.y - drag.from.y)
-        guard abs(moved.width) + abs(moved.height) > 1 else { return nil }
+        guard drag.hasMoved else { return nil }
         switch drag.grip {
         case .border(let table, let axis, let number):
             return EngineCall(.tableMoveBorder, with: ["table": .string(table), "axis": .string(axis), "border": .number(Double(number)), "by": .points(axis == "column" ? moved.width : moved.height)])
@@ -106,6 +115,34 @@ final class CanvasHandles {
     }
 
     // MARK: 크기 손잡이
+
+    /// 고른 개체에 보일 손잡이. 고칠 수 없는 문서와 크기를 바꿀 수 없는 개체(수식, 크기를 비율로 정한 것)에는 없고, 작은 개체에서는 그림을 덮지 않게 줄인다.
+    func knobs(_ object: PageGeometry.Object, in view: PageView) -> [(x: Int, y: Int)] {
+        guard view.isEditable, canResize(in: view) else { return [] }
+        let (width, height) = (object.width * view.zoom, object.height * view.zoom)
+        if max(width, height) < Self.tiny { return [(1, 1)] }
+        // 납작한 것은 위아래의 손잡이가 겹치므로 맞은편 두 모서리만 둔다.
+        if min(width, height) < Self.tiny { return [(-1, -1), (1, 1)] }
+        return Self.corners.filter { ($0.0 != 0 || width >= Self.roomy) && ($0.1 != 0 || height >= Self.roomy) }.map { ($0.0, $0.1) }
+    }
+
+    /// 손잡이의 지름은 8포인트다. 한 변이 이보다 짧으면 두 모서리의 손잡이가 붙고(`tiny`), 셋이 나란하면 사이가 없다(`roomy`).
+    private static let (tiny, roomy): (CGFloat, CGFloat) = (16, 40)
+
+    /// 고른 개체의 크기를 엔진이 바꿀 수 있는가. 고른 것이 바뀔 때만 다시 묻는다.
+    private func canResize(in view: PageView) -> Bool {
+        if let resizable { return resizable }
+        let own = (try? view.session.properties(of: EngineName.objectResize.rawValue)) != nil
+        resizable = own
+        return own
+    }
+
+    /// 손잡이를 잡은 것으로 볼 만큼 가까운가. 작은 개체의 안쪽은 잡아 옮길 자리를 남긴다.
+    private static func isGrabbed(_ knob: CGPoint, by point: CGPoint, of rect: CGRect, _ zoom: CGFloat) -> Bool {
+        let distance = hypot(point.x - knob.x, point.y - knob.y) * zoom
+        let inside = min(rect.width, rect.height) * zoom / 4
+        return distance <= (rect.contains(point) ? min(reach * 2, max(inside, 2)) : reach * 2)
+    }
 
     private static let corners = [(-1, -1), (1, -1), (-1, 1), (1, 1), (0, -1), (0, 1), (-1, 0), (1, 0)]
 
@@ -134,7 +171,7 @@ final class CanvasHandles {
                 let outline = NSBezierPath(rect: frame)
                 outline.lineWidth = 1
                 outline.stroke()
-                for (x, y) in Self.corners {
+                for (x, y) in knobs(object, in: view) {
                     let at = Self.knob(frame, x, y)
                     let dot = NSBezierPath(ovalIn: CGRect(x: at.x - 4, y: at.y - 4, width: 8, height: 8))
                     NSColor.white.setFill()
@@ -167,6 +204,7 @@ extension PageGeometry.Table {
 /// 고른 개체의 자리와 크기를 조금 바꾸는 명령. 끌 때와 화살표가 함께 쓴다.
 @MainActor
 enum ObjectMove {
+    static let fixed = "크기를 바꿀 수 없는 개체입니다. 수식의 크기는 글자 크기를 바꾸면 함께 바뀝니다"
     static let anchored = "글자처럼 취급하는 개체는 글과 함께 움직입니다. 개체 속성의 배치에서 바꿀 수 있습니다"
 
     /// 글자처럼 취급하는 개체면 `nil`이다.
