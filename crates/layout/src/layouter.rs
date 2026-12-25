@@ -23,6 +23,7 @@ use doocom_model::{
     paragraph::{Control, List, ListRole, NoteKind, Paragraph, Setting},
     position::{ParagraphPath, Position},
     section_setup::{Binding, NotePlace, SectionSetup},
+    shown::{Shown, blanks, differs_in_print, shown, vanishes},
     source_token::SourceToken,
     stored_layout::{Line, SettledLayout, StoredLayout},
     style::{self, CharShapeId, Heading, ParaShape, Styles, Wrap},
@@ -159,7 +160,7 @@ impl Layouter {
 
     /// 저장된 줄로 글꼴마다 어느 폭으로 재야 하는지 알아낸다. 연 문서의 번호도 여기서 매긴다.
     pub fn learn(&mut self, stored: &StoredLayout) {
-        self.measure.labels = Labels::of_document(&stored.opened);
+        self.measure.labels = Labels::of_document(&stored.opened, true);
         learn(&mut self.measure, stored);
     }
 
@@ -174,7 +175,7 @@ impl Layouter {
         let document = composed.as_ref().unwrap_or(document);
         self.old_broken = std::mem::take(&mut self.broken);
         self.old_objects = std::mem::take(&mut self.objects);
-        self.measure.labels = Labels::of_document(document);
+        self.measure.labels = Labels::of_document(document, !self.measure.printing);
         let mut pages = vec![];
         let mut settled = SettledLayout::default();
         // 전체 쪽수는 모든 구역을 놓아야 안다.
@@ -191,6 +192,24 @@ impl Layouter {
         self.old_broken.clear();
         self.old_objects.clear();
         Pages::new(pages, settled)
+    }
+
+    /// 인쇄하거나 PDF로 내보낼 쪽들. 메모의 바탕과 넣은 글의 밑줄처럼 화면에만 보이는 표시가 빠진다.
+    ///
+    /// 규칙 "안내문은 인쇄하지 않는다": 채우지 않은 누름틀의 안내문은 빠지고, 그 문단은 안내문이 없는 것처럼 줄을 다시 나눈다.
+    pub fn print(&mut self, document: &Document) -> Pages {
+        let mut paragraphs = document.every_paragraph();
+        // 화면과 줄이 다르면 섞이지 않게 기억을 따로 둔다.
+        let kept = paragraphs
+            .any(|(_, own)| differs_in_print(own))
+            .then(|| (std::mem::take(&mut self.broken), std::mem::take(&mut self.objects)));
+        self.measure.printing = true;
+        let pages = self.layout(document, None);
+        self.measure.printing = false;
+        if let Some(kept) = kept {
+            (self.broken, self.objects) = kept;
+        }
+        pages
     }
 
     /// 저장된 줄을 쓰지 않고 문단 하나를 너비가 `column`인 단이나 칸에서 나눈다. `wrap`은 그 칸의 설정이다. 줄의 위치(`top`)는 정하지 않는다. 글꼴의 폭을 몰라 짐작한 글자가 있으면 둘째 값이 거짓이다.
@@ -422,7 +441,9 @@ impl Layouter {
     fn item(&mut self, paragraph: &Arc<Paragraph>, around: &Around<'_>, above: &Above) -> Item {
         let styles = around.styles;
         let (mut objects, mut footnotes, mut inlines, mut settings) = (vec![], vec![], vec![], vec![]);
-        for (offset, control) in paragraph.controls() {
+        let shown = shown(paragraph, self.measure.printing);
+        let is_visible = |offset: &usize| shown.get(*offset) != Some(&Shown::Hidden);
+        for (offset, control) in paragraph.controls().filter(|(offset, _)| is_visible(offset)) {
             if control.frame.is_some() {
                 let object = self.object(control, around);
                 if object.frame.as_character {
@@ -486,7 +507,18 @@ impl Layouter {
             known: Known::Ours(self.gap_known(paragraph, above)),
             gap: HwpUnit::ZERO,
         };
+        if vanishes(paragraph) {
+            // 앞 문단에 이어져 보이지 않는 문단. 높이가 없는 줄 하나로 두어 자리와 순번을 지킨다.
+            item.rules = Rules {
+                blank: true,
+                empty: true,
+                ..Rules::default()
+            };
+            item.lines = vec![Line::default()].into();
+            return item;
+        }
         let numbers = self.number_widths(paragraph, styles);
+        let reflowed = self.measure.printing && differs_in_print(paragraph);
         if let Some(stored) = around.stored {
             let lines = paragraph.source.and_then(|token| stored.get(&token));
             if let Some(lines) = lines.filter(|lines| self.believable(paragraph, lines, styles)) {
@@ -495,6 +527,7 @@ impl Layouter {
                 return item;
             }
         } else if let Some(opened) = paragraph.source.and_then(|token| self.opened.get(&token))
+            && !reflowed
             && opened.column == around.column
             && opened.inlines == item.inlines
             && opened.numbers == numbers
@@ -838,12 +871,16 @@ fn is_foreign(section: &Section, styles: &Styles, field: &Field, stored: &Stored
     other > whole.max(2)
 }
 
-/// 조합 중인 글자를 넣은 문서
+/// 조합 중인 글자를 넣은 문서. 채우지 않은 누름틀에서 조합하면 확정할 때처럼 안내문이 사라진다.
 fn with_composing(document: &Document, composing: &Composing) -> Option<Document> {
     let mut document = document.clone();
     let path = &composing.at.path;
     let paragraph = Arc::make_mut(document.list_mut(path)?.get_mut(path.index())?);
-    let offset = composing.at.offset.min(paragraph.len());
+    let mut offset = composing.at.offset.min(paragraph.len());
+    if let Some(blank) = blanks(paragraph).into_iter().find(|own| own.holds(offset)) {
+        offset = blank.begin + 1;
+        paragraph.remove(offset..blank.end);
+    }
     paragraph.insert_text(offset, &composing.text, composing.shape);
     Some(document)
 }

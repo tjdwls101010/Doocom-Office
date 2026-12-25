@@ -8,6 +8,7 @@ mod cmd;
 mod edit;
 #[cfg(target_os = "macos")]
 mod export;
+mod fields;
 mod files;
 mod format;
 mod formats;
@@ -35,6 +36,7 @@ pub use clip::{Clip, PasteStyle};
 pub use doocom_model::protection::Password;
 #[cfg(target_os = "macos")]
 pub use export::{ExportError, Exported};
+pub use fields::{FieldEntry, FieldPart, FieldRef};
 pub use files::{FileFormat, OpenError};
 pub use formats::{CellFormats, Formats, ListFormat};
 pub use inspect::{Part, Scope, StyleUse, SubstitutedFont, Summary, TextParagraph, TextPart, View};

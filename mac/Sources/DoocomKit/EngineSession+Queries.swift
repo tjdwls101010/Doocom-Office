@@ -51,6 +51,20 @@ extension EngineSession {
         return found
     }
 
+    /// 커서를 품은 가장 안쪽의 필드. 개체를 골랐으면 그 개체에 건 링크다.
+    public var field: FieldEntry? {
+        guard let at = (try? properties(of: "field.format"))?["field.at"]?.string else { return nil }
+        return fields(["from": .string(at), "limit": 1]).first
+    }
+
+    /// 문서의 모든 필드
+    public var fields: [FieldEntry] { fields([:]) }
+
+    private func fields(_ params: JSONValue) -> [FieldEntry] {
+        struct Part: Decodable { let fields: [FieldEntry] }
+        return ask("fields", params, as: Part.self)?.fields ?? []
+    }
+
     /// 표의 줄 수와 칸 수
     public func size(ofTable table: String) -> (rows: Int, columns: Int)? {
         guard let own = try? ask("object", ["object": .string(table)])["table"], let rows = own["rows"]?.number, let columns = own["columns"]?.number else { return nil }

@@ -55,10 +55,10 @@ struct CommandTableTests {
         #expect(bare.isEmpty, "그림이 없는 리본 단추: \(bare)")
     }
 
-    @Test("화면이 부르는 명령은 필드 말고는 모두 엔진에 있고, 표나 대화상자에서 닿는다")
+    @Test("화면이 부르는 명령은 모두 엔진에 있고, 표나 대화상자에서 닿는다")
     func everyNameIsRegisteredAndUsed() {
         let registered = Set(EngineCommand.registered.map(\.id))
-        let missing = EngineName.allCases.filter { !registered.contains($0.rawValue) && !$0.rawValue.hasPrefix("field.") }
+        let missing = EngineName.allCases.filter { !registered.contains($0.rawValue) }
         #expect(missing.isEmpty, "엔진에 없는 이름: \(missing)")
         // 줄·칸 경계 끌기, 붙이기, 도형 모양처럼 단추가 아닌 데서 부르는 것
         let elsewhere: Set<EngineName> = [.tableMoveBorder, .textPaste, .objectTurn, .pictureFormat, .pictureCrop, .shapeFormat]
@@ -72,13 +72,9 @@ struct CommandTableTests {
         var state = bench.window.state
         #expect(CommandTable["char.bold"].unavailable(in: state) == nil)
         #expect(CommandTable["cell.merge"].unavailable(in: state) == "셀 블록을 잡은 뒤에 쓸 수 있습니다(F5)")
-        // 필드가 엔진에 들어오면 이 이름들이 등록되고, 그때 저절로 켜진다.
-        for (id, name) in [("insert.click-here", EngineName.fieldClickHere), ("insert.bookmark", .fieldBookmark), ("insert.hyperlink", .fieldHyperlink)] {
-            state.engineCommands.remove(name)
-            #expect(CommandTable[CommandID(id)].unavailable(in: state) == "아직 준비 중인 기능입니다")
-            state.engineCommands.insert(name)
-            #expect(CommandTable[CommandID(id)].unavailable(in: state) == nil)
-        }
+        state.engineCommands.remove(.fieldBookmark)
+        #expect(CommandTable["insert.bookmark"].unavailable(in: state) == "아직 준비 중인 기능입니다")
+        #expect(CommandTable["field.link.open"].unavailable(in: state) == "커서가 하이퍼링크에 있을 때 쓸 수 있습니다")
         try bench.pick(.cells("r1c1:r2c2"))
         #expect(CommandTable["cell.merge"].unavailable(in: bench.window.state) == nil)
     }

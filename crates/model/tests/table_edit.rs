@@ -50,6 +50,7 @@ fn table(rows: u16, columns: u16, spacing: i32, cells: &[(&str, u16, u16, u16, u
             page_break: TableBreak::InsideCells,
             repeat_header: true,
             fixed: false,
+            label: None,
         })),
         frame: Some(Box::new(Frame {
             width: Extent::Length(size(3000, columns)),

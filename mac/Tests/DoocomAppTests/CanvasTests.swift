@@ -14,6 +14,7 @@ final class CanvasSpy: PageViewDelegate {
     func pageView(_ view: PageView, handles event: NSEvent) -> Bool { false }
     func pageView(_ view: PageView, run call: EngineCall) { ran.append(call) }
     func pageView(_ view: PageView, menuFor event: NSEvent) -> NSMenu? { nil }
+    func pageView(_ view: PageView, opensLinkOnPage page: Int, at point: CGPoint) -> Bool { false }
     func pageViewDidScrollOrZoom() {}
     func pageView(_ view: PageView, allows command: CommandID) -> Bool { true }
 }

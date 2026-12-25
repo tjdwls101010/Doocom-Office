@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 
 /// 아이디 매핑에서 그림과 OLE 개체의 수가 있는 칸
 const BINARY_COUNT_AT: usize = 0;
+const CHANGE_COUNT_AT: usize = 16;
+const AUTHOR_COUNT_AT: usize = 17;
 /// 아이디 매핑에서 언어별 글꼴 수가 시작하는 칸
 const FONT_COUNTS_AT: usize = 1;
 /// 아이디 매핑에서 표마다의 칸
@@ -23,12 +25,30 @@ const COUNTS_AT: [(u16, usize); 7] = [
     (record::STYLE, 14),
 ];
 
-/// `binaries`는 그림과 OLE 개체의 목록 끝에 더할 레코드이고, `sections`는 구역의 수다.
+/// 표의 끝에 더할 레코드들
+#[derive(Default)]
+pub struct Added {
+    /// 그림과 OLE 개체
+    pub binaries: Vec<Vec<u8>>,
+    /// 변경 추적의 기록과 만든 이
+    pub changes: Vec<Vec<u8>>,
+    pub authors: Vec<Vec<u8>>,
+}
+
+impl Added {
+    pub fn is_empty(&self) -> bool {
+        [&self.binaries, &self.changes, &self.authors]
+            .iter()
+            .all(|own| own.is_empty())
+    }
+}
+
+/// `sections`는 구역의 수다.
 pub fn rewrite(
     name: &str,
     original: &[u8],
     (old, new): (&Styles, &Styles),
-    binaries: &[Vec<u8>],
+    more: &Added,
     sections: u16,
     limit: &mut usize,
 ) -> Result<Vec<u8>, ReadError> {
@@ -39,9 +59,15 @@ pub fn rewrite(
     };
     let mut tables: BTreeMap<u16, Vec<Vec<u8>>> = BTreeMap::new();
     tables.insert(record::FACE_NAME, fonts(&raw(record::FACE_NAME), old, new));
-    if !binaries.is_empty() {
-        let own = raw(record::BIN_DATA).into_iter().map(<[u8]>::to_vec);
-        tables.insert(record::BIN_DATA, own.chain(binaries.iter().cloned()).collect());
+    for (tag, added) in [
+        (record::BIN_DATA, &more.binaries),
+        (record::TRACK_CHANGE, &more.changes),
+        (record::TRACK_CHANGE_AUTHOR, &more.authors),
+    ] {
+        if !added.is_empty() {
+            let own = raw(tag).into_iter().map(<[u8]>::to_vec);
+            tables.insert(tag, own.chain(added.iter().cloned()).collect());
+        }
     }
     macro_rules! table {
         ($tag:expr, $field:ident, $read:path, $write:path) => {
@@ -186,8 +212,14 @@ fn counts(raw: &[u8], old: &Styles, new: &Styles, tables: &BTreeMap<u16, Vec<Vec
         }
         out[place].copy_from_slice(&(count as u32).to_le_bytes());
     };
-    if let Some(binaries) = tables.get(&record::BIN_DATA) {
-        set(BINARY_COUNT_AT, binaries.len());
+    for (tag, at) in [
+        (record::BIN_DATA, BINARY_COUNT_AT),
+        (record::TRACK_CHANGE, CHANGE_COUNT_AT),
+        (record::TRACK_CHANGE_AUTHOR, AUTHOR_COUNT_AT),
+    ] {
+        if let Some(own) = tables.get(&tag) {
+            set(at, own.len());
+        }
     }
     for (slot, (old, new)) in old.fonts.0.iter().zip(&new.fonts.0).enumerate() {
         if old.len() != new.len() {

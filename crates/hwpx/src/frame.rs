@@ -2,6 +2,7 @@
 
 use crate::{
     header::{Names, bit, value},
+    shape,
     shell::{Pairs, Shell, named},
     sub_list::TextFrame,
     xml::{Attributes, Element, wrapped},
@@ -111,7 +112,14 @@ pub fn read(element: &Element) -> Option<Frame> {
         z_order: element.number("zOrder"),
         numbering: value(NUMBERINGS, element, "numberingType"),
         caption: element.child("caption").map(caption),
+        description: element.child("shapeComment").map(description).unwrap_or_default(),
+        fixed_size: size.flag("protect"),
+        locked: element.flag("lock"),
     })
+}
+
+fn description(element: &Element) -> String {
+    element.own_text().replace("\r\n", "\n").replace('\r', "\n")
 }
 
 fn caption(element: &Element) -> Caption {
@@ -145,12 +153,12 @@ pub fn attributes(frame: Option<&Frame>, id: u32, usual: &'static str) -> Pairs 
         ("numberingType", counted.into()),
         ("textWrap", named(WRAPS, &wrap, "SQUARE").into()),
         ("textFlow", named(FLOWS, &flow, "BOTH_SIDES").into()),
-        ("lock", "0".into()),
+        ("lock", bit(frame.is_some_and(|own| own.locked)).to_string()),
         ("dropcapstyle", "None".into()),
     ]
 }
 
-/// 크기, 자리, 바깥 여백의 요소
+/// 크기, 자리, 바깥 여백, 설명문의 요소
 pub fn write_place(shell: &mut Shell, frame: &Frame) {
     let extent = |extent: Extent, areas: &Names<Area>| match extent {
         Extent::Length(length) => (wrapped(length), "ABSOLUTE"),
@@ -163,7 +171,7 @@ pub fn write_place(shell: &mut Shell, frame: &Frame) {
         ("widthRelTo", &width_base),
         ("height", &height),
         ("heightRelTo", &height_base),
-        ("protect", &0),
+        ("protect", &bit(frame.fixed_size)),
     ];
     shell.leaf("hp:sz", size);
     let (vertical, horizontal) = (frame.vertical, frame.horizontal);
@@ -182,6 +190,11 @@ pub fn write_place(shell: &mut Shell, frame: &Frame) {
     ];
     shell.leaf("hp:pos", place);
     write_sides(shell, "hp:outMargin", frame.margin);
+    if !frame.description.is_empty() {
+        shell.element("hp:shapeComment", &[], |shell| {
+            shell.writer.text(&frame.description);
+        });
+    }
 }
 
 /// 캡션은 있을 때만 적는다. `nth`번째 캡션 글을 쓴다.
@@ -217,24 +230,16 @@ pub fn write_sides(shell: &mut Shell, tag: &str, sides: Sides) {
 
 /// 개체 요소에 적혔지만 모델에 담지 않는 것. 원본에는 남지만 다른 형식으로는 옮기지 못한다.
 pub fn unmodeled(element: &Element) -> Vec<&'static str> {
-    let filled = |name: &str| element.attribute(name).is_some_and(|own| !own.is_empty());
-    let comment = element.child("shapeComment").map(Element::own_text);
-    let found = [
-        ("개체의 설명문", comment.is_some_and(|text| !text.is_empty())),
-        ("개체 보호", element.flag("lock")),
-        (
-            "개체의 크기 고정",
-            element.child("sz").is_some_and(|own| own.flag("protect")),
-        ),
-        ("개체의 하이퍼링크", filled("href")),
-        (
-            "개체의 매개변수와 메타태그",
-            element.child("parameterset").is_some() || element.child("metaTag").is_some(),
-        ),
-    ];
-    found
-        .into_iter()
-        .filter(|(_, has)| *has)
-        .map(|(name, _)| name)
-        .collect()
+    let tag = element.child("metaTag").map(Element::own_text);
+    // 한글은 이름이 없는 메타태그를 이렇게 적는다.
+    let is_tagged = tag.is_some_and(|own| !own.is_empty() && own != r#"{"name":""}"#);
+    let unknown = element.child("parameterset").is_some() && shape::link(element).is_none();
+    let found = (is_tagged || unknown).then_some("개체의 매개변수와 메타태그");
+    found.into_iter().collect()
+}
+
+/// 묶음 안의 개체에 적힌 설명문. 틀이 없어 모델에 자리가 없다. "사각형입니다."처럼 한글이 저절로 적는 것은 사용자의 글이 아니다.
+pub fn inner_description(element: &Element) -> Option<&'static str> {
+    let own = element.child("shapeComment").map(description)?;
+    (!own.is_empty() && !own.contains("입니다.")).then_some("묶음 안 개체의 설명문")
 }

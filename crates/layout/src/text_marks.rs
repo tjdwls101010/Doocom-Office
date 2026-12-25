@@ -10,7 +10,8 @@ use doocom_geom::{
     drawing::{Cap, Item, Paint, Path, Point, Rect, Segment, Stroke},
 };
 use doocom_model::{
-    paragraph::{ControlKind, Paragraph, Setting},
+    field::FieldKind,
+    paragraph::{Control, Paragraph, Setting},
     source_token::SourceToken,
     style::{BorderFill, CharShape, LineKind, Relief, Script, ScriptPosition, Styles, UnderlinePlace},
 };
@@ -92,12 +93,45 @@ pub(crate) struct Stretch<'a> {
     pub highlight: Option<Color>,
 }
 
-/// 글자 자리마다의 형광펜 색. 형광펜이 없는 문단이면 비어 있다.
+const RED: Color = Color {
+    red: 255,
+    green: 0,
+    blue: 0,
+};
+/// 메모를 단 글의 바탕. 한글이 새 문서에 적는 메모 모양의 색이다.
+const MEMO: Color = Color {
+    red: 0xCC,
+    green: 0xFF,
+    blue: 0x99,
+};
+
+/// 누름틀의 안내문은 빨간 기울임꼴이다.
+pub(crate) fn guide_shape(shape: &CharShape) -> CharShape {
+    CharShape {
+        color: RED,
+        italic: true,
+        ..shape.clone()
+    }
+}
+
+/// 변경 추적으로 지운 글의 취소선이나 넣은 글의 밑줄
+pub(crate) fn changed(deleted: bool, own: &Stretch<'_>) -> Vec<Item> {
+    let down = if deleted { -0.35 } else { BELOW };
+    let y = own.base + down * own.size;
+    stroke(LineKind::Solid, RED, thickness(own.size), own.left, own.right, y)
+}
+
+/// 글자 자리마다의 형광펜 색. 형광펜이 없는 문단이면 비어 있다. 메모를 단 글도 화면에서는 칠한다. 한글은 메모를 인쇄하지 않는다(문서 4개의 메모 28개).
 ///
 /// 성진: 앞 문단에서 이어진 형광펜은 칠하지 않는다. 한 문단만 보고 그리므로 그 색을 모른다. 그런 문서를 보면 배치할 때 문단에 적어 둔다.
-pub(crate) fn highlights(paragraph: &Paragraph) -> Vec<Option<Color>> {
-    let controls = || paragraph.controls().filter(|(_, own)| own.kind == ControlKind::Mark);
-    if !controls().any(|(_, own)| matches!(own.setting, Some(Setting::Highlight(_)))) {
+pub(crate) fn highlights(paragraph: &Paragraph, printing: bool) -> Vec<Option<Color>> {
+    let color = |own: &Control| match &own.setting {
+        Some(Setting::Highlight(color)) => Some(*color),
+        Some(Setting::Field(field)) if field.kind == FieldKind::Memo && !printing => Some(MEMO),
+        _ => None,
+    };
+    let controls = || paragraph.controls().filter(|(_, own)| own.pair.is_some());
+    if !controls().any(|(_, own)| color(own).is_some()) {
         return vec![];
     }
     let mut out = vec![None; paragraph.len()];
@@ -106,9 +140,9 @@ pub(crate) fn highlights(paragraph: &Paragraph) -> Vec<Option<Color>> {
     for (at, own) in controls() {
         out[from..at].fill(open.last().map(|(_, color)| *color));
         from = at;
-        match own.setting {
-            Some(Setting::Highlight(color)) => open.push((own.pair, color)),
-            _ => open.retain(|(pair, _)| *pair != own.pair),
+        match color(own) {
+            Some(color) => open.push((own.pair, color)),
+            None => open.retain(|(pair, _)| *pair != own.pair),
         }
     }
     out[from..].fill(open.last().map(|(_, color)| *color));

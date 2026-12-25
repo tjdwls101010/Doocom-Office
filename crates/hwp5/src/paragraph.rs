@@ -1,18 +1,20 @@
 use crate::{
     ReadError,
     control::{self, Details, Listed},
-    docinfo,
-    ranges::{Ranges, Span},
+    field, mark,
+    ranges::{self, Ranges, Span, Whole},
     record::{
         CTRL_HEADER, MEMO_LIST, PARA_CHAR_SHAPE, PARA_HEADER, PARA_LINE_SEG, PARA_RANGE_TAG, PARA_TEXT, Record, put,
         put_moved, spend, u16_at, u32_at, units, words,
     },
+    track::Tracking,
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
+    field::FieldKind,
     paragraph::{
         Breaks, Control, ControlKind, DEEPEST, FIXED_SPACE, HYPHEN, Inline, LINE_BREAK, List, ListRole, NO_BREAK_SPACE,
-        OBJECT, Paragraph, Setting, TAB, Tab,
+        OBJECT, Paragraph, TAB, Tab,
     },
     source_token::{SourceToken, SourceTokens},
     stored_layout::Line,
@@ -36,6 +38,8 @@ const LAST_IN_LIST: u32 = 1 << 31;
 const BREAKS_AT: usize = 11;
 const LINE_COUNT_AT: usize = 16;
 const AFTER_COUNTS: usize = 18;
+/// 앞 문단에 이어진 문단이라는 표시. 5.0.3.2부터 있다.
+const MERGED_AT: usize = 22;
 /// 가장 짧은 문단 머리. 뒤에는 문단의 고유 번호(4바이트)가 있고, 5.0.3.2부터 2바이트가 더 있다.
 pub const HEADER_LENGTH: usize = 22;
 
@@ -53,6 +57,8 @@ pub struct ParagraphSource {
     /// 우리가 모르는 하위 레코드. 새로 쓸 때 끝에 그대로 둔다.
     extras: Vec<Range<usize>>,
     pub extra_tags: Vec<u16>,
+    /// 문단 전체를 덮는, 뜻 없는 영역 태그
+    whole_ranges: Vec<Whole>,
     /// 제어 문자가 아니라 유니코드 글자로 적힌 빈칸이나 하이픈의 자리
     literals: Vec<usize>,
     /// 문단을 새로 쓰면 옮기지 못하는 것
@@ -95,10 +101,13 @@ pub type TabRests = HashMap<SourceToken, [u16; 4]>;
 /// 읽으면서 채우는 것들
 pub struct Reading<'a> {
     pub tokens: &'a mut SourceTokens,
-    pub paragraphs: &'a mut HashMap<SourceToken, ParagraphSource>,
-    pub inlines: &'a mut InlineSources,
+    pub paragraphs: HashMap<SourceToken, ParagraphSource>,
+    pub inlines: InlineSources,
     pub tabs: &'a mut TabRests,
     pub ranges: &'a mut Ranges,
+    pub tracking: &'a Tracking,
+    /// 구역 끝에서 미리 읽어 둔 메모의 글과 그 번호. 그 번호의 메모 필드가 가져간다.
+    pub memos: &'a mut HashMap<u32, ListSource>,
     /// 아직 끝나지 않은 필드의 시작. 필드는 문단을 넘기도 한다.
     pub fields: Vec<SourceToken>,
     /// 구역 끝에서 미리 읽어 둔 바탕쪽. 첫 구역 정의가 가져간다.
@@ -106,6 +115,29 @@ pub struct Reading<'a> {
     /// 지금 컨트롤 안으로 몇 겹 들어와 있는가
     pub depth: usize,
     pub limit: &'a mut usize,
+}
+
+impl<'a> Reading<'a> {
+    pub fn new(
+        tokens: &'a mut SourceTokens,
+        (tabs, ranges, tracking): (&'a mut TabRests, &'a mut Ranges, &'a Tracking),
+        memos: &'a mut HashMap<u32, ListSource>,
+        limit: &'a mut usize,
+    ) -> Self {
+        Reading {
+            tokens,
+            paragraphs: HashMap::new(),
+            inlines: InlineSources::new(),
+            tabs,
+            ranges,
+            tracking,
+            memos,
+            fields: vec![],
+            masters: vec![],
+            depth: 0,
+            limit,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -132,6 +164,9 @@ fn kind(code: u16, id: &[u8]) -> ControlKind {
         (_, b"gso ") => ControlKind::Shape,
         (_, b"eqed") => ControlKind::Equation,
         (_, b"form") => ControlKind::Form,
+        (_, b"tcps") => ControlKind::Overlap,
+        (_, b"tdut") => ControlKind::Ruby,
+        (_, b"tcmt") => ControlKind::HiddenComment,
         (_, b"nwno") | (18, _) => ControlKind::Number,
         (3, _) => ControlKind::FieldBegin,
         (4, _) => ControlKind::FieldEnd,
@@ -147,7 +182,9 @@ fn kind(code: u16, id: &[u8]) -> ControlKind {
 /// 파일에는 네 글자의 이름이 거꾸로 적혀 있다.
 fn control_id(units: &[u16], header: Option<&[u8]>) -> [u8; 4] {
     let mut id = [0; 4];
-    match header.and_then(|data| data.get(..4)) {
+    // 메모와 교정 부호는 컨트롤 머리에 "모르는 필드"라고만 적고 글 속에 진짜 이름을 적는다.
+    let unknown = |data: &&[u8]| data.iter().rev().ne(field::UNKNOWN);
+    match header.and_then(|data| data.get(..4)).filter(unknown) {
         Some(data) => id.copy_from_slice(data),
         None => {
             for (slot, unit) in id.as_chunks_mut::<2>().0.iter_mut().zip(units.iter().skip(1)) {
@@ -273,9 +310,26 @@ fn read_lists(stream: &[u8], found: &[Listed], reading: &mut Reading) -> Result<
     lists
 }
 
+/// 구역 끝에 있는 메모들의 번호와 글. 앞에 메모 레코드가 있다. 번호가 같은 메모 필드의 글이다.
+pub fn tail_memos(stream: &[u8], tail: &[Record], reading: &mut Reading) -> Result<Vec<(u32, ListSource)>, ReadError> {
+    let mut out = vec![];
+    for (at, header, body) in control::listed(tail) {
+        let memo = at.checked_sub(1).map(|at| &tail[at]).filter(|own| own.tag == MEMO_LIST);
+        let Some(number) = memo.and_then(|own| u32_at(&stream[own.data.clone()], 0)) else {
+            continue;
+        };
+        let own = Listed {
+            header,
+            role: ListRole::Memo,
+            body,
+        };
+        let read = or_nothing(reading, |reading| read_lists(stream, &[own], reading))?;
+        out.extend(read.into_iter().map(|own| (number, own)));
+    }
+    Ok(out)
+}
+
 /// 구역 끝에 있는 바탕쪽(마지막 쪽과 임의 쪽의 것). 메모의 글도 같은 꼴로 있지만 앞에 메모 레코드가 있다.
-///
-/// 성진: 메모의 글은 읽지 않고 원본대로 둔다. 메모를 보여 주게 되면 그 메모가 달린 필드의 목록으로 읽는다.
 pub fn tail_masters(stream: &[u8], tail: &[Record], reading: &mut Reading) -> Result<Vec<ListSource>, ReadError> {
     let mut found = control::listed(tail);
     found.retain(|(at, ..)| *at == 0 || tail[*at - 1].tag != MEMO_LIST);
@@ -317,7 +371,9 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
         .map(|run| (run[0] as usize, CharShapeId(run[1])))
         .collect();
     shapes.sort_by_key(|(start, _)| *start);
-    let ranges = range_marks(children.ranges.unwrap_or_default(), body.len(), reading, &mut unmovable)?;
+    let mut whole_ranges = vec![];
+    let ranges = children.ranges.unwrap_or_default();
+    let ranges = range_marks(ranges, body.len(), reading, &mut whole_ranges, &mut unmovable)?;
     let mut ranges = ranges.into_iter().peekable();
 
     let mut empty = Paragraph::new(
@@ -331,6 +387,7 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
         page: head[BREAKS_AT] & 4 != 0,
         column: head[BREAKS_AT] & 8 != 0,
     };
+    empty.merged = u16_at(head, MERGED_AT).is_some_and(|own| own != 0);
     let mut joining = Joining { parts: vec![], empty };
     let mut positions = vec![];
     let mut literals = vec![];
@@ -435,6 +492,9 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
         if id == *b"secd" && reading.depth == 0 {
             sources.append(&mut reading.masters);
         }
+        let memo = records.as_ref().and_then(|own| field::read(&id, own.data, None));
+        let memo = memo.filter(|own| own.kind == FieldKind::Memo);
+        sources.extend(memo.and_then(|own| reading.memos.remove(&own.number)));
         let headers: Vec<_> = sources.iter().map(|own| (own.header.clone(), own.list.role)).collect();
         let details = records.as_ref().map_or_else(Details::default, |own| {
             control::details(stream, &id, own.records, &headers)
@@ -443,6 +503,10 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
             kind(code, &id)
         } else {
             ControlKind::Other
+        };
+        let setting = match code {
+            8 => mark::read_title(own),
+            _ => details.setting,
         };
         let source = Some(token);
         let pair = match kind {
@@ -461,7 +525,7 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
             table: details.table.map(Box::new),
             frame: details.frame.map(Box::new),
             object: details.object.map(Box::new),
-            setting: details.setting,
+            setting,
         });
         let source = InlineSource {
             units: own.to_vec(),
@@ -498,6 +562,7 @@ fn read(stream: &[u8], records: &[Record], reading: &mut Reading) -> Result<Para
         lines_range,
         extras,
         extra_tags,
+        whole_ranges,
         literals,
         unmovable,
     })
@@ -509,7 +574,7 @@ fn or_nothing(
     read: impl FnOnce(&mut Reading) -> Result<Vec<ListSource>, ReadError>,
 ) -> Result<Vec<ListSource>, ReadError> {
     let first = reading.tokens.issue();
-    let (ranges, depth) = (reading.ranges.len(), reading.depth);
+    let depth = reading.depth;
     let fields = reading.fields.clone();
     read(reading).or_else(|error| {
         if *reading.limit == 0 {
@@ -519,7 +584,7 @@ fn or_nothing(
             reading.paragraphs.remove(&token);
             reading.inlines.remove(&token);
         }
-        reading.ranges.truncate(ranges, reading.tokens.since(first));
+        reading.ranges.forget(reading.tokens.since(first));
         (reading.fields, reading.depth) = (fields, depth);
         Ok(vec![])
     })
@@ -576,6 +641,7 @@ fn range_marks(
     data: &[u8],
     end_of_text: usize,
     reading: &mut Reading,
+    whole: &mut Vec<Whole>,
     unmovable: &mut Vec<String>,
 ) -> Result<Vec<(usize, Inline)>, ReadError> {
     let mut marks = vec![];
@@ -585,29 +651,33 @@ fn range_marks(
             unmovable.push("글의 범위를 벗어난 영역 표시".into());
             continue;
         }
-        spend(reading.limit, 2)?;
         let covers_end = end > end_of_text;
+        if range[2] >> 24 == mark::WHOLE && start == 0 && end >= end_of_text {
+            whole.push(Whole {
+                tag: range[2],
+                order,
+                covers_end,
+            });
+            continue;
+        }
+        spend(reading.limit, 2)?;
         let end = end.min(end_of_text);
         let (begin, finish) = (reading.tokens.issue(), reading.tokens.issue());
-        reading.ranges.add(range[2], order, covers_end, begin, finish);
+        let setting = mark::read_range(range[2], covers_end, reading.tracking);
+        reading
+            .ranges
+            .add(range[2], setting.clone(), order, covers_end, begin, finish);
         // 같은 자리에서는 앞에서 시작한 영역이 먼저 끝나고, 그다음에 새 영역이 시작한다. 빈 영역의 끝은 자기 시작 바로 뒤다.
         let (begins, ends) = if start < end { (2, 0) } else { (1, 1) };
-        // 앞의 한 바이트가 종류(2가 형광펜)이고 나머지가 색이다.
-        let highlight = (range[2] >> 24 == 2).then(|| Setting::Highlight(docinfo::color(range[2] & 0xFF_FFFF)));
-        marks.push(((start, begins, order, 0), begin, begin, highlight));
+        marks.push(((start, begins, order, 0), begin, begin, setting));
         marks.push(((end, ends, order, 1), finish, begin, None));
     }
     marks.sort_by_key(|(place, ..)| *place);
     let inline = |token, pair, setting| {
         Inline::Control(Arc::new(Control {
-            kind: ControlKind::Mark,
             pair: Some(pair),
             source: Some(token),
-            lists: vec![],
-            table: None,
-            frame: None,
-            object: None,
-            setting,
+            ..Control::of(ControlKind::Mark, setting)
         }))
     };
     let marks = marks.into_iter();
@@ -657,7 +727,6 @@ pub struct Rewriting<'a> {
     /// 문단이 온 원본과 그 구역의 스트림
     pub source: Option<(&'a ParagraphSource, &'a [u8])>,
     pub tabs: &'a TabRests,
-    pub ranges: &'a Ranges,
     pub spans: &'a [Span],
     pub lines: Option<&'a [Line]>,
     /// 문단 머리를 적을 수준
@@ -699,16 +768,14 @@ pub fn rewrite(paragraph: &Paragraph, context: &Rewriting, fragment: Fragments, 
                     text.extend(rest_of(inline).unwrap_or(default_rest));
                     mask |= 1 << TAB;
                 }
-                Some(Inline::Control(control)) => match control.source {
-                    Some(token) if context.ranges.is_mark(token) => {}
-                    _ => {
-                        if let Some((units, own)) = fragment(control, at) {
-                            mask |= units.first().filter(|code| **code < 0x20).map_or(0, |code| 1 << code);
-                            text.extend(units);
-                            records.push(own);
-                        }
+                Some(Inline::Control(control)) if ranges::is_mark(control) => {}
+                Some(Inline::Control(control)) => {
+                    if let Some((units, own)) = fragment(control, at) {
+                        mask |= units.first().filter(|code| **code < 0x20).map_or(0, |code| 1 << code);
+                        text.extend(units);
+                        records.push(own);
                     }
-                },
+                }
                 None => {}
             },
             unit => {
@@ -727,7 +794,11 @@ pub fn rewrite(paragraph: &Paragraph, context: &Rewriting, fragment: Fragments, 
 
     let shapes = shape_runs(paragraph, &positions);
     let shapes = countable(&shapes, "글자 모양 구간", &mut lost);
-    let spans = countable(context.spans, "영역 표시", &mut lost);
+    let whole = context.source.into_iter().flat_map(|(source, _)| &source.whole_ranges);
+    let mut spans: Vec<Span> = whole.map(|own| own.span(paragraph.len())).collect();
+    spans.extend(context.spans);
+    spans.sort_by_key(Span::order);
+    let spans = countable(&spans, "영역 표시", &mut lost);
     let lines = countable_lines(context.lines);
 
     let mut header = Vec::with_capacity(HEADER_LENGTH + 2);
@@ -758,6 +829,13 @@ pub fn rewrite(paragraph: &Paragraph, context: &Rewriting, fragment: Fragments, 
         Some(old) => header.extend(&old[AFTER_COUNTS..]),
         None => header.resize(context.header_length, 0),
     }
+    if let Some(own) = header.get_mut(MERGED_AT) {
+        if (*own != 0) != paragraph.merged {
+            *own = paragraph.merged.into();
+        }
+    } else if paragraph.merged {
+        lost.push("앞 문단에 이어진 표시".into());
+    }
 
     let below = context.level + 1;
     put(out, PARA_HEADER, context.level, &header);
@@ -768,7 +846,7 @@ pub fn rewrite(paragraph: &Paragraph, context: &Rewriting, fragment: Fragments, 
     let shapes: Vec<u8> = shapes.iter().flatten().flat_map(|word| word.to_le_bytes()).collect();
     put(out, PARA_CHAR_SHAPE, below, &shapes);
     put_lines(lines, &positions, below, out);
-    context.ranges.put_record(spans, &positions, below, out);
+    ranges::put_record(spans, &positions, below, out);
     records.iter().for_each(|own| out.extend(own));
     if let Some((source, stream)) = context.source {
         let delta = i32::from(context.level) - i32::from(source.level);

@@ -2,8 +2,8 @@
 
 use crate::{
     codes::set,
-    equation, frame,
-    record::{CTRL_DATA, LIST_HEADER, PARA_HEADER, Record, TABLE, u16_at, units},
+    equation, field, form, frame, parameters,
+    record::{CTRL_DATA, LIST_HEADER, PARA_HEADER, Record, TABLE, u16_at},
     setting, setup, shape, table,
 };
 use doocom_geom::unit::HwpUnit;
@@ -88,7 +88,7 @@ pub struct Details {
     pub setting: Option<Setting>,
 }
 
-/// `records`는 컨트롤의 레코드 전부이고, `lists`는 `lists`가 준 차례의 목록 머리의 자리와 갈래다.
+/// `id`는 글 속의 이름이고, `records`는 컨트롤의 레코드 전부이고, `lists`는 `lists`가 준 차례의 목록 머리의 자리와 갈래다.
 pub fn details(stream: &[u8], id: &[u8; 4], records: &[Record], lists: &[(Range<usize>, ListRole)]) -> Details {
     let data = &stream[records[0].data.clone()];
     let headers = |role: ListRole| {
@@ -97,9 +97,16 @@ pub fn details(stream: &[u8], id: &[u8; 4], records: &[Record], lists: &[(Range<
     };
     let caption = headers(ListRole::Caption).next();
     let mut out = Details::default();
+    let own_data = || parameters::below(stream, records);
+    let own_name = || own_data().and_then(parameters::name);
+    if data.len() < 4 {
+        return out;
+    }
     match id {
         b"tbl " | b"gso " | b"eqed" | b"form" => out.frame = frame::read(data, caption),
         b"secd" => out.setting = master_pages(data, headers(ListRole::MasterPage)),
+        b"bokm" => out.setting = Some(Setting::Bookmark(own_name().unwrap_or_default())),
+        [b'%', ..] => out.setting = field::read(id, data, own_name()).map(Setting::Field),
         id => {
             out.setting = setting::read(id, data);
             if let (Some(Setting::HeaderFooter(own)), Some(header)) =
@@ -110,10 +117,21 @@ pub fn details(stream: &[u8], id: &[u8; 4], records: &[Record], lists: &[(Range<
         }
     }
     match id {
-        b"tbl " if !lists.is_empty() => out.table = table::read(stream, records, headers(ListRole::Cell)),
+        b"tbl " if !lists.is_empty() => {
+            out.table = table::read(stream, records, headers(ListRole::Cell));
+            if let Some(table) = &mut out.table {
+                table.label = own_data().and_then(parameters::label);
+            }
+        }
+        b"form" => out.object = form::read(stream, records).map(Object::Form),
         b"gso " => {
             let headers: Vec<Range<usize>> = lists.iter().map(|(header, _)| header.clone()).collect();
-            out.object = shape::read(stream, records, &headers).map(Object::Shape);
+            let mut own = shape::read(stream, records, &headers);
+            // 하이퍼링크를 개체 요소가 아니라 컨트롤 바로 아래에 적은 문서도 있다.
+            if let Some(own) = own.as_mut().filter(|own| own.link.is_none()) {
+                own.link = own_data().and_then(parameters::link);
+            }
+            out.object = own.map(Object::Shape);
         }
         b"eqed" => out.object = equation::read(stream, records).map(Object::Equation),
         _ => {}
@@ -208,9 +226,6 @@ pub fn same_name(a: &Control, b: &Control) -> bool {
 /// 모델에 담지 않아 원본 없이 쓰면 사라지는 것들의 이름. 안의 글에 든 컨트롤의 것은 세지 않는다.
 pub fn unmodeled(stream: &[u8], id: &[u8; 4], records: &[Record], lists: &[Listed]) -> Vec<&'static str> {
     let mut found = vec![];
-    if matches!(id, b"tbl " | b"gso " | b"eqed" | b"form") {
-        found.extend(frame::unmodeled(&stream[records[0].data.clone()]));
-    }
     let inside = |record: &Record| {
         let ends = |own: &Listed| Some((own.body.first()?.start, own.body.last()?.start));
         lists
@@ -218,9 +233,20 @@ pub fn unmodeled(stream: &[u8], id: &[u8; 4], records: &[Record], lists: &[Liste
             .filter_map(ends)
             .any(|(first, last)| (first..=last).contains(&record.start))
     };
-    if !matches!(id, b"bokm" | b"idxm" | [b'%', ..]) {
-        let own = records.iter().filter(|record| record.tag == CTRL_DATA);
-        found.extend(own.filter(|record| !inside(record)).map(|_| "개체에 덧붙은 자료"));
+    if !matches!(id, b"bokm" | [b'%', ..]) {
+        let own = records
+            .iter()
+            .filter(|record| record.tag == CTRL_DATA && !inside(record));
+        let known = |data: &[u8]| {
+            parameters::is_empty(data) || parameters::link(data).is_some() || parameters::label(data).is_some()
+        };
+        let unknown = own
+            .map(|record| &stream[record.data.clone()])
+            .filter(|data| !known(data));
+        found.extend(unknown.filter_map(|data| match parameters::presentation(data) {
+            Some(is_used) => is_used.then_some("프레젠테이션 설정"),
+            None => Some("개체에 덧붙은 자료"),
+        }));
     }
     // 캡션과 머리말의 글이 놓이는 방식은 머리말의 세로 정렬 말고는 모델에 없다.
     let plain = |own: &&Listed| {
@@ -236,18 +262,8 @@ pub fn unmodeled(stream: &[u8], id: &[u8; 4], records: &[Record], lists: &[Liste
             .filter(|own| !plain(own))
             .map(|_| "글의 방향과 줄바꿈과 세로 정렬"),
     );
-    let named = lists.iter().filter(|own| has_name(&stream[own.header.data.clone()]));
-    found.extend(named.map(|_| "칸이나 글상자의 이름"));
+    let boxes = lists.iter().filter(|own| own.role == ListRole::TextBox);
+    let named = boxes.filter(|own| table::name(&stream[own.header.data.clone()]).is_some());
+    found.extend(named.map(|_| "글상자의 이름"));
     found
-}
-
-/// 목록 머리의 끝에 붙은 이름. 누름틀처럼 칸에 붙이는 것이다. 이름표(8바이트) 뒤에 종류와 글자 수, 글이 있다.
-fn has_name(header: &[u8]) -> bool {
-    const MARK: [u8; 10] = [0xFF, 0x1B, 0x02, 0x01, 0, 0, 0, 0x40, 0x01, 0];
-    let at = header.windows(MARK.len()).position(|own| own == MARK);
-    at.is_some_and(|at| {
-        !units(&header[at + MARK.len()..])
-            .first()
-            .is_none_or(|count| *count == 0)
-    })
 }

@@ -57,8 +57,9 @@ fn letters(_: &Session, pages: &Pages) -> Vec<Value> {
     pages.iter().map(of_page).collect()
 }
 
+/// 정답이 한글이 뽑은 PDF이므로 인쇄할 쪽으로 견준다. 화면에는 누름틀의 안내문이 더 있다.
 fn layout(mut session: Session, open_ms: f64) -> Value {
-    let pages = session.pages().clone();
+    let pages = session.printed_pages();
     json!({ "open_ms": open_ms, "pages": letters(&session, &pages) })
 }
 

@@ -456,13 +456,16 @@ fn write_page_border(shell: &mut Shell, pages: &str, own: Option<PageBorder>) {
     });
 }
 
+/// 저장 목록에서 구역의 메모 모양을 부르는 이름
+pub const MEMO_SHAPE: &str = "구역의 메모 모양";
+
 /// 구역 정의에 적혔지만 모델에 담지 않는 것
 pub fn unmodeled(element: &Element) -> Vec<&'static str> {
     let used = |element: Option<&Element>, names: &[&str]| {
         element.is_some_and(|own| names.iter().any(|name| own.number::<i64>(name) != 0))
     };
     let found = [
-        ("구역의 메모 모양", used(Some(element), &["memoShapeIDRef"])),
+        (MEMO_SHAPE, used(Some(element), &["memoShapeIDRef"])),
         ("원고지", used(element.child("grid"), &["wonggojiFormat"])),
         (
             "줄 번호",
@@ -472,7 +475,13 @@ pub fn unmodeled(element: &Element) -> Vec<&'static str> {
                     &["restartType", "countBy", "distance", "startNumber"],
                 ),
         ),
-        ("프레젠테이션 설정", element.child("presentation").is_some()),
+        // 한글은 쓰지 않는 문서에도 기본값을 적는다. 화면 전환 효과나 저절로 넘기기가 있어야 사용자가 정한 것이다.
+        (
+            "프레젠테이션 설정",
+            element.child("presentation").is_some_and(|own| {
+                own.attribute("effect").is_some_and(|effect| effect != "none") || own.flag("autoshow")
+            }),
+        ),
     ];
     found
         .into_iter()

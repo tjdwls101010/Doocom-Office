@@ -4,6 +4,6 @@ enum DialogID: String, CaseIterable, Sendable {
     case createTable, table, cellBorder, splitCell, insertLines, deleteLines
     case insertPicture, object
     case pageSetup, section, columns, headerFooter, pageNumber, hide, noteShape
-    case replace, goTo, characters, clickHere, bookmark, hyperlink
+    case replace, goTo, characters, clickHere, bookmark, hyperlink, editClickHere, editBookmark, editHyperlink
     case pasteSpecial, password, information
 }

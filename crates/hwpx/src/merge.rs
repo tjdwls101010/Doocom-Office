@@ -157,6 +157,10 @@ impl Merge<'_> {
                 (Some(_), None) => continue,
                 (None, None) => whole.to_owned(),
                 (None, Some(at)) => self.new[news[at].range.clone()].to_owned(),
+                // 필드의 매개변수는 명령 글에서 푼 것들이라 하나만 바꾸면 서로 어긋난다.
+                (Some(before), Some(after)) if own.name == "parameters" && !same(olds[before], news[after]) => {
+                    self.new[news[after].range.clone()].to_owned()
+                }
                 (Some(before), Some(after)) => self.element(own, olds[before], news[after]),
             };
             pieces.push((Some(key), format!("{gap}{text}")));

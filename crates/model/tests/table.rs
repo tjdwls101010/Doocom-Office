@@ -23,6 +23,7 @@ fn 합친_칸은_덮는_자리_어디로_불러도_같은_칸이다() {
         page_break: Default::default(),
         repeat_header: false,
         fixed: false,
+        label: None,
     };
     let at = [(0, 0), (0, 1), (1, 0), (2, 0), (1, 1), (2, 1)].map(|(row, column)| table.cell_at(row, column));
     assert_eq!(at, [Some(0), Some(0), Some(1), Some(1), Some(2), Some(3)]);

@@ -108,6 +108,20 @@ public struct TextParagraph: Decodable, Equatable, Sendable {
     public let text: String
 }
 
+/// 문서의 필드 하나: 누름틀, 하이퍼링크, 책갈피, 이름이 있는 칸, 그 밖의 필드
+public struct FieldEntry: Decodable, Equatable, Sendable {
+    /// `click_here`, `hyperlink`, `bookmark`, `cell`, …
+    public let kind: String
+    public let name: String
+    /// 시작하는 자리
+    public let at: String
+    /// 지금 값. 채우지 않은 누름틀과 개체에 건 링크는 빈 글이다.
+    public let text: String
+    /// 하이퍼링크가 가리키는 것의 갈래(`web`, `mail`, `bookmark`, `file`)와 주소. 문서에 적힌 그대로라 믿을 수 없다.
+    public let link: String?
+    public let target: String?
+}
+
 /// 쪽 위에서 끌어 바꿀 수 있는 것들(포인트)
 public struct PageGeometry: Decodable, Equatable, Sendable {
     /// 경계선 하나. 번호는 `table.move_border`의 `border`이고, 0번은 표의 왼쪽이나 위쪽 끝이다.

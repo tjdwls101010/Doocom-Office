@@ -1,4 +1,9 @@
-use crate::{document::Document, position::ParagraphPath, source_token::SourceToken};
+use crate::{
+    document::Document,
+    position::{ParagraphPath, Position},
+    source_token::SourceToken,
+    step::{Moved, Side, Step},
+};
 use doocom_geom::unit::HwpUnit;
 use std::{collections::HashMap, sync::Arc};
 
@@ -38,17 +43,29 @@ pub struct SettledLayout {
 }
 
 impl SettledLayout {
-    /// 이 문단과 그 안에 든 모든 글의 줄을 잊는다. 문단 앞에 무엇을 끼우면 안의 글을 부르는 길까지 밀려, 남겨 두면 다른 글의 줄이 된다. 한글은 줄이 없는 문단을 다시 조판한다.
-    pub fn forget(&mut self, paragraph: &ParagraphPath) {
-        self.lines.retain(|path, _| {
-            let mut outer = Some(path.clone());
-            while let Some(own) = outer {
-                if own == *paragraph {
-                    return false;
+    /// 문단의 `at`에 폭이 없는 것 하나를 끼웠다. 그 뒤에서 시작하는 줄과, 그 뒤의 컨트롤 안에 든 문단의 길을 하나씩 민다.
+    pub fn shift(&mut self, paragraph: &ParagraphPath, at: usize) {
+        let step = Step::Text {
+            path: paragraph.clone(),
+            at,
+            removed: 0,
+            inserted: 1,
+        };
+        let moved = |(path, mut lines): (ParagraphPath, Arc<[Line]>)| {
+            if path == *paragraph {
+                // 첫 줄은 끼운 것까지 품는다.
+                let later = lines.iter().any(|line| line.start > 0 && line.start >= at);
+                if later {
+                    let own = Arc::make_mut(&mut lines).iter_mut();
+                    own.filter(|line| line.start > 0 && line.start >= at)
+                        .for_each(|line| line.start += 1);
                 }
-                outer = own.owner().map(|(at, _)| at.path);
+                return (path, lines);
             }
-            true
-        });
+            match step.map(&Position { path, offset: 0 }, Side::After) {
+                Moved::To(own) | Moved::Deleted(own) => (own.path, lines),
+            }
+        };
+        self.lines = std::mem::take(&mut self.lines).into_iter().map(moved).collect();
     }
 }

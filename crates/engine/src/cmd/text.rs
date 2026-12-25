@@ -1,5 +1,6 @@
 use crate::{
     address::Address,
+    edit::is_character,
     registry::{Command, CommandError, Context},
 };
 use doocom_model::{
@@ -43,6 +44,9 @@ pub fn insert(
     shape: Option<CharShapeId>,
 ) -> Result<Position, CommandError> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    if !text.is_empty() {
+        at = context.draft.open(at);
+    }
     for (index, piece) in text.split('\n').enumerate() {
         if index > 0 {
             at = context.draft.split(&at);
@@ -69,7 +73,7 @@ pub struct Delete {
 impl Command for Delete {
     const ID: &'static str = "text.delete";
     const TITLE: &'static str = "글 지우기";
-    const DESCRIPTION: &'static str = "두 자리 사이의 글을 지운다. 문단을 넘으면 사이의 문단이 없어지고 앞뒤가 이어진다. 구역과 표의 칸은 넘을 수 없다. 범위에 든 책갈피와 한쪽만 든 형광펜과 누름틀은 지우지 않고 남긴다.";
+    const DESCRIPTION: &'static str = "두 자리 사이의 글을 지운다. 문단을 넘으면 사이의 문단이 없어지고 앞뒤가 이어진다. 구역과 표의 칸은 넘을 수 없다. 범위에 든 책갈피와 한쪽만 든 형광펜과 누름틀은 지우지 않고 남긴다. 누름틀의 안내문은 글이 아니라서 지울 수 없다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p3@0", "to": "s1/p3@4"}"#;
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
@@ -92,8 +96,29 @@ impl Command for Delete {
             return Err(settings_refused(context, &to.path, paragraph));
         }
         refuse_range(context, &(from.clone()..to.clone()), self.objects)?;
+        let Range { start: from, end: to } = outside_guides(context, from..to)?;
         Ok(context.draft.delete(&from, &to, self.objects))
     }
+}
+
+/// 범위의 끝이 안내문 속에 있으면 누름틀 밖으로 물린다. 안내문의 일부만 지우면 남은 글이 채운 내용이 된다. 범위가 안내문에서 벗어나지 않으면 지울 것이 없다.
+pub fn outside_guides(context: &Context<'_>, range: Range<Position>) -> Result<Range<Position>, CommandError> {
+    let Range { mut start, mut end } = range;
+    if start == end {
+        return Ok(start..end);
+    }
+    if let Some(blank) = context.draft.blank_at(&start) {
+        start.offset = blank.end + 1;
+    }
+    if let Some(blank) = context.draft.blank_at(&end) {
+        end.offset = blank.begin;
+    }
+    if start >= end {
+        return Err(CommandError::Refused(
+            "누름틀의 안내문은 글을 넣으면 저절로 사라진다. 안내문을 바꾸려면 `field.format`을, 누름틀을 없애려면 `field.remove`를 부른다".into(),
+        ));
+    }
+    Ok(start..end)
 }
 
 /// 이 범위에 지울 수 없는 것이 있으면 까닭을 말한다. `objects`면 표와 그림은 지울 수 있는 것이다.
@@ -123,7 +148,7 @@ fn refuse_contents(
     if inside.iter().any(is_setting) {
         return Err(settings_refused(context, path, paragraph));
     }
-    let is_object = |inline: &Inline| matches!(inline, Inline::Control(c) if c.kind.is_object());
+    let is_object = |inline: &Inline| matches!(inline, Inline::Control(c) if c.kind.is_object() && !is_character(c));
     if !objects && inside.iter().any(is_object) {
         let address = Address::of(&context.draft.document, path);
         return Err(CommandError::Refused(format!(

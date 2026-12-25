@@ -29,6 +29,12 @@ pub struct Frame {
     /// 그림, 표, 수식 가운데 무엇으로 번호를 세는가. 캡션이 없는 개체도 센다.
     pub numbering: Option<NumberKind>,
     pub caption: Option<Caption>,
+    /// 대체 텍스트. 줄은 `\n`으로 나눈다. 한글은 새 개체에 "사각형입니다." 같은 글을 저절로 적는다.
+    pub description: String,
+    /// 크기를 바꾸지 못하게 한다.
+    pub fixed_size: bool,
+    /// 고르거나 옮기지 못하게 한다.
+    pub locked: bool,
 }
 
 /// 개체의 너비나 높이

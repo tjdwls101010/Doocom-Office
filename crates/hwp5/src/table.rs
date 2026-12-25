@@ -3,7 +3,7 @@
 use crate::{
     codes::{Bits, Codes, set},
     frame::{sides as read_sides, sides_bytes},
-    patch,
+    parameters, patch,
     record::{Record, TABLE, i32_at, u16_at, u32_at},
     shape::below,
 };
@@ -64,6 +64,10 @@ const BORDER_FILL_AT: usize = 32;
 /// 글이 들어가는 너비. 칸 446,000여 개에서 99.6%가 칸의 너비와 같다.
 const TEXT_WIDTH_AT: usize = 34;
 const CELL_LENGTH: usize = 47;
+/// 칸의 이름이 있으면 글이 들어가는 너비 뒤에 이 표시와, 이름을 담은 매개변수 묶음이 온다. 뒤에 빈 8바이트가 있다.
+const NAMED_AT: usize = 38;
+const NAMED: u8 = 0xFF;
+const AFTER_NAME: usize = 8;
 
 /// 글이 놓이는 방향, 줄바꿈, 세로 정렬. 칸과 글상자의 목록 머리가 같은 자리에 적는다.
 pub type Placed = (TextDirection, Wrap, CellAlignment);
@@ -94,6 +98,7 @@ pub fn read_record(data: &[u8], cells: Vec<Cell>) -> Option<Table> {
         page_break: PAGE_BREAKS.read(PAGE_BREAK.of(attributes)).unwrap_or(TableBreak::None),
         repeat_header: REPEAT_HEADER.is_set(attributes),
         fixed: FIXED.is_set(attributes),
+        label: None,
     })
 }
 
@@ -163,7 +168,16 @@ pub fn read_cell(data: &[u8]) -> Option<Cell> {
         protected: PROTECTED.is_set(own),
         header: HEADER.is_set(own),
         editable: EDITABLE.is_set(own),
+        name: name(data).unwrap_or_default(),
     })
+}
+
+/// 목록 머리의 끝에 붙은 이름. 비어 있으면 없는 것이다.
+pub fn name(header: &[u8]) -> Option<String> {
+    let found = |at: &usize| header[*at] == NAMED;
+    let mut places = (0..header.len()).filter(found);
+    let name = places.find_map(|at| parameters::name(&header[at + 1..]))?;
+    (!name.is_empty()).then_some(name)
 }
 
 /// 칸의 목록 머리. 문단의 수는 비워 둔다.
@@ -192,6 +206,37 @@ pub fn write_cell(cell: &Cell) -> Vec<u8> {
     }
     set(&mut out, CELL_PADDING_AT, &sides_bytes(cell.padding));
     set(&mut out, BORDER_FILL_AT, &border_code(cell.border_fill));
+    if !cell.name.is_empty() {
+        out.truncate(NAMED_AT);
+        out.push(NAMED);
+        out.extend(parameters::name_bytes(&cell.name));
+        out.extend([0; AFTER_NAME]);
+    }
+    out
+}
+
+/// 고친 칸의 목록 머리. 이름은 뒤에 붙는 가변 길이의 꼬리라서, 이름이 바뀌면 앞부분만 원본에서 고치고 꼬리는 새로 쓴다.
+pub fn rewrite_cell(old: Option<(&[u8], &Cell)>, new: &Cell, lost: &mut Vec<String>) -> Vec<u8> {
+    let Some((raw, was)) = old.filter(|(_, was)| was.name != new.name) else {
+        return patch::settled(old, new, write_cell, read_cell, lost);
+    };
+    let tail = |own: &[u8]| {
+        let own = own.get(NAMED_AT..).unwrap_or_default();
+        let end = own.iter().rposition(|byte| *byte != 0).map_or(0, |last| last + 1);
+        own[..end].to_vec()
+    };
+    if tail(raw) != tail(&write_cell(was)) {
+        lost.push(patch::UNKNOWN.into());
+    }
+    let unnamed = |own: &Cell| Cell {
+        name: String::new(),
+        ..own.clone()
+    };
+    let head = |own: &Cell| write_cell(own)[..NAMED_AT].to_vec();
+    let raw = &raw[..raw.len().min(NAMED_AT)];
+    let mut out = patch::settled(Some((raw, &unnamed(was))), &unnamed(new), head, read_cell, lost);
+    out.resize(NAMED_AT, 0);
+    out.extend(&write_cell(new)[NAMED_AT..]);
     out
 }
 

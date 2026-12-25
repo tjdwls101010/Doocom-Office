@@ -3,6 +3,7 @@
 //! 개체가 쪽에서 차지하는 크기와 자리는 `frame`에, 글상자의 글은 `Control::lists`에 있다. 여기의 좌표는 도형마다의 것이고, 개체 네모 안의 좌표로는 `Shape::matrix_in`이 주는 행렬 하나로 바꾼다.
 
 use crate::{
+    form::Form,
     style::{Fill, Image, LineKind, ResourceId, Wrap},
     table::{CellAlignment, Sides, TextDirection},
 };
@@ -13,6 +14,7 @@ use doocom_geom::{color::Color, drawing::Transform, unit::HwpUnit};
 pub enum Object {
     Shape(Shape),
     Equation(Equation),
+    Form(Form),
 }
 
 /// 표와 수식이 아닌 개체 하나. 묶음이면 그 안의 개체들을 `ShapeKind::Group`에 갖는다.
@@ -35,6 +37,8 @@ pub struct Shape {
     pub fill: Fill,
     pub shadow: Option<Shadow>,
     pub text: Option<TextBox>,
+    /// 이 개체에 건 하이퍼링크의 명령 글. `field::Link`로 푼다.
+    pub link: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -28,7 +28,7 @@ final class FormModel {
     }
 
     /// 어디에 하는 일인지를 말하는 인자들. 값을 손대지 않아도 늘 함께 보낸다.
-    private static let places: Set<String> = ["from", "to", "at", "table", "cells", "object", "kind"]
+    private static let places: Set<String> = ["from", "to", "at", "table", "cells", "object", "field", "kind"]
 
     let state: DocumentState
     /// 지금 보이는 탭

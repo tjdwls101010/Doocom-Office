@@ -1,7 +1,9 @@
 //! 단 설정, 번호, 감추기, 머리말과 꼬리말
 
 use crate::{
-    header::{NUMBER_KINDS, Names, bit, border, color, value, write_border},
+    field,
+    header::{NUMBER_KINDS, Names, bit, border, value, write_border},
+    mark,
     shell::{Pairs, Shell, named},
     sub_list::{self, TextFrame},
     xml::{Attributes, Element},
@@ -58,7 +60,6 @@ const PAGE_NUMBER_PLACES: &Names<(PageEdge, Align)> = &[
 pub fn read(element: &Element) -> Option<Setting> {
     Some(match element.name.as_str() {
         "colPr" => Setting::Columns(columns(element)),
-        "markpenBegin" => Setting::Highlight(element.attribute("color").and_then(color)?),
         "autoNum" => Setting::AutoNumber(AutoNumber {
             kind: value(COUNTED, element, "numType").unwrap_or_default(),
             number: element.number("num"),
@@ -85,7 +86,8 @@ pub fn read(element: &Element) -> Option<Setting> {
         "footer" => running(PageEdge::Bottom, element),
         "footNote" => Setting::Note(NoteKind::Footnote),
         "endNote" => Setting::Note(NoteKind::Endnote),
-        _ => return None,
+        "fieldBegin" => Setting::Field(field::read(element)),
+        _ => return mark::read(element),
     })
 }
 
@@ -145,9 +147,7 @@ fn running(edge: PageEdge, element: &Element) -> Setting {
     })
 }
 
-/// 이 요소만으로 되는 컨트롤들. 구역 정의에 딸린 것은 `setup`이 적는다.
-///
-/// 성진: 형광펜은 원본이 있을 때만 남고 새로 적지 못해 잃었다고 말한다. 형광펜을 칠하는 명령을 만들 때 시작과 끝을 함께 적는다.
+/// 이 요소만으로 되는 컨트롤들. 구역 정의에 딸린 것은 `setup`이, 구간을 두르는 표시는 `write/mark.rs`가 적는다.
 pub fn write(shell: &mut Shell, setting: &Setting) {
     match setting {
         Setting::Columns(own) => write_columns(shell, own),
@@ -184,7 +184,8 @@ pub fn write(shell: &mut Shell, setting: &Setting) {
         }
         Setting::HeaderFooter(own) => write_running(shell, *own),
         Setting::Note(kind) => write_note(shell, *kind),
-        Setting::MasterPages(_) | Setting::Highlight(_) => {}
+        Setting::Field(own) => field::write(shell, own),
+        own => mark::write(shell, own),
     }
 }
 

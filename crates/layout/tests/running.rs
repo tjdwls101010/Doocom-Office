@@ -215,6 +215,7 @@ fn table(held: Control) -> Control {
             page_break: TableBreak::BetweenCells,
             repeat_header: false,
             fixed: false,
+            label: None,
         })),
         frame: Some(Box::new(Frame {
             wrap: TextWrap::TopAndBottom,

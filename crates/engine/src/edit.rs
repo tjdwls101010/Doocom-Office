@@ -4,6 +4,7 @@ use doocom_model::{
     document::Document,
     paragraph::{Control, ControlKind, DEEPEST, Inline, Paragraph, Setting, has_inline},
     position::{ParagraphPath, Position},
+    shown::{Blank, blanks},
     step::{ListPlace, Step},
     style::{CharShape, CharShapeId, ParaShape, ParaShapeId, Styles},
     table_edit::{TableEdit, TableError},
@@ -384,6 +385,27 @@ impl Draft {
         }
     }
 
+    /// 이 자리를 품은, 채우지 않은 누름틀
+    pub fn blank_at(&self, at: &Position) -> Option<Blank> {
+        let own = blanks(self.paragraph(&at.path)?);
+        own.into_iter().find(|own| own.holds(at.offset))
+    }
+
+    /// 여기에 내용을 넣으려 한다. 채우지 않은 누름틀 안이면 안내문을 치우고 채운 것으로 바꾼다. 넣을 자리를 돌려준다.
+    pub fn open(&mut self, at: Position) -> Position {
+        let Some(blank) = self.blank_at(&at) else { return at };
+        let begin = Position {
+            path: at.path,
+            offset: blank.begin,
+        };
+        self.edit_control(&begin, |own| {
+            if let Some(Setting::Field(own)) = &mut own.setting {
+                own.modified = true;
+            }
+        });
+        self.replace(&begin.path, blank.begin + 1..blank.end, "", None)
+    }
+
     /// 바로 이 자리에 잇달아 놓인, 짝의 시작 표시들
     fn begins_at(&self, at: &Position) -> Vec<Inline> {
         let Some(paragraph) = self.paragraph(&at.path) else {
@@ -391,7 +413,7 @@ impl Draft {
         };
         let units = paragraph.units()[at.offset..].iter();
         let count = units.take_while(|unit| has_inline(**unit)).count();
-        let begins = |inline: &&Inline| matches!(inline, Inline::Control(c) if c.pair.is_some() && c.pair == c.source);
+        let begins = |inline: &&Inline| matches!(inline, Inline::Control(c) if c.begins_pair());
         let inlines = paragraph.inlines()[paragraph.inline_index(at.offset)..].iter();
         inlines.take(count).take_while(begins).cloned().collect()
     }
@@ -417,7 +439,7 @@ impl Draft {
         let is_whole = |control: &Control| {
             control.pair.is_some() && inside.iter().filter(|(_, other)| other.pair == control.pair).count() == 2
         };
-        let removed = |control: &Control| is_whole(control) || objects && is_visible(control);
+        let removed = |control: &Control| is_whole(control) || is_character(control) || objects && is_visible(control);
         let kept = inside.iter().filter(|(_, control)| !removed(control));
         kept.map(|(at, control)| (at.clone(), Inline::Control(control.clone())))
             .collect()
@@ -427,6 +449,11 @@ impl Draft {
 /// 몇 겹 안의 문단인가. 본문이면 0이다.
 fn depth(path: &ParagraphPath) -> usize {
     std::iter::successors(path.owner(), |(owner, _)| owner.path.owner()).count()
+}
+
+/// 글자처럼 쓰는 컨트롤인가. 겹친 글자와 덧말은 표나 그림과 달리 글의 일부라, 글을 지우면 함께 지워진다.
+pub fn is_character(control: &Control) -> bool {
+    matches!(control.kind, ControlKind::Overlap | ControlKind::Ruby)
 }
 
 /// 화면에 보이는 컨트롤인가. 커서가 글자처럼 하나씩 지나가고, 고른 글과 함께 지워진다.

@@ -18,7 +18,7 @@ use serde_json::Value;
 
 /// 작업대 문서를 hwp로 바꾼 것
 fn workshop_as_hwp() -> Session {
-    let opened = doocom_hwpx::read(&workshop_bytes()).unwrap();
+    let opened = doocom_hwpx::read(&workshop_bytes(&[FIELDS.0, FIELDS.1])).unwrap();
     let document = save::with_contents(&opened.document, |token| opened.source.resource(token));
     let (bytes, _) = doocom_hwp5::write(&document, &SettledLayout::default(), None, None).unwrap();
     Session::from_bytes(&bytes, fonts()).unwrap()
@@ -151,7 +151,10 @@ fn harm(session: &mut Session) -> Option<String> {
 #[test]
 fn 명령마다_고친_문서가_저장해도_같다() {
     let mut wrong = vec![];
-    for (format, open) in [("hwpx", workshop as fn() -> Session), ("hwp", workshop_as_hwp)] {
+    for (format, open) in [
+        ("hwpx", workshop_with_fields as fn() -> Session),
+        ("hwp", workshop_as_hwp),
+    ] {
         wrong.extend(harm(&mut open()).map(|own| format!("{format}: {own}")));
         for command in commands() {
             let example: Value = serde_json::from_str(command.example).unwrap();
@@ -170,7 +173,10 @@ fn 명령마다_고친_문서가_저장해도_같다() {
 fn 무작위_명령을_이어_부른_문서도_저장해도_같다() {
     let schemas: Vec<(&CommandInfo, Value)> = commands().iter().map(|own| (own, own.schema())).collect();
     let mut wrong = vec![];
-    for (format, open) in [("hwpx", workshop as fn() -> Session), ("hwp", workshop_as_hwp)] {
+    for (format, open) in [
+        ("hwpx", workshop_with_fields as fn() -> Session),
+        ("hwp", workshop_as_hwp),
+    ] {
         for seed in 1..=24_u64 {
             let (mut session, mut dice) = (open(), Dice(seed * 0x9E37_79B9));
             for step in 0..40 {

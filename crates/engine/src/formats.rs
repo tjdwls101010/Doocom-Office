@@ -194,6 +194,7 @@ fn cell(document: &Document, table: &Table, own: &Cell) -> Value {
         "header": own.header,
         "protected": own.protected,
         "editable": own.editable,
+        "name": own.name,
     });
     if let (Some(out), Value::Object(border)) = (out.as_object_mut(), border) {
         out.extend(border);

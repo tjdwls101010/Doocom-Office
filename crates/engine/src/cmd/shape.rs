@@ -70,6 +70,7 @@ impl Command for Insert {
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.resolve(&self.at, Side::After, |length| length)?;
+        let at = context.draft.open(at);
         let size = Size {
             width: self.width.0,
             height: self.height.0,

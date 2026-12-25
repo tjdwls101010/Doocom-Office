@@ -12,7 +12,7 @@ use doocom_model::{
     frame::Frame,
     paragraph::ListRole,
     style::BorderFillId,
-    table::{Cell, Table, TableBreak, Zone},
+    table::{Cell, Label, Table, TableBreak, Zone},
     validate::{CellPlace, tiling_problem},
 };
 
@@ -41,7 +41,42 @@ pub fn read(element: &Element) -> Table {
         page_break: value(BREAKS, element, "pageBreak").unwrap_or(TableBreak::None),
         repeat_header: element.flag("repeatHeader"),
         fixed: element.flag("noAdjust"),
+        label: element.child("label").map(label),
     }
+}
+
+fn label(element: &Element) -> Label {
+    Label {
+        top: element.length("topmargin"),
+        left: element.length("leftmargin"),
+        width: element.length("boxwidth"),
+        height: element.length("boxlength"),
+        column_gap: element.length("boxmarginhor"),
+        row_gap: element.length("boxmarginver"),
+        columns: element.number("labelcols"),
+        rows: element.number("labelrows"),
+        // 용지의 방향과 같은 이름이다. HWP의 0이 `WIDELY`다.
+        landscape: element.attribute("landscape") == Some("NARROWLY"),
+        page_width: element.length("pagewidth"),
+        page_height: element.length("pageheight"),
+    }
+}
+
+fn write_label(shell: &mut Shell, own: &Label) {
+    let attributes: Attributes<'_> = &[
+        ("topmargin", &own.top.0),
+        ("leftmargin", &own.left.0),
+        ("boxwidth", &own.width.0),
+        ("boxlength", &own.height.0),
+        ("boxmarginhor", &own.column_gap.0),
+        ("boxmarginver", &own.row_gap.0),
+        ("labelcols", &own.columns),
+        ("labelrows", &own.rows),
+        ("landscape", &if own.landscape { "NARROWLY" } else { "WIDELY" }),
+        ("pagewidth", &own.page_width.0),
+        ("pageheight", &own.page_height.0),
+    ];
+    shell.leaf("hp:label", attributes);
 }
 
 fn cell(element: &Element) -> Cell {
@@ -64,6 +99,7 @@ fn cell(element: &Element) -> Cell {
         header: element.flag("header"),
         protected: element.flag("protect"),
         editable: element.flag("editable"),
+        name: element.attribute("name").unwrap_or_default().to_owned(),
     }
 }
 
@@ -123,6 +159,9 @@ pub fn write(shell: &mut Shell, table: &Table, frame: &Frame) {
                 row.into_iter().for_each(|(cell, list)| write_cell(shell, cell, list));
             });
         }
+        if let Some(label) = &table.label {
+            write_label(shell, label);
+        }
     });
 }
 
@@ -157,7 +196,7 @@ fn write_zone(shell: &mut Shell, zone: &Zone) {
 
 fn write_cell(shell: &mut Shell, cell: &Cell, list: Option<usize>) {
     let attributes: Attributes<'_> = &[
-        ("name", &""),
+        ("name", &cell.name),
         ("header", &bit(cell.header)),
         ("hasMargin", &bit(cell.own_padding)),
         ("protect", &bit(cell.protected)),
@@ -185,17 +224,11 @@ fn write_cell(shell: &mut Shell, cell: &Cell, list: Option<usize>) {
 /// 모델에 담지 않는 것과, 칸의 것이면 그 칸의 순번
 pub fn unmodeled(element: &Element) -> Vec<(Option<usize>, &'static str)> {
     let mut found = vec![];
-    if element.child("label").is_some() {
-        found.push((None, "라벨 용지"));
-    }
     let cells = element
         .elements()
         .filter(|own| own.name == "tr")
         .flat_map(Element::elements);
     for (at, cell) in cells.filter(|own| own.name == "tc").enumerate() {
-        if cell.attribute("name").is_some_and(|name| !name.is_empty()) {
-            found.push((Some(at), "칸의 필드 이름"));
-        }
         let tag = cell.child("subList").and_then(|own| own.attribute("metatag"));
         if tag.is_some_and(|own| !own.is_empty()) {
             found.push((Some(at), "칸의 메타태그"));

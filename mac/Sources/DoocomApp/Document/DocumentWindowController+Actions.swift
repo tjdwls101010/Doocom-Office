@@ -41,6 +41,7 @@ extension DocumentWindowController {
         case .zoomWidth: pageView.setZoom(pageView.fittingZoom(wholePage: false))
         case .zoomPage: pageView.setZoom(pageView.fittingZoom(wholePage: true))
         case .nextMisspelling: nextMisspelling()
+        case .openLink: state.field.map(openLink)
         }
     }
 

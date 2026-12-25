@@ -66,13 +66,16 @@ extension Dialogs {
         owner.pageView.refresh()
     }
 
-    static func goTo(_ state: DocumentState) -> DialogSpec {
+    static func goTo(_ state: DocumentState, bookmarks: [String]) -> DialogSpec {
         DialogSpec(
             title: "찾아가기", width: 300,
-            tabs: [.init("", .local, [.init(nil, [[.number("page", "쪽", .count, 1...Double(max(1, state.engine.pages))), .fact("모두") { "\($0.state.engine.pages)쪽" }]])])],
+            tabs: [.init("", .local, [.init(nil, [[.choice("bookmark", "책갈피", [("", bookmarks.isEmpty ? "책갈피가 없습니다" : "고르지 않음")] + bookmarks.map { ($0, $0) }, if: { _ in !bookmarks.isEmpty })], [.number("page", "쪽", .count, 1...Double(max(1, state.engine.pages)), if: { $0.string("bookmark").isEmpty }), .fact("모두") { "\($0.state.engine.pages)쪽" }]])])],
             confirm: "가기",
-            act: { model, owner in owner.go(toPage: Int(model.scope(.local).number("page", 1)) - 1) },
-            usual: [.local: ["page": .number(Double(state.engine.page))]]
+            act: { model, owner in
+                let own = model.scope(.local)
+                if own.string("bookmark").isEmpty { owner.go(toPage: Int(own.number("page", 1)) - 1) } else { owner.go(toBookmark: own.string("bookmark")) }
+            },
+            usual: [.local: ["bookmark": "", "page": .number(Double(state.engine.page))]]
         )
     }
 

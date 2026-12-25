@@ -86,6 +86,8 @@ names! {
     section_setup::NoteNumbering { Continuous, EachSection, EachPage }
     /// 주석을 놓는 자리. 각주는 각 단마다, 통단으로, 가장 오른쪽 단에. 미주는 문서의 끝, 구역의 끝
     section_setup::NotePlace { EachColumn, AcrossColumns, RightmostColumn, DocumentEnd, SectionEnd }
+    /// 하이퍼링크가 가리키는 것: 웹 주소, 전자우편, 이 문서의 책갈피, 다른 파일
+    field::LinkKind { Web, Mail, Bookmark, File }
     /// 그림 효과: 그대로, 회색조, 흑백, 워터마크
     style::ImageEffect { Original, Grayscale, BlackWhite, Pattern }
 }

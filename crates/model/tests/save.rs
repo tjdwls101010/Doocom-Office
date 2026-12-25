@@ -187,6 +187,20 @@ fn blank() -> Blank {
     }
 }
 
+fn line_at(top: i32) -> Line {
+    Line {
+        start: 0,
+        top: HwpUnit(top),
+        height: HwpUnit(1000),
+        text_height: HwpUnit(1000),
+        baseline: HwpUnit(850),
+        spacing: HwpUnit(600),
+        left: HwpUnit::ZERO,
+        width: HwpUnit(10_000),
+        flags: 0,
+    }
+}
+
 fn line() -> SettledLayout {
     let mut settled = SettledLayout::default();
     settled
@@ -249,7 +263,8 @@ fn 정의가_없는_구역에는_빈_문서의_것을_앞에_놓는다() {
     let first = &adopted.sections[0].paragraphs[0];
     let kinds: Vec<_> = first.controls().map(|(at, own)| (at, own.kind)).collect();
     assert_eq!(kinds, [(0, ControlKind::SectionStart), (1, ControlKind::Columns)]);
-    assert_eq!(settled, SettledLayout::default());
+    // 폭이 없는 것만 앞에 놓였으므로 첫 줄은 그대로다.
+    assert_eq!(settled, line());
     // 아무것도 정하지 않았으므로 그 형식이 새 문서에 적는 값을 쓴다.
     assert_eq!(adopted.sections[0].setup.column_gap, HwpUnit(9));
 }
@@ -274,9 +289,9 @@ fn 사용자가_적은_일이_없는_매크로를_가른다() {
     }
 }
 
-/// 첫 문단 앞에 정의를 끼우면 안의 글을 부르는 길이 밀린다. 그 줄을 남겨 두면 다른 칸의 줄이 된다.
+/// 첫 문단 앞에 정의를 끼우면 안의 글을 부르는 길이 밀린다. 줄도 함께 밀지 않으면 다른 칸의 줄이 된다.
 #[test]
-fn 정의를_끼운_문단_안의_줄은_옮기지_않는다() {
+fn 정의를_끼운_문단_안의_줄은_제_칸을_따라간다() {
     let list = |text: &str| List {
         role: ListRole::Cell,
         paragraphs: vec![Arc::new({
@@ -298,11 +313,12 @@ fn 정의를_끼운_문단_안의_줄은_옮기지_않는다() {
         None,
     );
     let paths: Vec<ParagraphPath> = own.every_paragraph().map(|(path, _)| path).collect();
-    let line: Arc<[Line]> = Arc::from([]);
+    let marked = |top: usize| -> Arc<[Line]> { Arc::from([line_at(top as i32)]) };
     let settled = SettledLayout {
-        lines: paths.iter().map(|path| (path.clone(), line.clone())).collect(),
+        lines: paths.iter().cloned().zip((0..).map(marked)).collect(),
     };
-    let (_, settled, _) = adopt(&own, &settled, &blank);
-    let left: Vec<_> = settled.lines.keys().collect();
-    assert_eq!(left, [&ParagraphPath::body(0, 1)]);
+    let (made, settled, _) = adopt(&own, &settled, &blank);
+    // 문단의 차례는 그대로이므로, 저마다 처음에 붙인 줄을 갖고 있어야 한다.
+    let kept = made.every_paragraph().map(|(path, _)| settled.lines[&path][0].top.0);
+    assert_eq!(kept.collect::<Vec<_>>(), [0, 1, 2, 3]);
 }

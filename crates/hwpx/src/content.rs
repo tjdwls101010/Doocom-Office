@@ -1,7 +1,7 @@
 //! 컨트롤 하나의 내용. 종류마다의 모듈을 고르고, 적은 것이 모델과 같은 뜻인지 다시 읽어 견준다.
 
 use crate::{
-    equation, frame,
+    equation, form, frame,
     header::ResourceNames,
     merge::{LIST, PLACE},
     setting,
@@ -48,12 +48,18 @@ fn kind(name: &str) -> ControlKind {
         "header" | "footer" => ControlKind::HeaderFooter,
         "footNote" | "endNote" => ControlKind::Note,
         "autoNum" | "newNum" => ControlKind::Number,
-        "pageNum" | "pageNumCtrl" | "pageHiding" => ControlKind::PageNumber,
+        "pageNum" | "pageHiding" => ControlKind::PageNumber,
+        "pageNumCtrl" => ControlKind::PageNumber,
         "bookmark" | "indexmark" => ControlKind::Bookmark,
+        "compose" => ControlKind::Overlap,
+        "dutmal" => ControlKind::Ruby,
+        "hiddenComment" => ControlKind::HiddenComment,
         "fieldBegin" => ControlKind::FieldBegin,
         "fieldEnd" => ControlKind::FieldEnd,
         "btn" | "radioBtn" | "checkBtn" | "comboBox" | "listBox" | "edit" | "scrollBar" => ControlKind::Form,
-        "markpenBegin" | "markpenEnd" | "insertBegin" | "insertEnd" | "deleteBegin" | "deleteEnd" => ControlKind::Mark,
+        "markpenBegin" | "markpenEnd" | "insertBegin" | "insertEnd" | "deleteBegin" | "deleteEnd" | "titleMark" => {
+            ControlKind::Mark
+        }
         _ => ControlKind::Other,
     }
 }
@@ -72,6 +78,7 @@ pub fn read(element: &Element, names: &ResourceNames, lists: &[(ListRole, usize)
             shape::read(element, names, &starts).map(Object::Shape)
         }
         ControlKind::Equation => Some(Object::Equation(equation::read(element))),
+        ControlKind::Form => form::read(element).map(Object::Form),
         _ => None,
     };
     Content {
@@ -112,7 +119,16 @@ pub fn is_whole(control: &Control) -> bool {
         (ControlKind::HeaderFooter, Some(Setting::HeaderFooter(_)), _) => true,
         (ControlKind::Note, Some(Setting::Note(_)), _) => true,
         (ControlKind::Number, Some(Setting::AutoNumber(_) | Setting::NewNumber(_)), _) => true,
-        (ControlKind::PageNumber, Some(Setting::PageNumber(_) | Setting::Hidden(_)), _) => true,
+        (ControlKind::PageNumber, Some(Setting::PageNumber(_) | Setting::Hidden(_) | Setting::PageParity(_)), _) => {
+            true
+        }
+        (ControlKind::Form, _, Some(Object::Form(_))) => control.frame.is_some(),
+        (ControlKind::FieldBegin, Some(Setting::Field(_)), _) => true,
+        (ControlKind::Bookmark, Some(Setting::Bookmark(_) | Setting::IndexMark { .. }), _) => true,
+        (ControlKind::Overlap, Some(Setting::Overlap(_)), _) => true,
+        (ControlKind::Ruby, Some(Setting::Ruby(_)), _) => true,
+        (ControlKind::HiddenComment, Some(Setting::HiddenComment), _) => true,
+        (ControlKind::Mark, Some(Setting::TitleMark { .. }), _) => true,
         _ => false,
     }
 }
@@ -120,7 +136,7 @@ pub fn is_whole(control: &Control) -> bool {
 /// 새 요소가 `run` 안에 바로 놓이는가. 아니면 `ctrl`에 싼다.
 pub fn stands_alone(kind: ControlKind) -> bool {
     use ControlKind::*;
-    matches!(kind, SectionStart | Table | Shape | Equation)
+    matches!(kind, SectionStart | Table | Shape | Equation | Form | Overlap | Ruby)
 }
 
 /// 이 형식이 늘 적는 것을 채운 컨트롤: 도형의 고유 번호와, 놓는 차례의 짝. `old`는 같은 컨트롤의 원본이고, 거기서 이미 비어 있던 것은 그대로 둔다.
@@ -170,8 +186,9 @@ pub fn write(shell: &mut Shell, control: &Control, definition: Option<(&Definiti
         }
         (_, Some(Object::Shape(own)), _) => shape::write(shell, own, frame, 0),
         (_, Some(Object::Equation(own)), _) => equation::write(shell, own, frame),
+        (_, Some(Object::Form(own)), _) => form::write(shell, own, frame),
         (.., Some(own)) => setting::write(shell, own),
-        // 내용은 모르고 자리만 아는 개체(양식, 글자 겹침 등). 원본에 얹어서 그 자리를 고치는 데만 쓴다.
+        // 내용은 모르고 자리만 아는 개체(목록 상자, 스크롤 막대 등). 원본에 얹어서 그 자리를 고치는 데만 쓴다.
         _ => {
             let attributes = frame::attributes(frame, shell.id, "NONE");
             shell.element_of("hp:object", &attributes, |shell| {
@@ -219,7 +236,7 @@ pub fn differences(
     expected.changed_settings(&without_border(&again, no_border))
 }
 
-/// 보이지 않는 테두리를 가리키는 것과 테두리가 없는 것은 같은 뜻이다. 그림의 효과는 쓰는 쪽이 따로 알리므로 뺀다.
+/// 보이지 않는 테두리를 가리키는 것과 테두리가 없는 것은 같은 뜻이다. 그림의 효과는 쓰는 쪽이 따로 알리므로 뺀다. 양식 개체의 요소에는 글을 피하는 방식과 겹치는 차례가 없고, 글자처럼 취급하면 쓰이지도 않는다.
 fn without_border(control: &Control, no_border: BorderFillId) -> Control {
     fn clear_effects(shape: &mut Shape) {
         match &mut shape.kind {
@@ -241,6 +258,11 @@ fn without_border(control: &Control, no_border: BorderFillId) -> Control {
     }
     if let Some(Object::Shape(shape)) = own.object.as_deref_mut() {
         clear_effects(shape);
+    }
+    if let (Some(Object::Form(_)), Some(frame)) = (own.object.as_deref(), own.frame.as_deref_mut())
+        && frame.as_character
+    {
+        (frame.wrap, frame.flow, frame.z_order) = Default::default();
     }
     own
 }

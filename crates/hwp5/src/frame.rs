@@ -2,7 +2,8 @@
 
 use crate::{
     codes::{Bits, Codes, set},
-    record::{i32_at, u16_at, u32_at},
+    parameters::string,
+    record::{i32_at, u16_at, u32_at, units},
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -42,6 +43,8 @@ const FLOW: Bits = Bits(24, 2);
 const NUMBERED: Bits = Bits(26, 2);
 /// 캡션이 있음. 한글이 저장한 문서에서 캡션이 있는 개체 1,815개가 모두 1이고 없는 42,760개가 0이다(예외 1개).
 const HAS_CAPTION: Bits = Bits::one(29);
+/// 개체 보호. 명세에는 없다. 두 형식에서 크기로 짝지은 개체 2,122개에서 HWPX의 `lock`과 같다. 켜진 것은 `exam_social`의 표 하나다.
+const LOCKED: Bits = Bits::one(30);
 
 const VERTICAL_AREAS: Codes<Area> = Codes(&[(2, Area::Paragraph), (0, Area::Paper), (1, Area::Page)]);
 /// 명세는 0도 쪽이라 하지만 한글은 HWPX에 종이로 적는다.
@@ -145,10 +148,13 @@ pub fn read(data: &[u8], caption: Option<&[u8]>) -> Option<Frame> {
         keep_with_anchor: i32_at(data, KEEP_WITH_ANCHOR_AT) == Some(1),
         z_order: i32_at(data, Z_ORDER_AT).unwrap_or(0),
         caption: caption.map(read_caption),
+        description: description(data),
+        fixed_size: PROTECTED.is_set(attributes),
+        locked: LOCKED.is_set(attributes),
     })
 }
 
-/// `name`은 파일에 적힌 차례의 컨트롤 이름이고 `id`는 개체의 고유 번호다. 캡션은 따로 적는다.
+/// `name`은 파일에 적힌 차례의 컨트롤 이름이고 `id`는 개체의 고유 번호다. 캡션과 설명문은 따로 적는다.
 pub fn write(frame: &Frame, name: [u8; 4], id: u32) -> Vec<u8> {
     let extent = |extent: Extent, areas: &Codes<Area>, length: u32| match extent {
         Extent::Length(value) => (value.0, length),
@@ -169,7 +175,9 @@ pub fn write(frame: &Frame, name: [u8; 4], id: u32) -> Vec<u8> {
         | WRAP.put(WRAPS.code(frame.wrap))
         | FLOW.put(FLOWS.code(frame.flow))
         | NUMBERED.put(frame.numbering.map_or(0, |kind| NUMBERINGS.code(kind)))
-        | HAS_CAPTION.put(frame.caption.is_some());
+        | HAS_CAPTION.put(frame.caption.is_some())
+        | PROTECTED.put(frame.fixed_size)
+        | LOCKED.put(frame.locked);
     let mut out = vec![0; LENGTH];
     set(&mut out, 0, &name);
     set(&mut out, ATTRIBUTES_AT, &attributes.to_le_bytes());
@@ -188,6 +196,19 @@ pub fn write(frame: &Frame, name: [u8; 4], id: u32) -> Vec<u8> {
     out
 }
 
+fn description(data: &[u8]) -> String {
+    let count = usize::from(u16_at(data, DESCRIPTION_AT).unwrap_or(0));
+    let text = data.get(LENGTH..LENGTH + count * 2).unwrap_or_default();
+    String::from_utf16_lossy(&units(text)).replace("\r\n", "\n")
+}
+
+/// 설명문을 바꾼 개체 컨트롤의 머리
+pub fn with_description(mut header: Vec<u8>, text: &str) -> Vec<u8> {
+    header.resize(DESCRIPTION_AT, 0);
+    header.extend(string(&text.replace('\n', "\r\n")));
+    header
+}
+
 /// 개체의 고유 번호
 pub fn id(data: &[u8]) -> Option<u32> {
     u32_at(data, ID_AT)
@@ -196,18 +217,6 @@ pub fn id(data: &[u8]) -> Option<u32> {
 /// 개체 속성에 캡션이 있다고 적혔는가
 pub fn has_caption(data: &[u8]) -> bool {
     u32_at(data, ATTRIBUTES_AT).is_some_and(|attributes| HAS_CAPTION.is_set(attributes))
-}
-
-/// 모델에 담지 않는 것들의 이름. 원본 없이 쓰면 사라진다.
-pub fn unmodeled(data: &[u8]) -> impl Iterator<Item = &'static str> {
-    let units = usize::from(u16_at(data, DESCRIPTION_AT).unwrap_or(0));
-    let text = data.get(LENGTH..LENGTH + units * 2).unwrap_or_default();
-    let text = String::from_utf16_lossy(&crate::record::units(text));
-    // "사각형입니다."처럼 한글이 저절로 적는 설명은 사용자의 글이 아니다.
-    let own = !text.is_empty() && !text.contains("입니다.");
-    let protected = u32_at(data, ATTRIBUTES_AT).is_some_and(|attributes| PROTECTED.is_set(attributes));
-    let names = [(own, "개체의 설명문"), (protected, "개체의 크기 고정")];
-    names.into_iter().filter(|(has, _)| *has).map(|(_, name)| name)
 }
 
 /// 속성의 위쪽 비트에는 뜻 없는 값이 남아 있기도 하다.

@@ -2,16 +2,16 @@
 
 use crate::{
     address::Address,
-    edit::is_visible,
     format::{char::CharFormat, json, para::ParaFormat},
     queries::page_of,
     registry::CommandError,
-    session::Session,
+    session::{Session, hidden},
 };
 use doocom_model::{
     document::Document,
-    paragraph::{Inline, LINE_BREAK, OBJECT, Paragraph},
+    paragraph::{LINE_BREAK, OBJECT, Paragraph},
     position::{ParagraphPath, Position},
+    shown::{Shown, shown},
     style::{CharShapeId, ParaShapeId},
 };
 use regex::{Regex, RegexBuilder};
@@ -147,11 +147,12 @@ impl<'a> Finder<'a> {
                     None => runs.push(range),
                 }
             }
+            let hidden = unsearchable(own);
             let found = runs.into_iter().filter_map(|mut range| {
-                while range.start < range.end && is_hidden(own, range.start) {
+                while range.start < range.end && hidden(range.start) {
                     range.start += 1;
                 }
-                while range.end > range.start && is_hidden(own, range.end - 1) {
+                while range.end > range.start && hidden(range.end - 1) {
                     range.end -= 1;
                 }
                 (!range.is_empty()).then(|| {
@@ -236,20 +237,24 @@ fn fits(wanted: &Value, own: &Value) -> bool {
     }
 }
 
+/// 찾을 수 없는 자리인가: 보이지 않는 컨트롤, 누름틀의 안내문, 변경 추적으로 지운 글. 뒤의 둘은 문서의 내용이 아니고, 일부만 바꾸면 남은 글이 내용이 된다.
+fn unsearchable(own: &Paragraph) -> impl Fn(usize) -> bool {
+    let shown = shown(own, false);
+    let hidden = hidden(own);
+    move |at| hidden(at) || matches!(shown.get(at), Some(Shown::Guide | Shown::Deleted))
+}
+
 /// 찾을 글과, 각 바이트 자리의 시작·끝 글자 자리. 앞뒤의 보이지 않는 컨트롤은 어느 쪽에도 넣지 않는다.
 fn searchable(own: &Paragraph) -> (String, HashMap<usize, usize>, HashMap<usize, usize>) {
     let mut text = String::with_capacity(own.len() * 3);
     let mut starts = HashMap::with_capacity(own.len() + 1);
     let mut ends = HashMap::with_capacity(own.len() + 1);
-    let mut inlines = own.inlines().iter();
+    let is_hidden = unsearchable(own);
     let mut at = 0;
     for character in char::decode_utf16(own.units().iter().copied()) {
         let character = character.unwrap_or(char::REPLACEMENT_CHARACTER);
         let unit = own.units()[at];
-        let inline = doocom_model::paragraph::has_inline(unit)
-            .then(|| inlines.next())
-            .flatten();
-        let hidden = matches!(inline, Some(Inline::Control(control)) if unit == OBJECT && !is_visible(control));
+        let hidden = is_hidden(at);
         if !hidden {
             starts.insert(text.len(), at);
             text.push(if unit == LINE_BREAK { '\n' } else { character });
@@ -260,11 +265,6 @@ fn searchable(own: &Paragraph) -> (String, HashMap<usize, usize>, HashMap<usize,
         }
     }
     (text, starts, ends)
-}
-
-fn is_hidden(own: &Paragraph, at: usize) -> bool {
-    own.units().get(at) == Some(&OBJECT)
-        && matches!(&own.inlines()[own.inline_index(at)], Inline::Control(control) if !is_visible(control))
 }
 
 fn is_whole_word(text: &str, range: Range<usize>) -> bool {

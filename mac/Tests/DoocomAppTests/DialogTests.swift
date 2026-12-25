@@ -496,6 +496,10 @@ struct DialogTests {
     @Test("모든 대화상자의 모든 탭이 잘리거나 겹치지 않고, 키보드로 돌고, 이름이 있다", arguments: DialogID.allCases)
     func faces(id: DialogID) throws {
         let bench = try Bench.report(place(for: id))
+        if let at = [DialogID.editHyperlink: FieldTests.link, .editClickHere: FieldTests.click, .editBookmark: FieldTests.mark][id] {
+            try FieldTests.addFields(to: bench.session)
+            try bench.pick(.caret(at))
+        }
         let (dialog, _) = try open(id, in: bench)
         let own = dialog.view
         for index in 0..<own.tabCount {

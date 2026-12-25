@@ -3,12 +3,12 @@
 use super::{Saving, Source, ids::of_control};
 use crate::{
     control::{self, ListKind},
-    equation, frame,
+    equation, field, form, frame, mark,
     paragraph::{InlineSource, ListSource},
-    patch,
+    parameters, patch,
     record::{
-        self, CTRL_HEADER, EQEDIT, LIST_HEADER, PAGE_BORDER_FILL, PAGE_DEF, PARA_HEADER, Record, SHAPE_COMPONENT,
-        TABLE, put, put_moved,
+        self, CTRL_DATA, CTRL_HEADER, EQEDIT, FORM_OBJECT, LIST_HEADER, PAGE_BORDER_FILL, PAGE_DEF, PARA_HEADER,
+        Record, SHAPE_COMPONENT, TABLE, put, put_moved,
     },
     setting::{self, Issued},
     setup::{self, Definition},
@@ -16,6 +16,7 @@ use crate::{
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
+    field::{Field, FieldKind},
     frame::{Caption, Extent, Frame},
     number::{AutoNumber, HeaderFooter, MasterPage, MasterPages, PageEdge},
     object::{Object, Shape, ShapeKind},
@@ -58,6 +59,14 @@ impl<'a> Original<'a> {
     fn list_header(&self, index: Option<usize>) -> Option<&'a [u8]> {
         Some(&self.stream[self.list(index)?.header.clone()])
     }
+}
+
+/// 컨트롤 머리 바로 아래의 매개변수(`CTRL_DATA`)
+enum Data {
+    /// 원본대로
+    Kept,
+    /// 이것으로 바꾼다. 없으면 적지 않는다.
+    New(Option<Vec<u8>>),
 }
 
 /// 컨트롤 하나를 적는 동안의 주변
@@ -131,21 +140,30 @@ impl Source {
         {
             writing.lose(&format!("{}번째 글을 놓을 자리", index + 1));
         }
-        let units = original.map(|own| own.source.units.clone());
+        // 제목 차례 표시는 글 속의 단위가 전부다.
+        if let Some(Setting::TitleMark { listed }) = control.setting {
+            return Some((mark::title_units(listed), out));
+        }
+        let units = original
+            .map(|own| own.source.units.clone())
+            .filter(|own| own.len() == 8);
         let mut units = units.unwrap_or_else(|| vec![0; 8]);
-        let name = record::part(&out, 0..out.len())[0].data.start;
+        let name: Vec<u8> = match control.field() {
+            Some(own) => field::name(own.kind).iter().rev().copied().collect(),
+            None => {
+                let name = record::part(&out, 0..out.len())[0].data.start;
+                out[name..name + 4].to_vec()
+            }
+        };
         (units[0], units[7]) = (code, code);
-        units[1..3].copy_from_slice(&record::units(&out[name..name + 4]));
+        units[1..3].copy_from_slice(&record::units(&name));
         Some((units, out))
     }
 }
 
 fn is_writable(kind: ControlKind) -> bool {
     use ControlKind::*;
-    matches!(
-        kind,
-        SectionStart | Columns | Table | Shape | Equation | HeaderFooter | Note | Number | PageNumber
-    )
+    !matches!(kind, FieldEnd | Other)
 }
 
 impl Writing<'_, '_, '_> {
@@ -171,15 +189,16 @@ impl Writing<'_, '_, '_> {
                 self.put_equation(own, out)?;
                 (DRAWN_CODE, None)
             }
-            (
-                ControlKind::Columns
-                | ControlKind::HeaderFooter
-                | ControlKind::Note
-                | ControlKind::Number
-                | ControlKind::PageNumber,
-                _,
-                Some(setting),
-            ) => {
+            (ControlKind::Form, Some(Object::Form(own)), _) => {
+                self.put_form(own, out)?;
+                (DRAWN_CODE, None)
+            }
+            (ControlKind::FieldBegin, _, Some(Setting::Field(own))) => {
+                self.put_field(own, out);
+                (field::BEGIN_CODE, None)
+            }
+            (ControlKind::Mark, _, Some(Setting::TitleMark { .. })) => return Some(0),
+            (_, _, Some(setting)) => {
                 let (code, _) = setting::name(setting)?;
                 self.put_setting(setting, out)?;
                 (code, None)
@@ -196,6 +215,9 @@ impl Writing<'_, '_, '_> {
         let mut id = [0; 4];
         id.copy_from_slice(&written[records[0].data.clone()][..4]);
         id.reverse();
+        if let Some(own) = self.control.field() {
+            id = *field::name(own.kind);
+        }
         let lists = control::lists(&id, &records);
         let lists: Vec<_> = lists.iter().map(|own| (own.header.data.clone(), own.role)).collect();
         let details = control::details(written, &id, &records, &lists);
@@ -220,12 +242,18 @@ impl Writing<'_, '_, '_> {
     }
 
     /// 컨트롤 머리를 적고, 우리가 모르는 하위 레코드를 원본에서 옮긴다. `own`은 이 컨트롤이 스스로 적는 레코드의 태그다.
-    fn put_header(&mut self, header: &[u8], own: &[u16], out: &mut Vec<u8>) {
+    fn put_header(&mut self, header: &[u8], own: &[u16], data: Data, out: &mut Vec<u8>) {
         put(out, CTRL_HEADER, self.level, header);
+        let replaced = matches!(data, Data::New(_));
+        if let Data::New(Some(data)) = data {
+            put(out, CTRL_DATA, self.level + 1, &data);
+        }
         let Some(Original { stream, records, .. }) = self.original else {
             return;
         };
-        let known = |tag: u16| [LIST_HEADER, PARA_HEADER].contains(&tag) || own.contains(&tag);
+        let known = |tag: u16| {
+            [LIST_HEADER, PARA_HEADER].contains(&tag) || own.contains(&tag) || (replaced && tag == CTRL_DATA)
+        };
         for extra in shape::below(records).filter(|part| !known(part[0].tag)) {
             let bytes = &stream[extra[0].start..extra[extra.len() - 1].data.end];
             put_moved(out, bytes, i32::from(self.level) - i32::from(records[0].level));
@@ -236,7 +264,24 @@ impl Writing<'_, '_, '_> {
         lost.iter().for_each(|what| self.lose(what));
     }
 
-    fn put_frame(&mut self, name: &[u8; 4], id: u32, own: &[u16], out: &mut Vec<u8>) -> Option<()> {
+    /// 원본의 이름, 하이퍼링크, 라벨이 `now`와 같으면 매개변수를 그대로 두고, 다르면 `write`로 새로 적는다.
+    fn data<T: PartialEq>(
+        &mut self,
+        now: Option<T>,
+        read: impl Fn(&[u8]) -> Option<T>,
+        write: impl Fn(&T) -> Vec<u8>,
+    ) -> Data {
+        let raw = self.original.and_then(|own| own.below(CTRL_DATA));
+        if self.original.is_some() && raw.and_then(&read) == now {
+            return Data::Kept;
+        }
+        if raw.is_some_and(|raw| read(raw).is_none() && !parameters::is_empty(raw)) {
+            self.lose("개체에 덧붙은 자료");
+        }
+        Data::New(now.map(|own| write(&own)))
+    }
+
+    fn put_frame(&mut self, name: &[u8; 4], id: u32, own: &[u16], data: Data, out: &mut Vec<u8>) -> Option<()> {
         let plain = |frame: &Frame, has_caption: bool| Frame {
             caption: has_caption.then_some(Caption {
                 side: Default::default(),
@@ -244,6 +289,7 @@ impl Writing<'_, '_, '_> {
                 gap: HwpUnit::ZERO,
                 over_margin: false,
             }),
+            description: String::new(),
             ..frame.clone()
         };
         let has_list = self.control.lists.iter().any(|list| list.role == ListRole::Caption);
@@ -277,7 +323,12 @@ impl Writing<'_, '_, '_> {
             &mut lost,
         );
         self.lost(lost);
-        self.put_header(&header, own, out);
+        let was = self.original.and_then(|own| own.source.control.frame.as_deref());
+        let header = match was.is_some_and(|was| was.description == frame.description) {
+            true => header,
+            false => frame::with_description(header, &frame.description),
+        };
+        self.put_header(&header, own, data, out);
         Some(())
     }
 
@@ -324,7 +375,8 @@ impl Writing<'_, '_, '_> {
             return None;
         }
         let id = self.new_id();
-        self.put_frame(b"tbl ", of_control(id), &[TABLE], out)?;
+        let data = self.data(table.label, parameters::label, parameters::label_bytes);
+        self.put_frame(b"tbl ", of_control(id), &[TABLE], data, out)?;
         let width = |control: &Control| {
             let own = control.table.as_deref()?.cells.iter().filter(|cell| cell.row == 0);
             Some(own.fold(0i32, |sum, cell| sum.saturating_add(cell.width.0)))
@@ -361,7 +413,7 @@ impl Writing<'_, '_, '_> {
                 cell.border_fill = Some(no_border);
                 *self.saving.uses_no_border = true;
             }
-            let header = patch::settled(raw.zip(old), &cell, table::write_cell, table::read_cell, &mut lost);
+            let header = table::rewrite_cell(raw.zip(old), &cell, &mut lost);
             self.put_list(index, header, self.level + 1, out);
         }
         self.lost(lost);
@@ -370,7 +422,7 @@ impl Writing<'_, '_, '_> {
 
     fn put_equation(&mut self, own: &doocom_model::object::Equation, out: &mut Vec<u8>) -> Option<()> {
         let id = self.new_id();
-        self.put_frame(b"eqed", of_control(id), &[EQEDIT], out)?;
+        self.put_frame(b"eqed", of_control(id), &[EQEDIT], Data::Kept, out)?;
         let old_width = self.original.map(|own| width_of(&own.source.control, 0));
         self.put_caption(width_of(self.control, 0), old_width, out);
         let old = self
@@ -415,7 +467,12 @@ impl Writing<'_, '_, '_> {
         if !shape::write(&own, old, level, self, &mut component) {
             return None;
         }
-        self.put_frame(b"gso ", of_control(own.id), &[SHAPE_COMPONENT], out)?;
+        // 하이퍼링크는 요소 아래에 적는다. 바꿨으면 컨트롤 아래에 되풀이된 옛것을 뺀다.
+        let data = match old.is_none_or(|old| old.shape.link == own.link) {
+            true => Data::Kept,
+            false => Data::New(None),
+        };
+        self.put_frame(b"gso ", of_control(own.id), &[SHAPE_COMPONENT], data, out)?;
         let old_width = self
             .original
             .zip(old)
@@ -423,6 +480,36 @@ impl Writing<'_, '_, '_> {
         self.put_caption(width_of(self.control, own.current.width.0), old_width, out);
         out.extend(component);
         Some(shape::as_written(&own, 0))
+    }
+
+    fn put_form(&mut self, own: &doocom_model::form::Form, out: &mut Vec<u8>) -> Option<()> {
+        let id = self.new_id();
+        self.put_frame(b"form", of_control(id), &[FORM_OBJECT], Data::Kept, out)?;
+        let old = self
+            .original
+            .and_then(|original| match original.source.control.object.as_deref() {
+                Some(Object::Form(old)) => Some((original.below(FORM_OBJECT)?, old)),
+                _ => None,
+            });
+        let mut lost = vec![];
+        let data = patch::settled(old, own, form::write, form::read_record, &mut lost);
+        put(out, FORM_OBJECT, self.level + 1, &data);
+        self.lost(lost);
+        Some(())
+    }
+
+    /// 메모의 글은 구역 끝에 따로 적는다.
+    fn put_field(&mut self, own: &Field, out: &mut Vec<u8>) {
+        let old = self.original.map(|own| own.header());
+        let id = self.new_id();
+        let header = field::write(own, old, id);
+        let name = (!own.name.is_empty()).then(|| own.name.clone());
+        let read = |data: &[u8]| parameters::name(data).filter(|name| !name.is_empty());
+        let data = self.data(name, read, |own| parameters::name_bytes(own));
+        self.put_header(&header, &[], data, out);
+        let memos = self.control.lists.iter().enumerate();
+        let memos = memos.filter(|(_, list)| list.role == ListRole::Memo && own.kind == FieldKind::Memo);
+        self.written.extend(memos.map(|(at, _)| at));
     }
 
     fn put_setting(&mut self, setting: &Setting, out: &mut Vec<u8>) -> Option<()> {
@@ -455,11 +542,17 @@ impl Writing<'_, '_, '_> {
             },
             &mut lost,
         );
-        self.put_header(&header, &[], out);
+        let data = match setting {
+            Setting::Bookmark(name) => {
+                self.data(Some(name.clone()), parameters::name, |own| parameters::name_bytes(own))
+            }
+            _ => Data::Kept,
+        };
+        self.put_header(&header, &[], data, out);
         let kind = match setting {
             Setting::HeaderFooter(own) if own.edge == PageEdge::Top => ListKind::Header,
             Setting::HeaderFooter(_) => ListKind::Footer,
-            Setting::Note(_) => ListKind::Note,
+            Setting::Note(_) | Setting::HiddenComment => ListKind::Note,
             _ => {
                 self.lost(lost);
                 return Some(());
@@ -560,7 +653,7 @@ impl Writing<'_, '_, '_> {
         setup::mark_master_pages(&mut header, &pages);
         let own_tags = [PAGE_DEF, crate::record::FOOTNOTE_SHAPE, PAGE_BORDER_FILL];
         let start = out.len();
-        self.put_header(&header, &own_tags, out);
+        self.put_header(&header, &own_tags, Data::Kept, out);
         for (tag, data) in below {
             put(out, tag, self.level + 1, &data);
         }

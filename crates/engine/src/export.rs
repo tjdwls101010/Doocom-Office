@@ -94,7 +94,7 @@ impl Session {
         if matches!(self.document().protection, Protection::Distribution { .. }) {
             return Err(ExportError::Distribution);
         }
-        let pages = self.pages().clone();
+        let pages = self.printed_pages();
         let information = self.document().information.clone();
         let mut painter = Painter::new(self.fonts());
         let own = pages.iter().map(|page| &**page);

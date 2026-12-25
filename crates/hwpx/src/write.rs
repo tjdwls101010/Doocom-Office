@@ -6,6 +6,7 @@ use crate::{
     manifest::{self, CONTENT, Changes, Item, RELATIONS},
     package::{PREVIEW_IMAGE, TEXT_LIMIT},
     section::{HEADER, PartKind, SectionSource, Source, read, read_with},
+    track::Tracking,
     xml::{ELEMENT_LIMIT, has_undeclared_prefix, parse, with_attribute},
 };
 use doocom_model::{
@@ -14,6 +15,7 @@ use doocom_model::{
     paragraph::DEEPEST,
     protection::Protection,
     save::{self, CONTROL, Inventory, SaveReport},
+    source_token::SourceToken,
     stored_layout::SettledLayout,
     style::{BorderFill, BorderFillId, ResourceId, Styles},
 };
@@ -25,6 +27,7 @@ use std::{
 };
 
 mod control;
+mod mark;
 mod section;
 
 const PREVIEW: &str = "Preview/PrvText.txt";
@@ -97,6 +100,9 @@ struct Fresh<'a> {
     taken_masters: HashSet<String>,
     /// 사용자가 지운 칸에 있던, 모델에 담지 않는 것들
     dropped: Vec<&'static str>,
+    /// 새로 적은 짝의 시작들
+    open: HashMap<SourceToken, mark::Opened>,
+    tracking: Tracking,
     /// 다른 형식의 문서나 새 문서를 쓴다. 옮기지 못한 것은 그 문서의 목록이 말한다.
     converting: bool,
 }
@@ -108,7 +114,7 @@ struct Ids<'a> {
     /// 이미 쓰인 번호. 새 개체를 적을 때만 모은다.
     used: Option<HashSet<u32>>,
     next: u32,
-    seen_controls: HashSet<doocom_model::source_token::SourceToken>,
+    seen_controls: HashSet<SourceToken>,
     seen_shapes: HashSet<u32>,
     remap: HashMap<u32, u32>,
 }
@@ -139,7 +145,7 @@ impl Ids<'_> {
     }
 
     /// 이 원본 컨트롤을 처음 적는가. 둘째부터는 복사본이라 새 번호를 준다.
-    fn mark_control(&mut self, token: doocom_model::source_token::SourceToken) -> bool {
+    fn mark_control(&mut self, token: SourceToken) -> bool {
         self.seen_controls.insert(token)
     }
 
@@ -266,6 +272,8 @@ fn write_over(
         masters: vec![],
         taken_masters: ids.map(str::to_owned).collect(),
         dropped: vec![],
+        open: HashMap::new(),
+        tracking: source.tracking.clone(),
         converting,
     };
     let mut writing = section::Writing::new(source, settled);
@@ -305,7 +313,7 @@ fn write_over(
         changes.added.push(Item::part(id.clone(), master_path(&id)));
         bodies.push((master_path(&id), xml));
     }
-    let (uses_no_border, dropped) = (fresh.uses_no_border, fresh.dropped);
+    let (uses_no_border, dropped, tracking) = (fresh.uses_no_border, fresh.dropped, fresh.tracking);
     let originals: HashMap<&str, &SectionSource> =
         source.sections.values().map(|own| (own.part.as_str(), own)).collect();
     for (path, xml) in bodies {
@@ -326,8 +334,15 @@ fn write_over(
     if known_border.is_none() && uses_no_border {
         styles.to_mut().border_fills.push(BorderFill::default());
     }
-    if *styles != *source.styles || paths.len() != source.order.len() {
-        let header = source.header_with(&styles, paths.len(), &names, &mut report)?;
+    let restyled = *styles != *source.styles || paths.len() != source.order.len();
+    if restyled || tracking.has_added() {
+        let mut header = match restyled {
+            true => source.header_with(&styles, paths.len(), &names, &mut report)?,
+            false => source.package.read_text(HEADER, &mut size).map_err(unreadable)?,
+        };
+        if tracking.has_added() {
+            header = tracking.add_to(&header, &mut elements)?;
+        }
         changed.push((HEADER.to_owned(), header.into_bytes()));
     }
     let resized = !changes.sections.is_empty() || changes.removed.iter().any(|part| manifest::is_section(part));

@@ -155,9 +155,10 @@ pub struct Copied {
 }
 
 /// 물음의 이름들
-const QUERIES: [&str; 15] = [
+const QUERIES: [&str; 16] = [
     "summary",
     "text",
+    "fields",
     "properties",
     "context",
     "outline",
@@ -224,6 +225,7 @@ impl Session {
     ///
     /// - `summary`, `outline`, `styles`, `fonts`, `statistics`, `context`: 인자가 없다.
     /// - `text` `{"from"?, "limit"?, "query"?}`
+    /// - `fields` `{"from"?, "limit"?, "query"?}`
     /// - `properties` `{"command": "char.format"}`
     /// - `find` `{"find": {"text": "…", "regex"?, "match_case"?, "whole_word"?, "char"?, "para"?, "style"?}, "limit"?}`
     /// - `geometry` `{"page": 0}`
@@ -240,6 +242,10 @@ impl Session {
             "text" => {
                 let own: AskText = read(params)?;
                 json!(self.text(own.from.as_ref(), own.limit.unwrap_or(usize::MAX), own.query.as_deref())?)
+            }
+            "fields" => {
+                let own: AskText = read(params)?;
+                json!(self.fields(own.from.as_ref(), own.limit.unwrap_or(usize::MAX), own.query.as_deref())?)
             }
             "properties" => json!(self.properties(&read::<AskProperties>(params)?.command)?),
             "context" => json!(self.around()),
@@ -375,6 +381,17 @@ impl Session {
                     )));
                 }
                 plain(json!({ "from": from, "to": to, "style": name }))
+            }
+            "field.format" => {
+                let at = Address::at(document, self.caret());
+                let own = self.fields_at(&at)?;
+                let has_name = own.link.is_none() && own.command.is_none() && own.author.is_none();
+                let set = json!({
+                    "name": has_name.then_some(&own.name),
+                    "guide": own.guide, "memo": own.memo, "form_editable": own.form_editable,
+                    "kind": own.link, "target": own.target,
+                });
+                plain(json!({ "field": { "at": own.at }, "set": without_nulls(&set) }))
             }
             "list.bullet" | "list.number" | "list.outline" => self.list_properties(command, &from, &to),
             "table.format" | "table.resize" => {

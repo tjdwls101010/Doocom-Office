@@ -538,11 +538,15 @@ fn 칸을_넣고_지워도_짝지은_칸의_모르는_것은_남는다() {
             ..cell.clone()
         };
         let old = table.cells.clone();
+        let unnamed = Cell {
+            name: String::new(),
+            ..old[0].clone()
+        };
         table.rows = 3;
         table.cells = vec![
             place(&old[1], 0, 0, 2),
-            place(&old[0], 1, 0, 1),
-            place(&old[0], 1, 1, 1),
+            place(&unnamed, 1, 0, 1),
+            place(&unnamed, 1, 1, 1),
             place(&old[2], 2, 0, 2),
         ];
         let (one, three, caption) = (own.lists[1].clone(), own.lists[2].clone(), own.lists[4].clone());
@@ -635,6 +639,9 @@ fn frame(width: i32, height: i32) -> Frame {
         z_order: 0,
         numbering: None,
         caption: None,
+        description: String::new(),
+        fixed_size: false,
+        locked: false,
     }
 }
 
@@ -685,6 +692,7 @@ fn new_table(texts: &[&str]) -> Control {
         page_break: TableBreak::InsideCells,
         repeat_header: true,
         fixed: false,
+        label: None,
     };
     Control {
         table: Some(Box::new(table)),
@@ -864,15 +872,12 @@ fn 값을_바꿔도_그림의_효과는_남는다() {
 
 #[test]
 fn 뜻을_모르는_종류와_다른_문서의_컨트롤은_알린다() {
-    let marked = r#"<hp:ctrl><hp:bookmark name="가"/></hp:ctrl>"#;
+    let marked = r#"<hp:ctrl><hp:새것 name="가"/></hp:ctrl>"#;
     let opened = open(&format!("{marked}{}", elements()[16]));
     let mut document = opened.document.clone();
     first(&mut document).control_mut(0).unwrap().source = None;
     let (_, report) = save(&opened, &document);
-    assert_eq!(
-        report.lost,
-        ["구역 1 문단 1의 1번째 컨트롤: 원본이 없는 컨트롤 Bookmark"]
-    );
+    assert_eq!(report.lost, ["구역 1 문단 1의 1번째 컨트롤: 원본이 없는 컨트롤 Other"]);
     // 같은 내용이지만 따로 연 문서라 이름표가 다르다.
     let other = open(&elements()[16]);
     let (file, report) = save(&opened, &{
@@ -1244,24 +1249,18 @@ fn 새_문서에_표와_그림과_각주와_머리말과_단을_담는다() {
 /// 다른 형식으로 쓰는 쪽은 이 목록을 보고 옮기지 못한 것을 말한다.
 #[test]
 fn 모델에_담지_않는_것은_원본의_목록에_적는다() {
-    let element = elements()[6]
-        .replace(r#"lock="0""#, r#"lock="1""#)
-        .replace(PLACE, &format!("{PLACE}<hp:shapeComment>설명</hp:shapeComment>"));
-    let named = table(
-        "1",
-        &format!("<hp:tr>{}{}</hp:tr>", cell("이름", 0, 0, TEXT), cell("", 0, 1, TEXT)),
-    );
+    let tag = r##"<hp:metaTag>{"name":"#본문"}</hp:metaTag>"##;
+    let element = elements()[6].replace(PLACE, &format!("{PLACE}{tag}"));
+    let tagged = cell("이름", 0, 0, TEXT).replace("<hp:subList ", r##"<hp:subList metatag="#기관명" "##);
+    let named = table("1", &format!("<hp:tr>{tagged}{}</hp:tr>", cell("", 0, 1, TEXT)));
     let memo = SECTION.replace(r#"memoShapeIDRef="0""#, r#"memoShapeIDRef="1""#);
     let opened = open(&format!("{memo}{element}{named}"));
     let left: Vec<String> = opened.inventory.left_behind().collect();
-    for name in [
-        "개체의 설명문 1개",
-        "개체 보호 1개",
-        "칸의 필드 이름 1개",
-        "구역의 메모 모양 1개",
-    ] {
+    for name in ["개체의 매개변수와 메타태그 1개", "칸의 메타태그 1개"] {
         assert!(left.iter().any(|own| own == name), "{name}: {left:?}");
     }
+    // 메모가 없는 문서의 메모 모양은 내용이 아니다.
+    assert!(!left.iter().any(|own| own.contains("메모")), "{left:?}");
     // 사용자가 지운 것은 잃은 것이 아니다.
     let mut document = opened.document.clone();
     first(&mut document).remove(1..3);
@@ -1463,6 +1462,7 @@ fn 칸이_없는_표와_틀이_없는_개체는_쓰지_않고_알린다() {
             page_break: TableBreak::None,
             repeat_header: false,
             fixed: false,
+            label: None,
         })),
         frame: Some(Box::new(Frame {
             width: Extent::Length(HwpUnit(3000)),

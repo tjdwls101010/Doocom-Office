@@ -4,6 +4,7 @@ fn Layouter::fonts
 fn Layouter::layout
 fn Layouter::learn
 fn Layouter::new
+fn Layouter::print
 fn Page::frames
 fn Page::glyphs
 fn Page::lines

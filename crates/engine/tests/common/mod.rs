@@ -84,10 +84,16 @@ fn inner(text: &str) -> String {
     )
 }
 
+/// 필드가 든 두 문단: 안내문이 보이는 누름틀 "성명", 하이퍼링크, 책갈피 "첫째", 형광펜, 그리고 두 문단에 걸친 누름틀 "주소"
+pub const FIELDS: (&str, &str) = (
+    r##"<hp:t>이름 </hp:t><hp:ctrl><hp:fieldBegin id="11" type="CLICK_HERE" name="성명" editable="1" dirty="0" zorder="-1" fieldid="627272811"><hp:parameters cnt="2" name=""><hp:integerParam name="Prop">9</hp:integerParam><hp:stringParam name="Command" xml:space="preserve">Clickhere:set:50:Direction:wstring:5:이름 쓰기 HelpState:wstring:3:도움말  </hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl><hp:t>이름 쓰기</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="11" fieldid="627272811"/></hp:ctrl><hp:t> 뒤 </hp:t><hp:ctrl><hp:fieldBegin id="12" type="HYPERLINK" name="" editable="0" dirty="0" zorder="-1" fieldid="627600491"><hp:parameters cnt="2" name=""><hp:integerParam name="Prop">0</hp:integerParam><hp:stringParam name="Command">http\://www.korea.kr;1;0;0;</hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl><hp:t>누리집</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="12" fieldid="627600491"/></hp:ctrl><hp:ctrl><hp:bookmark name="첫째"/></hp:ctrl><hp:t>가<hp:markpenBegin color="#FFFF00"/>나다<hp:markpenEnd/></hp:t><hp:ctrl><hp:fieldBegin id="13" type="CLICK_HERE" name="주소" editable="1" dirty="1" zorder="-1" fieldid="627272811"><hp:parameters cnt="2" name=""><hp:integerParam name="Prop">9</hp:integerParam><hp:stringParam name="Command" xml:space="preserve">Clickhere:set:43:Direction:wstring:2:주소 HelpState:wstring:0:  </hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl><hp:t>서울</hp:t>"##,
+    r##"<hp:t>종로</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="13" fieldid="627272811"/></hp:ctrl><hp:t>마침</hp:t>"##,
+);
+
 /// 여러 가지가 하나씩 든 문서. 명령의 예시는 모두 이 문서에서 부를 수 있다.
 ///
-/// 1~3번 문단은 글(3번에는 번호가 있다), 4번은 캡션이 있는 3행 3열 표(첫 줄의 두 칸과 마지막 열의 두 칸을 합쳤다. 칸의 너비는 3000, 2000, 4000이고 줄의 높이는 1200, 1200, 1500이다), 5번은 그림과 글상자, 6번은 각주, 7번은 글이다. 스타일은 "바탕글"과 "제목"이다.
-pub fn workshop_bytes() -> Vec<u8> {
+/// 1~3번 문단은 글(3번에는 번호가 있다), 4번은 캡션이 있는 3행 3열 표(첫 줄의 두 칸과 마지막 열의 두 칸을 합쳤다. 칸의 너비는 3000, 2000, 4000이고 줄의 높이는 1200, 1200, 1500이다), 5번은 그림과 글상자, 6번은 각주, 7번은 글이다. `more`는 그 뒤의 문단들이다. 스타일은 "바탕글"과 "제목"이다.
+pub fn workshop_bytes(more: &[&str]) -> Vec<u8> {
     let cell = |text: &str, row: u16, column: u16, tall: u16, wide: u16| {
         format!(
             r#"<hp:tc header="0" hasMargin="0" borderFillIDRef="1">{}<hp:cellAddr colAddr="{column}" rowAddr="{row}"/><hp:cellSpan colSpan="{wide}" rowSpan="{tall}"/><hp:cellSz width="{}" height="{}"/><hp:cellMargin left="100" right="100" top="100" bottom="100"/></hp:tc>"#,
@@ -133,7 +139,12 @@ pub fn workshop_bytes() -> Vec<u8> {
         ),
         "<hp:t>끝</hp:t>".into(),
     ];
-    let paragraphs: Vec<(&str, &[(usize, i32)])> = bodies.iter().map(|body| (&body[..], &[][..])).collect();
+    let paragraphs: Vec<(&str, &[(usize, i32)])> = bodies
+        .iter()
+        .map(|body| &body[..])
+        .chain(more.iter().copied())
+        .map(|body| (body, &[][..]))
+        .collect();
     let line = r##"type="SOLID" width="0.12 mm" color="#000000""##;
     let head = format!(
         r##"<hh:refList><hh:borderFills itemCnt="1"><hh:borderFill id="1"><hh:leftBorder {line}/><hh:rightBorder {line}/><hh:topBorder {line}/><hh:bottomBorder {line}/></hh:borderFill></hh:borderFills><hh:charProperties itemCnt="2"><hh:charPr id="0" height="1000"/><hh:charPr id="1" height="1400"><hh:bold/></hh:charPr></hh:charProperties><hh:tabProperties itemCnt="1"><hh:tabPr id="0"/></hh:tabProperties><hh:numberings itemCnt="1"><hh:numbering id="1" start="1"><hh:paraHead start="1" level="1" align="LEFT" useInstWidth="1" autoIndent="1" numFormat="DIGIT">^1.</hh:paraHead><hh:paraHead start="1" level="2" align="LEFT" useInstWidth="1" autoIndent="1" numFormat="HANGUL_SYLLABLE">^2.</hh:paraHead></hh:numbering></hh:numberings><hh:paraProperties itemCnt="2"><hh:paraPr id="0" tabPrIDRef="0"><hh:align horizontal="LEFT"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/><hh:lineSpacing type="PERCENT" value="160"/></hh:paraPr><hh:paraPr id="1" tabPrIDRef="0"><hh:align horizontal="LEFT"/><hh:heading type="NUMBER" idRef="1" level="0"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/><hh:lineSpacing type="PERCENT" value="160"/></hh:paraPr></hh:paraProperties><hh:styles itemCnt="2"><hh:style id="0" type="PARA" name="바탕글" engName="Normal" paraPrIDRef="0" charPrIDRef="0" nextStyleIDRef="0" langID="1042" lockForm="0"/><hh:style id="1" type="PARA" name="제목" engName="Title" paraPrIDRef="0" charPrIDRef="1" nextStyleIDRef="0" langID="1042" lockForm="0"/></hh:styles></hh:refList>"##
@@ -147,7 +158,12 @@ pub fn workshop_bytes() -> Vec<u8> {
 }
 
 pub fn workshop() -> Session {
-    Session::from_bytes(&workshop_bytes(), fonts()).unwrap()
+    Session::from_bytes(&workshop_bytes(&[]), fonts()).unwrap()
+}
+
+/// `workshop`에 필드가 든 8번과 9번 문단(`FIELDS`)을 더한 것
+pub fn workshop_with_fields() -> Session {
+    Session::from_bytes(&workshop_bytes(&[FIELDS.0, FIELDS.1]), fonts()).unwrap()
 }
 
 pub const TABLE: &str = r#"<hp:t>표 </hp:t><hp:tbl id="1"/>"#;

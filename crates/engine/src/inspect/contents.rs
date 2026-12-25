@@ -3,6 +3,7 @@
 use super::{View, addressable_text, cut, laid_out::Whereabouts, length, scope::Found, word};
 use crate::{
     address::{Address, ObjectAddress},
+    fields::FieldEntry,
     queries::Heading,
     registry::CommandError,
 };
@@ -185,6 +186,35 @@ impl Looking<'_> {
             out
         });
         Ok(json!({ "total": total, "next": next, "objects": found.collect::<Vec<_>>() }))
+    }
+
+    /// 말은 이름, 값, 안내문, 링크의 주소, 메모의 글에서 찾는다.
+    pub fn fields(&self) -> Result<Value, CommandError> {
+        let every = crate::fields::every(self.document).into_iter().map(|own| {
+            let path = own.place.start().path;
+            (path, own.entry(self.document))
+        });
+        let shown = every.filter(|(path, own)| {
+            let words = [
+                Some(&own.name),
+                Some(&own.text),
+                own.guide.as_ref(),
+                own.target.as_ref(),
+                own.comment.as_ref(),
+            ];
+            self.within.holds(path)
+                && self.view.shows(self.places.of_paragraph(path))
+                && words.into_iter().flatten().any(|own| self.view.has_words(own))
+        });
+        // 한 칸에 필드가 여럿이면 주소가 같을 수 있어 순번까지 붙인다.
+        let key = |(_, own): &(ParagraphPath, FieldEntry)| format!("{}#{}", own.at, own.number);
+        let (shown, total, next) = cut(shown.collect(), key, self.view, 100)?;
+        let shown = shown.into_iter().map(|(path, own)| {
+            let mut out = json!(own);
+            out["page"] = json!(self.places.of_paragraph(&path).first());
+            out
+        });
+        Ok(json!({ "total": total, "next": next, "fields": shown.collect::<Vec<_>>() }))
     }
 
     pub fn styles(&self) -> Result<Value, CommandError> {

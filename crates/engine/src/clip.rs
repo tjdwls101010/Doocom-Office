@@ -12,10 +12,12 @@ use crate::{
 };
 use doocom_model::{
     document::Document,
+    field::FieldKind,
     object::{Object, Shape, ShapeKind},
-    paragraph::{Control, Paragraph},
+    paragraph::{Control, Paragraph, Setting, new_pair_token},
     position::{ParagraphPath, Position},
     resource::{Resource, ResourceData},
+    shown::{Shown, blanks, shown},
     style::{
         BorderFill, BorderFillId, Bullet, BulletId, CharShape, CharShapeId, FromOne, Heading, NumberingId, ParaHead,
         ParaShape, ParaShapeId, PerScript, ResourceId, Script, StyleId, Styles,
@@ -25,7 +27,7 @@ use doocom_model::{
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -166,7 +168,7 @@ impl Session {
             }
         };
         let mut own = Clip {
-            paragraphs,
+            paragraphs: fresh(paragraphs),
             stored: document.resources.clone(),
             document: Document {
                 styles: document.styles.clone(),
@@ -264,40 +266,88 @@ fn empty(own: &Arc<doocom_model::document::Section>) -> Arc<doocom_model::docume
     })
 }
 
-/// 문단의 한 부분을 새 문단으로 떼어 낸 것
-///
-/// 책갈피와 구역 설정처럼 보이지 않는 것은 뺀다. 같은 이름의 책갈피가 둘이 되거나 붙인 곳의 용지가 바뀐다.
-///
-/// 성진: 누름틀과 형광펜은 두 끝이 이름표 하나로 이어져 있어, 그대로 복사하면 문서에 같은 쌍이 둘이 된다. 그래서 표시는 빼고 글만 옮긴다. 모델이 필드의 내용을 담으면 새 쌍을 만들어 옮긴다.
+/// 문단의 한 부분. 문서의 내용이 아닌 글은 뺀다. 지운 글은 표시를 떼면 산 글이 되고, 안내문은 누름틀과 함께 고른 것만 안내문이다.
 fn piece(own: &Paragraph, from: usize, to: usize) -> Paragraph {
     let mut out = own.clone();
+    let shown = shown(own, false);
+    let whole: Vec<_> = blanks(own)
+        .into_iter()
+        .filter(|own| from <= own.begin && own.end < to)
+        .collect();
     out.remove(to..own.len());
-    out.remove(0..from.min(to));
-    fresh(&out)
+    for at in (from..to.min(shown.len())).rev() {
+        let dead = match shown[at] {
+            Shown::Hidden | Shown::Deleted => true,
+            Shown::Guide => !whole.iter().any(|own| own.holds(at)),
+            Shown::Plain | Shown::Inserted => false,
+        };
+        if dead {
+            out.remove(at..at + 1);
+        }
+    }
+    out.remove(0..from.min(out.len()));
+    out
 }
 
-/// 같은 글을 새 문단으로. 한 문단이나 컨트롤이 문서의 두 곳에 있으면 번호가 섞이고, 원본의 이름표가 겹치면 저장할 때 어느 것이 원본인지 모른다.
-fn fresh(own: &Paragraph) -> Paragraph {
-    let mut out = own.clone();
-    out.source = None;
-    out.breaks = Default::default();
-    let hidden: Vec<usize> = own
-        .controls()
-        .filter(|(_, own)| !is_visible(own))
-        .map(|(at, _)| at)
+/// 이 표시의 짝을 함께 복사해도 되는가. 책갈피는 이름이 둘이 되고, 메모와 교정 부호는 번호로 이어져 있고, 변경 추적은 붙인 사람이 한 일이 아니다.
+fn is_copied(own: &Control) -> bool {
+    match &own.setting {
+        Some(Setting::Field(own)) => !matches!(
+            own.kind,
+            FieldKind::Bookmark | FieldKind::Memo | FieldKind::Proofreading(_)
+        ),
+        Some(Setting::Highlight(_) | Setting::CharStyle(_)) => true,
+        _ => false,
+    }
+}
+
+/// 같은 글을 새 문단들로. 한 문단이나 컨트롤이 문서의 두 곳에 있으면 번호가 섞이고, 원본의 이름표가 겹치면 저장할 때 어느 것이 원본인지 모른다.
+///
+/// 책갈피와 구역 설정처럼 보이지 않는 것은 뺀다. 같은 이름의 책갈피가 둘이 되거나 붙인 곳의 용지가 바뀐다. 누름틀과 형광펜처럼 두르는 것은 두 끝이 다 있을 때만 옮긴다.
+fn fresh(mut own: Vec<Paragraph>) -> Vec<Paragraph> {
+    let controls = || own.iter().flat_map(|own| own.controls()).map(|(_, own)| own);
+    let ends: HashSet<_> = controls()
+        .filter(|own| !own.begins_pair())
+        .filter_map(|own| own.pair)
         .collect();
-    hidden.into_iter().rev().for_each(|at| out.remove(at..at + 1));
-    let places: Vec<usize> = out.controls().map(|(at, _)| at).collect();
-    for at in places {
-        if let Some(control) = out.control_mut(at) {
+    let begins = controls().filter(|own| own.begins_pair() && is_copied(own));
+    let whole: HashSet<_> = begins
+        .filter_map(|own| own.pair)
+        .filter(|own| ends.contains(own))
+        .collect();
+    for own in &mut own {
+        own.source = None;
+        own.breaks = Default::default();
+        own.merged = false;
+        let left = |own: &Control| is_visible(own) || own.pair.is_some_and(|own| whole.contains(&own));
+        let dropped: Vec<usize> = own.controls().filter(|(_, own)| !left(own)).map(|(at, _)| at).collect();
+        dropped.into_iter().rev().for_each(|at| own.remove(at..at + 1));
+        let places: Vec<usize> = own.controls().map(|(at, _)| at).collect();
+        for at in places {
+            let Some(control) = own.control_mut(at) else { continue };
+            if control.pair.is_some() {
+                control.source = None;
+            }
             for list in &mut control.lists {
-                for own in &mut list.paragraphs {
-                    *own = Arc::new(fresh(own));
-                }
+                let inside = fresh(list.paragraphs.iter().map(|own| Paragraph::clone(own)).collect());
+                list.paragraphs = inside.into_iter().map(Arc::new).collect();
             }
         }
     }
-    out
+    renew_pairs(&mut own);
+    own
+}
+
+/// 짝마다 새 이름표를 준다. 같은 조각을 두 번 붙여도 짝이 섞이지 않는다.
+fn renew_pairs(own: &mut [Paragraph]) {
+    let mut renewed = HashMap::new();
+    for own in own {
+        visit(own, &mut |control| {
+            control.pair = control
+                .pair
+                .map(|own| *renewed.entry(own).or_insert_with(new_pair_token));
+        });
+    }
 }
 
 /// 표에서 네모 안의 칸만 남긴다.
@@ -395,6 +445,7 @@ fn moved(context: &mut Context<'_>, clip: &Clip, style: PasteStyle, at: &Positio
         }
     }
     renumber(&context.draft.document, &mut own);
+    renew_pairs(&mut own);
     if let (PasteStyle::Match, Some(host)) = (style, context.draft.paragraph(&at.path)) {
         // 거기에 글을 치면 갖게 될 모양이다.
         let before = if at.offset > host.text_start() {
@@ -476,6 +527,17 @@ impl Transfer<'_> {
             let Some(control) = own.control_mut(at) else { continue };
             if let Some(table) = control.table.as_deref_mut() {
                 self.table(table);
+            }
+            if let Some(Object::Form(own)) = control.object.as_deref_mut() {
+                own.char_shape = self.char(own.char_shape);
+            }
+            match &mut control.setting {
+                Some(Setting::Overlap(own)) => {
+                    own.shapes.iter_mut().flatten().for_each(|id| *id = self.char(*id));
+                }
+                Some(Setting::Ruby(own)) => own.style = self.style(own.style),
+                Some(Setting::CharStyle(id)) => *id = self.style(*id),
+                _ => {}
             }
             for own in control.lists.iter_mut().flat_map(|list| &mut list.paragraphs) {
                 self.paragraph(Arc::make_mut(own));

@@ -5,7 +5,7 @@ enum FileFormat { Hwp, Hwpx }
 enum ListFormat { None, Outline, Number, Bullet }
 enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, WrongPassword, UnknownEncryption, Damaged }
-enum Part { Text, Outline, Tables, Styles, Objects, Layout, Check }
+enum Part { Text, Outline, Tables, Styles, Objects, Fields, Layout, Check }
 enum PasteStyle { Keep, Match }
 enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, ReadOnly, Busy, WouldLose, Verification, NoPath, Distribution }
 enum ScriptError { StaleRevision, NoRevision, NewDocument, Unsaved, Command }
@@ -42,6 +42,7 @@ fn Session::delete_forward
 fn Session::document
 fn Session::export_pdf
 fn Session::export_text
+fn Session::fields
 fn Session::find
 fn Session::find_next
 fn Session::fonts
@@ -67,6 +68,7 @@ fn Session::outline
 fn Session::pages
 fn Session::paste
 fn Session::paste_html
+fn Session::printed_pages
 fn Session::properties
 fn Session::query
 fn Session::recover
@@ -118,6 +120,9 @@ struct Clip
 struct CommandInfo { id, title, description, example }
 struct Copied { native, html, text }
 struct Exported { page, file }
+struct FieldEntry { kind, name, number, at, text, filled, guide, memo, form_editable, link, target, author, comment, command }
+struct FieldPart { rev, fields, next }
+struct FieldRef
 struct Formats { char, char_mixed, para, para_mixed, style, style_mixed, list, list_mixed }
 struct Found { from, to, text, page, before, after }
 struct Geometry { tables, objects }

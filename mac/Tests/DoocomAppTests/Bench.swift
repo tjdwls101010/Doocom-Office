@@ -109,7 +109,7 @@ struct Bench {
         }
         let commands = [
             "char.format", "para.format", "list.number", "list.bullet", "table.format", "table.resize", "table.resize_columns", "table.resize_rows", "cell.format", "cell.border", "object.format", "object.resize",
-            "object.turn", "object.caption", "shape.format", "picture.format", "picture.crop", "page.setup", "section.format", "column.format", "page.number", "document.information",
+            "object.turn", "object.caption", "shape.format", "picture.format", "picture.crop", "page.setup", "section.format", "column.format", "page.number", "document.information", "field.format",
         ]
         for command in commands {
             guard let own = try? session.properties(of: command) else { continue }
@@ -120,6 +120,7 @@ struct Bench {
         for kind in ["footnote", "endnote"] { keep("note.\(kind)", try session.noteProperties(kind)["set"] ?? .null) }
         out["스타일"] = session.formats?.style.map(JSONValue.string) ?? .null
         out["목록"] = session.formats?.list.map(JSONValue.string) ?? .null
+        out["필드"] = .array(session.fields.map { .string("\($0.at) \($0.kind) \($0.name) \($0.text) \($0.link ?? "") \($0.target ?? "")") })
         out["글"] = .array(session.paragraphs.map { .string("\($0.at) \($0.text)") })
         // 고르지 않은 곳도 그대로인지 본다.
         try session.select(from: "s1/p5@0", to: "s1/p5@5")

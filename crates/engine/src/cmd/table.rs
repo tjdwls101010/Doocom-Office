@@ -77,6 +77,7 @@ impl Command for Create {
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.resolve(&self.at, Side::After, |length| length)?;
+        let at = context.draft.open(at);
         let (rows, columns) = (self.rows.0 as u16, self.columns.0 as u16);
         let text = self.text.unwrap_or_default();
         if text.len() > usize::from(rows) || text.iter().any(|row| row.len() > usize::from(columns)) {
@@ -204,6 +205,7 @@ pub fn new_table(
             page_break: doocom_model::table::TableBreak::InsideCells,
             repeat_header: true,
             fixed: false,
+            label: None,
         })),
         frame: Some(Box::new(frame)),
         object: None,

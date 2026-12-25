@@ -19,6 +19,7 @@ use doocom_model::{
     position::{ParagraphPath, Position},
     protection::{Password, Protection},
     save::{self, SaveReport},
+    shown::{Shown, blanks, shown},
     source_token::SourceToken,
     step::{Moved, Side, Step, map_through},
     stored_layout::StoredLayout,
@@ -181,6 +182,12 @@ impl Session {
         self.saved = None;
         self.path = path.map(Path::to_owned);
         self.revision = revision.to_owned();
+    }
+
+    /// 인쇄하거나 PDF로 내보낼 쪽들. 화면에만 보이는 것(채우지 않은 누름틀의 안내문)이 빠져 줄과 쪽이 화면과 다를 수 있다.
+    pub fn printed_pages(&mut self) -> Pages {
+        self.commit_composing();
+        self.layouter.print(&self.document)
     }
 
     /// 지금 문서의 배치. 조합 중인 글자도 들어 있다.
@@ -428,7 +435,8 @@ impl Session {
     fn shape_of_selection(&self) -> Option<CharShapeId> {
         let start = self.selection()?.start;
         let paragraph = self.document.paragraph(&start.path)?;
-        let first = (start.offset..paragraph.len()).find(|at| !is_hidden(paragraph, *at))?;
+        let hidden = hidden(paragraph);
+        let first = (start.offset..paragraph.len()).find(|at| !hidden(*at))?;
         Some(paragraph.shape_at(first))
     }
 
@@ -776,6 +784,10 @@ impl Session {
         while !paragraph.is_boundary(offset) {
             offset -= 1;
         }
+        // 안내문은 글이 아니라서 그 사이에 서거나 일부를 고를 수 없다.
+        if let Some(blank) = blanks(paragraph).into_iter().find(|own| own.holds(offset)) {
+            offset = blank.begin + 1;
+        }
         Position {
             path: position.path,
             offset,
@@ -1011,8 +1023,18 @@ fn first_text(document: &Document) -> Position {
 
 /// 사람이 한 글자로 보는 단위(자소 묶음)로 앞뒤를 찾는다. 가족 이모지는 여러 문자지만 한 글자다.
 /// 오른쪽으로 한 글자 간 자리. 폭이 없어 보이지 않는 것은 글자와 함께 지나간다. 문단에 남은 글자가 없으면 `None`이다.
+///
+/// 채우지 않은 누름틀에서는 안내문 전체가 한 글자다. 커서는 그 앞에만 서고, 거기서 친 글이 안내문을 대신한다.
 fn next_stop(paragraph: &Paragraph, mut at: usize) -> Option<usize> {
-    while is_hidden(paragraph, at) {
+    let blanks = blanks(paragraph);
+    if let Some(own) = blanks.iter().find(|own| own.holds(at)) {
+        return Some(own.end + 1);
+    }
+    let hidden = hidden(paragraph);
+    while hidden(at) {
+        if blanks.iter().any(|own| own.begin == at) {
+            return Some(at + 1);
+        }
         at += 1;
     }
     (at < paragraph.len()).then(|| next_boundary(paragraph.units(), at))
@@ -1020,15 +1042,28 @@ fn next_stop(paragraph: &Paragraph, mut at: usize) -> Option<usize> {
 
 fn previous_stop(paragraph: &Paragraph, mut at: usize) -> Option<usize> {
     let start = paragraph.text_start();
-    while at > start && is_hidden(paragraph, at - 1) {
+    let blanks = blanks(paragraph);
+    if let Some(own) = blanks.iter().find(|own| own.holds(at)) {
+        at = own.begin;
+    }
+    let hidden = hidden(paragraph);
+    while at > start && hidden(at - 1) {
+        if let Some(own) = blanks.iter().find(|own| own.end == at - 1) {
+            return Some(own.begin + 1);
+        }
         at -= 1;
     }
     (at > start).then(|| previous_boundary(paragraph.units(), at))
 }
 
-fn is_hidden(paragraph: &Paragraph, at: usize) -> bool {
-    paragraph.units().get(at) == Some(&OBJECT)
-        && matches!(&paragraph.inlines()[paragraph.inline_index(at)], Inline::Control(control) if !is_visible(control))
+/// 화면에 보이지 않는 자리인가: 폭 없는 컨트롤과, 변경 추적으로 지워 감춘 글
+pub(crate) fn hidden(paragraph: &Paragraph) -> impl Fn(usize) -> bool {
+    let shown = shown(paragraph, false);
+    move |at| {
+        shown.get(at) == Some(&Shown::Hidden)
+            || paragraph.units().get(at) == Some(&OBJECT)
+                && matches!(&paragraph.inlines()[paragraph.inline_index(at)], Inline::Control(control) if !is_visible(control))
+    }
 }
 
 fn next_boundary(units: &[u16], at: usize) -> usize {

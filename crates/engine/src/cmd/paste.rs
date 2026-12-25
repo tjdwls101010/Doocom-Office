@@ -75,6 +75,7 @@ impl Command for Paste {
                 match range.start < range.end {
                     true => {
                         super::text::refuse_range(context, &range, true)?;
+                        let range = super::text::outside_guides(context, range)?;
                         context.draft.delete(&range.start, &range.end, true)
                     }
                     false => range.start,
@@ -82,6 +83,7 @@ impl Command for Paste {
             }
             None => context.resolve(&self.from, Side::After, |_| 0)?,
         };
+        let at = context.draft.open(at);
         if let Some(clip) = clip {
             return clip.insert(context, self.style, at);
         }

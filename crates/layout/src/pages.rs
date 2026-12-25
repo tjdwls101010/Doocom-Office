@@ -2,18 +2,21 @@ use crate::{
     boxed_symbol::BoxedSymbol,
     line_break::{BASELINE, baseline_of},
     measure::{Cell, Measure, OBJECT_CHARACTER, number_shape, script_of},
+    overlap::{Composed, composed},
     scene::Mark,
     tabs::TabRuler,
-    text_marks::{Stretch, behind, copies, dotted_leader, front, highlights, leader, placed},
+    text_marks::{Stretch, behind, changed, copies, dotted_leader, front, guide_shape, highlights, leader, placed},
 };
 use doocom_fonts::{Drawing, Fonts};
 use doocom_geom::{color::Color, drawing::Item, unit::HwpUnit};
 use doocom_model::{
     document::PageSetup,
-    paragraph::{Control, LINE_BREAK, Paragraph},
+    form::Form,
+    paragraph::{Control, Inline, LINE_BREAK, Paragraph},
     position::{ParagraphPath, Position},
+    shown::{Shown, shown},
     stored_layout::{Line, SettledLayout},
-    style::{Alignment, CharShape, LineKind, Styles},
+    style::{Alignment, CharShape, CharShapeId, LineKind, Styles},
     table::TextDirection,
 };
 use std::{ops::Range, sync::Arc};
@@ -350,7 +353,16 @@ impl Page {
             let anchor = self.top_of(line) + f64::from(line.line.baseline.0);
             // 세로 정렬이 가운데면 글자의 가운데가 줄의 가운데에 온다. 거기서 글자의 기준선까지 내려간다.
             let below = BASELINE - baseline_of(para_shape);
+            let shown = shown(&line.paragraph, measure.printing);
+            // 안내문을 쓸 모양들. 글자마다 만들지 않게 문단의 모양마다 하나씩 둔다.
+            let mut guides: Vec<(CharShapeId, CharShape)> = vec![];
+            if shown.contains(&Shown::Guide) {
+                let own = line.paragraph.shapes().iter();
+                let own = own.filter_map(|run| Some((run.shape, guide_shape(self.styles.char_shape(run.shape)?))));
+                guides.extend(own);
+            }
             let mut stretches: Vec<Stretch<'_>> = vec![];
+            let mut changes: Vec<(Shown, Stretch<'_>)> = vec![];
             if line.first
                 && let Some(head) = measure.head(&line.paragraph, &self.styles)
                 && let Some(shape) = self.styles.char_shape(head.shape)
@@ -360,13 +372,16 @@ impl Page {
                 self.write(&mut measure, &head.text, shape, x, anchor, below, &mut out);
             }
             let label = measure.labels.of(&line.paragraph).cloned();
-            let highlights = highlights(&line.paragraph);
+            let highlights = highlights(&line.paragraph, measure.printing);
             let edge = self.right_of(line);
             for (index, offset) in (line.line.start..line.end).enumerate() {
                 let (x, after) = (boundaries[index], boundaries[index + 1]);
                 let (cell, shape) = (cells[offset], self.styles.char_shape(line.paragraph.shape_at(offset)));
                 if let (Some(number), Some(shape)) = (label.as_ref().and_then(|own| own.at(offset)), shape) {
-                    let own = number_shape(number, shape);
+                    let own = match number.guide {
+                        true => guide_shape(shape),
+                        false => number_shape(number, shape),
+                    };
                     // 가리키는 번호는 글자 상자의 위 끝을 본문의 것에 맞춘다.
                     let up = f64::from(shape.size.0 - own.size.0) * BASELINE;
                     self.write(&mut measure, &number.text, &own, x, anchor - up, below, &mut out);
@@ -375,9 +390,22 @@ impl Page {
                 let (Some(character), Some(shape)) = (cell.character, shape) else {
                     continue;
                 };
-                if matches!(character, '\n' | OBJECT_CHARACTER) {
+                if character == OBJECT_CHARACTER {
+                    let inline = line.paragraph.inlines().get(line.paragraph.inline_index(offset));
+                    if let Some(Inline::Control(control)) = inline
+                        && let Some(own) = composed(&mut measure, control, shape, &self.styles)
+                    {
+                        self.compose(&mut measure, &own, [x, anchor, below], &mut out);
+                    }
                     continue;
                 }
+                if character == '\n' {
+                    continue;
+                }
+                let look = shown.get(offset).copied().unwrap_or_default();
+                let id = line.paragraph.shape_at(offset);
+                let guide = guides.iter().find(|(own, _)| look == Shown::Guide && *own == id);
+                let shape = guide.map_or(shape, |(_, own)| own);
                 let script = script_of(character);
                 let size = f64::from(shape.size.0) * f64::from(shape.relative_size[script]) / 100.0;
                 let base = anchor + size * below;
@@ -405,6 +433,22 @@ impl Page {
                         shape,
                         highlight,
                     }),
+                }
+                if matches!(look, Shown::Inserted | Shown::Deleted) {
+                    match changes.last_mut() {
+                        Some((last, own)) if *last == look && own.right == x && own.size == size => own.right = right,
+                        _ => changes.push((
+                            look,
+                            Stretch {
+                                left: x,
+                                right,
+                                base,
+                                size,
+                                shape,
+                                highlight: None,
+                            },
+                        )),
+                    }
                 }
                 if character == '\t' {
                     let (tabs, ..) = ruler(&mut measure, &self.styles, line, self.frame_of(line).width);
@@ -452,12 +496,55 @@ impl Page {
             }
             out.behind.extend(behind(&stretches, &self.styles));
             out.front.extend(front(&stretches));
+            out.front.extend(
+                changes
+                    .iter()
+                    .flat_map(|(look, own)| changed(*look == Shown::Deleted, own)),
+            );
             if let Some(direction) = self.vertical(line.frame) {
                 out.stand_up(started, self.frame_of(line), direction);
             }
             measured = Some((&line.paragraph, cells));
         }
         out
+    }
+
+    /// 양식 개체 하나
+    pub(crate) fn form(&self, form: &Form, object: &PageObject, out: &mut Vec<Mark>) {
+        let Some(shape) = self.styles.char_shape(form.char_shape) else {
+            return;
+        };
+        let shape = CharShape {
+            color: form.color,
+            ..shape.clone()
+        };
+        let mut measure = self.measure.sharing();
+        let mut width = |text: &str| -> f64 {
+            let own = text
+                .chars()
+                .map(|c| measure.character(c, Some(&shape), &self.styles).advance());
+            own.map(f64::from).sum()
+        };
+        let words = crate::form::draw(form, object.area, &shape, &mut width, out);
+        let mut text = TextLayer::default();
+        for own in words {
+            self.write(&mut measure, &own.text, &shape, own.x, own.base, 0.0, &mut text);
+        }
+        out.extend(text.glyphs.into_iter().map(Mark::Glyph));
+        out.extend(text.front.into_iter().map(Mark::Item));
+    }
+
+    /// 겹친 글자나 덧말. `x`는 자리의 왼쪽 끝이고, 기준선은 `anchor`에 글자 크기의 `below`를 더한 곳이다.
+    fn compose(&self, measure: &mut Measure, own: &Composed, [x, anchor, below]: [f64; 3], out: &mut TextLayer) {
+        for run in &own.runs {
+            let from = out.glyphs.len();
+            let left = x + run.x;
+            self.write(measure, &run.text, &run.shape, left, anchor + run.down, below, out);
+            for glyph in &mut out.glyphs[from..] {
+                glyph.x = left + (glyph.x - left) * run.stretch;
+                glyph.stretch *= run.stretch;
+            }
+        }
     }
 
     /// 문서의 글이 아니라 저절로 매긴 번호의 글자들. `x`부터 이어 놓고, 기준선은 `anchor`에 글자 크기의 `below`를 더한 곳이다.

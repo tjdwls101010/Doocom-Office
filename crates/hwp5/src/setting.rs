@@ -2,8 +2,9 @@
 
 use crate::{
     codes::{Bits, Codes},
-    docinfo,
+    docinfo, field,
     frame::{short, short_length},
+    mark,
     record::{u16_at, u32_at},
 };
 use doocom_model::{
@@ -100,6 +101,14 @@ pub fn read(id: &[u8], data: &[u8]) -> Option<Setting> {
             dash: character(data, 10),
         }),
         b"pghd" => Setting::Hidden(hidden(attributes)),
+        b"pgct" => Setting::PageParity(PAGE_KINDS.read(PAGES.of(attributes)).unwrap_or_default()),
+        b"tcmt" => Setting::HiddenComment,
+        b"tcps" => Setting::Overlap(mark::read_overlap(data)?),
+        b"tdut" => Setting::Ruby(mark::read_ruby(data)?),
+        b"idxm" => {
+            let (first, second) = mark::read_index(data)?;
+            Setting::IndexMark { first, second }
+        }
         b"head" => running(PageEdge::Top),
         b"foot" => running(PageEdge::Bottom),
         b"fn  " => Setting::Note(NoteKind::Footnote),
@@ -117,7 +126,7 @@ pub struct Issued {
     pub note: AutoNumber,
 }
 
-/// 글 속에 적는 제어 문자와 컨트롤의 이름. 바탕쪽은 구역 정의가, 형광펜은 문단의 영역 표시가 적으므로 없다.
+/// 글 속에 적는 제어 문자와 컨트롤의 이름. 바탕쪽은 구역 정의가, 형광펜 같은 영역은 문단의 영역 태그가, 제목 차례 표시는 글 속의 단위가 적으므로 없다.
 pub fn name(setting: &Setting) -> Option<(u16, &'static [u8; 4])> {
     Some(match setting {
         Setting::Columns(_) => (2, b"cold"),
@@ -131,7 +140,18 @@ pub fn name(setting: &Setting) -> Option<(u16, &'static [u8; 4])> {
         Setting::NewNumber(_) => (21, b"nwno"),
         Setting::PageNumber(_) => (21, b"pgnp"),
         Setting::Hidden(_) => (21, b"pghd"),
-        Setting::MasterPages(_) | Setting::Highlight(_) => return None,
+        Setting::PageParity(_) => (21, b"pgct"),
+        Setting::HiddenComment => (15, b"tcmt"),
+        Setting::Bookmark(_) => (22, b"bokm"),
+        Setting::IndexMark { .. } => (22, b"idxm"),
+        Setting::Overlap(_) => (23, b"tcps"),
+        Setting::Ruby(_) => (23, b"tdut"),
+        Setting::Field(own) => (field::BEGIN_CODE, field::name(own.kind)),
+        Setting::MasterPages(_)
+        | Setting::Highlight(_)
+        | Setting::CharStyle(_)
+        | Setting::Tracked(_)
+        | Setting::TitleMark { .. } => return None,
     })
 }
 
@@ -172,7 +192,17 @@ pub fn write(setting: &Setting, issued: Issued) -> Vec<u8> {
             out.extend([0; 4]);
             out.extend(issued.id.to_le_bytes());
         }
-        Setting::MasterPages(_) | Setting::Highlight(_) => {}
+        Setting::PageParity(own) => out.extend(PAGES.put(PAGE_KINDS.code(*own)).to_le_bytes()),
+        Setting::IndexMark { first, second } => out.extend(mark::write_index(first, second)),
+        Setting::Overlap(own) => out.extend(mark::write_overlap(own)),
+        Setting::Ruby(own) => out.extend(mark::write_ruby(own)),
+        // 이름은 `CTRL_DATA`에, 필드의 머리는 `field`가 적는다.
+        Setting::Bookmark(_) | Setting::HiddenComment | Setting::Field(_) => {}
+        Setting::MasterPages(_)
+        | Setting::Highlight(_)
+        | Setting::CharStyle(_)
+        | Setting::Tracked(_)
+        | Setting::TitleMark { .. } => {}
     }
     out
 }

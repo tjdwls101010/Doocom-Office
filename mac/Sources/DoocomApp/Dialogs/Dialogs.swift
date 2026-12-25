@@ -4,8 +4,10 @@ import DoocomKit
 /// 대화상자의 내용은 하는 일이 가까운 것끼리 파일을 나눠 이 아래에 더한다.
 @MainActor
 enum Dialogs {
-    static func spec(_ id: DialogID, _ state: DocumentState) -> DialogSpec {
-        switch id {
+    static func spec(_ id: DialogID, _ state: DocumentState, _ session: EngineSession) -> DialogSpec {
+        /// 물을 때마다 문서를 훑으므로 쓰는 대화상자만 묻는다.
+        var bookmarks: [String] { session.fields.filter(\.isBookmark).map(\.name) }
+        return switch id {
         case .charShape: charShape
         case .paraShape: paraShape
         case .tabs: tabs
@@ -28,11 +30,14 @@ enum Dialogs {
         case .hide: hide
         case .noteShape: noteShape
         case .replace: replace
-        case .goTo: goTo(state)
+        case .goTo: goTo(state, bookmarks: bookmarks)
         case .characters: characters
         case .clickHere: clickHere
-        case .bookmark: bookmark
-        case .hyperlink: hyperlink
+        case .bookmark: bookmark(state)
+        case .hyperlink: hyperlink(state, bookmarks: bookmarks)
+        case .editClickHere: editClickHere
+        case .editBookmark: editBookmark
+        case .editHyperlink: editHyperlink(state, bookmarks: bookmarks)
         case .pasteSpecial: pasteSpecial
         case .password: password
         case .information: information
