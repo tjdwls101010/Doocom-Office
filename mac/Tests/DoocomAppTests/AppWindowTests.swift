@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import DoocomKit
 import Testing
 
@@ -35,6 +36,33 @@ struct AppWindowTests {
         settings.select(1)
         try check(settings, "설정-단축키")
         try check(HelpView(keymap: Keymap()), "도움말")
+    }
+
+    @Test("모두 처음 값으로는 바꾼 수를 묻고, 바꾼 것이 없으면 꺼진다")
+    func resettingShortcuts() throws {
+        let preferences = Preferences(store: nil)
+        let button = { (settings: SettingsView) in try #require(settings.descendants(PushButton.self).first { $0.title == "모두 처음 값으로" }) }
+        #expect(try !button(SettingsView(preferences: preferences)).isEnabled)
+        // 기본값과 같은 키를 다시 정한 것은 바꾼 것이 아니다. ⌘P는 인쇄의 키였으니 빼앗긴 인쇄도 바뀐 것이다.
+        preferences.shortcuts = ["char.bold": Keymap().shortcuts(of: "char.bold").map(\.text)]
+        #expect(try !button(SettingsView(preferences: preferences)).isEnabled)
+        #expect(Keymap().command(for: "⌘P") == "file.print")
+        preferences.shortcuts["char.shape"] = ["⌘P"]
+        let settings = SettingsView(preferences: preferences)
+        let asking = SettingsView.askReset
+        defer { SettingsView.askReset = asking }
+        var asked: [Int] = []
+        SettingsView.askReset = { asked.append($0); return false }
+        try button(settings).press()
+        #expect(asked == [2] && preferences.shortcuts["char.shape"] == ["⌘P"], "취소하면 그대로다")
+        SettingsView.askReset = { _ in true }
+        let window = NSWindow(contentRect: settings.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = settings
+        settings.select(1)
+        window.makeFirstResponder(try button(settings))
+        try button(settings).press()
+        #expect(window.firstResponder is NSTableView, "꺼지는 단추에 초점을 두지 않는다")
+        #expect(preferences.shortcuts.isEmpty && (try? button(settings).isEnabled) == false)
     }
 
     @Test("설정은 남고, 다시 읽으면 같다")
