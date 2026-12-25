@@ -46,7 +46,7 @@ final class CanvasHandles {
 
     /// 잡을 것이면 끌기를 시작하고 참을 준다.
     func begin(_ press: Press, page: Int, rect: CGRect, at point: CGPoint, in view: PageView) -> Bool {
-        guard press != .content else { return false }
+        guard press != .content, press != .margin else { return false }
         var flow: String?
         if case .size = press, (try? view.session.properties(of: EngineName.objectFormat.rawValue))?["set.as_character"] == true { flow = view.session.formats?.para["alignment"]?.string ?? "justify" }
         let own = view.pagePoint(point).point
@@ -82,7 +82,7 @@ final class CanvasHandles {
             let whole = axis == "row" ? wholeHeight(table, on: drag.page, view.session) : nil
             let room = ObjectMove.room(forBorder: axis, number, of: own, on: drag.paper, whole: whole)
             if axis == "column" { drag.to.x = min(drag.to.x, drag.from.x + room) } else { drag.to.y = min(drag.to.y, drag.from.y + room) }
-        case .content, .anchored: break
+        case .content, .margin, .anchored: break
         }
         self.drag = drag
         view.setNeedsDisplay(view.visibleRect)
@@ -122,7 +122,7 @@ final class CanvasHandles {
             guard let call = ObjectMove.move(session, from: drag.given, to: drag.rect) else { throw EngineError(reason: ObjectMove.anchored) }
             return ObjectMove.isSame(drag.rect, drag.given) ? nil : call
         case .anchored: throw EngineError(reason: ObjectMove.anchored)
-        case .content: return nil
+        case .content, .margin: return nil
         }
     }
 
@@ -145,18 +145,20 @@ final class CanvasHandles {
             let isColumn = axis == "column"
             guard let start = (isColumn ? own.columns : own.rows).first(where: { $0.number == number - 1 }) else { return nil }
             return "\(isColumn ? "너비" : "높이") \(Measure.short(max(0, (isColumn ? drag.to.x : drag.to.y) - start.at))) mm"
-        case .move, .anchored, .content: return nil
+        case .move, .anchored, .margin, .content: return nil
         }
     }
 
-    /// 값을 적은 작은 딱지. 보이는 곳 안에 놓는다.
-    static func drawReading(_ text: String, beside point: CGPoint, in view: NSView) {
-        let own = NSAttributedString(string: text, attributes: [.font: Typeface.digits, .foregroundColor: Palette.onAccent])
+    /// 값을 적은 작은 딱지. 보이는 곳 안에 놓는다. 끄는 중이 아닌 때의 도움말은 `isQuiet`다.
+    static func drawReading(_ text: String, beside point: CGPoint, in view: NSView, isQuiet: Bool = false) {
+        let own = NSAttributedString(string: text, attributes: [.font: Typeface.digits, .foregroundColor: isQuiet ? Palette.text : Palette.onAccent])
         let size = CGSize(width: own.size().width + 12, height: own.size().height + 6)
         let room = view.visibleRect.insetBy(dx: 4, dy: 4)
         let at = CGPoint(x: max(room.minX, min(point.x + 14, room.maxX - size.width)), y: max(room.minY, min(point.y + 18, room.maxY - size.height)))
-        Palette.accent.setFill()
-        NSBezierPath(roundedRect: CGRect(origin: at, size: size), xRadius: Radius.control, yRadius: Radius.control).fill()
+        let shape = NSBezierPath(roundedRect: CGRect(origin: at, size: size), xRadius: Radius.control, yRadius: Radius.control)
+        (isQuiet ? Palette.panel : Palette.accent).setFill()
+        shape.fill()
+        if isQuiet { Palette.fieldBorder.setStroke(); shape.stroke() }
         own.draw(at: CGPoint(x: at.x + 6, y: at.y + 3))
     }
 

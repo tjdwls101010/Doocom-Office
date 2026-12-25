@@ -17,10 +17,10 @@ struct EditingTests {
         bench.resize(CGSize(width: 1240, height: 900))
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ point: CGPoint, page: Int = 0, _ modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+    private func mouse(_ type: NSEvent.EventType, _ point: CGPoint, page: Int = 0, _ modifiers: NSEvent.ModifierFlags = [], clicks: Int = 1) throws -> NSEvent {
         let place = view.viewRect(PagePlace(page: page, rect: CGRect(origin: point, size: .zero))).origin
         return try #require(NSEvent.mouseEvent(
-            with: type, location: view.convert(place, to: nil), modifierFlags: modifiers, timestamp: 0, windowNumber: bench.window.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            with: type, location: view.convert(place, to: nil), modifierFlags: modifiers, timestamp: 0, windowNumber: bench.window.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1
         ))
     }
 
@@ -161,6 +161,87 @@ struct EditingTests {
         view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: middle.x + 60, y: middle.y + 40), page: now.page, []))
         #expect(session.recorded == recorded && bench.window.workspace.status.message?.text.contains("글과 함께 움직입니다") == true)
         _ = (onPage, area)
+    }
+
+    @Test("왼쪽 여백은 한 번 누르면 줄, 두 번은 문단, 끌면 여러 줄이고, ⇧와 함께면 선택을 늘린다")
+    func margin() throws {
+        let line = { (offset: Int) in try #require(self.session.areas(from: "s1/p3@\(offset)", to: "s1/p3@\(offset + 1)").first).rect }
+        let length = try #require(session.paragraphs.first { $0.at == "s1/p3" }).text.utf16.count
+        let (first, last) = (try line(2), try line(length - 1))
+        #expect(last.minY > first.minY, "두 줄인 문단이다")
+        let paper = try #require(session.paper(ofPage: 0))
+        let x = paper.left / 2
+        #expect(Press.at(view.viewRect(PagePlace(page: 0, rect: CGRect(x: x, y: first.midY, width: 0, height: 0))).origin, in: view).press == .margin)
+        #expect(Press.at(view.viewRect(PagePlace(page: 0, rect: CGRect(x: paper.left + 5, y: first.midY, width: 0, height: 0))).origin, in: view).press == .content)
+        try click(CGPoint(x: x, y: first.midY))
+        let one = try #require(session.place)
+        #expect(one.from == "s1/p3@0" && one.to != "s1/p3@\(length)" && one.to != one.from)
+        let up = try mouse(.leftMouseDown, CGPoint(x: x, y: last.midY), page: 0, [], clicks: 2)
+        view.mouseDown(with: up)
+        view.mouseUp(with: up)
+        #expect(session.place?.from == "s1/p3@0" && session.place?.to == "s1/p3@\(length)")
+        // 둘째 줄에서 위로 끌어도 두 줄이 온전히 골라진다.
+        try drag(CGPoint(x: x, y: last.midY), CGPoint(x: x, y: first.midY))
+        #expect(session.place?.from == "s1/p3@0" && session.place?.to == "s1/p3@\(length)")
+        let next = try #require(session.areas(from: "s1/p5@0", to: "s1/p5@1").first).rect
+        try drag(CGPoint(x: x, y: last.midY), CGPoint(x: x, y: next.midY))
+        #expect(session.place?.from == one.to && session.place?.to.hasPrefix("s1/p5@") == true, "\(String(describing: session.place))")
+        // 고칠 수 없는 문서에서도 복사하려고 고른다.
+        try bench.pick(.caret("s1/p3@1"))
+        try click(CGPoint(x: x, y: next.midY), [.shift])
+        #expect(session.place?.from == "s1/p3@1", "앞의 선택을 늘린다")
+    }
+
+    @Test("링크 위에 잠깐 머물면 주소와 여는 법이 보이고, ⌘을 누르면 손가락 커서다. 커서는 그대로다")
+    func linkHint() throws {
+        try session.run([EngineOperation("field.hyperlink", ["from": "s1/p3@3", "to": "s1/p3@5", "kind": "web", "target": "https://example.com/\u{202E}a"])])
+        view.refresh(contentChanged: true)
+        try bench.pick(.caret("s1/p1@0"))
+        let place = session.place
+        let link = try #require(session.fields.first { $0.kind == "hyperlink" })
+        let start = try #require(Int(link.at.split(separator: "@")[1]))
+        let area = try #require(session.areas(from: "s1/p3@\(start + 1)", to: "s1/p3@\(start + 2)").first).rect
+        view.mouseMoved(with: try mouse(.mouseMoved, CGPoint(x: area.midX, y: area.midY), page: 0, []))
+        #expect(view.hovered?.link.target == link.target && view.hint == nil, "지나가기만 하면 보이지 않는다")
+        view.showHint()
+        #expect(view.hint == "https://example.com/\\u{202e}a · ⌘누르면 열기", "\(view.hint ?? "")")
+        #expect(session.place == place)
+        view.mouseMoved(with: try mouse(.mouseMoved, CGPoint(x: area.midX, y: area.midY), page: 0, [.command]))
+        #expect(view.hint != nil)
+        view.mouseMoved(with: try mouse(.mouseMoved, CGPoint(x: area.midX, y: area.midY + 300), page: 0, []))
+        #expect(view.hovered == nil && view.hint == nil)
+    }
+
+    @Test("⌘을 누르고 굴리면 확대하고, 그냥 굴리면 배율은 그대로다")
+    func commandScroll() throws {
+        func roll(_ by: Int32, _ flags: CGEventFlags) throws {
+            let own = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: by, wheel2: 0, wheel3: 0))
+            own.flags = flags
+            view.scrollWheel(with: try #require(NSEvent(cgEvent: own)))
+        }
+        let zoom = view.zoom
+        try roll(3, .maskCommand)
+        let larger = view.zoom
+        #expect(larger > zoom)
+        try roll(-3, .maskCommand)
+        #expect(abs(view.zoom - zoom) < 0.01, "굴린 만큼 되돌아온다")
+        try roll(3, [])
+        #expect(abs(view.zoom - zoom) < 0.01)
+    }
+
+    @Test("입력기가 묻는 점의 글자는 커서가 있는 문단의 것만 답하고, 물은 범위의 자리를 준다")
+    func lookUp() throws {
+        try bench.pick(.caret("s1/p3@0"))
+        let window = try #require(view.window)
+        func screen(_ at: String, _ offset: Int) throws -> NSPoint {
+            let area = try #require(session.areas(from: "\(at)@\(offset)", to: "\(at)@\(offset + 1)").first)
+            let rect = view.viewRect(area)
+            return window.convertPoint(toScreen: view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil))
+        }
+        for offset in [0, 1, 7] { #expect(view.characterIndex(for: try screen("s1/p3", offset)) == offset) }
+        #expect(view.characterIndex(for: try screen("s1/p5", 1)) == NSNotFound)
+        let rect = view.firstRect(forCharacterRange: NSRange(location: 7, length: 1), actualRange: nil)
+        #expect(rect.contains(try screen("s1/p3", 7)))
     }
 
     @Test("붙이기 옵션은 보이는 곳 안에 놓이고, 커서를 옮기거나 스크롤하거나 ⎋를 누르면 사라진다")
