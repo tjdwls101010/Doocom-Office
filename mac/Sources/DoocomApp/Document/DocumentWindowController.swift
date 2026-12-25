@@ -156,6 +156,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// 단추·메뉴·단축키·⌘K가 모두 이 길로 온다.
     func perform(_ id: CommandID) {
         forgetStroke()
+        NumberField.commitTyping(in: window)
         let command = CommandTable[id]
         if let trying {
             switch command.whileTrying {

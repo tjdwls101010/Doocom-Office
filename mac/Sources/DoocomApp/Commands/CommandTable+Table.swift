@@ -35,11 +35,7 @@ extension CommandTable {
     /// 고른 칸들이 걸친 줄이나 칸을 저마다 키우거나 줄인다. 셀 블록에서만 듣는다. 글을 치는 동안의 ⌥화살표는 낱말과 문단을 건너간다.
     private static func nudge(_ name: String, _ title: String, _ english: String, _ axis: String, _ by: Double, _ key: String) -> Command {
         Command(CommandID("cell.\(name)"), title, english, axis == "column" ? ["칸 너비", "열 너비"] : ["줄 높이", "행 높이"], .at(.table, 4, "셀 크기"),
-                .engine(EngineCall(.tableMoveBorder) { state in
-                    guard let span = state.context.cells.flatMap(CellSpan.init) else { return [:] }
-                    let lines = axis == "column" ? span.columns : span.rows
-                    return ["axis": .string(axis), "from": .number(Double(lines.lowerBound)), "border": .number(Double(lines.upperBound)), "by": .millimeters(by)]
-                }), keys: [.hancom(key, in: .cells)], needs: [.table])
+                .engine(EngineCall(.tableMoveBorder) { TableLines.nudge($0, axis, by) }), keys: [.hancom(key, in: .cells)], needs: [.table])
     }
 
     private static func add(_ side: String, _ command: EngineName, _ title: String, _ english: String, _ icon: Icon, _ keys: [DefaultShortcut] = []) -> Command {
@@ -56,6 +52,13 @@ enum TableLines {
     private static func range(_ state: DocumentState, _ pick: (CellSpan) -> ClosedRange<Int>) -> [String: JSONValue] {
         guard let own = state.context.cells.flatMap(CellSpan.init).map(pick) else { return [:] }
         return ["from": .number(Double(own.lowerBound)), "to": .number(Double(own.upperBound))]
+    }
+
+    /// 고른 줄이나 칸이 저마다 `by`mm만큼 커진다.
+    static func nudge(_ state: DocumentState, _ axis: String, _ by: Double) -> [String: JSONValue] {
+        guard let span = state.context.cells.flatMap(CellSpan.init) else { return [:] }
+        let lines = axis == "column" ? span.columns : span.rows
+        return ["axis": .string(axis), "from": .number(Double(lines.lowerBound)), "border": .number(Double(lines.upperBound)), "by": .millimeters(by)]
     }
 
     /// 위나 왼쪽이면 고른 첫 줄의 앞에, 아래나 오른쪽이면 마지막 줄의 뒤에 넣는다.

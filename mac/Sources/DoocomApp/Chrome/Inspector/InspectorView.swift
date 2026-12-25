@@ -47,7 +47,8 @@ final class InspectorView: Surface {
     func select(_ index: Int) { strip.select(index) }
 
     private func show(_ index: Int) {
-        // 앞 장의 칸들은 더 고칠 것이 없으므로 함께 버린다.
+        // 치던 값은 받고, 앞 장의 칸들은 더 고칠 것이 없으므로 함께 버린다.
+        NumberField.commitTyping(in: window)
         controls = ControlSet(host: host)
         let sections = [character, paragraph, page, object][index]()
         let list = column([], spacing: 0)

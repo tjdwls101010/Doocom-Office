@@ -544,6 +544,9 @@ pub struct ResizeRows {
     to: Option<Rows>,
     /// 줄마다의 높이. 글이 다 들어가지 않으면 이보다 커진다.
     height: Length,
+    /// `height`가 줄마다가 아니라 그 줄들을 합친 높이다. 여러 줄을 합친 칸 하나의 높이를 바꿀 때 쓴다. 지금의 비율대로 나눈다.
+    #[serde(default)]
+    whole: bool,
     /// 표의 높이를 지킨다. 바로 아래 줄에서 그만큼 뺀다.
     #[serde(default)]
     keep_size: bool,
@@ -564,7 +567,7 @@ impl Command for ResizeRows {
             context.row(&self.table, row)
         })?;
         let now = context.table(&self.table)?.1.row_heights();
-        let sizes = sizes(&now, rows.clone(), self.height.0, self.keep_size)?;
+        let sizes = sizes(&now, rows.clone(), (self.height.0, self.whole), self.keep_size)?;
         edit(context, &self.table, (rows.start, 0), |table| table.resize_rows(&sizes))
     }
 }
@@ -581,6 +584,9 @@ pub struct ResizeColumns {
     to: Option<Columns>,
     /// 칸마다의 너비
     width: Length,
+    /// `width`가 칸마다가 아니라 그 칸들을 합친 너비다. 여러 칸을 합친 칸 하나의 너비를 바꿀 때 쓴다. 지금의 비율대로 나눈다.
+    #[serde(default)]
+    whole: bool,
     /// 표의 너비를 지킨다. 바로 오른쪽 칸에서 그만큼 뺀다.
     #[serde(default)]
     keep_size: bool,
@@ -601,16 +607,32 @@ impl Command for ResizeColumns {
             context.column(&self.table, at)
         })?;
         let now = context.table(&self.table)?.1.column_widths();
-        let sizes = sizes(&now, own.clone(), self.width.0, self.keep_size)?;
+        let sizes = sizes(&now, own.clone(), (self.width.0, self.whole), self.keep_size)?;
         edit(context, &self.table, (0, own.start), |table| {
             table.resize_columns(&sizes)
         })
     }
 }
 
-/// 줄들에 줄 크기. `keep`이면 다음 줄이 늘어난 만큼 준다.
-fn sizes(now: &[HwpUnit], lines: Range<u16>, size: HwpUnit, keep: bool) -> Result<Vec<(u16, HwpUnit)>, CommandError> {
-    let out = lines.clone().map(|at| (at, size)).collect();
+/// 줄들에 줄 크기. `whole`이면 `size`가 그 줄들을 합친 크기다. `keep`이면 다음 줄이 늘어난 만큼 준다.
+fn sizes(
+    now: &[HwpUnit],
+    lines: Range<u16>,
+    (size, whole): (HwpUnit, bool),
+    keep: bool,
+) -> Result<Vec<(u16, HwpUnit)>, CommandError> {
+    let chosen = &now[usize::from(lines.start)..usize::from(lines.end)];
+    let sum: i64 = chosen.iter().map(|own| i64::from(own.0)).sum();
+    // 앞에서부터 쌓은 자리를 나눠, 어림이 쌓이지 않고 합이 꼭 맞는다.
+    let edge = |count: usize| {
+        let before: i64 = chosen[..count].iter().map(|own| i64::from(own.0)).sum();
+        (before * i64::from(size.0) / sum.max(1)) as i32
+    };
+    let each = |index: usize| match whole {
+        true => HwpUnit(edge(index + 1) - edge(index)),
+        false => size,
+    };
+    let out = lines.clone().enumerate().map(|(index, at)| (at, each(index))).collect();
     balanced(now, lines, out, keep)
 }
 

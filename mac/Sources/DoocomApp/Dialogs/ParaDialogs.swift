@@ -77,7 +77,8 @@ extension Dialogs {
         title: "문단 테두리·배경", width: 460,
         tabs: [.init("", .paraFormat, [
             .init("테두리", [[.custom { scope in
-                BorderEditor(scope, [.left, .right, .top, .bottom], fill: "set.border.fill", line: { scope["set.border.\($0.rawValue)"] }, draw: { scope.set("set.border.\($0.rawValue)", $1) })
+                BorderEditor(scope, [.left, .right, .top, .bottom], fill: "set.border.fill", line: { scope["set.border.\($0.rawValue)"] }, draw: { scope.set("set.border.\($0.rawValue)", $1) },
+                             isDrawn: { scope.properties.details?["drawn"]?.array?.contains(.string($0.rawValue)) == true })
             }]]),
             .init("배경", [[.color("set.border.fill", "면 색", allowsNone: true)]]),
             .init("테두리와 글 사이", sides("set.border_padding") + [[.check("set.border_connect", "같은 테두리의 문단끼리 이어서 두르기"), .check("set.border_ignore_margin", "문단 여백 무시")]]),
