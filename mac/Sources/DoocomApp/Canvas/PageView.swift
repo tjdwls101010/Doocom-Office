@@ -103,7 +103,7 @@ public final class PageView: NSView {
     private func updateInsertionPoint() {
         insertionPoint.frame = viewRect(session.caret).insetBy(dx: -1, dy: 0)
         let focused = window?.firstResponder === self && window?.isKeyWindow == true
-        insertionPoint.displayMode = focused && session.selectionAreas.isEmpty && handles.selected == nil ? .automatic : .hidden
+        insertionPoint.displayMode = focused && !session.hasSelection && handles.selected == nil ? .automatic : .hidden
     }
 
     /// 쪽 위의 네모가 이 화면의 어디인가
@@ -128,8 +128,6 @@ public final class PageView: NSView {
 
     public override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let selection = session.selectionAreas
-        let composing = session.composingAreas
         for (index, frame) in pageFrames.enumerated() where frame.insetBy(dx: -12, dy: -12).intersects(dirtyRect) {
             context.saveGState()
             context.setShadow(offset: CGSize(width: 0, height: -1), blur: 6, color: NSColor.black.withAlphaComponent(0.22).cgColor)
@@ -142,14 +140,14 @@ public final class PageView: NSView {
             context.clip(to: frame)
             // 종이가 늘 희므로 선택 색도 화면의 밝기를 따르지 않는다.
             Self.selectionColor(isActive: window?.firstResponder === self).setFill()
-            for area in selection where area.page == index { context.fill(viewRect(area)) }
+            for area in session.selectionAreas(on: index) { context.fill(viewRect(area)) }
             context.translateBy(x: frame.minX, y: frame.minY)
             context.scaleBy(x: zoom, y: zoom)
             session.draw(page: index, in: context)
             context.restoreGState()
 
             context.setFillColor(NSColor.black.cgColor)
-            for area in composing where area.page == index {
+            for area in session.composingAreas(on: index) {
                 let r = viewRect(area)
                 context.fill(CGRect(x: r.minX, y: r.maxY, width: r.width, height: 1.5))
             }
@@ -286,7 +284,7 @@ public final class PageView: NSView {
         finishComposing()
         let point = convert(event.locationInWindow, from: nil)
         let target = pagePoint(point)
-        if session.selectObject(onPage: target.page, at: target.point) { refresh(scrollToCaret: false) } else if !session.selectionAreas.contains(where: { viewRect($0).contains(point) }) {
+        if session.selectObject(onPage: target.page, at: target.point) { refresh(scrollToCaret: false) } else if !session.selectionAreas(on: target.page).contains(where: { viewRect($0).contains(point) }) {
             session.move(toPage: target.page, point: target.point, extending: false)
             refresh(scrollToCaret: false)
         }

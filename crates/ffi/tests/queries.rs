@@ -131,7 +131,7 @@ fn 범위를_덮는_네모는_고른_네모와_같다() {
     let mut opened = Opened::new();
     opened.select("s1/p3@0", "s1/p3@2");
     let mut place = DoocomPlace::default();
-    let count = unsafe { doocom_selection_rects(opened.session(), false, &raw mut place, 1) };
+    let count = unsafe { doocom_selection_rects(opened.session(), false, 0, usize::MAX, &raw mut place, 1) };
     let areas = opened.ask("areas", &json!({ "from": "s1/p3@0", "to": "s1/p3@2" }));
     assert_eq!((count, areas.as_array().unwrap().len()), (1, 1));
     assert_eq!(areas[0]["x"], place.rect.x);
@@ -213,11 +213,15 @@ fn 칸을_고르면_칸의_네모를_준다() {
     assert!(doocom_move_cells(opened.session(), DoocomMotion::Right, true));
     let table = CString::new(around["table"].as_str().unwrap()).unwrap();
     let mut places = [DoocomPlace::default(); 8];
-    let mut areas =
-        |opened: &mut Opened| unsafe { doocom_selection_rects(opened.session(), false, places.as_mut_ptr(), 8) };
+    let mut areas = |opened: &mut Opened| unsafe {
+        doocom_selection_rects(opened.session(), false, 0, usize::MAX, places.as_mut_ptr(), 8)
+    };
     assert_eq!(areas(&mut opened), 2);
     assert!(unsafe { doocom_select_cells(opened.session(), table.as_ptr(), c"r1c1:r2c2".as_ptr()) }.is_null());
     assert_eq!(areas(&mut opened), 4);
+    assert!(doocom_has_selection(opened.session()));
+    let elsewhere = unsafe { doocom_selection_rects(opened.session(), false, 1, usize::MAX, std::ptr::null_mut(), 0) };
+    assert_eq!(elsewhere, 0, "표는 첫 쪽에만 있다");
     // 90mm를 셋으로 나눈 30mm는 85.04pt다.
     assert!((places[0].rect.width - 85.04).abs() < 0.02, "{}", places[0].rect.width);
     assert!(taken(unsafe { doocom_select_cells(opened.session(), table.as_ptr(), c"r9c9".as_ptr()) }).len() > 5);

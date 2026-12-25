@@ -189,8 +189,13 @@ impl Pages {
 
     /// 범위를 덮는 네모들. 줄마다 하나다. 글이 없는 줄도 문단이 이어지면 좁은 네모로 보여 준다.
     pub fn areas(&self, range: &Range<Position>) -> Vec<Area> {
+        self.areas_on(range, 0..self.pages.len())
+    }
+
+    /// `pages`에 있는 것만 구한다. 긴 문서를 모두 골랐을 때 보이는 쪽만 그릴 수 있게 한다.
+    pub fn areas_on(&self, range: &Range<Position>, pages: Range<usize>) -> Vec<Area> {
         let mut out = vec![];
-        for (page, content) in self.pages.iter().enumerate() {
+        for (page, content) in self.pages.iter().enumerate().take(pages.end).skip(pages.start) {
             for line in &content.lines {
                 let at = |offset| Position {
                     path: line.path.clone(),

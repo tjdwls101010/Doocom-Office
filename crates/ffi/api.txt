@@ -12,6 +12,7 @@ fn doocom_draw_page
 fn doocom_export_pdf
 fn doocom_export_text
 fn doocom_find_next
+fn doocom_has_selection
 fn doocom_move
 fn doocom_move_cells
 fn doocom_move_to_point

@@ -335,6 +335,22 @@ fn 선택한_범위는_줄마다_네모_하나로_덮는다() {
     assert!(pages.areas(&(at(1, 1)..at(1, 1))).is_empty());
 }
 
+#[test]
+fn 네모는_부탁한_쪽의_것만_준다() {
+    let mut sample = Sample::new();
+    for _ in 0..40 {
+        sample = sample.paragraph("가나다");
+    }
+    let pages = sample.layout();
+    let (count, whole) = (pages.iter().len(), at(0, 1)..at(39, 2));
+    assert!(count > 2, "{count}");
+    let each: Vec<_> = (0..count).map(|page| pages.areas_on(&whole, page..page + 1)).collect();
+    for (page, own) in each.iter().enumerate() {
+        assert!(!own.is_empty() && own.iter().all(|area| area.page == page));
+    }
+    assert_eq!(each.concat(), pages.areas(&whole));
+}
+
 /// 저장할 줄 정보로 다시 열었을 때의 쪽 나눔. 저장하고 다시 연 것과 같다.
 fn reopened(document: &Document, pages: &Pages) -> Vec<Vec<(usize, usize, i32)>> {
     let mut document = document.clone();

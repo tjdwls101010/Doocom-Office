@@ -423,13 +423,20 @@ void doocom_draw_page(struct DoocomSession *_Nonnull session,
 struct DoocomPlace doocom_caret(struct DoocomSession *_Nonnull session);
 
 /**
- * 고른 글이나 칸(`composing`이면 조합 중인 글자)을 덮는 네모들을 `out`에 `capacity`개까지 쓰고, 모두 몇 개인지 준다.
+ * 고른 글이나 칸이 있는가. 고른 개체는 세지 않는다.
+ */
+bool doocom_has_selection(const struct DoocomSession *_Nonnull session);
+
+/**
+ * `first_page`부터 `page_count`쪽에서, 고른 글이나 칸(`composing`이면 조합 중인 글자)을 덮는 네모들을 `out`에 `capacity`개까지 쓰고, 모두 몇 개인지 준다.
  *
  * # Safety
  * `out`은 `capacity`개를 쓸 수 있는 자리여야 한다. `capacity`가 0이면 null이어도 된다.
  */
 uintptr_t doocom_selection_rects(struct DoocomSession *_Nonnull session,
                                  bool composing,
+                                 uintptr_t first_page,
+                                 uintptr_t page_count,
                                  struct DoocomPlace *_Nullable out,
                                  uintptr_t capacity);
 

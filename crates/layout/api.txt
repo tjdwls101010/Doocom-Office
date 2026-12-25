@@ -14,6 +14,7 @@ fn Page::setup
 fn Page::top_of
 fn PageLine::wraps
 fn Pages::areas
+fn Pages::areas_on
 fn Pages::caret
 fn Pages::hit
 fn Pages::iter

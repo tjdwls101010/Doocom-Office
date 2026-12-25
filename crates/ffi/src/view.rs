@@ -4,7 +4,7 @@ use crate::{
 };
 use doocom_engine::{CellRange, ObjectAddress, Selected, Session};
 use objc2_core_graphics::CGContext;
-use std::ffi::c_char;
+use std::{ffi::c_char, ops::Range};
 
 /// HWPUNIT에서 포인트로
 const POINTS: f64 = 0.01;
@@ -91,7 +91,14 @@ pub extern "C" fn doocom_caret(session: &mut DoocomSession) -> DoocomPlace {
     })
 }
 
-/// 고른 글이나 칸(`composing`이면 조합 중인 글자)을 덮는 네모들을 `out`에 `capacity`개까지 쓰고, 모두 몇 개인지 준다.
+/// 고른 글이나 칸이 있는가. 고른 개체는 세지 않는다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_has_selection(session: &DoocomSession) -> bool {
+    let session = &session.session;
+    matches!(session.selected(), Selected::Cells { .. }) || session.selection().is_some()
+}
+
+/// `first_page`부터 `page_count`쪽에서, 고른 글이나 칸(`composing`이면 조합 중인 글자)을 덮는 네모들을 `out`에 `capacity`개까지 쓰고, 모두 몇 개인지 준다.
 ///
 /// # Safety
 /// `out`은 `capacity`개를 쓸 수 있는 자리여야 한다. `capacity`가 0이면 null이어도 된다.
@@ -99,13 +106,16 @@ pub extern "C" fn doocom_caret(session: &mut DoocomSession) -> DoocomPlace {
 pub unsafe extern "C" fn doocom_selection_rects(
     session: &mut DoocomSession,
     composing: bool,
+    first_page: usize,
+    page_count: usize,
     out: *mut DoocomPlace,
     capacity: usize,
 ) -> usize {
     let places = guard(vec![], || {
         let session = &mut session.session;
+        let pages = first_page..first_page.saturating_add(page_count);
         if let (false, Selected::Cells { table, cells, .. }) = (composing, session.selected()) {
-            return cell_areas(session, &table, cells);
+            return cell_areas(session, &table, cells, pages);
         }
         let range = if composing {
             let length = session.composing().map_or(0, |text| text.encode_utf16().count());
@@ -116,7 +126,9 @@ pub unsafe extern "C" fn doocom_selection_rects(
         } else {
             session.selection()
         };
-        let areas = range.map(|range| session.pages().areas(&range)).unwrap_or_default();
+        let areas = range
+            .map(|range| session.pages().areas_on(&range, pages))
+            .unwrap_or_default();
         let place = |area: &doocom_layout::Area| DoocomPlace {
             page: area.page,
             rect: DoocomRect {
@@ -136,12 +148,12 @@ pub unsafe extern "C" fn doocom_selection_rects(
 }
 
 /// 고른 칸들의 네모. 쪽에서 나뉜 표면 쪽마다의 조각이다.
-fn cell_areas(session: &mut Session, table: &ObjectAddress, cells: CellRange) -> Vec<DoocomPlace> {
+fn cell_areas(session: &mut Session, table: &ObjectAddress, cells: CellRange, pages: Range<usize>) -> Vec<DoocomPlace> {
     let Ok(owner) = table.resolve(session.document()) else {
         return vec![];
     };
     let mut out = vec![];
-    for (page, own) in session.pages().iter().enumerate() {
+    for (page, own) in session.pages().iter().enumerate().take(pages.end).skip(pages.start) {
         for object in own.objects().iter().filter(|own| own.owner == owner) {
             let Some(table) = object.control.table.as_deref() else {
                 continue;
