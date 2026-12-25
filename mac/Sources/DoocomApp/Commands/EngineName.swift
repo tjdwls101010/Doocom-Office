@@ -2,7 +2,7 @@ import DoocomKit
 
 /// 화면이 부르는 엔진 명령. 이름과 인자의 정본은 엔진의 등록소(`doocom commands`)다.
 enum EngineName: String, CaseIterable, Sendable {
-    case textInsert = "text.insert", textPaste = "text.paste", textReplace = "text.replace"
+    case textInsert = "text.insert", textDelete = "text.delete", textPaste = "text.paste", textReplace = "text.replace"
     case charFormat = "char.format", charAdjust = "char.adjust"
     case paraFormat = "para.format", paraAdjust = "para.adjust", paraTighten = "para.tighten"
     case styleApply = "style.apply", styleCreate = "style.create", styleEdit = "style.edit", styleDelete = "style.delete"
@@ -24,7 +24,7 @@ enum EngineName: String, CaseIterable, Sendable {
 
     /// 화면이 다른 길로 하는 일이라 부르지 않는 명령과, 그 길
     static let elsewhere: [String: String] = [
-        "text.delete": "지우기 키가 전용 함수로 지운다", "cell.clear": "셀 블록에서 지우기 키가 비운다", "format.copy": "모양 복사는 다른 문서로도 옮기려고 값을 집어 `char.format`과 `para.format`으로 입힌다",
+        "cell.clear": "셀 블록에서 지우기 키가 비운다", "format.copy": "모양 복사는 다른 문서로도 옮기려고 값을 집어 `char.format`과 `para.format`으로 입힌다",
     ]
 
     /// 명령이 어디에 하는 일인가. 인자의 이름은 엔진이 정했다.
@@ -32,7 +32,7 @@ enum EngineName: String, CaseIterable, Sendable {
 
     private var target: Target {
         switch self {
-        case .charFormat, .charAdjust, .paraFormat, .paraAdjust, .paraTighten, .styleApply, .listBullet, .listNumber, .listOutline, .listRemove, .listLevel, .textPaste, .tableFromText, .fieldHyperlink: .range
+        case .charFormat, .charAdjust, .paraFormat, .paraAdjust, .paraTighten, .styleApply, .listBullet, .listNumber, .listOutline, .listRemove, .listLevel, .textDelete, .textPaste, .tableFromText, .fieldHyperlink: .range
         case .textInsert, .tableCreate, .pictureInsert, .shapeInsert, .noteInsert, .pageSetup, .pageBreak, .pageHeader, .pageFooter, .pageNumber, .pageHide, .numberRestart,
             .sectionSplit, .sectionFormat, .columnFormat, .columnBreak, .noteFormat, .fieldClickHere, .fieldBookmark: .caret
         case .tableFormat, .tableResize, .tableInsertRows, .tableInsertColumns, .tableDeleteRows, .tableDeleteColumns, .tableResizeRows, .tableResizeColumns, .tableMoveBorder, .tableToText: .table

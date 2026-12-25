@@ -57,7 +57,7 @@ enum ClipboardBridge {
         }
     }
 
-    fileprivate static let native = NSPasteboard.PasteboardType("\(Brand.current.bundleId).fragment")
+    static let native = NSPasteboard.PasteboardType("\(Brand.current.bundleId).fragment")
 
     static func write(_ content: ClipboardContent, to board: ClipboardBoard) {
         board.clear()

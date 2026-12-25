@@ -65,6 +65,12 @@ public final class PageView: NSView {
     private var dragUnit: (clicks: Int, from: String, to: String)?
     let spelling = SpellingMarks()
     let marks = MarksOverlay()
+    /// 여기서 끌고 있는 글의 두 끝
+    var draggedText: (from: String, to: String)?
+    /// 고른 글을 누른 채다. 조금 움직이면 끌기 시작한다.
+    private var textPress: CGPoint?
+    /// 끌어온 것을 놓으면 들어갈 자리
+    var dropPlace: TextGap? { didSet { if dropPlace != oldValue { setNeedsDisplay(visibleRect) } } }
     /// 복사하고 붙이는 곳. 시험은 사용자의 클립보드 대신 다른 것을 준다.
     var board: ClipboardBoard = NSPasteboard.general
     /// 마지막에 붙인 것
@@ -90,6 +96,7 @@ public final class PageView: NSView {
         insertionPoint.color = Palette.accent
         addSubview(insertionPoint)
         autoresizingMask = [.width]
+        registerForDraggedTypes(Self.droppable)
         layoutPages()
         updateInsertionPoint()
     }
@@ -274,6 +281,7 @@ public final class PageView: NSView {
         spelling.draw(in: self, dirtyRect)
         handles.draw(in: self)
         drawRuling()
+        drawDropPlace()
         if let hint, let hovered { CanvasHandles.drawReading(hint, beside: hovered.at, in: self, isQuiet: true) }
     }
 
@@ -395,7 +403,7 @@ public final class PageView: NSView {
         window?.makeFirstResponder(self)
         finishComposing()
         delegate?.pageViewStopsKeys(self)
-        (isExtending, ignoresDrag, marginDrag) = (false, false, nil)
+        (isExtending, ignoresDrag, marginDrag, textPress) = (false, false, nil, nil)
         hovered = nil
         if event.clickCount == 1 { beforeClick = session.place }
         let point = convert(event.locationInWindow, from: nil)
@@ -409,6 +417,10 @@ public final class PageView: NSView {
         let (press, page, rect) = Press.at(point, extending: event.modifierFlags.contains(.shift), in: self)
         if handles.begin(press, page: page, rect: rect, at: point, in: self) { return }
         if press == .margin { return selectFromMargin(event.clickCount, target) }
+        if isOnSelectedText(target, event) {
+            textPress = point
+            return
+        }
         click(event)
         // 고른 채로 바로 끌면 옮긴다.
         guard session.context?.isObjectPicked == true else { return }
@@ -444,6 +456,13 @@ public final class PageView: NSView {
     public override func mouseDragged(with event: NSEvent) {
         if ignoresDrag { return }
         let point = convert(event.locationInWindow, from: nil)
+        if let start = textPress {
+            guard hypot(point.x - start.x, point.y - start.y) > 4 else { return }
+            textPress = nil
+            // 끌기를 시스템이 이어받으면 놓았다는 사건은 오지 않는다.
+            ignoresDrag = true
+            return dragText(with: event, from: start)
+        }
         if handles.isDragging {
             handles.drag(to: point, isProportional: !event.modifierFlags.contains(.shift), in: self)
             handles.draggingCursor?.set()
@@ -474,6 +493,11 @@ public final class PageView: NSView {
     public override func mouseUp(with event: NSEvent) {
         stopHolding()
         (ignoresDrag, marginDrag) = (false, nil)
+        // 고른 글을 끌지 않고 놓았다. 거기에 커서를 두려던 것이다.
+        if textPress != nil {
+            textPress = nil
+            return click(event)
+        }
         // 잡은 손이나 금지 표시가 남지 않게 지금 자리의 커서로 돌린다.
         let wasDragging = handles.isDragging
         defer { if wasDragging { point(at: convert(event.locationInWindow, from: nil), event.modifierFlags) } }

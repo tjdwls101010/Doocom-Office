@@ -113,6 +113,12 @@ extension EngineSession {
     /// 화면에만 보일 조판 부호와 투명 선의 자리
     public func marks(onPage page: Int) -> PageMarks? { ask("marks", ["page": .number(Double(page))]) }
 
+    /// 이 점에서 가장 가까운 글자 사이. 커서는 그대로다.
+    public func gap(onPage page: Int, at point: CGPoint) -> TextGap? { ask("gap", ["page": .number(Double(page)), "x": .number(point.x), "y": .number(point.y)]) }
+
+    /// `at`이 범위의 바깥인가. 두 끝은 안이다.
+    public func isOutside(_ at: String, from: String, to: String) -> Bool { ask("outside", ["at": .string(at), "from": .string(from), "to": .string(to)]) ?? false }
+
     /// 이 점 바로 아래의 글자와 링크. 커서를 옮기지 않는다. 글자도 링크가 걸린 개체도 없으면 `nil`이다.
     public func under(onPage page: Int, at point: CGPoint) -> Under? { ask("under", ["page": .number(Double(page)), "x": .number(point.x), "y": .number(point.y)]) }
 
