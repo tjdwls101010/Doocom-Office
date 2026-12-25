@@ -10,17 +10,19 @@ public final class IconPicker: NSView {
         public init(_ value: String, _ title: String, _ icon: Icon) { (self.value, self.title, self.icon) = (value, title, icon) }
     }
 
+    private static let gap: CGFloat = 2
     private let options: [Option]
     private let change: @MainActor (String) -> Void
     private var buttons: [ToolButton] = []
     public private(set) var value: String?
     public var isEnabled = true { didSet { buttons.forEach { $0.isEnabled = isEnabled } } }
 
-    public init(_ name: String, _ options: [Option], change: @escaping @MainActor (String) -> Void) {
+    /// `named`면 그림 옆에 이름도 적는다. 정렬처럼 누구나 아는 그림이 아니면 그렇게 한다.
+    public init(_ name: String, _ options: [Option], named: Bool = false, change: @escaping @MainActor (String) -> Void) {
         (self.options, self.change) = (options, change)
         super.init(frame: .zero)
         for option in options {
-            let button = ToolButton(option.title, icon: option.icon, isToggle: true) { [weak self] _ in self?.choose(option.value) }
+            let button = ToolButton(option.title, icon: option.icon, look: named ? .named : .icon, isToggle: true) { [weak self] _ in self?.choose(option.value) }
             button.takesFocus = true
             button.toolTip = option.title
             button.setAccessibilityRole(.radioButton)
@@ -38,12 +40,16 @@ public final class IconPicker: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
-    public override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(options.count) * 28 - 2, height: Height.control) }
+    public override var intrinsicContentSize: NSSize { NSSize(width: buttons.reduce(-Self.gap) { $0 + $1.intrinsicContentSize.width + Self.gap }, height: Height.control) }
     public override var isFlipped: Bool { true }
 
     public override func layout() {
         super.layout()
-        for (index, button) in buttons.enumerated() { button.frame = CGRect(x: CGFloat(index) * 28, y: 0, width: 26, height: Height.control) }
+        var x: CGFloat = 0
+        for button in buttons {
+            button.frame = CGRect(x: x, y: 0, width: button.intrinsicContentSize.width, height: Height.control)
+            x = button.frame.maxX + Self.gap
+        }
     }
 
     public func show(_ value: String?) {

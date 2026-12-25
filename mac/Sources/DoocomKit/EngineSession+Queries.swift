@@ -43,6 +43,9 @@ extension EngineSession {
         return Properties(answer["params"] ?? [:], mixed: Set(answer["mixed"]?.array?.compactMap(\.string) ?? []), details: answer["details"])
     }
 
+    /// 문서의 글꼴 `name`으로 적힌 글을 이 Mac에서 그리는 글꼴. 그릴 것이 없으면 `nil`이다.
+    public func drawnFont(_ name: String, for text: String, bold: Bool) -> DrawnFont? { ask("drawn_font", ["name": .string(name), "text": .string(text), "bold": .bool(bold)]) }
+
     /// 각주(`footnote`)와 미주(`endnote`)의 `note.format` 인자
     public func noteProperties(_ kind: String) throws -> Properties { Properties(try ask("notes")[kind] ?? [:]) }
 

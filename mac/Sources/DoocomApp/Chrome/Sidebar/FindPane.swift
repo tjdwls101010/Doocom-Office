@@ -114,11 +114,14 @@ final class MatchList: SidebarList {
     override func rowHeight(_ index: Int) -> CGFloat { 50 }
     override func pick(_ index: Int) { onPick(index) }
 
+    /// 엔진은 찾은 곳의 앞뒤를 스무 글자까지 준다. 다 찼으면 뒤가 더 있는 것으로 본다.
+    private static let around = 20
+
     override func cell(_ index: Int) -> NSView {
         let match = matches[index]
-        let text = NSMutableAttributedString(string: String(match.before.suffix(12)), attributes: [.font: Typeface.body, .foregroundColor: Palette.secondaryText])
+        let text = NSMutableAttributedString(string: (match.before.count > 12 ? "…" : "") + match.before.suffix(12), attributes: [.font: Typeface.body, .foregroundColor: Palette.secondaryText])
         text.append(NSAttributedString(string: match.text, attributes: [.font: Typeface.strong, .foregroundColor: Palette.text]))
-        text.append(NSAttributedString(string: String(match.after.prefix(40)), attributes: [.font: Typeface.body, .foregroundColor: Palette.secondaryText]))
+        text.append(NSAttributedString(string: match.after + (match.after.count >= Self.around ? "…" : ""), attributes: [.font: Typeface.body, .foregroundColor: Palette.secondaryText]))
         let line = Label("", Typeface.body, wraps: true)
         line.attributedStringValue = text
         line.maximumNumberOfLines = 2

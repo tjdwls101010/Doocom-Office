@@ -361,3 +361,19 @@ fn 고칠_수_있는_문서인지_말한다() {
     let state: Value = serde_json::from_str(&taken(doocom_state(own.session()))).unwrap();
     assert_eq!(state["editable"], true);
 }
+
+#[test]
+fn 글자를_그릴_글꼴의_이름을_말한다() {
+    let mut own = Opened::new();
+    let mut name =
+        |font: &str, text: &str| own.ask("drawn_font", &json!({ "name": font, "text": text }))["name"].clone();
+    // 두 글꼴은 macOS에 늘 있고, 없는 명조와 고딕은 저마다 이것으로 그린다(`doocom-fonts`의 시험).
+    assert_eq!(name("없는 명조", "가"), "AppleMyungjo");
+    assert!(
+        name("없는 고딕", "가")
+            .as_str()
+            .unwrap()
+            .starts_with("AppleSDGothicNeo")
+    );
+    assert_eq!(name("Helvetica", "A"), "Helvetica");
+}

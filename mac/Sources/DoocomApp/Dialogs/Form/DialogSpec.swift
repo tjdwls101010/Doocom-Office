@@ -32,6 +32,8 @@ struct DialogSpec {
     let tabs: [Tab]
     var preview: Preview?
     var confirm = "설정"
+    /// 이미 한 일이 남는 대화상자는 "닫기"라고 한다.
+    var cancel = "취소"
     var extras: [Extra] = []
     /// 확인을 눌렀을 때 부를 명령들. 적지 않으면 손댄 값을 저마다의 명령으로 보낸다. 되돌리기 한 번으로 묶인다.
     var steps: (@MainActor (FormModel) throws -> [EngineCall.Step])?
@@ -61,7 +63,7 @@ struct Field {
         /// 0이면 `"none"`인 수
         case optionalNumber(ClosedRange<Double>)
         case choice([(value: JSONValue, title: String)])
-        case icons([(value: JSONValue, title: String, icon: Icon)])
+        case icons([(value: JSONValue, title: String, icon: Icon)], named: Bool)
         case check
         /// 끄면 `"none"`, 켜면 `on`
         case presence(on: JSONValue)
@@ -110,7 +112,7 @@ struct Field {
     static func choice(_ path: String, _ label: String, _ options: [(String, String)], if enabled: Condition? = nil) -> Field {
         Field(path: path, label: label, kind: .choice(options.map { (.string($0.0), $0.1) }), enabled: enabled)
     }
-    static func icons(_ path: String, _ label: String, _ options: [(JSONValue, String, Icon)], if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .icons(options), enabled: enabled) }
+    static func icons(_ path: String, _ label: String, _ options: [(JSONValue, String, Icon)], named: Bool = false, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .icons(options, named: named), enabled: enabled) }
     static func check(_ path: String, _ label: String, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .check, enabled: enabled) }
     static func presence(_ path: String, _ label: String, on: JSONValue) -> Field { Field(path: path, label: label, kind: .presence(on: on)) }
     static func line(_ path: String, _ label: String, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .line, enabled: enabled) }

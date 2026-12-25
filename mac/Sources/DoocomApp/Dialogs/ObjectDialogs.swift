@@ -26,9 +26,8 @@ extension Dialogs {
             .init("본문과의 배치", [
                 [.check("set.as_character", "글자처럼 취급")],
                 [.icons("set.wrap", "글과의 관계", [
-                    ("square", "어울림", .symbol("text.justify")), ("top_and_bottom", "자리 차지", .symbol("rectangle.split.1x2")), ("in_front_of_text", "글 앞으로", .symbol("square.2.stack.3d.top.filled")),
-                    ("behind_text", "글 뒤로", .symbol("square.2.stack.3d.bottom.filled")),
-                ], if: floats)],
+                    ("square", "어울림", .wrapSquare), ("top_and_bottom", "자리 차지", .wrapTopBottom), ("in_front_of_text", "글 앞으로", .overText), ("behind_text", "글 뒤로", .behindText),
+                ], named: true, if: floats)],
             ]),
             .init("자리", [
                 [.choice("set.horizontal.from", "가로 기준", [("paper", "종이"), ("page", "쪽"), ("column", "단"), ("paragraph", "문단")], if: floats), .choice("set.horizontal.align", "정렬", alignments("왼쪽", "오른쪽"), if: floats)],
@@ -43,7 +42,8 @@ extension Dialogs {
 
     private static func alignments(_ start: String, _ end: String) -> [(String, String)] { [("start", start), ("center", "가운데"), ("end", end), ("inside", "안쪽"), ("outside", "바깥쪽")] }
 
-    static func object(_ state: DocumentState) -> DialogSpec {
+    /// 엔진이 답하지 않는 명령(수식과 차트의 크기, 선)의 탭은 두지 않는다.
+    static func object(_ state: DocumentState, answers: (EngineName) -> Bool) -> DialogSpec {
         let kind = state.context.object?.kind ?? ""
         let picture = DialogSpec.Tab("그림", .pictureFormat, [
             .init("자르기(원래 크기에서 잰 길이)", [
@@ -63,17 +63,17 @@ extension Dialogs {
             + (isBox ? [.init("글상자의 안 여백", sides("set.padding") + [[.choice("set.vertical_alignment", "세로 정렬", [("top", "위"), ("center", "가운데"), ("bottom", "아래")])]])] : []))
         let caption = DialogSpec.Tab("캡션", .objectCaption, [.init(nil, [
             [.custom(captionSide), .length("caption.gap", "개체와의 간격", .millimeter, 0...100, step: 0.5, if: { $0.isOn("caption") })],
-            [.text("text", "글", placeholder: "비워 두면 지금 글을 그대로 둡니다", if: { $0.isOn("caption") })], [.note("“그림 1” 같은 번호는 저절로 앞에 붙습니다.")],
+            [.text("text", "글", placeholder: "비워 두면 지금 글을 그대로 둡니다", if: { $0.isOn("caption") })], [.note("“\(kind == "equation" ? "수식" : "그림") 1” 같은 번호는 저절로 앞에 붙습니다.")],
         ])])
         return DialogSpec(
-            title: kind == "picture" ? "그림 속성" : isBox ? "글상자 속성" : "개체 속성", width: 460,
+            title: ["picture": "그림 속성", "text_box": "글상자 속성", "equation": "수식 속성"][kind] ?? "개체 속성", width: 460,
             tabs: [
                 .init("기본", .objectResize, [
                     .init("크기", [[.length("width", "너비", .millimeter, 0.1...2000), .length("height", "높이", .millimeter, 0.1...2000)], [Field.check("lock_ratio", "가로세로 비율 지키기").from(.local)]]),
-                    .init("돌리기", [[.number("degrees", "각도", .count, -360...360, step: 15).from(.objectTurn), .check("flip_horizontal", "좌우 대칭").from(.objectTurn), .check("flip_vertical", "상하 대칭").from(.objectTurn)]]),
+                    .init("돌리기", [[.number("degrees", "각도", .degree, -360...360, step: 15).from(.objectTurn), .check("flip_horizontal", "좌우 대칭").from(.objectTurn), .check("flip_vertical", "상하 대칭").from(.objectTurn)]]),
                 ]),
                 .init("배치", .objectFormat, placement), kind == "picture" ? picture : shape, caption,
-            ],
+            ].filter { $0.source.command.map(answers) ?? true },
             steps: { model in
                 var steps = model.steps.filter { $0.0 != .objectResize }
                 if var size = model.arguments(.engine(.objectResize)) {

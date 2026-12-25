@@ -21,7 +21,7 @@ enum Dialogs {
         case .insertLines: insertLines
         case .deleteLines: deleteLines
         case .insertPicture: insertPicture
-        case .object: object(state)
+        case .object: object(state, answers: { (try? session.properties(of: $0.rawValue)) != nil })
         case .pageSetup: pageSetup
         case .section: section
         case .columns: columns(state)

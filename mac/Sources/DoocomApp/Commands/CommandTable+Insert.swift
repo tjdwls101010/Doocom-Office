@@ -8,7 +8,7 @@ extension CommandTable {
         Command("insert.shape.ellipse", "타원", "Ellipse", ["원", "동그라미", "도형"], icon: .symbol("circle"), .at(.insert, 0, "도형"), .engine(shape("ellipse", 40, 25))),
         Command("insert.shape.line", "직선", "Line", ["선", "도형"], icon: .symbol("line.diagonal"), .at(.insert, 0, "도형"), .engine(shape("line", 40, 0))),
         Command("insert.shape.arc", "호", "Arc", ["곡선", "도형"], .at(.insert, 0, "도형"), .engine(shape("arc", 30, 30))),
-        Command("insert.character", "문자표…", "Special Characters", ["특수 문자", "기호", "문자 넣기"], icon: .symbol("command.square"), .at(.insert, 1), .dialog(.characters, engine: [.textInsert]), keys: [.hancom("⌃F10")]),
+        Command("insert.character", "문자표…", "Special Characters", ["특수 문자", "기호", "문자 넣기"], icon: .characters, .at(.insert, 1), .dialog(.characters, engine: [.textInsert]), keys: [.hancom("⌃F10")]),
         Command("insert.footnote", "각주", "Footnote", ["주석", "각주 달기"], icon: .footnote, .at(.insert, 2), .engine(EngineCall(.noteInsert, with: ["kind": "footnote"])), keys: [.hancom("⌃N N")]),
         Command("insert.endnote", "미주", "Endnote", ["주석", "미주 달기"], icon: .endnote, .at(.insert, 2), .engine(EngineCall(.noteInsert, with: ["kind": "endnote"])), keys: [.hancom("⌃N E")]),
         Command("insert.click-here", "누름틀…", "Click-Here Field", ["필드 입력", "양식 칸"], icon: .clickHere, .at(.insert, 3), .dialog(.clickHere, engine: [.fieldClickHere]), keys: [.hancom("⌃K E")], needs: [.writing]),
@@ -27,8 +27,8 @@ extension CommandTable {
         Command("object.forward", "앞으로", "Bring Forward", ["순서"], icon: .symbol("square.2.layers.3d.top.filled"), .at(.insert, 4, "개체"), .engine(order("forward")), needs: [.object]),
         Command("object.backward", "뒤로", "Send Backward", ["순서"], icon: .symbol("square.2.layers.3d.bottom.filled"), .at(.insert, 4, "개체"), .engine(order("backward")), needs: [.object]),
         Command("object.back", "맨 뒤로", "Send to Back", ["순서"], icon: .symbol("square.3.layers.3d.bottom.filled"), .at(.insert, 4, "개체"), .engine(order("back")), keys: [.hancom("⇧⇟", in: .object)], needs: [.object]),
-        Command("object.over-text", "글 앞으로", "In Front of Text", ["본문과의 배치"], icon: .symbol("square.2.stack.3d.top.filled"), .at(.insert, 4, "개체"), .engine(wrap("in_front_of_text")), keys: [.hancom("⇧↖", in: .object)], needs: [.object]),
-        Command("object.behind-text", "글 뒤로", "Behind Text", ["본문과의 배치"], icon: .symbol("square.2.stack.3d.bottom.filled"), .at(.insert, 4, "개체"), .engine(wrap("behind_text")), keys: [.hancom("⇧↘", in: .object)], needs: [.object]),
+        Command("object.over-text", "글 앞으로", "In Front of Text", ["본문과의 배치"], icon: .overText, .at(.insert, 4, "개체"), .engine(wrap("in_front_of_text")), keys: [.hancom("⇧↖", in: .object)], needs: [.object]),
+        Command("object.behind-text", "글 뒤로", "Behind Text", ["본문과의 배치"], icon: .behindText, .at(.insert, 4, "개체"), .engine(wrap("behind_text")), keys: [.hancom("⇧↘", in: .object)], needs: [.object]),
         Command("object.delete", "개체 지우기", "Delete Object", ["그림 지우기", "도형 삭제"], icon: .symbol("trash"), .at(.insert, 4, "개체"), .engine(EngineCall(.objectDelete)), needs: [.figure]),
     ]
 

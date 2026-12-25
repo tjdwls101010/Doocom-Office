@@ -7,7 +7,7 @@ extension CommandTable {
     private static let shapes: [Command] = [
         Command("char.shape", "글자 모양…", "Character Format", ["글꼴", "폰트", "서체"], icon: .symbol("textformat"), .at(.format, 0), .dialog(.charShape, engine: [.charFormat]), keys: [.hancom("⌥L")]),
         Command("para.shape", "문단 모양…", "Paragraph Format", ["들여쓰기", "여백", "정렬"], icon: .symbol("paragraphsign"), .at(.format, 0), .dialog(.paraShape, engine: [.paraFormat]), keys: [.hancom("⌥T")]),
-        Command("style.dialog", "스타일…", "Styles", ["모양 이름", "서식 스타일"], icon: .symbol("textformat.alt"), .at(.format, 0), .dialog(.styles, engine: [.styleApply, .styleCreate, .styleEdit, .styleDelete]), keys: [.hancom("F6")]),
+        Command("style.dialog", "스타일…", "Styles", ["모양 이름", "서식 스타일"], icon: .styles, .at(.format, 0), .dialog(.styles, engine: [.styleApply, .styleCreate, .styleEdit, .styleDelete]), keys: [.hancom("F6")]),
         Command("para.numbering", "글머리표 및 문단 번호…", "Bullets and Numbering", ["번호 매기기", "문단 번호 모양", "개요 번호 모양"], icon: .symbol("list.bullet.rectangle"), .at(.format, 0), .dialog(.numbering, engine: [.listBullet, .listNumber, .listOutline, .listRemove]), keys: [.hancom("⌃K N"), .hancom("⌃K O")]),
         Command("para.tabs", "탭 설정…", "Tabs", ["탭 종류", "채울 모양"], icon: .symbol("arrow.right.to.line"), .at(.format, 0), .dialog(.tabs, engine: [.paraFormat])),
         Command("para.border", "문단 테두리·배경…", "Paragraph Borders and Shading", ["테두리", "배경색"], icon: .symbol("square.dashed"), .at(.format, 0), .dialog(.paraBorder, engine: [.paraFormat])),
@@ -16,12 +16,12 @@ extension CommandTable {
     // MARK: 글자
 
     private static let character: [Command] = [
-        toggle("char.bold", "진하게", "Bold", ["볼드", "굵게", "두껍게"], "bold", on: true, off: false, "bold", [.mac("⌘B"), .hancom("⌥⇧B")]),
-        toggle("char.italic", "기울임", "Italic", ["이탤릭", "기울이기"], "italic", on: true, off: false, "italic", [.mac("⌘I"), .hancom("⌥⇧I"), .hancom("⌃I")]),
-        toggle("char.underline", "밑줄", "Underline", ["언더라인"], "underline", on: ["kind": "solid", "place": "below"], "underline", [.mac("⌘U"), .hancom("⌥⇧U"), .hancom("⌃U")]),
-        toggle("char.strike", "취소선", "Strikethrough", ["가운데 줄"], "strike", on: ["kind": "solid"], "strikethrough", [.mac("⇧⌘X")]),
-        toggle("char.outline", "외곽선", "Outline", ["테두리 글자"], "outline", on: "solid", "a.square", []),
-        toggle("char.shadow", "그림자", "Shadow", [], "shadow", on: ["x": 10, "y": 10], "shadow", []),
+        toggle("char.bold", "진하게", "Bold", ["볼드", "굵게", "두껍게"], "bold", on: true, off: false, .symbol("bold"), [.mac("⌘B"), .hancom("⌥⇧B")]),
+        toggle("char.italic", "기울임", "Italic", ["이탤릭", "기울이기"], "italic", on: true, off: false, .symbol("italic"), [.mac("⌘I"), .hancom("⌥⇧I"), .hancom("⌃I")]),
+        toggle("char.underline", "밑줄", "Underline", ["언더라인"], "underline", on: ["kind": "solid", "place": "below"], .symbol("underline"), [.mac("⌘U"), .hancom("⌥⇧U"), .hancom("⌃U")]),
+        toggle("char.strike", "취소선", "Strikethrough", ["가운데 줄"], "strike", on: ["kind": "solid"], .symbol("strikethrough"), [.mac("⇧⌘X")]),
+        toggle("char.outline", "외곽선", "Outline", ["테두리 글자"], "outline", on: "solid", .outlined, []),
+        toggle("char.shadow", "그림자", "Shadow", [], "shadow", on: ["x": 10, "y": 10], .shadowed, []),
         script("char.superscript", "위 첨자", "Superscript", ["지수"], "superscript", [.mac("⌃⌘="), .hancom("⌥⇧P")]),
         script("char.subscript", "아래 첨자", "Subscript", [], "subscript", [.mac("⌃⌘-"), .hancom("⌥⇧S")]),
         Command("char.plain", "보통 모양", "Plain Text", ["모양 지우기", "서식 지우기"], icon: .symbol("eraser"), .at(.format, 1, "글자"), .engine(EngineCall(.charFormat, with: ["set": [
@@ -83,9 +83,9 @@ extension CommandTable {
 
     /// 켜져 있으면 끄고, 꺼졌거나 섞였으면 켠다.
     private static func toggle(
-        _ id: CommandID, _ title: String, _ english: String, _ terms: [String], _ key: String, on: JSONValue, off: JSONValue = "none", _ symbol: String, _ keys: [DefaultShortcut]
+        _ id: CommandID, _ title: String, _ english: String, _ terms: [String], _ key: String, on: JSONValue, off: JSONValue = "none", _ icon: Icon, _ keys: [DefaultShortcut]
     ) -> Command {
-        Command(id, title, english, terms, icon: .symbol(symbol), .at(.format, 1, "글자"), .engine(EngineCall(.charFormat) { ["set": [key: $0.char.check(key) == .on ? off : on]] }), keys: keys, check: { $0.char.check(key) })
+        Command(id, title, english, terms, icon: icon, .at(.format, 1, "글자"), .engine(EngineCall(.charFormat) { ["set": [key: $0.char.check(key) == .on ? off : on]] }), keys: keys, check: { $0.char.check(key) })
     }
 
     private static func script(_ id: CommandID, _ title: String, _ english: String, _ terms: [String], _ value: String, _ keys: [DefaultShortcut]) -> Command {

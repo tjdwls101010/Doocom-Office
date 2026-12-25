@@ -25,7 +25,7 @@ final class DialogView: Surface {
         forms = spec.tabs.map { FormView($0, model: model, fonts: fonts, width: spec.width) }
         super.init(Palette.panel)
         confirm = PushButton(spec.confirm, isPrimary: true, key: "\r") { [weak self] in self?.onConfirm() }
-        cancel = PushButton("취소", key: "\u{1b}") { [weak self] in self?.onCancel() }
+        cancel = PushButton(spec.cancel, key: "\u{1b}") { [weak self] in self?.onCancel() }
         extras = spec.extras.enumerated().map { index, extra in PushButton(extra.title) { [weak self] in self?.onExtra(index) } }
 
         let head = Label(spec.title, Typeface.title)

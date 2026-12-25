@@ -25,8 +25,9 @@ public enum Palette {
     /// 글자색 셋은 `chrome` 위에서 대비 4.5 이상이다. 꺼진 것만 예외다.
     public static let text = pair(rgb(0.11, 0.12, 0.14), rgb(0.93, 0.935, 0.95))
     public static let secondaryText = pair(rgb(0.36, 0.38, 0.42), rgb(0.70, 0.715, 0.75))
-    public static let disabledText = pair(rgb(0.11, 0.12, 0.14, 0.32), rgb(0.93, 0.935, 0.95, 0.32))
-    public static let placeholder = pair(rgb(0.11, 0.12, 0.14, 0.46), rgb(0.93, 0.935, 0.95, 0.46))
+    /// 꺼진 글과 안내하는 글은 비치지 않는 색이다. `NSTextField`는 초점이 없을 때 글을 겹쳐 그려, 비치는 색이면 초점이 있을 때보다 진해진다.
+    public static let disabledText = pair(rgb(0.715, 0.718, 0.724), rgb(0.42, 0.425, 0.44))
+    public static let placeholder = pair(rgb(0.59, 0.595, 0.605), rgb(0.545, 0.55, 0.565))
     public static let danger = pair(rgb(0.78, 0.16, 0.14), rgb(1.0, 0.50, 0.46))
 
     private static func rgb(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> NSColor {

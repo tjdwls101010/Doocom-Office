@@ -18,7 +18,7 @@ extension Dialogs {
                     .init("수준", [[.number("level", "수준", .count, 1...10)]]),
                 ]),
             ],
-            extras: [.init(title: "번호 없애기") { _, owner in
+            extras: [.init(title: "글머리표·번호 없애기") { _, owner in
                 try owner.runThrowing(EngineCall(.listRemove))
                 return true
             }],

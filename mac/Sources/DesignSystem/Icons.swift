@@ -6,6 +6,9 @@ public enum Icon: Hashable, Sendable {
     case ratio, spacing, clickHere, outline, spacingNarrower, spacingWider, ratioNarrower, ratioWider
     case splitCell, mergeCell, equalWidths, equalHeights, rowAbove, rowBelow, columnLeft, columnRight, deleteRow, deleteColumn
     case footnote, endnote, headerFooter, pageNumber, columns, section
+    /// 개체와 본문의 관계: 어울림, 자리 차지, 글 앞으로, 글 뒤로
+    case wrapSquare, wrapTopBottom, overText, behindText
+    case styles, outlined, shadowed, characters, textToTable, tableToText
 
     /// `points`는 SF Symbols의 글자 크기다. 직접 그린 것은 같은 무게로 보이는 크기에 맞춘다.
     @MainActor
@@ -75,6 +78,18 @@ private struct Drawing {
         case .pageNumber: page(); lines([4.5, 7]); text("1", 7.1, 9.2, size: 4.8)
         case .columns: page(); for y in [4.2, 6.6, 9, 11.4] { stroke([(4.4, y), (7.2, y)]); stroke([(8.8, y), (11.6, y)]) }
         case .section: page(); lines([4]); dash(y: 8); lines([12])
+        // 제목, 소제목, 본문처럼 굵기가 다른 줄
+        case .styles: box(1.5, 1.8, 13, 3.6).fill(); box(1.5, 7.2, 9.5, 2.2).fill(); textLine(11.6); textLine(14.2)
+        case .outlined: letter("가", in: box(1, 1, 14, 13), stretch: 1, look: [.strokeWidth: 5])
+        case .shadowed: letter("가", in: box(2.6, 2.6, 13, 12), stretch: 1, look: [.foregroundColor: NSColor.black.withAlphaComponent(0.35)]); letter("가", in: box(0.4, 0.4, 13, 12), stretch: 1)
+        case .characters: frame(); letter("※", in: box(3.5, 3.5, 9, 8.5), stretch: 1)
+        case .textToTable: for y in [4.0, 8, 12] { stroke([(0.8, y), (4.6, y)]) }; grid(7, 3.4)
+        case .tableToText: grid(1, 3.4); for y in [4.0, 8, 12] { stroke([(11.4, y), (15.2, y)]) }
+        // 글줄과 네모의 관계로 보인다. 앞뒤 순서의 겹친 판과 헷갈리지 않는다.
+        case .wrapSquare: textLine(2); rect(1.5, 5, 6, 6); stroke([(10, 6), (14.5, 6)]); stroke([(10, 10), (14.5, 10)]); textLine(14)
+        case .wrapTopBottom: textLine(2); rect(4.5, 5, 7, 6); textLine(14)
+        case .overText: [2, 6, 10, 14].forEach(textLine); NSBezierPath(roundedRect: box(3, 3.4, 10, 9.2), xRadius: 1, yRadius: 1).fill()
+        case .behindText: rect(3, 3.4, 10, 9.2); [2, 6, 10, 14].forEach(textLine)
         }
     }
 
@@ -103,9 +118,12 @@ private struct Drawing {
         path.stroke()
     }
 
+    /// 가로 8, 세로 9의 작은 표
+    private func grid(_ x: CGFloat, _ y: CGFloat) { rect(x, y, 8, 9.2); stroke([(x, y + 4.6), (x + 8, y + 4.6)]); stroke([(x + 4, y), (x + 4, y + 9.2)]) }
     private func frame() { rect(1.5, 2, 13, 12) }
     private func page() { rect(3, 1.2, 10, 13.6) }
     private func lines(_ rows: [CGFloat]) { for y in rows { stroke([(5, y), (11, y)]) } }
+    private func textLine(_ y: CGFloat) { stroke([(1.5, y), (14.5, y)]) }
     private func plus(_ x: CGFloat, _ y: CGFloat) { stroke([(x - 2, y), (x + 2, y)]); stroke([(x, y - 2), (x, y + 2)]) }
     private func dot(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat) { NSBezierPath(ovalIn: box(x - radius, y - radius, radius * 2, radius * 2)).fill() }
     private func dash(y: CGFloat) { for x in stride(from: 1.2, to: 14, by: 3.6) { stroke([(x, y), (x + 1.8, y)]) } }
@@ -126,10 +144,10 @@ private struct Drawing {
     }
 
     /// 글자를 네모에 맞춰 가로로 늘이거나 줄여 그린다.
-    private func letter(_ text: String, in rect: CGRect, stretch: CGFloat) {
+    private func letter(_ text: String, in rect: CGRect, stretch: CGFloat, look: [NSAttributedString.Key: Any] = [:]) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let font = NSFont.systemFont(ofSize: rect.height, weight: .medium)
-        let string = NSAttributedString(string: text, attributes: [.font: font])
+        let string = NSAttributedString(string: text, attributes: look.merging([.font: font]) { $1 })
         let size = string.size()
         context.saveGState()
         context.translateBy(x: rect.midX, y: rect.midY)

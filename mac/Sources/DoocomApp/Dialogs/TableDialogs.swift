@@ -116,9 +116,9 @@ extension Dialogs {
     )
 
     static let insertLines = DialogSpec(
-        title: "줄·칸 추가하기", width: 340,
+        title: "줄·칸 추가하기", width: 440,
         tabs: [.init("", .local, [.init(nil, [
-            [.icons("side", "어디에", [("above", "위에 줄", .rowAbove), ("below", "아래에 줄", .rowBelow), ("left", "왼쪽에 칸", .columnLeft), ("right", "오른쪽에 칸", .columnRight)])], [.number("count", "몇 개", .count, 1...250)],
+            [.icons("side", "어디에", [("above", "위에 줄", .rowAbove), ("below", "아래에 줄", .rowBelow), ("left", "왼쪽에 칸", .columnLeft), ("right", "오른쪽에 칸", .columnRight)], named: true)], [.number("count", "몇 개", .count, 1...250)],
         ])])],
         confirm: "추가",
         steps: { model in
@@ -130,7 +130,7 @@ extension Dialogs {
 
     static let deleteLines = DialogSpec(
         title: "줄·칸 지우기", width: 320,
-        tabs: [.init("", .local, [.init(nil, [[.icons("what", "지울 것", [("row", "고른 줄", .deleteRow), ("column", "고른 칸", .deleteColumn)])]])])],
+        tabs: [.init("", .local, [.init(nil, [[.icons("what", "지울 것", [("row", "고른 줄", .deleteRow), ("column", "고른 칸", .deleteColumn)], named: true)]])])],
         confirm: "지우기",
         steps: { model in model.scope(.local).string("what") == "row" ? [(.tableDeleteRows, TableLines.rows(model.state))] : [(.tableDeleteColumns, TableLines.columns(model.state))] },
         usual: [.local: ["what": "row"]]

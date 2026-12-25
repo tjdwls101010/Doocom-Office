@@ -33,6 +33,7 @@ final class FormModel {
     private static let places: Set<String> = ["from", "to", "at", "table", "cells", "object", "field", "kind"]
 
     let state: DocumentState
+    let fonts: FontCatalog
     /// 지금 보이는 탭
     var tab = 0
     private var forms: [FormSource: Form] = [:]
@@ -43,7 +44,7 @@ final class FormModel {
     private(set) var problem: String?
     var onProblem: (String?) -> Void = { _ in }
 
-    init(state: DocumentState) { self.state = state }
+    init(state: DocumentState, fonts: FontCatalog) { (self.state, self.fonts) = (state, fonts) }
 
     func scope(_ source: FormSource) -> FormScope { FormScope(model: self, source: source) }
 

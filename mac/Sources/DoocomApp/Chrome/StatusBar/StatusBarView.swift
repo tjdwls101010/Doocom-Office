@@ -50,6 +50,8 @@ final class StatusBarView: Surface {
         self.state = state
         slider.doubleValue = log(state.zoom)
         percent.setAccessibilityValue(zoomText)
+        // 막대의 값은 비율의 로그라 그대로 읽으면 뜻이 없다.
+        slider.setAccessibilityValueDescription(zoomText)
         setAccessibilityValue(shown.joined(separator: ", "))
         needsDisplay = true
     }
@@ -58,6 +60,7 @@ final class StatusBarView: Surface {
     func say(_ text: String?, isUrgent: Bool = false) {
         guard message?.text != text else { return }
         message = text.map { ($0, isUrgent) }
+        explainCut()
         if let text {
             NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
@@ -81,8 +84,13 @@ final class StatusBarView: Surface {
     /// 확대 도구의 왼쪽 끝
     private var zoomLeft: CGFloat { bounds.width - (slider.isHidden ? 104 : 204) }
 
+    private var room: CGFloat { zoomLeft - 28 }
+
+    /// 자리가 모자라 다 보이지 못하는 알림은 도움말로도 보인다.
+    private func explainCut() { toolTip = message.flatMap { width($0.text) > room ? $0.text : nil } }
+
     private var shown: [String] {
-        let room = zoomLeft - 28 - (message.map { width($0.text) + 24 } ?? 0)
+        let room = self.room - (message.map { width($0.text) + 24 } ?? 0)
         let groups = Item.allCases.map { Folding.Group(widths: [width(text($0)) + 20, 0], importance: -$0.rawValue) }
         return zip(Item.allCases, Folding.levels(groups, in: room)).filter { $1 == 0 }.map { text($0.0) }
     }
@@ -90,6 +98,7 @@ final class StatusBarView: Surface {
     override func layout() {
         super.layout()
         slider.isHidden = bounds.width < 620
+        explainCut()
         let y = (bounds.height - Height.control) / 2
         minus.frame = CGRect(x: zoomLeft - 2, y: y, width: 26, height: Height.control)
         slider.frame = CGRect(x: zoomLeft + 26, y: y + 4, width: 100, height: 16)
@@ -107,7 +116,12 @@ final class StatusBarView: Surface {
             x += width(text) + 20
         }
         for text in shown { put(text, Palette.secondaryText) }
-        if let message { put(message.text, message.isUrgent ? Palette.danger : Palette.accent) }
+        if let message {
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byTruncatingTail
+            let look: [NSAttributedString.Key: Any] = [.font: Typeface.digits, .foregroundColor: message.isUrgent ? Palette.danger : Palette.accent, .paragraphStyle: style]
+            (message.text as NSString).draw(in: CGRect(x: x, y: 6, width: max(0, zoomLeft - 12 - x), height: 16), withAttributes: look)
+        }
         let zoom = NSAttributedString(string: zoomText, attributes: [.font: Typeface.digits, .foregroundColor: Palette.secondaryText])
         zoom.draw(at: NSPoint(x: percent.frame.midX - zoom.size().width / 2, y: 6))
     }

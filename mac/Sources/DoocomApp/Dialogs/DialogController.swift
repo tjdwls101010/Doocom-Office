@@ -82,7 +82,7 @@ extension DocumentWindowController {
 
     /// 칸들이 쓰는 명령마다 지금 값을 물어 채운다. 하나로 답할 수 없는 곳이면 자리만 채운 빈 값에서 시작한다.
     private func model(for spec: DialogSpec, _ id: DialogID) -> FormModel {
-        let model = FormModel(state: state)
+        let model = FormModel(state: state, fonts: fonts)
         // 셀의 선은 명령의 인자가 아니라 덧붙은 답에 있어, 칸이 직접 가리키지 않는다.
         for source in spec.sources.union(id == .cellBorder ? [.engine(.cellBorder)] : []) {
             switch source {

@@ -91,6 +91,14 @@ public struct StyleInfo: Decodable, Equatable, Sendable {
     public let color: String
 }
 
+/// 글자를 그리는 글꼴
+public struct DrawnFont: Decodable, Equatable, Sendable {
+    /// PostScript 이름
+    public let name: String
+    /// 이미 굵은 글꼴이라 획을 덧그리지 않는다.
+    public let heavy: Bool
+}
+
 /// 찾은 곳 하나
 public struct Match: Decodable, Equatable, Sendable {
     public let from: String
