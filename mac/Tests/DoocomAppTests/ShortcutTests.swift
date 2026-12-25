@@ -28,6 +28,21 @@ struct ShortcutTests {
         #expect(command(&recognizer, key(0x0D, "ㅉ", [.option, .shift])) == .command("char.spacing.wider"))
     }
 
+    /// 설정은 "바꾸면 그쪽은 꺼집니다"라고 말한다. 그쪽도 사용자가 정해 둔 것이면 거기서 빼야 한다.
+    @Test("이미 다른 기능에 정해 둔 단축키를 옮기면 새 기능의 것이 된다")
+    func reassigning() throws {
+        let key = try #require(Shortcut("⌃⌥⌘9"))
+        for (first, second) in [("char.bold", "edit.find"), ("edit.find", "char.bold")] as [(CommandID, CommandID)] {
+            var own: [CommandID: [String]] = [:]
+            Keymap.assign(key, to: first, in: &own)
+            #expect(Keymap(overrides: own).command(for: key) == first)
+            Keymap.assign(key, to: second, in: &own)
+            let map = Keymap(overrides: own)
+            #expect(map.command(for: key) == second && map.shortcuts(of: second) == [key], "\(first) → \(second)")
+            #expect(!map.shortcuts(of: first).contains(key))
+        }
+    }
+
     @Test("두 단계 단축키는 첫 키를 기다렸다가 둘째 키에서 실행한다")
     func chords() {
         var recognizer = ShortcutRecognizer(keymap: Keymap())

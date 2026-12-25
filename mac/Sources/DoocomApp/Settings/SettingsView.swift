@@ -94,7 +94,7 @@ final class SettingsView: Surface {
 
     private func assign() {
         guard let shortcut = recorder.shortcut else { return NSSound.beep() }
-        change { $0[$1] = [shortcut.text] }
+        change { Keymap.assign(shortcut, to: $1, in: &$0) }
     }
 
     private func refresh() {
