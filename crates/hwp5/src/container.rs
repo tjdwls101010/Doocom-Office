@@ -3,6 +3,7 @@ use crate::{
     cipher::{self, Key, Unlocked, WrongKey},
     docinfo,
     record::{u16_at, u32_at},
+    sectors,
 };
 use cfb::{CompoundFile, Version};
 use doocom_model::{
@@ -134,6 +135,11 @@ impl Container {
         if !bytes.starts_with(&MAGIC) {
             return Err(ReadError::NotHwp5);
         }
+        let mended = match CompoundFile::open(Cursor::new(bytes)) {
+            Ok(_) => None,
+            Err(error) => Some(sectors::mended(bytes).ok_or_else(|| damaged(error))?),
+        };
+        let bytes = mended.as_deref().unwrap_or(bytes);
         let mut file = CompoundFile::open(Cursor::new(bytes)).map_err(damaged)?;
         if !file.is_stream(FILE_HEADER) {
             return Err(ReadError::NotHwp5);
