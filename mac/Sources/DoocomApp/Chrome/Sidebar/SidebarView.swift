@@ -62,7 +62,7 @@ final class SidebarView: Surface {
         pages = PagesPane(source: source, pictures: pictures)
         find = FindPane(source: source)
         self.source = source
-        super.init(Palette.chrome)
+        super.init(Palette.frame)
         fixed(width: Self.width)
         strip.translatesAutoresizingMaskIntoConstraints = false
         addSubview(strip)

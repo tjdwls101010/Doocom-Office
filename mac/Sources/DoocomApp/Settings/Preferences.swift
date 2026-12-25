@@ -1,3 +1,4 @@
+import DesignSystem
 import DoocomKit
 import Foundation
 
@@ -20,6 +21,7 @@ final class Preferences {
         // 0.1.1까지는 구성을 가리지 않고 하나로 적었다. 그때 쓰던 구성의 것으로 본다.
         if let old = store?.object(forKey: "inspector") as? Bool { view.inspector = old }
         if let own = store?.stringArray(forKey: "inspectors") { view.inspectors = Set(own.compactMap(ChromeLayout.init)) }
+        look = store?.string(forKey: "look").flatMap(Look.Style.init).map { Look.Choice($0, cover: (store?.object(forKey: "lookCover") as? Double).map { CGFloat($0) } ?? Look.usualCover) }
         spelling = flag("spelling", true)
         let saved = store?.dictionary(forKey: "shortcuts") as? [String: [String]] ?? [:]
         shortcuts = Dictionary(uniqueKeysWithValues: saved.map { (CommandID($0), $1) })
@@ -38,6 +40,15 @@ final class Preferences {
         didSet {
             guard view != oldValue else { return }
             save(["layout": view.layout.rawValue, "ribbonOpen": view.ribbonOpen, "sidebar": view.sidebar, "inspectors": view.inspectors.map(\.rawValue).sorted(), "ruler": view.ruler])
+        }
+    }
+
+    /// 창틀의 모습. 아직 고른 적이 없으면 비어 있고 솔리드로 보인다.
+    var look: Look.Choice? {
+        didSet {
+            guard let look, look != oldValue else { return }
+            save(["look": look.style.rawValue, "lookCover": Double(look.cover)])
+            tell(Self.changed)
         }
     }
 

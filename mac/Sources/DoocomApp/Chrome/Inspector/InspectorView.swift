@@ -16,7 +16,7 @@ final class InspectorView: Surface {
     init(host: CommandHost) {
         self.host = host
         controls = ControlSet(host: host)
-        super.init(Palette.chrome)
+        super.init(Palette.frame)
         fixed(width: Self.width)
         (scroll.hasVerticalScroller, scroll.drawsBackground, scroll.autohidesScrollers) = (true, false, true)
         for view in [strip, scroll] {

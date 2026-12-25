@@ -7,6 +7,7 @@ final class PickGrid: NSView, ShowsAccent {
     struct Option {
         let value: String
         let name: String
+        var isEnabled = true
         let draw: @MainActor (CGRect, NSColor) -> Void
     }
 
@@ -70,7 +71,9 @@ final class PickGrid: NSView, ShowsAccent {
             (on ? accents.fill : Palette.hairline).setStroke()
             shape.lineWidth = on ? 1.5 : 1
             shape.stroke()
+            NSGraphicsContext.current?.cgContext.setAlpha(option.isEnabled ? 1 : 0.4)
             option.draw(rect, on ? accents.ink : Palette.text)
+            NSGraphicsContext.current?.cgContext.setAlpha(1)
         }
     }
 
@@ -83,7 +86,7 @@ final class PickGrid: NSView, ShowsAccent {
     func revealChosen() { options.firstIndex { $0.value == value }.map { _ = scrollToVisible(frame($0)) } }
 
     private func choose(_ index: Int) {
-        guard options.indices.contains(index) else { return }
+        guard options.indices.contains(index), options[index].isEnabled else { return }
         show(options[index].value)
         noteFocusRingMaskChanged()
         scrollToVisible(frame(index))

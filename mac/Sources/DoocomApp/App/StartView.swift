@@ -28,11 +28,12 @@ final class StartView: Surface {
 
     init(recents: [Recent]) {
         self.recents = recents
-        super.init(Palette.panel)
+        super.init(Palette.sheet)
         registerForDraggedTypes([.fileURL])
         setFrameSize(NSSize(width: 760, height: 600))
         let brand = Brand.current
-        let side = Surface(Palette.chrome)
+        Backdrop(solid: Palette.panel).lay(under: self)
+        let (side, page) = (Surface(Palette.frame), Surface(Palette.panel))
         let list = RecentList(recents) { [weak self] in self?.onRecent($0) }
         let tiles = row(Template.allCases.map { template in TemplateTile(template) { [weak self] in self?.onNew(template) } } + [spacer()], spacing: Space.medium, align: .top)
         let open = PushButton(recents.isEmpty ? "문서 열기…" : "다른 문서 열기…", isPrimary: true, key: "o") { [weak self] in self?.onOpen() }
@@ -46,18 +47,19 @@ final class StartView: Surface {
         let notice = Label(brand.independenceNotice, Typeface.caption, Palette.secondaryText, wraps: true)
         notice.preferredMaxLayoutWidth = 176
         let line = Hairline(vertical: true)
-        for (view, parent) in [(side, self), (line, self), (main, self), (name, side), (notice, side), (open, side)] as [(NSView, NSView)] {
+        for (view, parent) in [(side, self), (page, self), (line, self), (main, self), (name, side), (notice, side), (open, side)] as [(NSView, NSView)] {
             view.translatesAutoresizingMaskIntoConstraints = false
             parent.addSubview(view)
         }
         for view in [tiles, list] as [NSView] { view.widthAnchor.constraint(equalTo: main.widthAnchor).isActive = true }
         NSLayoutConstraint.activate([
+            page.topAnchor.constraint(equalTo: topAnchor), page.bottomAnchor.constraint(equalTo: bottomAnchor), page.leadingAnchor.constraint(equalTo: side.trailingAnchor), page.trailingAnchor.constraint(equalTo: trailingAnchor),
             side.topAnchor.constraint(equalTo: topAnchor), side.bottomAnchor.constraint(equalTo: bottomAnchor), side.leadingAnchor.constraint(equalTo: leadingAnchor), side.widthAnchor.constraint(equalToConstant: 216),
             line.leadingAnchor.constraint(equalTo: side.trailingAnchor), line.topAnchor.constraint(equalTo: topAnchor), line.bottomAnchor.constraint(equalTo: bottomAnchor),
-            name.leadingAnchor.constraint(equalTo: side.leadingAnchor, constant: 20), name.topAnchor.constraint(equalTo: side.topAnchor, constant: 44),
+            name.leadingAnchor.constraint(equalTo: side.leadingAnchor, constant: 20), name.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 44),
             open.leadingAnchor.constraint(equalTo: name.leadingAnchor), open.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 20),
             notice.leadingAnchor.constraint(equalTo: name.leadingAnchor), notice.widthAnchor.constraint(equalToConstant: 176), notice.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20),
-            main.topAnchor.constraint(equalTo: topAnchor, constant: 40), main.leadingAnchor.constraint(equalTo: line.trailingAnchor, constant: 24), main.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24),
+            main.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 40), main.leadingAnchor.constraint(equalTo: line.trailingAnchor, constant: 24), main.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24),
             main.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
         ])
     }

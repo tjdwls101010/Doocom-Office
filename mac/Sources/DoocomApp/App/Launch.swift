@@ -14,6 +14,7 @@ public func runDoocom() {
     delegate.installMenu()
     FindPane.shared = NSPasteboard(name: .find)
     Activity.watch()
+    Look.wear(DocumentController.preferences.look)
     withExtendedLifetime(delegate) { app.run() }
 }
 
@@ -26,8 +27,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         self.preferences = preferences
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(installMenu), name: Preferences.shortcutsChanged, object: preferences)
+        NotificationCenter.default.addObserver(self, selector: #selector(wearLook), name: Preferences.changed, object: preferences)
         (NSDocumentController.shared as? DocumentController)?.onShow = { [weak self] in self?.panels[Brand.current.name]?.close() }
     }
+
+    /// 고른 모습을 열린 창 모두에 입힌다.
+    @objc private func wearLook() { Look.wear(preferences.look) }
 
     /// 단축키가 바뀌면 메뉴도 다시 만든다.
     @objc func installMenu() { NSApplication.shared.mainMenu = MainMenu.make(appName: Brand.current.name, keymap: preferences.keymap) }
@@ -88,15 +93,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             let view = make()
             size.map { view.setFrameSize($0) }
             own.contentView = view
+            Backdrop.dress(own)
         }
         if panels[title] == nil {
             let view = make()
-            let window = NSWindow(contentRect: view.frame, styleMask: isResizable ? [.titled, .closable, .resizable] : [.titled, .closable], backing: .buffered, defer: true)
+            let plain: NSWindow.StyleMask = isResizable ? [.titled, .closable, .resizable] : [.titled, .closable]
+            let window = NSWindow(contentRect: view.frame, styleMask: plain.union(.fullSizeContentView), backing: .buffered, defer: true)
             window.title = title
             window.contentView = view
+            // 내용이 제목 막대의 아래까지 깔리므로 그만큼 창을 늘린다.
+            window.setContentSize(NSWindow.frameRect(forContentRect: view.frame, styleMask: plain).size)
             window.isReleasedWhenClosed = false
             window.titlebarAppearsTransparent = true
             window.backgroundColor = Palette.panel
+            Backdrop.dress(window)
             window.tabbingMode = .disallowed
             window.center()
             panels[title] = window

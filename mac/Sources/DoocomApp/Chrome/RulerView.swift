@@ -30,7 +30,7 @@ final class RulerView: Surface, ShowsAccent {
     var onRefuse: (String) -> Void = { _ in }
 
     init() {
-        super.init(Palette.chrome)
+        super.init(Palette.frame)
         // 종이의 자리는 이 칸보다 넓을 수 있다.
         clipsToBounds = true
         setAccessibilityElement(true)

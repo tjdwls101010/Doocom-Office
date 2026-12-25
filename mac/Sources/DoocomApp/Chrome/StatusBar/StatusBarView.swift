@@ -46,7 +46,7 @@ final class StatusBarView: Surface, ShowsAccent {
             for id in ["view.zoom.actual", "view.zoom.width", "view.zoom.page"] as [CommandID] { menu.addItem(MainMenu.item(CommandTable[id], keymap: host.keymap)) }
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: button)
         }
-        super.init(Palette.chrome)
+        super.init(Palette.frame)
         (slider.controlSize, slider.trackFillColor) = (.mini, Palette.fieldBorder)
         slider.target = self
         slider.action = #selector(slid)
