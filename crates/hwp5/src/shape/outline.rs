@@ -1,7 +1,7 @@
 //! 도형의 선, 화살표, 그림자
 
 use crate::{
-    codes::{Bits, Codes},
+    codes::{Bits, Codes, set},
     docinfo,
     record::{i32_at, u32_at},
 };
@@ -88,6 +88,27 @@ impl End {
         let kind = arrow.map_or(0, |arrow| ARROWS.code(arrow.kind));
         self.kind.put(kind) | self.size.put(SIZES.code(width) * 3 + SIZES.code(length)) | self.filled.put(filled)
     }
+}
+
+/// 원본에 적힌 선(`raw`)에서, 없던 선이나 화살표를 그을 때 덮을 자리를 `written`(없을 때 우리가 적는 것)으로 바꾼 것. 없는 것에 남아 있는 굵기와 크기는 뜻이 없다.
+pub fn without_leftovers(raw: &[u8], was: Option<Line>, now: Option<Line>, written: &[u8]) -> Vec<u8> {
+    let mut out = raw.to_vec();
+    let Some(now) = now else { return out };
+    let Some(was) = was else {
+        out.iter_mut().zip(written).for_each(|(own, written)| *own = *written);
+        return out;
+    };
+    let (Some(mut attributes), Some(written)) = (u32_at(raw, 8), u32_at(written, 8)) else {
+        return out;
+    };
+    for (end, was, now) in [(START, was.start, now.start), (END, was.end, now.end)] {
+        if was.is_none() && now.is_some() {
+            let own = end.kind.put(u32::MAX) | end.size.put(u32::MAX) | end.filled.put(true);
+            attributes = attributes & !own | written & own;
+        }
+    }
+    set(&mut out, 8, &attributes.to_le_bytes());
+    out
 }
 
 /// 색, 굵기, 속성, 놓이는 쪽. 투명도는 다른 자리에 있어 0으로 둔다.

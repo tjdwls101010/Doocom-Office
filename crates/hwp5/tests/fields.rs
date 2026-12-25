@@ -445,6 +445,28 @@ fn 메모를_고치고_지우면_구역_끝에도_그대로_된다() {
     assert_eq!(tagged(&body(&saved), MEMO), [words(&[2])]);
 }
 
+/// 문단 끝까지 덮던 변경 뒤에 다른 문단을 이어 붙이면 그 끝은 글의 가운데가 된다. 뒤의 글까지 지운 글이 되면 안 된다.
+#[test]
+fn 이어_붙인_글은_앞의_변경_추적에_들지_않는다() {
+    let deleted = TrackedChange {
+        covers_break: true,
+        ..TrackedChange::unrecorded(ChangeKind::Deleted)
+    };
+    let covered = |rest: &str| {
+        let mut own = text("지움");
+        wrap(&mut own, 0..2, Setting::Tracked(deleted.clone()));
+        let end = own.len();
+        own.insert_text(end, rest, None);
+        let (file, _) = written(&document(vec![own]));
+        let own = body(&file);
+        let range = tagged(&own, RANGES)[0].to_vec();
+        [0, 4].map(|at| u32::from_le_bytes(range[at..at + 4].try_into().unwrap()))
+    };
+    // 첫 문단에는 구역 정의와 단 설정이 여덟 칸씩 앞에 있다. 문단 끝 표시는 한 칸이다.
+    assert_eq!(covered(""), [16, 16 + 3]);
+    assert_eq!(covered("산 글"), [16, 16 + 2]);
+}
+
 /// 기록은 `issue7587/track_change_deleted_sections_no_scripts.hwp`의 꼴이고, 그 문서의 아이디 매핑에서 16번과 17번 칸이 기록과 만든 이의 수였다.
 #[test]
 fn 변경_추적의_기록과_만든_이를_적는다() {

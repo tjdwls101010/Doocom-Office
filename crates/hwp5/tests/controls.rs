@@ -6,10 +6,12 @@ use doocom_geom::{color::Color, unit::HwpUnit};
 use doocom_hwp5::{Opened, read, validate, write};
 use doocom_model::{
     document::{Document, PageSetup, Section},
+    field::{Field, FieldKind},
     frame::{Area, Caption, CaptionSide, Extent, Frame, Position, TextFlow, TextWrap},
     number::{HeaderFooter, MasterPage, MasterPages, PageEdge, Pages},
     object::{
-        Embedded, Flip, Line, LineAlignment, LineCap, Object, Picture, Placing, Point, Rotation, Shape, ShapeKind, Size,
+        Arrow, ArrowKind, ArrowSize, Embedded, Flip, Line, LineAlignment, LineCap, Object, Picture, Placing, Point,
+        Rotation, Shape, ShapeKind, Size,
     },
     paragraph::{Control, ControlKind, Inline, List, ListRole, NoteKind, Paragraph, Setting},
     position::ParagraphPath,
@@ -946,6 +948,281 @@ fn 줄을_더하고_지운_표를_적는다() {
     });
     assert_eq!(nth(&removed, LIST, 0), cell(0, 0xB0));
     assert_eq!(removed.len(), own.len() - 4);
+}
+
+/// 라벨 용지는 표 레코드가 아니라 `CTRL_DATA`에 있다. 라벨이 있는 표를 고쳐도 표 레코드의 모르는 비트는 남는다.
+#[test]
+fn 라벨이_있는_표를_고쳐도_모르는_비트가_남는다() {
+    let mut table = ints(&[1 << 26 | 2]);
+    table.extend(shorts(&[1, 1, 0, 0, 0, 0, 0, 1, 1, 0]));
+    let mut cell = shorts(&[1, 0, 0, 0, 0, 0, 1, 1]);
+    cell.extend(ints(&[4000, 1000]));
+    cell.extend(shorts(&[0, 0, 0, 0, 1]));
+    cell.extend(ints(&[4000]));
+    cell.resize(47, 0);
+    // 맨 바깥 묶음 0x21B 안의 0x242에, 0x4000부터 부호 있는 수(4) 열하나
+    let mut label = shorts(&[0x21B, 1, 0, 0x242, 0x8000, 0x242, 11, 0]);
+    for (id, value) in (0x4000..).zip([3826, 1048, 28346, 8475, 708, 0, 2, 9, 0, 59528, 84188]) {
+        label.extend(shorts(&[id, 4]));
+        label.extend(ints(&[value]));
+    }
+    let header = object(
+        b"tbl ",
+        1 | 3 << 8 | 4 << 15 | 2 << 18 | 2 << 26,
+        [0, 0, 4000, 1000, 0],
+        [0; 4],
+        5,
+    );
+    let mut below = vec![
+        (CONTROL, 1, header),
+        (87, 2, label.clone()),
+        (77, 2, table),
+        (LIST, 2, cell),
+    ];
+    below.extend(inner(2, "칸"));
+    let own = [opening(), host(11, b"tbl ", true, below)].concat();
+    let opened = read(&with_section(&own)).unwrap();
+    let mut document = opened.document.clone();
+    let paragraphs = &mut Arc::make_mut(&mut document.sections[0]).paragraphs;
+    let control = Arc::make_mut(&mut paragraphs[1]).control_mut(0).unwrap();
+    let table = control.table.as_deref_mut().unwrap();
+    assert_eq!(table.label.map(|own| (own.columns, own.rows)), Some((2, 9)));
+    table.rows = 2;
+    let second = Cell {
+        row: 1,
+        ..table.cells[0].clone()
+    };
+    table.cells.push(second);
+    control.lists.push(list(ListRole::Cell, "새 줄"));
+    let (file, report) = save(&opened, &document);
+    assert_eq!(report.lost, [""; 0]);
+    let written = section(&file, 0);
+    let mut expected = ints(&[1 << 26 | 2]);
+    expected.extend(shorts(&[2, 1, 0, 0, 0, 0, 0, 1, 1, 1, 0]));
+    assert_eq!(nth(&written, 77, 0), expected);
+    assert_eq!(nth(&written, 87, 0), label);
+}
+
+/// 종류가 0이면 선이 없다. 그때 남아 있는 굵기와 색은 보이지 않으므로, 선을 그으면서 덮어도 잃은 것이 아니다.
+#[test]
+fn 없던_구분선을_그으면서_남은_굵기를_잃었다고_하지_않는다() {
+    let mut own = [
+        opening(),
+        host(
+            21,
+            b"pghd",
+            true,
+            vec![(CONTROL, 1, [name(b"pghd"), ints(&[1])].concat())],
+        ),
+    ]
+    .concat();
+    // 미주 모양: 구분선의 종류, 굵기, 색
+    let note = own.iter_mut().filter(|own| own.0 == 74).nth(1).unwrap();
+    note.2[22..28].copy_from_slice(&[0, 6, 1, 2, 3, 0]);
+    let opened = read(&with_section(&own)).unwrap();
+    let mut document = opened.document.clone();
+    let setup = &mut Arc::make_mut(&mut document.sections[0]).setup;
+    assert_eq!(setup.endnotes.line, None);
+    setup.endnotes.line = setup.footnotes.line;
+    let (file, report) = save(&opened, &document);
+    assert_eq!(report.lost, [""; 0]);
+    // 각주의 구분선과 같다.
+    assert_eq!(nth(&section(&file, 0), 74, 1)[22..], [1, 1, 0, 0, 0, 0]);
+}
+
+/// 그림의 테두리도 종류가 0이면 없는 것이다. 남아 있던 굵기를 덮으면서 테두리를 긋는다.
+#[test]
+fn 없던_그림_테두리를_그으면서_잃었다고_하지_않는다() {
+    const PICTURE: u32 = 85;
+    let mut original = document(vec![vec![paragraph(""), holding("", vec![drawn(picture(1))])]]);
+    let own = Resource {
+        extension: "png".into(),
+        data: ResourceData::New(b"png"[..].into()),
+    };
+    original.resources = Arc::new(vec![own].into());
+    let set = |document: &mut Document, line: Option<Line>| {
+        let paragraphs = &mut Arc::make_mut(&mut document.sections[0]).paragraphs;
+        let control = Arc::make_mut(&mut paragraphs[1]).control_mut(0).unwrap();
+        match control.object.as_deref_mut() {
+            Some(Object::Shape(shape)) => shape.line = line,
+            _ => panic!(),
+        }
+    };
+    set(&mut original, None);
+    let (file, _) = fresh(&original);
+    let mut records = section(&file, 0);
+    // 색, 굵기, 속성의 차례다. 굵기 57과 끝 화살표가 남아 있다.
+    let left = [ints(&[0x00FF_0000, 57]), (1u32 << 16 | 8 << 26).to_le_bytes().to_vec()].concat();
+    let record = records.iter_mut().find(|own| own.0 == PICTURE).unwrap();
+    record.2[..12].copy_from_slice(&left);
+    let mut file = cfb::CompoundFile::open(Cursor::new(file)).unwrap();
+    let mut own = file.create_stream("/BodyText/Section0").unwrap();
+    own.write_all(&deflate(&bytes(&records))).unwrap();
+    own.flush().unwrap();
+    drop(own);
+    let opened = read(&file.into_inner().into_inner()).unwrap();
+    let mut document = opened.document.clone();
+    let line = Line {
+        kind: LineKind::Solid,
+        width: HwpUnit(33),
+        color: Color::BLACK,
+        cap: LineCap::Flat,
+        alignment: LineAlignment::Center,
+        start: None,
+        end: None,
+        alpha: 0,
+    };
+    set(&mut document, Some(line));
+    let (file, report) = save(&opened, &document);
+    assert_eq!(report.lost, [""; 0]);
+    let expected = [ints(&[0, 33]), (1 | NO_ARROWS).to_le_bytes().to_vec()].concat();
+    assert_eq!(nth(&section(&file, 0), PICTURE, 0)[..12], expected);
+}
+
+/// 직접 정한 갈래가 아니면 한글은 적힌 쪽 번호를 쓰지 않는다. 그렇게 남아 있던 번호를 덮는 것은 잃는 것이 아니다.
+#[test]
+fn 쓰지_않던_쪽_번호를_덮으면서_잃었다고_하지_않는다() {
+    let mut own = [
+        opening(),
+        host(
+            21,
+            b"pghd",
+            true,
+            vec![(CONTROL, 1, [name(b"pghd"), ints(&[1])].concat())],
+        ),
+    ]
+    .concat();
+    own[3].2[20..22].copy_from_slice(&[0x34, 0x12]);
+    let opened = read(&with_section(&own)).unwrap();
+    let mut document = opened.document.clone();
+    let setup = &mut Arc::make_mut(&mut document.sections[0]).setup;
+    assert_eq!(setup.start_numbers.page, None);
+    setup.start_numbers.page = Some(5);
+    let (file, report) = save(&opened, &document);
+    assert_eq!(report.lost, [""; 0]);
+    let mut expected = own.clone();
+    expected[3].2[6] = 3 << 4;
+    expected[3].2[20..22].copy_from_slice(&[5, 0]);
+    assert_eq!(section(&file, 0), expected);
+
+    // 거꾸로, 직접 정한다는 갈래(3)만 있고 번호가 0이면 정한 것이 없다. 홀수 쪽(2, docs/layout-rules.md의 「구역의 시작 쪽」)에서 시작하게 바꿔도 잃는 것이 없다.
+    own[3].2[6] = 3 << 4;
+    own[3].2[20..22].copy_from_slice(&[0, 0]);
+    let opened = read(&with_section(&own)).unwrap();
+    let mut document = opened.document.clone();
+    let setup = &mut Arc::make_mut(&mut document.sections[0]).setup;
+    assert_eq!((setup.start_numbers.page, setup.starts_on), (None, Pages::Every));
+    setup.starts_on = Pages::Odd;
+    let (file, report) = save(&opened, &document);
+    assert_eq!(report.lost, [""; 0]);
+    own[3].2[6] = 2 << 4;
+    assert_eq!(section(&file, 0), own);
+}
+
+/// 종류가 0인 선과 화살표에 남아 있던 값, 글자처럼 취급한 개체의 비어 있는 크기 기준은 뜻이 없다. 선을 긋거나 개체를 떼어 놓으면서 덮어도 잃은 것이 아니고, 옆의 모르는 비트는 남는다.
+#[test]
+fn 뜻_없이_남은_값을_덮으면서_잃었다고_하지_않는다() {
+    // 너비와 높이의 기준(15~19번 비트)이 비었고, 1번 비트는 뜻을 모른다.
+    let attributes = 1 | 1 << 1 | 2 << 3 | 1 << 10 | 1 << 26;
+    let header = object(b"gso ", attributes, [0, 0, 400, 300, 3], [0; 4], 77);
+    let below = |line: u32| {
+        let mut shape = component(b"$rec", 0, 0, [400, 300, 400, 300], &[STILL; 3]);
+        shape.extend(looks(line, &ints(&[0, 0]), [0; 4], 99));
+        let corners = [vec![0], ints(&[0, 0, 400, 0, 400, 300, 0, 300])].concat();
+        let below = vec![(CONTROL, 1, header.clone()), (COMPONENT, 2, shape), (79, 3, corners)];
+        [opening(), host(11, b"gso ", true, below)].concat()
+    };
+    let saved = |own: &[Record], change: &dyn Fn(&mut Control)| {
+        let opened = read(&with_section(own)).unwrap();
+        let mut document = opened.document.clone();
+        let paragraphs = &mut Arc::make_mut(&mut document.sections[0]).paragraphs;
+        change(Arc::make_mut(&mut paragraphs[1]).control_mut(0).unwrap());
+        let (file, report) = save(&opened, &document);
+        assert_eq!(report.lost, [""; 0]);
+        let again = read(&file).unwrap().document;
+        assert_eq!(
+            again.sections[0].paragraphs[1].controls().next().unwrap().1.frame,
+            document.sections[0].paragraphs[1].controls().next().unwrap().1.frame
+        );
+        section(&file, 0)
+    };
+    fn line_of(control: &mut Control) -> &mut Option<Line> {
+        match control.object.as_deref_mut() {
+            Some(Object::Shape(shape)) => &mut shape.line,
+            _ => panic!(),
+        }
+    }
+    let attributes_at = 8 + 44 + 48 * 3 + 8;
+    let written = |records: &[Record]| {
+        let own = nth(records, COMPONENT, 0);
+        u32::from_le_bytes(own[attributes_at..attributes_at + 4].try_into().unwrap())
+    };
+    // 선은 없고(0) 끝 화살표의 갈래(16번 비트부터)와 큰 크기(26번 비트부터)가 남아 있다.
+    let plain = Line {
+        kind: LineKind::Solid,
+        width: HwpUnit(33),
+        color: Color::BLACK,
+        cap: LineCap::Flat,
+        alignment: LineAlignment::Center,
+        start: None,
+        end: None,
+        alpha: 0,
+    };
+    let drawn = saved(&below(1 << 16 | 8 << 26), &|own| {
+        assert_eq!(*line_of(own), None);
+        *line_of(own) = Some(plain);
+    });
+    assert_eq!(written(&drawn), 1 | NO_ARROWS);
+    // 화살표가 없는 선에 크기만 작게(0) 남아 있다.
+    let arrow = Arrow {
+        kind: ArrowKind::Arrow,
+        filled: false,
+        width: ArrowSize::Large,
+        length: ArrowSize::Large,
+    };
+    let pointed = saved(&below(1 | 1 << 6), &|own| {
+        line_of(own).as_mut().unwrap().end = Some(arrow)
+    });
+    assert_eq!(written(&pointed), 1 | 1 << 6 | 1 << 16 | 8 << 26);
+    // 글자처럼 취급하지 않으면 길이라고 적어야 한다: 너비 4, 높이 2
+    let own = below(1 | NO_ARROWS);
+    let free = saved(&own, &|own| own.frame.as_mut().unwrap().as_character = false);
+    let expected = attributes & !1 | 4 << 15 | 2 << 18;
+    assert_eq!(nth(&free, CONTROL, 1)[4..8], expected.to_le_bytes());
+}
+
+/// 한글은 이름이 없는 누름틀에도 빈 이름을 적는다(`BlogForm_BookReview.hwp`의 누름틀 12개). 이름을 붙이면서 덮어도 잃은 것이 아니다.
+#[test]
+fn 이름_없는_누름틀에_이름을_붙인다() {
+    let empty_name = shorts(&[0x21B, 1, 0, 0x4000, 1, 0]);
+    let field = Field {
+        kind: FieldKind::ClickHere,
+        ..Field::default()
+    };
+    let mut own = paragraph("가");
+    let [begin, end] = Control::new_pair(Setting::Field(field));
+    own.insert_inline(1, Inline::Control(Arc::new(end)), None);
+    own.insert_inline(0, Inline::Control(Arc::new(begin)), None);
+    let (file, _) = fresh(&document(vec![vec![paragraph(""), own]]));
+    let mut own = section(&file, 0);
+    let at = own
+        .iter()
+        .position(|own| own.0 == CONTROL && own.2.starts_with(b"klc%"))
+        .unwrap();
+    own.insert(at + 1, (87, own[at].1 + 1, empty_name));
+    let opened = read(&with_section(&own)).unwrap();
+    let mut document = opened.document.clone();
+    let paragraphs = &mut Arc::make_mut(&mut document.sections[0]).paragraphs;
+    match &mut Arc::make_mut(&mut paragraphs[1]).control_mut(0).unwrap().setting {
+        Some(Setting::Field(own)) => own.name = "성명".into(),
+        own => panic!("{own:?}"),
+    }
+    let (file, report) = save(&opened, &document);
+    assert_eq!(report.lost, [""; 0]);
+    assert_eq!(
+        nth(&section(&file, 0), 87, 0),
+        shorts(&[0x21B, 1, 0, 0x4000, 1, 2, 0xC131, 0xBA85])
+    );
 }
 
 /// 자리는 명세의 표 129~134와, 파일에서 확인한 것(주석의 구분선 길이는 4바이트)이다.

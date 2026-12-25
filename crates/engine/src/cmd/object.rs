@@ -479,12 +479,20 @@ pub fn add_caption(control: &mut Control, paragraphs: Vec<Arc<Paragraph>>) {
 
 /// 이 이름의 스타일을 쓰는 빈 문단. 그런 스타일이 없으면 바탕글이다.
 pub fn styled_paragraph(document: &Document, at: &Position, name: &str) -> Paragraph {
-    let named = &document.styles.named;
-    let known = named.iter().position(|own| own.name == name);
-    known.map_or_else(
-        || plain_paragraph(document, &at.path),
-        |id| Paragraph::new(named[id].para_shape, StyleId(id as u32), named[id].char_shape),
-    )
+    let styles = &document.styles;
+    let mut out = plain_paragraph(document, &at.path);
+    if let Some(id) = styles.named.iter().position(|own| own.name == name) {
+        let own = &styles.named[id];
+        // 스타일이 없는 모양을 가리키면 보통 문단의 모양을 쓴다.
+        let para = styles
+            .para_shape(own.para_shape)
+            .map_or(out.para_shape, |_| own.para_shape);
+        let char = styles
+            .char_shape(own.char_shape)
+            .map_or(out.shape_at(0), |_| own.char_shape);
+        out = Paragraph::new(para, StyleId(id as u32), char);
+    }
+    out
 }
 
 /// 조판을 정하는 컨트롤 하나

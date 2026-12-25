@@ -1,6 +1,7 @@
 use doocom_model::{
     document::Document,
     paragraph::{Breaks, Control, ControlKind, Inline, Paragraph, has_inline},
+    position::ParagraphPath,
     protection::Password,
     save::{self, Inventory, SaveReport},
     source_token::SourceToken,
@@ -237,7 +238,7 @@ impl Origin {
     ) -> Result<(), String> {
         match self.is_rewritten(format) {
             true => check_rewritten(written, expected, report),
-            false => check_saved(written, expected),
+            false => check_saved(written, expected, report),
         }
     }
 
@@ -261,7 +262,7 @@ pub fn revision(bytes: &[u8]) -> String {
 }
 
 /// 저장한 바이트를 다시 읽은 문서가 저장하려던 문서와 같은 뜻인가. 다르면 무엇이 다른지 말한다.
-fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
+fn check_saved(bytes: &[u8], expected: &Document, report: &SaveReport) -> Result<(), String> {
     let saved = load(bytes, expected.protection.password()).map_err(|error| error.to_string())?;
     let (saved, format) = (saved.document, saved.origin.format);
     let own = |document: &Document| -> Vec<usize> { document.sections.iter().map(|s| s.paragraphs.len()).collect() };
@@ -288,11 +289,34 @@ fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
         },
     };
     for ((_, saved), (path, expected)) in saved.every_paragraph().zip(expected.every_paragraph()) {
-        if !same_meaning(saved, expected) || breaks(saved) != breaks(expected) {
+        let saved = &*without_added_definition(saved, expected, &path);
+        // 문단의 스타일을 잃는 것은 보고가 이미 말했고 사용자가 허락했다. 그 문단도 다른 것은 모두 같아야 한다.
+        let is_told = || {
+            let own = format!("{}: 스타일 번호", save::place(&path));
+            report.lost.iter().any(|lost| lost.starts_with(&own))
+        };
+        let same_style = saved.style == expected.style || is_told();
+        if !same_meaning(saved, expected) || !same_style || breaks(saved) != breaks(expected) {
             return Err(format!("{}의 내용이 다르다", save::place(&path)));
         }
     }
     Ok(())
+}
+
+/// 구역 정의가 없던 문서의 구역 설정을 바꾸면 쓰는 쪽이 첫 문단에 정의를 놓는다. 그것을 뺀, 저장된 문단
+fn without_added_definition<'a>(
+    saved: &'a Paragraph,
+    expected: &Paragraph,
+    path: &ParagraphPath,
+) -> Cow<'a, Paragraph> {
+    let defines = |own: &Paragraph| own.controls().any(|(_, own)| own.kind == ControlKind::SectionStart);
+    if !(path.is_body() && path.index() == 0 && defines(saved) && !defines(expected)) {
+        return Cow::Borrowed(saved);
+    }
+    let mut own = without(saved, |kind| kind == ControlKind::SectionStart).into_owned();
+    // 정의를 놓은 문단에는 거기서 나눈다는 표시도 함께 적힌다.
+    (own.breaks.section, own.breaks.columns) = (expected.breaks.section, expected.breaks.columns);
+    Cow::Owned(own)
 }
 
 /// 처음부터 새로 쓴 바이트를 다시 읽은 문서가 저장하려던 문서와 같은 글인가. 표와 개체의 속은 형식 crate가 쓰면서 견주어 잃은 것으로 알리므로, 여기서는 글과 모양이 제자리에 있는지만 본다.
@@ -331,7 +355,7 @@ fn check_rewritten(bytes: &[u8], expected: &Document, report: &SaveReport) -> Re
     Ok(())
 }
 
-/// 안에 든 글은 몇 개씩인지만 본다. 그 글의 뜻과 나누는 표시는 `check_saved`가 문단마다 견준다.
+/// 안에 든 글은 몇 개씩인지만 본다. 그 글의 뜻과 스타일과 나누는 표시는 `check_saved`가 문단마다 견준다.
 fn same_meaning(a: &Paragraph, b: &Paragraph) -> bool {
     let (a, b) = (without_marks(a), without_marks(b));
     let same = |(a, b): (&Inline, &Inline)| match (a, b) {
@@ -350,7 +374,7 @@ fn same_meaning(a: &Paragraph, b: &Paragraph) -> bool {
         && a.shapes() == b.shapes()
         && a.inlines().len() == b.inlines().len()
         && a.inlines().iter().zip(b.inlines()).all(same)
-        && (a.para_shape, a.style) == (b.para_shape, b.style)
+        && a.para_shape == b.para_shape
 }
 
 /// 형광펜처럼 폭 없는 표시를 뺀 문단. hwp는 표시한 영역을 문단마다 따로 적어서, 영역 가운데서 문단을 나누면 한 쌍이던 표시가 두 쌍이 된다. 영역이 사라지지 않았는지는 표시를 아는 `hwp5`와 `hwpx`가 저장한 결과에서 센다.

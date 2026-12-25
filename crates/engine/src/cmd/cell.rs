@@ -106,6 +106,8 @@ impl Command for Clear {
             }
             let length = context.draft.paragraph(&start.path).map_or(0, |own| own.len());
             context.draft.replace(&start.path, 0..length, "", None);
+            // 단 설정과 함께 그 앞에서 나눈다는 표시도 비운다.
+            context.draft.format(&start.path, |own| own.breaks = Default::default());
         }
         Ok(first_of(&at, lists.first().copied().unwrap_or(0)))
     }

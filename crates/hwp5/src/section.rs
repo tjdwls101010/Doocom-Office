@@ -9,7 +9,7 @@ use crate::{
     docinfo::{self, Binary},
     field, information,
     paragraph::{self, HEADER_LENGTH, InlineSource, InlineSources, ParagraphSource, Reading, Rewriting, TabRests},
-    ranges::{Ranges, Span},
+    ranges::{self, Ranges, Span},
     record::{self, CTRL_HEADER, LIST_HEADER, MEMO_LIST, PARA_HEADER, Record, put_moved},
     setup::{self, Definition},
     track::Tracking,
@@ -326,8 +326,7 @@ pub fn write(
         return write_over(document, settled, source, inventory);
     }
     let original = document;
-    let count = |styles: &Styles| save::without_images(styles).1;
-    let images = count(&document.styles);
+    let images = save::images_in_styles(&document.styles);
     let mut lost = vec![];
     let settled_charts = chart::settle(document, &|_| None, &mut lost);
     let in_body = save::resources_in_body(&settled_charts);
@@ -1061,7 +1060,12 @@ impl Source {
 /// 컨트롤의 설정과 안의 글만 빼고 모두 같은가. 그러면 문단은 두고 컨트롤만 고친다.
 fn same_text(a: &Paragraph, b: &Paragraph) -> bool {
     let same = |(a, b): (&Inline, &Inline)| match (a, b) {
-        (Inline::Control(a), Inline::Control(b)) => (a.pair, a.source) == (b.pair, b.source) && same_name(a, b),
+        // 영역의 뜻은 컨트롤이 아니라 문단의 영역 태그에 있어서, 바뀌면 문단을 새로 적어야 한다.
+        (Inline::Control(a), Inline::Control(b)) => {
+            (a.pair, a.source) == (b.pair, b.source)
+                && same_name(a, b)
+                && (!ranges::is_mark(a) || a.setting == b.setting)
+        }
         (a, b) => a == b,
     };
     a.units() == b.units()

@@ -24,12 +24,13 @@ use doocom_model::{
     paragraph::{Control, ControlKind},
     position::{ParagraphPath, Position},
     resource::{Resource, ResourceData},
+    save,
     step::Side,
     style::{Image, ImageEffect, ResourceId},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 /// 그림 넣기
 #[derive(Deserialize, JsonSchema)]
@@ -238,7 +239,7 @@ fn add(document: &mut Document, extension: &str, bytes: Vec<u8>) -> ResourceId {
         extension: extension.to_owned(),
         data: ResourceData::New(bytes.into()),
     };
-    ResourceId(Arc::make_mut(&mut document.resources).push(own))
+    save::add_resource(document, own)
 }
 
 /// 그림 자르기

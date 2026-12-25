@@ -696,3 +696,74 @@ fn 먼저_열어_둔_프로그램이_뒤늦게_쓴_내용도_남는다() {
         );
     }
 }
+
+/// 다른 프로그램이 만든 문서에는 구역 정의가 없기도 하다(`hancom-affect-spacing-135.hwpx`). 용지나 개요를 바꾸면 적을 곳이 필요해 정의를 새로 놓는다. 그것을 내용이 달라진 것으로 보고 저장을 거절하지 않는다.
+#[test]
+fn 구역_정의가_없는_문서도_용지를_바꿔_저장한다() {
+    let bare = |section: String| {
+        let end = section.find("</hp:secPr>").unwrap() + "</hp:secPr>".len();
+        section[..section.find("<hp:secPr>").unwrap()].to_owned() + &section[end..]
+    };
+    let bytes = hwpx_with(&[("<hp:t>가나다</hp:t>", &[]), ("<hp:t>라마바</hp:t>", &[])], bare);
+    let folder = tempfile::tempdir().unwrap();
+    for name in ["보고서.hwpx", "보고서.hwp"] {
+        let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+        let first = &session.document().sections[0].paragraphs[0];
+        assert_eq!(first.controls().count(), 0);
+        session
+            .run("page.setup", json!({ "at": "s1/p1", "set": { "left": "17mm" } }))
+            .unwrap();
+        let path = folder.path().join(name);
+        let report = session.save_as(&path, false, false).unwrap();
+        assert_eq!(report.lost, [""; 0]);
+        let again = Session::open(&path, None, fonts()).unwrap();
+        assert_eq!(
+            again.document().sections[0].page.left,
+            session.document().sections[0].page.left
+        );
+        assert_eq!(texts(&again), ["가나다", "라마바"]);
+        // 이어서 고쳐 저장해도 된다.
+        session
+            .run("text.insert", json!({ "at": "s1/p1@0", "text": "새" }))
+            .unwrap();
+        session.save(false).unwrap();
+        assert_eq!(
+            texts(&Session::open(&path, None, fonts()).unwrap()),
+            ["새가나다", "라마바"]
+        );
+    }
+}
+
+/// hwp의 문단은 스타일을 한 바이트 번호로 가리켜 256번째부터는 담지 못한다. 잃는 것을 허락했으면 저장된다. 말하지 않은 것이 달라졌을 때만 멈춘다.
+#[test]
+fn 허락한_손실이_있는_문단_때문에_저장이_멈추지_않는다() {
+    let opened = doocom_hwpx::read(&sample_bytes()).unwrap().document;
+    let mut document = opened.clone();
+    let styles = std::sync::Arc::make_mut(&mut document.styles);
+    for number in 0..300 {
+        styles.named.push(doocom_model::style::NamedStyle {
+            name: format!("스타일 {number}"),
+            ..Default::default()
+        });
+    }
+    let (bytes, _) = doocom_hwp5::write(&document, &Default::default(), None, None).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("보고서.hwp");
+    fs::write(&path, bytes).unwrap();
+    let mut session = Session::open(&path, None, fonts()).unwrap();
+    session
+        .run(
+            "style.apply",
+            json!({ "from": "s1/p2", "to": "s1/p2", "style": "스타일 299" }),
+        )
+        .unwrap();
+    session
+        .run("text.insert", json!({ "at": "s1/p2", "text": "!" }))
+        .unwrap();
+    let Err(SaveError::WouldLose(lost)) = session.save(false) else {
+        panic!("잃는 것을 묻지 않았다")
+    };
+    assert_eq!(lost, ["구역 1 문단 2: 스타일 번호 299"]);
+    assert_eq!(session.save(true).unwrap().lost, lost);
+    assert_eq!(second_paragraph(&path), "라마바!");
+}

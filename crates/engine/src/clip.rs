@@ -17,6 +17,7 @@ use doocom_model::{
     paragraph::{Control, List, Paragraph, Setting, new_pair_token},
     position::{ParagraphPath, Position},
     resource::{Resource, ResourceData},
+    save,
     shown::{Shown, blanks, shown},
     style::{
         BorderFill, BorderFillId, Bullet, BulletId, CharShape, CharShapeId, FromOne, Heading, NumberingId, ParaHead,
@@ -537,7 +538,7 @@ fn renumber(document: &Document, own: &mut [Paragraph]) {
 fn resource(document: &mut Document, own: &Resource) -> ResourceId {
     let known = document.resources.as_slice().iter().position(|other| other == own);
     known.map_or_else(
-        || ResourceId(Arc::make_mut(&mut document.resources).push(own.clone())),
+        || save::add_resource(document, own.clone()),
         |at| ResourceId(at as u32 + 1),
     )
 }

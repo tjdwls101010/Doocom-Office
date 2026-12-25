@@ -15,7 +15,10 @@ use doocom_model::{
     source_token::{SourceToken, SourceTokens},
     style::FromOne,
 };
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 pub const CONTENT: &str = "Contents/content.hpf";
 /// 꾸러미의 파트를 한 번 더 적어 두는 목록. 구역이 늘거나 줄 때만 고친다.
@@ -139,10 +142,22 @@ pub struct Changes {
     pub removed: Vec<String>,
 }
 
-/// 더한 그림들의 파트. 새 이름을 `names`에 잇고, 목차에 적을 것을 `changes`에 더한다. `is_chart`는 목록의 몇 번째 것이 차트의 자료인가다. 한글은 차트를 목차에 적지 않는다.
+/// `parts`가 그림을 가리키는 이름들. 목차에 없는 것을 가리키기도 한다.
+pub fn referenced<'a>(parts: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
+    let after = parts
+        .into_iter()
+        .flat_map(|text| text.split("binaryItemIDRef=\"").skip(1));
+    after
+        .filter_map(|rest| Some(rest.split('"').next()?.to_owned()))
+        .collect()
+}
+
+/// 더한 그림들의 파트. 새 이름을 `names`에 잇고, 목차에 적을 것을 `changes`에 더한다. `referenced`는 문서가 이미 가리키는 이름들이다. 목차에 없던 이름을 새 그림에 주면 없던 자리에 새 그림이 나타난다. `is_chart`는 목록의 몇 번째 것이 차트의 자료인가다. 한글은 차트를 목차에 적지 않는다.
+#[allow(clippy::too_many_arguments)]
 pub fn add_resources(
     package: &Package,
     content: &Element,
+    referenced: &HashSet<String>,
     added: &[Resource],
     is_chart: impl Fn(usize) -> bool,
     names: &mut ResourceNames,
@@ -157,7 +172,8 @@ pub fn add_resources(
             parts.push((names.add("Chart/chart", ".xml", taken), bytes.to_vec()));
             continue;
         }
-        let taken = |id: &String| content.descendants().any(|e| e.attribute("id") == Some(id));
+        let taken =
+            |id: &String| referenced.contains(id) || content.descendants().any(|e| e.attribute("id") == Some(id));
         let (name, media) = match &own.extension[..] {
             "ole" => ("ole", "application/ole".to_owned()),
             extension => ("image", format!("image/{extension}")),

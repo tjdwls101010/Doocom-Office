@@ -333,7 +333,11 @@ impl Command for SplitSection {
             let mut controls = own.controls();
             controls.find(|(_, own)| own.kind == ControlKind::SectionStart)
         });
-        let lists = masters.map_or(vec![], |(_, own)| own.lists.iter().map(inherited).collect());
+        // 정의 안에 머리말이 적힌 문서도 있다. 물려받는 것은 바탕쪽뿐이다.
+        let is_master = |own: &&List| own.role == ListRole::MasterPage;
+        let lists = masters.map_or(vec![], |(_, own)| {
+            own.lists.iter().filter(is_master).map(inherited).collect()
+        });
         let first = Control {
             kind: ControlKind::SectionStart,
             pair: None,
@@ -342,7 +346,7 @@ impl Command for SplitSection {
             table: None,
             frame: None,
             object: None,
-            setting: None,
+            setting: masters.and_then(|(_, own)| own.setting.clone()),
         };
         let own = Arc::make_mut(&mut context.draft.document.sections[section]);
         let paragraphs = own.paragraphs.split_off(index);
@@ -357,12 +361,17 @@ impl Command for SplitSection {
             let mut controls = own.controls();
             controls.any(|(at, control)| at < own.text_start() && control.kind == ControlKind::Columns)
         });
+        // 구역의 가운데에 정의가 또 있는 문서가 있다. 거기서 나누면 그것이 새 구역의 정의다. 구역에는 정의가 하나여야 한다.
+        let has_start = next.paragraphs.first().is_some_and(|own| {
+            let mut controls = own.controls();
+            controls.any(|(_, control)| control.kind == ControlKind::SectionStart)
+        });
         // 쪽 번호를 새로 시작하게 한 것은 앞 구역의 일이다.
         next.setup.start_numbers = Default::default();
         context.draft.document.sections.insert(section + 1, Arc::new(next));
         context.draft.steps.push(Step::SplitSection { path: start.path });
         let path = ParagraphPath::body(section + 1, 0);
-        let settings = [Some(first), (!has_columns).then_some(columns)];
+        let settings = [(!has_start).then_some(first), (!has_columns).then_some(columns)];
         for (at, control) in settings.into_iter().flatten().enumerate() {
             context.draft.insert_setting(&path, at, control);
         }

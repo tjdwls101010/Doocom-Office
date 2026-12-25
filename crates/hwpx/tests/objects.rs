@@ -9,7 +9,9 @@ use doocom_model::{
     document::{Document, PageSetup, Section},
     frame::{Area, Extent, Frame, TextWrap},
     number::{AutoNumber, HeaderFooter, MasterPage, MasterPages, NumberKind, PageEdge, Pages},
-    object::{Embedded, Object, Picture, Shape, ShapeKind, Size},
+    object::{
+        Arrow, ArrowKind, ArrowSize, Embedded, Line, LineAlignment, LineCap, Object, Picture, Shape, ShapeKind, Size,
+    },
     paragraph::{Control, ControlKind, Inline, List, ListRole, NoteKind, Paragraph, Setting},
     position::ParagraphPath,
     resource::{Resource, ResourceData},
@@ -17,8 +19,8 @@ use doocom_model::{
     section_setup::Binding,
     stored_layout::SettledLayout,
     style::{
-        BorderFill, BorderFillId, CharShape, FontFace, Gradient, GradientKind, Image, ImageEffect, NamedStyle,
-        ParaShape, PerScript, ResourceId, StyleKind, Styles, TabStops,
+        Border, BorderFill, BorderFillId, CharShape, FontFace, Gradient, GradientKind, Image, ImageEffect, LineKind,
+        NamedStyle, ParaShape, PerScript, ResourceId, StyleKind, Styles, TabStops,
     },
     table::{Cell, CellAlignment, Sides, Table, TableBreak, TextDirection},
 };
@@ -857,6 +859,80 @@ fn 이_형식에_없는_값은_조용히_바꾸지_않고_알린다() {
             "구역 1 문단 1: 이 형식에 담지 못한 개체의 내용",
         ]
     );
+}
+
+/// 선이 없는 도형과 화살표가 없는 선에도 한글은 화살표의 꼴과 크기를 적어 둔다. 그때까지 보이지 않던 값이 선을 그으면서 되살아나지 않는다.
+#[test]
+fn 없던_선과_화살표를_그으면_남아_있던_값이_되살아나지_않는다() {
+    let line =
+        |rest: &str| format!(r##"<hp:lineShape color="#00FF00" width="7" {rest} outlineStyle="NORMAL" alpha="0"/>"##);
+    let none = line(
+        r#"style="NONE" endCap="ROUND" headStyle="NORMAL" tailStyle="ARROW" headfill="0" tailfill="1" headSz="LARGE_LARGE" tailSz="SMALL_LARGE""#,
+    );
+    let plain = line(
+        r#"style="SOLID" endCap="FLAT" headStyle="NORMAL" tailStyle="NORMAL" headfill="1" tailfill="1" headSz="MEDIUM_MEDIUM" tailSz="MEDIUM_MEDIUM""#,
+    );
+    let own = &elements()[2];
+    assert!(own.contains(LINE));
+    let black = Line {
+        kind: LineKind::Solid,
+        width: HwpUnit(33),
+        color: Color::BLACK,
+        cap: LineCap::Flat,
+        alignment: LineAlignment::Center,
+        start: None,
+        end: None,
+        alpha: 0,
+    };
+    let arrow = Arrow {
+        kind: ArrowKind::Arrow,
+        filled: false,
+        width: ArrowSize::Small,
+        length: ArrowSize::Small,
+    };
+    let green = Color {
+        green: 255,
+        ..Color::BLACK
+    };
+    let with_arrow = Line {
+        width: HwpUnit(7),
+        color: green,
+        end: Some(arrow),
+        ..black
+    };
+    for (old, was, new) in [(none, false, black), (plain, true, with_arrow)] {
+        let opened = open(&own.replace(LINE, &old));
+        let (xml, report) = changed(&opened, 0, |own| {
+            assert_eq!(shape_of(own).line.is_some(), was);
+            shape_of(own).line = Some(new);
+        });
+        assert_eq!(report.lost, Vec::<String>::new());
+        let again = open_with(&xml, &[]);
+        let (_, control) = again.document.sections[0].paragraphs[0].controls().next().unwrap();
+        assert_eq!(shape_of(&mut Control::clone(control)).line, Some(new));
+    }
+}
+
+/// 구분선이 없는 각주 모양에 남은 굵기와 색도 같다.
+#[test]
+fn 없던_구분선을_그으면_남아_있던_굵기가_되살아나지_않는다() {
+    let old = r##"<hp:noteLine length="-1" type="SOLID" width="0.12 mm" color="#000000"/>"##;
+    assert!(SECTION.contains(old));
+    let none = r##"<hp:noteLine length="-1" type="NONE" width="0.7 mm" color="#FF0000"/>"##;
+    let opened = open(&SECTION.replacen(old, none, 1));
+    let mut document = opened.document.clone();
+    let setup = &mut Arc::make_mut(&mut document.sections[0]).setup;
+    let plain = Border {
+        kind: LineKind::Solid,
+        width: 0,
+        color: Color::BLACK,
+    };
+    assert_eq!(setup.footnotes.line, None);
+    setup.footnotes.line = Some(plain);
+    let (file, report) = save(&opened, &document);
+    assert_eq!(report.lost, Vec::<String>::new());
+    let again = read(&file).unwrap().document;
+    assert_eq!(again.sections[0].setup.footnotes.line, Some(plain));
 }
 
 /// 원본이 있는 그림은 값을 바꿔도 효과를 잃지 않는다.

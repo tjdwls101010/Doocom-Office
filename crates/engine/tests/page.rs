@@ -389,3 +389,49 @@ fn 구역을_나누면_바탕쪽의_책갈피는_앞_구역에만_있고_짝은_
     let every = session.document().every_paragraph();
     assert_eq!(every.filter(|(_, own)| own.plain_text() == "머리").count(), 1);
 }
+
+/// 다른 프로그램이 만든 문서에는 구역의 가운데 문단에 구역 정의가 또 있기도 하다. 거기서 나누면 새 구역의 정의는 그것 하나다.
+#[test]
+fn 구역_정의가_든_문단에서_나눠도_정의는_하나다() {
+    let again = |own: String| {
+        let start = own.find("<hp:secPr>").unwrap_or(0);
+        let end = own.find("</hp:secPr>").map_or(0, |at| at + "</hp:secPr>".len());
+        let definition = own[start..end].to_owned();
+        own.replace(
+            "<hp:t>바사 아자차</hp:t>",
+            &format!("{definition}<hp:t>바사 아자차</hp:t>"),
+        )
+    };
+    let bytes = patched(&workshop_bytes(&[]), again, &[]);
+    let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+    let starts = |session: &Session, section: usize| {
+        let first = &session.document().sections[section].paragraphs[0];
+        first
+            .controls()
+            .filter(|(_, own)| own.kind == ControlKind::SectionStart)
+            .count()
+    };
+    run(&mut session, "section.split", json!({ "at": "s1/p2" }));
+    assert_eq!([starts(&session, 0), starts(&session, 1)], [1, 1]);
+    let (bytes, report) = session.to_bytes().unwrap();
+    assert_eq!(report.lost, [""; 0]);
+    let again = Session::from_bytes(&bytes, fonts()).unwrap();
+    assert_eq!([starts(&again, 0), starts(&again, 1)], [1, 1]);
+}
+
+/// 다른 프로그램은 머리말을 구역 정의 안에 적기도 한다. 머리말은 앞 구역에서 이어지므로 새 구역의 정의로 옮기지 않는다.
+#[test]
+fn 구역_정의_안의_머리말은_새_구역으로_복사하지_않는다() {
+    let header = r#"</hp:pagePr><hp:header id="1" applyPageType="BOTH"><hp:subList><hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>머리</hp:t></hp:run></hp:p></hp:subList></hp:header>"#;
+    let bytes = patched(&workshop_bytes(&[]), |own| own.replace("</hp:pagePr>", header), &[]);
+    let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+    let heads = |session: &Session| {
+        let every = session.document().every_paragraph();
+        every.filter(|(_, own)| own.plain_text() == "머리").count()
+    };
+    assert_eq!(heads(&session), 1);
+    run(&mut session, "section.split", json!({ "at": "s1/p2" }));
+    assert_eq!(heads(&session), 1);
+    let (_, report) = session.to_bytes().unwrap();
+    assert_eq!(report.lost, [""; 0]);
+}

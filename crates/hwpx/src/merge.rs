@@ -235,10 +235,27 @@ fn same(a: &Element, b: &Element) -> bool {
         })
 }
 
+/// 갈래의 이름, 꺼졌다는 값, 그때 뜻이 없어지는 속성들. 비어 있으면 요소의 모든 속성이다. 한글은 선과 그림자와 화살표가 없어도 나머지 속성에 값을 남겨 둔다.
+const SWITCHES: [(&str, &str, &[&str]); 4] = [
+    ("style", "NONE", &[]),
+    ("type", "NONE", &[]),
+    ("headStyle", "NORMAL", &["headfill", "headSz"]),
+    ("tailStyle", "NORMAL", &["tailfill", "tailSz"]),
+];
+
+/// 꺼져 있던 것을 켜면서 뜻이 생긴 속성인가. 원본에 남은 값이 되살아나지 않게 새 값을 적는다.
+fn is_awakened(name: &str, old: &Element, new: &Element) -> bool {
+    SWITCHES.iter().any(|(kind, off, rest)| {
+        let was_off = old.attribute(kind) == Some(*off);
+        let is_on = new.attribute(kind).is_some_and(|own| own != *off);
+        was_off && is_on && (rest.is_empty() || rest.contains(&name))
+    })
+}
+
 fn attributes(tag: &str, old: &Element, new: &Element) -> String {
     let mut tag = tag.to_owned();
     for (name, value) in &new.attributes {
-        if old.attribute(name) != Some(value) {
+        if old.attribute(name) != Some(value) || is_awakened(name, old, new) {
             let mut escaped = String::new();
             escape_attribute(value, &mut escaped);
             tag = with_attribute(&tag, name, &escaped);
