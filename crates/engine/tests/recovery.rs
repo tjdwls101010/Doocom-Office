@@ -36,7 +36,7 @@ fn insert(session: &mut Session, text: &str) {
 /// 사본을 쓰고 그 바이트를 준다.
 fn copied(session: &mut Session, folder: &TempDir) -> Vec<u8> {
     let copy = folder.path().join("사본");
-    session.snapshot().unwrap().write(&copy).unwrap();
+    session.snapshot().write(&copy).unwrap();
     let bytes = fs::read(&copy).unwrap();
     fs::remove_file(copy).unwrap();
     bytes
@@ -51,7 +51,7 @@ fn 떼어_낸_뒤에_고친_것은_사본에_들어가지_않고_원본은_그�
     let (folder, path, mut session) = on_disk();
     let original = fs::read(&path).unwrap();
     let copy = folder.path().join("사본");
-    let snapshot = session.snapshot().unwrap();
+    let snapshot = session.snapshot();
     assert_eq!(snapshot.revision(), session.revision());
     // 뒤에서 쓰는 동안 앞에서는 계속 고친다.
     let writing = std::thread::spawn({
@@ -110,7 +110,7 @@ fn 다른_형식으로_저장한_문서의_사본은_새_형식이다() {
     let again = recovered(&copied(&mut session, &folder), None, "");
     assert_eq!((again.format(), &texts(&again)[1][..]), (FileFormat::Hwp, "라마바!?"));
     // 사본을 떼어 낸 채로 원래 형식으로 돌아와도 서로 건드리지 않는다.
-    let held = session.snapshot().unwrap();
+    let held = session.snapshot();
     session.save_as(&folder.path().join("다시.hwpx"), false, true).unwrap();
     let copy = folder.path().join("늦은 사본");
     held.write(&copy).unwrap();
@@ -131,7 +131,7 @@ fn 암호_문서의_사본에도_암호가_걸린다() {
     session.save(false).unwrap();
     session.set_password(None).unwrap();
     let copy = folder.path().join("사본");
-    let lost = session.snapshot().unwrap().write(&copy).unwrap();
+    let lost = session.snapshot().write(&copy).unwrap();
     assert!(lost[0].contains("암호"), "{lost:?}");
     assert!(matches!(
         open(&fs::read(&copy).unwrap(), None),
@@ -173,11 +173,20 @@ fn 되살린_암호_문서에서_암호를_풀어도_저장하기_전의_사본�
 }
 
 #[test]
-fn 조합하는_동안에는_떼어_내지_않고_조합을_이어_둔다() {
-    let (_folder, _, mut session) = on_disk();
-    session.set_composing("ㅎ", Duration::from_secs(1)).unwrap();
-    assert!(session.snapshot().is_none());
-    assert_eq!(session.composing(), Some("ㅎ"));
+fn 조합하는_동안에도_앞서_친_글은_떼어_내고_조합은_이어진다() {
+    let mut session = workshop();
+    let when = std::time::Duration::from_secs(1);
+    session.type_text("앞의 글", when).unwrap();
+    session.set_composing("한", when).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let copy = folder.path().join("사본.hwpx");
+    assert_eq!(session.snapshot().write(&copy).unwrap(), [""; 0]);
+    assert_eq!(session.composing(), Some("한"));
+    let first = |session: &Session| session.document().sections[0].paragraphs[0].plain_text();
+    let again = Session::open(&copy, None, fonts()).unwrap();
+    assert!(first(&again).contains("앞의 글") && !first(&again).contains('한'));
+    session.commit_composing();
+    assert!(first(&session).contains("앞의 글한"));
 }
 
 /// 사본을 쓰다 자리가 모자라면 앞에서 쓴 사본의 폴더에는 아무것도 남지 않는다.
@@ -185,7 +194,7 @@ fn 조합하는_동안에는_떼어_내지_않고_조합을_이어_둔다() {
 fn 쓸_수_없는_곳이면_이유를_말하고_아무것도_남기지_않는다() {
     let (folder, _, mut session) = on_disk();
     let missing = folder.path().join("없는 폴더/사본");
-    assert!(session.snapshot().unwrap().write(&missing).is_err());
+    assert!(session.snapshot().write(&missing).is_err());
     assert!(!missing.exists());
 }
 

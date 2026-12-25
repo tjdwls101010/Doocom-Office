@@ -130,36 +130,44 @@ struct RecoveryTests {
         document.close()
     }
 
-    @Test("글자를 조합하는 동안에는 기다렸다가 확정된 뒤에 쓴다")
+    @Test("글자를 조합하는 동안에도 앞서 친 글은 남고, 조합은 끊기지 않으며, 못 쓴다고 하지 않는다")
     func composing() throws {
         let document = try open()
-        let view = try #require(document.windowControllers.first as? DocumentWindowController).pageView
-        view.insertText("새 ", replacementRange: NSRange(location: NSNotFound, length: 0))
-        view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
-        #expect(!wait(0.2) { !written().isEmpty })
-        #expect(view.hasMarkedText(), "조합이 끊겼다")
-        view.insertText("한", replacementRange: NSRange(location: NSNotFound, length: 0))
+        document.recovery = RecoveryKeeper(for: document, slot: store.slot(), timing: .init(pause: 0.05, limit: 0.1))
+        let window = try #require(document.windowControllers.first as? DocumentWindowController)
+        let nowhere = NSRange(location: NSNotFound, length: 0)
+        window.pageView.insertText("새 ", replacementRange: nowhere)
+        window.pageView.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: nowhere)
         #expect(wait { !written().isEmpty })
+        // 한도의 세 배가 지나도 조합 중이라는 까닭으로 경고하지 않는다.
+        _ = wait(0.5) { false }
+        #expect(window.pageView.hasMarkedText(), "조합이 끊겼다")
+        #expect(window.workspace.banner.isHidden)
         let again = shown(try HancomDocument(recovering: try #require(try afterCrash().leftovers().first)))
-        #expect(first(again) == "새 한글자 입력 시험")
+        #expect(first(again) == "새 글자 입력 시험")
         document.close()
         again.close()
     }
 
-    /// 표시로 조합하는 입력기로 쉬지 않고 치면 쓸 때마다 조합 중일 수 있다. 그때마다 한도를 처음부터 세면 끝없이 밀린다.
-    @Test("한도가 지났으면 글자가 확정되는 대로 쓴다")
-    func limitWhileComposing() throws {
+    @Test("고친 문서를 옮기면 되살려 저장할 자리도 따라가고, 원본이 사라졌으면 저장할 곳을 묻는다")
+    func movedFile() throws {
         let document = try open()
-        document.recovery = RecoveryKeeper(for: document, slot: store.slot(), timing: .init(pause: 60, limit: 2))
-        let view = try #require(document.windowControllers.first as? DocumentWindowController).pageView
-        let nowhere = NSRange(location: NSNotFound, length: 0)
-        view.insertText("새 ", replacementRange: nowhere)
-        view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: nowhere)
-        #expect(!wait(2.4) { !written().isEmpty })
-        view.insertText("한", replacementRange: nowhere)
-        let started = Date()
+        try type("새 ", in: document)
         #expect(wait { !written().isEmpty })
-        #expect(Date().timeIntervalSince(started) < 1.3, "한도를 처음부터 다시 셌다")
+        let moved = work.appending(path: "옮김.hwpx")
+        try FileManager.default.moveItem(at: work.appending(path: "보고서.hwpx"), to: moved)
+        document.fileURL = moved
+        #expect(wait { (try? afterCrash().leftovers().first?.info.original?.lastPathComponent) == "옮김.hwpx" })
+        let copy = try #require(try afterCrash().leftovers().first)
+        let later = try #require(try afterCrash().leftovers().first)
+        let again = shown(try HancomDocument(recovering: copy))
+        #expect(again.fileURL == moved)
+        again.close()
+        // 앱이 꺼진 사이에 옮겼다.
+        try FileManager.default.moveItem(at: moved, to: work.appending(path: "또 옮김.hwpx"))
+        let lost = shown(try HancomDocument(recovering: later))
+        #expect(lost.fileURL == nil && lost.displayName == "옮김.hwpx" && lost.isDocumentEdited)
+        lost.close()
         document.close()
     }
 

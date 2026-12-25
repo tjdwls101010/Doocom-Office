@@ -287,7 +287,7 @@ fn 가득_찬_디스크에서도_원본이_그대로이고_자리를_비우면_�
     left.sort();
     assert!(fs::read(&path).unwrap() == original(), "원본이 달라졌다");
     assert_eq!(left, ["a.hwpx", "filler"]);
-    assert!(session.snapshot().unwrap().write(&folder.path().join("사본")).is_err());
+    assert!(session.snapshot().write(&folder.path().join("사본")).is_err());
     fs::remove_file(filler).unwrap();
     session.save(false).unwrap();
     assert_eq!(texts(&Session::open(&path, None, fonts()).unwrap())[1], "라마바!");

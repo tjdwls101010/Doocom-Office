@@ -24,25 +24,27 @@ pub struct Snapshot {
 }
 
 impl Session {
-    /// 지금 문서를 떼어 낸다. 글자를 조합하는 동안에는 문서와 배치가 서로 달라 `None`이다. 조합을 끊지 않으려면 끝난 뒤에 다시 부른다.
-    pub fn snapshot(&mut self) -> Option<Snapshot> {
-        if self.composing().is_some() {
-            return None;
-        }
-        let settled = self.pages().settled().clone();
+    /// 지금 문서를 떼어 낸다. 조합 중인 글자는 아직 문서의 것이 아니어서 빠지고, 조합은 이어진다.
+    pub fn snapshot(&mut self) -> Snapshot {
+        // 화면의 배치에는 조합 중인 글자가 들어 있어 문서와 줄이 다르다.
+        let settled = match self.composing() {
+            Some(_) => self.settled_pages(),
+            None => self.pages().clone(),
+        };
+        let settled = settled.settled().clone();
         let mut document = self.document().clone();
         let mut relocked = false;
         if let (Protection::None, Protection::Password(password)) = (&document.protection, self.saved_protection()) {
             document.protection = Protection::Password(password.clone());
             relocked = true;
         }
-        Some(Snapshot {
+        Snapshot {
             document,
             origin: self.origin().clone(),
             settled,
             revision: self.revision().to_owned(),
             relocked,
-        })
+        }
     }
 
     /// 사본에서 문서를 되살린다. 저장하지 않은 내용이므로 처음부터 고친 상태다. `path`와 `revision`은 사본을 떼어 낸 문서의 것이고, 그사이 원본이 바뀌었으면 저장이 막힌다.

@@ -114,6 +114,7 @@ fn Session::set_composing
 fn Session::set_password
 fn Session::set_typing_format
 fn Session::snapshot
+fn Session::start_here
 fn Session::statistics
 fn Session::step_cell
 fn Session::styles

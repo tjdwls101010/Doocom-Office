@@ -17,7 +17,10 @@ final class HancomDocument: NSDocument {
     convenience init(newDocument format: String, setup: [EngineOperation]) throws {
         self.init()
         let session = try EngineSession(newDocument: format)
-        if !setup.isEmpty { try session.run(setup) }
+        if !setup.isEmpty {
+            try session.run(setup)
+            session.startHere()
+        }
         (self.session, savingFormat, fileType) = (session, format, DocumentController.type)
     }
 
@@ -76,15 +79,25 @@ final class HancomDocument: NSDocument {
     /// 복구본에서 되살린다. 고친 상태로 열리고, 저장하면 원래 있던 자리의 파일을 바꾼다.
     convenience init(recovering copy: RecoveryCopy) throws {
         self.init()
-        session = try Self.unlocking(copy.info.name) { try EngineSession(recovering: copy.document, original: copy.info.original, revision: copy.info.revision, password: $0) }
-        (fileType, fileURL, savingFormat) = (DocumentController.type, copy.info.original, session?.summary?.format ?? savingFormat)
-        if copy.info.original == nil { displayName = copy.info.name }
+        // 앱이 꺼진 사이에 원본을 옮겼거나 지웠으면 저장할 곳을 묻게 한다. 옛 자리에 쓰면, 옮긴 파일은 옛 글 그대로인데 저장된 줄 안다.
+        let original = copy.info.original.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        session = try Self.unlocking(copy.info.name) { try EngineSession(recovering: copy.document, original: original, revision: copy.info.revision, password: $0) }
+        (fileType, fileURL, savingFormat) = (DocumentController.type, original, session?.summary?.format ?? savingFormat)
+        if original == nil { displayName = copy.info.name }
         recovery = RecoveryKeeper(for: self, slot: copy.slot)
         updateChangeCount(.changeDone)
     }
 
     /// 밖에서 옮겨진 파일은 AppKit이 다른 스레드에서 바꾸기도 한다.
-    override var fileURL: URL? { didSet { Self.later { [weak self] in self?.windowControllers.forEach { ($0 as? DocumentWindowController)?.checkFile() } } } }
+    override var fileURL: URL? {
+        didSet {
+            let isMoved = fileURL != oldValue
+            Self.later { [weak self] in
+                self?.windowControllers.forEach { ($0 as? DocumentWindowController)?.checkFile() }
+                if isMoved { self?.recovery?.moved() }
+            }
+        }
+    }
 
     override func close() {
         recovery?.discard()
@@ -177,6 +190,8 @@ final class HancomDocument: NSDocument {
         fileURL = url
         fileModificationDate = try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
         updateChangeCount(.changeCleared)
+        // 저장을 직접 하므로 '최근 문서'에도 직접 넣는다.
+        (NSDocumentController.shared as? DocumentController)?.noteNewRecentDocument(self)
         recovery?.discard()
         windowControllers.forEach { own in Warning.allCases.forEach { (own as? DocumentWindowController)?.settle($0) } }
         completionHandler(nil)
@@ -216,7 +231,21 @@ final class HancomDocument: NSDocument {
     /// AppKit은 파일의 시각이 달라졌으면 덮어쓸지 먼저 묻고, 덮어쓰겠다고 해도 엔진은 내용이 달라졌으면 거절한다. 물음이 둘이 되지 않게 시각을 맞춰 두고, 내용을 보는 엔진에게 맡긴다.
     override func save(withDelegate delegate: Any?, didSave selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         if let now = fileURL.flatMap({ try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }) { fileModificationDate = now }
-        super.save(withDelegate: delegate, didSave: selector, contextInfo: contextInfo)
+        // AppKit은 처음 연 이름을 따로 기억하고, 우리가 저장을 직접 하므로 그 기억이 고쳐지지 않는다. 맡기면 다른 이름으로 저장한 뒤로 ⌘S마다 "이름이 바뀌었다"고 묻는다. 휴지통에 든 파일만은 AppKit이 알리게 둔다: 거기 저장하면 비울 때 사라진다.
+        guard let fileURL, let fileType, !Self.isTrashed(fileURL) else { return super.save(withDelegate: delegate, didSave: selector, contextInfo: contextInfo) }
+        save(to: fileURL, ofType: fileType, for: .saveOperation, delegate: delegate, didSave: selector, contextInfo: contextInfo)
+    }
+
+    private static func isTrashed(_ file: URL) -> Bool {
+        var relation = FileManager.URLRelationship.other
+        try? FileManager.default.getRelationship(&relation, of: .trashDirectory, in: [], toItemAt: file)
+        return relation == .contains
+    }
+
+    /// 닫거나 끝낼지 묻기 전에 조합 중인 글자를 확정한다. 그 글자뿐이면 고치지 않은 문서로 보여, 묻지 않고 닫힌다.
+    override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        windowControllers.forEach { ($0 as? DocumentWindowController)?.pageView.finishComposing() }
+        super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
     }
 
     /// 메일에서 바로 연 첨부처럼, 고칠 수는 있지만 그 자리에 저장할 수 없는 파일인가. 저장은 같은 폴더에 쓴 뒤 자리를 바꾸는 것이라 폴더에도 쓸 수 있어야 한다.

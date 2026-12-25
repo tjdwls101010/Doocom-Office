@@ -17,12 +17,11 @@ const _: () = {
     any_thread::<DoocomSnapshot>();
 };
 
-/// 지금 문서를 떼어 낸다. 글자를 조합하는 동안에는 null이다. 끝난 뒤에 다시 부른다.
+/// 지금 문서를 떼어 낸다. 조합 중인 글자는 빠지고, 조합은 이어진다. 배치하지 못하는 문서면 null이다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_snapshot(session: &mut DoocomSession) -> *mut DoocomSnapshot {
     guard(std::ptr::null_mut(), || {
-        let snapshot = session.session.snapshot().map(DoocomSnapshot);
-        snapshot.map_or(std::ptr::null_mut(), |own| Box::into_raw(Box::new(own)))
+        Box::into_raw(Box::new(DoocomSnapshot(session.session.snapshot())))
     })
 }
 

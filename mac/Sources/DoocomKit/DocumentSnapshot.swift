@@ -17,7 +17,7 @@ public final class DocumentSnapshot: @unchecked Sendable {
 }
 
 extension EngineSession {
-    /// 지금 문서를 떼어 낸다. 글자를 조합하는 동안에는 `nil`이다.
+    /// 지금 문서를 떼어 낸다. 조합 중인 글자는 빠지고 조합은 이어진다. 배치하지 못하는 문서면 `nil`이다.
     public func snapshot() -> DocumentSnapshot? { doocom_snapshot(raw).map(DocumentSnapshot.init) }
 
     /// 사본에서 되살린다. 고친 상태로 열리고, 저장하면 `original`을 바꾼다. `revision`은 사본을 쓸 때 받은 것이다.
