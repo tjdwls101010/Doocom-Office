@@ -377,7 +377,7 @@ extension DocumentWindowController: PageViewDelegate {
         let panels = PanelRule.visible(options, width: workspace.bounds.width)
         // 본문은 뒤에 있다. 보이는 배율은 모든 쪽 보기의 것이다.
         if options.allPages {
-            if state.panels != panels { scheduleRefresh() }
+            if state.panels != panels || state.zoom != workspace.grid.shownZoom || state.zoomRange != workspace.grid.zoomRange { scheduleRefresh() }
             return
         }
         // 폭 맞춤이 정한 배율은 이 창의 폭에서만 뜻이 있다.
@@ -417,11 +417,11 @@ extension DocumentWindowController: SidebarSource {
         if pageViewHolds(pageView) { return true }
         NumberField.commitTyping(in: window)
         pageView.finishComposing()
-        defer {
-            leaveAllPages(restoring: false)
-            pageView.refresh()
-        }
-        return try session.findNext(query.json, backward: backward)
+        guard try session.findNext(query.json, backward: backward) else { return false }
+        // 찾은 곳은 본문에서 보인다.
+        leaveAllPages(restoring: false)
+        pageView.refresh()
+        return true
     }
 
     var selected: (from: String, to: String)? { session.place.map { ($0.from, $0.to) } }

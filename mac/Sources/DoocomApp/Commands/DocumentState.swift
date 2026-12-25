@@ -44,7 +44,7 @@ struct DocumentState: Equatable {
     var isTrying: Bool { trying != nil }
 
     /// 지금 문서를 고칠 수 없는 까닭. 고칠 수 있으면 `nil`이다.
-    var locked: String? { isTrying ? Need.trying : engine.editable ? nil : Need.readOnly }
+    var locked: String? { isTrying ? Need.trying : view.allPages ? Need.allPages : engine.editable ? nil : Need.readOnly }
     /// 이 글꼴을 대신 그리는 글꼴의 이름. 이 Mac에 있는 글꼴이면 `nil`이다.
     func substitute(for font: String?) -> String? {
         guard let own = missingFonts.first(where: { $0.font == font }) else { return nil }

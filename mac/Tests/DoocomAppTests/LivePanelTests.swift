@@ -289,6 +289,7 @@ struct LivePanelTests {
         #expect(window.subtitle == "저장하면 암호가 걸림")
         document.save(nil)
         settle(0.2)
+        #expect(window.subtitle == "암호 문서", "저장이 끝나면 다음 일을 기다리지 않는다")
         #expect(try told() == ["암호 문서", "암호가 걸려 있음"])
         try bench.session.setPassword(nil)
         #expect(try told() == ["저장하면 암호가 풀림", "저장하면 암호가 풀림"])

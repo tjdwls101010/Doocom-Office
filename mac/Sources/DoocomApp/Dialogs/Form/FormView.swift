@@ -138,7 +138,10 @@ final class FormView: NSView {
         case .number(let unit, let range, let step): return numberField(unit, range, step, read: \.number, write: { .number($0) })
         case .restart(let range):
             let number = scope.numberField("\(field.label) 새 번호", unit: .count, range: range, width: 72, usual: 1) { set(.number($0)) }
-            let kind = ChoiceField(field.label, [.init("none", "앞에서 이어서"), .init("new", "새 번호로 시작")], width: 128) { set($0 == "none" ? "none" : 1) }
+            let kind = ChoiceField(field.label, [.init("none", "앞에서 이어서"), .init("new", "새 번호로 시작")], width: 128) {
+                // 이미 새 번호인 것을 다시 골라도 그 번호는 그대로다.
+                if $0 == "none" { set("none") } else if value()?.number == nil { set(1) }
+            }
             return follow(row([kind, number], spacing: Space.small), stops: [kind, number.input]) { _, isOn in
                 let own = value()
                 kind.show(own == nil ? nil : own == "none" ? "none" : "new")

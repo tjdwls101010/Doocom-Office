@@ -189,7 +189,9 @@ struct Shown {
 
 fn paper(session: &mut Session, params: &Paper) -> Result<Value, String> {
     let page = session.pages().iter().nth(params.page);
-    let (setup, body) = page.map(|page| (*page.setup(), page.body())).ok_or("없는 쪽이다")?;
+    let (setup, body, mirrored) = page
+        .map(|page| (*page.setup(), page.body(), page.is_mirrored()))
+        .ok_or("없는 쪽이다")?;
     // 제본 여백이 옆에 있으면 본문이 그만큼 좁다.
     let beside = setup.width - setup.left - setup.right - body.width;
     let points = |value: i32| f64::from(value) / 100.0;
@@ -202,7 +204,7 @@ fn paper(session: &mut Session, params: &Paper) -> Result<Value, String> {
             "x": points(body.left.0), "y": points(body.top.0),
             "width": points(body.width.0), "height": points(body.height.0),
         },
-        "gutter": points(beside.0), "mirrored": body.left != setup.left + beside,
+        "gutter": points(beside.0), "mirrored": mirrored,
     }))
 }
 

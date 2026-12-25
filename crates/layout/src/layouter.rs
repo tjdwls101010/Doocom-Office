@@ -969,6 +969,11 @@ pub(crate) fn field(section: &Section) -> Field {
     }
 }
 
+/// 규칙 "맞쪽 편집": 왼쪽과 오른쪽 여백을 서로 바꾸는 쪽인가
+pub(crate) fn is_mirrored(setup: &SectionSetup, even: bool) -> bool {
+    even && setup.binding == Binding::Facing
+}
+
 /// 본문이 놓이는 네모
 ///
 /// 규칙 "맞쪽 편집": 짝수 쪽에서는 왼쪽과 오른쪽 여백을 서로 바꾼다. 제본 여백은 안쪽에 있어 함께 옮겨 간다.
@@ -979,7 +984,7 @@ pub(crate) fn body_frame(page: &PageSetup, setup: &SectionSetup, even: bool) -> 
     } else {
         (page.gutter, HwpUnit::ZERO)
     };
-    let mirrored = even && setup.binding == Binding::Facing;
+    let mirrored = is_mirrored(setup, even);
     Frame {
         left: if mirrored { page.right } else { page.left + beside },
         top: page.top + page.header + above,

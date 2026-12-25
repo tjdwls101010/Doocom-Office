@@ -317,13 +317,23 @@ extension Dialogs {
         return row(buttons)
     }
 
-    static let pageNumber = DialogSpec(
+    /// 긴 문단이 쪽을 모두 차지했다. 앞쪽에서 이어진 문단에 달면 앞쪽부터 바뀐다.
+    private static let nowhere = "이 쪽에서 시작하는 문단이 없어 이 쪽에만 할 수 없습니다. 쪽의 첫머리에서 Return을 눌러 문단을 나눈 뒤에 다시 해 주세요."
+
+    static func pageNumber(canRestart: Bool) -> DialogSpec { DialogSpec(
         title: "쪽 번호", width: 420,
         tabs: [.init("", .pageNumber, [
             .init("자리", [[.custom(numberPlace)]]),
-            .init("모양", [[.choice("number", "번호", numberFormats), .check("dash", "양옆에 줄표 넣기")], [.restart("number", "이 쪽의 번호").from(.numberRestart)]]),
-        ])]
-    )
+            .init("모양", [[.choice("number", "번호", numberFormats), .check("dash", "양옆에 줄표 넣기")], canRestart ? [.restart("number", "이 쪽의 번호").from(.numberRestart)] : [.note(nowhere)]]),
+        ])],
+        steps: { model in
+            // 한 쪽에 새 번호가 여럿이면 모두 없애야 앞에서 이어진다.
+            let every = model.given(.engine(.numberRestart)).details?["every"]?.array ?? []
+            return model.steps.flatMap { step in
+                step.0 == .numberRestart && step.1["number"] == "none" && !every.isEmpty ? every.map { at in (step.0, step.1.merging(["at": at]) { $1 }) } : [step]
+            }
+        }
+    ) }
 
     /// 종이의 어디에 번호가 놓일지를 그림으로 고른다.
     private static func numberPlace(_ scope: FormScope) -> NSView {
@@ -356,13 +366,19 @@ extension Dialogs {
         return grid
     }
 
-    static let hide = DialogSpec(
-        title: "감추기", width: 340,
-        tabs: [.init("", .pageHide, [
-            .init("이 쪽에서만 감출 것", [[.check("header", "머리말"), .check("footer", "꼬리말"), .check("page_number", "쪽 번호")], [.check("master_page", "바탕쪽"), .check("border", "테두리"), .check("background", "배경")]]),
-            .init(nil, [[.note("모두 끄고 확인하면 이 쪽의 감추기를 없앱니다.")]]),
-        ])]
-    )
+    static func hide(canHide: Bool) -> DialogSpec {
+        let isOpen: Field.Condition = { _ in canHide }
+        return DialogSpec(
+            title: "감추기", width: 340,
+            tabs: [.init("", .pageHide, [
+                .init("이 쪽에서만 감출 것", [
+                    [.check("header", "머리말", if: isOpen), .check("footer", "꼬리말", if: isOpen), .check("page_number", "쪽 번호", if: isOpen)],
+                    [.check("master_page", "바탕쪽", if: isOpen), .check("border", "테두리", if: isOpen), .check("background", "배경", if: isOpen)],
+                ]),
+                .init(nil, [[.note(canHide ? "모두 끄고 확인하면 이 쪽의 감추기를 없앱니다." : nowhere)]]),
+            ])]
+        )
+    }
 
     static let noteShape = DialogSpec(title: "각주·미주 모양", width: 470, tabs: [
         noteTab("각주", .footnotes, [("each_column", "단마다 아래"), ("across_columns", "쪽 전체 폭으로"), ("rightmost_column", "맨 오른쪽 단에")]),

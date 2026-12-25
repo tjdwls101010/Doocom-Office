@@ -13,6 +13,7 @@ fn Page::extent
 fn Page::frames
 fn Page::glyphs
 fn Page::is_filled_at
+fn Page::is_mirrored
 fn Page::lines
 fn Page::objects
 fn Page::printed_number

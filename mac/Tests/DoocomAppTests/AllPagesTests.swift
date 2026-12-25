@@ -139,6 +139,50 @@ struct AllPagesTests {
         #expect(bench.window.options.allPages && grid.selected == 7 && !bench.session.paragraphs.contains { $0.text.contains("더한 말") }, "\(bench.window.options.allPages) \(grid.selected) \(bench.session.caret.page) \(bench.window.workspace.status.message?.text ?? "")")
     }
 
+    @Test("대화상자를 닫아도 초점은 이 화면이고, 리본과 속성 패널의 칸은 보이지 않는 선택을 고치지 못한다")
+    func hiddenSelectionIsSafe() throws {
+        let bench = try open(9)
+        bench.window.setOptions(ViewOptions(inspector: true))
+        try bench.pick(.text("s1/p3", 0, 2))
+        bench.window.perform("view.pages.all")
+        for id in [DialogID.goTo, .information] {
+            bench.window.present(id)
+            try #require(bench.window.dialog).close()
+            #expect(bench.window.window?.firstResponder === grid(bench))
+        }
+        bench.settle()
+        let fields = bench.window.workspace.descendants(NumberField.self).filter { !$0.isHiddenOrHasHiddenAncestor }
+        #expect(!fields.isEmpty && fields.allSatisfy { !$0.isEnabled })
+        #expect(bench.window.state.locked == Need.allPages)
+        // 돌아오면 다시 쓸 수 있다.
+        bench.window.perform("view.pages.all")
+        bench.settle()
+        #expect(bench.window.workspace.descendants(NumberField.self).contains { $0.isEnabled })
+    }
+
+    @Test("찾는 말이 없으면 그대로 있고, 있으면 본문에서 보인다")
+    func finding() throws {
+        let bench = try open(9)
+        bench.window.perform("view.pages.all")
+        #expect(try !bench.window.findNext(FindQuery(text: "없는 말"), backward: false) && bench.window.options.allPages)
+        #expect(throws: (any Error).self) { try bench.window.findNext(FindQuery(text: "(", usesPattern: true), backward: false) }
+        #expect(bench.window.options.allPages)
+        #expect(try bench.window.findNext(FindQuery(text: "7째"), backward: false) && !bench.window.options.allPages)
+    }
+
+    @Test("보이는 쪽의 그림은 기억할 만큼을 넘어도 버리지 않는다")
+    func keepsWhatIsVisible() throws {
+        let bench = try open(6)
+        let pictures = PagePictures(source: bench.window)
+        pictures.visible = [0, 1, 2, 3]
+        // 한 장이 2400 × 3394 × 4바이트로 32MB쯤이다.
+        for page in 0..<4 { pictures.make(page, width: 2400) }
+        #expect((0..<4).allSatisfy { pictures.isSharp($0, width: 2400) })
+        pictures.visible = [3]
+        pictures.make(4, width: 2400)
+        #expect(pictures.isSharp(3, width: 2400) && pictures.isSharp(4, width: 2400) && !pictures.isSharp(0, width: 2400))
+    }
+
     @Test("쪽 아래에는 찍히는 번호가 있고, 화면을 읽어 주는 기능은 차례와 첫 줄을 읽는다")
     func numbers() throws {
         let bench = try open(4)

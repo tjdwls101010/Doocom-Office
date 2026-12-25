@@ -874,6 +874,15 @@ fn 암호가_걸려_있는지와_저장하면_어떻게_되는지_안다() {
     assert_eq!(session.lock(), Lock::WillUnlock);
     session.save(false).unwrap();
     assert_eq!(session.lock(), Lock::None);
+    // 저장한 적 없는 암호 문서를 되살려 풀면, 풀릴 파일이 없다.
+    let bytes = {
+        session.set_password(Some(first.clone())).unwrap();
+        session.to_bytes().unwrap().0
+    };
+    let mut again = Session::recover(&bytes, Some(&first), None, "", fonts()).unwrap();
+    assert_eq!(again.lock(), Lock::WillLock);
+    again.set_password(None).unwrap();
+    assert_eq!(again.lock(), Lock::None);
 }
 
 #[test]

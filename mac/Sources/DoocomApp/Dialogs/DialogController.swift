@@ -92,7 +92,7 @@ final class DialogController {
             // 곧바로 부르는 기능이 아직 모양 창이 떠 있다고 보지 않게 한다.
             owner.refreshNow()
         } else { owner.window?.endSheet(panel) }
-        owner.window?.makeFirstResponder(owner.pageView)
+        owner.returnToDocument()
     }
 
     /// 창을 앞으로 가져와 까닭을 말한다.

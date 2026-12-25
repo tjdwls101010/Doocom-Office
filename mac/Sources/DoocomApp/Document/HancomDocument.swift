@@ -215,7 +215,11 @@ final class HancomDocument: NSDocument {
         // 저장을 직접 하므로 '최근 문서'에도 직접 넣는다.
         (NSDocumentController.shared as? DocumentController)?.noteNewRecentDocument(self)
         recovery?.discard()
-        windowControllers.forEach { own in Warning.allCases.forEach { (own as? DocumentWindowController)?.settle($0) } }
+        for own in windows {
+            Warning.allCases.forEach(own.settle)
+            // 저장하면 암호와 고친 표시가 달라진다. 다음 일을 기다리지 않고 보인다.
+            own.refreshNow()
+        }
         completionHandler(nil)
     }
 

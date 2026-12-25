@@ -8,7 +8,12 @@ use common::*;
 use doocom_engine::Session;
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
-    columns::*, frame::Align, number::*, paragraph::*, position::ParagraphPath, section_setup::Binding,
+    columns::*,
+    frame::Align,
+    number::*,
+    paragraph::*,
+    position::{ParagraphPath, Position},
+    section_setup::Binding,
 };
 use serde_json::{Value, json};
 
@@ -816,7 +821,7 @@ fn 새_번호를_없애면_앞에서_이어서_세고_지금_값을_안다() {
     let before = session.document().clone();
     let now = |session: &mut Session, paragraph: usize| {
         let path = ParagraphPath::body(0, paragraph);
-        session.move_to(doocom_model::position::Position { path, offset: 0 }, false);
+        session.move_to(Position { path, offset: 0 }, false);
         session.pages();
         session.properties("number.restart").unwrap().params
     };
@@ -866,4 +871,35 @@ fn 새_번호를_없애면_앞에서_이어서_세고_지금_값을_안다() {
             .any(|own| matches!(own, Setting::NewNumber(own) if own.kind == doocom_model::number::NumberKind::Table)),
         "{left:?}"
     );
+}
+
+#[test]
+fn 이_쪽에만_할_것을_앞쪽에서_이어진_문단에_달지_않는다() {
+    // 첫 문단이 세 쪽에 걸치고, 셋째 쪽에서 둘째 문단이 시작한다.
+    let long = format!("<hp:t>{}</hp:t>", "가".repeat(130));
+    let mut session = Session::from_bytes(&hwpx(&[(&long, &[]), ("<hp:t>둘째</hp:t>", &[])]), fonts()).unwrap();
+    run(&mut session, "page.number", json!({ "at": "s1/p1" }));
+    let second = page_of(&mut session, 0, 1);
+    assert!(second > 1, "{second}");
+    let last = Position {
+        path: ParagraphPath::body(0, 0),
+        offset: session.document().paragraph(&ParagraphPath::body(0, 0)).unwrap().len(),
+    };
+    session.move_to(last, false);
+    assert_eq!(session.caret_place().unwrap().page, second);
+    for command in ["number.restart", "page.hide"] {
+        assert_eq!(session.properties(command).unwrap().params["at"], "s1/p2", "{command}");
+    }
+    let mut own = session.properties("number.restart").unwrap().params;
+    own["number"] = json!(7);
+    run(&mut session, "number.restart", own);
+    let numbers = session.printed_numbers();
+    assert_eq!(numbers[0].as_deref(), Some("1"));
+    assert_eq!(numbers[second].as_deref(), Some("7"));
+    assert_eq!(session.properties("number.restart").unwrap().params["number"], 7);
+    // 가운데 쪽에는 시작하는 문단이 없다.
+    session.move_to_point(1, 1500.0, 3000.0, false);
+    assert_eq!(session.caret_place().unwrap().page, 1);
+    let refused = session.properties("number.restart").unwrap_err().to_string();
+    assert!(refused.contains("이 쪽에서 시작하는 문단이 없다"), "{refused}");
 }

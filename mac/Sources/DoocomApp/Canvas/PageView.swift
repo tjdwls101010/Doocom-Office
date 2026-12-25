@@ -206,6 +206,7 @@ public final class PageView: NSView {
         guard (now?.at, isHidden) != (repeatedAt, isOutOfSight) else { return }
         (repeatedKind, repeatedAt, isOutOfSight) = (now?.kind, now?.at, isHidden)
         handles.forget()
+        marks.forget()
         needsDisplay = true
     }
 
