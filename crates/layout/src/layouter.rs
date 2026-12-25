@@ -358,11 +358,11 @@ impl Layouter {
         count != Some(&section.paragraphs.len()) || !section.paragraphs.iter().all(same)
     }
 
-    /// 저장된 줄이 있던 문단을 번호의 폭이 바뀌어서 다시 나눴는가. 너비와 개체가 그대로인데 우리가 나눴으면 까닭은 번호뿐이다.
-    pub(crate) fn is_renumbered(&self, item: &Item) -> bool {
+    /// 저장된 줄이 있던 문단을 다시 나눴는가. `renumbers`면 번호의 폭만 바뀐 것은 세지 않는다.
+    pub(crate) fn is_rebroken(&self, item: &Item, renumbers: bool) -> bool {
         let opened = item.paragraph.source.and_then(|token| self.opened.get(&token));
-        matches!(item.known, Known::Ours(_))
-            && opened.is_some_and(|own| own.column == item.column && own.inlines == item.inlines)
+        let same = |own: &OpenedParagraph| own.column == item.column && own.inlines == item.inlines;
+        matches!(item.known, Known::Ours(_)) && opened.is_some_and(|own| !(renumbers && same(own)))
     }
 
     /// 배운 차이를 문단마다 적어 둔다.
@@ -380,9 +380,9 @@ impl Layouter {
             .collect();
         let placed = by_item(items, lines);
         let stored = |item: &Item| matches!(item.known, Known::Stored);
-        // 나뉜 칸의 저장된 자리는 조각마다 다시 재므로 견줄 수 없다.
         let moved = |(item, placed): (&Item, &[Line])| stored(item) && *placed != item.lines[..];
-        let redone = cuts.is_empty() && items.iter().zip(placed.iter()).any(moved);
+        // 나뉜 칸의 저장된 자리는 조각마다 다시 잰 것이고 우리는 이어 놓는다.
+        let redone = !cuts.is_empty() || items.iter().zip(placed.iter()).any(moved);
         let mut before = None;
         for (((item, shifts), placed), numbers) in items.iter().zip(learned).zip(placed.iter()).zip(numbers) {
             let token = item.paragraph.source;
@@ -652,7 +652,8 @@ impl Layouter {
             .take_while(|cell| cell.character == Some(' '))
             .count();
         let drawn = cells[..cells.len() - hanging].iter();
-        let text = drawn.filter(|cell| cell.character != Some(crate::measure::OBJECT_CHARACTER));
+        // 탭에 적힌 폭은 줄을 놓은 결과라 단의 너비가 바뀌면 옛것이다.
+        let text = drawn.filter(|cell| !matches!(cell.character, Some(crate::measure::OBJECT_CHARACTER | '\t')));
         // 우리가 재는 폭은 대체 글꼴의 것이라 조금 넘치는 것으로는 의심하지 않는다.
         let natural: i64 = text.map(|cell| i64::from(cell.advance())).sum();
         natural * 4 <= i64::from(only.width.0) * 5
@@ -836,12 +837,10 @@ fn counts_characters(paragraph: &Paragraph, styles: &Styles) -> bool {
 fn is_foreign(section: &Section, styles: &Styles, field: &Field, stored: &StoredLines) -> bool {
     let own = section.paragraphs.iter();
     let own = own.filter_map(|own| Some((own, stored.get(&own.source?)?)));
-    let deepest = own
-        .clone()
-        .flat_map(|(_, lines)| lines.iter())
-        .map(|line| line.top)
-        .max();
-    if deepest.is_some_and(|top| top.0 > field.height.0.saturating_mul(UNPAGED)) {
+    // 쪽을 나누지 않았으면 둘째 쪽이었을 곳에도 줄이 있다. 두 쪽보다 큰 표나 그림의 뒤에 적힌 줄은 그 사이가 비어 있다.
+    let tops = own.clone().flat_map(|(_, lines)| lines.iter()).map(|line| line.top);
+    let unpaged = HwpUnit(field.height.0.saturating_mul(UNPAGED));
+    if tops.clone().any(|top| top > unpaged) && tops.clone().any(|top| field.height < top && top <= unpaged) {
         return true;
     }
     // 단이 여럿이면 줄의 너비는 단의 것이다.

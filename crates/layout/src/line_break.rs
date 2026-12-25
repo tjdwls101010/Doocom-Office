@@ -7,7 +7,7 @@ use crate::{
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
-    paragraph::Paragraph,
+    paragraph::{ControlKind, Paragraph},
     stored_layout::Line,
     style::{BreakUnit, LatinBreak, LineSpacing, ParaShape, Styles, VerticalAlignment, Wrap},
 };
@@ -113,13 +113,26 @@ impl<'a> Shaper<'a> {
         let mut out = vec![];
         let mut at = start;
         loop {
-            let next = breaker.next_line(at, at == 0);
+            let next = breaker.next_line(at, at == 0).map(|next| self.before_marks(at, next));
             out.push(self.line_at(at, next, left, width));
             match next {
                 Some(next) if out.len() < most => at = next,
                 next => return (out, next),
             }
         }
+    }
+
+    /// `next` 바로 앞의 폭 없는 표시(형광펜, 변경 추적)는 뒤의 글자와 함께 다음 줄로 간다. 파일의 줄 위치는 표시를 세지 않아 읽을 때 늘 그렇게 읽힌다.
+    fn before_marks(&self, start: usize, next: usize) -> usize {
+        if self.cells[next - 1].character.is_some() {
+            return next;
+        }
+        let marks = self.paragraph.controls();
+        let marks = marks
+            .filter(|(at, own)| (start + 1..next).contains(at) && own.kind == ControlKind::Mark && own.pair.is_some());
+        let marks: Vec<usize> = marks.map(|(at, _)| at).collect();
+        let joined = marks.iter().rev().zip(1..).take_while(|(at, back)| **at + back == next);
+        next - joined.count()
     }
 
     fn line_at(&self, start: usize, end: Option<usize>, left: HwpUnit, width: HwpUnit) -> Line {

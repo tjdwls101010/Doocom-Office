@@ -43,6 +43,6 @@ impl Follows {
 }
 
 /// 앞줄이 끝나는 곳보다 오른쪽에 놓인 줄인가. 왼쪽 끝만 견주면 들여 쓴 문단을 옆에 놓인 것으로 잘못 알고, 너비가 0으로 적힌 줄은 끝나는 곳이 곧 왼쪽 끝이다.
-fn is_beside(above: &Line, below: &Line) -> bool {
+pub(crate) fn is_beside(above: &Line, below: &Line) -> bool {
     below.left > above.left && below.left >= above.left + above.width
 }
