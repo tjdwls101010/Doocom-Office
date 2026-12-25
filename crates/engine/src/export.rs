@@ -96,6 +96,15 @@ impl Session {
         }
     }
 
+    /// `pages`(1부터 센 쪽)가 모두 있는가
+    pub fn check_pages(&mut self, pages: &[usize]) -> Result<(), ExportError> {
+        let count = self.pages().iter().len();
+        match pages.iter().find(|page| !(1..=count).contains(*page)) {
+            Some(missing) => Err(ExportError::NoPage(*missing, count)),
+            None => Ok(()),
+        }
+    }
+
     /// 화면에 보이는 대로 쪽마다 PNG 하나를 `folder`에 만든다. `pages`는 1부터 센 쪽이고 비어 있으면 모든 쪽이다. 파일의 이름은 `name-003.png` 꼴이다.
     pub fn render_pages(
         &mut self,
@@ -105,14 +114,12 @@ impl Session {
         name: &str,
         overwrite: bool,
     ) -> Result<Vec<Exported>, ExportError> {
+        // 하나라도 없으면 아무것도 만들지 않는다.
+        self.check_pages(pages)?;
         let laid_out = self.pages().clone();
         let count = laid_out.iter().len();
         let every: Vec<usize> = (1..=count).collect();
         let wanted = if pages.is_empty() { &every } else { pages };
-        // 하나라도 없으면 아무것도 만들지 않는다.
-        if let Some(missing) = wanted.iter().find(|page| !(1..=count).contains(*page)) {
-            return Err(ExportError::NoPage(*missing, count));
-        }
         let mut painter = Painter::new(self.fonts());
         let mut out = vec![];
         for (index, page) in laid_out.iter().enumerate() {

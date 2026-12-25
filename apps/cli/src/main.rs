@@ -80,7 +80,7 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
         /// 1인치의 점 수
-        #[arg(long, default_value_t = 144)]
+        #[arg(long, default_value_t = 144, value_parser = clap::value_parser!(u16).range(1..))]
         dpi: u16,
         /// 같은 이름의 파일이 있어도 덮어쓴다.
         #[arg(long)]
@@ -504,10 +504,14 @@ fn render(
     overwrite: bool,
 ) -> Result<Value, Failure> {
     let mut session = open(file, secret)?;
-    std::fs::create_dir_all(out)
-        .map_err(|error| Failure::run(format!("폴더 {}를 만들지 못했다: {error}", out.display())))?;
     let name = file.file_stem().unwrap_or_default().to_string_lossy();
     let pages = pages.map_or(vec![], |PageRanges(pages)| pages);
+    // 없는 쪽을 달라고 했으면 폴더도 만들지 않는다.
+    session
+        .check_pages(&pages)
+        .map_err(|error| Failure::export(&session, &error))?;
+    std::fs::create_dir_all(out)
+        .map_err(|error| Failure::run(format!("폴더 {}를 만들지 못했다: {error}", out.display())))?;
     let made = session.render_pages(&pages, f64::from(dpi), &whole_path(out)?, &name, overwrite);
     let made = made.map_err(|error| Failure::export(&session, &error))?;
     let made: Vec<Value> = made
