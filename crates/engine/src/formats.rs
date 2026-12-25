@@ -189,6 +189,7 @@ impl Session {
             original: self.document(),
             done: &[],
             caret: self.caret(),
+            lay: None,
         })
     }
 }

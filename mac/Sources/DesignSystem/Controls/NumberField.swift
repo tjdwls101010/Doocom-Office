@@ -48,7 +48,7 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         fixWidth(width)
         field.delegate = self
         field.setAccessibilityLabel(name)
-        field.setAccessibilityHelp("위아래 화살표로 \(Measure.text(step, unit))씩 바꿉니다")
+        field.setAccessibilityHelp("위아래 화살표로 \(Measure.text(step, unit))씩, ⇧와 함께 누르면 다섯 배씩 바꿉니다")
         addSubview(field)
         toolTip = name
     }
@@ -95,7 +95,7 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     public override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         guard isEnabled, arrows.contains(point) else { return }
-        if presets.isEmpty { move(point.y < arrows.midY ? 1 : -1) } else { openPresets() }
+        if presets.isEmpty { move((point.y < arrows.midY ? 1 : -1) * (event.modifierFlags.contains(.shift) ? Self.leap : 1)) } else { openPresets() }
     }
 
     private func openPresets() {
@@ -110,6 +110,9 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         let current = menu.items.first { $0.state == .on }
         menu.popUp(positioning: current, at: NSPoint(x: 0, y: current == nil ? bounds.maxY + 2 : 0), in: self)
     }
+
+    /// ⇧를 누르고 화살표를 누르면 가는 걸음 수
+    private static let leap: Double = 5
 
     @objc private func pick(_ item: NSMenuItem) { (item.representedObject as? Double).map(set) }
 
@@ -195,6 +198,8 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         switch selector {
         case #selector(NSResponder.moveUp(_:)): move(1)
         case #selector(NSResponder.moveDown(_:)): move(-1)
+        case #selector(NSResponder.moveUpAndModifySelection(_:)): move(Self.leap)
+        case #selector(NSResponder.moveDownAndModifySelection(_:)): move(-Self.leap)
         case #selector(NSResponder.insertNewline(_:)):
             guard let onFinish else { return false }
             commit()

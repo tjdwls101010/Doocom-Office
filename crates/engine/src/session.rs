@@ -8,7 +8,7 @@ use crate::{
     history::{History, Moment, Typed},
     new_document,
     picked::{Picked, Selected},
-    registry::{self, CommandError, CommandInfo, Context, Outcome},
+    registry::{self, CommandError, CommandInfo, Context, Lay, Outcome},
     repeated::Whereabouts,
     rows::Rows,
     save_guard::{self, Expect, SaveError},
@@ -187,6 +187,12 @@ impl Session {
         }
     }
 
+    /// 초안을 만들며 함께 쓰는 것들: 문서, 커서, 배치하는 일
+    pub(crate) fn workbench(&mut self) -> (&Document, &Position, impl FnMut(&Document) -> Pages) {
+        let layouter = &mut self.layouter;
+        (&self.document, &self.caret, |own: &Document| layouter.layout(own, None))
+    }
+
     pub fn document(&self) -> &Document {
         &self.document
     }
@@ -289,7 +295,9 @@ impl Session {
         self.refuse_trying()?;
         self.commit_composing();
         let mut draft = Draft::new(&self.document);
-        let caret = apply(command, &mut draft, (&self.document, &[], &self.caret), params)?;
+        let (document, caret, mut lay) = self.workbench();
+        let caret = apply(command, &mut draft, (document, &[], caret), Some(&mut lay), params)?;
+        drop(lay);
         let outcome = Outcome {
             caret: Address::at(&draft.document, &caret),
             changed: changed(&draft),
@@ -600,6 +608,7 @@ impl Session {
                 registry::find("text.insert")?,
                 &mut Draft::new(&self.document),
                 (&self.document, &[], &self.caret),
+                None,
                 params,
             )?;
         }
@@ -847,7 +856,7 @@ impl Session {
         };
         for (id, params) in removals {
             let given = (&self.document, &[][..], &self.caret);
-            caret = apply(registry::find(id)?, &mut draft, given, params)?;
+            caret = apply(registry::find(id)?, &mut draft, given, None, params)?;
         }
         // 첫 조각에 지울 글이 없으면 지운 것은 뒤 구역이나 뒤 단의 글이다. 넣을 곳은 그래도 고른 것의 처음이다.
         if let (Selected::Text { .. }, Some(own)) = (self.selected(), self.selection())
@@ -862,7 +871,7 @@ impl Session {
         }
         let mut second = Draft::new(&base);
         let at = caret.clone();
-        caret = guarded(&mut second, (&base, &[], &caret), |context| edit(context, at))?;
+        caret = guarded(&mut second, (&base, &[], &caret), None, |context| edit(context, at))?;
         // 넣은 글이 없으면 거기 쓰려던 모양도 문서에 남기지 않는다.
         if second.steps.is_empty() {
             second.document.styles = draft.document.styles.clone();
@@ -889,7 +898,7 @@ impl Session {
         self.refuse_trying()?;
         self.commit_composing();
         let mut draft = Draft::new(&self.document);
-        let caret = guarded(&mut draft, (&self.document, &[], &self.caret), edit)?;
+        let caret = guarded(&mut draft, (&self.document, &[], &self.caret), None, edit)?;
         self.adopt(name, draft, caret, None);
         self.history.seal();
         Ok(())
@@ -1539,9 +1548,10 @@ pub(crate) fn apply(
     command: &CommandInfo,
     draft: &mut Draft,
     given: Given<'_>,
+    lay: Option<Lay<'_>>,
     params: Value,
 ) -> Result<Position, CommandError> {
-    guarded(draft, given, |context| command.run(context, params))
+    guarded(draft, given, lay, |context| command.run(context, params))
 }
 
 /// 만든 이가 고치지 못하게 배포한 문서다.
@@ -1556,15 +1566,20 @@ fn refuse_distributed(document: &Document) -> Result<(), CommandError> {
 fn guarded(
     draft: &mut Draft,
     (original, done, caret): Given<'_>,
+    lay: Option<Lay<'_>>,
     edit: impl FnOnce(&mut Context<'_>) -> Result<Position, CommandError>,
 ) -> Result<Position, CommandError> {
     refuse_distributed(original)?;
     let run = AssertUnwindSafe(|| {
+        // 초안과 배치는 빌린 때가 다르다. 짧은 쪽에 맞추려면 새로 감싸야 한다.
+        let mut lay = lay.map(|lay| move |own: &Document| lay(own));
+        let lay = lay.as_mut().map(|own| own as Lay<'_>);
         let end = edit(&mut Context {
             draft,
             original,
             done,
             caret,
+            lay,
         })?;
         // 구역 설정이 첫 문단을 떠나면 한글이 그 구역의 용지를 잃는다. 원래 그런 문서도 있어서, 명령이 옮겼을 때만 막는다.
         let moved = |(before, after): (&Arc<Section>, &Arc<Section>)| starts_section(before) && !starts_section(after);

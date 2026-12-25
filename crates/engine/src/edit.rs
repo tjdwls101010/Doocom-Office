@@ -25,6 +25,7 @@ pub struct Part {
 }
 
 /// 명령 하나가 만드는 변화. 끝까지 성공해야 문서에 반영되므로 도중에 실패해도 문서는 그대로다.
+#[derive(Clone)]
 pub struct Draft {
     pub document: Document,
     pub steps: Vec<Step>,

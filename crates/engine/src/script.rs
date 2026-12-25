@@ -157,12 +157,13 @@ impl Session {
         Ok(outcome)
     }
 
-    fn drafted(&self, ops: Vec<Operation>) -> Result<Drafted, ScriptError> {
-        let mut draft = Draft::new(self.document());
-        let mut naming = Naming::new(self.document());
-        let mut caret = self.caret().clone();
+    fn drafted(&mut self, ops: Vec<Operation>) -> Result<Drafted, ScriptError> {
+        let (document, caret, mut lay) = self.workbench();
+        let mut draft = Draft::new(document);
+        let mut naming = Naming::new(document);
+        let mut caret = caret.clone();
         for (index, Operation { command, name, with }) in ops.into_iter().enumerate() {
-            let result = find(&command).and_then(|own| naming.apply(own, &mut draft, &caret, name, with));
+            let result = find(&command).and_then(|own| naming.apply(own, &mut draft, &caret, &mut lay, name, with));
             caret = result.map_err(|source| ScriptError::Command {
                 index: index + 1,
                 command,

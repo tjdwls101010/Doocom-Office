@@ -97,7 +97,7 @@ pub fn run() -> String {
 
 쓸 수 있는 명령. 앞의 말과 점으로 이어 text.insert처럼 적는다. 인자와 예와 실패는 doocom commands text.insert로 본다.
 {}",
-        styles.join(", "),
+        numbered(&styles).join(", "),
         areas.join("\n")
     )
 }
@@ -138,3 +138,31 @@ OUTPUT의 확장자가 형식을 정한다. 옮기지 못하는 것이 있으면
 결과: saved(만든 파일), lost(옮기지 못한 것마다 원본에서의 주소 at과 무엇인지 what. 문서의 한 곳이 아니면 at은 null이다. pdf에는 lost가 없다), rev(hwp와 hwpx일 때), pages(pdf일 때), note(알아 둘 것이 있을 때).
 
 예: doocom convert 보고서.hwp 보고서.pdf";
+
+/// "개요 1", "개요 2", …, "개요 10"처럼 번호만 이어지는 이름을 "개요 1~10"으로 줄인다.
+fn numbered(names: &[impl AsRef<str>]) -> Vec<String> {
+    let mut out: Vec<(String, u32, u32)> = vec![];
+    let mut plain: Vec<Option<String>> = vec![];
+    for name in names {
+        let name = name.as_ref();
+        let own = name
+            .rsplit_once(' ')
+            .and_then(|(stem, number)| Some((stem, number.parse().ok()?)));
+        match (own, out.last_mut(), plain.last()) {
+            (Some((stem, number)), Some(last), Some(None)) if last.0 == stem && last.2 + 1 == number => last.2 = number,
+            (Some((stem, number)), ..) => {
+                out.push((stem.to_owned(), number, number));
+                plain.push(None);
+            }
+            (None, ..) => plain.push(Some(name.to_owned())),
+        }
+    }
+    let mut runs = out.into_iter().map(|(stem, first, last)| match first == last {
+        true => format!("{stem} {first}"),
+        false => format!("{stem} {first}~{last}"),
+    });
+    plain
+        .into_iter()
+        .filter_map(|own| own.or_else(|| runs.next()))
+        .collect()
+}
