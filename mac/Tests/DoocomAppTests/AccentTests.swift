@@ -90,6 +90,11 @@ struct AccentTests {
             for (what, ink) in [("본문", Palette.text), ("보조", Palette.secondaryText), ("강조", Palette.accentInk), ("오류", Palette.danger)] {
                 for back in what == "오류" ? [ground] : grounds { #expect(Contrast.ratio(color(ink), back) >= 4.5, "\(name) \(what) \(Contrast.ratio(color(ink), back))") }
             }
+            let card = Contrast.over(color(Palette.accentSoft), Contrast.over(color(Palette.field), ground))
+            #expect(Contrast.ratio(color(Palette.accentInkOnField), card) >= 4.5, "\(name) 고른 카드")
+            // 대비를 맞추느라 색을 잃으면 켜진 것이 보통 글자와 구별되지 않는다.
+            let accent = color(Palette.accentInk)
+            #expect(accent.blueComponent - accent.redComponent > 0.15, "\(name) \(accent)")
             #expect(color(Palette.frame).alphaComponent == 0 && color(Palette.sheet).alphaComponent == 0)
             // 종이와 책상과 대화상자의 바탕은 비치지 않는다.
             for own in [Palette.desk, Palette.panel, Palette.chrome] { #expect(color(own).alphaComponent == 1) }

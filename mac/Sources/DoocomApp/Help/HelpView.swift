@@ -16,7 +16,13 @@ final class HelpView: Surface {
         let notice = Label("\(brand.hancomNotice) \(brand.independenceNotice)", Typeface.label, Palette.secondaryText, wraps: true)
         for label in [tips, notice] { label.preferredMaxLayoutWidth = 520 }
         let stack = column([Label("단축키와 도움말", Typeface.title), tips, box, list, Hairline(), notice], spacing: Space.medium)
-        stack.pin(to: self, insets: NSEdgeInsets(top: 20, left: 20, bottom: 16, right: 20))
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        // 내용은 제목 막대의 아래까지 깔린다.
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 20), stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20), stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
+        ])
         for view in [box, list, notice, tips] as [NSView] { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         list.setContentHuggingPriority(.init(1), for: .vertical)
         setFrameSize(NSSize(width: 560, height: 640))
