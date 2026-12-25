@@ -34,6 +34,8 @@ pub(crate) struct Spread<'a> {
     layouter: &'a mut Layouter,
     styles: &'a Arc<Styles>,
     section: &'a Section,
+    /// 구역의 순번
+    index: usize,
     /// 연 뒤에 고친 구역이다.
     is_edited: bool,
     /// 지금 펼치는 목록의 첫 문단
@@ -64,6 +66,7 @@ impl<'a> Spread<'a> {
             is_edited,
             styles: &document.styles,
             section: &document.sections[index],
+            index,
             path: ParagraphPath::body(index, 0),
             settled,
             frames: vec![],
@@ -695,7 +698,10 @@ impl<'a> Spread<'a> {
         }
         let objects = if is_part { &objects } else { &block.objects };
         self.list(&block.items, &block.lines, objects, frame, origin, shown);
-        self.settle(&block.items, block.lines.iter(), &block.cuts);
+        // 앞 구역의 머리말이나 바탕쪽을 이어 쓰면 이 구역의 너비로 놓는다. 파일의 줄은 그것이 든 구역의 것이다.
+        if !self.is_apart || self.path.section() == self.index {
+            self.settle(&block.items, block.lines.iter(), &block.cuts);
+        }
         self.path = outer;
     }
 
@@ -740,10 +746,13 @@ impl<'a> Spread<'a> {
                 let mut own = label.inline.iter();
                 own.any(|(_, own)| own.page.is_some() || own.each_page.is_some())
             };
-            let renumbered = self.layouter.is_renumbered(item) && !label.is_some_and(|label| of_page(label));
+            // 칸이나 단의 너비가 바뀌어 다시 나눈 줄도 새로 적는다. 적지 않으면 파일에 옛 줄이 남는다.
+            let rebroken = self
+                .layouter
+                .is_rebroken(item, label.is_some_and(|label| of_page(label)));
             let untouched = self.layouter.untouched.get(&token);
             let replaced = self.is_edited && self.layouter.foreign.contains(&token);
-            !renumbered && !replaced && untouched.is_some_and(|own| Arc::ptr_eq(own, &item.paragraph))
+            !rebroken && !replaced && untouched.is_some_and(|own| Arc::ptr_eq(own, &item.paragraph))
         })
     }
 }

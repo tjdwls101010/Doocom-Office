@@ -8,6 +8,7 @@ use common::*;
 use doocom_geom::unit::HwpUnit;
 use doocom_layout::{Mark, Page, Pages as Laid};
 use doocom_model::{
+    document::Section,
     frame::{Align, Area, Caption, Frame, Position, TextWrap},
     number::*,
     paragraph::{Control, ControlKind, Inline, List, ListRole, NoteKind, Paragraph, Setting},
@@ -368,6 +369,34 @@ fn 새_구역이_정하지_않은_갈래의_바탕쪽은_앞_구역의_것이_�
     let second = document(12, vec![(0, masters(&[(on(MasterPages::Odd), "새")]))]);
     sample.document.sections.push(second.document.sections[0].clone());
     assert_eq!(letters(&sample.layout()), ["홀", "짝", "새", "짝"]);
+}
+
+#[test]
+fn 앞_구역의_바탕쪽을_좁은_구역이_이어_써도_파일의_줄은_그대로다() {
+    // 바탕쪽의 열 자는 첫 구역의 너비(10000)에서 한 줄이고, 이어 쓰는 둘째 구역의 너비(5000)에서는 두 줄이다. 파일에 적는 줄은 바탕쪽이 든 구역의 것 하나다.
+    let mut sample = Sample::new();
+    let mut held = text(&hangul(10));
+    sample.stored_inside(&mut held, vec![stored_line()]);
+    let mut own = masters(&[(on(MasterPages::Every), "")]);
+    own.lists = vec![list(ListRole::MasterPage, held)];
+    let mut sample = sample
+        .paragraph_with("가", vec![stored_line()], |paragraph| {
+            paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
+        })
+        .paragraph("나");
+    let mut second = Section::clone(&sample.document.sections[0]);
+    second.paragraphs.remove(0);
+    second.page.right = HwpUnit(6000);
+    Arc::make_mut(&mut sample.document.sections[0]).paragraphs.truncate(1);
+    sample.document.sections.push(Arc::new(second));
+    let pages = sample.layout();
+    assert_eq!(letters(&pages).len(), 2);
+    let owner = doocom_model::position::Position {
+        path: ParagraphPath::body(0, 0),
+        offset: 0,
+    };
+    let lines = &pages.settled().lines[&ParagraphPath::inside(&owner, 0, 0)];
+    assert_eq!(lines[..], [stored_line()]);
 }
 
 #[test]

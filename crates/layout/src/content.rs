@@ -90,9 +90,15 @@ pub(crate) struct Shift {
     pub down: HwpUnit,
     /// 단의 맨 앞에 놓인 줄이라 `down`이 단의 위 끝에서 잰 것이다.
     pub opens: bool,
+    /// `down`을 잴 때 줄이 막혀서 지나 내려온 개체의 수. 이것이 달라지면 `down`은 다른 곳에서 잰 것이다.
+    pub passed: usize,
+    /// `down`을 개체들의 밑이 아니라 거기 밀리기 전의 자리에서 쟀다. 개체에 밀리지 않고 제자리에 남는 빈 줄이고, 저장된 자리가 거기에 더 가깝다.
+    pub unpushed: bool,
     pub turn: Turn,
-    /// 단을 바꾼 것이 줄뿐이고, 거기 달린 개체는 앞 단에 남는다.
-    pub apart: bool,
+    /// 단을 바꾼 것이 줄뿐이고, 거기 달린 개체는 앞 단에 남는가. 줄이 들어가지 않아 바꾼 것이면 모른다.
+    pub apart: Option<bool>,
+    /// 쪽 끝에서 넘친 빈 줄을 감추었는가. 감출 줄이 아니었으면 없다.
+    pub hidden: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -104,6 +110,8 @@ pub(crate) enum Turn {
     Here,
     /// 들어갈 자리가 있는데 한글은 이 줄에서 단을 바꾼다.
     Forced,
+    /// 줄은 들어가지만 거기 달린 개체가 통째로는 들어가지 않아 한글이 함께 넘겼다. 자리가 나면 넘기지 않는다.
+    Whole,
     /// 넘친다고 보았는데 한글은 이 자리에 두었다. 이보다 아래로 밀리면 넘긴다.
     Stays(HwpUnit),
 }
@@ -111,7 +119,7 @@ pub(crate) enum Turn {
 impl Turn {
     /// 한글이 이 줄에서 단을 바꾸었는가
     pub fn turns(self) -> bool {
-        matches!(self, Turn::Here | Turn::Forced)
+        matches!(self, Turn::Here | Turn::Forced | Turn::Whole)
     }
 }
 
