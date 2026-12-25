@@ -19,6 +19,10 @@ final class PickGrid: NSView, ShowsAccent {
     /// 두 번 누르거나 Return을 눌렀을 때
     var onOpen: (@MainActor () -> Void)?
     private(set) var value: String?
+    /// 있으면 화살표로 지나가는 것은 미리 보기이고, 누르거나 Return으로 정한다. 정하지 않고 떠나면 `nil`을 준다.
+    var onPreview: (@MainActor (String?) -> Void)?
+    /// 화살표가 지나가고 있는 것. 아직 정하지 않았다.
+    private var passing: String?
 
     init(_ name: String, columns: Int, cell: CGSize, gap: CGFloat = Space.small, _ options: [Option], change: @escaping @MainActor (String) -> Void) {
         (self.options, self.columns, self.cell, self.gap, self.change) = (options, columns, cell, gap, change)
@@ -63,7 +67,7 @@ final class PickGrid: NSView, ShowsAccent {
     override func draw(_ dirtyRect: NSRect) {
         for (index, option) in options.enumerated() where frame(index).intersects(dirtyRect) {
             let rect = frame(index)
-            let on = option.value == value
+            let on = option.value == passing ?? value
             let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: Radius.control, yRadius: Radius.control)
             Palette.field.setFill()
             shape.fill()
@@ -78,15 +82,36 @@ final class PickGrid: NSView, ShowsAccent {
     }
 
     override func drawFocusRingMask() {
-        let index = options.firstIndex { $0.value == value } ?? 0
+        let index = options.firstIndex { $0.value == passing ?? value } ?? 0
         NSBezierPath(roundedRect: frame(index), xRadius: Radius.control, yRadius: Radius.control).fill()
     }
     override var focusRingMaskBounds: NSRect { bounds }
 
     func revealChosen() { options.firstIndex { $0.value == value }.map { _ = scrollToVisible(frame($0)) } }
 
+    /// 화살표로 옮겨 간다. 미리 보는 묶음이 아니면 가는 곳을 바로 고른다.
+    private func move(_ index: Int) {
+        guard let onPreview else { return choose(index) }
+        guard options.indices.contains(index), options[index].isEnabled else { return }
+        passing = options[index].value
+        setAccessibilityValue("\(options[index].name), 미리 보기. Return으로 정합니다")
+        noteFocusRingMaskChanged()
+        needsDisplay = true
+        onPreview(passing)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        if passing != nil {
+            passing = nil
+            show(value)
+            onPreview?(nil)
+        }
+        return super.resignFirstResponder()
+    }
+
     private func choose(_ index: Int) {
         guard options.indices.contains(index), options[index].isEnabled else { return }
+        passing = nil
         show(options[index].value)
         noteFocusRingMaskChanged()
         scrollToVisible(frame(index))
@@ -102,12 +127,13 @@ final class PickGrid: NSView, ShowsAccent {
     }
 
     override func keyDown(with event: NSEvent) {
-        let index = options.firstIndex { $0.value == value } ?? -1
+        let index = options.firstIndex { $0.value == passing ?? value } ?? -1
         switch event.keyCode {
-        case 0x7B: choose(index - 1)
-        case 0x7C: choose(index + 1)
-        case 0x7E: choose(index - columns)
-        case 0x7D: choose(index < 0 ? 0 : index + columns)
+        case 0x7B: move(onPreview == nil ? index - 1 : max(0, index - 1))
+        case 0x7C: move(index + 1)
+        case 0x7E: move(index - columns)
+        case 0x7D: move(index < 0 ? 0 : index + columns)
+        case 0x24 where onPreview != nil && passing != nil: choose(index)
         case 0x24 where onOpen != nil: onOpen?()
         case 0x31: choose(max(0, index))
         default: super.keyDown(with: event)

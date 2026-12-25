@@ -112,19 +112,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             panels[title] = window
         }
         guard let window = panels[title] else { return }
-        if let own = window.contentView as? StartView { window.makeFirstResponder(own.start) }
+        let start = (window.contentView as? StartView)?.start
+        window.initialFirstResponder = start
         window.makeKeyAndOrderFront(nil)
+        // 앞으로 나오면서 AppKit이 첫 칸으로 초점을 옮길 수 있다. 하려던 일에 다시 둔다.
+        start.map { _ = window.makeFirstResponder($0) }
     }
 
     /// 떠 있는 그 이름의 창
     func panel(_ title: String) -> NSWindow? { panels[title] }
 
     private func showStart() {
-        show(Brand.current.name, isFresh: true) {
+        show(Brand.current.name, isFresh: true) { [preferences] in
             let recents = NSDocumentController.shared.recentDocumentURLs.map { url in
                 StartView.Recent(url: url, modified: try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
             }
-            let view = StartView(recents: recents)
+            let view = StartView(recents: recents, looks: LookCards.needed(preferences) ? LookCards(preferences) : nil)
             view.onNew = { (NSDocumentController.shared as? DocumentController)?.make($0) }
             view.onOpen = { NSDocumentController.shared.openDocument(nil) }
             view.onRecent = { url in
