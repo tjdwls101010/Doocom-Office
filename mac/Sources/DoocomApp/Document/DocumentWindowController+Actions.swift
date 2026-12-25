@@ -37,6 +37,7 @@ extension DocumentWindowController {
         case .zoomWidth: pageView.setZoom(pageView.fittingZoom(wholePage: false))
         case .zoomPage: pageView.setZoom(pageView.fittingZoom(wholePage: true))
         case .nextMisspelling: nextMisspelling()
+        case .suggestSpelling: suggestSpelling()
         case .openLink: state.field.map(openLink)
         }
     }
@@ -96,13 +97,30 @@ extension DocumentWindowController {
     }
 
     private func nextMisspelling() {
-        pageView.spelling.check(in: pageView)
-        let here = pageView.viewRect(session.caret)
-        let places = pageView.spelling.mistakes.compactMap { mistake in mistake.areas.first.map { (mistake, pageView.viewRect($0)) } }
-        let next = places.first { $0.1.minY > here.minY + 1 || (abs($0.1.minY - here.minY) <= 1 && $0.1.minX > here.minX) } ?? places.first
-        guard let next else { return say("보이는 쪽에서 맞춤법 오류를 찾지 못했습니다") }
-        go(to: next.0.from, next.0.to)
+        say("맞춤법을 보는 중입니다…")
+        pageView.spelling.next(in: pageView) { [weak self] in
+            guard let self else { return }
+            switch $0 {
+            case .found(let own, let wrapped):
+                self.go(to: own.from, own.to)
+                self.say(wrapped ? "문서의 처음부터 다시 찾았습니다" : nil)
+            case .none: self.say("맞춤법 오류를 찾지 못했습니다")
+            case .stopped: self.say(nil)
+            }
+        }
     }
+
+    /// 고른 낱말 아래에 추천하는 말을 펼친다. 오른쪽 단추 메뉴의 맞춤법 부분과 같다.
+    private func suggestSpelling() {
+        guard let mistake = pageView.spelling.mistakeHere(in: pageView) else { return say("고른 곳에 맞춤법 오류가 없습니다. ‘다음 맞춤법 오류’로 찾아갈 수 있습니다") }
+        let menu = NSMenu()
+        ContextMenu.addSpelling(mistake, to: menu, self)
+        let place = pageView.viewRect(mistake.areas.first ?? session.caret)
+        Self.popUp(menu, NSPoint(x: place.minX, y: place.maxY + 4), pageView)
+    }
+
+    /// 시험은 메뉴를 펼치지 않고 이것을 바꾼다. 펼친 메뉴는 고를 때까지 돌아오지 않는다.
+    static var popUp: (NSMenu, NSPoint, NSView) -> Void = { $0.popUp(positioning: $0.items.first, at: $1, in: $2) }
 
     // MARK: 붙이기 옵션
 

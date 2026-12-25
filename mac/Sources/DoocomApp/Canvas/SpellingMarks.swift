@@ -8,6 +8,8 @@ protocol SpellChecking {
     func mistakes(in text: String) -> [NSRange]
     func guesses(for word: String) -> [String]
     func learn(_ word: String)
+    /// 이 문서에서만 맞는 말로 본다.
+    func ignore(_ word: String)
 }
 
 /// 성진: macOS의 한국어 검사기는 놓치는 오류가 있다("갓다"). 더 나은 검사기를 쓰려면 이것만 바꾼다.
@@ -31,6 +33,7 @@ struct SystemSpellChecker: SpellChecking {
     }
 
     func learn(_ word: String) { NSSpellChecker.shared.learnWord(word) }
+    func ignore(_ word: String) { NSSpellChecker.shared.ignoreWord(word, inSpellDocumentWithTag: tag) }
 }
 
 /// 보이는 쪽의 맞춤법 밑줄. 치는 동안에는 검사하지 않고, 손을 멈추면 보이는 문단만 본다.
@@ -62,11 +65,63 @@ final class SpellingMarks {
         view.setNeedsDisplay(view.visibleRect)
     }
 
-    private func find(in paragraph: TextParagraph, _ view: PageView) -> [Mistake] {
-        checker.mistakes(in: paragraph.text).map { range in
-            let (from, to) = ("\(paragraph.at)@\(range.location)", "\(paragraph.at)@\(NSMaxRange(range))")
-            return Mistake(from: from, to: to, word: (paragraph.text as NSString).substring(with: range), areas: view.session.areas(from: from, to: to))
+    private func find(in paragraph: TextParagraph, _ view: PageView) -> [Mistake] { checker.mistakes(in: paragraph.text).map { mistake($0, in: paragraph, view) } }
+
+    private func mistake(_ range: NSRange, in paragraph: TextParagraph, _ view: PageView) -> Mistake {
+        let (from, to) = ("\(paragraph.at)@\(range.location)", "\(paragraph.at)@\(NSMaxRange(range))")
+        return Mistake(from: from, to: to, word: (paragraph.text as NSString).substring(with: range), areas: view.session.areas(from: from, to: to))
+    }
+
+    /// 고른 낱말이나 커서가 닿은 낱말이 틀렸으면 그것. 밑줄을 꺼 두었어도 본다.
+    func mistakeHere(in view: PageView) -> Mistake? {
+        guard let place = view.session.place, let (at, start) = Self.split(place.from), let (end, stop) = Self.split(place.to), at == end, let own = view.session.paragraphs(from: at, limit: 1).first else { return nil }
+        return checker.mistakes(in: own.text).first { $0.location <= start && stop <= NSMaxRange($0) }.map { mistake($0, in: own, view) }
+    }
+
+    /// `s1/p3@5`를 문단과 글자 자리로
+    private static func split(_ address: String) -> (at: String, offset: Int)? {
+        let parts = address.split(separator: "@")
+        return parts.count == 2 ? Int(parts[1]).map { (String(parts[0]), $0) } : nil
+    }
+
+    // MARK: 다음 오류
+
+    enum Search { case found(Mistake, wrapped: Bool), none, stopped }
+
+    /// 한 번에 이만큼만 본다. 긴 문서를 끝까지 보는 동안에도 화면이 멈추지 않는다.
+    private static let slice = Duration.milliseconds(25)
+    private static let step = 40
+    private var search = 0
+
+    /// 커서 뒤의 첫 오류를 문서의 끝까지, 없으면 처음부터 커서까지 찾는다. 밑줄을 꺼 두었어도 찾는다. 찾는 동안 글을 고치거나 커서를 옮기면 그만둔다.
+    func next(in view: PageView, _ finish: @escaping (Search) -> Void) {
+        guard let place = view.session.place, let (at, offset) = Self.split(place.to) else { return finish(.none) }
+        search += 1
+        let (own, recorded) = (search, view.session.recorded)
+        var (from, wrapped, isFirst) = (at, false, true)
+        func look() {
+            let clock = ContinuousClock()
+            let began = clock.now
+            repeat {
+                guard search == own, view.session.recorded == recorded, view.session.place == place else { return finish(.stopped) }
+                let some = view.session.paragraphs(from: from, limit: Self.step)
+                for (index, paragraph) in some.enumerated() {
+                    // 이어 물을 때의 첫 문단은 앞에서 본 것이다.
+                    if index == 0, !isFirst { continue }
+                    let found = checker.mistakes(in: paragraph.text)
+                    let isHome = paragraph.at == at
+                    if let range = found.first(where: { !isHome || (wrapped ? $0.location < offset : $0.location >= offset) }) { return finish(.found(mistake(range, in: paragraph, view), wrapped: wrapped)) }
+                    if isHome, wrapped { return finish(.none) }
+                }
+                isFirst = false
+                if some.count < Self.step {
+                    guard !wrapped else { return finish(.none) }
+                    (from, wrapped, isFirst) = ("s1/p1", true, true)
+                } else if let last = some.last { from = last.at }
+            } while clock.now - began < Self.slice
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated(look) }
         }
+        look()
     }
 
     func mistake(at point: CGPoint, in view: PageView) -> Mistake? { mistakes.first { $0.areas.contains { view.viewRect($0).insetBy(dx: 0, dy: -2).contains(point) } } }

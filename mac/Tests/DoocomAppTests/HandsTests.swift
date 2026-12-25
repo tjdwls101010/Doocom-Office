@@ -732,6 +732,65 @@ struct HandsTests {
 
     // MARK: 긴 문서
 
+    @Test("다음 맞춤법 오류는 보이지 않는 쪽까지 차례로 보고 처음으로 돌아온다. 밑줄을 꺼도 되고, 찾는 동안 고치면 그만둔다")
+    func nextMisspelling() throws {
+        let bench = try open(.caret("s1/p1@0"))
+        let lines = (1...200).map { [50, 180].contains($0) ? "\($0)번째 라마바 그리고 라마바" : "\($0)번째 문단" }.joined(separator: "\n")
+        try bench.session.run([EngineOperation("text.insert", ["at": "s1/p1", "text": .string("\n" + lines)])])
+        bench.page.refresh(contentChanged: true)
+        let checker = Words("라마바")
+        bench.page.spelling.checker = checker
+        bench.page.spelling.isOn = false
+        try bench.pick(.caret("s1/p1@0"))
+        func press() -> String? {
+            let before = bench.session.place
+            bench.window.perform("tools.spelling.next")
+            let limit = Date(timeIntervalSinceNow: 5)
+            while bench.session.place == before, bench.window.workspace.status.message?.text == "맞춤법을 보는 중입니다…", Date() < limit { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005)) }
+            return bench.session.place?.from
+        }
+        let found = (0..<4).compactMap { _ in press() }
+        #expect(found.map { $0.split(separator: "@")[0] } == ["s1/p51", "s1/p51", "s1/p181", "s1/p181"] && Set(found).count == 4, "\(found)")
+        #expect(press() == found[0] && bench.window.workspace.status.message?.text == "문서의 처음부터 다시 찾았습니다")
+        // 무시하면 이 문서에서는 맞는 말이다.
+        checker.ignore("라마바")
+        #expect(press() == found[0] && bench.window.workspace.status.message?.text == "맞춤법 오류를 찾지 못했습니다")
+        // 찾는 동안 글을 고치면 옛 자리를 고르지 않는다.
+        checker.ignored = []
+        checker.pause = 0.03
+        try bench.pick(.caret("s1/p60@0"))
+        bench.window.perform("tools.spelling.next")
+        bench.page.insertText("고침", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let place = bench.session.place
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+        #expect(bench.session.place == place)
+    }
+
+    @Test("추천 말 보기는 고른 낱말 아래에 고칠 말과 무시와 배우기를 펼치고, 고르면 바꾼다")
+    func suggestSpelling() throws {
+        let bench = try open(.caret("s1/p3@0"))
+        bench.page.insertText("앞 라마바 뒤 ", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let checker = Words("라마바")
+        bench.page.spelling.checker = checker
+        var menus: [NSMenu] = []
+        let popUp = DocumentWindowController.popUp
+        defer { DocumentWindowController.popUp = popUp }
+        DocumentWindowController.popUp = { menu, _, _ in menus.append(menu) }
+        try bench.pick(.caret("s1/p3@0"))
+        bench.window.perform("tools.spelling.suggest")
+        #expect(menus.isEmpty && bench.window.workspace.status.message?.text.contains("맞춤법 오류가 없습니다") == true)
+        bench.window.perform("tools.spelling.next")
+        #expect((bench.session.paragraphText as NSString).substring(with: bench.session.paragraphSelection) == "라마바")
+        bench.window.perform("tools.spelling.suggest")
+        let menu = try #require(menus.first)
+        #expect(menu.items.map(\.title) == ["나마바", "이 문서에서 “라마바” 무시", "“라마바” 배우기"])
+        menu.performActionForItem(at: 0)
+        #expect(bench.session.paragraphText.hasPrefix("앞 나마바 뒤") && !bench.session.paragraphText.contains("라마바"))
+        #expect(bench.session.undo() && bench.session.paragraphText.contains("라마바"))
+        menu.performActionForItem(at: 1)
+        #expect(checker.ignored == ["라마바"])
+    }
+
     @Test("맞춤법과 화면 읽기는 보이는 쪽의 문단만 본다")
     func onlyVisiblePages() throws {
         let bench = try open(.caret("s1/p1@0"))
@@ -774,6 +833,24 @@ final class RichBoard: ClipboardBoard {
 }
 
 /// 무엇을 물었는지 적어 두는 검사기
+final class Words: SpellChecking {
+    let word: String
+    var ignored: Set<String> = []
+    var pause = 0.0
+    init(_ word: String) { self.word = word }
+    func mistakes(in text: String) -> [NSRange] {
+        if pause > 0 { Thread.sleep(forTimeInterval: pause) }
+        guard !ignored.contains(word) else { return [] }
+        var (out, from): ([NSRange], Int) = ([], 0)
+        while case let own = (text as NSString).range(of: word, range: NSRange(location: from, length: text.utf16.count - from)), own.length > 0 { out.append(own); from = NSMaxRange(own) }
+        return out
+    }
+    func guesses(for word: String) -> [String] { ["나마바"] }
+    func learn(_ word: String) {}
+    func ignore(_ word: String) { ignored.insert(word) }
+}
+
+@MainActor
 final class CountingChecker: SpellChecking {
     static let shared = CountingChecker()
     var seen: [String] = []
@@ -784,4 +861,5 @@ final class CountingChecker: SpellChecking {
     }
     func guesses(for word: String) -> [String] { [] }
     func learn(_ word: String) {}
+    func ignore(_ word: String) {}
 }

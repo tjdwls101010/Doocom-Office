@@ -40,7 +40,7 @@ enum ContextMenu {
         return menu
     }
 
-    private static func addSpelling(_ mistake: SpellingMarks.Mistake, to menu: NSMenu, _ window: DocumentWindowController) {
+    static func addSpelling(_ mistake: SpellingMarks.Mistake, to menu: NSMenu, _ window: DocumentWindowController) {
         let guesses = window.pageView.spelling.checker.guesses(for: mistake.word).prefix(5)
         let reason = window.state.locked
         for guess in guesses { menu.addItem(ClosureItem(guess, unavailable: reason) { [weak window] in window?.replace(mistake, with: guess) }) }
@@ -49,11 +49,13 @@ enum ContextMenu {
             none.isEnabled = false
             menu.addItem(none)
         }
-        menu.addItem(ClosureItem("“\(mistake.word)” 배우기") { [weak window] in
-            guard let window else { return }
-            window.pageView.spelling.checker.learn(mistake.word)
-            window.pageView.spelling.check(in: window.pageView)
-        })
+        for (title, act) in [("이 문서에서 “\(mistake.word)” 무시", { $0.ignore(mistake.word) }), ("“\(mistake.word)” 배우기", { $0.learn(mistake.word) })] as [(String, (SpellChecking) -> Void)] {
+            menu.addItem(ClosureItem(title) { [weak window] in
+                guard let window else { return }
+                act(window.pageView.spelling.checker)
+                window.pageView.spelling.check(in: window.pageView)
+            })
+        }
     }
 }
 
