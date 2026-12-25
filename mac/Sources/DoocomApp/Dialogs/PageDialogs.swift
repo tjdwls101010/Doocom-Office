@@ -396,7 +396,8 @@ extension Dialogs {
             let own = scope["set.line_length"]
             kind.show(own?.string ?? (own == nil ? nil : "length"))
             length.show(own?["length"]?.length(in: .millimeter))
-            length.isEnabled = own?.object != nil
+            let isOn = scope.isOn("set.line")
+            (kind.isEnabled, length.isEnabled) = (isOn, isOn && own?.object != nil)
         }
         return row([Label("길이", Typeface.body, Palette.secondaryText), kind, length])
     }

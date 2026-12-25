@@ -160,7 +160,7 @@ final class FormView: NSView {
         case .text(let placeholder):
             let own = TextBox(field.label, placeholder: placeholder, width: field.width ?? width - labelColumn - Space.small) { set(.string($0)) }
             return follow(own, stops: [own.input]) {
-                let text = value()?.string.map { $0 == "none" ? "" : $0 } ?? ""
+                let text = value()?.string ?? ""
                 if $0.text != text { $0.text = text }
                 $0.isEnabled = $1
             }

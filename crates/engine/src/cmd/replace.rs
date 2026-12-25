@@ -56,6 +56,11 @@ impl Command for Replace {
             within.as_ref(),
         )?;
         if hits.is_empty() {
+            if self.find.text.is_empty() {
+                return Err(CommandError::Refused(
+                    "이 모양인 글이 없다. 모양 조건을 확인한다".into(),
+                ));
+            }
             return Err(CommandError::Refused(format!(
                 "{}에 맞는 곳이 없다. 띄어쓰기와 `match_case`, `whole_word`, 모양 조건을 확인한다",
                 quoted(&self.find.text)

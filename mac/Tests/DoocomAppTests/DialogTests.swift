@@ -218,6 +218,93 @@ struct DialogTests {
         #expect(bench.value("char.format", "set.bold") == false && bench.value("char.format", "set.size") == "10pt")
     }
 
+    // MARK: 말한 대로 하는가
+
+    @Test("캡션의 글을 쳤다가 지우면 있던 캡션이 남고, 없애는 것도 된다")
+    func captionKept() throws {
+        let bench = try Bench.report(.object(Report.picture))
+        let caption = { bench.session.paragraphs.first { $0.at.hasPrefix(Report.picture + "/caption") }?.text }
+        let before = try #require(caption())
+        for removes in [false, true] {
+            let (dialog, hand) = try open(.object, in: bench, tab: 3)
+            try hand.set("글", "새 글")
+            try hand.set("글", "")
+            if removes { try hand.set("캡션의 자리", "없음") } else { try hand.set("개체와의 간격", "7") }
+            dialog.confirm()
+            #expect(bench.window.dialog == nil, "\(dialog.view.model.problem ?? "")")
+            #expect(caption() == (removes ? nil : before))
+        }
+    }
+
+    @Test("고른 곳에서만을 켜면 하나씩 바꾸기가 고른 곳의 밖을 바꾸지 않고 까닭을 말한다")
+    func onlyInSelection() throws {
+        let bench = try Bench.report(.text("s1/p3", 0, 5))
+        let texts = bench.session.paragraphs.map(\.text)
+        let (dialog, hand) = try open(.replace, in: bench)
+        try hand.set("찾을 말", "계획")
+        try hand.set("바꿀 말", "일정")
+        try hand.set("고른 곳에서만")
+        let place = bench.session.place
+        for button in [try #require(dialog.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "바꾸고 다음" }), dialog.view.confirm!] {
+            button.press()
+            #expect(dialog.view.model.problem?.contains("모두 바꾸기에 쓰입니다") == true && bench.session.place == place)
+        }
+        #expect(bench.session.paragraphs.map(\.text) == texts)
+        dialog.close()
+        // 고른 글이 없으면 켤 수 없다.
+        try bench.pick(.caret("s1/p3@0"))
+        let (again, _) = try open(.replace, in: bench)
+        #expect(again.view.form.descendants(CheckBox.self).first { $0.title == "고른 곳에서만" }?.isEnabled == false)
+        again.close()
+    }
+
+    @Test("글 칸에는 none이라는 말도 칠 수 있다")
+    func typingNone() throws {
+        let bench = try Bench.report()
+        let (dialog, hand) = try open(.replace, in: bench)
+        try hand.set("찾을 말", "none")
+        #expect(hand.shown("찾을 말") == "none")
+        dialog.close()
+    }
+
+    @Test("링크의 갈래를 책갈피로 바꾸면 앞에 쓰던 주소를 책갈피로 보내지 않는다")
+    func linkKind() throws {
+        let bench = try Bench.report()
+        let (dialog, hand) = try open(.hyperlink, in: bench)
+        try hand.set("주소", "www.example.com")
+        try hand.set("연결할 곳", "이 문서의 책갈피")
+        dialog.confirm()
+        #expect(dialog.view.model.problem?.contains("연결할 책갈피가 없습니다") == true)
+        dialog.close()
+    }
+
+    @Test("꺼진 칸에는 첫 초점을 두지 않는다")
+    func firstFocus() throws {
+        let bench = try Bench.report()
+        let (dialog, _) = try open(.goTo, in: bench)
+        #expect((dialog.view.firstStop as? NSTextField)?.accessibilityLabel() == "쪽")
+        dialog.close()
+    }
+
+    @Test("칸 하나에서는 합친 뒤 나누기를 켤 수 없고, 구분선이 없으면 길이도 없다")
+    func offWhenMeaningless() throws {
+        let bench = try Bench.report(.caret("\(Report.table)/r2c2/p1"))
+        let box = { (dialog: DialogController, name: String) in dialog.view.form.descendants(CheckBox.self).first { $0.title == name } }
+        let (split, _) = try open(.splitCell, in: bench)
+        #expect(try #require(box(split, "고른 셀을 합친 뒤 나누기")).isEnabled == false)
+        split.close()
+        try bench.pick(.cells("r2c1:r2c2"))
+        let (again, _) = try open(.splitCell, in: bench)
+        #expect(try #require(box(again, "고른 셀을 합친 뒤 나누기")).isEnabled)
+        again.close()
+        let (notes, hand) = try open(.noteShape, in: bench)
+        let length = try #require(notes.view.form.descendants(ChoiceField.self).first { $0.accessibilityLabel() == "구분선 길이" })
+        #expect(length.isEnabled)
+        try hand.set("종류", "없음")
+        #expect(!length.isEnabled)
+        notes.close()
+    }
+
     // MARK: 여러 가지를 함께 하는 것들
 
     @Test("탭을 더하고 고친다")
@@ -674,9 +761,9 @@ struct DialogTests {
         try bench.pick(.span("s1/p3@0", "s1/p3@12"))
         let (moved, second, push, _) = try replacing(bench)
         try second.set("찾을 말", "문서")
+        try push("다음 찾기")
+        try push("다음 찾기")
         try second.set("고른 곳에서만")
-        try push("다음 찾기")
-        try push("다음 찾기")
         try push("모두 지우기")
         #expect(bench.session.paragraphs.map(\.text) == after && moved.view.model.problem?.contains("새로 고른") == true)
         moved.close()

@@ -81,10 +81,18 @@ extension Dialogs {
                     if !model.scope(.local).bool("lock_ratio") { for side in ["width", "height"] where size[side] == nil { size[side] = model.scope(.engine(.objectResize))[side] } }
                     steps.insert((.objectResize, size), at: 0)
                 }
-                return steps
+                return steps.compactMap(captioned)
             },
             usual: [.local: ["lock_ratio": true]]
         )
+    }
+
+    /// 글을 비워 두면 지금 글을 그대로 둔다고 했으므로, 쳤다가 지운 빈칸은 보내지 않는다. 보내면 있던 글이 지워진다. 캡션을 없애면서 글을 줄 수도 없다.
+    private static func captioned(_ step: EngineCall.Step) -> EngineCall.Step? {
+        guard step.0 == .objectCaption, step.1["text"] == "" || step.1["caption"] == "none" else { return step }
+        var params = step.1
+        params["text"] = nil
+        return params.keys.contains("caption") ? (step.0, params) : nil
     }
 
     /// 캡션이 없으면 `"none"`, 있으면 자리와 간격의 묶음이다.

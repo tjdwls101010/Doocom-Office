@@ -95,7 +95,9 @@ extension Dialogs {
 
     private static func linkParams(_ scope: FormScope, _ prefix: String, _ bookmarks: [String]) throws -> [String: JSONValue] {
         let kind = scope.string(prefix + "kind")
-        if scope.string(prefix + "target").trimmingCharacters(in: .whitespaces).isEmpty {
+        let target = scope.string(prefix + "target")
+        // 두 칸이 같은 값을 쓰므로, 웹 주소를 쓰다가 갈래를 바꾸면 책갈피 칸은 비어 보이는데 주소가 남아 있다.
+        if target.trimmingCharacters(in: .whitespaces).isEmpty || kind == "bookmark" && !bookmarks.contains(target) {
             throw DialogProblem(kind != "bookmark" ? "연결할 주소를 넣어 주세요" : bookmarks.isEmpty ? "연결할 책갈피가 없습니다. 먼저 입력 메뉴에서 책갈피를 넣어 주세요" : "연결할 책갈피를 골라 주세요")
         }
         return ["kind": .string(kind), "target": .string(LinkTarget.completed(scope.string(prefix + "target"), kind: kind))]
