@@ -100,7 +100,7 @@ impl<'d> Marks<'d> {
     }
 
     fn is_same(&self, a: CharShapeId, b: CharShapeId) -> bool {
-        a == b || shape(self.styles, a) == shape(self.styles, b)
+        a == b || fitted_aside(shape(self.styles, a)) == fitted_aside(shape(self.styles, b))
     }
 
     /// 모양의 번호. 빈칸만의 모양처럼 번호가 없는 것도 있다.
@@ -248,6 +248,12 @@ impl<'d> Marks<'d> {
         }
         Ok(Parsed { stretches, has_looks })
     }
+}
+
+/// 자간과 장평을 뺀 모양. 공문서에서는 줄을 맞추려고 낱말마다 조금씩 바꾸므로, 그것까지 표식으로 적으면 문장이 잘게 갈라져 읽을 수 없다. 말하지 않아도 고치지 않은 글자는 제 자간을 지킨다.
+pub(crate) fn fitted_aside(mut own: CharShape) -> CharShape {
+    (own.spacing, own.ratio) = Default::default();
+    own
 }
 
 pub(crate) fn shape(styles: &Styles, id: CharShapeId) -> CharShape {

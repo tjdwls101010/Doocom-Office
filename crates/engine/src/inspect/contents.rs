@@ -38,7 +38,7 @@ impl Looking<'_> {
         self.view.has_words(&paragraph.plain_text())
     }
 
-    fn chosen_paragraphs(&self) -> impl Iterator<Item = (ParagraphPath, &Arc<Paragraph>)> {
+    pub fn chosen_paragraphs(&self) -> impl Iterator<Item = (ParagraphPath, &Arc<Paragraph>)> {
         self.paragraphs().filter(|(path, own)| {
             self.within.holds(path) && self.has_words(own) && self.view.shows(self.places.of_paragraph(path))
         })

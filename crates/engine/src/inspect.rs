@@ -4,6 +4,7 @@ mod check;
 mod contents;
 mod formats;
 mod laid_out;
+mod lines;
 mod scope;
 
 use crate::{
@@ -31,9 +32,11 @@ pub use scope::Scope;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Text,
+    Lines,
     Outline,
     Tables,
     Styles,
+    Looks,
     Objects,
     Fields,
     Formats,
@@ -42,11 +45,13 @@ pub enum Part {
 }
 
 impl Part {
-    pub const ALL: [Part; 9] = [
+    pub const ALL: [Part; 11] = [
         Part::Text,
+        Part::Lines,
         Part::Outline,
         Part::Tables,
         Part::Styles,
+        Part::Looks,
         Part::Objects,
         Part::Fields,
         Part::Formats,
@@ -57,9 +62,11 @@ impl Part {
     pub fn name(self) -> &'static str {
         match self {
             Part::Text => "text",
+            Part::Lines => "lines",
             Part::Outline => "outline",
             Part::Tables => "tables",
             Part::Styles => "styles",
+            Part::Looks => "looks",
             Part::Objects => "objects",
             Part::Fields => "fields",
             Part::Formats => "formats",
@@ -73,6 +80,12 @@ impl Part {
         match self {
             Part::Text => {
                 "문단마다의 주소와 글. 표 칸, 글상자, 각주, 머리말 안의 문단까지. --query로 찾으면 문단마다 맞은 자리(matches의 from, to)가 있어 그 한 곳만 text.replace나 char.format에 줄 수 있고, 맨 위의 matches는 맞은 횟수다(total은 문단의 수)"
+            }
+            Part::Lines => {
+                "문단마다 한 줄, 표는 줄마다 한 줄. [주소 · 그 문단의 사실들] 글. 쪽은 바뀔 때만, 스타일은 usual_style이 아닐 때만 적는다. 섞인 모양(자간과 장평만 다른 것은 빼고)과 글 사이의 것은 ⟦1⟧…⟦/1⟧, ⟦n1⟧로 적으며 text.rewrite에 그대로 돌려준다. 표의 줄에서 c1은 그 줄의 첫 칸이고 ¶는 그 칸의 다음 문단이다: [s1/p4/t1/r2]의 c3은 s1/p4/t1/r2c3/p1. 길면 끊고 next를 준다"
+            }
+            Part::Looks => {
+                "어느 모양이 어느 문단들에 있는지, 많은 것부터. 첫 모양은 온전하고 나머지는 그것과 다른 것만이다. 이름과 값은 char.format과 para.format의 set과 같다. 자간과 장평은 줄을 맞추려고 낱말마다 다르기도 해 뺐다. 문단 하나의 모양은 --part formats로 본다"
             }
             Part::Outline => "개요 문단(제목)의 주소, 수준, 번호, 글",
             Part::Tables => {
@@ -96,6 +109,7 @@ impl Part {
         match self {
             Part::Tables => 300,
             Part::Formats | Part::Layout => 20,
+            Part::Looks => 30,
             _ => 100,
         }
     }
@@ -110,7 +124,9 @@ impl Part {
     /// 범위를 좁히는 것 가운데 이 부분에 쓸 수 있는 것: `at`, `pages`, `query`
     fn takes(self) -> [bool; 3] {
         match self {
-            Part::Text | Part::Outline | Part::Tables | Part::Fields | Part::Formats => [true, true, true],
+            Part::Text | Part::Lines | Part::Outline | Part::Tables | Part::Looks | Part::Fields | Part::Formats => {
+                [true, true, true]
+            }
             Part::Objects | Part::Layout => [true, true, false],
             Part::Styles => [false, false, true],
             Part::Check => [false, false, false],
@@ -342,6 +358,8 @@ impl Session {
                 view,
             };
             match part {
+                Part::Lines => looking.lines()?,
+                Part::Looks => looking.looks()?,
                 Part::Outline => looking.outline(headings)?,
                 Part::Tables => looking.tables()?,
                 Part::Styles => looking.styles()?,

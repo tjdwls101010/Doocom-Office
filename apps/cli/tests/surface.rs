@@ -123,7 +123,7 @@ fn 범위를_좁히는_옵션마다의_부분_목록이_맞는다() {
     let f = Folder::new();
     let help = f.help("inspect");
     let parts = [
-        "text", "outline", "tables", "styles", "objects", "fields", "formats", "layout", "check",
+        "text", "lines", "outline", "tables", "styles", "looks", "objects", "fields", "formats", "layout", "check",
     ];
     let list = Regex::new(r"쓸 수 있는 부분: ([a-z, ]+)").unwrap();
     for (option, value) in [("--at", "s1/p1"), ("--pages", "1"), ("--query", "문단")] {

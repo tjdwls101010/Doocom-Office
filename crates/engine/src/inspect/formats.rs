@@ -78,7 +78,7 @@ fn paragraph(document: &Document, path: &ParagraphPath, own: &Arc<Paragraph>) ->
 }
 
 /// 언어 칸마다 있는 값이 모두 같으면 하나로 적는다. 명령은 하나만 적은 것을 모든 칸에 쓴다.
-fn brief(mut char: Value) -> Value {
+pub fn brief(mut char: Value) -> Value {
     for own in char.as_object_mut().into_iter().flat_map(Map::values_mut) {
         let slots = own
             .as_object()
