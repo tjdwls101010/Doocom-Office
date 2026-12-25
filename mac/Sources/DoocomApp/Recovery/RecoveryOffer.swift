@@ -1,0 +1,95 @@
+import AppKit
+import DesignSystem
+
+/// 남은 복구본 가운데 무엇을 되살릴지 묻고, 고른 것을 연다.
+@MainActor
+enum RecoveryOffer {
+    enum Answer {
+        /// 고르지 않은 것은 두었다가 다음에 다시 묻는다.
+        case restore([RecoveryCopy])
+        case later
+        case discard
+    }
+
+    /// 되살린 문서들을 준다.
+    @discardableResult
+    static func present(_ copies: [RecoveryCopy]) -> [HancomDocument] {
+        guard !copies.isEmpty else { return [] }
+        switch ask(copies) {
+        case .later: return []
+        case .discard:
+            copies.forEach { $0.slot.remove() }
+            return []
+        case .restore(let chosen):
+            return chosen.compactMap { copy in
+                do { return try open(copy) } catch {
+                    // 되살리지 못한 복구본은 지우지 않는다.
+                    if (error as? CocoaError)?.code != .userCancelled { report(copy, error) }
+                    return nil
+                }
+            }
+        }
+    }
+
+    private static func open(_ copy: RecoveryCopy) throws -> HancomDocument {
+        let document = try HancomDocument(recovering: copy)
+        let controller = NSDocumentController.shared
+        // AppKit이 원본을 먼저 열어 두었으면 그 창을 갈음한다.
+        if let original = copy.info.original, let shown = controller.document(for: original), !shown.isDocumentEdited { shown.close() }
+        controller.addDocument(document)
+        document.makeWindowControllers()
+        show(document)
+        if !copy.info.lost.isEmpty {
+            (document.windowControllers.first as? DocumentWindowController)?.say("복구본에 담지 못한 것이 있습니다: \(copy.info.lost.joined(separator: ", "))", isUrgent: true)
+        }
+        return document
+    }
+
+    /// `보고서.hwpx — 5분 전`. 이름 없는 문서면 저장한 적이 없다고 덧붙인다. 긴 이름은 언제 것인지가 잘리지 않게 가운데를 줄인다.
+    static func title(of copy: RecoveryCopy, now: Date = Date()) -> String {
+        let style = Date.RelativeFormatStyle(presentation: .numeric, locale: Locale(identifier: "ko_KR"))
+        let ago = now.timeIntervalSince(copy.info.written) < 60 ? "방금" : style.format(copy.info.written)
+        let name = copy.info.name.count > 28 ? "\(copy.info.name.prefix(14))…\(copy.info.name.suffix(12))" : copy.info.name
+        return "\(name) — \(ago)" + (copy.info.original == nil ? "(저장한 적 없음)" : "")
+    }
+
+    // MARK: 창. 시험은 띄우지 않고 이것들을 바꾼다.
+
+    static var show: (HancomDocument) -> Void = { $0.showWindows() }
+
+    static var report: (RecoveryCopy, any Error) -> Void = { copy, error in
+        let alert = NSAlert()
+        alert.messageText = "“\(copy.info.name)”을 되살리지 못했습니다"
+        alert.informativeText = "\(error.localizedDescription)\n복구본은 지우지 않았습니다. 다음에 앱을 켤 때 다시 묻습니다."
+        alert.runModal()
+    }
+
+    static var ask: ([RecoveryCopy]) -> Answer = { copies in
+        let (alert, boxes) = alert(for: copies)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .restore(zip(copies, boxes).filter { $0.1.state == .on }.map(\.0))
+        case .alertThirdButtonReturn: return .discard
+        default: return .later
+        }
+    }
+
+    static func alert(for copies: [RecoveryCopy]) -> (NSAlert, [NSButton]) {
+        let boxes = copies.map { copy in
+            let box = NSButton(checkboxWithTitle: title(of: copy), target: nil, action: nil)
+            box.state = .on
+            box.toolTip = copy.info.original?.path
+            box.widthAnchor.constraint(lessThanOrEqualToConstant: 380).isActive = true
+            return box
+        }
+        let list = column(boxes, spacing: Space.small)
+        list.setFrameSize(list.fittingSize)
+        let alert = NSAlert()
+        alert.messageText = "저장하지 않은 문서가 남아 있습니다"
+        alert.informativeText = "앱이 갑자기 끝나기 전에 고치던 내용입니다. 되살려도 원본은 저장할 때까지 바뀌지 않습니다. 고르지 않은 것은 다음에 다시 묻습니다."
+        alert.accessoryView = list
+        alert.addButton(withTitle: "되살리기")
+        alert.addButton(withTitle: "나중에")
+        alert.addButton(withTitle: "모두 버리기").hasDestructiveAction = true
+        return (alert, boxes)
+    }
+}

@@ -61,10 +61,14 @@ public final class EngineSession {
     let raw: OpaquePointer
 
     /// 암호가 없거나 틀렸으면 `PasswordNeeded`를 던진다.
-    public init(opening url: URL, password: String? = nil) throws {
+    public convenience init(opening url: URL, password: String? = nil) throws {
+        try self.init { doocom_open(url.path, password, $0, $1) }
+    }
+
+    init(_ open: (_ error: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>, _ needsPassword: UnsafeMutablePointer<Bool>) -> OpaquePointer?) throws {
         var error: UnsafeMutablePointer<CChar>?
         var needsPassword = false
-        guard let raw = doocom_open(url.path, password, &error, &needsPassword) else {
+        guard let raw = open(&error, &needsPassword) else {
             let reason = takeString(error) ?? "문서를 열지 못했다"
             if needsPassword { throw PasswordNeeded(reason: reason) }
             throw EngineError(reason: reason)

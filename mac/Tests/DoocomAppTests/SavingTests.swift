@@ -123,3 +123,39 @@ struct SavingTests {
         #expect(throws: CocoaError.self) { try HancomDocument(contentsOf: fixture("locked.hwpx"), ofType: "한글 문서") }
     }
 }
+
+/// 저장이 막혔을 때 앱이 하는 일. 막히는 까닭마다의 말은 엔진의 시험이 본다.
+@MainActor
+@Suite(.serialized)
+struct SaveFailureTests {
+    @Test func 쓸_수_없는_폴더면_할_일을_말하고_고친_것과_복구본이_남는다() throws {
+        let work = try temporaryFolder()
+        let folder = work.appending(path: "잠긴 폴더")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let url = folder.appending(path: "보고서.hwpx")
+        try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: url)
+        let document = try HancomDocument(contentsOf: url, ofType: DocumentController.type)
+        let store = RecoveryStore(folder: work.appending(path: "Recovery"))
+        document.recovery = RecoveryKeeper(for: document, slot: store.slot(), timing: .init(pause: 0, limit: 0))
+        document.makeWindowControllers()
+        try #require(document.windowControllers.first as? DocumentWindowController).pageView.insertText("새 ", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        store.finish()
+        var failure: (any Error)?
+        document.save(to: url, ofType: DocumentController.type, for: .saveOperation) { failure = $0 }
+        let said = try #require(failure).localizedDescription
+        #expect(said.contains("권한이 없") && said.contains("다른 이름으로 저장") && said.contains("원본은 바뀌지 않았다"), "\(said)")
+        #expect(document.isDocumentEdited)
+        #expect(try Data(contentsOf: url) == Data(contentsOf: fixture("typing.hwpx")))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.folder.path).count == 1)
+
+        // 다른 곳에 저장하면 이어진다.
+        document.save(to: work.appending(path: "다른 이름.hwpx"), ofType: DocumentController.type, for: .saveAsOperation) { failure = $0 }
+        store.finish()
+        #expect(failure == nil && !document.isDocumentEdited)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.folder.path).isEmpty)
+        document.close()
+    }
+}

@@ -7,7 +7,7 @@ use doocom_model::{
     stored_layout::{SettledLayout, StoredLayout},
 };
 use sha2::{Digest, Sha256};
-use std::{borrow::Cow, collections::HashMap, path::Path};
+use std::{borrow::Cow, collections::HashMap, path::Path, sync::Arc};
 use thiserror::Error;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,13 +54,14 @@ pub enum OpenError {
     Damaged(String),
 }
 
-/// 연 파일의 원본. 형식마다 다른 원본 저장소를 여기서 묶는다.
+/// 연 파일의 원본. 형식마다 다른 원본 저장소를 여기서 묶는다. 복제해도 내용은 공유하므로 싸다.
+#[derive(Clone)]
 pub struct Origin {
     pub format: FileFormat,
-    source: Source,
-    inventory: Inventory,
+    source: Arc<Source>,
+    inventory: Arc<Inventory>,
     /// 연 순간의 문단과 한글이 저장한 줄
-    stored: StoredLayout,
+    stored: Arc<StoredLayout>,
 }
 
 enum Source {
@@ -69,7 +70,7 @@ enum Source {
     /// 파일에서 오지 않은 새 문서
     New,
     /// 다른 형식의 파일에서 온 문서. 그림의 내용만 여기서 꺼내고, 저장은 새 문서처럼 처음부터 쓴다.
-    Converted(Box<Source>),
+    Converted(Arc<Source>),
 }
 
 impl Source {
@@ -109,9 +110,9 @@ pub fn load(bytes: &[u8], password: Option<&Password>) -> Result<Loaded, OpenErr
         })?;
         let origin = Origin {
             format: FileFormat::Hwpx,
-            source: Source::Hwpx(Box::new(opened.source)),
-            inventory: opened.inventory,
-            stored: opened.stored_layout.clone(),
+            source: Arc::new(Source::Hwpx(Box::new(opened.source))),
+            inventory: Arc::new(opened.inventory),
+            stored: Arc::new(opened.stored_layout.clone()),
         };
         return Ok(Loaded {
             document: opened.document,
@@ -134,9 +135,9 @@ pub fn load(bytes: &[u8], password: Option<&Password>) -> Result<Loaded, OpenErr
     })?;
     let origin = Origin {
         format: FileFormat::Hwp,
-        source: Source::Hwp(Box::new(opened.source)),
-        inventory: opened.inventory,
-        stored: opened.stored_layout.clone(),
+        source: Arc::new(Source::Hwp(Box::new(opened.source))),
+        inventory: Arc::new(opened.inventory),
+        stored: Arc::new(opened.stored_layout.clone()),
     };
     Ok(Loaded {
         document: opened.document,
@@ -150,9 +151,9 @@ impl Origin {
     pub fn new(format: FileFormat) -> Self {
         Origin {
             format,
-            source: Source::New,
-            inventory: Inventory::default(),
-            stored: StoredLayout::default(),
+            source: Arc::new(Source::New),
+            inventory: Arc::default(),
+            stored: Arc::default(),
         }
     }
 
@@ -163,12 +164,11 @@ impl Origin {
 
     /// 이제부터 `format`으로 저장한다. 되돌리기가 가리키는 그림도 꺼낼 수 있게 원본은 계속 들고 있고, 원래 형식으로 돌아오면 다시 원본에 고친 것만 쓴다.
     pub fn convert(&mut self, format: FileFormat) {
-        let source = std::mem::replace(&mut self.source, Source::New);
-        self.source = match (source, format) {
-            (Source::Converted(source), _) if source.format() == Some(format) => *source,
-            (source @ (Source::New | Source::Converted(_)), _) => source,
-            (source, _) if source.format() == Some(format) => source,
-            (source, _) => Source::Converted(Box::new(source)),
+        self.source = match &*self.source {
+            Source::Converted(source) if source.format() == Some(format) => source.clone(),
+            Source::New | Source::Converted(_) => self.source.clone(),
+            own if own.format() == Some(format) => self.source.clone(),
+            _ => Arc::new(Source::Converted(self.source.clone())),
         };
         self.format = format;
     }
@@ -180,7 +180,7 @@ impl Origin {
         settled: &SettledLayout,
         format: FileFormat,
     ) -> Result<(Vec<u8>, SaveReport), String> {
-        let inventory = Some(&self.inventory);
+        let inventory = Some(&*self.inventory);
         match (self.source_for(format), format) {
             (Source::Hwp(source), FileFormat::Hwp) => {
                 doocom_hwp5::write(document, settled, Some(source), inventory).map_err(|error| error.to_string())
@@ -217,14 +217,28 @@ impl Origin {
         settled
     }
 
+    /// `format`으로 쓴 바이트를 다시 읽어 저장하려던 문서와 견준다.
+    pub fn check(
+        &self,
+        written: &[u8],
+        expected: &Document,
+        report: &SaveReport,
+        format: FileFormat,
+    ) -> Result<(), String> {
+        match self.is_rewritten(format) {
+            true => check_rewritten(written, expected, report),
+            false => check_saved(written, expected),
+        }
+    }
+
     /// 이 형식으로 저장하면 원본의 바이트를 두지 않고 처음부터 새로 쓰는가
-    pub fn is_rewritten(&self, format: FileFormat) -> bool {
+    fn is_rewritten(&self, format: FileFormat) -> bool {
         self.source_for(format).format() != Some(format)
     }
 
     /// 이 형식으로 저장할 때 쓸 원본. 형식을 바꿨다가 원래 형식으로 돌아오면 처음의 원본이다.
     fn source_for(&self, format: FileFormat) -> &Source {
-        match &self.source {
+        match &*self.source {
             Source::Converted(source) if source.format() == Some(format) => source,
             source => source,
         }
@@ -237,7 +251,7 @@ pub fn revision(bytes: &[u8]) -> String {
 }
 
 /// 저장한 바이트를 다시 읽은 문서가 저장하려던 문서와 같은 뜻인가. 다르면 무엇이 다른지 말한다.
-pub fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
+fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
     let saved = load(bytes, expected.protection.password()).map_err(|error| error.to_string())?;
     let (saved, format) = (saved.document, saved.origin.format);
     let own = |document: &Document| -> Vec<usize> { document.sections.iter().map(|s| s.paragraphs.len()).collect() };
@@ -272,7 +286,7 @@ pub fn check_saved(bytes: &[u8], expected: &Document) -> Result<(), String> {
 }
 
 /// 처음부터 새로 쓴 바이트를 다시 읽은 문서가 저장하려던 문서와 같은 글인가. 표와 개체의 속은 형식 crate가 쓰면서 견주어 잃은 것으로 알리므로, 여기서는 글과 모양이 제자리에 있는지만 본다.
-pub fn check_rewritten(bytes: &[u8], expected: &Document, report: &SaveReport) -> Result<(), String> {
+fn check_rewritten(bytes: &[u8], expected: &Document, report: &SaveReport) -> Result<(), String> {
     let saved = load(bytes, expected.protection.password())
         .map_err(|error| error.to_string())?
         .document;

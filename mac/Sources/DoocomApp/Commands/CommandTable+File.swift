@@ -10,6 +10,7 @@ extension CommandTable {
         Command("file.save", "저장", "Save", ["저장하기"], icon: .symbol("square.and.arrow.down"), .at(.file, 1), .system(#selector(NSDocument.save(_:))), keys: [.mac("⌘S"), .hancom("⌥S"), .hancom("⌃S")]),
         Command("file.save-as", "다른 이름으로 저장…", "Save As", ["형식 바꾸기", "hwp로 저장", "hwpx로 저장"], .at(.file, 1), .system(#selector(NSDocument.saveAs(_:))), keys: [.mac("⇧⌘S"), .hancom("⌥V")]),
         Command("file.pdf", "PDF로 내보내기…", "Export as PDF", ["PDF로 저장하기"], icon: .symbol("square.and.arrow.up"), .at(.file, 2, "내보내기"), .screen(.exportPDF)),
+        Command("file.png", "PNG로 내보내기…", "Export as PNG", ["그림으로 저장하기", "이미지로 내보내기"], icon: .symbol("photo.on.rectangle"), .at(.file, 2, "내보내기"), .screen(.exportPNG)),
         Command("file.text", "텍스트로 내보내기…", "Export as Plain Text", ["txt", "글만"], icon: .symbol("doc.plaintext"), .at(.file, 2, "내보내기"), .screen(.exportText(markdown: false))),
         Command("file.markdown", "Markdown으로 내보내기…", "Export as Markdown", ["마크다운", "md"], icon: .symbol("number"), .at(.file, 2, "내보내기"), .screen(.exportText(markdown: true))),
         Command("file.password", "문서 암호…", "Document Password", ["암호 설정", "암호 해제", "문서 암호 바꾸기", "보안"], icon: .symbol("lock"), .at(.file, 3), .dialog(.password, engine: [])),

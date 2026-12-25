@@ -1,0 +1,303 @@
+import AppKit
+import DoocomKit
+import Testing
+
+@testable import DoocomApp
+
+/// 앱이 갑자기 끝나도 고친 것이 남는가. 복구 폴더는 시험마다 따로 만들고, 창은 띄우지 않는다.
+@MainActor
+@Suite(.serialized)
+struct RecoveryTests {
+    private let work: URL
+    private let store: RecoveryStore
+
+    init() throws {
+        work = try temporaryFolder()
+        store = RecoveryStore(folder: work.appending(path: "Recovery"))
+    }
+
+    /// 시험용 문서의 사본을 연다. 복구본은 조금만 쉬어도 쓴다.
+    private func open(_ name: String = "typing.hwpx", as copy: String = "보고서.hwpx", timing: RecoveryKeeper.Timing = .init(pause: 0.02, limit: 5)) throws -> HancomDocument {
+        let url = work.appending(path: copy)
+        try FileManager.default.copyItem(at: fixture(name), to: url)
+        return try shown(HancomDocument(contentsOf: url, ofType: DocumentController.type), timing)
+    }
+
+    private func shown(_ document: HancomDocument, _ timing: RecoveryKeeper.Timing = .init(pause: 0.02, limit: 5)) -> HancomDocument {
+        document.recovery = RecoveryKeeper(for: document, slot: document.recovery?.slot ?? store.slot(), timing: timing)
+        document.makeWindowControllers()
+        return document
+    }
+
+    private func type(_ text: String, in document: HancomDocument) throws {
+        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        controller.pageView.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    private func wait(_ limit: TimeInterval = 5, until done: () -> Bool) -> Bool {
+        let end = Date(timeIntervalSinceNow: limit)
+        while !done(), Date() < end { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        return done()
+    }
+
+    /// 다 쓴 복구본의 폴더들
+    private func written() -> [URL] {
+        let files = FileManager.default
+        let slots = (try? files.contentsOfDirectory(at: store.folder, includingPropertiesForKeys: nil)) ?? []
+        return slots.flatMap { slot in ((try? files.contentsOfDirectory(atPath: slot.path)) ?? []).filter { Int($0) != nil }.map { slot.appending(path: $0) } }
+    }
+
+    private func isEmpty() -> Bool { ((try? FileManager.default.contentsOfDirectory(atPath: store.folder.path)) ?? []).isEmpty }
+
+    /// 지금 앱이 죽었을 때 다음 앱이 보게 될 것. 살아 있는 앱이 쥔 잠금은 사본을 따라가지 않는다.
+    private func afterCrash() throws -> RecoveryStore {
+        store.finish()
+        let copy = work.appending(path: UUID().uuidString)
+        try FileManager.default.copyItem(at: store.folder, to: copy)
+        return RecoveryStore(folder: copy)
+    }
+
+    /// 첫 문단의 글. 맨 앞에는 구역 정의가 한 글자로 들어 있다.
+    private func first(_ document: HancomDocument) -> String { (document.session?.paragraphs.first?.text ?? "").replacing("\u{FFFC}", with: "") }
+
+    @Test("고치고 쉬면 복구본이 남고, 되살려 저장하면 원본에 들어가고 지워진다")
+    func restore() throws {
+        let document = try open()
+        let url = try #require(document.fileURL)
+        let original = try Data(contentsOf: url)
+        #expect(isEmpty())
+        try type("새 ", in: document)
+        #expect(wait { !written().isEmpty })
+        #expect(try Data(contentsOf: url) == original, "원본을 건드렸다")
+        #expect(store.leftovers().isEmpty, "열려 있는 문서의 것을 되살리겠다고 한다")
+
+        let next = try afterCrash()
+        let copy = try #require(next.leftovers().first)
+        #expect((copy.info.name, copy.info.original?.path) == ("보고서.hwpx", url.path))
+        #expect(abs(copy.info.written.timeIntervalSinceNow) < 10)
+        let again = shown(try HancomDocument(recovering: copy))
+        #expect(again.isDocumentEdited && first(again) == "새 글자 입력 시험")
+        #expect(next.leftovers().isEmpty, "되살린 문서의 것을 다시 묻는다")
+        again.save(nil)
+        #expect(wait { !again.isDocumentEdited })
+        next.finish()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: next.folder.path).isEmpty)
+        #expect(first(try HancomDocument(contentsOf: url, ofType: DocumentController.type)) == "새 글자 입력 시험")
+        document.close()
+        again.close()
+    }
+
+    @Test("저장하거나, 저장하지 않고 닫거나, 되돌리면 복구본이 없다")
+    func discard() throws {
+        let endings: [(HancomDocument) -> Void] = [{ $0.save(nil) }, { $0.close() }, { ($0.windowControllers.first as? DocumentWindowController)?.pageView.undo(nil) }]
+        for (index, end) in endings.enumerated() {
+            let document = try open(as: "\(index).hwpx")
+            try type("새 ", in: document)
+            #expect(wait { !written().isEmpty })
+            end(document)
+            #expect(wait { isEmpty() }, "\(index)")
+            document.close()
+        }
+        // 쓰라고 맡긴 직후에 닫아도 남지 않는다.
+        let document = try open(as: "곧바로.hwpx", timing: .init(pause: 0, limit: 0))
+        try type("새 ", in: document)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.001))
+        document.close()
+        store.finish()
+        #expect(isEmpty())
+    }
+
+    @Test("쉬지 않고 고쳐도 정한 때마다 쓴다")
+    func periodic() throws {
+        let document = try open(timing: .init(pause: 60, limit: 0.2))
+        for _ in 0..<60 where written().isEmpty {
+            try type("가", in: document)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        #expect(!written().isEmpty)
+        document.close()
+    }
+
+    @Test("글자를 조합하는 동안에는 기다렸다가 확정된 뒤에 쓴다")
+    func composing() throws {
+        let document = try open()
+        let view = try #require(document.windowControllers.first as? DocumentWindowController).pageView
+        view.insertText("새 ", replacementRange: NSRange(location: NSNotFound, length: 0))
+        view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(!wait(0.2) { !written().isEmpty })
+        #expect(view.hasMarkedText(), "조합이 끊겼다")
+        view.insertText("한", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(wait { !written().isEmpty })
+        let again = shown(try HancomDocument(recovering: try #require(try afterCrash().leftovers().first)))
+        #expect(first(again) == "새 한글자 입력 시험")
+        document.close()
+        again.close()
+    }
+
+    @Test("창이 여럿이면 저마다, 이름 없는 문서도 되살린다")
+    func several() throws {
+        let named = try open(as: "하나.hwpx")
+        try type("하나 ", in: named)
+        // 한 번도 저장하지 않은 문서. 앱에 새 문서가 생기기 전이라 원본이 없는 사본에서 연다.
+        let slot = store.slot()
+        let info = RecoveryInfo(name: "제목 없음", original: nil, written: Date())
+        let unnamed = shown(try HancomDocument(recovering: RecoveryCopy(slot: slot, info: info, document: fixture("typing.hwpx"))))
+        try type("둘 ", in: unnamed)
+        #expect(wait { written().count == 2 })
+
+        let copies = try afterCrash().leftovers()
+        #expect(Set(copies.map(\.info.name)) == ["하나.hwpx", "제목 없음"])
+        let (asking, showing) = (RecoveryOffer.ask, RecoveryOffer.show)
+        defer { (RecoveryOffer.ask, RecoveryOffer.show) = (asking, showing) }
+        var titles: [String] = []
+        RecoveryOffer.show = { _ in }
+        RecoveryOffer.ask = { copies in
+            titles = copies.map { RecoveryOffer.title(of: $0) }
+            return .restore(copies)
+        }
+        let restored = RecoveryOffer.present(copies)
+        #expect(Set(titles) == ["하나.hwpx — 방금", "제목 없음 — 방금(저장한 적 없음)"])
+        #expect(Set(restored.map(first)) == ["하나 글자 입력 시험", "둘 글자 입력 시험"])
+        let again = try #require(restored.first { $0.fileURL == nil })
+        #expect(again.isDocumentEdited && again.displayName == "제목 없음")
+        (restored + [named, unnamed]).forEach { $0.close() }
+    }
+
+    @Test("나중에를 고르면 다시 묻고, 버리면 없어진다")
+    func answers() throws {
+        let document = try open()
+        try type("새 ", in: document)
+        #expect(wait { !written().isEmpty })
+        let next = try afterCrash()
+        let asking = RecoveryOffer.ask
+        defer { RecoveryOffer.ask = asking }
+        RecoveryOffer.ask = { _ in .later }
+        RecoveryOffer.present(next.leftovers())
+        #expect(next.leftovers().count == 1)
+        RecoveryOffer.ask = { _ in .discard }
+        RecoveryOffer.present(next.leftovers())
+        #expect(next.leftovers().isEmpty)
+        document.close()
+    }
+
+    @Test("암호 문서의 복구본은 암호를 넣어야 열리고, 취소하면 남는다")
+    func locked() throws {
+        let asking = HancomDocument.askPassword
+        defer { HancomDocument.askPassword = asking }
+        HancomDocument.askPassword = { _, _ in "abc123" }
+        let document = try open("locked.hwpx")
+        try type("비밀 ", in: document)
+        #expect(wait { !written().isEmpty })
+        let next = try afterCrash()
+        let copy = try #require(next.leftovers().first)
+        #expect(throws: PasswordNeeded.self) { try EngineSession(opening: copy.document) }
+        HancomDocument.askPassword = { _, _ in nil }
+        #expect(throws: CocoaError.self) { try HancomDocument(recovering: copy) }
+        #expect(FileManager.default.fileExists(atPath: copy.document.path))
+        HancomDocument.askPassword = { _, _ in "abc123" }
+        let again = shown(try HancomDocument(recovering: copy))
+        #expect(first(again).hasPrefix("비밀 "))
+        document.close()
+        again.close()
+    }
+
+    @Test("복구본을 쓰다 죽었으면 앞의 복구본을 준다")
+    func torn() throws {
+        let document = try open()
+        try type("새 ", in: document)
+        #expect(wait { !written().isEmpty })
+        let next = try afterCrash()
+        let slot = try #require(try FileManager.default.contentsOfDirectory(at: next.folder, includingPropertiesForKeys: nil).first)
+        for name in ["new", "99"] {
+            try FileManager.default.createDirectory(at: slot.appending(path: name), withIntermediateDirectories: false)
+            try Data("쓰다 만 것".utf8).write(to: slot.appending(path: "\(name)/document"))
+        }
+        let copy = try #require(next.leftovers().first)
+        #expect(copy.info.name == "보고서.hwpx" && copy.document.deletingLastPathComponent().lastPathComponent == "1")
+        document.close()
+    }
+
+    @Test("복구본을 쓸 수 없으면 알리고, 편집은 이어진다")
+    func unwritable() throws {
+        try Data().write(to: store.folder)
+        let document = try open()
+        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        try type("새 ", in: document)
+        #expect(wait { controller.workspace.status.message?.text.contains("복구본을 남기지 못했습니다") == true })
+        try type("글 ", in: document)
+        #expect(first(document) == "새 글 글자 입력 시험")
+        document.close()
+    }
+
+    @Test("되살릴 문서를 고르는 창에는 이름과 때가 다 보인다")
+    func offer() throws {
+        let copies = [("2026년 하반기 사업 추진 계획과 예산 집행 현황 보고서(최종 수정본).hwpx", true), ("제목 없음", false)].map { name, saved in
+            RecoveryCopy(slot: store.slot(), info: RecoveryInfo(name: name, original: saved ? work.appending(path: name) : nil, written: Date(timeIntervalSinceNow: -300)), document: work)
+        }
+        #expect(copies.map { RecoveryOffer.title(of: $0) } == ["2026년 하반기 사업 추…최종 수정본).hwpx — 5분 전", "제목 없음 — 5분 전(저장한 적 없음)"])
+        let (alert, boxes) = RecoveryOffer.alert(for: copies)
+        #expect(boxes.allSatisfy { $0.state == .on } && alert.buttons.map(\.title) == ["되살리기", "나중에", "모두 버리기"])
+        alert.layout()
+        try Screen.shoot(try #require(alert.window.contentView), "앱-복구")
+    }
+
+    // MARK: 진짜로 죽이기
+
+    private nonisolated static let crashing = ProcessInfo.processInfo.environment["DOOCOM_TEST_CRASH"].map { URL(filePath: $0) }
+
+    @Test("(다른 프로세스에서 돈다) 죽을 때까지 고치고 복구본 쓰기", .enabled(if: crashing != nil))
+    func untilKilled() throws {
+        let folder = try #require(Self.crashing)
+        let document = try HancomDocument(contentsOf: folder.appending(path: "보고서.hwpx"), ofType: DocumentController.type)
+        document.recovery = RecoveryKeeper(for: document, slot: RecoveryStore(folder: folder.appending(path: "Recovery")).slot(), timing: .init(pause: 0, limit: 0))
+        document.makeWindowControllers()
+        while true {
+            try type("가", in: document)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.002))
+        }
+    }
+
+    @Test("kill -9로 언제 죽여도 원본은 그대로이고 온전한 복구본이 하나 남는다", .enabled(if: crashing == nil))
+    func killed() throws {
+        var lengths: [Int] = []
+        for round in 0..<5 {
+            let folder = work.appending(path: "\(round)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let url = folder.appending(path: "보고서.hwpx")
+            try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: url)
+            let store = RecoveryStore(folder: folder.appending(path: "Recovery"))
+            let child = Process()
+            child.executableURL = Bundle.main.executableURL
+            child.arguments = Self.arguments(onlyRunning: "untilKilled")
+            child.environment = ProcessInfo.processInfo.environment.merging(["DOOCOM_TEST_CRASH": folder.path]) { $1 }
+            (child.standardOutput, child.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
+            try child.run()
+            defer { if child.isRunning { kill(child.processIdentifier, SIGKILL) } }
+            let slots = { (try? FileManager.default.contentsOfDirectory(at: store.folder, includingPropertiesForKeys: nil)) ?? [] }
+            let hasCopy = { slots().contains { FileManager.default.fileExists(atPath: $0.appending(path: "1").path) || FileManager.default.fileExists(atPath: $0.appending(path: "2").path) } }
+            try #require(wait(20, until: { hasCopy() || !child.isRunning }) && child.isRunning, "고치는 쪽이 복구본을 쓰지 못했다")
+            #expect(store.leftovers().isEmpty, "살아 있는 앱의 것을 되살리겠다고 한다")
+            // 기계가 바쁘면 글자 하나를 치는 데도 오래 걸린다. 넉넉히 벌려야 저마다 다른 때에 죽는다.
+            Thread.sleep(forTimeInterval: Double(round) * 0.0613)
+            kill(child.processIdentifier, SIGKILL)
+            child.waitUntilExit()
+            #expect(child.terminationReason == .uncaughtSignal && child.terminationStatus == SIGKILL)
+            #expect(try Data(contentsOf: url) == Data(contentsOf: fixture("typing.hwpx")))
+            let copies = store.leftovers()
+            try #require(copies.count == 1)
+            let again = try HancomDocument(recovering: copies[0])
+            let text = first(again)
+            #expect(text.hasSuffix("글자 입력 시험") && text.hasPrefix("가"), "\(text)")
+            lengths.append(text.count)
+            again.close()
+        }
+        #expect(Set(lengths).count > 1, "늘 같은 때에 죽였다: \(lengths)")
+    }
+
+    /// 이 시험을 돌리는 명령에서 고르는 말만 바꾼다. `swift test`의 도우미가 받는 나머지 인자는 그대로 있어야 한다.
+    private static func arguments(onlyRunning name: String) -> [String] {
+        var own = Array(CommandLine.arguments.dropFirst())
+        while let at = own.firstIndex(of: "--filter") { own.removeSubrange(at...min(at + 1, own.count - 1)) }
+        return own + ["--filter", name]
+    }
+}

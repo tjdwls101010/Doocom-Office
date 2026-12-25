@@ -253,3 +253,23 @@ pub unsafe extern "C" fn doocom_export_text(
     // SAFETY: 부르는 쪽의 약속이다.
     unsafe { crate::session::report(result, reason) }
 }
+
+/// 쪽 하나(0부터)를 PNG로 `path`에 내보낸다. `dpi`는 1인치의 점 수다. 있던 파일은 덮는다. 성공이면 null, 실패면 이유
+///
+/// # Safety
+/// `path`는 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_export_png(
+    session: &mut DoocomSession,
+    page: usize,
+    dpi: f64,
+    path: *const c_char,
+) -> *mut c_char {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let path = unsafe { take(path) };
+    error_text(guard(Err("내부 오류가 났다".into()), || {
+        let path = path?.ok_or("내보낼 곳을 말하지 않았다")?;
+        let result = session.session.render_page(page + 1, dpi, Path::new(path), true);
+        result.map_err(|error| error.to_string())
+    }))
+}

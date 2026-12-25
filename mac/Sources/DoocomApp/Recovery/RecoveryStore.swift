@@ -1,0 +1,131 @@
+import DoocomKit
+import Foundation
+
+/// 복구본에 딸린 것. 무엇을 되살릴지 묻고, 되살린 문서를 원래 자리에 잇는 데 쓴다.
+struct RecoveryInfo: Codable, Equatable, Sendable {
+    let name: String
+    /// 한 번도 저장하지 않은 문서면 `nil`이다.
+    let original: URL?
+    let written: Date
+    /// 원본이 떼어 낼 때와 같은지 알아보는 값
+    var revision = ""
+    /// 복구본에 담지 못한 것
+    var lost: [String] = []
+}
+
+/// 앱이 갑자기 끝나 남은 복구본
+struct RecoveryCopy: Sendable {
+    let slot: RecoverySlot
+    let info: RecoveryInfo
+    let document: URL
+}
+
+/// 복구본을 두는 폴더. 쓰고 지우는 일은 모두 한 줄로 세워 뒤에서 한다.
+final class RecoveryStore: Sendable {
+    let folder: URL
+    let queue = DispatchQueue(label: "recovery", qos: .utility)
+
+    init(folder: URL) { self.folder = folder }
+
+    /// 새 문서 하나의 자리. 처음 쓸 때 폴더가 생긴다.
+    func slot() -> RecoverySlot { RecoverySlot(folder: folder.appending(path: UUID().uuidString), queue: queue) }
+
+    /// 주인이 없는 복구본들. 새것부터 준다.
+    func leftovers() -> [RecoveryCopy] {
+        queue.sync {
+            let folders = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            return folders.compactMap { RecoverySlot(folder: $0, queue: queue).claim() }.sorted { $0.info.written > $1.info.written }
+        }
+    }
+
+    /// 맡긴 일이 끝날 때까지 기다린다.
+    func finish() { queue.sync {} }
+}
+
+/// 문서 하나의 복구본이 사는 폴더
+///
+/// 복구본은 `new`에 다 쓴 뒤 번호를 이름으로 바꾸고, 그다음에 앞 번호를 지운다. 그래서 언제 죽어도 온전한 것이 하나는 남는다. 살아 있는 앱은 `lock`을 쥐고 있고, 앱이 어떻게 끝나든 운영체제가 풀어 준다.
+final class RecoverySlot: @unchecked Sendable {
+    let folder: URL
+    /// 아래의 상태는 모두 이 줄에서만 만진다.
+    private let queue: DispatchQueue
+    private var lock: FileHandle?
+
+    fileprivate init(folder: URL, queue: DispatchQueue) { (self.folder, self.queue) = (folder, queue) }
+
+    private static let documentName = "document"
+    private static let infoName = "info.json"
+
+    /// 복구본을 새로 쓴다. 끝나면 `done`에 실패한 까닭(없으면 `nil`)을 준다.
+    func write(_ snapshot: DocumentSnapshot, _ info: RecoveryInfo, done: @escaping @Sendable (String?) -> Void) {
+        queue.async {
+            do {
+                try self.replace(with: snapshot, info)
+                done(nil)
+            } catch { done(error.localizedDescription) }
+        }
+    }
+
+    func remove() {
+        queue.async {
+            try? FileManager.default.removeItem(at: self.folder)
+            self.lock = nil
+        }
+    }
+
+    private func replace(with snapshot: DocumentSnapshot, _ info: RecoveryInfo) throws {
+        let files = FileManager.default
+        // 사용자의 글이므로 다른 계정이 보지 못하게 한다.
+        try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard hold() else { throw CocoaError(.fileLocking) }
+        let fresh = folder.appending(path: "new")
+        try? files.removeItem(at: fresh)
+        try files.createDirectory(at: fresh, withIntermediateDirectories: false)
+        var info = info
+        (info.revision, info.lost) = try snapshot.write(to: fresh.appending(path: Self.documentName))
+        let note = fresh.appending(path: Self.infoName)
+        try JSONEncoder().encode(info).write(to: note)
+        for url in [note, fresh] { Self.settle(url) }
+        let old = numbers()
+        try files.moveItem(at: fresh, to: folder.appending(path: String((old.max() ?? 0) + 1)))
+        Self.settle(folder)
+        for number in old { try? files.removeItem(at: folder.appending(path: String(number))) }
+    }
+
+    /// 주인이 없으면 이제부터 이 앱이 주인이다. 온전한 복구본이 없는 자리는 치운다.
+    fileprivate func claim() -> RecoveryCopy? {
+        guard hold() else { return nil }
+        for number in numbers().sorted(by: >) {
+            let own = folder.appending(path: String(number))
+            let document = own.appending(path: Self.documentName)
+            if let data = try? Data(contentsOf: own.appending(path: Self.infoName)), let info = try? JSONDecoder().decode(RecoveryInfo.self, from: data), FileManager.default.fileExists(atPath: document.path) {
+                return RecoveryCopy(slot: self, info: info, document: document)
+            }
+        }
+        try? FileManager.default.removeItem(at: folder)
+        lock = nil
+        return nil
+    }
+
+    private func numbers() -> [Int] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap(Int.init)
+    }
+
+    private func hold() -> Bool {
+        if lock != nil { return true }
+        let descriptor = open(folder.appending(path: "lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { return false }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { return false }
+        lock = handle
+        return true
+    }
+
+    /// 전원이 꺼져도 남도록 디스크까지 내린다. 이것을 못 하는 볼륨이어도 복구본은 쓴 것이다.
+    private static func settle(_ url: URL) {
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return }
+        fsync(descriptor)
+        close(descriptor)
+    }
+}

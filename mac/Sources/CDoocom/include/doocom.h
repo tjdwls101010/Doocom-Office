@@ -43,6 +43,11 @@ typedef enum DoocomSaved {
 typedef struct DoocomSession DoocomSession;
 
 /**
+ * 한 순간의 문서. 세션과 달리 어느 스레드에서 써도 된다.
+ */
+typedef struct DoocomSnapshot DoocomSnapshot;
+
+/**
  * 쪽의 왼쪽 위에서 잰 네모(포인트)
  */
 typedef struct DoocomRect {
@@ -248,6 +253,50 @@ enum DoocomSaved doocom_export_text(struct DoocomSession *_Nonnull session,
                                     bool markdown,
                                     bool allow_loss,
                                     char *_Nullable *_Nullable reason);
+
+/**
+ * 쪽 하나(0부터)를 PNG로 `path`에 내보낸다. `dpi`는 1인치의 점 수다. 있던 파일은 덮는다. 성공이면 null, 실패면 이유
+ *
+ * # Safety
+ * `path`는 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_export_png(struct DoocomSession *_Nonnull session,
+                                  uintptr_t page,
+                                  double dpi,
+                                  const char *_Nullable path);
+
+/**
+ * 지금 문서를 떼어 낸다. 글자를 조합하는 동안에는 null이다. 끝난 뒤에 다시 부른다.
+ */
+struct DoocomSnapshot *_Nullable doocom_snapshot(struct DoocomSession *_Nonnull session);
+
+/**
+ * 아무것도 없는 자리에 사본을 쓴다. 결과는 JSON이다: `{"rev": "되살릴 때 줄 원본의 내용", "lost": ["사본에 담지 못한 것"]}`, 실패하면 `{"error": "이유"}`
+ *
+ * # Safety
+ * `path`는 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_snapshot_write(const struct DoocomSnapshot *_Nonnull snapshot,
+                                      const char *_Nullable path);
+
+/**
+ * # Safety
+ * `snapshot`은 `doocom_snapshot`이 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
+ */
+void doocom_snapshot_free(struct DoocomSnapshot *_Nullable snapshot);
+
+/**
+ * 사본에서 문서를 되살린다. 고친 상태로 열리고, 저장하면 `original`을 바꾼다. 한 번도 저장하지 않은 문서였으면 `original`은 null이다. `revision`은 사본을 쓸 때 받은 `rev`이고, 원본이 그것과 다르면 저장이 막힌다. 실패하면 `doocom_open`과 같다.
+ *
+ * # Safety
+ * `copy`와 `revision`은 0으로 끝나는 문자열, `password`와 `original`은 0으로 끝나는 문자열이거나 null, `error`와 `needs_password`는 null이거나 쓸 수 있는 자리여야 한다.
+ */
+struct DoocomSession *_Nullable doocom_recover(const char *_Nullable copy,
+                                               const char *_Nullable password,
+                                               const char *_Nullable original,
+                                               const char *_Nullable revision,
+                                               char *_Nullable *_Nullable error,
+                                               bool *_Nullable needs_password);
 
 /**
  * 이 헤더와 라이브러리가 맞는지 확인하는 번호. 함수의 꼴이 바뀌면 올린다.

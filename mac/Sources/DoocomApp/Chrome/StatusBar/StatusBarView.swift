@@ -10,7 +10,7 @@ final class StatusBarView: Surface {
     private enum Item: Int, CaseIterable { case page, characters, place }
     private let host: CommandHost
     private var state = DocumentState()
-    private var message: (text: String, isUrgent: Bool)?
+    private(set) var message: (text: String, isUrgent: Bool)?
     private let slider = NSSlider()
     private let minus: ToolButton
     private let plus: ToolButton

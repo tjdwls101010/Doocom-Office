@@ -4,6 +4,7 @@ use crate::{
     save_guard::{self, Expect, SaveError},
     session::Session,
 };
+use doocom_layout::Page;
 use doocom_model::{protection::Protection, resource::ResourceData, source_token::SourceToken, style::ResourceId};
 use doocom_paint::{Painter, Resources};
 use std::path::{Path, PathBuf};
@@ -65,17 +66,27 @@ impl Session {
             if !wanted.contains(&page_number) {
                 continue;
             }
-            let bytes = painter
-                .png(page, &*self, dpi)
-                .ok_or(ExportError::Drawing("종이의 크기가 이상하다"))?;
             let file = folder.join(format!("{name}-{page_number:03}.png"));
-            write(&file, &bytes, overwrite)?;
+            write(&file, &self.png(&mut painter, page, dpi)?, overwrite)?;
             out.push(Exported {
                 page: page_number,
                 file,
             });
         }
         Ok(out)
+    }
+
+    /// 쪽 하나(1부터)를 `file`이라는 PNG로 만든다.
+    pub fn render_page(&mut self, page: usize, dpi: f64, file: &Path, overwrite: bool) -> Result<(), ExportError> {
+        let pages = self.pages().clone();
+        let own = page.checked_sub(1).and_then(|index| pages.iter().nth(index));
+        let own = own.ok_or_else(|| ExportError::NoPage(page, pages.iter().len()))?;
+        write(file, &self.png(&mut Painter::new(self.fonts()), own, dpi)?, overwrite)
+    }
+
+    fn png(&self, painter: &mut Painter, page: &Page, dpi: f64) -> Result<Vec<u8>, ExportError> {
+        let bytes = painter.png(page, self, dpi);
+        bytes.ok_or(ExportError::Drawing("종이의 크기가 이상하다"))
     }
 
     /// 모든 쪽을 PDF 하나로 내보낸다. 암호 문서에서 만든 PDF에는 암호가 걸리지 않는다.
@@ -87,7 +98,13 @@ impl Session {
         let information = self.document().information.clone();
         let mut painter = Painter::new(self.fonts());
         let own = pages.iter().map(|page| &**page);
-        let bytes = painter.pdf(own, &*self, &information.title, &information.author);
+        // 제목이 없으면 보기 프로그램이 임시 이름이나 빈 제목을 보인다.
+        let name = self.path().and_then(|path| path.file_stem()).unwrap_or_default();
+        let title = match information.title.trim() {
+            "" => name.to_string_lossy(),
+            title => title.into(),
+        };
+        let bytes = painter.pdf(own, &*self, &title, &information.author);
         let bytes = bytes.ok_or(ExportError::Drawing("종이의 크기가 이상하다"))?;
         write(path, &bytes, overwrite)
     }

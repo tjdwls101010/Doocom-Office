@@ -2,9 +2,14 @@ import AppKit
 import DoocomKit
 
 /// 인쇄할 쪽들. 화면과 같은 그리기 코드를 쓰고, 종이마다 한 쪽씩 놓는다.
+///
+/// 종이는 인쇄 창에서 바뀔 수 있고 한 문서에 가로와 세로, 큰 쪽과 작은 쪽이 섞일 수 있다. AppKit은 종이의 방향을 쪽마다 바꾸지 못하므로, 방향이 다른 쪽은 돌리고 종이보다 큰 쪽은 줄여서 놓는다.
 @MainActor
 final class PrintView: NSView {
     private let session: EngineSession
+    private var paper: CGSize
+    /// 인쇄 창에서 고른 배율. 그리는 것은 AppKit이 이만큼 키우거나 줄인다.
+    private var scaling: CGFloat = 1
 
     static func operation(for session: EngineSession, title: String) -> NSPrintOperation {
         let info = NSPrintInfo()
@@ -12,7 +17,6 @@ final class PrintView: NSView {
         info.paperSize = size
         info.orientation = size.width > size.height ? .landscape : .portrait
         (info.topMargin, info.bottomMargin, info.leftMargin, info.rightMargin) = (0, 0, 0, 0)
-        (info.horizontalPagination, info.verticalPagination) = (.fit, .automatic)
         let operation = NSPrintOperation(view: PrintView(session), printInfo: info)
         operation.jobTitle = title
         return operation
@@ -20,17 +24,9 @@ final class PrintView: NSView {
 
     init(_ session: EngineSession) {
         self.session = session
-        super.init(frame: Self.extent(of: session))
-    }
-
-    /// 모든 쪽을 세로로 이은 크기. 초기화 안에 적으면 최적화할 때 Swift 6.3.3 컴파일러가 죽는다.
-    private static func extent(of session: EngineSession) -> CGRect {
-        var size = CGSize.zero
-        for page in 0..<session.pageCount {
-            let own = session.pageSize(page)
-            size = CGSize(width: max(size.width, own.width), height: size.height + own.height)
-        }
-        return CGRect(origin: .zero, size: size)
+        paper = session.pageSize(0)
+        super.init(frame: .zero)
+        setFrameSize(extent)
     }
 
     @available(*, unavailable)
@@ -38,23 +34,41 @@ final class PrintView: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// 종이 한 장이 이 화면에서 차지하는 크기
+    private var slot: CGSize { CGSize(width: paper.width / scaling, height: paper.height / scaling) }
+    private var extent: CGSize { CGSize(width: slot.width, height: slot.height * CGFloat(session.pageCount)) }
+
+    /// 인쇄 창이 닫힌 뒤에 불린다. 고른 종이와 배율은 이때 정해진다.
     override func knowsPageRange(_ range: NSRangePointer) -> Bool {
+        if let info = NSPrintOperation.current?.printInfo { (paper, scaling) = (info.paperSize, max(info.scalingFactor, 0.01)) }
+        setFrameSize(extent)
         range.pointee = NSRange(location: 1, length: session.pageCount)
         return true
     }
 
-    override func rectForPage(_ page: Int) -> NSRect {
-        let top = (0..<page - 1).reduce(0) { $0 + session.pageSize($1).height }
-        return CGRect(origin: CGPoint(x: 0, y: top), size: session.pageSize(page - 1))
-    }
+    override func rectForPage(_ page: Int) -> NSRect { CGRect(origin: CGPoint(x: 0, y: CGFloat(page - 1) * slot.height), size: slot) }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         for page in 1...max(1, session.pageCount) where rectForPage(page).intersects(dirtyRect) {
+            let place = rectForPage(page)
             context.saveGState()
-            context.translateBy(x: 0, y: rectForPage(page).minY)
+            context.clip(to: place)
+            context.translateBy(x: place.minX, y: place.minY)
+            context.concatenate(Self.placing(session.pageSize(page - 1), on: paper))
             session.draw(page: page - 1, in: context)
             context.restoreGState()
         }
+    }
+
+    /// 쪽의 좌표를 종이의 좌표로. 남는 자리는 고르게 나누고, 작은 쪽을 키우지는 않는다.
+    static func placing(_ page: CGSize, on paper: CGSize) -> CGAffineTransform {
+        let isTurned = (page.width > page.height) != (paper.width > paper.height)
+        let shown = isTurned ? CGSize(width: page.height, height: page.width) : page
+        let fit = min(paper.width / shown.width, paper.height / shown.height)
+        // 종이의 크기는 프린터가 정수로 말하기도 한다. 그 차이로 글자 크기를 바꾸지 않는다.
+        let scale = fit > 0.995 ? 1 : fit
+        let own = CGAffineTransform(scaleX: scale, y: scale).concatenating(CGAffineTransform(translationX: (paper.width - shown.width * scale) / 2, y: (paper.height - shown.height * scale) / 2))
+        return isTurned ? CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: page.height, ty: 0).concatenating(own) : own
     }
 }

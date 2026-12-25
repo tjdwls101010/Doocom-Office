@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- @…@는 cargo xtask bundle이 채운다. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>@name@ 축소판</string>
+	<key>CFBundleDisplayName</key><string>@name@ 축소판</string>
+	<key>CFBundleIdentifier</key><string>@bundle_id@.thumbnail</string>
+	<key>CFBundleShortVersionString</key><string>@version@</string>
+	<key>CFBundleVersion</key><string>@version@</string>
+	<key>CFBundleExecutable</key><string>Thumbnail</string>
+	<key>CFBundlePackageType</key><string>XPC!</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key><string>ko</string>
+	<key>LSMinimumSystemVersion</key><string>14.0</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key><string>com.apple.quicklook.thumbnail</string>
+		<key>NSExtensionPrincipalClass</key><string>ThumbnailProvider</string>
+		<key>NSExtensionAttributes</key>
+		<dict>
+			<key>QLSupportedContentTypes</key>
+			<array>@hwpx_types@@hwp_types@</array>
+			<key>QLThumbnailMinimumDimension</key><integer>0</integer>
+		</dict>
+	</dict>
+</dict>
+</plist>
