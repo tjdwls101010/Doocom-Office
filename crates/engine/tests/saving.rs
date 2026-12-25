@@ -665,3 +665,36 @@ fn 다른_곳의_같은_손실은_다시_묻는다() {
     run(&mut session, "picture.format", effect("s1/p3/o1", "pattern"));
     assert!(matches!(session.save(false), Err(SaveError::WouldLose(lost)) if lost.len() == 1));
 }
+
+/// 우리가 저장하기 전에 파일을 열어 둔 프로그램은, 그 이름이 우리 파일로 바뀐 뒤에도 옛 파일에 쓴다. 그 내용도 남아야 한다.
+#[test]
+fn 먼저_열어_둔_프로그램이_뒤늦게_쓴_내용도_남는다() {
+    use std::os::unix::fs::MetadataExt;
+    for round in 0..5 {
+        let (folder, path, mut session) = on_disk();
+        let theirs = format!("뒤늦게 쓴 내용 {round}");
+        let mut held = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let before = held.metadata().unwrap().ino();
+        let intruder = std::thread::spawn({
+            let (path, theirs) = (path.clone(), theirs.clone());
+            move || {
+                // 자리가 바뀌고, 확인을 마친 옛 파일의 이름이 사라진 뒤에 쓴다.
+                let started = std::time::Instant::now();
+                while started.elapsed().as_secs() < 5 && fs::metadata(&path).is_ok_and(|own| own.ino() == before) {}
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                held.set_len(0).unwrap();
+                held.write_all(theirs.as_bytes()).unwrap();
+            }
+        });
+        let result = session.save(false);
+        intruder.join().unwrap();
+        let Err(SaveError::ChangedDuringSave { kept, .. }) = result else {
+            panic!("{round}번째: {result:?}, {:?}", names(&folder));
+        };
+        assert_eq!(fs::read_to_string(kept).unwrap(), theirs);
+        assert_eq!(
+            texts(&Session::open(&path, None, fonts()).unwrap())[1],
+            texts(&session)[1]
+        );
+    }
+}
