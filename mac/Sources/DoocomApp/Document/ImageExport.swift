@@ -69,15 +69,16 @@ final class ImageExport: NSObject, NSOpenSavePanelDelegate {
         return files
     }
 
-    /// 한 쪽을 마칠 때마다 `progress`를 부르고, 그사이 창이 멈추지 않게 쉰다. 중간에 실패하면 이미 만든 파일은 둔다.
-    func write(to folder: URL, progress: (_ done: Int, _ count: Int) -> Void) async throws -> Int {
-        let files = try files(in: folder)
-        for (index, own) in files.enumerated() {
-            try pages.exportPNG(page: own.page, dpi: Double(resolution.selectedTag()), to: own.file)
-            progress(index + 1, files.count)
-            try await Task.sleep(for: .milliseconds(1))
+    /// 고른 쪽들을 만드는 일. 다른 스레드에서 돌린다. 중간에 멈추거나 실패하면 이미 만든 파일은 둔다.
+    func work(to folder: URL) throws -> @Sendable (_ goesOn: @escaping (Int, Int) -> Bool) throws -> Int {
+        let (files, pages, dpi) = (try files(in: folder), pages, Double(resolution.selectedTag()))
+        return { goesOn in
+            for (index, own) in files.enumerated() {
+                do { try pages.exportPNG(page: own.page, dpi: dpi, to: own.file) } catch { throw ExportJob.Interrupted(made: index, reason: error.localizedDescription) }
+                if !goesOn(index + 1, files.count), index + 1 < files.count { throw ExportJob.Interrupted(made: index + 1, reason: nil) }
+            }
+            return files.count
         }
-        return files.count
     }
 
     /// `1-3, 7`을 쪽 번호들로. 비어 있으면 모든 쪽이다.

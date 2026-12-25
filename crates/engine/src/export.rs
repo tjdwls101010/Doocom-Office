@@ -20,6 +20,9 @@ pub enum ExportError {
     /// 배포용 문서는 보기만 하게 만든 것이다. PDF는 막아 둔 복사와 인쇄를 모두 열어 준다.
     #[error("배포용 문서는 PDF로 내보내지 않는다")]
     Distribution,
+    /// 진행을 받던 쪽이 그만두라고 했다. 아무것도 만들지 않았다.
+    #[error("내보내기를 멈췄다")]
+    Stopped,
     #[error("그리지 못했다: {0}")]
     Drawing(&'static str),
     #[error(transparent)]
@@ -49,6 +52,8 @@ pub struct Printed {
     pages: Pages,
     document: Document,
     origin: Origin,
+    /// 저장된 파일의 이름. 문서에 제목이 없으면 PDF의 제목이 된다.
+    name: String,
 }
 
 impl Resources for Printed {
@@ -79,6 +84,37 @@ impl Printed {
         let own = own.ok_or_else(|| ExportError::NoPage(page, self.pages.iter().len()))?;
         write(file, &png(painter, own, self, dpi)?, overwrite)
     }
+
+    /// 모든 쪽을 PDF 하나로. 암호 문서에서 만든 PDF에는 암호가 걸리지 않는다. 쪽을 그릴 때마다 그린 수와 모든 수로 `goes_on`을 부르고, 거짓을 주면 파일을 만들지 않고 그만둔다.
+    pub fn export_pdf(
+        &self,
+        painter: &mut Painter,
+        path: &Path,
+        overwrite: bool,
+        mut goes_on: impl FnMut(usize, usize) -> bool,
+    ) -> Result<(), ExportError> {
+        if matches!(self.document.protection, Protection::Distribution { .. }) {
+            return Err(ExportError::Distribution);
+        }
+        let information = &self.document.information;
+        // 제목이 없으면 보기 프로그램이 임시 이름이나 빈 제목을 보인다.
+        let title = match information.title.trim() {
+            "" => self.name.as_str(),
+            title => title,
+        };
+        let count = self.pages.iter().len();
+        let mut stopped = false;
+        let pages = self.pages.iter().map(|page| &**page);
+        let bytes = painter.pdf(pages, self, title, &information.author, |done| {
+            stopped = !goes_on(done, count);
+            !stopped
+        });
+        if stopped {
+            return Err(ExportError::Stopped);
+        }
+        let bytes = bytes.ok_or(ExportError::Drawing("종이의 크기가 이상하다"))?;
+        write(path, &bytes, overwrite)
+    }
 }
 
 fn png(painter: &mut Painter, page: &Page, resources: &dyn Resources, dpi: f64) -> Result<Vec<u8>, ExportError> {
@@ -93,6 +129,12 @@ impl Session {
             pages: self.printed_pages(),
             document: self.document().clone(),
             origin: self.origin().clone(),
+            name: self
+                .path()
+                .and_then(|path| path.file_stem())
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
         }
     }
 
@@ -139,22 +181,8 @@ impl Session {
 
     /// 모든 쪽을 PDF 하나로 내보낸다. 암호 문서에서 만든 PDF에는 암호가 걸리지 않는다.
     pub fn export_pdf(&mut self, path: &Path, overwrite: bool) -> Result<(), ExportError> {
-        if matches!(self.document().protection, Protection::Distribution { .. }) {
-            return Err(ExportError::Distribution);
-        }
-        let pages = self.printed_pages();
-        let information = self.document().information.clone();
         let mut painter = Painter::new(self.fonts());
-        let own = pages.iter().map(|page| &**page);
-        // 제목이 없으면 보기 프로그램이 임시 이름이나 빈 제목을 보인다.
-        let name = self.path().and_then(|path| path.file_stem()).unwrap_or_default();
-        let title = match information.title.trim() {
-            "" => name.to_string_lossy(),
-            title => title.into(),
-        };
-        let bytes = painter.pdf(own, &*self, &title, &information.author);
-        let bytes = bytes.ok_or(ExportError::Drawing("종이의 크기가 이상하다"))?;
-        write(path, &bytes, overwrite)
+        self.printed().export_pdf(&mut painter, path, overwrite, |_, _| true)
     }
 }
 

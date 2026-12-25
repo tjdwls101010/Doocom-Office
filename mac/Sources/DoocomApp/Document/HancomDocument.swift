@@ -197,6 +197,9 @@ final class HancomDocument: NSDocument {
         let target = operation == .saveOperation && fileURL == url ? nil : url
         // 열어 둔 파일을 옮기거나 이름을 바꾸면 AppKit은 `fileURL`을 바꾸지만 엔진은 연 자리를 기억한다. 옛 자리에 쓰면 옮긴 파일은 옛 내용으로 남는다.
         if target == nil { session.follow(url) }
+        tellSlowSave(url)
+        let start = ContinuousClock.now
+        defer { saveTook = ContinuousClock.now - start }
         do {
             var result = try session.save(to: target)
             if case .wouldLose(let losses) = result {
@@ -222,10 +225,24 @@ final class HancomDocument: NSDocument {
         recovery?.discard()
         for own in windows {
             Warning.allCases.forEach(own.settle)
+            if own.workspace.status.message?.text == "저장하는 중…" { own.say("저장했습니다") }
             // 저장하면 암호와 고친 표시가 달라진다. 다음 일을 기다리지 않고 보인다.
             own.refreshNow()
         }
         completionHandler(nil)
+    }
+
+    /// 앞의 저장에 걸린 시간
+    private var saveTook: Duration?
+
+    /// 0.5초를 넘길 저장이면 시작하기 전에 말한다. 저장은 주 스레드에서 하므로 하는 동안에는 말할 수 없다. 앞에 걸린 시간으로 짐작하고, 처음이면 파일의 크기로 짐작한다.
+    private func tellSlowSave(_ url: URL) {
+        let size = (try? (fileURL ?? url).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard saveTook.map({ $0 > .milliseconds(500) }) ?? (size > 12_000_000) else { return }
+        for own in windows {
+            own.say("저장하는 중…")
+            own.workspace.status.displayIfNeeded()
+        }
     }
 
     /// 저장 창이 처음에 보일 이름(확장자 없이)과 자리. 막힌 저장을 다른 곳에 하러 갈 때만 있다. 확장자는 저장 창이 형식을 정한 뒤에 붙인다.

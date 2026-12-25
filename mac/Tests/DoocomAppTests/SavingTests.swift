@@ -142,6 +142,7 @@ struct SavingTests {
         #expect(try String(contentsOf: plain, encoding: .utf8).contains("2026년 사업 추진 계획"))
         let pdf = url.deletingPathExtension().appendingPathExtension("pdf")
         bench.window.export("pdf", to: pdf)
+        wait { bench.window.exporting == nil }
         #expect(try Data(contentsOf: pdf).starts(with: Data("%PDF".utf8)))
     }
 
