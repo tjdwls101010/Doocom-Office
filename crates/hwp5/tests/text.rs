@@ -3461,3 +3461,101 @@ fn 고친_문서에는_옛_첫_쪽의_그림이_남지_않는다() {
     let (locked, _) = save(&opened, &document, &SettledLayout::default());
     assert!(!has(&locked));
 }
+
+/// 복합 파일은 줄어든 스트림의 섹터를 비었다고만 적는다. 덮지 않으면 지운 글을 파일에서 꺼낼 수 있다. 4,096바이트보다 작은 스트림은 작은 섹터에 있어 길이 둘을 본다.
+#[test]
+fn 지운_글이_저장한_파일의_빈_자리에_남지_않는다() {
+    for count in [40, 600] {
+        let secret = "지운비밀".repeat(count);
+        let file = package_with(0, doc_info(1), &[simple(&ended(&format!("남는 글{secret}")))]);
+        let bytes: Vec<u8> = "지운비밀".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let holds = |file: &[u8]| file.windows(bytes.len()).any(|own| own == bytes);
+        assert!(holds(&file));
+        let opened = read(&file).unwrap();
+        let mut document = opened.document.clone();
+        let (start, end) = (
+            paragraph(&document, 0).len() - secret.chars().count(),
+            paragraph(&document, 0).len(),
+        );
+        edit(&mut document, 0, |own| own.remove(start..end));
+        let (saved, _) = save(&opened, &document, &SettledLayout::default());
+        assert_eq!(paragraph(&read(&saved).unwrap().document, 0).plain_text(), "남는 글");
+        assert!(!holds(&saved), "{count}");
+    }
+}
+
+/// 복합 파일의 할당표와 목록을 손으로 고쳐 만든, 깨졌거나 나쁜 뜻으로 만든 파일들
+mod broken_package {
+    use super::*;
+
+    /// 머리에 적힌 첫 할당표의 자리와 섹터의 크기
+    fn table(file: &[u8]) -> (usize, usize) {
+        let size = 1 << file[30];
+        let first = u32::from_le_bytes(file[76..80].try_into().unwrap()) as usize;
+        ((first + 1) * size, size)
+    }
+
+    /// 목록에서 `name`의 항목이 있는 자리
+    fn entry(file: &[u8], name: &str) -> usize {
+        let name: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).chain([0, 0]).collect();
+        let found = file
+            .windows(name.len())
+            .enumerate()
+            .find(|(at, own)| at % 128 == 0 && *own == name);
+        found.unwrap().0
+    }
+
+    fn with_streams(streams: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut file = cfb::CompoundFile::open(Cursor::new(package(&simple(&ended("글"))))).unwrap();
+        for (name, content) in streams {
+            file.create_stream(name).unwrap().write_all(content).unwrap();
+        }
+        file.flush().unwrap();
+        file.into_inner().into_inner()
+    }
+
+    fn saved(file: &[u8]) -> Vec<u8> {
+        let opened = read(file).unwrap();
+        let mut document = opened.document.clone();
+        insert(&mut document, 0, 0, "새 ");
+        save(&opened, &document, &SettledLayout::default()).0
+    }
+
+    #[test]
+    fn 할당표를_되풀이해_적은_파일을_열다가_메모리를_다_쓰지_않는다() {
+        let mut file = package(&simple(&ended("글")));
+        let (table, size) = table(&file);
+        // 할당표가 수없이 많다고 하고, 목록의 섹터 하나에 같은 섹터를 채운다.
+        file[44..48].copy_from_slice(&50_000_000_u32.to_le_bytes());
+        let list = (file.len() / size - 1) as u32;
+        file[68..72].copy_from_slice(&list.to_le_bytes());
+        file.extend(vec![0; size]);
+        file[table..table + 4].copy_from_slice(&[0; 4]);
+        assert!(read(&file).is_err());
+    }
+
+    /// 한 섹터를 두 스트림이 함께 가리켜도 `cfb`는 연다. 하나를 고치면서 다른 것을 지우면 안 된다.
+    #[test]
+    fn 섹터를_나누어_쓰는_스트림도_고친_뒤에_남는다() {
+        let content = vec![0x5A; 9000];
+        let mut file = with_streams(&[("/PrvImage", &content), ("/Shared", &content)]);
+        let (own, other) = (entry(&file, "PrvImage"), entry(&file, "Shared"));
+        let first: Vec<u8> = file[other + 116..other + 120].to_vec();
+        file[own + 116..own + 120].copy_from_slice(&first);
+        // 고쳐 저장하면 첫 쪽의 그림(`/PrvImage`)을 0으로 덮고 뺀다.
+        assert_eq!(raw(&saved(&file), "/Shared"), content);
+    }
+
+    #[test]
+    fn 길이를_거짓으로_적은_스트림이_있어도_저장하다_죽지_않는다() {
+        let mut file = with_streams(&[("/PrvImage", &[1; 9000])]);
+        let own = entry(&file, "PrvImage");
+        file[own + 120..own + 124].copy_from_slice(&0xFFFF_FF00_u32.to_le_bytes());
+        let Ok(opened) = read(&file) else { return };
+        let mut document = opened.document.clone();
+        insert(&mut document, 0, 0, "새 ");
+        // 온전히 옮길 수 없으면 까닭을 말하고 멈춘다.
+        let result = doocom_hwp5::write(&document, &SettledLayout::default(), Some(&opened.source), None);
+        assert!(result.is_err());
+    }
+}

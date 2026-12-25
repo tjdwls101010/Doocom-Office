@@ -354,10 +354,11 @@ impl Container {
             Some(key) if !is_open(name) => key.lock(&data, content, self.mark),
             _ => data,
         };
-        let mut bytes = if same {
-            self.bytes.clone()
-        } else {
-            self.relocked(&lock, protection, uncompressed)?
+        let mut bytes = match same {
+            true if sectors::is_sound(&self.bytes) => self.bytes.clone(),
+            // 스트림들이 섹터를 나누어 쓰는 파일은 하나를 고치면 다른 것이 깨진다. 빈 파일에 하나씩 옮긴 다음 고친다.
+            true => self.apart()?,
+            false => self.relocked(&lock, protection, uncompressed)?,
         };
         bytes.truncate(covered_length(&bytes));
         let mut file = CompoundFile::open(Cursor::new(bytes)).map_err(unwritable)?;
@@ -407,6 +408,24 @@ impl Container {
                 false => content.clone(),
             };
             put(&mut file, name, &lock(name, data, content))?;
+        }
+        file.flush().map_err(unwritable)?;
+        Ok(file.into_inner().into_inner())
+    }
+
+    /// 스트림마다 제 섹터를 따로 가진 파일. 내용은 그대로다.
+    fn apart(&self) -> Result<Vec<u8>, WriteError> {
+        let mut original = CompoundFile::open(Cursor::new(&self.bytes[..])).map_err(unwritable)?;
+        let mut file = empty()?;
+        for storage in original.walk().filter(|entry| !entry.is_stream() && !entry.is_root()) {
+            file.create_storage(storage.path()).map_err(unwritable)?;
+            file.set_storage_clsid(storage.path(), *storage.clsid())
+                .map_err(unwritable)?;
+        }
+        for name in &self.names {
+            let own = raw(&mut original, name, self.bytes.len());
+            let own = own.map_err(|error| WriteError::Package(error.to_string()))?;
+            put(&mut file, name, &own)?;
         }
         file.flush().map_err(unwritable)?;
         Ok(file.into_inner().into_inner())
@@ -475,6 +494,9 @@ fn wipe(file: &mut CompoundFile<Cursor<Vec<u8>>>, name: &str) -> Result<(), Writ
 }
 
 fn put(file: &mut CompoundFile<Cursor<Vec<u8>>>, name: &str, data: &[u8]) -> Result<(), WriteError> {
+    if file.is_stream(name) {
+        wipe(file, name)?;
+    }
     let mut stream = file.create_stream(name).map_err(unwritable)?;
     stream.write_all(data).map_err(unwritable)?;
     stream.flush().map_err(unwritable)

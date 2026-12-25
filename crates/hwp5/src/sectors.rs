@@ -31,6 +31,11 @@ pub fn mended(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// 스트림마다 제 섹터를 따로 가지고, 적힌 길이만큼 있는가. 아니면 한 스트림을 고치다 다른 스트림을 덮을 수 있다.
+pub fn is_sound(bytes: &[u8]) -> bool {
+    Traced::of(bytes).is_some()
+}
+
 /// 쓰이는 사슬을 모두 따라간 것
 struct Traced {
     size: usize,
