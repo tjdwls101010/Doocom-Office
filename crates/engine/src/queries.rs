@@ -211,6 +211,13 @@ struct AskFind {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct AskRunning {
+    page: usize,
+    at: Option<Address>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AskPage {
     page: usize,
 }
@@ -281,7 +288,10 @@ impl Session {
             }
             "geometry" => json!(self.geometry(read::<AskPage>(params)?.page)),
             "statistics" => json!(self.statistics()),
-            "running" => json!(self.running_on(read::<AskPage>(params)?.page)),
+            "running" => {
+                let own: AskRunning = read(params)?;
+                json!(self.running_on(own.page, own.at.as_ref()))
+            }
             "copy" => json!(self.copied()),
             "notes" => {
                 let own = |kind| self.note_properties(kind);

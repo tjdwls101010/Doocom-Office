@@ -352,7 +352,7 @@ struct DialogTests {
     func headerFooter(place: DialogCase.Place) throws {
         let bench = try Bench.report(pick(place))
         let (dialog, hand) = try open(.headerFooter, in: bench, tab: 1)
-        #expect(dialog.view.confirm.title == "만들기" && dialog.view.shownExtras.isEmpty, "꼬리말은 아직 없다")
+        #expect(dialog.view.confirm.title == "만들기" && dialog.view.shownExtras.isEmpty, "꼬리말은 아직 없다: \(dialog.view.shownExtras)")
         try hand.set("글", "계획안")
         try hand.set("쪽 번호 / 전체")
         #expect(hand.shown("글") == "계획안 {page} / {pages}")
@@ -412,6 +412,52 @@ struct DialogTests {
         odd.confirm()
         #expect(pictures() == count)
         _ = hand
+    }
+
+    @Test("표지처럼 머리말을 감춘 쪽에서 바로 확인해도 머리말의 글이 남는다")
+    func hiddenHeader() throws {
+        let bench = try Bench.report()
+        try bench.session.run([EngineOperation("page.hide", ["at": "s1/p1", "header": true])])
+        bench.page.refresh(contentChanged: true)
+        try bench.pick(.caret("s1/p1@8"))
+        let before = bench.session.paragraphs.map(\.text)
+        let (dialog, hand) = try open(.headerFooter, in: bench)
+        #expect(dialog.view.confirm.title == "바꾸기" && hand.shown("글") == "사업 추진 계획")
+        #expect(dialog.view.form.descendants(NSTextField.self).contains { $0.stringValue.contains("이 쪽에는 보이지 않습니다") })
+        dialog.confirm()
+        #expect(bench.window.dialog == nil && bench.session.paragraphs.map(\.text) == before)
+    }
+
+    @Test("놓일 쪽을 바꾸면 그 쪽에 있는 것의 글이 채워지고, 친 글은 남는다")
+    func switchingPages() throws {
+        let bench = try Bench.report()
+        try bench.session.run([EngineOperation("page.header", ["at": "s1/p1", "text": "홀수글", "pages": "odd"]), EngineOperation("page.header", ["at": "s1/p1", "text": "짝수글", "pages": "even", "alignment": "center"])])
+        bench.page.refresh(contentChanged: true)
+        try bench.pick(.caret("s1/p1@10"))
+        let (dialog, hand) = try open(.headerFooter, in: bench)
+        #expect(hand.shown("글") == "홀수글", "1쪽에 쓰이는 것")
+        try hand.set("놓일 쪽", "짝수 쪽")
+        #expect(hand.shown("글") == "짝수글" && hand.shown("가운데") == "켬" && dialog.view.confirm.title == "바꾸기")
+        dialog.confirm()
+        #expect(bench.session.paragraphs.contains { $0.text == "짝수글" } && bench.session.paragraphs.contains { $0.text == "홀수글" })
+        let (again, other) = try open(.headerFooter, in: bench)
+        try other.set("글", "내가 친 글")
+        try other.set("놓일 쪽", "짝수 쪽")
+        #expect(other.shown("글") == "내가 친 글")
+        again.close()
+    }
+
+    @Test("머리말과 꼬리말에 모두 쓰고 확인하면 둘 다 한 번에 들어간다")
+    func bothTabs() throws {
+        let bench = try Bench.report()
+        let (dialog, hand) = try open(.headerFooter, in: bench)
+        try hand.set("글", "새 머리말")
+        dialog.view.select(1)
+        try hand.set("글", "새 꼬리말")
+        dialog.confirm()
+        let texts = bench.session.paragraphs.map(\.text)
+        #expect(texts.contains("새 머리말") && texts.contains("새 꼬리말") && bench.session.paragraphText == "새 꼬리말")
+        #expect(bench.session.undo() && !bench.session.paragraphs.contains { $0.text.hasPrefix("새 ") })
     }
 
     @Test("머리말을 지우면 그 머리말만 없어지고 한 번에 되돌려진다")

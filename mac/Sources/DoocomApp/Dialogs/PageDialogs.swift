@@ -157,26 +157,12 @@ extension Dialogs {
 
     // MARK: 머리말과 꼬리말
 
-    private static let edges: [(key: String, name: String, command: EngineName, kind: RepeatedText.Kind)] = [("header", "머리말", .pageHeader, .header), ("footer", "꼬리말", .pageFooter, .footer)]
-
-    /// 확인이 할 일
-    private enum RunningPlan {
-        /// 커서의 문단에 새로 단다.
-        case make
-        /// 글만 든 것의 글을 바꾼다.
-        case change(RunningText)
-        /// 그림이나 표나 여러 모양이 든 것은 여기서 글을 바꾸면 잃는다. 본문에서 두 번 누른 것처럼 그 안으로 들어간다.
-        case enter(RunningText)
-    }
-
-    /// `known`은 커서가 있는 쪽에 실제로 쓰이는 것들이다. 앞쪽의 문단에 달린 것일 수 있다.
-    static func headerFooter(_ known: [RunningText], _ state: DocumentState) -> DialogSpec {
-        let used = edges.map { edge in known.first { $0.kind == edge.kind } }
-        func plan(_ index: Int, _ pages: String) -> RunningPlan {
-            guard let own = used[index], own.pages == pages else { return .make }
-            return own.text == nil ? .enter(own) : .change(own)
-        }
-        let now = { (model: FormModel) in plan(model.tab, model.scope(.local).string("\(edges[model.tab].key).pages")) }
+    static func headerFooter(_ session: EngineSession, _ state: DocumentState) -> DialogSpec {
+        // 표의 칸이나 머리말 안에 있으면 그것이 놓인 본문의 문단에 단다.
+        let here = state.place.to.split(separator: "@")[0].split(separator: "/").prefix(2).joined(separator: "/")
+        let tabs = [RunningTab(kind: .header, "머리말", .pageHeader), RunningTab(kind: .footer, "꼬리말", .pageFooter)]
+        let known = session.runningTexts(onPage: state.engine.page - 1, at: here)
+        for tab in tabs { tab.known = known.filter { $0.kind == tab.kind } }
         func enter(_ own: RunningText, _ owner: DocumentWindowController) throws {
             // 엔진은 처음 자리를 물을 때 커서를 보일 쪽을 정한다. 화면을 다시 그리면 그때 보이던 쪽으로 정해지므로 먼저 묻는다.
             owner.session.look(atPage: state.engine.page - 1)
@@ -185,70 +171,131 @@ extension Dialogs {
             owner.session.move(toOffset: owner.session.paragraphText.utf16.count, extending: false)
             owner.pageView.refresh()
         }
-        var usual: [String: JSONValue] = [:]
-        for (edge, own) in zip(edges, used) {
-            usual["\(edge.key).pages"] = .string(own?.pages ?? "every")
-            usual["\(edge.key).alignment"] = .string(own.map { $0.alignment ?? "" } ?? "left")
-            usual["\(edge.key).text"] = .string(own?.text ?? "")
-        }
         return DialogSpec(
             title: "머리말·꼬리말", width: 440,
-            tabs: edges.indices.map { index in runningTab(index, used[index]) { if case .enter = plan(index, $0.string("\(edges[index].key).pages")) { false } else { true } } },
-            confirmTitle: { switch now($0) { case .make: "만들기"; case .change: "바꾸기"; case .enter: "들어가 고치기" } },
+            tabs: tabs.map(\.spec),
+            confirmTitle: { switch tabs[$0.tab].plan($0) { case .make: "만들기"; case .change: "바꾸기"; case .enter: "들어가 고치기" } },
             extras: [
                 .init(title: "들어가 고치기", act: { model, owner in
-                    if let own = used[model.tab] { try enter(own, owner) }
+                    if let own = tabs[model.tab].existing(model) { try enter(own, owner) }
                     return .closes
-                }, isShown: { if case .enter = now($0) { false } else { used[$0.tab] != nil } }),
+                }, isShown: { if case .change = tabs[$0.tab].plan($0) { true } else { false } }),
                 .init(title: "지우기", act: { model, owner in
-                    if let own = used[model.tab] { try owner.runThrowing(EngineCall(.objectDelete, with: ["object": .string(own.object)])) }
+                    if let own = tabs[model.tab].existing(model) { try owner.runThrowing(EngineCall(.objectDelete, with: ["object": .string(own.object)])) }
                     return .closes
-                }, isShown: { used[$0.tab] != nil }),
+                }, isShown: { tabs[$0.tab].existing($0) != nil }),
             ],
             act: { model, owner in
-                let (edge, own) = (edges[model.tab], model.scope(.local))
-                var params: [String: JSONValue] = ["pages": own["\(edge.key).pages"] ?? "every", "text": own["\(edge.key).text"] ?? ""]
-                let alignment = own.string("\(edge.key).alignment")
-                switch now(model) {
-                case .enter(let known): return try enter(known, owner)
-                case .make:
-                    // 표의 칸이나 머리말 안에 있으면 그것이 놓인 본문의 문단에 단다.
-                    params["at"] = .string(state.place.to.split(separator: "@")[0].split(separator: "/").prefix(2).joined(separator: "/"))
-                    if !alignment.isEmpty { params["alignment"] = .string(alignment) }
-                case .change(let known):
-                    let isAligned = alignment == known.alignment ?? ""
-                    // 손댄 것이 없으면 문서도 그대로다.
-                    if isAligned, params["text"]?.string == known.text { return }
-                    if !isAligned { params["alignment"] = .string(alignment) }
-                    params["at"] = .string(known.object.split(separator: "/").dropLast().joined(separator: "/"))
-                }
-                try owner.runThrowing(EngineCall(edge.command, with: params))
+                let current = tabs[model.tab]
+                // 다른 장에 써 둔 것도 함께 넣는다. 지금 장의 것이 뒤에 와야 커서가 거기로 간다.
+                let steps = tabs.filter { $0 !== current }.compactMap { $0.step(model, at: here, isCurrent: false) } + [current.step(model, at: here, isCurrent: true)].compactMap { $0 }
+                if !steps.isEmpty { try owner.runThrowing(EngineCall(steps.map(\.0)) { _ in steps }) }
+                if case .enter(let own) = current.plan(model) { try enter(own, owner) }
             },
-            usual: [.local: usual]
+            usual: [.local: Dictionary(uniqueKeysWithValues: tabs.flatMap(\.usual))]
         )
     }
 
-    private static func runningTab(_ index: Int, _ used: RunningText?, isWritable: @escaping Field.Condition) -> DialogSpec.Tab {
-        let (key, name) = (edges[index].key, edges[index].name)
-        let shown = ["odd": "홀수 쪽", "even": "짝수 쪽"]
-        var sections: [DialogSpec.Section] = []
-        if let used {
-            let rich = used.text == nil ? [[Field.note("그림이나 표, 여러 모양이 들어 있어 여기서는 글을 바꾸지 않습니다. 들어가서 고치면 모두 그대로 남습니다.")]] : []
-            sections.append(.init("지금 쓰이는 \(name)", [[.fact("보이는 곳") { _ in "\(used.fromPage)쪽부터 \(shown[used.pages] ?? "모든 쪽")" }]] + rich))
+    /// 머리말이나 꼬리말 한 장
+    @MainActor
+    private final class RunningTab {
+        /// 확인이 할 일
+        enum Plan {
+            /// 커서의 문단에 새로 단다.
+            case make
+            /// 글만 든 것의 글을 바꾼다.
+            case change(RunningText)
+            /// 그림이나 표나 여러 모양이 든 것은 여기서 글을 바꾸면 잃는다. 본문에서 두 번 누른 것처럼 그 안으로 들어간다.
+            case enter(RunningText)
         }
-        sections.append(.init(used == nil ? "만들 \(name)" : "글", [
-            [.choice("\(key).pages", "놓일 쪽", [("every", "모든 쪽"), ("odd", "홀수 쪽"), ("even", "짝수 쪽")]), .icons("\(key).alignment", "정렬", [("left", "왼쪽", .symbol("text.alignleft")), ("center", "가운데", .symbol("text.aligncenter")), ("right", "오른쪽", .symbol("text.alignright"))], if: isWritable)],
-            [.text("\(key).text", "글", placeholder: "비워 두면 빈칸으로 시작합니다", if: isWritable)],
-        ]))
-        sections.append(.init(nil, [[.custom { headerParts($0, key, isWritable) }], [.note("{page}는 그 쪽의 번호, {pages}는 전체 쪽수가 됩니다. 만들고 나면 커서가 그 안으로 들어가 이어 고칠 수 있습니다.")]]))
-        return .init(name, .local, sections)
+
+        let kind: RepeatedText.Kind
+        private let name: String
+        private let command: EngineName
+        /// 이 쪽에 쓰이는 것, 그리고 이 문단에 달렸지만 보이지 않는 것
+        var known: [RunningText] = []
+        /// 칸에 채운 글이 어느 쪽들의 것인가
+        private var filled = ""
+
+        init(kind: RepeatedText.Kind, _ name: String, _ command: EngineName) { (self.kind, self.name, self.command) = (kind, name, command) }
+
+        private var pages: String { "\(kind.rawValue).pages" }
+        private var alignment: String { "\(kind.rawValue).alignment" }
+        private var text: String { "\(kind.rawValue).text" }
+
+        private func own(_ pages: String) -> RunningText? { known.first { $0.pages == pages } }
+        func existing(_ model: FormModel) -> RunningText? { own(model.scope(.local).string(pages)) }
+
+        func plan(_ model: FormModel) -> Plan { existing(model).map { $0.text == nil ? .enter($0) : .change($0) } ?? .make }
+
+        var usual: [(String, JSONValue)] {
+            filled = known.first?.pages ?? "every"
+            return [(pages, .string(filled)), (alignment, .string(Self.alignment(of: own(filled)))), (text, .string(own(filled)?.text ?? ""))]
+        }
+
+        private static func alignment(of own: RunningText?) -> String { own.map { $0.alignment ?? "" } ?? "left" }
+
+        /// '놓일 쪽'을 바꾸면 거기 있는 것의 글로 칸을 다시 채운다. 다른 쪽의 글이 남아 있으면 그 글로 덮게 된다. 사람이 고친 칸은 둔다.
+        private func refill(_ scope: FormScope) {
+            let now = scope.string(pages)
+            guard now != filled else { return }
+            let (old, new) = (own(filled), own(now))
+            filled = now
+            if scope.string(text) == old?.text ?? "" { scope.set(text, .string(new?.text ?? "")) }
+            if scope.string(alignment) == Self.alignment(of: old) { scope.set(alignment, .string(Self.alignment(of: new))) }
+        }
+
+        /// 보낼 명령. 손댄 것이 없으면 `nil`이라 문서도 그대로다.
+        func step(_ model: FormModel, at here: String, isCurrent: Bool) -> EngineCall.Step? {
+            let scope = model.scope(.local)
+            var params: [String: JSONValue] = ["pages": .string(scope.string(pages)), "text": .string(scope.string(text))]
+            let aligned = scope.string(alignment)
+            switch plan(model) {
+            case .enter: return nil
+            case .make:
+                guard isCurrent || !scope.string(text).isEmpty else { return nil }
+                params["at"] = .string(here)
+                if !aligned.isEmpty { params["alignment"] = .string(aligned) }
+            case .change(let known):
+                let isAligned = aligned == Self.alignment(of: known)
+                if isAligned, scope.string(text) == known.text { return nil }
+                if !isAligned { params["alignment"] = .string(aligned) }
+                params["at"] = .string(known.object.split(separator: "/").dropLast().joined(separator: "/"))
+            }
+            return (command, params)
+        }
+
+        var spec: DialogSpec.Tab {
+            let isWritable: Field.Condition = { [unowned self] in if case .enter = plan($0.model) { false } else { true } }
+            return .init(name, .local, [
+                .init(nil, [
+                    [.choice(pages, "놓일 쪽", [("every", "모든 쪽"), ("odd", "홀수 쪽"), ("even", "짝수 쪽")]), .icons(alignment, "정렬", [("left", "왼쪽", .symbol("text.alignleft")), ("center", "가운데", .symbol("text.aligncenter")), ("right", "오른쪽", .symbol("text.alignright"))], if: isWritable)],
+                    [.fact("지금 있는 것") { [unowned self] in describe(existing($0)) }],
+                    [.text(text, "글", placeholder: "비워 두면 빈칸으로 시작합니다", if: isWritable)],
+                ]),
+                .init(nil, [[.custom { [self] scope in
+                    scope.model.watch { self.refill(scope) }
+                    return Dialogs.headerParts(scope, text, isWritable)
+                }], [.custom { [self] scope in
+                    let note = Label("", Typeface.label, Palette.secondaryText, wraps: true)
+                    note.preferredMaxLayoutWidth = 440
+                    scope.model.watch { note.stringValue = isWritable(scope) ? "{page}는 그 쪽의 번호, {pages}는 전체 쪽수가 됩니다. 만들고 나면 커서가 그 안으로 들어가 이어 고칠 수 있습니다." : "그림이나 표, 여러 모양이 들어 있어 여기서는 글을 바꾸지 않습니다. 들어가서 고치면 모두 그대로 남습니다." }
+                    return note
+                }]]),
+            ])
+        }
+
+        private func describe(_ own: RunningText?) -> String {
+            guard let own else { return "없음" }
+            return own.shown ? "\(own.fromPage)쪽부터 보입니다" : "\(own.fromPage)쪽의 문단에 달려 있고, 이 쪽에는 보이지 않습니다"
+        }
     }
 
     /// 자주 넣는 것을 글 뒤에 붙인다.
     private static func headerParts(_ scope: FormScope, _ key: String, _ isWritable: @escaping Field.Condition) -> NSView {
         let day = Date().formatted(.dateTime.year().month().day().locale(Locale(identifier: "ko_KR")))
         let buttons = [("쪽 번호", "{page}"), ("쪽 번호 / 전체", "{page} / {pages}"), ("오늘 날짜", day)].map { title, text in
-            PushButton(title) { scope.set("\(key).text", .string([scope.string("\(key).text"), text].filter { !$0.isEmpty }.joined(separator: " "))) }
+            PushButton(title) { scope.set(key, .string([scope.string(key), text].filter { !$0.isEmpty }.joined(separator: " "))) }
         }
         scope.model.watch { buttons.forEach { $0.isEnabled = isWritable(scope) } }
         return row(buttons)

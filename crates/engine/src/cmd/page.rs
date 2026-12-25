@@ -22,7 +22,7 @@ use doocom_model::{
     columns::{ColumnWidth, ColumnWidths, Columns},
     document::{PageSetup, Section},
     number::{AutoNumber, HeaderFooter, Hidden, NewNumber, NumberKind as Counted, PageNumber, PageNumberPlace},
-    paragraph::{Control, ControlKind, Inline, List, ListRole, Paragraph, Setting, has_inline},
+    paragraph::{Control, ControlKind, Inline, LINE_BREAK, List, ListRole, Paragraph, Setting, has_inline},
     position::{ParagraphPath, Position},
     step::{Side, Step},
     style::ParaShape,
@@ -309,10 +309,7 @@ impl Command for Break {
     const TITLE: &'static str = "쪽 나누기";
     const DESCRIPTION: &'static str = "여기서부터 새 쪽으로 나눈다. 문단 가운데면 문단도 둘로 나뉜다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p3"}"#;
-    const FAILURES: &'static [&'static str] = &[
-        "표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다.",
-        "바꿀 머리말에 표나 그림이 들어 있으면 실패한다. 안의 문단을 고치거나 먼저 `object.delete`로 지운다.",
-    ];
+    const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let mut at = body(context, &self.at, "쪽을 나눌")?;
@@ -340,10 +337,7 @@ impl Command for ColumnBreak {
     const TITLE: &'static str = "단 나누기";
     const DESCRIPTION: &'static str = "여기서부터 다음 단으로 나눈다. 단이 하나면 다음 쪽으로 간다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p3"}"#;
-    const FAILURES: &'static [&'static str] = &[
-        "표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다.",
-        "바꿀 꼬리말에 표나 그림이 들어 있으면 실패한다. 안의 문단을 고치거나 먼저 `object.delete`로 지운다.",
-    ];
+    const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let mut at = body(context, &self.at, "단을 나눌")?;
@@ -735,9 +729,12 @@ pub struct Header {
 impl Command for Header {
     const ID: &'static str = "page.header";
     const TITLE: &'static str = "머리말";
-    const DESCRIPTION: &'static str = "이 문단이 놓인 쪽부터 되풀이할 머리말을 넣는다. 같은 문단에 같은 쪽의 머리말이 있으면 모양은 두고 그 글을 바꾼다. `as`로 이름을 붙이면 뒤 명령이 그 글을 `$이름/p1`로 이어 고친다.";
+    const DESCRIPTION: &'static str = "이 문단이 놓인 쪽부터 되풀이할 머리말을 넣는다. 같은 문단에 같은 쪽의 머리말이 있으면 문단마다의 모양은 두고 그 글을 바꾼다. `as`로 이름을 붙이면 뒤 명령이 그 글을 `$이름/p1`로 이어 고친다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "text": "사업 보고서"}"#;
-    const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
+    const FAILURES: &'static [&'static str] = &[
+        "표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다.",
+        "바꿀 머리말에 표나 그림이 들어 있으면 실패한다. 안의 문단을 고치거나 먼저 `object.delete`로 지운다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         running(
@@ -768,9 +765,12 @@ pub struct Footer {
 impl Command for Footer {
     const ID: &'static str = "page.footer";
     const TITLE: &'static str = "꼬리말";
-    const DESCRIPTION: &'static str = "이 문단이 놓인 쪽부터 되풀이할 꼬리말을 넣는다. 같은 문단에 같은 쪽의 꼬리말이 있으면 모양은 두고 그 글을 바꾼다.";
+    const DESCRIPTION: &'static str = "이 문단이 놓인 쪽부터 되풀이할 꼬리말을 넣는다. 같은 문단에 같은 쪽의 꼬리말이 있으면 문단마다의 모양은 두고 그 글을 바꾼다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "text": "2026년 12월", "pages": "odd"}"#;
-    const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
+    const FAILURES: &'static [&'static str] = &[
+        "표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다.",
+        "바꿀 꼬리말에 표나 그림이 들어 있으면 실패한다. 안의 문단을 고치거나 먼저 `object.delete`로 지운다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         running(
@@ -800,39 +800,60 @@ fn running(
         pages: pages.unwrap_or(Pages::Every).into(),
         vertical_alignment: CellAlignment::Top,
     };
-    let is_same = move |other: &Setting| matches!(other, Setting::HeaderFooter(other) if (other.edge, other.pages) == (own.edge, own.pages));
-    let mut blank = styled_paragraph(&context.draft.document, &at, name);
+    // 한 문단에 같은 것이 둘이면 배치는 뒤의 것을 쓴다. 새것도 같은 갈래의 뒤에 놓아야 보인다.
+    let here = context.draft.paragraph(&at.path);
+    let mut slot = here.map_or(0, |own| own.text_start());
+    let mut known = None;
+    for (offset, control) in here.iter().flat_map(|own| own.controls()) {
+        let Some(Setting::HeaderFooter(other)) = &control.setting else {
+            continue;
+        };
+        if other.edge == own.edge {
+            slot = slot.max(offset + 1);
+        }
+        if (other.edge, other.pages) == (own.edge, own.pages) {
+            known = Some((offset, control.clone()));
+        }
+    }
+    let mut blanks = vec![styled_paragraph(&context.draft.document, &at, name)];
     // 있던 것은 글만 바꾼다. 새로 만들면 로고와 표와 서식이 말없이 사라진다.
-    let known = context.draft.paragraph(&at.path).and_then(|own| {
-        let mut controls = own.controls();
-        controls
-            .find(|(_, own)| own.setting.as_ref().is_some_and(is_same))
-            .map(|(_, own)| own.clone())
-    });
-    if let Some(known) = known {
-        if known.lists.iter().flat_map(|own| &own.paragraphs).any(holds_more) {
+    if let Some((_, known)) = &known {
+        let old: Vec<_> = known.lists.iter().flat_map(|own| &own.paragraphs).collect();
+        if old.iter().any(|own| holds_more(own)) {
             return Err(CommandError::Refused(format!(
                 "{address}: 이 {name}에는 글 말고도 표나 그림 같은 것이 들어 있어 통째로 바꾸지 않는다. 남기고 고치려면 그 안의 문단을 고치고, 새로 만들려면 먼저 `object.delete`로 지운다"
             )));
         }
+        if old.iter().any(|own| marked_text(own).is_none()) {
+            context.say(format!(
+                "{name}에 섞여 있던 글자 모양과 번호의 꼴은 문단마다 첫 글자의 것과 1, 2, 3으로 맞췄다"
+            ));
+        }
         if let Some(Setting::HeaderFooter(known)) = &known.setting {
             own.vertical_alignment = known.vertical_alignment;
         }
-        if let Some(first) = known.lists.first().and_then(|own| own.paragraphs.first()) {
-            let shape = first.shape_at(first.text_start());
-            blank = Paragraph::new(first.para_shape, first.style, shape);
+        if !old.is_empty() {
+            let blank =
+                |own: &&Arc<Paragraph>| Paragraph::new(own.para_shape, own.style, own.shape_at(own.text_start()));
+            blanks = old.iter().map(blank).collect();
         }
     }
     if let Some(align) = align {
-        blank.para_shape = context.draft.with_styles(|styles| {
-            let own = styles.para_shape(blank.para_shape).cloned().unwrap_or_default();
-            styles.intern_para_shape(ParaShape {
-                alignment: align.into(),
-                ..own
-            })
-        });
+        for blank in &mut blanks {
+            blank.para_shape = context.draft.with_styles(|styles| {
+                let own = styles.para_shape(blank.para_shape).cloned().unwrap_or_default();
+                styles.intern_para_shape(ParaShape {
+                    alignment: align.into(),
+                    ..own
+                })
+            });
+        }
     }
-    let mut paragraphs = paragraphs_of_text(&blank, text);
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    // 줄마다 같은 차례에 있던 문단의 모양을 따른다. 늘어난 줄은 마지막 문단을 따른다.
+    let lines = text.split('\n').enumerate();
+    let paragraphs = lines.flat_map(|(at, line)| paragraphs_of_text(&blanks[at.min(blanks.len() - 1)], line));
+    let mut paragraphs: Vec<_> = paragraphs.collect();
     paragraphs.iter_mut().for_each(|own| fill_numbers(Arc::make_mut(own)));
     let control = Control {
         lists: vec![List {
@@ -841,10 +862,17 @@ fn running(
         }],
         ..setting(ControlKind::HeaderFooter, Setting::HeaderFooter(own))
     };
-    let at = replace_setting(context, &at.path, control, is_same);
+    if let Some((offset, _)) = known {
+        context.draft.replace(&at.path, offset..offset + 1, "", None);
+        slot = offset;
+    }
+    context.draft.insert_setting(&at.path, slot, control);
+    let at = Position {
+        path: at.path,
+        offset: slot,
+    };
     let mut end = first_of(&at, 0);
-    let last = text.replace("\r\n", "\n").matches(['\n', '\r']).count();
-    end.path = end.path.with_index(last);
+    end.path = end.path.with_index(text.matches('\n').count());
     end.offset = context.draft.paragraph(&end.path).map_or(0, |own| own.len());
     Ok(end)
 }
@@ -857,17 +885,26 @@ fn holds_more(own: &Arc<Paragraph>) -> bool {
     own.controls().any(|(_, own)| own.kind != ControlKind::Number)
 }
 
-/// 머리말이나 꼬리말의 글이 `page.header`로 똑같이 다시 만들 수 있는 것이면 그 글. 문단이 여럿이거나 모양이 섞였거나 번호의 꼴을 바꾼 것은 아니다.
+/// 머리말이나 꼬리말의 글이 `page.header`로 똑같이 다시 만들 수 있는 것이면 그 글. 문단이 여럿인 것은 아니다.
 pub fn plain_text(own: &Control) -> Option<String> {
     let [paragraph] = &own.lists.first()?.paragraphs[..] else {
         return None;
     };
+    marked_text(paragraph)
+}
+
+/// 문단의 글을 번호의 표시(`{page}`)까지 넣어 적은 것. 모양이 섞였거나, 번호의 꼴을 바꿨거나, 글로 적을 수 없는 것이 들었으면 `None`이다.
+fn marked_text(paragraph: &Paragraph) -> Option<String> {
     let shape = paragraph.shape_at(0);
     let is_even = paragraph.shapes_in(0..paragraph.len()).all(|(_, own)| own == shape);
     let mut text = String::new();
     let mut plain = vec![];
     let mut controls = paragraph.inlines().iter();
     for unit in paragraph.units() {
+        // 문단을 나누지 않는 줄바꿈은 글로 적으면 문단 나누기와 가릴 수 없다.
+        if *unit == LINE_BREAK {
+            return None;
+        }
         if !has_inline(*unit) {
             plain.push(*unit);
             continue;

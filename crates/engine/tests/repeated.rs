@@ -324,7 +324,7 @@ fn look(session: &Session, at: &str) -> (doocom_model::style::ParaShape, doocom_
 fn 그_쪽에_실제로_쓰이는_머리말을_달린_문단과_함께_찾는다() {
     let mut session = three_pages();
     for page in 0..3 {
-        let own = session.running_on(page);
+        let own = session.running_on(page, None);
         assert_eq!(own.len(), 2, "{page}쪽");
         assert_eq!(own[0].object.to_string(), "s1/p1/h2");
         assert_eq!((own[0].kind, own[0].from_page), (RepeatedKind::Header, 1));
@@ -345,14 +345,14 @@ fn 그_쪽에_실제로_쓰이는_머리말을_달린_문단과_함께_찾는다
         "page.header",
         json!({ "at": last, "text": "{page} / {pages}", "alignment": "right" }),
     );
-    let own = session.running_on(2);
+    let own = session.running_on(2, None);
     assert_eq!(
         (own[0].from_page, own[0].text.as_deref()),
         (3, Some("{page} / {pages}"))
     );
     assert_eq!(json!(own[0].alignment), json!("right"));
-    assert_eq!(session.running_on(0)[0].text.as_deref(), Some("머리"));
-    assert!(session.running_on(99).is_empty());
+    assert_eq!(session.running_on(0, None)[0].text.as_deref(), Some("머리"));
+    assert!(session.running_on(99, None).is_empty());
 }
 
 #[test]
@@ -368,7 +368,7 @@ fn 여러_모양이나_표가_든_머리말의_글은_주지_않는다() {
         "table.create",
         json!({ "at": "s1/p1/h1/p1", "rows": 1, "columns": 2 }),
     );
-    let own = session.running_on(0);
+    let own = session.running_on(0, None);
     assert_eq!((own.len(), &own[0].text, &own[1].text), (2, &None, &None));
 }
 
@@ -435,4 +435,104 @@ fn 표나_그림이_든_머리말은_통째로_바꾸지_않고_까닭을_말한
         "page.header",
         json!({ "at": "s1/p1", "text": "홀수", "pages": "odd" }),
     );
+}
+
+#[test]
+fn 보이지_않아도_그_문단에_달린_머리말을_함께_준다() {
+    let mut session = three_pages();
+    run(&mut session, "page.hide", json!({ "at": "s1/p1", "header": true }));
+    assert!(
+        session
+            .running_on(0, None)
+            .iter()
+            .all(|own| own.kind == RepeatedKind::Footer)
+    );
+    let own = session.running_on(0, Some(&address("s1/p1")));
+    assert_eq!((own.len(), own[0].kind, own[0].shown), (2, RepeatedKind::Header, false));
+    assert_eq!(own[0].text.as_deref(), Some("머리"));
+    // 다음 쪽에서는 그대로 보인다.
+    assert!(session.running_on(1, Some(&address("s1/p1")))[0].shown);
+}
+
+#[test]
+fn 모든_쪽의_것이_있는_문단에_홀수_쪽을_새로_달아도_보인다() {
+    let mut session = three_pages();
+    run(
+        &mut session,
+        "page.header",
+        json!({ "at": "s1/p1", "text": "홀수글", "pages": "odd" }),
+    );
+    assert!(!session.is_out_of_sight(), "커서가 보이지 않는 곳에 들어갔다");
+    let mut shown = |page| session.running_on(page, None)[0].text.clone().unwrap();
+    assert_eq!([shown(0), shown(1), shown(2)], ["홀수글", "머리", "홀수글"]);
+}
+
+#[test]
+fn 같은_머리말이_둘이면_쓰이는_뒤의_것을_고친다() {
+    let mut session = three_pages();
+    // 둘째 문단에도 머리말을 달고 두 문단을 잇는다.
+    run(&mut session, "page.header", json!({ "at": "s1/p2", "text": "뒷것" }));
+    run(
+        &mut session,
+        "text.delete",
+        json!({ "from": "s1/p1@7", "to": "s1/p2@0" }),
+    );
+    let used = session.running_on(0, None)[0].clone();
+    assert_eq!(used.text.as_deref(), Some("뒷것"));
+    run(&mut session, "page.header", json!({ "at": "s1/p1", "text": "고침" }));
+    assert_eq!(session.running_on(0, None)[0].text.as_deref(), Some("고침"));
+    let texts: Vec<_> = session
+        .document()
+        .every_paragraph()
+        .map(|(_, own)| own.plain_text())
+        .collect();
+    assert!(
+        texts.contains(&"머리".into()),
+        "보이지 않는 앞의 것은 그대로다: {texts:?}"
+    );
+}
+
+#[test]
+fn 문단마다의_모양을_지키고_지키지_못한_것은_말한다() {
+    let mut session = three_pages();
+    run(
+        &mut session,
+        "page.header",
+        json!({ "at": "s1/p1", "text": "첫줄\n둘째" }),
+    );
+    let second = "s1/p1/h2/p2";
+    run(
+        &mut session,
+        "char.format",
+        json!({ "from": second, "to": second, "set": { "bold": true, "size": "20pt" } }),
+    );
+    let before = look(&session, second);
+    let outcome = session
+        .run("page.header", json!({ "at": "s1/p1", "text": "첫줄 고침\n둘째\n셋째" }))
+        .unwrap();
+    assert_eq!(
+        (look(&session, second), look(&session, "s1/p1/h2/p3")),
+        (before.clone(), before)
+    );
+    assert!(outcome.said.is_empty());
+    run(
+        &mut session,
+        "char.format",
+        json!({ "from": "s1/p1/h2/p1@0", "to": "s1/p1/h2/p1@1", "set": { "bold": true } }),
+    );
+    let outcome = session
+        .run("page.header", json!({ "at": "s1/p1", "text": "끝" }))
+        .unwrap();
+    assert!(outcome.said[0].contains("섞여 있던 글자 모양"), "{:?}", outcome.said);
+}
+
+#[test]
+fn 줄바꿈이_든_머리말의_글은_주지_않는다() {
+    let mut session = three_pages();
+    run(
+        &mut session,
+        "text.insert",
+        json!({ "at": "s1/p1/h2/p1@1", "text": "\u{2028}" }),
+    );
+    assert_eq!(session.running_on(0, None)[0].text, None);
 }
