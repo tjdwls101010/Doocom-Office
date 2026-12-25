@@ -371,7 +371,7 @@ impl Layouter {
         styles: &Styles,
         items: &[Item],
         learned: &[Arc<[Shift]>],
-        lines: impl Iterator<Item = &'p Placed>,
+        lines: impl Iterator<Item = &'p Placed> + Clone,
         cuts: &[usize],
     ) {
         let numbers: Vec<_> = items
@@ -381,10 +381,10 @@ impl Layouter {
         let placed = by_item(items, lines);
         let stored = |item: &Item| matches!(item.known, Known::Stored);
         // 나뉜 칸의 저장된 자리는 조각마다 다시 재므로 견줄 수 없다.
-        let moved = |(item, placed): (&Item, &Vec<Line>)| stored(item) && placed[..] != item.lines[..];
-        let redone = cuts.is_empty() && items.iter().zip(&placed).any(moved);
+        let moved = |(item, placed): (&Item, &[Line])| stored(item) && *placed != item.lines[..];
+        let redone = cuts.is_empty() && items.iter().zip(placed.iter()).any(moved);
         let mut before = None;
-        for (((item, shifts), placed), numbers) in items.iter().zip(learned).zip(placed).zip(numbers) {
+        for (((item, shifts), placed), numbers) in items.iter().zip(learned).zip(placed.iter()).zip(numbers) {
             let token = item.paragraph.source;
             if let Some(token) = token {
                 self.untouched.insert(token, item.paragraph.clone());
@@ -766,8 +766,8 @@ impl Layouter {
                     false => vec![],
                 });
                 let grid = Arc::new(Grid::new(Table::clone(table), content.collect()));
-                let last = |edges: Vec<HwpUnit>| edges.last().copied().unwrap_or_default();
-                (width, height) = (last(Grid::columns(table)), last(grid.rows()));
+                let last = |edges: &[HwpUnit]| edges.last().copied().unwrap_or_default();
+                (width, height) = (last(grid.own_columns()), last(grid.rows()));
                 Inside::Table { grid, cells }
             }
             None => {
@@ -921,11 +921,32 @@ pub(crate) fn body_frame(page: &PageSetup, setup: &SectionSetup, even: bool) -> 
     }
 }
 
-/// 놓인 줄을 문단마다 모은다.
-pub(crate) fn by_item<'p>(items: &[Item], lines: impl Iterator<Item = &'p Placed>) -> Vec<Vec<Line>> {
-    let mut out = vec![vec![]; items.len()];
-    for placed in lines {
-        out[placed.item].push(placed.line);
+/// 놓인 줄을 문단마다 모은 것. 쪽을 펼칠 때 칸마다 만들므로 문단마다 메모리를 따로 잡지 않는다.
+pub(crate) struct ByItem {
+    lines: Vec<Line>,
+    /// 문단마다 줄이 시작하는 곳. 마지막에 끝을 하나 더 둔다.
+    starts: Vec<usize>,
+}
+
+impl ByItem {
+    pub fn iter(&self) -> impl Iterator<Item = &[Line]> {
+        self.starts.windows(2).map(|own| &self.lines[own[0]..own[1]])
     }
-    out
+}
+
+pub(crate) fn by_item<'p>(items: &[Item], lines: impl Iterator<Item = &'p Placed> + Clone) -> ByItem {
+    let mut starts = vec![0; items.len() + 1];
+    for placed in lines.clone() {
+        starts[placed.item + 1] += 1;
+    }
+    for index in 1..starts.len() {
+        starts[index] += starts[index - 1];
+    }
+    let mut next = starts.clone();
+    let mut own = vec![Line::default(); starts[items.len()]];
+    for placed in lines {
+        own[next[placed.item]] = placed.line;
+        next[placed.item] += 1;
+    }
+    ByItem { lines: own, starts }
 }

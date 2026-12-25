@@ -3,7 +3,10 @@
 use crate::object::Span;
 use doocom_geom::unit::HwpUnit;
 use doocom_model::table::{Cell, Sides, Table, TableBreak, TextDirection};
-use std::{ops::Range, sync::Arc};
+use std::{
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
 
 /// 표가 쪽의 끝에 닿기 전에 비워 두는 길이. 칸의 크기를 고정한 표는 `RESERVE_FIXED`만 비운다.
 const RESERVE: HwpUnit = HwpUnit(101);
@@ -30,6 +33,16 @@ pub(crate) struct Grid {
     table: Table,
     /// `Table::cells`와 같은 순번
     contents: Vec<Vec<Piece>>,
+    /// 줄마다 거기서 시작하는 칸. 표를 쪽마다 떼어 낼 때 그 쪽에 닿는 칸만 본다.
+    starting: Vec<Vec<usize>>,
+    /// 줄마다 거기서 끝나는 칸. 표를 벗어나는 칸은 마지막 줄에서 끝난다.
+    ending: Vec<Vec<usize>>,
+    /// 가장 많은 줄을 합친 칸의 줄 수
+    longest: usize,
+    /// 글을 놓지 않은 표의 줄들의 위쪽 끝. 마지막에 표의 아래쪽 끝을 하나 더 둔다.
+    rows: Vec<HwpUnit>,
+    columns: Vec<HwpUnit>,
+    whole: OnceLock<Fragment>,
 }
 
 /// 한 쪽에 놓이는 표의 조각. 길이는 조각의 왼쪽 위에서 잰다.
@@ -100,7 +113,31 @@ impl Slice {
 impl Grid {
     /// `contents`는 칸마다의 글이다. 세로로 쓴 칸은 비워 준다.
     pub fn new(table: Table, contents: Vec<Vec<Piece>>) -> Self {
-        Grid { table, contents }
+        let count = usize::from(table.rows);
+        let (mut starting, mut ending) = (vec![vec![]; count], vec![vec![]; count + 1]);
+        let mut longest = 1;
+        for (index, cell) in table.cells.iter().enumerate() {
+            let span = rows_of(cell);
+            if span.start < count {
+                starting[span.start].push(index);
+                ending[span.end.min(count)].push(index);
+                longest = longest.max(span.end - span.start);
+            }
+        }
+        let columns = Self::columns(&table);
+        let mut grid = Grid {
+            table,
+            contents,
+            starting,
+            ending,
+            longest,
+            rows: vec![],
+            columns,
+            whole: OnceLock::new(),
+        };
+        let spans = (0..grid.table.cells.len()).map(|cell| (grid.rows_of(cell), grid.full_height(cell)));
+        grid.rows = edges(count, spans, grid.table.spacing);
+        grid
     }
 
     pub fn table(&self) -> &Table {
@@ -108,9 +145,20 @@ impl Grid {
     }
 
     /// 나누지 않은 표
-    pub fn whole(self: &Arc<Self>) -> Fragment {
+    pub fn whole(self: &Arc<Self>) -> &Fragment {
         let everything = HwpUnit(i32::MAX / 2);
-        Breaker::new(self.clone()).next(everything, true).unwrap_or_default()
+        let cut = || Breaker::new(self.clone()).next(everything, true).unwrap_or_default();
+        self.whole.get_or_init(cut)
+    }
+
+    /// `from`줄 아래에 걸리면서 `to`줄까지에서 시작하는 칸. 표에 적힌 차례다.
+    fn touching(&self, from: usize, to: usize) -> Vec<usize> {
+        let first = (from + 1).saturating_sub(self.longest);
+        let rows = &self.starting[first..(to + 1).min(self.starting.len())];
+        let mut cells: Vec<usize> = rows.iter().flatten().copied().collect();
+        cells.retain(|cell| self.rows_of(*cell).end > from);
+        cells.sort_unstable();
+        cells
     }
 
     /// 칸 안에 든 이 표가 갈라질 수 있는 곳으로 나눈 조각들. 위에서부터이고, 길이는 표의 위 끝에서 잰다. 나누지 않는 표면 비어 있다.
@@ -132,7 +180,7 @@ impl Grid {
         let mut out = vec![];
         for row in clean {
             let (top, bottom) = (edges[from] - self.table.spacing, edges[row]);
-            out.extend(self.slices_in(from..row, top..bottom, &edges));
+            out.extend(self.slices_in(from..row, top..bottom, edges));
             from = row;
         }
         out
@@ -242,16 +290,18 @@ impl Grid {
         }
     }
 
+    /// 이 표의 `Grid::columns`
+    pub fn own_columns(&self) -> &[HwpUnit] {
+        &self.columns
+    }
+
     /// 줄들의 위쪽 끝. 마지막에 표의 아래쪽 끝을 하나 더 둔다.
-    pub fn rows(&self) -> Vec<HwpUnit> {
-        let spans = (0..self.table.cells.len()).map(|cell| (self.rows_of(cell), self.full_height(cell)));
-        edges(usize::from(self.table.rows), spans, self.table.spacing)
+    pub fn rows(&self) -> &[HwpUnit] {
+        &self.rows
     }
 
     fn rows_of(&self, cell: usize) -> Range<usize> {
-        let cell = &self.table.cells[cell];
-        let start = usize::from(cell.row);
-        start..start + usize::from(cell.row_span.max(1))
+        rows_of(&self.table.cells[cell])
     }
 
     fn full_height(&self, cell: usize) -> HwpUnit {
@@ -304,6 +354,11 @@ impl Grid {
             .take_while(|piece| piece.bottom - piece.hangs + piece.tail - origin + around <= room)
             .count()
     }
+}
+
+fn rows_of(cell: &Cell) -> Range<usize> {
+    let start = usize::from(cell.row);
+    start..start + usize::from(cell.row_span.max(1))
 }
 
 /// 칸이 실제로 쓰는 안 여백. 깨진 값처럼 적힌 음수는 0으로 본다.
@@ -381,30 +436,28 @@ impl Breaker {
         let base = if repeats { self.header.height } else { HwpUnit::ZERO };
         room -= base;
 
-        let live: Vec<usize> = (0..table.cells.len())
-            .filter(|cell| self.grid.rows_of(*cell).end > self.row && self.grid.rows_of(*cell).start < count)
-            .collect();
         let first_row = self.row;
         let start_of = |cell: usize| grid.rows_of(cell).start.saturating_sub(first_row);
         let end_of = |cell: usize| grid.rows_of(cell).end.min(count) - first_row;
-        let spans = live.iter().map(|cell| {
-            let height = self.grid.height_left(*cell, self.placed[*cell], self.used[*cell]);
-            (start_of(*cell)..end_of(*cell), height)
-        });
-        let edges = edges(count - first_row, spans, table.spacing);
+        let last = count - first_row;
+        // 들어가지 않는 첫 줄까지만 센다. 긴 표에서 쪽마다 남은 줄을 모두 세면 줄 수의 제곱만큼 걸린다.
+        let mut edges = vec![table.spacing];
+        while edges.len() <= last && edges[edges.len() - 1] <= room {
+            edges.push(self.edge_after(&edges));
+        }
         // 통째로 들어가는 줄의 수
         let mut whole = edges[1..].iter().take_while(|end| **end <= room).count();
-        let last = edges.len() - 1;
 
         if whole < last && table.page_break == TableBreak::None && !whole_page {
             return None;
         }
         let mut fragment = Fragment::default();
         if whole == last || table.page_break == TableBreak::None {
-            self.take_rows(&mut fragment, &live, last, &edges, base);
+            self.take_all(&mut fragment, &mut edges, base);
             return Some(self.finish(fragment, base + edges[last], last, repeats));
         }
 
+        let live = grid.touching(first_row, first_row + whole);
         // 걸린 줄에 있는 칸마다 어디까지 들어가는가
         let crossing: Vec<usize> = live
             .iter()
@@ -495,7 +548,9 @@ impl Breaker {
                 let texts = &grid.contents[*cell];
                 *end == texts.len() && left <= EMPTY_ROW
             });
-        let before = (self.placed.clone(), self.used.clone());
+        // 앞의 줄을 하나라도 놓으면 견줄 것이 없다.
+        let state = |own: &Self| -> Vec<_> { live.iter().map(|cell| (own.placed[*cell], own.used[*cell])).collect() };
+        let before = (whole == 0).then(|| state(self));
         self.take_rows(&mut fragment, &live, whole, &edges, base);
         for (cell, end) in crossing.iter().zip(&cut) {
             let complete = used_up && end_of(*cell) == whole + 1;
@@ -511,13 +566,36 @@ impl Breaker {
         if used_up {
             return Some(self.finish(fragment, base + bottom + table.spacing, whole + 1, repeats));
         }
-        if whole == 0 && before == (self.placed.clone(), self.used.clone()) {
+        if before.is_some_and(|before| before == state(self)) {
             // 자리가 없어 아무것도 줄지 않았다. 남은 것을 모두 놓아 끝낸다.
             let mut rest = Fragment::default();
-            self.take_rows(&mut rest, &live, last, &edges, base);
+            self.take_all(&mut rest, &mut edges, base);
             return Some(self.finish(rest, base + edges[last], last, repeats));
         }
         Some(self.finish(fragment, base + bottom + table.spacing, whole, repeats))
+    }
+
+    /// 규칙 "표의 경계"로 다음 줄의 끝을 셈한다. `edges`는 `self.row`부터의 앞 줄들이다.
+    fn edge_after(&self, edges: &[HwpUnit]) -> HwpUnit {
+        let (grid, spacing) = (&self.grid, self.grid.table.spacing);
+        let empty = edges[edges.len() - 1] + spacing;
+        let ending = grid.ending[self.row + edges.len()].iter().map(|cell| {
+            let start = grid.rows_of(*cell).start.saturating_sub(self.row);
+            let height = grid.height_left(*cell, self.placed[*cell], self.used[*cell]);
+            edges[start] + height.max(HwpUnit::ZERO) + spacing
+        });
+        ending.fold(empty, HwpUnit::max)
+    }
+
+    /// 남은 줄을 모두 놓는다. `edges`도 끝까지 채운다.
+    fn take_all(&mut self, fragment: &mut Fragment, edges: &mut Vec<HwpUnit>, base: HwpUnit) {
+        let count = usize::from(self.grid.table.rows);
+        let last = count - self.row;
+        while edges.len() <= last {
+            edges.push(self.edge_after(edges));
+        }
+        let live = self.grid.touching(self.row, count);
+        self.take_rows(fragment, &live, last, edges, base);
     }
 
     /// 앞의 `rows`줄 안에서 끝나는 칸을 끝까지 놓는다.
@@ -567,7 +645,7 @@ impl Breaker {
         fragment.height = height;
         if repeats {
             let edges = self.grid.rows();
-            for cell in 0..self.grid.table.cells.len() {
+            for cell in self.grid.touching(0, self.header.rows.saturating_sub(1)) {
                 let span = self.grid.rows_of(cell);
                 if span.end > self.header.rows {
                     continue;

@@ -536,12 +536,10 @@ impl<'a> Spread<'a> {
         let own = self.objects.len() - 1;
         match &object.inside {
             Inside::Table { grid, cells } => {
-                let whole = || grid.whole();
-                let fragment = hung.fragment.clone().unwrap_or_else(whole);
-                let columns = Grid::columns(grid.table());
+                let fragment = hung.fragment.as_ref().unwrap_or_else(|| grid.whole());
                 for part in &fragment.cells {
                     let cell = &grid.table().cells[part.cell];
-                    let across = Grid::span(&columns, cell.column, cell.column_span, grid.table().spacing);
+                    let across = Grid::span(grid.own_columns(), cell.column, cell.column_span, grid.table().spacing);
                     let area = Frame {
                         left: left + across.left,
                         top: top + part.top,
@@ -649,7 +647,7 @@ impl<'a> Spread<'a> {
         pieces: Option<std::ops::Range<usize>>,
     ) {
         let outer = std::mem::replace(&mut self.path, ParagraphPath::inside(owner, list, 0));
-        let mut objects = block.objects.clone();
+        let (mut objects, is_part) = (vec![], pieces.is_some());
         if let Some(pieces) = pieces {
             let own = &block.pieces;
             let own = &own[pieces.start.min(own.len())..pieces.end.min(own.len())];
@@ -659,7 +657,6 @@ impl<'a> Spread<'a> {
             });
             let first = lines.next();
             shown = first.map_or(0..0, |first| first..lines.next_back().unwrap_or(first) + 1);
-            objects.clear();
             let mut slices: BTreeMap<usize, Slice> = BTreeMap::new();
             for (_, part) in own {
                 match part {
@@ -694,13 +691,14 @@ impl<'a> Spread<'a> {
                 objects.extend(block.objects.iter().filter(|hung| !hung.object.fills_cell()).cloned());
             }
         }
-        self.list(&block.items, &block.lines, &objects, frame, origin, shown);
+        let objects = if is_part { &objects } else { &block.objects };
+        self.list(&block.items, &block.lines, objects, frame, origin, shown);
         self.settle(&block.items, block.lines.iter(), &block.cuts);
         self.path = outer;
     }
 
     /// 파일에 적을 줄 배치. 연 순간에 놓은 자리에서 움직이지 않은 문단은 파일의 것을 그대로 두고, 손대지 않은 문단에 없던 줄 정보를 지어내지 않는다.
-    fn settle<'p>(&mut self, items: &[Item], lines: impl Iterator<Item = &'p Placed>, cuts: &[usize]) {
+    fn settle<'p>(&mut self, items: &[Item], lines: impl Iterator<Item = &'p Placed> + Clone, cuts: &[usize]) {
         let own = by_item(items, lines);
         let unmoved = |item: &Item, lines: &[Line]| match &item.known {
             Known::Learned { placed, .. } => placed[..] == *lines,
@@ -708,11 +706,11 @@ impl<'a> Spread<'a> {
         };
         let still: Vec<bool> = items
             .iter()
-            .zip(&own)
+            .zip(own.iter())
             .map(|(item, lines)| unmoved(item, lines))
             .collect();
         let changed = still.contains(&false);
-        for ((index, lines), still) in own.into_iter().enumerate().zip(still) {
+        for ((index, lines), still) in own.iter().enumerate().zip(still) {
             let item = &items[index];
             // 자리를 믿지 않은 목록을 고쳤으면 모두 새로 적는다. 옛 자리와 새 자리가 섞이면 다시 열 때 쪽이 달라진다.
             let (from_file, redone) = match item.known {
