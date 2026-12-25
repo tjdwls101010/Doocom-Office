@@ -68,7 +68,7 @@ final class RecoverySlot: @unchecked Sendable {
 
     func remove() {
         queue.async {
-            try? FileManager.default.removeItem(at: self.folder)
+            Self.alone(in: self.folder.deletingLastPathComponent()) { try? FileManager.default.removeItem(at: self.folder) }
             self.lock = nil
         }
     }
@@ -76,10 +76,16 @@ final class RecoverySlot: @unchecked Sendable {
     private func replace(with snapshot: DocumentSnapshot, _ info: RecoveryInfo) throws {
         let files = FileManager.default
         // 사용자의 글이므로 다른 계정이 보지 못하게 한다.
-        try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        guard hold() else { throw CocoaError(.fileLocking) }
+        let store = folder.deletingLastPathComponent()
+        try files.createDirectory(at: store, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try Self.alone(in: store) {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            guard hold() else { throw CocoaError(.fileLocking) }
+        }
         let fresh = folder.appending(path: "new")
         try? files.removeItem(at: fresh)
+        // 가득 찬 디스크에서 실패했을 때 쓰다 만 것이 자리를 차지하지 않게 한다. 다 썼으면 이름이 바뀌어 여기에 없다.
+        defer { try? files.removeItem(at: fresh) }
         try files.createDirectory(at: fresh, withIntermediateDirectories: false)
         var info = info
         (info.revision, info.lost) = try snapshot.write(to: fresh.appending(path: Self.documentName))
@@ -93,7 +99,9 @@ final class RecoverySlot: @unchecked Sendable {
     }
 
     /// 주인이 없으면 이제부터 이 앱이 주인이다. 온전한 복구본이 없는 자리는 치운다.
-    fileprivate func claim() -> RecoveryCopy? {
+    fileprivate func claim() -> RecoveryCopy? { Self.alone(in: folder.deletingLastPathComponent(), claimAlone) }
+
+    private func claimAlone() -> RecoveryCopy? {
         guard hold() else { return nil }
         for number in numbers().sorted(by: >) {
             let own = folder.appending(path: String(number))
@@ -109,6 +117,14 @@ final class RecoverySlot: @unchecked Sendable {
 
     private func numbers() -> [Int] {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap(Int.init)
+    }
+
+    /// 자리를 만들어 잠그거나 치우는 동안 다른 앱이 같은 일을 하지 않게 한다. 폴더를 만들고 잠그기 전이나 지우는 가운데의 자리는 주인이 없는 것처럼 보인다. 잠금은 저장소 폴더 자체에 걸어 따로 남는 파일이 없다.
+    private static func alone<T>(in store: URL, _ work: () throws -> T) rethrows -> T {
+        let descriptor = open(store.path, O_RDONLY | O_CLOEXEC)
+        defer { if descriptor >= 0 { close(descriptor) } }
+        if descriptor >= 0 { while flock(descriptor, LOCK_EX) != 0, errno == EINTR {} }
+        return try work()
     }
 
     private func hold() -> Bool {

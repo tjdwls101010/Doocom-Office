@@ -1,30 +1,31 @@
 import AppKit
 import DoocomKit
 
-/// 인쇄할 쪽들. 화면과 같은 그리기 코드를 쓰고, 종이마다 한 쪽씩 놓는다.
+/// 인쇄할 쪽들. PDF로 내보낸 것과 같은 쪽이고, 종이마다 한 쪽씩 놓는다. 인쇄 창의 미리보기도 이것을 그린다.
 ///
 /// 종이는 인쇄 창에서 바뀔 수 있고 한 문서에 가로와 세로, 큰 쪽과 작은 쪽이 섞일 수 있다. AppKit은 종이의 방향을 쪽마다 바꾸지 못하므로, 방향이 다른 쪽은 돌리고 종이보다 큰 쪽은 줄여서 놓는다.
 @MainActor
 final class PrintView: NSView {
-    private let session: EngineSession
+    private let pages: PrintedPages
     private var paper: CGSize
     /// 인쇄 창에서 고른 배율. 그리는 것은 AppKit이 이만큼 키우거나 줄인다.
     private var scaling: CGFloat = 1
 
     static func operation(for session: EngineSession, title: String) -> NSPrintOperation {
         let info = NSPrintInfo()
-        let size = session.pageSize(0)
+        let view = PrintView(session)
+        let size = view.pages.size(0)
         info.paperSize = size
         info.orientation = size.width > size.height ? .landscape : .portrait
         (info.topMargin, info.bottomMargin, info.leftMargin, info.rightMargin) = (0, 0, 0, 0)
-        let operation = NSPrintOperation(view: PrintView(session), printInfo: info)
+        let operation = NSPrintOperation(view: view, printInfo: info)
         operation.jobTitle = title
         return operation
     }
 
     init(_ session: EngineSession) {
-        self.session = session
-        paper = session.pageSize(0)
+        pages = session.printed()
+        paper = pages.size(0)
         super.init(frame: .zero)
         setFrameSize(extent)
     }
@@ -36,13 +37,13 @@ final class PrintView: NSView {
 
     /// 종이 한 장이 이 화면에서 차지하는 크기
     private var slot: CGSize { CGSize(width: paper.width / scaling, height: paper.height / scaling) }
-    private var extent: CGSize { CGSize(width: slot.width, height: slot.height * CGFloat(session.pageCount)) }
+    private var extent: CGSize { CGSize(width: slot.width, height: slot.height * CGFloat(pages.count)) }
 
     /// 인쇄 창이 닫힌 뒤에 불린다. 고른 종이와 배율은 이때 정해진다.
     override func knowsPageRange(_ range: NSRangePointer) -> Bool {
         if let info = NSPrintOperation.current?.printInfo { (paper, scaling) = (info.paperSize, max(info.scalingFactor, 0.01)) }
         setFrameSize(extent)
-        range.pointee = NSRange(location: 1, length: session.pageCount)
+        range.pointee = NSRange(location: 1, length: pages.count)
         return true
     }
 
@@ -50,13 +51,13 @@ final class PrintView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        for page in 1...max(1, session.pageCount) where rectForPage(page).intersects(dirtyRect) {
+        for page in 1...max(1, pages.count) where rectForPage(page).intersects(dirtyRect) {
             let place = rectForPage(page)
             context.saveGState()
             context.clip(to: place)
             context.translateBy(x: place.minX, y: place.minY)
-            context.concatenate(Self.placing(session.pageSize(page - 1), on: paper))
-            session.draw(page: page - 1, in: context)
+            context.concatenate(Self.placing(pages.size(page - 1), on: paper))
+            pages.draw(page: page - 1, in: context)
             context.restoreGState()
         }
     }

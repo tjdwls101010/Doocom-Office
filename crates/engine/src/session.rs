@@ -43,6 +43,8 @@ pub struct Session {
     document: Document,
     /// 마지막으로 열거나 저장한 내용. 사본에서 되살려 아직 저장한 적이 없으면 `None`이다.
     saved: Option<Document>,
+    /// 디스크에 마지막으로 있던 문서의 보호. 사본에서 되살려 저장한 내용을 몰라도 이것은 안다.
+    on_disk: Protection,
     origin: Origin,
     path: Option<PathBuf>,
     revision: String,
@@ -127,6 +129,7 @@ impl Session {
         let start = first_text(&loaded.document);
         Session {
             saved: Some(loaded.document.clone()),
+            on_disk: loaded.document.protection.clone(),
             document: loaded.document,
             origin: loaded.origin,
             path: None,
@@ -173,11 +176,11 @@ impl Session {
     }
 
     /// 디스크에 있는 문서의 보호
-    pub(crate) fn saved_protection(&self) -> Option<&Protection> {
-        self.saved.as_ref().map(|saved| &saved.protection)
+    pub(crate) fn saved_protection(&self) -> &Protection {
+        &self.on_disk
     }
 
-    /// 지금 내용은 어디에도 저장한 적이 없고, 저장하면 `revision`인 `path`를 바꾼다.
+    /// 지금 내용은 어디에도 저장한 적이 없고, 저장하면 `revision`인 `path`를 바꾼다. 디스크의 보호는 연 사본의 것으로 남는다.
     pub(crate) fn never_saved(&mut self, path: Option<&Path>, revision: &str) {
         self.saved = None;
         self.path = path.map(Path::to_owned);
@@ -854,6 +857,7 @@ impl Session {
         if matches!(result, Ok(()) | Err(SaveError::ChangedDuringSave { .. })) {
             self.revision = files::revision(&bytes);
             self.saved = Some(self.document.clone());
+            self.on_disk = self.document.protection.clone();
             self.path = Some(path.to_owned());
             self.accepted = lost;
             if format != self.format() {

@@ -1,11 +1,12 @@
 //! L5. Swift 앱이 부르는 C ABI. 전달만 하고 판단은 `engine`이 한다.
 //!
-//! 규칙: 문자열은 UTF-8이고 0으로 끝난다. 여기서 준 문자열은 `doocom_string_free`로, 세션은 `doocom_close`로 돌려준다. 세션 하나는 한 번에 한 스레드만 쓴다. 좌표는 쪽의 왼쪽 위에서 잰 포인트다. 헤더는 `cargo xtask gen`이 만든다.
+//! 규칙: 문자열은 UTF-8이고 0으로 끝난다. 여기서 준 문자열은 `doocom_string_free`로, 세션은 `doocom_close`로, 인쇄할 쪽들은 `doocom_printed_free`로 돌려준다. 세션 하나는 한 번에 한 스레드만 쓴다. 좌표는 쪽의 왼쪽 위에서 잰 포인트다. 헤더는 `cargo xtask gen`이 만든다.
 
 #![cfg(target_os = "macos")]
 
 mod boundary;
 mod editing;
+mod printing;
 mod query;
 mod recovery;
 mod session;
@@ -17,9 +18,13 @@ pub use editing::{
     doocom_select_in_paragraph, doocom_select_object_at, doocom_set_composing, doocom_set_typing_format,
     doocom_type_over, doocom_type_text, doocom_undo,
 };
+pub use printing::{
+    DoocomPrinted, doocom_printed, doocom_printed_count, doocom_printed_draw, doocom_printed_free, doocom_printed_png,
+    doocom_printed_size,
+};
 pub use query::{
-    doocom_commands, doocom_export_pdf, doocom_export_png, doocom_export_text, doocom_find_next, doocom_query,
-    doocom_select, doocom_set_password,
+    doocom_commands, doocom_export_pdf, doocom_export_text, doocom_find_next, doocom_query, doocom_select,
+    doocom_set_password,
 };
 pub use recovery::{DoocomSnapshot, doocom_recover, doocom_snapshot, doocom_snapshot_free, doocom_snapshot_write};
 pub use session::{

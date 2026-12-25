@@ -10,7 +10,6 @@ fn doocom_composing_length
 fn doocom_delete
 fn doocom_draw_page
 fn doocom_export_pdf
-fn doocom_export_png
 fn doocom_export_text
 fn doocom_find_next
 fn doocom_move
@@ -22,6 +21,12 @@ fn doocom_page_count
 fn doocom_page_size
 fn doocom_paragraph_selection
 fn doocom_paragraph_text
+fn doocom_printed
+fn doocom_printed_count
+fn doocom_printed_draw
+fn doocom_printed_free
+fn doocom_printed_png
+fn doocom_printed_size
 fn doocom_query
 fn doocom_recover
 fn doocom_redo
@@ -46,6 +51,7 @@ fn doocom_type_over
 fn doocom_type_text
 fn doocom_undo
 struct DoocomPlace { page, rect }
+struct DoocomPrinted
 struct DoocomRange { start, end }
 struct DoocomRect { x, y, width, height }
 struct DoocomSession

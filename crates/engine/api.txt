@@ -25,6 +25,8 @@ fn ObjectAddress::resolve
 fn Part::describes
 fn Part::name
 fn Part::taking
+fn Printed::pages
+fn Printed::render_page
 fn Script::find_files_in
 fn Session::around
 fn Session::can_redo
@@ -68,12 +70,12 @@ fn Session::outline
 fn Session::pages
 fn Session::paste
 fn Session::paste_html
+fn Session::printed
 fn Session::printed_pages
 fn Session::properties
 fn Session::query
 fn Session::recover
 fn Session::redo
-fn Session::render_page
 fn Session::render_pages
 fn Session::revision
 fn Session::run
@@ -133,6 +135,7 @@ struct ObjectPlace { object, kind, x, y, width, height }
 struct Operation { command, name, with }
 struct Outcome { caret, changed }
 struct PickedObject { object, kind }
+struct Printed
 struct Properties { params, mixed, details }
 struct Query { text, regex, match_case, whole_word, char, para, style }
 struct Scope

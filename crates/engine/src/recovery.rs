@@ -32,9 +32,7 @@ impl Session {
         let settled = self.pages().settled().clone();
         let mut document = self.document().clone();
         let mut relocked = false;
-        if let (Protection::None, Some(Protection::Password(password))) =
-            (&document.protection, self.saved_protection())
-        {
+        if let (Protection::None, Protection::Password(password)) = (&document.protection, self.saved_protection()) {
             document.protection = Protection::Password(password.clone());
             relocked = true;
         }

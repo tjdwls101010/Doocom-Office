@@ -1,13 +1,16 @@
 import AppKit
 import DoocomKit
-import UniformTypeIdentifiers
 
 /// 하이퍼링크가 가리키는 곳. 문서에 적힌 주소는 누가 적었는지 알 수 없으므로, 웹과 전자우편만 묻지 않고 연다.
 enum LinkTarget: Equatable {
     /// 바로 연다. `http`, `https`, `mailto`뿐이다.
     case open(URL)
     /// 무엇을 여는지 보이고 묻는다.
+    ///
+    /// 성진: `ssh://`나 `shortcuts://`처럼 다른 앱을 부르는 주소도 허락하면 연다, 묻는 것으로 모자라면 여기도 열 것만 적는다.
     case ask(URL)
+    /// 열지 않고 Finder에서 있는 곳만 보인다.
+    case reveal(URL)
     case bookmark(String)
     /// 열 수 없는 까닭
     case refuse(String)
@@ -51,16 +54,22 @@ enum LinkTarget: Equatable {
         return file(folder.appending(path: path.replacing("\\", with: "/")))
     }
 
-    /// 다른 것을 실행하거나 다른 주소로 이어지는 파일들
-    private static let unsafe = [UTType.application, .executable, .script, .internetLocation, .symbolicLink, .aliasFile, UTType("com.apple.terminal.settings")].compactMap { $0 }
+    /// 여는 앱이 내용을 보이기만 하는 문서와 그림의 확장자. 실행하는 갈래는 앱을 깔 때마다 늘어나 막을 것을 다 적을 수 없으므로 열 것을 적는다. 갈래(`UTType`)의 상속으로 고르면 스크립트가 글의, SVG가 그림의 한 갈래라 함께 열린다. `html`과 `svg`는 스크립트를, `docm` 같은 것은 매크로를 담으므로 없다.
+    ///
+    /// 성진: 옛 `doc`, `xls`, `ppt`에도 매크로가 들 수 있지만 흔한 문서라 두고 여는 앱의 확인에 맡긴다, 그 확인을 믿을 수 없게 되면 뺀다.
+    private static let safe: Set<String> = [
+        "hwp", "hwpx", "pdf", "txt", "csv", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
+        "png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "heic", "webp",
+    ]
 
-    /// 앱이나 스크립트는 물어도 열지 않는다. 이름만 보고는 무엇을 하는지 알 수 없다.
+    /// 문서와 그림만 묻고 연다. 폴더와 꾸러미, 확장자가 없는 것, 실행 권한이 있는 것, 이름과 달리 다른 것을 여는 가명은 있는 곳만 보인다.
     private static func file(_ url: URL) -> LinkTarget {
-        let url = url.standardizedFileURL.resolvingSymlinksInPath()
-        let known = try? url.resourceValues(forKeys: [.contentTypeKey, .isExecutableKey, .isDirectoryKey])
+        // 주소에 붙은 서버 이름이나 `?` 뒤를 버리고, 살펴본 바로 그 파일을 연다.
+        let url = URL(filePath: url.path).standardizedFileURL.resolvingSymlinksInPath()
+        let known = try? url.resourceValues(forKeys: [.isRegularFileKey, .isExecutableKey, .isAliasFileKey])
         guard let known else { return .refuse("파일을 찾을 수 없습니다: \(url.path)") }
-        let runs = known.contentType.map { type in unsafe.contains { type.conforms(to: $0) } } ?? true
-        return runs || (known.isDirectory != true && known.isExecutable == true) ? .refuse("실행되는 파일이라 열지 않습니다: \(url.path)") : .ask(url)
+        let isSafe = safe.contains(url.pathExtension.lowercased()) && known.isRegularFile == true && known.isExecutable == false && known.isAliasFile == false
+        return isSafe ? .ask(url) : .reveal(url)
     }
 
     /// 보이지 않는 글자로 다른 주소처럼 꾸밀 수 없게 드러낸 주소
@@ -69,7 +78,7 @@ enum LinkTarget: Equatable {
         return text.unicodeScalars.map { [.format, .control, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) ? "\\u{\(String($0.value, radix: 16))}" : String($0) }.joined()
     }
 
-    /// 시험은 창을 띄우거나 다른 앱을 여는 대신 이 둘을 바꾼다.
+    /// 시험은 창을 띄우거나 다른 앱을 여는 대신 이 셋을 바꾼다.
     @MainActor static var confirm: (_ what: String) -> Bool = { what in
         let alert = NSAlert()
         (alert.messageText, alert.informativeText) = ("문서에 적힌 링크를 열까요?", what)
@@ -78,6 +87,7 @@ enum LinkTarget: Equatable {
         return alert.runModal() == .alertSecondButtonReturn
     }
     @MainActor static var launch: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    @MainActor static var show: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 }
 
 extension DocumentWindowController {
@@ -85,6 +95,9 @@ extension DocumentWindowController {
         switch LinkTarget(field, folder: (document as? NSDocument)?.fileURL?.deletingLastPathComponent()) {
         case .open(let url): LinkTarget.launch(url)
         case .ask(let url): if LinkTarget.confirm(LinkTarget.shown(url)) { LinkTarget.launch(url) }
+        case .reveal(let url):
+            LinkTarget.show(url)
+            say("앱이나 스크립트일 수 있어 열지 않고 Finder에서 보여 줍니다: \(LinkTarget.shown(url))", isUrgent: true)
         case .bookmark(let name): go(toBookmark: name)
         case .refuse(let reason): say(reason, isUrgent: true)
         }

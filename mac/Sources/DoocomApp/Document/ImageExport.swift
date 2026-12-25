@@ -1,7 +1,7 @@
 import AppKit
 import DoocomKit
 
-/// 쪽들을 PNG 파일로 내보낸다. 폴더를 고르는 창에 쪽 범위와 해상도를 묻는 칸을 붙인다.
+/// 쪽들을 PNG 파일로 내보낸다. PDF로 내보낸 것과 같은 쪽이다. 폴더를 고르는 창에 쪽 범위와 해상도를 묻는 칸을 붙인다.
 @MainActor
 final class ImageExport: NSObject, NSOpenSavePanelDelegate {
     struct Problem: LocalizedError {
@@ -11,14 +11,15 @@ final class ImageExport: NSObject, NSOpenSavePanelDelegate {
 
     static let resolutions = [96, 150, 300, 600]
 
-    private let session: EngineSession
+    private let pages: PrintedPages
     /// 파일 이름의 앞부분
     private let name: String
     let range = NSTextField(string: "")
     let resolution = NSPopUpButton()
 
     init(session: EngineSession, name: String) {
-        (self.session, self.name) = (session, name)
+        // 창에 보이는 이름의 `/`는 디스크 이름의 `:`이다. 그대로 두면 하위 폴더가 된다.
+        (pages, self.name) = (session.printed(), name.replacing("/", with: ":"))
         super.init()
         range.placeholderString = "모두 (예: 1-3, 7)"
         range.setAccessibilityLabel("내보낼 쪽")
@@ -55,7 +56,7 @@ final class ImageExport: NSObject, NSOpenSavePanelDelegate {
 
     /// 0부터 센 쪽과 그 쪽을 담을 파일들. 있는 파일은 덮지 않는다.
     func files(in folder: URL) throws -> [(page: Int, file: URL)] {
-        let files = try Self.pages(range.stringValue, count: session.pageCount).map { page in
+        let files = try Self.pages(range.stringValue, count: pages.count).map { page in
             (page - 1, folder.appending(path: "\(name)-\(String(format: "%03d", page)).png"))
         }
         if let taken = files.first(where: { FileManager.default.fileExists(atPath: $0.1.path) }) {
@@ -68,7 +69,7 @@ final class ImageExport: NSObject, NSOpenSavePanelDelegate {
     func write(to folder: URL, progress: (_ done: Int, _ count: Int) -> Void) async throws -> Int {
         let files = try files(in: folder)
         for (index, own) in files.enumerated() {
-            try session.exportPNG(page: own.page, dpi: Double(resolution.selectedTag()), to: own.file)
+            try pages.exportPNG(page: own.page, dpi: Double(resolution.selectedTag()), to: own.file)
             progress(index + 1, files.count)
             try await Task.sleep(for: .milliseconds(1))
         }

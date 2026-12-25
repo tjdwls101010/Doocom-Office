@@ -35,7 +35,7 @@ pub use address::{Address, AddressError, CellRange, ObjectAddress};
 pub use clip::{Clip, PasteStyle};
 pub use doocom_model::protection::Password;
 #[cfg(target_os = "macos")]
-pub use export::{ExportError, Exported};
+pub use export::{ExportError, Exported, Printed};
 pub use fields::{FieldEntry, FieldPart, FieldRef};
 pub use files::{FileFormat, OpenError};
 pub use formats::{CellFormats, Formats, ListFormat};
