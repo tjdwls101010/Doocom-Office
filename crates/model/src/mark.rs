@@ -10,7 +10,7 @@ use crate::{
 pub struct TrackedChange {
     pub kind: ChangeKind,
     pub author: String,
-    /// 분까지만 적힌다.
+    /// HWP에는 분까지만 적힌다.
     pub at: Option<Timestamp>,
     /// 화면에 표시하지 않는다. 한글은 지운 글에 켜 둔다.
     pub hidden: bool,

@@ -101,6 +101,12 @@ impl Tracking {
         kind << 24 | (at as u32 + 1)
     }
 
+    /// 더한 기록 가운데 이 형식에 적을 수 없는 초가 있는가
+    pub fn loses_seconds(&self) -> bool {
+        let mut added = self.changes.iter().skip(self.known.0).flatten();
+        added.any(|own| own.at.is_some_and(|at| at.0.rem_euclid(60) != 0))
+    }
+
     /// 원본의 표 뒤에 더할 레코드: 기록과 만든 이
     pub fn added(&self) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         let author = |name: &String| self.authors.iter().position(|own| own == name).map_or(0, |at| at + 1);

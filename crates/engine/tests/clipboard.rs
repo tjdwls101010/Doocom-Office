@@ -430,3 +430,40 @@ fn 망가진_html에서도_글을_잃거나_멈추지_않는다() {
     let err = session.paste_html(&wrapped, PasteStyle::Keep).unwrap_err();
     assert!(err.to_string().contains("너무 크다"), "{err}");
 }
+
+#[test]
+fn 칸과_글상자와_각주_안의_지운_글은_복사하지_않는다() {
+    let deleted = r#"<hp:t>산<hp:deleteBegin Id="7" TcId="1"/>감춘비밀<hp:deleteEnd Id="7" TcId="1"/>글</hp:t>"#;
+    let change = |own: String| {
+        ["성진", "상자", "각주"]
+            .iter()
+            .fold(own, |own, text| own.replace(&format!("<hp:t>{text}</hp:t>"), deleted))
+    };
+    let mut session = Session::from_bytes(&patched(&workshop_bytes(&[]), change, &[]), fonts()).unwrap();
+    assert!(!session.to_text().text.contains("비밀"));
+    session.select_all();
+    let clip = session.copy().unwrap();
+    // 칸, 글상자와 그 옆의 본문, 각주
+    assert_eq!(clip.text().matches("산글").count(), 4, "{}", clip.text());
+    assert!(!clip.text().contains("비밀") && !clip.html().contains("비밀"));
+    let mut other = workshop();
+    other.paste(&clip, PasteStyle::Keep).unwrap();
+    assert!(every(&other).iter().all(|own| !own.contains("비밀")));
+    assert_eq!(rules::broken(other.document()), Default::default());
+}
+
+#[test]
+fn 캡션과_글상자의_안내문은_html로도_나가지_않는다() {
+    let mut session = workshop();
+    for at in ["s1/p4/t1/caption/p1@0", "s1/p5/o2/p1@0"] {
+        run(
+            &mut session,
+            "field.click_here",
+            json!({ "at": at, "guide": "숨길안내" }),
+        );
+    }
+    session.select_all();
+    let clip = session.copy().unwrap();
+    assert!(clip.html().contains("표 이름") && clip.html().contains("상자"));
+    assert!(!clip.text().contains("숨길") && !clip.html().contains("숨길"));
+}

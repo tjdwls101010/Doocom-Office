@@ -66,8 +66,15 @@ impl Command for Replace {
             let end = match &own.replacement {
                 Some(text) => {
                     let shape = context.draft.paragraph(&own.path).map(|own| own.shape_at(from.offset));
-                    let at = context.draft.delete(&from, &to, false);
-                    insert(context, at, text, shape)?
+                    // 범위를 통째로 지우면 사이에 낀 누름틀과 책갈피도 지워진다.
+                    for part in own.parts.iter().rev() {
+                        let at = |offset| Position {
+                            path: own.path.clone(),
+                            offset,
+                        };
+                        context.draft.delete(&at(part.start), &at(part.end), false);
+                    }
+                    insert(context, from.clone(), text, shape)?
                 }
                 None => to,
             };

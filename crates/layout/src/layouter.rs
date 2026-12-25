@@ -880,6 +880,10 @@ fn with_composing(document: &Document, composing: &Composing) -> Option<Document
     if let Some(blank) = blanks(paragraph).into_iter().find(|own| own.holds(offset)) {
         offset = blank.begin + 1;
         paragraph.remove(offset..blank.end);
+        // 이 표시가 없으면 안내문과 같은 글자를 조합할 때 안내문으로 보인다.
+        if let Some(Setting::Field(own)) = paragraph.control_mut(blank.begin).and_then(|own| own.setting.as_mut()) {
+            own.modified = true;
+        }
     }
     paragraph.insert_text(offset, &composing.text, composing.shape);
     Some(document)

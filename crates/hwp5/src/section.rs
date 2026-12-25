@@ -490,6 +490,10 @@ fn write_over(
     if known_border.is_none() && uses_no_border {
         styles.to_mut().border_fills.push(BorderFill::default());
     }
+    if tracking.loses_seconds() {
+        // 기록마다 말하면 변경의 수만큼 같은 경고가 뜬다.
+        report.lost.push("변경 추적 시각의 초".into());
+    }
     let (changes, authors) = tracking.added();
     let more = docinfo::Added {
         binaries,

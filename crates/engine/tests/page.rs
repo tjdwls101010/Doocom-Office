@@ -335,3 +335,57 @@ fn 문단이나_구역을_나눈_뒤에도_범위가_뒤집히지_않고_커서�
         outcome.caret
     );
 }
+
+#[test]
+fn 구역을_나누면_바탕쪽의_책갈피는_앞_구역에만_있고_짝은_저마다_새것이다() {
+    let mark = r##"<hp:ctrl><hp:bookmark name="바탕"/></hp:ctrl><hp:t>가<hp:markpenBegin color="#FFFF00"/>나<hp:markpenEnd/></hp:t>"##;
+    // 책갈피와 형광펜이 바탕쪽의 글과, 그 안의 표의 칸에 있다.
+    let page = |id: &str| {
+        let paragraph = |body: &str| {
+            format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">{body}</hp:run></hp:p>"#)
+        };
+        let inside = paragraph(&mark.replace("바탕", "칸"));
+        let table = format!(
+            r#"<hp:tbl id="7" rowCnt="1" colCnt="1" borderFillIDRef="1"><hp:sz width="3000" height="1000"/><hp:pos treatAsChar="1"/><hp:tr><hp:tc borderFillIDRef="1"><hp:subList>{inside}</hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="3000" height="1000"/></hp:tc></hp:tr></hp:tbl>"#
+        );
+        let body = paragraph(&format!("{mark}{table}"));
+        format!(r#"<masterPage {HP} id="{id}" type="BOTH"><hp:subList>{body}</hp:subList></masterPage>"#)
+    };
+    let link = |own: String| {
+        own.replace("</hp:pagePr>", r#"</hp:pagePr><hp:masterPage idRef="masterpage0"/>"#).replace(
+            "</opf:manifest>",
+            r#"<opf:item id="masterpage0" href="Contents/masterpage0.xml" media-type="application/xml"/></opf:manifest>"#,
+        )
+    };
+    let bytes = patched(
+        &workshop_bytes(&[]),
+        link,
+        &[("Contents/masterpage0.xml", &page("masterpage0"))],
+    );
+    let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+    assert_eq!(rules::broken(session.document()), Default::default());
+    let names = |session: &Session| -> Vec<String> {
+        let own = session.fields(None, 100, None).unwrap().fields.into_iter();
+        own.map(|own| own.name).collect()
+    };
+    assert_eq!(names(&session), ["바탕", "칸"]);
+    run(&mut session, "section.split", json!({ "at": "s1/p2" }));
+    assert_eq!(rules::broken(session.document()), Default::default());
+    assert_eq!(names(&session), ["바탕", "칸"]);
+    // 글과 형광펜은 두 구역의 바탕쪽에 모두 있다.
+    let every: Vec<_> = session
+        .document()
+        .every_paragraph()
+        .map(|(_, own)| own.clone())
+        .collect();
+    assert_eq!(every.iter().filter(|own| own.plain_text() == "가나").count(), 4);
+    let marks = every.iter().flat_map(|own| own.controls());
+    let marks = marks.filter(|(_, own)| matches!(own.setting, Some(Setting::Highlight(_))));
+    assert_eq!(marks.count(), 4);
+    // 머리말은 새 구역으로 복사하지 않는다.
+    let mut session = workshop();
+    run(&mut session, "page.header", json!({ "at": "s1/p1", "text": "머리" }));
+    run(&mut session, "section.split", json!({ "at": "s1/p2" }));
+    let every = session.document().every_paragraph();
+    assert_eq!(every.filter(|(_, own)| own.plain_text() == "머리").count(), 1);
+}

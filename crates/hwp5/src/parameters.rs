@@ -145,10 +145,13 @@ pub fn write(set: &Set) -> Vec<u8> {
     out
 }
 
-/// 글자 수(2바이트)와 글. 셀 수 없이 긴 글은 잘린다.
+/// 글자 수(2바이트)와 글. 셀 수 없이 긴 글은 글자의 경계에서 잘린다.
 pub fn string(text: &str) -> Vec<u8> {
     let mut own: Vec<u16> = text.encode_utf16().collect();
+    let is_cut = own.len() > u16::MAX.into();
     own.truncate(u16::MAX.into());
+    // 두 단위로 적는 글자의 앞쪽만 남았다.
+    own.pop_if(|last| is_cut && (0xD800..0xDC00).contains(last));
     let mut out = Vec::from((own.len() as u16).to_le_bytes());
     out.extend(own.iter().flat_map(|unit| unit.to_le_bytes()));
     out
