@@ -134,6 +134,23 @@ struct RecoveryTests {
         again.close()
     }
 
+    /// 표시로 조합하는 입력기로 쉬지 않고 치면 쓸 때마다 조합 중일 수 있다. 그때마다 한도를 처음부터 세면 끝없이 밀린다.
+    @Test("한도가 지났으면 글자가 확정되는 대로 쓴다")
+    func limitWhileComposing() throws {
+        let document = try open()
+        document.recovery = RecoveryKeeper(for: document, slot: store.slot(), timing: .init(pause: 60, limit: 2))
+        let view = try #require(document.windowControllers.first as? DocumentWindowController).pageView
+        let nowhere = NSRange(location: NSNotFound, length: 0)
+        view.insertText("새 ", replacementRange: nowhere)
+        view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: nowhere)
+        #expect(!wait(2.4) { !written().isEmpty })
+        view.insertText("한", replacementRange: nowhere)
+        let started = Date()
+        #expect(wait { !written().isEmpty })
+        #expect(Date().timeIntervalSince(started) < 1.3, "한도를 처음부터 다시 셌다")
+        document.close()
+    }
+
     @Test("창이 여럿이면 저마다, 이름 없는 문서도 되살린다")
     func several() throws {
         let named = try open(as: "하나.hwpx")

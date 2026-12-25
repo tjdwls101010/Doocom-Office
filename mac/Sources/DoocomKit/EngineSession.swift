@@ -245,10 +245,16 @@ public final class EngineSession {
         return try? decoder.decode(EngineState.self, from: Data((takeString(doocom_state(raw)) ?? "").utf8))
     }
 
+    /// 저장하지 않은 것이 있는가. 배치가 실패해 `state`를 모르는 때도 답한다.
+    public var isModified: Bool { doocom_is_modified(raw) }
+
     /// 되돌릴 일이 생길 때마다 달라지는 수
     public var recorded: UInt64 { doocom_recorded(raw) }
 
     // MARK: 저장
+
+    /// 연 파일이 옮겨졌다. 이후의 `save()`는 거기에 저장한다.
+    public func follow(_ url: URL) { doocom_follow(raw, url.path) }
 
     public enum SaveResult: Equatable {
         case saved

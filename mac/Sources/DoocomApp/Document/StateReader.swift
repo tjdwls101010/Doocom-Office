@@ -8,7 +8,8 @@ extension DocumentState {
     @MainActor
     init(reading session: EngineSession, view: ViewOptions, width: Double, zoom: Double) {
         self.init()
-        engine = session.state ?? EngineState()
+        // 배치가 실패해 상태를 모르면, 고친 것과 되돌리기는 막지 않는다.
+        engine = session.state ?? EngineState(modified: session.isModified, canUndo: true)
         engineCommands = Self.known
         place = session.place ?? Place()
         context = session.context ?? SelectionContext()

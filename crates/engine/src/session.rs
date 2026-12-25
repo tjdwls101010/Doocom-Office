@@ -1073,6 +1073,11 @@ impl Session {
 
     // ---- 저장 ----
 
+    /// 연 파일이 옮겨졌거나 이름이 바뀌었다. 이후의 저장은 옮겨 간 곳에 하고, 거기 있는 것이 열었을 때의 내용이 아니면 전처럼 막는다.
+    pub fn follow(&mut self, path: &Path) {
+        self.path = Some(path.to_owned());
+    }
+
     /// 연 파일에 저장한다. 잃는 것이 있으면 `allow_loss`가 아닌 한 저장하지 않고 무엇을 잃는지 알린다.
     pub fn save(&mut self, allow_loss: bool) -> Result<SaveReport, SaveError> {
         let path = self.path.clone().ok_or(SaveError::NoPath)?;

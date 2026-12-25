@@ -172,7 +172,7 @@ extension DocumentWindowController: PageViewDelegate {
     func pageViewDidChange(contentChanged: Bool) {
         // 되돌려서 처음 내용이 되면 고치지 않은 문서다.
         if contentChanged {
-            document?.updateChangeCount(session.state?.modified == true ? .changeDone : .changeCleared)
+            document?.updateChangeCount(session.isModified ? .changeDone : .changeCleared)
             (document as? HancomDocument)?.recovery?.changed()
             contentIsStale = true
             pageView.spelling.schedule(in: pageView)
