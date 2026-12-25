@@ -34,6 +34,7 @@ final class RecoveryKeeper {
     /// 저장했거나 버리기로 했다.
     func discard() {
         (pending, retry) = (nil, nil)
+        settle()
         slot.remove()
     }
 
@@ -76,14 +77,22 @@ final class RecoveryKeeper {
 
     private func wrote(_ failure: String?) {
         isWriting = false
-        if let failure { warn(failure) } else { hasWarned = false }
+        if let failure { warn(failure) } else { settle() }
         wait()
     }
+
+    private var window: DocumentWindowController? { document?.windowControllers.first as? DocumentWindowController }
 
     private func warn(_ failure: String) {
         guard !hasWarned else { return }
         hasWarned = true
-        let window = document?.windowControllers.first as? DocumentWindowController
-        window?.say("갑자기 끝날 때를 대비한 복구본을 남기지 못했습니다. 자주 저장해 주세요. \(failure)", isUrgent: true)
+        window?.warn(.noRecoveryCopy, "갑자기 끝날 때를 대비한 복구본을 남기지 못했습니다. 자주 저장해 주세요. \(failure)")
+    }
+
+    /// 복구본이 다시 써졌거나 필요 없어졌다.
+    private func settle() {
+        guard hasWarned else { return }
+        hasWarned = false
+        window?.settle(.noRecoveryCopy)
     }
 }

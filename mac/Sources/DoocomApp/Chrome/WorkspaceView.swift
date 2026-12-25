@@ -27,6 +27,7 @@ final class WorkspaceView: NSView {
     let inspector: InspectorView
     let status: StatusBarView
     let ruler = RulerView()
+    let banner = Banner()
     let scroll = NSScrollView()
     private let page: PageView
     private var options = ViewOptions()
@@ -46,10 +47,11 @@ final class WorkspaceView: NSView {
         (scroll.hasVerticalScroller, scroll.hasHorizontalScroller, scroll.autohidesScrollers) = (true, true, true)
         scroll.backgroundColor = Palette.desk
         ribbonBack.addSubview(ribbon)
-        for view in [ribbonBack, sidebar, scroll, ruler, inspector, status] as [NSView] + lines {
+        for view in [ribbonBack, sidebar, scroll, ruler, banner, inspector, status] as [NSView] + lines {
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)
         }
+        banner.onResize = { [weak self] in self?.needsLayout = true }
         status.onZoom = { [weak page] in page?.setZoom($0) }
         update(host.state)
     }
@@ -105,8 +107,12 @@ final class WorkspaceView: NSView {
         inspector.frame = CGRect(x: right + 1, y: body.minY, width: InspectorView.width, height: body.height)
         let rulerHeight = options.ruler ? RulerView.height : 0
         ruler.isHidden = !options.ruler
-        ruler.frame = CGRect(x: left, y: body.minY, width: right - left, height: rulerHeight)
-        scroll.frame = CGRect(x: left, y: body.minY + rulerHeight, width: right - left, height: body.height - rulerHeight)
+        let bannerHeight = banner.height(for: right - left)
+        banner.isHidden = bannerHeight == 0
+        banner.frame = CGRect(x: left, y: body.minY, width: right - left, height: bannerHeight)
+        let pageTop = body.minY + bannerHeight
+        ruler.frame = CGRect(x: left, y: pageTop, width: right - left, height: rulerHeight)
+        scroll.frame = CGRect(x: left, y: pageTop + rulerHeight, width: right - left, height: max(0, body.maxY - pageTop - rulerHeight))
         page.setFrameSize(page.frame.size)
         palette?.setFrameOrigin(paletteOrigin)
         followScroll()

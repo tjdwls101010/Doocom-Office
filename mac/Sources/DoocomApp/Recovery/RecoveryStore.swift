@@ -24,17 +24,19 @@ struct RecoveryCopy: Sendable {
 final class RecoveryStore: Sendable {
     let folder: URL
     let queue = DispatchQueue(label: "recovery", qos: .utility)
+    private let trash: @Sendable (URL) throws -> Void
 
-    init(folder: URL) { self.folder = folder }
+    /// 시험은 사용자의 휴지통 대신 다른 곳으로 보낸다.
+    init(folder: URL, trash: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) { (self.folder, self.trash) = (folder, trash) }
 
     /// 새 문서 하나의 자리. 처음 쓸 때 폴더가 생긴다.
-    func slot() -> RecoverySlot { RecoverySlot(folder: folder.appending(path: UUID().uuidString), queue: queue) }
+    func slot() -> RecoverySlot { RecoverySlot(folder: folder.appending(path: UUID().uuidString), queue: queue, trash: trash) }
 
     /// 주인이 없는 복구본들. 새것부터 준다.
     func leftovers() -> [RecoveryCopy] {
         queue.sync {
             let folders = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-            return folders.compactMap { RecoverySlot(folder: $0, queue: queue).claim() }.sorted { $0.info.written > $1.info.written }
+            return folders.compactMap { RecoverySlot(folder: $0, queue: queue, trash: trash).claim() }.sorted { $0.info.written > $1.info.written }
         }
     }
 
@@ -50,8 +52,9 @@ final class RecoverySlot: @unchecked Sendable {
     /// 아래의 상태는 모두 이 줄에서만 만진다.
     private let queue: DispatchQueue
     private var lock: FileHandle?
+    private let trash: @Sendable (URL) throws -> Void
 
-    fileprivate init(folder: URL, queue: DispatchQueue) { (self.folder, self.queue) = (folder, queue) }
+    fileprivate init(folder: URL, queue: DispatchQueue, trash: @escaping @Sendable (URL) throws -> Void) { (self.folder, self.queue, self.trash) = (folder, queue, trash) }
 
     private static let documentName = "document"
     private static let infoName = "info.json"
@@ -71,6 +74,29 @@ final class RecoverySlot: @unchecked Sendable {
             Self.alone(in: self.folder.deletingLastPathComponent()) { try? FileManager.default.removeItem(at: self.folder) }
             self.lock = nil
         }
+    }
+
+    /// 복구본을 휴지통으로 보내고 자리를 치운다. 꺼내면 바로 열 수 있게 문서만 사람이 아는 이름으로 보낸다. 보내지 못하면 복구본은 그대로 남는다.
+    func discard(_ copy: RecoveryCopy) throws {
+        try queue.sync {
+            let files = FileManager.default
+            let holder = folder.appending(path: "discarded")
+            try? files.removeItem(at: holder)
+            defer { try? files.removeItem(at: holder) }
+            try files.createDirectory(at: holder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            let named = holder.appending(path: Self.name(of: copy))
+            try files.copyItem(at: copy.document, to: named)
+            try trash(named)
+        }
+        remove()
+    }
+
+    /// `보고서 (복구본).hwpx`. 저장한 적 없는 문서의 이름에는 확장자가 없고, 형식과 다른 확장자로 연 문서도 있어, 확장자는 내용을 보고 정한다. hwpx는 ZIP이라 `PK`로 시작한다.
+    private static func name(of copy: RecoveryCopy) -> String {
+        let start = (try? FileHandle(forReadingFrom: copy.document)).flatMap { try? $0.read(upToCount: 2) }
+        let own = copy.info.name as NSString
+        let name = ["hwp", "hwpx"].contains(own.pathExtension.lowercased()) ? own.deletingPathExtension : own as String
+        return "\(name.replacingOccurrences(of: "/", with: ":")) (복구본).\(start == Data("PK".utf8) ? "hwpx" : "hwp")"
     }
 
     private func replace(with snapshot: DocumentSnapshot, _ info: RecoveryInfo) throws {

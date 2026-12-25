@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import DoocomKit
 import Testing
 
@@ -13,8 +14,19 @@ struct RecoveryTests {
 
     init() throws {
         work = try temporaryFolder()
-        store = RecoveryStore(folder: work.appending(path: "Recovery"))
+        store = RecoveryStore(folder: work.appending(path: "Recovery"), trash: Self.trash(into: work))
     }
+
+    /// 사용자의 휴지통 대신 쓰는 폴더
+    private static func trash(into work: URL) -> @Sendable (URL) throws -> Void {
+        { url in
+            let bin = work.appending(path: "휴지통")
+            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: url, to: bin.appending(path: url.lastPathComponent))
+        }
+    }
+
+    private var binned: [URL] { ((try? FileManager.default.contentsOfDirectory(at: work.appending(path: "휴지통"), includingPropertiesForKeys: nil)) ?? []).sorted { $0.path < $1.path } }
 
     /// 시험용 문서의 사본을 연다. 복구본은 조금만 쉬어도 쓴다.
     private func open(_ name: String = "typing.hwpx", as copy: String = "보고서.hwpx", timing: RecoveryKeeper.Timing = .init(pause: 0.02, limit: 5)) throws -> HancomDocument {
@@ -54,7 +66,7 @@ struct RecoveryTests {
         store.finish()
         let copy = work.appending(path: UUID().uuidString)
         try FileManager.default.copyItem(at: store.folder, to: copy)
-        return RecoveryStore(folder: copy)
+        return RecoveryStore(folder: copy, trash: Self.trash(into: work))
     }
 
     /// 첫 문단의 글. 맨 앞에는 구역 정의가 한 글자로 들어 있다.
@@ -202,6 +214,66 @@ struct RecoveryTests {
         (restored + stale).forEach { $0.close() }
     }
 
+    @Test("버리면 고른 것만 이름이 붙은 문서로 휴지통에 가고, 고르지 않은 것은 다시 묻는다")
+    func discardsOnlyChosen() throws {
+        let documents = [try open(as: "버릴 것.hwpx"), try open(as: "둘 것.hwpx")]
+        for document in documents { try type("새 ", in: document) }
+        #expect(wait { written().count == 2 })
+        let next = try afterCrash()
+        let asking = RecoveryOffer.ask
+        defer { RecoveryOffer.ask = asking }
+        RecoveryOffer.ask = { .discard($0.filter { $0.info.name == "버릴 것.hwpx" }) }
+        #expect(RecoveryOffer.present(next.leftovers()).isEmpty)
+        next.finish()
+        #expect(binned.map(\.lastPathComponent) == ["버릴 것 (복구본).hwpx"])
+        // 휴지통에서 꺼내 두 번 누르면 고치던 내용으로 열린다.
+        #expect(first(try HancomDocument(contentsOf: try #require(binned.first), ofType: DocumentController.type)) == "새 글자 입력 시험")
+        #expect(next.leftovers().map(\.info.name) == ["둘 것.hwpx"])
+        documents.forEach { $0.close() }
+    }
+
+    @Test("버린 것의 확장자는 이름이 아니라 내용을 따른다")
+    func discardedNames() throws {
+        for (name, content, expected) in [("보고서.hwp", "locked.hwpx", "보고서 (복구본).hwpx"), ("제목 없음", "typing.hwpx", "제목 없음 (복구본).hwpx"), ("a/b v1.2", "typing.hwpx", "a:b v1.2 (복구본).hwpx")] {
+            let slot = store.slot()
+            try FileManager.default.createDirectory(at: slot.folder, withIntermediateDirectories: true)
+            try slot.discard(RecoveryCopy(slot: slot, info: RecoveryInfo(name: name, original: nil, written: Date()), document: fixture(content)))
+            #expect(binned.contains { $0.lastPathComponent == expected }, "\(binned.map(\.lastPathComponent))")
+            store.finish()
+            #expect(!FileManager.default.fileExists(atPath: slot.folder.path))
+        }
+    }
+
+    @Test("휴지통으로 보내지 못하면 복구본이 남고 그렇다고 말한다")
+    func trashFails() throws {
+        let document = try open()
+        try type("새 ", in: document)
+        #expect(wait { !written().isEmpty })
+        let folder = try afterCrash().folder
+        let next = RecoveryStore(folder: folder, trash: { _ in throw CocoaError(.featureUnsupported) })
+        let (asking, telling) = (RecoveryOffer.ask, RecoveryOffer.reportKept)
+        defer { (RecoveryOffer.ask, RecoveryOffer.reportKept) = (asking, telling) }
+        var told: [String] = []
+        RecoveryOffer.reportKept = { copy, _ in told.append(copy.info.name) }
+        RecoveryOffer.ask = { .discard($0) }
+        RecoveryOffer.present(next.leftovers())
+        #expect(told == ["보고서.hwpx"] && next.leftovers().count == 1)
+        document.close()
+    }
+
+    @Test("고른 것이 없으면 되살리기와 버리기가 꺼진다")
+    func nothingChosen() throws {
+        let copies = (0..<2).map { RecoveryCopy(slot: store.slot(), info: RecoveryInfo(name: "\($0).hwpx", original: nil, written: Date()), document: work) }
+        let question = RecoveryQuestion(copies)
+        let enabled = { question.alert.buttons.map(\.isEnabled) }
+        question.boxes[0].press()
+        #expect(question.chosen.map(\.info.name) == ["1.hwpx"] && enabled() == [true, true, true])
+        question.boxes[1].press()
+        #expect(enabled() == [false, true, false])
+        question.boxes[1].press()
+        #expect(enabled() == [true, true, true])
+    }
+
     @Test("나중에를 고르면 다시 묻고, 버리면 없어진다")
     func answers() throws {
         let document = try open()
@@ -213,7 +285,7 @@ struct RecoveryTests {
         RecoveryOffer.ask = { _ in .later }
         RecoveryOffer.present(next.leftovers())
         #expect(next.leftovers().count == 1)
-        RecoveryOffer.ask = { _ in .discard }
+        RecoveryOffer.ask = { .discard($0) }
         RecoveryOffer.present(next.leftovers())
         #expect(next.leftovers().isEmpty)
         document.close()
@@ -295,16 +367,61 @@ struct RecoveryTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: slot.folder.path).sorted() == ["1", "lock"])
     }
 
-    @Test("복구본을 쓸 수 없으면 알리고, 편집은 이어진다")
+    @Test("복구본을 쓸 수 없으면 본문 위에 알리고, 다음 일을 해도 그 말이 남는다")
     func unwritable() throws {
         try Data().write(to: store.folder)
         let document = try open()
         let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        let banner = controller.workspace.banner
+        #expect(banner.shown == nil)
         try type("새 ", in: document)
-        #expect(wait { controller.workspace.status.message?.text.contains("복구본을 남기지 못했습니다") == true })
+        #expect(wait { banner.shown?.text.contains("복구본을 남기지 못했습니다") == true })
         try type("글 ", in: document)
+        controller.perform("char.bold")
+        controller.perform("view.zoom.in")
         #expect(first(document) == "새 글 글자 입력 시험")
+        #expect(banner.shown?.warning == .noRecoveryCopy)
+        // 다시 쓸 수 있게 되면 까닭이 풀린 것이다.
+        try FileManager.default.removeItem(at: store.folder)
+        try type("또 ", in: document)
+        #expect(wait { banner.shown == nil })
+        #expect(!written().isEmpty)
         document.close()
+    }
+
+    @Test("띠의 지금 저장은 저장하고 띠를 거둔다. 닫으면 저장하지 않고 거둔다")
+    func bannerButtons() throws {
+        let document = try open()
+        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        let banner = controller.workspace.banner
+        try type("새 ", in: document)
+        controller.warn(.recoveredWithLoss, "하나")
+        controller.warn(.noRecoveryCopy, "둘")
+        #expect(banner.shown?.text == "둘")
+        try #require(banner.descendant(ToolButton.self)).press()
+        #expect(banner.shown?.text == "하나" && document.isDocumentEdited, "하나를 닫으면 남은 것이 나온다")
+        try #require(banner.descendant(PushButton.self)).press()
+        #expect(wait { !document.isDocumentEdited } && banner.shown == nil)
+        document.close()
+    }
+
+    @Test("띠는 본문을 밀어내고, 좁은 창에서도 글이 잘리지 않는다")
+    func bannerLayout() throws {
+        for (name, appearance) in Screen.appearances {
+            for width in [1240, 640] as [CGFloat] {
+                let bench = try Bench.shown(size: CGSize(width: width, height: 500), appearance: appearance)
+                let (workspace, before) = (bench.window.workspace, bench.window.workspace.scroll.frame)
+                bench.window.warn(.noRecoveryCopy, "갑자기 끝날 때를 대비한 복구본을 남기지 못했습니다. 자주 저장해 주세요. 디스크에 공간이 부족하여 “document”을(를) 저장할 수 없습니다.")
+                bench.settle()
+                let banner = workspace.banner
+                #expect(workspace.scroll.frame.minY == before.minY + banner.frame.height && workspace.scroll.frame.maxY == before.maxY)
+                #expect(Screen.faults(in: banner).isEmpty, "\(Screen.faults(in: banner))")
+                try Screen.shoot(bench.frame, "띠-\(Int(width))-\(name)")
+                bench.window.settle(.noRecoveryCopy)
+                bench.settle()
+                #expect(workspace.scroll.frame == before)
+            }
+        }
     }
 
     @Test("되살릴 문서를 고르는 창에는 이름과 때가 다 보인다")
@@ -313,8 +430,10 @@ struct RecoveryTests {
             RecoveryCopy(slot: store.slot(), info: RecoveryInfo(name: name, original: saved ? work.appending(path: name) : nil, written: Date(timeIntervalSinceNow: -300)), document: work)
         }
         #expect(copies.map { RecoveryOffer.title(of: $0) } == ["2026년 하반기 사업 추…최종 수정본).hwpx — 5분 전", "제목 없음 — 5분 전(저장한 적 없음)"])
-        let (alert, boxes) = RecoveryOffer.alert(for: copies)
-        #expect(boxes.allSatisfy { $0.state == .on } && alert.buttons.map(\.title) == ["되살리기", "나중에", "모두 버리기"])
+        let question = RecoveryQuestion(copies)
+        let (alert, boxes) = (question.alert, question.boxes)
+        #expect(boxes.allSatisfy { $0.state == .on } && alert.buttons.map(\.title) == ["되살리기", "나중에", "고른 것 버리기"])
+        #expect(alert.buttons[0].keyEquivalent == "\r")
         alert.layout()
         try Screen.shoot(try #require(alert.window.contentView), "앱-복구")
     }
