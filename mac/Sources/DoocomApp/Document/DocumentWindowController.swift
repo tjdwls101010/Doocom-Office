@@ -52,6 +52,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         pageView.setZoom(preferences.zoom)
         pageView.spelling.isOn = preferences.spelling
         workspace.ruler.onChange = { [weak self] in self?.run($0) }
+        workspace.ruler.onDrag = { [weak self] own in self?.pageView.ruling = own.map { (CGFloat($0.points), $0.reading) } }
+        workspace.ruler.onRefuse = { [weak self] in self?.say($0, isUrgent: true) }
         workspace.banner.onSave = { [weak self] warning in
             // 단추가 가져간 초점을 먼저 돌려준다. 저장이 실패하거나 취소돼도 이어서 칠 수 있어야 한다.
             self?.returnToDocument()
@@ -282,6 +284,7 @@ extension DocumentWindowController: PageViewDelegate {
     }
 
     func pageViewStopsKeys(_ view: PageView) { forgetStroke() }
+    func pageViewDismisses(_ view: PageView) -> Bool { hidePasteOptions() }
 
     func pageView(_ view: PageView, isOutOfSight: Bool) { say(isOutOfSight ? "고치고 있는 머리말이나 꼬리말이 지금은 어느 쪽에도 보이지 않습니다. ⎋를 누르면 본문으로 나옵니다" : nil, isUrgent: isOutOfSight) }
 
@@ -294,8 +297,9 @@ extension DocumentWindowController: PageViewDelegate {
             pageView.spelling.schedule(in: pageView)
             NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(readFonts), object: nil)
             perform(#selector(readFonts), with: nil, afterDelay: 1, inModes: [.common])
-            hidePasteOptions()
         }
+        // 커서만 옮겨도 붙인 자리를 떠난 것이다.
+        hidePasteOptions()
         blockPresses = 0
         scheduleRefresh()
     }
@@ -325,6 +329,7 @@ extension DocumentWindowController: PageViewDelegate {
     func pageView(_ view: PageView, allows command: CommandID) -> Bool { CommandTable[command].unavailable(in: state) == nil && !isCovered }
 
     func pageViewDidScrollOrZoom() {
+        hidePasteOptions()
         workspace.followScroll()
         pageView.spelling.schedule(in: pageView)
         toolbar?.fit(width: workspace.bounds.width)

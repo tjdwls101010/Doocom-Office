@@ -26,13 +26,14 @@ final class CanvasHandles {
     private var known: [Int: PageGeometry] = [:]
     private var drag: Drag?
     /// 고른 개체의 주소. 손잡이는 이것에만 보인다.
-    var selected: String? { didSet { if selected != oldValue { resizable = nil } } }
+    var selected: String? { didSet { if selected != oldValue { (resizable, anchored) = (nil, nil) } } }
     private var resizable: Bool?
+    private var anchored: Bool?
 
     var isDragging: Bool { drag != nil }
     /// 끄는 동안 보이는 네모(쪽 위의 포인트)
     var preview: CGRect? { drag?.rect }
-    func forget() { (known, resizable) = ([:], nil) }
+    func forget() { (known, resizable, anchored) = ([:], nil, nil) }
 
     func geometry(_ page: Int, _ view: PageView) -> PageGeometry {
         if let own = known[page] { return own }
@@ -81,7 +82,7 @@ final class CanvasHandles {
             let whole = axis == "row" ? wholeHeight(table, on: drag.page, view.session) : nil
             let room = ObjectMove.room(forBorder: axis, number, of: own, on: drag.paper, whole: whole)
             if axis == "column" { drag.to.x = min(drag.to.x, drag.from.x + room) } else { drag.to.y = min(drag.to.y, drag.from.y + room) }
-        case .content: break
+        case .content, .anchored: break
         }
         self.drag = drag
         view.setNeedsDisplay(view.visibleRect)
@@ -120,8 +121,43 @@ final class CanvasHandles {
         case .move:
             guard let call = ObjectMove.move(session, from: drag.given, to: drag.rect) else { throw EngineError(reason: ObjectMove.anchored) }
             return ObjectMove.isSame(drag.rect, drag.given) ? nil : call
+        case .anchored: throw EngineError(reason: ObjectMove.anchored)
         case .content: return nil
         }
+    }
+
+    /// 끄는 동안 커서가 보일 모양. 옮길 수 없는 것을 끌고 있으면 되는 것처럼 보이지 않는다.
+    var draggingCursor: NSCursor? {
+        guard let drag, drag.hasMoved else { return nil }
+        if case .anchored = drag.press { return .operationNotAllowed }
+        if case .move = drag.press { return .closedHand }
+        return drag.press.cursor
+    }
+
+    /// 끄는 동안 커서 옆에 보일 값
+    func reading(in view: PageView) -> String? {
+        guard let drag, drag.hasMoved else { return nil }
+        switch drag.press {
+        case .size: return "\(Measure.short(drag.rect.width)) × \(Measure.short(drag.rect.height)) mm"
+        case .border(let table, let axis, let number):
+            // 이 경계가 끝내는 줄이나 칸의 크기. 앞쪽에서 시작한 줄이면 여기서는 알 수 없다.
+            guard let own = geometry(drag.page, view).tables.first(where: { $0.table == table }) else { return nil }
+            let isColumn = axis == "column"
+            guard let start = (isColumn ? own.columns : own.rows).first(where: { $0.number == number - 1 }) else { return nil }
+            return "\(isColumn ? "너비" : "높이") \(Measure.short(max(0, (isColumn ? drag.to.x : drag.to.y) - start.at))) mm"
+        case .move, .anchored, .content: return nil
+        }
+    }
+
+    /// 값을 적은 작은 딱지. 보이는 곳 안에 놓는다.
+    static func drawReading(_ text: String, beside point: CGPoint, in view: NSView) {
+        let own = NSAttributedString(string: text, attributes: [.font: Typeface.digits, .foregroundColor: Palette.onAccent])
+        let size = CGSize(width: own.size().width + 12, height: own.size().height + 6)
+        let room = view.visibleRect.insetBy(dx: 4, dy: 4)
+        let at = CGPoint(x: max(room.minX, min(point.x + 14, room.maxX - size.width)), y: max(room.minY, min(point.y + 18, room.maxY - size.height)))
+        Palette.accent.setFill()
+        NSBezierPath(roundedRect: CGRect(origin: at, size: size), xRadius: Radius.control, yRadius: Radius.control).fill()
+        own.draw(at: CGPoint(x: at.x + 6, y: at.y + 3))
     }
 
     // MARK: 크기 손잡이
@@ -144,6 +180,14 @@ final class CanvasHandles {
         if let resizable { return resizable }
         let own = (try? view.session.properties(of: EngineName.objectResize.rawValue)) != nil
         resizable = own
+        return own
+    }
+
+    /// 고른 개체가 글자처럼 놓여 글과 함께 움직이는가. 그런 것은 끌어서 옮길 수 없다.
+    func isAnchored(_ object: String, in view: PageView) -> Bool {
+        if let anchored { return anchored }
+        let own = view.session.flowsWithText(object)
+        anchored = own
         return own
     }
 
@@ -203,7 +247,9 @@ final class CanvasHandles {
                 }
             }
         }
-        guard let drag, drag.hasMoved, case .border(_, let axis, _) = drag.press else { return }
+        guard let drag, drag.hasMoved else { return }
+        defer { reading(in: view).map { Self.drawReading($0, beside: view.viewRect(PagePlace(page: drag.page, rect: CGRect(origin: drag.to, size: .zero))).origin, in: view) } }
+        guard case .border(_, let axis, _) = drag.press else { return }
         // 끄는 동안의 안내선
         let guide = NSBezierPath()
         let rect = view.viewRect(PagePlace(page: drag.page, rect: drag.rect))

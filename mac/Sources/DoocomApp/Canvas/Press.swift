@@ -9,6 +9,8 @@ enum Press: Equatable {
     case size(object: String, x: Int, y: Int)
     /// 고른 개체의 몸통
     case move(object: String)
+    /// 고른 개체의 몸통이지만 글자처럼 놓여 끌어서 옮길 수 없다. 누르기는 `move`와 같다.
+    case anchored(object: String)
     /// 표의 경계. 끌면 옮기고, 끌지 않으면 보통 누르기다.
     case border(table: String, axis: String, number: Int)
     /// 글이나 고르지 않은 개체나 빈 곳. 엔진이 가장 가까운 글자나 개체를 찾는다.
@@ -27,7 +29,7 @@ extension Press {
         if let object = here.objects.first(where: { $0.object == view.handles.selected }) {
             if let (x, y) = view.handles.knob(of: object, at: own, in: view) { return (.size(object: object.object, x: x, y: y), page, object.rect) }
             // 글 뒤에 깔린 것은 그 위의 글을 누르면 글이다.
-            if !extending, object.rect.contains(own), !(object.isBehind && view.session.isText(over: object.object, onPage: page, at: own)) { return (.move(object: object.object), page, object.rect) }
+            if !extending, object.rect.contains(own), !(object.isBehind && view.session.isText(over: object.object, onPage: page, at: own)) { return (view.handles.isAnchored(object.object, in: view) ? .anchored(object: object.object) : .move(object: object.object), page, object.rect) }
         }
         // ⇧누르기는 앞의 선택을 여기까지 늘리려는 것이다.
         if !extending, let (table, press) = border(at: own, in: here, near: reach / view.zoom) { return (press, page, table.rect) }
@@ -61,6 +63,7 @@ extension Press {
         case .border(_, let axis, _): axis == "column" ? .resizeLeftRight : .resizeUpDown
         case .size(_, let x, let y): x == 0 ? .resizeUpDown : y == 0 ? .resizeLeftRight : .crosshair
         case .move: .openHand
+        case .anchored: .arrow
         case .content: .iBeam
         }
     }

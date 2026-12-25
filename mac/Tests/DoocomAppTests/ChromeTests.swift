@@ -307,6 +307,47 @@ struct ChromeTests {
         #expect(bench.value("page.setup", "set.left") == "56.69pt")
     }
 
+    @Test("눈금자를 누르면 탭이 생기고 끌어내리면 없어지며, 끄는 동안 본문에 자리와 값이 보인다. 문단마다 탭이 다르면 지우지 않는다")
+    func rulerTabs() throws {
+        let bench = try Bench.report(.caret("s1/p3@0"))
+        bench.resize(CGSize(width: 1240, height: 760))
+        let ruler = bench.window.workspace.ruler
+        func send(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat = 15) throws {
+            let own = try #require(NSEvent.mouseEvent(with: type, location: ruler.convert(CGPoint(x: x, y: y), to: nil), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            switch type { case .leftMouseDown: ruler.mouseDown(with: own); case .leftMouseDragged: ruler.mouseDragged(with: own); default: ruler.mouseUp(with: own) }
+        }
+        func ready() { bench.window.refreshNow(); ruler.follow(pageLeft: 100, zoom: 1) }
+        func tabs() -> [Double] { bench.value("para.format", "set.tabs.stops")?.array?.compactMap { $0["position"]?.length(in: .millimeter) } ?? [] }
+        let left = 100 + 85.04
+        ready()
+        // 본문 왼쪽에서 40mm를 누른다.
+        try send(.leftMouseDown, left + 113.4)
+        #expect(bench.page.ruling?.reading == "탭 40 mm")
+        try send(.leftMouseUp, left + 113.4)
+        #expect(tabs().count == 1 && abs(tabs()[0] - 40) < 0.05 && bench.page.ruling == nil)
+        ready()
+        try send(.leftMouseDown, left + 200)
+        try send(.leftMouseDragged, left + 226.8)
+        try send(.leftMouseUp, left + 226.8)
+        #expect(tabs().map { $0.rounded() } == [40, 80])
+        ready()
+        try send(.leftMouseDown, left + 113.4)
+        try send(.leftMouseDragged, left + 113.4, 60)
+        #expect(bench.page.ruling?.reading == "놓으면 탭이 없어집니다")
+        try send(.leftMouseUp, left + 113.4, 60)
+        #expect(tabs().map { $0.rounded() } == [80])
+        for _ in 0..<3 { #expect(bench.session.undo()) }
+        #expect(tabs().isEmpty, "한 번에 하나씩 되돌려진다")
+        // 문단마다 탭이 다르다.
+        try bench.session.run([EngineOperation("para.format", ["from": "s1/p3", "to": "s1/p3", "set": ["tabs": ["stops": [["position": "10mm"], ["position": "30mm"]]]]])])
+        try bench.pick(.span("s1/p3@0", "s1/p5@1"))
+        ready()
+        let recorded = bench.session.recorded
+        try send(.leftMouseDown, left + 113.4)
+        try send(.leftMouseUp, left + 113.4)
+        #expect(bench.session.recorded == recorded && bench.window.workspace.status.message?.text.contains("눈금자로 더할 수 없습니다") == true)
+    }
+
     @Test("개요와 쪽 목록은 문서의 것을 보이고 누르면 그리로 간다")
     func sidebar() throws {
         let bench = try Bench.report()

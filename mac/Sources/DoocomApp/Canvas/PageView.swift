@@ -25,6 +25,8 @@ protocol PageViewDelegate: AnyObject {
     func pageViewHolds(_ view: PageView) -> Bool
     /// 입혀 보던 것이 있으면 그만두고 참을 준다.
     func pageViewCancelsTrial(_ view: PageView) -> Bool
+    /// ⎋를 눌렀다. 본문 위에 떠 있는 작은 단추가 있으면 거두고 참을 준다.
+    func pageViewDismisses(_ view: PageView) -> Bool
     /// 문서에 남지 않은, 입혀 보는 모습이 바뀌었다.
     func pageViewDidTry(_ view: PageView)
 }
@@ -35,6 +37,7 @@ extension PageViewDelegate {
     func pageViewHolds(_ view: PageView) -> Bool { false }
     func pageViewCancelsTrial(_ view: PageView) -> Bool { false }
     func pageViewDidTry(_ view: PageView) {}
+    func pageViewDismisses(_ view: PageView) -> Bool { false }
 }
 
 /// 쪽들을 세로로 늘어놓고 그린다. 글자 입력은 `PageView+Input.swift`, 손잡이는 `PageView+Handles.swift`, 접근성은 `PageView+Accessibility.swift`에 있다.
@@ -264,6 +267,23 @@ public final class PageView: NSView {
         }
         spelling.draw(in: self, dirtyRect)
         handles.draw(in: self)
+        drawRuling()
+    }
+
+    /// 눈금자에서 끄는 동안의 자리(커서가 있는 쪽의 왼쪽에서 잰 포인트)와 값
+    var ruling: (x: CGFloat, reading: String)? { didSet { setNeedsDisplay(visibleRect) } }
+
+    /// 눈금자를 끄는 동안 본문에 세로 안내선을 긋는다. 글의 어디에 맞는지는 눈금자만 보아서는 알 수 없다.
+    private func drawRuling() {
+        guard let ruling, pageFrames.indices.contains(session.caret.page) else { return }
+        let x = pageFrames[session.caret.page].minX + ruling.x * zoom
+        let line = NSBezierPath()
+        line.move(to: NSPoint(x: x, y: visibleRect.minY))
+        line.line(to: NSPoint(x: x, y: visibleRect.maxY))
+        line.setLineDash([4, 3], count: 2, phase: 0)
+        Palette.accent.setStroke()
+        line.stroke()
+        CanvasHandles.drawReading(ruling.reading, beside: CGPoint(x: x - 6, y: visibleRect.minY - 8), in: self)
     }
 
     /// 머리말·꼬리말·바탕쪽을 고치는 동안 나머지를 옅게 하고, 고치는 글과 그 자리의 선을 그 위에 다시 그린다. 같은 글이 있는 쪽마다 그려서 함께 바뀌는 것이 보인다. 그림판의 단위는 쪽의 포인트다.
@@ -413,7 +433,11 @@ public final class PageView: NSView {
     public override func mouseDragged(with event: NSEvent) {
         if ignoresDrag { return }
         let point = convert(event.locationInWindow, from: nil)
-        if handles.isDragging { return handles.drag(to: point, isProportional: !event.modifierFlags.contains(.shift), in: self) }
+        if handles.isDragging {
+            handles.drag(to: point, isProportional: !event.modifierFlags.contains(.shift), in: self)
+            handles.draggingCursor?.set()
+            return
+        }
         let target = pagePoint(point)
         if !dragCells(to: target.page, target.point), !dragUnits(to: target.page, target.point) { session.move(toPage: target.page, point: target.point, extending: true) }
         let isScrolling = autoscroll(with: event)
@@ -435,7 +459,7 @@ public final class PageView: NSView {
             case .dragged(let call?):
                 delegate?.pageView(self, run: call)
                 scroll(shown)
-            case .pressed(.move): enterTextBox(at: convert(event.locationInWindow, from: nil))
+            case .pressed(.move), .pressed(.anchored): enterTextBox(at: convert(event.locationInWindow, from: nil))
             case .pressed(.border): click(event)
             case .pressed, .dragged, nil: break
             }
