@@ -292,3 +292,239 @@ fn 떨어진_문단들에_한_번호를_매긴다() {
         .unwrap_err();
     assert!(error.to_string().contains("`paragraphs`만"), "{error}");
 }
+
+fn many(session: &mut Session, own: Value) -> Result<(), String> {
+    let ops: Vec<Operation> = serde_json::from_value(own).unwrap();
+    session
+        .run_all(ops, None)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+/// 앞에서 옮긴 문단이 끼거나 빠진 범위로는 지우지 않는다. 두 끝만 따라가면 부른 적 없는 문단까지 지운다.
+#[test]
+fn 옮긴_뒤의_범위가_이어지지_않으면_거절한다() {
+    let own: Vec<String> = (1..=8).map(|own| format!("<hp:t>글{own}</hp:t>")).collect();
+    let own: Vec<(&str, &[(usize, i32)])> = own.iter().map(|own| (&own[..], &[][..])).collect();
+    let bytes = hwpx(&own);
+    for (moved, from, to, id) in [
+        (
+            json!({ "from": "s1/p3", "to": "s1/p3", "after": "s1/p7" }),
+            2,
+            3,
+            "para.delete",
+        ),
+        (
+            json!({ "from": "s1/p7", "to": "s1/p7", "before": "s1/p3" }),
+            2,
+            4,
+            "para.delete",
+        ),
+        (
+            json!({ "from": "s1/p2", "to": "s1/p2", "after": "s1/p7" }),
+            2,
+            3,
+            "para.delete",
+        ),
+        (
+            json!({ "from": "s1/p3", "to": "s1/p3", "after": "s1/p7" }),
+            2,
+            3,
+            "text.delete",
+        ),
+    ] {
+        let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+        let range = json!({ "from": format!("s1/p{from}"), "to": format!("s1/p{to}") });
+        let error = many(
+            &mut session,
+            json!([{ "do": "para.move", "with": moved }, { "do": id, "with": range }]),
+        )
+        .unwrap_err();
+        assert!(error.contains("이어져 있지 않다"), "{error}");
+        assert_eq!(texts(&session).len(), 8);
+    }
+    // 옮긴 것이 범위 밖이면 그대로 한다.
+    let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+    many(
+        &mut session,
+        json!([
+            { "do": "para.move", "with": { "from": "s1/p6", "to": "s1/p7", "before": "s1/p1" } },
+            { "do": "para.delete", "with": { "from": "s1/p2", "to": "s1/p4" } },
+            { "do": "para.delete", "with": { "from": "s1/p6", "to": "s1/p7" } },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(texts(&session), ["글1", "글5", "글8"]);
+}
+
+/// 문단마다 거기 놓인, 보이지 않는 것의 이름
+fn unseen(session: &Session) -> Vec<Vec<&'static str>> {
+    let name = |own: &doocom_model::paragraph::Control| match own.kind {
+        ControlKind::SectionStart => Some("구역"),
+        ControlKind::Columns => Some("단"),
+        ControlKind::HeaderFooter => Some("머리말"),
+        ControlKind::PageNumber => Some("쪽 번호"),
+        ControlKind::Bookmark => Some("책갈피"),
+        _ => None,
+    };
+    body(session)
+        .iter()
+        .map(|own| own.controls().filter_map(|(_, own)| name(own)).collect())
+        .collect()
+}
+
+#[test]
+fn 첫_문단을_옮겨도_머리말과_쪽_번호는_그_쪽에_남는다() {
+    let mut session = five();
+    for (id, own) in [
+        ("page.header", json!({ "at": "s1/p1", "text": "머리말" })),
+        (
+            "page.number",
+            json!({ "at": "s1/p1", "place": { "edge": "bottom", "align": "center" } }),
+        ),
+        ("field.bookmark", json!({ "at": "s1/p1", "name": "표시" })),
+    ] {
+        session.run(id, own).unwrap();
+    }
+    let before = unseen(&session);
+    let mut place: Vec<_> = before[0].iter().filter(|own| **own != "책갈피").copied().collect();
+    place.sort_unstable();
+    session
+        .run("para.move", json!({ "from": "s1/p1", "to": "s1/p1", "after": "s1/p5" }))
+        .unwrap();
+    let mut now = unseen(&session);
+    now[0].sort_unstable();
+    assert_eq!(now[0], place);
+    assert_eq!(now[4], ["책갈피"]);
+    assert_eq!(looks(&session)[4], row("하나", false, false));
+    assert!(broken(session.document()).is_empty());
+}
+
+#[test]
+fn 단_설정은_글을_따라가지_않고_앞_문단에_붙지도_않는다() {
+    let mut session = five();
+    session
+        .run("column.format", json!({ "at": "s1/p4", "set": { "count": 2 } }))
+        .unwrap();
+    let columns = |session: &Session| -> Vec<usize> {
+        let own = unseen(session)
+            .into_iter()
+            .enumerate()
+            .filter(|(_, own)| own.contains(&"단"));
+        own.map(|(at, _)| at + 1).collect()
+    };
+    let set = columns(&session);
+    assert!(set.contains(&4), "{set:?}");
+    let without: Vec<usize> = set.iter().copied().filter(|own| *own != 4).collect();
+    for (id, own, expected) in [
+        (
+            "para.move",
+            json!({ "from": "s1/p4", "to": "s1/p4", "before": "s1/p1" }),
+            [without.clone(), vec![5]].concat(),
+        ),
+        (
+            "para.move",
+            json!({ "from": "s1/p3", "to": "s1/p4", "after": "s1/p5" }),
+            [without.clone(), vec![3]].concat(),
+        ),
+        (
+            "para.move",
+            json!({ "from": "s1/p4", "to": "s1/p5", "before": "s1/p1" }),
+            without.clone(),
+        ),
+        (
+            "para.delete",
+            json!({ "from": "s1/p4", "to": "s1/p5" }),
+            without.clone(),
+        ),
+        (
+            "para.delete",
+            json!({ "from": "s1/p3", "to": "s1/p4" }),
+            [without.clone(), vec![3]].concat(),
+        ),
+    ] {
+        session.run(id, own.clone()).unwrap();
+        assert_eq!(columns(&session), expected, "{id} {own}");
+        assert!(broken(session.document()).is_empty(), "{id} {own}");
+        session.undo();
+    }
+}
+
+#[test]
+fn 각주의_첫_문단을_지우거나_옮겨도_번호가_남는다() {
+    let fresh = || {
+        let mut session = workshop();
+        session
+            .run(
+                "note.insert",
+                json!({ "at": "s1/p1", "kind": "footnote", "text": "새 각주" }),
+            )
+            .unwrap();
+        session
+    };
+    let inside = "s1/p1/n1/p1";
+    let first = |session: &Session| {
+        let own = address(inside).resolve(session.document()).unwrap();
+        let own = session.document().paragraph(&own).unwrap();
+        (
+            own.controls()
+                .filter(|(_, own)| matches!(own.setting, Some(doocom_model::paragraph::Setting::AutoNumber(_))))
+                .count(),
+            own.plain_text().trim().to_owned(),
+        )
+    };
+    let mut session = fresh();
+    assert_eq!(first(&session), (1, "새 각주".into()));
+    session
+        .run("para.delete", json!({ "from": inside, "to": inside }))
+        .unwrap();
+    assert_eq!(first(&session), (1, String::new()));
+    let mut session = fresh();
+    session
+        .run("text.insert", json!({ "at": inside, "text": "\n둘째 줄" }))
+        .unwrap();
+    session
+        .run("para.delete", json!({ "from": inside, "to": inside }))
+        .unwrap();
+    assert_eq!(first(&session), (1, "둘째 줄".into()));
+    let mut session = fresh();
+    session
+        .run("para.move", json!({ "from": inside, "to": inside, "after": "s1/p2" }))
+        .unwrap();
+    assert_eq!(first(&session).0, 1);
+    let error = session
+        .run(
+            "para.move",
+            json!({ "from": "s1/p1", "to": "s1/p1", "after": "s1/p7/n1/p1" }),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("각주나 미주가 달린 문단"), "{error}");
+}
+
+#[test]
+fn 떨어진_문단들을_이름으로도_부른다() {
+    let mut session = five();
+    many(
+        &mut session,
+        json!([
+            { "do": "text.insert", "as": "a", "with": { "at": "s1/p5", "text": "\n첫째\n\n둘째" } },
+            { "do": "list.number", "with": { "paragraphs": ["$a/p2", "$a/p4"] } },
+        ]),
+    )
+    .unwrap();
+    let styles = &session.document().styles;
+    let own = body(&session)
+        .iter()
+        .map(|own| {
+            (
+                own.plain_text(),
+                format!("{:?}", styles.para_shape(own.para_shape).unwrap().heading) != "None",
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        own[5..],
+        [("첫째".into(), true), (String::new(), false), ("둘째".into(), true)]
+    );
+}

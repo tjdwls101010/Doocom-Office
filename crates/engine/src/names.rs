@@ -100,7 +100,7 @@ impl<'a> Naming<'a> {
         }
         let start = draft.steps.len();
         let before = name.is_some().then(|| draft.document.clone());
-        let fields = address_fields(command);
+        let fields = address_fields(command, &with);
         let base = self.latest(&fields, &with)?;
         let merged = self.covered(&fields, &with);
         let removes = with["remove"] == true;
@@ -152,7 +152,9 @@ impl<'a> Naming<'a> {
             });
         };
         for (field, kind) in fields {
-            let Some(given) = with[field].as_str() else { continue };
+            let Some(given) = with.pointer(field).and_then(Value::as_str) else {
+                continue;
+            };
             // 이름에서 시작한 주소는 이름에서 시작한 것으로 답해야 그대로 다시 쓸 수 있다.
             let (document, address, name) = match given.starts_with(MARK) {
                 false => (self.original, Ok(given.to_owned()), None),
@@ -233,7 +235,8 @@ impl<'a> Naming<'a> {
     fn latest(&self, fields: &[(String, Kind)], with: &Value) -> Result<Option<usize>, CommandError> {
         let mut latest = None;
         for (field, _) in fields {
-            if let Some(text) = with[field].as_str().filter(|text| text.starts_with(MARK)) {
+            let own = with.pointer(field).and_then(Value::as_str);
+            if let Some(text) = own.filter(|text| text.starts_with(MARK)) {
                 latest = latest.max(Some(self.parse(text)?.made));
             }
         }
@@ -265,7 +268,7 @@ impl<'a> Naming<'a> {
     ) -> Result<Vec<(String, String)>, CommandError> {
         let mut out = vec![];
         for (field, kind) in fields {
-            let Some(text) = with[field].as_str().map(str::to_owned) else {
+            let Some(text) = with.pointer(field).and_then(Value::as_str).map(str::to_owned) else {
                 continue;
             };
             let (from, address) = match text.starts_with(MARK) {
@@ -284,7 +287,9 @@ impl<'a> Naming<'a> {
                     .moved(from, base, field, *kind, &address, (draft, caret))
                     .map_err(|error| as_written(error, &[(address, text.clone())]))?,
             };
-            with[field] = Value::from(address.clone());
+            if let Some(own) = with.pointer_mut(field) {
+                *own = Value::from(address.clone());
+            }
             out.push((address, text));
         }
         Ok(out)
@@ -328,7 +333,7 @@ impl<'a> Naming<'a> {
                     .parse()
                     .map_err(|error: crate::address::AddressError| wrong(error.to_string()))?;
                 let at = match field {
-                    "to" => context.resolve(&own, Side::Before, |length| length)?,
+                    "/to" => context.resolve(&own, Side::Before, |length| length)?,
                     _ => context.resolve(&own, Side::After, |_| 0)?,
                 };
                 Ok(Address::at(&base.document, &at).to_string())
@@ -403,14 +408,30 @@ fn widened(document: &Document, table: &Position, cells: &Value) -> Option<(Stri
     (!own.cells_in(block).all(is_given)).then(|| (given.into(), used.into()))
 }
 
-/// 인자에 든 주소마다의 자리(JSON Pointer)와, 그것이 개체를 가리키는지. 안쪽에 든 것까지 스키마에서 찾는다. `$이름`은 이 묶음 안의 것이라 빼고 준다.
+/// 인자에 든 주소마다의 자리(JSON Pointer)와, 그것이 개체를 가리키는지. `$이름`은 이 묶음 안의 것이라 빼고 준다.
 pub(crate) fn addresses_in(command: &CommandInfo, with: &Value) -> Vec<(String, bool)> {
-    fn walk(root: &Value, schema: &Value, own: &Value, at: &str, out: &mut Vec<(String, bool)>) {
+    let is_plain = |(field, _): &(String, Kind)| {
+        let own = with.pointer(field).and_then(Value::as_str);
+        own.is_some_and(|own| !own.starts_with(MARK))
+    };
+    let own = address_fields(command, with).into_iter().filter(is_plain);
+    own.map(|(field, kind)| (field, kind == Kind::Object)).collect()
+}
+
+/// 주소를 적은 자리들. 글에 든 `$`를 이름으로 잘못 보지 않도록 명령의 스키마에서 찾는다. 안쪽에 든 것과 배열의 것까지다.
+fn address_fields(command: &CommandInfo, with: &Value) -> Vec<(String, Kind)> {
+    fn walk(root: &Value, schema: &Value, own: &Value, at: &str, out: &mut Vec<(String, Kind)>) {
         let kind = schema["$ref"].as_str().and_then(|own| own.strip_prefix("#/$defs/"));
         match kind {
             Some(kind @ ("Address" | "ObjectAddress")) => {
-                if own.as_str().is_some_and(|own| !own.starts_with(MARK)) {
-                    out.push((at.to_owned(), kind == "ObjectAddress"));
+                let kind = if kind == "Address" {
+                    Kind::Paragraph
+                } else {
+                    Kind::Object
+                };
+                // 여러 꼴 가운데 하나인 인자는 같은 자리를 두 번 만난다.
+                if own.is_string() && !out.iter().any(|(known, _)| known == at) {
+                    out.push((at.to_owned(), kind));
                 }
                 return;
             }
@@ -435,26 +456,7 @@ pub(crate) fn addresses_in(command: &CommandInfo, with: &Value) -> Vec<(String, 
     }
     let (schema, mut out) = (command.schema(), vec![]);
     walk(&schema, &schema, with, "", &mut out);
-    // 여러 꼴 가운데 하나인 인자는 같은 자리를 두 번 만난다.
-    out.sort();
-    out.dedup();
     out
-}
-
-/// 주소를 받는 인자들. 글에 든 `$`를 이름으로 잘못 보지 않도록 명령의 스키마에서 찾는다.
-fn address_fields(command: &CommandInfo) -> Vec<(String, Kind)> {
-    fn kind(own: &Value) -> Option<Kind> {
-        match own["$ref"].as_str() {
-            Some("#/$defs/Address") => Some(Kind::Paragraph),
-            Some("#/$defs/ObjectAddress") => Some(Kind::Object),
-            _ => own["anyOf"].as_array()?.iter().find_map(kind),
-        }
-    }
-    let schema = command.schema();
-    let fields = schema["properties"].as_object().into_iter().flatten();
-    fields
-        .filter_map(|(name, own)| Some((name.clone(), kind(own)?)))
-        .collect()
 }
 
 /// `start`번째 걸음부터가 만든 것. 무엇을 가리키는지 분명한 명령에만 이름을 붙인다. 걸음만 보고 고르면 조판 부호를 놓은 문단처럼 만들지 않은 것을 가리킨다.

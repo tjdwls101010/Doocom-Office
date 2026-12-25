@@ -1,5 +1,6 @@
 use crate::{
     address::{Address, ObjectAddress},
+    clip::transplant_shape,
     cmd, compare,
     edit::{Draft, floats, is_visible},
     files::{self, FileFormat, Loaded, OpenError, Origin},
@@ -497,15 +498,12 @@ impl Session {
     ) {
         let before = self.moment();
         // 이어 칠 글의 모양은 옛 문서의 모양 표에 든 번호다. 새 표에 같은 모양을 넣고 그 번호로 바꾼다.
-        let typing = self
-            .typing
-            .take()
-            .and_then(|own| own.styles.char_shape(own.shape).cloned());
+        let typing = self.typing.take();
         let old = std::mem::replace(&mut self.document, document);
         (self.layouter, self.pages) = (layouter, Some(pages));
-        self.typing = typing.map(|shape| {
+        self.typing = typing.map(|own| {
             let mut styles = Styles::clone(&self.document.styles);
-            let shape = styles.intern_char_shape(shape);
+            let shape = transplant_shape(own.shape, &own.styles, &mut styles);
             let same = styles == *self.document.styles;
             let styles = if same {
                 self.document.styles.clone()
@@ -514,12 +512,28 @@ impl Session {
             };
             Typing { styles, shape }
         });
-        let place = |own: &Position| stand(steps, &self.document, own);
-        let caret = place(&self.caret).unwrap_or_else(|| first_text(&self.document));
-        let anchor = place(&self.anchor).unwrap_or_else(|| caret.clone());
+        // 고른 글의 두 끝은 안쪽 글자를, 커서는 앞 글자를 따라간다. 문단 처음의 커서는 앞 글자가 없으므로 뒤 글자를 따라간다. 아니면 앞에 끼워 넣은 문단으로 간다.
+        let starts = |own: &Position| {
+            old.paragraph(&own.path)
+                .is_some_and(|text| own.offset <= text.text_start() && own.offset < text.len())
+        };
+        let place = |own: &Position, other: &Position| {
+            let after = own < other || own == other && starts(own);
+            stand(
+                steps,
+                &self.document,
+                own,
+                if after { Side::After } else { Side::Before },
+            )
+        };
+        let caret = place(&self.caret, &self.anchor).unwrap_or_else(|| first_text(&self.document));
+        let anchor = place(&self.anchor, &self.caret).unwrap_or_else(|| caret.clone());
         (self.caret, self.anchor) = (self.nearest(caret), self.nearest(anchor));
         self.picked = self.picked.take().and_then(|own| pick(&own));
-        self.began = self.began.take().and_then(|own| stand(steps, &self.document, &own));
+        self.began = self
+            .began
+            .take()
+            .and_then(|own| stand(steps, &self.document, &own, Side::Before));
         let kept = |own: &Position| match map_through(steps, own, Side::Before) {
             Moved::To(own) => Some(own),
             Moved::Deleted(_) => None,

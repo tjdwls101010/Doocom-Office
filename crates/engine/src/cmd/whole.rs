@@ -1,5 +1,6 @@
 //! 문단을 통째로 지우고 옮긴다. 글을 지우고 다시 넣으면 문단의 모양을 잃고, 앞뒤 문단이 이어지면서 모양이 바뀐다.
 
+use super::note::inside_note;
 use crate::{
     address::Address,
     edit::is_character,
@@ -76,11 +77,12 @@ pub struct Move {
 impl Command for Move {
     const ID: &'static str = "para.move";
     const TITLE: &'static str = "문단 옮기기";
-    const DESCRIPTION: &'static str = "문단을 글, 모양, 안에 든 표와 그림까지 통째로 다른 자리로 옮긴다. 다른 구역이나 표의 칸으로도 옮긴다. 용지와 단의 설정은 그 자리에 남는다. 옮긴 문단은 같은 스크립트의 뒤 명령에서도 원래 주소로 부른다.";
+    const DESCRIPTION: &'static str = "문단을 글, 모양, 안에 든 표와 그림까지 통째로 다른 자리로 옮긴다. 다른 구역이나 표의 칸으로도 옮긴다. 용지와 단의 설정, 머리말, 쪽 번호는 그 자리에 남는다. 옮긴 문단은 같은 스크립트의 뒤 명령에서도 원래 주소로 부른다.";
     const EXAMPLE: &'static str = r#"{"from": "s1/p5", "to": "s1/p6", "before": "s1/p2"}"#;
     const FAILURES: &'static [&'static str] = &[
         "`before`와 `after` 가운데 하나만 적지 않으면 실패한다.",
         "놓을 자리가 옮길 문단들의 사이나 그 안의 칸이면 실패한다.",
+        "각주가 달린 문단을 머리말이나 각주 안으로 옮기려 하면 실패한다.",
         "여러 문단에 걸친 링크나 책갈피의 한쪽만 옮기려 하면 실패한다. 걸친 문단을 모두 옮긴다.",
     ];
 
@@ -118,6 +120,12 @@ impl Command for Move {
             };
         }
         check_pairs(&own)?;
+        let has_note = |own: &Paragraph| own.controls().any(|(_, own)| own.kind == ControlKind::Note);
+        if inside_note(context, &place) && own.iter().any(|(_, own)| has_note(own)) {
+            return Err(CommandError::Refused(format!(
+                "각주나 미주가 달린 문단은 머리말이나 다른 각주 안으로 옮길 수 없다({near})"
+            )));
+        }
         let deep = own.iter().map(|(_, own)| own.nesting()).max().unwrap_or(0);
         let outside = std::iter::successors(place.owner(), |(own, _)| own.path.owner()).count();
         if outside + deep > DEEPEST {

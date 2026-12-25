@@ -3,14 +3,16 @@
 use super::text::insert;
 use crate::{
     address::Address,
-    differ::{Hunk, hunks, is_letter},
+    differ::{Hunk, hunks_within, is_letter},
     marked::{Marks, PARAGRAPH, Stretch},
     quote::quoted,
     registry::{Command, CommandError, Context},
 };
 use doocom_model::{
+    field::FieldKind,
     paragraph::{ControlKind, LINE_BREAK, Paragraph},
     position::{ParagraphPath, Position},
+    source_token::SourceToken,
     step::{Moved, Side, map_through},
     style::CharShapeId,
 };
@@ -73,8 +75,10 @@ impl Command for Rewrite {
         }
         let units = new.stretches.iter().flat_map(|own| &own.units);
         let added = units.filter(|own| **own == PARAGRAPH).count();
-        let after = path.index()..=path.index() + added;
-        let after = after.filter_map(|index| context.draft.paragraph(&path.with_index(index)).cloned());
+        let paths = path.index()..=path.index() + added;
+        let paths: Vec<_> = paths.map(|index| path.with_index(index)).collect();
+        paths.iter().for_each(|path| drop_emptied(context, path, own));
+        let after = paths.iter().filter_map(|path| context.draft.paragraph(path).cloned());
         let after: Vec<_> = after.collect();
         self.tell_losses(context, &after, own, &marks);
         // 가장 뒤의 고친 곳 다음에 커서를 둔다. 앞을 고치면서 밀렸을 수 있다.
@@ -91,13 +95,13 @@ impl Rewrite {
         let mut said = vec![];
         for (look, id) in marks.looks.iter().enumerate().skip(1) {
             let remains = |own: &Arc<Paragraph>| {
-                own.shapes_in(0..own.len())
+                own.shapes_in(own.text_start()..own.len())
                     .any(|(_, own)| marks.look_of(own) == Some(look))
             };
             if after.iter().any(remains) {
                 continue;
             }
-            let lost = own.shapes_in(0..own.len()).find(|(_, own)| own == id);
+            let lost = own.shapes_in(own.text_start()..own.len()).find(|(_, own)| own == id);
             let text = lost.map_or(vec![], |(range, _)| own.units()[range].to_vec());
             let text: String = String::from_utf16_lossy(&text)
                 .replace('\u{FFFC}', "")
@@ -126,6 +130,26 @@ impl Rewrite {
     }
 }
 
+/// 감싸던 글이 모두 없어진 링크와 형광펜을 없앤다. 두면 아무것도 없는 곳에 링크가 남는다. 처음부터 비어 있던 것과 누름틀은 둔다.
+fn drop_emptied(context: &mut Context<'_>, path: &ParagraphPath, was: &Paragraph) {
+    let empty = |own: &Paragraph| -> Vec<(usize, Option<SourceToken>)> {
+        let controls: Vec<_> = own.controls().collect();
+        let own = controls.windows(2).filter(|pair| {
+            let ((at, begin), (end, other)) = (pair[0], pair[1]);
+            at + 1 == end && begin.begins_pair() && begin.pair == other.pair
+        });
+        let own = own.filter(|pair| pair[0].1.field().is_none_or(|own| own.kind != FieldKind::ClickHere));
+        own.map(|pair| (pair[0].0, pair[0].1.pair)).collect()
+    };
+    let before = empty(was);
+    let now = context.draft.paragraph(path).map_or(vec![], |own| empty(own));
+    for (at, pair) in now.into_iter().rev() {
+        if !before.iter().any(|(_, own)| *own == pair) {
+            context.draft.replace(path, at..at + 2, "", None);
+        }
+    }
+}
+
 /// 앵커와 앵커 사이의 글 하나를 새 글로
 struct Edit<'a> {
     path: &'a ParagraphPath,
@@ -143,7 +167,16 @@ impl Edit<'_> {
     /// 고친 마지막 곳의 끝과, 그때까지의 걸음 수. 고친 것이 없으면 `None`이다.
     fn run(&self, context: &mut Context<'_>) -> Result<Option<(Position, usize)>, CommandError> {
         let old: Vec<u16> = self.letters.iter().map(|at| self.own.units()[*at]).collect();
-        let hunks = hunks(&old, &self.new.units);
+        // 링크나 형광펜의 경계. 그 안팎의 글을 한 덩어리로 바꾸면 밖의 글이 링크가 된다.
+        let borders = self
+            .own
+            .controls()
+            .filter(|(_, own)| own.pair.is_some())
+            .map(|(at, _)| at);
+        let walls: Vec<usize> = borders
+            .map(|at| self.letters.partition_point(|own| *own < at))
+            .collect();
+        let hunks = hunks_within(&old, &self.new.units, &walls);
         if self.has_looks {
             self.reshape(context, &hunks);
         }

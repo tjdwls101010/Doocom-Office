@@ -3,6 +3,7 @@
 use crate::{
     address::{Address, CellRange, ObjectAddress},
     edit::Part,
+    follow::Walk,
     registry::{CommandError, Context},
 };
 use doocom_geom::unit::HwpUnit;
@@ -14,7 +15,7 @@ use doocom_model::{
     paragraph::{Control, ListRole, Paragraph, Setting},
     position::{ParagraphPath, Position},
     section_setup::Binding,
-    step::{Side, map_object_through, map_through},
+    step::{Side, Step, map_object_through, map_through},
     table::{Block, Table},
 };
 use std::{ops::Range, sync::Arc};
@@ -33,8 +34,14 @@ impl Context<'_> {
                 "범위의 처음이 끝보다 뒤에 있다(처음 {from}, 끝 {to})"
             )));
         }
+        let (first, last) = (from, to);
         let from = self.resolve(from, Side::After, |_| 0)?;
         let to = self.resolve(to, Side::Before, |length| length)?;
+        if self.is_torn(&whole_from.path, &whole_to.path, (&from.path, &to.path)) {
+            return Err(CommandError::Refused(format!(
+                "앞 명령이 문단을 옮겨 이 범위가 이어져 있지 않다(처음 {first}, 끝 {last}). 옮기는 명령을 뒤로 보내거나, 문단마다 따로 부른다"
+            )));
+        }
         if from > to {
             return Ok(to.clone()..to);
         }
@@ -44,6 +51,30 @@ impl Context<'_> {
             ));
         }
         Ok(from..to)
+    }
+
+    /// 앞 명령이 옮긴 문단이 이 범위에 끼었거나 빠졌는가. 두 끝만 따라가면 부른 적 없는 문단까지 범위에 든다.
+    fn is_torn(
+        &self,
+        first: &ParagraphPath,
+        last: &ParagraphPath,
+        (from, to): (&ParagraphPath, &ParagraphPath),
+    ) -> bool {
+        if !self.draft.steps.iter().any(|own| matches!(own, Step::Move { .. })) {
+            return false;
+        }
+        let walk = Walk::of(&self.draft.steps);
+        let every = (0..)
+            .map(|index| first.with_index(index))
+            .take_while(|own| self.original.paragraph(own).is_some());
+        every.into_iter().any(|path| {
+            let is_mine = (first.index()..=last.index()).contains(&path.index());
+            let now = walk.path(&path);
+            // 지운 문단은 어디에도 없다.
+            now.is_some_and(|now| {
+                is_mine != (now.same_list(from) && (from.index()..=to.index()).contains(&now.index()))
+            })
+        })
     }
 
     /// 본문의 두 자리가 서로 다른 구역에 있으면, 구역마다의 범위. 구역의 설정은 들지 않는다. 빈 범위도 낸다.

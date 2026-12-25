@@ -126,11 +126,10 @@ impl Command for AddNumber {
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let parts = self.parts(context)?;
-        let first = self
-            .from
-            .as_ref()
-            .or(self.paragraphs.as_ref().and_then(|own| own.first()));
-        let first = first.map(ToString::to_string).unwrap_or_default();
+        let first = parts
+            .first()
+            .map(|own| context.known(&own.path).to_string())
+            .unwrap_or_default();
         let levels = self.levels.unwrap_or_default();
         if levels.len() > LEVELS.len() {
             return Err(CommandError::BadParams(format!(

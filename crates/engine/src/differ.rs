@@ -14,7 +14,12 @@ const MOST: usize = 4_000_000;
 
 /// 달라진 곳들. 앞에서부터고 서로 닿지 않는다.
 pub(crate) fn hunks(old: &[u16], new: &[u16]) -> Vec<Hunk> {
-    let (a, b) = (words(old), words(new));
+    hunks_within(old, new, &[])
+}
+
+/// `hunks`와 같되, `old`의 `walls`(링크가 시작하고 끝나는 자리)를 넘어 한 덩어리로 묶지 않는다.
+pub(crate) fn hunks_within(old: &[u16], new: &[u16], walls: &[usize]) -> Vec<Hunk> {
+    let (a, b) = (words(old, walls), words(new, &[]));
     let same = |(a, b): &(&Range<usize>, &Range<usize>)| old[(*a).clone()] == new[(*b).clone()];
     let head = a.iter().zip(&b).take_while(same).count();
     let rest = a.len().min(b.len()) - head;
@@ -22,7 +27,11 @@ pub(crate) fn hunks(old: &[u16], new: &[u16]) -> Vec<Hunk> {
     let (a, b) = (&a[head..a.len() - tail], &b[head..b.len() - tail]);
     let start = |own: &[Range<usize>], nth: usize, after: usize| own.get(nth).map_or(after, |own| own.start);
     let end = |text: &[u16], count: usize| {
-        let own = words(text);
+        let own = if std::ptr::eq(text, old) {
+            words(text, walls)
+        } else {
+            words(text, &[])
+        };
         own.len()
             .checked_sub(count)
             .and_then(|at| own.get(at))
@@ -37,8 +46,14 @@ pub(crate) fn hunks(old: &[u16], new: &[u16]) -> Vec<Hunk> {
         };
         // 빈칸이나 문장 부호 하나만 같은 것은 같은 자리의 글이 아니다. 앞뒤를 한 덩어리로 본다.
         let replaces = |own: &Hunk| !own.old.is_empty() && !own.new.is_empty();
+        let is_open = |from: usize, to: usize| !walls.iter().any(|wall| (from..=to).contains(wall));
         match out.last_mut() {
-            Some(last) if replaces(last) && replaces(&own) && !has_letter(&old[last.old.end..own.old.start]) => {
+            Some(last)
+                if replaces(last)
+                    && replaces(&own)
+                    && !has_letter(&old[last.old.end..own.old.start])
+                    && is_open(last.old.end, own.old.start) =>
+            {
                 (last.old.end, last.new.end) = (own.old.end, own.new.end);
             }
             _ => out.push(own),
@@ -119,13 +134,13 @@ fn has_letter(own: &[u16]) -> bool {
     own.iter().any(|own| is_letter(*own))
 }
 
-/// 잇달은 글자는 한 낱말, 빈칸과 부호는 하나씩
-fn words(text: &[u16]) -> Vec<Range<usize>> {
+/// 잇달은 글자는 한 낱말, 빈칸과 부호는 하나씩. `walls`에서는 늘 끊는다.
+fn words(text: &[u16], walls: &[usize]) -> Vec<Range<usize>> {
     let mut out: Vec<Range<usize>> = vec![];
     let mut inside = false;
     for (at, own) in text.iter().enumerate() {
         let letter = is_letter(*own);
-        match out.last_mut().filter(|_| letter && inside) {
+        match out.last_mut().filter(|_| letter && inside && !walls.contains(&at)) {
             Some(last) => last.end = at + 1,
             None => out.push(at..at + 1),
         }

@@ -45,7 +45,7 @@ fn around_caret(session: &Session) -> (String, String) {
 }
 
 fn put(errand: &mut Errand, session: &mut Session) {
-    let fitted = errand.fit(session.duplicate()).unwrap();
+    let fitted = errand.fit(session.twin()).unwrap();
     session.take(fitted, "두컴 AI의 편집").unwrap();
 }
 
@@ -179,7 +179,7 @@ fn 사람이_고친_곳을_건드리게_되면_아무것도_넣지_않고_어디
         let mut own = session.errand(None).unwrap();
         own.run(ops(errand)).unwrap();
         human(&mut session);
-        let clash = own.fit(session.duplicate()).err().unwrap();
+        let clash = own.fit(session.twin()).err().unwrap();
         (clash, texts(&session))
     };
     // 고치려던 문단을 사람이 고쳤다.
@@ -235,7 +235,7 @@ fn 사람이_표에_줄을_더했으면_칸의_번호로_고치지_않는다() {
             json!({ "table": table, "row": 1, "side": "below", "count": 1 }),
         )
         .unwrap();
-    assert_eq!(errand.fit(session.duplicate()).err(), Some(Clash::Gone { at: table }));
+    assert_eq!(errand.fit(session.twin()).err(), Some(Clash::Gone { at: table }));
 }
 
 #[test]
@@ -333,11 +333,11 @@ fn 만든_뒤에_또_고쳤거나_조합_중이면_넣지_않는다() {
             json!([{ "do": "text.insert", "with": { "at": "s1/p3", "text": "째" } }]),
         ))
         .unwrap();
-    let fitted = errand.fit(session.duplicate()).unwrap();
+    let fitted = errand.fit(session.twin()).unwrap();
     type_at(&mut session, "s1/p6@2", "!");
     let before = session.document().clone();
     assert_eq!(session.take(fitted, "두컴 AI의 편집"), Err(NotNow::Stale));
-    let fitted = errand.fit(session.duplicate()).unwrap();
+    let fitted = errand.fit(session.twin()).unwrap();
     session.set_composing("하", Duration::from_secs(9)).unwrap();
     assert_eq!(session.take(fitted, "두컴 AI의 편집"), Err(NotNow::Busy));
     assert_eq!(*session.document(), before);
@@ -414,7 +414,7 @@ fn meanwhile(mut session: Session, errand: &[Value], human: impl Fn(&mut Session
         own.run(ops(batch.clone())).unwrap();
     }
     human(&mut session);
-    let fitted = own.fit(session.duplicate())?;
+    let fitted = own.fit(session.twin())?;
     session.take(fitted, "두컴 AI의 편집").unwrap();
     Ok(session)
 }
@@ -614,7 +614,7 @@ fn 고른_곳만_고치는_부탁은_문서_전체의_것을_바꾸지_않는다
     // 그사이 사람이 밖에 같은 말을 쳤으면 거기까지 굵어진다.
     type_at(&mut session, "s1/p5@2", " 셋");
     assert!(matches!(
-        errand.fit(session.duplicate()).err(),
+        errand.fit(session.twin()).err(),
         Some(Clash::Different { .. })
     ));
 }
@@ -646,6 +646,100 @@ fn 고른_칸의_모양은_바꾸고_표_뒤에_문단을_더하지는_않는다
             json!([{ "do": "table.insert_rows", "with": { "table": table, "row": 3, "side": "below", "count": 1 } }]),
         ))
         .unwrap();
+}
+
+#[test]
+fn 문단_처음의_커서와_고른_글은_앞에_끼운_문단으로_가지_않는다() {
+    let insert = json!([{ "do": "text.insert", "with": { "at": "s1/p3@0", "text": "머리\n" } }]);
+    let mut session = meanwhile(six(), std::slice::from_ref(&insert), |own| {
+        let at = place(own, "s1/p3@0");
+        own.move_to(at, false);
+    })
+    .unwrap();
+    session.type_text("X", Duration::ZERO).unwrap();
+    assert_eq!(texts(&session), ["하나", "둘", "머리", "X셋", "넷", "다섯", "여섯"]);
+    let mut session = meanwhile(six(), &[insert], |own| {
+        own.select(place(own, "s1/p3@0"), place(own, "s1/p3@1"));
+    })
+    .unwrap();
+    session.type_text("X", Duration::ZERO).unwrap();
+    assert_eq!(texts(&session), ["하나", "둘", "머리", "X", "넷", "다섯", "여섯"]);
+}
+
+#[test]
+fn 이어_칠_글꼴이_다른_글꼴이_되지_않는다() {
+    for ai in [
+        json!({ "do": "char.format", "with": { "from": "s1/p5", "to": "s1/p5", "set": { "font": "AI글꼴" } } }),
+        json!({ "do": "text.insert", "with": { "at": "s1/p5", "text": "!" } }),
+    ] {
+        let mut session = meanwhile(six(), &[json!([ai])], |own| {
+            let at = place(own, "s1/p2@1");
+            own.move_to(at, false);
+            own.set_typing_format(json!({ "font": "사람글꼴" })).unwrap();
+        })
+        .unwrap();
+        session.type_text("글", Duration::ZERO).unwrap();
+        session.move_caret(Motion::Left, false);
+        session.move_caret(Motion::Right, false);
+        let own = json!(session.properties("char.format").unwrap())["params"]["set"]["font"].to_string();
+        assert!(own.contains("사람글꼴") && !own.contains("AI글꼴"), "{own}");
+    }
+}
+
+#[test]
+fn 이어_붙인_문단이나_나눈_문단의_한쪽에만_모양을_입히지_않는다() {
+    let long = || {
+        let mut session = six();
+        session
+            .run("text.insert", json!({ "at": "s1/p3", "text": "가나다라마바사" }))
+            .unwrap();
+        session.start_here();
+        session
+    };
+    let bold = |from: &str, to: &str| json!([{ "do": "char.format", "with": { "from": from, "to": to, "set": { "bold": true } } }]);
+    let join = |own: &mut Session| {
+        own.run("text.delete", json!({ "from": "s1/p3@8", "to": "s1/p4@0" }))
+            .unwrap();
+        assert_eq!(texts(own)[2], "셋가나다라마바사넷");
+    };
+    let clash = meanwhile(long(), &[bold("s1/p3", "s1/p3")], join);
+    assert_eq!(clash.err(), Some(Clash::Touched { at: address("s1/p3") }));
+    let split = |own: &mut Session| type_at(own, "s1/p3@5", "\n");
+    let clash = meanwhile(long(), &[bold("s1/p3", "s1/p3")], split);
+    assert_eq!(clash.err(), Some(Clash::Touched { at: address("s1/p3") }));
+    // 나눈 두 쪽을 모두 품은 범위면 둘 다 입는다.
+    let session = meanwhile(long(), &[bold("s1/p2", "s1/p5")], split).unwrap();
+    assert_eq!(texts(&session)[2..4], ["셋가나다라", "마바사"]);
+}
+
+#[test]
+fn 구역을_나눴어도_둘_다_고친_용지를_덮지_않는다() {
+    let left = |at: &str, own: &str| json!({ "do": "page.setup", "with": { "at": at, "set": { "left": own } } });
+    let split = |at: &str| json!({ "do": "section.split", "with": { "at": at } });
+    // 사람이 나누고 고쳤다.
+    let clash = meanwhile(six(), &[json!([left("s1/p1", "5pt")])], |own| {
+        own.run("page.setup", json!({ "at": "s1/p1", "set": { "left": "17pt" } }))
+            .unwrap();
+        own.run("section.split", json!({ "at": "s1/p4@0" })).unwrap();
+    });
+    assert!(matches!(clash.err(), Some(Clash::Different { .. })));
+    // AI가 앞 구역을 나눈 뒤 마지막 구역을 고쳤고, 사람도 마지막 구역을 고쳤다.
+    let two = || {
+        let mut session = six();
+        session.run("section.split", json!({ "at": "s1/p5@0" })).unwrap();
+        session.start_here();
+        session
+    };
+    for batches in [
+        vec![json!([split("s1/p3@0"), left("s2/p1", "5pt")])],
+        vec![json!([split("s1/p3@0")]), json!([left("s3/p1", "5pt")])],
+    ] {
+        let clash = meanwhile(two(), &batches, |own| {
+            own.run("page.setup", json!({ "at": "s2/p1", "set": { "left": "17pt" } }))
+                .unwrap();
+        });
+        assert!(matches!(clash.err(), Some(Clash::Different { .. })), "{batches:?}");
+    }
 }
 
 /// 사본에서는 아무 명령이나, 그동안 사람은 아무 데서나 친다. 넣을 수 있다고 했으면 사람의 글과 커서는 그대로고, 문서의 틀도 깨지지 않으며, 되돌리면 넣기 전이다.
@@ -706,7 +800,7 @@ fn 무엇을_시켜도_사람의_글과_커서는_그대로다() {
             own
         };
         let (before, caret, theirs) = (session.document().clone(), around_caret(&session), every(&session));
-        let fitted = match errand.fit(session.duplicate()) {
+        let fitted = match errand.fit(session.twin()) {
             Ok(own) => own,
             Err(_) => {
                 refused += 1;
