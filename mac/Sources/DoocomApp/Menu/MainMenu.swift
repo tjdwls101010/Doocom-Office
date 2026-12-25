@@ -133,7 +133,7 @@ private final class UndoTitles: NSObject, NSMenuDelegate {
             // 목록이나 단추에 초점이 있으면 창이 받아 본문에 넘긴다.
             let taker = NSApplication.shared.target(forAction: action, to: nil, from: item)
             let window = ((taker as? PageView)?.window ?? taker as? DocumentWindow)?.windowController as? DocumentWindowController
-            MainMenu.show(window.map { CommandTable[id].name(in: $0.state) } ?? CommandTable[id].title, on: item, keymap: window?.keymap ?? DocumentController.preferences.keymap)
+            MainMenu.show(window.map { CommandTable[id].name(in: $0.stateNow) } ?? CommandTable[id].title, on: item, keymap: window?.keymap ?? DocumentController.preferences.keymap)
         }
     }
 }

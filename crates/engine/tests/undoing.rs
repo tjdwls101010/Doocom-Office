@@ -268,7 +268,7 @@ fn plain_table() -> Session {
     run(
         &mut session,
         "table.create",
-        json!({ "at": "s1/p1", "rows": 2, "columns": 2, "text": [["a", "b"], ["c", "d"]] }),
+        json!({ "at": "s1/p1", "rows": 2, "columns": 2, "as_character": true, "text": [["a", "b"], ["c", "d"]] }),
     );
     session
 }

@@ -549,8 +549,9 @@ public final class PageView: NSView {
     /// 되돌리거나 다시 실행한 뒤에 바뀐 곳을 보인다. 하나라도 이미 보이면 화면을 움직이지 않는다: 보고 있던 것이 달아나면 무엇이 되돌려졌는지 알 수 없다.
     private func showTouched() {
         refresh(scrollToCaret: false, contentChanged: true)
+        // 빈 문단의 네모는 너비가 없어 조금 넓혀야 화면과 겹친다.
         let shown = visiblePages
-        let places = session.touched(near: (shown.first ?? 0)...(shown.last ?? 0)).map(viewRect)
+        let places = session.touched(near: (shown.first ?? 0)...(shown.last ?? 0)).map { viewRect($0).insetBy(dx: -1, dy: 0) }
         if places.isEmpty || places.contains(where: visibleRect.insetBy(dx: 0, dy: 4).intersects) { return }
         // 여러 쪽에 걸친 표라면 처음이 아니라 고치던 칸이다.
         let work = workingPlace

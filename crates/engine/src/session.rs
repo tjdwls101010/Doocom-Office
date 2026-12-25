@@ -641,7 +641,7 @@ impl Session {
         let Some(own) = passed.filter(has_floating) else {
             return self.delete_forward();
         };
-        self.edit_with(|context| {
+        self.edit_with(DELETING, |context| {
             cmd::text::refuse_range(context, &own, true)?;
             let own = cmd::text::outside_guides(context, own)?;
             Ok(context.draft.delete_text(&own.start, &own.end))

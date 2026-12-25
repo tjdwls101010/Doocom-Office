@@ -109,6 +109,18 @@ struct UndoTests {
         #expect(bench.page.visibleRect.minY == shown.minY)
     }
 
+    @Test("보이는 빈 문단이 바뀐 것이면 화면이 그대로다")
+    func emptyParagraph() throws {
+        let bench = try long(.caret("s1/p13"))
+        try bench.session.run([EngineOperation("text.insert", ["at": "s1/p60", "text": "가"])])
+        bench.page.refresh(contentChanged: true)
+        try bench.pick(.caret("s1/p13"))
+        let place = try #require(bench.session.areas(from: "s1/p60@0", to: "s1/p60@1").first)
+        let shown = show(bench.page.viewRect(place).midY - 300, bench)
+        bench.page.undo(nil)
+        #expect(bench.page.visibleRect.minY == shown.minY)
+    }
+
     @Test("화살표로 옮기면 멀리 있는 커서가 아니라 고른 개체를 따라간다")
     func followsObject() throws {
         let bench = try long(.object(Report.box))
