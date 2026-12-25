@@ -18,7 +18,7 @@ extension CommandTable {
         Command("file.png", "PNG로 내보내기…", "Export as PNG", ["그림으로 저장하기", "이미지로 내보내기"], icon: .symbol("photo.on.rectangle"), .at(.file, 2, "내보내기"), .screen(.exportPNG)),
         Command("file.text", "텍스트로 내보내기…", "Export as Plain Text", ["txt", "글만"], icon: .symbol("doc.plaintext"), .at(.file, 2, "내보내기"), .screen(.exportText(markdown: false))),
         Command("file.markdown", "Markdown으로 내보내기…", "Export as Markdown", ["마크다운", "md"], icon: .symbol("number"), .at(.file, 2, "내보내기"), .screen(.exportText(markdown: true))),
-        Command("file.password", "문서 암호…", "Document Password", ["암호 설정", "암호 해제", "문서 암호 바꾸기", "보안"], icon: .symbol("lock"), .at(.file, 3), .dialog(.password, engine: [])),
+        Command("file.password", "문서 암호…", "Document Password", ["암호 설정", "암호 해제", "문서 암호 바꾸기", "보안", "비밀번호", "패스워드"], icon: .symbol("lock"), .at(.file, 3), .dialog(.password, engine: [])),
         Command("file.information", "문서 정보…", "Document Properties", ["제목", "지은이", "글자 수", "통계"], icon: .symbol("info.circle"), .at(.file, 3), .dialog(.information, engine: [.information]), keys: [.hancom("⌃Q I"), .hancom("⌃Q D")]),
         Command("file.print", "인쇄…", "Print", ["프린트", "출력"], icon: .symbol("printer"), .at(.file, 4), .screen(.print), keys: [.mac("⌘P"), .hancom("⌥P")]),
     ]

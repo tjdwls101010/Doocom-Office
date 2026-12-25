@@ -179,6 +179,7 @@ final class FormView: NSView {
             }
         case .text(let placeholder, let isOptional):
             let own = TextBox(field.label, placeholder: placeholder, width: field.width ?? width - labelColumn - Space.small) { set(.string(isOptional && $0.isEmpty ? "none" : $0)) }
+            own.pieces = field.pieces
             return follow(own, stops: [own.input]) {
                 let own = value()?.string ?? ""
                 let text = isOptional && own == "none" ? "" : own

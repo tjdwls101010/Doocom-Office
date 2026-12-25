@@ -2,7 +2,7 @@ import DesignSystem
 
 extension CommandTable {
     static let page: [Command] = [
-        Command("page.setup", "편집 용지…", "Page Setup", ["용지 크기", "여백", "가로 세로"], icon: .symbol("doc"), .at(.page, 0), .dialog(.pageSetup, engine: [.pageSetup, .sectionSplit]), keys: [.hancom("F7")]),
+        Command("page.setup", "편집 용지…", "Page Setup", ["용지 크기", "여백", "가로 세로", "용지 방향", "세로 방향", "가로 방향"], icon: .symbol("doc"), .at(.page, 0), .dialog(.pageSetup, engine: [.pageSetup, .sectionSplit]), keys: [.hancom("F7")]),
         Command("page.section", "구역…", "Section", ["구역 설정"], icon: .section, .at(.page, 0), .dialog(.section, engine: [.sectionFormat]), keys: [.hancom("⌃N G")]),
         Command("page.columns", "단…", "Columns", ["다단", "단 설정"], icon: .columns, .at(.page, 0), .dialog(.columns, engine: [.columnFormat])),
         Command("page.header-footer", "머리말·꼬리말…", "Header and Footer", ["머릿말", "바닥글", "머리글"], icon: .headerFooter, .at(.page, 1), .dialog(.headerFooter, engine: [.pageHeader, .pageFooter]), keys: [.hancom("⌃N H")]),

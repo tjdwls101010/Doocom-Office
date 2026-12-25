@@ -66,7 +66,7 @@ extension Dialogs {
                     [.choice("set.wrap", "줄이 넘치면", [("break", "줄을 바꿈"), ("squeeze", "한 줄에 좁혀 넣음"), ("overflow", "넘친 채로 둠")])],
                 ]),
                 .init("안 여백", [[.presence("set.padding", "이 셀만 따로 정하기", on: ["left": "1.8mm", "right": "1.8mm", "top": "0.5mm", "bottom": "0.5mm"])]] + sides("set.padding", if: { $0.isOn("set.padding") })),
-                .init("쓰임", [[.check("set.header", "제목 셀")], [.check("set.protected", "셀 보호: 글을 고치지 못하게")], [.check("set.editable", "양식 모드에서 고칠 수 있게")], [.text("set.name", "필드 이름", placeholder: "이름으로 채울 때 씁니다")]]),
+                .init("쓰임", [[.check("set.header", "제목 셀")], [.check("set.protected", "셀 보호: 글을 고치지 못하게")], [.text("set.name", "필드 이름", placeholder: "이름으로 채울 때 씁니다")]]),
             ]),
             .init("배치", .objectFormat, placement),
         ]

@@ -48,7 +48,7 @@ enum LinkTarget: Equatable {
     }
 
     private static func file(_ path: String, _ folder: URL?) -> LinkTarget {
-        guard !path.isEmpty else { return .refuse("링크에 주소가 없습니다") }
+        guard !path.isEmpty else { return .refuse("하이퍼링크에 주소가 없습니다") }
         if path.hasPrefix("/") { return file(URL(filePath: path)) }
         guard let folder else { return .refuse("문서를 저장한 뒤에 열 수 있습니다: \(path)") }
         return file(folder.appending(path: path.replacing("\\", with: "/")))
@@ -90,7 +90,7 @@ enum LinkTarget: Equatable {
     /// 시험은 창을 띄우거나 다른 앱을 여는 대신 이 셋을 바꾼다.
     @MainActor static var confirm: (_ what: String) -> Bool = { what in
         let alert = NSAlert()
-        (alert.messageText, alert.informativeText) = ("문서에 적힌 링크를 열까요?", what)
+        (alert.messageText, alert.informativeText) = ("문서에 적힌 하이퍼링크를 열까요?", what)
         alert.addButton(withTitle: "취소")
         alert.addButton(withTitle: "열기")
         return alert.runModal() == .alertSecondButtonReturn

@@ -968,7 +968,7 @@ struct DialogTests {
         let (dialog, _) = try open(.information, in: bench)
         let texts = dialog.view.form.descendants(NSTextField.self).map(\.stringValue)
         let own = try #require(bench.session.statistics)
-        #expect(texts.contains("\(own.characters.formatted())자") && texts.contains("HWPX") && texts.contains { $0.contains("표 1") })
+        #expect(texts.contains("\(own.characters.formatted())자") && texts.contains("한글 문서(hwpx)") && texts.contains { $0.contains("표 1") })
         dialog.close()
     }
 

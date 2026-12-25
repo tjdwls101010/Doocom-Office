@@ -6,16 +6,17 @@ enum CommandSearch {
         let score: Int
     }
 
-    static func find(_ query: String, in commands: [Command]) -> [Result] {
-        let found = commands.enumerated().compactMap { index, command in score(query, command).map { (index, Result(command: command, score: $0)) } }
+    /// `name`은 지금 보일 이름이다. 스타일처럼 문서마다 다른 것이 있다.
+    static func find(_ query: String, in commands: [Command], name: (Command) -> String = \.name) -> [Result] {
+        let found = commands.enumerated().compactMap { index, command in score(query, command, name(command)).map { (index, Result(command: command, score: $0)) } }
         // 점수가 같으면 메뉴의 차례다.
         return found.sorted { ($0.1.score, $0.0) < ($1.1.score, $1.0) }.map(\.1)
     }
 
     /// 이름의 앞에서 맞은 것이 가장 가깝고, 다른 이름, 영어, 메뉴의 이름 차례다. 같은 급에서는 짧은 이름이 더 가깝다.
-    private static func score(_ query: String, _ command: Command) -> Int? {
-        let length = min(command.name.count, 40)
-        if let at = Hangul.position(of: query, in: command.name) { return (at == 0 ? 0 : 100) + length }
+    private static func score(_ query: String, _ command: Command, _ name: String) -> Int? {
+        let length = min(name.count, 40)
+        if let at = Hangul.position(of: query, in: name) { return (at == 0 ? 0 : 100) + length }
         if let at = command.terms.compactMap({ Hangul.position(of: query, in: $0) }).min() { return (at == 0 ? 200 : 300) + length }
         if let at = Hangul.position(of: query, in: command.english) { return (at == 0 ? 220 : 320) + length }
         // "table insert"처럼 차례를 바꿔 친 영어

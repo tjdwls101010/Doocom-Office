@@ -14,7 +14,6 @@ extension Dialogs {
             .init(nil, [
                 [.text(prefix + "guide", "안내문")], [.text(prefix + "memo", "메모", placeholder: "채울 사람에게 보일 도움말")], [.text(prefix + "name", "필드 이름", placeholder: "이름으로 채울 때 씁니다")],
             ]),
-            .init(nil, [[.check(prefix + "form_editable", "양식 모드에서 고칠 수 있게")]]),
         ])
     }
 
@@ -69,7 +68,7 @@ extension Dialogs {
         // 그림에 건 링크에는 글이 없다.
         let text: [[Field]] = state.field?.text.isEmpty == false ? [[Field.text("text", "보일 글").from(.fieldFill)]] : []
         return DialogSpec(
-            title: "링크 고치기", width: 440,
+            title: "하이퍼링크 고치기", width: 440,
             tabs: [.init("", .fieldFormat, [.init(nil, linkRows("set.", bookmarks) + text)])],
             steps: { model in
                 var steps: [EngineCall.Step] = []

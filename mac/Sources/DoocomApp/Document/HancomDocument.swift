@@ -85,8 +85,11 @@ final class HancomDocument: NSDocument {
         return true
     }
 
+    /// 화면에서 형식을 부르는 이름. 저장 창과 설정과 문서 정보가 같은 말을 쓴다.
+    static let formats = [(key: "hwpx", name: "한글 문서(hwpx)"), (key: "hwp", name: "한글 97-2018 문서(hwp)")]
+
     func formatPicker(onPick: @escaping (String) -> Void) -> NSView {
-        let picker = ChoiceField("형식", [.init("hwpx", "한글 문서(hwpx)"), .init("hwp", "한글 97-2018 문서(hwp)")]) { [weak self] in
+        let picker = ChoiceField("형식", Self.formats.map { .init($0.key, $0.name) }) { [weak self] in
             self?.savingFormat = $0
             onPick($0)
         }

@@ -265,6 +265,23 @@ struct LookTests {
         #expect(bench.value("char.format", "set.size") == "10pt")
     }
 
+    @Test("쪽 번호의 부호는 이름으로 보이고, 이름의 한쪽을 지우면 통째로 지워진다")
+    func pieces() {
+        var sent: [String] = []
+        let box = TextBox("글") { sent.append($0) }
+        box.pieces = [("{pages}", "‹전체 쪽수›"), ("{page}", "‹쪽 번호›")]
+        box.text = "- {page} / {pages} -"
+        #expect(box.input.stringValue == "- ‹쪽 번호› / ‹전체 쪽수› -" && box.text == "- {page} / {pages} -")
+        func type(_ text: String) -> String {
+            box.input.stringValue = text
+            box.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+            return sent.last ?? ""
+        }
+        #expect(type("- ‹쪽 번호 / ‹전체 쪽수› -") == "-  / {pages} -")
+        #expect(type("- ‹쪽 번호› / 전체 쪽수› -") == "- {page} /  -")
+        #expect(type("쪽 번호는 그대로 둔다") == "쪽 번호는 그대로 둔다" && box.input.stringValue == "쪽 번호는 그대로 둔다")
+    }
+
     @Test("한컴의 말로 부른다: 문서 정보의 키워드, 목록을 없애는 단추")
     func words() throws {
         let bench = try Bench.report()

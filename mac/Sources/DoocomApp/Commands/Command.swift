@@ -39,7 +39,10 @@ struct Command: Sendable {
     var name: String { title.hasSuffix("…") ? String(title.dropLast()) : title }
 
     /// 지금 무엇을 할지까지 말하는 이름: `되돌리기: 셀 합치기`
+    ///
+    /// 스타일은 번호가 아니라 그 문서에서의 이름이다.
     func name(in state: DocumentState) -> String {
+        if case .style(let number)? = needs.first, state.styles.indices.contains(number - 1) { return state.styles[number - 1].name }
         let own = needs.contains(.undo) ? state.trying ?? state.engine.undoName : needs.contains(.redo) ? state.engine.redoName : nil
         return own.map { "\(name): \($0)" } ?? name
     }

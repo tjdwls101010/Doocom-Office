@@ -312,9 +312,26 @@ public final class TextBox: FieldBox, NSTextFieldDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
+    /// 글에 섞인 부호와, 화면에 그것 대신 보일 이름. 지울 때는 통째로 지워진다.
+    public var pieces: [(code: String, name: String)] = []
+
+    /// 화면의 이름을 부호로 되돌린 글
     public var text: String {
-        get { input.stringValue }
-        set { input.stringValue = newValue }
+        get { pieces.reduce(input.stringValue) { $0.replacingOccurrences(of: $1.name, with: $1.code) } }
+        set {
+            let shown = pieces.reduce(newValue) { $0.replacingOccurrences(of: $1.code, with: $1.name) }
+            if input.stringValue != shown { input.stringValue = shown }
+        }
+    }
+
+    /// 이름의 앞이나 뒤를 지웠으면 남은 조각까지 지운다. 반만 남은 이름은 부호로 돌아가지 못해 글로 들어간다.
+    static func mended(_ text: String, _ names: [String]) -> String {
+        let hole = { (index: Int) in String(UnicodeScalar(0xF8000 + UInt32(index)) ?? " ") }
+        var own = names.enumerated().reduce(text) { $0.replacingOccurrences(of: $1.element, with: hole($1.offset)) }
+        // 여는 괄호로 시작하는 앞부분과 닫는 괄호로 끝나는 뒷부분. 긴 것부터 지워야 다른 이름의 짧은 조각이 괄호만 떼어 가지 않는다.
+        let scraps = names.flatMap { name in (1..<name.count).flatMap { [String(name.prefix($0)), String(name.suffix($0))] } }
+        for scrap in scraps.sorted(by: { $0.count > $1.count }) { own = own.replacingOccurrences(of: scrap, with: "") }
+        return names.enumerated().reduce(own) { $0.replacingOccurrences(of: hole($1.offset), with: $1.element) }
     }
 
     override func enabledChanged() { input.isEnabled = isEnabled }
@@ -332,6 +349,13 @@ public final class TextBox: FieldBox, NSTextFieldDelegate {
         }
     }
 
-    public func controlTextDidChange(_ notification: Notification) { change(input.stringValue) }
+    public func controlTextDidChange(_ notification: Notification) {
+        // 조합 중인 글자를 건드리면 입력기가 자리를 잃는다.
+        if !pieces.isEmpty, (input.currentEditor() as? NSTextView)?.hasMarkedText() != true {
+            let mended = Self.mended(input.stringValue, pieces.map(\.name))
+            if mended != input.stringValue { input.stringValue = mended }
+        }
+        change(text)
+    }
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool { onKey?(selector) ?? false }
 }

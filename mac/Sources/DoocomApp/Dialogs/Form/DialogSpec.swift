@@ -120,6 +120,15 @@ struct Field {
     /// 값이 섞인 수 칸에서 화살표가 시작할 값. 없으면 0이거나 0에 가장 가까운 끝이다.
     var usual: Double?
 
+    /// 글에 섞인 부호와 화면에 보일 이름
+    var pieces: [(code: String, name: String)] = []
+
+    func showing(_ pieces: [(code: String, name: String)]) -> Field {
+        var own = self
+        own.pieces = pieces
+        return own
+    }
+
     /// 이 값들에서 0.05 안으로 벗어난 것은 그 값으로 보인다. 손대지 않으면 문서의 값은 그대로다.
     var nominal: [Double] = []
 

@@ -5,7 +5,7 @@ extension CommandTable {
     static let format: [Command] = shapes + character + colors + paragraph + lists + quickStyles
 
     private static let shapes: [Command] = [
-        Command("char.shape", "글자 모양…", "Character Format", ["글꼴", "폰트", "서체"], icon: .symbol("textformat"), .at(.format, 0), .dialog(.charShape, engine: [.charFormat]), keys: [.hancom("⌥L")]),
+        Command("char.shape", "글자 모양…", "Character Format", ["글꼴", "폰트", "서체", "글자 크기", "폰트 크기", "형광펜", "음영", "하이라이트"], icon: .symbol("textformat"), .at(.format, 0), .dialog(.charShape, engine: [.charFormat]), keys: [.hancom("⌥L")]),
         Command("para.shape", "문단 모양…", "Paragraph Format", ["들여쓰기", "여백", "정렬"], icon: .symbol("paragraphsign"), .at(.format, 0), .dialog(.paraShape, engine: [.paraFormat]), keys: [.hancom("⌥T")]),
         Command("style.dialog", "스타일…", "Styles", ["모양 이름", "서식 스타일"], icon: .styles, .at(.format, 0), .dialog(.styles, engine: [.styleApply, .styleCreate, .styleEdit, .styleDelete]), keys: [.hancom("F6")]),
         Command("para.numbering", "글머리표 및 문단 번호…", "Bullets and Numbering", ["번호 매기기", "문단 번호 모양", "개요 번호 모양"], icon: .symbol("list.bullet.rectangle"), .at(.format, 0), .dialog(.numbering, engine: [.listBullet, .listNumber, .listOutline, .listRemove]), keys: [.hancom("⌃K N"), .hancom("⌃K O")]),
