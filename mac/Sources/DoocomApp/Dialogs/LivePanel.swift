@@ -32,12 +32,17 @@ final class LivePanel: NSPanel {
 
     // 키 창이라 이 둘을 먼저 받는다. AppKit에 맡기면 판의 빈 기록과 없는 닫기 단추 때문에 메뉴가 꺼진다.
     @objc func undo(_ sender: Any?) { page?.undo(sender) }
+    @objc func redo(_ sender: Any?) { page?.redo(sender) }
+
+    /// 칸에서 글을 치는 동안의 되돌리기는 그 글의 것이다. 문서 창과 같은 편집기를 쓴다.
+    private lazy var ownEditor = FieldEditor.make()
+    override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? { object is NSSecureTextField ? super.fieldEditor(createFlag, for: object) : ownEditor }
 
     override func performClose(_ sender: Any?) { if let onClose { onClose() } else { document?.performClose(sender) } }
 
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
-        case #selector(undo(_:)): page?.validateMenuItem(menuItem) ?? false
+        case #selector(undo(_:)), #selector(redo(_:)): page?.validateMenuItem(menuItem) ?? false
         case #selector(performClose(_:)): document != nil
         default: super.validateMenuItem(menuItem)
         }

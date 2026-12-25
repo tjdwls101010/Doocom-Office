@@ -19,6 +19,8 @@ protocol SidebarSource: AnyObject {
     func replaceAll(_ replacement: Replacement) throws -> String?
     func replaceOne(_ replacement: Replacement) throws -> String?
     func openReplaceDialog()
+    /// 문서를 고치거나 되돌리면 달라지는 수
+    var version: String { get }
     /// 지금 고른 것의 두 끝
     var selected: (from: String, to: String)? { get }
     func go(toPage page: Int)

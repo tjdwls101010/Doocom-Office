@@ -24,6 +24,7 @@ final class FindPane: NSView {
     }
     /// 바꾼 뒤에 한 말. 찾을 말이나 바꿀 말을 고치면 지운다.
     private var told: String? { didSet { showTold() } }
+    private var toldAt = ""
     private let outcome = Label("", Typeface.label, Palette.secondaryText, wraps: true)
     private(set) lazy var replacementBox = TextBox("바꿀 말", placeholder: "바꿀 말(비우면 지우기)") { [weak self] _ in
         self?.told = nil
@@ -89,6 +90,8 @@ final class FindPane: NSView {
             head.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.medium), list.topAnchor.constraint(equalTo: head.bottomAnchor, constant: Space.tiny),
             list.leadingAnchor.constraint(equalTo: leadingAnchor), list.trailingAnchor.constraint(equalTo: trailingAnchor), list.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        // `init` 안에서는 `didSet`이 돌지 않는다.
+        (replacing.isHidden, outcome.isHidden) = (true, true)
     }
 
     @available(*, unavailable)
@@ -129,6 +132,8 @@ final class FindPane: NSView {
     /// 문서가 바뀌면 찾은 곳의 주소가 어긋나므로 그때도 다시 찾는다.
     func search() {
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(searchTyped), object: nil)
+        // 바꾼 것을 되돌리거나 더 고쳤으면 앞의 결과는 지금 문서의 말이 아니다.
+        if told != nil, source?.version != toldAt { told = nil }
         let before = matches
         var problem: String?
         took = ContinuousClock().measure {
@@ -192,6 +197,7 @@ final class FindPane: NSView {
             NSSound.beep()
             told = error.localizedDescription
         }
+        toldAt = source.version
         search()
     }
 

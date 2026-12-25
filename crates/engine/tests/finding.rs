@@ -204,7 +204,8 @@ fn 여러_곳을_바꾼_뒤의_커서는_마지막으로_나온_것에_있다() 
             json!({ "find": { "text": "상자" }, "replace": "길어진 글" }),
         )
         .unwrap();
-    assert_eq!(outcome.caret.to_string(), "s1/p5/o2/p1@0");
+    // 바꾼 글의 뒤다. "길어진 글"은 다섯 자다.
+    assert_eq!(outcome.caret.to_string(), "s1/p5/o2/p1@5");
     assert!(outcome.caret.resolve(session.document()).is_ok());
 }
 
@@ -405,4 +406,53 @@ fn 모두_몇_곳이고_지금_고른_것이_몇_번째인지_센다() {
     let own = session.matches(&query(json!({ "text": "가" })), 1).unwrap();
     assert_eq!(own.found, every[..1]);
     assert_eq!(own.here, Some(own.total - 1));
+}
+
+#[test]
+fn 바꾼_글이_찾는_말을_품어도_다음은_그_뒤의_것이다() {
+    let mut session = Session::from_bytes(&hwpx(&[("<hp:t>문서와 문서와 문서</hp:t>", &[])]), fonts()).unwrap();
+    let wanted = || query(json!({ "text": "문서" }));
+    for expected in [
+        "문서들와 문서와 문서",
+        "문서들와 문서들와 문서",
+        "문서들와 문서들와 문서들",
+    ] {
+        assert!(session.find_next(&wanted(), false).unwrap());
+        let own = session.selection().unwrap();
+        let at = |own| doocom_engine::Address::at(session.document(), own).to_string();
+        let (from, to) = (at(&own.start), at(&own.end));
+        let params = json!({ "find": { "text": "문서" }, "replace": "문서들", "from": from, "to": to });
+        run(&mut session, "text.replace", params);
+        assert_eq!(every(&session)[0], expected);
+    }
+}
+
+#[test]
+fn 고른_칸들_안에서만_바꾼다() {
+    let mut session = workshop();
+    // 표: 이름(합침)·비고 / 성진·서울 / (빈칸)·부산·없음
+    for (at, text) in [("r1c1", "가 "), ("r2c1", "가 "), ("r2c2", "가 "), ("r3c2", "가 ")] {
+        run(
+            &mut session,
+            "text.insert",
+            json!({ "at": format!("s1/p4/t1/{at}/p1@0"), "text": text }),
+        );
+    }
+    let own = json!({ "find": { "text": "가 " }, "replace": "나", "table": "s1/p4/t1", "cells": "r2c1:r3c2" });
+    let said = session.run("text.replace", own).unwrap().said;
+    assert_eq!(said, ["3곳을 바꿨다"]);
+    let texts = every(&session).join("|");
+    assert!(
+        texts.contains("가 이름") && texts.contains("나성진") && texts.contains("나서울") && texts.contains("나부산"),
+        "{texts}"
+    );
+    assert!(texts.contains("가나다라마"), "표 밖은 그대로다");
+    for bad in [
+        json!({ "cells": "r1c1:r1c1" }),
+        json!({ "table": "s1/p4/t1", "from": "s1/p1", "to": "s1/p1" }),
+    ] {
+        let mut own = json!({ "find": { "text": "가" }, "replace": "나" });
+        own.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        assert!(session.run("text.replace", own).is_err());
+    }
 }

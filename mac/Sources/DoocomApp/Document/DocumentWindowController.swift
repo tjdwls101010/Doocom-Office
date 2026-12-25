@@ -166,8 +166,9 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// 단추·메뉴·단축키·⌘K가 모두 이 길로 온다.
     func perform(_ id: CommandID) {
         forgetStroke()
-        NumberField.commitTyping(in: window)
         let command = CommandTable[id]
+        // 치던 글을 되돌리는 것은 그 칸의 일이다.
+        if !command.needs.contains(.undo), !command.needs.contains(.redo), NumberField.commitTyping(in: window) { state = readState() }
         if let trying {
             switch command.whileTrying {
             case .goes: break
@@ -361,6 +362,7 @@ extension DocumentWindowController: SidebarSource {
     var canReplace: Bool { CommandTable["edit.replace"].unavailable(in: state) == nil }
     func replaceAll(_ replacement: Replacement) throws -> String? { try replacement.all(in: self) }
     func replaceOne(_ replacement: Replacement) throws -> String? { try replacement.one(in: self) }
+    var version: String { "\(session.recorded) \(session.state?.canRedo ?? false)" }
     func openReplaceDialog() { perform("edit.replace.shape") }
 
     func findNext(_ query: FindQuery, backward: Bool) throws -> Bool {
