@@ -147,7 +147,7 @@ struct FieldPart { rev, fields, next }
 struct FieldRef
 struct Formats { char, char_mixed, para, para_mixed, style, style_mixed, list, list_mixed }
 struct Found { from, to, text, page, before, after }
-struct Geometry { tables, objects }
+struct Geometry { tables, objects, text }
 struct Heading { at, level, label, text, page }
 struct LocatedReport { preserved, rewritten, relined, removed, lost }
 struct MergedCell { op, given, used }

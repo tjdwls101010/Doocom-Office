@@ -292,6 +292,18 @@ fn 표의_선이_놓인_자리를_주고_그_선을_끌어_옮긴다() {
     let lines: Vec<(u16, f64)> = table.columns.iter().map(|(border, x)| (*border, x - left)).collect();
     assert_eq!(lines, [(0, 0.0), (1, 30.0), (2, 50.0), (3, 90.0)]);
     assert_eq!(table.rows.len(), 4);
+    // "이름"은 두 칸을 합친 첫 칸의 글이라 안 여백 1pt 뒤에서 시작하고, 첫 줄과 둘째 줄의 경계를 넘지 않는다.
+    let page = all.iter().find(|own| !own.tables.is_empty()).unwrap();
+    let name = page.text[0];
+    assert_eq!(name.x - left, 1.0);
+    assert!(name.width > 10.0 && name.width < 50.0, "{name:?}");
+    assert!(
+        name.y >= table.rows[0].1 && name.y + name.height <= table.rows[1].1,
+        "{name:?} {:?}",
+        table.rows
+    );
+    // 빈 칸에도 줄은 있다. 칸의 줄 일곱에 캡션, 그 쪽에 놓인 글상자와 각주의 줄이 더해진다.
+    assert!(page.text.iter().any(|own| own.width == 0.0) && page.text.len() >= 8);
     let picture = all
         .iter()
         .flat_map(|own| &own.objects)

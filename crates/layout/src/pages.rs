@@ -744,6 +744,24 @@ impl Page {
         with_text.min_by(|a, b| far(*a).total_cmp(&far(*b)).then(b.cmp(a)))
     }
 
+    /// 표의 칸, 글상자, 각주에 놓인 줄마다 글이 덮는 네모. 글이 없는 줄은 너비가 0이다. 세로로 쓴 글은 줄이 서 있지 않아 뺀다.
+    pub fn inner_text(&self) -> Vec<Frame> {
+        let lines = self.lines.iter();
+        let lines = lines.filter(|line| !line.path.is_body() && self.vertical(line.frame).is_none());
+        lines
+            .filter_map(|line| {
+                let edges = self.edges(line);
+                let (left, right) = (*edges.first()?, *edges.last()?);
+                Some(Frame {
+                    left: HwpUnit(left.round() as i32),
+                    top: HwpUnit(self.top_of(line).round() as i32),
+                    width: HwpUnit((right - left).round() as i32),
+                    height: line.line.height,
+                })
+            })
+            .collect()
+    }
+
     /// 줄 안의 글자 사이마다의 x. 글자 수보다 하나 많다. 한 줄의 여러 자리를 볼 때는 자리마다 `Pages::caret`을 묻지 않고 이것을 한 번 부른다.
     pub fn edges(&self, line: &PageLine) -> Vec<f64> {
         self.boundaries(line, None)

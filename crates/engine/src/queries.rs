@@ -105,6 +105,16 @@ pub struct StyleEntry {
 pub struct Geometry {
     pub tables: Vec<TableLines>,
     pub objects: Vec<ObjectPlace>,
+    /// 표가 있는 쪽이면, 칸과 글상자와 각주 안의 줄마다 글이 덮는 네모. 누른 곳이 글인지 표의 선인지 가르는 데 쓴다.
+    pub text: Vec<TextPlace>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct TextPlace {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -989,11 +999,11 @@ impl Session {
         let document = self.document();
         let mut out = Geometry::default();
         let Some(page) = pages.iter().nth(page) else { return out };
+        let points = |length: HwpUnit| f64::from(length.0) / 100.0;
         for own in page.objects() {
             let Some(address) = ObjectAddress::of(document, &own.owner) else {
                 continue;
             };
-            let points = |length: HwpUnit| f64::from(length.0) / 100.0;
             if let Some(table) = own.control.table.as_deref() {
                 let (mut columns, mut rows) = (BTreeMap::new(), BTreeMap::new());
                 for (cell, area) in &own.cells {
@@ -1023,6 +1033,15 @@ impl Session {
                 width: points(own.area.width),
                 height: points(own.area.height),
             });
+        }
+        if !out.tables.is_empty() {
+            let text = page.inner_text().into_iter().map(|own| TextPlace {
+                x: points(own.left),
+                y: points(own.top),
+                width: points(own.width),
+                height: points(own.height),
+            });
+            out.text = text.collect();
         }
         out
     }

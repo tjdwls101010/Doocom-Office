@@ -44,6 +44,138 @@ struct EditingTests {
 
     // MARK: 표
 
+    // MARK: 누른 자리의 뜻
+
+    /// 끌지 않고 누르기만 한다.
+    private func click(_ point: CGPoint, page: Int = 0, _ modifiers: NSEvent.ModifierFlags = []) throws {
+        view.mouseDown(with: try mouse(.leftMouseDown, point, page: page, modifiers))
+        view.mouseUp(with: try mouse(.leftMouseUp, point, page: page, modifiers))
+        bench.window.refreshNow()
+    }
+
+    private var texts: [String] { session.paragraphs.map(\.text) }
+
+    @Test("칸의 글을 어디로 눌러도 커서가 서고, 옆으로 끌면 글이 골라지며 표는 그대로다", arguments: [1.0, 1.25, 2.0])
+    func pressingCellText(zoom: Double) throws {
+        view.setZoom(zoom)
+        let before = try table()
+        let text = try #require(session.areas(from: "\(Report.table)/r1c1/p1@0", to: "\(Report.table)/r1c1/p1@2").first).rect
+        for step in 0...40 {
+            // 글의 위 끝에서 아래 끝까지 훑는다.
+            let y = text.minY + text.height * CGFloat(step) / 40
+            try bench.pick(.caret("s1/p3@0"))
+            try click(CGPoint(x: text.midX, y: y))
+            #expect(session.place?.to.hasPrefix("\(Report.table)/r1c1/p1@") == true, "\(step): \(session.place?.to ?? "")")
+            try drag(CGPoint(x: text.minX + 1, y: y), CGPoint(x: text.maxX + 1, y: y + 1))
+            #expect(session.context?.selected.kind == .text, "\(step)")
+        }
+        #expect(try table() == before)
+    }
+
+    @Test("경계를 누르기만 하면 커서가 서고, 끌면 경계가 옮겨 간다. 손이 떨린 것은 끈 것이 아니다")
+    func pressingBorder() throws {
+        let own = try table()
+        let border = CGPoint(x: own.columns[1].at, y: (own.rows[1].at + own.rows[2].at) / 2)
+        try click(border)
+        #expect(session.place?.to.hasPrefix(Report.table + "/r2c") == true, "\(session.place?.to ?? "")")
+        try drag(border, CGPoint(x: border.x + 2, y: border.y))
+        #expect(try table() == own && session.state?.canUndo == true)
+        try drag(border, CGPoint(x: border.x + 20, y: border.y))
+        let after = try table()
+        #expect(abs(after.columns[1].at - own.columns[1].at - 20) < 0.1)
+    }
+
+    @Test("끌기는 화면에서 3포인트를 넘어야 시작한다", arguments: [(0.5, 4.0, false), (0.5, 8.0, true), (2.0, 1.0, false), (2.0, 2.0, true)])
+    func threshold(zoom: Double, distance: Double, moves: Bool) throws {
+        view.setZoom(zoom)
+        let (page, rect) = try object(Report.box)
+        let middle = CGPoint(x: rect.midX, y: rect.midY)
+        try click(middle, page: page)
+        try drag(middle, CGPoint(x: middle.x + distance, y: middle.y), page: page)
+        let after = try object(Report.box).rect
+        #expect((after.minX != rect.minX) == moves)
+    }
+
+    @Test("끄는 중에 Esc를 누르면 끌기만 버린다. 놓을 때까지 더 끌어도 글이 골라지지 않는다")
+    func escapeWhileDragging() throws {
+        let (page, rect) = try object(Report.box)
+        let (middle, far) = (CGPoint(x: rect.midX, y: rect.midY), CGPoint(x: rect.midX + 60, y: rect.midY + 30))
+        try click(middle, page: page)
+        let recorded = session.recorded
+        view.mouseDown(with: try mouse(.leftMouseDown, middle, page: page))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, far, page: page))
+        #expect(view.handles.preview != rect)
+        try press(0x35, "\u{1b}")
+        #expect(!view.handles.isDragging && session.context?.isObjectPicked == true, "개체는 고른 채다")
+        view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: far.x + 20, y: far.y), page: page))
+        view.mouseUp(with: try mouse(.leftMouseUp, far, page: page))
+        #expect(session.recorded == recorded && session.context?.isObjectPicked == true)
+        #expect(try object(Report.box).rect == rect)
+        // 다음 끌기는 다시 된다.
+        try drag(middle, CGPoint(x: middle.x + 20, y: middle.y), page: page)
+        #expect(session.recorded != recorded)
+    }
+
+    @Test("⇧누르기는 경계와 개체 위에서도 선택을 늘리고, 고른 개체의 손잡이에서는 비율을 푼다")
+    func shiftPress() throws {
+        let own = try table()
+        try bench.pick(.caret("\(Report.table)/r2c1/p1@0"))
+        try click(CGPoint(x: own.columns[2].at - 1, y: (own.rows[1].at + own.rows[2].at) / 2), .shift)
+        #expect(session.context?.selected.cells == "r2c1:r2c2")
+        #expect(try table() == own)
+        let (page, box) = try object(Report.box)
+        try bench.pick(.caret("s1/p8@0"))
+        try click(CGPoint(x: box.midX, y: box.midY), page: page, .shift)
+        #expect(session.context?.isObjectPicked == false && session.place?.from == "s1/p8@0" && session.hasSelection)
+        // 고른 개체의 모서리
+        try bench.pick(.object(Report.box))
+        let corner = CGPoint(x: box.maxX, y: box.maxY)
+        try drag(corner, CGPoint(x: corner.x + 30, y: corner.y), page: page, .shift)
+        let after = try object(Report.box).rect
+        #expect(abs(after.width - box.width - 30) < 0.1 && abs(after.height - box.height) < 0.1)
+    }
+
+    @Test("떠 있는 개체는 끌어도, 화살표로 옮겨도, 키워도 종이를 벗어나지 않는다")
+    func staysOnPaper() throws {
+        let paper = CGRect(origin: .zero, size: session.pageSize(0)).insetBy(dx: -0.05, dy: -0.05)
+        for target in [CGPoint(x: 300, y: 2000), CGPoint(x: -400, y: -300), CGPoint(x: 3000, y: 300)] {
+            let (page, rect) = try object(Report.box)
+            try click(CGPoint(x: rect.midX, y: rect.midY), page: page)
+            try drag(CGPoint(x: rect.midX, y: rect.midY), target, page: page)
+            let after = try object(Report.box)
+            // 본문의 아래 끝을 넘으면 조판이 다음 쪽으로 넘기기도 한다. 어느 쪽이든 종이 안에 다 보여야 한다.
+            #expect(paper.contains(after.rect), "\(target): \(after)")
+            #expect(abs(after.rect.width - rect.width) < 0.01)
+        }
+        // 오른쪽 끝에 붙어 있다. 더 밀면 움직이지 않고 까닭을 말한다.
+        try bench.pick(.object(Report.box))
+        let (page, held) = try object(Report.box)
+        #expect(abs(held.maxX - session.pageSize(0).width) < 0.1)
+        for _ in 0..<3 { try press(0x7C, "\u{F703}") }
+        #expect(try object(Report.box).rect == held)
+        #expect(bench.window.workspace.status.message?.text.contains("종이") == true)
+        // 막힌 쪽으로 더 끌어도 누르기만 한 것이 되지 않는다.
+        try drag(CGPoint(x: held.midX, y: held.midY), CGPoint(x: held.midX + 200, y: held.midY), page: page)
+        #expect(session.context?.isObjectPicked == true)
+        // 손잡이를 끌어도 종이까지다.
+        let corner = CGPoint(x: held.minX, y: held.maxY)
+        try drag(corner, CGPoint(x: -500, y: held.maxY + 100), page: page, .shift)
+        let grown = try object(Report.box).rect
+        #expect(paper.contains(grown) && grown.minX < 0.1 && abs(grown.height - held.height - 100) < 0.1, "\(grown)")
+    }
+
+    @Test("원래 종이에 걸쳐 있던 개체는 걸친 채로 옮겨진다")
+    func keepsOverhang() throws {
+        try session.run([EngineOperation("object.format", ["object": .string(Report.box), "set": ["horizontal": ["align": "start", "from": "paper", "offset": "-20pt"], "vertical": ["align": "start", "from": "paper", "offset": "100pt"], "wrap": "in_front_of_text"]])])
+        view.refresh(contentChanged: true)
+        let (page, rect) = try object(Report.box)
+        #expect(abs(rect.minX + 20) < 0.1)
+        try bench.pick(.object(Report.box))
+        try drag(CGPoint(x: rect.midX, y: rect.midY), CGPoint(x: rect.midX, y: rect.midY + 30), page: page)
+        let after = try object(Report.box).rect
+        #expect(abs(after.minX - rect.minX) < 0.1 && abs(after.minY - rect.minY - 30) < 0.1, "\(after)")
+    }
+
     // MARK: 고른 개체와 칸에 글쇠를 칠 때
 
     @Test("고른 그림에 글과 스페이스와 Return을 쳐도 그림이 남고 까닭을 말한다")
@@ -386,7 +518,7 @@ struct EditingTests {
         own.window.refreshNow()
         let corner = own.page.viewRect(PagePlace(page: 0, rect: CGRect(x: equation.rect.maxX, y: equation.rect.maxY, width: 0, height: 0))).origin
         #expect(own.page.handles.knobs(equation, in: own.page).isEmpty)
-        #expect(own.page.handles.cursor(at: corner, in: own.page) != .crosshair)
+        #expect(Press.at(corner, in: own.page).press.cursor != .crosshair)
         #expect(own.session.context?.isObjectPicked == true, "고르는 것은 된다")
     }
 
@@ -398,8 +530,8 @@ struct EditingTests {
         let own = try #require(session.geometry(ofPage: try object(Report.box).page)?.objects.first { $0.object == Report.box })
         #expect(view.handles.knobs(own, in: view).count == count)
         let middle = view.viewRect(PagePlace(page: try object(Report.box).page, rect: own.rect))
-        #expect(view.handles.cursor(at: CGPoint(x: middle.midX, y: middle.midY), in: view) == .openHand)
-        #expect(view.handles.cursor(at: CGPoint(x: middle.maxX + 2, y: middle.maxY + 2), in: view) == .crosshair)
+        #expect(Press.at(CGPoint(x: middle.midX, y: middle.midY), in: view).press.cursor == .openHand)
+        #expect(Press.at(CGPoint(x: middle.maxX + 2, y: middle.maxY + 2), in: view).press.cursor == .crosshair)
     }
 
     /// 배포용 문서는 엔진이 고치기를 거절한다. 할 수 없는 일은 시작부터 되는 것처럼 보이지 않아야 한다.
@@ -410,7 +542,7 @@ struct EditingTests {
         let own = try table()
         let y = (own.rows[1].at + own.rows[2].at) / 2
         let border = view.viewRect(PagePlace(page: 0, rect: CGRect(x: own.columns[1].at, y: y, width: 0, height: 0))).origin
-        #expect(view.handles.cursor(at: border, in: view) == nil)
+        #expect(Press.at(border, in: view).press == .content)
         try drag(CGPoint(x: own.columns[1].at, y: y), CGPoint(x: own.columns[1].at + 28, y: y))
         #expect(try table() == own)
         // 개체는 골라지지만 손잡이가 없고, 화살표는 커서를 옮긴다.

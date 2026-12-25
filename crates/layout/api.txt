@@ -9,6 +9,7 @@ fn Page::edges
 fn Page::extent
 fn Page::frames
 fn Page::glyphs
+fn Page::inner_text
 fn Page::is_filled_at
 fn Page::lines
 fn Page::objects

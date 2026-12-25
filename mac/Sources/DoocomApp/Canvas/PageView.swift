@@ -47,6 +47,8 @@ public final class PageView: NSView {
     let handles = CanvasHandles()
     /// 끌기 시작한 칸
     private var cellAnchor: (table: String, row: Int, column: Int)?
+    /// 끌던 것을 Esc로 버렸다. 놓을 때까지 남은 움직임은 새 끌기가 아니다.
+    private var ignoresDrag = false
     /// 두 번이나 세 번 누른 채 끌고 있으면, 누른 횟수와 처음 고른 낱말이나 문단
     private var dragUnit: (clicks: Int, from: String, to: String)?
     let spelling = SpellingMarks()
@@ -288,7 +290,7 @@ public final class PageView: NSView {
         window?.makeFirstResponder(self)
         finishComposing()
         delegate?.pageViewStopsKeys(self)
-        isExtending = false
+        (isExtending, ignoresDrag) = (false, false)
         if event.clickCount == 1 { beforeClick = session.place }
         let point = convert(event.locationInWindow, from: nil)
         let target = pagePoint(point)
@@ -298,15 +300,22 @@ public final class PageView: NSView {
             (cellAnchor, dragUnit) = (nil, nil)
             return refresh(scrollToCaret: false)
         }
-        if handles.begin(at: point, in: self) { return }
-        if session.selectObject(onPage: target.page, at: target.point) {
-            refresh(scrollToCaret: false)
-            // 고른 채로 바로 끌면 옮긴다.
-            handles.selected = session.context?.object?.object
-            _ = handles.begin(at: point, in: self)
-            return
-        }
-        session.move(toPage: target.page, point: target.point, extending: event.modifierFlags.contains(.shift))
+        let (press, page, rect) = Press.at(point, extending: event.modifierFlags.contains(.shift), in: self)
+        if handles.begin(press, page: page, rect: rect, at: point, in: self) { return }
+        click(event)
+        // 고른 채로 바로 끌면 옮긴다.
+        guard session.context?.isObjectPicked == true else { return }
+        handles.selected = session.context?.object?.object
+        let (picked, onPage, area) = Press.at(point, in: self)
+        _ = handles.begin(picked, page: onPage, rect: area, at: point, in: self)
+    }
+
+    /// 개체를 고르거나 커서를 둔다. ⇧와 함께면 앞의 선택을 늘린다.
+    private func click(_ event: NSEvent) {
+        let target = pagePoint(convert(event.locationInWindow, from: nil))
+        let extending = event.modifierFlags.contains(.shift)
+        if !extending, session.selectObject(onPage: target.page, at: target.point) { return refresh(scrollToCaret: false) }
+        session.move(toPage: target.page, point: target.point, extending: extending)
         // 두 번 누르면 낱말을, 세 번 누르면 문단을 고른다.
         cellAnchor = cell(at: target.page, target.point)
         selectUnit(event.clickCount, at: target.point)
@@ -325,6 +334,7 @@ public final class PageView: NSView {
     private func selectUnit(_ clicks: Int, at point: CGPoint) { if clicks == 2 { selectWord(at: point) } else if clicks > 2 { selectParagraph() } }
 
     public override func mouseDragged(with event: NSEvent) {
+        if ignoresDrag { return }
         let point = convert(event.locationInWindow, from: nil)
         if handles.isDragging { return handles.drag(to: point, isProportional: !event.modifierFlags.contains(.shift), in: self) }
         let target = pagePoint(point)
@@ -340,12 +350,27 @@ public final class PageView: NSView {
 
     public override func mouseUp(with event: NSEvent) {
         stopHolding()
-        let (still, isDraggingObject) = (handles.isStill, handles.isDragging)
+        ignoresDrag = false
         // 표의 경계는 커서가 어디 있든 끌 수 있다. 명령이 끝나고 커서를 보이러 가면 끌던 표가 사라진다.
         let shown = visibleRect.origin
-        defer { if isDraggingObject { scroll(shown) } }
-        do { if let call = try handles.end(in: self) { delegate?.pageView(self, run: call) } } catch { delegate?.pageView(self, refused: error.localizedDescription) }
-        if still { enterTextBox(at: convert(event.locationInWindow, from: nil)) }
+        do {
+            switch try handles.end(in: self) {
+            case .dragged(let call?):
+                delegate?.pageView(self, run: call)
+                scroll(shown)
+            case .pressed(.move): enterTextBox(at: convert(event.locationInWindow, from: nil))
+            case .pressed(.border): click(event)
+            case .pressed, .dragged, nil: break
+            }
+        } catch { delegate?.pageView(self, refused: error.localizedDescription) }
+    }
+
+    /// 끄는 중이면 끌기만 버리고 참을 준다.
+    func cancelDrag() -> Bool {
+        guard handles.isDragging else { return false }
+        handles.cancel(in: self)
+        ignoresDrag = true
+        return true
     }
 
     /// 이미 고른 글상자의 안쪽을 끌지 않고 누르기만 했으면 그 글을 고치려는 것이다. 테두리를 누르면 고른 채로 둔다.
@@ -359,7 +384,7 @@ public final class PageView: NSView {
     public override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         guard pageFrames.contains(where: { $0.contains(point) }) else { return NSCursor.arrow.set() }
-        (handles.cursor(at: point, in: self) ?? .iBeam).set()
+        Press.at(point, extending: event.modifierFlags.contains(.shift), in: self).press.cursor.set()
     }
 
     public override func updateTrackingAreas() {

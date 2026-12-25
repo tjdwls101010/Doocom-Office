@@ -170,8 +170,16 @@ public struct PageGeometry: Decodable, Equatable, Sendable {
         public var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
     }
 
+    /// 칸과 글상자와 각주 안의 줄에서 글이 덮는 네모. 글이 없는 줄은 너비가 0이다.
+    public struct Text: Decodable, Equatable, Sendable {
+        public let x, y, width, height: Double
+        public var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+    }
+
     public var tables: [Table] = []
     public var objects: [Object] = []
+    /// 표가 있는 쪽에만 있다.
+    public var text: [Text] = []
 
     public init() {}
 }

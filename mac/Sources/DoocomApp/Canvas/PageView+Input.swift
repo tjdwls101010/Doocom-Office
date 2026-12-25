@@ -6,6 +6,7 @@ import DoocomKit
 /// 입력기에게는 커서가 있는 문단 하나를 문서 전체인 것처럼 보여 준다. 범위는 모두 그 문단 안의 UTF-16 자리다.
 extension PageView: @preconcurrency NSTextInputClient {
     public override func keyDown(with event: NSEvent) {
+        if event.keyCode == KeyStroke.escape.code, cancelDrag() { return }
         if delegate?.pageView(self, handles: event) == true { return }
         NSCursor.setHiddenUntilMouseMoves(true)
         if moveToLineEdge(event) { return }
@@ -231,12 +232,24 @@ extension PageView: @preconcurrency NSTextInputClient {
         case .down: delta = CGSize(width: 0, height: step)
         default: return false
         }
-        guard let call = resizing ? ObjectMove.resize(session, by: delta) : ObjectMove.move(session, by: delta) else {
+        guard let (page, from) = pickedPlace() else { return false }
+        let paper = session.pageSize(page)
+        let to = resizing ? ObjectMove.fitted(CGRect(origin: from.origin, size: CGSize(width: max(0, from.width + delta.width), height: max(0, from.height + delta.height))), from: from, on: paper, keepsRatio: false) : ObjectMove.held(from.offsetBy(dx: delta.width, dy: delta.height), from: from, on: paper)
+        guard let call = resizing ? ObjectMove.resize(session, by: delta) : ObjectMove.move(session, from: from, to: to) else {
             delegate?.pageView(self, refused: resizing ? ObjectMove.fixed : ObjectMove.anchored)
             return true
         }
-        delegate?.pageView(self, run: call)
+        if to == from { delegate?.pageView(self, refused: ObjectMove.atEdge) } else { delegate?.pageView(self, run: call) }
         return true
+    }
+
+    /// 고른 개체가 놓인 쪽과 네모. 거의 언제나 커서가 있는 쪽이나 보이는 쪽이다.
+    private func pickedPlace() -> (page: Int, rect: CGRect)? {
+        guard let object = session.context?.object?.object else { return nil }
+        for page in [session.caret.page] + visiblePages + Array(0..<session.pageCount) {
+            if let own = handles.geometry(page, self).objects.first(where: { $0.object == object }) { return (page, own.rect) }
+        }
+        return nil
     }
 
     /// 표에서 다음 칸으로 간다. 마지막 칸이면 줄을 하나 늘린다. 표의 칸 안이 아니면 거짓이다.
