@@ -586,3 +586,79 @@ fn 떠_있는_개체를_다른_쪽의_자리로_옮긴다() {
     );
     assert!(error.unwrap_err().to_string().contains("9쪽이 없다. 이 문서는 3쪽이다"));
 }
+
+#[test]
+fn 옮긴_개체는_링크를_데려가고_달린_문단의_모양을_바꾸지_않는다() {
+    let mut session = Session::new(doocom_engine::FileFormat::Hwpx, fonts());
+    run(
+        &mut session,
+        "text.insert",
+        json!({ "at": "s1/p1", "text": "하나\n둘\n" }),
+    );
+    run(
+        &mut session,
+        "para.format",
+        json!({ "from": "s1/p1", "to": "s1/p1", "set": { "alignment": "center" } }),
+    );
+    run(&mut session, "page.break", json!({ "at": "s1/p3" }));
+    let own = json!({ "at": "s1/p1", "kind": "rectangle", "width": "20pt", "height": "10pt" });
+    run(&mut session, "shape.insert", own);
+    let at = session.geometry(0).objects[0].object.to_string();
+    let host = at.rsplit_once('/').unwrap().0.to_owned();
+    // 도형 하나만 감싼다.
+    let shape = {
+        let path = &session.document().paragraphs().next().unwrap().1;
+        path.controls().find(|(_, own)| own.object.is_some()).unwrap().0
+    };
+    run(
+        &mut session,
+        "field.hyperlink",
+        json!({ "kind": "web", "from": format!("{host}@{shape}"), "to": format!("{host}@{}", shape + 1), "target": "https://example.com" }),
+    );
+    let object = session.geometry(0).objects[0].object.clone();
+    let shape_of = |session: &Session| session.document().paragraphs().last().unwrap().1.para_shape;
+    let before = shape_of(&session);
+    run(
+        &mut session,
+        "object.move",
+        json!({ "object": object, "page": 2, "x": "40pt", "y": "60pt" }),
+    );
+    assert_eq!(session.geometry(1).objects.len(), 1);
+    assert_eq!(shape_of(&session), before, "빈 문단이 가운데로 옮겨졌다");
+    let links = |own: &std::sync::Arc<doocom_model::paragraph::Paragraph>| {
+        own.controls().filter(|(_, own)| own.field().is_some()).count()
+    };
+    let counts: Vec<_> = session.document().paragraphs().map(|(_, own)| links(own)).collect();
+    assert_eq!(counts, [0, 0, 1]);
+}
+
+#[test]
+fn 옮기면_문서가_짧아지는_큰_표는_놓으려던_쪽의_글을_따라간다() {
+    let mut session = pages();
+    // 한 쪽을 거의 다 차지한다.
+    let height = {
+        let page = session.pages().iter().next().unwrap().body().height;
+        format!("{}pt", f64::from(page.0) / 100.0 - 5.0)
+    };
+    run(
+        &mut session,
+        "shape.insert",
+        json!({ "at": "s1/p1", "kind": "rectangle", "width": "20pt", "height": height, "as_character": false }),
+    );
+    run(
+        &mut session,
+        "object.format",
+        json!({ "object": "s1/p1/o1", "set": { "wrap": "top_and_bottom" } }),
+    );
+    let count = session.statistics().pages;
+    assert!(count > 3, "{count}");
+    run(
+        &mut session,
+        "object.move",
+        json!({ "object": "s1/p1/o1", "page": count, "x": "10pt", "y": "20pt" }),
+    );
+    let last = session.statistics().pages;
+    let shown: Vec<_> = (0..last).map(|page| session.geometry(page).objects.len()).collect();
+    assert_eq!(shown.iter().sum::<usize>(), 1);
+    assert!(shown[0] == 0, "{shown:?}");
+}

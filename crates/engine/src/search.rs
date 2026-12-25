@@ -291,18 +291,23 @@ fn is_whole_word(text: &str, range: Range<usize>) -> bool {
     !joins(text[..range.start].chars().next_back()) && !joins(text[range.end..].chars().next())
 }
 
-/// 문서에서 찾은 모든 것. 문서에 나오는 차례다. `within`을 주면 그 안에 온전히 든 것만이고, 두 끝은 한 목록 안에 있다.
+/// 문서에서 찾은 모든 것. 문서에 나오는 차례다. `within`을 주면 그 가운데 하나에 온전히 든 것만이다. 범위는 문서의 차례로 적고, 저마다 두 끝이 한 목록 안에 있다.
 pub fn every(
     document: &Document,
     query: &Query,
     replace: Option<&str>,
-    within: Option<&Range<Position>>,
+    within: Option<&[Range<Position>]>,
 ) -> Result<Vec<Hit>, CommandError> {
     let mut finder = Finder::new(document, query)?;
     let mut out = vec![];
     for (path, own) in document.every_paragraph() {
         let mut inside = own.text_start()..own.len();
-        if let Some(Range { start, end }) = within {
+        if let Some(within) = within {
+            // 이 문단까지 시작한 마지막 범위만 이 문단에 걸칠 수 있다.
+            let before = within.partition_point(|own| own.start.path <= path);
+            let Some(Range { start, end }) = before.checked_sub(1).map(|own| &within[own]) else {
+                continue;
+            };
             if path == start.path {
                 inside.start = inside.start.max(start.offset);
             }
@@ -314,7 +319,11 @@ pub fn every(
     }
     if let Some(within) = within {
         // 표의 칸은 표가 놓인 글자와 함께 범위에 든다.
-        out.retain(|own| start(own) >= within.start && end(own) <= within.end);
+        out.retain(|own| {
+            let (from, to) = (start(own), end(own));
+            let before = within.partition_point(|own| own.start <= from);
+            before.checked_sub(1).is_some_and(|own| to <= within[own].end)
+        });
     }
     out.sort_by_key(start);
     Ok(out)
