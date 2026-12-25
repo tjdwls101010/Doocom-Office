@@ -74,11 +74,11 @@ final class ControlSet {
             return own
         case .size:
             let sizes: [Double] = [8, 9, 10, 10.5, 11, 12, 13, 14, 15, 16, 18, 20, 24, 28, 32, 40, 54, 72]
-            return number("글자 크기", .point, 1...4096, 1, presets: sizes, width: width ?? 68, .charFormat, "size")
-        case .ratio: return number("장평", .percent, 50...200, 1, label: label("장평"), width: width ?? 90, .charFormat, "ratio")
+            return number("글자 크기", .point, 1...4096, 1, presets: sizes, width: width ?? 68, usual: 10, .charFormat, "size")
+        case .ratio: return number("장평", .percent, 50...200, 1, label: label("장평"), width: width ?? 90, usual: 100, .charFormat, "ratio")
         case .spacing: return number("자간", .percent, -50...50, 1, label: label("자간"), width: width ?? 82, .charFormat, "spacing")
         case .lineSpacing:
-            return number("줄 간격", .percent, 0...500, 10, presets: [100, 130, 150, 160, 180, 200, 250, 300], label: label("줄 간격"), width: width ?? 108, .paraFormat, "line_spacing.percent")
+            return number("줄 간격", .percent, 0...500, 10, presets: [100, 130, 150, 160, 180, 200, 250, 300], label: label("줄 간격"), width: width ?? 108, usual: 160, .paraFormat, "line_spacing.percent")
         case .color:
             let own = ColorField("글자 색", icon: labeled ? .symbol("character") : nil) { [weak self] in self?.char("color", .string($0)) }
             follow { own.show($0.char["color"]?.string); own.isEnabled = $0.engine.editable }
@@ -92,22 +92,37 @@ final class ControlSet {
 
     /// 글자나 문단 모양의 값 하나를 바로 고치는 숫자 칸. 길이 단위면 길이로, 아니면 수로 보낸다.
     func number(
-        _ name: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, _ step: Double, presets: [Double] = [], label: String? = nil, width: CGFloat = 96, _ command: EngineName, _ path: String
+        _ name: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, _ step: Double, presets: [Double] = [], label: String? = nil, width: CGFloat = 96, usual: Double = 0, _ command: EngineName, _ path: String
     ) -> NumberField {
         let isLength = unit == .point || unit == .millimeter
-        let own = NumberField(name, unit: unit, range: range, step: step, presets: presets, label: label, width: width, refusal: .clamps) { [weak self] value in
+        let own = NumberField(name, unit: unit, range: range, step: step, presets: presets, label: label, width: width, usual: usual, refusal: .clamps) { [weak self] value in
             var set: JSONValue = [:]
             set.set(path, isLength ? .length(value, unit) : .number(value))
             self?.host?.run(EngineCall(command, with: ["set": set]))
         }
+        let isPara = command == .paraFormat
+        if let key = Self.adjustable[path] {
+            own.adjust = { [weak self] by in
+                guard let host = self?.host else { return false }
+                let properties = isPara ? host.state.para : host.state.char
+                // "고정 값" 줄 간격처럼 다른 꼴의 값이면 더할 것이 없다.
+                guard properties.hangul(path) != nil || properties.isMixed(path) || properties.isMixed(key) else { return false }
+                host.run(EngineCall(isPara ? .paraAdjust : .charAdjust, with: ["by": [key: isLength ? .length(by, unit) : .number(by)]]))
+                return true
+            }
+        }
+        own.onFinish = { [weak self] in self?.host?.returnToDocument() }
         follow { state in
-            let properties = command == .charFormat ? state.char : state.para
+            let properties = isPara ? state.para : state.char
             own.em = state.em
             own.isEnabled = state.engine.editable
             own.show(isLength ? properties[path]?.length(in: unit) : properties.hangul(path)?.number)
         }
         return own
     }
+
+    /// `char.adjust`와 `para.adjust`가 지금 값에 더할 수 있는 것들. 값은 거기서 부르는 이름이다.
+    private static let adjustable = ["size": "size", "ratio": "ratio", "spacing": "spacing", "margin_left": "margin_left", "margin_right": "margin_right", "indent": "indent", "line_spacing.percent": "line_spacing"]
 
     private func char(_ key: String, _ value: JSONValue) { host?.run(EngineCall(.charFormat, with: ["set": [key: value]])) }
 }

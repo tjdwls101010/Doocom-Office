@@ -8,12 +8,12 @@ extension Dialogs {
         tabs: [
             .init("기본", .charFormat, [
                 .init("글꼴", [
-                    [.length("set.size", "크기", .point, 1...4096), .language],
+                    [.length("set.size", "크기", .point, 1...4096, usual: 10), .language],
                     [.font("set.font", "글꼴", empty: "여러 글꼴", isPerLanguage: true, width: 260)],
                 ]),
                 .init("폭과 자리", [
-                    [.perLanguage("set.ratio", "장평", 50...200), .perLanguage("set.spacing", "자간", -50...50)],
-                    [.perLanguage("set.relative_size", "상대 크기", 10...250), .perLanguage("set.offset", "글자 위치", -100...100)],
+                    [.perLanguage("set.ratio", "장평", 50...200, usual: 100), .perLanguage("set.spacing", "자간", -50...50)],
+                    [.perLanguage("set.relative_size", "상대 크기", 10...250, usual: 100), .perLanguage("set.offset", "글자 위치", -100...100)],
                 ]),
                 .init("속성", [
                     [.check("set.bold", "진하게"), .check("set.italic", "기울임"), .presence("set.underline", "밑줄", on: ["kind": "solid", "place": "below", "color": "#000000"]), .presence("set.strike", "취소선", on: ["kind": "solid", "color": "#000000"])],

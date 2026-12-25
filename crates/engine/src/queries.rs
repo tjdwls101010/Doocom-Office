@@ -16,7 +16,6 @@ use crate::{
         number::NumberShape,
         value::{Color, Length, OrNone},
     },
-    formats::ListFormat,
     heads::Heads,
     picked::Selected,
     registry::CommandError,
@@ -560,74 +559,72 @@ impl Session {
         }))
     }
 
+    /// 수준만 섞였으면 나머지를 답한다. `level`을 적지 않은 명령은 문단마다 지금 수준을 지킨다.
     fn list_properties(&self, command: &str, from: &Address, to: &Address) -> Result<Properties, CommandError> {
-        let own = self.selected_formats();
+        let refused = |reason: &str| Err(CommandError::Refused(reason.into()));
+        let styles = &self.document().styles;
+        let parts = self.looking(|context| context.span(from, to, false))?;
+        let headings: Vec<ParaHeading> = parts
+            .iter()
+            .map(|part| {
+                let own = self.document().paragraph(&part.path);
+                let shape = own.and_then(|own| styles.para_shape(own.para_shape));
+                shape.map(|own| own.heading).unwrap_or_default()
+            })
+            .collect();
         let mut params = json!({ "from": from, "to": to });
-        match (command, &own.list) {
-            ("list.bullet", Some(ListFormat::Bullet { level, character })) => {
-                if character.is_control() || character.is_whitespace() {
-                    return Err(CommandError::Refused(
-                        "보이는 글자 글머리표가 아니라 그대로 부를 수 없다".into(),
-                    ));
+        let (mut levels, mut bullets, mut numberings) = (vec![], vec![], vec![]);
+        for own in &headings {
+            match (command, own) {
+                ("list.bullet", ParaHeading::Bullet { bullet, level }) => {
+                    levels.push(*level);
+                    bullets.push(styles.bullets.get(bullet.0).map_or('\0', |own| own.character));
                 }
-                (params["level"], params["character"]) = (json!(level), json!(character));
-            }
-            ("list.number", Some(ListFormat::Number { level })) => {
-                params["level"] = json!(level);
-                let styles = &self.document().styles;
-                let parts = self.looking(|context| context.span(from, to, false))?;
-                let mut ids = parts.iter().map(|part| {
-                    let paragraph = self.document().paragraph(&part.path)?;
-                    match styles.para_shape(paragraph.para_shape)?.heading {
-                        ParaHeading::Number { numbering, .. } => Some(numbering),
-                        _ => None,
-                    }
-                });
-                let Some(Some(first)) = ids.next() else {
-                    return Err(CommandError::Refused("문단 번호가 있는 문단이 아니다".into()));
-                };
-                if !ids.all(|id| id == Some(first)) {
-                    return Err(CommandError::Refused(
-                        "고른 문단들이 서로 다른 번호 목록이라 하나로 답할 수 없다".into(),
-                    ));
+                ("list.number", ParaHeading::Number { numbering, level }) => {
+                    levels.push(*level);
+                    numberings.push(*numbering);
                 }
-                let Some(numbering) = styles.numberings.get(first.0) else {
-                    return Err(CommandError::Refused("문단 번호 정의를 찾지 못했다".into()));
-                };
-                params["start"] = json!(numbering.levels.first().map_or(1, |own| own.start.max(1)));
-                let levels = numbering.levels.iter().map(|own| {
-                    let number = NumberShape::of(own.head.number_kind).unwrap_or_default();
-                    json!({ "format": own.format, "number": number })
-                });
-                params["levels"] = levels.collect();
-                // `start`나 `levels`만 적으면 새 목록을 시작하므로, 지금 목록을 지킨다는 뜻을 함께 적는다.
-                params["restart"] = json!(false);
+                ("list.outline", ParaHeading::Outline { level }) => levels.push(*level),
+                ("list.bullet", _) => return refused("글머리표가 있는 문단이 아니거나 모양이 섞여 있다"),
+                ("list.number", _) => return refused("문단 번호가 있는 문단이 아닌 것이 섞여 있다"),
+                _ => return refused("개요 문단이 아닌 것이 섞여 있다"),
             }
-            ("list.outline", Some(ListFormat::Outline { level })) => {
-                if self.document().sections[self.caret().path.section()].outline.is_none() {
-                    return Err(CommandError::Refused(
-                        "구역에 개요 번호 정의가 없어 그대로 부르면 개요 정의가 새로 생긴다".into(),
-                    ));
-                }
-                params["level"] = json!(level);
+        }
+        if let Some(&character) = bullets.first() {
+            if bullets.iter().any(|own| *own != character) {
+                return refused("고른 문단들의 글머리표가 서로 달라 하나로 답할 수 없다");
             }
-            ("list.bullet", _) => {
-                return Err(CommandError::Refused(
-                    "글머리표가 있는 문단이 아니거나 모양이 섞여 있다".into(),
-                ));
+            if character.is_control() || character.is_whitespace() {
+                return refused("보이는 글자 글머리표가 아니라 그대로 부를 수 없다");
             }
-            ("list.number", _) => {
-                return Err(CommandError::Refused(
-                    "문단 번호가 있는 문단이 아니거나 수준이 섞여 있다".into(),
-                ));
+            params["character"] = json!(character);
+        }
+        if let Some(&first) = numberings.first() {
+            if numberings.iter().any(|own| *own != first) {
+                return refused("고른 문단들이 서로 다른 번호 목록이라 하나로 답할 수 없다");
             }
-            _ => {
-                return Err(CommandError::Refused("개요 문단이 아니거나 수준이 섞여 있다".into()));
-            }
+            let Some(numbering) = styles.numberings.get(first.0) else {
+                return refused("문단 번호 정의를 찾지 못했다");
+            };
+            params["start"] = json!(numbering.levels.first().map_or(1, |own| own.start.max(1)));
+            let levels = numbering.levels.iter().map(|own| {
+                let number = NumberShape::of(own.head.number_kind).unwrap_or_default();
+                json!({ "format": own.format, "number": number })
+            });
+            params["levels"] = levels.collect();
+            // `start`나 `levels`만 적으면 새 목록을 시작하므로, 지금 목록을 지킨다는 뜻을 함께 적는다.
+            params["restart"] = json!(false);
+        }
+        if command == "list.outline" && self.document().sections[self.caret().path.section()].outline.is_none() {
+            return refused("구역에 개요 번호 정의가 없어 그대로 부르면 개요 정의가 새로 생긴다");
+        }
+        let mixed = levels.windows(2).any(|pair| pair[0] != pair[1]);
+        if let (false, Some(level)) = (mixed, levels.first()) {
+            params["level"] = json!(level + 1);
         }
         Ok(Properties {
             params,
-            mixed: vec![],
+            mixed: if mixed { vec!["level".into()] } else { vec![] },
             details: None,
         })
     }

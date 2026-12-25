@@ -19,7 +19,7 @@ enum FormSource: Hashable {
     }
 }
 
-/// 대화상자가 고치고 있는 값들. 엔진이 준 지금 값에서 시작하고, 사용자가 손댄 것만 명령의 인자가 된다.
+/// 대화상자가 고치고 있는 값들. 엔진이 준 지금 값에서 시작하고, 사용자가 손댄 것이 명령의 인자가 된다.
 @MainActor
 final class FormModel {
     private struct Form {
@@ -96,11 +96,16 @@ final class FormModel {
         watcher()
     }
 
-    /// 이 명령에 보낼 인자: 자리와 손댄 값. 손댄 것이 없으면 `nil`이다.
+    /// 엔진이 준 그대로의 지금 값
+    func given(_ source: FormSource) -> Properties { forms[source]?.given ?? Properties() }
+    /// 손댄 값들의 길
+    func changed(_ source: FormSource) -> Set<String> { forms[source]?.changed ?? [] }
+
+    /// 이 명령에 보낼 인자: 자리와 손댄 값, 그리고 적지 않으면 기본값이 되는 것들의 지금 값. 손댄 것이 없으면 `nil`이다.
     func arguments(_ source: FormSource) -> [String: JSONValue]? {
         guard let form = forms[source], !form.changed.isEmpty else { return nil }
         var out: JSONValue = .object((form.given.params.object ?? [:]).filter { Self.places.contains($0.key) })
-        for path in form.changed.sorted() { form.now[path].map { out.set(path, $0) } }
+        for path in form.changed.union(source.command?.wholes ?? []).sorted() { form.now[path].map { out.set(path, $0) } }
         return out.object
     }
 
@@ -151,8 +156,8 @@ struct FormScope {
 
 extension FormScope {
     /// 대화상자의 수 칸은 모두 이것으로 만든다. 받지 못한 값의 까닭을 대화상자에 보이고, "2글자"를 고른 글자의 크기로 읽는다.
-    func numberField(_ name: String, unit: MeasureUnit, range: ClosedRange<Double>, step: Double = 1, width: CGFloat = 92, change: @escaping @MainActor (Double) -> Void) -> NumberField {
-        let own = NumberField(name, unit: unit, range: range, step: step, width: width, refusal: .tells { [weak model] reason in model?.tell(reason.map { "“\(name)”\($0)" }) }, change: change)
+    func numberField(_ name: String, unit: MeasureUnit, range: ClosedRange<Double>, step: Double = 1, width: CGFloat = 92, usual: Double? = nil, change: @escaping @MainActor (Double) -> Void) -> NumberField {
+        let own = NumberField(name, unit: unit, range: range, step: step, width: width, usual: usual, refusal: .tells { [weak model] reason in model?.tell(reason.map { "“\(name)”\($0)" }) }, change: change)
         own.em = model.state.em
         return own
     }

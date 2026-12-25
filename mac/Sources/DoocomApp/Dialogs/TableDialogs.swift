@@ -53,7 +53,7 @@ extension Dialogs {
                 .init("셀 사이", [[.length("set.spacing", "간격", .millimeter, 0...100, step: 0.5)]]),
             ]),
             .init("셀", .cellFormat, [
-                .init("크기", [[.length("width", "너비", .millimeter, 1...2000).from(.tableResizeColumns), .length("height", "높이", .millimeter, 1...2000).from(.tableResizeRows)]]),
+                .init("크기", [[.length("width", "너비", .millimeter, 1...2000, usual: 30).from(.tableResizeColumns), .length("height", "높이", .millimeter, 1...2000, usual: 10).from(.tableResizeRows)]]),
                 .init("글 놓기", [
                     [.icons("set.vertical_alignment", "세로 정렬", [("top", "위", .symbol("align.vertical.top")), ("center", "가운데", .symbol("align.vertical.center")), ("bottom", "아래", .symbol("align.vertical.bottom"))]),
                      .choice("set.direction", "글 방향", [("horizontal", "가로쓰기"), ("vertical", "세로쓰기(영문 눕힘)"), ("vertical_upright", "세로쓰기(영문 세움)")])],

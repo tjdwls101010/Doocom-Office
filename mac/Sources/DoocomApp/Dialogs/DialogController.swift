@@ -75,7 +75,7 @@ extension DocumentWindowController {
         let spec = Dialogs.spec(id, state, session)
         let own = DialogController(spec, model(for: spec, id), for: self)
         // 지금 쓰는 목록의 탭으로 연다.
-        if id == .numbering { own.view.select(["number": 1, "outline": 2][state.list ?? ""] ?? 0) }
+        if id == .numbering { own.view.select(Dialogs.listTab(own.view.model)) }
         dialog = own
         own.open()
     }
@@ -94,6 +94,8 @@ extension DocumentWindowController {
                 if command == .fieldFill, let field = state.field { model.fill(source, Properties(.object(command.place(state).merging(["text": .string(field.text)]) { own, _ in own }))) }
                 // 같게 나눈 칸도 반올림 때문에 너비가 조금씩 달라, 엔진은 하나로 답하지 않는다.
                 if given == nil, command == .tableResizeColumns, let width = evenColumnWidth { model.scope(source).show("width", width) }
+                // 새로 놓는 쪽 번호는 한글처럼 양옆에 줄표를 넣는다.
+                if command == .pageNumber, model.scope(source)["place"] == "none" { model.scope(source).show("dash", true) }
                 // 단이 하나면 간격이 없다. 단을 늘리면 엔진이 이 간격을 쓴다.
                 if command == .columnFormat, model.scope(source).number("set.count", 1) == 1 { model.scope(source).show("set.gap", "8mm") }
             case .local: if id == .information { model.fill(.local, Properties(.object(Dialogs.facts(session)))) }

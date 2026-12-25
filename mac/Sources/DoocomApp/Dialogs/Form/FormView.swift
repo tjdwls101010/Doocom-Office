@@ -128,7 +128,7 @@ final class FormView: NSView {
             return view
         }
         func numberField(_ unit: MeasureUnit, _ range: ClosedRange<Double>, _ step: Double, read: @escaping (JSONValue) -> Double?, write: @escaping (Double) -> JSONValue) -> NSView {
-            let own = scope.numberField(field.label, unit: unit, range: range, step: step, width: field.width ?? 92) { set(write($0)) }
+            let own = scope.numberField(field.label, unit: unit, range: range, step: step, width: field.width ?? 92, usual: field.usual) { set(write($0)) }
             return follow(own, stops: [own.input]) { $0.show(value().flatMap(read)); $0.isEnabled = $1 }
         }
         /// 고를 것들의 값은 글이 아닐 수도 있어 차례로 가리킨다.
