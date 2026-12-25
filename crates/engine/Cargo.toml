@@ -6,12 +6,15 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64 = "0.23"
 doocom-fonts.workspace = true
 doocom-geom.workspace = true
 doocom-hwp5.workspace = true
 doocom-hwpx.workspace = true
 doocom-layout.workspace = true
 doocom-model.workspace = true
+imagesize = "0.14"
+regex = "1"
 rustix = { version = "1", features = ["fs"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }

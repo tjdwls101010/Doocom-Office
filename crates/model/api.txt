@@ -16,6 +16,9 @@ const section_setup::NoteShape::ENDNOTE
 const section_setup::NoteShape::FOOTNOTE
 const style::Measure::ZERO
 const style::Script::ALL
+const table::Table::LEAST
+const table::Table::MOST_COLUMNS
+const table::Table::MOST_ROWS
 enum columns::ColumnKind { Normal, Balanced, Parallel }
 enum columns::ColumnOrder { FromLeft, FromRight, Mirrored }
 enum columns::ColumnWidths { Equal, Each }
@@ -55,9 +58,10 @@ enum section_setup::NoteLineLength { Length, ThirdOfColumn, Column }
 enum section_setup::NoteNumbering { Continuous, EachSection, EachPage }
 enum section_setup::NotePlace { EachColumn, AcrossColumns, RightmostColumn, DocumentEnd, SectionEnd }
 enum section_setup::Shown { EveryPage, ExceptFirst, OnlyFirst }
+enum step::ListPlace { At, End, Gone }
 enum step::Moved { To, Deleted }
 enum step::Side { Before, After }
-enum step::Step { Text, Split, Join, Remove }
+enum step::Step { Text, Split, Join, Remove, Insert, Format, Lists, SplitSection }
 enum style::Alignment { Justify, Left, Right, Center, Distribute, DistributeWords }
 enum style::BreakUnit { Word, Character }
 enum style::CenterLine { None, Vertical, Horizontal, Cross }
@@ -83,6 +87,7 @@ enum style::Wrap { Break, Squeeze, Overflow }
 enum table::CellAlignment { Top, Center, Bottom }
 enum table::TableBreak { None, BetweenCells, InsideCells }
 enum table::TextDirection { Horizontal, Vertical, VerticalUpright }
+enum table_edit::TableError { Refused, Broken }
 fn columns::ColumnWidths::each
 fn document::Document::every_paragraph
 fn document::Document::list_mut
@@ -97,42 +102,53 @@ fn object::Placing::shift
 fn object::Placing::steps
 fn object::Placing::whole
 fn object::Shape::matrix_in
+fn object::Shape::stretched
+fn object::Shape::turned
 fn object::Step::map
+fn object::Step::map_character
 fn object::Step::path
 fn paragraph::Control::changed_settings
+fn paragraph::Control::edit_table
 fn paragraph::ControlKind::is_object
 fn paragraph::Paragraph::append
+fn paragraph::Paragraph::blank_like
 fn paragraph::Paragraph::control_mut
 fn paragraph::Paragraph::controls
 fn paragraph::Paragraph::inline_index
 fn paragraph::Paragraph::inlines
 fn paragraph::Paragraph::insert_inline
+fn paragraph::Paragraph::insert_paragraph
 fn paragraph::Paragraph::insert_text
 fn paragraph::Paragraph::inside
 fn paragraph::Paragraph::is_boundary
 fn paragraph::Paragraph::is_empty
 fn paragraph::Paragraph::len
+fn paragraph::Paragraph::map_shapes
 fn paragraph::Paragraph::nesting
 fn paragraph::Paragraph::new
 fn paragraph::Paragraph::plain_text
 fn paragraph::Paragraph::remove
+fn paragraph::Paragraph::same_lines_outside
 fn paragraph::Paragraph::same_outside
 fn paragraph::Paragraph::set_end_shape
 fn paragraph::Paragraph::set_shape
 fn paragraph::Paragraph::shape_at
 fn paragraph::Paragraph::shapes
+fn paragraph::Paragraph::shapes_in
 fn paragraph::Paragraph::split_off
 fn paragraph::Paragraph::text_start
 fn paragraph::Paragraph::units
 fn paragraph::has_inline
 fn paragraph::storable
 fn position::ParagraphPath::body
+fn position::ParagraphPath::body_index
 fn position::ParagraphPath::index
 fn position::ParagraphPath::inside
 fn position::ParagraphPath::is_body
 fn position::ParagraphPath::owner
 fn position::ParagraphPath::same_list
 fn position::ParagraphPath::section
+fn position::ParagraphPath::with_body
 fn position::ParagraphPath::with_index
 fn protection::Password::as_str
 fn protection::Password::new
@@ -158,7 +174,9 @@ fn source_token::SourceTokens::issue
 fn source_token::SourceTokens::new
 fn source_token::SourceTokens::since
 fn step::Step::map
+fn step::Step::map_character
 fn step::Step::path
+fn step::map_object_through
 fn step::map_through
 fn style::BorderFill::is_invisible
 fn style::FromOne::as_slice
@@ -168,11 +186,39 @@ fn style::FromOne::iter_mut
 fn style::FromOne::push
 fn style::Styles::char_shape
 fn style::Styles::differences
+fn style::Styles::intern_border_fill
+fn style::Styles::intern_bullet
+fn style::Styles::intern_char_shape
+fn style::Styles::intern_font
+fn style::Styles::intern_numbering
+fn style::Styles::intern_para_shape
+fn style::Styles::intern_tab_stops
 fn style::Styles::length
 fn style::Styles::no_border
 fn style::Styles::para_shape
 fn style::Styles::tab_stops
+fn table::Block::covers
+fn table::Cell::block
+fn table::Table::block_of
 fn table::Table::cell_at
+fn table::Table::cells_in
+fn table::Table::column_widths
+fn table::Table::problem
+fn table::Table::row_heights
+fn table::Table::whole
+fn table::Table::widened
+fn table_edit::TableEdit::delete_columns
+fn table_edit::TableEdit::delete_rows
+fn table_edit::TableEdit::equalize_columns
+fn table_edit::TableEdit::equalize_rows
+fn table_edit::TableEdit::insert_columns
+fn table_edit::TableEdit::insert_rows
+fn table_edit::TableEdit::merge
+fn table_edit::TableEdit::resize_columns
+fn table_edit::TableEdit::resize_height
+fn table_edit::TableEdit::resize_rows
+fn table_edit::TableEdit::resize_width
+fn table_edit::TableEdit::split
 fn validate::Findings::check
 fn validate::tiling_problem
 struct columns::ColumnWidth { width, gap }
@@ -264,10 +310,12 @@ struct style::Styles { fonts, char_shapes, para_shapes, border_fills, tab_stops,
 struct style::TabStop { position, alignment, leader }
 struct style::TabStops { stops, auto_left, auto_right }
 struct style::Underline { place, kind, color }
+struct table::Block { top, left, bottom, right }
 struct table::Cell { row, column, row_span, column_span, width, height, padding, own_padding, border_fill, vertical_alignment, wrap, direction, header, protected, editable }
 struct table::Sides { left, right, top, bottom }
 struct table::Table { rows, columns, cells, spacing, padding, border_fill, zones, page_break, repeat_header, fixed }
 struct table::Zone { first_row, first_column, last_row, last_column, border_fill }
+struct table_edit::TableEdit
 struct validate::CellPlace { row, column, row_span, column_span }
 struct validate::Finding { place, rule, detail }
 struct validate::Findings { 0 }

@@ -3,25 +3,45 @@
 //! 화면과 CLI는 전달과 표시만 하고, 무엇을 어떻게 바꿀지는 모두 여기서 정한다.
 
 mod address;
+mod clip;
 mod cmd;
 mod edit;
 #[cfg(target_os = "macos")]
 mod export;
 mod files;
+mod format;
+mod formats;
+mod heads;
 mod history;
+mod html;
+mod html_read;
 mod inspect;
+mod new_document;
+mod picked;
+mod queries;
 mod registry;
 mod save_guard;
 mod script;
+mod search;
 mod session;
+mod target;
+mod text_export;
 
-pub use address::{Address, AddressError};
+pub use address::{Address, AddressError, CellRange, ObjectAddress};
+pub use clip::{Clip, PasteStyle};
 pub use doocom_model::protection::Password;
 #[cfg(target_os = "macos")]
 pub use export::{ExportError, Exported};
 pub use files::{FileFormat, OpenError};
+pub use formats::{CellFormats, Formats, ListFormat};
 pub use inspect::{Summary, TextParagraph, TextPart};
+pub use picked::Selected;
+pub use queries::{
+    Around, Copied, Geometry, Heading, ObjectPlace, PickedObject, Properties, Statistics, StyleEntry, TableLines,
+};
 pub use registry::{CommandError, CommandInfo, Outcome, commands};
 pub use save_guard::SaveError;
-pub use script::{Script, ScriptError, ScriptOutcome};
+pub use script::{Operation, Script, ScriptError, ScriptOutcome};
+pub use search::{Found, Query};
 pub use session::{Motion, Session};
+pub use text_export::TextExport;

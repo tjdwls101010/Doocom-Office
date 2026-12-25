@@ -1,0 +1,118 @@
+//! 찾아 바꾸기
+
+use super::text::insert;
+use crate::{
+    address::Address,
+    format::char::CharFormat,
+    registry::{Command, CommandError, Context},
+    search::{Query, end, every, start},
+};
+use doocom_model::{
+    position::Position,
+    step::{Moved, Side, map_through},
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+/// 찾아 바꾸기
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Replace {
+    /// 찾을 것
+    find: Query,
+    /// 바꿀 글. 적지 않으면 글은 두고 모양만 바꾼다. 정규식이면 `$1`로 묶음을 넣는다. 줄바꿈(\n)은 새 문단이 된다.
+    replace: Option<String>,
+    /// 바꾼 글에 입힐 글자 모양
+    set: Option<CharFormat>,
+    /// 바꿀 곳의 처음. 적지 않으면 문서 전체다.
+    from: Option<Address>,
+    /// 바꿀 곳의 끝
+    to: Option<Address>,
+}
+
+impl Command for Replace {
+    const ID: &'static str = "text.replace";
+    const TITLE: &'static str = "찾아 바꾸기";
+    const DESCRIPTION: &'static str = "맞는 곳을 모두 바꾼다. 표의 칸, 글상자, 각주, 머리말 안까지 바꾼다. 바꾼 글은 찾은 글의 첫 글자 모양을 따른다. 맞는 곳이 없으면 실패한다.";
+    const EXAMPLE: &'static str = r#"{"find": {"text": "성진"}, "replace": "박성진", "set": {"bold": true}}"#;
+
+    fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
+        if self.replace.is_none() && self.set.is_none() {
+            return Err(CommandError::BadParams(
+                "`replace`와 `set` 가운데 하나는 적어야 한다".into(),
+            ));
+        }
+        let mut hits = every(&context.draft.document, &self.find, self.replace.as_deref())?;
+        if let Some((from, to)) = self.range(context)? {
+            // 표의 칸은 표가 놓인 글자와 함께 범위에 든다. 모양만 찾을 때는 범위에서 잘라 그 안의 부분만 바꾼다.
+            let format_only = self.find.text.is_empty();
+            hits.retain_mut(|own| {
+                if format_only && own.path.same_list(&from.path) {
+                    if own.path < from.path || own.path > to.path {
+                        return false;
+                    }
+                    if own.path == from.path {
+                        own.range.start = own.range.start.max(from.offset);
+                    }
+                    if own.path == to.path {
+                        own.range.end = own.range.end.min(to.offset);
+                    }
+                    own.range.start < own.range.end
+                } else {
+                    start(own) >= from && end(own) <= to
+                }
+            });
+        }
+        if hits.is_empty() {
+            return Err(CommandError::Refused(format!(
+                "`{}`에 맞는 곳이 없다. 띄어쓰기와 `match_case`, `whole_word`, 모양 조건을 확인한다",
+                self.find.text
+            )));
+        }
+        let mut last = None;
+        // 뒤에서부터 바꾸면 앞의 자리가 밀리지 않는다.
+        for own in hits.into_iter().rev() {
+            let from = start(&own);
+            let to = Position {
+                path: own.path.clone(),
+                offset: own.range.end,
+            };
+            let end = match &own.replacement {
+                Some(text) => {
+                    let shape = context.draft.paragraph(&own.path).map(|own| own.shape_at(from.offset));
+                    let at = context.draft.delete(&from, &to, false);
+                    insert(context, at, text, shape)?
+                }
+                None => to,
+            };
+            if let Some(set) = &self.set {
+                let parts = context.between(&from, &end);
+                let changed = context
+                    .draft
+                    .reshape_chars(&parts, |own, styles| set.apply(own, styles));
+                changed.map_err(CommandError::BadParams)?;
+            }
+            last = last.or(Some((from, context.draft.steps.len())));
+        }
+        let Some((last, done)) = last else {
+            return Err(CommandError::Internal("바꾼 곳이 없다".into()));
+        };
+        // 그 뒤에 앞의 글을 바꾸면서 자리가 밀렸다.
+        match map_through(&context.draft.steps[done..], &last, Side::Before) {
+            Moved::To(at) | Moved::Deleted(at) => Ok(at),
+        }
+    }
+}
+
+impl Replace {
+    fn range(&self, context: &Context<'_>) -> Result<Option<(Position, Position)>, CommandError> {
+        match (&self.from, &self.to) {
+            (None, None) => Ok(None),
+            (Some(from), Some(to)) => {
+                let range = context.range(from, to)?;
+                Ok(Some((range.start, range.end)))
+            }
+            _ => Err(CommandError::BadParams("`from`과 `to`는 함께 적는다".into())),
+        }
+    }
+}

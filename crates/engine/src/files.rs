@@ -43,6 +43,8 @@ pub struct Origin {
 enum Source {
     Hwp(Box<doocom_hwp5::Source>),
     Hwpx(Box<doocom_hwpx::Source>),
+    /// 파일에서 오지 않은 새 문서
+    New,
 }
 
 pub struct Loaded {
@@ -98,20 +100,29 @@ pub fn load(bytes: &[u8], password: Option<&Password>) -> Result<Loaded, OpenErr
 }
 
 impl Origin {
-    /// 이 문서의 파일 이름에 붙는 확장자
-    pub fn extension(&self) -> &'static str {
-        match &self.source {
-            Source::Hwp(_) => "hwp",
-            Source::Hwpx(_) => "hwpx",
+    /// 새 문서. 저장하면 `format`으로 쓴다.
+    pub fn new(format: FileFormat) -> Self {
+        Origin {
+            format,
+            source: Source::New,
+            inventory: Inventory::default(),
         }
     }
 
-    /// 원본에 든 그림이나 OLE 개체의 내용. 그릴 때만 쓴다.
-    #[cfg(target_os = "macos")]
+    /// 이 문서의 파일 이름에 붙는 확장자
+    pub fn extension(&self) -> &'static str {
+        match self.format {
+            FileFormat::Hwp => "hwp",
+            FileFormat::Hwpx => "hwpx",
+        }
+    }
+
+    /// 원본에 든 그림이나 OLE 개체의 내용
     pub fn resource(&self, token: doocom_model::source_token::SourceToken) -> Option<Vec<u8>> {
         match &self.source {
             Source::Hwp(source) => source.resource(token),
             Source::Hwpx(source) => source.resource(token),
+            Source::New => None,
         }
     }
 
@@ -121,6 +132,12 @@ impl Origin {
                 .map_err(|error| error.to_string()),
             Source::Hwpx(source) => doocom_hwpx::write(document, settled, Some(source), Some(&self.inventory))
                 .map_err(|error| error.to_string()),
+            Source::New => match self.format {
+                FileFormat::Hwp => doocom_hwp5::write(document, settled, None, None).map_err(|error| error.to_string()),
+                FileFormat::Hwpx => {
+                    doocom_hwpx::write(document, settled, None, None).map_err(|error| error.to_string())
+                }
+            },
         }
     }
 }

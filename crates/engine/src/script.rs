@@ -1,9 +1,10 @@
 use crate::{
     address::Address,
     edit::Draft,
-    registry::{CommandError, find},
+    registry::{CommandError, Outcome, find},
     session::{Session, apply, changed},
 };
+use doocom_model::position::Position;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -56,6 +57,39 @@ pub struct ScriptOutcome {
 }
 
 impl Session {
+    /// 여러 명령을 되돌리기 한 번으로 실행한다. 하나라도 실패하면 아무것도 바뀌지 않는다. 주소는 모두 부르기 전의 것이고, 저장하지 않은 문서에서도 쓴다.
+    pub fn run_all(&mut self, ops: Vec<Operation>) -> Result<Outcome, ScriptError> {
+        self.commit_composing();
+        let (draft, caret) = self.drafted(ops)?;
+        let outcome = Outcome {
+            caret: Address::at(&draft.document, &caret),
+            changed: changed(&draft),
+        };
+        self.adopt(draft, caret, None);
+        self.end_typing();
+        Ok(outcome)
+    }
+
+    /// 명령들을 차례로 적용한 초안과 마지막 커서
+    fn drafted(&self, ops: Vec<Operation>) -> Result<(Draft, Position), ScriptError> {
+        let original = self.document();
+        let mut draft = Draft::new(original);
+        let mut done = vec![];
+        let mut caret = self.caret().clone();
+        for (index, operation) in ops.into_iter().enumerate() {
+            let start = draft.steps.len();
+            let result = find(&operation.command)
+                .and_then(|command| apply(command, &mut draft, (original, &done, &caret), operation.with));
+            caret = result.map_err(|source| ScriptError::Command {
+                index: index + 1,
+                command: operation.command.clone(),
+                source,
+            })?;
+            done.push(start..draft.steps.len());
+        }
+        Ok((draft, caret))
+    }
+
     /// 스크립트를 실행한다. 되돌리기 한 번으로 묶인다.
     pub fn run_script(&mut self, script: Script) -> Result<ScriptOutcome, ScriptError> {
         if script.rev != self.revision() {
@@ -68,21 +102,7 @@ impl Session {
             return Err(ScriptError::Unsaved);
         }
         let pages_before = self.pages().iter().len();
-        let original = self.document().clone();
-        let mut draft = Draft::new(&original);
-        let mut done = vec![];
-        let mut caret = self.caret().clone();
-        for (index, operation) in script.ops.into_iter().enumerate() {
-            let start = draft.steps.len();
-            let result = find(&operation.command)
-                .and_then(|command| apply(command, &mut draft, &original, &done, operation.with));
-            caret = result.map_err(|source| ScriptError::Command {
-                index: index + 1,
-                command: operation.command.clone(),
-                source,
-            })?;
-            done.push(start..draft.steps.len());
-        }
+        let (draft, caret) = self.drafted(script.ops)?;
         let changed = changed(&draft);
         let mut unknown = vec!["쪽수는 이 엔진의 계산이다. 한컴 편집기에서 실제로 나뉘는 자리는 확인하지 못한다"];
         if draft.steps.iter().any(|step| !step.path().is_body()) {

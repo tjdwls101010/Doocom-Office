@@ -277,6 +277,111 @@ fn number(text: &str) -> Option<usize> {
     (number.to_string() == text).then_some(number)
 }
 
+/// 문단에 놓인 개체 하나를 가리키는 글: `s1/p12/t1`(그 문단의 첫 표), `s1/p12/o2`(둘째 그림·도형), `s1/p12/n1`(첫 각주)
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "String", into = "String")]
+#[schemars(with = "String", extend("pattern" = r"^s[1-9][0-9]*/p[1-9][0-9]*(/[toenhmx][1-9][0-9]*(/(r[1-9][0-9]*c[1-9][0-9]*|b[1-9][0-9]*|caption))?/p[1-9][0-9]*)*/[toenhmx][1-9][0-9]*$", "examples" = ["s1/p12/t1", "s1/p12/o1"]))]
+pub struct ObjectAddress {
+    paragraph: Address,
+    letter: char,
+    number: usize,
+}
+
+impl ObjectAddress {
+    /// 이 문서에서 글자 자리 `at`에 놓인 것의 주소. 거기 개체가 없으면 `None`이다.
+    pub fn of(document: &Document, at: &Position) -> Option<ObjectAddress> {
+        let paragraph = document.paragraph(&at.path)?;
+        let (_, control) = paragraph.controls().find(|(own, _)| *own == at.offset)?;
+        let letter = letter(control.kind);
+        let number = numbered(paragraph, letter).position(|(own, _)| own == at.offset)?;
+        Some(ObjectAddress {
+            paragraph: Address::of(document, &at.path),
+            letter,
+            number,
+        })
+    }
+
+    /// 개체가 놓인 글자 자리. 없으면 무엇이 있는지 말한다.
+    pub fn resolve(&self, document: &Document) -> Result<Position, String> {
+        let path = self.paragraph.resolve(document)?;
+        let paragraph = document.paragraph(&path).ok_or("없는 문단이다")?;
+        let found = numbered(paragraph, self.letter).nth(self.number);
+        let (offset, _) = found.ok_or_else(|| {
+            let count = numbered(paragraph, self.letter).count();
+            format!("{}에 든 것: {} {count}개", self.paragraph, name(self.letter))
+        })?;
+        Ok(Position { path, offset })
+    }
+}
+
+impl fmt::Display for ObjectAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}{}", self.paragraph, self.letter, self.number + 1)
+    }
+}
+
+impl TryFrom<String> for ObjectAddress {
+    type Error = String;
+    fn try_from(text: String) -> Result<Self, String> {
+        let parse = || {
+            let (paragraph, last) = text.rsplit_once('/')?;
+            let letter = last.chars().next().filter(|letter| "toenhmx".contains(*letter))?;
+            let paragraph: Address = paragraph.parse().ok()?;
+            paragraph.offset.is_none().then_some(ObjectAddress {
+                paragraph,
+                letter,
+                number: ordinal(last, letter)?,
+            })
+        };
+        parse().ok_or_else(|| {
+            format!("개체의 주소 `{text}`의 꼴이 틀렸다. `s1/p12/t1`(그 문단에 든 첫 표), `s1/p12/o1`(첫 그림·도형), `s1/p12/e1`(첫 수식), `s1/p12/n1`(첫 각주·미주)처럼 쓴다")
+        })
+    }
+}
+
+impl From<ObjectAddress> for String {
+    fn from(address: ObjectAddress) -> String {
+        address.to_string()
+    }
+}
+
+/// 표의 칸들: `r2c3`(2행 3열), `r1c1:r2c3`(두 칸을 모서리로 하는 네모)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "String", into = "String")]
+#[schemars(with = "String", extend("pattern" = r"^r[1-9][0-9]*c[1-9][0-9]*(:r[1-9][0-9]*c[1-9][0-9]*)?$", "examples" = ["r2c3", "r1c1:r2c3"]))]
+pub struct CellRange {
+    /// 줄과 칸. 0부터다.
+    pub(crate) first: (usize, usize),
+    pub(crate) last: (usize, usize),
+}
+
+impl TryFrom<String> for CellRange {
+    type Error = String;
+    fn try_from(text: String) -> Result<Self, String> {
+        let cell = |part: &str| match parse_place(part)? {
+            Place::Cell(row, column) => Some((row, column)),
+            _ => None,
+        };
+        let (first, last) = text.split_once(':').unwrap_or((&text, &text));
+        let range = cell(first)
+            .zip(cell(last))
+            .map(|(first, last)| CellRange { first, last });
+        range.ok_or_else(|| {
+            format!("칸의 범위 `{text}`의 꼴이 틀렸다. `r2c3`(2행 3열), `r1c1:r2c3`(1행 1열에서 2행 3열까지)처럼 쓴다")
+        })
+    }
+}
+
+impl From<CellRange> for String {
+    fn from(CellRange { first, last }: CellRange) -> String {
+        let cell = |(row, column): (usize, usize)| format!("r{}c{}", row + 1, column + 1);
+        match first == last {
+            true => cell(first),
+            false => format!("{}:{}", cell(first), cell(last)),
+        }
+    }
+}
+
 impl TryFrom<String> for Address {
     type Error = AddressError;
     fn try_from(text: String) -> Result<Self, AddressError> {

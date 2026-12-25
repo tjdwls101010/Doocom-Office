@@ -196,6 +196,11 @@ impl Paragraph {
         }
     }
 
+    /// 이 문단의 첫 글자와 같은 모양으로 글을 쓸 빈 문단
+    pub fn blank_like(&self) -> Self {
+        Paragraph::new(self.para_shape, self.style, self.shape_at(0))
+    }
+
     pub fn len(&self) -> usize {
         self.text.len()
     }
@@ -214,6 +219,11 @@ impl Paragraph {
 
     /// 컨트롤 안의 글만 빼고 모두 같은가
     pub fn same_outside(&self, other: &Paragraph) -> bool {
+        self.style == other.style && self.same_lines_outside(other)
+    }
+
+    /// 줄을 나누는 데 쓰이는 것이 컨트롤 안의 글만 빼고 모두 같은가. 스타일의 이름표는 줄에 닿지 않는다. 모양은 번호로 따로 적혀 있다.
+    pub fn same_lines_outside(&self, other: &Paragraph) -> bool {
         let same = |(a, b): (&Inline, &Inline)| match (a, b) {
             (Inline::Control(a), Inline::Control(b)) => {
                 (a.kind, a.pair, a.source, a.lists.len()) == (b.kind, b.pair, b.source, b.lists.len())
@@ -223,8 +233,7 @@ impl Paragraph {
         };
         self.text == other.text
             && self.shapes == other.shapes
-            && (self.para_shape, self.style, self.breaks, self.source)
-                == (other.para_shape, other.style, other.breaks, other.source)
+            && (self.para_shape, self.breaks, self.source) == (other.para_shape, other.breaks, other.source)
             && self.inlines.len() == other.inlines.len()
             && self.inlines.iter().zip(&other.inlines).all(same)
     }
@@ -450,6 +459,23 @@ impl Paragraph {
         self.tidy_shapes();
     }
 
+    /// 범위 안에서 쓰는 글자 모양들과 그 자리
+    pub fn shapes_in(&self, range: Range<usize>) -> impl Iterator<Item = (Range<usize>, CharShapeId)> + '_ {
+        let ends = self.shapes.iter().skip(1).map(|run| run.start).chain([self.len()]);
+        self.shapes.iter().zip(ends).filter_map(move |(run, end)| {
+            let own = run.start.max(range.start)..end.min(range.end);
+            (own.start < own.end).then_some((own, run.shape))
+        })
+    }
+
+    /// 범위 안의 글자 모양을 저마다 바꾼다.
+    pub fn map_shapes(&mut self, range: Range<usize>, map: impl Fn(CharShapeId) -> CharShapeId) {
+        let runs: Vec<_> = self.shapes_in(range).collect();
+        for (range, shape) in runs {
+            self.set_shape(range, map(shape));
+        }
+    }
+
     /// 문단 끝 표시의 모양
     pub fn set_end_shape(&mut self, shape: CharShapeId) {
         let end = self.len();
@@ -470,6 +496,24 @@ impl Paragraph {
             self.set_end_shape(self.shape_at(at - 1));
         }
         tail
+    }
+
+    /// `other`의 글을 `at`에 끼운다. 뒤의 글과 끝 표시의 모양은 그대로다. 이 문단이 비어 있었으면 끝 표시도 `other`를 따른다.
+    pub fn insert_paragraph(&mut self, at: usize, other: &Paragraph) {
+        if other.is_empty() {
+            return;
+        }
+        if self.is_empty() {
+            self.append(other);
+            return;
+        }
+        let end = self.shape_at(self.len());
+        let mut tail = self.clone();
+        tail.remove(0..at);
+        self.remove(at..self.len());
+        self.append(other);
+        self.append(&tail);
+        self.set_end_shape(end);
     }
 
     /// `other`를 뒤에 잇는다. 문단 모양은 앞 문단의 것이 남는다.

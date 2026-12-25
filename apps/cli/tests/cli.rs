@@ -273,7 +273,7 @@ fn 도움말만_읽고_스크립트를_쓸_수_있다() {
     for word in ["rev", "ops", "\"do\"", "\"with\""] {
         assert!(help.contains(word), "run --help에 {word}가 없다");
     }
-    let (_, found) = f.doocom(&["commands", "--search", "지우"], "");
+    let (_, found) = f.doocom(&["commands", "--search", "글 지우기"], "");
     assert_eq!(found["commands"].as_array().unwrap().len(), 1);
     assert!(f.doocom(&["--version"], "").1.as_str().unwrap().contains("0.1.0"));
 }

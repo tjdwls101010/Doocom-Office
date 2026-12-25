@@ -1,0 +1,235 @@
+//! 글이 아닌 것을 고른 상태: 셀 블록과 개체
+
+use crate::{
+    address::{Address, CellRange, ObjectAddress},
+    queries::kind_of,
+    registry::CommandError,
+    session::{Motion, Session},
+};
+use doocom_model::{
+    position::{ParagraphPath, Position},
+    table::{Block, Table},
+};
+use serde::Serialize;
+
+/// 고른 칸이나 개체. 문서가 바뀌면 뜻이 달라지므로, 글이나 표의 틀을 바꾸는 명령 뒤에는 버린다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Picked {
+    /// 표가 놓인 자리와, 처음 고른 칸과 마지막으로 늘린 칸의 순번
+    Cells {
+        table: Position,
+        first: usize,
+        last: usize,
+    },
+    Object(Position),
+}
+
+/// 지금 고른 것. 주소는 명령에 그대로 줄 수 있다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum Selected {
+    /// 고른 것이 없다.
+    Caret {
+        at: Address,
+    },
+    Text {
+        from: Address,
+        to: Address,
+    },
+    /// 셀 블록. `from`과 `to`는 `char.format`처럼 글을 다루는 명령에, `table`과 `cells`는 `cell`과 `table` 명령에 준다.
+    Cells {
+        table: ObjectAddress,
+        cells: CellRange,
+        from: Address,
+        to: Address,
+    },
+    Object {
+        object: ObjectAddress,
+    },
+}
+
+impl Session {
+    /// 표의 칸들을 고른다. 칸을 적지 않으면 표 전체다.
+    pub fn select_cells(&mut self, table: &ObjectAddress, cells: Option<CellRange>) -> Result<(), CommandError> {
+        self.commit_composing();
+        let (owner, first, last) = self.looking(|context| {
+            let block = context.cells(table, cells)?;
+            let (at, own) = context.table(table)?;
+            let corner = |row: u16, column: u16| own.cell_at(row, column).unwrap_or(0);
+            Ok((
+                at,
+                corner(block.top, block.left),
+                corner(block.bottom - 1, block.right - 1),
+            ))
+        })?;
+        self.pick_cells(owner, first, last);
+        Ok(())
+    }
+
+    /// 커서가 있는 칸을 고른다(F5). 표 안이 아니면 거짓이다.
+    pub fn select_cell_at_caret(&mut self) -> bool {
+        self.commit_composing();
+        let mut inside = std::iter::successors(self.caret().path.owner(), |(owner, _)| owner.path.owner());
+        let found = inside.find(|(owner, list)| self.table_at(owner).is_some_and(|table| *list < table.cells.len()));
+        let Some((owner, list)) = found else { return false };
+        self.pick_cells(owner, list, list);
+        true
+    }
+
+    /// F5. 셀 블록이 없으면 커서가 있는 칸을 고르고, 이미 있으면 표 전체로 넓힌다. 표 안이 아니면 거짓이다.
+    pub fn select_block(&mut self) -> bool {
+        let Some(Picked::Cells { table, .. }) = &self.picked else {
+            return self.select_cell_at_caret();
+        };
+        let owner = table.clone();
+        let last = self.table_at(&owner).map_or(0, |own| own.cells.len().saturating_sub(1));
+        let corner = self
+            .table_at(&owner)
+            .and_then(|own| own.cell_at(own.rows.checked_sub(1)?, own.columns.checked_sub(1)?));
+        self.pick_cells(owner, 0, corner.unwrap_or(last));
+        true
+    }
+
+    /// 셀 블록을 옆 칸으로 옮긴다. `extend`면 처음 고른 칸을 두고 늘린다. 셀 블록이 없거나 그쪽에 칸이 없으면 거짓이다.
+    pub fn move_cells(&mut self, motion: Motion, extend: bool) -> bool {
+        let Some(Picked::Cells {
+            table: owner,
+            first,
+            last,
+        }) = self.picked.clone()
+        else {
+            return false;
+        };
+        let next = self.table_at(&owner).and_then(|table| beside(table, last, motion));
+        let Some(next) = next else { return false };
+        self.pick_cells(owner, if extend { first } else { next }, next);
+        true
+    }
+
+    pub fn select_object(&mut self, object: &ObjectAddress) -> Result<(), CommandError> {
+        self.commit_composing();
+        let at = self.looking(|context| context.object(object))?;
+        self.move_to(at.clone(), false);
+        self.picked = Some(Picked::Object(at));
+        Ok(())
+    }
+
+    /// 쪽 위의 한 점(HWPUNIT)에 놓인 개체. 겹쳤으면 가장 안쪽의 것이다.
+    pub fn object_at(&mut self, page: usize, x: f64, y: f64) -> Option<ObjectAddress> {
+        let pages = self.pages().clone();
+        let page = pages.iter().nth(page)?;
+        let inside =
+            |from: i32, size: i32, at: f64| at >= f64::from(from) && at <= f64::from(from.saturating_add(size));
+        let hits = page.objects().iter().filter(|own| {
+            let area = own.area;
+            inside(area.left.0, area.width.0, x) && inside(area.top.0, area.height.0, y)
+        });
+        let deep = |at: &Position| std::iter::successors(at.path.owner(), |(own, _)| own.path.owner()).count();
+        let found = hits.max_by_key(|own| deep(&own.owner))?;
+        ObjectAddress::of(self.document(), &found.owner)
+    }
+
+    /// 쪽 위의 한 점을 눌러 그림, 도형, 수식을 고른다. 글상자는 테두리를 눌러야 고르고, 안쪽을 누르면 글을 고치려는 것이다. 표는 칸을 고치는 일이 많아 고르지 않는다. 고른 것이 없으면 거짓이고 아무것도 바뀌지 않는다.
+    pub fn select_object_at(&mut self, page: usize, x: f64, y: f64) -> bool {
+        /// 글상자의 테두리로 보는 폭(4pt)
+        const EDGE: f64 = 400.0;
+        let Some(object) = self.object_at(page, x, y) else {
+            return false;
+        };
+        let pages = self.pages().clone();
+        let owner = object.resolve(self.document()).ok();
+        let own = pages.iter().nth(page).and_then(|page| {
+            let mut objects = page.objects().iter();
+            objects.find(|own| Some(&own.owner) == owner.as_ref()).cloned()
+        });
+        let Some(own) = own else { return false };
+        let kind = kind_of(&own.control);
+        let area = own.area;
+        let (left, top) = (f64::from(area.left.0), f64::from(area.top.0));
+        let (right, bottom) = (left + f64::from(area.width.0), top + f64::from(area.height.0));
+        let near = |at: f64, edge: f64| (at - edge).abs() <= EDGE;
+        let on_edge = near(x, left) || near(x, right) || near(y, top) || near(y, bottom);
+        if kind == "table" || kind == "text_box" && !on_edge {
+            return false;
+        }
+        self.select_object(&object).is_ok()
+    }
+
+    /// 지금 고른 것
+    pub fn selected(&self) -> Selected {
+        let document = self.document();
+        let at = |own: &Position| Address::at(document, own);
+        let picked = self.picked.as_ref().and_then(|own| match own {
+            Picked::Object(owner) => ObjectAddress::of(document, owner).map(|object| Selected::Object { object }),
+            Picked::Cells { table, first, last } => {
+                let own = self.table_at(table)?;
+                let Block {
+                    top,
+                    left,
+                    bottom,
+                    right,
+                } = own.block_of(*first, *last)?;
+                let corner = |row: u16, column: u16| own.cell_at(row, column);
+                let (start, end) = (corner(top, left)?, corner(bottom - 1, right - 1)?);
+                let path = |list: usize| ParagraphPath::inside(table, list, 0);
+                let cell = |row: u16, column: u16| (usize::from(row), usize::from(column));
+                Some(Selected::Cells {
+                    table: ObjectAddress::of(document, table)?,
+                    cells: CellRange {
+                        first: cell(top, left),
+                        last: cell(bottom - 1, right - 1),
+                    },
+                    from: Address::of(document, &path(start)),
+                    to: Address::of(document, &self.last_of(&path(end))),
+                })
+            }
+        });
+        picked.unwrap_or_else(|| match self.selection() {
+            Some(own) => Selected::Text {
+                from: at(&own.start),
+                to: at(&own.end),
+            },
+            None => Selected::Caret { at: at(self.caret()) },
+        })
+    }
+
+    /// 같은 목록의 마지막 문단
+    fn last_of(&self, path: &ParagraphPath) -> ParagraphPath {
+        let next = |own: &ParagraphPath| Some(own.with_index(own.index() + 1));
+        let all = std::iter::successors(Some(path.clone()), next);
+        let known = all.take_while(|own| self.document().paragraph(own).is_some());
+        known.last().unwrap_or_else(|| path.clone())
+    }
+
+    fn table_at(&self, owner: &Position) -> Option<&Table> {
+        let paragraph = self.document().paragraph(&owner.path)?;
+        let (_, control) = paragraph.controls().find(|(at, _)| *at == owner.offset)?;
+        control.table.as_deref()
+    }
+
+    /// 커서는 마지막으로 고른 칸에 둔다. 블록을 풀고 글을 치면 거기에 들어간다.
+    fn pick_cells(&mut self, table: Position, first: usize, last: usize) {
+        let caret = Position {
+            path: ParagraphPath::inside(&table, last, 0),
+            offset: 0,
+        };
+        self.move_to(caret, false);
+        self.picked = Some(Picked::Cells { table, first, last });
+    }
+}
+
+/// 칸에서 그쪽으로 맞닿은 칸
+fn beside(table: &Table, cell: usize, motion: Motion) -> Option<usize> {
+    let own = table.cells.get(cell)?.block();
+    let (row, column) = match motion {
+        Motion::Left => (own.top, own.left.checked_sub(1)?),
+        Motion::Right => (own.top, own.right),
+        Motion::Up => (own.top.checked_sub(1)?, own.left),
+        Motion::Down => (own.bottom, own.left),
+        Motion::LineStart => (own.top, 0),
+        Motion::LineEnd => (own.top, table.columns.checked_sub(1)?),
+        Motion::DocumentStart => (0, 0),
+        Motion::DocumentEnd => (table.rows.checked_sub(1)?, table.columns.checked_sub(1)?),
+    };
+    table.cell_at(row, column)
+}

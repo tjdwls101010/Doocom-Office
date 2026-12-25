@@ -4,7 +4,7 @@ use crate::{address::Address, cmd, edit::Draft};
 use doocom_model::{
     document::Document,
     position::Position,
-    step::{Moved, Side, map_through},
+    step::{Moved, Side, Step, map_through},
 };
 use schemars::JsonSchema;
 use serde::{Serialize, de::DeserializeOwned};
@@ -43,7 +43,7 @@ pub enum CommandError {
     #[error("인자가 틀렸다: {0}")]
     BadParams(String),
     #[error("{address}: {reason}")]
-    BadAddress { address: Address, reason: String },
+    BadAddress { address: String, reason: String },
     #[error("{0}")]
     Refused(String),
     /// 엔진의 결함이다. 문서는 명령 전 그대로다.
@@ -68,13 +68,15 @@ pub struct Context<'a> {
     pub original: &'a Document,
     /// 명령마다 만든 걸음의 범위. 지운 명령이 몇 번째인지 말해 주는 데 쓴다.
     pub done: &'a [Range<usize>],
+    /// 명령을 부를 때의 커서. 한 곳을 가리키지 않는 명령(스타일 고치기)은 이것을 그대로 돌려준다.
+    pub caret: &'a Position,
 }
 
 impl Context<'_> {
     /// 연 시점의 문서에서 주소가 가리키는 자리. 글자 자리를 적지 않은 주소는 `default`가 정한다. 인자는 문단의 길이다.
     pub fn locate(&self, address: &Address, default: fn(usize) -> usize) -> Result<Position, CommandError> {
         let bad = |reason: String| CommandError::BadAddress {
-            address: address.clone(),
+            address: address.to_string(),
             reason,
         };
         let path = address.resolve(self.original).map_err(bad)?;
@@ -105,21 +107,24 @@ impl Context<'_> {
         default: fn(usize) -> usize,
     ) -> Result<Position, CommandError> {
         let position = self.locate(address, default)?;
-        match map_through(&self.draft.steps, &position, side) {
-            Moved::To(position) => Ok(position),
-            Moved::Deleted(_) => {
-                let deleted_by = self.done.iter().position(|range| {
-                    matches!(
-                        map_through(&self.draft.steps[..range.end], &position, side),
-                        Moved::Deleted(_)
-                    )
-                });
-                Err(CommandError::BadAddress {
-                    address: address.clone(),
-                    reason: format!("{}번째 명령이 지운 곳이다", deleted_by.map_or(0, |index| index + 1)),
-                })
-            }
+        let mut now = self.follow(address, |steps| map_through(steps, &position, side))?;
+        if let Some(paragraph) = self.draft.paragraph(&now.path) {
+            now.offset = now.offset.max(paragraph.text_start());
         }
+        Ok(now)
+    }
+
+    /// 연 시점의 자리를 지금 자리로 옮긴다. 지워졌으면 몇 번째 명령이 지웠는지 말한다.
+    pub fn follow(&self, address: &impl ToString, moved: impl Fn(&[Step]) -> Moved) -> Result<Position, CommandError> {
+        if let Moved::To(position) = moved(&self.draft.steps) {
+            return Ok(position);
+        }
+        let deletes = |range: &Range<usize>| matches!(moved(&self.draft.steps[..range.end]), Moved::Deleted(_));
+        let deleted_by = self.done.iter().position(deletes);
+        Err(CommandError::BadAddress {
+            address: address.to_string(),
+            reason: format!("{}번째 명령이 지운 곳이다", deleted_by.map_or(0, |index| index + 1)),
+        })
     }
 }
 

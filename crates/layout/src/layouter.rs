@@ -30,6 +30,8 @@ use doocom_model::{
 };
 use std::{collections::HashMap, sync::Arc};
 
+const ONE_CHARACTER: style::Measure = style::Measure::Characters(100);
+
 /// 입력기가 조합하고 있어 아직 문서에 들어가지 않은 글자
 #[derive(Clone, Debug)]
 pub struct Composing {
@@ -47,6 +49,8 @@ pub struct Layouter {
     pub(crate) untouched: HashMap<SourceToken, Arc<Paragraph>>,
     /// 연 순간에 고정된 개체가 놓인 쪽. 구역마다다.
     pins: HashMap<usize, Vec<Pin>>,
+    /// 연 순간에 글자 수로 적은 길이 한 글자(`Measure::Characters(100)`)의 길이
+    character: HwpUnit,
     broken: HashMap<usize, Broken>,
     objects: HashMap<usize, Composed>,
     /// 지난번에 쓴 것. 이번에도 쓰인 것만 옮겨 와서 지워진 문단의 것이 쌓이지 않는다.
@@ -126,6 +130,7 @@ impl Layouter {
             opened: HashMap::new(),
             untouched: HashMap::new(),
             pins: HashMap::new(),
+            character: stored.opened.styles.length(ONE_CHARACTER),
             broken: HashMap::new(),
             objects: HashMap::new(),
             old_broken: HashMap::new(),
@@ -449,7 +454,8 @@ impl Layouter {
             && opened.column == around.column
             && opened.inlines == item.inlines
             && opened.numbers == numbers
-            && (Arc::ptr_eq(&opened.paragraph, paragraph) || opened.paragraph.same_outside(paragraph))
+            && (styles.length(ONE_CHARACTER) == self.character || !counts_characters(paragraph, styles))
+            && (Arc::ptr_eq(&opened.paragraph, paragraph) || opened.paragraph.same_lines_outside(paragraph))
         {
             item.lines = opened.lines.clone();
             item.known = Known::Learned {
@@ -729,6 +735,26 @@ impl Layouter {
             inside,
         }
     }
+}
+
+/// 여백이나 탭을 글자 수로 적은 문단인가. 바탕글의 글자 크기가 바뀌면 문단의 모양 번호가 그대로여도 줄이 달라진다.
+fn counts_characters(paragraph: &Paragraph, styles: &Styles) -> bool {
+    let Some(shape) = styles.para_shape(paragraph.para_shape) else {
+        return false;
+    };
+    let own = [
+        shape.indent,
+        shape.margin_left,
+        shape.margin_right,
+        shape.space_before,
+        shape.space_after,
+    ];
+    let tabs = styles
+        .tab_stops(shape.tab_stops)
+        .into_iter()
+        .flat_map(|tabs| &tabs.stops);
+    let mut lengths = own.into_iter().chain(tabs.map(|stop| stop.position));
+    lengths.any(|length| matches!(length, style::Measure::Characters(_)))
 }
 
 /// 조합 중인 글자를 넣은 문서

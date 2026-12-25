@@ -1,61 +1,120 @@
 enum CommandError { Unknown, BadParams, BadAddress, Refused, Internal }
 enum ExportError { NoPage, Distribution, Drawing, Save }
 enum FileFormat { Hwp, Hwpx }
+enum ListFormat { None, Outline, Number, Bullet }
 enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, WrongPassword, UnknownEncryption, Damaged }
+enum PasteStyle { Keep, Match }
 enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, ReadOnly, Busy, WouldLose, Verification, NoPath, OtherFormat }
 enum ScriptError { StaleRevision, Unsaved, Command }
+enum Selected { Caret, Text, Cells, Object }
 fn Address::at
 fn Address::of
 fn Address::resolve
+fn Clip::html
+fn Clip::name
+fn Clip::text
 fn CommandInfo::schema
+fn ObjectAddress::of
+fn ObjectAddress::resolve
+fn Session::around
 fn Session::can_redo
 fn Session::can_undo
 fn Session::caret
 fn Session::caret_place
+fn Session::cell_formats
 fn Session::commit_composing
 fn Session::composing
+fn Session::copied
+fn Session::copy
+fn Session::cut
 fn Session::delete_backward
 fn Session::delete_forward
 fn Session::document
 fn Session::export_pdf
+fn Session::find
+fn Session::find_next
 fn Session::fonts
+fn Session::fonts_in_use
 fn Session::format
+fn Session::formats
 fn Session::from_bytes
 fn Session::from_locked_bytes
+fn Session::geometry
 fn Session::is_modified
 fn Session::move_caret
+fn Session::move_cells
 fn Session::move_to
 fn Session::move_to_point
+fn Session::new
+fn Session::object_at
+fn Session::object_formats
 fn Session::open
+fn Session::outline
 fn Session::pages
+fn Session::paste
+fn Session::paste_html
+fn Session::properties
+fn Session::query
 fn Session::redo
 fn Session::render_pages
 fn Session::revision
 fn Session::run
+fn Session::run_all
 fn Session::run_script
 fn Session::save
 fn Session::save_as
 fn Session::select_all
+fn Session::select_block
+fn Session::select_cell_at_caret
+fn Session::select_cells
+fn Session::select_object
+fn Session::select_object_at
+fn Session::selected
+fn Session::selected_formats
 fn Session::selection
 fn Session::set_composing
 fn Session::set_password
+fn Session::set_typing_format
+fn Session::statistics
+fn Session::styles
 fn Session::summary
 fn Session::text
 fn Session::to_bytes
+fn Session::to_markdown
+fn Session::to_text
 fn Session::type_over
 fn Session::type_text
 fn Session::undo
 fn commands
 struct Address { offset }
 struct AddressError
+struct Around { selected, table, cell, cells, object }
+struct CellFormats { cells, mixed }
+struct CellRange
+struct Clip
 struct CommandInfo { id, title, description, example }
+struct Copied { native, html, text }
 struct Exported { page, file }
+struct Formats { char, char_mixed, para, para_mixed, style, style_mixed, list, list_mixed }
+struct Found { from, to, text, page, before, after }
+struct Geometry { tables, objects }
+struct Heading { at, level, label, text, page }
+struct ObjectAddress
+struct ObjectPlace { object, kind, x, y, width, height }
+struct Operation { command, with }
 struct Outcome { caret, changed }
+struct PickedObject { object, kind }
+struct Properties { params, mixed, details }
+struct Query { text, regex, match_case, whole_word, char, para, style }
 struct Script { rev, ops }
 struct ScriptOutcome { pages_before, pages_after, changed, unknown }
 struct Session
+struct Statistics { characters, characters_without_spaces, words, paragraphs, every_paragraph, sections, pages, tables, pictures }
+struct StyleEntry { name, english_name, kind, font, size, bold, italic, color, next }
 struct Summary { format, rev, protection, pages, sections, paragraphs, inside, characters, objects, warnings }
+struct TableLines { table, columns, rows }
+struct TextExport { text, left_out }
 struct TextParagraph { at, page, text, editable }
 struct TextPart { rev, paragraphs, next }
 use doocom_model::protection::Password
