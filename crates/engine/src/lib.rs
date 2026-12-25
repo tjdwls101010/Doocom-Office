@@ -16,6 +16,7 @@ mod history;
 mod html;
 mod html_read;
 mod inspect;
+mod names;
 mod new_document;
 mod picked;
 mod queries;
@@ -34,7 +35,7 @@ pub use doocom_model::protection::Password;
 pub use export::{ExportError, Exported};
 pub use files::{FileFormat, OpenError};
 pub use formats::{CellFormats, Formats, ListFormat};
-pub use inspect::{Summary, TextParagraph, TextPart};
+pub use inspect::{Part, Scope, StyleUse, SubstitutedFont, Summary, TextParagraph, TextPart, View};
 pub use picked::Selected;
 pub use queries::{
     Around, Copied, Geometry, Heading, ObjectPlace, PickedObject, Properties, Statistics, StyleEntry, TableLines,

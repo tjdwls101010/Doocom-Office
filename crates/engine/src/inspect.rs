@@ -1,13 +1,158 @@
 //! 문서를 바꾸지 않고 들여다본다. CLI의 `inspect`가 내보내는 것을 여기서 만든다.
 
-use crate::{address::Address, files::FileFormat, registry::CommandError, session::Session};
+mod check;
+mod contents;
+mod laid_out;
+mod scope;
+
+use crate::{address::Address, files::FileFormat, format::value::Length, registry::CommandError, session::Session};
+use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     paragraph::{ControlKind, Inline, LINE_BREAK, Paragraph},
     position::ParagraphPath,
     protection::Protection,
 };
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::Path,
+};
+
+pub use check::SubstitutedFont;
+pub use scope::Scope;
+
+/// `inspect`로 볼 수 있는 부분
+///
+/// 누름틀 같은 필드(`fields`)는 문서 모델이 필드를 갖게 되면 여기에 더한다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Text,
+    Outline,
+    Tables,
+    Styles,
+    Objects,
+    Layout,
+    Check,
+}
+
+impl Part {
+    pub const ALL: [Part; 7] = [
+        Part::Text,
+        Part::Outline,
+        Part::Tables,
+        Part::Styles,
+        Part::Objects,
+        Part::Layout,
+        Part::Check,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::Text => "text",
+            Part::Outline => "outline",
+            Part::Tables => "tables",
+            Part::Styles => "styles",
+            Part::Objects => "objects",
+            Part::Layout => "layout",
+            Part::Check => "check",
+        }
+    }
+
+    /// 무엇이 나오는지. 도움말에 쓴다.
+    pub fn describes(self) -> &'static str {
+        match self {
+            Part::Text => "문단마다의 주소와 글. 표 칸, 글상자, 각주, 머리말 안의 문단까지",
+            Part::Outline => "개요 문단(제목)의 주소, 수준, 번호, 글",
+            Part::Tables => {
+                "표마다의 주소, 행과 열의 수, 칸마다의 주소와 글. 빈칸도 나온다. 합친 칸에는 덮는 행이나 열의 수(rows, columns)가 있다"
+            }
+            Part::Styles => "스타일의 이름, 쓰인 문단의 수, 글자 크기. 글자 스타일은 쓰인 곳을 세지 못해 null이다",
+            Part::Objects => "그림, 도형, 글상자, 수식, 차트의 주소, 종류, 크기. 차트와 OLE 개체의 kind는 embedded다",
+            Part::Layout => "쪽마다 놓인 본문 문단과, 종이나 칸을 넘친 곳(overflow)",
+            Part::Check => "파일의 구조가 규칙에 어긋난 곳(findings)과, 이 컴퓨터에 없어 다른 것으로 그리는 글꼴",
+        }
+    }
+
+    /// 범위를 좁히는 것 가운데 이 부분에 쓸 수 있는 것: `at`, `pages`, `query`
+    fn takes(self) -> [bool; 3] {
+        match self {
+            Part::Text | Part::Outline | Part::Tables => [true, true, true],
+            Part::Objects | Part::Layout => [true, true, false],
+            Part::Styles => [false, false, true],
+            Part::Check => [false, false, false],
+        }
+    }
+}
+
+/// 한 부분에서 볼 범위
+#[derive(Clone, Debug, Default)]
+pub struct View {
+    pub at: Option<Scope>,
+    /// 1부터 센 쪽들. 비었으면 모든 쪽이다.
+    pub pages: Vec<usize>,
+    /// 이 말이 든 것만
+    pub query: Option<String>,
+    /// 앞 결과의 `next`
+    pub cursor: Option<String>,
+    /// 한 번에 볼 수. 문단, 칸, 쪽처럼 그 부분이 늘어놓는 것의 수다.
+    pub limit: Option<usize>,
+}
+
+impl View {
+    /// 이 쪽들에 보이는 것을 보여 줄 것인가
+    fn shows(&self, pages: BTreeSet<usize>) -> bool {
+        self.pages.is_empty() || self.pages.iter().any(|page| pages.contains(page))
+    }
+
+    fn has_words(&self, text: &str) -> bool {
+        self.query.as_ref().is_none_or(|query| text.contains(&query[..]))
+    }
+
+    /// 이 부분에 쓸 수 없는 것을 말없이 무시하지 않는다.
+    pub fn fits(&self, part: Part) -> Result<(), CommandError> {
+        let given = [self.at.is_some(), !self.pages.is_empty(), self.query.is_some()];
+        for (index, option) in ["--at", "--pages", "--query"].into_iter().enumerate() {
+            if given[index] && !part.takes()[index] {
+                let usable: Vec<&str> = Part::ALL
+                    .into_iter()
+                    .filter(|part| part.takes()[index])
+                    .map(Part::name)
+                    .collect();
+                return Err(CommandError::BadParams(format!(
+                    "--part {}에는 {option}을 쓰지 못한다. {option}을 쓸 수 있는 것: {}",
+                    part.name(),
+                    usable.join(", ")
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `next`에서부터 `limit`개까지 자른다. 자른 것과 전체의 수, 뒤가 더 있으면 이어 읽을 곳을 돌려준다.
+fn cut<T>(
+    mut items: Vec<T>,
+    key: impl Fn(&T) -> String,
+    view: &View,
+    usual: usize,
+) -> Result<(Vec<T>, usize, Option<String>), CommandError> {
+    let total = items.len();
+    if let Some(cursor) = &view.cursor {
+        let start = items.iter().position(|own| key(own) == *cursor).ok_or_else(|| {
+            CommandError::BadParams(format!(
+                "--cursor `{cursor}`에서 이어 읽을 것이 없다. 앞 결과의 next를 그대로 주고, --part와 범위도 그때와 같게 준다"
+            ))
+        })?;
+        items.drain(..start);
+    }
+    let rest = items.split_off(view.limit.unwrap_or(usual).min(items.len()));
+    Ok((items, total, rest.first().map(key)))
+}
+
+fn length(own: HwpUnit) -> Length {
+    Length(own)
+}
 
 /// 문서의 값싼 요약
 #[derive(Debug, Serialize)]
@@ -27,7 +172,15 @@ pub struct Summary {
     pub characters: usize,
     /// 개체의 종류와 수. 표 칸 안의 것까지 센다.
     pub objects: BTreeMap<&'static str, usize>,
+    /// 문단이 쓰는 스타일. 많이 쓴 것부터다.
+    pub styles: Vec<StyleUse>,
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StyleUse {
+    pub name: String,
+    pub paragraphs: usize,
 }
 
 /// 글 한 토막
@@ -55,7 +208,9 @@ impl Session {
         let pages = self.pages().iter().len();
         let mut objects = BTreeMap::new();
         let mut characters = 0;
+        let mut styles: BTreeMap<usize, usize> = BTreeMap::new();
         for (_, paragraph) in self.document().every_paragraph() {
+            *styles.entry(paragraph.style.0 as usize).or_default() += 1;
             characters += paragraph.plain_text().chars().count();
             for inline in paragraph.inlines() {
                 if let Inline::Control(control) = inline
@@ -86,8 +241,87 @@ impl Session {
                 .count(),
             characters,
             objects,
-            warnings: vec![],
+            styles: self.style_uses(styles),
+            warnings: self.warnings(),
         }
+    }
+
+    fn style_uses(&self, counts: BTreeMap<usize, usize>) -> Vec<StyleUse> {
+        let named = &self.document().styles.named;
+        let used = counts.into_iter().filter_map(|(index, paragraphs)| {
+            let name = named.get(index)?.name.clone();
+            Some(StyleUse { name, paragraphs })
+        });
+        let mut used: Vec<StyleUse> = used.collect();
+        used.sort_by_key(|own| std::cmp::Reverse(own.paragraphs));
+        used
+    }
+
+    fn warnings(&mut self) -> Vec<String> {
+        let mut out = vec![];
+        if matches!(self.document().protection, Protection::Distribution { .. }) {
+            out.push("배포용 문서라 읽고 그릴 수만 있다. 고치거나 다른 형식으로 바꾸지 못한다".into());
+        }
+        let fonts: Vec<String> = self.substituted_fonts().into_iter().map(|own| own.font).collect();
+        if !fonts.is_empty() {
+            out.push(format!(
+                "이 컴퓨터에 없는 글꼴은 비슷한 것으로 그린다. 문서에 적힌 이름은 그대로 남는다: {}",
+                fonts.join(", ")
+            ));
+        }
+        let pages = self.pages().clone();
+        let over = laid_out::overflowing(self.document(), &pages);
+        if !over.is_empty() {
+            let shown: Vec<String> = over.iter().take(10).map(ToString::to_string).collect();
+            let rest = if over.len() > shown.len() { " …" } else { "" };
+            out.push(format!(
+                "종이나 칸을 넘친 것이 있는 쪽: {}{rest}. 어디인지는 --part layout의 overflow에 있다",
+                shown.join(", ")
+            ));
+        }
+        out
+    }
+
+    /// 문서의 한 부분을 JSON으로. `file`은 연 파일이고, 구조를 검사할 때만 다시 읽는다.
+    pub fn inspect(&mut self, part: Part, view: &View, file: &Path) -> Result<Value, CommandError> {
+        view.fits(part)?;
+        let pages = self.pages().clone();
+        let count = pages.iter().len();
+        if let Some(missing) = view.pages.iter().find(|page| !(1..=count).contains(*page)) {
+            return Err(CommandError::BadParams(format!(
+                "{missing}쪽이 없다. 이 문서는 {count}쪽까지다"
+            )));
+        }
+        let headings = if part == Part::Outline { self.outline() } else { vec![] };
+        let document = self.document();
+        let within = match &view.at {
+            Some(scope) => scope.find(document)?,
+            None => scope::Found::Everything,
+        };
+        let own = if part == Part::Layout {
+            laid_out::layout(document, &pages, &within, view)?
+        } else if part == Part::Check {
+            check::check(self, file, view)?
+        } else {
+            let looking = contents::Looking {
+                document,
+                places: laid_out::Whereabouts::of(&pages),
+                within,
+                view,
+            };
+            match part {
+                Part::Outline => looking.outline(headings)?,
+                Part::Tables => looking.tables()?,
+                Part::Styles => looking.styles()?,
+                Part::Objects => looking.objects()?,
+                _ => looking.text()?,
+            }
+        };
+        let mut out = json!({ "rev": self.revision() });
+        if let (Some(out), Value::Object(own)) = (out.as_object_mut(), own) {
+            out.extend(own);
+        }
+        Ok(out)
     }
 
     /// `from`부터 문단 `limit`개의 글. 표 칸과 글상자 안의 문단은 그것이 놓인 문단의 바로 뒤에 온다. `query`가 있으면 그 말이 든 문단만 센다.

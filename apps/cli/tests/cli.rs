@@ -2,103 +2,11 @@
 
 #![allow(clippy::unwrap_used)]
 
-use doocom_engine::{Password, Session};
-use doocom_fonts::Fonts;
+mod common;
+
+use common::*;
 use serde_json::{Value, json};
-use std::{
-    fs,
-    io::{Cursor, Write},
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-};
-use tempfile::TempDir;
-
-struct Folder(TempDir);
-
-impl Folder {
-    fn new() -> Self {
-        let folder = Folder(tempfile::tempdir().unwrap());
-        fs::write(folder.path("a.hwpx"), hwpx(&["첫 문단", "둘째 문단", "셋째 문단"])).unwrap();
-        folder
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.path().join(name)
-    }
-
-    /// `a.hwpx`에 암호를 건 사본을 만든다.
-    fn lock(&self, name: &str, password: &str) {
-        let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts/test.ttf");
-        let fonts = Fonts::from_file(fs::read(font).unwrap().into(), 0).unwrap();
-        let mut session = Session::open(&self.path("a.hwpx"), None, fonts).unwrap();
-        session.set_password(Some(Password::new(password))).unwrap();
-        session.save_as(&self.path(name), false, false).unwrap();
-    }
-
-    /// 종료 코드와 표준 출력의 JSON
-    fn doocom(&self, args: &[&str], input: &str) -> (i32, Value) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_doocom"))
-            .args(args)
-            .current_dir(self.0.path())
-            .env(
-                "DOOCOM_FONT",
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts/test.ttf"),
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
-        let text = String::from_utf8(out.stdout).unwrap();
-        (
-            out.status.code().unwrap(),
-            serde_json::from_str(&text).unwrap_or(Value::String(text)),
-        )
-    }
-
-    fn rev(&self, file: &str) -> String {
-        self.doocom(&["inspect", file], "").1["rev"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    }
-
-    fn texts(&self, file: &str) -> Vec<String> {
-        let (_, value) = self.doocom(&["inspect", file, "--part", "text"], "");
-        value["paragraphs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|p| p["text"].as_str().unwrap().to_owned())
-            .collect()
-    }
-}
-
-fn hwpx(paragraphs: &[&str]) -> Vec<u8> {
-    let space = r#"xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph""#;
-    let body: String = paragraphs
-        .iter()
-        .map(|text| format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#))
-        .collect();
-    let content = r#"<package><manifest><item id="s" href="Contents/section0.xml"/></manifest><spine><itemref idref="s"/></spine></package>"#;
-    let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
-    for (name, text) in [
-        ("mimetype", "application/hwp+zip"),
-        ("Contents/header.xml", "<head/>"),
-        ("Contents/section0.xml", &format!("<sec {space}>{body}</sec>")),
-        ("Contents/content.hpf", content),
-        ("META-INF/manifest.xml", "<manifest></manifest>"),
-    ] {
-        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
-        zip.write_all(text.as_bytes()).unwrap();
-    }
-    zip.finish().unwrap().into_inner()
-}
-
-fn insert(rev: &str, at: &str, text: &str) -> String {
-    json!({ "rev": rev, "ops": [{ "do": "text.insert", "with": { "at": at, "text": text } }] }).to_string()
-}
+use std::fs;
 
 #[test]
 fn 요약에서_시작해_고치고_저장한_결과를_다시_본다() {
@@ -309,7 +217,7 @@ fn 암호_문서를_읽고_고친다() {
 #[test]
 fn 쪽을_그림과_pdf로_만든다() {
     let f = Folder::new();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/typing.hwpx");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/typing.hwpx");
     fs::copy(fixture, f.path("b.hwpx")).unwrap();
     // `a.hwpx`에는 종이의 크기가 없다. 한글처럼 A4로 본다.
     assert_eq!(f.doocom(&["render", "a.hwpx", "--out", "그림"], "").0, 0);
@@ -388,4 +296,146 @@ fn 다른_형식으로_바꾼다() {
         0
     );
     assert_eq!(f.doocom(&["inspect", "비밀.hwp"], "").0, 4);
+}
+
+/// `run --help`에서 줄 처음이 `{"ops"`나 `{"rev"`인 예를 꺼낸다.
+fn example(help: &str, start: &str) -> Value {
+    let from = help.find(&format!("\n{start}")).unwrap();
+    let to = from + help[from..].find("\n]}").unwrap() + 3;
+    serde_json::from_str(&help[from..to]).unwrap()
+}
+
+#[test]
+fn 도움말의_예와_결과의_이름이_실제와_같다() {
+    let f = Folder::new();
+    fs::write(f.path("로고.png"), PNG).unwrap();
+    let (_, help) = f.doocom(&["run", "--help"], "");
+    let help = help.as_str().unwrap();
+    let script = example(help, "{\"ops\"");
+    let (code, made) = f.doocom(
+        &["run", "--new", "--script", "-", "--out", "n.hwpx"],
+        &script.to_string(),
+    );
+    assert_eq!(code, 0, "{made}");
+    let told = help.lines().find(|line| line.starts_with("결과: ")).unwrap();
+    for name in made.as_object().unwrap().keys() {
+        assert!(told.contains(&name[..]), "결과의 {name}을 도움말이 말하지 않는다");
+    }
+    assert!(made.as_object().unwrap().len() == 10, "도움말이 말하는 열 가지: {made}");
+
+    // 있는 문서를 고치는 예의 주소에 맞는 문서
+    let ops = json!([
+        { "do": "text.insert", "as": "a", "with": { "at": "s1/p1", "text": "머리\n2024년 계획\n\n" } },
+        { "do": "table.create", "with": { "at": "$a/p4", "rows": 2, "columns": 2 } },
+    ]);
+    let (code, _) = f.doocom(
+        &["run", "--new", "--script", "-", "--out", "e.hwpx"],
+        &json!({ "ops": ops }).to_string(),
+    );
+    assert_eq!(code, 0);
+    let mut script = example(help, "{\"rev\"");
+    script["rev"] = json!(f.rev("e.hwpx"));
+    let (code, made) = f.doocom(&["run", "e.hwpx", "--script", "-", "--in-place"], &script.to_string());
+    assert_eq!(code, 0, "{made}");
+    let texts = f.texts("e.hwpx");
+    assert!(
+        texts.contains(&"2025년 계획".to_owned()) && texts.contains(&"홍길동".to_owned()),
+        "{texts:?}"
+    );
+
+    // 한 문단은 한 줄이다. 쉼표나 조사에서 끊긴 줄이 없으면 접히지 않은 것이다.
+    for command in ["inspect", "run", "render", "convert", "commands"] {
+        let (code, help) = f.doocom(&[command, "--help"], "");
+        let help = help.as_str().unwrap().to_owned();
+        assert_eq!(code, 0);
+        assert!(
+            !help
+                .lines()
+                .any(|line| line.ends_with(',') && !line.contains(['"', '{', ']', '}'])),
+            "{command}"
+        );
+    }
+    let (_, help) = f.doocom(&["inspect", "--help"], "");
+    for part in ["text", "outline", "tables", "styles", "objects", "layout", "check"] {
+        assert!(help.as_str().unwrap().contains(&format!("\n  {part}  ")), "{part}");
+        let (code, own) = f.doocom(&["inspect", "e.hwpx", "--part", part], "");
+        assert!(
+            code == 0 && own["total"].is_u64() && own.get("next").is_some(),
+            "{part}: {own}"
+        );
+    }
+}
+
+/// 명령마다의 예를, 그 예가 가리키는 것이 있는 문서에서 돌린다.
+#[test]
+fn 등록된_모든_명령의_예가_실행된다() {
+    let f = Folder::new();
+    fs::write(f.path("a.png"), PNG).unwrap();
+    let ops = json!([
+        { "do": "text.insert", "as": "a", "with": { "at": "s1/p1", "text": "머리글이다\n이름, 나이\n성진, 서른\n\n\n끝" } },
+        { "do": "table.create", "with": { "at": "$a/p4", "rows": 4, "columns": 4 } },
+        { "do": "picture.insert", "with": { "at": "$a/p5", "file": "a.png", "width": "30mm" } },
+        { "do": "shape.insert", "with": { "at": "$a/p5", "kind": "text_box", "width": "50mm", "height": "10mm" } },
+        { "do": "style.create", "with": { "name": "제목" } },
+        { "do": "note.insert", "with": { "at": "$a/p2", "kind": "footnote", "text": "주" } },
+    ]);
+    let (code, made) = f.doocom(
+        &["run", "--new", "--script", "-", "--out", "all.hwpx"],
+        &json!({ "ops": ops }).to_string(),
+    );
+    assert_eq!(code, 0, "{made}");
+    let rev = f.rev("all.hwpx");
+    let (_, list) = f.doocom(&["commands"], "");
+    let mut failed = vec![];
+    for command in list["commands"].as_array().unwrap() {
+        let id = command["id"].as_str().unwrap();
+        let (_, detail) = f.doocom(&["commands", id], "");
+        let script = json!({ "rev": rev, "ops": [detail["example"]] }).to_string();
+        let (code, value) = f.doocom(&["run", "all.hwpx", "--script", "-", "--dry-run"], &script);
+        if code != 0 {
+            failed.push(format!("{id}: {}", value["error"]["message"]));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn 출력을_다_읽지_않아도_조용히_끝난다() {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_doocom"))
+        .arg("commands")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!((out.status.code(), &out.stderr[..]), (Some(0), &b""[..]));
+}
+
+#[test]
+fn 찾은_명령이_없거나_인자가_틀리면_다음에_할_일을_말한다() {
+    let f = Folder::new();
+    let (code, none) = f.doocom(&["commands", "--search", "없는말"], "");
+    assert!(
+        code == 0 && none["note"].as_str().unwrap().contains("doocom commands"),
+        "{none}"
+    );
+    let cases: [(&[&str], &str); 3] = [
+        (&["inspect", "a.hwpx", "--limit", "0"], "1부터"),
+        (&["inspect", "a.hwpx", "--nope"], "doocom inspect --help"),
+        (&["nope"], "doocom --help"),
+    ];
+    for (args, why) in cases {
+        let (code, value) = f.doocom(args, "");
+        let told = value["error"]["message"].as_str().unwrap();
+        assert!(code == 2 && told.contains(why), "{args:?}: {told}");
+    }
+    let script = json!({ "ops": [{ "do": "table.create", "with": { "at": "s1/p1" } }] }).to_string();
+    let (code, value) = f.doocom(&["run", "--new", "--script", "-", "--dry-run"], &script);
+    let told = value["error"]["message"].as_str().unwrap();
+    assert!(
+        code == 1 && told.contains("rows") && told.contains("doocom commands table.create"),
+        "{told}"
+    );
 }
