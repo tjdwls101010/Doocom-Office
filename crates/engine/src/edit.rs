@@ -370,7 +370,17 @@ impl Draft {
     ///
     /// 지운 자리에 새 글을 넣을 곳을 돌려준다. 형광펜이 시작하자마자 지웠으면 남긴 시작 표시의 뒤다. 그래야 바꿔 친 글도 형광펜 안에 있다.
     pub fn delete(&mut self, from: &Position, to: &Position, objects: bool) -> Position {
-        let kept = self.controls_to_keep(from, to, objects);
+        let kept = self.controls_to_keep(from, to, |own| objects && is_visible(own));
+        self.delete_between(from, to, &kept)
+    }
+
+    /// `delete`와 같되, 글자처럼 놓이지 않은 표와 그림은 남긴다. 낱말이나 줄을 지울 때 멀리 보이는 것이 함께 사라지지 않게 한다.
+    pub fn delete_text(&mut self, from: &Position, to: &Position) -> Position {
+        let kept = self.controls_to_keep(from, to, |own| is_visible(own) && !floats(own));
+        self.delete_between(from, to, &kept)
+    }
+
+    fn delete_between(&mut self, from: &Position, to: &Position, kept: &[(Position, Inline)]) -> Position {
         let begins = self.begins_at(from);
         let inside = kept.iter().take_while(|(_, inline)| begins.contains(inline)).count();
         let (first, last) = (from.path.index(), to.path.index());
@@ -485,7 +495,12 @@ impl Draft {
         inlines.take(count).take_while(begins).cloned().collect()
     }
 
-    fn controls_to_keep(&self, from: &Position, to: &Position, objects: bool) -> Vec<(Position, Inline)> {
+    fn controls_to_keep(
+        &self,
+        from: &Position,
+        to: &Position,
+        goes: impl Fn(&Control) -> bool,
+    ) -> Vec<(Position, Inline)> {
         let mut inside = vec![];
         for index in from.path.index()..=to.path.index() {
             let path = from.path.with_index(index);
@@ -506,7 +521,7 @@ impl Draft {
         let is_whole = |control: &Control| {
             control.pair.is_some() && inside.iter().filter(|(_, other)| other.pair == control.pair).count() == 2
         };
-        let removed = |control: &Control| is_whole(control) || is_character(control) || objects && is_visible(control);
+        let removed = |control: &Control| is_whole(control) || is_character(control) || goes(control);
         let kept = inside.iter().filter(|(_, control)| !removed(control));
         kept.map(|(at, control)| (at.clone(), Inline::Control(control.clone())))
             .collect()
@@ -521,6 +536,11 @@ fn depth(path: &ParagraphPath) -> usize {
 /// 글자처럼 쓰는 컨트롤인가. 겹친 글자와 덧말은 표나 그림과 달리 글의 일부라, 글을 지우면 함께 지워진다.
 pub fn is_character(control: &Control) -> bool {
     matches!(control.kind, ControlKind::Overlap | ControlKind::Ruby)
+}
+
+/// 글자처럼 놓이지 않아 보이는 곳이 커서에서 멀 수 있는 표나 그림인가
+pub fn floats(control: &Control) -> bool {
+    control.kind.is_object() && control.frame.as_deref().is_some_and(|own| !own.as_character)
 }
 
 /// 화면에 보이는 컨트롤인가. 커서가 글자처럼 하나씩 지나가고, 고른 글과 함께 지워진다.

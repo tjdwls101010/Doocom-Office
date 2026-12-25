@@ -44,9 +44,9 @@ fn 표를_만들면_글이_놓이는_너비에_맞고_커서는_첫_칸에_있�
         "table.create",
         json!({ "at": "s1/p7", "rows": 2, "columns": 3, "text": [["가", "나\n다"], ["라"]], "header": true }),
     );
-    assert_eq!(outcome.caret, address("s1/p7/t1/r1c1/p1@0"));
-    assert_eq!(cell_texts(&session, 6), ["가", "나/다", "", "라", "", ""]);
-    let (control, own) = table(&session, 6);
+    assert_eq!(outcome.caret, address("s1/p8/t1/r1c1/p1@0"));
+    assert_eq!(cell_texts(&session, 7), ["가", "나/다", "", "라", "", ""]);
+    let (control, own) = table(&session, 7);
     // 본문은 10,000이고 표의 좌우 바깥 여백이 283씩이다.
     assert_eq!(own.column_widths().iter().map(|own| own.0).sum::<i32>(), 10_000 - 566);
     // 10pt 글 한 줄과 위아래 안 여백 141씩
@@ -419,7 +419,7 @@ fn 새_표는_쪽을_넘어도_줄이_모두_종이에_있다() {
     let rows: Vec<_> = (0..session.statistics().pages)
         .flat_map(|page| session.geometry(page).tables)
         .collect();
-    let own: Vec<_> = rows.iter().filter(|own| own.table.to_string() == "s1/p2/t1").collect();
+    let own: Vec<_> = rows.iter().filter(|own| own.table.to_string() == "s1/p3/t1").collect();
     assert!(own.len() > 2);
     // 종이의 높이는 140pt다.
     assert!(own.iter().flat_map(|own| &own.rows).all(|(_, y)| *y <= 140.0));
@@ -427,11 +427,46 @@ fn 새_표는_쪽을_넘어도_줄이_모두_종이에_있다() {
     session
         .run(
             "table.create",
-            json!({ "at": "s1/p2/t1/r1c1/p1", "rows": 1, "columns": 1 }),
+            json!({ "at": "s1/p3/t1/r1c1/p1", "rows": 1, "columns": 1 }),
         )
         .unwrap();
     let nested = session.document().every_paragraph().filter(|(path, _)| !path.is_body());
     let mut nested = nested.flat_map(|(_, own)| own.controls().map(|(_, own)| own.clone()).collect::<Vec<_>>());
     let nested = nested.find(|own| own.table.is_some()).unwrap();
     assert!(nested.frame.as_ref().unwrap().as_character);
+}
+
+#[test]
+fn 글_끝에서_만든_표는_그_글의_아래에_온다() {
+    let mut session = workshop();
+    let before = texts(&session);
+    session
+        .run("table.create", json!({ "at": "s1/p2@3", "rows": 1, "columns": 2 }))
+        .unwrap();
+    let after = texts(&session);
+    assert_eq!(after[1], "바사 ");
+    assert!(after[2].ends_with("아자차"), "{}", after[2]);
+    assert_eq!(after.len(), before.len() + 1);
+    let table = session.geometry(0).tables[0].clone();
+    assert_eq!(table.table.to_string(), "s1/p3/t1");
+    assert!(session.undo());
+    assert_eq!(texts(&session), before);
+    // 번호가 있는 셋째 문단의 끝이면 표가 다음 번호를 달지 않는다.
+    session
+        .run("table.create", json!({ "at": "s1/p3", "rows": 1, "columns": 1 }))
+        .unwrap();
+    let heading = |own: usize| {
+        let own = session.document().paragraph(&ParagraphPath::body(0, own)).unwrap();
+        session.document().styles.para_shape(own.para_shape).unwrap().heading
+    };
+    assert!(matches!(heading(2), Heading::Number { .. }) && heading(3) == Heading::None);
+    assert!(session.undo());
+    // 글자처럼 취급하면 글의 가운데에 있을 수 있어 나누지 않는다.
+    session
+        .run(
+            "table.create",
+            json!({ "at": "s1/p2@3", "rows": 1, "columns": 2, "as_character": true }),
+        )
+        .unwrap();
+    assert_eq!(texts(&session).len(), before.len());
 }

@@ -16,10 +16,10 @@ use doocom_model::{
     document::Document,
     frame::{Extent, Frame, TextWrap},
     number::NumberKind,
-    paragraph::{Control, ControlKind, List, ListRole, Paragraph},
+    paragraph::{Control, ControlKind, List, ListRole, OBJECT, Paragraph},
     position::{ParagraphPath, Position},
     step::Side,
-    style::{BorderFill, BorderFillId, CharShape},
+    style::{BorderFill, BorderFillId, CharShape, Heading, ParaShape, Styles},
     table::{Cell, CellAlignment, Sides, Table},
     table_edit::{TableEdit, TableError},
 };
@@ -71,8 +71,7 @@ pub struct Create {
 impl Command for Create {
     const ID: &'static str = "table.create";
     const TITLE: &'static str = "표 만들기";
-    const DESCRIPTION: &'static str =
-        "표를 만든다. 쪽을 넘으면 줄에서 나뉜다. 칸의 글은 바탕글 스타일이고, 네 변에 0.12mm 실선이 있다.";
+    const DESCRIPTION: &'static str = "표를 만든다. 쪽을 넘으면 줄에서 나뉜다. 넣을 자리의 앞에 글이 있으면 문단을 나눠 그 아래에 놓고, 글자처럼 취급하는 표만 글 사이에 놓는다. 칸의 글은 바탕글 스타일이고, 네 변에 0.12mm 실선이 있다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p2", "rows": 2, "columns": 3, "text": [["이름", "나이", "비고"], ["성진", "30"]], "header": true}"#;
     const FAILURES: &'static [&'static str] = &[
         "`text`의 줄이나 칸이 `rows`, `columns`보다 많으면 표에 들어가지 않는다며 실패한다. 모자라는 것은 빈 칸이 된다.",
@@ -115,6 +114,7 @@ impl Command for Create {
                 .for_each(|cell| cell.header = true);
         }
         place_as(&mut control, self.as_character);
+        let at = below_text(context, at, &control)?;
         context
             .draft
             .insert_control(&at, control)
@@ -128,6 +128,31 @@ pub fn place_as(control: &mut Control, as_character: Option<bool>) {
     if let (Some(frame), Some(given)) = (&mut control.frame, as_character) {
         frame.as_character = given;
     }
+}
+
+/// 자리를 차지하는 표를 넣을 곳. 그런 표는 달린 문단의 위에 놓이므로, 앞에 글이 있으면 문단을 나눠 그 글의 아래에 놓는다. 나뉜 문단은 새 항목이 아니라 앞 글에 이어지는 것이라 번호를 달지 않는다.
+pub fn below_text(context: &mut Context<'_>, at: Position, control: &Control) -> Result<Position, CommandError> {
+    let has_text = context.draft.paragraph(&at.path).is_some_and(|own| {
+        own.units()[own.text_start().min(at.offset)..at.offset]
+            .iter()
+            .any(|own| *own != OBJECT)
+    });
+    if !has_text || !crate::edit::floats(control) {
+        return Ok(at);
+    }
+    let below = context.draft.split(&at);
+    let plain = |own: &ParaShape, _: &mut Styles| {
+        Ok(ParaShape {
+            heading: Heading::None,
+            ..own.clone()
+        })
+    };
+    let path = std::slice::from_ref(&below.path);
+    context
+        .draft
+        .reshape_paras(path, plain)
+        .map_err(CommandError::Refused)?;
+    Ok(below)
 }
 
 /// 새 칸에 넣을 것

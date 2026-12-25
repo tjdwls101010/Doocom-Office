@@ -1,7 +1,7 @@
 use crate::{
     address::{Address, ObjectAddress},
     cmd,
-    edit::{Draft, is_visible},
+    edit::{Draft, floats, is_visible},
     files::{self, FileFormat, Loaded, OpenError, Origin},
     format::char::CharFormat,
     formats::Formats,
@@ -524,19 +524,46 @@ impl Session {
         result
     }
 
-    /// 커서와 이웃한 자리 `other` 사이에 달린, 글자처럼 놓이지 않은 개체
+    /// 커서와 이웃한 자리 `other` 사이에 달린, 글자처럼 놓이지 않은 개체. 커서는 책갈피처럼 보이지 않는 것을 건너뛰므로 사이에 여럿이 있을 수 있다.
     fn floating_between(&self, other: &Position) -> Option<ObjectAddress> {
         if other.path != self.caret.path {
             return None;
         }
+        let between = other.offset.min(self.caret.offset)..other.offset.max(self.caret.offset);
+        let mut controls = self.document.paragraph(&other.path)?.controls();
+        let (offset, _) = controls.find(|(at, own)| between.contains(at) && floats(own))?;
         let at = Position {
             path: other.path.clone(),
-            offset: other.offset.min(self.caret.offset),
+            offset,
         };
-        let mut controls = self.document.paragraph(&at.path)?.controls();
-        let (_, control) = controls.find(|(offset, _)| *offset == at.offset)?;
-        let floats = control.kind.is_object() && control.frame.as_deref().is_some_and(|own| !own.as_character);
-        floats.then(|| ObjectAddress::of(&self.document, &at)).flatten()
+        ObjectAddress::of(&self.document, &at)
+    }
+
+    /// 낱말이나 줄을 지우는 글쇠가 커서를 옮기며 고른 글을 지운다. 고른 것을 지우는 것과 달리, 그 사이에 달린 떠 있는 개체는 남긴다. 사람은 거기 달린 줄 모른다.
+    pub fn delete_passed(&mut self) -> Result<(), CommandError> {
+        let passed = self.selection().filter(|_| self.picked.is_none());
+        let has_floating = |own: &Range<Position>| {
+            let every = self.document.every_paragraph();
+            let inside = every.filter(|(path, _)| (&own.start.path..=&own.end.path).contains(&path));
+            let mut inside = inside.filter(|(path, _)| path.same_list(&own.start.path));
+            inside.any(|(path, paragraph)| {
+                paragraph.controls().any(|(offset, control)| {
+                    let at = Position {
+                        path: path.clone(),
+                        offset,
+                    };
+                    own.contains(&at) && floats(control)
+                })
+            })
+        };
+        let Some(own) = passed.filter(has_floating) else {
+            return self.delete_forward();
+        };
+        self.edit_with(|context| {
+            cmd::text::refuse_range(context, &own, true)?;
+            let own = cmd::text::outside_guides(context, own)?;
+            Ok(context.draft.delete_text(&own.start, &own.end))
+        })
     }
 
     /// `range`의 두 끝 사이에서 나뉜 구역과 문단 앞 단 설정을 없앤다. 커서는 있던 글에 남는다.

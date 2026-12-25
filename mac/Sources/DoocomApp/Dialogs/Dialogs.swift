@@ -14,7 +14,7 @@ enum Dialogs {
         case .paraBorder: paraBorder
         case .styles: styles(state)
         case .numbering: numbering(state)
-        case .createTable: createTable
+        case .createTable: createTable(state)
         case .table: table
         case .cellBorder: cellBorder
         case .splitCell: splitCell(state)

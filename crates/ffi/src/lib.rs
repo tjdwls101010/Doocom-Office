@@ -13,11 +13,11 @@ mod session;
 mod view;
 
 pub use editing::{
-    DoocomMotion, doocom_commit_composing, doocom_composing_length, doocom_delete, doocom_enter_repeated,
-    doocom_leave_repeated, doocom_look_at, doocom_move, doocom_move_cells, doocom_move_in_paragraph,
-    doocom_move_to_point, doocom_redo, doocom_select_all, doocom_select_block, doocom_select_cells,
-    doocom_select_in_paragraph, doocom_select_object_at, doocom_set_composing, doocom_set_typing_format,
-    doocom_step_cell, doocom_type_over, doocom_type_text, doocom_undo,
+    DoocomMotion, doocom_commit_composing, doocom_composing_length, doocom_delete, doocom_delete_passed,
+    doocom_enter_repeated, doocom_leave_repeated, doocom_look_at, doocom_move, doocom_move_cells,
+    doocom_move_in_paragraph, doocom_move_to_point, doocom_redo, doocom_select_all, doocom_select_block,
+    doocom_select_cells, doocom_select_in_paragraph, doocom_select_object_at, doocom_set_composing,
+    doocom_set_typing_format, doocom_step_cell, doocom_type_over, doocom_type_text, doocom_undo,
 };
 pub use printing::{
     DoocomPrinted, doocom_printed, doocom_printed_count, doocom_printed_draw, doocom_printed_free, doocom_printed_png,

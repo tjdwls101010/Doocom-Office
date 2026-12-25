@@ -400,7 +400,7 @@ fn 새_개체는_한글처럼_세어질_번호의_갈래를_갖는다() {
     run(
         &mut session,
         "table.create",
-        json!({ "at": "s1/p2", "rows": 1, "columns": 1 }),
+        json!({ "at": "s1/p2@0", "rows": 1, "columns": 1 }),
     );
     run(
         &mut session,

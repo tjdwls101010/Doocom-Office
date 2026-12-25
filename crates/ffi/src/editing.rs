@@ -208,6 +208,14 @@ pub extern "C" fn doocom_leave_repeated(session: &mut DoocomSession) -> bool {
     guard(false, || session.session.leave_repeated())
 }
 
+/// 낱말이나 줄을 지우는 글쇠가 커서를 옮기며 고른 글을 지운다. 그 사이에 달린 떠 있는 개체는 남긴다. 성공이면 null, 실패면 이유
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_delete_passed(session: &mut DoocomSession) -> *mut c_char {
+    error_text(guard(internal(), || {
+        session.session.delete_passed().map_err(|error| error.to_string())
+    }))
+}
+
 /// 고른 글 없이 글자 모양을 바꾼다. 커서를 옮기기 전에 이어서 치는 글이 이 모양을 갖는다. `set`은 `char.format`의 `set`과 같은 JSON이다. 성공이면 null, 실패면 이유
 ///
 /// # Safety

@@ -258,6 +258,22 @@ struct DialogTests {
         again.close()
     }
 
+    @Test("주석 번호의 앞뒤 글자가 없으면 칸이 비고, 비우면 없어진다")
+    func noteMarks() throws {
+        let bench = try Bench.report(.caret("s1/p5@0"))
+        let now = { bench.value("note.format", "set.prefix") }
+        let (add, first) = try open(.noteShape, in: bench)
+        #expect(first.shown("앞 글자") != "none" && first.shown("뒤 글자") != "none")
+        try first.set("앞 글자", "(")
+        add.confirm()
+        #expect(now() == "(")
+        let (clear, second) = try open(.noteShape, in: bench)
+        #expect(second.shown("앞 글자") == "(")
+        try second.set("앞 글자", "")
+        clear.confirm()
+        #expect(now() == "none")
+    }
+
     @Test("글 칸에는 none이라는 말도 칠 수 있다")
     func typingNone() throws {
         let bench = try Bench.report()
@@ -338,6 +354,16 @@ struct DialogTests {
         #expect(bench.session.undo())
         try bench.pick(.cells("r2c1:r3c2"))
         #expect(try bench.session.properties(of: "cell.border").details?[path: "lines.left.width"] == "0.12mm" && bench.value("cell.format", "set.fill") == "none")
+    }
+
+    @Test("칸 안에서 만드는 표는 글과 함께 흐르고, 본문에서는 쪽을 넘으면 나뉜다", arguments: [true, false])
+    func newTableInside(inside: Bool) throws {
+        let bench = try Bench.report(.caret(inside ? "\(Report.table)/r2c1/p1" : "s1/p5@0"))
+        let (create, _) = try open(.createTable, in: bench)
+        create.confirm()
+        let table = try #require(bench.session.context?.table)
+        #expect(table.hasPrefix(Report.table) == inside)
+        #expect(bench.session.flowsWithText(table) == inside)
     }
 
     @Test("표 만들기, 줄·칸 추가와 지우기, 셀 나누기")

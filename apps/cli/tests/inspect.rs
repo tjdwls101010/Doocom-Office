@@ -16,7 +16,7 @@ fn document(f: &Folder) {
         { "do": "style.apply", "with": { "from": "$b/p1", "to": "$b/p1", "style": "개요 1" } },
         { "do": "style.apply", "with": { "from": "$b/p4", "to": "$b/p4", "style": "개요 2" } },
         { "do": "page.break", "with": { "at": "$b/p4" } },
-        { "do": "table.create", "as": "t", "with": { "at": "$b/p3", "rows": 3, "columns": 3, "text": [["이름", "", "비고"], ["성진", "예산 담당"], ["합계"]] } },
+        { "do": "table.create", "as": "t", "with": { "at": "$b/p3@0", "rows": 3, "columns": 3, "text": [["이름", "", "비고"], ["성진", "예산 담당"], ["합계"]] } },
         { "do": "cell.merge", "with": { "table": "$t", "cells": "r1c1:r1c2" } },
         { "do": "text.insert", "with": { "at": "$t/r3c3/p1", "text": "끝\n칸" } },
         { "do": "picture.insert", "with": { "at": "$b/p6", "file": "a.png", "width": "30mm", "height": "20mm", "caption": "점" } },

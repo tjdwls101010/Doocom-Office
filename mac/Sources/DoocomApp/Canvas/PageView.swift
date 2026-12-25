@@ -315,9 +315,10 @@ public final class PageView: NSView {
         let target = pagePoint(convert(event.locationInWindow, from: nil))
         let extending = event.modifierFlags.contains(.shift)
         if !extending, session.selectObject(onPage: target.page, at: target.point) { return refresh(scrollToCaret: false) }
+        let start = session.context?.selected.kind == .cells ? cellAnchor.map { "\($0.table)/r\($0.row)c\($0.column)" } : session.place?.from
         session.move(toPage: target.page, point: target.point, extending: extending)
         // 두 번 누르면 낱말을, 세 번 누르면 문단을 고른다.
-        cellAnchor = blockAnchor(cell(at: target.page, target.point))
+        cellAnchor = blockAnchor(cell(at: target.page, target.point), from: start)
         selectUnit(event.clickCount, at: target.point)
         dragUnit = event.clickCount < 2 ? nil : session.place.map { (event.clickCount, $0.from, $0.to) }
         refresh(scrollToCaret: false)
@@ -417,8 +418,11 @@ public final class PageView: NSView {
     }
 
     /// ⇧를 누르고 눌러 셀 블록이 되었으면, 누른 칸의 맞은편에 있는 칸. 거기서부터 끈 것으로 보아야 손이 떨려도 블록이 줄지 않는다.
-    private func blockAnchor(_ pressed: (table: String, row: Int, column: Int)?) -> (table: String, row: Int, column: Int)? {
+    private func blockAnchor(_ pressed: (table: String, row: Int, column: Int)?, from start: String?) -> (table: String, row: Int, column: Int)? {
         guard let pressed, let context = session.context, context.selected.kind == .cells, context.table == pressed.table, let span = context.selected.cells.flatMap(CellSpan.init) else { return pressed }
+        // 누르기 전에 있던 칸이 블록의 모서리면 거기서 늘린 것이다. 합친 칸은 여러 줄에 걸쳐 있어 누른 자리만으로는 어느 쪽 끝인지 모른다.
+        func isEnd(_ own: Int, _ range: ClosedRange<Int>) -> Bool { own == range.lowerBound || own == range.upperBound }
+        if let start, start.hasPrefix(pressed.table + "/"), let own = CellSpan(String(start.dropFirst(pressed.table.count + 1).prefix { $0 != "/" })), isEnd(own.rows.lowerBound, span.rows), isEnd(own.columns.lowerBound, span.columns) { return (pressed.table, own.rows.lowerBound, own.columns.lowerBound) }
         func far(_ own: Int, _ range: ClosedRange<Int>) -> Int { own == range.upperBound ? range.lowerBound : range.upperBound }
         return (pressed.table, far(pressed.row, span.rows), far(pressed.column, span.columns))
     }

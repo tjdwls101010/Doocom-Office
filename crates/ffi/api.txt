@@ -9,6 +9,7 @@ fn doocom_commands
 fn doocom_commit_composing
 fn doocom_composing_length
 fn doocom_delete
+fn doocom_delete_passed
 fn doocom_draw_page
 fn doocom_draw_repeated
 fn doocom_enter_repeated

@@ -4,7 +4,7 @@ use super::{
     list::default_numbering,
     object::add_caption_on,
     picture::picture,
-    table::{Content, new_table},
+    table::{Content, below_text, new_table, place_as},
 };
 use crate::{
     address::Address,
@@ -167,6 +167,7 @@ pub fn insert(
         path: at.path.clone(),
         host,
         style,
+        is_inside: false,
         numbering: None,
         bullet: None,
     };
@@ -174,6 +175,11 @@ pub fn insert(
     if paragraphs.is_empty() {
         return Err(CommandError::Refused("HTML에 넣을 글이나 표가 없다".into()));
     }
+    let first = paragraphs[0].controls().next().map(|(_, own)| own.clone());
+    let at = match first {
+        Some(own) => below_text(context, at, &own)?,
+        None => at,
+    };
     let own = paragraphs.into_iter().map(|own| Paragraph::clone(&own)).collect();
     context.draft.insert_paragraphs(&at, own).map_err(CommandError::Refused)
 }
@@ -183,6 +189,8 @@ struct Writer {
     /// 모양을 물려줄 빈 문단
     host: Paragraph,
     style: PasteStyle,
+    /// 표의 칸에 들어갈 글을 만드는 중인가. 칸 안의 표는 글과 함께 흐른다.
+    is_inside: bool,
     /// 이 HTML의 번호 목록과 글머리표. 처음 쓸 때 만든다.
     numbering: Option<NumberingId>,
     bullet: Option<BulletId>,
@@ -313,12 +321,15 @@ impl Writer {
             .map(|_| (0..width).map(|_| Content::Paragraphs(vec![])).collect())
             .collect();
         let mut borders = vec![];
+        let is_inside = std::mem::replace(&mut self.is_inside, true);
         for (cells, cell) in &placed {
             let own = self.blocks(context, cell.blocks.clone())?;
             grid[usize::from(cells.top)][usize::from(cells.left)] = Content::Paragraphs(own);
             borders.push((*cells, cell.border));
         }
+        self.is_inside = is_inside;
         let mut control = new_table(context, &self.path, grid, width)?;
+        place_as(&mut control, is_inside.then_some(true));
         let merged = control.edit_table(|table| {
             let wide = placed
                 .iter()

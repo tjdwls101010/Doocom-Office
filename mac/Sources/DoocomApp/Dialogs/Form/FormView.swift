@@ -157,10 +157,11 @@ final class FormView: NSView {
             let own = FontField(field.label, width: field.width ?? 200, emptyText: empty, families: { [fonts, model] in fonts.families(usedIn: model.state) }) { set(.string($0)) }
             own.takesFocus = true
             return follow(own) { $0.show(value()?.string); $0.isEnabled = $1 }
-        case .text(let placeholder):
-            let own = TextBox(field.label, placeholder: placeholder, width: field.width ?? width - labelColumn - Space.small) { set(.string($0)) }
+        case .text(let placeholder, let isOptional):
+            let own = TextBox(field.label, placeholder: placeholder, width: field.width ?? width - labelColumn - Space.small) { set(.string(isOptional && $0.isEmpty ? "none" : $0)) }
             return follow(own, stops: [own.input]) {
-                let text = value()?.string ?? ""
+                let own = value()?.string ?? ""
+                let text = isOptional && own == "none" ? "" : own
                 if $0.text != text { $0.text = text }
                 $0.isEnabled = $1
             }

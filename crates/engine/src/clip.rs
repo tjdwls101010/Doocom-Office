@@ -19,6 +19,7 @@ use doocom_model::{
     resource::{Resource, ResourceData},
     save,
     shown::{Shown, blanks, shown},
+    source_token::SourceToken,
     style::{
         BorderFill, BorderFillId, Bullet, BulletId, CharShape, CharShapeId, FromOne, Heading, NumberingId, ParaHead,
         ParaShape, ParaShapeId, PerScript, ResourceId, Script, StyleId, Styles,
@@ -50,6 +51,8 @@ pub struct Clip {
     document: Document,
     /// 셀 블록이면 참이다. 표의 칸에 붙이면 칸마다 채운다.
     cells: bool,
+    /// 떼어 낸 문서의 이름표. 파일에서 연 문서에만 있다.
+    home: Option<SourceToken>,
 }
 
 /// 붙일 때의 모양
@@ -85,7 +88,7 @@ impl Clip {
         style: PasteStyle,
         at: Position,
     ) -> Result<Position, CommandError> {
-        let own = moved(context, self, style, &at);
+        let own = moved(context, self, style, &at, |_| false);
         context.draft.insert_paragraphs(&at, own).map_err(CommandError::Refused)
     }
 
@@ -178,6 +181,7 @@ impl Session {
                 ..Document::default()
             },
             cells,
+            home: document.sections.iter().find_map(|own| own.source),
         };
         self.fill(&mut own);
         Some(own)
@@ -392,13 +396,14 @@ struct Known {
 }
 
 impl Known {
-    fn of(document: &Document, clip: &Clip) -> Known {
+    /// `leaves`인 문단은 곧 조각의 글로 바뀌므로 세지 않는다.
+    fn of(document: &Document, clip: &Clip, leaves: impl Fn(&ParagraphPath) -> bool) -> Known {
         let mut out = Known {
             bookmarks: HashSet::new(),
             memos: HashSet::new(),
-            is_same: document.resources.as_slice().starts_with(clip.stored.as_slice()),
+            is_same: clip.home.is_some() && document.sections.iter().any(|own| own.source == clip.home),
         };
-        for (_, own) in document.every_paragraph() {
+        for (_, own) in document.every_paragraph().filter(|(path, _)| !leaves(path)) {
             for (_, own) in own.controls() {
                 match &own.setting {
                     Some(Setting::Bookmark(name)) => drop(out.bookmarks.insert(name.clone())),
@@ -528,9 +533,15 @@ fn pictures(control: &mut Control, look: &mut impl FnMut(&mut ResourceId)) {
 }
 
 /// 조각의 문단들을 이 문서의 모양 번호로 바꾼 것
-fn moved(context: &mut Context<'_>, clip: &Clip, style: PasteStyle, at: &Position) -> Vec<Paragraph> {
+fn moved(
+    context: &mut Context<'_>,
+    clip: &Clip,
+    style: PasteStyle,
+    at: &Position,
+    leaves: impl Fn(&ParagraphPath) -> bool,
+) -> Vec<Paragraph> {
     let mut own = clip.paragraphs.clone();
-    drop_known(&mut own, &Known::of(&context.draft.document, clip));
+    drop_known(&mut own, &Known::of(&context.draft.document, clip, leaves));
     let document = &mut context.draft.document;
     let mut added: HashMap<ResourceId, ResourceId> = HashMap::new();
     let mut place = |id: ResourceId, document: &mut Document| -> ResourceId {
@@ -803,7 +814,22 @@ fn fill_cells(
         path: ParagraphPath::inside(owner, 0, 0),
         offset: 0,
     };
-    let paragraphs = moved(context, clip, style, &inside);
+    // 고른 칸의 글은 조각의 글로 바뀐다. 거기 있던 책갈피를 이미 있다고 보고 빼면 둘 다 없어진다.
+    let source = clip.paragraphs.first().and_then(|own| own.controls().next());
+    let source = source.and_then(|(_, own)| own.table.as_deref());
+    let cells = context.draft.control(owner).and_then(|own| own.table.clone());
+    let replaced = |list: usize| {
+        let cell = cells.as_deref().and_then(|own| own.cells.get(list));
+        cell.zip(source).is_some_and(|(cell, source)| {
+            let mut starts = source.cells.iter().map(|own| (top + own.row, left + own.column));
+            starts.any(|own| own == (cell.row, cell.column))
+        })
+    };
+    let leaves = |path: &ParagraphPath| {
+        let mut outer = std::iter::successors(path.owner(), |(own, _)| own.path.owner());
+        outer.any(|(own, list)| own == *owner && replaced(list))
+    };
+    let paragraphs = moved(context, clip, style, &inside, leaves);
     let control = paragraphs
         .first()
         .and_then(|own| own.controls().next())

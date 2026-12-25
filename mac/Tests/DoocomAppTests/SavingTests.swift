@@ -261,6 +261,25 @@ struct SavingTests {
         document.close()
     }
 
+    /// 휴지통에는 아무것도 쓰지 않고, 거기 있는지만 묻는다.
+    @Test func 휴지통을_비웠어도_거기_있던_문서인_줄_안다() throws {
+        let trash = try FileManager.default.url(for: .trashDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+        #expect(HancomDocument.isTrashed(trash.appending(path: "\(UUID()).hwpx")))
+        #expect(HancomDocument.isTrashed(trash.appending(path: "\(UUID())").appending(path: "없는 문서.hwpx")))
+        #expect(!HancomDocument.isTrashed(.documentsDirectory.appending(path: "없는 문서.hwpx")))
+    }
+
+    @Test func 조합_중인_글자뿐이어도_끝낼_때_묻는_문서다() throws {
+        let (document, _) = try open()
+        let view = try #require(document.windowControllers.first as? DocumentWindowController).pageView
+        #expect(!document.isDocumentEdited)
+        view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(document.isDocumentEdited)
+        view.finishComposing()
+        #expect(document.isDocumentEdited && document.session?.isModified == true)
+        document.close()
+    }
+
     @Test func 가로로_만든_새_문서는_되돌려도_가로고_고치지_않은_문서다() throws {
         let setup = [EngineOperation("page.setup", ["at": "s1/p1", "set": ["landscape": true]])]
         let document = try HancomDocument(newDocument: "hwpx", setup: setup)
