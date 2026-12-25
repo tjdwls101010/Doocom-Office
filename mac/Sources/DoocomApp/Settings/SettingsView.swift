@@ -11,6 +11,7 @@ final class SettingsView: Surface {
     private let note = Label("", Typeface.label, Palette.secondaryText, wraps: true)
     private let general: NSView
     private let shortcuts = NSView()
+    private lazy var resetAll = PushButton("모두 처음 값으로") { [weak self] in self?.resetShortcuts() }
     private lazy var strip = TabStrip(["일반", "단축키"]) { [weak self] in self?.show($0) }
 
     init(preferences: Preferences) {
@@ -75,11 +76,10 @@ final class SettingsView: Surface {
         let set = PushButton("이 키로 바꾸기") { [weak self] in self?.assign() }
         let off = PushButton("끄기") { [weak self] in self?.change { $0[$1] = [] } }
         let reset = PushButton("처음 값으로") { [weak self] in self?.change { $0[$1] = nil } }
-        let all = PushButton("모두 처음 값으로") { [weak self] in self?.preferences.shortcuts = [:]; self?.refresh() }
         note.preferredMaxLayoutWidth = 510
         list.onSelect = { [weak self] _ in self?.recorder.clear(); self?.explain() }
         recorder.onChange = { [weak self] in self?.explain() }
-        let stack = column([box, list, Hairline(), row([recorder, set, off, reset, spacer()]), note, row([spacer(), all])], spacing: Space.medium)
+        let stack = column([box, list, Hairline(), row([recorder, set, off, reset, spacer()]), note, row([spacer(), resetAll])], spacing: Space.medium)
         stack.pin(to: shortcuts)
         for view in stack.arrangedSubviews { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         list.setContentHuggingPriority(.init(1), for: .vertical)
@@ -90,6 +90,23 @@ final class SettingsView: Surface {
         guard let id = list.selected?.id else { return NSSound.beep() }
         edit(&preferences.shortcuts, id)
         refresh()
+    }
+
+    private func resetShortcuts() {
+        let count = preferences.keymap.changes
+        guard count > 0, Self.askReset(count) else { return }
+        preferences.shortcuts = [:]
+        refresh()
+    }
+
+    /// 되돌릴 수 없어 묻는다. 시험은 창을 띄우지 않고 이것을 바꾼다.
+    static var askReset: (_ count: Int) -> Bool = { count in
+        let alert = NSAlert()
+        alert.messageText = "바꾼 단축키 \(count)개를 처음 값으로 돌릴까요?"
+        alert.informativeText = "직접 정한 단축키가 모두 없어지고, 되돌릴 수 없습니다."
+        alert.addButton(withTitle: "취소")
+        alert.addButton(withTitle: "처음 값으로").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     private func assign() {
@@ -105,6 +122,7 @@ final class SettingsView: Surface {
 
     /// 고른 기능과, 누른 키가 이미 쓰이는지를 말한다.
     private func explain() {
+        resetAll.isEnabled = list.keymap.changes > 0
         guard let command = list.selected else { return note.stringValue = "바꿀 기능을 고르고 왼쪽 칸을 누른 뒤 새 단축키를 치세요. 두 번에 나눠 치는 단축키도 됩니다." }
         guard let shortcut = recorder.shortcut else { return note.stringValue = "\(command.name): \(list.keymap.shortcuts(of: command.id).map(\.text).joined(separator: ", ").ifEmpty("단축키 없음"))" }
         let rival = list.keymap.rival(of: shortcut).flatMap(CommandTable.find)

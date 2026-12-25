@@ -60,4 +60,10 @@ struct Keymap: Sendable {
     func continues(_ strokes: [KeyStroke]) -> Bool { commands.keys.contains { $0.strokes.count > strokes.count && $0.strokes.starts(with: strokes) } }
 
     func shortcuts(of id: CommandID) -> [Shortcut] { shortcuts[id] ?? [] }
+
+    /// 기본값과 단축키가 다른 명령의 수. 설정에 적힌 것의 수와 다르다: 기본값과 같은 키를 다시 정한 것은 바꾼 것이 아니고, 키를 빼앗겨 꺼진 명령은 바뀐 것이다.
+    var changes: Int {
+        let usual = Keymap()
+        return CommandTable.all.filter { Set(shortcuts(of: $0.id)) != Set(usual.shortcuts(of: $0.id)) }.count
+    }
 }
