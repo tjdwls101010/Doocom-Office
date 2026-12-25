@@ -83,4 +83,14 @@ struct QuickLookTests {
         controller.view.setFrameSize(NSSize(width: 400, height: 500))
         #expect(stack.frame.width == scroll.contentSize.width && stack.frame.width <= 400)
     }
+
+    @Test("훑어보기는 첫 쪽의 글을 준다")
+    func quickLook() throws {
+        let stack = PageStack(PageSource(fixture("typing.hwpx")), width: 600)
+        let first = try EngineSession(opening: fixture("typing.hwpx")).paragraphs(onPages: 0...0).map(\.text).first { !$0.replacing("\u{FFFC}", with: "").isEmpty }
+        let text = try #require(stack.accessibilityValue() as? String)
+        let expected = try #require(first).replacing("\u{FFFC}", with: "")
+        #expect(stack.isAccessibilityElement() && text.contains(expected))
+        #expect(PageStack(PageSource(fixture("locked.hwpx")), width: 600).accessibilityLabel()?.contains("암호가 걸린 문서입니다") == true)
+    }
 }

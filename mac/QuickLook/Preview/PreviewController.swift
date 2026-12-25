@@ -33,9 +33,13 @@ final class PageStack: NSView {
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 0))
         autoresizingMask = [.width]
         arrange()
-        setAccessibilityRole(.image)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
         setAccessibilityLabel(source.reason ?? "문서 미리 보기, \(source.pageCount)쪽")
     }
+
+    /// 첫 쪽의 글. 물을 때 읽는다.
+    override func accessibilityValue() -> Any? { source.text(0) }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }

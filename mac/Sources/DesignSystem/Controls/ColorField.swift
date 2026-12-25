@@ -39,7 +39,7 @@ public final class ColorField: NSButton {
 
     public func show(_ value: String?) {
         self.value = value
-        setAccessibilityValue(value == "none" ? "색 없음" : value ?? "섞임")
+        setAccessibilityValue(value.map { $0 == "none" ? "색 없음" : ColorName.of($0) ?? $0 } ?? "섞임")
         needsDisplay = true
     }
 
@@ -111,8 +111,11 @@ public final class ColorGrid: NSView {
 
     private let choose: @MainActor (String) -> Void
     private let allowsNone: Bool
-    private var index: Int
+    /// 화살표가 있는 곳. 색들의 뒤에 '색 없음'과 '다른 색…'이 차례로 온다.
+    private(set) var index: Int
     private let selected: String?
+    private var others: [ToolButton] = []
+    private let parts = SpokenParts()
 
     /// 이 표가 고치는 문서의 창이 지금 쓰는 창인가. 색 창은 앱에 하나라, 다른 문서로 옮겨 간 뒤에도 앞의 표에 색을 보낸다.
     private let isOurs: @MainActor () -> Bool
@@ -128,7 +131,9 @@ public final class ColorGrid: NSView {
             let none = ToolButton("색 없음", icon: .symbol("circle.slash"), look: .named) { [weak self] _ in self?.choose("none") }
             none.frame.origin = NSPoint(x: 8, y: bounds.maxY - 60)
             addSubview(none)
+            others.append(none)
         }
+        others.append(more)
         setAccessibilityElement(true)
         setAccessibilityRole(.grid)
         setAccessibilityLabel("색표")
@@ -147,6 +152,12 @@ public final class ColorGrid: NSView {
     }
 
     public override func draw(_ dirtyRect: NSRect) {
+        if index >= Self.colors.count {
+            let ring = NSBezierPath(roundedRect: others[index - Self.colors.count].frame.insetBy(dx: -1, dy: -1), xRadius: Radius.control + 1, yRadius: Radius.control + 1)
+            ring.lineWidth = 2
+            Palette.accent.setStroke()
+            ring.stroke()
+        }
         for (index, hex) in Self.colors.enumerated() {
             let rect = cell(index)
             let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
@@ -172,13 +183,26 @@ public final class ColorGrid: NSView {
         let count = Self.colors.count
         switch event.keyCode {
         case 0x7B: index = max(0, index - 1)
-        case 0x7C: index = min(count - 1, index + 1)
-        case 0x7E: index = max(index % Self.columns, index - Self.columns)
-        case 0x7D: index = min(count - 1, index + Self.columns)
-        case 0x24, 0x31: choose(Self.colors[index])
+        case 0x7C: index = min(count + others.count - 1, index + 1)
+        // 색표의 아래에는 단추가 한 줄에 하나씩 있다.
+        case 0x7E: index = index >= count ? (index == count ? count - Self.columns : index - 1) : max(index % Self.columns, index - Self.columns)
+        case 0x7D: index = index >= count - Self.columns ? min(max(index + 1, count), count + others.count - 1) : index + Self.columns
+        case 0x24, 0x4C, 0x31: return press(index)
         default: return super.keyDown(with: event)
         }
         needsDisplay = true
+        Announcer.say(name(index), from: self)
+    }
+
+    private func press(_ index: Int) {
+        if Self.colors.indices.contains(index) { choose(Self.colors[index]) } else if others[index - Self.colors.count].title == "색 없음" { choose("none") } else { openPanel() }
+    }
+
+    private func name(_ index: Int) -> String { Self.colors.indices.contains(index) ? ColorName.of(Self.colors[index]) ?? Self.colors[index] : others[index - Self.colors.count].title }
+
+    public override func accessibilityChildren() -> [Any]? {
+        let own = Self.colors.indices.map { index in SpokenParts.Part(name(index), .button, isChosen: Self.colors[index] == selected?.lowercased(), frame: cell(index)) { [weak self] in self?.press(index) } }
+        return parts.elements(of: self, own) + (super.accessibilityChildren() ?? [])
     }
 
     private func openPanel() {

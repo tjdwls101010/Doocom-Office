@@ -77,8 +77,9 @@ public struct SelectionContext: Decodable, Equatable, Sendable {
     public let cell: String?
     /// 고른 개체나, 커서를 품은 글상자
     public let object: Object?
+    public let cellName: CellName?
 
-    public init() { (selected, table, cell, object) = (Selected(kind: .caret, cells: nil), nil, nil, nil) }
+    public init() { (selected, table, cell, object, cellName) = (Selected(kind: .caret, cells: nil), nil, nil, nil, nil) }
 
     /// 표의 명령이 할 칸들
     public var cells: String? { selected.cells ?? cell }
@@ -180,6 +181,9 @@ public struct Match: Decodable, Equatable, Sendable {
 public struct CellName: Decodable, Equatable, Sendable {
     public let row, column: Int
     public let rowName, columnName: String?
+
+    /// "3행 4열, 개발, 기한"
+    public var spoken: String { ["\(row)행 \(column)열", rowName, columnName].compactMap { $0 }.joined(separator: ", ") }
 
     /// "개발 · 기한". 이름이 없는 쪽은 "3행"이나 "4열"이다.
     public var short: String { "\(rowName ?? "\(row)행") · \(columnName ?? "\(column)열")" }
