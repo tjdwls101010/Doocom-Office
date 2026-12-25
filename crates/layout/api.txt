@@ -6,6 +6,7 @@ fn Layouter::learn
 fn Layouter::new
 fn Layouter::print
 fn Page::edges
+fn Page::edges_of
 fn Page::extent
 fn Page::frames
 fn Page::glyphs

@@ -10,6 +10,8 @@ extension CommandTable {
         Command("view.sidebar", "사이드바", "Sidebar", ["작업 창", "개요 보기", "쪽 모양 보기"], icon: .symbol("sidebar.left"), .at(.view, 2), .screen(.toggleSidebar), keys: [.mac("⌃⌘S")], check: { $0.panels.sidebar ? .on : .off }),
         Command("view.inspector", "속성 패널", "Inspector", ["서식 패널", "작업 창"], icon: .symbol("sidebar.right"), .at(.view, 2), .screen(.toggleInspector), keys: [.mac("⌥⌘I")], check: { $0.panels.inspector ? .on : .off }),
         Command("view.ruler", "눈금자", "Ruler", ["가로 눈금자"], icon: .symbol("ruler"), .at(.view, 2), .screen(.toggleRuler), check: { $0.view.ruler ? .on : .off }),
+        Command("view.marks", "조판 부호 보이기", "Show Invisibles", ["문단 부호", "숨은 문자", "빈칸 보기", "쪽 나눔 보기"], icon: .symbol("paragraphsign"), .at(.view, 2), .screen(.toggleMarks), keys: [.mac("⇧⌘I"), .hancom("⌃G C")], check: { $0.view.marks ? .on : .off }),
+        Command("view.bare-lines", "투명 선 보이기", "Show Invisible Borders", ["테두리 없는 표", "칸 경계 보기"], icon: .symbol("squareshape.dashed.squareshape"), .at(.view, 2), .screen(.toggleBareLines), keys: [.hancom("⌃G T")], check: { $0.view.bareLines ? .on : .off }),
         Command("view.zoom.in", "확대", "Zoom In", ["크게 보기"], icon: .symbol("plus.magnifyingglass"), .at(.view, 3), .screen(.zoomIn), keys: [.mac("⌘="), .hancom("⇧Num+")]),
         Command("view.zoom.out", "축소", "Zoom Out", ["작게 보기"], icon: .symbol("minus.magnifyingglass"), .at(.view, 3), .screen(.zoomOut), keys: [.mac("⌘-"), .hancom("⇧Num-")]),
         Command("view.zoom.actual", "실제 크기", "Actual Size", ["100%"], icon: .symbol("1.magnifyingglass"), .at(.view, 3), .screen(.zoomActual), keys: [.mac("⌘0"), .hancom("⌃G Q")]),

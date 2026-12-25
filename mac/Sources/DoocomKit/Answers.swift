@@ -178,6 +178,29 @@ public struct FieldEntry: Decodable, Equatable, Sendable {
     public let target: String?
 }
 
+/// 쪽 하나의 조판 부호와 보이지 않는 선(포인트)
+public struct PageMarks: Decodable, Equatable, Sendable {
+    public struct Sign: Decodable, Equatable, Sendable {
+        public enum Kind: String, Decodable, Sendable { case space, tab, lineBreak = "line_break", paragraphEnd = "paragraph_end" }
+        public let sign: Kind
+        public let x, y, width, height: Double
+    }
+
+    /// 보이지 않는 설정이 놓인 자리와 그 이름
+    public struct Tag: Decodable, Equatable, Sendable {
+        public let text: String
+        public let x, y: Double
+    }
+
+    /// 테두리가 없는 변
+    public struct Line: Decodable, Equatable, Sendable { public let x1, y1, x2, y2: Double }
+
+    public var signs: [Sign] = []
+    public var tags: [Tag] = []
+    public var lines: [Line] = []
+    public init() {}
+}
+
 /// 쪽 위의 한 점 아래에 있는 것
 public struct Under: Decodable, Equatable, Sendable {
     /// 그 점이 놓인 글자의 앞(`s1/p3@5`). 개체 위면 없다.

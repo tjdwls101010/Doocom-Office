@@ -348,6 +348,38 @@ struct ChromeTests {
         #expect(bench.session.recorded == recorded && bench.window.workspace.status.message?.text.contains("눈금자로 더할 수 없습니다") == true)
     }
 
+    @Test("조판 부호와 투명 선은 켠 창의 본문에만 보이고, 내보내기와 쪽 목록과 다음 창에는 없다")
+    func marks() throws {
+        let preferences = Preferences(store: nil)
+        preferences.zoom = 1
+        func window() throws -> DocumentWindowController {
+            let own = DocumentWindowController(session: try Report.make(), preferences: preferences)
+            own.window?.setContentSize(CGSize(width: 1240, height: 800))
+            own.workspace.layoutSubtreeIfNeeded()
+            return own
+        }
+        let own = try window()
+        try own.session.run([EngineOperation("cell.border", ["table": .string(Report.table), "edges": ["all"], "line": "none"])])
+        own.pageView.refresh(contentChanged: true)
+        func picture() throws -> Data { try #require(Screen.shoot(own.pageView, "본문").tiffRepresentation) }
+        func exported() throws -> [UInt8] {
+            let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+            let context = try #require(CGContext(data: nil, width: 595, height: 842, bitsPerComponent: 8, bytesPerRow: 595 * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            own.session.draw(page: 0, in: context)
+            return Array(UnsafeRawBufferPointer(start: context.data, count: 595 * 4 * 842))
+        }
+        let (before, plain) = (try picture(), try exported())
+        for id in ["view.marks", "view.bare-lines"] as [CommandID] {
+            own.perform(id)
+            own.refreshNow()
+            #expect(CommandTable[id].check?(own.state) == .on)
+            #expect(try picture() != before && exported() == plain)
+            #expect(try !window().options.marks && !window().options.bareLines)
+            own.perform(id)
+            #expect(try picture() == before)
+        }
+    }
+
     @Test("개요와 쪽 목록은 문서의 것을 보이고 누르면 그리로 간다")
     func sidebar() throws {
         let bench = try Bench.report()

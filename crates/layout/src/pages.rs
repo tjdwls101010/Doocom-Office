@@ -874,6 +874,10 @@ impl Page {
     }
 
     /// 줄 안의 글자 사이마다의 x. 글자 수보다 하나 많다.
+    pub fn edges_of(&self, line: &PageLine) -> Vec<f64> {
+        self.boundaries(line, None)
+    }
+
     pub(crate) fn boundaries(&self, line: &PageLine, cells: Option<&[Cell]>) -> Vec<f64> {
         let mut measure = self.measure.sharing();
         let column = self.frame_of(line).width;

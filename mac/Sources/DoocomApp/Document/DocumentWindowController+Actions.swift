@@ -32,6 +32,8 @@ extension DocumentWindowController {
         case .toggleSidebar: toggle(\.sidebar, isShown: state.panels.sidebar, .sidebar)
         case .toggleInspector: toggle(\.inspector, isShown: state.panels.inspector, .inspector)
         case .toggleRuler: change { $0.ruler.toggle() }
+        case .toggleMarks: change { $0.marks.toggle() }
+        case .toggleBareLines: change { $0.bareLines.toggle() }
         case .toggleSpelling: preferences.spelling.toggle()
         case .zoomIn: pageView.zoomStep(1)
         case .zoomOut: pageView.zoomStep(-1)

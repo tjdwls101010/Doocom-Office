@@ -1249,3 +1249,56 @@ fn 점_아래의_글자와_링크를_커서를_옮기지_않고_안다() {
     assert!(session.under(0, 9900.0, 9900.0).is_none_or(|own| own.link.is_none()));
     assert_eq!(*session.caret(), caret);
 }
+
+#[test]
+fn 조판_부호와_투명_선의_자리를_안다() {
+    // 왼쪽 여백 10pt, 한 글자 10pt, 빈칸은 5pt다. 첫 줄은 20pt에서 시작한다.
+    let mut session =
+        Session::from_bytes(&hwpx(&[("<hp:t>가 나</hp:t>", &[]), ("<hp:t>다</hp:t>", &[])]), fonts()).unwrap();
+    run(
+        &mut session,
+        "field.bookmark",
+        json!({ "at": "s1/p1@2", "name": "표시" }),
+    );
+    run(&mut session, "page.break", json!({ "at": "s1/p2" }));
+    let own = json!(session.marks(0));
+    let signs = own["signs"].as_array().unwrap();
+    assert_eq!(signs[0]["sign"], "space");
+    assert_eq!(
+        (signs[0]["x"].as_f64(), signs[0]["y"].as_f64()),
+        (Some(20.0), Some(20.0))
+    );
+    assert_eq!(signs.last().unwrap()["sign"], "paragraph_end");
+    let tags = |own: &Value| -> Vec<String> {
+        let own = own["tags"].as_array().unwrap().iter();
+        own.map(|own| own["text"].as_str().unwrap().to_owned()).collect()
+    };
+    assert!(
+        tags(&own).contains(&"구역 설정".to_owned()) && tags(&own).contains(&"책갈피: 표시".to_owned()),
+        "{own}"
+    );
+    assert_eq!(tags(&json!(session.marks(1))), ["쪽 나눔"]);
+    assert_eq!(json!(session.marks(9)), json!({ "signs": [], "tags": [], "lines": [] }));
+
+    // 표의 모든 변에 선이 있으면 투명 선이 없다. 한 칸의 선을 모두 지우면 이웃이 그은 변은 남는다.
+    let mut session = workshop();
+    let every = |session: &mut Session| -> Vec<_> {
+        let pages = 0..session.statistics().pages;
+        pages.flat_map(|page| session.marks(page).lines).collect()
+    };
+    assert_eq!(every(&mut session), []);
+    run(
+        &mut session,
+        "cell.border",
+        json!({ "table": "s1/p4/t1", "edges": ["all"], "line": "none" }),
+    );
+    let lines = every(&mut session);
+    // 칸 일곱의 변: 1행 2칸, 2행 2칸, 3행 3칸이고 3열은 1~2행을 합쳤다. 맞닿은 변은 한 번만 센다.
+    let upright = lines.iter().filter(|own| own.x1 == own.x2).count();
+    assert!(lines.len() > 12 && upright > 5, "{lines:?}");
+    let mut seen: Vec<String> = lines.iter().map(|own| format!("{own:?}")).collect();
+    seen.sort();
+    let count = seen.len();
+    seen.dedup();
+    assert_eq!(seen.len(), count, "같은 변을 두 번 긋는다");
+}
