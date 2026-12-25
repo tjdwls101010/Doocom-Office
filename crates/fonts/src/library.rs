@@ -121,6 +121,8 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| Table::parse(include_str!("../d
 
 /// 없는 글꼴을 재는 글꼴. 한글은 한글 글꼴이 없으면 이것으로 바꾼다.
 const DEFAULT: &str = "한컴바탕";
+/// Segoe UI Emoji의 폭. 한글의 PDF에 1/1000로 내려 적힌 값이다.
+const EMOJI: f64 = 1.373;
 const SYMBOLS: &str = "Wingdings";
 
 impl fmt::Debug for Fonts {
@@ -237,6 +239,14 @@ impl Fonts {
             .next();
         if let Some(em) = measured.or_else(|| Some(TABLE.width(default?, c)?.0)) {
             return known(em, false);
+        }
+        // 규칙 "이모지의 폭": 한글은 글꼴에 없는 이모지를 Segoe UI Emoji로 찍는다. 그 글꼴의 이모지는 폭이 모두 같다.
+        if ('\u{1f300}'..='\u{1faff}').contains(&c) {
+            return Advance {
+                em: EMOJI,
+                known: false,
+                widens_when_bold: false,
+            };
         }
         // 무엇인지 모르는 글자는 전각으로 본다.
         let guess = own.table.or(default).and_then(|table| table.guess(c));

@@ -76,6 +76,14 @@ fn 글꼴에_없는_글자는_정해진_글꼴로_잰다() {
     assert_eq!(width("맑은 고딕", TTF, None, '・'), dotum);
 }
 
+/// 한글 2020의 PDF 넷(`issue3587`의 네 문서)은 😀를 Segoe UI Emoji로 찍고, 그 안에 적힌 폭이 1373/1000이다.
+#[test]
+fn 이모지는_글꼴과_상관없이_한글이_대신_쓰는_글꼴의_폭이다() {
+    for name in ["함초롬바탕", "맑은 고딕", "없는 글꼴"] {
+        assert_eq!(width(name, FontKind::TrueType, None, '😀'), 1.373, "{name}");
+    }
+}
+
 #[test]
 fn 한글의_글꼴만_굵게_하면_넓어진다() {
     let fonts = Fonts::installed().unwrap();
