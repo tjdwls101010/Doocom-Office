@@ -690,12 +690,40 @@ public final class PageView: NSView {
 
     /// 두 손가락으로 두 번 두드리면 폭 맞춤과 실제 크기를 오간다.
     public override func smartMagnify(with event: NSEvent) {
-        let fit = fittingZoom(wholePage: false)
-        setZoom(abs(zoom - fit) < 0.01 ? 1 : fit, around: convert(event.locationInWindow, from: nil))
+        let at = convert(event.locationInWindow, from: nil)
+        if fitsWidth { setZoom(1, around: at) } else { fitWidth(around: at) }
     }
+
+    /// 창의 폭이 바뀌어도 종이가 폭을 채운다. 직접 확대하면 풀린다.
+    private(set) var fitsWidth = false
+
+    func fitWidth(around anchor: CGPoint? = nil) {
+        fitsWidth = true
+        refit(around: anchor)
+        delegate?.pageViewDidScrollOrZoom()
+    }
+
+    /// 놓인 자리의 폭이 바뀐 뒤에 부른다. 커서가 다른 크기의 쪽으로 옮겨 갈 때마다 바꾸면 읽던 글이 튄다.
+    ///
+    /// 종이가 커지면서 스크롤 막대가 나타나면 남은 폭이 준다. 그래서 두 번 맞춘다.
+    func refit(around anchor: CGPoint? = nil) {
+        guard fitsWidth else { return }
+        for around in [anchor, nil] { applyZoom(min(fittingZoom(wholePage: false), Self.widest), around: around) }
+    }
+
+    /// 넓은 화면을 끝까지 채우면 한 번에 몇 줄밖에 보이지 않는다.
+    private static let widest: CGFloat = 2
 
     /// `anchor`에 있던 글이 화면의 같은 자리에 남게 확대한다. 없으면 커서가 보이면 커서, 아니면 화면 가운데다.
     func setZoom(_ value: CGFloat, around anchor: CGPoint? = nil) {
+        let wasFitting = fitsWidth
+        fitsWidth = false
+        applyZoom(value, around: anchor)
+        // 배율이 같아도 이제는 창을 따라 바뀌지 않는다.
+        if wasFitting { delegate?.pageViewDidScrollOrZoom() }
+    }
+
+    private func applyZoom(_ value: CGFloat, around anchor: CGPoint?) {
         let value = min(max(value, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
         guard value != zoom else { return }
         let caret = viewRect(session.caret)
