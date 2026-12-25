@@ -12,8 +12,9 @@ final class FormView: NSView {
     private var language = "all"
     /// 지금 만드는 절에서 이름이 차지하는 폭. 글을 넣는 칸은 나머지를 모두 쓴다.
     private var labelColumn: CGFloat = 0
-    /// Tab으로 도는 차례
-    private(set) var stops: [NSView] = []
+    /// Tab으로 도는 차례. 줄을 더하고 빼는 칸이 있어 물을 때마다 센다.
+    var stops: [NSView] { stopMakers.flatMap { $0() } }
+    private var stopMakers: [() -> [NSView]] = []
 
     init(_ tab: DialogSpec.Tab, model: FormModel, fonts: FontCatalog, width: CGFloat) {
         (self.model, self.tab, self.fonts) = (model, tab, fonts)
@@ -113,14 +114,17 @@ final class FormView: NSView {
     private func make(_ field: Field, width: CGFloat) -> NSView {
         let scope = model.scope(field.source ?? tab.source)
         let path = field.path
+        // 배포용 문서에서는 문서를 고치는 칸을 끈다.
+        let canChange = model.state.engine.editable || scope.source.command == nil
         let set = { [weak self] (value: JSONValue) in
             if field.isPerLanguage, let self { scope.set(path, value, language: self.language) } else { scope.set(path, value) }
         }
         let value = { [weak self] () -> JSONValue? in field.isPerLanguage ? scope.value(path, language: self?.language ?? "all") : scope[path] }
         /// 값이 바뀔 때마다 칸을 고친다. 켜고 끄는 것까지 함께 한다.
         func follow<V: NSView>(_ view: V, stops: [NSView]? = nil, _ show: @escaping (V, Bool) -> Void) -> V {
-            model.watch { [weak view] in view.map { show($0, field.enabled?(scope) ?? true) } }
-            self.stops += stops ?? [view]
+            model.watch { [weak view] in view.map { show($0, canChange && field.enabled?(scope) ?? true) } }
+            let stops = stops ?? [view]
+            stopMakers.append { stops }
             return view
         }
         func numberField(_ unit: MeasureUnit, _ range: ClosedRange<Double>, _ step: Double, read: @escaping (JSONValue) -> Double?, write: @escaping (Double) -> JSONValue) -> NSView {
@@ -160,7 +164,7 @@ final class FormView: NSView {
             }
         case .secret:
             let own = TextBox(field.label, isSecret: true, width: field.width ?? width - labelColumn - Space.small) { set(.string($0)) }
-            stops.append(own.input)
+            stopMakers.append { [own.input] }
             return own
         case .fact(let text):
             let own = Label("", Typeface.body)
@@ -177,11 +181,11 @@ final class FormView: NSView {
                 self?.model.notify()
             }
             own.show(language)
-            stops.append(own)
+            stopMakers.append { [own] }
             return own
         case .custom(let make):
             let own = make(scope)
-            stops += Self.focusable(in: own)
+            stopMakers.append { Self.focusable(in: own) }
             return own
         }
     }

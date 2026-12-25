@@ -1,7 +1,10 @@
 use crate::boundary::{give, guard, take};
 use doocom_engine::{FileFormat, OpenError, Operation, Password, SaveError, Session};
 use doocom_fonts::Fonts;
-use doocom_model::paragraph::{Inline, OBJECT, Paragraph};
+use doocom_model::{
+    paragraph::{Inline, OBJECT, Paragraph},
+    protection::Protection,
+};
 use doocom_paint::Painter;
 use serde_json::{Value, json};
 use std::{
@@ -176,7 +179,7 @@ fn characters(paragraphs: &[Arc<Paragraph>]) -> usize {
     paragraphs.iter().map(own).sum()
 }
 
-/// 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters"}`. 글자 수는 문서 정보처럼 표, 글상자, 주석의 글까지 센다.
+/// 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters", "editable"}`. 글자 수는 문서 정보처럼 표, 글상자, 주석의 글까지 세고, 배포용 문서면 `editable`이 거짓이다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_state(session: &mut DoocomSession) -> *mut c_char {
     let state = guard(Value::Null, || {
@@ -189,7 +192,8 @@ pub extern "C" fn doocom_state(session: &mut DoocomSession) -> *mut c_char {
             "can_redo": session.can_redo(),
             "page": page + 1,
             "pages": count,
-            "characters": session.document().sections.iter().map(|own| characters(&own.paragraphs)).sum::<usize>()
+            "characters": session.document().sections.iter().map(|own| characters(&own.paragraphs)).sum::<usize>(),
+            "editable": !matches!(session.document().protection, Protection::Distribution { .. })
         })
     });
     give(state.to_string())

@@ -14,6 +14,8 @@ final class RulerView: Surface {
     }
 
     private var state = DocumentState()
+    /// 배포용 문서에서는 자리만 보이고 끌리지 않는다.
+    private var isLocked: Bool { !state.engine.editable }
     /// 지금 쪽의 왼쪽 끝이 놓인 자리와 확대. 본문의 스크롤을 따라간다.
     private var pageLeft: CGFloat = 0
     private var zoom: CGFloat = 1
@@ -34,8 +36,11 @@ final class RulerView: Surface {
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.height) }
 
     func update(_ state: DocumentState) {
-        guard state.paper != self.state.paper || state.para != self.state.para else { return }
+        guard state.paper != self.state.paper || state.para != self.state.para || state.engine.editable != self.state.engine.editable else { return }
         self.state = state
+        toolTip = isLocked ? Need.readOnly : nil
+        setAccessibilityHelp(toolTip)
+        window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
 
@@ -68,7 +73,8 @@ final class RulerView: Surface {
 
     /// 들여쓰기 손잡이는 여백의 경계보다 먼저 잡힌다. 첫 줄은 위쪽 반, 나머지 줄은 아래쪽 반이다.
     func handle(at point: CGPoint) -> Handle? {
-        handles.first { handle in
+        guard !isLocked else { return nil }
+        return handles.first { handle in
             guard let own = points(handle), abs(x(own) - point.x) <= 5 else { return false }
             switch handle {
             case .firstLine: return point.y < bounds.midY
@@ -124,6 +130,7 @@ final class RulerView: Surface {
     private func paragraph(_ set: JSONValue) { onChange(EngineCall(.paraFormat, with: ["set": set])) }
 
     override func resetCursorRects() {
+        guard !isLocked else { return }
         for handle in handles { points(handle).map { addCursorRect(CGRect(x: x($0) - 4, y: 0, width: 8, height: bounds.height), cursor: .resizeLeftRight) } }
     }
 
@@ -140,7 +147,7 @@ final class RulerView: Surface {
         Palette.field.setFill()
         CGRect(x: x(left), y: 4, width: x(right) - x(left), height: 13).fill()
         drawTicks(from: left, across: paper.width, band)
-        let color = Palette.accent
+        let color = isLocked ? Palette.disabledText : Palette.accent
         points(.firstLine).map { marker(x($0), top: true, color) }
         points(.left).map { marker(x($0), top: false, color) }
         points(.right).map { marker(x($0), top: false, color) }

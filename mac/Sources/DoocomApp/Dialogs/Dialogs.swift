@@ -39,8 +39,8 @@ enum Dialogs {
         case .editBookmark: editBookmark
         case .editHyperlink: editHyperlink(state, bookmarks: bookmarks)
         case .pasteSpecial: pasteSpecial
-        case .password: password
-        case .information: information
+        case .password: password(isLocked: session.summary?.protection == "password")
+        case .information: information(isLocked: !state.engine.editable)
         }
     }
 

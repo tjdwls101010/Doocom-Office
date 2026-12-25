@@ -2128,7 +2128,18 @@ fn 배포용_문서는_읽기만_한다() {
         ("/ViewText/Section0", &section),
     ];
     let file = file_of(0b101, 4, &streams);
+    // 화면 시험이 여는 배포용 문서는 이것을 파일로 둔 것이다. 달라지면 `DOOCOM_WRITE_FIXTURES=1`로 다시 쓴다.
+    let fixture = "../../tests/fixtures/distributed.hwp";
+    if std::env::var_os("DOOCOM_WRITE_FIXTURES").is_some() {
+        std::fs::write(fixture, &file).unwrap();
+    }
     let opened = read(&file).unwrap();
+    // 만든 시각이 적혀 바이트는 매번 다르다.
+    let shown = read(&std::fs::read(fixture).unwrap()).unwrap().document;
+    assert_eq!(
+        (body(&shown), shown.protection),
+        (body(&opened.document), opened.document.protection.clone())
+    );
     assert_eq!(body(&opened.document), "비밀 글");
     let protection = Protection::Distribution {
         no_copy: false,
