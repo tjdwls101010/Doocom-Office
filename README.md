@@ -1,3 +1,5 @@
+<img src="docs/images/logo.svg" width="88" alt="두컴 로고. 붉은 잎 안에 흰 글자 ‘두’가 있다">
+
 # Doocom Office
 
 Mac에서 한컴오피스 없이 한글 문서(`.hwp`, `.hwpx`)를 열고, 고치고, 저장해 돌려보내는 오픈소스 편집기입니다. 네이티브 macOS 앱과, 같은 엔진을 쓰는 명령줄 도구 `doocom`이 있습니다.

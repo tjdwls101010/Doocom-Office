@@ -32,13 +32,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     }
 
     /// 고른 모습을 열린 창 모두에 입힌다.
-    @objc private func wearLook() { Look.wear(preferences.look) }
+    @objc private func wearLook() {
+        Look.wear(preferences.look)
+        showIcon()
+    }
+
+    /// 시험은 Dock을 건드리지 않고 이것을 바꾼다. 없으면 앱 묶음의 아이콘이다.
+    static var setIcon: (NSImage?) -> Void = { NSApplication.shared.applicationIconImage = $0 }
+    private var shownIcon = Logo.square
+
+    /// 고른 아이콘을 Dock에 입힌다. 끄면 앱 묶음의 것으로 돌아가므로 켤 때마다 다시 입힌다.
+    private func showIcon() {
+        guard preferences.icon != shownIcon else { return }
+        shownIcon = preferences.icon
+        Self.setIcon(shownIcon == .square ? nil : shownIcon.image(512))
+    }
 
     /// 단축키가 바뀌면 메뉴도 다시 만든다.
     @objc func installMenu() { NSApplication.shared.mainMenu = MainMenu.make(appName: Brand.current.name, keymap: preferences.keymap) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.activate()
+        showIcon()
         NSApp.registerServicesMenuSendTypes([.string, .html], returnTypes: [.string, .html])
         // 앱이 갑자기 끝난 뒤에는 AppKit도 열려 있던 문서를 다시 연다. 그 뒤에 물어야 같은 문서가 두 번 열리지 않는다.
         perform(#selector(offerRecovery), with: nil, afterDelay: 0)

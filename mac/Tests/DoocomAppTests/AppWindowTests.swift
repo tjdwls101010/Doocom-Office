@@ -149,6 +149,50 @@ struct AppWindowTests {
         try check(StartView(recents: [], looks: LookCards(Preferences(store: nil))), "첫 화면-모습 고르기")
     }
 
+    @Test("앱 아이콘은 설정에서 고르고, 남고, 켤 때마다 다시 입는다. 붉은 바탕은 앱 묶음의 아이콘이다")
+    func choosingTheIcon() throws {
+        let set = AppDelegate.setIcon
+        defer { AppDelegate.setIcon = set }
+        var shown: [Bool] = []
+        AppDelegate.setIcon = { shown.append($0 != nil) }
+        let store = try #require(UserDefaults(suiteName: "icon-\(UUID().uuidString)"))
+        let preferences = Preferences(store: store)
+        let app = AppDelegate(preferences: preferences)
+        let grid = try #require(SettingsView(preferences: preferences).descendants(PickGrid.self).first { $0.accessibilityLabel() == "앱 아이콘" })
+        #expect(grid.value == "square")
+        _ = (grid.accessibilityChildren()?[1] as? NSAccessibilityElement)?.accessibilityPerformPress()
+        #expect(shown == [true] && Preferences(store: store).icon == .leaf)
+        preferences.spelling.toggle()
+        #expect(shown == [true], "다른 설정을 바꿀 때마다 다시 입히지 않는다")
+        _ = (grid.accessibilityChildren()?[0] as? NSAccessibilityElement)?.accessibilityPerformPress()
+        #expect(shown == [true, false])
+        withExtendedLifetime(app) {}
+    }
+
+    @Test("로고는 뒤집힌 화면에서도 바로 서고, 16픽셀에서도 획이 또렷하다")
+    func logo() throws {
+        func bitmap(_ pixels: Int, _ logo: Logo, flipped: Bool = false) throws -> NSBitmapImageRep {
+            let image = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            let context = try #require(NSGraphicsContext(bitmapImageRep: image))
+            if flipped { context.cgContext.translateBy(x: 0, y: CGFloat(pixels)); context.cgContext.scaleBy(x: 1, y: -1) }
+            NSGraphicsContext.current = flipped ? NSGraphicsContext(cgContext: context.cgContext, flipped: true) : context
+            defer { NSGraphicsContext.current = nil }
+            logo.draw(in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+            return image
+        }
+        func white(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) -> Bool { image.colorAt(x: x, y: y).map { $0.greenComponent > 0.95 && $0.alphaComponent > 0.95 } ?? false }
+        for logo in Logo.allCases {
+            for flipped in [false, true] {
+                let own = try bitmap(512, logo, flipped: flipped)
+                // 점은 가로획의 아래에 있다.
+                #expect(white(own, 256, 380) && white(own, 256, 300) && !white(own, 256, 318), "\(logo) \(flipped)")
+            }
+            let small = try bitmap(16, logo)
+            let strokes = (0..<16).flatMap { y in (0..<16).map { (x: $0, y: y) } }.filter { white(small, $0.x, $0.y) }
+            #expect(strokes.count == 26, "\(logo): 획의 픽셀이 모두 온전한 흰색이다. \(strokes.count)")
+        }
+    }
+
     @Test("모두 처음 값으로는 바꾼 수를 묻고, 바꾼 것이 없으면 꺼진다")
     func resettingShortcuts() throws {
         let preferences = Preferences(store: nil)
