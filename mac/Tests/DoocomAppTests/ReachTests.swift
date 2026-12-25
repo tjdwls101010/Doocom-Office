@@ -86,6 +86,62 @@ struct ReachTests {
         #expect(stops.first?.nextKeyView === stops[1] && stops.last?.nextKeyView === stops.first)
     }
 
+    @Test("펼치는 칸은 누르는 순간 열리고, 그렇지 않은 단추는 놓을 때 한다")
+    func opensOnPress() throws {
+        func down(_ view: NSView) throws { view.mouseDown(with: try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))) }
+        let popUp = ChoiceField.popUp
+        defer { ChoiceField.popUp = popUp }
+        var opened: [String?] = []
+        ChoiceField.popUp = { _, current, _, _ in opened.append(current?.title) }
+        let choice = ChoiceField("정렬", [.init("left", "왼쪽"), .init("right", "오른쪽")]) { _ in }
+        choice.show("right")
+        try down(choice)
+        #expect(opened == ["오른쪽"], "고른 것이 누른 자리에 온다")
+        choice.isEnabled = false
+        try down(choice)
+        #expect(opened.count == 1)
+        var acted = 0
+        let menu = ToolButton("표", icon: nil, look: .menu) { button in acted += button.isHighlighted ? 1 : 100 }
+        menu.opensMenu = true
+        try down(menu)
+        #expect(acted == 1 && !menu.isHighlighted, "여는 동안 눌린 모습이다")
+    }
+
+    @Test("탭은 누른 채 벗어나 놓으면 바뀌지 않는다")
+    func tabCancels() throws {
+        let strip = TabStrip(["개요", "쪽", "찾기"], fills: true) { _ in }
+        strip.frame = CGRect(x: 0, y: 0, width: 240, height: 26)
+        func go(_ steps: (NSEvent.EventType, CGFloat, CGFloat)...) throws {
+            for (type, x, y) in steps {
+                let event = try #require(NSEvent.mouseEvent(with: type, location: strip.convert(CGPoint(x: x, y: y), to: nil), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                switch type { case .leftMouseDown: strip.mouseDown(with: event); case .leftMouseDragged: strip.mouseDragged(with: event); default: strip.mouseUp(with: event) }
+            }
+        }
+        try go((.leftMouseDown, 120, 13))
+        #expect(strip.selected == 0, "놓을 때 바뀐다")
+        try go((.leftMouseDragged, 120, 90), (.leftMouseUp, 120, 90))
+        #expect(strip.selected == 0)
+        try go((.leftMouseDown, 120, 13), (.leftMouseDragged, 200, 13), (.leftMouseUp, 200, 13))
+        #expect(strip.selected == 0, "다른 장에서 놓아도 그만둔 것이다")
+        try go((.leftMouseDown, 120, 13), (.leftMouseDragged, 120, 90), (.leftMouseDragged, 120, 13), (.leftMouseUp, 120, 13))
+        #expect(strip.selected == 1)
+    }
+
+    @Test("시스템의 키보드 탐색이 켜져 있으면 속성 패널의 단추에도 Tab으로 간다")
+    func keyboardNavigation() throws {
+        let bench = try open()
+        let inspector = bench.window.workspace.inspector
+        inspector.select(0)
+        #expect(!FocusOrder.stops(in: inspector).contains { $0 is ToolButton })
+        defer { KeyboardNavigation.isOn = { false } }
+        KeyboardNavigation.isOn = { true }
+        inspector.select(1)
+        inspector.select(0)
+        let stops = FocusOrder.stops(in: inspector)
+        #expect(stops.contains { ($0 as? ToolButton)?.title == "진하게" } && stops.contains { $0 is FontField })
+        #expect(stops.last?.nextKeyView === stops.first)
+    }
+
     @Test("숫자 칸의 화살표를 누르고 있으면 이어서 바뀌고, 놓을 때 한 번만 보낸다. 누르는 곳은 그림보다 넓다")
     func holdingArrows() throws {
         var sent: [Double] = []

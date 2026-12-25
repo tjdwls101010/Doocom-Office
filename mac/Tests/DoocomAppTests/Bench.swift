@@ -61,6 +61,8 @@ struct Bench {
         _ = NSApplication.shared
         // 시험의 창은 화면에 없다. 쓰는 창의 모습을 보는 것이 보통이다.
         Activity.isActive = { _ in true }
+        // 돌리는 Mac의 설정에 따라 초점의 차례가 달라지지 않게 한다.
+        KeyboardNavigation.isOn = { false }
         let preferences = Preferences(store: nil)
         (preferences.view, preferences.zoom) = (view, zoom)
         window = DocumentWindowController(session: session, preferences: preferences)

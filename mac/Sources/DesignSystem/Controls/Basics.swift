@@ -187,13 +187,13 @@ public final class TabStrip: NSView {
     public private(set) var selected = 0
     private let fills: Bool
 
-    /// `fills`면 주어진 폭을 고르게 나눠 갖는다.
-    public init(_ titles: [String], fills: Bool = false, change: @escaping @MainActor (Int) -> Void) {
+    /// `fills`면 주어진 폭을 고르게 나눠 갖는다. `name`은 화면을 읽어 주는 기능이 이 묶음을 부를 이름이다. 장의 이름은 장마다 따로 읽힌다.
+    public init(_ titles: [String], name: String = "탭", fills: Bool = false, change: @escaping @MainActor (Int) -> Void) {
         (self.titles, self.fills, self.change) = (titles, fills, change)
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
-        setAccessibilityLabel(titles.joined(separator: ", "))
+        setAccessibilityLabel(name)
         setAccessibilityValue(titles.first)
         setContentHuggingPriority(fills ? .defaultLow : .required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -230,6 +230,7 @@ public final class TabStrip: NSView {
         NSBezierPath(roundedRect: bounds, xRadius: Radius.card, yRadius: Radius.card).fill()
         for (index, frame) in frames().enumerated() {
             let on = index == selected
+            if index == pressed, isInside, !on { Palette.pressed.setFill(); NSBezierPath(roundedRect: frame, xRadius: Radius.control, yRadius: Radius.control).fill() }
             if on {
                 let shape = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.control, yRadius: Radius.control)
                 Palette.field.setFill(); shape.fill(); Palette.hairline.setStroke(); shape.stroke()
@@ -251,7 +252,6 @@ public final class TabStrip: NSView {
     public func rename(_ index: Int, _ title: String) {
         guard titles.indices.contains(index), titles[index] != title else { return }
         titles[index] = title
-        setAccessibilityLabel(titles.joined(separator: ", "))
         if index == selected { setAccessibilityValue(title) }
         needsDisplay = true
     }
@@ -264,9 +264,22 @@ public final class TabStrip: NSView {
         change(index)
     }
 
-    public override func mouseDown(with event: NSEvent) {
+    /// 누르고 있는 장. 누른 채 벗어나 놓으면 그만둔 것이다.
+    private var pressed: Int? { didSet { needsDisplay = true } }
+    private var isInside = false { didSet { if isInside != oldValue { needsDisplay = true } } }
+
+    private func tab(at event: NSEvent) -> Int? {
         let point = convert(event.locationInWindow, from: nil)
-        frames().firstIndex { $0.contains(point) }.map(select)
+        return frames().firstIndex { $0.contains(point) }
+    }
+
+    public override func mouseDown(with event: NSEvent) { (pressed, isInside) = (tab(at: event), true) }
+    public override func mouseDragged(with event: NSEvent) { isInside = tab(at: event) == pressed }
+
+    public override func mouseUp(with event: NSEvent) {
+        let chosen = tab(at: event) == pressed ? pressed : nil
+        pressed = nil
+        chosen.map(select)
     }
 
     public override func keyDown(with event: NSEvent) {

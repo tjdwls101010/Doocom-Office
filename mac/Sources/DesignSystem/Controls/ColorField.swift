@@ -34,7 +34,7 @@ public final class ColorField: NSButton {
 
     public override var intrinsicContentSize: NSSize { NSSize(width: picture == nil ? 52 : 34, height: Height.control) }
     public override var isFlipped: Bool { true }
-    public override var acceptsFirstResponder: Bool { picture == nil && isEnabled }
+    public override var acceptsFirstResponder: Bool { isEnabled && (picture == nil || KeyboardNavigation.reachesButtons) }
     public override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
 
     public func show(_ value: String?) {
@@ -80,6 +80,8 @@ public final class ColorField: NSButton {
         show(value)
         change(value)
     }
+
+    public override func mouseDown(with event: NSEvent) { openOnPress() }
 
     @objc private func open() {
         // 접힌 묶음의 판에 있는 칸이면 색 창을 누르는 순간 판이 닫혀 창이 없어진다. 열 때의 문서 창을 기억한다.

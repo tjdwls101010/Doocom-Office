@@ -56,10 +56,15 @@ public final class ChoiceField: NSButton {
     public override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Radius.control, yRadius: Radius.control).fill() }
     public override var focusRingMaskBounds: NSRect { bounds }
 
+    public override func mouseDown(with event: NSEvent) { openOnPress() }
+
     public override func keyDown(with event: NSEvent) {
         // ↑↓(0x7E, 0x7D)
         if event.keyCode == 0x7D || event.keyCode == 0x7E { open() } else { super.keyDown(with: event) }
     }
+
+    /// 시험은 메뉴를 펼치지 않고 이것을 바꾼다. 펼친 메뉴는 고를 때까지 돌아오지 않는다.
+    public static var popUp: (NSMenu, NSMenuItem?, NSPoint, NSView) -> Void = { $0.popUp(positioning: $1, at: $2, in: $3) }
 
     @objc private func open() {
         let menu = NSMenu()
@@ -70,7 +75,7 @@ public final class ChoiceField: NSButton {
             item.state = option.value == value ? .on : .off
             menu.addItem(item)
         }
-        menu.popUp(positioning: menu.items.first { $0.state == .on }, at: NSPoint(x: 0, y: 2), in: self)
+        Self.popUp(menu, menu.items.first { $0.state == .on }, NSPoint(x: 0, y: 2), self)
     }
 
     @objc private func pick(_ item: NSMenuItem) { (item.representedObject as? String).map(choose) }
