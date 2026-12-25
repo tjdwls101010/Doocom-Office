@@ -256,6 +256,24 @@ struct SavingTests {
         new.close()
     }
 
+    @Test func 암호_문서는_내보낼_곳을_고르는_창에서_먼저_말한다() throws {
+        let original = HancomDocument.askPassword
+        defer { HancomDocument.askPassword = original }
+        HancomDocument.askPassword = { _, _ in "abc123" }
+        let locked = try HancomDocument(contentsOf: fixture("locked.hwpx"), ofType: "한글 문서")
+        locked.makeWindowControllers()
+        let warning = try #require(try window(locked).lockWarning)
+        #expect(warning.contains("암호가 걸리지 않습니다"))
+        let message = ImageExport(session: try #require(locked.session), name: "보고서", warning: warning).message
+        #expect(message.hasPrefix(warning) && message.contains("폴더를 고르세요"))
+        // 아직 저장하지 않은 암호도 마찬가지다.
+        let (document, _) = try open()
+        #expect(try window(document).lockWarning == nil)
+        try document.session?.setPassword(UUID().uuidString)
+        #expect(try window(document).lockWarning != nil)
+        for own in [locked, document] { own.close() }
+    }
+
     /// 암호는 `abc123`이다. 틀리면 다시 묻고, 취소하면 열지 않는다.
     @Test func 암호_문서는_맞을_때까지_암호를_묻는다() throws {
         let original = HancomDocument.askPassword
