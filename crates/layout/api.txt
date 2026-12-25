@@ -9,7 +9,6 @@ fn Page::edges
 fn Page::extent
 fn Page::frames
 fn Page::glyphs
-fn Page::inner_text
 fn Page::is_filled_at
 fn Page::lines
 fn Page::objects
@@ -18,6 +17,7 @@ fn Page::repeated_text
 fn Page::repeats
 fn Page::scene
 fn Page::setup
+fn Page::text_by_tables
 fn Page::top_of
 fn PageLine::wraps
 fn Pages::areas

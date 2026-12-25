@@ -27,6 +27,7 @@ use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     columns::Columns,
     document::Document,
+    frame::TextWrap,
     number::{Hidden, PageNumber},
     object::{Object, ShapeKind},
     paragraph::{Control, ControlKind, Setting},
@@ -105,7 +106,7 @@ pub struct StyleEntry {
 pub struct Geometry {
     pub tables: Vec<TableLines>,
     pub objects: Vec<ObjectPlace>,
-    /// 표가 있는 쪽이면, 칸과 글상자와 각주 안의 줄마다 글이 덮는 네모. 누른 곳이 글인지 표의 선인지 가르는 데 쓴다.
+    /// 표 안과 표에 가까운 줄마다 글이 덮는 네모. 누른 곳이 글인지 표의 선인지 가르는 데 쓴다.
     pub text: Vec<TextPlace>,
 }
 
@@ -130,6 +131,8 @@ pub struct TableLines {
 pub struct ObjectPlace {
     pub object: ObjectAddress,
     pub kind: &'static str,
+    /// 글 뒤에 깔렸다. 그 위의 글과 표가 먼저 눌린다.
+    pub behind: bool,
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -1028,6 +1031,11 @@ impl Session {
             out.objects.push(ObjectPlace {
                 object: address,
                 kind: kind_of(&own.control),
+                behind: own
+                    .control
+                    .frame
+                    .as_deref()
+                    .is_some_and(|own| !own.as_character && own.wrap == TextWrap::BehindText),
                 x: points(own.area.left),
                 y: points(own.area.top),
                 width: points(own.area.width),
@@ -1035,7 +1043,9 @@ impl Session {
             });
         }
         if !out.tables.is_empty() {
-            let text = page.inner_text().into_iter().map(|own| TextPlace {
+            /// 화면에서 경계를 잡는 거리는 4pt이고, 가장 작은 배율(25%)이면 종이에서 16pt다.
+            const NEAR: HwpUnit = HwpUnit(1600);
+            let text = page.text_by_tables(NEAR).into_iter().map(|own| TextPlace {
                 x: points(own.left),
                 y: points(own.top),
                 width: points(own.width),

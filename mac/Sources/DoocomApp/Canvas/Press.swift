@@ -26,7 +26,7 @@ extension Press {
         let here = view.handles.geometry(page, view)
         if let object = here.objects.first(where: { $0.object == view.handles.selected }) {
             if let (x, y) = view.handles.knob(of: object, at: own, in: view) { return (.size(object: object.object, x: x, y: y), page, object.rect) }
-            if object.rect.contains(own) { return (.move(object: object.object), page, object.rect) }
+            if !extending, object.rect.contains(own) { return (.move(object: object.object), page, object.rect) }
         }
         // ⇧누르기는 앞의 선택을 여기까지 늘리려는 것이다.
         if !extending, let (table, press) = border(at: own, in: here, near: reach / view.zoom) { return (press, page, table.rect) }
@@ -40,13 +40,17 @@ extension Press {
             let column = table.columns.first { $0.number > 0 && abs($0.at - own.x) <= near }
             let row = table.rows.first { $0.number > 0 && abs($0.at - own.y) <= near }
             guard column != nil || row != nil else { continue }
-            // 글의 양 끝에서는 글자 사이를 누르려다 조금 벗어나기 쉽다.
-            let isText = here.text.contains { $0.rect.minY <= own.y && own.y <= $0.rect.maxY && $0.width > 0 && $0.rect.minX - 2 <= own.x && own.x <= $0.rect.maxX + 6 }
-            // 칸에 놓인 그림은 그림을 누른 것이다.
-            let isObject = here.objects.contains { $0.kind != "table" && $0.object.hasPrefix(table.table + "/") && $0.rect.contains(own) }
-            if isText || isObject { return nil }
-            if let column { return (table, .border(table: table.table, axis: "column", number: column.number)) }
-            if let row { return (table, .border(table: table.table, axis: "row", number: row.number)) }
+            /// 점이 글 위인가. `slack`은 글의 양 끝에서 글자 사이를 누르려다 벗어나는 만큼이다.
+            func isText(_ slack: ClosedRange<CGFloat>) -> Bool {
+                here.text.contains { $0.rect.minY <= own.y && own.y <= $0.rect.maxY && $0.width > 0 && $0.rect.minX + slack.lowerBound <= own.x && own.x <= $0.rect.maxX + slack.upperBound }
+            }
+            // 표 위에 놓인 그림은 그림을 누른 것이다. 표를 품은 글상자와 글 뒤에 깔린 그림은 표의 바탕이다.
+            let isObject = here.objects.contains { $0.kind != "table" && !$0.isBehind && !table.table.hasPrefix($0.object + "/") && $0.rect.contains(own) }
+            if isObject { return nil }
+            // 세로 경계는 글의 바로 옆에 있으므로 벗어난 것을 봐주면, 오른쪽에 맞춘 숫자 옆의 경계를 잡을 수 없다.
+            if let column, !isText(0...0) { return (table, .border(table: table.table, axis: "column", number: column.number)) }
+            if let row, !isText(-2...6) { return (table, .border(table: table.table, axis: "row", number: row.number)) }
+            return nil
         }
         return nil
     }

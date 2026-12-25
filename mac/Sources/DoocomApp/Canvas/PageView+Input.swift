@@ -234,12 +234,13 @@ extension PageView: @preconcurrency NSTextInputClient {
         }
         guard let (page, from) = pickedPlace() else { return false }
         let paper = session.pageSize(page)
-        let to = resizing ? ObjectMove.fitted(CGRect(origin: from.origin, size: CGSize(width: max(0, from.width + delta.width), height: max(0, from.height + delta.height))), from: from, on: paper, keepsRatio: false) : ObjectMove.held(from.offsetBy(dx: delta.width, dy: delta.height), from: from, on: paper)
-        guard let call = resizing ? ObjectMove.resize(session, by: delta) : ObjectMove.move(session, from: from, to: to) else {
+        let wanted = resizing ? ObjectMove.resized(session, from, by: delta) : from.offsetBy(dx: delta.width, dy: delta.height)
+        let to = wanted.map { resizing ? ObjectMove.fitted($0, from: from, on: paper, keepsRatio: false) : ObjectMove.held($0, from: from, on: paper) }
+        guard let to, let call = resizing ? ObjectMove.resize(session, from: from, to: to) : ObjectMove.move(session, from: from, to: to) else {
             delegate?.pageView(self, refused: resizing ? ObjectMove.fixed : ObjectMove.anchored)
             return true
         }
-        if to == from { delegate?.pageView(self, refused: ObjectMove.atEdge) } else { delegate?.pageView(self, run: call) }
+        if !ObjectMove.isSame(to, from) { delegate?.pageView(self, run: call) } else if !resizing || delta.width > 0 || delta.height > 0 { delegate?.pageView(self, refused: ObjectMove.atEdge) }
         return true
     }
 

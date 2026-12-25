@@ -78,11 +78,18 @@ struct EditingTests {
         let border = CGPoint(x: own.columns[1].at, y: (own.rows[1].at + own.rows[2].at) / 2)
         try click(border)
         #expect(session.place?.to.hasPrefix(Report.table + "/r2c") == true, "\(session.place?.to ?? "")")
+        let recorded = session.recorded
         try drag(border, CGPoint(x: border.x + 2, y: border.y))
-        #expect(try table() == own && session.state?.canUndo == true)
+        #expect(try table() == own)
+        #expect(session.recorded == recorded)
         try drag(border, CGPoint(x: border.x + 20, y: border.y))
         let after = try table()
         #expect(abs(after.columns[1].at - own.columns[1].at - 20) < 0.1)
+        // 오른쪽에 맞춘 숫자는 경계에 바짝 붙는다. 그래도 경계 위는 경계다.
+        try session.run([EngineOperation("para.format", ["from": .string("\(Report.table)/r2c1/p1"), "to": .string("\(Report.table)/r2c1/p1"), "set": ["alignment": "right"]])])
+        view.refresh(contentChanged: true)
+        let line = CGPoint(x: after.columns[1].at, y: border.y)
+        guard case .border = Press.at(view.viewRect(PagePlace(page: 0, rect: CGRect(origin: line, size: .zero))).origin, in: view).press else { return #expect(Bool(false), "경계를 잡지 못한다") }
     }
 
     @Test("끌기는 화면에서 3포인트를 넘어야 시작한다", arguments: [(0.5, 4.0, false), (0.5, 8.0, true), (2.0, 1.0, false), (2.0, 2.0, true)])
@@ -127,6 +134,9 @@ struct EditingTests {
         try bench.pick(.caret("s1/p8@0"))
         try click(CGPoint(x: box.midX, y: box.midY), page: page, .shift)
         #expect(session.context?.isObjectPicked == false && session.place?.from == "s1/p8@0" && session.hasSelection)
+        // 고른 개체의 몸통도 마찬가지다. 손잡이만 먼저다.
+        try bench.pick(.object(Report.box))
+        #expect(Press.at(view.viewRect(PagePlace(page: page, rect: CGRect(x: box.midX, y: box.midY, width: 0, height: 0))).origin, extending: true, in: view).press == .content)
         // 고른 개체의 모서리
         try bench.pick(.object(Report.box))
         let corner = CGPoint(x: box.maxX, y: box.maxY)
@@ -162,6 +172,66 @@ struct EditingTests {
         try drag(corner, CGPoint(x: -500, y: held.maxY + 100), page: page, .shift)
         let grown = try object(Report.box).rect
         #expect(paper.contains(grown) && grown.minX < 0.1 && abs(grown.height - held.height - 100) < 0.1, "\(grown)")
+    }
+
+    /// 상자를 용지의 어느 쪽에 맞춰 놓는다.
+    private func place(_ align: String, _ offset: String, vertical: String = "start") throws -> (page: Int, rect: CGRect) {
+        try session.run([EngineOperation("object.format", ["object": .string(Report.box), "set": ["horizontal": ["align": .string(align), "from": "paper", "offset": .string(offset)], "vertical": ["align": .string(vertical), "from": "paper", "offset": "100pt"], "wrap": "in_front_of_text"]])])
+        view.refresh(contentChanged: true)
+        try bench.pick(.object(Report.box))
+        return try object(Report.box)
+    }
+
+    @Test("⇧화살표로 키워도 종이까지만 커지고, 오른쪽에 맞춘 것은 왼쪽 끝에서 멈춘다", arguments: [("start", "470pt"), ("end", "470pt"), ("center", "0pt")])
+    func growsToPaper(align: String, offset: String) throws {
+        let width = session.pageSize(0).width
+        let before = try place(align, offset).rect
+        #expect(before.minX > 0 && before.maxX < width)
+        for _ in 0..<(align == "center" ? 200 : 30) { try press(0x7C, "\u{F703}", .shift) }
+        let after = try object(Report.box).rect
+        #expect(after.minX > -0.1 && after.maxX < width + 0.1 && after.width > before.width + 5, "\(before) → \(after)")
+        #expect(bench.window.workspace.status.message?.text == ObjectMove.atEdge)
+        // 자리가 남은 쪽으로는 막지 않는다.
+        try press(0x7E, "\u{F700}", .shift)
+        #expect(try object(Report.box).rect.height < after.height - 2)
+    }
+
+    @Test("아래에 맞춘 개체는 위로 커지므로 아래 끝에 붙어 있어도 키울 수 있다")
+    func growsUpward() throws {
+        let before = try place("start", "100pt", vertical: "end").rect
+        try session.run([EngineOperation("object.format", ["object": .string(Report.box), "set": ["vertical": ["offset": "0pt"]]])])
+        view.refresh(contentChanged: true)
+        try press(0x7D, "\u{F701}", .shift)
+        let after = try object(Report.box).rect
+        #expect(after.height > before.height + 2 && abs(after.maxY - session.pageSize(0).height) < 0.1, "\(after)")
+    }
+
+    @Test("표 위에 떠 있는 그림을 끌면 그림이 옮겨지고, 글 뒤에 깔린 그림 위에서는 표의 경계가 잡힌다")
+    func floatingOverBorder() throws {
+        let own = try table()
+        let border = CGPoint(x: own.columns[1].at, y: own.rows[1].at + 2)
+        for (wrap, isBorder) in [("in_front_of_text", false), ("behind_text", true)] {
+            try session.run([EngineOperation("object.format", ["object": .string(Report.box), "set": ["horizontal": ["align": "start", "from": "paper", "offset": .points(border.x - 30)], "vertical": ["align": "start", "from": "paper", "offset": .points(border.y - 15)], "wrap": .string(wrap)]])])
+            view.refresh(contentChanged: true)
+            try bench.pick(.caret("s1/p3@0"))
+            let at = view.viewRect(PagePlace(page: 0, rect: CGRect(origin: border, size: .zero))).origin
+            if case .border = Press.at(at, in: view).press { #expect(isBorder, "\(wrap)") } else { #expect(!isBorder, "\(wrap)") }
+        }
+    }
+
+    @Test("표에 바짝 붙은 본문의 글도 글이다. 줄여 보아도 그 글을 끌면 표가 바뀌지 않는다", arguments: [0.5, 1.0])
+    func textBesideTable(zoom: Double) throws {
+        try session.run([EngineOperation("para.format", ["from": "s1/p8", "to": "s1/p8", "set": ["line_spacing": ["percent": 100], "space_before": "0pt"]])])
+        view.setZoom(zoom)
+        view.refresh(contentChanged: true)
+        let before = try table()
+        let text = try #require(session.areas(from: "s1/p8@0", to: "s1/p8@5").first).rect
+        for step in 0...20 {
+            let at = CGPoint(x: text.midX, y: text.minY + text.height * CGFloat(step) / 20)
+            #expect(Press.at(view.viewRect(PagePlace(page: 0, rect: CGRect(origin: at, size: .zero))).origin, in: view).press == .content, "\(step)")
+        }
+        try drag(CGPoint(x: text.minX + 1, y: text.minY + 0.5), CGPoint(x: text.maxX, y: text.minY + 1))
+        #expect(try table() == before && session.context?.selected.kind == .text)
     }
 
     @Test("원래 종이에 걸쳐 있던 개체는 걸친 채로 옮겨진다")

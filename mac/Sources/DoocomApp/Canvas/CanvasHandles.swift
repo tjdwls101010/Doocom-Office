@@ -107,7 +107,7 @@ final class CanvasHandles {
             return EngineCall([.objectResize, .objectFormat]) { _ in [(.objectResize, size), (.objectFormat, ["object": .string(object), "set": place])] }
         case .move:
             guard let call = ObjectMove.move(session, from: drag.given, to: drag.rect) else { throw EngineError(reason: ObjectMove.anchored) }
-            return drag.rect == drag.given ? nil : call
+            return ObjectMove.isSame(drag.rect, drag.given) ? nil : call
         case .content: return nil
         }
     }
@@ -259,10 +259,26 @@ enum ObjectMove {
         return ["horizontal": offset("horizontal", to.minX - from.minX, to.midX - from.midX, to.maxX - from.maxX), "vertical": offset("vertical", to.minY - from.minY, to.midY - from.midY, to.maxY - from.maxY)]
     }
 
-    static func resize(_ session: EngineSession, by delta: CGSize) -> EngineCall? {
-        guard let now = try? session.properties(of: EngineName.objectResize.rawValue), let width = now["width"]?.length(in: .point), let height = now["height"]?.length(in: .point) else { return nil }
-        // 늘리지 않는 변은 엔진이 준 그대로 보낸다. 곧은 선은 그 변이 0이다.
-        func side(_ now: Double, _ by: CGFloat) -> JSONValue { .points(by == 0 ? now : max(min(4, now), now + by)) }
-        return EngineCall(.objectResize, with: ["width": side(width, delta.width), "height": side(height, delta.height)])
+    /// 화살표로 바꾼 크기의 네모. 오른쪽이나 아래에 맞춘 개체는 왼쪽이나 위로 커지고, 가운데에 맞춘 것은 양쪽으로 커진다. 크기를 바꿀 수 없으면 `nil`이다.
+    static func resized(_ session: EngineSession, _ from: CGRect, by delta: CGSize) -> CGRect? {
+        guard (try? session.properties(of: EngineName.objectResize.rawValue)) != nil else { return nil }
+        let now = try? session.properties(of: EngineName.objectFormat.rawValue)
+        func side(_ axis: String, _ low: CGFloat, _ length: CGFloat, _ by: CGFloat) -> (CGFloat, CGFloat) {
+            // 곧은 선은 그 변이 0이다. 늘리지 않는 변은 그대로 둔다.
+            let new = by == 0 ? length : max(min(4, length), length + by)
+            let share: CGFloat = switch now?["set.\(axis).align"] { case "end": 1; case "center": 0.5; default: 0 }
+            return (low - (new - length) * share, new)
+        }
+        let ((x, width), (y, height)) = (side("horizontal", from.minX, from.width, delta.width), side("vertical", from.minY, from.height, delta.height))
+        return CGRect(x: x, y: y, width: width, height: height)
     }
+
+    /// `from`의 크기를 `to`로. 바꾸지 않은 변은 엔진이 준 그대로 보낸다.
+    static func resize(_ session: EngineSession, from: CGRect, to: CGRect) -> EngineCall? {
+        guard let now = try? session.properties(of: EngineName.objectResize.rawValue), let width = now["width"], let height = now["height"] else { return nil }
+        return EngineCall(.objectResize, with: ["width": to.width == from.width ? width : .points(to.width), "height": to.height == from.height ? height : .points(to.height)])
+    }
+
+    /// 화면에서 알아볼 수 없는 차이는 같은 것으로 본다. 자리는 엔진의 정수 단위를 오가며 조금씩 달라진다.
+    static func isSame(_ a: CGRect, _ b: CGRect) -> Bool { [a.minX - b.minX, a.minY - b.minY, a.width - b.width, a.height - b.height].allSatisfy { abs($0) < 0.05 } }
 }

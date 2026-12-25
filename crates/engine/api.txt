@@ -152,7 +152,7 @@ struct Heading { at, level, label, text, page }
 struct LocatedReport { preserved, rewritten, relined, removed, lost }
 struct MergedCell { op, given, used }
 struct ObjectAddress
-struct ObjectPlace { object, kind, x, y, width, height }
+struct ObjectPlace { object, kind, behind, x, y, width, height }
 struct Operation { command, name, with }
 struct Outcome { caret, changed, said }
 struct PageMove { at, page_before, page_after }

@@ -12,7 +12,7 @@ use doocom_geom::{color::Color, drawing::Item, unit::HwpUnit};
 use doocom_model::{
     document::PageSetup,
     form::Form,
-    paragraph::{Control, Inline, LINE_BREAK, Paragraph},
+    paragraph::{Control, Inline, LINE_BREAK, OBJECT, Paragraph},
     position::{ParagraphPath, Position},
     shown::{Shown, shown},
     stored_layout::{Line, SettledLayout},
@@ -744,22 +744,50 @@ impl Page {
         with_text.min_by(|a, b| far(*a).total_cmp(&far(*b)).then(b.cmp(a)))
     }
 
-    /// 표의 칸, 글상자, 각주에 놓인 줄마다 글이 덮는 네모. 글이 없는 줄은 너비가 0이다. 세로로 쓴 글은 줄이 서 있지 않아 뺀다.
-    pub fn inner_text(&self) -> Vec<Frame> {
-        let lines = self.lines.iter();
-        let lines = lines.filter(|line| !line.path.is_body() && self.vertical(line.frame).is_none());
-        lines
-            .filter_map(|line| {
-                let edges = self.edges(line);
-                let (left, right) = (*edges.first()?, *edges.last()?);
-                Some(Frame {
-                    left: HwpUnit(left.round() as i32),
+    /// 표의 가까이에 놓인 줄마다 글이 덮는 네모. 칸 안의 줄도, 표에 붙거나 표 옆으로 흐르는 본문의 줄도 든다. `near`는 가깝다고 보는 거리다. 글이 없는 줄은 너비가 0이다. 세로로 쓴 글은 줄이 서 있지 않아 뺀다.
+    pub fn text_by_tables(&self, near: HwpUnit) -> Vec<Frame> {
+        let tables: Vec<Frame> = self
+            .objects
+            .iter()
+            .filter(|own| own.control.table.is_some())
+            .map(|own| own.area)
+            .collect();
+        let beside = |line: &PageLine| {
+            let (top, bottom) = (self.top_of(line), self.top_of(line) + f64::from(line.line.height.0));
+            let near = f64::from(near.0);
+            tables
+                .iter()
+                .any(|own| bottom >= f64::from(own.top.0) - near && top <= f64::from((own.top + own.height).0) + near)
+        };
+        let mut out = vec![];
+        for line in self
+            .lines
+            .iter()
+            .filter(|line| self.vertical(line.frame).is_none() && beside(line))
+        {
+            let edges = self.edges(line);
+            let mut tell = |from: f64, to: f64| {
+                out.push(Frame {
+                    left: HwpUnit(from.round() as i32),
                     top: HwpUnit(self.top_of(line).round() as i32),
-                    width: HwpUnit((right - left).round() as i32),
+                    width: HwpUnit((to - from).round() as i32),
                     height: line.line.height,
-                })
-            })
-            .collect()
+                });
+            };
+            // 글자처럼 취급하는 표와 그림도 줄에서는 글자 하나다. 그 자리를 글이라고 하면 표가 통째로 글이 된다.
+            let units = &line.paragraph.units()[line.line.start..line.end];
+            let mut at = 0;
+            for run in units.chunk_by(|a, b| (*a == OBJECT) == (*b == OBJECT)) {
+                if run[0] != OBJECT {
+                    tell(edges[at], edges[at + run.len()]);
+                }
+                at += run.len();
+            }
+            if units.is_empty() {
+                tell(edges[0], edges[0]);
+            }
+        }
+        out
     }
 
     /// 줄 안의 글자 사이마다의 x. 글자 수보다 하나 많다. 한 줄의 여러 자리를 볼 때는 자리마다 `Pages::caret`을 묻지 않고 이것을 한 번 부른다.
