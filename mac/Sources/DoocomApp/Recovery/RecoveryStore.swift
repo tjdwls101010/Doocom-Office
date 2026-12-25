@@ -96,7 +96,11 @@ final class RecoverySlot: @unchecked Sendable {
         let start = (try? FileHandle(forReadingFrom: copy.document)).flatMap { try? $0.read(upToCount: 2) }
         let own = copy.info.name as NSString
         let name = ["hwp", "hwpx"].contains(own.pathExtension.lowercased()) ? own.deletingPathExtension : own as String
-        return "\(name.replacingOccurrences(of: "/", with: ":")) (복구본).\(start == Data("PK".utf8) ? "hwpx" : "hwp")"
+        let tail = " (복구본).\(start == Data("PK".utf8) ? "hwpx" : "hwp")"
+        // 이름의 한도는 255인데, Foundation은 한글을 풀어 적은 길이로 센다(한 글자가 둘이나 셋). 여유를 두고 자른다.
+        var head = name.replacingOccurrences(of: "/", with: ":")
+        while (head + tail).decomposedStringWithCanonicalMapping.utf16.count > 240 { head.removeLast() }
+        return head + tail
     }
 
     private func replace(with snapshot: DocumentSnapshot, _ info: RecoveryInfo) throws {

@@ -162,7 +162,7 @@ final class HancomDocument: NSDocument {
         fileModificationDate = try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
         updateChangeCount(.changeCleared)
         recovery?.discard()
-        windowControllers.forEach { ($0 as? DocumentWindowController)?.settle(.recoveredWithLoss) }
+        windowControllers.forEach { own in Warning.allCases.forEach { (own as? DocumentWindowController)?.settle($0) } }
         completionHandler(nil)
     }
 

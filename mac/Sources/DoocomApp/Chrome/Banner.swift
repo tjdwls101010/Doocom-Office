@@ -5,8 +5,15 @@ import DesignSystem
 enum Warning: Int, CaseIterable {
     /// 갑자기 끝나면 되살릴 것이 없다.
     case noRecoveryCopy
-    /// 되살렸지만 다 담겨 있지 않았다.
+    /// 되살렸지만 다 담겨 있지 않았다. 원본에는 남아 있을 수 있어, 그대로 저장하라고 권하지 않는다.
     case recoveredWithLoss
+
+    var remedy: String {
+        switch self {
+        case .noRecoveryCopy: "지금 저장"
+        case .recoveredWithLoss: "다른 이름으로 저장…"
+        }
+    }
 }
 
 /// 본문 위의 띠. 경고가 여럿이면 하나씩 보이고, 닫으면 다음 것이 나온다.
@@ -15,9 +22,11 @@ final class Banner: Surface {
     private(set) var texts: [Warning: String] = [:]
     private let label = Label("", Typeface.body, Palette.text, wraps: true)
     private let icon = NSImageView()
-    private lazy var save = PushButton("지금 저장") { [weak self] in self?.onSave() }
+    private lazy var save = PushButton(Warning.noRecoveryCopy.remedy) { [weak self] in if let shown = self?.shown { self?.onSave(shown.warning) } }
     private lazy var close = ToolButton("경고 닫기", icon: .symbol("xmark")) { [weak self] _ in self?.dismiss() }
-    var onSave: () -> Void = {}
+    var onSave: (Warning) -> Void = { _ in }
+    /// 사람이 닫았다.
+    var onClose: () -> Void = {}
     /// 보이는 높이가 바뀌었다.
     var onResize: () -> Void = {}
     private static let margin = NSEdgeInsets(top: 6, left: 14, bottom: 7, right: 8)
@@ -27,6 +36,10 @@ final class Banner: Surface {
     init() {
         super.init(Palette.panel)
         close.toolTip = close.title
+        close.takesFocus = true
+        // 목록이 길어도 본문을 덮지 않는다. 다 보이지 못한 글은 도움말로 보인다.
+        label.maximumNumberOfLines = 3
+        label.cell?.truncatesLastVisibleLine = true
         icon.image = Icon.symbol("exclamationmark.triangle.fill").image(points: 13)
         icon.contentTintColor = Palette.danger
         for view in [icon, label, save, close] as [NSView] {
@@ -43,15 +56,25 @@ final class Banner: Surface {
 
     /// `text`가 없으면 그 경고를 거둔다.
     func show(_ warning: Warning, _ text: String?) {
+        let before = shown?.text
         texts[warning] = text
         label.stringValue = shown?.text ?? ""
+        label.toolTip = shown?.text
+        if let shown, save.title != shown.warning.remedy {
+            save.title = shown.warning.remedy
+            save.invalidateIntrinsicContentSize()
+        }
         needsLayout = true
         onResize()
-        guard let text else { return }
-        NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        // 하나를 닫아 다음 것이 나왔을 때도 읽어 준다.
+        guard let now = shown?.text, now != before else { return }
+        NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [.announcement: now, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
-    private func dismiss() { if let shown { show(shown.warning, nil) } }
+    private func dismiss() {
+        if let shown { show(shown.warning, nil) }
+        onClose()
+    }
 
     private func textSize(_ width: CGFloat) -> CGSize {
         let used = Self.margin.left + 16 + Space.small + Space.medium + save.intrinsicContentSize.width + Space.tiny + close.intrinsicContentSize.width + Self.margin.right

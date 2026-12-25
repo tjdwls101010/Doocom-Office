@@ -50,7 +50,13 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         pageView.setZoom(preferences.zoom)
         pageView.spelling.isOn = options.spelling
         workspace.ruler.onChange = { [weak self] in self?.run($0) }
-        workspace.banner.onSave = { [weak self] in (self?.document as? HancomDocument)?.save(nil as Any?) }
+        workspace.banner.onSave = { [weak self] warning in
+            // 단추가 가져간 초점을 먼저 돌려준다. 저장이 실패하거나 취소돼도 이어서 칠 수 있어야 한다.
+            self?.returnToDocument()
+            let document = self?.document as? HancomDocument
+            switch warning { case .noRecoveryCopy: document?.save(nil as Any?); case .recoveredWithLoss: document?.saveAs(nil) }
+        }
+        workspace.banner.onClose = { [weak self] in self?.returnToDocument() }
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: Preferences.changed, object: preferences)
         pageViewDidChange(contentChanged: true)
         refreshNow()

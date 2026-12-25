@@ -398,10 +398,62 @@ struct RecoveryTests {
         controller.warn(.recoveredWithLoss, "하나")
         controller.warn(.noRecoveryCopy, "둘")
         #expect(banner.shown?.text == "둘")
+        let (window, save) = (try #require(controller.window), try #require(banner.descendant(PushButton.self)))
+        #expect(save.title == "지금 저장")
+        window.makeFirstResponder(save)
         try #require(banner.descendant(ToolButton.self)).press()
         #expect(banner.shown?.text == "하나" && document.isDocumentEdited, "하나를 닫으면 남은 것이 나온다")
-        try #require(banner.descendant(PushButton.self)).press()
+        #expect(window.firstResponder === controller.pageView, "이어서 칠 수 있다")
+        // 담지 못한 것은 원본에 남아 있을 수 있다. 그 위에 저장하라고 권하지 않는다.
+        #expect(save.title == "다른 이름으로 저장…")
+        controller.settle(.recoveredWithLoss)
+        controller.warn(.noRecoveryCopy, "둘")
+        window.makeFirstResponder(save)
+        save.press()
+        #expect(window.firstResponder === controller.pageView)
         #expect(wait { !document.isDocumentEdited } && banner.shown == nil)
+        document.close()
+    }
+
+    @Test("잃은 것이 수백 개여도 띠는 짧고 단추가 보인다")
+    func manyLosses() throws {
+        let bench = try Bench.shown(size: CGSize(width: 640, height: 420))
+        let lost = (1...300).map { "구역 1 문단 \($0)의 2번째 컨트롤: 이 형식에 담지 못한 그림의 효과" }
+        let text = RecoveryOffer.lossNotice(lost)
+        #expect(text.contains("외 297개") && RecoveryOffer.lossNotice(["하나"]).contains("하나. 원본에는"))
+        bench.window.warn(.recoveredWithLoss, lost.joined(separator: ", "))
+        bench.settle()
+        let (workspace, banner) = (bench.window.workspace, bench.window.workspace.banner)
+        #expect(banner.frame.height < 70 && workspace.scroll.frame.height > 80, "\(banner.frame)")
+        #expect(Screen.faults(in: banner).filter { !$0.hasPrefix("눌린 글") }.isEmpty, "\(Screen.faults(in: banner))")
+        try Screen.shoot(bench.frame, "띠-긴 목록")
+    }
+
+    @Test("이름이 아주 길어도 버릴 수 있다", arguments: ["가", "가".decomposedStringWithCanonicalMapping, "a"])
+    func longName(letter: String) throws {
+        let name = String(repeating: letter, count: 250 / letter.utf16.count)
+        let slot = store.slot()
+        try FileManager.default.createDirectory(at: slot.folder, withIntermediateDirectories: true)
+        try slot.discard(RecoveryCopy(slot: slot, info: RecoveryInfo(name: name + ".hwpx", original: nil, written: Date()), document: fixture("typing.hwpx")))
+        #expect(binned.count == 1 && binned[0].lastPathComponent.hasSuffix(" (복구본).hwpx"))
+    }
+
+    @Test("저장한 뒤에 앞서 맡긴 복구본이 뒤늦게 실패해도 알리지 않는다")
+    func lateFailure() throws {
+        let document = try open()
+        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        // 복구본의 줄을 붙들어 두고, 그사이 저장한다.
+        let gate = DispatchSemaphore(value: 0)
+        store.queue.async { gate.wait() }
+        try type("새 ", in: document)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+        try Data().write(to: store.folder)
+        document.save(nil)
+        #expect(wait { !document.isDocumentEdited })
+        gate.signal()
+        store.finish()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        #expect(controller.workspace.banner.shown == nil)
         document.close()
     }
 

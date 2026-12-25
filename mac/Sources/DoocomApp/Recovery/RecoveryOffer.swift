@@ -41,9 +41,14 @@ enum RecoveryOffer {
         document.makeWindowControllers()
         show(document)
         if !copy.info.lost.isEmpty {
-            (document.windowControllers.first as? DocumentWindowController)?.warn(.recoveredWithLoss, "복구본에 담지 못한 것이 있습니다: \(copy.info.lost.joined(separator: ", "))")
+            (document.windowControllers.first as? DocumentWindowController)?.warn(.recoveredWithLoss, lossNotice(copy.info.lost))
         }
         return document
+    }
+
+    /// 앞의 셋만 적는다. 컨트롤마다 하나씩이라 백 개가 넘기도 한다.
+    static func lossNotice(_ lost: [String]) -> String {
+        "복구본에 담지 못한 것이 있습니다: \(lost.prefix(3).joined(separator: ", "))\(lost.count > 3 ? " 외 \(lost.count - 3)개" : ""). 원본에는 남아 있을 수 있으니 다른 이름으로 저장해 견주어 보세요"
     }
 
     /// `보고서.hwpx — 5분 전`. 이름 없는 문서면 저장한 적이 없다고 덧붙인다. 긴 이름은 언제 것인지가 잘리지 않게 가운데를 줄인다.
