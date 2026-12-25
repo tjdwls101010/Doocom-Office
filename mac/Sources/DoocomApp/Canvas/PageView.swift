@@ -43,6 +43,8 @@ public final class PageView: NSView {
     let spelling = SpellingMarks()
     /// 복사하고 붙이는 곳. 시험은 사용자의 클립보드 대신 다른 것을 준다.
     var board: ClipboardBoard = NSPasteboard.general
+    /// 마지막에 붙인 것
+    var pasted: KeptBoard?
     /// 배포용 문서면 거짓이다. 여는 순간 정해지고 바뀌지 않는다.
     lazy var isEditable = session.state?.editable ?? true
     /// 고치는 중인 머리말·꼬리말·바탕쪽. 본문을 고치는 중이면 `nil`이다.

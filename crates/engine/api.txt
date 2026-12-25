@@ -80,6 +80,7 @@ fn Session::printed
 fn Session::printed_pages
 fn Session::properties
 fn Session::query
+fn Session::recorded
 fn Session::recover
 fn Session::redo
 fn Session::render_pages

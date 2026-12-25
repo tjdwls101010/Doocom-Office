@@ -245,6 +245,9 @@ public final class EngineSession {
         return try? decoder.decode(EngineState.self, from: Data((takeString(doocom_state(raw)) ?? "").utf8))
     }
 
+    /// 되돌릴 일이 생길 때마다 달라지는 수
+    public var recorded: UInt64 { doocom_recorded(raw) }
+
     // MARK: 저장
 
     public enum SaveResult: Equatable {

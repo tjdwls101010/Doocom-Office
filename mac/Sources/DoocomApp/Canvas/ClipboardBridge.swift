@@ -18,6 +18,22 @@ extension NSPasteboard: ClipboardBoard {
     var png: Data? { data(forType: .png) ?? data(forType: .tiff).flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) } }
 }
 
+/// 붙이는 순간의 클립보드. 내용이 나중에 바뀌어도 그대로다.
+@MainActor
+final class KeptBoard: ClipboardBoard {
+    private var texts: [NSPasteboard.PasteboardType: String] = [:]
+    private(set) var png: Data?
+
+    init(_ board: ClipboardBoard) {
+        for type in [ClipboardBridge.native, .html, .string] { texts[type] = board.text(type) }
+        png = board.png
+    }
+
+    func clear() { (texts, png) = ([:], nil) }
+    func put(_ text: String, _ type: NSPasteboard.PasteboardType) { texts[type] = text }
+    func text(_ type: NSPasteboard.PasteboardType) -> String? { texts[type] }
+}
+
 /// macOS의 클립보드와 엔진의 붙이기 명령 사이
 @MainActor
 enum ClipboardBridge {
@@ -34,7 +50,7 @@ enum ClipboardBridge {
         }
     }
 
-    private static let native = NSPasteboard.PasteboardType("\(Brand.current.bundleId).fragment")
+    fileprivate static let native = NSPasteboard.PasteboardType("\(Brand.current.bundleId).fragment")
 
     static func write(_ content: ClipboardContent, to board: ClipboardBoard) {
         board.clear()

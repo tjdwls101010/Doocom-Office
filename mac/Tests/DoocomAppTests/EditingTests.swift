@@ -453,6 +453,31 @@ struct EditingTests {
         #expect(session.geometry(ofPage: 0)!.objects.filter { $0.kind == "picture" }.count + (session.geometry(ofPage: 1)?.objects.filter { $0.kind == "picture" }.count ?? 0) == 2)
     }
 
+    @Test("붙이기 옵션은 붙였던 것을 다시 붙이고, 바뀐 것이 없으면 뜨지 않는다")
+    func pasteOptions() throws {
+        let board = FakeBoard()
+        let view = bench.window.pageView
+        view.board = board
+        func button() -> PasteOptionsButton? { view.descendant(PasteOptionsButton.self) }
+        try bench.pick(.text("s1/p1", 3, 8))
+        ClipboardBridge.write(try copied(), to: board)
+        try bench.pick(.caret("s1/p5@0"))
+        view.paste(.keep)
+        let options = try #require(button())
+        // 그사이 다른 앱에서 다른 것을 복사했다.
+        board.clear()
+        board.put("다른 것", .string)
+        options.choose(.text)
+        let shown = try #require(session.paragraphs.first { $0.at == "s1/p5" }).text
+        #expect(shown.hasPrefix("2026년") && !shown.contains("다른 것"), "\(shown)")
+        #expect(session.undo())
+        // 고른 글과 똑같은 것을 붙이면 되돌릴 것이 없다. 옵션이 앞의 편집을 되돌리면 안 된다.
+        try bench.pick(.text("s1/p1", 3, 8))
+        ClipboardBridge.write(try copied(), to: board)
+        view.paste(.keep)
+        #expect(button() == nil)
+    }
+
     @Test("고른 칸들을 복사해 표로 붙이고, 고른 그림을 복사해 붙인다")
     func pasteCellsAndObjects() throws {
         try bench.pick(.cells("r1c1:r2c2"))
