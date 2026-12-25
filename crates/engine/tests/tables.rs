@@ -55,7 +55,10 @@ fn 표를_만들면_글이_놓이는_너비에_맞고_커서는_첫_칸에_있�
         own.cells.iter().map(|cell| cell.header).collect::<Vec<_>>(),
         [true, true, true, false, false, false]
     );
-    assert!(control.frame.as_ref().unwrap().as_character);
+    assert!(
+        !control.frame.as_ref().unwrap().as_character,
+        "쪽을 넘으면 나뉘어야 한다"
+    );
     assert_eq!(texts(&session)[6], "끝");
     let error = session
         .run(
@@ -406,4 +409,29 @@ fn 합쳐서_사라진_빈_칸을_가리키면_남은_칸의_글_끝으로_간�
     .unwrap();
     session.run_all(ops).unwrap();
     assert_eq!(cell_texts(&session, 0), ["AB"]);
+}
+
+#[test]
+fn 새_표는_쪽을_넘어도_줄이_모두_종이에_있다() {
+    let mut session = workshop();
+    let own = json!({ "at": "s1/p2", "rows": 40, "columns": 2, "header": true });
+    session.run("table.create", own).unwrap();
+    let rows: Vec<_> = (0..session.statistics().pages)
+        .flat_map(|page| session.geometry(page).tables)
+        .collect();
+    let own: Vec<_> = rows.iter().filter(|own| own.table.to_string() == "s1/p2/t1").collect();
+    assert!(own.len() > 2);
+    // 종이의 높이는 140pt다.
+    assert!(own.iter().flat_map(|own| &own.rows).all(|(_, y)| *y <= 140.0));
+    // 칸 안에 넣은 표는 글과 함께 흐른다.
+    session
+        .run(
+            "table.create",
+            json!({ "at": "s1/p2/t1/r1c1/p1", "rows": 1, "columns": 1 }),
+        )
+        .unwrap();
+    let nested = session.document().every_paragraph().filter(|(path, _)| !path.is_body());
+    let mut nested = nested.flat_map(|(_, own)| own.controls().map(|(_, own)| own.clone()).collect::<Vec<_>>());
+    let nested = nested.find(|own| own.table.is_some()).unwrap();
+    assert!(nested.frame.as_ref().unwrap().as_character);
 }

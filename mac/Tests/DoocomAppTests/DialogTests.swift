@@ -73,7 +73,7 @@ struct DialogTests {
         .init(id: .table, place: .cells, tab: 1, field: "세로 정렬/아래", before: "끔", input: "", path: "cell.format|vertical_alignment", after: "bottom"),
         .init(id: .table, place: .cells, tab: 1, field: "셀 보호: 글을 고치지 못하게", before: "끔", input: "", path: "cell.format|protected", after: true),
         .init(id: .table, place: .cells, tab: 1, field: "너비", before: "37 mm", input: "30", path: "table.resize_columns|width", after: "85.04pt", along: ["table.resize"]),
-        .init(id: .table, place: .cells, tab: 2, field: "글자처럼 취급", before: "켬", input: "", path: "object.format|as_character", after: false),
+        .init(id: .table, place: .cells, tab: 2, field: "글자처럼 취급", before: "끔", input: "", path: "object.format|as_character", after: true),
         .init(id: .cellBorder, place: .cells, field: "대각선 ＼", before: "끔", input: "", path: "cell.border|lines.diagonal_down.kind", after: "solid", along: ["cell.border.lines.diagonal_down"]),
         .init(id: .cellBorder, place: .cells, field: "면 색", before: "none", input: "#ddeeff", path: "cell.format|fill", after: "#DDEEFF"),
         .init(id: .cellBorder, place: .cells, field: "무늬", before: "없음", input: "십자", path: "cell.format|hatch.kind", after: "cross", along: ["cell.format.hatch"]),

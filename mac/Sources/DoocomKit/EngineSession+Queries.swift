@@ -76,6 +76,9 @@ extension EngineSession {
         return (Int(rows), Int(columns))
     }
 
+    /// 글자처럼 취급하는 개체인가
+    public func flowsWithText(_ object: String) -> Bool { (try? ask("object", ["object": .string(object)]))?["format"]?["as_character"]?.bool ?? false }
+
     /// 고른 것을 클립보드에 올릴 꼴로. 고른 것이 없으면 `nil`이다.
     public var clipboard: ClipboardContent? { ask("copy") }
 
