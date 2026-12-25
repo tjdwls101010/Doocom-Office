@@ -25,6 +25,7 @@ final class Preferences {
         shortcuts = Dictionary(uniqueKeysWithValues: saved.map { (CommandID($0), $1) })
         newDocumentFormat = store?.string(forKey: "newDocumentFormat") ?? "hwpx"
         zoom = store?.object(forKey: "zoom") as? Double ?? 1.25
+        if let own = store?.array(forKey: "livePanelOffset") as? [Double], own.count == 2 { livePanelOffset = CGPoint(x: own[0], y: own[1]) }
     }
 
     /// 새로 여는 창이 따르는 모습. 창에서 바꾸면 다음 창도 그렇게 열린다.
@@ -55,6 +56,9 @@ final class Preferences {
 
     var newDocumentFormat: String { didSet { save(["newDocumentFormat": newDocumentFormat]) } }
     var zoom: Double { didSet { save(["zoom": zoom]) } }
+
+    /// 모양 창을 사람이 옮겨 둔 자리. 문서 창의 왼쪽 위에서 창의 왼쪽 위까지다.
+    var livePanelOffset: CGPoint? { didSet { livePanelOffset.map { save(["livePanelOffset": [$0.x, $0.y]]) } } }
 
     var keymap: Keymap { Keymap(overrides: shortcuts) }
 

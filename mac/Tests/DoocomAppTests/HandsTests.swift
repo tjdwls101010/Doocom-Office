@@ -364,8 +364,12 @@ struct HandsTests {
         bench.window.perform("char.bold")
         bench.window.refreshNow()
         for item in items where item.action != #selector(NSText.paste(_:)) { check(bench.page.validateMenuItem(item), item.title) }
-        bench.window.present(.charShape)
+        bench.window.present(.styles)
         for item in items { check(!bench.page.validateMenuItem(item), item.title) }
+        bench.window.dialog?.close()
+        // 옆에 떠 있는 모양 창에서는 창을 그만두는 되돌리기와, 보이는 글을 옮겨 가는 복사만 된다.
+        bench.window.present(.charShape)
+        for item in items { check(bench.page.validateMenuItem(item) == ["되돌리기", "복사하기"].contains(item.title), item.title) }
         bench.window.dialog?.close()
         bench.window.refreshNow()
         check(items.last.map(bench.page.validateMenuItem) == true)

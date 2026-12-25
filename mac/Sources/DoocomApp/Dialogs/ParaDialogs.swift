@@ -36,7 +36,7 @@ extension Dialogs {
                 ]),
             ]),
         ],
-        preview: .init(height: 112, draw: ParaPreview.draw)
+        preview: .init(height: 112, draw: ParaPreview.draw), isLive: true
     )
 
     /// 줄 간격은 종류마다 이름과 단위가 다르다: `{"percent": 160}`, `{"fixed": "20pt"}`

@@ -37,7 +37,7 @@ struct Command: Sendable {
 
     /// 지금 무엇을 할지까지 말하는 이름: `되돌리기: 셀 합치기`
     func name(in state: DocumentState) -> String {
-        let own = needs.contains(.undo) ? state.engine.undoName : needs.contains(.redo) ? state.engine.redoName : nil
+        let own = needs.contains(.undo) ? state.trying ?? state.engine.undoName : needs.contains(.redo) ? state.engine.redoName : nil
         return own.map { "\(name): \($0)" } ?? name
     }
 }
@@ -145,6 +145,7 @@ enum Need: Equatable, Sendable {
 
     static let notReady = "아직 준비 중인 기능입니다"
     static let readOnly = "배포용 문서라 읽기만 할 수 있습니다"
+    static let trying = "모양 창에서 “설정”이나 “취소”를 누른 뒤에 쓸 수 있습니다"
     static let noCopies = "배포용 문서는 인쇄하거나 내보낼 수 없습니다"
 
     /// 갖춰지지 않았으면 그 이유. 그대로 사용자에게 보인다.
@@ -183,9 +184,43 @@ extension Command {
         }
     }
 
+    /// 모양 창이 떠 있을 때 부르면
+    enum WhileTrying {
+        /// 보기만 바꾸므로 그대로 한다.
+        case goes
+        /// 보이는 대로 받은 뒤에 한다. 인쇄한 것이 화면과 달라서는 안 된다.
+        case settles
+        /// 창을 그만둔다.
+        case cancels
+        /// 창을 닫아야 할 수 있다.
+        case waits
+    }
+
+    var whileTrying: WhileTrying {
+        if needs.contains(.undo) { return .cancels }
+        if makesCopy { return .settles }
+        if case .system(let selector) = action {
+            // 앱과 창의 일은 그대로 한다. 닫거나 끝내려는 것은 문서가 막고 묻는다.
+            if [#selector(NSDocument.save(_:) as (NSDocument) -> (Any?) -> Void), #selector(NSDocument.saveAs(_:))].contains(selector) { return .settles }
+            return changesDocument || needs.contains(.redo) || selector == #selector(NSResponder.selectAll(_:)) ? .waits : .goes
+        }
+        guard case .screen(let own) = action else { return .waits }
+        return switch own {
+        case .start, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .toggleInspector, .toggleRuler, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage: .goes
+        default: .waits
+        }
+    }
+
     /// 지금 쓸 수 없는 이유. 쓸 수 있으면 `nil`이다.
     func unavailable(in state: DocumentState) -> String? {
         if !state.engineCommands.isSuperset(of: action.engineCommands) { return Need.notReady }
+        if state.isTrying {
+            switch whileTrying {
+            case .waits: return Need.trying
+            case .cancels: return nil
+            case .goes, .settles: break
+            }
+        }
         if !state.engine.editable, changesDocument { return Need.readOnly }
         if !state.engine.editable, makesCopy { return Need.noCopies }
         return needs.lazy.compactMap { $0.missing(in: state) }.first

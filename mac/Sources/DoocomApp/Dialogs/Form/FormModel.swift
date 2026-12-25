@@ -36,6 +36,8 @@ final class FormModel {
     let fonts: FontCatalog
     /// 지금 보이는 탭
     var tab = 0
+    /// 고르는 값이 바로 문서에 보이는가. 그러면 치던 수도 잠깐 쉬면 보낸다.
+    var isLive = false
     private var forms: [FormSource: Form] = [:]
     /// 손댄 차례. 명령도 이 차례로 부른다.
     private var order: [FormSource] = []
@@ -166,7 +168,7 @@ extension FormScope {
     /// 대화상자의 수 칸은 모두 이것으로 만든다. 받지 못한 값의 까닭을 대화상자에 보이고, "2글자"를 고른 글자의 크기로 읽는다.
     func numberField(_ name: String, unit: MeasureUnit, range: ClosedRange<Double>, step: Double = 1, width: CGFloat = 92, usual: Double? = nil, change: @escaping @MainActor (Double) -> Void) -> NumberField {
         let own = NumberField(name, unit: unit, range: range, step: step, width: width, usual: usual, refusal: .tells { [weak model] reason in model?.tell(reason.map { "“\(name)”\($0)" }) }, change: change)
-        own.em = model.state.em
+        (own.em, own.triesWhileTyping) = (model.state.em, model.isLive)
         return own
     }
 }

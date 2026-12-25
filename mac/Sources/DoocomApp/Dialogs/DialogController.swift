@@ -2,19 +2,30 @@ import AppKit
 import DesignSystem
 import DoocomKit
 
-/// 대화상자를 창에 붙은 판으로 띄우고, 확인하면 명령을 부른다.
+/// 대화상자를 띄우고, 확인하면 명령을 부른다. 창에 붙은 판이 보통이고, 모양 창은 본문 옆에 떠서 고르는 대로 보인다.
 @MainActor
 final class DialogController {
     private unowned let owner: DocumentWindowController
     private let panel: NSPanel
+    private let trial: LiveTrial?
+    /// 우리가 놓은 자리. 문서 창의 왼쪽 위에서 잰다: 문서 창을 옮기면 판도 따라간다.
+    private var placed: CGPoint?
     let view: DialogView
 
     init(_ spec: DialogSpec, _ model: FormModel, for owner: DocumentWindowController) {
         self.owner = owner
+        trial = spec.isLive ? LiveTrial(spec, model, for: owner) : nil
+        model.isLive = trial != nil
         view = DialogView(spec, model: model, fonts: owner.fonts)
-        panel = NSPanel(contentRect: view.frame, styleMask: [.titled, .docModalWindow], backing: .buffered, defer: true)
-        panel.title = spec.title
-        panel.contentView = view
+        if trial != nil {
+            let own = LivePanel(view, title: spec.title)
+            own.page = owner.pageView
+            panel = own
+        } else {
+            panel = NSPanel(contentRect: view.frame, styleMask: [.titled, .docModalWindow], backing: .buffered, defer: true)
+            panel.title = spec.title
+            panel.contentView = view
+        }
         panel.initialFirstResponder = view.firstStop
         panel.autorecalculatesKeyViewLoop = false
         view.onCancel = { [weak self] in self?.close() }
@@ -26,18 +37,59 @@ final class DialogController {
                 self.attempt { self.end(try spec.extras[index].act(self.view.model, owner)) }
             }
         }
+        if let trial { model.watch { [weak trial] in trial?.changed() } }
     }
+
+    /// 본문 옆에 떠 있는가. 아니면 창에 붙어 본문을 가린다.
+    var isLive: Bool { trial != nil }
+    var title: String { view.spec.title }
 
     func open() {
         // 만든 뒤에 다른 장을 골랐을 수 있다. 가려진 장의 칸에는 초점을 둘 수 없다.
         panel.initialFirstResponder = view.firstStop
-        owner.window?.beginSheet(panel)
+        guard let window = owner.window else { return }
+        guard isLive else {
+            window.beginSheet(panel)
+            return
+        }
+        owner.pageView.outlinesSelection = true
+        // 시험의 창은 화면에 없다.
+        guard window.isVisible else { return }
+        let screens = ([window.screen ?? NSScreen.main].compactMap { $0 } + NSScreen.screens).map(\.visibleFrame)
+        let remembered = owner.preferences.livePanelOffset.map { CGPoint(x: window.frame.minX + $0.x, y: window.frame.maxY + $0.y - panel.frame.height) }
+        panel.setFrameOrigin(LivePanel.place(panel.frame.size, beside: owner.pageView.workOnScreen, on: screens, remembered: remembered))
+        placed = offset(from: window)
+        window.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
     }
 
-    func close() {
-        owner.window?.endSheet(panel)
+    /// 문서 창의 왼쪽 위에서 판의 왼쪽 위까지. 까닭을 보이느라 아래로 커져도 그대로다.
+    private func offset(from window: NSWindow) -> CGPoint { CGPoint(x: panel.frame.minX - window.frame.minX, y: panel.frame.maxY - window.frame.maxY) }
+
+    func close() { close(accepting: false) }
+
+    private func close(accepting: Bool) {
+        // 끝낸 뒤에 화면을 고쳐야 도구들이 다시 켜진다.
         owner.dialog = nil
+        if let trial {
+            owner.pageView.outlinesSelection = false
+            trial.end(accepting: accepting)
+            // 치던 칸을 놓아 준다. 쉬면 보내려던 수가 남아 있으면 닫은 뒤에 울린다.
+            panel.makeFirstResponder(nil)
+            if let window = owner.window, let placed, case let now = offset(from: window), abs(now.x - placed.x) + abs(now.y - placed.y) > 2 { owner.preferences.livePanelOffset = now }
+            owner.window?.removeChildWindow(panel)
+            panel.orderOut(nil)
+            // 곧바로 부르는 기능이 아직 모양 창이 떠 있다고 보지 않게 한다.
+            owner.refreshNow()
+        } else { owner.window?.endSheet(panel) }
         owner.window?.makeFirstResponder(owner.pageView)
+    }
+
+    /// 창을 앞으로 가져와 까닭을 말한다.
+    func comeForward(saying reason: String? = nil) {
+        NSSound.beep()
+        if panel.parent != nil { panel.makeKeyAndOrderFront(nil) }
+        reason.map(view.model.tell)
     }
 
     private func end(_ ending: DialogSpec.Ending) {
@@ -77,6 +129,10 @@ final class DialogController {
         let (spec, model) = (view.spec, view.model)
         attempt {
             var said: String?
+            if let trial {
+                try trial.show()
+                return close(accepting: true)
+            }
             if let act = spec.act { try act(model, owner) } else {
                 let steps = try spec.steps?(model) ?? model.steps
                 // 손댄 것이 없으면 문서도 그대로다.
@@ -97,13 +153,16 @@ extension DocumentWindowController {
         case (.clickHere, "click_here"): DialogID.editClickHere
         default: id
         }
-        let spec = Dialogs.spec(id, state, session)
+        var spec = Dialogs.spec(id, state, session)
+        if id == .charShape, state.context.selected.kind == .caret { spec.hint = "고른 글이 없어, 이어서 치는 글의 모양이 됩니다." }
         let own = DialogController(spec, model(for: spec, id), for: self)
         // 지금 쓰는 목록의 탭으로 연다.
         if id == .numbering { own.view.select(Dialogs.listTab(own.view.model)) }
         if id == .headerFooter, pageView.repeatedKind == .footer { own.view.select(1) }
         dialog = own
         own.open()
+        // 본문의 기능이 꺼진 것을 도구들이 보인다.
+        if own.isLive { refreshNow() }
     }
 
     /// 칸들이 쓰는 명령마다 지금 값을 물어 채운다. 하나로 답할 수 없는 곳이면 자리만 채운 빈 값에서 시작한다.

@@ -14,8 +14,8 @@ final class RulerView: Surface {
     }
 
     private var state = DocumentState()
-    /// 배포용 문서에서는 자리만 보이고 끌리지 않는다.
-    private var isLocked: Bool { !state.engine.editable }
+    /// 문서를 고칠 수 없는 동안에는 자리만 보이고 끌리지 않는다.
+    private var isLocked: Bool { state.locked != nil }
     /// 지금 쪽의 왼쪽 끝이 놓인 자리와 확대. 본문의 스크롤을 따라간다.
     private var pageLeft: CGFloat = 0
     private var zoom: CGFloat = 1
@@ -36,9 +36,9 @@ final class RulerView: Surface {
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.height) }
 
     func update(_ state: DocumentState) {
-        guard state.paper != self.state.paper || state.para != self.state.para || state.engine.editable != self.state.engine.editable else { return }
+        guard state.paper != self.state.paper || state.para != self.state.para || state.locked != self.state.locked else { return }
         self.state = state
-        toolTip = isLocked ? Need.readOnly : nil
+        toolTip = state.locked
         setAccessibilityHelp(toolTip)
         window?.invalidateCursorRects(for: self)
         needsDisplay = true

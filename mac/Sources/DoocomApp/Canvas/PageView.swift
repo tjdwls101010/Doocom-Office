@@ -21,11 +21,20 @@ protocol PageViewDelegate: AnyObject {
     func pageViewStopsKeys(_ view: PageView)
     /// 고치고 있는 머리말이 어느 쪽에도 보이지 않게 되었거나, 다시 보이거나 거기서 나왔다.
     func pageView(_ view: PageView, isOutOfSight: Bool)
+    /// 지금은 본문을 누르거나 칠 수 없으면, 무엇이 먼저인지 보이고 참을 준다.
+    func pageViewHolds(_ view: PageView) -> Bool
+    /// 입혀 보던 것이 있으면 그만두고 참을 준다.
+    func pageViewCancelsTrial(_ view: PageView) -> Bool
+    /// 문서에 남지 않은, 입혀 보는 모습이 바뀌었다.
+    func pageViewDidTry(_ view: PageView)
 }
 
 extension PageViewDelegate {
     func pageViewStopsKeys(_ view: PageView) {}
     func pageView(_ view: PageView, isOutOfSight: Bool) {}
+    func pageViewHolds(_ view: PageView) -> Bool { false }
+    func pageViewCancelsTrial(_ view: PageView) -> Bool { false }
+    func pageViewDidTry(_ view: PageView) {}
 }
 
 /// 쪽들을 세로로 늘어놓고 그린다. 글자 입력은 `PageView+Input.swift`, 손잡이는 `PageView+Handles.swift`, 접근성은 `PageView+Accessibility.swift`에 있다.
@@ -120,6 +129,34 @@ public final class PageView: NSView {
         scrollToVisible((isLarge ? CGRect(origin: rect.origin, size: CGSize(width: 1, height: 1)) : rect).insetBy(dx: -8, dy: -40))
     }
 
+    /// 입혀 보는 모습이 바뀌었다. 고친 문서가 아니므로 알리지도 저장할 준비도 하지 않고, 보던 곳에 머문다.
+    func refreshTrial() {
+        layoutPages()
+        handles.forget()
+        spelling.forget()
+        spokenText = nil
+        updateInsertionPoint()
+        needsDisplay = true
+        delegate?.pageViewDidTry(self)
+    }
+
+    /// 모양을 고르는 동안에는 고른 글을 칠하지 않고 두른다. 칠하면 고르는 글자 색과 음영이 다른 색으로 보인다.
+    var outlinesSelection = false { didSet { if outlinesSelection != oldValue { needsDisplay = true } } }
+
+    /// 모양 창이 가리면 안 되는 곳: 고른 글이나 개체, 없으면 커서. 보이는 만큼만이고, 화면의 좌표다.
+    var workOnScreen: CGRect {
+        let areas = visiblePages.flatMap { session.selectionAreas(on: $0) }.map(viewRect) + [workingPlace]
+        let own = areas.reduce(CGRect.null) { $0.union($1.insetBy(dx: -1, dy: 0)) }.intersection(visibleRect)
+        guard let window, !own.isNull else { return .null }
+        return window.convertToScreen(convert(own, to: nil))
+    }
+
+    /// 한 화면을 굴린다. 커서는 두고 보기만 한다.
+    func scrollPage(_ way: CGFloat) {
+        let step = max(40, visibleRect.height - 60) * way
+        scroll(CGPoint(x: visibleRect.minX, y: min(max(visibleRect.minY + step, 0), max(0, bounds.height - visibleRect.height))))
+    }
+
     func layoutPages() {
         let sizes = (0..<session.pageCount).map { session.pageSize($0) }
         let visibleWidth = enclosingScrollView?.contentSize.width ?? 0
@@ -203,12 +240,20 @@ public final class PageView: NSView {
             session.draw(page: index, in: context)
             if isInRepeated { drawRepeated(on: index, in: context) }
             context.restoreGState()
-            // 바탕색이 있는 칸과 그림에서도 보이게 내용 위에 곱한다. 글자는 검은 채로 남는다. 종이가 늘 희므로 선택 색도 화면의 밝기를 따르지 않는다.
-            context.setBlendMode(.multiply)
-            Self.selectionColor(isActive: window?.firstResponder === self).setFill()
-            // 줄과 거기 놓인 글상자처럼 겹치는 네모가 두 번 칠해지지 않게 한 번에 채운다.
-            context.addRects(session.selectionAreas(on: index).map(viewRect))
-            context.fillPath()
+            let selected = session.selectionAreas(on: index).map(viewRect)
+            if outlinesSelection {
+                context.addPath(Self.outline(of: selected))
+                context.setStrokeColor(Self.outlineColor)
+                context.setLineWidth(1.5)
+                context.strokePath()
+            } else {
+                // 바탕색이 있는 칸과 그림에서도 보이게 내용 위에 곱한다. 글자는 검은 채로 남는다. 종이가 늘 희므로 선택 색도 화면의 밝기를 따르지 않는다.
+                context.setBlendMode(.multiply)
+                Self.selectionColor(isActive: window?.firstResponder === self).setFill()
+                // 줄과 거기 놓인 글상자처럼 겹치는 네모가 두 번 칠해지지 않게 한 번에 채운다.
+                context.addRects(selected)
+                context.fillPath()
+            }
             context.restoreGState()
 
             context.setFillColor(NSColor.black.cgColor)
@@ -244,6 +289,20 @@ public final class PageView: NSView {
             NSBezierPath(roundedRect: box, xRadius: 3 * line, yRadius: 3 * line).fill()
             text.draw(at: CGPoint(x: box.minX + 5 * line, y: box.minY + line))
         }
+    }
+
+    private static let outlineColor = CGColor(srgbRed: 0.23, green: 0.51, blue: 0.96, alpha: 0.75)
+
+    /// 고른 줄들을 한 덩어리로 두르는 선. 줄마다의 네모를 그대로 두르면 줄 사이의 틈마다 선이 두 줄씩 그어진다.
+    static func outline(of areas: [CGRect]) -> CGPath {
+        let path = CGMutablePath()
+        for (index, area) in areas.enumerated() {
+            var own = area.insetBy(dx: -2, dy: -1)
+            // 바로 아랫줄까지 이어 붙인다. 단이 바뀌거나 표가 끼어 멀면 따로 두른다.
+            if index + 1 < areas.count, case let next = areas[index + 1], next.minY >= area.minY + 1, next.minY - area.maxY < area.height * 2, next.minX < area.maxX, next.maxX > area.minX { own.size.height = max(own.height, next.minY - own.minY + 1) }
+            path.addRect(own)
+        }
+        return path.isEmpty ? path : path.normalized()
     }
 
     private static func selectionColor(isActive: Bool) -> NSColor {
@@ -300,6 +359,10 @@ public final class PageView: NSView {
     // MARK: 마우스
 
     public override func mouseDown(with event: NSEvent) {
+        if delegate?.pageViewHolds(self) == true {
+            ignoresDrag = true
+            return
+        }
         window?.makeFirstResponder(self)
         finishComposing()
         delegate?.pageViewStopsKeys(self)
@@ -485,6 +548,7 @@ public final class PageView: NSView {
 
     /// 고르지 않은 곳을 오른쪽 단추로 누르면 거기로 커서를 먼저 옮긴다. 메뉴의 기능은 눌린 곳에서 일어나야 한다.
     public override func menu(for event: NSEvent) -> NSMenu? {
+        if delegate?.pageViewHolds(self) == true { return nil }
         window?.makeFirstResponder(self)
         finishComposing()
         delegate?.pageViewStopsKeys(self)
@@ -537,6 +601,7 @@ public final class PageView: NSView {
     // MARK: 메뉴가 부르는 것
 
     @objc func undo(_ sender: Any?) {
+        if delegate?.pageViewCancelsTrial(self) == true { return }
         inputContext?.discardMarkedText()
         if session.undo() { showTouched() }
     }

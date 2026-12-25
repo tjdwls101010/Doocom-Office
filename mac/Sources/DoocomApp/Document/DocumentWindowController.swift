@@ -120,7 +120,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         DispatchQueue.main.async { [weak self] in self?.refreshNow() }
     }
 
-    private func readState() -> DocumentState { DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, spelling: preferences.spelling) }
+    private func readState() -> DocumentState { DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, spelling: preferences.spelling, trying: trying?.title) }
 
     /// 화면은 다음 차례에 고치므로, 방금 한 일까지 말하려면 새로 읽는다.
     var stateNow: DocumentState { readState() }
@@ -157,6 +157,14 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     func perform(_ id: CommandID) {
         forgetStroke()
         let command = CommandTable[id]
+        if let trying {
+            switch command.whileTrying {
+            case .goes: break
+            case .settles: guard settleTrial() else { return }
+            case .cancels: return trying.close()
+            case .waits: return trying.comeForward()
+            }
+        }
         if let reason = command.unavailable(in: state) {
             NSSound.beep()
             return say("\(command.name): \(reason)")
@@ -210,10 +218,51 @@ extension DocumentWindowController {
     func returnToDocument() { window?.makeFirstResponder(pageView) }
 
     /// 대화상자가 떠 있는가. 그동안에는 본문의 기능을 쓰지 않는다.
-    private var isCovered: Bool { dialog != nil || window?.attachedSheet != nil }
+    private var isCovered: Bool { dialog != nil && trying == nil || window?.attachedSheet != nil }
+
+    /// 본문 옆에 떠서 고르는 값을 입혀 보이는 창
+    var trying: DialogController? { dialog.flatMap { $0.isLive ? $0 : nil } }
+
+    /// 떠 있는 모양 창이 있으면 보이는 대로 받고 닫는다. 받을 수 없는 값이 있으면 창에 까닭을 보이고 거짓을 준다.
+    func settleTrial() -> Bool {
+        guard let trying else { return true }
+        trying.confirm()
+        guard self.trying != nil else { return true }
+        trying.comeForward()
+        return false
+    }
+
+    /// 창을 닫거나 앱을 끝내려 한다. 떠 있는 모양 창을 어떻게 할지는 사람이 정한다.
+    func holdsClosing() -> Bool {
+        guard let trying else { return false }
+        window?.makeKeyAndOrderFront(nil)
+        trying.comeForward(saying: "닫기 전에 이 모양을 어떻게 할지 골라 주세요: “설정” 또는 “취소”")
+        return true
+    }
+
+    override func close() {
+        trying?.close()
+        super.close()
+    }
 }
 
 extension DocumentWindowController: PageViewDelegate {
+    func pageViewHolds(_ view: PageView) -> Bool {
+        trying?.comeForward()
+        return trying != nil
+    }
+
+    func pageViewCancelsTrial(_ view: PageView) -> Bool {
+        guard let trying else { return false }
+        trying.close()
+        return true
+    }
+
+    func pageViewDidTry(_ view: PageView) {
+        contentIsStale = true
+        scheduleRefresh()
+    }
+
     func pageViewStopsKeys(_ view: PageView) { forgetStroke() }
 
     func pageView(_ view: PageView, isOutOfSight: Bool) { say(isOutOfSight ? "고치고 있는 머리말이나 꼬리말이 지금은 어느 쪽에도 보이지 않습니다. ⎋를 누르면 본문으로 나옵니다" : nil, isUrgent: isOutOfSight) }
@@ -286,6 +335,7 @@ extension DocumentWindowController: SidebarSource {
     func find(_ query: FindQuery) throws -> [Match] { try session.find(query.json) }
 
     func findNext(_ query: FindQuery, backward: Bool) throws -> Bool {
+        if pageViewHolds(pageView) { return true }
         pageView.finishComposing()
         defer { pageView.refresh() }
         return try session.findNext(query.json, backward: backward)
@@ -294,13 +344,17 @@ extension DocumentWindowController: SidebarSource {
     var selected: (from: String, to: String)? { session.place.map { ($0.from, $0.to) } }
 
     func go(toPage page: Int) {
-        pageView.finishComposing()
-        session.move(toPage: page, point: .zero, extending: false)
-        pageView.refresh()
+        // 모양 창이 떠 있으면 커서는 두고 보기만 한다.
+        if trying == nil {
+            pageView.finishComposing()
+            session.move(toPage: page, point: .zero, extending: false)
+            pageView.refresh()
+        }
         if pageView.pageFrames.indices.contains(page) { pageView.scroll(CGPoint(x: pageView.visibleRect.minX, y: pageView.pageFrames[page].minY - PageView.gap / 2)) }
     }
 
     func go(to address: String, _ end: String) {
+        if pageViewHolds(pageView) { return }
         pageView.finishComposing()
         do { try session.select(from: address, to: end) } catch { return say(error.localizedDescription, isUrgent: true) }
         pageView.refresh()

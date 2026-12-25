@@ -30,6 +30,7 @@ final class DialogView: Surface {
 
         let head = Label(spec.title, Typeface.title)
         let stack = column([head], spacing: Space.large)
+        spec.hint.map { stack.addArrangedSubview(Label($0, Typeface.body, Palette.secondaryText)) }
         if spec.tabs.count > 1 {
             let own = TabStrip(spec.tabs.map(\.title)) { [weak self] in self?.show($0) }
             strip = own

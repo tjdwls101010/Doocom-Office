@@ -77,6 +77,7 @@ extension PageView {
     }
 
     public override func setAccessibilitySelectedTextRange(_ range: NSRange) {
+        if delegate?.pageViewHolds(self) == true { return }
         guard let from = spoken.address(of: range.location), let to = spoken.address(of: NSMaxRange(range)) else { return }
         finishComposing()
         try? session.select(from: from, to: to)
