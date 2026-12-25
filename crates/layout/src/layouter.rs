@@ -322,27 +322,27 @@ impl Layouter {
         let mut gap = shape.above_line + shape.below_line;
         let sections = document.sections.iter().enumerate().take(index + 1).skip(from);
         for (section, own) in sections {
+            let mut notes = vec![];
             for (at, paragraph) in own.paragraphs.iter().enumerate() {
-                for (offset, control) in paragraph.controls() {
-                    if !matches!(control.setting, Some(Setting::Note(NoteKind::Endnote))) {
-                        continue;
+                endnotes_of(
+                    paragraph,
+                    &ParagraphPath::body(section, at),
+                    &self.measure.labels,
+                    &mut notes,
+                );
+            }
+            for (owner, control) in notes {
+                for (number, list) in control.lists.iter().enumerate() {
+                    let mut own = self.items(&list.paragraphs, around);
+                    for (inside, item) in own.iter_mut().enumerate() {
+                        item.path = Some(ParagraphPath::inside(&owner, number, inside));
                     }
-                    let owner = Position {
-                        path: ParagraphPath::body(section, at),
-                        offset,
-                    };
-                    for (number, list) in control.lists.iter().enumerate() {
-                        let mut own = self.items(&list.paragraphs, around);
-                        for (inside, item) in own.iter_mut().enumerate() {
-                            item.path = Some(ParagraphPath::inside(&owner, number, inside));
-                        }
-                        if let Some(first) = own.first_mut() {
-                            first.gap = gap;
-                        }
-                        let spacing = own.last().and_then(|item| Some(item.lines.last()?.spacing));
-                        gap = shape.between_notes - spacing.unwrap_or_default();
-                        items.append(&mut own);
+                    if let Some(first) = own.first_mut() {
+                        first.gap = gap;
                     }
+                    let spacing = own.last().and_then(|item| Some(item.lines.last()?.spacing));
+                    gap = shape.between_notes - spacing.unwrap_or_default();
+                    items.append(&mut own);
                 }
             }
         }
@@ -622,6 +622,13 @@ impl Layouter {
 
     /// 한글이 만든 파일에도 높이가 0이거나 긴 문단이 한 줄로만 적힌 것이 있다. 한글은 이런 줄을 무시하고 다시 조판한다.
     fn believable(&mut self, paragraph: &Paragraph, lines: &[Line], styles: &Styles) -> bool {
+        // 줄이 없거나 글을 처음부터 차례로 나누지 않은 것은 깨진 것이다. 뒤의 셈은 모두 이것을 믿고 글을 자른다.
+        let in_order = lines.windows(2).all(|pair| pair[0].start <= pair[1].start);
+        let covers = lines.first().is_some_and(|line| line.start == 0);
+        let covers = covers && lines.last().is_some_and(|line| line.start <= paragraph.len());
+        if !in_order || !covers {
+            return false;
+        }
         if lines.iter().any(|line| line.height <= HwpUnit::ZERO) {
             return false;
         }
@@ -860,7 +867,7 @@ fn is_foreign(section: &Section, styles: &Styles, field: &Field, stored: &Stored
         }
         let right = line.left + line.width + styles.length(shape.margin_right);
         // 줄의 너비는 격자로 내린 것이라 조금 좁다.
-        if (field.width - right).0.abs() <= 8 {
+        if (field.width - right).0.unsigned_abs() <= 8 {
             whole += 1;
         } else {
             other += 1;
@@ -952,4 +959,37 @@ pub(crate) fn by_item<'p>(items: &[Item], lines: impl Iterator<Item = &'p Placed
         next[placed.item] += 1;
     }
     ByItem { lines: own, starts }
+}
+
+/// 규칙 "칸과 글상자의 미주": 표의 칸과 글상자에서 단 미주도 본문의 것과 함께 문서 차례로 모은다.
+///
+/// 성진: 캡션, 머리말, 각주 안에서 단 미주는 모으지 않는다, 한글이 그런 미주를 어디에 놓는지 보이는 문서가 생기면 더한다.
+fn endnotes_of<'a>(
+    paragraph: &'a Paragraph,
+    path: &ParagraphPath,
+    labels: &Labels,
+    out: &mut Vec<(Position, &'a Control)>,
+) {
+    for (offset, control) in paragraph.controls() {
+        let owner = || Position {
+            path: path.clone(),
+            offset,
+        };
+        if matches!(control.setting, Some(Setting::Note(NoteKind::Endnote))) {
+            out.push((owner(), control));
+            continue;
+        }
+        // 안에 번호가 없으면 미주도 없다. 글자를 칠 때마다 모든 칸을 훑지 않는다.
+        if labels.inside(control) == 0 {
+            continue;
+        }
+        for (number, list) in control.lists.iter().enumerate() {
+            if !matches!(list.role, ListRole::Cell | ListRole::TextBox) {
+                continue;
+            }
+            for (at, paragraph) in list.paragraphs.iter().enumerate() {
+                endnotes_of(paragraph, &ParagraphPath::inside(&owner(), number, at), labels, out);
+            }
+        }
+    }
 }

@@ -115,6 +115,17 @@ struct Cursor {
     unmoored: bool,
 }
 
+/// 저장된 줄을 읽을 때 문단마다 뒤에서 찾는 문단의 순번. 빈 문단이 수만 개 이어진 문서에서 문단마다 끝까지 훑지 않게 뒤에서부터 한 번에 적어 둔다.
+#[derive(Clone, Copy, Debug)]
+struct Ahead {
+    /// 감추는 빈 줄이 아닌 것
+    shown: usize,
+    /// 이 문단과 같은 자리에 겹친 빈 문단이 아닌 것
+    apart: usize,
+    /// 글이 있거나 이 문단의 첫 줄보다 위에 적힌 것
+    turned: usize,
+}
+
 /// 놓은 줄
 #[derive(Clone, Copy, Debug)]
 struct Last {
@@ -184,6 +195,8 @@ pub(crate) struct Flow<'a> {
     /// 배운 차이. `items`와 짝이다.
     pub learned: Vec<Arc<[Shift]>>,
     pub cuts: Vec<usize>,
+    /// 저장된 줄을 읽는 본문이면 `items`와 짝이다.
+    ahead: Vec<Ahead>,
     /// 뒤에 다른 구역이 이어진다.
     pub followed: bool,
     /// 문단마다, 저장된 자리가 우리 규칙의 자리와 모두 같은가
@@ -200,6 +213,7 @@ impl<'a> Flow<'a> {
             fixed: HashMap::new(),
             learned: vec![],
             cuts: vec![],
+            ahead: ahead(items, &field),
             followed: false,
             agreed: vec![],
         }
@@ -821,16 +835,16 @@ impl<'a> Flow<'a> {
         if !fits(None) {
             return None;
         }
-        let (mut low, mut high) = (least.0 - 1, height.0);
-        while high - low > 4 {
-            let middle = low + (high - low) / 2;
-            if fits(Some(HwpUnit(middle))) {
+        let (mut low, mut high) = (least.max(HwpUnit::ZERO) - HwpUnit(1), height);
+        while high - low > HwpUnit(4) {
+            let middle = low + HwpUnit((high - low).0 / 2);
+            if fits(Some(middle)) {
                 high = middle;
             } else {
                 low = middle;
             }
         }
-        Some(HwpUnit(high))
+        Some(high)
     }
 
     /// 문단 보호와 다음 문단과 함께: 지금 자리에 놓으면 갈라져서 통째로 다음 단으로 가야 하는가
@@ -976,7 +990,9 @@ impl<'a> Flow<'a> {
         let (Some((offset, object)), None) = (beside.next(), beside.next()) else {
             return None;
         };
-        if object.is_fixed() || cursor.zones.iter().any(|zone| !zone.whole) {
+        // 위에서 이미 끝난 개체는 이 문단의 줄을 좁히지 않는다.
+        let y = cursor.y + item.rules.before;
+        if object.is_fixed() || cursor.zones.iter().any(|zone| !zone.whole && zone.bottom > y) {
             return None;
         }
         let lines = &item.lines;
@@ -1142,40 +1158,34 @@ impl<'a> Flow<'a> {
             // 규칙 "나누지 않은 자리": 본문의 아래 끝보다 아래에서 시작하는 줄과, 아래 끝을 넘고도 다음 줄이 그 밑에 이어지는 줄은 쪽을 나누지 않고 이어 적은 것이다.
             let bottom = self.field.height - cursor.top;
             let raw = line.top + cursor.base;
+            // 아래의 셋은 저장된 줄을 읽을 때만 쓴다.
+            let ahead = self.ahead.get(index).filter(|_| learning);
             let next = lines.get(group.end).map(|next| next.top);
             // 감추는 빈 줄은 쪽 끝을 지나 적히므로 이어 적었는지를 말해 주지 않는다.
-            let hidden = |item: &&Item| self.field.hide_empty_lines && item.rules.empty;
-            let mut rest = items[index + 1..].iter().skip_while(hidden);
-            let next = next.or_else(|| rest.next()?.lines.first().map(|next| next.top));
+            let next = next.or_else(|| items.get(ahead?.shown)?.lines.first().map(|next| next.top));
             let goes_on = raw + fit > bottom && next.is_some_and(|next| next > line.top);
             // 규칙 "쪽 끝의 빈 문단": 쪽을 넘친 빈 문단들은 같은 자리에 겹쳐 적힌 채 그 쪽에 남고, 다음 글이 새 쪽에서 시작한다. 구역이 그대로 끝나도 그렇다. 다만 "빈 줄 감추기"가 꺼져 있고, 본문의 아래 끝을 지나서 시작하는 문단이 문서의 마지막이면 새 쪽을 만든다.
-            let place = |item: &Item| first_top(item) - item.rules.before;
-            let spills = |other: &Item| other.rules.blank && other.objects.is_empty() && place(other) == place(item);
-            let ends_blank = !self.field.endless && spills(item) && raw + fit > bottom && {
-                let mut rest = items[index + 1..].iter().skip_while(|next| spills(next));
-                match rest.next() {
-                    // 새 쪽의 글이 제 표의 밑에서 시작하면 맨 위에 있지 않다.
-                    Some(next) => place(next) == HwpUnit::ZERO || first_top(next) < line.top,
-                    None => self.followed || raw < bottom || self.field.hide_empty_lines,
-                }
-            };
+            let ends_blank = ahead.is_some_and(|ahead| {
+                let blank = rules.blank && item.objects.is_empty() && raw + fit > bottom;
+                blank
+                    && match items.get(ahead.apart) {
+                        // 새 쪽의 글이 제 표의 밑에서 시작하면 맨 위에 있지 않다.
+                        Some(next) => first_place(next) == HwpUnit::ZERO || first_top(next) < line.top,
+                        None => self.followed || raw < bottom || self.field.hide_empty_lines,
+                    }
+            });
             // 다음 글이 쪽의 맨 위로 돌아가면 이 줄은 쪽 끝에서 넘친 채 앞 쪽에 남은 것이다. 그 사이의 빈 문단도 그렇다.
             let returns = || {
                 if let Some(next) = lines.get(group.end) {
                     return next.top == HwpUnit::ZERO;
                 }
-                let rest = items[index + 1..].iter();
-                let mut rest = rest.skip_while(|next| {
-                    let below = next.lines.first().is_some_and(|own| own.top >= line.top);
-                    next.rules.blank && below
-                });
-                let Some(next) = rest.next() else {
-                    return ends_blank;
-                };
-                !next.lines.is_empty() && place(next) == HwpUnit::ZERO
+                match items.get(turned_after(items, &self.ahead, index, line.top)) {
+                    Some(next) => !next.lines.is_empty() && first_place(next) == HwpUnit::ZERO,
+                    None => ends_blank,
+                }
             };
             // 글이나 글자처럼 든 표가 있는 줄은 쪽 끝에서 넘친 채 남지 않는다.
-            let beyond = raw >= bottom && !(rules.blank && item.inlines.is_empty() && returns());
+            let beyond = ahead.is_some() && raw >= bottom && !(rules.blank && item.inlines.is_empty() && returns());
             // 앞 문단의 표가 다음 단으로 이어지고 있다. 이 단에 들어가지 않는 줄은 제 개체까지 데리고 그 나머지를 따라간다.
             let goes_past = cursor.waiting.iter().any(|own| own.continued && own.item != index);
             // 앞 문단의 표가 다음 단으로 이어지면, 이 단에 들어가지 않는 줄은 표를 따라가 나머지의 밑에 놓인 것이다. 적힌 자리가 이 단의 자리처럼 보여도 그렇다.
@@ -1194,7 +1204,7 @@ impl<'a> Flow<'a> {
             // 표의 나머지로 찬 단을 지나왔으면 마지막 두 단 가운데 적힌 자리에 가까운 쪽에서 잰 것이다. 한글의 표가 우리 것보다 짧아 그 앞 단에서 끝났을 수 있다.
             let past = went_past.is_some_and(|(line_at, bottom)| {
                 let here = below(cursor.zones.iter(), column, y, line.height);
-                line_at == at && (raw - here).0.abs() > (bottom - raw).0.abs()
+                line_at == at && (raw - here).0.unsigned_abs() > (bottom - raw).0.unsigned_abs()
             });
             let carried = learning
                 && cursor.last.is_none()
@@ -1218,16 +1228,11 @@ impl<'a> Flow<'a> {
                     .iter()
                     .any(|(_, object)| object.pushes_text() && !object.is_fixed());
             // 이 표들을 단의 위 끝에서 시작했을 때, 아래 끝이 `end`인 줄이 막힌 자리에 있는가
-            // 성진: 한 줄에 표가 둘 달렸으면 쌓지 않고 저마다 위 끝에 두고 본다. `order.hwp`처럼 한 쪽만 한 표 둘이 달린 줄은 고친 뒤와 다시 연 뒤가 다를 수 있다. 실제 문서에서 보면 `hang`처럼 쌓는다.
-            let own = mine
-                .iter()
-                .filter(|(_, object)| pushed && object.pushes_text() && !object.is_fixed());
-            let own: Vec<Zone> = own
-                .map(|(offset, object)| {
-                    let top = object.top(&self.field, HwpUnit::ZERO, HwpUnit::ZERO);
-                    self.zone(object, top, column, rules.margins, (index, *offset))
-                })
-                .collect();
+            let own = match learning && pushed {
+                true => self.whole_zones(index, &mine, (HwpUnit::ZERO, HwpUnit::ZERO), column, vec![]),
+                false => vec![],
+            };
+            let own: Vec<Zone> = own.into_iter().filter(|own| own.1).map(|own| own.0).collect();
             let covered = |end: HwpUnit| below(own.iter(), column, end, HwpUnit(1)) > end;
             // 반올림으로 조금 겹친 것은 표가 통째로 넘어온 것이다. 보통 줄의 높이만큼 내려가도 막힌 자리인지 본다. 큰 개체가 글자처럼 든 줄은 아래 끝이 표보다 훨씬 밑일 수 있다.
             let apart = learning && !self.field.endless && covered(line.top + fit.min(ROUNDED));
@@ -1246,16 +1251,9 @@ impl<'a> Flow<'a> {
             let whole = |flow: &Self, cursor: &Cursor| {
                 let others = cursor.zones.iter();
                 let others = others.filter(|zone| zone.owner.0 != index || !carries(zone.owner.1));
-                let free = below(others, column, y, line.height);
-                let own = mine.iter().filter(|(_, object)| !object.is_fixed());
-                let own = own.map(|(offset, object)| {
-                    let top = object.top(&flow.field, free - before, cursor.top);
-                    (
-                        flow.zone(object, top, column, rules.margins, (index, *offset)),
-                        object.pushes_text(),
-                    )
-                });
-                let own: Vec<(Zone, bool)> = own.collect();
+                let others: Vec<Zone> = others.cloned().collect();
+                let free = below(others.iter(), column, y, line.height);
+                let own = flow.whole_zones(index, &mine, (free - before, cursor.top), column, others);
                 let pushing = own.iter().filter(|own| own.1 && !stays).map(|own| &own.0);
                 let limit = flow.limit(cursor);
                 below(pushing, column, free, line.height) + fit <= limit && own.iter().all(|own| own.0.bottom <= limit)
@@ -1300,7 +1298,8 @@ impl<'a> Flow<'a> {
             if !mine.is_empty()
                 && !self.field.endless
                 && !hides
-                && !rules.widow_orphan
+                // 외톨이줄 보호는 데려갈 앞줄이 있는 줄에서만 다르다.
+                && !(rules.widow_orphan && at > 0)
                 && !stays_apart
                 && !mine.iter().any(|(offset, _)| hung.get(offset) == Some(&cursor.serial))
             {
@@ -1514,7 +1513,7 @@ impl<'a> Flow<'a> {
                     true => self.readable(cursor, (index, at), top, stored - top, &line, turned == Some(at)),
                     false => stored,
                 };
-                shifts[at].unpushed = stays && (stored - y).0.abs() < (stored - top).0.abs();
+                shifts[at].unpushed = stays && (stored - y).0.unsigned_abs() < (stored - top).0.unsigned_abs();
                 shifts[at].down = stored - if shifts[at].unpushed { y } else { top };
                 shifts[at].opens = cursor.last.is_none();
                 shifts[at].hidden = hides.then_some(false);
@@ -1549,7 +1548,7 @@ impl<'a> Flow<'a> {
             let pushed_down = below(cursor.zones.iter(), column, y, line.height);
             let by = [final_top - top, final_top - unpushed, final_top - pushed_down]
                 .into_iter()
-                .min_by_key(|by| by.0.abs())
+                .min_by_key(|by| by.0.unsigned_abs())
                 .unwrap_or_default();
             if by != HwpUnit::ZERO && first {
                 self.shift_own(cursor, index, &mine, by, sheet.as_deref_mut());
@@ -1663,6 +1662,51 @@ impl<'a> Flow<'a> {
         }
     }
 
+    /// 규칙 "한 문단의 자리 차지 개체": 가로로 겹치면 서로 겹치지 않게 아래로 쌓인다. `zones`는 이미 놓은 것들이다.
+    fn stacked(&self, object: &Object, mut zone: Zone, column: Span, zones: &[Zone]) -> Zone {
+        while zone.blocks(column) {
+            let met = zones.iter().find(|other| {
+                (other.owner.0 == zone.owner.0
+                    || !self.field.endless && !object.frame.allow_overlap && other.owner.0 < zone.owner.0)
+                    && other.blocks(column)
+                    && zone.top < other.bottom
+                    && zone.bottom > other.top
+                    && zone.span.left < other.span.right
+                    && zone.span.right > other.span.left
+            });
+            let by = met.map_or(HwpUnit::ZERO, |met| met.bottom - zone.top);
+            if by <= HwpUnit::ZERO {
+                break;
+            }
+            zone.top += by;
+            zone.bottom += by;
+        }
+        zone
+    }
+
+    /// 줄을 따라다니는 개체들을 나누지 않고 `line`에 달았을 때의 구간들과, 저마다 글을 미는가. `zones`는 이미 놓은 것들이고 단의 위 끝은 `top`이다.
+    fn whole_zones(
+        &self,
+        index: usize,
+        objects: &[(usize, Arc<Object>)],
+        (line, top): (HwpUnit, HwpUnit),
+        column: Span,
+        mut zones: Vec<Zone>,
+    ) -> Vec<(Zone, bool)> {
+        let mut out = vec![];
+        for (offset, object) in objects.iter().filter(|(_, object)| !object.is_fixed()) {
+            let place = object.top(&self.field, line, top);
+            let margins = self.items[index].rules.margins;
+            let mut zone = self.zone(object, place, column, margins, (index, *offset));
+            if object.pushes_text() {
+                zone = self.stacked(object, zone, column, &zones);
+                zones.push(zone.clone());
+            }
+            out.push((zone, object.pushes_text()));
+        }
+        out
+    }
+
     /// 한 줄에 달린 개체들을 단에 놓는다.
     fn hang(
         &mut self,
@@ -1686,36 +1730,13 @@ impl<'a> Flow<'a> {
             if fixed && self.fixed.values().flatten().any(kept) {
                 continue;
             }
-            let mut zone = self.zone(
-                object,
-                object.top(&self.field, line, cursor.top),
-                column,
-                margins,
-                owner,
-            );
+            let top = object.top(&self.field, line, cursor.top);
+            let mut zone = self.zone(object, top, column, margins, owner);
             let pushes = object.pushes_text() && !(self.field.endless && object.is_on_paper());
             // 칸 안에서는 겹침을 허용한 개체는 쌓지 않는다.
             let stacks = !self.field.endless || !object.frame.allow_overlap;
-            if pushes && !fixed && zone.blocks(column) && stacks {
-                // 규칙 "한 문단의 자리 차지 개체": 가로로 겹치면 서로 겹치지 않게 아래로 쌓인다.
-                loop {
-                    let met = cursor.zones.iter().find(|other| {
-                        (other.owner.0 == index
-                            || !self.field.endless && !object.frame.allow_overlap && other.owner.0 < index)
-                            && other.blocks(column)
-                            && zone.top < other.bottom
-                            && zone.bottom > other.top
-                            && zone.span.left < other.span.right
-                            && zone.span.right > other.span.left
-                    });
-                    let Some(met) = met else { break };
-                    let by = met.bottom - zone.top;
-                    if by <= HwpUnit::ZERO {
-                        break;
-                    }
-                    zone.top += by;
-                    zone.bottom += by;
-                }
+            if pushes && !fixed && stacks {
+                zone = self.stacked(object, zone, column, &cursor.zones);
             }
             let (mut fragment, mut goes_on) = (None, false);
             let limit = self.limit(cursor);
@@ -1803,6 +1824,44 @@ fn swallows(above: &Line, line: &Line) -> bool {
 
 fn first_top(item: &Item) -> HwpUnit {
     item.lines.first().map_or(HwpUnit::ZERO, |line| line.top)
+}
+
+/// 첫 줄이 적힌 자리에서 위 간격을 뺀 것
+fn first_place(item: &Item) -> HwpUnit {
+    first_top(item) - item.rules.before
+}
+
+/// `index`의 뒤에서, 글이 있거나 `top`보다 위에 적힌 첫 문단. `ahead`는 `index`의 뒤만 있으면 된다.
+fn turned_after(items: &[Item], ahead: &[Ahead], index: usize, top: HwpUnit) -> usize {
+    let goes_down = |item: &Item| item.rules.blank && item.lines.first().is_some_and(|own| own.top >= top);
+    let mut at = index + 1;
+    while items.get(at).is_some_and(goes_down) {
+        at = ahead[at].turned;
+    }
+    at
+}
+
+fn ahead(items: &[Item], field: &Field) -> Vec<Ahead> {
+    if field.endless || !items.iter().any(|item| matches!(item.known, Known::Stored)) {
+        return vec![];
+    }
+    let end = Ahead {
+        shown: items.len(),
+        apart: items.len(),
+        turned: items.len(),
+    };
+    let mut out = vec![end; items.len()];
+    for index in (0..items.len().saturating_sub(1)).rev() {
+        let (item, next, after) = (&items[index], &items[index + 1], out[index + 1]);
+        let hides = field.hide_empty_lines && next.rules.empty;
+        let piles = next.rules.blank && next.objects.is_empty() && first_place(next) == first_place(item);
+        out[index] = Ahead {
+            shown: if hides { after.shown } else { index + 1 },
+            apart: if piles { after.apart } else { index + 1 },
+            turned: turned_after(items, &out, index, first_top(item)),
+        };
+    }
+    out
 }
 
 /// 같은 높이에 나란히 놓인 줄들. 개체의 양옆으로 나뉜 줄이다.
