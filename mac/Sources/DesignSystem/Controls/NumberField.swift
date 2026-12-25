@@ -131,6 +131,12 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         set((value ?? usual) + by)
     }
 
+    /// `window`에서 숫자를 치던 중이면 지금 그 값을 받는다. 도구의 단추는 초점을 가져가지 않아, 그대로 두면 단추가 한 일의 뒤에 엉뚱한 곳에 들어간다.
+    public static func commitTyping(in window: NSWindow?) {
+        let typing = (window?.firstResponder as? NSTextView)?.delegate as? NSTextField
+        (typing?.delegate as? NumberField)?.commit()
+    }
+
     /// 읽을 수 없는 글이면 알리고 앞의 값으로 되돌린다.
     private func commit() {
         if restoreIfUntouched() { return accept() }

@@ -134,8 +134,9 @@ final class FindPane: NSView {
         took = ContinuousClock().measure {
             do { found = query.text.isEmpty ? Matches() : try source?.matches(query, limit: Self.most) ?? Matches() } catch { (found, problem) = (Matches(), error.localizedDescription) }
         }
-        trouble = problem == nil ? // 방금 모두 바꿨으면 없는 것이 당연하다.
-            query.text.isEmpty || told != nil && found.total == 0 ? "" : found.total == 0 ? "찾는 말이 없습니다" : nil : "정규식이 맞지 않습니다"
+        // 방금 모두 바꿨으면 없는 것이 당연하다.
+        let isSilent = query.text.isEmpty || told != nil && found.total == 0
+        trouble = problem != nil ? "정규식이 맞지 않습니다" : isSilent ? "" : found.total == 0 ? "찾는 말이 없습니다" : nil
         count.toolTip = problem
         if matches != before { list.show(matches) }
         counted = source?.selected

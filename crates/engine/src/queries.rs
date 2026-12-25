@@ -407,10 +407,11 @@ impl Session {
             "para.format" => {
                 let own = self.selected_formats();
                 let params = json!({ "from": from, "to": to, "set": own.para });
+                let is_mixed = own.para_mixed.iter().any(|own| own.starts_with("border"));
                 Ok(Properties {
                     params,
                     mixed: own.para_mixed,
-                    details: None,
+                    details: is_mixed.then(|| json!({ "drawn": own.drawn })),
                 })
             }
             "style.apply" => {
@@ -473,11 +474,22 @@ impl Session {
                 let at = table.resolve(document).map_err(|reason| bad_object(&table, reason))?;
                 let own = control(document, &at).and_then(|own| own.table.as_deref());
                 let own = own.ok_or_else(|| bad_object(&table, "칸의 자리를 읽지 못한 표다".into()))?;
-                let (name, from, to, sizes) = match command {
-                    "table.resize_columns" => ("width", cells.first.1, cells.last.1, own.column_widths()),
-                    _ => ("height", cells.first.0, cells.last.0, own.row_heights()),
+                let block = self.looking(|context| context.cells(&table, Some(cells)))?;
+                // 합친 칸 하나면 그 칸이 덮는 줄(열)을 모두 합친 것이 그 칸의 크기다.
+                let mut inside = own.cells_in(block);
+                let is_one = inside.next().is_some() && inside.next().is_none();
+                let (name, lines, sizes) = match command {
+                    "table.resize_columns" => ("width", block.left..block.right, own.column_widths()),
+                    _ => ("height", block.top..block.bottom, own.row_heights()),
                 };
+                let (from, to) = (usize::from(lines.start), usize::from(lines.end) - 1);
                 let chosen = sizes.get(from..=to).unwrap_or(&[]);
+                if is_one && chosen.len() > 1 {
+                    let whole: HwpUnit = chosen.iter().copied().sum();
+                    let params =
+                        json!({ "table": table, "from": from + 1, "to": to + 1, name: Length(whole), "whole": true });
+                    return plain(params);
+                }
                 let Some(&first) = chosen.first() else {
                     return Err(bad_object(&table, "고른 줄(열)이 표의 범위를 벗어난다".into()));
                 };

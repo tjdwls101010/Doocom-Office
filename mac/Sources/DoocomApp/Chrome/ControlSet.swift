@@ -90,22 +90,33 @@ final class ControlSet {
         }
     }
 
-    /// 고른 칸이나 구역의 길이 하나를 바로 고치는 칸. `path`는 명령의 인자에서 부르는 길이고, `fallback`은 따로 정하지 않은 값이 따르는 곳이다.
+    /// 고른 칸이나 구역의 길이 하나를 바로 고치는 칸. `path`는 명령의 인자에서 부르는 길이다. `fallback`은 따로 정하지 않은 값이 따르는 곳이고, 값이 서로 달라 하나로 보일 수 없으면 쓰지 않는다.
     func length(_ name: String, _ range: ClosedRange<Double>, _ command: EngineName, _ path: String, fallback: EngineName? = nil) -> NumberField {
+        let usual = { (state: DocumentState) in fallback.flatMap { state.details[$0]?[path] }?.length(in: .millimeter) }
         let value = { (state: DocumentState) in
-            let own = state.details[command]?[path]
-            return (own ?? fallback.flatMap { state.details[$0]?[path] })?.length(in: .millimeter)
+            let own = state.details[command]
+            return own?[path]?.length(in: .millimeter) ?? (own?.isMixed(path) == true ? nil : usual(state))
         }
         weak var field: NumberField?
-        let own = NumberField(name, unit: .millimeter, range: range, step: 1, width: 96, usual: range.lowerBound, refusal: .clamps) { [weak self] new in
+        let send: @MainActor (Double) -> Void = { [weak self] new in
             guard let host = self?.host else { return }
-            var params: JSONValue = [:]
+            // 합친 칸 하나의 크기는 엔진이 답한 자리와 뜻(`whole`)을 그대로 돌려주어야 그 칸의 크기가 된다.
+            var params = JSONValue.object((host.state.details[command]?.params.object ?? [:]).filter { ["from", "to", "whole"].contains($0.key) })
             params.set(path, .length(new, .millimeter))
             host.run(EngineCall(command, with: params.object ?? [:]).named(name))
             // 엔진이 거절했으면 친 값이 아니라 문서의 값을 보인다.
             field?.show(value(host.state))
         }
+        let own = NumberField(name, unit: .millimeter, range: range, step: 1, width: 96, usual: range.lowerBound, refusal: .clamps, change: send)
         field = own
+        // 값이 서로 다르면 화살표는 저마다의 지금 값에서 옮긴다.
+        own.adjust = { [weak self] by in
+            guard let host = self?.host, value(host.state) == nil else { return false }
+            if let axis = [EngineName.tableResizeColumns: "column", .tableResizeRows: "row"][command] {
+                host.run(EngineCall(.tableMoveBorder) { TableLines.nudge($0, axis, by) }.named(name))
+            } else { send(max(range.lowerBound, (usual(host.state) ?? range.lowerBound) + by)) }
+            return true
+        }
         own.onFinish = { [weak self] in self?.host?.returnToDocument() }
         follow {
             own.isEnabled = $0.locked == nil && (command == .pageSetup || $0.context.table != nil)

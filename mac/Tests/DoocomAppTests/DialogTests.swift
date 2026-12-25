@@ -401,6 +401,23 @@ struct DialogTests {
         #expect(hand.shown("왼쪽") == "끔" && hand.shown("오른쪽") == "켬")
     }
 
+    @Test("테두리가 서로 다른 문단들도 굵기만 바꾸면 종류는 저마다 남고, 선이 없는 문단에는 긋지 않는다")
+    func mixedParagraphs() throws {
+        let bench = try Bench.report(.caret("s1/p3@0"))
+        func line(_ at: String, _ border: JSONValue) throws { try bench.session.run([EngineOperation("para.format", ["from": .string(at), "to": .string(at), "set": ["border": border]])]) }
+        try line("s1/p3", ["left": ["kind": "dash"], "top": ["kind": "solid"]])
+        try line("s1/p4", ["left": ["kind": "double"]])
+        try bench.pick(.span("s1/p3@0", "s1/p4@1"))
+        let (dialog, hand) = try open(.paraBorder, in: bench)
+        try hand.set("굵기", "0.5 mm")
+        dialog.confirm()
+        for (at, kind) in [("s1/p3", "dash"), ("s1/p4", "double")] as [(String, JSONValue)] {
+            try bench.pick(.caret("\(at)@0"))
+            #expect(bench.value("para.format", "set.border.left.kind") == kind && bench.value("para.format", "set.border.left.width") == "0.5mm", "\(at)")
+        }
+        #expect(bench.value("para.format", "set.border.top") == "none")
+    }
+
     @Test("줄마다 선이 달라 섞인 변도 굵기만 바꾸면 종류는 저마다 남는다")
     func mixedEdge() throws {
         let bench = try Bench.report(.cells("r2c1"))

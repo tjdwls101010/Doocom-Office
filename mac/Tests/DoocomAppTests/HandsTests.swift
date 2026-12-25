@@ -110,6 +110,81 @@ struct HandsTests {
         #expect(strip.accessibilityLabel() == "글자, 문단, 쪽, 개체" && panel.descendants(NumberField.self).isEmpty)
     }
 
+    @Test("패널에 치던 값은 단추를 누르기 전에 그 칸에 들어가고, 섞인 값은 비어 보이며 화살표로 저마다 옮긴다")
+    func tablePanelEdges() throws {
+        let bench = try open(.caret("\(Report.table)/r2c2/p1"), inspector: true)
+        let panel = bench.window.workspace.inspector
+        panel.select(3)
+        func field(_ name: String) throws -> NumberField { try #require(panel.descendants(NumberField.self).first { $0.input.accessibilityLabel() == name }) }
+        func height(_ row: Int) throws -> Double {
+            try bench.pick(.cells("r\(row)c1:r\(row)c1"))
+            return try #require(bench.value("table.resize_rows", "height")?.length(in: .millimeter))
+        }
+        // 치다가 Return 없이 줄을 더한다.
+        let own = try field("셀 높이")
+        bench.window.window?.makeFirstResponder(own.input)
+        own.input.currentEditor()?.string = "30"
+        bench.window.perform("table.insert.below")
+        // 새 줄은 기준이 된 줄의 높이를 따른다. 그 아래에 있던 줄은 그대로다.
+        let (second, last) = (try height(2), try height(4))
+        #expect(abs(second - 30) < 0.05 && last < 10, "\(second) \(last)")
+        // 다른 장을 눌러도 받는다.
+        try bench.pick(.caret("\(Report.table)/r1c1/p1"))
+        let other = try field("셀 높이")
+        bench.window.window?.makeFirstResponder(other.input)
+        other.input.currentEditor()?.string = "20"
+        panel.select(0)
+        #expect(try abs(height(1) - 20) < 0.05)
+        // 너비가 다른 두 칸에서 화살표를 누르면 저마다 1mm다.
+        panel.select(3)
+        try bench.session.run([EngineOperation("table.resize_columns", ["table": .string(Report.table), "from": 1, "width": "50mm"])])
+        try bench.pick(.cells("r2c1:r2c2"))
+        func widths() throws -> [Double] {
+            let own = try #require(bench.session.geometry(ofPage: 0)?.tables.first { $0.table == Report.table })
+            return zip(own.columns.dropFirst(), own.columns).map { ($0.at - $1.at) / 72 * 25.4 }
+        }
+        let before = try widths()
+        #expect(try field("셀 너비").value == nil)
+        press(up, in: try field("셀 너비"))
+        let after = try widths()
+        #expect(zip(after, before).prefix(2).allSatisfy { abs($0 - $1 - 1) < 0.05 }, "\(before) → \(after)")
+        // 안 여백이 서로 다르면 표의 값을 지금 값처럼 보이지 않는다.
+        try bench.session.run([EngineOperation("cell.format", ["table": .string(Report.table), "cells": "r2c1", "set": ["padding": ["left": "9mm"]]])])
+        try bench.pick(.cells("r2c1:r2c2"))
+        #expect(try field("셀 안 여백 왼쪽").value == nil)
+        try bench.pick(.cells("r3c1:r3c2"))
+        #expect(try field("셀 안 여백 왼쪽").value != nil)
+    }
+
+    @Test("합친 칸의 너비는 그 칸의 너비고, 패널과 창에서 고친 만큼 된다")
+    func mergedCellWidth() throws {
+        let bench = try open(.caret("s1/p3@0"), inspector: true)
+        try bench.session.run([EngineOperation("cell.merge", ["table": .string(Report.table), "cells": "r1c1:r1c3"])])
+        try bench.pick(.caret("\(Report.table)/r1c1/p1"))
+        let panel = bench.window.workspace.inspector
+        panel.select(3)
+        func shown() throws -> Double {
+            let own = try #require(bench.session.geometry(ofPage: 0)?.tables.first { $0.table == Report.table })
+            return (own.columns[3].at - own.columns[0].at) / 72 * 25.4
+        }
+        let field = try #require(panel.descendants(NumberField.self).first { $0.input.accessibilityLabel() == "셀 너비" })
+        let (told, real) = (try #require(field.value), try shown())
+        #expect(abs(told - real) < 0.05)
+        field.input.stringValue = "90"
+        field.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification))
+        #expect(try abs(shown() - 90) < 0.05)
+        bench.window.refreshNow()
+        bench.window.present(.table)
+        let dialog = try #require(bench.window.dialog)
+        dialog.view.select(1)
+        let hand = Hand(view: dialog.view)
+        #expect(hand.shown("너비") == "90 mm")
+        try hand.set("너비", "60")
+        dialog.confirm()
+        let last = try shown()
+        #expect(abs(last - 60) < 0.05, "\(last)")
+    }
+
     @Test("쪽 장의 여백을 바로 고치고, 엔진이 거절한 값은 남기지 않는다")
     func pageMargins() throws {
         let bench = try open(inspector: true)

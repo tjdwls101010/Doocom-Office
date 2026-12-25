@@ -52,6 +52,7 @@ enum EngineName: String, CaseIterable, Sendable {
         case .listNumber: ["start", "levels"]
         case .objectCaption: ["caption"]
         case .cellFormat: ["set.hatch"]
+        case .tableResizeRows, .tableResizeColumns: ["whole"]
         default: []
         }
     }

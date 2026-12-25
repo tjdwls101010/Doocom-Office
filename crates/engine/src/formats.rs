@@ -40,6 +40,9 @@ pub struct Formats {
     /// `para.format`의 `set`에 줄 수 있는 꼴
     pub para: Value,
     pub para_mixed: Vec<String>,
+    /// 선이 서로 다르지만 문단마다 있는 테두리의 변. 하나로 답하지 못하는 변도 굵기만 바꿀 수 있는지 안다.
+    #[serde(skip)]
+    pub(crate) drawn: Vec<&'static str>,
     /// 스타일의 이름. 섞였으면 `None`이고 `style_mixed`가 참이다.
     pub style: Option<String>,
     pub style_mixed: bool,
@@ -89,7 +92,11 @@ impl Formats {
         };
         lists.extend(paras.iter().map(|id| ListFormat::of(*id, styles)));
         let (char, char_mixed) = uniform(chars.into_iter().map(char));
-        let (para, para_mixed) = uniform(paras.into_iter().map(para));
+        let paras: Vec<Value> = paras.into_iter().map(para).collect();
+        let sides = ["left", "right", "top", "bottom"].into_iter();
+        let drawn = sides.filter(|side| paras.iter().all(|own| own["border"][side].is_object()));
+        let drawn = drawn.collect();
+        let (para, para_mixed) = uniform(paras);
         let same = |own: &[_]| own.windows(2).all(|pair| pair[0] == pair[1]);
         let style = names.first().filter(|_| same(&names));
         Formats {
@@ -97,6 +104,7 @@ impl Formats {
             char_mixed,
             para,
             para_mixed,
+            drawn,
             style: style.and_then(|id| Some(styles.named.get(id.0 as usize)?.name.clone())),
             style_mixed: !same(&names),
             list_mixed: lists.windows(2).any(|pair| pair[0] != pair[1]),

@@ -1185,3 +1185,34 @@ fn 글_뒤에_깔린_것_위의_표에서는_빈칸도_표다() {
     );
     assert!(!session.select_object_at(0, x * 100.0, y * 100.0));
 }
+
+#[test]
+fn 합친_칸_하나의_크기는_덮는_줄과_칸을_합친_것이다() {
+    // workshop의 표는 [3000, 2000, 4000]이고 1행의 1~2열과 3열의 1~2행을 합쳤다.
+    let mut session = workshop();
+    let path = "s1/p4/t1/r1c1/p1".to_owned();
+    let path = doocom_engine::Address::try_from(path)
+        .unwrap()
+        .resolve(session.document())
+        .unwrap();
+    session.move_to(Position { path, offset: 0 }, false);
+    let own = session.properties("table.resize_columns").unwrap().params;
+    assert_eq!(
+        own,
+        json!({ "table": "s1/p4/t1", "from": 1, "to": 2, "width": "50pt", "whole": true })
+    );
+    let before = session.document().clone();
+    run(&mut session, "table.resize_columns", own);
+    assert!(*session.document() == before);
+    run(
+        &mut session,
+        "table.resize_columns",
+        json!({ "table": "s1/p4/t1", "from": 1, "to": 2, "width": "100pt", "whole": true, "keep_size": false }),
+    );
+    let table = control(&session, "s1/p4/t1").table.unwrap();
+    // 지금의 비율 3 대 2로 나눈다.
+    assert_eq!(
+        table.column_widths().iter().map(|own| own.0).collect::<Vec<_>>(),
+        [6000, 4000, 4000]
+    );
+}

@@ -152,3 +152,54 @@ fn 합친_칸은_덮는_칸들_안의_수만_센다() {
     sum(&mut session, "r1c1:r3c2", "sum").unwrap();
     assert_eq!(shown(&mut session), "100||1|2||103|");
 }
+
+#[test]
+fn 비고와_글이_든_칸에는_답을_적지_않는다() {
+    // 끝 칸의 가운데에 글이 있다.
+    let mut session = table("10|합/20|/30|늦음");
+    let said = sum(&mut session, "r1c1:r3c2", "sum").unwrap();
+    assert_eq!(
+        said,
+        ["글이 든 5칸 가운데 3칸을 더했다: 60. 끝에 빈칸을 함께 고르지 않아 표에는 적지 않았다"]
+    );
+    // 비고는 비어 있고 고르지 않은 제목 줄에만 이름이 있어도 비고다.
+    let mut session = table("금액|비 고/10|/20|/|");
+    assert_eq!(sum(&mut session, "r2c1:r4c2", "sum").unwrap(), ["2칸을 더했다: 30"]);
+    assert_eq!(shown(&mut session), "금액|비 고|10||20||30|");
+    // 제목 하나는 있어도 된다.
+    let mut session = table("합계|10|20|");
+    assert_eq!(
+        sum(&mut session, "r1c1:r1c4", "sum").unwrap(),
+        ["글이 든 3칸 가운데 2칸을 더했다: 30"]
+    );
+}
+
+#[test]
+fn 적은_답이_하나면_그_답을_말한다() {
+    let mut session = table("10|20|합계/1|2|");
+    let said = sum(&mut session, "r1c1:r2c3", "sum").unwrap();
+    assert_eq!(shown(&mut session), "10|20|합계|1|2|3");
+    assert_eq!(said, ["글이 든 5칸 가운데 2칸을 더했다: 3"]);
+}
+
+#[test]
+fn 책갈피가_든_수도_세고_단위가_겹친_글은_세지_않는다() {
+    let mut session = table("1,000/2,000/");
+    let own = json!({ "at": "s1/p2/t1/r2c1/p1@0", "name": "금액" });
+    session.run("field.bookmark", own).unwrap();
+    assert_eq!(sum(&mut session, "r1c1:r3c1", "sum").unwrap(), ["2칸을 더했다: 3,000"]);
+    let mut session = table("100%%/5원원/+3/△1/");
+    assert_eq!(
+        sum(&mut session, "r1c1:r5c1", "sum").unwrap(),
+        ["글이 든 4칸 가운데 2칸을 더했다: 2"]
+    );
+}
+
+#[test]
+fn 셀_수_없이_긴_수는_거절한다() {
+    let mut session = table("100000000000000000000000/0.0000000000000001/");
+    let before = session.document().clone();
+    let error = sum(&mut session, "r1c1:r3c1", "sum").unwrap_err();
+    assert!(error.contains("너무 길어"), "{error}");
+    assert!(*session.document() == before);
+}
