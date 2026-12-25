@@ -121,6 +121,11 @@ final class HancomDocument: NSDocument {
         }
     }
 
+    override func showWindows() {
+        super.showWindows()
+        (NSDocumentController.shared as? DocumentController)?.onShow()
+    }
+
     override func close() {
         recovery?.discard()
         super.close()

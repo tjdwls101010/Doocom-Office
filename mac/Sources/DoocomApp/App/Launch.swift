@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         self.preferences = preferences
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(installMenu), name: Preferences.shortcutsChanged, object: preferences)
+        (NSDocumentController.shared as? DocumentController)?.onShow = { [weak self] in self?.panels[Brand.current.name]?.close() }
     }
 
     /// 단축키가 바뀌면 메뉴도 다시 만든다.
@@ -48,8 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 
     @objc private func offerRecovery() {
         guard let store = DocumentController.recovery else { return }
-        let restored = RecoveryOffer.present(store.leftovers())
-        if !restored.isEmpty { panels[Brand.current.name]?.close() }
+        _ = RecoveryOffer.present(store.leftovers())
     }
 
     /// 빈 문서 대신 첫 화면을 띄운다.
@@ -65,17 +65,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         case .about: showAbout()
         case .start: showStart()
         case .settings: show("설정") { [preferences] in SettingsView(preferences: preferences) }
-        case .shortcutHelp:
-            // 단축키를 바꾼 뒤 열면 바뀐 것이 보이도록 매번 새로 만든다.
-            panels["단축키와 도움말"] = nil
-            show("단축키와 도움말", isResizable: true) { [preferences] in HelpView(keymap: preferences.keymap) }
+        // 단축키를 바꾼 뒤 열면 바뀐 것이 보이도록 매번 새로 만든다.
+        case .shortcutHelp: show("단축키와 도움말", isResizable: true, isFresh: true) { [preferences] in HelpView(keymap: preferences.keymap) }
         case .website: URL(string: Brand.current.repository).map { _ = NSWorkspace.shared.open($0) }
         default: break
         }
     }
 
-    /// 하나씩만 두는 창. 이미 있으면 앞으로 가져온다.
-    private func show(_ title: String, isResizable: Bool = false, _ make: () -> NSView) {
+    /// 하나씩만 두는 창. 이미 있으면 앞으로 가져온다. `isFresh`면 그 창의 내용을 새로 만든다. 창까지 새로 만들면 옛 창 위에 겹친다.
+    func show(_ title: String, isResizable: Bool = false, isFresh: Bool = false, _ make: () -> NSView) {
+        if let own = panels[title], isFresh {
+            let size = own.contentView?.frame.size
+            let view = make()
+            size.map { view.setFrameSize($0) }
+            own.contentView = view
+        }
         if panels[title] == nil {
             let view = make()
             let window = NSWindow(contentRect: view.frame, styleMask: isResizable ? [.titled, .closable, .resizable] : [.titled, .closable], backing: .buffered, defer: true)
@@ -88,27 +92,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             window.center()
             panels[title] = window
         }
-        panels[title]?.makeKeyAndOrderFront(nil)
+        guard let window = panels[title] else { return }
+        if let own = window.contentView as? StartView { window.makeFirstResponder(own.start) }
+        window.makeKeyAndOrderFront(nil)
     }
 
+    /// 떠 있는 그 이름의 창
+    func panel(_ title: String) -> NSWindow? { panels[title] }
+
     private func showStart() {
-        let title = Brand.current.name
-        panels[title] = nil
-        show(title) {
+        show(Brand.current.name, isFresh: true) {
             let recents = NSDocumentController.shared.recentDocumentURLs.map { url in
                 StartView.Recent(url: url, modified: try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
             }
             let view = StartView(recents: recents)
-            view.onNew = { [weak self] template in
-                self?.panels[title]?.close()
-                (NSDocumentController.shared as? DocumentController)?.make(template)
-            }
-            view.onOpen = { [weak self] in
-                self?.panels[title]?.close()
-                NSDocumentController.shared.openDocument(nil)
-            }
-            view.onRecent = { [weak self] url in
-                self?.panels[title]?.close()
+            view.onNew = { (NSDocumentController.shared as? DocumentController)?.make($0) }
+            view.onOpen = { NSDocumentController.shared.openDocument(nil) }
+            view.onRecent = { url in
                 NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in if let error { NSApp.presentError(error) } }
             }
             return view

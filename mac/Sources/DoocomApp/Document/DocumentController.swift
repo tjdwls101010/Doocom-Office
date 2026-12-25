@@ -17,6 +17,9 @@ final class DocumentController: NSDocumentController {
     static var recovery: RecoveryStore? { (shared as? DocumentController)?.recoveryStore }
     private let recoveryStore = RecoveryStore(folder: URL.applicationSupportDirectory.appending(path: "\(Brand.current.bundleId)/Recovery"))
 
+    /// 문서의 창이 실제로 나타났다. 첫 화면은 이때 닫힌다. 여는 창에서 취소했거나 열지 못했으면 그대로 남아 있어야 한다.
+    var onShow: () -> Void = {}
+
     override func typeForContents(of url: URL) throws -> String {
         Self.fileExtensions.contains(url.pathExtension.lowercased()) ? Self.type : try super.typeForContents(of: url)
     }
