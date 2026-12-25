@@ -2,7 +2,7 @@
 
 use super::{Names, bit, border_fill::LINE_KINDS, color, color_or_black, color_or_none, color_text, name, value};
 use crate::xml::{Attributes, Element, Writer};
-use doocom_geom::{color::Color, unit::HwpUnit};
+use doocom_geom::color::Color;
 use doocom_model::style::{
     BorderFillId, CharShape, FontFace, FontKind, LineKind, Outline, PerScript, Relief, Script, ScriptPosition, Shadow,
     Strike, Underline, UnderlinePlace,
@@ -87,7 +87,7 @@ pub fn read(element: &Element) -> CharShape {
         size: element
             .attribute("height")
             .and_then(|v| v.parse().ok())
-            .map_or(default.size, HwpUnit),
+            .map_or(default.size, CharShape::size_from_file),
         ratio: per_script(element.child("ratio"), default.ratio),
         spacing: per_script(element.child("spacing"), default.spacing),
         relative_size: per_script(element.child("relSz"), default.relative_size),

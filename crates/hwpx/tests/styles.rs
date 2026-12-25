@@ -134,6 +134,24 @@ fn 글자_모양의_모든_칸을_읽는다() {
     );
 }
 
+/// 한글 2020은 크기를 2000000000으로 적은 글자를 10pt로 놓고 찍는다(`issue10093/charpr_height_out_of_range`의 저장된 줄 226문단과 PDF). 명세의 범위는 4096pt까지다.
+#[test]
+fn 범위를_벗어난_글자_크기는_10pt로_본다() {
+    for (written, size) in [
+        ("2000000000", 1000),
+        ("409601", 1000),
+        ("-1", 1000),
+        ("409600", 409_600),
+        ("100", 100),
+    ] {
+        assert_eq!(
+            char_shape(&format!(r#"height="{written}""#), "").size,
+            HwpUnit(size),
+            "{written}"
+        );
+    }
+}
+
 #[test]
 fn 글자_모양의_다른_갈래() {
     let shape = char_shape(

@@ -49,7 +49,7 @@ pub(super) fn read_char(data: &[u8]) -> Option<CharShape> {
         spacing: PerScript(bytes(21)?.map(u8::cast_signed)),
         relative_size: PerScript(bytes(28)?),
         offset: PerScript(bytes(35)?.map(u8::cast_signed)),
-        size: HwpUnit(i32_at(data, 42)?),
+        size: CharShape::size_from_file(i32_at(data, 42)?),
         italic: bit(flags, 0),
         bold: bit(flags, 1),
         color: text_color,
