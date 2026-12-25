@@ -3,6 +3,7 @@ use crate::{
     cmd, compare,
     edit::{Draft, floats, is_visible},
     files::{self, FileFormat, Loaded, OpenError, Origin},
+    follow::stand,
     format::char::CharFormat,
     formats::Formats,
     history::{History, Moment, Typed},
@@ -424,6 +425,65 @@ impl Session {
             )),
             None => Ok(()),
         }
+    }
+
+    pub(crate) fn layouter(&self) -> &Layouter {
+        &self.layouter
+    }
+
+    /// 다른 곳에서 만들어 온 문서와 배치로 통째로 바꾸고 되돌리기 한 번으로 남긴다. `steps`는 옛 문서에서 새 문서까지의 걸음이고, 사람이 보던 자리들은 그것을 따라 옮긴다. 고른 것은 `pick`이 옮긴다.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn swap(
+        &mut self,
+        name: &str,
+        document: Document,
+        layouter: Layouter,
+        pages: Pages,
+        steps: &[Step],
+        pick: &dyn Fn(&Picked) -> Option<Picked>,
+    ) {
+        let before = self.moment();
+        // 이어 칠 글의 모양은 옛 문서의 모양 표에 든 번호다. 새 표에 같은 모양을 넣고 그 번호로 바꾼다.
+        let typing = self
+            .typing
+            .take()
+            .and_then(|own| own.styles.char_shape(own.shape).cloned());
+        let old = std::mem::replace(&mut self.document, document);
+        (self.layouter, self.pages) = (layouter, Some(pages));
+        self.typing = typing.map(|shape| {
+            let mut styles = Styles::clone(&self.document.styles);
+            let shape = styles.intern_char_shape(shape);
+            let same = styles == *self.document.styles;
+            let styles = if same {
+                self.document.styles.clone()
+            } else {
+                Arc::new(styles)
+            };
+            Typing { styles, shape }
+        });
+        let place = |own: &Position| stand(steps, &self.document, own);
+        let caret = place(&self.caret).unwrap_or_else(|| first_text(&self.document));
+        let anchor = place(&self.anchor).unwrap_or_else(|| caret.clone());
+        (self.caret, self.anchor) = (self.nearest(caret), self.nearest(anchor));
+        self.picked = self.picked.take().and_then(|own| pick(&own));
+        self.began = self.began.take().and_then(|own| stand(steps, &self.document, &own));
+        let kept = |own: &Position| match map_through(steps, own, Side::Before) {
+            Moved::To(own) => Some(own),
+            Moved::Deleted(_) => None,
+        };
+        let path = |own: &ParagraphPath| {
+            let own = Position {
+                path: own.clone(),
+                offset: 0,
+            };
+            Some(kept(&own)?.path)
+        };
+        self.whereabouts.follow(path, kept);
+        self.touched = vec![];
+        drop(old);
+        let after = self.moment();
+        self.history.record(name, before, after, None);
+        self.history.seal();
     }
 
     /// 뒤에 치는 글자를 방금 한 일과 묶지 않는다.

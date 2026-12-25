@@ -403,6 +403,44 @@ fn widened(document: &Document, table: &Position, cells: &Value) -> Option<(Stri
     (!own.cells_in(block).all(is_given)).then(|| (given.into(), used.into()))
 }
 
+/// 인자에 든 주소마다의 자리(JSON Pointer)와, 그것이 개체를 가리키는지. 안쪽에 든 것까지 스키마에서 찾는다. `$이름`은 이 묶음 안의 것이라 빼고 준다.
+pub(crate) fn addresses_in(command: &CommandInfo, with: &Value) -> Vec<(String, bool)> {
+    fn walk(root: &Value, schema: &Value, own: &Value, at: &str, out: &mut Vec<(String, bool)>) {
+        let kind = schema["$ref"].as_str().and_then(|own| own.strip_prefix("#/$defs/"));
+        match kind {
+            Some(kind @ ("Address" | "ObjectAddress")) => {
+                if own.as_str().is_some_and(|own| !own.starts_with(MARK)) {
+                    out.push((at.to_owned(), kind == "ObjectAddress"));
+                }
+                return;
+            }
+            Some(kind) => return walk(root, &root["$defs"][kind], own, at, out),
+            None => {}
+        }
+        for many in ["anyOf", "oneOf", "allOf"] {
+            for schema in schema[many].as_array().into_iter().flatten() {
+                walk(root, schema, own, at, out);
+            }
+        }
+        for (name, schema) in schema["properties"].as_object().into_iter().flatten() {
+            if let Some(own) = own.get(name) {
+                walk(root, schema, own, &format!("{at}/{name}"), out);
+            }
+        }
+        if schema["items"].is_object() {
+            for (index, own) in own.as_array().into_iter().flatten().enumerate() {
+                walk(root, &schema["items"], own, &format!("{at}/{index}"), out);
+            }
+        }
+    }
+    let (schema, mut out) = (command.schema(), vec![]);
+    walk(&schema, &schema, with, "", &mut out);
+    // 여러 꼴 가운데 하나인 인자는 같은 자리를 두 번 만난다.
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// 주소를 받는 인자들. 글에 든 `$`를 이름으로 잘못 보지 않도록 명령의 스키마에서 찾는다.
 fn address_fields(command: &CommandInfo) -> Vec<(String, Kind)> {
     fn kind(own: &Value) -> Option<Kind> {

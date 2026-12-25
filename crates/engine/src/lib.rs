@@ -8,11 +8,13 @@ mod clip;
 mod cmd;
 mod compare;
 mod edit;
+mod errand;
 #[cfg(target_os = "macos")]
 mod export;
 mod fields;
 mod figures;
 mod files;
+mod follow;
 mod format;
 mod formats;
 mod heads;
@@ -43,6 +45,7 @@ mod wrong_json;
 pub use address::{Address, AddressError, CellRange, ObjectAddress};
 pub use clip::{Clip, PasteStyle};
 pub use doocom_model::protection::Password;
+pub use errand::{Clash, Errand, ErrandError, Fitted, NotNow};
 #[cfg(target_os = "macos")]
 pub use export::{ExportError, Exported, Printed};
 pub use fields::{FieldEntry, FieldPart, FieldRef};
