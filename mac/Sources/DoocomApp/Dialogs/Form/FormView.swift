@@ -134,9 +134,17 @@ final class FormView: NSView {
         /// 고를 것들의 값은 글이 아닐 수도 있어 차례로 가리킨다.
         func index(_ values: [JSONValue]) -> String? { value().flatMap { own in values.firstIndex(of: own).map(String.init) } }
         switch field.kind {
-        case .length(let unit, let range, let step): return numberField(unit, range, step, read: { $0.length(in: unit) }, write: { .length($0, unit) })
+        case .length(let unit, let range, let step): return numberField(unit, range, step, read: { $0.length(in: unit).map { Field.nominal($0, among: field.nominal) } }, write: { .length($0, unit) })
         case .number(let unit, let range, let step): return numberField(unit, range, step, read: \.number, write: { .number($0) })
-        case .optionalNumber(let range): return numberField(.count, range, 1, read: { $0.number ?? ($0 == "none" ? 0 : nil) }, write: { $0 == 0 ? "none" : .number($0) })
+        case .restart(let range):
+            let number = scope.numberField("\(field.label) 새 번호", unit: .count, range: range, width: 72, usual: 1) { set(.number($0)) }
+            let kind = ChoiceField(field.label, [.init("none", "앞에서 이어서"), .init("new", "새 번호로 시작")], width: 128) { set($0 == "none" ? "none" : 1) }
+            return follow(row([kind, number], spacing: Space.small), stops: [kind, number.input]) { _, isOn in
+                let own = value()
+                kind.show(own == nil ? nil : own == "none" ? "none" : "new")
+                number.show(own?.number)
+                (kind.isEnabled, number.isEnabled) = (isOn, isOn && own?.number != nil)
+            }
         case .choice(let options):
             let own = ChoiceField(field.label, options.enumerated().map { .init("\($0.offset)", $0.element.title) }, width: field.width) { Int($0).map { set(options[$0].value) } }
             return follow(own) { $0.show(index(options.map(\.value))); $0.isEnabled = $1 }
@@ -146,10 +154,14 @@ final class FormView: NSView {
         case .check: return follow(CheckBox(field.label) { set(.bool($0)) }) { $0.show(scope.properties.isMixed(path) ? nil : value()?.bool ?? false); $0.isEnabled = $1 }
         case .presence(let on):
             return follow(CheckBox(field.label) { set($0 ? on : "none") }) { $0.show(scope.properties.isMixed(path) ? nil : scope.isOn(path)); $0.isEnabled = $1 }
-        case .line:
+        case .line(let on):
             let own = ChoiceField(field.label, ([("none", "없음")] + Dialogs.lineKinds).map { .init($0.0, $0.1) }) {
                 // 없던 선을 그으면 엔진이 채울 굵기와 색을 칸에도 바로 보인다.
-                if $0 == "none" { scope.set(path, "none") } else if scope[path] == "none" { scope.set(path, ["kind": .string($0), "width": "0.12mm", "color": "#000000"]) } else { scope.set(path + ".kind", .string($0)) }
+                if $0 == "none" { return scope.set(path, "none") }
+                guard scope[path] == "none" else { return scope.set(path + ".kind", .string($0)) }
+                var new = on
+                new.set("kind", .string($0))
+                scope.set(path, new)
             }
             return follow(own) { $0.show(scope[path] == "none" ? "none" : scope[path + ".kind"]?.string); $0.isEnabled = $1 }
         case .color(let allowsNone): return follow(ColorField(field.label, allowsNone: allowsNone) { set(.string($0)) }) { $0.show(value()?.string); $0.isEnabled = $1 }

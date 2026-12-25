@@ -283,8 +283,8 @@ impl Session {
             "field" => json!(self.field_here()),
             "properties" => {
                 let command = read::<AskProperties>(params)?.command;
-                // `page.hide`는 지금 쪽에 놓인 문단을 가려야 해서 배치가 없으면 먼저 만든다.
-                if command == "page.hide" {
+                // 지금 쪽에 놓인 문단을 가려야 하는 것들이라 배치가 없으면 먼저 만든다.
+                if ["page.hide", "number.restart"].contains(&command.as_str()) {
                     self.pages();
                 }
                 json!(self.properties(&command)?)
@@ -556,6 +556,7 @@ impl Session {
                 }))
             }
             "page.hide" => plain(self.hide_properties()),
+            "number.restart" => plain(self.restart_properties()),
             "document.information" => plain(json!({ "set": json(&InformationFormat::of(&document.information)) })),
             _ => Err(CommandError::BadParams(format!(
                 "`{command}`의 지금 값은 물을 수 없다. 물을 수 있는 명령: {}",
@@ -878,15 +879,14 @@ impl Session {
         })
     }
 
-    /// 지금 쪽에서 `page.hide`로 감춘 것들과, 그 설정이 놓인 본문 문단
-    fn hide_properties(&self) -> Value {
+    /// 커서가 있는 쪽에 놓인 본문 문단들의 설정. 한 쪽에만 듣는 것(감추기)이나 그 쪽부터 듣는 것(새 번호)은 커서의 문단이 아니라 같은 쪽의 다른 문단에 있을 수 있다.
+    fn settings_on_page(&self) -> Vec<(ParagraphPath, Setting)> {
         let document = self.document();
         let caret = self.caret();
         let section_index = caret.path.section();
         let body_index = caret.path.body_index();
         let body_path = ParagraphPath::body(section_index, body_index);
-        let mut hidden = Hidden::default();
-        let mut owner: Option<ParagraphPath> = None;
+        let mut out = vec![];
         let mut collect = |path: &ParagraphPath, start: usize, end: usize, first: bool, last: bool| {
             let Some(paragraph) = document.paragraph(path) else {
                 return;
@@ -895,17 +895,7 @@ impl Session {
                 if (!first && offset < start) || (!last && offset >= end) {
                     continue;
                 }
-                if let Some(Setting::Hidden(own)) = control.setting {
-                    if own != Hidden::default() && owner.is_none() {
-                        owner = Some(path.clone());
-                    }
-                    hidden.header |= own.header;
-                    hidden.footer |= own.footer;
-                    hidden.master_page |= own.master_page;
-                    hidden.border |= own.border;
-                    hidden.background |= own.background;
-                    hidden.page_number |= own.page_number;
-                }
+                out.extend(control.setting.clone().map(|own| (path.clone(), own)));
             }
         };
         if let Some(pages) = self.cached_pages() {
@@ -958,7 +948,27 @@ impl Session {
                 collect(&ParagraphPath::body(section_index, index), 0, usize::MAX, true, true);
             }
         }
-        let at = Address::of(document, owner.as_ref().unwrap_or(&body_path));
+        out
+    }
+
+    /// 지금 쪽에서 `page.hide`로 감춘 것들과, 그 설정이 놓인 본문 문단
+    fn hide_properties(&self) -> Value {
+        let mut hidden = Hidden::default();
+        let mut owner = None;
+        for (path, own) in self.settings_on_page() {
+            let Setting::Hidden(own) = own else { continue };
+            if own != Hidden::default() && owner.is_none() {
+                owner = Some(path);
+            }
+            hidden.header |= own.header;
+            hidden.footer |= own.footer;
+            hidden.master_page |= own.master_page;
+            hidden.border |= own.border;
+            hidden.background |= own.background;
+            hidden.page_number |= own.page_number;
+        }
+        let body = || ParagraphPath::body(self.caret().path.section(), self.caret().path.body_index());
+        let at = Address::of(self.document(), &owner.unwrap_or_else(body));
         json!({
             "at": at,
             "header": hidden.header,
@@ -968,6 +978,19 @@ impl Session {
             "background": hidden.background,
             "page_number": hidden.page_number,
         })
+    }
+
+    /// 지금 쪽의 번호를 새로 시작하는가. 한 쪽에 여럿이면 마지막 것이 듣는다.
+    fn restart_properties(&self) -> Value {
+        let mut news = self.settings_on_page().into_iter().filter_map(|(path, own)| match own {
+            Setting::NewNumber(own) if own.kind == doocom_model::number::NumberKind::Page => Some((path, own.number)),
+            _ => None,
+        });
+        let last = news.next_back();
+        let number = last.as_ref().map_or(json!("none"), |(_, own)| json!(own));
+        let body = || ParagraphPath::body(self.caret().path.section(), self.caret().path.body_index());
+        let at = Address::of(self.document(), &last.map_or_else(body, |(path, _)| path));
+        json!({ "at": at, "kind": "page", "number": number })
     }
 
     /// 커서가 있는 문단에서 쓰이고 있는 설정과, 그것이 놓인 문단. 커서의 문단까지 마지막에 놓인 것이다. 없으면 커서의 문단이다.
@@ -1175,7 +1198,7 @@ pub(crate) fn page_of(
 }
 
 /// 지금 값을 물을 수 있는 명령들
-const WITH_PROPERTIES: [&str; 26] = [
+const WITH_PROPERTIES: [&str; 27] = [
     "char.format",
     "para.format",
     "style.apply",
@@ -1200,6 +1223,7 @@ const WITH_PROPERTIES: [&str; 26] = [
     "column.format",
     "page.number",
     "page.hide",
+    "number.restart",
     "note.format",
     "document.information",
 ];

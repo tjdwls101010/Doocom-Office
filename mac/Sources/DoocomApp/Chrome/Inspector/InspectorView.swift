@@ -123,7 +123,7 @@ final class InspectorView: Surface {
     private func page() -> [NSView] {
         let size = Label("", Typeface.body)
         controls.follow { [weak size] in
-            let text = { (points: Double) in Measure.text(points / 72 * 25.4, .millimeter) }
+            let text = { (points: Double) in Measure.text(Field.nominal(points / 72 * 25.4, among: Dialogs.paperSides), .millimeter) }
             size?.stringValue = $0.paper.map { "\(text($0.width)) × \(text($0.height))" } ?? "–"
         }
         let side = { (name: String, full: String, key: String) in self.line(name, self.controls.length(full, 0...500, .pageSetup, "set.\(key)")) }

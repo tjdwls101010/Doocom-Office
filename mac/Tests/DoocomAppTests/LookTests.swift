@@ -265,12 +265,6 @@ struct LookTests {
         #expect(bench.value("char.format", "set.size") == "10pt")
     }
 
-    @Test("꺼진 줄과 그림자 칸을 어디서 켜는지 말한다")
-    func howToEnable() throws {
-        let (dialog, _) = try open(.charShape, in: try Bench.report(), tab: 1)
-        #expect(texts(dialog.view.form).contains { $0.contains("밑줄") && $0.contains("“기본” 탭") })
-    }
-
     @Test("한컴의 말로 부른다: 문서 정보의 키워드, 목록을 없애는 단추")
     func words() throws {
         let bench = try Bench.report()

@@ -22,13 +22,13 @@ extension Dialogs {
                 ]),
             ]),
             .init("확장", .charFormat, [
-                .init(nil, [[.note("밑줄, 취소선, 그림자의 모양은 “기본” 탭에서 그것을 켠 뒤에 고칠 수 있습니다.")]]),
                 .init("줄", [
-                    [.choice("set.underline.place", "밑줄 자리", [("below", "아래"), ("center", "가운데"), ("above", "위")], if: { $0.isOn("set.underline") }), .choice("set.underline.kind", "모양", lineKinds, if: { $0.isOn("set.underline") })],
+                    [.line("set.underline", "밑줄", on: ["place": "below", "color": "#000000"]), .choice("set.underline.place", "밑줄 자리", [("below", "아래"), ("center", "가운데"), ("above", "위")], if: { $0.isOn("set.underline") })],
                     [.color("set.underline.color", "밑줄 색", if: { $0.isOn("set.underline") })],
-                    [.choice("set.strike.kind", "취소선", lineKinds, if: { $0.isOn("set.strike") }), .color("set.strike.color", "색", if: { $0.isOn("set.strike") })],
+                    [.line("set.strike", "취소선", on: ["color": "#000000"]), .color("set.strike.color", "색", if: { $0.isOn("set.strike") })],
                 ]),
                 .init("그림자", [
+                    [.presence("set.shadow", "그림자 넣기", on: ["x": 10, "y": 10, "color": "#B2B2B2"])],
                     [.number("set.shadow.x", "가로", .percent, -48...48, if: { $0.isOn("set.shadow") }), .number("set.shadow.y", "세로", .percent, -48...48, if: { $0.isOn("set.shadow") })],
                     [.color("set.shadow.color", "색", if: { $0.isOn("set.shadow") }), .check("set.shadow.continuous", "글자에서 이어지게", if: { $0.isOn("set.shadow") })],
                 ]),

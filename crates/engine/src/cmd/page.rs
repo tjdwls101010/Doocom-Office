@@ -1132,8 +1132,8 @@ pub struct Restart {
     at: Address,
     /// 번호의 종류. `total_pages`는 쓸 수 없다.
     kind: NumberKind,
-    /// 새 번호
-    number: Within<1, 65535>,
+    /// 새 번호. `"none"`이면 이 문단에 있던 새 번호를 없애고 앞에서 이어서 센다.
+    number: OrNone<Within<1, 65535>>,
 }
 
 impl Command for Restart {
@@ -1153,11 +1153,16 @@ impl Command for Restart {
                 "전체 쪽수는 새로 셀 수 없다. `page`, `footnote`, `endnote`, `figure`, `table`, `equation` 가운데 하나를 적는다".into(),
             ));
         }
-        let own = NewNumber {
-            kind: self.kind.into(),
-            number: self.number.0 as u16,
+        let kind = self.kind.into();
+        let same = |other: &Setting| matches!(other, Setting::NewNumber(other) if other.kind == kind);
+        let OrNone::Some(number) = self.number else {
+            context.draft.remove_settings(&at.path, same);
+            return Ok(start_of(context, at));
         };
-        let same = |other: &Setting| matches!(other, Setting::NewNumber(other) if other.kind == own.kind);
+        let own = NewNumber {
+            kind,
+            number: number.0 as u16,
+        };
         let control = setting(ControlKind::Number, Setting::NewNumber(own));
         replace_setting(context, &at.path, control, same);
         Ok(start_of(context, at))

@@ -84,14 +84,15 @@ struct Field {
         case length(MeasureUnit, ClosedRange<Double>, step: Double)
         case number(MeasureUnit, ClosedRange<Double>, step: Double)
         /// 0이면 `"none"`인 수
-        case optionalNumber(ClosedRange<Double>)
+        /// 앞에서 이어서 세거나(`"none"`) 새 번호로 시작한다.
+        case restart(ClosedRange<Double>)
         case choice([(value: JSONValue, title: String)])
         case icons([(value: JSONValue, title: String, icon: Icon)], named: Bool)
         case check
         /// 끄면 `"none"`, 켜면 `on`
         case presence(on: JSONValue)
-        /// 선의 종류. 선이 없으면 `path`가 `"none"`이고, 있으면 `path` 안에 `kind`·`width`·`color`가 있다.
-        case line
+        /// 선의 종류. 선이 없으면 `path`가 `"none"`이고, 있으면 `path` 안에 `kind`와 색 같은 것이 있다. `on`은 없던 선을 그을 때 종류와 함께 줄 것이다.
+        case line(on: JSONValue)
         case color(allowsNone: Bool)
         case font(empty: String)
         /// `isOptional`이면 빈 칸이 "없음"이다.
@@ -119,6 +120,17 @@ struct Field {
     /// 값이 섞인 수 칸에서 화살표가 시작할 값. 없으면 0이거나 0에 가장 가까운 끝이다.
     var usual: Double?
 
+    /// 이 값들에서 0.05 안으로 벗어난 것은 그 값으로 보인다. 손대지 않으면 문서의 값은 그대로다.
+    var nominal: [Double] = []
+
+    func near(_ values: [Double]) -> Field {
+        var own = self
+        own.nominal = values
+        return own
+    }
+
+    static func nominal(_ value: Double, among values: [Double]) -> Double { values.first { abs($0 - value) < 0.05 } ?? value }
+
     /// 다른 명령의 값
     func from(_ command: EngineName) -> Field { from(.engine(command)) }
     func from(_ source: FormSource) -> Field {
@@ -133,7 +145,7 @@ struct Field {
     static func number(_ path: String, _ label: String, _ unit: MeasureUnit, _ range: ClosedRange<Double>, step: Double = 1, if enabled: Condition? = nil) -> Field {
         Field(path: path, label: label, kind: .number(unit, range, step: step), enabled: enabled)
     }
-    static func optionalNumber(_ path: String, _ label: String, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .optionalNumber(0...65535), enabled: enabled) }
+    static func restart(_ path: String, _ label: String, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .restart(1...65535), enabled: enabled) }
     static func perLanguage(_ path: String, _ label: String, _ range: ClosedRange<Double>, usual: Double = 0) -> Field { Field(path: path, label: label, kind: .number(.percent, range, step: 1), isPerLanguage: true, usual: usual) }
     static func choice(_ path: String, _ label: String, _ options: [(String, String)], if enabled: Condition? = nil) -> Field {
         Field(path: path, label: label, kind: .choice(options.map { (.string($0.0), $0.1) }), enabled: enabled)
@@ -141,7 +153,7 @@ struct Field {
     static func icons(_ path: String, _ label: String, _ options: [(JSONValue, String, Icon)], named: Bool = false, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .icons(options, named: named), enabled: enabled) }
     static func check(_ path: String, _ label: String, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .check, enabled: enabled) }
     static func presence(_ path: String, _ label: String, on: JSONValue) -> Field { Field(path: path, label: label, kind: .presence(on: on)) }
-    static func line(_ path: String, _ label: String, if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .line, enabled: enabled) }
+    static func line(_ path: String, _ label: String, on: JSONValue = ["width": "0.12mm", "color": "#000000"], if enabled: Condition? = nil) -> Field { Field(path: path, label: label, kind: .line(on: on), enabled: enabled) }
     /// 문서가 아는 열여섯 굵기 가운데 하나
     static func lineWidth(_ path: String, _ label: String, if enabled: Condition? = nil) -> Field {
         .choice(path + ".width", label, Dialogs.lineWidths.map { ("\($0)mm", "\($0) mm") }, if: enabled ?? { $0.isOn(path) })

@@ -23,6 +23,7 @@ struct NumberTests {
         case .tabs: try hand.set("탭 추가")
         case .createTable: try hand.set("너비", "직접 정하기"); try hand.set("높이", "직접 정하기")
         case .columns: try hand.set("개수", "2")
+        case .pageNumber: try hand.set("이 쪽의 번호", "새 번호로 시작")
         default: break
         }
     }
