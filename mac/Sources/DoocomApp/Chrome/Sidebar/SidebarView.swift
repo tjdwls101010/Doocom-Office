@@ -9,10 +9,16 @@ protocol SidebarSource: AnyObject {
     var pageCount: Int { get }
     func pageSize(_ page: Int) -> CGSize
     func drawPage(_ page: Int, in context: CGContext)
-    /// 정규식이 틀렸으면 까닭을 던진다.
-    func find(_ query: FindQuery) throws -> [Match]
+    /// 앞의 `limit`개만 자세히 받는다. 정규식이 틀렸으면 까닭을 던진다.
+    func matches(_ query: FindQuery, limit: Int) throws -> Matches
     /// 커서 뒤(`backward`면 앞)의 첫 것을 고른다. 끝까지 없으면 처음부터다.
     func findNext(_ query: FindQuery, backward: Bool) throws -> Bool
+    /// 지금 바꿀 수 있는 문서인가
+    var canReplace: Bool { get }
+    /// 바꾸고, 한 일을 말로 돌려준다.
+    func replaceAll(_ replacement: Replacement) throws -> String?
+    func replaceOne(_ replacement: Replacement) throws -> String?
+    func openReplaceDialog()
     /// 지금 고른 것의 두 끝
     var selected: (from: String, to: String)? { get }
     func go(toPage page: Int)
@@ -94,7 +100,10 @@ final class SidebarView: Surface {
         self.state = state
         if pane == .pages { pages.show(current: state.engine.page - 1) }
         if pane == .outline { outline.show(at: state.place.from) }
-        if pane == .find { find.mark() }
+        if pane == .find {
+            find.mark()
+            find.update()
+        }
     }
 }
 

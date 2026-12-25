@@ -52,6 +52,9 @@ extension EngineSession {
     /// `query`의 꼴은 `text.replace`의 `find`와 같다. 정규식이 틀렸으면 까닭을 던진다.
     public func find(_ query: JSONValue) throws -> [Match] { try ask("find", ["find": query]).decoded([Match].self) ?? [] }
 
+    /// 앞의 `limit`개만 자세히 답하고, 모두 몇 곳이고 지금 고른 것이 몇 번째인지는 센다.
+    public func matches(_ query: JSONValue, limit: Int) throws -> Matches { try ask("matches", ["find": query, "limit": .number(Double(limit))]).decoded(Matches.self) ?? Matches() }
+
     /// 커서 뒤(`backward`면 앞)의 첫 것을 고른다. 끝까지 없으면 처음부터 다시 찾는다. 하나도 없으면 거짓이다.
     public func findNext(_ query: JSONValue, backward: Bool = false) throws -> Bool {
         var found = false

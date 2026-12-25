@@ -75,6 +75,7 @@ fn Session::located
 fn Session::located_report
 fn Session::look_at
 fn Session::losses_told
+fn Session::matches
 fn Session::move_caret
 fn Session::move_cells
 fn Session::move_to

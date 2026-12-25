@@ -21,7 +21,8 @@ extension CommandTable {
         Command("edit.find", "찾기…", "Find", ["본문 찾기", "탐색"], icon: .symbol("magnifyingglass"), .at(.edit, 5), .screen(.find), keys: [.mac("⌘F"), .hancom("⌃Q F")]),
         Command("edit.find.next", "다음 찾기", "Find Next", ["다시 찾기"], .at(.edit, 5), .screen(.findNext), keys: [.mac("⌘G"), .hancom("⌃L")]),
         Command("edit.find.previous", "이전 찾기", "Find Previous", ["거꾸로 찾기"], .at(.edit, 5), .screen(.findPrevious), keys: [.mac("⇧⌘G"), .hancom("⌃Q L")]),
-        Command("edit.replace", "찾아 바꾸기…", "Find and Replace", ["바꾸기", "모두 바꾸기"], icon: .symbol("arrow.left.arrow.right"), .at(.edit, 5), .dialog(.replace, engine: [.textReplace]), keys: [.mac("⌥⌘F"), .hancom("⌃Q A")]),
+        Command("edit.replace", "찾아 바꾸기…", "Find and Replace", ["바꾸기", "모두 바꾸기"], icon: .symbol("arrow.left.arrow.right"), .at(.edit, 5), .screen(.replace), keys: [.mac("⌥⌘F"), .hancom("⌃Q A")]),
+        Command("edit.replace.shape", "모양으로 찾아 바꾸기…", "Find and Replace Formatting", ["서식 찾기", "글자 모양 바꾸기", "글꼴 바꾸기"], .at(.edit, 5), .dialog(.replace, engine: [.textReplace])),
         Command("edit.go-to", "찾아가기…", "Go To", ["쪽으로 이동", "이동"], icon: .symbol("arrow.turn.down.right"), .at(.edit, 5), .dialog(.goTo, engine: []), keys: [.hancom("⌥G")]),
     ]
 }

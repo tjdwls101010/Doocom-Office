@@ -29,7 +29,7 @@ enum Dialogs {
         case .pageNumber: pageNumber
         case .hide: hide
         case .noteShape: noteShape
-        case .replace: replace(state)
+        case .replace: replace
         case .goTo: goTo(state, bookmarks: bookmarks)
         case .characters: characters
         case .clickHere: clickHere

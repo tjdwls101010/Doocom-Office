@@ -2,19 +2,46 @@ import AppKit
 import DesignSystem
 import DoocomKit
 
-/// 본문 찾기. 치는 동안 찾은 곳이 앞뒤 글과 함께 나온다.
+/// 본문 찾기와 바꾸기. 치는 동안 찾은 곳이 앞뒤 글과 함께 나온다.
 @MainActor
 final class FindPane: NSView {
     private weak var source: SidebarSource?
     private(set) var query = FindQuery()
-    private(set) var matches: [Match] = []
+    private var found = Matches()
+    /// `found`를 셀 때 고른 것
+    private var counted: (from: String, to: String)?
+    /// 목록에 보이는 것들. 흔한 글자 하나는 수만 곳에 있어 앞의 것만이다.
+    var matches: [Match] { found.found }
+    private static let most = 500
     /// 찾은 곳의 수 대신 보일 말
     private var trouble: String? = ""
     private let list: MatchList
     private let count = Label("", Typeface.label, Palette.secondaryText)
     private(set) lazy var box = TextBox("본문에서 찾을 말", placeholder: "본문에서 찾기", icon: .symbol("magnifyingglass")) { [weak self] in
         self?.query.text = $0
-        self?.search()
+        self?.told = nil
+        self?.typed()
+    }
+    /// 바꾼 뒤에 한 말. 찾을 말이나 바꿀 말을 고치면 지운다.
+    private var told: String? { didSet { showTold() } }
+    private let outcome = Label("", Typeface.label, Palette.secondaryText, wraps: true)
+    private(set) lazy var replacementBox = TextBox("바꿀 말", placeholder: "바꿀 말(비우면 지우기)") { [weak self] _ in
+        self?.told = nil
+        self?.name()
+    }
+    private lazy var toggle = ToolButton("바꾸기", icon: .symbol("arrow.left.arrow.right"), look: .named, isToggle: true) { [weak self] _ in self.map { $0.isReplacing.toggle() } }
+    private lazy var onlySelected = CheckBox("고른 곳에서만") { [weak self] _ in self?.told = nil }
+    private lazy var one = PushButton("바꾸고 다음") { [weak self] in self?.replace { try $0.replaceOne($1) } }
+    private lazy var every = PushButton("모두 바꾸기") { [weak self] in self?.replace { try $0.replaceAll($1) } }
+    private lazy var shape = ToolButton("모양으로 찾아 바꾸기…", icon: nil, look: .menu) { [weak self] _ in self?.source?.openReplaceDialog() }
+    private lazy var replacing = column([replacementBox, onlySelected, row([one, every], spacing: Space.small), shape, outcome], spacing: Space.small)
+    /// 바꿀 말과 단추들을 펼쳤는가
+    var isReplacing = false {
+        didSet {
+            replacing.isHidden = !isReplacing
+            toggle.show(isReplacing ? .on : .off)
+            showTold()
+        }
     }
 
     init(source: SidebarSource) {
@@ -30,6 +57,9 @@ final class FindPane: NSView {
             self?.step(NSEvent.modifierFlags.contains(.shift) ? -1 : 1)
             return true
         }
+        // 바꿀 말의 Return도 다음 찾기다. 문서를 바꾸는 단추에는 키를 주지 않는다.
+        replacementBox.onKey = { [weak self] in self?.box.onKey?($0) ?? false }
+        for button in [toggle, shape] { button.takesFocus = true }
         list.onPick = { [weak self] in
             guard let self, self.matches.indices.contains($0) else { return }
             self.source?.go(to: self.matches[$0].from, self.matches[$0].to)
@@ -46,12 +76,14 @@ final class FindPane: NSView {
         let previous = ToolButton("이전 찾기", icon: .symbol("chevron.up")) { [weak self] _ in self?.step(-1) }
         let next = ToolButton("다음 찾기", icon: .symbol("chevron.down")) { [weak self] _ in self?.step(1) }
         for button in [previous, next] { button.toolTip = button.title }
-        let head = column([box, options, row([count, spacer(), previous, next], spacing: 2)], spacing: Space.small)
+        let ways = row([toggle, spacer(), previous, next], spacing: 2)
+        let head = column([box, options, ways, replacing, count], spacing: Space.small)
         for view in [head, list] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        for view in [head.arrangedSubviews[0], head.arrangedSubviews[2]] { view.widthAnchor.constraint(equalTo: head.widthAnchor).isActive = true }
+        for view in [box, ways, replacing, count] as [NSView] { view.widthAnchor.constraint(equalTo: head.widthAnchor).isActive = true }
+        for view in [replacementBox, outcome] as [NSView] { view.widthAnchor.constraint(equalTo: replacing.widthAnchor).isActive = true }
         NSLayoutConstraint.activate([
             head.topAnchor.constraint(equalTo: topAnchor), head.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.medium),
             head.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.medium), list.topAnchor.constraint(equalTo: head.bottomAnchor, constant: Space.tiny),
@@ -72,31 +104,97 @@ final class FindPane: NSView {
         box.input.selectText(nil)
     }
 
+    /// 바꾸기까지 펼치고, 찾을 말이 있으면 바꿀 말에 초점을 둔다.
+    func startReplacing(with text: String?) {
+        isReplacing = true
+        start(with: text)
+        guard !query.text.isEmpty else { return }
+        window?.makeFirstResponder(replacementBox.input)
+        replacementBox.input.selectText(nil)
+    }
+
+    // MARK: 찾기
+
+    /// 마지막으로 찾는 데 걸린 시간
+    private var took = Duration.zero
+
+    /// 글자마다 찾는다. 긴 문서라 찾는 데 오래 걸리면 손이 잠깐 쉴 때 한 번만 찾는다.
+    private func typed() {
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(searchTyped), object: nil)
+        if took < .milliseconds(12) { search() } else { perform(#selector(searchTyped), with: nil, afterDelay: 0.2, inModes: [.common]) }
+    }
+
+    @objc private func searchTyped() { search() }
+
     /// 문서가 바뀌면 찾은 곳의 주소가 어긋나므로 그때도 다시 찾는다.
     func search() {
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(searchTyped), object: nil)
         let before = matches
         var problem: String?
-        do { matches = query.text.isEmpty ? [] : try source?.find(query) ?? [] } catch { (matches, problem) = ([], error.localizedDescription) }
-        trouble = problem == nil ? query.text.isEmpty ? "" : matches.isEmpty ? "찾는 말이 없습니다" : nil : "정규식이 맞지 않습니다"
+        took = ContinuousClock().measure {
+            do { found = query.text.isEmpty ? Matches() : try source?.matches(query, limit: Self.most) ?? Matches() } catch { (found, problem) = (Matches(), error.localizedDescription) }
+        }
+        trouble = problem == nil ? // 방금 모두 바꿨으면 없는 것이 당연하다.
+            query.text.isEmpty || told != nil && found.total == 0 ? "" : found.total == 0 ? "찾는 말이 없습니다" : nil : "정규식이 맞지 않습니다"
         count.toolTip = problem
         if matches != before { list.show(matches) }
-        mark()
+        counted = source?.selected
+        mark(found.here)
+        name()
     }
 
     /// 커서의 다음이나 이전 것으로 간다. 끝에 닿으면 처음으로 돌아간다. 다른 장을 보는 동안에는 찾은 곳들이 낡았을 수 있어 늘 지금 문서에서 다시 찾는다.
     func step(_ by: Int) {
+        guard !query.text.isEmpty, (try? source?.findNext(query, backward: by < 0)) == true else {
+            search()
+            return NSSound.beep()
+        }
         search()
-        guard !matches.isEmpty, (try? source?.findNext(query, backward: by < 0)) == true else { return NSSound.beep() }
-        mark()
     }
 
     /// 고른 글이 찾은 곳 가운데 하나면 몇 번째인지 적고 목록에서도 고른다.
     func mark() {
         let here = source?.selected
-        let index = matches.firstIndex { $0.from == here?.from && $0.to == here?.to }
-        count.stringValue = trouble ?? (index.map { "\($0 + 1) / \(matches.count)곳" } ?? "\(matches.count)곳")
-        list.select(index)
+        // 고른 것이 셀 때 그대로면 엔진이 센 것을 쓴다. 목록에는 앞의 것만 있어, 뒤의 것은 여기서 찾지 못한다.
+        if let here, let counted, counted == here { return mark(found.here) }
+        mark(matches.firstIndex { $0.from == here?.from && $0.to == here?.to })
     }
+
+    private func mark(_ index: Int?) {
+        let rest = found.total > matches.count ? " · 목록에는 앞의 \(matches.count)곳" : ""
+        count.stringValue = trouble ?? (index.map { "\($0 + 1) / \(found.total)곳" } ?? "\(found.total)곳") + rest
+        list.select(index.flatMap { matches.indices.contains($0) ? $0 : nil })
+    }
+
+    // MARK: 바꾸기
+
+    var replacement: Replacement { Replacement(find: query.json, text: replacementBox.text, isInSelection: onlySelected.state == .on) }
+
+    /// 바꿀 말이 비면 지우는 것이므로 단추의 이름이 그렇게 말한다. 고칠 수 없는 때에는 끈다.
+    private func name() {
+        let titles = replacement.titles
+        for (button, title) in [(one, titles.one), (every, titles.every)] {
+            button.title = title
+            button.isEnabled = source?.canReplace == true && !query.text.isEmpty
+        }
+    }
+
+    private func showTold() {
+        outcome.stringValue = told ?? ""
+        outcome.isHidden = told == nil
+    }
+
+    private func replace(_ work: (SidebarSource, Replacement) throws -> String?) {
+        guard let source else { return }
+        told = nil
+        do { told = try work(source, replacement) } catch {
+            NSSound.beep()
+            told = error.localizedDescription
+        }
+        search()
+    }
+
+    func update() { name() }
 }
 
 /// 찾은 곳의 목록

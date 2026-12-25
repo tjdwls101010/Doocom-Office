@@ -17,7 +17,7 @@ final class DialogController {
         trial = spec.isLive ? LiveTrial(spec, model, for: owner) : nil
         model.isLive = trial != nil
         view = DialogView(spec, model: model, fonts: owner.fonts)
-        if trial != nil {
+        if trial != nil || spec.floats {
             let own = LivePanel(view, title: spec.title)
             own.page = owner.pageView
             panel = own
@@ -28,6 +28,7 @@ final class DialogController {
         }
         panel.initialFirstResponder = view.firstStop
         panel.autorecalculatesKeyViewLoop = false
+        if spec.floats { (panel as? LivePanel)?.onClose = { [weak self] in self?.close() } }
         view.onCancel = { [weak self] in self?.close() }
         view.onConfirm = { [weak self] in self?.confirm() }
         view.onExtra = { [weak self] index in
@@ -40,19 +41,22 @@ final class DialogController {
         if let trial { model.watch { [weak trial] in trial?.changed() } }
     }
 
-    /// 본문 옆에 떠 있는가. 아니면 창에 붙어 본문을 가린다.
+    /// 고르는 값을 본문에 입혀 보이는가. 받거나 그만둘 때까지 다른 편집을 막는다.
     var isLive: Bool { trial != nil }
+    /// 본문 옆에 떠 있는가. 아니면 창에 붙어 본문을 가린다.
+    var isFloating: Bool { panel is LivePanel }
     var title: String { view.spec.title }
+    fileprivate(set) var id: DialogID?
 
     func open() {
         // 만든 뒤에 다른 장을 골랐을 수 있다. 가려진 장의 칸에는 초점을 둘 수 없다.
         panel.initialFirstResponder = view.firstStop
         guard let window = owner.window else { return }
-        guard isLive else {
+        guard isFloating else {
             window.beginSheet(panel)
             return
         }
-        owner.pageView.outlinesSelection = true
+        owner.pageView.outlinesSelection = isLive
         // 시험의 창은 화면에 없다.
         guard window.isVisible else { return }
         let screens = ([window.screen ?? NSScreen.main].compactMap { $0 } + NSScreen.screens).map(\.visibleFrame)
@@ -71,9 +75,9 @@ final class DialogController {
     private func close(accepting: Bool) {
         // 끝낸 뒤에 화면을 고쳐야 도구들이 다시 켜진다.
         owner.dialog = nil
-        if let trial {
+        if isFloating {
             owner.pageView.outlinesSelection = false
-            trial.end(accepting: accepting)
+            trial?.end(accepting: accepting)
             // 치던 칸을 놓아 준다. 쉬면 보내려던 수가 남아 있으면 닫은 뒤에 울린다.
             panel.makeFirstResponder(nil)
             if let window = owner.window, let placed, case let now = offset(from: window), abs(now.x - placed.x) + abs(now.y - placed.y) > 2 { owner.preferences.livePanelOffset = now }
@@ -145,6 +149,11 @@ final class DialogController {
 
 extension DocumentWindowController {
     func present(_ id: DialogID) {
+        // 본문 옆에 떠 있는 것은 다른 창을 막지 않는다. 같은 것을 또 부르면 앞으로 가져온다.
+        if let dialog, dialog.isFloating, !dialog.isLive {
+            if dialog.id == id { return dialog.comeForward() }
+            dialog.close()
+        }
         guard dialog == nil else { return }
         refreshNow()
         // 링크 안에서 또 링크를 걸거나 누름틀 안에 누름틀을 넣을 수는 없다. 있는 것을 고친다.
@@ -156,6 +165,7 @@ extension DocumentWindowController {
         var spec = Dialogs.spec(id, state, session)
         if id == .charShape, state.context.selected.kind == .caret { spec.hint = "고른 글이 없어, 이어서 치는 글의 모양이 됩니다." }
         let own = DialogController(spec, model(for: spec, id), for: self)
+        own.id = id
         // 지금 쓰는 목록의 탭으로 연다.
         if id == .numbering { own.view.select(Dialogs.listTab(own.view.model)) }
         if id == .headerFooter, pageView.repeatedKind == .footer { own.view.select(1) }
@@ -183,7 +193,10 @@ extension DocumentWindowController {
                 if command == .pageNumber, model.scope(source)["place"] == "none" { model.scope(source).show("dash", true) }
                 // 단이 하나면 간격이 없다. 단을 늘리면 엔진이 이 간격을 쓴다.
                 if command == .columnFormat, model.scope(source).number("set.count", 1) == 1 { model.scope(source).show("set.gap", "8mm") }
-            case .local: if id == .information { model.fill(.local, Properties(.object(Dialogs.facts(session)))) }
+            case .local:
+                if id == .information { model.fill(.local, Properties(.object(Dialogs.facts(session)))) }
+                // 사이드바에서 쓰던 말을 이어 쓴다.
+                if id == .replace { model.fill(.local, Properties(["find": workspace.sidebar.find.query.json, "replace": .string(workspace.sidebar.find.replacementBox.text)])) }
             }
         }
         return model

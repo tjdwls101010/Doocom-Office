@@ -20,7 +20,8 @@ extension DocumentWindowController {
         case .selectRows: selectLines { CellSpan(rows: $0.rows, columns: 1...$1.columns) }
         case .selectColumns: selectLines { CellSpan(rows: 1...$1.rows, columns: $0.columns) }
         case .copyFormat: copyFormat()
-        case .find: openFind()
+        case .find: openFind { $0.start(with: $1) }
+        case .replace: openFind { $0.startReplacing(with: $1) }
         case .findNext: workspace.sidebar.find.step(1)
         case .findPrevious: workspace.sidebar.find.step(-1)
         case .commandPalette: if workspace.isPaletteOpen { workspace.closePalette() } else { workspace.openPalette(host: self) }
@@ -55,13 +56,13 @@ extension DocumentWindowController {
     }
 
     /// 고른 글이 있으면 그것을 찾을 말로 넣는다.
-    private func openFind() {
+    private func openFind(_ start: (FindPane, String?) -> Void) {
         change { ($0.sidebar, $0.favored) = (true, .sidebar) }
         workspace.layoutSubtreeIfNeeded()
         workspace.sidebar.select(.find)
         let range = session.paragraphSelection
         let text = (session.paragraphText as NSString).substring(with: range)
-        workspace.sidebar.find.start(with: text.count < 60 ? text : nil)
+        start(workspace.sidebar.find, text.count < 60 ? text : nil)
     }
 
     /// F3: 커서를 옮기는 만큼 고른다. 이어서 누르면 낱말, 문단, 문서 전체로 넓어진다.

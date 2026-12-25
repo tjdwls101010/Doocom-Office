@@ -58,6 +58,8 @@ struct DialogSpec {
     var staysOpen = false
     /// 본문 옆에 띄우고, 고르는 값을 바로 문서에 입혀 보인다.
     var isLive = false
+    /// 창에 붙지 않고 본문 옆에 떠서, 떠 있는 동안에도 본문을 쓸 수 있는가
+    var floats = false
     /// 제목 아래에 적는, 무엇에 하는 일인지에 대한 말
     var hint: String?
     /// 새로 만드는 대화상자의 처음 값

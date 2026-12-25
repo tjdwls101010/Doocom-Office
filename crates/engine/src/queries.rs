@@ -173,7 +173,7 @@ pub struct Copied {
 }
 
 /// 물음의 이름들
-const QUERIES: [&str; 18] = [
+const QUERIES: [&str; 19] = [
     "summary",
     "text",
     "fields",
@@ -184,6 +184,7 @@ const QUERIES: [&str; 18] = [
     "styles",
     "fonts",
     "find",
+    "matches",
     "geometry",
     "statistics",
     "copy",
@@ -255,7 +256,7 @@ impl Session {
     /// - `fields` `{"from"?, "limit"?, "query"?}`
     /// - `field`: 커서를 품은 필드 하나. `fields`의 것에서 순번(`number`)이 빠진다. 없으면 `null`
     /// - `properties` `{"command": "char.format"}`
-    /// - `find` `{"find": {"text": "…", "regex"?, "match_case"?, "whole_word"?, "char"?, "para"?, "style"?}, "limit"?}`
+    /// - `find` `{"find": {"text": "…", "regex"?, "match_case"?, "whole_word"?, "char"?, "para"?, "style"?}, "limit"?}`. `matches`도 같고, 모두 몇 곳인지와 지금 고른 것이 몇 번째인지를 함께 답한다
     /// - `geometry` `{"page": 0}`
     /// - `object` `{"object": "s1/p5/o1"}`, `cells` `{"table": "s1/p4/t1", "cells"?: "r1c1:r2c2"}`
     /// - `copy`: 고른 것이 없으면 `null`
@@ -291,6 +292,10 @@ impl Session {
             "find" => {
                 let own: AskFind = read(params)?;
                 json!(self.find(&own.find, own.limit.unwrap_or(usize::MAX))?)
+            }
+            "matches" => {
+                let own: AskFind = read(params)?;
+                json!(self.matches(&own.find, own.limit.unwrap_or(usize::MAX))?)
             }
             "geometry" => json!(self.geometry(read::<AskPage>(params)?.page)),
             "statistics" => json!(self.statistics()),

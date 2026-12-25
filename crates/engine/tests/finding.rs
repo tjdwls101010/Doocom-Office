@@ -392,3 +392,17 @@ fn 범위를_준_바꾸기는_범위_안에서_찾기_시작한다() {
     );
     assert!(replaced("xab", 1, 3, json!({ "text": r"\bab", "regex": true })).is_err());
 }
+
+#[test]
+fn 모두_몇_곳이고_지금_고른_것이_몇_번째인지_센다() {
+    let mut session = workshop();
+    let every = session.find(&query(json!({ "text": "가" })), usize::MAX).unwrap();
+    let own = session.matches(&query(json!({ "text": "가" })), 0).unwrap();
+    assert_eq!((own.total, own.here, own.found.len()), (every.len(), None, 0));
+    // 커서 앞의 것이 없으므로 뒤로 찾으면 마지막 것이다.
+    session.move_to(session.caret().clone(), false);
+    assert!(session.find_next(&query(json!({ "text": "가" })), true).unwrap());
+    let own = session.matches(&query(json!({ "text": "가" })), 1).unwrap();
+    assert_eq!(own.found, every[..1]);
+    assert_eq!(own.here, Some(own.total - 1));
+}

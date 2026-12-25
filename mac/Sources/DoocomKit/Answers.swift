@@ -137,6 +137,16 @@ public struct Match: Decodable, Equatable, Sendable {
     public let after: String
 }
 
+/// 찾은 것들. 모두 자세히 적지는 않는다.
+public struct Matches: Decodable, Equatable, Sendable {
+    public var total = 0
+    /// 지금 고른 글이 찾은 것 가운데 몇 번째인가. 0부터 센다.
+    public var here: Int?
+    public var found: [Match] = []
+
+    public init() {}
+}
+
 /// 문단 하나의 글과 주소. 컨트롤은 U+FFFC 한 글자라 자리가 어긋나지 않는다.
 public struct TextParagraph: Decodable, Equatable, Sendable {
     public let at: String
