@@ -527,8 +527,14 @@ fn 문단마다의_모양을_지키고_지키지_못한_것은_말한다() {
 }
 
 #[test]
-fn 줄바꿈이_든_머리말의_글은_주지_않는다() {
+fn 줄바꿈이나_글자로_친_번호_표시가_든_머리말의_글은_주지_않는다() {
     let mut session = three_pages();
+    run(
+        &mut session,
+        "text.insert",
+        json!({ "at": "s1/p1/h1/p1@0", "text": "{page} " }),
+    );
+    assert_eq!(session.running_on(0, None)[1].text, None);
     run(
         &mut session,
         "text.insert",

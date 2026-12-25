@@ -919,12 +919,19 @@ fn marked_text(paragraph: &Paragraph) -> Option<String> {
         if number.format != AutoNumber::default().format {
             return None;
         }
-        text.push_str(&String::from_utf16_lossy(&plain));
+        text.push_str(&unmarked(&plain)?);
         text.push_str(mark);
         plain.clear();
     }
-    text.push_str(&String::from_utf16_lossy(&plain));
+    text.push_str(&unmarked(&plain)?);
     is_even.then_some(text)
+}
+
+/// 번호가 아니라 글자로 친 `{page}`가 들었으면 `None`이다. 도로 주면 번호가 된다.
+fn unmarked(units: &[u16]) -> Option<String> {
+    let text = String::from_utf16_lossy(units);
+    let is_plain = !NUMBER_MARKS.iter().any(|(mark, _)| text.contains(mark));
+    is_plain.then_some(text)
 }
 
 /// `{page}`와 `{pages}`를 저절로 매겨지는 번호로 바꾼다.

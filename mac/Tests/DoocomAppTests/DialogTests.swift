@@ -414,6 +414,20 @@ struct DialogTests {
         _ = hand
     }
 
+    @Test("뒤쪽에서 머리말을 고치다가 꼬리말을 새로 만들면 보고 있는 쪽부터 쓰인다")
+    func newFooterFromHeader() throws {
+        let (bench, _) = try onSecondPage()
+        let (dialog, _) = try open(.headerFooter, in: bench)
+        try #require(dialog.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "들어가 고치기" }).press()
+        bench.window.refreshNow()
+        #expect(bench.session.place?.to.hasPrefix("s1/p1/h1/") == true && bench.window.state.engine.page == 2)
+        let (again, hand) = try open(.headerFooter, in: bench, tab: 1)
+        try hand.set("글", "둘째 쪽부터")
+        again.confirm()
+        let footers = { (page: Int) in bench.session.runningTexts(onPage: page, at: "s1/p1").filter { $0.kind == .footer }.compactMap(\.text) }
+        #expect(footers(0).isEmpty && footers(1) == ["둘째 쪽부터"], "\(footers(0)) \(footers(1))")
+    }
+
     @Test("표지처럼 머리말을 감춘 쪽에서 바로 확인해도 머리말의 글이 남는다")
     func hiddenHeader() throws {
         let bench = try Bench.report()

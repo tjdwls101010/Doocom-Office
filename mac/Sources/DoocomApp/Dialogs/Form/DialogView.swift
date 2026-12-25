@@ -68,8 +68,8 @@ final class DialogView: Surface {
         model.onMessage = { [weak self] in self?.explain() }
         show(0)
         model.watch { [weak self] in
-            self?.linkStops()
             self?.nameButtons()
+            self?.linkStops()
         }
         setFrameSize(fittingSize)
     }
@@ -84,8 +84,8 @@ final class DialogView: Surface {
     private func show(_ index: Int) {
         model.tab = index
         for (position, form) in forms.enumerated() { form.isHidden = position != index }
-        linkStops()
         nameButtons()
+        linkStops()
     }
 
     /// Tab 하나로 탭 띠, 칸, 단추를 모두 돌고 처음으로 돌아온다.
@@ -94,7 +94,7 @@ final class DialogView: Surface {
         for (index, view) in all.enumerated() { view.nextKeyView = all[(index + 1) % all.count] }
     }
 
-    var stops: [NSView] { ([strip].compactMap { $0 } as [NSView]) + form.stops + extras + [cancel, confirm] }
+    var stops: [NSView] { ([strip].compactMap { $0 } as [NSView]) + form.stops + extras.filter { !$0.isHidden } + [cancel, confirm] }
     /// 열자마자 고칠 수 있게 첫 칸에 초점을 둔다.
     var firstStop: NSView { form.stops.first ?? confirm }
 

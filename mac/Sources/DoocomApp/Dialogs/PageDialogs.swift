@@ -158,8 +158,7 @@ extension Dialogs {
     // MARK: 머리말과 꼬리말
 
     static func headerFooter(_ session: EngineSession, _ state: DocumentState) -> DialogSpec {
-        // 표의 칸이나 머리말 안에 있으면 그것이 놓인 본문의 문단에 단다.
-        let here = state.place.to.split(separator: "@")[0].split(separator: "/").prefix(2).joined(separator: "/")
+        let here = paragraph(forNew: session, state)
         let tabs = [RunningTab(kind: .header, "머리말", .pageHeader), RunningTab(kind: .footer, "꼬리말", .pageFooter)]
         let known = session.runningTexts(onPage: state.engine.page - 1, at: here)
         for tab in tabs { tab.known = known.filter { $0.kind == tab.kind } }
@@ -194,6 +193,18 @@ extension Dialogs {
             },
             usual: [.local: Dictionary(uniqueKeysWithValues: tabs.flatMap(\.usual))]
         )
+    }
+
+    /// 새 머리말을 달 본문의 문단. 표의 칸에 있으면 그 표가 놓인 문단이다. 머리말을 고치는 중이면 그것이 달린 문단은 앞쪽에 있을 수 있으므로, 보고 있는 쪽에서 시작하는 첫 문단이다.
+    private static func paragraph(forNew session: EngineSession, _ state: DocumentState) -> String {
+        let own = state.place.to.split(separator: "@")[0].split(separator: "/")
+        let page = state.engine.page - 1
+        if session.repeated(onPage: page) != nil {
+            let body = { (page: Int) in page < 0 ? [] : session.paragraphs(onPages: page...page).map(\.at).filter { $0.split(separator: "/").count == 2 } }
+            let before = Set(body(page - 1))
+            if let first = body(page).first(where: { !before.contains($0) }) { return first }
+        }
+        return own.prefix(2).joined(separator: "/")
     }
 
     /// 머리말이나 꼬리말 한 장

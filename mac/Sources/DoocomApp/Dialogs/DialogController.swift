@@ -28,7 +28,11 @@ final class DialogController {
         }
     }
 
-    func open() { owner.window?.beginSheet(panel) }
+    func open() {
+        // 만든 뒤에 다른 장을 골랐을 수 있다. 가려진 장의 칸에는 초점을 둘 수 없다.
+        panel.initialFirstResponder = view.firstStop
+        owner.window?.beginSheet(panel)
+    }
 
     func close() {
         owner.window?.endSheet(panel)
