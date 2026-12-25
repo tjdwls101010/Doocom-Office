@@ -224,7 +224,8 @@ final class RulerView: Surface, ShowsAccent {
         CGRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
         guard let paper = state.paper, let column, let left = points(.leftMargin), let right = points(.rightMargin) else { return }
         let band = CGRect(x: x(0), y: 4, width: CGFloat(paper.width) * zoom, height: 13)
-        Palette.hover.setFill()
+        // 여백은 책상의 색이다. 어두운 화면에서 칸의 색과 뚜렷이 다르다.
+        Palette.desk.setFill()
         NSBezierPath(roundedRect: band, xRadius: 3, yRadius: 3).fill()
         Palette.field.setFill()
         CGRect(x: x(left), y: 4, width: x(right) - x(left), height: 13).fill()

@@ -143,7 +143,7 @@ final class HancomDocument: NSDocument {
     }
 
     /// 메뉴는 문서를 바로 부른다. 떠 있는 모양 창이 있으면 그것부터 정하게 한다.
-    override func revertToSaved(_ sender: Any?) { if !holdsClosing() { super.revertToSaved(sender) } }
+    override func revertToSaved(_ sender: Any?) { if !holdsClosing(before: "되돌리기") { super.revertToSaved(sender) } }
 
     /// 다시 읽으면 세션이 새것이다. 창은 세션 하나에 묶여 있으므로 함께 새로 만든다.
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
@@ -339,7 +339,7 @@ final class HancomDocument: NSDocument {
     private func settleTrials() -> Bool { windows.allSatisfy { $0.settleTrial() } }
 
     /// 떠 있는 모양 창이 있으면 앞으로 가져오고 참을 준다.
-    func holdsClosing() -> Bool { windows.contains { $0.holdsClosing() } }
+    func holdsClosing(before what: String = "닫기") -> Bool { windows.contains { $0.holdsClosing(before: what) } }
 
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         // 조합 중인 글자뿐이면 고치지 않은 문서로 보여, 묻지 않고 닫힌다.

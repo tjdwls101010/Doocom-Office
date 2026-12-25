@@ -75,9 +75,23 @@ struct SlidingTests {
             press("view.sidebar", bench)
             #expect(view.isSliding && !view.sidebar.isHidden, "떠나는 판도 다 나갈 때까지 보인다")
             let own = try slide(view.sidebar)
-            #expect((-SidebarView.width - 1...0).contains(own.from) && own.to == -SidebarView.width - 1)
+            // 한 장면도 그리지 않고 되돌렸으므로 거의 떠난 자리다.
+            #expect(own.from < -SidebarView.width / 2 && own.to == -SidebarView.width - 1, "\(own)")
             wait(bench)
             #expect(view.sidebar.isHidden && paper(bench) == before.0 && view.scroll.frame == before.1)
+            // 닫다가 다시 열어도 본문은 판의 아래까지 깔려 있다. 비워 두면 종이도 바탕도 없는 띠가 보인다.
+            press("view.sidebar", bench)
+            wait(bench)
+            press("view.sidebar", bench)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.06))
+            press("view.sidebar", bench)
+            // 장면을 그리지 않는 곳에서는 판이 아직 제자리라 비워 둘 띠도 없다.
+            let left = try slide(view.sidebar).from
+            #expect(view.isSliding && view.scroll.frame.minX == (left == 0 ? SidebarView.width + 1 : 0), "\(left)")
+            wait(bench)
+            #expect(view.scroll.frame.minX == SidebarView.width + 1)
+            press("view.sidebar", bench)
+            wait(bench)
             press("view.inspector", bench)
             bench.resize(CGSize(width: 1200, height: 700))
             #expect(!view.isSliding && view.scroll.frame.maxX == 1200 - InspectorView.width - 1 && view.inspector.layer?.animation(forKey: "slide") == nil)

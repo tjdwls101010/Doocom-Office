@@ -74,6 +74,14 @@ struct AccentTests {
         #expect(try edge() > 2)
     }
 
+    @Test("옆에 띄운 창과 시트는 문서의 창과 함께 물러나고 돌아온다")
+    func families() {
+        let (document, side) = (NSWindow(), NSWindow())
+        document.addChildWindow(side, ordered: .above)
+        defer { document.removeChildWindow(side) }
+        #expect(Activity.family(document).contains(side) && Activity.family(side).contains(document))
+    }
+
     @Test("쓰지 않는 창에서는 켜짐과 고른 것과 기본 단추가 회색으로 물러난다")
     func restingWindow() throws {
         defer { (Screen.keepsActivity, Activity.isActive) = (false, { _ in true }) }

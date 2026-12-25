@@ -16,9 +16,9 @@ extension Dialogs {
         title: "편집 용지", width: 460,
         tabs: [.init("", .pageSetup, [
             .init("용지", [
-                [.custom(paperKind)],
+                [.custom("종류", paperKind)],
                 [.length("set.width", "너비", .millimeter, 10...1500).near(paperSides), .length("set.height", "길이", .millimeter, 10...1500).near(paperSides)],
-                [.custom(orientation), .choice("set.binding", "제본", [("left", "한쪽"), ("facing", "맞쪽"), ("top", "위로")])],
+                [.custom("방향", orientation), .choice("set.binding", "제본", [("left", "한쪽"), ("facing", "맞쪽"), ("top", "위로")])],
             ]),
             .init("여백", [
                 [.length("set.top", "위쪽", .millimeter, 0...500), .length("set.bottom", "아래쪽", .millimeter, 0...500)],
@@ -57,7 +57,7 @@ extension Dialogs {
             scope.show("set.height", width)
         }
         scope.model.watch { own.show(scope.bool("set.landscape") ? "landscape" : "portrait") }
-        return row([Label("방향", Typeface.body, Palette.secondaryText), own])
+        return own
     }
 
     private static func paperKind(_ scope: FormScope) -> NSView {
@@ -72,7 +72,7 @@ extension Dialogs {
             let (short, long) = (min(width, height), max(width, height))
             own?.show(papers.first { paper in paper.size.map { abs($0.0 - short) < 0.6 && abs($0.1 - long) < 0.6 } ?? false }?.key ?? "custom")
         }
-        return row([Label("종류", Typeface.body, Palette.secondaryText), own])
+        return own
     }
 
     private static func millimeters(_ scope: FormScope, _ key: String) -> Double { scope["set.\(key)"]?.length(in: .millimeter) ?? 0 }
@@ -320,11 +320,14 @@ extension Dialogs {
     /// 긴 문단이 쪽을 모두 차지했다. 앞쪽에서 이어진 문단에 달면 앞쪽부터 바뀐다.
     private static let nowhere = "이 쪽에서 시작하는 문단이 없어 이 쪽에만 할 수 없습니다. 쪽의 첫머리에서 Return을 눌러 문단을 나눈 뒤에 다시 해 주세요."
 
+    /// 자리가 '없음'이면 모양을 바꿔도 보일 곳이 없다.
+    private static let isPlaced: Field.Condition = { $0["place"] != nil && $0["place"] != "none" }
+
     static func pageNumber(canRestart: Bool) -> DialogSpec { DialogSpec(
         title: "쪽 번호", width: 420,
         tabs: [.init("", .pageNumber, [
             .init("자리", [[.custom(numberPlace)]]),
-            .init("모양", [[.choice("number", "번호", numberFormats), .check("dash", "양옆에 줄표 넣기")], canRestart ? [.restart("number", "이 쪽의 번호").from(.numberRestart)] : [.note(nowhere)]]),
+            .init("모양", [[.choice("number", "번호", numberFormats, if: isPlaced), .check("dash", "양옆에 줄표 넣기", if: isPlaced)], canRestart ? [.restart("number", "이 쪽의 번호").from(.numberRestart)] : [.note(nowhere)]]),
         ])],
         steps: { model in
             // 한 쪽에 새 번호가 여럿이면 모두 없애야 앞에서 이어진다.

@@ -50,7 +50,7 @@ extension Dialogs {
         title: "표·셀 속성", width: 460,
         tabs: [
             .init("표", .tableFormat, [
-                .init("크기", [[.length("width", "너비", .millimeter, 5...2000).from(.tableResize), .length("height", "높이", .millimeter, 5...3500).from(.tableResize)], [.check("set.fixed", "셀 크기 고정: 글이 늘어도 칸이 커지지 않게")]]),
+                .init("크기", [[.length("width", "너비", .millimeter, 5...2000).from(.tableResize), .length("height", "높이", .millimeter, 5...3500).from(.tableResize)], [.check("set.fixed", "셀 크기 고정: 글이 늘어도 셀이 커지지 않게")]]),
                 .init("쪽 경계에서", [
                     [.choice("set.page_break", "나누기", [("inside_cells", "셀 안에서도 나누기"), ("between_cells", "줄 단위로 나누기"), ("none", "나누지 않기")])],
                     [.check("set.repeat_header", "제목 줄을 쪽마다 되풀이하기")],
@@ -77,7 +77,7 @@ extension Dialogs {
         tabs: [.init("", .cellFormat, [
             .init("테두리", [[.custom(cellLines)]]),
             .init("배경", [
-                [.color("set.fill", "면 색", allowsNone: true), .custom(hatch)],
+                [.color("set.fill", "면 색", allowsNone: true), .custom("무늬", hatch)],
                 [.color("set.hatch.color", "무늬 색", if: { $0.isOn("set.hatch") })],
             ]),
         ])],
@@ -108,7 +108,7 @@ extension Dialogs {
             scope.set("set.hatch", kind == "none" ? "none" : ["kind": .string(kind), "color": scope["set.hatch.color"] ?? "#808080"])
         }
         scope.model.watch { own.show(scope["set.hatch"] == "none" ? "none" : scope["set.hatch.kind"]?.string) }
-        return row([Label("무늬", Typeface.body, Palette.secondaryText), own])
+        return own
     }
 
     static func splitCell(_ state: DocumentState) -> DialogSpec {

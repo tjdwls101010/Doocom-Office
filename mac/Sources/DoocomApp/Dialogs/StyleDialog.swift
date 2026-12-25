@@ -64,14 +64,14 @@ final class StyleList: NSStackView {
         let scroll = NSScrollView()
         (scroll.documentView, scroll.hasVerticalScroller, scroll.drawsBackground, scroll.autohidesScrollers) = (list, true, false, true)
         list.frame.size = list.intrinsicContentSize
-        scroll.fixed(width: 228, height: 208)
+        scroll.fixed(width: 228, height: 220)
         // 스타일이 많아도 지금 것이 보이는 곳에서 연다. 배치하기 전이라 크기를 먼저 준다.
-        scroll.setFrameSize(NSSize(width: 228, height: 208))
+        scroll.setFrameSize(NSSize(width: 228, height: 220))
         list.revealChosen()
-        let detail = StyleDetail(scope: scope, styles: styles).fixed(width: 280, height: 208)
+        let detail = StyleDetail(scope: scope, styles: styles).fixed(width: 280, height: 220)
         let make: @MainActor @Sendable () -> Void = { [weak model = scope.model] in model?.press(.extra(0)) }
         let button = PushButton("지금 모양으로 만들기", act: make)
-        let name = TextBox("새 스타일의 이름", placeholder: "새 스타일의 이름", width: 520 - 40 - button.intrinsicContentSize.width - Space.small) { scope.set("new_name", .string($0)) }
+        let name = TextBox("새 스타일의 이름", placeholder: "새 스타일의 이름", width: 520 - button.intrinsicContentSize.width - Space.small) { scope.set("new_name", .string($0)) }
         // 이름을 치고 누르는 Return은 그 이름으로 만들라는 뜻이다. 고른 스타일을 입히면 지금 모양이 바뀐다.
         name.onKey = {
             guard $0 == #selector(NSResponder.insertNewline(_:)) else { return false }

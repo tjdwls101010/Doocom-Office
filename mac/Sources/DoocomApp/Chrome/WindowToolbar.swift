@@ -19,6 +19,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     private let layout: ChromeLayout
     private lazy var tools = InsertTools(controls, Self.compact, short: Self.short)
     let toolbar: NSToolbar
+    private weak var search: PaletteButton?
 
     init(host: CommandHost, layout: ChromeLayout) {
         (self.host, self.layout) = (host, layout)
@@ -36,6 +37,8 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
 
     func update(_ state: DocumentState) { controls.update(state) }
     func fit(width: CGFloat) {
+        // 검색 칸이 넓은 채면 다시 실행과 속성 패널까지 `»`로 밀려난다.
+        search?.shrinks = width < Self.roomForSharing
         if layout == .compact { tools.showsNames = width >= Self.roomForNames }
         // 좁은 창에서 공유까지 두면 `»`가 생기고 다시 실행과 속성 패널이 그 안으로 밀려난다. 공유는 파일 메뉴와 ⌘K에 있다.
         let share = Self.id("file.share")
@@ -63,7 +66,9 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     private func make(_ id: NSToolbarItem.Identifier) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: id)
         if id == Self.search {
-            item.view = PaletteButton { [weak self] in self?.host?.perform("view.palette") }
+            let own = PaletteButton { [weak self] in self?.host?.perform("view.palette") }
+            search = own
+            item.view = own
             item.label = CommandTable["view.palette"].name
             item.visibilityPriority = .high
             return item
@@ -127,6 +132,16 @@ private final class InsertTools: NSView {
 @MainActor
 final class PaletteButton: NSButton {
     private let act: () -> Void
+    private static let narrow: CGFloat = 104
+    private lazy var wide = widthAnchor.constraint(equalToConstant: 208)
+    /// 좁은 창에서는 "검색"만 남긴다.
+    var shrinks = false {
+        didSet {
+            guard shrinks != oldValue else { return }
+            wide.constant = shrinks ? Self.narrow : 208
+            needsDisplay = true
+        }
+    }
 
     init(act: @escaping () -> Void) {
         self.act = act
@@ -139,9 +154,8 @@ final class PaletteButton: NSButton {
         toolTip = "모든 기능 검색  ⌘K"
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: Height.control).isActive = true
-        let width = widthAnchor.constraint(equalToConstant: 208)
-        width.priority = .defaultHigh
-        NSLayoutConstraint.activate([width, widthAnchor.constraint(greaterThanOrEqualToConstant: 104)])
+        wide.priority = .defaultHigh
+        NSLayoutConstraint.activate([wide, widthAnchor.constraint(greaterThanOrEqualToConstant: Self.narrow)])
     }
 
     @available(*, unavailable)
@@ -154,6 +168,11 @@ final class PaletteButton: NSButton {
     override func draw(_ dirtyRect: NSRect) {
         (isHighlighted ? Palette.pressed : Palette.hover).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: Radius.control, yRadius: Radius.control).fill()
+        // 대비 증가를 켰으면 어디까지가 누를 곳인지 선으로도 보인다.
+        if Activity.marksEdges() {
+            Palette.fieldBorder.setStroke()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.control, yRadius: Radius.control).stroke()
+        }
         let icon = Icon.symbol("magnifyingglass").image(points: 11)
         icon.isTemplate = true
         Palette.secondaryText.set()

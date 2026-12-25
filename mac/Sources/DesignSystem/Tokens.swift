@@ -8,8 +8,8 @@ public enum Palette {
     static let accentInk = NSColor(name: nil) { appearance in
         let (fill, dark) = (resolved(accent, appearance), isDark(appearance))
         let backs = [chrome, panel, field].map { resolved($0, appearance) }
-        // 옅은 면 위에서도 읽혀야 한다.
-        let soft = backs.map { Contrast.over(fill.withAlphaComponent(dark ? 0.22 : 0.12), $0) }
+        // 옅은 면 위에서도 읽혀야 한다. 대비 증가에서는 그 면도 진해진다.
+        let soft = backs.map { Contrast.over(resolved(accentSoft, appearance), $0) }
         return Contrast.legible(fill, on: backs + soft, toward: dark ? .white : .black, least: isRaised(appearance) ? 7 : 4.5)
     }
     /// 강조색 바탕 위의 글자. 희거나 검은 것 가운데 잘 읽히는 쪽이다.
@@ -40,17 +40,21 @@ public enum Palette {
     /// 종이가 놓이는 책상
     public static let desk = pair(rgb(0.905, 0.910, 0.920), rgb(0.090, 0.092, 0.100))
 
-    public static let hairline = pair(rgb(0, 0, 0, 0.10), rgb(1, 1, 1, 0.12), contrast: 3)
+    public static let hairline = pair(rgb(0, 0, 0, 0.10), rgb(1, 1, 1, 0.12), contrast: 4.5)
     public static let fieldBorder = pair(rgb(0, 0, 0, 0.17), rgb(1, 1, 1, 0.17), contrast: 3)
+    /// 빈 체크 상자의 둘레. 둘레가 유일한 모양이라 대비가 3 이상이다.
+    public static let checkBorder = pair(rgb(0, 0, 0, 0.45), rgb(1, 1, 1, 0.42), contrast: 1.5)
+    /// 띠 위에서 고른 장. 어두운 화면에서는 칸의 색이 띠의 색과 거의 같아 더 밝은 것을 쓴다.
+    static let chosenTab = pair(.white, rgb(0.40, 0.405, 0.425))
     public static let hover = pair(rgb(0, 0, 0, 0.055), rgb(1, 1, 1, 0.09))
     public static let pressed = pair(rgb(0, 0, 0, 0.11), rgb(1, 1, 1, 0.16))
 
-    /// 글자색 셋은 `chrome` 위에서 대비 4.5 이상이다. 꺼진 것만 예외다.
+    /// 글자색은 놓이는 바탕 위에서 대비 4.5 이상이다. 꺼진 것만 예외다.
     public static let text = pair(rgb(0.11, 0.12, 0.14), rgb(0.93, 0.935, 0.95))
     public static let secondaryText = NSColor(name: nil) { isRaised($0) ? (isDark($0) ? rgb(0.86, 0.87, 0.90) : rgb(0.20, 0.21, 0.24)) : (isDark($0) ? rgb(0.70, 0.715, 0.75) : rgb(0.36, 0.38, 0.42)) }
     /// 꺼진 글과 안내하는 글은 비치지 않는 색이다. `NSTextField`는 초점이 없을 때 글을 겹쳐 그려, 비치는 색이면 초점이 있을 때보다 진해진다.
     public static let disabledText = pair(rgb(0.715, 0.718, 0.724), rgb(0.42, 0.425, 0.44))
-    public static let placeholder = pair(rgb(0.59, 0.595, 0.605), rgb(0.545, 0.55, 0.565))
+    public static let placeholder = pair(rgb(0.44, 0.445, 0.455), rgb(0.655, 0.66, 0.675))
     public static let danger = pair(rgb(0.78, 0.16, 0.14), rgb(1.0, 0.50, 0.46))
 
     private static func rgb(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> NSColor {

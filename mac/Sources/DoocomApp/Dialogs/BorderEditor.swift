@@ -65,13 +65,11 @@ final class BorderEditor: NSStackView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
-    private func preset(_ title: String, _ on: [Side]) -> ToolButton {
-        let own = ToolButton(title, icon: nil, look: .menu) { [weak self] _ in
+    private func preset(_ title: String, _ on: [Side]) -> PushButton {
+        PushButton(title) { [weak self] in
             guard let self else { return }
             for side in self.sides where !side.isDiagonal || on.isEmpty { self.draw(side, on.contains(side) ? .object(self.pen) : "none") }
         }
-        own.takesFocus = true
-        return own
     }
 
     /// 지금 펜과 같은 선이면 지우고, 아니면 그 선으로 바꾼다.

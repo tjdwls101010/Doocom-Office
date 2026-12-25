@@ -310,17 +310,17 @@ public final class PageView: NSView, ShowsAccent {
         // 종이는 늘 희므로 밝은 화면의 색을 쓴다.
         NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
             let line = 1 / zoom
-            context.setStrokeColor(Palette.accent.withAlphaComponent(own.hasCaret ? 0.9 : 0.35).cgColor)
+            context.setStrokeColor(accents.fill.withAlphaComponent(own.hasCaret ? 0.9 : 0.35).cgColor)
             context.setLineWidth(line)
             context.setLineDash(phase: 0, lengths: [4 * line, 3 * line])
             context.stroke(own.rect.insetBy(dx: -3 * line, dy: -2 * line))
             context.setLineDash(phase: 0, lengths: [])
             guard own.hasCaret else { return }
             let name = switch own.kind { case .header: "머리말"; case .footer: "꼬리말"; case .masterPage: "바탕쪽" }
-            let text = NSAttributedString(string: name, attributes: [.font: Typeface.caption.withSize(Typeface.caption.pointSize / zoom), .foregroundColor: Palette.onAccent])
+            let text = NSAttributedString(string: name, attributes: [.font: Typeface.caption.withSize(Typeface.caption.pointSize / zoom), .foregroundColor: accents.on])
             let size = text.size()
             let box = CGRect(x: own.rect.minX - 3 * line, y: own.kind == .footer ? min(own.rect.maxY + 4 * line, session.pageSize(page).height - size.height - 4 * line) : max(own.rect.minY - size.height - 6 * line, 2 * line), width: size.width + 10 * line, height: size.height + 2 * line)
-            Palette.accent.setFill()
+            accents.fill.setFill()
             NSBezierPath(roundedRect: box, xRadius: 3 * line, yRadius: 3 * line).fill()
             text.draw(at: CGPoint(x: box.minX + 5 * line, y: box.minY + line))
         }

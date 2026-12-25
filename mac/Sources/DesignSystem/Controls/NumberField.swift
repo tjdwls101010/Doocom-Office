@@ -26,6 +26,10 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     private let usual: Double
     /// 화살표를 눌렀을 때 값 하나를 정하는 대신 지금 값에 더한다. 섞인 값이 저마다의 차이를 지킨다. 더할 수 없으면 거짓을 준다.
     public var adjust: (@MainActor (Double) -> Bool)?
+    /// 섞인 값에서 화살표가 저마다의 값을 옮기는가. 아니면 모두에 같은 값이 들어간다.
+    public var movesEach = false
+    /// 섞인 값에서 화살표가 시작할 값. 없으면 `usual`이다.
+    public var startsFrom: (@MainActor () -> Double?)?
     /// Return으로 넣거나 Esc로 그만둔 뒤에 할 일. 있으면 이 칸이 두 키를 받고, 없으면 대화상자의 단추가 받는다.
     public var onFinish: (@MainActor () -> Void)?
     /// 치다가 잠깐 쉬면 칸을 떠나지 않아도 그 수를 보낸다. 글은 친 그대로 두고, 읽을 수 없거나 넘친 수는 아직 치는 중으로 본다.
@@ -114,7 +118,10 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         let isPast = from.map { !range.contains($0 + own.steps * step) } ?? (abs(next) > 100)
         if isFirst || !isPast { own.steps = next }
         held = own
-        if let from { write(Measure.text(min(max(from + own.steps * step, range.lowerBound), range.upperBound), unit)) } else { write((own.steps > 0 ? "+" : "") + Measure.text(own.steps * step, unit)) }
+        if let from { write(Measure.text(min(max(from + own.steps * step, range.lowerBound), range.upperBound), unit)) } else {
+            // 저마다의 값에서 옮기는 칸에서만 옮길 만큼을 보인다. 나머지는 하나의 값이 들어가므로 그 값을 보인다.
+            write(movesEach ? (own.steps > 0 ? "+" : "") + Measure.text(own.steps * step, unit) : Measure.text(min(max((startsFrom?() ?? usual) + own.steps * step, range.lowerBound), range.upperBound), unit))
+        }
         perform(#selector(grow), with: nil, afterDelay: isFirst ? 0.4 : 0.07, inModes: [.common])
     }
 

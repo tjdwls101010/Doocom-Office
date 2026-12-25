@@ -38,13 +38,16 @@ public enum Activity {
     public static func watch() {
         let redraw: @Sendable (Notification) -> Void = { note in
             let window = note.object as? NSWindow
-            MainActor.assumeIsolated { (window.map { [$0] } ?? NSApplication.shared.windows).forEach { refresh($0.contentView?.superview) } }
+            MainActor.assumeIsolated { (window.map(family) ?? NSApplication.shared.windows).forEach { refresh($0.contentView?.superview) } }
         }
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification, NSColor.systemColorsDidChangeNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main, using: redraw)
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main, using: redraw)
     }
+
+    /// 함께 물러나고 돌아오는 창들. 옆에 띄운 모양 창과 시트에는 문서 창을 오간 알림이 오지 않는다.
+    static func family(_ window: NSWindow) -> [NSWindow] { [window] + (window.childWindows ?? []) + [window.attachedSheet, window.sheetParent, window.parent].compactMap { $0 } }
 
     static func refresh(_ view: NSView?) {
         guard let view else { return }

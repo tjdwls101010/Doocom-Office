@@ -61,14 +61,26 @@ final class FormView: NSView {
             for (index, field) in fields.enumerated() {
                 if index > 0 { line.setCustomSpacing(Space.huge, after: line.arrangedSubviews.last!) }
                 // 켜고 끄는 칸은 이름이 뒤에 붙으므로 앞의 자리를 비우지 않는다.
-                if !isWide, Self.labelWidth(field) > 0 { line.addArrangedSubview(Label(field.label, Typeface.body, Palette.secondaryText).fixed(width: labels[index])) }
+                if !isWide, Self.labelWidth(field) > 0 { line.addArrangedSubview(name(field).fixed(width: labels[index])) }
                 line.addArrangedSubview(index + 1 < fields.count && !Self.isChecks(fields) ? padded(views[index], to: widths[index]) : views[index])
             }
-            if !isWide { line.addArrangedSubview(spacer()) }
+            if !isWide {
+                // 끝까지 채우는 칸이 빈칸과의 사이만큼 모자라 보이지 않게 한다.
+                line.arrangedSubviews.last.map { line.setCustomSpacing(0, after: $0) }
+                line.addArrangedSubview(spacer())
+            }
             stack.addArrangedSubview(line)
             line.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         return stack
+    }
+
+    /// 칸의 이름. 칸이 꺼지면 이름도 함께 옅어진다.
+    private func name(_ field: Field) -> NSView {
+        let own = Label(field.label, Typeface.body, Palette.secondaryText)
+        let scope = model.scope(field.source ?? tab.source)
+        model.watch { [weak own] in own?.textColor = field.enabled?(scope) ?? true ? Palette.secondaryText : Palette.disabledText }
+        return own
     }
 
     private func rule() -> NSView {
@@ -99,7 +111,8 @@ final class FormView: NSView {
     /// 이름 없이 한 줄을 다 쓰는 칸
     private static func isWide(_ field: Field) -> Bool {
         switch field.kind {
-        case .note, .custom: true
+        case .note: true
+        case .custom: field.label.isEmpty
         default: isCheck(field)
         }
     }
@@ -129,7 +142,12 @@ final class FormView: NSView {
         }
         func numberField(_ unit: MeasureUnit, _ range: ClosedRange<Double>, _ step: Double, read: @escaping (JSONValue) -> Double?, write: @escaping (Double) -> JSONValue) -> NSView {
             let own = scope.numberField(field.label, unit: unit, range: range, step: step, width: field.width ?? 92, usual: field.usual) { set(write($0)) }
-            return follow(own, stops: [own.input]) { $0.show(value().flatMap(read)); $0.isEnabled = $1 }
+            return follow(own, stops: [own.input]) {
+                $0.show(value().flatMap(read))
+                $0.isEnabled = $1
+                // 문서에 아직 없는 값이면 정하지 않았을 때의 값을 옅게 보인다. 섞인 값은 빈 채로 둔다.
+                if let usual = field.usual { $0.input.placeholderString = value() == nil && !scope.properties.isMixed(path) ? Measure.text(usual, unit) : nil }
+            }
         }
         /// 고를 것들의 값은 글이 아닐 수도 있어 차례로 가리킨다.
         func index(_ values: [JSONValue]) -> String? { value().flatMap { own in values.firstIndex(of: own).map(String.init) } }
@@ -146,7 +164,7 @@ final class FormView: NSView {
                 let own = value()
                 kind.show(own == nil ? nil : own == "none" ? "none" : "new")
                 number.show(own?.number)
-                (kind.isEnabled, number.isEnabled) = (isOn, isOn && own?.number != nil)
+                (kind.isEnabled, number.isEnabled, number.isHidden) = (isOn, isOn && own?.number != nil, own?.number == nil)
             }
         case .choice(let options):
             let own = ChoiceField(field.label, options.enumerated().map { .init("\($0.offset)", $0.element.title) }, width: field.width) { Int($0).map { set(options[$0].value) } }

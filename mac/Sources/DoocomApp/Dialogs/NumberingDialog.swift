@@ -16,16 +16,16 @@ extension Dialogs {
     /// 세 탭은 서로 다른 명령이다. 확인하면 보이는 탭의 것만 한다.
     static func numbering(_ state: DocumentState) -> DialogSpec {
         DialogSpec(
-            title: "글머리표 및 문단 번호", width: 452,
+            title: "글머리표 및 문단 번호", width: 440,
             tabs: [
-                .init("글머리표", .listBullet, [.init(nil, [[.custom(bullets)]]), .init(nil, [[.text("character", "다른 글머리표", placeholder: "한 글자", width: 64), .number("level", "수준", .count, 1...10)]])]),
+                .init("글머리표", .listBullet, [.init(nil, [[.custom(bullets)]]), .init(nil, [[.text("character", "다른 글머리표", placeholder: "한 글자", width: 64), .number("level", "수준", .count, 1...10, usual: 1)]])]),
                 .init("문단 번호", .listNumber, [
                     .init(nil, [[.custom(numbers)]]),
-                    .init("번호", [[.number("start", "시작 번호", .count, 1...65535), .number("level", "수준", .count, 1...10)], [.check("restart", "앞 번호에 잇지 않고 새로 시작")]]),
+                    .init("번호", [[.number("start", "시작 번호", .count, 1...65535), .number("level", "수준", .count, 1...10, usual: 1)], [.check("restart", "앞 번호에 잇지 않고 새로 시작")]]),
                 ]),
                 .init("개요", .listOutline, [
                     .init(nil, [[.note("개요로 만든 문단은 왼쪽 사이드바의 개요에 모입니다. 번호의 모양은 구역의 개요 번호를 따릅니다.")]]),
-                    .init("수준", [[.number("level", "수준", .count, 1...10)]]),
+                    .init("수준", [[.number("level", "수준", .count, 1...10, usual: 1)]]),
                 ]),
             ],
             extras: [.init(title: "글머리표·번호 없애기") { _, owner in

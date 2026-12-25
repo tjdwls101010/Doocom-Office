@@ -201,7 +201,7 @@ final class StatusBarView: Surface, ShowsAccent {
     /// 알릴 말이 쓸 수 있는 오른쪽 끝
     private var right: CGFloat { zoomLeft - (fonts.map { $0.intrinsicContentSize.width + 8 } ?? 0) }
 
-    private var room: CGFloat { right - 28 }
+    private var room: CGFloat { right - edges.left - 14 }
 
     /// 자리가 모자라 다 보이지 못하는 알림은 도움말로도 보인다.
     private func explainCut() { toolTip = message.flatMap { width($0.text) > min(room, max(textRoom, 0)) ? $0.text : nil } }

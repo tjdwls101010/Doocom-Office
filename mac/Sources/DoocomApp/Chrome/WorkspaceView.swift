@@ -158,7 +158,8 @@ final class WorkspaceView: NSView {
         let drawn = slide.map { Panels(sidebar: panels.sidebar || $0.before.sidebar, inspector: panels.inspector || $0.before.inspector) } ?? panels
         (sidebar.isHidden, lines[1].isHidden) = (!drawn.sidebar, !drawn.sidebar)
         (inspector.isHidden, lines[2].isHidden) = (!drawn.inspector, !drawn.inspector)
-        let kept = slide.map { Panels(sidebar: panels.sidebar && $0.before.sidebar, inspector: panels.inspector && $0.before.inspector) } ?? panels
+        // 움직이는 판의 자리는 본문이 차지한다. 비워 두면 판이 오기 전까지 종이도 바탕도 없는 띠가 보인다.
+        let kept = slide.map { Panels(sidebar: panels.sidebar && !$0.moving.sidebar, inspector: panels.inspector && !$0.moving.inspector) } ?? panels
         let left = kept.sidebar ? SidebarView.width + 1 : 0
         let right = bounds.width - (kept.inspector ? InspectorView.width + 1 : 0)
         sidebar.frame = CGRect(x: 0, y: body.minY, width: SidebarView.width, height: body.height)
@@ -198,6 +199,8 @@ final class WorkspaceView: NSView {
     /// 옮기는 것은 이미 그린 그림이다. 쪽을 다시 놓지 않으므로 긴 문서에서도 끊기지 않고, 그동안에도 글을 칠 수 있다.
     private struct Slide {
         let before: Panels
+        /// 드나들고 있는 판
+        let moving: Panels
         let size: CGSize
         /// 끝났을 때 본문이 가로로 굴러 있을 곳
         let scrolled: CGPoint
@@ -213,7 +216,11 @@ final class WorkspaceView: NSView {
     static var canMove: (WorkspaceView) -> Bool = { $0.window?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// 옮겨지는 것들과 저마다 있는 곳. 옮기는 동안에 물으면 화면에 보이는 곳이다.
-    private func offset(_ view: NSView) -> CGFloat { view.layer?.presentation()?.value(forKeyPath: "transform.translation.x") as? CGFloat ?? 0 }
+    private func offset(_ view: NSView) -> CGFloat {
+        if let shown = view.layer?.presentation()?.value(forKeyPath: "transform.translation.x") as? CGFloat { return shown }
+        // 아직 한 장면도 그리지 않았으면 떠나는 곳에 있다.
+        return (view.layer?.animation(forKey: Self.key) as? CABasicAnimation)?.fromValue as? CGFloat ?? 0
+    }
 
     /// 종이의 가운데가 이 화면의 어디에 있는가
     private var paper: CGFloat {
@@ -228,17 +235,19 @@ final class WorkspaceView: NSView {
         let from = (paper: paper + (moving ? offset(page) : 0), sidebar: moving ? offset(sidebar) : before.sidebar ? 0 : -SidebarView.width - 1, inspector: moving ? offset(inspector) : before.inspector ? 0 : InspectorView.width + 1)
         // 되돌아가는 길이면 앞서 떠난 판도 함께 있어야 한다.
         let old = Panels(sidebar: before.sidebar || slide?.before.sidebar == true, inspector: before.inspector || slide?.before.inspector == true)
+        let hidden = (sidebar: -SidebarView.width - 1, inspector: InspectorView.width + 1)
+        let still = Panels(sidebar: from.sidebar == (panels.sidebar ? 0 : hidden.sidebar), inspector: from.inspector == (panels.inspector ? 0 : hidden.inspector))
         // 다 옮긴 뒤의 자리를 먼저 놓아 보고, 거기까지 갈 거리를 잰다.
         slide = nil
         place()
         let (target, scrolled) = (paper, scroll.contentView.bounds.origin)
         let id = (lastSlide &+ 1)
         lastSlide = id
-        slide = Slide(before: old, size: bounds.size, scrolled: scrolled, id: id)
+        slide = Slide(before: old, moving: Panels(sidebar: !still.sidebar, inspector: !still.inspector), size: bounds.size, scrolled: scrolled, id: id)
         place()
-        let still = paper
+        let now = paper
         let moves: [(NSView, CGFloat, CGFloat)] = [
-            (page, from.paper - still, target - still), (ruler, from.paper - still, target - still), (sidebar, from.sidebar, panels.sidebar ? 0 : -SidebarView.width - 1), (lines[1], from.sidebar, panels.sidebar ? 0 : -SidebarView.width - 1),
+            (page, from.paper - now, target - now), (ruler, from.paper - now, target - now), (sidebar, from.sidebar, panels.sidebar ? 0 : -SidebarView.width - 1), (lines[1], from.sidebar, panels.sidebar ? 0 : -SidebarView.width - 1),
             (inspector, from.inspector, panels.inspector ? 0 : InspectorView.width + 1), (lines[2], from.inspector, panels.inspector ? 0 : InspectorView.width + 1),
         ]
         // 도중에 되돌리면 온 만큼만 걸린다.
