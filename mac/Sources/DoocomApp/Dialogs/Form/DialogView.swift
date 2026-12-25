@@ -64,7 +64,9 @@ final class DialogView: Surface {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(spec.title)
+        model.onProblem = { [weak self] in self?.explain($0) }
         show(0)
+        model.watch { [weak self] in self?.linkStops() }
         setFrameSize(fittingSize)
     }
 
@@ -92,7 +94,7 @@ final class DialogView: Surface {
     var firstStop: NSView { form.stops.first ?? confirm }
 
     /// 실패의 이유를 단추 위에 보인다. 대화상자는 닫지 않는다.
-    func explain(_ text: String?) {
+    private func explain(_ text: String?) {
         problem.stringValue = text ?? ""
         problem.isHidden = text == nil
         window?.setContentSize(fittingSize)

@@ -24,6 +24,7 @@ extension Dialogs {
             }],
             steps: { model in
                 let command: EngineName = [.listBullet, .listNumber, .listOutline][model.tab]
+                if command == .listBullet, let sign = model.scope(.engine(command))["character"]?.string, sign.count != 1 { throw DialogProblem("글머리표는 한 글자로 넣어 주세요") }
                 return [(command, model.arguments(.engine(command)) ?? [:])]
             }
         )

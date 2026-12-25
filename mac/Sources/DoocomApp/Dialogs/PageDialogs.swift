@@ -254,7 +254,7 @@ extension Dialogs {
 
     /// 구분선의 길이는 단에 대한 비율이거나 정한 길이다.
     private static func lineLength(_ scope: FormScope) -> NSView {
-        let length = NumberField("구분선 길이", unit: .millimeter, range: 0...500, step: 5, width: 84) { scope.set("set.line_length", ["length": .millimeters($0)]) }
+        let length = scope.numberField("구분선 길이", unit: .millimeter, range: 0...500, step: 5, width: 84) { scope.set("set.line_length", ["length": .millimeters($0)]) }
         let kind = ChoiceField("구분선 길이", [.init("third_of_column", "단의 1/3"), .init("column", "단 전체"), .init("length", "정한 길이")]) {
             scope.set("set.line_length", $0 == "length" ? ["length": "50mm"] : .string($0))
         }

@@ -8,6 +8,15 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     public let step: Double
     /// 글자 단위로 친 길이를 바꿀 때 쓸 글자의 크기
     public var em: Double = 10
+    /// 읽을 수 없거나 범위를 넘은 것을 쳤을 때
+    public enum Refusal {
+        /// 까닭을 보일 곳이 없다. 넘친 수는 가까운 끝으로 맞추고, 읽을 수 없으면 앞의 값으로 되돌린다.
+        case clamps
+        /// 앞의 값으로 되돌리고 까닭을 말한다. 칸의 이름 뒤에 붙여 읽는 말이고, 고쳐 넣으면 `nil`을 준다.
+        case tells(@MainActor (String?) -> Void)
+    }
+    private let refusal: Refusal
+    private var wasRefused = false
     private let presets: [Double]
     /// 칸 안 왼쪽에 적는 이름
     private let label: String?
@@ -18,12 +27,12 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     /// 칸이 스스로 적은 글. 사용자가 고쳤는지는 이것과 견주어 안다.
     private var shown = ""
 
-    /// `presets`가 있으면 화살표 대신 고를 값을 펼친다.
+    /// `presets`가 있으면 화살표 대신 고를 값을 펼친다. `refusal`은 빠뜨리면 말없이 고치는 칸이 되므로 늘 적는다.
     public init(
-        _ name: String, unit: MeasureUnit, range: ClosedRange<Double>, step: Double = 1, presets: [Double] = [], label: String? = nil, width: CGFloat = 76,
+        _ name: String, unit: MeasureUnit, range: ClosedRange<Double>, step: Double = 1, presets: [Double] = [], label: String? = nil, width: CGFloat = 76, refusal: Refusal,
         change: @escaping @MainActor (Double) -> Void
     ) {
-        (self.unit, self.range, self.step, self.presets, self.label, self.change) = (unit, range, step, presets, label, change)
+        (self.unit, self.range, self.step, self.presets, self.label, self.refusal, self.change) = (unit, range, step, presets, label, refusal, change)
         super.init(frame: .zero)
         fixWidth(width)
         field.delegate = self
@@ -105,12 +114,32 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     /// 읽을 수 없는 글이면 알리고 앞의 값으로 되돌린다.
     private func commit() {
         // 보이는 글은 값을 반올림한 것이라, 손대지 않은 칸을 다시 읽으면 값이 조금 바뀐다.
-        guard field.stringValue != shown else { return }
+        guard field.stringValue != shown else { return accept() }
         guard let typed = Measure.parse(field.stringValue, in: unit, em: em) else {
-            if !field.stringValue.isEmpty { NSSound.beep() }
-            return write(value.map { Measure.text($0, unit) } ?? "")
+            let isEmpty = field.stringValue.isEmpty
+            write(value.map { Measure.text($0, unit) } ?? "")
+            return isEmpty ? accept() : refuse("에는 수를 넣어 주세요(예: \(Measure.text(value ?? min(max(0, range.lowerBound), range.upperBound), unit)))")
         }
+        if case .tells = refusal, !range.contains(typed) {
+            write(value.map { Measure.text($0, unit) } ?? "")
+            return refuse("에는 \(Measure.text(range.lowerBound, unit))부터 \(Measure.text(range.upperBound, unit))까지 넣을 수 있습니다")
+        }
+        accept()
         set(typed)
+    }
+
+    private func refuse(_ reason: String) {
+        NSSound.beep()
+        guard case .tells(let tell) = refusal else { return }
+        wasRefused = true
+        tell(reason)
+    }
+
+    /// 이 칸이 말한 까닭만 거둔다. 다른 칸을 Tab으로 지나가는 것만으로는 지워지지 않는다.
+    private func accept() {
+        guard wasRefused, case .tells(let tell) = refusal else { return }
+        wasRefused = false
+        tell(nil)
     }
 
     public func controlTextDidEndEditing(_ notification: Notification) { commit() }

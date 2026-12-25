@@ -1,5 +1,6 @@
 import DesignSystem
 import DoocomKit
+import Foundation
 
 /// 누름틀, 책갈피, 하이퍼링크. 넣는 것과 고치는 것이 같은 칸을 쓰고, 고칠 때의 값은 `field.format`의 `set` 안에 있다.
 extension Dialogs {
@@ -27,7 +28,7 @@ extension Dialogs {
             ])],
             confirm: "넣기",
             steps: { model in
-                var params: [String: JSONValue] = ["name": model.scope(.engine(.fieldBookmark))["name"] ?? ""]
+                var params: [String: JSONValue] = ["name": .string(try bookmarkName(model.scope(.engine(.fieldBookmark)).string("name")))]
                 if wraps { (params["at"], params["to"]) = (.string(state.place.from), .string(state.place.to)) }
                 return [(.fieldBookmark, params)]
             }
@@ -35,8 +36,17 @@ extension Dialogs {
     }
     static let editBookmark = DialogSpec(
         title: "책갈피 이름 바꾸기", width: 380,
-        tabs: [.init("", .fieldFormat, [.init(nil, [[.text("set.name", "이름")]]), .init(nil, [[.note("이 책갈피로 가던 하이퍼링크는 따라 바뀌지 않습니다.")]])])]
+        tabs: [.init("", .fieldFormat, [.init(nil, [[.text("set.name", "이름")]]), .init(nil, [[.note("이 책갈피로 가던 하이퍼링크는 따라 바뀌지 않습니다.")]])])],
+        steps: { model in
+            _ = try bookmarkName(model.scope(.engine(.fieldFormat)).string("set.name"))
+            return model.steps
+        }
     )
+
+    private static func bookmarkName(_ text: String) throws -> String {
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { throw DialogProblem("책갈피의 이름을 넣어 주세요") }
+        return text
+    }
 
     static func hyperlink(_ state: DocumentState, bookmarks: [String]) -> DialogSpec {
         // 고른 글이 있으면 그 글에 건다.
@@ -47,7 +57,7 @@ extension Dialogs {
             confirm: "연결",
             steps: { model in
                 let own = model.scope(.engine(.fieldHyperlink))
-                var params = linkParams(own, "")
+                var params = try linkParams(own, "", bookmarks)
                 if !own.string("text").isEmpty { params["text"] = own["text"] }
                 return [(.fieldHyperlink, params)]
             },
@@ -65,7 +75,7 @@ extension Dialogs {
                 var steps: [EngineCall.Step] = []
                 // 갈래가 바뀌면 주소의 뜻도 바뀌어 엔진은 둘을 함께 받는다.
                 if var params = model.arguments(.engine(.fieldFormat)) {
-                    params["set"] = .object(linkParams(model.scope(.engine(.fieldFormat)), "set."))
+                    params["set"] = .object(try linkParams(model.scope(.engine(.fieldFormat)), "set.", bookmarks))
                     steps.append((.fieldFormat, params))
                 }
                 if let params = model.arguments(.engine(.fieldFill)) { steps.append((.fieldFill, params)) }
@@ -83,8 +93,11 @@ extension Dialogs {
         ]
     }
 
-    private static func linkParams(_ scope: FormScope, _ prefix: String) -> [String: JSONValue] {
+    private static func linkParams(_ scope: FormScope, _ prefix: String, _ bookmarks: [String]) throws -> [String: JSONValue] {
         let kind = scope.string(prefix + "kind")
+        if scope.string(prefix + "target").trimmingCharacters(in: .whitespaces).isEmpty {
+            throw DialogProblem(kind != "bookmark" ? "연결할 주소를 넣어 주세요" : bookmarks.isEmpty ? "연결할 책갈피가 없습니다. 먼저 입력 메뉴에서 책갈피를 넣어 주세요" : "연결할 책갈피를 골라 주세요")
+        }
         return ["kind": .string(kind), "target": .string(LinkTarget.completed(scope.string(prefix + "target"), kind: kind))]
     }
 }
