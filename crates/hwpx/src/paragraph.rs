@@ -262,6 +262,13 @@ impl Building<'_, '_> {
         }
         // 칸과 글상자를 앞에, 캡션을 맨 뒤에 둔다. 캡션이 있고 없음에 칸의 순번이 밀리지 않는다.
         found.sort_by_key(|(body, role, _)| (*role == ListRole::Caption, body.start));
+        // 차트의 두 갈래에는 같은 캡션이 되풀이된다. 지금의 한글이 고르는 첫 갈래의 것만 문서의 글이다.
+        // 성진: 캡션의 글만 고치면 옛 한글이 고르는 둘째 갈래에는 옛 글이 남는다. 옛 한글에서 연 문서의 캡션이 문제가 되면 두 갈래를 함께 고친다.
+        if element.name == "switch"
+            && let Some(first) = found.iter().position(|(_, role, _)| *role == ListRole::Caption)
+        {
+            found.truncate(first + 1);
+        }
         let read = |(body, role, own): (Range<usize>, ListRole, Vec<&Element>), reading: &mut Reading| {
             let paragraphs = read_list(&own, reading);
             ListSource {

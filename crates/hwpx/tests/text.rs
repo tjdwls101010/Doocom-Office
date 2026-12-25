@@ -1943,6 +1943,24 @@ fn ole_개체와_차트를_읽는다() {
     assert_eq!((alone.resource, alone.chart), (None, Some(ResourceId(3))));
 }
 
+/// 캡션이 달린 차트 셋(`7406_OLE__CHART` 하나와 `1790387_prep_final_report` 둘)은 모두 두 갈래에 같은 캡션이 있다.
+#[test]
+fn 차트의_두_갈래에_되풀이된_캡션은_하나로_읽는다() {
+    let caption = |text: &str| {
+        format!(
+            r#"<hp:caption side="BOTTOM"><hp:subList><hp:p id="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p></hp:subList></hp:caption>"#
+        )
+    };
+    let opened = with_resources(&format!(
+        r#"<hp:switch><hp:case><hp:chart chartIDRef="Chart/chart1.xml"><hp:sz width="100" height="200"/>{}</hp:chart></hp:case><hp:default><hp:ole binaryItemIDRef="ole1"><hp:sz width="100" height="200"/>{}</hp:ole></hp:default></hp:switch>"#,
+        caption("그림 1"),
+        caption("그림 1")
+    ));
+    let lists = &control_of(&opened).lists;
+    let texts: Vec<_> = lists.iter().map(|list| list.paragraphs[0].plain_text()).collect();
+    assert_eq!(texts, ["그림 1"]);
+}
+
 #[test]
 fn 묶음_안의_글상자가_글의_목록을_가리킨다() {
     let paragraph = |text: &str| format!(r#"<hp:p id="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#);
