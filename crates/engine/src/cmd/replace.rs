@@ -24,9 +24,9 @@ pub struct Replace {
     replace: Option<String>,
     /// 바꾼 글에 입힐 글자 모양
     set: Option<CharFormat>,
-    /// 바꿀 곳의 처음. 적지 않으면 문서 전체다.
+    /// 바꿀 곳의 처음. `to`와 함께 적는다. 둘 다 적지 않으면 문서 전체다.
     from: Option<Address>,
-    /// 바꿀 곳의 끝
+    /// 바꿀 곳의 끝. `from`과 함께 적는다. 글자 자리를 적지 않으면 문단 끝이다.
     to: Option<Address>,
 }
 

@@ -455,6 +455,7 @@ dependencies = [
  "clap",
  "doocom-engine",
  "doocom-fonts",
+ "regex",
  "schemars",
  "serde",
  "serde_json",

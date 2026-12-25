@@ -1,9 +1,9 @@
 //! 문단, 표의 칸, 개체를 주소와 함께 적는다.
 
-use super::{View, addressable_text, cut, laid_out::Whereabouts, length, scope::Found};
+use super::{View, addressable_text, cut, laid_out::Whereabouts, length, scope::Found, word};
 use crate::{
     address::{Address, ObjectAddress},
-    queries::{Heading, kind_of},
+    queries::Heading,
     registry::CommandError,
 };
 use doocom_model::{
@@ -165,7 +165,7 @@ impl Looking<'_> {
             };
             let mut out = json!({
                 "object": address,
-                "kind": kind_of(control),
+                "kind": word(control),
                 "page": self.places.of_object(&at).first(),
                 "width": size(frame.map(|own| own.width)),
                 "height": size(frame.map(|own| own.height)),

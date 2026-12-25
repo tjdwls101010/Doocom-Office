@@ -30,9 +30,11 @@ use std::sync::Arc;
 pub struct Paste {
     /// 붙일 자리. 글자 자리를 적지 않으면 문단 처음이다.
     from: Address,
-    /// 바꿔 넣을 범위의 끝. 적지 않으면 아무것도 지우지 않는다. 셀 블록을 붙일 때는 보지 않는다.
+    /// 바꿔 넣을 범위의 끝. 적지 않으면 아무것도 지우지 않는다.
+    // 셀 블록을 붙일 때는 보지 않는다.
     to: Option<Address>,
     /// 이 앱에서 복사한 조각의 이름표. 앱이 떠 있는 동안에만 통한다. 이름표가 낡았으면 아래에 적은 것을 붙인다.
+    #[schemars(extend("x-app-only" = true))]
     native: Option<String>,
     /// 문단, 제목, 목록, 표, 굵게·기울임 같은 글자 모양, base64로 든 그림을 읽는다. 모양은 `style` 속성으로 적는다.
     html: Option<String>,
@@ -48,7 +50,7 @@ pub struct Paste {
 impl Command for Paste {
     const ID: &'static str = "text.paste";
     const TITLE: &'static str = "붙이기";
-    const DESCRIPTION: &'static str = "복사한 것이나 HTML을 문단과 표로 넣는다. 여럿을 적으면 `native`, `html`, `image`, `text`의 차례로 처음 쓸 수 있는 것을 붙인다. HTML의 제목은 개요 스타일이 되고, CSS 클래스와 링크의 주소는 옮기지 않는다.";
+    const DESCRIPTION: &'static str = "HTML, 그림, 글을 문단과 표로 넣는다. `html`, `image`, `text` 가운데 하나를 적고, 여럿을 적으면 이 차례로 처음 것을 붙인다. HTML의 제목은 개요 스타일이 되고, CSS 클래스와 링크의 주소는 옮기지 않는다.";
     const EXAMPLE: &'static str =
         r#"{"from": "s1/p2@2", "html": "<h2>현황</h2><ul><li>하나</li><li><b>둘</b></li></ul>"}"#;
 
@@ -57,7 +59,7 @@ impl Command for Paste {
         if clip.is_none() && self.html.is_none() && self.image.is_none() && self.text.is_none() {
             return Err(CommandError::BadParams(match self.native {
                 Some(_) => "`native`의 이름표가 낡았다. 앱을 다시 켰거나 그 뒤에 다른 것을 복사했다. `html`이나 `text`를 함께 적는다",
-                None => "붙일 것이 없다. `native`, `html`, `image`, `text` 가운데 하나는 적는다",
+                None => "붙일 것이 없다. `html`, `image`, `text` 가운데 하나는 적는다",
             }
             .into()));
         }

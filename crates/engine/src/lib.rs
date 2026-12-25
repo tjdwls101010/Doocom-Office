@@ -21,6 +21,7 @@ mod new_document;
 mod picked;
 mod queries;
 mod registry;
+mod report;
 mod save_guard;
 mod script;
 mod search;
@@ -41,6 +42,7 @@ pub use queries::{
     Around, Copied, Geometry, Heading, ObjectPlace, PickedObject, Properties, Statistics, StyleEntry, TableLines,
 };
 pub use registry::{CommandError, CommandInfo, Outcome, commands};
+pub use report::{Affected, LocatedReport};
 pub use save_guard::SaveError;
 pub use script::{Operation, Script, ScriptError, ScriptOutcome};
 pub use search::{Found, Query};

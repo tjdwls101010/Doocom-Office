@@ -5,10 +5,13 @@ mod contents;
 mod laid_out;
 mod scope;
 
-use crate::{address::Address, files::FileFormat, format::value::Length, registry::CommandError, session::Session};
+use crate::{
+    address::Address, files::FileFormat, format::value::Length, queries::kind_of, registry::CommandError,
+    session::Session,
+};
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
-    paragraph::{ControlKind, Inline, LINE_BREAK, Paragraph},
+    paragraph::{Control, ControlKind, Inline, LINE_BREAK, Paragraph},
     position::ParagraphPath,
     protection::Protection,
 };
@@ -65,13 +68,20 @@ impl Part {
             Part::Text => "문단마다의 주소와 글. 표 칸, 글상자, 각주, 머리말 안의 문단까지",
             Part::Outline => "개요 문단(제목)의 주소, 수준, 번호, 글",
             Part::Tables => {
-                "표마다의 주소, 행과 열의 수, 칸마다의 주소와 글. 빈칸도 나온다. 합친 칸에는 덮는 행이나 열의 수(rows, columns)가 있다"
+                "표마다의 주소, 행과 열의 수, 칸마다의 주소와 글. 빈칸도 나온다. 합친 칸에는 덮는 행이나 열의 수(rows, columns)가 있다. at은 칸의 첫 문단이고, 문단이 여럿인 칸에는 그 수(paragraphs)가 있으며 text는 모든 문단을 이은 것이다. paragraphs가 3인 칸을 통째로 바꾸려면 text.delete의 from에 …/p1, to에 …/p3을 적어 지우고 …/p1에 text.insert로 넣는다"
             }
             Part::Styles => "스타일의 이름, 쓰인 문단의 수, 글자 크기. 글자 스타일은 쓰인 곳을 세지 못해 null이다",
             Part::Objects => "그림, 도형, 글상자, 수식, 차트의 주소, 종류, 크기. 차트와 OLE 개체의 kind는 embedded다",
             Part::Layout => "쪽마다 놓인 본문 문단과, 종이나 칸을 넘친 곳(overflow)",
             Part::Check => "파일의 구조가 규칙에 어긋난 곳(findings)과, 이 컴퓨터에 없어 다른 것으로 그리는 글꼴",
         }
+    }
+
+    /// `--at`, `--pages`, `--query`마다 그것을 쓸 수 있는 부분. 도움말과 오류가 함께 쓴다.
+    pub fn taking(option: &str) -> Vec<&'static str> {
+        let index = NARROWING.iter().position(|own| *own == option);
+        let takes = |part: &Part| index.is_some_and(|index| part.takes()[index]);
+        Part::ALL.into_iter().filter(takes).map(Part::name).collect()
     }
 
     /// 범위를 좁히는 것 가운데 이 부분에 쓸 수 있는 것: `at`, `pages`, `query`
@@ -84,6 +94,9 @@ impl Part {
         }
     }
 }
+
+/// 범위를 좁히는 옵션. `Part::takes`의 차례다.
+const NARROWING: [&str; 3] = ["--at", "--pages", "--query"];
 
 /// 한 부분에서 볼 범위
 #[derive(Clone, Debug, Default)]
@@ -112,17 +125,12 @@ impl View {
     /// 이 부분에 쓸 수 없는 것을 말없이 무시하지 않는다.
     pub fn fits(&self, part: Part) -> Result<(), CommandError> {
         let given = [self.at.is_some(), !self.pages.is_empty(), self.query.is_some()];
-        for (index, option) in ["--at", "--pages", "--query"].into_iter().enumerate() {
+        for (index, option) in NARROWING.into_iter().enumerate() {
             if given[index] && !part.takes()[index] {
-                let usable: Vec<&str> = Part::ALL
-                    .into_iter()
-                    .filter(|part| part.takes()[index])
-                    .map(Part::name)
-                    .collect();
                 return Err(CommandError::BadParams(format!(
                     "--part {}에는 {option}을 쓰지 못한다. {option}을 쓸 수 있는 것: {}",
                     part.name(),
-                    usable.join(", ")
+                    Part::taking(option).join(", ")
                 )));
             }
         }
@@ -167,10 +175,10 @@ pub struct Summary {
     /// 본문의 문단 수
     pub paragraphs: usize,
     /// 표 칸·글상자·각주처럼 본문의 문단에 놓인 것 안에 든 문단의 수
-    pub inside: usize,
+    pub paragraphs_inside: usize,
     /// 안에 든 것까지 모든 글자 수(빈칸 포함)
     pub characters: usize,
-    /// 개체의 종류와 수. 표 칸 안의 것까지 센다.
+    /// 개체의 종류와 수. 표 칸 안의 것까지 센다. 종류는 `--part objects`의 `kind`와 같은 말이고, 거기 나오지 않는 표, 각주, 필드 따위도 든다.
     pub objects: BTreeMap<&'static str, usize>,
     /// 문단이 쓰는 스타일. 많이 쓴 것부터다.
     pub styles: Vec<StyleUse>,
@@ -214,9 +222,9 @@ impl Session {
             characters += paragraph.plain_text().chars().count();
             for inline in paragraph.inlines() {
                 if let Inline::Control(control) = inline
-                    && let Some(name) = object_name(control.kind)
+                    && is_counted(control.kind)
                 {
-                    *objects.entry(name).or_default() += 1;
+                    *objects.entry(word(control)).or_default() += 1;
                 }
             }
         }
@@ -234,7 +242,7 @@ impl Session {
             pages,
             sections: self.document().sections.len(),
             paragraphs: self.document().paragraphs().count(),
-            inside: self
+            paragraphs_inside: self
                 .document()
                 .every_paragraph()
                 .filter(|(path, _)| !path.is_body())
@@ -380,16 +388,32 @@ fn addressable_text(paragraph: &Paragraph) -> String {
         .collect()
 }
 
-fn object_name(kind: ControlKind) -> Option<&'static str> {
-    Some(match kind {
-        ControlKind::Table => "표",
-        ControlKind::Shape => "그림·도형",
-        ControlKind::Equation => "수식",
-        ControlKind::HeaderFooter => "머리말·꼬리말",
-        ControlKind::Note => "각주·미주",
-        ControlKind::FieldBegin => "필드",
-        ControlKind::Form => "양식 개체",
-        ControlKind::Bookmark => "책갈피",
-        _ => return None,
-    })
+/// 컨트롤의 종류를 부르는 말. `--part objects`의 `kind`, 요약의 `objects`, 저장 보고가 함께 쓴다.
+pub(crate) fn word(own: &Control) -> &'static str {
+    match own.kind {
+        ControlKind::Form => "form",
+        ControlKind::FieldBegin => "field",
+        ControlKind::FieldEnd => "field_end",
+        ControlKind::Bookmark => "bookmark",
+        ControlKind::Mark => "mark",
+        ControlKind::PageNumber => "page_number",
+        ControlKind::Number => "number",
+        ControlKind::SectionStart => "section",
+        ControlKind::Columns => "columns",
+        ControlKind::Other => "other",
+        ControlKind::Table
+        | ControlKind::Shape
+        | ControlKind::Equation
+        | ControlKind::HeaderFooter
+        | ControlKind::Note => kind_of(own),
+    }
+}
+
+/// 요약에서 세는 것인가. 짝의 끝이나 조판 부호는 사람이 하나로 세는 것이 아니다.
+fn is_counted(kind: ControlKind) -> bool {
+    use ControlKind::*;
+    matches!(
+        kind,
+        Table | Shape | Equation | HeaderFooter | Note | FieldBegin | Form | Bookmark
+    )
 }

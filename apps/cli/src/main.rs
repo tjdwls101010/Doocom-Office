@@ -2,10 +2,11 @@
 
 mod help;
 mod output;
+mod schema;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use doocom_engine::{
-    CommandError, FileFormat, Part, Password, SaveError, Scope, Script, ScriptError, Session, Summary, View, commands,
+    CommandError, FileFormat, Part, Password, Scope, Script, ScriptError, Session, Summary, View, commands,
 };
 use doocom_fonts::Fonts;
 use output::Failure;
@@ -36,8 +37,11 @@ enum Command {
         /// 명령의 이름. 예: table.create
         name: Option<String>,
         /// 이름과 설명에 이 말이 든 명령만
-        #[arg(long)]
+        #[arg(long, value_name = "말")]
         search: Option<String>,
+        /// 이 명령의 스키마에서 줄여 적은 묶음 하나를 모두 펼친다. 예: doocom commands char.format --expand CharFormat
+        #[arg(long, value_name = "묶음", requires = "name")]
+        expand: Option<String>,
     },
     /// 스크립트의 명령들을 한 묶음으로 실행한다. 하나라도 실패하면 아무것도 저장하지 않는다.
     #[command(after_help = help::run())]
@@ -91,7 +95,7 @@ enum Command {
         output: PathBuf,
         #[command(flatten)]
         secret: Secret,
-        /// OUT이 이미 있어도 덮어쓴다.
+        /// OUTPUT이 이미 있어도 덮어쓴다.
         #[arg(long)]
         overwrite: bool,
         /// 옮기지 못하는 것이 있어도 만든다. 무엇인지는 이 옵션 없이 실행하면 알려 준다.
@@ -140,14 +144,11 @@ struct Inspect {
     /// 볼 부분. 아래의 범위만 주면 text다.
     #[arg(long, value_parser = part)]
     part: Option<Part>,
-    /// 이 주소와 거기 든 것만. s1(구역), s1/p12(문단), s1/p12/t1(표나 개체), s1/p12/t1/r2c3(칸)
-    #[arg(long, value_name = "주소")]
+    #[arg(long, value_name = "주소", help = help::narrowing("--at", "이 주소와 거기 든 것만. s1(구역), s1/p12(문단), s1/p12/t1(표나 개체), s1/p12/t1/r2c3(칸)"))]
     at: Option<Scope>,
-    /// 이 쪽에 보이는 것만. 예: 1-3,7
-    #[arg(long)]
+    #[arg(long, value_name = "쪽", help = help::narrowing("--pages", "이 쪽에 보이는 것만. 예: 1-3,7"))]
     pages: Option<PageRanges>,
-    /// 이 말이 든 문단, 칸, 스타일만. 대소문자를 가린다.
-    #[arg(long, value_name = "말")]
+    #[arg(long, value_name = "말", help = help::narrowing("--query", "이 말이 든 문단, 제목, 칸, 스타일만. 대소문자를 가린다"))]
     query: Option<String>,
     /// 앞 결과의 next. 거기서부터 이어 읽는다.
     #[arg(long, value_name = "토큰")]
@@ -223,7 +224,7 @@ fn main() -> ExitCode {
     };
     output::finish(match cli.command {
         Command::Inspect(args) => inspect(args),
-        Command::Commands { name, search } => list_commands(name, search),
+        Command::Commands { name, search, expand } => list_commands(name, search, expand),
         Command::Run {
             file,
             new,
@@ -326,12 +327,13 @@ fn what_next(session: &mut Session, file: &std::path::Path, summary: &Summary) -
     ));
     out.push(format!("doocom inspect {file} --query 말  (그 말이 든 문단을 찾는다)"));
     let kinds = &summary.objects;
-    if kinds.contains_key("표") {
+    if kinds.contains_key("table") {
         out.push(format!(
             "doocom inspect {file} --part tables  (표마다 칸의 주소와 글. 빈칸도 나온다)"
         ));
     }
-    if kinds.contains_key("그림·도형") || kinds.contains_key("수식") {
+    let elsewhere = ["table", "note", "header_footer", "field", "form", "bookmark"];
+    if kinds.keys().any(|kind| !elsewhere.contains(kind)) {
         out.push(format!(
             "doocom inspect {file} --part objects  (그림, 도형, 수식의 주소와 크기)"
         ));
@@ -339,19 +341,28 @@ fn what_next(session: &mut Session, file: &std::path::Path, summary: &Summary) -
     out
 }
 
-fn list_commands(name: Option<String>, search: Option<String>) -> Result<Value, Failure> {
+fn list_commands(name: Option<String>, search: Option<String>, expand: Option<String>) -> Result<Value, Failure> {
     if let Some(name) = name {
         let known: Vec<&str> = commands().iter().map(|c| c.id).collect();
         let command = commands()
             .iter()
             .find(|c| c.id == name)
             .ok_or_else(|| Failure::usage(format!("`{name}`라는 명령은 없다. 있는 명령: {}", known.join(", "))))?;
+        if let Some(wanted) = expand {
+            return schema::expanded(command.id, command.schema(), &wanted).map_err(|known| {
+                let known = match known.is_empty() {
+                    true => "이 명령의 스키마에는 줄여 적은 것이 없다".to_owned(),
+                    false => format!("펼칠 수 있는 것: {}", known.join(", ")),
+                };
+                Failure::usage(format!("`{name}`의 스키마에 `{wanted}`라는 묶음은 없다. {known}"))
+            });
+        }
         let example: Value = serde_json::from_str(command.example).unwrap_or_default();
         return Ok(json!({
             "id": command.id,
             "title": command.title,
             "description": command.description,
-            "params": command.schema(),
+            "params": schema::params(command.id, command.schema()),
             "example": { "do": command.id, "with": example }
         }));
     }
@@ -405,6 +416,7 @@ fn run(
         Some(file) => open(file, secret)?,
         None => Session::new(format.unwrap_or(FileFormat::Hwpx), fonts()?),
     };
+    let before = session.document().clone();
     let outcome = session.run_script(script).map_err(|error| {
         let schema = match &error {
             ScriptError::Command {
@@ -414,14 +426,18 @@ fn run(
             } => format!(". 인자의 뜻은 `doocom commands {command}`에 있다"),
             _ => String::new(),
         };
-        Failure::run(format!("{error}{schema}"))
+        match error {
+            // 파일이 바뀐 것을 저장하기 전에 알았을 뿐, 저장하다 안 것과 같은 거절이다.
+            ScriptError::StaleRevision { .. } => Failure::refused(error.to_string()),
+            _ => Failure::run(format!("{error}{schema}")),
+        }
     })?;
     let (report, saved) = match &target {
         Target { dry_run: true, .. } => (session.to_bytes().map(|(_, report)| report), Value::Null),
         Target { out: Some(out), .. } => (session.save_as(&whole_path(out)?, overwrite, allow_loss), json!(out)),
         _ => (session.save(allow_loss), json!(file)),
     };
-    let report = report.map_err(|error| Failure::save(&error))?;
+    let report = report.map_err(|error| Failure::save(&session, &error))?;
     let mut result = json!({ "saved": saved });
     if !target.dry_run {
         result["rev"] = json!(session.revision());
@@ -429,9 +445,10 @@ fn run(
     if let (Some(result), Value::Object(outcome)) = (result.as_object_mut(), output::value(outcome)?) {
         result.extend(outcome);
     }
+    let report = session.located_report(&report, &before);
     result["save"] = json!({
         "preserved": report.preserved,
-        "rewritten": output::first(&report.rewritten, 20),
+        "rewritten": output::first(report.rewritten, 20),
         "removed": report.removed,
         "lost": report.lost
     });
@@ -486,7 +503,7 @@ fn render(
     let name = file.file_stem().unwrap_or_default().to_string_lossy();
     let pages = pages.map_or(vec![], |PageRanges(pages)| pages);
     let made = session.render_pages(&pages, f64::from(dpi), &whole_path(out)?, &name, overwrite);
-    let made = made.map_err(|error| Failure::export(&error))?;
+    let made = made.map_err(|error| Failure::export(&session, &error))?;
     let made: Vec<Value> = made
         .iter()
         .map(|own| json!({ "page": own.page, "file": out.join(own.file.file_name().unwrap_or_default()) }))
@@ -514,13 +531,13 @@ fn convert(
         ));
     }
     let mut session = open(input, secret)?;
-    let refused = |error: SaveError| Failure::save(&error);
     let place = &whole_path(out)?;
     let mut result = json!({ "saved": out });
     match &extension[..] {
         "hwp" | "hwpx" => {
-            let report = session.save_as(place, overwrite, allow_loss).map_err(refused)?;
-            result["lost"] = json!(report.lost);
+            let report = session.save_as(place, overwrite, allow_loss);
+            let report = report.map_err(|error| Failure::save(&session, &error))?;
+            result["lost"] = json!(session.located(&report.lost));
             result["rev"] = json!(session.revision());
         }
         "pdf" => {
@@ -529,7 +546,8 @@ fn convert(
         }
         text => {
             let left_out = session.export_text(place, text == "md", overwrite, allow_loss);
-            result["lost"] = json!(left_out.map_err(refused)?);
+            let left_out = left_out.map_err(|error| Failure::save(&session, &error))?;
+            result["lost"] = json!(session.located(&left_out));
         }
     }
     if session.document().protection.password().is_some() && !extension.starts_with("hwp") {
@@ -550,7 +568,7 @@ fn is_same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 #[cfg(target_os = "macos")]
 fn export_pdf(session: &mut Session, out: &std::path::Path, overwrite: bool) -> Result<(), Failure> {
     let made = session.export_pdf(out, overwrite);
-    made.map_err(|error| Failure::export(&error))
+    made.map_err(|error| Failure::export(session, &error))
 }
 
 #[cfg(not(target_os = "macos"))]

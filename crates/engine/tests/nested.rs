@@ -113,7 +113,7 @@ fn 안쪽_글까지_주소와_함께_차례로_보여_준다() {
     assert_eq!(found.paragraphs[0].at, address("s1/p3/n1/p1"));
     let summary = session.summary();
     assert_eq!((summary.paragraphs, summary.characters), (3, 16));
-    assert_eq!(summary.objects.get("그림·도형"), Some(&1));
+    assert_eq!(summary.objects.get("text_box"), Some(&1));
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn 차트는_그림으로_세고_갈래마다의_캡션을_따로_부른다() {
         caption("옛")
     );
     let mut session = Session::from_bytes(&hwpx(&[(&chart, &[(0, 0)])]), fonts()).unwrap();
-    assert_eq!(session.summary().objects.get("그림·도형"), Some(&1));
+    assert_eq!(session.summary().objects.get("embedded"), Some(&1));
     for (at, changed) in [
         ("s1/p1/o1/caption/p1", ["", "새!", "옛"]),
         ("s1/p1/o1/b2/p1", ["", "새!", "옛!"]),
