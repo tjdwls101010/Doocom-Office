@@ -27,6 +27,7 @@ use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     columns::Columns,
     document::Document,
+    frame::TextWrap,
     number::{Hidden, PageNumber},
     object::{Object, ShapeKind},
     paragraph::{Control, ControlKind, Setting},
@@ -105,6 +106,16 @@ pub struct StyleEntry {
 pub struct Geometry {
     pub tables: Vec<TableLines>,
     pub objects: Vec<ObjectPlace>,
+    /// 표 안과 표에 가까운 줄마다 글이 덮는 네모. 누른 곳이 글인지 표의 선인지 가르는 데 쓴다.
+    pub text: Vec<TextPlace>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct TextPlace {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -120,6 +131,8 @@ pub struct TableLines {
 pub struct ObjectPlace {
     pub object: ObjectAddress,
     pub kind: &'static str,
+    /// 글 뒤에 깔렸다. 그 위의 글과 표가 먼저 눌린다.
+    pub behind: bool,
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -989,11 +1002,11 @@ impl Session {
         let document = self.document();
         let mut out = Geometry::default();
         let Some(page) = pages.iter().nth(page) else { return out };
+        let points = |length: HwpUnit| f64::from(length.0) / 100.0;
         for own in page.objects() {
             let Some(address) = ObjectAddress::of(document, &own.owner) else {
                 continue;
             };
-            let points = |length: HwpUnit| f64::from(length.0) / 100.0;
             if let Some(table) = own.control.table.as_deref() {
                 let (mut columns, mut rows) = (BTreeMap::new(), BTreeMap::new());
                 for (cell, area) in &own.cells {
@@ -1018,11 +1031,27 @@ impl Session {
             out.objects.push(ObjectPlace {
                 object: address,
                 kind: kind_of(&own.control),
+                behind: own
+                    .control
+                    .frame
+                    .as_deref()
+                    .is_some_and(|own| !own.as_character && own.wrap == TextWrap::BehindText),
                 x: points(own.area.left),
                 y: points(own.area.top),
                 width: points(own.area.width),
                 height: points(own.area.height),
             });
+        }
+        if !out.tables.is_empty() {
+            /// 화면에서 경계를 잡는 거리는 4pt이고, 가장 작은 배율(25%)이면 종이에서 16pt다.
+            const NEAR: HwpUnit = HwpUnit(1600);
+            let text = page.text_by_tables(NEAR).into_iter().map(|own| TextPlace {
+                x: points(own.left),
+                y: points(own.top),
+                width: points(own.width),
+                height: points(own.height),
+            });
+            out.text = text.collect();
         }
         out
     }

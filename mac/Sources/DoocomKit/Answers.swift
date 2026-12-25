@@ -166,12 +166,23 @@ public struct PageGeometry: Decodable, Equatable, Sendable {
     public struct Object: Decodable, Equatable, Sendable {
         public let object: String
         public let kind: String
+        /// 글 뒤에 깔렸다.
+        public let isBehind: Bool
+        public let x, y, width, height: Double
+        private enum CodingKeys: String, CodingKey { case object, kind, x, y, width, height, isBehind = "behind" }
+        public var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+    }
+
+    /// 표 안과 표에 가까운 줄에서 글이 덮는 네모. 글이 없는 줄은 너비가 0이다.
+    public struct Text: Decodable, Equatable, Sendable {
         public let x, y, width, height: Double
         public var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
     }
 
     public var tables: [Table] = []
     public var objects: [Object] = []
+    /// 표가 있는 쪽에만 있다.
+    public var text: [Text] = []
 
     public init() {}
 }
