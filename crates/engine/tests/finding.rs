@@ -224,6 +224,9 @@ fn 몇_곳을_바꾸거나_지웠는지_말한다() {
         said(json!({ "find": { "text": "·" }, "replace": "" })),
         ["3곳을 지웠다"]
     );
+    // 지울 글에 입힌 모양은 남는 곳이 없다. 한 일은 지운 것이다.
+    let styled = json!({ "find": { "text": "나" }, "replace": "", "set": { "bold": true } });
+    assert_eq!(said(styled), ["1곳을 지웠다"]);
     // 할 말이 없는 명령은 아무 말도 하지 않는다.
     let silent = session
         .run("text.insert", json!({ "at": "s1/p1", "text": "!" }))

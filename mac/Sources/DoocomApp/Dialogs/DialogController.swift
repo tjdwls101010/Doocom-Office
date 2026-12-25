@@ -49,7 +49,7 @@ final class DialogController {
         // 글을 치는 칸의 초점은 창이 함께 쓰는 편집기에 있다.
         let own = (now as? NSTextView)?.delegate as? NSView ?? now as? NSView
         work()
-        if owner.dialog === self, let own, own.window === panel { panel.makeFirstResponder(own) }
+        if owner.dialog === self, let own, own.window === panel, !own.isHiddenOrHasHiddenAncestor { panel.makeFirstResponder(own) }
     }
 
     private func attempt(_ work: () throws -> Void) {
@@ -72,12 +72,13 @@ final class DialogController {
         guard takesTyped() else { return }
         let (spec, model) = (view.spec, view.model)
         attempt {
+            var said: String?
             if let act = spec.act { try act(model, owner) } else {
                 let steps = try spec.steps?(model) ?? model.steps
                 // 손댄 것이 없으면 문서도 그대로다.
-                if !steps.isEmpty { try owner.runThrowing(EngineCall(steps.map(\.0)) { _ in steps }) }
+                if !steps.isEmpty { said = try owner.runThrowing(EngineCall(steps.map(\.0)) { _ in steps }) }
             }
-            end(spec.staysOpen ? .stays() : .closes)
+            end(spec.staysOpen ? .stays(said) : .closes)
         }
     }
 }

@@ -27,20 +27,20 @@ extension Dialogs {
                 var params = try arguments(model)
                 let own = model.scope(.local)
                 if own.bool("selected_only") {
-                    // 고른 곳의 주소는 창을 열었을 때의 것이라, 문서를 고친 뒤에는 다른 글을 가리킬 수 있다.
-                    guard !own.bool(edited) else { throw DialogProblem("고른 곳이 이미 바뀌었습니다. 창을 닫고 새로 고른 다음 여세요") }
+                    // 고른 곳의 주소는 창을 열었을 때의 것이라, 문서를 고친 뒤에는 다른 글을 가리킬 수 있다. 다음 찾기로 고른 것이 옮겨 갔으면 화면에 보이는 곳과 다르다.
+                    guard !own.bool(edited), owner.session.place == model.state.place else { throw DialogProblem("고른 곳이 이미 바뀌었습니다. 창을 닫고 새로 고른 다음 여세요") }
                     (params["from"], params["to"]) = (.string(model.state.place.from), .string(model.state.place.to))
                 }
                 return .stays(try change(params, model, owner))
             },
-            .init(title: "바꾸고 다음") { model, owner in
+            .init(naming: { erases($0) && (try? query($0)) != nil ? "지우고 다음" : "바꾸고 다음" }) { model, owner in
                 let place = owner.session.place
                 // 지금 고른 것이 찾은 곳일 때만 바꾼다. 아니면 먼저 찾아 보여 준다.
                 let isFound = try owner.session.find(query(model)).contains { $0.from == place?.from && $0.to == place?.to }
                 if let place, isFound { try change(try arguments(model).merging(["from": .string(place.from), "to": .string(place.to)]) { $1 }, model, owner) }
                 do { try step(model, owner) } catch let problem as DialogProblem {
                     guard isFound else { throw problem }
-                    return .stays("마지막 곳까지 바꿨습니다")
+                    return .stays("마지막 곳까지 \(erases(model) ? "지웠습니다" : "바꿨습니다")")
                 }
                 return .stays()
             },

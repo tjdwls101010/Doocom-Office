@@ -11,7 +11,7 @@ final class DialogView: Surface {
     let model: FormModel
     private let forms: [FormView]
     private var strip: TabStrip?
-    private let problem = Label(" ", Typeface.body, Palette.danger, wraps: true)
+    private let problem = Label(" ", Typeface.body, wraps: true)
     private(set) var confirm: PushButton!
     private(set) var cancel: PushButton!
     private var extras: [PushButton] = []

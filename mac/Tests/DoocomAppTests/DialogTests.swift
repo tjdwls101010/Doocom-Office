@@ -449,7 +449,9 @@ struct DialogTests {
         let bench = try Bench.report(.caret("s1/p1@0"))
         let (dialog, hand, _, _) = try replacing(bench)
         try hand.set("찾을 말", "문서")
-        let before = bench.session.paragraphs.map(\.text)
+        let recorded = bench.session.recorded
+        let box = try #require(dialog.view.form.descendant(TextBox.self)).input
+        dialog.view.window?.makeFirstResponder(box)
         #expect(dialog.view.confirm.keyEquivalent == "\r" && dialog.view.confirm.title == "다음 찾기")
         #expect(dialog.view.stops.compactMap { $0 as? PushButton }.filter { !$0.keyEquivalent.isEmpty }.count == 2, "키가 있는 단추는 다음 찾기와 닫기뿐이다")
         var places: [String] = []
@@ -458,8 +460,9 @@ struct DialogTests {
             places.append(try #require(bench.session.place).from)
         }
         #expect(Set(places).count == 2, "거듭 누르면 다음 것으로 간다")
-        #expect(bench.session.paragraphs.map(\.text) == before && bench.session.state?.canUndo == bench.session.isModified)
+        #expect(bench.session.recorded == recorded, "문서를 고쳤다")
         #expect(bench.window.dialog === dialog)
+        #expect(box.currentEditor() != nil, "초점이 찾을 말에 남아야 고쳐 치고 다시 누를 수 있다")
         dialog.close()
     }
 
@@ -478,6 +481,7 @@ struct DialogTests {
         try hand.set("찾을 말", "글월")
         #expect(note() == nil, "칸을 고치면 앞의 결과는 지운다")
         try hand.set("바꿀 말", "")
+        #expect(dialog.view.stops.contains { ($0 as? PushButton)?.title == "지우고 다음" })
         try press("모두 지우기")
         #expect(note() == "\(count)곳을 지웠습니다" && !every().contains("글월"))
         dialog.close()
@@ -544,6 +548,16 @@ struct DialogTests {
         #expect(bench.session.paragraphs.map(\.text) == after)
         #expect(dialog.view.model.problem?.contains("새로 고른") == true)
         dialog.close()
+        // 다음 찾기로 고른 것이 옮겨 가면, 화면에 보이는 곳이 아니라 앞서 고른 곳을 바꾸게 된다.
+        try bench.pick(.span("s1/p3@0", "s1/p3@12"))
+        let (moved, second, push, _) = try replacing(bench)
+        try second.set("찾을 말", "문서")
+        try second.set("고른 곳에서만")
+        try push("다음 찾기")
+        try push("다음 찾기")
+        try push("모두 지우기")
+        #expect(bench.session.paragraphs.map(\.text) == after && moved.view.model.problem?.contains("새로 고른") == true)
+        moved.close()
     }
 
     @Test("문서 정보는 지금 문서의 통계를 보인다")
