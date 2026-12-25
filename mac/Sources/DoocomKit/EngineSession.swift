@@ -175,15 +175,22 @@ public final class EngineSession {
     }
 
     public var caret: PagePlace { PagePlace(doocom_caret(raw)) }
-    public var selectionAreas: [PagePlace] { areas(composing: false) }
-    public var composingAreas: [PagePlace] { areas(composing: true) }
+    /// 고른 글이나 칸이 있는가. 긴 문서를 모두 고르면 네모가 수만 개라, 있는지만 볼 때는 만들지 않는다.
+    public var hasSelection: Bool { doocom_has_selection(raw) }
+    public var selectionAreas: [PagePlace] { areas(composing: false, on: 0..<pageCount) }
+    public var composingAreas: [PagePlace] { areas(composing: true, on: 0..<pageCount) }
+    public func selectionAreas(on page: Int) -> [PagePlace] { areas(composing: false, on: page..<page + 1) }
+    public func composingAreas(on page: Int) -> [PagePlace] { areas(composing: true, on: page..<page + 1) }
 
-    private func areas(composing: Bool) -> [PagePlace] {
-        let count = doocom_selection_rects(raw, composing, nil, 0)
-        guard count > 0 else { return [] }
-        var places = [DoocomPlace](repeating: DoocomPlace(), count: Int(count))
-        _ = doocom_selection_rects(raw, composing, &places, count)
-        return places.map(PagePlace.init)
+    private func areas(composing: Bool, on pages: Range<Int>) -> [PagePlace] {
+        var places = [DoocomPlace](repeating: DoocomPlace(), count: 128)
+        func fill() -> Int { Int(doocom_selection_rects(raw, composing, UInt(pages.lowerBound), UInt(pages.count), &places, UInt(places.count))) }
+        let count = fill()
+        if count > places.count {
+            places = [DoocomPlace](repeating: DoocomPlace(), count: count)
+            _ = fill()
+        }
+        return places.prefix(count).map(PagePlace.init)
     }
 
     // MARK: 쪽

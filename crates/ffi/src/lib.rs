@@ -32,6 +32,6 @@ pub use session::{
     doocom_save, doocom_state, doocom_string_free,
 };
 pub use view::{
-    DoocomPlace, DoocomRange, DoocomRect, doocom_caret, doocom_draw_page, doocom_page_count, doocom_page_size,
-    doocom_paragraph_selection, doocom_paragraph_text, doocom_selection_rects,
+    DoocomPlace, DoocomRange, DoocomRect, doocom_caret, doocom_draw_page, doocom_has_selection, doocom_page_count,
+    doocom_page_size, doocom_paragraph_selection, doocom_paragraph_text, doocom_selection_rects,
 };

@@ -221,7 +221,7 @@ extension PageView: @preconcurrency NSTextInputClient {
     private func moveWord(forward: Bool, extending: Bool = false) {
         let extending = extending || isExtending
         let motion: Motion = forward ? .right : .left
-        if !extending, !session.selectionAreas.isEmpty { session.move(motion, extending: false) }
+        if !extending, session.hasSelection { session.move(motion, extending: false) }
         let text = session.paragraphText
         // 선택이 있으면 커서는 그 한쪽 끝에 있다. 한 글자 옮겨 보지 않고는 어느 쪽인지 알 수 없어 글자마다 다시 묻는다.
         session.move(motion, extending: extending)
@@ -238,7 +238,7 @@ extension PageView: @preconcurrency NSTextInputClient {
     }
 
     func deleteWord(forward: Bool) {
-        if session.selectionAreas.isEmpty { moveWord(forward: forward, extending: true) }
+        if !session.hasSelection { moveWord(forward: forward, extending: true) }
         perform { try session.delete(forward: forward) }
     }
 
