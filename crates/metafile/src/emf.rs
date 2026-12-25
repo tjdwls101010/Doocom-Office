@@ -14,8 +14,8 @@ use crate::gdi::{
     rects_approx_eq, rotation_around, round_rect_segments, sub_rect,
 };
 use crate::limits::{
-    MAX_DC_DEPTH, MAX_HANDLES, MAX_POINTS_PER_RECORD, MAX_POLYS_PER_RECORD, MAX_RECORDS, MAX_TEXT_LEN,
-    MAX_TOTAL_PIXEL_BYTES,
+    MAX_DC_DEPTH, MAX_HANDLES, MAX_PATH_SEGMENTS, MAX_POINTS_PER_RECORD, MAX_POLYS_PER_RECORD, MAX_RECORDS,
+    MAX_TEXT_LEN, MAX_TOTAL_PIXEL_BYTES,
 };
 use doocom_geom::color::Color;
 use doocom_geom::drawing::{
@@ -279,6 +279,10 @@ pub(crate) fn parse_emf(data: &[u8]) -> Result<Output, Error> {
         rec_count += 1;
         if rec_count > MAX_RECORDS {
             return Err(Error::LimitExceeded("EMF 기록 수 상한 초과"));
+        }
+        // 기록 하나가 더하는 수는 따로 막혀 있어 기록마다 보면 된다.
+        if path_segs.len() > MAX_PATH_SEGMENTS {
+            return Err(Error::LimitExceeded("경로의 길이 상한 초과"));
         }
         let rtype = read_u32(data, pos)?;
         let rsize = read_u32(data, pos + 4)? as usize;

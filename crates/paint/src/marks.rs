@@ -55,9 +55,12 @@ impl Painter {
         // 원본에서 보일 부분의 비율: 왼쪽, 위, 오른쪽, 아래
         let part = own.crop.and_then(|(crop, source)| {
             let pixels = |count: usize| count as f64 * PIXEL;
-            let natural = picture
-                .as_deref()
-                .map(|own| (pixels(CGImage::width(Some(own))), pixels(CGImage::height(Some(own)))));
+            // 효과를 준 그림은 줄인 것일 수 있어 본디의 크기를 본다.
+            let natural = match &*opened {
+                Opened::Image(own) => Some(own),
+                _ => None,
+            };
+            let natural = natural.map(|own| (pixels(CGImage::width(Some(own))), pixels(CGImage::height(Some(own)))));
             let source = source.map(|own| (f64::from(own.width.0), f64::from(own.height.0)));
             let (width, height) = source.filter(|own| own.0 > 0.0 && own.1 > 0.0).or(natural)?;
             let part = [

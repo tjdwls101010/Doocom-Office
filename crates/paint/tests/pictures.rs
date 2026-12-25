@@ -200,6 +200,28 @@ fn 자른_부분만_네모에_늘여_보인다() {
     assert_eq!((at(5, 70), at(75, 70), at(5, 90)), (BLUE, [0; 3], WHITE));
 }
 
+/// 파일이 작아도 점은 많을 수 있다. 1비트 그림 7000×7000은 6MB지만 풀면 196MB다. 줄여서 바꾸어도 자리와 색은 같다.
+#[test]
+fn 점이_아주_많은_그림도_밝기를_바꿔_그린다() {
+    const SIDE: u32 = 7000;
+    let row = SIDE.div_ceil(32) * 4;
+    let mut out = b"BM".to_vec();
+    for own in [62 + row * SIDE, 0, 62, 40, SIDE, SIDE] {
+        out.extend(own.to_le_bytes());
+    }
+    out.extend([1, 0, 1, 0]);
+    out.extend([0; 24]);
+    // 색 둘: 검정과 빨강. 왼쪽 절반만 빨강이다.
+    out.extend([0, 0, 0, 0, 0, 0, 255, 0]);
+    let line: Vec<u8> = (0..row).map(|at| if at < row / 2 { 0xFF } else { 0 }).collect();
+    (0..SIDE).for_each(|_| out.extend(&line));
+    let shape = picture(|own| own.image.as_mut().unwrap().brightness = 20);
+    let at = drawn(shape, ResourceData::New(out.into()));
+    for y in [5, 75] {
+        assert_eq!((at(5, y), at(75, y)), ([255, 51, 51], [51; 3]));
+    }
+}
+
 #[test]
 fn 회색조와_투명도를_입힌다() {
     let gray = drawn(

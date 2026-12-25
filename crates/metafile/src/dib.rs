@@ -69,12 +69,14 @@ impl DecodedDib {
             return None;
         }
 
-        let req_w = (rx1 - rx0) as f64;
-        let req_h = (ry1 - ry0) as f64;
-        let mut u0 = (x0 - rx0) as f64 / req_w;
-        let mut u1 = (x1 - rx0) as f64 / req_w;
-        let mut v0 = (y0 - ry0) as f64 / req_h;
-        let mut v1 = (y1 - ry0) as f64 / req_h;
+        // 깨진 파일의 끝 값에서 뺄셈이 넘치지 않게 더 넓은 수로 뺀다.
+        let apart = |to: i32, from: i32| (i64::from(to) - i64::from(from)) as f64;
+        let req_w = apart(rx1, rx0);
+        let req_h = apart(ry1, ry0);
+        let mut u0 = apart(x0, rx0) / req_w;
+        let mut u1 = apart(x1, rx0) / req_w;
+        let mut v0 = apart(y0, ry0) / req_h;
+        let mut v1 = apart(y1, ry0) / req_h;
         if eff_flip_x {
             let (nu0, nu1) = (1.0 - u1, 1.0 - u0);
             u0 = nu0;

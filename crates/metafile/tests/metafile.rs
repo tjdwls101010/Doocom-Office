@@ -832,3 +832,53 @@ fn 음수_크기의_그림을_뒤집는다() {
     // 파일에는 위에서부터 빨강, 초록, 파랑, 노랑으로 적혀 있고 높이가 음수다.
     assert_eq!(rows, [[255, 255, 0], [0, 0, 255], [0, 255, 0], [255, 0, 0]]);
 }
+
+/// 원본에서 보일 부분의 폭이 정수의 끝 값이면 뺄셈이 넘친다.
+#[test]
+fn 원본의_폭이_끝_값이어도_패닉하지_않는다() {
+    for (x, width) in [
+        (100, i32::MIN),
+        (i32::MIN, i32::MAX),
+        (i32::MAX, i32::MAX),
+        (-1, i32::MIN),
+    ] {
+        // EMR_STRETCHDIBITS: 경계 16, 놓을 자리 8, 원본의 자리와 크기 16, 정보와 점의 자리 16, 쓰는 법 8, 놓을 크기 8
+        let mut payload = vec![0; 16];
+        let numbers = [0, 0, x, x, width, width, 80, 40, 120, 16, 0, 0x00CC_0020, 50, 50];
+        numbers.iter().for_each(|own: &i32| payload.extend(own.to_le_bytes()));
+        payload.extend(make_bmi_header(2, 2, 24));
+        payload.resize(112, 0);
+        payload.extend([255; 16]);
+        let emf = build_emf(
+            (0, 0, 100, 100),
+            (0, 0, 2540, 2540),
+            (1000, 1000),
+            (254, 254),
+            &[(81, payload)],
+        );
+        let out = parse(&emf).unwrap();
+        for item in &out.drawing.items {
+            if let Item::Picture(picture) = item {
+                let area = picture.area;
+                assert!(
+                    [area.x, area.y, area.width, area.height]
+                        .iter()
+                        .all(|own| own.is_finite())
+                );
+            }
+        }
+    }
+}
+
+/// 도형을 그리지 않고 경로에 쌓기만 하면 도형의 수를 세는 상한에 걸리지 않는다.
+#[test]
+fn 경로에_끝없이_쌓지_못한다() {
+    let mut polygon = vec![0; 16];
+    polygon.extend(50_000u32.to_le_bytes());
+    polygon.extend(vec![1; 200_000]);
+    let mut records = vec![(59, vec![])];
+    records.extend((0..60).map(|_| (86, polygon.clone())));
+    records.push((62, vec![0; 16]));
+    let emf = build_emf((0, 0, 100, 100), (0, 0, 2540, 2540), (1000, 1000), (254, 254), &records);
+    assert!(matches!(parse(&emf), Err(Error::LimitExceeded(_))));
+}
