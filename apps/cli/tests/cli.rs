@@ -282,7 +282,12 @@ fn 쪽을_그림과_pdf로_만든다() {
     let again = f.doocom(&["render", "b.hwpx", "--out", "그림"], "");
     assert_eq!((again.0, &again.1["error"]["kind"]), (3, &json!("save-refused")));
     let (code, _) = f.doocom(&["render", "b.hwpx", "--pages", "1,9", "--out", "둘째"], "");
-    assert_eq!((code, fs::read_dir(f.path("둘째")).unwrap().count()), (2, 0));
+    assert_eq!((code, f.path("둘째").exists()), (2, false));
+    let (code, zero) = f.doocom(&["render", "b.hwpx", "--dpi", "0", "--out", "둘째"], "");
+    assert_eq!(
+        (code, &zero["error"]["kind"], f.path("둘째").exists()),
+        (2, &json!("usage"), false)
+    );
     for wrong in ["0", "3-1", "가", ""] {
         assert_eq!(
             f.doocom(&["render", "b.hwpx", "--pages", wrong, "--out", "그림"], "").0,

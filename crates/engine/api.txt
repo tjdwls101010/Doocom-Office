@@ -34,6 +34,7 @@ fn Session::can_undo
 fn Session::caret
 fn Session::caret_place
 fn Session::cell_formats
+fn Session::check_pages
 fn Session::commit_composing
 fn Session::composing
 fn Session::copied
