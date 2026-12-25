@@ -67,6 +67,7 @@ fn 지금_값을_물어_그대로_부르면_문서가_그대로다() {
         "section.format",
         "column.format",
         "page.number",
+        "page.hide",
         "note.format",
         "document.information",
     ] {
@@ -735,7 +736,7 @@ fn 커서의_모양을_묻는_것은_1밀리초_안이다() {
 
 #[test]
 fn 모든_고른_곳에서_properties가_준_인자를_그대로_부르면_문서가_바뀌지_않는다() {
-    const ALL: [&str; 25] = [
+    const ALL: [&str; 26] = [
         "char.format",
         "para.format",
         "style.apply",
@@ -759,6 +760,7 @@ fn 모든_고른_곳에서_properties가_준_인자를_그대로_부르면_문�
         "section.format",
         "column.format",
         "page.number",
+        "page.hide",
         "note.format",
         "document.information",
     ];
@@ -902,4 +904,98 @@ fn 모든_고른_곳에서_properties가_준_인자를_그대로_부르면_문�
     run(&mut objs, "object.order", json!({ "object": "s1/p7/o1", "to": "back" }));
     select_object(&mut objs, "s1/p7/o1");
     check_all("맨 뒤로 보낸 개체", &mut objs);
+}
+
+#[test]
+fn 지금_쪽에서_감춘_것을_page_hide_인자_모양으로_답한다() {
+    let mut session = workshop();
+    assert!(
+        session
+            .properties("text.insert")
+            .unwrap_err()
+            .to_string()
+            .contains("page.hide")
+    );
+    assert_eq!(
+        session.properties("page.hide").unwrap().params,
+        json!({
+            "at": "s1/p1",
+            "header": false,
+            "footer": false,
+            "master_page": false,
+            "border": false,
+            "background": false,
+            "page_number": false,
+        })
+    );
+    same_after(&mut session, "page.hide");
+
+    // 첫 쪽에 감추기를 넣으면 같은 쪽의 다른 문단에서도 그 감추기를 답하고, 그대로 다시 불러도 문서가 바뀌지 않는다.
+    run(
+        &mut session,
+        "page.hide",
+        json!({ "at": "s1/p1", "header": true, "page_number": true }),
+    );
+    let expected = json!({
+        "at": "s1/p1",
+        "header": true,
+        "footer": false,
+        "master_page": false,
+        "border": false,
+        "background": false,
+        "page_number": true,
+    });
+    assert_eq!(session.properties("page.hide").unwrap().params, expected);
+    session.move_to(at(1, 0), false);
+    assert_eq!(session.properties("page.hide").unwrap().params, expected);
+    same_after(&mut session, "page.hide");
+
+    // 저장했다가 다시 연 문서에서도 그대로 부르면 문서가 바뀌지 않는다.
+    let (bytes, _) = session.to_bytes().unwrap();
+    let mut reopened = Session::from_bytes(&bytes, fonts()).unwrap();
+    assert_eq!(reopened.properties("page.hide").unwrap().params, expected);
+    same_after(&mut reopened, "page.hide");
+
+    // 쪽 나누기 뒤의 둘째 쪽에는 첫 쪽의 감추기가 번지지 않는다.
+    run(&mut session, "page.break", json!({ "at": "s1/p3" }));
+    session.move_to(at(2, 0), false);
+    assert_eq!(
+        session.properties("page.hide").unwrap().params,
+        json!({
+            "at": "s1/p3",
+            "header": false,
+            "footer": false,
+            "master_page": false,
+            "border": false,
+            "background": false,
+            "page_number": false,
+        })
+    );
+
+    // 쪽 나누기 없이 글이 넘쳐 다음 쪽으로 간 경우에도 query("properties", ...)와 배치 뒤 properties가 그 쪽만 본다.
+    let mut long = Session::from_bytes(
+        &hwpx(&[
+            ("<hp:t>첫줄</hp:t>", &[]),
+            ("<hp:t>둘째</hp:t>", &[]),
+            ("<hp:t>셋째</hp:t>", &[]),
+            ("<hp:t>넷째</hp:t>", &[]),
+            ("<hp:t>다섯</hp:t>", &[]),
+            ("<hp:t>여섯</hp:t>", &[]),
+            ("<hp:t>일곱</hp:t>", &[]),
+            ("<hp:t>여덟</hp:t>", &[]),
+        ]),
+        fonts(),
+    )
+    .unwrap();
+    run(&mut long, "page.hide", json!({ "at": "s1/p1", "footer": true }));
+    long.move_to(at(7, 0), false);
+    let via_query = ask(&mut long, "properties", json!({ "command": "page.hide" }));
+    assert_eq!(via_query["params"]["footer"], json!(false));
+    assert_eq!(via_query["params"]["at"], json!("s1/p8"));
+    long.move_to(at(1, 0), false);
+    let first_page = long.properties("page.hide").unwrap().params;
+    assert_eq!(
+        (first_page["at"].clone(), first_page["footer"].clone()),
+        (json!("s1/p1"), json!(true))
+    );
 }

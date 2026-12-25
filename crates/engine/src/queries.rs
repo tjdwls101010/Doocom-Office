@@ -28,7 +28,7 @@ use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     columns::Columns,
     document::Document,
-    number::PageNumber,
+    number::{Hidden, PageNumber},
     object::{Object, ShapeKind},
     paragraph::{Control, ControlKind, Setting},
     position::{ParagraphPath, Position},
@@ -250,7 +250,14 @@ impl Session {
                 json!(self.fields(own.from.as_ref(), own.limit.unwrap_or(usize::MAX), own.query.as_deref())?)
             }
             "field" => json!(self.field_here()),
-            "properties" => json!(self.properties(&read::<AskProperties>(params)?.command)?),
+            "properties" => {
+                let command = read::<AskProperties>(params)?.command;
+                // `page.hide`는 지금 쪽에 놓인 문단을 가려야 해서 배치가 없으면 먼저 만든다.
+                if command == "page.hide" {
+                    self.pages();
+                }
+                json!(self.properties(&command)?)
+            }
             "context" => json!(self.around()),
             "outline" => json!(self.outline()),
             "styles" => json!(self.styles()),
@@ -507,6 +514,7 @@ impl Session {
                     "dash": own.dash.is_some(),
                 }))
             }
+            "page.hide" => plain(self.hide_properties()),
             "document.information" => plain(json!({ "set": json(&InformationFormat::of(&document.information)) })),
             _ => Err(CommandError::BadParams(format!(
                 "`{command}`의 지금 값은 물을 수 없다. 물을 수 있는 명령: {}",
@@ -605,6 +613,8 @@ impl Session {
                     json!({ "format": own.format, "number": number })
                 });
                 params["levels"] = levels.collect();
+                // `start`나 `levels`만 적으면 새 목록을 시작하므로, 지금 목록을 지킨다는 뜻을 함께 적는다.
+                params["restart"] = json!(false);
             }
             ("list.outline", Some(ListFormat::Outline { level })) => {
                 if self.document().sections[self.caret().path.section()].outline.is_none() {
@@ -826,6 +836,98 @@ impl Session {
         })
     }
 
+    /// 지금 쪽에서 `page.hide`로 감춘 것들과, 그 설정이 놓인 본문 문단
+    fn hide_properties(&self) -> Value {
+        let document = self.document();
+        let caret = self.caret();
+        let section_index = caret.path.section();
+        let body_index = caret.path.body_index();
+        let body_path = ParagraphPath::body(section_index, body_index);
+        let mut hidden = Hidden::default();
+        let mut owner: Option<ParagraphPath> = None;
+        let mut collect = |path: &ParagraphPath, start: usize, end: usize, first: bool, last: bool| {
+            let Some(paragraph) = document.paragraph(path) else {
+                return;
+            };
+            for (offset, control) in paragraph.controls() {
+                if (!first && offset < start) || (!last && offset >= end) {
+                    continue;
+                }
+                if let Some(Setting::Hidden(own)) = control.setting {
+                    if own != Hidden::default() && owner.is_none() {
+                        owner = Some(path.clone());
+                    }
+                    hidden.header |= own.header;
+                    hidden.footer |= own.footer;
+                    hidden.master_page |= own.master_page;
+                    hidden.border |= own.border;
+                    hidden.background |= own.background;
+                    hidden.page_number |= own.page_number;
+                }
+            }
+        };
+        if let Some(pages) = self.cached_pages() {
+            // 본문 밖(표 칸·글상자·주석)에 커서가 있으면 그것을 품은 본문 자리로 쪽을 찾는다.
+            let body_pos = std::iter::successors(Some(caret.clone()), |own| own.path.owner().map(|(owner, _)| owner))
+                .last()
+                .unwrap_or_else(|| Position {
+                    path: body_path.clone(),
+                    offset: 0,
+                });
+            let spot = doocom_layout::Spot {
+                position: body_pos,
+                line_end: false,
+            };
+            let page_index = pages.line_of(&spot).map(|(page, _)| page).or_else(|| {
+                pages.iter().position(|page| {
+                    page.lines().iter().any(|line| line.path == body_path)
+                        || page.objects().iter().any(|own| own.owner.path == body_path)
+                })
+            });
+            if let Some(page) = page_index.and_then(|index| pages.iter().nth(index)) {
+                for line in page.lines() {
+                    if line.path.is_body() && line.path.section() == section_index {
+                        collect(&line.path, line.line.start, line.end, line.first, line.last);
+                    }
+                }
+            } else {
+                collect(&body_path, 0, usize::MAX, true, true);
+            }
+        } else {
+            // 배치가 아직 없으면 같은 구역에서 명시적 쪽 나눔 사이만 본다.
+            let section = &document.sections[section_index];
+            let starts_page = |index: usize| {
+                let own = &section.paragraphs[index];
+                own.breaks.page
+                    || document
+                        .styles
+                        .para_shape(own.para_shape)
+                        .is_some_and(|shape| shape.page_break_before)
+            };
+            let mut from = body_index;
+            while from > 0 && !starts_page(from) {
+                from -= 1;
+            }
+            let mut to = body_index;
+            while to + 1 < section.paragraphs.len() && !starts_page(to + 1) {
+                to += 1;
+            }
+            for index in from..=to {
+                collect(&ParagraphPath::body(section_index, index), 0, usize::MAX, true, true);
+            }
+        }
+        let at = Address::of(document, owner.as_ref().unwrap_or(&body_path));
+        json!({
+            "at": at,
+            "header": hidden.header,
+            "footer": hidden.footer,
+            "master_page": hidden.master_page,
+            "border": hidden.border,
+            "background": hidden.background,
+            "page_number": hidden.page_number,
+        })
+    }
+
     /// 커서가 있는 문단에서 쓰이고 있는 설정과, 그것이 놓인 문단. 커서의 문단까지 마지막에 놓인 것이다. 없으면 커서의 문단이다.
     fn effective<T>(&self, pick: impl Fn(&Setting) -> Option<T>) -> (Address, Option<T>) {
         let caret = &self.caret().path;
@@ -1013,7 +1115,7 @@ pub(crate) fn page_of(
 }
 
 /// 지금 값을 물을 수 있는 명령들
-const WITH_PROPERTIES: [&str; 25] = [
+const WITH_PROPERTIES: [&str; 26] = [
     "char.format",
     "para.format",
     "style.apply",
@@ -1037,6 +1139,7 @@ const WITH_PROPERTIES: [&str; 25] = [
     "section.format",
     "column.format",
     "page.number",
+    "page.hide",
     "note.format",
     "document.information",
 ];

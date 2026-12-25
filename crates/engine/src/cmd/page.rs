@@ -973,6 +973,20 @@ impl Command for Hide {
         if own == Hidden::default() {
             context.draft.remove_settings(&at.path, is_hidden);
         } else {
+            let existing: Vec<Hidden> = context
+                .draft
+                .paragraph(&at.path)
+                .into_iter()
+                .flat_map(|own| own.controls())
+                .filter_map(|(_, control)| match control.setting {
+                    Some(Setting::Hidden(own)) => Some(own),
+                    _ => None,
+                })
+                .collect();
+            // 같은 감추기가 이미 놓여 있으면 다시 쓰지 않아 원본 이름표가 남는다.
+            if existing == [own] {
+                return Ok(start_of(context, at));
+            }
             let control = setting(ControlKind::PageNumber, Setting::Hidden(own));
             replace_setting(context, &at.path, control, is_hidden);
         }
