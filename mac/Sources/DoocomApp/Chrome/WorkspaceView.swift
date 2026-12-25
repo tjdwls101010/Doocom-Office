@@ -39,6 +39,8 @@ final class WorkspaceView: NSView {
     private var options = ViewOptions()
     private var lastState: DocumentState?
     private var palette: PaletteView?
+    /// 본문과 그 위의 눈금자와 경고. 판이 드나드는 동안 판의 끝까지만 보인다.
+    private let stage = Stage()
     private let ribbonBack = Surface(Palette.chrome)
     private let lines = (0..<3).map { _ in Hairline() }
 
@@ -56,11 +58,16 @@ final class WorkspaceView: NSView {
         scroll.backgroundColor = Palette.desk
         gridScroll.documentView = grid
         (gridScroll.hasVerticalScroller, gridScroll.autohidesScrollers, gridScroll.backgroundColor, gridScroll.isHidden) = (true, true, Palette.desk, true)
+        // 제목 막대를 피해 스스로 밀지 않게 한다. 자리는 여기서 모두 정한다.
+        for own in [scroll, gridScroll] { own.automaticallyAdjustsContentInsets = false }
         ribbonBack.addSubview(ribbon)
-        // 판은 본문의 위로 미끄러진다.
-        for view in [ribbonBack, scroll, gridScroll, ruler, banner, sidebar, inspector, status] as [NSView] + lines {
+        for view in [stage, ribbonBack, sidebar, inspector, status] as [NSView] + lines {
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)
+        }
+        for view in [scroll, gridScroll, ruler, banner] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = true
+            stage.addSubview(view)
         }
         banner.onResize = { [weak self] in self?.needsLayout = true }
         status.onZoom = { [weak self] in self?.setZoom($0) }
@@ -147,9 +154,12 @@ final class WorkspaceView: NSView {
     private func place() {
         ribbon.isOpen = options.ribbonOpen
         let hasRibbon = options.layout == .ribbon
-        let top = hasRibbon ? ribbon.intrinsicContentSize.height : 0
+        stage.frame = bounds
+        // 내용은 제목 막대의 아래까지 깔린다. 탭 막대가 있으면 그만큼 더 내려온다.
+        let bar = safeAreaInsets.top
+        let top = bar + (hasRibbon ? ribbon.intrinsicContentSize.height : 0)
         ribbonBack.isHidden = !hasRibbon
-        ribbonBack.frame = CGRect(x: 0, y: 0, width: bounds.width, height: top)
+        ribbonBack.frame = CGRect(x: 0, y: bar, width: bounds.width, height: top - bar)
         ribbon.frame = ribbonBack.bounds
         let bottom = bounds.height - StatusBarView.height
         status.frame = CGRect(x: 0, y: bottom, width: bounds.width, height: StatusBarView.height)
@@ -261,6 +271,7 @@ final class WorkspaceView: NSView {
             (move.fillMode, move.isRemovedOnCompletion) = (.forwards, false)
             view.layer?.add(move, forKey: Self.key)
         }
+        cut(from: from.sidebar, from.inspector, time)
         // 애니메이션이 끝났다는 알림은 창이 가려져 있으면 오지 않는다. 시계로 끝낸다. 움직임은 이 장면을 다 그린 뒤에 시작하므로 조금 넉넉히 기다린다. 그동안 마지막 자리에 머물러 있어 보이는 차이는 없다.
         let end = Timer(timeInterval: time + 0.05, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.finish(id) } }
         RunLoop.main.add(end, forMode: .common)
@@ -287,7 +298,26 @@ final class WorkspaceView: NSView {
         still()
     }
 
+    /// 본문이 보이는 폭을 판의 끝과 함께 옮긴다. 판의 뒤로 본문이 비치지 않는다.
+    private func cut(from sidebarOffset: CGFloat, _ inspectorOffset: CGFloat, _ time: CGFloat) {
+        let edges = { (sidebar: CGFloat, inspector: CGFloat) in (SidebarView.width + 1 + sidebar, self.bounds.width - InspectorView.width - 1 + inspector) }
+        let old = edges(sidebarOffset, inspectorOffset)
+        let new = edges(panels.sidebar ? 0 : -SidebarView.width - 1, panels.inspector ? 0 : InspectorView.width + 1)
+        let mask = CALayer()
+        mask.backgroundColor = .black
+        mask.frame = CGRect(x: new.0, y: 0, width: new.1 - new.0, height: bounds.height)
+        for (path, from, to) in [("position.x", (old.0 + old.1) / 2, (new.0 + new.1) / 2), ("bounds.size.width", old.1 - old.0, new.1 - new.0)] {
+            let move = CABasicAnimation(keyPath: path)
+            (move.fromValue, move.toValue, move.duration) = (from, to, time)
+            move.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            (move.fillMode, move.isRemovedOnCompletion) = (.forwards, false)
+            mask.add(move, forKey: path)
+        }
+        stage.layer?.mask = mask
+    }
+
     private func still() {
+        stage.layer?.mask = nil
         for view in [page, ruler, sidebar, inspector, lines[1], lines[2]] as [NSView] {
             view.layer?.removeAnimation(forKey: Self.key)
         }
@@ -312,8 +342,9 @@ final class WorkspaceView: NSView {
 
 /// 낮거나 좁은 창에서는 그만큼 줄인다. 넘치면 아래의 결과가 창 밖으로 잘린다.
     private var paletteFrame: CGRect {
-        let size = PaletteView.size(in: CGSize(width: bounds.width - 16, height: bounds.height - 16))
-        return CGRect(origin: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: min(64, max(8, bounds.height - size.height - 8))), size: size)
+        let (bar, height) = (safeAreaInsets.top, bounds.height - safeAreaInsets.top)
+        let size = PaletteView.size(in: CGSize(width: bounds.width - 16, height: height - 16))
+        return CGRect(origin: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: bar + min(64, max(8, height - size.height - 8))), size: size)
     }
     var isPaletteOpen: Bool { palette != nil }
 
@@ -339,5 +370,14 @@ final class WorkspaceView: NSView {
         let hit = super.hitTest(point)
         if let palette, let hit, !hit.isDescendant(of: palette), NSApplication.shared.currentEvent?.type == .leftMouseDown { DispatchQueue.main.async { [weak self] in self?.closePalette() } }
         return hit
+    }
+}
+
+/// 본문이 놓이는 바닥. 빈 곳은 누르지 못한다.
+private final class Stage: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
     }
 }

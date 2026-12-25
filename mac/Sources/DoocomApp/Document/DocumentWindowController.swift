@@ -28,6 +28,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// 칠 때마다 디스크에 묻지 않게, 파일이 바뀌었을 수 있을 때만 다시 본다.
     private var isFileLocked = false
     private var contentIsStale = true
+    private var barHeight: NSKeyValueObservation?
     private var missingFonts: [MissingFont] = []
     /// 모든 쪽 보기를 열기 전에 본문이 보던 자리(쪽과 그 위의 점)
     var reading: (page: Int, point: CGPoint)?
@@ -39,7 +40,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         pageView = PageView(session: session)
         let window = DocumentWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1240, height: 900),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true
         )
         window.page = pageView
         super.init(window: window)
@@ -53,11 +54,15 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         window.backgroundColor = Palette.chrome
         window.toolbarStyle = .unified
         window.contentView = workspace
+        // 탭 막대가 생기거나 전체 화면을 오가면 제목 막대의 높이가 달라진다.
+        barHeight = window.observe(\.contentLayoutRect) { [weak workspace] _, _ in MainActor.assumeIsolated { workspace?.needsLayout = true } }
         installToolbar()
         window.setFrame(CGRect(origin: window.frame.origin, size: Self.size(preferences.windowSize, on: window.screen ?? .main)), display: false)
         window.center()
         shouldCascadeWindows = true
         window.initialFirstResponder = pageView
+        // 배율과 보일 자리는 본문의 크기로 정한다. 크기가 없을 때 정하면 폭 맞춤이 가장 작은 배율이 되고 본문이 조금 굴러가 있다.
+        workspace.layoutSubtreeIfNeeded()
         pageView.delegate = self
         if preferences.fitsWidth { pageView.fitWidth() } else { pageView.setZoom(preferences.zoom) }
         pageView.spelling.isOn = preferences.spelling

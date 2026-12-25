@@ -31,6 +31,8 @@ final class RulerView: Surface, ShowsAccent {
 
     init() {
         super.init(Palette.chrome)
+        // 종이의 자리는 이 칸보다 넓을 수 있다.
+        clipsToBounds = true
         setAccessibilityElement(true)
         setAccessibilityRole(.ruler)
         setAccessibilityLabel("눈금자")
