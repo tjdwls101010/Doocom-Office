@@ -4,7 +4,7 @@ import DesignSystem
 extension CommandTable {
     static let edit: [Command] = [
         Command("edit.undo", "되돌리기", "Undo", ["실행 취소"], icon: .symbol("arrow.uturn.backward"), .at(.edit, 0), .system(#selector(PageView.undo(_:))), keys: [.mac("⌘Z"), .hancom("⌃Z")], needs: [.undo]),
-        Command("edit.redo", "다시 실행", "Redo", [], icon: .symbol("arrow.uturn.forward"), .at(.edit, 0), .system(#selector(PageView.redo(_:))), keys: [.mac("⇧⌘Z"), .hancom("⌃⇧Z")], needs: [.redo]),
+        Command("edit.redo", "다시 실행", "Redo", ["실행 복귀", "다시 하기"], icon: .symbol("arrow.uturn.forward"), .at(.edit, 0), .system(#selector(PageView.redo(_:))), keys: [.mac("⇧⌘Z"), .hancom("⌃⇧Z")], needs: [.redo]),
         Command("edit.cut", "오려 두기", "Cut", ["잘라내기"], icon: .symbol("scissors"), .at(.edit, 1), .system(#selector(NSText.cut(_:))), keys: [.mac("⌘X"), .hancom("⌃X"), .hancom("⇧⌦")], needs: [.selection]),
         Command("edit.copy", "복사하기", "Copy", [], icon: .symbol("doc.on.doc"), .at(.edit, 1), .system(#selector(NSText.copy(_:))), keys: [.mac("⌘C"), .hancom("⌃C")], needs: [.selection]),
         Command("edit.paste", "붙이기", "Paste", ["붙여넣기"], icon: .symbol("doc.on.clipboard"), .at(.edit, 1), .system(#selector(NSText.paste(_:))), keys: [.mac("⌘V"), .hancom("⇧Insert")]),

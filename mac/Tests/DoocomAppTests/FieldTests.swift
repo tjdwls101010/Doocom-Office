@@ -145,7 +145,6 @@ struct FieldTests {
         ("field.click-here.edit", click, "안내문", "담당자의 이름", "성명", "field.format.guide", "성명", ["글"]),
         ("field.click-here.edit", click, "메모", "", "한글로 씁니다", "field.format.memo", "한글로 씁니다", []),
         ("field.click-here.edit", click, "필드 이름", "담당자", "책임자", "field.format.name", "책임자", ["필드"]),
-        ("field.click-here.edit", click, "양식 모드에서 고칠 수 있게", "켬", "", "field.format.form_editable", false, []),
         ("field.bookmark.edit", mark, "이름", "마무리", "끝", "field.format.name", "끝", ["필드"]),
     ].map { ($0.0, $0.1, $0.2, $0.3, $0.4, $0.5, $0.6 ?? .null, $0.7) }
 

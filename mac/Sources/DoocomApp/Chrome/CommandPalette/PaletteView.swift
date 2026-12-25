@@ -70,7 +70,7 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     func search(_ text: String) {
         if box.text != text { box.text = text }
-        results = text.trimmingCharacters(in: .whitespaces).isEmpty ? Self.usual.map { CommandTable[$0] } : CommandSearch.find(text, in: CommandTable.all).map(\.command)
+        results = text.trimmingCharacters(in: .whitespaces).isEmpty ? Self.usual.map { CommandTable[$0] } : CommandSearch.find(text, in: CommandTable.all, name: name).map(\.command)
         table.reloadData()
         empty.isHidden = !results.isEmpty
         if !results.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false); table.scrollRowToVisible(0) }
@@ -83,10 +83,11 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         Announcer.say((count ? "\(results.count)개, " : "") + spoken(results[table.selectedRow]), from: self)
     }
 
+    private func name(_ command: Command) -> String { command.name(in: host.state) }
     private func keys(_ command: Command) -> String { host.keymap.shortcuts(of: command.id).prefix(2).map { $0.fullText }.joined(separator: ", ") }
 
     /// 이름, 쓸 수 없는 까닭, 단축키
-    private func spoken(_ command: Command) -> String { [command.name, command.unavailable(in: host.state), keys(command)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ") }
+    private func spoken(_ command: Command) -> String { [name(command), command.unavailable(in: host.state), keys(command)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ") }
 
     private func key(_ selector: Selector) -> Bool {
         switch selector {
@@ -130,7 +131,7 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         let icon = NSImageView(image: command.icon?.image(points: 13) ?? NSImage())
         icon.contentTintColor = reason == nil ? Palette.text : Palette.disabledText
         icon.fixed(width: 22, height: 20)
-        let name = Label(command.name, .systemFont(ofSize: 13), reason == nil ? Palette.text : Palette.secondaryText)
+        let name = Label(name(command), .systemFont(ofSize: 13), reason == nil ? Palette.text : Palette.secondaryText)
         let place = Label(command.menu.path, Typeface.label, Palette.secondaryText)
         let note = reason.map { [Label($0, Typeface.label, Palette.secondaryText)] } ?? []
         note.first?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

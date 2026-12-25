@@ -287,7 +287,7 @@ extension Dialogs {
                 .init(nil, [
                     [.choice(pages, "놓일 쪽", [("every", "모든 쪽"), ("odd", "홀수 쪽"), ("even", "짝수 쪽")]), .icons(alignment, "정렬", [("left", "왼쪽", .symbol("text.alignleft")), ("center", "가운데", .symbol("text.aligncenter")), ("right", "오른쪽", .symbol("text.alignright"))], if: isWritable)],
                     [.fact("지금 있는 것") { [unowned self] in describe(existing($0)) }],
-                    [.text(text, "글", placeholder: "비워 두면 빈칸으로 시작합니다", if: isWritable)],
+                    [.text(text, "글", placeholder: "비워 두면 빈칸으로 시작합니다", if: isWritable).showing([("{pages}", "‹전체 쪽수›"), ("{page}", "‹쪽 번호›")])],
                 ]),
                 .init(nil, [[.custom { [self] scope in
                     scope.model.watch { self.refill(scope) }
@@ -295,7 +295,7 @@ extension Dialogs {
                 }], [.custom { [self] scope in
                     let note = Label("", Typeface.label, Palette.secondaryText, wraps: true)
                     note.preferredMaxLayoutWidth = 440
-                    scope.model.watch { note.stringValue = isWritable(scope) ? "{page}는 그 쪽의 번호, {pages}는 전체 쪽수가 됩니다. 만들고 나면 커서가 그 안으로 들어가 이어 고칠 수 있습니다." : "그림이나 표, 여러 모양이 들어 있어 여기서는 글을 바꾸지 않습니다. 들어가서 고치면 모두 그대로 남습니다." }
+                    scope.model.watch { note.stringValue = isWritable(scope) ? "‹쪽 번호›는 그 쪽의 번호로, ‹전체 쪽수›는 전체 쪽수로 바뀝니다. 만들고 나면 커서가 그 안으로 들어가 이어 고칠 수 있습니다." : "그림이나 표, 여러 모양이 들어 있어 여기서는 글을 바꾸지 않습니다. 들어가서 고치면 모두 그대로 남습니다." }
                     return note
                 }]]),
             ])

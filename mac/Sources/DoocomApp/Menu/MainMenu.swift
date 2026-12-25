@@ -37,7 +37,7 @@ enum MainMenu {
             holder.submenu = menu
             bar.addItem(holder)
             switch name {
-            case .edit: menu.delegate = UndoTitles.shared
+            case .edit: menu.delegate = LiveTitles.shared
             case .window: NSApplication.shared.windowsMenu = menu
             case .help: NSApplication.shared.helpMenu = menu
             default: break
@@ -62,6 +62,8 @@ enum MainMenu {
             if submenus[title] == nil {
                 let holder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                 holder.submenu = NSMenu(title: title)
+                // 스타일의 이름은 문서마다 다르다. 펼 때 적는다.
+                if command.id.name.hasPrefix("style.apply.") { holder.submenu?.delegate = LiveTitles.shared }
                 submenus[title] = holder.submenu
                 menu.addItem(holder)
             }
@@ -130,14 +132,20 @@ final class RecentMenu: NSObject, NSMenuDelegate {
     }
 }
 
-/// 편집 메뉴의 되돌리기와 다시 실행이 무엇을 할지 말하게 한다. 글을 치는 칸이나 다른 창에 있으면 본문의 것이 아니므로, 메뉴를 열 때마다 본문이 받을 것인지부터 본다.
+/// 편집 메뉴의 되돌리기와 다시 실행이 무엇을 할지, 스타일의 메뉴가 무슨 스타일인지 말하게 한다. 글을 치는 칸이나 다른 창에 있으면 본문의 것이 아니므로, 메뉴를 열 때마다 본문이 받을 것인지부터 본다.
 @MainActor
-private final class UndoTitles: NSObject, NSMenuDelegate {
-    static let shared = UndoTitles()
+private final class LiveTitles: NSObject, NSMenuDelegate {
+    static let shared = LiveTitles()
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         for item in menu.items {
-            guard let id = (item.representedObject as? MenuCommand)?.id, ["edit.undo", "edit.redo"].contains(id), let action = item.action else { continue }
+            guard let id = (item.representedObject as? MenuCommand)?.id, let action = item.action else { continue }
+            if id.name.hasPrefix("style.apply.") {
+                let window = NSApplication.shared.mainWindow?.windowController as? DocumentWindowController
+                MainMenu.show(window.map { CommandTable[id].name(in: $0.stateNow) } ?? CommandTable[id].title, on: item, keymap: window?.keymap ?? DocumentController.preferences.keymap)
+                continue
+            }
+            guard ["edit.undo", "edit.redo"].contains(id) else { continue }
             // 목록이나 단추에 초점이 있으면 창이 받아 본문에 넘긴다.
             let taker = NSApplication.shared.target(forAction: action, to: nil, from: item)
             let window = ((taker as? PageView)?.window ?? taker as? DocumentWindow ?? (taker as? LivePanel)?.document)?.windowController as? DocumentWindowController

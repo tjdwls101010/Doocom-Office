@@ -49,11 +49,11 @@ final class SettingsView: Surface {
             .init(value: ChromeLayout.ribbon.rawValue, name: "리본") { LayoutPicture.draw(.ribbon, in: $0, $1) }, .init(value: ChromeLayout.compact.rawValue, name: "간결") { LayoutPicture.draw(.compact, in: $0, $1) },
         ]) { value in ChromeLayout(rawValue: value).map { preferences.view.layout = $0 } }
         layouts.show(preferences.view.layout.rawValue)
-        let format = ChoiceField("새 문서의 형식", [.init("hwpx", "HWPX (권장)"), .init("hwp", "HWP")]) { preferences.newDocumentFormat = $0 }
+        let format = ChoiceField("새 문서의 형식", HancomDocument.formats.map { .init($0.key, $0.key == "hwpx" ? "\($0.name), 권장" : $0.name) }) { preferences.newDocumentFormat = $0 }
         format.show(preferences.newDocumentFormat)
         let ruler = CheckBox("눈금자 보이기") { preferences.view.ruler = $0 }
         ruler.show(preferences.view.ruler)
-        let spelling = CheckBox("맞춤법이 틀린 낱말에 밑줄 긋기") { preferences.spelling = $0 }
+        let spelling = CheckBox(CommandTable["tools.spelling"].name) { preferences.spelling = $0 }
         spelling.show(preferences.spelling)
         let note = Label("연 문서는 원래 형식 그대로 저장합니다. 이 설정은 새로 만드는 문서에만 쓰입니다.", Typeface.label, Palette.secondaryText)
         let stack = column([

@@ -56,7 +56,7 @@ extension Dialogs {
                     [count("쪽", "pages", "쪽")], [count("글자(빈칸 포함)", "characters", "자")], [count("글자(빈칸 제외)", "characters_without_spaces", "자")], [count("낱말", "words", "개")],
                     [.fact("원고지(200자)") { "\(Int(($0.scope(.local).number("characters") / 200).rounded(.up)).formatted())장" }], [count("문단", "paragraphs", "개")], [count("구역", "sections", "개")],
                 ]),
-                .init("파일", [[.fact("형식") { $0.scope(.local).string("format").uppercased() }], [.fact("보호") { ["password": "암호", "distribution": "배포용(읽기만)"][$0.scope(.local).string("protection")] ?? "없음" }]]),
+                .init("파일", [[.fact("형식") { model in HancomDocument.formats.first { $0.key == model.scope(.local).string("format") }?.name ?? "" }], [.fact("보호") { ["password": "암호", "distribution": "배포용(읽기만)"][$0.scope(.local).string("protection")] ?? "없음" }]]),
                 .init("들어 있는 것", [[.fact("개체") { model in
                     let objects = model.scope(.local)["objects"]?.object ?? [:]
                     return objects.isEmpty ? "없음" : objects.sorted { $0.key < $1.key }.map { "\(objectNames[$0.key] ?? $0.key) \(Int($0.value.number ?? 0))" }.joined(separator: ", ")
