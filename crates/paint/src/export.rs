@@ -45,13 +45,14 @@ impl Painter {
         encoded(&*CGBitmapContextCreateImage(Some(&context))?)
     }
 
-    /// 쪽들을 차례로 담은 PDF. 글자는 고르고 찾을 수 있다. 종이의 크기는 쪽마다 다를 수 있다.
+    /// 쪽들을 차례로 담은 PDF. 글자는 고르고 찾을 수 있다. 종이의 크기는 쪽마다 다를 수 있다. 쪽 하나를 그릴 때마다 그린 수로 `goes_on`을 부르고, 거짓을 주면 그만두고 `None`이다.
     pub fn pdf<'a>(
         &mut self,
         pages: impl Iterator<Item = &'a Page>,
         resources: &dyn Resources,
         title: &str,
         author: &str,
+        mut goes_on: impl FnMut(usize) -> bool,
     ) -> Option<Vec<u8>> {
         let data = CFMutableData::new(None, 0)?;
         let consumer = CGDataConsumer::with_cf_data(Some(&data))?;
@@ -61,7 +62,7 @@ impl Painter {
             let info = CFDictionary::from_slices(&[kCGPDFContextTitle, kCGPDFContextAuthor], &[&*title, &*author]);
             CGPDFContextCreate(Some(&consumer), std::ptr::null(), Some(info.as_opaque()))
         }?;
-        for page in pages {
+        for (index, page) in pages.enumerate() {
             let paper = CGRect {
                 origin: CGPoint { x: 0.0, y: 0.0 },
                 size: paper_of(page)?,
@@ -77,6 +78,9 @@ impl Painter {
             CGContext::concat_ctm(Some(&context), downward(1.0, paper.size.height));
             self.draw(&context, page, resources);
             CGPDFContextEndPage(Some(&context));
+            if !goes_on(index + 1) {
+                return None;
+            }
         }
         CGPDFContextClose(Some(&context));
         Some(data.to_vec())

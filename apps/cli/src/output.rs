@@ -63,7 +63,7 @@ impl Failure {
             ExportError::Save(error) => Failure::save(session, error),
             ExportError::NoPage(..) => Failure::usage(error.to_string()),
             ExportError::Distribution => Failure::refused(error.to_string()),
-            ExportError::Drawing(_) => Failure::run(error.to_string()),
+            ExportError::Drawing(_) | ExportError::Stopped => Failure::run(error.to_string()),
         }
     }
 

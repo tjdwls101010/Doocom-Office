@@ -70,6 +70,11 @@ typedef struct DoocomRect {
   double height;
 } DoocomRect;
 
+/**
+ * 진행을 받는 함수: 그린 수, 모든 수, 부를 때 준 `user`. 거짓을 주면 그만둔다. PDF를 만드는 스레드에서 불린다.
+ */
+typedef bool (*_Nullable DoocomProgress)(uintptr_t, uintptr_t, void*_Nullable );
+
 typedef struct DoocomPlace {
   /**
    * 0부터 센 쪽
@@ -273,6 +278,17 @@ char *_Nullable doocom_printed_png(struct DoocomPrinted *_Nonnull printed,
                                    uintptr_t page,
                                    double dpi,
                                    const char *_Nullable path);
+
+/**
+ * 모든 쪽을 PDF 하나로 `path`에 내보낸다. 있던 파일은 덮는다. 성공이면 null, 실패하거나 그만두었으면 이유. 그만두면 파일을 만들지 않는다.
+ *
+ * # Safety
+ * `path`는 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_printed_pdf(struct DoocomPrinted *_Nonnull printed,
+                                   const char *_Nullable path,
+                                   DoocomProgress progress,
+                                   void *_Nullable user);
 
 /**
  * 등록된 모든 명령: `[{"id", "title", "description", "example", "schema"}]`

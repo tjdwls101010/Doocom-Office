@@ -35,6 +35,7 @@ fn doocom_printed
 fn doocom_printed_count
 fn doocom_printed_draw
 fn doocom_printed_free
+fn doocom_printed_pdf
 fn doocom_printed_png
 fn doocom_printed_size
 fn doocom_query
@@ -73,3 +74,4 @@ struct DoocomRange { start, end }
 struct DoocomRect { x, y, width, height }
 struct DoocomSession
 struct DoocomSnapshot
+type DoocomProgress

@@ -91,3 +91,29 @@ pub unsafe extern "C" fn doocom_printed_png(
         result.map_err(|error| error.to_string())
     }))
 }
+
+/// 진행을 받는 함수: 그린 수, 모든 수, 부를 때 준 `user`. 거짓을 주면 그만둔다. PDF를 만드는 스레드에서 불린다.
+pub type DoocomProgress = extern "C" fn(usize, usize, *mut std::ffi::c_void) -> bool;
+
+/// 모든 쪽을 PDF 하나로 `path`에 내보낸다. 있던 파일은 덮는다. 성공이면 null, 실패하거나 그만두었으면 이유. 그만두면 파일을 만들지 않는다.
+///
+/// # Safety
+/// `path`는 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_printed_pdf(
+    printed: &mut DoocomPrinted,
+    path: *const c_char,
+    progress: DoocomProgress,
+    user: *mut std::ffi::c_void,
+) -> *mut c_char {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let path = unsafe { take(path) };
+    error_text(guard(Err("내부 오류가 났다".into()), || {
+        let path = path?.ok_or("내보낼 곳을 말하지 않았다")?;
+        let DoocomPrinted { printed, painter } = printed;
+        let result = printed.export_pdf(painter, Path::new(path), true, |done, count| {
+            progress(done, count, user)
+        });
+        result.map_err(|error| error.to_string())
+    }))
+}

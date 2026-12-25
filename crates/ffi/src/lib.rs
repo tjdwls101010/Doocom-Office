@@ -21,8 +21,8 @@ pub use editing::{
     doocom_set_typing_format, doocom_step_cell, doocom_type_over, doocom_type_text, doocom_undo,
 };
 pub use printing::{
-    DoocomPrinted, doocom_printed, doocom_printed_count, doocom_printed_draw, doocom_printed_free, doocom_printed_png,
-    doocom_printed_size,
+    DoocomPrinted, DoocomProgress, doocom_printed, doocom_printed_count, doocom_printed_draw, doocom_printed_free,
+    doocom_printed_pdf, doocom_printed_png, doocom_printed_size,
 };
 pub use query::{
     doocom_commands, doocom_export_pdf, doocom_export_text, doocom_find_next, doocom_query, doocom_select,

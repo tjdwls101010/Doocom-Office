@@ -130,7 +130,7 @@ struct PrintingTests {
     }
 
     @Test("고른 쪽만 정한 해상도의 PNG로 내보내고, 있는 파일은 덮지 않는다")
-    func images() async throws {
+    func images() throws {
         let export = ImageExport(session: session, name: "보고서")
         #expect(Screen.faults(in: export.options).isEmpty)
         try Screen.shoot(export.options, "앱-그림 내보내기")
@@ -138,7 +138,7 @@ struct PrintingTests {
         export.range.stringValue = "5, 1-2"
         export.resolution.selectItem(withTag: 300)
         var steps: [Int] = []
-        #expect(try await export.write(to: work) { done, _ in steps.append(done) } == 3)
+        #expect(try export.work(to: work)({ done, _ in steps.append(done); return true }) == 3)
         #expect(steps == [1, 2, 3])
         // 595.28pt × 300 / 72 = 2480.3. 마지막 쪽은 가로다.
         for (name, width) in [("보고서-001.png", 2481), ("보고서-002.png", 2481), ("보고서-005.png", 3508)] {
@@ -151,7 +151,7 @@ struct PrintingTests {
     }
 
     @Test("인쇄한 것과 내보낸 PDF와 PNG는 같은 쪽이고, 채우지 않은 누름틀의 안내문이 없다")
-    func guides() async throws {
+    func guides() throws {
         let guide = String(repeating: "여기에 담당 부서의 이름과 연락처를 빠짐없이 적으세요. ", count: 120)
         try session.run([EngineOperation("field.click_here", ["at": "s1/p1", "guide": .string(guide), "name": "담당"])])
         try #require(session.pageCount > 5, "안내문이 화면에서 쪽을 늘려야 한다")
@@ -162,16 +162,16 @@ struct PrintingTests {
         let own = try pages(try printed { _ in })
         #expect(own.count == 5 && !own.contains { $0.contains("연락처") }, "\(own.count)쪽")
         #expect(zip(own, Self.words).allSatisfy { $0.contains($1) })
-        #expect(try await ImageExport(session: session, name: "그림").write(to: work) { _, _ in } == 5)
+        #expect(try ImageExport(session: session, name: "그림").work(to: work)({ _, _ in true }) == 5)
         #expect(session.pageCount > 5, "화면은 그대로다")
     }
 
     /// Finder는 디스크 이름의 `:`을 `/`로 보인다.
     @Test("이름에 /가 보이는 문서도 PNG로 내보낸다")
-    func slashInName() async throws {
+    func slashInName() throws {
         let export = ImageExport(session: session, name: "2026/12/25")
         export.range.stringValue = "1"
-        #expect(try await export.write(to: work) { _, _ in } == 1)
+        #expect(try export.work(to: work)({ _, _ in true }) == 1)
         #expect(try FileManager.default.contentsOfDirectory(atPath: work.path) == ["2026:12:25-001.png"])
     }
 

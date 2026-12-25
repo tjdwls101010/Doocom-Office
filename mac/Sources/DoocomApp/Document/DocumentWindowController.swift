@@ -18,6 +18,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// F3을 잇달아 누른 횟수
     var blockPresses = 0
     var dialog: DialogController?
+    /// 뒤에서 하고 있는 내보내기
+    var exporting: ExportJob?
     private var isRefreshing = false
     /// 칠 때마다 디스크에 묻지 않게, 파일이 바뀌었을 수 있을 때만 다시 본다.
     private var isFileLocked = false
@@ -201,7 +203,11 @@ final class DocumentWindowController: NSWindowController, CommandHost {
 
     @objc private func reloadSidebar() { workspace.sidebar.reload() }
 
-    func say(_ text: String?, isUrgent: Bool = false) { workspace.status.say(text, isUrgent: isUrgent) }
+    func say(_ text: String?, isUrgent: Bool = false) {
+        // 내보내는 동안에는 진행을 지우지 않는다. 할 말이 있으면 보이고, 다음 쪽에서 진행이 돌아온다.
+        if text == nil, exporting != nil { return }
+        workspace.status.say(text, isUrgent: isUrgent)
+    }
 
     /// 까닭이 풀리거나 사람이 닫을 때까지 본문 위에 남는 경고
     func warn(_ warning: Warning, _ text: String) { workspace.banner.show(warning, text) }

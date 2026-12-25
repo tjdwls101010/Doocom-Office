@@ -255,12 +255,18 @@ extension DocumentWindowController {
     func export(_ kind: String, to url: URL) {
         let isLocked = session.summary?.protection == "password"
         do {
-            if kind == "pdf" { try session.exportPDF(to: url) } else {
-                let markdown = kind == "md"
-                if case .wouldLose(let reason) = try session.exportText(to: url, markdown: markdown) {
-                    guard HancomDocument.askLoss(.init(title: "글만 내보내면 빠지는 것이 있습니다", detail: Wording.forPeople(reason), confirm: "그래도 내보내기")) == .accept else { return }
-                    _ = try session.exportText(to: url, markdown: markdown, allowingLoss: true)
+            if kind == "pdf" {
+                guard session.summary?.protection != "distribution" else { return say("배포용 문서는 PDF로 내보낼 수 없습니다", isUrgent: true) }
+                let pages = session.printed()
+                return makeFiles("PDF", at: url, note: isLocked ? ". 이 파일에는 암호가 걸리지 않습니다" : "") { goesOn in
+                    try pages.exportPDF(to: url, goesOn: goesOn)
+                    return 1
                 }
+            }
+            let markdown = kind == "md"
+            if case .wouldLose(let reason) = try session.exportText(to: url, markdown: markdown) {
+                guard HancomDocument.askLoss(.init(title: "글만 내보내면 빠지는 것이 있습니다", detail: Wording.forPeople(reason), confirm: "그래도 내보내기")) == .accept else { return }
+                _ = try session.exportText(to: url, markdown: markdown, allowingLoss: true)
             }
             say("“\(url.lastPathComponent)”로 내보냈습니다" + (isLocked ? ". 이 파일에는 암호가 걸리지 않습니다" : ""))
         } catch { say(error.localizedDescription, isUrgent: true) }
@@ -273,12 +279,32 @@ extension DocumentWindowController {
         let panel = export.panel
         panel.beginSheetModal(for: window) { [weak self] answer in
             guard answer == .OK, let folder = panel.url else { return }
-            Task { @MainActor in
-                do {
-                    let count = try await export.write(to: folder) { self?.say("PNG로 내보내는 중: \($0)/\($1)쪽") }
-                    let isLocked = self?.session.summary?.protection == "password"
-                    self?.say("PNG 파일 \(count)개를 만들었습니다" + (isLocked ? ". 그림에는 암호가 걸리지 않습니다" : ""))
-                } catch { self?.say(error.localizedDescription, isUrgent: true) }
+            guard let self else { return }
+            let isLocked = self.session.summary?.protection == "password"
+            do { self.makeFiles("PNG", at: folder, note: isLocked ? ". 그림에는 암호가 걸리지 않습니다" : "", try export.work(to: folder)) } catch { self.say(error.localizedDescription, isUrgent: true) }
+        }
+    }
+
+    /// PDF와 PNG를 뒤에서 만든다. 상태줄에 진행과 '멈추기'가 있고, 끝나거나 멈추면 만든 것을 Finder에서 볼 수 있다. `place`는 만든 파일이나 그 폴더다.
+    private func makeFiles(_ kind: String, at place: URL, note: String, _ work: @escaping @Sendable (_ goesOn: @escaping (Int, Int) -> Bool) throws -> Int) {
+        guard exporting == nil else { return say("앞의 내보내기가 끝난 뒤에 다시 해 주세요", isUrgent: true) }
+        let job = ExportJob()
+        exporting = job
+        let status = workspace.status
+        let stop: StatusBarView.Act = ("멈추기", { [weak job] in job?.stop() })
+        status.say("\(kind)로 내보내는 중", act: stop, stays: true, fraction: 0)
+        job.onProgress = { [weak self] done, count in
+            guard self?.exporting === job else { return }
+            status.say("\(kind)로 내보내는 중: \(done)/\(count)쪽", act: stop, stays: true, isQuiet: true, fraction: Double(done) / Double(max(count, 1)))
+        }
+        job.run(work) { [weak self] end in
+            self?.exporting = nil
+            let reveal: StatusBarView.Act = ("Finder에서 보기", { StartView.reveal(place) })
+            let made = { (count: Int) in kind == "PDF" ? "“\(place.lastPathComponent)”로 내보냈습니다" : "PNG 파일 \(count)개를 만들었습니다" }
+            switch end {
+            case .done(let count): status.say(made(count) + note, act: reveal)
+            case .stopped(let count): status.say("내보내기를 멈췄습니다. " + (count == 0 ? "만든 파일은 없습니다" : made(count)), act: count == 0 ? nil : reveal)
+            case .failed(let reason, let count): status.say((count == 0 ? "" : "\(count)개를 만든 뒤 멈췄습니다: ") + reason, isUrgent: true, act: count == 0 ? nil : reveal)
             }
         }
     }

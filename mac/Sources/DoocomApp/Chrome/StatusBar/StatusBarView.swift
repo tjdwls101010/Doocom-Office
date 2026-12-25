@@ -21,6 +21,12 @@ final class StatusBarView: Surface {
     private let host: CommandHost
     private var state = DocumentState()
     private(set) var message: (text: String, isUrgent: Bool)?
+    /// 알림 뒤에 놓는 단추의 이름과 할 일
+    typealias Act = (title: String, does: @MainActor () -> Void)
+    private(set) var act: ToolButton?
+    /// 얼마나 했는가(0...1). 뒤에서 하는 일이 있을 때만 막대로 보인다.
+    private(set) var fraction: Double?
+    private static let bar: CGFloat = 80
     private let slider = NSSlider()
     private let minus: ToolButton
     private let plus: ToolButton
@@ -90,8 +96,18 @@ final class StatusBarView: Surface {
             window?.invalidateCursorRects(for: self)
             explainCut()
         }
+        if let act {
+            let size = act.intrinsicContentSize
+            act.frame = CGRect(x: min(messageLeft + messageWidth + 8, right - 12 - size.width), y: (bounds.height - Height.control) / 2, width: size.width, height: Height.control)
+        }
         needsDisplay = true
     }
+
+    /// 알림이 시작하는 곳. 앞에 있는 글들의 다음이다.
+    private var messageLeft: CGFloat { (places.last.map { $0.rect.maxX - 6 } ?? -6) + 20 }
+    /// 알림과 막대가 차지하는 폭. 자리가 모자라면 글을 줄인다.
+    private var messageWidth: CGFloat { min(message.map { width($0.text) } ?? 0, textRoom) + (fraction == nil ? 0 : Self.bar + 10) }
+    private var textRoom: CGFloat { max(0, right - 12 - messageLeft - (act.map { $0.intrinsicContentSize.width + 8 } ?? 0) - (fraction == nil ? 0 : Self.bar + 10)) }
 
     @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String { item(at: point)?.help ?? "" }
 
@@ -133,14 +149,28 @@ final class StatusBarView: Surface {
     }
 
     /// 다음에 문서가 바뀔 때까지 보인다. 화면을 읽어 주는 사람에게도 알린다.
-    func say(_ text: String?, isUrgent: Bool = false) {
+    ///
+    /// `isQuiet`면 화면을 읽어 주는 사람에게 말하지 않는다. 진행은 상태줄에 가면 읽을 수 있다.
+    func say(_ text: String?, isUrgent: Bool = false, act: Act? = nil, stays: Bool = false, isQuiet: Bool = false, fraction: Double? = nil) {
+        self.fraction = fraction
+        if self.act?.title != act?.title || !stays { show(act) }
         guard message?.text != text else { return }
         message = text.map { ($0, isUrgent) }
         explainCut()
         arrange()
-        Announcer.say(text, from: self)
+        if !isQuiet { Announcer.say(text, from: self) }
         tellValue()
         needsDisplay = true
+    }
+
+    private func show(_ own: Act?) {
+        act?.removeFromSuperview()
+        act = own.map { own in
+            let button = ToolButton(own.title, icon: nil, look: .named) { _ in own.does() }
+            addSubview(button)
+            return button
+        }
+        needsLayout = true
     }
 
     @objc private func slid() { onZoom(exp(slider.doubleValue)) }
@@ -166,10 +196,10 @@ final class StatusBarView: Surface {
     private var room: CGFloat { right - 28 }
 
     /// 자리가 모자라 다 보이지 못하는 알림은 도움말로도 보인다.
-    private func explainCut() { toolTip = message.flatMap { width($0.text) > room ? $0.text : nil } }
+    private func explainCut() { toolTip = message.flatMap { width($0.text) > min(room, max(textRoom, 0)) ? $0.text : nil } }
 
     private var shown: [Item] {
-        let room = self.room - (message.map { width($0.text) + 24 } ?? 0)
+        let room = self.room - (message.map { width($0.text) + 24 } ?? 0) - (act.map { $0.intrinsicContentSize.width + 8 } ?? 0) - (fraction == nil ? 0 : Self.bar + 10)
         // 모든 쪽 보기에서는 커서가 보이지 않아 줄과 칸을 말할 것이 없다.
         let items = Item.allCases.filter { !state.view.allPages || $0 != .place }
         let groups = items.map { Folding.Group(widths: [width(text($0)) + 20, 0], importance: -$0.rawValue) }
@@ -209,7 +239,14 @@ final class StatusBarView: Surface {
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
             let look: [NSAttributedString.Key: Any] = [.font: Typeface.digits, .foregroundColor: message.isUrgent ? Palette.danger : Palette.accent, .paragraphStyle: style]
-            (message.text as NSString).draw(in: CGRect(x: x, y: 6, width: max(0, right - 12 - x), height: 16), withAttributes: look)
+            (message.text as NSString).draw(in: CGRect(x: x, y: 6, width: min(textRoom, width(message.text) + 1), height: 16), withAttributes: look)
+            if let fraction {
+                let track = CGRect(x: x + min(textRoom, width(message.text)) + 10, y: bounds.midY - 2, width: Self.bar, height: 4)
+                Palette.pressed.setFill()
+                NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
+                Palette.accent.setFill()
+                NSBezierPath(roundedRect: CGRect(x: track.minX, y: track.minY, width: max(4, track.width * fraction), height: 4), xRadius: 2, yRadius: 2).fill()
+            }
         }
         let zoom = NSAttributedString(string: zoomText, attributes: [.font: Typeface.digits, .foregroundColor: Palette.secondaryText])
         zoom.draw(at: NSPoint(x: percent.frame.midX - zoom.size().width / 2, y: 6))

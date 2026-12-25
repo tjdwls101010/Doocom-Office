@@ -1,6 +1,6 @@
 const Part::ALL
 enum CommandError { Unknown, BadParams, BadAddress, Refused, Internal }
-enum ExportError { NoPage, Distribution, Drawing, Save }
+enum ExportError { NoPage, Distribution, Stopped, Drawing, Save }
 enum FileFormat { Hwp, Hwpx }
 enum ListFormat { None, Outline, Number, Bullet }
 enum Lock { None, Locked, WillLock, WillUnlock, WillChange }
@@ -28,6 +28,7 @@ fn Part::describes
 fn Part::name
 fn Part::taking
 fn Part::usual
+fn Printed::export_pdf
 fn Printed::pages
 fn Printed::render_page
 fn Script::find_files_in
