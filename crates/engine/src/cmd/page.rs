@@ -21,8 +21,8 @@ use doocom_geom::unit::HwpUnit;
 use doocom_model::{
     columns::{ColumnWidth, ColumnWidths, Columns},
     document::{PageSetup, Section},
-    number::{AutoNumber, HeaderFooter, Hidden, NewNumber, PageNumber, PageNumberPlace},
-    paragraph::{Control, ControlKind, Inline, List, ListRole, Paragraph, Setting},
+    number::{AutoNumber, HeaderFooter, Hidden, NewNumber, NumberKind as Counted, PageNumber, PageNumberPlace},
+    paragraph::{Control, ControlKind, Inline, List, ListRole, Paragraph, Setting, has_inline},
     position::{ParagraphPath, Position},
     step::{Side, Step},
     style::ParaShape,
@@ -309,7 +309,10 @@ impl Command for Break {
     const TITLE: &'static str = "쪽 나누기";
     const DESCRIPTION: &'static str = "여기서부터 새 쪽으로 나눈다. 문단 가운데면 문단도 둘로 나뉜다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p3"}"#;
-    const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
+    const FAILURES: &'static [&'static str] = &[
+        "표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다.",
+        "바꿀 머리말에 표나 그림이 들어 있으면 실패한다. 안의 문단을 고치거나 먼저 `object.delete`로 지운다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let mut at = body(context, &self.at, "쪽을 나눌")?;
@@ -337,7 +340,10 @@ impl Command for ColumnBreak {
     const TITLE: &'static str = "단 나누기";
     const DESCRIPTION: &'static str = "여기서부터 다음 단으로 나눈다. 단이 하나면 다음 쪽으로 간다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p3"}"#;
-    const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
+    const FAILURES: &'static [&'static str] = &[
+        "표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다.",
+        "바꿀 꼬리말에 표나 그림이 들어 있으면 실패한다. 안의 문단을 고치거나 먼저 `object.delete`로 지운다.",
+    ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let mut at = body(context, &self.at, "단을 나눌")?;
@@ -722,14 +728,14 @@ pub struct Header {
     /// 머리말의 글. 줄바꿈(\n)마다 새 문단이 된다. `{page}`는 그 쪽의 번호, `{pages}`는 전체 쪽수가 된다.
     #[serde(default)]
     text: String,
-    /// 정렬. 적지 않으면 스타일을 따른다.
+    /// 정렬. 적지 않으면 스타일을 따르고, 있던 것의 글을 바꿀 때는 그대로다.
     alignment: Option<Alignment>,
 }
 
 impl Command for Header {
     const ID: &'static str = "page.header";
     const TITLE: &'static str = "머리말";
-    const DESCRIPTION: &'static str = "이 문단이 놓인 쪽부터 되풀이할 머리말을 넣는다. 같은 문단에 같은 쪽의 머리말이 있으면 그 글을 바꾼다. `as`로 이름을 붙이면 뒤 명령이 그 글을 `$이름/p1`로 이어 고친다.";
+    const DESCRIPTION: &'static str = "이 문단이 놓인 쪽부터 되풀이할 머리말을 넣는다. 같은 문단에 같은 쪽의 머리말이 있으면 모양은 두고 그 글을 바꾼다. `as`로 이름을 붙이면 뒤 명령이 그 글을 `$이름/p1`로 이어 고친다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "text": "사업 보고서"}"#;
     const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
 
@@ -755,15 +761,14 @@ pub struct Footer {
     /// 꼬리말의 글. 줄바꿈(\n)마다 새 문단이 된다. `{page}`는 그 쪽의 번호, `{pages}`는 전체 쪽수가 된다.
     #[serde(default)]
     text: String,
-    /// 정렬. 적지 않으면 스타일을 따른다.
+    /// 정렬. 적지 않으면 스타일을 따르고, 있던 것의 글을 바꿀 때는 그대로다.
     alignment: Option<Alignment>,
 }
 
 impl Command for Footer {
     const ID: &'static str = "page.footer";
     const TITLE: &'static str = "꼬리말";
-    const DESCRIPTION: &'static str =
-        "이 문단이 놓인 쪽부터 되풀이할 꼬리말을 넣는다. 같은 문단에 같은 쪽의 꼬리말이 있으면 그 글을 바꾼다.";
+    const DESCRIPTION: &'static str = "이 문단이 놓인 쪽부터 되풀이할 꼬리말을 넣는다. 같은 문단에 같은 쪽의 꼬리말이 있으면 모양은 두고 그 글을 바꾼다.";
     const EXAMPLE: &'static str = r#"{"at": "s1/p1", "text": "2026년 12월", "pages": "odd"}"#;
     const FAILURES: &'static [&'static str] = &["표의 칸이나 글상자 안의 주소면 실패한다. 본문의 문단을 가리킨다."];
 
@@ -790,12 +795,34 @@ fn running(
         PageEdge::Bottom => "꼬리말",
     };
     let at = body(context, address, &format!("{name}을 넣을"))?;
-    let own = HeaderFooter {
+    let mut own = HeaderFooter {
         edge: edge.into(),
         pages: pages.unwrap_or(Pages::Every).into(),
         vertical_alignment: CellAlignment::Top,
     };
+    let is_same = move |other: &Setting| matches!(other, Setting::HeaderFooter(other) if (other.edge, other.pages) == (own.edge, own.pages));
     let mut blank = styled_paragraph(&context.draft.document, &at, name);
+    // 있던 것은 글만 바꾼다. 새로 만들면 로고와 표와 서식이 말없이 사라진다.
+    let known = context.draft.paragraph(&at.path).and_then(|own| {
+        let mut controls = own.controls();
+        controls
+            .find(|(_, own)| own.setting.as_ref().is_some_and(is_same))
+            .map(|(_, own)| own.clone())
+    });
+    if let Some(known) = known {
+        if known.lists.iter().flat_map(|own| &own.paragraphs).any(holds_more) {
+            return Err(CommandError::Refused(format!(
+                "{address}: 이 {name}에는 글 말고도 표나 그림 같은 것이 들어 있어 통째로 바꾸지 않는다. 남기고 고치려면 그 안의 문단을 고치고, 새로 만들려면 먼저 `object.delete`로 지운다"
+            )));
+        }
+        if let Some(Setting::HeaderFooter(known)) = &known.setting {
+            own.vertical_alignment = known.vertical_alignment;
+        }
+        if let Some(first) = known.lists.first().and_then(|own| own.paragraphs.first()) {
+            let shape = first.shape_at(first.text_start());
+            blank = Paragraph::new(first.para_shape, first.style, shape);
+        }
+    }
     if let Some(align) = align {
         blank.para_shape = context.draft.with_styles(|styles| {
             let own = styles.para_shape(blank.para_shape).cloned().unwrap_or_default();
@@ -814,8 +841,7 @@ fn running(
         }],
         ..setting(ControlKind::HeaderFooter, Setting::HeaderFooter(own))
     };
-    let same = |other: &Setting| matches!(other, Setting::HeaderFooter(other) if (other.edge, other.pages) == (own.edge, own.pages));
-    let at = replace_setting(context, &at.path, control, same);
+    let at = replace_setting(context, &at.path, control, is_same);
     let mut end = first_of(&at, 0);
     let last = text.replace("\r\n", "\n").matches(['\n', '\r']).count();
     end.path = end.path.with_index(last);
@@ -823,12 +849,50 @@ fn running(
     Ok(end)
 }
 
+/// 글 속에서 저절로 매겨지는 번호를 적는 말
+const NUMBER_MARKS: [(&str, Counted); 2] = [("{page}", Counted::Page), ("{pages}", Counted::TotalPages)];
+
+/// 글과 번호 말고 다른 것이 든 문단인가. 책갈피처럼 보이지 않는 표시도 지우면 잃는 것이다.
+fn holds_more(own: &Arc<Paragraph>) -> bool {
+    own.controls().any(|(_, own)| own.kind != ControlKind::Number)
+}
+
+/// 머리말이나 꼬리말의 글이 `page.header`로 똑같이 다시 만들 수 있는 것이면 그 글. 문단이 여럿이거나 모양이 섞였거나 번호의 꼴을 바꾼 것은 아니다.
+pub fn plain_text(own: &Control) -> Option<String> {
+    let [paragraph] = &own.lists.first()?.paragraphs[..] else {
+        return None;
+    };
+    let shape = paragraph.shape_at(0);
+    let is_even = paragraph.shapes_in(0..paragraph.len()).all(|(_, own)| own == shape);
+    let mut text = String::new();
+    let mut plain = vec![];
+    let mut controls = paragraph.inlines().iter();
+    for unit in paragraph.units() {
+        if !has_inline(*unit) {
+            plain.push(*unit);
+            continue;
+        }
+        let Some(Inline::Control(control)) = controls.next() else {
+            return None;
+        };
+        let Some(Setting::AutoNumber(number)) = &control.setting else {
+            return None;
+        };
+        let (mark, _) = NUMBER_MARKS.iter().find(|(_, kind)| *kind == number.kind)?;
+        if number.format != AutoNumber::default().format {
+            return None;
+        }
+        text.push_str(&String::from_utf16_lossy(&plain));
+        text.push_str(mark);
+        plain.clear();
+    }
+    text.push_str(&String::from_utf16_lossy(&plain));
+    is_even.then_some(text)
+}
+
 /// `{page}`와 `{pages}`를 저절로 매겨지는 번호로 바꾼다.
 fn fill_numbers(own: &mut Paragraph) {
-    for (mark, kind) in [
-        ("{page}", doocom_model::number::NumberKind::Page),
-        ("{pages}", doocom_model::number::NumberKind::TotalPages),
-    ] {
+    for (mark, kind) in NUMBER_MARKS {
         let mark: Vec<u16> = mark.encode_utf16().collect();
         while let Some(at) = own.units().windows(mark.len()).position(|own| own == mark) {
             let number = Setting::AutoNumber(AutoNumber {

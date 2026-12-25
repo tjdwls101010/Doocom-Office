@@ -87,7 +87,7 @@ struct LookTests {
     @Test("무엇을 할지 고르는 그림 단추에는 이름이 보인다")
     func namedChoices() throws {
         let bench = try Bench.report(.cells("r2c1:r3c2"))
-        for (id, tab, names) in [(DialogID.deleteLines, 0, ["고른 줄", "고른 칸"]), (.insertLines, 0, ["위에 줄", "오른쪽에 칸"]), (.table, 2, ["어울림", "자리 차지", "글 앞으로", "글 뒤로"]), (.headerFooter, 0, ["머리말", "꼬리말"])] {
+        for (id, tab, names) in [(DialogID.deleteLines, 0, ["고른 줄", "고른 칸"]), (.insertLines, 0, ["위에 줄", "오른쪽에 칸"]), (.table, 2, ["어울림", "자리 차지", "글 앞으로", "글 뒤로"])] {
             let (dialog, _) = try open(id, in: bench, tab: tab)
             let buttons = dialog.view.form.descendants(ToolButton.self)
             for name in names { #expect(buttons.first { $0.title == name }?.look == .named, "\(id) \(name)") }

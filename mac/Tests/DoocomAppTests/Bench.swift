@@ -188,3 +188,8 @@ struct Hand {
         }
     }
 }
+
+extension DialogView {
+    /// 지금 보이는 아래 왼쪽 단추들
+    var shownExtras: [String] { stops.compactMap { $0 as? PushButton }.filter { !$0.isHidden && spec.extras.map { $0.title(model) }.contains($0.title) && $0 !== confirm }.map(\.title) }
+}

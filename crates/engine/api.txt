@@ -95,6 +95,7 @@ fn Session::revision
 fn Session::run
 fn Session::run_all
 fn Session::run_script
+fn Session::running_on
 fn Session::save
 fn Session::save_as
 fn Session::select
@@ -162,6 +163,7 @@ struct Printed
 struct Properties { params, mixed, details }
 struct Query { text, regex, match_case, whole_word, char, para, style }
 struct RepeatedText { kind, list, area, has_caret }
+struct Running { kind, pages, object, from_page, text, alignment }
 struct Scope
 struct Script { rev, ops }
 struct ScriptOutcome { pages_before, pages_after, changed, said, changed_tables, names, first_moved, merged_cells, substituted_fonts, unknown }

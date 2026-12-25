@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use doocom_engine::{Motion, Session};
+use doocom_engine::{Motion, RepeatedKind, Session};
 use doocom_model::position::Position;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -301,5 +301,138 @@ fn 머리말에서_다른_머리말로_바로_가면_보던_쪽의_것에_커서
         session.caret_place().unwrap().page,
         2,
         "앞의 머리말을 보이던 쪽이 아니다"
+    );
+}
+
+// ---- 있는 머리말을 알아보고 지키기 ----
+//
+// 나중에 넣은 것이 문단의 앞에 놓이므로 `three_pages`의 꼬리말이 h1, 머리말이 h2다.
+
+/// 머리말의 첫 문단과 첫 글자의 모양
+fn look(session: &Session, at: &str) -> (doocom_model::style::ParaShape, doocom_model::style::CharShape) {
+    let path = doocom_engine::Address::resolve(&address(at), session.document()).unwrap();
+    let own = session.document().paragraph(&path).unwrap();
+    let styles = &session.document().styles;
+    let shape = own.shape_at(own.text_start());
+    (
+        styles.para_shape(own.para_shape).unwrap().clone(),
+        styles.char_shape(shape).unwrap().clone(),
+    )
+}
+
+#[test]
+fn 그_쪽에_실제로_쓰이는_머리말을_달린_문단과_함께_찾는다() {
+    let mut session = three_pages();
+    for page in 0..3 {
+        let own = session.running_on(page);
+        assert_eq!(own.len(), 2, "{page}쪽");
+        assert_eq!(own[0].object.to_string(), "s1/p1/h2");
+        assert_eq!((own[0].kind, own[0].from_page), (RepeatedKind::Header, 1));
+        assert_eq!(own[0].text.as_deref(), Some("머리"));
+        assert_eq!(
+            (own[1].object.to_string(), own[1].kind),
+            ("s1/p1/h1".into(), RepeatedKind::Footer)
+        );
+    }
+    // 마지막 쪽에서 새 머리말이 시작하면 그 쪽부터 그것이 쓰인다.
+    let last = session.pages().iter().nth(2).unwrap().lines()[0].path.clone();
+    let last = doocom_engine::Address::of(
+        session.document(),
+        &doocom_model::position::ParagraphPath::body(last.section(), last.body_index()),
+    );
+    run(
+        &mut session,
+        "page.header",
+        json!({ "at": last, "text": "{page} / {pages}", "alignment": "right" }),
+    );
+    let own = session.running_on(2);
+    assert_eq!(
+        (own[0].from_page, own[0].text.as_deref()),
+        (3, Some("{page} / {pages}"))
+    );
+    assert_eq!(json!(own[0].alignment), json!("right"));
+    assert_eq!(session.running_on(0)[0].text.as_deref(), Some("머리"));
+    assert!(session.running_on(99).is_empty());
+}
+
+#[test]
+fn 여러_모양이나_표가_든_머리말의_글은_주지_않는다() {
+    let mut session = three_pages();
+    run(
+        &mut session,
+        "char.format",
+        json!({ "from": "s1/p1/h2/p1@0", "to": "s1/p1/h2/p1@1", "set": { "bold": true } }),
+    );
+    run(
+        &mut session,
+        "table.create",
+        json!({ "at": "s1/p1/h1/p1", "rows": 1, "columns": 2 }),
+    );
+    let own = session.running_on(0);
+    assert_eq!((own.len(), &own[0].text, &own[1].text), (2, &None, &None));
+}
+
+#[test]
+fn 머리말의_글을_바꿔도_모양과_정렬은_남는다() {
+    let mut session = three_pages();
+    let first = "s1/p1/h2/p1";
+    run(
+        &mut session,
+        "char.format",
+        json!({ "from": first, "to": first, "set": { "bold": true, "size": "14pt" } }),
+    );
+    run(
+        &mut session,
+        "para.format",
+        json!({ "from": first, "to": first, "set": { "alignment": "center", "space_after": "3pt" } }),
+    );
+    let before = look(&session, first);
+    run(
+        &mut session,
+        "page.header",
+        json!({ "at": "s1/p1", "text": "새 머리 {page}\n둘째 줄" }),
+    );
+    assert_eq!(look(&session, first), before);
+    assert_eq!(look(&session, "s1/p1/h2/p2"), before);
+    let texts: Vec<_> = session
+        .document()
+        .every_paragraph()
+        .map(|(_, own)| own.plain_text())
+        .collect();
+    assert!(
+        texts.contains(&"새 머리 ".into()) && !texts.contains(&"머리".into()),
+        "{texts:?}"
+    );
+    // 정렬을 적으면 정렬만 바뀐다.
+    run(
+        &mut session,
+        "page.header",
+        json!({ "at": "s1/p1", "text": "끝", "alignment": "right" }),
+    );
+    let after = look(&session, first);
+    assert_eq!((after.1, after.0.space_after), (before.1, before.0.space_after));
+    assert_ne!(after.0.alignment, before.0.alignment);
+}
+
+#[test]
+fn 표나_그림이_든_머리말은_통째로_바꾸지_않고_까닭을_말한다() {
+    let mut session = three_pages();
+    run(
+        &mut session,
+        "table.create",
+        json!({ "at": "s1/p1/h2/p1", "rows": 1, "columns": 2 }),
+    );
+    let before = session.document().clone();
+    let told = session
+        .run("page.header", json!({ "at": "s1/p1", "text": "덮는 글" }))
+        .unwrap_err()
+        .to_string();
+    assert!(told.contains("표나 그림") && told.contains("object.delete"), "{told}");
+    assert!(*session.document() == before);
+    // 다른 쪽의 것은 따로 있는 머리말이라 새로 만든다.
+    run(
+        &mut session,
+        "page.header",
+        json!({ "at": "s1/p1", "text": "홀수", "pages": "odd" }),
     );
 }

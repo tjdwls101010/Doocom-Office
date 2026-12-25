@@ -24,7 +24,7 @@ final class DialogView: Surface {
         for (source, usual) in spec.usual { model.start(source, usual) }
         forms = spec.tabs.map { FormView($0, model: model, fonts: fonts, width: spec.width) }
         super.init(Palette.panel)
-        confirm = PushButton(spec.confirm, isPrimary: true, key: "\r") { [weak self] in self?.onConfirm() }
+        confirm = PushButton(spec.confirmTitle?(model) ?? spec.confirm, isPrimary: true, key: "\r") { [weak self] in self?.onConfirm() }
         cancel = PushButton(spec.cancel, key: "\u{1b}") { [weak self] in self?.onCancel() }
         extras = spec.extras.enumerated().map { index, extra in PushButton(extra.title(model)) { [weak self] in self?.onExtra(index) } }
 
@@ -69,7 +69,7 @@ final class DialogView: Surface {
         show(0)
         model.watch { [weak self] in
             self?.linkStops()
-            self?.nameExtras()
+            self?.nameButtons()
         }
         setFrameSize(fittingSize)
     }
@@ -85,6 +85,7 @@ final class DialogView: Surface {
         model.tab = index
         for (position, form) in forms.enumerated() { form.isHidden = position != index }
         linkStops()
+        nameButtons()
     }
 
     /// Tab 하나로 탭 띠, 칸, 단추를 모두 돌고 처음으로 돌아온다.
@@ -97,10 +98,16 @@ final class DialogView: Surface {
     /// 열자마자 고칠 수 있게 첫 칸에 초점을 둔다.
     var firstStop: NSView { form.stops.first ?? confirm }
 
-    private func nameExtras() {
-        for (button, extra) in zip(extras, spec.extras) where button.title != extra.title(model) {
-            button.title = extra.title(model)
+    private func nameButtons() {
+        func name(_ button: PushButton, _ title: String) {
+            guard button.title != title else { return }
+            button.title = title
             button.invalidateIntrinsicContentSize()
+        }
+        spec.confirmTitle.map { name(confirm, $0(model)) }
+        for (button, extra) in zip(extras, spec.extras) {
+            name(button, extra.title(model))
+            button.isHidden = !extra.isShown(model)
         }
     }
 

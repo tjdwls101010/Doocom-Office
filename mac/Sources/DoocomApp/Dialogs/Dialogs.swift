@@ -25,7 +25,7 @@ enum Dialogs {
         case .pageSetup: pageSetup
         case .section: section
         case .columns: columns(state)
-        case .headerFooter: headerFooter(session.runningTexts(in: state.place.to))
+        case .headerFooter: headerFooter(session.runningTexts(onPage: state.engine.page - 1), state)
         case .pageNumber: pageNumber
         case .hide: hide
         case .noteShape: noteShape

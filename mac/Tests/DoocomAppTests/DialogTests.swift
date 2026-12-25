@@ -348,11 +348,11 @@ struct DialogTests {
         #expect(bench.session.undo() && bench.session.undo() && bench.session.statistics?.sections == 1)
     }
 
-    @Test("머리말·꼬리말을 만들면 커서가 그 안으로 간다")
-    func headerFooter() throws {
-        let bench = try Bench.report()
-        let (dialog, hand) = try open(.headerFooter, in: bench)
-        try hand.set("꼬리말")
+    @Test("머리말·꼬리말을 만들면 커서가 그 안으로 간다. 표 칸에서도 그 표가 놓인 문단에 단다", arguments: [DialogCase.Place.text, .cells])
+    func headerFooter(place: DialogCase.Place) throws {
+        let bench = try Bench.report(pick(place))
+        let (dialog, hand) = try open(.headerFooter, in: bench, tab: 1)
+        #expect(dialog.view.confirm.title == "만들기" && dialog.view.shownExtras.isEmpty, "꼬리말은 아직 없다")
         try hand.set("글", "계획안")
         try hand.set("쪽 번호 / 전체")
         #expect(hand.shown("글") == "계획안 {page} / {pages}")
@@ -360,6 +360,68 @@ struct DialogTests {
         #expect(bench.session.place?.from.contains("/h") == true)
         #expect(bench.session.paragraphText.hasPrefix("계획안"))
         #expect(bench.session.undo() && !bench.session.paragraphs.contains { $0.text.hasPrefix("계획안") })
+    }
+
+    /// 보고서의 머리말은 첫 문단에 달려 있다. 뒤쪽에서 창을 연다.
+    private func onSecondPage(_ change: [EngineOperation] = []) throws -> (bench: Bench, texts: () -> [String]) {
+        let bench = try Bench.report()
+        try bench.session.run([EngineOperation("page.break", ["at": "s1/p8"])] + change)
+        bench.page.refresh(contentChanged: true)
+        try bench.pick(.caret("s1/p9@0"))
+        #expect(bench.window.state.engine.page == 2)
+        return (bench, { bench.session.paragraphs.filter { $0.at.contains("/h") }.map { "\($0.at) \($0.text)" } })
+    }
+
+    @Test("앞쪽 문단에 달린 머리말을 찾아 글을 채워 보이고, 그대로 확인하면 문서도 그대로다")
+    func knownHeader() throws {
+        let (bench, texts) = try onSecondPage()
+        let (before, recorded) = (texts(), bench.session.recorded)
+        let (dialog, hand) = try open(.headerFooter, in: bench)
+        #expect(hand.shown("글") == "사업 추진 계획" && dialog.view.confirm.title == "바꾸기" && dialog.view.shownExtras == ["들어가 고치기", "지우기"])
+        dialog.confirm()
+        #expect(bench.window.dialog == nil && bench.session.recorded == recorded && texts() == before)
+        let (again, other) = try open(.headerFooter, in: bench)
+        try other.set("글", "고친 머리말")
+        again.confirm()
+        #expect(texts() == before.map { $0.replacing("사업 추진 계획", with: "고친 머리말") }, "새로 달지 않고 있던 것을 바꾼다: \(texts())")
+        try bench.pick(.caret(String(before[0].split(separator: " ")[0])))
+        #expect(bench.value("para.format", "set.alignment") == "right", "정렬이 남는다")
+    }
+
+    @Test("로고가 든 머리말은 창을 열어 바로 확인해도, 어디를 눌러도 로고가 남는다")
+    func richHeader() throws {
+        let logo = EngineOperation("picture.insert", ["at": "s1/p1/h1/p1", "data": .string(Report.png), "width": "20mm", "height": "10mm"])
+        let (bench, _) = try onSecondPage([logo])
+        func pictures() -> Int { bench.session.summary?.objects["picture"] ?? 0 }
+        let count = pictures()
+        #expect(count == 2)
+        let (dialog, hand) = try open(.headerFooter, in: bench)
+        #expect(dialog.view.confirm.title == "들어가 고치기" && dialog.view.shownExtras == ["지우기"])
+        #expect(dialog.view.form.descendants(TextBox.self).allSatisfy { !$0.isEnabled } && dialog.view.form.descendants(PushButton.self).allSatisfy { !$0.isEnabled })
+        try Screen.shoot(dialog.view, "대화상자-로고가 든 머리말")
+        #expect(Screen.faults(in: dialog.view).isEmpty)
+        dialog.confirm()
+        #expect(bench.window.dialog == nil && bench.session.place?.to.hasPrefix("s1/p1/h1/") == true && bench.session.caret.page == 1, "보던 쪽의 머리말로 들어간다")
+        #expect(pictures() == count)
+        // 홀수 쪽의 것은 따로 있는 머리말이라 새로 만든다.
+        try bench.pick(.caret("s1/p9@0"))
+        let (odd, other) = try open(.headerFooter, in: bench)
+        try other.set("놓일 쪽", "홀수 쪽")
+        #expect(odd.view.confirm.title == "만들기")
+        try other.set("글", "홀수")
+        odd.confirm()
+        #expect(pictures() == count)
+        _ = hand
+    }
+
+    @Test("머리말을 지우면 그 머리말만 없어지고 한 번에 되돌려진다")
+    func deletingHeader() throws {
+        let (bench, texts) = try onSecondPage()
+        let before = texts()
+        let (dialog, _) = try open(.headerFooter, in: bench)
+        try #require(dialog.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "지우기" }).press()
+        #expect(bench.window.dialog == nil && texts().isEmpty)
+        #expect(bench.session.undo() && texts() == before)
     }
 
     @Test("쪽 번호와 새 번호, 감추기")

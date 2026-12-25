@@ -97,6 +97,7 @@ extension DocumentWindowController {
         let own = DialogController(spec, model(for: spec, id), for: self)
         // 지금 쓰는 목록의 탭으로 연다.
         if id == .numbering { own.view.select(Dialogs.listTab(own.view.model)) }
+        if id == .headerFooter, pageView.repeatedKind == .footer { own.view.select(1) }
         dialog = own
         own.open()
     }
