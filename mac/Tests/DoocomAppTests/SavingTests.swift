@@ -163,7 +163,7 @@ struct SavingTests {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
         #expect(opened == 1 && document.suggested?.name == "보고서.v2 사본" && document.suggested?.folder?.path == url.deletingLastPathComponent().path)
         let question = try #require(asked.first)
-        #expect(question.offersCopy && question.confirm == "잃고 원본에 저장" && question.detail.hasPrefix("구역 1 문단 "), "\(question)")
+        #expect(question.offersCopy && question.confirm == "잃고 원본에 저장" && question.detail.hasPrefix("1쪽 "), "\(question)")
         #expect(try Data(contentsOf: url) == before && document.isDocumentEdited)
         let (alert, answers) = HancomDocument.lossAlert(question)
         #expect(alert.buttons.map(\.title) == ["다른 이름으로 저장…", "잃고 원본에 저장", "취소"] && answers == [.saveCopy, .accept, .cancel])

@@ -5,6 +5,7 @@
 use crate::{
     address::{Address, ObjectAddress},
     inspect::word,
+    queries::page_of,
     session::Session,
 };
 use doocom_model::{
@@ -58,26 +59,36 @@ impl Session {
         located.collect()
     }
 
-    /// 저장 보고나 `SaveError::WouldLose`의 문장들을 사람이 읽을 말로. 옮기지 못한 컨트롤을 "구역 1 문단 3: 표"처럼 화면에서 부르는 이름으로 적는다.
+    /// 저장 보고나 `SaveError::WouldLose`의 문장들을 사람이 읽을 말로. "3쪽 표 2개"처럼 쪽과 화면에서 부르는 이름으로 묶는다. 문단 번호는 화면에 없어 그것으로는 찾아갈 수 없다.
     ///
     /// 원문은 바꾸지 않는다. 같은 손실인지 가려내는 곳과 CLI의 주소 찾기가 그 글을 읽는다.
-    pub fn losses_told(&self, sentences: &[String]) -> Vec<String> {
-        let places = places(self.document());
-        let told = sentences.iter().map(|own| {
-            let Some(at) = own.find(NOT_WRITTEN) else {
-                return own.clone();
-            };
-            // 자리는 문단까지만 적는다. 화면에서는 몇 번째 컨트롤인지 셀 수 없다.
-            let place = own[..at].trim_end_matches(": ");
-            let place = place.rsplit_once('의').filter(|(_, nth)| nth.ends_with("번째 컨트롤"));
-            let place = place.map_or(own[..at].trim_end_matches(": "), |(place, _)| place);
-            let (_, control) = locate(self.document(), &places, own);
-            format!(
-                "{place}: {}",
-                on_screen(&own[at + NOT_WRITTEN.len()..], control.as_deref())
-            )
-        });
-        told.collect()
+    pub fn losses_told(&mut self, sentences: &[String]) -> Vec<String> {
+        let starts = self.page_starts();
+        let document = self.document();
+        let places = places(document);
+        let mut told: Vec<(Option<usize>, String, bool, usize)> = vec![];
+        for own in sentences {
+            let (affected, control, at) = locate(document, &places, own);
+            let page = at.and_then(|own| page_of(&starts, &own.path, own.offset));
+            let kind = own.find(NOT_WRITTEN).map(|at| &own[at + NOT_WRITTEN.len()..]);
+            let name = kind.map_or(affected.what, |kind| on_screen(kind, control.as_deref()).to_owned());
+            let is_same = |other: &&mut (Option<usize>, String, bool, usize)| other.0 == page && other.1 == name;
+            match told.iter_mut().find(is_same) {
+                Some(other) => other.3 += 1,
+                None => told.push((page, name, kind.is_some(), 1)),
+            }
+        }
+        // 어느 쪽의 것인지 모르는 것은 끝에 둔다.
+        told.sort_by_key(|own| own.0.unwrap_or(usize::MAX));
+        let line = |(page, name, is_control, count): (Option<usize>, String, bool, usize)| {
+            let place = page.map_or(String::new(), |page| format!("{page}쪽 "));
+            match (is_control, count) {
+                (true, _) => format!("{place}{name} {count}개"),
+                (false, 1) => format!("{place}{name}"),
+                (false, _) => format!("{place}{name} {count}곳"),
+            }
+        };
+        told.into_iter().map(line).collect()
     }
 
     /// `before`는 고치기 전의 문서다. 지운 것은 지금 문서에 없으므로 거기서 찾는다.
@@ -153,14 +164,18 @@ fn places(document: &Document) -> Places<'_> {
     every.map(|(path, own)| (save::place(&path), (path, own))).collect()
 }
 
-/// 문장이 말하는 자리와 내용, 그리고 그것이 컨트롤이면 그 컨트롤
-fn locate(document: &Document, places: &Places<'_>, sentence: &str) -> (Affected, Option<Arc<Control>>) {
+/// 문장이 말하는 자리와 내용, 그것이 컨트롤이면 그 컨트롤, 그리고 문서에서의 자리
+fn locate(
+    document: &Document,
+    places: &Places<'_>,
+    sentence: &str,
+) -> (Affected, Option<Arc<Control>>, Option<Position>) {
     // 자리 뒤에는 `: `나 `의 `가 오거나 아무것도 없다. 안쪽 문단의 자리에도 `의 `가 들 수 있어 가장 긴 것을 고른다.
     let ends = [": ", "의 "].into_iter().flat_map(|mark| sentence.match_indices(mark));
     let ends = ends.map(|(at, _)| at).chain([sentence.len()]);
     let found = ends.filter_map(|end| Some((end, places.get(&sentence[..end])?)));
     let Some((end, (path, paragraph))) = found.max_by_key(|(end, _)| *end) else {
-        return (somewhere_else(sentence), None);
+        return (somewhere_else(sentence), None, None);
     };
     let rest = &sentence[end..];
     let (nth, what) = match rest.strip_prefix(": ") {
@@ -207,7 +222,11 @@ fn locate(document: &Document, places: &Places<'_>, sentence: &str) -> (Affected
             (None, _) => what.to_owned(),
         },
     };
-    (affected, control.map(|(_, own)| own.clone()))
+    let at = Position {
+        path: path.clone(),
+        offset: control.as_ref().map_or(0, |(offset, _)| *offset),
+    };
+    (affected, control.map(|(_, own)| own.clone()), Some(at))
 }
 
 /// 형식 crate가 적은 종류의 이름과 같은 것인가
