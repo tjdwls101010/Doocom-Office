@@ -74,15 +74,18 @@ pub fn bundle() -> Result<()> {
     Ok(())
 }
 
-/// brand.toml에서 읽어 Info.plist에 넣는 값
-struct Brand {
-    name: String,
+/// brand.toml에서 읽은 값
+pub(crate) struct Brand {
+    pub name: String,
+    pub cli_name: String,
+    /// 꼬리표까지 든 버전
+    pub full_version: String,
     bundle_id: String,
     version: String,
 }
 
 impl Brand {
-    fn read() -> Result<Self> {
+    pub fn read() -> Result<Self> {
         let brand: toml::Table = fs::read_to_string("brand.toml")?.parse()?;
         let value = |key: &str| {
             let own = brand.get(key).and_then(|v| v.as_str());
@@ -91,6 +94,8 @@ impl Brand {
         };
         Ok(Brand {
             name: value("name")?,
+            cli_name: value("cli_name")?,
+            full_version: value("version")?,
             bundle_id: value("bundle_id")?,
             // Apple은 숫자 세 개만 받는다. `0.1.0-dev`의 꼬리표는 앱 정보 창이 brand.toml에서 직접 읽어 보여 준다.
             version: value("version")?.split('-').next().unwrap_or_default().to_owned(),
@@ -265,7 +270,7 @@ fn swift_command(action: &str, args: &[impl AsRef<OsStr>]) -> Result<Command> {
     Ok(command)
 }
 
-fn run(command: &mut Command) -> Result<()> {
+pub(crate) fn run(command: &mut Command) -> Result<()> {
     let status = command
         .status()
         .with_context(|| format!("{command:?}를 실행하지 못했다"))?;
