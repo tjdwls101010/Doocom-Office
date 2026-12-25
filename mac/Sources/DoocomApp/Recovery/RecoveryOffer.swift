@@ -8,7 +8,8 @@ enum RecoveryOffer {
         /// 고르지 않은 것은 두었다가 다음에 다시 묻는다.
         case restore([RecoveryCopy])
         case later
-        case discard
+        /// 고르지 않은 것은 `later`처럼 둔다.
+        case discard([RecoveryCopy])
     }
 
     /// 되살린 문서들을 준다.
@@ -17,8 +18,8 @@ enum RecoveryOffer {
         guard !copies.isEmpty else { return [] }
         switch ask(copies) {
         case .later: return []
-        case .discard:
-            copies.forEach { $0.slot.remove() }
+        case .discard(let chosen):
+            for copy in chosen { do { try copy.slot.discard(copy) } catch { reportKept(copy, error) } }
             return []
         case .restore(let chosen):
             return chosen.compactMap { copy in
@@ -40,9 +41,14 @@ enum RecoveryOffer {
         document.makeWindowControllers()
         show(document)
         if !copy.info.lost.isEmpty {
-            (document.windowControllers.first as? DocumentWindowController)?.say("복구본에 담지 못한 것이 있습니다: \(copy.info.lost.joined(separator: ", "))", isUrgent: true)
+            (document.windowControllers.first as? DocumentWindowController)?.warn(.recoveredWithLoss, lossNotice(copy.info.lost))
         }
         return document
+    }
+
+    /// 앞의 셋만 적는다. 컨트롤마다 하나씩이라 백 개가 넘기도 한다.
+    static func lossNotice(_ lost: [String]) -> String {
+        "복구본에 담지 못한 것이 있습니다: \(lost.prefix(3).joined(separator: ", "))\(lost.count > 3 ? " 외 \(lost.count - 3)개" : ""). 원본에는 남아 있을 수 있으니 다른 이름으로 저장해 견주어 보세요"
     }
 
     /// `보고서.hwpx — 5분 전`. 이름 없는 문서면 저장한 적이 없다고 덧붙인다. 긴 이름은 언제 것인지가 잘리지 않게 가운데를 줄인다.
@@ -64,18 +70,37 @@ enum RecoveryOffer {
         alert.runModal()
     }
 
+    static var reportKept: (RecoveryCopy, any Error) -> Void = { copy, error in
+        let alert = NSAlert()
+        alert.messageText = "“\(copy.info.name)”의 복구본을 휴지통으로 보내지 못했습니다"
+        alert.informativeText = "\(error.localizedDescription)\n복구본은 그대로 두었습니다. 다음에 앱을 켤 때 다시 묻습니다."
+        alert.runModal()
+    }
+
     static var ask: ([RecoveryCopy]) -> Answer = { copies in
-        let (alert, boxes) = alert(for: copies)
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: return .restore(zip(copies, boxes).filter { $0.1.state == .on }.map(\.0))
-        case .alertThirdButtonReturn: return .discard
+        let question = RecoveryQuestion(copies)
+        switch question.alert.runModal() {
+        case .alertFirstButtonReturn: return .restore(question.chosen)
+        case .alertThirdButtonReturn: return .discard(question.chosen)
         default: return .later
         }
     }
+}
 
-    static func alert(for copies: [RecoveryCopy]) -> (NSAlert, [NSButton]) {
-        let boxes = copies.map { copy in
-            let box = NSButton(checkboxWithTitle: title(of: copy), target: nil, action: nil)
+/// 무엇을 되살리거나 버릴지 묻는 창. 고른 것이 없으면 할 일도 없으므로 '나중에'만 켜져 있다.
+@MainActor
+final class RecoveryQuestion: NSObject {
+    let alert = NSAlert()
+    private(set) var boxes: [NSButton] = []
+    private let copies: [RecoveryCopy]
+
+    var chosen: [RecoveryCopy] { zip(copies, boxes).filter { $0.1.state == .on }.map(\.0) }
+
+    init(_ copies: [RecoveryCopy]) {
+        self.copies = copies
+        super.init()
+        boxes = copies.map { copy in
+            let box = NSButton(checkboxWithTitle: RecoveryOffer.title(of: copy), target: self, action: #selector(changed))
             box.state = .on
             box.toolTip = copy.info.original?.path
             box.widthAnchor.constraint(lessThanOrEqualToConstant: 380).isActive = true
@@ -83,13 +108,13 @@ enum RecoveryOffer {
         }
         let list = column(boxes, spacing: Space.small)
         list.setFrameSize(list.fittingSize)
-        let alert = NSAlert()
         alert.messageText = "저장하지 않은 문서가 남아 있습니다"
-        alert.informativeText = "앱이 갑자기 끝나기 전에 고치던 내용입니다. 되살려도 원본은 저장할 때까지 바뀌지 않습니다. 고르지 않은 것은 다음에 다시 묻습니다."
+        alert.informativeText = "앱이 갑자기 끝나기 전에 고치던 내용입니다. 되살려도 원본은 저장할 때까지 바뀌지 않습니다. 고르지 않은 것은 다음에 다시 묻고, 버린 것은 휴지통에서 꺼낼 수 있습니다."
         alert.accessoryView = list
         alert.addButton(withTitle: "되살리기")
         alert.addButton(withTitle: "나중에")
-        alert.addButton(withTitle: "모두 버리기").hasDestructiveAction = true
-        return (alert, boxes)
+        alert.addButton(withTitle: "고른 것 버리기").hasDestructiveAction = true
     }
+
+    @objc private func changed() { for index in [0, 2] { alert.buttons[index].isEnabled = !chosen.isEmpty } }
 }

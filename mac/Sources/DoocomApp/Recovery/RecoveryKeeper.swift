@@ -19,6 +19,8 @@ final class RecoveryKeeper {
     private var retry: Date?
     private var isWaiting = false
     private var isWriting = false
+    /// 저장하거나 버릴 때마다 달라진다. 그 전에 맡긴 쓰기가 뒤늦게 실패해도 알릴 까닭이 없다.
+    private var round = 0
     /// 같은 까닭으로 쓸 때마다 알리지 않는다.
     private var hasWarned = false
 
@@ -34,6 +36,8 @@ final class RecoveryKeeper {
     /// 저장했거나 버리기로 했다.
     func discard() {
         (pending, retry) = (nil, nil)
+        round += 1
+        settle()
         slot.remove()
     }
 
@@ -69,21 +73,30 @@ final class RecoveryKeeper {
         self.pending = nil
         isWriting = true
         let info = RecoveryInfo(name: document.fileURL?.lastPathComponent ?? document.displayName, original: document.fileURL, written: now)
-        slot.write(snapshot, info) { [weak self] failure in
-            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { self?.wrote(failure) } }
+        slot.write(snapshot, info) { [weak self, round] failure in
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { self?.wrote(failure, in: round) } }
         }
     }
 
-    private func wrote(_ failure: String?) {
+    private func wrote(_ failure: String?, in round: Int) {
         isWriting = false
-        if let failure { warn(failure) } else { hasWarned = false }
+        if round != self.round { return wait() }
+        if let failure { warn(failure) } else { settle() }
         wait()
     }
+
+    private var window: DocumentWindowController? { document?.windowControllers.first as? DocumentWindowController }
 
     private func warn(_ failure: String) {
         guard !hasWarned else { return }
         hasWarned = true
-        let window = document?.windowControllers.first as? DocumentWindowController
-        window?.say("갑자기 끝날 때를 대비한 복구본을 남기지 못했습니다. 자주 저장해 주세요. \(failure)", isUrgent: true)
+        window?.warn(.noRecoveryCopy, "갑자기 끝날 때를 대비한 복구본을 남기지 못했습니다. 자주 저장해 주세요. \(failure)")
+    }
+
+    /// 복구본이 다시 써졌거나 필요 없어졌다.
+    private func settle() {
+        guard hasWarned else { return }
+        hasWarned = false
+        window?.settle(.noRecoveryCopy)
     }
 }

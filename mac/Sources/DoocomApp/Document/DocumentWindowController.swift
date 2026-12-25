@@ -50,6 +50,13 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         pageView.setZoom(preferences.zoom)
         pageView.spelling.isOn = options.spelling
         workspace.ruler.onChange = { [weak self] in self?.run($0) }
+        workspace.banner.onSave = { [weak self] warning in
+            // 단추가 가져간 초점을 먼저 돌려준다. 저장이 실패하거나 취소돼도 이어서 칠 수 있어야 한다.
+            self?.returnToDocument()
+            let document = self?.document as? HancomDocument
+            switch warning { case .noRecoveryCopy: document?.save(nil as Any?); case .recoveredWithLoss: document?.saveAs(nil) }
+        }
+        workspace.banner.onClose = { [weak self] in self?.returnToDocument() }
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: Preferences.changed, object: preferences)
         pageViewDidChange(contentChanged: true)
         refreshNow()
@@ -114,6 +121,12 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     @objc private func reloadSidebar() { workspace.sidebar.reload() }
 
     func say(_ text: String?, isUrgent: Bool = false) { workspace.status.say(text, isUrgent: isUrgent) }
+
+    /// 까닭이 풀리거나 사람이 닫을 때까지 본문 위에 남는 경고
+    func warn(_ warning: Warning, _ text: String) { workspace.banner.show(warning, text) }
+
+    /// 경고의 까닭이 풀렸다.
+    func settle(_ warning: Warning) { workspace.banner.show(warning, nil) }
 
     // MARK: 명령
 
