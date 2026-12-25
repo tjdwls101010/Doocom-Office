@@ -57,6 +57,15 @@ public final class IconPicker: NSView {
         for (option, button) in zip(options, buttons) { button.show(option.value == value ? .on : .off) }
     }
 
+    public override func keyDown(with event: NSEvent) {
+        let ways: [UInt16: Int] = [0x7B: -1, 0x7C: 1]
+        guard isEnabled, let way = ways[event.keyCode], let now = buttons.firstIndex(where: { $0 === window?.firstResponder }) else { return super.keyDown(with: event) }
+        let next = now + way
+        guard buttons.indices.contains(next) else { return }
+        window?.makeFirstResponder(buttons[next])
+        choose(options[next].value)
+    }
+
     private func choose(_ value: String) {
         show(value)
         change(value)

@@ -266,6 +266,7 @@ struct RecoveryTests {
         let copies = (0..<2).map { RecoveryCopy(slot: store.slot(), info: RecoveryInfo(name: "\($0).hwpx", original: nil, written: Date()), document: work) }
         let question = RecoveryQuestion(copies)
         let enabled = { question.alert.buttons.map(\.isEnabled) }
+        #expect(question.alert.buttons[1].keyEquivalent == "\u{1b}", "Esc는 잃는 것이 없는 '나중에'다")
         question.boxes[0].press()
         #expect(question.chosen.map(\.info.name) == ["1.hwpx"] && enabled() == [true, true, true])
         question.boxes[1].press()

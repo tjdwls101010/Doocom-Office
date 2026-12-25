@@ -169,8 +169,14 @@ final class ShortcutRecorder: NSView {
 
     private func record(_ event: NSEvent) -> Bool {
         let stroke = KeyStroke(event)
-        // Tab은 다음 칸으로, ⌫는 비우기다.
-        if stroke.modifiers.isEmpty, stroke.text == "⇥" { return false }
+        // Tab은 앞뒤의 칸으로, ⌫와 ⎋는 비우기다. 첫 키 뒤의 ⎋는 본문에서 그만두기라, 받으면 부를 수 없는 단축키가 된다.
+        if stroke.modifiers.subtracting(.shift).isEmpty, stroke.text.hasSuffix("⇥") { return false }
+        if stroke.modifiers.isEmpty, stroke.text == "⎋" {
+            guard shortcut != nil else { return false }
+            clear()
+            onChange()
+            return true
+        }
         if stroke.modifiers.isEmpty, stroke.text == "⌫" { clear(); onChange(); return true }
         guard stroke.isNamed else { return false }
         if let first = shortcut?.strokes, first.count == 1 {

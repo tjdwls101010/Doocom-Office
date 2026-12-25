@@ -112,7 +112,8 @@ final class RecoveryQuestion: NSObject {
         alert.informativeText = "앱이 갑자기 끝나기 전에 고치던 내용입니다. 되살려도 원본은 저장할 때까지 바뀌지 않습니다. 고르지 않은 것은 다음에 다시 묻고, 버린 것은 휴지통에서 꺼낼 수 있습니다."
         alert.accessoryView = list
         alert.addButton(withTitle: "되살리기")
-        alert.addButton(withTitle: "나중에")
+        // AppKit은 '취소'에만 Esc를 준다. 나중에 다시 물으므로 잃는 것이 없는 쪽이다.
+        alert.addButton(withTitle: "나중에").keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: "고른 것 버리기").hasDestructiveAction = true
     }
 
