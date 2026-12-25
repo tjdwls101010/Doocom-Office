@@ -44,6 +44,8 @@ extension Dialogs {
         path.stroke()
     }
 
+    static let cellAlignments: [(JSONValue, String, Icon)] = [("top", "위", .symbol("align.vertical.top")), ("center", "가운데", .symbol("align.vertical.center")), ("bottom", "아래", .symbol("align.vertical.bottom"))]
+
     static let table = DialogSpec(
         title: "표·셀 속성", width: 460,
         tabs: [
@@ -59,7 +61,7 @@ extension Dialogs {
             .init("셀", .cellFormat, [
                 .init("크기", [[.length("width", "너비", .millimeter, 1...2000, usual: 30).from(.tableResizeColumns), .length("height", "높이", .millimeter, 1...2000, usual: 10).from(.tableResizeRows)]]),
                 .init("글 놓기", [
-                    [.icons("set.vertical_alignment", "세로 정렬", [("top", "위", .symbol("align.vertical.top")), ("center", "가운데", .symbol("align.vertical.center")), ("bottom", "아래", .symbol("align.vertical.bottom"))]),
+                    [.icons("set.vertical_alignment", "세로 정렬", cellAlignments),
                      .choice("set.direction", "글 방향", [("horizontal", "가로쓰기"), ("vertical", "세로쓰기(영문 눕힘)"), ("vertical_upright", "세로쓰기(영문 세움)")])],
                     [.choice("set.wrap", "줄이 넘치면", [("break", "줄을 바꿈"), ("squeeze", "한 줄에 좁혀 넣음"), ("overflow", "넘친 채로 둠")])],
                 ]),

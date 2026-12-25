@@ -178,7 +178,7 @@ extension DocumentWindowController {
                 // 필드의 글은 물음이 따로 답한다. 처음 값으로 두면 고쳤을 때만 보낸다.
                 if command == .fieldFill, let field = state.field { model.fill(source, Properties(.object(command.place(state).merging(["text": .string(field.text)]) { own, _ in own }))) }
                 // 같게 나눈 칸도 반올림 때문에 너비가 조금씩 달라, 엔진은 하나로 답하지 않는다.
-                if given == nil, command == .tableResizeColumns, let width = evenColumnWidth { model.scope(source).show("width", width) }
+                if given == nil, command == .tableResizeColumns, let width = DocumentState.evenColumnWidth(session, state.context) { model.scope(source).show("width", width) }
                 // 새로 놓는 쪽 번호는 한글처럼 양옆에 줄표를 넣는다.
                 if command == .pageNumber, model.scope(source)["place"] == "none" { model.scope(source).show("dash", true) }
                 // 단이 하나면 간격이 없다. 단을 늘리면 엔진이 이 간격을 쓴다.
@@ -187,14 +187,5 @@ extension DocumentWindowController {
             }
         }
         return model
-    }
-
-    /// 고른 칸들의 너비가 0.05pt 안에서 같으면 그 너비
-    private var evenColumnWidth: JSONValue? {
-        guard let span = state.context.cells.flatMap(CellSpan.init), let table = session.geometry(ofPage: session.caret.page)?.tables.first(where: { $0.table == state.context.table }) else { return nil }
-        let edges = table.columns.filter { (span.columns.lowerBound - 1...span.columns.upperBound).contains($0.number) }.map(\.at)
-        let widths = zip(edges.dropFirst(), edges).map { $0 - $1 }
-        guard let least = widths.min(), let most = widths.max(), most - least < 0.05 else { return nil }
-        return .points(least)
     }
 }

@@ -181,7 +181,7 @@ public final class PushButton: NSButton {
 /// 몇 장 가운데 한 장을 보는 띠(속성 패널의 글자·문단·쪽·개체, 대화상자의 탭). ←→로 옮긴다.
 @MainActor
 public final class TabStrip: NSView {
-    private let titles: [String]
+    private var titles: [String]
     private let change: @MainActor (Int) -> Void
     public private(set) var selected = 0
     private let fills: Bool
@@ -244,6 +244,15 @@ public final class TabStrip: NSView {
         spoken.elements(of: self, frames().enumerated().map { index, frame in
             SpokenParts.Part(titles[index], .radioButton, .tabButtonSubrole, isChosen: index == selected, frame: frame) { [weak self] in self?.select(index) }
         })
+    }
+
+    /// 장의 이름만 바꾼다. 보던 장은 그대로다.
+    public func rename(_ index: Int, _ title: String) {
+        guard titles.indices.contains(index), titles[index] != title else { return }
+        titles[index] = title
+        setAccessibilityLabel(titles.joined(separator: ", "))
+        if index == selected { setAccessibilityValue(title) }
+        needsDisplay = true
     }
 
     public func select(_ index: Int) {
