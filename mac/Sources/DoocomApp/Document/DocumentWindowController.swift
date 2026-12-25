@@ -49,7 +49,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         shouldCascadeWindows = true
         window.initialFirstResponder = pageView
         pageView.delegate = self
-        pageView.setZoom(preferences.zoom)
+        if preferences.fitsWidth { pageView.fitWidth() } else { pageView.setZoom(preferences.zoom) }
         pageView.spelling.isOn = preferences.spelling
         workspace.ruler.onChange = { [weak self] in self?.run($0) }
         workspace.ruler.onDrag = { [weak self] own in self?.pageView.ruling = own.map { (CGFloat($0.points), $0.reading) } }
@@ -130,7 +130,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         DispatchQueue.main.async { [weak self] in self?.refreshNow() }
     }
 
-    private func readState() -> DocumentState { DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, spelling: preferences.spelling, trying: trying?.title, missingFonts: missingFonts) }
+    private func readState() -> DocumentState { DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, fitsWidth: pageView.fitsWidth, spelling: preferences.spelling, trying: trying?.title, missingFonts: missingFonts) }
 
     /// 화면은 다음 차례에 고치므로, 방금 한 일까지 말하려면 새로 읽는다.
     var stateNow: DocumentState { readState() }
@@ -335,8 +335,9 @@ extension DocumentWindowController: PageViewDelegate {
         pageView.spelling.schedule(in: pageView)
         toolbar?.fit(width: workspace.bounds.width)
         let panels = PanelRule.visible(options, width: workspace.bounds.width)
-        if state.zoom != pageView.zoom { preferences.zoom = pageView.zoom }
-        if state.zoom != pageView.zoom || state.panels != panels { scheduleRefresh() }
+        // 폭 맞춤이 정한 배율은 이 창의 폭에서만 뜻이 있다.
+        if pageView.fitsWidth { if !state.fitsWidth { preferences.fitsWidth = true } } else if state.zoom != pageView.zoom || state.fitsWidth { preferences.zoom = pageView.zoom }
+        if state.zoom != pageView.zoom || state.fitsWidth != pageView.fitsWidth || state.panels != panels { scheduleRefresh() }
     }
 }
 

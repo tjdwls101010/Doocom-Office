@@ -13,7 +13,7 @@ extension CommandTable {
         Command("view.zoom.in", "확대", "Zoom In", ["크게 보기"], icon: .symbol("plus.magnifyingglass"), .at(.view, 3), .screen(.zoomIn), keys: [.mac("⌘="), .hancom("⇧Num+")]),
         Command("view.zoom.out", "축소", "Zoom Out", ["작게 보기"], icon: .symbol("minus.magnifyingglass"), .at(.view, 3), .screen(.zoomOut), keys: [.mac("⌘-"), .hancom("⇧Num-")]),
         Command("view.zoom.actual", "실제 크기", "Actual Size", ["100%"], icon: .symbol("1.magnifyingglass"), .at(.view, 3), .screen(.zoomActual), keys: [.mac("⌘0"), .hancom("⌃G Q")]),
-        Command("view.zoom.width", "폭 맞춤", "Fit Width", ["폭에 맞추기"], icon: .symbol("arrow.left.and.right"), .at(.view, 3), .screen(.zoomWidth), keys: [.mac("⌘9"), .hancom("⌃G W")]),
+        Command("view.zoom.width", "폭 맞춤", "Fit Width", ["폭에 맞추기"], icon: .symbol("arrow.left.and.right"), .at(.view, 3), .screen(.zoomWidth), keys: [.mac("⌘9"), .hancom("⌃G W")], check: { $0.fitsWidth ? .on : .off }),
         Command("view.zoom.page", "쪽 맞춤", "Fit Page", ["한 쪽 보기"], icon: .symbol("doc"), .at(.view, 3), .screen(.zoomPage), keys: [.mac("⌘8"), .hancom("⌃G P")]),
         Command("view.full-screen", "전체 화면", "Full Screen", [], .at(.view, 4), .system(#selector(NSWindow.toggleFullScreen(_:))), keys: [.mac("⌃⌘F"), .hancom("⌃G Z")]),
     ]

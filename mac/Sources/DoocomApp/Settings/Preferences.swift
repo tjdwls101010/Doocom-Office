@@ -25,6 +25,8 @@ final class Preferences {
         shortcuts = Dictionary(uniqueKeysWithValues: saved.map { (CommandID($0), $1) })
         newDocumentFormat = store?.string(forKey: "newDocumentFormat") ?? "hwpx"
         zoom = store?.object(forKey: "zoom") as? Double ?? 1.25
+        // 배율을 정해 쓰던 사람에게는 그 배율이 남는다.
+        fitsWidth = store?.object(forKey: "fitsWidth") as? Bool ?? (store?.object(forKey: "zoom") == nil)
         if let own = store?.array(forKey: "livePanelOffset") as? [Double], own.count == 2 { livePanelOffset = CGPoint(x: own[0], y: own[1]) }
     }
 
@@ -55,7 +57,15 @@ final class Preferences {
     }
 
     var newDocumentFormat: String { didSet { save(["newDocumentFormat": newDocumentFormat]) } }
-    var zoom: Double { didSet { save(["zoom": zoom]) } }
+    /// 직접 정한 배율. 폭 맞춤이 정한 배율은 창마다 달라 적지 않는다.
+    var zoom: Double {
+        didSet {
+            save(["zoom": zoom])
+            fitsWidth = false
+        }
+    }
+    /// 새 창이 종이를 창의 폭에 맞춰 여는가
+    var fitsWidth: Bool { didSet { save(["fitsWidth": fitsWidth]) } }
 
     /// 모양 창을 사람이 옮겨 둔 자리. 문서 창의 왼쪽 위에서 창의 왼쪽 위까지다.
     var livePanelOffset: CGPoint? { didSet { livePanelOffset.map { save(["livePanelOffset": [$0.x, $0.y]]) } } }

@@ -29,6 +29,8 @@ struct DocumentState: Equatable {
     /// 틀린 낱말에 밑줄을 긋는가. 창이 아니라 앱의 설정이다.
     var spelling = true
     var zoom: CGFloat = 1
+    /// 배율이 창의 폭을 따르는가
+    var fitsWidth = false
 
     /// 떠서 고르는 값을 입혀 보이는 모양 창의 이름
     var trying: String?

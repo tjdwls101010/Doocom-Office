@@ -36,7 +36,7 @@ extension DocumentWindowController {
         case .zoomIn: pageView.zoomStep(1)
         case .zoomOut: pageView.zoomStep(-1)
         case .zoomActual: pageView.setZoom(1)
-        case .zoomWidth: pageView.setZoom(pageView.fittingZoom(wholePage: false))
+        case .zoomWidth: pageView.fitWidth()
         case .zoomPage: pageView.setZoom(pageView.fittingZoom(wholePage: true))
         case .nextMisspelling: nextMisspelling()
         case .suggestSpelling: suggestSpelling()

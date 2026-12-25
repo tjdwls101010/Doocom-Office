@@ -116,6 +116,7 @@ final class WorkspaceView: NSView {
         ruler.frame = CGRect(x: left, y: pageTop, width: right - left, height: rulerHeight)
         scroll.frame = CGRect(x: left, y: pageTop + rulerHeight, width: right - left, height: max(0, body.maxY - pageTop - rulerHeight))
         page.setFrameSize(page.frame.size)
+        page.refit()
         palette?.frame = paletteFrame
         followScroll()
     }
