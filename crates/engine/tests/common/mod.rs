@@ -167,6 +167,14 @@ pub fn workshop_with_fields() -> Session {
     Session::from_bytes(&workshop_bytes(&[FIELDS.0, FIELDS.1]), fonts()).unwrap()
 }
 
+/// 예시를 부르기 전에 있어야 하는 것. 시험용 표에는 더할 수가 없다.
+pub fn prepare(session: &mut Session, command: &str) {
+    if command == "table.sum" {
+        let own = serde_json::json!({ "find": { "text": "성진" }, "replace": "12", "from": "s1/p4/t1/r2c1/p1", "to": "s1/p4/t1/r2c1/p1" });
+        session.run("text.replace", own).unwrap();
+    }
+}
+
 pub const TABLE: &str = r#"<hp:t>표 </hp:t><hp:tbl id="1"/>"#;
 
 /// 구역 정보가 있는 첫 문단 "가나다", "라마바", 표가 든 문단, "사아자"

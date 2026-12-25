@@ -24,6 +24,8 @@ extension CommandTable {
         Command("cell.split", "셀 나누기…", "Split Cells", ["칸 나누기", "분할"], icon: .splitCell, .at(.table, 4), .dialog(.splitCell, engine: [.cellSplit, .cellMerge]), keys: [.hancom("S", in: .cells)], needs: [.table]),
         Command("table.equalize.widths", "셀 너비를 같게", "Distribute Columns", ["칸 너비 같게"], icon: .equalWidths, .at(.table, 4), .engine(EngineCall(.tableEqualizeColumns)), keys: [.hancom("W", in: .cells)], needs: [.cells]),
         Command("table.equalize.heights", "셀 높이를 같게", "Distribute Rows", ["줄 높이 같게"], icon: .equalHeights, .at(.table, 4), .engine(EngineCall(.tableEqualizeRows)), keys: [.hancom("H", in: .cells)], needs: [.cells]),
+        Command("table.sum", "블록 합계", "Sum of Selected Cells", ["더하기", "합산", "계산", "블록 계산식", "계산식"], icon: .symbol("sum"), .at(.table, 5), .engine(EngineCall(.tableSum)), keys: [.hancom("⌃⇧S", in: .cells)], needs: [.cells]),
+        Command("table.average", "블록 평균", "Average of Selected Cells", ["평균값", "계산", "블록 계산식"], .at(.table, 5), .engine(EngineCall(.tableSum, with: ["kind": "average"])), keys: [.hancom("⌃⇧A", in: .cells)], needs: [.cells]),
     ]
 
     private static func add(_ side: String, _ command: EngineName, _ title: String, _ english: String, _ icon: Icon, _ keys: [DefaultShortcut] = []) -> Command {

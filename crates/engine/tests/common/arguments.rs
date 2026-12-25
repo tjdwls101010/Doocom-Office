@@ -259,10 +259,17 @@ impl Maker<'_> {
         if schema["maxLength"] == 1 {
             return json!(self.dice.pick(&["●", ",", " ", "\t", "1"]));
         }
-        json!(
-            self.dice
-                .pick(&["가", "나다\n라", "", "a b,c", "\u{2028}", "이름", "끝\t탭", "😀"])
-        )
+        json!(self.dice.pick(&[
+            "가",
+            "나다\n라",
+            "",
+            "a b,c",
+            "\u{2028}",
+            "이름",
+            "끝\t탭",
+            "😀",
+            "1,200"
+        ]))
     }
 
     fn address(&mut self) -> Value {

@@ -10,7 +10,7 @@ enum EngineName: String, CaseIterable, Sendable {
     case tableCreate = "table.create", tableFormat = "table.format", tableResize = "table.resize"
     case tableInsertRows = "table.insert_rows", tableInsertColumns = "table.insert_columns", tableDeleteRows = "table.delete_rows", tableDeleteColumns = "table.delete_columns"
     case tableResizeRows = "table.resize_rows", tableResizeColumns = "table.resize_columns", tableMoveBorder = "table.move_border"
-    case tableEqualizeRows = "table.equalize_rows", tableEqualizeColumns = "table.equalize_columns", tableToText = "table.to_text", tableFromText = "table.from_text"
+    case tableEqualizeRows = "table.equalize_rows", tableEqualizeColumns = "table.equalize_columns", tableSum = "table.sum", tableToText = "table.to_text", tableFromText = "table.from_text"
     case cellMerge = "cell.merge", cellSplit = "cell.split", cellFormat = "cell.format", cellBorder = "cell.border"
     case objectFormat = "object.format", objectResize = "object.resize", objectTurn = "object.turn", objectOrder = "object.order", objectCaption = "object.caption", objectDelete = "object.delete"
     case pictureInsert = "picture.insert", pictureFormat = "picture.format", pictureCrop = "picture.crop"
@@ -36,7 +36,7 @@ enum EngineName: String, CaseIterable, Sendable {
         case .textInsert, .tableCreate, .pictureInsert, .shapeInsert, .noteInsert, .pageSetup, .pageBreak, .pageHeader, .pageFooter, .pageNumber, .pageHide, .numberRestart,
             .sectionSplit, .sectionFormat, .columnFormat, .columnBreak, .noteFormat, .fieldClickHere, .fieldBookmark: .caret
         case .tableFormat, .tableResize, .tableInsertRows, .tableInsertColumns, .tableDeleteRows, .tableDeleteColumns, .tableResizeRows, .tableResizeColumns, .tableMoveBorder, .tableToText: .table
-        case .cellMerge, .cellSplit, .cellFormat, .cellBorder, .tableEqualizeRows, .tableEqualizeColumns: .cells
+        case .tableSum, .cellMerge, .cellSplit, .cellFormat, .cellBorder, .tableEqualizeRows, .tableEqualizeColumns: .cells
         case .objectFormat, .objectResize, .objectTurn, .objectOrder, .objectCaption, .objectDelete, .pictureFormat, .pictureCrop, .shapeFormat: .object
         case .fieldFill, .fieldFormat, .fieldRemove: .field
         case .textReplace, .styleCreate, .styleEdit, .styleDelete, .information: .document
