@@ -16,12 +16,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - run: cargo xtask ci
-  # macOS 실행기는 비공개 저장소에서 10배로 계산되므로 공개 전에는 손으로만 돌린다.
+  # 엔진의 시험과 화면의 시험은 서로 기대지 않으므로 나란히 돌린다. macos-26이어야 그 판의 화면 기능이 컴파일된다.
   macos:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-15
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [ci, mac-test]
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-      - run: cargo xtask ci
-      - run: cargo xtask mac-test
+        with:
+          key: ${{ matrix.task }}
+      - run: cargo xtask ${{ matrix.task }}
