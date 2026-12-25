@@ -245,7 +245,7 @@ pub(crate) fn saved<T>(result: Result<T, SaveError>) -> Result<(), (DoocomSaved,
     result.map(drop).map_err(|error| {
         let kind = match error {
             SaveError::WouldLose(_) => DoocomSaved::WouldLose,
-            SaveError::ChangedDuringSave { .. } => DoocomSaved::SavedWithConflict,
+            SaveError::ChangedDuringSave { .. } | SaveError::LostOutside { .. } => DoocomSaved::SavedWithConflict,
             _ => DoocomSaved::Failed,
         };
         (kind, error.to_string())

@@ -7,7 +7,7 @@ enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, Document
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, WrongPassword, UnknownEncryption, Damaged }
 enum Part { Text, Outline, Tables, Styles, Objects, Fields, Layout, Check }
 enum PasteStyle { Keep, Match }
-enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, ReadOnly, Busy, WouldLose, Verification, NoPath, Distribution }
+enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, LostOutside, ReadOnly, Busy, WouldLose, Verification, NoPath, Distribution }
 enum ScriptError { StaleRevision, NoRevision, NewDocument, Unsaved, Command }
 enum Selected { Caret, Text, Cells, Object }
 fn Address::at

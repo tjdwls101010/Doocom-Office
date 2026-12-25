@@ -5,7 +5,10 @@
 use crate::files::revision;
 use crate::quote::quoted;
 use rustix::{
-    fs::{CWD, RenameFlags, renameat_with},
+    fs::{
+        Access, CWD, RenameFlags, XattrFlags, access, fgetxattr, fgetxattr_query, flistxattr, flistxattr_query,
+        fsetxattr, renameat_with,
+    },
     io::Errno,
 };
 use std::{
@@ -33,6 +36,12 @@ pub enum SaveError {
         quoted(kept.display())
     )]
     ChangedDuringSave { path: PathBuf, kept: PathBuf },
+    /// 우리 문서는 저장됐지만, 그사이 다른 프로그램이 저장한 내용은 어디에도 남기지 못했다.
+    #[error(
+        "저장하는 순간에 다른 프로그램도 {}을 바꿨다. 이 문서는 저장됐지만, 그 프로그램이 저장한 내용은 남기지 못했다: {reason}",
+        quoted(path.display())
+    )]
+    LostOutside { path: PathBuf, reason: io::Error },
     #[error("{}은 읽기 전용이다. 다른 이름으로 저장하거나 Finder의 정보 창에서 권한을 바꾼다", quoted(.0.display()))]
     ReadOnly(PathBuf),
     #[error("다른 창이나 명령이 {}을 저장하고 있다", quoted(.0.display()))]
@@ -108,8 +117,9 @@ pub fn save(
         _ => {}
     }
 
-    // 자리를 맞바꾸는 데는 폴더의 권한만 있으면 되어서, 파일의 뜻은 우리가 지켜야 한다.
-    if existing.is_some() && fs::metadata(path)?.permissions().readonly() {
+    // 자리를 맞바꾸는 데는 폴더의 권한만 있으면 되어서, 파일의 뜻은 우리가 지켜야 한다. Finder의 잠금은 권한에 보이지 않아 쓸 수 있는지도 묻는다.
+    let locked = || matches!(access(path, Access::WRITE_OK), Err(Errno::ACCESS | Errno::PERM));
+    if existing.is_some() && (fs::metadata(path)?.permissions().readonly() || locked()) {
         return Err(SaveError::ReadOnly(path.clone()));
     }
 
@@ -122,6 +132,7 @@ pub fn save(
     temporary.write_all(bytes)?;
     if existing.is_some() {
         temporary.as_file().set_permissions(fs::metadata(path)?.permissions())?;
+        keep_marks(path, temporary.as_file());
     }
     temporary.as_file().sync_all()?;
     verify(&fs::read(temporary.path())?).map_err(SaveError::Verification)?;
@@ -133,6 +144,26 @@ pub fn save(
     // 폴더의 기록까지 내려가야 전원이 꺼져도 새 파일이 남는다. 이것을 못 하는 파일 시스템이 있어 실패해도 저장은 된 것이다.
     let _ = File::open(folder).and_then(|folder| folder.sync_all());
     Ok(())
+}
+
+/// 파일에 붙은 것(Finder의 태그와 댓글, 받은 곳)과 만든 때를 옮긴다. 이것을 모르는 파일 시스템이 있고 글을 저장하는 것보다 중요하지 않아, 못 옮겨도 저장은 한다.
+///
+/// 성진: 접근 제어 목록(ACL)은 옮기지 못한다. 안전한 입구가 없다. 파일마다 ACL을 거는 공유 폴더를 쓰는 사람이 나오면 `fcopyfile`을 쓴다.
+fn keep_marks(from: &Path, to: &File) {
+    let Ok(own) = File::open(from) else { return };
+    let mut names = vec![0_u8; flistxattr_query(&own).unwrap_or(0)];
+    let length = flistxattr(&own, &mut names[..]).unwrap_or(0);
+    for name in names[..length].split(|own| *own == 0).filter(|own| !own.is_empty()) {
+        let mut value = vec![0_u8; fgetxattr_query(&own, name).unwrap_or(0)];
+        if let Ok(length) = fgetxattr(&own, name, &mut value[..]) {
+            let _ = fsetxattr(to, name, &value[..length], XattrFlags::empty());
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(made) = own.metadata().and_then(|own| own.created()) {
+        use std::os::macos::fs::FileTimesExt;
+        let _ = to.set_times(fs::FileTimes::new().set_created(made));
+    }
 }
 
 /// 아무것도 없는 자리로 옮긴다. 그사이 누가 그 이름으로 파일을 만들었으면 덮지 않는다.
@@ -199,12 +230,38 @@ fn settle_displaced(path: &Path, displaced: &Path, expected: &[u8]) -> Result<()
         let Some(late) = held.ok().and_then(|held| written_late(&held, expected)) else {
             return Ok(());
         };
-        File::create_new(displaced)?.write_all(&late)?;
+        let kept = put(displaced, &late).map(|()| None).or_else(|_| {
+            // 문서 옆에 못 쓰면 임시 폴더에라도 남긴다.
+            let name = path.file_name().unwrap_or_default();
+            let folder = tempfile::Builder::new().prefix("doocom-").tempdir()?.keep();
+            put(&folder.join(name), &late).map(|()| Some(folder.join(name)))
+        });
+        match kept {
+            Ok(None) => {}
+            Ok(Some(kept)) => {
+                return Err(SaveError::ChangedDuringSave {
+                    path: path.to_owned(),
+                    kept,
+                });
+            }
+            Err(reason) => {
+                return Err(SaveError::LostOutside {
+                    path: path.to_owned(),
+                    reason,
+                });
+            }
+        }
     }
     Err(SaveError::ChangedDuringSave {
         path: path.to_owned(),
         kept: keep_displaced(path, displaced),
     })
+}
+
+fn put(path: &Path, content: &[u8]) -> io::Result<()> {
+    let mut file = File::create_new(path)?;
+    file.write_all(content)?;
+    file.sync_all()
 }
 
 /// 지운 파일에 뒤늦게 쓰인 내용. 우리가 자리를 바꾸기 전에 그 파일을 연 프로그램은 이름이 사라진 뒤에도 거기에 쓴다.
@@ -271,6 +328,10 @@ fn rename_into_free_name(from: &Path, to: &Path) -> io::Result<()> {
 fn copy_into_free_name(from: &Path, to: &Path) -> io::Result<()> {
     let content = fs::read(from)?;
     let mut file = File::create_new(to)?;
+    if let Ok(own) = fs::metadata(from) {
+        let _ = file.set_permissions(own.permissions());
+        keep_marks(from, &file);
+    }
     // 성진: 이 확인과 쓰기 사이에 다른 프로그램이 같은 파일에 쓰면 그 내용을 덮는다. exFAT에 내용까지 갖춘 파일을 한 번에 놓는 방법이 생기면 바꾼다.
     if file.metadata()?.len() > 0 {
         return Err(io::ErrorKind::AlreadyExists.into());

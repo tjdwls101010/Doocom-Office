@@ -854,7 +854,10 @@ impl Session {
             self.origin.check(written, &self.document, &report, format)
         });
         // 저장하는 순간에 다른 프로그램이 끼어든 경우에도 우리 문서는 저장됐다.
-        if matches!(result, Ok(()) | Err(SaveError::ChangedDuringSave { .. })) {
+        if matches!(
+            result,
+            Ok(()) | Err(SaveError::ChangedDuringSave { .. } | SaveError::LostOutside { .. })
+        ) {
             self.revision = files::revision(&bytes);
             self.saved = Some(self.document.clone());
             self.on_disk = self.document.protection.clone();
