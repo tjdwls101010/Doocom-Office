@@ -32,6 +32,8 @@ const BALANCED: usize = 600;
 const CHAINED: usize = 600;
 /// 줄 하나가 잇달아 넘길 수 있는 단의 수. 제 표가 이보다 많은 쪽에 걸친 문서는 없다고 본다. 생각하지 못한 배치에서 앱이 끝없이 돌지 않게 한다.
 const TURNS_A_LINE: usize = 5000;
+/// 글이 끝난 뒤 넘긴 표를 놓느라 더 여는 쪽의 수
+const MOST_PAGES: usize = 20_000;
 /// 표와 이만큼까지 겹쳐 적힌 줄은 반올림으로 본다. 10pt 줄의 높이다.
 const ROUNDED: HwpUnit = HwpUnit(1000);
 /// 한 쪽에서 감추는 빈 줄의 수
@@ -332,15 +334,18 @@ impl<'a> Flow<'a> {
             let own = column.objects.iter();
             for hung in own.filter(|hung| hung.object.is_fixed() && hung.object.pushes_text()) {
                 let above = self.stands_above(sheet, column, hung);
-                // 앞 쪽에 남긴 개체도 제 문단이 바로 다음 쪽에 있을 때만 그대로 둔다. 고쳐서 문단이 멀어졌으면 문단의 쪽에서 다시 정한다.
-                let of_paragraph = self.is_kept(column.page, hung).then(|| {
-                    let mut lines = sheet
-                        .columns
-                        .iter()
-                        .filter(|column| column.lines.iter().any(|own| own.item == hung.item));
-                    lines.next().map_or(column.page, |column| column.page)
+                // 앞 쪽에 남긴 개체도 제 글자가 든 줄이 바로 다음 쪽에 있을 때만 그대로 둔다. 고쳐서 줄이 멀어졌으면 줄의 쪽에서 다시 정한다. 문단의 첫 줄로 보면, 앞 쪽에서 시작해 이 줄만 넘어간 문단의 개체를 놓친다.
+                let of_line = self.is_kept(column.page, hung).then(|| {
+                    let holds = |own: &Placed| {
+                        own.item == hung.item
+                            && (own.first || own.line.start <= hung.offset)
+                            && (own.last || hung.offset < own.end)
+                    };
+                    let mut columns = sheet.columns.iter();
+                    let own = columns.find(|column| column.lines.iter().any(holds));
+                    own.map_or(column.page, |column| column.page)
                 });
-                let (page, stays) = match of_paragraph {
+                let (page, stays) = match of_line {
                     Some(page) if page == column.page + 1 => (column.page, true),
                     Some(page) => (page, false),
                     None if above => (column.page - 1, true),
@@ -475,7 +480,8 @@ impl<'a> Flow<'a> {
             let stuck = cursor.waiting.iter().all(|waiting| waiting.breaker.is_none())
                 && left == (cursor.waiting.len(), cursor.notes_left.len())
                 && cursor.notes_left.is_empty();
-            if stuck {
+            // 성진: 본문이 표의 조각만큼 얇은 깨진 문서에서 표를 끝없이 나누지 않게 한다. 이보다 긴 문서를 만나면 늘린다.
+            if stuck || cursor.page > MOST_PAGES {
                 break;
             }
         }
@@ -1261,7 +1267,9 @@ impl<'a> Flow<'a> {
             // 여기서 단을 바꾸는가. 우리 규칙의 답과 실제로 따를 답이다.
             let decide = |flow: &Self, cursor: &Cursor, top: HwpUnit, collides: bool| {
                 // 이어지는 표가 이 단을 다 채웠으면 줄은 표가 끝나는 단까지 간다.
-                let filled = cursor.placed == 0 && (cursor.carried || !cursor.waiting.is_empty());
+                // 쪽의 가운데에서 연 단은 비어 있어도 다음 쪽보다 좁고, 개체에 밀려 넘친 줄은 개체가 없는 쪽에 들어간다. 한글은 두 경우 모두 줄만 다음 쪽으로 보낸다.
+                let elsewhere = cursor.top > HwpUnit::ZERO || top > y && y + fit <= flow.limit(cursor);
+                let filled = cursor.placed == 0 && (cursor.carried || !cursor.waiting.is_empty() || elsewhere);
                 let ours = (cursor.placed > 0 || filled) && !flow.field.endless && top + fit > flow.limit(cursor);
                 // 줄 하나가 넘길 수 있는 만큼 넘겼으면 넘치더라도 놓는다.
                 if turns >= TURNS_A_LINE {
@@ -1465,8 +1473,11 @@ impl<'a> Flow<'a> {
                 cursor.notes_left.retain(|note| !leaves(note));
                 if let Some(own) = sheet.as_deref_mut().and_then(|sheet| sheet.columns.last_mut()) {
                     own.notes.retain(|note| !leaves(note));
-                    own.objects
-                        .retain(|own| own.item != index || own.continued || !retract(own.offset));
+                    // 단을 열 때 이 쪽에 남겨 둔 고정된 개체는 줄과 함께 가지 않는다. 지우면 `hang`이 이미 놓인 줄 알고 건너뛰어 어디에도 없게 된다.
+                    let page = own.page;
+                    own.objects.retain(|own| {
+                        own.item != index || own.continued || !retract(own.offset) || self.is_kept(page, own)
+                    });
                     own.lines.retain(|own| own.item != index || own.line.start < from);
                 }
                 hung.retain(|offset, _| !retract(*offset));

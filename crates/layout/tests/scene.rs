@@ -351,6 +351,12 @@ fn 차트는_놓이는_크기로_짠다() {
 
 /// 글이 한 줄(높이 1000)씩 든 글상자들을 본문의 왼쪽 위에 놓고, 그 글의 첫 글자들의 (x, 기준선)
 fn text_at(width: i32, height: i32, shape: Shape, lists: usize) -> Vec<(f64, f64)> {
+    let glyphs = with_text(width, height, shape, lists).iter().next().unwrap().glyphs();
+    let own = glyphs.iter().filter(|own| own.character == '나');
+    own.map(|own| (own.x, own.y)).collect()
+}
+
+fn with_text(width: i32, height: i32, shape: Shape, lists: usize) -> doocom_layout::Pages {
     let text = || {
         let mut own = doocom_model::paragraph::Paragraph::new(ParaShapeId(0), StyleId(0), CharShapeId(0));
         own.insert_text(0, "나", None);
@@ -370,9 +376,7 @@ fn text_at(width: i32, height: i32, shape: Shape, lists: usize) -> Vec<(f64, f64
         paragraph.remove(0..1);
         paragraph.insert_inline(0, Inline::Control(Arc::new(own)), None);
     });
-    let glyphs = sample.layout().iter().next().unwrap().glyphs();
-    let own = glyphs.iter().filter(|own| own.character == '나');
-    own.map(|own| (own.x, own.y)).collect()
+    sample.layout()
 }
 
 fn text_box(list: usize, vertical_alignment: CellAlignment) -> Option<TextBox> {
@@ -420,7 +424,16 @@ fn 묶음_안의_글상자는_제_네모에_글을_놓는다() {
         ..Shape::default()
     };
     let baseline = 2000.0 + 300.0 + 850.0;
-    assert_eq!(text_at(7000, 3000, group, 2), [(1100.0, baseline), (5100.0, baseline)]);
+    assert_eq!(
+        text_at(7000, 3000, group.clone(), 2),
+        [(1100.0, baseline), (5100.0, baseline)]
+    );
+    // 누른 글상자에 커서가 선다. 묶음의 네모를 저마다의 것으로 보면 늘 마지막 글상자다.
+    let pages = with_text(7000, 3000, group, 2);
+    for (x, list) in [(1500.0, 0), (5500.0, 1)] {
+        let spot = pages.hit(0, x, baseline).unwrap();
+        assert_eq!(spot.position.path.owner().unwrap().1, list);
+    }
 }
 
 #[test]

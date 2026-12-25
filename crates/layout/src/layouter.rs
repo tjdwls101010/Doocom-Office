@@ -105,6 +105,8 @@ struct Composed {
     styles: Arc<Styles>,
     /// 개체가 놓인 단의 너비와 본문 단의 너비
     columns: (HwpUnit, HwpUnit),
+    /// 종이와 본문의 크기. 개체의 크기를 그 비율로 정하기도 한다.
+    paper: [HwpUnit; 4],
     object: Arc<Object>,
 }
 
@@ -149,6 +151,10 @@ impl Layouter {
             old_broken: HashMap::new(),
             old_objects: HashMap::new(),
         };
+        let stored = match with_paper(&stored.opened) {
+            Some(opened) => StoredLayout { opened, ..stored },
+            None => stored,
+        };
         let document = &stored.opened;
         layouter.learn(&stored);
         for section in 0..document.sections.len() {
@@ -173,6 +179,8 @@ impl Layouter {
     pub fn layout(&mut self, document: &Document, composing: Option<&Composing>) -> Pages {
         let composed = composing.and_then(|composing| with_composing(document, composing));
         let document = composed.as_ref().unwrap_or(document);
+        let papered = with_paper(document);
+        let document = papered.as_ref().unwrap_or(document);
         self.old_broken = std::mem::take(&mut self.broken);
         self.old_objects = std::mem::take(&mut self.objects);
         self.measure.labels = Labels::of_document(document, !self.measure.printing);
@@ -715,10 +723,13 @@ impl Layouter {
     fn object(&mut self, control: &Arc<Control>, around: &Around<'_>) -> Arc<Object> {
         let key = Arc::as_ptr(control) as usize;
         let labels = self.measure.labels.inside(control);
+        let field = around.field;
+        let paper = [field.paper_width, field.paper_height, field.width, field.height];
         let same = |own: &&Composed| {
             Arc::ptr_eq(&own.control, control)
                 && Arc::ptr_eq(&own.styles, around.styles)
                 && own.columns == (around.column, around.page_column)
+                && own.paper == paper
                 && own.labels == labels
         };
         let known = self
@@ -735,6 +746,7 @@ impl Layouter {
             labels,
             styles: around.styles.clone(),
             columns: (around.column, around.page_column),
+            paper,
             object: object.clone(),
         };
         self.objects.insert(key, composed);
@@ -875,6 +887,33 @@ fn is_foreign(section: &Section, styles: &Styles, field: &Field, stored: &Stored
     }
     // 문단 한둘로는 그림 옆처럼 좁아진 까닭이 따로 있는지 알 수 없다.
     other > whole.max(2)
+}
+
+/// 용지를 쓸 수 있는 크기로 고친 문서. 고칠 것이 없으면 `None`이다. 크기가 0으로 적힌 문서도 한글은 연다. 그대로 놓으면 아무것도 보이지 않는다.
+///
+/// 이상한 방향만 A4로 본다. 저장하는 문서의 값은 바뀌지 않는다. 여백이 종이보다 넓은 문서는 그대로 둔다. 한글은 그런 문서에서 쪽마다 한 줄씩 놓는다(`issue9807/paper-shapes-before-conversion.hwp`).
+fn with_paper(document: &Document) -> Option<Document> {
+    /// 1cm. 이보다 좁으면 글 한 자를 놓기도 어렵다.
+    const LEAST: HwpUnit = HwpUnit(2835);
+    let sane = |own: &PageSetup| {
+        let mut out = *own;
+        if own.width < LEAST {
+            out.width = PageSetup::A4.width;
+        }
+        if own.height < LEAST {
+            out.height = PageSetup::A4.height;
+        }
+        out
+    };
+    let mut wrong = document.sections.iter().map(|own| (sane(&own.page), own.page));
+    if wrong.all(|(sane, own)| sane == own) {
+        return None;
+    }
+    let mut document = document.clone();
+    for section in &mut document.sections {
+        Arc::make_mut(section).page = sane(&section.page);
+    }
+    Some(document)
 }
 
 /// 조합 중인 글자를 넣은 문서. 채우지 않은 누름틀에서 조합하면 확정할 때처럼 안내문이 사라진다.
