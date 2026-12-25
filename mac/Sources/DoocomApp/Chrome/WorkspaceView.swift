@@ -178,7 +178,7 @@ final class WorkspaceView: NSView {
 
 /// 낮거나 좁은 창에서는 그만큼 줄인다. 넘치면 아래의 결과가 창 밖으로 잘린다.
     private var paletteFrame: CGRect {
-        let size = CGSize(width: min(PaletteView.size.width, bounds.width - 16), height: min(PaletteView.size.height, bounds.height - 16))
+        let size = PaletteView.size(in: CGSize(width: bounds.width - 16, height: bounds.height - 16))
         return CGRect(origin: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: min(64, max(8, bounds.height - size.height - 8))), size: size)
     }
     var isPaletteOpen: Bool { palette != nil }

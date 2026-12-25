@@ -131,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         style.paragraphSpacing = 6
         let credits = NSAttributedString(
             string: "\(brand.hancomNotice)\n\(brand.independenceNotice)",
-            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style]
+            attributes: [.font: Typeface.label, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style]
         )
         NSApp.orderFrontStandardAboutPanel(options: [.applicationName: brand.name, .applicationVersion: brand.version, .version: "", .credits: credits])
     }

@@ -19,7 +19,7 @@ final class PickGrid: NSView, ShowsAccent {
     var onOpen: (@MainActor () -> Void)?
     private(set) var value: String?
 
-    init(_ name: String, columns: Int, cell: CGSize, gap: CGFloat = 6, _ options: [Option], change: @escaping @MainActor (String) -> Void) {
+    init(_ name: String, columns: Int, cell: CGSize, gap: CGFloat = Space.small, _ options: [Option], change: @escaping @MainActor (String) -> Void) {
         (self.options, self.columns, self.cell, self.gap, self.change) = (options, columns, cell, gap, change)
         super.init(frame: .zero)
         focusRingType = .exterior

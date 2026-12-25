@@ -81,9 +81,16 @@ final class StatusBarView: Surface, ShowsAccent {
     /// 지금 알림도 값에 넣는다. 알리는 순간을 놓쳤어도 상태줄에 가면 읽을 수 있다.
     private func tellValue() { setAccessibilityValue((shown.map(text) + [message?.text].compactMap { $0 }).joined(separator: ", ")) }
 
+    /// 글이 창의 양끝에서 떨어지는 거리. 창 모서리의 곡선은 macOS와 도구 막대에 따라 다르므로 시스템에 묻는다. 물을 수 없는 macOS 14와 15에서는 넉넉히 둔다.
+    private var edges: (left: CGFloat, right: CGFloat) {
+        guard #available(macOS 26, *) else { return (Space.huge, Space.huge) }
+        let own = edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
+        return (max(Space.medium, own.left), max(Space.medium, own.right))
+    }
+
     /// 보이는 것들의 자리를 다시 잡는다.
     private func arrange() {
-        var x: CGFloat = 14
+        var x = edges.left
         let old = places
         places = shown.map { item in
             defer { x += width(text(item)) + 20 }
@@ -105,7 +112,7 @@ final class StatusBarView: Surface, ShowsAccent {
     }
 
     /// 알림이 시작하는 곳. 앞에 있는 글들의 다음이다.
-    private var messageLeft: CGFloat { (places.last.map { $0.rect.maxX - 6 } ?? -6) + 20 }
+    private var messageLeft: CGFloat { (places.last.map { $0.rect.maxX - 6 } ?? edges.left - 20) + 20 }
     /// 알림과 막대가 차지하는 폭. 자리가 모자라면 글을 줄인다.
     private var messageWidth: CGFloat { min(message.map { width($0.text) } ?? 0, textRoom) + (fraction == nil ? 0 : Self.bar + 10) }
     private var textRoom: CGFloat { max(0, right - 12 - messageLeft - (act.map { $0.intrinsicContentSize.width + 8 } ?? 0) - (fraction == nil ? 0 : Self.bar + 10)) }
@@ -189,7 +196,7 @@ final class StatusBarView: Surface, ShowsAccent {
     private func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: Typeface.digits]).width.rounded(.up) }
 
     /// 확대 도구의 왼쪽 끝
-    private var zoomLeft: CGFloat { bounds.width - (slider.isHidden ? 104 : 204) }
+    private var zoomLeft: CGFloat { bounds.width - (slider.isHidden ? 104 : 204) - (edges.right - Space.medium) }
 
     /// 알릴 말이 쓸 수 있는 오른쪽 끝
     private var right: CGFloat { zoomLeft - (fonts.map { $0.intrinsicContentSize.width + 8 } ?? 0) }
@@ -216,15 +223,16 @@ final class StatusBarView: Surface, ShowsAccent {
         fonts?.frame = CGRect(x: right, y: y, width: zoomLeft - right - 8, height: Height.control)
         minus.frame = CGRect(x: zoomLeft - 2, y: y, width: 26, height: Height.control)
         slider.frame = CGRect(x: zoomLeft + 26, y: y + 4, width: 100, height: 16)
-        plus.frame = CGRect(x: bounds.width - 78, y: y, width: 26, height: Height.control)
-        percent.frame = CGRect(x: bounds.width - 52, y: y, width: 46, height: Height.control)
+        let end = bounds.width - (edges.right - Space.medium)
+        plus.frame = CGRect(x: end - 78, y: y, width: 26, height: Height.control)
+        percent.frame = CGRect(x: end - 52, y: y, width: 46, height: Height.control)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         Palette.hairline.setFill()
         CGRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
-        var x: CGFloat = 14
+        var x = edges.left
         func put(_ text: String, _ color: NSColor) {
             (text as NSString).draw(at: NSPoint(x: x, y: 6), withAttributes: [.font: Typeface.digits, .foregroundColor: color])
             x += width(text) + 20

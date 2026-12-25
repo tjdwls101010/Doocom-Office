@@ -6,8 +6,6 @@ import DoocomKit
 @MainActor
 final class InspectorView: Surface {
     static let width: CGFloat = 264
-    /// 마우스를 연결하면 늘 보이는 스크롤 막대(17pt)가 칸을 가리지 않는 오른쪽 여백
-    private static let trailing: CGFloat = 18
     private static let titles = ["글자", "문단", "쪽", "개체"]
 
     private let host: CommandHost
@@ -27,7 +25,7 @@ final class InspectorView: Surface {
         }
         NSLayoutConstraint.activate([
             strip.topAnchor.constraint(equalTo: topAnchor, constant: Space.medium), strip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.medium),
-            strip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.trailing), strip.heightAnchor.constraint(equalToConstant: 26),
+            strip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.medium), strip.heightAnchor.constraint(equalToConstant: Height.control),
             scroll.topAnchor.constraint(equalTo: strip.bottomAnchor, constant: Space.tiny), scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
@@ -75,12 +73,13 @@ final class InspectorView: Surface {
             section.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
         }
         let holder = Flipped()
-        list.pin(to: holder, insets: NSEdgeInsets(top: 0, left: Space.medium, bottom: Space.medium, right: Self.trailing))
+        list.pin(to: holder, insets: NSEdgeInsets(top: 0, left: Space.medium, bottom: Space.medium, right: Space.medium))
         scroll.documentView = holder
         holder.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             holder.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), holder.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            holder.widthAnchor.constraint(equalToConstant: Self.width),
+            // 마우스를 연결하면 늘 보이는 스크롤 막대가 있을 때만 그만큼 좁아진다.
+            holder.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
         ])
         FocusOrder.link(self)
     }
@@ -99,10 +98,12 @@ final class InspectorView: Surface {
     private func open(_ id: CommandID) -> NSView { row([controls.button(id, .named), spacer()]) }
 
     private func character() -> [NSView] {
-        let inner = Self.width - Space.medium - Self.trailing
+        let font = controls.field(.font, width: 160)
+        // 글꼴 칸은 남는 폭을 다 쓴다.
+        font.setContentHuggingPriority(.defaultLow, for: .horizontal)
         return [
             section("글꼴", [
-                controls.field(.font, width: inner),
+                font,
                 row([controls.field(.size, width: 76), controls.button("char.larger"), controls.button("char.smaller"), spacer()], spacing: 4),
                 tools(["char.bold", "char.italic", "char.underline", "char.strike", "char.superscript", "char.subscript", "char.outline"]),
             ]),

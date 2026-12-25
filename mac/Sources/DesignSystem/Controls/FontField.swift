@@ -114,8 +114,8 @@ public final class FontList: NSView, NSTableViewDataSource, NSTableViewDelegate 
         addSubview(scroll)
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 260), heightAnchor.constraint(equalToConstant: 340),
-            search.topAnchor.constraint(equalTo: topAnchor, constant: 10), search.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            search.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
+            search.topAnchor.constraint(equalTo: topAnchor, constant: Space.medium), search.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.medium),
+            search.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.medium), scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4), scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
@@ -167,7 +167,7 @@ public final class FontList: NSView, NSTableViewDataSource, NSTableViewDelegate 
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let note = family.isInstalled ? [] : [Label("이 Mac에 없음", Typeface.caption, Palette.secondaryText)]
         let line = row([name, spacer()] + note)
-        line.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 8)
+        line.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
         return line
     }
 }

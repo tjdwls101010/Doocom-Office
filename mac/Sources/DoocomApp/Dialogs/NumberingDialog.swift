@@ -55,7 +55,7 @@ extension Dialogs {
 
     private static func bullets(_ scope: FormScope) -> NSView {
         let signs = [("●", "검은 동그라미"), ("○", "흰 동그라미"), ("■", "검은 네모"), ("□", "흰 네모"), ("◆", "검은 마름모"), ("◇", "흰 마름모"), ("▶", "검은 화살"), ("▷", "흰 화살"), ("★", "별"), ("☞", "손가락"), ("✓", "표시"), ("※", "참고표"), ("-", "붙임표"), ("•", "가운뎃점"), ("❖", "네 마름모"), ("◎", "겹동그라미")]
-        let grid = PickGrid("글머리표", columns: 8, cell: CGSize(width: 50, height: 46), signs.map { sign, name in
+        let grid = PickGrid("글머리표", columns: 8, cell: CGSize(width: 48, height: 48), signs.map { sign, name in
             PickGrid.Option(value: sign, name: name) { rect, color in
                 let text = NSAttributedString(string: sign, attributes: [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: color])
                 text.draw(at: NSPoint(x: rect.midX - text.size().width / 2, y: rect.midY - text.size().height / 2))
@@ -80,7 +80,7 @@ extension Dialogs {
     /// 세 수준의 번호가 어떻게 보일지를 그린 칸들
     private static func numbers(_ scope: FormScope) -> NSView {
         func levels(_ set: [(format: String, number: String, sample: String)]) -> [JSONValue] { set.map { ["format": .string($0.format), "number": .string($0.number)] } }
-        let grid = PickGrid("번호 모양", columns: 4, cell: CGSize(width: 108, height: 70), numberSets.enumerated().map { index, set in
+        let grid = PickGrid("번호 모양", columns: 4, cell: CGSize(width: 104, height: 72), numberSets.enumerated().map { index, set in
             PickGrid.Option(value: "\(index)", name: set.map(\.sample).joined(separator: ", ")) { rect, color in
                 for (level, own) in set.enumerated() {
                     let y = rect.minY + 10 + CGFloat(level) * 18

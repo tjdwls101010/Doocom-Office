@@ -128,7 +128,7 @@ final class PictureChooser: NSView {
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: Radius.card, yRadius: Radius.card)
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: Radius.control, yRadius: Radius.control)
         Palette.hover.setFill()
         shape.fill()
         let area = CGRect(x: 16, y: 12, width: bounds.width - 32, height: 112)

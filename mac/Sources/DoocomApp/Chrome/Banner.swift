@@ -29,7 +29,7 @@ final class Banner: Surface {
     var onClose: () -> Void = {}
     /// 보이는 높이가 바뀌었다.
     var onResize: () -> Void = {}
-    private static let margin = NSEdgeInsets(top: 6, left: 14, bottom: 7, right: 8)
+    private static let margin = NSEdgeInsets(top: Space.small, left: Space.medium, bottom: Space.small + 1, right: Space.small)
 
     var shown: (warning: Warning, text: String)? { Warning.allCases.first { texts[$0] != nil }.map { ($0, texts[$0] ?? "") } }
 

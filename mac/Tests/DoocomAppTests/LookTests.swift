@@ -316,8 +316,8 @@ struct LookTests {
         dialog.view.layoutSubtreeIfNeeded()
         let grid = try #require(dialog.view.form.descendant(PickGrid.self))
         let index = try #require(bench.session.styles.firstIndex { $0.name == "새 스타일 30" })
-        // 칸 하나의 높이 28에 사이 2
-        let place = CGRect(x: 0, y: CGFloat(index) * 30, width: grid.bounds.width, height: 28)
+        // 칸 하나의 높이 24에 사이 4
+        let place = CGRect(x: 0, y: CGFloat(index) * 28, width: grid.bounds.width, height: 24)
         #expect(grid.enclosingScrollView!.documentVisibleRect.contains(place), "\(grid.enclosingScrollView!.documentVisibleRect) \(place)")
         try Screen.shoot(dialog.view, "대화상자-긴 스타일 목록")
     }

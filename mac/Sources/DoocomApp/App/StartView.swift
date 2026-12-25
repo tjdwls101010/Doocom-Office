@@ -42,7 +42,7 @@ final class StartView: Surface {
         let main = column(recents.isEmpty ? new + known : known + new, spacing: Space.medium)
         main.setCustomSpacing(Space.huge + Space.tiny, after: recents.isEmpty ? tiles : list)
         start = recents.isEmpty ? tiles.arrangedSubviews.first : list.table
-        let name = column([Label(brand.name, .systemFont(ofSize: 19, weight: .semibold)), Label("버전 \(brand.version)", Typeface.label, Palette.secondaryText)], spacing: 3)
+        let name = column([Label(brand.name, .systemFont(ofSize: 19, weight: .semibold)), Label("버전 \(brand.version)", Typeface.label, Palette.secondaryText)], spacing: Space.tiny)
         let notice = Label(brand.independenceNotice, Typeface.caption, Palette.secondaryText, wraps: true)
         notice.preferredMaxLayoutWidth = 176
         let line = Hairline(vertical: true)
@@ -109,7 +109,7 @@ private final class TemplateTile: NSButton {
     override var canBecomeKeyView: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.card, yRadius: Radius.card)
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.control, yRadius: Radius.control)
         (isHighlighted ? Palette.pressed : Palette.hover).setFill()
         shape.fill()
         let size = template == .landscape ? CGSize(width: 78, height: 56) : CGSize(width: 58, height: 78)
@@ -122,7 +122,7 @@ private final class TemplateTile: NSButton {
         name.draw(at: NSPoint(x: bounds.midX - name.size().width / 2, y: bounds.maxY - 25))
     }
 
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Radius.card, yRadius: Radius.card).fill() }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Radius.control, yRadius: Radius.control).fill() }
     override var focusRingMaskBounds: NSRect { bounds }
 }
 
@@ -215,7 +215,7 @@ private final class RecentList: NSView, NSTableViewDataSource, NSTableViewDelega
         let folder = Label(FileManager.default.displayName(atPath: recent.url.deletingLastPathComponent().path), Typeface.label, Palette.secondaryText)
         for label in [name, folder] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         let date = Label(recent.modified?.formatted(.relative(presentation: .named).locale(Locale(identifier: "ko_KR"))) ?? "", Typeface.label, Palette.secondaryText)
-        let names = column([name, folder], spacing: 1)
+        let names = column([name, folder], spacing: Space.tiny)
         names.setHuggingPriority(.required, for: .vertical)
         let line = row([icon, names, spacer(), date], spacing: 8)
         line.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)

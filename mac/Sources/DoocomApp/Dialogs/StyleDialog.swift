@@ -50,13 +50,13 @@ final class StyleList: NSStackView {
     init(_ scope: FormScope, styles: [StyleInfo]) {
         super.init(frame: .zero)
         (orientation, alignment, spacing) = (.vertical, .leading, Space.medium)
-        let list = PickGrid("스타일", columns: 1, cell: CGSize(width: 210, height: 28), gap: 2, styles.map { info in
+        let list = PickGrid("스타일", columns: 1, cell: CGSize(width: 210, height: Height.control), gap: Space.tiny, styles.map { info in
             PickGrid.Option(value: info.name, name: info.name) { rect, color in
                 let mark = info.kind == "character" ? "가" : "¶"
-                (mark as NSString).draw(at: NSPoint(x: rect.minX + 9, y: rect.minY + 7), withAttributes: [.font: Typeface.label, .foregroundColor: Palette.secondaryText])
+                (mark as NSString).draw(at: NSPoint(x: rect.minX + 9, y: rect.minY + 5), withAttributes: [.font: Typeface.label, .foregroundColor: Palette.secondaryText])
                 let style = NSMutableParagraphStyle()
                 style.lineBreakMode = .byTruncatingTail
-                (info.name as NSString).draw(in: CGRect(x: rect.minX + 28, y: rect.minY + 6, width: rect.width - 36, height: 16), withAttributes: [.font: Typeface.body, .foregroundColor: color, .paragraphStyle: style])
+                (info.name as NSString).draw(in: CGRect(x: rect.minX + 28, y: rect.minY + 4, width: rect.width - 36, height: 16), withAttributes: [.font: Typeface.body, .foregroundColor: color, .paragraphStyle: style])
             }
         }) { scope.set("style", .string($0)) }
         list.onOpen = { [weak model = scope.model] in model?.press(.confirm) }

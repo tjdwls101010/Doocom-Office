@@ -341,7 +341,7 @@ extension Dialogs {
             ("top", "start", "왼쪽 위"), ("top", "center", "가운데 위"), ("top", "end", "오른쪽 위"), ("top", "outside", "바깥쪽 위"), ("none", "", "없음"),
             ("bottom", "start", "왼쪽 아래"), ("bottom", "center", "가운데 아래"), ("bottom", "end", "오른쪽 아래"), ("bottom", "outside", "바깥쪽 아래"), ("bottom", "inside", "안쪽 아래"),
         ]
-        let grid = PickGrid("쪽 번호의 자리", columns: 5, cell: CGSize(width: 74, height: 82), places.map { edge, align, name in
+        let grid = PickGrid("쪽 번호의 자리", columns: 5, cell: CGSize(width: 72, height: 80), places.map { edge, align, name in
             PickGrid.Option(value: "\(edge)-\(align)", name: name) { rect, color in
                 let isPair = align == "outside" || align == "inside"
                 let width: CGFloat = isPair ? 25 : 34
