@@ -129,6 +129,7 @@ impl Reader<'_> {
                 .map_or(Rotation::default(), |own| Rotation {
                     degrees: own.number("angle"),
                     center: at(own, "centerX", "centerY"),
+                    turns_image: own.attribute("rotateimage") != Some("0"),
                 }),
             placing,
             line: element.child("lineShape").and_then(line),
@@ -324,13 +325,11 @@ fn write_placing(shell: &mut Shell, shape: &Shape) {
         ("vertical", &bit(shape.flip.vertical)),
     ];
     shell.leaf("hp:flip", flip);
-    // 한글은 돌린 개체 56개 가운데 49개에 0을, 돌리지 않은 것에는 대부분 1을 적는다.
-    let turned = shape.rotation.degrees != 0;
     let rotation: Attributes<'_> = &[
         ("angle", &shape.rotation.degrees),
         ("centerX", &shape.rotation.center.x.0),
         ("centerY", &shape.rotation.center.y.0),
-        ("rotateimage", &bit(!turned)),
+        ("rotateimage", &bit(shape.rotation.turns_image)),
     ];
     shell.leaf("hp:rotationInfo", rotation);
     shell.element("hp:renderingInfo", &[], |shell| {

@@ -1817,3 +1817,73 @@ fn 복사한_도형과_연결선은_새_번호를_받고_서로_가리킨다() {
     assert_eq!(outer_ids.len(), 2);
     assert_ne!(outer_ids[0], outer_ids[1]);
 }
+
+/// 다른 프로그램은 목차의 이름과 다른 파일 이름을 쓰기도 한다. 새 그림의 파일이 이미 있는 것을 덮으면 원래 그림이 있던 자리에도 새 그림이 나온다.
+#[test]
+fn 새_그림은_꾸러미에_이미_있는_파일을_덮지_않는다() {
+    let content = CONTENT.replace(
+        r#"id="image1" href="BinData/image1.png""#,
+        r#"id="photo" href="BinData/image4.png""#,
+    );
+    let section = format!("{OPEN}{}{CLOSE}", paragraph_of("<hp:t>글</hp:t>"));
+    let extra = [
+        ("Contents/content.hpf", &content[..]),
+        ("BinData/image4.png", "원래 그림"),
+    ];
+    let opened = open_with(&section, &extra);
+    let mut document = opened.document.clone();
+    let id = new_resource(&mut document, "png", b"new picture");
+    first(&mut document).insert_inline(0, Inline::Control(Arc::new(picture(id))), None);
+    let (file, report) = save(&opened, &document);
+    assert_eq!(report.lost, [""; 0]);
+    assert_eq!(part(&file, "BinData/image4.png"), "원래 그림");
+    let saved = read(&file).unwrap();
+    let contents = saved
+        .document
+        .resources
+        .as_slice()
+        .iter()
+        .filter_map(|own| match own.data {
+            ResourceData::Stored(token) => saved.source.resource(token),
+            _ => None,
+        });
+    let contents: Vec<Vec<u8>> = contents.collect();
+    assert!(contents.contains(&b"new picture".to_vec()) && contents.contains(&"원래 그림".as_bytes().to_vec()));
+}
+
+#[test]
+fn 캡션의_세로_정렬과_그림도_함께_돌리기를_적는다() {
+    use doocom_model::{
+        frame::{Caption, CaptionSide},
+        object::Rotation,
+    };
+    let mut own = picture(0);
+    own.lists.push(list(ListRole::Caption, "캡션"));
+    own.frame.as_mut().unwrap().caption = Some(Caption {
+        side: CaptionSide::Left,
+        width: HwpUnit(1000),
+        vertical_alignment: CellAlignment::Bottom,
+        ..Caption::default()
+    });
+    let Some(Object::Shape(shape)) = own.object.as_deref_mut() else {
+        panic!()
+    };
+    shape.rotation = Rotation {
+        degrees: 30,
+        turns_image: false,
+        ..Rotation::default()
+    };
+    let opened = open("<hp:t>글</hp:t>");
+    for turns in ["0", "1"] {
+        let mut document = opened.document.clone();
+        let Some(Object::Shape(shape)) = own.object.as_deref_mut() else {
+            panic!()
+        };
+        shape.rotation.turns_image = turns == "1";
+        first(&mut document).insert_inline(0, Inline::Control(Arc::new(own.clone())), None);
+        let (file, _) = save(&opened, &document);
+        let xml = part(&file, "Contents/section0.xml");
+        assert!(xml.contains(&format!(r#"rotateimage="{turns}""#)), "{xml}");
+        assert!(xml.contains(r#"lineWrap="BREAK" vertAlign="BOTTOM""#), "{xml}");
+    }
+}

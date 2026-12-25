@@ -71,6 +71,11 @@ pub fn is_idle_macro(text: &str) -> bool {
 /// 목록에서 글 속의 컨트롤을 적는 이름의 앞부분
 pub const CONTROL: &str = "컨트롤 ";
 
+/// 원본의 문서 전체 설정과 다를 때 저장 보고에 적는 말. 새로 쓰는 문서에는 그대로 담긴다.
+///
+/// 성진: 원본이 있는 문서에는 바뀐 값을 고쳐 넣지 않는다. 이 설정을 바꾸는 명령을 넣을 때 두 형식이 고쳐 적게 한다.
+pub const CHANGED_SETUP: &str = "바뀐 문서 전체의 설정";
+
 /// 저장하면서 원본의 것들이 어떻게 됐는지
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SaveReport {

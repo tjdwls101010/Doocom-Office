@@ -7,6 +7,7 @@ use doocom_hwp5::{Opened, ReadError, WriteError, read, read_with, write};
 use doocom_model::{
     columns::{ColumnKind, ColumnOrder, ColumnWidth, ColumnWidths, Columns},
     document::Document,
+    document_setup::{Compatibility, DocumentSetup, FirstNumbers, ForbiddenCharacters},
     frame::{Align, Area, Caption, CaptionSide, Extent, Frame, Position, TextFlow, TextWrap},
     information::{Information, Timestamp},
     number::{
@@ -2260,6 +2261,7 @@ fn 개체의_크기와_자리와_캡션을_읽는다() {
             width: length(8504),
             gap: length(850),
             over_margin: true,
+            vertical_alignment: CellAlignment::Top,
         }),
         description: String::new(),
         fixed_size: false,
@@ -3289,4 +3291,173 @@ fn 문서_정보의_끝에_남은_찌꺼기는_읽지_않는다() {
     let mut cut = doc_info(1);
     cut.truncate(cut.len() - 3);
     assert!(read(&package_with(1, cut, &[deflate(&simple(&ended("글")))])).is_err());
+}
+
+/// 문서 속성의 시작 번호 여섯(명세 표 14)과, 모양 표 뒤에 다른 설정이 있는 문서
+fn with_settings(first_numbers: [u16; 6], settings: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
+    let mut info = doc_info(1);
+    info[6..18].copy_from_slice(&units(&first_numbers));
+    settings
+        .iter()
+        .for_each(|(tag, level, data)| info.extend(record(*tag, *level, data)));
+    package_with(1, info, &[deflate(&simple(&ended("글")))])
+}
+
+/// 시작 번호의 차례는 명세 표 14, 대상 프로그램의 번호는 표 55의 것이다. 금칙 글자는 네 목록의 글자 수 뒤에 글자들이 이어진다. 명세에는 없고 `674.hwp`와 `saved_bounds_cumulative_vpos.hwp`의 HWPX 짝에서 확인했다.
+#[test]
+fn 문서_전체의_설정을_읽는다() {
+    let forbidden = [words(&[0, 0, 2, 1]), units(&hangul("!)("))].concat();
+    let settings = [(94, 0, forbidden), (30, 0, words(&[2])), (31, 1, words(&[0; 5]))];
+    let opened = read(&with_settings([2, 3, 4, 5, 6, 7], &settings)).unwrap();
+    let expected = DocumentSetup {
+        first_numbers: FirstNumbers {
+            page: 2,
+            footnote: 3,
+            endnote: 4,
+            figure: 5,
+            table: 6,
+            equation: 7,
+        },
+        compatibility: Compatibility::Word,
+        forbidden: Some(Arc::new(ForbiddenCharacters(["", "", "!)", "("].map(str::to_owned)))),
+    };
+    assert_eq!(opened.document.setup, expected);
+    // 0은 정하지 않은 것이다. 그런 문서의 hwpx 짝에는 1이 적혀 있다(`stroke.hwp`).
+    let settings = [(94, 0, words(&[0; 4])), (30, 0, words(&[0]))];
+    let opened = read(&with_settings([0; 6], &settings)).unwrap();
+    assert_eq!(opened.document.setup, DocumentSetup::default());
+}
+
+/// 옮길 곳을 모르는 설정은 다른 형식으로 바꿀 때 잃었다고 말한다.
+#[test]
+fn 옮길_수_없는_문서_설정을_말한다() {
+    let left = |settings: &[(u32, u32, Vec<u8>)]| -> Vec<String> {
+        let opened = read(&with_settings([1; 6], settings)).unwrap();
+        // 고쳐 저장하면 레코드가 그대로라 잃는 것이 없다.
+        let mut document = opened.document.clone();
+        insert(&mut document, 0, 0, "새 ");
+        let (_, report) = save(&opened, &document, &SettledLayout::default());
+        assert_eq!(report.lost, [""; 0]);
+        opened.inventory.left_behind().collect()
+    };
+    assert_eq!(left(&[(30, 0, words(&[2])), (31, 1, words(&[0; 5]))]), [""; 0]);
+    // `word_hcr_p100_hwp5_lcp_b4.hwp`에 적힌 값이다.
+    assert_eq!(left(&[(31, 1, words(&[0, 16, 0, 0, 0]))]), ["레이아웃 호환성 설정 1개"]);
+    assert_eq!(left(&[(30, 0, words(&[9]))]), ["모르는 프로그램에 맞춘 호환 문서 1개"]);
+    // 적힌 글자 수가 내용과 맞지 않는다.
+    assert_eq!(left(&[(94, 0, words(&[0, 0, 5, 0]))]), ["금칙 글자 1개"]);
+    let lone = [words(&[0, 0, 1, 0]), units(&[0xD800])].concat();
+    assert_eq!(left(&[(94, 0, lone)]), ["금칙 글자 1개"]);
+}
+
+/// U+FFFE와 U+FFFF도 XML과 모델의 글에 담을 수 없다. 빠지면서 뒤의 자리가 밀리면 유니코드로 적힌 묶음 빈칸의 자리가 글을 넘는다.
+#[test]
+fn 글자가_아닌_단위가_있어도_자리가_어긋나지_않고_잃으면_말한다() {
+    for lone in [0xFFFE, 0xFFFF, 0xFFFC, 0xD800, 0xDC00, 25] {
+        let own = |tail: &str| {
+            let text = [
+                &[0xAC00, lone, lone][..],
+                &hangul("나다"),
+                &[0xA0],
+                &hangul(tail),
+                &[13],
+            ]
+            .concat();
+            let mask = if lone < 32 { 1 << lone } else { 0 };
+            marked(&text, mask, &[])
+        };
+        let opened = open(&[own("")]);
+        assert_eq!(paragraph(&opened.document, 0).plain_text(), "가나다\u{a0}", "{lone:x}");
+        let mut document = opened.document.clone();
+        let end = paragraph(&document, 0).len();
+        insert(&mut document, 0, end, "라");
+        let (saved, report) = save(&opened, &document, &SettledLayout::default());
+        assert_eq!((section_of(&saved), report.lost), (own("라"), vec![]), "{lone:x}");
+        // 원본이 없으면 두 자리를 모두 잃었다고 말한다.
+        let (saved, report) = write(&document, &SettledLayout::default(), None, Some(&opened.inventory)).unwrap();
+        let told = [1, 2].map(|nth| format!("구역 1 문단 1의 {nth}번째 컨트롤: 원본이 없는 컨트롤 Other"));
+        assert_eq!(report.lost, told, "{lone:x}");
+        assert_eq!(
+            paragraph(&read(&saved).unwrap().document, 0).plain_text(),
+            "가나다\u{a0}라"
+        );
+    }
+}
+
+/// 줄이 시작하는 자리도 글자가 아닌 단위까지 센 것이다.
+#[test]
+fn 글자가_아닌_단위_뒤의_줄은_제_글자에서_시작한다() {
+    let units = [&[0xFFFF][..], &hangul("가나"), &[13]].concat();
+    let head = Head {
+        count: units.len() as u32 | LAST,
+        counts: [1, 0, 2],
+        ..PLAIN
+    };
+    let line = |start: u32| [start, 0, 1000, 1000, 850, 600, 0, 42520, 393216];
+    let own = [
+        header(&head, &TAIL),
+        text(&[&units]),
+        shapes(&[[0, 0]]),
+        lines(&[line(0), line(2)]),
+    ]
+    .concat();
+    let opened = open(&[own]);
+    let paragraph = paragraph(&opened.document, 0);
+    let lines = &opened.stored_layout.lines[&paragraph.source.unwrap()];
+    assert_eq!(paragraph.units()[lines[1].start], '나' as u16);
+}
+
+/// 명세 표 3: 파일 속성의 4번 비트는 DRM 보안 문서, 8번은 공인 인증서 암호화, 10번은 공인 인증서 DRM 보안 문서다. 내용은 잠겨 있어 압축도 풀리지 않는다.
+#[test]
+fn 풀_수_없는_보안_문서는_손상됐다고_하지_않는다() {
+    let sealed = [0x5A; 64];
+    let streams: [(&str, &[u8]); 2] = [("/DocInfo", &sealed), ("/BodyText/Section0", &sealed)];
+    for (bit, name) in [
+        (4, "DRM 보안 문서"),
+        (8, "공인 인증서로 암호화한 문서"),
+        (10, "공인 인증서 DRM 보안 문서"),
+    ] {
+        let error = read(&file_of(1 | 1 << bit, 4, &streams)).unwrap_err();
+        assert!(
+            matches!(&error, ReadError::UnknownEncryption(own) if own == name),
+            "{error}"
+        );
+        // 표시만 있고 잠기지 않은 문서는 연다.
+        let plain = package_with(1 | 1 << bit, doc_info(1), &[deflate(&simple(&ended("글")))]);
+        assert_eq!(paragraph(&read(&plain).unwrap().document, 0).plain_text(), "글");
+    }
+    assert!(matches!(read(&file_of(1, 4, &streams)), Err(ReadError::Damaged(_))));
+}
+
+/// 첫 쪽의 그림은 새로 그리지 못한다. 옛것을 두면 지운 내용이 그림으로 남는다. 그 그림이 없는 문서도 한글이 연다: 한글의 PDF가 있는 개발용 hwp 819개 가운데 20개에 없다.
+#[test]
+fn 고친_문서에는_옛_첫_쪽의_그림이_남지_않는다() {
+    let info = doc_info(1);
+    let section = simple(&ended("지울 글"));
+    let page: Vec<u8> = b"first page image ".repeat(500);
+    let streams: [(&str, &[u8]); 3] = [
+        ("/DocInfo", &info),
+        ("/BodyText/Section0", &section),
+        ("/PrvImage", &page),
+    ];
+    let original = file_of(0, 4, &streams);
+    let opened = read(&original).unwrap();
+    let has = |file: &[u8]| cfb::CompoundFile::open(Cursor::new(file)).unwrap().exists("/PrvImage");
+    let (same, _) = save(&opened, &opened.document, &SettledLayout::default());
+    assert!(same == original && has(&same));
+    let mut document = opened.document.clone();
+    Arc::make_mut(&mut document.information).title = "제목".into();
+    let (titled, _) = save(&opened, &document, &SettledLayout::default());
+    assert!(has(&titled));
+    let mut document = opened.document.clone();
+    edit(&mut document, 0, |own| own.remove(0..2));
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!((has(&saved), report.lost), (false, vec![]));
+    assert_eq!(body(&read(&saved).unwrap().document), " 글");
+    // 스트림의 이름만 지우면 내용은 빈 섹터에 남는다.
+    assert!(!saved.windows(17).any(|bytes| bytes == &page[..17]));
+    // 암호를 함께 걸면 이미 빠져 있다.
+    document.protection = Protection::Password(password("one"));
+    let (locked, _) = save(&opened, &document, &SettledLayout::default());
+    assert!(!has(&locked));
 }

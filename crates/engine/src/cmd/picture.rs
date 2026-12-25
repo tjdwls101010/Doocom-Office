@@ -250,6 +250,7 @@ pub fn new_shape(document: &Document, original: Size, size: Size) -> Shape {
                 x: half(size.width),
                 y: half(size.height),
             },
+            ..Default::default()
         },
         placing: Placing::new(Matrix::default(), vec![Step::default()]).unwrap_or_default(),
         ..Shape::default()

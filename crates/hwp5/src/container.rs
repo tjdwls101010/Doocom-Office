@@ -28,6 +28,12 @@ const PASSWORD: u32 = 1 << 1;
 const DISTRIBUTION: u32 = 1 << 2;
 /// 변경 추적 문서. 켜져 있으면 한글은 `REVIEW`에 둔 본문을 읽고 `/BodyText`를 보지 않는다.
 const TRACKED: u32 = 1 << 14;
+/// 우리가 풀 수 없는 보안(명세 표 3)과, 그것을 부르는 말
+const SEALED: [(u32, &str); 3] = [
+    (1 << 4, "DRM 보안 문서"),
+    (1 << 8, "공인 인증서로 암호화한 문서"),
+    (1 << 10, "공인 인증서 DRM 보안 문서"),
+];
 /// 배포용 문서의 진짜 본문이나, 변경 추적 문서의 지운 글까지 든 본문이 있는 곳
 const REVIEW: &str = "/ViewText";
 /// 파일 인식 정보에서 암호 방식의 번호가 있는 자리와, 지원하는 번호(한글 7.0부터)
@@ -37,7 +43,8 @@ const DOC_INFO: &str = "/DocInfo";
 /// 암호 문서에서도 그대로 읽히는 스트림. 한글 2024가 저장한 문서가 그렇다.
 const OPEN: [&str; 3] = [FILE_HEADER, "/\u{5}HwpSummaryInformation", "/DocOptions/"];
 /// 암호 문서에는 두지 않는 미리보기
-pub const PREVIEWS: [&str; 2] = ["/PrvText", "/PrvImage"];
+pub const PREVIEWS: [&str; 2] = ["/PrvText", PREVIEW_IMAGE];
+pub const PREVIEW_IMAGE: &str = "/PrvImage";
 
 const SCRIPT: &str = "/Scripts/DefaultJScript";
 /// 이어 찍을 문서의 길. 첫 글자가 비면 없는 것이고, 한글은 그 뒤에 지난 길을 남겨 두기도 한다.
@@ -161,6 +168,12 @@ impl Container {
             key: None,
             mark: None,
         };
+        // 표시만 남고 잠기지 않은 문서는 연다.
+        if let Some((_, name)) = SEALED.iter().find(|(bit, _)| flags & bit != 0)
+            && !container.has_plain_info()
+        {
+            return Err(ReadError::UnknownEncryption((*name).into()));
+        }
         if flags & PASSWORD != 0 {
             let method = u32_at(&header, METHOD_AT).unwrap_or(0);
             if method != METHOD {
@@ -180,12 +193,8 @@ impl Container {
             container.key = Some(key);
             container.protection = Protection::Password(password.clone());
             // 뒤에 붙은 확인값이 없는 문서는 풀린 내용이 말이 되는지로 안다.
-            if container.mark.is_none() {
-                let info = container.read(&[DOC_INFO.into()]);
-                let sound = |info: Vec<Stream>| info.iter().all(|info| info.bytes.starts_with(&[0x10, 0]));
-                if !info.is_ok_and(sound) {
-                    return Err(ReadError::WrongPassword);
-                }
+            if container.mark.is_none() && !container.has_plain_info() {
+                return Err(ReadError::WrongPassword);
             }
         }
         if flags & DISTRIBUTION != 0 {
@@ -198,6 +207,12 @@ impl Container {
             };
         }
         Ok(container)
+    }
+
+    /// 문서 정보가 말이 되는 내용으로 풀리는가. 문서 속성의 레코드로 시작한다.
+    fn has_plain_info(&self) -> bool {
+        let info = self.read(&[DOC_INFO.into()]);
+        info.is_ok_and(|info| info.iter().all(|info| info.bytes.starts_with(&[0x10, 0])))
     }
 
     /// 구역 스트림이 있는 곳. 배포용 문서는 진짜 본문을 따로 숨겨 두고 이 자리에는 안내 글을 둔다.
@@ -346,7 +361,10 @@ impl Container {
         };
         bytes.truncate(covered_length(&bytes));
         let mut file = CompoundFile::open(Cursor::new(bytes)).map_err(unwritable)?;
-        for name in removed {
+        // 암호를 걸면서 이미 뺀 미리보기는 없다.
+        let was_dropped = |name: &str| !same && protection.password().is_some() && PREVIEWS.contains(&name);
+        for name in removed.iter().filter(|name| !was_dropped(name)) {
+            wipe(&mut file, name)?;
             file.remove_stream(name).map_err(unwritable)?;
         }
         if removed.iter().any(|name| self.is_review(name)) {
@@ -446,6 +464,14 @@ impl Container {
         file.flush().map_err(unwritable)?;
         Ok(file.into_inner().into_inner())
     }
+}
+
+/// 스트림의 내용을 0으로 덮는다. `cfb`는 지운 스트림의 섹터를 비었다고만 적고 내용은 두어서, 지운 글이나 그림이 파일에 남는다.
+fn wipe(file: &mut CompoundFile<Cursor<Vec<u8>>>, name: &str) -> Result<(), WriteError> {
+    let mut stream = file.open_stream(name).map_err(unwritable)?;
+    let length = stream.len();
+    std::io::copy(&mut std::io::repeat(0).take(length), &mut stream).map_err(unwritable)?;
+    stream.flush().map_err(unwritable)
 }
 
 fn put(file: &mut CompoundFile<Cursor<Vec<u8>>>, name: &str, data: &[u8]) -> Result<(), WriteError> {

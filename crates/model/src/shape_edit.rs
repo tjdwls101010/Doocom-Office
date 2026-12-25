@@ -82,6 +82,8 @@ impl Shape {
         out.placing = Placing::new(Matrix::new(shift)?, vec![step])?;
         (out.current, out.flip) = (size, flip);
         out.rotation = Rotation {
+            // 한글이 저장한 돌린 그림 38개가 모두 켜져 있다.
+            turns_image: self.rotation.turns_image || matches!(self.kind, ShapeKind::Picture(_)),
             degrees,
             center: crate::object::Point {
                 x: HwpUnit(whole.width.0 / 2),

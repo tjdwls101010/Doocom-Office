@@ -8,6 +8,7 @@ const paragraph::LINE_BREAK
 const paragraph::NO_BREAK_SPACE
 const paragraph::OBJECT
 const paragraph::TAB
+const save::CHANGED_SETUP
 const save::CONTROL
 const save::RESOURCE
 const section_setup::NoteLineLength::FIVE_CENTIMETERS
@@ -22,6 +23,7 @@ const table::Table::MOST_ROWS
 enum columns::ColumnKind { Normal, Balanced, Parallel }
 enum columns::ColumnOrder { FromLeft, FromRight, Mirrored }
 enum columns::ColumnWidths { Equal, Each }
+enum document_setup::Compatibility { Current, Hangul2007, Word }
 enum field::FieldKind { ClickHere, Hyperlink, Bookmark, Formula, CrossReference, Date, DocumentDate, Path, Summary, UserInformation, MailMerge, Memo, Proofreading, PrivateInformation, TableOfContents, Citation, Bibliography, Metadata, Unknown }
 enum field::LinkKind { Web, Mail, Bookmark, File }
 enum field::Proofreading { Sign, Delete, Attach, Clipping, Sawtooth, Thinking, Praise, Line, SimpleChange, Hyperlink, LineAttach, LineLink, LineTransfer, RightMove, LeftMove, Transfer, SimpleInsert, Split, Change }
@@ -204,6 +206,8 @@ fn save::resources_in_body
 fn save::unused_resources
 fn save::with_contents
 fn save::without_images
+fn saved::compare_edited
+fn saved::compare_rewritten
 fn shown::Blank::holds
 fn shown::blanks
 fn shown::differs_in_print
@@ -267,9 +271,12 @@ fn validate::Findings::check
 fn validate::tiling_problem
 struct columns::ColumnWidth { width, gap }
 struct columns::Columns { kind, count, widths, order, line }
-struct document::Document { sections, styles, resources, information, protection }
+struct document::Document { sections, setup, styles, resources, information, protection }
 struct document::PageSetup { width, height, left, right, top, bottom, header, footer, gutter }
 struct document::Section { page, outline, setup, paragraphs, source }
+struct document_setup::DocumentSetup { first_numbers, compatibility, forbidden }
+struct document_setup::FirstNumbers { page, footnote, endnote, figure, table, equation }
+struct document_setup::ForbiddenCharacters { 0 }
 struct field::ClickHere { guide, memo }
 struct field::Field { kind, name, command, form_editable, modified, number }
 struct field::Link { kind, target }
@@ -277,7 +284,7 @@ struct field::MemoStamp { author, created }
 struct form::Button { state, radio_group, three_states, opaque }
 struct form::Edit { multiple_lines, password, max_length, scroll_bars, inserts_tab, numbers_only, read_only, alignment }
 struct form::Form { kind, name, group, command, text, color, background, char_shape, follows_context, auto_size, word_wrap, tab_stop, tab_order, enabled, editable, printable, draws_frame, border }
-struct frame::Caption { side, width, gap, over_margin }
+struct frame::Caption { side, width, gap, over_margin, vertical_alignment }
 struct frame::Frame { width, height, margin, as_character, affects_line_spacing, wrap, flow, horizontal, vertical, keep_in_page, allow_overlap, keep_with_anchor, z_order, numbering, caption, description, fixed_size, locked }
 struct frame::Position { area, align, offset }
 struct information::Information { title, subject, author, date, keywords, comments, last_saved_by, created, modified }
@@ -308,7 +315,7 @@ struct object::Matrix
 struct object::Picture { image, corners, crop, source, padding, alpha, has_effects }
 struct object::Placing
 struct object::Point { x, y }
-struct object::Rotation { degrees, center }
+struct object::Rotation { degrees, center, turns_image }
 struct object::Segment { to, curved }
 struct object::Shadow { kind, color, x, y, alpha }
 struct object::Shape { kind, id, original, current, flip, rotation, placing, line, fill, shadow, text, link }
@@ -327,6 +334,7 @@ struct protection::Password
 struct resource::Resource { extension, data }
 struct save::Inventory { items, framework }
 struct save::SaveReport { preserved, rewritten, removed, lost }
+struct saved::Compared { document, contents }
 struct section_setup::FirstPage { hide_header, hide_footer, hide_master_page, hide_page_number, border, background }
 struct section_setup::NoteShape { format, line, line_length, above_line, below_line, between_notes, numbering, start, place, beneath_text }
 struct section_setup::PageBorder { border_fill, from, margin, around_header, around_footer, background }

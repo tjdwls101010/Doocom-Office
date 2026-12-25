@@ -192,7 +192,7 @@ impl Layouter {
             .collect();
         let count = |sheet: &Sheet| sheet.columns.last().map_or(0, |column| column.page + 1);
         let total = flows.iter().map(|(_, sheet)| count(sheet)).sum();
-        let mut running = Running::default();
+        let mut running = Running::new(document.setup.first_numbers.page);
         for (index, (items, sheet)) in flows.into_iter().enumerate() {
             let mut spread = Spread::of_section(self, document, index, &mut settled);
             pages.extend(spread.pages(&items, &sheet, &mut running, total));

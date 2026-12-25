@@ -641,3 +641,47 @@ fn 캡션의_번호는_캡션이_없는_개체까지_센_순번이다() {
     // 컨트롤은 앞에 끼워 넣어 거꾸로 놓인다: 그림, 표, 캡션이 있는 그림. 그래서 둘째 그림이다.
     assert_eq!(letters(&sample.layout()), ["2"]);
 }
+
+/// `issue265_object_number_ownership/picture-start7.hwpx`는 문서의 그림 시작 번호가 7이고 구역의 것은 0이다. 한글의 PDF에서 캡션이 없는 첫 그림이 7이라, 다음 그림의 캡션부터 8, 9, 10, 11이다.
+#[test]
+fn 번호는_문서의_시작_번호부터_센다() {
+    use doocom_model::document_setup::FirstNumbers;
+    let numbered = |kind| {
+        let mut own = Paragraph::new(ParaShapeId(0), StyleId(0), CharShapeId(0));
+        own.insert_inline(0, automatic(kind), None);
+        own
+    };
+    let picture = |lists| Control {
+        kind: ControlKind::Shape,
+        frame: Some(Box::new(Frame {
+            numbering: Some(NumberKind::Figure),
+            caption: Some(Caption {
+                width: HwpUnit(2000),
+                ..Caption::default()
+            }),
+            ..Frame::default()
+        })),
+        setting: None,
+        ..control(ControlKind::Shape, Setting::HiddenComment, lists)
+    };
+    let captioned = picture(vec![list(ListRole::Caption, numbered(NumberKind::Figure))]);
+    let mut sample = document(1, vec![(0, captioned), (0, picture(vec![]))]);
+    sample.document.setup.first_numbers.figure = 7;
+    assert_eq!(letters(&sample.layout()), ["8"]);
+    setup(&mut sample, |section| section.setup.start_numbers.figure = Some(3));
+    assert_eq!(letters(&sample.layout()), ["4"], "구역이 정한 번호가 앞선다");
+
+    // 쪽 번호와 각주도 문서의 번호부터다. 명세 표 14의 뜻이고, 이 둘이 1이 아닌 문서는 보지 못했다.
+    let header = running(
+        PageEdge::Top,
+        Pages::Every,
+        CellAlignment::Top,
+        numbered(NumberKind::Page),
+    );
+    let mut sample = document(7, vec![(0, header)]);
+    sample.document.setup.first_numbers = FirstNumbers {
+        page: 4,
+        ..FirstNumbers::default()
+    };
+    assert_eq!(letters(&sample.layout()), ["4", "5"]);
+}

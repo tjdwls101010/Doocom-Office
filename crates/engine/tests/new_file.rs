@@ -6,6 +6,7 @@ use doocom_geom::{color::Color, unit::HwpUnit};
 use doocom_model::{
     columns::Columns,
     document::{Document, PageSetup, Section},
+    document_setup::{Compatibility, DocumentSetup, FirstNumbers, ForbiddenCharacters},
     information::{Information, Timestamp},
     paragraph::{Control, ControlKind, Inline, Paragraph, Setting, Tab},
     resource::{Resource, ResourceData},
@@ -473,4 +474,29 @@ fn 새_문서에_정한_단_설정을_말없이_버리지_않는다() {
     }
     let lost = with(Columns::default()).map(|(_, report)| report.lost);
     assert_eq!(lost, [[""; 0], [""; 0]]);
+}
+
+/// 형식을 바꾸어도 문서 전체의 시작 번호, 맞춘 프로그램, 금칙 글자가 남는다.
+#[test]
+fn 문서_전체의_설정을_두_형식으로_옮긴다() {
+    let mut original = document(vec![vec![paragraph("글", 0, 0)]]);
+    original.setup = DocumentSetup {
+        first_numbers: FirstNumbers {
+            page: 2,
+            footnote: 3,
+            endnote: 4,
+            figure: 5,
+            table: 6,
+            equation: 7,
+        },
+        compatibility: Compatibility::Word,
+        forbidden: Some(Arc::new(ForbiddenCharacters(["", "", "!)", "(<"].map(str::to_owned)))),
+    };
+    for (read, report) in both(&original, &SettledLayout::default()) {
+        assert_eq!((&read.setup, report.lost), (&original.setup, vec![]));
+    }
+    original.setup.compatibility = Compatibility::Hangul2007;
+    for (read, report) in both(&original, &SettledLayout::default()) {
+        assert_eq!((&read.setup, report.lost), (&original.setup, vec![]));
+    }
 }

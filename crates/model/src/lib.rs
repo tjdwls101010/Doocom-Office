@@ -4,6 +4,7 @@
 
 pub mod columns;
 pub mod document;
+pub mod document_setup;
 pub mod field;
 pub mod form;
 pub mod frame;
@@ -17,6 +18,7 @@ pub mod position;
 pub mod protection;
 pub mod resource;
 pub mod save;
+pub mod saved;
 pub mod section_setup;
 mod shape_edit;
 pub mod shown;

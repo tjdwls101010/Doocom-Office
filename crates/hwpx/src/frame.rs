@@ -4,7 +4,7 @@ use crate::{
     header::{Names, bit, value},
     shape,
     shell::{Pairs, Shell, named},
-    sub_list::TextFrame,
+    sub_list::{self, TextFrame},
     xml::{Attributes, Element, with_attribute, wrapped},
 };
 use doocom_geom::unit::HwpUnit;
@@ -147,6 +147,7 @@ fn caption(element: &Element) -> Caption {
         width: element.length("width"),
         gap: element.length("gap"),
         over_margin: element.flag("fullSz"),
+        vertical_alignment: sub_list::read(element.child("subList")).alignment,
     }
 }
 
@@ -234,7 +235,11 @@ pub fn write_caption(shell: &mut Shell, frame: &Frame, nth: usize) {
     let captions = shell.lists.iter().filter(|list| list.role == ListRole::Caption).count();
     // 차트는 두 갈래에 같은 캡션을 적는데, 글이 하나뿐이면 함께 쓴다.
     let list = shell.list_of(ListRole::Caption, nth.min(captions.saturating_sub(1)));
-    shell.element("hp:caption", attributes, |shell| shell.list(TextFrame::default(), list));
+    let text = TextFrame {
+        alignment: caption.vertical_alignment,
+        ..TextFrame::default()
+    };
+    shell.element("hp:caption", attributes, |shell| shell.list(text, list));
 }
 
 pub fn write_sides(shell: &mut Shell, tag: &str, sides: Sides) {
@@ -254,7 +259,8 @@ pub fn unmodeled(element: &Element) -> Vec<&'static str> {
     let is_tagged = tag.is_some_and(|own| !own.is_empty() && own != r#"{"name":""}"#);
     let unknown = element.child("parameterset").is_some() && shape::link(element).is_none();
     let found = (is_tagged || unknown).then_some("개체의 매개변수와 메타태그");
-    found.into_iter().collect()
+    let caption = element.child("caption").and_then(sub_list::unmodeled);
+    found.into_iter().chain(caption).collect()
 }
 
 /// 묶음 안의 개체에 적힌 설명문. 틀이 없어 모델에 자리가 없다. "사각형입니다."처럼 한글이 저절로 적는 것은 사용자의 글이 아니다.

@@ -135,7 +135,8 @@ pub fn workshop_bytes(more: &[&str]) -> Vec<u8> {
         format!("<hp:t>그림</hp:t>{picture}<hp:t>상자</hp:t>{text_box}"),
         format!(
             r#"<hp:t>주석</hp:t><hp:ctrl><hp:footNote>{}</hp:footNote></hp:ctrl><hp:t>뒤</hp:t>"#,
-            inner("각주")
+            // 각주에 다른 정렬을 적은 한글 문서는 없고, 형식을 바꾸면 잃었다고 말한다.
+            inner("각주").replace("CENTER", "TOP")
         ),
         "<hp:t>끝</hp:t>".into(),
     ];

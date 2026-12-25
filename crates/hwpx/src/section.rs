@@ -6,11 +6,13 @@ use crate::{
     package::{Package, TEXT_LIMIT},
     paragraph::{self, InlineSources, ListSource, MasterSource, ParagraphSource, Reading},
     setup::{self, Definition, MEMO_SHAPE},
+    sub_list,
     track::Tracking,
     xml::{ELEMENT_LIMIT, Element, name_of, parse},
 };
 use doocom_model::{
     document::{Document, Section},
+    document_setup::DocumentSetup,
     information::Information,
     number::MasterPage,
     paragraph::{List, ListRole},
@@ -53,6 +55,7 @@ pub struct Opened {
 pub struct Source {
     pub(crate) package: Package,
     pub(crate) styles: Arc<Styles>,
+    pub(crate) setup: DocumentSetup,
     /// 연 순간의 내용으로 만든 미리보기 글
     pub(crate) preview: String,
     /// 그림을 가리키는 이름
@@ -133,25 +136,32 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
     let mut tokens = SourceTokens::new();
     let (names, resources, files) = manifest::resources(&package, &content, &mut tokens);
     let header = package.read_text(HEADER, &mut size)?;
-    let styles = header::read(&header, &names, &mut elements)?;
-    let tracking = match header.contains("trackChange ") {
-        true => Tracking::read(&parse(HEADER, &header, &mut elements)?),
+    let has_changes = header.contains("trackChange ");
+    let header = parse(HEADER, &header, &mut elements)?;
+    let styles = header::read_tables(&header, &names)?;
+    let tracking = match has_changes {
+        true => Tracking::read(&header),
         false => Tracking::default(),
     };
+    let (setup, unmodeled) = header::read_settings(&header);
     let (styles, resources) = (Arc::new(styles), Arc::new(resources));
     let information = Arc::new(information::read(&content));
-    let parts = manifest::section_parts(&package, &content)?;
+    let items = manifest::Items::of(&content);
+    let parts = manifest::section_parts(&package, &content, &items)?;
 
     let mut inventory = Inventory::default();
+    unmodeled.into_iter().for_each(|name| inventory.add(name));
     for name in information::unknown(&content) {
         inventory.add(format!("문서 정보의 {name}"));
     }
+    let stored: HashSet<&String> = files.values().collect();
+    let sections: HashSet<&String> = parts.iter().collect();
     for name in &package.names {
         let own = format!("파트 {name}");
-        if files.values().any(|known| known == name) {
+        if stored.contains(name) {
             inventory.add(save::RESOURCE);
             inventory.add_framework(own);
-        } else if parts.contains(name)
+        } else if sections.contains(name)
             || FRAMEWORK.iter().any(|known| name.starts_with(known))
             || name.ends_with('/')
             || is_idle_macro(&package, name)
@@ -163,6 +173,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
     }
     let mut document = Document {
         sections: vec![],
+        setup: setup.clone(),
         styles: styles.clone(),
         resources: resources.clone(),
         information: information.clone(),
@@ -173,6 +184,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
     let mut source = Source {
         package,
         styles,
+        setup,
         preview: String::new(),
         names,
         resources,
@@ -199,7 +211,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
             .filter(|e| e.name == "masterPage")
             .filter_map(|e| e.attribute("idRef"))
         {
-            let own = manifest::part_of(&source.package, &content, id);
+            let own = items.part(&source.package, id);
             let Some(own) = own.filter(|own| own_parts.insert(own.clone())) else {
                 continue;
             };
@@ -222,6 +234,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
             let page = setup::read_master(&root);
             masters.push(MasterSource {
                 page,
+                unmodeled: sub_list::unmodeled(&root),
                 text: ListSource {
                     body: first.range.start..last.range.end,
                     home: Some(home),

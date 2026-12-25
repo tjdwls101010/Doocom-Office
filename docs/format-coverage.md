@@ -8,7 +8,7 @@
 
 | 태그 | 이름 | 문서 수 | 다루는 법 |
 |---|---|---|---|
-| 16 | DOCUMENT_PROPERTIES | 641 | 구역 수만 읽고 고침. 시작 번호와 커서 자리는 보존 |
+| 16 | DOCUMENT_PROPERTIES | 641 | 구역 수는 읽고 고침. 시작 번호 여섯은 모델 `DocumentSetup::first_numbers`(아래 「문서 전체의 설정」). 커서 자리는 보존 |
 | 17 | ID_MAPPINGS | 641 | 표마다의 수. 표가 바뀌면 고침 |
 | 18 | BIN_DATA | 337 | 모델 `Document::resources` |
 | 19 | FACE_NAME | 641 | 모델 `Styles::fonts`. 생김새 값(PANOSE)과 기본 글꼴은 보존 |
@@ -19,10 +19,10 @@
 | 24 | BULLET | 78 | 모델 `Styles::bullets` |
 | 25 | PARA_SHAPE | 641 | 모델 `Styles::para_shapes` |
 | 26 | STYLE | 641 | 모델 `Styles::named` |
-| 27 | DOC_DATA | 229 | 보존 |
+| 27 | DOC_DATA | 229 | 보존. 형식을 바꿀 때 말하지 않음 |
 | 28 | DISTRIBUTE_DOC_DATA | 배포용만 | 푸는 데 씀 |
-| 30 31 | COMPATIBLE_DOCUMENT, LAYOUT_COMPATIBILITY | 586 | 보존. 줄 나눔(M3)에서 이 값에 따라 달라지는 것은 드러나지 않았음 |
-| 32 | TRACKCHANGE | 456 | 보존. 새 파일에는 빈 것을 적음 |
+| 30 31 | COMPATIBLE_DOCUMENT, LAYOUT_COMPATIBILITY | 586 | 맞춘 프로그램은 모델 `DocumentSetup::compatibility`. 세부 항목(31)은 보존하고 0이 아니면 바꿀 때 말함. 줄 나눔(M3)에서 이 값에 따라 달라지는 것은 드러나지 않았음 |
+| 32 | TRACKCHANGE | 456 | 보존. 새 파일에는 빈 것을 적고, 형식을 바꿀 때 말하지 않음 |
 | 66 67 68 69 70 | 문단 머리·글·글자 모양·줄 배치·영역 | 641 | 모델 `Paragraph`, `StoredLayout` |
 | 71 | CTRL_HEADER | 641 | 모델 `Control`(아래 표) |
 | 72 | LIST_HEADER | 448 | 칸의 속성은 모델 `Cell`, 글은 `List` |
@@ -32,7 +32,7 @@
 | 76 | SHAPE_COMPONENT | 363 | 모델 `Shape`. 원래 크기, 행렬, 선, 채우기, 그림자 |
 | 77 | TABLE | 406 | 모델 `Table` |
 | 78 79 80 81 82 83 | 선·네모·타원·호·다각형·곡선 | 152까지 | 모델 `ShapeKind` |
-| 84 | OLE | 92 | 모델 `Embedded`. 저장소 안의 차트는 아직 꺼내지 않음 |
+| 84 | OLE | 92 | 모델 `Embedded`. 저장소 안의 차트는 그릴 때 `ole`이 꺼냄 |
 | 85 | PICTURE | 248 | 모델 `Picture`. 네온·반사 같은 효과는 보존 |
 | 86 | CONTAINER | 0 | 보존. 묶음은 SHAPE_COMPONENT로 읽음 |
 | 87 | CTRL_DATA | 121 | 필드·책갈피·칸의 이름, 개체의 하이퍼링크, 라벨 용지, 프레젠테이션은 모델(아래 「덧붙은 자료」). 나머지는 보존 |
@@ -41,7 +41,7 @@
 | 91 | FORM_OBJECT | 5 | 모델 `Form` |
 | 92 | MEMO_SHAPE | 55 | 보존. 메모가 없는 문서의 메모 모양은 내용이 아니라서 바꿀 때 말하지 않음 |
 | 93 | MEMO_LIST | 3 | 메모의 글은 그 메모를 단 필드의 `ListRole::Memo` |
-| 94 | FORBIDDEN_CHAR | 614 | 보존. 금칙은 한글의 기본 목록을 씀. 문서에 든 목록은 아직 읽지 않음 |
+| 94 | FORBIDDEN_CHAR | 614 | 모델 `DocumentSetup::forbidden`. 옮기기만 하고, 줄 나눔은 한글의 기본 목록을 씀 |
 | 95 | CHART_DATA | 0 | 보존. 한글의 차트는 OLE에 있음 |
 | 96 97 | TRACK_CHANGE, TRACK_CHANGE_AUTHOR | 5 | 모델 `TrackedChange`(변경마다 누가, 언제, 감춤). 문단 모양을 바꾼 기록은 보존 |
 | 98 | VIDEO_DATA | 0 | 보존 |
@@ -76,13 +76,32 @@
 | BinData | BinData | 모델 `Document::resources` |
 | 요약 정보 | content.hpf의 metadata | 모델 `Document::information`. 쪽수 같은 통계는 보존 |
 | PrvText | Preview/PrvText.txt | 본문이 바뀌면 새로 적음 |
-| PrvImage | Preview/PrvImage.png | 보존. **본문을 고쳐도 옛 첫 쪽이 남는다.** 쪽을 그리게 되면(M4) 새로 적음 |
+| PrvImage | Preview/PrvImage.png | 고치지 않으면 보존. 본문이나 모양이나 그림을 고쳐 저장하면 뺌(아래 「첫 쪽의 그림」) |
 | 구역 정의 안, 구역 끝 | Contents/masterpage | 바탕쪽의 글과 쓰이는 쪽(`MasterPage`)은 모델. 두 구역이 한 파트를 함께 쓰는 hwpx(다른 프로그램이 만든 4개)는 앞 구역의 것으로만 읽고, 다른 형식으로 바꾸면 잃었다고 말함 |
 | DocOptions, Scripts, DocHistory | settings.xml, Scripts, META-INF/container.rdf | 보존. 새 hwp에는 빈 스크립트와 빈 `_LinkDoc`을 적고, hwpx의 구역이 늘거나 줄면 `container.rdf`를 새로 적음 |
 
 ## hwpx 모양 표
 
-`fontfaces`, `borderFills`, `charProperties`, `tabProperties`, `numberings`, `bullets`, `paraProperties`, `styles`는 모델이다. `trackChanges`(3)는 기록을 단 표시마다 모델에 있다. `memoProperties`(125), `forbiddenWordList`(77), `compatibleDocument`, `docOption`, `trackchageConfig`, `beginNum`, `metaTag`(73)는 보존한다.
+`fontfaces`, `borderFills`, `charProperties`, `tabProperties`, `numberings`, `bullets`, `paraProperties`, `styles`는 모델이다. `trackChanges`(3)는 기록을 단 표시마다 모델에 있다. `memoProperties`(125), `docOption`, `trackchageConfig`, `metaTag`(73)는 보존하고, 형식을 바꿀 때 말하지 않는다.
+
+## 문서 전체의 설정
+
+모델 `Document::setup`(`DocumentSetup`)에 담아 두 형식 사이에서 옮긴다. 원본이 있는 문서에는 원본대로 남고, 값을 바꾸는 명령은 없다.
+
+| 무엇 | hwp | hwpx | 대응의 근거 |
+|---|---|---|---|
+| 시작 번호(쪽, 각주, 미주, 그림, 표, 수식) | DOCUMENT_PROPERTIES의 2바이트째부터 | `beginNum` | 명세 표 14의 이름과 차례. 0은 정하지 않은 것이라 1로 읽는다: 0이 적힌 hwp의 짝(`stroke`, `patterns`, `pdf-import-nested-table` 등 5개)에는 1이 적혀 있다. 1이 아닌 값이 두 형식에 함께 있는 짝은 없다 |
+| 맞춘 프로그램 | COMPATIBLE_DOCUMENT의 0, 1, 2 | `targetProgram`의 `HWP201X`, `HWP200X`, `MS_WORD` | 명세 표 55와 한컴이 공개한 OWPML 모델의 번호가 같다. 값이 적힌 짝 219개는 모두 0과 `HWP201X`다. 다른 값(`Hunmin` 등)은 바꿀 때 말한다 |
+| 금칙 글자 | FORBIDDEN_CHAR. 목록 넷의 글자 수(4바이트씩) 뒤에 글자들 | `forbiddenWordList`. UTF-16 글의 base64 넷이고 빈 목록은 빈칸 하나 | 목록이 있는 짝 셋이 글자까지 같다(그 하나는 다른 목록이다). 목록이 모두 빈 hwp의 짝에는 요소가 없다 |
+| 레이아웃 호환성의 세부 항목 | LAYOUT_COMPATIBILITY의 비트 | `layoutCompatibility`의 자식 요소 | 대응을 모른다. 0이 아니거나 비어 있지 않으면 잃었다고 말한다 |
+
+화면의 번호도 시작 번호를 따른다(`layout-rules.md`의 「문서의 시작 번호」).
+
+## 첫 쪽의 그림
+
+문서를 고쳐 저장하면 미리보기 그림을 뺀다. 형식 crate(L2)는 쪽을 그리는 `paint`(L3, macOS 전용)를 부를 수 없어 새로 그려 넣지 못하고, 옛것을 두면 지운 내용이 그림으로 남는다. hwp에서는 스트림을 지우기 전에 0으로 덮는다. 섹터가 비었다고만 적으면 내용이 파일에 남기 때문이다. 문서 정보만 고친 저장에는 남는다.
+
+그림이 없어도 한글은 문서를 연다. 한글이 PDF로 인쇄한 개발용 문서 가운데 hwp 819개 중 20개, hwpx 967개 중 355개에 그림이 없다. hwpx의 다른 파트가 이 그림을 가리키는 문서도 없다(1,285개). Finder의 축소판과 훑어보기는 우리가 쪽을 그려 보인다.
 
 ## 쓰기
 
@@ -101,9 +120,13 @@
 | 개체 | 그림의 효과, 뜻을 모르는 매개변수 | 그림의 효과, 뜻을 모르는 매개변수와 메타태그 |
 | 칸과 글상자 | 글상자의 이름 | 글상자의 필드 이름, 칸의 메타태그 |
 | 구역 | 첫 문단이 아닌 곳에 든 구역 정의 | 첫 문단이 아닌 곳에 든 구역 정의, 메모가 있는 구역의 메모 모양, 원고지, 줄 번호, 다른 구역과 함께 쓰는 바탕쪽 |
-| 글 목록 | 캡션·머리말·주석·바탕쪽 글의 방향과 줄바꿈과 세로 정렬(머리말과 꼬리말의 세로 정렬은 모델에 있다) | |
+| 글 목록 | 캡션·머리말·주석·바탕쪽 글의 방향과 줄바꿈과 세로 정렬(머리말, 꼬리말, 캡션의 세로 정렬은 모델에 있다) | 왼쪽과 같음 |
 | 아무도 가리키지 않는 그림 | 그림의 수 | 그림의 수 |
+| 문서 전체의 설정 | 레이아웃 호환성, 모르는 프로그램에 맞춘 호환 문서, 읽지 못한 금칙 글자 | 왼쪽과 같음 |
+| 글자 | U+FFFC, U+FFFE, U+FFFF, 짝 없는 서로게이트, 예약된 제어 문자 | 글에 담을 수 없는 글자 |
 | 파일의 다른 부분 | 스크립트, 문서 이력, `_LinkDoc` 등 스트림의 이름 | 스크립트 등 파트의 이름 |
+
+각주, 미주, 바탕쪽의 글에서 방향과 줄바꿈과 세로 정렬이 기본값이 아닌 문서는 없다(hwp의 주석 2,761개와 바탕쪽 222개, hwpx의 주석 1,333개와 바탕쪽 150개). hwp의 목록 머리에도 칸과 같은 자리가 있지만 거기서도 같은 뜻인지 볼 수 없어, 옮기지 않고 말한다.
 
 받는 형식에 자리가 없는 값도 말한다.
 
@@ -124,7 +147,7 @@
 | 글자처럼 취급한 개체의 크기 기준 | 너비와 높이의 기준이 모두 0 | `widthRelTo`와 `heightRelTo`가 모두 `PAPER`. 떼어 놓을 때 길이라고 고쳐 적는다 |
 | 누름틀의 이름 | `CTRL_DATA`에 빈 이름 | `name=""` |
 
-목차나 모양 표에 없는 것을 가리키는 파일도 있다. 새 그림에는 문서가 이미 가리키는 이름을 주지 않고, hwpx 모양 표의 번호를 건너뛴 자리를 쓰게 되면 그 항목을 파일에 더한다.
+목차나 모양 표에 없는 것을 가리키는 파일도 있다. 새 그림에는 문서가 이미 가리키는 이름이나 꾸러미에 이미 있는 파일의 이름을 주지 않고, hwpx 모양 표의 번호를 건너뛴 자리를 쓰게 되면 그 항목을 번호의 차례에 맞는 자리에 더한다. 번호와 글머리표와 글꼴의 표도 같다.
 
 ### 필드와 표시의 두 형식
 
@@ -167,6 +190,7 @@
 | 수식의 글에 앞이나 뒤의 빈칸이 있으면 `xml:space="preserve"`를 적는다 | 1,064개 모두이고, 적지 않은 것에는 앞뒤 빈칸이 없다 |
 | `run`이 개체로 끝나면 빈 `<hp:t/>`가 뒤따른다 | 표 3,865 / 없는 것 287 |
 | 주석의 `number`와 장식 글자는 그 글 속의 번호와 같다 | 1,232개 가운데 1,224개 |
-| 돌린 개체의 `rotateimage`는 0이다 | 56개 가운데 49개 |
+| 돌린 개체의 `rotateimage`는 HWP 속성의 19번 비트와 같다. 돌리지 않은 개체의 값은 짝에서도 다르고 뜻이 없다 | 네 문서의 짝에서 29개 모두 |
+| 돌린 그림의 `rotateimage`는 1이다 | hwpx 8개와 hwp 30개 모두 |
 
 **미해결**: 주석의 `flag`(32개)와 타원의 `start2`·`end2`는 뜻을 모른다. 새로 적을 때 앞의 것은 빼고 뒤의 것은 `start1`·`end1`과 같게 둔다. 너비가 서로 다른 단(`colSz`)을 한글이 적은 문서는 없어서 구분선(`colLine`) 뒤에 두었다. 한글은 hwp의 차트를 hwpx로 저장할 때 OLE 저장소의 자료를 `Chart/` 파트로 꺼내지만 우리는 OLE 개체로만 옮긴다.

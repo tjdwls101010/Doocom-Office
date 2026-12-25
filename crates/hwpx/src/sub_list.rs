@@ -40,6 +40,14 @@ pub struct TextFrame {
     pub height: HwpUnit,
 }
 
+/// `holder` 바로 아래의 글 목록에 적혔지만 모델에 담지 않는, 글이 놓이는 방식. 세로 정렬은 머리말과 꼬리말과 캡션의 것만 모델에 있고, 칸과 글상자는 모두 모델에 있어 여기서 보지 않는다.
+pub fn unmodeled(holder: &Element) -> Option<&'static str> {
+    let own = read(holder.child("subList"));
+    let known = matches!(&holder.name[..], "header" | "footer" | "caption") || own.alignment == Default::default();
+    let plain = known && own.wrap == Default::default() && own.direction == Default::default();
+    (!plain).then_some("글의 방향과 줄바꿈과 세로 정렬")
+}
+
 /// `list`는 `subList`다. 없는 속성은 기본값이다.
 pub fn read(list: Option<&Element>) -> TextFrame {
     let Some(list) = list else { return TextFrame::default() };

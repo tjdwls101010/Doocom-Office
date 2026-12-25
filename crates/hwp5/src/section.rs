@@ -4,7 +4,7 @@ mod tail;
 
 use crate::{
     ReadError, WriteError, blank, chart,
-    container::{Changed, Container, PREVIEWS, Stream},
+    container::{Changed, Container, PREVIEW_IMAGE, PREVIEWS, Stream},
     control::same_name,
     docinfo::{self, Binary},
     field, information,
@@ -16,13 +16,14 @@ use crate::{
 };
 use doocom_model::{
     document::{Document, Section},
+    document_setup::DocumentSetup,
     field::Field,
     information::Information,
     paragraph::{Control, ControlKind, DEEPEST, Inline, ListRole, Paragraph},
     position::{ParagraphPath, Position},
     protection::{Password, Protection},
     resource::{Resource, ResourceData},
-    save::{self, CONTROL, Inventory, SaveReport},
+    save::{self, CHANGED_SETUP, CONTROL, Inventory, SaveReport},
     source_token::{SourceToken, SourceTokens},
     stored_layout::{Line, SettledLayout, StoredLayout},
     style::{BorderFill, BorderFillId, FromOne, Styles},
@@ -48,7 +49,7 @@ const MEMO_NAME: &str = "메모";
 const REVIEW_NAME: &str = "변경 추적에서 지운 글의 기록";
 const ORPHAN_NAME: &str = "필드가 없는 메모";
 /// 내용이 아니라 형식의 뼈대이거나 모델에 담기는 스트림. 미리보기는 본문에서 만들어진다.
-const FRAMEWORK: [&str; 5] = ["/FileHeader", DOC_INFO, PREVIEW, "/PrvImage", INFORMATION];
+const FRAMEWORK: [&str; 5] = ["/FileHeader", DOC_INFO, PREVIEW, PREVIEW_IMAGE, INFORMATION];
 
 /// 연 문서와, 다시 저장할 때 필요한 것
 #[derive(Debug)]
@@ -67,6 +68,7 @@ type BinaryStreams = HashMap<SourceToken, (String, Option<bool>)>;
 pub struct Source {
     container: Container,
     styles: Arc<Styles>,
+    setup: DocumentSetup,
     /// 연 순간의 내용으로 만든 미리보기 글
     preview: String,
     resources: Arc<FromOne<Resource>>,
@@ -129,6 +131,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
     let (resources, binaries) = resources(info.binaries, &container.names, &mut tokens);
     let resources = Arc::new(resources);
     let mut inventory = Inventory::default();
+    info.unmodeled.iter().for_each(|name| inventory.add(*name));
     let mut has_review = false;
     for name in &container.names {
         let own = format!("스트림 {name}");
@@ -151,6 +154,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
     let mut source = Source {
         container,
         styles: Arc::new(info.styles),
+        setup: info.setup,
         preview: String::new(),
         resources: resources.clone(),
         information: information.clone(),
@@ -232,6 +236,7 @@ pub fn read_with(bytes: &[u8], password: Option<&Password>) -> Result<Opened, Re
     (0..unknown).for_each(|_| inventory.add(UNKNOWN_RANGE_NAME));
     let document = Document {
         sections,
+        setup: source.setup.clone(),
         styles: source.styles.clone(),
         resources,
         information,
@@ -340,7 +345,7 @@ pub fn write(
     }
     // 빈 문서에는 그림이 없으므로, 그림을 뺀 모양 표로 만들고 고친 문서처럼 그림을 더해 저장한다.
     let (plain, carried) = save::without_images(&document.styles);
-    let blank = read(&blank::file(&plain, &document.sections)?);
+    let blank = read(&blank::file(&plain, &document.setup, &document.sections)?);
     let blank = blank.map_err(|error| WriteError::Package(format!("빈 문서를 만들지 못했다: {error}")))?;
     let (document, settled, left) = save::adopt(&document, settled, &blank.document);
     lost.extend(left);
@@ -527,6 +532,9 @@ fn write_over(
         report.rewritten.push("모양 표".into());
         changed.push(Changed::new(DOC_INFO, Some(&info), written));
     }
+    if document.setup != source.setup {
+        report.lost.push(CHANGED_SETUP.into());
+    }
     let kept: HashSet<SourceToken> = tokens.iter().flatten().copied().collect();
     let moved_memos = |own: &SectionSource| memos.are_rewritten() && !own.memos.is_empty();
     let sources = source.sections.iter().filter(|(_, own)| !own.tail.is_empty());
@@ -548,6 +556,10 @@ fn write_over(
         report.lost.push(REVIEW_NAME.into());
     }
     removed.extend(review);
+    // 첫 쪽의 그림은 여기서 새로 그릴 수 없다. 옛것을 두면 지운 내용이 그림으로 남는다. 없어도 한글은 문서를 연다.
+    let is_edited = !changed.is_empty() || !removed.is_empty() || !added.is_empty();
+    let image = source.container.names.iter().find(|name| *name == PREVIEW_IMAGE);
+    removed.extend(image.filter(|_| is_edited).cloned());
 
     let gone = source.inlines.iter().filter(|(token, _)| !alive.contains(token));
     let gone: Vec<_> = gone.map(|(_, inline)| inline).collect();

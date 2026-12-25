@@ -31,15 +31,21 @@ const TABLES: [&str; 8] = [
 ];
 
 /// 모양 표와 그 항목의 이름, 그리고 항목을 번호로 가리키는 속성들
-const REFERENCES: [(&str, &str, &[&str]); 5] = [
+const REFERENCES: [(&str, &str, &[&str]); 7] = [
     ("borderFills", "borderFill", &["borderFillIDRef"]),
     ("charProperties", "charPr", &["charPrIDRef"]),
     ("tabProperties", "tabPr", &["tabPrIDRef"]),
+    // 문단 모양이 문단 머리(`heading`)에서 가리키는 것은 갈래까지 보아야 해서 따로 센다.
+    ("numberings", "numbering", &["outlineShapeIDRef"]),
+    ("bullets", "bullet", &[]),
     ("paraProperties", "paraPr", &["paraPrIDRef"]),
     ("styles", "style", &["styleIDRef", "nextStyleIDRef", "charStyleIDRef"]),
 ];
 
-/// 모양 표의 이름과 번호
+/// 글자 모양이 글꼴을 가리키는 속성. `FONT_LANGUAGES`의 차례다.
+const FONT_REFERENCES: [&str; 7] = ["hangul", "latin", "hanja", "japanese", "other", "symbol", "user"];
+
+/// 모양 표의 이름과 번호. 글꼴의 표는 언어의 이름이다.
 pub type Unlisted = HashSet<(&'static str, usize)>;
 
 /// `texts`가 가리키는데 `header`에는 없는 항목들. 번호를 건너뛴 파일을 읽으면 그 자리를 빈 값으로 채우므로, 명령이 그 자리를 골라 쓰면 파일에 없는 항목을 가리키게 된다.
@@ -47,14 +53,7 @@ pub fn unlisted<'a>(header: &Element, texts: impl IntoIterator<Item = &'a str>) 
     let lists = header.child("refList");
     let tables = REFERENCES.map(|(container, item, names)| {
         let own = lists.and_then(|lists| lists.child(container));
-        let items = own
-            .into_iter()
-            .flat_map(Element::elements)
-            .filter(|own| own.name == item);
-        let ids = items
-            .enumerate()
-            .map(|(at, own)| own.attribute("id").and_then(|id| id.parse().ok()).unwrap_or(at));
-        (container, ids.collect::<HashSet<usize>>(), names)
+        (container, ids_of(own, item), names)
     });
     let mut out = Unlisted::new();
     for text in texts {
@@ -68,6 +67,54 @@ pub fn unlisted<'a>(header: &Element, texts: impl IntoIterator<Item = &'a str>) 
         }
     }
     out
+}
+
+/// 표의 항목들에 적힌 번호. 번호가 없으면 차례다.
+fn ids_of(table: Option<&Element>, item: &str) -> HashSet<usize> {
+    let items = table
+        .into_iter()
+        .flat_map(Element::elements)
+        .filter(|own| own.name == item);
+    let id = |own: &Element| own.attribute("id").and_then(|id| id.parse().ok());
+    items.enumerate().map(|(at, own)| id(own).unwrap_or(at)).collect()
+}
+
+/// 모양 표끼리 가리키는데 `text`에는 없는 항목들
+fn unlisted_inside(text: &str) -> Result<Unlisted, ReadError> {
+    let header = parse("header.xml", text, &mut usize::MAX.clone())?;
+    let mut out = unlisted(&header, [text]);
+    let lists = header.child("refList");
+    let table = |name: &str| lists.and_then(|lists| lists.child(name));
+    let (numberings, bullets) = (
+        ids_of(table("numberings"), "numbering"),
+        ids_of(table("bullets"), "bullet"),
+    );
+    let fonts = FONT_LANGUAGES.map(|language| {
+        let tables = table("fontfaces").into_iter().flat_map(Element::elements);
+        let own = tables.filter(|own| own.attribute("lang") == Some(language)).last();
+        ids_of(own, "font")
+    });
+    for own in header.descendants() {
+        match &own.name[..] {
+            "heading" => {
+                let (table, ids) = match own.attribute("type") {
+                    Some("NUMBER") => ("numberings", &numberings),
+                    Some("BULLET") => ("bullets", &bullets),
+                    _ => continue,
+                };
+                let id = own.number("idRef");
+                out.extend((!ids.contains(&id)).then_some((table, id)));
+            }
+            "fontRef" => {
+                for ((name, language), ids) in FONT_REFERENCES.iter().zip(FONT_LANGUAGES).zip(&fonts) {
+                    let id = own.attribute(name).and_then(|id| id.parse().ok());
+                    out.extend(id.filter(|id| !ids.contains(id)).map(|id| (language, id)));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
 }
 
 /// 원본의 한 자리를 새 글로 바꾼다. 빈 자리면 끼워 넣는 것이다.
@@ -94,14 +141,12 @@ pub fn rewrite(
     needed: &Unlisted,
     limit: &mut usize,
 ) -> Result<String, ReadError> {
-    let unlisted =
-        |text: &str| Ok::<_, ReadError>(unlisted(&parse("header.xml", text, &mut usize::MAX.clone())?, [text]));
-    let before = unlisted(text)?;
+    let before = unlisted_inside(text)?;
     let mut needed = needed.clone();
-    // 새로 적은 모양이 다시 없던 항목을 가리킬 수 있다. 스타일이 문단 모양을, 문단 모양이 탭과 테두리를 가리킨다.
+    // 새로 적은 모양이 다시 없던 항목을 가리킬 수 있다. 스타일이 문단 모양을, 문단 모양이 탭과 테두리와 번호를, 글자 모양이 글꼴을 가리킨다.
     loop {
         let out = rewrite_once(text, old, new, names, &needed, limit)?;
-        let more = &(&unlisted(&out)? - &before) - &needed;
+        let more = &(&unlisted_inside(&out)? - &before) - &needed;
         if more.is_empty() {
             return Ok(out);
         }
@@ -124,7 +169,7 @@ fn rewrite_once(
         .child("refList")
         .ok_or_else(|| ReadError::Damaged("header.xml: 모양 표가 없다".into()))?;
     let mut edits = Edits::new();
-    fonts(text, lists, old, new, &mut edits)?;
+    fonts(text, lists, old, new, needed, &mut edits)?;
     macro_rules! table {
         ($container:expr, $item:expr, $entries:path, $field:ident, $write:expr) => {
             let table = Table {
@@ -133,11 +178,7 @@ fn rewrite_once(
                 old: $entries(&old.$field),
                 new: $entries(&new.$field),
                 write: &$write,
-                needed: needed
-                    .iter()
-                    .filter(|(own, _)| *own == $container)
-                    .map(|(_, id)| *id)
-                    .collect(),
+                needed: ids_in(needed, $container),
             };
             match lists.child($container) {
                 Some(container) => table.edit(text, container, &mut edits)?,
@@ -187,8 +228,8 @@ fn rewrite_once(
     });
     edits.push((head.open.clone(), declared));
 
-    // 같은 자리에 끼울 것이 둘이면 넣은 차례대로 놓인다.
-    edits.sort_by_key(|(range, _)| range.start);
+    // 같은 자리에 끼울 것이 둘이면 넣은 차례대로 놓이고, 끼우기는 같은 자리에서 시작하는 바꾸기보다 앞선다.
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     for (range, replacement) in edits {
@@ -198,6 +239,12 @@ fn rewrite_once(
     }
     out.push_str(&text[at..]);
     Ok(out)
+}
+
+/// `needed` 가운데 이 표의 번호들
+fn ids_in(needed: &Unlisted, table: &str) -> HashSet<usize> {
+    let own = needed.iter().filter(|(own, _)| *own == table);
+    own.map(|(_, id)| *id).collect()
 }
 
 /// `refList` 안에서 새 표가 들어갈 자리. 차례가 뒤인 첫 표의 앞이다.
@@ -216,7 +263,14 @@ fn end_of(element: &Element) -> usize {
 }
 
 /// 글꼴은 언어마다 표가 하나씩이다.
-fn fonts(text: &str, lists: &Element, old: &Styles, new: &Styles, edits: &mut Edits) -> Result<(), ReadError> {
+fn fonts(
+    text: &str,
+    lists: &Element,
+    old: &Styles,
+    new: &Styles,
+    needed: &Unlisted,
+    edits: &mut Edits,
+) -> Result<(), ReadError> {
     let holder = lists.child("fontfaces");
     let mut added = String::new();
     let mut languages = 0;
@@ -227,7 +281,7 @@ fn fonts(text: &str, lists: &Element, old: &Styles, new: &Styles, edits: &mut Ed
             old: all(&old.fonts.0[slot]),
             new: all(&new.fonts.0[slot]),
             write: &char_shape::write_font,
-            needed: HashSet::new(),
+            needed: ids_in(needed, language),
         };
         let own = holder.and_then(|holder| {
             let mut tables = holder.elements();
@@ -294,9 +348,11 @@ impl<T: PartialEq> Table<'_, T> {
         }
         let find = |table: &[(usize, &T)], id: usize| table.iter().position(|(known, _)| *known == id);
         let mut seen = HashSet::new();
+        let mut places: Vec<(usize, usize)> = vec![];
         for (at, element) in container.elements().filter(|e| e.name == self.item).enumerate() {
             let id = element.attribute("id").and_then(|id| id.parse().ok()).unwrap_or(at);
             seen.insert(id);
+            places.push((id, element.range.start));
             let new = find(&self.new, id).map(|at| self.new[at].1);
             let old = find(&self.old, id).map(|at| self.old[at].1);
             let replacement = match (old, new) {
@@ -307,13 +363,16 @@ impl<T: PartialEq> Table<'_, T> {
             };
             edits.push((element.range.clone(), replacement));
         }
-        let mut added = String::new();
+        // 새 항목은 번호가 큰 첫 항목의 앞에, 없으면 끝에 놓는다.
+        let mut added: Vec<(usize, String)> = vec![];
         for (id, value) in &self.new {
             // 번호를 건너뛴 자리를 채운 빈 값은 고쳤거나 쓰일 때만 적는다.
             let same = !self.needed.contains(id) && find(&self.old, *id).is_some_and(|at| self.old[at].1 == *value);
             if !seen.contains(id) && !same {
                 seen.insert(*id);
-                added.push_str(&self.text_of(*id, value));
+                let next = places.iter().find(|(own, _)| own > id);
+                let place = next.map_or_else(|| end_of(container), |(_, at)| *at);
+                added.push((place, self.text_of(*id, value)));
             }
         }
         let kept = seen.iter().filter(|id| find(&self.new, **id).is_some()).count();
@@ -327,10 +386,11 @@ impl<T: PartialEq> Table<'_, T> {
                 .unwrap_or_default()
                 .to_owned();
             let open = tag.trim_end_matches('>').trim_end_matches('/').trim_end();
+            let added: String = added.into_iter().map(|(_, own)| own).collect();
             edits.push((container.range.clone(), format!("{open}>{added}</{name}>")));
         } else {
             edits.push((container.open.clone(), tag));
-            edits.push((end_of(container)..end_of(container), added));
+            edits.extend(added.into_iter().map(|(at, own)| (at..at, own)));
         }
         Ok(())
     }

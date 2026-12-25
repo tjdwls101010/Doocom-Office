@@ -69,6 +69,14 @@ impl Face {
 }
 
 impl Running {
+    /// `first`는 문서의 첫 쪽의 번호다.
+    pub fn new(first: u16) -> Self {
+        Running {
+            number: u32::from(first).saturating_sub(1),
+            ..Running::default()
+        }
+    }
+
     /// 다음 쪽으로 간다. `page`는 구역에서 몇 번째 쪽인지(0부터)와 구역의 쪽수, `controls`는 이 쪽의 본문에 있는 컨트롤들이다.
     pub fn turn(&mut self, section: &Section, page: (usize, usize), controls: &[Placed]) -> Face {
         let setup = &section.setup;

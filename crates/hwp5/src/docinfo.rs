@@ -1,9 +1,11 @@
 mod border;
 mod heads;
 mod rewrite;
+mod settings;
 mod shapes;
 
 pub use rewrite::{Added, rewrite};
+pub use settings::write as write_settings;
 
 use crate::{
     ReadError, parameters,
@@ -11,12 +13,18 @@ use crate::{
     track::{self, Tracking},
 };
 use doocom_geom::{color::Color, unit::HwpUnit};
-use doocom_model::style::{Border, Fill, FontFace, FontKind, ImageEffect, LineKind, Measure, Styles};
+use doocom_model::{
+    document_setup::{DocumentSetup, FirstNumbers},
+    style::{Border, Fill, FontFace, FontKind, ImageEffect, LineKind, Measure, Styles},
+};
 
 const PIECE_LIMIT: usize = 1 << 22;
 
 pub struct DocInfo {
     pub styles: Styles,
+    pub setup: DocumentSetup,
+    /// 설정 가운데 모델에 옮기지 못하는 것들의 이름
+    pub unmodeled: Vec<&'static str>,
     pub sections: usize,
     pub binaries: Vec<Binary>,
     pub tracking: Tracking,
@@ -36,6 +44,7 @@ pub enum Binary {
 
 pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, ReadError> {
     let mut styles = Styles::default();
+    let (mut setup, mut unmodeled) = (DocumentSetup::default(), vec![]);
     let mut sections = 0;
     let mut fonts = vec![];
     let mut font_counts = vec![];
@@ -46,7 +55,9 @@ pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, Read
         let short = || ReadError::Damaged(format!("{name}: 레코드 {tag}의 내용이 모자란다"));
         match tag {
             record::DOCUMENT_PROPERTIES => {
-                sections = u16_at(&data[noise(data)..], 0).ok_or_else(short)?.into();
+                let data = &data[noise(data)..];
+                sections = u16_at(data, 0).ok_or_else(short)?.into();
+                setup.first_numbers = settings::first_numbers(data);
             }
             // 아이디 매핑의 첫 칸은 바이너리 데이터의 수다.
             record::ID_MAPPINGS => font_counts = words(data).into_iter().skip(1).take(7).collect(),
@@ -68,7 +79,7 @@ pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, Read
             record::TRACK_CHANGE => changes.push(track::read(data)),
             record::TRACK_CHANGE_AUTHOR => authors.push(track::read_author(data).unwrap_or_default()),
             record::STYLE => styles.named.push(heads::read_named(data).unwrap_or_default()),
-            _ => {}
+            tag => unmodeled.extend(settings::read(&mut setup, tag, data)),
         }
     }
     // 글꼴은 한 줄로 이어 적혀 있고, 언어마다 몇 개씩인지는 아이디 매핑에 있다.
@@ -78,6 +89,8 @@ pub fn read(name: &str, bytes: &[u8], limit: &mut usize) -> Result<DocInfo, Read
     }
     Ok(DocInfo {
         styles,
+        setup,
+        unmodeled,
         sections,
         binaries,
         tracking: Tracking::new(changes, authors),
@@ -175,11 +188,13 @@ pub fn read_styles(bytes: &[u8]) -> Result<Styles, ReadError> {
 ///
 /// 이 형식이 담지 못하는 값은 기본값이 된다. 저장하는 쪽은 다시 읽어 잃은 것을 센다.
 pub fn write(styles: &Styles, sections: u16, binary_data_count: u32) -> Vec<u8> {
+    write_numbered(styles, FirstNumbers::default(), sections, binary_data_count)
+}
+
+pub fn write_numbered(styles: &Styles, first: FirstNumbers, sections: u16, binary_data_count: u32) -> Vec<u8> {
     let mut out = vec![];
     let mut properties = Vec::from(sections.to_le_bytes());
-    for _ in 0..6 {
-        properties.extend(1u16.to_le_bytes());
-    }
+    properties.extend(settings::first_number_bytes(first));
     properties.extend([0; 12]);
     record::put(&mut out, record::DOCUMENT_PROPERTIES, 0, &properties);
 

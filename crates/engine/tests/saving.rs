@@ -767,3 +767,46 @@ fn 허락한_손실이_있는_문단_때문에_저장이_멈추지_않는다() {
     assert_eq!(session.save(true).unwrap().lost, lost);
     assert_eq!(second_paragraph(&path), "라마바!");
 }
+
+/// 목차의 이름과 파일 이름이 다른, 다른 프로그램이 만든 문서. 새 그림의 파일이 원래 있던 것과 겹치면 저장이 원래 그림을 바꿔 놓는다.
+#[test]
+fn 그림을_넣어도_원래_그림의_파일은_그대로다() {
+    use std::io::Read;
+    let folder = tempfile::tempdir().unwrap();
+    let mut old = zip::ZipArchive::new(Cursor::new(sample_bytes())).unwrap();
+    let mut new = zip::ZipWriter::new(Cursor::new(vec![]));
+    for index in 0..old.len() {
+        let mut file = old.by_index(index).unwrap();
+        let name = file.name().unwrap().replace("image1.png", "image2.png");
+        let mut data = vec![];
+        file.read_to_end(&mut data).unwrap();
+        if name.ends_with(".hpf") {
+            let text = String::from_utf8(data).unwrap();
+            data = text
+                .replace(
+                    r#"id="image1" href="BinData/image1.png""#,
+                    r#"id="photo" href="BinData/image2.png""#,
+                )
+                .into_bytes();
+        } else if name == "BinData/image2.png" {
+            data = b"original".to_vec();
+        }
+        new.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        new.write_all(&data).unwrap();
+    }
+    let path = folder.path().join("a.hwpx");
+    fs::write(&path, new.finish().unwrap().into_inner()).unwrap();
+    fs::write(folder.path().join("new.png"), PNG).unwrap();
+    let mut session = Session::open(&path, None, fonts()).unwrap();
+    let params = json!({ "at": "s1/p2", "file": folder.path().join("new.png") });
+    session.run("picture.insert", params).unwrap();
+    session.save(false).unwrap();
+    let mut saved = zip::ZipArchive::new(Cursor::new(fs::read(&path).unwrap())).unwrap();
+    let mut data = vec![];
+    saved
+        .by_name("BinData/image2.png")
+        .unwrap()
+        .read_to_end(&mut data)
+        .unwrap();
+    assert_eq!(data, b"original");
+}

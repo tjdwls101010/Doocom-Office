@@ -8,6 +8,7 @@ use doocom_hwpx::{Opened, ReadError, WriteError, read, read_with, write};
 use doocom_model::{
     columns::{ColumnKind, ColumnOrder, ColumnWidth, ColumnWidths, Columns},
     document::Document,
+    document_setup::{Compatibility, DocumentSetup, FirstNumbers, ForbiddenCharacters},
     frame::{Align, Area, Caption, CaptionSide, Extent, Frame, Position, TextFlow, TextWrap},
     information::{Information, Timestamp},
     number::{
@@ -1329,6 +1330,7 @@ fn 개체의_크기와_자리와_캡션을_읽는다() {
             width: length(8504),
             gap: length(-283),
             over_margin: true,
+            vertical_alignment: CellAlignment::Top,
         }),
         description: String::new(),
         fixed_size: false,
@@ -2111,4 +2113,234 @@ fn 고유_번호와_효과가_있다는_것을_읽는다() {
         panic!()
     };
     assert_eq!((picture.id, own.has_effects), (99, true));
+}
+
+/// 모양 표 앞의 시작 번호와, 모양 표 뒤에 다른 설정이 있는 문서
+fn with_settings(first_numbers: &str, settings: &str) -> Vec<u8> {
+    let header = HEADER.replace("<hh:refList>", &format!("{first_numbers}<hh:refList>"));
+    let header = header.replace("</hh:head>", &format!("{settings}</hh:head>"));
+    package_of(&header, &section(&[SECOND]), CONTENT, &[])
+}
+
+/// 금칙 글자는 UTF-16으로 적은 글의 base64이고, 빈 목록은 빈칸 하나(`IAA=`)로 적는다. 한글이 저장한 `issue2083_hide_fill_page.hwpx`의 꼴이다.
+#[test]
+fn 문서_전체의_설정을_읽는다() {
+    let numbers = r#"<hh:beginNum page="2" footnote="3" endnote="4" pic="5" tbl="6" equation="7"/>"#;
+    let words = |lists: [&str; 4]| {
+        let own = lists.map(|list| format!("<hh:forbiddenWord>{list}</hh:forbiddenWord>"));
+        format!(
+            r#"<hh:forbiddenWordList itemCnt="4">{}</hh:forbiddenWordList>"#,
+            own.concat()
+        )
+    };
+    let program = |name: &str| {
+        format!(r#"<hh:compatibleDocument targetProgram="{name}"><hh:layoutCompatibility/></hh:compatibleDocument>"#)
+    };
+    // "!)"와 "("
+    let forbidden = words(["IAA=", "IAA=", "IQAp\nAA==", "KAA="]);
+    let opened = read(&with_settings(numbers, &(forbidden + &program("MS_WORD")))).unwrap();
+    let expected = DocumentSetup {
+        first_numbers: FirstNumbers {
+            page: 2,
+            footnote: 3,
+            endnote: 4,
+            figure: 5,
+            table: 6,
+            equation: 7,
+        },
+        compatibility: Compatibility::Word,
+        forbidden: Some(Arc::new(ForbiddenCharacters(["", "", "!)", "("].map(str::to_owned)))),
+    };
+    assert_eq!(opened.document.setup, expected);
+    let opened = read(&with_settings("", &(words(["IAA="; 4]) + &program("HWP200X")))).unwrap();
+    let expected = DocumentSetup {
+        compatibility: Compatibility::Hangul2007,
+        ..DocumentSetup::default()
+    };
+    assert_eq!(opened.document.setup, expected);
+}
+
+#[test]
+fn 옮길_수_없는_문서_설정을_말한다() {
+    let left = |settings: &str| -> Vec<String> {
+        let opened = read(&with_settings("", settings)).unwrap();
+        let mut document = opened.document.clone();
+        edit(&mut document, 0, |own| {
+            own.insert_text(0, "새 ", None);
+        });
+        let (_, report) = save(&opened, &document, &SettledLayout::default());
+        assert_eq!(report.lost, [""; 0]);
+        let known = |own: &String| own.starts_with("파트 ");
+        opened.inventory.left_behind().filter(|own| !known(own)).collect()
+    };
+    let layout = |inside: &str| {
+        format!(
+            r#"<hh:compatibleDocument targetProgram="MS_WORD"><hh:layoutCompatibility>{inside}</hh:layoutCompatibility></hh:compatibleDocument>"#
+        )
+    };
+    // 새 한글은 정한 것이 없어도 갈래 다섯을 적는다.
+    let empty = "<hh:char/><hh:paragraph/><hh:section/><hh:object/><hh:field/>";
+    assert_eq!(left(&layout(empty)), [""; 0]);
+    assert_eq!(
+        left(&layout("<hh:applyFontWeightToBold/>")),
+        ["레이아웃 호환성 설정 1개"]
+    );
+    let inside = "<hh:char><hh:applyFontWeightToBold/></hh:char>";
+    assert_eq!(left(&layout(inside)), ["레이아웃 호환성 설정 1개"]);
+    let unknown = r#"<hh:compatibleDocument targetProgram="Hunmin"/>"#;
+    assert_eq!(left(unknown), ["모르는 프로그램에 맞춘 호환 문서 1개"]);
+    let broken = "<hh:forbiddenWordList><hh:forbiddenWord>?</hh:forbiddenWord></hh:forbiddenWordList>";
+    assert_eq!(left(broken), ["금칙 글자 1개"]);
+}
+
+/// 어느 항목과도 맞지 않는 차례가 많으면 차례마다 목차를 처음부터 훑어서는 끝나지 않는다. 10만 개씩이면 비교가 100억 번이다.
+#[test]
+fn 목차와_차례가_아주_길어도_금방_열린다() {
+    const COUNT: usize = 100_000;
+    let items: String = (0..COUNT)
+        .map(|at| format!(r#"<opf:item id="i{at}" href="x"/>"#))
+        .collect();
+    let order: String = (0..COUNT).map(|_| r#"<opf:itemref idref="none"/>"#).collect();
+    let content = CONTENT.replace("</opf:manifest>", &format!("{items}</opf:manifest>"));
+    let content = content.replace("</opf:spine>", &format!("{order}</opf:spine>"));
+    let file = package_from(&section(&[SECOND]), &content, &[]);
+    let start = std::time::Instant::now();
+    assert_eq!(paragraph(&read(&file).unwrap().document, 0).plain_text(), "둘째 문단");
+    let taken = start.elapsed();
+    assert!(taken.as_secs() < 5, "{taken:?}");
+}
+
+/// 같은 이름이 두 번 적힌 목차에서는 앞의 것을 쓴다.
+#[test]
+fn 이름이_겹친_목차에서는_앞의_항목이_구역이다() {
+    let content = CONTENT.replace(
+        "</opf:manifest>",
+        r#"<opf:item id="section0" href="Contents/header.xml"/></opf:manifest>"#,
+    );
+    let opened = read(&package_from(&section(&[SECOND]), &content, &[])).unwrap();
+    assert_eq!(paragraph(&opened.document, 0).plain_text(), "둘째 문단");
+}
+
+/// 캡션의 세로 정렬은 두 형식에 모두 자리가 있어 모델에 담는다. 나머지는 옮기지 못한다고 말한다.
+#[test]
+fn 글_목록의_놓이는_방식을_읽거나_말한다() {
+    let list = |attributes: &str| {
+        format!(
+            r#"<hp:subList {attributes}><hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>글</hp:t></hp:run></hp:p></hp:subList>"#
+        )
+    };
+    let caption = |attributes: &str| {
+        format!(
+            r#"<hp:tbl rowCnt="1" colCnt="1"><hp:sz width="100" height="200"/><hp:pos/><hp:caption side="LEFT">{}</hp:caption><hp:tr><hp:tc>{}</hp:tc></hp:tr></hp:tbl>"#,
+            list(attributes),
+            list("")
+        )
+    };
+    let read = |run: &str| {
+        let own =
+            format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">{run}</hp:run></hp:p>"#);
+        let opened = open(&[&own]);
+        let left = opened.inventory.left_behind();
+        let left: Vec<String> = left.filter(|own| !own.starts_with("파트 ")).collect();
+        (opened, left)
+    };
+    let (opened, left) = read(&caption(
+        r#"vertAlign="CENTER" lineWrap="BREAK" textDirection="HORIZONTAL""#,
+    ));
+    let own = control_of(&opened).frame.as_deref().unwrap().caption.unwrap();
+    assert_eq!((own.vertical_alignment, left), (CellAlignment::Center, vec![]));
+
+    let told = ["글의 방향과 줄바꿈과 세로 정렬 1개"];
+    assert_eq!(read(&caption(r#"lineWrap="SQUEEZE""#)).1, told);
+    assert_eq!(read(&caption(r#"textDirection="VERTICAL""#)).1, told);
+    for name in ["footNote", "endNote", "hiddenComment"] {
+        let own = |attributes| format!("<hp:ctrl><hp:{name}>{}</hp:{name}></hp:ctrl>", list(attributes));
+        assert_eq!(read(&own(r#"vertAlign="TOP""#)).1, [""; 0], "{name}");
+        assert_eq!(read(&own(r#"vertAlign="CENTER""#)).1, told, "{name}");
+    }
+    let header = |attributes| {
+        format!(
+            r#"<hp:ctrl><hp:header applyPageType="BOTH">{}</hp:header></hp:ctrl>"#,
+            list(attributes)
+        )
+    };
+    assert_eq!(
+        read(&header(r#"vertAlign="CENTER""#)).1,
+        [""; 0],
+        "머리말의 세로 정렬은 모델에 있다"
+    );
+    assert_eq!(read(&header(r#"lineWrap="KEEP""#)).1, told);
+}
+
+#[test]
+fn 바탕쪽_글의_놓이는_방식을_말하고_구역을_지우면_잃었다고_하지_않는다() {
+    let start = |tag: &str| {
+        format!(
+            r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:secPr id="">{tag}</hp:secPr></hp:run></hp:p>"#
+        )
+    };
+    let first = start(r#"<hp:masterPage idRef="masterpage0"/>"#);
+    let items = r#"<opf:item id="masterpage0" href="Contents/masterpage0.xml"/><opf:item id="section1" href="Contents/section1.xml"/>"#;
+    let content = CONTENT.replace("</opf:manifest>", &format!("{items}</opf:manifest>"));
+    let content = content.replace("</opf:spine>", r#"<opf:itemref idref="section1"/></opf:spine>"#);
+    let master = MASTER.replace(r#"vertAlign="TOP""#, r#"vertAlign="BOTTOM""#);
+    let second = section(&[&start("")]);
+    let extra = [
+        ("Contents/masterpage0.xml", &master[..]),
+        ("Contents/section1.xml", &second),
+    ];
+    let opened = read(&package_from(&section(&[&first]), &content, &extra)).unwrap();
+    let left: Vec<String> = opened.inventory.left_behind().collect();
+    assert!(
+        left.contains(&"글의 방향과 줄바꿈과 세로 정렬 1개".to_owned()),
+        "{left:?}"
+    );
+    let mut document = opened.document.clone();
+    document.sections.remove(0);
+    let (_, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, [""; 0]);
+}
+
+/// 두 형식의 짝에서 돌린 개체 29개의 `rotateimage`가 모두 HWP 속성의 19번 비트와 같다.
+#[test]
+fn 그림도_함께_돌리는지를_읽는다() {
+    let turns = |attribute: &str| {
+        let own = shape(&format!(
+            r#"<hp:rect><hp:orgSz width="400" height="300"/><hp:rotationInfo angle="30" {attribute}/></hp:rect>"#
+        ));
+        own.rotation.turns_image
+    };
+    assert_eq!(
+        [r#"rotateimage="0""#, r#"rotateimage="1""#, ""].map(turns),
+        [false, true, true]
+    );
+}
+
+/// 첫 쪽의 그림은 새로 그리지 못한다. 옛것을 두면 지운 내용이 그림으로 남는다. 그 그림이 없는 문서도 한글이 연다: 한글의 PDF가 있는 개발용 hwpx 967개 가운데 355개에 없다.
+#[test]
+fn 고친_문서에는_옛_첫_쪽의_그림이_남지_않는다() {
+    let extra = [("Preview/PrvImage.png", "옛 첫 쪽")];
+    let original = package_with(&section(&[FIRST, SECOND]), &extra);
+    let opened = read(&original).unwrap();
+    let has = |file: &[u8]| {
+        let mut zip = zip::ZipArchive::new(Cursor::new(file)).unwrap();
+        zip.by_name("Preview/PrvImage.png").is_ok()
+    };
+    let (same, _) = save(&opened, &opened.document, &stored_lines(&opened));
+    assert!(same == original && has(&same));
+    // 문서 정보는 쪽에 보이지 않는다.
+    let mut document = opened.document.clone();
+    Arc::make_mut(&mut document.information).title = "제목".into();
+    let (titled, _) = save(&opened, &document, &stored_lines(&opened));
+    assert!(has(&titled));
+    let mut document = opened.document.clone();
+    edit(&mut document, 1, |own| own.remove(0..2));
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!((has(&saved), report.lost), (false, vec![]));
+    assert_eq!(read(&saved).unwrap().document.sections[0].paragraphs.len(), 2);
+    // 모양만 바꾸어도 첫 쪽이 달라진다.
+    let mut document = opened.document.clone();
+    Arc::make_mut(&mut document.styles).char_shapes[0].bold = true;
+    let (saved, report) = save(&opened, &document, &stored_lines(&opened));
+    assert_eq!((has(&saved), report.lost), (false, vec![]));
 }

@@ -5,25 +5,19 @@ use crate::{
     record::{CTRL_HEADER, PARA_CHAR_SHAPE, PARA_HEADER, PARA_TEXT, put},
     setup::{self, Definition},
 };
-use doocom_model::{document::Section, style::Styles};
+use doocom_model::{document::Section, document_setup::DocumentSetup, style::Styles};
 use std::sync::Arc;
 
-/// 모양 표 뒤에 놓이는 문서 설정의 태그와 수준과 길이와 첫 바이트. 나머지는 모두 0이다: 금칙 처리 글자, 호환 문서, 레이아웃 호환성, 변경 추적. 변경 추적은 5.0.3.2부터의 문서 460여 개에 모두 있다.
-const SETTINGS: [(u16, u16, usize, u8); 4] = [(94, 1, 16, 0), (30, 0, 4, 0), (31, 1, 20, 0), (32, 1, 1032, 0x38)];
 /// 첫 문단의 글: 구역 설정과 단 설정 컨트롤(8칸씩), 문단 끝
 const TEXT: [u16; 17] = [2, 0x6364, 0x7365, 0, 0, 0, 0, 2, 2, 0x6C64, 0x636F, 0, 0, 0, 0, 2, 13];
 const LAST_IN_LIST: u32 = 0x8000_0000;
 /// 글 속의 구역·단 설정(2번 제어 문자)이 있다는 표시
 const CONTROL_MASK: u32 = 1 << 2;
 
-pub fn file(styles: &Styles, sections: &[Arc<Section>]) -> Result<Vec<u8>, WriteError> {
+pub fn file(styles: &Styles, setup: &DocumentSetup, sections: &[Arc<Section>]) -> Result<Vec<u8>, WriteError> {
     let count = u16::try_from(sections.len()).map_err(|_| WriteError::Package("구역이 너무 많다".into()))?;
-    let mut info = docinfo::write(styles, count, 0);
-    for (tag, level, length, first) in SETTINGS {
-        let mut data = vec![0; length];
-        data[0] = first;
-        put(&mut info, tag, level, &data);
-    }
+    let mut info = docinfo::write_numbered(styles, setup.first_numbers, count, 0);
+    docinfo::write_settings(&mut info, setup);
     let bodies: Vec<Vec<u8>> = sections.iter().map(|own| section(own)).collect();
     container::create(&info, &bodies)
 }

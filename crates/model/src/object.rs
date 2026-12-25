@@ -109,11 +109,23 @@ pub struct Flip {
     pub vertical: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rotation {
     /// 시계 방향의 도
     pub degrees: i32,
     pub center: Point,
+    /// 돌리면 그림도 함께 돈다. 돌리지 않은 개체에서는 뜻이 없고 적힌 값을 둔다.
+    pub turns_image: bool,
+}
+
+impl Default for Rotation {
+    fn default() -> Self {
+        Rotation {
+            degrees: 0,
+            center: Point::default(),
+            turns_image: true,
+        }
+    }
 }
 
 /// 연결선의 한쪽 끝

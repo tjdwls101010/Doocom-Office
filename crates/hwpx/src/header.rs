@@ -5,21 +5,26 @@ mod char_shape;
 mod list;
 mod para_shape;
 mod rewrite;
+mod settings;
 
 pub use border_fill::{
     LINE_KINDS, ResourceNames, alpha, border, fill, image, width_text, write_border, write_fill, write_image,
 };
 pub use list::NUMBER_KINDS;
 pub use rewrite::{Unlisted, rewrite, unlisted};
+pub use settings::read as read_settings;
 
 use crate::{
     ReadError,
     xml::{Attributes, ELEMENT_LIMIT, Element, Writer, parse},
 };
 use doocom_geom::{color::Color, unit::HwpUnit};
-use doocom_model::style::{
-    BorderFill, Bullet, CharShape, CharShapeId, FontFace, FromOne, Measure, NamedStyle, Numbering, ParaShape,
-    ParaShapeId, StyleId, StyleKind, Styles, TabStops,
+use doocom_model::{
+    document_setup::DocumentSetup,
+    style::{
+        BorderFill, Bullet, CharShape, CharShapeId, FontFace, FromOne, Measure, NamedStyle, Numbering, ParaShape,
+        ParaShapeId, StyleId, StyleKind, Styles, TabStops,
+    },
 };
 use std::borrow::Cow;
 
@@ -35,7 +40,11 @@ pub fn read_styles(text: &str) -> Result<Styles, ReadError> {
 }
 
 pub fn read(text: &str, names: &ResourceNames, limit: &mut usize) -> Result<Styles, ReadError> {
-    let head = parse("header.xml", text, limit)?;
+    read_tables(&parse("header.xml", text, limit)?, names)
+}
+
+/// 뿌리 `head`에 든 모양 표
+pub fn read_tables(head: &Element, names: &ResourceNames) -> Result<Styles, ReadError> {
     let mut styles = Styles::default();
     for table in head.descendants() {
         match table.name.as_str() {
@@ -112,7 +121,7 @@ fn from_one<T>(mut table: Vec<T>) -> FromOne<T> {
 
 /// 구역 하나인 문서의 `header.xml`
 pub fn write_styles(styles: &Styles) -> String {
-    write(styles, 1)
+    write(styles, &DocumentSetup::default(), 1)
 }
 
 /// 한글이 저장한 hwpx에는 0번 테두리가 없다. 테두리가 없는 모양도 보이지 않는 테두리를 가리킨다.
@@ -130,8 +139,8 @@ fn with_explicit_borders(styles: &Styles) -> Cow<'_, Styles> {
     Cow::Owned(styles)
 }
 
-/// 모양 표가 아닌 설정에는 한글이 새 문서에 적는 값을 쓴다.
-pub fn write(styles: &Styles, sections: usize) -> String {
+/// 모양 표도 `setup`도 아닌 설정에는 한글이 새 문서에 적는 값을 쓴다.
+pub fn write(styles: &Styles, setup: &DocumentSetup, sections: usize) -> String {
     let styles = &*with_explicit_borders(styles);
     let mut writer = Writer {
         out: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>"#.into(),
@@ -144,13 +153,9 @@ pub fn write(styles: &Styles, sections: usize) -> String {
         ("secCnt", &sections),
     ];
     writer.element("hh:head", head, |writer| {
-        let one: &dyn std::fmt::Display = &1;
-        let starts = ["page", "footnote", "endnote", "pic", "tbl", "equation"].map(|name| (name, one));
-        writer.leaf("hh:beginNum", &starts);
+        settings::write_first_numbers(writer, setup.first_numbers);
         writer.element("hh:refList", &[], |writer| write_tables(writer, styles));
-        writer.element("hh:compatibleDocument", &[("targetProgram", &"HWP201X")], |writer| {
-            writer.leaf("hh:layoutCompatibility", &[]);
-        });
+        settings::write(writer, setup);
         writer.element("hh:docOption", &[], |writer| {
             let link: Attributes<'_> = &[("path", &""), ("pageInherit", &0), ("footnoteInherit", &0)];
             writer.leaf("hh:linkinfo", link);

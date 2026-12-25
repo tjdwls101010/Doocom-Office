@@ -57,9 +57,10 @@ pub fn resources(
         });
     }
     // 차트의 자료는 목차에 없고, 본문이 파트의 이름으로 가리킨다. 모양 표가 쓰는 번호가 밀리지 않게 맨 뒤에 둔다.
+    let listed: HashSet<String> = files.values().cloned().collect();
     let charts = package.names.iter().filter(|name| name.starts_with("Chart/"));
     for name in charts
-        .filter(|name| !files.values().any(|known| known == *name))
+        .filter(|name| !listed.contains(*name))
         .cloned()
         .collect::<Vec<_>>()
     {
@@ -74,27 +75,41 @@ pub fn resources(
     (ResourceNames::Listed(names), resources.into(), files)
 }
 
-/// 목차에서 이 이름으로 적힌 파트
-pub fn part_of(package: &Package, content: &Element, id: &str) -> Option<String> {
-    let mut items = content.descendants().filter(|e| e.name == "item");
-    let href = items.find(|e| e.attribute("id") == Some(id))?.attribute("href")?;
-    let known = [href.to_owned(), format!("Contents/{href}")];
-    known.into_iter().find(|name| package.has(name))
+/// 목차의 이름마다 가리키는 곳. 읽는 차례의 항목마다 목차를 처음부터 훑으면 둘의 곱만큼 걸려서, 작은 파일 하나가 여는 일을 끝나지 않게 만든다.
+pub struct Items<'a>(HashMap<&'a str, Option<&'a str>>);
+
+impl<'a> Items<'a> {
+    pub fn of(content: &'a Element) -> Self {
+        let mut own = HashMap::new();
+        for item in content.descendants().filter(|e| e.name == "item") {
+            if let Some(id) = item.attribute("id") {
+                own.entry(id).or_insert(item.attribute("href"));
+            }
+        }
+        Items(own)
+    }
+
+    /// 이 이름으로 적힌 파트
+    pub fn part(&self, package: &Package, id: &str) -> Option<String> {
+        let href = (*self.0.get(id)?)?;
+        let known = [href.to_owned(), format!("Contents/{href}")];
+        known.into_iter().find(|name| package.has(name))
+    }
 }
 
 /// 구역 파트의 이름을 문서 순서대로
-pub fn section_parts(package: &Package, content: &Element) -> Result<Vec<String>, ReadError> {
+pub fn section_parts(package: &Package, content: &Element, items: &Items) -> Result<Vec<String>, ReadError> {
     let order = content
         .descendants()
         .filter(|e| e.name == "itemref")
         .filter_map(|e| e.attribute("idref"));
-    let mut parts: Vec<String> = vec![];
+    let (mut parts, mut seen) = (vec![], HashSet::new());
     for name in order
-        .filter_map(|id| part_of(package, content, id))
+        .filter_map(|id| items.part(package, id))
         .filter(|name| is_section(name))
     {
         // 같은 구역을 거듭 가리키면 작은 파일이 끝없이 불어나고, 저장할 때 무엇을 적어야 할지도 알 수 없다.
-        if parts.contains(&name) {
+        if !seen.insert(name.clone()) {
             return Err(ReadError::Damaged(format!("{name}을 두 번 가리킨다")));
         }
         parts.push(name);
@@ -172,14 +187,19 @@ pub fn add_resources(
             parts.push((names.add("Chart/chart", ".xml", taken), bytes.to_vec()));
             continue;
         }
-        let taken =
-            |id: &String| referenced.contains(id) || content.descendants().any(|e| e.attribute("id") == Some(id));
         let (name, media) = match &own.extension[..] {
             "ole" => ("ole", "application/ole".to_owned()),
             extension => ("image", format!("image/{extension}")),
         };
+        let path = |id: &str| format!("BinData/{id}.{}", own.extension);
+        // 다른 프로그램은 목차의 이름과 다른 파일 이름을 쓰기도 해서, 이름이 비어 있어도 파일은 있을 수 있다.
+        let taken = |id: &String| {
+            referenced.contains(id)
+                || package.has(&path(id))
+                || content.descendants().any(|e| e.attribute("id") == Some(id))
+        };
         let id = names.add(name, "", taken);
-        let path = format!("BinData/{id}.{}", own.extension);
+        let path = path(&id);
         let (path, embedded) = match &own.data {
             ResourceData::New(bytes) => {
                 parts.push((path.clone(), bytes.to_vec()));

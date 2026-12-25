@@ -416,7 +416,7 @@ impl Command for SetCaption {
             },
             width: SIDE_WIDTH,
             gap: GAP,
-            over_margin: false,
+            ..Caption::default()
         };
         let caption = given
             .over(frame.caption.unwrap_or(start))
@@ -498,7 +498,7 @@ pub fn add_caption_on(control: &mut Control, paragraphs: Vec<Arc<Paragraph>>, si
             side,
             width: SIDE_WIDTH,
             gap: GAP,
-            over_margin: false,
+            ..Caption::default()
         });
     }
 }
