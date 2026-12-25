@@ -7,6 +7,7 @@ enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, Document
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, WrongPassword, UnknownEncryption, Damaged }
 enum Part { Text, Outline, Tables, Styles, Objects, Fields, Layout, Check }
 enum PasteStyle { Keep, Match }
+enum RepeatedKind { Header, Footer, MasterPage }
 enum SaveError { Io, AlreadyExists, ChangedOutside, ChangedDuringSave, LostOutside, ReadOnly, Busy, WouldLose, Verification, NoPath, Distribution }
 enum ScriptError { StaleRevision, NoRevision, NewDocument, Unsaved, Command }
 enum Selected { Caret, Text, Cells, Object }
@@ -28,6 +29,7 @@ fn Part::taking
 fn Printed::pages
 fn Printed::render_page
 fn Script::find_files_in
+fn Session::active_pages
 fn Session::around
 fn Session::can_redo
 fn Session::can_undo
@@ -43,6 +45,7 @@ fn Session::cut
 fn Session::delete_backward
 fn Session::delete_forward
 fn Session::document
+fn Session::enter_repeated
 fn Session::export_pdf
 fn Session::export_text
 fn Session::fields
@@ -57,8 +60,10 @@ fn Session::from_locked_bytes
 fn Session::geometry
 fn Session::inspect
 fn Session::is_modified
+fn Session::leave_repeated
 fn Session::located
 fn Session::located_report
+fn Session::look_at
 fn Session::move_caret
 fn Session::move_cells
 fn Session::move_to
@@ -78,14 +83,18 @@ fn Session::query
 fn Session::recover
 fn Session::redo
 fn Session::render_pages
+fn Session::repeated_on
+fn Session::repeated_page
 fn Session::revision
 fn Session::run
 fn Session::run_all
 fn Session::run_script
 fn Session::save
 fn Session::save_as
+fn Session::select
 fn Session::select_all
 fn Session::select_block
+fn Session::select_both
 fn Session::select_cell_at_caret
 fn Session::select_cells
 fn Session::select_object
@@ -141,6 +150,7 @@ struct PickedObject { object, kind }
 struct Printed
 struct Properties { params, mixed, details }
 struct Query { text, regex, match_case, whole_word, char, para, style }
+struct RepeatedText { kind, area, has_caret }
 struct Scope
 struct Script { rev, ops }
 struct ScriptOutcome { pages_before, pages_after, changed, changed_tables, names, substituted_fonts, unknown }

@@ -167,14 +167,11 @@ pub extern "C" fn doocom_select_all(session: &mut DoocomSession) {
 pub extern "C" fn doocom_select_in_paragraph(session: &mut DoocomSession, start: usize, end: usize) {
     guard((), || {
         let path = session.session.caret().path.clone();
-        session.session.move_to(
-            Position {
-                path: path.clone(),
-                offset: start,
-            },
-            false,
-        );
-        session.session.move_to(Position { path, offset: end }, true);
+        let at = |offset| Position {
+            path: path.clone(),
+            offset,
+        };
+        session.session.select(at(start), at(end));
     });
 }
 
@@ -191,6 +188,24 @@ pub extern "C" fn doocom_move_in_paragraph(session: &mut DoocomSession, offset: 
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_step_cell(session: &mut DoocomSession, forward: bool) -> bool {
     guard(false, || session.session.step_cell(forward))
+}
+
+/// 화면에 보이는 쪽을 알린다. 머리말처럼 쪽마다 되풀이하는 글에 들어갈 때 여기서 가장 가까운 쪽에 커서를 보인다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_look_at(session: &mut DoocomSession, page: usize) {
+    guard((), || session.session.look_at(page));
+}
+
+/// 쪽 위의 한 점을 두 번 눌렀을 때, 거기 머리말·꼬리말·바탕쪽의 글이 있으면 그 안에 커서를 두고 참을 준다. 배포용 문서면 거짓이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_enter_repeated(session: &mut DoocomSession, page: usize, x: f64, y: f64) -> bool {
+    guard(false, || session.session.enter_repeated(page, x * 100.0, y * 100.0))
+}
+
+/// 머리말·꼬리말·바탕쪽에서 본문의 있던 자리로 나온다. 본문에 있었으면 거짓이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_leave_repeated(session: &mut DoocomSession) -> bool {
+    guard(false, || session.session.leave_repeated())
 }
 
 /// 고른 글 없이 글자 모양을 바꾼다. 커서를 옮기기 전에 이어서 치는 글이 이 모양을 갖는다. `set`은 `char.format`의 `set`과 같은 JSON이다. 성공이면 null, 실패면 이유

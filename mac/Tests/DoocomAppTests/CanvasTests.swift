@@ -115,6 +115,38 @@ struct CanvasTests {
         #expect(session.paragraphSelection.length < first)
     }
 
+    @Test("문단의 왼쪽 여백을 두 번 누르면 그 문단의 첫 낱말이다")
+    func doubleClickInMargin() throws {
+        let rect = try #require(session.areas(from: "s1/p3@0", to: "s1/p3@1").first).rect
+        view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: rect.minX - 20, y: rect.midY), clicks: 2))
+        #expect(session.place?.from == "s1/p3@0" && session.place?.to == "s1/p3@3", "\(String(describing: session.place))")
+    }
+
+    @Test("끌어 넘기는 중에 창이 초점을 잃으면 멈춘다")
+    func losingFocusWhileHolding() async throws {
+        window.setFrameOrigin(CGPoint(x: 200, y: 300))
+        view.setZoom(3)
+        view.scroll(.zero)
+        func event(_ type: NSEvent.EventType, _ y: CGFloat) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: CGPoint(x: 350, y: y), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        view.mouseDown(with: try event(.leftMouseDown, 100))
+        view.mouseDragged(with: try event(.leftMouseDragged, -30))
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        let held = view.visibleRect.minY
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(view.visibleRect.minY == held)
+    }
+
+    @Test("조합 중에 글자 아닌 키가 오면 글자를 확정한 뒤에 한다", arguments: ["moveToEndOfParagraph:", "deleteToEndOfParagraph:", "moveWordRight:", "pageDown:", "moveBackward:"])
+    func commandsEndComposing(key: String) throws {
+        try session.select(from: "s1/p3@1", to: "s1/p3@1")
+        view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        view.doCommand(by: Selector(key))
+        #expect(!view.hasMarkedText() && view.markedRange().location == NSNotFound)
+        #expect(session.paragraphs.contains { $0.at == "s1/p3" && $0.text.hasPrefix("라한") })
+    }
+
     @Test("화면 밖까지 끌고 멈춰 있어도 계속 넘기며 고르고, 놓으면 멈춘다")
     func scrollsWhileHolding() async throws {
         // `autoscroll`은 화면의 가장자리도 본다. 창을 가장자리에서 떼어 둔다.

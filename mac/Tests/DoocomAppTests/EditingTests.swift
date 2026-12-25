@@ -59,6 +59,40 @@ struct EditingTests {
         #expect(session.context?.selected.kind == .text)
     }
 
+    /// 표의 글 위를 두 번 누른 채 `to`의 글까지 끈다.
+    private func dragWords(from: String, to: String) throws {
+        func middle(_ at: String) throws -> (Int, CGPoint) {
+            let area = try #require(session.areas(from: "\(at)@0", to: "\(at)@1").first)
+            return (area.page, CGPoint(x: area.rect.midX, y: area.rect.midY))
+        }
+        func event(_ type: NSEvent.EventType, _ at: (Int, CGPoint)) throws -> NSEvent {
+            let place = view.viewRect(PagePlace(page: at.0, rect: CGRect(origin: at.1, size: .zero))).origin
+            return try #require(NSEvent.mouseEvent(with: type, location: view.convert(place, to: nil), modifierFlags: [], timestamp: 0, windowNumber: bench.window.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
+        }
+        let (start, end) = (try middle(from), try middle(to))
+        view.mouseDown(with: try event(.leftMouseDown, start))
+        view.mouseDragged(with: try event(.leftMouseDragged, end))
+        view.mouseUp(with: try event(.leftMouseUp, end))
+        bench.window.refreshNow()
+    }
+
+    @Test("안쪽 표에서 두 번 눌러 바깥 표의 다른 칸까지 끌고 지워도 표는 남는다")
+    func dragOutOfNestedTable() throws {
+        try session.run([EngineOperation("table.create", ["at": .string("\(Report.table)/r2c1/p1"), "rows": 1, "columns": 2, "text": [["가", "나"]]])])
+        view.refresh(contentChanged: true)
+        try dragWords(from: "\(Report.table)/r2c1/p1/t1/r1c1/p1", to: "\(Report.table)/r2c2/p1")
+        #expect(session.context?.selected.cells == "r2c1:r2c2" && session.context?.table == Report.table, "\(String(describing: session.place)) \(String(describing: session.context))")
+        view.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        #expect(session.size(ofTable: Report.table)! == (3, 4))
+        #expect(session.paragraphs.contains { $0.at.hasPrefix(Report.table) && $0.text == "구분" })
+    }
+
+    @Test("칸에서 두 번 눌러 표 뒤의 본문까지 끌면 마지막 낱말도 고른다")
+    func dragWordsOutOfTable() throws {
+        try dragWords(from: "\(Report.table)/r1c1/p1", to: "s1/p8")
+        #expect(session.place?.from == "s1/p7@0" && session.place?.to == "s1/p8@2", "\(String(describing: session.place))")
+    }
+
     @Test("칸 경계를 끌면 그만큼 옮겨지고 표의 너비는 그대로다. 줄 경계는 표를 키운다")
     func borders() throws {
         let before = try table()

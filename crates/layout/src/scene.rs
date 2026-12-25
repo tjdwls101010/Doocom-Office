@@ -92,10 +92,10 @@ impl Page {
             inside.objects.entry(home(&object.owner.path)).or_default().push(index);
         }
         let mut out = self.ground().to_vec();
-        out.extend(self.running().iter().flat_map(Page::scene));
+        out.extend(self.running().iter().flat_map(|own| own.scene()));
         out.extend(self.rules().iter().cloned().map(Mark::Item));
         self.fill_in(None, &inside, &mut out);
-        out.extend(self.overlays().iter().flat_map(Page::scene));
+        out.extend(self.overlays().iter().flat_map(|own| own.scene()));
         out
     }
 

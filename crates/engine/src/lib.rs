@@ -24,6 +24,7 @@ mod queries;
 mod quote;
 mod recovery;
 mod registry;
+mod repeated;
 mod report;
 mod rows;
 mod save_guard;
@@ -48,6 +49,7 @@ pub use queries::{
 };
 pub use recovery::Snapshot;
 pub use registry::{CommandError, CommandInfo, Outcome, commands};
+pub use repeated::{RepeatedKind, RepeatedText};
 pub use report::{Affected, LocatedReport};
 pub use save_guard::SaveError;
 pub use script::{Operation, Script, ScriptError, ScriptOutcome};

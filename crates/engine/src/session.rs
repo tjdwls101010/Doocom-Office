@@ -9,6 +9,7 @@ use crate::{
     new_document,
     picked::{Picked, Selected},
     registry::{self, CommandError, CommandInfo, Context, Outcome},
+    repeated::Whereabouts,
     rows::Rows,
     save_guard::{self, Expect, SaveError},
 };
@@ -62,10 +63,13 @@ pub struct Session {
     typing: Option<Typing>,
     /// 글 대신 고른 칸이나 개체. 커서는 그 칸이나 개체 앞에 있다.
     pub(crate) picked: Option<Picked>,
+    /// 글을 고르다가 다른 칸까지 넘어가 칸들을 골랐으면, 글을 고르기 시작한 자리
+    began: Option<Position>,
     /// 위아래로 움직일 때 지키는 가로 위치
     column: Option<f64>,
     /// 마지막으로 저장하면서 허락한 손실
     accepted: Losses,
+    pub(crate) whereabouts: Whereabouts,
 }
 
 /// 커서를 움직이는 방법
@@ -144,8 +148,10 @@ impl Session {
             composing: None,
             typing: None,
             picked: None,
+            began: None,
             column: None,
             accepted: Losses::default(),
+            whereabouts: Whereabouts::default(),
         }
     }
 
@@ -228,15 +234,19 @@ impl Session {
 
     /// 여러 명령으로 만든 변화를 되돌리기 한 번으로 받아들인다.
     pub(crate) fn adopt(&mut self, draft: Draft, caret: Position, typed: Option<Typed>) {
+        // 모양만 바꿨으면 고른 것을 그대로 둔다. 굵게 한 뒤 이어서 크기를 바꾸려는 것이 보통이다.
+        let rewrites = !draft.steps.iter().all(|step| matches!(step, Step::Format { .. }));
         if draft.document != self.document {
             let before = self.moment();
             self.document = draft.document;
-            // 글이 그대로면 고른 것도 그대로 둔다. 굵게 한 뒤 이어서 크기를 바꾸려는 것이 보통이다.
-            if !draft.steps.iter().all(|step| matches!(step, Step::Format { .. })) {
+            if rewrites {
                 self.place_caret(caret);
             }
             self.typing = None;
             self.history.record(before, self.moment(), typed);
+        } else if self.selection().is_some_and(|own| replaces(&draft, &own)) {
+            // 같은 글로 바꿔 넣으면 문서는 그대로지만 커서는 넣은 글 뒤로 가야 한다. 골라진 채 두면 다음 글자가 그것을 지운다.
+            self.place_caret(caret);
         }
         self.pages = None;
     }
@@ -518,6 +528,12 @@ impl Session {
             let given = (&self.document, &[][..], &self.caret);
             caret = apply(registry::find(id)?, &mut draft, given, params)?;
         }
+        // 첫 구역에 지울 글이 없으면 지운 것은 뒤 구역의 글이다. 넣을 곳은 그래도 고른 것의 처음이다.
+        if let (Selected::Text { .. }, Some(own)) = (self.selected(), self.selection())
+            && own.start.path.section() != caret.path.section()
+        {
+            caret = own.start;
+        }
         // 지운 뒤의 자리에서 고쳐야 하므로 지운 문서를 기준으로 다시 시작한다.
         let mut base = draft.document.clone();
         if let Some(styles) = typing {
@@ -532,12 +548,7 @@ impl Session {
         }
         draft.document = second.document;
         draft.steps.extend(second.steps);
-        // 같은 글로 바꿔 넣으면 문서는 그대로지만 커서는 넣은 글 뒤로 가야 한다. 골라진 채 두면 다음 글자가 그것을 지운다.
-        let same = !draft.steps.is_empty() && draft.document == self.document;
-        self.adopt(draft, caret.clone(), typed);
-        if same {
-            self.place_caret(caret);
-        }
+        self.adopt(draft, caret, typed);
         Ok(())
     }
 
@@ -640,17 +651,38 @@ impl Session {
             spot.position.offset += composing;
             spot.line_end = false;
         }
-        self.pages().caret(&spot)
+        match self.repeated_text() {
+            Some(_) => self.active_pages().caret(&spot),
+            None => self.pages().caret(&spot),
+        }
     }
 
     /// 쪽 위의 한 점(HWPUNIT)에서 가장 가까운 글자 사이로 커서를 옮긴다. 없는 쪽이면 아무 일도 없다.
     pub fn move_to_point(&mut self, page: usize, x: f64, y: f64, extend: bool) {
         // 조합 중인 글자가 밀어낸 자리가 아니라 확정된 뒤의 자리를 찾아야 한다.
         self.commit_composing();
-        if let Some(spot) = self.pages().hit(page, x, y) {
-            let spot = self.beside_letter(spot, x);
-            self.move_to_spot(spot, extend);
+        if !extend && self.press_in_repeated(page, x, y) {
+            return;
         }
+        // 고르기를 늘리는 동안에는 시작한 글에 머물고, 그냥 누르면 본문이다.
+        let pages = if extend {
+            self.active_pages()
+        } else {
+            self.pages().clone()
+        };
+        let Some(spot) = pages.hit(page, x, y) else { return };
+        if extend {
+            self.move_beside_letter(spot, x, true);
+        } else {
+            self.move_to(spot.position.clone(), false);
+            self.move_beside_letter(spot, x, false);
+        }
+    }
+
+    /// `x`를 눌러 찾은 곳으로 옮기되, 커서가 설 수 없는 자리면 고친다.
+    pub(crate) fn move_beside_letter(&mut self, spot: Spot, x: f64, extend: bool) {
+        let spot = self.beside_letter(spot, x);
+        self.move_to_spot(spot, extend);
     }
 
     /// 가로 자리로 찾은 곳을 커서가 설 수 있는 곳으로 고친다. 배치는 글자마다의 자리만 알아서, 자모를 이어 적은 옛한글이나 이모지의 가운데와 누름틀의 안내문 앞을 준다.
@@ -659,7 +691,18 @@ impl Session {
         let Some(paragraph) = self.document.paragraph(&spot.position.path).cloned() else {
             return spot;
         };
-        let pages = self.pages().clone();
+        let blanks = blanks(&paragraph);
+        let near = |own: &&Blank| (own.begin..=own.end + 1).contains(&at);
+        let blank = blanks.iter().find(near);
+        let inside = at > 0 && at < paragraph.len();
+        let letter = inside.then(|| previous_boundary(paragraph.units(), at));
+        let letter = letter.map(|start| (start, next_boundary(paragraph.units(), start)));
+        let letter = letter.filter(|(_, end)| *end > at);
+        // 거의 언제나 고칠 것이 없다.
+        if blank.is_none() && letter.is_none() {
+            return spot;
+        }
+        let pages = self.active_pages();
         let place = |offset: usize| {
             let position = Position {
                 path: spot.position.path.clone(),
@@ -679,22 +722,14 @@ impl Session {
             line_end: spot.line_end && offset == at,
         };
         // 안내문은 어디를 눌러도 누름틀 안이다.
-        let on_guide = |own: &Blank| {
-            let near = (own.begin..=own.end + 1).contains(&at);
+        let on_guide = |own: &&Blank| {
             let ends = place(own.begin).zip(place(own.end));
-            near && ends.is_some_and(|(left, right)| left.1 != right.1 || (left.2..=right.2).contains(&x))
+            ends.is_some_and(|(left, right)| left.1 != right.1 || (left.2..=right.2).contains(&x))
         };
-        if let Some(own) = blanks(&paragraph).iter().find(|own| on_guide(own)) {
+        if let Some(own) = blank.filter(on_guide) {
             return moved(own.begin + 1);
         }
-        if at == 0 || at >= paragraph.len() {
-            return spot;
-        }
-        let start = previous_boundary(paragraph.units(), at);
-        let end = next_boundary(paragraph.units(), start);
-        if end <= at {
-            return spot;
-        }
+        let Some((start, end)) = letter else { return spot };
         let away = |offset| place(offset).map_or(f64::INFINITY, |own| (own.2 - x).abs());
         moved(if away(start) < away(end) { start } else { end })
     }
@@ -702,10 +737,6 @@ impl Session {
     fn move_to_spot(&mut self, spot: Spot, extend: bool) {
         self.move_to(spot.position, extend);
         self.line_end = spot.line_end;
-        // 칸을 넘는 글은 지우거나 바꿀 수 없다. 거기까지 고르려는 것은 그 칸들이다.
-        if let (true, Some((table, first, last))) = (extend, self.cells_apart()) {
-            self.pick_cells(table, first, last);
-        }
     }
 
     /// 선택한 범위. 문서 순서대로다. 두 끝은 늘 같은 글에 있다: 한쪽이 표나 글상자나 주석 안에 있으면 그것을 통째로 고른 것이다.
@@ -715,27 +746,23 @@ impl Session {
         if self.anchor == self.caret {
             return None;
         }
-        let outward = |own: &Position| -> Vec<Position> {
-            std::iter::successors(Some(own.clone()), |own| own.path.owner().map(|(owner, _)| owner)).collect()
-        };
-        let (anchors, carets) = (outward(&self.anchor), outward(&self.caret));
-        let together = |a: &Position, b: &Position| a.path.is_body() && b.path.is_body() || a.path.same_list(&b.path);
-        let (one, other) = anchors.iter().enumerate().find_map(|(depth, own)| {
-            let at = carets.iter().position(|other| together(own, other))?;
-            Some(((own, depth > 0), (&carets[at], at > 0)))
-        })?;
+        let (one, other) = together(&self.anchor, &self.caret)?;
+        // 한 개체 안의 서로 다른 글(칸과 캡션)이다. 개체를 통째로 고른 것으로 보면 지울 때 함께 사라진다.
+        if one == other && one.1 {
+            return None;
+        }
         let (start, end) = if one.0 <= other.0 { (one, other) } else { (other, one) };
         // 품은 개체는 그 글자 자리의 뒤까지다.
-        let after = |(own, holds): (&Position, bool)| Position {
+        let after = |(own, holds): &(Position, bool)| Position {
             path: own.path.clone(),
-            offset: own.offset + usize::from(holds),
+            offset: own.offset + usize::from(*holds),
         };
         let end = if start.0 == end.0 {
-            after(start).max(after(end))
+            after(&start).max(after(&end))
         } else {
-            after(end)
+            after(&end)
         };
-        Some(start.0.clone()..end)
+        Some(start.0..end)
     }
 
     /// 선택한 범위를 구역마다 나눈 것. 한 구역 안이면 하나다. 빈 조각은 뺀다.
@@ -770,15 +797,69 @@ impl Session {
         self.column = None;
         self.line_end = false;
         self.typing = None;
-        self.picked = None;
+        let widened = matches!(self.picked.take(), Some(Picked::Cells { .. }));
+        let began = self.began.take().filter(|_| widened);
         let position = self.nearest(position);
         if !extend {
             self.anchor = position.clone();
+        } else if let Some(began) = began {
+            // 칸들을 고르다가 처음 칸으로 돌아오면 거기 고르던 글이다.
+            self.anchor = began;
         }
         self.caret = position;
-        // 폭 없는 표시만 골랐으면 화면에는 고른 것도 커서도 없고, 지우면 보이지 않는 것이 사라진다.
-        if extend && self.covers_nothing() {
+        if extend {
+            self.settle_selection();
+        }
+        self.remember_body();
+    }
+
+    /// 늘린 선택을 사용자가 고르려 한 것으로 맞춘다. 고르는 길은 모두 `move_to`로 여기를 지난다. 고르지 않은 것이 함께 지워지지 않게 하는 곳이 하나여야 한다.
+    fn settle_selection(&mut self) {
+        // 머리말은 본문 어딘가에 숨은 글자 하나라, 본문까지 고르면 보이지 않게 함께 골라진다.
+        if self.repeated_around(&self.anchor).map(|own| own.0) != self.repeated_text() {
             self.anchor = self.caret.clone();
+            return;
+        }
+        // 칸을 넘는 글은 지우거나 바꿀 수 없다. 거기까지 고르려는 것은 그 칸들이다.
+        if let Some((table, first, last)) = self.cells_apart() {
+            let began = self.anchor.clone();
+            self.pick_cells(table, first, last);
+            self.began = Some(began);
+            return;
+        }
+        // 칸에서 캡션까지처럼 한 개체 안의 다른 글로 넘어가면, 고르기 시작한 글의 끝에서 멈춘다.
+        if together(&self.anchor, &self.caret).is_some_and(|(one, other)| one == other && one.1) {
+            let first = self.anchor.path.with_index(0);
+            let (path, is_after) = match self.caret > self.anchor {
+                true => (self.last_of(&first), true),
+                false => (first, false),
+            };
+            let paragraph = self.document.paragraph(&path);
+            let offset = paragraph.map_or(0, |own| if is_after { own.len() } else { own.text_start() });
+            self.caret = Position { path, offset };
+        }
+        // 폭 없는 표시만 골랐으면 화면에는 고른 것도 커서도 없고, 지우면 보이지 않는 것이 사라진다.
+        if self.covers_nothing() {
+            self.anchor = self.caret.clone();
+        }
+    }
+
+    /// 두 자리 사이를 고른다. 커서는 `to`에 있다.
+    pub fn select(&mut self, from: Position, to: Position) {
+        self.move_to(from, false);
+        self.move_to(to, true);
+    }
+
+    /// 두 범위를 함께 덮게 고른다. 낱말이나 문단 단위로 끌 때 쓴다. 커서는 `now`의 바깥쪽 끝에 있다.
+    pub fn select_both(&mut self, first: Range<Position>, now: Range<Position>) {
+        let is_backward = match together(&now.start, &first.start) {
+            Some((one, other)) if one == other => now.start < first.start,
+            Some((one, other)) => one < other,
+            None => now.start < first.start,
+        };
+        match is_backward {
+            true => self.select(first.end, now.start),
+            false => self.select(first.start, now.end),
         }
     }
 
@@ -847,8 +928,21 @@ impl Session {
     }
 
     pub fn select_all(&mut self) {
-        self.move_to(first_text(&self.document), false);
-        self.move_to(self.document_end(), true);
+        let (start, end) = self.ends();
+        self.move_to(start, false);
+        self.move_to(end, true);
+    }
+
+    /// 문서의 처음과 끝. 머리말처럼 되풀이하는 글을 고치는 중이면 그 글의 처음과 끝이다. 거기서 모두 골라 지우는 것이 본문을 지우면 안 된다.
+    fn ends(&self) -> (Position, Position) {
+        let Some(first) = self.repeated_text() else {
+            return (first_text(&self.document), self.document_end());
+        };
+        let last = self.last_of(&first);
+        let length = self.document.paragraph(&last).map_or(0, |own| own.len());
+        let start = self.document.paragraph(&first).map_or(0, |own| own.text_start());
+        let at = |path, offset| Position { path, offset };
+        (at(first, start), at(last, length))
     }
 
     fn target(&mut self, motion: Motion) -> Position {
@@ -872,8 +966,8 @@ impl Session {
                 },
                 None => self.neighbor(&caret.path, true).unwrap_or(caret),
             },
-            Motion::DocumentStart => first_text(&self.document),
-            Motion::DocumentEnd => self.document_end(),
+            Motion::DocumentStart => self.ends().0,
+            Motion::DocumentEnd => self.ends().1,
             // 줄을 따라 움직이는 것은 `line_target`이 한다.
             Motion::Up | Motion::Down | Motion::LineStart | Motion::LineEnd => caret,
         }
@@ -908,7 +1002,7 @@ impl Session {
     fn line_target(&mut self, motion: Motion) -> Option<Spot> {
         let column = self.column;
         let spot = self.spot();
-        let pages = self.pages().clone();
+        let pages = self.active_pages();
         let (at_page, at_line) = pages.line_of(&spot)?;
         let lines = |page: usize| pages.iter().nth(page).map(|page| page.lines());
         let line = lines(at_page)?.get(at_line)?;
@@ -951,6 +1045,7 @@ impl Session {
         self.line_end = false;
         self.typing = None;
         self.picked = None;
+        self.remember_body();
     }
 
     fn nearest(&self, position: Position) -> Position {
@@ -1186,6 +1281,26 @@ pub(crate) fn changed(draft: &Draft) -> Vec<Address> {
     }
     let address = |path| Address::of(&draft.document, &path);
     touched.into_iter().map(address).collect()
+}
+
+/// 고른 글이 있던 문단들에서 글을 지우고 넣었는가
+fn replaces(draft: &Draft, selected: &Range<Position>) -> bool {
+    let inside = |path: &ParagraphPath| (&selected.start.path..=&selected.end.path).contains(&path);
+    let mut steps = draft.steps.iter();
+    steps.any(|step| matches!(step, Step::Text { path, removed, .. } if *removed > 0 && inside(path)))
+}
+
+/// 두 자리를 함께 품은 가장 안쪽 글에서 본 두 자리. 표나 상자 안의 자리는 그것이 놓인 글자의 자리이고 참이 붙는다.
+fn together(one: &Position, other: &Position) -> Option<((Position, bool), (Position, bool))> {
+    let outward = |own: &Position| -> Vec<Position> {
+        std::iter::successors(Some(own.clone()), |own| own.path.owner().map(|(owner, _)| owner)).collect()
+    };
+    let same = |a: &Position, b: &Position| a.path.is_body() && b.path.is_body() || a.path.same_list(&b.path);
+    let others = outward(other);
+    outward(one).into_iter().enumerate().find_map(|(depth, own)| {
+        let at = others.iter().position(|other| same(&own, other))?;
+        Some(((own, depth > 0), (others[at].clone(), at > 0)))
+    })
 }
 
 /// 구역 정보처럼 보이지 않는 것 뒤, 글이 시작하는 자리

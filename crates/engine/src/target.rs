@@ -46,8 +46,8 @@ impl Context<'_> {
         Ok(from..to)
     }
 
-    /// 모양을 바꿀 본문의 두 자리가 서로 다른 구역에 있으면, 구역마다의 범위. 모양은 구역의 틀을 건드리지 않아 한 번에 바꿀 수 있다.
-    fn across_sections(&self, from: &Address, to: &Address) -> Result<Option<Vec<Range<Position>>>, CommandError> {
+    /// 본문의 두 자리가 서로 다른 구역에 있으면, 구역마다의 범위. 구역의 설정은 들지 않는다. 빈 범위도 낸다.
+    pub fn across_sections(&self, from: &Address, to: &Address) -> Result<Option<Vec<Range<Position>>>, CommandError> {
         let from = self.resolve(from, Side::After, |_| 0)?;
         let to = self.resolve(to, Side::Before, |length| length)?;
         let (first, last) = (from.path.section(), to.path.section());
@@ -59,10 +59,9 @@ impl Context<'_> {
             let start = if section == first {
                 from.clone()
             } else {
-                Position {
-                    path: ParagraphPath::body(section, 0),
-                    offset: 0,
-                }
+                let path = ParagraphPath::body(section, 0);
+                let offset = self.draft.paragraph(&path)?.text_start();
+                Position { path, offset }
             };
             let end = if section == last {
                 to.clone()

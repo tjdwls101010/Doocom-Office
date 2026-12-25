@@ -59,6 +59,16 @@ public struct SelectionContext: Decodable, Equatable, Sendable {
     public var isObjectPicked: Bool { selected.kind == .object }
 }
 
+/// 고치고 있는, 쪽마다 되풀이하는 글이 한 쪽에서 차지한 자리(포인트)
+public struct RepeatedText: Decodable, Equatable, Sendable {
+    public enum Kind: String, Decodable, Sendable { case header, footer, masterPage = "master_page" }
+    public let kind: Kind
+    /// 커서가 보이는 쪽인가
+    public let hasCaret: Bool
+    public let x, y, width, height: Double
+    public var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
 /// 고른 곳의 모양
 public struct SelectedFormats: Equatable, Sendable {
     /// 열쇠는 `char.format`과 `para.format`의 `set` 안의 이름이다.

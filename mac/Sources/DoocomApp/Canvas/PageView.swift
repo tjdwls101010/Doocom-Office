@@ -45,6 +45,8 @@ public final class PageView: NSView {
     var board: ClipboardBoard = NSPasteboard.general
     /// 배포용 문서면 거짓이다. 여는 순간 정해지고 바뀌지 않는다.
     lazy var isEditable = session.state?.editable ?? true
+    /// 고치는 중인 머리말·꼬리말·바탕쪽. 본문을 고치는 중이면 `nil`이다.
+    private(set) var repeatedKind: RepeatedText.Kind?
     /// 화면을 읽어 주는 기능이 묻는 동안만 쓰는 문서 전체의 글
     var spokenText: SpokenText?
 
@@ -75,6 +77,7 @@ public final class PageView: NSView {
             spokenText = nil
         }
         updateInsertionPoint()
+        followRepeated()
         // 보이지 않는 쪽까지 다시 그리게 하면 긴 문서에서 느려진다. 스크롤해 들어올 쪽은 AppKit이 미리 그려 두었을 수 있어 내용이 바뀌면 모두 버린다.
         if contentChanged { needsDisplay = true } else { setNeedsDisplay(visibleRect) }
         inputContext?.invalidateCharacterCoordinates()
@@ -107,9 +110,22 @@ public final class PageView: NSView {
     }
 
     private func updateInsertionPoint() {
-        insertionPoint.frame = viewRect(session.caret).insetBy(dx: -1, dy: 0)
+        // 머리말로 들어가면 지금 보는 쪽의 것에 커서가 보여야 한다.
+        session.look(atPage: pagePoint(CGPoint(x: visibleRect.midX, y: visibleRect.midY)).page)
+        let caret = session.caret
+        insertionPoint.frame = viewRect(caret).insetBy(dx: -1, dy: 0)
         let focused = window?.firstResponder === self && window?.isKeyWindow == true
-        insertionPoint.displayMode = focused && !session.hasSelection && handles.selected == nil ? .automatic : .hidden
+        // 감춘 머리말처럼 어느 쪽에도 보이지 않는 글에 있으면 높이가 없다.
+        insertionPoint.displayMode = focused && !session.hasSelection && handles.selected == nil && caret.rect.height > 0 ? .automatic : .hidden
+    }
+
+    /// 본문과 머리말 사이를 오갔으면, 옅게 한 본문과 잡을 수 있는 것들을 다시 정한다.
+    private func followRepeated() {
+        let now = session.repeated(onPage: session.caret.page)?.kind
+        guard now != repeatedKind else { return }
+        repeatedKind = now
+        handles.forget()
+        needsDisplay = true
     }
 
     /// 쪽 위의 네모가 이 화면의 어디인가
@@ -148,6 +164,7 @@ public final class PageView: NSView {
             context.translateBy(x: frame.minX, y: frame.minY)
             context.scaleBy(x: zoom, y: zoom)
             session.draw(page: index, in: context)
+            if repeatedKind != nil { drawRepeated(on: index, in: context) }
             context.restoreGState()
             // 바탕색이 있는 칸과 그림에서도 보이게 내용 위에 곱한다. 글자는 검은 채로 남는다. 종이가 늘 희므로 선택 색도 화면의 밝기를 따르지 않는다.
             context.setBlendMode(.multiply)
@@ -167,6 +184,31 @@ public final class PageView: NSView {
         handles.draw(in: self)
     }
 
+    /// 머리말·꼬리말·바탕쪽을 고치는 동안 나머지를 옅게 하고, 고치는 글과 그 자리의 선을 그 위에 다시 그린다. 같은 글이 있는 쪽마다 그려서 함께 바뀌는 것이 보인다. 그림판의 단위는 쪽의 포인트다.
+    private func drawRepeated(on page: Int, in context: CGContext) {
+        context.setFillColor(NSColor.white.withAlphaComponent(0.62).cgColor)
+        context.fill(CGRect(origin: .zero, size: session.pageSize(page)))
+        guard let own = session.repeated(onPage: page) else { return }
+        session.drawRepeated(page: page, in: context)
+        // 종이는 늘 희므로 밝은 화면의 색을 쓴다.
+        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+            let line = 1 / zoom
+            context.setStrokeColor(Palette.accent.withAlphaComponent(own.hasCaret ? 0.9 : 0.35).cgColor)
+            context.setLineWidth(line)
+            context.setLineDash(phase: 0, lengths: [4 * line, 3 * line])
+            context.stroke(own.rect.insetBy(dx: -3 * line, dy: -2 * line))
+            context.setLineDash(phase: 0, lengths: [])
+            guard own.hasCaret else { return }
+            let name = switch own.kind { case .header: "머리말"; case .footer: "꼬리말"; case .masterPage: "바탕쪽" }
+            let text = NSAttributedString(string: name, attributes: [.font: Typeface.caption.withSize(Typeface.caption.pointSize / zoom), .foregroundColor: Palette.onAccent])
+            let size = text.size()
+            let box = CGRect(x: own.rect.minX - 3 * line, y: own.kind == .footer ? min(own.rect.maxY + 4 * line, session.pageSize(page).height - size.height - 4 * line) : max(own.rect.minY - size.height - 6 * line, 2 * line), width: size.width + 10 * line, height: size.height + 2 * line)
+            Palette.accent.setFill()
+            NSBezierPath(roundedRect: box, xRadius: 3 * line, yRadius: 3 * line).fill()
+            text.draw(at: CGPoint(x: box.minX + 5 * line, y: box.minY + line))
+        }
+    }
+
     private static func selectionColor(isActive: Bool) -> NSColor {
         isActive ? NSColor(srgbRed: 0.70, green: 0.83, blue: 1, alpha: 1) : NSColor(white: 0.86, alpha: 1)
     }
@@ -181,6 +223,7 @@ public final class PageView: NSView {
 
     public override func resignFirstResponder() -> Bool {
         finishComposing()
+        stopHolding()
         DispatchQueue.main.async { [weak self] in self?.focusChanged() }
         return true
     }
@@ -205,6 +248,8 @@ public final class PageView: NSView {
 
     @objc private func focusLost() {
         finishComposing()
+        // 놓았다는 사건은 다른 창으로 간다.
+        stopHolding()
         focusChanged()
     }
 
@@ -219,6 +264,11 @@ public final class PageView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         let target = pagePoint(point)
         if event.modifierFlags.contains(.command), delegate?.pageView(self, opensLinkOnPage: target.page, at: target.point) == true { return }
+        // 본문을 고치는 중에 머리말을 두 번 누르면 거기로 들어간다. 이미 들어가 있으면 낱말을 고르는 것이다.
+        if event.clickCount == 2, repeatedKind == nil, session.enterRepeated(onPage: target.page, at: target.point) {
+            (cellAnchor, dragUnit) = (nil, nil)
+            return refresh(scrollToCaret: false)
+        }
         if handles.begin(at: point, in: self) { return }
         if session.selectObject(onPage: target.page, at: target.point) {
             refresh(scrollToCaret: false)
@@ -294,9 +344,19 @@ public final class PageView: NSView {
         return (own.table, line(own.rows, point.y), line(own.columns, point.x))
     }
 
-    /// 누른 칸을 벗어나 끌면 그 사이의 칸들을 고른다. 같은 칸 안이면 거짓이고 글을 고른다.
+    /// 이 점까지 끈 것이 아직 그 표의 칸들을 고르는 것인가. 옆으로는 벗어나도 되지만, 위아래로 벗어나 본문으로 가거나 바깥 표의 칸으로 가면 아니다. 쪽에서 나뉜 표의 조각 사이는 표 안이다.
+    private func isInside(_ table: String, on page: Int, _ point: CGPoint) -> Bool {
+        func rect(_ page: Int) -> CGRect? { pageFrames.indices.contains(page) ? handles.geometry(page, self).tables.first { $0.table == table }?.rect : nil }
+        guard let own = rect(page) else { return false }
+        if let around = handles.geometry(page, self).tables.last(where: { $0.contains(point) }), around.table != table { return around.table.hasPrefix(table + "/") }
+        let slack: CGFloat = 8
+        if point.y < own.minY - slack { return rect(page - 1) != nil }
+        return point.y <= own.maxY + slack || rect(page + 1) != nil
+    }
+
+    /// 누른 칸을 벗어나 끌면 그 사이의 칸들을 고른다. 같은 칸 안이거나 표를 벗어났으면 거짓이고, 엔진이 글과 칸 가운데 고른다.
     private func dragCells(to page: Int, _ point: CGPoint) -> Bool {
-        guard let from = cellAnchor, let to = cell(at: page, point, of: from.table) else { return false }
+        guard let from = cellAnchor, isInside(from.table, on: page, point), let to = cell(at: page, point, of: from.table) else { return false }
         guard (from.row, from.column) != (to.row, to.column) || session.context?.selected.kind == .cells else { return false }
         let span = CellSpan(rows: min(from.row, to.row)...max(from.row, to.row), columns: min(from.column, to.column)...max(from.column, to.column))
         return (try? session.selectCells(span.text, of: from.table)) != nil
@@ -307,11 +367,7 @@ public final class PageView: NSView {
         guard let first = dragUnit else { return false }
         session.move(toPage: page, point: point, extending: false)
         selectUnit(first.clicks, at: point)
-        guard let now = session.place else { return true }
-        // 어느 쪽이 앞인지는 엔진이 안다. 고른 것의 두 끝은 늘 문서의 차례로 온다.
-        try? session.select(from: first.from, to: now.from)
-        let isBackward = session.place?.from != first.from
-        try? session.select(from: isBackward ? first.to : first.from, to: isBackward ? now.from : now.to)
+        if let now = session.place { try? session.select(from: (first.from, first.to), through: (now.from, now.to)) }
         return true
     }
 
@@ -321,12 +377,22 @@ public final class PageView: NSView {
         guard text.length > 0 else { return }
         let caret = session.caretOffset
         let isBefore = point.map { $0.x < session.caret.rect.minX } ?? false
-        // 한 글자를 골라 보면 보이지 않는 표시를 건너뛴 글자의 자리를 안다.
-        session.move(isBefore || caret >= text.length ? .left : .right, extending: true)
-        let letter = session.paragraphSelection
-        session.move(toOffset: caret, extending: false)
-        guard letter.length > 0 else { return }
-        session.selectInParagraph(text.doubleClick(at: caret == letter.location ? NSMaxRange(letter) - 1 : letter.location))
+        // 문단의 처음과 끝에는 그쪽 글자가 없어 반대쪽을 본다. 여백을 눌렀을 때다.
+        let (before, after) = (Self.letter(in: text.string, beside: caret, forward: false), Self.letter(in: text.string, beside: caret, forward: true))
+        guard let letter = isBefore ? before ?? after : after ?? before else { return }
+        session.selectInParagraph(text.doubleClick(at: letter))
+    }
+
+    /// `at`에서 그쪽으로 처음 만나는, 보이는 글자의 자리. 보이지 않는 표시는 U+2060이다.
+    private static func letter(in text: String, beside at: Int, forward: Bool) -> Int? {
+        let text = text as NSString
+        var at = at
+        while forward ? at < text.length : at > 0 {
+            let own = text.rangeOfComposedCharacterSequence(at: forward ? at : at - 1)
+            if text.substring(with: own) != "\u{2060}" { return own.location }
+            at = forward ? NSMaxRange(own) : own.location
+        }
+        return nil
     }
 
     func selectParagraph() { session.selectInParagraph(NSRange(location: 0, length: session.paragraphText.utf16.count)) }

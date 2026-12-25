@@ -116,7 +116,7 @@ impl Session {
 
     /// 쪽 위의 한 점(HWPUNIT)에 놓인 개체. 겹쳤으면 가장 안쪽의 것이다.
     pub fn object_at(&mut self, page: usize, x: f64, y: f64) -> Option<ObjectAddress> {
-        let pages = self.pages().clone();
+        let pages = self.active_pages();
         let page = pages.iter().nth(page)?;
         let inside =
             |from: i32, size: i32, at: f64| at >= f64::from(from) && at <= f64::from(from.saturating_add(size));
@@ -136,7 +136,7 @@ impl Session {
         let Some(object) = self.object_at(page, x, y) else {
             return false;
         };
-        let pages = self.pages().clone();
+        let pages = self.active_pages();
         let owner = object.resolve(self.document()).ok();
         let own = pages.iter().nth(page).and_then(|page| {
             let mut objects = page.objects().iter();
@@ -194,7 +194,7 @@ impl Session {
     }
 
     /// 같은 목록의 마지막 문단
-    fn last_of(&self, path: &ParagraphPath) -> ParagraphPath {
+    pub(crate) fn last_of(&self, path: &ParagraphPath) -> ParagraphPath {
         let next = |own: &ParagraphPath| Some(own.with_index(own.index() + 1));
         let all = std::iter::successors(Some(path.clone()), next);
         let known = all.take_while(|own| self.document().paragraph(own).is_some());

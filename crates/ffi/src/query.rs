@@ -30,12 +30,13 @@ pub extern "C" fn doocom_commands() -> *mut c_char {
     give(Value::Array(list).to_string())
 }
 
-/// 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 다섯을 여기서 더한다.
+/// 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 여섯을 여기서 더한다.
 ///
 /// - `formats`: 고른 곳의 글자·문단 모양, 스타일, 문단 머리(`Session::selected_formats`)
 /// - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소
 /// - `paper` `{"page"}`: 쪽의 용지와 여백(포인트)
 /// - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
+/// - `repeated` `{"page"}`: 머리말·꼬리말·바탕쪽을 고치는 중이면 그 글이 이 쪽에서 차지한 네모 `{"kind", "has_caret", "x", "y", "width", "height"}`(포인트). 본문을 고치는 중이거나 이 쪽에 그 글이 없으면 null이다.
 /// - `drawn_font` `{"name", "text", "bold"?}`: 문서의 글꼴 `name`으로 적힌 `text`의 첫 글자를 이 Mac에서 그리는 글꼴. `name`은 PostScript 이름이고, `heavy`면 이미 굵은 글꼴이다. 그릴 글꼴이 없으면 null이다.
 ///
 /// # Safety
@@ -65,6 +66,7 @@ fn ask(session: &mut Session, name: &str, params: Value) -> Result<Value, String
         "formats" => Ok(json!(session.selected_formats())),
         "paper" => paper(session, &read(params)?),
         "areas" => areas(session, &read(params)?),
+        "repeated" => Ok(repeated(session, &read(params)?)),
         "drawn_font" => Ok(drawn_font(session, &read(params)?)),
         _ => session.query(name, params).map_err(|error| error.to_string()),
     }
@@ -78,7 +80,7 @@ fn place(session: &mut Session) -> Value {
     let caret = session.caret().clone();
     let (mut line, mut column) = (1, caret.offset + 1);
     if let Some(shown) = session.caret_place()
-        && let Some(page) = session.pages().iter().nth(shown.page)
+        && let Some(page) = session.active_pages().iter().nth(shown.page)
     {
         // 줄의 끝과 다음 줄의 처음은 글자 자리가 같다. 커서를 그리는 높이가 어느 줄인지 말해 준다.
         let here = |own: &doocom_layout::PageLine| own.path == caret.path && page.top_of(own) == shown.top;
@@ -147,6 +149,18 @@ fn paper(session: &mut Session, params: &Paper) -> Result<Value, String> {
     }))
 }
 
+fn repeated(session: &mut Session, params: &Paper) -> Value {
+    let Some(own) = session.repeated_on(params.page) else {
+        return Value::Null;
+    };
+    let points = |value: i32| f64::from(value) / 100.0;
+    json!({
+        "kind": own.kind, "has_caret": own.has_caret,
+        "x": points(own.area.left.0), "y": points(own.area.top.0),
+        "width": points(own.area.width.0), "height": points(own.area.height.0),
+    })
+}
+
 #[derive(Deserialize)]
 struct Between {
     from: Address,
@@ -195,8 +209,35 @@ pub unsafe extern "C" fn doocom_select(
             position(session, &address)
         };
         let (from, to) = (find(from?)?, find(to?)?);
-        session.move_to(from, false);
-        session.move_to(to, true);
+        session.select(from, to);
+        Ok(())
+    }))
+}
+
+/// 두 범위(`first`에서 `first_to`, `now`에서 `now_to`)를 함께 덮게 고른다. 낱말이나 문단 단위로 끌 때 쓴다. 커서는 `now`의 바깥쪽 끝에 있다. 성공이면 null, 실패면 이유
+///
+/// # Safety
+/// 넷 모두 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_select_both(
+    session: &mut DoocomSession,
+    first: *const c_char,
+    first_to: *const c_char,
+    now: *const c_char,
+    now_to: *const c_char,
+) -> *mut c_char {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let given = unsafe { [take(first), take(first_to), take(now), take(now_to)] };
+    error_text(guard(Err("내부 오류가 났다".into()), || {
+        let session = &mut session.session;
+        let mut found = vec![];
+        for text in given {
+            let address: Address = text?.unwrap_or_default().parse().map_err(|error| format!("{error}"))?;
+            found.push(position(session, &address)?);
+        }
+        if let [first, first_to, now, now_to] = &found[..] {
+            session.select_both(first.clone()..first_to.clone(), now.clone()..now_to.clone());
+        }
         Ok(())
     }))
 }

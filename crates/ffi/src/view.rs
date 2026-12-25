@@ -75,6 +75,27 @@ pub unsafe extern "C" fn doocom_draw_page(session: &mut DoocomSession, page: usi
     });
 }
 
+/// 머리말·꼬리말·바탕쪽을 고치는 중이면, 그 글만 `page`쪽의 제자리에 그린다. 옅게 한 본문 위에 다시 그리는 것이다. 그런 글이 없으면 아무것도 그리지 않는다.
+///
+/// # Safety
+/// `context`는 살아 있는 `CGContextRef`여야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_draw_repeated(
+    session: &mut DoocomSession,
+    page: usize,
+    context: *const std::ffi::c_void,
+) {
+    // SAFETY: 부르는 쪽의 약속이다. null이면 아무것도 그리지 않는다.
+    let Some(context) = (unsafe { context.cast::<CGContext>().as_ref() }) else {
+        return;
+    };
+    guard((), || {
+        if let Some(page) = session.session.repeated_page(page) {
+            session.painter.draw(context, &page, &session.session);
+        }
+    });
+}
+
 /// 커서를 그릴 자리. 조합 중이면 조합 중인 글자의 뒤다. 폭은 0이다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_caret(session: &mut DoocomSession) -> DoocomPlace {
@@ -128,7 +149,7 @@ pub unsafe extern "C" fn doocom_selection_rects(
             session.selection()
         };
         let Some(range) = range else { return vec![] };
-        let areas = session.pages().areas_on(&range, pages.clone());
+        let areas = session.active_pages().areas_on(&range, pages.clone());
         let place = |area: &doocom_layout::Area| DoocomPlace {
             page: area.page,
             rect: DoocomRect {
@@ -154,7 +175,13 @@ pub unsafe extern "C" fn doocom_selection_rects(
 /// 고른 글 사이에 놓인, 글자처럼 취급하지 않는 개체의 네모. 줄에는 자리가 없어 따로 보이지 않으면 모르고 함께 지운다.
 fn floating_areas(session: &mut Session, range: &Range<Position>, pages: Range<usize>) -> Vec<DoocomPlace> {
     let mut out = vec![];
-    for (page, own) in session.pages().iter().enumerate().take(pages.end).skip(pages.start) {
+    for (page, own) in session
+        .active_pages()
+        .iter()
+        .enumerate()
+        .take(pages.end)
+        .skip(pages.start)
+    {
         let floats = |own: &&doocom_layout::PageObject| {
             range.contains(&own.owner) && own.control.frame.as_ref().is_some_and(|frame| !frame.as_character)
         };
@@ -182,7 +209,13 @@ fn cell_areas(session: &mut Session, table: &ObjectAddress, cells: CellRange, pa
         return vec![];
     };
     let mut out = vec![];
-    for (page, own) in session.pages().iter().enumerate().take(pages.end).skip(pages.start) {
+    for (page, own) in session
+        .active_pages()
+        .iter()
+        .enumerate()
+        .take(pages.end)
+        .skip(pages.start)
+    {
         for object in own.objects().iter().filter(|own| own.owner == owner) {
             let Some(table) = object.control.table.as_deref() else {
                 continue;

@@ -147,6 +147,16 @@ public final class EngineSession {
         doocom_move_to_point(raw, UInt(page), point.x, point.y, extending)
     }
 
+    /// 화면에 보이는 쪽을 알린다. 머리말처럼 쪽마다 되풀이하는 글에 들어갈 때 여기서 가장 가까운 쪽에 커서를 보인다.
+    public func look(atPage page: Int) { doocom_look_at(raw, UInt(max(0, page))) }
+
+    /// 두 번 누른 자리에 머리말·꼬리말·바탕쪽의 글이 있으면 그 안에 커서를 둔다. 없거나 배포용 문서면 거짓이다.
+    public func enterRepeated(onPage page: Int, at point: CGPoint) -> Bool { doocom_enter_repeated(raw, UInt(page), point.x, point.y) }
+
+    /// 머리말·꼬리말·바탕쪽에서 본문의 있던 자리로 나온다. 본문에 있었으면 거짓이다.
+    @discardableResult
+    public func leaveRepeated() -> Bool { doocom_leave_repeated(raw) }
+
     /// 누른 자리의 그림이나 도형을 고른다. 없으면 거짓이고 아무것도 바뀌지 않는다.
     public func selectObject(onPage page: Int, at point: CGPoint) -> Bool { doocom_select_object_at(raw, UInt(page), point.x, point.y) }
 
@@ -222,6 +232,11 @@ public final class EngineSession {
     /// 쪽의 내용을 그린다. 원점은 쪽의 왼쪽 위, y는 아래로, 단위는 포인트여야 한다.
     public func draw(page: Int, in context: CGContext) {
         doocom_draw_page(raw, UInt(page), Unmanaged.passUnretained(context).toOpaque())
+    }
+
+    /// 고치는 중인 머리말·꼬리말·바탕쪽만 제자리에 그린다.
+    public func drawRepeated(page: Int, in context: CGContext) {
+        doocom_draw_repeated(raw, UInt(page), Unmanaged.passUnretained(context).toOpaque())
     }
 
     public var state: EngineState? {

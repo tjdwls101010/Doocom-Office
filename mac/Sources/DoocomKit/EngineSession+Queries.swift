@@ -94,6 +94,12 @@ extension EngineSession {
 
     public func select(from: String, to: String) throws { try check(doocom_select(raw, from, to)) }
 
+    /// 두 범위를 함께 덮게 고른다. 커서는 `now`의 바깥쪽 끝에 있다.
+    public func select(from first: (from: String, to: String), through now: (from: String, to: String)) throws { try check(doocom_select_both(raw, first.from, first.to, now.from, now.to)) }
+
+    /// 머리말·꼬리말·바탕쪽을 고치는 중이면 그 글이 이 쪽에서 차지한 자리
+    public func repeated(onPage page: Int) -> RepeatedText? { ask("repeated", ["page": .number(Double(page))]) }
+
     /// 저장할 때 걸 암호. `nil`이면 푼다.
     public func setPassword(_ password: String?) throws { try check(doocom_set_password(raw, password)) }
 

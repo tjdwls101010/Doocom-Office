@@ -13,10 +13,11 @@ mod session;
 mod view;
 
 pub use editing::{
-    DoocomMotion, doocom_commit_composing, doocom_composing_length, doocom_delete, doocom_move, doocom_move_cells,
-    doocom_move_in_paragraph, doocom_move_to_point, doocom_redo, doocom_select_all, doocom_select_block,
-    doocom_select_cells, doocom_select_in_paragraph, doocom_select_object_at, doocom_set_composing,
-    doocom_set_typing_format, doocom_step_cell, doocom_type_over, doocom_type_text, doocom_undo,
+    DoocomMotion, doocom_commit_composing, doocom_composing_length, doocom_delete, doocom_enter_repeated,
+    doocom_leave_repeated, doocom_look_at, doocom_move, doocom_move_cells, doocom_move_in_paragraph,
+    doocom_move_to_point, doocom_redo, doocom_select_all, doocom_select_block, doocom_select_cells,
+    doocom_select_in_paragraph, doocom_select_object_at, doocom_set_composing, doocom_set_typing_format,
+    doocom_step_cell, doocom_type_over, doocom_type_text, doocom_undo,
 };
 pub use printing::{
     DoocomPrinted, doocom_printed, doocom_printed_count, doocom_printed_draw, doocom_printed_free, doocom_printed_png,
@@ -24,7 +25,7 @@ pub use printing::{
 };
 pub use query::{
     doocom_commands, doocom_export_pdf, doocom_export_text, doocom_find_next, doocom_query, doocom_select,
-    doocom_set_password,
+    doocom_select_both, doocom_set_password,
 };
 pub use recovery::{DoocomSnapshot, doocom_recover, doocom_snapshot, doocom_snapshot_free, doocom_snapshot_write};
 pub use session::{
@@ -32,7 +33,7 @@ pub use session::{
     doocom_save, doocom_state, doocom_string_free,
 };
 pub use view::{
-    DoocomPlace, DoocomRange, DoocomRect, doocom_caret, doocom_caret_offset, doocom_draw_page, doocom_has_selection,
-    doocom_page_count, doocom_page_size, doocom_paragraph_selection, doocom_paragraph_text, doocom_paragraph_words,
-    doocom_selection_rects,
+    DoocomPlace, DoocomRange, DoocomRect, doocom_caret, doocom_caret_offset, doocom_draw_page, doocom_draw_repeated,
+    doocom_has_selection, doocom_page_count, doocom_page_size, doocom_paragraph_selection, doocom_paragraph_text,
+    doocom_paragraph_words, doocom_selection_rects,
 };
