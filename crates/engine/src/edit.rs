@@ -2,6 +2,7 @@
 
 use doocom_model::{
     document::Document,
+    number::NumberKind,
     paragraph::{Breaks, Control, ControlKind, DEEPEST, Inline, Paragraph, Setting, has_inline},
     position::{ParagraphPath, Position},
     shown::{Blank, blanks},
@@ -558,52 +559,58 @@ impl Draft {
         }
     }
 
-    /// 문단들을 통째로 없앤다. 그 자리의 구역과 단 설정, 머리말처럼 보이지 않는 것은 다음 문단의 앞으로, 다음이 없으면 앞 문단의 뒤로 옮긴다. 다른 문단이 없으면 글을 비운 문단 하나를 남긴다. 커서가 있을 자리를 돌려준다.
+    /// 문단들을 통째로 없앤다. 그 자리의 구역 설정과 머리말처럼 보이지 않는 것은 다음 문단의 앞으로, 다음이 없으면 앞 문단의 뒤로 옮긴다. 다른 문단이 없으면 글을 비운 문단 하나를 남긴다. 커서가 있을 자리를 돌려준다.
     pub fn delete_whole(&mut self, first: &ParagraphPath, count: usize) -> Position {
         let last = first.with_index(first.index() + count - 1);
+        let number = self.note_number(first);
         let from = Position {
             path: first.clone(),
-            offset: self.paragraph(first).map_or(0, |own| own.text_start()),
+            offset: self
+                .paragraph(first)
+                .map_or(0, |own| own.text_start())
+                .max(number.map_or(0, |at| at + 1)),
         };
         let to = Position {
             offset: self.paragraph(&last).map_or(0, |own| own.len()),
             path: last.clone(),
         };
-        let length = self.count_beside(first);
-        let (below, above) = (last.index() + 1 < length, first.index().checked_sub(1));
-        if !below && above.is_none() {
+        let below = last.index() + 1 < self.count_beside(first);
+        if !below && first.index() == 0 {
             return self.delete(&from, &to, true);
         }
         let from = Position { offset: 0, ..from };
         let kept = self.controls_to_keep(&from, &to, is_visible);
-        let target = match above {
-            Some(above) if !below => {
-                let path = first.with_index(above);
-                let offset = self.paragraph(&path).map_or(0, |own| own.len());
-                Position { path, offset }
-            }
-            _ => Position {
-                path: first.with_index(last.index() + 1),
-                offset: 0,
-            },
+        let number = number.and_then(|offset| {
+            self.control(&Position {
+                path: first.clone(),
+                offset,
+            })
+            .cloned()
+        });
+        let kept = kept.into_iter().filter_map(|(_, own)| match own {
+            Inline::Control(own) => Some(own),
+            Inline::Tab(_) => None,
+        });
+        let kept: Vec<Arc<Control>> = number.into_iter().chain(kept).collect();
+        let paths: Vec<_> = (first.index()..=last.index())
+            .map(|index| first.with_index(index))
+            .collect();
+        self.settle(&paths, kept);
+        for path in paths.iter().rev() {
+            self.remove(path);
+        }
+        let path = if below {
+            first.clone()
+        } else {
+            first.with_index(first.index() - 1)
         };
-        if below {
-            self.hand_over_breaks(first, &target.path);
-        }
-        for (at, (_, own)) in (target.offset..).zip(kept) {
-            self.insert_inline(&target.path, at, own);
-        }
-        for index in (first.index()..=last.index()).rev() {
-            self.remove(&first.with_index(index));
-        }
-        let path = if below { first.clone() } else { target.path };
         let offset = self
             .paragraph(&path)
             .map_or(0, |own| if below { own.text_start() } else { own.len() });
         Position { path, offset }
     }
 
-    /// 문단들을 통째로 `to`의 앞으로 옮긴다. `to`는 목록의 끝일 수도 있고, 옮길 문단들 가운데가 아니어야 한다. 구역과 단 설정은 문단이 아니라 자리의 것이라 두고 간다. `leads`면 `to`의 문단이 갖고 있던 설정을 이어받아 그 구역과 단의 첫 문단이 된다. 옮긴 첫 문단을 돌려준다.
+    /// 문단들을 통째로 `to`의 앞으로 옮긴다. `to`는 목록의 끝일 수도 있고, 옮길 문단들 가운데가 아니어야 한다. 구역과 단 설정, 머리말, 쪽 번호는 문단이 아니라 자리의 것이라 두고 간다. `leads`면 `to`의 문단이 갖고 있던 설정을 이어받아 그 구역과 단의 첫 문단이 된다. 옮긴 첫 문단을 돌려준다.
     pub fn move_whole(
         &mut self,
         first: &ParagraphPath,
@@ -614,13 +621,29 @@ impl Draft {
         let before = self.steps.len();
         let length = self.count_beside(first);
         let last = first.index() + count - 1;
-        // 자리의 설정은 그 자리에 새로 올 문단이 이어받는다.
         if first.index() == 0 && count == length {
             let blank = Arc::new(self.paragraph(first)?.blank_like());
             self.insert_whole(&first.with_index(length), vec![blank]);
         }
-        if last + 1 < self.count_beside(first) {
-            self.hand_over(first, &first.with_index(last + 1));
+        // 자리의 설정은 그 자리에 새로 올 문단이 이어받는다.
+        let number = self.note_number(first);
+        let paths: Vec<_> = (first.index()..=last).map(|index| first.with_index(index)).collect();
+        let mut kept = vec![];
+        for path in &paths {
+            let own = self.paragraph(path)?;
+            let stays: Vec<_> = own
+                .controls()
+                .filter(|(at, own)| belongs_to_place(own) || number == Some(*at) && path == first)
+                .map(|(at, own)| (at, own.clone()))
+                .collect();
+            for (at, _) in stays.iter().rev() {
+                self.replace(path, *at..at + 1, "", None);
+            }
+            kept.extend(stays.into_iter().map(|(_, own)| own));
+        }
+        self.settle(&paths, kept);
+        for path in &paths {
+            self.format(path, |own| (own.breaks.section, own.breaks.columns) = (false, false));
         }
         // 들어낸 뒤에 `to`가 있는 곳. 설정을 옮기면서 그 안의 표가 밀렸을 수도 있다.
         let mut steps = self.steps[before..].to_vec();
@@ -644,47 +667,95 @@ impl Draft {
         let below = to.with_index(index + count);
         // 구역의 첫 문단이 된 것은 늘 그 구역의 설정을 갖는다.
         if (leads || index == 0) && below.index() < self.count_beside(&to) {
-            self.hand_over(&below, &to);
+            self.take_lead(&below, &to);
         }
         Some(to)
     }
 
-    /// 문단 앞에 놓인 구역과 단 설정을 다른 문단의 앞으로 옮긴다.
-    fn hand_over(&mut self, from: &ParagraphPath, to: &ParagraphPath) {
-        let Some(own) = self.paragraph(from) else { return };
-        let count = own.text_start();
-        let kept: Vec<Inline> = own.inlines()[..count].to_vec();
-        self.hand_over_breaks(from, to);
-        for (at, own) in kept.into_iter().enumerate() {
-            self.insert_inline(to, at, own);
-        }
-        if count > 0 {
-            self.replace(from, 0..count, "", None);
-        }
+    /// 각주와 미주의 첫 문단이면, 그 번호가 놓인 자리. 번호는 글이 아니라 각주의 것이라 첫 문단이 바뀌어도 남아야 한다.
+    fn note_number(&self, path: &ParagraphPath) -> Option<usize> {
+        let (owner, _) = path.owner().filter(|_| path.index() == 0)?;
+        self.control(&owner).filter(|own| own.kind == ControlKind::Note)?;
+        let is_number = |own: &Control| matches!(own.setting, Some(Setting::AutoNumber(_)));
+        self.paragraph(path)?
+            .controls()
+            .find(|(_, own)| is_number(own))
+            .map(|(at, _)| at)
     }
 
-    /// 구역이나 단이 여기서 바뀐다는 표시를 다른 문단으로 옮긴다. 구역을 시작하는 문단이면 쪽과 단의 나눔도 구역의 것이다.
-    fn hand_over_breaks(&mut self, from: &ParagraphPath, to: &ParagraphPath) {
-        let Some(own) = self.paragraph(from).map(|own| own.breaks) else {
+    /// 떠나는 문단들(`paths`)이 두고 가는 것을 다음 문단의 앞에, 다음이 없으면 앞 문단의 뒤에 놓는다. 다음이 없으면 단 설정은 버린다. 그 단에 놓일 글이 없고, 앞 문단의 뒤에 붙이면 앞 문단의 단이 된다.
+    fn settle(&mut self, paths: &[ParagraphPath], kept: Vec<Arc<Control>>) {
+        let (Some(first), Some(last)) = (paths.first(), paths.last()) else {
             return;
         };
-        if !own.section && !own.columns {
+        let next = last.with_index(last.index() + 1);
+        let is_columns = |own: &Control| own.kind == ControlKind::Columns;
+        let Some(below) = self.paragraph(&next).cloned() else {
+            let Some(above) = first.index().checked_sub(1).map(|index| first.with_index(index)) else {
+                return;
+            };
+            for own in kept.into_iter().filter(|own| !is_columns(own)) {
+                let end = self.paragraph(&above).map_or(0, |own| own.len());
+                self.insert_inline(&above, end, Inline::Control(own));
+            }
             return;
+        };
+        // 단 설정은 마지막 것이 이긴다. 다음 문단이 제 것을 갖고 있으면 떠나는 것의 단은 거기서 끝난다.
+        let has_columns = below.controls().any(|(_, own)| is_columns(own));
+        let columns = kept.iter().rposition(|own| is_columns(own)).filter(|_| !has_columns);
+        let is_lead = |own: &Control| {
+            matches!(own.kind, ControlKind::SectionStart | ControlKind::Columns)
+                || matches!(own.setting, Some(Setting::AutoNumber(_)))
+        };
+        let kept = kept.into_iter().enumerate();
+        let kept = kept
+            .filter(|(at, own)| !is_columns(own) || Some(*at) == columns)
+            .map(|(_, own)| own);
+        let (leads, others): (Vec<_>, Vec<_>) = kept.partition(|own| is_lead(own));
+        for (at, own) in leads.into_iter().enumerate() {
+            self.insert_inline(&next, at, Inline::Control(own));
         }
-        self.format(to, |to| {
-            if own.section {
-                to.breaks = own;
-            } else {
-                to.breaks.columns = true;
+        let start = self.paragraph(&next).map_or(0, |own| own.text_start());
+        for (at, own) in (start..).zip(others) {
+            self.insert_inline(&next, at, Inline::Control(own));
+        }
+        let breaks = paths.iter().filter_map(|own| Some(self.paragraph(own)?.breaks));
+        let breaks: Vec<Breaks> = breaks.collect();
+        self.format(&next, |next| {
+            if let Some(own) = breaks.iter().find(|own| own.section) {
+                next.breaks = *own;
             }
+            next.breaks.columns |= columns.is_some();
         });
-        self.format(from, |from| {
-            if own.section {
-                from.breaks = Breaks::default();
-            } else {
-                from.breaks.columns = false;
-            }
-        });
+    }
+
+    /// 구역과 단의 첫 문단이 바뀌었다. 그 설정을 새 첫 문단이 갖는다.
+    fn take_lead(&mut self, from: &ParagraphPath, to: &ParagraphPath) {
+        let Some(own) = self.paragraph(from) else { return };
+        let is_setting = |own: &Control| matches!(own.kind, ControlKind::SectionStart | ControlKind::Columns);
+        let start = own.text_start();
+        let stays: Vec<_> = own
+            .controls()
+            .filter(|(at, own)| *at < start && is_setting(own))
+            .map(|(at, own)| (at, own.clone()))
+            .collect();
+        let breaks = own.breaks;
+        for (at, _) in stays.iter().rev() {
+            self.replace(from, *at..at + 1, "", None);
+        }
+        for (at, (_, own)) in stays.into_iter().enumerate() {
+            self.insert_inline(to, at, Inline::Control(own));
+        }
+        if breaks.section || breaks.columns {
+            self.format(to, |to| match breaks.section {
+                true => to.breaks = breaks,
+                false => to.breaks.columns = true,
+            });
+            self.format(from, |from| match breaks.section {
+                true => from.breaks = Breaks::default(),
+                false => from.breaks.columns = false,
+            });
+        }
     }
 
     /// 문단을 통째로 없앤다. 목록에 다른 문단이 남아 있어야 한다.
@@ -807,6 +878,16 @@ impl Draft {
 /// 몇 겹 안의 문단인가. 본문이면 0이다.
 fn depth(path: &ParagraphPath) -> usize {
     std::iter::successors(path.owner(), |(owner, _)| owner.path.owner()).count()
+}
+
+/// 문단이 아니라 그 자리의 것인가: 구역과 단의 설정, 머리말, 쪽 번호. 문단을 옮겨도 거기 남는다.
+fn belongs_to_place(control: &Control) -> bool {
+    let setting = match &control.setting {
+        Some(Setting::NewNumber(own)) => own.kind == NumberKind::Page,
+        Some(Setting::HeaderFooter(_) | Setting::PageNumber(_) | Setting::PageParity(_) | Setting::Hidden(_)) => true,
+        _ => false,
+    };
+    setting || matches!(control.kind, ControlKind::SectionStart | ControlKind::Columns)
 }
 
 /// 글자처럼 쓰는 컨트롤인가. 겹친 글자와 덧말은 표나 그림과 달리 글의 일부라, 글을 지우면 함께 지워진다.

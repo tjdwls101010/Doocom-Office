@@ -12,7 +12,7 @@ use crate::{
 use doocom_model::{
     number::{AutoNumber, NumberKind},
     paragraph::{Control, ControlKind, Inline, List, ListRole, Setting},
-    position::Position,
+    position::{ParagraphPath, Position},
     step::Side,
 };
 use schemars::JsonSchema;
@@ -44,7 +44,7 @@ impl Command for Insert {
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
         let at = context.resolve(&self.at, Side::After, |length| length)?;
         let at = context.draft.open(at);
-        if inside_note(context, &at) {
+        if inside_note(context, &at.path) {
             return Err(CommandError::BadAddress {
                 address: self.at.to_string(),
                 reason: "각주, 미주, 머리말, 꼬리말 안에는 주석을 달 수 없다. 본문이나 표의 칸에서만 된다".into(),
@@ -87,8 +87,8 @@ impl Command for Insert {
 }
 
 /// 주석이나 머리말 안, 또는 그 안에 든 표 안인가
-fn inside_note(context: &Context<'_>, at: &Position) -> bool {
-    let owners = std::iter::successors(at.path.owner(), |(owner, _)| owner.path.owner());
+pub fn inside_note(context: &Context<'_>, path: &ParagraphPath) -> bool {
+    let owners = std::iter::successors(path.owner(), |(owner, _)| owner.path.owner());
     let mut roles = owners.filter_map(|(owner, list)| Some(context.draft.control(&owner)?.lists.get(list)?.role));
     roles.any(|role| matches!(role, ListRole::Note | ListRole::HeaderFooter | ListRole::MasterPage))
 }

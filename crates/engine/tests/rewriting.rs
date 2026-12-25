@@ -233,6 +233,30 @@ fn 링크로_감싼_말을_바꾸면_링크_안에_남는다() {
     assert_eq!(texts(&session)[1], "자세한 것은 홈페이지 참고");
 }
 
+/// 링크의 밖에 있던 낱말을 바꾼 글은 링크가 되지 않고, 감싸던 글이 없어진 링크는 남지 않으며 그렇게 말한다.
+#[test]
+fn 링크의_안팎을_함께_바꿔도_경계가_남는다() {
+    for (new, linked, says) in [
+        ("자세한 것은 전화로 문의", Some("전화로"), false),
+        ("이런 내용은 홈페이지 참고", Some("홈페이지"), false),
+        ("자세한 것은 참고", None, true),
+        ("다른 글", None, true),
+    ] {
+        let mut session = with("자세한 것은 누리집 참고");
+        let link = json!({ "from": "s1/p2@7", "to": "s1/p2@10", "kind": "web", "target": "https://example.com" });
+        session.run("field.hyperlink", link).unwrap();
+        let outcome = rewrite(&mut session, "s1/p2", new);
+        let own = at(&session, "s1/p2");
+        let places: Vec<usize> = own.controls().map(|(at, _)| at).collect();
+        let inside = places
+            .first()
+            .map(|first| String::from_utf16_lossy(&own.units()[first + 1..places[1]]));
+        assert_eq!((texts(&session)[1].as_str(), inside.as_deref()), (new, linked));
+        let told = outcome.said.iter().any(|own| own.contains("링크"));
+        assert_eq!(told, says, "{new}: {:?}", outcome.said);
+    }
+}
+
 /// 모든 문단에 아무 글이나 새로 써도, 글은 적은 그대로고 문서의 틀과 옆 문단은 그대로다.
 #[test]
 fn 아무_글로_바꿔도_적은_글이_된다() {
