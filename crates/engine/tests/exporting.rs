@@ -134,3 +134,47 @@ fn 칸보다_훨씬_큰_표를_적힌_대로_내보내지_않는다() {
         assert_eq!(own.left_out, ["너무 큰 표의 뒷줄 1개"]);
     }
 }
+
+/// 기대값은 CommonMark 0.31의 강조 규칙으로 읽었을 때 글자마다의 굵기와 기울임이 문서와 같은 글이다.
+#[test]
+fn 이웃한_강조는_겹치는_표시만_잇는다() {
+    // 두 글자마다 켤 것과 기대하는 글
+    for (looks, expected) in [
+        (["bi", "bi"], "***가나다라***"),
+        (["b", "b"], "**가나다라**"),
+        (["i", "i"], "*가나다라*"),
+        (["bi", "b"], "***가나*다라**"),
+        (["b", "bi"], "**가나*다라***"),
+        (["bi", "i"], "***가나**다라*"),
+        (["i", "bi"], "*가나**다라***"),
+        (["s", "s"], "~~가나다라~~"),
+        (["bs", "bs"], "**~~가나다라~~**"),
+        (["b", ""], "**가나**다라"),
+    ] {
+        let mut session = Session::new(FileFormat::Hwpx, fonts());
+        run(
+            &mut session,
+            "text.insert",
+            json!({ "at": "s1/p1", "text": "\n가나다라" }),
+        );
+        for (look, from) in looks.iter().zip([0, 2]) {
+            let mut set = json!({ "color": if from == 0 { "#FF0000" } else { "#0000FF" } });
+            for (mark, key, on) in [
+                ('b', "bold", json!(true)),
+                ('i', "italic", json!(true)),
+                ('s', "strike", json!({ "kind": "solid" })),
+            ] {
+                if look.contains(mark) {
+                    set[key] = on;
+                }
+            }
+            let (from, to) = (format!("s1/p2@{from}"), format!("s1/p2@{}", from + 2));
+            run(
+                &mut session,
+                "char.format",
+                json!({ "from": from, "to": to, "set": set }),
+            );
+        }
+        assert_eq!(session.to_markdown().text.trim(), expected, "{looks:?}");
+    }
+}
