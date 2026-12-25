@@ -527,6 +527,8 @@ struct ChromeTests {
         #expect(bench.page.readSelection(from: board) && bench.session.paragraphs.contains { $0.text.contains("너희 기관") })
         #expect(bench.session.undo())
         try bench.pick(.caret("s1/p3@0"))
+        // AppKit은 이 이름으로만 부른다.
+        for name in ["writeSelectionToPasteboard:types:", "readSelectionFromPasteboard:"] { #expect(bench.page.responds(to: NSSelectorFromString(name)), "\(name)") }
         #expect(!(bench.page.validRequestor(forSendType: .string, returnType: nil) is PageView))
     }
 

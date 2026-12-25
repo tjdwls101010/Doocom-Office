@@ -416,6 +416,8 @@ struct HandsTests {
 
     /// 사이드바의 찾기와, 거기서 치고 누르는 손
     private func replacing(_ bench: Bench) throws -> (pane: FindPane, type: (TextBox, String) -> Void, press: (String) throws -> Void, says: () -> [String]) {
+        // 찾을 말은 창끼리 나눈다. 나란히 도는 다른 시험에서 찾던 말이 넘어오지 않게 한다.
+        FindPane.shared = NSPasteboard.withUniqueName()
         bench.window.perform("edit.replace")
         let pane = bench.window.workspace.sidebar.find
         let type = { (box: TextBox, text: String) in
@@ -578,6 +580,7 @@ struct HandsTests {
 
     @Test("찾을 말을 다른 앱과 나누고, ⌘E는 화면을 두고 고른 글을 찾을 말로 삼는다. 표에서 찾은 곳은 줄과 칸의 이름을 보인다")
     func sharedFindText() throws {
+        FindPane.shared = NSPasteboard.withUniqueName()
         let bench = try open(.text("s1/p1", 0, 5))
         let pane = bench.window.workspace.sidebar.find
         let picked = (bench.session.paragraphText as NSString).substring(with: bench.session.paragraphSelection)
@@ -597,6 +600,16 @@ struct HandsTests {
         bench.window.perform("edit.find.next")
         #expect(pane.query.text == "완료" && FindPane.shared.string(forType: .string) == "완료")
         #expect(pane.matches.first?.cell?.short == "설계 · 1분기")
+        // 정규식을 켜 두었어도 다른 앱에서 온 말은 글 그대로다. 새로 연 창도 앞서 찾던 말을 이어받는다.
+        try #require(pane.descendants(CheckBox.self).first { $0.title == "정규식" }).press()
+        #expect(pane.query.usesPattern)
+        FindPane.shared.clearContents()
+        FindPane.shared.setString("(주)한빛", forType: .string)
+        bench.window.perform("edit.find.next")
+        #expect(pane.query.text == "(주)한빛" && !pane.query.usesPattern)
+        let second = try open(.caret("s1/p1@0"))
+        second.window.perform("edit.find.next")
+        #expect(second.window.workspace.sidebar.find.query.text == "(주)한빛")
     }
 
     @Test("흔한 글자는 앞의 500곳만 늘어놓되, 모두 몇 곳이고 몇 번째인지는 센다")

@@ -5,7 +5,7 @@ import AppKit
 /// 표준 공유 메뉴를 쓰지 않는다. 자동 저장을 끈 문서에서는 고친 문서마다 저장 창을 띄우고, 그 창에서 이름을 바꾸면 옛 파일이 간다. 먼저 저장을 끝내고 그 파일을 넘긴다.
 extension DocumentWindowController {
     /// 시험은 창을 띄우지 않고 이것을 바꾼다.
-    static var present: (URL, NSView) -> Void = { NSSharingServicePicker(items: [$0]).show(relativeTo: $1.bounds, of: $1, preferredEdge: .minY) }
+    static var present: (URL, NSView, CGRect) -> Void = { NSSharingServicePicker(items: [$0]).show(relativeTo: $2, of: $1, preferredEdge: $1.isFlipped ? .maxY : .minY) }
 
     func share() {
         guard let document = document as? HancomDocument else { return }
@@ -19,6 +19,7 @@ extension DocumentWindowController {
 
     private func handOver() {
         guard let file = (document as? NSDocument)?.fileURL else { return }
-        Self.present(file, shareAnchor)
+        let anchor = shareAnchor
+        Self.present(file, anchor.view, anchor.rect)
     }
 }

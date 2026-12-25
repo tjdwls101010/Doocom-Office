@@ -127,7 +127,7 @@ private final class TemplateTile: NSButton {
 }
 
 @MainActor
-private final class RecentList: NSView, NSTableViewDataSource, NSTableViewDelegate {
+private final class RecentList: NSView, NSTableViewDataSource, NSTableViewDelegate, NSMenuItemValidation {
     private let recents: [StartView.Recent]
     private let open: (URL) -> Void
     fileprivate let table = RecentTable()
@@ -171,6 +171,9 @@ private final class RecentList: NSView, NSTableViewDataSource, NSTableViewDelega
     // 오른쪽 단추로 누른 줄은 고른 줄과 다를 수 있다.
     @objc private func openClicked() { if recents.indices.contains(table.clickedRow) { open(recents[table.clickedRow].url) } }
     @objc private func reveal() { if recents.indices.contains(table.clickedRow) { StartView.reveal(recents[table.clickedRow].url) } }
+
+    /// 줄이 없는 빈 곳을 눌렀으면 할 일이 없다.
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { recents.indices.contains(table.clickedRow) }
 
     private func handle(_ event: NSEvent) -> Bool {
         if event.keyCode == 0x24 || event.keyCode == 0x4C {

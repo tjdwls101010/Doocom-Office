@@ -23,7 +23,8 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     init(host: CommandHost, layout: ChromeLayout) {
         (self.host, self.layout) = (host, layout)
         controls = ControlSet(host: host)
-        toolbar = NSToolbar(identifier: "document.\(layout.rawValue)")
+        // 이름이 같은 도구 막대끼리는 시스템이 항목을 함께 바꾼다. 한 창을 좁혀 단추를 빼면 넓은 창에서도 사라진다.
+        toolbar = NSToolbar(identifier: "document.\(layout.rawValue).\(UUID().uuidString)")
         super.init()
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly

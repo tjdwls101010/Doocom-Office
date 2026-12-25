@@ -66,7 +66,7 @@ struct FileMenuTests {
         let present = DocumentWindowController.present
         defer { DocumentWindowController.present = present }
         var given: [(file: URL, text: String)] = []
-        DocumentWindowController.present = { url, _ in given.append((url, (try? self.text(url)) ?? "")) }
+        DocumentWindowController.present = { url, _, _ in given.append((url, (try? self.text(url)) ?? "")) }
         let (document, own, url) = try open()
         defer { document.close() }
         own.perform("file.share")
@@ -112,6 +112,46 @@ struct FileMenuTests {
         document.updateChangeCount(.changeCleared)
         let now = try window(document)
         #expect(now !== own && !now.session.paragraphs.contains { $0.text.contains("버릴 글") } && now.session.state?.modified == false)
+    }
+
+    @Test("모양 창이 떠 있으면 복귀하지 않고, 복귀하면 옛 창의 대화상자도 닫힌다. 복귀한 창에서도 하던 내보내기를 안다")
+    func revertingWithPanels() throws {
+        let (document, own, url) = try open()
+        defer { document.close() }
+        type("고친 글", own)
+        own.present(.charShape)
+        document.revertToSaved(nil)
+        #expect(own.trying != nil && document.windowControllers.first === own)
+        let job = ExportJob()
+        own.exporting = job
+        let panel = own.dialog
+        try document.revert(toContentsOf: url, ofType: DocumentController.type)
+        let now = try window(document)
+        #expect(own.dialog == nil && panel?.view.window?.isVisible != true && now !== own && now.exporting === job)
+        document.exporting = nil
+    }
+
+    @Test("내보내는 중에 창을 닫아도, 실패하면 창으로 알린다")
+    func exportFailsAfterClosing() throws {
+        let (document, own, url) = try open()
+        let warn = HancomDocument.warn
+        defer { HancomDocument.warn = warn }
+        var warned: [String] = []
+        HancomDocument.warn = { title, _ in warned.append(title) }
+        own.export("pdf", to: url.deletingLastPathComponent().appending(path: "없는 폴더/보고서.pdf"))
+        document.close()
+        wait { ExportJob.running == 0 && !warned.isEmpty }
+        #expect(warned == ["“보고서.pdf”로 내보내지 못했습니다"])
+    }
+
+    @Test("한 창을 좁혀 공유 단추를 빼도 다른 창에는 남는다")
+    func toolbarsAreApart() throws {
+        let (one, two) = (try Bench.report(), try Bench.report())
+        for own in [one, two] { own.resize(CGSize(width: 1240, height: 700)) }
+        let has = { (bench: Bench) in bench.window.window?.toolbar?.items.contains { $0.itemIdentifier.rawValue == "file.share" } == true }
+        #expect(has(one) && has(two))
+        one.resize(CGSize(width: 700, height: 700))
+        #expect(!has(one) && has(two))
     }
 
     /// 시스템이 창의 상태를 적고 되읽는 길을 그대로 지난다.

@@ -84,6 +84,13 @@ struct DroppingTests {
         #expect(session.undo() && session.paragraphs == before && count() == pictures)
     }
 
+    @Test("끄는 동안에는 그림의 내용을 읽지 않고 갈래만 본다")
+    func looksOnly() throws {
+        #expect(PageView.looksDroppable(board { $0.writeObjects([URL(fileURLWithPath: "/없는 폴더/사진.heic")] as [NSURL]) }), "파일이 없어도 갈래로 안다")
+        #expect(!PageView.looksDroppable(board { $0.writeObjects([URL(fileURLWithPath: "/없는 폴더/표.xlsx")] as [NSURL]) }))
+        #expect(PageView.looksDroppable(board { $0.setData(Data([1]), forType: .tiff) }) && !PageView.looksDroppable(board { $0.setData(Data([1]), forType: .pdf) }))
+    }
+
     @Test("고른 글을 끌면 옮겨지고, ⌥면 복사되며, 제자리에 놓으면 아무 일도 없다")
     func movingText() throws {
         let before = session.paragraphs

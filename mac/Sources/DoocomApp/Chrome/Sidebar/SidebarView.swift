@@ -97,7 +97,9 @@ final class SidebarView: Surface {
     /// 보이는 장에서 바로 쓸 것에 초점을 둔다.
     func takeFocus() {
         FocusOrder.link(self)
-        window?.makeFirstResponder(pane == .find ? find.box.input : (pane == .pages ? pages : outline).table)
+        let own = pane == .find ? find.box.input : (pane == .pages ? pages : outline).table
+        // 개요가 없는 문서에서는 목록 대신 안내하는 글이 보인다.
+        window?.makeFirstResponder(own.isHiddenOrHasHiddenAncestor ? strip : own)
     }
 
     override func cancelOperation(_ sender: Any?) { source?.returnToDocument() }

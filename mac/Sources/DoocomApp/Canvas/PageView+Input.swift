@@ -399,19 +399,6 @@ extension PageView: @preconcurrency NSTextInputClient {
         return canSend && canTake && (sendType ?? returnType) != nil ? self : super.validRequestor(forSendType: sendType, returnType: returnType)
     }
 
-    @objc func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
-        finishComposing()
-        guard let content = session.clipboard else { return false }
-        ClipboardBridge.write(content, to: board)
-        return true
-    }
-
-    @objc func readSelection(from board: NSPasteboard) -> Bool {
-        guard let call = ClipboardBridge.call(KeptBoard(board), look: .match) else { return false }
-        delegate?.pageView(self, run: call)
-        return true
-    }
-
     @objc func pasteAsPlainText(_ sender: Any?) { paste(.text) }
 
     func paste(_ look: ClipboardBridge.Look) {
@@ -430,5 +417,21 @@ extension PageView: @preconcurrency NSTextInputClient {
         finishComposing()
         session.selectAll()
         refresh(scrollToCaret: false)
+    }
+}
+
+/// 서비스는 이 규약의 이름으로만 부른다. 이름이 다르면 메뉴는 켜지는데 아무 일도 하지 않는다.
+extension PageView: @preconcurrency NSServicesMenuRequestor {
+    public func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        finishComposing()
+        guard let content = session.clipboard else { return false }
+        ClipboardBridge.write(content, to: board)
+        return true
+    }
+
+    public func readSelection(from board: NSPasteboard) -> Bool {
+        guard let call = ClipboardBridge.call(KeptBoard(board), look: .match) else { return false }
+        delegate?.pageView(self, run: call)
+        return true
     }
 }

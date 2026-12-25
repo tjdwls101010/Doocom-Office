@@ -154,11 +154,11 @@ final class StatusBarView: Surface, ShowsAccent {
     func say(_ text: String?, isUrgent: Bool = false, act: Act? = nil, stays: Bool = false, isQuiet: Bool = false, fraction: Double? = nil) {
         self.fraction = fraction
         if self.act?.title != act?.title || !stays { show(act) }
-        guard message?.text != text else { return }
+        let isNew = message?.text != text
         message = text.map { ($0, isUrgent) }
         explainCut()
         arrange()
-        if !isQuiet { Announcer.say(text, from: self) }
+        if isNew, !isQuiet { Announcer.say(text, from: self) }
         tellValue()
         needsDisplay = true
     }

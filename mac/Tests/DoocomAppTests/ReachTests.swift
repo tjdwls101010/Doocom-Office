@@ -59,6 +59,33 @@ struct ReachTests {
         }
     }
 
+    @Test("모든 목록에서 ⎋는 본문으로 돌아가고, 개요가 없는 문서에서도 초점이 보이는 것에 간다")
+    func escapeFromLists() throws {
+        let bench = try open()
+        let window = try #require(bench.window.window)
+        bench.window.perform("edit.find")
+        bench.window.workspace.sidebar.find.use("문서")
+        let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 0x35))
+        for pane in [SidebarView.Pane.find, .outline, .pages] {
+            bench.window.workspace.sidebar.select(pane)
+            let list = try #require(bench.window.workspace.sidebar.descendants(SidebarList.self).first { !$0.isHiddenOrHasHiddenAncestor })
+            window.makeFirstResponder(list.table)
+            list.keyDown(with: escape)
+            #expect(window.firstResponder === bench.page, "\(pane)")
+        }
+        let plain = Bench(try EngineSession(newDocument: "hwpx"), view: ViewOptions(sidebar: true))
+        plain.resize(CGSize(width: 1240, height: 760))
+        plain.window.workspace.sidebar.select(.outline)
+        plain.window.perform("view.focus.next")
+        let own = try #require(plain.window.window?.firstResponder as? NSView)
+        #expect(own.isDescendant(of: plain.window.workspace.sidebar) && !own.isHiddenOrHasHiddenAncestor)
+        // 속성 패널의 장을 바꾼 바로 뒤에도 Tab이 새 칸들을 돈다.
+        let inspector = bench.window.workspace.inspector
+        inspector.select(1)
+        let stops = FocusOrder.stops(in: inspector)
+        #expect(stops.first?.nextKeyView === stops[1] && stops.last?.nextKeyView === stops.first)
+    }
+
     @Test("숫자 칸의 화살표를 누르고 있으면 이어서 바뀌고, 놓을 때 한 번만 보낸다. 누르는 곳은 그림보다 넓다")
     func holdingArrows() throws {
         var sent: [Double] = []
@@ -75,6 +102,21 @@ struct ReachTests {
         #expect(sent == [11] && field.input.stringValue != "11 pt" && field.input.stringValue != "10 pt", "누르는 동안 수가 보인다: \(field.input.stringValue)")
         field.mouseUp(with: try mouse(.leftMouseUp, x: 88, y: 20))
         #expect(sent.count == 2 && sent[1] < 10 && field.input.stringValue == Measure.text(sent[1], .point))
+        // 끝에 닿으면 더 세지 않고, 섞인 값에서는 얼마나 바꿀지 보인다. 칸이 사라지면 그만둔다.
+        field.show(99)
+        field.mouseDown(with: try mouse(.leftMouseDown, x: 88, y: 4))
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+        field.mouseUp(with: try mouse(.leftMouseUp, x: 88, y: 4))
+        #expect(sent.last == 100)
+        var asked: [Double] = []
+        field.adjust = { asked.append($0); return true }
+        field.show(nil)
+        field.mouseDown(with: try mouse(.leftMouseDown, x: 88, y: 4))
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.55))
+        #expect(field.input.stringValue.hasPrefix("+"))
+        field.viewDidMoveToWindow()
+        field.mouseUp(with: try mouse(.leftMouseUp, x: 88, y: 4))
+        #expect(asked.isEmpty)
         // 글이 화살표 아래로 들어가지 않는다.
         #expect(field.input.frame.maxX <= 92 - 17)
     }

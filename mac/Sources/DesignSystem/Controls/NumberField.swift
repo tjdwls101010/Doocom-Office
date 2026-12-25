@@ -108,9 +108,13 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     @objc private func grow() {
         guard var own = held else { return }
         let isFirst = own.steps == 0
-        own.steps += own.step
+        // 끝에 닿으면 더 세지 않는다. 섞인 값은 끝을 모르므로 한 번에 갈 만큼만 간다.
+        let from = own.from ?? value
+        let next = own.steps + own.step
+        let isPast = from.map { !range.contains($0 + own.steps * step) } ?? (abs(next) > 100)
+        if isFirst || !isPast { own.steps = next }
         held = own
-        if let from = own.from ?? value { write(Measure.text(min(max(from + own.steps * step, range.lowerBound), range.upperBound), unit)) }
+        if let from { write(Measure.text(min(max(from + own.steps * step, range.lowerBound), range.upperBound), unit)) } else { write((own.steps > 0 ? "+" : "") + Measure.text(own.steps * step, unit)) }
         perform(#selector(grow), with: nil, afterDelay: isFirst ? 0.4 : 0.07, inModes: [.common])
     }
 
@@ -119,6 +123,14 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         guard let own = held else { return }
         held = nil
         move(own.steps, from: own.from)
+    }
+
+    /// 누르고 있는 동안 칸이 사라지면 놓았다는 사건이 오지 않는다.
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window == nil else { return }
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(grow), object: nil)
+        held = nil
     }
 
     /// 화살표를 누를 수 있는 폭. 그림보다 넓게 잡는다.
