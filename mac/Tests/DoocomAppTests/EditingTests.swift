@@ -44,6 +44,71 @@ struct EditingTests {
 
     // MARK: 표
 
+    // MARK: 고른 개체와 칸에 글쇠를 칠 때
+
+    @Test("고른 그림에 글과 스페이스와 Return을 쳐도 그림이 남고 까닭을 말한다")
+    func typingOverPicture() throws {
+        let bench = try Bench.report(.object(Report.picture))
+        let before = try bench.snapshot()
+        for type in [{ $0.insertText("가", replacementRange: NSRange(location: NSNotFound, length: 0)) }, { $0.insertText(" ", replacementRange: NSRange(location: NSNotFound, length: 0)) }, { $0.doCommand(by: #selector(NSResponder.insertNewline(_:))) }, { $0.setMarkedText("ㄱ", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0)) }] as [(PageView) -> Void] {
+            bench.window.say(nil)
+            type(bench.page)
+            bench.page.finishComposing()
+            #expect(bench.window.workspace.status.message?.text == "개체를 고른 동안에는 글을 넣을 수 없습니다. ⎋를 누르면 글로 돌아갑니다")
+            #expect(bench.session.context?.isObjectPicked == true)
+        }
+        #expect(Bench.changes(before, try bench.snapshot()).isEmpty)
+        #expect(!bench.page.hasMarkedText())
+    }
+
+    @Test("고른 개체에서는 어느 지우기 글쇠든 그 개체만 지운다", arguments: ["deleteBackward:", "deleteForward:", "deleteWordBackward:", "deleteWordForward:", "deleteToBeginningOfLine:", "deleteToEndOfLine:", "deleteToEndOfParagraph:", "⌃Y"])
+    func deletingPicked(key: String) throws {
+        let bench = try Bench.report()
+        // 그림의 앞뒤에 글을 두어, 줄이나 낱말을 지우는 글쇠가 옆의 글을 건드리는지 본다.
+        try bench.session.run([EngineOperation("text.insert", ["at": "s1/p10@0", "text": "앞의 글 "]), EngineOperation("text.insert", ["at": "s1/p10", "text": " 뒤의 글"])])
+        bench.page.refresh(contentChanged: true)
+        try bench.pick(.object(Report.picture))
+        let texts = { bench.session.paragraphs.filter { $0.at == "s1/p10" }.map { $0.text.replacing("\u{FFFC}", with: "") } }
+        #expect(texts() == ["앞의 글  뒤의 글"])
+        if key == "⌃Y" { bench.page.deleteLine(whole: true) } else { bench.page.doCommand(by: Selector(key)) }
+        #expect(texts() == ["앞의 글  뒤의 글"])
+        #expect(!(0..<bench.session.pageCount).contains { bench.session.geometry(ofPage: $0)?.objects.contains { $0.kind == "picture" } == true }, "그림이 남았다")
+        #expect(bench.session.undo() && bench.session.context != nil)
+    }
+
+    @Test("고른 글상자에서 Return은 안의 글로 들어간다")
+    func returnEntersBox() throws {
+        try session.run([EngineOperation("shape.insert", ["at": "s1/p13", "kind": "text_box", "width": "40mm", "height": "15mm"])])
+        view.refresh(contentChanged: true)
+        let box = "s1/p13/o1"
+        try session.run([EngineOperation("text.insert", ["at": .string("\(box)/p1"), "text": "상자의 글"])])
+        view.refresh(contentChanged: true)
+        let (page, rect) = try object(box)
+        #expect(session.selectObject(onPage: page, at: CGPoint(x: rect.minX + 1, y: rect.midY)))
+        let before = session.paragraphs.map(\.text)
+        view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(session.context?.selected.kind == .caret && session.place?.to == "\(box)/p1@5", "\(String(describing: session.place))")
+        #expect(session.paragraphs.map(\.text) == before)
+    }
+
+    @Test("칸 하나를 고르고 120을 치면 120이 된다. Return은 그 칸의 글로 들어가고, 여러 칸이면 받지 않는다")
+    func typingOverCell() throws {
+        let bench = try Bench.report(.cells("r2c2"))
+        let cell = { bench.session.paragraphs.first { $0.at == "\(Report.table)/r2c2/p1" }?.text }
+        #expect(cell() == "완료")
+        for digit in ["1", "2", "0"] { bench.page.insertText(digit, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        #expect(cell() == "120")
+        bench.page.undo(nil)
+        #expect(cell() == "완료")
+        try bench.pick(.cells("r2c2"))
+        bench.page.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(bench.session.context?.selected.kind == .caret && bench.session.place?.to == "\(Report.table)/r2c2/p1@2" && cell() == "완료", "\(String(describing: bench.session.context?.selected)) \(String(describing: bench.session.place))")
+        try bench.pick(.cells("r2c1:r2c2"))
+        bench.page.insertText("1", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(cell() == "완료" && bench.window.workspace.status.message?.text.hasPrefix("칸을 여럿 고른 동안에는 글을 넣을 수 없습니다") == true)
+        #expect(bench.session.context?.selected.kind == .cells)
+    }
+
     @Test("칸을 넘어 끌면 셀 블록이 되고, 한 칸 안에서 끌면 글을 고른다")
     func dragCells() throws {
         let own = try table()

@@ -332,10 +332,30 @@ impl Session {
 
     // ---- 글자 입력 ----
 
+    /// 고른 개체나 칸에 이 글을 쳐 넣어도 되는가. 개체는 글로 바뀌면 사라지고, 여러 칸은 어디에 넣을지 알 수 없다. 칸 하나는 스프레드시트처럼 그 내용을 바꾼다. 줄바꿈과 탭은 내용을 바꾸려는 것이 아니다.
+    ///
+    /// 글을 받는 길은 모두 시작할 때 이것을 묻는다. 조합을 받은 뒤에 거절하면 화면에 보이던 글자가 사라진다.
+    fn accepts_typing(&self, text: &str) -> Result<(), CommandError> {
+        refuse_distributed(&self.document)?;
+        let blank = || text.chars().all(|own| matches!(own, '\n' | '\r' | '\t' | '\u{2028}'));
+        let reason = match &self.picked {
+            Some(Picked::Object(_)) => "개체를 고른 동안에는 글을 넣을 수 없다. ⎋를 누르면 글로 돌아간다",
+            Some(Picked::Cells { first, last, .. }) if first != last => {
+                "칸을 여럿 고른 동안에는 글을 넣을 수 없다. 하나만 고르면 그 내용이 바뀐다"
+            }
+            Some(Picked::Cells { .. }) if blank() => {
+                "칸을 고른 동안에는 줄을 바꾸거나 탭을 넣을 수 없다. ⎋를 누르면 글로 돌아간다"
+            }
+            _ => return Ok(()),
+        };
+        Err(CommandError::Refused(reason.into()))
+    }
+
     /// 확정된 글자를 커서에 넣는다. 선택이 있으면 바꿔 넣는다. `when`은 앱이 켜진 뒤로 흐른 시간이다.
     ///
     /// 이어서 친 글자는 되돌리기 한 번으로 묶이고, 커서 이동·다른 명령·줄바꿈·1초 이상 쉼에서 끊긴다.
     pub fn type_text(&mut self, text: &str, when: Duration) -> Result<(), CommandError> {
+        self.accepts_typing(text)?;
         let started = self.composing.take().map_or(when, |composition| composition.started);
         self.pages = None;
         self.edit_at_caret(text, Some(Typed { started, ended: when }))?;
@@ -349,6 +369,10 @@ impl Session {
     ///
     /// macOS의 두벌식은 조합 중인 글자를 `set_composing`으로 주지 않고, 자모를 넣은 뒤 그 글자를 바꿔 넣기를 되풀이한다. 그래서 이어서 친 것으로 보고 얼마나 쉬었든 앞의 기록에 합친다. 커서를 옮긴 뒤라면 새 기록이다.
     pub fn type_over(&mut self, range: Range<usize>, text: &str, when: Duration) -> Result<(), CommandError> {
+        // 고른 칸을 통째로 바꾸는 것이라 문단 안의 범위는 뜻이 없다.
+        if self.picked.is_some() {
+            return self.type_text(text, when);
+        }
         self.commit_composing();
         let before = (self.anchor.clone(), self.caret.clone());
         let path = self.caret.path.clone();
@@ -374,13 +398,16 @@ impl Session {
         // 확정할 때 빠질 글자를 세면 커서가 없는 자리를 가리킨다.
         let text = &storable(text)[..];
         if !text.is_empty() && self.composing.is_none() {
-            if self.selection().is_some() {
+            self.accepts_typing(text)?;
+            if self.selection().is_some() || self.picked.is_some() {
                 let typed = Typed {
                     started: when,
                     ended: when,
                 };
                 let replaced = self.shape_of_selection();
                 self.edit_at_caret("", Some(typed))?;
+                // 빈 칸이면 지운 것이 없어 고른 채로 남는다.
+                self.picked = None;
                 self.typing = replaced.map(|shape| Typing {
                     styles: self.document.styles.clone(),
                     shape,
@@ -576,6 +603,10 @@ impl Session {
                 })
                 .collect(),
             Selected::Object { object } => vec![("object.delete", json!({ "object": object }))],
+            // 친 글은 고른 칸의 내용을 바꾼다. 붙이기는 칸에 더한다.
+            Selected::Cells { table, cells, .. } if typed.is_some() => {
+                vec![("cell.clear", json!({ "table": table, "cells": cells }))]
+            }
             Selected::Caret { .. } | Selected::Cells { .. } => vec![],
         };
         for (id, params) in removals {
