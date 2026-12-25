@@ -127,7 +127,7 @@ enum ScreenAction: Equatable, Sendable {
     case start, print, exportPDF, exportPNG, exportText(markdown: Bool)
     case extendSelection, copyFormat, pasteFormat, brushFormat, deleteWord(forward: Bool), deleteLine, deleteToLineEnd
     case find, findNext, findPrevious, replace, commandPalette
-    case toggleRibbon, setLayout(ChromeLayout), toggleSidebar, toggleInspector, toggleRuler, toggleSpelling
+    case toggleRibbon, setLayout(ChromeLayout), toggleSidebar, toggleInspector, toggleRuler, toggleMarks, toggleBareLines, toggleSpelling
     case zoomIn, zoomOut, zoomActual, zoomWidth, zoomPage
     case selectBlock, selectRows, selectColumns
     case nextMisspelling, suggestSpelling, showMissingFonts, openLink
@@ -212,7 +212,7 @@ extension Command {
         }
         guard case .screen(let own) = action else { return .waits }
         return switch own {
-        case .start, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .toggleInspector, .toggleRuler, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage, .showMissingFonts: .goes
+        case .start, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .toggleInspector, .toggleRuler, .toggleMarks, .toggleBareLines, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage, .showMissingFonts: .goes
         default: .waits
         }
     }

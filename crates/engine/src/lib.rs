@@ -19,6 +19,7 @@ mod history;
 mod html;
 mod html_read;
 mod inspect;
+mod marks;
 mod names;
 mod new_document;
 mod picked;

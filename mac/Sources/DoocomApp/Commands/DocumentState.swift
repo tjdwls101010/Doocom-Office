@@ -59,6 +59,9 @@ struct ViewOptions: Equatable {
     var ribbonOpen = true
     var sidebar: Bool
     var ruler = true
+    /// 조판 부호와 투명 선. 문서를 살필 때만 켜는 것이라 다음 창에 넘기지 않는다.
+    var marks = false
+    var bareLines = false
     /// 속성 패널을 열어 둔 구성들. 간결 구성에는 리본이 없으니 서식을 바꿀 곳이 처음부터 열려 있다.
     var inspectors: Set<ChromeLayout> = [.compact]
     /// 폭이 모자라 둘 중 하나만 보일 때 남길 판. 마지막에 연 것이다. 없으면 화면 구성이 정한다.

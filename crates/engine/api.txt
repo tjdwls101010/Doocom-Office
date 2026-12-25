@@ -75,6 +75,7 @@ fn Session::located
 fn Session::located_report
 fn Session::look_at
 fn Session::losses_told
+fn Session::marks
 fn Session::matches
 fn Session::missing_fonts
 fn Session::move_caret

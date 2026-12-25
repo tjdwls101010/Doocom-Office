@@ -173,7 +173,7 @@ pub struct Copied {
 }
 
 /// 물음의 이름들
-const QUERIES: [&str; 20] = [
+const QUERIES: [&str; 21] = [
     "summary",
     "text",
     "fields",
@@ -194,6 +194,7 @@ const QUERIES: [&str; 20] = [
     "export",
     "running",
     "missing_fonts",
+    "marks",
 ];
 
 #[derive(Deserialize)]
@@ -301,6 +302,7 @@ impl Session {
             "geometry" => json!(self.geometry(read::<AskPage>(params)?.page)),
             "statistics" => json!(self.statistics()),
             "missing_fonts" => json!(self.missing_fonts()),
+            "marks" => json!(self.marks(read::<AskPage>(params)?.page)),
             "running" => {
                 let own: AskRunning = read(params)?;
                 json!(self.running_on(own.page, own.at.as_ref()))

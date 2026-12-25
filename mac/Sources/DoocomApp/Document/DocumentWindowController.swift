@@ -109,6 +109,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         let layoutChanged = options.layout != self.options.layout
         preferences.view.take(options, from: self.options)
         self.options = options
+        (pageView.marks.showsSigns, pageView.marks.showsLines) = (options.marks, options.bareLines)
+        pageView.needsDisplay = true
         if layoutChanged { installToolbar() }
         refreshNow()
     }

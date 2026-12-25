@@ -64,6 +64,7 @@ public final class PageView: NSView {
     /// 두 번이나 세 번 누른 채 끌고 있으면, 누른 횟수와 처음 고른 낱말이나 문단
     private var dragUnit: (clicks: Int, from: String, to: String)?
     let spelling = SpellingMarks()
+    let marks = MarksOverlay()
     /// 복사하고 붙이는 곳. 시험은 사용자의 클립보드 대신 다른 것을 준다.
     var board: ClipboardBoard = NSPasteboard.general
     /// 마지막에 붙인 것
@@ -107,6 +108,7 @@ public final class PageView: NSView {
             layoutPages()
             handles.forget()
             spelling.forget()
+            marks.forget()
             spokenText = nil
         }
         updateInsertionPoint()
@@ -137,6 +139,7 @@ public final class PageView: NSView {
         layoutPages()
         handles.forget()
         spelling.forget()
+        marks.forget()
         spokenText = nil
         updateInsertionPoint()
         needsDisplay = true
@@ -265,6 +268,7 @@ public final class PageView: NSView {
                 context.fill(CGRect(x: r.minX, y: r.maxY, width: r.width, height: 1.5))
             }
         }
+        marks.draw(in: self, dirtyRect)
         spelling.draw(in: self, dirtyRect)
         handles.draw(in: self)
         drawRuling()
