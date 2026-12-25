@@ -74,7 +74,7 @@ struct DialogTests {
         .init(id: .table, place: .cells, tab: 1, field: "셀 보호: 글을 고치지 못하게", before: "끔", input: "", path: "cell.format|protected", after: true),
         .init(id: .table, place: .cells, tab: 1, field: "너비", before: "37 mm", input: "30", path: "table.resize_columns|width", after: "85.04pt", along: ["table.resize"]),
         .init(id: .table, place: .cells, tab: 2, field: "글자처럼 취급", before: "끔", input: "", path: "object.format|as_character", after: true),
-        .init(id: .cellBorder, place: .cells, field: "대각선 ＼", before: "끔", input: "", path: "cell.border|lines.diagonal_down.kind", after: "solid", along: ["cell.border.lines.diagonal_down"]),
+        .init(id: .cellBorder, place: .cells, field: "대각선 ＼", before: "끔", input: "", path: "cell.border|lines.diagonal_down.kind", after: "solid", along: ["cell.border.lines.diagonal_down", "cell.border.drawn"]),
         .init(id: .cellBorder, place: .cells, field: "면 색", before: "none", input: "#ddeeff", path: "cell.format|fill", after: "#DDEEFF"),
         .init(id: .cellBorder, place: .cells, field: "무늬", before: "없음", input: "십자", path: "cell.format|hatch.kind", after: "cross", along: ["cell.format.hatch"]),
         .init(id: .object, place: .picture, field: "너비", before: "50 mm", input: "60", path: "object.resize|width", after: "170.08pt", along: ["object.resize", "object.caption"]),
@@ -336,11 +336,12 @@ struct DialogTests {
         #expect(bench.session.undo() && bench.value("para.format", "set.tabs.stops") == [])
     }
 
-    @Test("펜을 고르고 여러 변에 그은 셀 테두리는 되돌리기 한 번이다")
+    @Test("켜진 변에 바로 적용을 끄면 누른 변에만 긋고, 여러 변에 그은 것은 되돌리기 한 번이다")
     func cellBorders() throws {
         let bench = try Bench.report(.cells("r2c1:r3c2"))
         let (dialog, hand) = try open(.cellBorder, in: bench)
         #expect(hand.shown("왼쪽") == "켬" && hand.shown("안쪽 세로") == "켬")
+        try hand.set("켜진 변에 바로 적용")
         try hand.set("굵기", "0.5 mm")
         try hand.set("선 종류", "두 줄")
         try hand.set("왼쪽")
@@ -354,6 +355,62 @@ struct DialogTests {
         #expect(bench.session.undo())
         try bench.pick(.cells("r2c1:r3c2"))
         #expect(try bench.session.properties(of: "cell.border").details?[path: "lines.left.width"] == "0.12mm" && bench.value("cell.format", "set.fill") == "none")
+    }
+
+    @Test("테두리 창은 지금 선으로 열리고, 굵기만 바꿔도 켜진 변에 입으며 나머지는 변마다 있던 대로다", arguments: [DialogID.cellBorder, .paraBorder])
+    func penStartsFromLine(id: DialogID) throws {
+        let isCell = id == .cellBorder
+        let bench = try Bench.report(isCell ? .cells("r2c1:r3c2") : .text(Report.body, 0, 5))
+        let (name, path) = isCell ? ("cell.border", "lines") : ("para.format", "set.border")
+        func now(_ own: String) throws -> JSONValue? { try isCell ? bench.session.properties(of: name).details?[path: "\(path).\(own)"] : bench.value(name, "\(path).\(own)") }
+        let (first, hand) = try open(id, in: bench)
+        if !isCell { try hand.set("선을 그을 변/왼쪽"); try hand.set("선을 그을 변/위") }
+        try hand.set("켜진 변에 바로 적용")
+        try hand.set("선 종류", "두 줄")
+        try hand.set("선 색", "#ff0000")
+        try hand.set("선을 그을 변/왼쪽")
+        first.confirm()
+        #expect(try now("left.kind") == "double" && now("top.kind") == "solid")
+        let (second, again) = try open(id, in: bench)
+        #expect(again.shown("선 종류") == "두 줄" && again.shown("굵기") == "0.12 mm")
+        try again.set("굵기", "0.5 mm")
+        second.confirm()
+        #expect(try now("left.kind") == "double" && now("left.width") == "0.5mm" && now("left.color") == "#FF0000")
+        #expect(try now("top.kind") == "solid" && now("top.width") == "0.5mm" && now("top.color") == "#000000")
+        if !isCell { #expect(try now("right") == "none", "꺼진 변이 켜졌다") }
+    }
+
+    @Test("테두리 그림에서 변과 대각선을 눌러 켜고 끈다")
+    func pressPicture() throws {
+        let bench = try Bench.report(.cells("r2c1:r3c2"))
+        let (dialog, hand) = try open(.cellBorder, in: bench)
+        func every(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(every) }
+        let picture = try #require(every(dialog.view).first { $0.toolTip?.hasPrefix("변이나 대각선을") == true })
+        func press(_ x: CGFloat, _ y: CGFloat) throws {
+            let at = picture.convert(NSPoint(x: picture.bounds.width * x, y: picture.bounds.height * y), to: nil)
+            picture.mouseDown(with: try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        try press(0.3, 0.3)
+        #expect(hand.shown("대각선 ＼") == "켬" && hand.shown("대각선 ／") == "끔")
+        try press(0.3, 0.7)
+        #expect(hand.shown("대각선 ／") == "켬")
+        try press(0.12, 0.3)
+        #expect(hand.shown("왼쪽") == "끔" && hand.shown("오른쪽") == "켬")
+    }
+
+    @Test("줄마다 선이 달라 섞인 변도 굵기만 바꾸면 종류는 저마다 남는다")
+    func mixedEdge() throws {
+        let bench = try Bench.report(.cells("r2c1"))
+        try bench.session.run([EngineOperation("cell.border", ["table": .string(Report.table), "cells": "r2c1", "edges": ["left"], "line": ["kind": "dash"]])])
+        try bench.pick(.cells("r2c1:r3c1"))
+        let (dialog, hand) = try open(.cellBorder, in: bench)
+        try hand.set("굵기", "0.4 mm")
+        dialog.confirm()
+        for (cell, kind) in [("r2c1", "dash"), ("r3c1", "solid")] as [(String, JSONValue)] {
+            try bench.pick(.cells(cell))
+            let own = try bench.session.properties(of: "cell.border").details
+            #expect(own?[path: "lines.left.kind"] == kind && own?[path: "lines.left.width"] == "0.4mm", "\(cell)")
+        }
     }
 
     @Test("칸 안에서 만드는 표는 글과 함께 흐르고, 본문에서는 쪽을 넘으면 나뉜다", arguments: [true, false])

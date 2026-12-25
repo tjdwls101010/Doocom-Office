@@ -95,7 +95,8 @@ extension Dialogs {
         let (given, drawn) = (scope.model.scope(.engine(.cellBorder)), scope.model.scope(.local))
         return BorderEditor(
             scope, BorderEditor.Side.allCases, fill: "set.fill",
-            line: { drawn["lines.\($0.rawValue)"] ?? given.properties.details?[path: "lines.\($0.rawValue)"] }, draw: { drawn.set("lines.\($0.rawValue)", $1) }
+            line: { drawn["lines.\($0.rawValue)"] ?? given.properties.details?[path: "lines.\($0.rawValue)"] }, draw: { drawn.set("lines.\($0.rawValue)", $1) },
+            isDrawn: { given.properties.details?["drawn"]?.array?.contains(.string($0.rawValue)) == true }
         )
     }
 
