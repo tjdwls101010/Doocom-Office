@@ -144,7 +144,7 @@ extension DocumentWindowController {
             if kind == "pdf" { try session.exportPDF(to: url) } else {
                 let markdown = kind == "md"
                 if case .wouldLose(let reason) = try session.exportText(to: url, markdown: markdown) {
-                    guard HancomDocument.acceptLoss("글만 내보내면 빠지는 것이 있습니다", Wording.forPeople(reason), "그래도 내보내기") else { return }
+                    guard HancomDocument.askLoss(.init(title: "글만 내보내면 빠지는 것이 있습니다", detail: Wording.forPeople(reason), confirm: "그래도 내보내기")) == .accept else { return }
                     _ = try session.exportText(to: url, markdown: markdown, allowingLoss: true)
                 }
             }

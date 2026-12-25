@@ -9,6 +9,21 @@ public struct EngineError: LocalizedError {
     public var errorDescription: String? { Wording.forPeople(reason) }
 }
 
+/// 그 자리에는 저장하지 못했지만 다른 이름으로는 할 수 있다. 고친 것은 그대로 남아 있다.
+public struct SaveBlocked: LocalizedError {
+    public enum Cause: Sendable {
+        /// 연 뒤에 다른 프로그램이 파일을 바꿨다.
+        case changedOutside
+        /// 읽기 전용이거나 쓸 권한이 없다.
+        case notWritable
+    }
+
+    public let cause: Cause
+    public let reason: String
+    public init(cause: Cause, reason: String) { (self.cause, self.reason) = (cause, reason) }
+    public var errorDescription: String? { Wording.forPeople(reason) }
+}
+
 /// 암호를 받아 다시 열면 열릴 수 있다.
 public struct PasswordNeeded: Error {
     public let reason: String
@@ -260,11 +275,11 @@ public final class EngineSession {
         case saved
         /// 저장됐지만 그 순간 다른 프로그램도 저장했다. 알려야 할 말이 들어 있다.
         case savedWithConflict(String)
-        /// 잃는 것이 있어 저장하지 않았다. 사용자가 허락하면 `allowingLoss`로 다시 부른다.
+        /// 잃는 것이 있어 저장하지 않았다. 잃는 것이 한 줄에 하나씩 들어 있다. 사용자가 허락하면 `allowingLoss`로 다시 부른다.
         case wouldLose(String)
     }
 
-    /// 연 파일에, 또는 `url`에 저장한다. `url`에 저장하면 이후로는 그 파일을 편집하고, 확장자가 형식을 정한다.
+    /// 연 파일에, 또는 `url`에 저장한다. `url`에 저장하면 이후로는 그 파일을 편집하고, 확장자가 형식을 정한다. 저장되지 않았으면 `.wouldLose`가 아닌 한 던진다. 다른 자리에는 저장할 수 있는 실패는 `SaveBlocked`다.
     public func save(to url: URL? = nil, allowingLoss: Bool = false) throws -> SaveResult {
         var raw: UnsafeMutablePointer<CChar>?
         return try saved(doocom_save(self.raw, url?.path, allowingLoss, &raw), raw)
@@ -282,6 +297,8 @@ public final class EngineSession {
         case DoocomSaved_Saved: return .saved
         case DoocomSaved_SavedWithConflict: return .savedWithConflict(reason)
         case DoocomSaved_WouldLose: return .wouldLose(reason)
+        case DoocomSaved_ChangedOutside: throw SaveBlocked(cause: .changedOutside, reason: reason)
+        case DoocomSaved_NotWritable: throw SaveBlocked(cause: .notWritable, reason: reason)
         default: throw EngineError(reason: reason)
         }
     }

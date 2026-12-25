@@ -53,11 +53,31 @@ impl Session {
             return vec![];
         }
         let document = self.document();
-        let places = document
-            .every_paragraph()
-            .map(|(path, own)| (save::place(&path), (path, own)));
-        let places: HashMap<String, (ParagraphPath, &Arc<Paragraph>)> = places.collect();
-        sentences.iter().map(|own| locate(document, &places, own)).collect()
+        let places = places(document);
+        let located = sentences.iter().map(|own| locate(document, &places, own).0);
+        located.collect()
+    }
+
+    /// 저장 보고나 `SaveError::WouldLose`의 문장들을 사람이 읽을 말로. 옮기지 못한 컨트롤을 "구역 1 문단 3: 표"처럼 화면에서 부르는 이름으로 적는다.
+    ///
+    /// 원문은 바꾸지 않는다. 같은 손실인지 가려내는 곳과 CLI의 주소 찾기가 그 글을 읽는다.
+    pub fn losses_told(&self, sentences: &[String]) -> Vec<String> {
+        let places = places(self.document());
+        let told = sentences.iter().map(|own| {
+            let Some(at) = own.find(NOT_WRITTEN) else {
+                return own.clone();
+            };
+            // 자리는 문단까지만 적는다. 화면에서는 몇 번째 컨트롤인지 셀 수 없다.
+            let place = own[..at].trim_end_matches(": ");
+            let place = place.rsplit_once('의').filter(|(_, nth)| nth.ends_with("번째 컨트롤"));
+            let place = place.map_or(own[..at].trim_end_matches(": "), |(place, _)| place);
+            let (_, control) = locate(self.document(), &places, own);
+            format!(
+                "{place}: {}",
+                on_screen(&own[at + NOT_WRITTEN.len()..], control.as_deref())
+            )
+        });
+        told.collect()
     }
 
     /// `before`는 고치기 전의 문서다. 지운 것은 지금 문서에 없으므로 거기서 찾는다.
@@ -125,13 +145,22 @@ pub fn address(document: &Document, at: &Position) -> String {
     ObjectAddress::of(document, at).map_or_else(|| Address::at(document, at).to_string(), |own| own.to_string())
 }
 
-fn locate(document: &Document, places: &HashMap<String, (ParagraphPath, &Arc<Paragraph>)>, sentence: &str) -> Affected {
+/// 저장 보고가 문단을 부르는 말마다의 문단
+type Places<'a> = HashMap<String, (ParagraphPath, &'a Arc<Paragraph>)>;
+
+fn places(document: &Document) -> Places<'_> {
+    let every = document.every_paragraph();
+    every.map(|(path, own)| (save::place(&path), (path, own))).collect()
+}
+
+/// 문장이 말하는 자리와 내용, 그리고 그것이 컨트롤이면 그 컨트롤
+fn locate(document: &Document, places: &Places<'_>, sentence: &str) -> (Affected, Option<Arc<Control>>) {
     // 자리 뒤에는 `: `나 `의 `가 오거나 아무것도 없다. 안쪽 문단의 자리에도 `의 `가 들 수 있어 가장 긴 것을 고른다.
     let ends = [": ", "의 "].into_iter().flat_map(|mark| sentence.match_indices(mark));
     let ends = ends.map(|(at, _)| at).chain([sentence.len()]);
     let found = ends.filter_map(|end| Some((end, places.get(&sentence[..end])?)));
     let Some((end, (path, paragraph))) = found.max_by_key(|(end, _)| *end) else {
-        return somewhere_else(sentence);
+        return (somewhere_else(sentence), None);
     };
     let rest = &sentence[end..];
     let (nth, what) = match rest.strip_prefix(": ") {
@@ -152,11 +181,15 @@ fn locate(document: &Document, places: &HashMap<String, (ParagraphPath, &Arc<Par
     let is_counted = |own: &Control| !matches!(own.kind, ControlKind::SectionStart | ControlKind::Columns);
     let mut controls = paragraph.controls().filter(|(_, own)| is_counted(own));
     let control = match (nth, kind) {
-        (Some(nth), _) => controls.nth(nth.saturating_sub(1)),
-        (None, Some(_)) => controls.next(),
+        (Some(nth), None) => controls.nth(nth.saturating_sub(1)),
+        // 순번 없이 적는 것 가운데 영역 표시처럼 문단의 컨트롤로 세지 않는 것이 있다. 말한 종류와 다르면 그것이 아니다.
+        (Some(nth), Some(kind)) => controls
+            .nth(nth.saturating_sub(1))
+            .filter(|(_, own)| is_kind(own, kind)),
+        (None, Some(kind)) => controls.find(|(_, own)| is_kind(own, kind)),
         (None, None) => None,
     };
-    Affected {
+    let affected = Affected {
         at: Some(match &control {
             Some((offset, _)) => address(
                 document,
@@ -167,12 +200,45 @@ fn locate(document: &Document, places: &HashMap<String, (ParagraphPath, &Arc<Par
             ),
             None => Address::of(document, path).to_string(),
         }),
-        what: match (kind, control) {
+        what: match (kind, &control) {
             (Some(_), Some((_, own))) => format!("옮기지 못한 {}", explained(own)),
             (Some(_), None) => "옮기지 못한 컨트롤".to_owned(),
             (None, _) if what.is_empty() => "문단".to_owned(),
             (None, _) => what.to_owned(),
         },
+    };
+    (affected, control.map(|(_, own)| own.clone()))
+}
+
+/// 형식 crate가 적은 종류의 이름과 같은 것인가
+fn is_kind(own: &Control, kind: &str) -> bool {
+    format!("{:?}", own.kind) == kind
+}
+
+/// 화면과 메뉴에서 부르는 이름. `kind`는 형식 crate가 적은 `ControlKind`의 이름이고, 컨트롤을 찾았으면 그림과 글상자와 도형을 가른다.
+fn on_screen(kind: &str, own: Option<&Control>) -> &'static str {
+    match kind {
+        "Table" => "표",
+        "Shape" => match own.map(word) {
+            Some("picture") => "그림",
+            Some("text_box") => "글상자",
+            Some("embedded") => "차트나 OLE 개체",
+            _ => "그림이나 도형",
+        },
+        "Equation" => "수식",
+        "HeaderFooter" => "머리말이나 꼬리말",
+        "Note" => "각주나 미주",
+        "Form" => "양식 개체",
+        "FieldBegin" | "FieldEnd" => "누름틀이나 하이퍼링크 같은 필드",
+        "Bookmark" => "책갈피",
+        "Mark" => "형광펜이나 변경 추적 같은 표시",
+        "PageNumber" => "쪽 번호",
+        "Number" => "저절로 매기는 번호",
+        "Overlap" => "글자 겹침",
+        "Ruby" => "덧말",
+        "HiddenComment" => "숨은 설명",
+        "SectionStart" | "Columns" => "구역이나 단의 설정",
+        _ => "종류를 모르는 것",
     }
 }
 
