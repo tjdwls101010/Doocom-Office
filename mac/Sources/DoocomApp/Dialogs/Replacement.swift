@@ -23,7 +23,11 @@ struct Replacement {
     /// 찾은 것을 모두 바꾸고, 몇 곳인지 말한다.
     func all(in owner: DocumentWindowController) throws -> String? {
         var params = try arguments()
-        if isInSelection {
+        // 조합 중인 글자를 엔진만 확정하면 입력기가 이어서 고른 자리에 친다.
+        owner.pageView.finishComposing()
+        if isInSelection, let context = owner.session.context, context.selected.kind == .cells, let table = context.table, let cells = context.selected.cells {
+            (params["table"], params["cells"]) = (.string(table), .string(cells))
+        } else if isInSelection {
             guard owner.session.hasSelection, let place = owner.session.place else { throw DialogProblem("먼저 고칠 곳을 본문에서 골라 주세요") }
             (params["from"], params["to"]) = (.string(place.from), .string(place.to))
         }
@@ -33,6 +37,7 @@ struct Replacement {
     /// 지금 고른 것이 찾은 곳이면 바꾸고, 다음 것으로 간다. 아니면 먼저 찾아 보여 준다.
     func one(in owner: DocumentWindowController) throws -> String? {
         try refuseInSelection()
+        owner.pageView.finishComposing()
         let params = try arguments()
         let isFound = try owner.session.matches(find, limit: 0).here != nil
         if isFound, let place = owner.session.place { try owner.runThrowing(EngineCall(.textReplace, with: params.merging(["from": .string(place.from), "to": .string(place.to)]) { $1 })) }
@@ -47,6 +52,7 @@ struct Replacement {
     func next(in owner: DocumentWindowController) throws {
         try refuseInSelection()
         try check()
+        owner.pageView.finishComposing()
         guard try owner.session.findNext(find) else { throw DialogProblem("맞는 곳을 찾지 못했습니다") }
         owner.pageView.refresh()
     }

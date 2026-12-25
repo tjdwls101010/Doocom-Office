@@ -78,15 +78,19 @@ final class SpellingMarks {
         return checker.mistakes(in: own.text).first { $0.location <= start && stop <= NSMaxRange($0) }.map { mistake($0, in: own, view) }
     }
 
-    /// `s1/p3@5`를 문단과 글자 자리로
+    /// `s1/p3@5`를 문단과 글자 자리로. 고른 칸의 주소에는 글자 자리가 없다.
     private static func split(_ address: String) -> (at: String, offset: Int)? {
         let parts = address.split(separator: "@")
-        return parts.count == 2 ? Int(parts[1]).map { (String(parts[0]), $0) } : nil
+        return parts.first.map { (String($0), parts.count > 1 ? Int(parts[1]) ?? 0 : 0) }
     }
 
     // MARK: 다음 오류
 
-    enum Search { case found(Mistake, wrapped: Bool), none, stopped }
+    enum Search {
+        case found(Mistake, wrapped: Bool), none
+        /// 찾는 동안 글을 고치거나 커서를 옮겼다.
+        case stopped
+    }
 
     /// 한 번에 이만큼만 본다. 긴 문서를 끝까지 보는 동안에도 화면이 멈추지 않는다.
     private static let slice = Duration.milliseconds(25)
@@ -103,7 +107,10 @@ final class SpellingMarks {
             let clock = ContinuousClock()
             let began = clock.now
             repeat {
-                guard search == own, view.session.recorded == recorded, view.session.place == place else { return finish(.stopped) }
+                // 다시 불렀으면 새로 찾는 쪽이 말한다. 닫은 창은 말할 곳이 없다.
+                guard search == own, view.window != nil else { return }
+                // 조합 중인 글자는 아직 기록도 커서도 바꾸지 않는다.
+                guard view.session.recorded == recorded, view.session.place == place, !view.hasMarkedText() else { return finish(.stopped) }
                 let some = view.session.paragraphs(from: from, limit: Self.step)
                 for (index, paragraph) in some.enumerated() {
                     // 이어 물을 때의 첫 문단은 앞에서 본 것이다.

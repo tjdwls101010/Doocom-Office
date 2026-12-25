@@ -230,6 +230,7 @@ final class HancomDocument: NSDocument {
 
     /// AppKit은 파일의 시각이 달라졌으면 덮어쓸지 먼저 묻고, 덮어쓰겠다고 해도 엔진은 내용이 달라졌으면 거절한다. 물음이 둘이 되지 않게 시각을 맞춰 두고, 내용을 보는 엔진에게 맡긴다.
     override func save(withDelegate delegate: Any?, didSave selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        settleTyping()
         guard settleTrials() else { return }
         if let now = fileURL.flatMap({ try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }) { fileModificationDate = now }
         // AppKit은 처음 연 이름을 따로 기억하고, 우리가 저장을 직접 하므로 그 기억이 고쳐지지 않는다. 맡기면 다른 이름으로 저장한 뒤로 ⌘S마다 "이름이 바뀌었다"고 묻는다. 휴지통에 든 파일만은 AppKit이 알리게 둔다: 거기 저장하면 비울 때 사라진다.
@@ -247,11 +248,20 @@ final class HancomDocument: NSDocument {
     }
 
     /// 조합 중인 글자뿐이면 엔진에는 고친 것이 없다. AppKit은 고친 문서에만 `canClose`를 부르므로, 끝낼 때 그 글자가 묻지 않고 사라지지 않게 한다.
-    override var isDocumentEdited: Bool { super.isDocumentEdited || windows.contains { $0.pageView.hasMarkedText() } }
+    override var isDocumentEdited: Bool { super.isDocumentEdited || windows.contains { $0.pageView.hasMarkedText() || NumberField.typing(in: $0.window) != nil } }
 
     override func runModalSavePanel(for operation: NSDocument.SaveOperationType, delegate: Any?, didSave selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        settleTyping()
         guard settleTrials() else { return answer(delegate, selector, false, contextInfo) }
         super.runModalSavePanel(for: operation, delegate: delegate, didSave: selector, contextInfo: contextInfo)
+    }
+
+    /// 조합 중인 글자와 도구의 칸에 치던 수를 문서에 넣는다. 저장하거나 닫을 때 화면에 보이던 것이 빠지지 않는다.
+    private func settleTyping() {
+        for own in windows {
+            own.pageView.finishComposing()
+            NumberField.commitTyping(in: own.window)
+        }
     }
 
     private var windows: [DocumentWindowController] { windowControllers.compactMap { $0 as? DocumentWindowController } }
@@ -264,7 +274,7 @@ final class HancomDocument: NSDocument {
 
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         // 조합 중인 글자뿐이면 고치지 않은 문서로 보여, 묻지 않고 닫힌다.
-        windows.forEach { $0.pageView.finishComposing() }
+        settleTyping()
         holdsClosing() ? answer(delegate, selector, false, contextInfo) : super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
     }
 

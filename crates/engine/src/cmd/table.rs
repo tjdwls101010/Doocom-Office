@@ -622,6 +622,11 @@ fn sizes(
     keep: bool,
 ) -> Result<Vec<(u16, HwpUnit)>, CommandError> {
     let chosen = &now[usize::from(lines.start)..usize::from(lines.end)];
+    if whole && chosen.iter().copied().sum::<HwpUnit>() == size {
+        return Ok(vec![]);
+    }
+    // 글에 맞춰 저절로 정해지는 줄은 높이가 0으로 적혀 있다. 그런 줄도 몫을 갖는다.
+    let chosen: Vec<HwpUnit> = chosen.iter().map(|own| (*own).max(Table::LEAST)).collect();
     let sum: i64 = chosen.iter().map(|own| i64::from(own.0)).sum();
     // 앞에서부터 쌓은 자리를 나눠, 어림이 쌓이지 않고 합이 꼭 맞는다.
     let edge = |count: usize| {

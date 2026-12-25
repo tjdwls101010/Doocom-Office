@@ -465,6 +465,89 @@ struct HandsTests {
         #expect(!says().contains { $0.contains("바꿨습니다") }, "찾을 말을 고치면 앞의 결과는 지운다")
     }
 
+    @Test("바꿀 말이 찾을 말을 품어도 '바꾸고 다음'은 제자리에서 늘어나지 않고, 되돌리면 한 일의 말을 거둔다. 셀 블록에서도 그 안만 바꾼다")
+    func replaceEdges() throws {
+        let bench = try open(.caret("s1/p1@0"))
+        let every = { bench.session.paragraphs.map(\.text).joined(separator: "\n") }
+        let count = every().components(separatedBy: "문서").count - 1
+        // 찾기만 열면 바꾸기는 접혀 있다.
+        bench.window.perform("edit.find")
+        #expect(bench.window.workspace.sidebar.find.replacementBox.isHiddenOrHasHiddenAncestor)
+        let (pane, type, press, says) = try replacing(bench)
+        #expect(!pane.replacementBox.isHiddenOrHasHiddenAncestor)
+        type(pane.box, "문서")
+        type(pane.replacementBox, "문서들")
+        pane.step(1)
+        for _ in 0..<count { try press("바꾸고 다음") }
+        #expect(every().components(separatedBy: "문서들").count - 1 == count && !every().contains("들들"))
+        type(pane.box, "문서들")
+        type(pane.replacementBox, "글")
+        try press("모두 바꾸기")
+        #expect(says().contains("\(count)곳을 바꿨습니다"))
+        bench.page.undo(nil)
+        bench.window.refreshNow()
+        pane.search()
+        #expect(!says().contains { $0.contains("바꿨습니다") })
+        // 셀 블록
+        try bench.session.run([EngineOperation("text.insert", ["at": .string("\(Report.table)/r2c3/p1"), "text": "문서들"]), EngineOperation("text.insert", ["at": .string("\(Report.table)/r3c4/p1"), "text": "문서들"])])
+        try bench.pick(.cells("r1c1:r2c4"))
+        try #require(pane.descendants(CheckBox.self).first { $0.title == "고른 곳에서만" }).press()
+        try press("모두 바꾸기")
+        #expect(says().contains("1곳을 바꿨습니다"), "\(says())")
+        #expect(bench.session.paragraphs.first { $0.at == "\(Report.table)/r3c4/p1" }?.text == "문서들")
+    }
+
+    @Test("본문에서 조합 중에 바꾸거나 맞춤법을 찾아도, 이어 치는 글자가 찾은 말을 덮지 않는다")
+    func composingWhileFinding() throws {
+        let nowhere = NSRange(location: NSNotFound, length: 0)
+        let bench = try open(.caret("s1/p3@0"))
+        let (pane, type, press, _) = try replacing(bench)
+        type(pane.box, "문서")
+        type(pane.replacementBox, "글월")
+        bench.window.window?.makeFirstResponder(bench.page)
+        bench.page.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: nowhere)
+        try press("바꾸고 다음")
+        #expect(!bench.page.hasMarkedText() && bench.session.paragraphs.contains { $0.text.hasPrefix("한우리") })
+        // 끊어 찾는 동안 조합을 시작한다.
+        let lines = (1...200).map { $0 == 180 ? "라마바" : "\($0)번째 문단" }.joined(separator: "\n")
+        try bench.session.run([EngineOperation("text.insert", ["at": "s1/p3", "text": .string("\n" + lines)])])
+        let checker = Words("라마바")
+        checker.pause = 0.002
+        bench.page.spelling.checker = checker
+        try bench.pick(.caret("s1/p3@0"))
+        bench.window.perform("tools.spelling.next")
+        bench.page.setMarkedText("글", selectedRange: NSRange(location: 1, length: 0), replacementRange: nowhere)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 1))
+        #expect(bench.page.hasMarkedText() && bench.session.place?.from.hasPrefix("s1/p3@") == true, "\(String(describing: bench.session.place))")
+        bench.page.finishComposing()
+        // 칸을 고른 채로도 그 칸부터 찾는다.
+        checker.pause = 0
+        try bench.session.run([EngineOperation("text.insert", ["at": .string("s1/p1"), "text": " 라마바"])])
+        try bench.pick(.caret("s1/p1@0"))
+        #expect(bench.page.spelling.mistakeHere(in: bench.page) == nil)
+    }
+
+    @Test("칸에 치던 수는 모양 복사와 저장에 들어가고, 되돌리기는 그 칸의 글을 되돌린다")
+    func typedValues() throws {
+        let bench = try open(.text("s1/p3", 0, 5), inspector: true)
+        let field = try #require(bench.window.workspace.inspector.descendants(NumberField.self).first { $0.input.accessibilityLabel() == "글자 크기" })
+        func type(_ text: String) {
+            bench.window.window?.makeFirstResponder(field.input)
+            (field.input.currentEditor() as? NSTextView)?.insertText(text, replacementRange: NSRange(location: 0, length: field.input.stringValue.utf16.count))
+        }
+        type("33")
+        #expect(NumberField.typing(in: bench.window.window) === field)
+        bench.window.perform("edit.undo")
+        #expect(bench.value("char.format", "set.size") == "10pt", "되돌리기가 치던 값을 문서에 넣었다")
+        type("33")
+        bench.window.perform("edit.format.copy")
+        #expect(bench.value("char.format", "set.size") == "33pt")
+        #expect(FormatBrush.picked?.char[path: "size"] == "33pt", "\(String(describing: FormatBrush.picked?.char))")
+        // 그림을 골랐으면 그 그림이 달린 문단의 모양을 바꾸지 않는다.
+        try bench.pick(.object(Report.picture))
+        for id in ["edit.format.paste", "edit.format.brush"] as [CommandID] { #expect(CommandTable[id].unavailable(in: bench.window.state) != nil) }
+    }
+
     @Test("모양으로 찾아 바꾸는 창은 떠 있는 동안 본문을 막지 않고, 사이드바의 말을 이어받고, 다른 창을 열면 비킨다")
     func floatingReplace() throws {
         let bench = try open(.caret("s1/p1@0"))

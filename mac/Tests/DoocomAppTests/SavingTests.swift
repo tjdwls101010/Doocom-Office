@@ -280,6 +280,26 @@ struct SavingTests {
         document.close()
     }
 
+    @Test func 도구의_칸에_치던_수도_저장되고_그것뿐이어도_닫을_때_묻는다() throws {
+        let (document, url) = try open()
+        let window = try #require(document.windowControllers.first as? DocumentWindowController)
+        window.window?.setContentSize(CGSize(width: 1240, height: 800))
+        window.refreshNow()
+        try window.session.select(from: "s1/p2@0", to: "s1/p2@3")
+        window.refreshNow()
+        let field = try #require(window.workspace.ribbon.descendants(NumberField.self).first { $0.input.accessibilityLabel() == "글자 크기" })
+        window.window?.makeFirstResponder(field.input)
+        #expect(!document.isDocumentEdited)
+        field.input.currentEditor()?.string = "33"
+        #expect(document.isDocumentEdited)
+        document.save(nil)
+        wait { !document.isDocumentEdited }
+        let saved = try EngineSession(opening: url)
+        try saved.select(from: "s1/p2@0", to: "s1/p2@3")
+        #expect(try saved.properties(of: "char.format")[ "set.size"] == "33pt")
+        document.close()
+    }
+
     @Test func 가로로_만든_새_문서는_되돌려도_가로고_고치지_않은_문서다() throws {
         let setup = [EngineOperation("page.setup", ["at": "s1/p1", "set": ["landscape": true]])]
         let document = try HancomDocument(newDocument: "hwpx", setup: setup)

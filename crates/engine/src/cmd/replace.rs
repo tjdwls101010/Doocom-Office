@@ -3,17 +3,18 @@
 use super::text::insert;
 use crate::quote::quoted;
 use crate::{
-    address::Address,
+    address::{Address, CellRange, ObjectAddress},
     format::char::CharFormat,
     registry::{Command, CommandError, Context},
     search::{Query, every, start},
 };
 use doocom_model::{
-    position::Position,
+    position::{ParagraphPath, Position},
     step::{Moved, Side, map_through},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
+use std::ops::Range;
 
 /// 찾아 바꾸기
 #[derive(Deserialize, JsonSchema)]
@@ -21,25 +22,29 @@ use serde::Deserialize;
 pub struct Replace {
     /// 찾을 것
     find: Query,
-    /// 바꿀 글. 적지 않으면 글은 두고 모양만 바꾼다. 정규식이면 `$1`로 묶음을 넣는다. 줄바꿈(\n)은 새 문단이 된다.
+    /// 바꿀 글. 없으면 모양만 바꾼다. 정규식이면 `$1`로 묶음을 넣는다. 줄바꿈(\n)은 새 문단이 된다.
     replace: Option<String>,
     /// 바꾼 글에 입힐 글자 모양
     set: Option<CharFormat>,
-    /// 바꿀 곳의 처음. `to`와 함께 적는다. 둘 다 적지 않으면 문서 전체다.
+    /// 바꿀 곳의 처음. `to`와 함께 적고, 한 문단이면 둘이 같다. 둘 다 없으면 문서 전체다.
     from: Option<Address>,
-    /// 바꿀 곳의 끝. `from`과 함께 적는다. 글자 자리를 적지 않으면 문단 끝이다.
+    /// 바꿀 곳의 끝. `from`과 함께 적는다. 글자 자리가 없으면 문단 끝이다.
     to: Option<Address>,
+    /// 이 표 안에서만 바꾼다. `from`, `to`와 함께 못 쓴다.
+    table: Option<ObjectAddress>,
+    /// `table`의 칸들. 없으면 모두다.
+    cells: Option<CellRange>,
 }
 
 impl Command for Replace {
     const ID: &'static str = "text.replace";
     const TITLE: &'static str = "찾아 바꾸기";
-    const DESCRIPTION: &'static str = "맞는 곳을 모두 바꾼다. 표의 칸, 글상자, 각주, 머리말 안까지 바꾼다. 바꾼 글은 찾은 글의 첫 글자 모양을 따른다. 맞는 곳이 없으면 실패한다.";
+    const DESCRIPTION: &'static str =
+        "맞는 곳을 모두 바꾼다. 표의 칸, 글상자, 각주, 머리말 안까지다. 바꾼 글은 찾은 글의 첫 글자 모양을 따른다.";
     const EXAMPLE: &'static str = r#"{"find": {"text": "성진"}, "replace": "박성진", "set": {"bold": true}}"#;
     const FAILURES: &'static [&'static str] = &[
-        "맞는 곳이 없으면 실패한다. 띄어쓰기와 `match_case`, `whole_word`, 모양 조건을 확인한다. 문단을 넘는 글은 찾지 못한다.",
+        "맞는 곳이 없으면 실패한다. 띄어쓰기와 `match_case`, `whole_word`, 모양 조건을 확인한다.",
         "`replace`와 `set`을 둘 다 적지 않으면 실패한다.",
-        "`from`과 `to` 가운데 하나만 적으면 실패한다. 한 문단이면 둘에 같은 주소를 적는다.",
     ];
 
     fn run(self, context: &mut Context<'_>) -> Result<Position, CommandError> {
@@ -48,13 +53,18 @@ impl Command for Replace {
                 "`replace`와 `set` 가운데 하나는 적어야 한다".into(),
             ));
         }
-        let within = self.range(context)?.map(|(from, to)| from..to);
-        let hits = every(
-            &context.draft.document,
-            &self.find,
-            self.replace.as_deref(),
-            within.as_ref(),
-        )?;
+        let find = |within: Option<&Range<Position>>| {
+            every(&context.draft.document, &self.find, self.replace.as_deref(), within)
+        };
+        let hits = match self.within(context)? {
+            None => find(None)?,
+            Some(ranges) => {
+                let found: Result<Vec<_>, _> = ranges.iter().map(|own| find(Some(own))).collect();
+                let mut found: Vec<_> = found?.into_iter().flatten().collect();
+                found.sort_by_key(start);
+                found
+            }
+        };
         if hits.is_empty() {
             if self.find.text.is_empty() {
                 return Err(CommandError::Refused(
@@ -100,26 +110,48 @@ impl Command for Replace {
                     .reshape_chars(&parts, |own, styles| set.apply(own, styles));
                 changed.map_err(CommandError::BadParams)?;
             }
-            last = last.or(Some((from, context.draft.steps.len())));
+            // 바꾼 글의 뒤에 커서를 둔다. 앞에 두면 바꾼 글이 찾는 말을 품을 때 이어서 찾은 것이 그것이다.
+            last = last.or(Some((end, context.draft.steps.len())));
         }
         let Some((last, done)) = last else {
             return Err(CommandError::Internal("바꾼 곳이 없다".into()));
         };
         // 그 뒤에 앞의 글을 바꾸면서 자리가 밀렸다.
-        match map_through(&context.draft.steps[done..], &last, Side::Before) {
+        match map_through(&context.draft.steps[done..], &last, Side::After) {
             Moved::To(at) | Moved::Deleted(at) => Ok(at),
         }
     }
 }
 
 impl Replace {
-    fn range(&self, context: &Context<'_>) -> Result<Option<(Position, Position)>, CommandError> {
+    /// 바꿀 곳들. 적지 않았으면 문서 전체라 `None`이다.
+    fn within(&self, context: &Context<'_>) -> Result<Option<Vec<Range<Position>>>, CommandError> {
+        if let Some(table) = &self.table {
+            if self.from.is_some() || self.to.is_some() {
+                return Err(CommandError::BadParams(
+                    "`table`과 `from`, `to` 가운데 하나만 적는다".into(),
+                ));
+            }
+            let block = context.cells(table, self.cells)?;
+            let (at, own) = context.table(table)?;
+            let lists = context.draft.control(&at).map_or(&[][..], |own| &own.lists);
+            let whole = |list: usize| {
+                let paragraphs = &lists.get(list)?.paragraphs;
+                let place = |index: usize, offset| Position {
+                    path: ParagraphPath::inside(&at, list, index),
+                    offset,
+                };
+                let last = paragraphs.len().checked_sub(1)?;
+                Some(place(0, 0)..place(last, paragraphs[last].len()))
+            };
+            return Ok(Some(own.cells_in(block).filter_map(whole).collect()));
+        }
+        if self.cells.is_some() {
+            return Err(CommandError::BadParams("`cells`는 `table`과 함께 적는다".into()));
+        }
         match (&self.from, &self.to) {
             (None, None) => Ok(None),
-            (Some(from), Some(to)) => {
-                let range = context.range(from, to)?;
-                Ok(Some((range.start, range.end)))
-            }
+            (Some(from), Some(to)) => Ok(Some(vec![context.range(from, to)?])),
             _ => Err(CommandError::BadParams("`from`과 `to`는 함께 적는다".into())),
         }
     }

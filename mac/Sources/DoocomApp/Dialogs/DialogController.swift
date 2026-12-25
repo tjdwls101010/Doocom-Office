@@ -96,8 +96,8 @@ final class DialogController {
     }
 
     /// 창을 앞으로 가져와 까닭을 말한다.
-    func comeForward(saying reason: String? = nil) {
-        NSSound.beep()
+    func comeForward(saying reason: String? = nil, isRefusal: Bool = true) {
+        if isRefusal { NSSound.beep() }
         if panel.parent != nil { panel.makeKeyAndOrderFront(nil) }
         reason.map(view.model.tell)
     }
@@ -157,7 +157,7 @@ extension DocumentWindowController {
     func present(_ id: DialogID) {
         // 본문 옆에 떠 있는 것은 다른 창을 막지 않는다. 같은 것을 또 부르면 앞으로 가져온다.
         if let dialog, dialog.isFloating, !dialog.isLive {
-            if dialog.id == id { return dialog.comeForward() }
+            if dialog.id == id { return dialog.comeForward(isRefusal: false) }
             dialog.close()
         }
         guard dialog == nil else { return }
