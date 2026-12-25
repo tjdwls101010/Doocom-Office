@@ -102,7 +102,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// 공유할 곳을 고르는 창이 붙을 자리
     ///
     /// 단추가 없으면 창 내용의 오른쪽 위다. 본문은 창보다 훨씬 길어 거기에 붙이면 화면 밖에 뜬다.
-    var shareAnchor: (view: NSView, rect: CGRect) { toolbar?.button("file.share").map { ($0, $0.bounds) } ?? (workspace, CGRect(x: workspace.bounds.maxX - 60, y: 0, width: 1, height: 1)) }
+    var shareAnchor: (view: NSView, rect: CGRect) { toolbar?.button("file.share").map { ($0, $0.bounds) } ?? (workspace, CGRect(x: workspace.bounds.maxX - 60, y: workspace.safeAreaInsets.top, width: 1, height: 1)) }
 
     private func installToolbar() {
         let own = WindowToolbar(host: self, layout: options.layout)

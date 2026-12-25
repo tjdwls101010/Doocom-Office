@@ -42,9 +42,9 @@ final class LooksPane: NSView {
     private static let card = CGSize(width: 246, height: 148)
 
     /// 창틀의 모습을 고르는 카드 두 장. 쓸 수 없는 macOS에서는 리퀴드가 꺼져 있다.
-    static func cards(_ pick: @escaping @MainActor (Look.Style) -> Void) -> PickGrid {
-        PickGrid("창틀의 모습", columns: 2, cell: card, gap: Space.large, Look.Style.allCases.map { style in
-            .init(value: style.rawValue, name: LayoutPicture.spoken(style), isEnabled: style == .solid || Look.obstacle() != .oldSystem) { LayoutPicture.draw(style, in: $0, $1) }
+    static func cards(width: CGFloat = card.width, _ pick: @escaping @MainActor (Look.Style) -> Void) -> PickGrid {
+        PickGrid("창틀의 모습", columns: 2, cell: CGSize(width: width, height: card.height), gap: Space.large, Look.Style.allCases.map { style in
+            .init(value: style.rawValue, name: LayoutPicture.spoken(style), unavailable: style == .liquid && Look.obstacle() == .oldSystem ? Look.Obstacle.oldSystem.told : nil) { LayoutPicture.draw(style, in: $0, $1) }
         }) { Look.Style(rawValue: $0).map(pick) }
     }
 
@@ -67,15 +67,24 @@ final class LooksPane: NSView {
 final class LookCards: NSView {
     static func needed(_ preferences: Preferences) -> Bool { preferences.look == nil && Look.obstacle() == nil }
 
+    private let preferences: Preferences
+    private let grid: PickGrid
+
     init(_ preferences: Preferences) {
+        self.preferences = preferences
+        // 설정에서 이미 고른 비침이 있으면 그대로 둔다.
+        // 첫 화면의 오른쪽 폭(495)에 두 장이 들어간다.
+        grid = LooksPane.cards(width: 239) { preferences.look = Look.Choice($0, cover: preferences.look?.cover ?? Look.usualCover) }
         super.init(frame: .zero)
-        let grid = LooksPane.cards { preferences.look = Look.Choice($0) }
+        NotificationCenter.default.addObserver(self, selector: #selector(follow), name: Preferences.changed, object: preferences)
         grid.onPreview = { style in Look.wear(style.flatMap(Look.Style.init).map { Look.Choice($0) } ?? preferences.look ?? Look.Choice()) }
         column([Label("어떤 모습이 좋으세요?", Typeface.title), grid, Label("고르면 바로 바뀝니다. 설정의 ‘모습’에서 언제든 다시 고를 수 있습니다.", Typeface.label, Palette.secondaryText)], spacing: Space.medium).pin(to: self, insets: NSEdgeInsets())
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    @objc private func follow() { grid.show(preferences.look?.style.rawValue) }
 }
 
 extension LayoutPicture {

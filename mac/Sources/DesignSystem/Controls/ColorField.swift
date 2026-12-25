@@ -59,7 +59,8 @@ public final class ColorField: NSButton {
             color.withAlphaComponent(isEnabled ? 1 : 0.35).setFill()
             swatch.fill()
             // 바탕과 같은 색(어두운 화면의 검정, 밝은 화면의 흰색)도 어디 있는지 보이게 한다.
-            let back = Palette.resolved(picture == nil ? Palette.field : Palette.chrome, effectiveAppearance)
+            let chrome = Palette.resolved(Palette.chrome, effectiveAppearance)
+            let back = picture == nil ? Contrast.over(Palette.resolved(Palette.field, effectiveAppearance), chrome) : chrome
             let isBuried = isEnabled && Contrast.ratio(Palette.resolved(color, effectiveAppearance), back) < 1.5
             (isBuried ? Palette.secondaryText : picture == nil ? Palette.hairline : Palette.fieldBorder).setStroke()
             NSBezierPath(rect: picture == nil ? swatch : swatch.insetBy(dx: -0.5, dy: -0.5)).stroke()

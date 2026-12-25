@@ -8,15 +8,17 @@ public struct Accents: Sendable {
     public let fill: NSColor
     /// 바탕 위의 글자와 그림. 고른 색 그대로면 읽히지 않는 것이 있어(노랑) 밝기만 옮긴다.
     public let ink: NSColor
+    /// 칸의 색 위의 글자
+    public let inkOnField: NSColor
     /// `fill` 위의 글자
     public let on: NSColor
     /// 켜진 단추와 고른 줄의 옅은 면
     public let soft: NSColor
 
     /// 쓰고 있는 창의 것
-    public static let active = Accents(fill: Palette.accent, ink: Palette.accentInk, on: Palette.onAccent, soft: Palette.accentSoft)
+    public static let active = Accents(fill: Palette.accent, ink: Palette.accentInk, inkOnField: Palette.accentInkOnField, on: Palette.onAccent, soft: Palette.accentSoft)
     /// 뒤에 있는 창의 것. 켜졌다는 것은 남고 눈길은 끌지 않는다.
-    public static let resting = Accents(fill: Palette.restingFill, ink: Palette.text, on: Palette.restingOn, soft: Palette.pressed)
+    public static let resting = Accents(fill: Palette.restingFill, ink: Palette.text, inkOnField: Palette.text, on: Palette.restingOn, soft: Palette.pressed)
 }
 
 /// 강조색으로 그리는 뷰. 창을 오가거나 시스템의 색과 대비를 바꾸면 다시 그린다.

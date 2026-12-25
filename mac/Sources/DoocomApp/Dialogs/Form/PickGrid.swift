@@ -7,7 +7,9 @@ final class PickGrid: NSView, ShowsAccent {
     struct Option {
         let value: String
         let name: String
-        var isEnabled = true
+        /// 고를 수 없는 까닭. 화면을 읽어 주는 기능이 말한다.
+        var unavailable: String?
+        var isEnabled: Bool { unavailable == nil }
         let draw: @MainActor (CGRect, NSColor) -> Void
     }
 
@@ -76,7 +78,7 @@ final class PickGrid: NSView, ShowsAccent {
             shape.lineWidth = on ? 1.5 : 1
             shape.stroke()
             NSGraphicsContext.current?.cgContext.setAlpha(option.isEnabled ? 1 : 0.4)
-            option.draw(rect, on ? accents.ink : Palette.text)
+            option.draw(rect, on ? accents.inkOnField : Palette.text)
             NSGraphicsContext.current?.cgContext.setAlpha(1)
         }
     }
@@ -100,14 +102,27 @@ final class PickGrid: NSView, ShowsAccent {
         onPreview(passing)
     }
 
-    override func resignFirstResponder() -> Bool {
-        if passing != nil {
-            passing = nil
-            show(value)
-            onPreview?(nil)
-        }
-        return super.resignFirstResponder()
+    /// 정하지 않고 떠났다. 창을 닫거나 내용을 갈아 끼울 때는 초점을 잃었다는 말이 오지 않으므로 그 길에서도 부른다.
+    private func leave() {
+        guard passing != nil else { return }
+        passing = nil
+        show(value)
+        onPreview?(nil)
     }
+
+    override func resignFirstResponder() -> Bool { leave(); return super.resignFirstResponder() }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        leave()
+        // 다른 창으로 옮겨 가는 것도 떠나는 것이다.
+        for name in [NSWindow.willCloseNotification, NSWindow.didResignKeyNotification] {
+            NotificationCenter.default.removeObserver(self, name: name, object: nil)
+            if let newWindow { NotificationCenter.default.addObserver(self, selector: #selector(windowLeft), name: name, object: newWindow) }
+        }
+    }
+
+    @objc private func windowLeft() { leave() }
 
     private func choose(_ index: Int) {
         guard options.indices.contains(index), options[index].isEnabled else { return }
@@ -127,13 +142,14 @@ final class PickGrid: NSView, ShowsAccent {
     }
 
     override func keyDown(with event: NSEvent) {
-        let index = options.firstIndex { $0.value == passing ?? value } ?? -1
+        // 미리 보는 묶음에서 아직 고른 것이 없으면 초점 테두리가 있는 첫째에서 시작한다.
+        let index = options.firstIndex { $0.value == passing ?? value } ?? (onPreview == nil ? -1 : 0)
         switch event.keyCode {
-        case 0x7B: move(onPreview == nil ? index - 1 : max(0, index - 1))
+        case 0x7B: move(index - 1)
         case 0x7C: move(index + 1)
         case 0x7E: move(index - columns)
         case 0x7D: move(index < 0 ? 0 : index + columns)
-        case 0x24 where onPreview != nil && passing != nil: choose(index)
+        case 0x24 where onPreview != nil, 0x4C where onPreview != nil: choose(index)
         case 0x24 where onOpen != nil: onOpen?()
         case 0x31: choose(max(0, index))
         default: super.keyDown(with: event)
@@ -143,7 +159,7 @@ final class PickGrid: NSView, ShowsAccent {
     private let spoken = SpokenParts()
     override func accessibilityChildren() -> [Any]? {
         spoken.elements(of: self, options.enumerated().map { index, option in
-            SpokenParts.Part(option.name, .radioButton, isChosen: option.value == value, frame: frame(index)) { [weak self] in self?.choose(index) }
+            SpokenParts.Part(option.name, .radioButton, isChosen: option.value == value, frame: frame(index), unavailable: option.unavailable) { [weak self] in self?.choose(index) }
         })
     }
 }

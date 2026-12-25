@@ -103,21 +103,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 
     /// 하나씩만 두는 창. 이미 있으면 앞으로 가져온다. `isFresh`면 그 창의 내용을 새로 만든다. 창까지 새로 만들면 옛 창 위에 겹친다.
     func show(_ title: String, isResizable: Bool = false, isFresh: Bool = false, _ make: () -> NSView) {
+        let plain: NSWindow.StyleMask = isResizable ? [.titled, .closable, .resizable] : [.titled, .closable]
+        // 내용이 제목 막대의 아래까지 깔리므로 그만큼 창을 늘린다.
+        let room = { (view: NSView) in NSWindow.frameRect(forContentRect: view.frame, styleMask: plain).size }
         if let own = panels[title], isFresh {
-            let size = own.contentView?.frame.size
             let view = make()
-            size.map { view.setFrameSize($0) }
+            // 사람이 크기를 바꾼 창이면 그 크기를 지키고, 바꿀 수 없는 창이면 새 내용의 크기를 따른다. 위쪽 끝은 제자리다.
+            let size = isResizable ? own.contentView?.frame.size ?? room(view) : room(view)
+            let top = own.frame.maxY
+            view.setFrameSize(size)
             own.contentView = view
+            own.setContentSize(size)
+            own.setFrameTopLeftPoint(NSPoint(x: own.frame.minX, y: top))
             Backdrop.dress(own)
         }
         if panels[title] == nil {
             let view = make()
-            let plain: NSWindow.StyleMask = isResizable ? [.titled, .closable, .resizable] : [.titled, .closable]
             let window = NSWindow(contentRect: view.frame, styleMask: plain.union(.fullSizeContentView), backing: .buffered, defer: true)
             window.title = title
             window.contentView = view
-            // 내용이 제목 막대의 아래까지 깔리므로 그만큼 창을 늘린다.
-            window.setContentSize(NSWindow.frameRect(forContentRect: view.frame, styleMask: plain).size)
+            window.setContentSize(room(view))
             window.isReleasedWhenClosed = false
             window.titlebarAppearsTransparent = true
             window.backgroundColor = Palette.panel

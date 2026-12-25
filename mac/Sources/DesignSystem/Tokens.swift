@@ -5,9 +5,15 @@ public enum Palette {
     /// 켜진 상태, 고른 것, 기본 단추에만 쓰는 하나뿐인 강조색. 그리는 뷰는 `NSView.accents`로 받아, 쓰지 않는 창에서는 회색이 된다.
     public static let accent = NSColor(name: nil) { chosen($0) ?? (isDark($0) ? rgb(0.40, 0.62, 1.0) : rgb(0.16, 0.42, 0.86)) }
     /// 바탕 위에 강조색으로 쓰는 글자와 그림
-    static let accentInk = NSColor(name: nil) { appearance in
+    static let accentInk = NSColor(name: nil) { ink($0, onFields: Look.now.cover == nil) }
+    /// 칸의 색 위에 강조색으로 쓰는 글자(고른 카드의 이름). 어두운 유리에서는 칸이 바탕보다 밝아, 여기까지 한 색으로 맞추면 단추와 탭의 강조색이 흰색이 된다.
+    static let accentInkOnField = NSColor(name: nil) { ink($0, onFields: true) }
+
+    private static func ink(_ appearance: NSAppearance, onFields: Bool) -> NSColor {
         let (fill, dark) = (resolved(accent, appearance), isDark(appearance))
-        let backs = [chrome, panel, field].map { resolved($0, appearance) } + (Look.now.cover == nil ? [] : [worstGlass(isDark: dark)])
+        let grounds = [chrome, panel].map { resolved($0, appearance) } + (Look.now.cover == nil ? [] : [worstGlass(isDark: dark)])
+        // 칸의 색은 비칠 수 있다. 바탕에 얹어 보이는 색으로 견준다.
+        let backs = grounds + (onFields ? grounds.map { Contrast.over(resolved(field, appearance), $0) } : [])
         // 옅은 면 위에서도 읽혀야 한다. 대비 증가에서는 그 면도 진해진다.
         let soft = backs.map { Contrast.over(resolved(accentSoft, appearance), $0) }
         return Contrast.legible(fill, on: backs + soft, toward: dark ? .white : .black, least: isRaised(appearance) ? 7 : 4.5)

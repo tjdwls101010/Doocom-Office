@@ -77,6 +77,18 @@ struct AppWindowTests {
         settings.select(2)
         try check(settings, "설정-단축키")
         try check(HelpView(keymap: Keymap()), "도움말")
+        // 앱이 여는 창에서는 내용이 제목 막대의 아래까지 깔린다. 첫 글이 막대에 가리지 않아야 한다.
+        let app = AppDelegate(preferences: Preferences(store: nil))
+        for action in [ScreenAction.settings, .shortcutHelp, .start] {
+            app.act(action)
+            let window = try #require(["설정", "단축키와 도움말", Brand.current.name].compactMap(app.panel).last { $0.isVisible })
+            window.layoutIfNeeded()
+            let content = try #require(window.contentView)
+            let bar = window.frame.height - window.contentLayoutRect.height
+            let tops = content.descendants(NSControl.self).filter { !$0.isHiddenOrHasHiddenAncestor }.map { own in content.frame.height - own.convert(own.bounds, to: nil).maxY }
+            #expect(bar > 20 && tops.allSatisfy { $0 >= bar }, "\(action) \(tops.min() ?? 0) \(bar)")
+            window.close()
+        }
     }
 
     @Test("설정에서 고른 모습은 남고, 비침은 리퀴드일 때만 움직이며, 시스템이 막으면 까닭을 말하고 고른 것은 지우지 않는다")
@@ -107,7 +119,9 @@ struct AppWindowTests {
         let old = Preferences(store: nil)
         let pane = LooksPane(preferences: old)
         let two = try #require(pane.descendants(PickGrid.self).first)
-        _ = (two.accessibilityChildren()?[1] as? NSAccessibilityElement)?.accessibilityPerformPress()
+        let off = try #require(two.accessibilityChildren()?[1] as? NSAccessibilityElement)
+        #expect(off.isAccessibilityEnabled() == false && off.accessibilityHelp()?.contains("macOS 26") == true)
+        _ = off.accessibilityPerformPress()
         #expect(old.look == nil && pane.descendants(NSTextField.self).contains { $0.stringValue.contains("macOS 26") })
     }
 
@@ -122,26 +136,47 @@ struct AppWindowTests {
         let window = try #require(app.panel(Brand.current.name))
         defer { window.close() }
         let start = try #require(window.contentView as? StartView)
-        #expect(window.firstResponder !== start && !(window.firstResponder is PickGrid), "첫 초점은 하려던 일에 둔다")
+        #expect(window.firstResponder === start.start && start.start != nil, "첫 초점은 하려던 일에 둔다")
         let grid = try #require(start.descendant(PickGrid.self))
         func key(_ code: UInt16) throws { grid.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))) }
         #expect(grid.value == nil && Look.now.cover == nil)
         window.makeFirstResponder(grid)
         try key(0x7C)
-        try key(0x7C)
         #expect(Look.now.cover == Look.usualCover && !window.isOpaque && preferences.look == nil, "보기만 했다")
         window.makeFirstResponder(start.start)
         #expect(Look.now.cover == nil && window.isOpaque && preferences.look == nil)
-        window.makeFirstResponder(grid)
-        try key(0x7C)
-        try key(0x7C)
-        try key(0x24)
-        #expect(preferences.look == .init(.liquid) && grid.value == "liquid" && Look.now.cover == Look.usualCover)
-        window.makeFirstResponder(start.start)
+        // 창을 닫거나 첫 화면을 다시 불러도 그렇다. 그때는 초점을 잃었다는 말이 오지 않는다.
+        for leaving in [{ window.close() }, { app.act(.start) }, { NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window) }] {
+            app.act(.start)
+            let own = try #require(window.contentView?.descendant(PickGrid.self))
+            window.makeFirstResponder(own)
+            do { own.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 0x7C))) }
+            #expect(Look.now.cover != nil)
+            leaving()
+            #expect(Look.now.cover == nil && preferences.look == nil)
+        }
+        app.act(.start)
+        let fresh = try #require(window.contentView as? StartView)
+        let again = try #require(fresh.descendant(PickGrid.self))
+        func key2(_ code: UInt16) throws { again.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))) }
+        window.makeFirstResponder(again)
+        try key2(0x7C)
+        try key2(0x4C)
+        #expect(preferences.look == .init(.liquid) && again.value == "liquid" && Look.now.cover == Look.usualCover)
+        window.makeFirstResponder(fresh.start)
         #expect(Look.now.cover == Look.usualCover)
+        // 설정에서 비침을 바꾼 뒤에 첫 화면의 카드를 눌러도 그 비침이 남는다. 카드는 설정에서 고른 것을 따라 보인다.
+        preferences.look = .init(.solid, cover: 0.1)
+        #expect(again.value == "solid")
+        _ = (again.accessibilityChildren()?[1] as? NSAccessibilityElement)?.accessibilityPerformPress()
+        #expect(preferences.look == .init(.liquid, cover: 0.1))
         // 고른 뒤에 다시 열면 묻지 않는다. 쓸 수 없는 곳에서도 묻지 않는다.
+        let tall = window.frame
         app.act(.start)
         #expect(app.panel(Brand.current.name)?.contentView?.descendant(PickGrid.self) == nil)
+        // 카드가 빠진 만큼 창도 줄고, 위쪽 끝은 그대로다. 카드가 창의 폭을 넓히지도 않는다.
+        window.layoutIfNeeded()
+        #expect(window.frame.height == tall.height - 140 && window.frame.maxY == tall.maxY && tall.width == 760 && window.frame.width == 760, "\(tall) \(window.frame)")
         Look.obstacle = { .oldSystem }
         #expect(!LookCards.needed(Preferences(store: nil)))
         Look.obstacle = { nil }
