@@ -4,19 +4,23 @@ import Foundation
 /// 사용자가 정한 것. 앱이 시작할 때 하나를 만들어 나눠 쓴다.
 @MainActor
 final class Preferences {
+    /// 열린 창이 모두 바로 따를 것이 바뀌었다. 새 창만 따르는 것(`view`, `zoom`)은 알리지 않는다: 한 창에서 사이드바를 여닫을 때 다른 창까지 바뀐다.
     static let changed = Notification.Name("PreferencesChanged")
+    /// 단축키가 바뀌었다. 메뉴를 다시 만드는 일은 느려서 따로 알린다.
+    static let shortcutsChanged = Notification.Name("PreferencesShortcutsChanged")
 
     /// 시험은 `nil`을 넣어 이 Mac의 설정을 건드리지 않는다.
     private let store: UserDefaults?
 
     init(store: UserDefaults?) {
         self.store = store
-        let layout = store?.string(forKey: "layout").flatMap(ChromeLayout.init) ?? .ribbon
         let flag = { (key: String, usual: Bool) in store?.object(forKey: key) as? Bool ?? usual }
-        view = ViewOptions(
-            layout: layout, ribbonOpen: flag("ribbonOpen", true), sidebar: flag("sidebar", true), inspector: flag("inspector", layout == .compact),
-            ruler: flag("ruler", true), spelling: flag("spelling", true)
-        )
+        view = ViewOptions(layout: store?.string(forKey: "layout").flatMap(ChromeLayout.init) ?? .ribbon, sidebar: flag("sidebar", true))
+        (view.ribbonOpen, view.ruler) = (flag("ribbonOpen", true), flag("ruler", true))
+        // 0.1.1까지는 구성을 가리지 않고 하나로 적었다. 그때 쓰던 구성의 것으로 본다.
+        if let old = store?.object(forKey: "inspector") as? Bool { view.inspector = old }
+        if let own = store?.stringArray(forKey: "inspectors") { view.inspectors = Set(own.compactMap(ChromeLayout.init)) }
+        spelling = flag("spelling", true)
         let saved = store?.dictionary(forKey: "shortcuts") as? [String: [String]] ?? [:]
         shortcuts = Dictionary(uniqueKeysWithValues: saved.map { (CommandID($0), $1) })
         newDocumentFormat = store?.string(forKey: "newDocumentFormat") ?? "hwpx"
@@ -27,7 +31,16 @@ final class Preferences {
     var view: ViewOptions {
         didSet {
             guard view != oldValue else { return }
-            save(["layout": view.layout.rawValue, "ribbonOpen": view.ribbonOpen, "sidebar": view.sidebar, "inspector": view.inspector, "ruler": view.ruler, "spelling": view.spelling])
+            save(["layout": view.layout.rawValue, "ribbonOpen": view.ribbonOpen, "sidebar": view.sidebar, "inspectors": view.inspectors.map(\.rawValue).sorted(), "ruler": view.ruler])
+        }
+    }
+
+    /// 틀린 낱말에 밑줄을 긋는가
+    var spelling: Bool {
+        didSet {
+            guard spelling != oldValue else { return }
+            save(["spelling": spelling])
+            tell(Self.changed)
         }
     }
 
@@ -36,6 +49,7 @@ final class Preferences {
         didSet {
             guard shortcuts != oldValue else { return }
             save(["shortcuts": Dictionary(uniqueKeysWithValues: shortcuts.map { ($0.name, $1) })])
+            tell(Self.shortcutsChanged)
         }
     }
 
@@ -44,8 +58,6 @@ final class Preferences {
 
     var keymap: Keymap { Keymap(overrides: shortcuts) }
 
-    private func save(_ values: [String: Any]) {
-        for (key, value) in values { store?.set(value, forKey: key) }
-        NotificationCenter.default.post(name: Self.changed, object: self)
-    }
+    private func save(_ values: [String: Any]) { for (key, value) in values { store?.set(value, forKey: key) } }
+    private func tell(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: self) }
 }

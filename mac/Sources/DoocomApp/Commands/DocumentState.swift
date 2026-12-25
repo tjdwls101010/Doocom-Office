@@ -22,6 +22,8 @@ struct DocumentState: Equatable {
     var view = ViewOptions()
     /// 켜 두었더라도 창이 좁으면 숨는다. 지금 실제로 보이는가
     var panels = Panels()
+    /// 틀린 낱말에 밑줄을 긋는가. 창이 아니라 앱의 설정이다.
+    var spelling = true
     var zoom: CGFloat = 1
 
     var hasSelection: Bool { context.selected.kind != .caret }
@@ -34,15 +36,40 @@ struct Panels: Equatable {
     var inspector = false
 }
 
+/// 창 하나의 모습. 창마다 다를 수 있고, 새 창은 마지막에 바꾼 것을 따른다.
 struct ViewOptions: Equatable {
-    var layout = ChromeLayout.ribbon
+    var layout: ChromeLayout
     var ribbonOpen = true
-    var sidebar = true
-    var inspector = false
+    var sidebar: Bool
     var ruler = true
-    var spelling = true
+    /// 속성 패널을 열어 둔 구성들. 간결 구성에는 리본이 없으니 서식을 바꿀 곳이 처음부터 열려 있다.
+    var inspectors: Set<ChromeLayout> = [.compact]
     /// 폭이 모자라 둘 중 하나만 보일 때 남길 판. 마지막에 연 것이다. 없으면 화면 구성이 정한다.
     var favored: Panel?
 
     enum Panel { case sidebar, inspector }
+
+    init(layout: ChromeLayout = .ribbon, sidebar: Bool = true) { (self.layout, self.sidebar) = (layout, sidebar) }
+
+    init(layout: ChromeLayout = .ribbon, sidebar: Bool = true, inspector: Bool) {
+        self.init(layout: layout, sidebar: sidebar)
+        self.inspector = inspector
+    }
+
+    /// 지금 구성에서 속성 패널을 열어 두었는가
+    var inspector: Bool {
+        get { inspectors.contains(layout) }
+        set { if newValue { inspectors.insert(layout) } else { inspectors.remove(layout) } }
+    }
+
+    /// `old`에서 `new`로 바뀐 것만 옮겨 받는다. 다른 창이나 설정에서 그사이 바꾼 것은 그대로 둔다.
+    mutating func take(_ new: ViewOptions, from old: ViewOptions) {
+        func take<T: Equatable>(_ key: WritableKeyPath<ViewOptions, T>) { if new[keyPath: key] != old[keyPath: key] { self[keyPath: key] = new[keyPath: key] } }
+        take(\.layout)
+        take(\.ribbonOpen)
+        take(\.sidebar)
+        take(\.ruler)
+        inspectors.formUnion(new.inspectors.subtracting(old.inspectors))
+        inspectors.subtract(old.inspectors.subtracting(new.inspectors))
+    }
 }
