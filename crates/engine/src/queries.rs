@@ -2,6 +2,7 @@
 
 use crate::{
     address::{Address, CellRange, ObjectAddress},
+    cell_name::CellName,
     cmd::{
         document::InformationFormat,
         page::{ColumnFormat, NumberPlace, PageFormat},
@@ -59,6 +60,8 @@ pub struct Around {
     pub table: Option<ObjectAddress>,
     /// 그 표에서 커서가 있는 칸
     pub cell: Option<CellRange>,
+    /// 그 칸의 줄과 칸의 이름
+    pub cell_name: Option<CellName>,
     /// 셀 블록이면 그 줄 수와 칸 수
     pub cells: Option<(usize, usize)>,
     /// 고른 개체나, 커서를 품은 글상자
@@ -372,6 +375,7 @@ impl Session {
                     last: corner,
                 }
             }),
+            cell_name: CellName::of(document, &self.caret().path),
             cells: match &selected {
                 Selected::Cells { cells, .. } => {
                     Some((cells.last.0 - cells.first.0 + 1, cells.last.1 - cells.first.1 + 1))

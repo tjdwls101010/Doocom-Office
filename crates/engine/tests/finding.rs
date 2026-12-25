@@ -456,3 +456,29 @@ fn 고른_칸들_안에서만_바꾼다() {
         assert!(session.run("text.replace", own).is_err());
     }
 }
+
+#[test]
+fn 표에서_찾은_곳은_줄과_칸의_이름을_함께_말한다() {
+    let mut session = Session::new(doocom_engine::FileFormat::Hwpx, fonts());
+    let text = json!([
+        ["구분", "1분기", "기한"],
+        ["설계", "완료", "3월 말"],
+        ["개발", "", "6월 말"]
+    ]);
+    run(
+        &mut session,
+        "table.create",
+        json!({ "at": "s1/p1", "rows": 3, "columns": 3, "text": text }),
+    );
+    let mut find = |text: &str| {
+        let query: Query = serde_json::from_value(json!({ "text": text })).unwrap();
+        json!(session.find(&query, 10).unwrap()[0].cell)
+    };
+    assert_eq!(
+        find("6월"),
+        json!({ "row": 3, "column": 3, "row_name": "개발", "column_name": "기한" })
+    );
+    // 이름의 칸은 저를 이름으로 말하지 않는다.
+    assert_eq!(find("기한"), json!({ "row": 1, "column": 3, "row_name": "구분" }));
+    assert_eq!(find("설계"), json!({ "row": 2, "column": 1, "column_name": "구분" }));
+}

@@ -126,7 +126,7 @@ struct EngineCall: Sendable {
 enum ScreenAction: Equatable, Sendable {
     case start, share, print, exportPDF, exportPNG, exportText(markdown: Bool)
     case extendSelection, copyFormat, pasteFormat, brushFormat, deleteWord(forward: Bool), deleteLine, deleteToLineEnd
-    case find, findNext, findPrevious, replace, commandPalette
+    case find, findSelection, findNext, findPrevious, replace, commandPalette
     case toggleRibbon, setLayout(ChromeLayout), toggleSidebar, toggleInspector, toggleRuler, toggleMarks, toggleBareLines, toggleSpelling
     case zoomIn, zoomOut, zoomActual, zoomWidth, zoomPage, allPages
     case selectBlock, selectRows, selectColumns

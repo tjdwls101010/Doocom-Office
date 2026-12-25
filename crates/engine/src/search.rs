@@ -2,6 +2,7 @@
 
 use crate::{
     address::Address,
+    cell_name::CellName,
     format::{char::CharFormat, json, para::ParaFormat},
     queries::page_of,
     registry::CommandError,
@@ -59,6 +60,9 @@ pub struct Found {
     /// 같은 문단에서 앞뒤로 이어지는 글(스무 글자까지)
     pub before: String,
     pub after: String,
+    /// 표의 칸이면 몇 행 몇 열이고 그 줄과 칸의 이름이 무엇인지
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cell: Option<CellName>,
 }
 
 /// 찾은 것들. `find`와 달리 모두 자세히 적지는 않는다.
@@ -390,6 +394,7 @@ impl Session {
                 page: page_of(&starts, &own.path, own.range.start),
                 before: before.chars().skip(skipped).collect(),
                 after: after.chars().take(AROUND).collect(),
+                cell: CellName::of(document, &own.path),
                 text: own.text,
             }
         });

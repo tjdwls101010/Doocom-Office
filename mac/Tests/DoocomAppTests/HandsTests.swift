@@ -576,6 +576,29 @@ struct HandsTests {
         #expect(bench.window.dialog == nil)
     }
 
+    @Test("찾을 말을 다른 앱과 나누고, ⌘E는 화면을 두고 고른 글을 찾을 말로 삼는다. 표에서 찾은 곳은 줄과 칸의 이름을 보인다")
+    func sharedFindText() throws {
+        let bench = try open(.text("s1/p1", 0, 5))
+        let pane = bench.window.workspace.sidebar.find
+        let picked = (bench.session.paragraphText as NSString).substring(with: bench.session.paragraphSelection)
+        bench.window.setOptions(ViewOptions(sidebar: false))
+        bench.window.perform("edit.find.selection")
+        #expect(pane.query.text == picked && FindPane.shared.string(forType: .string) == picked && !bench.window.options.sidebar)
+        // 다른 앱에서 찾은 뒤에 이어 찾으면 그 말이다.
+        FindPane.shared.clearContents()
+        FindPane.shared.setString("문서", forType: .string)
+        bench.window.perform("edit.find.next")
+        #expect(pane.query.text == "문서" && (bench.session.paragraphText as NSString).substring(with: bench.session.paragraphSelection) == "문서")
+        // 여기서 친 말이 더 새것이면 그것으로 찾는다.
+        FindPane.shared.clearContents()
+        FindPane.shared.setString("다른 앱의 말", forType: .string)
+        pane.box.text = "완료"
+        pane.box.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        bench.window.perform("edit.find.next")
+        #expect(pane.query.text == "완료" && FindPane.shared.string(forType: .string) == "완료")
+        #expect(pane.matches.first?.cell?.short == "설계 · 1분기")
+    }
+
     @Test("흔한 글자는 앞의 500곳만 늘어놓되, 모두 몇 곳이고 몇 번째인지는 센다")
     func manyMatches() throws {
         let session = try EngineSession(newDocument: "hwpx")

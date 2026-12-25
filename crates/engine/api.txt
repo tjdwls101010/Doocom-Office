@@ -159,7 +159,7 @@ fn wrong_json
 struct Address { offset }
 struct AddressError
 struct Affected { at, what }
-struct Around { selected, table, cell, cells, object }
+struct Around { selected, table, cell, cell_name, cells, object }
 struct CellFormats { cells, mixed }
 struct CellRange
 struct Clip
@@ -170,7 +170,7 @@ struct FieldEntry { kind, name, number, at, text, filled, guide, memo, form_edit
 struct FieldPart { rev, fields, next }
 struct FieldRef
 struct Formats { char, char_mixed, para, para_mixed, style, style_mixed, list, list_mixed }
-struct Found { from, to, text, page, before, after }
+struct Found { from, to, text, page, before, after, cell }
 struct Geometry { tables, objects, text }
 struct Heading { at, level, label, text, page }
 struct LocatedReport { preserved, rewritten, relined, removed, lost }
