@@ -13,6 +13,8 @@ enum Press: Equatable {
     case anchored(object: String)
     /// 표의 경계. 끌면 옮기고, 끌지 않으면 보통 누르기다.
     case border(table: String, axis: String, number: Int)
+    /// 본문의 왼쪽 여백. 한 번 누르면 줄, 두 번 누르면 문단을 고르고, 끌면 여러 줄이다.
+    case margin
     /// 글이나 고르지 않은 개체나 빈 곳. 엔진이 가장 가까운 글자나 개체를 찾는다.
     case content
 }
@@ -24,8 +26,9 @@ extension Press {
 
     static func at(_ point: CGPoint, extending: Bool = false, in view: PageView) -> (press: Press, page: Int, rect: CGRect) {
         let (page, own) = view.pagePoint(point)
-        guard view.isEditable else { return (.content, page, .zero) }
         let here = view.handles.geometry(page, view)
+        let plain: Press = !extending && isMargin(own, on: page, here, in: view) ? .margin : .content
+        guard view.isEditable else { return (plain, page, .zero) }
         if let object = here.objects.first(where: { $0.object == view.handles.selected }) {
             if let (x, y) = view.handles.knob(of: object, at: own, in: view) { return (.size(object: object.object, x: x, y: y), page, object.rect) }
             // 글 뒤에 깔린 것은 그 위의 글을 누르면 글이다.
@@ -33,7 +36,13 @@ extension Press {
         }
         // ⇧누르기는 앞의 선택을 여기까지 늘리려는 것이다.
         if !extending, let (table, press) = border(at: own, in: here, near: reach / view.zoom) { return (press, page, table.rect) }
-        return (.content, page, .zero)
+        return (plain, page, .zero)
+    }
+
+    /// 여백에 놓인 그림과 표는 그것을 누른 것이다. 머리말을 고치는 중에는 본문의 줄을 고를 수 없다.
+    private static func isMargin(_ own: CGPoint, on page: Int, _ here: PageGeometry, in view: PageView) -> Bool {
+        guard view.repeatedKind == nil, own.x >= 0, own.y >= 0, let paper = view.session.paper(ofPage: page), own.x < paper.left - 2, own.y <= paper.height else { return false }
+        return !here.objects.contains { !$0.isBehind && $0.rect.contains(own) } && !here.tables.contains { $0.rect.contains(own) }
     }
 
     /// 경계는 글이 없는 틈과 표의 바깥쪽에서만 잡는다. 기본 표는 글과 경계 사이가 1.4pt뿐이라, 가까운 것만으로 정하면 글을 눌러도 경계가 잡힌다.
@@ -64,7 +73,23 @@ extension Press {
         case .size(_, let x, let y): x == 0 ? .resizeUpDown : y == 0 ? .resizeLeftRight : .crosshair
         case .move: .openHand
         case .anchored: .arrow
+        case .margin: Self.rightArrow
         case .content: .iBeam
         }
     }
+
+    /// 오른쪽 위를 가리키는 화살표. 여백에서 누르면 오른쪽의 줄이 골라진다는 뜻이다.
+    private static let rightArrow: NSCursor = {
+        let arrow = NSCursor.arrow
+        let size = arrow.image.size
+        let flipped = NSImage(size: size, flipped: false) { rect in
+            let turn = NSAffineTransform()
+            turn.translateX(by: size.width, yBy: 0)
+            turn.scaleX(by: -1, yBy: 1)
+            turn.concat()
+            arrow.image.draw(in: rect)
+            return true
+        }
+        return NSCursor(image: flipped, hotSpot: NSPoint(x: size.width - arrow.hotSpot.x, y: arrow.hotSpot.y))
+    }()
 }

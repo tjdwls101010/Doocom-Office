@@ -268,6 +268,7 @@ public final class PageView: NSView {
         spelling.draw(in: self, dirtyRect)
         handles.draw(in: self)
         drawRuling()
+        if let hint, let hovered { CanvasHandles.drawReading(hint, beside: hovered.at, in: self, isQuiet: true) }
     }
 
     /// 눈금자에서 끄는 동안의 자리(커서가 있는 쪽의 왼쪽에서 잰 포인트)와 값
@@ -386,7 +387,8 @@ public final class PageView: NSView {
         window?.makeFirstResponder(self)
         finishComposing()
         delegate?.pageViewStopsKeys(self)
-        (isExtending, ignoresDrag) = (false, false)
+        (isExtending, ignoresDrag, marginDrag) = (false, false, nil)
+        hovered = nil
         if event.clickCount == 1 { beforeClick = session.place }
         let point = convert(event.locationInWindow, from: nil)
         let target = pagePoint(point)
@@ -398,6 +400,7 @@ public final class PageView: NSView {
         }
         let (press, page, rect) = Press.at(point, extending: event.modifierFlags.contains(.shift), in: self)
         if handles.begin(press, page: page, rect: rect, at: point, in: self) { return }
+        if press == .margin { return selectFromMargin(event.clickCount, target) }
         click(event)
         // 고른 채로 바로 끌면 옮긴다.
         guard session.context?.isObjectPicked == true else { return }
@@ -439,6 +442,14 @@ public final class PageView: NSView {
             return
         }
         let target = pagePoint(point)
+        if let marginDrag {
+            selectLines(from: marginDrag, to: target)
+            let isScrolling = autoscroll(with: event)
+            refresh(scrollToCaret: false)
+            stopHolding()
+            if isScrolling { perform(#selector(mouseDragged(with:)), with: event, afterDelay: 0.05, inModes: [.common]) }
+            return
+        }
         if !dragCells(to: target.page, target.point), !dragUnits(to: target.page, target.point) { session.move(toPage: target.page, point: target.point, extending: true) }
         let isScrolling = autoscroll(with: event)
         refresh(scrollToCaret: false)
@@ -482,10 +493,71 @@ public final class PageView: NSView {
         refresh(scrollToCaret: false)
     }
 
-    public override func mouseMoved(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        guard pageFrames.contains(where: { $0.contains(point) }) else { return NSCursor.arrow.set() }
-        Press.at(point, extending: event.modifierFlags.contains(.shift), in: self).press.cursor.set()
+    public override func mouseMoved(with event: NSEvent) { point(at: convert(event.locationInWindow, from: nil), event.modifierFlags) }
+
+    /// ⌘을 누르거나 떼면 포인터를 움직이지 않아도 링크 위의 커서가 바뀐다.
+    public override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        guard let window, !handles.isDragging, case let point = convert(window.mouseLocationOutsideOfEventStream, from: nil), visibleRect.contains(point) else { return }
+        self.point(at: point, event.modifierFlags)
+    }
+
+    private func point(at point: CGPoint, _ modifiers: NSEvent.ModifierFlags) {
+        guard pageFrames.contains(where: { $0.contains(point) }) else {
+            hovered = nil
+            return NSCursor.arrow.set()
+        }
+        let press = Press.at(point, extending: modifiers.contains(.shift), in: self).press
+        let target = pagePoint(point)
+        let link = press == .content ? session.under(onPage: target.page, at: target.point)?.link : nil
+        (link != nil && modifiers.contains(.command) ? NSCursor.pointingHand : press.cursor).set()
+        guard link?.at != hovered?.link.at || link == nil else { return }
+        hovered = link.map { ($0, point) }
+    }
+
+    // MARK: 링크 위
+
+    /// 포인터가 올라간 링크. 잠깐 머물면 주소를 보인다. 누르기 전에 어디로 가는지 알아야 한다.
+    private(set) var hovered: (link: FieldEntry, at: CGPoint)? {
+        didSet {
+            guard hovered?.link.at != oldValue?.link.at else { return }
+            showsHint = false
+            NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(showHint), object: nil)
+            if hovered != nil { perform(#selector(showHint), with: nil, afterDelay: 0.4, inModes: [.common]) }
+        }
+    }
+    private var showsHint = false { didSet { if showsHint != oldValue { setNeedsDisplay(visibleRect) } } }
+    @objc func showHint() { showsHint = hovered != nil }
+
+    /// 링크의 주소와 여는 법. 주소는 문서에 적힌 그대로라 꾸민 글자를 드러낸다.
+    var hint: String? { showsHint ? hovered.map { "\(LinkTarget.text(of: $0.link)) · ⌘누르면 열기" } : nil }
+
+    // MARK: 왼쪽 여백
+
+    /// 여백에서 누른 곳. 끌면 여기부터 지금 자리까지의 줄을 고른다.
+    private var marginDrag: (page: Int, point: CGPoint)?
+
+    private func selectFromMargin(_ clicks: Int, _ target: (page: Int, point: CGPoint)) {
+        (cellAnchor, dragUnit) = (nil, nil)
+        if clicks > 1 {
+            session.move(toPage: target.page, point: target.point, extending: false)
+            selectParagraph()
+        } else {
+            marginDrag = target
+            selectLines(from: target, to: target)
+        }
+        refresh(scrollToCaret: false)
+    }
+
+    private func selectLines(from: (page: Int, point: CGPoint), to: (page: Int, point: CGPoint)) {
+        func line(_ own: (page: Int, point: CGPoint)) -> (String, String)? {
+            session.move(toPage: own.page, point: own.point, extending: false)
+            session.move(.lineStart, extending: false)
+            session.move(.lineEnd, extending: true)
+            return session.place.map { ($0.from, $0.to) }
+        }
+        guard let first = line(from), let last = line(to) else { return }
+        try? session.select(from: first, through: last)
     }
 
     public override func updateTrackingAreas() {
@@ -586,6 +658,14 @@ public final class PageView: NSView {
     }
 
     // MARK: 확대
+
+    /// ⌘을 누르고 굴리면 포인터 아래의 글을 제자리에 두고 확대한다. 손을 뗀 뒤에 미끄러지는 것은 받지 않는다.
+    public override func scrollWheel(with event: NSEvent) {
+        guard event.modifierFlags.contains(.command) else { return super.scrollWheel(with: event) }
+        guard event.momentumPhase == [], event.scrollingDeltaY != 0 else { return }
+        let by = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 200 : event.scrollingDeltaY / 10
+        setZoom(zoom * exp(min(max(by, -0.25), 0.25)), around: convert(event.locationInWindow, from: nil))
+    }
 
     /// 트랙패드에서 두 손가락을 벌린다. 손가락 아래의 글이 제자리에 있어야 한다.
     public override func magnify(with event: NSEvent) { setZoom(zoom * (1 + event.magnification), around: convert(event.locationInWindow, from: nil)) }

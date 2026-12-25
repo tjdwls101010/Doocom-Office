@@ -1216,3 +1216,36 @@ fn 합친_칸_하나의_크기는_덮는_줄과_칸을_합친_것이다() {
         [6000, 4000, 4000]
     );
 }
+
+#[test]
+fn 점_아래의_글자와_링크를_커서를_옮기지_않고_안다() {
+    let mut session = workshop_with_fields();
+    let path = |text: &str| {
+        doocom_engine::Address::try_from(text.to_owned())
+            .unwrap()
+            .resolve(session.document())
+            .unwrap()
+    };
+    let path = path("s1/p8");
+    let caret = session.caret().clone();
+    // "누리집"에 링크가 걸려 있다. 글자마다 그 가운데를 묻는다.
+    let own = session.document().paragraph(&path).unwrap().clone();
+    let first = String::from_utf16_lossy(own.units()).find("누리집").unwrap();
+    let first = String::from_utf16_lossy(own.units())[..first].encode_utf16().count();
+    for (offset, is_link) in [(first, true), (first + 2, true), (0, false)] {
+        let at = |offset| Position {
+            path: path.clone(),
+            offset,
+        };
+        let area = session.pages().areas(&(at(offset)..at(offset + 1)))[0];
+        let (x, y) = (area.x + area.width * 0.7, area.top + area.height / 2.0);
+        let under = session.under(area.page, x, y).unwrap();
+        assert_eq!(under.at.unwrap().offset, Some(offset));
+        assert_eq!(
+            under.link.map(|own| own.target.unwrap()),
+            is_link.then(|| "http://www.korea.kr".to_owned())
+        );
+    }
+    assert!(session.under(0, 9900.0, 9900.0).is_none_or(|own| own.link.is_none()));
+    assert_eq!(*session.caret(), caret);
+}

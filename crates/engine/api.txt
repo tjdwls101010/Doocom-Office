@@ -141,6 +141,7 @@ fn Session::try_out
 fn Session::try_typing
 fn Session::type_over
 fn Session::type_text
+fn Session::under
 fn Session::undo
 fn Session::undo_name
 fn Session::words_at_caret

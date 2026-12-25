@@ -178,6 +178,14 @@ public struct FieldEntry: Decodable, Equatable, Sendable {
     public let target: String?
 }
 
+/// 쪽 위의 한 점 아래에 있는 것
+public struct Under: Decodable, Equatable, Sendable {
+    /// 그 점이 놓인 글자의 앞(`s1/p3@5`). 개체 위면 없다.
+    public let at: String?
+    /// 거기 걸린 하이퍼링크
+    public let link: FieldEntry?
+}
+
 /// 쪽 위에서 끌어 바꿀 수 있는 것들(포인트)
 public struct PageGeometry: Decodable, Equatable, Sendable {
     /// 경계선 하나. 번호는 `table.move_border`의 `border`이고, 0번은 표의 왼쪽이나 위쪽 끝이다.

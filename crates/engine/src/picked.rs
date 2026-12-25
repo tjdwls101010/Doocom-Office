@@ -2,6 +2,7 @@
 
 use crate::{
     address::{Address, CellRange, ObjectAddress},
+    fields::{self, FieldEntry},
     queries::{is_behind, kind_of},
     registry::CommandError,
     session::{Motion, Session},
@@ -11,6 +12,15 @@ use doocom_model::{
     table::{Block, Table},
 };
 use serde::Serialize;
+
+/// 쪽 위의 한 점 아래에 있는 것
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Under {
+    /// 그 점이 놓인 글자의 앞. 개체 위면 없다.
+    pub at: Option<Address>,
+    /// 거기 걸린 하이퍼링크
+    pub link: Option<FieldEntry>,
+}
 
 /// 고른 칸이나 개체. 문서가 바뀌면 뜻이 달라지므로, 글이나 표의 틀을 바꾸는 명령 뒤에는 버린다.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,6 +139,47 @@ impl Session {
         let deep = |at: &Position| std::iter::successors(at.path.owner(), |(own, _)| own.path.owner()).count();
         let found = hits.max_by_key(|own| deep(&own.owner))?;
         ObjectAddress::of(self.document(), &found.owner)
+    }
+
+    /// 쪽 위의 한 점 바로 아래에 있는 글자와 링크. 커서를 옮기지 않는다. 글자도 링크가 걸린 개체도 없는 점이면 `None`이다.
+    pub fn under(&mut self, page: usize, x: f64, y: f64) -> Option<Under> {
+        let pages = self.active_pages();
+        let letter = pages.hit(page, x, y).and_then(|spot| {
+            let Position { path, offset } = spot.position;
+            let length = self.document().paragraph(&path)?.len();
+            let at = |offset| Position {
+                path: path.clone(),
+                offset,
+            };
+            // 점이 글자의 오른쪽 반이면 커서는 그 글자의 뒤에 선다. 글자 사이에는 링크의 처음과 끝처럼 너비가 없는 것도 있어, 양쪽으로 처음 만나는 보이는 글자를 본다.
+            let area = |offset: usize| {
+                let areas = pages.areas_on(&(at(offset)..at(offset + 1)), page..page + 1);
+                areas.into_iter().find(|own| own.width > 0.0)
+            };
+            let before = (0..offset).rev().find_map(|own| Some((own, area(own)?)));
+            let after = (offset..length).find_map(|own| Some((own, area(own)?)));
+            let holds = |own: &doocom_layout::Area| {
+                (own.x..=own.x + own.width).contains(&x) && (own.top..=own.top + own.height).contains(&y)
+            };
+            let mut near = [before, after].into_iter().flatten();
+            near.find(|(_, own)| holds(own)).map(|(offset, _)| at(offset))
+        });
+        let object = self.object_at(page, x, y);
+        let object = object.and_then(|own| own.resolve(self.document()).ok());
+        let document = self.document();
+        let link = |at: &Position| {
+            let own = fields::here(document, at)?.entry(document);
+            own.link.is_some().then_some(own)
+        };
+        let at = letter.clone().or(object.clone())?;
+        let link = letter
+            .as_ref()
+            .and_then(link)
+            .or_else(|| object.as_ref().and_then(link));
+        Some(Under {
+            at: letter.map(|_| Address::at(document, &at)),
+            link,
+        })
     }
 
     /// 글 뒤에 깔린 개체의 이 점을 글이 덮고 있는가. 이미 고른 것의 몸통을 잡은 것인지 그 위의 글을 누른 것인지 가른다.

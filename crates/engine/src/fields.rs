@@ -530,7 +530,7 @@ fn innermost(own: Vec<Found>, at: &Position) -> Option<Found> {
 }
 
 /// `innermost(every(document), at)`과 같은 것을 문서를 모두 훑지 않고 찾는다. 커서를 품을 수 있는 것은 그 목록에서 앞에 시작한 필드와 그 목록이 이루는 칸뿐이다. 순번은 문서를 모두 세야 알 수 있어 0으로 둔다.
-fn here(document: &Document, at: &Position) -> Option<Found> {
+pub(crate) fn here(document: &Document, at: &Position) -> Option<Found> {
     let found = |(place, name)| Found { place, name, number: 0 };
     if let Some(own) = control(document, at) {
         let mut starting = vec![];

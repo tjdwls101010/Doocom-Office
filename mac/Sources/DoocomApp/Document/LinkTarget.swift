@@ -72,10 +72,19 @@ enum LinkTarget: Equatable {
         return isSafe ? .ask(url) : .reveal(url)
     }
 
+    /// 문서에 적힌 링크를 포인터 옆에 보일 만큼 줄인 것
+    static func text(of field: FieldEntry) -> String {
+        let own = plain((field.target ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+        if own.isEmpty { return "주소가 없는 링크" }
+        let short = own.count > 70 ? own.prefix(45) + "…" + own.suffix(20) : own[...]
+        return field.link == "bookmark" ? "책갈피 “\(short)”" : String(short)
+    }
+
     /// 보이지 않는 글자로 다른 주소처럼 꾸밀 수 없게 드러낸 주소
-    static func shown(_ url: URL) -> String {
-        let text = url.isFileURL ? url.path : url.absoluteString
-        return text.unicodeScalars.map { [.format, .control, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) ? "\\u{\(String($0.value, radix: 16))}" : String($0) }.joined()
+    static func shown(_ url: URL) -> String { plain(url.isFileURL ? url.path : url.absoluteString) }
+
+    private static func plain(_ text: String) -> String {
+        text.unicodeScalars.map { [.format, .control, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) ? "\\u{\(String($0.value, radix: 16))}" : String($0) }.joined()
     }
 
     /// 시험은 창을 띄우거나 다른 앱을 여는 대신 이 셋을 바꾼다.

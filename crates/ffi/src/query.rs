@@ -76,6 +76,10 @@ fn ask(session: &mut Session, name: &str, params: Value) -> Result<Value, String
                 own.y * 100.0
             )))
         }
+        "under" => {
+            let own: Spot = read(params)?;
+            Ok(json!(session.under(own.page, own.x * 100.0, own.y * 100.0)))
+        }
         "touched" => {
             let (from, to) = read::<Shown>(params)?.pages;
             Ok(session
@@ -156,6 +160,14 @@ struct Paper {
 }
 
 /// 쪽 위의 한 점(포인트)
+#[derive(Deserialize)]
+struct Spot {
+    page: usize,
+    x: f64,
+    y: f64,
+}
+
+/// 쪽 위의 한 점과 거기 있는 개체
 #[derive(Deserialize)]
 struct Over {
     object: ObjectAddress,

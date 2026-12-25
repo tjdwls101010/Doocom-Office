@@ -117,14 +117,25 @@ extension PageView: @preconcurrency NSTextInputClient {
         return NSAttributedString(string: text.substring(with: clipped))
     }
 
-    /// 한자 후보 창이 뜰 자리
+    /// 이 범위의 글자가 놓인 자리. 한자 후보 창과 사전 찾아보기가 여기 뜬다. 조합 중인 글자는 아직 문서에 없어 그 자리를 준다.
     public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
-        let place = session.composingAreas.first ?? session.selectionAreas.first ?? session.caret
+        let isAsked = !hasMarkedText() && range.length > 0 && range != session.paragraphSelection
+        let asked = isAsked ? caretParagraph.flatMap { session.areas(from: "\($0)@\(range.location)", to: "\($0)@\(NSMaxRange(range))").first } : nil
+        let place = asked ?? session.composingAreas.first ?? session.selectionAreas.first ?? session.caret
         guard let window else { return .zero }
         return window.convertToScreen(convert(viewRect(place), to: nil))
     }
 
-    public func characterIndex(for point: NSPoint) -> Int { session.paragraphSelection.location }
+    /// 화면의 점에 놓인 글자. 입력기에는 커서가 있는 문단이 글의 전부라, 다른 문단이나 빈 곳이면 없다고 답한다.
+    public func characterIndex(for point: NSPoint) -> Int {
+        guard let window, !hasMarkedText() else { return NSNotFound }
+        let target = pagePoint(convert(window.convertPoint(fromScreen: point), from: nil))
+        let parts = session.under(onPage: target.page, at: target.point)?.at?.split(separator: "@") ?? []
+        guard parts.count == 2, String(parts[0]) == caretParagraph, let index = Int(parts[1]) else { return NSNotFound }
+        return index
+    }
+
+    private var caretParagraph: String? { session.place.flatMap { $0.to.split(separator: "@").first.map(String.init) } }
 
     // MARK: 입력기가 쓰지 않은 키
 
