@@ -88,9 +88,11 @@ pub fn rewrite(
     table!(record::PARA_SHAPE, para_shapes, shapes::read_para, shapes::write_para);
     table!(record::STYLE, named, heads::read_named, heads::write_named);
 
-    // 늘어난 항목은 그 표의 마지막 레코드 뒤에, 표가 없었으면 앞선 표 뒤에 놓는다. 한글은 표를 번호 차례로 적는다.
+    // 늘어난 항목은 그 표의 마지막 레코드 뒤에, 표가 없었으면 앞선 표 뒤에 놓는다.
     let mut added: BTreeMap<usize, Vec<u16>> = BTreeMap::new();
-    for tag in tables.keys() {
+    let mut order: Vec<u16> = tables.keys().copied().collect();
+    order.sort_by_key(|tag| place_of_table(*tag));
+    for tag in &order {
         added.entry(end_of_table(&records, *tag)).or_default().push(*tag);
     }
     let mut out = Vec::with_capacity(original.len());
@@ -125,9 +127,21 @@ pub fn rewrite(
     Ok(out)
 }
 
+/// 아이디 매핑 아래에 표가 놓이는 차례. 번호 차례이되 변경 추적은 스타일과 메모의 모양 바로 뒤에, 만든 이가 기록보다 먼저 온다. 다른 데 두면 한글이 손상된 파일이라고 한다. 표가 아니면 `None`이다.
+fn place_of_table(tag: u16) -> Option<u16> {
+    match tag {
+        record::DOCUMENT_PROPERTIES..=record::STYLE => Some(tag),
+        record::MEMO_SHAPE => Some(record::STYLE + 1),
+        record::TRACK_CHANGE_AUTHOR => Some(record::STYLE + 2),
+        record::TRACK_CHANGE => Some(record::STYLE + 3),
+        _ => None,
+    }
+}
+
 /// `tag`의 표가 끝나는 자리(레코드 번호). 마지막 레코드의 하위 레코드까지 지난 곳이다.
 fn end_of_table(records: &[Record], tag: u16) -> usize {
-    let known = |record: &Record| (record::DOCUMENT_PROPERTIES..=tag).contains(&record.tag);
+    let own = place_of_table(tag);
+    let known = |record: &Record| place_of_table(record.tag).is_some_and(|at| Some(at) <= own);
     let Some(last) = records.iter().rposition(known) else {
         return 0;
     };

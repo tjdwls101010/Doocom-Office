@@ -3171,3 +3171,57 @@ fn 어디서_잘린_개체도_읽다가_죽지_않는다() {
     let opened = open(&paragraphs);
     assert_eq!(opened.document.sections[0].paragraphs.len(), 4 * 150 * 10 + 1);
 }
+
+/// 변경 추적 문서는 지운 글까지 든 본문을 `/ViewText`에 따로 두고 파일 머리의 14번 비트를 켠다. 개발용 hwp 1,742개에서 둘은 늘 함께 있다. 한컴 뷰어는 그 비트가 켜져 있으면 `/BodyText`를 보지 않으므로, 본문만 고치면 고친 글이 보이지 않는다.
+#[test]
+fn 변경_추적_문서를_고치면_옛_본문의_사본을_빼고_알린다() {
+    const TRACKED: u32 = 1 << 14;
+    let file = |flags: u32| {
+        let file = package_with(flags, doc_info(1), &[deflate(&simple(&ended("남은 글")))]);
+        let mut file = cfb::CompoundFile::open(Cursor::new(file)).unwrap();
+        file.create_storage("/ViewText").unwrap();
+        let review = deflate(&simple(&ended("지운 글과 남은 글")));
+        file.create_stream("/ViewText/Section0")
+            .unwrap()
+            .write_all(&review)
+            .unwrap();
+        file.flush().unwrap();
+        file.into_inner().into_inner()
+    };
+    let original = file(1 | TRACKED);
+    let opened = read(&original).unwrap();
+    let flags = |file: &[u8]| u32::from_le_bytes(raw(file, "/FileHeader")[36..40].try_into().unwrap());
+
+    let (same, report) = save(&opened, &opened.document, &SettledLayout::default());
+    assert_eq!((same == original, report.lost), (true, vec![]));
+
+    let mut document = opened.document.clone();
+    insert(&mut document, 0, 0, "고친 ");
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert_eq!(report.lost, ["변경 추적에서 지운 글의 기록"]);
+    assert_eq!(flags(&saved), 1);
+    let package = cfb::CompoundFile::open(Cursor::new(&saved[..])).unwrap();
+    assert!(!package.exists("/ViewText"));
+    // 다음에 저장할 때는 더 잃을 것이 없다.
+    let again = read(&saved).unwrap();
+    let mut document = again.document.clone();
+    insert(&mut document, 0, 0, "또 ");
+    let (saved, report) = save(&again, &document, &SettledLayout::default());
+    assert!(report.lost.is_empty(), "{report:?}");
+    assert_eq!(
+        paragraph(&read(&saved).unwrap().document, 0).plain_text(),
+        "또 고친 남은 글"
+    );
+
+    // 비트가 꺼져 있으면 한글도 `/BodyText`를 읽는다. 뜻을 모르는 스트림이니 그대로 둔다.
+    let opened = read(&file(1)).unwrap();
+    let mut document = opened.document.clone();
+    insert(&mut document, 0, 0, "고친 ");
+    let (saved, report) = save(&opened, &document, &SettledLayout::default());
+    assert!(report.lost.is_empty(), "{report:?}");
+    assert!(
+        cfb::CompoundFile::open(Cursor::new(&saved[..]))
+            .unwrap()
+            .exists("/ViewText/Section0")
+    );
+}
