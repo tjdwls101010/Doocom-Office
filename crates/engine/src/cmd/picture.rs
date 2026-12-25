@@ -20,7 +20,7 @@ use doocom_model::{
     document::Document,
     frame::{Extent, Frame, TextWrap},
     number::NumberKind,
-    object::{Crop, Matrix, Object, Picture, Placing, Point, Shape, ShapeKind, Size, Step},
+    object::{Crop, Flip, Matrix, Object, Picture, Placing, Point, Shape, ShapeKind, Size, Step},
     paragraph::{Control, ControlKind},
     position::{ParagraphPath, Position},
     resource::{Resource, ResourceData},
@@ -128,12 +128,17 @@ pub fn picture(
         width: natural(pixels.width),
         height: natural(pixels.height),
     };
+    // 사진기는 돌려 찍은 사진을 누인 채로 두고 방향만 적는다. 한글은 그것을 보지 않으므로 여기서 돌려 놓아야 어디서나 바로 보인다.
+    let (degrees, flip) = upright(&bytes);
+    let is_lying = degrees % 180 != 0;
+    let seen = if is_lying { across(source) } else { source };
     let room = if fit {
         room(&context.draft.document, path)
     } else {
         HwpUnit(i32::MAX)
     };
-    let size = placed(source, width, height, room)?;
+    let whole = placed(seen, width, height, room)?;
+    let size = if is_lying { across(whole) } else { whole };
     let resource = add(&mut context.draft.document, extension, bytes);
     let point = |x, y| Point { x, y };
     let zero = HwpUnit::ZERO;
@@ -158,7 +163,68 @@ pub fn picture(
         kind: ShapeKind::Picture(Box::new(own)),
         ..new_shape(&context.draft.document, source, size)
     };
+    let turned = shape
+        .turned(size, degrees, flip)
+        .filter(|_| (degrees, flip) != (0, Flip::default()));
+    let (shape, size) = turned.unwrap_or((shape, size));
     Ok(shape_control(shape, size))
+}
+
+fn across(own: Size) -> Size {
+    Size {
+        width: own.height,
+        height: own.width,
+    }
+}
+
+/// JPEG에 적힌 방향(EXIF 0x0112)대로 바로 세우려면 어떻게 뒤집은 다음 시계 방향으로 몇 도 돌려야 하는가. 적혀 있지 않으면 그대로다.
+fn upright(bytes: &[u8]) -> (i32, Flip) {
+    let mirrored = Flip {
+        horizontal: true,
+        vertical: false,
+    };
+    match orientation(bytes) {
+        Some(2) => (0, mirrored),
+        Some(3) => (180, Flip::default()),
+        Some(4) => (180, mirrored),
+        Some(5) => (270, mirrored),
+        Some(6) => (90, Flip::default()),
+        Some(7) => (90, mirrored),
+        Some(8) => (270, Flip::default()),
+        _ => (0, Flip::default()),
+    }
+}
+
+fn orientation(bytes: &[u8]) -> Option<u16> {
+    let mut rest = bytes.strip_prefix(&[0xFF, 0xD8])?;
+    // 조각마다 표시(FF xx)와, 자기까지 센 길이가 있다. 그림의 내용(DA)이 시작되면 더 없다.
+    let tiff = loop {
+        let [0xFF, mark, high, low, ..] = *rest else {
+            return None;
+        };
+        let own = rest.get(4..2 + usize::from(u16::from_be_bytes([high, low])))?;
+        match own.strip_prefix(b"Exif\0\0") {
+            Some(tiff) if mark == 0xE1 => break tiff,
+            _ if mark == 0xDA => return None,
+            _ => rest = &rest[4 + own.len()..],
+        }
+    };
+    let little = tiff.starts_with(b"II");
+    let short = |at: usize| {
+        let own = [*tiff.get(at)?, *tiff.get(at + 1)?];
+        Some(if little {
+            u16::from_le_bytes(own)
+        } else {
+            u16::from_be_bytes(own)
+        })
+    };
+    let (low, high) = if little { (4, 6) } else { (6, 4) };
+    let first = usize::from(short(low)?) | usize::from(short(high)?) << 16;
+    let entries = (0..usize::from(short(first)?)).map(|index| first + 2 + index * 12);
+    entries
+        .into_iter()
+        .find(|at| short(*at) == Some(0x0112))
+        .and_then(|at| short(at + 8))
 }
 
 /// 만들 때의 크기가 `original`이고 `size`로 놓은 도형의 뼈대. 행렬이 항등이면 그릴 때 `size`로 늘어난다. 한글은 항등이어도 늘이기와 돌리기의 짝 하나를 적는다.

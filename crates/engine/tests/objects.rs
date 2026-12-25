@@ -4,6 +4,7 @@
 
 mod common;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use common::*;
 use doocom_engine::{ObjectAddress, Session};
 use doocom_geom::unit::HwpUnit;
@@ -103,6 +104,59 @@ fn 그림은_화소마다_75로_놓이고_넘치면_글의_너비에_맞춘다()
     ] {
         let error = session.run("picture.insert", params).unwrap_err().to_string();
         assert!(error.contains(expected), "{error}");
+    }
+}
+
+/// 사진기가 적는 방향(EXIF)만 있는 JPEG의 머리. 내용은 없지만 크기를 알 수 있다. 가로 400, 세로 300화소다.
+fn photo(orientation: u8, little: bool) -> Vec<u8> {
+    let short = |own: u16| if little { own.to_le_bytes() } else { own.to_be_bytes() };
+    let long = |own: u32| if little { own.to_le_bytes() } else { own.to_be_bytes() };
+    let mut tiff = if little { b"II".to_vec() } else { b"MM".to_vec() };
+    tiff.extend([&short(42)[..], &long(8), &short(1), &short(0x0112), &short(3), &long(1)].concat());
+    tiff.extend([&short(orientation.into())[..], &[0, 0], &long(0)].concat());
+    let exif = [b"Exif\0\0", &tiff[..]].concat();
+    let segment = |mark: u8, own: &[u8]| [&[0xFF, mark], &(own.len() as u16 + 2).to_be_bytes()[..], own].concat();
+    let frame = [8, 1, 44, 1, 144, 1, 1, 0x11, 0];
+    [
+        &[0xFF, 0xD8][..],
+        &segment(0xE0, b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0"),
+        &segment(0xE1, &exif),
+        &segment(0xC0, &frame),
+        &[0xFF, 0xD9],
+    ]
+    .concat()
+}
+
+/// 휴대전화는 세워 찍은 사진을 누인 채로 두고 방향을 6으로 적는다. 한컴 뷰어는 그 방향을 보지 않아, 그대로 넣으면 누워 보인다.
+#[test]
+fn 돌려_찍은_사진은_바로_세워_넣는다() {
+    for (orientation, degrees, mirrored) in [
+        (1, 0, false),
+        (3, 180, false),
+        (6, 90, false),
+        (8, 270, false),
+        (5, 270, true),
+    ] {
+        for little in [true, false] {
+            let mut session = workshop();
+            let data = STANDARD.encode(photo(orientation, little));
+            let params = json!({ "at": "s1/p2@0", "data": data, "width": "30pt" });
+            run(&mut session, "picture.insert", params);
+            let own = object(&session, "s1/p2/o1");
+            // 적은 너비는 바로 선 사진의 너비다.
+            let expected = if degrees % 180 == 0 {
+                (3_000, 2_250)
+            } else {
+                (3_000, 4_000)
+            };
+            assert_eq!(size(&own), expected, "{orientation}");
+            let shape = shape(&own);
+            assert_eq!(
+                (shape.rotation.degrees, shape.flip.horizontal),
+                (degrees, mirrored),
+                "{orientation}"
+            );
+        }
     }
 }
 
