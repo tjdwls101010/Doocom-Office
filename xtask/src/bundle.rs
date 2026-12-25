@@ -209,15 +209,7 @@ pub fn test() -> Result<()> {
     let mut package = vec!["--package-path".to_owned(), "mac".into()];
     package.extend(testing_framework()?);
     run(swift_command("build", &package)?.arg("--build-tests"))?;
-    let listed = swift_command(
-        "test",
-        &[&["list".to_owned()][..], &package, &["--skip-build".into()]].concat(),
-    )?
-    .output()?;
-    if !listed.status.success() {
-        bail!("시험의 목록을 받지 못했다: {}", String::from_utf8_lossy(&listed.stderr));
-    }
-    let units = test_units(&String::from_utf8(listed.stdout)?);
+    let units = test_units(&test_list(&package)?);
     if units.is_empty() {
         bail!("시험이 하나도 없다");
     }
@@ -257,6 +249,24 @@ fn test_units(list: &str) -> Vec<String> {
         };
     }
     long.into_iter().chain(short).collect()
+}
+
+/// 시험의 목록. 한 줄이 시험 하나고 `이름(인자)`로 끝난다. GitHub에서 드물게 줄의 뒤가 잘려 와서 없는 이름의 시험을 돌리려다 실패했다. 온전하지 않은 줄이 있으면 다시 받는다.
+fn test_list(package: &[String]) -> Result<String> {
+    for _ in 0..5 {
+        let options = [&["list".to_owned()][..], package, &["--skip-build".into()]].concat();
+        let listed = swift_command("test", &options)?.output()?;
+        if !listed.status.success() {
+            bail!("시험의 목록을 받지 못했다: {}", String::from_utf8_lossy(&listed.stderr));
+        }
+        let list = String::from_utf8_lossy(&listed.stdout).into_owned();
+        let broken = list.lines().find(|own| !own.trim().is_empty() && !own.ends_with(')'));
+        match broken {
+            Some(line) => println!("시험의 목록이 잘려 다시 받는다: {line}"),
+            None => return Ok(list),
+        }
+    }
+    bail!("시험의 목록이 다섯 번 모두 잘려 왔다")
 }
 
 /// 이름이 `unit`인 묶음이나 함수의 시험을 프로세스 하나에서 돌리고, 끝나면 말한 것을 한꺼번에 보인다.
