@@ -166,6 +166,18 @@ pub fn shorten(value: &mut Value, name: &str, most: usize) {
     value[format!("{name}_total")] = json!(total);
 }
 
+/// 다른 도구의 말로 부른 명령이 여기서는 무엇인가
+fn known_as(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "read" | "show" | "view" | "cat" | "text" | "info" | "open" | "search" | "list" => "inspect",
+        "write" | "edit" | "new" | "create" | "set" | "fill" | "update" | "replace" | "apply" => "run",
+        "draw" | "image" | "png" | "screenshot" | "preview" => "render",
+        "export" | "pdf" | "save" => "convert",
+        "images" | "pictures" => "extract",
+        _ => return None,
+    })
+}
+
 /// `clap`의 오류를 우리말로. 영어 문장이 아니라 오류의 갈래와 거기 딸린 이름을 본다.
 pub fn wrong_argument<'a>(error: &clap::Error, commands: impl Iterator<Item = &'a str>) -> String {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -188,7 +200,10 @@ pub fn wrong_argument<'a>(error: &clap::Error, commands: impl Iterator<Item = &'
             format!("{name}에 `{value}`는 쓸 수 없다. {}", reason.unwrap_or_default())
         }
         ErrorKind::UnknownArgument => {
-            let near = quoted(list(ContextKind::SuggestedArg));
+            let near = match &name[..] {
+                "`-o`" | "`-O`" => "`--out`".into(),
+                _ => quoted(list(ContextKind::SuggestedArg)),
+            };
             let near = if near.is_empty() {
                 near
             } else {
@@ -196,11 +211,16 @@ pub fn wrong_argument<'a>(error: &clap::Error, commands: impl Iterator<Item = &'
             };
             format!("{name}은 받지 않는 인자다{near}")
         }
-        ErrorKind::InvalidSubcommand => format!(
-            "{}라는 명령은 없다. 있는 명령: {}",
-            quoted(list(ContextKind::InvalidSubcommand)),
-            commands.collect::<Vec<_>>().join(", ")
-        ),
+        ErrorKind::InvalidSubcommand => {
+            let name = list(ContextKind::InvalidSubcommand);
+            let near = name.first().and_then(|own| known_as(own));
+            let near = near.map_or(String::new(), |own| format!(" 그 일은 `{own}`이 한다."));
+            format!(
+                "{}라는 명령은 없다.{near} 있는 명령: {}",
+                quoted(name),
+                commands.collect::<Vec<_>>().join(", ")
+            )
+        }
         ErrorKind::MissingRequiredArgument => format!("꼭 있어야 하는 인자가 빠졌다: {name}"),
         ErrorKind::ArgumentConflict => match quoted(list(ContextKind::PriorArg)) {
             prior if prior == name || prior.is_empty() => format!("{name}은 한 번만 적는다"),
