@@ -75,12 +75,20 @@ final class Composer: Plate, NSTextViewDelegate {
 
         static func files(_ board: NSPasteboard) -> [URL] { board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [] }
 
+        /// 시험은 이 Mac의 클립보드를 건드리지 않고 이것을 바꾼다.
+        static var board = NSPasteboard.general
+
         override func paste(_ sender: Any?) {
-            let own = Self.files(.general)
+            let own = Self.files(Self.board)
             if !own.isEmpty { return onFiles(own) }
-            if let picture = AttachmentReader.picture(on: .general) { return onPicture(picture) }
+            if let picture = AttachmentReader.picture(on: Self.board) { return onPicture(picture) }
             pasteAsPlainText(sender)
         }
+
+        // 글만 받는 칸이라 AppKit은 그림을 복사했으면 메뉴의 붙이기를 끈다. 그러면 ⌘V도 듣지 않는다.
+        private var hasAttachment: Bool { !Self.files(Self.board).isEmpty || AttachmentReader.hasPicture(on: Self.board) }
+        override func validateMenuItem(_ item: NSMenuItem) -> Bool { item.action == #selector(paste(_:)) && isEditable && hasAttachment || super.validateMenuItem(item) }
+        override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool { item.action == #selector(paste(_:)) && isEditable && hasAttachment || super.validateUserInterfaceItem(item) }
 
         override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
             let own = Self.files(sender.draggingPasteboard)
@@ -109,7 +117,7 @@ final class Composer: Plate, NSTextViewDelegate {
         input.onPicture = { [weak self] in self?.onPicture($0) }
         chips.rows = 2
         chips.makeMore = { [weak self] in self?.makeMore($0) ?? NSView() }
-        (scroll.documentView, scroll.drawsBackground, scroll.hasVerticalScroller, scroll.autohidesScrollers) = (input, false, true, true)
+        (scroll.documentView, scroll.drawsBackground, scroll.hasVerticalScroller, scroll.autohidesScrollers) = (input, false, false, true)
         button.onPress = { [weak self] in self?.pressed() }
         (tools.orientation, tools.spacing) = (.horizontal, 6)
         for view in [chips, scroll, tools, button] as [NSView] {
@@ -226,11 +234,16 @@ final class Composer: Plate, NSTextViewDelegate {
         grow()
     }
 
-    /// 여덟 줄까지 자라고, 넘으면 칸 안에서 굴린다.
+    private static let tallest: CGFloat = 150
+
+    /// 여덟 줄까지 자라고, 넘으면 칸 안에서 굴린다. 막대는 넘었을 때만 둔다. 막대를 늘 보이는 Mac에서는 막대가 폭을 차지해, 줄이 늘고 칸이 자라면 막대가 사라져 줄이 다시 주는 일이 끝나지 않는다. 그러면 AppKit이 앱을 죽인다.
     private func grow() {
         guard let manager = input.layoutManager, let container = input.textContainer else { return }
         manager.ensureLayout(for: container)
-        height.constant = min(max(20, manager.usedRect(for: container).height.rounded(.up)) + 4, 150)
+        let needed = max(20, manager.usedRect(for: container).height.rounded(.up)) + 4
+        if scroll.hasVerticalScroller != (needed > Self.tallest) { scroll.hasVerticalScroller = needed > Self.tallest }
+        let own = min(needed, Self.tallest)
+        if height.constant != own { height.constant = own }
     }
 
     func textDidChange(_ notification: Notification) { changed() }

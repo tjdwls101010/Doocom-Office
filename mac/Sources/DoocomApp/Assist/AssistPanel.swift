@@ -195,14 +195,17 @@ final class AssistPanel: Surface {
     }
 
     private func draw() {
-        let isReady = preferences.assistIsReady && assistant.agent != nil
+        // 앱을 켜고 처음 열면 AI를 찾는 데 1~2초 걸린다. 그동안 입력칸이 없으면 바로 친 글과 붙인 그림이 문서에 들어간다.
+        let awaited = assistant.agent == nil && center.found == nil ? preferences.assistAgent : nil
+        let kind = assistant.agent?.kind ?? awaited
+        let isReady = preferences.assistIsReady && kind != nil
         let isEmpty = assistant.turns.isEmpty
         past.isHidden = !isBrowsing
         if isBrowsing { past.update(assistant.past) }
         setupScroll.isHidden = isReady || !isEmpty || isBrowsing || assistant.isTerminalAsking
         if !setupScroll.isHidden { setup.update(center.found, isLooking: center.isLooking) }
         let isAsking = (assistant.asking != nil && isReady || assistant.isTerminalAsking) && !isBrowsing
-        if isAsking { lock.update(assistant.isTerminalAsking ? nil : assistant.agent?.kind) }
+        if isAsking { lock.update(assistant.isTerminalAsking ? nil : kind) }
         let wasAsking = !lock.isHidden
         lock.isHidden = !isAsking
         start.isHidden = !isReady || !isEmpty || isAsking || isBrowsing
@@ -211,10 +214,9 @@ final class AssistPanel: Surface {
         (fresh.isEnabled, more.isEnabled) = (assistant.hasTalk && !isBrowsing, (isReady || !isEmpty) && !isBrowsing)
         if !start.isHidden { showIdeas() }
         showTurns()
-        let agent = assistant.agent
-        let model = agent.flatMap { preferences.assistModels[$0.kind] }.flatMap { id in preferences.models(of: agent?.kind ?? "").first { $0[0] == id }?[1] ?? id }
+        let model = kind.flatMap { preferences.assistModels[$0] }.flatMap { id in preferences.models(of: kind ?? "").first { $0[0] == id }?[1] ?? id }
         composer.update(
-            Composer.Shown(sight: assistant.sight, document: assistant.host?.documentName ?? "이 문서", file: assistant.host?.documentFile, files: assistant.attached, mode: assistant.modeNow, agent: agent.map { [AssistCenter.name($0.kind), model].compactMap { $0 }.joined(separator: " · ") }, kind: agent?.kind, isWorking: assistant.isWorking, blocked: agent == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : nil, placeholder: !assistant.hasTalk ? "요청할 내용을 입력하세요" : "추가로 요청할 내용을 입력하세요", canEdit: assistant.host?.session.state?.editable ?? true),
+            Composer.Shown(sight: assistant.sight, document: assistant.host?.documentName ?? "이 문서", file: assistant.host?.documentFile, files: assistant.attached, mode: assistant.modeNow, agent: kind.map { [AssistCenter.name($0), model].compactMap { $0 }.joined(separator: " · ") }, kind: kind, isWorking: assistant.isWorking, blocked: awaited != nil ? "AI를 확인하는 중입니다" : kind == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : nil, placeholder: !assistant.hasTalk ? "요청할 내용을 입력하세요" : "추가로 요청할 내용을 입력하세요", canEdit: assistant.host?.session.state?.editable ?? true),
             dropSight: { [weak self] in self?.assistant.dropSight() }, seeDocument: { [weak self] in self?.assistant.seeDocument() }, detach: { [weak self] in self?.assistant.detach($0) }
         )
         FocusOrder.link(self)

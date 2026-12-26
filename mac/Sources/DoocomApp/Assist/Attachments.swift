@@ -40,9 +40,12 @@ enum AttachmentReader {
     /// 클립보드에 파일은 없고 그림만 있으면(화면을 찍은 것) 그 그림
     @MainActor
     static func picture(on board: NSPasteboard) -> Data? {
-        guard board.availableType(from: [.string]) == nil, let type = board.availableType(from: [.png, .tiff]) else { return nil }
+        guard hasPicture(on: board), let type = board.availableType(from: [.png, .tiff]) else { return nil }
         return board.data(forType: type).flatMap(png)
     }
+
+    /// 그림을 풀지 않고 있는지만 본다. 메뉴를 열 때마다 묻는다.
+    static func hasPicture(on board: NSPasteboard) -> Bool { board.availableType(from: [.string]) == nil && board.availableType(from: [.png, .tiff]) != nil }
 }
 
 /// 이름 옆에 놓을 그림. 그림 파일이면 그 그림의 축소판, 아니면 Finder에 보이는 아이콘이다. 아이콘은 따로 두지 않고 macOS에서 빌린다.
