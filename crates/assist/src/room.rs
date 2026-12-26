@@ -12,6 +12,7 @@ use doocom_model::{document::Document, protection::Protection};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
+    collections::VecDeque,
     ffi::OsString,
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
@@ -22,6 +23,8 @@ use thiserror::Error;
 
 /// 멈추라는 말을 듣고 조용해지기를 기다리는 시간. 넘으면 프로세스를 끝낸다.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// 답의 주소를 풀 수 있게 문서를 기억하는 답의 수. 문단을 나누어 가지므로 하나가 차지하는 것은 작다.
+const TOLD: usize = 20;
 /// 되돌리기 메뉴에 보일 이름
 const NAME: &str = "두컴 AI의 편집";
 
@@ -47,14 +50,32 @@ pub struct Choice {
     pub effort: Option<String>,
 }
 
+/// 부탁이 문서의 어디까지 닿는가
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sight {
+    /// 문서를 보지 않는다. 붙인 자료와 말만 본다.
+    Nothing,
+    Document,
+    /// 읽기는 문서 전체, 고치기는 이 문단들 안에서만 한다. 앞뒤를 읽어야 맞게 고친다.
+    Chosen(Vec<Address>),
+}
+
+impl Sight {
+    fn inside(&self) -> Option<&[Address]> {
+        match self {
+            Sight::Chosen(own) => Some(own),
+            _ => None,
+        }
+    }
+}
+
 pub struct Ask {
     pub choice: Choice,
     pub mode: Mode,
     pub text: String,
     /// 문서의 이름
     pub name: String,
-    /// 고른 곳만 고치게 하려면 그 문단들
-    pub inside: Option<Vec<Address>>,
+    pub sight: Sight,
     /// 화면에 보이는 쪽들. 1부터 센다.
     pub visible: Vec<usize>,
     pub attachments: Vec<Attachment>,
@@ -172,6 +193,8 @@ struct State {
     number: u64,
     /// 마친 부탁과 답들
     history: Vec<(String, String)>,
+    /// 답이 말한 주소를 풀 문서들. 부탁의 번호마다 하나이고 오래된 것부터 버린다.
+    told: VecDeque<(u64, Document)>,
     since: Vec<&'static str>,
     /// 마지막 부탁이 끝난 때의 문서
     seen: Option<Document>,
@@ -235,7 +258,7 @@ impl Room {
         if state.turn.is_some() {
             return Err(NotAsked::Busy);
         }
-        let errand = session.errand(ask.inside.as_deref()).map_err(NotAsked::Place)?;
+        let errand = session.errand(ask.sight.inside()).map_err(NotAsked::Place)?;
         state.number += 1;
         let number = state.number;
         let distribution = "배포용 문서라 고칠 수 없다. 읽고 답하는 것만 된다";
@@ -243,10 +266,11 @@ impl Room {
             Mode::Ask => Some(
                 "지금은 질문 모드라 고칠 수 없다. 어떻게 고치면 되는지 말로 답하고, 모드를 바꾸면 고쳐 줄 수 있다고 알린다",
             ),
+            _ if ask.sight == Sight::Nothing => Some("사람이 이 부탁에서 문서를 뗐다. 고칠 문서가 없다"),
             _ if matches!(errand.start().protection, Protection::Distribution { .. }) => Some(distribution),
             _ => None,
         };
-        let images = ask.attachments.iter().filter_map(|own| match &own.content {
+        let images = ask.attachments.iter().filter_map(|own| match &*own.content {
             Content::Picture { kind, base64 } => Some(Image {
                 kind: (*kind).to_owned(),
                 base64: base64.clone(),
@@ -262,6 +286,7 @@ impl Room {
         let work = Arc::new(Mutex::new(Work {
             errand,
             refusal,
+            sees: ask.sight != Sight::Nothing,
             attachments: ask.attachments,
             mark: own.mark.clone(),
             spilled: None,
@@ -292,7 +317,7 @@ impl Room {
                 },
                 name: &ask.name,
                 selected: &selected,
-                inside: ask.inside.as_deref(),
+                sight: &ask.sight,
                 visible: &ask.visible,
                 attachments,
                 since,
@@ -397,9 +422,23 @@ impl Room {
             return Err(NotNow::Busy.into());
         }
         session.take(*own, NAME)?;
+        // 답의 주소는 AI가 고친 사본의 것이다. 그사이 사람이 앞에 문단을 끼웠으면 지금 문서의 것과 다르다.
+        let mut held = turn.work.lock().unwrap_or_else(PoisonError::into_inner);
+        let told = held.errand.session().document().clone();
+        drop(held);
         state.finish("");
-        state.seen = Some(session.document().clone());
+        state.remember(told, session.document().clone());
         Ok(())
+    }
+
+    /// 이 부탁의 답이 말한 주소가 지금 문서의 어디이고 몇 쪽인가. 없어졌으면 `None`이다.
+    pub fn place(&self, number: u64, at: &Address, session: &mut Session) -> Option<(Address, Option<usize>)> {
+        let state = self.0.state();
+        let then = state.told.iter().find(|(own, _)| *own == number)?.1.clone();
+        drop(state);
+        let now = session.place_since(&then, at)?;
+        let page = session.page_at(&now);
+        Some((now, page))
     }
 
     pub fn is_working(&self) -> bool {
@@ -453,6 +492,15 @@ impl Drop for RoomInside {
 }
 
 impl State {
+    /// 마친 부탁의 답은 `told`를 보고 한 말이고, 그때 사람의 문서는 `seen`이었다.
+    fn remember(&mut self, told: Document, seen: Document) {
+        self.told.push_back((self.number, told));
+        if self.told.len() > TOLD {
+            self.told.pop_front();
+        }
+        self.seen = Some(seen);
+    }
+
     /// 부탁 하나를 마친다. `instead`가 있으면 답 대신 그것을 기억한다.
     fn finish(&mut self, instead: &str) {
         self.used = Some(Instant::now());
@@ -611,8 +659,8 @@ impl RoomInside {
                         .errand
                         .start()
                         .clone();
-                    state.seen = Some(seen);
                     state.finish("");
+                    state.remember(seen.clone(), seen);
                 }
                 return (self.tell)(Event::Finished { number, has_changes });
             }

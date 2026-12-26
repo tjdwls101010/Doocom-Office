@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use doocom_assist::{Ask, Attachment, Choice, Desk, Event, Kind, Mode, NotAsked, NotTaken, Reason, Room, Setup};
+use doocom_assist::{Ask, Attachment, Choice, Desk, Event, Kind, Mode, NotAsked, NotTaken, Reason, Room, Setup, Sight};
 use doocom_engine::{FileFormat, Session};
 use doocom_fonts::Fonts;
 use serde_json::{Value, json};
@@ -66,7 +66,7 @@ impl Stage {
             mode: Mode::Review,
             text: text.into(),
             name: "보고서.hwpx".into(),
-            inside: None,
+            sight: Sight::Document,
             visible: vec![1],
             attachments: vec![],
         }
@@ -291,6 +291,14 @@ wait typed"#;
     ];
     assert_eq!(session.texts(), expected);
     assert!(!stage.room.is_working());
+    // 답이 말한 주소는 AI가 본 문서의 것이다. 사람이 앞에 끼운 만큼 옮겨 간다.
+    let place = |session: &mut Session, at: &str| stage.room.place(1, &at.parse().unwrap(), session);
+    assert_eq!(place(&mut session, "s1/p3"), Some(("s1/p4".parse().unwrap(), Some(1))));
+    session
+        .run("para.delete", json!({ "from": "s1/p4", "to": "s1/p4" }))
+        .unwrap();
+    assert_eq!(place(&mut session, "s1/p3"), None);
+    assert_eq!(place(&mut session, "s9/p1"), None);
 }
 
 #[test]
@@ -373,7 +381,7 @@ fn 허락한_것만_고친다() {
     let more = r#"call edit {"ops": [{"do": "text.replace", "with": {"find": {"text": "분기"}, "replace": "반기"}}]}"#;
     let stage = Stage::new(&format!("{REWRITE}\n{more}"));
     let ask = Ask {
-        inside: Some(vec!["s1/p1".parse().unwrap()]),
+        sight: Sight::Chosen(vec!["s1/p1".parse().unwrap()]),
         ..stage.asking("이것만")
     };
     stage.room.ask(ask, &session).unwrap();
@@ -384,6 +392,22 @@ fn 허락한_것만_고친다() {
         "{answers:?}"
     );
     assert!(stage.read("asks").contains("이 문단들만 고칠 수 있다"));
+    // 문서를 떼고 묻기
+    let stage = Stage::new(&format!("call read {{}}\n{REWRITE}\nsay 네"));
+    let ask = Ask {
+        sight: Sight::Nothing,
+        ..stage.asking("그냥 물어볼게")
+    };
+    stage.room.ask(ask, &session).unwrap();
+    assert!(!stage.finished());
+    let answers = stage.answers();
+    assert!(
+        answers
+            .iter()
+            .all(|own| own.starts_with("오류: 사람이 이 부탁에서 문서를 뗐다")),
+        "{answers:?}"
+    );
+    assert!(!stage.read("asks").contains("매출") && !stage.read("asks").contains("보고서"));
 }
 
 /// 셸을 막아도 우리 명령이 디스크를 읽으면 구멍이다.

@@ -136,6 +136,16 @@ impl Session {
         is_same(self.document(), document)
     }
 
+    /// `then`의 이 문단이 지금 문서의 어디인가. 없어졌거나 알 수 없으면 `None`이다.
+    pub fn place_since(&self, then: &Document, at: &Address) -> Option<Address> {
+        let path = at.resolve(then).ok()?;
+        if self.is_at(then) {
+            return Some(Address::of(then, &path));
+        }
+        let trail = Trail::between(then, self.document());
+        Some(Address::of(self.document(), trail.path(&path)?))
+    }
+
     /// 지금 문서에서 시작하는 일. `inside`를 주면 그 문단들과 그 안에 든 것만 고칠 수 있다. 입혀 보던 모양과 조합 중인 글자는 아직 문서의 것이 아니어서 빠진다.
     pub fn errand(&self, inside: Option<&[Address]>) -> Result<Errand, String> {
         let work = self.duplicate();

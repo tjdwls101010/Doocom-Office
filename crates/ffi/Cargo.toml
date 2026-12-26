@@ -9,6 +9,7 @@ publish.workspace = true
 crate-type = ["staticlib", "rlib"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
+doocom-assist.workspace = true
 doocom-engine.workspace = true
 doocom-fonts.workspace = true
 doocom-layout.workspace = true

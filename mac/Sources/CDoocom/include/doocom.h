@@ -8,6 +8,25 @@
 #include <stdlib.h>
 
 /**
+ * 결과를 넣으려 한 것이 어떻게 됐는가
+ */
+typedef enum DoocomTaken {
+  DoocomTaken_Taken,
+  /**
+   * 글자를 조합하거나 모양을 입혀 보는 중이다. 결과는 그대로 있다. 조금 뒤에 다시 부른다.
+   */
+  DoocomTaken_Busy,
+  /**
+   * 맞춘 뒤에 문서가 또 바뀌었다. `doocom_room_fit`부터 다시 한다.
+   */
+  DoocomTaken_Stale,
+  /**
+   * 넣을 결과가 없다.
+   */
+  DoocomTaken_Nothing,
+} DoocomTaken;
+
+/**
  * 커서를 움직이는 방법
  */
 typedef enum DoocomMotion {
@@ -46,9 +65,18 @@ typedef enum DoocomSaved {
 } DoocomSaved;
 
 /**
+ * 부탁에 붙인 자료 하나. 같은 것을 여러 부탁에 붙일 수 있다.
+ */
+typedef struct DoocomAttachment DoocomAttachment;
+
+typedef struct DoocomDesk DoocomDesk;
+
+/**
  * 인쇄할 쪽들. PDF로 내보낸 것과 같은 쪽이고, 채우지 않은 누름틀의 안내문처럼 화면에만 보이는 것이 없다. 떼어 낸 뒤에 문서를 고치거나 세션을 닫아도 그대로다. 한 번에 한 스레드만 쓴다. `doocom_printed_free`로 돌려준다.
  */
 typedef struct DoocomPrinted DoocomPrinted;
+
+typedef struct DoocomRoom DoocomRoom;
 
 /**
  * 연 문서 하나
@@ -59,6 +87,11 @@ typedef struct DoocomSession DoocomSession;
  * 한 순간의 문서. 세션과 달리 어느 스레드에서 써도 된다.
  */
 typedef struct DoocomSnapshot DoocomSnapshot;
+
+/**
+ * 사건을 받는 함수: `doocom_assist::Event`의 JSON과, 부를 때 준 `user`. 다른 스레드에서 불리고, JSON은 부르는 동안만 살아 있다.
+ */
+typedef void (*_Nullable DoocomTold)(const char*_Nullable , void*_Nullable );
 
 /**
  * 쪽의 왼쪽 위에서 잰 네모(포인트)
@@ -90,6 +123,128 @@ typedef struct DoocomRange {
   uintptr_t start;
   uintptr_t end;
 } DoocomRange;
+
+/**
+ * 이 Mac에 있는 AI의 도구들: `{"path", "agents": [{"kind", "program", "status", "plan", "login", "model", "effort"}]}`. `kind`는 실행 파일의 이름(`claude`, `codex`, `agy`)이고, 없으면 `program`이 null이다. `status`는 `signed_in`, `signed_out`, `unknown`이다. `model`과 `effort`는 따로 고르지 않았을 때 쓸 것이다. 로그인 셸과 도구에 묻느라 몇 초 걸리기도 하므로 주 스레드에서 부르지 않는다. `programs`는 사람이 직접 고른 실행 파일들 `{"claude": "경로"}`이거나 null이다.
+ *
+ * # Safety
+ * `programs`는 0으로 끝나는 문자열이거나 null이어야 한다.
+ */
+char *_Nullable doocom_ai_find(const char *_Nullable programs);
+
+/**
+ * 두컴 AI의 자리를 연다. `folder`는 앱의 자료 폴더 안에서 쓸 곳, `helper`는 `doocom` 실행 파일이다. 실패하면 null이고 `error`에 이유를 넣는다. `doocom_desk_free`로 돌려준다.
+ *
+ * # Safety
+ * `folder`와 `helper`는 0으로 끝나는 문자열, `error`는 null이거나 쓸 수 있는 자리여야 한다.
+ */
+struct DoocomDesk *_Nullable doocom_desk_open(const char *_Nullable folder,
+                                              const char *_Nullable helper,
+                                              char *_Nullable *_Nullable error);
+
+/**
+ * 이 자리의 대화들보다 먼저 돌려줘도 된다. 마지막 대화까지 닫히면 소켓과 폴더를 지운다.
+ *
+ * # Safety
+ * `desk`는 `doocom_desk_open`이 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
+ */
+void doocom_desk_free(struct DoocomDesk *_Nullable desk);
+
+/**
+ * 문서 창 하나의 대화. 실패하면 null이다. `doocom_room_free`로 돌려준다.
+ *
+ * # Safety
+ * `user`는 대화를 돌려준 뒤에도 늦은 사건이 하나 올 수 있으므로, `tell`이 언제 어느 스레드에서 불려도 되는 것이어야 한다.
+ */
+struct DoocomRoom *_Nullable doocom_room_new(const struct DoocomDesk *_Nonnull desk,
+                                             DoocomTold tell,
+                                             void *_Nullable user);
+
+/**
+ * 대화를 닫는다. 하던 부탁은 버린다. `waits`면 AI의 프로세스가 끝날 때까지 기다린다(몇 초를 넘지 않는다). 앱이 꺼질 때 쓴다.
+ *
+ * # Safety
+ * `room`은 `doocom_room_new`가 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
+ */
+void doocom_room_free(struct DoocomRoom *_Nullable room,
+                      bool waits);
+
+/**
+ * 자료로 붙일 파일을 읽는다. 긴 문서는 오래 걸릴 수 있어 주 스레드에서 부르지 않는다. `text`가 있으면 파일 대신 그 글을 `path`의 이름으로 붙인다(PDF에서 뽑은 글). 실패하면 null이고 `error`에 이유를 넣는다. `doocom_attachment_free`로 돌려준다.
+ *
+ * # Safety
+ * `path`는 0으로 끝나는 문자열, `text`는 0으로 끝나는 문자열이거나 null, `error`는 null이거나 쓸 수 있는 자리여야 한다.
+ */
+struct DoocomAttachment *_Nullable doocom_attachment_open(const char *_Nullable path,
+                                                          const char *_Nullable text,
+                                                          char *_Nullable *_Nullable error);
+
+/**
+ * 부탁하는 중이어도 돌려줘도 된다.
+ *
+ * # Safety
+ * `attachment`는 `doocom_attachment_open`이 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
+ */
+void doocom_attachment_free(struct DoocomAttachment *_Nullable attachment);
+
+/**
+ * 부탁을 보내고 바로 돌아온다. `ask`는 `{"kind", "program", "path", "model", "effort", "mode", "text", "name", "sees", "inside", "visible"}`이고, 답은 `{"number"}`나 `{"error"}`다.
+ *
+ * # Safety
+ * `ask`는 0으로 끝나는 문자열, `attachments`는 살아 있는 자료 `count`개의 자리여야 한다. 0개면 null이어도 된다.
+ */
+char *_Nullable doocom_room_ask(const struct DoocomRoom *_Nonnull room,
+                                const struct DoocomSession *_Nonnull session,
+                                const char *_Nullable ask,
+                                const struct DoocomAttachment *const _Nullable *_Nullable attachments,
+                                uintptr_t count);
+
+/**
+ * 하던 부탁을 멈춘다. 문서에는 아무것도 들어가지 않는다.
+ */
+void doocom_room_stop(const struct DoocomRoom *_Nonnull room);
+
+/**
+ * 지금 문서에 넣을 결과를 다른 스레드에서 만들게 한다. 되면 `fitted`, 부딪히면 `clashed`가 온다.
+ */
+void doocom_room_fit(const struct DoocomRoom *_Nonnull room,
+                     const struct DoocomSession *_Nonnull session);
+
+/**
+ * 만들어 둔 결과를 문서에 넣는다. 되돌리기 한 번이고, 커서와 고른 것은 그대로다.
+ */
+enum DoocomTaken doocom_room_take(const struct DoocomRoom *_Nonnull room,
+                                  struct DoocomSession *_Nonnull session);
+
+/**
+ * 나눈 말을 잊고 새 대화를 시작한다. `history`는 이어 갈 대화 `[["부탁", "답"], …]`이거나 null이다.
+ *
+ * # Safety
+ * `history`는 0으로 끝나는 문자열이거나 null이어야 한다.
+ */
+void doocom_room_start_over(const struct DoocomRoom *_Nonnull room,
+                            const char *_Nullable history);
+
+/**
+ * AI가 고친 곳들을 확인했거나 되돌린다. `ids`는 `review` 물음이 준 것들의 배열이고, null이면 모두다. 확인은 문서를 바꾸지 않고, 되돌리기는 되돌리기 한 번이다. 답은 `{"done", "left"}`나 `{"error"}`다. `left`는 사람이 그 뒤에 고쳐 그대로 둔 수다.
+ *
+ * # Safety
+ * `ids`는 0으로 끝나는 문자열이거나 null이어야 한다.
+ */
+char *_Nullable doocom_settle_review(struct DoocomSession *_Nonnull session,
+                                     bool reverts,
+                                     const char *_Nullable ids);
+
+/**
+ * 앞의 답이 말한 곳이 지금 어디인가. `place`는 그 답을 할 때의 주소이고, 답은 지금의 주소와 쪽 `{"at", "page"}`이거나, 없어졌으면 null이다. `room`이 기억하는 것은 마지막 답의 문서다.
+ *
+ * # Safety
+ * `place`는 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_room_place(const struct DoocomRoom *_Nonnull room,
+                                  struct DoocomSession *_Nonnull session,
+                                  uint64_t number,
+                                  const char *_Nullable place);
 
 /**
  * 확정된 글자를 넣는다. `seconds`는 이벤트의 시각(컴퓨터가 켜진 뒤로 흐른 초)이다. 성공이면 null, 실패면 이유
