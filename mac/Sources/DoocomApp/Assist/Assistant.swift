@@ -1,0 +1,397 @@
+import AppKit
+import DesignSystem
+import DoocomKit
+
+/// 대화가 일하는 문서 창
+@MainActor
+protocol AssistHost: AnyObject {
+    var session: EngineSession { get }
+    var documentName: String { get }
+    /// 보이는 쪽들. 1부터 센다.
+    var visiblePages: [Int] { get }
+    /// 암호가 걸렸거나 저장하면 걸릴 문서인가
+    var isLocked: Bool { get }
+    /// 지금 결과를 넣어도 되는가. 치거나 누르는 중이거나 창이 덮여 있으면 아니다.
+    var isResting: Bool { get }
+    /// 보낼 문서에 치던 글을 마저 넣는다.
+    func finishTyping()
+    /// 두컴 AI가 문서를 고쳤거나 되돌렸다. 커서와 보던 자리는 그대로 둔다.
+    func assistantChangedDocument()
+    /// 창의 상태줄에 보일 말
+    func say(_ text: String?, isUrgent: Bool)
+}
+
+/// 한 번 부탁하고 답을 들은 것
+struct AssistTurn: Equatable, Identifiable {
+    enum State: Equatable {
+        case working
+        case done
+        case stopped
+        case failed(AssistTrouble)
+    }
+
+    let id: Int
+    var ask: String
+    /// 부탁에 붙였던 것들의 이름
+    var chips: [String]
+    /// AI에게 간 부탁의 번호. 답이 말한 곳을 찾을 때 쓴다.
+    var number: Int?
+    /// 지금 하는 일
+    var step: String?
+    var answer = ""
+    /// 엔진이 센 사실 한 줄
+    var facts: String?
+    /// 이 답이 고친 곳의 수
+    var changed = 0
+    var state = State.working
+}
+
+/// 문서 창 하나의 대화. 무엇을 보내고 언제 넣는지를 정하고, 화면은 이것을 그리기만 한다.
+@MainActor
+final class Assistant {
+    enum Mode: String, CaseIterable, Sendable {
+        case ask, review, auto
+        var name: String { switch self { case .ask: "질문"; case .review: "검토"; case .auto: "자동" } }
+        var told: String {
+            switch self {
+            case .ask: "답만 하고 문서는 고치지 않습니다"
+            case .review: "바로 고치고, 고친 곳마다 표시를 남깁니다"
+            case .auto: "바로 고치고 표시를 남기지 않습니다"
+            }
+        }
+        var icon: String { switch self { case .ask: "bubble.left"; case .review: "eye"; case .auto: "bolt" } }
+    }
+
+    /// 부탁이 문서의 어디까지 닿는가. 사람이 조각을 떼면 좁은 것에서 넓은 것으로, 끝에는 문서 없이로 간다.
+    enum Sight: Equatable {
+        case chosen(paragraphs: [String]), document, nothing
+    }
+
+    struct Attached: Equatable, Identifiable {
+        let id: Int
+        let name: String
+        let file: AssistAttachment
+        static func == (a: Attached, b: Attached) -> Bool { a.id == b.id }
+    }
+
+    weak var host: AssistHost?
+    private let center: AssistCenter
+    private let preferences: Preferences
+    private var room: AssistRoom?
+
+    private(set) var turns: [AssistTurn] = []
+    /// 확인하지 않은 곳들
+    private(set) var report: ReviewReport?
+    /// 카드에서 펼친 곳
+    var opened: UInt64? { didSet { if opened != oldValue { tell() } } }
+    private(set) var attached: [Attached] = []
+    var mode: Mode { didSet { tell() } }
+    /// '고른 글' 조각을 뗐다. 고른 것이 바뀌면 다시 붙는다.
+    private var droppedChoice: [String]?
+    private var droppedDocument = false
+    /// 패널을 닫아 둔 동안 답이 끝났다.
+    private(set) var hasNews = false
+    /// 패널이 보이는가
+    var isShown = false { didSet { if isShown { hasNews = false } } }
+
+    /// 암호 문서를 보내도 된다고 이 창에서 답한 AI들
+    private var allowed: Set<String> = []
+    /// 암호 문서라 보내기 전에 답을 기다리는 부탁. 붙인 것들은 그대로 두고 답을 들은 뒤에 보낸다.
+    private(set) var asking: String?
+
+    /// 화면을 다시 그릴 때다.
+    var onChange: () -> Void = {}
+    /// 본문의 표시를 다시 그릴 때다.
+    var onMarks: () -> Void = {}
+
+    private var nextID = 0
+    /// 보낸 부탁. 다시 하기에 쓴다.
+    private var last: (ask: AssistRoom.Ask, text: String, chips: [String])?
+    private var pagesBefore = 0
+    private enum Putting { case waiting, fitting, fitted }
+    /// 답을 마친 뒤 결과를 넣기까지
+    private var putting: Putting?
+    private var timer: Timer?
+
+    init(center: AssistCenter = .shared, preferences: Preferences) {
+        (self.center, self.preferences) = (center, preferences)
+        mode = preferences.assistMode
+    }
+
+    private func tell() { onChange() }
+
+    // MARK: 지금 형편
+
+    var isWorking: Bool { turns.last?.state == .working }
+    var step: String? { isWorking ? turns.last?.step : nil }
+
+    /// 부탁을 받을 AI. 고른 것이 없거나 쓸 수 없게 됐으면 쓸 수 있는 첫 것이다.
+    var agent: AssistAgent? { center.ready.first { $0.kind == preferences.assistAgent } ?? center.ready.first }
+
+    var sight: Sight {
+        if droppedDocument { return .nothing }
+        let chosen = host?.session.chosenParagraphs ?? []
+        return chosen.isEmpty || chosen == droppedChoice ? .document : .chosen(paragraphs: chosen)
+    }
+
+    /// 조각을 하나 뗀다. '고른 글'을 떼면 '이 문서'가 되고, 그것까지 떼면 문서를 보지 않는 대화다.
+    func dropSight() {
+        switch sight {
+        case .chosen(let own): droppedChoice = own
+        case .document: droppedDocument = true
+        case .nothing: return
+        }
+        tell()
+    }
+
+    /// 문서를 다시 붙인다.
+    func seeDocument() {
+        (droppedDocument, droppedChoice) = (false, nil)
+        tell()
+    }
+
+    // MARK: 자료
+
+    func attach(_ file: AssistAttachment) {
+        nextID += 1
+        // 이름으로 부르므로 같은 이름이 둘이면 뒤의 것이 앞의 것을 대신한다.
+        attached.removeAll { $0.name == file.name }
+        attached.append(Attached(id: nextID, name: file.name, file: file))
+        tell()
+    }
+
+    func detach(_ id: Int) {
+        attached.removeAll { $0.id == id }
+        tell()
+    }
+
+    // MARK: 부탁
+
+    /// 보냈으면 참이다. 보내지 못한 까닭은 대화에 보인다.
+    @discardableResult
+    func send(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isWorking, let host, let agent, let found = center.found else { return false }
+        // 문서를 보지 않는 대화면 문서의 글이 나가지 않는다.
+        if host.isLocked, sight != .nothing, !allowed.contains(agent.kind) {
+            asking = text
+            tell()
+            return true
+        }
+        asking = nil
+        host.finishTyping()
+        var ask = AssistRoom.Ask(agent: agent, path: found.path, mode: mode.rawValue, text: text, name: host.documentName)
+        if let own = preferences.assistModels[agent.kind] { ask.model = own }
+        if let own = preferences.assistEfforts[agent.kind] { ask.effort = own }
+        ask.visible = host.visiblePages
+        ask.attachments = attached.map(\.file)
+        var chips = attached.map(\.name)
+        switch sight {
+        case .nothing: ask.sees = false
+        case .document: break
+        case .chosen(let own):
+            ask.inside = own
+            chips.insert("고른 글 \(own.count)문단", at: 0)
+        }
+        attached = []
+        return begin(ask, text, chips)
+    }
+
+    /// 암호 문서의 물음에 답했다. 보내지 않기로 했으면 적은 글을 돌려준다.
+    func answerLock(_ isAllowed: Bool) -> String? {
+        guard let text = asking, let agent else { return nil }
+        asking = nil
+        guard isAllowed else { tell(); return text }
+        allowed.insert(agent.kind)
+        return send(text) ? nil : text
+    }
+
+    private func begin(_ ask: AssistRoom.Ask, _ text: String, _ chips: [String]) -> Bool {
+        guard let host else { return false }
+        nextID += 1
+        turns.append(AssistTurn(id: nextID, ask: text, chips: chips, step: "시작하는 중"))
+        last = (ask, text, chips)
+        pagesBefore = host.session.pageCount
+        do {
+            let room = try room ?? center.open { [weak self] in self?.hear($0) }
+            self.room = room
+            turns[turns.count - 1].number = try room.ask(ask, about: host.session)
+        } catch { finish(.failed(AssistTrouble(error.localizedDescription, .again))) }
+        tell()
+        return true
+    }
+
+    /// 막혔던 부탁을 그대로 다시 보낸다. 고른 AI가 바뀌었으면 그 AI에게 보낸다. 문서는 지금 것을 본다.
+    func again() {
+        guard !isWorking, var own = last, let agent, let found = center.found else { return }
+        // 그사이 암호를 걸었거나 다른 AI로 바꿨으면 다시 묻는다.
+        if host?.isLocked == true, own.ask.sees, !allowed.contains(agent.kind) {
+            asking = own.text
+            return tell()
+        }
+        (own.ask.agent, own.ask.path) = (agent, found.path)
+        (own.ask.model, own.ask.effort) = (preferences.assistModels[agent.kind] ?? agent.model, preferences.assistEfforts[agent.kind] ?? agent.effort)
+        // 그때 고른 문단은 지금 다른 곳일 수 있다. 지금도 고른 것이 있으면 그것을, 없으면 문서 전체를 본다.
+        if own.ask.inside != nil { if case .chosen(let now) = sight { own.ask.inside = now } else { own.ask.inside = nil } }
+        if case .failed = turns.last?.state { turns.removeLast() }
+        _ = begin(own.ask, own.text, own.chips)
+    }
+
+    func stop() {
+        guard isWorking else { return }
+        room?.stop()
+        // 이미 답을 마치고 넣기를 기다리는 중이어도 넣지 않는다.
+        settleTimer()
+    }
+
+    /// 나눈 말을 지우고 새로 시작한다. 문서와 확인하지 않은 표시는 그대로다.
+    func startOver() {
+        settleTimer()
+        room?.startOver()
+        (turns, last, opened, asking) = ([], nil, nil, nil)
+        tell()
+    }
+
+    /// 창이 닫힌다.
+    func close(waits: Bool = false) {
+        settleTimer()
+        room?.close(waits: waits)
+        room = nil
+    }
+
+    // MARK: 오는 말
+
+    func hear(_ event: AssistEvent) {
+        // 앞의 부탁에 대한 늦은 말은 버린다.
+        func isCurrent(_ number: Int) -> Bool { isWorking && turns.last?.number == number }
+        let at = turns.count - 1
+        switch event {
+        case .models(_, let all):
+            if let kind = last?.ask.agent.kind, !all.isEmpty { center.models[kind] = all }
+        case .step(let number, let told) where isCurrent(number): turns[at].step = told
+        case .message(let number) where isCurrent(number):
+            if !turns[at].answer.isEmpty { turns[at].answer += "\n\n" }
+        case .text(let number, let text) where isCurrent(number): turns[at].answer += text
+        case .finished(let number, let hasChanges) where isCurrent(number):
+            if hasChanges { wait(.waiting) } else {
+                // 고쳐 달라는 말에 고친 것이 없으면, AI가 고쳤다고 해도 문서는 그대로다.
+                turns[at].facts = last?.ask.mode == Mode.ask.rawValue ? nil : "문서는 바뀌지 않았습니다"
+                finish(.done)
+            }
+        case .fitted(let number, let report, let pages) where isCurrent(number) && putting == .fitting:
+            turns[at].facts = ReviewWords.facts(report, pages: (pagesBefore, pages))
+            turns[at].changed = report?.spots.count ?? 0
+            putting = .fitted
+            put()
+        case .clashed(let number, let place) where isCurrent(number):
+            finish(.failed(AssistTrouble("그사이 고치신 곳이라 넣지 않았습니다. 지금 문서로 다시 부탁할 수 있습니다.", place.map { .goTo($0) } ?? .again)))
+        case .stopped(let number) where isCurrent(number): finish(.stopped)
+        case .failed(let number, let reason, let until, let said) where isCurrent(number):
+            guard let agent = last?.ask.agent else { return }
+            finish(.failed(.failed(reason, agent, until: until, said: said)))
+            if reason == .signedOut { center.look(programs: preferences.assistPrograms) }
+        default: return
+        }
+        tell()
+    }
+
+    private func finish(_ state: AssistTurn.State) {
+        settleTimer()
+        guard !turns.isEmpty else { return }
+        turns[turns.count - 1].state = state
+        turns[turns.count - 1].step = nil
+        if !isShown { hasNews = true }
+        Announcer.say(Self.spoken(turns.last), from: NSApplication.shared.keyWindow?.contentView ?? NSView())
+        tell()
+    }
+
+    // MARK: 넣기
+
+    private func settleTimer() {
+        timer?.invalidate()
+        (timer, putting) = (nil, nil)
+    }
+
+    private func wait(_ next: Putting) {
+        putting = next
+        turns[turns.count - 1].step = "문서에 넣는 중"
+        put()
+    }
+
+    /// 사람이 쉬는 때에 넣는다. 그사이 문서가 바뀌었으면 다시 맞춘다.
+    private func put() {
+        timer?.invalidate()
+        guard let putting, let host, let room else { return }
+        guard host.isResting else { return later() }
+        switch putting {
+        case .waiting:
+            self.putting = .fitting
+            room.fit(to: host.session)
+        case .fitting: return
+        case .fitted:
+            switch room.take(into: host.session) {
+            case .busy: later()
+            case .stale:
+                self.putting = .fitting
+                room.fit(to: host.session)
+            case .nothing: finish(.failed(AssistTrouble("결과를 문서에 넣지 못했습니다. 문서는 바뀌지 않았습니다.", .again)))
+            case .taken:
+                finish(.done)
+                host.assistantChangedDocument()
+            }
+        }
+    }
+
+    private func later() {
+        let own = Timer(timeInterval: 0.2, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.put() } }
+        RunLoop.main.add(own, forMode: .common)
+        timer = own
+    }
+
+/// 끝났을 때 화면을 읽어 주는 사람에게 할 말
+    static func spoken(_ turn: AssistTurn?) -> String? {
+        guard let turn else { return nil }
+        return switch turn.state {
+        case .working: nil
+        case .stopped: "여기서 멈췄습니다. 문서는 바뀌지 않았습니다"
+        case .failed(let own): own.told
+        case .done: turn.changed > 0 ? "두컴 AI가 \(turn.changed)곳을 고쳤습니다. \(turn.facts ?? "")" : "두컴 AI가 답했습니다"
+        }
+    }
+
+    // MARK: 고친 곳
+
+    /// 문서가 바뀌었을 수 있다. 표시는 되돌리기와 함께 사라지고 돌아온다.
+    func readReview() {
+        // 두컴 AI를 쓴 적이 없으면 묻지 않는다.
+        guard !turns.isEmpty || report != nil else { return }
+        let now = host?.session.review
+        guard now != report else { return }
+        report = now
+        if let opened, now?.spots.contains(where: { $0.id == opened }) != true { self.opened = nil }
+        tell()
+        onMarks()
+    }
+
+    /// 이 곳들을 확인했다. `nil`이면 모두다.
+    func accept(_ spots: [ReviewSpot]?) {
+        host?.session.accept(spots)
+        readReview()
+    }
+
+    func revert(_ spots: [ReviewSpot]?) {
+        guard let host else { return }
+        host.finishTyping()
+        do {
+            let left = try host.session.revert(spots)
+            if left > 0 { host.say("그 뒤에 고치신 \(left)곳은 그대로 두었습니다", isUrgent: false) }
+        } catch { host.say(error.localizedDescription, isUrgent: true) }
+        host.assistantChangedDocument()
+    }
+
+    /// 답이 말한 곳. 옮겨 갔으면 옮겨 간 곳이고, 없어졌으면 `nil`이다.
+    func place(_ address: String, in turn: AssistTurn) -> (at: String, page: Int?)? {
+        guard let host, let number = turn.number else { return nil }
+        return room?.place(address, toldIn: number, in: host.session)
+    }
+}

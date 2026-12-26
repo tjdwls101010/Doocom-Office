@@ -211,6 +211,8 @@ const LONG_SUITES: [&str; 3] = ["DialogKeepTests", "DialogTests", "WanderTests"]
 /// 화면의 시험은 모두 주 스레드에서 돌아 한 프로세스로는 CPU 하나만 쓴다. 한 번 빌드한 뒤 묶음마다 프로세스를 나누어 함께 돌린다. 시험은 저마다의 임시 폴더와 클립보드를 써서 서로 기대지 않는다.
 pub fn test() -> Result<()> {
     build_library()?;
+    // 두컴 AI의 시험은 가짜 AI가 진짜 `doocom mcp`로 문서에 닿는다.
+    run(Command::new(env!("CARGO")).args(["build", "--release", "--locked", "--package", "doocom-cli"]))?;
     forget_older(&products("debug")?.join("DoocomPackageTests.xctest/Contents/MacOS/DoocomPackageTests"))?;
     let mut package = vec!["--package-path".to_owned(), "mac".into()];
     package.extend(testing_framework()?);

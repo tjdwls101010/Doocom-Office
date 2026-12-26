@@ -69,6 +69,10 @@ public enum Palette {
         if isRaised(appearance) || Look.now.cover != nil { return isDark(appearance) ? (isRaised(appearance) ? rgb(0.86, 0.87, 0.90) : rgb(0.90, 0.905, 0.93)) : isRaised(appearance) ? rgb(0.20, 0.21, 0.24) : rgb(0.29, 0.31, 0.35) }
         return isDark(appearance) ? rgb(0.70, 0.715, 0.75) : rgb(0.36, 0.38, 0.42)
     }
+    /// 먹색(`text`)으로 칠한 단추와 번호 위의 글자. 두컴 AI의 판에서만 쓴다.
+    public static let onText = pair(.white, rgb(0.10, 0.105, 0.12))
+    /// 두컴 AI의 판에 떠 있는 둥근 판. 리퀴드에서는 바탕이 옅게 비친다.
+    public static let plate = pair(.white, rgb(0.205, 0.210, 0.225), glass: (rgb(1, 1, 1, 0.62), rgb(1, 1, 1, 0.10)))
     /// 꺼진 글과 안내하는 글은 비치지 않는 색이다. `NSTextField`는 초점이 없을 때 글을 겹쳐 그려, 비치는 색이면 초점이 있을 때보다 진해진다.
     public static let disabledText = pair(rgb(0.715, 0.718, 0.724), rgb(0.42, 0.425, 0.44))
     public static let placeholder = pair(rgb(0.44, 0.445, 0.455), rgb(0.655, 0.66, 0.675))
@@ -119,6 +123,10 @@ public enum Radius {
     public static let inner: CGFloat = 3
     /// 본문 위에 떠 있는 판
     public static let panel: CGFloat = 10
+    /// 두컴 AI의 카드와 입력판, 그 안의 줄, 조각. 이 판만 둥글다.
+    public static let card: CGFloat = 18
+    public static let row: CGFloat = 12
+    public static let chip: CGFloat = 8
 }
 
 /// 컨트롤의 높이
@@ -135,6 +143,11 @@ public enum Typeface {
     public static let body = NSFont.systemFont(ofSize: 12)
     public static let strong = NSFont.systemFont(ofSize: 12, weight: .semibold)
     public static let title = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    /// 두컴 AI의 판에서 읽는 글, 치는 글, 이름, 인사말
+    public static let reading = NSFont.systemFont(ofSize: 13)
+    public static let writing = NSFont.systemFont(ofSize: 14)
+    public static let heading = NSFont.systemFont(ofSize: 14, weight: .semibold)
+    public static let greeting = NSFont.systemFont(ofSize: 20, weight: .semibold)
     /// 상태줄처럼 숫자가 바뀌어도 옆 글자가 흔들리지 않아야 하는 곳
     public static let digits = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
 }

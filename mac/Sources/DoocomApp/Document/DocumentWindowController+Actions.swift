@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 extension DocumentWindowController {
     func act(_ action: ScreenAction) {
         switch action {
-        case .start, .settings, .about, .shortcutHelp, .website: NSApplication.shared.actions?.act(action)
+        case .start, .settings, .assistSettings, .about, .shortcutHelp, .website: NSApplication.shared.actions?.act(action)
         case .share: share()
         case .print: printDocument()
         case .exportPDF: export("pdf")
@@ -37,8 +37,11 @@ extension DocumentWindowController {
             workspace.layoutSubtreeIfNeeded()
             workspace.sidebar.open(pane)
             refreshNow()
-        case .moveFocus(let way): if !workspace.moveFocus(way) { say("열려 있는 사이드바나 속성 패널이 없습니다") }
-        case .toggleInspector: toggle(\.inspector, isShown: state.panels.inspector, .inspector)
+        case .moveFocus(let way): if !workspace.moveFocus(way) { say("열려 있는 사이드바나 패널이 없습니다") }
+        // 두컴 AI가 그 자리에 있으면 속성 패널로 바꾼다.
+        case .toggleInspector:
+            if state.panels.assist { assistant?.isShown = false; change { ($0.assist, $0.inspector, $0.favored) = (false, true, .inspector) } } else { toggle(\.inspector, isShown: state.panels.inspector, .inspector) }
+        case .toggleAssist: toggleAssistant()
         case .toggleRuler: change { $0.ruler.toggle() }
         case .toggleMarks: change { $0.marks.toggle() }
         case .toggleBareLines: change { $0.bareLines.toggle() }
@@ -64,7 +67,7 @@ extension DocumentWindowController {
         }
     }
 
-    private func change(_ edit: (inout ViewOptions) -> Void) {
+    func change(_ edit: (inout ViewOptions) -> Void) {
         var own = options
         edit(&own)
         setOptions(own)

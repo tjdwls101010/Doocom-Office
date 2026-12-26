@@ -34,6 +34,9 @@ final class StatusBarView: Surface, ShowsAccent {
     /// 이 Mac에 없는 글꼴이 있을 때만 있다. 단추의 이름은 바꿀 수 없어 수가 바뀌면 새로 만든다.
     private var fonts: ToolButton?
     var fontsPlace: CGRect { fonts?.frame ?? CGRect(x: zoomLeft, y: 0, width: 0, height: bounds.height) }
+    /// 두컴 AI가 일하는 중이거나 확인할 곳이 남았을 때만 있다.
+    private var assist: ToolButton?
+    var onAssist: () -> Void = {}
     /// 확대를 정한다.
     var onZoom: (CGFloat) -> Void = { _ in }
 
@@ -69,6 +72,7 @@ final class StatusBarView: Surface, ShowsAccent {
         guard state != self.state else { return }
         self.state = state
         if fonts?.title != fontsTitle { makeFonts() }
+        if assist?.title != assistTitle { makeAssist() }
         (slider.minValue, slider.maxValue) = (log(state.zoomRange.lowerBound), log(state.zoomRange.upperBound))
         slider.doubleValue = log(state.zoom)
         percent.setAccessibilityValue(zoomText)
@@ -145,6 +149,20 @@ final class StatusBarView: Surface, ShowsAccent {
 
     private var fontsTitle: String? { state.missingFonts.isEmpty ? nil : "대체 글꼴 \(state.missingFonts.count)" }
 
+    /// 판이 보이면 일하는 중이라는 말은 거기에 있다.
+    private var assistTitle: String? { state.assist.isWorking ? (state.panels.assist ? nil : "두컴 AI가 일하는 중") : state.assist.left > 0 ? "확인할 곳 \(state.assist.left)" : nil }
+
+    private func makeAssist() {
+        assist?.removeFromSuperview()
+        assist = assistTitle.map { title in
+            let own = ToolButton(title, icon: nil, look: .menu) { [weak self] _ in self?.onAssist() }
+            own.toolTip = state.assist.isWorking ? "두컴 AI 보기" : "두컴 AI가 고치고 아직 확인하지 않은 곳. 저장하면 보이는 대로 저장됩니다"
+            addSubview(own)
+            return own
+        }
+        needsLayout = true
+    }
+
     private func makeFonts() {
         fonts?.removeFromSuperview()
         fonts = fontsTitle.map { title in
@@ -199,7 +217,8 @@ final class StatusBarView: Surface, ShowsAccent {
     private var zoomLeft: CGFloat { bounds.width - (slider.isHidden ? 104 : 204) - (edges.right - Space.medium) }
 
     /// 알릴 말이 쓸 수 있는 오른쪽 끝
-    private var right: CGFloat { zoomLeft - (fonts.map { $0.intrinsicContentSize.width + 8 } ?? 0) }
+    private var right: CGFloat { fontsLeft - (assist.map { $0.intrinsicContentSize.width + 8 } ?? 0) }
+    private var fontsLeft: CGFloat { zoomLeft - (fonts.map { $0.intrinsicContentSize.width + 8 } ?? 0) }
 
     private var room: CGFloat { right - edges.left - 14 }
 
@@ -220,7 +239,8 @@ final class StatusBarView: Surface, ShowsAccent {
         explainCut()
         arrange()
         let y = (bounds.height - Height.control) / 2
-        fonts?.frame = CGRect(x: right, y: y, width: zoomLeft - right - 8, height: Height.control)
+        fonts?.frame = CGRect(x: fontsLeft, y: y, width: zoomLeft - fontsLeft - 8, height: Height.control)
+        assist?.frame = CGRect(x: right, y: y, width: fontsLeft - right - 8, height: Height.control)
         minus.frame = CGRect(x: zoomLeft - 2, y: y, width: 26, height: Height.control)
         slider.frame = CGRect(x: zoomLeft + 26, y: y + 4, width: 100, height: 16)
         let end = bounds.width - (edges.right - Space.medium)

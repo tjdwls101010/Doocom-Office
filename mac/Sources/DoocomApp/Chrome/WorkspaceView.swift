@@ -12,6 +12,12 @@ enum PanelRule {
     /// 간결 구성에서는 속성 패널이 서식의 전부라 사이드바를 먼저 접는다. 리본에서는 거꾸로다.
     static func visible(_ options: ViewOptions, width: CGFloat) -> Panels {
         var (sidebar, inspector) = (options.sidebar, options.inspector)
+        // 두컴 AI는 사람이 부른 것이라 접지 않는다. 사이드바를 먼저 접고, 그래도 본문이 좁으면 본문 위에 겹친다.
+        if options.assist {
+            let room = { (sidebar: Bool) in width - (sidebar ? SidebarView.width + 1 : 0) - AssistPanel.width - 1 }
+            if room(sidebar) < pageRoom { sidebar = false }
+            return Panels(sidebar: sidebar, inspector: false, assist: true, floats: room(sidebar) < pageRoom)
+        }
         let keepsInspector = options.favored.map { $0 == .inspector } ?? (options.layout == .compact)
         func room() -> CGFloat { width - (sidebar ? SidebarView.width + 1 : 0) - (inspector ? InspectorView.width + 1 : 0) }
         if room() < pageRoom, sidebar, inspector { if keepsInspector { sidebar = false } else { inspector = false } }
@@ -27,6 +33,8 @@ final class WorkspaceView: NSView {
     let ribbon: RibbonView
     let sidebar: SidebarView
     let inspector: InspectorView
+    /// 두컴 AI를 켠 뒤에만 있다.
+    private(set) var assist: AssistPanel?
     let status: StatusBarView
     let ruler = RulerView()
     let banner = Banner()
@@ -76,6 +84,25 @@ final class WorkspaceView: NSView {
         update(host.state)
     }
 
+    /// 두컴 AI를 켜거나 껐다.
+    func setAssist(_ own: AssistPanel?) {
+        guard own !== assist else { return }
+        if let assist, FocusOrder.holds(assist, in: window) { window?.makeFirstResponder(main) }
+        assist?.removeFromSuperview()
+        assist = own
+        if let own {
+            own.translatesAutoresizingMaskIntoConstraints = true
+            addSubview(own, positioned: .above, relativeTo: inspector)
+            own.isHidden = true
+        }
+        needsLayout = true
+    }
+
+    /// 오른쪽에 보이는(또는 드나드는) 판과 그 폭
+    private var rightKind = Panels.Right.inspector
+    private var right: NSView { rightKind == .assist ? assist ?? inspector : inspector }
+    private var rightWidth: CGFloat { rightKind == .assist ? AssistPanel.width : InspectorView.width }
+
     // MARK: 문서를 놓아 열기. 본문에 놓은 것은 본문이 받는다.
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { DocumentDrop.files(sender.draggingPasteboard).isEmpty ? [] : .copy }
@@ -97,7 +124,7 @@ final class WorkspaceView: NSView {
         status.update(state)
         ruler.update(state)
         if state.view != options {
-            isAsked = (state.view.sidebar, state.view.inspector) != (options.sidebar, options.inspector) && state.view.layout == options.layout
+            isAsked = (state.view.sidebar, state.view.inspector, state.view.assist) != (options.sidebar, options.inspector, options.assist) && state.view.layout == options.layout
             options = state.view
             needsLayout = true
         }
@@ -130,11 +157,14 @@ final class WorkspaceView: NSView {
         let shown = PanelRule.visible(options, width: bounds.width)
         if shown != panels {
             // 초점이 있던 판이 숨으면 창이 초점을 가져가거나 보이지 않는 칸으로 넘긴다. 숨기기 전에, 움직이기 시작할 때 본문으로 돌린다. 끝날 때 돌리면 그사이에 친 글이 사라지는 칸으로 간다.
-            if [(sidebar as NSView, shown.sidebar), (inspector, shown.inspector)].contains(where: { !$1 && FocusOrder.holds($0, in: window) }) { window?.makeFirstResponder(main) }
+            if ([(sidebar as NSView, shown.sidebar), (inspector, shown.inspector)] + (assist.map { [($0 as NSView, shown.assist)] } ?? [])).contains(where: { !$1 && FocusOrder.holds($0, in: window) }) { window?.makeFirstResponder(main) }
             let before = panels
             panels = shown
+            // 속성과 두컴 AI는 같은 자리를 나눠 써서, 둘 사이를 오갈 때는 드나드는 것이 없다. 바로 바꿔 놓는다.
+            let swaps = before.right != nil && shown.right != nil && before.right != shown.right || before.floats != shown.floats && before.right == shown.right
+            rightKind = shown.right ?? before.right ?? rightKind
             // 처음 놓을 때, 창이 좁아져 저절로 접힐 때, 줄을 바꿔 놓는 '모든 쪽 보기'에서는 바로 바뀐다.
-            if isAsked, !options.allPages, slide.map({ $0.size == bounds.size }) ?? (laidOut == bounds.size), Self.canMove(self) { return begin(from: before) }
+            if isAsked, !swaps, !options.allPages, slide.map({ $0.size == bounds.size }) ?? (laidOut == bounds.size), Self.canMove(self) { return begin(from: before) }
             stop()
         } else if let slide, slide.size != bounds.size || options.allPages {
             stop()
@@ -166,17 +196,21 @@ final class WorkspaceView: NSView {
         status.frame = CGRect(x: 0, y: bottom, width: bounds.width, height: StatusBarView.height)
         lines[0].frame = CGRect(x: 0, y: top, width: bounds.width, height: 1)
         let body = CGRect(x: 0, y: top + 1, width: bounds.width, height: max(0, bottom - top - 1))
-        let drawn = slide.map { Panels(sidebar: panels.sidebar || $0.before.sidebar, inspector: panels.inspector || $0.before.inspector) } ?? panels
+        let drawn = slide.map { Panels(sidebar: panels.sidebar || $0.before.sidebar, inspector: panels.right != nil || $0.before.right != nil) } ?? panels
         (sidebar.isHidden, lines[1].isHidden) = (!drawn.sidebar, !drawn.sidebar)
-        (inspector.isHidden, lines[2].isHidden) = (!drawn.inspector, !drawn.inspector)
+        let hasRight = slide == nil ? panels.right != nil : drawn.inspector
+        (inspector.isHidden, lines[2].isHidden) = (!hasRight || rightKind != .inspector, !hasRight)
+        assist?.isHidden = !hasRight || rightKind != .assist
+        assist?.isFloating = panels.floats
         // 움직이는 판의 자리는 본문이 차지한다. 비워 두면 판이 오기 전까지 종이도 바탕도 없는 띠가 보인다.
-        let kept = slide.map { Panels(sidebar: panels.sidebar && !$0.moving.sidebar, inspector: panels.inspector && !$0.moving.inspector) } ?? panels
+        let kept = slide.map { Panels(sidebar: panels.sidebar && !$0.moving.sidebar, inspector: panels.right != nil && !$0.moving.inspector) } ?? Panels(sidebar: panels.sidebar, inspector: panels.right != nil)
         let left = kept.sidebar ? SidebarView.width + 1 : 0
-        let right = bounds.width - (kept.inspector ? InspectorView.width + 1 : 0)
+        // 겹친 판은 본문의 폭을 빼앗지 않는다.
+        let right = bounds.width - (kept.inspector && !panels.floats ? rightWidth + 1 : 0)
         sidebar.frame = CGRect(x: 0, y: body.minY, width: SidebarView.width, height: body.height)
         lines[1].frame = CGRect(x: SidebarView.width, y: body.minY, width: 1, height: body.height)
-        lines[2].frame = CGRect(x: bounds.width - InspectorView.width - 1, y: body.minY, width: 1, height: body.height)
-        inspector.frame = CGRect(x: bounds.width - InspectorView.width, y: body.minY, width: InspectorView.width, height: body.height)
+        lines[2].frame = CGRect(x: bounds.width - rightWidth - 1, y: body.minY, width: 1, height: body.height)
+        self.right.frame = CGRect(x: bounds.width - rightWidth, y: body.minY, width: rightWidth, height: body.height)
         let hasRuler = options.ruler && !options.allPages
         let rulerHeight = hasRuler ? RulerView.height : 0
         ruler.isHidden = !hasRuler
@@ -243,11 +277,11 @@ final class WorkspaceView: NSView {
     private func begin(from before: Panels) {
         isAsked = false
         let moving = slide != nil
-        let from = (paper: paper + (moving ? offset(page) : 0), sidebar: moving ? offset(sidebar) : before.sidebar ? 0 : -SidebarView.width - 1, inspector: moving ? offset(inspector) : before.inspector ? 0 : InspectorView.width + 1)
+        let from = (paper: paper + (moving ? offset(page) : 0), sidebar: moving ? offset(sidebar) : before.sidebar ? 0 : -SidebarView.width - 1, inspector: moving ? offset(right) : before.right != nil ? 0 : rightWidth + 1)
         // 되돌아가는 길이면 앞서 떠난 판도 함께 있어야 한다.
-        let old = Panels(sidebar: before.sidebar || slide?.before.sidebar == true, inspector: before.inspector || slide?.before.inspector == true)
-        let hidden = (sidebar: -SidebarView.width - 1, inspector: InspectorView.width + 1)
-        let still = Panels(sidebar: from.sidebar == (panels.sidebar ? 0 : hidden.sidebar), inspector: from.inspector == (panels.inspector ? 0 : hidden.inspector))
+        let old = Panels(sidebar: before.sidebar || slide?.before.sidebar == true, inspector: before.right != nil || slide?.before.inspector == true)
+        let hidden = (sidebar: -SidebarView.width - 1, inspector: rightWidth + 1)
+        let still = Panels(sidebar: from.sidebar == (panels.sidebar ? 0 : hidden.sidebar), inspector: from.inspector == (panels.right != nil ? 0 : hidden.inspector))
         // 다 옮긴 뒤의 자리를 먼저 놓아 보고, 거기까지 갈 거리를 잰다.
         slide = nil
         place()
@@ -259,10 +293,10 @@ final class WorkspaceView: NSView {
         let now = paper
         let moves: [(NSView, CGFloat, CGFloat)] = [
             (page, from.paper - now, target - now), (ruler, from.paper - now, target - now), (sidebar, from.sidebar, panels.sidebar ? 0 : -SidebarView.width - 1), (lines[1], from.sidebar, panels.sidebar ? 0 : -SidebarView.width - 1),
-            (inspector, from.inspector, panels.inspector ? 0 : InspectorView.width + 1), (lines[2], from.inspector, panels.inspector ? 0 : InspectorView.width + 1),
+            (right, from.inspector, panels.right != nil ? 0 : rightWidth + 1), (lines[2], from.inspector, panels.right != nil ? 0 : rightWidth + 1),
         ]
         // 도중에 되돌리면 온 만큼만 걸린다.
-        let way = max(abs(moves[2].2 - moves[2].1) / SidebarView.width, abs(moves[4].2 - moves[4].1) / InspectorView.width)
+        let way = max(abs(moves[2].2 - moves[2].1) / SidebarView.width, abs(moves[4].2 - moves[4].1) / rightWidth)
         let time = Self.duration * min(max(way, 0.2), 1)
         for (view, from, to) in moves {
             let move = CABasicAnimation(keyPath: "transform.translation.x")
@@ -301,9 +335,9 @@ final class WorkspaceView: NSView {
 
     /// 본문이 보이는 폭을 판의 끝과 함께 옮긴다. 판의 뒤로 본문이 비치지 않는다.
     private func cut(from sidebarOffset: CGFloat, _ inspectorOffset: CGFloat, _ time: CGFloat) {
-        let edges = { (sidebar: CGFloat, inspector: CGFloat) in (SidebarView.width + 1 + sidebar, self.bounds.width - InspectorView.width - 1 + inspector) }
+        let edges = { (sidebar: CGFloat, inspector: CGFloat) in (SidebarView.width + 1 + sidebar, self.bounds.width - self.rightWidth - 1 + inspector) }
         let old = edges(sidebarOffset, inspectorOffset)
-        let new = edges(panels.sidebar ? 0 : -SidebarView.width - 1, panels.inspector ? 0 : InspectorView.width + 1)
+        let new = edges(panels.sidebar ? 0 : -SidebarView.width - 1, panels.right != nil ? 0 : rightWidth + 1)
         let mask = CALayer()
         mask.backgroundColor = .black
         mask.frame = CGRect(x: new.0, y: 0, width: new.1 - new.0, height: bounds.height)
@@ -319,7 +353,7 @@ final class WorkspaceView: NSView {
 
     private func still() {
         stage.layer?.mask = nil
-        for view in [page, ruler, sidebar, inspector, lines[1], lines[2]] as [NSView] {
+        for view in [page, ruler, sidebar, inspector, lines[1], lines[2]] as [NSView] + [assist].compactMap({ $0 }) {
             view.layer?.removeAnimation(forKey: Self.key)
         }
     }
@@ -328,12 +362,13 @@ final class WorkspaceView: NSView {
 
     /// 본문 → 사이드바 → 속성 패널을 돈다. 닫힌 판은 건너뛴다. 갈 데가 없으면 거짓이다.
     func moveFocus(_ way: Int) -> Bool {
-        let panes = [main] + (panels.sidebar ? [sidebar] : []) + (panels.inspector ? [inspector] : [])
+        let panes = [main] + (panels.sidebar ? [sidebar] : []) + (panels.inspector ? [inspector] : []) + (panels.assist ? [assist].compactMap { $0 } : [])
         guard panes.count > 1 else { return false }
         let here = panes.firstIndex { FocusOrder.holds($0, in: window) } ?? 0
         switch panes[(here + way + panes.count) % panes.count] {
         case sidebar: sidebar.takeFocus()
         case inspector: inspector.takeFocus()
+        case let own as AssistPanel: own.takeFocus()
         default: window?.makeFirstResponder(main)
         }
         return true

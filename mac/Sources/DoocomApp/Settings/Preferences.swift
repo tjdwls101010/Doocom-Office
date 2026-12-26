@@ -24,6 +24,11 @@ final class Preferences {
         look = store?.string(forKey: "look").flatMap(Look.Style.init).map { Look.Choice($0, cover: (store?.object(forKey: "lookCover") as? Double).map { CGFloat($0) } ?? Look.usualCover) }
         icon = store?.string(forKey: "icon").flatMap(Logo.init) ?? .square
         spelling = flag("spelling", true)
+        assistIsOn = flag("assist", false)
+        assistIsReady = flag("assistReady", false)
+        assistAgent = store?.string(forKey: "assistAgent")
+        assistMode = store?.string(forKey: "assistMode").flatMap(Assistant.Mode.init) ?? .review
+        (assistModels, assistEfforts, assistPrograms) = (store?.dictionary(forKey: "assistModels") as? [String: String] ?? [:], store?.dictionary(forKey: "assistEfforts") as? [String: String] ?? [:], store?.dictionary(forKey: "assistPrograms") as? [String: String] ?? [:])
         let saved = store?.dictionary(forKey: "shortcuts") as? [String: [String]] ?? [:]
         shortcuts = Dictionary(uniqueKeysWithValues: saved.map { (CommandID($0), $1) })
         newDocumentFormat = store?.string(forKey: "newDocumentFormat") ?? "hwpx"
@@ -70,6 +75,28 @@ final class Preferences {
             tell(Self.changed)
         }
     }
+
+    // MARK: 두컴 AI
+
+    /// 켜기 전에는 단추도 프로세스도 없다.
+    var assistIsOn: Bool {
+        didSet {
+            guard assistIsOn != oldValue else { return }
+            save(["assist": assistIsOn])
+            tell(Self.changed)
+        }
+    }
+
+    /// 어느 AI에게 부탁할지 한 번 골랐다. 그때 글이 어디로 가는지 말했다.
+    var assistIsReady: Bool { didSet { if assistIsReady != oldValue { save(["assistReady": assistIsReady]) } } }
+    /// 보통 부탁할 AI
+    var assistAgent: String? { didSet { if assistAgent != oldValue { save(["assistAgent": assistAgent ?? ""]); tell(Self.changed) } } }
+    /// 새로 연 문서의 모드. '자동'은 고른 창에서만 이어진다.
+    var assistMode: Assistant.Mode { didSet { if assistMode != oldValue { save(["assistMode": assistMode.rawValue]) } } }
+    /// AI마다 고른 모델과 노력 수준, 직접 고른 실행 파일. 없으면 저절로 정한다.
+    var assistModels: [String: String] { didSet { if assistModels != oldValue { save(["assistModels": assistModels]); tell(Self.changed) } } }
+    var assistEfforts: [String: String] { didSet { if assistEfforts != oldValue { save(["assistEfforts": assistEfforts]); tell(Self.changed) } } }
+    var assistPrograms: [String: String] { didSet { if assistPrograms != oldValue { save(["assistPrograms": assistPrograms]); tell(Self.changed) } } }
 
     /// 기본값에서 바꾼 단축키. 빈 목록이면 끈 것이다.
     var shortcuts: [CommandID: [String]] {

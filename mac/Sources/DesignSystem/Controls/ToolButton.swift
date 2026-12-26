@@ -11,6 +11,8 @@ public final class ToolButton: NSButton, ShowsAccent {
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     /// 펼침 표시를 붙인다. 누르면 고를 것이 나온다는 뜻이다.
     public var opensMenu = false { didSet { opensOnPress = opensMenu; invalidateIntrinsicContentSize(); needsDisplay = true } }
+    /// 보지 않은 새 것이 있다. 오른쪽 위에 점을 찍는다.
+    public var hasNews = false { didSet { if hasNews != oldValue { setAccessibilityHelp(hasNews ? "새 답이 있음" : nil); needsDisplay = true } } }
     /// 놓을 때가 아니라 누르는 순간 한다. 펼침 표시 없이 메뉴를 여는 단추는 이것만 켠다.
     public var opensOnPress = false
     private let act: @MainActor (ToolButton) -> Void
@@ -100,6 +102,7 @@ public final class ToolButton: NSButton, ShowsAccent {
             let at = look == .large ? NSPoint(x: (bounds.width + size.width) / 2 + 2, y: 40) : NSPoint(x: bounds.width - 9, y: bounds.midY)
             Chevron.draw(at: at, color: isEnabled ? Palette.secondaryText : Palette.disabledText)
         }
+        if hasNews { Palette.text.setFill(); NSBezierPath(ovalIn: CGRect(x: bounds.maxX - 8, y: 2, width: 6, height: 6)).fill() }
         // 섞인 값은 색만으로 알 수 없으므로 아래에 짧은 줄을 하나 긋는다.
         if state == .mixed, on { color.setFill(); CGRect(x: bounds.midX - 4, y: bounds.maxY - 3, width: 8, height: 1.5).fill() }
     }

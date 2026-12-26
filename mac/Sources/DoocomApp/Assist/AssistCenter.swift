@@ -1,0 +1,77 @@
+import DoocomKit
+import Foundation
+
+/// 두컴 AI가 앱에 하나씩 갖는 것: 이 Mac에서 찾은 AI들과, 그 AI가 열린 문서에 닿는 자리. 켜기 전에는 아무것도 하지 않는다.
+@MainActor
+final class AssistCenter {
+    /// 찾은 AI가 달라졌다.
+    static let changed = Notification.Name("AssistCenterChanged")
+    /// 시험은 이 Mac의 폴더와 AI 대신 다른 것을 넣는다.
+    static var shared = AssistCenter(folder: URL.applicationSupportDirectory.appending(path: "\(Brand.current.bundleId)/Assistant"))
+
+    /// 앱 묶음 안의 `doocom`. 묶음 없이 돌 때는 앱에 물린 라이브러리와 함께 빌드한 것을 쓴다.
+    static var helper: URL = {
+        let own = Bundle.main.bundleURL.appending(path: "Contents/Helpers/doocom")
+        let built = URL(filePath: #filePath).appending(path: "../../../../../target/release/doocom").standardized
+        return FileManager.default.isExecutableFile(atPath: own.path) ? own : built
+    }()
+
+    /// 화면에 보이는 이름과, 보낸 내용이 가는 곳
+    struct Company: Equatable, Sendable {
+        let name: String
+        let owner: String
+        let terms: URL?
+        let install: URL?
+        /// 보낸 내용을 그 회사가 어떻게 쓰는지. 약관에 적힌 대로다.
+        let note: String
+    }
+
+    nonisolated static let companies: [String: Company] = [
+        "claude": Company(name: "Claude", owner: "Anthropic", terms: URL(string: "https://code.claude.com/docs/en/data-usage"), install: URL(string: "https://code.claude.com/docs/en/setup"), note: "보낸 내용은 Anthropic으로 갑니다. 학습에 쓰이는지는 Claude 계정의 설정을 따릅니다."),
+        "codex": Company(name: "Codex", owner: "OpenAI", terms: URL(string: "https://openai.com/policies/row-terms-of-use"), install: URL(string: "https://developers.openai.com/codex/cli"), note: "보낸 내용은 OpenAI로 갑니다. 학습에 쓰이는지는 ChatGPT 계정의 설정을 따릅니다."),
+        "agy": Company(name: "Antigravity", owner: "Google", terms: URL(string: "https://antigravity.google/terms"), install: URL(string: "https://antigravity.google/download"), note: "보낸 내용은 Google로 갑니다. 설정에서 끄지 않으면 내용이 Google의 개선에 쓰입니다."),
+    ]
+    nonisolated static let order = ["claude", "codex", "agy"]
+    nonisolated static func name(_ kind: String) -> String { companies[kind]?.name ?? kind }
+
+    private let folder: URL
+    /// 마지막으로 찾은 것. 아직 찾지 않았으면 비어 있다.
+    private(set) var found: AssistAgents? { didSet { if found != oldValue { NotificationCenter.default.post(name: Self.changed, object: self) } } }
+    private(set) var isLooking = false
+    /// 골라 쓸 수 있는 모델들. AI가 알려 준 것이라 한 번 말을 걸어야 안다.
+    var models: [String: [AssistEvent.Model]] = [:]
+    private var desk: AssistDesk?
+
+    init(folder: URL) { self.folder = folder }
+
+    /// 이 Mac의 AI를 다시 찾는다. 로그인하고 돌아왔을 때도 부른다.
+    func look(programs: [String: String] = [:]) {
+        guard !isLooking else { return }
+        isLooking = true
+        NotificationCenter.default.post(name: Self.changed, object: self)
+        Task {
+            let own = await AssistAgents.find(programs: programs)
+            isLooking = false
+            found = own
+            NotificationCenter.default.post(name: Self.changed, object: self)
+        }
+    }
+
+    /// 시험은 이 Mac을 뒤지지 않고 이것으로 정한다.
+    func pretend(_ own: AssistAgents) { found = own }
+
+    func agent(_ kind: String) -> AssistAgent? { found?.agents.first { $0.kind == kind } }
+
+    /// 바로 부탁할 수 있는 것들. 로그인을 모르겠다는 것도 넣는다. 진짜 답은 부탁해 봐야 안다.
+    var ready: [AssistAgent] { Self.order.compactMap(agent).filter { $0.program != nil && $0.status != .signedOut } }
+
+    /// 문서 창 하나의 대화를 연다. 처음 부를 때 자리가 생긴다.
+    func open(_ hear: @escaping @MainActor @Sendable (AssistEvent) -> Void) throws -> AssistRoom {
+        let own = try desk ?? AssistDesk(folder: folder, helper: Self.helper)
+        desk = own
+        return try AssistRoom(own, hear: hear)
+    }
+
+    /// 두컴 AI를 껐다. 열려 있던 대화가 모두 닫히면 자리도 사라진다.
+    func close() { (desk, found) = (nil, nil) }
+}

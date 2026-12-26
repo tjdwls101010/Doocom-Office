@@ -1,0 +1,301 @@
+import CDoocom
+import Foundation
+
+/// 이 Mac에 있는 AI의 도구 하나
+public struct AssistAgent: Decodable, Equatable, Sendable, Identifiable {
+    public enum Status: String, Decodable, Sendable { case signedIn = "signed_in", signedOut = "signed_out", unknown }
+
+    /// 실행 파일의 이름: `claude`, `codex`, `agy`
+    public let kind: String
+    /// 찾은 실행 파일. 없으면 깔려 있지 않다.
+    public let program: String?
+    public let status: Status
+    /// 요금제의 이름을 아는 도구면 그것
+    public let plan: String?
+    /// 터미널에서 로그인하는 명령
+    public let login: String
+    /// 따로 고르지 않았을 때의 모델과 노력 수준
+    public let model: String?
+    public let effort: String?
+    public var id: String { kind }
+
+    public init(kind: String, program: String?, status: Status, plan: String? = nil, login: String = "", model: String? = nil, effort: String? = nil) {
+        (self.kind, self.program, self.status, self.plan, self.login, self.model, self.effort) = (kind, program, status, plan, login, model, effort)
+    }
+}
+
+/// 찾은 도구들과, 그것을 찾은 로그인 셸의 `PATH`
+public struct AssistAgents: Decodable, Equatable, Sendable {
+    public let path: String
+    public let agents: [AssistAgent]
+    public init(path: String = "", agents: [AssistAgent] = []) { (self.path, self.agents) = (path, agents) }
+
+    /// 로그인 셸과 도구마다 묻는다. 몇 초 걸리기도 한다. `programs`는 사람이 직접 고른 실행 파일들이다.
+    public static func find(programs: [String: String]) async -> AssistAgents {
+        let given = JSONValue.object(programs.mapValues { .string($0) }).text
+        return await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                done.resume(returning: JSONValue(parsing: takeString(doocom_ai_find(given)) ?? "").decoded(AssistAgents.self) ?? AssistAgents())
+            }
+        }
+    }
+}
+
+/// AI가 고친 곳들. 이름과 뜻은 엔진의 `ReviewReport`에 있다.
+public struct ReviewReport: Decodable, Equatable, Sendable {
+    public let spots: [ReviewSpot]
+    public let figures: [Figure]
+    public let looksKept: Bool
+
+    public struct Figure: Decodable, Equatable, Sendable {
+        public let at: String
+        public let before: String
+        public let after: String?
+    }
+}
+
+public struct ReviewSpot: Decodable, Equatable, Sendable, Identifiable {
+    public enum Kind: String, Decodable, Sendable { case text, look, added, removed, rebuilt, moved, setting }
+
+    public let ids: [UInt64]
+    public let number: Int
+    public let kind: Kind
+    public let at: String
+    public let page: Int?
+    /// 표의 칸이면 앞 칸이나 머리 칸의 글
+    public let label: String?
+    public let before: String?
+    public let after: String?
+    /// 새로 쓴 글의 구간들. 저마다 [처음, 끝]이다.
+    public let written: [[String]]
+    public let cut: [String]
+    public let paragraphs: [String]
+    public let count: Int
+    public let look: Look?
+    public let setting: String?
+    public let canRevert: Bool
+    public var id: UInt64 { ids.first ?? 0 }
+
+    public struct Look: Decodable, Equatable, Sendable {
+        public let char: JSONValue
+        public let para: JSONValue
+        public let style: String?
+        public let mixed: Bool
+        public let object: [String]
+        public let body: Int
+        public let inside: Int
+        public let othersBody: Int
+        public let othersInside: Int
+    }
+}
+
+/// 부탁하는 동안 오는 것. 뜻은 `doocom_assist::Event`에 있다.
+public enum AssistEvent: Equatable, Sendable {
+    public enum Reason: String, Sendable { case missing, signedOut = "signed_out", limit, model, lost, outside, silent, broken }
+
+    case models(current: String?, all: [Model])
+    case step(Int, String)
+    case message(Int)
+    case text(Int, String)
+    case finished(Int, hasChanges: Bool)
+    case fitted(Int, ReviewReport?, pages: Int)
+    case clashed(Int, at: String?)
+    case stopped(Int)
+    case failed(Int, Reason, until: Date?, said: String)
+
+    public struct Model: Equatable, Sendable, Codable {
+        public let id: String
+        public let name: String
+        public init(id: String, name: String) { (self.id, self.name) = (id, name) }
+    }
+
+    init?(_ own: JSONValue) {
+        let number = Int(own["number"]?.number ?? 0)
+        let text = { (name: String) in own[name]?.string ?? "" }
+        switch own["kind"]?.string {
+        case "models":
+            let all = own["models"]?.array ?? []
+            self = .models(current: own["model"]?.string, all: all.compactMap { one in one.array.flatMap { $0.count == 2 ? Model(id: $0[0].string ?? "", name: $0[1].string ?? "") : nil } })
+        case "step": self = .step(number, text("told"))
+        case "message": self = .message(number)
+        case "text": self = .text(number, text("text"))
+        case "finished": self = .finished(number, hasChanges: own["has_changes"]?.bool ?? false)
+        case "fitted": self = .fitted(number, own["report"]?.decoded(ReviewReport.self), pages: Int(own["pages"]?.number ?? 0))
+        case "clashed": self = .clashed(number, at: own["at"]?.string)
+        case "stopped": self = .stopped(number)
+        case "failed": self = .failed(number, Reason(rawValue: text("reason")) ?? .broken, until: own["until"]?.number.map { Date(timeIntervalSince1970: $0) }, said: text("said"))
+        default: return nil
+        }
+    }
+}
+
+/// 앱에 하나 있는 두컴 AI의 자리
+public final class AssistDesk: @unchecked Sendable {
+    let raw: OpaquePointer
+
+    /// `folder`는 앱의 자료 폴더 안에서 쓸 곳, `helper`는 `doocom` 실행 파일이다.
+    public init(folder: URL, helper: URL) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        guard let raw = doocom_desk_open(folder.path, helper.path, &error) else { throw EngineError(reason: takeString(error) ?? "두컴 AI를 준비하지 못했다") }
+        self.raw = raw
+    }
+
+    deinit { doocom_desk_free(raw) }
+}
+
+/// 부탁에 붙인 자료. 여러 부탁에 함께 쓸 수 있다.
+public final class AssistAttachment: @unchecked Sendable {
+    let raw: OpaquePointer
+    public let name: String
+
+    /// 긴 문서는 여는 데 오래 걸릴 수 있어 주 스레드에서 부르지 않는다. `text`를 주면 파일 대신 그 글을 붙인다.
+    public init(opening url: URL, text: String? = nil) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        guard let raw = doocom_attachment_open(url.path, text, &error) else { throw EngineError(reason: takeString(error) ?? "파일을 읽지 못했다") }
+        (self.raw, name) = (raw, url.lastPathComponent)
+    }
+
+    deinit { doocom_attachment_free(raw) }
+}
+
+/// 사건을 받는 귀. 대화가 닫힌 뒤에 늦은 사건이 와도 살아 있어야 해서 돌려주지 않는다.
+private final class Ear: Sendable {
+    let hear: @MainActor @Sendable (AssistEvent) -> Void
+    init(_ hear: @escaping @MainActor @Sendable (AssistEvent) -> Void) { self.hear = hear }
+}
+
+/// 다른 스레드에서 불린다. 주 스레드에 매인 것의 안에 두면 부르는 순간 앱이 죽는다.
+private let listen: DoocomTold = { text, user in
+    guard let text, let user, let event = AssistEvent(JSONValue(parsing: String(cString: text))) else { return }
+    let ear = Unmanaged<Ear>.fromOpaque(user).takeUnretainedValue()
+    // 주 스레드가 다른 일의 안에서 실행 고리를 돌리는 동안(메뉴를 펼쳤을 때, 끄는 동안)에도 온 차례대로 닿는다.
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { ear.hear(event) } }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+}
+
+/// 문서 창 하나의 대화
+@MainActor
+public final class AssistRoom {
+    public enum Taken { case taken, busy, stale, nothing }
+
+    public struct Ask: Sendable {
+        public var agent: AssistAgent
+        public var path: String
+        public var model: String?
+        public var effort: String?
+        /// `ask`, `review`, `auto`
+        public var mode: String
+        public var text: String
+        public var name: String
+        public var sees = true
+        /// 고칠 수 있는 문단들. 없으면 문서 전체다.
+        public var inside: [String]?
+        public var visible: [Int] = []
+        public var attachments: [AssistAttachment] = []
+
+        public init(agent: AssistAgent, path: String, mode: String, text: String, name: String) {
+            (self.agent, self.path, self.mode, self.text, self.name) = (agent, path, mode, text, name)
+            (model, effort) = (agent.model, agent.effort)
+        }
+    }
+
+    private var raw: OpaquePointer?
+
+    /// `hear`는 주 스레드에서, 온 차례대로 불린다.
+    public init(_ desk: AssistDesk, hear: @escaping @MainActor @Sendable (AssistEvent) -> Void) throws {
+        let ear = Unmanaged.passRetained(Ear(hear)).toOpaque()
+        raw = doocom_room_new(desk.raw, listen, ear)
+        if raw == nil { throw EngineError(reason: "두컴 AI의 대화를 열지 못했다") }
+    }
+
+    isolated deinit { close() }
+
+    /// `waits`면 AI의 프로세스가 끝날 때까지 기다린다. 앱이 꺼질 때 쓴다.
+    public func close(waits: Bool = false) {
+        doocom_room_free(raw, waits)
+        raw = nil
+    }
+
+    /// 부탁의 번호
+    public func ask(_ ask: Ask, about session: EngineSession) throws -> Int {
+        guard let raw else { throw EngineError(reason: "닫힌 대화다") }
+        let given: JSONValue = [
+            "kind": .string(ask.agent.kind), "program": .string(ask.agent.program ?? ""), "path": .string(ask.path),
+            "model": ask.model.map(JSONValue.string) ?? .null, "effort": ask.effort.map(JSONValue.string) ?? .null,
+            "mode": .string(ask.mode), "text": .string(ask.text), "name": .string(ask.name), "sees": .bool(ask.sees),
+            "inside": ask.inside.map { .array($0.map(JSONValue.string)) } ?? .null, "visible": .array(ask.visible.map { .number(Double($0)) }),
+        ]
+        let files: [OpaquePointer?] = ask.attachments.map(\.raw)
+        let answer = withExtendedLifetime(ask.attachments) { JSONValue(parsing: takeString(doocom_room_ask(raw, session.raw, given.text, files, UInt(files.count))) ?? "") }
+        guard let number = answer["number"]?.number else { throw EngineError(reason: answer["error"]?.string ?? "부탁을 보내지 못했다") }
+        return Int(number)
+    }
+
+    public func stop() { if let raw { doocom_room_stop(raw) } }
+
+    /// 지금 문서에 넣을 결과를 만들게 한다. 되면 `fitted`가 온다.
+    public func fit(to session: EngineSession) { if let raw { doocom_room_fit(raw, session.raw) } }
+
+    public func take(into session: EngineSession) -> Taken {
+        guard let raw else { return .nothing }
+        return switch doocom_room_take(raw, session.raw) {
+        case DoocomTaken_Taken: .taken
+        case DoocomTaken_Busy: .busy
+        case DoocomTaken_Stale: .stale
+        default: .nothing
+        }
+    }
+
+    /// 새 대화를 시작한다. `history`를 주면 그 대화를 이어 간다.
+    public func startOver(with history: [(ask: String, answer: String)] = []) {
+        guard let raw else { return }
+        doocom_room_start_over(raw, JSONValue.array(history.map { .array([.string($0.ask), .string($0.answer)]) }).text)
+    }
+
+    /// 답이 말한 주소가 지금 문서의 어디이고 몇 쪽인가. 없어졌으면 `nil`이다.
+    public func place(_ address: String, toldIn number: Int, in session: EngineSession) -> (at: String, page: Int?)? {
+        guard let raw else { return nil }
+        let own = JSONValue(parsing: takeString(doocom_room_place(raw, session.raw, UInt64(number), address)) ?? "")
+        return own["at"]?.string.map { ($0, own["page"]?.number.map { Int($0) }) }
+    }
+}
+
+/// 종이 위에 표시할 고친 곳 하나. 보이는 쪽에 있는 만큼만이다.
+public struct ReviewMark: Equatable, Sendable {
+    public let id: UInt64
+    public let number: Int
+    /// 새로 쓴 글, 글이 빠진 자리(너비가 없다), 모양만 바뀐 문단의 줄
+    public let written, cut, lines: [PagePlace]
+    /// 문단의 처음부터 새로 썼는가
+    public let startsParagraph: Bool
+}
+
+extension EngineSession {
+    /// 이 쪽들(0부터)에 보이는 고친 곳들
+    public func reviewMarks(onPages pages: ClosedRange<Int>) -> [ReviewMark] {
+        let own = JSONValue(parsing: takeString(doocom_query(raw, "review_marks", JSONValue.object(["pages": .array([.number(Double(pages.lowerBound)), .number(Double(pages.upperBound))])]).text)) ?? "")
+        let places = { (all: JSONValue?) -> [PagePlace] in
+            (all?.array ?? []).compactMap { one in
+                let own = (one.array ?? []).compactMap(\.number)
+                return own.count == 5 ? PagePlace(page: Int(own[0]), rect: CGRect(x: own[1], y: own[2], width: own[3], height: own[4])) : nil
+            }
+        }
+        return (own.array ?? []).map { ReviewMark(id: UInt64($0["id"]?.number ?? 0), number: Int($0["number"]?.number ?? 0), written: places($0["written"]), cut: places($0["cut"]), lines: places($0["lines"]), startsParagraph: $0["starts"]?.bool ?? false) }
+    }
+
+    /// 이 곳들을 확인했다. `nil`이면 모두다. 문서는 바뀌지 않는다.
+    public func accept(_ spots: [ReviewSpot]?) { _ = settle(false, spots) }
+
+    /// 이 곳들을 앞의 것으로 되돌린다. `nil`이면 모두다. 되돌리기 한 번이고, 사람이 그 뒤에 고쳐 그대로 둔 수를 준다.
+    @discardableResult
+    public func revert(_ spots: [ReviewSpot]?) throws -> Int {
+        let answer = settle(true, spots)
+        if let reason = answer["error"]?.string { throw EngineError(reason: reason) }
+        return Int(answer["left"]?.number ?? 0)
+    }
+
+    private func settle(_ reverts: Bool, _ spots: [ReviewSpot]?) -> JSONValue {
+        let ids = spots.map { JSONValue.array($0.flatMap(\.ids).map { .number(Double($0)) }).text }
+        return JSONValue(parsing: takeString(doocom_settle_review(raw, reverts, ids)) ?? "")
+    }
+}
