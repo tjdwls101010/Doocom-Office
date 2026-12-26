@@ -254,7 +254,8 @@ pub(crate) fn changed(before: &str, after: &str) -> Vec<(String, Option<String>)
     let labeled = |all: &[Quantity], label: &str| -> Option<Quantity> {
         let mut found = all
             .iter()
-            .filter(|other| !label.is_empty() && self::label(&other.before) == label);
+            // 늘어놓은 수("1,3,5")에서는 앞의 수가 앞말로 잡힌다. 그것은 이름이 아니다.
+            .filter(|other| label.contains(char::is_alphabetic) && self::label(&other.before) == label);
         found.next().filter(|_| found.next().is_none()).cloned()
     };
     // 값들의 차례가 그대로여도 이름이 자리를 바꿨을 수 있다("서울 30건, 부산 40건"과 "부산은 30건, 서울은 40건"). 온 글에서 본다.
