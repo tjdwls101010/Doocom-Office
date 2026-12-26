@@ -176,7 +176,7 @@ pub struct Copied {
 }
 
 /// 물음의 이름들
-const QUERIES: [&str; 22] = [
+const QUERIES: [&str; 23] = [
     "summary",
     "text",
     "fields",
@@ -199,6 +199,7 @@ const QUERIES: [&str; 22] = [
     "missing_fonts",
     "marks",
     "printed_numbers",
+    "review",
 ];
 
 #[derive(Deserialize)]
@@ -268,6 +269,7 @@ impl Session {
     /// - `object` `{"object": "s1/p5/o1"}`, `cells` `{"table": "s1/p4/t1", "cells"?: "r1c1:r2c2"}`
     /// - `copy`: 고른 것이 없으면 `null`
     /// - `notes`: 각주와 미주의 `note.format` 인자를 함께
+    /// - `review`: 아직 확인하지 않은 AI의 고침들. 없으면 `null`이다
     /// - `export` `{"markdown": true}`
     pub fn query(&mut self, name: &str, params: Value) -> Result<Value, CommandError> {
         fn read<T: DeserializeOwned>(params: Value) -> Result<T, CommandError> {
@@ -308,6 +310,7 @@ impl Session {
             "statistics" => json!(self.statistics()),
             "missing_fonts" => json!(self.missing_fonts()),
             "printed_numbers" => json!(self.printed_numbers()),
+            "review" => json!(self.review()),
             "marks" => json!(self.marks(read::<AskPage>(params)?.page)),
             "running" => {
                 let own: AskRunning = read(params)?;
@@ -1194,6 +1197,12 @@ impl Session {
             }
         }
         out
+    }
+
+    /// 이 자리가 보이는 쪽. 1부터 센다.
+    pub fn page_at(&mut self, at: &Address) -> Option<usize> {
+        let path = at.resolve(self.document()).ok()?;
+        page_of(&self.page_starts(), &path, at.offset.unwrap_or(0))
     }
 
     pub(crate) fn page_starts(&mut self) -> HashMap<ParagraphPath, Vec<(usize, usize)>> {

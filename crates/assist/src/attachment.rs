@@ -4,7 +4,10 @@ use crate::tools::{Answer, view_of};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use doocom_engine::{OpenError, Part, Session, View};
 use doocom_fonts::Fonts;
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, PoisonError},
+};
 use thiserror::Error;
 
 /// 한 번에 읽어 줄 글자 수
@@ -12,16 +15,21 @@ const ROOM: usize = 16_000;
 /// 이보다 큰 파일은 붙이지 않는다. 그림은 부탁과 함께 통째로 보낸다.
 const LARGEST: u64 = 20 << 20;
 
+#[derive(Clone)]
 pub struct Attachment {
     /// 파일의 이름. 같은 이름이 둘이면 부르는 쪽이 다르게 짓는다.
     pub name: String,
-    pub(crate) content: Content,
+    pub(crate) content: Arc<Content>,
 }
 
 pub(crate) enum Content {
-    Picture { kind: &'static str, base64: String },
+    Picture {
+        kind: &'static str,
+        base64: String,
+    },
     Text(Vec<char>),
-    Document(Box<Session>),
+    /// 읽으려면 배치해야 해서 잠근다.
+    Document(Box<Mutex<Session>>),
 }
 
 #[derive(Debug, Error)]
@@ -45,8 +53,11 @@ impl Attachment {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
         if ["hwp", "hwpx"].contains(&&ending[..]) {
-            let content = Content::Document(Box::new(Session::open(path, None, fonts.clone())?));
-            return Ok(Attachment { name, content });
+            let content = Content::Document(Box::new(Mutex::new(Session::open(path, None, fonts.clone())?)));
+            return Ok(Attachment {
+                name,
+                content: Arc::new(content),
+            });
         }
         let bytes = std::fs::read(path)?;
         if let Some(kind) = picture_kind(&bytes) {
@@ -54,7 +65,10 @@ impl Attachment {
                 kind,
                 base64: STANDARD.encode(&bytes),
             };
-            return Ok(Attachment { name, content });
+            return Ok(Attachment {
+                name,
+                content: Arc::new(content),
+            });
         }
         // 글인지는 이름이 아니라 내용으로 가린다. 글에는 0이 없다.
         if bytes.contains(&0) || ending == "pdf" {
@@ -67,17 +81,17 @@ impl Attachment {
     pub fn text(name: String, text: &str) -> Attachment {
         Attachment {
             name,
-            content: Content::Text(text.chars().collect()),
+            content: Arc::new(Content::Text(text.chars().collect())),
         }
     }
 
     pub fn is_picture(&self) -> bool {
-        matches!(self.content, Content::Picture { .. })
+        matches!(*self.content, Content::Picture { .. })
     }
 
     /// 부탁의 글에 적을 한 줄
     pub(crate) fn told(&self) -> String {
-        match &self.content {
+        match &*self.content {
             Content::Picture { .. } => format!(
                 "{}: 그림. 이 부탁과 함께 보인다. 문서에 넣으려면 picture.insert의 file에 이 이름을 적는다",
                 self.name
@@ -90,8 +104,8 @@ impl Attachment {
         }
     }
 
-    pub(crate) fn read(&mut self, find: Option<&str>, next: Option<&str>) -> Result<String, Answer> {
-        match &mut self.content {
+    pub(crate) fn read(&self, find: Option<&str>, next: Option<&str>) -> Result<String, Answer> {
+        match &*self.content {
             Content::Picture { .. } => Err(Answer::error("그림이라 읽을 글이 없다. 부탁과 함께 보인 그림을 본다")),
             Content::Document(own) => {
                 let view = View {
@@ -99,7 +113,11 @@ impl Attachment {
                     cursor: next.map(str::to_owned),
                     ..View::default()
                 };
-                view_of(own, Part::Lines, &view)
+                view_of(
+                    &mut own.lock().unwrap_or_else(PoisonError::into_inner),
+                    Part::Lines,
+                    &view,
+                )
             }
             Content::Text(own) => {
                 let start: usize = next

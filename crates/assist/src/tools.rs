@@ -160,6 +160,8 @@ pub(crate) struct Work {
     pub errand: Errand,
     /// 고칠 수 있는가. 아니면 까닭이다.
     pub refusal: Option<&'static str>,
+    /// 문서를 볼 수 있는가. 사람이 문서를 떼고 물으면 붙인 자료만 본다.
+    pub sees: bool,
     pub attachments: Vec<Attachment>,
     /// 문서의 글을 감싸는 표식. 대화마다 다른 말이라 글이 흉내 낼 수 없다.
     pub mark: String,
@@ -221,6 +223,11 @@ impl Work {
 
     fn read(&mut self, own: Read) -> Result<Answer, Answer> {
         let name = own.view.as_deref().unwrap_or("text");
+        if !self.sees && name != "attachment" {
+            return Err(Answer::error(
+                "사람이 이 부탁에서 문서를 뗐다. 문서를 보지 않고 답한다. 문서가 있어야 하면 그렇다고 말한다",
+            ));
+        }
         let Some((_, part, _)) = VIEWS.iter().find(|(known, _, _)| *known == name) else {
             let known: Vec<&str> = VIEWS.iter().map(|(name, _, _)| *name).collect();
             return Err(Answer::error(format!(
@@ -273,10 +280,10 @@ impl Work {
         Err(Answer::error(format!("쪽 그림({DPI}dpi)은 Mac에서만 그린다")))
     }
 
-    fn attachment(&mut self, own: &Read) -> Result<Answer, Answer> {
+    fn attachment(&self, own: &Read) -> Result<Answer, Answer> {
         let known = names(&self.attachments);
         let name = own.name.as_deref().unwrap_or("");
-        let found = self.attachments.iter_mut().find(|own| own.name == name);
+        let found = self.attachments.iter().find(|own| own.name == name);
         let found = found.ok_or_else(|| Answer::error(format!("`{name}`라는 자료는 없다. 붙인 자료: {known}")))?;
         let text = found.read(own.find.as_deref(), own.next.as_deref())?;
         Ok(self.wrapped("자료", &text).into())
@@ -355,7 +362,7 @@ impl Work {
         };
         for name in info.map(CommandInfo::files).unwrap_or_default() {
             let Some(given) = with.remove(&name) else { continue };
-            let picture = self.attachments.iter().find_map(|own| match &own.content {
+            let picture = self.attachments.iter().find_map(|own| match &*own.content {
                 Content::Picture { base64, .. } if given == json!(own.name) => Some(base64),
                 _ => None,
             });

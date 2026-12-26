@@ -4,6 +4,7 @@ enum Mode { Ask, Review, Auto }
 enum NotAsked { Busy, Place }
 enum NotTaken { Nothing, NotNow }
 enum Reason { Missing, SignedOut, Limit, Model, Lost, Outside, Silent, Broken }
+enum Sight { Nothing, Document, Chosen }
 fn Attachment::is_picture
 fn Attachment::open
 fn Attachment::text
@@ -14,13 +15,14 @@ fn Room::fit
 fn Room::forget
 fn Room::is_working
 fn Room::new
+fn Room::place
 fn Room::recall
 fn Room::stop
 fn Room::take
 fn Setup::new
 fn gate
 fn serve
-struct Ask { choice, mode, text, name, inside, visible, attachments }
+struct Ask { choice, mode, text, name, sight, visible, attachments }
 struct Attachment { name }
 struct Choice { kind, program, path, model, effort }
 struct Desk

@@ -49,6 +49,12 @@ pub fn bundle() -> Result<()> {
     fs::copy(&built, contents.join("MacOS/Doocom")).with_context(|| format!("{}가 없다", built.display()))?;
     brand.fill("mac/Resources/Info.plist", &contents.join("Info.plist"))?;
     icon(&contents.join("Resources/AppIcon.icns"))?;
+    // 두컴 AI가 띄운 AI는 이것으로 열린 문서에 닿는다.
+    let helper = contents.join("Helpers").join(&brand.cli_name);
+    run(Command::new(env!("CARGO")).args(["build", "--release", "--locked", "--package", "doocom-cli"]))?;
+    fs::create_dir_all(contents.join("Helpers"))?;
+    fs::copy(Path::new("target/release").join(&brand.cli_name), &helper)?;
+    sign(&helper, None)?;
     // 안에 든 것부터 서명해야 바깥의 서명이 그것을 담는다.
     std::thread::scope(|scope| {
         let building = EXTENSIONS.map(|own| {
