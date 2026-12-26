@@ -984,6 +984,23 @@ struct ReviewWordsTests {
         #expect(prose.intrinsicContentSize.height > 250 && prose.intrinsicContentSize.height < 420, "\(prose.intrinsicContentSize)")
     }
 
+    @Test("보이던 곳이 없어지면 쪽 번호는 글로 남고 누를 수 없다")
+    func lostPlace() {
+        let prose = Prose.make()
+        var places = ["s1/p5": "1쪽", "s1/p7": "2쪽"]
+        prose.named = { places[$0] }
+        prose.show("세 항목([s1/p5]~[s1/p7])을 줄였습니다[s1/p99].")
+        let links = { () -> Int in
+            var count = 0
+            prose.textStorage?.enumerateAttribute(.link, in: NSRange(location: 0, length: prose.string.utf16.count)) { link, _, _ in count += link == nil ? 0 : 1 }
+            return count
+        }
+        #expect(prose.string == "세 항목(1쪽~2쪽)을 줄였습니다." && links() == 2)
+        places["s1/p7"] = nil
+        prose.render()
+        #expect(prose.string == "세 항목(1쪽~2쪽)을 줄였습니다." && links() == 1)
+    }
+
     @Test("한도가 풀리는 때는 오늘이면 시각만 말한다")
     func times() throws {
         var calendar = Calendar(identifier: .gregorian)

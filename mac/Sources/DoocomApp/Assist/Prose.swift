@@ -4,10 +4,11 @@ import DesignSystem
 /// 읽는 글. 고르고 복사할 수 있고, 문서의 곳을 가리키는 말은 누를 수 있다.
 @MainActor
 final class Prose: NSTextView, NSTextViewDelegate {
-    /// 답에 적힌 곳을 화면에 보일 말로. 없는 곳이면 `nil`이고, 그러면 적히지 않은 것처럼 뺀다.
+    /// 답에 적힌 곳을 화면에 보일 말로. 없는 곳이면 `nil`이다. 처음부터 없던 곳은 적히지 않은 것처럼 빼고, 보이다가 없어진 곳(되돌렸거나 지운 문단)은 앞의 말을 누를 수 없는 글로 둔다. 빼면 "1쪽~2쪽"이 "1쪽~"이 된다.
     var named: (String) -> String? = { _ in nil }
     var onPlace: (String) -> Void = { _ in }
     private(set) var source = ""
+    private var shown: [String: String] = [:]
     private var width: CGFloat = 0
 
     static func make() -> Prose {
@@ -41,7 +42,12 @@ final class Prose: NSTextView, NSTextViewDelegate {
 
     /// 문서가 바뀌면 쪽 번호가 달라질 수 있다.
     func render() {
-        let text = source.replacing(Self.place) { found in named(String(found.1)).map { "[\($0)](doocom:\(found.1))" } ?? "" }
+        let text = source.replacing(Self.place) { found in
+            let at = String(found.1)
+            guard let name = named(at) else { return shown[at] ?? "" }
+            shown[at] = name
+            return "[\(name)](doocom:\(at))"
+        }
         let own = NSMutableAttributedString()
         for block in Block.read(text) {
             if own.length > 0 { own.append(NSAttributedString(string: "\n")) }
