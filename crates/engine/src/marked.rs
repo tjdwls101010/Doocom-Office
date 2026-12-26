@@ -128,7 +128,7 @@ impl<'d> Marks<'d> {
     }
 
     /// 앵커가 아닌 글자들의 자리와 모양
-    fn letters(&self) -> impl Iterator<Item = (usize, CharShapeId)> + '_ {
+    pub(crate) fn letters(&self) -> impl Iterator<Item = (usize, CharShapeId)> + '_ {
         let ends = 0..=self.anchors.len();
         ends.flat_map(|nth| self.letters_of(nth))
             .map(|at| (at, self.own.shape_at(at)))
@@ -285,7 +285,7 @@ impl<'d> Marks<'d> {
 /// 두 글자의 모양이 같은지 견줄 값. 명령으로 적을 수 있는 이름으로 견준다: 파일에는 같은 글꼴이 다른 번호로 여러 번 있기도 하다.
 ///
 /// 자간과 장평은 뺀다. 공문서에서는 줄을 맞추려고 낱말마다 조금씩 바꾸므로, 그것까지 표식으로 적으면 문장이 잘게 갈라져 읽을 수 없다. 말하지 않아도 고치지 않은 글자는 제 자간을 지킨다.
-fn compared(styles: &Styles, id: CharShapeId) -> CharFormat {
+pub(crate) fn compared(styles: &Styles, id: CharShapeId) -> CharFormat {
     CharFormat {
         spacing: None,
         ratio: None,
@@ -297,7 +297,7 @@ pub(crate) fn shape(styles: &Styles, id: CharShapeId) -> CharShape {
     styles.char_shape(id).cloned().unwrap_or_default()
 }
 
-fn is_space(unit: u16) -> bool {
+pub(crate) fn is_space(unit: u16) -> bool {
     char::from_u32(unit.into()).is_some_and(char::is_whitespace)
 }
 

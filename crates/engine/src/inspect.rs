@@ -25,8 +25,10 @@ use std::{
 };
 
 pub use check::{MissingFont, SubstitutedFont};
+pub(crate) use formats::brief;
 pub use laid_out::Overflow;
 pub(crate) use laid_out::Whereabouts;
+pub(crate) use lines::differing;
 pub use scope::Scope;
 
 /// `inspect`로 볼 수 있는 부분
@@ -86,7 +88,7 @@ impl Part {
                 "문단마다 한 줄, 표는 줄마다 한 줄. [주소 · 그 문단의 사실들] 글. 쪽은 바뀔 때만, 스타일은 usual_style이 아닐 때만 적는다. 섞인 모양(자간과 장평만 다른 것은 빼고)과 글 사이의 것은 ⟦1⟧…⟦/1⟧, ⟦n1⟧로 적으며 text.rewrite에 그대로 돌려준다. 표의 줄에서 c1은 그 줄의 첫 칸이고 ¶는 그 칸의 다음 문단이다: [s1/p4/t1/r2]의 c3은 s1/p4/t1/r2c3/p1. 칸의 사실은 c3[번호 1.]: 글, ¶[번호 2.] 글처럼 글 앞의 대괄호에 있다. c3↓은 글에 |나 ¶가 있어 다음 줄에 따로 적은 칸이다. --limit과 상관없이 글이 1만 6천 자쯤이면 끊고 next를 준다"
             }
             Part::Looks => {
-                "어느 모양이 어느 문단들에 있는지, 많은 것부터. 첫 모양은 온전하고 나머지는 그것과 다른 것만이다. char는 char.format의 set, para는 para.format의 set에 그대로 넣고, list는 list.number나 list.bullet로 만든다. 자간과 장평은 줄을 맞추려고 낱말마다 다르기도 해 뺐다. 문단 하나의 모양은 --part formats로 본다"
+                "어느 모양이 어느 문단들에 있는지, 많은 것부터. 첫 모양은 온전하고 나머지는 그것과 다른 것만이다. char는 char.format의 set, para는 para.format의 set에 그대로 넣고, list는 list.number나 list.bullet로 만든다. 자간과 장평은 줄을 맞추려고 낱말마다 다르기도 해 뺐다. 문단 하나의 모양은 --part formats로 본다. alike는 같은 자리에서 같은 기호(1., □, ㅇ)로 시작하는데 글자 모양이 갈린 문단들이고, 뒤의 것은 첫 모양과 다른 것만 적는다. format.match가 고른 것들을 맞춘다"
             }
             Part::Outline => "개요 문단(제목)의 주소, 수준, 번호, 글",
             Part::Tables => {

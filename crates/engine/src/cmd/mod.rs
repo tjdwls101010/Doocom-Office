@@ -5,6 +5,7 @@ pub mod char;
 pub mod document;
 pub mod field;
 pub mod list;
+pub mod match_look;
 pub mod note;
 pub mod object;
 pub mod object_move;
@@ -41,6 +42,7 @@ pub const ALL: &[CommandInfo] = &[
     register::<whole::Delete>(),
     register::<whole::Move>(),
     register::<para::CopyFormat>(),
+    register::<match_look::Match>(),
     register::<tighten::Tighten>(),
     register::<style::Apply>(),
     register::<style::Create>(),

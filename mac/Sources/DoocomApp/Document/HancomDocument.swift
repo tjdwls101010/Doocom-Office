@@ -180,6 +180,7 @@ final class HancomDocument: NSDocument {
             let wasShown = own.window?.isVisible == true
             // 옛 창에 매달린 대화상자는 주인이 없어진다.
             (own as? DocumentWindowController)?.dialog?.close()
+            (own as? DocumentWindowController)?.looks?.close()
             // 옛 창의 부탁은 볼 수도 멈출 수도 없게 된다. 여기서 끝낸다.
             let assistant = (own as? DocumentWindowController)?.assistant
             if assistant?.isWorking == true { (windowControllers.last as? DocumentWindowController)?.say("저장 시점으로 복귀해 하던 요청을 멈췄습니다") }

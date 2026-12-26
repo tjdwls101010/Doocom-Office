@@ -133,6 +133,7 @@ enum ScreenAction: Equatable, Sendable {
     case toggleRibbon, setLayout(ChromeLayout), toggleSidebar, showPane(SidebarView.Pane), moveFocus(Int), toggleInspector, toggleAssist, assistSettings, toggleRuler, toggleLineNumbers, toggleMarks, toggleBareLines, toggleSpelling
     case zoomIn, zoomOut, zoomActual, zoomWidth, zoomPage, allPages
     case selectBlock, selectRows, selectColumns
+    case matchLooks
     case nextMisspelling, suggestSpelling, showMissingFonts, openLink
     case settings, about, shortcutHelp, website
 }
@@ -203,7 +204,7 @@ extension Command {
         case .engine: true
         // 문서 정보는 통계를 보려고도 연다.
         case .dialog(let dialog, _): ![.information, .goTo].contains(dialog)
-        case .screen(let own): [.replace, .pasteFormat, .brushFormat, .deleteWord(forward: true), .deleteWord(forward: false), .deleteLine, .deleteToLineEnd].contains(own)
+        case .screen(let own): [.replace, .matchLooks, .pasteFormat, .brushFormat, .deleteWord(forward: true), .deleteWord(forward: false), .deleteLine, .deleteToLineEnd].contains(own)
         case .system(let selector): [#selector(NSText.cut(_:)), #selector(NSText.paste(_:)), #selector(NSText.delete(_:)), #selector(NSTextView.pasteAsPlainText(_:))].contains(selector)
         }
     }

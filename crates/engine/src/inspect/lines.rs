@@ -3,6 +3,7 @@
 use super::{contents::Looking, word};
 use crate::{
     address::{Address, ObjectAddress},
+    alike,
     edit::floats,
     format::{char::CharFormat, json, para::ParaFormat},
     formats::ListFormat,
@@ -21,7 +22,7 @@ use doocom_model::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -185,7 +186,16 @@ impl Looking<'_> {
             };
             format!("{}문단({}) {look}", paths.len(), self.told_places(&paths))
         });
-        Ok(json!({ "total": total, "next": next, "looks": shown.collect::<Vec<_>>() }))
+        let mut out = json!({ "total": total, "next": next, "looks": shown.collect::<Vec<_>>() });
+        // 이어 읽을 때 되풀이하지 않는다.
+        if self.view.cursor.is_none() {
+            let chosen: HashSet<ParagraphPath> = self.chosen_paragraphs().map(|(path, _)| path).collect();
+            let alike = alike::told(self.document, |own| chosen.contains(own), |own| self.told_places(own));
+            if !alike.is_empty() {
+                out["alike"] = json!(alike);
+            }
+        }
+        Ok(out)
     }
 
     /// `s1/p2~p9`처럼 이어진 것은 묶는다. 표의 칸은 표마다 수로 적는다.
@@ -229,7 +239,7 @@ impl Looking<'_> {
 }
 
 /// `first`와 다른 것만. 안쪽의 묶음까지 들어간다.
-fn differing(first: &Value, own: &Value) -> Value {
+pub fn differing(first: &Value, own: &Value) -> Value {
     let (Some(old), Some(new)) = (first.as_object(), own.as_object()) else {
         return own.clone();
     };

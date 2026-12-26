@@ -191,7 +191,7 @@ pub enum Stage {
 }
 
 /// 물음의 이름들
-const QUERIES: [&str; 26] = [
+const QUERIES: [&str; 27] = [
     "summary",
     "text",
     "fields",
@@ -217,6 +217,7 @@ const QUERIES: [&str; 26] = [
     "review",
     "chosen",
     "stage",
+    "alike",
     "unfilled",
 ];
 
@@ -256,6 +257,12 @@ struct AskPage {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct AskAlike {
+    gaps: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AskObject {
     object: ObjectAddress,
 }
@@ -291,6 +298,7 @@ impl Session {
     /// - `chosen`: 고른 것이 걸친 문단들의 주소
     /// - `stage`: 쓰는 일의 어디쯤인가(`Stage`)
     /// - `unfilled`: 템플릿에서 온 문서면 아직 채우지 않은 곳들(`Unfilled`). 아니면 `null`이다
+    /// - `alike` `{"gaps": false}`: 같은 기호로 시작하는 문단들과 그 모양들(`Alike`)
     /// - `export` `{"markdown": true}`
     pub fn query(&mut self, name: &str, params: Value) -> Result<Value, CommandError> {
         fn read<T: DeserializeOwned>(params: Value) -> Result<T, CommandError> {
@@ -334,6 +342,7 @@ impl Session {
             "review" => json!(self.review()),
             "chosen" => json!(self.chosen_paragraphs()),
             "stage" => json!(self.stage()),
+            "alike" => json!(self.alike(read::<AskAlike>(params)?.gaps)),
             "unfilled" => json!(self.unfilled()),
             "marks" => json!(self.marks(read::<AskPage>(params)?.page)),
             "running" => {
