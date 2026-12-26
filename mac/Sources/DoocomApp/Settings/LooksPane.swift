@@ -43,7 +43,7 @@ final class LooksPane: NSView {
 
     /// 창틀의 모습을 고르는 카드 두 장. 쓸 수 없는 macOS에서는 리퀴드가 꺼져 있다.
     static func cards(width: CGFloat = card.width, _ pick: @escaping @MainActor (Look.Style) -> Void) -> PickGrid {
-        PickGrid("창틀의 모습", columns: 2, cell: CGSize(width: width, height: card.height), gap: Space.large, Look.Style.allCases.map { style in
+        PickGrid("창틀의 외관", columns: 2, cell: CGSize(width: width, height: card.height), gap: Space.large, Look.Style.allCases.map { style in
             .init(value: style.rawValue, name: LayoutPicture.spoken(style), unavailable: style == .liquid && Look.obstacle() == .oldSystem ? Look.Obstacle.oldSystem.told : nil) { LayoutPicture.draw(style, in: $0, $1) }
         }) { Look.Style(rawValue: $0).map(pick) }
     }
@@ -78,7 +78,7 @@ final class LookCards: NSView {
         super.init(frame: .zero)
         NotificationCenter.default.addObserver(self, selector: #selector(follow), name: Preferences.changed, object: preferences)
         grid.onPreview = { style in Look.wear(style.flatMap(Look.Style.init).map { Look.Choice($0) } ?? preferences.look ?? Look.Choice()) }
-        column([Label("어떤 모습이 좋으세요?", Typeface.title), grid, Label("고르면 바로 바뀝니다. 설정의 ‘모습’에서 언제든 다시 고를 수 있습니다.", Typeface.label, Palette.secondaryText)], spacing: Space.medium).pin(to: self, insets: NSEdgeInsets())
+        column([Label("외관을 선택하세요", Typeface.title), grid, Label("고르면 바로 바뀝니다. 설정의 ‘외관’에서 언제든 바꿀 수 있습니다.", Typeface.label, Palette.secondaryText)], spacing: Space.medium).pin(to: self, insets: NSEdgeInsets())
     }
 
     @available(*, unavailable)

@@ -71,7 +71,7 @@ struct AppWindowTests {
     @Test("설정과 도움말")
     func settings() throws {
         let settings = SettingsView(preferences: Preferences(store: nil))
-        try check(settings, "설정-모습")
+        try check(settings, "설정-외관")
         settings.select(1)
         try check(settings, "설정-일반")
         settings.select(2)
@@ -100,7 +100,7 @@ struct AppWindowTests {
         let preferences = Preferences(store: store)
         #expect(preferences.look == nil)
         let settings = SettingsView(preferences: preferences)
-        let grid = try #require(settings.descendants(PickGrid.self).first { $0.accessibilityLabel() == "창틀의 모습" })
+        let grid = try #require(settings.descendants(PickGrid.self).first { $0.accessibilityLabel() == "창틀의 외관" })
         let slider = try #require(settings.descendant(NSSlider.self))
         let cards = { (grid.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement } }
         func says(_ text: String) -> Bool { settings.descendants(NSTextField.self).contains { $0.stringValue.contains(text) } }
