@@ -125,12 +125,9 @@ fn quantities(text: &str) -> Vec<Quantity> {
             told += &unit;
             at = next;
         }
-        let ahead: String = own[..start].iter().collect();
-        let before = ahead
-            .split(|own: char| !own.is_alphanumeric())
-            .rfind(|own| !own.is_empty())
-            .unwrap_or("")
-            .to_owned();
+        let word = own[..start].iter().rev().skip_while(|own| !own.is_alphanumeric());
+        let word: Vec<char> = word.take_while(|own| own.is_alphanumeric()).copied().collect();
+        let before = word.into_iter().rev().collect();
         out.push(Quantity { text: told, before });
     }
     out
