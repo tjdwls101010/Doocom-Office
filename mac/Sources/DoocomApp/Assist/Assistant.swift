@@ -55,22 +55,35 @@ struct AssistTurn: Equatable, Identifiable {
     struct Done: Equatable {
         let name: String
         var times = 1
+        /// 한 일이 아니라 도구를 부르기 전에 한 말
+        var isSaid = false
     }
 
     /// 하던 일을 마치고 다음 일로 간다.
     mutating func go(to step: String, name: String? = nil) {
         if let stepName {
-            if done.last?.name == stepName { done[done.count - 1].times += 1 } else { done.append(Done(name: stepName)) }
+            if done.last?.name == stepName, done.last?.isSaid == false { done[done.count - 1].times += 1 } else { done.append(Done(name: stepName)) }
         }
         (self.step, self.stepName) = (step, name)
     }
-    /// 묻기만 한 부탁이라 답을 오는 대로 보인다. 고치는 부탁의 답은 문서에 넣은 뒤에 보인다. 보낸 때의 모드로 굳는다.
-    var streams = false
+    /// 묻기만 하는 부탁이었는가. 보낸 때의 모드로 굳는다.
+    var isAsking = false
+    /// 답. 다 답하기 전에는 하는 중인 말이라 옅게 보인다.
     var answer = ""
     /// 마지막 도구를 부르기 전에 한 말. 그 뒤로 말이 없으면 이것이 답이다.
     var aside = ""
+    /// 고치기를 부른 뒤에 하고, 또 다른 도구를 부르기 전에 한 말. 그 뒤로 말이 없으면 이것이 답이다.
+    var late = ""
+    /// 고치는 도구를 부른 적이 있다. 그 뒤의 말("고쳤습니다")은 문서에 들어가기 전에는 사실이 아닐 수 있어 끝날 때까지 보이지 않는다.
+    var hasEdited = false
+    /// 지금 보일 말이 있는가
+    var showsAnswer: Bool { !answer.isEmpty && (state != .working || !hasEdited) }
+    /// 다 답했는가. 아니면 하는 중이거나 하다 만 말이다.
+    var isFirm: Bool { state == .done }
     /// 엔진이 센 사실 한 줄
     var facts: String?
+    /// 답과 문서가 다를 수 있을 때의 사실. AI의 말보다 위에 보인다.
+    static let unchanged = "문서는 바뀌지 않았습니다"
     /// 이 답이 고친 곳의 수
     var changed = 0
     var state = State.working
@@ -309,7 +322,7 @@ final class Assistant {
     private func begin(_ ask: AssistRoom.Ask, _ text: String, _ chips: [String], _ files: [String: URL]) -> Bool {
         guard let host else { return false }
         nextID += 1
-        turns.append(AssistTurn(id: nextID, ask: text, chips: chips, files: files, step: "시작하는 중", streams: ask.mode == Mode.ask.rawValue, isPrivate: !preferences.assistKeeps, era: era))
+        turns.append(AssistTurn(id: nextID, ask: text, chips: chips, files: files, step: "시작하는 중", isAsking: ask.mode == Mode.ask.rawValue, isPrivate: !preferences.assistKeeps, era: era))
         last = (ask, text, chips, files)
         do {
             let room = try room ?? center.open { [weak self] in self?.hear($0) }
@@ -415,7 +428,7 @@ final class Assistant {
             return AssistTurn(id: nextID, ask: turn.ask, chips: turn.chips, answer: turn.answer, facts: turn.facts, changed: turn.changed, state: turn.trouble.map { .failed(AssistTrouble($0, nil)) } ?? .done, isKept: true, era: era)
         }
         record = own
-        recalled = own.turns.map { ($0.ask, $0.answer.isEmpty ? $0.trouble ?? "" : $0.answer) }
+        recalled = own.turns.map { ($0.ask, $0.recalled) }
         tell()
     }
 
@@ -445,8 +458,14 @@ final class Assistant {
             if let kind = last?.ask.agent.kind, !all.isEmpty { preferences.assistKnown[kind] = all.map { [$0.id, $0.name] } }
         case .step(let number, let told, let name) where isCurrent(number): turns[at].go(to: told, name: name)
         case .aside(let number) where isCurrent(number):
-            // 도구를 부르기 전에 한 말은 하던 일의 이야기다("확인하고 있습니다"). 끝난 답에 남으면 아직 하는 중으로 읽힌다.
-            if !turns[at].answer.isEmpty { (turns[at].aside, turns[at].answer) = (turns[at].answer, "") }
+            // 도구를 부르기 전에 한 말은 하던 일의 이야기다("확인하고 있습니다"). 끝난 답에 남으면 아직 하는 중으로 읽힌다. 읽던 말이 사라지지 않게 마친 일들에 한 줄로 둔다. 고치기를 부른 뒤의 말은 보인 적이 없다.
+            guard !turns[at].answer.isEmpty else { break }
+            if turns[at].hasEdited { turns[at].late = turns[at].answer } else {
+                turns[at].aside = turns[at].answer
+                turns[at].done.append(.init(name: Prose.plain(turns[at].answer) { [turn = turns[at]] in place($0, in: turn)?.page }, isSaid: true))
+            }
+            turns[at].answer = ""
+        case .editing(let number) where isCurrent(number): (turns[at].hasEdited, turns[at].answer, turns[at].late) = (true, "", "")
         case .thought(let number, let text) where isCurrent(number):
             if turns[at].startsThought, !turns[at].thought.isEmpty { turns[at].thought += "\n\n" }
             turns[at].startsThought = false
@@ -458,10 +477,10 @@ final class Assistant {
         case .message(let number) where isCurrent(number):
             if !turns[at].answer.isEmpty { turns[at].answer += "\n\n" }
         case .text(let number, let text) where isCurrent(number): turns[at].answer += text
-        case .finished(let number, let hasChanges) where isCurrent(number):
+        case .finished(let number, let hasChanges, let hasEdited) where isCurrent(number):
             if hasChanges { wait(.waiting) } else {
-                // 고쳐 달라는 말에 고친 것이 없으면, AI가 고쳤다고 해도 문서는 그대로다.
-                turns[at].facts = turns[at].streams ? nil : "문서는 바뀌지 않았습니다"
+                // 고치려다 못 했거나, 고칠 수 있는데 부르지도 않았으면 AI가 고쳤다고 할 수 있다. 문서는 그대로라고 먼저 말한다.
+                turns[at].facts = hasEdited || !turns[at].isAsking ? AssistTurn.unchanged : nil
                 finish(.done)
             }
         case .fitted(let number, let report, let before, let after) where isCurrent(number) && putting == .fitting:
@@ -470,7 +489,7 @@ final class Assistant {
             put()
         case .clashed(let number, let place) where isCurrent(number):
             // 고쳤다는 답을 남겨 두면 문서와 다른 말이 된다.
-            turns[at].answer = ""
+            (turns[at].answer, turns[at].aside) = ("", "")
             finish(.failed(AssistTrouble("그사이 고치신 곳이라 넣지 않았습니다. 지금 문서로 다시 요청할 수 있습니다.", place.map { .goTo($0) } ?? .again)))
         case .stopped(let number) where isCurrent(number): finish(.stopped)
         case .failed(let number, let reason, let until, let said) where isCurrent(number):
@@ -486,7 +505,14 @@ final class Assistant {
         settleTimer()
         guard !turns.isEmpty else { return }
         turns[turns.count - 1].state = state
-        if turns[turns.count - 1].answer.isEmpty, state == .done || state == .stopped { turns[turns.count - 1].answer = turns[turns.count - 1].aside }
+        let own = turns[turns.count - 1]
+        switch state {
+        // 고치려다 못 했으면, 고치기 전의 말을 답으로 되살리지 않는다.
+        case .done: if own.answer.isEmpty { turns[turns.count - 1].answer = own.hasEdited ? own.late : own.aside }
+        // 하다 만 말도 고치기를 부르기 전의 것만 남긴다. 넣지 못한 결과를 말하는 것일 수 있다.
+        case .stopped, .failed: if own.hasEdited || own.answer.isEmpty { turns[turns.count - 1].answer = own.aside }
+        case .working: break
+        }
         let turn = turns[turns.count - 1]
         turns[turns.count - 1].settled = Prose.settled(turn.answer) { place($0, in: turn)?.page }
         (turns[turns.count - 1].step, turns[turns.count - 1].stepName, turns[turns.count - 1].done) = (nil, nil, [])
@@ -535,7 +561,7 @@ final class Assistant {
                 self.putting = .fitting
                 room.fit(to: host.session)
             case .nothing:
-                turns[turns.count - 1].answer = ""
+                (turns[turns.count - 1].answer, turns[turns.count - 1].aside) = ("", "")
                 finish(.failed(AssistTrouble("결과를 문서에 넣지 못했습니다. 문서는 바뀌지 않았습니다.", .again)))
             case .taken:
                 if let fitted { (turns[turns.count - 1].facts, turns[turns.count - 1].changed) = (fitted.facts, fitted.changed) }
@@ -558,7 +584,7 @@ final class Assistant {
         case .working: nil
         case .stopped: "여기서 멈췄습니다. 문서는 바뀌지 않았습니다"
         case .failed(let own): own.told
-        case .done: turn.changed > 0 ? "두컴 AI가 \(turn.changed)곳을 고쳤습니다. \(turn.facts ?? "")" : "두컴 AI가 답했습니다"
+        case .done: turn.changed > 0 ? "두컴 AI가 \(turn.changed)곳을 고쳤습니다. \(turn.facts ?? "")" : [turn.facts, turn.answer.isEmpty && turn.facts != nil ? nil : "두컴 AI가 답했습니다"].compactMap { $0 }.joined(separator: ". ")
         }
     }
 

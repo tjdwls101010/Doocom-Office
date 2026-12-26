@@ -259,6 +259,9 @@ final class AssistPanel: Surface {
         // 카드는 가장 새 답 하나에만 살아 있다. 앞의 답에서 남은 곳도 거기에 함께 있다.
         let spots = assistant.report.map(ReviewWords.ordered) ?? []
         let holder = assistant.turns.last { $0.state != .working }?.id
+        // 방금 끝난 답을 읽고 있었으면 그 자리
+        var ended: (view: TurnView, top: CGFloat)?
+        if let last = assistant.turns.last, last.state != .working, settled?.id == last.id, settled?.isDone == false, let view = turns[last.id], let top = view.answerTop { ended = (view, top) }
         for turn in assistant.turns {
             let view = turns[turn.id] ?? make(turn)
             var own = turn
@@ -271,9 +274,10 @@ final class AssistPanel: Surface {
                 default: break
                 }
             }
-            view.update(own, spots: turn.id == holder ? spots : [], opened: assistant.opened, streams: turn.streams)
+            view.update(own, spots: turn.id == holder ? spots : [], opened: assistant.opened)
         }
         settle()
+        if let ended { layoutSubtreeIfNeeded(); ended.view.glide(from: ended.top) }
     }
 
     /// 마지막 답의 번호와, 다 답했는가

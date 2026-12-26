@@ -10,6 +10,12 @@ struct AssistRecord: Codable, Equatable, Identifiable {
         var changed = 0
         /// 끝까지 답하지 못했으면 그때 보인 말
         var trouble: String?
+
+        /// 다음 AI에게 줄 답. 문서와 다른 말이나 하다 만 말이 끝난 일로 가지 않게 그때의 사실을 앞에 적는다.
+        var recalled: String {
+            let fact = trouble ?? (facts == AssistTurn.unchanged ? facts : nil)
+            return [fact.map { "(\($0))" }, answer.isEmpty ? nil : answer].compactMap { $0 }.joined(separator: " ")
+        }
     }
 
     var id = UUID()
