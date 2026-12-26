@@ -357,9 +357,11 @@ fn wrong_arguments(error: &clap::Error) -> String {
     let given = std::env::args().nth(1).unwrap_or_default();
     let known = Cli::command().find_subcommand(&given).is_some();
     let command = if known { format!("{given} ") } else { String::new() };
+    let shown = Cli::command();
+    let shown = shown.get_subcommands().filter(|own| !own.is_hide_set());
     format!(
         "{}. 쓰는 법은 `doocom {command}--help`에 있다",
-        output::wrong_argument(error, Cli::command().get_subcommands().map(clap::Command::get_name))
+        output::wrong_argument(error, shown.map(clap::Command::get_name))
     )
 }
 
