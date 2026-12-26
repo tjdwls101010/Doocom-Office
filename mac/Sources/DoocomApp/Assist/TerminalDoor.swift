@@ -48,7 +48,9 @@ final class TerminalDoor {
     /// 부른 이름의 창. 없거나 읽게 할 수 없으면 까닭을 말하고 `nil`을 준다.
     private func find(_ knock: AssistDoor.Knock) -> DocumentWindowController? {
         let all = Self.windows()
-        let found = knock.name.map { name in all.filter { $0.documentFile?.path == name || $0.documentName.precomposedStringWithCanonicalMapping == name.precomposedStringWithCanonicalMapping } } ?? all
+        var found = knock.name.map { name in all.filter { $0.documentFile?.path == name || $0.documentName.precomposedStringWithCanonicalMapping == name.precomposedStringWithCanonicalMapping } } ?? all
+        // 사람은 문서를 확장자 없이 부르고, AI는 그 말을 그대로 적는다. 온전한 이름이 있으면 그것이 먼저다.
+        if found.isEmpty, let name = knock.name { found = all.filter { ($0.documentName as NSString).deletingPathExtension.precomposedStringWithCanonicalMapping == name.precomposedStringWithCanonicalMapping } }
         let names = all.map(\.documentName).joined(separator: ", ")
         guard let window = found.first else {
             door?.refuse(knock.id, isWrong: true, all.isEmpty ? "두컴오피스에 열려 있는 문서가 없다" : "그런 문서는 열려 있지 않다. 열린 문서: \(names)")
