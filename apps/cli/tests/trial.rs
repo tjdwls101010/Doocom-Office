@@ -638,7 +638,7 @@ fn 명령을_영역으로_묶어_보이고_하나를_보면_실패를_말한다(
         }
     }
     let size = serde_json::to_string_pretty(&map).unwrap().len();
-    assert!(size < 6_000, "한눈에 볼 지도다: {size}바이트");
+    assert!(size < 6_200, "한눈에 볼 지도다: {size}바이트");
     // 말하는 실패가 실제로 난다.
     let cases = [
         (
@@ -735,6 +735,36 @@ fn 도움말이_한_번에_주는_수와_늘리는_법을_말한다() {
 }
 
 /// 인자의 이름과 값은 원문 그대로 두고, 까닭은 우리말로 말한다.
+/// 다른 도구에 익숙한 사람과 AI가 처음에 치는 말. 여기서는 무엇인지 한 번에 알려 준다.
+#[test]
+fn 다른_도구의_말로_부르면_여기의_이름을_알려_준다() {
+    let f = Folder::new();
+    let told = |args: &[&str]| {
+        let (code, out) = f.doocom(args, "");
+        let own = out["error"]["message"].as_str().unwrap().to_owned();
+        assert_eq!((code, &out["error"]["kind"]), (2, &json!("usage")), "{own}");
+        own
+    };
+    for (name, known) in [
+        ("read", "`inspect`"),
+        ("write", "`run`"),
+        ("new", "`run`"),
+        ("pdf", "`convert`"),
+        ("images", "`extract`"),
+        ("png", "`render`"),
+    ] {
+        let own = told(&[name, "a.hwpx"]);
+        assert!(own.contains(&format!("그 일은 {known}이 한다")), "{own}");
+        // 앱이 스스로 부르는 것은 권하지 않는다.
+        assert!(!own.contains("mcp"), "{own}");
+    }
+    assert!(!told(&["gibberish"]).contains("그 일은"));
+    for command in ["run", "render", "extract", "convert"] {
+        let own = told(&[command, "a.hwpx", "-o", "b.hwpx"]);
+        assert!(own.contains("`--out`"), "{own}");
+    }
+}
+
 #[test]
 fn 인자_오류에_영어_문장이_없다() {
     let f = Folder::new();

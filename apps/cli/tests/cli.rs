@@ -449,6 +449,19 @@ fn 등록된_모든_명령의_예가_실행된다() {
     for id in ids(&list) {
         let id = &id[..];
         let (_, detail) = f.doocom(&["commands", id], "");
+        // 템플릿은 새 문서에만 깔린다. 만든 것이 문서 전체라 이름을 붙일 곳도 없다.
+        if id == "document.start" {
+            let script = json!({ "ops": [detail["example"]] }).to_string();
+            let (code, value) = f.doocom(&["run", "--new", "--script", "-", "--out", "template.hwpx"], &script);
+            assert_eq!(
+                (code, &value["unfilled"]["template"]),
+                (0, &json!("short-report")),
+                "{value}"
+            );
+            let (_, summary) = f.doocom(&["inspect", "template.hwpx"], "");
+            assert_eq!(summary["unfilled"], value["unfilled"], "{summary}");
+            continue;
+        }
         let script = json!({ "rev": rev, "ops": [detail["example"]] }).to_string();
         let (code, value) = f.doocom(&["run", "all.hwpx", "--script", "-", "--dry-run"], &script);
         if code != 0 {

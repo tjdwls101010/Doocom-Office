@@ -23,7 +23,7 @@ pub struct DoocomSession {
 /// 이 헤더와 라이브러리가 맞는지 확인하는 번호. 함수의 꼴이 바뀌면 올린다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_abi_version() -> u32 {
-    12
+    13
 }
 
 /// # Safety
@@ -96,14 +96,21 @@ pub(crate) unsafe fn opened(
     }
 }
 
-/// 빈 문서를 만든다. `format`은 처음 저장할 때의 형식으로 `hwpx`나 `hwp`다. 실패하면 null을 주고, `error`가 null이 아니면 이유를 거기에 넣는다.
+/// 새 문서를 만든다. `template`은 `doocom_templates`의 `key`이고, null이면 빈 문서다. `format`은 처음 저장할 때의 형식으로 `hwpx`나 `hwp`다. 어느 스레드에서 만들어도 되고, 만든 뒤에는 한 스레드에서만 쓴다. 실패하면 null을 주고, `error`가 null이 아니면 이유를 거기에 넣는다.
 ///
 /// # Safety
-/// `format`은 0으로 끝나는 문자열, `error`는 null이거나 쓸 수 있는 자리여야 한다.
+/// `format`은 0으로 끝나는 문자열, `template`은 그런 문자열이거나 null, `error`는 null이거나 쓸 수 있는 자리여야 한다.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn doocom_new(format: *const c_char, error: *mut *mut c_char) -> *mut DoocomSession {
+pub unsafe extern "C" fn doocom_new(
+    format: *const c_char,
+    template: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut DoocomSession {
+    // 그리는 이(`Painter`)는 글꼴(CTFont)을 들고 있어 `Send`가 아니라고 나오지만, 애플은 글꼴을 여러 스레드에서 써도 된다고 한다. 인쇄할 쪽도 그렇게 건넌다.
+    const fn any_thread<T: Send>() {}
+    any_thread::<Session>();
     // SAFETY: 부르는 쪽의 약속이다.
-    let format = unsafe { take(format) };
+    let (format, template) = unsafe { (take(format), take(template)) };
     let made = guard(
         Err("새 문서를 만드는 중 내부 오류가 났다".to_owned()),
         || {
@@ -112,10 +119,11 @@ pub unsafe extern "C" fn doocom_new(format: *const c_char, error: *mut *mut c_ch
             let format = format.ok_or_else(|| format!("`{name}`이라는 형식은 없다. hwpx나 hwp다"))?;
             let fonts = Fonts::installed().map_err(|error| error.to_string())?;
             let painter = Painter::new(&fonts);
-            Ok(DoocomSession {
-                session: Session::new(format, fonts),
-                painter,
-            })
+            let session = match template? {
+                Some(key) => Session::from_template(key, format, fonts)?,
+                None => Session::new(format, fonts),
+            };
+            Ok(DoocomSession { session, painter })
         },
     );
     match made {
@@ -128,6 +136,20 @@ pub unsafe extern "C" fn doocom_new(format: *const c_char, error: *mut *mut c_ch
             std::ptr::null_mut()
         }
     }
+}
+
+/// 앱에 든 템플릿들. 갤러리에 놓이는 차례다: `[{"key", "name", "about", "parts", "group"}]`
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_templates() -> *mut c_char {
+    guard(std::ptr::null_mut(), || {
+        give(serde_json::to_string(doocom_engine::templates()).unwrap_or_default())
+    })
+}
+
+/// 템플릿에서 온 문서의 첫 채울 자리로 커서를 옮긴다(`Session::go_to_first_unfilled`). `selecting`이면 안내하는 글을 고른다. 채울 곳이 없으면 거짓이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_go_to_first_unfilled(session: &mut DoocomSession, selecting: bool) -> bool {
+    guard(false, || session.session.go_to_first_unfilled(selecting))
 }
 
 /// 새 문서를 내놓기 전에 한 준비까지를 처음 모습으로 삼는다. 되돌리기의 기록이 비고, 고치지 않은 문서가 된다.

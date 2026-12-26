@@ -23,8 +23,8 @@ use std::{
 const LIST: &str = "corpus/requests.toml";
 /// 얻은 답과 고친 문서를 남기는 곳
 const KEPT: &str = "target/requests";
-/// 합격: 고치는 것 25개 가운데 이만큼
-const PASSING: usize = 23;
+/// 합격: 고치는 것 30개 가운데 이만큼
+const PASSING: usize = 28;
 
 #[derive(Args)]
 pub struct RequestsArgs {
@@ -68,6 +68,8 @@ struct List {
 #[serde(deny_unknown_fields)]
 struct Source {
     path: Option<PathBuf>,
+    /// 앱의 템플릿. 갤러리에서 고른 것과 같은 문서다.
+    template: Option<String>,
     #[serde(default)]
     ops: Vec<Value>,
     /// 앞의 것이 만든 문단들에 이어서 할 것
@@ -79,6 +81,7 @@ impl Source {
     fn at(path: PathBuf) -> Source {
         Source {
             path: Some(path),
+            template: None,
             ops: vec![],
             more: vec![],
         }
@@ -264,7 +267,11 @@ fn open(list: &List, name: &str) -> Result<Session> {
     if let Some(path) = &own.path {
         return Ok(Session::open(&list.root.join(path), None, fonts)?);
     }
-    let mut session = Session::new(doocom_engine::FileFormat::Hwpx, fonts);
+    let format = doocom_engine::FileFormat::Hwpx;
+    let mut session = match &own.template {
+        Some(key) => Session::from_template(key, format, fonts).map_err(anyhow::Error::msg)?,
+        None => Session::new(format, fonts),
+    };
     for batch in [&own.ops, &own.more] {
         let ops: Vec<Operation> = serde_json::from_value(json!(batch))?;
         session.run_all(ops, None)?;

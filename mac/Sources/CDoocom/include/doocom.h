@@ -726,13 +726,25 @@ struct DoocomSession *_Nullable doocom_open(const char *_Nullable path,
                                             bool *_Nullable needs_password);
 
 /**
- * 빈 문서를 만든다. `format`은 처음 저장할 때의 형식으로 `hwpx`나 `hwp`다. 실패하면 null을 주고, `error`가 null이 아니면 이유를 거기에 넣는다.
+ * 새 문서를 만든다. `template`은 `doocom_templates`의 `key`이고, null이면 빈 문서다. `format`은 처음 저장할 때의 형식으로 `hwpx`나 `hwp`다. 어느 스레드에서 만들어도 되고, 만든 뒤에는 한 스레드에서만 쓴다. 실패하면 null을 주고, `error`가 null이 아니면 이유를 거기에 넣는다.
  *
  * # Safety
- * `format`은 0으로 끝나는 문자열, `error`는 null이거나 쓸 수 있는 자리여야 한다.
+ * `format`은 0으로 끝나는 문자열, `template`은 그런 문자열이거나 null, `error`는 null이거나 쓸 수 있는 자리여야 한다.
  */
 struct DoocomSession *_Nullable doocom_new(const char *_Nullable format,
+                                           const char *_Nullable template_,
                                            char *_Nullable *_Nullable error);
+
+/**
+ * 앱에 든 템플릿들. 갤러리에 놓이는 차례다: `[{"key", "name", "about", "parts", "group"}]`
+ */
+char *_Nullable doocom_templates(void);
+
+/**
+ * 템플릿에서 온 문서의 첫 채울 자리로 커서를 옮긴다(`Session::go_to_first_unfilled`). `selecting`이면 안내하는 글을 고른다. 채울 곳이 없으면 거짓이다.
+ */
+bool doocom_go_to_first_unfilled(struct DoocomSession *_Nonnull session,
+                                 bool selecting);
 
 /**
  * 새 문서를 내놓기 전에 한 준비까지를 처음 모습으로 삼는다. 되돌리기의 기록이 비고, 고치지 않은 문서가 된다.

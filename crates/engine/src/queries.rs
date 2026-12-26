@@ -23,6 +23,7 @@ use crate::{
     search::Query,
     session::Session,
     target::bad_object,
+    templates::is_blank,
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -176,8 +177,21 @@ pub struct Copied {
     pub text: String,
 }
 
+/// 쓰는 일의 어디쯤인 문서인가
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    /// 글도 보이는 것도 없다.
+    Blank,
+    /// 앱의 템플릿을 채우는 중이다.
+    Template,
+    /// 채우라고 비워 둔 곳이 많은, 받은 양식이다.
+    Form,
+    Written,
+}
+
 /// 물음의 이름들
-const QUERIES: [&str; 25] = [
+const QUERIES: [&str; 26] = [
     "summary",
     "text",
     "fields",
@@ -202,7 +216,8 @@ const QUERIES: [&str; 25] = [
     "printed_numbers",
     "review",
     "chosen",
-    "blanks",
+    "stage",
+    "unfilled",
 ];
 
 #[derive(Deserialize)]
@@ -274,7 +289,8 @@ impl Session {
     /// - `notes`: 각주와 미주의 `note.format` 인자를 함께
     /// - `review`: 아직 확인하지 않은 AI의 고침들. 없으면 `null`이다
     /// - `chosen`: 고른 것이 걸친 문단들의 주소
-    /// - `blanks`: 채우라고 비워 둔 곳이 많은 문서인가
+    /// - `stage`: 쓰는 일의 어디쯤인가(`Stage`)
+    /// - `unfilled`: 템플릿에서 온 문서면 아직 채우지 않은 곳들(`Unfilled`). 아니면 `null`이다
     /// - `export` `{"markdown": true}`
     pub fn query(&mut self, name: &str, params: Value) -> Result<Value, CommandError> {
         fn read<T: DeserializeOwned>(params: Value) -> Result<T, CommandError> {
@@ -317,7 +333,8 @@ impl Session {
             "printed_numbers" => json!(self.printed_numbers()),
             "review" => json!(self.review()),
             "chosen" => json!(self.chosen_paragraphs()),
-            "blanks" => json!(self.has_blanks()),
+            "stage" => json!(self.stage()),
+            "unfilled" => json!(self.unfilled()),
             "marks" => json!(self.marks(read::<AskPage>(params)?.page)),
             "running" => {
                 let own: AskRunning = read(params)?;
@@ -1206,8 +1223,21 @@ impl Session {
         out
     }
 
+    /// 쓰는 일의 어디쯤인 문서인가. 두컴 AI가 무엇을 권할지 정한다.
+    pub fn stage(&self) -> Stage {
+        if is_blank(self.document()) {
+            Stage::Blank
+        } else if self.unfilled().is_some() {
+            Stage::Template
+        } else if self.has_blanks() {
+            Stage::Form
+        } else {
+            Stage::Written
+        }
+    }
+
     /// 채우라고 비워 둔 곳이 많은 문서인가: 채우지 않은 누름틀이 있거나, 왼쪽 칸에 글이 있는 빈칸이 다섯 이상이다.
-    pub fn has_blanks(&self) -> bool {
+    fn has_blanks(&self) -> bool {
         const MANY: usize = 5;
         let is_empty = |own: &List| own.paragraphs.iter().all(|own| own.plain_text().trim().is_empty());
         let mut count = 0;

@@ -1,13 +1,14 @@
 //! 두 문서의 같은 문단을 사람이 보는 대로 짝지어, 무엇을 고치고 더하고 없앴는지 적는다.
 
 use super::{
-    Change, Entry, Place, Review, Setting, SpotId, Unseen, Was, ancestors, every_text, looks_same, new_id, same_frame,
-    unseen, without,
+    Begun, Change, Entry, Place, Review, Setting, SpotId, Unseen, Was, ancestors, every_text, is_split, looks_same,
+    new_id, same_frame, unseen, without,
 };
 use crate::{
     edit::Draft,
     follow::{Walk, likeness},
     settings::{SettingKey, settings_changed},
+    templates::{Filling, is_blank},
 };
 use doocom_model::{
     document::Document,
@@ -24,6 +25,23 @@ use std::{
 impl Review {
     /// `from`에서 `steps`를 거쳐 `to`가 됐다. `older`는 아직 확인하지 않은 앞의 고침들이다. 같은 문단을 또 고쳤으면 앞의 글은 확인하지 않은 가장 앞의 것이다.
     pub(crate) fn next(older: Option<&Review>, from: &Document, to: &Document, steps: &[Step]) -> Review {
+        // 앞에서 지운 글을 아직 확인하지 않았으면 빈 문서여도 새 문서가 아니다.
+        let is_clear = older.is_none_or(|own| own.placed(from).is_empty() && own.live_settings(from).is_empty());
+        if is_clear && is_blank(from) && from != to {
+            return Review {
+                after: to.clone(),
+                entries: vec![],
+                settings: vec![],
+                fills: HashSet::new(),
+                template: None,
+                begun: Some(Begun {
+                    id: new_id(),
+                    was: from.clone(),
+                    made: to.clone(),
+                }),
+                made: vec![],
+            };
+        }
         // 앞의 고침들: 문단을 바꾸거나 더한 것은 그 문단으로 찾고, 없애거나 옮긴 것은 이웃을 따라간다.
         let (mut kept, mut known) = (vec![], HashMap::new());
         for (path, own) in older.map_or(vec![], |own| own.placed(from)) {
@@ -123,6 +141,16 @@ impl Review {
             },
         }));
         entries.sort_by(|a, b| (&a.at, a.order()).cmp(&(&b.at, b.order())));
+        let template = older.and_then(|own| own.template).or_else(|| Filling::of(from));
+        let was_fill = |own: &Entry| {
+            let known = pairs.image.get(&own.at).and_then(|old| known.get(old));
+            older.is_some_and(|older| {
+                older.fills.contains(&own.id) || known.is_some_and(|own| older.fills.contains(&own.id))
+            })
+        };
+        let fills = template.map_or_else(HashSet::new, |own| {
+            filled(own, (from, to), &entries, &pairs.image, was_fill)
+        });
         let mut made = known_controls.to_vec();
         let before = Unseen::of(from);
         let every = to.every_paragraph().flat_map(|(_, own)| unseen(own));
@@ -130,10 +158,62 @@ impl Review {
         Review {
             made,
             settings: settings(older, from, to, to_now),
+            begun: older.and_then(|own| own.begun.clone()),
+            template,
+            fills,
             entries,
             after: to.clone(),
         }
     }
+}
+
+/// 고친 것들 가운데 템플릿을 채운 것. 사람이 손댄 글이 조금이라도 든 것은 아니다. 숫자가 바뀐 것을 놓치는 것보다 한 줄 더 보이는 것이 낫다.
+fn filled(
+    template: Filling,
+    (from, to): (&Document, &Document),
+    entries: &[Entry],
+    image: &HashMap<ParagraphPath, ParagraphPath>,
+    was_fill: impl Fn(&Entry) -> bool,
+) -> HashSet<SpotId> {
+    let mut out: HashSet<SpotId> = HashSet::new();
+    // 앞에서 채운 것을 또 고쳤어도, 그사이 사람이 손댔을 수 있어 되돌아갈 글을 늘 본다.
+    let sure = entries.iter().filter(|own| match &own.change {
+        Change::Edited { was, .. } => {
+            let around = || image.get(&own.at).is_some_and(|old| template.holds_around(from, old));
+            template.holds(&was.own) && (was_fill(own) || template.is_place(&was.own) || around())
+        }
+        Change::Removed { was, .. } => was.iter().all(|own| template.holds(&own.own)),
+        Change::Added { .. } => was_fill(own),
+        Change::Moved { .. } => false,
+    });
+    out.extend(sure.map(|own| own.id));
+    let is_cut = |own: &Entry| {
+        let Some(above) = own.at.index().checked_sub(1).map(|index| own.at.with_index(index)) else {
+            return false;
+        };
+        let whole = entries
+            .iter()
+            .find(|own| own.at == above)
+            .and_then(|own| own.change.was().first());
+        whole.is_some_and(|was| is_split(&was.own, to.paragraph(&above), to.paragraph(&own.at)))
+    };
+    // 채운 문단에 이어서 더한 문단도 채운 것이다. 앞에서 뒤로, 뒤에서 앞으로 본다.
+    let mut spread = |own: &mut dyn Iterator<Item = &Entry>| {
+        let mut last: Option<&Entry> = None;
+        for own in own {
+            let is_beside = last.is_some_and(|last| {
+                last.at.same_list(&own.at) && last.at.index().abs_diff(own.at.index()) <= 1 && out.contains(&last.id)
+            });
+            // 사람의 문단을 나눈 뒤쪽 조각은 그 문단의 것이다.
+            if is_beside && matches!(own.change, Change::Added { .. }) && !is_cut(own) {
+                out.insert(own.id);
+            }
+            last = Some(own);
+        }
+    };
+    spread(&mut entries.iter());
+    spread(&mut entries.iter().rev());
+    out
 }
 
 /// 문단이 아닌 것들. 앞에서 바꾼 것이 아직 그대로면 앞의 값을 지킨다.

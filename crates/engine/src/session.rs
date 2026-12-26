@@ -169,7 +169,7 @@ impl Session {
         Session::with(loaded, String::new(), fonts)
     }
 
-    fn with(loaded: Loaded, revision: String, fonts: Fonts) -> Session {
+    pub(crate) fn with(loaded: Loaded, revision: String, fonts: Fonts) -> Session {
         let start = first_text(&loaded.document);
         Session {
             saved: Some(loaded.document.clone()),

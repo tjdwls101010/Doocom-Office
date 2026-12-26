@@ -1,6 +1,6 @@
 //! 고친 것들을 사람이 볼 곳으로 묶어 보인다.
 
-use super::{Change, Entry, Review, SpotId, Was, every_text, hidden_places, style_name, unseen};
+use super::{Change, Entry, Review, SpotId, Was, every_text, hidden_places, is_split, style_name, unseen};
 use crate::{
     address::Address,
     differ::{Hunk, hunks},
@@ -9,6 +9,7 @@ use crate::{
     marked::shape,
     quantities::{changed, lost},
     settings::SettingKey,
+    templates::{Unfilled, unfilled},
 };
 use doocom_model::{
     document::Document,
@@ -32,6 +33,10 @@ pub struct ReviewReport {
     pub figures: Vec<FigureChange>,
     /// 있던 문단의 모양이 하나도 바뀌지 않았는가
     pub looks_kept: bool,
+    /// 템플릿을 채웠거나 새로 만든 문서면, 아직 채우지 않은 곳들
+    pub unfilled: Option<Unfilled>,
+    /// 그 첫 곳이 있는 쪽
+    pub unfilled_page: Option<usize>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -56,6 +61,19 @@ pub enum SpotKind {
     Moved,
     /// 용지, 문서 정보, 스타일
     Setting,
+    /// 템플릿을 채웠다. 곳이 몇이든 하나이고, 저마다는 `parts`에 있다.
+    Filled,
+    /// 빈 문서에서 새 문서를 만들었다.
+    Begun,
+}
+
+/// 템플릿을 채운 곳 하나
+#[derive(Clone, Debug, Serialize)]
+pub struct FilledPlace {
+    pub at: Address,
+    pub page: Option<usize>,
+    /// 지금 글. 문단을 없앴으면 `null`이다.
+    pub text: Option<String>,
 }
 
 /// 확인할 곳 하나
@@ -80,6 +98,8 @@ pub struct Spot {
     /// 바뀐 문단들. 모양만 바뀐 곳은 여럿이고, 많으면 앞의 것만이다. 모두의 수는 `count`다.
     pub paragraphs: Vec<Address>,
     pub count: usize,
+    /// 템플릿을 채운 것이면 곳마다. 많으면 앞의 것만이다.
+    pub parts: Vec<FilledPlace>,
     /// 바뀐 모양: 명령에 주는 것과 같은 이름과 새 값
     pub look: Option<Look>,
     /// 문단 밖의 것이면 그 이름
@@ -293,6 +313,7 @@ impl Review {
         placed.sort_by(|(a, one), (b, other)| (a, one.order()).cmp(&(b, other.order())));
         let mut out: Vec<Group> = vec![];
         let mut looks: HashMap<*const Look, usize> = HashMap::new();
+        let mut filled: Option<usize> = None;
         for (path, entry) in placed {
             let own = now.paragraph(&path);
             let (kind, look) = match &entry.change {
@@ -316,6 +337,20 @@ impl Review {
             };
             // 문단 끝의 모양처럼 화면에 보이지 않는 것만 바뀌었다.
             if look.as_ref().is_some_and(|own| own.is_nothing()) {
+                continue;
+            }
+            // 있던 제목의 색을 바꾼 것은 채운 것이 아니다. 일정표의 막대처럼 보기 표의 모양을 바꾼 것은 채운 것이다.
+            let has_table = || own.is_some_and(|own| own.controls().any(|(_, own)| own.kind == ControlKind::Table));
+            if self.fills.contains(&entry.id) && (kind != SpotKind::Look || has_table()) {
+                let at = *filled.get_or_insert_with(|| {
+                    out.push(Group {
+                        kind: SpotKind::Filled,
+                        entries: vec![],
+                        look: None,
+                    });
+                    out.len() - 1
+                });
+                out[at].entries.push((path, entry));
                 continue;
             }
             let joins = out.last().is_some_and(|last| last.takes(kind, &path, &entry, now));
@@ -370,16 +405,9 @@ impl Group {
                 _ => false,
             },
             // 나눈 것: 앞 조각은 옛 글의 앞이고, 새 문단은 옛 글의 뒤로 끝난다.
-            (SpotKind::Text | SpotKind::Rebuilt, SpotKind::Added) if follows => first.is_some_and(|(at, was)| {
-                let (Some(head), Some(tail)) = (now.paragraph(at), now.paragraph(path)) else {
-                    return false;
-                };
-                let old = was.own.units();
-                head.len() < old.len()
-                    && old.starts_with(head.units())
-                    && !tail.is_empty()
-                    && old.ends_with(tail.units())
-            }),
+            (SpotKind::Text | SpotKind::Rebuilt, SpotKind::Added) if follows => {
+                first.is_some_and(|(at, was)| is_split(&was.own, now.paragraph(at), now.paragraph(path)))
+            }
             // 이은 것: 지금 글이 옛 문단의 글로 시작하고 없앤 문단의 글로 끝난다.
             (SpotKind::Text, SpotKind::Removed) => {
                 let Change::Removed { was: gone, .. } = &entry.change else {
@@ -476,7 +504,8 @@ impl Review {
                 }
             }
             let first = &paths[0];
-            if !matches!(group.kind, SpotKind::Look | SpotKind::Moved) {
+            // 보기로 넣은 숫자가 바뀐 것은 문서의 숫자가 바뀐 것이 아니다.
+            if !matches!(group.kind, SpotKind::Look | SpotKind::Moved | SpotKind::Filled) {
                 // 틀이 바뀐 문단이나 없앤 문단은 안의 글까지, 글만 고친 문단은 제 글만 본다. 안의 글은 거기서 따로 센다. 사람이 고친 칸의 숫자가 AI의 것으로 보이면 안 된다.
                 let mut told = (String::new(), String::new());
                 for (path, entry) in &group.entries {
@@ -528,6 +557,22 @@ impl Review {
                 _ => from_change(&whole(&before), &whole(&after)),
             };
             let is_look = group.kind == SpotKind::Look;
+            let is_filled = group.kind == SpotKind::Filled;
+            let part = |(path, entry): &(ParagraphPath, Entry)| {
+                let own = now.paragraph(path)?;
+                let is_gone = matches!(entry.change, Change::Removed { .. });
+                Some(FilledPlace {
+                    at: Address::of(now, path),
+                    page: page(path, own.text_start()),
+                    text: (!is_gone).then(|| shorten(every_text(own).trim())),
+                })
+            };
+            let parts = group
+                .entries
+                .iter()
+                .take(if is_filled { MOST } else { 0 })
+                .filter_map(part);
+            let parts = parts.collect();
             let start = now.paragraph(first).map_or(0, |own| own.text_start());
             spots.push(Spot {
                 ids: group.entries.iter().map(|(_, own)| own.id).collect(),
@@ -536,12 +581,13 @@ impl Review {
                 at: Address::of(now, first),
                 page: page(first, start),
                 label: label(now, first),
-                before: (!before.is_empty() && !is_look).then_some(shown_before),
+                before: (!before.is_empty() && !is_look && !is_filled).then_some(shown_before),
                 after: (!after.is_empty()).then_some(shown_after),
                 written: if is_look { vec![] } else { written },
                 cut,
                 paragraphs: paths.iter().take(MOST).map(|own| Address::of(now, own)).collect(),
                 count: paths.len(),
+                parts,
                 paths: paths.into(),
                 look,
                 setting: None,
@@ -571,10 +617,39 @@ impl Review {
                 cut: vec![],
                 paragraphs: vec![],
                 paths: Arc::from([]),
+                parts: vec![],
                 count: 0,
                 look: None,
                 setting: Some(own.key.name()),
             });
+        }
+        if let Some(own) = self.begun.as_ref().filter(|own| !confirmed.contains(&own.id)) {
+            let first = ParagraphPath::body(0, 0);
+            // 문서의 첫 글은 대개 제목이다.
+            let mut texts = now.every_paragraph().map(|(_, own)| own.plain_text().trim().to_owned());
+            let title = texts.find(|own| !own.is_empty()).unwrap_or_default();
+            // 만든 것이 먼저이고, 그 뒤에 고친 것들이 온다.
+            spots.iter_mut().for_each(|own| own.number += 1);
+            let begun = Spot {
+                ids: vec![own.id],
+                number: 1,
+                kind: SpotKind::Begun,
+                page: page(&first, 0),
+                at: Address::of(now, &first),
+                label: None,
+                before: None,
+                after: Some(shorten(&title)),
+                written: vec![],
+                cut: vec![],
+                paragraphs: vec![],
+                parts: vec![],
+                count: now.every_paragraph().count(),
+                look: None,
+                setting: None,
+                paths: Arc::from([]),
+                can_revert: own.made == *now,
+            };
+            spots.insert(0, begun);
         }
         // 글을 표로 바꾼 것처럼 다른 곳으로 간 숫자는 없어진 것이 아니다.
         let lost = lost(&texts.0, &texts.1);
@@ -587,7 +662,12 @@ impl Review {
                     .map(|at| left.remove(at))
                     .is_some()
         });
+        let is_new = |own: &Spot| matches!(own.kind, SpotKind::Filled | SpotKind::Begun);
+        let unfilled = spots.iter().any(is_new).then(|| unfilled(now)).flatten();
+        let first = unfilled.as_ref().and_then(|own| own.places.first()?.resolve(now).ok());
         ReviewReport {
+            unfilled_page: first.and_then(|own| page(&own, 0)),
+            unfilled,
             looks_kept: !spots
                 .iter()
                 .any(|own| matches!(own.kind, SpotKind::Look | SpotKind::Setting))
@@ -623,7 +703,7 @@ impl Review {
         };
         self.placed(now)
             .iter()
-            .filter(|(_, own)| !confirmed.contains(&own.id))
+            .filter(|(_, own)| !confirmed.contains(&own.id) && !self.fills.contains(&own.id))
             .all(|(path, entry)| {
                 let (Change::Edited { was, whole, .. }, Some(own)) = (&entry.change, now.paragraph(path)) else {
                     return true;

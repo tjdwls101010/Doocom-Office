@@ -38,6 +38,31 @@ pub struct Request {
     pub same_text: bool,
     /// 벌어져야 하는 사이
     pub gap: Option<Gap>,
+    /// 받은 메모로 문서를 새로 쓰거나 템플릿을 채우는 요청이면
+    pub writes: Option<Writes>,
+}
+
+/// 새로 쓴 문서에 기대하는 것. 메모에 있는 것이 모두 있는지는 `somewhere`에 적는다. 어디가 바뀌어도 된다.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Writes {
+    /// 메모에 없지만 있어도 되는 수: 셈한 합계, 다르게 적은 날짜
+    #[serde(default)]
+    pub figures: Vec<String>,
+    /// 문서 어디에도 있으면 안 되는 말
+    #[serde(default)]
+    pub lacks: Vec<String>,
+    /// 메모에 없어 비워 두어도 되는 누름틀의 이름
+    #[serde(default)]
+    pub blanks: Vec<String>,
+    /// 쪽수: 적어도, 많아도
+    pub pages: [usize; 2],
+    /// 앞의 글이 있으면 뒤의 글도 있어야 하는 짝. 표의 단위와 그 단위로 적은 금액이다.
+    #[serde(default)]
+    pub pairs: Vec<[String; 2]>,
+    /// 월별 일정표의 과제 이름에 든 말과, 막대가 칠해져야 하는 달들
+    #[serde(default)]
+    pub bars: Vec<(String, Vec<usize>)>,
 }
 
 /// 표의 아래 끝에서 그 글로 시작하는 줄의 위 끝까지. 어떻게 벌리든 배치한 결과로 잰다.
@@ -137,7 +162,7 @@ pub fn grade(own: &Request, given: Given, was: &mut Session, now: &mut Session) 
     }
     let whole: Vec<&str> = after.iter().map(|own| &own.text[..]).collect();
     for text in &own.somewhere {
-        if !whole.iter().any(|own| own.contains(&text[..])) {
+        if !text.split('|').any(|text| whole.iter().any(|own| own.contains(text))) {
             misses.push(format!("`{text}`가 어디에도 없다"));
         }
     }
@@ -166,6 +191,20 @@ pub fn grade(own: &Request, given: Given, was: &mut Session, now: &mut Session) 
         if !(gap.grows[0]..=gap.grows[1]).contains(&grown) {
             misses.push(format!("{}과 `{}` 사이가 {grown:.1}mm 벌어졌다", gap.table, gap.text));
         }
+    }
+    if let Some(writes) = &own.writes {
+        misses.extend(writes.misses(&own.text, &after, now)?);
+        misses.extend(unsaved);
+        return Ok(Outcome {
+            name: own.name.clone(),
+            asks: false,
+            seconds,
+            misses,
+            strays: vec![],
+            figures: vec![],
+            answer,
+            is_broken: false,
+        });
     }
     let mut strays = strays(&before, &after, own.only.as_deref().unwrap_or(&[]), own.adds);
     if own.same_text && !before.iter().map(|own| &own.text).eq(after.iter().map(|own| &own.text)) {
@@ -243,8 +282,106 @@ impl Gap {
     }
 }
 
+impl Writes {
+    /// 기대에 어긋난 것들: 메모에 없는 수, 템플릿에서 남은 것, 쪽수
+    fn misses(&self, memo: &str, after: &[Seen], now: &mut Session) -> Result<Vec<String>> {
+        let mut out = vec![];
+        // 비워 둔 누름틀의 안내문("20○○. ○○. ○○.")은 쓴 글이 아니다.
+        let fields = now.inspect(Part::Fields, &View::default(), Path::new(""))?;
+        let blank: Vec<(&str, &str)> = fields["fields"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|own| own["filled"] == json!(false))
+            .filter_map(|own| Some((own["at"].as_str()?, own["name"].as_str()?)))
+            .collect();
+        let has_blank = |at: &str| blank.iter().any(|(own, _)| own.split('@').next() == Some(at));
+        let written: Vec<&Seen> = after.iter().filter(|own| !has_blank(&own.at)).collect();
+        let given = digits(&[Seen {
+            at: String::new(),
+            text: memo.into(),
+            look: Value::Null,
+        }]);
+        // 항목의 번호와 일정표의 달은 메모에 없어도 된다. 그만큼 작은 수를 지어낸 것은 놓친다.
+        let is_small = |own: &str| own.parse::<u32>().is_ok_and(|own| own <= 12);
+        // 날짜는 붙여 쓰기도 한다("2026.12.1.").
+        let split = |own: &str| -> Vec<String> {
+            match own.matches('.').count() {
+                0 | 1 => vec![own.to_owned()],
+                _ => own.split('.').map(str::to_owned).collect(),
+            }
+        };
+        let plain = |own: &str| own.replace(',', "").trim_start_matches('0').to_owned();
+        let known: Vec<String> = given.keys().chain(&self.figures).map(|own| plain(own)).collect();
+        let numbers = digits(written.iter().copied());
+        for own in numbers
+            .keys()
+            .flat_map(|own| split(own))
+            .filter(|own| !is_small(own) && !known.contains(&plain(own)))
+        {
+            out.push(format!("메모에 없는 수 {own}가 있다"));
+        }
+        for text in &self.lacks {
+            for own in written.iter().filter(|own| own.text.contains(&text[..])).take(3) {
+                out.push(format!("{}에 `{text}`가 있다: {}", own.at, short(&own.text)));
+            }
+        }
+        // 비워 둔 누름틀은 사람이 채운다. 이름이 메모에 없는 것이어야 한다.
+        for (at, name) in blank
+            .iter()
+            .filter(|(_, name)| !self.blanks.iter().any(|own| own == name))
+        {
+            out.push(format!("{at}의 누름틀 `{name}`이 비어 있다"));
+        }
+        if let Some(left) = now.unfilled() {
+            let is_blank = |own: &Address| own.offset.is_some();
+            for own in left.places.iter().filter(|own| !is_blank(own)).take(6) {
+                let text = after.iter().find(|seen| seen.at == own.to_string());
+                out.push(format!(
+                    "{own}에 템플릿의 글이 남았다: {}",
+                    text.map_or(String::new(), |own| short(&own.text))
+                ));
+            }
+            for own in &left.samples {
+                out.push(format!("{own}에 보기 값이 남았다"));
+            }
+        }
+        let has = |text: &str| after.iter().any(|own| own.text.contains(text));
+        for [one, other] in self.pairs.iter().filter(|[one, other]| has(one) && !has(other)) {
+            out.push(format!("`{one}`인데 `{other}`가 없다"));
+        }
+        for (task, months) in &self.bars {
+            let row = after
+                .iter()
+                .find(|own| own.text.contains(&task[..]) && own.at.ends_with("c1/p1"));
+            let Some(row) = row.and_then(|own| own.at.strip_suffix("c1/p1")) else {
+                out.push(format!("일정표에 `{task}`가 없다"));
+                continue;
+            };
+            let is_painted = |month: &usize| {
+                let at = format!("{row}c{}/p1", month + 1);
+                let cell = after.iter().find(|own| own.at == at);
+                cell.is_some_and(|own| {
+                    own.look["cell"]["set"]["fill"]
+                        .as_str()
+                        .is_some_and(|own| own.starts_with('#') && own != "#FFFFFF")
+                })
+            };
+            let painted: Vec<usize> = (1..=12).filter(is_painted).collect();
+            if painted != *months {
+                out.push(format!("`{task}`의 막대가 {months:?}월이 아니라 {painted:?}월이다"));
+            }
+        }
+        let pages = now.pages().iter().len();
+        if !(self.pages[0]..=self.pages[1]).contains(&pages) {
+            out.push(format!("{pages}쪽이다"));
+        }
+        Ok(out)
+    }
+}
+
 /// 문서에 든 숫자와 그 수. 쉼표는 자리를 나눌 때만 숫자의 것이다("1,3,5"는 셋이다).
-fn digits(all: &[Seen]) -> HashMap<String, usize> {
+fn digits<'s>(all: impl IntoIterator<Item = &'s Seen>) -> HashMap<String, usize> {
     let mut out = HashMap::new();
     for own in all {
         let parts = own

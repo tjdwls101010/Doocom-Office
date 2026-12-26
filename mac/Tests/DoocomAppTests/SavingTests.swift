@@ -88,7 +88,7 @@ struct SavingTests {
     }
 
     @Test(arguments: ["hwpx", "hwp"]) func 새_문서를_만들어_저장하고_다시_연다(format: String) throws {
-        let document = try HancomDocument(newDocument: format, setup: StartView.Template.landscape.setup)
+        let document = try HancomDocument(newDocument: format, setup: StartView.Paper.landscape.setup)
         document.makeWindowControllers()
         #expect(document.session?.paper(ofPage: 0)?.width == 841.88, "가로 용지")
         #expect(document.savingFormat == format && document.fileURL == nil)
