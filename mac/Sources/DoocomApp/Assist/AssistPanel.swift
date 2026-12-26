@@ -1,7 +1,6 @@
 import AppKit
 import DesignSystem
 import DoocomKit
-import PDFKit
 import UniformTypeIdentifiers
 
 /// 오른쪽의 두컴 AI. 대화와 고친 곳의 카드와 부탁을 적는 칸이 있다.
@@ -128,9 +127,12 @@ final class AssistPanel: Surface {
         }
         lock.onAnswer = { [weak self] isAllowed in
             guard let self else { return }
-            // 보내지 않기로 했으면 적은 글이 칸에 남는다.
-            if !isAllowed, let text = self.assistant.asking { self.composer.text = text }
+            let isFromTerminal = self.assistant.isTerminalAsking
+            // 보내지 않기로 했으면 적은 글이 칸에 남는다. 그사이 새로 적던 것이 있으면 그것을 둔다.
+            if !isAllowed, let text = self.assistant.asking, self.composer.text.isEmpty { self.composer.text = text }
             self.assistant.answerLock(isAllowed)
+            // 본문을 쓰다가 답한 것이다. 쓰던 자리로 돌려준다.
+            if isFromTerminal { return self.onReturn() }
             self.follow(true)
             self.takeFocus()
         }
@@ -140,11 +142,14 @@ final class AssistPanel: Surface {
             self.cancelOperation(nil)
         }
         composer.onUp = { [weak self] in
-            guard let last = self?.start.arrangedSubviews.last as? IdeaRow, self?.start.isHidden == false else { return false }
+            // 자리가 모자라 접힌 할 일에는 가지 않는다.
+            guard let last = self?.start.arrangedSubviews.last(where: { !$0.isHidden }) as? IdeaRow, self?.start.isHidden == false else { return false }
             return self?.window?.makeFirstResponder(last) ?? false
         }
         composer.onAttach = { [weak self] _ in self?.chooseFiles() }
         composer.onFiles = { [weak self] in self?.attach($0) }
+        composer.onPicture = { [weak self] in self?.attach(picture: $0) }
+        registerForDraggedTypes([.fileURL])
         composer.onMode = { [weak self] in self?.openModes($0) }
         composer.onAgent = { [weak self] in self?.openAgents($0) }
         past.onClose = { [weak self] in self?.browse(false) }
@@ -232,7 +237,7 @@ final class AssistPanel: Surface {
             let row = IdeaRow(idea) { [weak self] in _ = self?.assistant.send(idea.ask) }
             row.onLeave = { [weak self] way in
                 guard let self else { return }
-                let rows = self.start.arrangedSubviews.compactMap { $0 as? IdeaRow }
+                let rows = self.start.arrangedSubviews.compactMap { $0 as? IdeaRow }.filter { !$0.isHidden }
                 self.window?.makeFirstResponder(rows.indices.contains(index + way) ? rows[index + way] : way > 0 ? self.composer.input : rows[index])
             }
             start.addArrangedSubview(row)
@@ -421,8 +426,9 @@ final class AssistPanel: Surface {
         let menu = NSMenu()
         for kind in AssistCenter.order {
             let own = center.agent(kind)
-            let reason: String? = own?.program == nil ? "설치되지 않았습니다" : own?.status == .signedOut ? "로그인하지 않았습니다" : nil
-            let item = ClosureItem(AssistCenter.name(kind) + (reason.map { " · \(AssistCenter.companies[kind]?.program ?? kind)가 \($0)" } ?? ""), unavailable: reason) { [weak self] in self?.preferences.assistAgent = kind }
+            let program = AssistCenter.companies[kind]?.program ?? kind
+            let reason: String? = own?.program == nil ? "\(program) 설치되지 않음" : own?.status == .signedOut ? "\(program) 로그인 안 됨" : nil
+            let item = ClosureItem(AssistCenter.name(kind) + (reason.map { " · \($0)" } ?? ""), unavailable: reason) { [weak self] in self?.preferences.assistAgent = kind }
             item.state = kind == assistant.agent?.kind ? .on : .off
             item.image = AgentMark.menuImage(kind)
             menu.addItem(item)
@@ -472,23 +478,29 @@ final class AssistPanel: Surface {
     }
 
     func attach(_ urls: [URL]) {
-        for url in urls {
-            Task {
+        // 고른 차례대로 붙인다. 나란히 읽으면 먼저 읽힌 것이 앞에 온다.
+        Task {
+            for url in urls {
                 do {
-                    let file = try await Task.detached { try Self.read(url) }.value
-                    assistant.attach(file)
+                    let file = try await Task.detached { try AttachmentReader.read(url) }.value
+                    assistant.attach(file, from: url)
                 } catch { assistant.host?.say("\(url.lastPathComponent): \(error.localizedDescription)", isUrgent: true) }
             }
         }
     }
 
-    /// PDF의 글은 PDFKit이 뽑는다. 글이 없으면(훑어 만든 PDF) 붙이지 않고 그렇다고 말한다.
-    nonisolated private static func read(_ url: URL) throws -> AssistAttachment {
-        guard UTType(filenameExtension: url.pathExtension)?.conforms(to: .pdf) == true else { return try AssistAttachment(opening: url) }
-        guard let pdf = PDFDocument(url: url) else { throw EngineError(reason: "PDF를 열지 못했습니다") }
-        let pages = (0..<pdf.pageCount).map { "[\($0 + 1)쪽]\n\(pdf.page(at: $0)?.string ?? "")" }
-        guard pages.contains(where: { $0.count > 12 }) else { throw EngineError(reason: "글이 들어 있지 않은 PDF입니다. 쪽을 그림으로 저장해 붙여 주세요") }
-        return try AssistAttachment(opening: url, text: pages.joined(separator: "\n\n"))
+    /// 화면을 찍어 붙여 넣은 그림
+    private func attach(picture: Data) {
+        let count = assistant.attached.filter { $0.name.hasPrefix("붙인 그림") }.count
+        do { attach([try AttachmentReader.keep(picture, named: count == 0 ? "붙인 그림" : "붙인 그림 \(count + 1)")]) } catch { assistant.host?.say(error.localizedDescription, isUrgent: true) }
+    }
+
+    // 판의 어디에 놓아도 붙는다. 그대로 두면 창이 받아 새 문서로 연다.
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { composer.isHidden || Composer.Input.files(sender.draggingPasteboard).isEmpty ? [] : .copy }
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let files = Composer.Input.files(sender.draggingPasteboard)
+        attach(files)
+        return !files.isEmpty
     }
 
     // MARK: 초점

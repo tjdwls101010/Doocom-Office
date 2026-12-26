@@ -166,7 +166,11 @@ public final class Chip: NSView {
     public override var acceptsFirstResponder: Bool { onPress != nil }
     public override var canBecomeKeyView: Bool { onPress != nil && !isHiddenOrHasHiddenAncestor }
     public override func mouseDown(with event: NSEvent) { if onPress == nil { super.mouseDown(with: event) } else { onPress?(self) } }
-    public override func keyDown(with event: NSEvent) { if onPress != nil, [" ", "\r"].contains(event.charactersIgnoringModifiers) { onPress?(self) } else { super.keyDown(with: event) } }
+    public override func keyDown(with event: NSEvent) {
+        if onPress != nil, [" ", "\r"].contains(event.charactersIgnoringModifiers) { onPress?(self); return }
+        if let close, [.delete, .deleteForward, .backspace].contains(event.specialKey) { return close.performClick(nil) }
+        super.keyDown(with: event)
+    }
     public override func accessibilityPerformPress() -> Bool {
         guard let onPress else { return false }
         onPress(self)

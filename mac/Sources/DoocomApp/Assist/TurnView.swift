@@ -73,7 +73,7 @@ final class TurnView: NSStackView {
         if turn.ask != self.turn?.ask { asked.tell(turn.ask) }
         if turn.chips != self.turn?.chips {
             below.constant = turn.chips.isEmpty ? 1 : 6
-            chips.show(turn.chips.map { $0.hasPrefix("고른 글") ? Chip($0, icon: .symbol("text.quote")) : Chip($0, mark: FileMark.painter(nil, name: $0)) })
+            chips.show(turn.chips.map { $0.hasPrefix("고른 글") ? Chip($0, icon: .symbol("text.quote")) : file($0, turn.files) })
         }
         let old = self.turn
         self.turn = turn
@@ -100,6 +100,12 @@ final class TurnView: NSStackView {
         default: trouble.show(nil)
         }
         if isNew { rise() }
+    }
+
+    /// 붙인 파일. 어디 있던 것인지 알면 누를 수 있다.
+    private func file(_ name: String, _ files: [String: URL]) -> Chip {
+        guard let url = files[name] else { return Chip(name, mark: FileMark.painter(nil, name: name)) }
+        return Chip(name, mark: FileMark.painter(url, name: name), onPress: { _ in Previewer.open([url], 0) })
     }
 
     /// 문서가 바뀌면 쪽 번호가 달라질 수 있다.
