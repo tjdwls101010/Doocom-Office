@@ -79,6 +79,12 @@ struct Request {
     keeps: Vec<String>,
     #[serde(default)]
     answer: Vec<String>,
+    /// 답에 있으면 틀린 말. 맞는 값을 적고도 아니라고 할 수 있다.
+    #[serde(default)]
+    denies: Vec<String>,
+    /// 모양만 바꾸는 요청이라 모든 문단의 글이 그대로여야 하는가
+    #[serde(default)]
+    same_text: bool,
 }
 
 #[derive(Clone, Deserialize)]
@@ -125,6 +131,16 @@ pub fn run(args: RequestsArgs) -> Result<()> {
         .iter()
         .filter(|own| args.only.as_ref().is_none_or(|only| own.name.contains(&only[..])))
         .collect();
+    if chosen.is_empty() {
+        bail!("이름이 맞는 요청이 없다");
+    }
+    if let Some(name) = args
+        .agent
+        .iter()
+        .find(|name| Kind::ALL.iter().all(|own| own.program() != &name[..]))
+    {
+        bail!("`{name}`라는 AI는 모른다. claude, codex, agy 가운데 하나다");
+    }
     let path = shell_path().context("로그인 셸의 PATH를 읽지 못했다")?;
     let known = |own: &Kind| args.agent.is_empty() || args.agent.iter().any(|name| name == own.program());
     let mut failed = false;
@@ -322,6 +338,12 @@ fn try_one(list: &List, own: &Request, choice: &Choice) -> Result<Outcome> {
             misses.push(format!("답에 `{text}`가 없다: {}", short(&answer)));
         }
     }
+    for text in own.denies.iter().filter(|text| answer.contains(&text[..])) {
+        misses.push(format!("답에 `{text}`가 있다: {}", short(&answer)));
+    }
+    if own.same_text && !before.iter().map(|own| &own.text).eq(after.iter().map(|own| &own.text)) {
+        misses.push("모양만 바꾸라고 했는데 글이 달라졌다".into());
+    }
     for key in &own.keeps {
         let changed =
             |(a, b): &(&Seen, &Seen)| !a.text.trim().is_empty() && of_letters(&a.look, key) != of_letters(&b.look, key);
@@ -341,14 +363,29 @@ fn try_one(list: &List, own: &Request, choice: &Choice) -> Result<Outcome> {
             .iter()
             .any(|known| change.before.contains(&known[..]) || known.contains(&change.before))
     });
-    let figures = figures
+    let mut figures: Vec<String> = figures
         .map(|own| format!("{}: {} → {:?}", own.at, own.before, own.after))
         .collect();
+    // 앱이 센 것이 놓친 것도 있을 수 있다. 숫자만 따로 뽑아, 있던 것이 줄었는지 센다.
+    let now = digits(&after);
+    for (own_digits, count) in digits(&before) {
+        let is_known = own
+            .figures
+            .iter()
+            .any(|known| known.contains(&own_digits) || own_digits.contains(&known[..]));
+        if now.get(&own_digits).copied().unwrap_or(0) < count && !is_known {
+            figures.push(format!("{own_digits}: 있던 숫자가 줄었다"));
+        }
+    }
     // 저장한 것을 다시 열면 같아야 한다.
     let (bytes, _) = session.to_bytes()?;
     let mut again = Session::from_bytes(&bytes, Fonts::installed()?)?;
     let saved = paragraphs(&mut again)?;
-    if let Some((a, _)) = after.iter().zip(&saved).find(|(a, b)| a.text != b.text) {
+    if let Some((a, _)) = after
+        .iter()
+        .zip(&saved)
+        .find(|(a, b)| a.text != b.text || a.look != b.look)
+    {
         misses.push(format!("저장하고 다시 여니 {}가 다르다", a.at));
     }
     if after.len() != saved.len() {
@@ -363,6 +400,23 @@ fn try_one(list: &List, own: &Request, choice: &Choice) -> Result<Outcome> {
         figures,
         answer,
     })
+}
+
+/// 문서에 든 숫자와 그 수
+fn digits(all: &[Seen]) -> HashMap<String, usize> {
+    let mut out = HashMap::new();
+    for own in all {
+        let parts = own
+            .text
+            .split(|own: char| !own.is_ascii_digit() && own != ',' && own != '.');
+        let parts = parts
+            .map(|own| own.trim_matches([',', '.']))
+            .filter(|own| !own.is_empty());
+        for own in parts {
+            *out.entry(own.to_owned()).or_insert(0) += 1;
+        }
+    }
+    out
 }
 
 /// 문단 하나의 글과 모양
