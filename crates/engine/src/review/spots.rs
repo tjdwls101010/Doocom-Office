@@ -1,18 +1,18 @@
 //! 고친 것들을 사람이 볼 곳으로 묶어 보인다.
 
-use super::{Change, Entry, Review, SpotId, Was, every_text, style_name, unseen};
+use super::{Change, Entry, Review, SpotId, Was, every_text, hidden_places, style_name, unseen};
 use crate::{
     address::Address,
     differ::{Hunk, hunks},
     format::{char::CharFormat, json, para::ParaFormat},
     formats::ListFormat,
     marked::shape,
-    quantities::changed,
+    quantities::{changed, lost},
     settings::SettingKey,
 };
 use doocom_model::{
     document::Document,
-    paragraph::{Paragraph, has_inline},
+    paragraph::{Control, Paragraph, has_inline},
     position::{ParagraphPath, Position},
     style::{CharShapeId, ParaShapeId, StyleId, Styles},
 };
@@ -111,11 +111,14 @@ const MOST: usize = 100;
 const LONGEST: usize = 400;
 
 fn shown(own: &[&Paragraph]) -> String {
-    let text: Vec<String> = own.iter().map(|own| own.plain_text().trim().to_owned()).collect();
-    let text = text.join("\n");
+    let text = own.iter().map(|own| every_text(own).trim().to_owned());
+    shorten(&text.collect::<Vec<_>>().join("\n"))
+}
+
+fn shorten(text: &str) -> String {
     match text.char_indices().nth(LONGEST) {
         Some((at, _)) => format!("{}…", &text[..at]),
-        None => text,
+        None => text.to_owned(),
     }
 }
 
@@ -251,9 +254,18 @@ impl Review {
                 Change::Removed { .. } => (SpotKind::Removed, None),
                 Change::Moved { .. } => (SpotKind::Moved, None),
                 Change::Edited { whole: true, .. } => (SpotKind::Rebuilt, None),
-                Change::Edited { was, .. } => match own.filter(|own| own.units() == was.own.units()) {
-                    Some(own) => (SpotKind::Look, Some(described.difference(was, own, &now.styles))),
-                    None => (SpotKind::Text, None),
+                Change::Edited { was, .. } => match own.map(|own| Compared::of(self, &entry, was, own)) {
+                    Some(own) if own.before.units() == own.after.units() => {
+                        let was = Was {
+                            own: Arc::new(own.before),
+                            styles: was.styles.clone(),
+                        };
+                        (
+                            SpotKind::Look,
+                            Some(described.difference(&was, &own.after, &now.styles)),
+                        )
+                    }
+                    _ => (SpotKind::Text, None),
                 },
             };
             let joins = out.last().is_some_and(|last| last.takes(kind, &path, &entry, now));
@@ -296,7 +308,17 @@ impl Group {
             _ => None,
         };
         match (self.kind, kind) {
-            (SpotKind::Added, SpotKind::Added) | (SpotKind::Moved, SpotKind::Moved) => follows,
+            (SpotKind::Added, SpotKind::Added) => follows,
+            // 다른 데서 따로 옮겨 와 나란히 놓인 것은 저마다의 자리로 돌아간다.
+            (SpotKind::Moved, SpotKind::Moved) => match (&before.change, &entry.change) {
+                (
+                    Change::Moved {
+                        batch: a, nth: before, ..
+                    },
+                    Change::Moved { batch: b, nth, .. },
+                ) => a == b && *nth == before + 1,
+                _ => false,
+            },
             // 나눈 것: 앞 조각은 옛 글의 앞이고, 새 문단은 옛 글의 뒤로 끝난다.
             (SpotKind::Text | SpotKind::Rebuilt, SpotKind::Added) if follows => first.is_some_and(|(at, was)| {
                 let (Some(head), Some(tail)) = (now.paragraph(at), now.paragraph(path)) else {
@@ -354,7 +376,9 @@ impl Review {
         let mut described = Described::default();
         let groups = self.groups(now, confirmed, &mut described);
         let mut spots = vec![];
-        let mut figures = vec![];
+        let mut figures: Vec<FigureChange> = vec![];
+        // 고친 곳들의 앞의 글과 지금 글을 모두 이은 것
+        let mut texts = (String::new(), String::new());
         for mut group in groups {
             let paths: Vec<ParagraphPath> = group.entries.iter().map(|(path, _)| path.clone()).collect();
             let mut look = group.look.take().map(|own| Look::clone(&own));
@@ -380,11 +404,12 @@ impl Review {
                         before.push(&was.own);
                         after.extend(own.map(|own| &**own));
                         let Some(own) = own else { continue };
-                        for Hunk { old, new } in hunks(was.own.units(), own.units()) {
+                        let own = Compared::of(self, entry, was, own);
+                        for Hunk { old, new } in hunks(own.before.units(), own.after.units()) {
                             if new.is_empty() {
-                                cut.extend((!old.is_empty()).then(|| at(path, new.start)));
+                                cut.extend((!old.is_empty()).then(|| at(path, own.places[new.start])));
                             } else {
-                                written.push((at(path, new.start), at(path, new.end)));
+                                written.push((at(path, own.places[new.start]), at(path, own.places[new.end - 1] + 1)));
                             }
                         }
                     }
@@ -392,24 +417,66 @@ impl Review {
                         after.extend(own.map(|own| &**own));
                         written.extend(own.map(|own| (at(path, own.text_start()), at(path, own.len()))));
                     }
-                    Change::Removed { was, before: ahead } => {
+                    Change::Removed { was, place } => {
                         before.extend(was.iter().map(|own| &*own.own));
-                        let offset = own.map_or(0, |own| if *ahead { own.text_start() } else { own.len() });
+                        let offset = own.map_or(0, |own| if place.anchor().1 { own.text_start() } else { own.len() });
                         cut.push(at(path, offset));
                     }
                     Change::Moved { .. } => after.extend(own.map(|own| &**own)),
                 }
             }
             let first = &paths[0];
-            let texts = |own: &[&Paragraph]| own.iter().map(|own| every_text(own)).collect::<Vec<_>>().join("\n");
-            if !matches!(group.kind, SpotKind::Look | SpotKind::Moved | SpotKind::Added) {
-                let own = changed(&texts(&before), &texts(&after)).into_iter();
-                figures.extend(own.map(|(before, after)| FigureChange {
-                    at: Address::of(now, first),
-                    before,
-                    after,
-                }));
+            if !matches!(group.kind, SpotKind::Look | SpotKind::Moved) {
+                // 틀이 바뀐 문단이나 없앤 문단은 안의 글까지, 글만 고친 문단은 제 글만 본다. 안의 글은 거기서 따로 센다. 사람이 고친 칸의 숫자가 AI의 것으로 보이면 안 된다.
+                let mut told = (String::new(), String::new());
+                for (path, entry) in &group.entries {
+                    let own = now.paragraph(path);
+                    let mut put = |was: String, own: String| {
+                        told.0 += &(was + "\n");
+                        told.1 += &(own + "\n");
+                    };
+                    match &entry.change {
+                        Change::Edited { was, whole: false, .. } => {
+                            put(was.own.plain_text(), own.map_or(String::new(), |own| own.plain_text()))
+                        }
+                        Change::Edited { was, .. } => {
+                            put(every_text(&was.own), own.map_or(String::new(), |own| every_text(own)))
+                        }
+                        Change::Added { .. } => put(String::new(), own.map_or(String::new(), |own| every_text(own))),
+                        Change::Removed { was, .. } => {
+                            was.iter().for_each(|own| put(every_text(&own.own), String::new()))
+                        }
+                        Change::Moved { .. } => {}
+                    }
+                }
+                let at = Address::of(now, first);
+                figures.extend(
+                    changed(&told.0, &told.1)
+                        .into_iter()
+                        .map(|(before, after)| FigureChange {
+                            at: at.clone(),
+                            before,
+                            after,
+                        }),
+                );
+                texts.0 += &told.0;
+                texts.1 += &told.1;
             }
+            let rebuilt = matches!(
+                &group.entries[..],
+                [(
+                    _,
+                    Entry {
+                        change: Change::Edited { whole: true, .. },
+                        ..
+                    }
+                )]
+            );
+            let (shown_before, shown_after) = match (rebuilt, before.first(), after.first()) {
+                // 표의 틀이 바뀌었으면 글이 길다. 없어진 글과 새 글만 보인다.
+                (true, Some(old), Some(new)) => only_changed(old, new),
+                _ => (shown(&before), shown(&after)),
+            };
             let is_look = group.kind == SpotKind::Look;
             let start = now.paragraph(first).map_or(0, |own| own.text_start());
             spots.push(Spot {
@@ -419,8 +486,8 @@ impl Review {
                 at: Address::of(now, first),
                 page: page(first, start),
                 label: label(now, first),
-                before: (!before.is_empty() && !is_look).then(|| shown(&before)),
-                after: (!after.is_empty()).then(|| shown(&after)),
+                before: (!before.is_empty() && !is_look).then_some(shown_before),
+                after: (!after.is_empty()).then_some(shown_after),
                 written: if is_look { vec![] } else { written },
                 cut,
                 paragraphs: paths.iter().take(MOST).map(|own| Address::of(now, own)).collect(),
@@ -457,6 +524,17 @@ impl Review {
                 setting: Some(own.key.name()),
             });
         }
+        // 글을 표로 바꾼 것처럼 다른 곳으로 간 숫자는 없어진 것이 아니다.
+        let lost = lost(&texts.0, &texts.1);
+        let mut left = lost;
+        figures.retain(|own| {
+            own.after.is_some()
+                || left
+                    .iter()
+                    .position(|lost| *lost == own.before)
+                    .map(|at| left.remove(at))
+                    .is_some()
+        });
         ReviewReport {
             looks_kept: !spots
                 .iter()
@@ -467,25 +545,127 @@ impl Review {
         }
     }
 
-    /// 글을 고친 문단들이 문단 모양과 쓰던 글자 모양을 지켰는가
+    /// 글을 고친 문단들이 문단 모양과, 고치지 않은 글자의 모양을 지켰는가
     fn texts_keep_looks(&self, now: &Document, confirmed: &HashSet<SpotId>) -> bool {
-        let shapes = |own: &Paragraph| {
-            own.shapes_in(own.text_start()..own.len())
-                .map(|(_, id)| id)
-                .collect::<HashSet<_>>()
+        let keeps = |was: &Was, before: &Paragraph, after: &Paragraph| {
+            let same_para = before.para_shape == after.para_shape
+                && style_name(before, &was.styles) == style_name(after, &now.styles);
+            let mut old = 0;
+            let mut new = 0;
+            let ends = hunks(before.units(), after.units())
+                .into_iter()
+                .map(|own| (own.old, own.new));
+            let last = (before.len()..before.len(), after.len()..after.len());
+            same_para
+                && ends.chain([last]).all(|(gone, made)| {
+                    let same = (old..gone.start)
+                        .zip(new..made.start)
+                        .all(|(a, b)| before.shape_at(a) == after.shape_at(b));
+                    // 새로 쓴 글에는 있던 모양만 있어야 한다.
+                    let known = after
+                        .shapes_in(made.clone())
+                        .all(|(_, id)| before.shapes().iter().any(|own| own.shape == id));
+                    (old, new) = (gone.end, made.end);
+                    same && known
+                })
         };
         self.placed(now)
             .iter()
             .filter(|(_, own)| !confirmed.contains(&own.id))
-            .all(|(path, own)| match (&own.change, now.paragraph(path)) {
-                (Change::Edited { was, .. }, Some(own)) => {
-                    let (old, new) = (shapes(&was.own), shapes(own));
-                    (was.own.para_shape, was.own.style) == (own.para_shape, own.style)
-                        && (old == new || old.is_empty() || new.is_empty())
-                }
-                _ => true,
+            .all(|(path, entry)| {
+                let (Change::Edited { was, whole, .. }, Some(own)) = (&entry.change, now.paragraph(path)) else {
+                    return true;
+                };
+                let compared = Compared::of(self, entry, was, own);
+                // 틀이 바뀐 표는 글이 같은 칸끼리 본다.
+                let inside = || {
+                    let mut inner = vec![];
+                    collect(own, &mut inner);
+                    let mut older = vec![];
+                    collect(&was.own, &mut older);
+                    older
+                        .iter()
+                        .filter(|own| !own.plain_text().trim().is_empty())
+                        .all(|old| {
+                            let mut same = inner.iter().filter(|own| own.units() == old.units()).peekable();
+                            same.peek().is_none() || same.any(|own| keeps(was, old, own))
+                        })
+                };
+                keeps(was, &compared.before, &compared.after) && (!whole || inside())
             })
     }
+}
+
+/// 넘겨주고 넘겨받은 설정을 뺀 두 문단
+struct Compared {
+    before: Paragraph,
+    after: Paragraph,
+    /// `after`의 글자마다 지금 문단에서의 자리
+    places: Vec<usize>,
+}
+
+impl Compared {
+    fn of(review: &Review, entry: &Entry, was: &Was, own: &Paragraph) -> Compared {
+        let Change::Edited { borrowed, lent, .. } = &entry.change else {
+            return Compared {
+                before: Paragraph::clone(&was.own),
+                after: own.clone(),
+                places: (0..own.len()).collect(),
+            };
+        };
+        // 사람이 넘어온 머리말의 글을 고쳤으면 가리키는 곳이 달라졌으므로, AI가 만든 문단에서 자리를 찾는다. 두 문단은 글자마다 짝이 맞는다.
+        let hidden = |own: &Paragraph, taken: &[Arc<Control>]| hidden_places(own, &taken.iter().collect::<Vec<_>>());
+        let made = review
+            .after
+            .paragraph(&entry.made)
+            .filter(|made| made.len() == own.len());
+        let gone = hidden(made.map_or(own, |own| own), borrowed);
+        let strip = |own: &Paragraph, gone: &[usize]| {
+            let mut out = own.clone();
+            gone.iter().rev().for_each(|at| out.remove(*at..at + 1));
+            out
+        };
+        Compared {
+            before: strip(&was.own, &hidden(&was.own, lent)),
+            after: strip(own, &gone),
+            places: (0..own.len())
+                .filter(|at| !gone.contains(at))
+                .chain([own.len()])
+                .collect(),
+        }
+    }
+}
+
+fn collect<'a>(own: &'a Paragraph, out: &mut Vec<&'a Paragraph>) {
+    for (_, own) in own.inside(&ParagraphPath::body(0, 0)) {
+        out.push(own);
+        collect(own, out);
+    }
+}
+
+/// 표가 든 두 문단에서 한쪽에만 있는 글들
+fn only_changed(old: &Paragraph, new: &Paragraph) -> (String, String) {
+    let texts = |own: &Paragraph| {
+        let mut all = vec![own];
+        collect(own, &mut all);
+        let own = all.into_iter().map(|own| own.plain_text().trim().to_owned());
+        own.filter(|own| !own.is_empty()).collect::<Vec<_>>()
+    };
+    let (old, new) = (texts(old), texts(new));
+    let only = |own: &[String], other: &[String]| {
+        let mut left: Vec<&String> = other.iter().collect();
+        let own = own
+            .iter()
+            .filter(|own| match left.iter().position(|other| other == own) {
+                Some(at) => {
+                    left.remove(at);
+                    false
+                }
+                None => true,
+            });
+        shorten(&own.cloned().collect::<Vec<_>>().join("\n"))
+    };
+    (only(&old, &new), only(&new, &old))
 }
 
 /// 묶음이 바꾼 모양이 아닌 나머지 문단을 센다. "표 안 349문단은 그대로"라고 말하는 데 쓴다.

@@ -246,7 +246,8 @@ impl Session {
             let is_take = after.review.as_ref().is_some_and(|other| Arc::ptr_eq(other, own))
                 && !before.review.as_ref().is_some_and(|other| Arc::ptr_eq(other, own))
                 && (count > 0 || after.document == self.document);
-            if !is_take {
+            // 앞의 부탁에서 확인한 것까지 되돌아간다.
+            if !is_take || own.has_any(&self.confirmed) {
                 return false;
             }
             count += 1;

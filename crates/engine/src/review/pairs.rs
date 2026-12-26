@@ -1,11 +1,13 @@
 //! 두 문서의 같은 문단을 사람이 보는 대로 짝지어, 무엇을 고치고 더하고 없앴는지 적는다.
 
 use super::{
-    Change, Entry, Review, Setting, Unseen, Was, ancestors, every_text, looks_same, new_id, same_frame, unseen, without,
+    Change, Entry, Place, Review, Setting, SpotId, Unseen, Was, ancestors, every_text, looks_same, new_id, same_frame,
+    unseen, without,
 };
 use crate::{
+    edit::Draft,
     follow::{Walk, likeness},
-    settings::settings_changed,
+    settings::{SettingKey, settings_changed},
 };
 use doocom_model::{
     document::Document,
@@ -22,61 +24,202 @@ use std::{
 impl Review {
     /// `from`에서 `steps`를 거쳐 `to`가 됐다. `older`는 아직 확인하지 않은 앞의 고침들이다. 같은 문단을 또 고쳤으면 앞의 글은 확인하지 않은 가장 앞의 것이다.
     pub(crate) fn next(older: Option<&Review>, from: &Document, to: &Document, steps: &[Step]) -> Review {
-        let mut settings: Vec<Setting> = older.map_or(vec![], |own| own.live_settings(from));
-        for key in settings_changed(from, to) {
-            if !settings.iter().any(|own| own.key == key) {
-                settings.push(Setting {
-                    id: new_id(),
-                    key,
-                    was: from.clone(),
-                });
-            }
-        }
-        settings.sort_by(|a, b| a.key.cmp(&b.key));
-        // 앞의 고침들: 문단을 바꾸거나 더한 것은 그 문단으로 찾고, 없애거나 옮긴 것은 달린 문단을 따라간다.
+        // 앞의 고침들: 문단을 바꾸거나 더한 것은 그 문단으로 찾고, 없애거나 옮긴 것은 이웃을 따라간다.
         let (mut kept, mut known) = (vec![], HashMap::new());
         for (path, own) in older.map_or(vec![], |own| own.placed(from)) {
             match own.change {
-                Change::Removed { .. } | Change::Moved { .. } => kept.push(Entry { at: path, ..own }),
+                Change::Removed { .. } | Change::Moved { .. } => kept.push(own),
                 _ => _ = known.insert(path, own),
             }
         }
-        let pairs = Pairs::of(from, to, steps, &known);
+        let known_controls: &[Arc<Control>] = older.map_or(&[], |own| &own.made);
+        let mut pairs = Pairs::of(from, to, steps, &known, known_controls);
+        // 통째로 되돌아갈 문단과 없앤 문단은 앞의 부탁이 그 안에 한 일까지 모두 되돌린 것을 옛 문단으로 삼는다. 안의 표시는 이제 따로 세지 않는다.
+        if let Some(older) = older {
+            pairs.look_further_back(older, &known, &kept);
+        }
+        let place = pairs.place();
+        let to_now = |own: &ParagraphPath| place.get(own).cloned();
+        let mut runs = pairs.removed(&known);
         let mut entries = pairs.edited(&known);
-        entries.extend(pairs.removed(&known));
+        for own in kept {
+            let is_inside = pairs.is_swallowed(&own.at);
+            let change = match own.change {
+                Change::Removed { .. } if is_inside => continue,
+                // 옮긴 문단을 이번에 없앴다. 처음 있던 자리에서 없앤 것이다.
+                Change::Moved { place, .. } if pairs.gone.contains(&own.at) && !is_inside => {
+                    let run = runs.iter_mut().find(|run| run.holds(&own.at));
+                    let was = run.and_then(|run| {
+                        let at = run
+                            .own
+                            .iter()
+                            .position(|((index, order), _)| (*index, *order) == (own.at.index(), 1))?;
+                        Some(run.own.remove(at).1)
+                    });
+                    was.and_then(|was| {
+                        Some(Change::Removed {
+                            was,
+                            place: place.moved(to_now, to)?,
+                        })
+                    })
+                }
+                // 옮긴 곳이나 떠난 곳이 통째로 되돌아가면, 거기서는 저절로 제 모습이 된다. 다른 한쪽만 되돌리면 된다.
+                Change::Moved { place, .. } if is_inside || pairs.is_swallowed(place.anchor().0) => {
+                    let gone = from.paragraph(&own.at).filter(|_| is_inside);
+                    match (is_inside && pairs.is_swallowed(place.anchor().0), gone) {
+                        (true, _) => continue,
+                        (false, Some(gone)) => place.moved(to_now, to).map(|place| Change::Removed {
+                            was: vec![Was {
+                                own: gone.clone(),
+                                styles: from.styles.clone(),
+                            }],
+                            place,
+                        }),
+                        (false, None) => {
+                            // 떠난 곳에 되살아나므로 여기 있는 것은 새것이다.
+                            let at = to_now(&own.at);
+                            entries.retain(|own| Some(&own.at) != at.as_ref());
+                            Some(Change::Added { borrowed: vec![] })
+                        }
+                    }
+                }
+                Change::Removed { was, place } => {
+                    // 이번에 없앤 문단과 맞닿은 자리면 이어서 없앤 것이다. 따로 두면 한 이웃에 자리가 둘이 되어 어느 것이 앞인지 알 수 없다.
+                    let (beside, before) = place.anchor();
+                    let at = beside.with_index(beside.index() + usize::from(!before));
+                    if let Some(run) = runs.iter_mut().find(|run| run.touches(&at)) {
+                        run.own.push(((at.index(), 0), was));
+                        continue;
+                    }
+                    place.moved(to_now, to).map(|place| Change::Removed { was, place })
+                }
+                Change::Moved { place, batch, nth } => {
+                    place.moved(to_now, to).map(|place| Change::Moved { place, batch, nth })
+                }
+                other => Some(other),
+            };
+            let at = match &change {
+                Some(Change::Removed { place, .. }) => Some(place.anchor().0.clone()),
+                _ => to_now(&own.at),
+            };
+            entries.extend(change.zip(at).map(|(change, at)| Entry {
+                id: own.id,
+                made: at.clone(),
+                at,
+                change,
+            }));
+        }
+        entries.extend(runs.into_iter().filter(|run| !run.own.is_empty()).map(Run::entry));
         entries.extend(pairs.moves.iter().map(|own| Entry {
             id: new_id(),
             at: own.at.clone(),
+            made: own.at.clone(),
             change: Change::Moved {
-                beside: own.beside.clone(),
-                before: own.before,
+                place: own.place.clone(),
+                batch: own.batch,
                 nth: own.nth,
-                count: own.count,
             },
         }));
-        let place = pairs.place();
-        entries.extend(kept.into_iter().filter_map(|own| {
-            Some(Entry {
-                at: (*place.get(&own.at)?).clone(),
-                ..own
-            })
-        }));
         entries.sort_by(|a, b| (&a.at, a.order()).cmp(&(&b.at, b.order())));
+        let mut made = known_controls.to_vec();
+        let before = Unseen::of(from);
+        let every = to.every_paragraph().flat_map(|(_, own)| unseen(own));
+        made.extend(every.filter(|own| !before.0.contains(&Arc::as_ptr(own))).cloned());
         Review {
-            settings,
+            made,
+            settings: settings(older, from, to, to_now),
             entries,
             after: to.clone(),
         }
     }
 }
 
+/// 문단이 아닌 것들. 앞에서 바꾼 것이 아직 그대로면 앞의 값을 지킨다.
+fn settings(
+    older: Option<&Review>,
+    from: &Document,
+    to: &Document,
+    to_now: impl Fn(&ParagraphPath) -> Option<ParagraphPath>,
+) -> Vec<Setting> {
+    let recut = from.sections.len() != to.sections.len();
+    let mut out: Vec<Setting> = vec![];
+    for own in older.map_or(vec![], |own| own.live_settings(from)) {
+        let key = if recut {
+            own.key.moved(&to_now)
+        } else {
+            Some(own.key.clone())
+        };
+        out.extend(key.map(|key| Setting { key, ..own }));
+    }
+    let mut put = |key: SettingKey, section: usize| {
+        if !out.iter().any(|own| own.key == key) {
+            out.push(Setting {
+                id: new_id(),
+                key,
+                was: from.clone(),
+                section,
+            });
+        }
+    };
+    for key in settings_changed(from, to) {
+        let section = key.section();
+        put(key, section);
+    }
+    // 구역의 수가 달라졌으면 첫 문단을 따라가 같은 구역끼리 견준다.
+    let sections = if recut { 0..from.sections.len() } else { 0..0 };
+    for section in sections {
+        for key in [SettingKey::Page(section), SettingKey::Section(section)] {
+            if let Some(there) = key.moved(&to_now).filter(|there| !key.is_same_as(there, from, to)) {
+                put(there, section);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.key.cmp(&b.key));
+    out
+}
+
+/// 이어서 없앤 문단들
+struct Run {
+    first: ParagraphPath,
+    count: usize,
+    /// 옛 문서에서의 차례와 문단들. 앞의 부탁이 없앤 것이 사이에 끼기도 한다.
+    own: Vec<((usize, u8), Vec<Was>)>,
+    place: Place,
+}
+
+impl Run {
+    fn holds(&self, path: &ParagraphPath) -> bool {
+        path.same_list(&self.first) && (self.first.index()..self.first.index() + self.count).contains(&path.index())
+    }
+
+    /// 이 자리가 없앤 문단들의 사이거나 바로 옆인가
+    fn touches(&self, path: &ParagraphPath) -> bool {
+        path.same_list(&self.first) && (self.first.index()..=self.first.index() + self.count).contains(&path.index())
+    }
+
+    fn entry(mut self) -> Entry {
+        self.own.sort_by_key(|(order, _)| *order);
+        Entry {
+            id: new_id(),
+            at: self.place.anchor().0.clone(),
+            made: self.place.anchor().0.clone(),
+            change: Change::Removed {
+                was: self.own.into_iter().flat_map(|(_, own)| own).collect(),
+                place: self.place,
+            },
+        }
+    }
+}
+
+/// 이웃을 이만큼까지 적어 둔다.
+const NEIGHBORS: usize = 8;
+
 /// 통째로 옮긴 문단 하나
 struct Landed {
     at: ParagraphPath,
-    beside: ParagraphPath,
-    before: bool,
+    place: Place,
+    batch: SpotId,
     nth: usize,
-    count: usize,
 }
 
 /// 두 문서의 같은 문단들. 사람이 보기에 같은 것이라, 걸음이 말하는 것과 조금 다르다.
@@ -93,10 +236,18 @@ struct Pairs<'a> {
     replaced: HashSet<ParagraphPath>,
     here: Unseen,
     there: Unseen,
+    /// 앞의 부탁들이 안에 한 일까지 되돌린 옛 문단들. 옛 문서에서의 길로 찾는다.
+    further: HashMap<ParagraphPath, Was>,
 }
 
 impl<'a> Pairs<'a> {
-    fn of(from: &'a Document, to: &'a Document, steps: &[Step], known: &HashMap<ParagraphPath, Entry>) -> Pairs<'a> {
+    fn of(
+        from: &'a Document,
+        to: &'a Document,
+        steps: &[Step],
+        known: &HashMap<ParagraphPath, Entry>,
+        made: &[Arc<Control>],
+    ) -> Pairs<'a> {
         let walk = Walk::of(steps);
         let mut out = Pairs {
             from,
@@ -108,7 +259,11 @@ impl<'a> Pairs<'a> {
             replaced: HashSet::new(),
             here: Unseen::of(from),
             there: Unseen::of(to),
+            further: HashMap::new(),
         };
+        for own in made {
+            out.here.0.remove(&Arc::as_ptr(own));
+        }
         for (path, _) in from.every_paragraph() {
             match walk.path(&path) {
                 Some(new) => _ = out.image.insert(new, path),
@@ -126,28 +281,32 @@ impl<'a> Pairs<'a> {
             else {
                 continue;
             };
-            // 옮기기 전의 바로 뒤나 앞의 문단
-            let next = first.with_index(first.index() + count);
-            let side = [
-                Some((next, true)),
-                first.index().checked_sub(1).map(|own| (first.with_index(own), false)),
-            ];
-            let side = side.into_iter().flatten().find_map(|(own, before)| {
+            // 옮기기 전의 이웃들. 뒤의 것부터다.
+            let ahead = (0..NEIGHBORS).map(|own| (first.with_index(first.index() + count + own), true));
+            let behind = (0..first.index())
+                .rev()
+                .take(NEIGHBORS)
+                .map(|own| (first.with_index(own), false));
+            let near = ahead.chain(behind).filter_map(|(own, before)| {
                 let own = walk.path_before(index, own)?;
                 to.paragraph(&own).is_some().then_some((own, before))
             });
+            let near: Vec<_> = near.collect();
+            let batch = new_id();
             for nth in 0..*count {
                 let at = walk.path_since(index, landed.with_index(landed.index() + nth));
                 let Some(at) = at.filter(|own| to.paragraph(own).is_some()) else {
                     continue;
                 };
-                match &side {
-                    Some((beside, before)) => out.moves.push(Landed {
+                match near.first() {
+                    Some((own, _)) => out.moves.push(Landed {
                         at,
-                        beside: beside.clone(),
-                        before: *before,
+                        place: Place {
+                            list: own.with_index(0),
+                            near: near.clone(),
+                        },
+                        batch,
                         nth,
-                        count: *count,
                     }),
                     None => lonely.push(at),
                 }
@@ -178,7 +337,9 @@ impl<'a> Pairs<'a> {
                 ancestors(own).any(|own| place.get(&own).is_none_or(|own| out.whole.contains(own)))
             };
             let stuck = |own: &Landed| {
-                is_in_whole(&own.at) || is_in_whole(&own.beside) || out.image.get(&own.at).is_none_or(came_from_whole)
+                is_in_whole(&own.at)
+                    || is_in_whole(own.place.anchor().0)
+                    || out.image.get(&own.at).is_none_or(came_from_whole)
             };
             let parted: Vec<ParagraphPath> = out
                 .moves
@@ -193,6 +354,56 @@ impl<'a> Pairs<'a> {
             out.replaced.extend(emptied);
             if done {
                 return out;
+            }
+        }
+    }
+
+    /// 통째로 바뀐 문단이나 없앤 문단의 안에 있던 것인가. 길은 옛 문서의 것이다.
+    fn is_swallowed(&self, path: &ParagraphPath) -> bool {
+        ancestors(path).any(|own| self.further.contains_key(&own))
+    }
+
+    fn look_further_back(&mut self, older: &Review, known: &HashMap<ParagraphPath, Entry>, kept: &[Entry]) {
+        let whole = self.whole.iter().filter_map(|own| self.image.get(own));
+        let taken: HashSet<ParagraphPath> = whole.chain(&self.gone).cloned().collect();
+        let mut ids = HashSet::new();
+        let mut paths = HashSet::new();
+        let mut take = |own: &Entry, path: &ParagraphPath, itself: bool| {
+            let around = itself.then(|| path.clone()).into_iter().chain(ancestors(path));
+            let around: Vec<_> = around.filter(|own| taken.contains(own)).collect();
+            if !around.is_empty() {
+                ids.insert(own.id);
+                paths.extend(around);
+            }
+        };
+        for (path, own) in known {
+            // 앞에서 더한 문단은 되돌리면 없어지므로 옛것이 없다.
+            take(own, path, matches!(own.change, Change::Edited { .. }));
+        }
+        for own in kept {
+            match &own.change {
+                // 없앤 문단에 넘겨준 짝의 반쪽이 있으면 돌려받아야 한다.
+                Change::Removed { .. } => take(own, &own.at, true),
+                Change::Moved { place, .. } => {
+                    take(own, &own.at, false);
+                    take(own, place.anchor().0, false);
+                }
+                _ => {}
+            }
+        }
+        if paths.is_empty() {
+            return;
+        }
+        let mut draft = Draft::new(self.from);
+        older.put_back(&mut draft, &ids);
+        let walk = Walk::of(&draft.steps);
+        for path in paths {
+            if let Some(own) = walk.path(&path).and_then(|own| draft.paragraph(&own)) {
+                let was = Was {
+                    own: own.clone(),
+                    styles: draft.document.styles.clone(),
+                };
+                self.further.insert(path, was);
             }
         }
     }
@@ -235,7 +446,7 @@ impl<'a> Pairs<'a> {
             let is_whole = old.is_none_or(|(old_path, old)| {
                 let change = known.get(old_path).map(|own| &own.change);
                 self.replaced.contains(&path)
-                    || matches!(change, Some(Change::Added { .. }))
+                    || matches!(change, Some(Change::Added { .. } | Change::Edited { whole: true, .. }))
                     || !Arc::ptr_eq(old, own) && self.reframed(&was_of(change, old, self.from).own, own)
             });
             if is_whole {
@@ -274,6 +485,7 @@ impl<'a> Pairs<'a> {
             else {
                 entries.push(Entry {
                     id: new_id(),
+                    made: path.clone(),
                     at: path,
                     change: Change::Added {
                         borrowed: self.here.all(own),
@@ -297,15 +509,24 @@ impl<'a> Pairs<'a> {
                 borrowed.retain(|own| !is_mine(own));
                 entries.push(Entry {
                     id: *id,
+                    made: path.clone(),
                     at: path,
                     change: Change::Added { borrowed },
                 });
                 continue;
             }
-            let was = was_of(known.map(|own| &own.change), old, self.from);
+            let further = self.further.get(old_path).cloned();
+            let was = further.unwrap_or_else(|| was_of(known.map(|own| &own.change), old, self.from));
             let is_replaced = self.replaced.contains(&path);
             let is_new = is_replaced || !self.is_same(old, &self.from.styles, own);
-            if known.is_none() && !is_new || !is_replaced && self.is_same(&was.own, &was.styles, own) {
+            // 통째로 세는 문단은 안의 글까지 견준다.
+            let is_whole = self.whole.contains(&path);
+            let is_new = is_new || is_whole && old != own;
+            let is_back = match is_whole {
+                true => was.own == *own,
+                false => self.is_same(&was.own, &was.styles, own),
+            };
+            if known.is_none() && !is_new || is_back {
                 continue;
             }
             let mut borrowed: Vec<Arc<Control>> = self.here.passed_in(own, &was.own).into_iter().cloned().collect();
@@ -318,13 +539,16 @@ impl<'a> Pairs<'a> {
                     .collect();
                 borrowed.extend(older);
             }
+            let lent = self.there.passed_in(&was.own, own).into_iter().cloned().collect();
             entries.push(Entry {
                 id: known.filter(|_| !is_new).map_or_else(new_id, |own| own.id),
                 change: Change::Edited {
                     was,
                     whole: self.whole.contains(&path),
                     borrowed,
+                    lent,
                 },
+                made: path.clone(),
                 at: path,
             });
         }
@@ -332,8 +556,11 @@ impl<'a> Pairs<'a> {
     }
 
     /// 없앤 문단들. 이어진 것은 한 곳이다.
-    fn removed(&self, known: &HashMap<ParagraphPath, Entry>) -> Vec<Entry> {
+    fn removed(&self, known: &HashMap<ParagraphPath, Entry>) -> Vec<Run> {
         let place = self.place();
+        // 옮겨 간 문단은 이웃이 아니다.
+        let moved: HashSet<&ParagraphPath> = self.moves.iter().map(|own| &own.at).collect();
+        let still = |own: &ParagraphPath| place.get(own).filter(|own| !moved.contains(own)).cloned();
         let mut runs: Vec<(ParagraphPath, Vec<Was>)> = vec![];
         for (path, own) in self.from.every_paragraph().filter(|(path, _)| self.gone.contains(path)) {
             let hidden = ancestors(&path).any(|own| place.get(&own).is_none_or(|own| self.whole.contains(own)));
@@ -341,7 +568,8 @@ impl<'a> Pairs<'a> {
             if hidden || matches!(change, Some(Change::Added { .. })) {
                 continue;
             }
-            let was = was_of(change, own, self.from);
+            let further = self.further.get(&path).cloned();
+            let was = further.unwrap_or_else(|| was_of(change, own, self.from));
             match runs
                 .last_mut()
                 .filter(|(first, own)| path == first.with_index(first.index() + own.len()))
@@ -350,25 +578,39 @@ impl<'a> Pairs<'a> {
                 None => runs.push((path, vec![was])),
             }
         }
-        // 옮겨 간 문단은 이웃이 아니다.
-        let moved: HashSet<&ParagraphPath> = self.moves.iter().map(|own| &own.at).collect();
-        let still = |own: ParagraphPath| place.get(&own).filter(|own| !moved.contains(own)).cloned();
-        let beside = |first: &ParagraphPath, count: usize| {
-            let next = (first.index() + count..).map(|index| first.with_index(index));
-            let next = next
-                .take_while(|own| self.from.paragraph(own).is_some())
-                .find_map(still);
+        let own = runs.into_iter().filter_map(|(first, was)| {
+            let next = (first.index() + was.len()..).map(|index| first.with_index(index));
+            let next = next.take_while(|own| self.from.paragraph(own).is_some());
+            let ahead = next
+                .filter_map(|own| still(&own))
+                .take(NEIGHBORS)
+                .map(|own| (own, true));
             let back = (0..first.index())
                 .rev()
-                .find_map(|index| still(first.with_index(index)));
-            next.map(|own| (own, true)).or(back.map(|own| (own, false)))
-        };
-        let own = runs.into_iter().filter_map(|(first, was)| {
-            let (at, before) = beside(&first, was.len())?;
-            Some(Entry {
-                id: new_id(),
-                at,
-                change: Change::Removed { was, before },
+                .filter_map(|index| still(&first.with_index(index)));
+            let near: Vec<_> = ahead.chain(back.take(NEIGHBORS).map(|own| (own, false))).collect();
+            let from_here = Place {
+                near: vec![],
+                list: first.with_index(0),
+            };
+            let place = match near.first() {
+                Some((own, _)) => Place {
+                    list: own.with_index(0),
+                    near,
+                },
+                // 남은 이웃이 하나도 없다. 품은 것을 따라가 그 목록의 처음에 단다.
+                None => from_here.moved(|own| place.get(own).cloned(), self.to)?,
+            };
+            let count = was.len();
+            let own = was
+                .into_iter()
+                .enumerate()
+                .map(|(nth, was)| ((first.index() + nth, 1), vec![was]));
+            Some(Run {
+                own: own.collect(),
+                count,
+                first,
+                place,
             })
         });
         own.collect()
