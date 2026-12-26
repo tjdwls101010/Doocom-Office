@@ -36,6 +36,8 @@ struct AssistTurn: Equatable, Identifiable {
     var ask: String
     /// 부탁에 붙였던 것들의 이름
     var chips: [String]
+    /// 붙인 파일들이 있던 곳. 보낸 뒤에도 눌러 볼 수 있다. 보관하지는 않는다.
+    var files: [String: URL] = [:]
     /// AI에게 간 부탁의 번호. 답이 말한 곳을 찾을 때 쓴다.
     var number: Int?
     /// 지금 하는 일
@@ -66,6 +68,8 @@ struct AssistTurn: Equatable, Identifiable {
     /// 이 답이 고친 곳의 수
     var changed = 0
     var state = State.working
+    /// 보관을 꺼 둔 동안 나눈 말이다. 나중에 켜도 남기지 않는다.
+    var isPrivate = false
     /// 사람이 한 부탁이 아니라, 대화를 새로 시작했는데 남아 있는 고친 곳들의 자리다.
     var isLeftover: Bool { ask.isEmpty }
 }
@@ -95,6 +99,7 @@ final class Assistant {
         let id: Int
         let name: String
         let file: AssistAttachment
+        let url: URL
         static func == (a: Attached, b: Attached) -> Bool { a.id == b.id }
     }
 
@@ -136,7 +141,7 @@ final class Assistant {
 
     private var nextID = 0
     /// 보낸 부탁. 다시 하기에 쓴다.
-    private var last: (ask: AssistRoom.Ask, text: String, chips: [String])?
+    private var last: (ask: AssistRoom.Ask, text: String, chips: [String], files: [String: URL])?
     /// 보관하는 이 대화. 다른 문서의 것이 되면(다른 이름으로 저장) 새 대화로 남긴다.
     private var record: AssistRecord?
     /// 보관했던 대화를 이어 간다. 자리가 생기면 AI에게 알려 준다.
@@ -194,11 +199,11 @@ final class Assistant {
 
     // MARK: 자료
 
-    func attach(_ file: AssistAttachment) {
+    func attach(_ file: AssistAttachment, from url: URL) {
         nextID += 1
         // 이름으로 부르므로 같은 이름이 둘이면 뒤의 것이 앞의 것을 대신한다.
         attached.removeAll { $0.name == file.name }
-        attached.append(Attached(id: nextID, name: file.name, file: file))
+        attached.append(Attached(id: nextID, name: file.name, file: file, url: url))
         tell()
     }
 
@@ -233,8 +238,9 @@ final class Assistant {
             ask.inside = own
             chips.insert("고른 글 \(own.count)문단", at: 0)
         }
+        let files = Dictionary(attached.map { ($0.name, $0.url) }) { $1 }
         attached = []
-        return begin(ask, text, chips)
+        return begin(ask, text, chips, files)
     }
 
     /// 암호 문서의 글을 이 AI에게 보내도 된다고 했는가. 문서를 떼어도 앞에서 나눈 말에 그 글이 들어 있을 수 있다.
@@ -267,12 +273,11 @@ final class Assistant {
         tell()
     }
 
-    private func begin(_ ask: AssistRoom.Ask, _ text: String, _ chips: [String]) -> Bool {
+    private func begin(_ ask: AssistRoom.Ask, _ text: String, _ chips: [String], _ files: [String: URL]) -> Bool {
         guard let host else { return false }
         nextID += 1
-        turns.removeAll(where: \.isLeftover)
-        turns.append(AssistTurn(id: nextID, ask: text, chips: chips, step: "시작하는 중", streams: ask.mode == Mode.ask.rawValue))
-        last = (ask, text, chips)
+        turns.append(AssistTurn(id: nextID, ask: text, chips: chips, files: files, step: "시작하는 중", streams: ask.mode == Mode.ask.rawValue))
+        last = (ask, text, chips, files)
         do {
             let room = try room ?? center.open { [weak self] in self?.hear($0) }
             self.room = room
@@ -304,7 +309,7 @@ final class Assistant {
             own.ask.inside = now
         }
         if case .failed = turns.last?.state { turns.removeLast() }
-        _ = begin(own.ask, own.text, own.chips)
+        _ = begin(own.ask, own.text, own.chips, own.files)
     }
 
     func stop() {
@@ -326,9 +331,9 @@ final class Assistant {
     /// 확인하지 않은 곳이 대화보다 오래 남아 있으면 그것을 볼 자리를 만든다. 다 확인하면 사라진다.
     private func leaveOver() {
         guard report != nil else { return turns.removeAll(where: \.isLeftover) }
-        guard turns.isEmpty else { return }
+        guard !turns.contains(where: \.isLeftover), !turns.contains(where: { $0.state != .working }) else { return }
         nextID += 1
-        turns.append(AssistTurn(id: nextID, ask: "", chips: [], answer: "앞에서 고친 곳이 아직 남아 있습니다.", state: .done))
+        turns.insert(AssistTurn(id: nextID, ask: "", chips: [], answer: "앞에서 고친 곳이 아직 남아 있습니다.", state: .done), at: 0)
     }
 
     // MARK: 보관
@@ -338,8 +343,15 @@ final class Assistant {
 
     /// 나눈 말을 남긴다. 저장한 적 없는 문서면 처음 저장할 때 남는다.
     func keep() {
+        for at in turns.indices where !preferences.assistKeeps || host?.isLocked == true { turns[at].isPrivate = true }
         guard preferences.assistKeeps, let host, !host.isLocked, let file = host.documentFile.map(AssistRecords.path) else { return }
-        let own = turns.filter { $0.state != .working && !$0.isLeftover }.map { turn in
+        if let own = record {
+            // 앱 안에서 이름을 바꿨으면 보관한 것이 먼저 따라가 있다.
+            record = center.records[own.id]
+            // 설정에서 지웠다. 그때까지 나눈 말을 다음 답과 함께 되살리지 않는다.
+            if record == nil { for at in turns.indices.filter({ !turns[$0].isLeftover && !turns[$0].isPrivate }).prefix(own.turns.count) { turns[at].isPrivate = true } }
+        }
+        let own = turns.filter { $0.state != .working && !$0.isLeftover && !$0.isPrivate }.map { turn in
             let trouble: String? = switch turn.state { case .failed(let own): own.told; case .stopped: AssistTrouble.stopped.told; default: nil }
             return AssistRecord.Turn(ask: turn.ask, chips: turn.chips, answer: Prose.settled(turn.answer) { address in place(address, in: turn)?.page }, facts: turn.facts, changed: turn.changed, trouble: trouble)
         }
@@ -424,6 +436,8 @@ final class Assistant {
         turns[turns.count - 1].state = state
         (turns[turns.count - 1].step, turns[turns.count - 1].stepName, turns[turns.count - 1].done) = (nil, nil, [])
         if !isShown { hasNews = true }
+        // 답이 카드를 이어 받는다.
+        turns.removeAll(where: \.isLeftover)
         keep()
         Announcer.say(Self.spoken(turns.last), from: NSApplication.shared.keyWindow?.contentView ?? NSView())
         tell()

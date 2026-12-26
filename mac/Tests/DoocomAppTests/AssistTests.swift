@@ -24,6 +24,13 @@ struct AssistTests {
             #expect(done(), "\(what): \(assistant.turns)")
         }
 
+        /// 주 액터의 다른 일(파일 읽기의 끝)을 기다린다. 시험이 양보해야 그것이 돈다.
+        func yield(_ what: String, _ done: () -> Bool) async throws {
+            let end = Date(timeIntervalSinceNow: 20)
+            while !done(), Date() < end { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(done(), "\(what)")
+        }
+
         func finish() { wait("답이 끝나지 않는다") { !assistant.isWorking } }
         func send(_ text: String) {
             panel.composer.text = text
@@ -175,6 +182,90 @@ struct AssistTests {
         #expect(Screen.faults(in: stage.panel).isEmpty, "\(Screen.faults(in: stage.panel))")
     }
 
+    /// 색이 다른 그림 파일 하나
+    private func picture(_ name: String, in folder: URL, _ hue: CGFloat) throws -> URL {
+        let own = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 120, pixelsHigh: 80, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: own)
+        NSColor(hue: hue, saturation: 0.7, brightness: 0.9, alpha: 1).setFill()
+        CGRect(x: 0, y: 0, width: 120, height: 80).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let url = folder.appending(path: name)
+        try own.representation(using: .png, properties: [:])?.write(to: url)
+        return url
+    }
+
+    @Test("붙인 것이 많으면 두 줄까지 보이고 나머지는 수로 말한다. 누르면 크게 보이고, 보낸 뒤에도 볼 수 있다")
+    func attaches() async throws {
+        let (preview, popUp) = (Previewer.open, DocumentWindowController.popUp)
+        defer { (Previewer.open, DocumentWindowController.popUp) = (preview, popUp) }
+        var seen: (files: [String], index: Int)?
+        Previewer.open = { files, index in seen = (files.map(\.lastPathComponent), index) }
+        var menu: NSMenu?
+        DocumentWindowController.popUp = { own, _, _ in menu = own }
+        let stage = try open("say 네")
+        let files = try (1...8).map { try picture("현장 사진 \($0)번.png", in: stage.folder, CGFloat($0) / 9) }
+        stage.panel.attach(files)
+        try await stage.yield("붙지 않는다") { stage.assistant.attached.count == 8 }
+        stage.bench.settle()
+        let holder = try #require(stage.panel.composer.descendant(Wrapping.self))
+        let shown = { holder.descendants(Chip.self).filter { !$0.isHidden } }
+        let more = try #require(shown().last)
+        let hidden = 8 - (shown().count - 2)
+        #expect(stage.assistant.attached.map(\.name) == files.map(\.lastPathComponent), "고른 차례대로")
+        #expect(more.accessibilityLabel() == "외 \(hidden)개" && Set(shown().map(\.frame.minY)).count == 2 && more.toolTip?.contains("현장 사진 8번.png") == true, "\(shown().map { $0.accessibilityLabel() ?? "" })")
+        try Screen.shoot(stage.window.workspace, "assist-attached")
+        #expect(Screen.faults(in: stage.panel).isEmpty, "\(Screen.faults(in: stage.panel))")
+        _ = more.accessibilityPerformPress()
+        #expect(menu?.items.count == hidden && menu?.items.last?.submenu?.items.map(\.title) == ["크게 보기", "떼기"])
+        let first = try #require(shown().first { $0.accessibilityLabel()?.hasPrefix("현장 사진") == true })
+        _ = first.accessibilityPerformPress()
+        #expect(seen?.files.count == 8 && seen?.index == stage.assistant.attached.firstIndex { $0.name == first.accessibilityLabel() })
+        // Tab으로 칩과 그 안의 ×에 닿는다.
+        #expect(first.nextKeyView is CloseMark)
+        // 뗀 만큼 숨었던 것이 나온다.
+        for own in stage.assistant.attached.prefix(6) { stage.assistant.detach(own.id) }
+        stage.bench.settle()
+        #expect(!shown().contains { $0.accessibilityLabel()?.hasPrefix("외 ") == true })
+        stage.send("보고 말해 줘")
+        stage.finish()
+        let sent = try #require(stage.panel.descendants(TurnView.self).last?.descendants(Chip.self).first)
+        seen = nil
+        _ = sent.accessibilityPerformPress()
+        #expect(seen?.files.count == 1)
+    }
+
+    @Test("화면을 찍어 클립보드에 담은 그림을 붙여 넣는다. 긴 글은 칸이 여덟 줄까지 자라고 그 안에서 굴린다")
+    func pastes() async throws {
+        let stage = try open("say 네")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setData(try Data(contentsOf: picture("찍은 것.png", in: stage.folder, 0.3)), forType: .png)
+        let data = try #require(AttachmentReader.picture(on: board))
+        stage.panel.composer.onPicture(data)
+        try await stage.yield("붙지 않는다") { stage.assistant.attached.count == 1 }
+        stage.panel.composer.onPicture(data)
+        try await stage.yield("붙지 않는다") { stage.assistant.attached.count == 2 }
+        #expect(Set(stage.assistant.attached.map(\.name)) == ["붙인 그림.png", "붙인 그림 2.png"])
+        // 글이 함께 있으면(표를 복사한 것) 글이다.
+        board.clearContents()
+        board.setString("글", forType: .string)
+        board.setData(data, forType: .png)
+        #expect(AttachmentReader.picture(on: board) == nil)
+        let input = stage.panel.composer.input
+        let height = { input.enclosingScrollView?.frame.height ?? 0 }
+        stage.bench.settle()
+        let low = height()
+        stage.panel.composer.text = "한 줄\n두 줄\n세 줄"
+        stage.bench.settle()
+        let some = height()
+        stage.panel.composer.text = (1...40).map { "\($0)번째 줄에 적은 긴 요청의 글입니다." }.joined(separator: "\n")
+        stage.bench.settle()
+        #expect(low < some && some < height() && height() == 150 && input.frame.height > 400, "\(low) \(some) \(height())")
+        try Screen.shoot(stage.window.workspace, "assist-long")
+        #expect(Screen.faults(in: stage.panel).isEmpty, "\(Screen.faults(in: stage.panel))")
+    }
+
     @Test("암호가 걸린 문서는 보내기 전에 한 번 묻고, 보내지 않으면 적은 글이 남는다")
     func asks() throws {
         let stage = try open("say 네\n---\nsay 네")
@@ -263,6 +354,59 @@ struct AssistTests {
         stage.window.preferences.assistKeeps = false
         stage.assistant.keep()
         #expect(records.of(file).count == 1)
+    }
+
+    @Test("이름을 바꿔도 대화는 하나이고, 지운 것과 보관을 꺼 둔 동안의 말은 나중에도 남기지 않는다")
+    func keepsOnce() throws {
+        let stage = try open("say 하나\n---\nsay 둘\n---\nsay 셋\n---\nsay 넷")
+        let records = AssistCenter.shared.records
+        let (old, new) = (stage.folder.appending(path: "가.hwpx"), stage.folder.appending(path: "나.hwpx"))
+        let document = NSDocument()
+        document.fileURL = old
+        document.addWindowController(stage.window)
+        defer { document.close() }
+        stage.send("하나")
+        stage.finish()
+        records.move(from: old, to: new)
+        document.fileURL = new
+        stage.send("둘")
+        stage.finish()
+        #expect(records.of(new).map { $0.turns.map(\.ask) } == [["하나", "둘"]] && records.of(old).isEmpty)
+        // 설정에서 모두 지운 뒤의 답에 앞의 말이 딸려 오지 않는다.
+        records.removeAll()
+        stage.send("셋")
+        stage.finish()
+        #expect(records.of(new).map { $0.turns.map(\.ask) } == [["셋"]])
+        stage.window.preferences.assistKeeps = false
+        stage.send("넷")
+        stage.finish()
+        stage.window.preferences.assistKeeps = true
+        stage.assistant.keep()
+        #expect(records.of(new).map { $0.turns.map(\.ask) } == [["셋"]], "꺼 둔 동안의 말은 남지 않는다")
+        #expect(stage.assistant.turns.count == 4, "화면에는 그대로 있다")
+    }
+
+    @Test("남은 곳의 카드는 새 요청을 하는 동안에도 있고, 낮은 창에서 접힌 할 일에는 초점이 가지 않는다")
+    func keepsLeftover() throws {
+        // 새 대화는 프로세스도 새것이라 대본을 처음부터 다시 읽는다.
+        let stage = try open("wait go\n" + #"call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p8", "text": "효과"}}]}"# + "\nsay 네", size: CGSize(width: 640, height: 420))
+        stage.touch("go")
+        stage.send("하나")
+        stage.finish()
+        try FileManager.default.removeItem(at: stage.folder.appending(path: "go"))
+        stage.assistant.startOver()
+        stage.send("둘")
+        stage.bench.settle()
+        #expect(stage.assistant.isWorking && stage.panel.descendants(ChangeCard.self).contains { !$0.isHiddenOrHasHiddenAncestor })
+        stage.touch("go")
+        stage.finish()
+        #expect(stage.assistant.turns.map(\.ask) == ["둘"] && stage.panel.descendants(ChangeCard.self).filter { !$0.isHiddenOrHasHiddenAncestor }.count == 1)
+        stage.assistant.accept(nil)
+        stage.assistant.startOver()
+        stage.bench.settle()
+        _ = stage.panel.composer.onUp()
+        let row = try #require(stage.window.window?.firstResponder as? IdeaRow)
+        #expect(!row.isHiddenOrHasHiddenAncestor)
     }
 
     @Test("켜지 않으면 단추도 판도 없고, 처음 켜면 어느 AI인지 먼저 고른다")
@@ -684,8 +828,11 @@ struct AssistRecordTests {
         for (index, name) in ["하나", "둘", "셋"].enumerated() { try records.put(record(name, index == 1 ? "/문서/나.hwp" : "/문서/가.hwp", Double(index))) }
         let mode = { (url: URL) in try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int }
         #expect(try mode(folder.appending(path: "Records")) == 0o700 && files.allSatisfy { try mode($0) == 0o600 })
+        // 깨진 것은 보이지 않은 채 남지 않는다.
+        let broken = folder.appending(path: "Records/깨짐.json")
+        try Data("{".utf8).write(to: broken)
         let again = AssistRecords(folder: folder.appending(path: "Records"))
-        #expect(again.of(URL(filePath: "/문서/가.hwp")).map(\.title) == ["셋", "하나"])
+        #expect(again.of(URL(filePath: "/문서/가.hwp")).map(\.title) == ["셋", "하나"] && !FileManager.default.fileExists(atPath: broken.path))
         again.move(from: URL(filePath: "/문서/가.hwp"), to: URL(filePath: "/문서/다.hwp"))
         #expect(again.of(URL(filePath: "/문서/가.hwp")).isEmpty && AssistRecords(folder: folder.appending(path: "Records")).of(URL(filePath: "/문서/다.hwp")).count == 2)
         for index in 0..<AssistRecords.most { try again.put(record("\(index)", "/문서/라.hwp", Double(100 + index))) }
@@ -726,6 +873,11 @@ struct AssistRecordTests {
         try window.session.setPassword(["k", "7", "x"].joined())
         try write(document, to: other)
         #expect(records.of(other).isEmpty && records.of(renamed).count == 1)
+        // 풀기로 했어도 저장하기 전까지 디스크의 파일은 잠겨 있다.
+        try window.session.setPassword(nil)
+        #expect(window.isLocked)
+        try write(document, to: other)
+        #expect(!window.isLocked)
     }
 
     @Test("언제였는지는 가까울수록 자세히 말한다")

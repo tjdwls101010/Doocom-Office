@@ -248,7 +248,7 @@ final class HancomDocument: NSDocument {
         if fileURL != url { savedElsewhere = url }
         fileURL = url
         // 암호를 건 문서의 글이 지난 대화에 남지 않게 한다. 두컴 AI를 꺼 두었어도 앞서 남긴 것이 있을 수 있다.
-        if session.summary?.protection == "password" { AssistCenter.shared.records.forget(url) }
+        if windows.contains(where: \.isLocked) || session.summary?.protection == "password" { AssistCenter.shared.records.forget(url) }
         for own in windows { own.assistant?.keep() }
         fileModificationDate = try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
         updateChangeCount(.changeCleared)

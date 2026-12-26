@@ -8,9 +8,6 @@ final class Composer: Plate, NSTextViewDelegate {
     let input: Input
     private let scroll = NSScrollView()
     private let chips = Wrapping()
-    /// 파일을 많이 붙이면 석 줄까지만 보이고 그 안에서 굴린다.
-    private let chipScroll = NSScrollView()
-    private lazy var chipHeight = chipScroll.heightAnchor.constraint(equalToConstant: 24)
     private let tools = NSStackView()
     private let button = SendButton()
     private lazy var height = scroll.heightAnchor.constraint(equalToConstant: 22)
@@ -21,6 +18,8 @@ final class Composer: Plate, NSTextViewDelegate {
     var onMode: (NSView) -> Void = { _ in }
     var onAgent: (NSView) -> Void = { _ in }
     var onFiles: ([URL]) -> Void = { _ in }
+    /// 클립보드에 있던 그림
+    var onPicture: (Data) -> Void = { _ in }
     /// 빈 칸에서 ↑를 눌렀다.
     var onUp: () -> Bool = { false }
     /// Esc를 눌렀다.
@@ -31,6 +30,7 @@ final class Composer: Plate, NSTextViewDelegate {
         var placeholder = "" { didSet { if placeholder != oldValue { needsDisplay = true } } }
         var onFocus: (Bool) -> Void = { _ in }
         var onFiles: ([URL]) -> Void = { _ in }
+        var onPicture: (Data) -> Void = { _ in }
 
         /// 문서의 되돌리기와 섞이면 부탁을 적기만 해도 문서가 고친 것이 되고, ⌘Z가 문서를 되돌린다.
         private let history = UndoManager()
@@ -73,11 +73,13 @@ final class Composer: Plate, NSTextViewDelegate {
             (placeholder as NSString).draw(at: NSPoint(x: textContainerInset.width, y: textContainerInset.height), withAttributes: [.font: Typeface.writing, .foregroundColor: Palette.placeholder])
         }
 
-        private static func files(_ board: NSPasteboard) -> [URL] { board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [] }
+        static func files(_ board: NSPasteboard) -> [URL] { board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [] }
 
         override func paste(_ sender: Any?) {
             let own = Self.files(.general)
-            if own.isEmpty { pasteAsPlainText(sender) } else { onFiles(own) }
+            if !own.isEmpty { return onFiles(own) }
+            if let picture = AttachmentReader.picture(on: .general) { return onPicture(picture) }
+            pasteAsPlainText(sender)
         }
 
         override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
@@ -104,21 +106,19 @@ final class Composer: Plate, NSTextViewDelegate {
         input.setAccessibilityLabel("요청할 내용")
         input.onFocus = { [weak self] in self?.isRaised = $0 }
         input.onFiles = { [weak self] in self?.onFiles($0) }
+        input.onPicture = { [weak self] in self?.onPicture($0) }
+        chips.rows = 2
+        chips.makeMore = { [weak self] in self?.makeMore($0) ?? NSView() }
         (scroll.documentView, scroll.drawsBackground, scroll.hasVerticalScroller, scroll.autohidesScrollers) = (input, false, true, true)
         button.onPress = { [weak self] in self?.pressed() }
         (tools.orientation, tools.spacing) = (.horizontal, 6)
-        let holder = Flipped()
-        chips.pin(to: holder)
-        holder.translatesAutoresizingMaskIntoConstraints = false
-        (chipScroll.documentView, chipScroll.drawsBackground, chipScroll.hasVerticalScroller, chipScroll.autohidesScrollers, chipScroll.scrollerStyle) = (holder, false, true, true, .overlay)
-        for view in [chipScroll, scroll, tools, button] as [NSView] {
+        for view in [chips, scroll, tools, button] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
         NSLayoutConstraint.activate([
-            chipScroll.topAnchor.constraint(equalTo: topAnchor, constant: Space.small), chipScroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.small), chipScroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.small), chipHeight,
-            holder.topAnchor.constraint(equalTo: chipScroll.contentView.topAnchor), holder.leadingAnchor.constraint(equalTo: chipScroll.contentView.leadingAnchor), holder.widthAnchor.constraint(equalTo: chipScroll.contentView.widthAnchor),
-            scroll.topAnchor.constraint(equalTo: chipScroll.bottomAnchor, constant: 10), scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), height,
+            chips.topAnchor.constraint(equalTo: topAnchor, constant: Space.small), chips.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.small), chips.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.small),
+            scroll.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: 10), scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), height,
             tools.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10), tools.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6), tools.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Space.small),
             tools.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -4),
             button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.small), button.centerYAnchor.constraint(equalTo: tools.centerYAnchor),
@@ -158,11 +158,12 @@ final class Composer: Plate, NSTextViewDelegate {
         var canEdit: Bool
     }
     private var shown: Shown?
+    private var detach: (Int) -> Void = { _ in }
 
     func update(_ own: Shown, dropSight: @escaping @MainActor () -> Void, seeDocument: @escaping @MainActor () -> Void, detach: @escaping @MainActor (Int) -> Void) {
         guard own != shown else { return }
         let old = shown
-        shown = own
+        (shown, self.detach) = (own, detach)
         input.placeholder = own.placeholder
         if own.sight != old?.sight || own.files != old?.files || own.document != old?.document || own.file != old?.file {
             let sight: NSView = switch own.sight {
@@ -170,7 +171,7 @@ final class Composer: Plate, NSTextViewDelegate {
             case .document: Chip(own.document, mark: FileMark.painter(own.file, name: own.document), onClose: dropSight)
             case .nothing: Chip("문서 붙이기", icon: .symbol("plus"), onPress: { _ in seeDocument() })
             }
-            chips.show([sight] + own.files.map { file in Chip(file.name, mark: FileMark.painter(nil, name: file.name), onClose: { detach(file.id) }) })
+            chips.show([sight] + own.files.map { file in Chip(file.name, mark: FileMark.painter(file.url, name: file.name), onPress: { [weak self] _ in self?.preview(file) }, onClose: { detach(file.id) }) })
         }
         if own.mode != old?.mode || own.agent != old?.agent || own.kind != old?.kind || own.canEdit != old?.canEdit {
             let attach = ToolButton("파일 붙이기", icon: .symbol("plus")) { [weak self] in self?.onAttach($0) }
@@ -189,6 +190,36 @@ final class Composer: Plate, NSTextViewDelegate {
         changed()
     }
 
+    private func preview(_ file: Assistant.Attached) {
+        let files = shown?.files ?? []
+        Previewer.open(files.map(\.url), files.firstIndex(of: file) ?? 0)
+    }
+
+    /// 두 줄을 넘은 것들. 올리면 이름이 보이고, 누르면 하나씩 보거나 뗀다.
+    private func makeMore(_ count: Int) -> NSView {
+        let hidden = (shown?.files ?? []).suffix(count)
+        let chip = Chip("외 \(count)개", opensMenu: true) { [weak self] chip in
+            let menu = NSMenu()
+            for file in hidden {
+                let item = NSMenuItem(title: file.name, action: nil, keyEquivalent: "")
+                item.image = FileMark.painter(file.url, name: file.name)(false).map { image in
+                    let own = image.copy() as? NSImage
+                    own?.size = NSSize(width: 16, height: 16)
+                    return own ?? image
+                }
+                let choices = NSMenu()
+                choices.addItem(ClosureItem("크게 보기") { self?.preview(file) })
+                choices.addItem(ClosureItem("떼기") { self?.detach(file.id) })
+                item.submenu = choices
+                menu.addItem(item)
+            }
+            DocumentWindowController.popUp(menu, NSPoint(x: 0, y: chip.bounds.maxY + 4), chip)
+        }
+        chip.toolTip = hidden.map(\.name).joined(separator: "\n")
+        chip.setAccessibilityHelp(hidden.map(\.name).joined(separator: ", "))
+        return chip
+    }
+
     private func changed() {
         button.show(isWorking: shown?.isWorking == true, canSend: shown?.blocked == nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         button.toolTip = shown?.isWorking == true ? "멈추기(⎋)" : shown?.blocked ?? "보내기(↩)"
@@ -197,7 +228,6 @@ final class Composer: Plate, NSTextViewDelegate {
 
     /// 여덟 줄까지 자라고, 넘으면 칸 안에서 굴린다.
     private func grow() {
-        chipHeight.constant = min(max(24, chips.intrinsicContentSize.height), 84)
         guard let manager = input.layoutManager, let container = input.textContainer else { return }
         manager.ensureLayout(for: container)
         height.constant = min(max(20, manager.usedRect(for: container).height.rounded(.up)) + 4, 150)
@@ -295,46 +325,65 @@ final class Wrapping: NSView {
     private var width: CGFloat = 0
     override var isFlipped: Bool { true }
 
+    /// 이만큼의 줄까지만 보인다. 넘치면 뒤의 것들을 숨기고, 숨긴 수를 받아 만든 것을 마지막 자리에 둔다.
+    var rows = Int.max
+    var makeMore: (Int) -> NSView = { _ in NSView() }
+    private var items: [NSView] = []
+    private var more: (count: Int, view: NSView)?
+
     func show(_ views: [NSView]) {
         subviews.forEach { $0.removeFromSuperview() }
+        (items, more) = (views, nil)
         for own in views {
             own.translatesAutoresizingMaskIntoConstraints = true
             addSubview(own)
         }
+        fold(width > 0 ? width : 300)
         needsLayout = true
         invalidateIntrinsicContentSize()
     }
 
-    private func places(_ width: CGFloat) -> [CGRect] {
-        var (x, y): (CGFloat, CGFloat) = (0, 0)
-        return subviews.map { own in
-            var size = own.intrinsicContentSize
-            size.width = min(size.width, width, Self.most)
-            if x > 0, x + size.width > width { (x, y) = (0, y + size.height + Self.gap) }
+    private func places(_ sizes: [NSSize], _ width: CGFloat) -> (frames: [CGRect], rows: Int) {
+        var (x, y, row): (CGFloat, CGFloat, Int) = (0, 0, 1)
+        let frames = sizes.map { own in
+            let size = NSSize(width: min(own.width, width, Self.most), height: own.height)
+            if x > 0, x + size.width > width { (x, y, row) = (0, y + size.height + Self.gap, row + 1) }
             defer { x += size.width + Self.gap }
             return CGRect(origin: CGPoint(x: x, y: y), size: size)
         }
+        return (frames, row)
+    }
+
+    private var visible: [NSView] { items.dropLast(more?.count ?? 0) + (more.map { [$0.view] } ?? []) }
+
+    /// 다 들어가지 않으면 몇을 숨길지 정한다.
+    private func fold(_ width: CGFloat) {
+        let sizes = items.map(\.intrinsicContentSize)
+        var count = 0
+        if places(sizes, width).rows > rows {
+            // 숨긴 수를 적을 자리까지 넣어 본다.
+            let room = NSSize(width: 74, height: sizes.first?.height ?? 24)
+            count = (1...items.count).first { places(sizes.dropLast($0) + [room], width).rows <= rows } ?? items.count
+        }
+        guard count != more?.count ?? 0 else { return }
+        more?.view.removeFromSuperview()
+        more = count == 0 ? nil : (count, makeMore(count))
+        if let more {
+            more.view.translatesAutoresizingMaskIntoConstraints = true
+            addSubview(more.view)
+        }
+        for (index, own) in items.enumerated() { own.isHidden = index >= items.count - count }
     }
 
     override func layout() {
         super.layout()
-        for (own, place) in zip(subviews, places(bounds.width)) { own.frame = place }
+        fold(bounds.width)
+        for (own, place) in zip(visible, places(visible.map(\.intrinsicContentSize), bounds.width).frames) { own.frame = place }
         if bounds.width != width {
             width = bounds.width
             invalidateIntrinsicContentSize()
         }
     }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: places(width > 0 ? width : 300).map(\.maxY).max() ?? 0) }
-}
-
-/// Finder에 보이는 파일의 아이콘. 그림을 따로 두지 않고 macOS에서 빌린다.
-@MainActor
-enum FileMark {
-    /// 파일이 있으면 그 파일의 것이고(사람이 바꾼 아이콘도 있다), 없으면 이름의 확장자가 뜻하는 종류의 것이다.
-    static func painter(_ file: URL?, name: String) -> @MainActor (_ dark: Bool) -> NSImage? {
-        let kind = UTType(filenameExtension: (name as NSString).pathExtension) ?? .data
-        let image = file.flatMap { FileManager.default.fileExists(atPath: $0.path) ? NSWorkspace.shared.icon(forFile: $0.path) : nil } ?? NSWorkspace.shared.icon(for: kind)
-        return { _ in image }
-    }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: places(visible.map(\.intrinsicContentSize), width > 0 ? width : 300).frames.map(\.maxY).max() ?? 0) }
 }

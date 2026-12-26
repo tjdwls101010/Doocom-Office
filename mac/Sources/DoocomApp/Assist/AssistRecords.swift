@@ -37,8 +37,13 @@ final class AssistRecords {
     private var all: [UUID: AssistRecord] {
         if let known { return known }
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        // 읽을 수 없는 것은 없는 것으로 친다.
-        let own = files.filter { $0.pathExtension == "json" }.compactMap { try? JSONDecoder().decode(AssistRecord.self, from: Data(contentsOf: $0)) }
+        // 깨진 것은 지운다. 두면 보이지도 지워지지도 않는 채로 문서의 글이 남는다.
+        let own = files.filter { $0.pathExtension == "json" }.compactMap { file -> AssistRecord? in
+            guard let data = try? Data(contentsOf: file) else { return nil }
+            if let own = try? JSONDecoder().decode(AssistRecord.self, from: data) { return own }
+            try? FileManager.default.removeItem(at: file)
+            return nil
+        }
         let read = Dictionary(own.map { ($0.id, $0) }) { a, _ in a }
         known = read
         return read
@@ -49,7 +54,10 @@ final class AssistRecords {
     /// 이 문서의 대화들. 새것부터다.
     func of(_ file: URL) -> [AssistRecord] { all.values.filter { $0.file == Self.path(file) }.sorted { $0.changed > $1.changed } }
 
-    static func path(_ file: URL) -> String { file.standardizedFileURL.path }
+    /// 다른 길(심볼릭 링크)로 열어도 같은 문서다. 갈리면 암호를 걸 때 지우지 못한다.
+    static func path(_ file: URL) -> String { file.resolvingSymlinksInPath().standardizedFileURL.path }
+
+    subscript(_ id: UUID) -> AssistRecord? { all[id] }
 
     func put(_ own: AssistRecord) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

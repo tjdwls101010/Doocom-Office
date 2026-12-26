@@ -12,7 +12,8 @@ extension DocumentWindowController: AssistHost {
     var visiblePages: [Int] { options.allPages ? [workspace.grid.selected + 1] : pageView.visiblePages.map { $0 + 1 } }
 
     var documentFile: URL? { (document as? NSDocument)?.fileURL }
-    var isLocked: Bool { session.summary?.protection == "password" }
+    /// 걸려 있거나 걸 예정이거나, 풀기로 했지만 아직 저장하지 않은 것까지다. 디스크의 파일은 아직 잠겨 있다.
+    var isLocked: Bool { (session.state?.lock ?? .none) != .none }
 
     var isResting: Bool {
         let isComposing = session.composingLength > 0 || pageView.hasMarkedText()
