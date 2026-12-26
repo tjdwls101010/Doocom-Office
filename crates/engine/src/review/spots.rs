@@ -139,6 +139,8 @@ impl Look {
 
 /// 한 곳의 문단은 이만큼까지만 늘어놓는다. 문서 전체의 글꼴을 바꾸면 수만 개다.
 const MOST: usize = 100;
+/// 템플릿을 채운 묶음에 적는 곳의 수. 업무보고 템플릿이 180곳쯤이고, 곳마다 눌러서 간다.
+const MOST_FILLED: usize = 400;
 /// 이보다 긴 글은 잘라 보인다. 잘랐으면 끝이 `…`다.
 const LONGEST: usize = 400;
 /// 긴 글에서 바뀐 곳의 앞을 이만큼 함께 보인다.
@@ -570,7 +572,7 @@ impl Review {
             let parts = group
                 .entries
                 .iter()
-                .take(if is_filled { MOST } else { 0 })
+                .take(if is_filled { MOST_FILLED } else { 0 })
                 .filter_map(part);
             let parts = parts.collect();
             let start = now.paragraph(first).map_or(0, |own| own.text_start());

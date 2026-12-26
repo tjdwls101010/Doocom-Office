@@ -256,7 +256,9 @@ final class AssistPanel: Surface {
     /// 입력칸에 말을 넣고 그 끝에서 이어 쓰게 한다. 이미 적어 둔 글은 그 뒤에 남긴다. 다른 할 일이 넣은 말이면 바꾼다.
     private func draft(_ text: String) {
         let old = ideas.filter(\.isDraft).map(\.ask).first(where: composer.text.hasPrefix) ?? ""
-        composer.text = text + composer.text.dropFirst(old.count)
+        // 친 것처럼 넣어 ⌘Z가 이것부터 되돌리게 한다. 기록을 비우면 ⌘Z가 본문으로 넘어간다.
+        composer.input.unmarkText()
+        composer.input.insertText(text, replacementRange: NSRange(location: 0, length: old.utf16.count))
         window?.makeFirstResponder(composer.input)
         composer.input.setSelectedRange(NSRange(location: composer.text.utf16.count, length: 0))
         composer.input.scrollRangeToVisible(composer.input.selectedRange())
