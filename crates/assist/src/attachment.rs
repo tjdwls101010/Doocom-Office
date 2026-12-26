@@ -126,7 +126,7 @@ impl Attachment {
                     ..View::default()
                 };
                 view_of(
-                    &mut own.lock().unwrap_or_else(PoisonError::into_inner),
+                    &mut *own.lock().unwrap_or_else(PoisonError::into_inner),
                     Part::Lines,
                     &view,
                 )

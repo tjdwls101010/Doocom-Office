@@ -38,6 +38,11 @@ fn CommandInfo::schema
 fn Errand::changes
 fn Errand::fit
 fn Errand::has_changes
+fn Errand::known
+fn Errand::look
+fn Errand::read
+fn Errand::reading
+fn Errand::recall
 fn Errand::run
 fn Errand::session
 fn Errand::spilled
@@ -46,6 +51,7 @@ fn FileFormat::extension
 fn FileFormat::of_name
 fn Fitted::confirmed
 fn Fitted::document
+fn Fitted::outdated
 fn Fitted::pages
 fn Fitted::report
 fn ObjectAddress::of
@@ -59,6 +65,7 @@ fn PictureFormat::is_drawn
 fn Printed::export_pdf
 fn Printed::pages
 fn Printed::render_page
+fn Reading::outdated
 fn Scope::broken
 fn Scope::inside
 fn Scope::new
@@ -238,12 +245,15 @@ struct ObjectAddress
 struct ObjectPlace { object, kind, behind, x, y, width, height }
 struct Operation { command, name, with }
 struct Outcome { caret, changed, said }
+struct Outdated { count, spots }
+struct OutdatedSpot { at, page }
 struct Overflow { at, beyond, side, by }
 struct PageMove { at, page_before, page_after }
 struct PickedObject { object, kind }
 struct Printed
 struct Properties { params, mixed, details }
 struct Query { text, regex, match_case, whole_word, char, para, style }
+struct Reading
 struct RepeatedText { kind, list, area, has_caret }
 struct Reverted { done, left }
 struct ReviewMark { id, number, kind, line, inside, starts, written, cut, lines }

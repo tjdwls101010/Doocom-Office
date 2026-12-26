@@ -32,6 +32,7 @@ mod pictures;
 mod quantities;
 mod queries;
 mod quote;
+mod reading;
 mod recovery;
 mod registry;
 mod repeated;
@@ -67,6 +68,7 @@ pub use pictures::{Album, EmbeddedPicture, PictureFormat, SkippedPicture};
 pub use queries::{
     Around, Copied, Geometry, Heading, ObjectPlace, PickedObject, Properties, Statistics, StyleEntry, TableLines,
 };
+pub use reading::{Outdated, OutdatedSpot, Reading};
 pub use recovery::Snapshot;
 pub use registry::{CommandError, CommandInfo, Outcome, areas, commands};
 pub use repeated::{RepeatedKind, RepeatedText, Running};

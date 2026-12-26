@@ -1248,6 +1248,7 @@ impl Session {
 /// 본문과 안쪽 문단마다의, 줄이 시작하는 자리와 쪽
 pub(crate) fn page_starts(pages: &doocom_layout::Pages) -> HashMap<ParagraphPath, Vec<(usize, usize)>> {
     let mut starts: HashMap<ParagraphPath, Vec<(usize, usize)>> = HashMap::new();
+    let mut without: HashMap<ParagraphPath, usize> = HashMap::new();
     for (number, page) in pages.iter().enumerate() {
         for line in page.lines() {
             starts
@@ -1256,13 +1257,16 @@ pub(crate) fn page_starts(pages: &doocom_layout::Pages) -> HashMap<ParagraphPath
                 .push((line.line.start, number + 1));
         }
         for own in page.objects() {
-            // 칸의 글은 줄에 없을 수 있어, 품은 개체가 놓인 쪽을 쓴다.
+            // 칸의 글은 줄에 없을 수 있어, 그때는 품은 개체가 처음 놓인 쪽을 쓴다.
             let lists = 0..own.control.lists.len();
             for list in lists {
                 let inside = ParagraphPath::inside(&own.owner, list, 0);
-                starts.entry(inside).or_default().push((0, number + 1));
+                without.entry(inside).or_insert(number + 1);
             }
         }
+    }
+    for (path, page) in without {
+        starts.entry(path).or_insert_with(|| vec![(0, page)]);
     }
     starts
 }

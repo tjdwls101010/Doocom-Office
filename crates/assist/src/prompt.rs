@@ -1,7 +1,7 @@
 //! AI에게 주는 말: 처음의 지시와, 부탁마다 붙이는 지금의 형편
 
 use crate::{Mode, Sight, attachment::Attachment, tools::view_of};
-use doocom_engine::{Part, Selected, Session, View};
+use doocom_engine::{Errand, Part, Selected, View};
 
 /// 이보다 짧은 문서는 부탁과 함께 통째로 준다. 읽기 한 번을 아끼는 것이 짧은 부탁의 시간을 절반으로 줄인다.
 const SHORT: usize = 6_000;
@@ -40,7 +40,7 @@ pub(crate) struct Moment<'a> {
 }
 
 /// 부탁의 글 전체
-pub(crate) fn compose(moment: &Moment<'_>, session: &mut Session, history: &[(String, String)], ask: &str) -> String {
+pub(crate) fn compose(moment: &Moment<'_>, errand: &mut Errand, history: &[(String, String)], ask: &str) -> String {
     let mark = moment.mark;
     let mut out = vec![];
     if !history.is_empty() {
@@ -55,7 +55,7 @@ pub(crate) fn compose(moment: &Moment<'_>, session: &mut Session, history: &[(St
     if *moment.sight == Sight::Nothing {
         out.push("사람이 이 부탁에서 문서를 뗐다. 문서를 보지 않고 답한다.".into());
     } else {
-        out.extend(situation(moment, session));
+        out.extend(situation(moment, errand));
     }
     if !moment.attachments.is_empty() {
         out.push("사람이 붙인 자료:".into());
@@ -66,9 +66,9 @@ pub(crate) fn compose(moment: &Moment<'_>, session: &mut Session, history: &[(St
 }
 
 /// 열린 문서와 고른 곳
-fn situation(moment: &Moment<'_>, session: &mut Session) -> Vec<String> {
+fn situation(moment: &Moment<'_>, errand: &mut Errand) -> Vec<String> {
     let mark = moment.mark;
-    let summary = session.summary();
+    let summary = errand.session().summary();
     let mut out = vec![];
     out.push(format!(
         "문서: {} · {}쪽 · 본문 문단 {}개와 표나 글상자 안의 문단 {}개",
@@ -86,7 +86,7 @@ fn situation(moment: &Moment<'_>, session: &mut Session) -> Vec<String> {
     }
     out.extend(moment.since.iter().map(|own| format!("그사이: {own}")));
     let mut show = |view: View, what: &str| {
-        let told = view_of(session, Part::Lines, &view).ok()?;
+        let told = view_of(errand, Part::Lines, &view).ok()?;
         Some(format!("{what}\n<문서 {mark}>\n{told}\n</문서 {mark}>"))
     };
     match (moment.sight, moment.selected) {

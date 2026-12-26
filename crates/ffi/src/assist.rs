@@ -9,7 +9,7 @@ use crate::{
 use doocom_assist::{
     Ask, Attachment, Choice, Desk, Door, Kind, Mode, NotTaken, Put, Refusal, Room, Setup, Sight, Status,
 };
-use doocom_engine::{Address, NotNow, SpotId};
+use doocom_engine::{Address, NotNow, Outdated, SpotId};
 use doocom_fonts::Fonts;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -393,6 +393,13 @@ pub unsafe extern "C" fn doocom_room_place(
         Some(json!({ "at": at, "page": page }))
     });
     give(json!(found).to_string())
+}
+
+/// 고친 것 없이 끝난 부탁에서 AI가 읽은 뒤에 사람이 글을 고친 곳들: `{"count", "spots": [{"at", "page"}]}`. `at`은 `doocom_room_place`로 푼다. 부탁이 끝나자마자 묻는다. 고친 부탁의 것은 `fitted`의 `outdated`에 있다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_room_outdated(room: &DoocomRoom, session: &mut DoocomSession, number: u64) -> *mut c_char {
+    let own = guard(Outdated::default(), || room.0.outdated(number, &mut session.session));
+    give(json!(own).to_string())
 }
 
 /// 터미널에 문을 연다. `folder`는 `doocom_desk_open`에 준 것과 같다. `tell`에는 `{"id", "wants", "name"}`이 온다. `wants`는 `list`(열린 문서의 목록을 `doocom_door_list`로), `read`(`doocom_door_give`), `edit`(`doocom_door_edit`), `put`(해 본 고침을 넣을 차례다. 사람이 쉬는 때에 `doocom_door_put`)이고, 들어주지 않으려면 `doocom_door_refuse`로 답한다. 실패하면 null이다. `doocom_door_free`로 닫는다.

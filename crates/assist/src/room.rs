@@ -7,7 +7,7 @@ use crate::{
     tools::{Answer, Work},
 };
 use doocom_agents::{Agent, Fault, Image, Kind, Launch};
-use doocom_engine::{Address, Clash, Fitted, NotNow, ReviewReport, Session};
+use doocom_engine::{Address, Clash, Fitted, NotNow, Outdated, Reading, ReviewReport, Session};
 use doocom_model::{document::Document, protection::Protection};
 use serde::Serialize;
 use serde_json::Value;
@@ -143,10 +143,11 @@ pub enum Event {
         has_changes: bool,
         has_edited: bool,
     },
-    /// 넣을 결과가 됐다. `take`를 부를 차례다. 이 부탁이 고친 곳들과, 넣기 앞뒤의 쪽수를 함께 준다.
+    /// 넣을 결과가 됐다. `take`를 부를 차례다. 이 부탁이 고친 곳들, AI가 읽은 뒤에 사람이 고친 곳들, 넣기 앞뒤의 쪽수를 함께 준다.
     Fitted {
         number: u64,
         report: Option<ReviewReport>,
+        outdated: Outdated,
         pages: (usize, usize),
     },
     /// 그사이 사람이 같은 곳을 고쳐 넣지 않았다. 부탁은 끝났다.
@@ -215,8 +216,10 @@ struct State {
     /// 답이 말한 주소를 풀 문서들. 부탁의 번호마다 하나이고 오래된 것부터 버린다.
     told: VecDeque<(u64, Document)>,
     since: Vec<&'static str>,
-    /// 마지막 부탁이 끝난 때의 문서
+    /// AI가 마지막으로 안 문서
     seen: Option<Document>,
+    /// 마지막 부탁과, 거기까지 AI가 읽은 문단들. 문서가 그대로면 다음 부탁이 이어받는다.
+    read: Option<(u64, Reading)>,
     used: Option<Instant>,
 }
 
@@ -242,6 +245,8 @@ struct Turn {
     heard: Instant,
     /// AI에게 갔는가. 가기 전이면 멈추라고 할 것이 없다.
     is_sent: bool,
+    /// 문서를 보는 부탁인가
+    sees: bool,
     /// 보낸 때(유닉스 마이크로초). AI가 이보다 먼저 부른 도구는 앞의 부탁의 것이다.
     sent: u64,
     phase: Phase,
@@ -294,7 +299,7 @@ impl Room {
         if state.turn.is_some() {
             return Err(NotAsked::Busy);
         }
-        let errand = session.errand(ask.sight.inside()).map_err(NotAsked::Place)?;
+        let mut errand = session.errand(ask.sight.inside()).map_err(NotAsked::Place)?;
         state.number += 1;
         let number = state.number;
         let distribution = "배포용 문서라 고칠 수 없다. 읽고 답하는 것만 된다";
@@ -314,7 +319,12 @@ impl Room {
             _ => None,
         });
         let images: Vec<Image> = images.collect();
-        let mut since = std::mem::take(&mut state.since);
+        // 문서를 뗀 부탁에는 문서의 일을 적지 않는다. 다음에 말한다.
+        let sees = ask.sight != Sight::Nothing;
+        let mut since = if sees { std::mem::take(&mut state.since) } else { vec![] };
+        if let Some((_, own)) = &state.read {
+            errand.recall(own.clone());
+        }
         if state.seen.as_ref().is_some_and(|own| !session.is_at(own)) {
             since.push("사람이 문서를 고쳤다. 앞에서 읽은 글과 주소는 낡았으니 다시 읽는다");
         }
@@ -322,7 +332,7 @@ impl Room {
         let work = Arc::new(Mutex::new(Work {
             errand,
             refusal,
-            sees: ask.sight != Sight::Nothing,
+            sees,
             attachments: ask.attachments,
             mark: own.mark.clone(),
         }));
@@ -330,6 +340,7 @@ impl Room {
             number,
             mode: ask.mode,
             is_sent: false,
+            sees,
             sent: 0,
             sent_as: None,
             start: session.document().clone(),
@@ -360,10 +371,10 @@ impl Room {
                 since,
                 mark: &room.mark,
             };
-            let fresh = compose(&moment, errand.session(), &history, &ask.text);
+            let fresh = compose(&moment, errand, &history, &ask.text);
             let following = match history.is_empty() {
                 true => fresh.clone(),
-                false => compose(&moment, errand.session(), &[], &ask.text),
+                false => compose(&moment, errand, &[], &ask.text),
             };
             drop(held);
             room.send(Prepared {
@@ -384,7 +395,8 @@ impl Room {
         let Some(turn) = state.turn.take() else { return };
         state.next = None;
         state.used = Some(Instant::now());
-        state.remember(turn.number, turn.start.clone(), turn.start);
+        let known = (turn.is_sent && turn.sees).then(|| turn.start.clone());
+        state.remember(turn.number, turn.start, known);
         state.since = vec![
             "앞의 부탁은 사람이 멈췄다. 그 일은 더 하지 않는다. 문서에는 아무것도 들어가지 않았으니 그때 고친 뒤의 주소도 버린다",
         ];
@@ -430,9 +442,14 @@ impl Room {
             };
             let event = match fitted {
                 Ok((own, report)) => {
-                    let pages = own.pages();
+                    let (pages, outdated) = (own.pages(), own.outdated().clone());
                     turn.phase = Phase::Fitted(Box::new(own));
-                    Event::Fitted { number, report, pages }
+                    Event::Fitted {
+                        number,
+                        report,
+                        outdated,
+                        pages,
+                    }
                 }
                 Err(clash) => {
                     let at = match &clash {
@@ -467,7 +484,7 @@ impl Room {
         session.take(*own, NAME)?;
         // 답의 주소는 AI가 고친 사본의 것이다. 그사이 사람이 앞에 문단을 끼웠으면 지금 문서의 것과 다르다.
         let mut held = turn.work.lock().unwrap_or_else(PoisonError::into_inner);
-        let told = held.errand.session().document().clone();
+        let (told, known) = (held.errand.session().document().clone(), held.errand.known());
         drop(held);
         // 앞의 고치기가 거절됐는데 한 "고쳤습니다"는 남기지 않는다. 화면에도 마지막 말만 있다.
         let words = state.turn.as_ref().map(Turn::last_words).unwrap_or_default();
@@ -478,7 +495,9 @@ impl Room {
         }
         .to_owned();
         state.finish(&words);
-        state.remember(number, told, session.document().clone());
+        // 그사이 사람이 다른 곳을 고쳤으면 AI가 아는 것은 지금 문서가 아니라 제 사본이다. 다음 부탁에서 다시 읽으라고 말한다.
+        state.remember(number, told.clone(), Some(told));
+        state.read = Some((number, known));
         Ok(())
     }
 
@@ -493,6 +512,17 @@ impl Room {
         let now = session.place_since(&then, at)?;
         let page = session.page_at(&now);
         Some((now, page))
+    }
+
+    /// 고친 것 없이 끝난 부탁에서 AI가 읽은 뒤에, 사람이 `session`에서 글을 고친 곳들. 끝나자마자 묻는다. 고친 부탁의 것은 `Event::Fitted`에 있다.
+    pub fn outdated(&self, number: u64, session: &mut Session) -> Outdated {
+        let state = self.0.state();
+        let reading = state.read.as_ref().filter(|(own, _)| *own == number);
+        let Some(reading) = reading.map(|(_, own)| own.clone()) else {
+            return Outdated::default();
+        };
+        drop(state);
+        reading.outdated(session)
     }
 
     pub fn is_working(&self) -> bool {
@@ -560,19 +590,21 @@ impl State {
         self.agent.take()
     }
 
-    /// 마친 부탁의 답은 `told`를 보고 한 말이고, 그때 사람의 문서는 `seen`이었다.
-    fn remember(&mut self, number: u64, told: Document, seen: Document) {
+    /// 마친 부탁의 답은 `told`를 보고 한 말이고, AI가 아는 문서는 `seen`이 됐다. AI에게 가지 못했거나 문서를 뗀 부탁이면 없고, 앞의 것이 남는다.
+    fn remember(&mut self, number: u64, told: Document, seen: Option<Document>) {
         self.told.push_back((number, told));
         if self.told.len() > TOLD {
             self.told.pop_front();
         }
-        self.seen = Some(seen);
+        if seen.is_some() {
+            self.seen = seen;
+        }
     }
 
     /// 넣지 못하고 끝나는 부탁. 다시 할 때 그때 고른 문단이 지금 어디인지 물을 수 있다.
     fn remember_start(&mut self) {
         if let Some((number, start)) = self.turn.as_ref().map(|own| (own.number, own.start.clone())) {
-            self.remember(number, start.clone(), start);
+            self.remember(number, start.clone(), Some(start));
         }
     }
 
@@ -727,7 +759,7 @@ impl RoomInside {
                 drop(state);
                 let held = work.lock().unwrap_or_else(PoisonError::into_inner);
                 let has_changes = held.errand.has_changes();
-                let start = held.errand.start().clone();
+                let (start, reading) = (held.errand.start().clone(), held.errand.reading().clone());
                 drop(held);
                 let mut state = self.state();
                 // 그사이 멈췄으면 이미 끝났다고 말했다.
@@ -736,6 +768,7 @@ impl RoomInside {
                 }
                 let own = state.turn.as_ref();
                 let has_edited = own.is_some_and(|own| own.edited.is_some());
+                let sees = own.is_some_and(|own| own.sees);
                 if !has_changes {
                     // 고치려다 못 했거나 부르지도 않고 한 말("고쳤습니다")이 다음 AI에게 사실로 가지 않게 한다.
                     let could = has_edited || own.is_some_and(|own| own.mode != Mode::Ask);
@@ -745,10 +778,11 @@ impl RoomInside {
                         false => words.to_owned(),
                     };
                     state.finish(words.trim());
-                    state.remember(number, start.clone(), start);
+                    state.remember(number, start.clone(), sees.then_some(start));
                     if has_edited {
                         state.since = vec!["앞의 부탁에서 문서는 바뀌지 않았다"];
                     }
+                    state.read = Some((number, reading));
                 }
                 drop(state);
                 return (self.tell)(Event::Finished {

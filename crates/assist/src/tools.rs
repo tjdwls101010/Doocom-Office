@@ -4,8 +4,8 @@
 
 use crate::attachment::{Attachment, Content};
 use doocom_engine::{
-    Address, CommandInfo, Errand, ErrandError, Operation, Part, ReviewReport, Scope, ScriptError, SpotKind, View,
-    areas, commands, wrong_json,
+    Address, CommandError, CommandInfo, Errand, ErrandError, Operation, Part, ReviewReport, Scope, ScriptError,
+    Session, SpotKind, View, areas, commands, wrong_json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -248,7 +248,7 @@ impl Work {
             cursor: own.next,
             limit: None,
         };
-        let told = view_of(self.errand.session(), part, &view)?;
+        let told = view_of(&mut self.errand, part, &view)?;
         Ok(self.wrapped("문서", &told).into())
     }
 
@@ -258,10 +258,9 @@ impl Work {
             return Err(Answer::error("그림으로 볼 쪽을 pages에 한 번에 셋까지 적는다"));
         }
         use base64::{Engine as _, engine::general_purpose::STANDARD};
-        let session = self.errand.session();
         let drawn = pages
             .iter()
-            .map(|page| session.page_picture(*page, DPI).map(|own| STANDARD.encode(own)));
+            .map(|page| self.errand.look(*page, DPI).map(|own| STANDARD.encode(own)));
         let pictures = drawn
             .collect::<Result<_, _>>()
             .map_err(|error| Answer::error(error.to_string()))?;
@@ -336,7 +335,7 @@ impl Work {
             limit: Some(SHOWN),
             ..View::default()
         };
-        let told = view_of(self.errand.session(), Part::Lines, &view)?;
+        let told = view_of(&mut self.errand, Part::Lines, &view)?;
         Ok(format!(
             "바뀐 문단들의 지금 글과 주소:\n{}",
             self.wrapped("문서", &told)
@@ -407,10 +406,10 @@ fn operations(with: Value) -> Result<Vec<Operation>, Answer> {
 fn told_error(error: &ErrandError) -> String {
     let hint = match error {
         ErrandError::Script(ScriptError::Command { command, source, .. }) => match source {
-            doocom_engine::CommandError::BadParams(_) => {
+            CommandError::BadParams(_) => {
                 format!(" 인자는 commands의 names에 `{command}`를 주면 보인다.")
             }
-            doocom_engine::CommandError::BadAddress { .. } => " 주소는 마지막으로 read나 edit이 준 것을 쓴다.".into(),
+            CommandError::BadAddress { .. } => " 주소는 마지막으로 read나 edit이 준 것을 쓴다.".into(),
             _ => String::new(),
         },
         _ => String::new(),
@@ -494,13 +493,27 @@ fn first(own: impl IntoIterator<Item = String>, most: usize) -> Vec<String> {
     own
 }
 
+/// 부탁의 문서와 붙인 문서를 같은 꼴로 읽는다. 부탁의 문서는 무엇을 읽었는지도 적힌다.
+pub(crate) trait Readable {
+    fn read(&mut self, part: Part, view: &View) -> Result<Value, CommandError>;
+}
+
+impl Readable for Errand {
+    fn read(&mut self, part: Part, view: &View) -> Result<Value, CommandError> {
+        Errand::read(self, part, view)
+    }
+}
+
+impl Readable for Session {
+    fn read(&mut self, part: Part, view: &View) -> Result<Value, CommandError> {
+        self.inspect(part, view, Path::new(""))
+    }
+}
+
 /// 엔진이 준 것을 글로. 줄로 된 것은 줄로, 나머지는 짧은 JSON으로 적는다.
-pub(crate) fn view_of(session: &mut doocom_engine::Session, part: Part, view: &View) -> Result<String, Answer> {
-    view.fits(part)
-        .map_err(|error| Answer::error(plain(&error.to_string())))?;
-    let own = session
-        .inspect(part, view, Path::new(""))
-        .map_err(|error| Answer::error(plain(&error.to_string())))?;
+pub(crate) fn view_of(own: &mut impl Readable, part: Part, view: &View) -> Result<String, Answer> {
+    let own = own.read(part, view);
+    let own = own.map_err(|error| Answer::error(plain(&error.to_string())))?;
     let Value::Object(mut own) = own else {
         return Ok(own.to_string());
     };

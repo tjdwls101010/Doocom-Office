@@ -4,14 +4,18 @@
 //!
 //! 사람이 그사이 고친 문단을 건드리게 되면 아무것도 넣지 않는다. 명령의 주소가 아니라 결과로 가린다. 스타일을 고치거나 문서 전체에서 바꾸는 명령에는 주소가 없고, 범위를 받는 명령은 사람이 끼운 문단까지 바꾼다.
 
+#[cfg(target_os = "macos")]
+use crate::ExportError;
 use crate::{
     address::{Address, ObjectAddress},
     follow::{Hands, Scope, Trail, Walk, Walked, follow_object},
     inspect::Overflow,
+    inspect::{Part, View},
     names::addresses_in,
     picked::Picked,
     queries::{page_of, page_starts},
-    registry::{Outcome, find},
+    reading::{self, Outdated, Reading},
+    registry::{CommandError, Outcome, find},
     review::{Review, ReviewReport, Reviewed},
     script::{Operation, ScriptError},
     session::Session,
@@ -26,6 +30,7 @@ use doocom_model::{
 use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashSet},
+    path::Path,
     sync::Arc,
 };
 use thiserror::Error;
@@ -39,6 +44,7 @@ pub struct Errand {
     batches: Vec<Batch>,
     /// 고칠 수 있는 곳. 없으면 문서 전체다.
     scope: Option<Scope>,
+    reading: Reading,
 }
 
 /// 한 번에 실행한 명령들
@@ -97,6 +103,7 @@ pub struct Fitted {
     is_confirmed: bool,
     /// 넣은 뒤에 화면이 물을 것을 미리 센 것. 온 문서를 바꾼 결과를 주 스레드에서 세면 화면이 0.1초 넘게 멈춘다.
     counted: Reviewed,
+    outdated: Outdated,
 }
 
 impl Fitted {
@@ -122,6 +129,11 @@ impl Fitted {
         (self.pages_before, self.pages.iter().len())
     }
 
+    /// AI가 읽기만 한 문단 가운데 그사이 사람이 고친 곳들. 이 결과를 넣은 뒤의 쪽이다.
+    pub fn outdated(&self) -> &Outdated {
+        &self.outdated
+    }
+
     /// 넣으면 문서가 이렇게 된다.
     pub fn document(&self) -> &Document {
         &self.document
@@ -138,7 +150,7 @@ pub enum NotNow {
 }
 
 impl Session {
-    /// 지금 문서가 이것인가. 문단을 나누어 갖는지만 보므로 긴 문서도 바로 안다.
+    /// 지금 문서가 이것인가. 나누어 가진 문단은 견주지 않으므로 긴 문서도 바로 안다.
     pub fn is_at(&self, document: &Document) -> bool {
         is_same(self.document(), document)
     }
@@ -149,7 +161,7 @@ impl Session {
         if self.is_at(then) {
             return Some(Address::of(then, &path));
         }
-        let trail = Trail::between(then, self.document());
+        let trail = Trail::loosely(then, self.document());
         Some(Address::of(self.document(), trail.path(&path)?))
     }
 
@@ -162,6 +174,7 @@ impl Session {
             scope: paths
                 .transpose()?
                 .map(|own| Scope::new(&start, own.into_iter().collect())),
+            reading: Reading::new(start.clone()),
             start,
             work,
             batches: vec![],
@@ -234,9 +247,63 @@ impl Session {
 }
 
 impl Errand {
-    /// 사본. 읽는 일은 모두 여기에 묻는다.
+    /// 사본. AI에게 보일 글은 여기서 읽지 않고 `read`로 읽는다.
     pub fn session(&mut self) -> &mut Session {
         &mut self.work
+    }
+
+    /// 문서의 한 부분을 AI에게 보인다. `Session::inspect`와 같은 것을 주고, 거기 글이 든 문단을 읽은 것으로 적는다.
+    pub fn read(&mut self, part: Part, view: &View) -> Result<Value, CommandError> {
+        let (told, read) = self.work.inspect_read(part, view, Path::new(""))?;
+        self.note(read);
+        Ok(told)
+    }
+
+    /// 쪽의 그림을 AI에게 보인다. 거기 보이는 문단을 읽은 것으로 적는다.
+    #[cfg(target_os = "macos")]
+    pub fn look(&mut self, page: usize, dpi: f64) -> Result<Vec<u8>, ExportError> {
+        let own = self.work.page_picture(page, dpi)?;
+        let read = self.work.paragraphs_on(page);
+        self.note(read);
+        Ok(own)
+    }
+
+    /// 앞의 부탁에서 읽은 것을 이어받는다. 그 뒤로 문서가 바뀌지 않았으면 AI는 다시 읽지 않고 그때의 글로 답한다.
+    pub fn recall(&mut self, known: Reading) {
+        if self.batches.is_empty() && is_same(&self.start, known.start()) {
+            self.reading = known;
+        }
+    }
+
+    /// 이 일을 마친 AI가 아는 것. 사본에서 시작하는 다음 부탁이 이어받는다.
+    pub fn known(&self) -> Reading {
+        let walk = Walk::of(&self.steps());
+        let mut own = Reading::new(self.work.document().clone());
+        own.add(self.reading.paths().filter_map(|own| walk.path(own)).collect(), &[]);
+        // 스스로 쓴 글도 안다. 뒤의 묶음이 밀어낸 만큼 옮긴다.
+        for (at, batch) in self.batches.iter().enumerate() {
+            let later: Vec<Step> = self.batches[at + 1..]
+                .iter()
+                .flat_map(|own| own.steps.clone())
+                .collect();
+            let walk = Walk::of(&later);
+            own.add(batch.changed.iter().filter_map(|own| walk.path(own)).collect(), &[]);
+        }
+        own
+    }
+
+    fn note(&mut self, read: Vec<ParagraphPath>) {
+        let steps = self.steps();
+        self.reading.add(read, &steps);
+    }
+
+    fn steps(&self) -> Vec<Step> {
+        self.batches.iter().flat_map(|own| own.steps.clone()).collect()
+    }
+
+    /// 지금까지 AI에게 보인 문단들. 고친 것이 없는 답은 `fit`을 지나지 않으므로 이것으로 묻는다.
+    pub fn reading(&self) -> &Reading {
+        &self.reading
     }
 
     /// 보낸 순간의 문서
@@ -280,9 +347,9 @@ impl Errand {
         now
     }
 
-    /// 고쳤다가 스스로 되돌린 것은 바뀐 것이 아니다. 문단이 새것이어도 값이 같으면 같은 문서다.
+    /// 고쳤다가 스스로 되돌린 것은 바뀐 것이 아니다.
     pub fn has_changes(&self) -> bool {
-        !self.work.is_at(&self.start) && *self.work.document() != self.start
+        !self.work.is_at(&self.start)
     }
 
     /// 명령들을 한 묶음으로 실행한다. 주소는 지금 사본의 것이다. 실패하면 사본은 그대로다.
@@ -320,11 +387,12 @@ impl Errand {
         let pages_before = now.pages().iter().len();
         if is_same(&from, &self.start) {
             let pages = self.work.pages().clone();
-            let steps: Vec<Step> = self.batches.iter().flat_map(|own| own.steps.clone()).collect();
+            let steps = self.steps();
             let review = next_review(&now, &from, self.work.document(), &steps);
             return Ok(Fitted {
                 counted: count_ahead(&now, &review, self.work.document(), &pages),
                 review,
+                outdated: Outdated::default(),
                 older: now.review.clone(),
                 steps,
                 from,
@@ -338,6 +406,7 @@ impl Errand {
         let older = (now.review.clone(), now.confirmed.clone());
         let mut own = now;
         let mut trail = Trail::between(&self.start, &from);
+        let changed = self.reading.changed(self.work.document(), &self.steps(), &from);
         let mut hands = Hands::between(&self.start, &from, &trail);
         let scope = self.scope.as_ref().map(|own| {
             let chosen = own.inside().iter().filter_map(|own| trail.path(own).cloned()).collect();
@@ -410,6 +479,7 @@ impl Errand {
         Ok(Fitted {
             counted: count_ahead(&own, &review, own.document(), &pages),
             review,
+            outdated: reading::told(reading::moved(changed, &all), &pages),
             older: own.review.clone(),
             steps: all,
             document: own.document().clone(),
@@ -497,14 +567,17 @@ fn shape_of(document: &Document, at: &Position) -> Option<Vec<(u16, u16)>> {
     Some(cells.map(|own| (own.row, own.column)).collect())
 }
 
-/// 같은 문서인가. 문단을 나누어 갖는지만 보므로 긴 문서도 바로 안다.
+/// 같은 문서인가. 나누어 가진 문단은 견주지 않으므로 긴 문서도 바로 안다. 쳤다가 지운 것처럼 문단이 새것이어도 값이 같으면 같다.
 fn is_same(one: &Document, other: &Document) -> bool {
     let sections = one.sections.iter().zip(&other.sections);
     let same_text = one.sections.len() == other.sections.len()
         && sections.into_iter().all(|(a, b)| {
             Arc::ptr_eq(a, b)
                 || a.paragraphs.len() == b.paragraphs.len()
-                    && a.paragraphs.iter().zip(&b.paragraphs).all(|(a, b)| Arc::ptr_eq(a, b))
+                    && a.paragraphs
+                        .iter()
+                        .zip(&b.paragraphs)
+                        .all(|(a, b)| Arc::ptr_eq(a, b) || a == b)
                     && (&a.page, &a.outline, &a.setup) == (&b.page, &b.outline, &b.setup)
         });
     same_text

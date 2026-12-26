@@ -25,6 +25,7 @@ fn Room::fit
 fn Room::forget
 fn Room::is_working
 fn Room::new
+fn Room::outdated
 fn Room::place
 fn Room::recall
 fn Room::stop
