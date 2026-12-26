@@ -18,7 +18,7 @@ final class AssistPane: NSView {
     init(preferences: Preferences, center: AssistCenter = .shared) {
         (self.preferences, self.center) = (preferences, center)
         super.init(frame: .zero)
-        let intro = Label("열어 둔 문서를 보고 고치는 AI를 문서 옆에 둡니다. 부탁할 때만 문서의 글을 보냅니다.", Typeface.body, Palette.secondaryText, wraps: true)
+        let intro = Label("열어 둔 문서를 보고 고치는 AI를 문서 옆에 둡니다. 요청할 때만 문서의 글을 보냅니다.", Typeface.body, Palette.secondaryText, wraps: true)
         for own in [
             Label("AI", Typeface.strong), Label("이 Mac에 설치된 AI를 그대로 씁니다. 로그인도 그 AI의 것이고, 앱은 비밀번호나 로그인 정보를 읽지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true), rows, row([again, spacer()]),
             Label("모드", Typeface.strong), mode, Label("‘자동’은 창마다 그때그때 선택합니다.", Typeface.label, Palette.secondaryText),
@@ -106,7 +106,7 @@ final class AssistPane: NSView {
         case let own? where own.status == .signedOut && own.program != nil: tools = [PushButton("로그인…") { [weak self] in self.map { $0.center.logIn(own.login, programs: $0.preferences.assistPrograms) } }]
         default: tools = [PushButton("설치 방법") { company?.install.map { _ = NSWorkspace.shared.open($0) } }]
         }
-        let head = row([AgentMarkView(kind, side: 18), Label(company?.name ?? kind, NSFont.systemFont(ofSize: 13, weight: .medium)), dot, Label(status, Typeface.body, Palette.secondaryText), spacer()] + tools)
+        let head = row([AgentMarkView(kind, side: 18), Label(company?.name ?? kind, NSFont.systemFont(ofSize: 13, weight: .medium)), dot, Label([company?.program, status].compactMap { $0 }.joined(separator: " · "), Typeface.body, Palette.secondaryText), spacer()] + tools)
         let place = agent?.program.map { ($0 as NSString).abbreviatingWithTildeInPath }
         let program = Label(place ?? "찾지 못했습니다", Typeface.label, Palette.secondaryText)
         (program.lineBreakMode, program.toolTip) = (.byTruncatingMiddle, agent?.program)
@@ -127,8 +127,8 @@ final class AssistPane: NSView {
 
     /// 기본으로 쓰는 AI의 모델과 추론 강도. 부탁하는 칸에서 고르는 것과 같은 값이다.
     private func choices(_ agent: AssistAgent) -> NSView {
-        let known = (preferences.assistKnown[agent.kind] ?? []).filter { $0.count == 2 }
-        let model = ChoiceField("모델", [.init("", known.isEmpty ? "기본 모델(한 번 부탁하면 선택할 수 있습니다)" : "기본 모델")] + known.map { .init($0[0], $0[1]) }) { [weak self] in self?.preferences.assistModels[agent.kind] = $0.isEmpty ? nil : $0 }
+        let known = preferences.models(of: agent.kind)
+        let model = ChoiceField("모델", [.init("", known.isEmpty ? "기본 모델(한 번 요청하면 선택할 수 있습니다)" : "기본 모델")] + known.map { .init($0[0], $0[1]) }) { [weak self] in self?.preferences.assistModels[agent.kind] = $0.isEmpty ? nil : $0 }
         model.show(preferences.assistModels[agent.kind] ?? "")
         var own: [NSView] = [model]
         if let levels = AssistCenter.efforts[agent.kind] {

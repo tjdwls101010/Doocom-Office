@@ -14,7 +14,7 @@ final class SettingsView: Surface {
     private let shortcuts = NSView()
     private let assist: AssistPane
     private lazy var resetAll = PushButton("모두 처음 값으로") { [weak self] in self?.resetShortcuts() }
-    private lazy var strip = TabStrip(["모습", "일반", "두컴 AI", "단축키"], name: "설정") { [weak self] in self?.show($0) }
+    private lazy var strip = TabStrip(["외관", "일반", "두컴 AI", "단축키"], name: "설정") { [weak self] in self?.show($0) }
 
     init(preferences: Preferences) {
         self.preferences = preferences

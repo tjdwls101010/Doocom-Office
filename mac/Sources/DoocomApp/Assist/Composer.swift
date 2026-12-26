@@ -101,7 +101,7 @@ final class Composer: Plate, NSTextViewDelegate {
         input.minSize = CGSize(width: 0, height: 20)
         input.maxSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         input.delegate = self
-        input.setAccessibilityLabel("부탁할 것")
+        input.setAccessibilityLabel("요청할 내용")
         input.onFocus = { [weak self] in self?.isRaised = $0 }
         input.onFiles = { [weak self] in self?.onFiles($0) }
         (scroll.documentView, scroll.drawsBackground, scroll.hasVerticalScroller, scroll.autohidesScrollers) = (input, false, true, true)
@@ -125,7 +125,7 @@ final class Composer: Plate, NSTextViewDelegate {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("부탁")
+        setAccessibilityLabel("요청")
     }
 
     @available(*, unavailable)

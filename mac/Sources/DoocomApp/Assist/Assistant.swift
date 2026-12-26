@@ -265,7 +265,7 @@ final class Assistant {
         if let inside = own.ask.inside, let number = turns.last?.number {
             let now = inside.compactMap { room?.place($0, toldIn: number, in: host.session)?.at }
             guard now.count == inside.count else {
-                if !turns.isEmpty { turns[turns.count - 1].state = .failed(AssistTrouble("그때 고른 글이 달라졌습니다. 고칠 글을 다시 고른 뒤 부탁해 주세요.", nil)) }
+                if !turns.isEmpty { turns[turns.count - 1].state = .failed(AssistTrouble("그때 고른 글이 달라졌습니다. 고칠 글을 다시 고른 뒤 요청해 주세요.", nil)) }
                 return tell()
             }
             own.ask.inside = now
@@ -371,7 +371,7 @@ final class Assistant {
         case .clashed(let number, let place) where isCurrent(number):
             // 고쳤다는 답을 남겨 두면 문서와 다른 말이 된다.
             turns[at].answer = ""
-            finish(.failed(AssistTrouble("그사이 고치신 곳이라 넣지 않았습니다. 지금 문서로 다시 부탁할 수 있습니다.", place.map { .goTo($0) } ?? .again)))
+            finish(.failed(AssistTrouble("그사이 고치신 곳이라 넣지 않았습니다. 지금 문서로 다시 요청할 수 있습니다.", place.map { .goTo($0) } ?? .again)))
         case .stopped(let number) where isCurrent(number): finish(.stopped)
         case .failed(let number, let reason, let until, let said) where isCurrent(number):
             guard let agent = last?.ask.agent else { return }

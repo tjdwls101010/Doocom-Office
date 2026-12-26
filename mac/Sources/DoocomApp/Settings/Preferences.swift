@@ -105,6 +105,9 @@ final class Preferences {
     /// AI마다 골라 쓸 수 있는 모델의 (이름표, 이름). AI가 알려 준 것이라 한 번 말을 걸어야 안다.
     var assistKnown: [String: [[String]]] { didSet { if assistKnown != oldValue { save(["assistKnown": assistKnown]); tell(Self.changed) } } }
 
+    /// 화면에서 고를 수 있는 모델들. Antigravity는 다른 회사의 모델도 주지만, Gemini라는 이름 아래에서 고르면 어느 것이 답하는지 헷갈린다.
+    func models(of kind: String) -> [[String]] { (assistKnown[kind] ?? []).filter { $0.count == 2 && (kind != "agy" || $0[0].hasPrefix("gemini")) } }
+
     /// 기본값에서 바꾼 단축키. 빈 목록이면 끈 것이다.
     var shortcuts: [CommandID: [String]] {
         didSet {

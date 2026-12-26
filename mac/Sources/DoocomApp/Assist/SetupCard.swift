@@ -30,8 +30,8 @@ final class SetupCard: Plate {
         first = nil
         let ready = AssistCenter.order.compactMap { kind in found?.agents.first { $0.kind == kind } }
         let canUse = ready.contains { $0.program != nil && $0.status != .signedOut }
-        add(Label("어느 AI에게 부탁할까요?", Typeface.heading, Palette.text, wraps: true))
-        add(Label("이 Mac에 설치된 AI를 그대로 씁니다. 부탁할 때만 문서의 글이 그 회사로 갑니다.", Typeface.body, Palette.secondaryText, wraps: true))
+        add(Label("사용할 AI를 선택하세요", Typeface.heading, Palette.text, wraps: true))
+        add(Label("이 Mac에 설치된 AI를 그대로 씁니다. 요청할 때만 문서의 글이 그 회사로 갑니다.", Typeface.body, Palette.secondaryText, wraps: true))
         guard found != nil || !isLooking else {
             let line = WorkingLine()
             line.text = "이 Mac의 AI를 찾는 중"
@@ -55,7 +55,7 @@ final class SetupCard: Plate {
     private func row(_ kind: String, _ agent: AssistAgent?) -> NSView {
         let company = AssistCenter.companies[kind]
         let status = AgentStatus.told(agent)
-        let words = column([Label("\(company?.name ?? kind)", NSFont.systemFont(ofSize: 13, weight: .medium)), Label("\(company?.owner ?? "") · \(status)", Typeface.label, Palette.secondaryText)], spacing: 1)
+        let words = column([Label("\(company?.name ?? kind)", NSFont.systemFont(ofSize: 13, weight: .medium)), Label("\(company?.program ?? "") · \(status)", Typeface.label, Palette.secondaryText)], spacing: 1)
         let button: PillButton
         switch agent {
         case let own? where own.program == nil: button = PillButton("설치 방법", height: 26) { company?.install.map { _ = NSWorkspace.shared.open($0) } }
@@ -97,7 +97,7 @@ final class LockCard: Plate {
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
     func update(_ kind: String) {
-        let text = "암호가 걸린 문서입니다. 부탁하면 문서의 글이 암호 없이 \(AssistCenter.companies[kind]?.owner ?? AssistCenter.name(kind))에 보내집니다. 이 문서에서는 한 번만 묻습니다."
+        let text = "암호가 걸린 문서입니다. 요청하면 문서의 글이 암호 없이 \(AssistCenter.companies[kind]?.owner ?? AssistCenter.name(kind))에 보내집니다. 이 문서에서는 한 번만 묻습니다."
         if told.stringValue != text { told.tell(text) }
     }
 }

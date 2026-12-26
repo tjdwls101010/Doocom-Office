@@ -277,6 +277,9 @@ struct AssistTests {
         let faults = Screen.faults(in: view).filter { !$0.hasPrefix("잘린 글: Label “/") }
         #expect(faults.isEmpty, "\(faults)")
         try Screen.shoot(view, "assist-settings")
+        // Antigravity가 주는 다른 회사의 모델은 Gemini 아래에 보이지 않는다.
+        preferences.assistKnown["agy"] = [["gemini-4-neon-low", "Neon"], ["claude-opus", "Opus"]]
+        #expect(preferences.models(of: "agy").map { $0[0] } == ["gemini-4-neon-low"] && preferences.models(of: "claude").count == 2)
         #expect(view.descendants(ChoiceField.self).filter { !$0.isHiddenOrHasHiddenAncestor }.count == 3)
         preferences.assistIsOn = false
         view.layoutSubtreeIfNeeded()
