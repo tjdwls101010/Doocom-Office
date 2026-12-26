@@ -58,7 +58,7 @@ final class ChangeCard: Plate {
 
 /// 카드의 한 줄
 @MainActor
-final class ChangeRow: NSView {
+final class ChangeRow: NSView, HoldsStops {
     private let spot: ReviewSpot
     private let isOpen: Bool
     var onPress: () -> Void = {}
@@ -126,7 +126,8 @@ final class ChangeRow: NSView {
         }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel(ReviewWords.spoken(spot))
+        // 단추의 안에 든 글은 읽는 기능이 들어가 보지 않는 일이 많다. 앞의 글까지 줄의 말에 넣는다.
+        setAccessibilityLabel(ReviewWords.spoken(spot, isOpen: isOpen))
         setAccessibilityExpanded(isOpen)
         setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "수락") { [weak self] in self?.onAccept(); return true }] + (spot.canRevert ? [NSAccessibilityCustomAction(name: "되돌리기") { [weak self] in self?.onRevert(); return true }] : []))
     }

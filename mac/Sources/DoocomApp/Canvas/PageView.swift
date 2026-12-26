@@ -120,7 +120,8 @@ public final class PageView: NSView, ShowsAccent {
             handles.forget()
             spelling.forget()
             marks.forget()
-            reviewMarks.forget()
+            // 긴 문서에서 고친 곳을 다시 세는 데 0.1초쯤 걸린다. 치는 동안에는 앞서 그린 자리를 두고, 손이 쉴 때 창이 다시 물어 온다.
+            if session.pageCount < 60 { reviewMarks.forget() }
             spokenText = nil
             hovered = nil
         }

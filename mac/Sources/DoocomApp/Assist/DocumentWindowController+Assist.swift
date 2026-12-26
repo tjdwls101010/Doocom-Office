@@ -4,8 +4,9 @@ import DoocomKit
 
 /// 창과 두컴 AI를 잇는다.
 extension DocumentWindowController: AssistHost {
-    /// 이만큼 치지 않았으면 쉬는 것으로 본다.
+    /// 이만큼 치지 않았으면 쉬는 것으로 본다. 글자를 조합하는 중이면 더 기다린다.
     static let rest: TimeInterval = 1
+    static let composingRest: TimeInterval = 2
 
     var documentName: String { (document as? NSDocument)?.fileURL?.lastPathComponent ?? (document as? NSDocument)?.displayName ?? "새 문서" }
     var visiblePages: [Int] { options.allPages ? [workspace.grid.selected + 1] : pageView.visiblePages.map { $0 + 1 } }
@@ -14,7 +15,10 @@ extension DocumentWindowController: AssistHost {
     var isLocked: Bool { session.summary?.protection == "password" }
 
     var isResting: Bool {
-        ProcessInfo.processInfo.systemUptime - lastTyped >= Self.rest && session.composingLength == 0 && !pageView.hasMarkedText() && NSEvent.pressedMouseButtons == 0 && !isCovered && trying == nil && NumberField.typing(in: window) == nil
+        let isComposing = session.composingLength > 0 || pageView.hasMarkedText()
+        let idle = ProcessInfo.processInfo.systemUptime - lastTyped
+        // 앱 전체를 막는 물음(저장하면 잃는 것)이 떠 있을 때 넣으면, 물을 때 없던 것까지 저장된다.
+        return idle >= (isComposing ? Self.composingRest : Self.rest) && NSEvent.pressedMouseButtons == 0 && !isCovered && NSApplication.shared.modalWindow == nil && trying == nil && NumberField.typing(in: window) == nil
     }
 
     func finishTyping() {
@@ -47,6 +51,8 @@ extension DocumentWindowController: AssistHost {
             panel.onSettings = { NSApplication.shared.actions?.act(.assistSettings) }
             panel.focus = { [weak self] in self?.assistFocus ?? (.none, false) }
             workspace.setAssist(panel)
+            // 꺼 두었던 동안에도 확인하지 않은 곳은 남아 있다.
+            own.readReview()
             workspace.status.onAssist = { [weak self] in self?.showAssistant() }
         } else {
             assistant?.close()
@@ -113,16 +119,27 @@ extension DocumentWindowController: AssistHost {
         case .caret: .none
         }
         // 문서 전체를 보므로 문서가 바뀌었을 때만 다시 묻는다.
-        if blanks?.recorded != session.recorded { blanks = (session.recorded, session.hasBlanks) }
+        // 되돌리면 편집의 수는 그대로여도 글이 달라진다.
+        let now = [Int(session.recorded), session.pageCount, state.engine.characters, state.engine.canRedo ? 1 : 0]
+        if blanks?.at != now { blanks = (now, session.hasBlanks) }
         return (focus, blanks?.many ?? false)
     }
 
     /// 고친 곳이 있을 때 문서가 바뀌었다. 긴 문서에서는 세는 데 오래 걸려 손이 쉴 때 한다.
     func readReviewSoon() {
-        guard assistant?.report != nil || assistant?.turns.isEmpty == false else { return }
+        guard assistant != nil else { return }
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(readReview), object: nil)
+        // 쪽 번호는 글을 치는 동안 따라오지 않아도 된다.
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(renewPlaces), object: nil)
+        perform(#selector(renewPlaces), with: nil, afterDelay: 0.6, inModes: [.common])
         if session.pageCount < 60 { readReview() } else { perform(#selector(readReview), with: nil, afterDelay: 0.3, inModes: [.common]) }
     }
 
-    @objc private func readReview() { assistant?.readReview() }
+    @objc private func renewPlaces() { workspace.assist?.renewPlaces() }
+
+    /// 모양을 입혀 보는 동안에는 셀 수 없다. 그때 물으면 고친 곳이 없는 것으로 보인다.
+    @objc private func readReview() {
+        guard trying == nil else { return perform(#selector(readReview), with: nil, afterDelay: 0.3, inModes: [.common]) }
+        assistant?.readReview()
+    }
 }

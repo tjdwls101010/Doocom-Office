@@ -10,7 +10,7 @@ import Testing
 @Suite(.serialized)
 struct AssistTests {
     @MainActor
-    private struct Stage {
+    fileprivate struct Stage {
         let bench: Bench
         let folder: URL
         var window: DocumentWindowController { bench.window }
@@ -35,7 +35,7 @@ struct AssistTests {
     }
 
     /// 가짜 AI를 이 Mac의 AI인 것처럼 두고 두컴 AI를 연 창
-    private func open(_ script: String, _ session: EngineSession? = nil, size: CGSize = CGSize(width: 1300, height: 860), statuses: [AssistAgent.Status] = [.signedIn, .signedOut], isReady: Bool = true) throws -> Stage {
+    fileprivate func open(_ script: String, _ session: EngineSession? = nil, size: CGSize = CGSize(width: 1300, height: 860), statuses: [AssistAgent.Status] = [.signedIn, .signedOut], isReady: Bool = true) throws -> Stage {
         let folder = try temporaryFolder()
         try script.write(to: folder.appending(path: "script"), atomically: true, encoding: .utf8)
         let fake = folder.appending(path: "claude")
@@ -53,7 +53,7 @@ struct AssistTests {
         return Stage(bench: bench, folder: folder)
     }
 
-    private static let edits = #"""
+    fileprivate static let edits = #"""
         call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p5", "text": "지금까지는 Mac에서 한글 문서를 고치려면 다른 컴퓨터를 빌려야 했다. 영문과 5678 같은 숫자도 섞어 둔다."}}, {"do": "text.insert", "with": {"at": "s1/p7/t1/r2c3/p1", "text": "진행"}}, {"do": "char.format", "with": {"from": "s1/p11", "to": "s1/p13", "set": {"bold": true}}}, {"do": "para.delete", "with": {"from": "s1/p9", "to": "s1/p9", "objects": true}}]}
         say **세 곳**을 고쳤습니다. 숫자는 [s1/p5]에서 확인해 주세요.
         """#
@@ -307,6 +307,204 @@ struct AssistTests {
             let faults = Screen.faults(in: stage.panel).filter { !$0.contains("Prose") }
             #expect(faults.isEmpty, "\(name): \(faults)")
             try Screen.shoot(stage.window.workspace, "assist-open-\(name)")
+        }
+    }
+}
+
+/// 결과와 화면의 말이 사실과 같은가, 마우스 없이 쓸 수 있는가
+extension AssistTests {
+    private func text(_ stage: Stage, _ at: String) -> String { stage.bench.session.paragraphs(from: at, limit: 1).first?.text ?? "" }
+    private func turn(_ stage: Stage) -> TurnView? { stage.panel.descendants(TurnView.self).last }
+    private var focus: (Stage) -> NSResponder? { { $0.window.window?.firstResponder } }
+
+    @Test("묻기만 한 답은 오는 대로 보이고, 답 속의 곳은 끝나기 전에도 쪽 번호로 보인다")
+    func streams() throws {
+        let stage = try open("say 답은 [s1/p5]에 있습니다\ntouch said\nwait go")
+        stage.assistant.mode = .ask
+        stage.send("어디 있어?")
+        stage.wait("답이 오지 않는다") { stage.has("said") && turn(stage)?.descendant(Prose.self)?.string == "답은 1쪽에 있습니다" }
+        #expect(stage.assistant.isWorking)
+        // 도중에 모드를 바꿔도 보이던 답은 그대로다.
+        stage.assistant.mode = .review
+        #expect(turn(stage)?.descendant(Prose.self)?.isHidden == false)
+        stage.touch("go")
+        stage.finish()
+        #expect(turn(stage)?.descendant(Prose.self)?.string == "답은 1쪽에 있습니다")
+        // Tab으로 답에 들어가 Return을 누르면 그곳으로 간다.
+        let prose = try #require(turn(stage)?.descendant(Prose.self))
+        var gone: String?
+        prose.onPlace = { gone = $0 }
+        stage.window.window?.makeFirstResponder(prose)
+        prose.keyDown(with: try key("\t", 0x30))
+        #expect(prose.selectedRange() == NSRange(location: 3, length: 2), "\(prose.selectedRange())")
+        prose.keyDown(with: try key("\r", 0x24))
+        #expect(gone == "s1/p5")
+    }
+
+    private func key(_ text: String, _ code: UInt16) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+    }
+
+    @Test("고치는 부탁은 도중에 질문으로 바꿔도, 넣기 전에 고쳤다고 말하지 않는다")
+    func keepsMode() throws {
+        let stage = try open("say 고쳤습니다.\ntouch said\nwait go\n" + #"call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p8", "text": "효과"}}]}"#)
+        stage.send("고쳐")
+        stage.wait("답이 오지 않는다") { stage.has("said") }
+        stage.assistant.mode = .ask
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        #expect(turn(stage)?.descendant(Prose.self)?.isHidden == true)
+        stage.touch("go")
+        stage.finish()
+        #expect(turn(stage)?.descendant(Prose.self)?.isHidden == false && text(stage, "s1/p8") == "효과")
+    }
+
+    @Test("한글을 조합하다 손을 떼면 확정하고 넣는다")
+    func composes() throws {
+        let stage = try open(#"call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p8", "text": "효과"}}]}"# + "\ntouch edited\nwait typed\nsay 네")
+        stage.send("고쳐")
+        stage.wait("고치지 않는다") { stage.has("edited") }
+        try stage.bench.session.select(from: "s1/p5@0", to: "s1/p5@0")
+        stage.window.window?.makeFirstResponder(stage.bench.page)
+        stage.bench.page.setMarkedText("하", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        stage.window.lastTyped = ProcessInfo.processInfo.systemUptime
+        stage.touch("typed")
+        stage.finish()
+        #expect(text(stage, "s1/p5").hasPrefix("하지금까지는") && text(stage, "s1/p8") == "효과")
+    }
+
+    @Test("둘째 부탁은 제가 한 일만 말하고, 확인할 곳은 앞의 것까지 카드 하나에 있다. 대화를 새로 시작해도 다룰 수 있다")
+    func tellsOnlyItsOwn() throws {
+        let stage = try open(Self.edits + "\n---\n" + #"call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p1", "text": "2026년 추진 계획"}}]}"# + "\nsay 제목을 고쳤습니다.")
+        stage.send("하나")
+        stage.finish()
+        stage.send("둘")
+        stage.finish()
+        #expect(stage.assistant.turns.last?.changed == 1 && stage.assistant.turns.last?.facts?.contains("숫자") == true && stage.assistant.turns.last?.facts?.contains("5678") == false, "\(stage.assistant.turns)")
+        #expect(stage.assistant.report?.spots.count == 5)
+        stage.assistant.startOver()
+        stage.bench.settle()
+        let card = try #require(stage.panel.descendants(ChangeCard.self).first { !$0.isHiddenOrHasHiddenAncestor })
+        #expect(card.descendants(ChangeRow.self).count == 5 && !stage.assistant.hasTalk && !stage.panel.composer.isHidden)
+        // 되돌렸다가 다시 실행해도 돌아온다.
+        stage.window.perform("edit.undo")
+        stage.bench.settle()
+        #expect(stage.assistant.report?.spots.count == 4)
+        stage.window.perform("edit.redo")
+        stage.bench.settle()
+        #expect(stage.assistant.report?.spots.count == 5)
+        stage.assistant.accept(nil)
+        #expect(stage.assistant.turns.isEmpty)
+    }
+
+    @Test("다시 하기는 그때 고른 글만 고친다. 그 글이 없어졌으면 넓히지 않고 다시 고르게 한다")
+    func retries() throws {
+        let stage = try open("die Error: overloaded\n---\ndie Error: overloaded\n---\nsay 네")
+        try stage.bench.session.select(from: "s1/p5@0", to: "s1/p5@3")
+        stage.bench.page.refresh()
+        stage.bench.settle()
+        stage.send("다듬어")
+        stage.finish()
+        // 그사이 앞에 문단이 끼고 다른 글을 골랐다.
+        try stage.bench.session.run([EngineOperation("text.insert", ["at": "s1/p1@0", "text": "새 줄\n"])])
+        try stage.bench.session.select(from: "s1/p2@0", to: "s1/p2@2")
+        stage.bench.page.refresh(contentChanged: true)
+        stage.assistant.again()
+        stage.finish()
+        let asks = stage.read("asks").split(separator: "\n")
+        #expect(asks.count == 2 && asks.last?.contains("s1/p6") == true && asks.last?.contains("이 문단들만 고칠 수 있다") == true, "\(asks.last ?? "")")
+        try stage.bench.session.run([EngineOperation("para.delete", ["from": "s1/p6", "to": "s1/p6"])])
+        stage.bench.page.refresh(contentChanged: true)
+        stage.assistant.again()
+        #expect(!stage.assistant.isWorking && stage.read("asks").split(separator: "\n").count == 2)
+        guard case .failed(let own)? = stage.assistant.turns.last?.state else { return #expect(Bool(false)) }
+        #expect(own.told.contains("다시 고른 뒤"))
+    }
+
+    @Test("암호 문서는 문서를 떼어도, 앞의 말이 다른 회사로 가기 전에 다시 묻는다")
+    func locksHistory() throws {
+        let stage = try open("say 네\n---\nsay 네", statuses: [.signedIn, .signedIn])
+        try stage.bench.session.setPassword(["k", "7", "x"].joined())
+        stage.send("하나")
+        stage.assistant.answerLock(true)
+        stage.finish()
+        stage.window.preferences.assistAgent = "codex"
+        stage.assistant.dropSight()
+        #expect(stage.assistant.sight == .nothing)
+        stage.send("둘")
+        #expect(stage.assistant.asking == "둘" && !stage.assistant.isWorking)
+    }
+
+    @Test("적던 글의 되돌리기는 칸의 것이고, 적은 것이 없으면 문서의 것이다")
+    func undoes() throws {
+        let stage = try open(Self.edits)
+        let input = stage.panel.composer.input
+        #expect(focus(stage) === input)
+        let recorded = stage.bench.session.recorded
+        input.insertText("부탁", replacementRange: NSRange(location: NSNotFound, length: 0))
+        stage.window.perform("edit.undo")
+        #expect(input.string.isEmpty && stage.bench.session.recorded == recorded && stage.bench.session.state?.canRedo == false, "문서는 그대로다")
+        stage.send("고쳐")
+        stage.finish()
+        stage.bench.settle()
+        // 부탁한 뒤 초점은 칸에 남아 있다. 바로 ⌘Z를 누르면 고친 것이 돌아간다.
+        #expect(focus(stage) === input)
+        stage.window.perform("edit.undo")
+        #expect(stage.assistant.report == nil && text(stage, "s1/p5").contains("English"))
+    }
+
+    @Test("누른 단추가 사라져도 초점은 적는 칸에 있고, 카드의 단추에 Tab으로 닿는다")
+    func holdsFocus() throws {
+        let stage = try open(Self.edits + "\n---\nsay 네")
+        let input = stage.panel.composer.input
+        let row = try #require(stage.panel.descendants(IdeaRow.self).first)
+        stage.window.window?.makeFirstResponder(row)
+        _ = row.accessibilityPerformPress()
+        #expect(focus(stage) === input, "할 일을 누르면 그 줄이 사라진다")
+        stage.finish()
+        let close = try #require(stage.panel.composer.descendants(CloseMark.self).first)
+        stage.window.window?.makeFirstResponder(close)
+        close.press()
+        #expect(focus(stage) === input)
+        stage.panel.open(stage.assistant.report?.spots.first)
+        stage.bench.settle()
+        let card = try #require(stage.panel.descendants(ChangeCard.self).first { !$0.isHiddenOrHasHiddenAncestor })
+        let opened = try #require(card.descendants(ChangeRow.self).first)
+        stage.window.window?.makeFirstResponder(opened)
+        #expect((opened.nextKeyView as? PillButton)?.title == "수락" && (opened.nextKeyView?.nextKeyView as? PillButton)?.title == "되돌리기")
+        #expect(opened.accessibilityLabel()?.contains("앞의 글: ") == true && opened.accessibilityLabel()?.contains("1234") == true, "\(opened.accessibilityLabel() ?? "")")
+        let all = try #require(stage.panel.descendants(PillButton.self).first { $0.title == "모두 수락" && !$0.isHiddenOrHasHiddenAncestor })
+        stage.window.window?.makeFirstResponder(all)
+        all.press()
+        #expect(focus(stage) === input)
+    }
+
+    @Test("AI를 찾는 동안 열었으면, 찾은 뒤에 초점이 적는 칸으로 온다")
+    func waitsToFocus() throws {
+        let stage = try open("say 네", statuses: [])
+        #expect(stage.panel.composer.isHidden)
+        stage.window.window?.makeFirstResponder(stage.panel.descendants(ToolButton.self).first { $0.title == "더 보기" })
+        stage.panel.takeFocus()
+        AssistCenter.shared.pretend(AssistAgents(path: "/usr/bin", agents: [AssistAgent(kind: "claude", program: "/usr/bin/true", status: .signedIn, plan: nil, login: "")]))
+        #expect(!stage.panel.composer.isHidden && focus(stage) === stage.panel.composer.input)
+    }
+
+    @Test("고친 곳이 많으면 답의 첫머리를 보이고, 고른 줄은 보이게 굴린다")
+    func scrolls() throws {
+        let rows = (1...40).map { "{\"do\": \"text.insert\", \"with\": {\"at\": \"s1/p\($0)@0\", \"text\": \"\($0) \"}}" }.joined(separator: ", ")
+        let session = try EngineSession(newDocument: "hwpx")
+        try session.run([EngineOperation("text.insert", ["at": "s1/p1", "text": .string((1...40).map { "\($0)번 문단" }.joined(separator: "\n"))])])
+        let stage = try open("call edit {\"ops\": [\(rows)]}\nsay 마흔 곳을 고쳤습니다.", session, size: CGSize(width: 1200, height: 640))
+        stage.send("번호를 붙여 줘")
+        stage.finish()
+        stage.bench.settle()
+        let prose = try #require(turn(stage)?.descendant(Prose.self))
+        #expect(!prose.visibleRect.isEmpty, "AI의 말이 위로 사라졌다")
+        let spots = try #require(stage.assistant.report?.spots)
+        for index in [0, 20, 39] {
+            stage.panel.open(spots[index])
+            stage.bench.settle()
+            let row = try #require(turn(stage)?.card.row(spots[index].id))
+            #expect(row.visibleRect.height >= row.bounds.height - 1, "\(index + 1)번 줄이 보이지 않는다: \(row.visibleRect) / \(row.bounds)")
         }
     }
 }

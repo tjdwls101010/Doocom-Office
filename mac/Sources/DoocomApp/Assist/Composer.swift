@@ -29,6 +29,28 @@ final class Composer: Plate, NSTextViewDelegate {
         var onFocus: (Bool) -> Void = { _ in }
         var onFiles: ([URL]) -> Void = { _ in }
 
+        /// 문서의 되돌리기와 섞이면 부탁을 적기만 해도 문서가 고친 것이 되고, ⌘Z가 문서를 되돌린다.
+        private let history = UndoManager()
+        override var undoManager: UndoManager? { history }
+        /// 적던 글이 없으면 ⌘Z는 문서의 것이다. 방금 고친 것을 되돌리려고 누르는 일이 많다.
+        func takes(_ command: CommandID) -> Bool { command == "edit.undo" && history.canUndo || command == "edit.redo" && history.canRedo }
+        func forgetHistory() { history.removeAllActions() }
+
+        @objc func undo(_ sender: Any?) {
+            breakUndoCoalescing()
+            history.undo()
+        }
+
+        @objc func redo(_ sender: Any?) { history.redo() }
+
+        override func responds(to selector: Selector!) -> Bool {
+            switch selector {
+            case #selector(undo(_:)): history.canUndo
+            case #selector(redo(_:)): history.canRedo
+            default: super.responds(to: selector)
+            }
+        }
+
         override func becomeFirstResponder() -> Bool {
             let took = super.becomeFirstResponder()
             if took { onFocus(true) }
@@ -108,7 +130,7 @@ final class Composer: Plate, NSTextViewDelegate {
 
     var text: String {
         get { input.string }
-        set { input.string = newValue; changed() }
+        set { input.string = newValue; input.forgetHistory(); changed() }
     }
 
     struct Shown: Equatable {
@@ -178,7 +200,7 @@ final class Composer: Plate, NSTextViewDelegate {
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         case #selector(insertNewline(_:)):
-            guard !textView.hasMarkedText() else { return false }
+            guard !textView.hasMarkedText() else { textView.unmarkText(); return true }
             if NSApplication.shared.currentEvent?.modifierFlags.contains(.shift) == true { textView.insertNewlineIgnoringFieldEditor(nil) } else { send() }
         case #selector(cancelOperation(_:)): onEscape()
         case #selector(moveUp(_:)) where text.isEmpty: return onUp()

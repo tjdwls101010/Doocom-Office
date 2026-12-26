@@ -69,6 +69,8 @@ final class Prose: NSTextView, NSTextViewDelegate {
             own.addAttribute(.paragraphStyle, value: style, range: range)
         }
         textStorage?.setAttributedString(own)
+        // 글을 갈면 커서가 끝으로 간다. 키보드로 들어오면 첫 곳부터여야 한다.
+        setSelectedRange(NSRange(location: 0, length: 0))
         measure()
     }
 
@@ -87,6 +89,45 @@ final class Prose: NSTextView, NSTextViewDelegate {
         guard let layoutManager, let textContainer else { return .zero }
         layoutManager.ensureLayout(for: textContainer)
         return NSSize(width: NSView.noIntrinsicMetric, height: layoutManager.usedRect(for: textContainer).height.rounded(.up))
+    }
+
+    // MARK: 키보드. Tab은 답 속의 곳들을 차례로 고르고, Return이 그곳으로 간다.
+
+    private var links: [(range: NSRange, place: String)] {
+        var out: [(NSRange, String)] = []
+        textStorage?.enumerateAttribute(.link, in: NSRange(location: 0, length: textStorage?.length ?? 0)) { value, range, _ in
+            if let place = (value as? URL)?.absoluteString.wholeMatch(of: /doocom:(.+)/) { out.append((range, String(place.1))) }
+        }
+        return out
+    }
+
+    private func choose(_ link: (range: NSRange, place: String)) {
+        setSelectedRange(link.range)
+        scrollRangeToVisible(link.range)
+        Announcer.say("\((string as NSString).substring(with: link.range))로 가는 링크", from: self)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let took = super.becomeFirstResponder()
+        // 마우스로 글을 고르려는 것이면 두고, Tab으로 들어왔으면 첫 곳을 고른다.
+        if took, let event = NSApplication.shared.currentEvent, event.type == .keyDown, event.keyCode == 0x30 {
+            (event.modifierFlags.contains(.shift) ? links.last : links.first).map(choose)
+        }
+        return took
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let now = selectedRange()
+        switch event.keyCode {
+        case 0x30:
+            let isBack = event.modifierFlags.contains(.shift)
+            let next = isBack ? links.last { NSMaxRange($0.range) <= now.location } : links.first { $0.range.location >= NSMaxRange(now) && $0.range.location != now.location }
+            if let next { choose(next) } else if isBack { window?.selectPreviousKeyView(nil) } else { window?.selectNextKeyView(nil) }
+        case 0x24, 0x4C, 0x31:
+            guard let own = links.first(where: { NSEqualRanges($0.range, now) }) else { return super.keyDown(with: event) }
+            onPlace(own.place)
+        default: super.keyDown(with: event)
+        }
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {

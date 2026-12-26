@@ -109,7 +109,9 @@ final class AssistPanel: Surface {
         }
         lock.onAnswer = { [weak self] isAllowed in
             guard let self else { return }
-            if let text = self.assistant.answerLock(isAllowed) { self.composer.text = text }
+            // 보내지 않기로 했으면 적은 글이 칸에 남는다.
+            if !isAllowed, let text = self.assistant.asking { self.composer.text = text }
+            self.assistant.answerLock(isAllowed)
             self.follow(true)
             self.takeFocus()
         }
@@ -148,10 +150,27 @@ final class AssistPanel: Surface {
 
     @objc private func centerChanged() { update() }
 
+    /// 문서가 바뀐 뒤 손이 쉬었다.
+    func renewPlaces() { turns.values.forEach { $0.renewPlaces() } }
+
     /// 고른 것이 바뀌었다. 조각과 할 일이 따라온다.
     func selectionChanged() { if !isHidden { update() } }
 
+    /// 초점을 둘 곳이 아직 없어 기다린다. AI를 찾는 동안에는 적을 칸이 없다.
+    private var isWaitingForFocus = false
+
     func update() {
+        // 다시 그리면 초점이 있던 단추가 사라지거나 숨기도 한다. 그러면 창이 초점을 가져가고, 다음에 친 글이 본문에 들어간다.
+        let held = FocusOrder.holds(self, in: window) ? window?.firstResponder as? NSView : nil
+        draw()
+        guard let held else { return }
+        let isLost = !FocusOrder.holds(self, in: window) || held.isHiddenOrHasHiddenAncestor || !held.isDescendant(of: self) || (held as? NSControl)?.isEnabled == false
+        // 카드의 줄은 다시 만든 뒤에 제 줄이 이어 받는다.
+        let isMoved = window?.firstResponder is ChangeRow || window?.firstResponder is RecordRow
+        if isLost && !isMoved || isWaitingForFocus && !(composer.isHidden && setup.first == nil) { takeFocus() }
+    }
+
+    private func draw() {
         let isReady = preferences.assistIsReady && assistant.agent != nil
         let isEmpty = assistant.turns.isEmpty
         past.isHidden = !isBrowsing
@@ -165,13 +184,13 @@ final class AssistPanel: Surface {
         start.isHidden = !isReady || !isEmpty || isAsking || isBrowsing
         scroll.isHidden = isEmpty || isBrowsing
         composer.isHidden = !isReady && isEmpty || isBrowsing
-        (fresh.isEnabled, more.isEnabled) = (!isEmpty && !isBrowsing, (isReady || !isEmpty) && !isBrowsing)
+        (fresh.isEnabled, more.isEnabled) = (assistant.hasTalk && !isBrowsing, (isReady || !isEmpty) && !isBrowsing)
         if !start.isHidden { showIdeas() }
         showTurns()
         let agent = assistant.agent
         let model = agent.flatMap { preferences.assistModels[$0.kind] }.flatMap { id in preferences.assistKnown[agent?.kind ?? ""]?.first { $0[0] == id }?[1] ?? id }
         composer.update(
-            Composer.Shown(sight: assistant.sight, files: assistant.attached, mode: assistant.mode, agent: agent.map { [AssistCenter.name($0.kind), model].compactMap { $0 }.joined(separator: " · ") }, isWorking: assistant.isWorking, blocked: agent == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : nil, placeholder: isEmpty ? "무엇이든 부탁하세요" : "더 부탁할 것을 적으세요", canEdit: assistant.host?.session.state?.editable ?? true),
+            Composer.Shown(sight: assistant.sight, files: assistant.attached, mode: assistant.modeNow, agent: agent.map { [AssistCenter.name($0.kind), model].compactMap { $0 }.joined(separator: " · ") }, isWorking: assistant.isWorking, blocked: agent == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : nil, placeholder: !assistant.hasTalk ? "무엇이든 부탁하세요" : "더 부탁할 것을 적으세요", canEdit: assistant.host?.session.state?.editable ?? true),
             dropSight: { [weak self] in self?.assistant.dropSight() }, seeDocument: { [weak self] in self?.assistant.seeDocument() }, detach: { [weak self] in self?.assistant.detach($0) }
         )
         FocusOrder.link(self)
@@ -223,9 +242,25 @@ final class AssistPanel: Surface {
                 default: break
                 }
             }
-            view.update(own, spots: turn.id == holder ? spots : [], opened: assistant.opened, streams: assistant.mode == .ask)
+            view.update(own, spots: turn.id == holder ? spots : [], opened: assistant.opened, streams: turn.streams)
         }
-        if follows { follow() } else { showDown() }
+        settle()
+    }
+
+    /// 마지막 답의 번호와, 다 답했는가
+    private var settled: (id: Int, isDone: Bool)?
+
+    /// 답하는 동안에는 새 글을 따라가고, 다 답하면 그 답의 첫머리를 보인다. 고친 곳이 많으면 끝을 따라가서는 AI의 말과 사실 줄이 위로 사라진다.
+    private func settle() {
+        guard let last = assistant.turns.last else { settled = nil; follows = true; return showDown() }
+        let now = (last.id, last.state != .working)
+        defer { settled = now }
+        guard follows, settled.map({ $0 != now }) ?? true || !now.1 else { return showDown() }
+        layoutSubtreeIfNeeded()
+        guard now.1, let view = turns[last.id], view.frame.height > scroll.contentView.bounds.height - 24 else { return follow() }
+        let height = scroll.contentView.bounds.height - 8
+        view.scrollToVisible(CGRect(x: 0, y: view.isFlipped ? 0 : view.bounds.height - height, width: 1, height: height))
+        showDown()
     }
 
     private func make(_ turn: AssistTurn) -> TurnView {
@@ -269,12 +304,18 @@ final class AssistPanel: Surface {
         let place = spot.written.first?.first ?? spot.cut.first ?? spot.at
         // 고르지 않고 커서만 옮긴다. 고르면 다음 부탁이 그 글만 고치는 것이 된다.
         onGo(place, place)
+        show(spot.id)
     }
 
     /// 본문의 번호를 눌렀다. 카드의 그 줄을 펼쳐 보인다.
     func reveal(_ id: UInt64) {
         assistant.opened = id
         assistant.onMarks()
+        show(id)
+    }
+
+    /// 카드의 이 줄이 보이게 대화를 굴린다.
+    private func show(_ id: UInt64) {
         layoutSubtreeIfNeeded()
         guard let turn = assistant.turns.last(where: { $0.state != .working }), let row = turns[turn.id]?.card.row(id) else { return }
         row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -12))
@@ -332,7 +373,7 @@ final class AssistPanel: Surface {
     private func openMore(_ button: NSView) {
         let menu = NSMenu()
         menu.addItem(ClosureItem("지난 대화", unavailable: assistant.past.isEmpty ? "이 문서의 지난 대화가 없습니다" : assistant.isWorking ? "하던 부탁이 끝난 뒤에 볼 수 있습니다" : nil) { [weak self] in self?.browse(true) })
-        menu.addItem(ClosureItem("이 대화 지우기", unavailable: assistant.turns.isEmpty ? "아직 나눈 말이 없습니다" : nil) { [weak self] in
+        menu.addItem(ClosureItem("이 대화 지우기", unavailable: assistant.hasTalk ? nil : "아직 나눈 말이 없습니다") { [weak self] in
             self?.assistant.erase()
             self?.takeFocus()
         })
@@ -432,6 +473,7 @@ final class AssistPanel: Surface {
 
     func takeFocus() {
         FocusOrder.link(self)
+        isWaitingForFocus = !isBrowsing && composer.isHidden && (setup.first == nil || center.isLooking)
         window?.makeFirstResponder(isBrowsing ? past.first : composer.isHidden ? setup.first ?? more : composer.input)
     }
 

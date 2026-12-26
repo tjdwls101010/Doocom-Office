@@ -112,9 +112,10 @@ enum ReviewWords {
     }
 
     /// 화면을 읽어 주는 기능이 카드의 줄을 읽는 말
-    static func spoken(_ spot: ReviewSpot) -> String {
+    static func spoken(_ spot: ReviewSpot, isOpen: Bool = false) -> String {
         let own = line(spot)
-        return (["\(spot.number)번", own.name, own.value] + [spot.canRevert ? "수락과 되돌리기 있음" : "수락 있음"]).filter { !$0.isEmpty }.joined(separator: ", ")
+        let old = isOpen ? (changed(spot)?.old.text ?? spot.before).map { "앞의 글: \($0)" } : nil
+        return (["\(spot.number)번", own.name, own.value, old ?? ""] + [spot.canRevert ? "수락과 되돌리기 있음" : "수락 있음"]).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
