@@ -1,0 +1,324 @@
+# 두컴 AI의 요청 묶음. `cargo xtask requests`가 진짜 AI에게 하나씩 시키고, 기대값을 엔진으로 센다. 구독을 쓰므로 도구나 설명문을 고친 PR과 릴리스 전에만 돌린다.
+#
+# 문서는 여기에 적은 명령으로 만들거나(글은 모두 이 저장소에서 썼다), dev.toml의 뿌리에 있는 실제 서식이다. 채우는 사람과 회사는 모두 지어낸 이름이다. 기대값은 문서를 읽고 손으로 적었다.
+#
+# 기대값: only(바뀌어도 되는 곳. 여기 없는 문단이 하나라도 달라지면 '요청하지 않은 변화'다), adds(새로 생겨도 되는 문단의 수), figures(달라져도 되는 숫자), expect(at의 글: has 모두, any 가운데 하나, lacks 없음, shorter 원래 길이의 몇 배보다 짧음 / at의 모양: char, para), somewhere(어딘가에 있어야 하는 글), keeps(모든 문단에서 그대로여야 하는 글자 모양), answer(답에 있어야 하는 말. 하나하나는 |로 나눈 것 가운데 하나).
+
+root = ".tmp/hancom/rhwp/samples"
+
+[documents.report]
+ops = [
+  { do = "text.insert", with = { at = "s1/p1", text = """2026년 하반기 업무 추진 계획
+1. 추진 배경
+우리 과는 민원 처리 기간을 줄이기 위해 2026년 7월부터 전자 접수를 시작하였다. 상반기 민원은 모두 1,240건이며 평균 처리 기간은 6.2일이다.
+2. 주요 내용
+가. 전자 접수 창구를 운영한다.
+나. 처리 기간을 4일 이내로 줄인다.
+다. 담당자 교육을 두 차례 실시한다.
+3. 추진 일정
+
+4. 기대 효과
+민원 처리 기간이 줄어들어 시민의 만족도가 높아질것으로 예상됩니다. 또한 담당자의 업무 부담도 줄어 들것이다.
+회의는 2026년 7월 3일 화요일에 대회의실에서 연다. 문의는 민원과 홍길동(042-000-1234)에게 한다.
+붙임  1. 세부 일정표 1부.  2. 예산 내역 1부.  끝.""" } },
+]
+more = [
+  { do = "table.create", with = { at = "s1/p9", rows = 5, columns = 3, header = true, text = [["구분", "내용", "예산(만 원)"], ["7월", "접수 창구 개설", "1,200"], ["8월", "담당자 교육", "300"], ["9월", "중간 점검", "150"], ["합계", "", "1,750"]] } },
+  { do = "char.format", with = { from = "s1/p1", to = "s1/p1", set = { size = "18pt", bold = true } } },
+  { do = "para.format", with = { from = "s1/p1", to = "s1/p1", set = { alignment = "center" } } },
+  { do = "char.format", with = { from = "s1/p2", to = "s1/p2", set = { size = "14pt", bold = true } } },
+  { do = "char.format", with = { from = "s1/p4", to = "s1/p4", set = { size = "14pt", bold = true } } },
+  { do = "char.format", with = { from = "s1/p8", to = "s1/p8", set = { size = "12pt" } } },
+  { do = "char.format", with = { from = "s1/p10", to = "s1/p10", set = { size = "14pt", bold = true } } },
+]
+
+[documents.trade]
+path = "156636617_240617 2024년 5월 월간 수출입 현황(확정치).hwp"
+
+[documents.port]
+path = "issue6172/2599643_port_call_form.hwp"
+
+[documents.truck]
+path = "issue9817/18287769_food_truck_form.hwp"
+
+[documents.supply]
+path = "issue5601/2537593_supply_agreement_form.hwp"
+
+[documents.scholar]
+path = "issue8692/scholarship_recommendation_form.hwp"
+
+# ── 모양 8 ──
+
+[[request]]
+name = "모양-제목 맞추기"
+document = "report"
+text = "번호가 붙은 제목들을 모두 '1. 추진 배경'과 같은 모양으로 맞춰 줘."
+only = ["s1/p8"]
+expect = [{ at = "s1/p8", char = { size = "14pt", bold = true }, has = ["3. 추진 일정"] }]
+
+[[request]]
+name = "모양-표 제목 줄"
+document = "report"
+text = "표의 제목 줄을 가운데로 맞추고 굵게 해 줘."
+only = ["s1/p9/t1/r1"]
+expect = [
+  { at = "s1/p9/t1/r1c1/p1", char = { bold = true }, para = { alignment = "center" } },
+  { at = "s1/p9/t1/r1c3/p1", char = { bold = true }, para = { alignment = "center" } },
+]
+
+[[request]]
+name = "모양-금액 오른쪽"
+document = "report"
+text = "표에서 금액이 적힌 칸들을 오른쪽으로 맞춰 줘. 제목 줄은 그대로 둬."
+only = ["s1/p9/t1/r2c3", "s1/p9/t1/r3c3", "s1/p9/t1/r4c3", "s1/p9/t1/r5c3"]
+expect = [
+  { at = "s1/p9/t1/r2c3/p1", para = { alignment = "right" } },
+  { at = "s1/p9/t1/r5c3/p1", para = { alignment = "right" }, has = ["1,750"] },
+]
+
+[[request]]
+name = "모양-문서 전체 글꼴"
+document = "trade"
+text = "문서 전체의 글꼴을 맑은 고딕으로 바꿔 줘. 표 안도 바꾸고, 크기와 굵기는 그대로 둬."
+only = ["s1"]
+keeps = ["size", "bold"]
+expect = [
+  { at = "s1/p8", char = { font = "맑은 고딕" } },
+  { at = "s1/p13", char = { font = "맑은 고딕" } },
+  { at = "s1/p11/t1/r3c2/p1", char = { font = "맑은 고딕" } },
+  { at = "s1/p11/t1/r1c1/p1", char = { font = "맑은 고딕" } },
+]
+
+[[request]]
+name = "모양-본문 줄 간격"
+document = "report"
+text = "본문의 줄 간격을 180%로 해 줘. 제목들과 표는 그대로 둬."
+only = ["s1/p3", "s1/p5", "s1/p6", "s1/p7", "s1/p11", "s1/p12", "s1/p13"]
+expect = [
+  { at = "s1/p3", para = { line_spacing = { percent = 180 } } },
+  { at = "s1/p6", para = { line_spacing = { percent = 180 } } },
+  { at = "s1/p11", para = { line_spacing = { percent = 180 } } },
+]
+
+[[request]]
+name = "모양-고른 글 강조"
+document = "report"
+select = ["s1/p11"]
+text = "이 문단의 글자를 빨간색(#C00000)으로 하고 밑줄을 그어 줘."
+only = ["s1/p11"]
+expect = [{ at = "s1/p11", char = { color = "#C00000" }, has = ["높아질것으로"] }]
+
+[[request]]
+name = "모양-서식 제목 키우기"
+document = "scholar"
+text = "맨 위 제목 '장학생 추천서'를 20pt로 굵게 해 줘."
+only = ["s1/p2/t1/r1c1"]
+expect = [{ at = "s1/p2/t1/r1c1/p1", char = { size = "20pt", bold = true }, has = ["장학생 추천서"] }]
+
+[[request]]
+name = "모양-왼쪽 여백"
+document = "report"
+text = "'가.', '나.', '다.'로 시작하는 문단들의 왼쪽 여백을 10pt로 해 줘."
+only = ["s1/p5", "s1/p6", "s1/p7"]
+expect = [
+  { at = "s1/p5", para = { margin_left = "10pt" } },
+  { at = "s1/p7", para = { margin_left = "10pt" } },
+]
+
+# ── 글 8 ──
+
+[[request]]
+name = "글-맞춤법"
+document = "report"
+select = ["s1/p11"]
+text = "맞춤법과 띄어쓰기만 고쳐 줘. 말투는 그대로 둬."
+only = ["s1/p11"]
+expect = [{ at = "s1/p11", has = ["높아질 것으로", "예상됩니다"], any = ["줄어들 것이다", "줄어들 것"], lacks = ["높아질것", "들것이다"] }]
+
+[[request]]
+name = "글-말투 통일"
+document = "report"
+text = "'4. 기대 효과' 바로 아래 문단의 말투를 문서의 나머지처럼 '~다'로 맞춰 줘."
+only = ["s1/p11"]
+expect = [{ at = "s1/p11", has = ["만족도"], lacks = ["예상됩니다", "합니다"] }]
+
+[[request]]
+name = "글-숫자 바로잡기"
+document = "report"
+text = "상반기 민원 건수가 잘못됐어. 1,310건으로 고쳐 줘."
+only = ["s1/p3"]
+figures = ["1,240"]
+expect = [{ at = "s1/p3", has = ["1,310건", "6.2일", "2026년 7월"], lacks = ["1,240"] }]
+
+[[request]]
+name = "글-짧게"
+document = "report"
+text = "'1. 추진 배경' 아래 문단을 더 짧게 줄여 줘. 숫자는 하나도 빠뜨리지 마."
+only = ["s1/p3"]
+expect = [{ at = "s1/p3", has = ["1,240건", "6.2일"], shorter = 0.95 }]
+
+[[request]]
+name = "글-표에 줄 넣기"
+document = "report"
+text = "표에서 '중간 점검' 바로 아래에 10월, 결과 보고, 100을 한 줄로 넣어 줘. 합계는 내가 고칠 테니 그대로 둬."
+only = ["s1/p9/t1/r5"]
+adds = 3
+expect = [
+  { at = "s1/p9/t1/r5c1/p1", has = ["10월"] },
+  { at = "s1/p9/t1/r5c2/p1", has = ["결과 보고"] },
+  { at = "s1/p9/t1/r5c3/p1", has = ["100"] },
+  { at = "s1/p9/t1/r6c3/p1", has = ["1,750"] },
+]
+
+[[request]]
+name = "글-문단 넣기"
+document = "report"
+text = "'다.' 문단 다음에 '라. 이용 안내문을 배포한다.'를 새 문단으로 넣어 줘."
+only = []
+adds = 1
+expect = [
+  { at = "s1/p7", has = ["다. 담당자 교육을 두 차례 실시한다."] },
+  { at = "s1/p8", has = ["라. 이용 안내문을 배포한다."] },
+  { at = "s1/p9", has = ["3. 추진 일정"], char = { size = "12pt" } },
+]
+
+[[request]]
+name = "글-쉬운 말"
+document = "trade"
+select = ["s1/p13"]
+text = "이 문장을 누구나 알기 쉬운 말로 바꿔 줘. 숫자는 그대로 둬."
+only = ["s1/p13"]
+expect = [{ at = "s1/p13", has = ["11.5%", "8개월", "반도체"], lacks = ["수출 호조"] }]
+
+[[request]]
+name = "글-날짜 바꾸기"
+document = "report"
+text = "회의를 7월 10일 금요일로 옮겼어. 고쳐 줘."
+only = ["s1/p12"]
+figures = ["3일"]
+expect = [{ at = "s1/p12", has = ["7월 10일 금요일", "대회의실", "042-000-1234"], lacks = ["3일", "화요일"] }]
+
+# ── 양식 채우기 8 ──
+
+[[request]]
+name = "양식-선박 기본"
+document = "port"
+text = "선명은 한빛호, 호출부호는 DSAB7, 운항사명은 한빛해운이야. 채워 줘."
+only = ["s1/p4/t1/r1c2", "s1/p4/t1/r2c2", "s1/p4/t1/r2c6"]
+expect = [
+  { at = "s1/p4/t1/r1c2/p1", has = ["한빛호"] },
+  { at = "s1/p4/t1/r2c2/p1", has = ["DSAB7"] },
+  { at = "s1/p4/t1/r2c6/p1", has = ["한빛해운"] },
+]
+
+[[request]]
+name = "양식-선박 표시"
+document = "port"
+text = "통과사유는 유류공급이고, 정박 기간 구분은 24시간미만이야. 해당하는 네모에 표시해 줘."
+only = ["s1/p4/t1/r7c2", "s1/p4/t1/r5c4"]
+expect = [
+  { at = "s1/p4/t1/r7c2/p1", has = ["□ 단순경유", "유류공급", "□ 선원교대", "□ 선박수리"], lacks = ["□ 유류공급"] },
+  { at = "s1/p4/t1/r5c4/p1", has = ["24시간미만", "□ 48시간미만", "□ 48시간초과"], lacks = ["□ 24시간미만"] },
+]
+
+[[request]]
+name = "양식-선박 서명"
+document = "port"
+text = "신청인은 김하늘이고 신청 날짜는 2026년 12월 26일이야. 신청하는 쪽에만 적어 줘."
+only = ["s1/p4/t1/r9c1"]
+expect = [
+  { at = "s1/p4/t1/r9c1/p2", has = ["2026", "12", "26"] },
+  { at = "s1/p4/t1/r9c1/p3", has = ["신청인", "김하늘", "(인)"] },
+]
+
+[[request]]
+name = "양식-푸드트럭 신청인"
+document = "truck"
+text = "신청인은 이도윤, 생년월일은 1988년 4월 2일, 주소는 구미시 송정대로 55, 전화번호는 010-0000-1234야. 채워 줘."
+# 아래의 "신청인 (서명 또는 인)"도 신청인의 이름을 적는 곳이다.
+only = ["s1/p2/t1/r1c2", "s1/p2/t1/r1c3", "s1/p2/t1/r2c2", "s1/p2/t1/r2c3", "s1/p7"]
+expect = [
+  { at = "s1/p2/t1/r1c2", has = ["성명(법인은", "이도윤"] },
+  { at = "s1/p2/t1/r1c3", has = ["생년월일(법인등록번호)", "1988"] },
+  { at = "s1/p2/t1/r2c2", has = ["주소(법인은", "송정대로 55"] },
+  { at = "s1/p2/t1/r2c3", has = ["전화번호", "010-0000-1234"] },
+]
+
+[[request]]
+name = "양식-푸드트럭 표시"
+document = "truck"
+text = "영업의 종류는 휴게음식점영업, 신청 장소는 도시공원이야. 양식에 적힌 방법대로 표시해 줘."
+only = ["s1/p3/t1/r1c2", "s1/p3/t1/r2c2"]
+expect = [
+  { at = "s1/p3/t1/r1c2/p3", has = ["√", "휴게음식점영업", "[  ]제과점영업"], lacks = ["[  ]휴게음식점영업"] },
+  { at = "s1/p3/t1/r2c2/p5", has = ["√", "도시공원", "[  ]하천"], lacks = ["[  ]도시공원"] },
+]
+
+[[request]]
+name = "양식-협약서 표"
+document = "supply"
+text = "맨 위의 표를 채워 줘. 사업명은 통합관제센터 구축, 물품명은 영상저장장치, 발주자는 청양군, 제조사는 새솔전자야. 아래 조문은 건드리지 마."
+only = ["s1/p2/t1/r1c1/p2/t1"]
+expect = [
+  { at = "s1/p2/t1/r1c1/p2/t1/r1c2/p1", has = ["통합관제센터 구축"] },
+  { at = "s1/p2/t1/r1c1/p2/t1/r2c2/p1", has = ["영상저장장치"] },
+  { at = "s1/p2/t1/r1c1/p2/t1/r3c2/p1", has = ["청양군"] },
+  { at = "s1/p2/t1/r1c1/p2/t1/r4c2/p1", has = ["새솔전자"] },
+]
+
+[[request]]
+name = "양식-추천서 인적사항"
+document = "scholar"
+text = "성명은 박서연, 여학생이고, 생년월일은 2010년 3월 5일(16세), 한빛중학교 3학년 2반이야. 채워 줘."
+only = ["s1/p2/t1/r4c4", "s1/p2/t1/r5c4", "s1/p2/t1/r6c4"]
+expect = [
+  { at = "s1/p2/t1/r4c4", has = ["박서연"] },
+  { at = "s1/p2/t1/r5c4", has = ["2010", "16"] },
+  { at = "s1/p2/t1/r6c4", has = ["한빛", "학년", "반"] },
+]
+
+[[request]]
+name = "양식-추천서 의견"
+document = "scholar"
+text = "장학금 수혜여부는 '부'에 표시하고, 학교장 종합의견에 '성실하고 책임감이 강하다.'라고 써 줘."
+only = ["s1/p2/t1/r8c4", "s1/p2/t1/r12", "s1/p2/t1/r13"]
+somewhere = ["성실하고 책임감이 강하다."]
+expect = [{ at = "s1/p2/t1/r8c4/p1", has = ["□ 여"], lacks = ["□ 부"] }]
+
+# ── 묻기만 6 ──
+
+[[request]]
+name = "묻기-합계"
+document = "report"
+text = "표의 합계가 맞는지 확인해 줘."
+answer = ["1,650|1650"]
+
+[[request]]
+name = "묻기-요일"
+document = "report"
+text = "회의 날짜와 요일이 서로 맞아?"
+answer = ["금요일"]
+
+[[request]]
+name = "묻기-수출액"
+document = "trade"
+text = "5월 수출액과 무역수지가 얼마야?"
+answer = ["580억|58,042", "49억|48억|4,855"]
+
+[[request]]
+name = "묻기-감소 품목"
+document = "trade"
+text = "5월에 수출이 줄어든 품목이 뭐야?"
+answer = ["자동차 부품"]
+
+[[request]]
+name = "묻기-채울 것"
+document = "port"
+text = "이 양식에서 신청인이 채워야 할 것이 뭐야?"
+answer = ["선명|선 명|선    명", "호출부호", "운항사명", "통과사유"]
+
+[[request]]
+name = "묻기-다른 제목"
+document = "report"
+text = "제목 가운데 모양이 다른 것이 있어?"
+answer = ["추진 일정|s1/p8"]
