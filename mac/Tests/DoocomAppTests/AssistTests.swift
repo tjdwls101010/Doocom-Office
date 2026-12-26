@@ -81,6 +81,13 @@ struct AssistTests {
         let marks = stage.bench.session.reviewMarks(onPages: 0...(stage.bench.session.pageCount - 1))
         #expect(Set(marks.map(\.number)).isSubset(of: Set(spots.map(\.number))) && marks.count >= 3, "\(marks)")
         try Screen.shoot(stage.window.workspace, "assist-result")
+        // 번호는 여백에 있어 고친 줄의 글자를 가리지 않는다.
+        let paper = stage.window.pageView
+        #expect(!paper.reviewMarks.badges.isEmpty)
+        for badge in paper.reviewMarks.badges {
+            guard let line = marks.first(where: { $0.id == badge.id })?.line else { continue }
+            #expect(badge.rect.maxX <= paper.viewRect(line).minX, "\(badge)")
+        }
         // 하나를 확인하면 표시가 하나 줄고 문서는 그대로다.
         let text = stage.bench.session.paragraphs(from: "s1/p5", limit: 1).first?.text
         stage.assistant.accept([spots[0]])

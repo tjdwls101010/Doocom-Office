@@ -1051,6 +1051,16 @@ fn 보이는_쪽에_있는_고친_곳의_자리를_준다() {
     // 새로 쓴 말 하나, 빠진 자리 하나, 모양이 바뀐 줄 하나
     assert_eq!(told, [(1, 1, 0, 0), (2, 0, 1, 0), (3, 0, 0, 1)], "{all:?}");
     assert!(all[0].written[0].width > 0.0 && all[1].cut[0].height > 0.0);
+    // 줄의 가운데를 고쳤어도 그 줄이 어디서 시작하는지 안다. 번호를 글 위가 아니라 여백에 둘 수 있다.
+    let place = |own: &doocom_engine::ReviewMark| {
+        let line = own.line.unwrap();
+        let at = own.written.first().or(own.cut.first()).unwrap();
+        (
+            line.x < at.x,
+            line.page == at.page && line.top <= at.top + 1.0 && at.top < line.top + line.height,
+        )
+    };
+    assert_eq!([place(&all[0]), place(&all[1])], [(true, true); 2], "{all:?}");
     // 첫 쪽만 보면 마지막 문단의 것은 없다.
     let first = session.review_marks(0..1);
     assert_eq!(first.iter().map(|own| own.number).collect::<Vec<_>>(), [1, 2]);
