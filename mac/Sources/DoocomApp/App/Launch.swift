@@ -67,7 +67,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 
     /// 고치지 않은 문서는 AppKit이 묻지 않고 닫는다. 떠 있는 모양 창이 있으면 먼저 정하게 한다.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        NSDocumentController.shared.documents.contains { ($0 as? HancomDocument).map { $0.holdsClosing() || $0.waitsForAssistant() } == true } ? .terminateCancel : ExportJob.running > 0 ? waitForExports(sender) : .terminateNow
+        if NSDocumentController.shared.documents.contains(where: { ($0 as? HancomDocument).map { $0.holdsClosing() || $0.waitsForAssistant() } == true }) {
+            HancomDocument.keepRequests()
+            return .terminateCancel
+        }
+        return ExportJob.running > 0 ? waitForExports(sender) : .terminateNow
     }
 
     /// 만들던 파일을 마치고 끝낸다. 중간에 끝내면 PDF는 없고 PNG는 몇 개만 남는다.
