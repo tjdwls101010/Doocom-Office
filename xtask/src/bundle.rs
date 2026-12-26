@@ -32,7 +32,7 @@ const HWP_ELSEWHERE: [&str; 4] = [
 ];
 
 pub fn bundle() -> Result<()> {
-    build_library()?;
+    build_engine()?;
     let package = ["--package-path", "mac", "--configuration", "release"];
     let built = products("release")?.join("Doocom");
     forget_older(&built)?;
@@ -51,7 +51,6 @@ pub fn bundle() -> Result<()> {
     icon(&contents.join("Resources/AppIcon.icns"))?;
     // 두컴 AI가 띄운 AI는 이것으로 열린 문서에 닿는다.
     let helper = contents.join("Helpers").join(&brand.cli_name);
-    run(Command::new(env!("CARGO")).args(["build", "--release", "--locked", "--package", "doocom-cli"]))?;
     fs::create_dir_all(contents.join("Helpers"))?;
     fs::copy(Path::new("target/release").join(&brand.cli_name), &helper)?;
     sign(&helper, None)?;
@@ -210,9 +209,7 @@ const LONG_SUITES: [&str; 3] = ["DialogKeepTests", "DialogTests", "WanderTests"]
 ///
 /// 화면의 시험은 모두 주 스레드에서 돌아 한 프로세스로는 CPU 하나만 쓴다. 한 번 빌드한 뒤 묶음마다 프로세스를 나누어 함께 돌린다. 시험은 저마다의 임시 폴더와 클립보드를 써서 서로 기대지 않는다.
 pub fn test() -> Result<()> {
-    build_library()?;
-    // 두컴 AI의 시험은 가짜 AI가 진짜 `doocom mcp`로 문서에 닿는다.
-    run(Command::new(env!("CARGO")).args(["build", "--release", "--locked", "--package", "doocom-cli"]))?;
+    build_engine()?;
     forget_older(&products("debug")?.join("DoocomPackageTests.xctest/Contents/MacOS/DoocomPackageTests"))?;
     let mut package = vec!["--package-path".to_owned(), "mac".into()];
     package.extend(testing_framework()?);
@@ -327,8 +324,12 @@ fn testing_framework() -> Result<Vec<String>> {
     Ok([pass("-Xswiftc", &compiler), pass("-Xlinker", &linker)].concat())
 }
 
-fn build_library() -> Result<()> {
-    run(Command::new(env!("CARGO")).args(["build", "--release", "--locked", "--package", "doocom-ffi"]))
+/// 앱이 쓰는 라이브러리와 `doocom`을 만든다. 두컴 AI는 `doocom mcp`로 문서에 닿으므로 앱도, 가짜 AI로 하는 화면 시험도 둘 다 있어야 한다. 따로 빌드하면 함께 쓰는 crate의 기능이 달라져 엔진을 두 번 컴파일하므로 한 명령으로 만든다.
+fn build_engine() -> Result<()> {
+    let packages = ["--package", "doocom-ffi", "--package", "doocom-cli"];
+    run(Command::new(env!("CARGO"))
+        .args(["build", "--release", "--locked"])
+        .args(packages))
 }
 
 /// SwiftPM이 만든 것을 두는 폴더

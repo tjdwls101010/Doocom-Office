@@ -19,7 +19,6 @@ pub fn package() -> Result<()> {
     let brand = Brand::read()?;
     check_tag(&brand.full_version)?;
     bundle()?;
-    run(Command::new(env!("CARGO")).args(["build", "--release", "--locked", "--package", "doocom-cli"]))?;
 
     let folder = tempfile::tempdir()?;
     let name = format!("{}-{}-arm64", brand.name.replace(' ', "-"), brand.full_version);

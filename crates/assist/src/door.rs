@@ -322,7 +322,7 @@ impl Door {
             return Put::Done;
         }
         if let Some(own) = outcome.as_object_mut() {
-            own.remove("caret");
+            own.shift_remove("caret");
             // 해 본 문서의 주소다. 그사이 사람이 앞에 줄을 끼웠으면 열린 문서의 것과 다르다.
             let tried = errand.session().document().clone();
             let changed = own["changed"].as_array().into_iter().flatten();

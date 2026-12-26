@@ -13,7 +13,7 @@ impl CommandInfo {
         let mut own = tidied(self.schema());
         let defs = take_defs(&mut own);
         if let Some(own) = own.as_object_mut() {
-            own.remove("description");
+            own.shift_remove("description");
             let defs = needed(own.values(), &shortened(how, defs, None));
             own.insert("$defs".into(), defs.into());
         }
@@ -51,7 +51,7 @@ impl CommandInfo {
 }
 
 fn take_defs(schema: &mut Value) -> Map<String, Value> {
-    let defs = schema.as_object_mut().and_then(|own| own.remove("$defs"));
+    let defs = schema.as_object_mut().and_then(|own| own.shift_remove("$defs"));
     let Some(Value::Object(mut defs)) = defs else {
         return Map::new();
     };
