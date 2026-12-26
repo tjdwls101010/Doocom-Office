@@ -755,6 +755,91 @@ extension AssistTests {
         #expect(shown() == nil)
     }
 
+    private func shown<T: NSView>(_ stage: Stage, _ type: T.Type) -> [T] { turn(stage)?.descendants(type).filter { !$0.isHiddenOrHasHiddenAncestor } ?? [] }
+    private func peeks(_ stage: Stage) -> [ToolButton] { shown(stage, ToolButton.self).filter { $0.title == "추론 보기" } }
+
+    @Test("보내 온 추론은 펼쳐 볼 수 있고, 펼쳐 둔 것은 답이 끝나도 남는다. 남기지도 읽어 주지도 않는다")
+    func thoughts() throws {
+        let long = (1...40).map { "Line \($0) of what it is weighing." }.joined(separator: " ")
+        let stage = try open("think First, the total.\ncall read {}\nthink \(long)\nsay 먼저 봅니다\ntouch said\nwait go\ncall read {}\nsay 120억 원입니다")
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).hwpx")
+        defer { try? FileManager.default.removeItem(at: file) }
+        stage.send("얼마야?")
+        stage.wait("추론이 오지 않는다") { stage.has("said") && stage.assistant.turns.last?.thought.hasSuffix("weighing.") == true }
+        stage.panel.layoutSubtreeIfNeeded()
+        #expect(stage.assistant.turns.last?.thought == "First, the total.\n\n" + long, "온 그대로이고 새 추론은 새 문단이다")
+        // 일하는 동안에는 일하는 줄의 끝에 단추 하나가 있고, 누르기 전에는 접혀 있다.
+        #expect(peeks(stage).count == 1 && shown(stage, WorkingLine.self).count == 1 && shown(stage, ThoughtView.self).isEmpty)
+        try #require(peeks(stage).first).sendAction(peeks(stage)[0].action, to: peeks(stage)[0].target)
+        stage.panel.layoutSubtreeIfNeeded()
+        let view = try #require(shown(stage, ThoughtView.self).first)
+        #expect(view.source.hasPrefix("First") && view.frame.height == 168, "길면 안에서 굴린다: \(view.frame.height)")
+        #expect(view.descendant(NSScrollView.self).map { $0.contentView.bounds.maxY >= $0.documentView!.frame.height - 6 } == true, "끝을 따라간다")
+        try Screen.shoot(stage.window.workspace, "assist-thought-working")
+        let place = view.convert(view.bounds, to: stage.panel).origin
+        stage.touch("go")
+        stage.finish()
+        stage.panel.layoutSubtreeIfNeeded()
+        #expect(!view.isHiddenOrHasHiddenAncestor && peeks(stage).count == 1 && shown(stage, WorkingLine.self).isEmpty, "\(place)")
+        try Screen.shoot(stage.window.workspace, "assist-thought-done")
+        #expect(Screen.faults(in: stage.panel).isEmpty, "\(Screen.faults(in: stage.panel))")
+        #expect(Assistant.spoken(stage.assistant.turns.last)?.contains("weighing") == false)
+        let kept = AssistRecord.Turn(ask: "", chips: [], answer: "", facts: nil, changed: 0, trouble: nil)
+        #expect(!Mirror(reflecting: kept).children.contains { $0.label == "thought" })
+    }
+
+    @Test("추론은 온 글자 그대로이고, 더 와도 고른 글이 풀리지 않으며, 접어 둔 동안에는 배치하지 않는다")
+    func thoughtText() throws {
+        let view = ThoughtView()
+        view.frame = CGRect(x: 0, y: 0, width: 308, height: 10)
+        view.show("  - first\n")
+        let text = try #require(view.descendant(NSTextView.self))
+        #expect(text.string.isEmpty, "접어 둔 동안에는 받아 두기만 한다")
+        view.isHidden = false
+        #expect(text.string == "  - first\n")
+        text.setSelectedRange(NSRange(location: 4, length: 5))
+        view.show("  - first\n  - second")
+        #expect(text.string == "  - first\n  - second" && text.selectedRange() == NSRange(location: 4, length: 5))
+        // 다 온 긴 것을 처음 펼치면 첫머리부터 보인다.
+        let whole = ThoughtView()
+        whole.frame = CGRect(x: 0, y: 0, width: 308, height: 10)
+        whole.show(String(repeating: "What it was weighing. ", count: 300))
+        whole.isHidden = false
+        #expect(whole.descendant(NSScrollView.self)?.contentView.bounds.minY == 0)
+        // 긴 추론에 조각이 이어 와도 화면을 붙들지 않는다.
+        view.isHidden = true
+        var long = String(repeating: "What it is weighing now. ", count: 3000)
+        let clock = ContinuousClock()
+        #expect(clock.measure { for _ in 0..<200 { long += "more "; view.show(long) } } < .milliseconds(100))
+    }
+
+    @Test("펼친 추론에 Tab으로 들어가고, 답이 끝나면 초점이 옮겨 간 단추를 따라간다")
+    func thoughtFocus() throws {
+        let stage = try open("think weighing\ntouch said\nwait go\nsay 네")
+        stage.send("봐 줘")
+        stage.wait("추론이 오지 않는다") { stage.has("said") && !peeks(stage).isEmpty }
+        let peek = peeks(stage)[0]
+        stage.window.window?.makeFirstResponder(peek)
+        #expect(peek.cell?.isAccessibilityExpanded() == false)
+        peek.sendAction(peek.action, to: peek.target)
+        #expect(peek.cell?.isAccessibilityExpanded() == true)
+        #expect((peek.nextKeyView as? NSTextView)?.isDescendant(of: try #require(shown(stage, ThoughtView.self).first)) == true, "\(String(describing: peek.nextKeyView))")
+        stage.touch("go")
+        stage.finish()
+        #expect(focus(stage) === peeks(stage).first && peeks(stage).first !== peek)
+    }
+
+    @Test("추론이 오지 않으면 펼치는 단추도 그 줄도 없다")
+    func noThoughts() throws {
+        let stage = try open("call read {}\ntouch read\nwait go\nsay 네")
+        stage.send("봐 줘")
+        stage.wait("읽지 않는다") { stage.has("read") && stage.assistant.turns.last?.done.isEmpty == false }
+        #expect(peeks(stage).isEmpty && shown(stage, WorkingLine.self).count == 1)
+        stage.touch("go")
+        stage.finish()
+        #expect(peeks(stage).isEmpty && shown(stage, ThoughtView.self).isEmpty)
+    }
+
     private func key(_ text: String, _ code: UInt16) throws -> NSEvent {
         try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
     }

@@ -97,6 +97,8 @@ public enum AssistEvent: Equatable, Sendable {
     case step(Int, String, name: String)
     /// 도구의 답을 받고 생각하는 중이다.
     case thinking(Int)
+    /// AI가 보낸 추론의 한 조각. 앞에 `thinking`이 왔으면 새 문단이다.
+    case thought(Int, String)
     case message(Int)
     /// 여기까지의 말은 도구를 부르기 전에 한, 하던 일의 이야기다.
     case aside(Int)
@@ -122,6 +124,7 @@ public enum AssistEvent: Equatable, Sendable {
             self = .models(current: own["model"]?.string, all: all.compactMap { one in one.array.flatMap { $0.count == 2 ? Model(id: $0[0].string ?? "", name: $0[1].string ?? "") : nil } })
         case "step": self = .step(number, text("told"), name: text("name"))
         case "thinking": self = .thinking(number)
+        case "thought": self = .thought(number, text("text"))
         case "message": self = .message(number)
         case "text": self = .text(number, text("text"))
         case "aside": self = .aside(number)

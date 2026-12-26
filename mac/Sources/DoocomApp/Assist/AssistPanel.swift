@@ -191,7 +191,7 @@ final class AssistPanel: Surface {
         guard let held else { return }
         let isLost = !FocusOrder.holds(self, in: window) || held.isHiddenOrHasHiddenAncestor || !held.isDescendant(of: self) || (held as? NSControl)?.isEnabled == false
         // 카드의 줄은 다시 만든 뒤에 제 줄이 이어 받는다.
-        let isMoved = window?.firstResponder is ChangeRow || window?.firstResponder is RecordRow
+        let isMoved = window?.firstResponder is ChangeRow || window?.firstResponder is RecordRow || turns.values.contains(where: \.holdsThoughtFocus)
         if isLost && !isMoved || isWaitingForFocus && !(composer.isHidden && setup.first == nil) { takeFocus() }
     }
 
@@ -314,6 +314,13 @@ final class AssistPanel: Surface {
         own.card.onRevert = { [weak self] in self?.settle($0) { $0.revert([$1]) } }
         own.card.onOpen = { [weak self] in self?.open($0) }
         own.onRemedy = { [weak self] in self?.remedy($0) }
+        own.onThought = { [weak self] in
+            guard let self else { return }
+            // 앞의 답에서 펼쳤으면 누른 단추가 제자리에 있어야 한다.
+            if self.assistant.turns.last?.id == id { self.settle() }
+            // 펼친 글에도 Tab으로 들어간다.
+            FocusOrder.link(self)
+        }
         return own
     }
 
