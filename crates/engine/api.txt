@@ -18,6 +18,7 @@ enum ScriptError { StaleRevision, NoRevision, NewDocument, Unsaved, Distribution
 enum Selected { Caret, Text, Cells, Object }
 enum SpotKind { Text, Look, Added, Removed, Rebuilt, Moved, Setting, Filled, Begun }
 enum Stage { Blank, Template, Form, Written }
+enum Zone { Body, Contents, Appendix, Table, Box }
 fn Address::at
 fn Address::of
 fn Address::resolve
@@ -76,6 +77,7 @@ fn Session::accept_all
 fn Session::accept_trial
 fn Session::active_pages
 fn Session::album
+fn Session::alike
 fn Session::around
 fn Session::begin_trial
 fn Session::can_redo
@@ -217,6 +219,7 @@ fn Snapshot::revision
 fn Snapshot::write
 fn Unfilled::brief
 fn View::fits
+fn Zone::name
 fn areas
 fn commands
 fn revision
@@ -226,6 +229,9 @@ struct Address { offset }
 struct AddressError
 struct Affected { at, what }
 struct Album { pictures, skipped }
+struct Alike { zone, mark, looks }
+struct AlikeLook { char, para, paragraphs }
+struct AlikeParagraph { at, page, text }
 struct Around { selected, table, cell, cell_name, cells, object }
 struct CellFormats { cells, mixed }
 struct CellRange

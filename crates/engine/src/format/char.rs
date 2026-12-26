@@ -118,6 +118,35 @@ impl CharFormat {
         }
     }
 
+    /// 둘레의 글이 `old`에서 `new`로 바뀔 때 이 글이 따라 바꿀 것. `old`와 같던 값만 따라가고, 다르던 값은 강조라 남긴다.
+    pub(crate) fn following(&self, old: &Self, new: &Self) -> Self {
+        macro_rules! follow {
+            ($($field:ident),*) => {
+                CharFormat { $($field: new.$field.clone().filter(|_| self.$field == old.$field),)* ..CharFormat::default() }
+            };
+        }
+        follow!(
+            font,
+            size,
+            relative_size,
+            offset,
+            bold,
+            italic,
+            color,
+            shade,
+            underline,
+            strike,
+            outline,
+            shadow,
+            relief,
+            script,
+            emphasis,
+            font_space,
+            kerning,
+            border
+        )
+    }
+
     /// 새 글꼴과 테두리는 표에 더한다.
     pub fn apply(&self, own: &CharShape, styles: &mut Styles) -> Result<CharShape, String> {
         let mut out = own.clone();

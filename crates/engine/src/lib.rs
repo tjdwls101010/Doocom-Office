@@ -3,6 +3,7 @@
 //! 화면과 CLI는 전달과 표시만 하고, 무엇을 어떻게 바꿀지는 모두 여기서 정한다.
 
 mod address;
+mod alike;
 mod cell_name;
 mod clip;
 mod cmd;
@@ -52,6 +53,7 @@ mod trial;
 mod wrong_json;
 
 pub use address::{Address, AddressError, CellRange, ObjectAddress};
+pub use alike::{Alike, AlikeLook, AlikeParagraph, Zone};
 pub use clip::{Clip, PasteStyle};
 pub use doocom_model::protection::Password;
 pub use errand::{Clash, Errand, ErrandError, Fitted, NotNow};
