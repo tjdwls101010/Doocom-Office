@@ -87,6 +87,17 @@ public struct SelectionContext: Decodable, Equatable, Sendable {
     public var isObjectPicked: Bool { selected.kind == .object }
 }
 
+/// 여백에 번호를 적을 본문의 줄 하나. 자리는 쪽의 왼쪽 위에서 잰 포인트다.
+public struct NumberedLine: Decodable, Equatable, Sendable {
+    /// 쪽마다 1부터 센 번호. 단이 여럿이면 이어 센다.
+    public let number: Int
+    /// 줄이 든 단의 왼쪽 끝과, 거기서 앞 단이나 종이의 끝까지 빈 폭
+    public let left, room: Double
+    public let baseline: Double
+
+    public init(number: Int, left: Double, room: Double, baseline: Double) { (self.number, self.left, self.room, self.baseline) = (number, left, room, baseline) }
+}
+
 /// 고치고 있는, 쪽마다 되풀이하는 글이 한 쪽에서 차지한 자리(포인트)
 public struct RepeatedText: Decodable, Equatable, Sendable {
     public enum Kind: String, Decodable, Sendable { case header, footer, masterPage = "master_page" }

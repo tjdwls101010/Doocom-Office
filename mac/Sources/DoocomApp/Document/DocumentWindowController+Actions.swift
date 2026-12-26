@@ -45,6 +45,7 @@ extension DocumentWindowController {
             if state.panels.assist { assistant?.isShown = false; change { ($0.assist, $0.inspector, $0.favored) = (false, true, .inspector) } } else { toggle(\.inspector, isShown: state.panels.inspector, .inspector) }
         case .toggleAssist: toggleAssistant()
         case .toggleRuler: change { $0.ruler.toggle() }
+        case .toggleLineNumbers: change { $0.lineNumbers.toggle() }
         case .toggleMarks: change { $0.marks.toggle() }
         case .toggleBareLines: change { $0.bareLines.toggle() }
         case .toggleSpelling: preferences.spelling.toggle()

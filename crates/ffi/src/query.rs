@@ -33,7 +33,8 @@ pub extern "C" fn doocom_commands() -> *mut c_char {
 /// 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 것들을 여기서 더한다.
 ///
 /// - `formats`: 고른 곳의 글자·문단 모양, 스타일, 문단 머리(`Session::selected_formats`)
-/// - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소
+/// - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소. 줄은 본문이면 `line_numbers`의 번호이고, 표의 칸이나 각주나 머리말 안이면 그 글의 몇 번째 줄인가다
+/// - `line_numbers` `{"page"}`(0부터): 그 쪽의 본문 줄마다 `[{"number", "left", "room", "baseline"}]`(포인트). `left`는 단의 왼쪽 끝이고, `room`은 거기서 앞 단이나 종이의 끝까지 빈 폭이다
 /// - `paper` `{"page"}`: 쪽의 용지와 여백(포인트). `body`는 본문이 실제로 놓인 네모이고, `mirrored`는 맞쪽 편집이라 왼쪽과 오른쪽 여백이 바뀐 쪽이다
 /// - `pictures_in` `{"object"}`: 이 개체에서 꺼낼 수 있는 그림의 수와, 하나도 꺼낼 수 없는 까닭 `{"count", "reason"}`. 그림이 없는 개체면 0과 null이다
 /// - `column`: 커서가 든 단이나 칸의 왼쪽 끝과 너비(포인트)
@@ -73,6 +74,14 @@ fn ask(session: &mut Session, name: &str, params: Value) -> Result<Value, String
             let object = read::<Picked>(params)?.object;
             let (count, reason) = session.pictures_in(&object);
             Ok(json!({ "count": count, "reason": reason }))
+        }
+        "line_numbers" => {
+            let page = read::<Paper>(params)?.page;
+            let lines = session.pages().iter().nth(page).map(|own| own.numbered_lines());
+            let told = |own: doocom_layout::NumberedLine| {
+                json!({ "number": own.number, "left": own.left * POINTS, "room": own.room * POINTS, "baseline": own.baseline * POINTS })
+            };
+            Ok(json!(lines.unwrap_or_default().into_iter().map(told).collect::<Vec<_>>()))
         }
         "column" => Ok(session.caret_place().map_or(Value::Null, |own| {
             json!({ "left": f64::from(own.column.left.0) / 100.0, "width": f64::from(own.column.width.0) / 100.0 })
@@ -136,14 +145,15 @@ fn read<T: for<'a> Deserialize<'a>>(params: Value) -> Result<T, String> {
 fn place(session: &mut Session) -> Value {
     let caret = session.caret().clone();
     let (mut line, mut column) = (1, caret.offset + 1);
+    let pages = session.active_pages();
     if let Some(shown) = session.caret_place()
-        && let Some(page) = session.active_pages().iter().nth(shown.page)
+        && let Some(page) = pages.iter().nth(shown.page)
     {
         // 줄의 끝과 다음 줄의 처음은 글자 자리가 같다. 커서를 그리는 높이가 어느 줄인지 말해 준다.
         let here = |own: &doocom_layout::PageLine| own.path == caret.path && page.top_of(own) == shown.top;
         if let Some(index) = page.lines().iter().position(here) {
             let own = &page.lines()[index];
-            line = index + 1;
+            line = pages.line_number(shown.page, index);
             let start = if own.first {
                 own.paragraph.text_start()
             } else {

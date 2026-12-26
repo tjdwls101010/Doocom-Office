@@ -116,6 +116,9 @@ extension EngineSession {
     /// 쪽마다 실제로 찍히는 쪽 번호. 없거나 감춘 쪽은 `nil`이다.
     public var printedNumbers: [String?] { ask("printed_numbers") ?? [] }
 
+    /// 여백에 보일 본문 줄의 번호
+    public func lineNumbers(onPage page: Int) -> [NumberedLine] { ask("line_numbers", ["page": .number(Double(page))]) ?? [] }
+
     /// 화면에만 보일 조판 부호와 투명 선의 자리
     public func marks(onPage page: Int) -> PageMarks? { ask("marks", ["page": .number(Double(page))]) }
 

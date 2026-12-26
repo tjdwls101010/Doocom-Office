@@ -71,6 +71,7 @@ public final class PageView: NSView, ShowsAccent {
     private var dragUnit: (clicks: Int, from: String, to: String)?
     let spelling = SpellingMarks()
     let marks = MarksOverlay()
+    let lineNumbers = LineNumbers()
     let reviewMarks = ReviewMarks()
     /// 여기서 끌고 있는 글의 두 끝
     var draggedText: (from: String, to: String)?
@@ -123,6 +124,7 @@ public final class PageView: NSView, ShowsAccent {
             handles.forget()
             spelling.forget()
             marks.forget()
+            lineNumbers.forget()
             // 긴 문서에서 고친 곳을 다시 세는 데 0.1초쯤 걸린다. 치는 동안에는 앞서 그린 자리를 두고, 손이 쉴 때 창이 다시 물어 온다.
             if session.pageCount < 60 { reviewMarks.forget() }
             spokenText = nil
@@ -157,6 +159,7 @@ public final class PageView: NSView, ShowsAccent {
         handles.forget()
         spelling.forget()
         marks.forget()
+        lineNumbers.forget()
         reviewMarks.forget()
         spokenText = nil
         updateInsertionPoint()
@@ -233,6 +236,7 @@ public final class PageView: NSView, ShowsAccent {
         (repeatedKind, repeatedAt, isOutOfSight) = (now?.kind, now?.at, isHidden)
         handles.forget()
         marks.forget()
+        lineNumbers.forget()
         needsDisplay = true
     }
 
@@ -297,6 +301,7 @@ public final class PageView: NSView, ShowsAccent {
             }
         }
         reviewMarks.draw(in: self)
+        lineNumbers.draw(in: self, dirtyRect)
         marks.draw(in: self, dirtyRect)
         spelling.draw(in: self, dirtyRect)
         handles.draw(in: self)

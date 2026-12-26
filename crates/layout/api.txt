@@ -15,6 +15,7 @@ fn Page::glyphs
 fn Page::is_filled_at
 fn Page::is_mirrored
 fn Page::lines
+fn Page::numbered_lines
 fn Page::objects
 fn Page::printed_number
 fn Page::repeated
@@ -34,6 +35,7 @@ fn Pages::emptied
 fn Pages::hit
 fn Pages::iter
 fn Pages::line_counts
+fn Pages::line_number
 fn Pages::line_of
 fn Pages::repeated_on
 fn Pages::repeats_near
@@ -47,6 +49,7 @@ struct EquationMark { equation, area, in_line }
 struct Frame { left, top, width, height }
 struct Glyph { character, drawing, x, y, size, stretch, bold, italic, color, sideways }
 struct Layouter
+struct NumberedLine { number, left, room, baseline }
 struct Page
 struct PageLine { frame, path, paragraph, line, end, first, last }
 struct PageObject { owner, control, area, cells }
