@@ -1021,6 +1021,27 @@ fn 개체의_목록으로_읽은_글상자의_글도_읽은_것이다() {
 }
 
 #[test]
+fn 길어서_잘린_글상자의_뒤_문단은_읽은_것이_아니다() {
+    let mut session = six();
+    let text = format!("{}\n뒤 문단", "가나다라 ".repeat(100));
+    session
+        .run(
+            "shape.insert",
+            json!({ "at": "s1/p2", "kind": "text_box", "width": "60mm", "height": "20mm", "text": text }),
+        )
+        .unwrap();
+    let mut errand = session.errand(None).unwrap();
+    let read = errand.read(Part::Objects, &View::default()).unwrap();
+    assert!(!read.to_string().contains("뒤 문단"), "{read}");
+    let at = |paragraph: usize| format!("{}/p{paragraph}", read["objects"][0]["object"].as_str().unwrap());
+    rewrite(&mut session, &at(2), "고친 뒤 문단");
+    assert_eq!(told(&errand.reading().outdated(&mut session)).0, 0);
+    type_at(&mut session, &format!("{}@0", at(1)), "또 ");
+    let own = told(&errand.reading().outdated(&mut session));
+    assert_eq!((own.0, &own.1[0].0), (1, &at(1)));
+}
+
+#[test]
 fn 다시_읽지_않은_다음_부탁도_앞에서_읽은_것을_안다() {
     let mut session = six();
     let mut errand = session.errand(None).unwrap();

@@ -605,6 +605,63 @@ fn 멈춘_부탁에서_읽은_것도_다음_부탁이_이어받는다() {
     assert_eq!((own.count, own.spots[0].at.to_string()), (1, "s1/p2".into()));
 }
 
+#[test]
+fn 고치는_도중에_멈춰도_그_앞에서_읽은_것은_이어받는다() {
+    let edit = json!({ "ops": [{ "do": "text.replace", "with": { "find": { "text": "가" }, "replace": "나" } }] });
+    let stage = Stage::new(&format!(
+        "call read {{\"find\": \"매출\"}}\ntouch read\ncall edit {edit}\nwait stopped\n---\nsay 120억 원입니다\ntouch said\nwait go"
+    ));
+    let mut session = document();
+    // 고치는 데 시간이 걸릴 만큼 길다.
+    let long = "가나다라마바사\n".repeat(3000);
+    session
+        .run("text.insert", json!({ "at": "s1/p3", "text": long }))
+        .unwrap();
+    stage.room.ask(stage.asking("모두 바꿔"), &session).unwrap();
+    stage.wait("read");
+    std::thread::sleep(Duration::from_millis(40));
+    stage.room.stop();
+    fs::write(stage.at("stopped"), "").unwrap();
+    let number = stage.room.ask(stage.asking("얼마야?"), &session).unwrap();
+    stage.wait("said");
+    session
+        .run("text.insert", json!({ "at": "s1/p2", "text": " (수정)" }))
+        .unwrap();
+    fs::write(stage.at("go"), "").unwrap();
+    assert!(!stage.finished());
+    let own = stage.room.outdated(number, &mut session);
+    assert_eq!((own.count, own.spots[0].at.to_string()), (1, "s1/p2".into()));
+}
+
+#[test]
+fn 인공지능에게_가지_않은_부탁의_글은_읽은_것이_아니다() {
+    let stage = Stage::new("touch began\nwait stopped\n---\nsay 네\ntouch said\nwait go");
+    let mut session = document();
+    let long = "가나다라마바사 ".repeat(1000);
+    session
+        .run("text.insert", json!({ "at": "s1/p3", "text": long }))
+        .unwrap();
+    stage.room.ask(stage.asking("봐"), &session).unwrap();
+    stage.wait("began");
+    stage.room.stop();
+    // 앞의 부탁이 아직 멈추는 중이라 기다리는 부탁이다. 고른 글이 함께 가려다 만다.
+    let mut own = stage.asking("이것을 봐");
+    own.sight = Sight::Chosen(vec!["s1/p2".parse().unwrap()]);
+    stage.room.ask(own, &session).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    stage.room.stop();
+    fs::write(stage.at("stopped"), "").unwrap();
+    let number = stage.room.ask(stage.asking("얼마야?"), &session).unwrap();
+    stage.wait("said");
+    assert!(!stage.read("asks").contains("이것을 봐"), "가지 않았다");
+    session
+        .run("text.insert", json!({ "at": "s1/p2", "text": " (수정)" }))
+        .unwrap();
+    fs::write(stage.at("go"), "").unwrap();
+    assert!(!stage.finished());
+    assert_eq!(stage.room.outdated(number, &mut session).count, 0);
+}
+
 /// 문서를 뗀 부탁에는 문서의 일을 적지 않는다. 그렇다고 AI가 새 문서를 안 것은 아니다.
 #[test]
 fn 다시_읽으라는_말은_인공지능에게_닿을_때까지_남는다() {

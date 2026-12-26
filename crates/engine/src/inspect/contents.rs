@@ -200,10 +200,22 @@ impl Looking<'_> {
             );
         }
         let (found, total, next) = cut(found, |(address, _, _)| address.to_string(), self.view, self.part)?;
-        // 글상자와 캡션의 글이 함께 간다.
+        // 글상자와 캡션의 글이 함께 간다. 길어서 잘린 뒤의 문단은 가지 않는다.
         for (_, at, control) in &found {
+            let mut left = LONGEST;
             for (list, own) in control.lists.iter().enumerate() {
-                read.extend((0..own.paragraphs.len()).map(|index| ParagraphPath::inside(at, list, index)));
+                let mut own_left = LONGEST;
+                let left = match own.role {
+                    ListRole::Caption => &mut own_left,
+                    _ => &mut left,
+                };
+                for (index, own) in own.paragraphs.iter().enumerate() {
+                    if *left == 0 {
+                        break;
+                    }
+                    read.push(ParagraphPath::inside(at, list, index));
+                    *left = left.saturating_sub(addressable_text(own).chars().count() + 1);
+                }
             }
         }
         let found = found.into_iter().map(|(address, at, control)| {
