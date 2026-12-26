@@ -23,6 +23,7 @@ final class Preferences {
         if let own = store?.stringArray(forKey: "inspectors") { view.inspectors = Set(own.compactMap(ChromeLayout.init)) }
         look = store?.string(forKey: "look").flatMap(Look.Style.init).map { Look.Choice($0, cover: (store?.object(forKey: "lookCover") as? Double).map { CGFloat($0) } ?? Look.usualCover) }
         icon = store?.string(forKey: "icon").flatMap(Logo.init) ?? .square
+        iconTint = store?.string(forKey: "iconTint").flatMap(Logo.Tint.init)
         spelling = flag("spelling", true)
         assistIsOn = flag("assist", false)
         assistIsReady = flag("assistReady", false)
@@ -69,6 +70,23 @@ final class Preferences {
             tell(Self.changed)
         }
     }
+    /// 아이콘의 색. 없으면 macOS의 아이콘 스타일을 따른다.
+    var iconTint: Logo.Tint? {
+        didSet {
+            guard iconTint != oldValue else { return }
+            save(["iconTint": iconTint?.rawValue ?? ""])
+            tell(Self.changed)
+        }
+    }
+    /// 지금 보일 색. macOS는 앱 묶음의 아이콘만 스타일에 맞춰 바꾸므로, 우리가 그려 입히는 것은 스스로 맞춘다. 이 값은 공개된 것이 아니라서 읽지 못하면 붉은 것이다.
+    var shownTint: Logo.Tint {
+        if let iconTint { return iconTint }
+        let style = Self.systemIcons() ?? ""
+        let isDark = style.contains("Dark") || style.contains("Automatic") && UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+        return isDark ? .black : .red
+    }
+    /// 시험은 이 Mac의 설정에 기대지 않고 이것을 바꾼다.
+    static var systemIcons: () -> String? = { UserDefaults.standard.string(forKey: "AppleIconAppearanceTheme") }
 
     /// 틀린 낱말에 밑줄을 긋는가
     var spelling: Bool {

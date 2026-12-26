@@ -40,13 +40,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 
     /// 시험은 Dock을 건드리지 않고 이것을 바꾼다. 없으면 앱 묶음의 아이콘이다.
     static var setIcon: (NSImage?) -> Void = { NSApplication.shared.applicationIconImage = $0 }
-    private var shownIcon = Logo.square
+    private var shownIcon: (Logo, Logo.Tint)?
 
     /// 고른 아이콘을 Dock에 입힌다. 끄면 앱 묶음의 것으로 돌아가므로 켤 때마다 다시 입힌다.
     private func showIcon() {
-        guard preferences.icon != shownIcon else { return }
-        shownIcon = preferences.icon
-        Self.setIcon(shownIcon == .square ? nil : shownIcon.image(512))
+        // 묶음의 것을 그대로 두면 macOS가 아이콘 스타일에 맞춰 준다.
+        let own = preferences.icon == .square && preferences.iconTint == nil ? nil : (preferences.icon, preferences.shownTint)
+        guard own?.0 != shownIcon?.0 || own?.1 != shownIcon?.1 else { return }
+        shownIcon = own
+        Self.setIcon(own.map { $0.image(512, $1) })
     }
 
     /// 단축키가 바뀌면 메뉴도 다시 만든다.
