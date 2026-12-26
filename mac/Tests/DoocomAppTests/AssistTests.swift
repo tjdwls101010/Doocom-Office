@@ -114,6 +114,63 @@ struct AssistTests {
         #expect(stage.assistant.report == nil && now("s1/p5") == text && now("s1/p9").contains("받은 자리에서"), "\(now("s1/p9"))")
     }
 
+    @Test("빈 문서와 템플릿에서는 메모를 받는다. 할 일을 누르면 보내지 않고 입력칸에 말이 들어간다")
+    func drafts() throws {
+        for (template, hello, first) in [(nil, "무엇을\n쓸까요?", "메모로 보고서 쓰기"), ("minutes", "무엇으로\n채울까요?", "메모로 이 템플릿 채우기")] as [(String?, String, String)] {
+            let stage = try open("say 네", try EngineSession(newDocument: "hwpx", template: template))
+            let panel = stage.panel
+            #expect(panel.descendants(NSTextField.self).contains { $0.stringValue == hello } && panel.composer.input.placeholder == "메모를 붙이거나 파일을 끌어 놓으세요")
+            try Screen.shoot(stage.window.workspace, "assist-\(template ?? "blank")")
+            let row = try #require(panel.descendants(IdeaRow.self).first)
+            #expect(row.accessibilityLabel() == first)
+            panel.composer.text = "10월 3일 회의"
+            _ = row.accessibilityPerformPress()
+            #expect(!stage.assistant.isWorking && !stage.assistant.hasTalk && panel.composer.text.hasSuffix("줘.\n\n10월 3일 회의"), "\(panel.composer.text)")
+            #expect(stage.window.window?.firstResponder === panel.composer.input && panel.composer.input.selectedRange().location == panel.composer.text.utf16.count)
+            // 두 번 눌러도 말이 겹치지 않는다.
+            _ = row.accessibilityPerformPress()
+            #expect(panel.composer.text.components(separatedBy: "아래 내용으로").count == 2)
+            // 다른 할 일을 누르면 앞의 말이 바뀐다. 사람이 적은 메모는 남는다.
+            guard template == nil else { continue }
+            _ = try #require(panel.descendants(IdeaRow.self).dropFirst().first).accessibilityPerformPress()
+            #expect(panel.composer.text == "아래 내용으로 공문을 써 줘.\n\n10월 3일 회의")
+        }
+    }
+
+    @Test("템플릿을 채운 것은 카드에서 한 줄이고, 펼치면 곳마다 그리로 간다. 새 문서를 만든 것도 한 줄이다")
+    func filling() throws {
+        let fill = #"call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p4", "text": "□ 정보화 교육이 모자라다"}}, {"do": "text.rewrite", "with": {"at": "s1/p5", "text": "ㅇ 현황: 이수율 42%"}}, {"do": "para.delete", "with": {"from": "s1/p6", "to": "s1/p6"}}, {"do": "field.fill", "with": {"field": {"name": "작성 부서"}, "text": "기획과"}}]}"#
+        let stage = try open(fill + "\nsay 채웠습니다.", try EngineSession(newDocument: "hwpx", template: "plan"))
+        stage.send("채워 줘")
+        stage.finish()
+        let spot = try #require(stage.assistant.report?.spots.first)
+        #expect(stage.assistant.report?.spots.count == 1 && spot.kind == .filled && spot.count == 4)
+        #expect(stage.assistant.turns.last?.facts == "아직 채우지 않은 곳 16곳(1쪽부터) · 보기 값이 남은 표나 차트 2개 · 쪽수, 서식, 원래 있던 숫자는 그대로입니다", "\(stage.assistant.turns.last?.facts ?? "")")
+        let card = try #require(stage.panel.descendants(ChangeCard.self).first { !$0.isHiddenOrHasHiddenAncestor })
+        #expect(card.descendants(NSTextField.self).contains { $0.stringValue == "템플릿 채우기 · 4곳" })
+        stage.panel.open(spot)
+        stage.window.workspace.layoutSubtreeIfNeeded()
+        let parts = card.descendants(PartRow.self)
+        #expect(parts.map(\.title) == ["기획과", "□ 정보화 교육이 모자라다", "ㅇ 현황: 이수율 42%", "지운 문단"], "\(parts.map(\.title))")
+        try Screen.shoot(stage.window.workspace, "assist-filled")
+        parts[2].sendAction(parts[2].action, to: parts[2].target)
+        #expect(stage.bench.session.place?.from.hasPrefix("s1/p5") == true)
+        stage.assistant.revert([spot])
+        #expect(stage.assistant.report == nil && stage.bench.session.unfilled?.count == 20)
+
+        let made = try open(#"call edit {"ops": [{"do": "document.start", "with": {"template": "plan"}}]}"# + "\n" + fill + "\nsay 썼습니다.", try EngineSession(newDocument: "hwpx"))
+        made.send("계획서 써 줘")
+        made.finish()
+        let begun = try #require(made.assistant.report?.spots.first)
+        #expect(made.assistant.report?.spots.count == 1 && begun.kind == .begun && ReviewWords.line(begun).value.hasPrefix("새 문서 · "), "\(ReviewWords.line(begun))")
+        #expect(made.assistant.turns.last?.facts == "새 문서 2쪽 · 아직 채우지 않은 곳 16곳(1쪽부터) · 보기 값이 남은 표나 차트 2개", "\(made.assistant.turns.last?.facts ?? "")")
+        made.panel.open(begun)
+        made.window.workspace.layoutSubtreeIfNeeded()
+        try Screen.shoot(made.window.workspace, "assist-begun")
+        made.assistant.revert([begun])
+        #expect(made.bench.session.stage == .blank && made.assistant.report == nil)
+    }
+
     @Test("일하는 동안 한 말은 끝난 답에 남지 않는다")
     func dropsNarration() throws {
         let stage = try open("say 표를 살펴보겠습니다.\ncall edit {\"ops\": [{\"do\": \"text.rewrite\", \"with\": {\"at\": \"s1/p8\", \"text\": \"효과\"}}]}\nsay 겹치는지 확인하고 있습니다.\ncall read {\"view\": \"lines\"}\nsay 제목을 줄였습니다.")
@@ -1476,11 +1533,12 @@ struct ReviewWordsTests {
     @Test("답만 하는 모드에서는 고치는 일을 권하지 않는다")
     func ideas() {
         for focus in [AssistIdea.Focus.none, .text, .table] {
-            let own = AssistIdea.ideas(focus, hasBlanks: true, canEdit: false)
+            let own = AssistIdea.ideas(focus, .form, canEdit: false)
             #expect(own.count >= 2 && own.allSatisfy { !$0.edits }, "\(own.map(\.title))")
-            #expect(AssistIdea.ideas(focus, hasBlanks: false).count >= 3)
+            #expect(AssistIdea.ideas(focus, .written).count >= 3)
         }
-        #expect(AssistIdea.ideas(.none, hasBlanks: true).first?.title == "양식 채우기")
+        #expect(AssistIdea.ideas(.none, .form).first?.title == "양식 채우기")
+        for stage in [DocumentStage.blank, .template] { #expect(AssistIdea.ideas(.none, stage, canEdit: false).map(\.edits) == [false]) }
     }
 
     @Test("답의 마크다운은 기호가 아니라 모양으로 보인다")

@@ -7,6 +7,12 @@ enum ReviewWords {
     static func facts(_ report: ReviewReport?, pages: (before: Int, after: Int)) -> String {
         guard let report else { return pages.before == pages.after ? "눈에 보이는 것은 그대로입니다" : "\(pages.before)쪽 → \(pages.after)쪽" }
         var (changed, kept): ([String], [String]) = ([], [])
+        if let left = report.unfilled {
+            if left.count > 0 { changed.append("아직 채우지 않은 곳 \(left.count)곳" + (report.unfilledPage.map { "(\($0)쪽\(left.count > 1 ? "부터" : ""))" } ?? "")) }
+            if !left.samples.isEmpty { changed.append("보기 값이 남은 표나 차트 \(left.samples.count)개") }
+        }
+        // 새로 만든 문서에는 그대로인 것이 없다.
+        if report.spots.contains(where: { $0.kind == .begun }), report.spots.count == 1 { return (["새 문서 \(pages.after)쪽"] + changed).joined(separator: " · ") }
         if pages.before == pages.after { kept.append("쪽수") } else { changed.append("\(pages.before)쪽 → \(pages.after)쪽") }
         if report.looksKept { kept.append("서식") }
         let (moved, lost) = (report.figures.filter { $0.after != nil }, report.figures.filter { $0.after == nil })
@@ -51,6 +57,8 @@ enum ReviewWords {
         case .moved: return (place, after.isEmpty ? "문단 이동" : "이동: \(after)")
         case .setting: return ("설정", [spot.setting, spot.label].compactMap { $0 }.joined(separator: " "))
         case .look: return (place, look(spot))
+        case .filled: return ("", "템플릿 채우기 · \(spot.count)곳")
+        case .begun: return ("", after.isEmpty ? "새 문서" : "새 문서 · \(after)")
         }
     }
 
@@ -201,8 +209,37 @@ struct AssistIdea: Equatable {
 
     /// 문서를 고치는 일인가. 답만 하는 모드에서는 권하지 않는다.
     var edits = true
+    /// 보내지 않고 입력칸에 넣는다. 사람이 메모를 이어 붙여야 하는 일이다.
+    var isDraft = false
 
-    static func ideas(_ focus: Focus, hasBlanks: Bool, canEdit: Bool = true) -> [AssistIdea] {
+    /// 고른 것이 없을 때의 인사말
+    static func hello(_ focus: Focus, _ stage: DocumentStage) -> String {
+        switch (focus, stage) {
+        case (.table, _): "고른 표를\n어떻게 할까요?"
+        case (.text, _): "고른 글을\n어떻게 할까요?"
+        case (.none, .template): "무엇으로\n채울까요?"
+        case (.none, .blank): "무엇을\n쓸까요?"
+        case (.none, _): "이 문서에서\n무엇을 할까요?"
+        }
+    }
+
+    /// 채울 것이 있는 문서에서는 메모를 받는 일이 먼저다.
+    static func placeholder(_ stage: DocumentStage) -> String { [.blank, .template].contains(stage) ? "메모를 붙이거나 파일을 끌어 놓으세요" : "요청할 내용을 입력하세요" }
+
+    /// 메모를 이어 붙일 말
+    private static func draft(_ icon: String, _ title: String, _ ask: String) -> AssistIdea { AssistIdea(icon: icon, title: title, ask: ask + "\n\n", isDraft: true) }
+
+    static func ideas(_ focus: Focus, _ stage: DocumentStage, canEdit: Bool = true) -> [AssistIdea] {
+        let whatToTell = AssistIdea(icon: "questionmark.circle", title: "무엇을 알려 줘야 하는지 묻기", ask: "이 템플릿을 채우려면 내가 무엇을 알려 줘야 하는지 물어봐 줘. 문서는 고치지 마.", edits: false)
+        if focus == .none, stage == .template { return (canEdit ? [draft("square.and.pencil", "메모로 이 템플릿 채우기", "아래 내용으로 이 템플릿을 채워 줘.")] : []) + [whatToTell] }
+        if focus == .none, stage == .blank {
+            guard canEdit else { return [AssistIdea(icon: "questionmark.circle", title: "무엇을 준비하면 되는지 묻기", ask: "보고서, 공문, 회의록을 쓰려면 저마다 무엇을 준비하면 되는지 짧게 알려 줘. 문서는 고치지 마.", edits: false)] }
+            return [
+                draft("doc.text", "메모로 보고서 쓰기", "아래 내용으로 보고서를 써 줘."), draft("envelope", "메모로 공문 쓰기", "아래 내용으로 공문을 써 줘."),
+                draft("person.2", "메모로 회의록 쓰기", "아래 내용으로 회의록을 써 줘."),
+            ]
+        }
+        let hasBlanks = stage == .form
         let fill = AssistIdea(icon: "square.and.pencil", title: "양식 채우기", ask: "이 양식에 무엇을 채워야 하는지 살펴보고, 내가 알려 줘야 할 것을 물어봐 줘.", edits: false)
         let own: [AssistIdea] = switch focus {
         case .text: [

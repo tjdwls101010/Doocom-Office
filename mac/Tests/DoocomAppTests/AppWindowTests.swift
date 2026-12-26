@@ -68,6 +68,132 @@ struct AppWindowTests {
         #expect(app.panel("첫 화면") === first && (first.contentView as? StartView)?.start is NSButton)
     }
 
+    /// 뒤에서 여는 템플릿을 기다린다.
+    private func wait(_ isDone: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: 20)
+        while !isDone(), Date() < end { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01)) }
+    }
+
+    @Test("갤러리")
+    func gallery() throws {
+        for template in Template.all {
+            let view = TemplateGallery(returns: template.key != "plan", onStart: { _ in }, onLeave: {})
+            let table = try #require(view.start as? NSTableView)
+            let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable], backing: .buffered, defer: true)
+            window.contentView = view
+            table.selectRowIndexes([try #require((table as? NamedList)?.names.firstIndex(of: template.name))], byExtendingSelection: false)
+            wait { view.descendants(NSView.self).contains { $0.accessibilityLabel()?.hasPrefix("\(template.name) 미리 보기") == true } }
+            try check(view, "갤러리-\(template.key)")
+        }
+    }
+
+    @Test("갤러리는 글쇠만으로 고르고 연다. 첫 화면에서 왔으면 그 칸으로 돌아가고, 메뉴로 바로 왔으면 닫힌다")
+    func galleryKeys() throws {
+        func press(_ view: NSView, _ code: UInt16, _ text: String) throws { view.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))) }
+        let app = AppDelegate(preferences: Preferences(store: nil))
+        app.act(.templates)
+        let window = try #require(app.panel(Brand.current.name))
+        defer { window.close() }
+        let alone = try #require(window.contentView as? TemplateGallery)
+        #expect(!alone.descendants(ToolButton.self).contains { $0.title == "템플릿" }, "돌아갈 첫 화면이 없다")
+        try press(try #require(alone.start), 0x35, "\u{1b}")
+        #expect(!window.isVisible)
+        // 첫 화면에서 들어간 길
+        app.act(.start)
+        (window.contentView as? StartView)?.onTemplates()
+        let gallery = try #require(window.contentView as? TemplateGallery)
+        #expect(window.isVisible && window.firstResponder === gallery.start && gallery.descendants(ToolButton.self).contains { $0.title == "템플릿" })
+        app.act(.templates)
+        #expect(window.contentView === gallery, "보던 것을 다시 만들지 않는다")
+        try press(try #require(gallery.start), 0x35, "\u{1b}")
+        let start = try #require(window.contentView as? StartView)
+        #expect((window.firstResponder as? NSButton)?.title == "템플릿에서 시작하기" && window.firstResponder === start.start)
+        // 고르는 글쇠
+        var picked: [String] = []
+        let view = TemplateGallery(returns: false, onStart: { picked.append($0.key) }, onLeave: {})
+        let holder = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        holder.contentView = view
+        view.layoutSubtreeIfNeeded()
+        let table = try #require(view.start as? NSTableView)
+        try press(table, 0x24, "\r")
+        try press(table, 0x7D, "\u{F701}")
+        try press(table, 0x24, "\r")
+        try press(table, 0x05, "ㅎ")
+        try press(table, 0x24, "\r")
+        #expect(picked == ["short-report", "plan", "minutes"])
+        let begin = try #require(view.descendant(PushButton.self))
+        begin.sendAction(begin.action, to: begin.target)
+        #expect(begin.keyEquivalent == "\r" && picked.last == "minutes" && picked.count == 4)
+        // 목록의 빈 곳을 눌러도 고른 것이 남는다.
+        table.deselectAll(nil)
+        #expect(table.selectedRow >= 0)
+        // 좌우 글쇠는 쪽을 넘긴다. 초점이 단추에 있어도 위아래는 템플릿이다.
+        table.selectRowIndexes([3], byExtendingSelection: false)
+        let paper = try #require(view.descendants(NSScrollView.self).last?.documentView)
+        func page(_ number: Int, of count: Int, _ name: String) -> Bool { paper.accessibilityLabel() == "\(name) 미리 보기, 모두 \(count)쪽 가운데 \(number)쪽" }
+        wait { page(1, of: 16, "업무보고") }
+        #expect(page(1, of: 16, "업무보고") && paper.accessibilityHelp()?.contains("조직도") == true && paper.visibleRect.minX == 0)
+        for _ in 0..<3 { try press(table, 0x7C, "\u{F703}") }
+        #expect(page(4, of: 16, "업무보고"))
+        try press(begin, 0x7B, "\u{F702}")
+        #expect(page(3, of: 16, "업무보고"))
+        let step = paper.visibleRect.minX / 2
+        #expect(step > 300 && step < paper.visibleRect.width, "한 쪽이 다 보이고 다음 쪽이 걸린다: \(step) \(paper.visibleRect)")
+        // 세로 바퀴도 쪽을 넘긴다. 종이 위의 바퀴는 굴리는 뷰가 먼저 받는다.
+        let scroll = try #require(paper.enclosingScrollView)
+        for (turn, number) in [(-3, 4), (3, 3)] as [(Int32, Int)] {
+            let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: turn, wheel2: 0, wheel3: 0).flatMap(NSEvent.init(cgEvent:)))
+            scroll.scrollWheel(with: wheel)
+            #expect(page(number, of: 16, "업무보고"), "\(paper.accessibilityLabel() ?? "")")
+        }
+        // 굴리다 놓으면 가까운 쪽에 맞는다.
+        scroll.contentView.scroll(to: NSPoint(x: step * 6.4, y: 0))
+        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        #expect(page(7, of: 16, "업무보고") && abs(paper.visibleRect.minX - step * 6) < 1)
+        for _ in 0..<20 { try press(table, 0x7C, "\u{F703}") }
+        #expect(page(16, of: 16, "업무보고") && view.descendants(ToolButton.self).filter { !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled }.map(\.title) == ["앞 쪽"])
+        try press(begin, 0x7D, "\u{F701}")
+        #expect(table.selectedRow == 5, "묶음의 이름은 건너뛴다")
+        try press(begin, 0x7E, "\u{F700}")
+        try press(begin, 0x7E, "\u{F700}")
+        try press(begin, 0x7E, "\u{F700}")
+        try press(begin, 0x7E, "\u{F700}")
+        #expect(table.selectedRow == 1)
+        wait { page(1, of: 1, "짧은 보고서") }
+        #expect(page(1, of: 1, "짧은 보고서") && paper.visibleRect.minX == 0 && view.descendants(ToolButton.self).allSatisfy(\.isHiddenOrHasHiddenAncestor), "한 쪽뿐이면 쪽 단추가 없다")
+    }
+
+    @Test("템플릿으로 연 문서는 고치지 않은 새 문서다. 첫 채울 자리에서 바로 치고, 두컴 AI를 쓰면 그 입력칸에서 시작한다", arguments: ["hwpx", "hwp"])
+    func fromTemplate(format: String) throws {
+        for template in Template.all {
+            let document = try HancomDocument(template, format: format)
+            #expect(document.displayName == template.name && document.savingFormat == format && !document.isDocumentEdited && document.fileURL == nil && document.session?.summary?.format == format)
+            document.makeWindowControllers()
+            let own = try #require(document.windowControllers.first as? DocumentWindowController)
+            defer { document.close() }
+            own.startFilling()
+            let before = try #require(own.session.unfilled)
+            #expect(before.template == template.key && !own.session.isModified)
+            // 갤러리에서 누른 Return을 아직 떼지 않았다. 골라 둔 안내 문장이 줄바꿈으로 바뀌지 않는다.
+            own.pageView.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: true, keyCode: 0x24)))
+            #expect(!own.session.isModified)
+            own.pageView.insertText("새 글", replacementRange: NSRange(location: NSNotFound, length: 0))
+            #expect(own.session.unfilled?.count == before.count - 1 && own.session.paragraphText.contains("새 글"), "\(template.key)")
+            own.session.undo()
+            #expect(own.session.unfilled == before && !own.session.isModified)
+        }
+        let preferences = Preferences(store: nil)
+        preferences.assistIsOn = true
+        let own = DocumentWindowController(session: try EngineSession(newDocument: format, template: "work-report"), preferences: preferences)
+        defer { own.close() }
+        own.startFilling()
+        #expect(own.options.assist && own.state.panels.assist && own.session.chosenParagraphs.isEmpty, "고른 글이 있으면 부탁이 그것만 고친다")
+        #expect((own.window?.firstResponder as? NSView)?.isDescendant(of: try #require(own.workspace.assist)) == true)
+        // 이미 열려 있던 판을 닫지 않는다.
+        own.startFilling()
+        #expect(own.options.assist && own.state.panels.assist)
+    }
+
     @Test("설정과 도움말")
     func settings() throws {
         let settings = SettingsView(preferences: Preferences(store: nil))

@@ -127,7 +127,7 @@ struct EngineCall: Sendable {
 
 /// 창이나 앱이 하는 일. 문서를 바꾸지 않거나, 전용 C 함수로 바꾼다.
 enum ScreenAction: Equatable, Sendable {
-    case start, share, print, exportPDF, exportPNG, exportText(markdown: Bool), savePicture, saveAllPictures
+    case start, templates, share, print, exportPDF, exportPNG, exportText(markdown: Bool), savePicture, saveAllPictures
     case extendSelection, copyFormat, pasteFormat, brushFormat, deleteWord(forward: Bool), deleteLine, deleteToLineEnd
     case find, findSelection, findNext, findPrevious, replace, commandPalette
     case toggleRibbon, setLayout(ChromeLayout), toggleSidebar, showPane(SidebarView.Pane), moveFocus(Int), toggleInspector, toggleAssist, assistSettings, toggleRuler, toggleLineNumbers, toggleMarks, toggleBareLines, toggleSpelling
@@ -234,7 +234,7 @@ extension Command {
         return switch own {
         // 보이는 대로 저장해서 넘긴다.
         case .share: .settles
-        case .start, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleRuler, .toggleLineNumbers, .toggleMarks, .toggleBareLines, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage, .allPages, .showMissingFonts: .goes
+        case .start, .templates, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleRuler, .toggleLineNumbers, .toggleMarks, .toggleBareLines, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage, .allPages, .showMissingFonts: .goes
         default: .waits
         }
     }
@@ -249,7 +249,7 @@ extension Command {
         case .system(let selector): !changesDocument && ![#selector(NSText.copy(_:)), #selector(NSResponder.selectAll(_:))].contains(selector)
         case .screen(let own):
             switch own {
-            case .start, .share, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleSpelling, .zoomIn, .zoomOut, .allPages, .find, .findNext, .findPrevious, .commandPalette, .nextMisspelling, .showMissingFonts: true
+            case .start, .templates, .share, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleSpelling, .zoomIn, .zoomOut, .allPages, .find, .findNext, .findPrevious, .commandPalette, .nextMisspelling, .showMissingFonts: true
             default: false
             }
         }

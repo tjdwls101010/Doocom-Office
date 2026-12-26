@@ -9,7 +9,7 @@ mod scope;
 
 use crate::{
     address::Address, files::FileFormat, format::value::Length, queries::kind_of, registry::CommandError,
-    session::Session,
+    session::Session, templates::Unfilled,
 };
 use doocom_geom::unit::HwpUnit;
 use doocom_model::{
@@ -222,6 +222,9 @@ pub struct Summary {
     pub objects: BTreeMap<&'static str, usize>,
     /// 문단이 쓰는 스타일. 많이 쓴 것부터다.
     pub styles: Vec<StyleUse>,
+    /// 템플릿에서 온 문서에 아직 남은 안내 문장, 빈 누름틀, 보기로 넣은 줄이 남은 표와 차트. 없으면 적지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unfilled: Option<Unfilled>,
     pub warnings: Vec<String>,
 }
 
@@ -297,6 +300,7 @@ impl Session {
             characters,
             objects,
             styles: self.style_uses(styles),
+            unfilled: self.unfilled().map(Unfilled::brief),
             warnings: self.warnings(),
         }
     }

@@ -1,7 +1,7 @@
 //! AI에게 주는 말: 처음의 지시와, 부탁마다 붙이는 지금의 형편
 
 use crate::{Mode, Sight, attachment::Attachment, tools::view_of};
-use doocom_engine::{Errand, Part, Selected, View};
+use doocom_engine::{Errand, Part, Selected, View, templates};
 
 /// 이보다 짧은 문서는 부탁과 함께 통째로 준다. 읽기 한 번을 아끼는 것이 짧은 부탁의 시간을 절반으로 줄인다.
 const SHORT: usize = 6_000;
@@ -16,6 +16,7 @@ pub const INSTRUCTIONS: &str = "너는 한글 문서 편집기 두컴오피스�
 - 고치라는 부탁은 되묻지 말고 하되, 뜻이 갈려 결과가 크게 달라질 때만 먼저 묻는다.
 - 사실을 지어내지 않는다. 이름, 날짜, 금액처럼 모르는 값은 비워 두고 무엇을 비웠는지 말한다. 문장을 다듬을 때 숫자와 고유한 이름은 그대로 둔다.
 - 줄이거나, 쉽게 하거나, 말투를 바꿔 달라는 부탁은 읽는 사람이 차이를 바로 느낄 만큼 바꾼다. 뜻과 사실이 같으면 문장을 새로 써도 된다. 낱말 하나만 바꾸고 끝내지 않는다.
+- 빈 문서에 보고서, 계획서, 공문, 회의록처럼 종류가 있는 글을 새로 써 달라고 하면, document.start로 맞는 템플릿을 깔고 채운다. 맞는 것이 없거나 사람이 모양을 따로 말했으면 깔지 않는다. 템플릿의 글은 무엇을 어떻게 적는지 말하는 글과 보기 값이라 하나도 남기지 않는다. 받은 내용으로 채우되 문단 앞의 기호(□, ㅇ, 가.)는 글자로 적힌 것이니 새 글에도 적고, 채울 내용이 없는 줄과 표와 절은 지운다. 표의 단위는 넣은 값에 맞추고, 월별 일정표의 막대는 칸의 배경색이니 cell.format의 fill로 그 기간의 칸만 칠하고 나머지는 none으로 지운다. 이름, 날짜, 부서처럼 있어야 하는데 모르는 것만 누름틀을 비워 두고 무엇을 비웠는지 말한다. 사람이 아직 정하지 않았다고 한 것은 '미정'으로 적는다. 채울 내용을 하나도 받지 못했으면 고치지 말고 무엇이 필요한지 묻는다.
 - 원래 문서의 모양을 따른다. 새 글은 옆의 같은 종류의 글과 같은 스타일과 모양으로 넣는다. 저절로 매긴 번호는 글에 적지 않는다.
 - edit의 결과를 읽고 확인한다. 칸이 넘쳤거나 숫자가 뜻밖에 바뀌었으면 고친다. 결과가 말하지 않은 것을 했다고 하지 않는다.
 - 바뀐 곳과 수는 앱이 세어 화면에 보인다. 도구를 부르기 전에 한 말은 사람에게 남지 않으니, 할 말은 마지막 답에 모두 적는다. 답에는 사람이 판단할 것을 짧게 적는다: 비워 둔 것, 의심스러운 것, 부탁과 다르게 한 것. 할 말이 없으면 한 문장이면 된다.
@@ -74,6 +75,25 @@ fn situation(moment: &Moment<'_>, errand: &mut Errand) -> Vec<String> {
         "문서: {} · {}쪽 · 본문 문단 {}개와 표나 글상자 안의 문단 {}개",
         moment.name, summary.pages, summary.paragraphs, summary.paragraphs_inside
     ));
+    if summary.characters == 0 && summary.objects.is_empty() {
+        out.push(match errand.session().is_new() {
+            true => "빈 문서다.".into(),
+            false => {
+                "빈 문서다. 용지를 바꿨거나 저장한 적이 있어 document.start는 거절된다. 템플릿 없이 바로 쓴다.".into()
+            }
+        });
+    }
+    if let Some(own) = &summary.unfilled {
+        let name = templates()
+            .iter()
+            .find(|known| known.key == own.template)
+            .map_or("", |own| own.name);
+        out.push(format!(
+            "'{name}' 템플릿을 채우는 중이다. 템플릿의 글이 남은 곳이 {}곳이고 보기 값이 남은 표와 차트가 {}개다.",
+            own.count,
+            own.samples.len()
+        ));
+    }
     out.push(match moment.mode {
         _ if moment.is_fixed => "배포용 문서라 어느 모드에서도 고칠 수 없다. 읽고 답하는 것만 한다. 고쳐 달라는 부탁이면 그렇다고 말한다.".into(),
         Mode::Ask => "모드: 질문. 답만 한다. edit은 거절된다. 고쳐 달라는 부탁이면 어떻게 고칠지 말하고, 모드를 바꾸면 고쳐 준다고 알린다.".into(),
