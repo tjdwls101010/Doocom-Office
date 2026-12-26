@@ -92,8 +92,7 @@ pub fn run(name: Option<&str>, script: &str, full: bool) -> Result<Value, Failur
         .edit(name, &rev, &json!(ops.collect::<Vec<_>>()))
         .map_err(no_door)?
         .map_err(refused)?;
-    let most = if full { usize::MAX } else { output::MOST_CHANGED };
-    output::shorten(&mut result, "changed", most);
+    output::shorten_outcome(&mut result, full);
     let mut out = json!({ "saved": null });
     if let (Some(out), Value::Object(own)) = (out.as_object_mut(), result) {
         out.extend(own);

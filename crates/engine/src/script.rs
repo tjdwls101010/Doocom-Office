@@ -262,7 +262,7 @@ impl Session {
             first_moved: self.first_moved(starts),
             merged_cells,
             substituted_fonts,
-            unfilled: self.unfilled().map(Unfilled::brief),
+            unfilled: self.unfilled(),
             unknown,
         })
     }

@@ -119,8 +119,9 @@ pub fn limits() -> String {
 
 pub fn full() -> String {
     format!(
-        "결과의 목록을 자르지 않는다. 적지 않으면 changed는 {}개, save의 목록은 {}개까지다",
+        "목록을 자르지 않는다. 적지 않으면 changed는 {}개, unfilled는 {}개, save는 {}개까지다",
         output::MOST_CHANGED,
+        output::MOST_UNFILLED,
         output::MOST_REWRITTEN
     )
 }
