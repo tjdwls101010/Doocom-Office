@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use doocom_engine::{Address, Operation, Part, Session, View};
+use doocom_engine::{Address, FileFormat, Operation, Part, Session, Stage, View};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -612,10 +612,18 @@ fn 채울_칸이_많은_문서를_알아본다() {
         let count = rows.as_array().unwrap().len();
         let table = json!({ "at": "s1/p1", "rows": count, "columns": 2, "text": rows });
         session.run("table.create", table).unwrap();
-        session.has_blanks()
+        session.stage()
     };
     let rows = |count: usize| Value::Array(vec![json!(["이름", ""]); count]);
-    assert!(made(rows(5)));
-    assert!(!made(rows(4)));
-    assert!(!made(Value::Array(vec![json!(["", ""]); 8])));
+    assert_eq!(made(rows(5)), Stage::Form);
+    assert_eq!(made(rows(4)), Stage::Written);
+    assert_eq!(made(Value::Array(vec![json!(["", ""]); 8])), Stage::Written);
+    // 막 만든 빈 문서와, 용지만 바꾼 것과, 채우는 중인 템플릿
+    let mut own = Session::new(FileFormat::Hwpx, fonts());
+    assert_eq!(own.stage(), Stage::Blank);
+    own.run("page.setup", json!({ "at": "s1/p1", "set": { "landscape": true } }))
+        .unwrap();
+    assert_eq!(own.stage(), Stage::Blank);
+    let own = Session::from_template("minutes", FileFormat::Hwpx, fonts()).unwrap();
+    assert_eq!(own.stage(), Stage::Template);
 }

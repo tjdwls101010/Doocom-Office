@@ -14,8 +14,8 @@ extension EngineSession {
 
     /// 아직 확인하지 않은 AI의 고침들
     public var review: ReviewReport? { ask("review") }
-    /// 채우라고 비워 둔 곳이 많은 문서인가
-    public var hasBlanks: Bool { ask("blanks") ?? false }
+    /// 쓰는 일의 어디쯤인 문서인가
+    public var stage: DocumentStage { ask("stage") ?? .written }
     /// 고른 것이 걸친 문단들의 주소. 고른 것이 없으면 비어 있다.
     public var chosenParagraphs: [String] { ask("chosen") ?? [] }
     public var place: Place? { ask("place") }

@@ -6,6 +6,7 @@
 
 use crate::{
     address::{Address, ObjectAddress},
+    edit::is_visible,
     fields,
     files::{self, FileFormat, Origin},
     new_document,
@@ -42,6 +43,9 @@ pub struct Template {
     /// 안내 문장처럼 길지만 안내가 아닌 글: 그대로 쓰는 말과 표의 보기
     #[serde(skip)]
     fixed: &'static [&'static str],
+    /// 바꿔 쓰라고 적어 둔 말. 문장에 하나라도 남아 있으면 아직 채우지 않은 곳이다. "(이유)", "(현황)"은 그대로 써도 되는 말이라 아니다.
+    #[serde(skip)]
+    stubs: &'static [&'static str],
 }
 
 const REPORTS: &str = "보고서와 계획서";
@@ -64,6 +68,7 @@ static TEMPLATES: [Template; 5] = [
         group: REPORTS,
         bytes: include_bytes!("../templates/short-report.hwpx"),
         fixed: &[],
+        stubs: &["(핵심어)"],
     },
     Template {
         key: "plan",
@@ -73,6 +78,7 @@ static TEMPLATES: [Template; 5] = [
         group: REPORTS,
         bytes: include_bytes!("../templates/plan.hwpx"),
         fixed: SCHEDULE,
+        stubs: &["(첫째 과제)", "(둘째 과제)"],
     },
     Template {
         key: "work-report",
@@ -82,6 +88,7 @@ static TEMPLATES: [Template; 5] = [
         group: REPORTS,
         bytes: include_bytes!("../templates/work-report.hwpx"),
         fixed: SCHEDULE,
+        stubs: &[],
     },
     Template {
         key: "official-letter",
@@ -91,6 +98,7 @@ static TEMPLATES: [Template; 5] = [
         group: LETTERS,
         bytes: include_bytes!("../templates/official-letter.hwpx"),
         fixed: &[],
+        stubs: &[],
     },
     Template {
         key: "minutes",
@@ -101,6 +109,7 @@ static TEMPLATES: [Template; 5] = [
         bytes: include_bytes!("../templates/minutes.hwpx"),
         // 칸의 이름이다. 채우는 칸은 그 옆의 누름틀이다.
         fixed: &["회의 이름"],
+        stubs: &[],
     },
 ];
 
@@ -128,6 +137,8 @@ struct Contents {
     guides: Vec<String>,
     /// 자리를 비운 글("○○부 업무보고", "(부서 이름)")과 보기로 적은 긴 글("바로 시행할 수 있음"). 사람도 쓸 만한 말이라 문단 전체가 같을 때만 본다.
     wholes: HashSet<String>,
+    /// 바꿔 쓰라고 적어 둔 말
+    stubs: &'static [&'static str],
     /// 누름틀의 (이름, 안내문)
     fields: HashSet<(String, String)>,
     /// 보기로 넣은 표의 줄들. 글이 있는 칸만이다. 칸을 더하거나 지워도 알아본다.
@@ -138,6 +149,12 @@ struct Contents {
     has_charts: bool,
     /// 채우고 남는 글(제목, 표의 머리)과 누름틀. 어느 템플릿에서 왔는지 가릴 때 쓴다.
     traces: HashSet<String>,
+    /// 문단마다의 글 모두와, 빈 누름틀이 든 문단의 글, 표마다의 줄 모두. 사람이 손대지 않은 것인지 견줄 때 쓴다.
+    texts: HashSet<String>,
+    blanks: HashSet<String>,
+    lines: HashSet<Vec<String>>,
+    /// 템플릿에 있는 개체의 종류. 없는 것은 사람이 넣은 것이다.
+    kinds: HashSet<&'static str>,
 }
 
 /// 남은 곳들
@@ -316,10 +333,7 @@ fn known() -> &'static Known {
     KNOWN.get_or_init(|| {
         let own = TEMPLATES.iter().map(|own| {
             let loaded = own.load();
-            loaded.map_or_else(
-                |_| Contents::default(),
-                |loaded| Contents::of(&loaded.document, own.fixed),
-            )
+            loaded.map_or_else(|_| Contents::default(), |loaded| Contents::of(&loaded.document, own))
         });
         let mut contents: Vec<Contents> = own.collect();
         // 여러 템플릿에 있는 글은 어느 것에서 왔는지 말해 주지 않는다.
@@ -391,14 +405,23 @@ impl Seen<'_> {
 }
 
 impl Contents {
-    fn of(document: &Document, fixed: &[&str]) -> Contents {
+    fn of(document: &Document, template: &Template) -> Contents {
         let (blanks, fields) = fields_of(document);
         let written: Vec<(ParagraphPath, String)> = written(document, &blanks)
-            .filter(|(_, own)| !fixed.contains(&&own[..]))
+            .filter(|(_, own)| !template.fixed.contains(&&own[..]))
             .collect();
         let guides: HashSet<&str> = written.iter().flat_map(|(_, own)| sentences(own)).collect();
+        let text_at = |own: &Blank| document.paragraph(&own.0.path).map(|own| words(own));
         let mut own = Contents {
+            stubs: template.stubs,
             guides: guides.into_iter().map(str::to_owned).collect(),
+            texts: document.every_paragraph().map(|(_, own)| words(own)).collect(),
+            blanks: blanks.iter().filter_map(text_at).collect(),
+            lines: tables(document).flat_map(|(_, own)| rows(own)).collect(),
+            kinds: controls(document)
+                .filter(|(_, own)| is_visible(own))
+                .map(|(_, own)| kind_of(own))
+                .collect(),
             has_charts: controls(document).any(|(_, own)| is_chart(own)),
             ..Contents::default()
         };
@@ -440,6 +463,10 @@ impl Contents {
         own
     }
 
+    fn has_stub(&self, text: &str) -> bool {
+        self.stubs.iter().any(|own| text.contains(own))
+    }
+
     fn guides_in(&self, text: &str) -> bool {
         is_long(text) && self.guides.iter().any(|own| text.contains(&own[..]))
     }
@@ -471,7 +498,7 @@ impl Contents {
         let written = seen
             .written
             .iter()
-            .filter(|(_, own, guiding)| guiding.contains(&nth) || self.wholes.contains(own));
+            .filter(|(_, own, guiding)| guiding.contains(&nth) || self.wholes.contains(own) || self.has_stub(own));
         let fields = seen.blanks.iter().filter(|(_, own)| self.fields.contains(own));
         let mut places: Vec<(Position, bool)> = written
             .map(|(path, ..)| (beginning(path), false))
@@ -516,6 +543,67 @@ fn left_of(document: &Document) -> Option<(usize, Left)> {
     (!left.places.is_empty() || !left.samples.is_empty()).then_some((own, left))
 }
 
+/// 아직 채우는 중인 문서의 템플릿. AI가 고친 곳 가운데 템플릿을 채운 것과 사람의 글을 고친 것을 가른다.
+#[derive(Clone, Copy)]
+pub(crate) struct Filling(&'static Contents);
+
+impl std::fmt::Debug for Filling {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Filling")
+    }
+}
+
+impl Filling {
+    pub(crate) fn of(document: &Document) -> Option<Filling> {
+        let (nth, _) = left_of(document)?;
+        known().contents.get(nth).map(Filling)
+    }
+
+    /// 사람이 손대지 않은 템플릿의 문단인가. 안에 든 표와 글상자까지 본다.
+    pub(crate) fn holds(self, own: &Paragraph) -> bool {
+        let text = words(own);
+        (text.is_empty() || self.0.texts.contains(&text)) && own.controls().all(|(_, own)| self.holds_inside(own))
+    }
+
+    fn holds_inside(self, own: &Control) -> bool {
+        if is_visible(own) && !self.0.kinds.contains(kind_of(own))
+            || !rows(own).iter().all(|own| self.0.lines.contains(own))
+        {
+            return false;
+        }
+        own.lists
+            .iter()
+            .flat_map(|own| &own.paragraphs)
+            .all(|own| self.holds(own))
+    }
+
+    /// 채우라고 둔 자리였는가. 표의 다른 칸을 사람이 고쳤어도 그렇다.
+    pub(crate) fn is_place(self, own: &Paragraph) -> bool {
+        let text = words(own);
+        text.is_empty() || self.0.blanks.contains(&text) || self.0.wholes.contains(&text) || self.0.guides_in(&text)
+    }
+
+    /// 이 문단을 품은 표들이 모두 템플릿 그대로인가
+    pub(crate) fn holds_around(self, document: &Document, path: &ParagraphPath) -> bool {
+        owners(path).all(|at| {
+            let own = document.paragraph(&at.path);
+            let own = own.and_then(|own| own.controls().find(|(offset, _)| *offset == at.offset));
+            own.is_some_and(|(_, own)| self.holds_inside(own))
+        })
+    }
+}
+
+/// 글도 보이는 것도 없는 문서인가. 용지만 바꾼 것도 그렇다.
+pub(crate) fn is_blank(document: &Document) -> bool {
+    document.sections.len() == 1
+        && document.every_paragraph().all(|(_, own)| {
+            words(own).is_empty()
+                && own
+                    .controls()
+                    .all(|(_, own)| matches!(own.kind, ControlKind::SectionStart | ControlKind::Columns))
+        })
+}
+
 /// 원본의 이름표를 지운 문단. 짝을 잇는 `pair`는 두 끝을 잇는 것이라 남긴다.
 fn unsourced(own: &Paragraph) -> Paragraph {
     let mut own = own.clone();
@@ -550,6 +638,11 @@ impl Unfilled {
 }
 
 impl Session {
+    /// 방금 만든 빈 문서인가. 템플릿은 여기에만 깐다.
+    pub fn is_new(&self) -> bool {
+        is_untouched(self.document())
+    }
+
     /// 템플릿으로 시작한 문서. 파일을 연 것과 같되 경로가 없고, 고친 것도 없다. 처음 저장할 때 `format`으로 쓴다.
     pub fn from_template(key: &str, format: FileFormat, fonts: Fonts) -> Result<Session, String> {
         let template = Template::find(key).ok_or_else(|| format!("`{key}`라는 템플릿은 없다"))?;

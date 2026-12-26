@@ -360,6 +360,10 @@ fn 안내_문장의_일부만_고쳤으면_아직_채우지_않은_곳이다() {
         ("text.replace", json!({ "find": find("핵심어)"), "replace": "예산)" })),
         ("text.insert", json!({ "at": "s1/p5@0", "text": "예산이 줄었다. " })),
         (
+            "text.rewrite",
+            json!({ "at": "s1/p7", "text": "ㅇ (핵심어) 이용자가 231명으로 늘었다" }),
+        ),
+        (
             "text.replace",
             json!({ "find": find("가장 중요한 내용을 먼저 적는다."), "replace": "예산이 줄었다." }),
         ),

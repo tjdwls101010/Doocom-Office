@@ -65,7 +65,7 @@ final class AssistPanel: Surface {
     var onReturn: () -> Void = {}
     var onSettings: () -> Void = {}
     /// 고른 것(글, 표, 없음)과, 채울 칸이 많은 문서인가
-    var focus: () -> (AssistIdea.Focus, hasBlanks: Bool) = { (.none, false) }
+    var focus: () -> (AssistIdea.Focus, DocumentStage) = { (.none, .written) }
 
     init(assistant: Assistant, center: AssistCenter = .shared, preferences: Preferences) {
         (self.assistant, self.center, self.preferences) = (assistant, center, preferences)
@@ -217,7 +217,7 @@ final class AssistPanel: Surface {
         showTurns()
         let model = kind.flatMap { preferences.assistModels[$0] }.flatMap { id in preferences.models(of: kind ?? "").first { $0[0] == id }?[1] ?? id }
         composer.update(
-            Composer.Shown(sight: assistant.sight, document: assistant.host?.documentName ?? "이 문서", file: assistant.host?.documentFile, files: assistant.attached, reading: assistant.reading, mode: assistant.modeNow, agent: kind.map { [AssistCenter.name($0), model].compactMap { $0 }.joined(separator: " · ") }, kind: kind, isWorking: assistant.isWorking, blocked: awaited != nil ? "AI를 확인하는 중입니다" : kind == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : assistant.reading.isEmpty ? nil : "붙인 파일을 읽는 중입니다", placeholder: !assistant.hasTalk ? "요청할 내용을 입력하세요" : "추가로 요청할 내용을 입력하세요", canEdit: assistant.host?.session.state?.editable ?? true),
+            Composer.Shown(sight: assistant.sight, document: assistant.host?.documentName ?? "이 문서", file: assistant.host?.documentFile, files: assistant.attached, reading: assistant.reading, mode: assistant.modeNow, agent: kind.map { [AssistCenter.name($0), model].compactMap { $0 }.joined(separator: " · ") }, kind: kind, isWorking: assistant.isWorking, blocked: awaited != nil ? "AI를 확인하는 중입니다" : kind == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : assistant.reading.isEmpty ? nil : "붙인 파일을 읽는 중입니다", placeholder: !assistant.hasTalk ? AssistIdea.placeholder(focus().1) : "추가로 요청할 내용을 입력하세요", canEdit: assistant.host?.session.state?.editable ?? true),
             dropSight: { [weak self] in self?.assistant.dropSight() }, seeDocument: { [weak self] in self?.assistant.seeDocument() }, detach: { [weak self] in self?.assistant.detach($0) }
         )
         FocusOrder.link(self)
@@ -226,18 +226,21 @@ final class AssistPanel: Surface {
     }
 
     private func showIdeas() {
-        let (focus, hasBlanks) = focus()
-        let now = AssistIdea.ideas(focus, hasBlanks: hasBlanks, canEdit: assistant.modeNow != .ask)
+        let (focus, stage) = focus()
+        let now = AssistIdea.ideas(focus, stage, canEdit: assistant.modeNow != .ask)
         guard now != ideas || start.arrangedSubviews.isEmpty else { return }
         let isFirst = ideas.isEmpty
         ideas = now
         start.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let hello = Label(focus == .none ? "이 문서에서\n무엇을 할까요?" : focus == .table ? "고른 표를\n어떻게 할까요?" : "고른 글을\n어떻게 할까요?", Typeface.greeting, Palette.text, wraps: true)
+        let hello = Label(AssistIdea.hello(focus, stage), Typeface.greeting, Palette.text, wraps: true)
         let head = NSView()
         hello.pin(to: head, insets: NSEdgeInsets(top: 0, left: 8, bottom: 14, right: 8))
         start.addArrangedSubview(head)
         for (index, idea) in now.enumerated() {
-            let row = IdeaRow(idea) { [weak self] in _ = self?.assistant.send(idea.ask) }
+            let row = IdeaRow(idea) { [weak self] in
+                guard idea.isDraft else { _ = self?.assistant.send(idea.ask); return }
+                self?.draft(idea.ask)
+            }
             row.onLeave = { [weak self] way in
                 guard let self else { return }
                 let rows = self.start.arrangedSubviews.compactMap { $0 as? IdeaRow }.filter { !$0.isHidden }
@@ -248,6 +251,15 @@ final class AssistPanel: Surface {
             needsLayout = true
             if isFirst { row.rise(after: 0.03 * Double(index)) }
         }
+    }
+
+    /// 입력칸에 말을 넣고 그 끝에서 이어 쓰게 한다. 이미 적어 둔 글은 그 뒤에 남긴다. 다른 할 일이 넣은 말이면 바꾼다.
+    private func draft(_ text: String) {
+        let old = ideas.filter(\.isDraft).map(\.ask).first(where: composer.text.hasPrefix) ?? ""
+        composer.text = text + composer.text.dropFirst(old.count)
+        window?.makeFirstResponder(composer.input)
+        composer.input.setSelectedRange(NSRange(location: composer.text.utf16.count, length: 0))
+        composer.input.scrollRangeToVisible(composer.input.selectedRange())
     }
 
     private func showTurns() {
@@ -317,6 +329,7 @@ final class AssistPanel: Surface {
         own.card.onAccept = { [weak self] in self?.settle($0) { $0.accept([$1]) } }
         own.card.onRevert = { [weak self] in self?.settle($0) { $0.revert([$1]) } }
         own.card.onOpen = { [weak self] in self?.open($0) }
+        own.card.onGo = { [weak self] in self?.onGo($0, $0) }
         own.onRemedy = { [weak self] in self?.remedy($0) }
         own.onThought = { [weak self] in
             guard let self else { return }

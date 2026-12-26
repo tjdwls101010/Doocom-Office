@@ -14,6 +14,7 @@ use crate::{
     registry::CommandError,
     session::Session,
     settings::SettingKey,
+    templates::Filling,
 };
 use doocom_layout::Area;
 use doocom_model::{
@@ -34,7 +35,7 @@ use std::{
     },
 };
 
-pub use spots::{FigureChange, Look, ReviewReport, Spot, SpotKind};
+pub use spots::{FigureChange, FilledPlace, Look, ReviewReport, Spot, SpotKind};
 
 /// 고친 곳 하나의 이름표. 앱이 켜져 있는 동안 겹치지 않는다.
 pub type SpotId = u64;
@@ -51,8 +52,23 @@ pub struct Review {
     after: Document,
     entries: Vec<Entry>,
     settings: Vec<Setting>,
+    /// 템플릿을 채운 것들. 사람의 글을 고친 것과 가려 한 곳으로 묶는다.
+    fills: HashSet<SpotId>,
+    /// 이 문서가 채우는 중이던 템플릿
+    template: Option<Filling>,
+    /// 빈 문서에서 시작해 만든 것. 그 부탁의 것은 문단마다 적지 않는다.
+    begun: Option<Begun>,
     /// AI가 만든, 보이지 않는 것들(머리말, 책갈피). 이웃 문단으로 넘어가도 넘어온 것이 아니라 새로 생긴 것이다.
     made: Vec<Arc<Control>>,
+}
+
+/// 빈 문서를 통째로 새 문서로 만든 일
+#[derive(Clone, Debug)]
+struct Begun {
+    id: SpotId,
+    was: Document,
+    /// 만든 바로 뒤의 문서. 그 뒤로 달라졌으면 이것만 되돌릴 수 없다. 사람이 이어 쓴 글까지 사라진다.
+    made: Document,
 }
 
 /// 문단 하나에 한 일
@@ -325,6 +341,9 @@ impl Review {
         Review {
             entries: moved.collect(),
             settings: settings.collect(),
+            fills: self.fills.clone(),
+            template: self.template,
+            begun: self.begun.clone().filter(|own| !reverted.contains(&own.id)),
             made: self.made.clone(),
             after: to.clone(),
         }
@@ -347,13 +366,16 @@ impl Review {
                 .filter(|own| !confirmed.contains(&own.id))
                 .cloned()
                 .collect(),
+            fills: self.fills.clone(),
+            template: self.template,
+            begun: self.begun.clone().filter(|own| !confirmed.contains(&own.id)),
         }
     }
 
     /// 이 문서에 확인할 것이 남아 있지 않은가
     pub(crate) fn is_done(&self, now: &Document, confirmed: &HashSet<SpotId>) -> bool {
         let own = self.without(confirmed);
-        own.placed(now).is_empty() && own.live_settings(now).is_empty()
+        own.begun.is_none() && own.placed(now).is_empty() && own.live_settings(now).is_empty()
     }
 
     /// 지금도 AI가 바꾼 그대로인 설정들. 구역의 번호는 지금 문서의 것이다.
@@ -380,6 +402,7 @@ impl Review {
             .iter()
             .map(|own| own.id)
             .chain(self.settings.iter().map(|own| own.id))
+            .chain(self.begun.iter().map(|own| own.id))
             .any(|own| confirmed.contains(&own))
     }
 }
@@ -420,7 +443,8 @@ impl Review {
 
     pub fn ids(&self) -> impl Iterator<Item = SpotId> + '_ {
         let settings = self.settings.iter().map(|own| own.id);
-        self.entries.iter().map(|own| own.id).chain(settings)
+        let begun = self.begun.iter().map(|own| own.id);
+        self.entries.iter().map(|own| own.id).chain(settings).chain(begun)
     }
 }
 
@@ -611,7 +635,14 @@ impl Session {
                 left: ids.len(),
             });
         };
-        let chosen: HashSet<SpotId> = ids.iter().copied().collect();
+        let mut chosen: HashSet<SpotId> = ids.iter().copied().collect();
+        if let Some(begun) = review.begun.as_ref().filter(|own| chosen.contains(&own.id)) {
+            // 만든 뒤로 문서가 달라졌으면 새 문서를 만든 것만 두고 나머지를 되돌린다.
+            if self.is_at(&begun.made) {
+                return Ok(self.back_to_blank(begun, chosen.len()));
+            }
+            chosen.remove(&begun.id);
+        }
         let mut draft = Draft::new(self.document());
         // 되돌리지 못한 곳은 표시도 남긴다.
         let done = review.put_back(&mut draft, &chosen);
@@ -628,8 +659,37 @@ impl Session {
         self.end_typing();
         Ok(Reverted {
             done: done.len(),
-            left: chosen.len() - done.len(),
+            left: ids.len() - done.len(),
         })
+    }
+
+    /// 새 문서를 만든 것을 되돌린다. 문서가 만든 그대로일 때만 부른다.
+    fn back_to_blank(&mut self, begun: &Begun, count: usize) -> Reverted {
+        let first = ParagraphPath::body(0, 0);
+        let mut draft = Draft::new(&begun.was);
+        // 새로 쓴 문단들이 지워지고 빈 문단이 들어왔다.
+        let (new, old) = (self.document().sections.len(), begun.was.sections[0].paragraphs.len());
+        draft.steps.push(Step::Insert {
+            path: first.clone(),
+            count: old,
+        });
+        for section in 0..new {
+            let count = self.document().sections[section].paragraphs.len();
+            let at = if section == 0 {
+                first.with_index(old)
+            } else {
+                ParagraphPath::body(section, 0)
+            };
+            draft
+                .steps
+                .extend((0..count).map(|_| Step::Remove { path: at.clone() }));
+        }
+        let offset = begun.was.paragraph(&first).map_or(0, |own| own.text_start());
+        let caret = Position { path: first, offset };
+        let empty = Review::next(None, &begun.was, &begun.was, &[]);
+        self.adopt_reviewed("두컴 AI의 편집 되돌리기", draft, caret, Arc::new(empty));
+        self.end_typing();
+        Reverted { done: count, left: 0 }
     }
 
     /// 확인하지 않은 것을 모두 되돌린다. 그 뒤에 아무것도 고치지 않았으면 되돌리기와 같은 길이라 고친 표시까지 돌아온다.
@@ -675,6 +735,14 @@ fn broken(document: &Document) -> HashSet<Option<SourceToken>> {
             .map(|(own, _)| Some(own)),
     );
     out
+}
+
+/// 옛 문단을 두 조각으로 나눈 것인가: 앞 조각은 옛 글의 앞이고, 뒤 조각은 옛 글의 뒤로 끝난다.
+fn is_split(old: &Paragraph, head: Option<&Arc<Paragraph>>, tail: Option<&Arc<Paragraph>>) -> bool {
+    let (Some(head), Some(tail), old) = (head, tail, old.units()) else {
+        return false;
+    };
+    head.len() < old.len() && old.starts_with(head.units()) && !tail.is_empty() && old.ends_with(tail.units())
 }
 
 /// 안에 든 표와 글상자의 글까지
