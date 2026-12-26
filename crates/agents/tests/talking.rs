@@ -76,8 +76,12 @@ impl Stage {
     }
 }
 
+/// 실행할 파일은 다른 프로세스(`cp`)가 쓰게 한다. 여기서 바로 쓰면, 쓰는 동안 다른 시험이 띄운 프로세스가 그 파일을 쓰기로 연 채 물려받아 리눅스가 실행을 거절하기도 한다("Text file busy").
 fn write_program(path: &Path, script: &str) {
-    fs::write(path, format!("#!/bin/bash\n{script}")).unwrap();
+    let draft = path.with_extension("draft");
+    fs::write(&draft, format!("#!/bin/bash\n{script}")).unwrap();
+    let copied = Command::new("cp").arg(&draft).arg(path).status().unwrap();
+    assert!(copied.success());
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
