@@ -184,6 +184,124 @@ fn 하던_말은_도구보다_늦게_닿아도_가려진다() {
     assert_eq!(own, ["(도구)", "확인하고 있습니다.", "(하던 말 끝)", "그대로입니다."]);
 }
 
+/// 고치려다 못 한 뒤의 "고쳤습니다"가 다음 AI에게 사실로 가면 안 된다.
+#[test]
+fn 고치지_못했으면_그렇다고_알리고_기록한다() {
+    let same = r#"call edit {"ops": [{"do": "text.replace", "with": {"find": {"text": "비고"}, "replace": "비고", "from": "s1/p3", "to": "s1/p3"}}]}"#;
+    let wrong = r#"call edit {"ops": [{"do": "text.insert", "with": {"at": "s1/p99", "text": "가"}}]}"#;
+    let stage = Stage::new(&format!(
+        "say 살펴봅니다\n{wrong}\nsay 고쳤습니다\n{same}\nsay 고칠 곳이 없습니다\n---\nsay 묻기만 한 답\n---\nsay 네"
+    ));
+    let session = document();
+    let ask = |text: &str| {
+        stage.room.ask(stage.asking(text), &session).unwrap();
+        stage.until(|own| matches!(own, Event::Finished { .. }))
+    };
+    let all = ask("고쳐 줘");
+    let order: Vec<String> = all
+        .iter()
+        .filter_map(|own| match own {
+            Event::Text { text, .. } => Some(text.clone()),
+            Event::Aside { .. } => Some("aside".into()),
+            Event::Editing { .. } => Some("edit".into()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "살펴봅니다",
+            "aside",
+            "edit",
+            "고쳤습니다",
+            "aside",
+            "edit",
+            "고칠 곳이 없습니다"
+        ]
+    );
+    assert!(matches!(
+        all.last(),
+        Some(Event::Finished {
+            has_changes: false,
+            has_edited: true,
+            ..
+        })
+    ));
+    assert!(matches!(
+        ask("얼마야?").last(),
+        Some(Event::Finished {
+            has_changes: false,
+            has_edited: false,
+            ..
+        })
+    ));
+    // 다른 모델로 바꾸면 앞의 대화를 글로 준다.
+    let mut other = stage.asking("고마워");
+    other.choice.model = Some("opus".into());
+    stage.room.ask(other, &session).unwrap();
+    stage.finished();
+    let asks = stage.read("asks");
+    let last = asks.lines().last().unwrap();
+    assert!(last.contains("너: (문서는 바뀌지 않았다) 고칠 곳이 없습니다"), "{last}");
+    assert!(
+        !last.contains("고쳤습니다") && last.contains("너: (문서는 바뀌지 않았다) 묻기만 한 답"),
+        "{last}"
+    );
+    // 같은 프로세스로 이어 물을 때도 안다.
+    let second = asks.lines().find(|own| own.contains("부탁: 얼마야?")).unwrap();
+    assert!(second.contains("앞의 부탁에서 문서는 바뀌지 않았다"), "{second}");
+}
+
+/// (모드, 대본, 다음 AI에게 가는 답)
+#[test]
+fn 다음_부탁에는_문서와_맞는_말만_간다() {
+    let wrong = r#"call edit {"ops": [{"do": "text.insert", "with": {"at": "s1/p99", "text": "가"}}]}"#;
+    let back =
+        r#"call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p2", "text": "매출은 120억 원이다."}}]}"#;
+    for (mode, script, expected) in [
+        (Mode::Ask, "say 네".to_owned(), "네"),
+        // 부르지도 않고 고쳤다고 했다.
+        (
+            Mode::Review,
+            "say 고쳤습니다".into(),
+            "(문서는 바뀌지 않았다) 고쳤습니다",
+        ),
+        // 하나는 거절되고 하나는 들어갔다.
+        (
+            Mode::Auto,
+            format!("{wrong}\nsay 99번째를 고쳤습니다\n{REWRITE}\nsay 매출만 고쳤습니다"),
+            "매출만 고쳤습니다",
+        ),
+        (
+            Mode::Auto,
+            format!("say 고치겠습니다\n{REWRITE}"),
+            "(고쳐서 문서에 넣었다)",
+        ),
+        // 고쳤다가 스스로 되돌렸다.
+        (
+            Mode::Review,
+            format!("{REWRITE}\n{back}\nsay 원래대로 두었습니다"),
+            "(문서는 바뀌지 않았다) 원래대로 두었습니다",
+        ),
+    ] {
+        let stage = Stage::new(&format!("{script}\n---\nsay 네"));
+        let mut session = document();
+        let mut own = stage.asking("고쳐 줘");
+        own.mode = mode;
+        stage.room.ask(own, &session).unwrap();
+        if stage.finished() {
+            stage.put(&mut session);
+        }
+        let mut other = stage.asking("고마워");
+        other.choice.model = Some("opus".into());
+        stage.room.ask(other, &session).unwrap();
+        stage.finished();
+        let asks = stage.read("asks");
+        let last = asks.lines().last().unwrap();
+        assert!(last.contains(&format!("너: {expected}\\n")), "{expected}: {last}");
+    }
+}
+
 #[test]
 fn 추론은_온_대로_전하고_다음_부탁에_넣지_않는다() {
     let stage =
@@ -260,7 +378,8 @@ fn 읽고_고치고_말하고_넣는다() {
     let own: Vec<Value> = own
         .iter()
         .map(|own| json!(own))
-        .filter(|own| own["kind"] != "models")
+        // 고치기를 불렀다는 말은 `Step`과 다른 길로 와서 앞뒤가 정해져 있지 않다.
+        .filter(|own| own["kind"] != "models" && own["kind"] != "editing")
         .collect();
     let expected = [
         json!({ "kind": "step", "number": number, "told": "'매출' 찾는 중", "name": "'매출' 찾기" }),
@@ -269,7 +388,7 @@ fn 읽고_고치고_말하고_넣는다() {
         json!({ "kind": "thinking", "number": number }),
         json!({ "kind": "message", "number": number }),
         json!({ "kind": "text", "number": number, "text": "매출을 고쳤습니다." }),
-        json!({ "kind": "finished", "number": number, "has_changes": true }),
+        json!({ "kind": "finished", "number": number, "has_changes": true, "has_edited": true }),
     ];
     assert_eq!(own, expected);
     // 넣기 전에는 문서가 그대로다.
@@ -585,7 +704,9 @@ fn 끊기면_말하고_다음에는_앞의_대화를_글로_준다() {
     let asks = stage.read("asks");
     let last = asks.lines().last().unwrap();
     assert!(
-        last.contains("앞에서 나눈 대화") && last.contains("사람: 인사해") && last.contains("너: 안녕하세요"),
+        last.contains("앞에서 나눈 대화")
+            && last.contains("사람: 인사해")
+            && last.contains("너: (문서는 바뀌지 않았다) 안녕하세요"),
         "{last}"
     );
     assert!(last.contains("앞의 부탁은 끝까지 가지 못했고"), "{last}");

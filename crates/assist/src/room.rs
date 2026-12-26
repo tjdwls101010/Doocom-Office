@@ -133,10 +133,15 @@ pub enum Event {
     Aside {
         number: u64,
     },
-    /// 답을 마쳤다. 고친 것이 있으면 `fit`을 부를 차례다.
+    /// 고치는 도구(`edit`)를 불렀다. 말과 같은 차례로 온다. 이 뒤의 말은 결과가 문서에 들어가기 전에는 사실이 아닐 수 있다.
+    Editing {
+        number: u64,
+    },
+    /// 답을 마쳤다. 고친 것이 있으면 `fit`을 부를 차례다. `has_edited`면 고치는 도구를 부른 적이 있다: 그런데 고친 것이 없으면 거절됐거나 달라진 것이 없다.
     Finished {
         number: u64,
         has_changes: bool,
+        has_edited: bool,
     },
     /// 넣을 결과가 됐다. `take`를 부를 차례다. 이 부탁이 고친 곳들과, 넣기 앞뒤의 쪽수를 함께 준다.
     Fitted {
@@ -227,6 +232,8 @@ struct Turn {
     said: String,
     /// 마지막으로 도구를 부른 뒤에 한 말이 있는가
     has_words: bool,
+    /// 고치는 도구를 부른 적이 있으면, 마지막으로 부른 때 `said`의 길이
+    edited: Option<usize>,
     work: Arc<Mutex<Work>>,
     /// 보낸 것. 도구가 우리가 준 옵션을 몰라 시작도 못 했으면 그대로 다시 보낸다.
     sent_as: Option<Arc<Prepared>>,
@@ -238,6 +245,13 @@ struct Turn {
     /// 보낸 때(유닉스 마이크로초). AI가 이보다 먼저 부른 도구는 앞의 부탁의 것이다.
     sent: u64,
     phase: Phase,
+}
+
+impl Turn {
+    /// 마지막으로 고치기를 부른 뒤의 말. 부른 적이 없으면 모든 말이다.
+    fn last_words(&self) -> &str {
+        self.said.get(self.edited.unwrap_or(0)..).unwrap_or("").trim()
+    }
 }
 
 enum Phase {
@@ -322,6 +336,7 @@ impl Room {
             ask: ask.text.clone(),
             said: String::new(),
             has_words: false,
+            edited: None,
             work: work.clone(),
             heard: Instant::now(),
             phase: Phase::Working,
@@ -454,7 +469,15 @@ impl Room {
         let mut held = turn.work.lock().unwrap_or_else(PoisonError::into_inner);
         let told = held.errand.session().document().clone();
         drop(held);
-        state.finish("");
+        // 앞의 고치기가 거절됐는데 한 "고쳤습니다"는 남기지 않는다. 화면에도 마지막 말만 있다.
+        let words = state.turn.as_ref().map(Turn::last_words).unwrap_or_default();
+        let words = if words.is_empty() {
+            "(고쳐서 문서에 넣었다)"
+        } else {
+            words
+        }
+        .to_owned();
+        state.finish(&words);
         state.remember(number, told, session.document().clone());
         Ok(())
     }
@@ -553,16 +576,11 @@ impl State {
         }
     }
 
-    /// 부탁 하나를 마친다. `instead`가 있으면 답 대신 그것을 기억한다.
-    fn finish(&mut self, instead: &str) {
+    /// 부탁 하나를 마치고 `answer`를 그 답으로 기억한다.
+    fn finish(&mut self, answer: &str) {
         self.used = Some(Instant::now());
         if let Some(turn) = self.turn.take() {
-            let answer = if instead.is_empty() {
-                turn.said
-            } else {
-                instead.to_owned()
-            };
-            self.history.push((turn.ask, answer));
+            self.history.push((turn.ask, answer.to_owned()));
         }
     }
 }
@@ -716,12 +734,28 @@ impl RoomInside {
                 if state.turn.as_ref().is_none_or(|own| own.number != number) {
                     return;
                 }
+                let own = state.turn.as_ref();
+                let has_edited = own.is_some_and(|own| own.edited.is_some());
                 if !has_changes {
-                    state.finish("");
+                    // 고치려다 못 했거나 부르지도 않고 한 말("고쳤습니다")이 다음 AI에게 사실로 가지 않게 한다.
+                    let could = has_edited || own.is_some_and(|own| own.mode != Mode::Ask);
+                    let words = own.map(Turn::last_words).unwrap_or_default();
+                    let words = match could {
+                        true => format!("(문서는 바뀌지 않았다) {words}"),
+                        false => words.to_owned(),
+                    };
+                    state.finish(words.trim());
                     state.remember(number, start.clone(), start);
+                    if has_edited {
+                        state.since = vec!["앞의 부탁에서 문서는 바뀌지 않았다"];
+                    }
                 }
                 drop(state);
-                return (self.tell)(Event::Finished { number, has_changes });
+                return (self.tell)(Event::Finished {
+                    number,
+                    has_changes,
+                    has_edited,
+                });
             }
             Said::Failed(Fault::NoThoughts(_)) if turn.sent_as.is_some() => {
                 let own = turn.sent_as.take();
@@ -742,8 +776,22 @@ impl RoomInside {
             Said::Thinking => Event::Thinking { number },
             Said::Thought(text) => Event::Thought { number, text },
             // 무엇을 하는지는 도구를 부를 때 더 자세히 안다.
-            Said::Tool(_) if std::mem::take(&mut turn.has_words) => Event::Aside { number },
-            Said::Alive | Said::Tool(_) | Said::Unknown(_) | Said::Ready { .. } => return,
+            Said::Tool(name) => {
+                let had_words = std::mem::take(&mut turn.has_words);
+                let is_edit = name == "edit";
+                if is_edit {
+                    turn.edited = Some(turn.said.len());
+                }
+                drop(state);
+                if had_words {
+                    (self.tell)(Event::Aside { number });
+                }
+                if is_edit {
+                    (self.tell)(Event::Editing { number });
+                }
+                return;
+            }
+            Said::Alive | Said::Unknown(_) | Said::Ready { .. } => return,
         };
         drop(state);
         (self.tell)(event);
