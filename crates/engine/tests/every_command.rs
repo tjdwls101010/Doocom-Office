@@ -163,7 +163,7 @@ fn 무작위_명령을_이어_불러도_구조가_깨지지_않는다() {
 /// 개발용 문서에서도 돈다. 문서는 저장소에 없으므로 없으면 지나간다.
 #[test]
 fn 실제_문서에서_무작위_명령을_불러도_구조가_깨지지_않는다() {
-    let root = Path::new("../../.tmp/hancom/rhwp");
+    let root = Path::new("../../.tmp/MY/hancom/rhwp");
     let Ok(list) = std::fs::read_to_string("../../corpus/dev.toml") else {
         return;
     };

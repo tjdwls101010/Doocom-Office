@@ -11,8 +11,8 @@
 ## 문서 준비
 
 ```sh
-git clone https://github.com/edwardkim/rhwp .tmp/hancom/rhwp                       # 개발용
-cargo xtask corpus-list --from .tmp/hancom/rhwp --out corpus/dev.toml              # 목록을 다시 만들 때만
+git clone https://github.com/edwardkim/rhwp .tmp/MY/hancom/rhwp                       # 개발용
+cargo xtask corpus-list --from .tmp/MY/hancom/rhwp --out corpus/dev.toml              # 목록을 다시 만들 때만
 cargo xtask holdout                                                                # 처음 보는 문서를 받고 해시를 확인
 ```
 
