@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
+    hash::{Hash, Hasher},
     sync::Arc,
 };
 
@@ -77,6 +78,9 @@ pub struct AlikeParagraph {
     pub page: Option<usize>,
     /// 저절로 매긴 번호까지. 길면 앞부분이다.
     pub text: String,
+    /// 글을 줄였으면 온전한 글의 지문. 앞부분만 같은 문단을 가린다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub whole: Option<String>,
 }
 
 /// 보여 줄 글의 길이
@@ -527,6 +531,11 @@ impl Session {
         let paragraph = |(path, text): Member| AlikeParagraph {
             page: page_of(&starts, &path, 0),
             at: Address::of(&document, &path),
+            whole: (text.chars().count() > SHOWN).then(|| {
+                let mut own = std::hash::DefaultHasher::new();
+                text.hash(&mut own);
+                format!("{:x}", own.finish())
+            }),
             text: match text.char_indices().nth(SHOWN) {
                 Some((at, _)) => format!("{}…", &text[..at]),
                 None => text,

@@ -61,11 +61,36 @@ struct LookMatchTests {
         try session.run([EngineOperation("text.insert", ["at": "s1/p1@0", "text": "앞\n"])])
         match.renew(session.alike(gaps: false))
         #expect(match.marked.isEmpty)
+        // 같은 글의 문단이 끼면 어느 것이 고른 것인지 알 수 없다.
+        match.setBase(0)
+        match.toggleAll()
+        #expect(match.marked.contains("s1/p4"))
+        try session.run([EngineOperation("text.insert", ["at": "s1/p4@0", "text": "ㅇ 둘\n"])])
+        match.renew(session.alike(gaps: false))
+        #expect(!match.marked.contains("s1/p4") && !match.marked.contains("s1/p5"))
+        session.undo()
+        match = LookMatch(session.alike(gaps: false))
         // 묶음이 없어지면 처음처럼 고른다.
         try session.run([EngineOperation("para.delete", ["from": "s1/p3", "to": "s1/p6"]), EngineOperation("para.delete", ["from": "s1/p8", "to": "s1/p9"])])
         match.renew(session.alike(gaps: false))
         #expect(match.splits == 0 && match.chosen == nil && match.base == nil)
         #expect(LookMatch(try EngineSession(newDocument: "hwpx").alike(gaps: false)).kins.isEmpty)
+    }
+
+    @Test("앞부분만 같은 긴 문단은 다른 문단이다")
+    func longWords() throws {
+        let session = try EngineSession(newDocument: "hwpx")
+        let long = "ㅇ " + String(repeating: "똑같은 앞부분을 길게 적는다 ", count: 6)
+        try session.run([EngineOperation("text.insert", ["at": "s1/p1", "text": .string("ㅇ 기준\n\(long)하나\n\(long)둘")])])
+        for at in ["s1/p2", "s1/p3"] { try session.run([EngineOperation("char.format", ["from": .string(at), "to": .string(at), "set": ["size": "15pt"]])]) }
+        var match = LookMatch(session.alike(gaps: false))
+        match.setBase(1)
+        match.toggle("s1/p3")
+        #expect(match.marked == ["s1/p3"])
+        // 앞에 문단이 끼어 첫째 긴 문단이 셋째 자리로 왔다.
+        try session.run([EngineOperation("text.insert", ["at": "s1/p1@0", "text": "머리\n"])])
+        match.renew(session.alike(gaps: false))
+        #expect(match.marked.isEmpty)
     }
 
     @Test("간격까지 견주면 모양이 더 갈리고, 그 차이를 말한다")
