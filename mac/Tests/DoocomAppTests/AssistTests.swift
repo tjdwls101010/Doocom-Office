@@ -958,6 +958,25 @@ struct ReviewWordsTests {
         #expect(AssistIdea.ideas(.none, hasBlanks: true).first?.title == "양식 채우기")
     }
 
+    @Test("답의 마크다운은 기호가 아니라 모양으로 보인다")
+    func markdown() throws {
+        let read = Prose.Block.read
+        #expect(read("## **요약**\n\n첫 줄\n- 하나\n  - 둘\n3. 셋\n> 인용\n---\n끝") == [.heading("요약"), .line("첫 줄"), .item(level: 0, mark: "•", "하나"), .item(level: 1, mark: "•", "둘"), .item(level: 0, mark: "3.", "셋"), .quote("인용"), .rule, .line("끝")])
+        #expect(read("| 구분 | 금액 |\n|:---|---:|\n| 가\\|나 | 1,200 |\n| 합계 |\n뒤") == [.table([["구분", "금액"], ["가|나", "1,200"], ["합계"]]), .line("뒤")])
+        // 오는 중이라 아직 표나 코드가 끝나지 않았어도 읽힌다.
+        #expect(read("```swift\nlet a = 1") == [.code("let a = 1")] && read("| 구분 | 금") == [.line("| 구분 | 금")])
+        let prose = Prose.make()
+        prose.frame = CGRect(x: 0, y: 0, width: 308, height: 10)
+        prose.show("## 분기 실적\n표로 **정리**했습니다.\n\n| 분기 | 매출 | 비고 |\n|---|---|---|\n| 1분기 | 1,200 | 접수 창구를 새로 열어 신청이 늘었습니다 |\n| 2분기 | 980 | - |\n\n- 매출은 1분기가 가장 많습니다. 줄이 길어지면 둘째 줄이 글의 처음에 맞습니다.\n  1. 접수\n  2. 처리\n> 숫자의 단위는 만 원입니다.\n---\n`합계`는 문서에 없습니다.")
+        let holder = NSView(frame: CGRect(x: 0, y: 0, width: 340, height: 420))
+        prose.appearance = NSAppearance(named: .aqua)
+        prose.frame = CGRect(x: 16, y: 10, width: 308, height: prose.intrinsicContentSize.height)
+        holder.addSubview(prose)
+        try Screen.shoot(holder, "assist-markdown")
+        #expect(!["#", "**", "|", "---", "`", "> "].contains { prose.string.contains($0) }, "\(prose.string)")
+        #expect(prose.intrinsicContentSize.height > 250 && prose.intrinsicContentSize.height < 420, "\(prose.intrinsicContentSize)")
+    }
+
     @Test("한도가 풀리는 때는 오늘이면 시각만 말한다")
     func times() throws {
         var calendar = Calendar(identifier: .gregorian)
