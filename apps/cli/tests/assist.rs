@@ -32,7 +32,8 @@ impl Stage {
     }
 
     fn with(script: &str, change: impl FnOnce(&mut Setup)) -> Stage {
-        let folder = TempDir::new().unwrap();
+        // 소켓이 우리 폴더 안에 놓일 만큼 짧은 곳. 길면 다른 임시 폴더로 옮겨 간다.
+        let folder = tempfile::tempdir_in("/tmp").unwrap();
         fs::write(folder.path().join("script"), script).unwrap();
         let fake = folder.path().join("claude");
         fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_ai.py"), &fake).unwrap();
@@ -527,6 +528,11 @@ fn 말이_없으면_끝내고_오래_쉬면_프로세스를_거둔다() {
         "{own:?}"
     );
 
+    // 긴 고침을 적는 동안은 말이 없는 것이 아니다.
+    let stage = Stage::with("type 4\nsay 네", short);
+    stage.room.ask(stage.asking("해"), &session).unwrap();
+    assert!(!stage.finished());
+
     let stage = Stage::with("say 네\n---\nsay 네", short);
     stage.room.ask(stage.asking("해"), &session).unwrap();
     stage.finished();
@@ -546,21 +552,18 @@ fn 열쇠가_맞아야_듣고_끝나면_폴더를_지운다() {
     let run = stage.at("ai/run");
     let own = fs::read_dir(&run).unwrap().next().unwrap().unwrap().path();
     let socket = own.join("s");
-    // 임시 폴더의 길이 길면 소켓은 다른 곳에 있다.
-    if socket.exists() {
-        assert_eq!(fs::metadata(&socket).unwrap().permissions().mode() & 0o777, 0o600);
-        let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{}}}"#;
-        let mut mcp = Command::new(env!("CARGO_BIN_EXE_doocom"));
-        mcp.arg("mcp").env("DOOCOM_SOCKET", &socket).env("DOOCOM_KEY", "짐작");
-        let mut mcp = mcp
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        std::io::Write::write_all(&mut mcp.stdin.take().unwrap(), format!("{call}\n").as_bytes()).unwrap();
-        let said = String::from_utf8(mcp.wait_with_output().unwrap().stdout).unwrap();
-        assert!(said.contains("이어져 있지 않다") && !said.contains("매출"), "{said}");
-    }
+    assert_eq!(fs::metadata(&socket).unwrap().permissions().mode() & 0o777, 0o600);
+    let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{}}}"#;
+    let mut mcp = Command::new(env!("CARGO_BIN_EXE_doocom"));
+    mcp.arg("mcp").env("DOOCOM_SOCKET", &socket).env("DOOCOM_KEY", "짐작");
+    let mut mcp = mcp
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut mcp.stdin.take().unwrap(), format!("{call}\n").as_bytes()).unwrap();
+    let said = String::from_utf8(mcp.wait_with_output().unwrap().stdout).unwrap();
+    assert!(said.contains("이어져 있지 않다") && !said.contains("매출"), "{said}");
     let Stage { folder, desk, room, .. } = stage;
     room.close();
     drop(desk);
@@ -570,4 +573,189 @@ fn 열쇠가_맞아야_듣고_끝나면_폴더를_지운다() {
         std::thread::sleep(Duration::from_millis(50));
     }
     drop(folder);
+}
+
+/// 새 대화로 바꾸면 앞의 프로세스는 끝나기까지 몇 초를 더 산다. 그동안의 말과 도구가 새 부탁의 것이 되면 안 된다.
+#[test]
+fn 내보낸_프로세스는_새_부탁을_건드리지_못한다() {
+    let stage = Stage::new(&format!("touch started\nwait go\nsay 옛말\nlate {REWRITE}"));
+    let session = document();
+    stage.room.ask(stage.asking("고쳐"), &session).unwrap();
+    stage.wait("started");
+    fs::write(stage.at("script"), "touch go\nsleep 1\nsay 새말").unwrap();
+    stage.room.forget();
+    let number = stage.room.ask(stage.asking("새 부탁"), &session).unwrap();
+    let own = stage.until(|own| matches!(own, Event::Finished { .. }));
+    let texts: Vec<_> = own
+        .iter()
+        .filter_map(|own| match own {
+            Event::Text { number, text } => Some((*number, &text[..])),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, [(number, "새말")], "{own:?}");
+    assert!(matches!(own.last(), Some(Event::Finished { has_changes: false, .. })));
+    let answers = stage.answers();
+    assert!(
+        !answers.is_empty() && answers.iter().all(|own| own.starts_with("오류")),
+        "{answers:?}"
+    );
+}
+
+/// AI가 함께 부른 도구들은 줄을 선다. 멈춘 부탁의 것이 새 부탁이 시작한 뒤에 닿아도 새 부탁의 것이 되면 안 된다.
+#[test]
+fn 앞_부탁에서_부른_도구는_새_부탁에서_듣지_않는다() {
+    let stage = Stage::new("say 하나\n---\ntouch second\nwait go\nsay 둘");
+    let session = document();
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_micros() as u64
+    };
+    let before = now();
+    stage.room.ask(stage.asking("하나"), &session).unwrap();
+    stage.finished();
+    stage.room.ask(stage.asking("둘"), &session).unwrap();
+    stage.wait("second");
+    let own = fs::read_dir(stage.at("ai/run"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let ops = json!([{ "do": "text.rewrite", "with": { "at": "s1/p2", "text": "늦은 것" } }]);
+    let call = |at: u64| {
+        let mut stream = std::os::unix::net::UnixStream::connect(own.join("s")).unwrap();
+        let call = json!({ "key": stage.read("key").trim(), "at": at, "tool": "edit", "with": { "ops": ops } });
+        std::io::Write::write_all(&mut stream, format!("{call}\n").as_bytes()).unwrap();
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(stream), &mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()["is_error"].clone()
+    };
+    assert_eq!(call(before), json!(true));
+    fs::write(stage.at("go"), "").unwrap();
+    assert!(!stage.finished());
+}
+
+#[test]
+fn 멈춘_뒤에_고친_것도_다음_부탁에_알린다() {
+    let stage = Stage::new("touch started\nwait never\n---\nsay 네");
+    let mut session = document();
+    stage.room.ask(stage.asking("해"), &session).unwrap();
+    stage.wait("started");
+    stage.room.stop();
+    session
+        .run("text.insert", json!({ "at": "s1/p1@0", "text": "머리\n" }))
+        .unwrap();
+    fs::write(stage.at("never"), "").unwrap();
+    stage.room.ask(stage.asking("다시"), &session).unwrap();
+    stage.finished();
+    assert!(
+        stage.read("asks").contains("사람이 문서를 고쳤다"),
+        "{}",
+        stage.read("asks")
+    );
+}
+
+/// 쪽을 나눈 것은 글도 모양도 아니지만 문서가 달라진다. 넘친 곳은 이번 고침 때문에 넘친 것만 말한다.
+#[test]
+fn 쪽_나누기와_넘침을_사실대로_말한다() {
+    let script = r#"call edit {"ops": [{"do": "page.break", "with": {"at": "s1/p3"}}]}
+call edit {"ops": [{"do": "text.insert", "with": {"at": "s1/p1@0", "text": "머리\n"}}]}
+call edit {"ops": [{"do": "object.resize", "with": {"object": "s1/p6/t1", "width": "400mm"}}]}
+call edit {"ops": [{"do": "style.create", "with": {"name": "새 스타일"}}]}"#;
+    let stage = Stage::new(script);
+    let mut session = document();
+    session
+        .run(
+            "shape.insert",
+            json!({ "at": "s1/p1", "kind": "rectangle", "width": "400mm", "height": "10mm" }),
+        )
+        .unwrap();
+    stage.room.ask(stage.asking("나눠"), &session).unwrap();
+    assert!(stage.finished());
+    let answers = stage.answers();
+    assert!(
+        answers[0].contains("고쳤다: 1곳") && answers[0].contains("1쪽 → 2쪽") && answers[0].contains("쪽 나누기"),
+        "{answers:#?}"
+    );
+    // 도형은 전부터 종이 밖에 있었다. 앞에 문단이 끼어 주소만 달라졌다.
+    assert!(
+        answers[1].contains("고쳤다") && !answers[1].contains("넘침"),
+        "{answers:#?}"
+    );
+    assert!(
+        answers[2].contains("넘침") || answers[2].starts_with("오류"),
+        "{answers:#?}"
+    );
+    assert!(
+        answers[3].contains("눈에 보이는 글과 모양은 그대로다") || answers[3].contains("고쳤다"),
+        "{answers:#?}"
+    );
+}
+
+#[test]
+fn 자료의_이름과_글을_다른_꼴에서도_읽는다() {
+    let folder = TempDir::new().unwrap();
+    // 자모로 풀린 이름과 CP949로 적은 글
+    let path = folder.path().join("\u{1106}\u{1166}\u{1106}\u{1169}.csv");
+    fs::write(&path, [0xC7, 0xD1, 0xB1, 0xDB, b',', b'1', b'\n']).unwrap();
+    let own = Attachment::open(&path, &fonts()).unwrap();
+    assert_eq!(own.name, "메모.csv");
+    let broken = folder.path().join("깨짐.txt");
+    fs::write(&broken, [0xC7, 0xFF, 0x80]).unwrap();
+    assert!(Attachment::open(&broken, &fonts()).is_err());
+    let wide = folder.path().join("메모장.txt");
+    fs::write(&wide, [0xFF, 0xFE, b'a', 0, 0x5C, 0xD5]).unwrap();
+    assert!(Attachment::open(&wide, &fonts()).is_ok());
+    let stage = Stage::new(r#"call read {"view": "attachment", "name": "메모.csv"}"#);
+    let session = document();
+    let ask = Ask {
+        attachments: vec![own],
+        ..stage.asking("읽어")
+    };
+    stage.room.ask(ask, &session).unwrap();
+    stage.finished();
+    assert!(stage.answers()[0].contains("한글,1"), "{:?}", stage.answers());
+}
+
+/// 설명문의 예를 그대로 부를 수 있어야 한다. AI는 그것을 보고 명령의 인자를 찾지 않고 바로 쓴다.
+#[test]
+fn 도구의_설명에_적은_예는_실제_인자다() {
+    let stage = Stage::new("say 네");
+    let session = document();
+    stage.room.ask(stage.asking("해"), &session).unwrap();
+    stage.finished();
+    let tools: Value = serde_json::from_str(&stage.read("tools")).unwrap();
+    let edit = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|own| own["name"] == "edit")
+        .unwrap();
+    let told = edit["description"].as_str().unwrap();
+    let mut count = 0;
+    for line in told.lines().filter(|line| line.contains(" {\"")) {
+        let (name, rest) = line.split_once(' ').unwrap();
+        let info = doocom_engine::commands()
+            .iter()
+            .find(|own| own.id == name)
+            .unwrap_or_else(|| panic!("{name}"));
+        let mut given = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+        let given = given.next().unwrap().unwrap();
+        let schema = info.schema();
+        let known = schema["properties"].as_object().unwrap();
+        assert!(
+            given.as_object().unwrap().keys().all(|own| known.contains_key(own)),
+            "{line}"
+        );
+        let needed = schema["required"].as_array().into_iter().flatten();
+        assert!(
+            needed.into_iter().all(|own| given.get(own.as_str().unwrap()).is_some()),
+            "{line}"
+        );
+        count += 1;
+    }
+    assert!(count >= 8, "{told}");
 }

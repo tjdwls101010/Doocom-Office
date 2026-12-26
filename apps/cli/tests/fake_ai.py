@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """claude -p의 stream-json을 흉내 내는 가짜 AI. 대본(DOOCOM_SCRIPT 자리의 파일)대로 도구를 부르고 말한다.
 
-대본은 한 줄에 하나다: `call 도구 {인자}`, `say 글`, `sleep 초`, `wait 파일`(그 파일이 생길 때까지), `touch 파일`, `die 글`(표준 오류에 적고 끝난다), `hang`. `---`는 다음 부탁이다. 멈추라는 말을 들으면 그 자리에서 답을 마치되, `late call …`은 그 뒤에도 부른다.
+대본은 한 줄에 하나다: `call 도구 {인자}`, `say 글`, `sleep 초`, `type 초`(그동안 인자의 조각을 보낸다), `wait 파일`(그 파일이 생길 때까지), `touch 파일`, `die 글`(표준 오류에 적고 끝난다), `hang`. `---`는 다음 부탁이다. 멈추라는 말을 들으면 그 자리에서 답을 마치되, `late call …`은 그 뒤에도 부른다.
 """
 import json, os, subprocess, sys, threading, time, queue
 
@@ -12,6 +12,7 @@ def note(name, text):
 def out(own): print(json.dumps(own, ensure_ascii=False), flush=True)
 
 config = json.load(open(sys.argv[sys.argv.index("--mcp-config") + 1]))["mcpServers"]["doocom"]
+note("key", os.environ["DOOCOM_KEY"])
 note("launched", " ".join(sys.argv[1:]).replace("\n", " "))
 env = {**os.environ, **{k: os.path.expandvars(v) for k, v in config["env"].items()}}
 server = subprocess.Popen([config["command"], *config["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
@@ -57,6 +58,11 @@ while (content := asks.get()) is not None:
             out({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "text"}}})
             out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": rest}}})
         elif word == "sleep": time.sleep(float(rest))
+        elif word == "type":
+            # 긴 고침을 적는 동안에는 인자의 조각만 온다.
+            for _ in range(int(float(rest) / 0.05)):
+                out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": " "}}})
+                time.sleep(0.05)
         elif word == "touch": note(rest, "")
         elif word == "wait":
             while not os.path.exists(at(rest)): time.sleep(0.01)

@@ -91,6 +91,8 @@ pub enum Event {
         models: Vec<(String, String)>,
     },
     Thinking,
+    /// 뜻이 있는 말은 아니지만 일하고 있다. 긴 고침을 적는 동안에는 이것만 온다.
+    Alive,
     /// 도구를 부르기 시작했다. 우리 도구의 이름만 온다.
     Tool(String),
     /// 새 말을 시작한다. 뒤의 `Text`는 앞의 말과 다른 문단이다.
@@ -190,7 +192,14 @@ impl Agent {
         let process = Process::start(command, &work, launch.path.as_ref(), move |line, handle| {
             let replies = match line {
                 process::Said::Line(text) => match serde_json::from_str::<Value>(&text) {
-                    Ok(own) => reader.lock().unwrap_or_else(PoisonError::into_inner).read(&own),
+                    Ok(own) => {
+                        let replies = reader.lock().unwrap_or_else(PoisonError::into_inner).read(&own);
+                        if replies.is_empty() {
+                            vec![Reply::Tell(Event::Alive)]
+                        } else {
+                            replies
+                        }
+                    }
                     // 도구가 줄 사이에 사람에게 하는 말을 섞기도 한다.
                     Err(_) => vec![],
                 },
@@ -225,7 +234,7 @@ impl Agent {
     }
 
     /// 끝날 때까지 기다린다. 앱이 꺼질 때 쓴다. 놓기만 하면 정리하던 스레드가 앱과 함께 사라져 도구가 남을 수 있다.
-    pub fn finish(self) {
+    pub fn finish(&self) {
         self.process.0.finish();
     }
 }

@@ -48,7 +48,10 @@ pub struct Desk {
     /// 이 앱만 쓰는 폴더. 끝나면 지운다.
     pub(crate) own: PathBuf,
     pub(crate) socket: PathBuf,
-    rooms: Mutex<HashMap<String, Weak<RoomInside>>>,
+    /// 열쇠마다의 대화와, 그 열쇠를 준 프로세스가 몇 번째로 띄운 것인가
+    rooms: Mutex<HashMap<String, (Weak<RoomInside>, u64)>>,
+    /// 때마다 살필 대화들
+    watched: Mutex<Vec<Weak<RoomInside>>>,
     is_closed: Arc<AtomicBool>,
 }
 
@@ -75,6 +78,7 @@ impl Desk {
             own,
             socket,
             rooms: Mutex::default(),
+            watched: Mutex::default(),
             is_closed: Arc::default(),
         });
         let (weak, is_closed) = (Arc::downgrade(&desk), desk.is_closed.clone());
@@ -92,7 +96,9 @@ impl Desk {
         let weak = Arc::downgrade(&desk);
         std::thread::spawn(move || {
             while let Some(desk) = weak.upgrade() {
-                let rooms: Vec<_> = desk.rooms().values().filter_map(Weak::upgrade).collect();
+                let watched = desk.watched.lock().unwrap_or_else(PoisonError::into_inner);
+                let rooms: Vec<_> = watched.iter().filter_map(Weak::upgrade).collect();
+                drop(watched);
                 let every = (desk.setup.silence / 4).clamp(Duration::from_millis(20), Duration::from_secs(1));
                 drop(desk);
                 rooms.iter().for_each(|own| own.tick());
@@ -103,14 +109,24 @@ impl Desk {
         Ok(desk)
     }
 
-    fn rooms(&self) -> std::sync::MutexGuard<'_, HashMap<String, Weak<RoomInside>>> {
+    fn rooms(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Weak<RoomInside>, u64)>> {
         self.rooms.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn admit(&self, key: String, room: &Arc<RoomInside>) {
+    /// 새로 띄울 프로세스의 열쇠. 앞서 띄운 것의 열쇠는 더 듣지 않는다.
+    pub(crate) fn admit(&self, room: &Arc<RoomInside>, launched: u64) -> io::Result<String> {
+        let key = random()?;
+        let this = Arc::downgrade(room);
         let mut own = self.rooms();
-        own.retain(|_, room| room.strong_count() > 0);
-        own.insert(key, Arc::downgrade(room));
+        own.retain(|_, (room, _)| room.strong_count() > 0 && !room.ptr_eq(&this));
+        own.insert(key.clone(), (this, launched));
+        Ok(key)
+    }
+
+    pub(crate) fn watch(&self, room: &Arc<RoomInside>) {
+        let mut own = self.watched.lock().unwrap_or_else(PoisonError::into_inner);
+        own.retain(|own| own.strong_count() > 0);
+        own.push(Arc::downgrade(room));
     }
 }
 
@@ -147,11 +163,15 @@ fn listen(stream: &UnixStream, desk: &Weak<Desk>) {
     }
     let own: Value = serde_json::from_str(&line).unwrap_or_default();
     let key = own["key"].as_str().unwrap_or("");
-    let room = desk
-        .upgrade()
-        .and_then(|desk| desk.rooms().get(key).and_then(Weak::upgrade));
+    let room = desk.upgrade().and_then(|desk| {
+        let (room, launched) = desk.rooms().get(key)?.clone();
+        Some((room.upgrade()?, launched))
+    });
     let answer = match (room, own["tool"].as_str()) {
-        (Some(room), Some(tool)) => room.call(tool, own["with"].clone()),
+        (Some((room, launched)), Some(tool)) => {
+            let called = own["at"].as_u64().unwrap_or(0);
+            room.call(launched, called, tool, own["with"].clone())
+        }
         _ => Answer::error("이 문서와 이어져 있지 않다"),
     };
     let _ = writeln!(&mut { stream }, "{}", json!(answer));

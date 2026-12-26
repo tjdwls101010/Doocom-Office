@@ -25,6 +25,8 @@ pub const INSTRUCTIONS: &str = "너는 한글 문서 편집기 두컴오피스�
 /// 보낸 순간의 형편
 pub(crate) struct Moment<'a> {
     pub mode: Mode,
+    /// 배포용 문서라 어느 모드에서도 고칠 수 없다.
+    pub is_fixed: bool,
     pub name: &'a str,
     pub selected: &'a Selected,
     pub sight: &'a Sight,
@@ -72,6 +74,7 @@ fn situation(moment: &Moment<'_>, session: &mut Session) -> Vec<String> {
         moment.name, summary.pages, summary.paragraphs, summary.paragraphs_inside
     ));
     out.push(match moment.mode {
+        _ if moment.is_fixed => "배포용 문서라 어느 모드에서도 고칠 수 없다. 읽고 답하는 것만 한다. 고쳐 달라는 부탁이면 그렇다고 말한다.".into(),
         Mode::Ask => "모드: 질문. 답만 한다. edit은 거절된다. 고쳐 달라는 부탁이면 어떻게 고칠지 말하고, 모드를 바꾸면 고쳐 준다고 알린다.".into(),
         Mode::Review => "모드: 검토. 고친 곳마다 표시가 남고 사람이 확인한다.".into(),
         Mode::Auto => "모드: 자동. 고친 것이 표시 없이 바로 문서가 된다.".into(),

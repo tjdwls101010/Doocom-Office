@@ -274,7 +274,7 @@ fn main() -> ExitCode {
 
 /// 다른 명령과 달리 표준 입출력으로 규격의 말을 주고받는다.
 fn mcp(gate: bool) -> ExitCode {
-    let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
+    let (input, output) = (std::io::stdin(), std::io::stdout().lock());
     let served = match (gate, std::env::var("DOOCOM_SOCKET"), std::env::var("DOOCOM_KEY")) {
         (true, ..) => doocom_assist::gate(input, output),
         (false, Ok(socket), Ok(key)) => doocom_assist::serve(input, output, &socket, &key),

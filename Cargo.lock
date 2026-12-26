@@ -458,12 +458,14 @@ dependencies = [
  "doocom-engine",
  "doocom-fonts",
  "doocom-model",
+ "encoding_rs",
  "getrandom",
  "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror",
+ "unicode-normalization",
 ]
 
 [[package]]

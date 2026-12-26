@@ -11,11 +11,13 @@ doocom-agents.workspace = true
 doocom-engine.workspace = true
 doocom-fonts.workspace = true
 doocom-model.workspace = true
+encoding_rs = "0.8"
 getrandom = "0.4"
 rustix = { version = "1", features = ["process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 tempfile = "3"
