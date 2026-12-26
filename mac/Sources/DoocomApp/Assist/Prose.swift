@@ -32,7 +32,43 @@ final class Prose: NSTextView, NSTextViewDelegate {
     private static let place = /\[(s\d+\/p\d+(?:\/[a-z0-9]+)*(?:@\d+)?)\]/
 
     /// 주소를 그때의 쪽 번호로 굳힌 글. 보관한 대화를 다시 열 때는 문서가 달라져 있어 주소가 다른 곳을 가리킨다.
-    static func settled(_ text: String, _ page: (String) -> Int?) -> String { text.replacing(place) { found in page(String(found.1)).map { "\($0)쪽" } ?? "" } }
+    static func settled(_ text: String, _ page: (String) -> Int?) -> String { placed(text) { page($0).map { "\($0)쪽" } } }
+
+    /// 코드의 원문은 그대로 두고 글에 적힌 곳만 바꾼다. 곳 하나만 코드로 감싼 것(`` `[s1/p5]` ``)은 곳이다. 없는 곳은 그 앞의 빈칸까지 뺀다.
+    private static func placed(_ text: String, _ named: (String) -> String?) -> String {
+        var (out, rest) = ("", text[...])
+        func write(_ own: Substring) {
+            var own = own
+            while let found = own.firstMatch(of: place) {
+                out += own[..<found.range.lowerBound]
+                if let name = named(String(found.1)) { out += name } else if out.last == " " { out.removeLast() }
+                own = own[found.range.upperBound...]
+            }
+            out += own
+        }
+        while let code = rest.firstMatch(of: /```[\s\S]*?(?:```|$)|`[^`\n]+`/) {
+            write(rest[..<code.range.lowerBound])
+            let inside = code.0.dropFirst().dropLast()
+            if inside.wholeMatch(of: place) != nil { write(inside) } else { out += code.0 }
+            rest = rest[code.range.upperBound...]
+        }
+        write(rest)
+        return out
+    }
+
+    /// 마크다운이 기호로 읽을 글자를 글자로 둔다. macOS는 물결표 하나도 취소선으로 읽어 "10~20명, 30~40만 원"이 "1020명, 3040만 원"이 된다. 숫자 사이의 별표는 곱하기다.
+    private static func tamed(_ text: String) -> String {
+        let all = Array(text)
+        var (out, isCode) = ("", false)
+        for (at, letter) in all.enumerated() {
+            let (before, after) = (at > 0 ? all[at - 1] : " ", at + 1 < all.count ? all[at + 1] : " ")
+            if letter == "`" { isCode.toggle() }
+            let isAlone = before != letter && after != letter && before != "\\"
+            if !isCode, isAlone, letter == "~" || letter == "*" && before.isNumber && after.isNumber { out += "\\" }
+            out.append(letter)
+        }
+        return out
+    }
 
     func show(_ text: String) {
         guard text != source else { return }
@@ -42,9 +78,8 @@ final class Prose: NSTextView, NSTextViewDelegate {
 
     /// 문서가 바뀌면 쪽 번호가 달라질 수 있다.
     func render() {
-        let text = source.replacing(Self.place) { found in
-            let at = String(found.1)
-            guard let name = named(at) else { return shown[at] ?? "" }
+        let text = Self.placed(source) { at in
+            guard let name = named(at) else { return shown[at] }
             shown[at] = name
             return "[\(name)](doocom:\(at))"
         }
@@ -170,7 +205,7 @@ final class Prose: NSTextView, NSTextViewDelegate {
     /// 줄 안의 굵게, 기울임, 코드, 문서의 곳
     private static func inline(_ text: String, _ style: NSParagraphStyle, color: NSColor = Palette.text, weight: NSFont.Weight = .regular, size: CGFloat = Typeface.reading.pointSize) -> NSAttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        let own = NSMutableAttributedString((try? AttributedString(markdown: text.replacing(/<br\s*\/?>/, with: "\u{2028}"), options: options)) ?? AttributedString(text))
+        let own = NSMutableAttributedString((try? AttributedString(markdown: tamed(text.replacing(/<br\s*\/?>/, with: "\u{2028}")), options: options)) ?? AttributedString(text))
         own.enumerateAttributes(in: NSRange(location: 0, length: own.length)) { attributes, range, _ in
             let intent = (attributes[.inlinePresentationIntent] as? NSNumber).map { InlinePresentationIntent(rawValue: $0.uintValue) } ?? []
             let font = intent.contains(.code) ? NSFont.monospacedSystemFont(ofSize: size - 1, weight: weight) : NSFont.systemFont(ofSize: size, weight: intent.contains(.stronglyEmphasized) ? .semibold : weight)

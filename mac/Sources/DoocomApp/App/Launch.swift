@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(installMenu), name: Preferences.shortcutsChanged, object: preferences)
         NotificationCenter.default.addObserver(self, selector: #selector(wearLook), name: Preferences.changed, object: preferences)
+        // 아이콘을 시스템에 맞췄으면 밤낮이 바뀔 때 따라간다.
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(wearLook), name: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
         (NSDocumentController.shared as? DocumentController)?.onShow = { [weak self] in self?.panels[Brand.current.name]?.close() }
     }
 

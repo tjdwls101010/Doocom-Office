@@ -307,7 +307,13 @@ struct AssistTests {
         try await stage.yield("붙지 않는다") { stage.assistant.attached.count == 1 }
         stage.panel.composer.onPicture(data)
         try await stage.yield("붙지 않는다") { stage.assistant.attached.count == 2 }
-        #expect(Set(stage.assistant.attached.map(\.name)) == ["붙인 그림.png", "붙인 그림 2.png"])
+        // 하나를 떼고 빠르게 둘을 더 붙여도 남은 것을 밀어내지 않는다.
+        stage.assistant.detach(stage.assistant.attached[0].id)
+        stage.panel.composer.onPicture(data)
+        stage.panel.composer.onPicture(data)
+        #expect(stage.assistant.reading.count == 2 && !stage.assistant.send("아직"), "다 읽기 전에 보내면 자료 없이 간다")
+        try await stage.yield("붙지 않는다") { stage.assistant.attached.count == 3 && stage.assistant.reading.isEmpty }
+        #expect(stage.assistant.attached.map(\.name) == ["붙여넣은 이미지 #2.png", "붙여넣은 이미지 #3.png", "붙여넣은 이미지 #4.png"])
         // 글이 함께 있으면(표를 복사한 것) 글이다.
         board.clearContents()
         board.setString("글", forType: .string)
@@ -419,7 +425,7 @@ struct AssistTests {
 
     @Test("이름을 바꿔도 대화는 하나이고, 지운 것과 보관을 꺼 둔 동안의 말은 나중에도 남기지 않는다")
     func keepsOnce() throws {
-        let stage = try open("say 하나\n---\nsay 둘\n---\nsay 셋\n---\nsay 넷")
+        let stage = try open("say 하나\n---\nsay 둘\n---\nsay 셋\n---\nsay 넷\n---\nsay 다섯\n---\nwait go\nsay 여섯")
         let records = AssistCenter.shared.records
         let (old, new) = (stage.folder.appending(path: "가.hwpx"), stage.folder.appending(path: "나.hwpx"))
         let document = NSDocument()
@@ -444,7 +450,52 @@ struct AssistTests {
         stage.window.preferences.assistKeeps = true
         stage.assistant.keep()
         #expect(records.of(new).map { $0.turns.map(\.ask) } == [["셋"]], "꺼 둔 동안의 말은 남지 않는다")
-        #expect(stage.assistant.turns.count == 4, "화면에는 그대로 있다")
+        // 다시 켠 뒤의 말은 앞에 남긴 것에 이어지고, 앞의 것을 덮지 않는다.
+        stage.send("다섯")
+        stage.finish()
+        #expect(records.of(new).map { $0.turns.map(\.ask) } == [["셋", "다섯"]])
+        // 답을 기다리는 동안 껐다 켠 것도 꺼 둔 동안의 말이다.
+        stage.send("여섯")
+        stage.window.preferences.assistKeeps = false
+        stage.window.preferences.assistKeeps = true
+        stage.touch("go")
+        stage.finish()
+        #expect(records.of(new).map { $0.turns.map(\.ask) } == [["셋", "다섯"]])
+        #expect(stage.assistant.turns.count == 6, "화면에는 그대로 있다")
+    }
+
+    @Test("저장한 적 없는 문서에서 모두 지운 뒤 처음 저장해도 그 앞의 말은 남지 않는다")
+    func clearsUnsaved() throws {
+        let stage = try open("say 하나\n---\nsay 둘")
+        stage.send("하나")
+        stage.finish()
+        let records = AssistCenter.shared.records
+        records.removeAll()
+        stage.send("둘")
+        stage.finish()
+        let document = NSDocument()
+        document.fileURL = stage.folder.appending(path: "가.hwpx")
+        document.addWindowController(stage.window)
+        defer { document.close() }
+        stage.assistant.keep()
+        #expect(records.of(document.fileURL!).map { $0.turns.map(\.ask) } == [["둘"]])
+    }
+
+    @Test("보관한 답의 쪽 번호는 그 뒤에 문단이 없어져도 그대로다")
+    func keepsPages() throws {
+        let stage = try open("say 둘([s1/p5]~[s1/p8])을 봤습니다.\n---\nsay 네")
+        let document = NSDocument()
+        document.fileURL = stage.folder.appending(path: "가.hwpx")
+        document.addWindowController(stage.window)
+        defer { document.close() }
+        stage.send("하나")
+        stage.finish()
+        let answers = { AssistCenter.shared.records.of(document.fileURL!).flatMap { $0.turns.map(\.answer) } }
+        #expect(answers() == ["둘(1쪽~1쪽)을 봤습니다."])
+        _ = try stage.bench.session.run([EngineOperation("para.delete", ["from": "s1/p8", "to": "s1/p8"])])
+        stage.send("둘")
+        stage.finish()
+        #expect(answers().first == "둘(1쪽~1쪽)을 봤습니다." && answers().count == 2)
     }
 
     @Test("남은 곳의 카드는 새 요청을 하는 동안에도 있고, 낮은 창에서 접힌 할 일에는 초점이 가지 않는다")
@@ -1036,6 +1087,26 @@ struct ReviewWordsTests {
         try Screen.shoot(holder, "assist-markdown")
         #expect(!["#", "**", "|", "---", "`", "> "].contains { prose.string.contains($0) }, "\(prose.string)")
         #expect(prose.intrinsicContentSize.height > 250 && prose.intrinsicContentSize.height < 420, "\(prose.intrinsicContentSize)")
+    }
+
+    @Test("물결표와 곱하기는 글자 그대로 보이고, 코드의 원문은 바뀌지 않는다")
+    func literalMarks() {
+        let prose = Prose.make()
+        prose.named = { $0 == "s1/p5" ? "1쪽" : nil }
+        for (text, shown) in [
+            ("참가자는 10~20명, 예산은 30~40만 원", "참가자는 10~20명, 예산은 30~40만 원"),
+            ("9:00~10:00, 13:00~14:00", "9:00~10:00, 13:00~14:00"),
+            ("2*3*4 = 24이고 *중요*합니다", "2*3*4 = 24이고 중요합니다"),
+            ("~~지운 말~~ 남은 말", "지운 말 남은 말"),
+            ("`[s1/p5]`와 `a[s1/p5]~b~`", "1쪽와 a[s1/p5]~b~"),
+            ("금요일입니다 [s1/p99].", "금요일입니다."),
+        ] {
+            prose.show(text)
+            #expect(prose.string == shown, "\(text)")
+        }
+        prose.show("| 기간 | 인원 |\n|---|---|\n| 1~2월, 3~4월 | 10~20명, 5~6명 |")
+        #expect(prose.string.contains("1~2월, 3~4월") && prose.string.contains("10~20명, 5~6명"))
+        #expect(Prose.settled("```\n[s1/p5]\n```\n[s1/p5]") { _ in 3 } == "```\n[s1/p5]\n```\n3쪽")
     }
 
     @Test("보이던 곳이 없어지면 쪽 번호는 글로 남고 누를 수 없다")

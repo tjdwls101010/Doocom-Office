@@ -216,7 +216,7 @@ final class AssistPanel: Surface {
         showTurns()
         let model = kind.flatMap { preferences.assistModels[$0] }.flatMap { id in preferences.models(of: kind ?? "").first { $0[0] == id }?[1] ?? id }
         composer.update(
-            Composer.Shown(sight: assistant.sight, document: assistant.host?.documentName ?? "이 문서", file: assistant.host?.documentFile, files: assistant.attached, mode: assistant.modeNow, agent: kind.map { [AssistCenter.name($0), model].compactMap { $0 }.joined(separator: " · ") }, kind: kind, isWorking: assistant.isWorking, blocked: awaited != nil ? "AI를 확인하는 중입니다" : kind == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : nil, placeholder: !assistant.hasTalk ? "요청할 내용을 입력하세요" : "추가로 요청할 내용을 입력하세요", canEdit: assistant.host?.session.state?.editable ?? true),
+            Composer.Shown(sight: assistant.sight, document: assistant.host?.documentName ?? "이 문서", file: assistant.host?.documentFile, files: assistant.attached, reading: assistant.reading, mode: assistant.modeNow, agent: kind.map { [AssistCenter.name($0), model].compactMap { $0 }.joined(separator: " · ") }, kind: kind, isWorking: assistant.isWorking, blocked: awaited != nil ? "AI를 확인하는 중입니다" : kind == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : assistant.reading.isEmpty ? nil : "붙인 파일을 읽는 중입니다", placeholder: !assistant.hasTalk ? "요청할 내용을 입력하세요" : "추가로 요청할 내용을 입력하세요", canEdit: assistant.host?.session.state?.editable ?? true),
             dropSight: { [weak self] in self?.assistant.dropSight() }, seeDocument: { [weak self] in self?.assistant.seeDocument() }, detach: { [weak self] in self?.assistant.detach($0) }
         )
         FocusOrder.link(self)
@@ -479,10 +479,18 @@ final class AssistPanel: Surface {
         panel.beginSheetModal(for: window) { [weak self] in if $0 == .OK { self?.attach(panel.urls) } }
     }
 
+    private var reading: Task<Void, Never>?
+
     func attach(_ urls: [URL]) {
         // 고른 차례대로 붙인다. 나란히 읽으면 먼저 읽힌 것이 앞에 온다.
-        Task {
-            for url in urls {
+        let names = urls.map(\.lastPathComponent)
+        assistant.startReading(names)
+        let before = reading
+        reading = Task {
+            // 잇달아 붙이면 앞의 것부터 붙는다.
+            await before?.value
+            for (url, name) in zip(urls, names) {
+                defer { assistant.finishReading(name) }
                 do {
                     let file = try await Task.detached { try AttachmentReader.read(url) }.value
                     assistant.attach(file, from: url)
@@ -493,8 +501,7 @@ final class AssistPanel: Surface {
 
     /// 화면을 찍어 붙여 넣은 그림
     private func attach(picture: Data) {
-        let count = assistant.attached.filter { $0.name.hasPrefix("붙인 그림") }.count
-        do { attach([try AttachmentReader.keep(picture, named: count == 0 ? "붙인 그림" : "붙인 그림 \(count + 1)")]) } catch { assistant.host?.say(error.localizedDescription, isUrgent: true) }
+        do { attach([try AttachmentReader.keep(picture, named: "\(assistant.namePasted()).png")]) } catch { assistant.host?.say(error.localizedDescription, isUrgent: true) }
     }
 
     // 판의 어디에 놓아도 붙는다. 그대로 두면 창이 받아 새 문서로 연다.
