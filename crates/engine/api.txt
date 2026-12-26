@@ -231,7 +231,7 @@ struct Affected { at, what }
 struct Album { pictures, skipped }
 struct Alike { zone, mark, looks }
 struct AlikeLook { char, para, paragraphs }
-struct AlikeParagraph { at, page, text }
+struct AlikeParagraph { at, page, text, whole }
 struct Around { selected, table, cell, cell_name, cells, object }
 struct CellFormats { cells, mixed }
 struct CellRange

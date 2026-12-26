@@ -61,10 +61,11 @@ struct LookMatch: Equatable {
 
     // MARK: 문서가 바뀐 뒤
 
-    /// 다시 센 것으로 바꾼다. 그대로 있는 것은 고른 채 둔다: 묶음은 자리와 기호로, 기준은 모양으로, 문단은 주소와 글로 알아본다. 앞에 문단이 끼면 주소가 밀려 다른 글이 골라질 수 있다. 간격까지 볼지를 바꿔 다시 센 것이면 모양의 값이 달라지므로, 기준은 그 모양이던 첫 문단이 든 것이다.
+    /// 다시 센 것으로 바꾼다. 그대로 있는 것은 고른 채 둔다: 묶음은 자리와 기호로, 기준은 모양으로, 문단은 주소와 글로 알아본다. 앞에 문단이 끼면 주소가 밀려 다른 글이 골라질 수 있다. 같은 글의 문단이 늘거나 줄었으면 어느 것이 그 문단인지 알 수 없어 체크를 푼다. 간격까지 볼지를 바꿔 다시 센 것이면 모양의 값이 달라지므로, 기준은 그 모양이던 첫 문단이 든 것이다.
     mutating func renew(_ all: [Alike]) {
         let (old, oldBase) = (kin, base.flatMap { kin?.looks[$0] })
-        let texts = Dictionary(candidates.map { ($0.paragraph.at, $0.paragraph.text) }) { first, _ in first }
+        let texts = Dictionary(candidates.map { ($0.paragraph.at, $0.paragraph.words) }) { first, _ in first }
+        let count = { (kin: Alike?) in Dictionary((kin?.looks ?? []).flatMap(\.paragraphs).map { ($0.words, 1) }, uniquingKeysWith: +) }
         kins = Self.sorted(all)
         guard let old, let now = kins.firstIndex(where: { $0.zone == old.zone && $0.mark == old.mark }) else {
             self = LookMatch(all)
@@ -77,7 +78,8 @@ struct LookMatch: Equatable {
         let look = kins[now].looks.firstIndex { ($0.para == nil) == (oldBase.para == nil) ? $0.char == oldBase.char && $0.para == oldBase.para : $0.paragraphs.contains { $0.at == oldBase.paragraphs.first?.at } }
         guard let look else { return }
         base = look
-        marked = Set(candidates.map(\.paragraph).filter { kept.contains($0.at) && texts[$0.at] == $0.text }.map(\.at))
+        let (was, own) = (count(old), count(kins[now]))
+        marked = Set(candidates.map(\.paragraph).filter { kept.contains($0.at) && texts[$0.at] == $0.words && was[$0.words] == own[$0.words] }.map(\.at))
     }
 
     // MARK: 말과 명령

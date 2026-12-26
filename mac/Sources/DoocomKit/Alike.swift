@@ -25,8 +25,13 @@ public struct Alike: Decodable, Equatable, Sendable {
         public let page: Int?
         /// 저절로 매긴 번호까지. 길면 앞부분이다.
         public let text: String
+        /// 글을 줄였으면 온전한 글의 지문
+        public let whole: String?
 
-        public init(at: String, page: Int?, text: String) { (self.at, self.page, self.text) = (at, page, text) }
+        public init(at: String, page: Int?, text: String, whole: String? = nil) { (self.at, self.page, self.text, self.whole) = (at, page, text, whole) }
+
+        /// 같은 글인지 견줄 때 쓴다.
+        public var words: String { text + (whole ?? "") }
     }
 
     public init(zone: Zone, mark: String?, looks: [Look]) { (self.zone, self.mark, self.looks) = (zone, mark, looks) }

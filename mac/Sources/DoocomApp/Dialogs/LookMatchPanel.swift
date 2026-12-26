@@ -286,7 +286,7 @@ final class LookMatchView: Surface {
         let own = match.candidates[row].paragraph
         if isStale, !isTrying() {
             renew()
-            guard match.candidates.contains(where: { $0.paragraph.at == own.at && $0.paragraph.text == own.text }) else { return tell(Self.recounted) }
+            guard match.candidates.contains(where: { $0.paragraph.at == own.at && $0.paragraph.words == own.words }) else { return tell(Self.recounted) }
         }
         onGo(own.at)
     }
