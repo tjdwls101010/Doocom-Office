@@ -41,7 +41,8 @@ final class Prose: NSTextView, NSTextViewDelegate {
             var own = own
             while let found = own.firstMatch(of: place) {
                 out += own[..<found.range.lowerBound]
-                if let name = named(String(found.1)) { out += name } else if out.last == " " { out.removeLast() }
+                // AI는 주소를 앞말에 붙여 적기도 한다. 그대로 두면 "첫 문단1쪽"이 된다.
+                if let name = named(String(found.1)) { out += (out.last?.isLetter == true || out.last?.isNumber == true ? " " : "") + name } else if out.last == " " { out.removeLast() }
                 own = own[found.range.upperBound...]
             }
             out += own
