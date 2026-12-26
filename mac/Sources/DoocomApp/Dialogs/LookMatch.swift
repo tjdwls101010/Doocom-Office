@@ -23,7 +23,8 @@ struct LookMatch: Equatable {
 
     init(_ all: [Alike] = []) {
         kins = Self.sorted(all)
-        chosen = splits > 0 ? 0 : nil
+        // 기호가 없는 글이 갈린 것은 보통이라, 그것뿐이면 고를 것을 권하지 않는다.
+        chosen = kins.first.flatMap { $0.mark != nil && $0.looks.count > 1 ? 0 : nil }
     }
 
     private static func sorted(_ all: [Alike]) -> [Alike] {
