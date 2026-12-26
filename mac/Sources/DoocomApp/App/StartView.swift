@@ -187,7 +187,7 @@ private final class RecentList: NSView, NSTableViewDataSource, NSTableViewDelega
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { recents.indices.contains(table.clickedRow) }
 
     func numberOfRows(in tableView: NSTableView) -> Int { recents.count }
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SoftRow() }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SoftRow(inset: 0) }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row index: Int) -> NSView? {
         let recent = recents[index]

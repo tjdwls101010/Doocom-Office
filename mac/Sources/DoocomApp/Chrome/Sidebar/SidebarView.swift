@@ -221,9 +221,20 @@ class SidebarList: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
 /// 고른 줄을 옅은 강조색으로 둥글게 칠한다.
 final class SoftRow: NSTableRowView, ShowsAccent {
+    private let inset: CGFloat
+
+    /// `inset`은 줄의 양옆에서 들어갈 만큼이다. 목록이 창을 꽉 채우지 않고 다른 것과 옆 줄이 맞아야 하면 0이다.
+    init(inset: CGFloat = 8) {
+        self.inset = inset
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
     override func drawSelection(in dirtyRect: NSRect) {
         accents.soft.setFill()
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 1), xRadius: Radius.control, yRadius: Radius.control)
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: 1), xRadius: Radius.control, yRadius: Radius.control)
         shape.fill()
         markEdge(shape)
     }
@@ -264,12 +275,14 @@ final class OutlinePane: SidebarList {
 
     override func cell(_ index: Int) -> NSView {
         let entry = entries[index]
+        // 가장 높은 단계가 2인 문서도 있다. 거기서부터 들여 쓴다.
+        let level = entry.level - (entries.map(\.level).min() ?? 1) + 1
         let title = [entry.label, entry.text].compactMap { $0 }.joined(separator: " ")
-        let text = Label(title, entry.level == 1 ? Typeface.strong : Typeface.body, entry.level == 1 ? Palette.text : Palette.secondaryText)
+        let text = Label(title, level == 1 ? Typeface.strong : Typeface.body, level == 1 ? Palette.text : Palette.secondaryText)
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         text.toolTip = title
         let line = row([text, spacer(), Label(entry.page.map { "\($0)" } ?? "", Typeface.digits, Palette.secondaryText)])
-        line.edgeInsets = NSEdgeInsets(top: 0, left: Space.large + CGFloat(min(entry.level, 6) - 1) * Space.medium, bottom: 0, right: Space.large)
+        line.edgeInsets = NSEdgeInsets(top: 0, left: Space.large + CGFloat(min(level, 6) - 1) * Space.medium, bottom: 0, right: Space.large)
         return line
     }
 
