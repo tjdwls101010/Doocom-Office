@@ -258,6 +258,47 @@ struct AssistTests {
         #expect(stage.bench.session.place?.from == caret, "커서는 치던 자리에 있다")
     }
 
+    private final class Asker: NSObject {
+        var answer: Bool?
+        @objc func document(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) { answer = shouldClose }
+    }
+
+    @Test("답하는 중에 닫거나 끝내면 묻고, 그만두기로 한 요청은 다시 묻지 않는다")
+    func closing() throws {
+        let stage = try open("""
+            touch asked
+            wait go
+            say 고쳤습니다.
+            """)
+        let document = HancomDocument()
+        document.fileType = "한글 문서"
+        document.addWindowController(stage.window)
+        defer { document.close() }
+        var asked = 0
+        var drops = false
+        let old = HancomDocument.askDropping
+        defer { HancomDocument.askDropping = old }
+        HancomDocument.askDropping = { _ in
+            asked += 1
+            return drops
+        }
+        let asker = Asker()
+        let canClose = {
+            asker.answer = nil
+            document.canClose(withDelegate: asker, shouldClose: #selector(Asker.document(_:shouldClose:contextInfo:)), contextInfo: nil)
+            return asker.answer
+        }
+        #expect(canClose() == true && asked == 0)
+        stage.send("다듬어")
+        stage.wait("일하지 않는다") { stage.has("asked") }
+        #expect(canClose() == false && document.waitsForAssistant() && asked == 2 && stage.assistant.isWorking)
+        drops = true
+        #expect(canClose() == true && !document.waitsForAssistant() && asked == 3)
+        stage.touch("go")
+        stage.finish()
+        #expect(canClose() == true && asked == 3)
+    }
+
     @Test("멈추면 문서는 그대로고, 막히면 까닭과 할 일을 말한다")
     func stops() throws {
         let stage = try open("touch started\nwait never\n---\ndie Error: please run /login")
