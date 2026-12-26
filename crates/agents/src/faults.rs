@@ -19,9 +19,15 @@ pub enum Fault {
     /// 우리가 허락하지 않은 도구를 쓸 수 있거나 썼다.
     #[error("문서 밖의 도구를 쓰려 해서 끝냈다: {0}")]
     Outside(String),
+    /// 추론의 글을 보내 달라는 말을 모르는 판이나 모델이다. 그 말 없이 다시 띄우면 된다.
+    #[error("추론을 보이는 옵션을 모른다")]
+    NoThoughts(String),
     #[error("{0}")]
     Broken(String),
 }
+
+/// Claude Code에 추론의 글을 보내 달라고 하는 옵션
+pub const THOUGHTS: &str = "--thinking-display";
 
 impl Fault {
     /// 도구가 한 말 그대로. 사람이 펼쳐 볼 때 쓴다.
@@ -33,6 +39,7 @@ impl Fault {
             | Fault::Model(own)
             | Fault::Lost(own)
             | Fault::Outside(own)
+            | Fault::NoThoughts(own)
             | Fault::Broken(own) => own,
         }
     }
@@ -73,6 +80,14 @@ pub fn said(text: &str) -> Fault {
             .any(|line| places.iter().any(|place| has_word(line, &format!("{place}{code}"))))
     };
     let own = text.trim().to_owned();
+    // 옵션은 알아도 값을 모를 수 있다. 뒤의 것은 Codex가 모델에게 넘기는 이름이다.
+    let refuses = |line: &String| {
+        line.contains(THOUGHTS) && (line.contains("unknown option") || line.contains("invalid"))
+            || line.contains("reasoning.summary")
+    };
+    if lines.iter().any(refuses) {
+        return Fault::NoThoughts(own);
+    }
     if has(&[
         "not logged in",
         "please log in",

@@ -116,6 +116,11 @@ pub enum Event {
     Thinking {
         number: u64,
     },
+    /// AI가 보낸 추론의 한 조각. 앞에 `Thinking`이 왔으면 새 문단이다. 보내지 않는 AI도 있다. 대화의 기록에 남지 않고 다음 부탁에도 넣지 않는다.
+    Thought {
+        number: u64,
+        text: String,
+    },
     /// 새 말을 시작한다.
     Message {
         number: u64,
@@ -223,6 +228,8 @@ struct Turn {
     /// 마지막으로 도구를 부른 뒤에 한 말이 있는가
     has_words: bool,
     work: Arc<Mutex<Work>>,
+    /// 보낸 것. 도구가 우리가 준 옵션을 몰라 시작도 못 했으면 그대로 다시 보낸다.
+    sent_as: Option<Arc<Prepared>>,
     /// 보낸 순간의 문서
     start: Document,
     heard: Instant,
@@ -242,6 +249,7 @@ enum Phase {
 }
 
 /// 보낼 채비를 마친 부탁
+#[derive(Clone)]
 struct Prepared {
     number: u64,
     choice: Choice,
@@ -309,6 +317,7 @@ impl Room {
             mode: ask.mode,
             is_sent: false,
             sent: 0,
+            sent_as: None,
             start: session.document().clone(),
             ask: ask.text.clone(),
             said: String::new(),
@@ -586,6 +595,11 @@ impl RoomInside {
         // 다른 AI나 모델을 골랐다. 새로 띄우고 앞의 대화를 글로 준다.
         let old = state.dismiss();
         let launched = state.launched;
+        // 옵션을 모르는 도구는 띄우자마자 끝난다. 그 말이 돌아오기 전에 적어 둔다.
+        let own = Arc::new(own);
+        if let Some(turn) = &mut state.turn {
+            turn.sent_as = Some(own.clone());
+        }
         drop(state);
         drop(old);
         let (started, number) = (self.launch(&own.choice, launched), own.number);
@@ -601,7 +615,7 @@ impl RoomInside {
                 };
                 (turn.is_sent, turn.sent) = (true, now());
                 state.agent = Some(Running {
-                    choice: own.choice,
+                    choice: own.choice.clone(),
                     agent: agent.clone(),
                 });
                 drop(state);
@@ -625,6 +639,7 @@ impl RoomInside {
             home,
             model: choice.model.clone(),
             effort: choice.effort.clone(),
+            thoughts: self.desk.shows_thoughts(choice),
             instructions: INSTRUCTIONS.to_owned(),
             server: vec![helper.clone(), "mcp".into()],
             environment: vec![
@@ -708,11 +723,24 @@ impl RoomInside {
                 drop(state);
                 return (self.tell)(Event::Finished { number, has_changes });
             }
+            Said::Failed(Fault::NoThoughts(_)) if turn.sent_as.is_some() => {
+                let own = turn.sent_as.take();
+                turn.is_sent = false;
+                let agent = state.dismiss();
+                drop(state);
+                drop(agent);
+                if let Some(own) = own {
+                    self.desk.hush(&own.choice);
+                    self.send(Prepared::clone(&own));
+                }
+                return;
+            }
             Said::Failed(fault) => {
                 drop(state);
                 return self.fail(number, fault);
             }
             Said::Thinking => Event::Thinking { number },
+            Said::Thought(text) => Event::Thought { number, text },
             // 무엇을 하는지는 도구를 부를 때 더 자세히 안다.
             Said::Tool(_) if std::mem::take(&mut turn.has_words) => Event::Aside { number },
             Said::Alive | Said::Tool(_) | Said::Unknown(_) | Said::Ready { .. } => return,
@@ -729,7 +757,7 @@ impl RoomInside {
             Fault::Model(_) => Reason::Model,
             Fault::Lost(_) => Reason::Lost,
             Fault::Outside(_) => Reason::Outside,
-            Fault::Broken(_) => Reason::Broken,
+            Fault::NoThoughts(_) | Fault::Broken(_) => Reason::Broken,
         };
         let until = match &fault {
             Fault::Limit { until, .. } => *until,

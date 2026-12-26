@@ -29,6 +29,8 @@ struct Antigravity {
     preface: Option<String>,
     /// 지금 하는 말의 이름
     message: Option<String>,
+    /// 추론의 조각이 이어서 오는 중이다.
+    is_thinking: bool,
     /// 도구를 부른 뒤로 아직 말하지 않았다.
     is_silent: bool,
     /// 도구를 부른 번호마다 우리 것인가
@@ -87,6 +89,7 @@ pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
         prompt: None,
         preface: Some(launch.instructions.clone()),
         message: None,
+        is_thinking: false,
         is_silent: true,
         calls: HashMap::new(),
     };
@@ -116,6 +119,7 @@ impl Antigravity {
         }
         self.last += 1;
         self.prompt = Some(self.last);
+        self.is_thinking = false;
         Some(ask(
             self.last,
             "session/prompt",
@@ -155,7 +159,15 @@ impl Antigravity {
 
     fn update(&mut self, own: &Value) -> Vec<Reply> {
         let tell = |event| vec![Reply::Tell(event)];
-        match own["sessionUpdate"].as_str().unwrap_or("") {
+        let kind = own["sessionUpdate"].as_str().unwrap_or("");
+        let was_thinking = self.is_thinking;
+        // 쓴 양 같은 알림은 추론의 사이에도 온다.
+        match kind {
+            "agent_thought_chunk" => self.is_thinking = true,
+            "agent_message_chunk" | "tool_call" | "tool_call_update" => self.is_thinking = false,
+            _ => {}
+        }
+        match kind {
             "agent_message_chunk" => {
                 let message = own["messageId"].as_str().map(str::to_owned);
                 let is_new = self.is_silent || self.message != message;
@@ -164,7 +176,14 @@ impl Antigravity {
                 let text = own["content"]["text"].as_str().unwrap_or("").to_owned();
                 start.into_iter().chain([Reply::Tell(Event::Text(text))]).collect()
             }
-            "agent_thought_chunk" => tell(Event::Thinking),
+            "agent_thought_chunk" => {
+                let text = own["content"]["text"]
+                    .as_str()
+                    .filter(|own| !own.is_empty() && self.launch.thoughts);
+                let start = (!was_thinking).then_some(Event::Thinking);
+                let thought = text.map(|own| Event::Thought(own.to_owned()));
+                start.into_iter().chain(thought).map(Reply::Tell).collect()
+            }
             "tool_call" | "tool_call_update" => {
                 self.is_silent = true;
                 let id = own["toolCallId"].as_str().unwrap_or("").to_owned();

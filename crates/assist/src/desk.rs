@@ -1,9 +1,12 @@
 //! 앱에 하나 있는 자리. AI가 띄운 도구 서버의 말을 소켓으로 듣고, 오래 조용한 대화를 정리한다.
 
-use crate::{room::RoomInside, tools::Answer};
+use crate::{
+    room::{Choice, RoomInside},
+    tools::Answer,
+};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{self, BufRead, BufReader, Write},
     os::unix::{
@@ -50,6 +53,8 @@ pub struct Desk {
     pub(crate) socket: PathBuf,
     /// 열쇠마다의 대화와, 그 열쇠를 준 프로세스가 몇 번째로 띄운 것인가
     rooms: Mutex<HashMap<String, (Weak<RoomInside>, u64)>>,
+    /// 추론의 글을 보내 달라는 말을 모르는 실행 파일과 모델들. 앱이 꺼질 때까지 기억해, 부탁마다 한 번씩 헛되이 띄우지 않는다.
+    quiet: Mutex<HashSet<(PathBuf, Option<String>)>>,
     /// 때마다 살필 대화들
     watched: Mutex<Vec<Weak<RoomInside>>>,
     is_closed: Arc<AtomicBool>,
@@ -78,6 +83,7 @@ impl Desk {
             own,
             socket,
             rooms: Mutex::default(),
+            quiet: Mutex::default(),
             watched: Mutex::default(),
             is_closed: Arc::default(),
         });
@@ -121,6 +127,16 @@ impl Desk {
         own.retain(|_, (room, _)| room.strong_count() > 0 && !room.ptr_eq(&this));
         own.insert(key.clone(), (this, launched));
         Ok(key)
+    }
+
+    pub(crate) fn shows_thoughts(&self, own: &Choice) -> bool {
+        let quiet = self.quiet.lock().unwrap_or_else(PoisonError::into_inner);
+        !quiet.contains(&(own.program.clone(), own.model.clone()))
+    }
+
+    pub(crate) fn hush(&self, own: &Choice) {
+        let mut quiet = self.quiet.lock().unwrap_or_else(PoisonError::into_inner);
+        quiet.insert((own.program.clone(), own.model.clone()));
     }
 
     pub(crate) fn watch(&self, room: &Arc<RoomInside>) {

@@ -74,6 +74,8 @@ pub struct Launch {
     pub home: PathBuf,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// 추론의 글을 보내 달라고 하는가. 도구가 그 옵션을 모르면 `Fault::NoThoughts`로 끝난다.
+    pub thoughts: bool,
     /// 처음에 한 번 주는 지시
     pub instructions: String,
     /// 우리 도구 서버(stdio MCP)를 띄우는 명령과 환경 변수
@@ -90,7 +92,10 @@ pub enum Event {
         model: Option<String>,
         models: Vec<(String, String)>,
     },
+    /// 추론을 시작했다. 뒤의 `Thought`는 앞의 추론과 다른 문단이다.
     Thinking,
+    /// AI가 보낸 추론의 한 조각. 보내지 않는 도구와 모델이 있고, 그때는 `Thinking`만 온다.
+    Thought(String),
     /// 뜻이 있는 말은 아니지만 일하고 있다. 긴 고침을 적는 동안에는 이것만 온다.
     Alive,
     /// 도구를 부르기 시작했다. 우리 도구의 이름만 온다.
