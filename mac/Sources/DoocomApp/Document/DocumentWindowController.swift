@@ -72,6 +72,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         pageView.delegate = self
         if preferences.fitsWidth { pageView.fitWidth() } else { pageView.setZoom(preferences.zoom) }
         pageView.spelling.isOn = preferences.spelling
+        showOverlays()
         workspace.ruler.onChange = { [weak self] in self?.run($0) }
         workspace.ruler.onDrag = { [weak self] own in self?.pageView.ruling = own.map { (CGFloat($0.points), $0.reading) } }
         pageView.cancelsElsewhere = { [weak self] in self?.workspace.ruler.cancelDrag() ?? false }
@@ -149,16 +150,22 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         let layoutChanged = options.layout != self.options.layout
         preferences.view.take(options, from: self.options)
         self.options = options
-        (pageView.marks.showsSigns, pageView.marks.showsLines) = (options.marks, options.bareLines)
-        pageView.needsDisplay = true
+        showOverlays()
         if layoutChanged { installToolbar() }
         refreshNow()
+    }
+
+    /// 화면에만 얹는 것들
+    private func showOverlays() {
+        (pageView.marks.showsSigns, pageView.marks.showsLines, pageView.lineNumbers.isOn) = (options.marks, options.bareLines, options.lineNumbers)
+        pageView.needsDisplay = true
     }
 
     /// 앱을 다시 켜며 되살린 모습. 새 창이 따를 것은 아니라 설정에는 적지 않는다.
     func restoreOptions(_ change: (inout ViewOptions) -> Void) {
         let old = options.layout
         change(&options)
+        showOverlays()
         if options.layout != old { installToolbar() }
         refreshNow()
     }

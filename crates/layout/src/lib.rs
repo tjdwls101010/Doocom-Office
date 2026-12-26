@@ -13,6 +13,7 @@ mod layouter;
 mod learned;
 mod line_break;
 mod measure;
+mod numbered;
 mod object;
 mod overlap;
 mod page_ground;
@@ -31,5 +32,6 @@ mod text_room;
 mod vertical;
 
 pub use layouter::{Composing, Layouter};
+pub use numbered::NumberedLine;
 pub use pages::{Area, Caret, Frame, Glyph, Page, PageLine, PageObject, Pages, Spot};
 pub use scene::{BackdropMark, EmbeddedMark, EquationMark, Mark, PictureMark};

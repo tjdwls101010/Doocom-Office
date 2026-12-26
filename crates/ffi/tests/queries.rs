@@ -110,6 +110,120 @@ fn 줄은_쪽의_위에서부터_센다() {
     assert_eq!(opened.ask("place", &json!({}))["line"], 2);
 }
 
+/// 여백의 번호와 상태줄은 한 셈이다. 표의 칸과 각주의 줄은 본문의 번호를 밀지 않는다.
+#[test]
+fn 줄_번호는_본문의_줄만_세고_상태줄과_같다() {
+    let mut opened = Opened::new();
+    let line = |opened: &mut Opened, at: &str| {
+        assert_eq!(opened.select(at, at), None, "{at}");
+        opened.ask("place", &json!({}))["line"].as_u64().unwrap()
+    };
+    let numbers = |opened: &mut Opened| -> Vec<u64> {
+        let own = opened.ask("line_numbers", &json!({ "page": 0 }));
+        own.as_array()
+            .unwrap()
+            .iter()
+            .map(|own| own["number"].as_u64().unwrap())
+            .collect()
+    };
+    let before = numbers(&mut opened);
+    assert_eq!(before, (1..=before.len() as u64).collect::<Vec<_>>());
+    let after = line(&mut opened, "s1/p4@0");
+    let made = opened.run(&json!([
+        { "do": "table.create", "with": { "at": "s1/p3", "rows": 2, "columns": 2, "text": [["가\n나\n다", ""], ["", ""]] } },
+        { "do": "note.insert", "with": { "at": "s1/p1", "kind": "footnote", "text": "각주" } }
+    ]));
+    assert!(made["error"].is_null(), "{made}");
+    // 표는 새로 생긴 4번 문단에 놓인다. 칸에 몇 줄이 들었든 본문에서는 한 줄이다.
+    assert_eq!(line(&mut opened, "s1/p5@0"), after + 1);
+    assert_eq!(numbers(&mut opened).len(), before.len() + 1);
+    assert_eq!(line(&mut opened, "s1/p4/t1/r1c1/p3@0"), 3);
+    assert_eq!(line(&mut opened, "s1/p4/t1/r2c1/p1@0"), 1);
+    assert_eq!(line(&mut opened, "s1/p1/n1/p1@0"), 1);
+}
+
+#[test]
+fn 단이_둘이면_번호를_이어_세고_단마다_왼쪽에_둔다() {
+    let mut opened = Opened::new();
+    let text = vec!["줄"; 60].join("\n");
+    let made = opened.run(&json!([
+        { "do": "column.format", "with": { "at": "s1/p1", "set": { "count": 2 } } },
+        { "do": "text.insert", "with": { "at": "s1/p6", "text": text } }
+    ]));
+    assert!(made["error"].is_null(), "{made}");
+    let own = opened.ask("line_numbers", &json!({ "page": 0 }));
+    let own = own.as_array().unwrap();
+    assert!(own.iter().enumerate().all(|(index, own)| own["number"] == index + 1));
+    let left = |own: &Value| own["left"].as_f64().unwrap();
+    let turn = own.iter().position(|line| left(line) > left(&own[0])).unwrap();
+    // 둘째 단의 첫 줄은 첫 단의 마지막 줄에 이어지고, 그 앞의 빈 폭은 단 사이다.
+    assert!(own[turn]["baseline"].as_f64().unwrap() < own[turn - 1]["baseline"].as_f64().unwrap());
+    assert!(own[turn]["room"].as_f64().unwrap() < own[0]["room"].as_f64().unwrap());
+    assert!(
+        (left(&own[0]) - own[0]["room"].as_f64().unwrap()).abs() < 0.01,
+        "첫 단의 앞은 종이의 끝까지 비었다"
+    );
+    // 상태줄도 단을 넘어 이어 말한다. 넣은 문단은 저마다 한 줄이다.
+    let mut told = vec![];
+    for at in 7..=60 {
+        let address = format!("s1/p{at}@0");
+        assert_eq!(opened.select(&address, &address), None);
+        told.push(opened.ask("place", &json!({}))["line"].as_u64().unwrap() as usize);
+    }
+    let same_page = told
+        .windows(2)
+        .position(|own| own[1] < own[0])
+        .map_or(told.len(), |at| at + 1);
+    let told = &told[..same_page];
+    assert!(told.windows(2).all(|own| own[1] == own[0] + 1), "{told:?}");
+    assert!(told.contains(&turn) && told.contains(&(turn + 1)), "{turn} {told:?}");
+}
+
+/// 쪽을 넘긴 칸의 줄은 칸의 처음부터 센다.
+#[test]
+fn 이어진_칸의_줄은_앞쪽에서_이어_센다() {
+    let mut opened = Opened::new();
+    let text = vec!["줄"; 100].join("\n");
+    let made = opened.run(&json!([
+        { "do": "table.create", "with": { "at": "s1/p6", "rows": 1, "columns": 1, "text": [[text]] } }
+    ]));
+    let table = made["changed_tables"][0]
+        .as_str()
+        .map_or("s1/p7/t1".to_owned(), str::to_owned);
+    for paragraph in [1, 50, 99, 100] {
+        let at = format!("{table}/r1c1/p{paragraph}@0");
+        assert_eq!(opened.select(&at, &at), None, "{made}");
+        assert_eq!(opened.ask("place", &json!({}))["line"], paragraph);
+    }
+}
+
+/// 위는 넓은 단 사이, 아래는 좁은 단 사이다. 빈 폭은 나란히 놓인 단에서만 잰다.
+#[test]
+fn 한_쪽에서_단이_바뀌면_나란한_단에서_빈_폭을_잰다() {
+    let mut opened = Opened::new();
+    let text = vec!["줄"; 24].join("\n");
+    // 뒤에서부터 넣어 앞의 주소가 밀리지 않게 한다. 단마다 글이 있게 나눈다.
+    for own in [
+        json!({ "do": "text.insert", "with": { "at": "s1/p6", "text": text } }),
+        json!({ "do": "column.break", "with": { "at": "s1/p20" } }),
+        json!({ "do": "column.format", "with": { "at": "s1/p12", "set": { "count": 2, "gap": "30mm" } } }),
+        json!({ "do": "column.break", "with": { "at": "s1/p9" } }),
+        json!({ "do": "column.format", "with": { "at": "s1/p1", "set": { "count": 2, "gap": "5mm" } } }),
+    ] {
+        let made = opened.run(&json!([own]));
+        assert!(made["error"].is_null(), "{own} {made}");
+    }
+    let own = opened.ask("line_numbers", &json!({ "page": 0 }));
+    let rooms: Vec<f64> = own
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|own| own["room"].as_f64().unwrap())
+        .collect();
+    let near = |millimeters: f64| rooms.iter().any(|own| (own - millimeters * 72.0 / 25.4).abs() < 1.0);
+    assert!(near(5.0) && near(30.0), "{rooms:?}");
+}
+
 #[test]
 fn 본문에서_찾은_문단의_주소와_글을_준다() {
     let mut opened = Opened::new();

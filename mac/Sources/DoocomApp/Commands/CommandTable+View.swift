@@ -15,6 +15,7 @@ extension CommandTable {
         Command("view.focus.next", "다음 영역으로 이동", "Focus Next Area", ["사이드바로 초점", "속성 패널로 초점", "초점 옮기기"], .at(.view, 2), .screen(.moveFocus(1)), keys: [.mac("⌃⌘]")]),
         Command("view.focus.previous", "이전 영역으로 이동", "Focus Previous Area", ["초점 옮기기"], .at(.view, 2), .screen(.moveFocus(-1)), keys: [.mac("⌃⌘[")]),
         Command("view.ruler", "눈금자", "Ruler", ["가로 눈금자"], icon: .symbol("ruler"), .at(.view, 2), .screen(.toggleRuler), check: { $0.view.ruler ? .on : .off }),
+        Command("view.line-numbers", "줄 번호", "Line Numbers", ["줄 번호 보이기", "행 번호", "줄 세기"], icon: .symbol("list.number"), .at(.view, 2), .screen(.toggleLineNumbers), check: { $0.view.lineNumbers ? .on : .off }),
         Command("view.marks", "조판 부호 보이기", "Show Invisibles", ["문단 부호", "숨은 문자", "빈칸 보기", "쪽 나눔 보기"], icon: .symbol("paragraphsign"), .at(.view, 2), .screen(.toggleMarks), keys: [.mac("⇧⌘I"), .hancom("⌃G C")], check: { $0.view.marks ? .on : .off }),
         Command("view.bare-lines", "투명 선 보이기", "Show Invisible Borders", ["테두리 없는 표", "칸 경계 보기"], icon: .symbol("squareshape.dashed.squareshape"), .at(.view, 2), .screen(.toggleBareLines), keys: [.hancom("⌃G T")], check: { $0.view.bareLines ? .on : .off }),
         Command("view.zoom.in", "확대", "Zoom In", ["크게 보기"], icon: .symbol("plus.magnifyingglass"), .at(.view, 3), .screen(.zoomIn), keys: [.mac("⌘="), .hancom("⇧Num+")]),

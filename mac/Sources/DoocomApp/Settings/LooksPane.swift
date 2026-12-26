@@ -23,10 +23,12 @@ final class LooksPane: NSView {
         layouts.show(preferences.view.layout.rawValue)
         let ruler = CheckBox("눈금자 보이기") { preferences.view.ruler = $0 }
         ruler.show(preferences.view.ruler)
+        let lineNumbers = CheckBox("줄 번호 보이기") { preferences.view.lineNumbers = $0 }
+        lineNumbers.show(preferences.view.lineNumbers)
         let clearness = row([Label("비침", Typeface.body, Palette.secondaryText), ends[0], slider, ends[1]])
         let stack = column([
             Label("창틀", Typeface.strong), grid, clearness, reason, Label("화면 구성", Typeface.strong), layouts,
-            Label("리본은 기능을 늘 펼쳐 두고, 간결은 오른쪽 속성 패널과 ⌘K로 씁니다.", Typeface.label, Palette.secondaryText), ruler,
+            Label("리본은 기능을 늘 펼쳐 두고, 간결은 오른쪽 속성 패널과 ⌘K로 씁니다.", Typeface.label, Palette.secondaryText), row([ruler, lineNumbers], spacing: Space.huge),
             Label("다음에 여는 창부터 이렇게 열립니다. 열려 있는 창은 보기 메뉴에서 바꿉니다.", Typeface.label, Palette.secondaryText),
         ])
         stack.setCustomSpacing(Space.huge, after: reason)

@@ -582,7 +582,8 @@ char *_Nullable doocom_commands(void);
  * 문서에게 묻는다. `params`는 JSON이거나 null이다. 결과도 JSON이고, 실패하면 `{"error": "이유"}`다. 물음의 이름과 답의 꼴은 `Session::query`에 있고, 화면만 묻는 것들을 여기서 더한다.
  *
  * - `formats`: 고른 곳의 글자·문단 모양, 스타일, 문단 머리(`Session::selected_formats`)
- * - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소
+ * - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소. 줄은 본문이면 `line_numbers`의 번호이고, 표의 칸이나 각주나 머리말 안이면 그 글의 몇 번째 줄인가다
+ * - `line_numbers` `{"page"}`(0부터): 그 쪽의 본문 줄마다 `[{"number", "left", "room", "baseline"}]`(포인트). `left`는 단의 왼쪽 끝이고, `room`은 거기서 앞 단이나 종이의 끝까지 빈 폭이다
  * - `paper` `{"page"}`: 쪽의 용지와 여백(포인트). `body`는 본문이 실제로 놓인 네모이고, `mirrored`는 맞쪽 편집이라 왼쪽과 오른쪽 여백이 바뀐 쪽이다
  * - `pictures_in` `{"object"}`: 이 개체에서 꺼낼 수 있는 그림의 수와, 하나도 꺼낼 수 없는 까닭 `{"count", "reason"}`. 그림이 없는 개체면 0과 null이다
  * - `column`: 커서가 든 단이나 칸의 왼쪽 끝과 너비(포인트)
