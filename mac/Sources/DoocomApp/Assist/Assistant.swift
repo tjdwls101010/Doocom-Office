@@ -439,10 +439,10 @@ final class Assistant {
         switch event {
         case .models(_, let all):
             if let kind = last?.ask.agent.kind, !all.isEmpty { preferences.assistKnown[kind] = all.map { [$0.id, $0.name] } }
-        case .step(let number, let told, let name) where isCurrent(number):
+        case .step(let number, let told, let name) where isCurrent(number): turns[at].go(to: told, name: name)
+        case .aside(let number) where isCurrent(number):
             // 도구를 부르기 전에 한 말은 하던 일의 이야기다("확인하고 있습니다"). 끝난 답에 남으면 아직 하는 중으로 읽힌다.
             if !turns[at].answer.isEmpty { (turns[at].aside, turns[at].answer) = (turns[at].answer, "") }
-            turns[at].go(to: told, name: name)
         case .thinking(let number) where isCurrent(number):
             guard turns[at].step != Self.thinking else { return }
             turns[at].go(to: Self.thinking)

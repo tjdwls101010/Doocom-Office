@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """claude -p의 stream-json을 흉내 내는 가짜 AI. 대본(DOOCOM_SCRIPT 자리의 파일)대로 도구를 부르고 말한다.
 
-대본은 한 줄에 하나다: `call 도구 {인자}`, `say 글`, `sleep 초`, `type 초`(그동안 인자의 조각을 보낸다), `wait 파일`(그 파일이 생길 때까지), `touch 파일`, `die 글`(표준 오류에 적고 끝난다), `hang`. `---`는 다음 부탁이다. 멈추라는 말을 들으면 그 자리에서 답을 마치되, `late call …`은 그 뒤에도 부른다.
+대본은 한 줄에 하나다: `call 도구 {인자}`, `say 글`, `sleep 초`, `type 초`(그동안 인자의 조각을 보낸다), `wait 파일`(그 파일이 생길 때까지), `touch 파일`, `hold`(여기부터의 말과 알림을 붙들어 둔다. 도구는 그대로 불러, 도구를 부른 것이 말보다 먼저 닿는다), `flush`(붙들어 둔 것을 내보낸다), `die 글`(표준 오류에 적고 끝난다), `hang`. `---`는 다음 부탁이다. 멈추라는 말을 들으면 그 자리에서 답을 마치되, `late call …`은 그 뒤에도 부른다.
 """
 import json, os, subprocess, sys, threading, time, queue
 
@@ -9,7 +9,10 @@ HERE = os.path.dirname(os.path.abspath(sys.argv[0]))
 def at(name): return os.path.join(HERE, name)
 def note(name, text):
     with open(at(name), "a") as own: own.write(text + "\n")
-def out(own): print(json.dumps(own, ensure_ascii=False), flush=True)
+held = None
+def out(own):
+    if held is not None: held.append(own)
+    else: print(json.dumps(own, ensure_ascii=False), flush=True)
 
 config = json.load(open(sys.argv[sys.argv.index("--mcp-config") + 1]))["mcpServers"]["doocom"]
 note("key", os.environ["DOOCOM_KEY"])
@@ -64,6 +67,10 @@ while (content := asks.get()) is not None:
                 out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": " "}}})
                 time.sleep(0.05)
         elif word == "touch": note(rest, "")
+        elif word == "hold": held = []
+        elif word == "flush":
+            late, held = held, None
+            for own in late: out(own)
         elif word == "wait":
             while not os.path.exists(at(rest)): time.sleep(0.01)
         elif word == "die": print(rest, file=sys.stderr); sys.exit(1)

@@ -124,6 +124,10 @@ pub enum Event {
         number: u64,
         text: String,
     },
+    /// 여기까지의 말은 하던 일의 이야기였다. 이어서 도구를 부른다. `Step`은 도구 쪽에서 따로 와 말보다 먼저 닿을 수 있지만, 이것은 말과 같은 차례로 온다.
+    Aside {
+        number: u64,
+    },
     /// 답을 마쳤다. 고친 것이 있으면 `fit`을 부를 차례다.
     Finished {
         number: u64,
@@ -216,6 +220,8 @@ struct Turn {
     mode: Mode,
     ask: String,
     said: String,
+    /// 마지막으로 도구를 부른 뒤에 한 말이 있는가
+    has_words: bool,
     work: Arc<Mutex<Work>>,
     /// 보낸 순간의 문서
     start: Document,
@@ -306,6 +312,7 @@ impl Room {
             start: session.document().clone(),
             ask: ask.text.clone(),
             said: String::new(),
+            has_words: false,
             work: work.clone(),
             heard: Instant::now(),
             phase: Phase::Working,
@@ -677,6 +684,7 @@ impl RoomInside {
             }
             Said::Text(text) => {
                 turn.said += &text;
+                turn.has_words = true;
                 Event::Text { number, text }
             }
             Said::Ended => {
@@ -706,6 +714,7 @@ impl RoomInside {
             }
             Said::Thinking => Event::Thinking { number },
             // 무엇을 하는지는 도구를 부를 때 더 자세히 안다.
+            Said::Tool(_) if std::mem::take(&mut turn.has_words) => Event::Aside { number },
             Said::Alive | Said::Tool(_) | Said::Unknown(_) | Said::Ready { .. } => return,
         };
         drop(state);

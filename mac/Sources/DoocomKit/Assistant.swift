@@ -98,6 +98,8 @@ public enum AssistEvent: Equatable, Sendable {
     /// 도구의 답을 받고 생각하는 중이다.
     case thinking(Int)
     case message(Int)
+    /// 여기까지의 말은 도구를 부르기 전에 한, 하던 일의 이야기다.
+    case aside(Int)
     case text(Int, String)
     case finished(Int, hasChanges: Bool)
     case fitted(Int, ReviewReport?, before: Int, after: Int)
@@ -122,6 +124,7 @@ public enum AssistEvent: Equatable, Sendable {
         case "thinking": self = .thinking(number)
         case "message": self = .message(number)
         case "text": self = .text(number, text("text"))
+        case "aside": self = .aside(number)
         case "finished": self = .finished(number, hasChanges: own["has_changes"]?.bool ?? false)
         case "fitted": self = .fitted(number, own["report"]?.decoded(ReviewReport.self), before: Int(own["pages"]?.array?.first?.number ?? 0), after: Int(own["pages"]?.array?.last?.number ?? 0))
         case "clashed": self = .clashed(number, at: own["at"]?.string)

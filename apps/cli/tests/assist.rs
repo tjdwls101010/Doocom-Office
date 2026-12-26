@@ -166,6 +166,24 @@ impl Texts for Session {
 const REWRITE: &str =
     r#"call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p2", "text": "매출은 130억 원이다."}}]}"#;
 
+/// 도구를 부른 것은 도구 쪽에서, 말은 AI의 출력에서 온다. 어느 쪽이 먼저 닿아도 하던 말의 끝은 말의 차례를 따른다.
+#[test]
+fn 하던_말은_도구보다_늦게_닿아도_가려진다() {
+    let stage = Stage::new("hold\nsay 확인하고 있습니다.\ncall read {}\nflush\nsay 그대로입니다.");
+    stage.room.ask(stage.asking("겹쳐?"), &document()).unwrap();
+    let own = stage.until(|own| matches!(own, Event::Finished { .. }));
+    let own: Vec<_> = own
+        .iter()
+        .filter_map(|own| match own {
+            Event::Text { text, .. } => Some(text.as_str()),
+            Event::Step { .. } => Some("(도구)"),
+            Event::Aside { .. } => Some("(하던 말 끝)"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(own, ["(도구)", "확인하고 있습니다.", "(하던 말 끝)", "그대로입니다."]);
+}
+
 #[test]
 fn 읽고_고치고_말하고_넣는다() {
     let stage = Stage::new(&format!(
