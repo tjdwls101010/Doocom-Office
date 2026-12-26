@@ -357,6 +357,9 @@ public struct Brand: Decodable, Sendable {
     public let bundleId: String
     public let version: String
     public let repository: String
+    public let author: String
+    public let authorEmail: String
+    public let authorPage: String
     public let hancomNotice: String
     public let independenceNotice: String
 
