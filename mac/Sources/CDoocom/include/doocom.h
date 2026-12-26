@@ -72,6 +72,11 @@ typedef struct DoocomAttachment DoocomAttachment;
 typedef struct DoocomDesk DoocomDesk;
 
 /**
+ * 터미널의 `doocom … --open`이 두드리는 문. 사람이 설정에서 켰을 때만 연다.
+ */
+typedef struct DoocomDoor DoocomDoor;
+
+/**
  * 인쇄할 쪽들. PDF로 내보낸 것과 같은 쪽이고, 채우지 않은 누름틀의 안내문처럼 화면에만 보이는 것이 없다. 떼어 낸 뒤에 문서를 고치거나 세션을 닫아도 그대로다. 한 번에 한 스레드만 쓴다. `doocom_printed_free`로 돌려준다.
  */
 typedef struct DoocomPrinted DoocomPrinted;
@@ -245,6 +250,74 @@ char *_Nullable doocom_room_place(const struct DoocomRoom *_Nonnull room,
                                   struct DoocomSession *_Nonnull session,
                                   uint64_t number,
                                   const char *_Nullable place);
+
+/**
+ * 터미널에 문을 연다. `folder`는 `doocom_desk_open`에 준 것과 같다. `tell`에는 `{"id", "wants", "name"}`이 온다. `wants`는 `list`(열린 문서의 목록을 `doocom_door_list`로), `read`(`doocom_door_give`), `edit`(`doocom_door_edit`), `put`(해 본 고침을 넣을 차례다. 사람이 쉬는 때에 `doocom_door_put`)이고, 들어주지 않으려면 `doocom_door_refuse`로 답한다. 실패하면 null이다. `doocom_door_free`로 닫는다.
+ *
+ * # Safety
+ * `folder`는 0으로 끝나는 문자열이어야 한다. `user`는 닫은 뒤에도 늦은 말이 하나 올 수 있으므로, `tell`이 언제 어느 스레드에서 불려도 되는 것이어야 한다.
+ */
+struct DoocomDoor *_Nullable doocom_door_open(const char *_Nullable folder,
+                                              DoocomTold tell,
+                                              void *_Nullable user);
+
+/**
+ * 문을 닫는다. 기다리던 것들은 연결이 끊긴다.
+ *
+ * # Safety
+ * `door`는 `doocom_door_open`이 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
+ */
+void doocom_door_free(struct DoocomDoor *_Nullable door);
+
+/**
+ * 열린 문서들의 JSON 배열로 답한다.
+ *
+ * # Safety
+ * `documents`는 0으로 끝나는 문자열이어야 한다.
+ */
+void doocom_door_list(const struct DoocomDoor *_Nonnull door,
+                      uint64_t id,
+                      const char *_Nullable documents);
+
+/**
+ * 거절한다. `is_wrong`이면 부른 말이 틀린 것이고, 아니면 지금 할 수 없는 일이다.
+ *
+ * # Safety
+ * `told`는 0으로 끝나는 문자열이어야 한다.
+ */
+void doocom_door_refuse(const struct DoocomDoor *_Nonnull door,
+                        uint64_t id,
+                        bool is_wrong,
+                        const char *_Nullable told);
+
+/**
+ * 지금 문서를 암호를 풀어 내준다. `window`는 창마다 다른 말이고 `name`은 부른 쪽에 보일 이름이다. 읽어도 되는 문서에만 부른다.
+ *
+ * # Safety
+ * `window`와 `name`은 0으로 끝나는 문자열이어야 한다.
+ */
+void doocom_door_give(const struct DoocomDoor *_Nonnull door,
+                      uint64_t id,
+                      const char *_Nullable window,
+                      const char *_Nullable name,
+                      const struct DoocomSession *_Nonnull session);
+
+/**
+ * 부른 쪽이 보고 있던 문서에서 명령들을 해 본다. 되면 `put`이 온다. 안 되면 이 안에서 답한다.
+ *
+ * # Safety
+ * `window`는 0으로 끝나는 문자열이어야 한다.
+ */
+void doocom_door_edit(const struct DoocomDoor *_Nonnull door,
+                      uint64_t id,
+                      const char *_Nullable window);
+
+/**
+ * 해 본 고침을 문서에 넣고 부른 쪽에 답한다. 거짓이면 지금은 넣을 수 없는 때이니 조금 뒤에 다시 부른다.
+ */
+bool doocom_door_put(const struct DoocomDoor *_Nonnull door,
+                     uint64_t id,
+                     struct DoocomSession *_Nonnull session);
 
 /**
  * 확정된 글자를 넣는다. `seconds`는 이벤트의 시각(컴퓨터가 켜진 뒤로 흐른 초)이다. 성공이면 null, 실패면 이유

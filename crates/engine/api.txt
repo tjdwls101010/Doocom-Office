@@ -194,6 +194,7 @@ fn Snapshot::write
 fn View::fits
 fn areas
 fn commands
+fn revision
 fn wrong_json
 struct Address { offset }
 struct AddressError

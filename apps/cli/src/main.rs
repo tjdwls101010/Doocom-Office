@@ -1,5 +1,6 @@
 //! `doocom` 명령. 인자를 해석하고 `engine`을 불러 결과를 JSON으로 내보낸다. 무엇을 어떻게 할지는 여기서 정하지 않는다.
 
+mod bridge;
 mod help;
 mod output;
 
@@ -54,11 +55,13 @@ enum Command {
     #[command(after_help = help::run())]
     Run {
         /// 고칠 문서. 새 문서를 만들려면 대신 --new를 쓴다.
-        #[arg(conflicts_with = "new")]
+        #[arg(conflicts_with_all = ["new", "open"])]
         file: Option<PathBuf>,
         /// 빈 문서에서 시작한다. --out의 확장자가 형식을 정한다.
-        #[arg(long, conflicts_with_all = ["in_place", "password_env", "password_file"])]
+        #[arg(long, conflicts_with_all = ["in_place", "password_env", "password_file", "open"])]
         new: bool,
+        #[command(flatten)]
+        open: Opened,
         #[command(flatten)]
         secret: Secret,
         /// 스크립트 파일. `-`면 표준 입력에서 읽는다.
@@ -79,7 +82,10 @@ enum Command {
     #[command(after_help = help::RENDER)]
     Render {
         /// 그릴 문서
-        file: PathBuf,
+        #[arg(required_unless_present = "open", conflicts_with = "open")]
+        file: Option<PathBuf>,
+        #[command(flatten)]
+        open: Opened,
         #[command(flatten)]
         secret: Secret,
         /// 만들 쪽. 예: 1-3,7. 없으면 모든 쪽이다.
@@ -147,7 +153,10 @@ impl std::str::FromStr for PageRanges {
 #[derive(clap::Args)]
 struct Inspect {
     /// 볼 문서
-    file: PathBuf,
+    #[arg(required_unless_present = "open", conflicts_with = "open")]
+    file: Option<PathBuf>,
+    #[command(flatten)]
+    open: Opened,
     #[command(flatten)]
     secret: Secret,
     /// 볼 부분. 아래의 범위만 주면 text다.
@@ -182,6 +191,36 @@ fn limit(text: &str) -> Result<usize, String> {
     number.ok_or_else(|| "1부터의 수를 적는다".to_owned())
 }
 
+/// 파일 대신 두컴오피스에 열려 있는 문서
+#[derive(clap::Args)]
+struct Opened {
+    /// 파일 대신 두컴오피스에 열려 있는 문서. 이름이나 경로를 준다. 창이 하나면 이름을 적지 않아도 된다.
+    #[arg(long, value_name = "이름", num_args = 0..=1, conflicts_with_all = ["password_env", "password_file"])]
+    open: Option<Option<String>>,
+}
+
+/// 명령이 볼 문서
+enum Source {
+    File(PathBuf),
+    /// 앱에 열린 문서. 이름을 적지 않았으면 `None`이다.
+    Open(Option<String>),
+}
+
+impl Source {
+    fn of(file: Option<PathBuf>, open: Opened) -> Option<Source> {
+        open.open.map(Source::Open).or(file.map(Source::File))
+    }
+
+    /// 다른 명령에 이 문서를 줄 때 적는 말
+    fn told(&self) -> String {
+        match self {
+            Source::File(file) => output::quoted(file),
+            Source::Open(Some(name)) => format!("--open {}", output::quoted(std::path::Path::new(name))),
+            Source::Open(None) => "--open".into(),
+        }
+    }
+}
+
 /// 암호를 명령줄에 바로 쓰게 하지 않는다. 다른 프로그램이 실행 중인 명령을 볼 수 있고 셸의 기록에도 남는다.
 #[derive(clap::Args)]
 #[group(multiple = false)]
@@ -212,7 +251,7 @@ impl Secret {
 }
 
 #[derive(clap::Args)]
-#[group(required = true, multiple = false)]
+#[group(multiple = false)]
 struct Target {
     /// 결과를 저장할 새 파일. 확장자(.hwp, .hwpx)가 형식을 정한다.
     #[arg(long)]
@@ -242,26 +281,43 @@ fn main() -> ExitCode {
         Command::Run {
             file,
             new,
+            open,
             secret,
             script,
             target,
             overwrite,
             allow_loss,
             full,
-        } => match file.is_some() || new {
-            true => run(file.as_deref(), &secret, &script, target, (overwrite, allow_loss, full)),
-            false => Err(Failure::usage(
-                "고칠 문서 FILE이나, 빈 문서에서 시작하는 --new 가운데 하나를 준다".into(),
-            )),
-        },
+        } => {
+            let source = Source::of(file, open);
+            let has_target = target.out.is_some() || target.in_place || target.dry_run;
+            match source {
+                None if !new => Err(Failure::usage(
+                    "고칠 문서 FILE이나 앱에 열린 문서 --open, 빈 문서에서 시작하는 --new 가운데 하나를 준다".into(),
+                )),
+                Some(Source::Open(name)) if !target.dry_run => match has_target {
+                    true => Err(Failure::usage(
+                        "--open은 열린 문서에 넣고 저장하지 않는다. 저장은 사람이 앱에서 한다. --out과 --in-place를 빼거나, 해 보기만 하려면 --dry-run을 준다".into(),
+                    )),
+                    false => bridge::run(name.as_deref(), &script, full),
+                },
+                _ if !has_target => Err(Failure::usage(
+                    "결과를 둘 곳을 정한다: --out 새파일, --in-place(원본에 저장), --dry-run(저장하지 않음) 가운데 하나".into(),
+                )),
+                source => run(source.as_ref(), &secret, &script, target, (overwrite, allow_loss, full)),
+            }
+        }
         Command::Render {
             file,
+            open,
             secret,
             pages,
             out,
             dpi,
             overwrite,
-        } => render(&file, &secret, pages, &out, dpi, overwrite),
+        } => Source::of(file, open)
+            .ok_or_else(no_document)
+            .and_then(|source| render(source, &secret, pages, &out, dpi, overwrite)),
         Command::Convert {
             input,
             output,
@@ -311,6 +367,25 @@ fn open(file: &std::path::Path, secret: &Secret) -> Result<Session, Failure> {
     Session::open(file, password.as_ref(), fonts()?).map_err(|error| Failure::open(file, &error))
 }
 
+/// 파일이나 앱에 열린 문서를 연다. 이름을 적지 않은 열린 문서는 어느 것이었는지 함께 준다.
+fn open_source(source: Source, secret: &Secret) -> Result<bridge::Found, Failure> {
+    match source {
+        Source::File(file) => Ok(bridge::Found::One(Box::new(open(&file, secret)?), Source::File(file))),
+        Source::Open(name) => bridge::open(name.as_deref()),
+    }
+}
+
+fn open_one(source: Source, secret: &Secret) -> Result<(Session, Source), Failure> {
+    match open_source(source, secret)? {
+        bridge::Found::One(session, source) => Ok((*session, source)),
+        bridge::Found::Many(all) => Err(bridge::choose(&all)),
+    }
+}
+
+fn no_document() -> Failure {
+    Failure::usage("볼 문서 FILE이나, 앱에 열린 문서 --open을 준다".into())
+}
+
 fn inspect(args: Inspect) -> Result<Value, Failure> {
     let view = View {
         at: args.at,
@@ -333,20 +408,33 @@ fn inspect(args: Inspect) -> Result<Value, Failure> {
     if let Some(part) = part {
         view.fits(part).map_err(wrong)?;
     }
-    let mut session = open(&args.file, &args.secret)?;
+    let source = Source::of(args.file, args.open).ok_or_else(no_document)?;
+    if part == Some(Part::Check) && matches!(source, Source::Open(_)) {
+        return Err(Failure::usage(
+            "check는 저장한 파일의 구조를 보는 것이라 --open과 함께 쓰지 못한다. 저장한 파일을 준다".into(),
+        ));
+    }
+    let (mut session, source) = match open_source(source, &args.secret)? {
+        bridge::Found::One(session, source) => (session, source),
+        bridge::Found::Many(all) => return Ok(json!({ "open": all, "next": "doocom inspect --open 이름" })),
+    };
     let Some(part) = part else {
         let summary = session.summary();
-        let next = what_next(&mut session, &args.file, &summary);
+        let next = what_next(&mut session, &source, &summary);
         let mut summary = output::value(summary)?;
         summary["next"] = json!(next);
         return Ok(summary);
     };
-    session.inspect(part, &view, &args.file).map_err(wrong)
+    let file = match &source {
+        Source::File(file) => file.clone(),
+        Source::Open(name) => name.clone().unwrap_or_default().into(),
+    };
+    session.inspect(part, &view, &file).map_err(wrong)
 }
 
 /// 이 문서에 있는 것을 보는 명령들
-fn what_next(session: &mut Session, file: &std::path::Path, summary: &Summary) -> Vec<String> {
-    let file = output::quoted(file);
+fn what_next(session: &mut Session, source: &Source, summary: &Summary) -> Vec<String> {
+    let file = source.told();
     let mut out = vec![];
     if !session.outline().is_empty() {
         out.push(format!(
@@ -417,9 +505,9 @@ fn list_commands(name: Option<String>, search: Option<String>, expand: Option<St
     Ok(json!({ "commands": list, "next": "doocom commands ID" }))
 }
 
-/// `file`이 없으면 새 문서다.
+/// `source`가 없으면 새 문서다. 열린 문서는 해 보기만 할 때 이리로 온다.
 fn run(
-    file: Option<&std::path::Path>,
+    source: Option<&Source>,
     secret: &Secret,
     script: &str,
     target: Target,
@@ -434,7 +522,11 @@ fn run(
         })
     });
     let format = format.transpose()?;
-    let script = read_script(script, file)?;
+    let script = read_script(script, source)?;
+    let file = match source {
+        Some(Source::File(file)) => Some(file.as_path()),
+        _ => None,
+    };
     if let (Some(out), Some(file)) = (&target.out, file)
         && is_same_file(out, file)
     {
@@ -445,8 +537,9 @@ fn run(
 
     let out = target.out.as_deref().map(whole_path).transpose()?;
 
-    let mut session = match file {
-        Some(file) => open(file, secret)?,
+    let mut session = match source {
+        Some(Source::File(file)) => open(file, secret)?,
+        Some(Source::Open(name)) => open_one(Source::Open(name.clone()), secret)?.0,
         None => Session::new(format.unwrap_or(FileFormat::Hwpx), fonts()?),
     };
     let before = session.document().clone();
@@ -482,7 +575,7 @@ fn run(
     let most = |own: usize| if full { usize::MAX } else { own };
     output::shorten(&mut result, "changed", most(output::MOST_CHANGED));
     let report = session.located_report(&report, &before);
-    result["save"] = match file {
+    result["save"] = match source {
         Some(_) => json!({
             "preserved": report.preserved,
             "rewritten": output::first(report.rewritten, most(output::MOST_REWRITTEN)),
@@ -497,7 +590,7 @@ fn run(
 }
 
 /// 스크립트를 읽고, 파일을 열지 않고도 알 수 있는 잘못을 먼저 말한다.
-fn read_script(from: &str, file: Option<&std::path::Path>) -> Result<Script, Failure> {
+fn read_script(from: &str, source: Option<&Source>) -> Result<Script, Failure> {
     let text = if from == "-" {
         let mut text = String::new();
         std::io::stdin().read_to_string(&mut text).map(|_| text)
@@ -517,12 +610,12 @@ fn read_script(from: &str, file: Option<&std::path::Path>) -> Result<Script, Fai
             doocom_engine::wrong_json(&error)
         ))
     })?;
-    match (file, &script.rev) {
-        (Some(file), None) => {
+    match (source, &script.rev) {
+        (Some(source), None) => {
             return Err(Failure::usage(format!(
                 "{}. `doocom inspect {}`가 준다",
                 ScriptError::NoRevision,
-                output::quoted(file)
+                source.told()
             )));
         }
         (None, Some(_)) => return Err(Failure::usage(ScriptError::NewDocument.to_string())),
@@ -538,14 +631,18 @@ fn read_script(from: &str, file: Option<&std::path::Path>) -> Result<Script, Fai
 
 #[cfg(target_os = "macos")]
 fn render(
-    file: &std::path::Path,
+    source: Source,
     secret: &Secret,
     pages: Option<PageRanges>,
     out: &std::path::Path,
     dpi: u16,
     overwrite: bool,
 ) -> Result<Value, Failure> {
-    let mut session = open(file, secret)?;
+    let (mut session, source) = open_one(source, secret)?;
+    let file = match source {
+        Source::File(file) => file,
+        Source::Open(name) => name.unwrap_or_default().into(),
+    };
     let name = file.file_stem().unwrap_or_default().to_string_lossy();
     let pages = pages.map_or(vec![], |PageRanges(pages)| pages);
     // 없는 쪽을 달라고 했으면 폴더도 만들지 않는다.
@@ -641,7 +738,7 @@ fn export_pdf(session: &mut Session, out: &std::path::Path, overwrite: bool) -> 
 
 #[cfg(not(target_os = "macos"))]
 fn render(
-    _: &std::path::Path,
+    _: Source,
     _: &Secret,
     _: Option<PageRanges>,
     _: &std::path::Path,
