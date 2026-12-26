@@ -122,6 +122,14 @@ struct AssistTests {
         #expect(stage.assistant.turns.last?.answer == "제목을 줄였습니다.")
     }
 
+    @Test("도구를 부른 것이 그 앞의 말보다 먼저 닿아도, 하던 말은 답에 남지 않는다")
+    func dropsLateNarration() throws {
+        let stage = try open("hold\nsay 겹치는지 확인하고 있습니다.\ncall read {\"view\": \"lines\"}\nflush\nsay 제목은 그대로입니다.")
+        stage.send("제목이 겹쳐?")
+        stage.finish()
+        #expect(stage.assistant.turns.last?.answer == "제목은 그대로입니다.")
+    }
+
     @Test("답이 끝난 뒤 요청 칸에서 거꾸로 가면 고친 곳의 목록에 닿는다")
     func reachesCard() throws {
         let stage = try open(Self.edits)
