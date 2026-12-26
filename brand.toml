@@ -2,7 +2,7 @@
 name = "Doocom Office"
 cli_name = "doocom"
 bundle_id = "io.github.tjdwls101010.doocom-office"
-version = "0.3.0"
+version = "0.3.1"
 repository = "https://github.com/tjdwls101010/Doocom-Office"
 author = "안성진"
 author_email = "chunghun1@naver.com"
