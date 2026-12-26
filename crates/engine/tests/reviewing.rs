@@ -1262,6 +1262,7 @@ fn 값이나_단위가_바뀐_숫자를_놓치지_않는다() {
             "3억2천만원",
             "3억3천만원",
         ),
+        ("3억 4.5억을 견준다", "3억 4.6억을 견준다", "4.5억", "4.6억"),
     ] {
         let own = figures(before, after);
         assert_eq!(own, [(was.to_owned(), Some(now.to_owned()))], "{before} → {after}");
@@ -1274,6 +1275,9 @@ fn 조사가_달라져도_서로_바뀐_값을_말한다() {
     let own = figures("서울 30건, 부산 20건", "서울은 20건이고 부산은 30건입니다.");
     assert_eq!(own.len(), 2, "{own:?}");
     assert!(own.contains(&("30건".into(), Some("20건".into()))));
+    // 값의 차례는 그대로인데 이름이 자리를 바꿨다.
+    let own = figures("서울 30건, 부산 40건", "부산은 30건, 서울은 40건입니다.");
+    assert_eq!(own.len(), 2, "{own:?}");
     assert!(figures("서울 30건, 부산 20건", "서울은 30건이고 부산은 20건입니다.").is_empty());
 }
 
@@ -1323,4 +1327,27 @@ fn 미리_센_곳과_새로_센_곳이_같다() {
         true,
     );
     assert!(session.review().is_none() && session.twin().review().is_none());
+}
+
+/// 맞춘 뒤에 앞의 고침을 확인했으면 다시 맞춘다. 그대로 넣으면 되돌릴 때 확인한 것까지 사라진다.
+#[test]
+fn 맞춘_뒤에_확인했으면_다시_맞춘다() {
+    let mut session = with(&["가", "나"]);
+    ask(
+        &mut session,
+        json!([{ "do": "text.rewrite", "with": { "at": "s1/p1", "text": "첫 고침" } }]),
+    );
+    let mut errand = session.errand(None).unwrap();
+    errand
+        .run(ops(
+            json!([{ "do": "text.rewrite", "with": { "at": "s1/p1", "text": "둘째 고침" } }]),
+        ))
+        .unwrap();
+    let fitted = errand.fit(session.twin()).unwrap();
+    session.accept_all();
+    assert!(session.take(fitted, "두컴 AI의 편집").is_err());
+    let fitted = errand.fit(session.twin()).unwrap();
+    session.take(fitted, "두컴 AI의 편집").unwrap();
+    session.revert_all().unwrap();
+    assert!(texts(&session)[0].ends_with("첫 고침"), "{:?}", texts(&session));
 }
