@@ -227,7 +227,7 @@ public final class AssistRoom {
         ]
         let files: [OpaquePointer?] = ask.attachments.map(\.raw)
         let answer = withExtendedLifetime(ask.attachments) { JSONValue(parsing: takeString(doocom_room_ask(raw, session.raw, given.text, files, UInt(files.count))) ?? "") }
-        guard let number = answer["number"]?.number else { throw EngineError(reason: answer["error"]?.string ?? "부탁을 보내지 못했다") }
+        guard let number = answer["number"]?.number else { throw EngineError(reason: answer["error"]?.string ?? "요청을 보내지 못했다") }
         return Int(number)
     }
 

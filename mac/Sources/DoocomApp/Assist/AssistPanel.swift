@@ -207,9 +207,9 @@ final class AssistPanel: Surface {
         if !start.isHidden { showIdeas() }
         showTurns()
         let agent = assistant.agent
-        let model = agent.flatMap { preferences.assistModels[$0.kind] }.flatMap { id in preferences.assistKnown[agent?.kind ?? ""]?.first { $0[0] == id }?[1] ?? id }
+        let model = agent.flatMap { preferences.assistModels[$0.kind] }.flatMap { id in preferences.models(of: agent?.kind ?? "").first { $0[0] == id }?[1] ?? id }
         composer.update(
-            Composer.Shown(sight: assistant.sight, files: assistant.attached, mode: assistant.modeNow, agent: agent.map { [AssistCenter.name($0.kind), model].compactMap { $0 }.joined(separator: " · ") }, kind: agent?.kind, isWorking: assistant.isWorking, blocked: agent == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : nil, placeholder: !assistant.hasTalk ? "무엇이든 부탁하세요" : "더 부탁할 것을 적으세요", canEdit: assistant.host?.session.state?.editable ?? true),
+            Composer.Shown(sight: assistant.sight, files: assistant.attached, mode: assistant.modeNow, agent: agent.map { [AssistCenter.name($0.kind), model].compactMap { $0 }.joined(separator: " · ") }, kind: agent?.kind, isWorking: assistant.isWorking, blocked: agent == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : nil, placeholder: !assistant.hasTalk ? "요청할 내용을 입력하세요" : "추가로 요청할 내용을 입력하세요", canEdit: assistant.host?.session.state?.editable ?? true),
             dropSight: { [weak self] in self?.assistant.dropSight() }, seeDocument: { [weak self] in self?.assistant.seeDocument() }, detach: { [weak self] in self?.assistant.detach($0) }
         )
         FocusOrder.link(self)
@@ -392,7 +392,7 @@ final class AssistPanel: Surface {
 
     private func openMore(_ button: NSView) {
         let menu = NSMenu()
-        menu.addItem(ClosureItem("지난 대화", unavailable: assistant.past.isEmpty ? "이 문서의 지난 대화가 없습니다" : assistant.isWorking ? "하던 부탁이 끝난 뒤에 볼 수 있습니다" : nil) { [weak self] in self?.browse(true) })
+        menu.addItem(ClosureItem("지난 대화", unavailable: assistant.past.isEmpty ? "이 문서의 지난 대화가 없습니다" : assistant.isWorking ? "하던 요청이 끝난 뒤에 볼 수 있습니다" : nil) { [weak self] in self?.browse(true) })
         menu.addItem(ClosureItem("이 대화 지우기", unavailable: assistant.hasTalk ? nil : "아직 나눈 말이 없습니다") { [weak self] in
             self?.assistant.erase()
             self?.takeFocus()
@@ -421,7 +421,7 @@ final class AssistPanel: Surface {
         for kind in AssistCenter.order {
             let own = center.agent(kind)
             let reason: String? = own?.program == nil ? "설치되지 않았습니다" : own?.status == .signedOut ? "로그인하지 않았습니다" : nil
-            let item = ClosureItem(AssistCenter.name(kind) + (reason.map { " · \($0)" } ?? ""), unavailable: reason) { [weak self] in self?.preferences.assistAgent = kind }
+            let item = ClosureItem(AssistCenter.name(kind) + (reason.map { " · \(AssistCenter.companies[kind]?.program ?? kind)가 \($0)" } ?? ""), unavailable: reason) { [weak self] in self?.preferences.assistAgent = kind }
             item.state = kind == assistant.agent?.kind ? .on : .off
             item.image = AgentMark.menuImage(kind)
             menu.addItem(item)
@@ -433,13 +433,13 @@ final class AssistPanel: Surface {
             let usual = ClosureItem("기본값") { [weak self] in self?.preferences.assistModels[agent.kind] = nil }
             usual.state = chosen == nil ? .on : .off
             choices.addItem(usual)
-            let all = (preferences.assistKnown[agent.kind] ?? []).filter { $0.count == 2 }
+            let all = preferences.models(of: agent.kind)
             for model in all {
                 let item = ClosureItem(model[1]) { [weak self] in self?.preferences.assistModels[agent.kind] = model[0] }
                 item.state = model[0] == chosen ? .on : .off
                 choices.addItem(item)
             }
-            if all.isEmpty { choices.addItem(ClosureItem("한 번 부탁하면 고를 수 있는 모델이 보입니다", unavailable: "아직 모릅니다") {}) }
+            if all.isEmpty { choices.addItem(ClosureItem("한 번 요청하면 선택할 수 있는 모델이 보입니다", unavailable: "아직 모릅니다") {}) }
             let model = NSMenuItem(title: "\(AssistCenter.name(agent.kind))의 모델", action: nil, keyEquivalent: "")
             model.submenu = choices
             menu.addItem(model)
