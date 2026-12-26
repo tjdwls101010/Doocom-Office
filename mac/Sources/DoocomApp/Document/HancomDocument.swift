@@ -376,9 +376,33 @@ final class HancomDocument: NSDocument {
     /// 떠 있는 모양 창이 있으면 앞으로 가져오고 참을 준다.
     func holdsClosing(before what: String = "닫기") -> Bool { windows.contains { $0.holdsClosing(before: what) } }
 
+    /// 그만두기로 한 요청의 번호. 끝낼 때는 저장할지 묻기 전과 뒤에 두 번 지나므로, 같은 요청을 두 번 묻지 않는다.
+    private var dropped: Int?
+
+    /// 두컴 AI가 아직 일하고 있고 사람이 기다리기로 했는가. 템플릿을 열고 메모만 보낸 문서는 고친 것이 없어, 묻지 않으면 요청과 메모가 말없이 사라진다.
+    func waitsForAssistant() -> Bool {
+        windows.contains { own in
+            guard let assistant = own.assistant, assistant.isWorking, let number = assistant.turns.last?.number, number != dropped else { return false }
+            own.window?.makeKeyAndOrderFront(nil)
+            guard Self.askDropping(displayName) else { return true }
+            dropped = number
+            return false
+        }
+    }
+
+    /// 시험은 창을 띄우지 않고 이것을 바꾼다. 그만두기로 했으면 참이다.
+    static var askDropping: (_ name: String) -> Bool = { name in
+        let alert = NSAlert()
+        alert.messageText = "두컴 AI가 아직 답하고 있습니다"
+        alert.informativeText = "지금 닫으면 이 요청을 그만두고, 결과는 “\(name)” 문서에 들어가지 않습니다."
+        alert.addButton(withTitle: "계속 기다리기")
+        alert.addButton(withTitle: "요청 그만두고 닫기")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         // 조합 중인 글자뿐이면 고치지 않은 문서로 보여, 묻지 않고 닫힌다.
-        !settleTyping() || holdsClosing() ? answer(delegate, selector, false, contextInfo) : super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+        !settleTyping() || holdsClosing() || waitsForAssistant() ? answer(delegate, selector, false, contextInfo) : super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
     }
 
     /// 저장하거나 닫을지를 물은 쪽에 답한다. 답하지 않으면 앱을 끝내던 일이 멈춘 채 기다린다.
