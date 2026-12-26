@@ -283,6 +283,27 @@ struct AssistTests {
         #expect(view.descendants(ChoiceField.self).filter { !$0.isHiddenOrHasHiddenAncestor }.isEmpty, "끄면 고를 것이 없다")
     }
 
+    @Test("연결 셋의 로고가 밝은 바탕과 어두운 바탕에서 모두 보인다")
+    func marks() throws {
+        for kind in AssistCenter.order {
+            for dark in [false, true] {
+                let image = try #require(AgentMark.image(kind, dark: dark), "\(kind)")
+                #expect(abs(image.size.width - image.size.height) < 1)
+                // 바탕과 뚜렷이 다른 점이 있어야 보인다.
+                let ground: CGFloat = dark ? 0.15 : 0.97
+                let own = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: own)
+                NSColor(white: ground, alpha: 1).setFill()
+                CGRect(x: 0, y: 0, width: 32, height: 32).fill()
+                image.draw(in: CGRect(x: 0, y: 0, width: 32, height: 32))
+                NSGraphicsContext.restoreGraphicsState()
+                let seen = (0..<32).flatMap { x in (0..<32).compactMap { own.colorAt(x: x, y: $0) } }.filter { Contrast.ratio($0, NSColor(srgbRed: ground, green: ground, blue: ground, alpha: 1)) > 2 }
+                #expect(seen.count > 60, "\(kind) \(dark): \(seen.count)")
+            }
+        }
+    }
+
     @Test("좁은 창에서는 사이드바를 접고, 더 좁으면 본문 위에 겹친다")
     func floats() {
         var view = ViewOptions(sidebar: true)

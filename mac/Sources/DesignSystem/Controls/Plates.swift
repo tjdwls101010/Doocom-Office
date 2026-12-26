@@ -105,14 +105,16 @@ public final class PillButton: NSButton {
 @MainActor
 public final class Chip: NSView {
     private let icon: NSImage?
+    /// 색을 입히지 않고 그대로 그리는 그림(회사의 로고). 어두운 바탕의 것을 따로 받는다.
+    private let mark: (@MainActor (_ dark: Bool) -> NSImage?)?
     private let title: String
     private let opensMenu: Bool
     private let isRound: Bool
     private let onPress: (@MainActor (Chip) -> Void)?
     private var close: CloseMark?
 
-    public init(_ title: String, icon: Icon? = nil, opensMenu: Bool = false, isRound: Bool = false, onPress: (@MainActor (Chip) -> Void)? = nil, onClose: (@MainActor () -> Void)? = nil) {
-        (self.title, self.icon, self.opensMenu, self.isRound, self.onPress) = (title, icon?.image(points: 10.5), opensMenu, isRound, onPress)
+    public init(_ title: String, icon: Icon? = nil, mark: (@MainActor (_ dark: Bool) -> NSImage?)? = nil, opensMenu: Bool = false, isRound: Bool = false, onPress: (@MainActor (Chip) -> Void)? = nil, onClose: (@MainActor () -> Void)? = nil) {
+        (self.title, self.icon, self.mark, self.opensMenu, self.isRound, self.onPress) = (title, icon?.image(points: 10.5), mark, opensMenu, isRound, onPress)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         toolTip = title
@@ -134,7 +136,7 @@ public final class Chip: NSView {
 
     private static let font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
     private static let height: CGFloat = 24
-    private var left: CGFloat { icon == nil ? 10 : 23 }
+    private var left: CGFloat { mark != nil ? 27 : icon == nil ? 10 : 23 }
     private var right: CGFloat { close != nil ? 22 : opensMenu ? 18 : 10 }
 
     public override var isFlipped: Bool { true }
@@ -152,6 +154,7 @@ public final class Chip: NSView {
             let size = icon.size
             icon.colored(Palette.secondaryText, in: self).draw(in: CGRect(x: 13 - size.width / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
+        mark?(effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)?.draw(in: CGRect(x: 9, y: (bounds.height - 13) / 2, width: 13, height: 13), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingMiddle
         (title as NSString).draw(in: CGRect(x: left, y: 4.5, width: bounds.width - left - right + 1, height: 16), withAttributes: [.font: Self.font, .foregroundColor: Palette.text, .paragraphStyle: style])
