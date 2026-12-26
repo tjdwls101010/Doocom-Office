@@ -46,6 +46,7 @@ cargo xtask corpus --engine rhwp --filter 규제 --layout-only
 | 2026-12-26 | GPT(Codex 기본 모델, 낮음) | 24/24 | 6/6 | 0 | 0 | 11.0초, 21.2초 |
 | 2026-12-26 | Gemini(gemini-4-hydrogen-low) | 24/24 | 6/6 | 0 | 0 | 19.0초, 28.8초 |
 | 2026-12-27 | Claude(sonnet, 낮음) | 30/30 | 7/7 | 0 | 0 | 5.3초, 44.6초 |
+| 2026-12-27 | GPT(Codex 기본 모델, 낮음) | 30/30 | 7/7 | 0 | 0 | 13.5초, 35.9초 |
 
 ## 엔진 규약
 
