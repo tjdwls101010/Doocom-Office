@@ -13,7 +13,7 @@ extension CommandTable {
     /// 앱·윈도우·도움말 메뉴. 이름은 macOS가 모든 앱에서 쓰는 말이다.
     static let application: [Command] = [
         Command("app.about", "\(Brand.current.name)에 관하여", "About", ["버전", "정보"], .at(.app, 0), .screen(.about)),
-        Command("app.settings", "설정…", "Settings", ["환경 설정", "단축키 바꾸기"], icon: .symbol("gearshape"), .at(.app, 1), .screen(.settings), keys: [.mac("⌘,")]),
+        Command("app.settings", "설정…", "Settings", ["환경 설정", "단축키 바꾸기", "외관", "리퀴드", "솔리드", "투명도", "강조 색", "앱 아이콘"], icon: .symbol("gearshape"), .at(.app, 1), .screen(.settings), keys: [.mac("⌘,")]),
         Command("app.hide", "\(Brand.current.name) 가리기", "Hide", [], .at(.app, 2), .system(#selector(NSApplication.hide(_:))), keys: [.mac("⌘H")]),
         Command("app.hide-others", "기타 가리기", "Hide Others", [], .at(.app, 2), .system(#selector(NSApplication.hideOtherApplications(_:))), keys: [.mac("⌥⌘H")]),
         Command("app.show-all", "모두 보기", "Show All", [], .at(.app, 2), .system(#selector(NSApplication.unhideAllApplications(_:)))),

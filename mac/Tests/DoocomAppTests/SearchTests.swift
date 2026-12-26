@@ -38,6 +38,7 @@ struct SearchTests {
     @Test("한컴과 다른 앱의 말로도 찾는다. 대화상자 안에만 있는 것은 그 대화상자를 답한다", arguments: [
         ("표 삽입", "표 만들기"), ("그림 삽입", "그림"), ("행 추가", "줄·칸 추가하기"), ("열 추가", "줄·칸 추가하기"), ("셀 병합", "셀 합치기"), ("셀 분할", "셀 나누기"), ("글자 크기", "글자 모양"),
         ("형광펜", "글자 모양"), ("음영", "글자 모양"), ("비밀번호", "문서 암호"), ("용지 방향", "편집 용지"), ("제목 줄 반복", "표·셀 속성"), ("실행 복귀", "다시 실행"),
+        ("리퀴드", "설정"), ("외관", "설정"),
     ])
     func byWordsOfOthers(query: String, title: String) throws { #expect(CommandSearch.find(query, in: CommandTable.all).prefix(3).contains { $0.command.title.hasPrefix(title) }, "\(CommandSearch.find(query, in: CommandTable.all).prefix(4).map(\.command.title))") }
 

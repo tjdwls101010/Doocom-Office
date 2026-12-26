@@ -40,7 +40,7 @@ final class PictureTests {
         bench.window.act(.allPages)
         #expect(command.unavailable(in: state) == Need.allPages && CommandTable["file.pictures"].unavailable(in: state) == nil)
         bench.window.act(.allPages)
-        for word in ["그림 꺼내기", "그림 추출", "원본 그림", "사진 저장"] {
+        for word in ["그림 꺼내기", "그림 추출", "원본 그림", "사진 저장", "그림 저장", "그림 파일", "이미지 저장", "그림 내보내기", "이미지 추출"] {
             let found = CommandSearch.find(word, in: CommandTable.all).prefix(4).map(\.command.id.name)
             #expect(found.contains("object.picture") && found.contains("file.pictures"), "\(word) \(found)")
         }
