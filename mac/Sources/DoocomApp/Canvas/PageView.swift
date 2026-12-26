@@ -31,6 +31,8 @@ protocol PageViewDelegate: AnyObject {
     func pageView(_ view: PageView, opensMark id: UInt64)
     /// 문서에 남지 않은, 입혀 보는 모습이 바뀌었다.
     func pageViewDidTry(_ view: PageView)
+    /// 창 밖으로 끌고 나간 개체에 든 그림들. 없으면 개체를 옮기는 끌기 그대로다.
+    func pageView(_ view: PageView, picturesIn object: String) -> PictureAlbum?
 }
 
 extension PageViewDelegate {
@@ -39,6 +41,7 @@ extension PageViewDelegate {
     func pageViewHolds(_ view: PageView) -> Bool { false }
     func pageViewCancelsTrial(_ view: PageView) -> Bool { false }
     func pageViewDidTry(_ view: PageView) {}
+    func pageView(_ view: PageView, picturesIn object: String) -> PictureAlbum? { nil }
     func pageView(_ view: PageView, opensMark id: UInt64) {}
     func pageViewDismisses(_ view: PageView) -> Bool { false }
 }
@@ -486,6 +489,7 @@ public final class PageView: NSView, ShowsAccent {
             return dragText(with: event, from: start)
         }
         if handles.isDragging {
+            if dragPicture(with: event) { return }
             handles.drag(to: point, isProportional: !event.modifierFlags.contains(.shift), in: self)
             handles.draggingCursor?.set()
             // 보이지 않는 쪽으로도 끌어다 놓게 본문이 따라 굴러간다.

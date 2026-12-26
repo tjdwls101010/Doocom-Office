@@ -23,6 +23,7 @@ extension CommandTable {
         Command("field.bookmark.remove", "책갈피 지우기", "Remove Bookmark", ["북마크 지우기"], .at(.insert, 3, "필드 고치기"), .engine(EngineCall(.fieldRemove)), needs: [.field("bookmark")]),
         Command("object.properties", "개체 속성…", "Object Properties", ["그림 속성", "도형 속성", "배치", "본문과의 배치", "고치기"], icon: .symbol("slider.horizontal.3"), .at(.insert, 4, "개체"), .dialog(.object, engine: [.objectFormat, .objectResize]), keys: [.hancom("⌃N K")], needs: [.figure]),
         Command("object.caption", "캡션 넣기", "Insert Caption", ["그림 번호", "표 번호"], icon: .symbol("text.below.photo"), .at(.insert, 4, "개체"), .engine(EngineCall(.objectCaption, with: ["caption": ["side": "bottom"]])), keys: [.hancom("⌃N C")], needs: [.object]),
+        Command("object.picture", "그림을 파일로 저장…", "Save Picture As", ["그림 꺼내기", "그림 추출", "원본 그림", "사진 저장"], icon: .symbol("photo.badge.arrow.down"), .at(.insert, 4, "개체"), .screen(.savePicture), needs: [.picture]),
         Command("object.front", "맨 앞으로", "Bring to Front", ["순서"], icon: .symbol("square.3.layers.3d.top.filled"), .at(.insert, 4, "개체"), .engine(order("front")), keys: [.hancom("⇧⇞", in: .object)], needs: [.object]),
         Command("object.forward", "앞으로", "Bring Forward", ["순서"], icon: .symbol("square.2.layers.3d.top.filled"), .at(.insert, 4, "개체"), .engine(order("forward")), needs: [.object]),
         Command("object.backward", "뒤로", "Send Backward", ["순서"], icon: .symbol("square.2.layers.3d.bottom.filled"), .at(.insert, 4, "개체"), .engine(order("backward")), needs: [.object]),

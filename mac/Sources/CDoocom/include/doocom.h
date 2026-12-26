@@ -65,6 +65,11 @@ typedef enum DoocomSaved {
 } DoocomSaved;
 
 /**
+ * 문서에 든 그림들. 떼어 낸 뒤에 문서를 고치거나 세션을 닫아도 그대로다. 한 번에 한 스레드만 쓴다. `doocom_album_free`로 돌려준다.
+ */
+typedef struct DoocomAlbum DoocomAlbum;
+
+/**
  * 부탁에 붙인 자료 하나. 같은 것을 여러 부탁에 붙일 수 있다.
  */
 typedef struct DoocomAttachment DoocomAttachment;
@@ -128,6 +133,56 @@ typedef struct DoocomRange {
   uintptr_t start;
   uintptr_t end;
 } DoocomRange;
+
+/**
+ * 그림을 떼어 낸다. `object`는 그림이나 묶음의 주소이고, null이면 문서의 모든 그림이다. 세션의 스레드에서 부른다. 실패하면 null이고 `error`에 까닭을 넣는다.
+ *
+ * # Safety
+ * `object`는 0으로 끝나는 문자열이거나 null, `error`는 쓸 수 있는 자리여야 한다.
+ */
+struct DoocomAlbum *_Nullable doocom_album(struct DoocomSession *_Nonnull session,
+                                           const char *_Nullable object,
+                                           char *_Nullable *_Nullable error);
+
+/**
+ * 다른 스레드가 쓰고 있지 않을 때 부른다.
+ *
+ * # Safety
+ * `album`은 `doocom_album`이 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
+ */
+void doocom_album_free(struct DoocomAlbum *_Nullable album);
+
+/**
+ * 무엇이 들었는가: `{"pictures": [{"at", "page", "format", "width", "height", "drawn", "name", "drawn_name"}], "skipped": [{"at", "reason"}]}`. `name`은 `document`에서 온 것임을 알 수 있는 파일 이름이다. `drawn`이면 Mac의 다른 앱이 열지 못하는 옛 그림이고, PNG로 만들 때의 이름이 `drawn_name`이다.
+ *
+ * # Safety
+ * `document`는 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_album_told(const struct DoocomAlbum *_Nonnull album,
+                                  const char *_Nullable document);
+
+/**
+ * `index`째 그림을 Mac의 다른 앱이 여는 꼴로 `folder`에 쓴다. 옛 그림(WMF, EMF)은 PNG로 그리고, 그리지 못하면 원본으로 두고 `kept`에 참을 넣는다. 이름은 `doocom_album_told`가 준 것이고, 있던 파일은 덮지 않는다. 성공이면 null, 실패면 이유
+ *
+ * # Safety
+ * `folder`와 `document`는 0으로 끝나는 문자열, `kept`는 쓸 수 있는 자리여야 한다.
+ */
+char *_Nullable doocom_album_put(struct DoocomAlbum *_Nonnull album,
+                                 uintptr_t index,
+                                 const char *_Nullable folder,
+                                 const char *_Nullable document,
+                                 bool *_Nullable kept);
+
+/**
+ * `index`째 그림을 `path`에 쓴다. 원본 그대로이고, `drawn`이면 옛 그림(WMF, EMF)을 그린 PNG다. 있던 파일은 덮는다. 성공이면 null, 실패면 이유
+ *
+ * # Safety
+ * `path`는 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_album_save(struct DoocomAlbum *_Nonnull album,
+                                  uintptr_t index,
+                                  bool drawn,
+                                  const char *_Nullable path);
 
 /**
  * 이 Mac에 있는 AI의 도구들: `{"path", "agents": [{"kind", "program", "status", "plan", "login", "model", "effort"}]}`. `kind`는 실행 파일의 이름(`claude`, `codex`, `agy`)이고, 없으면 `program`이 null이다. `status`는 `signed_in`, `signed_out`, `unknown`이다. `model`과 `effort`는 따로 고르지 않았을 때 쓸 것이다. 로그인 셸과 도구에 묻느라 몇 초 걸리기도 하므로 주 스레드에서 부르지 않는다. `programs`는 사람이 직접 고른 실행 파일들 `{"claude": "경로"}`이거나 null이다.
@@ -529,6 +584,7 @@ char *_Nullable doocom_commands(void);
  * - `formats`: 고른 곳의 글자·문단 모양, 스타일, 문단 머리(`Session::selected_formats`)
  * - `place`: 커서가 있는 구역·줄·칸과 고른 범위의 주소
  * - `paper` `{"page"}`: 쪽의 용지와 여백(포인트). `body`는 본문이 실제로 놓인 네모이고, `mirrored`는 맞쪽 편집이라 왼쪽과 오른쪽 여백이 바뀐 쪽이다
+ * - `pictures_in` `{"object"}`: 이 개체에서 꺼낼 수 있는 그림의 수와, 하나도 꺼낼 수 없는 까닭 `{"count", "reason"}`. 그림이 없는 개체면 0과 null이다
  * - `column`: 커서가 든 단이나 칸의 왼쪽 끝과 너비(포인트)
  * - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
  * - `review_marks` `{"pages": [처음, 끝]}`(0부터): 그 쪽들에 보이는 AI의 고침 `[{"id", "number", "kind", "line", "inside", "starts", "written", "cut", "lines"}]`. `line`은 처음 고친 자리가 있는 줄 전체이고(없으면 null), `inside`는 표의 칸처럼 본문이 아닌 데 있는가이고, `starts`는 문단의 처음부터 새로 썼는가이고, 자리는 저마다 `[쪽, x, y, 너비, 높이]`(포인트)다

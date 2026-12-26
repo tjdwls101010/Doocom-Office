@@ -37,6 +37,14 @@ final class CanvasHandles {
     var preview: CGRect? { drag?.rect }
     /// 끌던 개체를 놓을 쪽과 네모
     var landing: (page: Int, rect: CGRect)? { drag.flatMap { if case .move = $0.press, $0.hasMoved { ($0.over, $0.rect) } else { nil } } }
+    /// 몸통을 잡고 끄는 개체와 그것이 놓인 자리
+    var body: (object: String, page: Int, rect: CGRect)? {
+        guard let drag, drag.hasMoved else { return nil }
+        return switch drag.press {
+        case .move(let object), .anchored(let object): (object, drag.page, drag.given)
+        default: nil
+        }
+    }
     func forget() { (known, resizable, anchored) = ([:], nil, nil) }
 
     func geometry(_ page: Int, _ view: PageView) -> PageGeometry {

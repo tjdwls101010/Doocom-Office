@@ -46,6 +46,39 @@ extension PageView {
         beginDraggingSession(with: [own], event: event, source: self)
     }
 
+    /// 고른 그림을 창 밖으로 끌고 나가면 파일이 되어 따라온다. 창 안에서는 개체를 옮기는 끌기 그대로다.
+    func dragPicture(with event: NSEvent) -> Bool {
+        // 아래로 굴리려고 가장자리를 조금 벗어난 것은 아직 본문 안의 일이다.
+        guard let window, let picked = handles.body, !NSRect(origin: .zero, size: window.frame.size).insetBy(dx: -24, dy: -24).contains(event.locationInWindow) else { return false }
+        guard let album = delegate?.pageView(self, picturesIn: picked.object), !album.pictures.isEmpty else { return false }
+        _ = cancelDrag()
+        let failed: @MainActor @Sendable (String) -> Void = { [weak self] reason in self.map { $0.delegate?.pageView($0, refused: reason) } }
+        let shown = viewRect(PagePlace(page: picked.page, rect: picked.rect)).intersection(visibleRect)
+        let point = convert(event.locationInWindow, from: nil)
+        let items = PicturePromise.providers(album, failed: failed).enumerated().map { index, provider in
+            let own = NSDraggingItem(pasteboardWriter: provider)
+            let (image, size) = Self.picture(of: shown, in: self)
+            own.setDraggingFrame(CGRect(x: point.x - size.width / 2 + CGFloat(index) * 6, y: point.y - size.height / 2 + CGFloat(index) * 6, width: size.width, height: size.height), contents: image)
+            return own
+        }
+        Self.begin(self, items, event)
+        return true
+    }
+
+    /// 시험은 시스템의 끌기를 시작하지 않고 이것을 바꾼다.
+    static var begin: (PageView, [NSDraggingItem], NSEvent) -> Void = { $0.beginDraggingSession(with: $1, event: $2, source: $0) }
+
+    /// 화면에 보이는 그 자리를 작게 줄인 것
+    private static func picture(of area: CGRect, in view: PageView) -> (NSImage?, CGSize) {
+        guard area.width >= 1, area.height >= 1, let map = view.bitmapImageRepForCachingDisplay(in: area) else { return (nil, CGSize(width: 64, height: 64)) }
+        view.cacheDisplay(in: area, to: map)
+        let scale = min(1, 128 / max(area.width, area.height))
+        let size = CGSize(width: max(8, area.width * scale), height: max(8, area.height * scale))
+        let image = NSImage(size: size)
+        image.addRepresentation(map)
+        return (image, size)
+    }
+
     /// 손끝에 따라다니는 글의 앞부분
     private static func picture(of text: String, at point: CGPoint) -> (NSImage, CGRect) {
         let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text

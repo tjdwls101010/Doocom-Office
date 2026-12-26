@@ -14,6 +14,7 @@ extension DocumentState {
         place = session.place ?? Place()
         context = session.context ?? SelectionContext()
         field = session.field
+        if context.isObjectPicked, let own = context.object { picture = session.picture(in: own.object) }
         if let own = session.formats { (char, para, style, list) = (own.char, own.para, own.style, own.list) }
         styles = session.styles
         paper = session.paper(ofPage: max(0, engine.page - 1))

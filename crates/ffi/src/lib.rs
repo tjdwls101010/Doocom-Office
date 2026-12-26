@@ -1,9 +1,10 @@
 //! L5. Swift 앱이 부르는 C ABI. 전달만 하고 판단은 `engine`이 한다.
 //!
-//! 규칙: 문자열은 UTF-8이고 0으로 끝난다. 여기서 준 문자열은 `doocom_string_free`로, 세션은 `doocom_close`로, 두컴 AI의 자리·대화·자료는 저마다의 `_free`로, 인쇄할 쪽들은 `doocom_printed_free`로 돌려준다. 세션 하나는 한 번에 한 스레드만 쓴다. 좌표는 쪽의 왼쪽 위에서 잰 포인트다. 헤더는 `cargo xtask gen`이 만든다.
+//! 규칙: 문자열은 UTF-8이고 0으로 끝난다. 여기서 준 문자열은 `doocom_string_free`로, 세션은 `doocom_close`로, 두컴 AI의 자리·대화·자료는 저마다의 `_free`로, 인쇄할 쪽들은 `doocom_printed_free`로, 그림들은 `doocom_album_free`로 돌려준다. 세션 하나는 한 번에 한 스레드만 쓴다. 좌표는 쪽의 왼쪽 위에서 잰 포인트다. 헤더는 `cargo xtask gen`이 만든다.
 
 #![cfg(target_os = "macos")]
 
+mod album;
 mod assist;
 mod boundary;
 mod editing;
@@ -14,6 +15,7 @@ mod session;
 mod trial;
 mod view;
 
+pub use album::{DoocomAlbum, doocom_album, doocom_album_free, doocom_album_put, doocom_album_save, doocom_album_told};
 pub use assist::{
     DoocomAttachment, DoocomDesk, DoocomRoom, DoocomTaken, DoocomTold, doocom_ai_find, doocom_attachment_free,
     doocom_attachment_open, doocom_desk_free, doocom_desk_open, doocom_room_ask, doocom_room_fit, doocom_room_free,

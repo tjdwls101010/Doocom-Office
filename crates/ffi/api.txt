@@ -3,6 +3,11 @@ enum DoocomSaved { Saved, SavedWithConflict, WouldLose, ChangedOutside, NotWrita
 enum DoocomTaken { Taken, Busy, Stale, Nothing }
 fn doocom_abi_version
 fn doocom_ai_find
+fn doocom_album
+fn doocom_album_free
+fn doocom_album_put
+fn doocom_album_save
+fn doocom_album_told
 fn doocom_attachment_free
 fn doocom_attachment_open
 fn doocom_brand
@@ -83,6 +88,7 @@ fn doocom_trial_typing
 fn doocom_type_over
 fn doocom_type_text
 fn doocom_undo
+struct DoocomAlbum
 struct DoocomAttachment
 struct DoocomDesk
 struct DoocomPlace { page, rect }

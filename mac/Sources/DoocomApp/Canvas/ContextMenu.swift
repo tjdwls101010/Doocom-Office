@@ -19,7 +19,7 @@ enum ContextMenu {
 
     private static func place(_ state: DocumentState) -> [[CommandID]] {
         let edit: [CommandID] = ["edit.cut", "edit.copy", "edit.paste", "edit.paste.text"]
-        if state.context.isObjectPicked { return [edit, ["object.properties", "object.caption"], ["object.front", "object.forward", "object.backward", "object.back"], ["object.over-text", "object.behind-text"], ["object.delete"]] }
+        if state.context.isObjectPicked { return [edit] + (state.picture == .none ? [] : [["object.picture"]]) + [["object.properties", "object.caption"], ["object.front", "object.forward", "object.backward", "object.back"], ["object.over-text", "object.behind-text"], ["object.delete"]] }
         let shape: [CommandID] = ["char.shape", "para.shape", "style.dialog"]
         guard state.context.table != nil else { return [edit, shape, state.hasSelection ? ["insert.hyperlink", "edit.format.copy", "edit.format.paste"] : ["insert.character", "insert.footnote", "table.create"]] }
         return [
