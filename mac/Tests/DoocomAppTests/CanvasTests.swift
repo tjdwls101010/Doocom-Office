@@ -256,6 +256,13 @@ struct CanvasTests {
         #expect(SystemSpellChecker().mistakes(in: text).map { (text as NSString).substring(with: $0) } == (isWrong ? [word] : []))
     }
 
+    @Test("공문서의 글머리로 쓴 'ㅇ'에는 밑줄을 긋지 않고, 치다 남은 낱자에는 긋는다", .enabled(if: NSSpellChecker.shared.checkSpelling(of: "건이며느", startingAt: 0, language: "ko", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).length > 0), arguments: [
+        ("ㅇ 왼쪽 위 칸에 적는다", []), ("  ㅇ 왼쪽 위 칸에 적는다", []), ("왼쪽 위 ㅇ 칸에 적는다", ["ㅇ"]), ("ㅎ 왼쪽 위 칸에 적는다", ["ㅎ"]),
+    ] as [(String, [String])])
+    func bullet(_ text: String, _ wrong: [String]) {
+        #expect(SystemSpellChecker().mistakes(in: text).map { (text as NSString).substring(with: $0) } == wrong)
+    }
+
     @Test("클립보드에 든 것을 엔진이 고를 수 있게 모두 준다")
     func clipboard() throws {
         let board = FakeBoard()
