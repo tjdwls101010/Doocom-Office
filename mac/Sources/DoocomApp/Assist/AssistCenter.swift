@@ -1,5 +1,5 @@
+import AppKit
 import DoocomKit
-import Foundation
 
 /// 두컴 AI가 앱에 하나씩 갖는 것: 이 Mac에서 찾은 AI들과, 그 AI가 열린 문서에 닿는 자리. 켜기 전에는 아무것도 하지 않는다.
 @MainActor
@@ -38,11 +38,13 @@ final class AssistCenter {
     /// 마지막으로 찾은 것. 아직 찾지 않았으면 비어 있다.
     private(set) var found: AssistAgents? { didSet { if found != oldValue { NotificationCenter.default.post(name: Self.changed, object: self) } } }
     private(set) var isLooking = false
-    /// 골라 쓸 수 있는 모델들. AI가 알려 준 것이라 한 번 말을 걸어야 안다.
-    var models: [String: [AssistEvent.Model]] = [:]
+    let records: AssistRecords
     private var desk: AssistDesk?
 
-    init(folder: URL) { self.folder = folder }
+    init(folder: URL) { (self.folder, records) = (folder, AssistRecords(folder: folder.appending(path: "Records"))) }
+
+    /// 노력 수준을 따로 받는 AI와 고를 수 있는 값. Antigravity는 모델의 이름에 들어 있다.
+    nonisolated static let efforts: [String: [(value: String, name: String)]] = ["claude": [("low", "빠르게"), ("medium", "보통"), ("high", "꼼꼼하게")], "codex": [("low", "빠르게"), ("medium", "보통"), ("high", "꼼꼼하게")]]
 
     /// 이 Mac의 AI를 다시 찾는다. 로그인하고 돌아왔을 때도 부른다.
     func look(programs: [String: String] = [:]) {
@@ -52,9 +54,23 @@ final class AssistCenter {
         Task {
             let own = await AssistAgents.find(programs: programs)
             isLooking = false
+            // 로그인을 마치기 전에 앱에 들렀을 수 있다. 셋 다 될 때까지는 돌아올 때마다 다시 본다.
+            if let loggingIn, own.agents.allSatisfy({ $0.program == nil || $0.status == .signedIn }) {
+                NotificationCenter.default.removeObserver(loggingIn)
+                self.loggingIn = nil
+            }
             found = own
             NotificationCenter.default.post(name: Self.changed, object: self)
         }
+    }
+
+    private var loggingIn: NSObjectProtocol?
+
+    /// 터미널에서 로그인하게 하고, 앱으로 돌아오면 다시 확인한다.
+    func logIn(_ command: String, programs: [String: String]) {
+        Terminal.run(command)
+        guard loggingIn == nil else { return }
+        loggingIn = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.look(programs: programs) } }
     }
 
     /// 시험은 이 Mac을 뒤지지 않고 이것으로 정한다.

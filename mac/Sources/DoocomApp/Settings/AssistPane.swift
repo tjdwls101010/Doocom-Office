@@ -10,6 +10,8 @@ final class AssistPane: NSView {
     private let rows = column([], spacing: 0)
     private lazy var toggle = CheckBox("두컴 AI 쓰기") { [weak self] in self?.turn($0) }
     private lazy var mode = ChoiceField("새로 연 문서의 모드", Assistant.Mode.allCases.filter { $0 != .auto }.map { .init($0.rawValue, "\($0.name): \($0.told)") }) { [weak self] in Assistant.Mode(rawValue: $0).map { self?.preferences.assistMode = $0 } }
+    private lazy var keeps = CheckBox("지난 대화를 이 Mac에 보관") { [weak self] in self?.preferences.assistKeeps = $0 }
+    private lazy var clear = PushButton("모두 지우기…") { [weak self] in self?.clearRecords() }
     private lazy var again = PushButton("다시 확인") { [weak self] in self?.look() }
     private let body = column([], spacing: Space.medium)
 
@@ -20,16 +22,24 @@ final class AssistPane: NSView {
         for own in [
             Label("AI", Typeface.strong), Label("이 Mac에 깔아 둔 AI를 그대로 씁니다. 로그인도 그 AI의 것이고, 앱은 비밀번호나 열쇠를 읽지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true), rows, row([again, spacer()]),
             Label("모드", Typeface.strong), mode, Label("‘자동’은 창마다 그때그때 고릅니다.", Typeface.label, Palette.secondaryText),
+            Label("지난 대화", Typeface.strong), row([keeps, spacer(), clear]), Label("다른 곳으로 보내지 않습니다. 암호가 걸린 문서의 대화는 남기지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true),
         ] as [NSView] {
             body.addArrangedSubview(own)
-            if own is Label || own === rows { own.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true }
+            if own is Label || own === rows || own === keeps.superview { own.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true }
         }
         let stack = column([toggle, intro, body], spacing: Space.medium)
         stack.setCustomSpacing(Space.huge, after: intro)
-        stack.pin(to: self)
+        for own in [again.superview, body.arrangedSubviews.first { ($0 as? Label)?.stringValue.hasPrefix("‘자동’") == true }] { own.map { body.setCustomSpacing(Space.huge, after: $0) } }
+        // 셋의 줄과 설정이 창보다 길다. 창을 키우지 않고 굴린다.
+        let (scroll, holder) = (NSScrollView(), Flipped())
+        stack.pin(to: holder, insets: NSEdgeInsets(top: 0, left: 24, bottom: 20, right: 24))
+        (scroll.documentView, scroll.drawsBackground, scroll.hasVerticalScroller, scroll.autohidesScrollers) = (holder, false, true, true)
+        holder.translatesAutoresizingMaskIntoConstraints = false
+        scroll.pin(to: self)
+        NSLayoutConstraint.activate([holder.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), holder.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor), holder.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor)])
         for own in [intro, body] as [NSView] { own.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         for own in [intro] + body.arrangedSubviews.compactMap({ $0 as? Label }) { own.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
-        for name in [AssistCenter.changed, Preferences.changed] { NotificationCenter.default.addObserver(self, selector: #selector(update), name: name, object: nil) }
+        for name in [AssistCenter.changed, Preferences.changed, AssistRecords.changed] { NotificationCenter.default.addObserver(self, selector: #selector(update), name: name, object: nil) }
         update()
     }
 
@@ -56,6 +66,8 @@ final class AssistPane: NSView {
         guard preferences.assistIsOn else { return }
         mode.show(preferences.assistMode.rawValue)
         again.isEnabled = !center.isLooking
+        keeps.show(preferences.assistKeeps)
+        clear.isEnabled = !center.records.isEmpty
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (index, kind) in AssistCenter.order.enumerated() {
             if index > 0 {
@@ -69,6 +81,17 @@ final class AssistPane: NSView {
         }
     }
 
+    /// 시험은 창을 띄우지 않고 이것을 바꾼다.
+    static var askClear: () -> Bool = {
+        let alert = NSAlert()
+        (alert.messageText, alert.informativeText) = ("보관한 대화를 모두 지울까요?", "모든 문서의 지난 대화가 지워지고 되돌릴 수 없습니다. 문서는 그대로입니다.")
+        alert.addButton(withTitle: "모두 지우기").hasDestructiveAction = true
+        alert.addButton(withTitle: "취소").keyEquivalent = "\u{1b}"
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private func clearRecords() { if Self.askClear() { center.records.removeAll() } }
+
     /// AI 하나의 줄. 셋이 똑같은 꼴이다.
     private func connection(_ kind: String) -> NSView {
         let company = AssistCenter.companies[kind]
@@ -80,7 +103,7 @@ final class AssistPane: NSView {
         switch agent {
         case let own? where own.program != nil && own.status != .signedOut:
             tools = isUsual ? [Label("기본으로 씀", Typeface.body, Palette.secondaryText)] : [PushButton("기본으로 쓰기") { [weak self] in self?.preferences.assistAgent = kind }]
-        case let own? where own.status == .signedOut && own.program != nil: tools = [PushButton("로그인…") { Terminal.run(own.login) }]
+        case let own? where own.status == .signedOut && own.program != nil: tools = [PushButton("로그인…") { [weak self] in self.map { $0.center.logIn(own.login, programs: $0.preferences.assistPrograms) } }]
         default: tools = [PushButton("까는 법") { company?.install.map { _ = NSWorkspace.shared.open($0) } }]
         }
         let head = row([dot, Label(company?.name ?? kind, NSFont.systemFont(ofSize: 13, weight: .medium)), Label(status, Typeface.body, Palette.secondaryText), spacer()] + tools)
@@ -95,10 +118,25 @@ final class AssistPane: NSView {
         terms.setAccessibilityLabel("\(company?.name ?? kind) 약관 보기")
         let note = Label(company?.note ?? "", Typeface.label, Palette.secondaryText, wraps: true)
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let stack = column([head, row([program, choose, spacer()], spacing: Space.tiny), row([note, terms], align: .firstBaseline)], spacing: 3)
+        let stack = column([head, row([program, choose, spacer()], spacing: Space.tiny), row([note, terms])], spacing: 3)
+        if isUsual, let agent, agent.program != nil { stack.insertArrangedSubview(choices(agent), at: 1) }
         stack.edgeInsets = NSEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
         for own in stack.arrangedSubviews { own.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         return stack
+    }
+
+    /// 기본으로 쓰는 AI의 모델과 생각하는 정도. 부탁하는 칸에서 고르는 것과 같은 값이다.
+    private func choices(_ agent: AssistAgent) -> NSView {
+        let known = (preferences.assistKnown[agent.kind] ?? []).filter { $0.count == 2 }
+        let model = ChoiceField("모델", [.init("", known.isEmpty ? "기본 모델(한 번 부탁하면 고를 수 있습니다)" : "기본 모델")] + known.map { .init($0[0], $0[1]) }) { [weak self] in self?.preferences.assistModels[agent.kind] = $0.isEmpty ? nil : $0 }
+        model.show(preferences.assistModels[agent.kind] ?? "")
+        var own: [NSView] = [model]
+        if let levels = AssistCenter.efforts[agent.kind] {
+            let effort = ChoiceField("생각하는 정도", levels.map { .init($0.value, $0.name) }) { [weak self] in self?.preferences.assistEfforts[agent.kind] = $0 }
+            effort.show(preferences.assistEfforts[agent.kind] ?? agent.effort ?? "low")
+            own += [Label("생각하는 정도", Typeface.body, Palette.secondaryText), effort]
+        }
+        return row([Label("모델", Typeface.body, Palette.secondaryText)] + own + [spacer()])
     }
 
     private func choose(_ kind: String) {

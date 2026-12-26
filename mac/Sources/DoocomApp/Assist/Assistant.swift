@@ -9,6 +9,8 @@ protocol AssistHost: AnyObject {
     var documentName: String { get }
     /// 보이는 쪽들. 1부터 센다.
     var visiblePages: [Int] { get }
+    /// 저장한 적 없는 문서면 비어 있다.
+    var documentFile: URL? { get }
     /// 암호가 걸렸거나 저장하면 걸릴 문서인가
     var isLocked: Bool { get }
     /// 지금 결과를 넣어도 되는가. 치거나 누르는 중이거나 창이 덮여 있으면 아니다.
@@ -107,6 +109,10 @@ final class Assistant {
     private var nextID = 0
     /// 보낸 부탁. 다시 하기에 쓴다.
     private var last: (ask: AssistRoom.Ask, text: String, chips: [String])?
+    /// 보관하는 이 대화. 다른 문서의 것이 되면(다른 이름으로 저장) 새 대화로 남긴다.
+    private var record: AssistRecord?
+    /// 보관했던 대화를 이어 간다. 자리가 생기면 AI에게 알려 준다.
+    private var recalled: [(ask: String, answer: String)]?
     private var pagesBefore = 0
     private enum Putting { case waiting, fitting, fitted }
     /// 답을 마친 뒤 결과를 넣기까지
@@ -215,6 +221,8 @@ final class Assistant {
         do {
             let room = try room ?? center.open { [weak self] in self?.hear($0) }
             self.room = room
+            if let recalled { room.startOver(with: recalled) }
+            recalled = nil
             turns[turns.count - 1].number = try room.ask(ask, about: host.session)
         } catch { finish(.failed(AssistTrouble(error.localizedDescription, .again))) }
         tell()
@@ -248,7 +256,47 @@ final class Assistant {
     func startOver() {
         settleTimer()
         room?.startOver()
-        (turns, last, opened, asking) = ([], nil, nil, nil)
+        (turns, last, opened, asking, record, recalled) = ([], nil, nil, nil, nil, nil)
+        tell()
+    }
+
+    // MARK: 보관
+
+    /// 이 문서의 지난 대화들. 지금 하는 것은 뺀다.
+    var past: [AssistRecord] { host?.documentFile.map { file in center.records.of(file).filter { $0.id != record?.id } } ?? [] }
+
+    /// 나눈 말을 남긴다. 저장한 적 없는 문서면 처음 저장할 때 남는다.
+    func keep() {
+        guard preferences.assistKeeps, let host, !host.isLocked, let file = host.documentFile.map(AssistRecords.path) else { return }
+        let own = turns.filter { $0.state != .working }.map { turn in
+            let trouble: String? = switch turn.state { case .failed(let own): own.told; case .stopped: AssistTrouble.stopped.told; default: nil }
+            return AssistRecord.Turn(ask: turn.ask, chips: turn.chips, answer: Prose.settled(turn.answer) { address in place(address, in: turn)?.page }, facts: turn.facts, changed: turn.changed, trouble: trouble)
+        }
+        guard !own.isEmpty, own != record?.turns || record?.file != file else { return }
+        let now = AssistRecord(id: record?.file == file ? record?.id ?? UUID() : UUID(), file: file, changed: .now, turns: own)
+        do {
+            try center.records.put(now)
+            record = now
+        } catch { host.say("지난 대화를 남기지 못했습니다: \(error.localizedDescription)", isUrgent: false) }
+    }
+
+    /// 지난 대화를 이어 간다. 지금 하던 것은 이미 남아 있다.
+    func resume(_ own: AssistRecord) {
+        startOver()
+        turns = own.turns.map { turn in
+            nextID += 1
+            return AssistTurn(id: nextID, ask: turn.ask, chips: turn.chips, answer: turn.answer, facts: turn.facts, changed: turn.changed, state: turn.trouble.map { .failed(AssistTrouble($0, nil)) } ?? .done)
+        }
+        record = own
+        recalled = own.turns.map { ($0.ask, $0.answer.isEmpty ? $0.trouble ?? "" : $0.answer) }
+        tell()
+    }
+
+    /// 이 대화를 보관한 것까지 지운다.
+    func erase() {
+        let id = record?.id
+        startOver()
+        if let id { center.records.remove([id]) }
         tell()
     }
 
@@ -267,7 +315,7 @@ final class Assistant {
         let at = turns.count - 1
         switch event {
         case .models(_, let all):
-            if let kind = last?.ask.agent.kind, !all.isEmpty { center.models[kind] = all }
+            if let kind = last?.ask.agent.kind, !all.isEmpty { preferences.assistKnown[kind] = all.map { [$0.id, $0.name] } }
         case .step(let number, let told) where isCurrent(number): turns[at].step = told
         case .message(let number) where isCurrent(number):
             if !turns[at].answer.isEmpty { turns[at].answer += "\n\n" }
@@ -301,6 +349,7 @@ final class Assistant {
         turns[turns.count - 1].state = state
         turns[turns.count - 1].step = nil
         if !isShown { hasNews = true }
+        keep()
         Announcer.say(Self.spoken(turns.last), from: NSApplication.shared.keyWindow?.contentView ?? NSView())
         tell()
     }

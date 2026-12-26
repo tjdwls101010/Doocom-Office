@@ -201,6 +201,52 @@ struct AssistTests {
         #expect(!shown().contains { $0.hasPrefix("확인할 곳") })
     }
 
+    @Test("나눈 말을 남기고, 다시 열어 이어 가면 AI가 앞의 말을 안다. 지우면 남긴 것까지 지운다")
+    func resumes() throws {
+        let stage = try open("say 결론은 [s1/p5]입니다\n---\nsay 네\n---\nsay 이어서")
+        let records = AssistCenter.shared.records
+        let file = stage.folder.appending(path: "보고서.hwpx")
+        // 저장한 적 없는 문서의 것은 처음 저장할 때 남는다.
+        stage.send("요약해 줘")
+        stage.finish()
+        #expect(records.isEmpty)
+        let document = NSDocument()
+        document.fileURL = file
+        document.addWindowController(stage.window)
+        defer { document.close() }
+        stage.assistant.keep()
+        #expect(records.of(file).map(\.title) == ["요약해 줘"] && records.of(file)[0].turns[0].answer == "결론은 1쪽입니다")
+        #expect(stage.assistant.past.isEmpty, "지금 하는 대화는 지난 것이 아니다")
+        stage.assistant.startOver()
+        stage.send("다른 이야기")
+        stage.finish()
+        #expect(records.of(file).count == 2)
+        let old = try #require(stage.assistant.past.first)
+        // 목록에서 고른다.
+        var menu: NSMenu?
+        let popUp = DocumentWindowController.popUp
+        defer { DocumentWindowController.popUp = popUp }
+        DocumentWindowController.popUp = { own, _, _ in menu = own }
+        try #require(stage.panel.descendants(ToolButton.self).first { $0.title == "더 보기" }).press()
+        let item = try #require(menu?.items.first { $0.title == "지난 대화" })
+        _ = item.target?.perform(item.action)
+        let row = try #require(stage.window.window?.firstResponder as? RecordRow)
+        try Screen.shoot(stage.window.workspace, "assist-past")
+        #expect(Screen.faults(in: stage.panel).isEmpty, "\(Screen.faults(in: stage.panel))")
+        row.onPress()
+        #expect(stage.assistant.turns.map(\.ask) == ["요약해 줘"] && !stage.panel.composer.isHidden)
+        stage.send("더 짧게")
+        stage.finish()
+        #expect(stage.read("asks").split(separator: "\n").last?.contains("결론은 1쪽입니다") == true)
+        #expect(records.of(file).first { $0.id == old.id }?.turns.map(\.ask) == ["요약해 줘", "더 짧게"])
+        stage.assistant.erase()
+        #expect(stage.assistant.turns.isEmpty && records.of(file).map(\.title) == ["다른 이야기"])
+        // 끄면 새로 남기지 않는다.
+        stage.window.preferences.assistKeeps = false
+        stage.assistant.keep()
+        #expect(records.of(file).count == 1)
+    }
+
     @Test("켜지 않으면 단추도 판도 없고, 처음 켜면 어느 AI인지 먼저 고른다")
     func starts() throws {
         let plain = Bench(try Report.make())
@@ -216,6 +262,25 @@ struct AssistTests {
         stage.window.preferences.assistIsOn = false
         NotificationCenter.default.post(name: Preferences.changed, object: stage.window.preferences)
         #expect(stage.window.workspace.assist == nil && stage.window.assistant == nil && !stage.window.state.panels.assist)
+    }
+
+    @Test("설정의 두컴 AI 장은 셋을 같은 꼴로 보이고 넘치지 않는다")
+    func settings() throws {
+        let stage = try open("say 네", isReady: false)
+        let preferences = stage.window.preferences
+        preferences.assistKnown = ["claude": [["sonnet", "Sonnet"], ["opus", "Opus"]]]
+        let view = SettingsView(preferences: preferences)
+        view.select(SettingsView.assistTab)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 560, height: 620), styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = view
+        // 실행 파일의 경로는 길면 가운데를 줄인다.
+        let faults = Screen.faults(in: view).filter { !$0.hasPrefix("잘린 글: Label “/") }
+        #expect(faults.isEmpty, "\(faults)")
+        try Screen.shoot(view, "assist-settings")
+        #expect(view.descendants(ChoiceField.self).filter { !$0.isHiddenOrHasHiddenAncestor }.count == 3)
+        preferences.assistIsOn = false
+        view.layoutSubtreeIfNeeded()
+        #expect(view.descendants(ChoiceField.self).filter { !$0.isHiddenOrHasHiddenAncestor }.isEmpty, "끄면 고를 것이 없다")
     }
 
     @Test("좁은 창에서는 사이드바를 접고, 더 좁으면 본문 위에 겹친다")
@@ -243,6 +308,84 @@ struct AssistTests {
             #expect(faults.isEmpty, "\(name): \(faults)")
             try Screen.shoot(stage.window.workspace, "assist-open-\(name)")
         }
+    }
+}
+
+/// 이 Mac에 보관하는 지난 대화
+@MainActor
+@Suite(.serialized)
+struct AssistRecordTests {
+    private let folder: URL
+    private let records: AssistRecords
+
+    init() throws {
+        folder = try temporaryFolder()
+        records = AssistRecords(folder: folder.appending(path: "Records"))
+    }
+
+    private func record(_ ask: String, _ file: String, _ minutes: Double = 0) -> AssistRecord { AssistRecord(file: file, changed: Date(timeIntervalSince1970: minutes * 60), turns: [.init(ask: ask, answer: "답")]) }
+    private var files: [URL] { (try? FileManager.default.contentsOfDirectory(at: folder.appending(path: "Records"), includingPropertiesForKeys: nil)) ?? [] }
+
+    @Test("이 사용자만 읽을 수 있게 남기고, 다시 켜도 문서마다 새것부터 보인다. 200개가 넘으면 오래된 것부터 지운다")
+    func stores() throws {
+        #expect(records.isEmpty && files.isEmpty)
+        for (index, name) in ["하나", "둘", "셋"].enumerated() { try records.put(record(name, index == 1 ? "/문서/나.hwp" : "/문서/가.hwp", Double(index))) }
+        let mode = { (url: URL) in try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int }
+        #expect(try mode(folder.appending(path: "Records")) == 0o700 && files.allSatisfy { try mode($0) == 0o600 })
+        let again = AssistRecords(folder: folder.appending(path: "Records"))
+        #expect(again.of(URL(filePath: "/문서/가.hwp")).map(\.title) == ["셋", "하나"])
+        again.move(from: URL(filePath: "/문서/가.hwp"), to: URL(filePath: "/문서/다.hwp"))
+        #expect(again.of(URL(filePath: "/문서/가.hwp")).isEmpty && AssistRecords(folder: folder.appending(path: "Records")).of(URL(filePath: "/문서/다.hwp")).count == 2)
+        for index in 0..<AssistRecords.most { try again.put(record("\(index)", "/문서/라.hwp", Double(100 + index))) }
+        #expect(files.count == AssistRecords.most && again.of(URL(filePath: "/문서/다.hwp")).isEmpty)
+        again.removeAll()
+        #expect(files.isEmpty && again.isEmpty)
+    }
+
+    private func write(_ document: HancomDocument, to url: URL, _ operation: NSDocument.SaveOperationType = .saveOperation) throws {
+        var failure: Error?
+        document.save(to: url, ofType: DocumentController.type, for: operation) { failure = $0 }
+        try failure.map { throw $0 }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+    }
+
+    @Test("이름을 바꾸면 따라가고, 다른 이름으로 저장하면 앞의 것은 그 파일에 남고, 암호를 걸면 지운다")
+    func follows() throws {
+        let shared = AssistCenter.shared
+        defer { AssistCenter.shared = shared }
+        AssistCenter.shared = AssistCenter(folder: folder)
+        let records = AssistCenter.shared.records
+        let url = folder.appending(path: "보고서.hwpx")
+        try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: url)
+        let document = try HancomDocument(contentsOf: url, ofType: DocumentController.type)
+        document.recovery = nil
+        document.makeWindowControllers()
+        defer { document.close() }
+        try records.put(record("요약", AssistRecords.path(url)))
+        let (renamed, other) = (folder.appending(path: "새 이름.hwpx"), folder.appending(path: "다른 이름.hwpx"))
+        // 기다리는 동안 다른 묶음이 `shared`를 바꾸지 않게, 양보하지 않고 돈다.
+        document.move(to: renamed) { _ in }
+        for _ in 0..<200 where records.of(renamed).isEmpty { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        #expect(records.of(renamed).map(\.title) == ["요약"] && records.of(url).isEmpty)
+        try write(document, to: other, .saveAsOperation)
+        #expect(records.of(renamed).count == 1 && records.of(other).isEmpty)
+        try records.put(record("또", AssistRecords.path(other)))
+        let window = try #require(document.windowControllers.first as? DocumentWindowController)
+        try window.session.setPassword(["k", "7", "x"].joined())
+        try write(document, to: other)
+        #expect(records.of(other).isEmpty && records.of(renamed).count == 1)
+    }
+
+    @Test("언제였는지는 가까울수록 자세히 말한다")
+    func when() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Seoul"))
+        let at = { (month: Int, day: Int, hour: Int, year: Int) in calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))! }
+        let now = at(12, 26, 15, 2026)
+        #expect(RecordRow.when(at(12, 26, 9, 2026), now: now, calendar: calendar) == "오늘 오전 9:00")
+        #expect(RecordRow.when(at(12, 25, 21, 2026), now: now, calendar: calendar) == "어제 오후 9:00")
+        #expect(RecordRow.when(at(3, 2, 9, 2026), now: now, calendar: calendar) == "3월 2일")
+        #expect(RecordRow.when(at(3, 2, 9, 2025), now: now, calendar: calendar) == "2025년 3월 2일")
     }
 }
 

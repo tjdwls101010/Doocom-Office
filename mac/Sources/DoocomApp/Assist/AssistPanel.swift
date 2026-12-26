@@ -21,6 +21,9 @@ final class AssistPanel: Surface {
     private var ideas: [AssistIdea] = []
     private let setup = SetupCard()
     private let lock = LockCard()
+    private let past = RecordList()
+    /// 지난 대화를 보는 중이다.
+    private var isBrowsing = false
     private lazy var fresh = ToolButton("새 대화", icon: .symbol("square.and.pencil")) { [weak self] _ in self?.startOver() }
     private lazy var more = ToolButton("더 보기", icon: .symbol("ellipsis")) { [weak self] in self?.openMore($0) }
     private lazy var down = PillButton("맨 아래로", height: 26) { [weak self] in self?.follow(true) }
@@ -66,7 +69,7 @@ final class AssistPanel: Surface {
         (scroll.documentView, scroll.drawsBackground, scroll.hasVerticalScroller, scroll.autohidesScrollers) = (holder, false, true, true)
         holder.translatesAutoresizingMaskIntoConstraints = false
         (start.orientation, start.spacing, start.alignment) = (.vertical, 0, .leading)
-        for view in [scroll, title, fresh, more, start, setup, down, lock, composer] as [NSView] {
+        for view in [scroll, title, fresh, more, start, setup, down, lock, past, composer] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -79,6 +82,7 @@ final class AssistPanel: Surface {
             start.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), start.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), start.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -14),
             setup.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.margin), setup.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.margin), setup.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 18),
             lock.leadingAnchor.constraint(equalTo: composer.leadingAnchor), lock.trailingAnchor.constraint(equalTo: composer.trailingAnchor), lock.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -8),
+            past.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12), past.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.small), past.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.small), past.bottomAnchor.constraint(equalTo: bottomAnchor),
             down.centerXAnchor.constraint(equalTo: centerXAnchor), down.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -10),
             composer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), composer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), composer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
         ])
@@ -88,6 +92,7 @@ final class AssistPanel: Surface {
         wire()
         assistant.onChange = { [weak self] in self?.update() }
         NotificationCenter.default.addObserver(self, selector: #selector(centerChanged), name: AssistCenter.changed, object: center)
+        NotificationCenter.default.addObserver(self, selector: #selector(centerChanged), name: AssistRecords.changed, object: center.records)
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         scroll.contentView.postsBoundsChangedNotifications = true
         update()
@@ -121,6 +126,13 @@ final class AssistPanel: Surface {
         composer.onFiles = { [weak self] in self?.attach($0) }
         composer.onMode = { [weak self] in self?.openModes($0) }
         composer.onAgent = { [weak self] in self?.openAgents($0) }
+        past.onClose = { [weak self] in self?.browse(false) }
+        past.onOpen = { [weak self] in
+            self?.assistant.resume($0)
+            self?.browse(false)
+            self?.follow(true)
+        }
+        past.onDelete = { [weak self] in self?.center.records.remove([$0.id]) }
         setup.onLogin = { [weak self] in self?.logIn($0) }
         setup.onRefresh = { [weak self] in self.map { $0.center.look(programs: $0.preferences.assistPrograms) } }
         setup.onSettings = { [weak self] in self?.onSettings() }
@@ -142,20 +154,22 @@ final class AssistPanel: Surface {
     func update() {
         let isReady = preferences.assistIsReady && assistant.agent != nil
         let isEmpty = assistant.turns.isEmpty
-        setup.isHidden = isReady || !isEmpty
+        past.isHidden = !isBrowsing
+        if isBrowsing { past.update(assistant.past) }
+        setup.isHidden = isReady || !isEmpty || isBrowsing
         if !setup.isHidden { setup.update(center.found, isLooking: center.isLooking) }
-        let isAsking = assistant.asking != nil && isReady
+        let isAsking = assistant.asking != nil && isReady && !isBrowsing
         if isAsking, let agent = assistant.agent { lock.update(agent.kind) }
         let wasAsking = !lock.isHidden
         lock.isHidden = !isAsking
-        start.isHidden = !isReady || !isEmpty || isAsking
-        scroll.isHidden = isEmpty
-        composer.isHidden = !isReady && isEmpty
-        (fresh.isEnabled, more.isEnabled) = (!isEmpty, isReady || !isEmpty)
+        start.isHidden = !isReady || !isEmpty || isAsking || isBrowsing
+        scroll.isHidden = isEmpty || isBrowsing
+        composer.isHidden = !isReady && isEmpty || isBrowsing
+        (fresh.isEnabled, more.isEnabled) = (!isEmpty && !isBrowsing, (isReady || !isEmpty) && !isBrowsing)
         if !start.isHidden { showIdeas() }
         showTurns()
         let agent = assistant.agent
-        let model = agent.flatMap { preferences.assistModels[$0.kind] }.flatMap { id in center.models[agent?.kind ?? ""]?.first { $0.id == id }?.name ?? id }
+        let model = agent.flatMap { preferences.assistModels[$0.kind] }.flatMap { id in preferences.assistKnown[agent?.kind ?? ""]?.first { $0[0] == id }?[1] ?? id }
         composer.update(
             Composer.Shown(sight: assistant.sight, files: assistant.attached, mode: assistant.mode, agent: agent.map { [AssistCenter.name($0.kind), model].compactMap { $0 }.joined(separator: " · ") }, isWorking: assistant.isWorking, blocked: agent == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : nil, placeholder: isEmpty ? "무엇이든 부탁하세요" : "더 부탁할 것을 적으세요", canEdit: assistant.host?.session.state?.editable ?? true),
             dropSight: { [weak self] in self?.assistant.dropSight() }, seeDocument: { [weak self] in self?.assistant.seeDocument() }, detach: { [weak self] in self?.assistant.detach($0) }
@@ -201,6 +215,14 @@ final class AssistPanel: Surface {
             let view = turns[turn.id] ?? make(turn)
             var own = turn
             if turn.id != holder || spots.isEmpty, turn.changed > 0, turn.state == .done { own.facts = [turn.facts, "고친 곳 \(turn.changed)"].compactMap { $0 }.joined(separator: " · ") }
+            // 다시 하기는 마지막 부탁에만 있다. 앞의 답에서 누르면 다른 부탁을 다시 하게 된다.
+            if turn.id != assistant.turns.last?.id {
+                switch turn.state {
+                case .stopped: own.state = .failed(AssistTrouble(AssistTrouble.stopped.told, nil))
+                case .failed(var trouble): trouble.remedy = nil; own.state = .failed(trouble)
+                default: break
+                }
+            }
             view.update(own, spots: turn.id == holder ? spots : [], opened: assistant.opened, streams: assistant.mode == .ask)
         }
         if follows { follow() } else { showDown() }
@@ -266,13 +288,13 @@ final class AssistPanel: Surface {
             guard let now = assistant.agent, let other = center.ready.first(where: { $0.kind != now.kind }) else { return onSettings() }
             preferences.assistAgent = other.kind
             assistant.again()
-        case .checkLogin(let command): Terminal.run(command)
+        case .checkLogin(let command): center.logIn(command, programs: preferences.assistPrograms)
         case .settings: onSettings()
         case .goTo(let place): onGo(place, place)
         }
     }
 
-    private func logIn(_ agent: AssistAgent) { Terminal.run(agent.login) }
+    private func logIn(_ agent: AssistAgent) { center.logIn(agent.login, programs: preferences.assistPrograms) }
 
     // MARK: 따라가기
 
@@ -300,9 +322,20 @@ final class AssistPanel: Surface {
         takeFocus()
     }
 
+    private func browse(_ isOn: Bool) {
+        isBrowsing = isOn
+        update()
+        layoutSubtreeIfNeeded()
+        if isOn { window?.makeFirstResponder(past.first) } else { takeFocus() }
+    }
+
     private func openMore(_ button: NSView) {
         let menu = NSMenu()
-        menu.addItem(ClosureItem("이 대화 지우기", unavailable: assistant.turns.isEmpty ? "아직 나눈 말이 없습니다" : nil) { [weak self] in self?.startOver() })
+        menu.addItem(ClosureItem("지난 대화", unavailable: assistant.past.isEmpty ? "이 문서의 지난 대화가 없습니다" : assistant.isWorking ? "하던 부탁이 끝난 뒤에 볼 수 있습니다" : nil) { [weak self] in self?.browse(true) })
+        menu.addItem(ClosureItem("이 대화 지우기", unavailable: assistant.turns.isEmpty ? "아직 나눈 말이 없습니다" : nil) { [weak self] in
+            self?.assistant.erase()
+            self?.takeFocus()
+        })
         menu.addItem(.separator())
         menu.addItem(ClosureItem("두컴 AI 설정…") { [weak self] in self?.onSettings() })
         DocumentWindowController.popUp(menu, NSPoint(x: 0, y: button.bounds.maxY + 4), button)
@@ -338,16 +371,28 @@ final class AssistPanel: Surface {
             let usual = ClosureItem("기본값") { [weak self] in self?.preferences.assistModels[agent.kind] = nil }
             usual.state = chosen == nil ? .on : .off
             choices.addItem(usual)
-            let all = center.models[agent.kind] ?? []
+            let all = (preferences.assistKnown[agent.kind] ?? []).filter { $0.count == 2 }
             for model in all {
-                let item = ClosureItem(model.name) { [weak self] in self?.preferences.assistModels[agent.kind] = model.id }
-                item.state = model.id == chosen ? .on : .off
+                let item = ClosureItem(model[1]) { [weak self] in self?.preferences.assistModels[agent.kind] = model[0] }
+                item.state = model[0] == chosen ? .on : .off
                 choices.addItem(item)
             }
             if all.isEmpty { choices.addItem(ClosureItem("한 번 부탁하면 고를 수 있는 모델이 보입니다", unavailable: "아직 모릅니다") {}) }
             let model = NSMenuItem(title: "\(AssistCenter.name(agent.kind))의 모델", action: nil, keyEquivalent: "")
             model.submenu = choices
             menu.addItem(model)
+            if let levels = AssistCenter.efforts[agent.kind] {
+                let own = NSMenu()
+                let now = preferences.assistEfforts[agent.kind] ?? agent.effort
+                for level in levels {
+                    let item = ClosureItem(level.name) { [weak self] in self?.preferences.assistEfforts[agent.kind] = level.value }
+                    item.state = level.value == now ? .on : .off
+                    own.addItem(item)
+                }
+                let effort = NSMenuItem(title: "생각하는 정도", action: nil, keyEquivalent: "")
+                effort.submenu = own
+                menu.addItem(effort)
+            }
         }
         menu.addItem(.separator())
         menu.addItem(ClosureItem("두컴 AI 설정…") { [weak self] in self?.onSettings() })
@@ -387,7 +432,7 @@ final class AssistPanel: Surface {
 
     func takeFocus() {
         FocusOrder.link(self)
-        window?.makeFirstResponder(composer.isHidden ? setup.first ?? more : composer.input)
+        window?.makeFirstResponder(isBrowsing ? past.first : composer.isHidden ? setup.first ?? more : composer.input)
     }
 
     override func cancelOperation(_ sender: Any?) { if assistant.asking != nil { lock.onAnswer(false) } else if assistant.isWorking { assistant.stop() } else { onReturn() } }

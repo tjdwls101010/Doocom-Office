@@ -29,6 +29,8 @@ final class Preferences {
         assistAgent = store?.string(forKey: "assistAgent")
         assistMode = store?.string(forKey: "assistMode").flatMap(Assistant.Mode.init) ?? .review
         (assistModels, assistEfforts, assistPrograms) = (store?.dictionary(forKey: "assistModels") as? [String: String] ?? [:], store?.dictionary(forKey: "assistEfforts") as? [String: String] ?? [:], store?.dictionary(forKey: "assistPrograms") as? [String: String] ?? [:])
+        assistKeeps = flag("assistKeeps", true)
+        assistKnown = store?.dictionary(forKey: "assistKnown") as? [String: [[String]]] ?? [:]
         let saved = store?.dictionary(forKey: "shortcuts") as? [String: [String]] ?? [:]
         shortcuts = Dictionary(uniqueKeysWithValues: saved.map { (CommandID($0), $1) })
         newDocumentFormat = store?.string(forKey: "newDocumentFormat") ?? "hwpx"
@@ -97,6 +99,11 @@ final class Preferences {
     var assistModels: [String: String] { didSet { if assistModels != oldValue { save(["assistModels": assistModels]); tell(Self.changed) } } }
     var assistEfforts: [String: String] { didSet { if assistEfforts != oldValue { save(["assistEfforts": assistEfforts]); tell(Self.changed) } } }
     var assistPrograms: [String: String] { didSet { if assistPrograms != oldValue { save(["assistPrograms": assistPrograms]); tell(Self.changed) } } }
+
+    /// 지난 대화를 이 Mac에 남기는가. 암호 문서의 것은 켜 두어도 남기지 않는다.
+    var assistKeeps: Bool { didSet { if assistKeeps != oldValue { save(["assistKeeps": assistKeeps]); tell(Self.changed) } } }
+    /// AI마다 골라 쓸 수 있는 모델의 (이름표, 이름). AI가 알려 준 것이라 한 번 말을 걸어야 안다.
+    var assistKnown: [String: [[String]]] { didSet { if assistKnown != oldValue { save(["assistKnown": assistKnown]); tell(Self.changed) } } }
 
     /// 기본값에서 바꾼 단축키. 빈 목록이면 끈 것이다.
     var shortcuts: [CommandID: [String]] {

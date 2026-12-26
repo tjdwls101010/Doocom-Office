@@ -116,13 +116,20 @@ final class HancomDocument: NSDocument {
     /// 밖에서 옮겨진 파일은 AppKit이 다른 스레드에서 바꾸기도 한다.
     override var fileURL: URL? {
         didSet {
-            let isMoved = fileURL != oldValue
+            let (old, new) = (oldValue, fileURL)
             Self.later { [weak self] in
                 self?.windowControllers.forEach { ($0 as? DocumentWindowController)?.checkFile() }
-                if isMoved { self?.recovery?.moved() }
+                guard old != new else { return }
+                self?.recovery?.moved()
+                // 이름을 바꾸거나 옮기면 지난 대화가 따라간다. 다른 이름으로 저장했으면 앞의 파일이 그 자리에 있으므로 두고 간다.
+                if let old, let new, self?.savedElsewhere != new { AssistCenter.shared.records.move(from: old, to: new) }
+                self?.savedElsewhere = nil
             }
         }
     }
+
+    /// 다른 이름으로 저장한 자리
+    private var savedElsewhere: URL?
 
     override func showWindows() {
         super.showWindows()
@@ -234,7 +241,11 @@ final class HancomDocument: NSDocument {
         } catch {
             return completionHandler(error)
         }
+        if fileURL != url { savedElsewhere = url }
         fileURL = url
+        // 암호를 건 문서의 글이 지난 대화에 남지 않게 한다. 두컴 AI를 꺼 두었어도 앞서 남긴 것이 있을 수 있다.
+        if session.summary?.protection == "password" { AssistCenter.shared.records.forget(url) }
+        for own in windows { own.assistant?.keep() }
         fileModificationDate = try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
         updateChangeCount(.changeCleared)
         // 저장을 직접 하므로 '최근 문서'에도 직접 넣는다.

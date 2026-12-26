@@ -90,7 +90,7 @@ final class TurnView: NSStackView {
         if !spots.isEmpty { card.update(spots, opened: opened) }
         switch turn.state {
         case .failed(let own): trouble.show(own)
-        case .stopped: trouble.show(AssistTrouble("여기서 멈췄습니다. 문서는 바뀌지 않았습니다.", .again))
+        case .stopped: trouble.show(.stopped)
         default: trouble.show(nil)
         }
         if isNew { rise() }

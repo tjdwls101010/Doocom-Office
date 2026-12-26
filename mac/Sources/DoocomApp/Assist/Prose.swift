@@ -30,6 +30,9 @@ final class Prose: NSTextView, NSTextViewDelegate {
     /// `[s1/p12]`나 `[s1/p4/t1/r2c3/p1]`
     private static let place = /\[(s\d+\/p\d+(?:\/[a-z0-9]+)*(?:@\d+)?)\]/
 
+    /// 주소를 그때의 쪽 번호로 굳힌 글. 보관한 대화를 다시 열 때는 문서가 달라져 있어 주소가 다른 곳을 가리킨다.
+    static func settled(_ text: String, _ page: (String) -> Int?) -> String { text.replacing(place) { found in page(String(found.1)).map { "\($0)쪽" } ?? "" } }
+
     func show(_ text: String) {
         guard text != source else { return }
         source = text

@@ -30,12 +30,15 @@ final class SettingsView: Surface {
         for view in [looks, general, assist, shortcuts] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
+            // 굴리는 장은 막대가 창의 끝에 붙도록 여백을 제 안에 둔다.
+            let side: CGFloat = view === assist ? 0 : 24
             NSLayoutConstraint.activate([
-                view.topAnchor.constraint(equalTo: strip.bottomAnchor, constant: 20), view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24),
-                view.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24), view.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -20),
+                view.topAnchor.constraint(equalTo: strip.bottomAnchor, constant: 20), view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: side),
+                view.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -side), view.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -20),
             ])
         }
         shortcuts.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20).isActive = true
+        assist.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20).isActive = true
         show(0)
     }
 
