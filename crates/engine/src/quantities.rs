@@ -75,6 +75,8 @@ const UNITS: [&str; 70] = [
     "℃",
     "ℓ",
 ];
+/// 뒤에 다른 단위가 이어질 수 있는 큰 수의 말
+const LARGE: [&str; 6] = ["조", "억", "만", "천", "백", "십"];
 /// 앞에 붙는 돈의 표시
 const MONEY: &str = "$€£¥￦₩";
 /// 숫자 뒤에 오는 영문 단위는 이만큼까지만 단위로 본다. "3GPP"는 이름이다.
@@ -124,6 +126,10 @@ fn quantities(text: &str) -> Vec<Quantity> {
         while let Some((unit, next)) = unit(&own, at) {
             told += &unit;
             at = next;
+            // 단위가 이어지는 것은 큰 수 뒤("120만 원", "3억 명")뿐이다. 다른 단위 뒤의 말은 조사다("3일만에", "5명도").
+            if !LARGE.contains(&&unit[..]) {
+                break;
+            }
         }
         let word = own[..start].iter().rev().skip_while(|own| !own.is_alphanumeric());
         let word: Vec<char> = word.take_while(|own| own.is_alphanumeric()).copied().collect();
@@ -142,7 +148,7 @@ fn unit(own: &[char], at: usize) -> Option<(String, usize)> {
     let fits = |unit: &&&str| !spaced || ["조", "억", "만", "천", "백", "원", "달러", "퍼센트", "%"].contains(*unit);
     let known = UNITS
         .iter()
-        .filter(|unit| rest.starts_with(**unit))
+        .filter(|unit| rest.starts_with(**unit) && !(**unit == "부" && rest.starts_with("부터")))
         .filter(fits)
         .max_by_key(|unit| unit.chars().count());
     if let Some(unit) = known {
