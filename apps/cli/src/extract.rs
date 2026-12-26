@@ -15,7 +15,7 @@ pub struct Extract {
     file: PathBuf,
     #[command(flatten)]
     secret: Secret,
-    /// 이 개체의 그림만. 묶음이나 표나 글상자면 그 안의 그림 모두다. 주소는 inspect --part objects가 준다. 예: s1/p12/o1
+    /// 이 개체의 그림만. 묶음이나 표나 글상자면 그 안의 그림 모두다. 주소는 inspect --part objects가, 표의 것은 --part tables가 준다. 쪽과 문단의 배경 그림은 이것으로 고를 수 없다. 예: s1/p12/o1
     #[arg(long, value_name = "주소", value_parser = address)]
     at: Option<ObjectAddress>,
     /// 파일을 둘 폴더. 없으면 만든다.
