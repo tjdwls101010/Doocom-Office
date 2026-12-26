@@ -440,14 +440,41 @@ fn 원래_있던_숫자가_바뀌거나_없어진_것을_센다() {
         (
             "사업비는 120억 원이다",
             "사업비는 12억 원이다",
-            vec![("120억", Some("12억"))],
+            vec![("120억원", Some("12억원"))],
         ),
         ("사업비는 1,200만 원이다", "총사업비는 1,200만 원입니다", vec![]),
         ("3월 5일까지 20명", "20명, 3월 5일까지", vec![]),
         ("3월 5일까지 20명", "3월 말까지 20명", vec![("5일", None)]),
         ("목표", "목표 30%", vec![]),
-        ("증감 △3.5%p, 12-25", "증감 3.5%p, 12-25", vec![("△3.5%", Some("3.5%"))]),
+        (
+            "증감 △3.5%p, 12-25",
+            "증감 3.5%p, 12-25",
+            vec![("△3.5%p", Some("3.5%p"))],
+        ),
         ("5개와 5개", "5개", vec![("5개", None)]),
+        // 두 값을 서로 바꾸면 모두의 수는 그대로다.
+        (
+            "A사 10억, B사 20억",
+            "A사 20억, B사 10억",
+            vec![("10억", Some("20억")), ("20억", Some("10억"))],
+        ),
+        ("120 억 원", "120 만 원", vec![("120억원", Some("120만원"))]),
+        ("3시간 걸림", "3시에 걸림", vec![("3시간", Some("3시"))]),
+        ("5백만원", "5백만명", vec![("5백만원", Some("5백만명"))]),
+        (
+            "10km와 5kg",
+            "10m와 5g",
+            vec![("10km", Some("10m")), ("5kg", Some("5g"))],
+        ),
+        ("$100", "€100", vec![("$100", Some("€100"))]),
+        ("５０명", "６０명", vec![("50명", Some("60명"))]),
+        (
+            "전년비△3.5%, 증감-12억",
+            "전년비3.5%, 증감12억",
+            vec![("△3.5%", Some("3.5%")), ("-12억", Some("12억"))],
+        ),
+        // 조사가 바뀐 것은 숫자가 바뀐 것이 아니다.
+        ("20명이 3월에 시작", "3 시작 전에 20명은 3월에", vec![]),
     ] {
         let mut session = with(&["하나", before]);
         ask(
@@ -464,7 +491,463 @@ fn 원래_있던_숫자가_바뀌거나_없어진_것을_센다() {
         &mut session,
         json!([{ "do": "para.delete", "with": { "from": "s1/p2", "to": "s1/p2" } }]),
     );
-    assert_eq!(session.review().unwrap().figures[0].before, "30만");
+    assert_eq!(session.review().unwrap().figures[0].before, "30만원");
+}
+
+#[test]
+fn 이어서_지운_글은_이웃까지_지워도_모두_되살아난다() {
+    let delete = |at: &str| json!([{ "do": "para.delete", "with": { "from": at, "to": at } }]);
+    let mut session = six();
+    ask(&mut session, delete("s1/p3"));
+    ask(&mut session, delete("s1/p3"));
+    assert_eq!(
+        told(&session.review().unwrap()),
+        [row(SpotKind::Removed, "s1/p3", "셋\n넷", "")]
+    );
+    type_at(&mut session, "s1/p2@1", "!");
+    assert_eq!(session.revert_all().unwrap().left, 0);
+    assert_eq!(texts(&session), ["하나", "둘!", "셋", "넷", "다섯", "여섯"]);
+    // 더한 문단에 매달려 있었고, 그 문단만 되돌린다.
+    let mut session = six();
+    ask(
+        &mut session,
+        json!([{ "do": "text.insert", "with": { "at": "s1/p2", "text": "\n새 줄" } }]),
+    );
+    ask(&mut session, delete("s1/p2"));
+    let own = session.review().unwrap();
+    assert_eq!(
+        told(&own),
+        [
+            row(SpotKind::Removed, "s1/p2", "둘", ""),
+            row(SpotKind::Added, "s1/p2", "", "새 줄")
+        ]
+    );
+    session.revert(&own.spots[1].ids).unwrap();
+    assert_eq!(texts(&session), ["하나", "셋", "넷", "다섯", "여섯"]);
+    let own = session.review().unwrap();
+    assert_eq!(told(&own), [row(SpotKind::Removed, "s1/p2", "둘", "")]);
+    session.revert(&own.spots[0].ids).unwrap();
+    assert_eq!(texts(&session), ["하나", "둘", "셋", "넷", "다섯", "여섯"]);
+    // 사람이 이웃을 지워도 자리는 남는다.
+    let mut session = six();
+    ask(&mut session, delete("s1/p3"));
+    session
+        .run("para.delete", json!({ "from": "s1/p3", "to": "s1/p3" }))
+        .unwrap();
+    let own = session.review().unwrap();
+    session.revert(&own.spots[0].ids).unwrap();
+    assert_eq!(texts(&session), ["하나", "둘", "셋", "다섯", "여섯"]);
+}
+
+#[test]
+fn 남은_옛_문단이_없어도_지운_글을_말하고_되살린다() {
+    let mut session = with(&["예산 120억 원"]);
+    ask(
+        &mut session,
+        json!([
+            { "do": "text.insert", "with": { "at": "s1/p1", "text": "\n새 문단" } },
+            { "do": "para.delete", "with": { "from": "s1/p1", "to": "s1/p1" } },
+        ]),
+    );
+    let own = session.review().unwrap();
+    assert_eq!(
+        told(&own),
+        [
+            row(SpotKind::Removed, "s1/p1", "예산 120억 원", ""),
+            row(SpotKind::Added, "s1/p1", "", "새 문단")
+        ]
+    );
+    assert_eq!(own.figures[0].before, "120억원");
+    let ids: Vec<_> = own.spots.iter().flat_map(|own| own.ids.clone()).collect();
+    session.revert(&ids).unwrap();
+    assert_eq!(texts(&session), ["예산 120억 원"]);
+    // 바로 위에 똑같은 글이 있어도 지운 것은 지운 것이다.
+    let mut session = with(&["하나", "예산 120억", "예산 120억", "넷"]);
+    ask(
+        &mut session,
+        json!([{ "do": "para.delete", "with": { "from": "s1/p3", "to": "s1/p3" } }]),
+    );
+    let own = session.review().unwrap();
+    assert_eq!((own.spots.len(), own.figures.len()), (1, 1));
+}
+
+#[test]
+fn 모두_되돌려도_앞에서_수락한_것은_남는다() {
+    let mut session = six();
+    ask(
+        &mut session,
+        json!([
+            { "do": "text.insert", "with": { "at": "s1/p2", "text": "!" } },
+            { "do": "text.insert", "with": { "at": "s1/p4", "text": "?" } },
+        ]),
+    );
+    let first = spots(&mut session)[0].ids.clone();
+    session.accept(&first);
+    ask(
+        &mut session,
+        json!([{ "do": "text.insert", "with": { "at": "s1/p6", "text": "#" } }]),
+    );
+    session.revert_all().unwrap();
+    assert_eq!(texts(&session), ["하나", "둘!", "셋", "넷", "다섯", "여섯"]);
+    assert!(session.review().is_none());
+}
+
+#[test]
+fn 구역의_번호가_밀려도_그_구역의_용지를_되돌린다() {
+    let left =
+        |session: &Session| -> Vec<i32> { session.document().sections.iter().map(|own| own.page.left.0).collect() };
+    let mut session = six();
+    session.run("section.split", json!({ "at": "s1/p4@0" })).unwrap();
+    session
+        .run("page.setup", json!({ "at": "s2/p1", "set": { "left": "40pt" } }))
+        .unwrap();
+    session.start_here();
+    let before = left(&session);
+    ask(
+        &mut session,
+        json!([{ "do": "page.setup", "with": { "at": "s2/p1", "set": { "left": "5pt" } } }]),
+    );
+    ask(
+        &mut session,
+        json!([{ "do": "section.split", "with": { "at": "s1/p2@0" } }]),
+    );
+    let page = spots(&mut session)
+        .into_iter()
+        .find(|own| own.setting == Some("편집 용지"))
+        .unwrap();
+    assert_eq!(page.at, address("s3/p1"));
+    session.revert(&page.ids).unwrap();
+    assert_eq!(left(&session), [before[0], before[0], 4000]);
+    // 한 부탁이 구역을 나누고 여백도 바꿨으면 둘 다 말한다. 나뉜 구역의 첫 문단이 고친 문단으로 보이지는 않는다.
+    let mut session = six();
+    ask(
+        &mut session,
+        json!([
+            { "do": "section.split", "with": { "at": "s1/p4@0" } },
+            { "do": "page.setup", "with": { "at": "s1/p1", "set": { "left": "5pt" } } },
+        ]),
+    );
+    let own = spots(&mut session);
+    let names: Vec<_> = own.iter().map(|own| (own.kind, own.setting, own.can_revert)).collect();
+    assert_eq!(
+        names,
+        [
+            (SpotKind::Setting, Some("구역"), false),
+            (SpotKind::Setting, Some("편집 용지"), true)
+        ]
+    );
+    // 되돌리지 못한 곳은 표시도 남는다.
+    type_at(&mut session, "s1/p1@0", "글");
+    let done = session.revert_all().unwrap();
+    assert_eq!((done.done, done.left), (1, 1));
+    assert_eq!(spots(&mut session).len(), 1);
+}
+
+#[test]
+fn 따로_옮겨_와_나란히_놓인_문단은_저마다의_자리로_돌아간다() {
+    let mut session = six();
+    ask(
+        &mut session,
+        json!([
+            { "do": "para.move", "with": { "from": "s1/p5", "to": "s1/p5", "before": "s1/p1" } },
+            { "do": "para.move", "with": { "from": "s1/p4", "to": "s1/p4", "before": "s1/p1" } },
+        ]),
+    );
+    assert_eq!(texts(&session), ["다섯", "넷", "하나", "둘", "셋", "여섯"]);
+    // 다음 부탁이 앞에 문단을 끼워도 자리는 따라간다.
+    ask(
+        &mut session,
+        json!([{ "do": "text.insert", "with": { "at": "s1/p3@0", "text": "새 줄\n" } }]),
+    );
+    let own = spots(&mut session);
+    let moved: Vec<_> = own
+        .iter()
+        .filter(|own| own.kind == SpotKind::Moved)
+        .flat_map(|own| own.ids.clone())
+        .collect();
+    assert_eq!(own.len(), 3);
+    session.revert(&moved).unwrap();
+    assert_eq!(texts(&session), ["새 줄", "하나", "둘", "셋", "넷", "다섯", "여섯"]);
+}
+
+#[test]
+fn 넘어온_머리말을_사람이_고쳤어도_표와_머리말이_망가지지_않는다() {
+    let mut session = workshop();
+    session
+        .run("page.header", json!({ "at": "s1/p5", "text": "머리말" }))
+        .unwrap();
+    session.start_here();
+    let inside = |session: &Session, own: &str| {
+        let own = address(own).resolve(session.document()).unwrap();
+        session.document().paragraph(&own).unwrap().plain_text()
+    };
+    let place = |session: &Session| -> (String, String) {
+        let every = session.document().every_paragraph();
+        let every: Vec<_> = every
+            .map(|(path, own)| {
+                (
+                    doocom_engine::Address::of(session.document(), &path).to_string(),
+                    own.plain_text(),
+                )
+            })
+            .collect();
+        every.into_iter().find(|(at, _)| at.contains("/h1/")).unwrap()
+    };
+    ask(
+        &mut session,
+        json!([
+            { "do": "para.delete", "with": { "from": "s1/p5", "to": "s1/p7", "objects": true } },
+            { "do": "text.insert", "with": { "at": "s1/p4", "text": "표의 뒤" } },
+        ]),
+    );
+    let (at, text) = place(&session);
+    assert_eq!(text, "머리말");
+    // 사람이 머리말의 글을 고친 뒤, 표가 놓인 문단만 되돌린다.
+    session
+        .run("text.insert", json!({ "at": at, "text": " 고침" }))
+        .unwrap();
+    let text_spot = spots(&mut session)
+        .into_iter()
+        .find(|own| own.kind == SpotKind::Text)
+        .unwrap();
+    session.revert(&text_spot.ids).unwrap();
+    assert_eq!(inside(&session, "s1/p4/t1/r2c1/p1"), "성진");
+    assert_eq!(place(&session).1, "머리말 고침");
+    assert_eq!(session.document().sections[0].paragraphs[3].plain_text(), "");
+}
+
+#[test]
+fn 바깥_글을_되돌려도_안의_표시는_남고_사람이_고친_숫자는_세지_않는다() {
+    let mut session = workshop();
+    session
+        .run("text.insert", json!({ "at": "s1/p4@0", "text": "앞쪽 글" }))
+        .unwrap();
+    session
+        .run("text.insert", json!({ "at": "s1/p4", "text": "뒤쪽 글" }))
+        .unwrap();
+    session
+        .run("text.rewrite", json!({ "at": "s1/p4/t1/r3c2/p1", "text": "120억" }))
+        .unwrap();
+    session.start_here();
+    let outside = session.marked_text(&address("s1/p4")).unwrap();
+    assert_eq!(outside, "앞쪽 글⟦t1⟧뒤쪽 글");
+    ask(
+        &mut session,
+        json!([
+            { "do": "text.rewrite", "with": { "at": "s1/p4", "text": "아주 다른 말⟦t1⟧끝맺음" } },
+            { "do": "text.insert", "with": { "at": "s1/p4/t1/r2c1/p1", "text": "!" } },
+        ]),
+    );
+    session
+        .run("text.rewrite", json!({ "at": "s1/p4/t1/r3c2/p1", "text": "150억" }))
+        .unwrap();
+    let own = session.review().unwrap();
+    assert!(own.figures.is_empty(), "{:?}", own.figures);
+    assert_eq!(own.spots.len(), 2);
+    session.revert(&own.spots[0].ids).unwrap();
+    assert_eq!(session.marked_text(&address("s1/p4")).unwrap(), outside);
+    assert_eq!(
+        told(&session.review().unwrap()),
+        [row(SpotKind::Text, "s1/p4/t1/r2c1/p1", "성진", "성진!")]
+    );
+}
+
+#[test]
+fn 구역_설정을_넘겨받은_문단도_모양의_묶음에_든다() {
+    let mut session = six();
+    ask(
+        &mut session,
+        json!([
+            { "do": "para.delete", "with": { "from": "s1/p1", "to": "s1/p1" } },
+            { "do": "char.format", "with": { "from": "s1/p2", "to": "s1/p3", "set": { "bold": true } } },
+        ]),
+    );
+    let own = spots(&mut session);
+    let kinds: Vec<_> = own.iter().map(|own| (own.kind, own.count)).collect();
+    assert_eq!(kinds, [(SpotKind::Removed, 1), (SpotKind::Look, 2)]);
+}
+
+#[test]
+fn 서식이_그대로라는_말은_자리마다_견준_것이다() {
+    // 굵은 말의 자리만 옮겼다.
+    let mut session = with(&["하나", "굵은 보통 글"]);
+    session
+        .run(
+            "char.format",
+            json!({ "from": "s1/p2@0", "to": "s1/p2@2", "set": { "bold": true } }),
+        )
+        .unwrap();
+    ask(
+        &mut session,
+        json!([{ "do": "text.rewrite", "with": { "at": "s1/p2", "text": "굵은 ⟦1⟧보통⟦/1⟧ 글." } }]),
+    );
+    assert!(!session.review().unwrap().looks_kept);
+    let mut session = with(&["하나", "굵은 보통 글"]);
+    session
+        .run(
+            "char.format",
+            json!({ "from": "s1/p2@0", "to": "s1/p2@2", "set": { "bold": true } }),
+        )
+        .unwrap();
+    ask(
+        &mut session,
+        json!([{ "do": "text.rewrite", "with": { "at": "s1/p2", "text": "굵은 보통의 글." } }]),
+    );
+    assert!(session.review().unwrap().looks_kept);
+    // 줄을 더한 표에서 있던 칸의 글자를 키웠다.
+    let rows =
+        json!({ "do": "table.insert_rows", "with": { "table": "s1/p4/t1", "row": 3, "side": "below", "count": 1 } });
+    let mut session = workshop();
+    ask(&mut session, json!([rows]));
+    assert!(session.review().unwrap().looks_kept);
+    let mut session = workshop();
+    let big = json!({ "do": "char.format", "with": { "from": "s1/p4/t1/r2c1/p1", "to": "s1/p4/t1/r2c1/p1", "set": { "size": "30pt" } } });
+    ask(&mut session, json!([rows, big]));
+    assert!(!session.review().unwrap().looks_kept);
+}
+
+#[test]
+fn 표를_통째로_고친_곳은_달라진_글을_보인다() {
+    let mut session = workshop();
+    ask(
+        &mut session,
+        json!([
+            { "do": "table.insert_rows", "with": { "table": "s1/p4/t1", "row": 3, "side": "below", "count": 1 } },
+            { "do": "text.rewrite", "with": { "at": "s1/p4/t1/r2c1/p1", "text": "딴사람" } },
+        ]),
+    );
+    assert_eq!(
+        told(&session.review().unwrap()),
+        [row(SpotKind::Rebuilt, "s1/p4", "성진", "딴사람")]
+    );
+    let mut session = workshop();
+    ask(
+        &mut session,
+        json!([{ "do": "para.delete", "with": { "from": "s1/p4", "to": "s1/p4", "objects": true } }]),
+    );
+    assert!(spots(&mut session)[0].before.as_ref().unwrap().contains("성진"));
+    // 글을 표로 바꾼 것은 숫자를 없앤 것이 아니다.
+    let mut session = with(&["하나", "가, 10억", "나, 20억", "끝"]);
+    ask(
+        &mut session,
+        json!([{ "do": "table.from_text", "with": { "from": "s1/p2", "to": "s1/p3", "separator": "," } }]),
+    );
+    assert_eq!(session.review().unwrap().figures.len(), 0);
+}
+
+#[test]
+fn 숫자가_아주_많아도_표시를_곧_센다() {
+    let cells = |row: usize| {
+        (0..10)
+            .map(|column| (row * 10 + column).to_string())
+            .collect::<Vec<_>>()
+    };
+    let mut session = six();
+    let text: Vec<Vec<String>> = (0..1000).map(cells).collect();
+    session
+        .run(
+            "table.create",
+            json!({ "at": "s1/p3", "rows": 1000, "columns": 10, "text": text }),
+        )
+        .unwrap();
+    let table = spots_of_table(&session);
+    session.start_here();
+    ask(
+        &mut session,
+        json!([{ "do": "table.insert_rows", "with": { "table": table, "row": 500, "side": "below", "count": 1 } }]),
+    );
+    let start = std::time::Instant::now();
+    assert_eq!(session.review().unwrap().figures.len(), 0);
+    assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+}
+
+fn spots_of_table(session: &Session) -> String {
+    let (path, _) = session
+        .document()
+        .every_paragraph()
+        .find(|(path, _)| !path.is_body())
+        .unwrap();
+    let own = doocom_engine::Address::of(session.document(), &path).to_string();
+    own.rsplit_once("/r").unwrap().0.to_owned()
+}
+
+/// 부탁을 여러 번 이어 하고 모든 곳을 되돌려도 처음의 문서다. 앞의 부탁이 고친 문단을 다음 부탁이 또 고치고, 지우고, 옮긴다.
+#[test]
+fn 부탁을_이어_해도_모두_되돌리면_처음이다() {
+    let number = |name: &str, usual: u64| {
+        std::env::var(name)
+            .ok()
+            .and_then(|own| own.parse().ok())
+            .unwrap_or(usual)
+    };
+    let (first, seeds) = (number("DOOCOM_REVIEW_FIRST", 0), number("DOOCOM_REVIEW_SEEDS", 300));
+    let mut refused = 0;
+    for seed in first..first + seeds {
+        let mut dice = Dice(seed * 15_485_863 + 11);
+        let mut session = workshop_with_fields();
+        let before = session.document().clone();
+        let mut done = vec![];
+        for _ in 0..2 + dice.roll(2) {
+            let mut errand = session.errand(None).unwrap();
+            for _ in 0..=dice.roll(2) {
+                let command = dice.pick(doocom_engine::commands());
+                let places = Places::of(errand.session());
+                let with = arguments(errand.session(), &places, &command.schema(), &mut dice);
+                if errand.run(ops(json!([{ "do": command.id, "with": with }]))).is_ok() {
+                    done.push(format!("{} {with}", command.id));
+                }
+            }
+            done.push("다음 부탁".into());
+            let fitted = errand.fit(session.twin()).unwrap();
+            session.take(fitted, "두컴 AI의 편집").unwrap();
+        }
+        let every = spots(&mut session);
+        if every.iter().any(|own| !own.can_revert) {
+            continue;
+        }
+        let ids: Vec<_> = every.iter().flat_map(|own| own.ids.clone()).collect();
+        let made = session.document().clone();
+        // 짝이 깨질 만큼 얽혔으면 거절하고 그대로 둔다. 아주 드물어야 한다.
+        if session.revert(&ids).is_err() {
+            assert_eq!(*session.document(), made);
+            refused += 1;
+            continue;
+        }
+        same_as_before(&mut session, &before, &every, &format!("{seed}: {done:#?}"));
+    }
+    assert!(refused * 1000 <= seeds, "{refused}번 거절");
+}
+
+fn same_as_before(session: &mut Session, before: &doocom_model::document::Document, every: &[Spot], told_as: &str) {
+    let plain = |own: &doocom_model::document::Document| -> Vec<String> {
+        let own = own.every_paragraph();
+        own.map(|(path, own)| format!("{path:?} {}", own.plain_text()))
+            .collect()
+    };
+    let brief: Vec<_> = every
+        .iter()
+        .map(|own| format!("{:?} {} {:?} → {:?}", own.kind, own.at, own.before, own.after))
+        .collect();
+    let (now, then) = (plain(session.document()), plain(before));
+    let different: Vec<_> = (0..now.len().max(then.len()))
+        .filter(|at| now.get(*at) != then.get(*at))
+        .collect();
+    let shown = |own: &[String]| {
+        different
+            .iter()
+            .take(4)
+            .map(|at| own.get(*at).cloned())
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        different.is_empty(),
+        "{told_as}\n{brief:#?}\n지금 {:#?}\n처음 {:#?}",
+        shown(&now),
+        shown(&then)
+    );
+    let left = session.review().map(|own| told(&own));
+    assert!(left.is_none(), "{told_as}\n{brief:#?}\n남은 것 {left:#?}");
+    assert_eq!(rules::broken(session.document()), rules::broken(before), "{told_as}");
 }
 
 /// 아무 명령이나 시키고 모든 곳을 되돌리면 처음의 문서다. 나누고 옮기고 표를 고친 것까지다.
@@ -503,39 +986,7 @@ fn 무엇을_시켜도_모두_되돌리면_처음이다() {
             continue;
         }
         session.revert(&ids).unwrap();
-        let plain = |own: &doocom_model::document::Document| -> Vec<String> {
-            let own = own.every_paragraph();
-            own.map(|(path, own)| format!("{path:?} {}", own.plain_text()))
-                .collect()
-        };
-        let brief: Vec<_> = every
-            .iter()
-            .map(|own| format!("{:?} {} {:?} → {:?}", own.kind, own.at, own.before, own.after))
-            .collect();
-        let (now, then) = (plain(session.document()), plain(&before));
-        let different: Vec<_> = (0..now.len().max(then.len()))
-            .filter(|at| now.get(*at) != then.get(*at))
-            .collect();
-        let shown = |own: &[String]| {
-            different
-                .iter()
-                .take(4)
-                .map(|at| own.get(*at).cloned())
-                .collect::<Vec<_>>()
-        };
-        assert!(
-            different.is_empty(),
-            "{seed}: {done:#?}\n{brief:#?}\n지금 {:#?}\n처음 {:#?}",
-            shown(&now),
-            shown(&then)
-        );
-        let left = session.review().map(|own| told(&own));
-        assert!(left.is_none(), "{seed}: {done:#?}\n{brief:#?}\n남은 것 {left:#?}");
-        assert_eq!(
-            rules::broken(session.document()),
-            rules::broken(&before),
-            "{seed}: {done:#?}"
-        );
+        same_as_before(&mut session, &before, &every, &format!("{seed}: {done:#?}"));
     }
     assert!(most > 2);
 }

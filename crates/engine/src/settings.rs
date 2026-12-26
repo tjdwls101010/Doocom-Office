@@ -4,6 +4,7 @@ use crate::{clip::transplant, edit::Draft};
 use doocom_model::{
     document::Document,
     paragraph::Paragraph,
+    position::ParagraphPath,
     style::{CharShape, NamedStyle, ParaShape, StyleId},
 };
 use std::{collections::BTreeSet, sync::Arc};
@@ -85,9 +86,29 @@ impl SettingKey {
         }
     }
 
-    /// `was`의 것으로 바꾼다. 문단들까지 얽혀 따로 되돌릴 수 없으면 거짓이다.
-    pub fn put_back(&self, draft: &mut Draft, was: &Document) -> bool {
-        let old = was.sections.get(self.section()).cloned();
+    /// `one`의 이것이 `other`의 `there`와 같은가. 구역이 나뉘어 번호가 달라졌을 수 있다.
+    pub fn is_same_as(&self, there: &SettingKey, one: &Document, other: &Document) -> bool {
+        let sections = (one.sections.get(self.section()), other.sections.get(there.section()));
+        match (self, sections) {
+            (SettingKey::Page(_), (Some(a), Some(b))) => a.page == b.page,
+            (SettingKey::Section(_), (Some(a), Some(b))) => (&a.setup, &a.outline) == (&b.setup, &b.outline),
+            _ => self.is_same(one, other),
+        }
+    }
+
+    /// 구역의 첫 문단을 따라간 것. 어디로 갔는지 알 수 없으면 없다.
+    pub fn moved(&self, to: impl Fn(&ParagraphPath) -> Option<ParagraphPath>) -> Option<SettingKey> {
+        let section = |own: usize| to(&ParagraphPath::body(own, 0)).map(|own| own.section());
+        Some(match self {
+            SettingKey::Page(own) => SettingKey::Page(section(*own)?),
+            SettingKey::Section(own) => SettingKey::Section(section(*own)?),
+            other => other.clone(),
+        })
+    }
+
+    /// `was`의 것(`section`번째 구역)으로 바꾼다. 문단들까지 얽혀 따로 되돌릴 수 없으면 거짓이다.
+    pub fn put_back(&self, draft: &mut Draft, was: &Document, section: usize) -> bool {
+        let old = was.sections.get(section).cloned();
         match (self, old, draft.document.sections.get_mut(self.section())) {
             (SettingKey::Sections, ..) => return false,
             (SettingKey::Information, ..) => draft.document.information = was.information.clone(),

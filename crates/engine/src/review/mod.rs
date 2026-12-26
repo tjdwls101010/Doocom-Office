@@ -1,0 +1,531 @@
+//! 두컴 AI가 고친 곳들. 결과를 넣을 때마다 어디를 어떻게 고쳤는지와 앞의 문단을 적어 두고, 곳마다 확인하거나 되돌린다.
+//!
+//! 표시는 문서의 것이 아니라 되돌리기 기록의 것이다(`Moment`). 부탁을 되돌리면 함께 사라지고, 다시 실행하면 돌아온다. 사람이 그 문단을 직접 고치면 AI가 만든 그대로가 아니므로 걷힌다. 그래서 '있는가'는 적어 두지 않고 볼 때마다 지금 문서와 견준다.
+
+mod pairs;
+mod restore;
+mod spots;
+
+use crate::{
+    edit::{Draft, is_character, is_visible},
+    follow::{Trail, Walk, hollow, stand},
+    queries::page_of,
+    registry::CommandError,
+    session::Session,
+    settings::SettingKey,
+};
+use doocom_model::{
+    document::Document,
+    paragraph::{Control, ControlKind, Paragraph},
+    position::{ParagraphPath, Position},
+    source_token::SourceToken,
+    step::{Side, Step},
+    style::Styles,
+};
+use serde::Serialize;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+pub use spots::{FigureChange, Look, ReviewReport, Spot, SpotKind};
+
+/// 고친 곳 하나의 이름표. 앱이 켜져 있는 동안 겹치지 않는다.
+pub type SpotId = u64;
+
+fn new_id() -> SpotId {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// 아직 문서에 있는 AI의 고침들
+#[derive(Clone, Debug)]
+pub struct Review {
+    /// 마지막 결과를 넣은 바로 뒤의 문서. 곳들의 길은 이 문서의 것이다.
+    after: Document,
+    entries: Vec<Entry>,
+    settings: Vec<Setting>,
+    /// AI가 만든, 보이지 않는 것들(머리말, 책갈피). 이웃 문단으로 넘어가도 넘어온 것이 아니라 새로 생긴 것이다.
+    made: Vec<Arc<Control>>,
+}
+
+/// 문단 하나에 한 일
+#[derive(Clone, Debug)]
+struct Entry {
+    id: SpotId,
+    /// 지금 있는 곳
+    at: ParagraphPath,
+    /// `Review::after`에서 있던 곳
+    made: ParagraphPath,
+    change: Change,
+}
+
+/// 앞의 문단과, 그 문단의 모양 번호가 가리키는 표
+#[derive(Clone, Debug)]
+struct Was {
+    own: Arc<Paragraph>,
+    styles: Arc<Styles>,
+}
+
+#[derive(Clone, Debug)]
+enum Change {
+    /// 글이나 모양을 바꿨다. `whole`이면 표의 줄을 더한 것처럼 안에 든 것의 틀까지 바뀌어, 안의 글도 함께 앞의 것으로 돌아간다.
+    ///
+    /// `borrowed`는 지운 이웃 문단에서 넘어온 구역 설정이나 머리말이고, `lent`는 이 문단에 있다가 이웃으로 넘어간 것이다. 되돌려도 지금 있는 곳에 남는다.
+    Edited {
+        was: Was,
+        whole: bool,
+        borrowed: Vec<Arc<Control>>,
+        lent: Vec<Arc<Control>>,
+    },
+    /// `borrowed`는 옆 문단에서 넘어온 것이라, 이 문단을 없애면 다시 옆 문단으로 간다.
+    Added { borrowed: Vec<Arc<Control>> },
+    /// 여기 있던 문단들을 없앴다.
+    Removed { was: Vec<Was>, place: Place },
+    /// 여기 있던 것을 옮겨 왔다. 함께 옮긴 것(`batch`) 가운데 `nth`번째다.
+    Moved { place: Place, batch: SpotId, nth: usize },
+}
+
+/// 지금은 비어 있는 자리. 가까운 이웃부터 적고, 이웃이 없어지면 다음 이웃으로 찾는다. 하나에만 매달면 사람이나 다음 부탁이 그 이웃을 지울 때 없앤 글을 되살릴 길까지 사라진다.
+#[derive(Clone, Debug)]
+struct Place {
+    /// 이웃과, 이 자리가 그 앞인가
+    near: Vec<(ParagraphPath, bool)>,
+    /// 이웃이 모두 없어졌을 때 쓸, 이 목록의 첫 문단
+    list: ParagraphPath,
+}
+
+impl Place {
+    /// 이웃들을 다른 문서로 옮긴다. 품은 표까지 없어졌으면 자리도 없다.
+    fn moved(&self, to: impl Fn(&ParagraphPath) -> Option<ParagraphPath>, there: &Document) -> Option<Place> {
+        let near: Vec<_> = self
+            .near
+            .iter()
+            .filter_map(|(own, before)| Some((to(own)?, *before)))
+            .collect();
+        let list = match (near.first(), self.list.owner()) {
+            (Some((own, _)), _) => own.with_index(0),
+            (None, None) => self.list.clone(),
+            (None, Some((owner, list))) => {
+                let owner = Position {
+                    path: to(&owner.path)?,
+                    offset: owner.offset,
+                };
+                ParagraphPath::inside(&owner, list, 0)
+            }
+        };
+        there.paragraph(&list)?;
+        Some(Place { near, list })
+    }
+
+    /// 보일 때 매달 문단과, 그 앞인가
+    fn anchor(&self) -> (&ParagraphPath, bool) {
+        self.near
+            .first()
+            .map_or((&self.list, true), |(own, before)| (own, *before))
+    }
+}
+
+/// 문단이 아닌 것을 바꾼 일
+#[derive(Clone, Debug)]
+struct Setting {
+    id: SpotId,
+    /// 몇 번째 구역인지는 `Review::after`의 것이다.
+    key: SettingKey,
+    was: Document,
+    /// `was`에서 몇 번째 구역이었는가
+    section: usize,
+}
+
+/// 구역 설정, 머리말, 책갈피처럼 글에 보이지 않는 것. 문단을 지우거나 옮기면 이웃 문단으로 넘어간다.
+fn unseen(own: &Paragraph) -> impl Iterator<Item = &Arc<Control>> {
+    own.controls()
+        .map(|(_, own)| own)
+        .filter(|own| !is_visible(own) && !is_character(own))
+}
+
+/// 한 문서의 보이지 않는 것들. 문서가 살아 있는 동안만 뜻이 있다.
+struct Unseen(HashSet<*const Control>);
+
+impl Unseen {
+    fn of(document: &Document) -> Unseen {
+        let every = document.every_paragraph();
+        Unseen(every.flat_map(|(_, own)| unseen(own)).map(Arc::as_ptr).collect())
+    }
+
+    /// 이 문단의 보이지 않는 것 가운데 이 문서에도 있던 것들
+    fn all(&self, own: &Paragraph) -> Vec<Arc<Control>> {
+        unseen(own)
+            .filter(|own| self.0.contains(&Arc::as_ptr(own)))
+            .cloned()
+            .collect()
+    }
+
+    /// `own`에 있고 `other`에 없지만 이 문서의 다른 문단에는 있는 것들
+    fn passed_in<'a>(&self, own: &'a Paragraph, other: &Paragraph) -> Vec<&'a Arc<Control>> {
+        let has = |control: &Arc<Control>| unseen(other).any(|own| Arc::ptr_eq(own, control));
+        unseen(own)
+            .filter(|own| self.0.contains(&Arc::as_ptr(own)) && !has(own))
+            .collect()
+    }
+}
+
+/// 이것들과, 구역을 시작하는 설정을 뺀 문단. 구역의 첫 문단이 되고 안 되고는 그 문단을 고친 것이 아니다.
+fn without(own: &Paragraph, taken: &[&Arc<Control>]) -> Paragraph {
+    let mut out = own.clone();
+    for at in hidden_places(own, taken).into_iter().rev() {
+        out.remove(at..at + 1);
+    }
+    out
+}
+
+/// 문단을 견줄 때 보지 않을 글자들의 자리
+fn hidden_places(own: &Paragraph, taken: &[&Arc<Control>]) -> Vec<usize> {
+    let start = own.text_start();
+    let begins = own.breaks.section || own.controls().any(|(_, own)| own.kind == ControlKind::SectionStart);
+    let is_lead = |at: usize, control: &Control| {
+        control.kind == ControlKind::SectionStart || begins && at < start && control.kind == ControlKind::Columns
+    };
+    let places = own
+        .controls()
+        .filter(|(at, own)| is_lead(*at, own) || taken.iter().any(|other| Arc::ptr_eq(own, other)));
+    places.map(|(at, _)| at).collect()
+}
+
+fn style_name(own: &Paragraph, styles: &Styles) -> Option<String> {
+    styles.named.get(own.style.0 as usize).map(|own| own.name.clone())
+}
+
+/// 사람이 보기에 같은 문단인가. 안에 든 글은 보지 않는다. 스타일은 이름으로 견준다. 스타일을 지우면 뒤의 번호가 밀린다.
+fn looks_same((old, from): (&Paragraph, &Styles), (new, to): (&Paragraph, &Styles)) -> bool {
+    old.units() == new.units()
+        && (old.para_shape, old.breaks.page, old.breaks.column) == (new.para_shape, new.breaks.page, new.breaks.column)
+        && (old.style == new.style && std::ptr::eq(from, to) || style_name(old, from) == style_name(new, to))
+        && old.shapes() == new.shapes()
+        && hollow(old).inlines() == hollow(new).inlines()
+}
+
+fn ancestors(path: &ParagraphPath) -> impl Iterator<Item = ParagraphPath> + use<> {
+    std::iter::successors(path.owner(), |(owner, _)| owner.path.owner()).map(|(owner, _)| owner.path)
+}
+
+/// 안에 든 것의 틀이 같은가: 놓인 것의 갈래와 글의 수, 표의 줄과 칸
+fn same_frame(old: &Paragraph, new: &Paragraph) -> bool {
+    let frame = |own: &Paragraph| -> Vec<_> {
+        let own = own.controls().map(|(_, own)| {
+            let cells = own.table.iter().flat_map(|own| &own.cells);
+            let cells: Vec<_> = cells
+                .map(|own| (own.row, own.column, own.row_span, own.column_span))
+                .collect();
+            (own.kind, own.lists.len(), cells)
+        });
+        own.collect()
+    };
+    frame(old) == frame(new)
+}
+
+impl Review {
+    /// 지금 문서에도 AI가 만든 그대로 있는 곳들과 그 자리. 자리는 모두 지금 문서의 것이다.
+    fn placed(&self, now: &Document) -> Vec<(ParagraphPath, Entry)> {
+        let trail = (self.after != *now).then(|| Trail::between(&self.after, now));
+        let to = |own: &ParagraphPath| match &trail {
+            Some(trail) => trail.path(own).cloned(),
+            None => Some(own.clone()),
+        };
+        let own = self.entries.iter().filter_map(|own| {
+            if let Change::Removed { was, place } = &own.change {
+                let place = place.moved(to, now)?;
+                let at = place.anchor().0.clone();
+                let change = Change::Removed {
+                    was: was.clone(),
+                    place,
+                };
+                return Some((
+                    at.clone(),
+                    Entry {
+                        id: own.id,
+                        made: own.at.clone(),
+                        at,
+                        change,
+                    },
+                ));
+            }
+            let at = to(&own.at)?;
+            let (made, here) = (self.after.paragraph(&own.at)?, now.paragraph(&at)?);
+            let is_alike = || Arc::ptr_eq(made, here) || looks_same((made, &self.after.styles), (here, &now.styles));
+            let change = match &own.change {
+                Change::Moved { place, batch, nth } => Change::Moved {
+                    place: place.moved(to, now)?,
+                    batch: *batch,
+                    nth: *nth,
+                },
+                other => other.clone(),
+            };
+            let stands = match &change {
+                Change::Edited { whole: true, .. } | Change::Added { .. } => made == here,
+                _ => is_alike(),
+            };
+            stands.then(|| {
+                (
+                    at.clone(),
+                    Entry {
+                        id: own.id,
+                        made: own.at.clone(),
+                        at,
+                        change,
+                    },
+                )
+            })
+        });
+        own.collect()
+    }
+
+    /// `from`에서 `steps`를 거쳐 `to`가 된 뒤의 것. 그 걸음들이 되돌린 것은 `reverted`다. 새 고침은 세지 않는다.
+    fn after_revert(&self, from: &Document, to: &Document, steps: &[Step], reverted: &HashSet<SpotId>) -> Review {
+        let walk = Walk::of(steps);
+        let left = self
+            .placed(from)
+            .into_iter()
+            .filter(|(_, own)| !reverted.contains(&own.id));
+        let moved = left.filter_map(|(path, own)| {
+            let to = |place: Place| place.moved(|own| walk.path(own), to);
+            let (at, change) = match own.change {
+                Change::Removed { was, place } => {
+                    let place = to(place)?;
+                    (place.anchor().0.clone(), Change::Removed { was, place })
+                }
+                Change::Moved { place, batch, nth } => {
+                    let place = to(place)?;
+                    (walk.path(&path)?, Change::Moved { place, batch, nth })
+                }
+                other => (walk.path(&path)?, other),
+            };
+            Some(Entry {
+                id: own.id,
+                made: at.clone(),
+                at,
+                change,
+            })
+        });
+        let settings = self
+            .live_settings(from)
+            .into_iter()
+            .filter(|own| !reverted.contains(&own.id));
+        Review {
+            entries: moved.collect(),
+            settings: settings.collect(),
+            made: self.made.clone(),
+            after: to.clone(),
+        }
+    }
+
+    /// 확인한 것을 뺀 나머지
+    pub(crate) fn without(&self, confirmed: &HashSet<SpotId>) -> Review {
+        Review {
+            after: self.after.clone(),
+            made: self.made.clone(),
+            entries: self
+                .entries
+                .iter()
+                .filter(|own| !confirmed.contains(&own.id))
+                .cloned()
+                .collect(),
+            settings: self
+                .settings
+                .iter()
+                .filter(|own| !confirmed.contains(&own.id))
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// 이 문서에 확인할 것이 남아 있지 않은가
+    pub(crate) fn is_done(&self, now: &Document, confirmed: &HashSet<SpotId>) -> bool {
+        let own = self.without(confirmed);
+        own.placed(now).is_empty() && own.live_settings(now).is_empty()
+    }
+
+    /// 지금도 AI가 바꾼 그대로인 설정들. 구역의 번호는 지금 문서의 것이다.
+    fn live_settings(&self, now: &Document) -> Vec<Setting> {
+        if self.settings.is_empty() {
+            return vec![];
+        }
+        let trail = (self.after.sections.len() != now.sections.len()).then(|| Trail::between(&self.after, now));
+        let own = self.settings.iter().filter_map(|own| {
+            let key = match &trail {
+                None => own.key.clone(),
+                Some(trail) => own.key.moved(|own| trail.path(own).cloned())?,
+            };
+            own.key
+                .is_same_as(&key, &self.after, now)
+                .then(|| Setting { key, ..own.clone() })
+        });
+        own.collect()
+    }
+
+    /// 이 가운데 사람이 확인한 것이 있는가
+    pub(crate) fn has_any(&self, confirmed: &HashSet<SpotId>) -> bool {
+        self.entries
+            .iter()
+            .map(|own| own.id)
+            .chain(self.settings.iter().map(|own| own.id))
+            .any(|own| confirmed.contains(&own))
+    }
+}
+
+impl Change {
+    /// 되돌리면 돌아올 문단들
+    fn was(&self) -> &[Was] {
+        match self {
+            Change::Edited { was, .. } => std::slice::from_ref(was),
+            Change::Removed { was, .. } => was,
+            _ => &[],
+        }
+    }
+}
+
+impl Entry {
+    /// 같은 문단에 달린 것들의 차례
+    fn order(&self) -> u8 {
+        match &self.change {
+            Change::Removed { place, .. } => {
+                if place.anchor().1 {
+                    0
+                } else {
+                    2
+                }
+            }
+            _ => 1,
+        }
+    }
+}
+
+/// 되돌린 결과
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Reverted {
+    /// 되돌린 곳의 수
+    pub done: usize,
+    /// 그대로 둔 곳의 수. 사람이 그 뒤에 고쳤다.
+    pub left: usize,
+}
+
+impl Session {
+    /// 아직 확인하지 않은 AI의 고침들. 없으면 `None`이다.
+    pub fn review(&mut self) -> Option<ReviewReport> {
+        let review = self.review.clone()?;
+        if self.is_trying() {
+            return None;
+        }
+        let starts = self.page_starts();
+        let document = self.document().clone();
+        let own = review.report(&document, &self.confirmed, |path, offset| {
+            page_of(&starts, path, offset)
+        });
+        (!own.spots.is_empty()).then_some(own)
+    }
+
+    /// 이 고침들을 확인했다. 문서는 그대로고 표시만 걷힌다.
+    pub fn accept(&mut self, ids: &[SpotId]) {
+        self.confirmed.extend(ids);
+    }
+
+    pub fn accept_all(&mut self) {
+        if let Some(own) = &self.review {
+            self.confirmed.extend(own.entries.iter().map(|own| own.id));
+            self.confirmed.extend(own.settings.iter().map(|own| own.id));
+        }
+    }
+
+    /// 이 고침들만 앞의 것으로 되돌린다. 되돌리기 한 번이다. 안에 든 표의 칸을 사람이 고쳤으면 그 글은 지금 것을 둔다.
+    pub fn revert(&mut self, ids: &[SpotId]) -> Result<Reverted, CommandError> {
+        self.refuse_trying()?;
+        self.commit_composing();
+        let Some(review) = self.review.clone() else {
+            return Ok(Reverted {
+                done: 0,
+                left: ids.len(),
+            });
+        };
+        let chosen: HashSet<SpotId> = ids.iter().copied().collect();
+        let mut draft = Draft::new(self.document());
+        // 되돌리지 못한 곳은 표시도 남긴다.
+        let done = review.put_back(&mut draft, &chosen);
+        // 여러 부탁이 얽힌 곳을 되돌리다 짝이나 구역이 깨지면 열 수 없는 문서가 될 수 있다. 그럴 바에는 하지 않는다.
+        if !broken(&draft.document).is_subset(&broken(self.document())) {
+            return Err(CommandError::Refused(
+                "이 곳들은 다른 고침과 얽혀 있어 따로 되돌릴 수 없다. 되돌리기(⌘Z)로 부탁을 통째로 되돌린다".into(),
+            ));
+        }
+        let caret = stand(&draft.steps, &draft.document, self.caret(), Side::Before);
+        let caret = caret.unwrap_or_else(|| self.caret().clone());
+        let left = review.after_revert(self.document(), &draft.document, &draft.steps, &done);
+        self.adopt_reviewed("두컴 AI의 편집 되돌리기", draft, caret, Arc::new(left));
+        self.end_typing();
+        Ok(Reverted {
+            done: done.len(),
+            left: chosen.len() - done.len(),
+        })
+    }
+
+    /// 확인하지 않은 것을 모두 되돌린다. 그 뒤에 아무것도 고치지 않았으면 되돌리기와 같은 길이라 고친 표시까지 돌아온다.
+    pub fn revert_all(&mut self) -> Result<Reverted, CommandError> {
+        self.refuse_trying()?;
+        self.commit_composing();
+        let Some(review) = self.review.clone() else {
+            return Ok(Reverted { done: 0, left: 0 });
+        };
+        let every: Vec<SpotId> = review
+            .entries
+            .iter()
+            .map(|own| own.id)
+            .chain(review.settings.iter().map(|own| own.id))
+            .collect();
+        let is_untouched = every.iter().all(|own| !self.confirmed.contains(own));
+        if is_untouched && self.undo_reviewed(&review) {
+            return Ok(Reverted {
+                done: every.len(),
+                left: 0,
+            });
+        }
+        let left: Vec<_> = every.into_iter().filter(|own| !self.confirmed.contains(own)).collect();
+        self.revert(&left)
+    }
+}
+
+/// 문서의 틀에서 어긋난 것들: 짝을 잃거나 끝이 시작보다 앞에 있는 표시, 첫 문단이 아닌 데 있는 구역 설정
+fn broken(document: &Document) -> HashSet<Option<SourceToken>> {
+    let mut seen: HashMap<SourceToken, (usize, bool)> = HashMap::new();
+    let mut out = HashSet::new();
+    for (path, own) in document.every_paragraph() {
+        for (at, control) in own.controls() {
+            if let Some(pair) = control.pair {
+                let (count, begun) = seen.entry(pair).or_default();
+                *count += 1;
+                *begun |= *count == 1 && control.begins_pair();
+            }
+            let is_first = path.is_body() && path.index() == 0 && at < own.text_start();
+            if control.kind == ControlKind::SectionStart && !is_first {
+                out.insert(None);
+            }
+        }
+    }
+    out.extend(
+        seen.into_iter()
+            .filter(|(_, (count, begun))| *count != 2 || !begun)
+            .map(|(own, _)| Some(own)),
+    );
+    out
+}
+
+/// 안에 든 표와 글상자의 글까지
+fn every_text(own: &Paragraph) -> String {
+    let mut out = own.plain_text();
+    for (_, own) in own.inside(&ParagraphPath::body(0, 0)) {
+        out.push('\n');
+        out.push_str(&every_text(own));
+    }
+    out
+}
