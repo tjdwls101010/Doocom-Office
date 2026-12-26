@@ -96,9 +96,19 @@ final class LockCard: Plate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
-    func update(_ kind: String) {
-        let text = "암호가 걸린 문서입니다. 요청하면 문서의 글이 암호 없이 \(AssistCenter.companies[kind]?.owner ?? AssistCenter.name(kind))에 보내집니다. 이 문서에서는 한 번만 묻습니다."
+    /// `kind`가 없으면 터미널의 프로그램이 읽으려는 것이다.
+    func update(_ kind: String?) {
+        guard let kind else {
+            let text = "암호가 걸린 문서입니다. 터미널의 프로그램이 이 문서를 읽고 고치려 합니다. 허용하면 문서를 닫을 때까지 묻지 않습니다."
+            return show(text, "허용", "허용하지 않기")
+        }
+        show("암호가 걸린 문서입니다. 요청하면 문서의 글이 암호 없이 \(AssistCenter.companies[kind]?.owner ?? AssistCenter.name(kind))에 보내집니다. 이 문서에서는 한 번만 묻습니다.", "보내기", "보내지 않기")
+    }
+
+    private func show(_ text: String, _ yes: String, _ no: String) {
         if told.stringValue != text { told.tell(text) }
+        (send.title, keep.title) = (yes, no)
+        for own in [send, keep] { own.setAccessibilityLabel(own.title) }
     }
 }
 

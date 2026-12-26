@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     @objc private func wearLook() {
         Look.wear(preferences.look)
         showIcon()
+        AssistCenter.shared.fitDoor(preferences.assistIsOn && preferences.assistOpens)
     }
 
     /// 시험은 Dock을 건드리지 않고 이것을 바꾼다. 없으면 앱 묶음의 아이콘이다.
@@ -72,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 
     /// 스스로 끝내는 것은 저장할지 이미 물은 뒤다.
     func applicationWillTerminate(_ notification: Notification) {
+        AssistCenter.shared.fitDoor(false)
         // 놓기만 하면 AI의 프로세스를 끝내던 스레드가 앱과 함께 사라져 프로세스가 남을 수 있다.
         for case let own as DocumentWindowController in NSDocumentController.shared.documents.flatMap(\.windowControllers) { own.assistant?.close(waits: true) }
         NSDocumentController.shared.documents.forEach { ($0 as? HancomDocument)?.recovery?.discard() }

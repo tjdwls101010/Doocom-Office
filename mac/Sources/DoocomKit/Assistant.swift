@@ -143,6 +143,77 @@ public final class AssistDesk: @unchecked Sendable {
     deinit { doocom_desk_free(raw) }
 }
 
+/// 터미널의 `doocom … --open`에 여는 문
+@MainActor
+public final class AssistDoor {
+    public enum Wants: String, Sendable { case list, read, edit, put }
+
+    public struct Knock: Sendable {
+        public let id: UInt64
+        public let wants: Wants
+        /// 문서의 이름이나 경로. 없으면 하나뿐인 창이다.
+        public let name: String?
+
+        init?(_ own: JSONValue) {
+            guard let id = own["id"]?.number, let wants = own["wants"]?.string.flatMap(Wants.init) else { return nil }
+            (self.id, self.wants, name) = (UInt64(id), wants, own["name"]?.string)
+        }
+    }
+
+    private var raw: OpaquePointer?
+    /// 해 보기를 마친 것들
+    private var tried: Set<UInt64> = []
+
+    /// `hear`는 주 스레드에서, 온 차례대로 불린다.
+    public init(folder: URL, hear: @escaping @MainActor @Sendable (Knock) -> Void) throws {
+        let ear = DoorEar()
+        raw = doocom_door_open(folder.path, listenAtDoor, Unmanaged.passRetained(ear).toOpaque())
+        guard raw != nil else { throw EngineError(reason: "터미널에서 쓰는 길을 열지 못했다") }
+        ear.hear = { [weak self] in
+            if $0.wants == .put { self?.tried.insert($0.id) }
+            hear($0)
+        }
+    }
+
+    isolated deinit { doocom_door_free(raw) }
+
+    public func list(_ id: UInt64, _ documents: [JSONValue]) { if let raw { doocom_door_list(raw, id, JSONValue.array(documents).text) } }
+
+    /// `isWrong`이면 부른 말이 틀린 것이고, 아니면 지금 할 수 없는 일이다.
+    public func refuse(_ id: UInt64, isWrong: Bool = false, _ told: String) {
+        tried.remove(id)
+        if let raw { doocom_door_refuse(raw, id, isWrong, told) }
+    }
+
+    /// 지금 문서를 암호를 풀어 내준다. 읽어도 되는 문서에만 부른다.
+    public func give(_ id: UInt64, window: String, name: String, _ session: EngineSession) { if let raw { doocom_door_give(raw, id, window, name, session.raw) } }
+
+    /// 부른 쪽이 보던 문서에서 명령들을 해 본다. 되면 `put`이 온다.
+    public func edit(_ id: UInt64, window: String) { if let raw { doocom_door_edit(raw, id, window) } }
+
+    public func isTried(_ id: UInt64) -> Bool { tried.contains(id) }
+
+    /// 해 본 고침을 넣고 부른 쪽에 답한다. 거짓이면 조금 뒤에 다시 부른다.
+    public func put(_ id: UInt64, into session: EngineSession) -> Bool {
+        guard let raw else { return true }
+        let isDone = doocom_door_put(raw, id, session.raw)
+        if isDone { tried.remove(id) }
+        return isDone
+    }
+}
+
+@MainActor
+private final class DoorEar {
+    var hear: (AssistDoor.Knock) -> Void = { _ in }
+}
+
+private let listenAtDoor: DoocomTold = { text, user in
+    guard let text, let user, let knock = AssistDoor.Knock(JSONValue(parsing: String(cString: text))) else { return }
+    let ear = Unmanaged<DoorEar>.fromOpaque(user).takeUnretainedValue()
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { ear.hear(knock) } }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+}
+
 /// 부탁에 붙인 자료. 여러 부탁에 함께 쓸 수 있다.
 public final class AssistAttachment: @unchecked Sendable {
     let raw: OpaquePointer

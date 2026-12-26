@@ -542,6 +542,85 @@ extension AssistTests {
     }
 }
 
+/// 터미널의 `doocom … --open`. 명령은 진짜고, 앱이 하는 일도 진짜다.
+@MainActor
+@Suite(.serialized)
+struct TerminalDoorTests {
+    private let home: URL
+    private let door: TerminalDoor
+    private let bench: Bench
+    /// 창은 문서를 붙들지 않고, 시험이 끝난 뒤에도 미뤄 둔 화면 고치기가 문서를 묻는다.
+    private static var documents: [NSDocument] = []
+
+    init() throws {
+        home = try temporaryFolder()
+        door = try TerminalDoor(folder: home.appending(path: "Library/Application Support/\(Brand.current.bundleId)/Assistant"))
+        bench = Bench(try Report.make())
+        bench.window.preferences.assistIsOn = true
+        let document = NSDocument()
+        Self.documents.append(document)
+        document.fileURL = home.appending(path: "보고서.hwpx")
+        document.addWindowController(bench.window)
+        let window = bench.window
+        TerminalDoor.windows = { [window] }
+    }
+
+    /// `doocom`을 부르고 답을 기다린다. 기다리는 동안 앱의 실행 고리가 돈다.
+    private func call(_ arguments: [String], _ input: String = "") throws -> (code: Int32, answer: JSONValue) {
+        let (process, output, given) = (Process(), Pipe(), Pipe())
+        (process.executableURL, process.arguments, process.environment) = (AssistCenter.helper, arguments, ["HOME": home.path])
+        (process.standardOutput, process.standardInput) = (output, given)
+        try process.run()
+        given.fileHandleForWriting.write(Data(input.utf8))
+        try given.fileHandleForWriting.close()
+        let end = Date(timeIntervalSinceNow: 20)
+        while process.isRunning, Date() < end { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) }
+        try #require(!process.isRunning, "답이 오지 않는다")
+        return (process.terminationStatus, JSONValue(parsing: String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)))
+    }
+
+    private func text(_ at: String) -> String { bench.session.paragraphs(from: at, limit: 1).first?.text ?? "" }
+
+    @Test("열린 문서를 읽고 고치면 확인할 곳으로 표시되고, 손을 뗄 때까지 넣지 않는다")
+    func edits() throws {
+        let (code, own) = try call(["inspect", "--open"])
+        #expect(code == 0 && own["pages"]?.number == 1)
+        let rev = try #require(own["rev"]?.string)
+        let script = JSONValue.object(["rev": .string(rev), "ops": [["do": "text.rewrite", "with": ["at": "s1/p8", "text": "효과"]]]]).text
+        bench.window.lastTyped = ProcessInfo.processInfo.systemUptime
+        let start = Date()
+        let (done, result) = try call(["run", "--open", "보고서.hwpx", "--script", "-"], script)
+        #expect(done == 0 && result["saved"] == .null && Date().timeIntervalSince(start) > 0.8, "\(result)")
+        #expect(text("s1/p8") == "효과")
+        bench.settle()
+        let assistant = try #require(bench.window.assistant)
+        #expect(assistant.report?.spots.count == 1 && assistant.turns.last?.isLeftover == true, "판에서 확인할 수 있다")
+        #expect(bench.window.workspace.status.descendants(ToolButton.self).contains { $0.title == "확인할 곳 1" })
+        bench.window.perform("edit.undo")
+        #expect(text("s1/p8") == "기대 효과")
+    }
+
+    @Test("암호 문서는 이름만 보이고, 그 창에서 허용해야 읽는다. 초점은 그대로다")
+    func asks() throws {
+        try bench.session.setPassword(["k", "7", "x"].joined())
+        let before = bench.window.window?.firstResponder
+        let (code, told) = try call(["inspect", "--open", "보고서.hwpx"])
+        #expect(code == 3 && told["error"]?["message"]?.string?.contains("허락") == true, "\(told)")
+        bench.settle()
+        let panel = try #require(bench.window.workspace.assist)
+        #expect(!panel.isHidden && bench.window.window?.firstResponder === before)
+        try Screen.shoot(bench.window.workspace, "assist-terminal")
+        #expect(Screen.faults(in: panel).isEmpty, "\(Screen.faults(in: panel))")
+        try #require(panel.descendants(PillButton.self).first { $0.title == "허용" }).press()
+        #expect(try call(["inspect", "--open", "보고서.hwpx"]).code == 0)
+        // 다른 이름은 열린 것을 알려 준다.
+        let (wrong, names) = try call(["inspect", "--open", "없는.hwp"])
+        #expect(wrong == 2 && names["error"]?["message"]?.string?.contains("보고서.hwpx") == true)
+        door.close()
+        #expect(try call(["inspect", "--open"]).code == 1)
+    }
+}
+
 /// 이 Mac에 보관하는 지난 대화
 @MainActor
 @Suite(.serialized)
