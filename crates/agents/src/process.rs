@@ -7,9 +7,12 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::process::CommandExt,
     path::Path,
-    process::{Child, ChildStdin, Command, Stdio},
-    sync::{Arc, Mutex, PoisonError},
-    time::{Duration, Instant},
+    process::{Command, Stdio},
+    sync::{
+        Arc, Condvar, Mutex, PoisonError,
+        mpsc::{Sender, channel},
+    },
+    time::Duration,
 };
 
 /// 입력을 닫고 스스로 끝나기를 기다리는 시간과, 끝내라고 한 뒤의 시간
@@ -31,30 +34,8 @@ const INHERITED: [&str; 7] = [
 
 pub enum Said {
     Line(String),
-    /// 출력이 끝났다. 표준 오류의 끝부분을 준다.
+    /// 프로세스가 끝났다. 표준 오류의 끝부분을 준다.
     Ended(String),
-}
-
-/// 프로세스에 줄을 쓴다. 끝난 프로세스에 쓰면 아무 일도 없다. 끝났다는 말은 따로 온다.
-#[derive(Clone)]
-pub struct Writer(Arc<Mutex<Option<ChildStdin>>>);
-
-impl Writer {
-    pub fn write(&self, line: &str) {
-        let mut own = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(own) = own.as_mut() {
-            let _ = writeln!(own, "{line}").and_then(|()| own.flush());
-        }
-    }
-
-    fn close(&self) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
-    }
-}
-
-pub struct Process {
-    child: Option<Child>,
-    writer: Writer,
 }
 
 /// 띄울 명령과, 따로 줄 환경 변수
@@ -63,12 +44,67 @@ pub struct Plan {
     pub environment: Vec<(String, OsString)>,
 }
 
+/// 띄운 프로세스를 가리키는 손잡이. 어느 부름도 부른 스레드를 붙들지 않는다.
+#[derive(Clone)]
+pub struct Handle {
+    /// 쓰기는 스레드 하나가 맡는다. 도구가 읽지 않아 파이프가 차도 부른 쪽은 멈추지 않는다. `None`은 입력을 닫으라는 말이다.
+    lines: Sender<Option<String>>,
+    group: Option<Pid>,
+    /// 끝났는가
+    ended: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Handle {
+    /// 끝난 프로세스에 쓰면 아무 일도 없다. 끝났다는 말은 따로 온다.
+    pub fn write(&self, line: String) {
+        let _ = self.lines.send(Some(line));
+    }
+
+    fn signal(&self, signal: Signal) {
+        if let Some(group) = self.group {
+            let _ = kill_process_group(group, signal);
+        }
+    }
+
+    /// 지금 곧 끝낸다.
+    pub fn kill(&self) {
+        self.signal(Signal::KILL);
+    }
+
+    fn waits(&self, time: Duration) -> bool {
+        let (ended, woken) = &*self.ended;
+        let held = ended.lock().unwrap_or_else(PoisonError::into_inner);
+        let out = woken.wait_timeout_while(held, time, |own| !*own);
+        *out.unwrap_or_else(PoisonError::into_inner).0
+    }
+
+    /// 입력을 닫고, 듣지 않으면 차례로 세게 끝낸다. 끝날 때까지 기다린다.
+    pub fn finish(&self) {
+        let _ = self.lines.send(None);
+        if !self.waits(PATIENCE[0]) {
+            self.signal(Signal::TERM);
+            self.waits(PATIENCE[1]);
+        }
+        self.kill();
+    }
+}
+
+/// 놓으면 끝난다.
+pub struct Process(pub Handle);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let own = self.0.clone();
+        std::thread::spawn(move || own.finish());
+    }
+}
+
 impl Process {
     pub fn start(
         plan: Plan,
         folder: &Path,
         path: Option<&OsString>,
-        mut hear: impl FnMut(Said, &Writer) + Send + 'static,
+        mut hear: impl FnMut(Said, &Handle) + Send + 'static,
     ) -> Result<Process, Fault> {
         let mut words = plan.command.into_iter();
         let program = words.next().unwrap_or_default();
@@ -90,8 +126,29 @@ impl Process {
             std::io::ErrorKind::NotFound => Fault::Missing,
             _ => Fault::Broken(error.to_string()),
         })?;
-        let writer = Writer(Arc::new(Mutex::new(child.stdin.take())));
-        let (output, errors) = (child.stdout.take(), child.stderr.take());
+        let (input, output, errors) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        let (lines, given) = channel::<Option<String>>();
+        let handle = Handle {
+            lines,
+            group: i32::try_from(child.id()).ok().and_then(Pid::from_raw),
+            ended: Arc::default(),
+        };
+        std::thread::spawn(move || {
+            let Some(mut input) = input else { return };
+            while let Ok(Some(line)) = given.recv() {
+                if writeln!(input, "{line}").and_then(|()| input.flush()).is_err() {
+                    return;
+                }
+            }
+        });
+        let own = handle.clone();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            // 도구가 띄운 것이 출력을 쥐고 있으면 끝났다는 것을 듣지 못한다.
+            own.kill();
+            *own.ended.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
+            own.ended.1.notify_all();
+        });
         let last = Arc::new(Mutex::new(String::new()));
         let kept = last.clone();
         let errors = std::thread::spawn(move || {
@@ -105,54 +162,18 @@ impl Process {
                 own.drain(..extra);
             }
         });
-        let hearing = writer.clone();
+        let own = handle.clone();
         std::thread::spawn(move || {
             if let Some(output) = output {
                 // 글자가 깨진 줄 하나 때문에 듣기를 멈추지 않는다.
                 for line in BufReader::new(output).split(b'\n').map_while(Result::ok) {
-                    hear(Said::Line(String::from_utf8_lossy(&line).into_owned()), &hearing);
+                    hear(Said::Line(String::from_utf8_lossy(&line).into_owned()), &own);
                 }
             }
             let _ = errors.join();
             let last = last.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            hear(Said::Ended(last), &hearing);
+            hear(Said::Ended(last), &own);
         });
-        Ok(Process {
-            child: Some(child),
-            writer,
-        })
-    }
-
-    pub fn write(&self, line: &str) {
-        self.writer.write(line);
-    }
-}
-
-impl Drop for Process {
-    /// 부른 스레드를 붙들지 않게 다른 스레드에서 끝낸다.
-    fn drop(&mut self) {
-        self.writer.close();
-        let Some(mut child) = self.child.take() else { return };
-        let finish = move || {
-            let group = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
-            for (signal, wait) in [(None, PATIENCE[0]), (Some(Signal::TERM), PATIENCE[1])] {
-                if let (Some(group), Some(signal)) = (group, signal) {
-                    let _ = kill_process_group(group, signal);
-                }
-                let start = Instant::now();
-                while start.elapsed() < wait {
-                    if matches!(child.try_wait(), Ok(Some(_))) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-            }
-            // 도구가 띄운 것이 남았을 수 있으므로, 스스로 끝났어도 묶음에는 보낸다.
-            if let Some(group) = group {
-                let _ = kill_process_group(group, Signal::KILL);
-            }
-            let _ = child.wait();
-        };
-        std::thread::spawn(finish);
+        Ok(Process(handle))
     }
 }

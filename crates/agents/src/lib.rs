@@ -9,12 +9,15 @@ mod faults;
 mod find;
 mod process;
 
-use process::Process;
+use process::{Handle, Process};
 use serde_json::Value;
 use std::{
     ffi::OsString,
     path::PathBuf,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 pub use faults::Fault;
@@ -111,6 +114,8 @@ pub struct Image {
 }
 
 /// 한 연결의 말하는 법. 프로세스를 모르고 줄만 주고받는다.
+///
+/// 부탁마다 `Ended`나 `Failed`가 꼭 한 번 나온다. 부른 쪽은 그것이 올 때까지 기다린다.
 trait Talk: Send {
     /// 띄우자마자 보낼 줄들
     fn opening(&mut self) -> Vec<String> {
@@ -118,8 +123,8 @@ trait Talk: Send {
     }
     fn say(&mut self, text: &str, images: &[Image]) -> Vec<String>;
     fn read(&mut self, line: &Value) -> Vec<Reply>;
-    /// 하던 답을 멈추라는 말
-    fn interrupt(&mut self) -> Vec<String>;
+    /// 하던 답을 멈춘다. 아직 보내지 않은 부탁이면 여기서 끝난다.
+    fn interrupt(&mut self) -> Vec<Reply>;
 }
 
 enum Reply {
@@ -127,10 +132,43 @@ enum Reply {
     Send(String),
 }
 
-/// 띄워 둔 AI 하나. 놓으면 끝난다.
+/// 띄워 둔 AI 하나. 놓으면 끝난다. 어느 부름도 부른 스레드를 붙들지 않는다.
 pub struct Agent {
     talk: Arc<Mutex<Box<dyn Talk>>>,
     process: Process,
+    teller: Arc<Teller>,
+}
+
+/// 사건을 알리는 입. 끝까지 가지 못했다고 말한 뒤에는 닫힌다.
+struct Teller {
+    tell: Box<dyn Fn(Event) + Send + Sync>,
+    has_failed: AtomicBool,
+}
+
+impl Teller {
+    fn answer(&self, replies: Vec<Reply>, handle: &Handle) {
+        for reply in replies {
+            if self.has_failed.load(Ordering::Acquire) {
+                return;
+            }
+            match reply {
+                Reply::Send(line) => handle.write(line),
+                Reply::Tell(event) => {
+                    if let Event::Failed(fault) = &event {
+                        if self.has_failed.swap(true, Ordering::AcqRel) {
+                            return;
+                        }
+                        // 문서 밖의 도구를 쓰고 있으면 한 순간도 더 두지 않는다. 알리는 것보다 끝내는 것이 먼저다.
+                        match fault {
+                            Fault::Outside(_) => handle.kill(),
+                            _ => drop(Process(handle.clone())),
+                        }
+                    }
+                    (self.tell)(event);
+                }
+            }
+        }
+    }
 }
 
 impl Agent {
@@ -144,12 +182,12 @@ impl Agent {
             Kind::Antigravity => antigravity::start(launch)?,
         };
         let talk = Arc::new(Mutex::new(talk));
-        let reader = talk.clone();
-        let mut has_failed = false;
-        let process = Process::start(command, &work, launch.path.as_ref(), move |line, writer| {
-            if has_failed {
-                return;
-            }
+        let teller = Arc::new(Teller {
+            tell: Box::new(tell),
+            has_failed: AtomicBool::new(false),
+        });
+        let (reader, speaker) = (talk.clone(), teller.clone());
+        let process = Process::start(command, &work, launch.path.as_ref(), move |line, handle| {
             let replies = match line {
                 process::Said::Line(text) => match serde_json::from_str::<Value>(&text) {
                     Ok(own) => reader.lock().unwrap_or_else(PoisonError::into_inner).read(&own),
@@ -158,19 +196,11 @@ impl Agent {
                 },
                 process::Said::Ended(last) => vec![Reply::Tell(Event::Failed(faults::ended(&last)))],
             };
-            for reply in replies {
-                match reply {
-                    Reply::Send(line) => writer.write(&line),
-                    Reply::Tell(event) => {
-                        has_failed |= matches!(event, Event::Failed(_));
-                        tell(event);
-                    }
-                }
-            }
+            speaker.answer(replies, handle);
         })?;
-        let agent = Agent { talk, process };
+        let agent = Agent { talk, process, teller };
         let opening = agent.talk().opening();
-        agent.write(&opening);
+        agent.write(opening);
         Ok(agent)
     }
 
@@ -178,20 +208,25 @@ impl Agent {
         self.talk.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn write(&self, lines: &[String]) {
-        lines.iter().for_each(|line| self.process.write(line));
+    fn write(&self, lines: Vec<String>) {
+        lines.into_iter().for_each(|line| self.process.0.write(line));
     }
 
     /// 부탁 하나. 앞의 부탁에 답하는 중이면 부르지 않는다.
     pub fn say(&self, text: &str, images: &[Image]) {
         let lines = self.talk().say(text, images);
-        self.write(&lines);
+        self.write(lines);
     }
 
     /// 하던 답을 멈추라고 한다. 멈추면 `Ended`가 온다. 듣지 않는 도구도 있으므로 부른 쪽이 기다리다 놓는다.
     pub fn interrupt(&self) {
-        let lines = self.talk().interrupt();
-        self.write(&lines);
+        let replies = self.talk().interrupt();
+        self.teller.answer(replies, &self.process.0);
+    }
+
+    /// 끝날 때까지 기다린다. 앱이 꺼질 때 쓴다. 놓기만 하면 정리하던 스레드가 앱과 함께 사라져 도구가 남을 수 있다.
+    pub fn finish(self) {
+        self.process.0.finish();
     }
 }
 

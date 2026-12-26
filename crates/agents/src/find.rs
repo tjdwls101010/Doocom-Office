@@ -7,11 +7,14 @@ use std::{
     os::unix::{ffi::OsStringExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::mpsc::channel,
     time::{Duration, Instant},
 };
 
 /// 셸의 설정이 느리거나 무엇을 묻고 있으면 기다리지 않는다.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// 끝난 명령의 남은 말을 기다리는 시간
+const REST: Duration = Duration::from_millis(200);
 const MARK: &str = "__DOOCOM_PATH__";
 
 /// 도구가 스스로 말하는 로그인 상태. 디스크만 보고 답하므로 만료된 로그인도 됐다고 한다. 진짜 답은 부탁해 봐야 안다.
@@ -96,23 +99,32 @@ fn answer(mut command: Command) -> Option<(bool, Vec<u8>)> {
         .process_group(0);
     let mut child = own.spawn().ok()?;
     let mut output = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut own = vec![];
-        let _ = std::io::Read::read_to_end(&mut output, &mut own);
-        own
+    let (put, heard) = channel();
+    std::thread::spawn(move || {
+        let mut chunk = [0; 4096];
+        while let Ok(count @ 1..) = std::io::Read::read(&mut output, &mut chunk) {
+            let _ = put.send(chunk[..count].to_vec());
+        }
     });
     let start = Instant::now();
-    loop {
-        if let Ok(Some(status)) = child.try_wait() {
-            return Some((status.success(), reader.join().ok()?));
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            _ if start.elapsed() > PATIENCE => break None,
+            _ => std::thread::sleep(Duration::from_millis(20)),
         }
-        if start.elapsed() > PATIENCE {
-            if let Some(group) = i32::try_from(child.id()).ok().and_then(rustix::process::Pid::from_raw) {
-                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-            }
-            let _ = child.wait();
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    };
+    if let Some(group) = i32::try_from(child.id()).ok().and_then(rustix::process::Pid::from_raw) {
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
     }
+    let Some(status) = status else {
+        let _ = child.wait();
+        return None;
+    };
+    // 셸의 설정이 뒤에서 띄운 것이 출력을 쥐고 있으면 끝이 오지 않는다. 셸이 끝났으면 할 말은 다 했다.
+    let mut said = vec![];
+    while let Ok(own) = heard.recv_timeout(REST) {
+        said.extend(own);
+    }
+    Some((status.success(), said))
 }

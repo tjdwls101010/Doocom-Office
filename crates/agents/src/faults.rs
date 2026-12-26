@@ -54,7 +54,24 @@ pub fn said(text: &str) -> Fault {
         .map(str::to_lowercase)
         .filter(|line| !is_foreign(line))
         .collect();
-    let has = |words: &[&str]| lines.iter().any(|line| words.iter().any(|word| line.contains(word)));
+    let has = |words: &[&str]| lines.iter().any(|line| words.iter().any(|word| has_word(line, word)));
+    // 요청의 번호나 시각에도 401은 나온다. 상태를 말하는 자리의 것만 본다.
+    let status = |code: &str| {
+        let places = [
+            "error: ",
+            "error ",
+            "status ",
+            "status: ",
+            "status code ",
+            "status code: ",
+            "http ",
+            "http/1.1 ",
+            "(",
+        ];
+        lines
+            .iter()
+            .any(|line| places.iter().any(|place| has_word(line, &format!("{place}{code}"))))
+    };
     let own = text.trim().to_owned();
     if has(&[
         "not logged in",
@@ -66,9 +83,9 @@ pub fn said(text: &str) -> Fault {
         "oauth token has expired",
         "unauthorized",
         "unauthenticated",
-        "401",
         "sign in",
-    ]) {
+    ]) || status("401")
+    {
         Fault::SignedOut(own)
     } else if has(&[
         "usage limit",
@@ -79,8 +96,8 @@ pub fn said(text: &str) -> Fault {
         "quota",
         "resource_exhausted",
         "resource exhausted",
-        "429",
-    ]) {
+    ]) || status("429")
+    {
         Fault::Limit { until: None, said: own }
     } else if has(&[
         "model not found",
@@ -104,4 +121,14 @@ pub fn said(text: &str) -> Fault {
     } else {
         Fault::Broken(own)
     }
+}
+
+/// 낱말로 들었는가. `design info`에 `sign in`이 든 것은 아니다.
+fn has_word(line: &str, word: &str) -> bool {
+    let is_edge = |own: Option<char>| own.is_none_or(|own| !own.is_ascii_alphanumeric());
+    let starts = |own: char| own.is_ascii_alphanumeric();
+    line.match_indices(word).any(|(at, _)| {
+        let before = is_edge(line[..at].chars().next_back()) || !word.starts_with(starts);
+        before && is_edge(line[at + word.len()..].chars().next())
+    })
 }
