@@ -19,6 +19,8 @@ struct DocumentState: Equatable {
     var styles: [StyleInfo] = []
     /// 디스크에 있는 문서인가. 이름을 바꾸거나 옮기거나 저장한 데로 돌아갈 수 있다.
     var hasFile = false
+    /// 디스크의 파일을 마지막으로 쓴 때
+    var saved: Date?
     var paper: Paper?
     var column: TextColumn?
     /// 속성 패널이 보일 때만 읽는, 고른 칸과 구역의 지금 값. 하나로 답할 수 없는 명령은 없다. `set` 안의 이름은 `set.`을 붙여 부른다.

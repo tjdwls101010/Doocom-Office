@@ -61,6 +61,68 @@ struct FileMenuTests {
         #expect(try text(place).contains("옮긴 뒤"))
     }
 
+    @Test("제목을 그 자리에서 고치면 파일의 이름이 바뀐다. 확장자는 칸에 없고, Esc는 그만두고, 있는 이름이면 바꾸지 않는다")
+    func editingTitle() throws {
+        let (document, own, url) = try open()
+        defer { document.close() }
+        let shown = try #require(own.window as? DocumentWindow)
+        // 제목의 글은 창이 화면에 놓인 뒤에 생긴다. 보이지 않는 곳에 둔다.
+        shown.setFrameOrigin(NSPoint(x: -4000, y: 0))
+        shown.orderBack(nil)
+        defer { shown.orderOut(nil) }
+        wait { TitleEditor.title(of: shown) != nil }
+        let title = try #require(TitleEditor.title(of: shown), "제목의 글을 찾지 못한다")
+        func edit(_ name: String, _ key: Selector) throws -> TitleEditor? {
+            document.rename(nil)
+            let editor = try #require(shown.titleEditor)
+            #expect(title.alphaValue == 0 && editor.field.currentEditor() != nil)
+            editor.field.stringValue = name
+            let text = try #require(editor.field.currentEditor() as? NSTextView)
+            #expect(editor.control(editor.field, textView: text, doCommandBy: key))
+            return shown.titleEditor
+        }
+        let (enter, escape) = (#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:)))
+        document.rename(nil)
+        #expect(shown.titleEditor?.field.stringValue == "보고서", "확장자는 칸 밖이다")
+        #expect(try edit("다른 이름", escape) == nil && document.fileURL == url && title.alphaValue == 1)
+        let folder = url.deletingLastPathComponent()
+        try Data("남의 것".utf8).write(to: folder.appending(path: "이미 있음.hwpx"))
+        #expect(try edit("이미 있음", enter) != nil, "고칠 수 있게 남는다")
+        #expect(own.workspace.status.message?.text.contains("이미 있습니다") == true && document.fileURL == url)
+        #expect(try edit("  2027년 계획 ", enter) == nil)
+        wait { document.fileURL != url }
+        #expect(document.fileURL?.lastPathComponent == "2027년 계획.hwpx" && !FileManager.default.fileExists(atPath: url.path))
+        #expect(try Data(contentsOf: folder.appending(path: "이미 있음.hwpx")) == Data("남의 것".utf8))
+        #expect(shown.firstResponder === own.pageView && title.alphaValue == 1)
+        // 바깥을 눌러도 바뀐다.
+        document.rename(nil)
+        shown.titleEditor?.field.stringValue = "3분기"
+        shown.makeFirstResponder(own.pageView)
+        wait { document.fileURL?.lastPathComponent == "3분기.hwpx" }
+        #expect(document.fileURL?.lastPathComponent == "3분기.hwpx" && shown.titleEditor == nil)
+    }
+
+    @Test("상태줄은 마지막으로 저장한 때를 말하고, 시간이 가면 따라간다")
+    func lastSaved() throws {
+        let now = Date(timeIntervalSince1970: 1_798_260_000)
+        for (ago, words) in [(5.0, "방금 저장"), (59, "방금 저장"), (60, "1분 전 저장"), (12 * 60 + 30, "12분 전 저장"), (3 * 3600, "3시간 전 저장")] { #expect(SavedWords.tell(now.addingTimeInterval(-ago), isEdited: false, now: now) == words) }
+        #expect(SavedWords.tell(now, isEdited: true, now: now) == "방금 저장 · 고친 내용 있음" && SavedWords.tell(nil, isEdited: true) == nil)
+        #expect(SavedWords.tell(now.addingTimeInterval(-3 * 86400), isEdited: false, now: now)?.hasSuffix("일 저장") == true)
+        let (document, own, _) = try open()
+        defer { document.close() }
+        document.fileModificationDate = Date(timeIntervalSinceNow: -600)
+        own.refreshNow()
+        let status = own.workspace.status
+        #expect(status.text(.saved) == "10분 전 저장")
+        document.fileModificationDate = Date(timeIntervalSinceNow: -30)
+        own.refreshNow()
+        #expect(status.text(.saved) == "방금 저장")
+        type("글", own)
+        own.refreshNow()
+        #expect(status.text(.saved) == "방금 저장 · 고친 내용 있음")
+        #expect(Bench(try EngineSession(newDocument: "hwpx")).window.workspace.status.text(.saved).isEmpty, "저장한 적 없으면 말하지 않는다")
+    }
+
     @Test("공유는 고친 것을 저장한 파일을 넘기고, 저장하지 못하면 넘기지 않는다")
     func sharing() throws {
         let present = DocumentWindowController.present

@@ -128,6 +128,12 @@ final class HancomDocument: NSDocument {
         }
     }
 
+    /// 메뉴의 '이름 변경'도 제목을 누른 것과 같다. 제목이 보이지 않으면 macOS의 것을 쓴다.
+    override func rename(_ sender: Any?) {
+        let shown = windowControllers.compactMap { $0.window as? DocumentWindow }
+        if (shown.first(where: \.isKeyWindow) ?? shown.first)?.editTitle() != true { super.rename(sender) }
+    }
+
     /// 다른 이름으로 저장한 자리
     private var savedElsewhere: URL?
 
