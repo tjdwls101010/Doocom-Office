@@ -14,6 +14,12 @@ def out(own):
     if held is not None: held.append(own)
     else: print(json.dumps(own, ensure_ascii=False), flush=True)
 
+# 옵션을 빼도 같은 말로 끝나는 판
+if os.path.exists(at("stubborn")):
+    note("refused", "")
+    print("Unsupported parameter: 'reasoning.summary' is not supported with this model", file=sys.stderr)
+    sys.exit(1)
+
 # 추론을 보이는 옵션을 모르는 옛 판
 if os.path.exists(at("old")) and "--thinking-display" in sys.argv:
     note("refused", "")

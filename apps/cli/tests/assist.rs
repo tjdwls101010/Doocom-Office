@@ -334,6 +334,20 @@ fn 추론은_온_대로_전하고_다음_부탁에_넣지_않는다() {
 }
 
 /// 도움말에 없는 옵션이라 모르는 판이 있을 수 있다. 사람은 아무 일도 없었던 것처럼 답을 받는다.
+/// 그러지 않으면 화면은 "시작하는 중"에 머물고 AI를 끝없이 다시 띄운다.
+#[test]
+fn 추론을_빼고도_같은_말로_끝나면_한_번만_다시_해_보고_실패라고_말한다() {
+    let stage = Stage::new("say 네");
+    fs::write(stage.at("stubborn"), "").unwrap();
+    stage.room.ask(stage.asking("인사해"), &document()).unwrap();
+    let own = stage.until(|own| matches!(own, Event::Failed { .. }));
+    assert!(
+        matches!(own.last(), Some(Event::Failed { reason: Reason::Broken, said, .. }) if said.contains("reasoning.summary"))
+    );
+    assert_eq!(stage.read("refused").lines().count(), 2);
+    assert!(!stage.room.is_working());
+}
+
 #[test]
 fn 추론을_보이는_옵션을_모르는_판이면_그것_없이_다시_띄운다() {
     let stage = Stage::new("say 첫 답\n---\nsay 둘째 답");
