@@ -9,22 +9,33 @@ enum PanelRule {
     /// 사람이 방금 연 판은 본문이 이만큼만 남아도 둔다. 숨기면 단추와 ⌘F를 눌러도 아무 일이 없다. 가장 좁은 창(640)에서도 하나는 열린다.
     static let leastRoom: CGFloat = 370
 
+    /// 열어 둔 속성과 두컴 AI를 나란히 놓아도 본문이 넉넉한가. 이것 때문에 사이드바를 접지는 않는다.
+    static func holdsBoth(_ options: ViewOptions, width: CGFloat) -> Bool {
+        options.assist && options.inspector && width - (options.sidebar ? SidebarView.width + 1 : 0) - InspectorView.width - 1 - AssistPanel.width - 1 >= pageRoom
+    }
+
     /// 간결 구성에서는 속성 패널이 서식의 전부라 사이드바를 먼저 접는다. 리본에서는 거꾸로다.
     static func visible(_ options: ViewOptions, width: CGFloat) -> Panels {
         var (sidebar, inspector) = (options.sidebar, options.inspector)
-        // 두컴 AI는 사람이 부른 것이라 접지 않는다. 사이드바를 먼저 접고, 그래도 본문이 좁으면 본문 위에 겹친다.
-        if options.assist {
-            let room = { (sidebar: Bool) in width - (sidebar ? SidebarView.width + 1 : 0) - AssistPanel.width - 1 }
-            // 방금 ⌘F나 단추로 연 사이드바는 접지 않는다. 접으면 눌러도 아무 일이 없다.
-            if room(sidebar) < pageRoom, options.favored != .sidebar { sidebar = false }
-            return Panels(sidebar: sidebar, inspector: false, assist: true, floats: room(sidebar) < pageRoom)
-        }
+        if holdsBoth(options, width: width) { return Panels(sidebar: sidebar, inspector: true, assist: true) }
+        // 둘 가운데 하나만 들어가면 마지막에 연 쪽이 남고, 다른 쪽은 자리가 나면 돌아온다.
+        if options.assist, !inspector || options.latest == .assist { return besideAssist(options, width: width) }
         let keepsInspector = options.favored.map { $0 == .inspector } ?? (options.layout == .compact)
         func room() -> CGFloat { width - (sidebar ? SidebarView.width + 1 : 0) - (inspector ? InspectorView.width + 1 : 0) }
         if room() < pageRoom, sidebar, inspector { if keepsInspector { sidebar = false } else { inspector = false } }
         if room() < (options.favored == .sidebar ? leastRoom : pageRoom) { sidebar = false }
         if room() < (options.favored == .inspector ? leastRoom : pageRoom) { inspector = false }
+        // 속성도 들어가지 않으면 열어 둔 두컴 AI가 돌아온다.
+        if options.assist, !inspector { return besideAssist(options, width: width) }
         return Panels(sidebar: sidebar, inspector: inspector)
+    }
+
+    /// 두컴 AI는 사람이 부른 것이라 접지 않는다. 사이드바를 먼저 접고, 그래도 본문이 좁으면 본문 위에 겹친다.
+    private static func besideAssist(_ options: ViewOptions, width: CGFloat) -> Panels {
+        let room = { (sidebar: Bool) in width - (sidebar ? SidebarView.width + 1 : 0) - AssistPanel.width - 1 }
+        // 방금 ⌘F나 단추로 연 사이드바는 접지 않는다. 접으면 눌러도 아무 일이 없다.
+        let sidebar = options.sidebar && (room(true) >= pageRoom || options.favored == .sidebar)
+        return Panels(sidebar: sidebar, inspector: false, assist: true, floats: room(sidebar) < pageRoom)
     }
 }
 

@@ -677,6 +677,110 @@ struct AssistTests {
         #expect(PanelRule.visible(view, width: 1000) == Panels(sidebar: true, inspector: false, assist: true, floats: true))
     }
 
+    @Test("속성과 두컴 AI의 단추는 저마다 제 판만 켜고 끄고, 물러난 판은 자리가 나면 돌아온다")
+    func besideInspector() throws {
+        let stage = try open("wait go\nsay 네", size: CGSize(width: 1400, height: 860))
+        let (view, bench) = (stage.window.workspace, stage.bench)
+        let shown = { () -> Panels in view.layoutSubtreeIfNeeded(); return view.panels }
+        stage.window.perform("view.inspector")
+        #expect(shown() == Panels(inspector: true, assist: true))
+        // 본문 | 속성 | 두컴 AI
+        #expect(view.inspector.frame.maxX + 1 == stage.panel.frame.minX && stage.panel.frame.maxX == 1400 && view.scroll.frame.maxX + 1 == view.inspector.frame.minX && view.scroll.frame.width >= PanelRule.pageRoom)
+        #expect(Screen.faults(in: view).isEmpty, "\(Screen.faults(in: view))")
+        try Screen.shoot(view, "assist-beside-inspector")
+        stage.window.perform("view.assist")
+        #expect(shown() == Panels(inspector: true) && view.inspector.frame.maxX == 1400)
+        stage.window.perform("view.assist")
+        stage.window.perform("view.inspector")
+        #expect(shown() == Panels(assist: true))
+        // 폭이 모자라면 방금 연 쪽이 남는다. 까닭은 한 번만 말한다.
+        let said = { view.status.message?.text ?? "" }
+        bench.resize(CGSize(width: 1240, height: 860))
+        stage.send("봐 줘")
+        stage.window.perform("view.inspector")
+        #expect(shown() == Panels(inspector: true) && said().contains("두컴 AI를 잠시 접었습니다. 창을 넓히거나 사이드바를 닫으면 함께 보입니다"), "\(said())")
+        // 숨은 동안 답이 끝나면 점이 켜진다.
+        stage.touch("go")
+        stage.finish()
+        #expect(stage.assistant.hasNews)
+        stage.window.say(nil)
+        stage.window.perform("view.assist")
+        #expect(shown() == Panels(assist: true) && !said().contains("잠시 접었습니다") && !stage.assistant.hasNews)
+        stage.window.perform("view.sidebar")
+        #expect(shown() == Panels(sidebar: false, inspector: true, assist: true))
+        // 속성에 있던 초점은 두컴 AI를 꺼도 그대로다.
+        view.inspector.takeFocus()
+        stage.window.perform("view.assist")
+        _ = shown()
+        #expect(FocusOrder.holds(view.inspector, in: stage.window.window))
+        stage.window.perform("view.assist")
+        // 둘 다 연 채 ⌘F를 누르면 사이드바가 열리고, 마지막에 연 쪽이 남는다.
+        bench.resize(CGSize(width: 1200, height: 860))
+        #expect(shown() == Panels(sidebar: false, inspector: true, assist: true))
+        stage.window.perform("edit.find")
+        #expect(shown() == Panels(assist: true) && !view.scroll.isHidden && view.scroll.frame.width >= PanelRule.pageRoom)
+        #expect(FocusOrder.holds(view.sidebar, in: stage.window.window))
+        bench.resize(CGSize(width: 1400, height: 860))
+        #expect(shown() == Panels(inspector: true, assist: true))
+        // 간결 구성에서도 같다.
+        stage.window.perform("view.compact")
+        #expect(shown() == Panels(inspector: true, assist: true))
+        #expect(Screen.faults(in: view).isEmpty, "\(Screen.faults(in: view))")
+    }
+
+    @Test("⌘F에 밀려도 까닭을 말하고, 함께 보이게 되면 그 말은 사라진다")
+    func yields() throws {
+        let stage = try open("say 네", size: CGSize(width: 1200, height: 860))
+        for id in ["view.sidebar", "view.inspector"] as [CommandID] { stage.window.perform(id) }
+        let said = { stage.window.workspace.status.message?.text }
+        #expect(stage.window.state.panels == Panels(sidebar: false, inspector: true, assist: true) && said() == nil)
+        stage.window.perform("edit.find")
+        #expect(stage.window.state.panels == Panels(inspector: true) && said() == "두컴 AI를 잠시 접었습니다. 창을 넓히거나 사이드바를 닫으면 함께 보입니다", "\(said() ?? "")")
+        stage.window.perform("view.sidebar")
+        #expect(stage.window.state.panels.right.count == 2 && said() == nil)
+        // 속성을 닫았으면 마지막에 연 것은 두컴 AI다. 간결 구성으로 바꿔도 보던 것이 남는다.
+        stage.bench.resize(CGSize(width: 1100, height: 860))
+        #expect(stage.window.state.panels == Panels(sidebar: false, inspector: true))
+        stage.window.perform("view.inspector")
+        #expect(stage.window.state.panels == Panels(sidebar: false, assist: true))
+        stage.window.perform("view.compact")
+        #expect(stage.window.state.panels.right == [.assist])
+    }
+
+    @Test("나란한 두 판도 있던 곳에서 새 곳으로 이어져 움직이고, 속성은 두컴 AI의 밑으로 드나든다")
+    func slidesBeside() throws {
+        let stage = try open("say 네", size: CGSize(width: 1400, height: 860))
+        let view = stage.window.workspace
+        func press(_ id: CommandID) { stage.window.perform(id); view.layoutSubtreeIfNeeded() }
+        func slide(_ own: NSView) -> [CGFloat]? { (own.layer?.animation(forKey: "slide") as? CABasicAnimation).flatMap { [$0.fromValue as? CGFloat, $0.toValue as? CGFloat].compactMap { $0 } } }
+        func wait() { let end = Date(timeIntervalSinceNow: 3); while view.isSliding, Date() < end { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) } }
+        let own = WorkspaceView.canMove
+        defer { WorkspaceView.canMove = own }
+        WorkspaceView.canMove = { _ in true }
+        let (inspector, assist) = (InspectorView.width + 1, AssistPanel.width + 1)
+        func cut(_ view: NSView) -> [CGFloat]? { (view.layer?.mask?.animation(forKey: "bounds.size.width") as? CABasicAnimation).flatMap { [$0.fromValue as? CGFloat, $0.toValue as? CGFloat].compactMap { $0 } } }
+        press("view.inspector")
+        #expect(slide(view.inspector) == [inspector, 0] && slide(stage.panel) == [0, 0] && cut(view.inspector) == [0, inspector - 1])
+        wait()
+        #expect(!view.isSliding && view.inspector.layer?.mask == nil)
+        // 두컴 AI가 나가면 속성은 그만큼 따라 옮겨 간다.
+        press("view.assist")
+        #expect(slide(view.inspector) == [-assist, 0] && slide(stage.panel) == [0, assist] && !stage.panel.isHidden)
+        wait()
+        #expect(stage.panel.isHidden && view.inspector.frame.maxX == 1400 && slide(view.inspector) == nil && slide(stage.panel) == nil)
+        press("view.assist")
+        #expect(slide(view.inspector) == [assist, 0] && slide(stage.panel) == [assist, 0])
+        wait()
+        press("view.inspector")
+        #expect(slide(view.inspector) == [0, inspector] && cut(view.inspector) == [inspector - 1, 0] && !view.inspector.isHidden)
+        wait()
+        #expect(view.inspector.isHidden && view.panels == Panels(assist: true))
+        // 자리를 맞바꿀 때는 움직이지 않는다.
+        stage.bench.resize(CGSize(width: 1240, height: 860))
+        press("view.inspector")
+        #expect(!view.isSliding && view.panels == Panels(inspector: true) && stage.panel.isHidden)
+    }
+
     @Test("어두운 화면, 좁은 창, 가장 낮은 창에서도 잘리거나 겹치지 않는다")
     func fits() throws {
         for (name, appearance, size) in [("light", NSAppearance.Name.aqua, CGSize(width: 1240, height: 900)), ("dark", .darkAqua, CGSize(width: 1240, height: 900)), ("narrow", .aqua, CGSize(width: 700, height: 600)), ("least", .aqua, CGSize(width: 640, height: 420))] {
