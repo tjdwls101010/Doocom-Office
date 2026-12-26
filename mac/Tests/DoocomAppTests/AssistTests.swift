@@ -953,6 +953,35 @@ extension AssistTests {
         #expect(stage.assistant.turns.last?.answer == "" && said(stage) == nil && !lines(stage).contains("고쳤습니다"))
     }
 
+    /// (대본, 넣은 뒤에도 남는 말)
+    @Test("AI가 읽은 뒤에 고친 곳은 답 아래에 쪽 번호로 알리고, 누르면 그곳으로 간다", arguments: ["say 네", "\(edit)\nsay 줄였습니다"])
+    func outdated(_ script: String) throws {
+        let stage = try open("\(script)\ntouch said\nwait go\n---\nsay 네")
+        stage.send("봐 줘")
+        stage.wait("답이 오지 않는다") { stage.has("said") }
+        for at in ["s1/p5@0", "s1/p1@0"] {
+            try stage.bench.session.select(from: at, to: at)
+            try stage.bench.session.type("또 ", at: 0)
+        }
+        stage.touch("go")
+        stage.finish()
+        let own = try #require(stage.assistant.turns.last)
+        #expect(own.state == .done && own.outdated?.said == "AI가 읽은 뒤에 고치신 곳이 2곳 있습니다" && own.outdated?.settled == "AI가 읽은 뒤에 고치신 곳이 2곳 있습니다 · 1쪽", "\(own)")
+        #expect(lines(stage).last(where: { $0.hasPrefix("AI가") }) == own.outdated?.settled, "\(lines(stage))")
+        #expect(Assistant.spoken(own)?.hasSuffix("AI가 읽은 뒤에 고치신 곳이 2곳 있습니다") == true)
+        let line = try #require(shown(stage, Prose.self).last)
+        var gone: [String] = []
+        line.onPlace = { gone.append($0) }
+        let link = try #require(line.textStorage?.attribute(.link, at: line.string.utf16.count - 1, effectiveRange: nil))
+        _ = line.textView(line, clickedOnLink: link, at: 0)
+        #expect(gone == ["s1/p1"])
+        try Screen.shoot(stage.window.workspace, "assist-outdated-\(script == "say 네" ? "ask" : "edit")")
+        // 그사이 고치지 않았으면 그 줄이 없다.
+        stage.send("또")
+        stage.finish()
+        #expect(stage.assistant.turns.last?.outdated == nil)
+    }
+
     @Test("한글을 조합하다 손을 떼면 확정하고 넣는다")
     func composes() throws {
         let stage = try open(#"call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p8", "text": "효과"}}]}"# + "\ntouch edited\nwait typed\nsay 네")

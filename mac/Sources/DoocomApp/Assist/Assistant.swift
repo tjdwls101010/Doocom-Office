@@ -84,6 +84,8 @@ struct AssistTurn: Equatable, Identifiable {
     var facts: String?
     /// 답과 문서가 다를 수 있을 때의 사실. AI의 말보다 위에 보인다.
     static let unchanged = "문서는 바뀌지 않았습니다"
+    /// AI가 읽기만 한 곳을 그사이 사람이 고쳤으면 그 사실 한 줄. 답이 옛 글을 보고 한 말일 수 있다.
+    var outdated: ReviewWords.Outdated?
     /// 이 답이 고친 곳의 수
     var changed = 0
     var state = State.working
@@ -173,7 +175,7 @@ final class Assistant {
     /// 보관했던 대화를 이어 간다. 자리가 생기면 AI에게 알려 준다.
     private var recalled: [(ask: String, answer: String)]?
     /// 넣으면 말할 사실. 넣기 전에 보이면 거짓말이다.
-    private var fitted: (facts: String, changed: Int)?
+    private var fitted: (facts: String, changed: Int, outdated: ReviewWords.Outdated?)?
     private var waitingSince: Date?
     private enum Putting { case waiting, fitting, fitted }
     /// 답을 마친 뒤 결과를 넣기까지
@@ -407,7 +409,7 @@ final class Assistant {
         let own = keeping.map { at in
             let turn = turns[at]
             let trouble: String? = switch turn.state { case .failed(let own): own.told; case .stopped: AssistTrouble.stopped.told; default: nil }
-            return AssistRecord.Turn(ask: turn.ask, chips: turn.chips, answer: turn.settled ?? turn.answer, facts: turn.facts, changed: turn.changed, trouble: trouble)
+            return AssistRecord.Turn(ask: turn.ask, chips: turn.chips, answer: turn.settled ?? turn.answer, facts: turn.facts, outdated: turn.outdated?.settled, changed: turn.changed, trouble: trouble)
         }
         guard !own.isEmpty, own != record?.turns || record?.file != file else { return }
         let now = AssistRecord(id: record?.file == file ? record?.id ?? UUID() : UUID(), file: file, changed: .now, turns: own)
@@ -425,7 +427,7 @@ final class Assistant {
         startOver()
         turns = own.turns.map { turn in
             nextID += 1
-            return AssistTurn(id: nextID, ask: turn.ask, chips: turn.chips, answer: turn.answer, facts: turn.facts, changed: turn.changed, state: turn.trouble.map { .failed(AssistTrouble($0, nil)) } ?? .done, isKept: true, era: era)
+            return AssistTurn(id: nextID, ask: turn.ask, chips: turn.chips, answer: turn.answer, facts: turn.facts, outdated: turn.outdated.map { .init(said: "", told: $0, settled: $0) }, changed: turn.changed, state: turn.trouble.map { .failed(AssistTrouble($0, nil)) } ?? .done, isKept: true, era: era)
         }
         record = own
         recalled = own.turns.map { ($0.ask, $0.recalled) }
@@ -481,10 +483,11 @@ final class Assistant {
             if hasChanges { wait(.waiting) } else {
                 // 고치려다 못 했거나, 고칠 수 있는데 부르지도 않았으면 AI가 고쳤다고 할 수 있다. 문서는 그대로라고 먼저 말한다.
                 turns[at].facts = hasEdited || !turns[at].isAsking ? AssistTurn.unchanged : nil
+                countOutdated(in: number)
                 finish(.done)
             }
-        case .fitted(let number, let report, let before, let after) where isCurrent(number) && putting == .fitting:
-            fitted = (ReviewWords.facts(report, pages: (before, after)), report?.spots.count ?? 0)
+        case .fitted(let number, let report, let outdated, let before, let after) where isCurrent(number) && putting == .fitting:
+            fitted = (ReviewWords.facts(report, pages: (before, after)), report?.spots.count ?? 0, outdated.flatMap(ReviewWords.outdated))
             putting = .fitted
             put()
         case .clashed(let number, let place) where isCurrent(number):
@@ -522,6 +525,19 @@ final class Assistant {
         keep()
         Announcer.say(Self.spoken(turns.last), from: NSApplication.shared.keyWindow?.contentView ?? NSView())
         tell()
+    }
+
+    /// 고치지 않은 답은 끝나자마자 센다. 조합 중인 글자는 아직 문서의 것이 아니라서, 확정될 때까지 기다린다.
+    private func countOutdated(in number: Int) {
+        guard let host, let at = turns.firstIndex(where: { $0.number == number }) else { return }
+        guard host.session.composingLength == 0 else {
+            let own = Timer(timeInterval: 0.3, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.countOutdated(in: number) } }
+            return RunLoop.main.add(own, forMode: .common)
+        }
+        guard let own = room?.outdated(in: number, host.session).flatMap(ReviewWords.outdated) else { return }
+        turns[at].outdated = own
+        // 기다리는 동안 답은 이미 끝났다. 보관한 것에도 적는다.
+        if turns[at].state != .working { keep(); tell() }
     }
 
     // MARK: 넣기
@@ -564,7 +580,7 @@ final class Assistant {
                 (turns[turns.count - 1].answer, turns[turns.count - 1].aside) = ("", "")
                 finish(.failed(AssistTrouble("결과를 문서에 넣지 못했습니다. 문서는 바뀌지 않았습니다.", .again)))
             case .taken:
-                if let fitted { (turns[turns.count - 1].facts, turns[turns.count - 1].changed) = (fitted.facts, fitted.changed) }
+                if let fitted { (turns[turns.count - 1].facts, turns[turns.count - 1].changed, turns[turns.count - 1].outdated) = fitted }
                 host.assistantChangedDocument()
                 finish(.done)
             }
@@ -584,7 +600,7 @@ final class Assistant {
         case .working: nil
         case .stopped: "여기서 멈췄습니다. 문서는 바뀌지 않았습니다"
         case .failed(let own): own.told
-        case .done: turn.changed > 0 ? "두컴 AI가 \(turn.changed)곳을 고쳤습니다. \(turn.facts ?? "")" : [turn.facts, turn.answer.isEmpty && turn.facts != nil ? nil : "두컴 AI가 답했습니다"].compactMap { $0 }.joined(separator: ". ")
+        case .done: [turn.changed > 0 ? "두컴 AI가 \(turn.changed)곳을 고쳤습니다. \(turn.facts ?? "")" : turn.facts, turn.changed > 0 || turn.answer.isEmpty && turn.facts != nil ? nil : "두컴 AI가 답했습니다", turn.outdated?.said].compactMap { $0 }.joined(separator: ". ")
         }
     }
 

@@ -17,6 +17,24 @@ enum ReviewWords {
         return (changed + [rest].compactMap { $0 }).joined(separator: " · ")
     }
 
+    /// AI가 읽은 뒤에 사람이 고친 곳을 말하는 한 줄
+    struct Outdated: Equatable {
+        /// 곳을 뺀 말. 화면을 읽어 주는 기능이 말한다.
+        let said: String
+        /// 곳을 답에서처럼 `[주소]`로 적은 말과, 그때의 쪽 번호로 굳힌 말
+        let told, settled: String
+    }
+
+    /// 쪽마다 처음 한 곳만, 다섯 쪽까지 적는다.
+    static func outdated(_ own: DoocomKit.Outdated) -> Outdated? {
+        guard own.count > 0 else { return nil }
+        var pages: [(page: Int, at: String)] = []
+        for spot in own.spots { if let page = spot.page, !pages.contains(where: { $0.page == page }) { pages.append((page, spot.at)) } }
+        let said = "AI가 읽은 뒤에 고치신 곳이 \(own.count)곳 있습니다"
+        let whole = { (name: ((page: Int, at: String)) -> String) in ([said] + pages.prefix(5).map(name)).joined(separator: " · ") + (pages.count > 5 ? " 등" : "") }
+        return Outdated(said: said, told: whole { "[\($0.at)]" }, settled: whole { "\($0.page)쪽" })
+    }
+
     /// 접힌 줄의 왼쪽(이름)과 오른쪽(값)
     static func line(_ spot: ReviewSpot) -> (name: String, value: String) {
         let place = spot.label?.replacing("\n", with: " ").trimmingCharacters(in: .whitespaces) ?? spot.page.map { "\($0)쪽" } ?? ""
