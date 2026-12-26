@@ -1,6 +1,6 @@
 const Kind::ALL
 const SERVER
-enum Event { Ready, Thinking, Tool, Message, Text, Ended, Failed, Unknown }
+enum Event { Ready, Thinking, Alive, Tool, Message, Text, Ended, Failed, Unknown }
 enum Fault { Missing, SignedOut, Limit, Model, Lost, Outside, Broken }
 enum Kind { Claude, Codex, Antigravity }
 enum Status { SignedIn, SignedOut, Unknown }

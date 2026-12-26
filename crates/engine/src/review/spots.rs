@@ -12,7 +12,7 @@ use crate::{
 };
 use doocom_model::{
     document::Document,
-    paragraph::{Control, Paragraph, has_inline},
+    paragraph::{Control, ControlKind, Paragraph, Setting, has_inline},
     position::{ParagraphPath, Position},
     style::{CharShapeId, ParaShapeId, StyleId, Styles},
 };
@@ -97,7 +97,7 @@ pub struct Look {
     pub style: Option<String>,
     /// 글자마다 다르게 바뀌어 `char`에 다 적지 못했다.
     pub mixed: bool,
-    /// 표나 그림의 바뀐 속성들의 이름
+    /// 글자와 문단의 모양이 아닌 것 가운데 바뀐 것들의 이름: 표나 그림의 속성, 쪽과 단 나누기
     pub object: Vec<&'static str>,
     /// 바뀐 문단이 본문에 몇, 표나 글상자 안에 몇인가
     pub body: usize,
@@ -192,7 +192,7 @@ impl Described {
         let shapes = [(was.own.para_shape, was.own.style), (own.para_shape, own.style)];
         let key: ShapePair = (Arc::as_ptr(&was.styles) as usize, shapes, pairs.clone());
         // 표나 그림이 놓였으면 그 속성까지 보아야 한다.
-        let is_plain = own.controls().next().is_none();
+        let is_plain = own.controls().next().is_none() && was.own.breaks == own.breaks;
         if let Some(known) = self.looks.get(&key).filter(|_| is_plain) {
             return known.clone();
         }
@@ -224,6 +224,22 @@ impl Described {
             .zip(own.controls())
             .flat_map(|((_, a), (_, b))| a.changed_settings(b));
         let mut object: Vec<_> = objects.collect();
+        // 문단의 모양이 아니라 어디서 시작하는가다. 눈에 띄는 변화인데 글자와 문단의 모양에는 없다.
+        let (old, new) = (&was.own.breaks, &own.breaks);
+        let columns = |own: &Paragraph| -> Vec<Option<Setting>> {
+            let all = own.controls().filter(|(_, own)| own.kind == ControlKind::Columns);
+            all.map(|(_, own)| own.setting.clone()).collect()
+        };
+        let starts = [
+            ("쪽 나누기", old.page != new.page),
+            ("단 나누기", old.column != new.column),
+            ("구역 나누기", old.section != new.section),
+            (
+                "단의 설정",
+                old.columns != new.columns || columns(&was.own) != columns(own),
+            ),
+        ];
+        object.extend(starts.into_iter().filter(|(_, differs)| *differs).map(|(name, _)| name));
         object.sort_unstable();
         object.dedup();
         let look = Arc::new(Look {

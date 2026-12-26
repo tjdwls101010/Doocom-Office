@@ -115,16 +115,16 @@ pub fn list() -> Value {
     ])
 }
 
-const EDIT: &str = "열린 문서를 고친다. 한 번에 준 명령들은 모두 되거나 하나도 되지 않는다. 주소는 모두 부르기 전 문서의 것이다: 앞 명령이 문단을 늘려도 다시 세지 않는다. 결과는 바뀐 글과 새 주소, 숫자와 쪽수의 변화, 넘친 칸이다. 저장은 사람이 한다.
-자주 쓰는 명령:
-text.rewrite {\"at\": \"s1/p12\", \"text\": \"문단의 새 글 전체\"}: 있는 문단의 글을 고칠 때. 달라진 낱말만 바꿔 나머지의 모양이 남는다. read가 준 ⟦1⟧…⟦/1⟧과 ⟦n1⟧은 그대로 둔다. 글의 \\n은 새 문단이다
-text.insert {\"at\": \"s1/p12\", \"text\": \"…\"}: 문단 끝(@0을 붙이면 처음)에 글을 더한다. 빈칸을 채울 때도 쓴다
-text.replace {\"find\": {\"text\": \"옛말\"}, \"replace\": \"새말\"}: 문서 전체에서. from과 to로 좁힌다
-para.delete {\"from\": \"s1/p3\", \"to\": \"s1/p5\"}, para.move {\"from\", \"to\", \"before\" 또는 \"after\"}: 문단째 없애고 옮긴다
-char.format {\"from\": \"s1/p2\", \"to\": \"s1/p9\", \"set\": {\"font\": \"맑은 고딕\", \"size\": \"11pt\", \"bold\": true}}: to의 문단 끝까지. 글자까지 좁히려면 s1/p2@3
-para.format {\"from\", \"to\", \"set\": {\"alignment\": \"center\", \"line_spacing\": {\"percent\": 160}}}
-style.apply {\"from\", \"to\", \"style\": \"스타일 이름\"}
-field.fill {\"at\": \"s1/p8\", \"text\": \"…\"}: 누름틀을 채운다";
+const EDIT: &str = r#"열린 문서를 고친다. 한 번에 준 명령들은 모두 되거나 하나도 되지 않는다. 주소는 모두 부르기 전 문서의 것이다: 앞 명령이 문단을 늘려도 다시 세지 않는다. 결과는 바뀐 글과 새 주소, 숫자와 쪽수의 변화, 넘친 칸이다. 저장은 사람이 한다.
+자주 쓰는 명령의 인자:
+text.rewrite {"at": "s1/p12", "text": "문단의 새 글 전체"} 있는 문단의 글을 고칠 때. 달라진 낱말만 바꿔 나머지의 모양이 남는다. read가 준 ⟦1⟧…⟦/1⟧과 ⟦n1⟧은 그대로 둔다. 글의 \n은 새 문단이다
+text.insert {"at": "s1/p12", "text": "더할 글"} 문단 끝(s1/p12@0이면 처음)에 더한다. 빈칸을 채울 때도 쓴다
+text.replace {"find": {"text": "옛말"}, "replace": "새말"} 문서 전체에서. from과 to로 좁힌다
+para.delete {"from": "s1/p3", "to": "s1/p5"} 문단째 없앤다
+char.format {"from": "s1/p2", "to": "s1/p9", "set": {"font": "맑은 고딕", "size": "11pt", "bold": true}} to의 문단 끝까지. 글자까지 좁히려면 s1/p2@3
+para.format {"from": "s1/p2", "to": "s1/p2", "set": {"alignment": "center", "line_spacing": {"percent": 160}}}
+style.apply {"from": "s1/p2", "to": "s1/p2", "style": "스타일 이름"}
+field.fill {"field": {"name": "성명"}, "text": "채울 글"} 누름틀을 채운다. 이름은 read의 view: fields에 있다"#;
 
 /// 보기의 이름, 엔진의 부분, 설명
 const VIEWS: [(&str, Option<Part>, &str); 9] = [
@@ -165,8 +165,6 @@ pub(crate) struct Work {
     pub attachments: Vec<Attachment>,
     /// 문서의 글을 감싸는 표식. 대화마다 다른 말이라 글이 흉내 낼 수 없다.
     pub mark: String,
-    /// 고치기 전에 이미 넘쳐 있던 곳들
-    pub spilled: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -283,7 +281,7 @@ impl Work {
     fn attachment(&self, own: &Read) -> Result<Answer, Answer> {
         let known = names(&self.attachments);
         let name = own.name.as_deref().unwrap_or("");
-        let found = self.attachments.iter().find(|own| own.name == name);
+        let found = self.attachments.iter().find(|own| own.is_called(name));
         let found = found.ok_or_else(|| Answer::error(format!("`{name}`라는 자료는 없다. 붙인 자료: {known}")))?;
         let text = found.read(own.find.as_deref(), own.next.as_deref())?;
         Ok(self.wrapped("자료", &text).into())
@@ -298,28 +296,33 @@ impl Work {
             self.fill_file(own)?;
         }
         let before = self.errand.session().pages().iter().len();
-        if self.spilled.is_none() {
-            self.spilled = Some(self.spills());
-        }
         let outcome = self
             .errand
             .run(ops)
             .map_err(|error| Answer::error(told_error(&error)))?;
         let report = self.errand.changes();
         let after = self.errand.session().pages().iter().len();
-        let spills = self.spills();
-        let new: Vec<&String> = spills
-            .iter()
-            .filter(|own| !self.spilled.iter().flatten().any(|old| old == *own))
-            .collect();
+        let spills = self.errand.spilled();
         let mut out = vec![];
         match &report {
+            // 스타일을 새로 만든 것처럼 화면에 보이지 않는 일도 있다.
+            None if self.errand.has_changes() => out.push(format!(
+                "실행했다. 눈에 보이는 글과 모양은 그대로다. {}.",
+                told_pages(before, after)
+            )),
             None => out.push("바뀐 곳이 없다. 문서가 부르기 전과 같다.".to_owned()),
             Some(own) => out.extend(headline(own, before, after)),
         }
         out.extend(outcome.said.iter().map(|own| format!("알림: {own}")));
-        out.extend(first(new.iter().map(|own| format!("넘침: {own}")), LISTED));
-        self.spilled = Some(spills);
+        let spills = spills.iter().map(|own| {
+            let beyond = if own.beyond == "paper" {
+                "종이"
+            } else {
+                "칸이나 글상자"
+            };
+            format!("넘침: {}이 {beyond}의 {} 밖으로 나갔다", own.at, side(own.side))
+        });
+        out.extend(first(spills, LISTED));
         if report.is_some() && !outcome.changed.is_empty() {
             out.push(self.now(&outcome.changed)?);
         }
@@ -340,20 +343,6 @@ impl Work {
         ))
     }
 
-    /// 종이나 칸을 넘친 곳들을 말로
-    fn spills(&mut self) -> Vec<String> {
-        let own = self.errand.session().overflows().into_iter();
-        let told = own.map(|own| {
-            let beyond = if own.beyond == "paper" {
-                "종이"
-            } else {
-                "칸이나 글상자"
-            };
-            format!("{}이 {beyond}의 {} 밖으로 나갔다", own.at, side(own.side))
-        });
-        told.collect()
-    }
-
     /// 파일을 여는 인자는 붙인 자료의 이름만 받는다. 디스크의 아무 파일이나 열 수 있으면 문서에 숨은 지시가 그것을 문서에 넣게 할 수 있다.
     fn fill_file(&self, own: &mut Operation) -> Result<(), Answer> {
         let info = commands().iter().find(|known| known.id == own.command);
@@ -363,7 +352,9 @@ impl Work {
         for name in info.map(CommandInfo::files).unwrap_or_default() {
             let Some(given) = with.remove(&name) else { continue };
             let picture = self.attachments.iter().find_map(|own| match &*own.content {
-                Content::Picture { base64, .. } if given == json!(own.name) => Some(base64),
+                Content::Picture { base64, .. } if given.as_str().is_some_and(|name| own.is_called(name)) => {
+                    Some(base64)
+                }
                 _ => None,
             });
             let picture = picture.ok_or_else(|| {
@@ -427,13 +418,17 @@ fn told_error(error: &ErrandError) -> String {
     format!("{error}.{hint} 이번에 준 명령은 하나도 실행되지 않았다.")
 }
 
+fn told_pages(before: usize, after: usize) -> String {
+    match before == after {
+        true => format!("{after}쪽 그대로"),
+        false => format!("{before}쪽 → {after}쪽"),
+    }
+}
+
 /// 무엇이 바뀌었는지의 첫머리: 곳의 수, 쪽수, 모양과 숫자
 fn headline(own: &ReviewReport, before: usize, after: usize) -> Vec<String> {
     let count: usize = own.spots.iter().map(|own| own.count.max(1)).sum();
-    let pages = match before == after {
-        true => format!("{after}쪽 그대로"),
-        false => format!("{before}쪽 → {after}쪽"),
-    };
+    let pages = told_pages(before, after);
     let looks = if own.looks_kept {
         ". 있던 글의 모양은 그대로다"
     } else {
@@ -468,7 +463,7 @@ fn headline(own: &ReviewReport, before: usize, after: usize) -> Vec<String> {
             let object = if look.object.is_empty() {
                 String::new()
             } else {
-                format!(" 개체의 {}", look.object.join(", "))
+                format!(" {}", look.object.join(", "))
             };
             let mixed = if look.mixed {
                 ". 글자마다 다르게 바뀐 것도 있다"
@@ -535,9 +530,12 @@ pub(crate) fn view_of(session: &mut doocom_engine::Session, part: Part, view: &V
     Ok(format!("({head})\n{}", lines.join("\n")))
 }
 
-/// 엔진은 CLI의 말로 거절하기도 한다. 이 도구의 인자 이름으로 바꾼다.
+/// 엔진은 CLI의 말로 설명하거나 거절하기도 한다. 이 도구의 이름으로 바꾼다.
 fn plain(own: &str) -> String {
     [
+        ("doocom inspect FILE --part ", "read의 view: "),
+        ("doocom inspect --part ", "read의 view: "),
+        ("inspect --part ", "read의 view: "),
         ("--part ", "view "),
         ("--query", "find"),
         ("--cursor", "next"),
@@ -567,12 +565,13 @@ fn find(own: Find) -> Result<Answer, Answer> {
             return Ok(info.expanded(group, &how).map_err(Answer::error)?.to_string().into());
         }
         let failures = info.failures.join(" ");
-        out.push(format!(
+        let told = format!(
             "{name}: {}\n인자: {}\n예: {}\n실패: {failures}",
             info.description,
             info.params(&how),
             info.example,
-        ));
+        );
+        out.push(plain(&told));
     }
     Ok(out.join("\n\n").into())
 }

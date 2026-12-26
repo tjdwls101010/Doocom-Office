@@ -98,7 +98,7 @@ fn hear(events: &Receiver<Event>, mut each: impl FnMut(&Event)) -> (String, Even
             Event::Message => out += "¶",
             Event::Tool(own) => out += &format!("({own})"),
             Event::Ended | Event::Failed(_) => return (out, event),
-            Event::Ready { .. } | Event::Thinking => {}
+            Event::Ready { .. } | Event::Thinking | Event::Alive => {}
             Event::Unknown(own) => out += &format!("<{own}>"),
         }
     }
@@ -155,6 +155,17 @@ fn 세_도구의_실제_기록이_같은_사건이_된다() {
                 "{}",
                 file.display()
             );
+        }
+    }
+}
+
+/// 뜻이 있는 다음 사건. 그때까지 오지 않으면 없다.
+fn next(events: &Receiver<Event>, within: Duration) -> Option<Event> {
+    let start = Instant::now();
+    loop {
+        match events.recv_timeout(within.saturating_sub(start.elapsed())).ok()? {
+            Event::Alive => {}
+            own => return Some(own),
         }
     }
 }
@@ -458,7 +469,7 @@ fn 읽지_않는_도구에_긴_글을_보내도_멈추지_않는다() {
 fn 언제_멈추어도_끝이_한_번_온다() {
     let ended = |events: &Receiver<Event>| {
         let (_, end) = hear(events, |_| {});
-        (end, events.recv_timeout(Duration::from_millis(300)).is_err())
+        (end, next(events, Duration::from_millis(300)).is_none())
     };
     // 대화가 열리기 전
     for kind in [Kind::Codex, Kind::Antigravity] {
@@ -480,7 +491,7 @@ fn 언제_멈추어도_끝이_한_번_온다() {
     let (agent, events) = stage.start(Kind::Antigravity);
     agent.say("버릴 부탁", &[]);
     agent.interrupt();
-    assert_eq!(events.recv_timeout(Duration::from_secs(5)), Ok(Event::Ended));
+    assert_eq!(next(&events, Duration::from_secs(5)), Some(Event::Ended));
     agent.say("둘째 부탁", &[]);
     // 모르는 까닭으로 끝나도 끝은 온다.
     let told = "<stopReason Some(\"새로운 것\")>".to_owned();
@@ -509,12 +520,12 @@ fn 언제_멈추어도_끝이_한_번_온다() {
     let (agent, events) = stage.start(Kind::Codex);
     agent.say("부탁", &[]);
     // 모델의 목록을 받지 못해도 준비는 됐다.
-    let ready = events.recv_timeout(Duration::from_secs(5));
+    let ready = next(&events, Duration::from_secs(5));
     let expected = Event::Ready {
         model: None,
         models: vec![],
     };
-    assert_eq!(ready, Ok(expected));
+    assert_eq!(ready, Some(expected));
     agent.interrupt();
     assert_eq!(ended(&events), (Event::Ended, true));
     assert!(

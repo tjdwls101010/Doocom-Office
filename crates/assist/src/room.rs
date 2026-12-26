@@ -17,7 +17,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use thiserror::Error;
 
@@ -172,7 +172,6 @@ pub struct Room(Arc<RoomInside>);
 
 pub(crate) struct RoomInside {
     desk: Arc<Desk>,
-    key: String,
     mark: String,
     /// 이 대화의 프로세스만 쓰는 폴더
     home: PathBuf,
@@ -212,9 +211,13 @@ struct Turn {
     ask: String,
     said: String,
     work: Arc<Mutex<Work>>,
+    /// 보낸 순간의 문서
+    start: Document,
     heard: Instant,
     /// AI에게 갔는가. 가기 전이면 멈추라고 할 것이 없다.
     is_sent: bool,
+    /// 보낸 때(유닉스 마이크로초). AI가 이보다 먼저 부른 도구는 앞의 부탁의 것이다.
+    sent: u64,
     phase: Phase,
 }
 
@@ -238,16 +241,15 @@ struct Prepared {
 
 impl Room {
     pub fn new(desk: &Arc<Desk>, tell: impl Fn(Event) + Send + Sync + 'static) -> std::io::Result<Room> {
-        let (key, id) = (random()?, random()?);
+        let id = random()?;
         let inside = Arc::new(RoomInside {
             home: desk.own.join(id.get(..8).unwrap_or("")),
             mark: id.get(8..14).unwrap_or("").to_owned(),
             desk: desk.clone(),
-            key: key.clone(),
             tell: Box::new(tell),
             state: Mutex::default(),
         });
-        desk.admit(key, &inside);
+        desk.watch(&inside);
         Ok(Room(inside))
     }
 
@@ -289,12 +291,13 @@ impl Room {
             sees: ask.sight != Sight::Nothing,
             attachments: ask.attachments,
             mark: own.mark.clone(),
-            spilled: None,
         }));
         state.turn = Some(Turn {
             number,
             mode: ask.mode,
             is_sent: false,
+            sent: 0,
+            start: session.document().clone(),
             ask: ask.text.clone(),
             said: String::new(),
             work: work.clone(),
@@ -310,11 +313,8 @@ impl Room {
                 errand, attachments, ..
             } = &mut *held;
             let moment = Moment {
-                mode: if refusal == Some(distribution) {
-                    Mode::Ask
-                } else {
-                    ask.mode
-                },
+                mode: ask.mode,
+                is_fixed: refusal == Some(distribution),
                 name: &ask.name,
                 selected: &selected,
                 sight: &ask.sight,
@@ -346,7 +346,11 @@ impl Room {
         let mut state = own.state();
         let Some(turn) = state.turn.take() else { return };
         state.next = None;
-        state.since = vec!["앞의 부탁은 사람이 멈췄다. 그 일은 더 하지 않고, 문서에는 아무것도 들어가지 않았다"];
+        state.used = Some(Instant::now());
+        state.seen = Some(turn.start);
+        state.since = vec![
+            "앞의 부탁은 사람이 멈췄다. 그 일은 더 하지 않는다. 문서에는 아무것도 들어가지 않았으니 그때 고친 뒤의 주소도 버린다",
+        ];
         state.history.push((turn.ask, "(사람이 멈췄다)".into()));
         let agent = match turn.phase {
             Phase::Working if turn.is_sent => state.agent.as_ref().map(|own| own.agent.clone()),
@@ -398,6 +402,7 @@ impl Room {
                         Clash::Touched { at } => Some(at.to_string()),
                         _ => None,
                     };
+                    state.seen = state.turn.as_ref().map(|own| own.start.clone());
                     state.finish("(그사이 사람이 같은 곳을 고쳐 문서에 넣지 못했다)");
                     state.since = vec!["앞의 부탁의 결과는 그사이 사람이 같은 곳을 고쳐서 문서에 들어가지 않았다"];
                     let told = clash.to_string();
@@ -449,7 +454,7 @@ impl Room {
     pub fn forget(&self) {
         self.stop();
         let mut state = self.0.state();
-        let agent = state.agent.take();
+        let agent = state.dismiss();
         let number = state.number;
         *state = State {
             number,
@@ -464,12 +469,9 @@ impl Room {
     pub fn close(self) {
         let mut state = self.0.state();
         state.turn = None;
-        state.launched += 1;
-        let agent = state.agent.take();
+        let agent = state.dismiss();
         drop(state);
-        if let Some(own) = agent.and_then(|own| Arc::into_inner(own.agent)) {
-            own.finish();
-        }
+        agent.inspect(|own| own.agent.finish());
     }
 
     /// 보관해 둔 대화를 이어 간다.
@@ -492,6 +494,12 @@ impl Drop for RoomInside {
 }
 
 impl State {
+    /// 프로세스를 내보낸다. 끝나기까지 몇 초 동안 하는 말과 부르는 도구는 새 부탁의 것이 아니다.
+    fn dismiss(&mut self) -> Option<Running> {
+        self.launched += 1;
+        self.agent.take()
+    }
+
     /// 마친 부탁의 답은 `told`를 보고 한 말이고, 그때 사람의 문서는 `seen`이었다.
     fn remember(&mut self, told: Document, seen: Document) {
         self.told.push_back((self.number, told));
@@ -534,15 +542,14 @@ impl RoomInside {
         let known = state.agent.as_ref().filter(|running| running.choice == own.choice);
         if let Some(agent) = known.map(|running| running.agent.clone()) {
             if let Some(turn) = &mut state.turn {
-                turn.is_sent = true;
+                (turn.is_sent, turn.sent) = (true, now());
             }
             drop(state);
             agent.say(&own.following, &own.images);
             return;
         }
         // 다른 AI나 모델을 골랐다. 새로 띄우고 앞의 대화를 글로 준다.
-        let old = state.agent.take();
-        state.launched += 1;
+        let old = state.dismiss();
         let launched = state.launched;
         drop(state);
         drop(old);
@@ -557,7 +564,7 @@ impl RoomInside {
                 let Some(turn) = state.turn.as_mut().filter(|turn| is_same && turn.number == number) else {
                     return;
                 };
-                turn.is_sent = true;
+                (turn.is_sent, turn.sent) = (true, now());
                 state.agent = Some(Running {
                     choice: own.choice,
                     agent: agent.clone(),
@@ -575,6 +582,8 @@ impl RoomInside {
             Kind::Codex => self.desk.setup.folder.clone(),
             _ => self.home.clone(),
         };
+        let key = self.desk.admit(self, launched);
+        let key = key.map_err(|error| Fault::Broken(error.to_string()))?;
         let launch = Launch {
             program: choice.program.clone(),
             path: choice.path.clone(),
@@ -585,7 +594,7 @@ impl RoomInside {
             server: vec![helper.clone(), "mcp".into()],
             environment: vec![
                 ("DOOCOM_SOCKET".into(), self.desk.socket.to_string_lossy().into_owned()),
-                ("DOOCOM_KEY".into(), self.key.clone()),
+                ("DOOCOM_KEY".into(), key),
             ],
             gate: vec![helper, "mcp".into(), "--gate".into()],
         };
@@ -647,21 +656,20 @@ impl RoomInside {
                 turn.phase = Phase::Done;
                 let work = turn.work.clone();
                 drop(state);
-                let has_changes = work.lock().unwrap_or_else(PoisonError::into_inner).errand.has_changes();
-                if !has_changes {
-                    let mut state = self.state();
-                    if state.turn.as_ref().is_none_or(|own| own.number != number) {
-                        return;
-                    }
-                    let seen = work
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .errand
-                        .start()
-                        .clone();
-                    state.finish("");
-                    state.remember(seen.clone(), seen);
+                let held = work.lock().unwrap_or_else(PoisonError::into_inner);
+                let has_changes = held.errand.has_changes();
+                let start = held.errand.start().clone();
+                drop(held);
+                let mut state = self.state();
+                // 그사이 멈췄으면 이미 끝났다고 말했다.
+                if state.turn.as_ref().is_none_or(|own| own.number != number) {
+                    return;
                 }
+                if !has_changes {
+                    state.finish("");
+                    state.remember(start.clone(), start);
+                }
+                drop(state);
                 return (self.tell)(Event::Finished { number, has_changes });
             }
             Said::Failed(fault) => {
@@ -669,7 +677,7 @@ impl RoomInside {
                 return self.fail(number, fault);
             }
             // 무엇을 하는지는 도구를 부를 때 더 자세히 안다.
-            Said::Thinking | Said::Tool(_) | Said::Unknown(_) | Said::Ready { .. } => return,
+            Said::Alive | Said::Thinking | Said::Tool(_) | Said::Unknown(_) | Said::Ready { .. } => return,
         };
         drop(state);
         (self.tell)(event);
@@ -694,10 +702,10 @@ impl RoomInside {
 
     fn give_up(&self, number: u64, reason: Reason, until: Option<u64>, said: String) {
         let mut state = self.state();
-        let agent = state.agent.take();
         if state.turn.as_ref().is_none_or(|own| own.number != number) {
             return;
         }
+        let agent = state.dismiss();
         state.finish("(끝까지 답하지 못했다)");
         state.since = vec!["앞의 부탁은 끝까지 가지 못했고 문서에는 아무것도 들어가지 않았다"];
         drop(state);
@@ -711,15 +719,15 @@ impl RoomInside {
     }
 
     /// AI가 도구를 불렀다. 지금 일하는 부탁의 것만 듣는다.
-    pub(crate) fn call(&self, tool: &str, with: Value) -> Answer {
+    pub(crate) fn call(&self, launched: u64, called: u64, tool: &str, with: Value) -> Answer {
         let over = || Answer::error("이 부탁은 끝났거나 사람이 멈췄다. 더 하지 않는다");
         let find = || {
             let mut state = self.state();
-            let is_stopping = state.stopping.is_some();
-            let turn = state
-                .turn
-                .as_mut()
-                .filter(|own| !is_stopping && matches!(own.phase, Phase::Working))?;
+            // 내보낸 프로세스가 끝나기 전에 부른 것은 지금 부탁의 것이 아니다.
+            let is_stopping = state.stopping.is_some() || state.launched != launched;
+            let turn = state.turn.as_mut().filter(|own| {
+                !is_stopping && own.is_sent && own.sent <= called && matches!(own.phase, Phase::Working)
+            })?;
             turn.heard = Instant::now();
             Some((turn.number, turn.work.clone()))
         };
@@ -744,8 +752,7 @@ impl RoomInside {
         if state.stopping.is_some_and(|own| own.elapsed() > PATIENCE) {
             // 멈추라는 말을 듣지 않는다. 끝내고, 기다리던 부탁은 새로 띄워 보낸다.
             state.stopping = None;
-            let (agent, next) = (state.agent.take(), state.next.take());
-            state.launched += 1;
+            let (agent, next) = (state.dismiss(), state.next.take());
             drop(state);
             drop(agent);
             next.into_iter().for_each(|own| self.send(own));
@@ -755,18 +762,24 @@ impl RoomInside {
         match &state.turn {
             Some(turn) if matches!(turn.phase, Phase::Working) && turn.heard.elapsed() > setup.silence => {
                 let number = turn.number;
-                state.launched += 1;
                 drop(state);
                 self.give_up(number, Reason::Silent, None, String::new());
             }
             None if state.used.is_some_and(|own| own.elapsed() > setup.rest) => {
-                let agent = state.agent.take();
+                state.used = None;
+                let agent = state.dismiss();
                 drop(state);
                 drop(agent);
             }
             _ => {}
         }
     }
+}
+
+/// 유닉스 마이크로초. 도구를 부른 때를 다른 프로세스(`doocom mcp`)가 적으므로 두 프로세스가 함께 아는 시계를 쓴다.
+pub(crate) fn now() -> u64 {
+    let own = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    u64::try_from(own.as_micros()).unwrap_or(u64::MAX)
 }
 
 /// 도구를 부른 것을 사람에게 보일 말로. 문서의 주소는 사람이 모르므로 적지 않는다.

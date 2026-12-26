@@ -6,7 +6,8 @@
 
 use crate::{
     address::{Address, ObjectAddress},
-    follow::{Hands, Scope, Trail, Walked, follow_object},
+    follow::{Hands, Scope, Trail, Walk, Walked, follow_object},
+    inspect::Overflow,
     names::addresses_in,
     picked::Picked,
     queries::{page_of, page_starts},
@@ -49,6 +50,8 @@ struct Batch {
     steps: Vec<Step>,
     /// 바뀐 문단들. 뒤의 문서에서의 자리다.
     changed: Vec<ParagraphPath>,
+    /// 실행하기 전에 이미 종이나 칸을 넘쳐 있던 곳들
+    spilled: Vec<Overflow>,
 }
 
 #[derive(Debug, Error)]
@@ -235,6 +238,32 @@ impl Errand {
         out
     }
 
+    /// 마지막 묶음 때문에 새로 넘친 곳들. 전부터 넘쳐 있던 곳은 앞에 문단이 끼어 주소가 달라졌어도 빠진다.
+    pub fn spilled(&mut self) -> Vec<Overflow> {
+        let mut now = self.work.overflows();
+        let Some(last) = self.batches.last() else { return now };
+        let walk = Walk::of(&last.steps);
+        let moved = |own: &Overflow| -> Option<(String, &'static str)> {
+            let at = if let Ok(own) = own.at.parse::<Address>() {
+                let path = walk.path(&own.resolve(&last.before).ok()?)?;
+                Address::of(&last.after, &path).to_string()
+            } else {
+                let own = ObjectAddress::try_from(own.at.clone())
+                    .ok()?
+                    .resolve(&last.before)
+                    .ok()?;
+                let Moved::To(at) = map_object_through(&last.steps, &own) else {
+                    return None;
+                };
+                ObjectAddress::of(&last.after, &at)?.to_string()
+            };
+            Some((at, own.side))
+        };
+        let old: HashSet<_> = last.spilled.iter().filter_map(moved).collect();
+        now.retain(|own| !old.contains(&(own.at.clone(), own.side)));
+        now
+    }
+
     pub fn has_changes(&self) -> bool {
         !self.work.is_at(&self.start)
     }
@@ -242,6 +271,7 @@ impl Errand {
     /// 명령들을 한 묶음으로 실행한다. 주소는 지금 사본의 것이다. 실패하면 사본은 그대로다.
     pub fn run(&mut self, ops: Vec<Operation>) -> Result<Outcome, ErrandError> {
         let before = self.work.document().clone();
+        let spilled = self.work.overflows();
         let (outcome, steps) = self.work.run_stepped(ops.clone(), None)?;
         let after = self.work.document().clone();
         if let Some(broken) = self.scope.as_ref().and_then(|own| own.broken(&after)) {
@@ -262,6 +292,7 @@ impl Errand {
             ops,
             before,
             after,
+            spilled,
         });
         Ok(outcome)
     }

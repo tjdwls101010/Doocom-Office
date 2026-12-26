@@ -32,6 +32,7 @@ fn Errand::fit
 fn Errand::has_changes
 fn Errand::run
 fn Errand::session
+fn Errand::spilled
 fn Errand::start
 fn FileFormat::extension
 fn FileFormat::of_name

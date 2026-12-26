@@ -4,11 +4,13 @@ use crate::tools::{Answer, view_of};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use doocom_engine::{OpenError, Part, Session, View};
 use doocom_fonts::Fonts;
+use encoding_rs::{EUC_KR, UTF_8};
 use std::{
     path::Path,
     sync::{Arc, Mutex, PoisonError},
 };
 use thiserror::Error;
+use unicode_normalization::UnicodeNormalization;
 
 /// 한 번에 읽어 줄 글자 수
 const ROOM: usize = 16_000;
@@ -50,7 +52,7 @@ impl Attachment {
         if path.metadata()?.len() > LARGEST {
             return Err(AttachError::Large);
         }
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let name = composed(&path.file_name().unwrap_or_default().to_string_lossy());
         let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
         if ["hwp", "hwpx"].contains(&&ending[..]) {
             let content = Content::Document(Box::new(Mutex::new(Session::open(path, None, fonts.clone())?)));
@@ -70,19 +72,25 @@ impl Attachment {
                 content: Arc::new(content),
             });
         }
-        // 글인지는 이름이 아니라 내용으로 가린다. 글에는 0이 없다.
-        if bytes.contains(&0) || ending == "pdf" {
+        // 글인지는 이름이 아니라 내용으로 가린다. UTF-16이 아니면 글에는 0이 없다.
+        let is_wide = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
+        if bytes.contains(&0) && !is_wide || ending == "pdf" {
             return Err(AttachError::Unknown);
         }
-        Ok(Attachment::text(name, &String::from_utf8_lossy(&bytes)))
+        let text = readable(&bytes).ok_or(AttachError::Unknown)?;
+        Ok(Attachment::text(name, &text))
     }
 
     /// 이미 뽑은 글
     pub fn text(name: String, text: &str) -> Attachment {
         Attachment {
-            name,
+            name: composed(&name),
             content: Arc::new(Content::Text(text.chars().collect())),
         }
+    }
+
+    pub(crate) fn is_called(&self, name: &str) -> bool {
+        self.name == composed(name)
     }
 
     pub fn is_picture(&self) -> bool {
@@ -92,6 +100,10 @@ impl Attachment {
     /// 부탁의 글에 적을 한 줄
     pub(crate) fn told(&self) -> String {
         match &*self.content {
+            Content::Picture { kind: "image/webp", .. } => format!(
+                "{}: 그림. 이 부탁과 함께 보인다. WebP라 문서에는 넣을 수 없다",
+                self.name
+            ),
             Content::Picture { .. } => format!(
                 "{}: 그림. 이 부탁과 함께 보인다. 문서에 넣으려면 picture.insert의 file에 이 이름을 적는다",
                 self.name
@@ -129,7 +141,7 @@ impl Attachment {
                     let told: String = lines.join("\n").chars().take(ROOM).collect();
                     return Ok(format!("('{find}'이 든 줄 {}개)\n{told}", lines.len()));
                 }
-                let end = (start + ROOM).min(own.len());
+                let end = start.saturating_add(ROOM).min(own.len());
                 let text: String = own.get(start..end).unwrap_or(&[]).iter().collect();
                 let more = if end < own.len() {
                     format!("({}자 가운데 {end}자까지. 이어 읽으려면 next: {end})\n", own.len())
@@ -140,6 +152,21 @@ impl Attachment {
             }
         }
     }
+}
+
+/// Mac의 파일 이름은 자모로 풀려 있기도 하다. AI는 모아 적으므로 여기서 모아 둔다.
+fn composed(name: &str) -> String {
+    name.nfc().collect()
+}
+
+/// UTF-8과 UTF-16이나, Windows와 엑셀이 만드는 CP949. 어느 것도 아니면 깨진 글을 붙이지 않는다.
+fn readable(bytes: &[u8]) -> Option<String> {
+    let (text, _, is_broken) = UTF_8.decode(bytes);
+    if !is_broken {
+        return Some(text.into_owned());
+    }
+    let (text, _, is_broken) = EUC_KR.decode(bytes);
+    (!is_broken).then(|| text.into_owned())
 }
 
 fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
