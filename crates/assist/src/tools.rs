@@ -573,8 +573,12 @@ pub(crate) fn view_of(own: &mut impl Readable, part: Part, view: &View) -> Resul
     if let Some(style) = own.get("usual_style").and_then(Value::as_str) {
         head += &format!(". 스타일을 적지 않은 문단은 '{style}'");
     }
-    let lines: Vec<&str> = list.iter().filter_map(Value::as_str).collect();
-    Ok(format!("({head})\n{}", lines.join("\n")))
+    let lines = |own: &[Value]| own.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n");
+    let mut out = format!("({head})\n{}", lines(&list));
+    if let Some(alike) = own.get("alike").and_then(Value::as_array) {
+        out += &format!("\n(같은 기호로 시작하는데 모양이 갈린 문단들)\n{}", lines(alike));
+    }
+    Ok(out)
 }
 
 /// 엔진은 CLI의 말로 설명하거나 거절하기도 한다. 이 도구의 이름으로 바꾼다.

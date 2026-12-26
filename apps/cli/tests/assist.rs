@@ -1114,6 +1114,28 @@ fn 자료의_이름과_글을_다른_꼴에서도_읽는다() {
     assert!(stage.answers()[0].contains("한글,1"), "{:?}", stage.answers());
 }
 
+#[test]
+fn 모양을_읽으면_같은_기호의_갈린_묶음도_말한다() {
+    let stage = Stage::new(r#"call read {"view": "looks"}"#);
+    let mut session = document();
+    session
+        .run("text.insert", json!({ "at": "s1/p1@0", "text": "□ 배경\n□ 일정\n" }))
+        .unwrap();
+    session
+        .run(
+            "char.format",
+            json!({ "from": "s1/p2", "to": "s1/p2", "set": { "size": "18pt" } }),
+        )
+        .unwrap();
+    stage.room.ask(stage.asking("제목 모양을 맞춰"), &session).unwrap();
+    stage.finished();
+    let answers = stage.answers();
+    assert!(
+        answers[0].contains("본문 □: 1문단(s1/p1)") && answers[0].contains("18pt"),
+        "{answers:?}"
+    );
+}
+
 /// 설명문의 예를 그대로 부를 수 있어야 한다. AI는 그것을 보고 명령의 인자를 찾지 않고 바로 쓴다.
 #[test]
 fn 도구의_설명에_적은_예는_실제_인자다() {

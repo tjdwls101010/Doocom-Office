@@ -270,12 +270,11 @@ impl Edit<'_> {
         }
         let old: Vec<u16> = self.letters.iter().map(|at| self.own.units()[*at]).collect();
         let heads = heading(&old).zip(heading(&self.new.units));
+        // 앞머리 뒤의 빈칸까지 굵은 글도, 바로 다음 낱말이 또 굵은 글도 있다. 둘 가운데 하나만 달라도 앞머리다.
         let heads = heads.filter(|(own, _)| {
-            is_even(&self.letters[own.clone()])
-                && self
-                    .letters
-                    .get(own.end)
-                    .is_some_and(|next| look(*next) != look(self.letters[own.start]))
+            let after = &self.letters[own.end..];
+            let mut beside = after.first().into_iter().chain(after.iter().find(|at| is_word(at)));
+            is_even(&self.letters[own.clone()]) && beside.any(|next| look(*next) != look(self.letters[own.start]))
         });
         let is_head = |at: &usize| {
             heads
