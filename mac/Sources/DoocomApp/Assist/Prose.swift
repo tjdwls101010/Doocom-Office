@@ -41,37 +41,140 @@ final class Prose: NSTextView, NSTextViewDelegate {
 
     /// 문서가 바뀌면 쪽 번호가 달라질 수 있다.
     func render() {
-        var text = source.replacing(Self.place) { found in named(String(found.1)).map { "[\($0)](doocom:\(found.1))" } ?? "" }
-        // 제목은 굵은 줄로, 목록은 점으로 보인다. 좁은 판에서 큰 제목과 표는 읽기 어렵다.
-        text = text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-            let line = String(line)
-            if let head = line.firstMatch(of: /^#{1,6}\s+(.*)$/) { return "**\(head.1.replacing("**", with: ""))**" }
-            if let item = line.firstMatch(of: /^(\s*)[-*]\s+(.*)$/) { return "\(item.1)•\t\(item.2)" }
-            if let item = line.firstMatch(of: /^(\s*)(\d+)\.\s+(.*)$/) { return "\(item.1)\(item.2).\t\(item.3)" }
-            return line
-        }.joined(separator: "\n")
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        let own = NSMutableAttributedString((try? AttributedString(markdown: text, options: options)) ?? AttributedString(text))
-        let all = NSRange(location: 0, length: own.length)
-        own.enumerateAttributes(in: all) { attributes, range, _ in
-            let intent = (attributes[.inlinePresentationIntent] as? NSNumber).map { InlinePresentationIntent(rawValue: $0.uintValue) } ?? []
-            var new: [NSAttributedString.Key: Any] = [.font: intent.contains(.stronglyEmphasized) ? NSFont.systemFont(ofSize: Typeface.reading.pointSize, weight: .semibold) : intent.contains(.code) ? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular) : Typeface.reading, .foregroundColor: Palette.text]
-            // 바깥 링크는 문서에 숨은 지시가 만든 것일 수 있어 누를 수 없는 글로 둔다.
-            if let link = attributes[.link] as? URL, link.scheme == "doocom" { (new[.link], new[.underlineStyle], new[.underlineColor]) = (link, NSUnderlineStyle.single.rawValue, Palette.secondaryText) }
-            own.setAttributes(new, range: range)
-        }
-        let body = own.string as NSString
-        body.enumerateSubstrings(in: all, options: [.byParagraphs, .substringNotRequired]) { _, range, _, _ in
-            let style = NSMutableParagraphStyle()
-            (style.lineSpacing, style.paragraphSpacing, style.lineBreakStrategy) = (4, 5, .hangulWordPriority)
-            // 목록의 둘째 줄부터는 점의 뒤에서 시작한다.
-            if body.substring(with: range).contains("\t") { (style.tabStops, style.headIndent, style.defaultTabInterval) = ([NSTextTab(textAlignment: .left, location: 16)], 16, 16) }
-            own.addAttribute(.paragraphStyle, value: style, range: range)
+        let text = source.replacing(Self.place) { found in named(String(found.1)).map { "[\($0)](doocom:\(found.1))" } ?? "" }
+        let own = NSMutableAttributedString()
+        for block in Block.read(text) {
+            if own.length > 0 { own.append(NSAttributedString(string: "\n")) }
+            own.append(Self.draw(block))
         }
         textStorage?.setAttributedString(own)
         // 글을 갈면 커서가 끝으로 간다. 키보드로 들어오면 첫 곳부터여야 한다.
         setSelectedRange(NSRange(location: 0, length: 0))
         measure()
+    }
+
+    /// 답의 한 덩이. 좁은 판에서 읽을 것이라 제목은 크기 대신 굵기로만 가른다.
+    enum Block: Equatable {
+        case line(String), heading(String)
+        /// 목록의 하나. `level`은 들여 쓴 깊이, `mark`는 점이나 번호다.
+        case item(level: Int, mark: String, String)
+        case quote(String), code(String), rule
+        case table([[String]])
+
+        static func read(_ text: String) -> [Block] {
+            var (out, lines): ([Block], ArraySlice<Substring>) = ([], text.split(separator: "\n", omittingEmptySubsequences: false)[...])
+            while let line = lines.popFirst() {
+                let own = String(line)
+                if own.trimmingPrefix(while: \.isWhitespace).hasPrefix("```") {
+                    // 오는 중이라 아직 닫히지 않았으면 끝까지가 코드다.
+                    let end = lines.firstIndex { $0.trimmingPrefix(while: \.isWhitespace).hasPrefix("```") } ?? lines.endIndex
+                    out.append(.code(lines[..<end].joined(separator: "\n")))
+                    lines = lines[min(end + 1, lines.endIndex)...]
+                } else if let head = cells(line), let next = lines.first, cells(next)?.allSatisfy({ $0.wholeMatch(of: /:?-+:?/) != nil }) == true {
+                    lines.removeFirst()
+                    var rows = [head]
+                    while let next = lines.first, let row = cells(next) {
+                        rows.append(row)
+                        lines.removeFirst()
+                    }
+                    out.append(.table(rows))
+                } else if let head = own.firstMatch(of: /^#{1,6}\s+(.*)$/) {
+                    out.append(.heading(String(head.1).replacing("**", with: "")))
+                } else if own.wholeMatch(of: /\s*([-*_])(\s*\1){2,}\s*/) != nil {
+                    out.append(.rule)
+                } else if let item = own.firstMatch(of: /^(\s*)([-*+]|\d+[.)])\s+(.*)$/) {
+                    out.append(.item(level: min(item.1.count / 2, 3), mark: item.2.first?.isNumber == true ? String(item.2) : "•", String(item.3)))
+                } else if let quote = own.firstMatch(of: /^\s*>\s?(.*)$/) {
+                    out.append(.quote(String(quote.1)))
+                } else { out.append(.line(own)) }
+            }
+            // 덩이 사이의 빈 줄은 간격이 대신한다.
+            return out.filter { $0 != .line("") }
+        }
+
+        /// 표의 한 줄. 칸 안의 `\|`는 글자다.
+        private static func cells(_ line: Substring) -> [String]? {
+            let own = line.trimmingCharacters(in: .whitespaces)
+            guard own.count > 2, own.hasPrefix("|"), own.dropFirst().contains("|") else { return nil }
+            let hole = "\u{10FFF0}"
+            let inside = own.dropFirst().replacing("\\|", with: hole)
+            return (inside.hasSuffix("|") ? inside.dropLast() : inside[...]).split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces).replacing(hole, with: "|") }
+        }
+    }
+
+    private static func style(indent: CGFloat = 0, hang: CGFloat = 0) -> NSMutableParagraphStyle {
+        let own = NSMutableParagraphStyle()
+        (own.lineSpacing, own.paragraphSpacing, own.lineBreakStrategy) = (4, 5, .hangulWordPriority)
+        // 목록의 둘째 줄부터는 점의 뒤에서 시작한다.
+        (own.firstLineHeadIndent, own.headIndent) = (indent, indent + hang)
+        if hang > 0 { (own.tabStops, own.defaultTabInterval) = ([NSTextTab(textAlignment: .left, location: indent + hang)], hang) }
+        return own
+    }
+
+    private static func draw(_ block: Block) -> NSAttributedString {
+        switch block {
+        case .line(let text): return inline(text, style())
+        case .heading(let text): return inline(text, style(), weight: .semibold)
+        case .item(let level, let mark, let text): return inline("\(mark)\t\(text)", style(indent: CGFloat(level) * 14, hang: mark.count > 2 ? 22 : 16))
+        case .quote(let text): return inline(text, style(indent: 12), color: Palette.secondaryText)
+        case .code(let text): return NSAttributedString(string: text, attributes: [.font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular), .foregroundColor: Palette.text, .paragraphStyle: style(indent: 8)])
+        case .rule:
+            // 폭을 다 쓰는 칸 하나짜리 표의 윗변이다. 글의 테두리는 글만큼만 그어진다.
+            let (own, grid) = (style(), NSTextTable())
+            grid.numberOfColumns = 1
+            grid.setContentWidth(100, type: .percentageValueType)
+            let cell = NSTextTableBlock(table: grid, startingRow: 0, rowSpan: 1, startingColumn: 0, columnSpan: 1)
+            cell.setBorderColor(Palette.hairline)
+            cell.setWidth(1, type: .absoluteValueType, for: .border, edge: .minY)
+            cell.setWidth(6, type: .absoluteValueType, for: .margin, edge: .minY)
+            own.textBlocks = [cell]
+            return NSAttributedString(string: "\u{200B}", attributes: [.font: NSFont.systemFont(ofSize: 2), .paragraphStyle: own])
+        case .table(let rows): return table(rows)
+        }
+    }
+
+    /// 칸의 폭은 글의 길이에 맞춰 저절로 나뉜다. 좁은 판이라 글을 조금 작게 한다.
+    private static func table(_ rows: [[String]]) -> NSAttributedString {
+        let (own, grid) = (NSMutableAttributedString(), NSTextTable())
+        (grid.numberOfColumns, grid.layoutAlgorithm, grid.collapsesBorders, grid.hidesEmptyCells) = (rows.map(\.count).max() ?? 1, .automaticLayoutAlgorithm, true, false)
+        grid.setContentWidth(100, type: .percentageValueType)
+        for (row, cells) in rows.enumerated() {
+            for column in 0..<grid.numberOfColumns {
+                let cell = NSTextTableBlock(table: grid, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
+                cell.setBorderColor(Palette.hairline)
+                cell.setWidth(1, type: .absoluteValueType, for: .border)
+                cell.setWidth(5, type: .absoluteValueType, for: .padding)
+                if row == 0 { cell.backgroundColor = Palette.hover }
+                let look = NSMutableParagraphStyle()
+                let text = cells.indices.contains(column) ? cells[column] : ""
+                (look.textBlocks, look.lineBreakStrategy, look.lineSpacing) = ([cell], .hangulWordPriority, 2)
+                // 숫자는 자리를 맞춰 읽는다.
+                if row > 0, text.wholeMatch(of: /[-△▲]?[\d,.]+\s?[%원건명억만천조개일]*/) != nil { look.alignment = .right }
+                let told = NSMutableAttributedString(attributedString: inline(text, look, weight: row == 0 ? .semibold : .regular, size: 12))
+                // 칸 하나가 문단 하나라 줄바꿈으로 끝나야 한다.
+                told.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: 12), .paragraphStyle: look]))
+                own.append(told)
+            }
+        }
+        // 뒤에 이어지는 글이 스스로 줄을 바꾼다.
+        own.append(NSAttributedString(string: "\u{200B}", attributes: [.font: NSFont.systemFont(ofSize: 2), .paragraphStyle: style()]))
+        return own
+    }
+
+    /// 줄 안의 굵게, 기울임, 코드, 문서의 곳
+    private static func inline(_ text: String, _ style: NSParagraphStyle, color: NSColor = Palette.text, weight: NSFont.Weight = .regular, size: CGFloat = Typeface.reading.pointSize) -> NSAttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
+        let own = NSMutableAttributedString((try? AttributedString(markdown: text.replacing(/<br\s*\/?>/, with: "\u{2028}"), options: options)) ?? AttributedString(text))
+        own.enumerateAttributes(in: NSRange(location: 0, length: own.length)) { attributes, range, _ in
+            let intent = (attributes[.inlinePresentationIntent] as? NSNumber).map { InlinePresentationIntent(rawValue: $0.uintValue) } ?? []
+            let font = intent.contains(.code) ? NSFont.monospacedSystemFont(ofSize: size - 1, weight: weight) : NSFont.systemFont(ofSize: size, weight: intent.contains(.stronglyEmphasized) ? .semibold : weight)
+            var new: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: style]
+            // 바깥 링크는 문서에 숨은 지시가 만든 것일 수 있어 누를 수 없는 글로 둔다.
+            if let link = attributes[.link] as? URL, link.scheme == "doocom" { (new[.link], new[.underlineStyle], new[.underlineColor]) = (link, NSUnderlineStyle.single.rawValue, Palette.secondaryText) }
+            if intent.contains(.strikethrough) { new[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            own.setAttributes(new, range: range)
+        }
+        return own
     }
 
     override func layout() {
