@@ -92,7 +92,7 @@ impl Looking<'_> {
         Ok(out)
     }
 
-    pub fn outline(&self, headings: Vec<Heading>) -> Result<Value, CommandError> {
+    pub fn outline(&self, headings: Vec<Heading>, read: &mut Vec<ParagraphPath>) -> Result<Value, CommandError> {
         let empty = headings.is_empty();
         let shown = headings.into_iter().filter_map(|mut own| {
             let path = own.at.resolve(self.document).ok()?;
@@ -102,6 +102,7 @@ impl Looking<'_> {
             shown.then_some(own)
         });
         let (shown, total, next) = cut(shown.collect(), |own| own.at.to_string(), self.view, self.part)?;
+        read.extend(shown.iter().filter_map(|own| own.at.resolve(self.document).ok()));
         let mut out = json!({ "total": total, "next": next, "headings": shown });
         if empty {
             out["note"] = json!(
@@ -231,12 +232,17 @@ impl Looking<'_> {
     }
 
     /// 말은 이름, 값, 안내문, 링크의 주소, 메모의 글에서 찾는다.
-    pub fn fields(&self) -> Result<Value, CommandError> {
+    pub fn fields(&self, read: &mut Vec<ParagraphPath>) -> Result<Value, CommandError> {
         let every = crate::fields::every(self.document).into_iter().map(|own| {
             let path = own.place.start().path;
-            (path, own.entry(self.document), own.around(self.document))
+            (
+                path,
+                own.entry(self.document),
+                own.around(self.document),
+                own.holds(self.document),
+            )
         });
-        let shown = every.filter(|(path, own, _)| {
+        let shown = every.filter(|(path, own, _, _)| {
             let words = [
                 Some(&own.name),
                 Some(&own.text),
@@ -249,10 +255,11 @@ impl Looking<'_> {
                 && words.into_iter().flatten().any(|own| self.view.has_words(own))
         });
         // 한 칸에 필드가 여럿이면 주소가 같을 수 있어 순번까지 붙인다.
-        let key =
-            |(_, own, _): &(ParagraphPath, FieldEntry, Option<(String, String)>)| format!("{}#{}", own.at, own.number);
+        type Shown = (ParagraphPath, FieldEntry, Option<(String, String)>, Vec<ParagraphPath>);
+        let key = |(_, own, _, _): &Shown| format!("{}#{}", own.at, own.number);
         let (shown, total, next) = cut(shown.collect(), key, self.view, self.part)?;
-        let shown = shown.into_iter().map(|(path, own, around)| {
+        read.extend(shown.iter().flat_map(|(_, _, _, holds)| holds.iter().cloned()));
+        let shown = shown.into_iter().map(|(path, own, around, _)| {
             let mut out = json!(own);
             if let Some((before, after)) = around {
                 (out["before"], out["after"]) = (json!(before), json!(after));

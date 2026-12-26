@@ -24,6 +24,7 @@ final class TurnView: NSStackView {
     private let unchanged = Label(AssistTurn.unchanged, Typeface.label, Palette.secondaryText)
     private let facts = Label("", Typeface.body, Palette.secondaryText, wraps: true)
     private let factsLine: NSStackView
+    private let outdated = Prose.make()
     let card = ChangeCard()
     private let all: NSStackView
     private let trouble = TroubleView()
@@ -37,7 +38,7 @@ final class TurnView: NSStackView {
     /// 추론을 펼치거나 접었다.
     var onThought: () -> Void = {}
     /// 답에 적힌 주소를 쪽 번호로
-    var named: (String) -> String? = { _ in nil } { didSet { answer.named = named } }
+    var named: (String) -> String? = { _ in nil } { didSet { (answer.named, outdated.named) = (named, named) } }
 
     init() {
         let seal = NSImageView(image: Icon.symbol("checkmark.seal").image(points: 12) ?? NSImage())
@@ -67,7 +68,7 @@ final class TurnView: NSStackView {
             below, asked.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 14), asked.trailingAnchor.constraint(lessThanOrEqualTo: bubble.trailingAnchor, constant: -14), asked.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -10),
             bubble.topAnchor.constraint(equalTo: holder.topAnchor), bubble.bottomAnchor.constraint(equalTo: holder.bottomAnchor), bubble.trailingAnchor.constraint(equalTo: holder.trailingAnchor), bubble.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor, constant: 36), fits,
         ])
-        for own in [holder, steps, workingRow, recall, thought, unchanged, answer, factsLine, card, all, trouble] as [NSView] {
+        for own in [holder, steps, workingRow, recall, thought, unchanged, answer, factsLine, outdated, card, all, trouble] as [NSView] {
             addArrangedSubview(own)
             own.widthAnchor.constraint(equalTo: widthAnchor).isActive = own !== all && own !== recall
         }
@@ -76,7 +77,9 @@ final class TurnView: NSStackView {
         setCustomSpacing(6, after: unchanged)
         setCustomSpacing(14, after: holder)
         setCustomSpacing(12, after: factsLine)
-        answer.onPlace = { [weak self] in self?.onPlace($0) }
+        setCustomSpacing(12, after: outdated)
+        outdated.isQuiet = true
+        for own in [answer, outdated] { own.onPlace = { [weak self] in self?.onPlace($0) } }
         trouble.onRemedy = { [weak self] in self?.onRemedy($0) }
     }
 
@@ -117,6 +120,8 @@ final class TurnView: NSStackView {
         unchanged.isHidden = !isUnchanged
         if turn.facts != old?.facts { facts.tell(turn.facts ?? "") }
         factsLine.isHidden = turn.facts == nil || isUnchanged
+        outdated.isHidden = turn.outdated == nil
+        if let own = turn.outdated { outdated.show(own.told) }
         card.isHidden = spots.isEmpty
         all.isHidden = spots.count < 2
         if !spots.isEmpty { card.update(spots, opened: opened) }
@@ -150,7 +155,7 @@ final class TurnView: NSStackView {
     }
 
     /// 문서가 바뀌면 쪽 번호가 달라질 수 있다.
-    func renewPlaces() { if turn?.answer.contains("[s") == true, !answer.isHidden { answer.render() } }
+    func renewPlaces() { for own in [answer, outdated] where own.source.contains("[s") && !own.isHidden { own.render() } }
 
     /// 보이는 답의 위끝. 창의 자리다.
     var answerTop: CGFloat? { answer.isHidden || window == nil ? nil : answer.convert(answer.bounds, to: nil).maxY }

@@ -39,7 +39,10 @@ struct Line {
     /// 대괄호 안의 주소와 사실들
     head: Vec<String>,
     text: String,
+    /// 이 가운데 하나라도 볼 범위에 들면 보이는 줄이다.
     holds: Vec<ParagraphPath>,
+    /// 이 줄에 글이 적힌 문단들. 표의 머리 줄과 `c3↓`에는 칸의 글이 없다.
+    tells: Vec<ParagraphPath>,
 }
 
 struct Writer<'a, 'd> {
@@ -51,7 +54,7 @@ struct Writer<'a, 'd> {
 }
 
 impl Looking<'_> {
-    pub fn lines(&self) -> Result<Value, CommandError> {
+    pub fn lines(&self, read: &mut Vec<ParagraphPath>) -> Result<Value, CommandError> {
         let document = self.document;
         let mut counts: HashMap<StyleId, usize> = HashMap::new();
         for (_, own) in document.every_paragraph() {
@@ -107,6 +110,7 @@ impl Looking<'_> {
             count += 1;
         }
         let next = lines.get(count).map(|own| own.key.clone());
+        read.extend(lines[..count].iter().flat_map(|own| own.tells.iter().cloned()));
         // 쪽은 앞줄과 다를 때만 적는다. 첫 줄에는 늘 적는다.
         let mut now = None;
         let lines = lines.into_iter().take(count).map(|mut own| {
@@ -281,6 +285,7 @@ impl Writer<'_, '_> {
             text: marks.text(),
             key,
             holds: vec![path.clone()],
+            tells: vec![path.clone()],
         });
     }
 
@@ -424,6 +429,7 @@ impl Writer<'_, '_> {
             head: vec![address.clone()],
             text: format!("표 {}줄 {}칸", table.rows, table.columns),
             holds: every(0..control.lists.len()),
+            tells: vec![],
         });
         let mut rows: BTreeMap<u16, Vec<usize>> = BTreeMap::new();
         for (list, cell) in table
@@ -475,6 +481,11 @@ impl Writer<'_, '_> {
                     .and_then(|own| self.looking.places.of_paragraph(own).first().copied()),
                 head: vec![format!("{address}/r{}", u32::from(row) + 1)],
                 text: told.join(" | "),
+                tells: cells
+                    .iter()
+                    .filter(|list| !apart.contains(list))
+                    .flat_map(|list| every(*list..*list + 1))
+                    .collect(),
                 holds,
             });
             for list in cells {

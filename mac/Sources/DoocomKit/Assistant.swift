@@ -54,6 +54,18 @@ public struct ReviewReport: Decodable, Equatable, Sendable {
     }
 }
 
+/// AI가 읽은 뒤에 사람이 글을 고친 곳들. `count`에는 지워서 갈 수 없는 곳도 든다.
+public struct Outdated: Decodable, Equatable, Sendable {
+    public let count: Int
+    public let spots: [Spot]
+
+    public struct Spot: Decodable, Equatable, Sendable {
+        /// 답이 말하는 주소와 같은 문서의 것. `AssistRoom.place`로 푼다.
+        public let at: String
+        public let page: Int?
+    }
+}
+
 public struct ReviewSpot: Decodable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Decodable, Sendable { case text, look, added, removed, rebuilt, moved, setting }
 
@@ -107,7 +119,7 @@ public enum AssistEvent: Equatable, Sendable {
     case editing(Int)
     /// `hasEdited`인데 고친 것이 없으면, 거절됐거나 달라진 것이 없다.
     case finished(Int, hasChanges: Bool, hasEdited: Bool)
-    case fitted(Int, ReviewReport?, before: Int, after: Int)
+    case fitted(Int, ReviewReport?, Outdated?, before: Int, after: Int)
     case clashed(Int, at: String?)
     case stopped(Int)
     case failed(Int, Reason, until: Date?, said: String)
@@ -133,7 +145,7 @@ public enum AssistEvent: Equatable, Sendable {
         case "aside": self = .aside(number)
         case "editing": self = .editing(number)
         case "finished": self = .finished(number, hasChanges: own["has_changes"]?.bool ?? false, hasEdited: own["has_edited"]?.bool ?? false)
-        case "fitted": self = .fitted(number, own["report"]?.decoded(ReviewReport.self), before: Int(own["pages"]?.array?.first?.number ?? 0), after: Int(own["pages"]?.array?.last?.number ?? 0))
+        case "fitted": self = .fitted(number, own["report"]?.decoded(ReviewReport.self), own["outdated"]?.decoded(Outdated.self), before: Int(own["pages"]?.array?.first?.number ?? 0), after: Int(own["pages"]?.array?.last?.number ?? 0))
         case "clashed": self = .clashed(number, at: own["at"]?.string)
         case "stopped": self = .stopped(number)
         case "failed": self = .failed(number, Reason(rawValue: text("reason")) ?? .broken, until: own["until"]?.number.map { Date(timeIntervalSince1970: $0) }, said: text("said"))
@@ -342,6 +354,12 @@ public final class AssistRoom {
         guard let raw else { return nil }
         let own = JSONValue(parsing: takeString(doocom_room_place(raw, session.raw, UInt64(number), address)) ?? "")
         return own["at"]?.string.map { ($0, own["page"]?.number.map { Int($0) }) }
+    }
+
+    /// 고친 것 없이 끝난 부탁에서 AI가 읽은 뒤에 사람이 고친 곳들. 끝나자마자 묻는다.
+    public func outdated(in number: Int, _ session: EngineSession) -> Outdated? {
+        guard let raw else { return nil }
+        return JSONValue(parsing: takeString(doocom_room_outdated(raw, session.raw, UInt64(number))) ?? "").decoded(Outdated.self)
     }
 }
 

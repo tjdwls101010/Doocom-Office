@@ -289,6 +289,22 @@ impl Found {
         ))
     }
 
+    /// `entry`와 `around`에 글이 적히는 문단들: 놓인 문단, 값이 걸친 문단, 메모의 글
+    pub(crate) fn holds(&self, document: &Document) -> Vec<ParagraphPath> {
+        let start = self.place.start();
+        let mut out = vec![start.path.clone()];
+        if let Some((from, to)) = self.place.inside(document) {
+            out.extend((from.path.index()..=to.path.index()).map(|index| from.path.with_index(index)));
+        }
+        let own = control(document, &start).filter(|_| self.field(document).and_then(Field::as_memo).is_some());
+        for (list, own) in own.iter().flat_map(|own| own.lists.iter().enumerate()) {
+            if own.role == ListRole::Memo {
+                out.extend((0..own.paragraphs.len()).map(|index| ParagraphPath::inside(&start, list, index)));
+            }
+        }
+        out
+    }
+
     pub(crate) fn entry(&self, document: &Document) -> FieldEntry {
         let field = self.field(document);
         let click = self.click_here(document);

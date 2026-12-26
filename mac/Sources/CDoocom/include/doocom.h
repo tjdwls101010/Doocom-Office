@@ -307,6 +307,13 @@ char *_Nullable doocom_room_place(const struct DoocomRoom *_Nonnull room,
                                   const char *_Nullable place);
 
 /**
+ * 고친 것 없이 끝난 부탁에서 AI가 읽은 뒤에 사람이 글을 고친 곳들: `{"count", "spots": [{"at", "page"}]}`. `at`은 `doocom_room_place`로 푼다. 부탁이 끝나자마자 묻는다. 고친 부탁의 것은 `fitted`의 `outdated`에 있다.
+ */
+char *_Nullable doocom_room_outdated(const struct DoocomRoom *_Nonnull room,
+                                     struct DoocomSession *_Nonnull session,
+                                     uint64_t number);
+
+/**
  * 터미널에 문을 연다. `folder`는 `doocom_desk_open`에 준 것과 같다. `tell`에는 `{"id", "wants", "name"}`이 온다. `wants`는 `list`(열린 문서의 목록을 `doocom_door_list`로), `read`(`doocom_door_give`), `edit`(`doocom_door_edit`), `put`(해 본 고침을 넣을 차례다. 사람이 쉬는 때에 `doocom_door_put`)이고, 들어주지 않으려면 `doocom_door_refuse`로 답한다. 실패하면 null이다. `doocom_door_free`로 닫는다.
  *
  * # Safety

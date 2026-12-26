@@ -23,7 +23,11 @@ type Placed = (ParagraphPath, Arc<Paragraph>);
 
 /// 두 문서의 같은 문단들
 #[derive(Clone)]
-pub struct Trail(HashMap<ParagraphPath, ParagraphPath>);
+pub struct Trail {
+    paths: HashMap<ParagraphPath, ParagraphPath>,
+    /// 닮지 않아도 그 자리에 하나씩 남았으면 같은 문단으로 본다.
+    is_loose: bool,
+}
 
 /// 두 문서에서 같은 명령이 다른 일을 했다.
 #[derive(Debug, PartialEq, Eq)]
@@ -32,7 +36,19 @@ pub struct Differs;
 impl Trail {
     /// 사람이 `from`을 고쳐 `to`가 됐다. 둘을 견주어 잇는다.
     pub fn between(from: &Document, to: &Document) -> Trail {
-        let mut own = Trail(HashMap::new());
+        Trail::paired(from, to, false)
+    }
+
+    /// 사람에게 어디인지 보일 때 쓴다. 칸의 `202`를 `357`로 새로 쓴 것처럼 닮은 데가 없어도, 앞뒤가 그대로인 곳에 하나씩 남았으면 그 자리다. 같은 문단이라고 믿고 고치는 데는 쓰지 않는다.
+    pub fn loosely(from: &Document, to: &Document) -> Trail {
+        Trail::paired(from, to, true)
+    }
+
+    fn paired(from: &Document, to: &Document, is_loose: bool) -> Trail {
+        let mut own = Trail {
+            paths: HashMap::new(),
+            is_loose,
+        };
         let body = |document: &Document| {
             document
                 .paragraphs()
@@ -44,7 +60,7 @@ impl Trail {
     }
 
     pub fn path(&self, own: &ParagraphPath) -> Option<&ParagraphPath> {
-        self.0.get(own)
+        self.paths.get(own)
     }
 
     fn pair(&mut self, old: &[Placed], new: &[Placed]) {
@@ -75,17 +91,52 @@ impl Trail {
         let (mut from, mut to) = (0, 0);
         for (a, b) in in_order(&same).into_iter().chain([(old.len(), new.len())]) {
             let (olds, news) = (left(from..a, &known.0), left(to..b, &known.1));
-            for (a, b) in alike(old, &olds, new, &news) {
-                self.0.insert(old[a].0.clone(), new[b].0.clone());
+            for (a, b) in self.changed(old, &olds, new, &news) {
+                self.paths.insert(old[a].0.clone(), new[b].0.clone());
                 self.inside(&old[a], &new[b]);
             }
             (from, to) = (a + 1, b + 1);
         }
     }
 
+    /// 고친 문단들을 차례를 지키며 짝짓는다. 한곳에 너무 많으면 글이 같은 것(모양만 바꾼 것)을 먼저 짝지어 그 사이로 나눈다.
+    fn changed(&self, old: &[Placed], olds: &[usize], new: &[Placed], news: &[usize]) -> Vec<(usize, usize)> {
+        if !self.is_loose && olds.len() <= MOST && news.len() <= MOST {
+            return alike(old, olds, new, news);
+        }
+        let places = |all: &[Placed], own: &[usize]| {
+            let mut out: HashMap<Vec<u16>, Vec<usize>> = HashMap::new();
+            for at in own {
+                out.entry(all_text(&all[*at].1)).or_default().push(*at);
+            }
+            out
+        };
+        let there = places(new, news);
+        let mut same: Vec<(usize, usize)> = vec![];
+        for (text, here) in places(old, olds) {
+            if let Some(there) = there.get(&text).filter(|there| there.len() == here.len()) {
+                same.extend(here.iter().copied().zip(there.iter().copied()));
+            }
+        }
+        same.sort_unstable();
+        let mut out = in_order(&same);
+        for (olds, news) in gaps(&out, olds, news) {
+            let near = alike(old, &olds, new, &news);
+            if self.is_loose {
+                for (olds, news) in gaps(&near, &olds, &news) {
+                    let pairs = olds.iter().copied().zip(news.iter().copied());
+                    let fits = |(a, b): &(usize, usize)| has_box(&old[*a].1) == has_box(&new[*b].1);
+                    out.extend(pairs.filter(|own| olds.len() == news.len() && fits(own)));
+                }
+            }
+            out.extend(near);
+        }
+        out
+    }
+
     /// 나누어 가진 문단이면 안에 든 것도 모두 같다.
     fn same(&mut self, old: &Placed, new: &Placed) {
-        self.0.insert(old.0.clone(), new.0.clone());
+        self.paths.insert(old.0.clone(), new.0.clone());
         let inner = old.1.inside(&old.0).zip(new.1.inside(&new.0));
         for ((a, own), (b, other)) in inner {
             self.same(&(a, own.clone()), &(b, other.clone()));
@@ -123,10 +174,13 @@ impl Trail {
     pub fn walk(&self, own: &Walked<'_>, other: &Walked<'_>) -> Result<Trail, Differs> {
         let (mine, theirs) = (Walk::of(own.steps), Walk::of(other.steps));
         let (made, others) = (mine.made(), theirs.made());
-        let mut out = Trail(HashMap::with_capacity(self.0.len()));
-        for (a, b) in &self.0 {
+        let mut out = Trail {
+            paths: HashMap::with_capacity(self.paths.len()),
+            is_loose: self.is_loose,
+        };
+        for (a, b) in &self.paths {
             match (mine.path(a), theirs.path(b)) {
-                (Some(a), Some(b)) => _ = out.0.insert(a, b),
+                (Some(a), Some(b)) => _ = out.paths.insert(a, b),
                 (None, None) => {}
                 _ => return Err(Differs),
             }
@@ -141,7 +195,7 @@ impl Trail {
             }
             for (a, b) in a.iter().zip(b) {
                 match (a, b) {
-                    (Some(a), Some(b)) => _ = out.0.entry(a.clone()).or_insert_with(|| b.clone()),
+                    (Some(a), Some(b)) => _ = out.paths.entry(a.clone()).or_insert_with(|| b.clone()),
                     (None, None) => {}
                     _ => return Err(Differs),
                 }
@@ -153,7 +207,7 @@ impl Trail {
 
     /// 이어진 문단에 새로 놓인 표나 각주의 안을 차례로 잇는다. 놓인 것의 갈래와 글의 수가 다르면 잇지 않는다.
     fn fill(&mut self, own: &Document, other: &Document) {
-        let mut pending: Vec<_> = self.0.iter().map(|(a, b)| (a.clone(), b.clone())).collect();
+        let mut pending: Vec<_> = self.paths.iter().map(|(a, b)| (a.clone(), b.clone())).collect();
         while let Some((a, b)) = pending.pop() {
             let (Some(mine), Some(theirs)) = (own.paragraph(&a), other.paragraph(&b)) else {
                 continue;
@@ -163,11 +217,14 @@ impl Trail {
             }
             let (mine, theirs) = (boxes(&(a, mine.clone())), boxes(&(b, theirs.clone())));
             // 이미 이은 것은 어디로 갔는지 안다.
-            let known: HashSet<&ParagraphPath> =
-                mine.iter().flatten().filter_map(|(path, _)| self.0.get(path)).collect();
+            let known: HashSet<&ParagraphPath> = mine
+                .iter()
+                .flatten()
+                .filter_map(|(path, _)| self.paths.get(path))
+                .collect();
             let new = mine
                 .iter()
-                .filter(|own| own.iter().all(|(path, _)| !self.0.contains_key(path)));
+                .filter(|own| own.iter().all(|(path, _)| !self.paths.contains_key(path)));
             let others = theirs
                 .iter()
                 .filter(|own| own.iter().all(|(path, _)| !known.contains(path)));
@@ -177,7 +234,7 @@ impl Trail {
             let others: Vec<_> = others.into_iter().flatten().map(|(path, _)| path.clone()).collect();
             if fits {
                 for (a, b) in new.into_iter().zip(others) {
-                    self.0.insert(a.clone(), b.clone());
+                    self.paths.insert(a.clone(), b.clone());
                     pending.push((a, b));
                 }
             }
@@ -335,6 +392,20 @@ fn in_order(own: &[(usize, usize)]) -> Vec<(usize, usize)> {
     out
 }
 
+/// 짝들 사이마다 남은 것들
+fn gaps(pairs: &[(usize, usize)], olds: &[usize], news: &[usize]) -> Vec<(Vec<usize>, Vec<usize>)> {
+    let (mut from, mut to, mut out) = (0, 0, vec![]);
+    for (a, b) in pairs.iter().copied().chain([(usize::MAX, usize::MAX)]) {
+        let within = |own: &[usize], from: usize, to: usize| {
+            let start = own.partition_point(|own| *own < from);
+            own[start..own.partition_point(|own| *own < to)].to_vec()
+        };
+        out.push((within(olds, from, a), within(news, to, b)));
+        (from, to) = (a.saturating_add(1), b.saturating_add(1));
+    }
+    out
+}
+
 /// 이보다 많은 문단이 한곳에서 바뀌었으면 비슷한 것을 찾지 않는다. 걸리는 시간이 두 수의 곱이다.
 const MOST: usize = 200;
 
@@ -483,7 +554,7 @@ pub struct Hands(Vec<Hand>);
 
 impl Hands {
     pub fn between(base: &Document, now: &Document, trail: &Trail) -> Hands {
-        let before: HashMap<&ParagraphPath, &ParagraphPath> = trail.0.iter().map(|(a, b)| (b, a)).collect();
+        let before: HashMap<&ParagraphPath, &ParagraphPath> = trail.paths.iter().map(|(a, b)| (b, a)).collect();
         // 짝을 잃은 옛 문단의 글이, 고친 문단에서 늘어난 글에 들어 있으면 그 문단을 이어 붙인 것이다. 이은 글에는 명령을 내린 적이 없다.
         let gone: Vec<&Arc<Paragraph>> = base
             .every_paragraph()
@@ -576,7 +647,7 @@ impl Hands {
 
     /// 새로 넣은 문단인데 `path`들 사이에 있는 것까지 더한다. 고른 문단들 사이에 사람이 끼운 문단은 고른 곳의 것이다.
     pub fn between_chosen(&self, trail: &Trail, chosen: &HashSet<ParagraphPath>) -> HashSet<ParagraphPath> {
-        let known: HashSet<&ParagraphPath> = trail.0.values().collect();
+        let known: HashSet<&ParagraphPath> = trail.paths.values().collect();
         let new: HashSet<&ParagraphPath> = self
             .0
             .iter()

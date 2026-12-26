@@ -339,6 +339,24 @@ impl Session {
 
     /// 문서의 한 부분을 JSON으로. `file`은 연 파일이고, 구조를 검사할 때만 다시 읽는다.
     pub fn inspect(&mut self, part: Part, view: &View, file: &Path) -> Result<Value, CommandError> {
+        Ok(self.inspect_read(part, view, file)?.0)
+    }
+
+    /// `page`쪽(1부터)에 보이는 문단들
+    #[cfg(target_os = "macos")]
+    pub(crate) fn paragraphs_on(&mut self, page: usize) -> Vec<ParagraphPath> {
+        let places = laid_out::Whereabouts::of(self.pages());
+        let every = self.document().every_paragraph().map(|(path, _)| path);
+        every.filter(|path| places.of_paragraph(path).contains(&page)).collect()
+    }
+
+    /// `inspect`가 주는 것과, 거기 글이 든 문단들. 잘려서 주지 않은 것은 들지 않는다. 모양만 적는 부분과 CLI만 쓰는 부분은 비어 있다.
+    pub(crate) fn inspect_read(
+        &mut self,
+        part: Part,
+        view: &View,
+        file: &Path,
+    ) -> Result<(Value, Vec<ParagraphPath>), CommandError> {
         view.fits(part)?;
         let pages = self.pages().clone();
         let count = pages.iter().len();
@@ -353,6 +371,7 @@ impl Session {
             Some(scope) => scope.find(document)?,
             None => scope::Found::Everything,
         };
+        let mut read = vec![];
         let own = if part == Part::Layout {
             laid_out::layout(document, &pages, &within, view)?
         } else if part == Part::Check {
@@ -366,13 +385,13 @@ impl Session {
                 view,
             };
             match part {
-                Part::Lines => looking.lines()?,
+                Part::Lines => looking.lines(&mut read)?,
                 Part::Looks => looking.looks()?,
-                Part::Outline => looking.outline(headings)?,
+                Part::Outline => looking.outline(headings, &mut read)?,
                 Part::Tables => looking.tables()?,
                 Part::Styles => looking.styles()?,
                 Part::Objects => looking.objects()?,
-                Part::Fields => looking.fields()?,
+                Part::Fields => looking.fields(&mut read)?,
                 Part::Formats => looking.formats(self)?,
                 _ => looking.text()?,
             }
@@ -381,7 +400,7 @@ impl Session {
         if let (Some(out), Value::Object(own)) = (out.as_object_mut(), own) {
             out.extend(own);
         }
-        Ok(out)
+        Ok((out, read))
     }
 
     /// `from`부터 문단 `limit`개의 글. 표 칸과 글상자 안의 문단은 그것이 놓인 문단의 바로 뒤에 온다. `query`가 있으면 그 말이 든 문단만 센다.

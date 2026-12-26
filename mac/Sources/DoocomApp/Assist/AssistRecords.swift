@@ -7,6 +7,8 @@ struct AssistRecord: Codable, Equatable, Identifiable {
         var chips: [String] = []
         var answer = ""
         var facts: String?
+        /// AI가 읽은 뒤에 고친 곳이 있었다는 말. 그때의 쪽 번호로 굳어 있다.
+        var outdated: String?
         var changed = 0
         /// 끝까지 답하지 못했으면 그때 보인 말
         var trouble: String?

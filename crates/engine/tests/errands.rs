@@ -5,10 +5,12 @@
 mod common;
 
 use common::{arguments::*, *};
-use doocom_engine::{Address, Clash, Errand, ErrandError, Motion, NotNow, Operation, PasteStyle, Session};
+use doocom_engine::{
+    Address, Clash, Errand, ErrandError, Motion, NotNow, Operation, Outdated, Part, PasteStyle, Session, View,
+};
 use doocom_model::position::Position;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 fn ops(own: Value) -> Vec<Operation> {
     serde_json::from_value(own).unwrap()
@@ -826,4 +828,283 @@ fn 무엇을_시켜도_사람의_글과_커서는_그대로다() {
     // 거절만 해서는 지킨 것이 아니다.
     assert!(taken * 2 > refused, "넣음 {taken}, 거절 {refused}");
     println!("넣음 {taken}, 거절 {refused}");
+}
+
+/// 표의 줄 하나와 새 문단 하나를 요약하는 부탁: 표를 읽고 마지막 문단 뒤에 적는다.
+fn see(errand: &mut Errand, at: Option<&str>, limit: Option<usize>) -> String {
+    let view = View {
+        at: at.map(|own| own.parse().unwrap()),
+        limit,
+        ..View::default()
+    };
+    errand.read(Part::Lines, &view).unwrap().to_string()
+}
+
+/// (수, (답이 말하는 주소, 지금의 쪽)들)
+fn told(own: &Outdated) -> (usize, Vec<(String, Option<usize>)>) {
+    let spots = own.spots.iter().map(|own| (own.at.to_string(), own.page));
+    (own.count, spots.collect())
+}
+
+#[test]
+fn 읽은_칸을_사람이_고쳤으면_넣고_나서_어디인지_말한다() {
+    // 앞에 문단을 끼운 뒤에 읽었어도 같은 칸이다.
+    for inserts in [false, true] {
+        let (mut session, table) = with_table();
+        let mut errand = session.errand(None).unwrap();
+        let mut read = table.clone();
+        if inserts {
+            errand
+                .run(ops(
+                    json!([{ "do": "text.insert", "with": { "at": "s1/p1@0", "text": "머리\n" } }]),
+                ))
+                .unwrap();
+            let number: usize = table[4..table.rfind('/').unwrap()].parse().unwrap();
+            read = format!("s1/p{}/t1", number + 1);
+        }
+        assert!(see(&mut errand, Some(&read), None).contains("c2: 22"));
+        errand
+            .run(ops(
+                json!([{ "do": "text.insert", "with": { "at": if inserts { "s1/p7" } else { "s1/p6" }, "text": ": 합 22" } }]),
+            ))
+            .unwrap();
+        type_at(&mut session, &format!("{table}/r2c2/p1@2"), "9");
+        // 읽지 않은 문단을 고친 것은 알리지 않는다.
+        type_at(&mut session, "s1/p5@0", "!");
+        let fitted = errand.fit(session.twin()).unwrap();
+        let at = format!("{read}/r2c2/p1");
+        assert_eq!(told(fitted.outdated()), (1, vec![(at.clone(), Some(1))]), "{inserts}");
+        session.take(fitted, "두컴 AI의 편집").unwrap();
+        assert_eq!(cell(&session, &table_now(&session), "r2c2"), "229");
+        // 답의 주소로 지금의 칸을 찾는다.
+        let then = errand.session().document().clone();
+        let now = session.place_since(&then, &address(&at)).unwrap().to_string();
+        assert_eq!(now, format!("{}/r2c2/p1", table_now(&session)));
+    }
+}
+
+/// 그 칸의 글을 모두 지우고 새로 쓴다.
+fn rewrite(session: &mut Session, at: &str, text: &str) {
+    session.run("text.rewrite", json!({ "at": at, "text": text })).unwrap();
+}
+
+#[test]
+fn 닮은_데_없이_새로_쓴_칸도_그_자리로_간다() {
+    let (mut session, table) = with_table();
+    let mut errand = session.errand(None).unwrap();
+    see(&mut errand, None, None);
+    let at = format!("{table}/r2c1/p1");
+    rewrite(&mut session, &at, "357");
+    rewrite(&mut session, "s1/p6", "새로 쓴 말");
+    let own = errand.reading().outdated(&mut session);
+    // 여섯째 문단이 몇 쪽인지는 `inspect`가 따로 센다.
+    let view = View {
+        at: Some("s1/p6".parse().unwrap()),
+        ..View::default()
+    };
+    let page = session.inspect(Part::Text, &view, Path::new("")).unwrap()["paragraphs"][0]["page"].clone();
+    let page = page.as_u64().map(|own| own as usize);
+    assert_eq!(told(&own), (2, vec![(at.clone(), Some(1)), ("s1/p6".into(), page)]));
+    for own in &own.spots {
+        assert_eq!(session.place_since(errand.start(), &own.at), Some(own.at.clone()));
+    }
+}
+
+/// 문단 230개. 한곳에서 너무 많이 바뀌어 하나씩 닮은 것을 찾지 못한다.
+fn long() -> Session {
+    let own: Vec<String> = (1..=230).map(|own| format!("<hp:t>{own}번째 문단</hp:t>")).collect();
+    let own: Vec<(&str, &[(usize, i32)])> = own.iter().map(|own| (&own[..], &[][..])).collect();
+    Session::from_bytes(&hwpx(&own), fonts()).unwrap()
+}
+
+#[test]
+fn 많은_문단을_한꺼번에_바꿔도_모양만_바꾼_것과_글을_바꾼_것을_가린다() {
+    let mut session = long();
+    let mut errand = session.errand(None).unwrap();
+    see(&mut errand, None, None);
+    session
+        .run(
+            "char.format",
+            json!({ "from": "s1/p1", "to": "s1/p230", "set": { "bold": true } }),
+        )
+        .unwrap();
+    assert_eq!(told(&errand.reading().outdated(&mut session)), (0, vec![]));
+    type_at(&mut session, "s1/p100@0", "또 ");
+    let own = errand.reading().outdated(&mut session);
+    assert_eq!((own.count, own.spots[0].at.to_string()), (1, "s1/p100".into()));
+    assert_eq!(
+        session.place_since(errand.start(), &own.spots[0].at),
+        Some(address("s1/p100"))
+    );
+    session
+        .run(
+            "text.replace",
+            json!({ "find": { "text": "번째 문단" }, "replace": "호 글" }),
+        )
+        .unwrap();
+    let own = errand.reading().outdated(&mut session);
+    assert_eq!((own.count, own.spots.len()), (230, 230));
+}
+
+#[test]
+fn 여러_쪽에_걸친_표에서는_그_칸이_보이는_쪽을_말한다() {
+    let mut session = six();
+    let rows: Vec<Vec<String>> = (1..=90).map(|own| vec![format!("{own}줄")]).collect();
+    session
+        .run(
+            "table.create",
+            json!({ "at": "s1/p2", "rows": 90, "columns": 1, "text": rows }),
+        )
+        .unwrap();
+    assert!(session.pages().iter().len() >= 2);
+    let table = table_now(&session);
+    let mut errand = session.errand(None).unwrap();
+    let mut view = View::default();
+    // 끝까지 이어 읽는다.
+    loop {
+        let own = errand.read(Part::Lines, &view).unwrap();
+        view.cursor = own["next"].as_str().map(str::to_owned);
+        if view.cursor.is_none() {
+            break;
+        }
+    }
+    for row in [2, 89] {
+        rewrite(&mut session, &format!("{table}/r{row}c1/p1"), "고침");
+    }
+    let last = session.pages().iter().len();
+    let own = errand.reading().outdated(&mut session);
+    let pages: Vec<_> = own.spots.iter().map(|own| own.page).collect();
+    assert_eq!((own.count, pages), (2, vec![Some(1), Some(last)]));
+}
+
+#[test]
+fn 오려_붙인_문단은_옮긴_것이지_고친_것이_아니다() {
+    let mut session = six();
+    let mut errand = session.errand(None).unwrap();
+    see(&mut errand, None, None);
+    session.select(place(&session, "s1/p2@0"), place(&session, "s1/p3@0"));
+    let clip = session.cut().unwrap().unwrap();
+    type_at(&mut session, "s1/p5@2", "\n");
+    session.paste(&clip, PasteStyle::default()).unwrap();
+    assert_eq!(told(&errand.reading().outdated(&mut session)), (0, vec![]));
+}
+
+#[test]
+fn 값이_여러_문단에_걸친_누름틀은_모두_읽은_것이다() {
+    let mut session = with_fields();
+    session
+        .run("field.fill", json!({ "field": { "name": "값" }, "text": "서울\n종로" }))
+        .unwrap();
+    let mut errand = session.errand(None).unwrap();
+    let read = errand.read(Part::Fields, &View::default()).unwrap().to_string();
+    assert!(read.contains("종로"), "{read}");
+    type_at(&mut session, "s1/p4@0", "또 ");
+    let own = errand.reading().outdated(&mut session);
+    assert_eq!(told(&own), (1, vec![("s1/p4".into(), Some(1))]));
+}
+
+#[test]
+fn 다시_읽지_않은_다음_부탁도_앞에서_읽은_것을_안다() {
+    let mut session = six();
+    let mut errand = session.errand(None).unwrap();
+    see(&mut errand, Some("s1/p5"), None);
+    errand
+        .run(ops(
+            json!([{ "do": "text.insert", "with": { "at": "s1/p1@0", "text": "머리\n" } }]),
+        ))
+        .unwrap();
+    put(&mut errand, &mut session);
+    let known = errand.known();
+    let mut next = session.errand(None).unwrap();
+    next.recall(known.clone());
+    type_at(&mut session, "s1/p6@0", "또 ");
+    type_at(&mut session, "s1/p1@0", "또 ");
+    type_at(&mut session, "s1/p3@0", "또 ");
+    // 읽은 다섯째(지금 여섯째)와 스스로 쓴 첫 문단이다. 읽은 적 없는 셋째는 아니다.
+    let own = next.reading().outdated(&mut session);
+    assert_eq!(
+        told(&own),
+        (2, vec![("s1/p1".into(), Some(1)), ("s1/p6".into(), Some(1))])
+    );
+    // 그사이 문서가 바뀌었으면 AI는 다시 읽으라는 말을 듣는다. 옛것을 이어받지 않는다.
+    let mut later = session.errand(None).unwrap();
+    later.recall(known);
+    type_at(&mut session, "s1/p6@0", "또 ");
+    assert_eq!(told(&later.reading().outdated(&mut session)), (0, vec![]));
+}
+
+/// 지금 문서에서 표가 있는 곳
+fn table_now(session: &Session) -> String {
+    let mut every = (1..=9).map(|own| format!("s1/p{own}/t1"));
+    every
+        .find(|own| address(&format!("{own}/r1c1/p1")).resolve(session.document()).is_ok())
+        .unwrap()
+}
+
+#[test]
+fn 잘려서_보내지_않은_뒤쪽은_읽은_것이_아니다() {
+    let (mut session, table) = with_table();
+    let mut errand = session.errand(None).unwrap();
+    // 표의 머리 줄과 첫 줄까지만 보인다.
+    let read = see(&mut errand, Some(&table), Some(2));
+    assert!(read.contains("c2: 12") && !read.contains("22"), "{read}");
+    type_at(&mut session, &format!("{table}/r2c2/p1@2"), "9");
+    assert_eq!(told(&errand.reading().outdated(&mut session)), (0, vec![]));
+    type_at(&mut session, &format!("{table}/r1c2/p1@2"), "9");
+    let own = errand.reading().outdated(&mut session);
+    assert_eq!(told(&own), (1, vec![(format!("{table}/r1c2/p1"), Some(1))]));
+}
+
+#[test]
+fn 다음_줄에_따로_적는_칸은_그_줄을_보냈을_때만_읽은_것이다() {
+    let (mut session, table) = with_table();
+    session
+        .run(
+            "text.insert",
+            json!({ "at": format!("{table}/r1c2/p1"), "text": "|나눔" }),
+        )
+        .unwrap();
+    let mut errand = session.errand(None).unwrap();
+    let read = see(&mut errand, Some(&table), Some(2));
+    assert!(read.contains("c2↓") && !read.contains("나눔"), "{read}");
+    type_at(&mut session, &format!("{table}/r1c2/p1@2"), "9");
+    assert_eq!(told(&errand.reading().outdated(&mut session)), (0, vec![]));
+}
+
+#[test]
+fn 읽은_글의_모양만_바꾼_것은_알리지_않고_지운_것은_수만_센다() {
+    let mut session = six();
+    let mut errand = session.errand(None).unwrap();
+    see(&mut errand, None, None);
+    session
+        .run(
+            "char.format",
+            json!({ "from": "s1/p2", "to": "s1/p2", "set": { "bold": true } }),
+        )
+        .unwrap();
+    assert_eq!(told(&errand.reading().outdated(&mut session)), (0, vec![]));
+    type_at(&mut session, "s1/p5@2", "째");
+    session
+        .run("para.delete", json!({ "from": "s1/p3", "to": "s1/p3" }))
+        .unwrap();
+    let own = errand.reading().outdated(&mut session);
+    assert_eq!(told(&own), (2, vec![("s1/p5".into(), Some(1))]));
+}
+
+#[test]
+fn 스스로_고친_문단은_읽은_뒤에_바뀐_것으로_세지_않는다() {
+    let mut session = six();
+    let mut errand = session.errand(None).unwrap();
+    see(&mut errand, None, None);
+    errand
+        .run(ops(json!([
+            { "do": "text.insert", "with": { "at": "s1/p3", "text": "째" } },
+            { "do": "para.delete", "with": { "from": "s1/p4", "to": "s1/p4" } },
+        ])))
+        .unwrap();
+    // 고친 뒤에 다시 읽은 새 글도 AI의 것이다.
+    see(&mut errand, None, None);
+    type_at(&mut session, "s1/p1@0", "머리\n");
+    let fitted = errand.fit(session.twin()).unwrap();
+    assert_eq!(told(fitted.outdated()), (0, vec![]));
 }

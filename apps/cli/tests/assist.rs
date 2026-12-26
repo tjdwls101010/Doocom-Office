@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use doocom_assist::{Ask, Attachment, Choice, Desk, Event, Kind, Mode, NotAsked, NotTaken, Reason, Room, Setup, Sight};
-use doocom_engine::{FileFormat, Session};
+use doocom_engine::{FileFormat, Outdated, Session};
 use doocom_fonts::Fonts;
 use serde_json::{Value, json};
 use std::{
@@ -501,6 +501,99 @@ wait typed"#;
         .unwrap();
     assert_eq!(place(&mut session, "s1/p3"), None);
     assert_eq!(place(&mut session, "s9/p1"), None);
+}
+
+/// AI에게 간 글을 사람이 그사이 고쳤으면, 답이 옛 글을 보고 한 말일 수 있다.
+#[test]
+fn 읽은_곳을_사람이_고쳤으면_어디인지_알리고_다음에는_다시_읽게_한다() {
+    let script = r#"call edit {"ops": [{"do": "text.insert", "with": {"at": "s1/p1@0", "text": "요약: 120억 원\n"}}]}
+touch edited
+wait typed
+---
+say 매출은 120억 원입니다
+touch asked
+wait again
+---
+say 네"#;
+    let stage = Stage::new(script);
+    let mut session = document();
+    let type_in = |session: &mut Session, at: &str, text: &str| {
+        session.run("text.insert", json!({ "at": at, "text": text })).unwrap();
+    };
+    let spots = |own: &Outdated| -> (usize, Vec<String>) {
+        (own.count, own.spots.iter().map(|own| own.at.to_string()).collect())
+    };
+    // 짧은 문서는 부탁과 함께 통째로 갔다. 고친 부탁은 넣을 때 센다.
+    stage.room.ask(stage.asking("요약해"), &session).unwrap();
+    stage.wait("edited");
+    type_in(&mut session, "s1/p2", " (수정)");
+    fs::write(stage.at("typed"), "").unwrap();
+    assert!(stage.finished());
+    stage.room.fit(session.twin());
+    match stage.until(|own| matches!(own, Event::Fitted { .. })).pop() {
+        // 주소는 AI의 사본의 것이라 끼운 문단만큼 밀려 있다.
+        Some(Event::Fitted { outdated, .. }) => assert_eq!(spots(&outdated), (1, vec!["s1/p3".into()])),
+        other => panic!("{other:?}"),
+    }
+    stage.room.take(&mut session).unwrap();
+    assert_eq!(
+        session.texts()[..3],
+        ["요약: 120억 원", "분기 보고", "매출은 120억 원이다. (수정)"]
+    );
+    // 고치지 않은 답은 끝나자마자 묻는다. 칸도 읽은 곳이다.
+    let number = stage.room.ask(stage.asking("얼마야?"), &session).unwrap();
+    stage.wait("asked");
+    type_in(&mut session, "s1/p5/t1/r1c2/p1", " 과장");
+    fs::write(stage.at("again"), "").unwrap();
+    assert!(!stage.finished());
+    let own = stage.room.outdated(number, &mut session);
+    assert_eq!(spots(&own), (1, vec!["s1/p5/t1/r1c2/p1".into()]));
+    assert_eq!(
+        stage.room.place(number, &own.spots[0].at, &mut session).unwrap().1,
+        own.spots[0].page
+    );
+    assert_eq!(stage.room.outdated(1, &mut session), Outdated::default());
+    stage.room.ask(stage.asking("고마워"), &session).unwrap();
+    assert!(!stage.finished());
+    let asks = stage.read("asks");
+    let asks: Vec<&str> = asks.split("부탁: ").collect();
+    assert_eq!(
+        asks.iter().filter(|own| own.contains("사람이 문서를 고쳤다")).count(),
+        2,
+        "{asks:?}"
+    );
+}
+
+/// 문서를 뗀 부탁에는 문서의 일을 적지 않는다. 그렇다고 AI가 새 문서를 안 것은 아니다.
+#[test]
+fn 다시_읽으라는_말은_인공지능에게_닿을_때까지_남는다() {
+    let stage = Stage::new("say 네\n---\nsay 네\n---\nsay 네\n---\nsay 네");
+    let mut session = document();
+    let ask = |session: &Session, sight: Sight| {
+        let mut own = stage.asking("봐");
+        own.sight = sight;
+        stage.room.ask(own, session).unwrap();
+        stage.finished();
+        let asks = stage.read("asks");
+        asks.lines().last().unwrap().contains("사람이 문서를 고쳤다")
+    };
+    assert!(!ask(&session, Sight::Document));
+    session
+        .run("text.insert", json!({ "at": "s1/p2", "text": "!" }))
+        .unwrap();
+    assert!(!ask(&session, Sight::Nothing));
+    assert!(ask(&session, Sight::Document));
+    // 쳤다가 지웠으면 같은 문서다.
+    session
+        .run("text.insert", json!({ "at": "s1/p2", "text": "!" }))
+        .unwrap();
+    session
+        .run(
+            "text.rewrite",
+            json!({ "at": "s1/p2", "text": "매출은 120억 원이다.!" }),
+        )
+        .unwrap();
+    assert!(!ask(&session, Sight::Document));
 }
 
 #[test]
