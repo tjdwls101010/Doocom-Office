@@ -111,6 +111,12 @@ fn quantities(text: &str) -> Vec<Quantity> {
     });
     let own: Vec<char> = own.collect();
     let digit = |at: usize| own.get(at).is_some_and(char::is_ascii_digit);
+    // 쉼표는 뒤에 숫자가 셋일 때만 자리를 나누는 것이다. "1,3,5"는 숫자 셋이라, "1, 3, 5"로 띄어 써도 바뀐 것이 없다.
+    let joins = |at: usize| match own.get(at) {
+        Some(',') => (1..=3).all(|next| digit(at + next)) && !digit(at + 4),
+        Some('.') => digit(at + 1),
+        _ => false,
+    };
     let (mut at, mut out) = (0, vec![]);
     while at < own.len() {
         if !digit(at) {
@@ -128,7 +134,7 @@ fn quantities(text: &str) -> Vec<Quantity> {
             _ => false,
         };
         start -= usize::from(start > 0 && is_sign(start - 1));
-        while digit(at) || matches!(own.get(at), Some(',' | '.')) && digit(at + 1) {
+        while digit(at) || joins(at) {
             at += 1;
         }
         let mut told: String = own[start..at].iter().collect();
@@ -148,7 +154,7 @@ fn quantities(text: &str) -> Vec<Quantity> {
             // "3만 5천 명"은 한 숫자다. "3억 4억"은 둘이다.
             let from = at + usize::from(own.get(at) == Some(&' '));
             let to = (from..own.len())
-                .find(|at| !digit(*at) && !(matches!(own[*at], ',' | '.') && *at > from && digit(at + 1)))
+                .find(|at| !digit(*at) && !(*at > from && joins(*at)))
                 .unwrap_or(own.len());
             let is_smaller = self::unit(&own, to, None)
                 .and_then(|(unit, _)| rank(&unit))
