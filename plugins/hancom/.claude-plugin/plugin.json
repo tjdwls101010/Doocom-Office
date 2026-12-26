@@ -1,0 +1,12 @@
+{
+  "name": "hancom",
+  "version": "1.0.0",
+  "description": "Make and change Hancom Office (한/글) documents, HWPX and HWP, with the doocom command line tool",
+  "author": {
+    "name": "Doocom Office",
+    "url": "https://github.com/tjdwls101010/Doocom-Office"
+  },
+  "homepage": "https://github.com/tjdwls101010/Doocom-Office",
+  "repository": "https://github.com/tjdwls101010/Doocom-Office",
+  "keywords": ["hwp", "hwpx", "hancom", "korean", "documents"]
+}
