@@ -4,7 +4,7 @@
 #
 # 기대값: only(바뀌어도 되는 곳. 여기 없는 문단이 하나라도 달라지면 '요청하지 않은 변화'다), adds(새로 생겨도 되는 문단의 수), figures(달라져도 되는 숫자), expect(at의 글: has 모두, any 가운데 하나, lacks 없음, shorter 원래 길이의 몇 배보다 짧음 / at의 모양: char, para), somewhere(어딘가에 있어야 하는 글), keeps(모든 문단에서 그대로여야 하는 글자 모양), same_text(모든 문단의 글이 그대로), denies(답에 있으면 틀린 말), answer(답에 있어야 하는 말. 하나하나는 |로 나눈 것 가운데 하나).
 
-root = ".tmp/hancom/rhwp/samples"
+root = ".tmp/MY/hancom/rhwp/samples"
 
 [documents.report]
 ops = [

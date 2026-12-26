@@ -1,4 +1,4 @@
-root = ".tmp/hancom/rhwp"
+root = ".tmp/MY/hancom/rhwp"
 
 [[document]]
 path = "samples/143E433F503322BD33.hwp"

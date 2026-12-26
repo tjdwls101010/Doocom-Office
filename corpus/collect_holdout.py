@@ -159,7 +159,7 @@ def main() -> None:
     parser.add_argument("--archive", type=Path)
     args = parser.parse_args()
 
-    seen = {hashlib.sha256(p.read_bytes()).hexdigest() for p in Path(".tmp/hancom/rhwp/samples").rglob("*.hwp*") if p.is_file()}
+    seen = {hashlib.sha256(p.read_bytes()).hexdigest() for p in Path(".tmp/MY/hancom/rhwp/samples").rglob("*.hwp*") if p.is_file()}
     seen |= {d["sha256"] for d in tomllib.loads(Path("corpus/dev.toml").read_text())["document"]}
     recent = crawl(args.start, args.end)
     chosen = {"hwp": choose(recent, "hwp", WANTED["hwp"], seen, spread=False)}
