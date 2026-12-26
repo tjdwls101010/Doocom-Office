@@ -5,7 +5,7 @@
 mod document;
 mod engine;
 mod fetch;
-mod list;
+pub mod list;
 mod pairing;
 mod parallel;
 mod pdf;

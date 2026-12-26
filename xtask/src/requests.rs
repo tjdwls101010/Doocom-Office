@@ -3,20 +3,21 @@
 //! 판정은 AI의 말이 아니라 고친 문서로 한다(`grade`). 바뀌어도 되는 곳 밖의 문단이 하나라도 달라졌는지, 숫자가 말없이 바뀌었는지, 저장한 것을 다시 열면 같은지, 적어 둔 글과 모양이 그 자리에 있는지 본다. 사람에게 보이는 확인할 곳(`review`)과는 다른 길로 세어, 그것이 놓친 것도 잡는다.
 
 mod grade;
+mod random;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use doocom_assist::{Ask, Choice, Desk, Event, Kind, Mode, Room, Setup, Sight, find, shell_path};
 use doocom_engine::{Address, Operation, Session};
 use doocom_fonts::Fonts;
-use grade::{Given, Outcome, Request, grade, unsaved};
+use grade::{Given, Outcome, Request, grade, is_unfinished, unsaved};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Mutex, mpsc::channel},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const LIST: &str = "corpus/requests.toml";
@@ -41,12 +42,24 @@ pub struct RequestsArgs {
     model: Option<String>,
     #[arg(long)]
     effort: Option<String>,
+    /// 손으로 적은 묶음 대신, 개발용 문서에서 무작위로 뽑은 요청을 이만큼 시킨다. 합격은 요청하지 않은 변화와 말없이 바뀐 숫자가 0인 것이고, 답은 사람이 읽는다
+    #[arg(long, conflicts_with = "regrade")]
+    random: Option<usize>,
+    /// 무작위로 뽑을 씨앗. 같은 씨앗이면 같은 요청이다. 없으면 오늘 날짜로 정한다
+    #[arg(long, requires = "random")]
+    seed: Option<u64>,
+    /// 시키지 않고, 전에 남긴 폴더(target/requests/…)를 지금 채점기로 다시 판정한다
+    #[arg(long)]
+    regrade: Option<PathBuf>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct List {
     root: PathBuf,
+    /// 무작위로 뽑은 것인가
+    #[serde(default)]
+    is_random: bool,
     documents: HashMap<String, Source>,
     request: Vec<Request>,
 }
@@ -62,8 +75,37 @@ struct Source {
     more: Vec<Value>,
 }
 
+impl Source {
+    fn at(path: PathBuf) -> Source {
+        Source {
+            path: Some(path),
+            ops: vec![],
+            more: vec![],
+        }
+    }
+}
+
 pub fn run(args: RequestsArgs) -> Result<()> {
-    let list: List = toml::from_str(&std::fs::read_to_string(LIST)?).context("요청 묶음의 꼴이 틀렸다")?;
+    let (list, kept) = match (&args.regrade, args.random) {
+        (Some(folder), _) => {
+            let list = std::fs::read_to_string(folder.join("list.json")).context("전에 남긴 폴더가 아니다")?;
+            (serde_json::from_str(&list)?, folder.clone())
+        }
+        (_, Some(count)) => {
+            let days = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() / 86_400;
+            let seed = args.seed.unwrap_or(days);
+            println!("씨앗 {seed}");
+            (
+                random::list(count, seed)?,
+                Path::new(KEPT).join(format!("random-{seed}")),
+            )
+        }
+        _ => {
+            let list = toml::from_str(&std::fs::read_to_string(LIST)?).context("요청 묶음의 꼴이 틀렸다")?;
+            (list, Path::new(KEPT).join("list"))
+        }
+    };
+    let list: List = list;
     let chosen: Vec<&Request> = list
         .request
         .iter()
@@ -79,9 +121,26 @@ pub fn run(args: RequestsArgs) -> Result<()> {
     {
         bail!("`{name}`라는 AI는 모른다. claude, codex, agy 가운데 하나다");
     }
-    let path = shell_path().context("로그인 셸의 PATH를 읽지 못했다")?;
     let known = |own: &Kind| args.agent.is_empty() || args.agent.iter().any(|name| name == own.program());
     let mut failed = false;
+    if args.regrade.is_some() {
+        for kind in Kind::ALL.into_iter().filter(known) {
+            let folder = kept.join(kind.program());
+            if folder.is_dir() {
+                println!("\n== {}", kind.program());
+                let done = each(&chosen, args.jobs, |own| regrade(&list, own, &folder));
+                failed |= !summarize(kind, done, &list, &kept)?;
+            }
+        }
+        return if failed {
+            bail!("합격하지 못했다")
+        } else {
+            Ok(())
+        };
+    }
+    std::fs::create_dir_all(&kept)?;
+    std::fs::write(kept.join("list.json"), serde_json::to_string_pretty(&list)?)?;
+    let path = shell_path().context("로그인 셸의 PATH를 읽지 못했다")?;
     // 도구가 부를 `doocom`도 지금 코드로 만든다.
     let built = std::process::Command::new(env!("CARGO"))
         .args(["build", "--quiet", "--locked", "--package", "doocom-cli"])
@@ -103,43 +162,39 @@ pub fn run(args: RequestsArgs) -> Result<()> {
             model: args.model.clone().or(model.map(Into::into)),
             effort: args.effort.clone().or(effort.map(Into::into)),
         };
-        let folder = Path::new(KEPT).join(kind.program());
+        let folder = kept.join(kind.program());
         std::fs::create_dir_all(&folder)?;
         println!("\n== {} ({:?} {:?})", kind.program(), choice.model, choice.effort);
-        let queue = Mutex::new(chosen.iter());
-        let done = Mutex::new(vec![]);
-        std::thread::scope(|scope| {
-            for _ in 0..args.jobs.max(1) {
-                scope.spawn(|| {
-                    while let Some(own) = queue.lock().ok().and_then(|mut own| own.next()) {
-                        let outcome = ask(&list, own, &choice, &folder).and_then(|()| regrade(&list, own, &folder));
-                        let outcome = outcome.unwrap_or_else(|error| Outcome {
-                            name: own.name.clone(),
-                            asks: own.only.is_none(),
-                            seconds: 0.0,
-                            misses: vec![format!("돌리지 못했다: {error:#}")],
-                            strays: vec![],
-                            figures: vec![],
-                            answer: String::new(),
-                        });
-                        tell(&outcome);
-                        if let Ok(mut done) = done.lock() {
-                            done.push(outcome);
-                        }
-                    }
-                });
-            }
+        let done = each(&chosen, args.jobs, |own| {
+            ask(&list, own, &choice, &folder)?;
+            regrade(&list, own, &folder)
         });
-        failed |= !summarize(
-            kind,
-            done.into_inner().unwrap_or_default(),
-            chosen.len() == list.request.len(),
-        )?;
+        failed |= !summarize(kind, done, &list, &kept)?;
     }
     if failed {
         bail!("합격하지 못했다");
     }
     Ok(())
+}
+
+/// 몇 개씩 나란히 하고, 끝나는 대로 보인다.
+fn each(all: &[&Request], jobs: usize, work: impl Fn(&Request) -> Result<Outcome> + Sync) -> Vec<Outcome> {
+    let queue = Mutex::new(all.iter());
+    let done = Mutex::new(vec![]);
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.max(1) {
+            scope.spawn(|| {
+                while let Some(own) = queue.lock().ok().and_then(|mut own| own.next()) {
+                    let outcome = work(own).unwrap_or_else(|error| Outcome::broken(own, &error));
+                    tell(&outcome);
+                    if let Ok(mut done) = done.lock() {
+                        done.push(outcome);
+                    }
+                }
+            });
+        }
+    });
+    done.into_inner().unwrap_or_default()
 }
 
 fn tell(own: &Outcome) {
@@ -158,7 +213,7 @@ fn tell(own: &Outcome) {
     }
 }
 
-fn summarize(kind: Kind, mut all: Vec<Outcome>, is_whole: bool) -> Result<bool> {
+fn summarize(kind: Kind, mut all: Vec<Outcome>, list: &List, kept: &Path) -> Result<bool> {
     all.sort_by(|a, b| a.name.cmp(&b.name));
     let count = |asks: bool| all.iter().filter(|own| own.asks == asks).count();
     let passed = |asks: bool| all.iter().filter(|own| own.asks == asks && own.passes()).count();
@@ -176,8 +231,11 @@ fn summarize(kind: Kind, mut all: Vec<Outcome>, is_whole: bool) -> Result<bool> 
         seconds.get(seconds.len() / 2).copied().unwrap_or(0.0),
         seconds.last().copied().unwrap_or(0.0)
     );
-    let folder = Path::new("target/requests");
-    std::fs::create_dir_all(folder)?;
+    let unfinished = all.iter().filter(|own| is_unfinished(&own.answer)).count();
+    println!(
+        "하는 중이라는 말로 끝난 답 {unfinished}. 답과 고친 문서: {}",
+        kept.display()
+    );
     let told: Vec<Value> = all
         .iter()
         .map(|own| {
@@ -185,10 +243,13 @@ fn summarize(kind: Kind, mut all: Vec<Outcome>, is_whole: bool) -> Result<bool> 
         })
         .collect();
     std::fs::write(
-        folder.join(format!("{}.json", kind.program())),
+        kept.join(format!("{}.json", kind.program())),
         serde_json::to_string_pretty(&told)?,
     )?;
-    let asked = passed(true) == count(true);
+    if list.is_random {
+        return Ok(strays == 0 && figures == 0 && !all.iter().any(|own| own.is_broken));
+    }
+    let (asked, is_whole) = (passed(true) == count(true), all.len() == list.request.len());
     Ok(!is_whole && passed(false) == count(false) && asked
         || is_whole && passed(false) >= PASSING && asked && strays == 0 && figures == 0)
 }
