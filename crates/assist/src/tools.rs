@@ -504,10 +504,10 @@ pub(crate) fn view_of(session: &mut doocom_engine::Session, part: Part, view: &V
     let Value::Object(mut own) = own else {
         return Ok(own.to_string());
     };
-    own.remove("rev");
+    own.shift_remove("rev");
     let list = match part {
-        Part::Lines => own.remove("lines"),
-        Part::Looks => own.remove("looks"),
+        Part::Lines => own.shift_remove("lines"),
+        Part::Looks => own.shift_remove("looks"),
         _ => None,
     };
     let Some(Value::Array(list)) = list else {

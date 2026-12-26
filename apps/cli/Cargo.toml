@@ -17,8 +17,7 @@ doocom-engine.workspace = true
 doocom-fonts.workspace = true
 schemars = "1"
 serde = "1"
-# 값싼 요약을 큰 목록보다 앞에 적으려면 넣은 차례를 지켜야 한다.
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json.workspace = true
 toml = "1"
 
 [dev-dependencies]
