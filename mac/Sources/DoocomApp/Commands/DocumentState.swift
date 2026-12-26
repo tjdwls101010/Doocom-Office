@@ -79,9 +79,14 @@ struct Panels: Equatable {
     /// 창이 좁아 두컴 AI가 본문 위에 겹친다.
     var floats = false
 
-    enum Right { case inspector, assist }
-    /// 오른쪽에 보이는 것
-    var right: Right? { assist ? .assist : inspector ? .inspector : nil }
+    enum Part: CaseIterable { case sidebar, inspector, assist }
+
+    subscript(part: Part) -> Bool {
+        get { switch part { case .sidebar: sidebar; case .inspector: inspector; case .assist: assist } }
+        set { switch part { case .sidebar: sidebar = newValue; case .inspector: inspector = newValue; case .assist: assist = newValue } }
+    }
+    /// 오른쪽에 보이는 것들
+    var right: Set<Part> { Set([.inspector, .assist].filter { self[$0] }) }
 }
 
 /// 창 하나의 모습. 창마다 다를 수 있고, 새 창은 마지막에 바꾼 것을 따른다.
