@@ -40,9 +40,8 @@ extension DocumentWindowController {
             workspace.sidebar.open(pane)
             refreshNow()
         case .moveFocus(let way): if !workspace.moveFocus(way) { say("열려 있는 사이드바나 패널이 없습니다") }
-        // 두컴 AI가 그 자리에 있으면 속성 패널로 바꾼다.
         case .toggleInspector:
-            if state.panels.assist { assistant?.isShown = false; change { ($0.assist, $0.inspector, $0.favored) = (false, true, .inspector) } } else { toggle(\.inspector, isShown: state.panels.inspector, .inspector) }
+            toggle(\.inspector, isShown: state.panels.inspector, .inspector)
         case .toggleAssist: toggleAssistant()
         case .toggleRuler: change { $0.ruler.toggle() }
         case .toggleLineNumbers: change { $0.lineNumbers.toggle() }
@@ -67,13 +66,25 @@ extension DocumentWindowController {
         change {
             $0[keyPath: key] = !isShown
             if !isShown { $0.favored = panel }
+            // 닫았으면 남은 것은 두컴 AI다.
+            if panel == .inspector { $0.latest = isShown ? .assist : .inspector }
         }
     }
 
     func change(_ edit: (inout ViewOptions) -> Void) {
         var own = options
         edit(&own)
+        let width = workspace.bounds.width
+        let (before, after) = (PanelRule.visible(options, width: width), PanelRule.visible(own, width: width))
         setOptions(own)
+        // 열어 둔 오른쪽 판이 다른 것에 자리를 내주었으면, 왜 사라지고 언제 돌아오는지 창마다 한 번 말한다.
+        guard yielding == nil, let gone = before.right.subtracting(after.right).first(where: { $0 == .assist ? own.assist : own.inspector }) else { return }
+        var closed = own
+        closed.sidebar = false
+        let way = own.sidebar && PanelRule.holdsBoth(closed, width: width) ? "창을 넓히거나 사이드바를 닫으면" : "창을 넓히면"
+        let told = "\(gone == .assist ? "두컴 AI를" : "속성 패널을") 잠시 접었습니다. \(way) 함께 보입니다"
+        yielding = told
+        say(told)
     }
 
     // MARK: 모든 쪽 보기

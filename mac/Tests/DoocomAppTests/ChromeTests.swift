@@ -53,6 +53,27 @@ struct ChromeTests {
         #expect(PanelRule.visible(options, width: 640) == Panels(sidebar: false, inspector: false))
     }
 
+    /// (폭, 사이드바를 열어 두었는가, 마지막에 연 오른쪽 판, 보이는 판)
+    @Test("본문이 넉넉하면 속성과 두컴 AI를 나란히 보이고, 모자라면 마지막에 연 쪽을 남긴다", arguments: [
+        // 본문 520 + 속성 264 + 두컴 AI 340과 선 둘
+        (1126, false, .assist, Panels(sidebar: false, inspector: true, assist: true)), (1125, false, .assist, Panels(sidebar: false, assist: true)), (1125, false, .inspector, Panels(sidebar: false, inspector: true)),
+        // 거기에 사이드바 220과 선 하나
+        (1347, true, .assist, Panels(inspector: true, assist: true)), (1346, true, .assist, Panels(assist: true)), (1346, true, .inspector, Panels(inspector: true)),
+        (1240, true, .assist, Panels(assist: true)), (640, true, .assist, Panels(sidebar: false, assist: true, floats: true)),
+    ] as [(CGFloat, Bool, Panels.Part, Panels)])
+    func sideBySide(_ width: CGFloat, _ sidebar: Bool, _ latest: Panels.Part, _ expected: Panels) {
+        var options = ViewOptions(sidebar: sidebar, inspector: true)
+        (options.assist, options.latest) = (true, latest)
+        #expect(PanelRule.visible(options, width: width) == expected)
+        // 마지막에 연 속성이 ⌘F로 연 사이드바에 밀려 들어가지 않으면, 두컴 AI가 겹쳐서라도 보인다. 오른쪽이 비지 않는다.
+        options.favored = .sidebar
+        #expect(!PanelRule.visible(options, width: width).right.isEmpty)
+        options.favored = nil
+        // 하나만 열었으면 다른 것은 나타나지 않는다.
+        options.inspector = false
+        #expect(PanelRule.visible(options, width: width).inspector == false && PanelRule.visible(options, width: width).assist)
+    }
+
     @Test("⌘K 판, 찾기, 표, 개체, 섞인 값의 창")
     func otherFaces() throws {
         func shoot(_ name: String, inspector: Bool = false, _ prepare: (Bench) throws -> Void) throws {

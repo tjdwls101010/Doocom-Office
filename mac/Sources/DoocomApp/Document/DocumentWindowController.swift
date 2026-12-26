@@ -25,6 +25,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     }
     private var ownExport: ExportJob?
     private var isRefreshing = false
+    /// 속성과 두컴 AI 가운데 하나가 물러나는 까닭으로 이 창에서 한 말
+    var yielding: String?
     /// 칠 때마다 디스크에 묻지 않게, 파일이 바뀌었을 수 있을 때만 다시 본다.
     private var isFileLocked = false
     private var contentIsStale = true
@@ -202,12 +204,15 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     func refreshNow() {
         isRefreshing = false
         let before = state.context
+        // 열어 두었어도 폭이 모자라 숨은 동안 답이 끝나면 점이 켜져야 한다.
+        assistant?.isShown = PanelRule.visible(options, width: workspace.bounds.width).assist
         state = readState()
         Announcer.say(Self.told(from: before, to: state.context), from: pageView)
         invalidateRestorableState()
         window?.subtitle = !state.engine.editable ? "배포용 문서(읽기 전용)" : [isFileLocked ? "읽기 전용 파일" : nil, state.engine.lock.told].compactMap { $0 }.joined(separator: " · ")
         pageView.handles.selected = state.context.isObjectPicked ? state.context.object?.object : nil
         workspace.update(state)
+        if state.panels.right.count == 2, let yielding, workspace.status.message?.text == yielding { say(nil) }
         if state.context != before { workspace.assist?.selectionChanged() }
         workspace.followScroll()
         toolbar?.update(state)

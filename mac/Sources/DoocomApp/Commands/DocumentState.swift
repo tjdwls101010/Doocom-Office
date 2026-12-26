@@ -74,14 +74,19 @@ struct AssistState: Equatable {
 struct Panels: Equatable {
     var sidebar = true
     var inspector = false
-    /// 두컴 AI. 속성 패널의 자리를 나눠 쓰므로 둘이 함께 보이지 않는다.
+    /// 두컴 AI. 창이 넉넉하면 속성 패널의 오른쪽에 함께 보인다.
     var assist = false
     /// 창이 좁아 두컴 AI가 본문 위에 겹친다.
     var floats = false
 
-    enum Right { case inspector, assist }
-    /// 오른쪽에 보이는 것
-    var right: Right? { assist ? .assist : inspector ? .inspector : nil }
+    enum Part: CaseIterable { case sidebar, inspector, assist }
+
+    subscript(part: Part) -> Bool {
+        get { switch part { case .sidebar: sidebar; case .inspector: inspector; case .assist: assist } }
+        set { switch part { case .sidebar: sidebar = newValue; case .inspector: inspector = newValue; case .assist: assist = newValue } }
+    }
+    /// 오른쪽에 보이는 것들
+    var right: Set<Part> { Set([.inspector, .assist].filter { self[$0] }) }
 }
 
 /// 창 하나의 모습. 창마다 다를 수 있고, 새 창은 마지막에 바꾼 것을 따른다.
@@ -94,7 +99,7 @@ struct ViewOptions: Equatable {
     var marks = false
     /// 본문 대신 모든 쪽을 늘어놓는다. 잠깐 둘러보는 화면이라 다음 창에 넘기지 않는다.
     var allPages = false
-    /// 두컴 AI를 열어 둔 창인가. 닫으면 전에 보던 속성 패널이나 닫힌 상태로 돌아간다. 창마다의 것이라 다음 창에 넘기지 않는다.
+    /// 두컴 AI를 열어 둔 창인가. 창마다의 것이라 다음 창에 넘기지 않는다.
     var assist = false
     var bareLines = false
     /// 여백의 줄 번호
@@ -103,6 +108,8 @@ struct ViewOptions: Equatable {
     var inspectors: Set<ChromeLayout> = [.compact]
     /// 폭이 모자라 둘 중 하나만 보일 때 남길 판. 마지막에 연 것이다. 없으면 화면 구성이 정한다.
     var favored: Panel?
+    /// 속성과 두컴 AI 가운데 마지막에 연 것. `favored`는 ⌘F로 연 사이드바가 차지하기도 해서 따로 기억한다.
+    var latest = Panels.Part.assist
 
     enum Panel { case sidebar, inspector }
 

@@ -69,8 +69,7 @@ extension DocumentWindowController: AssistHost {
         if !preferences.assistIsOn { preferences.assistIsOn = true }
         if options.assist, state.panels.assist { return closeAssistant() }
         if AssistCenter.shared.found == nil { AssistCenter.shared.look(programs: preferences.assistPrograms) }
-        change { ($0.assist, $0.favored) = (true, nil) }
-        assistant?.isShown = true
+        change { ($0.assist, $0.latest, $0.favored) = (true, .assist, nil) }
         workspace.layoutSubtreeIfNeeded()
         workspace.assist?.update()
         workspace.assist?.takeFocus()
@@ -88,15 +87,15 @@ extension DocumentWindowController: AssistHost {
     func askForTerminal() {
         assistant?.askForTerminal()
         guard !(options.assist && state.panels.assist) else { return }
-        change { ($0.assist, $0.favored) = (true, nil) }
-        assistant?.isShown = true
+        change { ($0.assist, $0.latest, $0.favored) = (true, .assist, nil) }
         refreshNow()
     }
 
     private func closeAssistant() {
-        assistant?.isShown = false
+        // 옆의 속성에 있던 초점은 그대로 둔다.
+        let hadFocus = workspace.assist.map { FocusOrder.holds($0, in: window) } ?? true
         change { $0.assist = false }
-        returnToDocument()
+        if hadFocus { returnToDocument() }
     }
 
     /// 표시가 바뀌었다.
