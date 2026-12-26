@@ -185,6 +185,68 @@ fn 하던_말은_도구보다_늦게_닿아도_가려진다() {
 }
 
 #[test]
+fn 추론은_온_대로_전하고_다음_부탁에_넣지_않는다() {
+    let stage =
+        Stage::new("think 합계부터 본다\ncall read {}\nthink 120억이다\nsay 120억 원입니다\n---\nsay 네\n---\nsay 네");
+    let session = document();
+    let ask = |own: &Stage, text: &str| own.room.ask(own.asking(text), &session).unwrap();
+    ask(&stage, "매출이 얼마야?");
+    let all = stage.until(|own| matches!(own, Event::Finished { .. }));
+    let told: Vec<&str> = all
+        .iter()
+        .filter_map(|own| {
+            if let Event::Thought { text, .. } = own {
+                Some(&text[..])
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(told, ["합계부터 본다", "120억이다"]);
+    // 다른 모델로 바꾸면 앞의 대화를 글로 준다. 거기에도 추론은 없다.
+    let mut other = stage.asking("고마워");
+    other.choice.model = Some("opus".into());
+    stage.room.ask(other, &session).unwrap();
+    stage.finished();
+    let asks = stage.read("asks");
+    assert!(
+        asks.contains("120억 원입니다") && !asks.contains("합계부터 본다"),
+        "{asks}"
+    );
+}
+
+/// 도움말에 없는 옵션이라 모르는 판이 있을 수 있다. 사람은 아무 일도 없었던 것처럼 답을 받는다.
+#[test]
+fn 추론을_보이는_옵션을_모르는_판이면_그것_없이_다시_띄운다() {
+    let stage = Stage::new("say 첫 답\n---\nsay 둘째 답");
+    fs::write(stage.at("old"), "").unwrap();
+    let session = document();
+    stage.room.ask(stage.asking("안녕"), &session).unwrap();
+    let all = stage.until(|own| matches!(own, Event::Finished { .. } | Event::Failed { .. }));
+    assert!(matches!(all.last(), Some(Event::Finished { .. })), "{all:?}");
+    assert!(
+        all.iter()
+            .any(|own| matches!(own, Event::Text { text, .. } if text == "첫 답"))
+    );
+    assert_eq!(stage.read("refused").lines().count(), 1);
+    // 다른 대화도 같은 실행 파일이면 헛되이 띄우지 않는다.
+    let (put, events) = channel();
+    let other = Room::new(&stage.desk, move |event| _ = put.send(event)).unwrap();
+    other.ask(stage.asking("또 안녕"), &session).unwrap();
+    while !matches!(
+        events.recv_timeout(Duration::from_secs(30)).unwrap(),
+        Event::Finished { .. }
+    ) {}
+    assert_eq!(stage.read("refused").lines().count(), 1);
+    assert!(
+        stage
+            .read("launched")
+            .lines()
+            .all(|own| !own.contains("--thinking-display"))
+    );
+}
+
+#[test]
 fn 읽고_고치고_말하고_넣는다() {
     let stage = Stage::new(&format!(
         "call read {{\"find\": \"매출\"}}\n{REWRITE}\nsay 매출을 고쳤습니다.\n---\nsay 네."

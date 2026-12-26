@@ -52,6 +52,10 @@ pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
             command.extend([option.into(), own.into()]);
         }
     }
+    if launch.thoughts {
+        // 도움말에는 없는 옵션이다. 주지 않으면 낮은 노력에서 추론을 시작했다는 신호만 오고 글은 오지 않는다.
+        command.extend([faults::THOUGHTS.into(), "summarized".into()]);
+    }
     let plan = Plan {
         command,
         environment: launch
@@ -107,6 +111,11 @@ impl Talk for Claude {
                 match (event["type"].as_str(), event["delta"]["type"].as_str()) {
                     (Some("content_block_delta"), Some("text_delta")) => {
                         tell(Event::Text(event["delta"]["text"].as_str().unwrap_or("").to_owned()))
+                    }
+                    (Some("content_block_delta"), Some("thinking_delta")) => {
+                        // 글을 감춘 추론도 빈 조각을 보낸다.
+                        let own = event["delta"]["thinking"].as_str().filter(|own| !own.is_empty());
+                        own.map_or(vec![], |own| tell(Event::Thought(own.to_owned())))
                     }
                     (Some("content_block_start"), _) => match event["content_block"]["type"].as_str() {
                         Some("text") => tell(Event::Message),

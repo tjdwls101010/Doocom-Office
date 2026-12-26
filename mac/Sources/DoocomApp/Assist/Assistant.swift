@@ -44,6 +44,10 @@ struct AssistTurn: Equatable, Identifiable {
     var step: String?
     /// 그 일의 이름. 도구를 쓰는 일에만 있다.
     var stepName: String?
+    /// AI가 보낸 추론. 화면에만 있고, 보관하지도 다음 요청에 넣지도 않는다.
+    var thought = ""
+    /// 다음에 오는 추론은 새 문단이다.
+    var startsThought = false
     /// 마친 일들. 같은 일을 이어서 했으면 하나로 센다.
     var done: [Done] = []
     var since = Date.now
@@ -443,7 +447,12 @@ final class Assistant {
         case .aside(let number) where isCurrent(number):
             // 도구를 부르기 전에 한 말은 하던 일의 이야기다("확인하고 있습니다"). 끝난 답에 남으면 아직 하는 중으로 읽힌다.
             if !turns[at].answer.isEmpty { (turns[at].aside, turns[at].answer) = (turns[at].answer, "") }
+        case .thought(let number, let text) where isCurrent(number):
+            if turns[at].startsThought, !turns[at].thought.isEmpty { turns[at].thought += "\n\n" }
+            turns[at].startsThought = false
+            turns[at].thought += text
         case .thinking(let number) where isCurrent(number):
+            turns[at].startsThought = true
             guard turns[at].step != Self.thinking else { return }
             turns[at].go(to: Self.thinking)
         case .message(let number) where isCurrent(number):

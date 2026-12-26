@@ -1,7 +1,7 @@
 const Kind::ALL
 const SERVER
-enum Event { Ready, Thinking, Alive, Tool, Message, Text, Ended, Failed, Unknown }
-enum Fault { Missing, SignedOut, Limit, Model, Lost, Outside, Broken }
+enum Event { Ready, Thinking, Thought, Alive, Tool, Message, Text, Ended, Failed, Unknown }
+enum Fault { Missing, SignedOut, Limit, Model, Lost, Outside, NoThoughts, Broken }
 enum Kind { Claude, Codex, Antigravity }
 enum Status { SignedIn, SignedOut, Unknown }
 fn Agent::finish
@@ -17,4 +17,4 @@ fn shell_path
 fn status
 struct Agent
 struct Image { kind, base64 }
-struct Launch { program, path, home, model, effort, instructions, server, environment, gate }
+struct Launch { program, path, home, model, effort, thoughts, instructions, server, environment, gate }

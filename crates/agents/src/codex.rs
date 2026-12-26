@@ -125,6 +125,9 @@ impl Codex {
         if let Some(own) = &self.launch.effort {
             params["effort"] = json!(own);
         }
+        if self.launch.thoughts {
+            params["summary"] = json!("detailed");
+        }
         Some(ask(self.last, "turn/start", params))
     }
 
@@ -223,6 +226,10 @@ impl Codex {
         let tell = |event| vec![Reply::Tell(event)];
         match method {
             "item/agentMessage/delta" => tell(Event::Text(own["delta"].as_str().unwrap_or("").to_owned())),
+            "item/reasoning/summaryPartAdded" => tell(Event::Thinking),
+            "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
+                tell(Event::Thought(own["delta"].as_str().unwrap_or("").to_owned()))
+            }
             "item/started" => self.item(&own["item"], false),
             "item/completed" => self.item(&own["item"], true),
             "turn/started" => {

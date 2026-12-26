@@ -12,6 +12,12 @@ final class TurnView: NSStackView {
     /// 조각이 없으면 글이 위로 붙는다.
     private lazy var below = asked.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: 1)
     private let working = WorkingLine()
+    private let workingRow: NSStackView
+    /// 추론. 일하는 동안에는 일하는 줄의 끝에서, 끝난 뒤에는 답 위의 한 줄에서 펼친다. 펼쳐 둔 것은 답이 끝나도 접지 않는다.
+    private let thought = ThoughtView()
+    private lazy var peek = ThoughtView.button { [weak self] in self?.toggleThought() }
+    private lazy var recall = ThoughtView.button { [weak self] in self?.toggleThought() }
+    private var showsThought = false
     private let steps = StepList()
     private let answer = Prose.make()
     private let facts = Label("", Typeface.body, Palette.secondaryText, wraps: true)
@@ -26,6 +32,8 @@ final class TurnView: NSStackView {
     var onRevertAll: () -> Void = {}
     var onRemedy: (AssistTrouble.Remedy) -> Void = { _ in }
     var onPlace: (String) -> Void = { _ in }
+    /// 추론을 펼치거나 접었다.
+    var onThought: () -> Void = {}
     /// 답에 적힌 주소를 쪽 번호로
     var named: (String) -> String? = { _ in nil } { didSet { answer.named = named } }
 
@@ -36,7 +44,10 @@ final class TurnView: NSStackView {
         seal.setContentHuggingPriority(.required, for: .horizontal)
         factsLine = row([seal, facts], spacing: 6, align: .firstBaseline)
         all = row([], spacing: Space.small)
+        workingRow = row([working], spacing: Space.small)
         super.init(frame: .zero)
+        workingRow.addArrangedSubview(peek)
+        working.setContentHuggingPriority(.init(1), for: .horizontal)
         (orientation, spacing, alignment) = (.vertical, 10, .leading)
         translatesAutoresizingMaskIntoConstraints = false
         all.setViews([acceptAll, revertAll], in: .leading)
@@ -54,10 +65,12 @@ final class TurnView: NSStackView {
             below, asked.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 14), asked.trailingAnchor.constraint(lessThanOrEqualTo: bubble.trailingAnchor, constant: -14), asked.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -10),
             bubble.topAnchor.constraint(equalTo: holder.topAnchor), bubble.bottomAnchor.constraint(equalTo: holder.bottomAnchor), bubble.trailingAnchor.constraint(equalTo: holder.trailingAnchor), bubble.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor, constant: 36), fits,
         ])
-        for own in [holder, steps, working, answer, factsLine, card, all, trouble] as [NSView] {
+        for own in [holder, steps, workingRow, recall, thought, answer, factsLine, card, all, trouble] as [NSView] {
             addArrangedSubview(own)
-            own.widthAnchor.constraint(equalTo: widthAnchor).isActive = own !== all
+            own.widthAnchor.constraint(equalTo: widthAnchor).isActive = own !== all && own !== recall
         }
+        setCustomSpacing(Space.small, after: recall)
+        setCustomSpacing(14, after: thought)
         setCustomSpacing(14, after: holder)
         setCustomSpacing(12, after: factsLine)
         answer.onPlace = { [weak self] in self?.onPlace($0) }
@@ -85,9 +98,17 @@ final class TurnView: NSStackView {
         if shows { answer.show(turn.answer) }
         // 답하는 동안에는 몰랐던 곳을 끝나면 안다.
         if shows, old?.state != turn.state { answer.render() }
-        working.isHidden = !isWorking || shows
+        // 숨는 단추에 있던 초점은 시스템이 다른 데로 옮긴다. 숨기기 전에 봐 둔다.
+        let hadFocus = window?.firstResponder === peek
+        // 일하는 동안 이것들은 늘 같은 자리에 있고 오는 말은 그 아래에 보인다. 말과 도구가 번갈아 올 때 드나들면 읽던 곳이 튄다.
+        workingRow.isHidden = !isWorking
         (working.text, working.since) = (turn.step ?? Assistant.thinking, turn.since)
-        steps.isHidden = working.isHidden || turn.done.isEmpty
+        steps.isHidden = !isWorking || turn.done.isEmpty
+        thought.isLive = isWorking
+        if turn.thought != old?.thought { thought.show(turn.thought) }
+        fitThought()
+        // 답이 끝나면 펼치는 단추의 자리가 바뀐다. 초점도 따라간다.
+        if hadFocus, !recall.isHidden { window?.makeFirstResponder(recall) }
         steps.show(turn.done)
         if turn.facts != old?.facts { facts.tell(turn.facts ?? "") }
         factsLine.isHidden = turn.facts == nil
@@ -100,6 +121,21 @@ final class TurnView: NSStackView {
         default: trouble.show(nil)
         }
         if isNew { rise() }
+    }
+
+    /// 초점이 답 위의 '추론 보기'에 있는가
+    var holdsThoughtFocus: Bool { !recall.isHidden && window?.firstResponder === recall }
+
+    private func toggleThought() {
+        showsThought.toggle()
+        fitThought()
+        onThought()
+    }
+
+    private func fitThought() {
+        let (hasThought, isWorking) = (turn?.thought.contains { !$0.isWhitespace } == true, turn?.state == .working)
+        (peek.isHidden, recall.isHidden, thought.isHidden) = (!hasThought, !hasThought || isWorking, !hasThought || !showsThought)
+        for own in [peek, recall] { own.isUnfolded = showsThought }
     }
 
     /// 붙인 파일. 어디 있던 것인지 알면 누를 수 있다.

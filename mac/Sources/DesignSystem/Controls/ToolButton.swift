@@ -15,6 +15,8 @@ public final class ToolButton: NSButton, ShowsAccent {
     public var hasNews = false { didSet { if hasNews != oldValue { setAccessibilityHelp(hasNews ? "새 답이 있음" : nil); needsDisplay = true } } }
     /// 놓을 때가 아니라 누르는 순간 한다. 펼침 표시 없이 메뉴를 여는 단추는 이것만 켠다.
     public var opensOnPress = false
+    /// 이 단추가 펼친 것이 펼쳐져 있다. 표시가 위를 보고, 화면을 읽어 주는 기능도 안다.
+    public var isUnfolded = false { didSet { if isUnfolded != oldValue { cell?.setAccessibilityExpanded(isUnfolded); needsDisplay = true } } }
     private let act: @MainActor (ToolButton) -> Void
 
     public init(_ name: String, icon: Icon?, look: Look = .icon, isToggle: Bool = false, act: @escaping @MainActor (ToolButton) -> Void) {
@@ -100,7 +102,7 @@ public final class ToolButton: NSButton, ShowsAccent {
         }
         if opensMenu {
             let at = look == .large ? NSPoint(x: (bounds.width + size.width) / 2 + 2, y: 40) : NSPoint(x: bounds.width - 9, y: bounds.midY)
-            Chevron.draw(at: at, color: isEnabled ? Palette.secondaryText : Palette.disabledText)
+            Chevron.draw(at: at, color: isEnabled ? Palette.secondaryText : Palette.disabledText, up: isUnfolded)
         }
         if hasNews { Palette.text.setFill(); NSBezierPath(ovalIn: CGRect(x: bounds.maxX - 8, y: 2, width: 6, height: 6)).fill() }
         // 섞인 값은 색만으로 알 수 없으므로 아래에 짧은 줄을 하나 긋는다.

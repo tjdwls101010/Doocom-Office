@@ -40,6 +40,7 @@ impl Stage {
             home: folder.path().join("home"),
             model: None,
             effort: None,
+            thoughts: true,
             instructions: "지시".into(),
             server: vec!["/helper".into(), "mcp".into()],
             environment: vec![("DOOCOM_KEY".into(), "열쇠말".into())],
@@ -98,7 +99,7 @@ fn hear(events: &Receiver<Event>, mut each: impl FnMut(&Event)) -> (String, Even
             Event::Message => out += "¶",
             Event::Tool(own) => out += &format!("({own})"),
             Event::Ended | Event::Failed(_) => return (out, event),
-            Event::Ready { .. } | Event::Thinking | Event::Alive => {}
+            Event::Ready { .. } | Event::Thinking | Event::Thought(_) | Event::Alive => {}
             Event::Unknown(own) => out += &format!("<{own}>"),
         }
     }
@@ -157,6 +158,117 @@ fn 세_도구의_실제_기록이_같은_사건이_된다() {
             );
         }
     }
+}
+
+/// 부탁 하나에 온 추론. 새 추론의 시작은 `¶`다.
+fn thoughts(kind: Kind, record: &str) -> (Stage, String) {
+    let stage = Stage::replaying(record);
+    let (agent, events) = stage.start(kind);
+    agent.say("얼마나 줄이면 돼?", &[]);
+    let mut out = String::new();
+    let (_, end) = hear(&events, |event| match event {
+        Event::Thinking => out += "¶",
+        Event::Thought(own) => out += own,
+        _ => {}
+    });
+    assert_eq!(end, Event::Ended);
+    drop(agent);
+    (stage, out)
+}
+
+/// Claude의 것은 2026-12-26에 `--thinking-display summarized`로 받은 기록이다. Codex의 것은 0.180.0이 내놓는 공식 스키마(`codex app-server generate-json-schema`)의 꼴로, Antigravity의 것은 ACP의 꼴로 만든 예다.
+#[test]
+fn 보낸_추론만_그대로_전한다() {
+    let claude = fs::read_to_string("tests/records/claude-thoughts.txt").unwrap();
+    let (stage, told) = thoughts(Kind::Claude, &claude);
+    assert!(stage.read("args").contains("--thinking-display\nsummarized\n"));
+    assert!(
+        told.starts_with("¶I'm totaling the four items at 1730, so I need to cut 230."),
+        "{told}"
+    );
+    assert_eq!(told.matches('¶').count(), 1, "빈 조각은 전하지 않는다");
+
+    let note = |method: &str, params: &str| {
+        format!(r#"< {{"method":"{method}","params":{{"threadId":"t","turnId":"u",{params}}}}}"#)
+    };
+    let codex = [
+        "> 1".into(),
+        r#"< {"id":1,"result":{}}"#.into(),
+        "> 초기화".into(),
+        "> 대화".into(),
+        r#"< {"id":2,"result":{"thread":{"id":"t"},"model":"gpt"}}"#.into(),
+        "> 목록".into(),
+        "> 부탁".into(),
+        note(
+            "item/started",
+            r#""item":{"type":"reasoning","id":"r","summary":[],"content":[]}"#,
+        ),
+        note(
+            "item/reasoning/summaryTextDelta",
+            r#""itemId":"r","summaryIndex":0,"delta":"예산을 더한다""#,
+        ),
+        note("item/reasoning/summaryPartAdded", r#""itemId":"r","summaryIndex":1"#),
+        note(
+            "item/reasoning/summaryTextDelta",
+            r#""itemId":"r","summaryIndex":1,"delta":"줄인다""#,
+        ),
+        note(
+            "item/completed",
+            r#""item":{"type":"reasoning","id":"r","summary":["예산을 더한다","줄인다"],"content":[]}"#,
+        ),
+        note("turn/completed", r#""turn":{"id":"u","status":"completed"}"#),
+    ];
+    let (stage, told) = thoughts(Kind::Codex, &codex.join("\n"));
+    assert_eq!(told, "¶예산을 더한다¶줄인다");
+    assert!(
+        stage.read("sent").contains(r#""summary":"detailed""#),
+        "{}",
+        stage.read("sent")
+    );
+
+    let chunk = |own: &str| {
+        format!(r#"< {{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s","update":{own}}}}}"#)
+    };
+    let gemini = [
+        "> 1".into(),
+        r#"< {"jsonrpc":"2.0","id":1,"result":{}}"#.into(),
+        "> 새 대화".into(),
+        r#"< {"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","models":{"availableModels":[],"currentModelId":"g"}}}"#
+            .into(),
+        "> 부탁".into(),
+        chunk(r#"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"더하고 "}}"#),
+        chunk(r#"{"sessionUpdate":"usage_update","used":1,"size":2}"#),
+        chunk(r#"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"뺀다"}}"#),
+        chunk(r#"{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"230만 원"}}"#),
+        chunk(r#"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":""}}"#),
+        r#"< {"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}"#.into(),
+    ];
+    assert_eq!(thoughts(Kind::Antigravity, &gemini.join("\n")).1, "¶더하고 뺀다¶");
+}
+
+#[test]
+fn 추론을_보이는_옵션을_모르면_그렇다고_한다() {
+    let stage = Stage::new("echo \"error: unknown option '--thinking-display'\" >&2; exit 1");
+    let (agent, events) = stage.start(Kind::Claude);
+    agent.say("안녕", &[]);
+    assert!(matches!(hear(&events, |_| {}).1, Event::Failed(Fault::NoThoughts(_))));
+    for own in [
+        "option '--thinking-display <mode>' argument 'summarized' is invalid",
+        "Unsupported parameter: 'reasoning.summary' is not supported with this model",
+    ] {
+        let stage = Stage::new(&format!("echo \"error: {own}\" >&2; exit 1"));
+        let (agent, events) = stage.start(Kind::Claude);
+        agent.say("안녕", &[]);
+        assert!(
+            matches!(hear(&events, |_| {}).1, Event::Failed(Fault::NoThoughts(_))),
+            "{own}"
+        );
+    }
+    // 다른 옵션을 모르는 것은 추론 탓이 아니다.
+    let stage = Stage::new("echo \"error: unknown option '--restricted'\" >&2; exit 1");
+    let (agent, events) = stage.start(Kind::Claude);
+    agent.say("안녕", &[]);
+    assert!(matches!(hear(&events, |_| {}).1, Event::Failed(Fault::Lost(_))));
 }
 
 /// 뜻이 있는 다음 사건. 그때까지 오지 않으면 없다.
