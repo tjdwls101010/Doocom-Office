@@ -169,6 +169,10 @@ pub fn workshop_with_fields() -> Session {
 
 /// 예시를 부르기 전에 있어야 하는 것. 시험용 표에는 더할 수가 없고, 표는 하나뿐이다.
 pub fn prepare(session: &mut Session, command: &str) {
+    // 이 명령은 방금 만든 빈 문서에서만 된다.
+    if command == "document.start" {
+        *session = Session::new(doocom_engine::FileFormat::Hwpx, fonts());
+    }
     if command == "table.sum" {
         let own = serde_json::json!({ "find": { "text": "성진" }, "replace": "12", "from": "s1/p4/t1/r2c1/p1", "to": "s1/p4/t1/r2c1/p1" });
         session.run("text.replace", own).unwrap();

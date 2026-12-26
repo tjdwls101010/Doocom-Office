@@ -1,11 +1,13 @@
 use crate::{
     address::{Address, ObjectAddress},
+    cmd::start::Start,
     edit::Draft,
     inspect::{SubstitutedFont, Whereabouts},
     names::{MergedCell, Naming},
     queries::page_of,
-    registry::{CommandError, Outcome, find},
+    registry::{Command, CommandError, Outcome, find},
     session::{Session, changed},
+    templates::Unfilled,
 };
 use doocom_model::{
     document::Document, paragraph::ControlKind, position::Position, protection::Protection, source_token::SourceToken,
@@ -107,6 +109,9 @@ pub struct ScriptOutcome {
     pub merged_cells: Vec<MergedCell>,
     /// 이 컴퓨터에 없어 다른 것으로 그리는 글꼴. 문서에 적힌 이름은 그대로다. 있던 문서면 고치기 전에는 없던 것만이다. 나머지는 요약이 이미 말했다.
     pub substituted_fonts: Vec<SubstitutedFont>,
+    /// 템플릿에서 온 문서에 아직 남은 안내 문장, 빈 누름틀, 보기 그대로인 표. 없으면 적지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unfilled: Option<Unfilled>,
     /// 이 결과로는 알 수 없는 것
     pub unknown: Vec<&'static str>,
 }
@@ -176,6 +181,21 @@ impl Session {
         let mut draft = Draft::new(document);
         let mut naming = Naming::new(document);
         let mut caret = caret.clone();
+        // 이 명령은 문서를 통째로 바꾼다. 다른 명령의 주소는 부르기 전 문서의 것이라 가리킬 곳이 없다.
+        let count = ops.len();
+        if let Some(index) = ops
+            .iter()
+            .position(|own| own.command == Start::ID)
+            .filter(|_| count > 1)
+        {
+            return Err(ScriptError::Command {
+                index: index + 1,
+                command: Start::ID.into(),
+                source: CommandError::Refused(
+                    "이 명령은 홀로 실행한다. 문서가 통째로 바뀌어 함께 적은 주소가 가리킬 곳이 없다. 먼저 이것만 실행하고, 바뀐 문서를 읽어 그 주소로 나머지를 실행한다".into(),
+                ),
+            });
+        }
         for (index, Operation { command, name, with }) in ops.into_iter().enumerate() {
             let result = find(&command).and_then(|own| naming.apply(own, &mut draft, &caret, &mut lay, name, with));
             caret = result.map_err(|source| ScriptError::Command {
@@ -242,6 +262,7 @@ impl Session {
             first_moved: self.first_moved(starts),
             merged_cells,
             substituted_fonts,
+            unfilled: self.unfilled().map(Unfilled::brief),
             unknown,
         })
     }
