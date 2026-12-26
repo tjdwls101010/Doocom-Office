@@ -84,6 +84,9 @@ pub struct Spot {
     pub look: Option<Look>,
     /// 문단 밖의 것이면 그 이름
     pub setting: Option<&'static str>,
+    /// 바뀐 문단 모두. 종이 위에 표시할 때 쓰고, 많을 수 있어 답에는 적지 않는다.
+    #[serde(skip)]
+    pub(crate) paths: Arc<[ParagraphPath]>,
     /// 이곳만 되돌릴 수 있는가. 구역을 나눈 것은 문단들과 얽혀 있어 되돌리기로만 돌아간다.
     pub can_revert: bool,
 }
@@ -118,10 +121,24 @@ impl Look {
 const MOST: usize = 100;
 /// 이보다 긴 글은 잘라 보인다. 잘랐으면 끝이 `…`다.
 const LONGEST: usize = 400;
+/// 긴 글에서 바뀐 곳의 앞을 이만큼 함께 보인다.
+const CONTEXT: usize = 60;
 
-fn shown(own: &[&Paragraph]) -> String {
+fn whole(own: &[&Paragraph]) -> String {
     let text = own.iter().map(|own| every_text(own).trim().to_owned());
-    shorten(&text.collect::<Vec<_>>().join("\n"))
+    text.collect::<Vec<_>>().join("\n")
+}
+
+/// 긴 글이면 바뀐 곳의 조금 앞부터 보인다. 앞에서부터 자르면 정작 바뀐 말이 보이지 않는다.
+fn from_change(before: &str, after: &str) -> (String, String) {
+    let is_long = |own: &str| own.chars().nth(LONGEST).is_some();
+    let same = before.chars().zip(after.chars()).take_while(|(a, b)| a == b).count();
+    let skipped = same.saturating_sub(CONTEXT);
+    if skipped == 0 || before.is_empty() || after.is_empty() || !(is_long(before) || is_long(after)) {
+        return (shorten(before), shorten(after));
+    }
+    let rest = |own: &str| format!("…{}", shorten(&own.chars().skip(skipped).collect::<String>()));
+    (rest(before), rest(after))
 }
 
 fn shorten(text: &str) -> String {
@@ -508,7 +525,7 @@ impl Review {
             let (shown_before, shown_after) = match (rebuilt, before.first(), after.first()) {
                 // 표의 틀이 바뀌었으면 글이 길다. 없어진 글과 새 글만 보인다.
                 (true, Some(old), Some(new)) => only_changed(old, new),
-                _ => (shown(&before), shown(&after)),
+                _ => from_change(&whole(&before), &whole(&after)),
             };
             let is_look = group.kind == SpotKind::Look;
             let start = now.paragraph(first).map_or(0, |own| own.text_start());
@@ -525,6 +542,7 @@ impl Review {
                 cut,
                 paragraphs: paths.iter().take(MOST).map(|own| Address::of(now, own)).collect(),
                 count: paths.len(),
+                paths: paths.into(),
                 look,
                 setting: None,
                 can_revert: true,
@@ -552,6 +570,7 @@ impl Review {
                 written: vec![],
                 cut: vec![],
                 paragraphs: vec![],
+                paths: Arc::from([]),
                 count: 0,
                 look: None,
                 setting: Some(own.key.name()),
@@ -746,10 +765,23 @@ fn label(now: &Document, path: &ParagraphPath) -> Option<String> {
         let text = text.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
         (!text.is_empty() && text.chars().count() <= 20).then_some(text)
     };
-    let left = (0..cell.column)
-        .rev()
-        .find_map(|column| table.cell_at(cell.row, column));
+    let fill = |list: usize| table.cells.get(list).and_then(|own| own.border_fill);
+    let differs = |own: &usize| fill(*own) != cell.border_fill;
+    // 이름을 적은 칸은 채우는 칸과 바탕이나 테두리가 다른 일이 많다. 가까운 것부터 찾고, 없으면 그 줄의 첫 칸이다.
+    let beside = || {
+        (0..cell.column)
+            .rev()
+            .filter_map(|column| table.cell_at(cell.row, column))
+    };
+    let left = beside().find(differs).or_else(|| beside().next_back());
+    // 맨 위 줄은 제목 줄이거나 모양이 다를 때만 이름이다. 양식의 맨 위 칸에는 채운 값이 있다.
     let top = (cell.row > 0).then(|| table.cell_at(0, cell.column)).flatten();
-    let own = [left, top].into_iter().flatten().filter(|own| *own != list);
-    own.into_iter().find_map(text)
+    let is_head = |own: &usize| left.is_none() || differs(own) || table.cells.get(*own).is_some_and(|own| own.header);
+    let names = [left, top.filter(is_head)]
+        .into_iter()
+        .flatten()
+        .filter(|own| *own != list);
+    let mut names: Vec<String> = names.filter_map(text).collect();
+    names.dedup();
+    (!names.is_empty()).then(|| names.join(" · "))
 }

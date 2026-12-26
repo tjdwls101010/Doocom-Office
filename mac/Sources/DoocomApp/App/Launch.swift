@@ -72,6 +72,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 
     /// 스스로 끝내는 것은 저장할지 이미 물은 뒤다.
     func applicationWillTerminate(_ notification: Notification) {
+        // 놓기만 하면 AI의 프로세스를 끝내던 스레드가 앱과 함께 사라져 프로세스가 남을 수 있다.
+        for case let own as DocumentWindowController in NSDocumentController.shared.documents.flatMap(\.windowControllers) { own.assistant?.close(waits: true) }
         NSDocumentController.shared.documents.forEach { ($0 as? HancomDocument)?.recovery?.discard() }
         DocumentController.recovery?.finish()
     }
@@ -94,6 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         case .about: showAbout()
         case .start: showStart()
         case .settings: show("설정") { [preferences] in SettingsView(preferences: preferences) }
+        case .assistSettings:
+            act(.settings)
+            (panel("설정")?.contentView as? SettingsView)?.select(SettingsView.assistTab)
         // 단축키를 바꾼 뒤 열면 바뀐 것이 보이도록 매번 새로 만든다.
         case .shortcutHelp: show("단축키와 도움말", isResizable: true, isFresh: true) { [preferences] in HelpView(keymap: preferences.keymap) }
         case .website: URL(string: Brand.current.repository).map { _ = NSWorkspace.shared.open($0) }

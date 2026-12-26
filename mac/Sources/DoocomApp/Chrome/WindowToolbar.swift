@@ -21,8 +21,10 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     let toolbar: NSToolbar
     private weak var search: PaletteButton?
 
-    init(host: CommandHost, layout: ChromeLayout) {
-        (self.host, self.layout) = (host, layout)
+    private let hasAssistant: Bool
+
+    init(host: CommandHost, layout: ChromeLayout, hasAssistant: Bool = false) {
+        (self.host, self.layout, self.hasAssistant) = (host, layout, hasAssistant)
         controls = ControlSet(host: host)
         // 이름이 같은 도구 막대끼리는 시스템이 항목을 함께 바꾼다. 한 창을 좁혀 단추를 빼면 넓은 창에서도 사라진다.
         toolbar = NSToolbar(identifier: "document.\(layout.rawValue).\(UUID().uuidString)")
@@ -35,7 +37,11 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     /// 이 기능의 단추. 좁아서 `»`로 밀려났으면 없다.
     func button(_ command: CommandID) -> NSView? { toolbar.visibleItems?.first { $0.itemIdentifier == Self.id(command) }?.view }
 
-    func update(_ state: DocumentState) { controls.update(state) }
+    func update(_ state: DocumentState) {
+        controls.update(state)
+        (button("view.assist") as? ToolButton)?.hasNews = state.assist.hasNews
+    }
+
     func fit(width: CGFloat) {
         // 검색 칸이 넓은 채면 다시 실행과 속성 패널까지 `»`로 밀려난다.
         search?.shrinks = width < Self.roomForSharing
@@ -51,7 +57,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         let middle = layout == .compact ? [Self.insert, .flexibleSpace] : []
-        return Self.leading.map(Self.id) + [.flexibleSpace] + middle + [Self.search, Self.id("file.share"), Self.id("view.inspector")]
+        return Self.leading.map(Self.id) + [.flexibleSpace] + middle + [Self.search, Self.id("file.share"), Self.id("view.inspector")] + (hasAssistant ? [Self.id("view.assist")] : [])
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }

@@ -1,0 +1,473 @@
+import AppKit
+import DesignSystem
+import DoocomKit
+import PDFKit
+import UniformTypeIdentifiers
+
+/// 오른쪽의 두컴 AI. 대화와 고친 곳의 카드와 부탁을 적는 칸이 있다.
+@MainActor
+final class AssistPanel: Surface {
+    static let width: CGFloat = 340
+    private static let margin: CGFloat = 16
+
+    let assistant: Assistant
+    private let center: AssistCenter
+    private let preferences: Preferences
+    let composer = Composer()
+    private let scroll = NSScrollView()
+    private let list = NSStackView()
+    private var turns: [Int: TurnView] = [:]
+    private let start = NSStackView()
+    private var ideas: [AssistIdea] = []
+    private let setup = SetupCard()
+    private let lock = LockCard()
+    private lazy var fresh = ToolButton("새 대화", icon: .symbol("square.and.pencil")) { [weak self] _ in self?.startOver() }
+    private lazy var more = ToolButton("더 보기", icon: .symbol("ellipsis")) { [weak self] in self?.openMore($0) }
+    private lazy var down = PillButton("맨 아래로", height: 26) { [weak self] in self?.follow(true) }
+    /// 새 글을 따라간다. 사람이 위로 올렸으면 멈춘다.
+    private var follows = true
+
+    /// 창이 좁아 본문 위에 겹쳐 떠 있다. 종이가 비치지 않게 불투명하게 칠한다.
+    var isFloating = false { didSet { if isFloating != oldValue { needsDisplay = true; needsLayout = true } } }
+
+    override func layout() {
+        super.layout()
+        wantsLayer = true
+        guard let layer else { return }
+        (layer.shadowOpacity, layer.shadowRadius, layer.shadowOffset) = (isFloating ? 0.28 : 0, 9, .zero)
+        // 그림자는 본문 쪽으로만 진다. 위의 리본과 아래의 상태줄로 번지지 않게 왼쪽 끝에만 둔다.
+        layer.shadowPath = CGPath(rect: CGRect(x: 0, y: 16, width: 24, height: max(0, bounds.height - 32)), transform: nil)
+        FocusOrder.link(self)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isFloating else { return super.draw(dirtyRect) }
+        Palette.chrome.setFill()
+        bounds.fill()
+    }
+
+    /// 본문의 이곳을 보인다.
+    var onGo: (String, String) -> Void = { _, _ in }
+    var onReturn: () -> Void = {}
+    var onSettings: () -> Void = {}
+    /// 고른 것(글, 표, 없음)과, 채울 칸이 많은 문서인가
+    var focus: () -> (AssistIdea.Focus, hasBlanks: Bool) = { (.none, false) }
+
+    init(assistant: Assistant, center: AssistCenter = .shared, preferences: Preferences) {
+        (self.assistant, self.center, self.preferences) = (assistant, center, preferences)
+        super.init(Palette.frame)
+        fixed(width: Self.width)
+        let title = Label("두컴 AI", Typeface.heading)
+        for own in [fresh, more] { (own.toolTip, own.takesFocus) = (own.title, true) }
+        more.opensOnPress = true
+        (list.orientation, list.spacing, list.alignment) = (.vertical, 26, .leading)
+        let holder = Flipped()
+        list.pin(to: holder, insets: NSEdgeInsets(top: 4, left: Self.margin, bottom: 18, right: Self.margin))
+        (scroll.documentView, scroll.drawsBackground, scroll.hasVerticalScroller, scroll.autohidesScrollers) = (holder, false, true, true)
+        holder.translatesAutoresizingMaskIntoConstraints = false
+        (start.orientation, start.spacing, start.alignment) = (.vertical, 0, .leading)
+        for view in [scroll, title, fresh, more, start, setup, down, lock, composer] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            title.topAnchor.constraint(equalTo: topAnchor, constant: 15), title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.margin),
+            more.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), more.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            fresh.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -4), fresh.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            scroll.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12), scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -6),
+            holder.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), holder.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor), holder.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            start.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), start.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), start.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -14),
+            setup.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.margin), setup.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.margin), setup.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 18),
+            lock.leadingAnchor.constraint(equalTo: composer.leadingAnchor), lock.trailingAnchor.constraint(equalTo: composer.trailingAnchor), lock.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -8),
+            down.centerXAnchor.constraint(equalTo: centerXAnchor), down.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -10),
+            composer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), composer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), composer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("두컴 AI")
+        wire()
+        assistant.onChange = { [weak self] in self?.update() }
+        NotificationCenter.default.addObserver(self, selector: #selector(centerChanged), name: AssistCenter.changed, object: center)
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        update()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    private func wire() {
+        composer.onSend = { [weak self] text in
+            guard let self, self.assistant.send(text) else { return }
+            self.composer.text = ""
+            self.follow(true)
+        }
+        lock.onAnswer = { [weak self] isAllowed in
+            guard let self else { return }
+            if let text = self.assistant.answerLock(isAllowed) { self.composer.text = text }
+            self.follow(true)
+            self.takeFocus()
+        }
+        composer.onStop = { [weak self] in self?.assistant.stop() }
+        composer.onEscape = { [weak self] in
+            guard let self else { return }
+            self.cancelOperation(nil)
+        }
+        composer.onUp = { [weak self] in
+            guard let last = self?.start.arrangedSubviews.last as? IdeaRow, self?.start.isHidden == false else { return false }
+            return self?.window?.makeFirstResponder(last) ?? false
+        }
+        composer.onAttach = { [weak self] _ in self?.chooseFiles() }
+        composer.onFiles = { [weak self] in self?.attach($0) }
+        composer.onMode = { [weak self] in self?.openModes($0) }
+        composer.onAgent = { [weak self] in self?.openAgents($0) }
+        setup.onLogin = { [weak self] in self?.logIn($0) }
+        setup.onRefresh = { [weak self] in self.map { $0.center.look(programs: $0.preferences.assistPrograms) } }
+        setup.onSettings = { [weak self] in self?.onSettings() }
+        setup.onChoose = { [weak self] kind in
+            guard let self else { return }
+            (self.preferences.assistAgent, self.preferences.assistIsReady) = (kind, true)
+            self.update()
+            self.takeFocus()
+        }
+    }
+
+    // MARK: 그리기
+
+    @objc private func centerChanged() { update() }
+
+    /// 고른 것이 바뀌었다. 조각과 할 일이 따라온다.
+    func selectionChanged() { if !isHidden { update() } }
+
+    func update() {
+        let isReady = preferences.assistIsReady && assistant.agent != nil
+        let isEmpty = assistant.turns.isEmpty
+        setup.isHidden = isReady || !isEmpty
+        if !setup.isHidden { setup.update(center.found, isLooking: center.isLooking) }
+        let isAsking = assistant.asking != nil && isReady
+        if isAsking, let agent = assistant.agent { lock.update(agent.kind) }
+        let wasAsking = !lock.isHidden
+        lock.isHidden = !isAsking
+        start.isHidden = !isReady || !isEmpty || isAsking
+        scroll.isHidden = isEmpty
+        composer.isHidden = !isReady && isEmpty
+        (fresh.isEnabled, more.isEnabled) = (!isEmpty, isReady || !isEmpty)
+        if !start.isHidden { showIdeas() }
+        showTurns()
+        let agent = assistant.agent
+        let model = agent.flatMap { preferences.assistModels[$0.kind] }.flatMap { id in center.models[agent?.kind ?? ""]?.first { $0.id == id }?.name ?? id }
+        composer.update(
+            Composer.Shown(sight: assistant.sight, files: assistant.attached, mode: assistant.mode, agent: agent.map { [AssistCenter.name($0.kind), model].compactMap { $0 }.joined(separator: " · ") }, isWorking: assistant.isWorking, blocked: agent == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : nil, placeholder: isEmpty ? "무엇이든 부탁하세요" : "더 부탁할 것을 적으세요", canEdit: assistant.host?.session.state?.editable ?? true),
+            dropSight: { [weak self] in self?.assistant.dropSight() }, seeDocument: { [weak self] in self?.assistant.seeDocument() }, detach: { [weak self] in self?.assistant.detach($0) }
+        )
+        FocusOrder.link(self)
+        if isAsking, !wasAsking { window?.makeFirstResponder(lock.first) }
+    }
+
+    private func showIdeas() {
+        let (focus, hasBlanks) = focus()
+        let now = AssistIdea.ideas(focus, hasBlanks: hasBlanks)
+        guard now != ideas || start.arrangedSubviews.isEmpty else { return }
+        let isFirst = ideas.isEmpty
+        ideas = now
+        start.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let hello = Label(focus == .none ? "이 문서에서\n무엇을 할까요?" : focus == .table ? "고른 표를\n어떻게 할까요?" : "고른 글을\n어떻게 할까요?", Typeface.greeting, Palette.text, wraps: true)
+        let head = NSView()
+        hello.pin(to: head, insets: NSEdgeInsets(top: 0, left: 8, bottom: 14, right: 8))
+        start.addArrangedSubview(head)
+        for (index, idea) in now.enumerated() {
+            let row = IdeaRow(idea) { [weak self] in _ = self?.assistant.send(idea.ask) }
+            row.onLeave = { [weak self] way in
+                guard let self else { return }
+                let rows = self.start.arrangedSubviews.compactMap { $0 as? IdeaRow }
+                self.window?.makeFirstResponder(rows.indices.contains(index + way) ? rows[index + way] : way > 0 ? self.composer.input : rows[index])
+            }
+            start.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: start.widthAnchor).isActive = true
+            if isFirst { row.rise(after: 0.03 * Double(index)) }
+        }
+    }
+
+    private func showTurns() {
+        let ids = Set(assistant.turns.map(\.id))
+        for (id, view) in turns where !ids.contains(id) {
+            view.removeFromSuperview()
+            turns[id] = nil
+        }
+        // 카드는 가장 새 답 하나에만 살아 있다. 앞의 답에서 남은 곳도 거기에 함께 있다.
+        let spots = assistant.report.map(ReviewWords.ordered) ?? []
+        let holder = assistant.turns.last { $0.state != .working }?.id
+        for turn in assistant.turns {
+            let view = turns[turn.id] ?? make(turn)
+            var own = turn
+            if turn.id != holder || spots.isEmpty, turn.changed > 0, turn.state == .done { own.facts = [turn.facts, "고친 곳 \(turn.changed)"].compactMap { $0 }.joined(separator: " · ") }
+            view.update(own, spots: turn.id == holder ? spots : [], opened: assistant.opened, streams: assistant.mode == .ask)
+        }
+        if follows { follow() } else { showDown() }
+    }
+
+    private func make(_ turn: AssistTurn) -> TurnView {
+        let own = TurnView()
+        turns[turn.id] = own
+        list.addArrangedSubview(own)
+        own.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+        let id = turn.id
+        let now = { [weak self] in self?.assistant.turns.first { $0.id == id } }
+        own.named = { [weak self] address in now().flatMap { self?.assistant.place(address, in: $0) }.map { $0.page.map { "\($0)쪽" } ?? "그곳" } }
+        own.onPlace = { [weak self] address in
+            guard let self, let turn = now() else { return }
+            guard let place = self.assistant.place(address, in: turn) else {
+                self.assistant.host?.say("답이 가리킨 곳이 그사이 지워졌습니다", isUrgent: false)
+                return
+            }
+            self.onGo(place.at, place.at)
+        }
+        own.onAcceptAll = { [weak self] in self?.assistant.accept(nil) }
+        own.onRevertAll = { [weak self] in self?.assistant.revert(nil) }
+        own.card.onAccept = { [weak self] in self?.settle($0) { $0.accept([$1]) } }
+        own.card.onRevert = { [weak self] in self?.settle($0) { $0.revert([$1]) } }
+        own.card.onOpen = { [weak self] in self?.open($0) }
+        own.onRemedy = { [weak self] in self?.remedy($0) }
+        return own
+    }
+
+    /// 확인하거나 되돌린 다음 곳을 펼친다. 하나씩 이어서 볼 수 있다.
+    private func settle(_ spot: ReviewSpot, _ act: (Assistant, ReviewSpot) -> Void) {
+        let spots = assistant.report.map(ReviewWords.ordered) ?? []
+        let next = spots.firstIndex { $0.id == spot.id }.flatMap { at in spots.indices.contains(at + 1) ? spots[at + 1] : at > 0 ? spots[at - 1] : nil }
+        act(assistant, spot)
+        if let next, assistant.report?.spots.contains(where: { $0.id == next.id }) == true { open(next) }
+    }
+
+    /// 카드의 줄을 펼치고 본문을 그곳으로 옮긴다.
+    func open(_ spot: ReviewSpot?) {
+        assistant.opened = spot?.id
+        assistant.onMarks()
+        guard let spot else { return }
+        let place = spot.written.first?.first ?? spot.cut.first ?? spot.at
+        // 고르지 않고 커서만 옮긴다. 고르면 다음 부탁이 그 글만 고치는 것이 된다.
+        onGo(place, place)
+    }
+
+    /// 본문의 번호를 눌렀다. 카드의 그 줄을 펼쳐 보인다.
+    func reveal(_ id: UInt64) {
+        assistant.opened = id
+        assistant.onMarks()
+        layoutSubtreeIfNeeded()
+        guard let turn = assistant.turns.last(where: { $0.state != .working }), let row = turns[turn.id]?.card.row(id) else { return }
+        row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -12))
+    }
+
+    private func remedy(_ own: AssistTrouble.Remedy) {
+        switch own {
+        case .again: assistant.again()
+        case .otherAgent:
+            // 다음으로 쓸 수 있는 것에게 바로 다시 보낸다.
+            guard let now = assistant.agent, let other = center.ready.first(where: { $0.kind != now.kind }) else { return onSettings() }
+            preferences.assistAgent = other.kind
+            assistant.again()
+        case .checkLogin(let command): Terminal.run(command)
+        case .settings: onSettings()
+        case .goTo(let place): onGo(place, place)
+        }
+    }
+
+    private func logIn(_ agent: AssistAgent) { Terminal.run(agent.login) }
+
+    // MARK: 따라가기
+
+    @objc private func scrolled() {
+        guard let document = scroll.documentView, !scroll.isHidden else { return }
+        follows = scroll.contentView.bounds.maxY >= document.frame.height - 24
+        showDown()
+    }
+
+    private func showDown() { down.isHidden = follows || scroll.isHidden }
+
+    private func follow(_ now: Bool = false) {
+        if now { follows = true }
+        layoutSubtreeIfNeeded()
+        guard let document = scroll.documentView else { return }
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: max(0, document.frame.height - scroll.contentView.bounds.height)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        showDown()
+    }
+
+    // MARK: 메뉴
+
+    private func startOver() {
+        assistant.startOver()
+        takeFocus()
+    }
+
+    private func openMore(_ button: NSView) {
+        let menu = NSMenu()
+        menu.addItem(ClosureItem("이 대화 지우기", unavailable: assistant.turns.isEmpty ? "아직 나눈 말이 없습니다" : nil) { [weak self] in self?.startOver() })
+        menu.addItem(.separator())
+        menu.addItem(ClosureItem("두컴 AI 설정…") { [weak self] in self?.onSettings() })
+        DocumentWindowController.popUp(menu, NSPoint(x: 0, y: button.bounds.maxY + 4), button)
+    }
+
+    private func openModes(_ button: NSView) {
+        guard assistant.host?.session.state?.editable != false else { return NSSound.beep() }
+        let menu = NSMenu()
+        for mode in Assistant.Mode.allCases {
+            let item = ClosureItem(mode.name) { [weak self] in self?.assistant.mode = mode }
+            item.state = mode == assistant.mode ? .on : .off
+            item.image = NSImage(systemSymbolName: mode.icon, accessibilityDescription: nil)
+            if #available(macOS 14.4, *) { item.subtitle = mode.told } else { item.toolTip = mode.told }
+            menu.addItem(item)
+        }
+        DocumentWindowController.popUp(menu, NSPoint(x: 0, y: button.bounds.maxY + 4), button)
+    }
+
+    /// AI와 그 모델. 쓸 수 없는 것은 까닭과 함께 흐리게 보인다.
+    private func openAgents(_ button: NSView) {
+        let menu = NSMenu()
+        for kind in AssistCenter.order {
+            let own = center.agent(kind)
+            let reason: String? = own?.program == nil ? "깔려 있지 않습니다" : own?.status == .signedOut ? "로그인하지 않았습니다" : nil
+            let item = ClosureItem(AssistCenter.name(kind) + (reason.map { " · \($0)" } ?? ""), unavailable: reason) { [weak self] in self?.preferences.assistAgent = kind }
+            item.state = kind == assistant.agent?.kind ? .on : .off
+            menu.addItem(item)
+        }
+        if let agent = assistant.agent {
+            menu.addItem(.separator())
+            let choices = NSMenu()
+            let chosen = preferences.assistModels[agent.kind]
+            let usual = ClosureItem("기본값") { [weak self] in self?.preferences.assistModels[agent.kind] = nil }
+            usual.state = chosen == nil ? .on : .off
+            choices.addItem(usual)
+            let all = center.models[agent.kind] ?? []
+            for model in all {
+                let item = ClosureItem(model.name) { [weak self] in self?.preferences.assistModels[agent.kind] = model.id }
+                item.state = model.id == chosen ? .on : .off
+                choices.addItem(item)
+            }
+            if all.isEmpty { choices.addItem(ClosureItem("한 번 부탁하면 고를 수 있는 모델이 보입니다", unavailable: "아직 모릅니다") {}) }
+            let model = NSMenuItem(title: "\(AssistCenter.name(agent.kind))의 모델", action: nil, keyEquivalent: "")
+            model.submenu = choices
+            menu.addItem(model)
+        }
+        menu.addItem(.separator())
+        menu.addItem(ClosureItem("두컴 AI 설정…") { [weak self] in self?.onSettings() })
+        DocumentWindowController.popUp(menu, NSPoint(x: 0, y: button.bounds.maxY + 4), button)
+    }
+
+    // MARK: 자료
+
+    private func chooseFiles() {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        (panel.allowsMultipleSelection, panel.prompt, panel.message) = (true, "붙이기", "두컴 AI에게 보일 파일을 고르세요. 고른 AI의 회사로 보내집니다.")
+        panel.beginSheetModal(for: window) { [weak self] in if $0 == .OK { self?.attach(panel.urls) } }
+    }
+
+    func attach(_ urls: [URL]) {
+        for url in urls {
+            Task {
+                do {
+                    let file = try await Task.detached { try Self.read(url) }.value
+                    assistant.attach(file)
+                } catch { assistant.host?.say("\(url.lastPathComponent): \(error.localizedDescription)", isUrgent: true) }
+            }
+        }
+    }
+
+    /// PDF의 글은 PDFKit이 뽑는다. 글이 없으면(훑어 만든 PDF) 붙이지 않고 그렇다고 말한다.
+    nonisolated private static func read(_ url: URL) throws -> AssistAttachment {
+        guard UTType(filenameExtension: url.pathExtension)?.conforms(to: .pdf) == true else { return try AssistAttachment(opening: url) }
+        guard let pdf = PDFDocument(url: url) else { throw EngineError(reason: "PDF를 열지 못했다") }
+        let pages = (0..<pdf.pageCount).map { "[\($0 + 1)쪽]\n\(pdf.page(at: $0)?.string ?? "")" }
+        guard pages.contains(where: { $0.count > 12 }) else { throw EngineError(reason: "글이 없는 PDF다. 쪽을 그림으로 저장해 붙인다") }
+        return try AssistAttachment(opening: url, text: pages.joined(separator: "\n\n"))
+    }
+
+    // MARK: 초점
+
+    func takeFocus() {
+        FocusOrder.link(self)
+        window?.makeFirstResponder(composer.isHidden ? setup.first ?? more : composer.input)
+    }
+
+    override func cancelOperation(_ sender: Any?) { if assistant.asking != nil { lock.onAnswer(false) } else if assistant.isWorking { assistant.stop() } else { onReturn() } }
+}
+
+/// 비어 있을 때의 할 일 하나
+@MainActor
+final class IdeaRow: NSView {
+    private let act: () -> Void
+    private let idea: AssistIdea
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    /// 위아래 화살표로 옆의 줄로 간다.
+    var onLeave: (Int) -> Void = { _ in }
+
+    init(_ idea: AssistIdea, act: @escaping () -> Void) {
+        (self.idea, self.act) = (idea, act)
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 36).isActive = true
+        focusRingType = .none
+        toolTip = idea.ask
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(idea.title)
+        setAccessibilityHelp(idea.ask)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; return true }
+    override func resignFirstResponder() -> Bool { needsDisplay = true; return true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let isOn = isHovering || window?.firstResponder === self
+        if isOn {
+            Palette.plate.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: Radius.row, yRadius: Radius.row).fill()
+        }
+        let color = isOn ? Palette.text : Palette.secondaryText
+        do {
+            let icon = Icon.symbol(idea.icon).image(points: 13)
+            let size = icon.size
+            icon.colored(color, in: self).draw(in: CGRect(x: 18 - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        let text = NSAttributedString(string: idea.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: Palette.text])
+        text.draw(at: NSPoint(x: 36, y: bounds.midY - text.size().height / 2))
+    }
+
+    func rise(after delay: Double) {
+        guard window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        wantsLayer = true
+        let (move, fade) = (CABasicAnimation(keyPath: "transform.translation.y"), CABasicAnimation(keyPath: "opacity"))
+        (move.fromValue, move.toValue, fade.fromValue, fade.toValue) = (6, 0, 0, 1)
+        for own in [move, fade] {
+            (own.beginTime, own.duration, own.fillMode, own.timingFunction) = (CACurrentMediaTime() + delay, 0.18, .backwards, CAMediaTimingFunction(name: .easeOut))
+            layer?.add(own, forKey: own.keyPath)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) { act() }
+    override func keyDown(with event: NSEvent) {
+        switch event.specialKey {
+        case .upArrow: onLeave(-1)
+        case .downArrow: onLeave(1)
+        case .carriageReturn, .enter: act()
+        case _ where event.charactersIgnoringModifiers == " ": act()
+        default: super.keyDown(with: event)
+        }
+    }
+    override func accessibilityPerformPress() -> Bool { act(); return true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+}

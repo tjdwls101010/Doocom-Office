@@ -30,6 +30,12 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     private var contentIsStale = true
     private var barHeight: NSKeyValueObservation?
     private var missingFonts: [MissingFont] = []
+    /// 두컴 AI를 켰을 때만 있다.
+    var assistant: Assistant?
+    /// 채울 곳이 많은 문서인지 마지막으로 물은 답
+    var blanks: (recorded: UInt64, many: Bool)?
+    /// 마지막으로 글쇠를 누른 때. 두컴 AI의 결과는 손이 쉴 때 넣는다.
+    var lastTyped: TimeInterval = 0
     /// 모든 쪽 보기를 열기 전에 본문이 보던 자리(쪽과 그 위의 점)
     var reading: (page: Int, point: CGPoint)?
 
@@ -91,6 +97,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: Preferences.changed, object: preferences)
         NotificationCenter.default.addObserver(self, selector: #selector(shortcutsChanged), name: Preferences.shortcutsChanged, object: preferences)
         pageViewDidChange(contentChanged: true)
+        fitAssistant()
         refreshNow()
     }
 
@@ -104,8 +111,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// 단추가 없으면 창 내용의 오른쪽 위다. 본문은 창보다 훨씬 길어 거기에 붙이면 화면 밖에 뜬다.
     var shareAnchor: (view: NSView, rect: CGRect) { toolbar?.button("file.share").map { ($0, $0.bounds) } ?? (workspace, CGRect(x: workspace.bounds.maxX - 60, y: workspace.safeAreaInsets.top, width: 1, height: 1)) }
 
-    private func installToolbar() {
-        let own = WindowToolbar(host: self, layout: options.layout)
+    func installToolbar() {
+        let own = WindowToolbar(host: self, layout: options.layout, hasAssistant: assistant != nil)
         toolbar = own
         // 창에 단 뒤에 줄이면 한 번 넘쳐서 `»`가 나타났다 사라진다.
         own.fit(width: workspace.bounds.width)
@@ -125,6 +132,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     @objc private func preferencesChanged() {
         pageView.spelling.isOn = preferences.spelling
         pageView.spelling.schedule(in: pageView)
+        fitAssistant()
+        workspace.assist?.update()
         refreshNow()
     }
 
@@ -165,7 +174,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     }
 
     /// 한 번 치는 동안 여러 번 바뀌어도 화면은 한 번만 고친다.
-    private func scheduleRefresh() {
+    func scheduleRefresh() {
         guard !isRefreshing else { return }
         isRefreshing = true
         DispatchQueue.main.async { [weak self] in self?.refreshNow() }
@@ -175,6 +184,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         var own = DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, fitsWidth: pageView.fitsWidth, spelling: preferences.spelling, trying: trying?.title, missingFonts: missingFonts, grid: options.allPages ? workspace.grid : nil)
         own.pane = workspace.sidebar.pane
         own.hasFile = (document as? NSDocument)?.fileURL != nil
+        if let assistant { own.assist = AssistState(isOn: true, hasNews: assistant.hasNews, isWorking: assistant.isWorking, left: assistant.report?.spots.count ?? 0) }
         return own
     }
 
@@ -190,6 +200,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         window?.subtitle = !state.engine.editable ? "배포용 문서(읽기 전용)" : [isFileLocked ? "읽기 전용 파일" : nil, state.engine.lock.told].compactMap { $0 }.joined(separator: " · ")
         pageView.handles.selected = state.context.isObjectPicked ? state.context.object?.object : nil
         workspace.update(state)
+        if state.context != before { workspace.assist?.selectionChanged() }
         workspace.followScroll()
         toolbar?.update(state)
         if contentIsStale {
@@ -309,7 +320,7 @@ extension DocumentWindowController {
     func returnToDocument() { window?.makeFirstResponder(workspace.main) }
 
     /// 대화상자가 떠 있는가. 그동안에는 본문의 기능을 쓰지 않는다.
-    private var isCovered: Bool { dialog?.isFloating == false || window?.attachedSheet != nil }
+    var isCovered: Bool { dialog?.isFloating == false || window?.attachedSheet != nil }
 
     /// 본문 옆에 떠서 고르는 값을 입혀 보이는 창
     var trying: DialogController? { dialog.flatMap { $0.isLive ? $0 : nil } }
@@ -333,6 +344,7 @@ extension DocumentWindowController {
 
     override func close() {
         if dialog?.isFloating == true { dialog?.close() }
+        assistant?.close()
         super.close()
     }
 }
@@ -356,6 +368,10 @@ extension DocumentWindowController: PageViewDelegate {
     }
 
     func pageViewStopsKeys(_ view: PageView) { forgetStroke() }
+    func pageView(_ view: PageView, opensMark id: UInt64) {
+        if !state.panels.assist { toggleAssistant() }
+        workspace.assist?.reveal(id)
+    }
     func pageViewDismisses(_ view: PageView) -> Bool { hidePasteOptions() }
 
     func pageView(_ view: PageView, isOutOfSight: Bool) { say(isOutOfSight ? "고치고 있는 머리말이나 꼬리말이 지금은 어느 쪽에도 보이지 않습니다. ⎋를 누르면 본문으로 나옵니다" : nil, isUrgent: isOutOfSight) }
@@ -370,6 +386,7 @@ extension DocumentWindowController: PageViewDelegate {
             // 되돌린 곳이 어느 쪽인지 보인다.
             if options.allPages, case let page = workspace.grid.selected, case let touched = session.touched(near: page...page).map(\.page), !touched.contains(page), let first = touched.first { workspace.grid.select(first) }
             pageView.spelling.schedule(in: pageView)
+            readReviewSoon()
             NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(readFonts), object: nil)
             perform(#selector(readFonts), with: nil, afterDelay: 1, inModes: [.common])
         }
@@ -385,6 +402,7 @@ extension DocumentWindowController: PageViewDelegate {
     }
 
     func pageView(_ view: PageView, handles event: NSEvent) -> Bool {
+        lastTyped = ProcessInfo.processInfo.systemUptime
         switch recognizer.feed(event, in: ShortcutScope.active(in: session.context ?? SelectionContext())) {
         case .command(let id):
             say(nil)

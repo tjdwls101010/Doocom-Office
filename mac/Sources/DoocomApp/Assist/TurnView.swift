@@ -1,0 +1,164 @@
+import AppKit
+import DesignSystem
+import DoocomKit
+
+/// 부탁 하나와 그 답
+@MainActor
+final class TurnView: NSStackView {
+    private var turn: AssistTurn?
+    private let bubble = Plate()
+    private let asked = Label("", Typeface.reading, Palette.text, wraps: true)
+    private let chips = Wrapping()
+    /// 조각이 없으면 글이 위로 붙는다.
+    private lazy var below = asked.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: 1)
+    private let working = WorkingLine()
+    private let answer = Prose.make()
+    private let facts = Label("", Typeface.body, Palette.secondaryText, wraps: true)
+    private let factsLine: NSStackView
+    let card = ChangeCard()
+    private let all: NSStackView
+    private let trouble = TroubleView()
+    private lazy var acceptAll = PillButton("모두 수락", isPrimary: true) { [weak self] in self?.onAcceptAll() }
+    private lazy var revertAll = PillButton("모두 되돌리기") { [weak self] in self?.onRevertAll() }
+
+    var onAcceptAll: () -> Void = {}
+    var onRevertAll: () -> Void = {}
+    var onRemedy: (AssistTrouble.Remedy) -> Void = { _ in }
+    var onPlace: (String) -> Void = { _ in }
+    /// 답에 적힌 주소를 쪽 번호로
+    var named: (String) -> String? = { _ in nil } { didSet { answer.named = named } }
+
+    init() {
+        let seal = NSImageView(image: Icon.symbol("checkmark.seal").image(points: 12) ?? NSImage())
+        seal.contentTintColor = Palette.secondaryText
+        seal.setAccessibilityElement(false)
+        seal.setContentHuggingPriority(.required, for: .horizontal)
+        factsLine = row([seal, facts], spacing: 6, align: .firstBaseline)
+        all = row([], spacing: Space.small)
+        super.init(frame: .zero)
+        (orientation, spacing, alignment) = (.vertical, 10, .leading)
+        translatesAutoresizingMaskIntoConstraints = false
+        all.setViews([acceptAll, revertAll], in: .leading)
+        for own in [asked, facts] { own.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        asked.isSelectable = true
+        for own in [chips, asked] as [NSView] { own.translatesAutoresizingMaskIntoConstraints = false; bubble.addSubview(own) }
+        let holder = NSView()
+        holder.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(bubble)
+        // 말풍선은 오른쪽에 붙고 글만큼만 넓다.
+        let fits = bubble.widthAnchor.constraint(equalTo: asked.widthAnchor, constant: 28)
+        fits.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            chips.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 9), chips.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 9), chips.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -9),
+            below, asked.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 14), asked.trailingAnchor.constraint(lessThanOrEqualTo: bubble.trailingAnchor, constant: -14), asked.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -10),
+            bubble.topAnchor.constraint(equalTo: holder.topAnchor), bubble.bottomAnchor.constraint(equalTo: holder.bottomAnchor), bubble.trailingAnchor.constraint(equalTo: holder.trailingAnchor), bubble.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor, constant: 36), fits,
+        ])
+        for own in [holder, working, answer, factsLine, card, all, trouble] as [NSView] {
+            addArrangedSubview(own)
+            own.widthAnchor.constraint(equalTo: widthAnchor).isActive = own !== all
+        }
+        setCustomSpacing(14, after: holder)
+        setCustomSpacing(12, after: factsLine)
+        answer.onPlace = { [weak self] in self?.onPlace($0) }
+        trouble.onRemedy = { [weak self] in self?.onRemedy($0) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    /// `spots`는 이 답이 가장 새것일 때만 있는, 아직 확인하지 않은 곳들이다. `streams`면 답을 오는 대로 보인다.
+    func update(_ turn: AssistTurn, spots: [ReviewSpot], opened: UInt64?, streams: Bool) {
+        let isNew = self.turn == nil
+        if turn.ask != self.turn?.ask { asked.tell(turn.ask) }
+        if turn.chips != self.turn?.chips {
+            below.constant = turn.chips.isEmpty ? 1 : 6
+            chips.show(turn.chips.map { Chip($0, icon: .symbol($0.hasPrefix("고른 글") ? "text.quote" : "doc.text")) })
+        }
+        let old = self.turn
+        self.turn = turn
+        let isWorking = turn.state == .working
+        // 고친 것을 넣기 전에 "고쳤습니다"가 먼저 보이면 안 된다.
+        let shows = !turn.answer.isEmpty && (!isWorking || streams)
+        answer.isHidden = !shows
+        if shows { answer.show(turn.answer) }
+        working.isHidden = !isWorking || shows
+        working.text = turn.step ?? "생각하는 중"
+        if turn.facts != old?.facts { facts.tell(turn.facts ?? "") }
+        factsLine.isHidden = turn.facts == nil
+        card.isHidden = spots.isEmpty
+        all.isHidden = spots.count < 2
+        if !spots.isEmpty { card.update(spots, opened: opened) }
+        switch turn.state {
+        case .failed(let own): trouble.show(own)
+        case .stopped: trouble.show(AssistTrouble("여기서 멈췄습니다. 문서는 바뀌지 않았습니다.", .again))
+        default: trouble.show(nil)
+        }
+        if isNew { rise() }
+    }
+
+    /// 새로 온 것은 6포인트 아래에서 떠오른다.
+    private func rise() {
+        guard window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        wantsLayer = true
+        let (move, fade) = (CABasicAnimation(keyPath: "transform.translation.y"), CABasicAnimation(keyPath: "opacity"))
+        (move.fromValue, move.toValue, fade.fromValue, fade.toValue) = (6, 0, 0, 1)
+        for own in [move, fade] {
+            (own.duration, own.timingFunction) = (0.18, CAMediaTimingFunction(name: .easeOut))
+            layer?.add(own, forKey: own.keyPath)
+        }
+    }
+}
+
+/// 막혔을 때의 말과 다음에 할 일 하나
+@MainActor
+final class TroubleView: NSStackView {
+    private let told = Label("", Typeface.reading, Palette.text, wraps: true)
+    private var shown: AssistTrouble?
+    var onRemedy: (AssistTrouble.Remedy) -> Void = { _ in }
+
+    init() {
+        super.init(frame: .zero)
+        (orientation, spacing, alignment) = (.vertical, 10, .leading)
+        translatesAutoresizingMaskIntoConstraints = false
+        told.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    func show(_ own: AssistTrouble?) {
+        isHidden = own == nil
+        guard own != shown else { return }
+        shown = own
+        arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard let own else { return }
+        told.tell(own.told)
+        addArrangedSubview(told)
+        told.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        let press = { [weak self] (title: String, remedy: AssistTrouble.Remedy, isPrimary: Bool) -> NSView in PillButton(title, isPrimary: isPrimary) { self?.onRemedy(remedy) } }
+        let again = { press("다시 하기", .again, false) }
+        let buttons: [NSView] = switch own.remedy {
+        case .again?: [again()]
+        case .otherAgent?: [press("다른 AI로", .otherAgent, false), again()]
+        case .checkLogin(let command)?: [press("로그인…", .checkLogin(command: command), true), again()]
+        case .settings?: [press("설정 열기", .settings, false)]
+        case .goTo(let place)?: [press("그곳 보기", .goTo(place), false), again()]
+        case nil: []
+        }
+        if !buttons.isEmpty { addArrangedSubview(row(buttons, spacing: Space.small)) }
+        let original = own.original.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !original.isEmpty {
+            let detail = Label(String(original.prefix(600)), Typeface.label, Palette.secondaryText, wraps: true)
+            (detail.isHidden, detail.isSelectable) = (true, true)
+            detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let more = ToolButton("AI가 한 말 보기", icon: nil, look: .menu) { button in
+                detail.isHidden.toggle()
+                button.show(detail.isHidden ? .off : .on)
+            }
+            (more.opensMenu, more.opensOnPress, more.takesFocus) = (true, false, true)
+            addArrangedSubview(more)
+            addArrangedSubview(detail)
+            detail.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        }
+    }
+}

@@ -801,10 +801,10 @@ fn step(tool: &str, with: &Value) -> Option<String> {
     });
     Some(match (tool, text("view")) {
         ("read", Some("picture")) => format!("{}의 모습을 보는 중", pages.unwrap_or("쪽".into())),
-        ("read", Some("attachment")) => format!("'{}'을(를) 읽는 중", text("name").unwrap_or("자료")),
+        ("read", Some("attachment")) => format!("'{}' 읽는 중", text("name").unwrap_or("자료")),
         ("read", Some("looks" | "formats" | "styles")) => "글과 문단의 모양을 살피는 중".into(),
         ("read", _) => match (text("find"), pages) {
-            (Some(find), _) => format!("'{find}'을(를) 찾는 중"),
+            (Some(find), _) => format!("'{find}' 찾는 중"),
             (None, Some(pages)) => format!("{pages}을 읽는 중"),
             _ => "문서를 읽는 중".into(),
         },

@@ -7,6 +7,7 @@ mod restore;
 mod spots;
 
 use crate::{
+    address::Address,
     edit::{Draft, is_character, is_visible},
     follow::{Trail, Walk, hollow, stand},
     queries::page_of,
@@ -14,6 +15,7 @@ use crate::{
     session::Session,
     settings::SettingKey,
 };
+use doocom_layout::Area;
 use doocom_model::{
     document::Document,
     paragraph::{Control, ControlKind, Paragraph},
@@ -25,6 +27,7 @@ use doocom_model::{
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
+    ops::Range,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -411,6 +414,31 @@ impl Review {
     }
 }
 
+/// 마지막으로 센 것. 긴 문서에서는 세는 데 0.1초쯤 걸리는데, 화면은 굴릴 때마다 묻는다.
+#[derive(Clone)]
+pub(crate) struct Reviewed {
+    review: Arc<Review>,
+    confirmed: usize,
+    document: Document,
+    report: Option<Arc<ReviewReport>>,
+}
+
+/// 종이 위에 표시할 것 하나. 보이는 쪽에 있는 만큼만이다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReviewMark {
+    pub id: SpotId,
+    pub number: usize,
+    pub kind: SpotKind,
+    /// 문단의 처음부터 새로 썼는가. 번호를 왼쪽에 두어도 앞의 글을 가리지 않는다.
+    pub starts: bool,
+    /// 새로 쓴 글이 덮는 자리
+    pub written: Vec<Area>,
+    /// 글이 빠진 자리. 너비가 없다.
+    pub cut: Vec<Area>,
+    /// 모양만 바뀐 문단의 줄들
+    pub lines: Vec<Area>,
+}
+
 /// 되돌린 결과
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Reverted {
@@ -421,9 +449,34 @@ pub struct Reverted {
 }
 
 impl Session {
-    /// 아직 확인하지 않은 AI의 고침들. 없으면 `None`이다.
+    /// 아직 확인하지 않은 AI의 고침들. 없으면 `None`이다. 문서와 확인한 것이 그대로면 앞서 센 것을 준다.
     pub fn review(&mut self) -> Option<ReviewReport> {
+        self.counted().map(|own| ReviewReport::clone(&own))
+    }
+
+    fn counted(&mut self) -> Option<Arc<ReviewReport>> {
         let review = self.review.clone()?;
+        if let Some(known) = &self.reviewed
+            && Arc::ptr_eq(&known.review, &review)
+            && known.confirmed == self.confirmed.len()
+            && !self.is_trying()
+            && self.is_at(&known.document)
+        {
+            return known.report.clone();
+        }
+        let report = self.count_review(&review).map(Arc::new);
+        if !self.is_trying() {
+            self.reviewed = Some(Reviewed {
+                review,
+                confirmed: self.confirmed.len(),
+                document: self.document().clone(),
+                report: report.clone(),
+            });
+        }
+        report
+    }
+
+    fn count_review(&mut self, review: &Review) -> Option<ReviewReport> {
         if self.is_trying() {
             return None;
         }
@@ -433,6 +486,80 @@ impl Session {
             page_of(&starts, path, offset)
         });
         (!own.spots.is_empty()).then_some(own)
+    }
+
+    /// 이 쪽들(0부터)에 보이는 고친 곳들
+    pub fn review_marks(&mut self, on: Range<usize>) -> Vec<ReviewMark> {
+        let Some(report) = self.counted() else { return vec![] };
+        let pages = self.active_pages();
+        let document = self.document();
+        let resolve = |own: &Address| {
+            let path = own.resolve(document).ok()?;
+            Some(Position {
+                path,
+                offset: own.offset?,
+            })
+        };
+        // 보이는 줄마다의 문단. 모양만 바뀐 곳은 문단이 수만 개일 수 있어 거꾸로 찾는다.
+        let mut lines: HashMap<&ParagraphPath, Vec<Area>> = HashMap::new();
+        for (index, page) in pages.iter().enumerate().skip(on.start).take(on.len()) {
+            for line in page.lines() {
+                let frame = page.frames()[line.frame];
+                lines.entry(&line.path).or_default().push(Area {
+                    page: index,
+                    x: f64::from(frame.left.0),
+                    top: f64::from((frame.top + line.line.top).0),
+                    width: f64::from(frame.width.0),
+                    height: f64::from(line.line.height.0),
+                });
+            }
+        }
+        let mark = |spot: &Spot| {
+            let written = spot
+                .written
+                .iter()
+                .filter_map(|(from, to)| Some(resolve(from)?..resolve(to)?));
+            let written = written.flat_map(|range| pages.areas_on(&range, on.clone())).collect();
+            let caret = |at: &Address| {
+                let position = resolve(at)?;
+                let own = pages.caret(&doocom_layout::Spot {
+                    position,
+                    line_end: false,
+                })?;
+                on.contains(&own.page).then_some(Area {
+                    page: own.page,
+                    x: own.x,
+                    top: own.top,
+                    width: 0.0,
+                    height: own.height,
+                })
+            };
+            let shows_lines = matches!(spot.kind, SpotKind::Look | SpotKind::Moved);
+            let of_lines = spot
+                .paths
+                .iter()
+                .filter(|_| shows_lines)
+                .filter_map(|own| lines.get(own));
+            ReviewMark {
+                id: spot.ids.first().copied().unwrap_or(0),
+                number: spot.number,
+                kind: spot.kind,
+                starts: spot
+                    .written
+                    .first()
+                    .and_then(|(from, _)| resolve(from))
+                    .is_some_and(|own| {
+                        let paragraph = document.paragraph(&own.path);
+                        paragraph.is_some_and(|text| own.offset <= text.text_start())
+                    }),
+                written,
+                cut: spot.cut.iter().filter_map(caret).collect(),
+                lines: of_lines.flatten().cloned().collect(),
+            }
+        };
+        let all = report.spots.iter().map(mark);
+        all.filter(|own| !own.written.is_empty() || !own.cut.is_empty() || !own.lines.is_empty())
+            .collect()
     }
 
     /// 이 고침들을 확인했다. 문서는 그대로고 표시만 걷힌다.

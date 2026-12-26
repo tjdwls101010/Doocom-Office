@@ -1029,3 +1029,94 @@ fn 글자마다_다르게_바뀐_것은_그렇다고_말한다() {
     let look = session.review().unwrap().spots.remove(0).look.unwrap();
     assert!(!look.mixed && look.char == json!({ "bold": true }), "{look:?}");
 }
+
+/// 종이 위의 표시는 보이는 쪽의 것만이고, 문서가 바뀌면 새로 센다.
+#[test]
+fn 보이는_쪽에_있는_고친_곳의_자리를_준다() {
+    let mut session = workshop();
+    ask(
+        &mut session,
+        json!([
+            { "do": "text.rewrite", "with": { "at": "s1/p2", "text": "바사 새말 아자차" } },
+            { "do": "text.replace", "with": { "find": { "text": "카타 " }, "replace": "" } },
+            { "do": "char.format", "with": { "from": "s1/p7", "to": "s1/p7", "set": { "bold": true } } }
+        ]),
+    );
+    let count = session.pages().iter().len();
+    let all = session.review_marks(0..count);
+    let told: Vec<_> = all
+        .iter()
+        .map(|own| (own.number, own.written.len(), own.cut.len(), own.lines.len()))
+        .collect();
+    // 새로 쓴 말 하나, 빠진 자리 하나, 모양이 바뀐 줄 하나
+    assert_eq!(told, [(1, 1, 0, 0), (2, 0, 1, 0), (3, 0, 0, 1)], "{all:?}");
+    assert!(all[0].written[0].width > 0.0 && all[1].cut[0].height > 0.0);
+    // 첫 쪽만 보면 마지막 문단의 것은 없다.
+    let first = session.review_marks(0..1);
+    assert_eq!(first.iter().map(|own| own.number).collect::<Vec<_>>(), [1, 2]);
+    // 확인하거나 되돌리면 걷힌다.
+    session.accept(&[all[0].id]);
+    assert_eq!(session.review_marks(0..count).len(), 2);
+    session.undo();
+    assert!(session.review_marks(0..count).is_empty());
+}
+
+#[test]
+fn 표의_칸은_줄과_칸의_이름으로_말한다() {
+    let mut session = with(&["앞", "뒤"]);
+    session.run_all(ops(
+        json!([{ "do": "table.create", "with": { "at": "s1/p2", "rows": 3, "columns": 3, "header": true, "text": [["구분", "1분기", "2분기"], ["설계", "완료", ""], ["개발", "", ""]] } }]),
+    ), None).unwrap();
+    ask(
+        &mut session,
+        json!([
+            { "do": "text.insert", "with": { "at": "s1/p3/t1/r2c3/p1", "text": "진행" } },
+            { "do": "text.insert", "with": { "at": "s1/p3/t1/r3c2/p1", "text": "예정" } },
+        ]),
+    );
+    let names: Vec<_> = spots(&mut session).into_iter().map(|own| own.label).collect();
+    assert_eq!(names, [Some("설계 · 2분기".into()), Some("개발 · 1분기".into())]);
+}
+
+/// 이름과 값의 칸이 번갈아 나오는 양식. 맨 위 줄의 값은 아래 칸의 이름이 아니다.
+#[test]
+fn 양식의_칸은_바로_앞의_이름으로_말한다() {
+    let mut session = with(&["앞", "뒤"]);
+    let table = json!([{ "do": "table.create", "with": { "at": "s1/p2", "rows": 2, "columns": 4, "text": [["성명", "홍길동", "생년월일", "1990"], ["주소", "", "전화", ""]] } }]);
+    session.run_all(ops(table), None).unwrap();
+    let fills = json!([
+        { "do": "cell.format", "with": { "table": "s1/p3/t1", "cells": "r1c1:r2c1", "set": { "fill": "#EEEEEE" } } },
+        { "do": "cell.format", "with": { "table": "s1/p3/t1", "cells": "r1c3:r2c3", "set": { "fill": "#EEEEEE" } } },
+    ]);
+    session.run_all(ops(fills), None).unwrap();
+    ask(
+        &mut session,
+        json!([
+            { "do": "text.insert", "with": { "at": "s1/p3/t1/r2c2/p1", "text": "대전" } },
+            { "do": "text.insert", "with": { "at": "s1/p3/t1/r2c4/p1", "text": "010" } },
+        ]),
+    );
+    let names: Vec<_> = spots(&mut session).into_iter().map(|own| own.label).collect();
+    assert_eq!(names, [Some("주소".into()), Some("전화".into())]);
+}
+
+#[test]
+fn 긴_글은_바뀐_곳부터_보인다() {
+    let long = "가나다라마바사아자차 ".repeat(60);
+    let mut session = with(&[&format!("{long}끝에 120억 원을 쓴다.")]);
+    ask(
+        &mut session,
+        json!([{ "do": "text.rewrite", "with": { "at": "s1/p1", "text": format!("{long}끝에 12억 원을 쓴다.") } }]),
+    );
+    let own = spots(&mut session).remove(0);
+    let (before, after) = (own.before.unwrap(), own.after.unwrap());
+    assert!(
+        before.starts_with('…') && before.ends_with("끝에 120억 원을 쓴다."),
+        "{before}"
+    );
+    assert!(
+        after.starts_with('…') && after.ends_with("끝에 12억 원을 쓴다."),
+        "{after}"
+    );
+    assert!(before.chars().count() < 100);
+}

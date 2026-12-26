@@ -66,6 +66,7 @@ fn Session::caret
 fn Session::caret_place
 fn Session::cell_formats
 fn Session::check_pages
+fn Session::chosen_paragraphs
 fn Session::commit_composing
 fn Session::composing
 fn Session::copied
@@ -91,6 +92,7 @@ fn Session::formats
 fn Session::from_bytes
 fn Session::from_locked_bytes
 fn Session::geometry
+fn Session::has_blanks
 fn Session::inspect
 fn Session::is_at
 fn Session::is_modified
@@ -139,6 +141,7 @@ fn Session::repeated_page
 fn Session::revert
 fn Session::revert_all
 fn Session::review
+fn Session::review_marks
 fn Session::revision
 fn Session::run
 fn Session::run_all
@@ -228,6 +231,7 @@ struct Properties { params, mixed, details }
 struct Query { text, regex, match_case, whole_word, char, para, style }
 struct RepeatedText { kind, list, area, has_caret }
 struct Reverted { done, left }
+struct ReviewMark { id, number, kind, starts, written, cut, lines }
 struct ReviewReport { spots, figures, looks_kept }
 struct Running { shown, kind, pages, object, from_page, text, alignment }
 struct Scope

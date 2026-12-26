@@ -2,7 +2,7 @@ import AppKit
 import DesignSystem
 import DoocomKit
 
-/// 설정: 모습, 맞춤법과 새 문서, 단축키
+/// 설정: 모습, 맞춤법과 새 문서, 두컴 AI, 단축키
 @MainActor
 final class SettingsView: Surface {
     private let preferences: Preferences
@@ -12,13 +12,14 @@ final class SettingsView: Surface {
     private let looks: LooksPane
     private let general: NSView
     private let shortcuts = NSView()
+    private let assist: AssistPane
     private lazy var resetAll = PushButton("모두 처음 값으로") { [weak self] in self?.resetShortcuts() }
-    private lazy var strip = TabStrip(["모습", "일반", "단축키"], name: "설정") { [weak self] in self?.show($0) }
+    private lazy var strip = TabStrip(["모습", "일반", "두컴 AI", "단축키"], name: "설정") { [weak self] in self?.show($0) }
 
     init(preferences: Preferences) {
         self.preferences = preferences
         list = CommandList(keymap: preferences.keymap)
-        (looks, general) = (LooksPane(preferences: preferences), Self.makeGeneral(preferences))
+        (looks, general, assist) = (LooksPane(preferences: preferences), Self.makeGeneral(preferences), AssistPane(preferences: preferences))
         super.init(Palette.sheet)
         Backdrop(solid: Palette.panel).lay(under: self)
         setFrameSize(NSSize(width: 560, height: 620))
@@ -26,7 +27,7 @@ final class SettingsView: Surface {
         addSubview(strip)
         NSLayoutConstraint.activate([strip.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 16), strip.centerXAnchor.constraint(equalTo: centerXAnchor), strip.heightAnchor.constraint(equalToConstant: Height.control)])
         makeShortcuts()
-        for view in [looks, general, shortcuts] {
+        for view in [looks, general, assist, shortcuts] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
             NSLayoutConstraint.activate([
@@ -41,8 +42,9 @@ final class SettingsView: Surface {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
+    static let assistTab = 2
     func select(_ index: Int) { strip.select(index) }
-    private func show(_ index: Int) { (looks.isHidden, general.isHidden, shortcuts.isHidden) = (index != 0, index != 1, index != 2) }
+    private func show(_ index: Int) { (looks.isHidden, general.isHidden, assist.isHidden, shortcuts.isHidden) = (index != 0, index != 1, index != Self.assistTab, index != 3) }
 
     // MARK: 일반
 

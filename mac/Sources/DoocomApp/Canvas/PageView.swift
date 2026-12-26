@@ -27,6 +27,8 @@ protocol PageViewDelegate: AnyObject {
     func pageViewCancelsTrial(_ view: PageView) -> Bool
     /// ⎋를 눌렀다. 본문 위에 떠 있는 작은 단추가 있으면 거두고 참을 준다.
     func pageViewDismisses(_ view: PageView) -> Bool
+    /// 두컴 AI가 고친 곳의 번호를 눌렀다.
+    func pageView(_ view: PageView, opensMark id: UInt64)
     /// 문서에 남지 않은, 입혀 보는 모습이 바뀌었다.
     func pageViewDidTry(_ view: PageView)
 }
@@ -37,6 +39,7 @@ extension PageViewDelegate {
     func pageViewHolds(_ view: PageView) -> Bool { false }
     func pageViewCancelsTrial(_ view: PageView) -> Bool { false }
     func pageViewDidTry(_ view: PageView) {}
+    func pageView(_ view: PageView, opensMark id: UInt64) {}
     func pageViewDismisses(_ view: PageView) -> Bool { false }
 }
 
@@ -65,6 +68,7 @@ public final class PageView: NSView, ShowsAccent {
     private var dragUnit: (clicks: Int, from: String, to: String)?
     let spelling = SpellingMarks()
     let marks = MarksOverlay()
+    let reviewMarks = ReviewMarks()
     /// 여기서 끌고 있는 글의 두 끝
     var draggedText: (from: String, to: String)?
     /// 고른 글을 누른 채다. 조금 움직이면 끌기 시작한다.
@@ -116,6 +120,7 @@ public final class PageView: NSView, ShowsAccent {
             handles.forget()
             spelling.forget()
             marks.forget()
+            reviewMarks.forget()
             spokenText = nil
             hovered = nil
         }
@@ -148,6 +153,7 @@ public final class PageView: NSView, ShowsAccent {
         handles.forget()
         spelling.forget()
         marks.forget()
+        reviewMarks.forget()
         spokenText = nil
         updateInsertionPoint()
         needsDisplay = true
@@ -277,6 +283,7 @@ public final class PageView: NSView, ShowsAccent {
                 context.fill(CGRect(x: r.minX, y: r.maxY, width: r.width, height: 1.5))
             }
         }
+        reviewMarks.draw(in: self)
         marks.draw(in: self, dirtyRect)
         spelling.draw(in: self, dirtyRect)
         handles.draw(in: self)
@@ -398,6 +405,11 @@ public final class PageView: NSView, ShowsAccent {
     public override func mouseDown(with event: NSEvent) {
         if delegate?.pageViewHolds(self) == true {
             ignoresDrag = true
+            return
+        }
+        if let id = reviewMarks.badge(at: convert(event.locationInWindow, from: nil)) {
+            ignoresDrag = true
+            delegate?.pageView(self, opensMark: id)
             return
         }
         window?.makeFirstResponder(self)

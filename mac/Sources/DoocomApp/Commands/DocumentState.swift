@@ -44,6 +44,8 @@ struct DocumentState: Equatable {
     /// 떠서 고르는 값을 입혀 보이는 모양 창의 이름
     var trying: String?
     var isTrying: Bool { trying != nil }
+    /// 두컴 AI를 켰는가와, 닫아 둔 동안 답이 끝났는가
+    var assist = AssistState()
 
     /// 지금 문서를 고칠 수 없는 까닭. 고칠 수 있으면 `nil`이다.
     var locked: String? { isTrying ? Need.trying : view.allPages ? Need.allPages : engine.editable ? nil : Need.readOnly }
@@ -57,9 +59,25 @@ struct DocumentState: Equatable {
     var em: Double { char.points("size") ?? 10 }
 }
 
+struct AssistState: Equatable {
+    var isOn = false
+    var hasNews = false
+    var isWorking = false
+    /// 아직 확인하지 않은 곳의 수
+    var left = 0
+}
+
 struct Panels: Equatable {
     var sidebar = true
     var inspector = false
+    /// 두컴 AI. 속성 패널의 자리를 나눠 쓰므로 둘이 함께 보이지 않는다.
+    var assist = false
+    /// 창이 좁아 두컴 AI가 본문 위에 겹친다.
+    var floats = false
+
+    enum Right { case inspector, assist }
+    /// 오른쪽에 보이는 것
+    var right: Right? { assist ? .assist : inspector ? .inspector : nil }
 }
 
 /// 창 하나의 모습. 창마다 다를 수 있고, 새 창은 마지막에 바꾼 것을 따른다.
@@ -72,6 +90,8 @@ struct ViewOptions: Equatable {
     var marks = false
     /// 본문 대신 모든 쪽을 늘어놓는다. 잠깐 둘러보는 화면이라 다음 창에 넘기지 않는다.
     var allPages = false
+    /// 두컴 AI를 열어 둔 창인가. 닫으면 전에 보던 속성 패널이나 닫힌 상태로 돌아간다. 창마다의 것이라 다음 창에 넘기지 않는다.
+    var assist = false
     var bareLines = false
     /// 속성 패널을 열어 둔 구성들. 간결 구성에는 리본이 없으니 서식을 바꿀 곳이 처음부터 열려 있다.
     var inspectors: Set<ChromeLayout> = [.compact]
