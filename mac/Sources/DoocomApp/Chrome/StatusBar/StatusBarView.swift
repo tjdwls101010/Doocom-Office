@@ -1,6 +1,14 @@
 import AppKit
 import DesignSystem
 
+/// 타이머는 부를 것을 붙든다. 상태줄을 그대로 주면 닫은 창과 문서가 사라지지 않는다.
+@MainActor
+private final class Ticker: NSObject {
+    private weak var bar: StatusBarView?
+    init(_ bar: StatusBarView) { self.bar = bar }
+    @objc func tick(_ timer: Timer) { if let bar { bar.tick() } else { timer.invalidate() } }
+}
+
 /// 아래의 상태줄: 쪽·구역·줄·칸·글자 수, 알릴 말, 확대
 @MainActor
 final class StatusBarView: Surface, ShowsAccent {
@@ -91,11 +99,11 @@ final class StatusBarView: Surface, ShowsAccent {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         clock?.invalidate()
-        clock = window == nil ? nil : Timer(timeInterval: 15, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        clock = window == nil ? nil : Timer(timeInterval: 15, target: Ticker(self), selector: #selector(Ticker.tick), userInfo: nil, repeats: true)
         clock.map { RunLoop.main.add($0, forMode: .common) }
     }
 
-    @objc func tick() {
+    func tick() {
         guard saved != savedNow else { return }
         saved = savedNow
         tellValue()

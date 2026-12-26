@@ -94,6 +94,20 @@ struct FileMenuTests {
         #expect(document.fileURL?.lastPathComponent == "2027년 계획.hwpx" && !FileManager.default.fileExists(atPath: url.path))
         #expect(try Data(contentsOf: folder.appending(path: "이미 있음.hwpx")) == Data("남의 것".utf8))
         #expect(shown.firstResponder === own.pageView && title.alphaValue == 1)
+        // 고치는 동안 밖에서 그 자리의 파일이 다른 것으로 바뀌었으면, 남의 파일의 이름을 바꾸지 않는다.
+        let here = try #require(document.fileURL)
+        document.rename(nil)
+        let away = folder.appending(path: "치워 둠.hwpx")
+        try FileManager.default.moveItem(at: here, to: away)
+        try Data("남의 것".utf8).write(to: here)
+        #expect(try edit("덮으면 안 됨", enter) != nil && own.workspace.status.message?.text.contains("그사이 파일이") == true)
+        #expect(try Data(contentsOf: here) == Data("남의 것".utf8) && edit("", escape) == nil)
+        try FileManager.default.removeItem(at: here)
+        try FileManager.default.moveItem(at: away, to: here)
+        // 대소문자만 바꾸는 것은 같은 파일이다.
+        #expect(try edit("Plan", enter) == nil && document.fileURL?.lastPathComponent == "Plan.hwpx")
+        #expect(try edit("plan", enter) == nil && document.fileURL?.lastPathComponent == "plan.hwpx")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains("plan.hwpx"))
         // 바깥을 눌러도 바뀐다.
         document.rename(nil)
         shown.titleEditor?.field.stringValue = "3분기"
@@ -108,19 +122,45 @@ struct FileMenuTests {
         for (ago, words) in [(5.0, "방금 저장"), (59, "방금 저장"), (60, "1분 전 저장"), (12 * 60 + 30, "12분 전 저장"), (3 * 3600, "3시간 전 저장")] { #expect(SavedWords.tell(now.addingTimeInterval(-ago), isEdited: false, now: now) == words) }
         #expect(SavedWords.tell(now, isEdited: true, now: now) == "방금 저장 · 고친 내용 있음" && SavedWords.tell(nil, isEdited: true) == nil)
         #expect(SavedWords.tell(now.addingTimeInterval(-3 * 86400), isEdited: false, now: now)?.hasSuffix("일 저장") == true)
-        let (document, own, _) = try open()
+        let (document, own, url) = try open()
         defer { document.close() }
-        document.fileModificationDate = Date(timeIntervalSinceNow: -600)
-        own.refreshNow()
         let status = own.workspace.status
-        #expect(status.text(.saved) == "10분 전 저장")
-        document.fileModificationDate = Date(timeIntervalSinceNow: -30)
-        own.refreshNow()
+        type("글", own)
+        document.save(nil)
         #expect(status.text(.saved) == "방금 저장")
         type("글", own)
         own.refreshNow()
         #expect(status.text(.saved) == "방금 저장 · 고친 내용 있음")
+        // 밖에서 바뀌어 저장하지 못했으면 그 시각은 내가 저장한 때가 아니다.
+        let before = document.savedAt
+        let asking = HancomDocument.askElsewhere
+        defer { HancomDocument.askElsewhere = asking }
+        HancomDocument.askElsewhere = { _, _ in false }
+        try Data(contentsOf: fixture("equation.hwpx")).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 900)], ofItemAtPath: url.path)
+        document.save(nil)
+        #expect(document.isDocumentEdited && document.savedAt == before)
         #expect(Bench(try EngineSession(newDocument: "hwpx")).window.workspace.status.text(.saved).isEmpty, "저장한 적 없으면 말하지 않는다")
+    }
+
+    @Test("닫은 창은 사라진다. 상태줄의 시계가 붙들지 않는다")
+    func closing() throws {
+        weak var left: DocumentWindowController?
+        weak var bar: StatusBarView?
+        try autoreleasepool {
+            let (document, own, _) = try open()
+            (left, bar) = (own, own.workspace.status)
+            // 쓰던 창이어도 같다: 글을 치고, 명령을 찾고, 구성을 바꾸고, 저장했다.
+            type("글", own)
+            own.perform("view.palette")
+            own.perform("view.palette")
+            own.act(.setLayout(.compact))
+            own.act(.setLayout(.ribbon))
+            document.save(nil)
+            document.close()
+        }
+        wait { left == nil && bar == nil }
+        #expect(left == nil && bar == nil)
     }
 
     @Test("공유는 고친 것을 저장한 파일을 넘기고, 저장하지 못하면 넘기지 않는다")

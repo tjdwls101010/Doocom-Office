@@ -152,8 +152,13 @@ final class HancomDocument: NSDocument {
         try MainActor.assumeIsolated {
             session = try Self.unlocking(url.lastPathComponent) { try EngineSession(opening: url, password: $0) }
             savingFormat = session?.summary?.format ?? savingFormat
+            savedAt = Self.written(url)
         }
     }
+
+    /// 이 문서를 마지막으로 읽거나 저장한 때의 파일 시각. `fileModificationDate`는 저장을 시도할 때 밖에서 바뀐 시각으로 맞추므로, 저장하지 못했어도 새 시각이 된다.
+    private(set) var savedAt: Date?
+    private static func written(_ url: URL) -> Date? { try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date }
 
     /// 메뉴는 문서를 바로 부른다. 떠 있는 모양 창이 있으면 그것부터 정하게 한다.
     override func revertToSaved(_ sender: Any?) { if !holdsClosing(before: "되돌리기") { super.revertToSaved(sender) } }
@@ -256,7 +261,8 @@ final class HancomDocument: NSDocument {
         // 암호를 건 문서의 글이 지난 대화에 남지 않게 한다. 두컴 AI를 꺼 두었어도 앞서 남긴 것이 있을 수 있다.
         if windows.contains(where: \.isLocked) || session.summary?.protection == "password" { AssistCenter.shared.records.forget(url) }
         for own in windows { own.assistant?.keep() }
-        fileModificationDate = try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+        fileModificationDate = Self.written(url)
+        savedAt = fileModificationDate
         updateChangeCount(.changeCleared)
         // 저장을 직접 하므로 '최근 문서'에도 직접 넣는다.
         (NSDocumentController.shared as? DocumentController)?.noteNewRecentDocument(self)

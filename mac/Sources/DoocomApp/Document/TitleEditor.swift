@@ -12,6 +12,9 @@ final class TitleEditor: NSObject, NSTextFieldDelegate {
     let field = NSTextField()
     private let suffix: NSTextField
     private let name: String
+    /// 고치기 시작할 때의 그 파일. 그사이 밖에서 옮겨 가고 같은 자리에 남의 파일이 왔을 수 있다.
+    private let origin: URL
+    private let identity: (any NSObjectProtocol)?
     private let say: (String) -> Void
     private let finish: () -> Void
     private var isDone = false
@@ -40,6 +43,7 @@ final class TitleEditor: NSObject, NSTextFieldDelegate {
         guard let url = document.fileURL, let title = Self.title(of: window), let holder = Self.holder(of: title, in: window) else { return nil }
         (self.window, self.document, self.title, self.say, self.finish) = (window, document, title, say, finish)
         name = url.deletingPathExtension().lastPathComponent
+        (origin, identity) = (url, Self.identity(url))
         suffix = NSTextField(labelWithString: url.pathExtension.isEmpty ? "" : ".\(url.pathExtension)")
         super.init()
         (field.stringValue, field.font, field.textColor, field.backgroundColor) = (Self.shown(name), title.font, Palette.text, Palette.field)
@@ -60,6 +64,11 @@ final class TitleEditor: NSObject, NSTextFieldDelegate {
         field.delegate = nil
         field.selectText(nil)
         field.delegate = self
+    }
+
+    private static func identity(_ url: URL) -> (any NSObjectProtocol)? {
+        // URL은 한 번 물은 값을 기억한다. 늘 지금 것을 본다.
+        (try? URL(filePath: url.path).resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier
     }
 
     /// Finder는 이름의 빗금을 디스크에 쌍점으로 적는다.
@@ -95,22 +104,37 @@ final class TitleEditor: NSObject, NSTextFieldDelegate {
         let typed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).replacing("/", with: ":")
         guard let url = document.fileURL, !typed.isEmpty, typed != name else { return end() }
         let new = url.deletingLastPathComponent().appending(path: suffix.stringValue.isEmpty ? typed : typed + suffix.stringValue)
-        func isSame() -> Bool {
-            // 대소문자만 바꾸면 같은 파일이 있다고 나온다.
-            let key = URLResourceKey.fileResourceIdentifierKey
-            let (a, b) = (try? url.resourceValues(forKeys: [key]).fileResourceIdentifier, try? new.resourceValues(forKeys: [key]).fileResourceIdentifier)
-            return a != nil && a?.isEqual(b) == true
-        }
-        let trouble: String? = typed.hasPrefix(".") ? "파일 이름은 점으로 시작할 수 없습니다" : FileManager.default.fileExists(atPath: new.path) && !isSame() ? "“\(Self.shown(new.lastPathComponent))”이 이미 있습니다. 다른 이름을 입력하세요" : nil
+        // 대소문자만 바꾸면 같은 파일이 있다고 나온다.
+        let isSame = identity.map { $0.isEqual(Self.identity(new)) } ?? false
+        let trouble: String? = if typed.hasPrefix(".") { "파일 이름은 점으로 시작할 수 없습니다" }
+            else if url != origin || identity.map({ !$0.isEqual(Self.identity(url)) }) ?? true { "그사이 파일이 옮겨졌거나 바뀌어 이름을 바꾸지 않았습니다" }
+            else if FileManager.default.fileExists(atPath: new.path), !isSame { Self.taken(new) }
+            else { nil }
         if let trouble {
             say(trouble)
             if staysOnTrouble { select() } else { end() }
             return
         }
         end()
-        document.move(to: new) { [say] error in
-            if let error { say("이름을 바꾸지 못했습니다: \(error.localizedDescription)") }
+        if let trouble = Self.move(document, from: url, to: new, isSame: isSame) { say(trouble) }
+    }
+
+    private static func taken(_ url: URL) -> String { "“\(shown(url.lastPathComponent))”이 이미 있습니다. 다른 이름을 입력하세요" }
+
+    /// 옮기고, 못 했으면 까닭을 준다. `NSDocument.move`는 그사이 그 자리에 온 파일을 갈아 치운다. 있으면 실패하는 이름 바꾸기를 쓴다.
+    private static func move(_ document: NSDocument, from old: URL, to new: URL, isSame: Bool) -> String? {
+        var (trouble, failure): (String?, NSError?) = (nil, nil)
+        let coordinator = NSFileCoordinator(filePresenter: document)
+        coordinator.coordinate(writingItemAt: old, options: .forMoving, writingItemAt: new, options: [], error: &failure) { from, to in
+            coordinator.item(at: from, willMoveTo: to)
+            var code = renamex_np(from.path, to.path, isSame ? 0 : UInt32(RENAME_EXCL)) == 0 ? 0 : errno
+            // 이 방법을 모르는 파일 시스템(서버, exFAT)에서는 Foundation의 것도 있는 파일을 덮지 않는다.
+            if code == ENOTSUP || code == EINVAL { do { try FileManager.default.moveItem(at: from, to: to); code = 0 } catch { return trouble = "이름을 바꾸지 못했습니다: \(error.localizedDescription)" } }
+            guard code == 0 else { return trouble = code == EEXIST ? taken(to) : "이름을 바꾸지 못했습니다: \(String(cString: strerror(code)))" }
+            coordinator.item(at: from, didMoveTo: to)
+            document.fileURL = to
         }
+        return trouble ?? failure.map { "이름을 바꾸지 못했습니다: \($0.localizedDescription)" }
     }
 
     private func end() {
