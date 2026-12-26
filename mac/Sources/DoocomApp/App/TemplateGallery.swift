@@ -76,7 +76,8 @@ final class TemplateGallery: Surface, OpeningScreen {
         if own == chosen { showChosen() }
     }
 
-    private func showChosen() { if let chosen, let preview = opened[chosen.key] { desk.show(preview.session, chosen) } }
+    /// 아직 열지 못했으면 빈 종이다. 앞에서 고른 것을 두면, 보이는 것과 다른 템플릿으로 시작하게 된다.
+    private func showChosen() { if let chosen { desk.show(opened[chosen.key]?.session, chosen) } }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

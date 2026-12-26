@@ -171,6 +171,9 @@ final class ChangeRow: NSView, HoldsStops {
         for row in rows.dropFirst(Self.parts) { row.isHidden = true }
         let more = ToolButton("\(rows.count - Self.parts)곳 더 보기", icon: nil, look: .menu) { button in
             for row in rows { row.isHidden = false }
+            // 펼친 줄도 Tab으로 닿고, 초점은 처음 펼친 줄로 간다.
+            if let panel = sequence(first: button as NSView, next: \.superview).first(where: { $0 is AssistPanel }) { FocusOrder.link(panel) }
+            button.window?.makeFirstResponder(rows[Self.parts])
             button.isHidden = true
         }
         more.takesFocus = true

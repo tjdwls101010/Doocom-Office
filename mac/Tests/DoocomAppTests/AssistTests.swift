@@ -114,6 +114,24 @@ struct AssistTests {
         #expect(stage.assistant.report == nil && now("s1/p5") == text && now("s1/p9").contains("받은 자리에서"), "\(now("s1/p9"))")
     }
 
+    @Test("많이 채웠으면 여덟 줄만 보이고, 펼친 줄에도 초점이 간다")
+    func manyParts() throws {
+        let session = try EngineSession(newDocument: "hwpx", template: "plan")
+        let ops = (session.unfilled?.places ?? []).filter { !$0.contains("@") }.map { #"{"do": "text.rewrite", "with": {"at": "\#($0)", "text": "쓴 글"}}"# }
+        let stage = try open("call edit {\"ops\": [\(ops.joined(separator: ", "))]}\nsay 채웠습니다.", session)
+        stage.send("채워 줘")
+        stage.finish()
+        let spot = try #require(stage.assistant.report?.spots.first)
+        stage.panel.open(spot)
+        stage.window.workspace.layoutSubtreeIfNeeded()
+        let card = try #require(stage.panel.descendants(ChangeCard.self).first { !$0.isHiddenOrHasHiddenAncestor })
+        let rows = card.descendants(PartRow.self)
+        #expect(rows.count == spot.parts.count && rows.count > 10 && rows.filter { !$0.isHidden }.count == 8)
+        let more = try #require(card.descendants(ToolButton.self).first { $0.title.hasSuffix("더 보기") })
+        more.sendAction(more.action, to: more.target)
+        #expect(rows.allSatisfy { !$0.isHidden } && stage.window.window?.firstResponder === rows[8] && rows[7].nextKeyView === rows[8])
+    }
+
     @Test("빈 문서와 템플릿에서는 메모를 받는다. 할 일을 누르면 보내지 않고 입력칸에 말이 들어간다")
     func drafts() throws {
         for (template, hello, first) in [(nil, "무엇을\n쓸까요?", "메모로 보고서 쓰기"), ("minutes", "무엇으로\n채울까요?", "메모로 이 템플릿 채우기")] as [(String?, String, String)] {
@@ -127,6 +145,11 @@ struct AssistTests {
             _ = row.accessibilityPerformPress()
             #expect(!stage.assistant.isWorking && !stage.assistant.hasTalk && panel.composer.text.hasSuffix("줘.\n\n10월 3일 회의"), "\(panel.composer.text)")
             #expect(stage.window.window?.firstResponder === panel.composer.input && panel.composer.input.selectedRange().location == panel.composer.text.utf16.count)
+            // ⌘Z는 본문이 아니라 방금 넣은 말부터 되돌린다.
+            #expect(panel.composer.input.takes("edit.undo"))
+            panel.composer.input.undo(nil)
+            #expect(panel.composer.text == "10월 3일 회의")
+            _ = row.accessibilityPerformPress()
             // 두 번 눌러도 말이 겹치지 않는다.
             _ = row.accessibilityPerformPress()
             #expect(panel.composer.text.components(separatedBy: "아래 내용으로").count == 2)
