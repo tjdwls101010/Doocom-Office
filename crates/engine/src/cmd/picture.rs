@@ -39,6 +39,7 @@ pub struct Insert {
     /// 넣을 자리. 글자 자리를 적지 않으면 문단 끝이다.
     at: Address,
     /// 그림 파일의 경로. `data`와 둘 가운데 하나만 적는다.
+    #[schemars(extend("x-file" = true))]
     file: Option<PathBuf>,
     /// 그림 파일의 내용을 base64로 적은 글
     data: Option<String>,

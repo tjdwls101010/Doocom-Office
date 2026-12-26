@@ -23,7 +23,11 @@ fn CellRange::holds
 fn Clip::html
 fn Clip::name
 fn Clip::text
+fn CommandInfo::expanded
+fn CommandInfo::files
+fn CommandInfo::params
 fn CommandInfo::schema
+fn Errand::changes
 fn Errand::fit
 fn Errand::has_changes
 fn Errand::run
@@ -31,7 +35,10 @@ fn Errand::session
 fn Errand::start
 fn FileFormat::extension
 fn FileFormat::of_name
+fn Fitted::confirmed
 fn Fitted::document
+fn Fitted::pages
+fn Fitted::report
 fn ObjectAddress::of
 fn ObjectAddress::resolve
 fn Part::describes
@@ -84,6 +91,7 @@ fn Session::from_bytes
 fn Session::from_locked_bytes
 fn Session::geometry
 fn Session::inspect
+fn Session::is_at
 fn Session::is_modified
 fn Session::is_out_of_sight
 fn Session::is_text_over
@@ -108,6 +116,8 @@ fn Session::object_at
 fn Session::object_formats
 fn Session::open
 fn Session::outline
+fn Session::overflows
+fn Session::page_picture
 fn Session::pages
 fn Session::paste
 fn Session::paste_html
@@ -200,13 +210,14 @@ struct Found { from, to, text, page, before, after, cell }
 struct Geometry { tables, objects, text }
 struct Heading { at, level, label, text, page }
 struct LocatedReport { preserved, rewritten, relined, removed, lost }
-struct Look { char, para, style, object, body, inside, others_body, others_inside }
+struct Look { char, para, style, mixed, object, body, inside, others_body, others_inside }
 struct MergedCell { op, given, used }
 struct MissingFont { own, from, to }
 struct ObjectAddress
 struct ObjectPlace { object, kind, behind, x, y, width, height }
 struct Operation { command, name, with }
 struct Outcome { caret, changed, said }
+struct Overflow { at, beyond, side, by }
 struct PageMove { at, page_before, page_after }
 struct PickedObject { object, kind }
 struct Printed

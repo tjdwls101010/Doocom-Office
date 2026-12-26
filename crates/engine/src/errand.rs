@@ -9,8 +9,9 @@ use crate::{
     follow::{Hands, Scope, Trail, Walked, follow_object},
     names::addresses_in,
     picked::Picked,
+    queries::{page_of, page_starts},
     registry::{Outcome, find},
-    review::Review,
+    review::{Review, ReviewReport},
     script::{Operation, ScriptError},
     session::Session,
     settings::{SettingKey, settings_changed},
@@ -88,9 +89,32 @@ pub struct Fitted {
     /// 이것을 만들 때 확인하지 않은 채 있던 고침들과, 거기에 이번 것을 더한 것
     older: Option<Arc<Review>>,
     review: Arc<Review>,
+    /// 표시를 남기지 않고 넣는다.
+    is_confirmed: bool,
 }
 
 impl Fitted {
+    /// 넣을 때 이번에 고친 곳들을 이미 확인한 것으로 친다. 앞에서 확인하지 않은 것은 그대로 남는다.
+    pub fn confirmed(self) -> Fitted {
+        Fitted {
+            is_confirmed: true,
+            ..self
+        }
+    }
+
+    /// 넣으면 사람에게 보일 고친 곳들. 앞에서 확인하지 않은 것도 든다.
+    pub fn report(&self) -> Option<ReviewReport> {
+        let starts = page_starts(&self.pages);
+        let page = |path: &ParagraphPath, offset| page_of(&starts, path, offset);
+        let own = self.review.report(&self.document, &HashSet::new(), page);
+        (!own.spots.is_empty()).then_some(own)
+    }
+
+    /// 넣은 뒤의 쪽수
+    pub fn pages(&self) -> usize {
+        self.pages.iter().len()
+    }
+
     /// 넣으면 문서가 이렇게 된다.
     pub fn document(&self) -> &Document {
         &self.document
@@ -107,6 +131,11 @@ pub enum NotNow {
 }
 
 impl Session {
+    /// 지금 문서가 이것인가. 문단을 나누어 갖는지만 보므로 긴 문서도 바로 안다.
+    pub fn is_at(&self, document: &Document) -> bool {
+        is_same(self.document(), document)
+    }
+
     /// 지금 문서에서 시작하는 일. `inside`를 주면 그 문단들과 그 안에 든 것만 고칠 수 있다. 입혀 보던 모양과 조합 중인 글자는 아직 문서의 것이 아니어서 빠진다.
     pub fn errand(&self, inside: Option<&[Address]>) -> Result<Errand, String> {
         let work = self.duplicate();
@@ -166,6 +195,11 @@ impl Session {
             fitted.review.clone(),
             &picked,
         );
+        if fitted.is_confirmed {
+            let older: HashSet<_> = fitted.older.iter().flat_map(|own| own.ids()).collect();
+            self.confirmed
+                .extend(fitted.review.ids().filter(|own| !older.contains(own)));
+        }
         Ok(())
     }
 }
@@ -181,8 +215,18 @@ impl Errand {
         &self.start
     }
 
+    /// 마지막 묶음이 바꾼 곳들. 사람에게 보일 것과 같은 눈으로 센다. 바뀐 것이 없으면 `None`이다.
+    pub fn changes(&mut self) -> Option<ReviewReport> {
+        let last = self.batches.last()?;
+        let own = Review::next(None, &last.before, &last.after, &last.steps);
+        self.work.review = Some(Arc::new(own));
+        let out = self.work.review();
+        self.work.review = None;
+        out
+    }
+
     pub fn has_changes(&self) -> bool {
-        !is_same(self.work.document(), &self.start)
+        !self.work.is_at(&self.start)
     }
 
     /// 명령들을 한 묶음으로 실행한다. 주소는 지금 사본의 것이다. 실패하면 사본은 그대로다.
@@ -226,6 +270,7 @@ impl Errand {
                 document: self.work.document().clone(),
                 layouter: self.work.layouter().twin(),
                 pages,
+                is_confirmed: false,
             });
         }
         let older = (now.review.clone(), now.confirmed.clone());
@@ -307,6 +352,7 @@ impl Errand {
             layouter: own.layouter().twin(),
             pages,
             from,
+            is_confirmed: false,
         })
     }
 }

@@ -14,7 +14,8 @@
 | L2 | `layout` | 줄·문단·표·개체·단·쪽 배치 → 표시 목록 |
 | L3 | `paint` | 표시 목록 → CoreGraphics (macOS 전용) |
 | L4 | `engine` | `Session`, 되돌리기, 명령 등록소, 파일 열기·저장 |
-| L5 | `ffi` | Swift가 부르는 C ABI |
+| L5 | `assist` | 두컴 AI의 부탁 하나의 처음과 끝: 문맥, 도구 셋, 모드, 멈춤, 소켓, `doocom mcp` |
+| L6 | `ffi` | Swift가 부르는 C ABI |
 | 앱 | `apps/cli`, `mac/` | 전달과 표시만 한다. 판단은 `engine`에 둔다 |
 
 같은 층끼리는 서로 쓰지 않는다.

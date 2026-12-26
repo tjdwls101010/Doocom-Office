@@ -17,6 +17,8 @@ unsafe_code = "forbid"
 unwrap_used = "warn"
 
 [workspace.dependencies]
+doocom-agents = { path = "crates/agents" }
+doocom-assist = { path = "crates/assist" }
 doocom-chart = { path = "crates/chart" }
 doocom-engine = { path = "crates/engine" }
 doocom-equation = { path = "crates/equation" }

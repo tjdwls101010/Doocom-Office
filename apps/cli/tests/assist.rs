@@ -1,0 +1,549 @@
+//! 부탁 하나의 처음과 끝: 가짜 AI(`fake_ai.py`)가 진짜 `doocom mcp`와 소켓으로 열린 문서를 읽고 고친다. 가짜 뒤에 숨는 것은 진짜 AI의 도구가 바뀌는 것이고, 그것은 `agents`의 기록과 부탁 묶음이 지킨다.
+
+#![allow(clippy::unwrap_used)]
+
+use doocom_assist::{Ask, Attachment, Choice, Desk, Event, Kind, Mode, NotAsked, NotTaken, Reason, Room, Setup};
+use doocom_engine::{FileFormat, Session};
+use doocom_fonts::Fonts;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{
+        Arc,
+        mpsc::{Receiver, channel},
+    },
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+
+struct Stage {
+    folder: TempDir,
+    desk: Arc<Desk>,
+    room: Room,
+    events: Receiver<Event>,
+}
+
+impl Stage {
+    fn new(script: &str) -> Stage {
+        Stage::with(script, |_| {})
+    }
+
+    fn with(script: &str, change: impl FnOnce(&mut Setup)) -> Stage {
+        let folder = TempDir::new().unwrap();
+        fs::write(folder.path().join("script"), script).unwrap();
+        let fake = folder.path().join("claude");
+        fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_ai.py"), &fake).unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut setup = Setup::new(folder.path().join("ai"), env!("CARGO_BIN_EXE_doocom").into());
+        change(&mut setup);
+        let desk = Desk::open(setup).unwrap();
+        let (put, events) = channel();
+        let room = Room::new(&desk, move |event| _ = put.send(event)).unwrap();
+        Stage {
+            folder,
+            desk,
+            room,
+            events,
+        }
+    }
+
+    fn choice(&self) -> Choice {
+        Choice {
+            kind: Kind::Claude,
+            program: self.at("claude"),
+            path: None,
+            model: None,
+            effort: None,
+        }
+    }
+
+    fn asking(&self, text: &str) -> Ask {
+        Ask {
+            choice: self.choice(),
+            mode: Mode::Review,
+            text: text.into(),
+            name: "보고서.hwpx".into(),
+            inside: None,
+            visible: vec![1],
+            attachments: vec![],
+        }
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        self.folder.path().join(name)
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.at(name)).unwrap_or_default()
+    }
+
+    /// 도구가 한 답들
+    fn answers(&self) -> Vec<String> {
+        let own = self.read("answers");
+        let texts = own.lines().map(|own| {
+            let own: Value = serde_json::from_str(own).unwrap();
+            let error = if own["isError"] == true { "오류: " } else { "" };
+            format!("{error}{}", own["content"][0]["text"].as_str().unwrap_or(""))
+        });
+        texts.collect()
+    }
+
+    /// 이 사건이 올 때까지의 것들
+    fn until(&self, is_last: impl Fn(&Event) -> bool) -> Vec<Event> {
+        let mut out = vec![];
+        loop {
+            let event = self.events.recv_timeout(Duration::from_secs(30));
+            let event = event.unwrap_or_else(|_| panic!("기다린 사건이 오지 않는다: {out:?}\n{:?}", self.answers()));
+            let is_last = is_last(&event);
+            out.push(event);
+            if is_last {
+                return out;
+            }
+        }
+    }
+
+    fn finished(&self) -> bool {
+        match self.until(|own| matches!(own, Event::Finished { .. })).pop() {
+            Some(Event::Finished { has_changes, .. }) => has_changes,
+            _ => false,
+        }
+    }
+
+    /// 결과를 넣는다.
+    fn put(&self, session: &mut Session) {
+        self.room.fit(session.twin());
+        let own = self.until(|own| matches!(own, Event::Fitted { .. } | Event::Clashed { .. }));
+        assert!(matches!(own.last(), Some(Event::Fitted { .. })), "{own:?}");
+        self.room.take(session).unwrap();
+    }
+
+    fn wait(&self, name: &str) {
+        let start = Instant::now();
+        while !self.at(name).exists() {
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "{name}이 생기지 않는다: {:?}",
+                self.answers()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn fonts() -> Fonts {
+    Fonts::installed().unwrap()
+}
+
+/// 문단 넷과 2행 2열 표
+fn document() -> Session {
+    let mut session = Session::new(FileFormat::Hwpx, fonts());
+    session
+        .run(
+            "text.insert",
+            json!({ "at": "s1/p1", "text": "분기 보고\n매출은 120억 원이다.\n비고 없음\n" }),
+        )
+        .unwrap();
+    let table = json!({ "at": "s1/p4", "rows": 2, "columns": 2, "text": [["이름", "성진"], ["부서", ""]] });
+    session.run("table.create", table).unwrap();
+    session
+}
+
+trait Texts {
+    fn texts(&self) -> Vec<String>;
+}
+
+impl Texts for Session {
+    fn texts(&self) -> Vec<String> {
+        let own = self.document().every_paragraph().map(|(_, own)| own.plain_text());
+        own.filter(|own| !own.is_empty()).collect()
+    }
+}
+
+const REWRITE: &str =
+    r#"call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p2", "text": "매출은 130억 원이다."}}]}"#;
+
+#[test]
+fn 읽고_고치고_말하고_넣는다() {
+    let stage = Stage::new(&format!(
+        "call read {{\"find\": \"매출\"}}\n{REWRITE}\nsay 매출을 고쳤습니다.\n---\nsay 네."
+    ));
+    let mut session = document();
+    let was = session.texts();
+    let number = stage.room.ask(stage.asking("매출을 130억으로"), &session).unwrap();
+    // 답하는 중에는 또 보낼 수 없다.
+    assert_eq!(stage.room.ask(stage.asking("하나 더"), &session), Err(NotAsked::Busy));
+    let own = stage.until(|own| matches!(own, Event::Finished { .. }));
+    let own: Vec<Value> = own
+        .iter()
+        .map(|own| json!(own))
+        .filter(|own| own["kind"] != "models")
+        .collect();
+    let expected = [
+        json!({ "kind": "step", "number": number, "told": "'매출'을(를) 찾는 중" }),
+        json!({ "kind": "step", "number": number, "told": "고치는 중" }),
+        json!({ "kind": "message", "number": number }),
+        json!({ "kind": "text", "number": number, "text": "매출을 고쳤습니다." }),
+        json!({ "kind": "finished", "number": number, "has_changes": true }),
+    ];
+    assert_eq!(own, expected);
+    // 넣기 전에는 문서가 그대로다.
+    assert_eq!(session.texts(), was);
+    assert_eq!(stage.room.take(&mut session), Err(NotTaken::Nothing));
+    let answers = stage.answers();
+    assert!(
+        answers[0].contains("[s1/p2 · 1쪽] 매출은 120억 원이다.") && !answers[0].contains("비고"),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[1].contains("고쳤다: 1곳") && answers[1].contains("숫자가 바뀌었다: s1/p2의 120억원 → 130억원"),
+        "{}",
+        answers[1]
+    );
+    assert!(
+        answers[1].contains("[s1/p2 · 1쪽] 매출은 130억 원이다."),
+        "{}",
+        answers[1]
+    );
+
+    stage.room.fit(session.twin());
+    let own = stage.until(|own| matches!(own, Event::Fitted { .. }));
+    let Some(Event::Fitted {
+        report: Some(report),
+        pages: 1,
+        ..
+    }) = own.last()
+    else {
+        panic!("{own:?}")
+    };
+    assert_eq!((report.spots.len(), report.figures.len()), (1, 1));
+    stage.room.take(&mut session).unwrap();
+    assert_eq!(session.texts()[1], "매출은 130억 원이다.");
+    assert_eq!(session.review().unwrap().spots.len(), 1);
+    assert_eq!(session.undo_name(), Some("두컴 AI의 편집"));
+    session.undo();
+    assert_eq!(session.texts(), was);
+
+    // 같은 프로세스로 이어 말한다. 되돌린 것도 사람이 고친 것이다.
+    stage.room.ask(stage.asking("고마워"), &session).unwrap();
+    assert!(!stage.finished());
+    assert_eq!(stage.read("launched").lines().count(), 1);
+    let asks = stage.read("asks");
+    let asks: Vec<&str> = asks.lines().collect();
+    assert!(
+        asks[0].contains("부탁: 매출을 130억으로") && asks[0].contains("매출은 120억 원이다"),
+        "{}",
+        asks[0]
+    );
+    assert!(
+        asks[1].contains("그사이: 사람이 문서를 고쳤다") && !asks[1].contains("앞에서 나눈 대화"),
+        "{}",
+        asks[1]
+    );
+}
+
+#[test]
+fn 그사이_사람이_친_글은_그대로다() {
+    // 둘째 고치기는 첫째가 끼운 문단을 고친다.
+    let script = r#"call edit {"ops": [{"do": "text.insert", "with": {"at": "s1/p1", "text": "\n새 문단"}}]}
+call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p2", "text": "새 문단이다"}}, {"do": "text.insert", "with": {"at": "s1/p5/t1/r2c2/p1", "text": "기획"}}]}
+touch edited
+wait typed"#;
+    let stage = Stage::new(script);
+    let mut session = document();
+    stage.room.ask(stage.asking("부서를 채워"), &session).unwrap();
+    stage.wait("edited");
+    session
+        .run("text.insert", json!({ "at": "s1/p3", "text": " 그리고" }))
+        .unwrap();
+    session
+        .run("text.insert", json!({ "at": "s1/p1@0", "text": "머리\n" }))
+        .unwrap();
+    session
+        .run("text.insert", json!({ "at": "s1/p5/t1/r1c2/p1", "text": " 과장" }))
+        .unwrap();
+    fs::write(stage.at("typed"), "").unwrap();
+    assert!(stage.finished());
+    // 맞춘 뒤에 또 치면 다시 맞춘다.
+    stage.room.fit(session.twin());
+    stage.until(|own| matches!(own, Event::Fitted { .. }));
+    session
+        .run("text.insert", json!({ "at": "s1/p4", "text": "!" }))
+        .unwrap();
+    assert_eq!(
+        stage.room.take(&mut session),
+        Err(NotTaken::NotNow(doocom_engine::NotNow::Stale))
+    );
+    stage.put(&mut session);
+    let expected = [
+        "머리",
+        "분기 보고",
+        "새 문단이다",
+        "매출은 120억 원이다.",
+        "비고 없음 그리고!",
+        "이름",
+        "성진 과장",
+        "부서",
+        "기획",
+    ];
+    assert_eq!(session.texts(), expected);
+    assert!(!stage.room.is_working());
+}
+
+#[test]
+fn 같은_곳을_고쳤으면_넣지_않고_말한다() {
+    let stage = Stage::new(&format!("{REWRITE}\ntouch edited\nwait typed\n---\nsay 다시 할까요?"));
+    let mut session = document();
+    stage.room.ask(stage.asking("고쳐"), &session).unwrap();
+    stage.wait("edited");
+    session
+        .run("text.insert", json!({ "at": "s1/p2", "text": " 확정" }))
+        .unwrap();
+    let was = session.texts();
+    fs::write(stage.at("typed"), "").unwrap();
+    assert!(stage.finished());
+    stage.room.fit(session.twin());
+    let own = stage.until(|own| matches!(own, Event::Fitted { .. } | Event::Clashed { .. }));
+    assert!(
+        matches!(own.last(), Some(Event::Clashed { at: Some(at), .. }) if at == "s1/p2"),
+        "{own:?}"
+    );
+    assert_eq!(session.texts(), was);
+    assert!(!stage.room.is_working());
+    stage.room.ask(stage.asking("다시"), &session).unwrap();
+    stage.finished();
+    assert!(
+        stage
+            .read("asks")
+            .contains("그사이 사람이 같은 곳을 고쳐서 문서에 들어가지 않았다")
+    );
+}
+
+#[test]
+fn 멈추면_뒤늦은_도구도_듣지_않는다() {
+    let stage = Stage::new(&format!(
+        "say 시작\ntouch started\nwait stopped\nlate {REWRITE}\n---\nsay 네"
+    ));
+    let session = document();
+    stage.room.ask(stage.asking("고쳐"), &session).unwrap();
+    stage.wait("started");
+    stage.until(|own| matches!(own, Event::Text { .. }));
+    stage.room.stop();
+    fs::write(stage.at("stopped"), "").unwrap();
+    stage.until(|own| matches!(own, Event::Stopped { .. }));
+    assert!(!stage.room.is_working());
+    // 멈추는 중에 보낸 부탁은 조용해진 뒤에 간다. 앞의 것의 말이 섞이지 않는다.
+    let number = stage.room.ask(stage.asking("그럼 답만"), &session).unwrap();
+    let own = stage.until(|own| matches!(own, Event::Finished { .. }));
+    assert!(
+        own.iter()
+            .all(|own| json!(own)["number"] == json!(number) || matches!(own, Event::Models { .. })),
+        "{own:?}"
+    );
+    assert!(matches!(own.last(), Some(Event::Finished { has_changes: false, .. })));
+    assert!(
+        stage.answers()[0].starts_with("오류: 이 부탁은 끝났거나 사람이 멈췄다"),
+        "{:?}",
+        stage.answers()
+    );
+    assert!(stage.read("asks").contains("앞의 부탁은 사람이 멈췄다"));
+    assert_eq!(stage.read("launched").lines().count(), 1);
+}
+
+#[test]
+fn 허락한_것만_고친다() {
+    let session = document();
+    // 질문 모드
+    let stage = Stage::new(&format!("{REWRITE}\nsay 모드를 바꾸면 고쳐 드립니다"));
+    let ask = Ask {
+        mode: Mode::Ask,
+        ..stage.asking("고쳐")
+    };
+    stage.room.ask(ask, &session).unwrap();
+    assert!(!stage.finished());
+    assert!(
+        stage.answers()[0].starts_with("오류: 지금은 질문 모드라"),
+        "{:?}",
+        stage.answers()
+    );
+    // 고른 곳의 밖
+    let more = r#"call edit {"ops": [{"do": "text.replace", "with": {"find": {"text": "분기"}, "replace": "반기"}}]}"#;
+    let stage = Stage::new(&format!("{REWRITE}\n{more}"));
+    let ask = Ask {
+        inside: Some(vec!["s1/p1".parse().unwrap()]),
+        ..stage.asking("이것만")
+    };
+    stage.room.ask(ask, &session).unwrap();
+    assert!(stage.finished());
+    let answers = stage.answers();
+    assert!(
+        answers[0].contains("고른 곳의 밖") && answers[1].contains("고쳤다"),
+        "{answers:?}"
+    );
+    assert!(stage.read("asks").contains("이 문단들만 고칠 수 있다"));
+}
+
+/// 셸을 막아도 우리 명령이 디스크를 읽으면 구멍이다.
+#[test]
+fn 붙인_자료_말고는_디스크를_읽지_못한다() {
+    let folder = TempDir::new().unwrap();
+    let png = folder.path().join("도장.png");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/common/stripes.png"),
+        &png,
+    )
+    .unwrap();
+    let notes = folder.path().join("메모.txt");
+    fs::write(&notes, "담당 김하나\n예산 3억\n").unwrap();
+    let insert = |file: &str| {
+        format!(r#"call edit {{"ops": [{{"do": "picture.insert", "with": {{"at": "s1/p1", "file": "{file}"}}}}]}}"#)
+    };
+    let script = [
+        insert(&png.to_string_lossy()),
+        insert("도장.png"),
+        r#"call read {"view": "attachment", "name": "메모.txt", "find": "예산"}"#.into(),
+        r#"call read {"view": "attachment", "name": "/etc/hosts"}"#.into(),
+    ];
+    let stage = Stage::new(&script.join("\n"));
+    let session = document();
+    let attach = |path: &Path| Attachment::open(path, &fonts()).unwrap();
+    let ask = Ask {
+        attachments: vec![attach(&png), attach(&notes)],
+        ..stage.asking("도장을 넣어")
+    };
+    stage.room.ask(ask, &session).unwrap();
+    assert!(stage.finished());
+    let answers = stage.answers();
+    assert!(answers[0].contains("디스크의 파일은 열 수 없다"), "{answers:?}");
+    assert!(answers[1].contains("고쳤다"), "{answers:?}");
+    assert!(
+        answers[2].contains("예산 3억") && !answers[2].contains("김하나"),
+        "{answers:?}"
+    );
+    assert!(
+        answers[3].starts_with("오류") && answers[3].contains("도장.png, 메모.txt"),
+        "{answers:?}"
+    );
+    // 그림은 부탁과 함께 간다.
+    assert!(stage.read("asks").contains(r#""type": "image""#));
+}
+
+#[test]
+fn 자동은_표시를_남기지_않고_앞의_표시는_둔다() {
+    let second = r#"call edit {"ops": [{"do": "text.insert", "with": {"at": "s1/p3", "text": "."}}]}"#;
+    let stage = Stage::new(&format!("{REWRITE}\n---\n{second}"));
+    let mut session = document();
+    stage.room.ask(stage.asking("고쳐"), &session).unwrap();
+    assert!(stage.finished());
+    stage.put(&mut session);
+    stage
+        .room
+        .ask(
+            Ask {
+                mode: Mode::Auto,
+                ..stage.asking("마침표")
+            },
+            &session,
+        )
+        .unwrap();
+    assert!(stage.finished());
+    stage.put(&mut session);
+    assert_eq!(session.texts()[2], "비고 없음.");
+    let spots = session.review().unwrap().spots;
+    assert_eq!(
+        spots.iter().map(|own| own.at.to_string()).collect::<Vec<_>>(),
+        ["s1/p2"]
+    );
+}
+
+#[test]
+fn 끊기면_말하고_다음에는_앞의_대화를_글로_준다() {
+    let stage = Stage::new("say 안녕하세요\n---\ndie Error: please run /login");
+    let session = document();
+    stage.room.ask(stage.asking("인사해"), &session).unwrap();
+    assert!(!stage.finished());
+    stage.room.ask(stage.asking("또 해"), &session).unwrap();
+    let own = stage.until(|own| matches!(own, Event::Failed { .. }));
+    assert!(
+        matches!(own.last(), Some(Event::Failed { reason: Reason::SignedOut, said, .. }) if said.contains("/login")),
+        "{own:?}"
+    );
+    assert!(!stage.room.is_working());
+    fs::write(stage.at("script"), "say 네").unwrap();
+    stage.room.ask(stage.asking("다시"), &session).unwrap();
+    assert!(!stage.finished());
+    let asks = stage.read("asks");
+    let last = asks.lines().last().unwrap();
+    assert!(
+        last.contains("앞에서 나눈 대화") && last.contains("사람: 인사해") && last.contains("너: 안녕하세요"),
+        "{last}"
+    );
+    assert!(last.contains("앞의 부탁은 끝까지 가지 못했고"), "{last}");
+    assert_eq!(stage.read("launched").lines().count(), 2);
+}
+
+#[test]
+fn 말이_없으면_끝내고_오래_쉬면_프로세스를_거둔다() {
+    let short = |own: &mut Setup| (own.silence, own.rest) = (Duration::from_millis(1500), Duration::from_millis(1500));
+    let stage = Stage::with("hang", short);
+    let session = document();
+    stage.room.ask(stage.asking("해"), &session).unwrap();
+    let own = stage.until(|own| matches!(own, Event::Failed { .. }));
+    assert!(
+        matches!(
+            own.last(),
+            Some(Event::Failed {
+                reason: Reason::Silent,
+                ..
+            })
+        ),
+        "{own:?}"
+    );
+
+    let stage = Stage::with("say 네\n---\nsay 네", short);
+    stage.room.ask(stage.asking("해"), &session).unwrap();
+    stage.finished();
+    std::thread::sleep(Duration::from_secs(3));
+    // 다음 부탁은 새로 띄운다. 쉬느라 끝난 것은 실패가 아니라 말하지 않는다.
+    stage.room.ask(stage.asking("또"), &session).unwrap();
+    assert!(!stage.finished());
+    assert_eq!(stage.read("launched").lines().count(), 2);
+}
+
+#[test]
+fn 열쇠가_맞아야_듣고_끝나면_폴더를_지운다() {
+    let stage = Stage::new("touch started\nwait never");
+    let session = document();
+    stage.room.ask(stage.asking("해"), &session).unwrap();
+    stage.wait("started");
+    let run = stage.at("ai/run");
+    let own = fs::read_dir(&run).unwrap().next().unwrap().unwrap().path();
+    let socket = own.join("s");
+    // 임시 폴더의 길이 길면 소켓은 다른 곳에 있다.
+    if socket.exists() {
+        assert_eq!(fs::metadata(&socket).unwrap().permissions().mode() & 0o777, 0o600);
+        let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{}}}"#;
+        let mut mcp = Command::new(env!("CARGO_BIN_EXE_doocom"));
+        mcp.arg("mcp").env("DOOCOM_SOCKET", &socket).env("DOOCOM_KEY", "짐작");
+        let mut mcp = mcp
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut mcp.stdin.take().unwrap(), format!("{call}\n").as_bytes()).unwrap();
+        let said = String::from_utf8(mcp.wait_with_output().unwrap().stdout).unwrap();
+        assert!(said.contains("이어져 있지 않다") && !said.contains("매출"), "{said}");
+    }
+    let Stage { folder, desk, room, .. } = stage;
+    room.close();
+    drop(desk);
+    let start = Instant::now();
+    while own.exists() {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(folder);
+}

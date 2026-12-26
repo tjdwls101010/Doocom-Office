@@ -8,9 +8,9 @@ use doocom_model::{
     document::Document,
     position::{ParagraphPath, Position},
 };
-use std::str::FromStr;
+use std::{collections::HashSet, str::FromStr};
 
-/// 볼 범위 하나와 거기 든 모든 것: 구역(`s1`), 문단(`s1/p12`), 표나 개체(`s1/p12/t1`), 표의 칸(`s1/p12/t1/r2c3`)
+/// 볼 범위와 거기 든 모든 것: 구역(`s1`), 문단(`s1/p12`), 표나 개체(`s1/p12/t1`), 표의 칸(`s1/p12/t1/r2c3`). `From<Vec<Address>>`로는 떨어진 문단 여럿이다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scope(Kind);
 
@@ -21,6 +21,8 @@ enum Kind {
     Object(ObjectAddress),
     /// 그 칸의 첫 문단
     List(Address),
+    /// 이 문단들만. 안에 든 것은 빠진다.
+    These(Vec<Address>),
 }
 
 /// 문서에서 찾은 범위
@@ -30,6 +32,13 @@ pub(super) enum Found {
     Paragraph(ParagraphPath),
     Object(Position),
     List(Position, usize),
+    These(HashSet<ParagraphPath>),
+}
+
+impl From<Vec<Address>> for Scope {
+    fn from(own: Vec<Address>) -> Scope {
+        Scope(Kind::These(own))
+    }
 }
 
 impl FromStr for Scope {
@@ -68,6 +77,7 @@ impl Scope {
                 Some((owner, list)) => Found::List(owner, list),
                 None => Found::Everything,
             },
+            Kind::These(own) => Found::These(own.iter().map(resolve).collect::<Result<_, _>>()?),
         })
     }
 }
@@ -78,6 +88,7 @@ impl Found {
         match self {
             Found::Everything => true,
             Found::Section(index) => path.section() == *index,
+            Found::These(own) => own.contains(path),
             Found::Paragraph(own) => path == own || around.any(|(owner, _)| owner.path == *own),
             Found::Object(own) => around.any(|(owner, _)| owner == *own),
             Found::List(own, list) => around.any(|around| around == (own.clone(), *list)),

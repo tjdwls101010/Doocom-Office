@@ -403,6 +403,14 @@ impl Entry {
     }
 }
 
+impl Review {
+    /// 고친 것들의 이름
+    pub fn ids(&self) -> impl Iterator<Item = SpotId> + '_ {
+        let settings = self.settings.iter().map(|own| own.id);
+        self.entries.iter().map(|own| own.id).chain(settings)
+    }
+}
+
 /// 되돌린 결과
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Reverted {
@@ -434,8 +442,7 @@ impl Session {
 
     pub fn accept_all(&mut self) {
         if let Some(own) = &self.review {
-            self.confirmed.extend(own.entries.iter().map(|own| own.id));
-            self.confirmed.extend(own.settings.iter().map(|own| own.id));
+            self.confirmed.extend(own.ids());
         }
     }
 
@@ -477,12 +484,7 @@ impl Session {
         let Some(review) = self.review.clone() else {
             return Ok(Reverted { done: 0, left: 0 });
         };
-        let every: Vec<SpotId> = review
-            .entries
-            .iter()
-            .map(|own| own.id)
-            .chain(review.settings.iter().map(|own| own.id))
-            .collect();
+        let every: Vec<SpotId> = review.ids().collect();
         let is_untouched = every.iter().all(|own| !self.confirmed.contains(own));
         if is_untouched && self.undo_reviewed(&review) {
             return Ok(Reverted {

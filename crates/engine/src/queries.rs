@@ -1196,27 +1196,31 @@ impl Session {
         out
     }
 
-    /// 본문과 안쪽 문단마다의, 줄이 시작하는 자리와 쪽
     pub(crate) fn page_starts(&mut self) -> HashMap<ParagraphPath, Vec<(usize, usize)>> {
-        let mut starts: HashMap<ParagraphPath, Vec<(usize, usize)>> = HashMap::new();
-        for (number, page) in self.pages().iter().enumerate() {
-            for line in page.lines() {
-                starts
-                    .entry(line.path.clone())
-                    .or_default()
-                    .push((line.line.start, number + 1));
-            }
-            for own in page.objects() {
-                // 칸의 글은 줄에 없을 수 있어, 품은 개체가 놓인 쪽을 쓴다.
-                let lists = 0..own.control.lists.len();
-                for list in lists {
-                    let inside = ParagraphPath::inside(&own.owner, list, 0);
-                    starts.entry(inside).or_default().push((0, number + 1));
-                }
+        page_starts(self.pages())
+    }
+}
+
+/// 본문과 안쪽 문단마다의, 줄이 시작하는 자리와 쪽
+pub(crate) fn page_starts(pages: &doocom_layout::Pages) -> HashMap<ParagraphPath, Vec<(usize, usize)>> {
+    let mut starts: HashMap<ParagraphPath, Vec<(usize, usize)>> = HashMap::new();
+    for (number, page) in pages.iter().enumerate() {
+        for line in page.lines() {
+            starts
+                .entry(line.path.clone())
+                .or_default()
+                .push((line.line.start, number + 1));
+        }
+        for own in page.objects() {
+            // 칸의 글은 줄에 없을 수 있어, 품은 개체가 놓인 쪽을 쓴다.
+            let lists = 0..own.control.lists.len();
+            for list in lists {
+                let inside = ParagraphPath::inside(&own.owner, list, 0);
+                starts.entry(inside).or_default().push((0, number + 1));
             }
         }
-        starts
     }
+    starts
 }
 
 /// 문단의 한 자리가 놓인 쪽

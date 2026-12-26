@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
 /// `doocom-`을 뗀 이름과 층. 아래층만 쓸 수 있고, 같은 층끼리도 쓰지 못한다.
-const LAYERS: [(&str, u8); 15] = [
+const LAYERS: [(&str, u8); 16] = [
     ("geom", 0),
     ("model", 1),
     ("fonts", 1),
@@ -20,8 +20,9 @@ const LAYERS: [(&str, u8); 15] = [
     ("layout", 2),
     ("paint", 3),
     ("engine", 4),
-    ("ffi", 5),
-    ("cli", 6),
+    ("assist", 5),
+    ("ffi", 6),
+    ("cli", 7),
 ];
 
 /// 제품이 아닌 개발 도구. 무엇이든 쓸 수 있지만 아무도 이것을 쓰지 못한다.

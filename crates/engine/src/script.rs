@@ -48,13 +48,15 @@ impl Script {
     /// 상대 경로로 적은 파일을 `folder`에서 찾게 한다.
     pub fn find_files_in(&mut self, folder: &Path) {
         for operation in &mut self.ops {
-            let takes_file =
-                |command: &crate::registry::CommandInfo| command.schema()["properties"]["file"].is_object();
-            if let Some(file) = operation.with.get_mut("file")
-                && let Some(path) = file.as_str()
-                && find(&operation.command).is_ok_and(takes_file)
-            {
-                *file = Value::from(folder.join(path).to_string_lossy());
+            let Ok(command) = find(&operation.command) else {
+                continue;
+            };
+            for name in command.files() {
+                if let Some(file) = operation.with.get_mut(&name)
+                    && let Some(path) = file.as_str()
+                {
+                    *file = Value::from(folder.join(path).to_string_lossy());
+                }
             }
         }
     }
