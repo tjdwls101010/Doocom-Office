@@ -28,7 +28,7 @@ extension DocumentWindowController {
         case .findSelection: findSelection()
         case .findNext: workspace.sidebar.find.step(1)
         case .findPrevious: workspace.sidebar.find.step(-1)
-        case .commandPalette: if workspace.isPaletteOpen { workspace.closePalette() } else { workspace.openPalette(host: self) }
+        case .commandPalette: if workspace.isPaletteOpen { workspace.closePalette() } else { workspace.openPalette(host: HostLink(self)) }
         case .toggleRibbon: change { $0.ribbonOpen.toggle() }
         case .setLayout(let layout): change { $0.layout = layout }
         case .toggleSidebar: toggle(\.sidebar, isShown: state.panels.sidebar, .sidebar)

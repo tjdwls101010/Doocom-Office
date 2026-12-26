@@ -518,6 +518,27 @@ struct AssistTests {
         #expect(stage.assistant.turns.count == 6, "화면에는 그대로 있다")
     }
 
+    @Test("보관을 끄고 다시 해도, 이미 남긴 요청은 지난 대화에 남는다")
+    func retriesPrivately() throws {
+        let stage = try open("die 안 됨")
+        let records = AssistCenter.shared.records
+        let document = NSDocument()
+        document.fileURL = stage.folder.appending(path: "가.hwpx")
+        document.addWindowController(stage.window)
+        defer { document.close() }
+        stage.send("첫 요청")
+        stage.finish()
+        let asks = { records.of(document.fileURL!).flatMap { $0.turns.map(\.ask) } }
+        #expect(asks() == ["첫 요청"])
+        stage.window.preferences.assistKeeps = false
+        stage.assistant.again()
+        stage.finish()
+        stage.window.preferences.assistKeeps = true
+        stage.send("다음 요청")
+        stage.finish()
+        #expect(asks() == ["첫 요청", "다음 요청"])
+    }
+
     @Test("저장한 적 없는 문서에서 모두 지운 뒤 처음 저장해도 그 앞의 말은 남지 않는다")
     func clearsUnsaved() throws {
         let stage = try open("say 하나\n---\nsay 둘")
@@ -1154,6 +1175,8 @@ struct ReviewWordsTests {
             ("~~지운 말~~ 남은 말", "지운 말 남은 말"),
             ("`[s1/p5]`와 `a[s1/p5]~b~`", "1쪽와 a[s1/p5]~b~"),
             ("금요일입니다 [s1/p99].", "금요일입니다."),
+            ("``a`[s1/p5]`` 다음", "a`[s1/p5] 다음"),
+            ("\\`10~20, 30~40\\`", "`10~20, 30~40`"),
         ] {
             prose.show(text)
             #expect(prose.string == shown, "\(text)")

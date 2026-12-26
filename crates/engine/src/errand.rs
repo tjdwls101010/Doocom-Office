@@ -179,7 +179,9 @@ impl Session {
             (Some(own), Some(other)) => Arc::ptr_eq(own, other),
             (own, other) => own.is_none() && other.is_none(),
         };
-        if !same_review || !is_same(self.document(), &fitted.from) {
+        // 맞춘 뒤에 사람이 앞의 고침을 확인했으면, 되돌릴 글이 확인하기 전의 것이다.
+        let same_confirmed = fitted.counted.confirmed == self.confirmed.len();
+        if !same_review || !same_confirmed || !is_same(self.document(), &fitted.from) {
             return Err(NotNow::Stale);
         }
         if is_same(&fitted.document, &fitted.from) {
@@ -220,7 +222,7 @@ impl Session {
         }
         // 모두 확인한 것으로 넣었고 앞의 것도 없으면 남은 곳이 없다.
         let is_clear = fitted.is_confirmed && fitted.older.is_none();
-        if is_clear || !fitted.is_confirmed && fitted.counted.confirmed == self.confirmed.len() {
+        if is_clear || !fitted.is_confirmed {
             self.reviewed = Some(Reviewed {
                 confirmed: self.confirmed.len(),
                 report: fitted.counted.report.filter(|_| !is_clear),

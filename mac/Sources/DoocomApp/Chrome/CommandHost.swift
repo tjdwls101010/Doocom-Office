@@ -16,6 +16,20 @@ protocol CommandHost: AnyObject {
 
 extension CommandHost { func returnToDocument() {} }
 
+/// 문서 창을 약하게 가리키는 맡김. 창이 화면의 부품을 갖고 부품이 다시 창을 가지면, 문서를 닫아도 창과 엔진이 메모리에 남는다.
+@MainActor
+final class HostLink: CommandHost {
+    private weak var host: CommandHost?
+    init(_ host: CommandHost) { self.host = host }
+
+    var state: DocumentState { host?.state ?? DocumentState() }
+    var keymap: Keymap { host?.keymap ?? Keymap() }
+    var fonts: FontCatalog { host?.fonts ?? FontCatalog() }
+    func perform(_ id: CommandID) { host?.perform(id) }
+    func run(_ call: EngineCall) { host?.run(call) }
+    func returnToDocument() { host?.returnToDocument() }
+}
+
 /// 이 Mac의 글꼴과 문서에 쓰인 글꼴
 @MainActor
 final class FontCatalog {

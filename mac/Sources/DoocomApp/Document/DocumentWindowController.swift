@@ -11,7 +11,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     let pageView: PageView
     private(set) var state = DocumentState()
     private(set) var recognizer: ShortcutRecognizer
-    private(set) lazy var workspace = WorkspaceView(page: pageView, host: self, source: self, gridZoom: preferences.gridZoom)
+    private(set) lazy var workspace = WorkspaceView(page: pageView, host: HostLink(self), source: self, gridZoom: preferences.gridZoom)
     private var toolbar: WindowToolbar?
     /// 이 창의 화면 구성. 처음에는 설정을 따르고, 바꾸면 다음 창도 따르게 설정에 적는다.
     private(set) var options: ViewOptions
@@ -184,7 +184,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         var own = DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, fitsWidth: pageView.fitsWidth, spelling: preferences.spelling, trying: trying?.title, missingFonts: missingFonts, grid: options.allPages ? workspace.grid : nil)
         own.pane = workspace.sidebar.pane
         own.hasFile = (document as? NSDocument)?.fileURL != nil
-        own.saved = own.hasFile ? (document as? NSDocument)?.fileModificationDate : nil
+        own.saved = own.hasFile ? (document as? HancomDocument)?.savedAt : nil
         if let assistant { own.assist = AssistState(isOn: true, hasNews: assistant.hasNews, isWorking: assistant.isWorking, left: assistant.report?.spots.count ?? 0) }
         return own
     }

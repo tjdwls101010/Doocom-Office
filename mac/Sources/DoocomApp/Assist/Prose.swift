@@ -36,7 +36,7 @@ final class Prose: NSTextView, NSTextViewDelegate {
 
     /// 코드의 원문은 그대로 두고 글에 적힌 곳만 바꾼다. 곳 하나만 코드로 감싼 것(`` `[s1/p5]` ``)은 곳이다. 없는 곳은 그 앞의 빈칸까지 뺀다.
     private static func placed(_ text: String, _ named: (String) -> String?) -> String {
-        var (out, rest) = ("", text[...])
+        var out = ""
         func write(_ own: Substring) {
             var own = own
             while let found = own.firstMatch(of: place) {
@@ -46,28 +46,49 @@ final class Prose: NSTextView, NSTextViewDelegate {
             }
             out += own
         }
-        while let code = rest.firstMatch(of: /```[\s\S]*?(?:```|$)|`[^`\n]+`/) {
-            write(rest[..<code.range.lowerBound])
-            let inside = code.0.dropFirst().dropLast()
-            if inside.wholeMatch(of: place) != nil { write(inside) } else { out += code.0 }
-            rest = rest[code.range.upperBound...]
+        for (own, inside) in pieces(text) {
+            guard let inside else { write(own); continue }
+            if inside.wholeMatch(of: place) != nil { write(inside) } else { out += own }
         }
-        write(rest)
+        return out
+    }
+
+    /// 글을 코드와 코드가 아닌 것으로 가른다. 코드면 `inside`가 역따옴표를 뺀 안쪽이다. 역따옴표는 같은 수로 닫히고, 앞에 역사선이 있으면 글자다. 오는 중이라 닫히지 않은 코드 덩이는 끝까지다.
+    private static func pieces(_ text: String) -> [(own: Substring, inside: Substring?)] {
+        var (out, at, start): ([(Substring, Substring?)], String.Index, String.Index) = ([], text.startIndex, text.startIndex)
+        func run(_ from: String.Index) -> Int { text[from...].prefix { $0 == "`" }.count }
+        while at < text.endIndex {
+            guard text[at] == "`" else {
+                let step = text[at] == "\\" ? 2 : 1
+                at = text.index(at, offsetBy: step, limitedBy: text.endIndex) ?? text.endIndex
+                continue
+            }
+            let count = run(at)
+            let open = text.index(at, offsetBy: count)
+            var close = open
+            while close < text.endIndex, !(text[close] == "`" && run(close) == count), count > 2 || text[close] != "\n" { close = text.index(close, offsetBy: max(1, run(close))) }
+            let isClosed = close < text.endIndex && text[close] == "`"
+            guard isClosed || count > 2 else { at = open; continue }
+            if start < at { out.append((text[start..<at], nil)) }
+            let end = isClosed ? text.index(close, offsetBy: count) : text.endIndex
+            out.append((text[at..<end], text[open..<close]))
+            (at, start) = (end, end)
+        }
+        if start < text.endIndex { out.append((text[start...], nil)) }
         return out
     }
 
     /// 마크다운이 기호로 읽을 글자를 글자로 둔다. macOS는 물결표 하나도 취소선으로 읽어 "10~20명, 30~40만 원"이 "1020명, 3040만 원"이 된다. 숫자 사이의 별표는 곱하기다.
     private static func tamed(_ text: String) -> String {
-        let all = Array(text)
-        var (out, isCode) = ("", false)
-        for (at, letter) in all.enumerated() {
-            let (before, after) = (at > 0 ? all[at - 1] : " ", at + 1 < all.count ? all[at + 1] : " ")
-            if letter == "`" { isCode.toggle() }
-            let isAlone = before != letter && after != letter && before != "\\"
-            if !isCode, isAlone, letter == "~" || letter == "*" && before.isNumber && after.isNumber { out += "\\" }
-            out.append(letter)
-        }
-        return out
+        pieces(text).map { own, inside in
+            if inside != nil { return String(own) }
+            let all = Array(own)
+            return all.indices.map { at in
+                let (letter, before, after) = (all[at], at > 0 ? all[at - 1] : " ", at + 1 < all.count ? all[at + 1] : " ")
+                let isAlone = before != letter && after != letter && before != "\\"
+                return isAlone && (letter == "~" || letter == "*" && before.isNumber && after.isNumber) ? "\\\(letter)" : String(letter)
+            }.joined()
+        }.joined()
     }
 
     func show(_ text: String) {

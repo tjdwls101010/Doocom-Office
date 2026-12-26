@@ -337,7 +337,8 @@ final class Assistant {
             }
             own.ask.inside = now
         }
-        if case .failed = turns.last?.state { turns.removeLast() }
+        // 이미 남긴 것은, 남기지 않을 다시 하기가 대신할 수 없다.
+        if case .failed = turns.last?.state, turns.last?.isKept != true || preferences.assistKeeps { turns.removeLast() }
         _ = begin(own.ask, own.text, own.chips, own.files)
     }
 

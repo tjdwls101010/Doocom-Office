@@ -148,7 +148,7 @@ fn quantities(text: &str) -> Vec<Quantity> {
             // "3만 5천 명"은 한 숫자다. "3억 4억"은 둘이다.
             let from = at + usize::from(own.get(at) == Some(&' '));
             let to = (from..own.len())
-                .find(|at| !digit(*at) && !(own[*at] == ',' && digit(at + 1)))
+                .find(|at| !digit(*at) && !(matches!(own[*at], ',' | '.') && *at > from && digit(at + 1)))
                 .unwrap_or(own.len());
             let is_smaller = self::unit(&own, to, None)
                 .and_then(|(unit, _)| rank(&unit))
@@ -250,6 +250,12 @@ pub(crate) fn changed(before: &str, after: &str) -> Vec<(String, Option<String>)
             .iter()
             .filter(|other| !label.is_empty() && self::label(&other.before) == label);
         found.next().filter(|_| found.next().is_none()).cloned()
+    };
+    // 값들의 차례가 그대로여도 이름이 자리를 바꿨을 수 있다("서울 30건, 부산 40건"과 "부산은 30건, 서울은 40건"). 온 글에서 본다.
+    let (a, b) = if old.len() > MOST || new.len() > MOST {
+        (a, b)
+    } else {
+        (&old[..], &new[..])
     };
     for own in a.iter().filter(|own| count(&new, own) >= count(&old, own)) {
         let name = label(&own.before);
