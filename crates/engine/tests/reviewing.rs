@@ -1293,3 +1293,34 @@ fn 띄어쓰기와_조사만_달라진_숫자는_바뀐_것이_아니다() {
         assert!(own.is_empty(), "{before} → {after}: {own:?}");
     }
 }
+
+/// 넣으면서 미리 센 것은 넣은 뒤에 새로 센 것과 같다.
+#[test]
+fn 미리_센_곳과_새로_센_곳이_같다() {
+    let mut session = six();
+    let edits = [
+        json!([{ "do": "text.rewrite", "with": { "at": "s1/p2", "text": "둘 새말" } }]),
+        json!([{ "do": "para.delete", "with": { "from": "s1/p4", "to": "s1/p4" } }]),
+    ];
+    for (own, quietly) in edits.into_iter().zip([false, true]) {
+        // 사람이 그사이 앞에 글을 넣어도, 말없이 넣어도 같다.
+        let mut errand = session.errand(None).unwrap();
+        errand.run(ops(own)).unwrap();
+        type_at(&mut session, "s1/p1@0", "앞");
+        let fitted = errand.fit(session.twin()).unwrap();
+        session
+            .take(if quietly { fitted.confirmed() } else { fitted }, "두컴 AI의 편집")
+            .unwrap();
+        let fresh = session.twin().review();
+        assert_eq!(format!("{:?}", session.review()), format!("{fresh:?}"));
+        assert_eq!(fresh.unwrap().spots.len(), 1);
+    }
+    // 처음부터 말없이 넣었으면 남은 곳이 없다.
+    let mut session = six();
+    ask_and_tell(
+        &mut session,
+        json!([{ "do": "text.rewrite", "with": { "at": "s1/p2", "text": "새말" } }]),
+        true,
+    );
+    assert!(session.review().is_none() && session.twin().review().is_none());
+}
