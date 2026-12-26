@@ -8,6 +8,8 @@ final class Prose: NSTextView, NSTextViewDelegate {
     var named: (String) -> String? = { _ in nil }
     var onPlace: (String) -> Void = { _ in }
     private(set) var source = ""
+    /// 아직 답으로 굳지 않은, 하는 중인 말이다. 자리와 크기는 그대로고 색만 옅다.
+    var isQuiet = false { didSet { if isQuiet != oldValue { tint() } } }
     private var shown: [String: String] = [:]
     private var width: CGFloat = 0
 
@@ -33,6 +35,11 @@ final class Prose: NSTextView, NSTextViewDelegate {
 
     /// 주소를 그때의 쪽 번호로 굳힌 글. 보관한 대화를 다시 열 때는 문서가 달라져 있어 주소가 다른 곳을 가리킨다.
     static func settled(_ text: String, _ page: (String) -> Int?) -> String { placed(text) { page($0).map { "\($0)쪽" } } }
+
+    /// 한 줄로 줄여 보일 글. 곳은 쪽 번호로 굳히고 마크다운의 기호는 걷는다.
+    static func plain(_ text: String, _ page: (String) -> Int?) -> String {
+        Block.read(settled(text, page)).map { draw($0).string }.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
 
     /// 코드의 원문은 그대로 두고 글에 적힌 곳만 바꾼다. 곳 하나만 코드로 감싼 것(`` `[s1/p5]` ``)은 곳이다. 없는 곳은 그 앞의 빈칸까지 뺀다.
     private static func placed(_ text: String, _ named: (String) -> String?) -> String {
@@ -111,9 +118,15 @@ final class Prose: NSTextView, NSTextViewDelegate {
             own.append(Self.draw(block))
         }
         textStorage?.setAttributedString(own)
+        tint()
         // 글을 갈면 커서가 끝으로 간다. 키보드로 들어오면 첫 곳부터여야 한다.
         setSelectedRange(NSRange(location: 0, length: 0))
         measure()
+    }
+
+    private func tint() {
+        let whole = NSRange(location: 0, length: textStorage?.length ?? 0)
+        if isQuiet { layoutManager?.addTemporaryAttribute(.foregroundColor, value: Palette.secondaryText, forCharacterRange: whole) } else { layoutManager?.removeTemporaryAttribute(.foregroundColor, forCharacterRange: whole) }
     }
 
     /// 답의 한 덩이. 좁은 판에서 읽을 것이라 제목은 크기 대신 굵기로만 가른다.

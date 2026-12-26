@@ -20,6 +20,8 @@ final class TurnView: NSStackView {
     private var showsThought = false
     private let steps = StepList()
     private let answer = Prose.make()
+    /// 문서가 그대로라는 사실. AI의 말과 다를 수 있어 그 위에 둔다.
+    private let unchanged = Label(AssistTurn.unchanged, Typeface.label, Palette.secondaryText)
     private let facts = Label("", Typeface.body, Palette.secondaryText, wraps: true)
     private let factsLine: NSStackView
     let card = ChangeCard()
@@ -65,12 +67,13 @@ final class TurnView: NSStackView {
             below, asked.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 14), asked.trailingAnchor.constraint(lessThanOrEqualTo: bubble.trailingAnchor, constant: -14), asked.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -10),
             bubble.topAnchor.constraint(equalTo: holder.topAnchor), bubble.bottomAnchor.constraint(equalTo: holder.bottomAnchor), bubble.trailingAnchor.constraint(equalTo: holder.trailingAnchor), bubble.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor, constant: 36), fits,
         ])
-        for own in [holder, steps, workingRow, recall, thought, answer, factsLine, card, all, trouble] as [NSView] {
+        for own in [holder, steps, workingRow, recall, thought, unchanged, answer, factsLine, card, all, trouble] as [NSView] {
             addArrangedSubview(own)
             own.widthAnchor.constraint(equalTo: widthAnchor).isActive = own !== all && own !== recall
         }
         setCustomSpacing(Space.small, after: recall)
         setCustomSpacing(14, after: thought)
+        setCustomSpacing(6, after: unchanged)
         setCustomSpacing(14, after: holder)
         setCustomSpacing(12, after: factsLine)
         answer.onPlace = { [weak self] in self?.onPlace($0) }
@@ -80,8 +83,8 @@ final class TurnView: NSStackView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
-    /// `spots`는 이 답이 가장 새것일 때만 있는, 아직 확인하지 않은 곳들이다. `streams`면 답을 오는 대로 보인다.
-    func update(_ turn: AssistTurn, spots: [ReviewSpot], opened: UInt64?, streams: Bool) {
+    /// `spots`는 이 답이 가장 새것일 때만 있는, 아직 확인하지 않은 곳들이다.
+    func update(_ turn: AssistTurn, spots: [ReviewSpot], opened: UInt64?) {
         let isNew = self.turn == nil
         if turn.ask != self.turn?.ask { asked.tell(turn.ask) }
         if turn.chips != self.turn?.chips {
@@ -92,9 +95,9 @@ final class TurnView: NSStackView {
         self.turn = turn
         bubble.superview?.isHidden = turn.isLeftover
         let isWorking = turn.state == .working
-        // 고친 것을 넣기 전에 "고쳤습니다"가 먼저 보이면 안 된다.
-        let shows = !turn.answer.isEmpty && (!isWorking || streams)
+        let shows = turn.showsAnswer
         answer.isHidden = !shows
+        answer.isQuiet = !turn.isFirm
         if shows { answer.show(turn.answer) }
         // 답하는 동안에는 몰랐던 곳을 끝나면 안다.
         if shows, old?.state != turn.state { answer.render() }
@@ -110,8 +113,10 @@ final class TurnView: NSStackView {
         // 답이 끝나면 펼치는 단추의 자리가 바뀐다. 초점도 따라간다.
         if hadFocus, !recall.isHidden { window?.makeFirstResponder(recall) }
         steps.show(turn.done)
+        let isUnchanged = turn.facts == AssistTurn.unchanged
+        unchanged.isHidden = !isUnchanged
         if turn.facts != old?.facts { facts.tell(turn.facts ?? "") }
-        factsLine.isHidden = turn.facts == nil
+        factsLine.isHidden = turn.facts == nil || isUnchanged
         card.isHidden = spots.isEmpty
         all.isHidden = spots.count < 2
         if !spots.isEmpty { card.update(spots, opened: opened) }
@@ -147,6 +152,19 @@ final class TurnView: NSStackView {
     /// 문서가 바뀌면 쪽 번호가 달라질 수 있다.
     func renewPlaces() { if turn?.answer.contains("[s") == true, !answer.isHidden { answer.render() } }
 
+    /// 보이는 답의 위끝. 창의 자리다.
+    var answerTop: CGFloat? { answer.isHidden || window == nil ? nil : answer.convert(answer.bounds, to: nil).maxY }
+
+    /// 답이 끝나면 그 위의 일하는 줄과 마친 일들이 사라진다. 읽던 글이 한 번에 튀지 않게 `top`에 있던 답을 제자리로 미끄러뜨린다.
+    func glide(from top: CGFloat) {
+        guard let now = answerTop, abs(now - top) > 1, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        answer.wantsLayer = true
+        let move = CABasicAnimation(keyPath: "transform.translation.y")
+        let isDown = answer.layer?.superlayer?.contentsAreFlipped() == true
+        (move.fromValue, move.toValue, move.duration, move.timingFunction) = (isDown ? now - top : top - now, 0, 0.18, CAMediaTimingFunction(name: .easeOut))
+        answer.layer?.add(move, forKey: "glide")
+    }
+
     /// 새로 온 것은 6포인트 아래에서 떠오른다.
     private func rise() {
         guard window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
@@ -181,17 +199,21 @@ final class StepList: NSStackView {
         shown = done
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         let hidden = done.count - Self.most
-        if hidden > 0 { add("앞의 \(hidden)단계", isDone: false) }
-        for own in done.suffix(Self.most) { add(own.times > 1 ? "\(own.name) \(own.times)번" : own.name, isDone: true) }
+        if hidden > 0 { add("앞의 \(hidden)단계", nil, isSaid: false) }
+        for own in done.suffix(Self.most) { add(own.times > 1 ? "\(own.name) \(own.times)번" : own.name, own.isSaid ? "text.bubble" : "checkmark", isSaid: own.isSaid) }
     }
 
-    private func add(_ text: String, isDone: Bool) {
-        let mark = NSImageView(image: isDone ? Icon.symbol("checkmark").image(points: 9.5) : NSImage())
+    private func add(_ text: String, _ symbol: String?, isSaid: Bool) {
+        let mark = NSImageView(image: symbol.map { Icon.symbol($0).image(points: 9.5) } ?? NSImage())
         mark.contentTintColor = Palette.secondaryText
-        mark.setAccessibilityElement(false)
+        // 눈으로는 그림으로 가른다. "모두 고쳤습니다"라는 말이 마친 일로 읽히면 안 된다.
+        mark.setAccessibilityElement(isSaid)
+        if isSaid { mark.setAccessibilityLabel("하던 말") }
         mark.fixed(width: 16, height: 14)
         let label = Label(text, Typeface.body, Palette.secondaryText)
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // 하던 말은 한 줄로 줄여진다. 전체는 도움말에 있다.
+        label.toolTip = text
         let own = row([mark, label], spacing: 8)
         addArrangedSubview(own)
         own.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor).isActive = true

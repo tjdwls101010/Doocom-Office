@@ -103,7 +103,10 @@ public enum AssistEvent: Equatable, Sendable {
     /// 여기까지의 말은 도구를 부르기 전에 한, 하던 일의 이야기다.
     case aside(Int)
     case text(Int, String)
-    case finished(Int, hasChanges: Bool)
+    /// 고치는 도구를 불렀다. 말과 같은 차례로 온다.
+    case editing(Int)
+    /// `hasEdited`인데 고친 것이 없으면, 거절됐거나 달라진 것이 없다.
+    case finished(Int, hasChanges: Bool, hasEdited: Bool)
     case fitted(Int, ReviewReport?, before: Int, after: Int)
     case clashed(Int, at: String?)
     case stopped(Int)
@@ -128,7 +131,8 @@ public enum AssistEvent: Equatable, Sendable {
         case "message": self = .message(number)
         case "text": self = .text(number, text("text"))
         case "aside": self = .aside(number)
-        case "finished": self = .finished(number, hasChanges: own["has_changes"]?.bool ?? false)
+        case "editing": self = .editing(number)
+        case "finished": self = .finished(number, hasChanges: own["has_changes"]?.bool ?? false, hasEdited: own["has_edited"]?.bool ?? false)
         case "fitted": self = .fitted(number, own["report"]?.decoded(ReviewReport.self), before: Int(own["pages"]?.array?.first?.number ?? 0), after: Int(own["pages"]?.array?.last?.number ?? 0))
         case "clashed": self = .clashed(number, at: own["at"]?.string)
         case "stopped": self = .stopped(number)

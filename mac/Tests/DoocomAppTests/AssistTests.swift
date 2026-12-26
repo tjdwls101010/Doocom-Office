@@ -844,17 +844,113 @@ extension AssistTests {
         try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
     }
 
-    @Test("고치는 부탁은 도중에 질문으로 바꿔도, 넣기 전에 고쳤다고 말하지 않는다")
-    func keepsMode() throws {
-        let stage = try open("say 고쳤습니다.\ntouch said\nwait go\n" + #"call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p8", "text": "효과"}}]}"#)
+    nonisolated private static let edit = #"call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p8", "text": "효과"}}]}"#
+    /// 거절되는 고침과, 되지만 달라지는 것이 없는 고침
+    nonisolated private static let refused = #"call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p99", "text": "효과"}}]}"#
+    nonisolated private static let same = #"call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p8", "text": "기대 효과"}}]}"#
+
+    private func said(_ stage: Stage) -> Prose? { shown(stage, Prose.self).first }
+    /// 화면에 보이는 글들. 위에서 아래로
+    private func lines(_ stage: Stage) -> [String] {
+        stage.panel.layoutSubtreeIfNeeded()
+        let all = shown(stage, NSView.self).compactMap { view in ((view as? Prose)?.string ?? ((view as? Label)?.isDescendant(of: turn(stage)!) == true ? (view as? Label)?.stringValue : nil)).map { (view.convert(view.bounds, to: nil).maxY, $0) } }
+        return all.sorted { $0.0 > $1.0 }.map(\.1)
+    }
+
+    @Test("하는 중인 말은 옅게 보이고, 도구를 부르면 마친 일에 한 줄로 남고, 다 답하면 제자리에서 답이 된다")
+    func provisional() throws {
+        let stage = try open("say **표**부터 봅니다 [s1/p8]\ntouch first\nwait one\ncall read {}\nsay 120억 원입니다\ntouch second\nwait two")
+        stage.send("얼마야?")
+        stage.wait("말이 오지 않는다") { stage.has("first") && said(stage)?.string == "표부터 봅니다 1쪽" }
+        let quiet = { said(stage).map { $0.isQuiet && $0.layoutManager?.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil) as? NSColor == Palette.secondaryText } }
+        #expect(quiet() == true && shown(stage, WorkingLine.self).count == 1, "일하는 줄은 그 위에 그대로 있다")
+        stage.touch("one")
+        stage.wait("다음 말이 오지 않는다") { stage.has("second") && said(stage)?.string == "120억 원입니다" }
+        #expect(shown(stage, StepList.self).first?.descendants(Label.self).map(\.stringValue) == ["표부터 봅니다 1쪽", "문서 읽기"])
+        try Screen.shoot(stage.window.workspace, "assist-words-working")
+        stage.touch("two")
+        stage.finish()
+        #expect(said(stage)?.string == "120억 원입니다" && said(stage)?.isQuiet == false)
+        // 검토 모드에서는 AI가 고쳤다고 할 수도 있으므로 문서가 그대로라고 먼저 말한다.
+        #expect(lines(stage).suffix(2) == [AssistTurn.unchanged, "120억 원입니다"], "\(lines(stage))")
+        try Screen.shoot(stage.window.workspace, "assist-words-done")
+    }
+
+    /// (모드, 대본, 남는 답, 문서가 그대로라고 말하는가)
+    @Test("어떻게 끝나도 문서와 다른 말이 답으로 남지 않는다", arguments: [
+        ("ask", "say 네", "네", false),
+        ("review", "say 고쳤습니다", "고쳤습니다", true),
+        ("auto", "say 확인합니다\ncall read {}", "확인합니다", true),
+        ("ask", "\(edit)\nsay 이렇게 고치면 됩니다", "이렇게 고치면 됩니다", true),
+        ("review", "say 고쳤습니다\n\(refused)", "", true),
+        ("review", "\(refused)\nsay 고쳤습니다\n\(refused)\nsay 그 문단이 없습니다", "그 문단이 없습니다", true),
+        ("review", "say 봅니다\n\(same)\nsay 이미 그렇습니다", "이미 그렇습니다", true),
+        // 고치기 뒤의 말 다음에 다시 읽고 말없이 끝났다. 마지막 말이 답이다.
+        ("review", "say 봅니다\n\(refused)\nsay 손으로 고치셔야 합니다\ncall read {}", "손으로 고치셔야 합니다", true),
+        ("auto", "\(refused)\nsay 고쳤습니다\n\(refused)\ncall read {}", "", true),
+    ])
+    func endings(_ mode: String, _ script: String, _ answer: String, _ isUnchanged: Bool) throws {
+        let stage = try open(script)
+        stage.assistant.mode = try #require(Assistant.Mode(rawValue: mode))
+        let before = stage.bench.session.recorded
         stage.send("고쳐")
-        stage.wait("답이 오지 않는다") { stage.has("said") }
+        stage.finish()
+        let own = try #require(stage.assistant.turns.last)
+        #expect(own.answer == answer && (own.facts == AssistTurn.unchanged) == isUnchanged && own.facts != "" && own.state == .done, "\(own)")
+        #expect(lines(stage).suffix(isUnchanged && !answer.isEmpty ? 2 : 1) == [isUnchanged ? AssistTurn.unchanged : nil, answer.isEmpty ? nil : answer].compactMap { $0 }, "\(lines(stage))")
+        #expect(stage.bench.session.recorded == before)
+        #expect(Assistant.spoken(own) == [isUnchanged ? AssistTurn.unchanged : nil, answer.isEmpty ? nil : "두컴 AI가 답했습니다"].compactMap { $0 }.joined(separator: ". "))
+    }
+
+    /// (사실, 까닭, 답, 다음 AI에게 가는 답)
+    @Test("지난 대화를 이어 가면 그때의 사실도 함께 간다", arguments: [
+        (nil, nil, "네", "네"), ("쪽수는 그대로입니다", nil, "고쳤습니다", "고쳤습니다"), (AssistTurn.unchanged, nil, "고쳤습니다", "(문서는 바뀌지 않았습니다) 고쳤습니다"),
+        (AssistTurn.unchanged, nil, "", "(문서는 바뀌지 않았습니다)"), (nil, "여기서 멈췄습니다", "고치겠습니다", "(여기서 멈췄습니다) 고치겠습니다"),
+    ] as [(String?, String?, String, String)])
+    func recalled(_ facts: String?, _ trouble: String?, _ answer: String, _ expected: String) {
+        #expect(AssistRecord.Turn(ask: "고쳐", answer: answer, facts: facts, trouble: trouble).recalled == expected)
+    }
+
+    @Test("고치기를 부른 뒤의 말은 문서에 들어갈 때까지 보이지 않고, 들어가면 답이 된다")
+    func afterEdit() throws {
+        let stage = try open("say 줄이겠습니다\n\(Self.edit)\nsay 고쳤습니다\ntouch said\nwait go")
+        stage.send("고쳐")
+        stage.wait("답이 오지 않는다") { stage.has("said") && stage.assistant.turns.last?.answer == "고쳤습니다" }
+        // 도중에 모드를 바꿔도 같다.
         stage.assistant.mode = .ask
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
-        #expect(turn(stage)?.descendant(Prose.self)?.isHidden == true)
+        #expect(said(stage) == nil && !lines(stage).contains("고쳤습니다"), "\(lines(stage))")
         stage.touch("go")
         stage.finish()
-        #expect(turn(stage)?.descendant(Prose.self)?.isHidden == false && text(stage, "s1/p8") == "효과")
+        #expect(said(stage)?.string == "고쳤습니다" && said(stage)?.isQuiet == false && text(stage, "s1/p8") == "효과")
+        #expect(shown(stage, Label.self).contains { $0.stringValue == stage.assistant.turns.last?.facts } && stage.assistant.turns.last?.facts != AssistTurn.unchanged)
+    }
+
+    /// (대본, 남는 말)
+    @Test("멈추거나 끊기면 고치기를 부르기 전의 말만 옅게 남는다", arguments: [
+        ("say 표를 봅니다\ntouch said\nhang", "표를 봅니다"), ("say 표를 봅니다\n\(edit)\nsay 고쳤습니다\ntouch said\nhang", "표를 봅니다"), ("\(edit)\nsay 고쳤습니다\ntouch said\nhang", ""),
+        ("say 표를 봅니다\n\(edit)\nsay 고쳤습니다\ntouch said\nsleep 0.2\ndie Error: usage limit reached", "표를 봅니다"),
+    ])
+    func cutShort(_ script: String, _ left: String) throws {
+        let stage = try open(script)
+        stage.send("고쳐")
+        stage.wait("말이 오지 않는다") { stage.has("said") && stage.assistant.turns.last?.answer.isEmpty == false || !stage.assistant.isWorking }
+        if stage.assistant.isWorking, script.hasSuffix("hang") { stage.assistant.stop() }
+        stage.finish()
+        let own = try #require(stage.assistant.turns.last)
+        #expect(own.answer == left && own.state != .done && (said(stage)?.string ?? "") == left, "\(own)")
+        if !left.isEmpty { #expect(said(stage)?.isQuiet == true && lines(stage).firstIndex(of: left)! < lines(stage).count - 1, "까닭은 그 아래에 있다: \(lines(stage))") }
+    }
+
+    @Test("고친 것이 부딪히면 고쳤다는 말이 남지 않는다")
+    func clashedWords() throws {
+        let stage = try open("say 줄이겠습니다\n\(Self.edit)\nsay 고쳤습니다\ntouch said\nwait go")
+        stage.send("고쳐")
+        stage.wait("답이 오지 않는다") { stage.has("said") }
+        try stage.bench.session.select(from: "s1/p8@0", to: "s1/p8@0")
+        try stage.bench.session.type("큰 ", at: 0)
+        stage.touch("go")
+        stage.finish()
+        #expect(stage.assistant.turns.last?.answer == "" && said(stage) == nil && !lines(stage).contains("고쳤습니다"))
     }
 
     @Test("한글을 조합하다 손을 떼면 확정하고 넣는다")

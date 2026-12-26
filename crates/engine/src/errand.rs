@@ -280,8 +280,9 @@ impl Errand {
         now
     }
 
+    /// 고쳤다가 스스로 되돌린 것은 바뀐 것이 아니다. 문단이 새것이어도 값이 같으면 같은 문서다.
     pub fn has_changes(&self) -> bool {
-        !self.work.is_at(&self.start)
+        !self.work.is_at(&self.start) && *self.work.document() != self.start
     }
 
     /// 명령들을 한 묶음으로 실행한다. 주소는 지금 사본의 것이다. 실패하면 사본은 그대로다.
