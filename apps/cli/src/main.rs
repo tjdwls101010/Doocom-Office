@@ -29,6 +29,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 두컴오피스가 띄운 AI에게 열린 문서를 이어 준다. 앱이 띄우며 사람이 부를 일은 없다.
+    #[command(hide = true)]
+    Mcp {
+        /// 도구를 부르기 전에 묻는 말 하나에 답한다. 열린 문서의 도구만 허락한다.
+        #[arg(long)]
+        gate: bool,
+    },
     /// 문서를 바꾸지 않고 들여다본다. --part 없이 부르면 요약만 준다.
     #[command(after_help = help::inspect())]
     Inspect(Inspect),
@@ -229,6 +236,7 @@ fn main() -> ExitCode {
         Err(error) => return output::finish(Err(Failure::usage(wrong_arguments(&error)))),
     };
     output::finish(match cli.command {
+        Command::Mcp { gate } => return mcp(gate),
         Command::Inspect(args) => inspect(args),
         Command::Commands { name, search, expand } => list_commands(name, search, expand),
         Command::Run {
@@ -262,6 +270,25 @@ fn main() -> ExitCode {
             allow_loss,
         } => convert(&input, &output, &secret, overwrite, allow_loss),
     })
+}
+
+/// 다른 명령과 달리 표준 입출력으로 규격의 말을 주고받는다.
+fn mcp(gate: bool) -> ExitCode {
+    let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
+    let served = match (gate, std::env::var("DOOCOM_SOCKET"), std::env::var("DOOCOM_KEY")) {
+        (true, ..) => doocom_assist::gate(input, output),
+        (false, Ok(socket), Ok(key)) => doocom_assist::serve(input, output, &socket, &key),
+        _ => {
+            return output::finish(Err(Failure::usage(
+                "두컴오피스가 AI를 띄울 때 쓰는 명령이다. 파일을 읽고 고치려면 inspect와 run을 쓴다".into(),
+            )));
+        }
+    };
+    match served {
+        Ok(()) => ExitCode::SUCCESS,
+        // 부른 쪽이 먼저 닫은 것이다. 알릴 곳이 없다.
+        Err(_) => ExitCode::FAILURE,
+    }
 }
 
 /// 틀린 인자와, 그 명령의 도움말을 부르는 법

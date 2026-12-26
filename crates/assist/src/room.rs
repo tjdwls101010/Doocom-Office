@@ -1,0 +1,754 @@
+//! 문서 창 하나의 대화. AI의 프로세스 하나와, 지금 하는 부탁 하나를 들고 있다.
+
+use crate::{
+    attachment::{Attachment, Content},
+    desk::{Desk, random},
+    prompt::{INSTRUCTIONS, Moment, compose},
+    tools::{Answer, Work},
+};
+use doocom_agents::{Agent, Fault, Image, Kind, Launch};
+use doocom_engine::{Address, Clash, Fitted, NotNow, ReviewReport, Session};
+use doocom_model::{document::Document, protection::Protection};
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    ffi::OsString,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    time::{Duration, Instant},
+};
+use thiserror::Error;
+
+/// 멈추라는 말을 듣고 조용해지기를 기다리는 시간. 넘으면 프로세스를 끝낸다.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// 되돌리기 메뉴에 보일 이름
+const NAME: &str = "두컴 AI의 편집";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// 답만 한다.
+    Ask,
+    /// 고치고 표시를 남긴다.
+    Review,
+    /// 고치고 표시를 남기지 않는다.
+    Auto,
+}
+
+/// 어느 AI에게 시키는가
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub kind: Kind,
+    pub program: PathBuf,
+    /// 로그인 셸의 `PATH`
+    pub path: Option<OsString>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+pub struct Ask {
+    pub choice: Choice,
+    pub mode: Mode,
+    pub text: String,
+    /// 문서의 이름
+    pub name: String,
+    /// 고른 곳만 고치게 하려면 그 문단들
+    pub inside: Option<Vec<Address>>,
+    /// 화면에 보이는 쪽들. 1부터 센다.
+    pub visible: Vec<usize>,
+    pub attachments: Vec<Attachment>,
+}
+
+/// 끝까지 가지 못한 까닭
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    Missing,
+    SignedOut,
+    Limit,
+    Model,
+    Lost,
+    Outside,
+    /// 오래 아무 말이 없어 끝냈다.
+    Silent,
+    Broken,
+}
+
+/// 부르는 쪽에 알리는 것. 다른 스레드에서 온다. `number`는 `ask`가 준 부탁의 번호다.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum Event {
+    /// 고를 수 있는 모델: (이름, 보일 이름)
+    Models {
+        model: Option<String>,
+        models: Vec<(String, String)>,
+    },
+    /// 무엇을 하고 있는지 사람에게 보일 한 줄
+    Step {
+        number: u64,
+        told: String,
+    },
+    /// 새 말을 시작한다.
+    Message {
+        number: u64,
+    },
+    Text {
+        number: u64,
+        text: String,
+    },
+    /// 답을 마쳤다. 고친 것이 있으면 `fit`을 부를 차례다.
+    Finished {
+        number: u64,
+        has_changes: bool,
+    },
+    /// 넣을 결과가 됐다. `take`를 부를 차례다. 넣으면 보일 곳들과 넣은 뒤의 쪽수를 함께 준다.
+    Fitted {
+        number: u64,
+        report: Option<ReviewReport>,
+        pages: usize,
+    },
+    /// 그사이 사람이 같은 곳을 고쳐 넣지 않았다. 부탁은 끝났다.
+    Clashed {
+        number: u64,
+        at: Option<String>,
+        told: String,
+    },
+    /// 멈췄다. 부탁은 끝났고 문서는 그대로다.
+    Stopped {
+        number: u64,
+    },
+    /// 끝까지 가지 못했다. 부탁은 끝났고 문서는 그대로다.
+    Failed {
+        number: u64,
+        reason: Reason,
+        /// 한도가 풀리는 때. 유닉스 시간이다.
+        until: Option<u64>,
+        /// AI의 도구가 한 말 그대로
+        said: String,
+    },
+}
+
+/// 부탁을 보내지 못했다.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum NotAsked {
+    #[error("앞의 부탁이 아직 끝나지 않았다")]
+    Busy,
+    #[error("고른 곳을 찾지 못했다: {0}")]
+    Place(String),
+}
+
+/// 결과를 넣지 못했다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum NotTaken {
+    #[error("넣을 결과가 없다")]
+    Nothing,
+    #[error(transparent)]
+    NotNow(#[from] NotNow),
+}
+
+pub struct Room(Arc<RoomInside>);
+
+pub(crate) struct RoomInside {
+    desk: Arc<Desk>,
+    key: String,
+    mark: String,
+    /// 이 대화의 프로세스만 쓰는 폴더
+    home: PathBuf,
+    tell: Box<dyn Fn(Event) + Send + Sync>,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    agent: Option<Running>,
+    /// 띄운 수. 끝낸 프로세스가 뒤늦게 하는 말을 가려낸다.
+    launched: u64,
+    turn: Option<Turn>,
+    /// 멈추라고 한 때. 조용해지면 비운다.
+    stopping: Option<Instant>,
+    /// 멈추는 동안 받은 부탁
+    next: Option<Prepared>,
+    number: u64,
+    /// 마친 부탁과 답들
+    history: Vec<(String, String)>,
+    since: Vec<&'static str>,
+    /// 마지막 부탁이 끝난 때의 문서
+    seen: Option<Document>,
+    used: Option<Instant>,
+}
+
+struct Running {
+    choice: Choice,
+    agent: Arc<Agent>,
+}
+
+struct Turn {
+    number: u64,
+    mode: Mode,
+    ask: String,
+    said: String,
+    work: Arc<Mutex<Work>>,
+    heard: Instant,
+    /// AI에게 갔는가. 가기 전이면 멈추라고 할 것이 없다.
+    is_sent: bool,
+    phase: Phase,
+}
+
+enum Phase {
+    /// AI가 일하는 중
+    Working,
+    /// 답을 마쳤고 넣기를 기다린다.
+    Done,
+    Fitted(Box<Fitted>),
+}
+
+/// 보낼 채비를 마친 부탁
+struct Prepared {
+    number: u64,
+    choice: Choice,
+    /// 처음의 대화까지 넣은 글과, 넣지 않은 글
+    fresh: String,
+    following: String,
+    images: Vec<Image>,
+}
+
+impl Room {
+    pub fn new(desk: &Arc<Desk>, tell: impl Fn(Event) + Send + Sync + 'static) -> std::io::Result<Room> {
+        let (key, id) = (random()?, random()?);
+        let inside = Arc::new(RoomInside {
+            home: desk.own.join(id.get(..8).unwrap_or("")),
+            mark: id.get(8..14).unwrap_or("").to_owned(),
+            desk: desk.clone(),
+            key: key.clone(),
+            tell: Box::new(tell),
+            state: Mutex::default(),
+        });
+        desk.admit(key, &inside);
+        Ok(Room(inside))
+    }
+
+    /// 부탁을 보낸다. `session`에서 사본을 뜨고 바로 돌아온다. 답은 부탁의 번호다.
+    pub fn ask(&self, ask: Ask, session: &Session) -> Result<u64, NotAsked> {
+        let own = &self.0;
+        let mut state = own.state();
+        if state.turn.is_some() {
+            return Err(NotAsked::Busy);
+        }
+        let errand = session.errand(ask.inside.as_deref()).map_err(NotAsked::Place)?;
+        state.number += 1;
+        let number = state.number;
+        let distribution = "배포용 문서라 고칠 수 없다. 읽고 답하는 것만 된다";
+        let refusal = match ask.mode {
+            Mode::Ask => Some(
+                "지금은 질문 모드라 고칠 수 없다. 어떻게 고치면 되는지 말로 답하고, 모드를 바꾸면 고쳐 줄 수 있다고 알린다",
+            ),
+            _ if matches!(errand.start().protection, Protection::Distribution { .. }) => Some(distribution),
+            _ => None,
+        };
+        let images = ask.attachments.iter().filter_map(|own| match &own.content {
+            Content::Picture { kind, base64 } => Some(Image {
+                kind: (*kind).to_owned(),
+                base64: base64.clone(),
+            }),
+            _ => None,
+        });
+        let images: Vec<Image> = images.collect();
+        let mut since = std::mem::take(&mut state.since);
+        if state.seen.as_ref().is_some_and(|own| !session.is_at(own)) {
+            since.push("사람이 문서를 고쳤다. 앞에서 읽은 글과 주소는 낡았으니 다시 읽는다");
+        }
+        let history = state.history.clone();
+        let work = Arc::new(Mutex::new(Work {
+            errand,
+            refusal,
+            attachments: ask.attachments,
+            mark: own.mark.clone(),
+            spilled: None,
+        }));
+        state.turn = Some(Turn {
+            number,
+            mode: ask.mode,
+            is_sent: false,
+            ask: ask.text.clone(),
+            said: String::new(),
+            work: work.clone(),
+            heard: Instant::now(),
+            phase: Phase::Working,
+        });
+        drop(state);
+        let (room, selected) = (own.clone(), session.selected());
+        // 긴 문서를 읽고 프로세스를 띄우는 일로 주 스레드를 붙들지 않는다.
+        std::thread::spawn(move || {
+            let mut held = work.lock().unwrap_or_else(PoisonError::into_inner);
+            let Work {
+                errand, attachments, ..
+            } = &mut *held;
+            let moment = Moment {
+                mode: if refusal == Some(distribution) {
+                    Mode::Ask
+                } else {
+                    ask.mode
+                },
+                name: &ask.name,
+                selected: &selected,
+                inside: ask.inside.as_deref(),
+                visible: &ask.visible,
+                attachments,
+                since,
+                mark: &room.mark,
+            };
+            let fresh = compose(&moment, errand.session(), &history, &ask.text);
+            let following = match history.is_empty() {
+                true => fresh.clone(),
+                false => compose(&moment, errand.session(), &[], &ask.text),
+            };
+            drop(held);
+            room.send(Prepared {
+                number,
+                choice: ask.choice,
+                fresh,
+                following,
+                images,
+            });
+        });
+        Ok(number)
+    }
+
+    /// 하던 부탁을 멈춘다. 문서에는 아무것도 넣지 않는다.
+    pub fn stop(&self) {
+        let own = &self.0;
+        let mut state = own.state();
+        let Some(turn) = state.turn.take() else { return };
+        state.next = None;
+        state.since = vec!["앞의 부탁은 사람이 멈췄다. 그 일은 더 하지 않고, 문서에는 아무것도 들어가지 않았다"];
+        state.history.push((turn.ask, "(사람이 멈췄다)".into()));
+        let agent = match turn.phase {
+            Phase::Working if turn.is_sent => state.agent.as_ref().map(|own| own.agent.clone()),
+            _ => None,
+        };
+        if agent.is_some() {
+            state.stopping = Some(Instant::now());
+        }
+        drop(state);
+        agent.inspect(|own| own.interrupt());
+        (own.tell)(Event::Stopped { number: turn.number });
+    }
+
+    /// 지금 문서에 넣을 결과를 다른 스레드에서 만든다. `now`는 `Session::twin`이다. 되면 `Fitted`, 부딪히면 `Clashed`가 온다.
+    pub fn fit(&self, now: Session) {
+        let room = self.0.clone();
+        let state = room.state();
+        let Some(turn) = state.turn.as_ref().filter(|own| !matches!(own.phase, Phase::Working)) else {
+            return;
+        };
+        let (number, mode, work) = (turn.number, turn.mode, turn.work.clone());
+        drop(state);
+        std::thread::spawn(move || {
+            let mut held = work.lock().unwrap_or_else(PoisonError::into_inner);
+            let fitted = catch_unwind(AssertUnwindSafe(|| {
+                let own = held.errand.fit(now)?;
+                let own = if mode == Mode::Auto { own.confirmed() } else { own };
+                let report = own.report();
+                Ok((own, report))
+            }));
+            drop(held);
+            let fitted = fitted.unwrap_or_else(|_| {
+                Err(Clash::Different {
+                    reason: "내부 오류가 났다".into(),
+                })
+            });
+            let mut state = room.state();
+            let Some(turn) = state.turn.as_mut().filter(|own| own.number == number) else {
+                return;
+            };
+            let event = match fitted {
+                Ok((own, report)) => {
+                    let pages = own.pages();
+                    turn.phase = Phase::Fitted(Box::new(own));
+                    Event::Fitted { number, report, pages }
+                }
+                Err(clash) => {
+                    let at = match &clash {
+                        Clash::Touched { at } => Some(at.to_string()),
+                        _ => None,
+                    };
+                    state.finish("(그사이 사람이 같은 곳을 고쳐 문서에 넣지 못했다)");
+                    state.since = vec!["앞의 부탁의 결과는 그사이 사람이 같은 곳을 고쳐서 문서에 들어가지 않았다"];
+                    let told = clash.to_string();
+                    Event::Clashed { number, at, told }
+                }
+            };
+            drop(state);
+            (room.tell)(event);
+        });
+    }
+
+    /// 만들어 둔 결과를 문서에 넣는다. 되돌리기 한 번이다. `NotNow::Stale`이면 `fit`부터 다시 한다.
+    pub fn take(&self, session: &mut Session) -> Result<(), NotTaken> {
+        let mut state = self.0.state();
+        let turn = state.turn.as_mut().ok_or(NotTaken::Nothing)?;
+        let Phase::Fitted(own) = std::mem::replace(&mut turn.phase, Phase::Done) else {
+            return Err(NotTaken::Nothing);
+        };
+        // 조합 중이면 결과는 그대로 쓸 수 있다. 다시 만들게 하지 않는다.
+        if session.composing().is_some() || session.is_trying() {
+            turn.phase = Phase::Fitted(own);
+            return Err(NotNow::Busy.into());
+        }
+        session.take(*own, NAME)?;
+        state.finish("");
+        state.seen = Some(session.document().clone());
+        Ok(())
+    }
+
+    pub fn is_working(&self) -> bool {
+        self.0.state().turn.is_some()
+    }
+
+    /// 나눈 말을 잊고 새 대화를 시작한다. 하던 부탁이 있으면 멈춘다.
+    pub fn forget(&self) {
+        self.stop();
+        let mut state = self.0.state();
+        let agent = state.agent.take();
+        let number = state.number;
+        *state = State {
+            number,
+            launched: state.launched,
+            ..State::default()
+        };
+        drop(state);
+        drop(agent);
+    }
+
+    /// 앱이 꺼진다. AI의 프로세스가 끝날 때까지 기다린다. 몇 초를 넘지 않는다.
+    pub fn close(self) {
+        let mut state = self.0.state();
+        state.turn = None;
+        state.launched += 1;
+        let agent = state.agent.take();
+        drop(state);
+        if let Some(own) = agent.and_then(|own| Arc::into_inner(own.agent)) {
+            own.finish();
+        }
+    }
+
+    /// 보관해 둔 대화를 이어 간다.
+    pub fn recall(&self, history: Vec<(String, String)>) {
+        self.forget();
+        self.0.state().history = history;
+    }
+}
+
+impl Drop for RoomInside {
+    fn drop(&mut self) {
+        // 프로세스가 끝난 뒤에 지운다. 먼저 지우면 끝나면서 다시 만든다.
+        self.state().agent = None;
+        let home = self.home.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(PATIENCE);
+            let _ = std::fs::remove_dir_all(home);
+        });
+    }
+}
+
+impl State {
+    /// 부탁 하나를 마친다. `instead`가 있으면 답 대신 그것을 기억한다.
+    fn finish(&mut self, instead: &str) {
+        self.used = Some(Instant::now());
+        if let Some(turn) = self.turn.take() {
+            let answer = if instead.is_empty() {
+                turn.said
+            } else {
+                instead.to_owned()
+            };
+            self.history.push((turn.ask, answer));
+        }
+    }
+}
+
+impl RoomInside {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 채비를 마친 부탁을 보낸다. 프로세스가 없으면 띄운다.
+    fn send(self: &Arc<Self>, own: Prepared) {
+        let mut state = self.state();
+        let Some(turn) = state.turn.as_mut().filter(|turn| turn.number == own.number) else {
+            return;
+        };
+        turn.heard = Instant::now();
+        if state.stopping.is_some() {
+            state.next = Some(own);
+            return;
+        }
+        let known = state.agent.as_ref().filter(|running| running.choice == own.choice);
+        if let Some(agent) = known.map(|running| running.agent.clone()) {
+            if let Some(turn) = &mut state.turn {
+                turn.is_sent = true;
+            }
+            drop(state);
+            agent.say(&own.following, &own.images);
+            return;
+        }
+        // 다른 AI나 모델을 골랐다. 새로 띄우고 앞의 대화를 글로 준다.
+        let old = state.agent.take();
+        state.launched += 1;
+        let launched = state.launched;
+        drop(state);
+        drop(old);
+        let (started, number) = (self.launch(&own.choice, launched), own.number);
+        match started {
+            Err(fault) => self.fail(number, fault),
+            Ok(agent) => {
+                let agent = Arc::new(agent);
+                let mut state = self.state();
+                // 띄우는 사이에 멈췄다.
+                let is_same = state.launched == launched;
+                let Some(turn) = state.turn.as_mut().filter(|turn| is_same && turn.number == number) else {
+                    return;
+                };
+                turn.is_sent = true;
+                state.agent = Some(Running {
+                    choice: own.choice,
+                    agent: agent.clone(),
+                });
+                drop(state);
+                agent.say(&own.fresh, &own.images);
+            }
+        }
+    }
+
+    fn launch(self: &Arc<Self>, choice: &Choice, launched: u64) -> Result<Agent, Fault> {
+        let helper = self.desk.setup.helper.to_string_lossy().into_owned();
+        // Codex의 집은 남긴다. 로그인을 키체인에 둔 사람은 그 집에서 따로 로그인한다.
+        let home = match choice.kind {
+            Kind::Codex => self.desk.setup.folder.clone(),
+            _ => self.home.clone(),
+        };
+        let launch = Launch {
+            program: choice.program.clone(),
+            path: choice.path.clone(),
+            home,
+            model: choice.model.clone(),
+            effort: choice.effort.clone(),
+            instructions: INSTRUCTIONS.to_owned(),
+            server: vec![helper.clone(), "mcp".into()],
+            environment: vec![
+                ("DOOCOM_SOCKET".into(), self.desk.socket.to_string_lossy().into_owned()),
+                ("DOOCOM_KEY".into(), self.key.clone()),
+            ],
+            gate: vec![helper, "mcp".into(), "--gate".into()],
+        };
+        let room: Weak<RoomInside> = Arc::downgrade(self);
+        Agent::start(choice.kind, &launch, move |event| {
+            if let Some(room) = room.upgrade() {
+                room.hear(event, launched);
+            }
+        })
+    }
+
+    /// AI가 한 말
+    fn hear(self: &Arc<Self>, event: doocom_agents::Event, launched: u64) {
+        use doocom_agents::Event as Said;
+        let mut state = self.state();
+        if state.launched != launched {
+            return;
+        }
+        if let Said::Ready { model, models } = event {
+            drop(state);
+            return (self.tell)(Event::Models { model, models });
+        }
+        if state.stopping.is_some() {
+            match event {
+                Said::Ended => state.stopping = None,
+                Said::Failed(_) => {
+                    state.stopping = None;
+                    state.agent = None;
+                }
+                _ => return,
+            }
+            let next = state.next.take();
+            drop(state);
+            next.into_iter().for_each(|own| self.send(own));
+            return;
+        }
+        let Some(turn) = state.turn.as_mut().filter(|own| matches!(own.phase, Phase::Working)) else {
+            // 쉬는 동안 프로세스가 끝났다. 다음 부탁 때 새로 띄운다.
+            if matches!(event, Said::Failed(_)) {
+                state.agent = None;
+            }
+            return;
+        };
+        turn.heard = Instant::now();
+        let number = turn.number;
+        let event = match event {
+            Said::Message => {
+                if !turn.said.is_empty() {
+                    turn.said += "\n\n";
+                }
+                Event::Message { number }
+            }
+            Said::Text(text) => {
+                turn.said += &text;
+                Event::Text { number, text }
+            }
+            Said::Ended => {
+                // 답을 마쳤으면 도구를 쓰는 것은 없다. 잠금은 곧 풀린다.
+                turn.phase = Phase::Done;
+                let work = turn.work.clone();
+                drop(state);
+                let has_changes = work.lock().unwrap_or_else(PoisonError::into_inner).errand.has_changes();
+                if !has_changes {
+                    let mut state = self.state();
+                    if state.turn.as_ref().is_none_or(|own| own.number != number) {
+                        return;
+                    }
+                    let seen = work
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .errand
+                        .start()
+                        .clone();
+                    state.seen = Some(seen);
+                    state.finish("");
+                }
+                return (self.tell)(Event::Finished { number, has_changes });
+            }
+            Said::Failed(fault) => {
+                drop(state);
+                return self.fail(number, fault);
+            }
+            // 무엇을 하는지는 도구를 부를 때 더 자세히 안다.
+            Said::Thinking | Said::Tool(_) | Said::Unknown(_) | Said::Ready { .. } => return,
+        };
+        drop(state);
+        (self.tell)(event);
+    }
+
+    fn fail(&self, number: u64, fault: Fault) {
+        let reason = match &fault {
+            Fault::Missing => Reason::Missing,
+            Fault::SignedOut(_) => Reason::SignedOut,
+            Fault::Limit { .. } => Reason::Limit,
+            Fault::Model(_) => Reason::Model,
+            Fault::Lost(_) => Reason::Lost,
+            Fault::Outside(_) => Reason::Outside,
+            Fault::Broken(_) => Reason::Broken,
+        };
+        let until = match &fault {
+            Fault::Limit { until, .. } => *until,
+            _ => None,
+        };
+        self.give_up(number, reason, until, fault.said().to_owned());
+    }
+
+    fn give_up(&self, number: u64, reason: Reason, until: Option<u64>, said: String) {
+        let mut state = self.state();
+        let agent = state.agent.take();
+        if state.turn.as_ref().is_none_or(|own| own.number != number) {
+            return;
+        }
+        state.finish("(끝까지 답하지 못했다)");
+        state.since = vec!["앞의 부탁은 끝까지 가지 못했고 문서에는 아무것도 들어가지 않았다"];
+        drop(state);
+        drop(agent);
+        (self.tell)(Event::Failed {
+            number,
+            reason,
+            until,
+            said,
+        });
+    }
+
+    /// AI가 도구를 불렀다. 지금 일하는 부탁의 것만 듣는다.
+    pub(crate) fn call(&self, tool: &str, with: Value) -> Answer {
+        let over = || Answer::error("이 부탁은 끝났거나 사람이 멈췄다. 더 하지 않는다");
+        let find = || {
+            let mut state = self.state();
+            let is_stopping = state.stopping.is_some();
+            let turn = state
+                .turn
+                .as_mut()
+                .filter(|own| !is_stopping && matches!(own.phase, Phase::Working))?;
+            turn.heard = Instant::now();
+            Some((turn.number, turn.work.clone()))
+        };
+        let Some((number, work)) = find() else { return over() };
+        if let Some(told) = step(tool, &with) {
+            (self.tell)(Event::Step { number, told });
+        }
+        let mut held = work.lock().unwrap_or_else(PoisonError::into_inner);
+        let answer = catch_unwind(AssertUnwindSafe(|| held.call(tool, with)));
+        drop(held);
+        match find() {
+            Some((now, _)) if now == number => {
+                answer.unwrap_or_else(|_| Answer::error("내부 오류가 났다. 다른 방법으로 한다"))
+            }
+            _ => over(),
+        }
+    }
+
+    /// 때마다 부른다. 오래 말이 없는 부탁과 오래 쉰 프로세스를 끝낸다.
+    pub(crate) fn tick(self: &Arc<Self>) {
+        let mut state = self.state();
+        if state.stopping.is_some_and(|own| own.elapsed() > PATIENCE) {
+            // 멈추라는 말을 듣지 않는다. 끝내고, 기다리던 부탁은 새로 띄워 보낸다.
+            state.stopping = None;
+            let (agent, next) = (state.agent.take(), state.next.take());
+            state.launched += 1;
+            drop(state);
+            drop(agent);
+            next.into_iter().for_each(|own| self.send(own));
+            return;
+        }
+        let setup = &self.desk.setup;
+        match &state.turn {
+            Some(turn) if matches!(turn.phase, Phase::Working) && turn.heard.elapsed() > setup.silence => {
+                let number = turn.number;
+                state.launched += 1;
+                drop(state);
+                self.give_up(number, Reason::Silent, None, String::new());
+            }
+            None if state.used.is_some_and(|own| own.elapsed() > setup.rest) => {
+                let agent = state.agent.take();
+                drop(state);
+                drop(agent);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 도구를 부른 것을 사람에게 보일 말로. 문서의 주소는 사람이 모르므로 적지 않는다.
+fn step(tool: &str, with: &Value) -> Option<String> {
+    let text = |name: &str| with[name].as_str().filter(|own| !own.is_empty());
+    let pages: Vec<String> = with["pages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(ToString::to_string)
+        .collect();
+    let pages = (!pages.is_empty()).then(|| {
+        let run = |own: &[String]| match own {
+            [only] => format!("{only}쪽"),
+            [first, .., last] => format!("{first}~{last}쪽"),
+            [] => String::new(),
+        };
+        run(&pages)
+    });
+    Some(match (tool, text("view")) {
+        ("read", Some("picture")) => format!("{}의 모습을 보는 중", pages.unwrap_or("쪽".into())),
+        ("read", Some("attachment")) => format!("'{}'을(를) 읽는 중", text("name").unwrap_or("자료")),
+        ("read", Some("looks" | "formats" | "styles")) => "글과 문단의 모양을 살피는 중".into(),
+        ("read", _) => match (text("find"), pages) {
+            (Some(find), _) => format!("'{find}'을(를) 찾는 중"),
+            (None, Some(pages)) => format!("{pages}을 읽는 중"),
+            _ => "문서를 읽는 중".into(),
+        },
+        ("commands", _) => "고치는 방법을 찾는 중".into(),
+        ("edit", _) => "고치는 중".into(),
+        _ => return None,
+    })
+}

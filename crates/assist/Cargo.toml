@@ -1,0 +1,24 @@
+[package]
+name = "doocom-assist"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.23"
+doocom-agents.workspace = true
+doocom-engine.workspace = true
+doocom-fonts.workspace = true
+doocom-model.workspace = true
+getrandom = "0.4"
+rustix = { version = "1", features = ["process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

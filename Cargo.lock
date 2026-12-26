@@ -450,6 +450,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "doocom-assist"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "doocom-agents",
+ "doocom-engine",
+ "doocom-fonts",
+ "doocom-model",
+ "getrandom",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "doocom-chart"
 version = "0.0.0"
 dependencies = [
@@ -463,6 +480,7 @@ name = "doocom-cli"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "doocom-assist",
  "doocom-engine",
  "doocom-fonts",
  "regex",

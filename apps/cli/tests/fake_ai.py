@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""claude -p의 stream-json을 흉내 내는 가짜 AI. 대본(DOOCOM_SCRIPT 자리의 파일)대로 도구를 부르고 말한다.
+
+대본은 한 줄에 하나다: `call 도구 {인자}`, `say 글`, `sleep 초`, `wait 파일`(그 파일이 생길 때까지), `touch 파일`, `die 글`(표준 오류에 적고 끝난다), `hang`. `---`는 다음 부탁이다. 멈추라는 말을 들으면 그 자리에서 답을 마치되, `late call …`은 그 뒤에도 부른다.
+"""
+import json, os, subprocess, sys, threading, time, queue
+
+HERE = os.path.dirname(os.path.abspath(sys.argv[0]))
+def at(name): return os.path.join(HERE, name)
+def note(name, text):
+    with open(at(name), "a") as own: own.write(text + "\n")
+def out(own): print(json.dumps(own, ensure_ascii=False), flush=True)
+
+config = json.load(open(sys.argv[sys.argv.index("--mcp-config") + 1]))["mcpServers"]["doocom"]
+note("launched", " ".join(sys.argv[1:]).replace("\n", " "))
+env = {**os.environ, **{k: os.path.expandvars(v) for k, v in config["env"].items()}}
+server = subprocess.Popen([config["command"], *config["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+count = 0
+def rpc(method, params):
+    global count
+    count += 1
+    server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": count, "method": method, "params": params}) + "\n"); server.stdin.flush()
+    return json.loads(server.stdout.readline())["result"]
+rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fake", "version": "0"}})
+server.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n'); server.stdin.flush()
+tools = rpc("tools/list", {})["tools"]
+note("tools", json.dumps(tools, ensure_ascii=False))
+
+asks, stopped = queue.Queue(), threading.Event()
+def listen():
+    for line in sys.stdin:
+        own = json.loads(line)
+        if own["type"] == "control_request": stopped.set()
+        else: asks.put(own["message"]["content"])
+    asks.put(None)
+threading.Thread(target=listen, daemon=True).start()
+
+def call(name, with_):
+    answer = rpc("tools/call", {"name": name, "arguments": with_})
+    note("answers", json.dumps({"tool": name, **answer}, ensure_ascii=False))
+
+turns = open(at("script")).read().split("\n---\n")
+while (content := asks.get()) is not None:
+    note("asks", json.dumps(content, ensure_ascii=False))
+    stopped.clear()
+    out({"type": "system", "subtype": "init", "model": "fake", "tools": ["mcp__doocom__" + own["name"] for own in tools]})
+    for line in (turns.pop(0) if turns else "").splitlines():
+        word, _, rest = line.partition(" ")
+        if word == "late":
+            word, _, rest = rest.partition(" ")
+        elif stopped.is_set(): continue
+        if word == "call":
+            name, _, rest = rest.partition(" ")
+            out({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__doocom__" + name}}})
+            call(name, json.loads(rest or "{}"))
+        elif word == "say":
+            out({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "text"}}})
+            out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": rest}}})
+        elif word == "sleep": time.sleep(float(rest))
+        elif word == "touch": note(rest, "")
+        elif word == "wait":
+            while not os.path.exists(at(rest)): time.sleep(0.01)
+        elif word == "die": print(rest, file=sys.stderr); sys.exit(1)
+        elif word == "hang": threading.Event().wait()
+    if stopped.is_set(): out({"type": "result", "subtype": "error_during_execution", "is_error": True})
+    else: out({"type": "result", "subtype": "success", "is_error": False, "result": ""})
+server.stdin.close(); server.wait()
