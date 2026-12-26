@@ -1,37 +1,53 @@
 //! 명령의 인자 스키마를 읽는 이에 맞게 줄인다. 엔진의 스키마는 Rust 타입을 그대로 옮긴 것이라 길고 되풀이가 많으며, 스크립트의 `$이름`을 모른다.
 
+use crate::registry::CommandInfo;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 /// 이보다 긴 묶음은 열쇠마다 한 줄로 줄인다(JSON의 바이트).
 const LONGEST: usize = 1_200;
 
-/// 명령 하나의 인자
-pub fn params(id: &str, schema: Value) -> Value {
-    let mut own = tidied(schema);
-    let defs = take_defs(&mut own);
-    if let Some(own) = own.as_object_mut() {
-        own.remove("description");
-        let defs = needed(own.values(), &shortened(id, defs, None));
-        own.insert("$defs".into(), defs.into());
+impl CommandInfo {
+    /// 읽는 이에 맞게 줄인 인자의 스키마. 줄여 적은 묶음에는 그것을 모두 펼치는 법(`how`에 묶음의 이름을 준 것)을 적는다.
+    pub fn params(&self, how: &dyn Fn(&str) -> String) -> Value {
+        let mut own = tidied(self.schema());
+        let defs = take_defs(&mut own);
+        if let Some(own) = own.as_object_mut() {
+            own.remove("description");
+            let defs = needed(own.values(), &shortened(how, defs, None));
+            own.insert("$defs".into(), defs.into());
+        }
+        own
     }
-    own
-}
 
-/// 묶음 하나를 모두 펼친 것. 그런 묶음이 없으면 펼칠 수 있는 것들의 이름을 준다.
-pub fn expanded(id: &str, schema: Value, name: &str) -> Result<Value, Vec<String>> {
-    let defs = take_defs(&mut tidied(schema));
-    let Some(own) = defs.get(name).cloned() else {
-        let short = shortened(id, defs, None);
-        return Err(short
-            .into_iter()
-            .filter(|(_, own)| own.get("expand").is_some())
-            .map(|(name, _)| name)
-            .collect());
-    };
-    let mut out = needed([&own], &shortened(id, defs, Some(name)));
-    out.insert(name.to_owned(), own);
-    Ok(json!({ "$defs": out }))
+    /// 묶음 하나를 모두 펼친 것. 그런 묶음이 없으면 까닭과 펼칠 수 있는 것들의 이름을 준다.
+    pub fn expanded(&self, name: &str, how: &dyn Fn(&str) -> String) -> Result<Value, String> {
+        let defs = take_defs(&mut tidied(self.schema()));
+        let Some(own) = defs.get(name).cloned() else {
+            let short = shortened(how, defs, None).into_iter();
+            let known: Vec<String> = short
+                .filter(|(_, own)| own.get("expand").is_some())
+                .map(|(name, _)| name)
+                .collect();
+            let known = match known.is_empty() {
+                true => "이 명령의 스키마에는 줄여 적은 것이 없다".to_owned(),
+                false => format!("펼칠 수 있는 것: {}", known.join(", ")),
+            };
+            return Err(format!("`{}`의 스키마에 `{name}`라는 묶음은 없다. {known}", self.id));
+        };
+        let mut out = needed([&own], &shortened(how, defs, Some(name)));
+        out.insert(name.to_owned(), own);
+        Ok(json!({ "$defs": out }))
+    }
+
+    /// 디스크의 파일을 여는 인자들의 이름. 스크립트의 상대 경로를 푸는 것과, AI가 문서 밖의 파일을 열지 못하게 막는 것이 이것을 본다.
+    pub fn files(&self) -> Vec<String> {
+        let schema = self.schema();
+        let own = schema["properties"].as_object().into_iter().flatten();
+        own.filter(|(_, own)| own.get("x-file").is_some())
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
 }
 
 fn take_defs(schema: &mut Value) -> Map<String, Value> {
@@ -81,7 +97,7 @@ fn tidied(schema: Value) -> Value {
     let mut choices = vec![];
     for (name, value) in own {
         let value = match (&name[..], value) {
-            ("$schema" | "title", _) => continue,
+            ("$schema" | "title" | "x-file", _) => continue,
             ("properties" | "$defs", Value::Object(own)) => {
                 let kept = own.into_iter().filter(|(_, own)| own.get("x-app-only").is_none());
                 merged(kept.map(|(name, own)| (name, tidied(own))).collect()).into()
@@ -181,7 +197,7 @@ fn rename(value: &mut Value, copies: &[String]) {
 }
 
 /// 긴 묶음을 열쇠마다의 한 줄 설명으로 바꾼다. `except`는 그대로 둔다.
-fn shortened(id: &str, defs: Map<String, Value>, except: Option<&str>) -> Map<String, Value> {
+fn shortened(how: &dyn Fn(&str) -> String, defs: Map<String, Value>, except: Option<&str>) -> Map<String, Value> {
     let short = defs.iter().map(|(name, own)| {
         let is_long = own["properties"].is_object() && own.to_string().len() > LONGEST;
         if !is_long || except == Some(&name[..]) {
@@ -196,7 +212,7 @@ fn shortened(id: &str, defs: Map<String, Value>, except: Option<&str>) -> Map<St
             "type": "object",
             "description": own["description"],
             "keys": lines.collect::<Map<_, _>>(),
-            "expand": format!("doocom commands {id} --expand {name}"),
+            "expand": how(name),
         });
         (name.clone(), own)
     });

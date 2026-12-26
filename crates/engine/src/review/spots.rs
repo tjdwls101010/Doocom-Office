@@ -95,6 +95,8 @@ pub struct Look {
     pub para: Value,
     /// 새 스타일의 이름. 스타일이 바뀌었을 때만이다.
     pub style: Option<String>,
+    /// 글자마다 다르게 바뀌어 `char`에 다 적지 못했다.
+    pub mixed: bool,
     /// 표나 그림의 바뀐 속성들의 이름
     pub object: Vec<&'static str>,
     /// 바뀐 문단이 본문에 몇, 표나 글상자 안에 몇인가
@@ -103,6 +105,13 @@ pub struct Look {
     /// 글이 있는 나머지 문단 가운데 이 모양이 아닌 것
     pub others_body: usize,
     pub others_inside: usize,
+}
+
+impl Look {
+    fn is_nothing(&self) -> bool {
+        let is_blank = |own: &Value| own.as_object().is_none_or(Map::is_empty);
+        is_blank(&self.char) && is_blank(&self.para) && !self.mixed && self.style.is_none() && self.object.is_empty()
+    }
 }
 
 /// 한 곳의 문단은 이만큼까지만 늘어놓는다. 문서 전체의 글꼴을 바꾸면 수만 개다.
@@ -192,8 +201,11 @@ impl Described {
             self.para(styles, own.para_shape),
         );
         let mut all: Option<Map<String, Value>> = None;
+        let mut mixed = false;
         for (a, b) in pairs {
             let new = differing(&self.char(&was.styles, a).clone(), self.char(styles, b));
+            let known = all.as_ref().filter(|own| !own.is_empty());
+            mixed |= !new.is_empty() && known.is_some_and(|own| *own != new);
             all = Some(match all {
                 None => new,
                 // 이미 그 모양이던 글자는 바뀌지 않았을 뿐이다.
@@ -217,6 +229,7 @@ impl Described {
         let look = Arc::new(Look {
             char: Value::Object(all.unwrap_or_default()),
             para: Value::Object(para),
+            mixed,
             style: style.filter(|own| style_name(&was.own, &was.styles).as_ref() != Some(own)),
             object,
             body: 0,
@@ -268,6 +281,10 @@ impl Review {
                     _ => (SpotKind::Text, None),
                 },
             };
+            // 문단 끝의 모양처럼 화면에 보이지 않는 것만 바뀌었다.
+            if look.as_ref().is_some_and(|own| own.is_nothing()) {
+                continue;
+            }
             let joins = out.last().is_some_and(|last| last.takes(kind, &path, &entry, now));
             // 같은 모양으로 바뀐 문단은 떨어져 있어도 한 곳이다.
             let same = look.as_ref().and_then(|look| {
@@ -367,7 +384,7 @@ impl Group {
 }
 
 impl Review {
-    pub(super) fn report(
+    pub(crate) fn report(
         &self,
         now: &Document,
         confirmed: &HashSet<SpotId>,

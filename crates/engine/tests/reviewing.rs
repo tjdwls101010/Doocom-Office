@@ -990,3 +990,42 @@ fn 무엇을_시켜도_모두_되돌리면_처음이다() {
     }
     assert!(most > 2);
 }
+
+/// 문단 끝의 모양은 이어 칠 때만 쓰인다. 글자는 이미 그 모양이었으면 사람에게 보일 변화가 없다.
+#[test]
+fn 보이는_것이_같으면_표시하지_않는다() {
+    let end = |own: String| {
+        let text = "<hp:t>바사 아자차</hp:t></hp:run>";
+        own.replace(text, &format!(r#"{text}<hp:run charPrIDRef="1"/>"#))
+    };
+    let mut session = Session::from_bytes(&patched(&workshop_bytes(&[]), end, &[]), fonts()).unwrap();
+    let last = |session: &Session| {
+        let own = &session.document().sections[0].paragraphs[1];
+        own.shape_at(own.len())
+    };
+    let was = last(&session);
+    let set = json!({ "bold": false, "size": "10pt" });
+    ask(
+        &mut session,
+        json!([{ "do": "char.format", "with": { "from": "s1/p2", "to": "s1/p2", "set": set } }]),
+    );
+    assert_ne!(last(&session), was, "끝의 모양이 달라져야 시험이 된다");
+    assert!(session.review().is_none());
+}
+
+#[test]
+fn 글자마다_다르게_바뀐_것은_그렇다고_말한다() {
+    let mut session = workshop();
+    let set = |from: usize, to: usize, set: Value| json!({ "do": "char.format", "with": { "from": format!("s1/p2@{from}"), "to": format!("s1/p2@{to}"), "set": set } });
+    ask(
+        &mut session,
+        json!([set(0, 1, json!({ "bold": true })), set(1, 2, json!({ "size": "20pt" }))]),
+    );
+    let look = session.review().unwrap().spots.remove(0).look.unwrap();
+    assert!(look.mixed && look.char == json!({}), "{look:?}");
+    // 일부만 바뀐 것은 하나로 말할 수 있다.
+    let mut session = workshop();
+    ask(&mut session, json!([set(0, 1, json!({ "bold": true }))]));
+    let look = session.review().unwrap().spots.remove(0).look.unwrap();
+    assert!(!look.mixed && look.char == json!({ "bold": true }), "{look:?}");
+}

@@ -3,6 +3,7 @@
 use super::{Part, View, cut, scope::Found};
 use crate::{
     address::{Address, ObjectAddress},
+    format::value::Length,
     registry::CommandError,
 };
 use doocom_geom::unit::HwpUnit;
@@ -12,6 +13,7 @@ use doocom_model::{
     paragraph::ControlKind,
     position::{ParagraphPath, Position},
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -109,8 +111,19 @@ pub fn layout(document: &Document, pages: &Pages, within: &Found, view: &View) -
 /// 이만큼(1mm)까지는 넘친 것으로 보지 않는다. 테두리와 어림의 차이가 이보다 작다.
 const SLACK: HwpUnit = HwpUnit(283);
 
+/// 종이나 칸을 넘친 곳 하나
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Overflow {
+    /// 문단이나 개체의 주소
+    pub at: String,
+    /// `paper`는 종이, `frame`은 칸이나 글상자
+    pub beyond: &'static str,
+    pub side: &'static str,
+    pub by: Length,
+}
+
 /// 종이 밖으로 나간 개체와 글, 칸이나 글상자의 아래로 나간 글
-fn overflow(document: &Document, page: &Page) -> Vec<Value> {
+pub fn overflow(document: &Document, page: &Page) -> Vec<Overflow> {
     let mut out = vec![];
     let paper = page.setup();
     for own in page.objects() {
@@ -124,7 +137,12 @@ fn overflow(document: &Document, page: &Page) -> Vec<Value> {
         ];
         for (side, over) in sides.into_iter().filter(|(_, over)| *over > SLACK) {
             if let Some(address) = ObjectAddress::of(document, &own.owner) {
-                out.push(json!({ "at": address, "beyond": "paper", "side": side, "by": super::length(over) }));
+                out.push(Overflow {
+                    at: address.to_string(),
+                    beyond: "paper",
+                    side,
+                    by: Length(over),
+                });
             }
         }
     }
@@ -145,8 +163,12 @@ fn overflow(document: &Document, page: &Page) -> Vec<Value> {
             false => ("paper", frame.top + bottom - paper.height),
         };
         if over > SLACK && seen.insert(line.path.clone()) {
-            let at = Address::of(document, &line.path);
-            out.push(json!({ "at": at, "beyond": beyond, "side": "bottom", "by": super::length(over) }));
+            out.push(Overflow {
+                at: Address::of(document, &line.path).to_string(),
+                beyond,
+                side: "bottom",
+                by: Length(over),
+            });
         }
     }
     out

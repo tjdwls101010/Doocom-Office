@@ -2,7 +2,6 @@
 
 mod help;
 mod output;
-mod schema;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use doocom_engine::{
@@ -353,21 +352,16 @@ fn list_commands(name: Option<String>, search: Option<String>, expand: Option<St
             .iter()
             .find(|c| c.id == name)
             .ok_or_else(|| Failure::usage(format!("`{name}`라는 명령은 없다. 있는 명령: {}", known.join(", "))))?;
+        let how = |name: &str| format!("doocom commands {} --expand {name}", command.id);
         if let Some(wanted) = expand {
-            return schema::expanded(command.id, command.schema(), &wanted).map_err(|known| {
-                let known = match known.is_empty() {
-                    true => "이 명령의 스키마에는 줄여 적은 것이 없다".to_owned(),
-                    false => format!("펼칠 수 있는 것: {}", known.join(", ")),
-                };
-                Failure::usage(format!("`{name}`의 스키마에 `{wanted}`라는 묶음은 없다. {known}"))
-            });
+            return command.expanded(&wanted, &how).map_err(Failure::usage);
         }
         let example: Value = serde_json::from_str(command.example).unwrap_or_default();
         return Ok(json!({
             "id": command.id,
             "title": command.title,
             "description": command.description,
-            "params": schema::params(command.id, command.schema()),
+            "params": command.params(&how),
             "example": { "do": command.id, "with": example },
             "failures": command.failures
         }));

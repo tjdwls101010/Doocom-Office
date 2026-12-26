@@ -25,6 +25,7 @@ use std::{
 };
 
 pub use check::{MissingFont, SubstitutedFont};
+pub use laid_out::Overflow;
 pub(crate) use laid_out::Whereabouts;
 pub use scope::Scope;
 
@@ -251,6 +252,13 @@ pub struct TextParagraph {
 }
 
 impl Session {
+    /// 종이나 칸을 넘친 곳들. 쪽의 차례다.
+    pub fn overflows(&mut self) -> Vec<Overflow> {
+        let pages = self.pages().clone();
+        let own = pages.iter().flat_map(|page| laid_out::overflow(self.document(), page));
+        own.collect()
+    }
+
     pub fn summary(&mut self) -> Summary {
         let pages = self.pages().iter().len();
         let mut objects = BTreeMap::new();

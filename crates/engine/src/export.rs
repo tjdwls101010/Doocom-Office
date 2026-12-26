@@ -147,6 +147,14 @@ impl Session {
         }
     }
 
+    /// 쪽 하나(1부터)를 화면에 보이는 대로 그린 PNG
+    pub fn page_picture(&mut self, page: usize, dpi: f64) -> Result<Vec<u8>, ExportError> {
+        self.check_pages(&[page])?;
+        let pages = self.pages().clone();
+        let own = pages.iter().nth(page - 1).ok_or(ExportError::NoPage(page, 0))?;
+        png(&mut Painter::new(self.fonts()), own, self, dpi)
+    }
+
     /// 화면에 보이는 대로 쪽마다 PNG 하나를 `folder`에 만든다. `pages`는 1부터 센 쪽이고 비어 있으면 모든 쪽이다. 파일의 이름은 `name-003.png` 꼴이다.
     pub fn render_pages(
         &mut self,
