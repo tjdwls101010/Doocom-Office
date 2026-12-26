@@ -441,6 +441,10 @@ pub struct ReviewMark {
     pub kind: SpotKind,
     /// 처음 고친 자리가 있는 줄 전체. 번호를 글 위가 아니라 그 왼쪽의 여백에 둔다.
     pub line: Option<Area>,
+    /// 표의 칸이나 글상자처럼 본문이 아닌 데 있는가. 거기에는 왼쪽의 여백이 없다.
+    pub inside: bool,
+    /// 문단의 처음부터 새로 썼는가. 그러면 그 줄에서 고친 말의 앞은 비어 있다.
+    pub starts: bool,
     /// 새로 쓴 글이 덮는 자리
     pub written: Vec<Area>,
     /// 글이 빠진 자리. 너비가 없다.
@@ -566,6 +570,16 @@ impl Session {
                 number: spot.number,
                 kind: spot.kind,
                 line,
+                inside: spot.paths.first().is_some_and(|own| !own.is_body()),
+                starts: spot
+                    .written
+                    .first()
+                    .and_then(|(from, _)| resolve(from))
+                    .is_some_and(|own| {
+                        document
+                            .paragraph(&own.path)
+                            .is_some_and(|text| own.offset <= text.text_start())
+                    }),
                 written,
                 cut,
                 lines: of_lines.flatten().cloned().collect(),

@@ -93,7 +93,8 @@ struct AssistTests {
         #expect(!paper.reviewMarks.badges.isEmpty)
         for badge in paper.reviewMarks.badges {
             guard let line = marks.first(where: { $0.id == badge.id })?.line else { continue }
-            #expect(badge.rect.maxX <= paper.viewRect(line).minX, "\(badge)")
+            // 칸 사이의 틈은 번호보다 1포인트 안쪽으로 좁을 수 있다.
+            #expect(badge.rect.maxX <= paper.viewRect(line).minX + 1, "\(badge)")
         }
         // 하나를 확인하면 표시가 하나 줄고 문서는 그대로다.
         let text = stage.bench.session.paragraphs(from: "s1/p5", limit: 1).first?.text
@@ -111,6 +112,37 @@ struct AssistTests {
         // 이미 수락한 1번은 남고, 확인하지 않은 것만 되돌린다.
         let now = { (at: String) in stage.bench.session.paragraphs(from: at, limit: 1).first?.text ?? "" }
         #expect(stage.assistant.report == nil && now("s1/p5") == text && now("s1/p9").contains("받은 자리에서"), "\(now("s1/p9"))")
+    }
+
+    @Test("표의 칸을 여럿 채우면 번호가 서로 포개지지 않고, 옆 칸에 있던 글도 가리지 않는다", arguments: ["left", "right"])
+    func numbersInTable(align: String) throws {
+        // 짝수 칸은 원래 있던 수이고 홀수 칸을 채운다.
+        let old = (1...3).map { _ in "\"1,234,567\", \"\", \"1,234,567\", \"\", \"1,234,567\", \"\"" }.map { "[\($0)]" }.joined(separator: ", ")
+        let session = try EngineSession(newDocument: "hwpx")
+        _ = try session.run([
+            EngineOperation("table.create", ["at": "s1/p1", "rows": 3, "columns": 6, "text": try #require(JSONValue(parsing: "[\(old)]"))]),
+        ])
+        let table = try #require(session.paragraphs(from: "s1/p1", limit: 60).first { $0.at.contains("/t1/r1c1") }?.at.components(separatedBy: "/r1c1").first)
+        _ = try session.run([EngineOperation("para.format", ["from": .string("\(table)/r1c1/p1"), "to": .string("\(table)/r3c6/p1"), "set": ["alignment": .string(align)]])])
+        let edits = (1...3).flatMap { row in [2, 4, 6].map { #"{"do": "text.insert", "with": {"at": "\#(table)/r\#(row)c\#($0)/p1", "text": "7,654,321"}}"# } }.joined(separator: ", ")
+        let stage = try open("call edit {\"ops\": [\(edits)]}\nsay 채웠습니다.", session)
+        stage.send("채워 줘")
+        stage.finish()
+        try Screen.shoot(stage.window.workspace, "assist-table-\(align)")
+        let paper = stage.window.pageView
+        let badges = paper.reviewMarks.badges.map(\.rect)
+        #expect(badges.count == 9)
+        for (at, badge) in badges.enumerated() { #expect(!badges[(at + 1)...].contains { $0.intersects(badge) }, "\(at)") }
+        // 있던 글의 자리: 칸의 줄에서 정렬한 쪽으로 글의 폭만큼이다.
+        var texts: [CGRect] = []
+        for column in [1, 3, 5] {
+            for row in 1...3 {
+                let cell = "\(table)/r\(row)c\(column)/p1"
+                texts += stage.bench.session.areas(from: "\(cell)@0", to: "\(cell)@9").map(paper.viewRect)
+            }
+        }
+        #expect(texts.count == 9)
+        for badge in badges { #expect(!texts.contains { $0.insetBy(dx: 1, dy: 0).intersects(badge) }, "\(badge)") }
     }
 
     @Test("일하는 동안 친 글은 그대로고, 손이 쉴 때까지 넣지 않는다")

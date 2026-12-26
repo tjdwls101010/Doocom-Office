@@ -58,20 +58,41 @@ final class ReviewMarks {
                 wedge.fill()
             }
         }
-        // 번호의 크기는 확대를 따르지 않는다. 가까운 것끼리는 비어 있는 쪽으로 물린다.
-        let texts = all.flatMap(\.written).map(view.viewRect)
         for mark in all {
             guard let place = Self.anchor(mark, view) else { continue }
-            let size = CGSize(width: mark.number > 9 ? Self.size + CGFloat(String(mark.number).count - 1) * 6 : Self.size, height: Self.size)
             let page = view.pageFrames[(mark.written.first ?? mark.cut.first ?? mark.lines[0]).page]
-            // 줄의 왼쪽 여백에 둔다. 고친 말의 옆이나 위에 두면 앞의 글자를 가린다. 한 줄에 여럿이면 왼쪽으로 늘어선다.
-            let (left, y) = ((mark.line.map(view.viewRect) ?? place).minX, place.midY - size.height / 2)
-            let spots = [left - size.width - 3, left - size.width * 2 - 5, left - size.width * 3 - 7].map { CGPoint(x: max($0, page.minX + 2), y: y) } + [CGPoint(x: page.minX + 6, y: y)]
-            let rects = spots.map { CGRect(origin: $0, size: size) }
-            let rect = rects.first { rect in !badges.contains { $0.rect.insetBy(dx: -1, dy: -1).intersects(rect) } && !texts.contains { $0.insetBy(dx: 3, dy: 4).intersects(rect) } } ?? rects[3]
+            let rect = Self.clear(Self.spot(mark, at: place, in: view), of: badges.map(\.rect), in: page)
             badges.append((mark.id, rect))
             Badge.draw(mark.number, in: rect, fill: mark.id == opened ? Self.ink : Self.ink.withAlphaComponent(0.86), ink: .white)
         }
+    }
+
+    /// 번호는 글을 가리지 않는 데 둔다. 크기는 확대를 따르지 않는다.
+    private static func spot(_ mark: ReviewMark, at place: CGRect, in view: PageView) -> CGRect {
+        let line = mark.line.map(view.viewRect) ?? place
+        func box(_ height: CGFloat) -> CGSize { CGSize(width: height + CGFloat(String(mark.number).count - 1) * height * 0.38, height: height) }
+        guard mark.isInCell else {
+            // 줄의 왼쪽 여백. 고친 말의 옆이나 위에 두면 앞의 글자를 가린다.
+            let size = box(Self.size)
+            return CGRect(origin: CGPoint(x: line.minX - size.width - 3, y: place.midY - size.height / 2), size: size)
+        }
+        // 칸의 왼쪽은 여백이 아니라 옆 칸이다. 글이 오른쪽에 붙어 앞이 비었으면 거기에, 아니면 두 칸의 글 사이에 작게 둔다.
+        let size = box(max(11, min(Self.size, 9 * view.zoom)))
+        let isRoomy = mark.startsParagraph && place.minX - line.minX > size.width + 2
+        return CGRect(origin: CGPoint(x: isRoomy ? line.minX : line.minX - Self.gap * view.zoom - size.width / 2, y: place.midY - size.height / 2), size: size)
+    }
+
+    /// 칸의 글에서 테두리까지. 한글이 처음 주는 안 여백(1.8mm)이다.
+    private static let gap: CGFloat = 5.1
+
+    /// 이미 있는 번호와 포개지면 왼쪽으로, 자리가 다하면 아래로 물린다. 포개지면 밑의 것은 보이지도 눌리지도 않는다.
+    private static func clear(_ first: CGRect, of taken: [CGRect], in page: CGRect) -> CGRect {
+        var own = first
+        own.origin.x = max(own.minX, page.minX + 2)
+        while taken.contains(where: { $0.insetBy(dx: -0.5, dy: -0.5).intersects(own) }) {
+            if own.minX - own.width - 2 >= page.minX + 2 { own.origin.x -= own.width + 2 } else { (own.origin.x, own.origin.y) = (max(first.minX, page.minX + 2), own.minY + own.height + 1) }
+        }
+        return own
     }
 
     /// 번호를 붙일 자리: 새 글의 첫 줄, 빠진 자리, 막대의 처음 가운데 있는 것

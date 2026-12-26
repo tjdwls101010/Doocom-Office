@@ -344,6 +344,8 @@ public struct ReviewMark: Equatable, Sendable {
     public let written, cut, lines: [PagePlace]
     /// 처음 고친 자리가 있는 줄 전체. 번호를 그 왼쪽의 여백에 둔다.
     public let line: PagePlace?
+    /// 표의 칸처럼 왼쪽에 여백이 없는 데 있는가, 문단의 처음부터 새로 썼는가
+    public let isInCell, startsParagraph: Bool
 }
 
 extension EngineSession {
@@ -356,7 +358,7 @@ extension EngineSession {
                 return own.count == 5 ? PagePlace(page: Int(own[0]), rect: CGRect(x: own[1], y: own[2], width: own[3], height: own[4])) : nil
             }
         }
-        return (own.array ?? []).map { ReviewMark(id: UInt64($0["id"]?.number ?? 0), number: Int($0["number"]?.number ?? 0), kind: $0["kind"]?.string.flatMap(ReviewSpot.Kind.init), written: places($0["written"]), cut: places($0["cut"]), lines: places($0["lines"]), line: places($0["line"].map { .array([$0]) }).first) }
+        return (own.array ?? []).map { ReviewMark(id: UInt64($0["id"]?.number ?? 0), number: Int($0["number"]?.number ?? 0), kind: $0["kind"]?.string.flatMap(ReviewSpot.Kind.init), written: places($0["written"]), cut: places($0["cut"]), lines: places($0["lines"]), line: places($0["line"].map { .array([$0]) }).first, isInCell: $0["inside"]?.bool ?? false, startsParagraph: $0["starts"]?.bool ?? false) }
     }
 
     /// 이 곳들을 확인했다. `nil`이면 모두다. 문서는 바뀌지 않는다.

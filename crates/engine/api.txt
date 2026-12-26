@@ -232,7 +232,7 @@ struct Properties { params, mixed, details }
 struct Query { text, regex, match_case, whole_word, char, para, style }
 struct RepeatedText { kind, list, area, has_caret }
 struct Reverted { done, left }
-struct ReviewMark { id, number, kind, line, written, cut, lines }
+struct ReviewMark { id, number, kind, line, inside, starts, written, cut, lines }
 struct ReviewReport { spots, figures, looks_kept }
 struct Running { shown, kind, pages, object, from_page, text, alignment }
 struct Scope
