@@ -749,6 +749,7 @@ fn 다른_도구의_말로_부르면_여기의_이름을_알려_준다() {
         ("read", "`inspect`"),
         ("write", "`run`"),
         ("new", "`run`"),
+        ("template", "`run`"),
         ("pdf", "`convert`"),
         ("images", "`extract`"),
         ("png", "`render`"),
@@ -759,6 +760,15 @@ fn 다른_도구의_말로_부르면_여기의_이름을_알려_준다() {
         assert!(!own.contains("mcp"), "{own}");
     }
     assert!(!told(&["gibberish"]).contains("그 일은"));
+    let (_, found) = f.doocom(&["commands", "--search", "template"], "");
+    assert!(
+        found["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|own| own["id"] == "document.start"),
+        "{found}"
+    );
     for command in ["run", "render", "extract", "convert"] {
         let own = told(&[command, "a.hwpx", "-o", "b.hwpx"]);
         assert!(own.contains("`--out`"), "{own}");

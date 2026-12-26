@@ -499,7 +499,8 @@ fn list_commands(name: Option<String>, search: Option<String>, expand: Option<St
     let has = |own: &str| own.contains(&search[..]);
     let matching = commands()
         .iter()
-        .filter(|own| [own.id, own.title, own.description].into_iter().any(has));
+        // 인자의 영어 이름(template, find)으로도 찾는다.
+        .filter(|own| [own.id, own.title, own.description, own.example].into_iter().any(has));
     let list: Vec<Value> = matching
         .map(|own| json!({ "id": own.id, "title": own.title, "description": own.description }))
         .collect();
