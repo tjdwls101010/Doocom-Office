@@ -41,6 +41,8 @@ final class AssistCenter {
     /// 마지막으로 찾은 것. 아직 찾지 않았으면 비어 있다.
     private(set) var found: AssistAgents? { didSet { if found != oldValue { NotificationCenter.default.post(name: Self.changed, object: self) } } }
     private(set) var isLooking = false
+    /// 시험은 이 Mac을 뒤지지 않고 이것을 바꾼다.
+    var search: @Sendable ([String: String]) async -> AssistAgents = { await AssistAgents.find(programs: $0) }
     let records: AssistRecords
     private var desk: AssistDesk?
 
@@ -55,7 +57,7 @@ final class AssistCenter {
         isLooking = true
         NotificationCenter.default.post(name: Self.changed, object: self)
         Task {
-            let own = await AssistAgents.find(programs: programs)
+            let own = await search(programs)
             isLooking = false
             // 로그인을 마치기 전에 앱에 들렀을 수 있다. 셋 다 될 때까지는 돌아올 때마다 다시 본다.
             if let loggingIn, own.agents.allSatisfy({ $0.program == nil || $0.status == .signedIn }) {

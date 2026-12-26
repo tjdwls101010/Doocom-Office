@@ -42,17 +42,24 @@ struct AssistTests {
     }
 
     /// 가짜 AI를 이 Mac의 AI인 것처럼 두고 두컴 AI를 연 창
-    fileprivate func open(_ script: String, _ session: EngineSession? = nil, size: CGSize = CGSize(width: 1300, height: 860), statuses: [AssistAgent.Status] = [.signedIn, .signedOut], isReady: Bool = true) throws -> Stage {
+    fileprivate func open(_ script: String, _ session: EngineSession? = nil, size: CGSize = CGSize(width: 1300, height: 860), statuses: [AssistAgent.Status] = [.signedIn, .signedOut], isReady: Bool = true, looksSlowly: Bool = false) throws -> Stage {
         let folder = try temporaryFolder()
         try script.write(to: folder.appending(path: "script"), atomically: true, encoding: .utf8)
         let fake = folder.appending(path: "claude")
         try FileManager.default.copyItem(at: URL(filePath: #filePath).appending(path: "../../../../apps/cli/tests/fake_ai.py").standardized, to: fake)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
         let center = AssistCenter(folder: folder.appending(path: "ai"))
-        center.pretend(AssistAgents(path: "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", agents: zip(["claude", "codex"], statuses).map { AssistAgent(kind: $0, program: fake.path, status: $1, plan: $0 == "claude" ? "max" : nil, login: "\($0) login") }))
+        let agents = AssistAgents(path: "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", agents: zip(["claude", "codex"], statuses).map { AssistAgent(kind: $0, program: fake.path, status: $1, plan: $0 == "claude" ? "max" : nil, login: "\($0) login") })
+        if looksSlowly {
+            center.search = { _ in
+                try? await Task.sleep(for: .milliseconds(300))
+                return agents
+            }
+        } else { center.pretend(agents) }
         AssistCenter.shared = center
         let bench = Bench(try session ?? Report.make())
         bench.window.preferences.assistIsReady = isReady
+        if looksSlowly { bench.window.preferences.assistAgent = "claude" }
         bench.window.preferences.assistIsOn = true
         bench.resize(size)
         bench.window.perform("view.assist")
@@ -240,6 +247,53 @@ struct AssistTests {
         seen = nil
         _ = sent.accessibilityPerformPress()
         #expect(seen?.files.count == 1)
+    }
+
+    @Test("스크롤 막대를 늘 보이는 Mac에서도 글의 길이와 상관없이 칸의 높이가 한 번에 정해진다")
+    func growsOnce() throws {
+        let stage = try open("say 네")
+        let input = stage.panel.composer.input
+        let scroll = try #require(input.enclosingScrollView)
+        scroll.scrollerStyle = .legacy
+        let full = scroll.frame.width
+        for count in Array(1...40) + Array(stride(from: 45, through: 140, by: 5)) {
+            stage.panel.composer.text = String(repeating: "가 나", count: count)
+            stage.bench.settle()
+            // 막대가 폭을 차지하면 줄이 늘고, 늘어난 높이에 막대가 사라지면 다시 줄어 끝나지 않는다. 앱이 그대로 죽었다.
+            let isTall = scroll.frame.height >= 150
+            #expect(scroll.hasVerticalScroller == isTall, "\(count)")
+            if !isTall { #expect(input.frame.width == full, "\(count)") }
+        }
+        #expect(scroll.frame.height == 150)
+        stage.panel.composer.text = "가"
+        stage.bench.settle()
+        #expect(scroll.frame.height < 30 && !scroll.hasVerticalScroller)
+    }
+
+    @Test("그림이나 파일을 복사했으면 입력칸에서 붙이기를 고를 수 있다")
+    func validatesPaste() throws {
+        let stage = try open("say 네")
+        let input = stage.panel.composer.input
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); Composer.Input.board = .general }
+        Composer.Input.board = board
+        let item = NSMenuItem(title: "붙이기", action: #selector(NSText.paste(_:)), keyEquivalent: "")
+        board.setData(try Data(contentsOf: picture("찍은 것.png", in: stage.folder, 0.3)), forType: .png)
+        #expect(input.validateMenuItem(item) && input.validateUserInterfaceItem(item))
+        board.clearContents()
+        board.writeObjects([stage.folder as NSURL])
+        #expect(input.validateMenuItem(item))
+    }
+
+    @Test("전에 고른 AI가 있으면 찾는 동안에도 바로 적을 수 있고, 찾은 뒤에 보낼 수 있다")
+    func writesWhileLooking() async throws {
+        let stage = try open("say 네", looksSlowly: true)
+        #expect(!stage.panel.composer.isHidden && stage.window.window?.firstResponder === stage.panel.composer.input)
+        stage.panel.composer.text = "먼저 적은 글"
+        #expect(stage.assistant.agent == nil, "아직 찾는 중이다")
+        try await stage.yield("찾지 못한다") { stage.assistant.agent != nil }
+        stage.bench.settle()
+        #expect(stage.panel.composer.text == "먼저 적은 글" && stage.window.window?.firstResponder === stage.panel.composer.input)
     }
 
     @Test("화면을 찍어 클립보드에 담은 그림을 붙여 넣는다. 긴 글은 칸이 여덟 줄까지 자라고 그 안에서 굴린다")
