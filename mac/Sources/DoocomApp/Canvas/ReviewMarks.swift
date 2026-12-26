@@ -64,9 +64,9 @@ final class ReviewMarks {
             guard let place = Self.anchor(mark, view) else { continue }
             let size = CGSize(width: mark.number > 9 ? Self.size + CGFloat(String(mark.number).count - 1) * 6 : Self.size, height: Self.size)
             let page = view.pageFrames[(mark.written.first ?? mark.cut.first ?? mark.lines[0]).page]
-            // 문단의 처음부터 쓴 글(칸을 채운 것)은 왼쪽이 비어 있고, 줄의 가운데면 위가 덜 가린다.
-            let (above, beside) = (CGPoint(x: place.minX - size.width + 3, y: place.minY - size.height + 5), CGPoint(x: place.minX - size.width - 3, y: place.midY - size.height / 2))
-            let spots = [mark.startsParagraph ? beside : above, mark.startsParagraph ? above : beside, CGPoint(x: place.minX - size.width + 3, y: place.maxY - 4), CGPoint(x: page.minX + 6, y: place.midY - size.height / 2)]
+            // 줄의 왼쪽 여백에 둔다. 고친 말의 옆이나 위에 두면 앞의 글자를 가린다. 한 줄에 여럿이면 왼쪽으로 늘어선다.
+            let (left, y) = ((mark.line.map(view.viewRect) ?? place).minX, place.midY - size.height / 2)
+            let spots = [left - size.width - 3, left - size.width * 2 - 5, left - size.width * 3 - 7].map { CGPoint(x: max($0, page.minX + 2), y: y) } + [CGPoint(x: page.minX + 6, y: y)]
             let rects = spots.map { CGRect(origin: $0, size: size) }
             let rect = rects.first { rect in !badges.contains { $0.rect.insetBy(dx: -1, dy: -1).intersects(rect) } && !texts.contains { $0.insetBy(dx: 3, dy: 4).intersects(rect) } } ?? rects[3]
             badges.append((mark.id, rect))

@@ -439,8 +439,8 @@ pub struct ReviewMark {
     pub id: SpotId,
     pub number: usize,
     pub kind: SpotKind,
-    /// 문단의 처음부터 새로 썼는가. 번호를 왼쪽에 두어도 앞의 글을 가리지 않는다.
-    pub starts: bool,
+    /// 처음 고친 자리가 있는 줄 전체. 번호를 글 위가 아니라 그 왼쪽의 여백에 둔다.
+    pub line: Option<Area>,
     /// 새로 쓴 글이 덮는 자리
     pub written: Vec<Area>,
     /// 글이 빠진 자리. 너비가 없다.
@@ -529,7 +529,7 @@ impl Session {
                 .written
                 .iter()
                 .filter_map(|(from, to)| Some(resolve(from)?..resolve(to)?));
-            let written = written.flat_map(|range| pages.areas_on(&range, on.clone())).collect();
+            let written: Vec<Area> = written.flat_map(|range| pages.areas_on(&range, on.clone())).collect();
             let caret = |at: &Address| {
                 let position = resolve(at)?;
                 let own = pages.caret(&doocom_layout::Spot {
@@ -552,20 +552,22 @@ impl Session {
                 .iter()
                 .filter(|_| shows_lines)
                 .filter_map(|own| lines.get(own));
+            let cut: Vec<Area> = spot.cut.iter().filter_map(caret).collect();
+            let line = written.first().or(cut.first()).and_then(|at| {
+                let all = lines.values().flatten().filter(|own| {
+                    let (inside, below) = (own.x - 1.0 <= at.x && at.x <= own.x + own.width + 1.0, at.top - own.top);
+                    own.page == at.page && inside && -1.0 <= below && below < own.height
+                });
+                // 표가 든 줄은 칸의 줄까지 품는다. 가장 좁은 것이 그 글의 줄이다.
+                all.min_by(|a, b| a.width.total_cmp(&b.width)).cloned()
+            });
             ReviewMark {
                 id: spot.ids.first().copied().unwrap_or(0),
                 number: spot.number,
                 kind: spot.kind,
-                starts: spot
-                    .written
-                    .first()
-                    .and_then(|(from, _)| resolve(from))
-                    .is_some_and(|own| {
-                        let paragraph = document.paragraph(&own.path);
-                        paragraph.is_some_and(|text| own.offset <= text.text_start())
-                    }),
+                line,
                 written,
-                cut: spot.cut.iter().filter_map(caret).collect(),
+                cut,
                 lines: of_lines.flatten().cloned().collect(),
             }
         };
