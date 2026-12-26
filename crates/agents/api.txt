@@ -1,0 +1,19 @@
+const Kind::ALL
+const SERVER
+enum Event { Ready, Thinking, Tool, Message, Text, Ended, Failed, Unknown }
+enum Fault { Missing, SignedOut, Limit, Model, Lost, Outside, Broken }
+enum Kind { Claude, Codex, Antigravity }
+enum Status { SignedIn, SignedOut, Unknown }
+fn Agent::interrupt
+fn Agent::say
+fn Agent::start
+fn Fault::said
+fn Kind::login
+fn Kind::program
+fn Kind::usual
+fn find
+fn shell_path
+fn status
+struct Agent
+struct Image { kind, base64 }
+struct Launch { program, path, home, model, effort, instructions, server, environment, gate }

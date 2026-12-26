@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
 /// `doocom-`을 뗀 이름과 층. 아래층만 쓸 수 있고, 같은 층끼리도 쓰지 못한다.
-const LAYERS: [(&str, u8); 14] = [
+const LAYERS: [(&str, u8); 15] = [
     ("geom", 0),
     ("model", 1),
     ("fonts", 1),
@@ -14,6 +14,7 @@ const LAYERS: [(&str, u8); 14] = [
     ("metafile", 1),
     ("chart", 1),
     ("ole", 1),
+    ("agents", 1),
     ("hwp5", 2),
     ("hwpx", 2),
     ("layout", 2),

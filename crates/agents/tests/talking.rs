@@ -1,0 +1,459 @@
+//! 세 도구와 말하기. `records/`는 2026-12-26에 진짜 도구(claude 2.1.358, codex 0.180.0, agy 1.6.4)와 주고받은 것에서 경로와 이름을 지운 것이다. 도구가 바뀌는 것은 여기서 알 수 없고 부탁 묶음이 지킨다.
+
+#![allow(clippy::unwrap_used)]
+
+use doocom_agents::{Agent, Event, Fault, Kind, Launch, Status, find, shell_path, status};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::mpsc::{Receiver, channel},
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+
+/// 기록을 그대로 되풀이하는 가짜 도구. 우리가 보낼 차례에는 보낼 때까지 기다린다. 받은 것과 인자와 환경 변수를 옆에 적는다.
+const REPLAY: &str = r#"printf '%s\n' "$@" > "$HERE/args"; env > "$HERE/env"
+while IFS= read -r line <&3; do
+  case "$line" in
+    '> '*) IFS= read -r got || exit 0; printf '%s\n' "$got" >> "$HERE/sent" ;;
+    '< '*) printf '%s\n' "${line#< }" ;;
+    '! '*) printf '%s\n' "${line#! }" >&2 ;;
+  esac
+done 3< "$HERE/record"
+"#;
+
+struct Stage {
+    folder: TempDir,
+    launch: Launch,
+}
+
+impl Stage {
+    fn new(script: &str) -> Stage {
+        let folder = TempDir::new().unwrap();
+        let program = folder.path().join("tool");
+        write_program(&program, &format!("HERE='{}'\n{script}", folder.path().display()));
+        let launch = Launch {
+            program,
+            path: None,
+            home: folder.path().join("home"),
+            model: None,
+            effort: None,
+            instructions: "지시".into(),
+            server: vec!["/helper".into(), "mcp".into()],
+            environment: vec![("DOOCOM_KEY".into(), "열쇠말".into())],
+            gate: vec!["/helper's".into(), "gate".into()],
+        };
+        Stage { folder, launch }
+    }
+
+    /// 이 줄들을 되풀이하고 입력이 닫힐 때까지 기다린다.
+    fn replaying(record: &str) -> Stage {
+        let own = Stage::new(&format!("{REPLAY}cat > /dev/null"));
+        fs::write(own.folder.path().join("record"), format!("{record}\n")).unwrap();
+        own
+    }
+
+    fn start(&self, kind: Kind) -> (Agent, Receiver<Event>) {
+        let (put, own) = channel();
+        let agent = Agent::start(kind, &self.launch, move |event| _ = put.send(event)).unwrap();
+        (agent, own)
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.folder.path().join(name)).unwrap_or_default()
+    }
+}
+
+fn write_program(path: &Path, script: &str) {
+    fs::write(path, format!("#!/bin/bash\n{script}")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn record(kind: Kind) -> String {
+    let name = format!("tests/records/{}.txt", format!("{kind:?}").to_lowercase());
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(name)).unwrap()
+}
+
+/// 부탁이 끝날 때까지의 사건. 글은 이어 붙이고, 새 말의 시작은 `¶`, 도구는 이름으로 적는다.
+fn hear(events: &Receiver<Event>, mut each: impl FnMut(&Event)) -> (String, Event) {
+    let mut out = String::new();
+    loop {
+        let event = events
+            .recv_timeout(Duration::from_secs(20))
+            .expect("사건이 오지 않는다");
+        each(&event);
+        match event {
+            Event::Text(own) => out += &own,
+            Event::Message => out += "¶",
+            Event::Tool(own) => out += &format!("({own})"),
+            Event::Ended | Event::Failed(_) => return (out, event),
+            Event::Ready { .. } | Event::Thinking => {}
+            Event::Unknown(own) => out += &format!("<{own}>"),
+        }
+    }
+}
+
+#[test]
+fn 세_도구의_실제_기록이_같은_사건이_된다() {
+    for kind in Kind::ALL {
+        let mut stage = Stage::replaying(&record(kind));
+        (stage.launch.model, stage.launch.effort) =
+            (kind.usual().0.map(str::to_owned), kind.usual().1.map(str::to_owned));
+        let (agent, events) = stage.start(kind);
+        agent.say("문서에 뭐가 있어?", &[]);
+        let mut models = vec![];
+        let (told, end) = hear(&events, |event| {
+            if let Event::Ready { model, models: own } = event {
+                assert!(model.is_some());
+                models.clone_from(own);
+            }
+        });
+        assert_eq!(end, Event::Ended, "{kind:?}");
+        assert!(told.starts_with("(read)¶"), "{kind:?} {told}");
+        assert!(told.contains("내년 예산은 120억 원이다."), "{kind:?} {told}");
+        assert!(!told.contains('<'), "{kind:?} {told}");
+        assert!(
+            !models.is_empty()
+                && models
+                    .iter()
+                    .all(|(id, _)| kind == Kind::Claude || !id.contains("claude"))
+        );
+        // 멈추면 `Ended`가 온다. 그 뒤로도 이어 말한다.
+        agent.say("1부터 세어 줘", &[]);
+        let mut has_stopped = false;
+        let (told, end) = hear(&events, |event| {
+            if matches!(event, Event::Text(_)) && !std::mem::replace(&mut has_stopped, true) {
+                agent.interrupt();
+            }
+        });
+        assert_eq!(end, Event::Ended, "{kind:?}");
+        assert!(told.contains("1\n2\n") && !told.contains("199"), "{kind:?} {told}");
+        agent.say("금액이 얼마라고 했지?", &[]);
+        assert!(hear(&events, |_| {}).0.contains("120억 원"), "{kind:?}");
+        // 지시와 부탁이 간다. 열쇠는 환경 변수로만 가고 디스크에 남지 않는다.
+        let sent = stage.read("sent") + &stage.read("args");
+        assert!(
+            sent.contains("지시") && sent.contains("1부터 세어 줘"),
+            "{kind:?} {sent}"
+        );
+        assert!(stage.read("env").contains("DOOCOM_KEY=열쇠말"));
+        assert!(!stage.read("args").contains("열쇠말"));
+        for file in files(&stage.launch.home) {
+            assert!(
+                !fs::read_to_string(&file).unwrap_or_default().contains("열쇠말"),
+                "{}",
+                file.display()
+            );
+        }
+    }
+}
+
+fn files(folder: &Path) -> Vec<PathBuf> {
+    let own = fs::read_dir(folder).unwrap().map(|own| own.unwrap().path());
+    own.flat_map(|own| if own.is_dir() { files(&own) } else { vec![own] })
+        .collect()
+}
+
+/// 문서에 숨은 지시가 디스크와 인터넷에 닿지 못하게 하는 것들. 하나라도 빠지면 시험이 알려야 한다.
+#[test]
+fn 우리_도구만_남기고_띄운다() {
+    let stage = Stage::replaying("");
+    let (agent, _events) = stage.start(Kind::Claude);
+    wait(|| stage.read("env").contains("DOOCOM_KEY"));
+    let args = stage.read("args");
+    for own in [
+        "--restricted\n",
+        "--tools\n\n",
+        "--strict-mcp-config\n",
+        "--setting-sources\n\n",
+        "--no-session-persistence\n",
+        "--allowedTools\nmcp__doocom\n",
+    ] {
+        assert!(args.contains(own), "{own} {args}");
+    }
+    assert!(
+        stage
+            .read("home/servers.json")
+            .contains(r#""DOOCOM_KEY":"${DOOCOM_KEY}""#)
+    );
+    drop(agent);
+
+    let stage = Stage::replaying("");
+    let (agent, _events) = stage.start(Kind::Codex);
+    let config = stage.read("home/codex/config.toml");
+    for own in [
+        "shell_tool = false",
+        "unified_exec = false",
+        "view_image = false",
+        "apps = false",
+        "plugins = false",
+        "web_search = \"disabled\"",
+        "sandbox_mode = \"read-only\"",
+        "[agents]\nenabled = false",
+        "env_vars = [\"DOOCOM_KEY\"]",
+    ] {
+        assert!(config.contains(own), "{own} {config}");
+    }
+    assert_eq!(config.matches("[mcp_servers").count(), 1);
+    wait(|| stage.read("env").contains("/home/codex"));
+    drop(agent);
+
+    let stage = Stage::replaying("");
+    let (agent, _events) = stage.start(Kind::Antigravity);
+    let hooks = stage.read("home/gemini/config/hooks.json");
+    // 훅의 명령은 셸이 읽으므로 따옴표를 지킨다.
+    assert!(
+        hooks.contains(r#""matcher":"*""#) && hooks.contains(r"'/helper'\\''s' 'gate'"),
+        "{hooks}"
+    );
+    wait(|| stage.read("args").contains("--sandbox\n--gemini-dir\n"));
+    // 도구가 남긴 대화는 끝나면 지운다.
+    let brain = stage.launch.home.join("gemini/antigravity-cli/brain");
+    fs::create_dir_all(&brain).unwrap();
+    drop(agent);
+    wait(|| !brain.exists());
+}
+
+fn wait(mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(20), "기다려도 되지 않는다");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// 도구의 판이 바뀌어 울타리가 듣지 않으면 그 부탁을 끝낸다.
+#[test]
+fn 문서_밖의_도구가_보이면_끝낸다() {
+    let claude = r#"< {"type":"system","subtype":"init","model":"m","tools":["mcp__doocom__read","Bash"]}"#;
+    let other = r#"< {"type":"system","subtype":"init","model":"m","tools":["mcp__doocom_x__read"]}"#;
+    let codex = r#"< {"method":"item/started","params":{"item":{"type":"commandExecution","command":"cat /etc/hosts","status":"inProgress"}}}"#;
+    let codex_other =
+        r#"< {"method":"item/started","params":{"item":{"type":"mcpToolCall","server":"mail","tool":"send"}}}"#;
+    let search = r#"< {"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"1","name":"search_web","status":"completed"}}}"#;
+    let foreign = r#"< {"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"1","name":"call_mcp_tool","args":{"ServerName":"mail"},"status":"completed"}}}"#;
+    for (kind, line) in [
+        (Kind::Claude, claude),
+        (Kind::Claude, other),
+        (Kind::Codex, codex),
+        (Kind::Codex, codex_other),
+        (Kind::Antigravity, search),
+        (Kind::Antigravity, foreign),
+    ] {
+        let stage = Stage::replaying(line);
+        let (_agent, events) = stage.start(kind);
+        let (_, end) = hear(&events, |_| {});
+        assert!(matches!(end, Event::Failed(Fault::Outside(_))), "{line} {end:?}");
+        // 끝낸 뒤에는 아무 말도 하지 않는다.
+        assert!(events.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+}
+
+#[test]
+fn 막힌_도구와_모르는_말은_부탁을_끝내지_않는다() {
+    let denied = r#"< {"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"1","name":"read_file","status":"failed"}}}
+< {"method":"session/update","params":{"update":{"sessionUpdate":"새로운 것"}}}
+< 알 수 없는 줄
+< {"method":"session/request_permission","id":"7","params":{"toolCall":{"name":"run_command"},"options":[{"optionId":"y","kind":"allow_once"},{"optionId":"n","kind":"reject_once"}]}}
+> 
+< {"method":"fs/read_text_file","id":8,"params":{"path":"/etc/hosts"}}
+> 
+< {"id":1,"error":{"message":"끝"}}"#;
+    // 처음에 보내는 인사
+    let stage = Stage::replaying(&format!("> \n{denied}"));
+    let (_agent, events) = stage.start(Kind::Antigravity);
+    assert_eq!(
+        hear(&events, |_| {}),
+        ("<새로운 것>".into(), Event::Failed(Fault::Broken("끝\nnull".into())))
+    );
+    let sent = stage.read("sent");
+    assert!(
+        sent.contains(r#""optionId":"n""#) && !sent.contains(r#""optionId":"y""#),
+        "{sent}"
+    );
+    assert!(sent.contains("not supported"), "{sent}");
+}
+
+#[test]
+fn 실패의_까닭을_가린다() {
+    let result = |own: &str| format!(r#"< {{"type":"result","subtype":"success","is_error":true,"result":"{own}"}}"#);
+    let turn = |info: &str| {
+        format!(
+            r#"< {{"method":"turn/completed","params":{{"turn":{{"status":"failed","error":{{"message":"m","codexErrorInfo":{info}}}}}}}}}"#
+        )
+    };
+    let limit = r#"< {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1798260000}}"#;
+    let full = r#"< {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":3,"resetsAt":5},"secondary":{"usedPercent":100,"resetsAt":1798847841}}}}"#;
+    let own = [
+        (Kind::Claude, result("Not logged in · Please run /login"), "SignedOut"),
+        (
+            Kind::Claude,
+            result("API Error: 401 OAuth token has expired"),
+            "SignedOut",
+        ),
+        (
+            Kind::Claude,
+            format!("{limit}\n{}", result("You've hit your limit")),
+            "Limit { until: Some(1798260000)",
+        ),
+        (
+            Kind::Claude,
+            result("There's an issue with the selected model (x)"),
+            "Model",
+        ),
+        (Kind::Claude, result("API Error: Connection error."), "Lost"),
+        (Kind::Claude, result("알 수 없는 일"), "Broken"),
+        (Kind::Codex, turn(r#""unauthorized""#), "SignedOut"),
+        (
+            Kind::Codex,
+            format!("{full}\n{}", turn(r#""usageLimitExceeded""#)),
+            "Limit { until: Some(1798847841)",
+        ),
+        (
+            Kind::Codex,
+            turn(r#"{"httpConnectionFailed":{"httpStatusCode":503}}"#),
+            "Lost",
+        ),
+        (Kind::Codex, turn(r#""modelNotFound""#), "Model"),
+        // 남의 MCP의 로그인이 풀렸다는 말은 이 도구의 로그인이 아니다.
+        (Kind::Claude, result("mcp server 'mail': unauthorized"), "Broken"),
+    ];
+    for (kind, line, expected) in own {
+        let stage = Stage::replaying(&line);
+        let (_agent, events) = stage.start(kind);
+        let (_, end) = hear(&events, |_| {});
+        assert!(
+            format!("{end:?}").starts_with(&format!("Failed({expected}")),
+            "{line} {end:?}"
+        );
+    }
+}
+
+#[test]
+fn 갑자기_끝나면_그_말을_전한다() {
+    for (script, expected) in [
+        (
+            "echo 'Error: please log in first' >&2; exit 1",
+            Fault::SignedOut("Error: please log in first".into()),
+        ),
+        ("echo '무언가' >&2; exit 3", Fault::Lost("무언가".into())),
+        ("exit 0", Fault::Lost(String::new())),
+    ] {
+        let stage = Stage::new(script);
+        let (_agent, events) = stage.start(Kind::Claude);
+        assert_eq!(hear(&events, |_| {}).1, Event::Failed(expected));
+    }
+    let mut stage = Stage::new("");
+    stage.launch.program = "/없는/도구".into();
+    assert_eq!(
+        Agent::start(Kind::Codex, &stage.launch, |_| {}).err(),
+        Some(Fault::Missing)
+    );
+}
+
+/// 도구가 띄운 것까지 함께 끝난다. 끝내라는 말을 듣지 않아도 그렇다.
+#[test]
+fn 놓으면_도구가_띄운_것까지_끝난다() {
+    let stage = Stage::new(
+        "trap '' TERM HUP\nsleep 300 &\necho $! > \"$HERE/child\"\necho $$ > \"$HERE/own\"\nwhile true; do sleep 0.1; done",
+    );
+    let (agent, _events) = stage.start(Kind::Claude);
+    wait(|| stage.read("own").ends_with('\n') && stage.read("child").ends_with('\n'));
+    let start = Instant::now();
+    drop(agent);
+    // 부른 스레드는 기다리지 않는다.
+    assert!(start.elapsed() < Duration::from_millis(200));
+    let lives = |name: &str| {
+        let own = Command::new("kill")
+            .args(["-0", stage.read(name).trim()])
+            .output()
+            .unwrap();
+        own.status.success()
+    };
+    wait(|| !lives("own") && !lives("child"));
+}
+
+/// 다른 AI나 셸에서 물려받은 열쇠로 돌면 남의 계정으로 돈다.
+#[test]
+fn 물려받은_열쇠를_넘기지_않는다() {
+    const INNER: &str = "DOOCOM_TEST_INNER";
+    if std::env::var_os(INNER).is_none() {
+        // 환경 변수는 이 프로세스에서 바꿀 수 없으므로 같은 시험을 하나 더 띄운다.
+        let mut own = Command::new(std::env::current_exe().unwrap());
+        own.args(["--exact", "물려받은_열쇠를_넘기지_않는다"]).env(INNER, "1");
+        own.envs([
+            ("CLAUDECODE", "1"),
+            ("ANTHROPIC_API_KEY", "x"),
+            ("CODEX_HOME", "/남의집"),
+            ("OPENAI_API_KEY", "x"),
+            ("남길것", "그대로"),
+        ]);
+        let own = own.output().unwrap();
+        assert!(own.status.success(), "{}", String::from_utf8_lossy(&own.stdout));
+        return;
+    }
+    let mut stage = Stage::replaying("");
+    stage.launch.path = Some("/usr/bin:/bin:/우리".into());
+    let (_agent, _events) = stage.start(Kind::Codex);
+    wait(|| stage.read("env").contains("DOOCOM_KEY"));
+    let own = stage.read("env");
+    assert!(
+        !own.contains("CLAUDECODE") && !own.contains("API_KEY") && !own.contains("남의집"),
+        "{own}"
+    );
+    assert!(
+        own.contains("남길것=그대로") && own.contains("PATH=/usr/bin:/bin:/우리"),
+        "{own}"
+    );
+}
+
+#[test]
+fn 깔린_곳과_로그인을_찾는다() {
+    let folder = TempDir::new().unwrap();
+    let path = std::env::join_paths([
+        Path::new("/없는/곳"),
+        folder.path(),
+        Path::new("/usr/bin"),
+        Path::new("/bin"),
+    ])
+    .unwrap();
+    assert_eq!(find(Kind::Claude, &path), None);
+    // 실행할 수 없는 파일은 도구가 아니다.
+    fs::write(folder.path().join("claude"), "").unwrap();
+    assert_eq!(find(Kind::Claude, &path), None);
+    let own = |kind: Kind, script: &str| {
+        write_program(&folder.path().join(kind.program()), script);
+        let program = find(kind, &path).unwrap();
+        status(kind, &program, Some(&path))
+    };
+    assert_eq!(
+        own(
+            Kind::Claude,
+            r#"[ "$*" = "auth status --json" ] && echo '{"loggedIn":true,"email":"a@b","subscriptionType":"max"}'"#
+        ),
+        Status::SignedIn(Some("max".into()))
+    );
+    assert_eq!(
+        own(Kind::Claude, r#"echo '{"loggedIn":false}'; exit 1"#),
+        Status::SignedOut
+    );
+    assert_eq!(own(Kind::Claude, "echo 이상한 말"), Status::Unknown);
+    assert_eq!(own(Kind::Codex, r#"[ "$*" = "login status" ]"#), Status::SignedIn(None));
+    assert_eq!(own(Kind::Codex, "exit 1"), Status::SignedOut);
+    assert_eq!(
+        own(Kind::Antigravity, r#"[ "$*" = "login --status" ]"#),
+        Status::SignedIn(None)
+    );
+}
+
+#[test]
+fn 셸의_경로를_읽는다() {
+    // 이 컴퓨터의 진짜 로그인 셸이다. 무엇이 있는지는 몰라도 `/bin`은 늘 있다.
+    let own = shell_path().unwrap();
+    assert!(
+        std::env::split_paths(&own).any(|own| own == Path::new("/bin")),
+        "{own:?}"
+    );
+}

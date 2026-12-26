@@ -1,0 +1,307 @@
+//! Antigravity. `agy acp`의 ACP(JSON-RPC)로 주고받는다.
+//!
+//! 앱의 자료 폴더를 그 도구의 설정 폴더로 준다. 로그인은 키체인에 있어 그대로 이어지고, 사용자의 규칙과 다른 MCP와 기록은 섞이지 않는다.
+
+use crate::{Event, Fault, Image, Launch, Reply, SERVER, Talk, faults, process::Plan};
+use serde_json::{Value, json};
+use std::{collections::HashMap, fs, path::Path};
+
+const NEW_SESSION: u64 = 2;
+const SET_MODEL: u64 = 3;
+
+struct Antigravity {
+    launch: Launch,
+    session: Option<String>,
+    /// 대화가 열리기 전에 온 부탁
+    waiting: Vec<Value>,
+    /// 마지막으로 보낸 물음의 번호
+    last: u64,
+    /// 답을 기다리는 부탁의 번호
+    prompt: Option<u64>,
+    /// 첫 부탁에 함께 줄 지시. 도구가 따로 받는다고 하면 없다.
+    preface: Option<String>,
+    /// 지금 하는 말의 이름
+    message: Option<String>,
+    /// 도구를 부른 뒤로 아직 말하지 않았다.
+    is_silent: bool,
+    /// 도구를 부른 번호마다 우리 것인가
+    calls: HashMap<String, bool>,
+}
+
+/// 도구가 우리 폴더에 남기는 대화들. 문서의 글이 들어 있다.
+const RECORDS: [&str; 8] = [
+    "brain",
+    "conversations",
+    "annotations",
+    "implicit",
+    "media_cas",
+    "conversation_summaries.db",
+    "conversation_summaries.db-shm",
+    "conversation_summaries.db-wal",
+];
+
+pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
+    let broken = |error: std::io::Error| Fault::Broken(error.to_string());
+    let home = launch.home.join("gemini");
+    forget(&home);
+    let (config, own) = (home.join("config"), home.join("antigravity-cli"));
+    fs::create_dir_all(&config).map_err(broken)?;
+    fs::create_dir_all(&own).map_err(broken)?;
+    let gate = launch
+        .gate
+        .iter()
+        .map(|own| format!("'{}'", own.replace('\'', "'\\''")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let hooks = json!({ "only-doocom": { "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": gate, "timeout": 5 }] }] } });
+    let settings = json!({ "toolPermission": "strict", "enableTerminalSandbox": true, "allowNonWorkspaceAccess": false, "historySize": 0 });
+    for (file, own) in [
+        (config.join("hooks.json"), hooks),
+        (config.join("mcp_config.json"), json!({ "mcpServers": {} })),
+        (own.join("settings.json"), settings),
+    ] {
+        fs::write(file, own.to_string()).map_err(broken)?;
+    }
+    let plan = Plan {
+        command: vec![
+            launch.program.clone().into_os_string(),
+            "acp".into(),
+            "--sandbox".into(),
+            "--gemini-dir".into(),
+            home.into_os_string(),
+        ],
+        environment: launch
+            .environment
+            .iter()
+            .map(|(name, own)| (name.clone(), own.into()))
+            .collect(),
+    };
+    let talk = Antigravity {
+        launch: launch.clone(),
+        session: None,
+        waiting: vec![],
+        last: SET_MODEL,
+        prompt: None,
+        preface: Some(launch.instructions.clone()),
+        message: None,
+        is_silent: true,
+        calls: HashMap::new(),
+    };
+    Ok((plan, Box::new(talk)))
+}
+
+/// 앞의 대화가 남긴 것을 지운다.
+fn forget(home: &Path) {
+    for name in RECORDS {
+        let own = home.join("antigravity-cli").join(name);
+        let _ = if own.is_dir() {
+            fs::remove_dir_all(own)
+        } else {
+            fs::remove_file(own)
+        };
+    }
+}
+
+impl Drop for Antigravity {
+    fn drop(&mut self) {
+        forget(&self.launch.home.join("gemini"));
+    }
+}
+
+fn ask(id: u64, method: &str, params: Value) -> String {
+    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string()
+}
+
+fn is_ours(call: &Value) -> bool {
+    call["name"] == "call_mcp_tool" && call["args"]["ServerName"] == SERVER
+}
+
+impl Antigravity {
+    fn prompt(&mut self, content: &Value) -> Option<String> {
+        let session = self.session.as_ref()?;
+        self.last += 1;
+        self.prompt = Some(self.last);
+        Some(ask(
+            self.last,
+            "session/prompt",
+            json!({ "sessionId": session, "prompt": content }),
+        ))
+    }
+
+    fn opened(&mut self, own: &Value) -> Vec<Reply> {
+        let Some(session) = own["sessionId"].as_str() else {
+            return vec![Reply::Tell(Event::Failed(Fault::Broken(own.to_string())))];
+        };
+        self.session = Some(session.to_owned());
+        let models = own["models"]["availableModels"].as_array().into_iter().flatten();
+        let models =
+            models.filter_map(|own| Some((own["modelId"].as_str()?.to_owned(), own["name"].as_str()?.to_owned())));
+        // 이 도구는 다른 회사의 모델도 준다. 두컴 AI에서 그 회사의 모델은 그 회사의 연결로 쓴다.
+        let models: Vec<_> = models
+            .filter(|(own, _)| own.starts_with("gemini") && !own.contains("orchestrator"))
+            .collect();
+        let chosen = self
+            .launch
+            .model
+            .clone()
+            .filter(|own| models.iter().any(|(id, _)| id == own));
+        let model = chosen
+            .clone()
+            .or_else(|| own["models"]["currentModelId"].as_str().map(str::to_owned));
+        let mut out = vec![Reply::Tell(Event::Ready { model, models })];
+        if let Some(model) = chosen {
+            let set = json!({ "sessionId": session, "modelId": model });
+            out.push(Reply::Send(ask(SET_MODEL, "session/set_model", set)));
+        }
+        let waiting = std::mem::take(&mut self.waiting);
+        out.extend(waiting.iter().filter_map(|own| self.prompt(own)).map(Reply::Send));
+        out
+    }
+
+    fn update(&mut self, own: &Value) -> Vec<Reply> {
+        let tell = |event| vec![Reply::Tell(event)];
+        match own["sessionUpdate"].as_str().unwrap_or("") {
+            "agent_message_chunk" => {
+                let message = own["messageId"].as_str().map(str::to_owned);
+                let is_new = self.is_silent || self.message != message;
+                (self.message, self.is_silent) = (message, false);
+                let start = is_new.then_some(Reply::Tell(Event::Message));
+                let text = own["content"]["text"].as_str().unwrap_or("").to_owned();
+                start.into_iter().chain([Reply::Tell(Event::Text(text))]).collect()
+            }
+            "agent_thought_chunk" => tell(Event::Thinking),
+            "tool_call" | "tool_call_update" => {
+                self.is_silent = true;
+                let id = own["toolCallId"].as_str().unwrap_or("").to_owned();
+                let ours = is_ours(own);
+                // 막은 도구는 실패로 끝난다. 허락하지 않은 것이 끝까지 갔다면 울타리가 뚫린 것이다.
+                if !ours && own["status"] == "completed" {
+                    let name = own["name"].as_str().or(own["title"].as_str()).unwrap_or("?");
+                    return tell(Event::Failed(Fault::Outside(name.to_owned())));
+                }
+                if self.calls.insert(id, ours).is_none() && ours {
+                    return tell(Event::Tool(own["args"]["ToolName"].as_str().unwrap_or("").to_owned()));
+                }
+                vec![]
+            }
+            "available_commands_update"
+            | "usage_update"
+            | "session_info_update"
+            | "current_mode_update"
+            | "plan"
+            | "user_message_chunk"
+            | "current_model_update"
+            | "config_option_update" => vec![],
+            other => tell(Event::Unknown(other.to_owned())),
+        }
+    }
+}
+
+impl Talk for Antigravity {
+    fn opening(&mut self) -> Vec<String> {
+        vec![ask(
+            1,
+            "initialize",
+            json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+        )]
+    }
+
+    fn say(&mut self, text: &str, images: &[Image]) -> Vec<String> {
+        let preface = self.preface.take().map(|own| own + "\n\n---\n\n").unwrap_or_default();
+        let mut content = vec![json!({ "type": "text", "text": preface + text })];
+        content.extend(
+            images
+                .iter()
+                .map(|own| json!({ "type": "image", "mimeType": own.kind, "data": own.base64 })),
+        );
+        let content = Value::from(content);
+        if self.session.is_none() {
+            self.waiting.push(content);
+            return vec![];
+        }
+        self.prompt(&content).into_iter().collect()
+    }
+
+    fn interrupt(&mut self) -> Vec<String> {
+        self.waiting.clear();
+        let own = self
+            .session
+            .as_ref()
+            .map(|own| json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": own } }));
+        own.map(|own| own.to_string()).into_iter().collect()
+    }
+
+    fn read(&mut self, own: &Value) -> Vec<Reply> {
+        if let Some(method) = own["method"].as_str() {
+            let id = &own["id"];
+            return match method {
+                "session/update" => self.update(&own["params"]["update"]),
+                "session/request_permission" => {
+                    let ours = is_ours(&own["params"]["toolCall"]);
+                    let kind = if ours { "allow" } else { "reject" };
+                    let options = own["params"]["options"].as_array().into_iter().flatten();
+                    let option = options
+                        .into_iter()
+                        .find(|own| own["kind"].as_str().is_some_and(|own| own.starts_with(kind)));
+                    // 고를 것이 없으면 그 부탁을 그만두게 한다. 답하지 않으면 끝없이 기다린다.
+                    let outcome = option.map_or(
+                        json!({ "outcome": "cancelled" }),
+                        |own| json!({ "outcome": "selected", "optionId": own["optionId"] }),
+                    );
+                    vec![Reply::Send(
+                        json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": outcome } }).to_string(),
+                    )]
+                }
+                _ if id.is_null() => vec![],
+                // 파일을 읽거나 터미널을 열어 달라는 말이다. 우리는 할 줄 모른다.
+                _ => vec![Reply::Send(
+                    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "not supported" } })
+                        .to_string(),
+                )],
+            };
+        }
+        let id = own["id"].as_u64().unwrap_or(0);
+        if let Some(error) = own.get("error") {
+            // 모델을 바꾸지 못해도 부탁은 할 수 있다.
+            if id == SET_MODEL {
+                return vec![];
+            }
+            let said = [&error["message"], &error["data"]]
+                .map(|own| own.as_str().map_or(own.to_string(), str::to_owned))
+                .join("\n");
+            return vec![Reply::Tell(Event::Failed(faults::said(&said)))];
+        }
+        let result = &own["result"];
+        match id {
+            1 => {
+                let mut params = json!({
+                    "cwd": self.launch.home.join("empty"),
+                    "mcpServers": [{
+                        "name": SERVER,
+                        "command": self.launch.server.first(),
+                        "args": self.launch.server.get(1..),
+                        "env": self.launch.environment.iter().map(|(name, own)| json!({ "name": name, "value": own })).collect::<Vec<_>>(),
+                    }],
+                });
+                if result["agentCapabilities"]["_meta"]["antigravity"]["systemPrompt"]["append"] == true
+                    && let Some(own) = self.preface.take()
+                {
+                    params["_meta"] = json!({ "antigravity": { "systemPrompt": { "append": own } } });
+                }
+                vec![Reply::Send(ask(NEW_SESSION, "session/new", params))]
+            }
+            NEW_SESSION => self.opened(result),
+            _ if Some(id) == self.prompt => {
+                self.prompt = None;
+                (self.message, self.is_silent) = (None, true);
+                self.calls.clear();
+                vec![Reply::Tell(match result["stopReason"].as_str() {
+                    Some("end_turn" | "cancelled" | "max_tokens" | "max_turn_requests") => Event::Ended,
+                    Some("refusal") => Event::Failed(Fault::Broken("refusal".into())),
+                    other => Event::Unknown(format!("stopReason {other:?}")),
+                })]
+            }
+            _ => vec![],
+        }
+    }
+}
