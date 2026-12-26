@@ -59,6 +59,8 @@ pub struct Review {
 #[derive(Clone, Debug)]
 struct Entry {
     id: SpotId,
+    /// 확인하지 않은 앞의 고침을 또 고친 것이다. 표시 없이 넣는 부탁이라도 이 표시는 남는다.
+    renews: bool,
     /// 지금 있는 곳
     at: ParagraphPath,
     /// `Review::after`에서 있던 곳
@@ -250,6 +252,7 @@ impl Review {
                     at.clone(),
                     Entry {
                         id: own.id,
+                        renews: own.renews,
                         made: own.at.clone(),
                         at,
                         change,
@@ -276,6 +279,7 @@ impl Review {
                     at.clone(),
                     Entry {
                         id: own.id,
+                        renews: own.renews,
                         made: own.at.clone(),
                         at,
                         change,
@@ -308,6 +312,7 @@ impl Review {
             };
             Some(Entry {
                 id: own.id,
+                renews: own.renews,
                 made: at.clone(),
                 at,
                 change,
@@ -408,6 +413,11 @@ impl Entry {
 
 impl Review {
     /// 고친 것들의 이름
+    /// 확인하지 않은 앞의 고침이 든 것들
+    pub(crate) fn renewed(&self) -> impl Iterator<Item = SpotId> + '_ {
+        self.entries.iter().filter(|own| own.renews).map(|own| own.id)
+    }
+
     pub fn ids(&self) -> impl Iterator<Item = SpotId> + '_ {
         let settings = self.settings.iter().map(|own| own.id);
         self.entries.iter().map(|own| own.id).chain(settings)
@@ -534,7 +544,9 @@ impl Session {
                     height: own.height,
                 })
             };
-            let shows_lines = matches!(spot.kind, SpotKind::Look | SpotKind::Moved);
+            // 표의 틀만 바뀌면 바깥 문단의 글은 그대로라 새로 쓴 곳도 빠진 곳도 없다.
+            let is_silent = spot.kind == SpotKind::Rebuilt && spot.written.is_empty() && spot.cut.is_empty();
+            let shows_lines = is_silent || matches!(spot.kind, SpotKind::Look | SpotKind::Moved);
             let of_lines = spot
                 .paths
                 .iter()

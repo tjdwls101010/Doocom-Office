@@ -123,11 +123,11 @@ pub enum Event {
         number: u64,
         has_changes: bool,
     },
-    /// 넣을 결과가 됐다. `take`를 부를 차례다. 넣으면 보일 곳들과 넣은 뒤의 쪽수를 함께 준다.
+    /// 넣을 결과가 됐다. `take`를 부를 차례다. 이 부탁이 고친 곳들과, 넣기 앞뒤의 쪽수를 함께 준다.
     Fitted {
         number: u64,
         report: Option<ReviewReport>,
-        pages: usize,
+        pages: (usize, usize),
     },
     /// 그사이 사람이 같은 곳을 고쳐 넣지 않았다. 부탁은 끝났다.
     Clashed {
@@ -347,7 +347,7 @@ impl Room {
         let Some(turn) = state.turn.take() else { return };
         state.next = None;
         state.used = Some(Instant::now());
-        state.seen = Some(turn.start);
+        state.remember(turn.number, turn.start.clone(), turn.start);
         state.since = vec![
             "앞의 부탁은 사람이 멈췄다. 그 일은 더 하지 않는다. 문서에는 아무것도 들어가지 않았으니 그때 고친 뒤의 주소도 버린다",
         ];
@@ -402,7 +402,7 @@ impl Room {
                         Clash::Touched { at } => Some(at.to_string()),
                         _ => None,
                     };
-                    state.seen = state.turn.as_ref().map(|own| own.start.clone());
+                    state.remember_start();
                     state.finish("(그사이 사람이 같은 곳을 고쳐 문서에 넣지 못했다)");
                     state.since = vec!["앞의 부탁의 결과는 그사이 사람이 같은 곳을 고쳐서 문서에 들어가지 않았다"];
                     let told = clash.to_string();
@@ -418,6 +418,7 @@ impl Room {
     pub fn take(&self, session: &mut Session) -> Result<(), NotTaken> {
         let mut state = self.0.state();
         let turn = state.turn.as_mut().ok_or(NotTaken::Nothing)?;
+        let number = turn.number;
         let Phase::Fitted(own) = std::mem::replace(&mut turn.phase, Phase::Done) else {
             return Err(NotTaken::Nothing);
         };
@@ -432,14 +433,17 @@ impl Room {
         let told = held.errand.session().document().clone();
         drop(held);
         state.finish("");
-        state.remember(told, session.document().clone());
+        state.remember(number, told, session.document().clone());
         Ok(())
     }
 
     /// 이 부탁의 답이 말한 주소가 지금 문서의 어디이고 몇 쪽인가. 없어졌으면 `None`이다.
     pub fn place(&self, number: u64, at: &Address, session: &mut Session) -> Option<(Address, Option<usize>)> {
         let state = self.0.state();
-        let then = state.told.iter().find(|(own, _)| *own == number)?.1.clone();
+        // 묻기만 하는 부탁의 답은 오는 대로 보인다. 그때는 아직 끝나지 않아 보낸 순간의 문서로 푼다.
+        let told = state.told.iter().find(|(own, _)| *own == number).map(|(_, own)| own);
+        let working = state.turn.as_ref().filter(|own| own.number == number);
+        let then = told.or(working.map(|own| &own.start))?.clone();
         drop(state);
         let now = session.place_since(&then, at)?;
         let page = session.page_at(&now);
@@ -481,6 +485,17 @@ impl Room {
     }
 }
 
+impl Drop for Room {
+    /// 창이 닫혔다. 채비하던 스레드가 이 대화를 붙들고 있어도 아무것도 보내지 않는다.
+    fn drop(&mut self) {
+        let mut state = self.0.state();
+        (state.turn, state.next) = (None, None);
+        let agent = state.dismiss();
+        drop(state);
+        drop(agent);
+    }
+}
+
 impl Drop for RoomInside {
     fn drop(&mut self) {
         // 프로세스가 끝난 뒤에 지운다. 먼저 지우면 끝나면서 다시 만든다.
@@ -501,12 +516,19 @@ impl State {
     }
 
     /// 마친 부탁의 답은 `told`를 보고 한 말이고, 그때 사람의 문서는 `seen`이었다.
-    fn remember(&mut self, told: Document, seen: Document) {
-        self.told.push_back((self.number, told));
+    fn remember(&mut self, number: u64, told: Document, seen: Document) {
+        self.told.push_back((number, told));
         if self.told.len() > TOLD {
             self.told.pop_front();
         }
         self.seen = Some(seen);
+    }
+
+    /// 넣지 못하고 끝나는 부탁. 다시 할 때 그때 고른 문단이 지금 어디인지 물을 수 있다.
+    fn remember_start(&mut self) {
+        if let Some((number, start)) = self.turn.as_ref().map(|own| (own.number, own.start.clone())) {
+            self.remember(number, start.clone(), start);
+        }
     }
 
     /// 부탁 하나를 마친다. `instead`가 있으면 답 대신 그것을 기억한다.
@@ -667,7 +689,7 @@ impl RoomInside {
                 }
                 if !has_changes {
                     state.finish("");
-                    state.remember(start.clone(), start);
+                    state.remember(number, start.clone(), start);
                 }
                 drop(state);
                 return (self.tell)(Event::Finished { number, has_changes });
@@ -706,6 +728,7 @@ impl RoomInside {
             return;
         }
         let agent = state.dismiss();
+        state.remember_start();
         state.finish("(끝까지 답하지 못했다)");
         state.since = vec!["앞의 부탁은 끝까지 가지 못했고 문서에는 아무것도 들어가지 않았다"];
         drop(state);
