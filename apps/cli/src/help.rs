@@ -104,12 +104,14 @@ pub fn run() -> String {
 
 /// 부분마다 한 번에 주는 수
 pub fn limits() -> String {
+    // lines는 수가 아니라 글의 길이로 끊는다.
     let each: Vec<String> = Part::ALL
         .into_iter()
+        .filter(|part| *part != Part::Lines)
         .map(|part| format!("{} {}", part.name(), part.usual()))
         .collect();
     format!(
-        "한 번에 볼 수. 문단, 제목, 칸(tables), 쪽(layout)처럼 그 부분이 늘어놓는 것의 수다. 적지 않으면 {}. 가장 큰 수는 없다: 긴 문서를 한 번에 다 읽으려면 100000처럼 큰 수를 적는다",
+        "한 번에 볼 수. 문단, 제목, 칸(tables), 쪽(layout)처럼 그 부분이 늘어놓는 것의 수다. 적지 않으면 {}. 가장 큰 수는 없다: 긴 문서를 한 번에 다 읽으려면 100000처럼 큰 수를 적는다. lines만은 이 수와 상관없이 글이 길면 끊는다",
         each.join(", ")
     )
 }

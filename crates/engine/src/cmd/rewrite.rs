@@ -18,7 +18,7 @@ use doocom_model::{
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 /// 문단 새로 쓰기
 #[derive(Deserialize, JsonSchema)]
@@ -201,13 +201,15 @@ impl Edit<'_> {
             }
             (old, new) = (next_old.max(old), next_new.max(new));
         }
+        // 읽은 대로 적은 글자는 그대로 둔다. 번호가 없는 모양(빈칸)도 있으므로 모양이 아니라 적힌 번호로 견준다.
+        let written: HashMap<usize, usize> = self.marks.written().into_iter().collect();
+        kept.retain(|(at, look)| written.get(at) != Some(look));
+        if kept.is_empty() {
+            return;
+        }
         context.draft.format(self.path, |own| {
             for (at, look) in kept {
-                let now = self.marks.look_of(own.shape_at(at));
-                // 번호가 없는 모양은 빈칸의 것이라, 감싸지 않았으면 그대로 둔다.
-                if now != Some(look) && (look > 0 || now.is_some()) {
-                    own.set_shape(at..at + 1, self.marks.looks[look]);
-                }
+                own.set_shape(at..at + 1, self.marks.looks[look]);
             }
         });
     }
