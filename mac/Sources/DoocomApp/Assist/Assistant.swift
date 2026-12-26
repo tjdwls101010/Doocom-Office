@@ -63,6 +63,8 @@ struct AssistTurn: Equatable, Identifiable {
     /// 묻기만 한 부탁이라 답을 오는 대로 보인다. 고치는 부탁의 답은 문서에 넣은 뒤에 보인다. 보낸 때의 모드로 굳는다.
     var streams = false
     var answer = ""
+    /// 마지막 도구를 부르기 전에 한 말. 그 뒤로 말이 없으면 이것이 답이다.
+    var aside = ""
     /// 엔진이 센 사실 한 줄
     var facts: String?
     /// 이 답이 고친 곳의 수
@@ -436,7 +438,10 @@ final class Assistant {
         switch event {
         case .models(_, let all):
             if let kind = last?.ask.agent.kind, !all.isEmpty { preferences.assistKnown[kind] = all.map { [$0.id, $0.name] } }
-        case .step(let number, let told, let name) where isCurrent(number): turns[at].go(to: told, name: name)
+        case .step(let number, let told, let name) where isCurrent(number):
+            // 도구를 부르기 전에 한 말은 하던 일의 이야기다("확인하고 있습니다"). 끝난 답에 남으면 아직 하는 중으로 읽힌다.
+            if !turns[at].answer.isEmpty { (turns[at].aside, turns[at].answer) = (turns[at].answer, "") }
+            turns[at].go(to: told, name: name)
         case .thinking(let number) where isCurrent(number):
             guard turns[at].step != Self.thinking else { return }
             turns[at].go(to: Self.thinking)
@@ -471,6 +476,7 @@ final class Assistant {
         settleTimer()
         guard !turns.isEmpty else { return }
         turns[turns.count - 1].state = state
+        if turns[turns.count - 1].answer.isEmpty, state == .done || state == .stopped { turns[turns.count - 1].answer = turns[turns.count - 1].aside }
         let turn = turns[turns.count - 1]
         turns[turns.count - 1].settled = Prose.settled(turn.answer) { place($0, in: turn)?.page }
         (turns[turns.count - 1].step, turns[turns.count - 1].stepName, turns[turns.count - 1].done) = (nil, nil, [])

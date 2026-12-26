@@ -114,6 +114,14 @@ struct AssistTests {
         #expect(stage.assistant.report == nil && now("s1/p5") == text && now("s1/p9").contains("받은 자리에서"), "\(now("s1/p9"))")
     }
 
+    @Test("일하는 동안 한 말은 끝난 답에 남지 않는다")
+    func dropsNarration() throws {
+        let stage = try open("say 표를 살펴보겠습니다.\ncall edit {\"ops\": [{\"do\": \"text.rewrite\", \"with\": {\"at\": \"s1/p8\", \"text\": \"효과\"}}]}\nsay 겹치는지 확인하고 있습니다.\ncall read {\"view\": \"lines\"}\nsay 제목을 줄였습니다.")
+        stage.send("줄여 줘")
+        stage.finish()
+        #expect(stage.assistant.turns.last?.answer == "제목을 줄였습니다.")
+    }
+
     @Test("답이 끝난 뒤 요청 칸에서 거꾸로 가면 고친 곳의 목록에 닿는다")
     func reachesCard() throws {
         let stage = try open(Self.edits)
