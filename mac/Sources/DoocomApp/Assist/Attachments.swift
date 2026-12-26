@@ -12,8 +12,8 @@ enum AttachmentReader {
         if kind?.conforms(to: .pdf) == true { return try readPDF(url) }
         // iPhone의 사진(HEIC)이나 TIFF는 AI가 받지 못한다.
         if let kind, kind.conforms(to: .image), ![UTType.png, .jpeg, .gif, .webP].contains(where: kind.conforms) {
-            guard let png = png(Data(try Data(contentsOf: url))) else { throw EngineError(reason: "그림을 열지 못했습니다") }
-            return try AssistAttachment(opening: keep(png, named: url.deletingPathExtension().lastPathComponent))
+            guard let (data, suffix) = portable(try Data(contentsOf: url)) else { throw EngineError(reason: "그림을 열지 못했습니다") }
+            return try AssistAttachment(opening: keep(data, named: "\(url.deletingPathExtension().lastPathComponent).\(suffix)"))
         }
         return try AssistAttachment(opening: url)
     }
@@ -21,19 +21,27 @@ enum AttachmentReader {
     /// 글은 PDFKit이 뽑는다. 글이 없으면(훑어 만든 PDF) 붙이지 않고 그렇다고 말한다.
     private static func readPDF(_ url: URL) throws -> AssistAttachment {
         guard let pdf = PDFDocument(url: url) else { throw EngineError(reason: "PDF를 열지 못했습니다") }
-        let pages = (0..<pdf.pageCount).map { "[\($0 + 1)쪽]\n\(pdf.page(at: $0)?.string ?? "")" }
-        guard pages.contains(where: { $0.count > 12 }) else { throw EngineError(reason: "글이 들어 있지 않은 PDF입니다. 쪽을 그림으로 저장해 붙여 주세요") }
+        let texts = (0..<pdf.pageCount).map { pdf.page(at: $0)?.string ?? "" }
+        let pages = texts.enumerated().map { "[\($0 + 1)쪽]\n\($1)" }
+        guard texts.contains(where: { !$0.allSatisfy(\.isWhitespace) }) else { throw EngineError(reason: "글이 들어 있지 않은 PDF입니다. 쪽을 그림으로 저장해 붙여 주세요") }
         return try AssistAttachment(opening: url, text: pages.joined(separator: "\n\n"))
+    }
+
+    /// AI가 받는 꼴. 글자가 든 화면은 PNG가 또렷하지만, 사진은 PNG로 바꾸면 몇 MB짜리도 붙일 수 있는 크기(20MB)를 넘는다.
+    private static func portable(_ data: Data) -> (data: Data, suffix: String)? {
+        guard let image = NSBitmapImageRep(data: data), let png = image.representation(using: .png, properties: [:]) else { return nil }
+        guard png.count > 8_000_000, let photo = image.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else { return (png, "png") }
+        return (photo, "jpg")
     }
 
     static func png(_ data: Data) -> Data? { NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) }
 
     /// 클립보드의 그림처럼 파일이 아닌 것을 임시 폴더에 둔다. 앱이 꺼지면 시스템이 치운다.
-    static func keep(_ png: Data, named name: String) throws -> URL {
+    static func keep(_ picture: Data, named name: String) throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(path: "assist-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let url = folder.appending(path: "\(name).png")
-        try png.write(to: url)
+        let url = folder.appending(path: name)
+        try picture.write(to: url)
         return url
     }
 

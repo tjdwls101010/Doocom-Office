@@ -100,7 +100,11 @@ final class AssistRecords {
         if !own.isEmpty { tell() }
     }
 
+    /// 모두 지운 횟수. 열려 있는 대화는 이것을 보고 그 앞의 말을 되살리지 않는다.
+    private(set) var timesCleared = 0
+
     func removeAll() {
+        timesCleared += 1
         try? FileManager.default.removeItem(at: folder)
         known = [:]
         tell()

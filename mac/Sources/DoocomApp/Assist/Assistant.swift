@@ -68,8 +68,15 @@ struct AssistTurn: Equatable, Identifiable {
     /// 이 답이 고친 곳의 수
     var changed = 0
     var state = State.working
-    /// 보관을 꺼 둔 동안 나눈 말이다. 나중에 켜도 남기지 않는다.
+    /// 답이 가리킨 곳을 그때의 쪽 번호로 굳힌 글. 나중에 문서가 달라져도 보관하는 말은 달라지지 않는다.
+    var settled: String?
+    /// 남기지 않을 말이다. 보관을 꺼 둔 동안이나 암호를 건 뒤에 나눴거나, 남겼다가 지웠다.
     var isPrivate = false
+    /// 이미 남겼다. 뒤에 보관을 꺼도 지우지 않는다.
+    var isKept = false
+    /// 시작할 때까지 보관을 끈 횟수와 모두 지운 횟수. 그 뒤에 또 있었으면 남기지 않는다.
+    var era = Era(unkept: 0, cleared: 0)
+    struct Era: Equatable { var unkept, cleared: Int }
     /// 사람이 한 부탁이 아니라, 대화를 새로 시작했는데 남아 있는 고친 곳들의 자리다.
     var isLeftover: Bool { ask.isEmpty }
 }
@@ -199,6 +206,26 @@ final class Assistant {
 
     // MARK: 자료
 
+    /// 읽고 있는 파일의 이름들. 다 읽기 전에 보내면 자료 없이 간다.
+    private(set) var reading: [String] = []
+
+    func startReading(_ names: [String]) {
+        reading += names
+        tell()
+    }
+
+    func finishReading(_ name: String) {
+        if let at = reading.firstIndex(of: name) { reading.remove(at: at) }
+        tell()
+    }
+
+    /// 붙여 넣은 그림의 이름. 번호는 줄지 않아, 하나를 떼고 또 붙여도 남은 것과 겹치지 않는다.
+    func namePasted() -> String {
+        pasted += 1
+        return "붙여넣은 이미지 #\(pasted)"
+    }
+    private var pasted = 0
+
     func attach(_ file: AssistAttachment, from url: URL) {
         nextID += 1
         // 이름으로 부르므로 같은 이름이 둘이면 뒤의 것이 앞의 것을 대신한다.
@@ -218,7 +245,7 @@ final class Assistant {
     @discardableResult
     func send(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isWorking, let host, let agent, let found = center.found else { return false }
+        guard !text.isEmpty, !isWorking, reading.isEmpty, let host, let agent, let found = center.found else { return false }
         guard mayTell(agent, sees: sight != .nothing) else {
             hold(text) { [weak self] in self?.send(text) }
             return true
@@ -276,7 +303,7 @@ final class Assistant {
     private func begin(_ ask: AssistRoom.Ask, _ text: String, _ chips: [String], _ files: [String: URL]) -> Bool {
         guard let host else { return false }
         nextID += 1
-        turns.append(AssistTurn(id: nextID, ask: text, chips: chips, files: files, step: "시작하는 중", streams: ask.mode == Mode.ask.rawValue))
+        turns.append(AssistTurn(id: nextID, ask: text, chips: chips, files: files, step: "시작하는 중", streams: ask.mode == Mode.ask.rawValue, isPrivate: !preferences.assistKeeps, era: era))
         last = (ask, text, chips, files)
         do {
             let room = try room ?? center.open { [weak self] in self?.hear($0) }
@@ -343,32 +370,42 @@ final class Assistant {
 
     /// 나눈 말을 남긴다. 저장한 적 없는 문서면 처음 저장할 때 남는다.
     func keep() {
-        for at in turns.indices where !preferences.assistKeeps || host?.isLocked == true { turns[at].isPrivate = true }
+        for at in turns.indices {
+            let own = turns[at]
+            // 묻는 도중에 껐다 켰어도, 저장한 적 없는 문서에서 모두 지웠어도 그 앞의 말은 남기지 않는다.
+            let isUnkept = !own.isKept && (!preferences.assistKeeps || own.era.unkept != era.unkept)
+            if host?.isLocked == true || isUnkept || own.era.cleared != era.cleared { turns[at].isPrivate = true }
+        }
         guard preferences.assistKeeps, let host, !host.isLocked, let file = host.documentFile.map(AssistRecords.path) else { return }
         if let own = record {
             // 앱 안에서 이름을 바꿨으면 보관한 것이 먼저 따라가 있다.
             record = center.records[own.id]
             // 설정에서 지웠다. 그때까지 나눈 말을 다음 답과 함께 되살리지 않는다.
-            if record == nil { for at in turns.indices.filter({ !turns[$0].isLeftover && !turns[$0].isPrivate }).prefix(own.turns.count) { turns[at].isPrivate = true } }
+            if record == nil { for at in turns.indices where turns[at].isKept { turns[at].isPrivate = true } }
         }
-        let own = turns.filter { $0.state != .working && !$0.isLeftover && !$0.isPrivate }.map { turn in
+        let keeping = turns.indices.filter { turns[$0].state != .working && !turns[$0].isLeftover && !turns[$0].isPrivate }
+        let own = keeping.map { at in
+            let turn = turns[at]
             let trouble: String? = switch turn.state { case .failed(let own): own.told; case .stopped: AssistTrouble.stopped.told; default: nil }
-            return AssistRecord.Turn(ask: turn.ask, chips: turn.chips, answer: Prose.settled(turn.answer) { address in place(address, in: turn)?.page }, facts: turn.facts, changed: turn.changed, trouble: trouble)
+            return AssistRecord.Turn(ask: turn.ask, chips: turn.chips, answer: turn.settled ?? turn.answer, facts: turn.facts, changed: turn.changed, trouble: trouble)
         }
         guard !own.isEmpty, own != record?.turns || record?.file != file else { return }
         let now = AssistRecord(id: record?.file == file ? record?.id ?? UUID() : UUID(), file: file, changed: .now, turns: own)
         do {
             try center.records.put(now)
             record = now
+            for at in keeping { turns[at].isKept = true }
         } catch { host.say("지난 대화를 남기지 못했습니다: \(error.localizedDescription)", isUrgent: false) }
     }
+
+    private var era: AssistTurn.Era { .init(unkept: preferences.timesUnkept, cleared: center.records.timesCleared) }
 
     /// 지난 대화를 이어 간다. 지금 하던 것은 이미 남아 있다.
     func resume(_ own: AssistRecord) {
         startOver()
         turns = own.turns.map { turn in
             nextID += 1
-            return AssistTurn(id: nextID, ask: turn.ask, chips: turn.chips, answer: turn.answer, facts: turn.facts, changed: turn.changed, state: turn.trouble.map { .failed(AssistTrouble($0, nil)) } ?? .done)
+            return AssistTurn(id: nextID, ask: turn.ask, chips: turn.chips, answer: turn.answer, facts: turn.facts, changed: turn.changed, state: turn.trouble.map { .failed(AssistTrouble($0, nil)) } ?? .done, isKept: true, era: era)
         }
         record = own
         recalled = own.turns.map { ($0.ask, $0.answer.isEmpty ? $0.trouble ?? "" : $0.answer) }
@@ -434,6 +471,8 @@ final class Assistant {
         settleTimer()
         guard !turns.isEmpty else { return }
         turns[turns.count - 1].state = state
+        let turn = turns[turns.count - 1]
+        turns[turns.count - 1].settled = Prose.settled(turn.answer) { place($0, in: turn)?.page }
         (turns[turns.count - 1].step, turns[turns.count - 1].stepName, turns[turns.count - 1].done) = (nil, nil, [])
         if !isShown { hasNews = true }
         // 답이 카드를 이어 받는다.

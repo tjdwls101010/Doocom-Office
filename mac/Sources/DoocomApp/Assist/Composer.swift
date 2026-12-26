@@ -155,6 +155,8 @@ final class Composer: Plate, NSTextViewDelegate {
         var document: String
         var file: URL?
         var files: [Assistant.Attached]
+        /// 아직 읽고 있는 파일의 이름
+        var reading: [String]
         var mode: Assistant.Mode
         var agent: String?
         /// 이름 옆에 놓을 로고의 AI
@@ -173,13 +175,13 @@ final class Composer: Plate, NSTextViewDelegate {
         let old = shown
         (shown, self.detach) = (own, detach)
         input.placeholder = own.placeholder
-        if own.sight != old?.sight || own.files != old?.files || own.document != old?.document || own.file != old?.file {
+        if own.sight != old?.sight || own.files != old?.files || own.reading != old?.reading || own.document != old?.document || own.file != old?.file {
             let sight: NSView = switch own.sight {
             case .chosen(let paragraphs): Chip("고른 글 \(paragraphs.count)문단", icon: .symbol("text.quote"), onClose: dropSight)
             case .document: Chip(own.document, mark: FileMark.painter(own.file, name: own.document), onClose: dropSight)
             case .nothing: Chip("문서 붙이기", icon: .symbol("plus"), onPress: { _ in seeDocument() })
             }
-            chips.show([sight] + own.files.map { file in Chip(file.name, mark: FileMark.painter(file.url, name: file.name), onPress: { [weak self] _ in self?.preview(file) }, onClose: { detach(file.id) }) })
+            chips.show([sight] + own.files.map { file in Chip(file.name, mark: FileMark.painter(file.url, name: file.name), onPress: { [weak self] _ in self?.preview(file) }, onClose: { detach(file.id) }) } + own.reading.map { Chip("\($0) 읽는 중", icon: .symbol("hourglass")) })
         }
         if own.mode != old?.mode || own.agent != old?.agent || own.kind != old?.kind || own.canEdit != old?.canEdit {
             let attach = ToolButton("파일 붙이기", icon: .symbol("plus")) { [weak self] in self?.onAttach($0) }

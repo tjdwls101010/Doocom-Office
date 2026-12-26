@@ -120,7 +120,16 @@ final class Preferences {
     var assistPrograms: [String: String] { didSet { if assistPrograms != oldValue { save(["assistPrograms": assistPrograms]); tell(Self.changed) } } }
 
     /// 지난 대화를 이 Mac에 남기는가. 암호 문서의 것은 켜 두어도 남기지 않는다.
-    var assistKeeps: Bool { didSet { if assistKeeps != oldValue { save(["assistKeeps": assistKeeps]); tell(Self.changed) } } }
+    var assistKeeps: Bool {
+        didSet {
+            guard assistKeeps != oldValue else { return }
+            if !assistKeeps { timesUnkept += 1 }
+            save(["assistKeeps": assistKeeps])
+            tell(Self.changed)
+        }
+    }
+    /// 이번에 켠 뒤로 보관을 끈 횟수. 묻는 도중에 껐다 켠 것을 안다.
+    private(set) var timesUnkept = 0
     /// 터미널의 `doocom --open`이 열린 문서를 읽고 고치게 하는가. 켜기 전에는 문이 없다.
     var assistOpens: Bool { didSet { if assistOpens != oldValue { save(["assistOpens": assistOpens]); tell(Self.changed) } } }
     /// AI마다 골라 쓸 수 있는 모델의 (이름표, 이름). AI가 알려 준 것이라 한 번 말을 걸어야 안다.
