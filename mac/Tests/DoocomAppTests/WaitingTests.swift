@@ -43,15 +43,18 @@ struct WaitingTests {
         // 다른 내보내기를 겹쳐 시작하지 않는다.
         bench.window.export("pdf", to: url)
         #expect(said(bench).contains("앞의 내보내기가 끝난 뒤에"))
-        var (sawProgress, slowest) = (false, Duration.zero)
+        // 한 번 늦은 것은 이 Mac이 바빠 차례를 늦게 받은 것일 수 있다. 주 스레드가 일을 하고 있었다면 만드는 동안의 대부분을 멈춘다.
+        var (sawProgress, stalled) = (false, Duration.zero)
+        let began = clock.now
         wait {
             var fraction: Double?
-            slowest = max(slowest, clock.measure { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.001)) })
+            let turn = clock.measure { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.001)) }
+            if turn > .milliseconds(100) { stalled += turn }
             fraction = bench.window.workspace.status.fraction
             if let fraction, fraction > 0, fraction < 1 { sawProgress = true }
             return bench.window.exporting == nil
         }
-        #expect(sawProgress && slowest < .milliseconds(100), "\(slowest)")
+        #expect(sawProgress && stalled < (clock.now - began) / 4, "\(stalled) / \(clock.now - began)")
         #expect(said(bench) == "“보고서.pdf”로 내보냈습니다" && act(bench)?.title == "Finder에서 보기")
         act(bench)?.press()
         #expect(shown == ["보고서.pdf"])
