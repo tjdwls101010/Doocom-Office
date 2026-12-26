@@ -9,6 +9,7 @@
 | L1 | `fonts` | 글꼴 찾기·대체·폭, 셰이핑 |
 | L1 | `equation` `metafile` `chart` | 수식·옛 그림·차트를 그리기 명령으로 |
 | L1 | `ole` | OLE 저장소에서 차트 자료와 미리 그려 둔 모습 꺼내기 |
+| L1 | `agents` | 사용자의 AI 명령줄 도구(Claude Code, Codex, Antigravity)를 띄우고 저마다 다른 말을 하나의 사건 흐름으로. 문서를 모른다 |
 | L2 | `hwp5` `hwpx` | 형식마다 읽기와 쓰기를 한 crate에서. 형식의 이름은 밖으로 나가지 않는다 |
 | L2 | `layout` | 줄·문단·표·개체·단·쪽 배치 → 표시 목록 |
 | L3 | `paint` | 표시 목록 → CoreGraphics (macOS 전용) |
