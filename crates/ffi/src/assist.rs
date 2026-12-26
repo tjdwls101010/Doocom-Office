@@ -6,7 +6,9 @@ use crate::{
     boundary::{give, guard, take},
     session::DoocomSession,
 };
-use doocom_assist::{Ask, Attachment, Choice, Desk, Kind, Mode, NotTaken, Room, Setup, Sight, Status};
+use doocom_assist::{
+    Ask, Attachment, Choice, Desk, Door, Kind, Mode, NotTaken, Put, Refusal, Room, Setup, Sight, Status,
+};
 use doocom_engine::{Address, NotNow, SpotId};
 use doocom_fonts::Fonts;
 use serde::Deserialize;
@@ -19,6 +21,8 @@ use std::{
 
 pub struct DoocomDesk(Arc<Desk>);
 pub struct DoocomRoom(Room);
+/// 터미널의 `doocom … --open`이 두드리는 문. 사람이 설정에서 켰을 때만 연다.
+pub struct DoocomDoor(Door);
 /// 부탁에 붙인 자료 하나. 같은 것을 여러 부탁에 붙일 수 있다.
 pub struct DoocomAttachment(Attachment);
 
@@ -389,4 +393,113 @@ pub unsafe extern "C" fn doocom_room_place(
         Some(json!({ "at": at, "page": page }))
     });
     give(json!(found).to_string())
+}
+
+/// 터미널에 문을 연다. `folder`는 `doocom_desk_open`에 준 것과 같다. `tell`에는 `{"id", "wants", "name"}`이 온다. `wants`는 `list`(열린 문서의 목록을 `doocom_door_list`로), `read`(`doocom_door_give`), `edit`(`doocom_door_edit`), `put`(해 본 고침을 넣을 차례다. 사람이 쉬는 때에 `doocom_door_put`)이고, 들어주지 않으려면 `doocom_door_refuse`로 답한다. 실패하면 null이다. `doocom_door_free`로 닫는다.
+///
+/// # Safety
+/// `folder`는 0으로 끝나는 문자열이어야 한다. `user`는 닫은 뒤에도 늦은 말이 하나 올 수 있으므로, `tell`이 언제 어느 스레드에서 불려도 되는 것이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_door_open(
+    folder: *const c_char,
+    tell: DoocomTold,
+    user: *mut c_void,
+) -> *mut DoocomDoor {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let folder = unsafe { take(folder) };
+    let user = User(user);
+    guard(std::ptr::null_mut(), || {
+        let Ok(Some(folder)) = folder else {
+            return std::ptr::null_mut();
+        };
+        let door = Door::open(Path::new(&folder), move |knock| {
+            let user = &user;
+            if let Ok(own) = std::ffi::CString::new(json!(knock).to_string().replace('\0', "")) {
+                tell(own.as_ptr(), user.0);
+            }
+        });
+        door.map_or(std::ptr::null_mut(), |own| Box::into_raw(Box::new(DoocomDoor(own))))
+    })
+}
+
+/// 문을 닫는다. 기다리던 것들은 연결이 끊긴다.
+///
+/// # Safety
+/// `door`는 `doocom_door_open`이 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_door_free(door: *mut DoocomDoor) {
+    if !door.is_null() {
+        // SAFETY: `doocom_door_open`이 `Box::into_raw`로 내보낸 포인터다.
+        drop(unsafe { Box::from_raw(door) });
+    }
+}
+
+/// 열린 문서들의 JSON 배열로 답한다.
+///
+/// # Safety
+/// `documents`는 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_door_list(door: &DoocomDoor, id: u64, documents: *const c_char) {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let documents = unsafe { take(documents) };
+    guard((), || {
+        let own = documents.ok().flatten().and_then(|own| serde_json::from_str(own).ok());
+        door.0.list(id, &own.unwrap_or_else(|| json!([])));
+    });
+}
+
+/// 거절한다. `is_wrong`이면 부른 말이 틀린 것이고, 아니면 지금 할 수 없는 일이다.
+///
+/// # Safety
+/// `told`는 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_door_refuse(door: &DoocomDoor, id: u64, is_wrong: bool, told: *const c_char) {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let told = unsafe { take(told) };
+    guard((), || {
+        let why = if is_wrong { Refusal::Wrong } else { Refusal::Refused };
+        door.0.refuse(id, why, told.ok().flatten().unwrap_or_default());
+    });
+}
+
+/// 지금 문서를 암호를 풀어 내준다. `window`는 창마다 다른 말이고 `name`은 부른 쪽에 보일 이름이다. 읽어도 되는 문서에만 부른다.
+///
+/// # Safety
+/// `window`와 `name`은 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_door_give(
+    door: &DoocomDoor,
+    id: u64,
+    window: *const c_char,
+    name: *const c_char,
+    session: &DoocomSession,
+) {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let (window, name) = unsafe { (take(window), take(name)) };
+    guard((), || {
+        let (window, name) = (window.ok().flatten(), name.ok().flatten());
+        door.0.give(
+            id,
+            window.unwrap_or_default(),
+            name.unwrap_or_default(),
+            &session.session,
+        );
+    });
+}
+
+/// 부른 쪽이 보고 있던 문서에서 명령들을 해 본다. 되면 `put`이 온다. 안 되면 이 안에서 답한다.
+///
+/// # Safety
+/// `window`는 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_door_edit(door: &DoocomDoor, id: u64, window: *const c_char) {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let window = unsafe { take(window) };
+    guard((), || door.0.edit(id, window.ok().flatten().unwrap_or_default()));
+}
+
+/// 해 본 고침을 문서에 넣고 부른 쪽에 답한다. 거짓이면 지금은 넣을 수 없는 때이니 조금 뒤에 다시 부른다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_door_put(door: &DoocomDoor, id: u64, session: &mut DoocomSession) -> bool {
+    guard(true, || door.0.put(id, &mut session.session) == Put::Done)
 }

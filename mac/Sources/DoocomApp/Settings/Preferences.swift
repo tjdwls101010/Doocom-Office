@@ -30,6 +30,7 @@ final class Preferences {
         assistMode = store?.string(forKey: "assistMode").flatMap(Assistant.Mode.init) ?? .review
         (assistModels, assistEfforts, assistPrograms) = (store?.dictionary(forKey: "assistModels") as? [String: String] ?? [:], store?.dictionary(forKey: "assistEfforts") as? [String: String] ?? [:], store?.dictionary(forKey: "assistPrograms") as? [String: String] ?? [:])
         assistKeeps = flag("assistKeeps", true)
+        assistOpens = flag("assistOpens", false)
         assistKnown = store?.dictionary(forKey: "assistKnown") as? [String: [[String]]] ?? [:]
         let saved = store?.dictionary(forKey: "shortcuts") as? [String: [String]] ?? [:]
         shortcuts = Dictionary(uniqueKeysWithValues: saved.map { (CommandID($0), $1) })
@@ -102,6 +103,8 @@ final class Preferences {
 
     /// 지난 대화를 이 Mac에 남기는가. 암호 문서의 것은 켜 두어도 남기지 않는다.
     var assistKeeps: Bool { didSet { if assistKeeps != oldValue { save(["assistKeeps": assistKeeps]); tell(Self.changed) } } }
+    /// 터미널의 `doocom --open`이 열린 문서를 읽고 고치게 하는가. 켜기 전에는 문이 없다.
+    var assistOpens: Bool { didSet { if assistOpens != oldValue { save(["assistOpens": assistOpens]); tell(Self.changed) } } }
     /// AI마다 골라 쓸 수 있는 모델의 (이름표, 이름). AI가 알려 준 것이라 한 번 말을 걸어야 안다.
     var assistKnown: [String: [[String]]] { didSet { if assistKnown != oldValue { save(["assistKnown": assistKnown]); tell(Self.changed) } } }
 

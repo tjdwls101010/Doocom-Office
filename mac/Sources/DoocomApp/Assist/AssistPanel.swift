@@ -194,10 +194,10 @@ final class AssistPanel: Surface {
         let isEmpty = assistant.turns.isEmpty
         past.isHidden = !isBrowsing
         if isBrowsing { past.update(assistant.past) }
-        setupScroll.isHidden = isReady || !isEmpty || isBrowsing
+        setupScroll.isHidden = isReady || !isEmpty || isBrowsing || assistant.isTerminalAsking
         if !setupScroll.isHidden { setup.update(center.found, isLooking: center.isLooking) }
-        let isAsking = assistant.asking != nil && isReady && !isBrowsing
-        if isAsking, let agent = assistant.agent { lock.update(agent.kind) }
+        let isAsking = (assistant.asking != nil && isReady || assistant.isTerminalAsking) && !isBrowsing
+        if isAsking { lock.update(assistant.isTerminalAsking ? nil : assistant.agent?.kind) }
         let wasAsking = !lock.isHidden
         lock.isHidden = !isAsking
         start.isHidden = !isReady || !isEmpty || isAsking || isBrowsing
@@ -213,7 +213,8 @@ final class AssistPanel: Surface {
             dropSight: { [weak self] in self?.assistant.dropSight() }, seeDocument: { [weak self] in self?.assistant.seeDocument() }, detach: { [weak self] in self?.assistant.detach($0) }
         )
         FocusOrder.link(self)
-        if isAsking, !wasAsking { window?.makeFirstResponder(lock.first) }
+        // 터미널이 묻게 한 것이면 사람은 본문에서 글을 치고 있을 수 있다. 초점을 가져가지 않는다.
+        if isAsking, !wasAsking, !assistant.isTerminalAsking { window?.makeFirstResponder(lock.first) }
     }
 
     private func showIdeas() {
@@ -498,7 +499,7 @@ final class AssistPanel: Surface {
         window?.makeFirstResponder(isBrowsing ? past.first : composer.isHidden ? setup.first ?? more : composer.input)
     }
 
-    override func cancelOperation(_ sender: Any?) { if assistant.asking != nil { lock.onAnswer(false) } else if assistant.isWorking { assistant.stop() } else { onReturn() } }
+    override func cancelOperation(_ sender: Any?) { if assistant.asking != nil || assistant.isTerminalAsking { lock.onAnswer(false) } else if assistant.isWorking { assistant.stop() } else { onReturn() } }
 }
 
 /// 비어 있을 때의 할 일 하나

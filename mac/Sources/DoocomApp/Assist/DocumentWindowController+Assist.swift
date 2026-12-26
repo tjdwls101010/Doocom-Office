@@ -83,6 +83,15 @@ extension DocumentWindowController: AssistHost {
         workspace.assist?.open(first)
     }
 
+    /// 터미널의 프로그램이 암호 문서를 읽으려 한다. 판을 열어 묻되 초점은 그대로 둔다.
+    func askForTerminal() {
+        assistant?.askForTerminal()
+        guard !(options.assist && state.panels.assist) else { return }
+        change { ($0.assist, $0.favored) = (true, nil) }
+        assistant?.isShown = true
+        refreshNow()
+    }
+
     private func closeAssistant() {
         assistant?.isShown = false
         change { $0.assist = false }

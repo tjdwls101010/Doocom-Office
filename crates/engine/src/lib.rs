@@ -55,7 +55,7 @@ pub use errand::{Clash, Errand, ErrandError, Fitted, NotNow};
 #[cfg(target_os = "macos")]
 pub use export::{ExportError, Exported, Printed};
 pub use fields::{FieldEntry, FieldPart, FieldRef};
-pub use files::{FileFormat, OpenError};
+pub use files::{FileFormat, OpenError, revision};
 pub use formats::{CellFormats, Formats, ListFormat};
 pub use inspect::{
     MissingFont, Overflow, Part, Scope, StyleUse, SubstitutedFont, Summary, TextParagraph, TextPart, View,

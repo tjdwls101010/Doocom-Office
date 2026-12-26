@@ -106,6 +106,10 @@ final class Assistant {
     private(set) var asking: String?
     /// 보내도 된다고 하면 할 일
     private var allowedNext: (() -> Void)?
+    /// 터미널의 프로그램이 이 암호 문서를 읽으려 해서 묻는 중이다.
+    private(set) var isTerminalAsking = false
+    /// 암호 문서를 터미널에 열어도 된다고 이 창에서 답했다.
+    private(set) var isOpenToTerminal = false
 
     /// 화면을 다시 그릴 때다.
     var onChange: () -> Void = {}
@@ -218,12 +222,22 @@ final class Assistant {
     private func mayTell(_ agent: AssistAgent, sees: Bool) -> Bool { host?.isLocked != true || allowed.contains(agent.kind) || !sees && !hasTalk }
 
     private func hold(_ text: String, _ next: @escaping () -> Void) {
-        (asking, allowedNext) = (text, next)
+        (asking, allowedNext, isTerminalAsking) = (text, next, false)
+        tell()
+    }
+
+    func askForTerminal() {
+        guard asking == nil else { return }
+        isTerminalAsking = true
         tell()
     }
 
     /// 암호 문서의 물음에 답했다.
     func answerLock(_ isAllowed: Bool) {
+        if isTerminalAsking {
+            (isTerminalAsking, isOpenToTerminal) = (false, isAllowed)
+            return tell()
+        }
         guard asking != nil, let agent else { return }
         let next = allowedNext
         (asking, allowedNext) = (nil, nil)

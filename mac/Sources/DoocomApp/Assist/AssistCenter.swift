@@ -91,6 +91,17 @@ final class AssistCenter {
         return try AssistRoom(own, hear: hear)
     }
 
+    private var door: TerminalDoor?
+
+    /// 터미널에 여는 문을 설정에 맞춘다. 열지 못했으면 거짓이다.
+    @discardableResult
+    func fitDoor(_ isOn: Bool) -> Bool {
+        guard isOn != (door != nil) else { return true }
+        door?.close()
+        door = isOn ? try? TerminalDoor(folder: folder) : nil
+        return (door != nil) == isOn
+    }
+
     /// 두컴 AI를 껐다. 열려 있던 대화가 모두 닫히면 자리도 사라진다.
     func close() { (desk, found) = (nil, nil) }
 }

@@ -11,6 +11,7 @@ final class AssistPane: NSView {
     private lazy var toggle = CheckBox("두컴 AI 사용") { [weak self] in self?.turn($0) }
     private lazy var mode = ChoiceField("새로 연 문서의 모드", Assistant.Mode.allCases.filter { $0 != .auto }.map { .init($0.rawValue, "\($0.name): \($0.told)") }) { [weak self] in Assistant.Mode(rawValue: $0).map { self?.preferences.assistMode = $0 } }
     private lazy var keeps = CheckBox("지난 대화를 이 Mac에 보관") { [weak self] in self?.preferences.assistKeeps = $0 }
+    private lazy var opens = CheckBox("터미널에서 열린 문서 사용") { [weak self] in self?.preferences.assistOpens = $0 }
     private lazy var clear = PushButton("모두 지우기…") { [weak self] in self?.clearRecords() }
     private lazy var again = PushButton("다시 확인") { [weak self] in self?.look() }
     private let body = column([], spacing: Space.medium)
@@ -23,13 +24,14 @@ final class AssistPane: NSView {
             Label("AI", Typeface.strong), Label("이 Mac에 설치된 AI를 그대로 씁니다. 로그인도 그 AI의 것이고, 앱은 비밀번호나 로그인 정보를 읽지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true), rows, row([again, spacer()]),
             Label("모드", Typeface.strong), mode, Label("‘자동’은 창마다 그때그때 선택합니다.", Typeface.label, Palette.secondaryText),
             Label("지난 대화", Typeface.strong), row([keeps, spacer(), clear]), Label("다른 곳으로 보내지 않습니다. 암호가 걸린 문서의 대화는 남기지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true),
+            Label("터미널", Typeface.strong), opens, Label("터미널의 AI나 스크립트가 doocom 명령에 --open을 붙여 열린 문서를 읽고 고칩니다. 켜면 이 Mac의 다른 프로그램도 열린 문서를 읽고 고칠 수 있습니다. 고친 곳은 표시되고, 저장은 하지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true),
         ] as [NSView] {
             body.addArrangedSubview(own)
             if own is Label || own === rows || own === keeps.superview { own.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true }
         }
         let stack = column([toggle, intro, body], spacing: Space.medium)
         stack.setCustomSpacing(Space.huge, after: intro)
-        for own in [again.superview, body.arrangedSubviews.first { ($0 as? Label)?.stringValue.hasPrefix("‘자동’") == true }] { own.map { body.setCustomSpacing(Space.huge, after: $0) } }
+        for own in [again.superview, body.arrangedSubviews.first { ($0 as? Label)?.stringValue.hasPrefix("‘자동’") == true }, body.arrangedSubviews.first { ($0 as? Label)?.stringValue.hasPrefix("다른 곳으로") == true }] { own.map { body.setCustomSpacing(Space.huge, after: $0) } }
         // 셋의 줄과 설정이 창보다 길다. 창을 키우지 않고 굴린다.
         let (scroll, holder) = (NSScrollView(), Flipped())
         stack.pin(to: holder, insets: NSEdgeInsets(top: 0, left: 24, bottom: 20, right: 24))
@@ -67,6 +69,7 @@ final class AssistPane: NSView {
         mode.show(preferences.assistMode.rawValue)
         again.isEnabled = !center.isLooking
         keeps.show(preferences.assistKeeps)
+        opens.show(preferences.assistOpens)
         clear.isEnabled = !center.records.isEmpty
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (index, kind) in AssistCenter.order.enumerated() {

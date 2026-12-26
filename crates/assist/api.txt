@@ -1,14 +1,24 @@
 enum AttachError { Io, Large, Unknown, Document }
 enum Event { Models, Step, Message, Text, Finished, Fitted, Clashed, Stopped, Failed }
 enum Mode { Ask, Review, Auto }
+enum NoDoor { Closed, Lost }
 enum NotAsked { Busy, Place }
 enum NotTaken { Nothing, NotNow }
+enum Put { Done, Busy }
 enum Reason { Missing, SignedOut, Limit, Model, Lost, Outside, Silent, Broken }
+enum Refusal { Wrong, Refused, Failed }
 enum Sight { Nothing, Document, Chosen }
+enum Wants { List, Read, Edit, Put, Over }
 fn Attachment::is_picture
 fn Attachment::open
 fn Attachment::text
 fn Desk::open
+fn Door::edit
+fn Door::give
+fn Door::list
+fn Door::open
+fn Door::put
+fn Door::refuse
 fn Room::ask
 fn Room::close
 fn Room::fit
@@ -20,14 +30,23 @@ fn Room::recall
 fn Room::stop
 fn Room::take
 fn Setup::new
+fn Visitor::edit
+fn Visitor::find
+fn Visitor::list
+fn Visitor::read
 fn gate
 fn serve
 struct Ask { choice, mode, text, name, sight, visible, attachments }
 struct Attachment { name }
 struct Choice { kind, program, path, model, effort }
+struct Copy { name, bytes }
 struct Desk
+struct Door
+struct Knock { id, wants, name }
 struct Room
 struct Setup { folder, helper, silence, rest }
+struct Visitor
+type Refused
 use doocom_agents::Kind
 use doocom_agents::Status
 use doocom_agents::find

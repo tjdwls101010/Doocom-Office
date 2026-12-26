@@ -481,6 +481,7 @@ dependencies = [
 name = "doocom-cli"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "clap",
  "doocom-assist",
  "doocom-engine",

@@ -39,6 +39,16 @@ impl Failure {
         }
     }
 
+    /// 앱에 열린 문서에 지금은 할 수 없는 일
+    pub fn not_now(message: String) -> Self {
+        Failure {
+            kind: "refused",
+            code: 3,
+            message,
+            lost: vec![],
+        }
+    }
+
     pub fn open(file: &Path, error: &OpenError) -> Self {
         let hint = match error {
             OpenError::Encrypted => ". --password-env나 --password-file로 암호를 준다",
