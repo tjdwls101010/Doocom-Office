@@ -7,7 +7,8 @@ use std::fs;
 struct Claude {
     /// 도구가 알려 준 한도가 풀리는 때
     resets: Option<u64>,
-    asked: u32,
+    /// 이번 부탁을 멈추라고 했는가. 멈춘 것도 오류로 온다.
+    is_stopped: bool,
 }
 
 pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
@@ -39,6 +40,9 @@ pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
         "--no-session-persistence",
         "--allowedTools",
         "mcp__doocom",
+        // 허락을 물을 일이 생기면 기다리지 말고 거절한다.
+        "--permission-prompts",
+        "none",
     ];
     command.extend(fixed.map(Into::into));
     command.extend(["--mcp-config".into(), file.into_os_string()]);
@@ -56,11 +60,18 @@ pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
             .map(|(name, own)| (name.clone(), own.into()))
             .collect(),
     };
-    Ok((plan, Box::new(Claude { resets: None, asked: 0 })))
+    Ok((
+        plan,
+        Box::new(Claude {
+            resets: None,
+            is_stopped: false,
+        }),
+    ))
 }
 
 impl Talk for Claude {
     fn say(&mut self, text: &str, images: &[Image]) -> Vec<String> {
+        self.is_stopped = false;
         let images = images.iter().map(|own| {
             json!({ "type": "image", "source": { "type": "base64", "media_type": own.kind, "data": own.base64 } })
         });
@@ -68,10 +79,10 @@ impl Talk for Claude {
         vec![json!({ "type": "user", "message": { "role": "user", "content": content } }).to_string()]
     }
 
-    fn interrupt(&mut self) -> Vec<String> {
-        self.asked += 1;
-        let request = json!({ "type": "control_request", "request_id": format!("stop-{}", self.asked), "request": { "subtype": "interrupt" } });
-        vec![request.to_string()]
+    fn interrupt(&mut self) -> Vec<Reply> {
+        self.is_stopped = true;
+        let request = json!({ "type": "control_request", "request_id": "stop", "request": { "subtype": "interrupt" } });
+        vec![Reply::Send(request.to_string())]
     }
 
     fn read(&mut self, own: &Value) -> Vec<Reply> {
@@ -121,9 +132,8 @@ impl Talk for Claude {
             }
             "result" => {
                 let said = own["result"].as_str().unwrap_or("");
-                let stopped = own["subtype"] == "error_during_execution" && self.asked > 0;
+                let stopped = own["subtype"] == "error_during_execution" && self.is_stopped;
                 if own["is_error"] != true || stopped {
-                    self.asked = 0;
                     return tell(Event::Ended);
                 }
                 let errors = own["errors"].as_array().into_iter().flatten().filter_map(Value::as_str);
@@ -136,6 +146,12 @@ impl Talk for Claude {
                     other => other,
                 };
                 tell(Event::Failed(fault))
+            }
+            "control_request" => {
+                let refusal = json!({ "subtype": "error", "request_id": own["request_id"], "error": "not supported" });
+                vec![Reply::Send(
+                    json!({ "type": "control_response", "response": refusal }).to_string(),
+                )]
             }
             // 글은 조각으로 이미 왔고, 도구의 답은 우리가 준 것이다.
             "system" | "assistant" | "user" | "control_response" | "tool_progress" | "tool_use_summary" => vec![],

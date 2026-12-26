@@ -14,12 +14,12 @@ use std::{
 use tempfile::TempDir;
 
 /// 기록을 그대로 되풀이하는 가짜 도구. 우리가 보낼 차례에는 보낼 때까지 기다린다. 받은 것과 인자와 환경 변수를 옆에 적는다.
-const REPLAY: &str = r#"printf '%s\n' "$@" > "$HERE/args"; env > "$HERE/env"
+const REPLAY: &str = r#"echo $$ > "$HERE/own"; printf '%s\n' "$@" > "$HERE/args"; env > "$HERE/env"
 while IFS= read -r line <&3; do
   case "$line" in
     '> '*) IFS= read -r got || exit 0; printf '%s\n' "$got" >> "$HERE/sent" ;;
     '< '*) printf '%s\n' "${line#< }" ;;
-    '! '*) printf '%s\n' "${line#! }" >&2 ;;
+    '~ '*) sleep "${line#\~ }" ;;
   esac
 done 3< "$HERE/record"
 "#;
@@ -59,6 +59,15 @@ impl Stage {
         let (put, own) = channel();
         let agent = Agent::start(kind, &self.launch, move |event| _ = put.send(event)).unwrap();
         (agent, own)
+    }
+
+    /// 이 파일에 적힌 번호의 프로세스가 살아 있는가
+    fn lives(&self, name: &str) -> bool {
+        let own = Command::new("kill")
+            .args(["-0", self.read(name).trim()])
+            .output()
+            .unwrap();
+        own.status.success()
     }
 
     fn read(&self, name: &str) -> String {
@@ -202,18 +211,37 @@ fn 우리_도구만_남기고_띄운다() {
 
     let stage = Stage::replaying("");
     let (agent, _events) = stage.start(Kind::Antigravity);
-    let hooks = stage.read("home/gemini/config/hooks.json");
+    let own = files(&stage.launch.home)
+        .into_iter()
+        .find(|own| own.ends_with("config/hooks.json"))
+        .unwrap();
+    let hooks = fs::read_to_string(&own).unwrap();
     // 훅의 명령은 셸이 읽으므로 따옴표를 지킨다.
     assert!(
         hooks.contains(r#""matcher":"*""#) && hooks.contains(r"'/helper'\\''s' 'gate'"),
         "{hooks}"
     );
     wait(|| stage.read("args").contains("--sandbox\n--gemini-dir\n"));
-    // 도구가 남긴 대화는 끝나면 지운다.
-    let brain = stage.launch.home.join("gemini/antigravity-cli/brain");
-    fs::create_dir_all(&brain).unwrap();
+    // 도구가 남긴 대화는 끝나면 지운다. 늦게 끝난 앞의 것이 새로 띄운 것을 지우지 않는다.
+    let (next, _events) = stage.start(Kind::Antigravity);
+    let hooks = || {
+        files(&stage.launch.home)
+            .iter()
+            .filter(|own| own.ends_with("config/hooks.json"))
+            .count()
+    };
+    assert_eq!(hooks(), 2);
     drop(agent);
-    wait(|| !brain.exists());
+    wait(|| hooks() == 1);
+    drop(next);
+    wait(|| hooks() == 0);
+    // 막는 명령이 없으면 그 도구는 무엇이든 통과시킨다.
+    let mut stage = Stage::replaying("");
+    stage.launch.gate.clear();
+    assert!(matches!(
+        Agent::start(Kind::Antigravity, &stage.launch, |_| {}).err(),
+        Some(Fault::Broken(_))
+    ));
 }
 
 fn wait(mut done: impl FnMut() -> bool) {
@@ -246,6 +274,8 @@ fn 문서_밖의_도구가_보이면_끝낸다() {
         let (_agent, events) = stage.start(kind);
         let (_, end) = hear(&events, |_| {});
         assert!(matches!(end, Event::Failed(Fault::Outside(_))), "{line} {end:?}");
+        // 말만 하는 것이 아니라 곧바로 끝낸다. 놓기를 기다리지 않는다.
+        wait(|| !stage.lives("own"));
         // 끝낸 뒤에는 아무 말도 하지 않는다.
         assert!(events.recv_timeout(Duration::from_millis(200)).is_err());
     }
@@ -266,7 +296,7 @@ fn 막힌_도구와_모르는_말은_부탁을_끝내지_않는다() {
     let (_agent, events) = stage.start(Kind::Antigravity);
     assert_eq!(
         hear(&events, |_| {}),
-        ("<새로운 것>".into(), Event::Failed(Fault::Broken("끝\nnull".into())))
+        ("<새로운 것>".into(), Event::Failed(Fault::Broken("끝".into())))
     );
     let sent = stage.read("sent");
     assert!(
@@ -317,6 +347,29 @@ fn 실패의_까닭을_가린다() {
             "Lost",
         ),
         (Kind::Codex, turn(r#""modelNotFound""#), "Model"),
+        (
+            Kind::Codex,
+            turn(r#"{"responseStreamConnectionFailed":{"httpStatusCode":401}}"#),
+            "SignedOut",
+        ),
+        (
+            Kind::Codex,
+            turn(r#"{"httpConnectionFailed":{"httpStatusCode":429}}"#),
+            "Limit",
+        ),
+        (
+            Kind::Codex,
+            turn(r#"{"responseStreamDisconnected":{"httpStatusCode":null}}"#),
+            "Lost",
+        ),
+        // 번호와 낱말에 우연히 든 것
+        (
+            Kind::Claude,
+            result("API Error: 529 Overloaded (request_id req_011C401xy)"),
+            "Broken",
+        ),
+        (Kind::Claude, result("Connection timed out (pid 14012)"), "Lost"),
+        (Kind::Claude, result("design info unavailable"), "Broken"),
         // 남의 MCP의 로그인이 풀렸다는 말은 이 도구의 로그인이 아니다.
         (Kind::Claude, result("mcp server 'mail': unauthorized"), "Broken"),
     ];
@@ -345,6 +398,12 @@ fn 갑자기_끝나면_그_말을_전한다() {
         let (_agent, events) = stage.start(Kind::Claude);
         assert_eq!(hear(&events, |_| {}).1, Event::Failed(expected));
     }
+    // 도구가 띄운 것이 출력을 쥐고 있어도 끝난 것을 안다.
+    let stage = Stage::new("sleep 60 &\necho '무언가' >&2; exit 1");
+    let (_agent, events) = stage.start(Kind::Claude);
+    let start = Instant::now();
+    assert_eq!(hear(&events, |_| {}).1, Event::Failed(Fault::Lost("무언가".into())));
+    assert!(start.elapsed() < Duration::from_secs(5));
     let mut stage = Stage::new("");
     stage.launch.program = "/없는/도구".into();
     assert_eq!(
@@ -365,14 +424,104 @@ fn 놓으면_도구가_띄운_것까지_끝난다() {
     drop(agent);
     // 부른 스레드는 기다리지 않는다.
     assert!(start.elapsed() < Duration::from_millis(200));
-    let lives = |name: &str| {
-        let own = Command::new("kill")
-            .args(["-0", stage.read(name).trim()])
-            .output()
-            .unwrap();
-        own.status.success()
+    wait(|| !stage.lives("own") && !stage.lives("child"));
+
+    // 앱이 꺼질 때는 정리가 끝날 때까지 기다린다.
+    let stage = Stage::new(STUBBORN);
+    let (agent, _events) = stage.start(Kind::Codex);
+    wait(|| stage.read("own").ends_with('\n'));
+    agent.finish();
+    wait(|| !stage.lives("own"));
+}
+
+/// 입력을 읽지도 않고 끝내라는 말도 듣지 않는 도구
+const STUBBORN: &str = "trap '' TERM HUP\necho $$ > \"$HERE/own\"\nwhile true; do sleep 0.1; done";
+
+/// 도구가 입력을 읽지 않아 파이프가 차도 부른 스레드는 멈추지 않는다.
+#[test]
+fn 읽지_않는_도구에_긴_글을_보내도_멈추지_않는다() {
+    for kind in Kind::ALL {
+        let stage = Stage::new(STUBBORN);
+        let (agent, _events) = stage.start(kind);
+        wait(|| stage.read("own").ends_with('\n'));
+        let start = Instant::now();
+        agent.say(&"긴 글".repeat(200_000), &[]);
+        agent.interrupt();
+        drop(agent);
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+        wait(|| !stage.lives("own"));
+    }
+}
+
+/// 부탁마다 끝이 꼭 한 번 온다. 오지 않으면 부른 쪽이 끝없이 기다린다.
+#[test]
+fn 언제_멈추어도_끝이_한_번_온다() {
+    let ended = |events: &Receiver<Event>| {
+        let (_, end) = hear(events, |_| {});
+        (end, events.recv_timeout(Duration::from_millis(300)).is_err())
     };
-    wait(|| !lives("own") && !lives("child"));
+    // 대화가 열리기 전
+    for kind in [Kind::Codex, Kind::Antigravity] {
+        let stage = Stage::replaying("");
+        let (agent, events) = stage.start(kind);
+        agent.say("첫 부탁", &[]);
+        agent.interrupt();
+        assert_eq!(ended(&events), (Event::Ended, true), "{kind:?}");
+    }
+    // 버린 부탁과 함께 지시까지 잃지 않는다. `~`는 그만큼 쉰다.
+    let open = r#"> 
+~ 0.5
+< {"id":1,"result":{}}
+> 
+< {"id":2,"result":{"sessionId":"s"}}
+> 
+< {"id":4,"result":{"stopReason":"새로운 것"}}"#;
+    let stage = Stage::replaying(open);
+    let (agent, events) = stage.start(Kind::Antigravity);
+    agent.say("버릴 부탁", &[]);
+    agent.interrupt();
+    assert_eq!(events.recv_timeout(Duration::from_secs(5)), Ok(Event::Ended));
+    agent.say("둘째 부탁", &[]);
+    // 모르는 까닭으로 끝나도 끝은 온다.
+    let told = "<stopReason Some(\"새로운 것\")>".to_owned();
+    assert_eq!(hear(&events, |_| {}), (told, Event::Ended));
+    let sent = stage.read("sent");
+    assert!(
+        sent.contains("둘째 부탁") && sent.contains("지시") && !sent.contains("버릴 부탁"),
+        "{sent}"
+    );
+
+    // Codex가 부탁의 번호를 알려 주기 전. 알게 되면 그때 멈추라고 한다. 끝난 뒤에 온 멈춤의 오류는 부탁의 실패가 아니다.
+    let open = r#"> 
+< {"id":1,"result":{}}
+> 
+> 
+< {"id":2,"result":{"thread":{"id":"t"}}}
+> 
+> 
+< {"id":3,"error":{"message":"목록이 없다"}}
+~ 0.5
+< {"method":"turn/started","params":{"turn":{"id":"u"}}}
+> 
+< {"method":"turn/completed","params":{"turn":{"status":"interrupted"}}}
+< {"id":5,"error":{"message":"no active turn"}}"#;
+    let stage = Stage::replaying(open);
+    let (agent, events) = stage.start(Kind::Codex);
+    agent.say("부탁", &[]);
+    // 모델의 목록을 받지 못해도 준비는 됐다.
+    let ready = events.recv_timeout(Duration::from_secs(5));
+    let expected = Event::Ready {
+        model: None,
+        models: vec![],
+    };
+    assert_eq!(ready, Ok(expected));
+    agent.interrupt();
+    assert_eq!(ended(&events), (Event::Ended, true));
+    assert!(
+        stage.read("sent").contains("\"turnId\":\"u\""),
+        "{}",
+        stage.read("sent")
+    );
 }
 
 /// 다른 AI나 셸에서 물려받은 열쇠로 돌면 남의 계정으로 돈다.
@@ -442,6 +591,10 @@ fn 깔린_곳과_로그인을_찾는다() {
     assert_eq!(own(Kind::Claude, "echo 이상한 말"), Status::Unknown);
     assert_eq!(own(Kind::Codex, r#"[ "$*" = "login status" ]"#), Status::SignedIn(None));
     assert_eq!(own(Kind::Codex, "exit 1"), Status::SignedOut);
+    // 뒤에서 띄운 것이 출력을 쥐고 있어도 기다리지 않는다.
+    let start = Instant::now();
+    assert_eq!(own(Kind::Codex, "sleep 60 &"), Status::SignedIn(None));
+    assert!(start.elapsed() < Duration::from_secs(5));
     assert_eq!(
         own(Kind::Antigravity, r#"[ "$*" = "login --status" ]"#),
         Status::SignedIn(None)

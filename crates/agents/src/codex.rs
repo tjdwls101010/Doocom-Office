@@ -40,8 +40,12 @@ struct Codex {
     launch: Launch,
     thread: Option<String>,
     turn: Option<String>,
+    /// 답하는 중인 부탁을 보낸 물음의 번호
+    asked: Option<u64>,
+    /// 부탁의 번호를 알기 전에 멈추라는 말을 들었다.
+    is_stopped: bool,
     /// 대화가 열리기 전에 온 부탁
-    waiting: Vec<Value>,
+    waiting: Option<Value>,
     last: u64,
     model: Option<String>,
     /// 다 쓴 한도가 풀리는 때
@@ -66,7 +70,9 @@ pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
         launch: launch.clone(),
         thread: None,
         turn: None,
-        waiting: vec![],
+        asked: None,
+        is_stopped: false,
+        waiting: None,
         last: MODELS,
         model: None,
         resets: None,
@@ -114,11 +120,31 @@ impl Codex {
     fn turn(&mut self, input: &Value) -> Option<String> {
         let thread = self.thread.as_ref()?;
         self.last += 1;
+        (self.asked, self.is_stopped) = (Some(self.last), false);
         let mut params = json!({ "threadId": thread, "input": input });
         if let Some(own) = &self.launch.effort {
             params["effort"] = json!(own);
         }
         Some(ask(self.last, "turn/start", params))
+    }
+
+    /// 모델의 목록을 받지 못해도 말은 할 수 있다.
+    fn ready(&self, list: &Value) -> Event {
+        let models = list["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|own| own["hidden"] != true);
+        let models = models.filter_map(|own| {
+            Some((
+                own["model"].as_str()?.to_owned(),
+                own["displayName"].as_str()?.to_owned(),
+            ))
+        });
+        Event::Ready {
+            model: self.model.clone(),
+            models: models.collect(),
+        }
     }
 
     fn failed(&self, error: &Value) -> Event {
@@ -128,17 +154,40 @@ impl Codex {
         let said = said.collect::<Vec<_>>().join("\n");
         // 까닭을 이름으로 주는 것도 있고, `{"httpConnectionFailed":{…}}`처럼 묶음으로 주는 것도 있다.
         let info = &error["codexErrorInfo"];
-        let name = info.as_str().or_else(|| Some(&**info.as_object()?.keys().next()?));
+        let group = info.as_object().and_then(|own| own.iter().next());
+        let name = info.as_str().or(group.map(|(name, _)| &name[..]));
+        let status = group.and_then(|(_, own)| own["httpStatusCode"].as_u64());
         Event::Failed(match name.unwrap_or("") {
+            _ if status == Some(401) => Fault::SignedOut(said),
+            _ if status == Some(429) => Fault::Limit {
+                until: self.resets,
+                said,
+            },
             "unauthorized" => Fault::SignedOut(said),
             "modelNotFound" => Fault::Model(said),
             own if own.ends_with("LimitExceeded") || own == "sessionBudgetExceeded" => Fault::Limit {
                 until: self.resets,
                 said,
             },
-            own if own.contains("onnection") || own == "serverOverloaded" => Fault::Lost(said),
+            "httpConnectionFailed"
+            | "responseStreamConnectionFailed"
+            | "responseStreamDisconnected"
+            | "responseTooManyFailedAttempts"
+            | "serverOverloaded" => Fault::Lost(said),
             _ => faults::said(&said),
         })
+    }
+
+    fn stop(&mut self) -> Vec<Reply> {
+        let (Some(thread), Some(turn)) = (&self.thread, &self.turn) else {
+            return vec![];
+        };
+        self.last += 1;
+        vec![Reply::Send(ask(
+            self.last,
+            "turn/interrupt",
+            json!({ "threadId": thread, "turnId": turn }),
+        ))]
     }
 
     fn item(&self, own: &Value, is_done: bool) -> Vec<Reply> {
@@ -178,10 +227,14 @@ impl Codex {
             "item/completed" => self.item(&own["item"], true),
             "turn/started" => {
                 self.turn = own["turn"]["id"].as_str().map(str::to_owned);
-                vec![]
+                if std::mem::take(&mut self.is_stopped) {
+                    self.stop()
+                } else {
+                    vec![]
+                }
             }
             "turn/completed" => {
-                self.turn = None;
+                (self.turn, self.asked) = (None, None);
                 match own["turn"]["status"].as_str() {
                     Some("failed") => vec![Reply::Tell(self.failed(&own["turn"]["error"]))],
                     _ => tell(Event::Ended),
@@ -216,23 +269,18 @@ impl Talk for Codex {
         );
         let input = Value::from(input);
         if self.thread.is_none() {
-            self.waiting.push(input);
+            self.waiting = Some(input);
             return vec![];
         }
         self.turn(&input).into_iter().collect()
     }
 
-    fn interrupt(&mut self) -> Vec<String> {
-        self.waiting.clear();
-        let (Some(thread), Some(turn)) = (&self.thread, &self.turn) else {
-            return vec![];
-        };
-        self.last += 1;
-        vec![ask(
-            self.last,
-            "turn/interrupt",
-            json!({ "threadId": thread, "turnId": turn }),
-        )]
+    fn interrupt(&mut self) -> Vec<Reply> {
+        if self.waiting.take().is_some() {
+            return vec![Reply::Tell(Event::Ended)];
+        }
+        self.is_stopped = self.asked.is_some() && self.turn.is_none();
+        self.stop()
     }
 
     fn read(&mut self, own: &Value) -> Vec<Reply> {
@@ -257,11 +305,16 @@ impl Talk for Codex {
             return vec![Reply::Send(json!({ "id": id, "result": answer }).to_string())];
         }
         if let Some(error) = own.get("error") {
-            // 모델의 목록은 없어도 되고, 멈추라는 말은 이미 끝난 부탁에 닿기도 한다.
-            let is_vital = [Some(1), Some(START)].contains(&id.as_u64()) || self.turn.is_none();
-            return match is_vital && id.as_u64() != Some(MODELS) {
-                true => vec![Reply::Tell(self.failed(error))],
-                false => vec![],
+            let id = id.as_u64();
+            if id == Some(MODELS) {
+                return vec![Reply::Tell(self.ready(&Value::Null))];
+            }
+            // 멈추라는 말은 이미 끝난 부탁에 닿기도 한다. 그 오류는 부탁의 것이 아니다.
+            let is_vital = [Some(1), Some(START)].contains(&id) || id == self.asked;
+            return if is_vital {
+                vec![Reply::Tell(self.failed(error))]
+            } else {
+                vec![]
             };
         }
         let result = &own["result"];
@@ -288,27 +341,11 @@ impl Talk for Codex {
                 self.thread = result["thread"]["id"].as_str().map(str::to_owned);
                 self.model = result["model"].as_str().map(str::to_owned);
                 let mut out = vec![Reply::Send(ask(MODELS, "model/list", json!({})))];
-                let waiting = std::mem::take(&mut self.waiting);
-                out.extend(waiting.iter().filter_map(|own| self.turn(own)).map(Reply::Send));
+                let waiting = self.waiting.take();
+                out.extend(waiting.and_then(|own| self.turn(&own)).map(Reply::Send));
                 out
             }
-            Some(MODELS) => {
-                let models = result["data"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|own| own["hidden"] != true);
-                let models = models.filter_map(|own| {
-                    Some((
-                        own["model"].as_str()?.to_owned(),
-                        own["displayName"].as_str()?.to_owned(),
-                    ))
-                });
-                vec![Reply::Tell(Event::Ready {
-                    model: self.model.clone(),
-                    models: models.collect(),
-                })]
-            }
+            Some(MODELS) => vec![Reply::Tell(self.ready(result))],
             _ => vec![],
         }
     }

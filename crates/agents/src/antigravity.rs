@@ -4,16 +4,23 @@
 
 use crate::{Event, Fault, Image, Launch, Reply, SERVER, Talk, faults, process::Plan};
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs, path::Path};
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 const NEW_SESSION: u64 = 2;
 const SET_MODEL: u64 = 3;
 
 struct Antigravity {
     launch: Launch,
+    /// 이번에 띄운 것만 쓰는 설정 폴더. 끝나면 지운다. 같은 폴더를 이어 쓰면 늦게 끝난 앞의 것이 뒤의 것을 지운다.
+    home: PathBuf,
     session: Option<String>,
     /// 대화가 열리기 전에 온 부탁
-    waiting: Vec<Value>,
+    waiting: Option<Vec<Value>>,
     /// 마지막으로 보낸 물음의 번호
     last: u64,
     /// 답을 기다리는 부탁의 번호
@@ -28,22 +35,17 @@ struct Antigravity {
     calls: HashMap<String, bool>,
 }
 
-/// 도구가 우리 폴더에 남기는 대화들. 문서의 글이 들어 있다.
-const RECORDS: [&str; 8] = [
-    "brain",
-    "conversations",
-    "annotations",
-    "implicit",
-    "media_cas",
-    "conversation_summaries.db",
-    "conversation_summaries.db-shm",
-    "conversation_summaries.db-wal",
-];
+/// 띄울 때마다 다른 폴더를 만드는 수
+static NEXT: AtomicU32 = AtomicU32::new(0);
 
 pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
     let broken = |error: std::io::Error| Fault::Broken(error.to_string());
-    let home = launch.home.join("gemini");
-    forget(&home);
+    // 이 도구는 막는 명령이 비었거나 실패하면 통과시킨다.
+    if launch.gate.is_empty() {
+        return Err(Fault::Broken("도구를 막는 명령이 없다".into()));
+    }
+    let name = format!("gemini-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let home = launch.home.join(name);
     let (config, own) = (home.join("config"), home.join("antigravity-cli"));
     fs::create_dir_all(&config).map_err(broken)?;
     fs::create_dir_all(&own).map_err(broken)?;
@@ -68,7 +70,7 @@ pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
             "acp".into(),
             "--sandbox".into(),
             "--gemini-dir".into(),
-            home.into_os_string(),
+            home.clone().into_os_string(),
         ],
         environment: launch
             .environment
@@ -79,7 +81,8 @@ pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
     let talk = Antigravity {
         launch: launch.clone(),
         session: None,
-        waiting: vec![],
+        home,
+        waiting: None,
         last: SET_MODEL,
         prompt: None,
         preface: Some(launch.instructions.clone()),
@@ -90,21 +93,10 @@ pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
     Ok((plan, Box::new(talk)))
 }
 
-/// 앞의 대화가 남긴 것을 지운다.
-fn forget(home: &Path) {
-    for name in RECORDS {
-        let own = home.join("antigravity-cli").join(name);
-        let _ = if own.is_dir() {
-            fs::remove_dir_all(own)
-        } else {
-            fs::remove_file(own)
-        };
-    }
-}
-
 impl Drop for Antigravity {
     fn drop(&mut self) {
-        forget(&self.launch.home.join("gemini"));
+        // 나눈 말과 문서의 글이 들어 있다.
+        let _ = fs::remove_dir_all(&self.home);
     }
 }
 
@@ -117,8 +109,11 @@ fn is_ours(call: &Value) -> bool {
 }
 
 impl Antigravity {
-    fn prompt(&mut self, content: &Value) -> Option<String> {
+    fn prompt(&mut self, mut content: Vec<Value>) -> Option<String> {
         let session = self.session.as_ref()?;
+        if let Some(own) = self.preface.take() {
+            content.insert(0, json!({ "type": "text", "text": own + "\n\n---\n" }));
+        }
         self.last += 1;
         self.prompt = Some(self.last);
         Some(ask(
@@ -153,8 +148,8 @@ impl Antigravity {
             let set = json!({ "sessionId": session, "modelId": model });
             out.push(Reply::Send(ask(SET_MODEL, "session/set_model", set)));
         }
-        let waiting = std::mem::take(&mut self.waiting);
-        out.extend(waiting.iter().filter_map(|own| self.prompt(own)).map(Reply::Send));
+        let waiting = self.waiting.take();
+        out.extend(waiting.and_then(|own| self.prompt(own)).map(Reply::Send));
         out
     }
 
@@ -207,28 +202,27 @@ impl Talk for Antigravity {
     }
 
     fn say(&mut self, text: &str, images: &[Image]) -> Vec<String> {
-        let preface = self.preface.take().map(|own| own + "\n\n---\n\n").unwrap_or_default();
-        let mut content = vec![json!({ "type": "text", "text": preface + text })];
+        let mut content = vec![json!({ "type": "text", "text": text })];
         content.extend(
             images
                 .iter()
                 .map(|own| json!({ "type": "image", "mimeType": own.kind, "data": own.base64 })),
         );
-        let content = Value::from(content);
         if self.session.is_none() {
-            self.waiting.push(content);
+            self.waiting = Some(content);
             return vec![];
         }
-        self.prompt(&content).into_iter().collect()
+        self.prompt(content).into_iter().collect()
     }
 
-    fn interrupt(&mut self) -> Vec<String> {
-        self.waiting.clear();
-        let own = self
-            .session
-            .as_ref()
-            .map(|own| json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": own } }));
-        own.map(|own| own.to_string()).into_iter().collect()
+    fn interrupt(&mut self) -> Vec<Reply> {
+        if self.waiting.take().is_some() {
+            return vec![Reply::Tell(Event::Ended)];
+        }
+        let own = self.session.as_ref().filter(|_| self.prompt.is_some());
+        let own =
+            own.map(|own| json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": own } }));
+        own.map(|own| Reply::Send(own.to_string())).into_iter().collect()
     }
 
     fn read(&mut self, own: &Value) -> Vec<Reply> {
@@ -266,10 +260,12 @@ impl Talk for Antigravity {
             if id == SET_MODEL {
                 return vec![];
             }
-            let said = [&error["message"], &error["data"]]
+            let said = [&error["message"], &error["data"]];
+            let said = said.into_iter().filter(|own| !own.is_null());
+            let said: Vec<String> = said
                 .map(|own| own.as_str().map_or(own.to_string(), str::to_owned))
-                .join("\n");
-            return vec![Reply::Tell(Event::Failed(faults::said(&said)))];
+                .collect();
+            return vec![Reply::Tell(Event::Failed(faults::said(&said.join("\n"))))];
         }
         let result = &own["result"];
         match id {
@@ -295,11 +291,16 @@ impl Talk for Antigravity {
                 self.prompt = None;
                 (self.message, self.is_silent) = (None, true);
                 self.calls.clear();
-                vec![Reply::Tell(match result["stopReason"].as_str() {
-                    Some("end_turn" | "cancelled" | "max_tokens" | "max_turn_requests") => Event::Ended,
-                    Some("refusal") => Event::Failed(Fault::Broken("refusal".into())),
-                    other => Event::Unknown(format!("stopReason {other:?}")),
-                })]
+                match result["stopReason"].as_str() {
+                    Some("end_turn" | "cancelled" | "max_tokens" | "max_turn_requests") => {
+                        vec![Reply::Tell(Event::Ended)]
+                    }
+                    Some("refusal") => vec![Reply::Tell(Event::Failed(Fault::Broken("refusal".into())))],
+                    // 모르는 까닭이어도 답은 끝났다.
+                    other => [Event::Unknown(format!("stopReason {other:?}")), Event::Ended]
+                        .map(Reply::Tell)
+                        .into(),
+                }
             }
             _ => vec![],
         }
