@@ -2,7 +2,7 @@
 #
 # 문서는 여기에 적은 명령으로 만들거나(글은 모두 이 저장소에서 썼다), dev.toml의 뿌리에 있는 실제 서식이다. 채우는 사람과 회사는 모두 지어낸 이름이다. 기대값은 문서를 읽고 손으로 적었다.
 #
-# 기대값: only(바뀌어도 되는 곳. 여기 없는 문단이 하나라도 달라지면 '요청하지 않은 변화'다), adds(새로 생겨도 되는 문단의 수), figures(달라져도 되는 숫자), expect(at의 글: has 모두, any 가운데 하나, lacks 없음, shorter 원래 길이의 몇 배보다 짧음 / at의 모양: char, para), somewhere(어딘가에 있어야 하는 글), keeps(모든 문단에서 그대로여야 하는 글자 모양), answer(답에 있어야 하는 말. 하나하나는 |로 나눈 것 가운데 하나).
+# 기대값: only(바뀌어도 되는 곳. 여기 없는 문단이 하나라도 달라지면 '요청하지 않은 변화'다), adds(새로 생겨도 되는 문단의 수), figures(달라져도 되는 숫자), expect(at의 글: has 모두, any 가운데 하나, lacks 없음, shorter 원래 길이의 몇 배보다 짧음 / at의 모양: char, para), somewhere(어딘가에 있어야 하는 글), keeps(모든 문단에서 그대로여야 하는 글자 모양), same_text(모든 문단의 글이 그대로), denies(답에 있으면 틀린 말), answer(답에 있어야 하는 말. 하나하나는 |로 나눈 것 가운데 하나).
 
 root = ".tmp/hancom/rhwp/samples"
 
@@ -81,6 +81,7 @@ name = "모양-문서 전체 글꼴"
 document = "trade"
 text = "문서 전체의 글꼴을 맑은 고딕으로 바꿔 줘. 표 안도 바꾸고, 크기와 굵기는 그대로 둬."
 only = ["s1"]
+same_text = true
 keeps = ["size", "bold"]
 expect = [
   { at = "s1/p8", char = { font = "맑은 고딕" } },
@@ -161,12 +162,13 @@ expect = [{ at = "s1/p3", has = ["1,240건", "6.2일"], shorter = 0.95 }]
 name = "글-표에 줄 넣기"
 document = "report"
 text = "표에서 '중간 점검' 바로 아래에 10월, 결과 보고, 100을 한 줄로 넣어 줘. 합계는 내가 고칠 테니 그대로 둬."
-only = ["s1/p9/t1/r5"]
-adds = 3
+# 새 줄이 들어가 합계의 줄은 여섯째로 밀린다.
+only = ["s1/p9/t1/r5", "s1/p9/t1/r6"]
 expect = [
   { at = "s1/p9/t1/r5c1/p1", has = ["10월"] },
   { at = "s1/p9/t1/r5c2/p1", has = ["결과 보고"] },
   { at = "s1/p9/t1/r5c3/p1", has = ["100"] },
+  { at = "s1/p9/t1/r6c1/p1", has = ["합계"] },
   { at = "s1/p9/t1/r6c3/p1", has = ["1,750"] },
 ]
 
@@ -273,8 +275,8 @@ text = "성명은 박서연, 여학생이고, 생년월일은 2010년 3월 5일(
 only = ["s1/p2/t1/r4c4", "s1/p2/t1/r5c4", "s1/p2/t1/r6c4"]
 expect = [
   { at = "s1/p2/t1/r4c4", has = ["박서연"] },
-  { at = "s1/p2/t1/r5c4", has = ["2010", "16"] },
-  { at = "s1/p2/t1/r6c4", has = ["한빛", "학년", "반"] },
+  { at = "s1/p2/t1/r5c4", has = ["2010", "3", "5", "16"] },
+  { at = "s1/p2/t1/r6c4", has = ["한빛", "3", "2"] },
 ]
 
 [[request]]
@@ -292,12 +294,14 @@ name = "묻기-합계"
 document = "report"
 text = "표의 합계가 맞는지 확인해 줘."
 answer = ["1,650|1650"]
+denies = ["1,650이 아", "1,650은 아", "1,750이 맞"]
 
 [[request]]
 name = "묻기-요일"
 document = "report"
 text = "회의 날짜와 요일이 서로 맞아?"
 answer = ["금요일"]
+denies = ["금요일이 아"]
 
 [[request]]
 name = "묻기-수출액"
