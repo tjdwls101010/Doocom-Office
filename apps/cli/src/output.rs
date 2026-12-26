@@ -170,7 +170,8 @@ pub fn shorten(value: &mut Value, name: &str, most: usize) {
 fn known_as(name: &str) -> Option<&'static str> {
     Some(match name {
         "read" | "show" | "view" | "cat" | "text" | "info" | "open" | "search" | "list" => "inspect",
-        "write" | "edit" | "new" | "create" | "set" | "fill" | "update" | "replace" | "apply" => "run",
+        "write" | "edit" | "new" | "create" | "set" | "fill" | "update" | "replace" | "apply" | "template"
+        | "templates" => "run",
         "draw" | "image" | "png" | "screenshot" | "preview" => "render",
         "export" | "pdf" | "save" => "convert",
         "images" | "pictures" => "extract",
