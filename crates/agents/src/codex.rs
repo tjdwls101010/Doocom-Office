@@ -125,9 +125,8 @@ impl Codex {
         if let Some(own) = &self.launch.effort {
             params["effort"] = json!(own);
         }
-        if self.launch.thoughts {
-            params["summary"] = json!("detailed");
-        }
+        // 적지 않으면 Codex의 기본값이 요약을 달라고 하기도 한다.
+        params["summary"] = json!(if self.launch.thoughts { "detailed" } else { "none" });
         Some(ask(self.last, "turn/start", params))
     }
 

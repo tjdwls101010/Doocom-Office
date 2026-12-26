@@ -238,7 +238,7 @@ struct Turn {
     /// 고치는 도구를 부른 적이 있으면, 마지막으로 부른 때 `said`의 길이
     edited: Option<usize>,
     work: Arc<Mutex<Work>>,
-    /// 보낸 것. 도구가 우리가 준 옵션을 몰라 시작도 못 했으면 그대로 다시 보낸다.
+    /// 추론을 보이는 옵션을 주고 띄웠으면, 그때 보낸 것. 도구가 그 옵션을 몰라 시작도 못 했으면 옵션 없이 한 번 다시 보낸다. 옵션 없이 띄운 뒤의 같은 실패는 다시 보내도 풀리지 않는다.
     sent_as: Option<Arc<Prepared>>,
     /// 보낸 순간의 문서
     start: Document,
@@ -647,12 +647,13 @@ impl RoomInside {
         let launched = state.launched;
         // 옵션을 모르는 도구는 띄우자마자 끝난다. 그 말이 돌아오기 전에 적어 둔다.
         let own = Arc::new(own);
+        let thoughts = self.desk.shows_thoughts(&own.choice);
         if let Some(turn) = &mut state.turn {
-            turn.sent_as = Some(own.clone());
+            turn.sent_as = thoughts.then(|| own.clone());
         }
         drop(state);
         drop(old);
-        let (started, number) = (self.launch(&own.choice, launched), own.number);
+        let (started, number) = (self.launch(&own.choice, thoughts, launched), own.number);
         match started {
             Err(fault) => self.fail(number, fault),
             Ok(agent) => {
@@ -674,7 +675,7 @@ impl RoomInside {
         }
     }
 
-    fn launch(self: &Arc<Self>, choice: &Choice, launched: u64) -> Result<Agent, Fault> {
+    fn launch(self: &Arc<Self>, choice: &Choice, thoughts: bool, launched: u64) -> Result<Agent, Fault> {
         let helper = self.desk.setup.helper.to_string_lossy().into_owned();
         // Codex의 집은 남긴다. 로그인을 키체인에 둔 사람은 그 집에서 따로 로그인한다.
         let home = match choice.kind {
@@ -689,7 +690,7 @@ impl RoomInside {
             home,
             model: choice.model.clone(),
             effort: choice.effort.clone(),
-            thoughts: self.desk.shows_thoughts(choice),
+            thoughts,
             instructions: INSTRUCTIONS.to_owned(),
             server: vec![helper.clone(), "mcp".into()],
             environment: vec![
