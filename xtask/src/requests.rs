@@ -89,7 +89,9 @@ pub fn run(args: RequestsArgs) -> Result<()> {
     let (list, kept) = match (&args.regrade, args.random) {
         (Some(folder), _) => {
             let list = std::fs::read_to_string(folder.join("list.json")).context("전에 남긴 폴더가 아니다")?;
-            (serde_json::from_str(&list)?, folder.clone())
+            let list: List = serde_json::from_str(&list)?;
+            // 손으로 적은 묶음은 기대값을 고쳤을 수 있다. 무작위로 뽑은 것의 기대값은 뽑을 때 정해진다.
+            (if list.is_random { list } else { written()? }, folder.clone())
         }
         (_, Some(count)) => {
             let days = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() / 86_400;
@@ -100,12 +102,9 @@ pub fn run(args: RequestsArgs) -> Result<()> {
                 Path::new(KEPT).join(format!("random-{seed}")),
             )
         }
-        _ => {
-            let list = toml::from_str(&std::fs::read_to_string(LIST)?).context("요청 묶음의 꼴이 틀렸다")?;
-            (list, Path::new(KEPT).join("list"))
-        }
+        _ => (written()?, Path::new(KEPT).join("list")),
     };
-    let list: List = list;
+
     let chosen: Vec<&Request> = list
         .request
         .iter()
@@ -175,6 +174,11 @@ pub fn run(args: RequestsArgs) -> Result<()> {
         bail!("합격하지 못했다");
     }
     Ok(())
+}
+
+/// 손으로 적은 묶음
+fn written() -> Result<List> {
+    toml::from_str(&std::fs::read_to_string(LIST)?).context("요청 묶음의 꼴이 틀렸다")
 }
 
 /// 몇 개씩 나란히 하고, 끝나는 대로 보인다.

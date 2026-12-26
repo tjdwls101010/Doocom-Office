@@ -201,11 +201,11 @@ pub fn grade(own: &Request, given: Given, was: &mut Session, now: &mut Session) 
     })
 }
 
-/// "정리해 드리겠습니다"처럼 하는 중이라는 말로 끝나 버린 답인가. 사람은 아직 하는 중으로 읽는다.
+/// "정리해 드리겠습니다"처럼 하는 중이라는 말 한 문장이 전부인 답인가. "원하시면 맞춰 드리겠습니다"로 끝나는 온전한 답은 아니다. 사람은 아직 하는 중으로 읽는다.
 pub fn is_unfinished(answer: &str) -> bool {
     let last = answer.trim().trim_end_matches(['.', '…']);
     let endings = ["중입니다", "하고 있습니다", "겠습니다"];
-    last.lines().count() == 1 && endings.iter().any(|own| last.ends_with(own))
+    last.lines().count() == 1 && !last.contains(". ") && endings.iter().any(|own| last.ends_with(own))
 }
 
 /// 저장하고 다시 연 것이 지금 문서와 다른 곳
