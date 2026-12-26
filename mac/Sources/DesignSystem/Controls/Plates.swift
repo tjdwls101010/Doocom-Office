@@ -175,11 +175,11 @@ public final class Chip: NSView {
 
 /// 조각 끝의 작은 ×
 @MainActor
-private final class CloseMark: NSButton {
+public final class CloseMark: NSButton {
     private let act: @MainActor () -> Void
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
 
-    init(_ name: String, act: @escaping @MainActor () -> Void) {
+    public init(_ name: String, act: @escaping @MainActor () -> Void) {
         self.act = act
         super.init(frame: .zero)
         (isBordered, title, toolTip, focusRingType) = (false, "", name, .exterior)
@@ -192,12 +192,12 @@ private final class CloseMark: NSButton {
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
     @objc private func pressed() { act() }
-    override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { NSSize(width: 20, height: 20) }
-    override var acceptsFirstResponder: Bool { true }
-    override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor }
+    public override var isFlipped: Bool { true }
+    public override var intrinsicContentSize: NSSize { NSSize(width: 20, height: 20) }
+    public override var acceptsFirstResponder: Bool { true }
+    public override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor }
 
-    override func draw(_ dirtyRect: NSRect) {
+    public override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath()
         let (center, reach) = (CGPoint(x: bounds.midX, y: bounds.midY), CGFloat(2.8))
         path.move(to: CGPoint(x: center.x - reach, y: center.y - reach)); path.line(to: CGPoint(x: center.x + reach, y: center.y + reach))
@@ -207,15 +207,15 @@ private final class CloseMark: NSButton {
         path.stroke()
     }
 
-    override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2)).fill() }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func updateTrackingAreas() {
+    public override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2)).fill() }
+    public override var focusRingMaskBounds: NSRect { bounds }
+    public override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
     }
-    override func mouseEntered(with event: NSEvent) { isHovering = true }
-    override func mouseExited(with event: NSEvent) { isHovering = false }
+    public override func mouseEntered(with event: NSEvent) { isHovering = true }
+    public override func mouseExited(with event: NSEvent) { isHovering = false }
 }
 
 /// 일하는 동안 도는 구슬과, 지금 하는 일. 글 위로 빛이 천천히 지나간다. 움직임을 줄였거나 쓰지 않는 창에서는 멈춰 있다.

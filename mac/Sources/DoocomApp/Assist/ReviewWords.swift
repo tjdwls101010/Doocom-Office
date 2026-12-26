@@ -124,6 +124,8 @@ struct AssistTrouble: Equatable {
         case again, otherAgent, checkLogin(command: String), settings, goTo(String)
     }
 
+    static let stopped = AssistTrouble("여기서 멈췄습니다. 문서는 바뀌지 않았습니다.", .again)
+
     var told: String
     var remedy: Remedy?
     /// AI의 도구가 한 말 그대로. 펼쳐 볼 때만 보인다.

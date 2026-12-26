@@ -1,0 +1,102 @@
+import Foundation
+
+/// 보관해 둔 대화 하나. 문서의 곳을 가리키던 말은 그때의 쪽 번호로 굳어 있다.
+struct AssistRecord: Codable, Equatable, Identifiable {
+    struct Turn: Codable, Equatable {
+        var ask: String
+        var chips: [String] = []
+        var answer = ""
+        var facts: String?
+        var changed = 0
+        /// 끝까지 답하지 못했으면 그때 보인 말
+        var trouble: String?
+    }
+
+    var id = UUID()
+    /// 이야기한 문서의 경로
+    var file: String
+    var changed: Date
+    var turns: [Turn]
+
+    var title: String { turns.first?.ask.split(whereSeparator: \.isNewline).first.map(String.init) ?? "대화" }
+}
+
+/// 이 Mac에만 두는 지난 대화. 대화마다 파일 하나고, 폴더는 이 사용자만 읽는다. 문서의 글이 들어 있으므로 암호 문서의 것은 남기지 않는다.
+@MainActor
+final class AssistRecords {
+    /// 보관하는 것이 달라졌다.
+    static let changed = Notification.Name("AssistRecordsChanged")
+    static let most = 200
+
+    private let folder: URL
+    private var known: [UUID: AssistRecord]?
+
+    init(folder: URL) { self.folder = folder }
+
+    /// 처음 물을 때만 폴더를 읽는다. 두컴 AI를 쓴 적이 없으면 폴더도 없다.
+    private var all: [UUID: AssistRecord] {
+        if let known { return known }
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        // 읽을 수 없는 것은 없는 것으로 친다.
+        let own = files.filter { $0.pathExtension == "json" }.compactMap { try? JSONDecoder().decode(AssistRecord.self, from: Data(contentsOf: $0)) }
+        let read = Dictionary(own.map { ($0.id, $0) }) { a, _ in a }
+        known = read
+        return read
+    }
+
+    var isEmpty: Bool { all.isEmpty }
+
+    /// 이 문서의 대화들. 새것부터다.
+    func of(_ file: URL) -> [AssistRecord] { all.values.filter { $0.file == Self.path(file) }.sorted { $0.changed > $1.changed } }
+
+    static func path(_ file: URL) -> String { file.standardizedFileURL.path }
+
+    func put(_ own: AssistRecord) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try write(own)
+        let old = all.values.sorted { $0.changed > $1.changed }.dropFirst(Self.most)
+        remove(old.map(\.id))
+        tell()
+    }
+
+    private func write(_ own: AssistRecord) throws {
+        let place = self.place(own.id)
+        try JSONEncoder().encode(own).write(to: place, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: place.path)
+        _ = all
+        known?[own.id] = own
+    }
+
+    private func place(_ id: UUID) -> URL { folder.appending(path: "\(id.uuidString).json") }
+
+    func remove(_ ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        _ = all
+        for id in ids {
+            try? FileManager.default.removeItem(at: place(id))
+            known?[id] = nil
+        }
+        tell()
+    }
+
+    /// 이 문서의 것을 모두 지운다. 암호를 건 문서의 글이 남지 않게 한다.
+    func forget(_ file: URL) { remove(of(file).map(\.id)) }
+
+    /// 앱 안에서 문서의 이름이나 자리를 바꿨다.
+    func move(from old: URL, to new: URL) {
+        let own = of(old)
+        for var one in own {
+            one.file = Self.path(new)
+            try? write(one)
+        }
+        if !own.isEmpty { tell() }
+    }
+
+    func removeAll() {
+        try? FileManager.default.removeItem(at: folder)
+        known = [:]
+        tell()
+    }
+
+    private func tell() { NotificationCenter.default.post(name: Self.changed, object: self) }
+}

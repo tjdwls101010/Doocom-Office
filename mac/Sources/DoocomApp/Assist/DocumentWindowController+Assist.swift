@@ -10,6 +10,7 @@ extension DocumentWindowController: AssistHost {
     var documentName: String { (document as? NSDocument)?.fileURL?.lastPathComponent ?? (document as? NSDocument)?.displayName ?? "새 문서" }
     var visiblePages: [Int] { options.allPages ? [workspace.grid.selected + 1] : pageView.visiblePages.map { $0 + 1 } }
 
+    var documentFile: URL? { (document as? NSDocument)?.fileURL }
     var isLocked: Bool { session.summary?.protection == "password" }
 
     var isResting: Bool {
