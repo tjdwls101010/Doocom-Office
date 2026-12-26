@@ -177,7 +177,7 @@ pub struct Copied {
 }
 
 /// 물음의 이름들
-const QUERIES: [&str; 25] = [
+const QUERIES: [&str; 26] = [
     "summary",
     "text",
     "fields",
@@ -203,6 +203,7 @@ const QUERIES: [&str; 25] = [
     "review",
     "chosen",
     "blanks",
+    "unfilled",
 ];
 
 #[derive(Deserialize)]
@@ -275,6 +276,7 @@ impl Session {
     /// - `review`: 아직 확인하지 않은 AI의 고침들. 없으면 `null`이다
     /// - `chosen`: 고른 것이 걸친 문단들의 주소
     /// - `blanks`: 채우라고 비워 둔 곳이 많은 문서인가
+    /// - `unfilled`: 템플릿에서 온 문서면 아직 채우지 않은 곳들(`Unfilled`). 아니면 `null`이다
     /// - `export` `{"markdown": true}`
     pub fn query(&mut self, name: &str, params: Value) -> Result<Value, CommandError> {
         fn read<T: DeserializeOwned>(params: Value) -> Result<T, CommandError> {
@@ -318,6 +320,7 @@ impl Session {
             "review" => json!(self.review()),
             "chosen" => json!(self.chosen_paragraphs()),
             "blanks" => json!(self.has_blanks()),
+            "unfilled" => json!(self.unfilled()),
             "marks" => json!(self.marks(read::<AskPage>(params)?.page)),
             "running" => {
                 let own: AskRunning = read(params)?;
