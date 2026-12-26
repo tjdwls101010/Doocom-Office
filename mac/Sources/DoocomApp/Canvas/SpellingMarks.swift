@@ -23,6 +23,8 @@ struct SystemSpellChecker: SpellChecking {
         return found.map(\.range).filter { range in
             // 한국어로 본 글에서는 영어 낱말이 모두 틀린 것으로 나온다. 한글이 없는 낱말은 영어로 다시 본다.
             let word = (text as NSString).substring(with: range)
+            // 공문서의 글머리로 쓴 'ㅇ'이다.
+            if word == "ㅇ", (text as NSString).substring(to: range.location).allSatisfy(\.isWhitespace), (text as NSString).substring(from: NSMaxRange(range)).first?.isWhitespace == true { return false }
             if word.unicodeScalars.contains(where: { ("가"..."힣").contains($0) || ("ㄱ"..."ㆎ").contains($0) }) { return !isSoundTail(word) }
             return checksWrong(word, "en")
         }
