@@ -95,7 +95,7 @@ public enum Contrast {
     }
 
     /// 모든 바탕에서 대비가 `least` 이상이 될 때까지 `toward`(검정이나 흰색) 쪽으로 옮긴다. 색상은 남는다.
-    static func legible(_ color: NSColor, on backs: [NSColor], toward end: NSColor, least: CGFloat = 4.5) -> NSColor {
+    public static func legible(_ color: NSColor, on backs: [NSColor], toward end: NSColor, least: CGFloat = 4.5) -> NSColor {
         for step in 0...20 {
             guard let own = color.usingColorSpace(.sRGB)?.blended(withFraction: CGFloat(step) / 20, of: end) else { break }
             if backs.allSatisfy({ ratio(own, $0) >= least }) { return own }

@@ -65,8 +65,8 @@ final class StyleGallery: NSView, ShowsAccent {
     private func draw(_ info: StyleInfo, in rect: CGRect) {
         // 큰 제목 스타일도 칸 안에 들어가되, 서로의 크기 차이는 보이게 한다.
         let size = min(max(info.points * 1.05, 10), 17)
-        // 검은 글씨는 어두운 화면에서 보이지 않으므로 화면의 글자색을 따른다.
-        let color = info.color == "#000000" ? Palette.text : NSColor(hex: info.color) ?? Palette.text
+        // 검은 글씨는 어두운 화면에서 보이지 않으므로 화면의 글자색을 따른다. 템플릿의 제목처럼 짙은 남색이나, 밝은 화면의 흰 글씨도 읽힐 만큼 글자색 쪽으로 옮긴다.
+        let color = info.color == "#000000" ? Palette.text : NSColor(hex: info.color).map { Contrast.legible($0, on: [Contrast.over(Palette.field, Palette.panel)], toward: Palette.text) } ?? Palette.text
         let sample = NSAttributedString(string: "가나다", attributes: host.fonts.look(info.font ?? "", for: "가", bold: info.bold, size: size).merging([.foregroundColor: color]) { $1 })
         let box = sample.size()
         sample.draw(at: NSPoint(x: rect.midX - box.width / 2, y: rect.minY + 18 - box.height / 2))

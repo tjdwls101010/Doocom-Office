@@ -93,6 +93,15 @@ struct LookMatchTests {
         #expect(match.marked.isEmpty)
     }
 
+    @Test("기호 없는 글만 갈렸으면 고를 묶음을 정해 두지 않는다")
+    func unmarked() throws {
+        let session = try EngineSession(newDocument: "hwpx")
+        try session.run([EngineOperation("text.insert", ["at": "s1/p1", "text": "제목\n본문이다\nㅇ 하나\nㅇ 둘"])])
+        try session.run([EngineOperation("char.format", ["from": "s1/p1", "to": "s1/p1", "set": ["size": "20pt"]])])
+        let match = LookMatch(session.alike(gaps: false))
+        #expect(match.splits == 1 && match.chosen == nil && match.summary == "같은 기호로 시작하는 글은 모양이 모두 같습니다")
+    }
+
     @Test("간격까지 견주면 모양이 더 갈리고, 그 차이를 말한다")
     func gaps() throws {
         let session = try uneven()
