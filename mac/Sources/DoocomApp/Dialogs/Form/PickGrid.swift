@@ -21,7 +21,7 @@ final class PickGrid: NSView, ShowsAccent {
     /// 두 번 누르거나 Return을 눌렀을 때
     var onOpen: (@MainActor () -> Void)?
     private(set) var value: String?
-    /// 있으면 화살표로 지나가는 것은 미리 보기이고, 누르거나 Return으로 정한다. 정하지 않고 떠나면 `nil`을 준다.
+    /// 있으면 화살표로 지나가는 것은 미리 보기이고, 누르거나 Return으로 정한다. 정하거나 정하지 않고 떠나면 `nil`을 준다.
     var onPreview: (@MainActor (String?) -> Void)?
     /// 화살표가 지나가고 있는 것. 아직 정하지 않았다.
     private var passing: String?
@@ -126,11 +126,14 @@ final class PickGrid: NSView, ShowsAccent {
 
     private func choose(_ index: Int) {
         guard options.indices.contains(index), options[index].isEnabled else { return }
+        let wasPassing = passing != nil
         passing = nil
         show(options[index].value)
         noteFocusRingMaskChanged()
         scrollToVisible(frame(index))
         change(options[index].value)
+        // 전에 정한 것을 다시 고르면 바뀐 것이 없어 아무도 알리지 않는다. 미리 보던 것은 여기서 거둔다.
+        if wasPassing { onPreview?(nil) }
     }
 
     override func mouseDown(with event: NSEvent) {

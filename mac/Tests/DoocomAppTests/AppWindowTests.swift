@@ -92,7 +92,7 @@ struct AppWindowTests {
         }
     }
 
-    @Test("설정에서 고른 모습은 남고, 비침은 리퀴드일 때만 움직이며, 시스템이 막으면 까닭을 말하고 고른 것은 지우지 않는다")
+    @Test("고른 적이 없으면 설정은 리퀴드를 보이고, 고른 모습은 남고, 비침은 리퀴드일 때만 움직이며, 시스템이 막으면 까닭을 말하고 고른 것은 지우지 않는다")
     func choosingTheLook() throws {
         let obstacle = Look.obstacle
         defer { Look.obstacle = obstacle }
@@ -105,7 +105,10 @@ struct AppWindowTests {
         let slider = try #require(settings.descendant(NSSlider.self))
         let cards = { (grid.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement } }
         func says(_ text: String) -> Bool { settings.descendants(NSTextField.self).contains { $0.stringValue.contains(text) } }
-        #expect(cards().map { $0.accessibilityLabel() } == ["솔리드, 창틀이 한 가지 색", "리퀴드, 바탕화면이 비침"] && !slider.isEnabled && preferences.look == nil)
+        #expect(cards().map { $0.accessibilityLabel() } == ["솔리드, 창틀이 한 가지 색", "리퀴드, 바탕화면이 비침"] && preferences.look == nil)
+        #expect(grid.value == "liquid" && slider.isEnabled)
+        _ = cards()[0].accessibilityPerformPress()
+        #expect(preferences.look == .init(.solid) && !slider.isEnabled && says("한 가지 색"))
         _ = cards()[1].accessibilityPerformPress()
         #expect(preferences.look == .init(.liquid) && slider.isEnabled && abs(slider.doubleValue - (1 - 0.30 / 0.85)) < 0.001)
         slider.doubleValue = 1
@@ -124,48 +127,61 @@ struct AppWindowTests {
         #expect(off.isAccessibilityEnabled() == false && off.accessibilityHelp()?.contains("macOS 26") == true)
         _ = off.accessibilityPerformPress()
         #expect(old.look == nil && pane.descendants(NSTextField.self).contains { $0.stringValue.contains("macOS 26") })
+        #expect(two.value == "solid", "쓸 수 없는 카드가 골라져 보이지 않는다")
     }
 
-    @Test("모습을 고른 적이 없으면 첫 화면이 묻는다. 화살표는 미리 보기이고 누르거나 Return으로 정하며, 정하지 않고 떠나면 솔리드로 돌아온다")
+    @Test("모습을 고른 적이 없으면 리퀴드로 시작하고 첫 화면이 묻는다. 화살표는 미리 보기이고 누르거나 Return으로 정하며, 정하지 않고 떠나면 리퀴드로 돌아온다")
     func firstLook() throws {
         let obstacle = Look.obstacle
         defer { Look.obstacle = obstacle; Look.wear(.init(.solid)) }
         Look.obstacle = { nil }
         let preferences = Preferences(store: nil)
         let app = AppDelegate(preferences: preferences)
+        Look.wear(preferences.shownLook)
         app.act(.start)
         let window = try #require(app.panel(Brand.current.name))
         defer { window.close() }
+        func says(_ text: String) -> Bool { window.contentView?.descendant(LookCards.self)?.descendants(NSTextField.self).contains { $0.stringValue.contains(text) } ?? false }
         let start = try #require(window.contentView as? StartView)
         #expect(window.firstResponder === start.start && start.start != nil, "첫 초점은 하려던 일에 둔다")
         let grid = try #require(start.descendant(PickGrid.self))
         func key(_ code: UInt16) throws { grid.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))) }
-        #expect(grid.value == nil && Look.now.cover == nil)
+        #expect(grid.value == "liquid" && Look.now.cover == Look.usualCover && !window.isOpaque && says("지금은 리퀴드입니다"))
         window.makeFirstResponder(grid)
-        try key(0x7C)
-        #expect(Look.now.cover == Look.usualCover && !window.isOpaque && preferences.look == nil, "보기만 했다")
+        try key(0x7B)
+        #expect(Look.now.cover == nil && window.isOpaque && preferences.look == nil && says("솔리드를 미리 보고"), "보기만 했다")
         window.makeFirstResponder(start.start)
-        #expect(Look.now.cover == nil && window.isOpaque && preferences.look == nil)
+        #expect(Look.now.cover == Look.usualCover && !window.isOpaque && preferences.look == nil && says("지금은 리퀴드입니다"))
         // 창을 닫거나 첫 화면을 다시 불러도 그렇다. 그때는 초점을 잃었다는 말이 오지 않는다.
         for leaving in [{ window.close() }, { app.act(.start) }, { NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window) }] {
             app.act(.start)
             let own = try #require(window.contentView?.descendant(PickGrid.self))
             window.makeFirstResponder(own)
-            do { own.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 0x7C))) }
-            #expect(Look.now.cover != nil)
+            do { own.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 0x7B))) }
+            #expect(Look.now.cover == nil)
             leaving()
-            #expect(Look.now.cover == nil && preferences.look == nil)
+            #expect(Look.now.cover == Look.usualCover && preferences.look == nil)
         }
         app.act(.start)
         let fresh = try #require(window.contentView as? StartView)
         let again = try #require(fresh.descendant(PickGrid.self))
         func key2(_ code: UInt16) throws { again.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))) }
         window.makeFirstResponder(again)
-        try key2(0x7C)
+        try key2(0x7B)
         try key2(0x4C)
-        #expect(preferences.look == .init(.liquid) && again.value == "liquid" && Look.now.cover == Look.usualCover)
+        #expect(preferences.look == .init(.solid) && again.value == "solid" && Look.now.cover == nil && says("솔리드로 정했습니다"))
         window.makeFirstResponder(fresh.start)
+        #expect(Look.now.cover == nil)
+        // 미리 보다가 전에 정한 것으로 돌아와 다시 정해도, 보이는 것과 말이 정한 것과 같다.
+        window.makeFirstResponder(again)
+        try key2(0x7C)
         #expect(Look.now.cover == Look.usualCover)
+        _ = (again.accessibilityChildren()?[0] as? NSAccessibilityElement)?.accessibilityPerformPress()
+        #expect(Look.now.cover == nil && says("솔리드로 정했습니다"))
+        Look.obstacle = { .increasedContrast }
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        #expect(says("대비 증가"))
+        Look.obstacle = { nil }
         // 설정에서 비침을 바꾼 뒤에 첫 화면의 카드를 눌러도 그 비침이 남는다. 카드는 설정에서 고른 것을 따라 보인다.
         preferences.look = .init(.solid, cover: 0.1)
         #expect(again.value == "solid")
@@ -182,6 +198,16 @@ struct AppWindowTests {
         #expect(!LookCards.needed(Preferences(store: nil)))
         Look.obstacle = { nil }
         Look.wear(.init(.solid))
+        // 처음부터 골라져 보이는 카드를 눌러도 고른 것이 되고, 화면이 그대로라 말로 알린다.
+        let (listening, post) = (Announcer.isListening, Announcer.post)
+        defer { (Announcer.isListening, Announcer.post) = (listening, post) }
+        var said: [String] = []
+        (Announcer.isListening, Announcer.post) = ({ true }, { text, _ in said.append(text) })
+        let new = Preferences(store: nil)
+        let cards = LookCards(new)
+        let grid3 = try #require(cards.descendant(PickGrid.self))
+        _ = (grid3.accessibilityChildren()?[1] as? NSAccessibilityElement)?.accessibilityPerformPress()
+        #expect(new.look == .init(.liquid) && !LookCards.needed(new) && said.last?.contains("리퀴드로 정했습니다") == true)
         try check(StartView(recents: [], looks: LookCards(Preferences(store: nil))), "첫 화면-모습 고르기")
     }
 
@@ -203,7 +229,7 @@ struct AppWindowTests {
     @Test("앱 아이콘은 설정에서 고르고, 남고, 켤 때마다 다시 입는다. 정사각형을 시스템에 맞추면 앱 묶음의 아이콘이다")
     func choosingTheIcon() throws {
         let set = AppDelegate.setIcon
-        defer { AppDelegate.setIcon = set }
+        defer { AppDelegate.setIcon = set; Look.wear(.init(.solid)) }
         var shown: [Bool] = []
         AppDelegate.setIcon = { shown.append($0 != nil) }
         let store = try #require(UserDefaults(suiteName: "icon-\(UUID().uuidString)"))

@@ -53,7 +53,7 @@ final class Preferences {
         }
     }
 
-    /// 창틀의 모습. 아직 고른 적이 없으면 비어 있고 솔리드로 보인다.
+    /// 창틀의 모습. 아직 고른 적이 없으면 비어 있다.
     var look: Look.Choice? {
         didSet {
             guard let look, look != oldValue else { return }
@@ -61,6 +61,9 @@ final class Preferences {
             tell(Self.changed)
         }
     }
+
+    /// 고른 것, 없으면 처음 모습
+    var shownLook: Look.Choice { look ?? Look.usual }
 
     /// 켜져 있는 동안 Dock에 보일 아이콘
     var icon: Logo {

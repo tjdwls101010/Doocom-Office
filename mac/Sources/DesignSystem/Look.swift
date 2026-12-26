@@ -9,7 +9,7 @@ public struct Look: Equatable, Sendable {
         public var style: Style
         /// 유리 위에 덮는 창틀 색의 진하기. 0이면 바탕화면이 가장 잘 비친다.
         public var cover: CGFloat
-        public init(_ style: Style = .solid, cover: CGFloat = Look.usualCover) { (self.style, self.cover) = (style, min(max(cover, 0), Look.mostCover)) }
+        public init(_ style: Style, cover: CGFloat = Look.usualCover) { (self.style, self.cover) = (style, min(max(cover, 0), Look.mostCover)) }
     }
 
     public static let usualCover: CGFloat = 0.30
@@ -38,7 +38,10 @@ public struct Look: Equatable, Sendable {
     /// 색을 풀 때마다 읽는다. 주 스레드에서만 바꾼다.
     nonisolated(unsafe) public private(set) static var now = Look(cover: nil)
 
-    @MainActor private static var choice = Choice()
+    /// 아직 고르지 않은 사람이 보는 것. 리퀴드를 쓸 수 없는 macOS에서는 고를 수도 없으므로 솔리드다.
+    @MainActor public static var usual: Choice { Choice(obstacle() == .oldSystem ? .solid : .liquid) }
+
+    @MainActor private static var choice = usual
 
     /// 시험은 이 Mac의 설정 대신 이것을 바꾼다.
     @MainActor public static var obstacle: () -> Obstacle? = {

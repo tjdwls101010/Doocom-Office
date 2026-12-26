@@ -14,7 +14,7 @@ public func runDoocom() {
     delegate.installMenu()
     FindPane.shared = NSPasteboard(name: .find)
     Activity.watch()
-    Look.wear(DocumentController.preferences.look)
+    Look.wear(DocumentController.preferences.shownLook)
     withExtendedLifetime(delegate) { app.run() }
 }
 
@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 
     /// 고른 모습을 열린 창 모두에 입힌다.
     @objc private func wearLook() {
-        Look.wear(preferences.look)
+        Look.wear(preferences.shownLook)
         showIcon()
         AssistCenter.shared.fitDoor(preferences.assistIsOn && preferences.assistOpens)
     }

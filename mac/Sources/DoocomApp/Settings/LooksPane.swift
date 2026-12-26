@@ -52,7 +52,7 @@ final class LooksPane: NSView {
 
     /// 고른 것과, 그대로 보이지 않으면 그 까닭
     @objc private func follow() {
-        let (choice, obstacle) = (preferences.look ?? Look.Choice(), Look.obstacle())
+        let (choice, obstacle) = (preferences.shownLook, Look.obstacle())
         grid.show(choice.style.rawValue)
         slider.isEnabled = choice.style == .liquid && obstacle == nil
         ends.forEach { $0.textColor = slider.isEnabled ? Palette.secondaryText : Palette.disabledText }
@@ -62,29 +62,50 @@ final class LooksPane: NSView {
     }
 }
 
-/// 처음 켠 사람이 모습을 고르는 카드. 고를 때까지 첫 화면에 남고, 정하기 전에는 솔리드다.
+/// 처음 켠 사람이 모습을 고르는 카드. 리퀴드로 시작하고, 그대로 쓰는 것까지 한 번 고를 때까지 첫 화면에 남는다.
 @MainActor
 final class LookCards: NSView {
     static func needed(_ preferences: Preferences) -> Bool { preferences.look == nil && Look.obstacle() == nil }
 
     private let preferences: Preferences
     private let grid: PickGrid
+    private let note = Label("", Typeface.label, Palette.secondaryText)
 
     init(_ preferences: Preferences) {
         self.preferences = preferences
-        // 설정에서 이미 고른 비침이 있으면 그대로 둔다.
-        // 첫 화면의 오른쪽 폭(495)에 두 장이 들어간다.
+        // 첫 화면의 오른쪽 폭(495)에 두 장이 들어간다. 설정에서 이미 고른 비침이 있으면 그대로 둔다.
         grid = LooksPane.cards(width: 239) { preferences.look = Look.Choice($0, cover: preferences.look?.cover ?? Look.usualCover) }
         super.init(frame: .zero)
         NotificationCenter.default.addObserver(self, selector: #selector(follow), name: Preferences.changed, object: preferences)
-        grid.onPreview = { style in Look.wear(style.flatMap(Look.Style.init).map { Look.Choice($0) } ?? preferences.look ?? Look.Choice()) }
-        column([Label("외관을 선택하세요", Typeface.title), grid, Label("고르면 바로 바뀝니다. 설정의 ‘외관’에서 언제든 바꿀 수 있습니다.", Typeface.label, Palette.secondaryText)], spacing: Space.medium).pin(to: self, insets: NSEdgeInsets())
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(follow), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        grid.onPreview = { [weak self] name in
+            let passing = name.flatMap(Look.Style.init)
+            Look.wear(passing.map { Look.Choice($0, cover: preferences.look?.cover ?? Look.usualCover) } ?? preferences.shownLook)
+            self?.tell(passing)
+        }
+        column([Label("외관을 선택하세요", Typeface.title), grid, note], spacing: Space.medium).pin(to: self, insets: NSEdgeInsets())
+        grid.show(preferences.shownLook.style.rawValue)
+        tell(nil)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
-    @objc private func follow() { grid.show(preferences.look?.style.rawValue) }
+    @objc private func follow() {
+        grid.show(preferences.shownLook.style.rawValue)
+        let old = note.stringValue
+        tell(nil)
+        // 이미 골라진 카드를 누르면 화면이 그대로라 말로만 알 수 있다.
+        if note.stringValue != old { Announcer.say(note.stringValue, from: self) }
+    }
+
+    private func tell(_ passing: Look.Style?) {
+        let shown = LayoutPicture.name(preferences.shownLook.style)
+        note.stringValue = if let obstacle = Look.obstacle() { obstacle.told }
+        else if let passing { "\(LayoutPicture.name(passing))를 미리 보고 있습니다. Return을 누르면 정해집니다." }
+        else if preferences.look == nil { "지금은 \(shown)입니다. 그대로 쓰려면 한 번 누르세요." }
+        else { "\(shown)로 정했습니다. 설정의 ‘외관’에서 언제든 바꿀 수 있습니다." }
+    }
 }
 
 extension LayoutPicture {
