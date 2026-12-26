@@ -638,7 +638,7 @@ fn 명령을_영역으로_묶어_보이고_하나를_보면_실패를_말한다(
         }
     }
     let size = serde_json::to_string_pretty(&map).unwrap().len();
-    assert!(size < 6_000, "한눈에 볼 지도다: {size}바이트");
+    assert!(size < 6_200, "한눈에 볼 지도다: {size}바이트");
     // 말하는 실패가 실제로 난다.
     let cases = [
         (

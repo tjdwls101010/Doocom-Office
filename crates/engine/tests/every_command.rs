@@ -154,7 +154,8 @@ fn 무작위_명령을_이어_불러도_구조가_깨지지_않는다() {
         *own = (own.0 + accepted, own.1 + refused);
     }
     // 늘 거절만 당한 명령은 시험된 것이 아니다.
-    for command in commands() {
+    // 템플릿은 빈 문서에만 깔리므로 여기서는 늘 거절되는 것이 맞다. 깔리는 것은 `templates.rs`가 본다.
+    for command in commands().iter().filter(|own| own.id != "document.start") {
         let accepted = whole.get(command.id).map_or(0, |own| own.0);
         assert!(accepted >= 5, "{}은 {accepted}번만 받아들여졌다: {whole:?}", command.id);
     }

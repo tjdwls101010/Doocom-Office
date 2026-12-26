@@ -7,7 +7,7 @@ use doocom_fonts::Fonts;
 pub const MAP: &str = "\
 있는 문서를 고칠 때: inspect로 요약과 rev를 받고 → inspect --part로 고칠 곳의 주소를 찾고 → commands로 명령의 인자를 보고 → run으로 실행하고 → render로 모습을 확인한다.
 열 수 있는 것은 hwpx와 한글 5.0부터의 hwp다. 한글 3.x의 hwp는 열지 못하므로 한컴오피스에서 hwp나 hwpx로 다시 저장한 것을 준다.
-새 문서를 만들 때: run --help의 예에서 시작해 run --new로 만든다.
+새 문서를 만들 때: 보고서, 계획서, 공문, 회의록이면 run --new에 document.start 하나만 주어 템플릿을 깔고(고를 수 있는 것은 commands document.start), 그 파일을 읽어 다시 run으로 채운다. 그 밖에는 run --help의 예에서 시작해 run --new로 만든다.
 사람이 두컴오피스에 열어 둔 문서면 inspect, run, render에 파일 대신 --open 이름을 준다. 저장하지 않은 지금 모습을 보고, 고친 것은 열린 창에 바로 들어가 확인할 곳으로 표시된다. 열린 문서의 파일을 직접 고치면 창이 모르고, 사람의 저장이 막힌다. 어떤 문서가 열려 있는지는 inspect --open이 알려 준다.
 
 출력은 언제나 표준 출력의 JSON 하나다. 실패하면 {\"error\": {\"kind\", \"message\"}}이고(잃는 것이 있어 거부하면 lost도 있다) 종료 코드가 이유를 나눈다.
@@ -31,7 +31,7 @@ pub fn inspect() -> String {
 --part에 쓸 수 있는 것:
 {}
 
---part 없이 부르면 요약이다: format, rev, protection(암호나 배포용), pages, sections, paragraphs(본문의 문단 수), paragraphs_inside(표 칸·글상자·각주·머리말 안에 든 문단의 수. paragraphs에는 들지 않는다), characters(안에 든 것까지의 글자 수), objects(종류마다의 수. 종류의 이름은 --part objects의 kind와 같고 table, note, header_footer, field, form, bookmark도 든다), styles(쓰인 스타일), warnings, next(다음에 볼 것). rev는 이 파일 내용의 해시이고 run의 스크립트에 그대로 적는다.
+--part 없이 부르면 요약이다: format, rev, protection(암호나 배포용), pages, sections, paragraphs(본문의 문단 수), paragraphs_inside(표 칸·글상자·각주·머리말 안에 든 문단의 수. paragraphs에는 들지 않는다), characters(안에 든 것까지의 글자 수), objects(종류마다의 수. 종류의 이름은 --part objects의 kind와 같고 table, note, header_footer, field, form, bookmark도 든다), styles(쓰인 스타일), unfilled(템플릿에서 온 문서에 남은 것: count와 places는 아직 채우지 않은 안내 문장과 누름틀, samples는 보기로 넣은 줄이 남은 표와 보기로 넣은 차트. 다 채웠으면 없다), warnings, next(다음에 볼 것). rev는 이 파일 내용의 해시이고 run의 스크립트에 그대로 적는다.
 
 --at, --pages, --query를 함께 주면 모두 맞는 것만 나온다. 부분마다 쓸 수 있는 것이 다르다. total은 그렇게 찾은 것의 수이고, next가 null이 아니면 뒤가 더 있다. 같은 명령에 --cursor로 next의 값을 붙이면 이어진다.
 
@@ -94,9 +94,9 @@ pub fn run() -> String {
 있는 문서에는 rev가 반드시 있어야 한다.
 {EDIT}
 
-결과: saved(저장한 파일), rev(새 rev), pages_before와 pages_after(쪽수), first_moved(시작하는 쪽이 달라진 첫 문단이나 표), said(명령이 한 말), changed(바뀌거나 새로 생긴 문단. 새 표나 글상자는 놓인 문단만. 잘랐으면 모두의 수가 changed_total)와 changed_tables(바뀐 표)와 names(이름마다 만든 것)의 저장한 파일에서의 주소, merged_cells(op번째 명령이 부른 given이 합친 칸에 가려져 used를 고쳤다), substituted_fonts(이 컴퓨터에 없어 대신 그린 글꼴. 있던 문서면 새로 생긴 것만), save(원본에서 지킨 것의 수 preserved와, 다시 쓴 것 rewritten, 줄의 자리만 다시 적은 문단 relined, 지운 것 removed, 잃은 것 lost. 주소 at과 무엇인지 what의 목록이고, 한 곳이 아니면 at은 null이다. removed의 주소는 고치기 전의 것이다. 새 문서에는 lost만 있다), unknown(이 결과로는 알 수 없는 것). first_moved, said, merged_cells는 있을 때만 나온다. 이어서 고치려면 새 rev와 저장한 파일의 주소를 쓴다.
+결과: saved(저장한 파일), rev(새 rev), pages_before와 pages_after(쪽수), first_moved(시작하는 쪽이 달라진 첫 문단이나 표), said(명령이 한 말), changed(바뀌거나 새로 생긴 문단. 새 표나 글상자는 놓인 문단만. 잘랐으면 모두의 수가 changed_total)와 changed_tables(바뀐 표)와 names(이름마다 만든 것)의 저장한 파일에서의 주소, merged_cells(op번째 명령이 부른 given이 합친 칸에 가려져 used를 고쳤다), substituted_fonts(이 컴퓨터에 없는 글꼴. 있던 문서면 새로 생긴 것만), save(원본에서 지킨 것의 수 preserved와, 다시 쓴 것 rewritten, 줄의 자리만 다시 적은 문단 relined, 지운 것 removed, 잃은 것 lost. 주소 at과 무엇인지 what의 목록이고, 한 곳이 아니면 at은 null이다. removed의 주소는 고치기 전의 것이다. 새 문서에는 lost만 있다), unfilled(템플릿의 글이 남은 곳), unknown(알 수 없는 것). first_moved, said, merged_cells, unfilled는 있을 때만 나온다. 이어서 고치려면 새 rev와 저장한 파일의 주소를 쓴다.
 
-쓸 수 있는 명령. 앞의 말과 점으로 이어 text.insert처럼 적는다. 인자와 예와 실패는 doocom commands text.insert로 본다.
+명령. 앞의 말에 점으로 이어 text.insert처럼 적는다. 인자는 doocom commands text.insert로 본다.
 {}",
         numbered(&styles).join(", "),
         areas.join("\n")
