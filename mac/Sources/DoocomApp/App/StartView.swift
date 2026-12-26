@@ -136,26 +136,21 @@ private final class TemplateTile: NSButton {
 private final class RecentList: NSView, NSTableViewDataSource, NSTableViewDelegate, NSMenuItemValidation {
     private let recents: [StartView.Recent]
     private let open: (URL) -> Void
-    fileprivate let table = RecentTable()
+    fileprivate let table = NamedList()
     /// 첫 쪽의 그림. 한 번 받은 것은 다시 묻지 않는다.
     private var pictures: [Int: NSImage] = [:]
-    /// 이름을 잇달아 친 것
-    private var typed = ""
 
     init(_ recents: [StartView.Recent], open: @escaping (URL) -> Void) {
         (self.recents, self.open) = (recents, open)
         super.init(frame: .zero)
-        table.addTableColumn(NSTableColumn(identifier: .init("only")))
-        (table.headerView, table.rowHeight, table.backgroundColor, table.style, table.intercellSpacing) = (nil, 64, .clear, .plain, .zero)
-        (table.dataSource, table.delegate, table.target) = (self, self, self)
-        table.doubleAction = #selector(picked)
-        table.onKey = { [weak self] in self?.handle($0) ?? false }
+        table.names = recents.map(\.url.lastPathComponent)
+        table.onPick = { [weak self] in self?.open(recents[$0].url) }
+        (table.dataSource, table.delegate) = (self, self)
         let menu = NSMenu()
         for (title, action) in [("열기", #selector(openClicked)), ("Finder에서 보기", #selector(reveal))] { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
         table.menu = menu
         table.setAccessibilityLabel("최근 문서")
-        let scroll = NSScrollView()
-        (scroll.documentView, scroll.hasVerticalScroller, scroll.drawsBackground, scroll.autohidesScrollers) = (table, true, false, true)
+        let scroll = table.inScroll()
         scroll.pin(to: self)
         setContentHuggingPriority(.init(1), for: .vertical)
         if recents.isEmpty {
@@ -172,8 +167,6 @@ private final class RecentList: NSView, NSTableViewDataSource, NSTableViewDelega
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
-    @objc private func picked() { if recents.indices.contains(table.selectedRow) { open(recents[table.selectedRow].url) } }
-
     // 오른쪽 단추로 누른 줄은 고른 줄과 다를 수 있다.
     @objc private func openClicked() { if recents.indices.contains(table.clickedRow) { open(recents[table.clickedRow].url) } }
     @objc private func reveal() { if recents.indices.contains(table.clickedRow) { StartView.reveal(recents[table.clickedRow].url) } }
@@ -181,60 +174,24 @@ private final class RecentList: NSView, NSTableViewDataSource, NSTableViewDelega
     /// 줄이 없는 빈 곳을 눌렀으면 할 일이 없다.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { recents.indices.contains(table.clickedRow) }
 
-    private func handle(_ event: NSEvent) -> Bool {
-        if event.keyCode == 0x24 || event.keyCode == 0x4C {
-            picked()
-            return true
-        }
-        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]), let text = event.characters, let scalar = text.unicodeScalars.first, scalar.value > 0x20, scalar.value != 0x7F, !(0xF700...0xF8FF).contains(scalar.value) else { return false }
-        typed += text
-        // 이어 친 것과 맞는 이름이 없으면 고른 것을 그대로 둔다.
-        if let row = Hangul.first(typed: typed, in: recents.map(\.url.lastPathComponent)) {
-            table.selectRowIndexes([row], byExtendingSelection: false)
-            table.scrollRowToVisible(row)
-        }
-        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(forgetTyped), object: nil)
-        perform(#selector(forgetTyped), with: nil, afterDelay: 1, inModes: [.common])
-        return true
-    }
-
-    @objc private func forgetTyped() { typed = "" }
-
     func numberOfRows(in tableView: NSTableView) -> Int { recents.count }
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SoftRow() }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row index: Int) -> NSView? {
         let recent = recents[index]
-        let icon = NSImageView(image: pictures[index] ?? Icon.symbol("doc.text").image(points: 22))
-        icon.contentTintColor = Palette.secondaryText
-        icon.imageScaling = .scaleProportionallyDown
-        icon.setAccessibilityElement(false)
-        icon.fixed(width: 38, height: 52)
+        let date = Label(recent.modified?.formatted(.relative(presentation: .named).locale(Locale(identifier: "ko_KR"))) ?? "", Typeface.label, Palette.secondaryText)
+        // 경로를 다 적으면 줄여진 글이 되어 어느 폴더인지 읽을 수 없다. 전체는 도움말에 있다.
+        let folder = FileManager.default.displayName(atPath: recent.url.deletingLastPathComponent().path)
+        let (line, icon) = NamedList.line(recent.url.lastPathComponent, folder, picture: pictures[index], trailing: [date])
         if pictures[index] == nil {
-            StartView.picture(recent.url, CGSize(width: 38, height: 52)) { [weak self, weak icon] in
+            StartView.picture(recent.url, NamedList.picture) { [weak self, weak icon] in
                 self?.pictures[index] = $0
                 icon?.image = $0
             }
         }
-        let name = Label(recent.url.lastPathComponent)
-        // 경로를 다 적으면 줄여진 글이 되어 어느 폴더인지 읽을 수 없다. 전체는 도움말에 있다.
-        let folder = Label(FileManager.default.displayName(atPath: recent.url.deletingLastPathComponent().path), Typeface.label, Palette.secondaryText)
-        for label in [name, folder] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
-        let date = Label(recent.modified?.formatted(.relative(presentation: .named).locale(Locale(identifier: "ko_KR"))) ?? "", Typeface.label, Palette.secondaryText)
-        let names = column([name, folder], spacing: Space.tiny)
-        names.setHuggingPriority(.required, for: .vertical)
-        let line = row([icon, names, spacer(), date], spacing: 8)
-        line.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
         line.toolTip = (recent.url.path as NSString).abbreviatingWithTildeInPath
         return line
     }
-}
-
-/// 글쇠를 목록이 먼저 본다. 표의 이름 찾기는 입력기를 거치지 않은 한글 낱자를 모른다.
-@MainActor
-fileprivate final class RecentTable: NSTableView {
-    var onKey: (NSEvent) -> Bool = { _ in false }
-    override func keyDown(with event: NSEvent) { if !onKey(event) { super.keyDown(with: event) } }
 }
 
 /// 첫 화면과 '관하여' 창의 로고. 그림일 뿐이라 화면을 읽어 주는 기능은 지나친다. 이름은 바로 아래에 있다.
