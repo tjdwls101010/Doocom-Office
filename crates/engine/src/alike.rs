@@ -85,6 +85,8 @@ const SHOWN: usize = 60;
 const CONTENTS: usize = 3;
 /// 쪽 번호가 붙은 줄이 이만큼 안에 또 있으면 이어진 것이다.
 const APART: usize = 3;
+/// 앞의 빈칸까지 넣은 머리 기호의 길이
+const HEAD_LONG: usize = 12;
 /// 붙임 앞에 있어야 하는 본문의 문단 수
 const BODY: usize = 2;
 
@@ -373,7 +375,7 @@ fn known_zones(document: &Document) -> HashMap<ParagraphPath, Zone> {
     out
 }
 
-/// 문단에서 가장 많은 글자가 가진 모양. 굵은 글이 가장 많아도 크기가 같은 보통 글이 그 4분의 1을 넘으면 보통 글이다: 보도자료는 문단마다 반쯤을 굵게 강조하고, 어느 쪽이 많은지는 문단마다 다르다.
+/// 문단에서 가장 많은 글자가 가진 모양. 굵은 글이 가장 많아도, 굵기만 다른 보통 글이 그 4분의 1을 넘으면 보통 글이다: 보도자료는 문단마다 반쯤을 굵게 강조하고, 어느 쪽이 많은지는 문단마다 다르다. 머리 기호와 빈칸은 세지 않는다. 기호만 보통이고 글은 굵은 제목이 짧으면 보통 글이 된다.
 pub(crate) fn main_shape(document: &Document, path: &ParagraphPath, own: &Paragraph) -> CharShapeId {
     let marks = Marks::of(document, path, own);
     let look = |id: CharShapeId| compared(&document.styles, id);
@@ -381,11 +383,29 @@ pub(crate) fn main_shape(document: &Document, path: &ParagraphPath, own: &Paragr
     if main.bold != Some(true) {
         return marks.looks[0];
     }
-    let count = |wanted: &CharFormat| marks.letters().filter(|(_, id)| look(*id) == *wanted).count();
-    let plain = marks.looks.iter().find(|id| {
-        let own = look(**id);
-        own.bold == Some(false) && own.size == main.size && count(&own) * 4 > count(&main)
-    });
+    let units = own.units();
+    let start = own.text_start();
+    // 앞의 빈칸과 기호 하나("□", "ㅇ", "1.", "➊")까지가 머리다.
+    let is_blank = |at: &usize| is_space(units[*at]);
+    let head = (start..own.len()).skip_while(is_blank).find(|at| is_blank(at));
+    let head = head
+        .filter(|at| mark(&own.plain_text(), false).is_some() && at - start <= HEAD_LONG)
+        .unwrap_or(start);
+    let letters: Vec<CharFormat> = marks
+        .letters()
+        .filter(|(at, _)| *at >= head && !is_blank(at))
+        .map(|(_, id)| look(id))
+        .collect();
+    let count = |wanted: &CharFormat| letters.iter().filter(|own| *own == wanted).count();
+    let plain = CharFormat {
+        bold: Some(false),
+        ..main.clone()
+    };
+    let plain = marks
+        .looks
+        .iter()
+        .find(|id| look(**id) == plain)
+        .filter(|_| count(&plain) * 4 > count(&main));
     *plain.unwrap_or(&marks.looks[0])
 }
 

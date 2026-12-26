@@ -176,6 +176,30 @@ fn 굵은_말이_더_많아도_보통_글이_섞였으면_보통_글의_모양�
 }
 
 #[test]
+fn 기호만_보통인_굵은_제목은_짧아도_굵은_글이다() {
+    let mut session = written(
+        "머리\n ➊ 현장 전문가\n ➋ 지역 혁신 및 공공서비스 공급 강화와 제도 개선\n ➌ (도입) 검정 굵은 본문을 길게 적은 문단",
+    );
+    for (from, to) in [("s1/p2@3", "s1/p2@9"), ("s1/p3@3", "s1/p3@26"), ("s1/p4@7", "s1/p4@25")] {
+        run(
+            &mut session,
+            "char.format",
+            json!({ "from": from, "to": to, "set": { "bold": true } }),
+        );
+    }
+    // 머리말만 파란 보통 글이다. 굵기만 다른 것이 아니라 강조다.
+    run(
+        &mut session,
+        "char.format",
+        json!({ "from": "s1/p4@3", "to": "s1/p4@7", "set": { "color": "#0000FF" } }),
+    );
+    let all = session.alike(false);
+    let own = group(&all, Zone::Body, "➊");
+    assert_eq!(places(own), [["s1/p2", "s1/p3", "s1/p4"]]);
+    assert_eq!(own.looks[0].char["bold"], true);
+}
+
+#[test]
 fn 이어지는_두_단계_번호는_기호다() {
     let mut session = written("1.1\t목적\n글이다\n1.2 범위\n1.5 배로 늘었다\n3.2 결과가 나왔다\n2.1 준비");
     let all = session.alike(false);
@@ -313,7 +337,11 @@ fn 강조한_말_속의_빈칸은_강조로_남고_들여_쓴_빈칸에는_선�
     let look = |at: usize| styles.char_shape(own.shape_at(own.text_start() + at)).cloned().unwrap();
     assert_eq!((look(1).size, look(1).underline), (look(5).size, None));
     assert!(look(5).underline.is_some());
-    assert!(look(17).bold && look(17).size == look(16).size, "{:?}", look(17));
+    assert!(
+        look(17).bold && look(17).size == look(16).size && look(17).underline.is_some(),
+        "{:?}",
+        look(17)
+    );
 }
 
 /// 여덟 문단. 넷째와 여섯째는 크기가, 일곱째는 색이 다르고, 둘째에는 굵은 강조가 있다.
