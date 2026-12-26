@@ -10,7 +10,7 @@ extension EngineSession {
         return answer
     }
 
-    private func ask<T: Decodable>(_ name: String, _ params: JSONValue = [:], as type: T.Type = T.self) -> T? { (try? ask(name, params))?.decoded(type) }
+    func ask<T: Decodable>(_ name: String, _ params: JSONValue = [:], as type: T.Type = T.self) -> T? { (try? ask(name, params))?.decoded(type) }
 
     /// 아직 확인하지 않은 AI의 고침들
     public var review: ReviewReport? { ask("review") }

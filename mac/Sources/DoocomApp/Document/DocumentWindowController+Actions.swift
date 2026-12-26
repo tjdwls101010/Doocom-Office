@@ -12,6 +12,8 @@ extension DocumentWindowController {
         case .print: printDocument()
         case .exportPDF: export("pdf")
         case .exportPNG: exportPNG()
+        case .savePicture: savePicture()
+        case .saveAllPictures: saveAllPictures()
         case .exportText(let markdown): export(markdown ? "md" : "txt")
         case .extendSelection: extendSelection()
         case .deleteWord(let forward): pageView.deleteWord(forward: forward)
@@ -261,7 +263,7 @@ extension DocumentWindowController {
             if kind == "pdf" {
                 guard session.summary?.protection != "distribution" else { return say("배포용 문서는 PDF로 내보낼 수 없습니다", isUrgent: true) }
                 let pages = session.printed()
-                return makeFiles("PDF", at: url, note: isLocked ? ". 이 파일에는 암호가 걸리지 않습니다" : "") { goesOn in
+                return makeFiles(.pdf(url.lastPathComponent, note: isLocked ? ". 이 파일에는 암호가 걸리지 않습니다" : ""), at: url) { goesOn in
                     try pages.exportPDF(to: url, goesOn: goesOn)
                     return 1
                 }
@@ -284,12 +286,28 @@ extension DocumentWindowController {
             guard answer == .OK, let folder = panel.url else { return }
             guard let self else { return }
             let isLocked = self.session.summary?.protection == "password"
-            do { self.makeFiles("PNG", at: folder, note: isLocked ? ". 그림에는 암호가 걸리지 않습니다" : "", try export.work(to: folder)) } catch { self.say(error.localizedDescription, isUrgent: true) }
+            do { self.makeFiles(.png(note: isLocked ? ". 그림에는 암호가 걸리지 않습니다" : ""), at: folder, try export.work(to: folder)) } catch { self.say(error.localizedDescription, isUrgent: true) }
         }
     }
 
-    /// PDF와 PNG를 뒤에서 만든다. 상태줄에 진행과 '멈추기'가 있고, 끝나거나 멈추면 만든 것을 Finder에서 볼 수 있다. `place`는 만든 파일이나 그 폴더다.
-    private func makeFiles(_ kind: String, at place: URL, note: String, _ work: @escaping @Sendable (_ goesOn: @escaping (Int, Int) -> Bool) throws -> Int) {
+    /// 파일을 만드는 일에 쓰는 말들
+    struct Making {
+        /// 진행: "PDF로 내보내는 중"
+        let doing: String
+        /// 세는 말: "쪽"
+        let unit: String
+        let stopped: String
+        let made: @MainActor (_ count: Int) -> String
+        /// 다 만든 뒤에만 덧붙이는 말
+        let note: @MainActor () -> String
+
+        static func pdf(_ name: String, note: String) -> Making { Making(doing: "PDF로 내보내는 중", unit: "쪽", stopped: "내보내기를 멈췄습니다", made: { _ in "“\(name)”로 내보냈습니다" }, note: { note }) }
+        static func png(note: String) -> Making { Making(doing: "PNG로 내보내는 중", unit: "쪽", stopped: "내보내기를 멈췄습니다", made: { "PNG 파일 \($0)개를 만들었습니다" }, note: { note }) }
+        static func pictures(note: @escaping @MainActor () -> String) -> Making { Making(doing: "그림을 저장하는 중", unit: "개", stopped: "그림 저장을 멈췄습니다", made: { "그림 파일 \($0)개를 만들었습니다" }, note: note) }
+    }
+
+    /// PDF와 그림들을 뒤에서 만든다. 상태줄에 진행과 '멈추기'가 있고, 끝나거나 멈추면 만든 것을 Finder에서 볼 수 있다. `place`는 만든 파일이나 그 폴더다.
+    func makeFiles(_ making: Making, at place: URL, _ work: @escaping @Sendable (_ goesOn: @escaping (Int, Int) -> Bool) throws -> Int) {
         guard exporting == nil else { return say("앞의 내보내기가 끝난 뒤에 다시 해 주세요", isUrgent: true) }
         let job = ExportJob()
         exporting = job
@@ -300,19 +318,18 @@ extension DocumentWindowController {
             return owner.windowControllers.last as? DocumentWindowController
         }
         let stop: StatusBarView.Act = ("멈추기", { [weak job] in job?.stop() })
-        workspace.status.say("\(kind)로 내보내는 중", act: stop, stays: true, fraction: 0)
+        workspace.status.say(making.doing, act: stop, stays: true, fraction: 0)
         job.onProgress = { done, count in
             guard let own = window(), own.exporting === job else { return }
-            own.workspace.status.say("\(kind)로 내보내는 중: \(done)/\(count)쪽", act: stop, stays: true, isQuiet: true, fraction: Double(done) / Double(max(count, 1)))
+            own.workspace.status.say("\(making.doing): \(done)/\(count)\(making.unit)", act: stop, stays: true, isQuiet: true, fraction: Double(done) / Double(max(count, 1)))
         }
         job.run(work) { [weak self, weak owner] end in
             if let owner { owner.exporting = nil } else { self?.exporting = nil }
             let status = window()?.workspace.status
             let reveal: StatusBarView.Act = ("Finder에서 보기", { StartView.reveal(place) })
-            let made = { (count: Int) in kind == "PDF" ? "“\(place.lastPathComponent)”로 내보냈습니다" : "PNG 파일 \(count)개를 만들었습니다" }
             switch end {
-            case .done(let count): status?.say(made(count) + note, act: reveal)
-            case .stopped(let count): status?.say("내보내기를 멈췄습니다. " + (count == 0 ? "만든 파일은 없습니다" : made(count)), act: count == 0 ? nil : reveal)
+            case .done(let count): status?.say(making.made(count) + making.note(), act: reveal)
+            case .stopped(let count): status?.say("\(making.stopped). " + (count == 0 ? "만든 파일은 없습니다" : making.made(count)), act: count == 0 ? nil : reveal)
             case .failed(let reason, let count):
                 let told = (count == 0 ? "" : "\(count)개를 만든 뒤 멈췄습니다: ") + reason
                 // 창이 없으면 상태줄도 없다. 만든 줄 알고 보내러 갈 파일이 없다는 것은 꼭 알아야 한다.

@@ -10,6 +10,8 @@ struct DocumentState: Equatable {
     var context = SelectionContext()
     /// 커서를 품은 필드
     var field: FieldEntry?
+    /// 고른 개체에서 그림을 꺼낼 수 있는가
+    var picture = PickedPicture.none
     /// 고른 곳의 글자 모양과 문단 모양. 열쇠는 `char.format`과 `para.format`의 `set` 안의 이름이다.
     var char = Properties()
     var para = Properties()

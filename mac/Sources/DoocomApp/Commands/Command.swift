@@ -127,7 +127,7 @@ struct EngineCall: Sendable {
 
 /// 창이나 앱이 하는 일. 문서를 바꾸지 않거나, 전용 C 함수로 바꾼다.
 enum ScreenAction: Equatable, Sendable {
-    case start, share, print, exportPDF, exportPNG, exportText(markdown: Bool)
+    case start, share, print, exportPDF, exportPNG, exportText(markdown: Bool), savePicture, saveAllPictures
     case extendSelection, copyFormat, pasteFormat, brushFormat, deleteWord(forward: Bool), deleteLine, deleteToLineEnd
     case find, findSelection, findNext, findPrevious, replace, commandPalette
     case toggleRibbon, setLayout(ChromeLayout), toggleSidebar, showPane(SidebarView.Pane), moveFocus(Int), toggleInspector, toggleAssist, assistSettings, toggleRuler, toggleMarks, toggleBareLines, toggleSpelling
@@ -142,6 +142,8 @@ enum ChromeLayout: String, CaseIterable, Sendable { case ribbon, compact }
 /// 기능을 쓰려면 있어야 하는 것
 enum Need: Equatable, Sendable {
     case selection, table, cells, object, figure, undo, redo
+    /// 파일로 꺼낼 수 있는 그림
+    case picture
     /// 이 Mac에 없는 글꼴
     case missingFonts
     /// 디스크에 있는 문서
@@ -170,6 +172,12 @@ enum Need: Equatable, Sendable {
         case .cells: context.selected.kind == .cells ? nil : "셀 블록을 잡은 뒤에 쓸 수 있습니다(F5)"
         case .object: context.object != nil || context.table != nil ? nil : "표나 그림을 고른 뒤에 쓸 수 있습니다"
         case .figure: context.object != nil ? nil : "그림이나 도형을 고른 뒤에 쓸 수 있습니다"
+        case .picture:
+            switch state.picture {
+            case .found: nil
+            case .none: "그림을 고른 뒤에 쓸 수 있습니다"
+            case .empty(let reason): reason
+            }
         case .writing: context.isObjectPicked ? "글을 고르거나 글 안에 커서를 둔 뒤에 쓸 수 있습니다" : nil
         case .field(let kind): state.field?.kind == kind ? nil : "커서가 \(["click_here": "누름틀", "hyperlink": "하이퍼링크"][kind] ?? "책갈피")에 있을 때 쓸 수 있습니다"
         case .undo: state.engine.canUndo ? nil : "되돌릴 것이 없습니다"
@@ -186,7 +194,7 @@ extension Command {
     /// 문서의 내용을 다른 꼴로 꺼내는 기능인가. 만든 이가 막아 둔 것이라 엔진도 거절한다.
     private var makesCopy: Bool {
         guard case .screen(let own) = action else { return false }
-        return [.print, .exportPDF, .exportPNG, .exportText(markdown: false), .exportText(markdown: true)].contains(own)
+        return [.print, .exportPDF, .exportPNG, .exportText(markdown: false), .exportText(markdown: true), .savePicture, .saveAllPictures].contains(own)
     }
 
     /// 문서를 고치는 기능인가. 배포용 문서에서는 이것들을 끈다.
@@ -233,6 +241,7 @@ extension Command {
 
     /// 모든 쪽 보기에서도 하는 일인가: 파일과 되돌리기와 보기, 그리고 한 곳으로 가는 것. 커서가 보이지 않으므로 고른 곳에 하는 일은 하지 않는다.
     private var worksOnAllPages: Bool {
+        if needs.contains(.picture) { return false }
         if needs.contains(.undo) || needs.contains(.redo) || makesCopy { return true }
         return switch action {
         case .engine: false

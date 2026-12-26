@@ -524,3 +524,70 @@ fn 찾은_명령이_없거나_인자가_틀리면_다음에_할_일을_말한다
         "{told}"
     );
 }
+
+#[test]
+fn 문서에_든_그림을_원본_그대로_꺼낸다() {
+    let f = Folder::new();
+    fs::write(f.path("로고.png"), PNG).unwrap();
+    let script = json!({ "ops": [
+        { "do": "text.insert", "as": "글", "with": { "at": "s1/p1", "text": "그림\n둘째" } },
+        { "do": "picture.insert", "as": "그림", "with": { "at": "$글/p1", "file": "로고.png" } },
+        { "do": "picture.crop", "with": { "object": "$그림", "left": "1mm" } }
+    ] });
+    let (code, made) = f.doocom(
+        &["run", "--new", "--script", "-", "--out", "사진첩.hwp"],
+        &script.to_string(),
+    );
+    assert_eq!(code, 0, "{made}");
+    let (code, out) = f.doocom(&["extract", "사진첩.hwp", "--out", "그림들"], "");
+    assert_eq!(code, 0, "{out}");
+    let own = &out["pictures"][0];
+    assert_eq!(
+        (&own["at"], &own["page"], &own["format"], &own["file"]),
+        (
+            &json!("s1/p1/o1"),
+            &json!(1),
+            &json!("png"),
+            &json!("그림들/사진첩-그림 01.png")
+        )
+    );
+    assert_eq!(
+        (out["pictures"].as_array().unwrap().len(), &out["skipped"]),
+        (1, &json!([]))
+    );
+    assert_eq!(
+        fs::read(f.path("그림들/사진첩-그림 01.png")).unwrap(),
+        PNG,
+        "자른 그림도 온전하다"
+    );
+
+    // 이미 있는 파일은 말없이 덮지 않는다.
+    let (code, refused) = f.doocom(&["extract", "사진첩.hwp", "--out", "그림들"], "");
+    assert_eq!((code, refused["error"]["kind"].as_str()), (3, Some("save-refused")));
+    assert!(refused["error"]["message"].as_str().unwrap().contains("--overwrite"));
+    let again = [
+        "extract",
+        "사진첩.hwp",
+        "--out",
+        "그림들",
+        "--at",
+        "s1/p1/o1",
+        "--overwrite",
+    ];
+    assert_eq!(f.doocom(&again, "").0, 0);
+    // 없는 개체와 틀린 주소
+    assert_eq!(
+        f.doocom(&["extract", "사진첩.hwp", "--out", "그림들", "--at", "s1/p1/o2"], "")
+            .0,
+        1
+    );
+    assert_eq!(
+        f.doocom(&["extract", "사진첩.hwp", "--out", "그림들", "--at", "s1/p1"], "")
+            .0,
+        2
+    );
+    // 그림이 없으면 폴더도 만들지 않는다.
+    let (code, none) = f.doocom(&["extract", "a.hwpx", "--out", "빈 폴더"], "");
+    assert_eq!((code, none), (0, json!({ "pictures": [], "skipped": [] })));
+    assert!(!f.path("빈 폴더").exists());
+}

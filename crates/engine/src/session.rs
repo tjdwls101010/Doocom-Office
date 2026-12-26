@@ -80,6 +80,8 @@ pub struct Session {
     pub(crate) confirmed: HashSet<SpotId>,
     pub(crate) reviewed: Option<Reviewed>,
     pub(crate) whereabouts: Whereabouts,
+    /// 원본에 든 그림마다, 꺼낼 수 있는지 들여다본 답. 이름표는 문서마다 달라 낡지 않는다.
+    pub(crate) looked: HashMap<SourceToken, Result<(), String>>,
     /// 모양을 입혀 보는 중이면, 시작할 때 붙든 것
     pub(crate) trial: Option<Trial>,
 }
@@ -193,6 +195,7 @@ impl Session {
             confirmed: HashSet::new(),
             reviewed: None,
             whereabouts: Whereabouts::default(),
+            looked: HashMap::new(),
             trial: None,
         }
     }
@@ -227,6 +230,7 @@ impl Session {
             confirmed: HashSet::new(),
             reviewed: None,
             whereabouts: Whereabouts::default(),
+            looked: HashMap::new(),
             trial: None,
         }
     }

@@ -274,7 +274,7 @@ impl Painter {
     }
 
     /// 그림을 네모에 꼭 맞게 늘여 그린다.
-    fn fitted(&mut self, context: &CGContext, drawing: &Drawing, area: CGRect) {
+    pub(crate) fn fitted(&mut self, context: &CGContext, drawing: &Drawing, area: CGRect) {
         if drawing.width <= 0.0 || drawing.height <= 0.0 {
             return;
         }

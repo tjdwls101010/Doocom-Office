@@ -1,6 +1,7 @@
 //! `doocom` 명령. 인자를 해석하고 `engine`을 불러 결과를 JSON으로 내보낸다. 무엇을 어떻게 할지는 여기서 정하지 않는다.
 
 mod bridge;
+mod extract;
 mod help;
 mod output;
 
@@ -101,6 +102,9 @@ enum Command {
         #[arg(long)]
         overwrite: bool,
     },
+    /// 문서에 든 그림을 넣은 그대로의 파일로 꺼낸다.
+    #[command(after_help = help::EXTRACT)]
+    Extract(extract::Extract),
     /// 문서를 다른 형식의 새 파일로 만든다: hwp, hwpx, pdf, md, txt.
     #[command(after_help = help::CONVERT)]
     Convert {
@@ -318,6 +322,7 @@ fn main() -> ExitCode {
         } => Source::of(file, open)
             .ok_or_else(no_document)
             .and_then(|source| render(source, &secret, pages, &out, dpi, overwrite)),
+        Command::Extract(args) => extract::extract(&args),
         Command::Convert {
             input,
             output,
