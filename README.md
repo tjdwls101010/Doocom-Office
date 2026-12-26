@@ -61,6 +61,14 @@ cargo xtask bundle && open "dist/Doocom Office.app"
 
 구조는 [docs/architecture.md](docs/architecture.md), 참여 방법은 [CONTRIBUTING.md](CONTRIBUTING.md)를 보세요.
 
+## 감사의 말
+
+먼저 길을 낸 오픈소스 프로젝트들에 감사드립니다. 코드를 가져다 쓰지는 않았지만, 이 프로젝트들이 없었다면 여기까지 오기 훨씬 어려웠을 것입니다.
+
+- [rhwp](https://github.com/edwardkim/rhwp)(Edward Kim): Rust로 만든 한글 문서 뷰어이자 편집기입니다. 공개된 문서와 한글이 만든 PDF의 짝으로 조판을 채점했고, 공식 명세와 실제 파일이 다른 곳을 정리한 기록에서 많이 배웠습니다. 조판이 얼마나 정확한지 견주는 기준이기도 했습니다.
+- [HOP](https://github.com/golbin/hop)(golbin): 한글 문서를 고치는 데스크톱 앱입니다. 편집하는 느낌을 [나란히 견주며](docs/hop-comparison.md) 무엇을 갖춰야 하는지 배웠습니다.
+- [hwpx-owpml-model](https://github.com/hancom-io/hwpx-owpml-model)(한글과컴퓨터): 한컴이 공개한 HWPX의 요소와 속성 정의입니다. HWPX를 읽고 쓰는 부분을 만들 때 가장 먼저 찾아본 근거입니다.
+
 ## 알림
 
 본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
