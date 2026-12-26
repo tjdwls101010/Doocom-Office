@@ -178,7 +178,8 @@ final class Composer: Plate, NSTextViewDelegate {
         if own.sight != old?.sight || own.files != old?.files || own.reading != old?.reading || own.document != old?.document || own.file != old?.file {
             let sight: NSView = switch own.sight {
             case .chosen(let paragraphs): Chip("고른 글 \(paragraphs.count)문단", icon: .symbol("text.quote"), onClose: dropSight)
-            case .document: Chip(own.document, mark: FileMark.painter(own.file, name: own.document), onClose: dropSight)
+            // 저장한 적 없는 문서에는 Finder의 아이콘이 없다. macOS의 빈 종이는 밝은 바탕에 묻힌다.
+            case .document: Chip(own.document, icon: own.file == nil ? .symbol("doc.text") : nil, mark: own.file.map { FileMark.painter($0, name: own.document) }, onClose: dropSight)
             case .nothing: Chip("문서 붙이기", icon: .symbol("plus"), onPress: { _ in seeDocument() })
             }
             chips.show([sight] + own.files.map { file in Chip(file.name, mark: FileMark.painter(file.url, name: file.name), onPress: { [weak self] _ in self?.preview(file) }, onClose: { detach(file.id) }) } + own.reading.map { Chip("\($0) 읽는 중", icon: .symbol("hourglass")) })

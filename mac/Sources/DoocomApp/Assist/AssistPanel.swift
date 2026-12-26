@@ -27,7 +27,7 @@ final class AssistPanel: Surface {
     private var isBrowsing = false
     private lazy var fresh = ToolButton("새 대화", icon: .symbol("square.and.pencil")) { [weak self] _ in self?.startOver() }
     private lazy var more = ToolButton("더 보기", icon: .symbol("ellipsis")) { [weak self] in self?.openMore($0) }
-    private lazy var down = PillButton("맨 아래로", height: 26) { [weak self] in self?.follow(true) }
+    private lazy var down = PillButton("맨 아래로", floats: true, height: 26) { [weak self] in self?.follow(true) }
     /// 새 글을 따라간다. 사람이 위로 올렸으면 멈춘다.
     private var follows = true
 

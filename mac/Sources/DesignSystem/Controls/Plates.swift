@@ -47,12 +47,14 @@ open class Plate: NSView {
 @MainActor
 public final class PillButton: NSButton {
     private let isPrimary: Bool
+    private let floats: Bool
     private let height: CGFloat
     private let act: @MainActor () -> Void
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
 
-    public init(_ title: String, isPrimary: Bool = false, height: CGFloat = 30, act: @escaping @MainActor () -> Void) {
-        (self.isPrimary, self.height, self.act) = (isPrimary, height, act)
+    /// `floats`면 글 위에 떠 있다. 비치는 색으로 칠하면 뒤의 글과 단추의 글이 포개진다.
+    public init(_ title: String, isPrimary: Bool = false, floats: Bool = false, height: CGFloat = 30, act: @escaping @MainActor () -> Void) {
+        (self.isPrimary, self.floats, self.height, self.act) = (isPrimary, floats, height, act)
         super.init(frame: .zero)
         self.title = title
         isBordered = false
@@ -80,8 +82,13 @@ public final class PillButton: NSButton {
 
     public override func draw(_ dirtyRect: NSRect) {
         let shape = NSBezierPath(roundedRect: bounds, xRadius: height / 2, yRadius: height / 2)
-        (isPrimary && isEnabled ? Palette.text : Palette.hover).setFill()
+        (floats ? Palette.panel : isPrimary && isEnabled ? Palette.text : Palette.hover).setFill()
         shape.fill()
+        if floats {
+            let edge = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: height / 2, yRadius: height / 2)
+            Palette.fieldBorder.setStroke()
+            edge.stroke()
+        }
         if isEnabled, isHighlighted || isHovering { (isHighlighted ? Palette.pressed : Palette.hover).setFill(); shape.fill() }
         let color = !isEnabled ? Palette.disabledText : isPrimary ? Palette.onText : Palette.text
         let label = NSAttributedString(string: title, attributes: [.font: Self.font, .foregroundColor: color])
