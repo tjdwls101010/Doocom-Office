@@ -31,8 +31,9 @@ use doocom_model::{
     frame::TextWrap,
     number::{Hidden, PageNumber},
     object::{Object, ShapeKind},
-    paragraph::{Control, ControlKind, Setting},
+    paragraph::{Control, ControlKind, List, Setting},
     position::{ParagraphPath, Position},
+    shown::blanks,
     style::{Border, Heading as ParaHeading, Script, StyleKind},
     table::Block,
 };
@@ -176,7 +177,7 @@ pub struct Copied {
 }
 
 /// 물음의 이름들
-const QUERIES: [&str; 23] = [
+const QUERIES: [&str; 25] = [
     "summary",
     "text",
     "fields",
@@ -200,6 +201,8 @@ const QUERIES: [&str; 23] = [
     "marks",
     "printed_numbers",
     "review",
+    "chosen",
+    "blanks",
 ];
 
 #[derive(Deserialize)]
@@ -270,6 +273,8 @@ impl Session {
     /// - `copy`: 고른 것이 없으면 `null`
     /// - `notes`: 각주와 미주의 `note.format` 인자를 함께
     /// - `review`: 아직 확인하지 않은 AI의 고침들. 없으면 `null`이다
+    /// - `chosen`: 고른 것이 걸친 문단들의 주소
+    /// - `blanks`: 채우라고 비워 둔 곳이 많은 문서인가
     /// - `export` `{"markdown": true}`
     pub fn query(&mut self, name: &str, params: Value) -> Result<Value, CommandError> {
         fn read<T: DeserializeOwned>(params: Value) -> Result<T, CommandError> {
@@ -311,6 +316,8 @@ impl Session {
             "missing_fonts" => json!(self.missing_fonts()),
             "printed_numbers" => json!(self.printed_numbers()),
             "review" => json!(self.review()),
+            "chosen" => json!(self.chosen_paragraphs()),
+            "blanks" => json!(self.has_blanks()),
             "marks" => json!(self.marks(read::<AskPage>(params)?.page)),
             "running" => {
                 let own: AskRunning = read(params)?;
@@ -1197,6 +1204,34 @@ impl Session {
             }
         }
         out
+    }
+
+    /// 채우라고 비워 둔 곳이 많은 문서인가: 채우지 않은 누름틀이 있거나, 왼쪽 칸에 글이 있는 빈칸이 다섯 이상이다.
+    pub fn has_blanks(&self) -> bool {
+        const MANY: usize = 5;
+        let is_empty = |own: &List| own.paragraphs.iter().all(|own| own.plain_text().trim().is_empty());
+        let mut count = 0;
+        for (_, own) in self.document().every_paragraph() {
+            if !blanks(own).is_empty() {
+                return true;
+            }
+            for (_, own) in own.controls() {
+                let Some(table) = own.table.as_deref() else { continue };
+                // 칸은 줄마다 왼쪽부터 놓여 있다.
+                let cells = table.cells.iter().zip(&own.lists);
+                let mut before: Option<(u16, bool)> = None;
+                for (cell, list) in cells {
+                    let is_blank = is_empty(list);
+                    let after_name = before.is_some_and(|(row, is_blank)| row == cell.row && !is_blank);
+                    count += usize::from(is_blank && after_name);
+                    before = Some((cell.row, is_blank));
+                }
+                if count >= MANY {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// 이 자리가 보이는 쪽. 1부터 센다.

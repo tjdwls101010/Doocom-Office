@@ -561,3 +561,61 @@ fn 요약한_모양을_그대로_명령에_넣을_수_있다() {
     assert_eq!(put_on(&mut session), 3);
     every_given_file(put_on);
 }
+
+#[test]
+fn 고른_것이_걸친_문단들을_말한다() {
+    let mut session = workshop();
+    let told = |session: &Session| {
+        session
+            .chosen_paragraphs()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+    assert!(told(&session).is_empty());
+    let at = |session: &Session, own: &str| {
+        let own = address(own);
+        doocom_model::position::Position {
+            path: own.resolve(session.document()).unwrap(),
+            offset: own.offset.unwrap(),
+        }
+    };
+    let (from, to) = (at(&session, "s1/p2@3"), at(&session, "s1/p3@1"));
+    session.select(from, to);
+    assert_eq!(told(&session), ["s1/p2", "s1/p3"]);
+    session
+        .select_cells(
+            &"s1/p4/t1".to_owned().try_into().unwrap(),
+            Some(serde_json::from_value(json!("r2c1:r3c2")).unwrap()),
+        )
+        .unwrap();
+    assert_eq!(
+        told(&session),
+        [
+            "s1/p4/t1/r2c1/p1",
+            "s1/p4/t1/r2c2/p1",
+            "s1/p4/t1/r3c1/p1",
+            "s1/p4/t1/r3c2/p1"
+        ]
+    );
+    session
+        .select_object(&"s1/p5/o1".to_owned().try_into().unwrap())
+        .unwrap();
+    assert_eq!(told(&session), ["s1/p5"]);
+}
+
+/// 이름 칸 옆의 빈칸이 다섯이면 양식이고, 넷이거나 빈칸끼리 이어지면 아니다.
+#[test]
+fn 채울_칸이_많은_문서를_알아본다() {
+    let made = |rows: Value| {
+        let mut session = Session::from_bytes(&hwpx(&[("<hp:t>양식</hp:t>", &[])]), fonts()).unwrap();
+        let count = rows.as_array().unwrap().len();
+        let table = json!({ "at": "s1/p1", "rows": count, "columns": 2, "text": rows });
+        session.run("table.create", table).unwrap();
+        session.has_blanks()
+    };
+    let rows = |count: usize| Value::Array(vec![json!(["이름", ""]); count]);
+    assert!(made(rows(5)));
+    assert!(!made(rows(4)));
+    assert!(!made(Value::Array(vec![json!(["", ""]); 8])));
+}

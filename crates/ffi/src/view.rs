@@ -8,7 +8,7 @@ use objc2_core_graphics::CGContext;
 use std::{ffi::c_char, ops::Range};
 
 /// HWPUNIT에서 포인트로
-const POINTS: f64 = 0.01;
+pub(crate) const POINTS: f64 = 0.01;
 
 /// 쪽의 왼쪽 위에서 잰 네모(포인트)
 #[repr(C)]

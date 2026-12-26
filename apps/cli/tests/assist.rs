@@ -183,7 +183,7 @@ fn 읽고_고치고_말하고_넣는다() {
         .filter(|own| own["kind"] != "models")
         .collect();
     let expected = [
-        json!({ "kind": "step", "number": number, "told": "'매출'을(를) 찾는 중" }),
+        json!({ "kind": "step", "number": number, "told": "'매출' 찾는 중" }),
         json!({ "kind": "step", "number": number, "told": "고치는 중" }),
         json!({ "kind": "message", "number": number }),
         json!({ "kind": "text", "number": number, "text": "매출을 고쳤습니다." }),

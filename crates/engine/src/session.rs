@@ -12,7 +12,7 @@ use crate::{
     picked::{Picked, Selected},
     registry::{self, CommandError, CommandInfo, Context, Lay, Outcome},
     repeated::Whereabouts,
-    review::{Review, SpotId},
+    review::{Review, Reviewed, SpotId},
     rows::Rows,
     save_guard::{self, Expect, SaveError},
     trial::{Held, Trial},
@@ -78,6 +78,7 @@ pub struct Session {
     /// 아직 문서에 있는 AI의 고침들과, 그 가운데 사람이 확인한 것
     pub(crate) review: Option<Arc<Review>>,
     pub(crate) confirmed: HashSet<SpotId>,
+    pub(crate) reviewed: Option<Reviewed>,
     pub(crate) whereabouts: Whereabouts,
     /// 모양을 입혀 보는 중이면, 시작할 때 붙든 것
     pub(crate) trial: Option<Trial>,
@@ -190,6 +191,7 @@ impl Session {
             accepted: Losses::default(),
             review: None,
             confirmed: HashSet::new(),
+            reviewed: None,
             whereabouts: Whereabouts::default(),
             trial: None,
         }
@@ -223,6 +225,7 @@ impl Session {
             accepted: Losses::default(),
             review: None,
             confirmed: HashSet::new(),
+            reviewed: None,
             whereabouts: Whereabouts::default(),
             trial: None,
         }
@@ -1136,6 +1139,27 @@ impl Session {
             let (styles, shape) = self.typing_shape();
             out.set_char(&styles, shape);
         }
+        out
+    }
+
+    /// 고른 것이 걸친 문단들. 개체를 골랐으면 그것이 달린 문단이고, 고른 것이 없으면 비어 있다.
+    pub fn chosen_paragraphs(&self) -> Vec<Address> {
+        let (from, to) = match self.selected() {
+            Selected::Caret { .. } => return vec![],
+            Selected::Object { object } => {
+                let at = object.resolve(&self.document).ok();
+                return at
+                    .map(|own| Address::of(&self.document, &own.path))
+                    .into_iter()
+                    .collect();
+            }
+            Selected::Text { from, to } | Selected::Cells { from, to, .. } => (from, to),
+        };
+        let parts = self
+            .looking(|context| context.span(&from, &to, false))
+            .unwrap_or_default();
+        let mut out: Vec<Address> = parts.iter().map(|own| Address::of(&self.document, &own.path)).collect();
+        out.dedup();
         out
     }
 
