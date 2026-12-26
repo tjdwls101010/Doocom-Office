@@ -8,7 +8,7 @@ final class AssistPane: NSView {
     private let preferences: Preferences
     private let center: AssistCenter
     private let rows = column([], spacing: 0)
-    private lazy var toggle = CheckBox("두컴 AI 쓰기") { [weak self] in self?.turn($0) }
+    private lazy var toggle = CheckBox("두컴 AI 사용") { [weak self] in self?.turn($0) }
     private lazy var mode = ChoiceField("새로 연 문서의 모드", Assistant.Mode.allCases.filter { $0 != .auto }.map { .init($0.rawValue, "\($0.name): \($0.told)") }) { [weak self] in Assistant.Mode(rawValue: $0).map { self?.preferences.assistMode = $0 } }
     private lazy var keeps = CheckBox("지난 대화를 이 Mac에 보관") { [weak self] in self?.preferences.assistKeeps = $0 }
     private lazy var clear = PushButton("모두 지우기…") { [weak self] in self?.clearRecords() }
@@ -20,8 +20,8 @@ final class AssistPane: NSView {
         super.init(frame: .zero)
         let intro = Label("열어 둔 문서를 보고 고치는 AI를 문서 옆에 둡니다. 부탁할 때만 문서의 글을 보냅니다.", Typeface.body, Palette.secondaryText, wraps: true)
         for own in [
-            Label("AI", Typeface.strong), Label("이 Mac에 깔아 둔 AI를 그대로 씁니다. 로그인도 그 AI의 것이고, 앱은 비밀번호나 열쇠를 읽지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true), rows, row([again, spacer()]),
-            Label("모드", Typeface.strong), mode, Label("‘자동’은 창마다 그때그때 고릅니다.", Typeface.label, Palette.secondaryText),
+            Label("AI", Typeface.strong), Label("이 Mac에 설치된 AI를 그대로 씁니다. 로그인도 그 AI의 것이고, 앱은 비밀번호나 로그인 정보를 읽지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true), rows, row([again, spacer()]),
+            Label("모드", Typeface.strong), mode, Label("‘자동’은 창마다 그때그때 선택합니다.", Typeface.label, Palette.secondaryText),
             Label("지난 대화", Typeface.strong), row([keeps, spacer(), clear]), Label("다른 곳으로 보내지 않습니다. 암호가 걸린 문서의 대화는 남기지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true),
         ] as [NSView] {
             body.addArrangedSubview(own)
@@ -102,16 +102,16 @@ final class AssistPane: NSView {
         var tools: [NSView] = []
         switch agent {
         case let own? where own.program != nil && own.status != .signedOut:
-            tools = isUsual ? [Label("기본으로 씀", Typeface.body, Palette.secondaryText)] : [PushButton("기본으로 쓰기") { [weak self] in self?.preferences.assistAgent = kind }]
+            tools = isUsual ? [Label("기본", Typeface.body, Palette.secondaryText)] : [PushButton("기본으로 사용") { [weak self] in self?.preferences.assistAgent = kind }]
         case let own? where own.status == .signedOut && own.program != nil: tools = [PushButton("로그인…") { [weak self] in self.map { $0.center.logIn(own.login, programs: $0.preferences.assistPrograms) } }]
-        default: tools = [PushButton("까는 법") { company?.install.map { _ = NSWorkspace.shared.open($0) } }]
+        default: tools = [PushButton("설치 방법") { company?.install.map { _ = NSWorkspace.shared.open($0) } }]
         }
         let head = row([dot, Label(company?.name ?? kind, NSFont.systemFont(ofSize: 13, weight: .medium)), Label(status, Typeface.body, Palette.secondaryText), spacer()] + tools)
         let place = agent?.program.map { ($0 as NSString).abbreviatingWithTildeInPath }
         let program = Label(place ?? "찾지 못했습니다", Typeface.label, Palette.secondaryText)
         (program.lineBreakMode, program.toolTip) = (.byTruncatingMiddle, agent?.program)
         program.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let choose = ToolButton("직접 고르기…", icon: nil, look: .menu) { [weak self] _ in self?.choose(kind) }
+        let choose = ToolButton("직접 선택…", icon: nil, look: .menu) { [weak self] _ in self?.choose(kind) }
         choose.takesFocus = true
         let terms = ToolButton("약관", icon: nil, look: .menu) { _ in company?.terms.map { _ = NSWorkspace.shared.open($0) } }
         terms.takesFocus = true
@@ -125,16 +125,16 @@ final class AssistPane: NSView {
         return stack
     }
 
-    /// 기본으로 쓰는 AI의 모델과 생각하는 정도. 부탁하는 칸에서 고르는 것과 같은 값이다.
+    /// 기본으로 쓰는 AI의 모델과 추론 강도. 부탁하는 칸에서 고르는 것과 같은 값이다.
     private func choices(_ agent: AssistAgent) -> NSView {
         let known = (preferences.assistKnown[agent.kind] ?? []).filter { $0.count == 2 }
-        let model = ChoiceField("모델", [.init("", known.isEmpty ? "기본 모델(한 번 부탁하면 고를 수 있습니다)" : "기본 모델")] + known.map { .init($0[0], $0[1]) }) { [weak self] in self?.preferences.assistModels[agent.kind] = $0.isEmpty ? nil : $0 }
+        let model = ChoiceField("모델", [.init("", known.isEmpty ? "기본 모델(한 번 부탁하면 선택할 수 있습니다)" : "기본 모델")] + known.map { .init($0[0], $0[1]) }) { [weak self] in self?.preferences.assistModels[agent.kind] = $0.isEmpty ? nil : $0 }
         model.show(preferences.assistModels[agent.kind] ?? "")
         var own: [NSView] = [model]
         if let levels = AssistCenter.efforts[agent.kind] {
-            let effort = ChoiceField("생각하는 정도", levels.map { .init($0.value, $0.name) }) { [weak self] in self?.preferences.assistEfforts[agent.kind] = $0 }
+            let effort = ChoiceField("추론 강도", levels.map { .init($0.value, $0.name) }) { [weak self] in self?.preferences.assistEfforts[agent.kind] = $0 }
             effort.show(preferences.assistEfforts[agent.kind] ?? agent.effort ?? "low")
-            own += [Label("생각하는 정도", Typeface.body, Palette.secondaryText), effort]
+            own += [Label("추론 강도", Typeface.body, Palette.secondaryText), effort]
         }
         return row([Label("모델", Typeface.body, Palette.secondaryText)] + own + [spacer()])
     }
@@ -142,7 +142,7 @@ final class AssistPane: NSView {
     private func choose(_ kind: String) {
         guard let window else { return }
         let panel = NSOpenPanel()
-        (panel.prompt, panel.message, panel.showsHiddenFiles) = ("고르기", "\(AssistCenter.name(kind))의 실행 파일(\(kind))을 고르세요.", true)
+        (panel.prompt, panel.message, panel.showsHiddenFiles) = ("선택", "\(AssistCenter.name(kind))의 실행 파일(\(kind))을 선택하세요.", true)
         panel.beginSheetModal(for: window) { [weak self] in
             guard $0 == .OK, let url = panel.url else { return }
             self?.preferences.assistPrograms[kind] = url.path

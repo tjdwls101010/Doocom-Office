@@ -264,6 +264,7 @@ public final class AssistRoom {
 public struct ReviewMark: Equatable, Sendable {
     public let id: UInt64
     public let number: Int
+    public let kind: ReviewSpot.Kind?
     /// 새로 쓴 글, 글이 빠진 자리(너비가 없다), 모양만 바뀐 문단의 줄
     public let written, cut, lines: [PagePlace]
     /// 문단의 처음부터 새로 썼는가
@@ -280,7 +281,7 @@ extension EngineSession {
                 return own.count == 5 ? PagePlace(page: Int(own[0]), rect: CGRect(x: own[1], y: own[2], width: own[3], height: own[4])) : nil
             }
         }
-        return (own.array ?? []).map { ReviewMark(id: UInt64($0["id"]?.number ?? 0), number: Int($0["number"]?.number ?? 0), written: places($0["written"]), cut: places($0["cut"]), lines: places($0["lines"]), startsParagraph: $0["starts"]?.bool ?? false) }
+        return (own.array ?? []).map { ReviewMark(id: UInt64($0["id"]?.number ?? 0), number: Int($0["number"]?.number ?? 0), kind: $0["kind"]?.string.flatMap(ReviewSpot.Kind.init), written: places($0["written"]), cut: places($0["cut"]), lines: places($0["lines"]), startsParagraph: $0["starts"]?.bool ?? false) }
     }
 
     /// 이 곳들을 확인했다. `nil`이면 모두다. 문서는 바뀌지 않는다.

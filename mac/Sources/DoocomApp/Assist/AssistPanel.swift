@@ -20,6 +20,8 @@ final class AssistPanel: Surface {
     private let start = NSStackView()
     private var ideas: [AssistIdea] = []
     private let setup = SetupCard()
+    /// 낮은 창에서는 연결을 고르는 카드가 다 들어가지 않는다.
+    private let setupScroll = NSScrollView()
     private let lock = LockCard()
     private let past = RecordList()
     /// 지난 대화를 보는 중이다.
@@ -40,7 +42,17 @@ final class AssistPanel: Surface {
         (layer.shadowOpacity, layer.shadowRadius, layer.shadowOffset) = (isFloating ? 0.28 : 0, 9, .zero)
         // 그림자는 본문 쪽으로만 진다. 위의 리본과 아래의 상태줄로 번지지 않게 왼쪽 끝에만 둔다.
         layer.shadowPath = CGPath(rect: CGRect(x: 0, y: 16, width: 24, height: max(0, bounds.height - 32)), transform: nil)
+        fold()
         FocusOrder.link(self)
+    }
+
+    /// 자리가 모자라면 인사말부터, 다음으로 아래의 할 일부터 접는다. 두면 머리글과 겹친다.
+    private func fold() {
+        guard !start.isHidden, let hello = start.arrangedSubviews.first, !(hello is IdeaRow) else { return }
+        let rows = start.arrangedSubviews.dropFirst()
+        let room = scroll.frame.height - 8
+        hello.isHidden = room < hello.fittingSize.height + IdeaRow.height * CGFloat(rows.count)
+        for (index, own) in rows.enumerated() { own.isHidden = room < IdeaRow.height * CGFloat(index + 1) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -69,7 +81,13 @@ final class AssistPanel: Surface {
         (scroll.documentView, scroll.drawsBackground, scroll.hasVerticalScroller, scroll.autohidesScrollers) = (holder, false, true, true)
         holder.translatesAutoresizingMaskIntoConstraints = false
         (start.orientation, start.spacing, start.alignment) = (.vertical, 0, .leading)
-        for view in [scroll, title, fresh, more, start, setup, down, lock, past, composer] as [NSView] {
+        let setupHolder = Flipped()
+        setup.pin(to: setupHolder, insets: NSEdgeInsets(top: 6, left: Self.margin, bottom: 12, right: Self.margin))
+        setupHolder.translatesAutoresizingMaskIntoConstraints = false
+        (setupScroll.documentView, setupScroll.drawsBackground, setupScroll.hasVerticalScroller, setupScroll.autohidesScrollers) = (setupHolder, false, true, true)
+        // 자리를 차지하는 막대는 카드의 오른쪽만 좁힌다.
+        for own in [scroll, setupScroll] { own.scrollerStyle = .overlay }
+        for view in [scroll, title, fresh, more, start, setupScroll, down, lock, past, composer] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -80,7 +98,8 @@ final class AssistPanel: Surface {
             scroll.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12), scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -6),
             holder.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), holder.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor), holder.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             start.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), start.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), start.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -14),
-            setup.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.margin), setup.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.margin), setup.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 18),
+            setupScroll.leadingAnchor.constraint(equalTo: leadingAnchor), setupScroll.trailingAnchor.constraint(equalTo: trailingAnchor), setupScroll.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12), setupScroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            setupHolder.topAnchor.constraint(equalTo: setupScroll.contentView.topAnchor), setupHolder.leadingAnchor.constraint(equalTo: setupScroll.contentView.leadingAnchor), setupHolder.widthAnchor.constraint(equalTo: setupScroll.contentView.widthAnchor),
             lock.leadingAnchor.constraint(equalTo: composer.leadingAnchor), lock.trailingAnchor.constraint(equalTo: composer.trailingAnchor), lock.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -8),
             past.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12), past.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.small), past.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.small), past.bottomAnchor.constraint(equalTo: bottomAnchor),
             down.centerXAnchor.constraint(equalTo: centerXAnchor), down.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -10),
@@ -175,8 +194,8 @@ final class AssistPanel: Surface {
         let isEmpty = assistant.turns.isEmpty
         past.isHidden = !isBrowsing
         if isBrowsing { past.update(assistant.past) }
-        setup.isHidden = isReady || !isEmpty || isBrowsing
-        if !setup.isHidden { setup.update(center.found, isLooking: center.isLooking) }
+        setupScroll.isHidden = isReady || !isEmpty || isBrowsing
+        if !setupScroll.isHidden { setup.update(center.found, isLooking: center.isLooking) }
         let isAsking = assistant.asking != nil && isReady && !isBrowsing
         if isAsking, let agent = assistant.agent { lock.update(agent.kind) }
         let wasAsking = !lock.isHidden
@@ -199,7 +218,7 @@ final class AssistPanel: Surface {
 
     private func showIdeas() {
         let (focus, hasBlanks) = focus()
-        let now = AssistIdea.ideas(focus, hasBlanks: hasBlanks)
+        let now = AssistIdea.ideas(focus, hasBlanks: hasBlanks, canEdit: assistant.modeNow != .ask)
         guard now != ideas || start.arrangedSubviews.isEmpty else { return }
         let isFirst = ideas.isEmpty
         ideas = now
@@ -217,6 +236,7 @@ final class AssistPanel: Surface {
             }
             start.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: start.widthAnchor).isActive = true
+            needsLayout = true
             if isFirst { row.rise(after: 0.03 * Double(index)) }
         }
     }
@@ -400,7 +420,7 @@ final class AssistPanel: Surface {
         let menu = NSMenu()
         for kind in AssistCenter.order {
             let own = center.agent(kind)
-            let reason: String? = own?.program == nil ? "깔려 있지 않습니다" : own?.status == .signedOut ? "로그인하지 않았습니다" : nil
+            let reason: String? = own?.program == nil ? "설치되지 않았습니다" : own?.status == .signedOut ? "로그인하지 않았습니다" : nil
             let item = ClosureItem(AssistCenter.name(kind) + (reason.map { " · \($0)" } ?? ""), unavailable: reason) { [weak self] in self?.preferences.assistAgent = kind }
             item.state = kind == assistant.agent?.kind ? .on : .off
             menu.addItem(item)
@@ -430,7 +450,7 @@ final class AssistPanel: Surface {
                     item.state = level.value == now ? .on : .off
                     own.addItem(item)
                 }
-                let effort = NSMenuItem(title: "생각하는 정도", action: nil, keyEquivalent: "")
+                let effort = NSMenuItem(title: "추론 강도", action: nil, keyEquivalent: "")
                 effort.submenu = own
                 menu.addItem(effort)
             }
@@ -463,9 +483,9 @@ final class AssistPanel: Surface {
     /// PDF의 글은 PDFKit이 뽑는다. 글이 없으면(훑어 만든 PDF) 붙이지 않고 그렇다고 말한다.
     nonisolated private static func read(_ url: URL) throws -> AssistAttachment {
         guard UTType(filenameExtension: url.pathExtension)?.conforms(to: .pdf) == true else { return try AssistAttachment(opening: url) }
-        guard let pdf = PDFDocument(url: url) else { throw EngineError(reason: "PDF를 열지 못했다") }
+        guard let pdf = PDFDocument(url: url) else { throw EngineError(reason: "PDF를 열지 못했습니다") }
         let pages = (0..<pdf.pageCount).map { "[\($0 + 1)쪽]\n\(pdf.page(at: $0)?.string ?? "")" }
-        guard pages.contains(where: { $0.count > 12 }) else { throw EngineError(reason: "글이 없는 PDF다. 쪽을 그림으로 저장해 붙인다") }
+        guard pages.contains(where: { $0.count > 12 }) else { throw EngineError(reason: "글이 들어 있지 않은 PDF입니다. 쪽을 그림으로 저장해 붙여 주세요") }
         return try AssistAttachment(opening: url, text: pages.joined(separator: "\n\n"))
     }
 
@@ -483,6 +503,7 @@ final class AssistPanel: Surface {
 /// 비어 있을 때의 할 일 하나
 @MainActor
 final class IdeaRow: NSView {
+    static let height: CGFloat = 36
     private let act: () -> Void
     private let idea: AssistIdea
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
@@ -493,7 +514,7 @@ final class IdeaRow: NSView {
         (self.idea, self.act) = (idea, act)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 36).isActive = true
+        heightAnchor.constraint(equalToConstant: Self.height).isActive = true
         focusRingType = .none
         toolTip = idea.ask
         setAccessibilityElement(true)

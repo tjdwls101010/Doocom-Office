@@ -48,10 +48,12 @@ final class ReviewMarks {
             (mark.id == opened ? Self.ink : Self.ink.withAlphaComponent(0.45)).setFill()
             for bar in Self.bars(mark.lines.map(view.viewRect)) { NSBezierPath(roundedRect: bar, xRadius: 1.25, yRadius: 1.25).fill() }
             for cut in mark.cut.map(view.viewRect) {
+                // 문단이 통째로 빠졌으면 다음 문단의 위에 있던 것이다. 그 문단에 큰 그림이 있으면 아래 끝은 한참 멀다.
+                let at = mark.kind == .removed ? cut.minY : cut.maxY
                 let wedge = NSBezierPath()
-                wedge.move(to: NSPoint(x: cut.minX - 4, y: cut.maxY + 4))
-                wedge.line(to: NSPoint(x: cut.minX, y: cut.maxY - 2))
-                wedge.line(to: NSPoint(x: cut.minX + 4, y: cut.maxY + 4))
+                wedge.move(to: NSPoint(x: cut.minX - 4, y: at + 4))
+                wedge.line(to: NSPoint(x: cut.minX, y: at - 2))
+                wedge.line(to: NSPoint(x: cut.minX + 4, y: at + 4))
                 wedge.close()
                 wedge.fill()
             }
@@ -80,7 +82,8 @@ final class ReviewMarks {
 
     /// 이어진 줄들은 막대 하나로 잇는다.
     static func bars(_ lines: [CGRect]) -> [CGRect] {
-        lines.sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }.reduce(into: [CGRect]()) { all, line in
+        // 단이나 칸이 나란하면 높이가 같은 줄이 번갈아 온다. 왼쪽의 것부터 이어야 끊기지 않는다.
+        lines.sorted { ($0.minX, $0.minY) < ($1.minX, $1.minY) }.reduce(into: [CGRect]()) { all, line in
             let bar = CGRect(x: line.minX - 9, y: line.minY, width: 2.5, height: line.height)
             if let last = all.last, abs(last.minX - bar.minX) < 1, bar.minY - last.maxY < line.height { all[all.count - 1] = last.union(bar) } else { all.append(bar) }
         }

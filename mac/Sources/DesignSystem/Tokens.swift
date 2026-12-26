@@ -75,7 +75,7 @@ public enum Palette {
     public static let plate = pair(.white, rgb(0.205, 0.210, 0.225), glass: (rgb(1, 1, 1, 0.62), rgb(1, 1, 1, 0.10)))
     /// 꺼진 글과 안내하는 글은 비치지 않는 색이다. `NSTextField`는 초점이 없을 때 글을 겹쳐 그려, 비치는 색이면 초점이 있을 때보다 진해진다.
     public static let disabledText = pair(rgb(0.715, 0.718, 0.724), rgb(0.42, 0.425, 0.44))
-    public static let placeholder = pair(rgb(0.44, 0.445, 0.455), rgb(0.655, 0.66, 0.675))
+    public static let placeholder = pair(rgb(0.44, 0.445, 0.455), rgb(0.655, 0.66, 0.675), glass: (rgb(0.33, 0.335, 0.345), rgb(0.90, 0.905, 0.915)))
     public static let danger = pair(rgb(0.78, 0.16, 0.14), rgb(1.0, 0.50, 0.46), glass: (rgb(0.64, 0.10, 0.08), rgb(1.0, 0.76, 0.72)))
 
     private static func rgb(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> NSColor {

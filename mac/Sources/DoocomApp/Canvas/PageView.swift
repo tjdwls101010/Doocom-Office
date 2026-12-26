@@ -178,6 +178,15 @@ public final class PageView: NSView, ShowsAccent {
         scroll(CGPoint(x: visibleRect.minX, y: min(max(visibleRect.minY + step, 0), max(0, bounds.height - visibleRect.height))))
     }
 
+    /// 오른쪽에 더 굴릴 수 있는 폭. 두컴 AI가 본문 위에 겹치면 그 아래의 글도 굴려서 볼 수 있어야 한다.
+    var spare: CGFloat = 0 {
+        didSet {
+            guard spare != oldValue else { return }
+            layoutPages()
+            enclosingScrollView.map { $0.contentView.scroll(to: $0.contentView.constrainBoundsRect($0.contentView.bounds).origin) }
+        }
+    }
+
     func layoutPages() {
         let sizes = (0..<session.pageCount).map { session.pageSize($0) }
         let visibleWidth = enclosingScrollView?.contentSize.width ?? 0
@@ -189,7 +198,7 @@ public final class PageView: NSView, ShowsAccent {
             defer { top += scaled.height + Self.gap }
             return CGRect(origin: CGPoint(x: ((width - scaled.width) / 2).rounded(), y: top), size: scaled)
         }
-        let size = NSSize(width: width, height: max(top, enclosingScrollView?.contentSize.height ?? 0))
+        let size = NSSize(width: width + spare, height: max(top, enclosingScrollView?.contentSize.height ?? 0))
         if frame.size != size { super.setFrameSize(size) }
     }
 

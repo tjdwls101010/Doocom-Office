@@ -255,7 +255,7 @@ struct AssistTests {
         let stage = try open("say 네", isReady: false)
         #expect(stage.panel.composer.isHidden)
         try Screen.shoot(stage.window.workspace, "assist-setup")
-        let use = try #require(stage.panel.descendants(PillButton.self).first { $0.title == "쓰기" })
+        let use = try #require(stage.panel.descendants(PillButton.self).first { $0.title == "사용" })
         use.press()
         #expect(!stage.panel.composer.isHidden && stage.window.preferences.assistAgent == "claude")
         // 끄면 모두 사라진다.
@@ -291,11 +291,14 @@ struct AssistTests {
         #expect(wide == Panels(sidebar: true, inspector: false, assist: true, floats: false))
         #expect(PanelRule.visible(view, width: 1000) == Panels(sidebar: false, inspector: false, assist: true, floats: false))
         #expect(PanelRule.visible(view, width: 760) == Panels(sidebar: false, inspector: false, assist: true, floats: true))
+        // 방금 ⌘F로 연 사이드바는 접지 않고, 두컴 AI가 본문 위로 겹친다.
+        view.favored = .sidebar
+        #expect(PanelRule.visible(view, width: 1000) == Panels(sidebar: true, inspector: false, assist: true, floats: true))
     }
 
-    @Test("어두운 화면과 리퀴드, 좁은 창에서도 잘리거나 겹치지 않는다")
+    @Test("어두운 화면, 좁은 창, 가장 낮은 창에서도 잘리거나 겹치지 않는다")
     func fits() throws {
-        for (name, appearance, size) in [("light", NSAppearance.Name.aqua, CGSize(width: 1240, height: 900)), ("dark", .darkAqua, CGSize(width: 1240, height: 900)), ("narrow", .aqua, CGSize(width: 700, height: 600))] {
+        for (name, appearance, size) in [("light", NSAppearance.Name.aqua, CGSize(width: 1240, height: 900)), ("dark", .darkAqua, CGSize(width: 1240, height: 900)), ("narrow", .aqua, CGSize(width: 700, height: 600)), ("least", .aqua, CGSize(width: 640, height: 420))] {
             let stage = try open(Self.edits, size: size)
             stage.window.window?.appearance = NSAppearance(named: appearance)
             #expect(Screen.faults(in: stage.panel).isEmpty, "\(name) 빈 화면: \(Screen.faults(in: stage.panel))")
@@ -304,7 +307,13 @@ struct AssistTests {
             stage.finish()
             stage.panel.open(stage.assistant.report?.spots.first)
             stage.bench.settle()
-            let faults = Screen.faults(in: stage.panel).filter { !$0.contains("Prose") }
+            // 고른 곳이 겹친 판에 가리지 않는다.
+            if stage.window.state.panels.floats {
+                let caret = stage.panel.convert(stage.bench.page.viewRect(stage.bench.session.caret), from: stage.bench.page)
+                #expect(caret.maxX < stage.panel.bounds.minX - 40, "\(name): \(caret)")
+            }
+            // ‘맨 아래로’는 대화 위에 떠 있는 것이다.
+            let faults = Screen.faults(in: stage.panel).filter { !$0.contains("맨 아래로") }
             #expect(faults.isEmpty, "\(name): \(faults)")
             try Screen.shoot(stage.window.workspace, "assist-open-\(name)")
         }
@@ -617,9 +626,39 @@ struct ReviewWordsTests {
         let own = try #require(ReviewWords.changed(spot("올해 예산은 모두 합해 120억 원이며 내년에는 더 늘릴 계획이다.", "올해 예산은 모두 합해 12억 원이며 내년에는 더 늘릴 계획이다.")))
         #expect(own.old == .init(head: "올해 예산은 모두 합해 ", body: "120억", tail: " 원이며 내년에는 더…"))
         #expect(own.new.body == "12억")
-        #expect(ReviewWords.line(spot("하나 둘 셋", "하나 셋")).value == "지움: 둘")
+        #expect(ReviewWords.line(spot("하나 둘 셋", "하나 셋")).value == "삭제: 둘")
         #expect(ReviewWords.line(spot("앞의 말", "완전히 새 글")).value == "완전히 새 글")
         #expect(ReviewWords.changed(spot("", "새 글")) == nil)
+    }
+
+    @Test("모양의 값은 대화상자와 같은 말로 하고, 엔진이 쓰는 이름은 보이지 않는다")
+    func looksInWords() {
+        let told = { (char: JSONValue, para: JSONValue) in
+            ReviewWords.look(ReviewSpot(ids: [1], number: 1, kind: .look, at: "s1/p1", page: 1, label: nil, before: nil, after: "", written: [], cut: [], paragraphs: [], count: 1, look: ReviewSpot.Look(char: char, para: para, style: nil, mixed: false, object: [], body: 1, inside: 0, othersBody: 0, othersInside: 0), setting: nil, canRevert: true))
+        }
+        #expect(told([:], ["condense": 20]) == "최소 공백 → 80%")
+        #expect(told(["shade": "#FFFF00"], [:]) == "음영 색 → #FFFF00")
+        #expect(told(["script": "superscript"], [:]) == "첨자 → 위 첨자")
+        #expect(told(["relief": "raised"], [:]) == "양각·음각 → 양각")
+        #expect(told(["emphasis": 3], [:]) == "강조점 바뀜")
+        #expect(told(["spacing": ["hangul": -5, "latin": -5]], [:]) == "자간 → -5%")
+        #expect(told([:], ["무엇": true]) == "그 밖의 모양 켬")
+    }
+
+    @Test("글이 없는 문단의 변화도 완결된 말로 한다")
+    func emptyChanges() {
+        let told = { (kind: ReviewSpot.Kind, count: Int) in ReviewWords.line(ReviewSpot(ids: [1], number: 1, kind: kind, at: "s1/p1", page: 1, label: nil, before: nil, after: nil, written: [], cut: [], paragraphs: [], count: count, look: nil, setting: nil, canRevert: true)).value }
+        #expect(told(.added, 1) == "빈 문단 추가" && told(.added, 3) == "새 문단 3개" && told(.removed, 1) == "빈 문단 삭제" && told(.moved, 1) == "문단 이동")
+    }
+
+    @Test("답만 하는 모드에서는 고치는 일을 권하지 않는다")
+    func ideas() {
+        for focus in [AssistIdea.Focus.none, .text, .table] {
+            let own = AssistIdea.ideas(focus, hasBlanks: true, canEdit: false)
+            #expect(own.count >= 2 && own.allSatisfy { !$0.edits }, "\(own.map(\.title))")
+            #expect(AssistIdea.ideas(focus, hasBlanks: false).count >= 3)
+        }
+        #expect(AssistIdea.ideas(.none, hasBlanks: true).first?.title == "양식 채우기")
     }
 
     @Test("한도가 풀리는 때는 오늘이면 시각만 말한다")

@@ -68,7 +68,7 @@ extension DocumentWindowController: AssistHost {
         if !preferences.assistIsOn { preferences.assistIsOn = true }
         if options.assist, state.panels.assist { return closeAssistant() }
         if AssistCenter.shared.found == nil { AssistCenter.shared.look(programs: preferences.assistPrograms) }
-        change { $0.assist = true }
+        change { ($0.assist, $0.favored) = (true, nil) }
         assistant?.isShown = true
         workspace.layoutSubtreeIfNeeded()
         workspace.assist?.update()
@@ -105,8 +105,9 @@ extension DocumentWindowController: AssistHost {
         pageView.refresh()
         guard state.panels.floats, let panel = workspace.assist else { return }
         let hidden = pageView.convert(panel.bounds, from: panel).minX
-        let place = pageView.viewRect(session.caret)
-        if place.maxX > hidden - 12 { pageView.scroll(CGPoint(x: pageView.visibleRect.minX + place.maxX - hidden + 40, y: pageView.visibleRect.minY)) }
+        // 커서는 바뀐 글의 처음에 있다. 뒤따르는 몇 낱말까지 보이게 한다.
+        let place = pageView.viewRect(session.caret).maxX + 120
+        if place > hidden { pageView.scroll(CGPoint(x: pageView.visibleRect.minX + place - hidden, y: pageView.visibleRect.minY)) }
     }
 
     /// 고른 것과, 채울 칸이 많은 문서인가
