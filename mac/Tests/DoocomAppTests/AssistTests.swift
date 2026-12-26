@@ -157,6 +157,24 @@ struct AssistTests {
         #expect(asks[0].contains("이 문단들만 고칠 수 있다") && asks[1].contains("문서를 보지 않고 답한다"))
     }
 
+    @Test("보고 있는 문서는 이름과 Finder의 아이콘으로 말한다")
+    func namesDocument() throws {
+        let stage = try open("say 네")
+        let titles = { stage.panel.composer.descendants(Chip.self).map { $0.accessibilityLabel() ?? "" } }
+        let file = stage.folder.appending(path: "2026년 사업 추진 계획(안) 최종 수정본 회람용 배포본.hwpx")
+        try Data().write(to: file)
+        let document = NSDocument()
+        document.fileURL = file
+        document.addWindowController(stage.window)
+        defer { document.close() }
+        stage.panel.update()
+        #expect(titles().contains(file.lastPathComponent), "\(titles())")
+        let mark = FileMark.painter(file, name: file.lastPathComponent)(false)
+        #expect(mark?.isValid == true && mark?.tiffRepresentation != FileMark.painter(nil, name: "가.pdf")(false)?.tiffRepresentation)
+        try Screen.shoot(stage.window.workspace, "assist-named")
+        #expect(Screen.faults(in: stage.panel).isEmpty, "\(Screen.faults(in: stage.panel))")
+    }
+
     @Test("암호가 걸린 문서는 보내기 전에 한 번 묻고, 보내지 않으면 적은 글이 남는다")
     func asks() throws {
         let stage = try open("say 네\n---\nsay 네")
@@ -372,6 +390,30 @@ extension AssistTests {
         #expect(prose.selectedRange() == NSRange(location: 3, length: 2), "\(prose.selectedRange())")
         prose.keyDown(with: try key("\r", 0x24))
         #expect(gone == "s1/p5")
+    }
+
+    @Test("일하는 동안 마친 일이 쌓이고, 도구를 쓰지 않을 때는 추론하는 중이라고 말한다. 답이 오면 사라진다")
+    func tellsSteps() throws {
+        let stage = try open(#"""
+            call read {"pages": [1]}
+            call read {"find": "예산"}
+            call read {"find": "예산"}
+            touch read
+            wait go
+            say 네
+            """#)
+        stage.send("살펴봐 줘")
+        stage.wait("읽지 않는다") { stage.has("read") && stage.assistant.turns.last?.done.count == 2 }
+        let own = try #require(stage.assistant.turns.last)
+        #expect(own.done == [.init(name: "1쪽 읽기"), .init(name: "'예산' 찾기", times: 2)] && own.step == "추론하는 중", "\(own)")
+        let shown = { stage.panel.descendants(StepList.self).last { !$0.isHiddenOrHasHiddenAncestor }?.descendants(Label.self).map(\.stringValue) }
+        #expect(shown() == ["1쪽 읽기", "'예산' 찾기 2번"])
+        stage.panel.descendants(WorkingLine.self).last?.since = Date(timeIntervalSinceNow: -75)
+        try Screen.shoot(stage.window.workspace, "assist-working")
+        #expect(Screen.faults(in: stage.panel).isEmpty, "\(Screen.faults(in: stage.panel))")
+        stage.touch("go")
+        stage.finish()
+        #expect(shown() == nil)
     }
 
     private func key(_ text: String, _ code: UInt16) throws -> NSEvent {

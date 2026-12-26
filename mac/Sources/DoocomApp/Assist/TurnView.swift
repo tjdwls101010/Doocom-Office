@@ -12,6 +12,7 @@ final class TurnView: NSStackView {
     /// 조각이 없으면 글이 위로 붙는다.
     private lazy var below = asked.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: 1)
     private let working = WorkingLine()
+    private let steps = StepList()
     private let answer = Prose.make()
     private let facts = Label("", Typeface.body, Palette.secondaryText, wraps: true)
     private let factsLine: NSStackView
@@ -53,7 +54,7 @@ final class TurnView: NSStackView {
             below, asked.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 14), asked.trailingAnchor.constraint(lessThanOrEqualTo: bubble.trailingAnchor, constant: -14), asked.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -10),
             bubble.topAnchor.constraint(equalTo: holder.topAnchor), bubble.bottomAnchor.constraint(equalTo: holder.bottomAnchor), bubble.trailingAnchor.constraint(equalTo: holder.trailingAnchor), bubble.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor, constant: 36), fits,
         ])
-        for own in [holder, working, answer, factsLine, card, all, trouble] as [NSView] {
+        for own in [holder, steps, working, answer, factsLine, card, all, trouble] as [NSView] {
             addArrangedSubview(own)
             own.widthAnchor.constraint(equalTo: widthAnchor).isActive = own !== all
         }
@@ -72,7 +73,7 @@ final class TurnView: NSStackView {
         if turn.ask != self.turn?.ask { asked.tell(turn.ask) }
         if turn.chips != self.turn?.chips {
             below.constant = turn.chips.isEmpty ? 1 : 6
-            chips.show(turn.chips.map { Chip($0, icon: .symbol($0.hasPrefix("고른 글") ? "text.quote" : "doc.text")) })
+            chips.show(turn.chips.map { $0.hasPrefix("고른 글") ? Chip($0, icon: .symbol("text.quote")) : Chip($0, mark: FileMark.painter(nil, name: $0)) })
         }
         let old = self.turn
         self.turn = turn
@@ -85,7 +86,9 @@ final class TurnView: NSStackView {
         // 답하는 동안에는 몰랐던 곳을 끝나면 안다.
         if shows, old?.state != turn.state { answer.render() }
         working.isHidden = !isWorking || shows
-        working.text = turn.step ?? "생각하는 중"
+        (working.text, working.since) = (turn.step ?? Assistant.thinking, turn.since)
+        steps.isHidden = working.isHidden || turn.done.isEmpty
+        steps.show(turn.done)
         if turn.facts != old?.facts { facts.tell(turn.facts ?? "") }
         factsLine.isHidden = turn.facts == nil
         card.isHidden = spots.isEmpty
@@ -112,6 +115,44 @@ final class TurnView: NSStackView {
             (own.duration, own.timingFunction) = (0.18, CAMediaTimingFunction(name: .easeOut))
             layer?.add(own, forKey: own.keyPath)
         }
+    }
+}
+
+/// 마친 일들. 가장 새것 넷만 보이고 앞의 것은 수로 말한다. 답이 오면 사라진다.
+@MainActor
+final class StepList: NSStackView {
+    private static let most = 4
+    private var shown: [AssistTurn.Done] = []
+
+    init() {
+        super.init(frame: .zero)
+        (orientation, spacing, alignment) = (.vertical, 5, .leading)
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityLabel("마친 일")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    func show(_ done: [AssistTurn.Done]) {
+        guard done != shown else { return }
+        shown = done
+        arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let hidden = done.count - Self.most
+        if hidden > 0 { add("앞의 \(hidden)단계", isDone: false) }
+        for own in done.suffix(Self.most) { add(own.times > 1 ? "\(own.name) \(own.times)번" : own.name, isDone: true) }
+    }
+
+    private func add(_ text: String, isDone: Bool) {
+        let mark = NSImageView(image: isDone ? Icon.symbol("checkmark").image(points: 9.5) : NSImage())
+        mark.contentTintColor = Palette.secondaryText
+        mark.setAccessibilityElement(false)
+        mark.fixed(width: 16, height: 14)
+        let label = Label(text, Typeface.body, Palette.secondaryText)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let own = row([mark, label], spacing: 8)
+        addArrangedSubview(own)
+        own.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor).isActive = true
     }
 }
 

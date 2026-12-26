@@ -143,6 +143,9 @@ final class Composer: Plate, NSTextViewDelegate {
 
     struct Shown: Equatable {
         var sight: Assistant.Sight
+        /// 문서의 이름과, 저장한 적이 있으면 그 파일
+        var document: String
+        var file: URL?
         var files: [Assistant.Attached]
         var mode: Assistant.Mode
         var agent: String?
@@ -161,13 +164,13 @@ final class Composer: Plate, NSTextViewDelegate {
         let old = shown
         shown = own
         input.placeholder = own.placeholder
-        if own.sight != old?.sight || own.files != old?.files {
+        if own.sight != old?.sight || own.files != old?.files || own.document != old?.document || own.file != old?.file {
             let sight: NSView = switch own.sight {
             case .chosen(let paragraphs): Chip("고른 글 \(paragraphs.count)문단", icon: .symbol("text.quote"), onClose: dropSight)
-            case .document: Chip("이 문서", icon: .symbol("doc"), onClose: dropSight)
+            case .document: Chip(own.document, mark: FileMark.painter(own.file, name: own.document), onClose: dropSight)
             case .nothing: Chip("문서 붙이기", icon: .symbol("plus"), onPress: { _ in seeDocument() })
             }
-            chips.show([sight] + own.files.map { file in Chip(file.name, icon: .symbol("paperclip"), onClose: { detach(file.id) }) })
+            chips.show([sight] + own.files.map { file in Chip(file.name, mark: FileMark.painter(nil, name: file.name), onClose: { detach(file.id) }) })
         }
         if own.mode != old?.mode || own.agent != old?.agent || own.kind != old?.kind || own.canEdit != old?.canEdit {
             let attach = ToolButton("파일 붙이기", icon: .symbol("plus")) { [weak self] in self?.onAttach($0) }
@@ -287,6 +290,8 @@ final class SendButton: NSButton {
 @MainActor
 final class Wrapping: NSView {
     private static let gap: CGFloat = 6
+    /// 긴 이름 하나가 줄을 다 차지하지 않게 한다. 온전한 이름은 도움말에 있다.
+    private static let most: CGFloat = 220
     private var width: CGFloat = 0
     override var isFlipped: Bool { true }
 
@@ -304,7 +309,7 @@ final class Wrapping: NSView {
         var (x, y): (CGFloat, CGFloat) = (0, 0)
         return subviews.map { own in
             var size = own.intrinsicContentSize
-            size.width = min(size.width, width)
+            size.width = min(size.width, width, Self.most)
             if x > 0, x + size.width > width { (x, y) = (0, y + size.height + Self.gap) }
             defer { x += size.width + Self.gap }
             return CGRect(origin: CGPoint(x: x, y: y), size: size)
@@ -321,4 +326,15 @@ final class Wrapping: NSView {
     }
 
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: places(width > 0 ? width : 300).map(\.maxY).max() ?? 0) }
+}
+
+/// Finder에 보이는 파일의 아이콘. 그림을 따로 두지 않고 macOS에서 빌린다.
+@MainActor
+enum FileMark {
+    /// 파일이 있으면 그 파일의 것이고(사람이 바꾼 아이콘도 있다), 없으면 이름의 확장자가 뜻하는 종류의 것이다.
+    static func painter(_ file: URL?, name: String) -> @MainActor (_ dark: Bool) -> NSImage? {
+        let kind = UTType(filenameExtension: (name as NSString).pathExtension) ?? .data
+        let image = file.flatMap { FileManager.default.fileExists(atPath: $0.path) ? NSWorkspace.shared.icon(forFile: $0.path) : nil } ?? NSWorkspace.shared.icon(for: kind)
+        return { _ in image }
+    }
 }

@@ -109,6 +109,12 @@ pub enum Event {
     Step {
         number: u64,
         told: String,
+        /// 마친 뒤에 부를 이름: "4쪽 읽기"
+        name: String,
+    },
+    /// 도구의 답을 받고 생각하는 중이다.
+    Thinking {
+        number: u64,
     },
     /// 새 말을 시작한다.
     Message {
@@ -698,8 +704,9 @@ impl RoomInside {
                 drop(state);
                 return self.fail(number, fault);
             }
+            Said::Thinking => Event::Thinking { number },
             // 무엇을 하는지는 도구를 부를 때 더 자세히 안다.
-            Said::Alive | Said::Thinking | Said::Tool(_) | Said::Unknown(_) | Said::Ready { .. } => return,
+            Said::Alive | Said::Tool(_) | Said::Unknown(_) | Said::Ready { .. } => return,
         };
         drop(state);
         (self.tell)(event);
@@ -755,14 +762,15 @@ impl RoomInside {
             Some((turn.number, turn.work.clone()))
         };
         let Some((number, work)) = find() else { return over() };
-        if let Some(told) = step(tool, &with) {
-            (self.tell)(Event::Step { number, told });
+        if let Some((told, name)) = step(tool, &with) {
+            (self.tell)(Event::Step { number, told, name });
         }
         let mut held = work.lock().unwrap_or_else(PoisonError::into_inner);
         let answer = catch_unwind(AssertUnwindSafe(|| held.call(tool, with)));
         drop(held);
         match find() {
             Some((now, _)) if now == number => {
+                (self.tell)(Event::Thinking { number });
                 answer.unwrap_or_else(|_| Answer::error("내부 오류가 났다. 다른 방법으로 한다"))
             }
             _ => over(),
@@ -806,7 +814,7 @@ pub(crate) fn now() -> u64 {
 }
 
 /// 도구를 부른 것을 사람에게 보일 말로. 문서의 주소는 사람이 모르므로 적지 않는다.
-fn step(tool: &str, with: &Value) -> Option<String> {
+fn step(tool: &str, with: &Value) -> Option<(String, String)> {
     let text = |name: &str| with[name].as_str().filter(|own| !own.is_empty());
     let pages: Vec<String> = with["pages"]
         .as_array()
@@ -822,17 +830,26 @@ fn step(tool: &str, with: &Value) -> Option<String> {
         };
         run(&pages)
     });
+    let both = |told: &str, name: &str| (told.to_owned(), name.to_owned());
     Some(match (tool, text("view")) {
-        ("read", Some("picture")) => format!("{}의 모습을 보는 중", pages.unwrap_or("쪽".into())),
-        ("read", Some("attachment")) => format!("'{}' 읽는 중", text("name").unwrap_or("자료")),
-        ("read", Some("looks" | "formats" | "styles")) => "글과 문단의 모양을 살피는 중".into(),
+        ("read", Some("picture")) => {
+            let pages = pages.unwrap_or("쪽".into());
+            (format!("{pages}의 모습을 보는 중"), format!("{pages}의 모습 보기"))
+        }
+        ("read", Some("attachment")) => {
+            let own = text("name").unwrap_or("자료");
+            (format!("'{own}' 읽는 중"), format!("'{own}' 읽기"))
+        }
+        ("read", Some("looks" | "formats" | "styles")) => {
+            both("글과 문단의 모양을 살피는 중", "글과 문단의 모양 살피기")
+        }
         ("read", _) => match (text("find"), pages) {
-            (Some(find), _) => format!("'{find}' 찾는 중"),
-            (None, Some(pages)) => format!("{pages}을 읽는 중"),
-            _ => "문서를 읽는 중".into(),
+            (Some(find), _) => (format!("'{find}' 찾는 중"), format!("'{find}' 찾기")),
+            (None, Some(pages)) => (format!("{pages}을 읽는 중"), format!("{pages} 읽기")),
+            _ => both("문서를 읽는 중", "문서 읽기"),
         },
-        ("commands", _) => "고치는 방법을 찾는 중".into(),
-        ("edit", _) => "고치는 중".into(),
+        ("commands", _) => both("고치는 방법을 찾는 중", "고치는 방법 찾기"),
+        ("edit", _) => both("고치는 중", "고치기"),
         _ => return None,
     })
 }
