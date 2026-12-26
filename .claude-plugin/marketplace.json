@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "doocom",
+  "description": "Skills for working with Hancom Office (한/글) documents through Doocom Office",
+  "owner": {
+    "name": "Doocom Office",
+    "url": "https://github.com/tjdwls101010/Doocom-Office"
+  },
+  "plugins": [
+    {
+      "name": "hancom",
+      "source": "./plugins/hancom",
+      "description": "Make and change Hancom Office (한/글) documents, HWPX and HWP, with the doocom command line tool"
+    }
+  ]
+}
