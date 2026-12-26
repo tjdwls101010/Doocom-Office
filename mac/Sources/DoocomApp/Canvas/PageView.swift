@@ -615,6 +615,9 @@ public final class PageView: NSView, ShowsAccent {
 
     // MARK: 링크 위
 
+    /// 문서를 연 Return을 아직 떼지 않았다. 되풀이해 오는 것은 이 문서에 친 것이 아니다.
+    var ignoresHeldReturn = false
+
     /// 포인터가 올라간 링크. 잠깐 머물면 주소를 보인다. 누르기 전에 어디로 가는지 알아야 한다.
     var hovered: (link: FieldEntry, at: CGPoint)? {
         didSet {

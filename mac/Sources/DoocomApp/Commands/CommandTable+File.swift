@@ -4,6 +4,7 @@ import DesignSystem
 extension CommandTable {
     static let file: [Command] = [
         Command("file.new", "새 문서", "New Document", ["새 글"], icon: .symbol("doc.badge.plus"), .at(.file, 0), .system(#selector(NSDocumentController.newDocument(_:))), keys: [.mac("⌘N"), .hancom("⌥N")]),
+        Command("file.template", "템플릿에서 새로 만들기…", "New from Template", ["서식", "양식", "견본", "문서마당", "보고서", "계획서", "업무보고", "공문", "회의록"], icon: .symbol("doc.text"), .at(.file, 0), .screen(.templates), keys: [.mac("⇧⌘N")]),
         Command("file.start", "첫 화면…", "Start Screen", ["문서마당", "서식", "최근 문서"], icon: .symbol("square.grid.2x2"), .at(.file, 0), .screen(.start), keys: [.hancom("⌃⌥N")]),
         Command("file.open", "열기…", "Open", ["불러오기"], icon: .symbol("folder"), .at(.file, 0), .system(#selector(NSDocumentController.openDocument(_:))), keys: [.mac("⌘O"), .hancom("⌥O")]),
         Command("file.close", "닫기", "Close", ["문서 닫기"], .at(.file, 1), .system(#selector(NSWindow.performClose(_:))), keys: [.mac("⌘W")]),

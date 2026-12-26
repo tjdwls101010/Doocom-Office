@@ -102,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         switch action {
         case .about: show("\(Brand.current.name)에 관하여") { AboutView() }
         case .start: showStart()
+        case .templates: showTemplates()
         case .settings: show("설정") { [preferences] in SettingsView(preferences: preferences) }
         case .assistSettings:
             act(.settings)
@@ -144,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             panels[title] = window
         }
         guard let window = panels[title] else { return }
-        let start = (window.contentView as? StartView)?.start
+        let start = (window.contentView as? any OpeningScreen)?.start
         window.initialFirstResponder = start
         window.makeKeyAndOrderFront(nil)
         // 앞으로 나오면서 AppKit이 첫 칸으로 초점을 옮길 수 있다. 하려던 일에 다시 둔다.
@@ -154,18 +155,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// 떠 있는 그 이름의 창
     func panel(_ title: String) -> NSWindow? { panels[title] }
 
-    private func showStart() {
+    private func showStart(returning: Bool = false) {
         show(Brand.current.name, isFresh: true) { [preferences] in
             let recents = NSDocumentController.shared.recentDocumentURLs.map { url in
                 StartView.Recent(url: url, modified: try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
             }
-            let view = StartView(recents: recents, looks: LookCards.needed(preferences) ? LookCards(preferences) : nil)
+            let view = StartView(recents: recents, looks: LookCards.needed(preferences) ? LookCards(preferences) : nil, returning: returning)
+            view.onTemplates = { [weak self] in self?.showTemplates() }
             view.onNew = { (NSDocumentController.shared as? DocumentController)?.make($0) }
             view.onOpen = { NSDocumentController.shared.openDocument(nil) }
             view.onRecent = { url in
                 NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in if let error { NSApp.presentError(error) } }
             }
             return view
+        }
+    }
+
+    /// 첫 화면과 같은 창에서 고른다. 첫 화면을 보던 중이면 거기로 돌아갈 수 있고, 메뉴로 바로 왔으면 닫는 것이 돌아가는 것이다.
+    private func showTemplates() {
+        let own = panels[Brand.current.name].flatMap { $0.isVisible ? $0 : nil }
+        if let own, own.contentView is TemplateGallery { return own.makeKeyAndOrderFront(nil) }
+        let returns = own?.contentView is StartView
+        show(Brand.current.name, isFresh: true) {
+            TemplateGallery(returns: returns, onStart: { (NSDocumentController.shared as? DocumentController)?.make($0) }, onLeave: { [weak self] in returns ? self?.showStart(returning: true) : self?.panels[Brand.current.name]?.close() })
         }
     }
 }
@@ -182,6 +194,6 @@ extension AppDelegate: NSMenuItemValidation {
     /// 문서가 있어야 하는 기능은 끈다.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let own = menuItem.representedObject as? MenuCommand, case .screen(let action) = CommandTable[own.id].action else { return false }
-        return [.start, .settings, .about, .shortcutHelp, .website].contains(action)
+        return [.start, .templates, .settings, .about, .shortcutHelp, .website].contains(action)
     }
 }

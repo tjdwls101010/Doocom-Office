@@ -24,6 +24,13 @@ final class HancomDocument: NSDocument {
         (self.session, savingFormat, fileType) = (session, format, DocumentController.type)
     }
 
+    /// 템플릿으로 시작한 문서. 저장한 적이 없고 고친 것도 없다.
+    convenience init(_ template: Template, format: String) throws {
+        self.init()
+        (session, savingFormat, fileType) = (try EngineSession(newDocument: format, template: template.key), format, DocumentController.type)
+        (displayName, suggested) = (template.name, (template.name, nil))
+    }
+
     /// `original`의 지금 내용으로 만든, 저장한 적 없는 문서. 표준 복제는 임시 파일에 저장했다 읽는데, 우리는 저장을 엔진에 맡겨 그 길이 없다.
     private convenience init(duplicating original: HancomDocument, _ session: EngineSession) throws {
         self.init()

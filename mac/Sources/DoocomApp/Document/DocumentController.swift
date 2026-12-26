@@ -32,13 +32,22 @@ final class DocumentController: NSDocumentController {
     override func newDocument(_ sender: Any?) { make(.blank) }
 
     /// 새 문서를 열어 창을 보인다. 형식은 설정을 따른다.
-    func make(_ template: StartView.Template) {
+    func make(_ paper: StartView.Paper) { open { try HancomDocument(newDocument: $0, setup: paper.setup) } }
+
+    /// 템플릿으로 시작한 문서를 열고, 채우기 시작할 자리에 초점을 둔다.
+    func make(_ template: Template) { (open { try HancomDocument(template, format: $0) }?.windowControllers.first as? DocumentWindowController)?.startFilling() }
+
+    private func open(_ make: (_ format: String) throws -> HancomDocument) -> HancomDocument? {
         do {
-            let document = try HancomDocument(newDocument: preferences.newDocumentFormat, setup: template.setup)
+            let document = try make(preferences.newDocumentFormat)
             addDocument(document)
             document.makeWindowControllers()
             document.showWindows()
-        } catch { presentError(error) }
+            return document
+        } catch {
+            presentError(error)
+            return nil
+        }
     }
 
     override func beginOpenPanel(_ openPanel: NSOpenPanel, forTypes inTypes: [String]?) async -> Int {

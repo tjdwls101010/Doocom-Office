@@ -365,7 +365,7 @@ fn 누른_그림을_고르고_글을_누르면_고르지_않는다() {
 fn 새_문서를_만들어_형식을_골라_저장한다() {
     let folder = tempfile::tempdir().unwrap();
     for (format, name) in [(c"hwpx", "a.hwpx"), (c"hwp", "b.hwp"), (c"hwpx", "c.hwp")] {
-        let session = unsafe { doocom_new(format.as_ptr(), std::ptr::null_mut()) };
+        let session = unsafe { doocom_new(format.as_ptr(), std::ptr::null(), std::ptr::null_mut()) };
         assert!(!session.is_null());
         let own = unsafe { &mut *session };
         assert!(unsafe { doocom_type_text(own, c"새 글".as_ptr(), 0.0) }.is_null());
@@ -388,8 +388,36 @@ fn 새_문서를_만들어_형식을_골라_저장한다() {
         unsafe { doocom_close(opened) };
     }
     let mut why = std::ptr::null_mut();
-    assert!(unsafe { doocom_new(c"doc".as_ptr(), &raw mut why) }.is_null());
+    assert!(unsafe { doocom_new(c"doc".as_ptr(), std::ptr::null(), &raw mut why) }.is_null());
     assert!(taken(why).contains("hwpx"));
+}
+
+#[test]
+fn 템플릿으로_시작한_문서는_고치지_않은_것이고_채울_곳을_답한다() {
+    let list: Value = serde_json::from_str(&taken(doocom_templates())).unwrap();
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 5);
+    for own in list {
+        let key = own["key"].as_str().unwrap();
+        for word in ["name", "about", "parts", "group"] {
+            assert!(!own[word].as_str().unwrap().is_empty(), "{key} {word}");
+        }
+        let given = CString::new(key).unwrap();
+        let session = unsafe { doocom_new(c"hwpx".as_ptr(), given.as_ptr(), std::ptr::null_mut()) };
+        let mut own = Opened {
+            session,
+            folder: tempfile::tempdir().unwrap(),
+        };
+        let state: Value = serde_json::from_str(&taken(doocom_state(own.session()))).unwrap();
+        assert!(state["modified"] == false && state["can_undo"] == false, "{state}");
+        let left = own.ask("unfilled", &json!({}));
+        assert_eq!(left["template"], key);
+        assert!(!left["places"].as_array().unwrap().is_empty());
+    }
+    assert_eq!(Opened::new().ask("unfilled", &json!({})), Value::Null);
+    let mut why = std::ptr::null_mut();
+    assert!(unsafe { doocom_new(c"hwpx".as_ptr(), c"없는 것".as_ptr(), &raw mut why) }.is_null());
+    assert!(taken(why).contains("없는 것"));
 }
 
 #[test]

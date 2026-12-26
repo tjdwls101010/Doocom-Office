@@ -8,6 +8,10 @@ extension PageView: @preconcurrency NSTextInputClient {
     public override func keyDown(with event: NSEvent) {
         if delegate?.pageViewHolds(self) == true { return }
         hovered = nil
+        if ignoresHeldReturn {
+            if event.isARepeat, event.keyCode == 0x24 || event.keyCode == 0x4C { return }
+            ignoresHeldReturn = false
+        }
         if event.keyCode == KeyStroke.escape.code, cancelDrag() { return }
         if delegate?.pageView(self, handles: event) == true { return }
         NSCursor.setHiddenUntilMouseMoves(true)
