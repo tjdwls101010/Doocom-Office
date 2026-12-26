@@ -243,7 +243,7 @@ impl Gap {
     }
 }
 
-/// 문서에 든 숫자와 그 수
+/// 문서에 든 숫자와 그 수. 쉼표는 자리를 나눌 때만 숫자의 것이다("1,3,5"는 셋이다).
 fn digits(all: &[Seen]) -> HashMap<String, usize> {
     let mut out = HashMap::new();
     for own in all {
@@ -254,7 +254,18 @@ fn digits(all: &[Seen]) -> HashMap<String, usize> {
             .map(|own| own.trim_matches([',', '.']))
             .filter(|own| !own.is_empty());
         for own in parts {
-            *out.entry(own.to_owned()).or_insert(0) += 1;
+            let groups: Vec<&str> = own.split(',').collect();
+            let last = groups.len() - 1;
+            let is_grouped = |(at, own): (usize, &&str)| {
+                let whole = own.split('.').next().unwrap_or("");
+                at == 0 && own.len() <= 3 || at > 0 && whole.len() == 3 && (at == last || own.len() == 3)
+            };
+            match groups.iter().enumerate().all(is_grouped) || last == 0 {
+                true => *out.entry(own.to_owned()).or_insert(0) += 1,
+                false => groups
+                    .into_iter()
+                    .for_each(|own| *out.entry(own.to_owned()).or_insert(0) += 1),
+            }
         }
     }
     out
