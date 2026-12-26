@@ -14,11 +14,13 @@ use crate::{
     session::Session,
 };
 use doocom_fonts::Fonts;
+use doocom_geom::color::Color;
 use doocom_model::{
     document::Document,
     paragraph::{Control, ControlKind, Paragraph},
     position::{ParagraphPath, Position},
     save,
+    style::Styles,
 };
 use serde::Serialize;
 use std::{
@@ -143,12 +145,20 @@ struct Contents {
     fields: HashSet<(String, String)>,
     /// 보기로 넣은 표의 줄들. 글이 있는 칸만이다. 칸을 더하거나 지워도 알아본다.
     rows: Vec<HashSet<String>>,
+    /// 보기 표에서 세로줄마다의 수들. 줄마다 한 칸씩만 고친 표의 나머지 세로줄은 여전히 보기다.
+    columns: Vec<HashSet<String>>,
+    /// 보기 일정표의 줄마다 칠한 칸들
+    bars: HashSet<Bar>,
     /// 보기 표에서 자리를 비운 칸의 글. 그 줄의 다른 칸을 고쳤어도 남은 것이다.
     holes: HashSet<String>,
     /// 보기로 넣은 차트가 있는가. 앱에서 값을 고칠 수 없으므로 문서에 있으면 보기다.
     has_charts: bool,
     /// 채우고 남는 글(제목, 표의 머리)과 누름틀. 어느 템플릿에서 왔는지 가릴 때 쓴다.
     traces: HashSet<String>,
+    /// 누름틀 모두의 흔적. 다른 템플릿에도 있는 것까지다.
+    marks: HashSet<String>,
+    /// 순서의 줄들: 쪽 번호까지의 글과, 그것이 가리키는 제목
+    entries: HashMap<String, String>,
     /// 문단마다의 글 모두와, 빈 누름틀이 든 문단의 글, 표마다의 줄 모두. 사람이 손대지 않은 것인지 견줄 때 쓴다.
     texts: HashSet<String>,
     blanks: HashSet<String>,
@@ -201,6 +211,14 @@ fn sentences(text: &str) -> impl Iterator<Item = &str> {
 
 /// 이름이나 수를 넣으라고 비운 짧은 글인가: "○○과", "과제 이름", "0억 원"
 fn is_hole(text: &str) -> bool {
+    // "유형 가", "(사업 나)"
+    let bare = text.trim_matches(['(', ')']);
+    if bare
+        .rsplit_once(' ')
+        .is_some_and(|(_, last)| ["가", "나", "다"].contains(&last))
+    {
+        return true;
+    }
     let mut numbers = text.split(|own: char| !own.is_ascii_digit() && own != '.' && own != ',');
     text.contains('○')
         || text.contains("이름")
@@ -222,6 +240,51 @@ fn rows(own: &Control) -> Vec<Vec<String>> {
         }
     }
     rows
+}
+
+/// 세로줄마다의 수들. 서로 다른 수가 둘은 있어야 우연히 같은 것과 가릴 수 있다.
+fn columns(own: &Control) -> Vec<HashSet<String>> {
+    let Some(table) = &own.table else { return vec![] };
+    let mut columns = vec![HashSet::new(); usize::from(table.columns)];
+    for (cell, list) in table
+        .cells
+        .iter()
+        .zip(&own.lists)
+        .filter(|(own, _)| own.column_span == 1)
+    {
+        let text: Vec<String> = list.paragraphs.iter().map(|own| words(own)).collect();
+        let text = text.join("\n");
+        let is_number = text.contains(|own: char| own.is_ascii_digit()) && syllables(&text) <= 1;
+        if let Some(column) = columns.get_mut(usize::from(cell.column)).filter(|_| is_number) {
+            column.insert(text);
+        }
+    }
+    columns.retain(|own| own.len() > 1);
+    columns
+}
+
+/// 일정표의 줄 하나에서 글 없이 칠한 칸들: 몇 번째 칸이 무슨 색인가
+type Bar = Vec<(u16, Color)>;
+
+fn bars(own: &Control, styles: &Styles) -> Vec<Bar> {
+    let Some(table) = &own.table else { return vec![] };
+    let mut rows = vec![vec![]; usize::from(table.rows)];
+    for (cell, list) in table.cells.iter().zip(&own.lists) {
+        let fill = cell.border_fill.and_then(|own| styles.border_fills.get(own.0));
+        let color = fill.and_then(|own| own.fill.solid?.color);
+        let is_empty = list.paragraphs.iter().all(|own| words(own).is_empty());
+        if let (Some(color), true, Some(row)) = (color, is_empty, rows.get_mut(usize::from(cell.row))) {
+            row.push((cell.column, color));
+        }
+    }
+    rows.retain(|own| !own.is_empty());
+    rows
+}
+
+/// "3. 짧은 문서 머리⇥7"처럼 쪽 번호가 붙은 순서의 줄이면 그 제목
+fn entry(text: &str) -> Option<&str> {
+    let (title, page) = text.rsplit_once('\t')?;
+    (!page.is_empty() && page.bytes().all(|own| own.is_ascii_digit())).then(|| title.trim())
 }
 
 /// 줄에서 글이 있는 칸들
@@ -381,6 +444,7 @@ struct Seen<'d> {
     blanks: Vec<Blank>,
     traces: HashSet<String>,
     controls: Vec<(Position, &'d Arc<Control>)>,
+    styles: &'d Styles,
 }
 
 impl Seen<'_> {
@@ -400,6 +464,7 @@ impl Seen<'_> {
                 .collect(),
             blanks,
             written,
+            styles: &document.styles,
         }
     }
 }
@@ -446,6 +511,8 @@ impl Contents {
             // 첫 줄은 대개 머리라 채운 뒤에도 남는다.
             let samples = rows.into_iter().skip(usize::from(count > 1)).map(told);
             own.rows.extend(samples.filter(|own| !own.is_empty()));
+            own.columns.extend(columns(table));
+            own.bars.extend(bars(table, &document.styles));
         }
         let in_sample = |path: &ParagraphPath| owners(path).any(|at| samples.iter().any(|(own, _)| *own == at));
         for (path, text) in written {
@@ -458,6 +525,12 @@ impl Contents {
                 own.traces.insert(text);
             }
         }
+        let entries = own
+            .traces
+            .iter()
+            .filter_map(|own| Some((own.clone(), entry(own)?.to_owned())));
+        own.entries = entries.collect();
+        own.marks = fields.iter().cloned().collect();
         own.traces.extend(fields);
         own.fields = blanks.into_iter().map(|(_, own)| own).collect();
         own
@@ -472,7 +545,13 @@ impl Contents {
     }
 
     /// 보기로 넣은 줄이 남은 표인가. 칸을 더하거나 지웠으면 나머지 칸으로 본다.
-    fn is_sample(&self, own: &Control) -> bool {
+    fn is_sample(&self, own: &Control, styles: &Styles) -> bool {
+        let is_kept = |own: &HashSet<String>| self.columns.iter().any(|sample| own.is_subset(sample));
+        // 기간이 보기와 우연히 같은 과제도 있다. 칠한 줄이 모두 보기와 같을 때만이다.
+        let bars = bars(own, styles);
+        if columns(own).iter().any(is_kept) || bars.len() > 1 && bars.iter().all(|own| self.bars.contains(own)) {
+            return true;
+        }
         rows(own).into_iter().any(|row| {
             if row.iter().any(|own| self.holes.contains(own)) {
                 return true;
@@ -492,13 +571,17 @@ impl Contents {
         const SURE: usize = 3;
         let is_strong = |own: &&&String| own.contains('\0') || syllables(own) >= 4;
         let is_guided = seen.written.iter().any(|(_, _, own)| own.contains(&nth));
-        if !is_guided && traces.iter().filter(is_strong).count() < SURE {
+        // 이름과 안내문이 함께 같은 누름틀은 둘이면 된다. "20○○. ○○. ○○."처럼 우리만 쓰는 안내문이 하나는 있어야 한다: "문서 제목"은 남의 양식에도 있다.
+        let marks: Vec<&String> = seen.traces.iter().filter(|own| self.marks.contains(*own)).collect();
+        let is_marked = marks.len() > 1 && marks.iter().any(|own| own.contains('○'));
+        if !is_guided && !is_marked && traces.iter().filter(is_strong).count() < SURE {
             return None;
         }
-        let written = seen
-            .written
-            .iter()
-            .filter(|(_, own, guiding)| guiding.contains(&nth) || self.wholes.contains(own) || self.has_stub(own));
+        // 순서의 줄이 템플릿 그대로인데 그 제목이 본문에 없으면 고치지 않은 순서다.
+        let is_dangling = |own: &String| self.entries.get(own).is_some_and(|title| !seen.traces.contains(title));
+        let written = seen.written.iter().filter(|(_, own, guiding)| {
+            guiding.contains(&nth) || self.wholes.contains(own) || self.has_stub(own) || is_dangling(own)
+        });
         let fields = seen.blanks.iter().filter(|(_, own)| self.fields.contains(own));
         let mut places: Vec<(Position, bool)> = written
             .map(|(path, ..)| (beginning(path), false))
@@ -506,7 +589,7 @@ impl Contents {
             .collect();
         places.sort_by(|(a, _), (b, _)| (&a.path, a.offset).cmp(&(&b.path, b.offset)));
         let samples = seen.controls.iter().filter(|(_, own)| match own.kind {
-            ControlKind::Table => self.is_sample(own),
+            ControlKind::Table => self.is_sample(own, seen.styles),
             _ => self.has_charts,
         });
         let samples = samples.map(|(at, _)| at.clone()).collect();
