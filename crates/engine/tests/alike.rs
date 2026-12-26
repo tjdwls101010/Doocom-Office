@@ -344,6 +344,49 @@ fn 강조한_말_속의_빈칸은_강조로_남고_들여_쓴_빈칸에는_선�
     );
 }
 
+#[test]
+fn 들여_쓴_빈칸은_글과_모양이_같아도_밑줄을_받지_않고_0장도_읽는다() {
+    let mut session = written("제0장 서론\n□ 밑줄이 있는 기준\n    □ 들여 쓴 문단");
+    assert_eq!(group(&session.alike(false), Zone::Body, "제1장").looks.len(), 1);
+    run(
+        &mut session,
+        "char.format",
+        json!({ "from": "s1/p2", "to": "s1/p2", "set": { "underline": { "place": "below" }, "size": "15pt" } }),
+    );
+    run(
+        &mut session,
+        "format.match",
+        json!({ "like": "s1/p2", "paragraphs": ["s1/p3"] }),
+    );
+    let own = session.document().paragraphs().nth(2).unwrap().1.clone();
+    let look = |at: usize| {
+        session
+            .document()
+            .styles
+            .char_shape(own.shape_at(own.text_start() + at))
+            .cloned()
+            .unwrap()
+    };
+    assert!(look(3).underline.is_none() && look(3).size == look(4).size && look(4).underline.is_some());
+    // 거꾸로 맞추면 빈칸의 밑줄도 함께 없어진다.
+    let mut session = written("머리\n□ 보통 기준\n    □ 밑줄이 있던 문단");
+    run(
+        &mut session,
+        "char.format",
+        json!({ "from": "s1/p3", "to": "s1/p3", "set": { "underline": { "place": "below" }, "shade": "#FFFF00" } }),
+    );
+    run(
+        &mut session,
+        "format.match",
+        json!({ "like": "s1/p2", "paragraphs": ["s1/p3"] }),
+    );
+    let own = session.document().paragraphs().nth(2).unwrap().1.clone();
+    for (_, id) in own.shapes_in(own.text_start()..own.len()) {
+        let look = session.document().styles.char_shape(id).unwrap();
+        assert!(look.underline.is_none() && look.shade.is_none());
+    }
+}
+
 /// 여덟 문단. 넷째와 여섯째는 크기가, 일곱째는 색이 다르고, 둘째에는 굵은 강조가 있다.
 fn uneven() -> Session {
     let mut own = written(

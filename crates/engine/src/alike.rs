@@ -328,7 +328,8 @@ fn known_zones(document: &Document) -> HashMap<ParagraphPath, Zone> {
     for (path, text) in body.iter().skip(after.map_or(0, |own| own + 1)) {
         // 표로 꾸민 머리는 장마다의 끝에도 있다. 구역이 바뀌거나 본문의 다음 장이 오면 본문으로 돌아온 것이다.
         let own = chapter(text);
-        let is_next = own.is_some_and(|(kind, nth)| last_chapter == Some((kind, nth - 1)));
+        let is_next =
+            own.is_some_and(|(kind, nth)| nth.checked_sub(1).is_some_and(|nth| last_chapter == Some((kind, nth))));
         if appendix
             .flatten()
             .is_some_and(|section| section != path.section() || is_next)
@@ -603,6 +604,8 @@ pub(crate) struct Runs {
     pub others: Vec<std::ops::Range<usize>>,
     /// 글자는 쓰지 않는 모양의 빈칸. 기호 뒤의 빈칸만 크면 글을 맞춘 뒤에도 줄이 옛 크기로 높다.
     pub spaces: Vec<std::ops::Range<usize>>,
+    /// 글과 모양이 같은, 앞에 들여 쓴 빈칸
+    pub indent: Vec<std::ops::Range<usize>>,
 }
 
 /// 범위마다 같은 모양의 문단이 여럿이라, 문단을 들고 있는 동안만 쓴다.
@@ -628,6 +631,17 @@ pub(crate) fn runs(document: &Document, path: &ParagraphPath, own: &Arc<Paragrap
         .shapes_in(own.text_start()..own.len())
         .filter(|(range, _)| !range.is_empty())
         .collect();
+    // 들여 쓴 빈칸은 글과 모양이 같아도 빈칸이다. 밑줄 있는 문단에 맞추면 선이 앞으로 튀어나온다.
+    let words = (own.text_start()..own.len()).find(|at| !is_space(&(*at..at + 1)));
+    let words = words.unwrap_or(own.text_start());
+    let all: Vec<_> = all
+        .into_iter()
+        .flat_map(|(range, id)| {
+            let cut = words.clamp(range.start, range.end);
+            [(range.start..cut, id), (cut..range.end, id)]
+        })
+        .filter(|(range, _)| !range.is_empty())
+        .collect();
     let mut worded: Vec<CharFormat> = vec![];
     for (_, id) in all.iter().filter(|(range, _)| !is_space(range)) {
         let own = look(*id);
@@ -639,10 +653,15 @@ pub(crate) fn runs(document: &Document, path: &ParagraphPath, own: &Arc<Paragrap
         main: vec![],
         others: vec![],
         spaces: vec![],
+        indent: vec![],
     };
     for (range, id) in all {
         let own = look(id);
-        let runs = if own == main {
+        let runs = if range.end <= words && own == main {
+            &mut out.indent
+        } else if range.end <= words {
+            &mut out.spaces
+        } else if own == main {
             &mut out.main
         } else if is_space(&range) && !worded.contains(&own) {
             &mut out.spaces

@@ -57,7 +57,7 @@ impl Command for Match {
         let source = source.ok_or_else(|| CommandError::Internal("모양을 가져올 문단이 없다".into()))?;
         let id = main_shape(document, &like, &source);
         let wanted = document.styles.char_shape(id).cloned().unwrap_or_default();
-        let (mut parts, mut others, mut spaces) = (vec![], vec![], vec![]);
+        let (mut parts, mut others, mut spaces, mut indents) = (vec![], vec![], vec![], vec![]);
         for path in paths.iter().filter(|own| **own != like) {
             let Some(own) = document.paragraph(path) else { continue };
             let part = |range: std::ops::Range<usize>| Part {
@@ -70,6 +70,7 @@ impl Command for Match {
             let main = compared(&document.styles, main_shape(document, path, own));
             others.push((main, runs.others.into_iter().map(part).collect::<Vec<_>>()));
             spaces.extend(runs.spaces.into_iter().map(part));
+            indents.extend(runs.indent.into_iter().map(part));
         }
         let changed = context.draft.reshape_chars(&parts, |own, _| {
             Ok(CharShape {
@@ -99,6 +100,19 @@ impl Command for Match {
                 size: wanted.size,
                 relative_size: wanted.relative_size,
                 ..own.clone()
+            })
+        });
+        changed.map_err(CommandError::BadParams)?;
+        // 들여 쓴 빈칸은 글의 옛 선과 음영을 글과 함께 벗고, 새 선은 받지 않는다.
+        let changed = context.draft.reshape_chars(&indents, |own, _| {
+            Ok(CharShape {
+                ratio: own.ratio,
+                spacing: own.spacing,
+                underline: None,
+                strike: None,
+                shade: None,
+                border_fill: None,
+                ..wanted.clone()
             })
         });
         changed.map_err(CommandError::BadParams)?;
