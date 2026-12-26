@@ -146,6 +146,8 @@ final class Composer: Plate, NSTextViewDelegate {
         var files: [Assistant.Attached]
         var mode: Assistant.Mode
         var agent: String?
+        /// 이름 옆에 놓을 로고의 AI
+        var kind: String?
         var isWorking: Bool
         /// 지금 보낼 수 없는 까닭
         var blocked: String?
@@ -167,7 +169,7 @@ final class Composer: Plate, NSTextViewDelegate {
             }
             chips.show([sight] + own.files.map { file in Chip(file.name, icon: .symbol("paperclip"), onClose: { detach(file.id) }) })
         }
-        if own.mode != old?.mode || own.agent != old?.agent || own.canEdit != old?.canEdit {
+        if own.mode != old?.mode || own.agent != old?.agent || own.kind != old?.kind || own.canEdit != old?.canEdit {
             let attach = ToolButton("파일 붙이기", icon: .symbol("plus")) { [weak self] in self?.onAttach($0) }
             attach.toolTip = "파일 붙이기"
             attach.takesFocus = true
@@ -177,7 +179,7 @@ final class Composer: Plate, NSTextViewDelegate {
             mode.setContentCompressionResistancePriority(.required, for: .horizontal)
             mode.setAccessibilityLabel("모드")
             mode.setAccessibilityValue(own.canEdit ? own.mode.name : "질문")
-            let agent = Chip(own.agent ?? "AI 선택", opensMenu: true, isRound: true, onPress: { [weak self] in self?.onAgent($0) })
+            let agent = Chip(own.agent ?? "AI 선택", mark: AgentMark.painter(own.kind), opensMenu: true, isRound: true, onPress: { [weak self] in self?.onAgent($0) })
             agent.toolTip = "AI와 모델 선택"
             tools.setViews([attach, mode, spacer(), agent], in: .leading)
         }

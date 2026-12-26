@@ -209,7 +209,7 @@ final class AssistPanel: Surface {
         let agent = assistant.agent
         let model = agent.flatMap { preferences.assistModels[$0.kind] }.flatMap { id in preferences.assistKnown[agent?.kind ?? ""]?.first { $0[0] == id }?[1] ?? id }
         composer.update(
-            Composer.Shown(sight: assistant.sight, files: assistant.attached, mode: assistant.modeNow, agent: agent.map { [AssistCenter.name($0.kind), model].compactMap { $0 }.joined(separator: " · ") }, isWorking: assistant.isWorking, blocked: agent == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : nil, placeholder: !assistant.hasTalk ? "무엇이든 부탁하세요" : "더 부탁할 것을 적으세요", canEdit: assistant.host?.session.state?.editable ?? true),
+            Composer.Shown(sight: assistant.sight, files: assistant.attached, mode: assistant.modeNow, agent: agent.map { [AssistCenter.name($0.kind), model].compactMap { $0 }.joined(separator: " · ") }, kind: agent?.kind, isWorking: assistant.isWorking, blocked: agent == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : nil, placeholder: !assistant.hasTalk ? "무엇이든 부탁하세요" : "더 부탁할 것을 적으세요", canEdit: assistant.host?.session.state?.editable ?? true),
             dropSight: { [weak self] in self?.assistant.dropSight() }, seeDocument: { [weak self] in self?.assistant.seeDocument() }, detach: { [weak self] in self?.assistant.detach($0) }
         )
         FocusOrder.link(self)
@@ -423,6 +423,7 @@ final class AssistPanel: Surface {
             let reason: String? = own?.program == nil ? "설치되지 않았습니다" : own?.status == .signedOut ? "로그인하지 않았습니다" : nil
             let item = ClosureItem(AssistCenter.name(kind) + (reason.map { " · \($0)" } ?? ""), unavailable: reason) { [weak self] in self?.preferences.assistAgent = kind }
             item.state = kind == assistant.agent?.kind ? .on : .off
+            item.image = AgentMark.menuImage(kind)
             menu.addItem(item)
         }
         if let agent = assistant.agent {

@@ -106,7 +106,7 @@ final class AssistPane: NSView {
         case let own? where own.status == .signedOut && own.program != nil: tools = [PushButton("로그인…") { [weak self] in self.map { $0.center.logIn(own.login, programs: $0.preferences.assistPrograms) } }]
         default: tools = [PushButton("설치 방법") { company?.install.map { _ = NSWorkspace.shared.open($0) } }]
         }
-        let head = row([dot, Label(company?.name ?? kind, NSFont.systemFont(ofSize: 13, weight: .medium)), Label(status, Typeface.body, Palette.secondaryText), spacer()] + tools)
+        let head = row([AgentMarkView(kind, side: 18), Label(company?.name ?? kind, NSFont.systemFont(ofSize: 13, weight: .medium)), dot, Label(status, Typeface.body, Palette.secondaryText), spacer()] + tools)
         let place = agent?.program.map { ($0 as NSString).abbreviatingWithTildeInPath }
         let program = Label(place ?? "찾지 못했습니다", Typeface.label, Palette.secondaryText)
         (program.lineBreakMode, program.toolTip) = (.byTruncatingMiddle, agent?.program)

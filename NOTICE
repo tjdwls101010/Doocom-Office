@@ -4,6 +4,8 @@ Doocom Office
 
 Doocom Office는 한글과컴퓨터와 관련이 없는 독립 오픈소스 프로젝트입니다. "한글", "한컴오피스"는 한글과컴퓨터의 상표이며, 여기서는 문서 형식을 가리키는 데만 씁니다.
 
+두컴 AI가 연결하는 Claude, Codex, Antigravity의 이름과 로고는 저마다 Anthropic, OpenAI, Google의 상표입니다. 이 저장소의 라이선스에 들지 않으며, 어느 회사의 것에 연결하는지 알리는 데만 쓰고 색과 모양을 바꾸지 않습니다. 이 회사들은 Doocom Office와 관련이 없고 이 앱을 보증하지 않습니다.
+
 참고한 프로젝트 (코드를 옮기지 않고 동작과 구조만 참고했습니다)
 - hwpx-owpml-model (한글과컴퓨터, Apache-2.0): HWPX 요소와 속성의 정의
 - rhwp (MIT, Copyright (c) 2025-2026 Edward Kim): 개발 중 채점 비교 상대, 명세와 실제 파일의 차이에 관한 기록

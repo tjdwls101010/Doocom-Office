@@ -67,7 +67,7 @@ final class SetupCard: Plate {
         }
         button.setAccessibilityLabel("\(company?.name ?? kind) \(button.title)")
         button.toolTip = company?.note
-        return DesignSystem.row([words, spacer(), button])
+        return DesignSystem.row([AgentMarkView(kind, side: 24), words, spacer(), button], spacing: 10)
     }
 }
 
