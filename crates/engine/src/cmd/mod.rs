@@ -16,6 +16,7 @@ pub mod replace;
 mod rewrite;
 pub mod section;
 pub mod shape;
+pub mod start;
 pub mod style;
 pub mod table;
 mod table_look;
@@ -103,6 +104,7 @@ pub const ALL: &[CommandInfo] = &[
     register::<field::Format>(),
     register::<field::Remove>(),
     register::<document::EditInformation>(),
+    register::<start::Start>(),
 ];
 
 /// 영역마다 하는 일. `ALL`에 새 영역의 명령을 더하면 여기에도 적는다.
@@ -127,5 +129,8 @@ pub const AREAS: &[(&str, &str)] = &[
     ("column", "단의 수와 너비를 정하고 단을 나눈다"),
     ("note", "각주와 미주를 달고 그 모양을 바꾼다"),
     ("field", "누름틀, 책갈피, 하이퍼링크를 넣고 채우고 고치고 푼다"),
-    ("document", "문서의 제목, 지은이 같은 정보를 바꾼다"),
+    (
+        "document",
+        "새 문서를 템플릿으로 시작하고, 문서의 제목 같은 정보를 바꾼다",
+    ),
 ];

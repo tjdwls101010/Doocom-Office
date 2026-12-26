@@ -109,7 +109,9 @@ fn Session::format
 fn Session::formats
 fn Session::from_bytes
 fn Session::from_locked_bytes
+fn Session::from_template
 fn Session::geometry
+fn Session::go_to_first_unfilled
 fn Session::has_blanks
 fn Session::inspect
 fn Session::is_at
@@ -207,13 +209,16 @@ fn Session::type_text
 fn Session::under
 fn Session::undo
 fn Session::undo_name
+fn Session::unfilled
 fn Session::words_at_caret
 fn Snapshot::revision
 fn Snapshot::write
+fn Unfilled::brief
 fn View::fits
 fn areas
 fn commands
 fn revision
+fn templates
 fn wrong_json
 struct Address { offset }
 struct AddressError
@@ -261,7 +266,7 @@ struct ReviewReport { spots, figures, looks_kept }
 struct Running { shown, kind, pages, object, from_page, text, alignment }
 struct Scope
 struct Script { rev, ops }
-struct ScriptOutcome { pages_before, pages_after, changed, said, changed_tables, names, first_moved, merged_cells, substituted_fonts, unknown }
+struct ScriptOutcome { pages_before, pages_after, changed, said, changed_tables, names, first_moved, merged_cells, substituted_fonts, unfilled, unknown }
 struct Session
 struct SkippedPicture { at, reason }
 struct Snapshot
@@ -270,11 +275,13 @@ struct Statistics { characters, characters_without_spaces, words, paragraphs, ev
 struct StyleEntry { name, english_name, kind, font, size, bold, italic, color, next }
 struct StyleUse { name, paragraphs }
 struct SubstitutedFont { font, drawn_with }
-struct Summary { format, rev, protection, pages, sections, paragraphs, paragraphs_inside, characters, objects, styles, warnings }
+struct Summary { format, rev, protection, pages, sections, paragraphs, paragraphs_inside, characters, objects, styles, unfilled, warnings }
 struct TableLines { table, columns, rows }
+struct Template { key, name, about, parts, group }
 struct TextExport { text, left_out }
 struct TextParagraph { at, page, text, editable }
 struct TextPart { rev, paragraphs, next }
+struct Unfilled { template, count, places, samples }
 struct View { at, pages, query, cursor, limit }
 type SpotId
 use doocom_model::protection::Password
