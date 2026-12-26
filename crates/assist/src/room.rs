@@ -396,6 +396,10 @@ impl Room {
         state.next = None;
         state.used = Some(Instant::now());
         let known = (turn.is_sent && turn.sees).then(|| turn.start.clone());
+        // 멈춘 AI도 그때까지 읽은 글을 기억한다. 도구가 아직 쓰고 있으면 기다리지 않는다.
+        if let Ok(held) = turn.work.try_lock() {
+            state.read = Some((turn.number, held.errand.reading().clone()));
+        }
         state.remember(turn.number, turn.start, known);
         state.since = vec![
             "앞의 부탁은 사람이 멈췄다. 그 일은 더 하지 않는다. 문서에는 아무것도 들어가지 않았으니 그때 고친 뒤의 주소도 버린다",
@@ -430,6 +434,7 @@ impl Room {
                 let report = own.report();
                 Ok((own, report))
             }));
+            let reading = held.errand.reading().clone();
             drop(held);
             let fitted = fitted.unwrap_or_else(|_| {
                 Err(Clash::Different {
@@ -457,6 +462,7 @@ impl Room {
                         _ => None,
                     };
                     state.remember_start();
+                    state.read = Some((number, reading));
                     state.finish("(그사이 사람이 같은 곳을 고쳐 문서에 넣지 못했다)");
                     state.since = vec!["앞의 부탁의 결과는 그사이 사람이 같은 곳을 고쳐서 문서에 들어가지 않았다"];
                     let told = clash.to_string();

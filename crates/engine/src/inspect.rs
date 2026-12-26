@@ -390,7 +390,7 @@ impl Session {
                 Part::Outline => looking.outline(headings, &mut read)?,
                 Part::Tables => looking.tables()?,
                 Part::Styles => looking.styles()?,
-                Part::Objects => looking.objects()?,
+                Part::Objects => looking.objects(&mut read)?,
                 Part::Fields => looking.fields(&mut read)?,
                 Part::Formats => looking.formats(self)?,
                 _ => looking.text()?,

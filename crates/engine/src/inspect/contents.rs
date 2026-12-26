@@ -183,7 +183,7 @@ impl Looking<'_> {
         out
     }
 
-    pub fn objects(&self) -> Result<Value, CommandError> {
+    pub fn objects(&self, read: &mut Vec<ParagraphPath>) -> Result<Value, CommandError> {
         let mut found = vec![];
         for (path, paragraph) in self.paragraphs() {
             let own = |(offset, control)| {
@@ -200,6 +200,12 @@ impl Looking<'_> {
             );
         }
         let (found, total, next) = cut(found, |(address, _, _)| address.to_string(), self.view, self.part)?;
+        // 글상자와 캡션의 글이 함께 간다.
+        for (_, at, control) in &found {
+            for (list, own) in control.lists.iter().enumerate() {
+                read.extend((0..own.paragraphs.len()).map(|index| ParagraphPath::inside(at, list, index)));
+            }
+        }
         let found = found.into_iter().map(|(address, at, control)| {
             let frame = control.frame.as_deref();
             let size = |own: Option<Extent>| match own {

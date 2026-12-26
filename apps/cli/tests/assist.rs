@@ -578,6 +578,33 @@ say 네"#;
     );
 }
 
+/// 멈춘 AI는 끝나지 않고 다음 부탁을 받는다. 그때까지 읽은 글로 답할 수 있다.
+#[test]
+fn 멈춘_부탁에서_읽은_것도_다음_부탁이_이어받는다() {
+    let stage = Stage::new(
+        "call read {\"find\": \"매출\"}\ntouch read\nwait stopped\n---\nsay 120억 원입니다\ntouch said\nwait go",
+    );
+    let mut session = document();
+    // 부탁과 함께 통째로 보내지 않을 만큼 길다.
+    let long = "가나다라마바사 ".repeat(1000);
+    session
+        .run("text.insert", json!({ "at": "s1/p3", "text": long }))
+        .unwrap();
+    stage.room.ask(stage.asking("매출을 봐"), &session).unwrap();
+    stage.wait("read");
+    stage.room.stop();
+    fs::write(stage.at("stopped"), "").unwrap();
+    let number = stage.room.ask(stage.asking("얼마야?"), &session).unwrap();
+    stage.wait("said");
+    session
+        .run("text.insert", json!({ "at": "s1/p2", "text": " (수정)" }))
+        .unwrap();
+    fs::write(stage.at("go"), "").unwrap();
+    assert!(!stage.finished());
+    let own = stage.room.outdated(number, &mut session);
+    assert_eq!((own.count, own.spots[0].at.to_string()), (1, "s1/p2".into()));
+}
+
 /// 문서를 뗀 부탁에는 문서의 일을 적지 않는다. 그렇다고 AI가 새 문서를 안 것은 아니다.
 #[test]
 fn 다시_읽으라는_말은_인공지능에게_닿을_때까지_남는다() {

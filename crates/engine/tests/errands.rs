@@ -1004,6 +1004,23 @@ fn 값이_여러_문단에_걸친_누름틀은_모두_읽은_것이다() {
 }
 
 #[test]
+fn 개체의_목록으로_읽은_글상자의_글도_읽은_것이다() {
+    let mut session = six();
+    session
+        .run(
+            "shape.insert",
+            json!({ "at": "s1/p2", "kind": "text_box", "width": "60mm", "height": "20mm", "text": "예산 100만 원" }),
+        )
+        .unwrap();
+    let mut errand = session.errand(None).unwrap();
+    let read = errand.read(Part::Objects, &View::default()).unwrap();
+    assert!(read.to_string().contains("예산 100만 원"), "{read}");
+    let at = format!("{}/p1", read["objects"][0]["object"].as_str().unwrap());
+    rewrite(&mut session, &at, "예산 200만 원");
+    assert_eq!(told(&errand.reading().outdated(&mut session)), (1, vec![(at, Some(1))]));
+}
+
+#[test]
 fn 다시_읽지_않은_다음_부탁도_앞에서_읽은_것을_안다() {
     let mut session = six();
     let mut errand = session.errand(None).unwrap();
