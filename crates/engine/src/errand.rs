@@ -12,7 +12,7 @@ use crate::{
     picked::Picked,
     queries::{page_of, page_starts},
     registry::{Outcome, find},
-    review::{Review, ReviewReport},
+    review::{Review, ReviewReport, Reviewed},
     script::{Operation, ScriptError},
     session::Session,
     settings::{SettingKey, settings_changed},
@@ -95,6 +95,8 @@ pub struct Fitted {
     review: Arc<Review>,
     /// 표시를 남기지 않고 넣는다.
     is_confirmed: bool,
+    /// 넣은 뒤에 화면이 물을 것을 미리 센 것. 온 문서를 바꾼 결과를 주 스레드에서 세면 화면이 0.1초 넘게 멈춘다.
+    counted: Reviewed,
 }
 
 impl Fitted {
@@ -216,6 +218,15 @@ impl Session {
             self.confirmed
                 .extend(fitted.review.ids().filter(|own| !older.contains(own)));
         }
+        // 모두 확인한 것으로 넣었고 앞의 것도 없으면 남은 곳이 없다.
+        let is_clear = fitted.is_confirmed && fitted.older.is_none();
+        if is_clear || !fitted.is_confirmed && fitted.counted.confirmed == self.confirmed.len() {
+            self.reviewed = Some(Reviewed {
+                confirmed: self.confirmed.len(),
+                report: fitted.counted.report.filter(|_| !is_clear),
+                ..fitted.counted
+            });
+        }
         Ok(())
     }
 }
@@ -307,8 +318,10 @@ impl Errand {
         if is_same(&from, &self.start) {
             let pages = self.work.pages().clone();
             let steps: Vec<Step> = self.batches.iter().flat_map(|own| own.steps.clone()).collect();
+            let review = next_review(&now, &from, self.work.document(), &steps);
             return Ok(Fitted {
-                review: next_review(&now, &from, self.work.document(), &steps),
+                counted: count_ahead(&now, &review, self.work.document(), &pages),
+                review,
                 older: now.review.clone(),
                 steps,
                 from,
@@ -390,8 +403,10 @@ impl Errand {
         let pages = own.pages().clone();
         // 명령들이 실행되는 동안 사본의 표시도 함께 움직였다. 처음의 것에서 센다.
         (own.review, own.confirmed) = older;
+        let review = next_review(&own, &from, own.document(), &all);
         Ok(Fitted {
-            review: next_review(&own, &from, own.document(), &all),
+            counted: count_ahead(&own, &review, own.document(), &pages),
+            review,
             older: own.review.clone(),
             steps: all,
             document: own.document().clone(),
@@ -401,6 +416,18 @@ impl Errand {
             from,
             is_confirmed: false,
         })
+    }
+}
+
+/// `review`를 넣은 뒤의 문서에서 확인하지 않은 곳들
+fn count_ahead(now: &Session, review: &Arc<Review>, document: &Document, pages: &Pages) -> Reviewed {
+    let starts = page_starts(pages);
+    let own = review.report(document, &now.confirmed, |path, offset| page_of(&starts, path, offset));
+    Reviewed {
+        review: review.clone(),
+        confirmed: now.confirmed.len(),
+        document: document.clone(),
+        report: (!own.spots.is_empty()).then(|| Arc::new(own)),
     }
 }
 

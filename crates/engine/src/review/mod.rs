@@ -427,10 +427,10 @@ impl Review {
 /// 마지막으로 센 것. 긴 문서에서는 세는 데 0.1초쯤 걸리는데, 화면은 굴릴 때마다 묻는다.
 #[derive(Clone)]
 pub(crate) struct Reviewed {
-    review: Arc<Review>,
-    confirmed: usize,
-    document: Document,
-    report: Option<Arc<ReviewReport>>,
+    pub(crate) review: Arc<Review>,
+    pub(crate) confirmed: usize,
+    pub(crate) document: Document,
+    pub(crate) report: Option<Arc<ReviewReport>>,
 }
 
 /// 종이 위에 표시할 것 하나. 보이는 쪽에 있는 만큼만이다.
