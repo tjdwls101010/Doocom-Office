@@ -351,10 +351,10 @@ impl Writes {
             out.push(format!("`{one}`인데 `{other}`가 없다"));
         }
         for (task, months) in &self.bars {
-            let row = after
-                .iter()
-                .find(|own| own.text.contains(&task[..]) && own.at.ends_with("c1/p1"));
-            let Some(row) = row.and_then(|own| own.at.strip_suffix("c1/p1")) else {
+            // 첫 칸에 과제의 이름이 있고 열두 달의 칸이 이어진 줄이다. 요약 상자에도 같은 말이 있을 수 있다.
+            let rows = after.iter().filter(|own| own.text.contains(&task[..]));
+            let mut rows = rows.filter_map(|own| own.at.strip_suffix("c1/p1"));
+            let Some(row) = rows.find(|row| after.iter().any(|own| own.at == format!("{row}c13/p1"))) else {
                 out.push(format!("일정표에 `{task}`가 없다"));
                 continue;
             };
