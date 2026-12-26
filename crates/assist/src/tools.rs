@@ -3,7 +3,6 @@
 //! 답은 사람이 아니라 AI가 읽는다. 다음에 할 일을 정하는 것을 맨 앞에 적고, 값은 명령에 그대로 넣을 수 있는 꼴로 적는다.
 
 use crate::attachment::{Attachment, Content};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use doocom_engine::{
     Address, CommandInfo, Errand, ErrandError, Operation, Part, ReviewReport, Scope, ScriptError, SpotKind, View,
     areas, commands, wrong_json,
@@ -253,6 +252,7 @@ impl Work {
         if !(1..=3).contains(&pages.len()) {
             return Err(Answer::error("그림으로 볼 쪽을 pages에 한 번에 셋까지 적는다"));
         }
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
         let session = self.errand.session();
         let drawn = pages
             .iter()
