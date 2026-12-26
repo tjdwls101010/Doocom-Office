@@ -123,6 +123,7 @@ text.replace {"find": {"text": "옛말"}, "replace": "새말"} 문서 전체에�
 para.delete {"from": "s1/p3", "to": "s1/p5"} 문단째 없앤다
 char.format {"from": "s1/p2", "to": "s1/p9", "set": {"font": "맑은 고딕", "size": "11pt", "bold": true}} to의 문단 끝까지. 글자까지 좁히려면 s1/p2@3
 para.format {"from": "s1/p2", "to": "s1/p2", "set": {"alignment": "center", "line_spacing": {"percent": 160}}}
+object.format {"object": "s1/p4/t1", "set": {"margin": {"bottom": "5mm"}}} 표와 그 아래 글의 사이를 띄운다. 떠 있는 표에 밀린 문단에는 space_before와 space_after가 보이지 않는다
 style.apply {"from": "s1/p2", "to": "s1/p2", "style": "스타일 이름"}
 field.fill {"field": {"name": "성명"}, "text": "채울 글"} 누름틀을 채운다. 이름은 read의 view: fields에 있다"#;
 

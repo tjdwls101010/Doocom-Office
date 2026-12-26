@@ -5,7 +5,7 @@
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use doocom_assist::{Ask, Choice, Desk, Event, Kind, Mode, Room, Setup, Sight, find, shell_path};
-use doocom_engine::{Address, Operation, Part, Session, View};
+use doocom_engine::{Address, ObjectAddress, Operation, Part, Session, View};
 use doocom_fonts::Fonts;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -17,8 +17,8 @@ use std::{
 };
 
 const LIST: &str = "corpus/requests.toml";
-/// 합격: 고치는 것 24개 가운데 이만큼
-const PASSING: usize = 22;
+/// 합격: 고치는 것 25개 가운데 이만큼
+const PASSING: usize = 23;
 
 #[derive(Args)]
 pub struct RequestsArgs {
@@ -85,6 +85,18 @@ struct Request {
     /// 모양만 바꾸는 요청이라 모든 문단의 글이 그대로여야 하는가
     #[serde(default)]
     same_text: bool,
+    /// 벌어져야 하는 사이
+    gap: Option<Gap>,
+}
+
+/// 표의 아래 끝에서 그 글로 시작하는 줄의 위 끝까지. 어떻게 벌리든 배치한 결과로 잰다.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Gap {
+    table: ObjectAddress,
+    text: String,
+    /// 원래보다 얼마나 벌어져야 하는가: 적어도, 많아도(mm)
+    grows: [f64; 2],
 }
 
 #[derive(Clone, Deserialize)]
@@ -269,6 +281,7 @@ fn open(list: &List, name: &str) -> Result<Session> {
 fn try_one(list: &List, own: &Request, choice: &Choice) -> Result<Outcome> {
     let mut session = open(list, &own.document)?;
     let before = paragraphs(&mut session)?;
+    let gap_before = own.gap.as_ref().map(|own| own.measure(&mut session)).transpose()?;
     let folder = tempfile::tempdir()?;
     let helper = std::env::current_dir()?.join("target/debug/doocom");
     let desk = Desk::open(Setup::new(folder.path().join("ai"), helper))?;
@@ -356,6 +369,12 @@ fn try_one(list: &List, own: &Request, choice: &Choice) -> Result<Outcome> {
             ));
         }
     }
+    if let (Some(gap), Some(was)) = (&own.gap, gap_before) {
+        let grown = gap.measure(&mut session)? - was;
+        if !(gap.grows[0]..=gap.grows[1]).contains(&grown) {
+            misses.push(format!("{}과 `{}` 사이가 {grown:.1}mm 벌어졌다", gap.table, gap.text));
+        }
+    }
     let strays = strays(&before, &after, own.only.as_deref().unwrap_or(&[]), own.adds);
     let figures = report.iter().flat_map(|report| &report.figures);
     let figures = figures.filter(|change| {
@@ -400,6 +419,24 @@ fn try_one(list: &List, own: &Request, choice: &Choice) -> Result<Outcome> {
         figures,
         answer,
     })
+}
+
+impl Gap {
+    /// 지금의 사이(mm). 둘이 같은 쪽에 있어야 한다.
+    fn measure(&self, session: &mut Session) -> Result<f64> {
+        let owner = self.table.resolve(session.document()).map_err(anyhow::Error::msg)?;
+        let pages = session.pages().clone();
+        let found = pages.iter().find_map(|page| {
+            let table = page.objects().iter().find(|own| own.owner == owner)?;
+            let line = page
+                .lines()
+                .iter()
+                .find(|own| own.first && own.paragraph.plain_text().starts_with(&self.text))?;
+            let top = page.frames()[line.frame].top.0 + line.line.top.0;
+            Some(f64::from(top - table.area.top.0 - table.area.height.0) / 283.465)
+        });
+        found.with_context(|| format!("{}과 `{}`가 한 쪽에 없다", self.table, self.text))
+    }
 }
 
 /// 문서에 든 숫자와 그 수
