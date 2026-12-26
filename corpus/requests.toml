@@ -209,7 +209,8 @@ document = "trade"
 select = ["s1/p13"]
 text = "이 문장을 누구나 알기 쉬운 말로 바꿔 줘. 숫자는 그대로 둬."
 only = ["s1/p13"]
-expect = [{ at = "s1/p13", has = ["11.5%", "8개월", "반도체"], lacks = ["수출 호조"] }]
+figures = ["8개월"]
+expect = [{ at = "s1/p13", has = ["11.5%", "반도체"], any = ["8개월", "8달", "여덟 달"], lacks = ["수출 호조"] }]
 
 [[request]]
 name = "글-날짜 바꾸기"
