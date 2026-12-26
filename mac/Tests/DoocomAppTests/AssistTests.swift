@@ -114,6 +114,20 @@ struct AssistTests {
         #expect(stage.assistant.report == nil && now("s1/p5") == text && now("s1/p9").contains("받은 자리에서"), "\(now("s1/p9"))")
     }
 
+    @Test("답이 끝난 뒤 요청 칸에서 거꾸로 가면 고친 곳의 목록에 닿는다")
+    func reachesCard() throws {
+        let stage = try open(Self.edits)
+        stage.send("다듬어")
+        stage.finish()
+        stage.bench.settle()
+        var (own, seen): (NSView?, [String]) = (stage.panel.composer.input, [])
+        for _ in 0..<12 {
+            own = own?.previousValidKeyView
+            seen.append(own.map { "\(Swift.type(of: $0)) \($0.accessibilityLabel() ?? "")" } ?? "없음")
+        }
+        #expect(seen.prefix(8).contains { $0.contains("ChangeRow") }, "\(seen)")
+    }
+
     @Test("표의 칸을 여럿 채우면 번호가 서로 포개지지 않고, 옆 칸에 있던 글도 가리지 않는다", arguments: ["left", "right"])
     func numbersInTable(align: String) throws {
         // 짝수 칸은 원래 있던 수이고 홀수 칸을 채운다.
