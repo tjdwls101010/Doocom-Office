@@ -207,7 +207,9 @@ pub fn grade(own: &Request, given: Given, was: &mut Session, now: &mut Session) 
         });
     }
     let mut strays = strays(&before, &after, own.only.as_deref().unwrap_or(&[]), own.adds);
-    if own.same_text && !before.iter().map(|own| &own.text).eq(after.iter().map(|own| &own.text)) {
+    // 문단 앞의 빈칸은 들여쓰기로 쓴 것이라, 가지런히 맞추며 고칠 수 있다.
+    let text = |own: &Seen| own.text.trim().to_owned();
+    if own.same_text && !before.iter().map(text).eq(after.iter().map(text)) {
         strays.push("모양만 바꾸라고 했는데 글이 달라졌다".into());
     }
     let figures = figures.into_iter().filter(|(_, was, _)| {
