@@ -4,7 +4,7 @@ use super::text::insert;
 use crate::{
     address::Address,
     differ::{Hunk, hunks_within, is_letter},
-    marked::{Marks, PARAGRAPH, Stretch},
+    marked::{Marks, PARAGRAPH, Stretch, is_space},
     quote::quoted,
     registry::{Command, CommandError, Context},
 };
@@ -26,7 +26,7 @@ use std::{collections::HashMap, sync::Arc};
 pub struct Rewrite {
     /// 바꿀 문단. 글자 자리는 적지 않는다.
     at: Address,
-    /// 문단의 새 글 전체. 지금 글과 견줘 달라진 곳만 고친다. 모양이 섞인 문단은 읽을 때 받은 표식(`⟦1⟧굵은 글⟦/1⟧`)으로 감싼 글이 그 모양이 되고, 표식을 하나도 적지 않으면 남은 글자는 제 모양을 지킨다. 글 사이의 각주나 그림(`⟦n1⟧`)은 그 차례대로 적는다. 줄바꿈(\n)은 새 문단이 된다.
+    /// 문단의 새 글 전체. 지금 글과 견줘 달라진 곳만 고친다. 모양이 섞인 문단은 읽을 때 받은 표식(`⟦1⟧굵은 글⟦/1⟧`)으로 감싼 글이 그 모양이 되고, 표식을 하나도 적지 않으면 남은 글자만 제 모양을 지키고, 새로 쓴 글은 보통 모양이 된다. 굵은 앞머리를 새 말로 바꿀 때도 표식으로 감싼다. 글 사이의 각주나 그림(`⟦n1⟧`)은 그 차례대로 적는다. 줄바꿈(\n)은 새 문단이 된다.
     text: String,
 }
 
@@ -236,22 +236,114 @@ impl Edit<'_> {
             (Some(first), Some(last)) => context.draft.delete(&at(*first), &at(last + 1), false),
             _ => at(before.map_or(self.start, |own| own + 1)),
         };
-        let looks = &self.new.looks[hunk.new.clone()];
-        let shape = |look: usize| match (look, self.has_looks) {
-            (0, false) => like,
-            // 감싸지 않은 새 글은 감싸지 않은 글의 모양이다.
-            (look, _) => self.marks.looks[look],
-        };
         let units = &self.new.units[hunk.new.clone()];
+        // 감싸지 않은 새 글은 감싸지 않은 글의 모양이다.
+        let marked = || {
+            self.new.looks[hunk.new.clone()]
+                .iter()
+                .map(|own| self.marks.looks[*own])
+        };
+        let shapes: Vec<CharShapeId> = match self.has_looks {
+            true => marked().collect(),
+            false => self.shapes_like(gone, hunk.new.clone(), like),
+        };
         let mut from = 0;
-        for run in looks.chunk_by(|a, b| a == b) {
+        for run in shapes.chunk_by(|a, b| a == b) {
             let text = plain(&units[from..from + run.len()]);
-            let shape: CharShapeId = shape(run[0]);
-            place = insert(context, place, &text, Some(shape))?;
+            place = insert(context, place, &text, Some(run[0]))?;
             from += run.len();
         }
         Ok(place)
     }
+
+    /// 표식 없이 적은 새 글의 이 범위에서 글자마다의 모양. `gone`은 이 글로 바뀐 글자들이고, 모양이 하나면 `like`다.
+    ///
+    /// 모양이 섞였으면 첫 글자를 따르지 않는다. 굵은 앞머리 하나 때문에 문장이 통째로 굵어진다. "(현황)" 같은 앞머리는 새 글의 앞머리로 잇고, 글자가 남은 낱말은 낱말끼리 잇고, 나머지는 어디까지가 굵은 말인지 알 수 없어 가장 많던 모양으로 적는다.
+    fn shapes_like(&self, gone: &[usize], new: std::ops::Range<usize>, like: CharShapeId) -> Vec<CharShapeId> {
+        let units = &self.new.units[new.clone()];
+        let shape = |at: usize| self.own.shape_at(at);
+        let look = |at: usize| self.marks.look_of(shape(at));
+        let is_even = |own: &[usize]| own.windows(2).all(|own| look(own[0]) == look(own[1]));
+        let is_word = |at: &usize| !is_space(self.own.units()[*at]);
+        if is_even(&gone.iter().copied().filter(is_word).collect::<Vec<_>>()) {
+            return vec![like; units.len()];
+        }
+        let old: Vec<u16> = self.letters.iter().map(|at| self.own.units()[*at]).collect();
+        let heads = heading(&old).zip(heading(&self.new.units));
+        let heads = heads.filter(|(own, _)| {
+            is_even(&self.letters[own.clone()])
+                && self
+                    .letters
+                    .get(own.end)
+                    .is_some_and(|next| look(*next) != look(self.letters[own.start]))
+        });
+        let is_head = |at: &usize| {
+            heads
+                .as_ref()
+                .is_some_and(|(own, _)| self.letters[own.clone()].contains(at))
+        };
+        let rest: Vec<usize> = gone.iter().copied().filter(|at| !is_head(at)).collect();
+        // "7월 3일"을 "8월 4일"로 바꾼 것처럼 낱말마다 글자가 남아 있으면 낱말끼리 잇는다. 자리만 같은 낱말은 다른 말이다.
+        let words: Vec<&[usize]> = rest.split(|at| !is_word(at)).filter(|own| !own.is_empty()).collect();
+        let news: Vec<&[u16]> = units
+            .split(|own| is_space(*own))
+            .filter(|own| !own.is_empty())
+            .collect();
+        // 덩어리의 앞뒤에서 빼 둔 같은 글자도 그 낱말의 것이다: "3일"과 "4일"
+        let unit = |at: usize| self.own.units()[at];
+        let is_joined = |at: Option<usize>| at.is_some_and(|at| gone.binary_search(&at).is_err() && is_word(&at));
+        let nth_of = |at: Option<&usize>| at.and_then(|at| self.letters.binary_search(at).ok());
+        let before = nth_of(gone.first())
+            .and_then(|own| self.letters.get(own.checked_sub(1)?))
+            .copied();
+        let after = nth_of(gone.last()).and_then(|own| self.letters.get(own + 1)).copied();
+        let last = words.len().saturating_sub(1);
+        let is_same = |(nth, (old, new)): (usize, (&&[usize], &&[u16]))| {
+            let is_kept = |(old, new): (Option<&usize>, Option<&u16>)| old.map(|at| unit(*at)) == new.copied();
+            is_even(old)
+                && (nth == 0 && is_joined(before)
+                    || nth == last && is_joined(after)
+                    || [(old.first(), new.first()), (old.last(), new.last())]
+                        .into_iter()
+                        .any(is_kept))
+        };
+        if heads.is_none() && words.len() == news.len() && words.iter().zip(&news).enumerate().all(is_same) {
+            let (mut out, mut nth) = (vec![], 0);
+            for (at, own) in units.iter().enumerate() {
+                let begins = at > 0 && !is_space(*own) && is_space(units[at - 1]);
+                nth += usize::from(begins && units[..at].iter().any(|own| !is_space(*own)));
+                // 낱말 사이의 빈칸은 옛 빈칸을 따른다.
+                let beside = words[nth][words[nth].len() - 1] + 1;
+                let is_beside = is_space(*own) && gone.contains(&beside);
+                out.push(shape(if is_beside { beside } else { words[nth][0] }));
+            }
+            return out;
+        }
+        let mut counts: Vec<(Option<usize>, CharShapeId, usize)> = vec![];
+        for at in rest.into_iter().filter(is_word) {
+            match counts.iter_mut().find(|(own, ..)| *own == look(at)) {
+                Some((.., count)) => *count += 1,
+                None => counts.push((look(at), shape(at), 1)),
+            }
+        }
+        let most = counts.iter().rev().max_by_key(|(.., count)| *count);
+        let most = most.map_or(like, |(_, id, _)| *id);
+        new.map(|at| match &heads {
+            Some((old, new)) if new.contains(&at) => shape(self.letters[old.start]),
+            _ => most,
+        })
+        .collect()
+    }
+}
+
+/// 문단의 앞머리에 놓인 괄호 말: "ㅇ (현황) 지금…"의 "(현황)"
+fn heading(units: &[u16]) -> Option<std::ops::Range<usize>> {
+    /// 앞머리로 보는 길이
+    const LONG: usize = 24;
+    let start = units.iter().position(|own| *own == u16::from(b'('))?;
+    let is_mark = units[..start].iter().filter(|own| !is_space(**own)).count() <= 2;
+    let end = start + units[start..].iter().position(|own| *own == u16::from(b')'))? + 1;
+    (is_mark && end - start <= LONG).then_some(start..end)
 }
 
 /// `text.insert`가 받는 글
