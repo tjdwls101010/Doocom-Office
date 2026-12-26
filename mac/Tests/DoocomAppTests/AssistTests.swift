@@ -294,9 +294,14 @@ struct AssistTests {
         #expect(canClose() == false && document.waitsForAssistant() && asked == 2 && stage.assistant.isWorking)
         drops = true
         #expect(canClose() == true && !document.waitsForAssistant() && asked == 3)
+        // 다른 문서에서 끝내기를 그만뒀으면 다음에 다시 묻는다.
+        NSDocumentController.shared.addDocument(document)
+        HancomDocument.keepRequests()
+        NSDocumentController.shared.removeDocument(document)
+        #expect(canClose() == true && asked == 4)
         stage.touch("go")
         stage.finish()
-        #expect(canClose() == true && asked == 3)
+        #expect(canClose() == true && asked == 4)
     }
 
     @Test("멈추면 문서는 그대로고, 막히면 까닭과 할 일을 말한다")

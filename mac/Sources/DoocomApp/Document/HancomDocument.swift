@@ -384,7 +384,11 @@ final class HancomDocument: NSDocument {
         windows.contains { own in
             guard let assistant = own.assistant, assistant.isWorking, let number = assistant.turns.last?.number, number != dropped else { return false }
             own.window?.makeKeyAndOrderFront(nil)
-            guard Self.askDropping(displayName) else { return true }
+            guard Self.askDropping(displayName) else {
+                Self.keepRequests()
+                dropped = nil
+                return true
+            }
             dropped = number
             return false
         }
@@ -402,8 +406,27 @@ final class HancomDocument: NSDocument {
 
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         // 조합 중인 글자뿐이면 고치지 않은 문서로 보여, 묻지 않고 닫힌다.
-        !settleTyping() || holdsClosing() || waitsForAssistant() ? answer(delegate, selector, false, contextInfo) : super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+        guard settleTyping(), !holdsClosing(), !waitsForAssistant() else { return answer(delegate, selector, false, contextInfo) }
+        guard dropped != nil else { return super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
+        // 이어서 저장할지 묻는 창에서 취소하면, 요청을 그만두기로 한 것도 없던 일이다.
+        asker = (delegate, selector, contextInfo)
+        super.canClose(withDelegate: self, shouldClose: #selector(decided(_:shouldClose:contextInfo:)), contextInfo: nil)
     }
+
+    private var asker: (delegate: Any, selector: Selector?, info: UnsafeMutableRawPointer?)?
+
+    @objc private func decided(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        if !shouldClose {
+            Self.keepRequests()
+            dropped = nil
+        }
+        guard let asker else { return }
+        self.asker = nil
+        answer(asker.delegate, asker.selector, shouldClose, asker.info)
+    }
+
+    /// 닫거나 끝내기를 그만뒀다. 다음에 닫을 때 다시 묻는다.
+    static func keepRequests() { for own in NSDocumentController.shared.documents { (own as? HancomDocument)?.dropped = nil } }
 
     /// 저장하거나 닫을지를 물은 쪽에 답한다. 답하지 않으면 앱을 끝내던 일이 멈춘 채 기다린다.
     private func answer(_ delegate: Any?, _ selector: Selector?, _ does: Bool, _ contextInfo: UnsafeMutableRawPointer?) {
