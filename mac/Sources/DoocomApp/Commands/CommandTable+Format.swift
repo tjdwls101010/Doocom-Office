@@ -59,6 +59,7 @@ extension CommandTable {
         change("para.right.narrower", "오른쪽 여백 줄이기", "Decrease Right Margin", [], nil, "margin_right", { .points(-$0.em) }, [.hancom("⌃⇧F")]),
         change("para.first.indent", "첫 줄 들여쓰기", "Indent First Line", [], nil, "indent", { .points($0.em) }, [.hancom("⌃⇧I")]),
         change("para.first.outdent", "첫 줄 내어쓰기", "Hanging Indent", [], nil, "indent", { .points(-$0.em) }, [.hancom("⌃⇧O")]),
+        Command("format.match", "서식 맞추기…", "Match Formatting", ["모양 통일", "서식 통일", "글자 크기 맞추기", "제목 모양 맞추기", "글머리 모양", "들쭉날쭉한 서식"], icon: .symbol("textformat"), .at(.format, 2), .screen(.matchLooks)),
         Command("para.tighten", "한 줄 당기기", "Pull Up One Line", ["한 줄 줄이기", "자간 줄이기", "줄 수 줄이기", "외톨이 글자"], .at(.format, 2, "문단"), .engine(EngineCall(.paraTighten)), keys: [.mac("⌥⌘J")]),
     ]
 

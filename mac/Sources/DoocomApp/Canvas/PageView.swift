@@ -184,6 +184,12 @@ public final class PageView: NSView, ShowsAccent {
         scroll(CGPoint(x: visibleRect.minX, y: min(max(visibleRect.minY + step, 0), max(0, bounds.height - visibleRect.height))))
     }
 
+    /// 이만큼 아래로 굴린다. 끝에서는 멈춘다.
+    func scroll(by offset: CGFloat) {
+        guard offset != 0 else { return }
+        scroll(CGPoint(x: visibleRect.minX, y: min(max(visibleRect.minY + offset, 0), max(0, bounds.height - visibleRect.height))))
+    }
+
     /// 오른쪽에 더 굴릴 수 있는 폭. 두컴 AI가 본문 위에 겹치면 그 아래의 글도 굴려서 볼 수 있어야 한다.
     var spare: CGFloat = 0 {
         didSet {

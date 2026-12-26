@@ -18,6 +18,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// F3을 잇달아 누른 횟수
     var blockPresses = 0
     var dialog: DialogController?
+    /// 떠 있는 서식 맞추기
+    var looks: LookMatchPanel?
     /// 뒤에서 하고 있는 내보내기. 문서가 갖고, 문서 없는 창이면 창이 갖는다.
     var exporting: ExportJob? {
         get { (document as? HancomDocument)?.exporting ?? ownExport }
@@ -359,6 +361,7 @@ extension DocumentWindowController {
 
     override func close() {
         if dialog?.isFloating == true { dialog?.close() }
+        looks?.close()
         assistant?.close()
         super.close()
     }
@@ -402,6 +405,7 @@ extension DocumentWindowController: PageViewDelegate {
             if options.allPages, case let page = workspace.grid.selected, case let touched = session.touched(near: page...page).map(\.page), !touched.contains(page), let first = touched.first { workspace.grid.select(first) }
             pageView.spelling.schedule(in: pageView)
             readReviewSoon()
+            looks?.view.documentChanged()
             NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(readFonts), object: nil)
             perform(#selector(readFonts), with: nil, afterDelay: 1, inModes: [.common])
         }

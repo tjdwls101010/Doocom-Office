@@ -84,6 +84,8 @@ final class DialogController {
         if isFloating {
             owner.pageView.outlinesSelection = false
             trial?.end(accepting: accepting)
+            // 취소는 문서가 바뀐 것으로 알리지 않는다. 입혀 보는 동안 세지 못한 것을 센다.
+            owner.looks?.view.documentChanged()
             // 치던 칸을 놓아 준다. 쉬면 보내려던 수가 남아 있으면 닫은 뒤에 울린다.
             panel.makeFirstResponder(nil)
             if let window = owner.window, let placed, case let now = offset(from: window), abs(now.x - placed.x) + abs(now.y - placed.y) > 2 { owner.preferences.livePanelOffset = now }
