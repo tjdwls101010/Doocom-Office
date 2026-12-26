@@ -311,6 +311,133 @@ fn 보기_표는_자리를_비운_칸과_더하거나_지운_칸도_안다() {
     }
 }
 
+/// 글이 `text`인 문단의 주소
+fn at(own: &Session, text: &str) -> String {
+    let mut all = own.document().every_paragraph();
+    let found = all.find(|(_, own)| own.plain_text().trim() == text);
+    Address::of(own.document(), &found.unwrap_or_else(|| panic!("{text}")).0).to_string()
+}
+
+fn rewrite(own: &mut Session, at: &str, text: &str) {
+    own.run("text.rewrite", json!({ "at": at, "text": text })).unwrap();
+}
+
+#[test]
+fn 비워_둔_누름틀은_다른_것을_모두_지워도_남은_곳이다() {
+    let mut own = started("short-report");
+    let left = own.unfilled().unwrap().places;
+    let fields: Vec<String> = left
+        .iter()
+        .map(ToString::to_string)
+        .filter(|own| own.contains('@'))
+        .collect();
+    assert_eq!(fields.len(), 3);
+    // 제목만 채우고, 부서와 날짜는 몰라서 두고, 할 일 표와 그 제목은 지웠다.
+    own.run(
+        "field.fill",
+        json!({ "field": { "at": fields[0] }, "text": "야간 개관 결과" }),
+    )
+    .unwrap();
+    for text in places(&own)
+        .into_iter()
+        .filter(|own| !own.contains('@') && !own.contains("/t1/r2c"))
+    {
+        rewrite(&mut own, &text, "쓴 글");
+    }
+    let heading = at(&own, "할 일과 담당");
+    rewrite(&mut own, &heading, "덧붙임");
+    let task = at(&own, "할 일");
+    let table = task.rsplit_once('/').unwrap().0.rsplit_once('/').unwrap().0.to_owned();
+    own.run("object.delete", json!({ "object": table })).unwrap();
+    let left = own.unfilled().unwrap();
+    assert_eq!((left.template, left.count), ("short-report", 2), "{left:?}");
+}
+
+#[test]
+fn 보기_표의_한_세로줄만_고치면_나머지_수는_보기로_남은_것이다() {
+    let mut own = started("plan");
+    fill(&mut own, None);
+    let budget = own.unfilled().unwrap().samples[1].to_string();
+    for (row, name) in [(3, "강사료"), (4, "교재비"), (5, "활동비")] {
+        for (column, text) in [(1, name), (3, "24곳 × 80만 원")] {
+            let at = format!("{budget}/r{row}c{column}/p1");
+            if own
+                .document()
+                .every_paragraph()
+                .any(|(path, _)| Address::of(own.document(), &path).to_string() == at)
+            {
+                rewrite(&mut own, &at, text);
+            }
+        }
+    }
+    assert!(
+        own.unfilled()
+            .unwrap()
+            .samples
+            .iter()
+            .any(|own| own.to_string() == budget)
+    );
+    // 업무보고의 예산표에서 올해 예산만 채운 것
+    let mut own = started("work-report");
+    let cell = at(&own, "올해 예산(A)");
+    let table = cell.split("/r1c2").next().unwrap().to_owned();
+    for row in 2..=8 {
+        rewrite(&mut own, &format!("{table}/r{row}c2/p1"), &format!("{}", 9000 + row));
+        rewrite(&mut own, &format!("{table}/r{row}c1/p1"), &format!("사업 이름 {row}번"));
+    }
+    assert!(
+        own.unfilled()
+            .unwrap()
+            .samples
+            .iter()
+            .any(|own| own.to_string() == table)
+    );
+}
+
+#[test]
+fn 일정표의_과제_이름만_바꾸면_막대가_보기로_남은_것이다() {
+    let mut own = started("plan");
+    let table = own.unfilled().unwrap().samples[0].to_string();
+    for row in 2..=7 {
+        rewrite(
+            &mut own,
+            &format!("{table}/r{row}c1/p1"),
+            &format!("새로 할 일 {row}번"),
+        );
+    }
+    let is_left = |own: &Session| {
+        own.unfilled()
+            .unwrap()
+            .samples
+            .iter()
+            .any(|own| own.to_string() == table)
+    };
+    assert!(is_left(&own));
+    // 막대를 옮기면 채운 것이다. 한 줄이 우연히 같아도 그렇다.
+    for (row, column, fill) in [(2, 2, "none"), (3, 13, "#2E5C9A"), (4, 13, "#2E5C9A")] {
+        own.run(
+            "cell.format",
+            json!({ "table": table, "cells": format!("r{row}c{column}"), "set": { "fill": fill } }),
+        )
+        .unwrap();
+    }
+    assert!(!is_left(&own));
+}
+
+#[test]
+fn 업무보고의_이름_자리와_본문에_없는_순서도_남은_것이다() {
+    let mut own = started("work-report");
+    let known = |own: &Session| places(own);
+    for text in ["유형 가", "목표 지표 다"] {
+        assert!(known(&own).contains(&at(&own, text)), "{text}");
+    }
+    // 본문에서 절을 지우면 순서의 그 줄이 남은 곳이 된다.
+    let (entry, title) = (at(&own, "3. 짧은 문서 머리\t7"), at(&own, "3. 짧은 문서 머리"));
+    assert!(!known(&own).contains(&entry));
+    rewrite(&mut own, &title, "3. 다른 절");
+    assert!(known(&own).contains(&entry));
+}
+
 #[test]
 fn 업무보고의_짧은_자리표시와_차트도_남은_것이다() {
     let mut own = started("work-report");
