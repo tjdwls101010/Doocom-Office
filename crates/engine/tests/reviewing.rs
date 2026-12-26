@@ -1237,3 +1237,59 @@ fn 숫자_뒤의_조사는_숫자가_아니다() {
         ("7월", Some("8월"), 1)
     );
 }
+
+/// 앞의 글을 뒤의 글로 고쳤을 때 말하는 숫자들
+fn figures(before: &str, after: &str) -> Vec<(String, Option<String>)> {
+    let mut session = with(&[before]);
+    ask(
+        &mut session,
+        json!([{ "do": "text.rewrite", "with": { "at": "s1/p1", "text": after } }]),
+    );
+    let own = session.review().map(|own| own.figures).unwrap_or_default();
+    own.into_iter().map(|own| (own.before, own.after)).collect()
+}
+
+#[test]
+fn 값이나_단위가_바뀐_숫자를_놓치지_않는다() {
+    for (before, after, was, now) in [
+        ("모두 3만 명이 왔다", "모두 3만 5천 명이 왔다", "3만명", "3만5천명"),
+        ("10여만 명이 왔다", "10여억 명이 왔다", "10여만명", "10여억명"),
+        ("신청은 100만 명이다", "신청은 100만 건이다", "100만명", "100만건"),
+        ("거리는 5 km이다", "거리는 5 m이다", "5km", "5m"),
+        (
+            "예산은 3억 2천만 원이다",
+            "예산은 3억 3천만 원이다",
+            "3억2천만원",
+            "3억3천만원",
+        ),
+    ] {
+        let own = figures(before, after);
+        assert_eq!(own, [(was.to_owned(), Some(now.to_owned()))], "{before} → {after}");
+    }
+}
+
+/// 값의 수는 그대로라 하나씩 세서는 모른다.
+#[test]
+fn 조사가_달라져도_서로_바뀐_값을_말한다() {
+    let own = figures("서울 30건, 부산 20건", "서울은 20건이고 부산은 30건입니다.");
+    assert_eq!(own.len(), 2, "{own:?}");
+    assert!(own.contains(&("30건".into(), Some("20건".into()))));
+    assert!(figures("서울 30건, 부산 20건", "서울은 30건이고 부산은 20건입니다.").is_empty());
+}
+
+#[test]
+fn 띄어쓰기와_조사만_달라진_숫자는_바뀐_것이_아니다() {
+    for (before, after) in [
+        ("모두 20 명이 왔다", "모두 20명이 왔다"),
+        ("3천 명과 5 개월", "3천명과 5개월"),
+        ("3 시간 동안 5 km를 갔다", "3시간 동안 5km를 갔다"),
+        ("예산 100만도 충분하다", "예산 100만이면 충분하다"),
+        ("1부터 10까지 센다", "1에서 10까지 센다"),
+        ("3 시작과 3 조직과 2 개발", "3 처음과 3 단체와 2 연구"),
+        ("120 억 원을 썼다", "120억원을 썼다"),
+        ("3억 4억을 비교한다", "3억, 4억을 견준다"),
+    ] {
+        let own = figures(before, after);
+        assert!(own.is_empty(), "{before} → {after}: {own:?}");
+    }
+}

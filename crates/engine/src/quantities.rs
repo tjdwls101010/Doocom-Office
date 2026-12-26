@@ -79,6 +79,16 @@ const UNITS: [&str; 70] = [
 const LARGE: [&str; 6] = ["조", "억", "만", "천", "백", "십"];
 /// 앞에 붙는 돈의 표시
 const MONEY: &str = "$€£¥￦₩";
+/// 띄어 쓴 영문은 이것만 단위로 본다. 나머지는 다른 낱말일 때가 많다("3 KTX").
+const SPACED_LETTERS: [&str; 16] = [
+    "km", "m", "cm", "mm", "kg", "g", "mg", "t", "ha", "L", "ml", "kW", "MW", "GB", "MB", "TB",
+];
+/// 단위 뒤에 올 수 있는 조사의 첫 글자. 띄어 쓴 말이 이것이나 글의 끝으로 이어지면 단위이고("5 명이"), 아니면 다른 낱말의 처음이다("3 시작").
+const PARTICLES: &str = "은는이가을를의에도만과와로으까부씩당쯤입임";
+/// 숫자 앞의 말에서 떼고 견줄 조사. "서울 30건"과 "서울은 30건"은 같은 것의 수다.
+const JOSA: [&str; 14] = [
+    "에서", "까지", "부터", "에는", "은", "는", "이", "가", "을", "를", "의", "에", "도", "와",
+];
 /// 숫자 뒤에 오는 영문 단위는 이만큼까지만 단위로 본다. "3GPP"는 이름이다.
 const LETTERS: usize = 3;
 /// 견줄 숫자가 이보다 많으면 차례를 보지 않고 수만 센다. 걸리는 시간이 두 수의 곱이다.
@@ -122,13 +132,30 @@ fn quantities(text: &str) -> Vec<Quantity> {
             at += 1;
         }
         let mut told: String = own[start..at].iter().collect();
+        // "10여만 명"의 '여'
+        if own.get(at) == Some(&'여') && unit(&own, at + 1, None).is_some_and(|(unit, _)| rank(&unit).is_some()) {
+            told.push('여');
+            at += 1;
+        }
+        let mut large: Option<usize> = None;
         // "120 억 원"처럼 띄어 쓴 단위도 있다.
-        while let Some((unit, next)) = unit(&own, at) {
+        while let Some((unit, next)) = unit(&own, at, large) {
             told += &unit;
             at = next;
             // 단위가 이어지는 것은 큰 수 뒤("120만 원", "3억 명")뿐이다. 다른 단위 뒤의 말은 조사다("3일만에", "5명도").
-            if !LARGE.contains(&&unit[..]) {
-                break;
+            large = rank(&unit);
+            let Some(scale) = large else { break };
+            // "3만 5천 명"은 한 숫자다. "3억 4억"은 둘이다.
+            let from = at + usize::from(own.get(at) == Some(&' '));
+            let to = (from..own.len())
+                .find(|at| !digit(*at) && !(own[*at] == ',' && digit(at + 1)))
+                .unwrap_or(own.len());
+            let is_smaller = self::unit(&own, to, None)
+                .and_then(|(unit, _)| rank(&unit))
+                .is_none_or(|own| own > scale);
+            if to > from && is_smaller {
+                told.extend(&own[from..to]);
+                at = to;
             }
         }
         let word = own[..start].iter().rev().skip_while(|own| !own.is_alphanumeric());
@@ -139,17 +166,29 @@ fn quantities(text: &str) -> Vec<Quantity> {
     out
 }
 
-/// `at`에서 시작하는 단위와 그 뒤의 자리
-fn unit(own: &[char], at: usize) -> Option<(String, usize)> {
+/// 큰 수의 말이면 그 차례. 클수록 작은 수다.
+fn rank(unit: &str) -> Option<usize> {
+    LARGE.iter().position(|own| *own == unit)
+}
+
+/// `at`에서 시작하는 단위와 그 뒤의 자리. `large`는 바로 앞이 큰 수의 말이면 그 차례다.
+fn unit(own: &[char], at: usize, large: Option<usize>) -> Option<(String, usize)> {
     let spaced = own.get(at) == Some(&' ');
     let from = at + usize::from(spaced);
     let rest: String = own[from.min(own.len())..].iter().take(4).collect();
-    // 띄어 쓴 뒤의 한 글자는 다른 낱말의 처음일 때가 많다("3 시작"). 큰 수의 단위와 돈만 본다.
-    let fits = |unit: &&&str| !spaced || ["조", "억", "만", "천", "백", "원", "달러", "퍼센트", "%"].contains(*unit);
+    // 띄어 쓴 말은 그것으로 낱말이 끝나거나, 큰 수의 말 뒤에 다른 단위가 이어질 때만 단위다("3 시작", "3 조직").
+    let ends = |unit: &str| {
+        let next = own.get(from + unit.chars().count());
+        let after = &rest[unit.len()..];
+        next.is_none_or(|own| !own.is_alphanumeric() || PARTICLES.contains(*own))
+            || rank(unit).is_some() && UNITS.iter().any(|own| after.starts_with(own))
+    };
     let known = UNITS
         .iter()
         .filter(|unit| rest.starts_with(**unit) && !(**unit == "부" && rest.starts_with("부터")))
-        .filter(fits)
+        // "100만도"의 '도'는 조사다. 큰 수의 말 뒤에 온도나 각도는 오지 않는다.
+        .filter(|unit| !(large.is_some() && **unit == "도"))
+        .filter(|unit| !spaced || ends(unit))
         .max_by_key(|unit| unit.chars().count());
     if let Some(unit) = known {
         return Some(((*unit).to_owned(), from + unit.chars().count()));
@@ -161,7 +200,19 @@ fn unit(own: &[char], at: usize) -> Option<(String, usize)> {
         .copied()
         .collect();
     let count = letters.len();
-    ((1..=LETTERS).contains(&count) && !spaced).then(|| (letters.into_iter().collect(), from + count))
+    let letters: String = letters.into_iter().collect();
+    let is_unit = if spaced {
+        SPACED_LETTERS.contains(&&letters[..])
+    } else {
+        (1..=LETTERS).contains(&count)
+    };
+    is_unit.then(|| (letters, from + count))
+}
+
+/// 숫자 앞의 말에서 조사를 뗀 것. 한 글자만 남으면 떼지 않는다.
+fn label(word: &str) -> &str {
+    let bare = JOSA.iter().find_map(|own| word.strip_suffix(own));
+    bare.filter(|own| own.chars().count() > 1).unwrap_or(word)
 }
 
 /// 앞의 글에 있던 숫자 가운데 달라진 것과, 그 자리에 온 것. 없어졌으면 `None`이다. 새로 쓴 숫자는 들지 않는다.
@@ -195,11 +246,14 @@ pub(crate) fn changed(before: &str, after: &str) -> Vec<(String, Option<String>)
     }
     // 같은 말에 붙은 숫자가 하나씩인데 값이 다르면 바뀐 것이다. 두 값을 서로 바꾸면 모두의 수는 그대로다.
     let labeled = |all: &[Quantity], label: &str| -> Option<Quantity> {
-        let mut found = all.iter().filter(|other| !label.is_empty() && other.before == label);
+        let mut found = all
+            .iter()
+            .filter(|other| !label.is_empty() && self::label(&other.before) == label);
         found.next().filter(|_| found.next().is_none()).cloned()
     };
     for own in a.iter().filter(|own| count(&new, own) >= count(&old, own)) {
-        let now = labeled(a, &own.before).and(labeled(b, &own.before));
+        let name = label(&own.before);
+        let now = labeled(a, name).and(labeled(b, name));
         out.extend(
             now.filter(|now| now.text != own.text)
                 .map(|now| (own.text.clone(), Some(now.text))),
