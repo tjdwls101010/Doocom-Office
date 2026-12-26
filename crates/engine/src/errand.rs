@@ -87,6 +87,7 @@ pub struct Fitted {
     document: Document,
     layouter: Layouter,
     pages: Pages,
+    pages_before: usize,
     /// `from`에서 `document`까지의 걸음들. 사람이 보던 곳이 어디로 갔는지 안다.
     steps: Vec<Step>,
     /// 이것을 만들 때 확인하지 않은 채 있던 고침들과, 거기에 이번 것을 더한 것
@@ -105,17 +106,18 @@ impl Fitted {
         }
     }
 
-    /// 넣으면 사람에게 보일 고친 곳들. 앞에서 확인하지 않은 것도 든다.
+    /// 이 결과가 고친 곳들. 앞에서 확인하지 않은 것은 들지 않는다. 앞의 부탁이 바꾼 숫자를 이번 것이라고 말하면 안 된다.
     pub fn report(&self) -> Option<ReviewReport> {
         let starts = page_starts(&self.pages);
         let page = |path: &ParagraphPath, offset| page_of(&starts, path, offset);
-        let own = self.review.report(&self.document, &HashSet::new(), page);
+        let review = Review::next(None, &self.from, &self.document, &self.steps);
+        let own = review.report(&self.document, &HashSet::new(), page);
         (!own.spots.is_empty()).then_some(own)
     }
 
-    /// 넣은 뒤의 쪽수
-    pub fn pages(&self) -> usize {
-        self.pages.iter().len()
+    /// 넣기 바로 앞과 넣은 뒤의 쪽수. 기다리는 동안 사람이 늘린 쪽은 이 결과가 한 일이 아니다.
+    pub fn pages(&self) -> (usize, usize) {
+        (self.pages_before, self.pages.iter().len())
     }
 
     /// 넣으면 문서가 이렇게 된다.
@@ -209,7 +211,8 @@ impl Session {
             &picked,
         );
         if fitted.is_confirmed {
-            let older: HashSet<_> = fitted.older.iter().flat_map(|own| own.ids()).collect();
+            let mut older: HashSet<_> = fitted.older.iter().flat_map(|own| own.ids()).collect();
+            older.extend(fitted.review.renewed());
             self.confirmed
                 .extend(fitted.review.ids().filter(|own| !older.contains(own)));
         }
@@ -298,8 +301,9 @@ impl Errand {
     }
 
     /// 지금 문서에 넣을 결과를 만든다. `now`는 지금 문서의 사본(`Session::twin`)이다. 오래 걸릴 수 있어 주 스레드에서 부르지 않는다.
-    pub fn fit(&mut self, now: Session) -> Result<Fitted, Clash> {
+    pub fn fit(&mut self, mut now: Session) -> Result<Fitted, Clash> {
         let from = now.document().clone();
+        let pages_before = now.pages().iter().len();
         if is_same(&from, &self.start) {
             let pages = self.work.pages().clone();
             let steps: Vec<Step> = self.batches.iter().flat_map(|own| own.steps.clone()).collect();
@@ -311,6 +315,7 @@ impl Errand {
                 document: self.work.document().clone(),
                 layouter: self.work.layouter().twin(),
                 pages,
+                pages_before,
                 is_confirmed: false,
             });
         }
@@ -392,6 +397,7 @@ impl Errand {
             document: own.document().clone(),
             layouter: own.layouter().twin(),
             pages,
+            pages_before,
             from,
             is_confirmed: false,
         })

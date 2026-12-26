@@ -241,14 +241,20 @@ public final class WorkingLine: NSView {
     public override var isFlipped: Bool { true }
     public override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 20) }
 
-    public override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        timer?.invalidate()
-        timer = nil
-        guard window != nil else { return }
+    public override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); run() }
+    public override func viewDidHide() { super.viewDidHide(); run() }
+    public override func viewDidUnhide() { super.viewDidUnhide(); run() }
+
+    /// 보일 때만 돈다. 끝난 답마다 타이머가 남으면 쉬는 동안에도 배터리를 쓴다.
+    private func run() {
+        guard window != nil, !isHiddenOrHasHiddenAncestor else {
+            timer?.invalidate()
+            return timer = nil
+        }
+        guard timer == nil else { return }
         let own = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, Self.moves(self.window), !self.isHiddenOrHasHiddenAncestor else { return }
+                guard let self, Self.moves(self.window) else { return }
                 self.phase += 1 / 30
                 self.needsDisplay = true
             }

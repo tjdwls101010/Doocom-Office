@@ -31,7 +31,7 @@ final class SetupCard: Plate {
         let ready = AssistCenter.order.compactMap { kind in found?.agents.first { $0.kind == kind } }
         let canUse = ready.contains { $0.program != nil && $0.status != .signedOut }
         add(Label("어느 AI에게 부탁할까요?", Typeface.heading, Palette.text, wraps: true))
-        add(Label("이 Mac에 깔아 둔 AI를 그대로 씁니다. 부탁할 때만 문서의 글이 그 회사로 갑니다.", Typeface.body, Palette.secondaryText, wraps: true))
+        add(Label("이 Mac에 설치된 AI를 그대로 씁니다. 부탁할 때만 문서의 글이 그 회사로 갑니다.", Typeface.body, Palette.secondaryText, wraps: true))
         guard found != nil || !isLooking else {
             let line = WorkingLine()
             line.text = "이 Mac의 AI를 찾는 중"
@@ -39,7 +39,7 @@ final class SetupCard: Plate {
             return
         }
         for kind in AssistCenter.order { add(self.row(kind, ready.first { $0.kind == kind })) }
-        if !canUse { add(Label("로그인하거나 깐 뒤에 다시 확인하세요.", Typeface.body, Palette.secondaryText, wraps: true)) }
+        if !canUse { add(Label("설치하거나 로그인한 뒤 ‘다시 확인’을 누르세요.", Typeface.body, Palette.secondaryText, wraps: true)) }
         let again = PillButton(isLooking ? "확인하는 중" : "다시 확인", height: 26) { [weak self] in self?.onRefresh() }
         again.isEnabled = !isLooking
         stack.addArrangedSubview(again)
@@ -58,12 +58,12 @@ final class SetupCard: Plate {
         let words = column([Label("\(company?.name ?? kind)", NSFont.systemFont(ofSize: 13, weight: .medium)), Label("\(company?.owner ?? "") · \(status)", Typeface.label, Palette.secondaryText)], spacing: 1)
         let button: PillButton
         switch agent {
-        case let own? where own.program == nil: button = PillButton("까는 법", height: 26) { company?.install.map { _ = NSWorkspace.shared.open($0) } }
+        case let own? where own.program == nil: button = PillButton("설치 방법", height: 26) { company?.install.map { _ = NSWorkspace.shared.open($0) } }
         case let own? where own.status == .signedOut: button = PillButton("로그인…", height: 26) { [weak self] in self?.onLogin(own) }
         case .some:
-            button = PillButton("쓰기", isPrimary: true, height: 26) { [weak self] in self?.onChoose(kind) }
+            button = PillButton("사용", isPrimary: true, height: 26) { [weak self] in self?.onChoose(kind) }
             if first == nil { first = button }
-        case nil: button = PillButton("까는 법", height: 26) { company?.install.map { _ = NSWorkspace.shared.open($0) } }
+        case nil: button = PillButton("설치 방법", height: 26) { company?.install.map { _ = NSWorkspace.shared.open($0) } }
         }
         button.setAccessibilityLabel("\(company?.name ?? kind) \(button.title)")
         button.toolTip = company?.note
@@ -106,7 +106,7 @@ final class LockCard: Plate {
 @MainActor
 enum AgentStatus {
     static func told(_ agent: AssistAgent?) -> String {
-        guard let agent, agent.program != nil else { return "깔려 있지 않음" }
+        guard let agent, agent.program != nil else { return "설치되지 않음" }
         return switch agent.status {
         case .signedIn: agent.plan.map { "로그인됨(\($0))" } ?? "로그인됨"
         case .signedOut: "로그인 안 됨"

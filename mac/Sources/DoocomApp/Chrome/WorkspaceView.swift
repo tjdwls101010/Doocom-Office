@@ -15,7 +15,8 @@ enum PanelRule {
         // 두컴 AI는 사람이 부른 것이라 접지 않는다. 사이드바를 먼저 접고, 그래도 본문이 좁으면 본문 위에 겹친다.
         if options.assist {
             let room = { (sidebar: Bool) in width - (sidebar ? SidebarView.width + 1 : 0) - AssistPanel.width - 1 }
-            if room(sidebar) < pageRoom { sidebar = false }
+            // 방금 ⌘F나 단추로 연 사이드바는 접지 않는다. 접으면 눌러도 아무 일이 없다.
+            if room(sidebar) < pageRoom, options.favored != .sidebar { sidebar = false }
             return Panels(sidebar: sidebar, inspector: false, assist: true, floats: room(sidebar) < pageRoom)
         }
         let keepsInspector = options.favored.map { $0 == .inspector } ?? (options.layout == .compact)
@@ -202,6 +203,7 @@ final class WorkspaceView: NSView {
         (inspector.isHidden, lines[2].isHidden) = (!hasRight || rightKind != .inspector, !hasRight)
         assist?.isHidden = !hasRight || rightKind != .assist
         assist?.isFloating = panels.floats
+        page.spare = panels.floats ? AssistPanel.width : 0
         // 움직이는 판의 자리는 본문이 차지한다. 비워 두면 판이 오기 전까지 종이도 바탕도 없는 띠가 보인다.
         let kept = slide.map { Panels(sidebar: panels.sidebar && !$0.moving.sidebar, inspector: panels.right != nil && !$0.moving.inspector) } ?? Panels(sidebar: panels.sidebar, inspector: panels.right != nil)
         let left = kept.sidebar ? SidebarView.width + 1 : 0

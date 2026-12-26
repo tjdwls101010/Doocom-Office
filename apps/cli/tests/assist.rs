@@ -214,7 +214,7 @@ fn 읽고_고치고_말하고_넣는다() {
     let own = stage.until(|own| matches!(own, Event::Fitted { .. }));
     let Some(Event::Fitted {
         report: Some(report),
-        pages: 1,
+        pages: (1, 1),
         ..
     }) = own.last()
     else {
@@ -758,4 +758,35 @@ fn 도구의_설명에_적은_예는_실제_인자다() {
         count += 1;
     }
     assert!(count >= 8, "{told}");
+}
+
+/// 묻기만 한 답은 오는 대로 보이므로, 끝나기 전에도 답 속의 곳을 풀 수 있어야 한다.
+#[test]
+fn 답하는_동안에도_답_속의_곳을_푼다() {
+    let stage = Stage::new("say [s1/p2]에 있습니다\ntouch said\nwait go");
+    let mut session = document();
+    let number = stage.room.ask(stage.asking("어디"), &session).unwrap();
+    stage.wait("said");
+    let own = stage.room.place(number, &"s1/p2".parse().unwrap(), &mut session);
+    assert_eq!(
+        own.map(|(at, page)| (at.to_string(), page)),
+        Some(("s1/p2".into(), Some(1)))
+    );
+    fs::write(stage.at("go"), "").unwrap();
+    stage.finished();
+}
+
+/// 끝까지 가지 못한 부탁도 다시 할 때 그때 고른 문단이 지금 어디인지 알아야 한다.
+#[test]
+fn 멈춘_부탁의_곳도_따라간다() {
+    let stage = Stage::new("touch started\nwait never");
+    let mut session = document();
+    let number = stage.room.ask(stage.asking("고쳐"), &session).unwrap();
+    stage.wait("started");
+    stage.room.stop();
+    session
+        .run("text.insert", json!({ "at": "s1/p1@0", "text": "새 줄\n" }))
+        .unwrap();
+    let own = stage.room.place(number, &"s1/p2".parse().unwrap(), &mut session);
+    assert_eq!(own.map(|(at, _)| at.to_string()), Some("s1/p3".into()));
 }

@@ -772,6 +772,7 @@ fn label(now: &Document, path: &ParagraphPath) -> Option<String> {
         (0..cell.column)
             .rev()
             .filter_map(|column| table.cell_at(cell.row, column))
+            .filter(|own| text(*own).is_some())
     };
     let left = beside().find(differs).or_else(|| beside().next_back());
     // 맨 위 줄은 제목 줄이거나 모양이 다를 때만 이름이다. 양식의 맨 위 칸에는 채운 값이 있다.

@@ -8,6 +8,9 @@ final class Composer: Plate, NSTextViewDelegate {
     let input: Input
     private let scroll = NSScrollView()
     private let chips = Wrapping()
+    /// 파일을 많이 붙이면 석 줄까지만 보이고 그 안에서 굴린다.
+    private let chipScroll = NSScrollView()
+    private lazy var chipHeight = chipScroll.heightAnchor.constraint(equalToConstant: 24)
     private let tools = NSStackView()
     private let button = SendButton()
     private lazy var height = scroll.heightAnchor.constraint(equalToConstant: 22)
@@ -28,6 +31,28 @@ final class Composer: Plate, NSTextViewDelegate {
         var placeholder = "" { didSet { if placeholder != oldValue { needsDisplay = true } } }
         var onFocus: (Bool) -> Void = { _ in }
         var onFiles: ([URL]) -> Void = { _ in }
+
+        /// 문서의 되돌리기와 섞이면 부탁을 적기만 해도 문서가 고친 것이 되고, ⌘Z가 문서를 되돌린다.
+        private let history = UndoManager()
+        override var undoManager: UndoManager? { history }
+        /// 적던 글이 없으면 ⌘Z는 문서의 것이다. 방금 고친 것을 되돌리려고 누르는 일이 많다.
+        func takes(_ command: CommandID) -> Bool { command == "edit.undo" && history.canUndo || command == "edit.redo" && history.canRedo }
+        func forgetHistory() { history.removeAllActions() }
+
+        @objc func undo(_ sender: Any?) {
+            breakUndoCoalescing()
+            history.undo()
+        }
+
+        @objc func redo(_ sender: Any?) { history.redo() }
+
+        override func responds(to selector: Selector!) -> Bool {
+            switch selector {
+            case #selector(undo(_:)): history.canUndo
+            case #selector(redo(_:)): history.canRedo
+            default: super.responds(to: selector)
+            }
+        }
 
         override func becomeFirstResponder() -> Bool {
             let took = super.becomeFirstResponder()
@@ -82,13 +107,18 @@ final class Composer: Plate, NSTextViewDelegate {
         (scroll.documentView, scroll.drawsBackground, scroll.hasVerticalScroller, scroll.autohidesScrollers) = (input, false, true, true)
         button.onPress = { [weak self] in self?.pressed() }
         (tools.orientation, tools.spacing) = (.horizontal, 6)
-        for view in [chips, scroll, tools, button] as [NSView] {
+        let holder = Flipped()
+        chips.pin(to: holder)
+        holder.translatesAutoresizingMaskIntoConstraints = false
+        (chipScroll.documentView, chipScroll.drawsBackground, chipScroll.hasVerticalScroller, chipScroll.autohidesScrollers, chipScroll.scrollerStyle) = (holder, false, true, true, .overlay)
+        for view in [chipScroll, scroll, tools, button] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
         NSLayoutConstraint.activate([
-            chips.topAnchor.constraint(equalTo: topAnchor, constant: Space.small), chips.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.small), chips.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.small),
-            scroll.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: 10), scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), height,
+            chipScroll.topAnchor.constraint(equalTo: topAnchor, constant: Space.small), chipScroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.small), chipScroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.small), chipHeight,
+            holder.topAnchor.constraint(equalTo: chipScroll.contentView.topAnchor), holder.leadingAnchor.constraint(equalTo: chipScroll.contentView.leadingAnchor), holder.widthAnchor.constraint(equalTo: chipScroll.contentView.widthAnchor),
+            scroll.topAnchor.constraint(equalTo: chipScroll.bottomAnchor, constant: 10), scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), height,
             tools.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10), tools.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6), tools.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Space.small),
             tools.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -4),
             button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.small), button.centerYAnchor.constraint(equalTo: tools.centerYAnchor),
@@ -108,7 +138,7 @@ final class Composer: Plate, NSTextViewDelegate {
 
     var text: String {
         get { input.string }
-        set { input.string = newValue; changed() }
+        set { input.string = newValue; input.forgetHistory(); changed() }
     }
 
     struct Shown: Equatable {
@@ -143,10 +173,12 @@ final class Composer: Plate, NSTextViewDelegate {
             attach.takesFocus = true
             let mode = Chip(own.canEdit ? own.mode.name : "질문", icon: .symbol(own.canEdit ? own.mode.icon : Assistant.Mode.ask.icon), opensMenu: own.canEdit, isRound: true, onPress: { [weak self] in self?.onMode($0) })
             mode.toolTip = own.canEdit ? own.mode.told : "배포용 문서라 답만 할 수 있습니다"
+            // 모델의 이름이 길어도 지금의 모드는 늘 온전히 보인다.
+            mode.setContentCompressionResistancePriority(.required, for: .horizontal)
             mode.setAccessibilityLabel("모드")
             mode.setAccessibilityValue(own.canEdit ? own.mode.name : "질문")
-            let agent = Chip(own.agent ?? "AI 고르기", opensMenu: true, isRound: true, onPress: { [weak self] in self?.onAgent($0) })
-            agent.toolTip = "AI와 모델 고르기"
+            let agent = Chip(own.agent ?? "AI 선택", opensMenu: true, isRound: true, onPress: { [weak self] in self?.onAgent($0) })
+            agent.toolTip = "AI와 모델 선택"
             tools.setViews([attach, mode, spacer(), agent], in: .leading)
         }
         changed()
@@ -160,6 +192,7 @@ final class Composer: Plate, NSTextViewDelegate {
 
     /// 여덟 줄까지 자라고, 넘으면 칸 안에서 굴린다.
     private func grow() {
+        chipHeight.constant = min(max(24, chips.intrinsicContentSize.height), 84)
         guard let manager = input.layoutManager, let container = input.textContainer else { return }
         manager.ensureLayout(for: container)
         height.constant = min(max(20, manager.usedRect(for: container).height.rounded(.up)) + 4, 150)
@@ -178,7 +211,7 @@ final class Composer: Plate, NSTextViewDelegate {
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         case #selector(insertNewline(_:)):
-            guard !textView.hasMarkedText() else { return false }
+            guard !textView.hasMarkedText() else { textView.unmarkText(); return true }
             if NSApplication.shared.currentEvent?.modifierFlags.contains(.shift) == true { textView.insertNewlineIgnoringFieldEditor(nil) } else { send() }
         case #selector(cancelOperation(_:)): onEscape()
         case #selector(moveUp(_:)) where text.isEmpty: return onUp()

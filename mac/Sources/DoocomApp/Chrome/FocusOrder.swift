@@ -1,5 +1,9 @@
 import AppKit
 
+/// 저도 글쇠를 받고 안에 든 단추도 받는 것
+@MainActor
+protocol HoldsStops {}
+
 /// 사이드바와 속성 패널 안에서 Tab이 도는 차례
 ///
 /// 창 전체의 차례는 만들지 않는다. 본문에서 Tab은 글자라 본문을 지나갈 수 없고, 판 사이는 '다음 영역으로'가 오간다.
@@ -9,7 +13,7 @@ enum FocusOrder {
     static func stops(in view: NSView) -> [NSView] {
         view.subviews.flatMap { own -> [NSView] in
             if own.isHidden { return [] }
-            if own.canBecomeKeyView, own.acceptsFirstResponder, !(own is NSScrollView), !(own is NSClipView) { return [own] }
+            if own.canBecomeKeyView, own.acceptsFirstResponder, !(own is NSScrollView), !(own is NSClipView) { return [own] + (own is HoldsStops ? stops(in: own) : []) }
             return stops(in: own)
         }
     }

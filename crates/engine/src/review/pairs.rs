@@ -104,6 +104,7 @@ impl Review {
             };
             entries.extend(change.zip(at).map(|(change, at)| Entry {
                 id: own.id,
+                renews: own.renews,
                 made: at.clone(),
                 at,
                 change,
@@ -112,6 +113,7 @@ impl Review {
         entries.extend(runs.into_iter().filter(|run| !run.own.is_empty()).map(Run::entry));
         entries.extend(pairs.moves.iter().map(|own| Entry {
             id: new_id(),
+            renews: false,
             at: own.at.clone(),
             made: own.at.clone(),
             change: Change::Moved {
@@ -201,6 +203,7 @@ impl Run {
         self.own.sort_by_key(|(order, _)| *order);
         Entry {
             id: new_id(),
+            renews: false,
             at: self.place.anchor().0.clone(),
             made: self.place.anchor().0.clone(),
             change: Change::Removed {
@@ -485,6 +488,7 @@ impl<'a> Pairs<'a> {
             else {
                 entries.push(Entry {
                     id: new_id(),
+                    renews: false,
                     made: path.clone(),
                     at: path,
                     change: Change::Added {
@@ -496,6 +500,7 @@ impl<'a> Pairs<'a> {
             let known = known.get(old_path);
             if let Some(Entry {
                 id,
+                renews,
                 change: Change::Added { borrowed },
                 ..
             }) = known
@@ -509,6 +514,7 @@ impl<'a> Pairs<'a> {
                 borrowed.retain(|own| !is_mine(own));
                 entries.push(Entry {
                     id: *id,
+                    renews: *renews,
                     made: path.clone(),
                     at: path,
                     change: Change::Added { borrowed },
@@ -542,6 +548,7 @@ impl<'a> Pairs<'a> {
             let lent = self.there.passed_in(&was.own, own).into_iter().cloned().collect();
             entries.push(Entry {
                 id: known.filter(|_| !is_new).map_or_else(new_id, |own| own.id),
+                renews: known.is_some_and(|own| is_new || own.renews),
                 change: Change::Edited {
                     was,
                     whole: self.whole.contains(&path),

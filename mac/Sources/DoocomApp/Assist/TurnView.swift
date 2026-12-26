@@ -76,11 +76,14 @@ final class TurnView: NSStackView {
         }
         let old = self.turn
         self.turn = turn
+        bubble.superview?.isHidden = turn.isLeftover
         let isWorking = turn.state == .working
         // 고친 것을 넣기 전에 "고쳤습니다"가 먼저 보이면 안 된다.
         let shows = !turn.answer.isEmpty && (!isWorking || streams)
         answer.isHidden = !shows
         if shows { answer.show(turn.answer) }
+        // 답하는 동안에는 몰랐던 곳을 끝나면 안다.
+        if shows, old?.state != turn.state { answer.render() }
         working.isHidden = !isWorking || shows
         working.text = turn.step ?? "생각하는 중"
         if turn.facts != old?.facts { facts.tell(turn.facts ?? "") }
@@ -95,6 +98,9 @@ final class TurnView: NSStackView {
         }
         if isNew { rise() }
     }
+
+    /// 문서가 바뀌면 쪽 번호가 달라질 수 있다.
+    func renewPlaces() { if turn?.answer.contains("[s") == true, !answer.isHidden { answer.render() } }
 
     /// 새로 온 것은 6포인트 아래에서 떠오른다.
     private func rise() {

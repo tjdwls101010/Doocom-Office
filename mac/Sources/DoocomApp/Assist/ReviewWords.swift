@@ -21,14 +21,16 @@ enum ReviewWords {
     static func line(_ spot: ReviewSpot) -> (name: String, value: String) {
         let place = spot.label?.replacing("\n", with: " ").trimmingCharacters(in: .whitespaces) ?? spot.page.map { "\($0)쪽" } ?? ""
         let one = { (text: String?) in text?.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ") ?? "" }
+        let (before, after) = (one(spot.before), one(spot.after))
         switch spot.kind {
         case .text:
-            guard let (old, new) = changed(spot) else { return (place, one(spot.after).isEmpty ? "지움: \(one(spot.before))" : one(spot.after)) }
-            return (place, one(new.body.isEmpty ? "지움: \(old.body)" : new.text))
-        case .added: return (place, spot.count > 1 ? "\(one(spot.after)) · 새 문단 \(spot.count)개" : one(spot.after))
-        case .removed: return (place, "지움: \(one(spot.before))")
-        case .rebuilt: return (place, one(spot.after).isEmpty ? "틀이 바뀜" : one(spot.after))
-        case .moved: return (place, "옮김: \(one(spot.after))")
+            guard let (old, new) = changed(spot) else { return (place, after.isEmpty ? "삭제: \(before)" : after) }
+            // 좁은 줄이라 앞말이 길면 바뀐 말이 잘린다. 바뀐 말부터 보인다.
+            return (place, one(new.body.isEmpty ? "삭제: \(old.body)" : (new.head.count > 4 ? "…" : new.head) + new.body + new.tail))
+        case .added: return (place, after.isEmpty ? (spot.count > 1 ? "새 문단 \(spot.count)개" : "빈 문단 추가") : spot.count > 1 ? "\(after) · 새 문단 \(spot.count)개" : after)
+        case .removed: return (place, before.isEmpty ? "빈 문단 삭제" : "삭제: \(before)")
+        case .rebuilt: return (place, after.isEmpty ? "표나 문단의 구성이 바뀜" : after)
+        case .moved: return (place, after.isEmpty ? "문단 이동" : "이동: \(after)")
         case .setting: return ("설정", [spot.setting, spot.label].compactMap { $0 }.joined(separator: " "))
         case .look: return (place, look(spot))
         }
@@ -68,7 +70,7 @@ enum ReviewWords {
         guard let own = spot.look else { return "모양이 바뀜" }
         var changes: [String] = own.style.map { ["스타일 → \($0)"] } ?? []
         for (set, names) in [(own.char, charNames), (own.para, paraNames)] {
-            for (key, value) in (set.object ?? [:]).sorted(by: { ($0.key == "font" ? "" : $0.key) < ($1.key == "font" ? "" : $1.key) }) { changes.append(told(names[key] ?? key, value)) }
+            for (key, value) in (set.object ?? [:]).sorted(by: { ($0.key == "font" ? "" : $0.key) < ($1.key == "font" ? "" : $1.key) }) { changes.append(named(key, names[key] ?? "그 밖의 모양", value)) }
         }
         changes += own.object
         if own.mixed { changes.append("글자마다 다른 모양") }
@@ -78,6 +80,18 @@ enum ReviewWords {
         if own.inside == 0, own.othersInside > 0, own.body > 5 { scope.append("표와 글상자 안 \(own.othersInside)문단은 그대로") }
         if own.body == 0, own.othersBody > 0, own.inside > 5 { scope.append("본문 \(own.othersBody)문단은 그대로") }
         return ([changes.prefix(3).joined(separator: ", ") + more] + (own.body + own.inside > 1 ? [scope.joined(separator: ", ")] : [])).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// 엔진이 다르게 적는 값은 대화상자에 보이는 대로 말한다.
+    private static func named(_ key: String, _ name: String, _ value: JSONValue) -> String {
+        switch (key, value) {
+        // 엔진은 줄이는 양을, 화면은 남기는 비율을 적는다.
+        case ("condense", .number(let own)): "\(name) → \((100 - own).formatted())%"
+        case ("ratio", .number), ("spacing", .number), ("relative_size", .number), ("offset", .number): told(name, value) + "%"
+        case ("emphasis", .number(let own)): own == 0 ? "\(name) 없음" : "\(name) 바뀜"
+        case ("ratio", .object(let own)), ("spacing", .object(let own)), ("relative_size", .object(let own)), ("offset", .object(let own)): Set(own.values.compactMap(\.number)).count == 1 ? told(name, value) + "%" : "\(name) 바뀜"
+        default: told(name, value)
+        }
     }
 
     private static func told(_ name: String, _ value: JSONValue) -> String {
@@ -95,14 +109,16 @@ enum ReviewWords {
     }
 
     private static let charNames = [
-        "font": "글꼴", "size": "글자 크기", "bold": "진하게", "italic": "기울임", "underline": "밑줄", "strike": "취소선", "color": "글자 색", "highlight": "음영 색", "ratio": "장평", "spacing": "자간",
-        "relative_size": "상대 크기", "offset": "글자 위치", "outline": "외곽선", "shadow": "그림자", "superscript": "위 첨자", "subscript": "아래 첨자", "emboss": "양각", "engrave": "음각", "kerning": "커닝", "emphasis": "강조점", "border": "글자 테두리",
+        "font": "글꼴", "size": "글자 크기", "bold": "진하게", "italic": "기울임", "underline": "밑줄", "strike": "취소선", "color": "글자 색", "shade": "음영 색", "ratio": "장평", "spacing": "자간",
+        "relative_size": "상대 크기", "offset": "글자 위치", "outline": "외곽선", "shadow": "그림자", "script": "첨자", "relief": "양각·음각", "font_space": "빈칸을 글꼴에 맞추기", "kerning": "커닝", "emphasis": "강조점", "border": "글자 테두리",
     ]
     private static let paraNames = [
         "alignment": "정렬", "line_spacing": "줄 간격", "indent": "첫 줄 들여쓰기", "margin_left": "왼쪽 여백", "margin_right": "오른쪽 여백", "space_before": "문단 위 간격", "space_after": "문단 아래 간격", "condense": "최소 공백", "tabs": "탭", "border": "문단 테두리",
         "keep_with_next": "다음 문단과 함께", "keep_lines": "문단 보호", "widow_orphan": "외톨이줄 보호", "page_break_before": "문단 앞에서 쪽 나눔",
+        "hangul_break": "한글의 줄 나눔", "latin_break": "영어의 줄 나눔", "vertical_alignment": "세로 정렬", "font_line_height": "글꼴에 어울리는 줄 높이", "snap_to_grid": "줄 격자 쓰기", "wrap": "한 줄로 입력", "space_hangul_latin": "한글과 영어 사이 간격", "space_hangul_digit": "한글과 숫자 사이 간격",
+        "border_padding": "테두리 안 여백", "border_connect": "테두리 잇기", "border_ignore_margin": "테두리가 여백을 무시",
     ]
-    private static let valueNames = ["left": "왼쪽", "center": "가운데", "right": "오른쪽", "justify": "양쪽", "distribute": "배분", "distribute_words": "나눔", "none": "없음"]
+    private static let valueNames = ["left": "왼쪽", "center": "가운데", "right": "오른쪽", "justify": "양쪽", "distribute": "배분", "distribute_words": "나눔", "none": "없음", "raised": "양각", "sunken": "음각", "superscript": "위 첨자", "subscript": "아래 첨자", "top": "위", "bottom": "아래", "baseline": "글꼴 기준"]
 
     /// 카드에서 앞에 둘 차례. 바뀐 숫자가 든 곳이 맨 앞이다.
     static func ordered(_ report: ReviewReport) -> [ReviewSpot] {
@@ -112,9 +128,10 @@ enum ReviewWords {
     }
 
     /// 화면을 읽어 주는 기능이 카드의 줄을 읽는 말
-    static func spoken(_ spot: ReviewSpot) -> String {
+    static func spoken(_ spot: ReviewSpot, isOpen: Bool = false) -> String {
         let own = line(spot)
-        return (["\(spot.number)번", own.name, own.value] + [spot.canRevert ? "수락과 되돌리기 있음" : "수락 있음"]).filter { !$0.isEmpty }.joined(separator: ", ")
+        let old = isOpen ? (changed(spot)?.old.text ?? spot.before).map { "앞의 글: \($0)" } : nil
+        return (["\(spot.number)번", own.name, own.value, old ?? ""] + [spot.canRevert ? "수락과 되돌리기 있음" : "수락 있음"]).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
@@ -138,7 +155,7 @@ struct AssistTrouble: Equatable {
         let name = AssistCenter.name(agent.kind)
         return switch reason {
         case .missing: AssistTrouble("\(name)를 찾지 못했습니다. 지웠거나 옮겼을 수 있습니다.", .settings, original: said)
-        case .signedOut: AssistTrouble("\(name)의 로그인이 풀렸습니다. 터미널에서 다시 로그인한 뒤 이어서 부탁할 수 있습니다.", .checkLogin(command: agent.login), original: said)
+        case .signedOut: AssistTrouble("\(name)의 로그인이 풀렸습니다. ‘로그인…’을 누르면 터미널이 열립니다. 거기서 로그인하고 돌아와 ‘다시 하기’를 누르세요.", .checkLogin(command: agent.login), original: said)
         case .limit: AssistTrouble("\(name)의 한도를 다 썼습니다.\(until.map { " \(time($0, now))에 풀립니다." } ?? "")", .otherAgent, original: said)
         case .model: AssistTrouble("고른 모델을 쓸 수 없습니다. 다른 모델을 고르세요.", .settings, original: said)
         case .lost: AssistTrouble("\(name)와 연결이 끊겼습니다. 문서는 바뀌지 않았습니다.", .again, original: said)
@@ -164,27 +181,31 @@ struct AssistIdea: Equatable {
 
     enum Focus: Equatable { case none, text, table }
 
-    static func ideas(_ focus: Focus, hasBlanks: Bool) -> [AssistIdea] {
-        let fill = AssistIdea(icon: "square.and.pencil", title: "양식 채우기", ask: "이 양식에 무엇을 채워야 하는지 살펴보고, 내가 알려 줘야 할 것을 물어봐 줘.")
+    /// 문서를 고치는 일인가. 답만 하는 모드에서는 권하지 않는다.
+    var edits = true
+
+    static func ideas(_ focus: Focus, hasBlanks: Bool, canEdit: Bool = true) -> [AssistIdea] {
+        let fill = AssistIdea(icon: "square.and.pencil", title: "양식 채우기", ask: "이 양식에 무엇을 채워야 하는지 살펴보고, 내가 알려 줘야 할 것을 물어봐 줘.", edits: false)
         let own: [AssistIdea] = switch focus {
         case .text: [
                 AssistIdea(icon: "arrow.down.right.and.arrow.up.left", title: "짧고 또렷하게 다듬기", ask: "고른 글을 뜻은 그대로 두고 더 짧고 또렷하게 다듬어 줘."),
                 AssistIdea(icon: "building.columns", title: "공문서 말투로 바꾸기", ask: "고른 글을 공문서에 맞는 말투로 바꿔 줘. 내용은 그대로 둬."),
                 AssistIdea(icon: "checkmark.circle", title: "맞춤법과 띄어쓰기 고치기", ask: "고른 글의 맞춤법과 띄어쓰기를 고쳐 줘. 다른 것은 바꾸지 마."),
-                AssistIdea(icon: "number", title: "앞뒤 숫자가 맞는지 보기", ask: "고른 글의 숫자가 문서의 다른 곳과 맞는지 살펴봐 줘. 고치지는 말고 어긋난 곳만 알려 줘."),
+                AssistIdea(icon: "text.alignleft", title: "쉽게 풀어 설명하기", ask: "고른 글이 무슨 뜻인지 쉬운 말로 설명해 줘. 문서는 고치지 마.", edits: false),
+                AssistIdea(icon: "number", title: "앞뒤 숫자가 맞는지 보기", ask: "고른 글의 숫자가 문서의 다른 곳과 맞는지 살펴봐 줘. 고치지는 말고 어긋난 곳만 알려 줘.", edits: false),
             ]
         case .table: [
-                AssistIdea(icon: "sum", title: "합계가 맞는지 보기", ask: "고른 표의 합계와 숫자가 맞는지 계산해 봐 줘. 고치지는 말고 어긋난 곳만 알려 줘."),
+                AssistIdea(icon: "sum", title: "합계가 맞는지 보기", ask: "고른 표의 합계와 숫자가 맞는지 계산해 봐 줘. 고치지는 말고 어긋난 곳만 알려 줘.", edits: false),
                 AssistIdea(icon: "tablecells", title: "표 보기 좋게 다듬기", ask: "고른 표를 읽기 쉽게 다듬어 줘. 숫자는 오른쪽, 제목 줄은 가운데로 맞추고 내용은 그대로 둬."),
-                AssistIdea(icon: "text.alignleft", title: "표를 글로 풀어 쓰기", ask: "고른 표의 내용을 두세 문장으로 설명해 줘. 문서는 고치지 마."),
+                AssistIdea(icon: "text.alignleft", title: "표를 글로 풀어 쓰기", ask: "고른 표의 내용을 두세 문장으로 설명해 줘. 문서는 고치지 마.", edits: false),
             ]
         case .none: [
-                AssistIdea(icon: "text.alignleft", title: "문서를 짧게 요약하기", ask: "이 문서의 핵심을 다섯 줄 안으로 요약해 줘. 문서는 고치지 마."),
+                AssistIdea(icon: "text.alignleft", title: "문서를 짧게 요약하기", ask: "이 문서의 핵심을 다섯 줄 안으로 요약해 줘. 문서는 고치지 마.", edits: false),
                 AssistIdea(icon: "checkmark.circle", title: "맞춤법과 띄어쓰기 고치기", ask: "문서 전체의 맞춤법과 띄어쓰기를 고쳐 줘. 다른 것은 바꾸지 마."),
-                AssistIdea(icon: "number", title: "날짜와 숫자 어긋난 곳 찾기", ask: "문서 안에서 서로 맞지 않는 날짜, 금액, 숫자를 찾아 줘. 고치지는 마."),
+                AssistIdea(icon: "number", title: "날짜와 숫자 어긋난 곳 찾기", ask: "문서 안에서 서로 맞지 않는 날짜, 금액, 숫자를 찾아 줘. 고치지는 마.", edits: false),
                 AssistIdea(icon: "textformat", title: "제목 모양 가지런히 맞추기", ask: "같은 단계의 제목들이 서로 다른 모양이면 가장 많이 쓰인 모양으로 맞춰 줘."),
             ]
         }
-        return Array(((hasBlanks ? [fill] : []) + own).prefix(4))
+        return Array(((hasBlanks ? [fill] : []) + (canEdit && focus == .text ? own.filter { $0.title != "쉽게 풀어 설명하기" } : own)).filter { canEdit || !$0.edits }.prefix(4))
     }
 }

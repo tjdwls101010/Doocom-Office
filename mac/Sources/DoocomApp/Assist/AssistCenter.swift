@@ -29,7 +29,7 @@ final class AssistCenter {
     nonisolated static let companies: [String: Company] = [
         "claude": Company(name: "Claude", owner: "Anthropic", terms: URL(string: "https://code.claude.com/docs/en/data-usage"), install: URL(string: "https://code.claude.com/docs/en/setup"), note: "보낸 내용은 Anthropic으로 갑니다. 학습에 쓰이는지는 Claude 계정의 설정을 따릅니다."),
         "codex": Company(name: "Codex", owner: "OpenAI", terms: URL(string: "https://openai.com/policies/row-terms-of-use"), install: URL(string: "https://developers.openai.com/codex/cli"), note: "보낸 내용은 OpenAI로 갑니다. 학습에 쓰이는지는 ChatGPT 계정의 설정을 따릅니다."),
-        "agy": Company(name: "Antigravity", owner: "Google", terms: URL(string: "https://antigravity.google/terms"), install: URL(string: "https://antigravity.google/download"), note: "보낸 내용은 Google로 갑니다. 설정에서 끄지 않으면 내용이 Google의 개선에 쓰입니다."),
+        "agy": Company(name: "Antigravity", owner: "Google", terms: URL(string: "https://antigravity.google/terms"), install: URL(string: "https://antigravity.google/download"), note: "보낸 내용은 Google로 갑니다. Antigravity의 설정에서 끄지 않으면 Google이 서비스를 개선하는 데 씁니다."),
     ]
     nonisolated static let order = ["claude", "codex", "agy"]
     nonisolated static func name(_ kind: String) -> String { companies[kind]?.name ?? kind }
@@ -44,7 +44,7 @@ final class AssistCenter {
     init(folder: URL) { (self.folder, records) = (folder, AssistRecords(folder: folder.appending(path: "Records"))) }
 
     /// 노력 수준을 따로 받는 AI와 고를 수 있는 값. Antigravity는 모델의 이름에 들어 있다.
-    nonisolated static let efforts: [String: [(value: String, name: String)]] = ["claude": [("low", "빠르게"), ("medium", "보통"), ("high", "꼼꼼하게")], "codex": [("low", "빠르게"), ("medium", "보통"), ("high", "꼼꼼하게")]]
+    nonisolated static let efforts: [String: [(value: String, name: String)]] = ["claude": [("low", "낮음"), ("medium", "보통"), ("high", "높음")], "codex": [("low", "낮음"), ("medium", "보통"), ("high", "높음")]]
 
     /// 이 Mac의 AI를 다시 찾는다. 로그인하고 돌아왔을 때도 부른다.
     func look(programs: [String: String] = [:]) {

@@ -33,7 +33,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// 두컴 AI를 켰을 때만 있다.
     var assistant: Assistant?
     /// 채울 곳이 많은 문서인지 마지막으로 물은 답
-    var blanks: (recorded: UInt64, many: Bool)?
+    var blanks: (at: [Int], many: Bool)?
     /// 마지막으로 글쇠를 누른 때. 두컴 AI의 결과는 손이 쉴 때 넣는다.
     var lastTyped: TimeInterval = 0
     /// 모든 쪽 보기를 열기 전에 본문이 보던 자리(쪽과 그 위의 점)
@@ -256,6 +256,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
             case .waits: return trying.comeForward()
             }
         }
+        // 부탁을 적던 칸의 되돌리기는 문서에 되돌릴 것이 없어도 된다.
+        if let own = window?.firstResponder as? Composer.Input, own.takes(id) { return id == "edit.undo" ? own.undo(nil) : own.redo(nil) }
         if let reason = command.unavailable(in: state) {
             NSSound.beep()
             return say("\(command.name): \(reason)")

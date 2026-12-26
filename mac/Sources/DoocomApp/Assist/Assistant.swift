@@ -40,12 +40,16 @@ struct AssistTurn: Equatable, Identifiable {
     var number: Int?
     /// 지금 하는 일
     var step: String?
+    /// 묻기만 한 부탁이라 답을 오는 대로 보인다. 고치는 부탁의 답은 문서에 넣은 뒤에 보인다. 보낸 때의 모드로 굳는다.
+    var streams = false
     var answer = ""
     /// 엔진이 센 사실 한 줄
     var facts: String?
     /// 이 답이 고친 곳의 수
     var changed = 0
     var state = State.working
+    /// 사람이 한 부탁이 아니라, 대화를 새로 시작했는데 남아 있는 고친 곳들의 자리다.
+    var isLeftover: Bool { ask.isEmpty }
 }
 
 /// 문서 창 하나의 대화. 무엇을 보내고 언제 넣는지를 정하고, 화면은 이것을 그리기만 한다.
@@ -100,6 +104,8 @@ final class Assistant {
     private var allowed: Set<String> = []
     /// 암호 문서라 보내기 전에 답을 기다리는 부탁. 붙인 것들은 그대로 두고 답을 들은 뒤에 보낸다.
     private(set) var asking: String?
+    /// 보내도 된다고 하면 할 일
+    private var allowedNext: (() -> Void)?
 
     /// 화면을 다시 그릴 때다.
     var onChange: () -> Void = {}
@@ -113,7 +119,9 @@ final class Assistant {
     private var record: AssistRecord?
     /// 보관했던 대화를 이어 간다. 자리가 생기면 AI에게 알려 준다.
     private var recalled: [(ask: String, answer: String)]?
-    private var pagesBefore = 0
+    /// 넣으면 말할 사실. 넣기 전에 보이면 거짓말이다.
+    private var fitted: (facts: String, changed: Int)?
+    private var waitingSince: Date?
     private enum Putting { case waiting, fitting, fitted }
     /// 답을 마친 뒤 결과를 넣기까지
     private var putting: Putting?
@@ -127,6 +135,11 @@ final class Assistant {
     private func tell() { onChange() }
 
     // MARK: 지금 형편
+
+    /// 배포용 문서에서는 고를 것 없이 질문이다.
+    var modeNow: Mode { host?.session.state?.editable == false ? .ask : mode }
+    /// 사람이 나눈 말이 있는가
+    var hasTalk: Bool { turns.contains { !$0.isLeftover } }
 
     var isWorking: Bool { turns.last?.state == .working }
     var step: String? { isWorking ? turns.last?.step : nil }
@@ -173,20 +186,18 @@ final class Assistant {
 
     // MARK: 부탁
 
-    /// 보냈으면 참이다. 보내지 못한 까닭은 대화에 보인다.
+    /// 받아 두었으면 참이다. 보내지 못한 까닭은 대화에 보인다.
     @discardableResult
     func send(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isWorking, let host, let agent, let found = center.found else { return false }
-        // 문서를 보지 않는 대화면 문서의 글이 나가지 않는다.
-        if host.isLocked, sight != .nothing, !allowed.contains(agent.kind) {
-            asking = text
-            tell()
+        guard mayTell(agent, sees: sight != .nothing) else {
+            hold(text) { [weak self] in self?.send(text) }
             return true
         }
         asking = nil
         host.finishTyping()
-        var ask = AssistRoom.Ask(agent: agent, path: found.path, mode: mode.rawValue, text: text, name: host.documentName)
+        var ask = AssistRoom.Ask(agent: agent, path: found.path, mode: modeNow.rawValue, text: text, name: host.documentName)
         if let own = preferences.assistModels[agent.kind] { ask.model = own }
         if let own = preferences.assistEfforts[agent.kind] { ask.effort = own }
         ask.visible = host.visiblePages
@@ -203,21 +214,32 @@ final class Assistant {
         return begin(ask, text, chips)
     }
 
-    /// 암호 문서의 물음에 답했다. 보내지 않기로 했으면 적은 글을 돌려준다.
-    func answerLock(_ isAllowed: Bool) -> String? {
-        guard let text = asking, let agent else { return nil }
-        asking = nil
-        guard isAllowed else { tell(); return text }
-        allowed.insert(agent.kind)
-        return send(text) ? nil : text
+    /// 암호 문서의 글을 이 AI에게 보내도 된다고 했는가. 문서를 떼어도 앞에서 나눈 말에 그 글이 들어 있을 수 있다.
+    private func mayTell(_ agent: AssistAgent, sees: Bool) -> Bool { host?.isLocked != true || allowed.contains(agent.kind) || !sees && !hasTalk }
+
+    private func hold(_ text: String, _ next: @escaping () -> Void) {
+        (asking, allowedNext) = (text, next)
+        tell()
+    }
+
+    /// 암호 문서의 물음에 답했다.
+    func answerLock(_ isAllowed: Bool) {
+        guard asking != nil, let agent else { return }
+        let next = allowedNext
+        (asking, allowedNext) = (nil, nil)
+        if isAllowed {
+            allowed.insert(agent.kind)
+            next?()
+        }
+        tell()
     }
 
     private func begin(_ ask: AssistRoom.Ask, _ text: String, _ chips: [String]) -> Bool {
         guard let host else { return false }
         nextID += 1
-        turns.append(AssistTurn(id: nextID, ask: text, chips: chips, step: "시작하는 중"))
+        turns.removeAll(where: \.isLeftover)
+        turns.append(AssistTurn(id: nextID, ask: text, chips: chips, step: "시작하는 중", streams: ask.mode == Mode.ask.rawValue))
         last = (ask, text, chips)
-        pagesBefore = host.session.pageCount
         do {
             let room = try room ?? center.open { [weak self] in self?.hear($0) }
             self.room = room
@@ -229,18 +251,25 @@ final class Assistant {
         return true
     }
 
-    /// 막혔던 부탁을 그대로 다시 보낸다. 고른 AI가 바뀌었으면 그 AI에게 보낸다. 문서는 지금 것을 본다.
+    /// 막혔던 마지막 부탁을 그대로 다시 보낸다. 고른 AI가 바뀌었으면 그 AI에게 보낸다. 문서는 지금 것을 본다.
     func again() {
-        guard !isWorking, var own = last, let agent, let found = center.found else { return }
-        // 그사이 암호를 걸었거나 다른 AI로 바꿨으면 다시 묻는다.
-        if host?.isLocked == true, own.ask.sees, !allowed.contains(agent.kind) {
-            asking = own.text
-            return tell()
-        }
+        guard !isWorking, var own = last, let host, let found = center.found else { return }
+        // 로그인이 풀렸다고 했던 AI도 사람이 다시 로그인했을 수 있다. 진짜 답은 보내 봐야 안다.
+        let same = center.agent(own.ask.agent.kind).flatMap { $0.program == nil ? nil : $0 }
+        let chosen = preferences.assistAgent.flatMap(center.agent).flatMap { $0.program == nil ? nil : $0 }
+        guard let agent = chosen ?? same ?? agent else { return }
+        guard mayTell(agent, sees: own.ask.sees) else { return hold(own.text) { [weak self] in self?.again() } }
         (own.ask.agent, own.ask.path) = (agent, found.path)
         (own.ask.model, own.ask.effort) = (preferences.assistModels[agent.kind] ?? agent.model, preferences.assistEfforts[agent.kind] ?? agent.effort)
-        // 그때 고른 문단은 지금 다른 곳일 수 있다. 지금도 고른 것이 있으면 그것을, 없으면 문서 전체를 본다.
-        if own.ask.inside != nil { if case .chosen(let now) = sight { own.ask.inside = now } else { own.ask.inside = nil } }
+        // 고른 글만 고치기로 한 부탁이다. 그 문단들이 지금 어디인지 따라가고, 하나라도 없어졌으면 넓히지 않고 다시 고르게 한다.
+        if let inside = own.ask.inside, let number = turns.last?.number {
+            let now = inside.compactMap { room?.place($0, toldIn: number, in: host.session)?.at }
+            guard now.count == inside.count else {
+                if !turns.isEmpty { turns[turns.count - 1].state = .failed(AssistTrouble("그때 고른 글이 달라졌습니다. 고칠 글을 다시 고른 뒤 부탁해 주세요.", nil)) }
+                return tell()
+            }
+            own.ask.inside = now
+        }
         if case .failed = turns.last?.state { turns.removeLast() }
         _ = begin(own.ask, own.text, own.chips)
     }
@@ -256,8 +285,17 @@ final class Assistant {
     func startOver() {
         settleTimer()
         room?.startOver()
-        (turns, last, opened, asking, record, recalled) = ([], nil, nil, nil, nil, nil)
+        (turns, last, opened, asking, allowedNext, record, recalled) = ([], nil, nil, nil, nil, nil, nil)
+        leaveOver()
         tell()
+    }
+
+    /// 확인하지 않은 곳이 대화보다 오래 남아 있으면 그것을 볼 자리를 만든다. 다 확인하면 사라진다.
+    private func leaveOver() {
+        guard report != nil else { return turns.removeAll(where: \.isLeftover) }
+        guard turns.isEmpty else { return }
+        nextID += 1
+        turns.append(AssistTurn(id: nextID, ask: "", chips: [], answer: "앞에서 고친 곳이 아직 남아 있습니다.", state: .done))
     }
 
     // MARK: 보관
@@ -268,7 +306,7 @@ final class Assistant {
     /// 나눈 말을 남긴다. 저장한 적 없는 문서면 처음 저장할 때 남는다.
     func keep() {
         guard preferences.assistKeeps, let host, !host.isLocked, let file = host.documentFile.map(AssistRecords.path) else { return }
-        let own = turns.filter { $0.state != .working }.map { turn in
+        let own = turns.filter { $0.state != .working && !$0.isLeftover }.map { turn in
             let trouble: String? = switch turn.state { case .failed(let own): own.told; case .stopped: AssistTrouble.stopped.told; default: nil }
             return AssistRecord.Turn(ask: turn.ask, chips: turn.chips, answer: Prose.settled(turn.answer) { address in place(address, in: turn)?.page }, facts: turn.facts, changed: turn.changed, trouble: trouble)
         }
@@ -323,15 +361,16 @@ final class Assistant {
         case .finished(let number, let hasChanges) where isCurrent(number):
             if hasChanges { wait(.waiting) } else {
                 // 고쳐 달라는 말에 고친 것이 없으면, AI가 고쳤다고 해도 문서는 그대로다.
-                turns[at].facts = last?.ask.mode == Mode.ask.rawValue ? nil : "문서는 바뀌지 않았습니다"
+                turns[at].facts = turns[at].streams ? nil : "문서는 바뀌지 않았습니다"
                 finish(.done)
             }
-        case .fitted(let number, let report, let pages) where isCurrent(number) && putting == .fitting:
-            turns[at].facts = ReviewWords.facts(report, pages: (pagesBefore, pages))
-            turns[at].changed = report?.spots.count ?? 0
+        case .fitted(let number, let report, let before, let after) where isCurrent(number) && putting == .fitting:
+            fitted = (ReviewWords.facts(report, pages: (before, after)), report?.spots.count ?? 0)
             putting = .fitted
             put()
         case .clashed(let number, let place) where isCurrent(number):
+            // 고쳤다는 답을 남겨 두면 문서와 다른 말이 된다.
+            turns[at].answer = ""
             finish(.failed(AssistTrouble("그사이 고치신 곳이라 넣지 않았습니다. 지금 문서로 다시 부탁할 수 있습니다.", place.map { .goTo($0) } ?? .again)))
         case .stopped(let number) where isCurrent(number): finish(.stopped)
         case .failed(let number, let reason, let until, let said) where isCurrent(number):
@@ -358,7 +397,7 @@ final class Assistant {
 
     private func settleTimer() {
         timer?.invalidate()
-        (timer, putting) = (nil, nil)
+        (timer, putting, fitted, waitingSince) = (nil, nil, nil, nil)
     }
 
     private func wait(_ next: Putting) {
@@ -371,7 +410,14 @@ final class Assistant {
     private func put() {
         timer?.invalidate()
         guard let putting, let host, let room else { return }
-        guard host.isResting else { return later() }
+        guard host.isResting else {
+            // 창을 열어 두었거나 칸에 값을 치던 중이면 오래 기다릴 수 있다. 왜 멈춰 있는지 말한다.
+            if let waitingSince, Date.now.timeIntervalSince(waitingSince) > 3 { turns[turns.count - 1].step = "하시던 일을 마치면 문서에 넣습니다"; tell() }
+            waitingSince = waitingSince ?? .now
+            return later()
+        }
+        // 한글은 마지막 글자가 늘 조합 중이다. 손을 뗐으면 확정하고 넣는다.
+        host.finishTyping()
         switch putting {
         case .waiting:
             self.putting = .fitting
@@ -383,10 +429,13 @@ final class Assistant {
             case .stale:
                 self.putting = .fitting
                 room.fit(to: host.session)
-            case .nothing: finish(.failed(AssistTrouble("결과를 문서에 넣지 못했습니다. 문서는 바뀌지 않았습니다.", .again)))
+            case .nothing:
+                turns[turns.count - 1].answer = ""
+                finish(.failed(AssistTrouble("결과를 문서에 넣지 못했습니다. 문서는 바뀌지 않았습니다.", .again)))
             case .taken:
-                finish(.done)
+                if let fitted { (turns[turns.count - 1].facts, turns[turns.count - 1].changed) = (fitted.facts, fitted.changed) }
                 host.assistantChangedDocument()
+                finish(.done)
             }
         }
     }
@@ -410,15 +459,16 @@ final class Assistant {
 
     // MARK: 고친 곳
 
-    /// 문서가 바뀌었을 수 있다. 표시는 되돌리기와 함께 사라지고 돌아온다.
+    /// 문서가 바뀌었을 수 있다. 표시는 되돌리기와 함께 사라지고 돌아온다. 두컴 AI를 껐다 켰거나 대화를 새로 시작했어도 남은 것은 남아 있다.
     func readReview() {
-        // 두컴 AI를 쓴 적이 없으면 묻지 않는다.
-        guard !turns.isEmpty || report != nil else { return }
         let now = host?.session.review
-        guard now != report else { return }
-        report = now
-        if let opened, now?.spots.contains(where: { $0.id == opened }) != true { self.opened = nil }
-        tell()
+        if now != report {
+            report = now
+            if let opened, now?.spots.contains(where: { $0.id == opened }) != true { self.opened = nil }
+            leaveOver()
+            tell()
+        }
+        // 고친 곳이 그대로여도 앞의 글이 밀려 자리가 달라졌을 수 있다.
         onMarks()
     }
 

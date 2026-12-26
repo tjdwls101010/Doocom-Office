@@ -1120,3 +1120,86 @@ fn 긴_글은_바뀐_곳부터_보인다() {
     );
     assert!(before.chars().count() < 100);
 }
+
+/// AI가 이 명령들을 하고, 그 부탁만의 사실을 준다. `quietly`면 표시를 남기지 않는다.
+fn ask_and_tell(session: &mut Session, own: Value, quietly: bool) -> Option<ReviewReport> {
+    let mut errand = session.errand(None).unwrap();
+    errand.run(ops(own)).unwrap();
+    let fitted = errand.fit(session.twin()).unwrap();
+    let fitted = if quietly { fitted.confirmed() } else { fitted };
+    let report = fitted.report();
+    session.take(fitted, "두컴 AI의 편집").unwrap();
+    report
+}
+
+#[test]
+fn 자동으로_또_고쳐도_확인하지_않은_곳은_남는다() {
+    let mut session = with(&["예산은 120억 원이다", "비고"]);
+    ask(
+        &mut session,
+        json!([{ "do": "text.rewrite", "with": { "at": "s1/p1", "text": "예산은 130억 원이다" } }]),
+    );
+    ask_and_tell(
+        &mut session,
+        json!([
+            { "do": "text.rewrite", "with": { "at": "s1/p1", "text": "예산은 130억 원입니다" } },
+            { "do": "text.rewrite", "with": { "at": "s1/p2", "text": "비고란" } },
+        ]),
+        true,
+    );
+    // 앞의 글은 아직 확인하지 않은 가장 앞의 것이다. 자동으로만 고친 둘째 문단은 표시가 없다.
+    let own = session.review().unwrap();
+    assert_eq!(
+        told(&own),
+        [row(
+            SpotKind::Text,
+            "s1/p1",
+            "예산은 120억 원이다",
+            "예산은 130억 원입니다"
+        )]
+    );
+}
+
+#[test]
+fn 결과의_사실은_이번_부탁의_것만_말한다() {
+    let mut session = with(&["예산은 120억 원이다", "비고"]);
+    ask(
+        &mut session,
+        json!([{ "do": "text.rewrite", "with": { "at": "s1/p1", "text": "예산은 130억 원이다" } }]),
+    );
+    let second = json!([{ "do": "text.rewrite", "with": { "at": "s1/p2", "text": "비고란" } }]);
+    let report = ask_and_tell(&mut session, second, false).unwrap();
+    assert!(report.figures.is_empty(), "{:?}", report.figures);
+    assert_eq!(report.spots.len(), 1);
+    // 확인할 곳은 앞의 것까지 둘이다.
+    assert_eq!(spots(&mut session).len(), 2);
+}
+
+#[test]
+fn 이름_칸이_비었거나_길면_다음_것으로_부른다() {
+    let mut session = with(&["앞", "뒤"]);
+    let long = "스무 글자가 넘어서 이름으로 부르기에는 너무 긴 칸의 글";
+    let table = json!([{ "do": "table.create", "with": { "at": "s1/p2", "rows": 2, "columns": 3, "header": true, "text": [["구분", "", "금액"], [long, "", ""]] } }]);
+    session.run_all(ops(table), None).unwrap();
+    let fill = json!([{ "do": "cell.format", "with": { "table": "s1/p3/t1", "cells": "r2c2", "set": { "fill": "#EEEEEE" } } }]);
+    session.run_all(ops(fill), None).unwrap();
+    ask(
+        &mut session,
+        json!([{ "do": "text.insert", "with": { "at": "s1/p3/t1/r2c3/p1", "text": "10" } }]),
+    );
+    assert_eq!(spots(&mut session)[0].label.as_deref(), Some("금액"));
+}
+
+#[test]
+fn 틀이_바뀐_표도_종이_위에_표시가_있다() {
+    let mut session = with(&["앞", "뒤"]);
+    let table = json!([{ "do": "table.create", "with": { "at": "s1/p2", "rows": 2, "columns": 2, "text": [["가", "나"], ["다", "라"]] } }]);
+    session.run_all(ops(table), None).unwrap();
+    ask(
+        &mut session,
+        json!([{ "do": "table.insert_rows", "with": { "table": "s1/p3/t1", "row": 2, "side": "below", "count": 1 } }]),
+    );
+    assert_eq!(spots(&mut session).len(), 1);
+    let marks = session.review_marks(0..1);
+    assert_eq!(marks.len(), 1, "카드에는 번호가 있는데 종이에는 없다");
+}
