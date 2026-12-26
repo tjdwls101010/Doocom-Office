@@ -5,14 +5,14 @@ import QuickLookThumbnailing
 
 /// 앱을 열었을 때의 첫 화면. 하던 일을 잇는 것이 새로 시작하는 것보다 잦아 최근 문서가 먼저다.
 @MainActor
-final class StartView: Surface {
+final class StartView: Surface, OpeningScreen {
     struct Recent {
         let url: URL
         let modified: Date?
     }
 
-    /// 새로 만들 수 있는 문서들
-    enum Template: CaseIterable {
+    /// 새로 만들 수 있는 빈 문서들
+    enum Paper: CaseIterable {
         case blank, landscape
 
         var name: String { self == .blank ? "빈 문서" : "빈 문서(가로)" }
@@ -22,12 +22,13 @@ final class StartView: Surface {
     private let recents: [Recent]
     /// 열자마자 글쇠를 받을 곳. 최근 문서가 있으면 그 목록이라 Return으로 바로 연다.
     private(set) var start: NSView?
-    var onNew: (Template) -> Void = { _ in }
+    var onNew: (Paper) -> Void = { _ in }
+    var onTemplates: () -> Void = {}
     var onOpen: () -> Void = {}
     var onRecent: (URL) -> Void = { _ in }
 
-    /// `looks`는 모습을 고른 적이 없는 사람에게만 보일 카드다.
-    init(recents: [Recent], looks: NSView? = nil) {
+    /// `looks`는 모습을 고른 적이 없는 사람에게만 보일 카드다. `returning`이면 템플릿을 보다 돌아온 것이라 그 칸에서 이어 간다.
+    init(recents: [Recent], looks: NSView? = nil, returning: Bool = false) {
         self.recents = recents
         super.init(Palette.sheet)
         registerForDraggedTypes([.fileURL])
@@ -36,7 +37,11 @@ final class StartView: Surface {
         Backdrop(solid: Palette.panel).lay(under: self)
         let (side, page) = (Surface(Palette.frame), Surface(Palette.panel))
         let list = RecentList(recents) { [weak self] in self?.onRecent($0) }
-        let tiles = row(Template.allCases.map { template in TemplateTile(template) { [weak self] in self?.onNew(template) } } + [spacer()], spacing: Space.medium, align: .top)
+        let papers = Paper.allCases.map { paper in PaperTile(paper.name, paper.draw) { [weak self] in self?.onNew(paper) } }
+        let templates = PaperTile("템플릿에서 시작하기", TemplatePictures.drawPile) { [weak self] in self?.onTemplates() }
+        papers.forEach { $0.widthAnchor.constraint(equalToConstant: 112).isActive = true }
+        TemplatePictures.loadPile { [weak templates] in templates?.needsDisplay = true }
+        let tiles = row(papers + [templates], spacing: Space.medium, align: .top)
         let open = PushButton(recents.isEmpty ? "문서 열기…" : "다른 문서 열기…", isPrimary: true, key: "o") { [weak self] in self?.onOpen() }
         open.keyEquivalentModifierMask = .command
         let (new, known) = ([Label("새 문서", Typeface.title), tiles] as [NSView], [Label("최근 문서", Typeface.title), list] as [NSView])
@@ -44,7 +49,7 @@ final class StartView: Surface {
         let main = column((looks.map { [$0] } ?? []) + (recents.isEmpty ? new + known : known + new), spacing: Space.medium)
         if let looks { main.setCustomSpacing(Space.huge + Space.tiny, after: looks) }
         main.setCustomSpacing(Space.huge + Space.tiny, after: recents.isEmpty ? tiles : list)
-        start = recents.isEmpty ? tiles.arrangedSubviews.first : list.table
+        start = returning ? templates : recents.isEmpty ? papers.first : list.table
         let logo = LogoView(.leaf)
         let name = column([logo, Label(brand.name, .systemFont(ofSize: 19, weight: .semibold)), Label("버전 \(brand.version)", Typeface.label, Palette.secondaryText)], spacing: Space.tiny)
         name.setCustomSpacing(Space.medium, after: logo)
@@ -88,21 +93,33 @@ extension StartView {
     }
 }
 
-/// 새 문서 하나를 뜻하는 작은 종이
+extension StartView.Paper {
+    fileprivate func draw(in bounds: CGRect) {
+        let size = self == .landscape ? CGSize(width: 78, height: 56) : CGSize(width: 58, height: 78)
+        let page = CGRect(x: bounds.midX - size.width / 2, y: 54 - size.height / 2, width: size.width, height: size.height)
+        NSColor.white.setFill()
+        page.fill()
+        Palette.fieldBorder.setStroke()
+        NSBezierPath(rect: page.insetBy(dx: 0.5, dy: 0.5)).stroke()
+    }
+}
+
+/// 새 문서 하나를 뜻하는 칸. 종이의 그림과 그 아래의 이름이다.
 @MainActor
-private final class TemplateTile: NSButton {
-    private let template: StartView.Template
+private final class PaperTile: NSButton {
+    private let picture: (CGRect) -> Void
     private let act: () -> Void
 
-    init(_ template: StartView.Template, act: @escaping () -> Void) {
-        (self.template, self.act) = (template, act)
+    init(_ name: String, _ picture: @escaping (CGRect) -> Void, act: @escaping () -> Void) {
+        (self.picture, self.act) = (picture, act)
         super.init(frame: .zero)
-        title = template.name
+        title = name
         isBordered = false
         focusRingType = .exterior
         target = self
         action = #selector(pressed)
-        fixed(width: 112, height: 128)
+        heightAnchor.constraint(equalToConstant: 128).isActive = true
+        setContentHuggingPriority(.init(1), for: .horizontal)
     }
 
     @available(*, unavailable)
@@ -118,12 +135,7 @@ private final class TemplateTile: NSButton {
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Radius.control, yRadius: Radius.control)
         (isHighlighted ? Palette.pressed : Palette.hover).setFill()
         shape.fill()
-        let size = template == .landscape ? CGSize(width: 78, height: 56) : CGSize(width: 58, height: 78)
-        let page = CGRect(x: bounds.midX - size.width / 2, y: 52 - size.height / 2 + 2, width: size.width, height: size.height)
-        NSColor.white.setFill()
-        page.fill()
-        Palette.fieldBorder.setStroke()
-        NSBezierPath(rect: page.insetBy(dx: 0.5, dy: 0.5)).stroke()
+        picture(bounds)
         let name = NSAttributedString(string: title, attributes: [.font: Typeface.body, .foregroundColor: Palette.text])
         name.draw(at: NSPoint(x: bounds.midX - name.size().width / 2, y: bounds.maxY - 25))
     }

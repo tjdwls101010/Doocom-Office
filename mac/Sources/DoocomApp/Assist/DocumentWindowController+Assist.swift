@@ -76,6 +76,16 @@ extension DocumentWindowController: AssistHost {
         refreshNow()
     }
 
+    /// 템플릿으로 막 연 창이다. 두컴 AI를 쓰는 사람은 메모를 건네는 일이 먼저라 그 입력칸에서, 아니면 첫 채울 자리에서 시작한다.
+    func startFilling() {
+        session.goToFirstUnfilled(selecting: !preferences.assistIsOn)
+        pageView.ignoresHeldReturn = true
+        pageView.refresh()
+        refreshNow()
+        guard preferences.assistIsOn else { return }
+        if options.assist, state.panels.assist { workspace.assist?.takeFocus() } else { toggleAssistant() }
+    }
+
     /// 상태줄에서 두컴 AI를 눌렀다. 판을 열고, 확인할 곳이 있으면 그 첫 곳을 보인다.
     func showAssistant() {
         if !(options.assist && state.panels.assist) { toggleAssistant() }

@@ -106,10 +106,17 @@ public final class EngineSession {
     }
 
     /// 빈 문서. `format`(`hwpx`, `hwp`)은 처음 저장할 때의 형식이다.
-    public init(newDocument format: String) throws {
+    ///
+    /// `template`(`Template.key`)을 주면 그 템플릿으로 시작한 문서다. 이것도 고치지 않은 문서이고 되돌릴 것이 없다.
+    public init(newDocument format: String, template: String? = nil) throws { raw = try Self.made(format, template) }
+
+    /// 다른 스레드에서 만든 것을 받는다. 이 뒤로는 여기서만 쓴다.
+    init(handed raw: OpaquePointer) { self.raw = raw }
+
+    nonisolated static func made(_ format: String, _ template: String?) throws -> OpaquePointer {
         var error: UnsafeMutablePointer<CChar>?
-        guard let raw = doocom_new(format, &error) else { throw EngineError(reason: takeString(error) ?? "새 문서를 만들지 못했다") }
-        self.raw = raw
+        guard let raw = doocom_new(format, template, &error) else { throw EngineError(reason: takeString(error) ?? "새 문서를 만들지 못했다") }
+        return raw
     }
 
     /// 지금 내용과 같은, 저장한 적 없는 새 문서. `original`은 그대로다.

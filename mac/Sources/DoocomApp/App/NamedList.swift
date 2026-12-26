@@ -9,6 +9,8 @@ final class NamedList: NSTableView {
     /// 줄마다의 이름. 고를 수 없는 줄은 비운다.
     var names: [String] = []
     var onPick: (Int) -> Void = { _ in }
+    /// 목록보다 먼저 글쇠를 볼 곳. 썼으면 참을 준다.
+    var onKey: (NSEvent) -> Bool = { _ in false }
     /// 이름을 잇달아 친 것
     private var typed = ""
 
@@ -16,7 +18,9 @@ final class NamedList: NSTableView {
         super.init(frame: .zero)
         addTableColumn(NSTableColumn(identifier: .init("only")))
         (headerView, rowHeight, backgroundColor, style, intercellSpacing) = (nil, 64, .clear, .plain, .zero)
-        (target, doubleAction) = (self, #selector(picked))
+        (target, doubleAction) = (self, #selector(pickSelected))
+        // 빈 곳을 눌러 고른 것이 없어지면 Return과 시작 단추가 말없이 듣지 않는다.
+        allowsEmptySelection = false
     }
 
     @available(*, unavailable)
@@ -28,13 +32,13 @@ final class NamedList: NSTableView {
         return scroll
     }
 
-    @objc private func picked() { if names.indices.contains(selectedRow) { onPick(selectedRow) } }
+    @objc func pickSelected() { if names.indices.contains(selectedRow) { onPick(selectedRow) } }
 
-    override func keyDown(with event: NSEvent) { if !handle(event) { super.keyDown(with: event) } }
+    override func keyDown(with event: NSEvent) { if !onKey(event), !handle(event) { super.keyDown(with: event) } }
 
     private func handle(_ event: NSEvent) -> Bool {
         if event.keyCode == 0x24 || event.keyCode == 0x4C {
-            picked()
+            pickSelected()
             return true
         }
         guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]), let text = event.characters, let scalar = text.unicodeScalars.first, scalar.value > 0x20, scalar.value != 0x7F, !(0xF700...0xF8FF).contains(scalar.value) else { return false }
