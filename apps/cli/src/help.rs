@@ -91,7 +91,7 @@ pub fn run() -> String {
 새 문서(--new)는 A4 한 쪽이고 글이 없는 문단 s1/p1 하나뿐이다. rev는 적지 않는다. 구역의 첫 문단은 앞에 용지와 단의 설정이 U+FFFC로 들어 있어, 새 문서의 글은 s1/p1@{start}에서 시작한다. @를 적지 않으면 그 뒤부터 잡힌다.
 {NEW}
 
-있는 문서에는 rev가 반드시 있어야 한다. 열린 문서(--open)도 같다. inspect --open이 준 rev를 적으면, 그사이 사람이 다른 곳을 고쳤어도 그 문단들을 따라가 넣고, 같은 곳을 고쳤으면 넣지 않고 말한다. 사람이 글을 치는 동안에는 손을 뗄 때까지 기다린다. 결과에는 saved(언제나 null), pages_before, pages_after, said, changed만 있다.
+있는 문서에는 rev가 반드시 있어야 한다.
 {EDIT}
 
 결과: saved(저장한 파일), rev(새 rev), pages_before와 pages_after(쪽수), first_moved(시작하는 쪽이 달라진 첫 문단이나 표), said(명령이 한 말), changed(바뀌거나 새로 생긴 문단. 새 표나 글상자는 놓인 문단만. 잘랐으면 모두의 수가 changed_total)와 changed_tables(바뀐 표)와 names(이름마다 만든 것)의 저장한 파일에서의 주소, merged_cells(op번째 명령이 부른 given이 합친 칸에 가려져 used를 고쳤다), substituted_fonts(이 컴퓨터에 없어 대신 그린 글꼴. 있던 문서면 새로 생긴 것만), save(원본에서 지킨 것의 수 preserved와, 다시 쓴 것 rewritten, 줄의 자리만 다시 적은 문단 relined, 지운 것 removed, 잃은 것 lost. 주소 at과 무엇인지 what의 목록이고, 한 곳이 아니면 at은 null이다. removed의 주소는 고치기 전의 것이다. 새 문서에는 lost만 있다), unknown(이 결과로는 알 수 없는 것). first_moved, said, merged_cells는 있을 때만 나온다. 이어서 고치려면 새 rev와 저장한 파일의 주소를 쓴다.

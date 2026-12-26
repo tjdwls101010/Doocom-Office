@@ -146,7 +146,7 @@ public final class AssistDesk: @unchecked Sendable {
 /// 터미널의 `doocom … --open`에 여는 문
 @MainActor
 public final class AssistDoor {
-    public enum Wants: String, Sendable { case list, read, edit, put }
+    public enum Wants: String, Sendable { case list, read, edit, put, over }
 
     public struct Knock: Sendable {
         public let id: UInt64
@@ -171,6 +171,7 @@ public final class AssistDoor {
         guard raw != nil else { throw EngineError(reason: "터미널에서 쓰는 길을 열지 못했다") }
         ear.hear = { [weak self] in
             if $0.wants == .put { self?.tried.insert($0.id) }
+            if $0.wants == .over { self?.tried.remove($0.id) }
             hear($0)
         }
     }

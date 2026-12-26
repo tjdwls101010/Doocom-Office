@@ -28,10 +28,11 @@ final class TerminalDoor {
             door.give(knock.id, window: Self.mark(window), name: window.documentName, window.session)
         case .edit:
             guard let window = find(knock) else { return }
-            guard window.assistant?.isWorking != true else { return door.refuse(knock.id, "그 창에서 두컴 AI가 요청을 처리하고 있다. 끝난 뒤에 다시 한다") }
+            guard mayEdit(knock.id, window) else { return }
             waiting[knock.id] = window
             door.edit(knock.id, window: Self.mark(window))
         case .put: put()
+        case .over: waiting[knock.id] = nil
         }
     }
 
@@ -57,13 +58,24 @@ final class TerminalDoor {
             door?.refuse(knock.id, isWrong: true, knock.name == nil ? "열린 문서가 여럿이다. 이름을 적는다: \(names)" : "이름이 같은 문서가 여럿이다. 경로로 적는다: \(found.map { $0.documentFile?.path ?? "저장하지 않은 문서" }.joined(separator: ", "))")
             return nil
         }
-        // 암호 문서는 사람이 그 창에서 허락해야 한다.
-        guard !window.isLocked || window.assistant?.isOpenToTerminal == true else {
-            window.askForTerminal()
-            door?.refuse(knock.id, "암호가 걸린 문서다. 사람이 그 창의 두컴 AI에서 허락하면 다시 부른다")
-            return nil
+        return isOpen(knock.id, window) ? window : nil
+    }
+
+    /// 암호 문서는 사람이 그 창에서 허락해야 한다.
+    private func isOpen(_ id: UInt64, _ window: DocumentWindowController) -> Bool {
+        guard window.isLocked, window.assistant?.isOpenToTerminal != true else { return true }
+        window.askForTerminal()
+        door?.refuse(id, "암호가 걸린 문서다. 사람이 그 창의 두컴 AI에서 허락하면 다시 부른다")
+        return false
+    }
+
+    private func mayEdit(_ id: UInt64, _ window: DocumentWindowController) -> Bool {
+        guard isOpen(id, window) else { return false }
+        guard window.assistant?.isWorking != true else {
+            door?.refuse(id, "그 창에서 두컴 AI가 요청을 처리하고 있다. 끝난 뒤에 다시 한다")
+            return false
         }
-        return window
+        return true
     }
 
     /// 사람이 쉬는 창에 넣는다. 쉬지 않으면 조금 뒤에 다시 본다.
@@ -77,15 +89,21 @@ final class TerminalDoor {
                 door.refuse(id, "그 문서의 창이 닫혔다")
                 continue
             }
+            // 아직 채비가 끝나지 않은 것은 채비가 끝나면 다시 온다.
+            guard door.isTried(id) else { continue }
+            // 해 보는 동안 암호를 걸었거나 두컴 AI에게 요청했을 수 있다.
+            guard mayEdit(id, window) else {
+                waiting[id] = nil
+                continue
+            }
             guard window.isResting else { continue }
             window.finishTyping()
             let recorded = window.session.recorded
-            // 아직 채비가 끝나지 않은 것은 채비가 끝나면 다시 온다.
-            guard door.isTried(id), door.put(id, into: window.session) else { continue }
+            guard door.put(id, into: window.session) else { continue }
             waiting[id] = nil
             if window.session.recorded != recorded { window.assistantChangedDocument() }
         }
-        guard !waiting.isEmpty else { return }
+        guard waiting.keys.contains(where: door.isTried) else { return }
         let own = Timer(timeInterval: 0.2, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.put() } }
         RunLoop.main.add(own, forMode: .common)
         timer = own

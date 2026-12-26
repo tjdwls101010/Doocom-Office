@@ -24,7 +24,7 @@ final class AssistPane: NSView {
             Label("AI", Typeface.strong), Label("이 Mac에 설치된 AI를 그대로 씁니다. 로그인도 그 AI의 것이고, 앱은 비밀번호나 로그인 정보를 읽지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true), rows, row([again, spacer()]),
             Label("모드", Typeface.strong), mode, Label("‘자동’은 창마다 그때그때 선택합니다.", Typeface.label, Palette.secondaryText),
             Label("지난 대화", Typeface.strong), row([keeps, spacer(), clear]), Label("다른 곳으로 보내지 않습니다. 암호가 걸린 문서의 대화는 남기지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true),
-            Label("터미널", Typeface.strong), opens, Label("터미널의 AI나 스크립트가 doocom 명령에 --open을 붙여 열린 문서를 읽고 고칩니다. 켜면 이 Mac의 다른 프로그램도 열린 문서를 읽을 수 있습니다. 고친 곳은 표시되고, 저장은 하지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true),
+            Label("터미널", Typeface.strong), opens, Label("터미널의 AI나 스크립트가 doocom 명령에 --open을 붙여 열린 문서를 읽고 고칩니다. 켜면 이 Mac의 다른 프로그램도 열린 문서를 읽고 고칠 수 있습니다. 고친 곳은 표시되고, 저장은 하지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true),
         ] as [NSView] {
             body.addArrangedSubview(own)
             if own is Label || own === rows || own === keeps.superview { own.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true }

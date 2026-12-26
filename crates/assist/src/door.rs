@@ -6,7 +6,7 @@
 
 use crate::desk::random;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use doocom_engine::{Errand, Operation, ScriptError, Session, revision};
+use doocom_engine::{CommandInfo, Errand, Operation, ScriptError, Session, commands, revision};
 use doocom_model::protection::Protection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,14 +21,21 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 /// 문의 자리와 열쇠를 적어 두는 파일. 이 사용자만 읽는다.
 const CARD: &str = "terminal.json";
 /// 내준 문서를 이만큼 기억한다. 그 문서를 보고 만든 스크립트가 오면, 그사이 사람이 고친 것에 맞춰 넣는다.
 const KEPT: usize = 8;
+/// 부르는 말 한 줄의 길이. 그림을 넣는 스크립트까지 들어온다.
+const LONGEST: u64 = 64 << 20;
+/// 한 번에 듣는 수
+const MOST: usize = 16;
+/// 부르는 말을 다 하고, 답을 다 받기까지
+const PATIENCE: Duration = Duration::from_secs(30);
 
 #[derive(Serialize, Deserialize)]
 struct Card {
@@ -54,6 +61,8 @@ pub enum Wants {
     Edit,
     /// 부른 것이 아니라, 받은 고침이 넣을 채비를 마쳤다. 사람이 쉬는 때에 `put`을 부른다.
     Put,
+    /// 부른 것이 아니라, 넣기를 기다리던 것이 끝났다. 더 기다리지 않는다.
+    Over,
 }
 
 /// 부른 쪽이 거절의 까닭에 맞는 종료 코드를 고를 수 있게 나눈다.
@@ -94,6 +103,8 @@ struct Inside {
     waiting: Mutex<HashMap<u64, Waiting>>,
     given: Mutex<VecDeque<Given>>,
     next: AtomicU64,
+    /// 지금 듣고 있는 수
+    hearing: AtomicUsize,
     is_closed: AtomicBool,
     key: String,
 }
@@ -128,30 +139,40 @@ impl Door {
             waiting: Mutex::default(),
             given: Mutex::default(),
             next: AtomicU64::new(1),
+            hearing: AtomicUsize::new(0),
             is_closed: AtomicBool::new(false),
             key: random()?,
         });
         let card = folder.join(CARD);
-        // 있던 파일의 권한을 물려받지 않게 지우고 새로 만든다.
-        let _ = fs::remove_file(&card);
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&card)?;
         let told = Card {
             pid: std::process::id(),
             socket: socket.clone(),
             key: inside.key.clone(),
         };
+        // 새로 만들어 한 번에 바꿔 놓는다. 있던 파일의 권한을 물려받지 않고, 쓰다 만 것을 읽히지 않는다.
+        let fresh = folder.join(format!("{CARD}.{}", random()?));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&fresh)?;
         file.write_all(json!(told).to_string().as_bytes())?;
+        fs::rename(&fresh, &card)?;
         let weak = Arc::downgrade(&inside);
         std::thread::spawn(move || {
             for stream in listener.incoming().map_while(Result::ok) {
                 let Some(inside) = weak.upgrade().filter(|own| !own.is_closed.load(Ordering::Relaxed)) else {
                     return;
                 };
-                std::thread::spawn(move || inside.hear(stream));
+                // 답을 기다리는 것까지 이만큼만 받는다. 넘치면 끊어 부른 쪽이 안다.
+                if inside.hearing.fetch_add(1, Ordering::Relaxed) >= MOST || inside.waiting().len() >= MOST {
+                    inside.hearing.fetch_sub(1, Ordering::Relaxed);
+                    continue;
+                }
+                std::thread::spawn(move || {
+                    inside.hear(stream);
+                    inside.hearing.fetch_sub(1, Ordering::Relaxed);
+                });
             }
         });
         Ok(Door { inside, card, socket })
@@ -172,10 +193,12 @@ impl Door {
         let name = name.to_owned();
         std::thread::spawn(move || {
             let start = own.duplicate();
-            let made = own
-                .set_password(None)
-                .map_err(|error| error.to_string())
-                .and_then(|()| own.to_bytes().map_err(|error| error.to_string()));
+            // 배포용 문서는 암호가 아니라 고칠 수 없게 한 것이다. 그대로 준다.
+            let opened = match own.document().protection.password() {
+                Some(_) => own.set_password(None).map_err(|error| error.to_string()),
+                None => Ok(()),
+            };
+            let made = opened.and_then(|()| own.to_bytes().map_err(|error| error.to_string()));
             match made {
                 Ok((bytes, _)) => {
                     let rev = revision(&bytes);
@@ -226,6 +249,14 @@ impl Door {
                 Ok(ops) => ops,
                 Err(error) => return inside.refuse(id, Refusal::Wrong, &error.to_string()),
             };
+            // 앱에게 디스크의 파일을 열게 하면, 부른 프로그램이 못 읽는 파일도 앱의 권한으로 읽힌다. `doocom`은 스스로 읽어 보낸다.
+            if ops.iter().any(names_file) {
+                return inside.refuse(
+                    id,
+                    Refusal::Wrong,
+                    "파일의 경로는 받지 않는다. 그림의 내용을 data로 보낸다",
+                );
+            }
             let mut errand = match start.errand(None) {
                 Ok(own) => own,
                 Err(reason) => return inside.refuse(id, Refusal::Failed, &reason),
@@ -262,12 +293,12 @@ impl Door {
         }
         let inside = &self.inside;
         let taken = inside.with(id, |own| (own.errand.take(), own.outcome.take(), is_gone(&own.stream)));
-        let Some((Some(mut errand), mut outcome, is_gone)) = taken else {
+        let Some((Some(mut errand), mut outcome, has_left)) = taken else {
             return Put::Done;
         };
-        if is_gone {
+        if has_left {
             // 부른 쪽이 그만뒀다. 답을 받을 이가 없는 고침은 넣지 않는다.
-            inside.waiting().remove(&id);
+            inside.take(id);
             return Put::Done;
         }
         let fitted = match errand.fit(session.twin()) {
@@ -280,6 +311,11 @@ impl Door {
                 return Put::Done;
             }
         };
+        // 맞추는 동안 그만뒀을 수도 있다.
+        if inside.with(id, |own| is_gone(&own.stream)).unwrap_or(true) {
+            inside.take(id);
+            return Put::Done;
+        }
         let pages = fitted.pages();
         if let Err(reason) = session.take(fitted, "터미널의 편집") {
             inside.refuse(id, Refusal::Failed, &reason.to_string());
@@ -314,6 +350,12 @@ fn is_wrong(error: &doocom_engine::ErrandError) -> bool {
     )
 }
 
+fn names_file(own: &Operation) -> bool {
+    let info = commands().iter().find(|known| known.id == own.command);
+    let files = info.map(CommandInfo::files).unwrap_or_default();
+    files.iter().any(|name| own.with.get(name).is_some())
+}
+
 /// 부른 쪽이 연결을 닫았는가
 fn is_gone(stream: &UnixStream) -> bool {
     let mut byte = [0];
@@ -334,10 +376,25 @@ impl Inside {
         self.waiting().get_mut(&id).map(act)
     }
 
+    /// 기다리던 것을 뺀다. 앱도 더 기다리지 않게 알린다.
+    fn take(&self, id: u64) -> Option<Waiting> {
+        let own = self.waiting().remove(&id)?;
+        (self.tell)(Knock {
+            id,
+            wants: Wants::Over,
+            name: None,
+        });
+        Some(own)
+    }
+
+    /// 답은 다른 스레드에서 보낸다. 부른 쪽이 읽다 말면 보내는 일이 막히는데, 그동안 앱이 멈추면 안 된다.
     fn answer(&self, id: u64, own: &Value) {
-        if let Some(waiting) = self.waiting().remove(&id) {
-            let _ = writeln!(&mut { &waiting.stream }, "{own}");
-        }
+        let Some(waiting) = self.take(id) else { return };
+        let told = format!("{own}\n");
+        std::thread::spawn(move || {
+            let _ = waiting.stream.set_write_timeout(Some(PATIENCE));
+            let _ = (&mut { &waiting.stream }).write_all(told.as_bytes());
+        });
     }
 
     fn refuse(&self, id: u64, why: Refusal, told: &str) {
@@ -345,14 +402,17 @@ impl Inside {
     }
 
     fn hear(&self, stream: UnixStream) {
+        let _ = stream.set_read_timeout(Some(PATIENCE));
         let mut line = String::new();
-        if BufReader::new(&stream).read_line(&mut line).is_err() {
+        let read = BufReader::new(io::Read::take(&stream, LONGEST)).read_line(&mut line);
+        let _ = stream.set_read_timeout(None);
+        if read.is_err() || !line.ends_with('\n') {
             return;
         }
         let call = serde_json::from_str::<Call>(&line)
             .ok()
             .filter(|own| own.key == self.key);
-        let Some(call) = call.filter(|own| own.wants != Wants::Put) else {
+        let Some(call) = call.filter(|own| !matches!(own.wants, Wants::Put | Wants::Over)) else {
             let _ = writeln!(
                 &mut { &stream },
                 "{}",
@@ -382,7 +442,13 @@ impl Inside {
 impl Drop for Door {
     fn drop(&mut self) {
         self.inside.is_closed.store(true, Ordering::Relaxed);
-        let _ = fs::remove_file(&self.card);
+        // 앱이 둘이면 나중에 연 것의 자리가 적혀 있을 수 있다. 제 것만 지운다.
+        let card = fs::read(&self.card)
+            .ok()
+            .and_then(|own| serde_json::from_slice::<Card>(&own).ok());
+        if card.is_some_and(|own| own.key == self.inside.key) {
+            let _ = fs::remove_file(&self.card);
+        }
         // 기다리던 것들은 연결이 끊긴 것으로 안다.
         self.inside.waiting().clear();
         let _ = UnixStream::connect(&self.socket);

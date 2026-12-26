@@ -57,7 +57,13 @@ impl App {
     }
 
     fn next(&self) -> Knock {
-        self.knocks.recv_timeout(Duration::from_secs(20)).unwrap()
+        // 끝났다는 알림은 부른 것이 아니다.
+        loop {
+            let own = self.knocks.recv_timeout(Duration::from_secs(20)).unwrap();
+            if own.wants != Wants::Over {
+                return own;
+            }
+        }
     }
 
     /// `doocom`을 부르고, 답할 때까지 앱이 할 일을 `serve`가 한다.
@@ -222,4 +228,53 @@ fn 그림도_열린_문서에_넣는다() {
     });
     assert_eq!(code, 0, "{own}");
     assert_eq!(session.summary().objects.get("picture"), Some(&1));
+}
+
+/// 앱에게 파일을 열게 하면, 부른 프로그램이 읽지 못하는 것도 앱의 권한으로 읽힌다.
+#[test]
+fn 소켓에_바로_적은_파일의_경로는_받지_않는다() {
+    let app = App::new();
+    let session = document("하나");
+    let (_, own) = app.read(&["inspect", "--open", NAME], &session);
+    let card: Value = serde_json::from_slice(&fs::read(App::folder(&app.home).join("terminal.json")).unwrap()).unwrap();
+    let mut stream = std::os::unix::net::UnixStream::connect(card["socket"].as_str().unwrap()).unwrap();
+    let ops = json!([{ "do": "picture.insert", "with": { "at": "s1/p1", "file": "/etc/hosts" } }]);
+    let call = json!({ "key": card["key"], "wants": "edit", "name": NAME, "rev": own["rev"], "ops": ops });
+    writeln!(stream, "{call}").unwrap();
+    app.door().edit(app.next().id, "창1");
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(stream), &mut line).unwrap();
+    assert!(
+        line.contains("\"refused\":\"wrong\"") && line.contains("data"),
+        "{line}"
+    );
+}
+
+/// 앱을 둘 켰다가 먼저 켠 것을 꺼도, 나중 것으로 가는 길은 남는다.
+#[test]
+fn 남의_자리는_지우지_않는다() {
+    let mut app = App::new();
+    let later = Door::open(&App::folder(&app.home), |_| {}).unwrap();
+    app.door = None;
+    assert!(App::folder(&app.home).join("terminal.json").exists());
+    drop(later);
+    assert!(!App::folder(&app.home).join("terminal.json").exists());
+}
+
+#[test]
+fn 배포용_문서도_읽는다() {
+    let app = App::new();
+    let bytes = fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/distributed.hwp"
+    ))
+    .unwrap();
+    let session = Session::from_bytes(&bytes, Fonts::installed().unwrap()).unwrap();
+    let (code, own) = app.read(&["inspect", "--open", NAME], &session);
+    assert_eq!((code, own["protection"].as_str()), (0, Some("distribution")), "{own}");
+    let script =
+        json!({ "rev": own["rev"], "ops": [{ "do": "text.insert", "with": { "at": "s1/p1", "text": "둘" } }] });
+    let run = ["run", "--open", NAME, "--script", "-"];
+    let (code, _) = app.call(&run, &script.to_string(), |app| app.door().edit(app.next().id, "창1"));
+    assert_eq!(code, 3);
 }

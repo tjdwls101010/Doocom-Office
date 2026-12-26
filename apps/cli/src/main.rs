@@ -194,7 +194,7 @@ fn limit(text: &str) -> Result<usize, String> {
 /// 파일 대신 두컴오피스에 열려 있는 문서
 #[derive(clap::Args)]
 struct Opened {
-    /// 파일 대신 두컴오피스에 열려 있는 문서. 이름이나 경로를 준다. 창이 하나면 이름을 적지 않아도 된다.
+    /// 두컴오피스에 열린 문서. 하나면 이름 생략
     #[arg(long, value_name = "이름", num_args = 0..=1, conflicts_with_all = ["password_env", "password_file"])]
     open: Option<Option<String>>,
 }

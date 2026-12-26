@@ -8,7 +8,7 @@ enum Put { Done, Busy }
 enum Reason { Missing, SignedOut, Limit, Model, Lost, Outside, Silent, Broken }
 enum Refusal { Wrong, Refused, Failed }
 enum Sight { Nothing, Document, Chosen }
-enum Wants { List, Read, Edit, Put }
+enum Wants { List, Read, Edit, Put, Over }
 fn Attachment::is_picture
 fn Attachment::open
 fn Attachment::text
