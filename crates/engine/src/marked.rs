@@ -5,6 +5,7 @@
 use crate::{
     address::{Address, ObjectAddress},
     edit::{floats, is_character, is_visible},
+    format::char::CharFormat,
     registry::CommandError,
     session::Session,
 };
@@ -15,7 +16,7 @@ use doocom_model::{
     shown::blanks,
     style::{CharShape, CharShapeId, Styles},
 };
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 const OPEN: char = '⟦';
 const CLOSE: char = '⟧';
@@ -36,6 +37,8 @@ pub(crate) struct Marks<'d> {
     own: &'d Paragraph,
     /// 표식 없이 적는 모양이 처음이고, 그 뒤로 1번부터다.
     pub looks: Vec<CharShapeId>,
+    /// `looks`마다의 견줄 값
+    formats: Vec<CharFormat>,
     pub anchors: Vec<Anchor>,
 }
 
@@ -76,36 +79,52 @@ impl<'d> Marks<'d> {
             styles: &document.styles,
             own,
             looks: vec![],
+            formats: vec![],
             anchors,
         };
-        let mut counts: Vec<(CharShapeId, usize)> = vec![];
+        // 모양마다의 견줄 값과, 그 모양인 번호마다의 글자 수
+        let mut groups: Vec<(CharFormat, Vec<(CharShapeId, usize)>)> = vec![];
+        let mut known: HashMap<CharShapeId, (usize, usize)> = HashMap::new();
         for (at, id) in out.letters() {
+            let (group, member) = *known.entry(id).or_insert_with(|| {
+                let format = compared(&document.styles, id);
+                let group = groups.iter().position(|(own, _)| *own == format).unwrap_or_else(|| {
+                    groups.push((format, vec![]));
+                    groups.len() - 1
+                });
+                groups[group].1.push((id, 0));
+                (group, groups[group].1.len() - 1)
+            });
             // 빈칸만의 모양은 보이지 않는다. 표식으로 적으면 글이 어수선해질 뿐이다.
-            let counted = usize::from(!is_space(own.units()[at]));
-            match counts.iter_mut().find(|(known, _)| out.is_same(*known, id)) {
-                Some((_, count)) => *count += counted,
-                None => counts.push((id, counted)),
-            }
+            groups[group].1[member].1 += usize::from(!is_space(own.units()[at]));
         }
-        counts.retain(|(_, count)| *count > 0);
-        let most = counts.iter().map(|(_, count)| *count).max();
-        if let Some(base) = counts.iter().position(|(_, count)| Some(*count) == most) {
-            counts[..=base].rotate_right(1);
+        let size = |own: &[(CharShapeId, usize)]| own.iter().map(|(_, count)| *count).sum::<usize>();
+        groups.retain(|(_, own)| size(own) > 0);
+        let most = groups.iter().map(|(_, own)| size(own)).max();
+        if let Some(base) = groups.iter().position(|(_, own)| Some(size(own)) == most) {
+            groups[..=base].rotate_right(1);
         }
-        out.looks = counts.into_iter().map(|(id, _)| id).collect();
+        for (format, own) in groups {
+            // 새 글자는 이 모양을 받는다. 몇 글자만 가진 자간이 번지지 않게 가장 많은 것을 고른다.
+            let most = own.iter().rev().max_by_key(|(_, count)| *count);
+            out.looks.extend(most.map(|(id, _)| *id));
+            out.formats.push(format);
+        }
         if out.looks.is_empty() {
-            out.looks.push(own.shape_at(own.len()));
+            let id = own.shape_at(own.len());
+            out.looks.push(id);
+            out.formats.push(compared(&document.styles, id));
         }
         out
     }
 
-    fn is_same(&self, a: CharShapeId, b: CharShapeId) -> bool {
-        a == b || fitted_aside(shape(self.styles, a)) == fitted_aside(shape(self.styles, b))
-    }
-
     /// 모양의 번호. 빈칸만의 모양처럼 번호가 없는 것도 있다.
     pub fn look_of(&self, id: CharShapeId) -> Option<usize> {
-        self.looks.iter().position(|own| self.is_same(*own, id))
+        let known = self.looks.iter().position(|own| *own == id);
+        known.or_else(|| {
+            let own = compared(self.styles, id);
+            self.formats.iter().position(|format| *format == own)
+        })
     }
 
     /// 앵커가 아닌 글자들의 자리와 모양
@@ -129,16 +148,29 @@ impl<'d> Marks<'d> {
         start..self.anchors.get(nth).map_or(self.own.len(), |own| own.range.start)
     }
 
+    /// 글자마다 그것을 감싼 표식의 번호. 감싸지 않았으면 0이다. 번호가 없는 모양(빈칸)은 앞 글자를 잇는다.
+    pub fn written(&self) -> Vec<(usize, usize)> {
+        let mut last: Option<(CharShapeId, usize)> = None;
+        let own = self.letters().map(|(at, id)| {
+            let look = match last {
+                Some((known, look)) if known == id => look,
+                _ => self.look_of(id).or(last.map(|(_, look)| look)).unwrap_or(0),
+            };
+            last = Some((id, look));
+            (at, look)
+        });
+        own.collect()
+    }
+
     /// 표식으로 적은 글
     pub fn text(&self) -> String {
         let mut out: Vec<u16> = vec![];
         let put = |out: &mut Vec<u16>, text: String| out.extend(text.encode_utf16());
         let mut now = 0;
+        let mut letters = self.written().into_iter().peekable();
         for nth in 0..=self.anchors.len() {
-            for at in self.letters_of(nth) {
-                let unit = self.own.units()[at];
-                // 번호가 없는 모양(빈칸)은 앞의 표식을 잇는다.
-                let look = self.look_of(self.own.shape_at(at)).unwrap_or(now);
+            let end = self.stretch(nth).end;
+            while let Some((at, look)) = letters.next_if(|(at, _)| *at < end) {
                 if look != now {
                     if now > 0 {
                         put(&mut out, format!("{OPEN}/{now}{CLOSE}"));
@@ -148,7 +180,7 @@ impl<'d> Marks<'d> {
                     }
                     now = look;
                 }
-                match unit {
+                match self.own.units()[at] {
                     LINE_BREAK => out.push(0x2028),
                     unit if unit == OPEN as u16 => out.extend([unit, unit]),
                     unit => out.push(unit),
@@ -250,10 +282,15 @@ impl<'d> Marks<'d> {
     }
 }
 
-/// 자간과 장평을 뺀 모양. 공문서에서는 줄을 맞추려고 낱말마다 조금씩 바꾸므로, 그것까지 표식으로 적으면 문장이 잘게 갈라져 읽을 수 없다. 말하지 않아도 고치지 않은 글자는 제 자간을 지킨다.
-pub(crate) fn fitted_aside(mut own: CharShape) -> CharShape {
-    (own.spacing, own.ratio) = Default::default();
-    own
+/// 두 글자의 모양이 같은지 견줄 값. 명령으로 적을 수 있는 이름으로 견준다: 파일에는 같은 글꼴이 다른 번호로 여러 번 있기도 하다.
+///
+/// 자간과 장평은 뺀다. 공문서에서는 줄을 맞추려고 낱말마다 조금씩 바꾸므로, 그것까지 표식으로 적으면 문장이 잘게 갈라져 읽을 수 없다. 말하지 않아도 고치지 않은 글자는 제 자간을 지킨다.
+fn compared(styles: &Styles, id: CharShapeId) -> CharFormat {
+    CharFormat {
+        spacing: None,
+        ratio: None,
+        ..CharFormat::of(&shape(styles, id), styles)
+    }
 }
 
 pub(crate) fn shape(styles: &Styles, id: CharShapeId) -> CharShape {

@@ -3,6 +3,7 @@
 use super::{contents::Looking, word};
 use crate::{
     address::{Address, ObjectAddress},
+    edit::floats,
     format::{char::CharFormat, json, para::ParaFormat},
     formats::ListFormat,
     heads::Heads,
@@ -12,14 +13,17 @@ use crate::{
 use doocom_model::{
     field::FieldKind,
     frame::Extent,
-    paragraph::{Control, ControlKind, ListRole, Paragraph},
+    paragraph::{Control, ControlKind, ListRole, OBJECT, Paragraph},
     position::{ParagraphPath, Position},
-    shown::blanks,
+    shown::{Shown, blanks, shown},
     style::{CharShapeId, ParaShapeId, StyleId},
-    table::Table,
+    table::{Cell, Table},
 };
 use serde_json::{Map, Value, json};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 /// 한 번에 적을 글자 수의 어림. 넘으면 끊고 이어 읽을 곳을 말한다.
 const ROOM: usize = 16_000;
@@ -89,7 +93,12 @@ impl Looking<'_> {
         let mut room = ROOM;
         let mut count = 0;
         while count < lines.len().min(limit) {
-            let size = lines[count].text.chars().count();
+            let head = lines[count]
+                .head
+                .iter()
+                .map(|own| own.chars().count() + 3)
+                .sum::<usize>();
+            let size = head + lines[count].text.chars().count();
             // 한 줄이 아무리 길어도 하나는 적는다. 아니면 이어 읽어도 나아가지 못한다.
             if count > 0 && size > room {
                 break;
@@ -105,7 +114,9 @@ impl Looking<'_> {
                 now = Some(page);
                 own.head.insert(1, format!("{page}쪽"));
             }
-            format!("[{}] {}", own.head.join(" · "), own.text).trim_end().to_owned()
+            // 끝의 빈칸은 서명란처럼 문서의 글이다. 돌려줄 때 지워지지 않게 그대로 둔다.
+            let space = if own.text.is_empty() { "" } else { " " };
+            format!("[{}]{space}{}", own.head.join(" · "), own.text)
         });
         let lines: Vec<String> = lines.collect();
         Ok(json!({ "total": total, "next": next, "usual_style": usual, "lines": lines }))
@@ -131,44 +142,46 @@ impl Looking<'_> {
         // 번호는 달라도 적으면 같은 모양들을 합친다.
         let mut told: Vec<(Value, Vec<ParagraphPath>)> = vec![];
         for ((style, para, char), mut paths) in groups {
-            let mut para_told = json(&ParaFormat::of(
+            let para_told = json(&ParaFormat::of(
                 &styles.para_shape(para).cloned().unwrap_or_default(),
                 styles,
             ));
             let list = ListFormat::of(para, styles);
-            if list != ListFormat::None {
-                para_told["list"] = json!(list);
-            }
             let mut char = super::formats::brief(json(&CharFormat::of(&shape(styles, char), styles)));
             if let Some(char) = char.as_object_mut() {
                 char.retain(|name, _| !["spacing", "ratio"].contains(&&name[..]));
             }
-            let look = json!({
+            let mut look = json!({
                 "style": styles.named.get(style.0 as usize).map(|own| &own.name),
                 "para": para_told,
                 "char": char,
             });
+            if list != ListFormat::None {
+                look["list"] = json!(list);
+            }
             match told.iter_mut().find(|(own, _)| *own == look) {
                 Some((_, all)) => all.append(&mut paths),
                 None => told.push((look, paths)),
             }
         }
         told.sort_by_key(|(_, own)| std::cmp::Reverse(own.len()));
-        let (total, limit) = (told.len(), self.view.limit.unwrap_or(self.part.usual()));
         let first = told.first().map(|(own, _)| own.clone());
-        let shown = told
-            .into_iter()
-            .take(limit)
-            .enumerate()
-            .map(|(index, (look, mut paths))| {
-                paths.sort();
-                let look = match (index, &first) {
-                    (0, _) | (_, None) => look,
-                    (_, Some(first)) => differing(first, &look),
-                };
-                format!("{}문단({}) {look}", paths.len(), self.told_places(&paths))
-            });
-        Ok(json!({ "total": total, "looks": shown.collect::<Vec<_>>() }))
+        for (_, paths) in &mut told {
+            paths.sort();
+        }
+        let key = |own: &(Value, Vec<ParagraphPath>)| {
+            let path = own.1.first();
+            path.map_or(String::new(), |own| Address::of(self.document, own).to_string())
+        };
+        let (told, total, next) = super::cut(told, key, self.view, self.part)?;
+        let shown = told.into_iter().map(|(look, paths)| {
+            let look = match first.as_ref().filter(|first| **first != look) {
+                Some(first) => differing(first, &look),
+                None => look,
+            };
+            format!("{}문단({}) {look}", paths.len(), self.told_places(&paths))
+        });
+        Ok(json!({ "total": total, "next": next, "looks": shown.collect::<Vec<_>>() }))
     }
 
     /// `s1/p2~p9`처럼 이어진 것은 묶는다. 표의 칸은 표마다 수로 적는다.
@@ -220,7 +233,8 @@ fn differing(first: &Value, own: &Value) -> Value {
     for (name, own) in new {
         match old.get(name) {
             Some(old) if old == own => {}
-            Some(old) if old.is_object() && own.is_object() => {
+            // `{"percent":160}`과 `{"fixed":"20pt"}`처럼 이름이 다른 묶음은 하나를 고른 것이라 통째로 적는다.
+            Some(old) if old.is_object() && own.is_object() && !is_other_choice(old, own) => {
                 out.insert(name.clone(), differing(old, own));
             }
             _ => _ = out.insert(name.clone(), own.clone()),
@@ -230,6 +244,15 @@ fn differing(first: &Value, own: &Value) -> Value {
         out.insert(name.clone(), Value::Null);
     }
     Value::Object(out)
+}
+
+fn is_other_choice(old: &Value, own: &Value) -> bool {
+    let only = |own: &Value| {
+        own.as_object()
+            .filter(|own| own.len() == 1)
+            .and_then(|own| own.keys().next().cloned())
+    };
+    matches!((only(old), only(own)), (Some(old), Some(own)) if old != own)
 }
 
 impl Writer<'_, '_> {
@@ -247,32 +270,11 @@ impl Writer<'_, '_> {
     }
 
     fn paragraph(&mut self, path: &ParagraphPath, own: &Arc<Paragraph>, extra: Option<&str>) {
-        let document = self.looking.document;
-        let marks = Marks::of(document, path, own);
+        let marks = Marks::of(self.looking.document, path, own);
         let key = self.address(path);
         let mut head = vec![key.clone()];
         head.extend(extra.map(str::to_owned));
-        if Some(own.style) != self.usual {
-            let style = document.styles.named.get(own.style.0 as usize);
-            head.extend(style.map(|own| format!("스타일 {}", own.name)));
-        }
-        // 저절로 매긴 번호는 글이 아니다. 새 글에 적으면 두 번 보인다.
-        head.extend(self.heads.of_paragraph(own).map(|own| format!("번호 {own}")));
-        let char = |id: CharShapeId| {
-            super::formats::brief(json(&CharFormat::of(&shape(&document.styles, id), &document.styles)))
-        };
-        let mut base = char(marks.looks[0]);
-        for (index, id) in marks.looks.iter().enumerate().skip(1) {
-            // 자간과 장평만 다른 것은 표식이 되지 않으므로, 표식의 뜻에도 적지 않는다.
-            let mut own = char(*id);
-            for name in ["spacing", "ratio"] {
-                for own in [&mut base, &mut own] {
-                    own.as_object_mut().and_then(|own| own.remove(name));
-                }
-            }
-            head.push(format!("⟦{index}⟧={}", differing(&base, &own)));
-        }
-        head.extend(self.anchors(own, &marks));
+        head.extend(self.facts(path, own, &marks));
         self.out.push(Line {
             page: self.looking.places.of_paragraph(path).first().copied(),
             head,
@@ -282,8 +284,52 @@ impl Writer<'_, '_> {
         });
     }
 
+    /// 글만 보아서는 모르는 것
+    fn facts(&self, path: &ParagraphPath, own: &Arc<Paragraph>, marks: &Marks<'_>) -> Vec<String> {
+        let styles = &self.looking.document.styles;
+        let mut out = vec![];
+        if Some(own.style) != self.usual {
+            let style = styles.named.get(own.style.0 as usize);
+            out.extend(style.map(|own| format!("스타일 {}", own.name)));
+        }
+        // 저절로 매긴 번호는 글이 아니다. 새 글에 적으면 두 번 보인다.
+        out.extend(self.heads.of_paragraph(own).map(|own| format!("번호 {own}")));
+        let char = |id: CharShapeId| {
+            let mut own = super::formats::brief(json(&CharFormat::of(&shape(styles, id), styles)));
+            // 자간과 장평만 다른 것은 표식이 되지 않으므로, 표식의 뜻에도 적지 않는다.
+            if let Some(own) = own.as_object_mut() {
+                own.retain(|name, _| !["spacing", "ratio"].contains(&&name[..]));
+            }
+            own
+        };
+        let base = char(marks.looks[0]);
+        for (index, id) in marks.looks.iter().enumerate().skip(1) {
+            out.push(format!("⟦{index}⟧={}", differing(&base, &char(*id))));
+        }
+        out.extend(self.anchors(path, own, marks));
+        out.extend(self.dead(own));
+        out
+    }
+
+    /// 변경 추적으로 지웠지만 아직 문서에 있는 글. 산 글과 함께 적히므로 어느 것인지 말한다.
+    fn dead(&self, own: &Paragraph) -> Vec<String> {
+        let shown = shown(own, false);
+        let is_dead = |at: &usize| matches!(shown.get(*at), Some(Shown::Deleted | Shown::Hidden));
+        let (mut out, mut at) = (vec![], 0);
+        while let Some(start) = (at..shown.len()).find(is_dead) {
+            at = (start..shown.len()).find(|at| !is_dead(at)).unwrap_or(shown.len());
+            // 지운 곳을 여는 표시는 글이 아니다.
+            let start = (start..at).find(|at| own.units()[*at] != OBJECT).unwrap_or(at);
+            let text = text_in(own, start..at);
+            if !text.is_empty() {
+                out.push(format!("변경 추적으로 지운 글 @{start}~{at} `{text}`"));
+            }
+        }
+        out
+    }
+
     /// 글 사이의 표식이 무엇인지와, 떠 있어서 글에 표식이 없는 것
-    fn anchors(&self, own: &Paragraph, marks: &Marks<'_>) -> Vec<String> {
+    fn anchors(&self, path: &ParagraphPath, own: &Paragraph, marks: &Marks<'_>) -> Vec<String> {
         let mut out = vec![];
         let blanks = blanks(own);
         for anchor in &marks.anchors {
@@ -306,14 +352,30 @@ impl Writer<'_, '_> {
             };
             out.push(format!("⟦{}⟧={what}", anchor.name));
         }
-        // 채운 누름틀과 링크는 글이 그대로 보인다. 그것이 필드라는 것만 말한다.
-        for (_, control) in own.controls() {
-            if let Some(field) = control
-                .field()
-                .filter(|own| own.modified && own.kind == FieldKind::ClickHere && !own.name.is_empty())
-            {
-                out.push(format!("채운 누름틀 `{}`", field.name));
-            }
+        for (offset, control) in own.controls().filter(|(_, own)| floats(own)) {
+            let owner = Position {
+                path: path.clone(),
+                offset,
+            };
+            let address = ObjectAddress::of(self.looking.document, &owner).map(|own| own.to_string());
+            let name = address.as_deref().and_then(|own| own.rsplit('/').next()).unwrap_or("");
+            out.push(format!("떠 있는 {} {name}", what(control)));
+        }
+        // 채운 누름틀과 링크는 글이 그대로 보인다. 그 글이 필드 안에 있다는 것을 말한다.
+        for (at, control) in own.controls() {
+            let Some(field) = control.field() else { continue };
+            let kind = match field.kind {
+                FieldKind::ClickHere if !blanks.iter().any(|own| own.begin == at) => "누름틀",
+                FieldKind::Hyperlink => "링크",
+                _ => continue,
+            };
+            let name = Some(&field.name).filter(|own| !own.is_empty() && field.kind == FieldKind::ClickHere);
+            let name = name.map_or(String::new(), |own| format!(" `{own}`"));
+            let end = own
+                .controls()
+                .find(|(end, own)| *end > at && own.kind == ControlKind::FieldEnd && own.pair == control.pair);
+            let text = text_in(own, at + 1..end.map_or(own.len(), |(end, _)| end));
+            out.push(format!("{kind}{name} 안의 글 `{text}`"));
         }
         out
     }
@@ -334,7 +396,10 @@ impl Writer<'_, '_> {
                     ListRole::HeaderFooter => what_edge(control),
                     ListRole::Note => "주석",
                     ListRole::MasterPage => "바탕쪽",
-                    _ => "글상자",
+                    ListRole::Memo => "메모",
+                    _ if control.kind == ControlKind::HiddenComment => "숨은 설명",
+                    _ if control.kind == ControlKind::Shape => "글상자",
+                    _ => "그 밖의 글",
                 };
                 self.list(&ParagraphPath::inside(&owner, list, 0), &own.paragraphs, Some(extra));
             }
@@ -360,63 +425,65 @@ impl Writer<'_, '_> {
             text: format!("표 {}줄 {}칸", table.rows, table.columns),
             holds: every(0..control.lists.len()),
         });
-        for row in 0..table.rows {
-            let cells: Vec<usize> = (0..table.cells.len())
-                .filter(|list| table.cells[*list].row == row)
-                .collect();
-            if cells.is_empty() {
-                continue;
-            }
-            let mut told = vec![];
-            for list in &cells {
-                let (cell, Some(own)) = (&table.cells[*list], control.lists.get(*list)) else {
-                    continue;
-                };
-                let span = |from: u16, count: u16, letter: char| match count {
-                    0 | 1 => format!("{letter}{}", from + 1),
-                    count => format!("{letter}{}-{}", from + 1, from + count),
-                };
-                let place = match cell.row_span > 1 {
-                    true => span(cell.row, cell.row_span, 'r') + &span(cell.column, cell.column_span, 'c'),
-                    false => span(cell.column, cell.column_span, 'c'),
-                };
-                let texts = own.paragraphs.iter().enumerate().map(|(index, own)| {
-                    let path = ParagraphPath::inside(owner, *list, index);
-                    let marks = Marks::of(self.looking.document, &path, own);
-                    let mut text = marks.text();
-                    let anchors = self.anchors(own, &marks);
-                    if !anchors.is_empty() {
-                        text += &format!(" ({})", anchors.join(" · "));
-                    }
-                    self.heads
-                        .of_paragraph(own)
-                        .map_or(text.clone(), |head| format!("{{번호 {head}}} {text}"))
-                });
-                let name = if cell.name.is_empty() {
-                    String::new()
-                } else {
-                    format!("(이름 `{}`)", cell.name)
-                };
-                told.push(
-                    format!("{place}{name}: {}", texts.collect::<Vec<_>>().join(" ¶ "))
-                        .trim_end()
-                        .to_owned(),
-                );
-            }
+        let mut rows: BTreeMap<u16, Vec<usize>> = BTreeMap::new();
+        for (list, cell) in table
+            .cells
+            .iter()
+            .enumerate()
+            .filter(|(list, _)| *list < control.lists.len())
+        {
+            rows.entry(cell.row).or_default().push(list);
+        }
+        for (row, cells) in rows {
             let holds: Vec<_> = cells.iter().flat_map(|list| every(*list..*list + 1)).collect();
+            let (mut told, mut apart) = (vec![], vec![]);
+            for list in &cells {
+                let own = &control.lists[*list].paragraphs;
+                let path = |index| ParagraphPath::inside(owner, *list, index);
+                let place = self.cell(&table.cells[*list], &path(0));
+                // 칸을 나누는 글자가 글에 들어 있으면 어디까지가 칸인지 알 수 없다.
+                if own.iter().any(|own| own.plain_text().contains(['|', '¶'])) {
+                    told.push(format!("{place}↓"));
+                    apart.push(*list);
+                    continue;
+                }
+                let mut line = place;
+                for (index, own) in own.iter().enumerate() {
+                    let marks = Marks::of(self.looking.document, &path(index), own);
+                    let mut facts = self.facts(&path(index), own, &marks);
+                    let name = &table.cells[*list].name;
+                    if index == 0 && !name.is_empty() {
+                        facts.insert(0, format!("이름 `{name}`"));
+                    }
+                    let facts = match facts.is_empty() {
+                        true => String::new(),
+                        false => format!("[{}]", facts.join(" · ")),
+                    };
+                    let text = marks.text();
+                    let space = if text.is_empty() { "" } else { " " };
+                    line += &match index {
+                        0 => format!("{facts}:{space}{text}"),
+                        _ => format!(" ¶{facts}{space}{text}"),
+                    };
+                }
+                told.push(line);
+            }
             self.out.push(Line {
                 key: holds.first().map_or(String::new(), |own| self.address(own)),
                 page: holds
                     .first()
                     .and_then(|own| self.looking.places.of_paragraph(own).first().copied()),
-                head: vec![format!("{address}/r{}", row + 1)],
+                head: vec![format!("{address}/r{}", u32::from(row) + 1)],
                 text: told.join(" | "),
                 holds,
             });
             for list in cells {
-                let own = control.lists.get(list).map_or(&[][..], |own| &own.paragraphs);
-                for (index, own) in own.iter().enumerate() {
-                    self.inside(&ParagraphPath::inside(owner, list, index), own);
+                for (index, own) in control.lists[list].paragraphs.iter().enumerate() {
+                    let path = ParagraphPath::inside(owner, list, index);
+                    if apart.contains(&list) {
+                        self.paragraph(&path, own, None);
+                    }
+                    self.inside(&path, own);
                 }
             }
         }
@@ -429,6 +496,35 @@ impl Writer<'_, '_> {
             self.list(&ParagraphPath::inside(owner, list, 0), &own.paragraphs, Some("캡션"));
         }
     }
+}
+
+impl Writer<'_, '_> {
+    /// 칸을 부르는 말. 자리로 부를 수 없는 칸(표의 정보가 어긋난 문서)은 차례로 부른다.
+    fn cell(&self, cell: &Cell, first: &ParagraphPath) -> String {
+        let address = self.address(first);
+        let own = address.rsplit('/').nth(1).unwrap_or("");
+        if own.starts_with('b') {
+            return own.to_owned();
+        }
+        let span = |from: u16, count: u16, letter: char| match count {
+            0 | 1 => format!("{letter}{}", u32::from(from) + 1),
+            count => format!("{letter}{}-{}", u32::from(from) + 1, u32::from(from) + u32::from(count)),
+        };
+        let columns = span(cell.column, cell.column_span, 'c');
+        match cell.row_span > 1 {
+            true => span(cell.row, cell.row_span, 'r') + &columns,
+            false => columns,
+        }
+    }
+}
+
+fn text_in(own: &Paragraph, range: std::ops::Range<usize>) -> String {
+    let units: Vec<u16> = own.units()[range]
+        .iter()
+        .copied()
+        .filter(|own| *own != OBJECT)
+        .collect();
+    String::from_utf16_lossy(&units)
 }
 
 fn what_edge(control: &Control) -> &'static str {
