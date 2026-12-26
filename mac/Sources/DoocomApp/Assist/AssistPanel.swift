@@ -86,7 +86,8 @@ final class AssistPanel: Surface {
         (setupScroll.documentView, setupScroll.drawsBackground, setupScroll.hasVerticalScroller, setupScroll.autohidesScrollers) = (setupHolder, false, true, true)
         // 자리를 차지하는 막대는 카드의 오른쪽만 좁힌다.
         for own in [scroll, setupScroll] { own.scrollerStyle = .overlay }
-        for view in [scroll, title, fresh, more, start, setupScroll, down, lock, past, composer] as [NSView] {
+        // 넣는 차례가 Tab의 차례다. 화면처럼 머리의 단추, 대화, 입력칸이다.
+        for view in [title, fresh, more, scroll, start, setupScroll, down, lock, past, composer] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
