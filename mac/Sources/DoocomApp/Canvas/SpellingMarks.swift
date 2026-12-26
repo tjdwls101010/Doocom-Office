@@ -23,10 +23,52 @@ struct SystemSpellChecker: SpellChecking {
         return found.map(\.range).filter { range in
             // 한국어로 본 글에서는 영어 낱말이 모두 틀린 것으로 나온다. 한글이 없는 낱말은 영어로 다시 본다.
             let word = (text as NSString).substring(with: range)
-            if word.unicodeScalars.contains(where: { ("가"..."힣").contains($0) || ("ㄱ"..."ㆎ").contains($0) }) { return true }
-            return NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: tag, wordCount: nil).length > 0
+            if word.unicodeScalars.contains(where: { ("가"..."힣").contains($0) || ("ㄱ"..."ㆎ").contains($0) }) { return !isSoundTail(word) }
+            return checksWrong(word, "en")
         }
     }
+
+    /// 숫자나 로마자로 시작해 바른 한글이 붙은 낱말인가("1,240건이며", "AI를"). 검사기는 앞의 것이 쉼표 든 숫자, 네 자리 연도, 로마자면 뒤가 맞아도 틀렸다고 한다.
+    private func isSoundTail(_ word: String) -> Bool {
+        if let known = Self.judged[word] { return known }
+        let own = judge(word)
+        if Self.judged.count > 5000 { Self.judged = [:] }
+        Self.judged[word] = own
+        return own
+    }
+
+    /// 한 번 본 낱말. 검사기에 묻는 데 0.2ms가 들어, 숫자가 빽빽한 문서에서 같은 말을 거듭 물으면 화면이 멈칫한다.
+    private static var judged: [String: Bool] = [:]
+
+    private func judge(_ word: String) -> Bool {
+        guard let head = word.range(of: "^[0-9A-Za-zµμ.,%/\\-]+", options: .regularExpression) else { return false }
+        // 앞의 영어가 틀렸으면 홀로 있을 때처럼 밑줄이 남는다("Excle로").
+        if word[head].contains(where: \.isLetter), checksWrong(String(word[head]), "en") { return false }
+        let tail = String(word[head.upperBound...])
+        if tail.range(of: Self.particles, options: .regularExpression) != nil { return true }
+        // 한 자리 숫자를 붙이면 검사기가 단위와 그 뒤의 말을 바르게 가린다. 한 글자는 "롤"처럼 다른 뜻의 낱말로도 맞아 믿지 않는다.
+        return tail.count > 1 && !checksWrong("5\(tail)", "ko")
+    }
+
+    private func checksWrong(_ word: String, _ language: String) -> Bool { NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: language, wrap: false, inSpellDocumentWithTag: tag, wordCount: nil).length > 0 }
+
+    /// 조사 하나, 또는 자리를 말하는 조사 뒤에 이어진 조사("에게는", "로만"). 같은 조사가 겹친 것("에에")은 뺀다. 로마자는 읽는 법이 갈려 받침에 맞는지는 보지 않는다.
+    private static let particles: String = {
+        let place = "에서|에게서|에게|에|께서|께|한테|으로서|으로써|로서|로써|으로|로|까지|부터|보다|처럼|마다|만|와|과"
+        let last = "은|는|이|가|을|를|의|도|만|나|이나|란|이란|라고|이라고|라도|이라도|까지|부터|조차|마저|든지|이든지|야말로|이야말로"
+        func chain(_ place: String, _ last: String) -> String { "((\(place)){0,2}(\(last))|(\(place)){1,2})" }
+        func afterVowel(_ list: String) -> String { list.split(separator: "|").filter { !"은을이과으".contains($0.prefix(1)) }.joined(separator: "|") }
+        let either = [
+            chain(place, last),
+            // 연도의 "년도"는 한 자리 숫자 뒤에서도 틀렸다고 하고, 받침이 없으니 거기 맞는 조사만 받는다.
+            "학?년도\(chain(afterVowel(place), afterVowel(last)))",
+            // 단위 뒤에서도 틀렸다고 하는 것 가운데 받침을 가리지 않는 조사("2025년부터는", "1,000건까지의")
+            "(명|건|개|원|년|월|일|회|곳|대|쪽|부|만|억|조|차|호|위|시|분)(부터|까지|보다|처럼|마다|께서|에서|에게|에)(는|도|의|만)?",
+            // 홀로는 물어볼 수 없는 한 글자의 단위와 뒷가지("3,500명", "AI용")
+            "명|씩|쯤|용|화|형|급|등|상|성|측|별|다",
+        ]
+        return "^(?!(.{1,2})\\1)(\(either.joined(separator: "|")))$"
+    }()
 
     func guesses(for word: String) -> [String] {
         NSSpellChecker.shared.guesses(forWordRange: NSRange(location: 0, length: word.utf16.count), in: word, language: nil, inSpellDocumentWithTag: tag) ?? []

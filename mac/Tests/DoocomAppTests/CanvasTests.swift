@@ -244,6 +244,18 @@ struct CanvasTests {
         #expect(SystemSpellChecker().mistakes(in: text).map { (text as NSString).substring(with: $0) } == wrong)
     }
 
+    /// 앞의 숫자나 로마자 때문에 검사기가 틀렸다고 하는 말만 뺀다. 붙은 한글이나 앞의 영어가 틀렸으면 밑줄이 남는다. 한국어 검사기가 없는 Mac(GitHub의 실행기)에서는 볼 수 없다.
+    @Test("숫자와 로마자에 바르게 붙은 조사와 단위에는 밑줄을 긋지 않는다", .enabled(if: NSSpellChecker.shared.checkSpelling(of: "건이며느", startingAt: 0, language: "ko", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).length > 0), arguments: [
+        ("1,240건이며", false), ("2027년도에는", false), ("AI를", false), ("PDF로", false), ("1,240개소의", false), ("PDF으로는", false), ("2,300명이서", false), ("GDP의", false), ("3,000만원을", false), ("HWPX와", false), ("1,500여명", false), ("KTX보다", false), ("2027년도예는", false), ("갓다", false),
+        ("2025~2027년도에는", false), ("12.5km를", false), ("5μg을", false), ("AI에게서도", false), ("AI입니다", false), ("AI야말로", false), ("3,500명", false), ("AI용", false), ("2027학년도에는", false), ("2027년도까지의", false), ("2025년부터는", false), ("1,000건부터", false),
+        ("1,240건이며느", true), ("AI롤", true), ("1,240건이엿다", true), ("1,240갯소", true),
+        ("AI은는", true), ("AI를를", true), ("AI에에", true), ("2027년도을", true), ("2027년도으로", true), ("1,240명를", true), ("Excle로", true),
+    ])
+    func attachedToNumbers(_ word: String, _ isWrong: Bool) {
+        let text = "이것은 \(word) 말이다."
+        #expect(SystemSpellChecker().mistakes(in: text).map { (text as NSString).substring(with: $0) } == (isWrong ? [word] : []))
+    }
+
     @Test("클립보드에 든 것을 엔진이 고를 수 있게 모두 준다")
     func clipboard() throws {
         let board = FakeBoard()
