@@ -238,6 +238,8 @@ struct Turn {
     /// 고치는 도구를 부른 적이 있으면, 마지막으로 부른 때 `said`의 길이
     edited: Option<usize>,
     work: Arc<Mutex<Work>>,
+    /// 지금까지 AI에게 간 글. 도구 하나가 끝날 때마다 옮겨 적는다. 멈출 때 도구가 `work`를 쓰고 있어도 앞에서 읽은 것을 안다.
+    read: Option<Reading>,
     /// 추론을 보이는 옵션을 주고 띄웠으면, 그때 보낸 것. 도구가 그 옵션을 몰라 시작도 못 했으면 옵션 없이 한 번 다시 보낸다. 옵션 없이 띄운 뒤의 같은 실패는 다시 보내도 풀리지 않는다.
     sent_as: Option<Arc<Prepared>>,
     /// 보낸 순간의 문서
@@ -349,6 +351,7 @@ impl Room {
             has_words: false,
             edited: None,
             work: work.clone(),
+            read: None,
             heard: Instant::now(),
             phase: Phase::Working,
         });
@@ -376,7 +379,11 @@ impl Room {
                 true => fresh.clone(),
                 false => compose(&moment, errand, &[], &ask.text),
             };
+            let reading = errand.reading().clone();
             drop(held);
+            if let Some(turn) = room.state().turn.as_mut().filter(|own| own.number == number) {
+                turn.read = Some(reading);
+            }
             room.send(Prepared {
                 number,
                 choice: ask.choice,
@@ -396,9 +403,9 @@ impl Room {
         state.next = None;
         state.used = Some(Instant::now());
         let known = (turn.is_sent && turn.sees).then(|| turn.start.clone());
-        // 멈춘 AI도 그때까지 읽은 글을 기억한다. 도구가 아직 쓰고 있으면 기다리지 않는다.
-        if let Ok(held) = turn.work.try_lock() {
-            state.read = Some((turn.number, held.errand.reading().clone()));
+        // 멈춘 AI도 그때까지 읽은 글을 기억한다. 가지 않은 부탁의 글은 읽은 것이 아니다.
+        if let Some(read) = turn.read.filter(|_| turn.is_sent) {
+            state.read = Some((turn.number, read));
         }
         state.remember(turn.number, turn.start, known);
         state.since = vec![
@@ -893,7 +900,11 @@ impl RoomInside {
         }
         let mut held = work.lock().unwrap_or_else(PoisonError::into_inner);
         let answer = catch_unwind(AssertUnwindSafe(|| held.call(tool, with)));
+        let reading = held.errand.reading().clone();
         drop(held);
+        if let Some(turn) = self.state().turn.as_mut().filter(|own| own.number == number) {
+            turn.read = Some(reading);
+        }
         match find() {
             Some((now, _)) if now == number => {
                 (self.tell)(Event::Thinking { number });
