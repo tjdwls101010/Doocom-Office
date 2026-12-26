@@ -2,7 +2,7 @@
 
 use crate::{
     painter::{POINTS, Painter},
-    resources::Resources,
+    resources::{Resources, metafile},
 };
 use doocom_layout::Page;
 use objc2_core_foundation::{
@@ -27,21 +27,47 @@ pub(crate) fn bitmap(width: usize, height: usize) -> Option<CFRetained<CGContext
     unsafe { CGBitmapContextCreate(std::ptr::null_mut(), width, height, 8, 0, Some(&space), info) }
 }
 
+/// 흰 종이를 깐 `bitmap`
+fn white(width: f64, height: f64) -> Option<CFRetained<CGContext>> {
+    let context = bitmap(width as usize, height as usize)?;
+    CGContext::set_rgb_fill_color(Some(&context), 1.0, 1.0, 1.0, 1.0);
+    let whole = CGRect {
+        origin: CGPoint { x: 0.0, y: 0.0 },
+        size: CGSize { width, height },
+    };
+    CGContext::fill_rect(Some(&context), whole);
+    Some(context)
+}
+
 impl Painter {
     /// 쪽 하나를 흰 종이 위에 그린 PNG. `dpi`는 1인치의 점 수다. 그릴 수 없는 크기의 종이면 `None`이다.
     pub fn png(&mut self, page: &Page, resources: &dyn Resources, dpi: f64) -> Option<Vec<u8>> {
         let paper = paper_of(page)?;
         let scale = (dpi / 72.0).min(LONGEST / paper.width.max(paper.height));
         let (width, height) = ((paper.width * scale).ceil(), (paper.height * scale).ceil());
-        let context = bitmap(width as usize, height as usize)?;
-        CGContext::set_rgb_fill_color(Some(&context), 1.0, 1.0, 1.0, 1.0);
+        let context = white(width, height)?;
+        CGContext::concat_ctm(Some(&context), downward(scale, height));
+        self.draw(&context, page, resources);
+        encoded(&*CGBitmapContextCreateImage(Some(&context))?)
+    }
+
+    /// 옛 그림(WMF, EMF) 하나를 그 크기의 흰 바탕에 그린 PNG. 풀지 못하면 `None`이다.
+    pub fn metafile_png(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+        /// 인쇄해도 흐리지 않은 해상도. 크기를 손톱만 하게 적거나 벽보만 하게 적은 그림이 많아 긴 변의 점 수를 이 안에 둔다.
+        const DPI: f64 = 300.0;
+        const LONG: (f64, f64) = (1_000.0, 4_000.0);
+        let drawing = metafile(bytes)?;
+        let (width, height) = (drawing.width * POINTS, drawing.height * POINTS);
+        let long = width.max(height);
+        let scale = (DPI / 72.0).clamp(LONG.0 / long, LONG.1 / long);
+        let (width, height) = ((width * scale).ceil().max(1.0), (height * scale).ceil().max(1.0));
+        let context = white(width, height)?;
         let whole = CGRect {
             origin: CGPoint { x: 0.0, y: 0.0 },
             size: CGSize { width, height },
         };
-        CGContext::fill_rect(Some(&context), whole);
-        CGContext::concat_ctm(Some(&context), downward(scale, height));
-        self.draw(&context, page, resources);
+        CGContext::concat_ctm(Some(&context), downward(1.0, height));
+        self.fitted(&context, &drawing, whole);
         encoded(&*CGBitmapContextCreateImage(Some(&context))?)
     }
 

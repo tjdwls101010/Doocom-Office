@@ -2,7 +2,8 @@
 
 use crate::{
     files::Origin,
-    save_guard::{self, Expect, SaveError},
+    pictures::Album,
+    save_guard::{SaveError, write},
     session::Session,
 };
 use doocom_layout::{Page, Pages};
@@ -82,7 +83,7 @@ impl Printed {
     ) -> Result<(), ExportError> {
         let own = page.checked_sub(1).and_then(|index| self.pages.iter().nth(index));
         let own = own.ok_or_else(|| ExportError::NoPage(page, self.pages.iter().len()))?;
-        write(file, &png(painter, own, self, dpi)?, overwrite)
+        Ok(write(file, &png(painter, own, self, dpi)?, overwrite)?)
     }
 
     /// 모든 쪽을 PDF 하나로. 암호 문서에서 만든 PDF에는 암호가 걸리지 않는다. 쪽을 그릴 때마다 그린 수와 모든 수로 `goes_on`을 부르고, 거짓을 주면 파일을 만들지 않고 그만둔다.
@@ -113,13 +114,56 @@ impl Printed {
             return Err(ExportError::Stopped);
         }
         let bytes = bytes.ok_or(ExportError::Drawing("종이의 크기가 이상하다"))?;
-        write(path, &bytes, overwrite)
+        Ok(write(path, &bytes, overwrite)?)
     }
 }
 
 fn png(painter: &mut Painter, page: &Page, resources: &dyn Resources, dpi: f64) -> Result<Vec<u8>, ExportError> {
     let bytes = painter.png(page, resources, dpi);
     bytes.ok_or(ExportError::Drawing("종이의 크기가 이상하다"))
+}
+
+impl Album {
+    /// `index`째 그림을 Mac의 다른 앱이 여는 꼴로 `folder`에 쓰고, 만든 파일을 준다. 옛 그림(WMF, EMF)은 PNG로 그리고, 그리지 못하면 원본을 제 확장자로 둔다. 나머지는 원본 그대로다.
+    pub fn save_openable(
+        &self,
+        painter: &mut Painter,
+        index: usize,
+        folder: &Path,
+        document: &str,
+        overwrite: bool,
+    ) -> Result<PathBuf, ExportError> {
+        let own = self
+            .pictures
+            .get(index)
+            .ok_or(ExportError::Drawing("그런 그림이 없다"))?;
+        if own.format.is_drawn() {
+            let file = folder.join(self.file_name(index, document, "png"));
+            match self.save_drawn(painter, index, &file, overwrite) {
+                Err(ExportError::Drawing(_)) => {}
+                made => return made.map(|()| file),
+            }
+        }
+        let file = folder.join(self.file_name(index, document, own.format.extension()));
+        self.save(index, &file, overwrite)?;
+        Ok(file)
+    }
+
+    /// `index`째 그림을 그린 PNG를 `file`에 쓴다. 원본을 열지 못하는 Mac에서 쓰라고 만드는 것이라, 그리는 명령으로 된 옛 그림(WMF, EMF)에만 쓴다.
+    pub fn save_drawn(
+        &self,
+        painter: &mut Painter,
+        index: usize,
+        file: &Path,
+        overwrite: bool,
+    ) -> Result<(), ExportError> {
+        let drawn = self.content(index).and_then(|own| painter.metafile_png(&own));
+        Ok(write(
+            file,
+            &drawn.ok_or(ExportError::Drawing("그림의 내용이 깨졌다"))?,
+            overwrite,
+        )?)
+    }
 }
 
 impl Session {
@@ -192,10 +236,4 @@ impl Session {
         let mut painter = Painter::new(self.fonts());
         self.printed().export_pdf(&mut painter, path, overwrite, |_, _| true)
     }
-}
-
-fn write(path: &Path, bytes: &[u8], overwrite: bool) -> Result<(), ExportError> {
-    let expect = if overwrite { Expect::Anything } else { Expect::Nothing };
-    let same = |written: &[u8]| (written == bytes).then_some(()).ok_or("쓴 내용이 다르다".to_owned());
-    Ok(save_guard::save(path, bytes, expect, same)?)
 }

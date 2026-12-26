@@ -119,7 +119,8 @@ fn open(bytes: &[u8]) -> Option<Rc<Opened>> {
     Some(Rc::new(opened))
 }
 
-fn metafile(bytes: &[u8]) -> Option<Drawing> {
+/// 옛 그림을 푼 것. 크기가 없는 것은 그릴 수 없다.
+pub(crate) fn metafile(bytes: &[u8]) -> Option<Drawing> {
     let own = doocom_metafile::parse(bytes).ok()?.drawing;
     (own.width > 0.0 && own.height > 0.0).then_some(own)
 }

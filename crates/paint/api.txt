@@ -1,6 +1,7 @@
 fn Painter::draw
 fn Painter::draw_drawing
 fn Painter::letters
+fn Painter::metafile_png
 fn Painter::new
 fn Painter::pdf
 fn Painter::png

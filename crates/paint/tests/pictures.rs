@@ -401,3 +401,53 @@ fn 수식의_글자는_한글의_글꼴이_없어도_한글과_같은_자리에_
     // 네모(8000)가 훨씬 커도 늘이지 않는다.
     assert!((one.size - 900.0).abs() < 1.0);
 }
+
+/// 200×100 단위(1인치에 1440)의 WMF. 왼쪽 위 4분의 1에 빨간 네모가 있다.
+fn quarter_metafile() -> Vec<u8> {
+    let mut body = vec![];
+    let mut record = |function: u16, params: &[i16]| {
+        body.extend((3 + params.len() as u32).to_le_bytes());
+        body.extend(function.to_le_bytes());
+        params.iter().for_each(|own| body.extend(own.to_le_bytes()));
+    };
+    // 빨간 붓(COLORREF 0x000000FF)과 선 없는 펜을 만들어 쥐고, 아래·오른쪽·위·왼쪽 차례로 네모를 그린다.
+    record(0x02FC, &[0, 0x00FF, 0, 0]);
+    record(0x02FA, &[5, 0, 0, 0, 0]);
+    record(0x012D, &[0]);
+    record(0x012D, &[1]);
+    record(0x041B, &[50, 100, 0, 0]);
+    record(0, &[]);
+    let mut out = 0x9AC6_CDD7u32.to_le_bytes().to_vec();
+    for own in [0i16, 0, 0, 200, 100, 1440, 0, 0, 0] {
+        out.extend(own.to_le_bytes());
+    }
+    for own in [1u16, 9, 0x0300] {
+        out.extend(own.to_le_bytes());
+    }
+    out.extend((9 + body.len() as u32 / 2).to_le_bytes());
+    out.extend(2u16.to_le_bytes());
+    out.extend(20u32.to_le_bytes());
+    out.extend(0u16.to_le_bytes());
+    out.extend(body);
+    out
+}
+
+#[test]
+fn 옛_그림은_제_비율의_흰_바탕_png가_된다() {
+    let mut painter = Painter::new(&Fonts::installed().unwrap());
+    let png = painter.metafile_png(&quarter_metafile()).unwrap();
+    let size = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    let (width, height) = (size(16), size(20));
+    assert_eq!(
+        (width >= 1000, width),
+        (true, height * 2),
+        "작게 적어 둔 그림도 흐리지 않게 크게 만든다"
+    );
+    // 만든 PNG를 도로 한 쪽에 가득 놓아 색을 본다.
+    let at = drawn(picture(|_| {}), ResourceData::New(png.into()));
+    assert_eq!(
+        [at(20, 20), at(60, 20), at(20, 60), at(60, 60)],
+        [RED, WHITE, WHITE, WHITE]
+    );
+    assert!(painter.metafile_png(&four_colors()).is_none());
+}

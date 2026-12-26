@@ -21,6 +21,14 @@ impl Failure {
         }
     }
 
+    /// 앞에 있었던 일을 덧붙인다.
+    pub fn after(self, told: &str) -> Self {
+        Failure {
+            message: format!("{told}: {}", self.message),
+            ..self
+        }
+    }
+
     pub fn usage(message: String) -> Self {
         Failure {
             kind: "usage",

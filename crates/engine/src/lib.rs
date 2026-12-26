@@ -28,6 +28,7 @@ mod marks;
 mod names;
 mod new_document;
 mod picked;
+mod pictures;
 mod quantities;
 mod queries;
 mod quote;
@@ -62,6 +63,7 @@ pub use inspect::{
 };
 pub use names::MergedCell;
 pub use picked::Selected;
+pub use pictures::{Album, EmbeddedPicture, PictureFormat, SkippedPicture};
 pub use queries::{
     Around, Copied, Geometry, Heading, ObjectPlace, PickedObject, Properties, Statistics, StyleEntry, TableLines,
 };

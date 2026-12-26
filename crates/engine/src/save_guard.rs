@@ -88,6 +88,13 @@ pub enum Expect<'a> {
     Anything,
 }
 
+/// 다시 열어 견줄 문서가 아닌 파일을 쓴다. 디스크에 쓰인 것이 준 것과 바이트까지 같은지만 본다.
+pub fn write(path: &Path, bytes: &[u8], overwrite: bool) -> Result<(), SaveError> {
+    let expect = if overwrite { Expect::Anything } else { Expect::Nothing };
+    let same = |written: &[u8]| (written == bytes).then_some(()).ok_or("쓴 내용이 다르다".to_owned());
+    save(path, bytes, expect, same)
+}
+
 /// `bytes`를 `path`에 저장한다. `verify`는 디스크에서 다시 읽은 내용을 받는다.
 pub fn save(
     path: &Path,

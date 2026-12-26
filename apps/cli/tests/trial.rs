@@ -135,6 +135,12 @@ fn 배포용_문서를_고치려_하면_거절이다() {
         assert!(made["error"]["message"].as_str().unwrap().contains("배포용"), "{made}");
     }
     assert!(!f.path("e.hwp").exists());
+    let (code, made) = f.doocom(&["extract", "d.hwp", "--out", "그림"], "");
+    assert_eq!((code, &made["error"]["kind"]), (3, &json!("save-refused")), "{made}");
+    assert!(
+        made["error"]["message"].as_str().unwrap().contains("배포용") && !f.path("그림").exists(),
+        "{made}"
+    );
 }
 
 /// 있는 문서를 본뜰 때: 문단, 글자, 칸, 용지의 모양을 보고 그대로 명령에 준다. 기대값은 문서를 만들 때 준 값이다.
