@@ -73,7 +73,7 @@ final class TurnView: NSStackView {
         if turn.ask != self.turn?.ask { asked.tell(turn.ask) }
         if turn.chips != self.turn?.chips {
             below.constant = turn.chips.isEmpty ? 1 : 6
-            chips.show(turn.chips.map { Chip($0, icon: .symbol($0.hasPrefix("고른 글") ? "text.quote" : "doc.text")) })
+            chips.show(turn.chips.map { $0.hasPrefix("고른 글") ? Chip($0, icon: .symbol("text.quote")) : Chip($0, mark: FileMark.painter(nil, name: $0)) })
         }
         let old = self.turn
         self.turn = turn
