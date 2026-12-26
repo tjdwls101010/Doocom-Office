@@ -1203,3 +1203,27 @@ fn 틀이_바뀐_표도_종이_위에_표시가_있다() {
     let marks = session.review_marks(0..1);
     assert_eq!(marks.len(), 1, "카드에는 번호가 있는데 종이에는 없다");
 }
+
+/// 숫자에 붙은 조사가 달라진 것은 숫자가 바뀐 것이 아니다.
+#[test]
+fn 숫자_뒤의_조사는_숫자가_아니다() {
+    let mut session = with(&["2026년 7월부터 받았고 3일만에 5명도 왔다. 모두 120만원과 3억원이다."]);
+    let new = "2026년 7월에 받았고 3일 뒤 5명이 왔다. 모두 120만원, 3억원이다.";
+    ask(
+        &mut session,
+        json!([{ "do": "text.rewrite", "with": { "at": "s1/p1", "text": new } }]),
+    );
+    let own = session.review().unwrap().figures;
+    assert!(own.is_empty(), "{own:?}");
+    // 진짜로 바뀐 것은 여전히 말한다.
+    let new = "2026년 8월에 받았고 3일 뒤 5명이 왔다. 모두 120만원, 3억원이다.";
+    ask(
+        &mut session,
+        json!([{ "do": "text.rewrite", "with": { "at": "s1/p1", "text": new } }]),
+    );
+    let own = session.review().unwrap().figures;
+    assert_eq!(
+        (&own[0].before[..], own[0].after.as_deref(), own.len()),
+        ("7월", Some("8월"), 1)
+    );
+}
