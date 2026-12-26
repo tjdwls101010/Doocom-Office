@@ -100,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
 
     func act(_ action: ScreenAction) {
         switch action {
-        case .about: showAbout()
+        case .about: show("\(Brand.current.name)에 관하여") { AboutView() }
         case .start: showStart()
         case .settings: show("설정") { [preferences] in SettingsView(preferences: preferences) }
         case .assistSettings:
@@ -167,18 +167,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             }
             return view
         }
-    }
-
-    private func showAbout() {
-        let brand = Brand.current
-        let style = NSMutableParagraphStyle()
-        style.alignment = .center
-        style.paragraphSpacing = 6
-        let credits = NSAttributedString(
-            string: "\(brand.hancomNotice)\n\(brand.independenceNotice)",
-            attributes: [.font: Typeface.label, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style]
-        )
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: brand.name, .applicationVersion: brand.version, .version: "", .credits: credits])
     }
 }
 

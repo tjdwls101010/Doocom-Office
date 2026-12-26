@@ -77,11 +77,12 @@ struct AppWindowTests {
         settings.select(2)
         try check(settings, "설정-단축키")
         try check(HelpView(keymap: Keymap()), "도움말")
+        try check(AboutView(), "관하여")
         // 앱이 여는 창에서는 내용이 제목 막대의 아래까지 깔린다. 첫 글이 막대에 가리지 않아야 한다.
         let app = AppDelegate(preferences: Preferences(store: nil))
-        for action in [ScreenAction.settings, .shortcutHelp, .start] {
+        for action in [ScreenAction.settings, .shortcutHelp, .start, .about] {
             app.act(action)
-            let window = try #require(["설정", "단축키와 도움말", Brand.current.name].compactMap(app.panel).last { $0.isVisible })
+            let window = try #require(["설정", "단축키와 도움말", Brand.current.name, "\(Brand.current.name)에 관하여"].compactMap(app.panel).last { $0.isVisible })
             window.layoutIfNeeded()
             let content = try #require(window.contentView)
             let bar = window.frame.height - window.contentLayoutRect.height
@@ -182,6 +183,21 @@ struct AppWindowTests {
         Look.obstacle = { nil }
         Look.wear(.init(.solid))
         try check(StartView(recents: [], looks: LookCards(Preferences(store: nil))), "첫 화면-모습 고르기")
+    }
+
+    @Test("관하여 창에는 만든 사람과 알릴 곳이 있고, 모두 글쇠로 닿는다")
+    func about() throws {
+        // 단추의 할 일은 앱이 보낸다. 이 시험만 돌리면 아직 앱이 없다.
+        _ = NSApplication.shared
+        var opened: [String] = []
+        let view = AboutView { opened.append($0.absoluteString) }
+        let texts = view.descendants(NSTextField.self).map(\.stringValue).joined(separator: "\n")
+        let brand = Brand.current
+        #expect(texts.contains(brand.author) && texts.contains(brand.version) && texts.contains(brand.independenceNotice))
+        let buttons = view.descendants(PushButton.self)
+        for own in buttons { own.performClick(nil) }
+        #expect(opened == [brand.authorPage, "mailto:\(brand.authorEmail)", brand.repository, brand.repository + "/issues", brand.repository + "/blob/main/CONTRIBUTING.md", brand.repository + "/blob/main/README.md#라이선스".addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed)!.replacing("%23", with: "#")])
+        #expect(FocusOrder.stops(in: view).count == buttons.count)
     }
 
     @Test("앱 아이콘은 설정에서 고르고, 남고, 켤 때마다 다시 입는다. 정사각형을 시스템에 맞추면 앱 묶음의 아이콘이다")

@@ -237,15 +237,15 @@ fileprivate final class RecentTable: NSTableView {
     override func keyDown(with event: NSEvent) { if !onKey(event) { super.keyDown(with: event) } }
 }
 
-/// 첫 화면의 로고. 그림일 뿐이라 화면을 읽어 주는 기능은 지나친다. 이름은 바로 아래에 있다.
+/// 첫 화면과 '관하여' 창의 로고. 그림일 뿐이라 화면을 읽어 주는 기능은 지나친다. 이름은 바로 아래에 있다.
 @MainActor
-private final class LogoView: NSView {
+final class LogoView: NSView {
     private let logo: Logo
 
-    init(_ logo: Logo) {
+    init(_ logo: Logo, size: CGFloat = 56) {
         self.logo = logo
         super.init(frame: .zero)
-        fixed(width: 56, height: 56)
+        fixed(width: size, height: size)
     }
 
     @available(*, unavailable)
