@@ -67,14 +67,14 @@ pub use names::MergedCell;
 pub use picked::Selected;
 pub use pictures::{Album, EmbeddedPicture, PictureFormat, SkippedPicture};
 pub use queries::{
-    Around, Copied, Geometry, Heading, ObjectPlace, PickedObject, Properties, Statistics, StyleEntry, TableLines,
+    Around, Copied, Geometry, Heading, ObjectPlace, PickedObject, Properties, Stage, Statistics, StyleEntry, TableLines,
 };
 pub use reading::{Outdated, OutdatedSpot, Reading};
 pub use recovery::Snapshot;
 pub use registry::{CommandError, CommandInfo, Outcome, areas, commands};
 pub use repeated::{RepeatedKind, RepeatedText, Running};
 pub use report::{Affected, LocatedReport};
-pub use review::{FigureChange, Look, Reverted, ReviewMark, ReviewReport, Spot, SpotId, SpotKind};
+pub use review::{FigureChange, FilledPlace, Look, Reverted, ReviewMark, ReviewReport, Spot, SpotId, SpotKind};
 pub use save_guard::SaveError;
 pub use script::{Operation, PageMove, Script, ScriptError, ScriptOutcome};
 pub use search::{Found, Query};

@@ -13,6 +13,8 @@ use std::path::Path;
 
 /// 고친 결과에 새 글을 이만큼(줄)까지 다시 보인다.
 const SHOWN: usize = 40;
+/// 채우지 않은 곳의 주소를 이만큼까지 적는다.
+const LEFT: usize = 40;
 /// 고친 결과에서 같은 꼴로 늘어놓는 것의 수
 const LISTED: usize = 12;
 /// 쪽 그림의 촘촘함. 표의 작은 글자를 읽을 수 있으면서 AI가 줄여 보지 않는 크기다(A4의 긴 쪽이 1,500픽셀 안).
@@ -323,24 +325,30 @@ impl Work {
             format!("넘침: {}이 {beyond}의 {} 밖으로 나갔다", own.at, side(own.side))
         });
         out.extend(first(spills, LISTED));
-        if report.is_some() && !outcome.changed.is_empty() {
-            out.push(self.now(&outcome.changed)?);
+        let is_begun = |own: &ReviewReport| own.spots.iter().any(|own| own.kind == SpotKind::Begun);
+        if report.as_ref().is_some_and(is_begun) {
+            // 앞의 주소가 모두 끊겼다. 다시 읽지 않아도 되게 새 문서를 보인다.
+            out.push(self.now(None)?);
+        } else if report.is_some() && !outcome.changed.is_empty() {
+            out.push(self.now(Some(&outcome.changed))?);
         }
         Ok(out.join("\n").into())
     }
 
-    /// 바뀐 문단들의 지금 글. 뒤의 고치기는 이 주소를 쓴다.
-    fn now(&mut self, changed: &[Address]) -> Result<String, Answer> {
+    /// 바뀐 문단들의 지금 글. 뒤의 고치기는 이 주소를 쓴다. 적지 않으면 문서의 처음부터다.
+    fn now(&mut self, changed: Option<&[Address]>) -> Result<String, Answer> {
         let view = View {
-            at: Some(changed.to_vec().into()),
-            limit: Some(SHOWN),
+            at: changed.map(|own| own.to_vec().into()),
+            limit: changed.map(|_| SHOWN),
             ..View::default()
         };
         let told = view_of(&mut self.errand, Part::Lines, &view)?;
-        Ok(format!(
-            "바뀐 문단들의 지금 글과 주소:\n{}",
-            self.wrapped("문서", &told)
-        ))
+        let what = if changed.is_some() {
+            "바뀐 문단들의 지금"
+        } else {
+            "새 문서의"
+        };
+        Ok(format!("{what} 글과 주소:\n{}", self.wrapped("문서", &told)))
     }
 
     /// 파일을 여는 인자는 붙인 자료의 이름만 받는다. 디스크의 아무 파일이나 열 수 있으면 문서에 숨은 지시가 그것을 문서에 넣게 할 수 있다.
@@ -434,7 +442,32 @@ fn headline(own: &ReviewReport, before: usize, after: usize) -> Vec<String> {
     } else {
         ""
     };
-    let mut out = vec![format!("고쳤다: {}곳(문단 {count}). {pages}{looks}.", own.spots.len())];
+    let mut out = vec![match &own.spots[..] {
+        [only] if only.kind == SpotKind::Begun => format!("새 문서를 만들었다. {pages}."),
+        _ => format!("고쳤다: {}곳(문단 {count}). {pages}{looks}.", own.spots.len()),
+    }];
+    if let Some(left) = &own.unfilled {
+        let mut told = format!("템플릿의 글이 남은 곳: {}곳", left.count);
+        let places = left
+            .places
+            .iter()
+            .map(ToString::to_string)
+            .take(LEFT)
+            .collect::<Vec<_>>();
+        if left.count > 0 {
+            told += &format!(" {}{}", places.join(", "), if left.count > LEFT { " …" } else { "" });
+        }
+        if !left.samples.is_empty() {
+            let tables = left
+                .samples
+                .iter()
+                .map(ToString::to_string)
+                .take(LEFT)
+                .collect::<Vec<_>>();
+            told += &format!(". 보기 값이 남은 표와 차트: {}", tables.join(", "));
+        }
+        out.push(told);
+    }
     let figures = own.figures.iter().map(|own| match &own.after {
         Some(after) => format!("숫자가 바뀌었다: {}의 {} → {after}", own.at, own.before),
         None => format!("숫자가 없어졌다: {}의 {}", own.at, own.before),

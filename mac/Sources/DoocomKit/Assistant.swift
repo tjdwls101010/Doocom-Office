@@ -46,6 +46,9 @@ public struct ReviewReport: Decodable, Equatable, Sendable {
     public let spots: [ReviewSpot]
     public let figures: [Figure]
     public let looksKept: Bool
+    /// 템플릿을 채웠거나 새로 만든 문서면, 아직 채우지 않은 곳들과 그 첫 곳의 쪽
+    public var unfilled: Unfilled?
+    public var unfilledPage: Int?
 
     public struct Figure: Decodable, Equatable, Sendable {
         public let at: String
@@ -67,7 +70,7 @@ public struct Outdated: Decodable, Equatable, Sendable {
 }
 
 public struct ReviewSpot: Decodable, Equatable, Sendable, Identifiable {
-    public enum Kind: String, Decodable, Sendable { case text, look, added, removed, rebuilt, moved, setting }
+    public enum Kind: String, Decodable, Sendable { case text, look, added, removed, rebuilt, moved, setting, filled, begun }
 
     public let ids: [UInt64]
     public let number: Int
@@ -86,7 +89,18 @@ public struct ReviewSpot: Decodable, Equatable, Sendable, Identifiable {
     public let look: Look?
     public let setting: String?
     public let canRevert: Bool
+    /// 템플릿을 채운 것이면 곳마다. 많으면 앞의 것만이고 모두의 수는 `count`다.
+    public var parts: [Part] = []
     public var id: UInt64 { ids.first ?? 0 }
+
+    public struct Part: Decodable, Equatable, Sendable {
+        public let at: String
+        public let page: Int?
+        /// 지금 글. 문단을 없앴으면 `nil`이다.
+        public let text: String?
+
+        public init(at: String, page: Int?, text: String?) { (self.at, self.page, self.text) = (at, page, text) }
+    }
 
     public struct Look: Decodable, Equatable, Sendable {
         public let char: JSONValue

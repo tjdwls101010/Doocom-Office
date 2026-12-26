@@ -34,8 +34,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     private var missingFonts: [MissingFont] = []
     /// 두컴 AI를 켰을 때만 있다.
     var assistant: Assistant?
-    /// 채울 곳이 많은 문서인지 마지막으로 물은 답
-    var blanks: (at: [Int], many: Bool)?
+    /// 쓰는 일의 어디쯤인지 마지막으로 물은 답
+    var stage: (at: [Int], now: DocumentStage)?
     /// 마지막으로 글쇠를 누른 때. 두컴 AI의 결과는 손이 쉴 때 넣는다.
     var lastTyped: TimeInterval = 0
     /// 모든 쪽 보기를 열기 전에 본문이 보던 자리(쪽과 그 위의 점)

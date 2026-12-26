@@ -64,12 +64,19 @@ public final class TemplatePreview {
     }
 }
 
+/// 쓰는 일의 어디쯤인 문서인가. 뜻은 엔진의 `Stage`에 있다.
+public enum DocumentStage: String, Decodable, Sendable { case blank, template, form, written }
+
 /// 템플릿에서 온 문서에서 아직 채우지 않은 곳들
 public struct Unfilled: Decodable, Equatable, Sendable {
     public let template: String
     public let count: Int
     /// 문서의 차례다. 누름틀이면 글자 자리(`@`)까지, 안내 문장이면 문단까지의 주소다.
     public let places: [String]
+    /// 보기로 넣은 줄이 남은 표와, 보기로 넣은 차트
+    public let samples: [String]
+
+    public init(template: String, count: Int, places: [String], samples: [String]) { (self.template, self.count, self.places, self.samples) = (template, count, places, samples) }
 }
 
 extension EngineSession {

@@ -50,7 +50,7 @@ extension DocumentWindowController: AssistHost {
             panel.onGo = { [weak self] in self?.show($0, $1) }
             panel.onReturn = { [weak self] in self?.returnToDocument() }
             panel.onSettings = { NSApplication.shared.actions?.act(.assistSettings) }
-            panel.focus = { [weak self] in self?.assistFocus ?? (.none, false) }
+            panel.focus = { [weak self] in self?.assistFocus ?? (.none, .written) }
             workspace.setAssist(panel)
             // 꺼 두었던 동안에도 확인하지 않은 곳은 남아 있다.
             own.readReview()
@@ -129,8 +129,8 @@ extension DocumentWindowController: AssistHost {
         if place > hidden { pageView.scroll(CGPoint(x: pageView.visibleRect.minX + place - hidden, y: pageView.visibleRect.minY)) }
     }
 
-    /// 고른 것과, 채울 칸이 많은 문서인가
-    private var assistFocus: (AssistIdea.Focus, hasBlanks: Bool) {
+    /// 고른 것과, 쓰는 일의 어디쯤인가
+    private var assistFocus: (AssistIdea.Focus, DocumentStage) {
         let context = state.context
         let focus: AssistIdea.Focus = switch context.selected.kind {
         case .text: .text
@@ -141,8 +141,8 @@ extension DocumentWindowController: AssistHost {
         // 문서 전체를 보므로 문서가 바뀌었을 때만 다시 묻는다.
         // 되돌리면 편집의 수는 그대로여도 글이 달라진다.
         let now = [Int(session.recorded), session.pageCount, state.engine.characters, state.engine.canRedo ? 1 : 0]
-        if blanks?.at != now { blanks = (now, session.hasBlanks) }
-        return (focus, blanks?.many ?? false)
+        if stage?.at != now { stage = (now, session.stage) }
+        return (focus, stage?.now ?? .written)
     }
 
     /// 고친 곳이 있을 때 문서가 바뀌었다. 긴 문서에서는 세는 데 오래 걸려 손이 쉴 때 한다.
