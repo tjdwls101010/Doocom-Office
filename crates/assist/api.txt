@@ -1,5 +1,5 @@
 enum AttachError { Io, Large, Unknown, Document }
-enum Event { Models, Step, Message, Text, Finished, Fitted, Clashed, Stopped, Failed }
+enum Event { Models, Step, Thinking, Message, Text, Finished, Fitted, Clashed, Stopped, Failed }
 enum Mode { Ask, Review, Auto }
 enum NoDoor { Closed, Lost }
 enum NotAsked { Busy, Place }

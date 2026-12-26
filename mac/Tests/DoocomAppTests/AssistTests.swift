@@ -374,6 +374,30 @@ extension AssistTests {
         #expect(gone == "s1/p5")
     }
 
+    @Test("일하는 동안 마친 일이 쌓이고, 도구를 쓰지 않을 때는 추론하는 중이라고 말한다. 답이 오면 사라진다")
+    func tellsSteps() throws {
+        let stage = try open(#"""
+            call read {"pages": [1]}
+            call read {"find": "예산"}
+            call read {"find": "예산"}
+            touch read
+            wait go
+            say 네
+            """#)
+        stage.send("살펴봐 줘")
+        stage.wait("읽지 않는다") { stage.has("read") && stage.assistant.turns.last?.done.count == 2 }
+        let own = try #require(stage.assistant.turns.last)
+        #expect(own.done == [.init(name: "1쪽 읽기"), .init(name: "'예산' 찾기", times: 2)] && own.step == "추론하는 중", "\(own)")
+        let shown = { stage.panel.descendants(StepList.self).last { !$0.isHiddenOrHasHiddenAncestor }?.descendants(Label.self).map(\.stringValue) }
+        #expect(shown() == ["1쪽 읽기", "'예산' 찾기 2번"])
+        stage.panel.descendants(WorkingLine.self).last?.since = Date(timeIntervalSinceNow: -75)
+        try Screen.shoot(stage.window.workspace, "assist-working")
+        #expect(Screen.faults(in: stage.panel).isEmpty, "\(Screen.faults(in: stage.panel))")
+        stage.touch("go")
+        stage.finish()
+        #expect(shown() == nil)
+    }
+
     private func key(_ text: String, _ code: UInt16) throws -> NSEvent {
         try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
     }

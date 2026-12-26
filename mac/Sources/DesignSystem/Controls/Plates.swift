@@ -226,6 +226,13 @@ public final class CloseMark: NSButton {
 public final class WorkingLine: NSView {
     private static let dots = 14
     public var text = "" { didSet { if text != oldValue { setAccessibilityLabel(text); needsDisplay = true } } }
+    /// 언제 시작했는가. 10초가 넘으면 지난 시간을 함께 보인다. 오래 걸려도 멈춘 것이 아님을 안다.
+    public var since: Date?
+    private var elapsed: String? {
+        guard let since, case let seconds = Int(Date.now.timeIntervalSince(since)), seconds >= 10 else { return nil }
+        return seconds < 60 ? "\(seconds)초" : "\(seconds / 60)분 \(seconds % 60)초"
+    }
+    private var shownElapsed: String?
     private var timer: Timer?
     private var phase: CGFloat = 0
     /// 시험은 이것을 바꾼다.
@@ -257,7 +264,10 @@ public final class WorkingLine: NSView {
         guard timer == nil else { return }
         let own = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, Self.moves(self.window) else { return }
+                guard let self else { return }
+                // 움직임을 줄였어도 지난 시간은 간다.
+                if self.elapsed != self.shownElapsed { self.needsDisplay = true }
+                guard Self.moves(self.window) else { return }
                 self.phase += 1 / 30
                 self.needsDisplay = true
             }
@@ -280,7 +290,10 @@ public final class WorkingLine: NSView {
         }
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
-        let place = CGRect(x: 24, y: (bounds.height - 17) / 2, width: bounds.width - 24, height: 17)
+        shownElapsed = elapsed
+        let time = shownElapsed.map { NSAttributedString(string: $0, attributes: [.font: Typeface.digits, .foregroundColor: Palette.secondaryText]) }
+        time?.draw(at: CGPoint(x: bounds.width - (time?.size().width ?? 0), y: (bounds.height - (time?.size().height ?? 0)) / 2))
+        let place = CGRect(x: 24, y: (bounds.height - 17) / 2, width: bounds.width - 24 - (time.map { $0.size().width.rounded(.up) + 10 } ?? 0), height: 17)
         let own = NSAttributedString(string: text, attributes: [.font: Typeface.reading, .foregroundColor: Palette.secondaryText, .paragraphStyle: style])
         own.draw(with: place, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         guard Self.moves(window), let context = NSGraphicsContext.current?.cgContext else { return }

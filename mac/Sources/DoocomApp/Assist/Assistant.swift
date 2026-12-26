@@ -40,6 +40,24 @@ struct AssistTurn: Equatable, Identifiable {
     var number: Int?
     /// 지금 하는 일
     var step: String?
+    /// 그 일의 이름. 도구를 쓰는 일에만 있다.
+    var stepName: String?
+    /// 마친 일들. 같은 일을 이어서 했으면 하나로 센다.
+    var done: [Done] = []
+    var since = Date.now
+
+    struct Done: Equatable {
+        let name: String
+        var times = 1
+    }
+
+    /// 하던 일을 마치고 다음 일로 간다.
+    mutating func go(to step: String, name: String? = nil) {
+        if let stepName {
+            if done.last?.name == stepName { done[done.count - 1].times += 1 } else { done.append(Done(name: stepName)) }
+        }
+        (self.step, self.stepName) = (step, name)
+    }
     /// 묻기만 한 부탁이라 답을 오는 대로 보인다. 고치는 부탁의 답은 문서에 넣은 뒤에 보인다. 보낸 때의 모드로 굳는다.
     var streams = false
     var answer = ""
@@ -137,6 +155,7 @@ final class Assistant {
     }
 
     private func tell() { onChange() }
+    static let thinking = "추론하는 중"
 
     // MARK: 지금 형편
 
@@ -368,7 +387,10 @@ final class Assistant {
         switch event {
         case .models(_, let all):
             if let kind = last?.ask.agent.kind, !all.isEmpty { preferences.assistKnown[kind] = all.map { [$0.id, $0.name] } }
-        case .step(let number, let told) where isCurrent(number): turns[at].step = told
+        case .step(let number, let told, let name) where isCurrent(number): turns[at].go(to: told, name: name)
+        case .thinking(let number) where isCurrent(number):
+            guard turns[at].step != Self.thinking else { return }
+            turns[at].go(to: Self.thinking)
         case .message(let number) where isCurrent(number):
             if !turns[at].answer.isEmpty { turns[at].answer += "\n\n" }
         case .text(let number, let text) where isCurrent(number): turns[at].answer += text
@@ -400,7 +422,7 @@ final class Assistant {
         settleTimer()
         guard !turns.isEmpty else { return }
         turns[turns.count - 1].state = state
-        turns[turns.count - 1].step = nil
+        (turns[turns.count - 1].step, turns[turns.count - 1].stepName, turns[turns.count - 1].done) = (nil, nil, [])
         if !isShown { hasNews = true }
         keep()
         Announcer.say(Self.spoken(turns.last), from: NSApplication.shared.keyWindow?.contentView ?? NSView())
@@ -416,7 +438,7 @@ final class Assistant {
 
     private func wait(_ next: Putting) {
         putting = next
-        turns[turns.count - 1].step = "문서에 넣는 중"
+        turns[turns.count - 1].go(to: "문서에 넣는 중")
         put()
     }
 

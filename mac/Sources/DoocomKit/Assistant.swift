@@ -94,7 +94,9 @@ public enum AssistEvent: Equatable, Sendable {
     public enum Reason: String, Sendable { case missing, signedOut = "signed_out", limit, model, lost, outside, silent, broken }
 
     case models(current: String?, all: [Model])
-    case step(Int, String)
+    case step(Int, String, name: String)
+    /// 도구의 답을 받고 생각하는 중이다.
+    case thinking(Int)
     case message(Int)
     case text(Int, String)
     case finished(Int, hasChanges: Bool)
@@ -116,7 +118,8 @@ public enum AssistEvent: Equatable, Sendable {
         case "models":
             let all = own["models"]?.array ?? []
             self = .models(current: own["model"]?.string, all: all.compactMap { one in one.array.flatMap { $0.count == 2 ? Model(id: $0[0].string ?? "", name: $0[1].string ?? "") : nil } })
-        case "step": self = .step(number, text("told"))
+        case "step": self = .step(number, text("told"), name: text("name"))
+        case "thinking": self = .thinking(number)
         case "message": self = .message(number)
         case "text": self = .text(number, text("text"))
         case "finished": self = .finished(number, hasChanges: own["has_changes"]?.bool ?? false)
