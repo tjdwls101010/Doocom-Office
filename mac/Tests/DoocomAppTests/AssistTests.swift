@@ -973,6 +973,22 @@ struct TerminalDoorTests {
         #expect(text("s1/p8") == "기대 효과")
     }
 
+    @Test("확장자 없이 불러도 찾고, 그렇게 부를 이름이 둘이면 경로를 묻는다")
+    func stems() throws {
+        let (code, told) = try call(["inspect", "--open", "보고서"])
+        #expect(code == 0 && told["pages"]?.number == 1, "\(told)")
+        let other = Bench(try Report.make())
+        let document = NSDocument()
+        Self.documents.append(document)
+        document.fileURL = home.appending(path: "보고서.hwp")
+        document.addWindowController(other.window)
+        let windows = [bench.window, other.window]
+        TerminalDoor.windows = { windows }
+        let (both, why) = try call(["inspect", "--open", "보고서"])
+        #expect(both == 2 && why["error"]?["message"]?.string?.contains("경로로 적는다") == true, "\(why)")
+        #expect(try call(["inspect", "--open", "보고서.hwp"]).code == 0, "온전한 이름은 하나를 가리킨다")
+    }
+
     @Test("암호 문서는 이름만 보이고, 그 창에서 허용해야 읽는다. 초점은 그대로다")
     func asks() throws {
         try bench.session.setPassword(["k", "7", "x"].joined())
