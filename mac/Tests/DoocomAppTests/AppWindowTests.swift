@@ -184,7 +184,7 @@ struct AppWindowTests {
         try check(StartView(recents: [], looks: LookCards(Preferences(store: nil))), "첫 화면-모습 고르기")
     }
 
-    @Test("앱 아이콘은 설정에서 고르고, 남고, 켤 때마다 다시 입는다. 붉은 바탕은 앱 묶음의 아이콘이다")
+    @Test("앱 아이콘은 설정에서 고르고, 남고, 켤 때마다 다시 입는다. 정사각형을 시스템에 맞추면 앱 묶음의 아이콘이다")
     func choosingTheIcon() throws {
         let set = AppDelegate.setIcon
         defer { AppDelegate.setIcon = set }
@@ -201,7 +201,36 @@ struct AppWindowTests {
         #expect(shown == [true], "다른 설정을 바꿀 때마다 다시 입히지 않는다")
         _ = (grid.accessibilityChildren()?[0] as? NSAccessibilityElement)?.accessibilityPerformPress()
         #expect(shown == [true, false])
+        // 색을 정하면 정사각형도 그려 입힌다. macOS가 검게 바꾸는 것은 묶음의 것뿐이다.
+        preferences.iconTint = .red
+        #expect(shown == [true, false, true] && Preferences(store: store).iconTint == .red)
+        preferences.iconTint = nil
+        #expect(shown == [true, false, true, false] && Preferences(store: store).iconTint == nil)
         withExtendedLifetime(app) {}
+    }
+
+    @Test("아이콘의 색을 시스템에 맞추면 어두운 아이콘 스타일에서 검다. 모르는 값이면 붉다")
+    func iconFollowsSystem() throws {
+        let set = Preferences.systemIcons
+        defer { Preferences.systemIcons = set }
+        let preferences = Preferences(store: nil)
+        for (style, tint) in [("RegularDark", Logo.Tint.black), ("TintedDark", .black), (nil, .red), ("모름", .red)] as [(String?, Logo.Tint)] {
+            Preferences.systemIcons = { style }
+            #expect(preferences.shownTint == tint, "\(style ?? "없음")")
+        }
+        preferences.iconTint = .white
+        #expect(preferences.shownTint == .white, "정한 색이 먼저다")
+        let sheet = NSImage(size: NSSize(width: 480, height: 330), flipped: true) { rect in
+            NSColor(white: 0.62, alpha: 1).setFill()
+            rect.fill()
+            for (row, logo) in Logo.allCases.enumerated() {
+                for (column, tint) in Logo.Tint.allCases.enumerated() { logo.draw(in: CGRect(x: 10 + column * 155, y: 5 + row * 160, width: 150, height: 150), tint) }
+            }
+            return true
+        }
+        let view = NSImageView(image: sheet)
+        view.frame = CGRect(origin: .zero, size: sheet.size)
+        try Screen.shoot(view, "app-icons")
     }
 
     @Test("로고는 뒤집힌 화면에서도 바로 서고, 16픽셀에서도 획이 또렷하다")

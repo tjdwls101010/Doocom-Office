@@ -59,14 +59,20 @@ final class SettingsView: Surface {
         let note = Label("연 문서는 원래 형식 그대로 저장합니다. 이 설정은 새로 만드는 문서에만 쓰입니다.", Typeface.label, Palette.secondaryText)
         let icons = PickGrid("앱 아이콘", columns: 2, cell: CGSize(width: 116, height: 116), gap: Space.large, Logo.allCases.map { logo in
             .init(value: logo.rawValue, name: logo.name) { rect, color in
-                logo.draw(in: CGRect(x: rect.midX - 38, y: rect.minY + 8, width: 76, height: 76))
+                logo.draw(in: CGRect(x: rect.midX - 38, y: rect.minY + 8, width: 76, height: 76), preferences.shownTint)
                 let name = NSAttributedString(string: logo.name, attributes: [.font: Typeface.body, .foregroundColor: color])
                 name.draw(at: NSPoint(x: rect.midX - name.size().width / 2, y: rect.maxY - 26))
             }
         }) { Logo(rawValue: $0).map { preferences.icon = $0 } }
         icons.show(preferences.icon.rawValue)
+        let tint = ChoiceField("앱 아이콘의 색", [.init("", "시스템에 맞춤")] + Logo.Tint.allCases.map { .init($0.rawValue, $0.name) }) { [weak icons] in
+            preferences.iconTint = Logo.Tint(rawValue: $0)
+            icons?.needsDisplay = true
+        }
+        tint.show(preferences.iconTint?.rawValue ?? "")
         let stack = column([Label("맞춤법", Typeface.strong), spelling, Label("새 문서", Typeface.strong), row([Label("형식", Typeface.body, Palette.secondaryText), format]), note,
-            Label("앱 아이콘", Typeface.strong), icons, Label("앱이 켜져 있는 동안 Dock의 아이콘이 바뀝니다.", Typeface.label, Palette.secondaryText),
+            Label("앱 아이콘", Typeface.strong), icons, row([Label("색", Typeface.body, Palette.secondaryText), tint]),
+            Label("앱이 켜져 있는 동안 Dock의 아이콘이 바뀝니다. 끄면 macOS의 아이콘 스타일을 따릅니다.", Typeface.label, Palette.secondaryText),
         ])
         for own in [spelling, note] { stack.setCustomSpacing(Space.huge, after: own) }
         return stack
