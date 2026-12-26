@@ -395,6 +395,25 @@ fn 보기_표의_한_세로줄만_고치면_나머지_수는_보기로_남은_�
 }
 
 #[test]
+fn 사람의_표에_보기와_같은_수가_있어도_머리가_다르면_보기가_아니다() {
+    let mut own = started("plan");
+    fill(&mut own, None);
+    let samples: Vec<String> = own
+        .unfilled()
+        .unwrap()
+        .samples
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    for table in samples.iter().rev() {
+        own.run("object.delete", json!({ "object": table })).unwrap();
+    }
+    assert_eq!(own.unfilled(), None);
+    own.run("table.create", json!({ "at": "s1/p5", "rows": 3, "columns": 2, "text": [["구분", "참여자(명)"], ["오전", "70"], ["오후", "30"]] })).unwrap();
+    assert_eq!(own.unfilled(), None);
+}
+
+#[test]
 fn 일정표의_과제_이름만_바꾸면_막대가_보기로_남은_것이다() {
     let mut own = started("plan");
     let table = own.unfilled().unwrap().samples[0].to_string();

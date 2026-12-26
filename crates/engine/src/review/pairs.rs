@@ -182,7 +182,9 @@ fn filled(
             let around = || image.get(&own.at).is_some_and(|old| template.holds_around(from, old));
             template.holds(&was.own) && (was_fill(own) || template.is_place(&was.own) || around())
         }
-        Change::Removed { was, .. } => was.iter().all(|own| template.holds(&own.own)),
+        Change::Removed { was, .. } => was
+            .iter()
+            .all(|gone| template.holds(&gone.own) && (!own.at.is_body() || template.has_body(&gone.own))),
         Change::Added { .. } => was_fill(own),
         Change::Moved { .. } => false,
     });

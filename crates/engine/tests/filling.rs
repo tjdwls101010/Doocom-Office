@@ -173,6 +173,32 @@ fn 사람이_쓴_글을_고친_것은_따로_남는다() {
 }
 
 #[test]
+fn 사람이_본문에_친_수는_보기_표에_같은_수가_있어도_사람의_것이다() {
+    let mut session = plan();
+    session
+        .run("text.rewrite", json!({ "at": "s1/p5", "text": "70" }))
+        .unwrap();
+    let report = ask(&mut session, |own| {
+        edit(own, "text.rewrite", json!({ "at": "s1/p5", "text": "90" }))
+    });
+    assert_eq!(kinds(&report), [SpotKind::Text]);
+    assert_eq!(
+        (&report.figures[0].before[..], report.figures[0].after.as_deref()),
+        ("70", Some("90"))
+    );
+    // 통째로 지운 것도 같다.
+    let mut session = plan();
+    session
+        .run("text.rewrite", json!({ "at": "s1/p5", "text": "70" }))
+        .unwrap();
+    let report = ask(&mut session, |own| {
+        edit(own, "para.delete", json!({ "from": "s1/p5", "to": "s1/p5" }));
+    });
+    assert_ne!(kinds(&report), [SpotKind::Filled]);
+    assert_eq!(report.figures[0].before, "70");
+}
+
+#[test]
 fn 채운_것을_다시_고치게_해도_한_곳이고_제목의_모양을_바꾼_것은_따로다() {
     let mut session = plan();
     ask(&mut session, |own| {

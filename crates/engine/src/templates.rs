@@ -146,7 +146,7 @@ struct Contents {
     /// 보기로 넣은 표의 줄들. 글이 있는 칸만이다. 칸을 더하거나 지워도 알아본다.
     rows: Vec<HashSet<String>>,
     /// 보기 표에서 세로줄마다의 수들. 줄마다 한 칸씩만 고친 표의 나머지 세로줄은 여전히 보기다.
-    columns: Vec<HashSet<String>>,
+    columns: Vec<Column>,
     /// 보기 일정표의 줄마다 칠한 칸들
     bars: HashSet<Bar>,
     /// 보기 표에서 자리를 비운 칸의 글. 그 줄의 다른 칸을 고쳤어도 남은 것이다.
@@ -159,6 +159,8 @@ struct Contents {
     marks: HashSet<String>,
     /// 순서의 줄들: 쪽 번호까지의 글과, 그것이 가리키는 제목
     entries: HashMap<String, String>,
+    /// 표나 글상자 밖의 문단들의 글
+    bodies: HashSet<String>,
     /// 문단마다의 글 모두와, 빈 누름틀이 든 문단의 글, 표마다의 줄 모두. 사람이 손대지 않은 것인지 견줄 때 쓴다.
     texts: HashSet<String>,
     blanks: HashSet<String>,
@@ -242,10 +244,13 @@ fn rows(own: &Control) -> Vec<Vec<String>> {
     rows
 }
 
-/// 세로줄마다의 수들. 서로 다른 수가 둘은 있어야 우연히 같은 것과 가릴 수 있다.
-fn columns(own: &Control) -> Vec<HashSet<String>> {
+/// 세로줄의 머리와, 그 아래의 수들. "70"과 "30"은 사람의 표에도 흔해, 머리까지 같아야 보기의 세로줄이다.
+type Column = (String, HashSet<String>);
+
+/// 서로 다른 수가 둘은 있는 세로줄들
+fn columns(own: &Control) -> Vec<Column> {
     let Some(table) = &own.table else { return vec![] };
-    let mut columns = vec![HashSet::new(); usize::from(table.columns)];
+    let mut columns: Vec<Column> = vec![Column::default(); usize::from(table.columns)];
     for (cell, list) in table
         .cells
         .iter()
@@ -255,11 +260,13 @@ fn columns(own: &Control) -> Vec<HashSet<String>> {
         let text: Vec<String> = list.paragraphs.iter().map(|own| words(own)).collect();
         let text = text.join("\n");
         let is_number = text.contains(|own: char| own.is_ascii_digit()) && syllables(&text) <= 1;
-        if let Some(column) = columns.get_mut(usize::from(cell.column)).filter(|_| is_number) {
-            column.insert(text);
+        match columns.get_mut(usize::from(cell.column)) {
+            Some(column) if cell.row == 0 => column.0 = text,
+            Some(column) if is_number => _ = column.1.insert(text),
+            _ => {}
         }
     }
-    columns.retain(|own| own.len() > 1);
+    columns.retain(|(head, own)| !head.is_empty() && own.len() > 1);
     columns
 }
 
@@ -481,6 +488,7 @@ impl Contents {
             stubs: template.stubs,
             guides: guides.into_iter().map(str::to_owned).collect(),
             texts: document.every_paragraph().map(|(_, own)| words(own)).collect(),
+            bodies: document.paragraphs().map(|(_, own)| words(own)).collect(),
             blanks: blanks.iter().filter_map(text_at).collect(),
             lines: tables(document).flat_map(|(_, own)| rows(own)).collect(),
             kinds: controls(document)
@@ -546,7 +554,10 @@ impl Contents {
 
     /// 보기로 넣은 줄이 남은 표인가. 칸을 더하거나 지웠으면 나머지 칸으로 본다.
     fn is_sample(&self, own: &Control, styles: &Styles) -> bool {
-        let is_kept = |own: &HashSet<String>| self.columns.iter().any(|sample| own.is_subset(sample));
+        let is_kept = |(head, own): &Column| {
+            let mut samples = self.columns.iter().filter(|(name, _)| name == head);
+            samples.any(|(_, sample)| own.is_subset(sample))
+        };
         // 기간이 보기와 우연히 같은 과제도 있다. 칠한 줄이 모두 보기와 같을 때만이다.
         let bars = bars(own, styles);
         if columns(own).iter().any(is_kept) || bars.len() > 1 && bars.iter().all(|own| self.bars.contains(own)) {
@@ -666,8 +677,16 @@ impl Filling {
         text.is_empty() || self.0.blanks.contains(&text) || self.0.wholes.contains(&text) || self.0.guides_in(&text)
     }
 
-    /// 이 문단을 품은 표들이 모두 템플릿 그대로인가
+    /// 템플릿의 표 밖에 있는 글인가
+    pub(crate) fn has_body(self, own: &Paragraph) -> bool {
+        self.0.bodies.contains(&words(own))
+    }
+
+    /// 이 문단을 품은 표들이 모두 템플릿 그대로인가. 표 밖의 문단이면 템플릿에서도 표 밖에 있는 글이어야 한다: 사람이 본문에 친 "70"은 보기 예산표의 70이 아니다.
     pub(crate) fn holds_around(self, document: &Document, path: &ParagraphPath) -> bool {
+        if path.is_body() {
+            return document.paragraph(path).is_some_and(|own| self.has_body(own));
+        }
         owners(path).all(|at| {
             let own = document.paragraph(&at.path);
             let own = own.and_then(|own| own.controls().find(|(offset, _)| *offset == at.offset));

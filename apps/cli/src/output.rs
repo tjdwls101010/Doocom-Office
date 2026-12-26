@@ -155,6 +155,24 @@ pub fn say(text: &str) {
 /// `run`의 결과에서 바뀐 문단과 다시 쓴 것을 여기까지만 적는다. `--full`이면 모두다.
 pub const MOST_CHANGED: usize = 50;
 pub const MOST_REWRITTEN: usize = 20;
+/// 템플릿에서 남은 곳의 주소. 모두의 수는 `count`에 있다.
+pub const MOST_UNFILLED: usize = 40;
+
+/// `run`의 결과에서 바뀐 문단과 남은 곳을 줄인다. `full`이면 그대로 둔다.
+pub fn shorten_outcome(value: &mut Value, full: bool) {
+    if full {
+        return;
+    }
+    shorten(value, "changed", MOST_CHANGED);
+    for name in ["places", "samples"] {
+        if let Some(own) = value
+            .pointer_mut(&format!("/unfilled/{name}"))
+            .and_then(Value::as_array_mut)
+        {
+            own.truncate(MOST_UNFILLED);
+        }
+    }
+}
 
 /// `value`의 목록 `name`을 `most`개까지 자르고, 잘랐으면 모두 몇인지 `이름_total`에 적는다.
 pub fn shorten(value: &mut Value, name: &str, most: usize) {

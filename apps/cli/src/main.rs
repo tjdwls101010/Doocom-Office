@@ -581,7 +581,7 @@ fn run(
         result.extend(outcome);
     }
     let most = |own: usize| if full { usize::MAX } else { own };
-    output::shorten(&mut result, "changed", most(output::MOST_CHANGED));
+    output::shorten_outcome(&mut result, full);
     let report = session.located_report(&report, &before);
     result["save"] = match source {
         Some(_) => json!({
