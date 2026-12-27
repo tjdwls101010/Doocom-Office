@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/images/logo.svg" width="96" alt="두컴 로고. 붉은 잎 안에 흰 글자 ‘두’가 있다"></p>
 <h1 align="center">Doocom Office</h1>
 <p align="center"><strong>AI와 함께 쓰는 무료 한글 문서 편집기</strong></p>
-<p align="center">hwp와 hwpx를 열고, 쓰던 Claude·GPT·Gemini에게 고쳐 달라고 말하고, 원래 형식 그대로 저장합니다.<br>Mac용 오픈소스이고, 한컴오피스가 없어도 됩니다.<br>앱은 무료이고, AI는 쓰던 Claude Code·Codex·Antigravity 계정으로 씁니다.</p>
+<p align="center">hwp와 hwpx를 열고, 쓰던 Claude·GPT·Gemini에게 고쳐 달라고 말하고, 원래 형식 그대로 저장합니다.<br>Mac용 오픈소스이고, 한컴오피스가 없어도 됩니다. 한글과컴퓨터와는 관련이 없습니다.<br>앱은 무료입니다. AI는 Claude Code·Codex·Antigravity 가운데 하나를 설치하고 로그인해 두면 씁니다.</p>
 <p align="center">
   <a href="https://github.com/tjdwls101010/Doocom-Office/releases/latest"><img src="https://img.shields.io/github/v/release/tjdwls101010/Doocom-Office?style=flat&label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84&labelColor=555555&color=C4002F" alt="최신 버전"></a>
   <img src="https://img.shields.io/badge/macOS%2014%20%EC%9D%B4%EC%83%81-Apple%20Silicon-C4002F?style=flat&labelColor=555555" alt="macOS 14 이상, Apple Silicon">
@@ -16,7 +16,7 @@
     <img src="docs/images/demo.webp" alt="메모가 적힌 한글 파일을 두컴 AI의 입력칸에 붙이고 “이 메모로 보고서를 써 줘. 예산과 할 일은 표로.”라고 부탁하자, 빈 문서가 제목과 요약, 예산표, 담당자 표가 있는 한 쪽짜리 보고서가 된다. 더 짧게 다듬어 달라고 하자 고친 곳마다 번호가 붙고, 하나를 눌러 앞뒤 글을 본 뒤 모두 수락한다.">
   </picture>
 </p>
-<p align="center"><sub>실제 두컴의 화면을 엮었습니다(macOS 26의 리퀴드 모습). Claude가 보고서를 쓰는 데 걸린 약 45초는 짧게 줄였습니다.</sub></p>
+<p align="center"><sub>실제 Doocom Office(두컴)의 화면을 엮었습니다(macOS 26의 리퀴드 모습). Claude가 보고서를 쓰는 데 걸린 약 45초는 짧게 줄였습니다.</sub></p>
 
 ## 말로 고칩니다
 
@@ -35,7 +35,7 @@
 
 ## 한글에서 보던 모습에 가깝게
 
-| 97.9% | 바이트 그대로 | hwp와 hwpx |
+| 쪽수 97.9% 일치 | 바이트 그대로 | hwp와 hwpx |
 |:--|:--|:--|
 | 한글이 만든 PDF가 있는 개발용 문서 1,782개 가운데 1,745개에서 **쪽수**가 한글과 같습니다. 한글이 파일에 저장한 줄 정보가 있을 때의 수치입니다. | 고치지 않은 부분은 원본의 바이트를 그대로 지킵니다. | 받은 형식 그대로 저장합니다. 두 형식 사이를 바꿀 수도 있고, 바꾸면서 잃는 것은 아는 대로 미리 알립니다. |
 
@@ -54,7 +54,7 @@
 
 ## 설치
 
-macOS 14 이상의 Apple Silicon Mac이 필요합니다.
+macOS 14 이상의 Apple Silicon Mac이 필요합니다. macOS 26에서 확인했고, 14와 15에서는 아직 확인하지 못했습니다.
 
 1. [릴리스](https://github.com/tjdwls101010/Doocom-Office/releases/latest)에서 `Doocom-Office-….dmg`를 내려받아 열고, 앱을 Applications로 끌어다 놓습니다.
 2. 처음 열면 macOS가 막습니다. Apple의 공증을 받지 않은 앱이기 때문입니다. 창을 닫고 **시스템 설정 › 개인정보 보호 및 보안**을 열어 화면을 **아래로 내린** 뒤 “그래도 열기”를 누르고, 다시 묻는 창에서도 “그래도 열기”를 고른 다음 Mac의 암호나 Touch ID로 확인하세요. 다음부터는 그냥 열립니다.
@@ -65,7 +65,6 @@ macOS 14 이상의 Apple Silicon Mac이 필요합니다.
 - **중요한 문서는 원본을 남겨 두고 쓰세요.** 저장한 문서가 한컴오피스 뷰어에서 열리는 것은 확인했지만, 한컴오피스 편집기에서 이어서 고치고 저장하는 것은 확인하지 못했습니다.
 - **AI의 답과 고친 글은 틀릴 수 있습니다.** 확인하고 쓰세요.
 - 수식, 차트, 메모는 보이고 보존되지만 아직 고치지 못합니다. HWP 3.x와 docx는 열지 못합니다.
-- macOS 26에서 확인했습니다. 14와 15에서는 확인하지 못했습니다.
 
 그 밖의 것은 [알아 둘 한계](docs/limits.md)에 모았습니다.
 
