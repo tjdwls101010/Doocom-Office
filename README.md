@@ -1,82 +1,83 @@
-<img src="docs/images/logo.svg" width="88" alt="두컴 로고. 붉은 잎 안에 흰 글자 ‘두’가 있다">
+<p align="center"><img src="docs/images/logo.svg" width="96" alt="두컴 로고. 붉은 잎 안에 흰 글자 ‘두’가 있다"></p>
+<h1 align="center">Doocom Office</h1>
+<p align="center"><strong>AI와 함께 쓰는 무료 한글 문서 편집기</strong></p>
+<p align="center">hwp와 hwpx를 열고, 쓰던 Claude·GPT·Gemini에게 고쳐 달라고 말하고, 원래 형식 그대로 저장합니다.<br>Mac용 오픈소스이고, 한컴오피스가 없어도 됩니다. 한글과컴퓨터와는 관련이 없습니다.<br>앱은 무료입니다. AI는 Claude Code·Codex·Antigravity 가운데 하나를 설치하고 로그인해 두면 씁니다.</p>
+<p align="center">
+  <a href="https://github.com/tjdwls101010/Doocom-Office/releases/latest"><img src="https://img.shields.io/github/v/release/tjdwls101010/Doocom-Office?style=flat&label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84&labelColor=555555&color=C4002F" alt="최신 버전"></a>
+  <img src="https://img.shields.io/badge/macOS%2014%20%EC%9D%B4%EC%83%81-Apple%20Silicon-C4002F?style=flat&labelColor=555555" alt="macOS 14 이상, Apple Silicon">
+  <img src="https://img.shields.io/badge/AI-Claude%20%C2%B7%20GPT%20%C2%B7%20Gemini-C4002F?style=flat&labelColor=555555" alt="Claude, GPT, Gemini와 함께 씁니다">
+  <a href="#라이선스"><img src="https://img.shields.io/badge/%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4-MIT%20%2F%20Apache--2.0-C4002F?style=flat&labelColor=555555" alt="라이선스 MIT 또는 Apache-2.0"></a>
+</p>
+<p align="center"><a href="https://github.com/tjdwls101010/Doocom-Office/releases/latest"><strong>내려받기</strong></a> · <a href="#설치">처음 여는 법</a> · <a href="https://github.com/user-attachments/assets/e23e5321-eb9d-4269-b8f2-73875b860904">영상 크게 보기</a></p>
 
-# Doocom Office
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/demo.png">
+    <img src="docs/images/demo.webp" alt="메모가 적힌 한글 파일을 두컴 AI의 입력칸에 붙이고 “이 메모로 보고서를 써 줘. 예산과 할 일은 표로.”라고 부탁하자, 빈 문서가 제목과 요약, 예산표, 담당자 표가 있는 한 쪽짜리 보고서가 된다. 더 짧게 다듬어 달라고 하자 고친 곳마다 번호가 붙고, 하나를 눌러 앞뒤 글을 본 뒤 모두 수락한다.">
+  </picture>
+</p>
+<p align="center"><sub>실제 Doocom Office(두컴)의 화면을 엮었습니다(macOS 26의 리퀴드 모습). Claude가 보고서를 쓰는 데 걸린 약 45초는 짧게 줄였습니다.</sub></p>
 
-Mac에서 한컴오피스 없이 한글 문서(`.hwp`, `.hwpx`)를 열고, 고치고, 저장해 돌려보내는 오픈소스 편집기입니다. 네이티브 macOS 앱과, 같은 엔진을 쓰는 명령줄 도구 `doocom`이 있습니다.
+## 말로 고칩니다
 
-![표와 글머리표가 든 회의 결과를 연 Doocom Office 창. 위에 리본, 왼쪽에 개요, 오른쪽에 글자 속성이 있다](docs/images/window.png)
+“이 메모로 보고서 써 줘”, “이 문단을 짧게 줄여 줘”, “날짜가 어긋난 곳을 찾아 줘”처럼 말하면 그 자리에서 고치고, 바뀐 곳마다 번호를 답니다. 번호를 누르면 종이의 그 자리로 가고, 하나씩 수락하거나 되돌립니다. 고친 글은 바로 문서에 들어가므로, 확인하지 않고 저장하면 그대로 저장됩니다.
 
-## 할 수 있는 것
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/review.png">
+    <img src="docs/images/review.webp" alt="고친 곳 다섯의 목록에서 2번을 누르자 종이의 그 줄이 짚이고 앞뒤 글이 함께 보인다. 5번은 되돌리고, 나머지는 모두 수락한다.">
+  </picture>
+</p>
 
-- **열기와 저장**: hwp와 hwpx를 열고 원래 형식으로 저장합니다. 고치지 않은 부분은 원본의 바이트 그대로 남습니다. 암호 문서를 열고 저장하며, 배포용 문서는 읽기만 합니다. 두 형식 사이를 바꿀 수 있고, 바꾸면서 잃는 것을 아는 대로 저장하기 전에 알립니다.
-- **템플릿**: 짧은 보고서, 추진 계획서, 업무보고, 공문, 회의록 가운데 하나를 쪽마다 미리 보고 골라 시작합니다. 채울 곳마다 무엇을 어떻게 적는지 쓰여 있습니다.
-- **글자와 문단**: 언어별 글꼴, 장평, 자간, 문단 모양, 탭, 스타일, 글머리표, 문단 번호, 개요. 같은 기호(ㅇ, 1., -)로 시작하는데 모양이 들쭉날쭉한 문단을 찾아 한 번에 맞춥니다.
-- **표**: 만들기, 줄과 칸 더하고 지우기, 합치기와 나누기, 크기 맞추기, 테두리와 배경, 고른 칸의 합계와 평균, 쪽에서 나뉘는 방식, 표와 글 사이 바꾸기.
-- **개체와 쪽**: 그림, 글상자, 기본 도형, 편집 용지, 구역, 다단, 머리말과 꼬리말, 쪽 번호, 각주와 미주. 바탕쪽은 문서에 있는 것을 고치고 감춥니다.
-- **양식**: 누름틀을 만들고 채우기, 책갈피, 하이퍼링크.
-- **내보내기**: PDF, PNG, 텍스트, Markdown, 인쇄.
-- **보기**: 모든 쪽 한눈에 보기, 조판 부호와 투명 선, 폭 맞춤. 리본을 두거나, 리본 없이 오른쪽 패널로만 쓰는 간결 구성을 고릅니다.
+- **쓰던 구독을 그대로 씁니다.** Claude는 [Claude Code](https://claude.com/claude-code), GPT는 [Codex](https://github.com/openai/codex), Gemini는 [Antigravity](https://antigravity.google/download)를 통해 씁니다. 셋 가운데 하나를 이 Mac에 설치하고 로그인해 두세요. API 키는 필요 없고, 쓴 만큼은 그 계정에서 나갑니다.
+- **처음에는 꺼져 있습니다.** 보기 메뉴의 ‘두컴 AI’나 설정에서 켭니다. AI 없이도 편집기의 모든 기능을 씁니다.
+- **요청하면 문서의 글과 붙인 파일이 고른 AI의 회사로 갑니다.** 글을 조금만 골라도 문서 전체를 읽을 수 있습니다. 어떻게 쓰이는지는 그 회사의 약관과 내 계정 설정을 따르며, Gemini는 끄지 않으면 서비스 개선에 쓰입니다. 자세한 것은 [두컴 AI 안내](docs/assistant.md)에 있습니다.
+
+## 한글에서 보던 모습에 가깝게
+
+| 쪽수 97.9% 일치 | 바이트 그대로 | hwp와 hwpx |
+|:--|:--|:--|
+| 한글이 만든 PDF가 있는 개발용 문서 1,782개 가운데 1,745개에서 **쪽수**가 한글과 같습니다. 한글이 파일에 저장한 줄 정보가 있을 때의 수치입니다. | 고치지 않은 부분은 원본의 바이트를 그대로 지킵니다. | 받은 형식 그대로 저장합니다. 두 형식 사이를 바꿀 수도 있고, 바꾸면서 잃는 것은 아는 대로 미리 알립니다. |
+
+재는 법과 아직 다른 곳은 [docs/fidelity.md](docs/fidelity.md)에, 줄 정보가 없거나 글꼴이 없을 때는 [알아 둘 한계](docs/limits.md)에 있습니다.
+
+## 이런 것도 됩니다
+
+- **템플릿**: 짧은 보고서, 추진 계획서, 업무보고, 공문, 회의록을 미리 보고 골라 시작합니다.
+- **편집**: 표, 그림, 머리말과 꼬리말, 쪽 번호, 각주, 다단, 누름틀. 들쭉날쭉한 문단의 서식을 한 번에 맞춥니다.
 - **⌘K**: 어느 메뉴에 있는지 몰라도 이름으로 모든 기능을 찾아 실행합니다.
-- **Mac의 앱답게**: 제목을 눌러 이름 바꾸기, 끌어다 놓기와 공유, 저장하지 않은 내용의 복구, VoiceOver와 키보드만으로 쓰기. macOS 26에서는 바탕화면이 비치는 리퀴드로 시작하고, 솔리드로 바꿀 수 있습니다.
+- **내보내기**: PDF, PNG, 텍스트, Markdown, 인쇄.
+- **암호 문서**를 열고 저장합니다. 배포용 문서는 읽기만 합니다.
+- **Mac답게**: 저장하지 않은 내용의 복구, VoiceOver와 키보드만으로 쓰기, macOS 26에서는 바탕화면이 비치는 모습과 불투명한 모습.
 
-수식, 차트, 메모, 글자 겹침, 덧말, 양식 개체는 보이고 저장할 때 보존되지만 아직 고칠 수는 없습니다. 변경 내용 추적이 든 hwp를 고쳐 저장하면 지운 글의 기록이 빠지며, 저장하기 전에 그렇다고 알립니다. HWP 3.x와 docx는 열지 못합니다.
-
-## 두컴 AI
-
-이미 쓰고 있는 **Claude, GPT, Gemini**에게 열어 둔 문서를 맡깁니다. "표 아래에 합계 줄을 넣어 줘", "이 문단을 짧게 줄여 줘", "날짜가 어긋난 곳을 찾아 줘"처럼 말하면 그 자리에서 고치고, 무엇이 바뀌었는지 번호로 보입니다. 빈 문서에 메모를 붙이고 "보고서로 만들어 줘"라고 하면 맞는 템플릿을 골라 채우고, 모르는 것은 비워 둔 채 무엇을 비웠는지 알려 줍니다.
-
-![문서 옆의 두컴 AI. 요청과 답 아래에 고친 곳의 목록이 있고, 종이 위의 같은 곳에 같은 번호가 있다](docs/images/assist.png)
-
-- **처음에는 꺼져 있습니다.** 보기 메뉴의 '두컴 AI'나 설정에서 켭니다. 켜도 요청하기 전에는 문서를 읽지 않습니다.
-- **구독을 그대로 씁니다.** 이 Mac에 설치하고 로그인한 [Claude Code](https://claude.com/claude-code), [Codex](https://github.com/openai/codex), Antigravity가 있어야 합니다. 두컴에 API 키를 넣을 일은 없고, 쓴 만큼은 그 도구에 로그인한 계정에서 나갑니다.
-- **고친 곳은 하나씩 확인합니다.** 곳마다 수락하거나 되돌리고, 바로 ⌘Z를 누르면 요청 전체가 한 번에 돌아갑니다. 바뀐 곳과 숫자는 AI의 말이 아니라 앱이 앞뒤 문서를 견주어 셉니다. 고친 글은 이미 문서에 들어가 있어, 확인하지 않은 채 저장하면 그대로 저장됩니다.
-- **그동안에도 문서를 쓸 수 있습니다.** AI는 사본에서 일하고, 끝나면 그사이 고치신 것에 맞춰 넣습니다. 같은 문단을 고치셨으면 이번 결과를 모두 넣지 않고 알려 줍니다.
-- **요청하면 문서의 글과 붙인 파일이 고른 AI의 회사로 갑니다.** 글을 조금만 골라도 문서 전체를 읽을 수 있습니다. 암호 문서는 보내기 전에 묻습니다. 보낸 글을 그 회사가 어떻게 쓰는지는 그 회사의 약관과 계정 설정을 따르며, Gemini는 Antigravity 설정에서 끄지 않으면 서비스 개선에 쓰입니다.
-- **AI가 닿는 것은 이 문서와 붙인 파일뿐입니다.** 다른 파일, 터미널, 인터넷을 쓰는 도구는 주지 않습니다.
-- **지난 대화는 이 Mac에만 보관하고**, 끄거나 지울 수 있습니다. 암호 문서의 대화는 보관하지 않습니다.
-
-AI의 답과 고친 글은 틀릴 수 있습니다. 확인하고 쓰세요.
+전체 목록은 [할 수 있는 것](docs/features.md)에 있습니다.
 
 ## 설치
 
-macOS 14 이상의 Apple Silicon Mac이 필요합니다.
+macOS 14 이상의 Apple Silicon Mac이 필요합니다. macOS 26에서 확인했고, 14와 15에서는 아직 확인하지 못했습니다.
 
-1. [릴리스](https://github.com/tjdwls101010/Doocom-Office/releases)에서 `Doocom-Office-….dmg`를 내려받아 열고, 앱을 Applications로 끌어다 놓습니다.
-2. 처음 열면 macOS가 막습니다. Apple의 공증을 받지 않은 앱이기 때문입니다. 창을 닫고 **시스템 설정 › 개인정보 보호 및 보안**을 열고 화면을 **아래로 내려** "그래도 열기"를 누르고, 다시 묻는 창에서도 "그래도 열기"를 고른 뒤 Mac의 암호나 Touch ID로 확인하세요. 다음부터는 그냥 열립니다.
-3. 한컴 뷰어처럼 한글 문서를 여는 앱이 이미 있으면 두 번 눌러도 그 앱으로 열립니다. 바꾸려면 Finder에서 hwp 파일을 하나 고르고 **파일 › 정보 가져오기 › 다음으로 열기**에서 Doocom Office를 고른 뒤 **모두 변경**을 누르세요. hwpx 파일도 따로 한 번 더 합니다.
+1. [릴리스](https://github.com/tjdwls101010/Doocom-Office/releases/latest)에서 `Doocom-Office-….dmg`를 내려받아 열고, 앱을 Applications로 끌어다 놓습니다.
+2. 처음 열면 macOS가 막습니다. Apple의 공증을 받지 않은 앱이기 때문입니다. 창을 닫고 **시스템 설정 › 개인정보 보호 및 보안**을 열어 화면을 **아래로 내린** 뒤 “그래도 열기”를 누르고, 다시 묻는 창에서도 “그래도 열기”를 고른 다음 Mac의 암호나 Touch ID로 확인하세요. 다음부터는 그냥 열립니다.
+3. 두 번 눌러도 한컴 뷰어 같은 다른 앱으로 열리면, Finder에서 hwp 파일을 하나 고르고 **파일 › 정보 가져오기 › 다음으로 열기**에서 Doocom Office를 고른 뒤 **모두 변경**을 누르세요. hwpx 파일도 따로 한 번 더 합니다.
 
-명령줄 도구만 쓰려면 `doocom-….tar.gz`를 내려받아 풀고 `doocom`을 `PATH`가 가리키는 곳에 두세요.
+## 알아 둘 것
 
-## 명령줄과 AI
+- **중요한 문서는 원본을 남겨 두고 쓰세요.** 저장한 문서가 한컴오피스 뷰어에서 열리는 것은 확인했지만, 한컴오피스 편집기에서 이어서 고치고 저장하는 것은 확인하지 못했습니다.
+- **AI의 답과 고친 글은 틀릴 수 있습니다.** 확인하고 쓰세요.
+- 수식, 차트, 메모는 보이고 보존되지만 아직 고치지 못합니다. HWP 3.x와 docx는 열지 못합니다.
 
-`doocom`은 창 없이 문서를 읽고 고칩니다. 출력은 JSON이고, 명령의 목록과 인자는 도구가 스스로 설명하므로 터미널을 쓰는 AI에게 그대로 맡길 수 있습니다.
+그 밖의 것은 [알아 둘 한계](docs/limits.md)에 모았습니다.
+
+## 터미널과 AI 에이전트
+
+같은 엔진을 쓰는 명령줄 도구 `doocom`이 있어, 창 없이도 문서를 읽고 고칩니다. 터미널을 쓰는 AI에게 그대로 맡길 수 있습니다. 설치와 쓰는 법은 [docs/cli.md](docs/cli.md)에 있습니다.
 
 ```sh
 doocom inspect 보고서.hwpx              # 문서의 요약
-doocom commands table.create            # 명령 하나의 인자와 예
-doocom run 보고서.hwpx --script 고칠것.json --out 새보고서.hwpx
 doocom convert 보고서.hwp 보고서.pdf
-doocom inspect --open                   # 앱에 열어 둔 문서
 ```
 
-`--open`은 앱의 설정에서 두컴 AI를 켜고 그 아래 '터미널에서 열린 문서 사용'도 켰을 때만 됩니다. 켜면 이 Mac의 다른 프로그램도 열린 문서를 읽고 고칠 수 있습니다. 저장하지 않은 지금 내용을 읽고, 고친 것은 창에 바로 들어가 확인할 곳으로 표시됩니다.
-
-Claude Code를 쓰면 스킬을 설치해 두는 편이 낫습니다. "한글로 보고서 써 줘", "이 양식 채워 줘"라고만 해도 `doocom`과 템플릿을 찾아 씁니다. `doocom`은 따로 설치해야 합니다.
-
-```
-/plugin install hancom --marketplace tjdwls101010/Doocom-Office
-```
-
-## 얼마나 같게 보이나
-
-한글이 만든 PDF가 있는 개발용 문서 1,782개에서 쪽수가 같은 것은 1,745개(97.9%)입니다. 개발하는 동안 한 번도 들여다보지 않은 문서 100개에서는 100개 모두입니다. 한글이 파일에 저장해 둔 줄 정보를 함께 쓴 결과입니다. 그 정보가 없는 문서(다른 프로그램이 만든 것)로 치면 95.8%와 100개 가운데 92개입니다. 재는 법과 아직 다른 곳은 [docs/fidelity.md](docs/fidelity.md)에 있습니다.
-
-이 Mac에 없는 글꼴은 비슷한 글꼴로 그립니다. 한글 문서에 흔한 글꼴 137종은 글자의 모양이 달라도 줄과 쪽은 원래 글꼴의 폭으로 나눕니다. 그 밖의 글꼴은 줄과 쪽이 달라질 수 있습니다. 함초롬바탕 같은 원래 글꼴을 Mac에 설치하면 그 글꼴로 그립니다.
-
-## 확인하지 못한 것
-
-- 저장한 문서가 한컴오피스 뷰어에서 열리는 것은 확인했지만, **한컴오피스 편집기에서 이어서 고치고 저장하는 것은 확인하지 못했습니다.** 중요한 문서는 원본을 남겨 두고 쓰세요.
-- macOS 14와 15에서의 실행은 확인하지 못했습니다. macOS 26에서 확인했습니다.
+Claude Code에서는 `doocom`과 함께 스킬을 설치해 두면 “한글로 보고서 써 줘”만으로 됩니다: `/plugin install hancom --marketplace tjdwls101010/Doocom-Office`
 
 ## 만드는 사람을 위한 안내
 
@@ -94,16 +95,12 @@ cargo xtask bundle && open "dist/Doocom Office.app"
 
 먼저 길을 낸 오픈소스 프로젝트들에 감사드립니다. 코드를 가져다 쓰지는 않았지만, 이 프로젝트들이 없었다면 여기까지 오기 훨씬 어려웠을 것입니다.
 
-- [rhwp](https://github.com/edwardkim/rhwp)(Edward Kim): Rust로 만든 한글 문서 뷰어이자 편집기입니다. 공개된 문서와 한글이 만든 PDF의 짝으로 조판을 채점했고, 공식 명세와 실제 파일이 다른 곳을 정리한 기록에서 많이 배웠습니다. 조판이 얼마나 정확한지 견주는 기준이기도 했습니다.
-- [HOP](https://github.com/golbin/hop)(golbin): 한글 문서를 고치는 데스크톱 앱입니다. 편집하는 느낌을 [나란히 견주며](docs/hop-comparison.md) 무엇을 갖춰야 하는지 배웠습니다.
-- [hwpx-owpml-model](https://github.com/hancom-io/hwpx-owpml-model)(한글과컴퓨터): 한컴이 공개한 HWPX의 요소와 속성 정의입니다. HWPX를 읽고 쓰는 부분을 만들 때 가장 먼저 찾아본 근거입니다.
-
-## 알림
-
-본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
-
-Doocom Office는 한글과컴퓨터와 관련이 없는 독립 오픈소스 프로젝트입니다.
+- [rhwp](https://github.com/edwardkim/rhwp)(Edward Kim): Rust로 만든 한글 문서 뷰어이자 편집기. 조판을 채점한 문서와 PDF의 짝, 명세와 실제 파일이 다른 곳의 기록에서 많이 배웠습니다.
+- [HOP](https://github.com/golbin/hop)(golbin): 한글 문서를 고치는 데스크톱 앱. 편집하는 느낌을 [나란히 견주며](docs/hop-comparison.md) 배웠습니다.
+- [hwpx-owpml-model](https://github.com/hancom-io/hwpx-owpml-model)(한글과컴퓨터): 한컴이 공개한 HWPX의 요소와 속성 정의. HWPX를 읽고 쓰는 근거입니다.
 
 ## 라이선스
 
 [MIT](LICENSE-MIT) 또는 [Apache-2.0](LICENSE-APACHE) 중 원하는 쪽을 고를 수 있습니다.
+
+본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다. Doocom Office는 한글과컴퓨터와 관련이 없는 독립 오픈소스 프로젝트입니다. Claude, GPT, Gemini의 이름과 로고는 각 회사의 상표이고, 이 회사들은 Doocom Office와 관련이 없습니다([NOTICE](NOTICE)).
