@@ -1,14 +1,14 @@
 <p align="center"><img src="docs/images/logo.svg" width="96" alt="두컴 로고. 붉은 잎 안에 흰 글자 ‘두’가 있다"></p>
 <h1 align="center">Doocom Office</h1>
 <p align="center"><strong>AI와 함께 쓰는 무료 한글 문서 편집기</strong></p>
-<p align="center">hwp와 hwpx를 열고, 쓰던 Claude·GPT·Gemini에게 고쳐 달라고 말하고, 원래 형식 그대로 저장합니다.<br>한컴오피스가 없어도 됩니다. 앱은 무료이고, AI는 쓰던 Claude Code·Codex·Antigravity 계정으로 씁니다. Mac용 오픈소스입니다.</p>
+<p align="center">hwp와 hwpx를 열고, 쓰던 Claude·GPT·Gemini에게 고쳐 달라고 말하고, 원래 형식 그대로 저장합니다.<br>Mac용 오픈소스이고, 한컴오피스가 없어도 됩니다.<br>앱은 무료이고, AI는 쓰던 Claude Code·Codex·Antigravity 계정으로 씁니다.</p>
 <p align="center">
   <a href="https://github.com/tjdwls101010/Doocom-Office/releases/latest"><img src="https://img.shields.io/github/v/release/tjdwls101010/Doocom-Office?style=flat&label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84&labelColor=555555&color=C4002F" alt="최신 버전"></a>
   <img src="https://img.shields.io/badge/macOS%2014%20%EC%9D%B4%EC%83%81-Apple%20Silicon-C4002F?style=flat&labelColor=555555" alt="macOS 14 이상, Apple Silicon">
   <img src="https://img.shields.io/badge/AI-Claude%20%C2%B7%20GPT%20%C2%B7%20Gemini-C4002F?style=flat&labelColor=555555" alt="Claude, GPT, Gemini와 함께 씁니다">
   <a href="#라이선스"><img src="https://img.shields.io/badge/%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4-MIT%20%2F%20Apache--2.0-C4002F?style=flat&labelColor=555555" alt="라이선스 MIT 또는 Apache-2.0"></a>
 </p>
-<p align="center"><a href="https://github.com/tjdwls101010/Doocom-Office/releases/latest"><strong>내려받기</strong></a> · <a href="#설치">처음 여는 법</a> · <a href="docs/images/demo.mp4">영상 크게 보기</a></p>
+<p align="center"><a href="https://github.com/tjdwls101010/Doocom-Office/releases/latest"><strong>내려받기</strong></a> · <a href="#설치">처음 여는 법</a> · <a href="https://github.com/user-attachments/assets/e23e5321-eb9d-4269-b8f2-73875b860904">영상 크게 보기</a></p>
 
 <p align="center">
   <picture>
@@ -22,7 +22,12 @@
 
 “이 메모로 보고서 써 줘”, “이 문단을 짧게 줄여 줘”, “날짜가 어긋난 곳을 찾아 줘”처럼 말하면 그 자리에서 고치고, 바뀐 곳마다 번호를 답니다. 번호를 누르면 종이의 그 자리로 가고, 하나씩 수락하거나 되돌립니다. 고친 글은 바로 문서에 들어가므로, 확인하지 않고 저장하면 그대로 저장됩니다.
 
-<p align="center"><img src="docs/images/review.webp" alt="고친 곳 다섯의 목록에서 2번을 누르자 종이의 그 줄이 짚이고 앞뒤 글이 함께 보인다. 5번은 되돌리고, 나머지는 모두 수락한다."></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/review.png">
+    <img src="docs/images/review.webp" alt="고친 곳 다섯의 목록에서 2번을 누르자 종이의 그 줄이 짚이고 앞뒤 글이 함께 보인다. 5번은 되돌리고, 나머지는 모두 수락한다.">
+  </picture>
+</p>
 
 - **쓰던 구독을 그대로 씁니다.** Claude는 [Claude Code](https://claude.com/claude-code), GPT는 [Codex](https://github.com/openai/codex), Gemini는 [Antigravity](https://antigravity.google/download)를 통해 씁니다. 셋 가운데 하나를 이 Mac에 설치하고 로그인해 두세요. API 키는 필요 없고, 쓴 만큼은 그 계정에서 나갑니다.
 - **처음에는 꺼져 있습니다.** 보기 메뉴의 ‘두컴 AI’나 설정에서 켭니다. AI 없이도 편집기의 모든 기능을 씁니다.

@@ -36,7 +36,7 @@
 
 ## 알아 둘 것
 
-- README의 영상(`docs/images/demo.webp`, `demo.mp4`, `demo.png`, `review.webp`)과 `social.png`의 소스, 실제 앱을 찍는 도구는 `tjdwls101010/motion-graphic`의 `apple/scenes/product/`에 있다. 앱의 모습이 크게 바뀌면 그 안의 `doocom/capture/README.md`를 따라 다시 찍는다. README에 적은 "약 45초"는 그 회차에서 잰 값이다.
+- README의 영상(`docs/images/demo.webp`, `demo.png`, `review.webp`, `review.png`, 그리고 #308에 붙인 1080p mp4)과 `social.png`의 소스, 실제 앱을 찍는 도구는 `tjdwls101010/motion-graphic`의 `apple/scenes/product/`에 있다. 앱의 모습이 크게 바뀌면 그 안의 `doocom/capture/README.md`를 따라 다시 찍는다. README에 적은 "약 45초"는 그 회차에서 잰 값이다.
 - `.tmp/MY`는 성진이 가져다 둔 자료다. 지우거나 옮기지 않는다. `.tmp`의 나머지는 작업하며 만든 것이다.
 - PR을 여럿 이어 올릴 때는 `.tmp/work/mk.sh`로 본문을 만들고 `fast.sh`로 검사를 나란히 돌려 차례로 합친다. 화면 시험 몇 개만 돌릴 때는 `one.sh`다.
 - 검증 도구는 `.tmp/tools/`와 `.tmp/work/`(각 스크립트의 첫 줄에 쓰는 법), 조사 보고서는 `.tmp/research/`, 작업자의 보고는 `.tmp/work/reports/`에 있다. 모두 커밋하지 않는다.
