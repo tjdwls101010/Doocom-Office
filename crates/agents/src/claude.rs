@@ -1,8 +1,36 @@
 //! Claude Code. `claude -p`의 stream-json으로 주고받는다.
 
-use crate::{Event, Fault, Image, Launch, Reply, SERVER, Talk, faults, our_tool, process::Plan};
+use crate::{
+    Event, Fault, Image, Kind, Launch, Reply, SERVER, Talk, faults,
+    models::{Listing, Model, Step},
+    our_tool,
+    process::Plan,
+};
 use serde_json::{Value, json};
-use std::fs;
+use std::{ffi::OsString, fs, path::Path};
+
+/// 도구는 우리 것뿐이고(`--tools ""`), 사용자의 설정, 규칙, 다른 MCP, 스킬을 읽지 않으며, 대화를 디스크에 남기지 않는다.
+const LOCKED: [&str; 18] = [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--restricted",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "",
+    "--no-session-persistence",
+    "--allowedTools",
+    "mcp__doocom",
+    // 허락을 물을 일이 생기면 기다리지 말고 거절한다.
+    "--permission-prompts",
+    "none",
+];
 
 struct Claude {
     /// 도구가 알려 준 한도가 풀리는 때
@@ -21,30 +49,7 @@ pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
     let servers = json!({ "mcpServers": { SERVER: { "command": launch.server.first(), "args": launch.server.get(1..), "env": environment } } });
     let file = launch.home.join("servers.json");
     fs::write(&file, servers.to_string()).map_err(|error| Fault::Broken(error.to_string()))?;
-    let mut command = vec![launch.program.clone().into_os_string()];
-    // 도구는 우리 것뿐이고(`--tools ""`), 사용자의 설정, 규칙, 다른 MCP, 스킬을 읽지 않으며, 대화를 디스크에 남기지 않는다.
-    let fixed = [
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--include-partial-messages",
-        "--restricted",
-        "--tools",
-        "",
-        "--strict-mcp-config",
-        "--setting-sources",
-        "",
-        "--no-session-persistence",
-        "--allowedTools",
-        "mcp__doocom",
-        // 허락을 물을 일이 생기면 기다리지 말고 거절한다.
-        "--permission-prompts",
-        "none",
-    ];
-    command.extend(fixed.map(Into::into));
+    let mut command = locked(&launch.program);
     command.extend(["--mcp-config".into(), file.into_os_string()]);
     command.extend(["--system-prompt".into(), launch.instructions.clone().into()]);
     for (option, own) in [("--model", &launch.model), ("--effort", &launch.effort)] {
@@ -71,6 +76,50 @@ pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
             is_stopped: false,
         }),
     ))
+}
+
+fn locked(program: &Path) -> Vec<OsString> {
+    [program.into()].into_iter().chain(LOCKED.map(OsString::from)).collect()
+}
+
+/// 부탁하지 않고 여는 말만 보내면 모델의 목록이 온다. 같은 답에 계정 정보도 있다. 그것은 읽지도 적지도 않는다.
+struct Models;
+
+pub fn listing(program: &Path) -> (Plan, Box<dyn Listing>) {
+    let plan = Plan {
+        command: locked(program),
+        environment: vec![],
+    };
+    (plan, Box::new(Models))
+}
+
+impl Listing for Models {
+    fn opening(&self) -> Vec<String> {
+        let request =
+            json!({ "type": "control_request", "request_id": "init", "request": { "subtype": "initialize" } });
+        vec![request.to_string()]
+    }
+
+    fn read(&mut self, line: &str) -> Step {
+        let own: Value = serde_json::from_str(line).unwrap_or_default();
+        if own["type"] != "control_response" {
+            return Step::Wait;
+        }
+        let all = own["response"]["response"]["models"].as_array().into_iter().flatten();
+        let models = all.filter_map(|own| {
+            let id = own["value"].as_str()?;
+            let efforts = own["supportedEffortLevels"].as_array().into_iter().flatten();
+            // `default`는 모델이 아니라 이 도구가 제 기본값을 가리키는 말이다. 우리의 기본값과 다르다.
+            (id != "default").then_some(Model {
+                id: id.to_owned(),
+                name: own["displayName"].as_str()?.to_owned(),
+                efforts: efforts.filter_map(Value::as_str).map(str::to_owned).collect(),
+                is_usual: Kind::Claude.usual().0 == Some(id),
+                is_older: own["overflow"] == true,
+            })
+        });
+        Step::Done(models.collect())
+    }
 }
 
 impl Talk for Claude {
@@ -100,10 +149,6 @@ impl Talk for Claude {
                 }
                 tell(Event::Ready {
                     model: own["model"].as_str().map(str::to_owned),
-                    // 이 도구는 목록을 주지 않는다. 별칭은 늘 그 계열의 가장 새 모델이다.
-                    models: [("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")]
-                        .map(|(id, name)| (id.to_owned(), name.to_owned()))
-                        .into(),
                 })
             }
             "stream_event" => {

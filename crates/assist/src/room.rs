@@ -100,11 +100,6 @@ pub enum Reason {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Event {
-    /// 고를 수 있는 모델: (이름, 보일 이름)
-    Models {
-        model: Option<String>,
-        models: Vec<(String, String)>,
-    },
     /// 무엇을 하고 있는지 사람에게 보일 한 줄
     Step {
         number: u64,
@@ -726,10 +721,6 @@ impl RoomInside {
         let mut state = self.state();
         if state.launched != launched {
             return;
-        }
-        if let Said::Ready { model, models } = event {
-            drop(state);
-            return (self.tell)(Event::Models { model, models });
         }
         if state.stopping.is_some() {
             match event {

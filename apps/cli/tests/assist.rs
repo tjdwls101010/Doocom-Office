@@ -393,7 +393,7 @@ fn 읽고_고치고_말하고_넣는다() {
         .iter()
         .map(|own| json!(own))
         // 고치기를 불렀다는 말은 `Step`과 다른 길로 와서 앞뒤가 정해져 있지 않다.
-        .filter(|own| own["kind"] != "models" && own["kind"] != "editing")
+        .filter(|own| own["kind"] != "editing")
         .collect();
     let expected = [
         json!({ "kind": "step", "number": number, "told": "'매출' 찾는 중", "name": "'매출' 찾기" }),
@@ -739,11 +739,7 @@ fn 멈추면_뒤늦은_도구도_듣지_않는다() {
     // 멈추는 중에 보낸 부탁은 조용해진 뒤에 간다. 앞의 것의 말이 섞이지 않는다.
     let number = stage.room.ask(stage.asking("그럼 답만"), &session).unwrap();
     let own = stage.until(|own| matches!(own, Event::Finished { .. }));
-    assert!(
-        own.iter()
-            .all(|own| json!(own)["number"] == json!(number) || matches!(own, Event::Models { .. })),
-        "{own:?}"
-    );
+    assert!(own.iter().all(|own| json!(own)["number"] == json!(number)), "{own:?}");
     assert!(matches!(own.last(), Some(Event::Finished { has_changes: false, .. })));
     assert!(
         stage.answers()[0].starts_with("오류: 이 부탁은 끝났거나 사람이 멈췄다"),

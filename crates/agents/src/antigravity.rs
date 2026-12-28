@@ -2,12 +2,16 @@
 //!
 //! 앱의 자료 폴더를 그 도구의 설정 폴더로 준다. 로그인은 키체인에 있어 그대로 이어지고, 사용자의 규칙과 다른 MCP와 기록은 섞이지 않는다.
 
-use crate::{Event, Fault, Image, Launch, Reply, SERVER, Talk, faults, process::Plan};
+use crate::{
+    Event, Fault, Image, Kind, Launch, Reply, SERVER, Talk, faults,
+    models::{Listing, Model, Step},
+    process::Plan,
+};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
 };
 
@@ -96,6 +100,42 @@ pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
     Ok((plan, Box::new(talk)))
 }
 
+/// 이 도구는 다른 회사의 모델도 준다. 두컴 AI에서 그 회사의 모델은 그 회사의 연결로 쓴다. `orchestrator`는 스스로 일을 나누는 것이라 문서 고치기에 맞지 않는다.
+fn is_shown(id: &str) -> bool {
+    id.starts_with("gemini") && !id.contains("orchestrator")
+}
+
+/// 줄마다 `이름표<탭>이름`을 찍고 끝난다.
+#[derive(Default)]
+struct Models(Vec<Model>);
+
+pub fn listing(program: &Path) -> (Plan, Box<dyn Listing>) {
+    let plan = Plan {
+        command: vec![program.into(), "models".into()],
+        environment: vec![],
+    };
+    (plan, Box::new(Models::default()))
+}
+
+impl Listing for Models {
+    fn read(&mut self, line: &str) -> Step {
+        if let Some((id, name)) = line.split_once('\t').filter(|(id, _)| is_shown(id)) {
+            self.0.push(Model {
+                id: id.to_owned(),
+                name: name.trim().to_owned(),
+                efforts: vec![],
+                is_usual: Kind::Antigravity.usual().0 == Some(id),
+                is_older: false,
+            });
+        }
+        Step::Wait
+    }
+
+    fn ended(self: Box<Self>) -> Vec<Model> {
+        self.0
+    }
+}
+
 impl Drop for Antigravity {
     fn drop(&mut self) {
         // 나눈 말과 문서의 글이 들어 있다.
@@ -133,21 +173,14 @@ impl Antigravity {
         };
         self.session = Some(session.to_owned());
         let models = own["models"]["availableModels"].as_array().into_iter().flatten();
-        let models =
-            models.filter_map(|own| Some((own["modelId"].as_str()?.to_owned(), own["name"].as_str()?.to_owned())));
-        // 이 도구는 다른 회사의 모델도 준다. 두컴 AI에서 그 회사의 모델은 그 회사의 연결로 쓴다.
-        let models: Vec<_> = models
-            .filter(|(own, _)| own.starts_with("gemini") && !own.contains("orchestrator"))
-            .collect();
-        let chosen = self
-            .launch
-            .model
-            .clone()
-            .filter(|own| models.iter().any(|(id, _)| id == own));
+        let mut models = models
+            .filter_map(|own| own["modelId"].as_str())
+            .filter(|own| is_shown(own));
+        let chosen = self.launch.model.clone().filter(|own| models.any(|id| id == own));
         let model = chosen
             .clone()
             .or_else(|| own["models"]["currentModelId"].as_str().map(str::to_owned));
-        let mut out = vec![Reply::Tell(Event::Ready { model, models })];
+        let mut out = vec![Reply::Tell(Event::Ready { model })];
         if let Some(model) = chosen {
             let set = json!({ "sessionId": session, "modelId": model });
             out.push(Reply::Send(ask(SET_MODEL, "session/set_model", set)));

@@ -13,8 +13,10 @@ fn Kind::login
 fn Kind::program
 fn Kind::usual
 fn find
+fn models
 fn shell_path
 fn status
 struct Agent
 struct Image { kind, base64 }
 struct Launch { program, path, home, model, effort, thoughts, instructions, server, environment, gate }
+struct Model { id, name, efforts, is_usual, is_older }

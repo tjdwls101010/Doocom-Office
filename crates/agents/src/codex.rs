@@ -2,7 +2,11 @@
 //!
 //! 집(`CODEX_HOME`)을 따로 두고 로그인만 링크로 잇는다. 같은 집을 쓰면 우리 대화가 사용자의 기록에 섞이고, 복사하면 한쪽이 토큰을 새로 받을 때 다른 쪽이 못 쓰게 된다. Codex는 링크를 따라가 원래 파일에 쓴다.
 
-use crate::{Event, Fault, Image, Launch, Reply, SERVER, Talk, faults, process::Plan};
+use crate::{
+    Event, Fault, Image, Launch, Reply, SERVER, Talk, faults,
+    models::{Listing, Model, Step},
+    process::Plan,
+};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -10,7 +14,9 @@ use std::{
 };
 
 const START: u64 = 2;
-const MODELS: u64 = 3;
+
+/// 부탁할 때와 목록을 물을 때 모두 지키는 설정. 기록을 남기지 않고, 스스로 어디에 연결하지 않는다.
+const QUIET: &str = "approval_policy = \"never\"\nsandbox_mode = \"read-only\"\nweb_search = \"disabled\"\nproject_doc_max_bytes = 0\nhistory.persistence = \"none\"\ncheck_for_update_on_startup = false\n[analytics]\nenabled = false\n";
 
 /// 끌 것들. `shell_tool`이 남으면 디스크 전체를 읽을 수 있다: `read-only` 샌드박스는 쓰기만 막는다. `code_mode_host`는 끄지 않는다. 새 모델은 우리 도구도 그것으로 부른다.
 const OFF: [&str; 20] = [
@@ -47,19 +53,12 @@ struct Codex {
     /// 대화가 열리기 전에 온 부탁
     waiting: Option<Value>,
     last: u64,
-    model: Option<String>,
     /// 다 쓴 한도가 풀리는 때
     resets: Option<u64>,
 }
 
 pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
-    let broken = |error: std::io::Error| Fault::Broken(error.to_string());
-    let home = launch.home.join("codex");
-    fs::create_dir_all(&home).map_err(broken)?;
-    fs::write(home.join("config.toml"), config(launch)).map_err(broken)?;
-    if let Some(own) = users_home().map(|own| own.join("auth.json")) {
-        link(&own, &home.join("auth.json")).map_err(broken)?;
-    }
+    let home = furnish(&launch.home, &config(launch)).map_err(|error| Fault::Broken(error.to_string()))?;
     let mut environment: Vec<(String, _)> = vec![("CODEX_HOME".into(), home.into_os_string())];
     environment.extend(launch.environment.iter().map(|(name, own)| (name.clone(), own.into())));
     let plan = Plan {
@@ -73,11 +72,21 @@ pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
         asked: None,
         is_stopped: false,
         waiting: None,
-        last: MODELS,
-        model: None,
+        last: START,
         resets: None,
     };
     Ok((plan, Box::new(talk)))
+}
+
+/// 설정을 적고 로그인을 이은 집
+fn furnish(folder: &Path, config: &str) -> std::io::Result<PathBuf> {
+    let home = folder.join("codex");
+    fs::create_dir_all(&home)?;
+    fs::write(home.join("config.toml"), config)?;
+    if let Some(own) = users_home().map(|own| own.join("auth.json")) {
+        link(&own, &home.join("auth.json"))?;
+    }
+    Ok(home)
 }
 
 /// 사용자가 쓰는 Codex의 집
@@ -105,7 +114,7 @@ fn config(launch: &Launch) -> String {
     let off: String = OFF.iter().map(|name| format!("{name} = false\n")).collect();
     // 열쇠의 값은 적지 않는다. 이름만 적으면 프로세스의 환경 변수에서 넘어간다.
     format!(
-        "approval_policy = \"never\"\nsandbox_mode = \"read-only\"\nweb_search = \"disabled\"\nproject_doc_max_bytes = 0\nhistory.persistence = \"none\"\ncheck_for_update_on_startup = false\n[analytics]\nenabled = false\n[agents]\nenabled = false\n[features]\n{off}[mcp_servers.{SERVER}]\ncommand = {}\nargs = {}\nenv_vars = {}\ndefault_tools_approval_mode = \"approve\"\n",
+        "{QUIET}[agents]\nenabled = false\n[features]\n{off}[mcp_servers.{SERVER}]\ncommand = {}\nargs = {}\nenv_vars = {}\ndefault_tools_approval_mode = \"approve\"\n",
         text(launch.server.first().map_or("", |own| own)),
         texts(launch.server.get(1..).unwrap_or(&[])),
         texts(&names),
@@ -128,25 +137,6 @@ impl Codex {
         // 적지 않으면 Codex의 기본값이 요약을 달라고 하기도 한다.
         params["summary"] = json!(if self.launch.thoughts { "detailed" } else { "none" });
         Some(ask(self.last, "turn/start", params))
-    }
-
-    /// 모델의 목록을 받지 못해도 말은 할 수 있다.
-    fn ready(&self, list: &Value) -> Event {
-        let models = list["data"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|own| own["hidden"] != true);
-        let models = models.filter_map(|own| {
-            Some((
-                own["model"].as_str()?.to_owned(),
-                own["displayName"].as_str()?.to_owned(),
-            ))
-        });
-        Event::Ready {
-            model: self.model.clone(),
-            models: models.collect(),
-        }
     }
 
     fn failed(&self, error: &Value) -> Event {
@@ -260,10 +250,77 @@ impl Codex {
     }
 }
 
+/// 지금까지 받은 목록. 길면 여러 번에 나누어 온다.
+#[derive(Default)]
+struct Models {
+    found: Vec<Model>,
+    last: u64,
+}
+
+pub fn listing(program: &Path, home: &Path) -> std::io::Result<(Plan, Box<dyn Listing>)> {
+    let home = furnish(home, QUIET)?;
+    let plan = Plan {
+        command: vec![program.into(), "app-server".into()],
+        environment: vec![("CODEX_HOME".into(), home.into_os_string())],
+    };
+    Ok((plan, Box::new(Models::default())))
+}
+
+/// 처음에 하는 인사. `id`는 1이다.
+fn hello() -> String {
+    let info = json!({ "clientInfo": { "name": SERVER, "version": env!("CARGO_PKG_VERSION") } });
+    ask(1, "initialize", info)
+}
+
+fn greeted() -> String {
+    json!({ "method": "initialized" }).to_string()
+}
+
+impl Listing for Models {
+    fn opening(&self) -> Vec<String> {
+        vec![hello()]
+    }
+
+    fn read(&mut self, line: &str) -> Step {
+        let own: Value = serde_json::from_str(line).unwrap_or_default();
+        let Some(id) = own["id"].as_u64().filter(|_| own["method"].is_null()) else {
+            return Step::Wait;
+        };
+        if own["result"].is_null() {
+            return Step::Done(vec![]);
+        }
+        if id == 1 {
+            self.last = 2;
+            return Step::Send(vec![greeted(), ask(self.last, "model/list", json!({}))]);
+        }
+        let result = &own["result"];
+        let shown = result["data"].as_array().into_iter().flatten();
+        let shown = shown.filter(|own| own["hidden"] != true);
+        self.found.extend(shown.filter_map(|own| {
+            let efforts = own["supportedReasoningEfforts"].as_array().into_iter().flatten();
+            let efforts = efforts.filter_map(|own| own["reasoningEffort"].as_str());
+            Some(Model {
+                id: own["model"].as_str()?.to_owned(),
+                name: own["displayName"].as_str()?.to_owned(),
+                efforts: efforts.map(str::to_owned).collect(),
+                // 모델을 정하지 않고 보내므로 이 도구의 기본값이 답한다.
+                is_usual: own["isDefault"] == true,
+                is_older: false,
+            })
+        }));
+        match result["nextCursor"].as_str() {
+            Some(next) => {
+                self.last += 1;
+                Step::Send(vec![ask(self.last, "model/list", json!({ "cursor": next }))])
+            }
+            None => Step::Done(std::mem::take(&mut self.found)),
+        }
+    }
+}
+
 impl Talk for Codex {
     fn opening(&mut self) -> Vec<String> {
-        let info = json!({ "clientInfo": { "name": SERVER, "version": env!("CARGO_PKG_VERSION") } });
-        vec![ask(1, "initialize", info)]
+        vec![hello()]
     }
 
     fn say(&mut self, text: &str, images: &[Image]) -> Vec<String> {
@@ -312,9 +369,6 @@ impl Talk for Codex {
         }
         if let Some(error) = own.get("error") {
             let id = id.as_u64();
-            if id == Some(MODELS) {
-                return vec![Reply::Tell(self.ready(&Value::Null))];
-            }
             // 멈추라는 말은 이미 끝난 부탁에 닿기도 한다. 그 오류는 부탁의 것이 아니다.
             let is_vital = [Some(1), Some(START)].contains(&id) || id == self.asked;
             return if is_vital {
@@ -336,22 +390,16 @@ impl Talk for Codex {
                 if let Some(own) = &self.launch.model {
                     start["model"] = json!(own);
                 }
-                [
-                    json!({ "method": "initialized" }).to_string(),
-                    ask(START, "thread/start", start),
-                ]
-                .map(Reply::Send)
-                .into()
+                [greeted(), ask(START, "thread/start", start)].map(Reply::Send).into()
             }
             Some(START) => {
                 self.thread = result["thread"]["id"].as_str().map(str::to_owned);
-                self.model = result["model"].as_str().map(str::to_owned);
-                let mut out = vec![Reply::Send(ask(MODELS, "model/list", json!({})))];
+                let model = result["model"].as_str().map(str::to_owned);
+                let mut out = vec![Reply::Tell(Event::Ready { model })];
                 let waiting = self.waiting.take();
                 out.extend(waiting.and_then(|own| self.turn(&own)).map(Reply::Send));
                 out
             }
-            Some(MODELS) => vec![Reply::Tell(self.ready(result))],
             _ => vec![],
         }
     }

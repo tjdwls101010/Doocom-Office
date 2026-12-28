@@ -2,27 +2,18 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{REPLAY, files, write_program};
 use doocom_agents::{Agent, Event, Fault, Kind, Launch, Status, find, shell_path, status};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     sync::mpsc::{Receiver, channel},
     time::{Duration, Instant},
 };
 use tempfile::TempDir;
-
-/// 기록을 그대로 되풀이하는 가짜 도구. 우리가 보낼 차례에는 보낼 때까지 기다린다. 받은 것과 인자와 환경 변수를 옆에 적는다.
-const REPLAY: &str = r#"echo $$ > "$HERE/own"; printf '%s\n' "$@" > "$HERE/args"; env > "$HERE/env"
-while IFS= read -r line <&3; do
-  case "$line" in
-    '> '*) IFS= read -r got || exit 0; printf '%s\n' "$got" >> "$HERE/sent" ;;
-    '< '*) printf '%s\n' "${line#< }" ;;
-    '~ '*) sleep "${line#\~ }" ;;
-  esac
-done 3< "$HERE/record"
-"#;
 
 struct Stage {
     folder: TempDir,
@@ -76,15 +67,6 @@ impl Stage {
     }
 }
 
-/// 실행할 파일은 다른 프로세스(`cp`)가 쓰게 한다. 여기서 바로 쓰면, 쓰는 동안 다른 시험이 띄운 프로세스가 그 파일을 쓰기로 연 채 물려받아 리눅스가 실행을 거절하기도 한다("Text file busy").
-fn write_program(path: &Path, script: &str) {
-    let draft = path.with_extension("draft");
-    fs::write(&draft, format!("#!/bin/bash\n{script}")).unwrap();
-    let copied = Command::new("cp").arg(&draft).arg(path).status().unwrap();
-    assert!(copied.success());
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 fn record(kind: Kind) -> String {
     let name = format!("tests/records/{}.txt", format!("{kind:?}").to_lowercase());
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(name)).unwrap()
@@ -117,23 +99,15 @@ fn 세_도구의_실제_기록이_같은_사건이_된다() {
             (kind.usual().0.map(str::to_owned), kind.usual().1.map(str::to_owned));
         let (agent, events) = stage.start(kind);
         agent.say("문서에 뭐가 있어?", &[]);
-        let mut models = vec![];
         let (told, end) = hear(&events, |event| {
-            if let Event::Ready { model, models: own } = event {
+            if let Event::Ready { model } = event {
                 assert!(model.is_some());
-                models.clone_from(own);
             }
         });
         assert_eq!(end, Event::Ended, "{kind:?}");
         assert!(told.starts_with("(read)¶"), "{kind:?} {told}");
         assert!(told.contains("내년 예산은 120억 원이다."), "{kind:?} {told}");
         assert!(!told.contains('<'), "{kind:?} {told}");
-        assert!(
-            !models.is_empty()
-                && models
-                    .iter()
-                    .all(|(id, _)| kind == Kind::Claude || !id.contains("claude"))
-        );
         // 멈추면 `Ended`가 온다. 그 뒤로도 이어 말한다.
         agent.say("1부터 세어 줘", &[]);
         let mut has_stopped = false;
@@ -201,7 +175,6 @@ fn 보낸_추론만_그대로_전한다() {
         "> 초기화".into(),
         "> 대화".into(),
         r#"< {"id":2,"result":{"thread":{"id":"t"},"model":"gpt"}}"#.into(),
-        "> 목록".into(),
         "> 부탁".into(),
         note(
             "item/started",
@@ -284,12 +257,6 @@ fn next(events: &Receiver<Event>, within: Duration) -> Option<Event> {
             own => return Some(own),
         }
     }
-}
-
-fn files(folder: &Path) -> Vec<PathBuf> {
-    let own = fs::read_dir(folder).unwrap().map(|own| own.unwrap().path());
-    own.flat_map(|own| if own.is_dir() { files(&own) } else { vec![own] })
-        .collect()
 }
 
 /// 문서에 숨은 지시가 디스크와 인터넷에 닿지 못하게 하는 것들. 하나라도 빠지면 시험이 알려야 한다.
@@ -625,23 +592,16 @@ fn 언제_멈추어도_끝이_한_번_온다() {
 > 
 < {"id":2,"result":{"thread":{"id":"t"}}}
 > 
-> 
-< {"id":3,"error":{"message":"목록이 없다"}}
 ~ 0.5
 < {"method":"turn/started","params":{"turn":{"id":"u"}}}
 > 
 < {"method":"turn/completed","params":{"turn":{"status":"interrupted"}}}
-< {"id":5,"error":{"message":"no active turn"}}"#;
+< {"id":4,"error":{"message":"no active turn"}}"#;
     let stage = Stage::replaying(open);
     let (agent, events) = stage.start(Kind::Codex);
     agent.say("부탁", &[]);
-    // 모델의 목록을 받지 못해도 준비는 됐다.
     let ready = next(&events, Duration::from_secs(5));
-    let expected = Event::Ready {
-        model: None,
-        models: vec![],
-    };
-    assert_eq!(ready, Some(expected));
+    assert_eq!(ready, Some(Event::Ready { model: None }));
     agent.interrupt();
     assert_eq!(ended(&events), (Event::Ended, true));
     assert!(
