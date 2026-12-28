@@ -1,6 +1,9 @@
 //! 릴리스에 올릴 파일을 만든다: 앱의 dmg, CLI의 압축 파일, 해시.
 
-use crate::bundle::{Brand, bundle, run};
+use crate::{
+    bundle::{Brand, bundle, run},
+    feed,
+};
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::{
@@ -15,30 +18,45 @@ use std::{
 const SHIPPED: [&str; 2] = ["doocom-ffi", "doocom-cli"];
 const TARGET: &str = "aarch64-apple-darwin";
 
-pub fn package() -> Result<()> {
+pub fn package(news: Option<&Path>, account: &str, out: &Path) -> Result<()> {
     let brand = Brand::read()?;
-    check_tag(&brand.full_version)?;
+    // 열쇠가 없거나 바뀐 점이 틀렸으면 몇 분을 빌드하기 전에 안다.
+    let signer = news.map(|news| feed::Signer::new(news, account, &brand)).transpose()?;
+    // 시험용은 태그를 단 커밋에서 버전만 올려 만들기도 한다.
+    if out == Path::new("dist") {
+        check_tag(&brand.full_version)?;
+    }
     bundle()?;
+    fs::create_dir_all(out)?;
 
     let folder = tempfile::tempdir()?;
     let name = format!("{}-{}-arm64", brand.name.replace(' ', "-"), brand.full_version);
     let licenses = licenses()?;
-    let dmg = Path::new("dist").join(format!("{name}.dmg"));
+    let dmg = out.join(format!("{name}.dmg"));
     app_image(&brand, folder.path(), &licenses, &dmg)?;
-    let archive = Path::new("dist").join(format!("{}-{}-arm64.tar.gz", brand.cli_name, brand.full_version));
+    let archive = out.join(format!("{}-{}-arm64.tar.gz", brand.cli_name, brand.full_version));
     cli_archive(&brand, folder.path(), &licenses, &archive)?;
     check_image(&brand, folder.path(), &dmg)?;
+
+    let feed = out.join("appcast.xml");
+    if feed.exists() {
+        fs::remove_file(&feed)?;
+    }
+    if let Some(signer) = signer {
+        signer.write(&brand, &dmg, &feed)?;
+        check_feed(&dmg, &feed, None)?;
+    }
 
     let names = [&dmg, &archive].map(|path| path.file_name().unwrap_or_default().to_owned());
     let sums = Command::new("shasum")
         .args(["-a", "256"])
         .args(names)
-        .current_dir("dist")
+        .current_dir(out)
         .output()?;
     if !sums.status.success() {
         bail!("해시를 구하지 못했다");
     }
-    fs::write("dist/SHA256SUMS.txt", &sums.stdout)?;
+    fs::write(out.join("SHA256SUMS.txt"), &sums.stdout)?;
     eprint!("{}", String::from_utf8_lossy(&sums.stdout));
     Ok(())
 }
@@ -108,16 +126,38 @@ fn cli_archive(brand: &Brand, folder: &Path, licenses: &str, archive: &Path) -> 
 
 /// 만든 것을 사용자처럼 열어 본다.
 fn check_image(brand: &Brand, folder: &Path, dmg: &Path) -> Result<()> {
+    on_image(folder, dmg, |mounted| {
+        run(Command::new("codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(mounted.join(format!("{}.app", brand.name))))
+    })
+}
+
+/// dmg 안의 앱이 이 목록과 dmg를 받아들일지 그 앱의 열쇠로 본다.
+pub fn check_feed(dmg: &Path, feed: &Path, by: Option<&Path>) -> Result<()> {
+    let brand = Brand::read()?;
+    let folder = tempfile::tempdir()?;
+    on_image(folder.path(), dmg, |mounted| {
+        let is_app = |path: &PathBuf| path.extension().is_some_and(|own| own == "app");
+        let mut inside = fs::read_dir(mounted)?.filter_map(|own| Some(own.ok()?.path()));
+        let app = inside.find(is_app).context("dmg에 앱이 없다")?;
+        for by in [Some(&*app), by].into_iter().flatten() {
+            feed::check(&app, by, dmg, feed, &brand)?;
+        }
+        Ok(())
+    })
+}
+
+/// dmg를 열어 두고 일을 하고, 끝나면 닫는다.
+fn on_image(folder: &Path, dmg: &Path, work: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     let mount = folder.join("mounted");
     run(Command::new("hdiutil")
         .args(["attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint"])
         .arg(&mount)
         .arg(dmg))?;
-    let checked = run(Command::new("codesign")
-        .args(["--verify", "--deep", "--strict"])
-        .arg(mount.join(format!("{}.app", brand.name))));
+    let done = work(&mount);
     run(Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mount))?;
-    checked
+    done
 }
 
 /// 우리 것과, 실행 파일에 함께 실리는 라이브러리들의 라이선스 전문

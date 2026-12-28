@@ -134,15 +134,16 @@ pub(crate) struct Brand {
     pub cli_name: String,
     /// 꼬리표까지 든 버전
     pub full_version: String,
-    bundle_id: String,
+    pub bundle_id: String,
     /// 사람에게 보이는 버전. 꼬리표가 없다.
-    version: String,
+    pub version: String,
     /// 새 판인지 견주는 버전. 시험판이 같은 번호의 정식판보다 낮아야 정식판으로 올라간다.
-    build: String,
+    pub build: String,
+    pub repository: String,
     /// 새 판의 목록이 있는 곳. 늘 마지막 릴리스의 것이다.
     feed: String,
     /// 새 판의 서명을 확인할 공개 열쇠
-    update_key: String,
+    pub update_key: String,
 }
 
 impl Brand {
@@ -161,6 +162,7 @@ impl Brand {
             // Apple은 숫자 세 개만 받는다. `0.1.0-dev`의 꼬리표는 앱 정보 창이 brand.toml에서 직접 읽어 보여 준다.
             version: value("version")?.split('-').next().unwrap_or_default().to_owned(),
             build: build(&value("version")?),
+            repository: value("repository")?,
             feed: format!("{}/releases/latest/download/appcast.xml", value("repository")?),
             update_key: value("update_key")?,
         })
