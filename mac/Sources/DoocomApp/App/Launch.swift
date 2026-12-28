@@ -124,7 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         case .start: showStart()
         case .templates: showTemplates()
         case .update: showUpdate()
-        case .settings: show("설정") { [preferences] in SettingsView(preferences: preferences) }
+        case .settings:
+            Openers.shared.refresh()
+            show("설정") { [preferences] in SettingsView(preferences: preferences) }
         case .assistSettings:
             act(.settings)
             (panel("설정")?.contentView as? SettingsView)?.select(SettingsView.assistTab)
@@ -188,7 +190,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             let recents = NSDocumentController.shared.recentDocumentURLs.map { url in
                 StartView.Recent(url: url, modified: try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
             }
-            let view = StartView(recents: recents, looks: LookCards.needed(preferences) ? LookCards(preferences) : nil, returning: returning)
+            let looks = LookCards.needed(preferences) ? LookCards(preferences) : nil
+            Openers.shared.refresh()
+            // 한 번에 하나만 묻는다. 옮길 자리에서 켰으면 바꿀 수 없으니 권하지 않는다.
+            let offers = looks == nil && !preferences.hasSeenOpener && !Openers.shared.hasTaken && Openers.shared.now != .ours && Openers.isSettled()
+            let view = StartView(recents: recents, looks: looks, offer: offers ? OpenerOffer(.shared) { preferences.hasSeenOpener = true } : nil, returning: returning)
             view.onTemplates = { [weak self] in self?.showTemplates() }
             view.onUpdate = { [weak self] in self?.act(.update) }
             view.onNew = { (NSDocumentController.shared as? DocumentController)?.make($0) }

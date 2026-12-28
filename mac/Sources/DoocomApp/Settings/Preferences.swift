@@ -26,6 +26,7 @@ final class Preferences {
         iconTint = store?.string(forKey: "iconTint").flatMap(Logo.Tint.init)
         spelling = flag("spelling", true)
         updatesDaily = flag("updatesDaily", true)
+        hasSeenOpener = flag("openerSeen", false)
         assistIsOn = flag("assist", false)
         assistIsReady = flag("assistReady", false)
         assistAgent = store?.string(forKey: "assistAgent")
@@ -110,6 +111,9 @@ final class Preferences {
             tell(Self.changed)
         }
     }
+
+    /// 첫 화면에서 한글 문서를 두컴으로 열자는 안내를 닫았거나 그렇게 바꿨다.
+    var hasSeenOpener: Bool { didSet { if hasSeenOpener != oldValue { save(["openerSeen": hasSeenOpener]) } } }
 
     // MARK: 두컴 AI
 

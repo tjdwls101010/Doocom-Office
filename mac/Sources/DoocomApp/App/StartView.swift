@@ -30,8 +30,8 @@ final class StartView: Surface, OpeningScreen {
     /// 버전 아래에 조용히 두는 새 버전
     private let update = NSView()
 
-    /// `looks`는 모습을 고른 적이 없는 사람에게만 보일 카드다. `returning`이면 템플릿을 보다 돌아온 것이라 그 칸에서 이어 간다.
-    init(recents: [Recent], looks: NSView? = nil, returning: Bool = false) {
+    /// `looks`는 모습을 고른 적이 없는 사람에게만 보일 카드다. `offer`는 한글 문서를 두컴으로 열자는 한 줄이다. `returning`이면 템플릿을 보다 돌아온 것이라 그 칸에서 이어 간다.
+    init(recents: [Recent], looks: NSView? = nil, offer: OpenerOffer? = nil, returning: Bool = false) {
         self.recents = recents
         super.init(Palette.sheet)
         registerForDraggedTypes([.fileURL])
@@ -49,7 +49,7 @@ final class StartView: Surface, OpeningScreen {
         open.keyEquivalentModifierMask = .command
         let (new, known) = ([Label("새 문서", Typeface.title), tiles] as [NSView], [Label("최근 문서", Typeface.title), list] as [NSView])
         // 연 것이 없으면 새로 만드는 것이 먼저다.
-        let main = column((looks.map { [$0] } ?? []) + (recents.isEmpty ? new + known : known + new), spacing: Space.medium)
+        let main = column((looks.map { [$0] } ?? []) + (recents.isEmpty ? new + known : known + new) + (offer.map { [$0] } ?? []), spacing: Space.medium)
         if let looks { main.setCustomSpacing(Space.huge + Space.tiny, after: looks) }
         main.setCustomSpacing(Space.huge + Space.tiny, after: recents.isEmpty ? tiles : list)
         start = returning ? templates : recents.isEmpty ? papers.first : list.table
@@ -63,7 +63,8 @@ final class StartView: Surface, OpeningScreen {
             view.translatesAutoresizingMaskIntoConstraints = false
             parent.addSubview(view)
         }
-        for view in [tiles, list] as [NSView] { view.widthAnchor.constraint(equalTo: main.widthAnchor).isActive = true }
+        offer?.next = { [weak self] in self?.start }
+        for view in [tiles, list, offer].compactMap({ $0 }) as [NSView] { view.widthAnchor.constraint(equalTo: main.widthAnchor).isActive = true }
         NSLayoutConstraint.activate([
             page.topAnchor.constraint(equalTo: topAnchor), page.bottomAnchor.constraint(equalTo: bottomAnchor), page.leadingAnchor.constraint(equalTo: side.trailingAnchor), page.trailingAnchor.constraint(equalTo: trailingAnchor),
             side.topAnchor.constraint(equalTo: topAnchor), side.bottomAnchor.constraint(equalTo: bottomAnchor), side.leadingAnchor.constraint(equalTo: leadingAnchor), side.widthAnchor.constraint(equalToConstant: 216),
