@@ -8,6 +8,14 @@ import Testing
 /// 실패를 알리는 말. 엔진의 말은 CLI와 함께 쓰는 것이라, 화면에는 화면의 말로 보여야 한다.
 @MainActor
 struct WordingTests {
+    @Test("숫자로 끝나는 버전에도 읽는 소리에 맞는 조사가 붙는다")
+    func particles() {
+        let by = (0...9).map { Wording.with("으로", "로", after: "0.4.\($0)") }
+        #expect(by.map { String($0.dropFirst(5)) } == ["으로", "로", "로", "으로", "로", "로", "으로", "로", "로", "로"])
+        #expect((0...9).map { String(Wording.with("을", "를", after: "\($0)").dropFirst()) } == ["을", "을", "를", "을", "를", "를", "을", "을", "을", "를"])
+        #expect(Wording.with("으로", "로", after: "서울") == "서울로" && Wording.with("을", "를", after: "문서") == "문서를")
+    }
+
     @Test("엔진의 말에서 주소와 명령의 이름과 인자의 예를 떼고 높임말로 보인다", arguments: [
         ("s1/p7/t1: 칸이 하나뿐이라 합칠 것이 없다. 둘 이상을 고른다", "칸이 하나뿐이라 합칠 것이 없습니다. 둘 이상을 고르세요"),
         ("2번째 명령 `table.resize`: s1/p7/t1/r2c1/p1@0: 칸이 작아 100개로 나눌 수 없다. 37개까지 나눌 수 있다", "칸이 작아 100개로 나눌 수 없습니다. 37개까지 나눌 수 있습니다"),

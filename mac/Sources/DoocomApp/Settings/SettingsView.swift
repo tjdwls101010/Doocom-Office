@@ -56,6 +56,9 @@ final class SettingsView: Surface {
         format.show(preferences.newDocumentFormat)
         let spelling = CheckBox(CommandTable["tools.spelling"].name) { preferences.spelling = $0 }
         spelling.show(preferences.spelling)
+        let updates = CheckBox("새 버전이 나왔는지 하루에 한 번 확인") { preferences.updatesDaily = $0 }
+        updates.show(preferences.updatesDaily)
+        let told = Label("GitHub에 새 버전이 있는지만 묻습니다. 문서나 사용 기록은 보내지 않습니다.", Typeface.label, Palette.secondaryText)
         let note = Label("연 문서는 원래 형식 그대로 저장합니다. 이 설정은 새로 만드는 문서에만 쓰입니다.", Typeface.label, Palette.secondaryText)
         let icons = PickGrid("앱 아이콘", columns: 2, cell: CGSize(width: 116, height: 116), gap: Space.large, Logo.allCases.map { logo in
             .init(value: logo.rawValue, name: logo.name) { rect, color in
@@ -70,11 +73,12 @@ final class SettingsView: Surface {
             icons?.needsDisplay = true
         }
         tint.show(preferences.iconTint?.rawValue ?? "")
+        let icon = Label("앱이 켜져 있는 동안 Dock의 아이콘이 바뀝니다. 끄면 macOS의 아이콘 스타일을 따릅니다.", Typeface.label, Palette.secondaryText)
         let stack = column([Label("맞춤법", Typeface.strong), spelling, Label("새 문서", Typeface.strong), row([Label("형식", Typeface.body, Palette.secondaryText), format]), note,
             Label("앱 아이콘", Typeface.strong), icons, row([Label("색", Typeface.body, Palette.secondaryText), tint]),
-            Label("앱이 켜져 있는 동안 Dock의 아이콘이 바뀝니다. 끄면 macOS의 아이콘 스타일을 따릅니다.", Typeface.label, Palette.secondaryText),
+            icon, Label("업데이트", Typeface.strong), updates, told,
         ])
-        for own in [spelling, note] { stack.setCustomSpacing(Space.huge, after: own) }
+        for own in [spelling, note, icon] { stack.setCustomSpacing(Space.huge, after: own) }
         return stack
     }
 

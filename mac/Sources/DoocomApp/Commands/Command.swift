@@ -135,7 +135,7 @@ enum ScreenAction: Equatable, Sendable {
     case selectBlock, selectRows, selectColumns
     case matchLooks
     case nextMisspelling, suggestSpelling, showMissingFonts, openLink
-    case settings, about, shortcutHelp, website
+    case settings, about, update, shortcutHelp, website
 }
 
 enum ChromeLayout: String, CaseIterable, Sendable { case ribbon, compact }
@@ -151,6 +151,8 @@ enum Need: Equatable, Sendable {
     case file
     /// 저장한 뒤로 고친 것
     case edited
+    /// 새 버전으로 바꿀 수 있는 앱. 묶음 없이 돌면 아니다.
+    case updates
     /// 글을 넣을 자리. 고른 개체에는 없다.
     case writing
     /// 커서가 든 필드의 갈래(`FieldEntry.kind`)
@@ -184,6 +186,7 @@ enum Need: Equatable, Sendable {
         case .undo: state.engine.canUndo ? nil : "되돌릴 것이 없습니다"
         case .missingFonts: state.missingFonts.isEmpty ? "이 문서의 글꼴은 모두 이 Mac에 있습니다" : nil
         case .file: state.hasFile ? nil : "아직 저장한 적이 없는 문서입니다"
+        case .updates: state.canUpdate ? nil : "이렇게 켠 앱은 업데이트할 수 없습니다"
         case .edited: state.engine.modified ? nil : "저장한 뒤로 고친 것이 없습니다"
         case .redo: state.engine.canRedo ? nil : "다시 실행할 것이 없습니다"
         case .style(let number): state.styles.count >= number ? nil : "이 문서에는 스타일이 \(state.styles.count)개 있습니다"
@@ -235,7 +238,7 @@ extension Command {
         return switch own {
         // 보이는 대로 저장해서 넘긴다.
         case .share: .settles
-        case .start, .templates, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleRuler, .toggleLineNumbers, .toggleMarks, .toggleBareLines, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage, .allPages, .showMissingFonts: .goes
+        case .start, .templates, .settings, .about, .update, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleRuler, .toggleLineNumbers, .toggleMarks, .toggleBareLines, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage, .allPages, .showMissingFonts: .goes
         default: .waits
         }
     }
@@ -250,7 +253,7 @@ extension Command {
         case .system(let selector): !changesDocument && ![#selector(NSText.copy(_:)), #selector(NSResponder.selectAll(_:))].contains(selector)
         case .screen(let own):
             switch own {
-            case .start, .templates, .share, .settings, .about, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleSpelling, .zoomIn, .zoomOut, .allPages, .find, .findNext, .findPrevious, .commandPalette, .nextMisspelling, .showMissingFonts: true
+            case .start, .templates, .share, .settings, .about, .update, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleSpelling, .zoomIn, .zoomOut, .allPages, .find, .findNext, .findPrevious, .commandPalette, .nextMisspelling, .showMissingFonts: true
             default: false
             }
         }

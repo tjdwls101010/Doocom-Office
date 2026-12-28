@@ -45,6 +45,8 @@ final class StatusBarView: Surface, ShowsAccent {
     /// 두컴 AI가 일하는 중이거나 확인할 곳이 남았을 때만 있다.
     private var assist: ToolButton?
     var onAssist: () -> Void = {}
+    /// 새 버전이 있을 때만 있다.
+    private var update: ToolButton?
     /// 확대를 정한다.
     var onZoom: (CGFloat) -> Void = { _ in }
 
@@ -69,6 +71,22 @@ final class StatusBarView: Surface, ShowsAccent {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("상태줄")
+        NotificationCenter.default.addObserver(self, selector: #selector(showUpdate), name: Updates.changed, object: nil)
+        showUpdate()
+    }
+
+    /// 조용히 있다. 화면을 읽어 주는 기능에도 스스로 말하지 않는다.
+    @objc private func showUpdate() {
+        let title = Updates.shared.badge
+        guard update?.title != title else { return }
+        update?.removeFromSuperview()
+        update = title.map { title in
+            let own = ToolButton(title, icon: nil, look: .menu) { [host] _ in host.perform("app.update") }
+            own.toolTip = "업데이트 창 열기"
+            addSubview(own)
+            return own
+        }
+        needsLayout = true
     }
 
     @available(*, unavailable)
@@ -246,7 +264,8 @@ final class StatusBarView: Surface, ShowsAccent {
     private var zoomLeft: CGFloat { bounds.width - (slider.isHidden ? 104 : 204) - (edges.right - Space.medium) }
 
     /// 알릴 말이 쓸 수 있는 오른쪽 끝
-    private var right: CGFloat { fontsLeft - (assist.map { $0.intrinsicContentSize.width + 8 } ?? 0) }
+    private var right: CGFloat { assistLeft - (update.map { $0.intrinsicContentSize.width + 8 } ?? 0) }
+    private var assistLeft: CGFloat { fontsLeft - (assist.map { $0.intrinsicContentSize.width + 8 } ?? 0) }
     private var fontsLeft: CGFloat { zoomLeft - (fonts.map { $0.intrinsicContentSize.width + 8 } ?? 0) }
 
     private var room: CGFloat { right - edges.left - 14 }
@@ -269,7 +288,8 @@ final class StatusBarView: Surface, ShowsAccent {
         arrange()
         let y = (bounds.height - Height.control) / 2
         fonts?.frame = CGRect(x: fontsLeft, y: y, width: zoomLeft - fontsLeft - 8, height: Height.control)
-        assist?.frame = CGRect(x: right, y: y, width: fontsLeft - right - 8, height: Height.control)
+        assist?.frame = CGRect(x: assistLeft, y: y, width: fontsLeft - assistLeft - 8, height: Height.control)
+        update?.frame = CGRect(x: right, y: y, width: assistLeft - right - 8, height: Height.control)
         minus.frame = CGRect(x: zoomLeft - 2, y: y, width: 26, height: Height.control)
         slider.frame = CGRect(x: zoomLeft + 26, y: y + 4, width: 100, height: 16)
         let end = bounds.width - (edges.right - Space.medium)

@@ -25,6 +25,7 @@ final class Preferences {
         icon = store?.string(forKey: "icon").flatMap(Logo.init) ?? .square
         iconTint = store?.string(forKey: "iconTint").flatMap(Logo.Tint.init)
         spelling = flag("spelling", true)
+        updatesDaily = flag("updatesDaily", true)
         assistIsOn = flag("assist", false)
         assistIsReady = flag("assistReady", false)
         assistAgent = store?.string(forKey: "assistAgent")
@@ -97,6 +98,15 @@ final class Preferences {
         didSet {
             guard spelling != oldValue else { return }
             save(["spelling": spelling])
+            tell(Self.changed)
+        }
+    }
+
+    /// 새 판이 나왔는지 하루에 한 번 확인하는가. 꺼도 사람이 시키면 확인한다.
+    var updatesDaily: Bool {
+        didSet {
+            guard updatesDaily != oldValue else { return }
+            save(["updatesDaily": updatesDaily])
             tell(Self.changed)
         }
     }

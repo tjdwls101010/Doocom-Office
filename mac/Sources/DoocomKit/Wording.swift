@@ -105,6 +105,14 @@ public enum Wording {
     /// "-ㅂ니다"인가. "아니다"는 "니다"로 끝나도 아니다.
     private static func isPolite(_ text: Substring) -> Bool { text.hasSuffix("니다") && text.dropLast(2).unicodeScalars.last.flatMap(tail) == 17 }
 
+    /// 앞말에 맞는 조사를 붙인다: `"0.5.0"`에는 "으로", `"0.4.9"`에는 "로". 숫자는 읽는 소리(영, 일, 이…)의 받침을 본다. `closed`는 받침이 있을 때, `open`은 없을 때의 것이다. "로"는 ㄹ 받침 뒤에서도 받침이 없을 때처럼 붙는다.
+    public static func with(_ closed: String, _ open: String, after text: String) -> String {
+        let digits = Array("영일이삼사오육칠팔구".unicodeScalars)
+        let last = text.unicodeScalars.last.map { $0.properties.numericType == .decimal && $0.isASCII ? digits[Int($0.value) - 48] : $0 }
+        let tail = last.flatMap(tail) ?? 0
+        return text + (tail == 0 || tail == 8 && closed == "으로" ? open : closed)
+    }
+
     /// 한글 음절의 받침 번호. 한글이 아니면 `nil`이다.
     private static func tail(_ letter: Unicode.Scalar) -> Int? { (0xAC00...0xD7A3).contains(letter.value) ? Int(letter.value - 0xAC00) % 28 : nil }
 }
