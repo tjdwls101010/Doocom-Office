@@ -22,7 +22,7 @@ final class SettingsView: Surface {
         (looks, general, assist) = (LooksPane(preferences: preferences), Self.makeGeneral(preferences), AssistPane(preferences: preferences))
         super.init(Palette.sheet)
         Backdrop(solid: Palette.panel).lay(under: self)
-        setFrameSize(NSSize(width: 560, height: 620))
+        setFrameSize(NSSize(width: 560, height: 660))
         strip.translatesAutoresizingMaskIntoConstraints = false
         addSubview(strip)
         NSLayoutConstraint.activate([strip.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 16), strip.centerXAnchor.constraint(equalTo: centerXAnchor), strip.heightAnchor.constraint(equalToConstant: Height.control)])
@@ -74,11 +74,12 @@ final class SettingsView: Surface {
         }
         tint.show(preferences.iconTint?.rawValue ?? "")
         let icon = Label("앱이 켜져 있는 동안 Dock의 아이콘이 바뀝니다. 끄면 macOS의 아이콘 스타일을 따릅니다.", Typeface.label, Palette.secondaryText)
-        let stack = column([Label("맞춤법", Typeface.strong), spelling, Label("새 문서", Typeface.strong), row([Label("형식", Typeface.body, Palette.secondaryText), format]), note,
+        let opener = OpenerSetting(.shared)
+        let stack = column([Label("한글 문서를 여는 앱", Typeface.strong), opener, Label("맞춤법", Typeface.strong), spelling, Label("새 문서", Typeface.strong), row([Label("형식", Typeface.body, Palette.secondaryText), format]), note,
             Label("앱 아이콘", Typeface.strong), icons, row([Label("색", Typeface.body, Palette.secondaryText), tint]),
             icon, Label("업데이트", Typeface.strong), updates, told,
         ])
-        for own in [spelling, note, icon] { stack.setCustomSpacing(Space.huge, after: own) }
+        for own in [opener, spelling, note, icon] { stack.setCustomSpacing(Space.huge, after: own) }
         return stack
     }
 
