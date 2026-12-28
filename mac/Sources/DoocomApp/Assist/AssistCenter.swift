@@ -54,9 +54,6 @@ final class AssistCenter {
 
     init(folder: URL) { (self.folder, records) = (folder, AssistRecords(folder: folder.appending(path: "Records"))) }
 
-    /// 노력 수준을 따로 받는 AI와 고를 수 있는 값. Antigravity는 모델의 이름에 들어 있다.
-    nonisolated static let efforts: [String: [(value: String, name: String)]] = ["claude": [("low", "낮음"), ("medium", "보통"), ("high", "높음")], "codex": [("low", "낮음"), ("medium", "보통"), ("high", "높음")]]
-
     /// 이 Mac의 AI를 다시 찾는다. 로그인하고 돌아왔을 때도 부른다.
     func look(for preferences: Preferences) {
         guard !isLooking else { return }
@@ -87,6 +84,10 @@ final class AssistCenter {
                 // 받지 못했으면 다음에 열 때 다시 묻는다.
                 if !own.isEmpty {
                     listed[agent.kind] = Date()
+                    if let split = ModelChoices.split(preferences.assistModels[agent.kind], in: own) {
+                        if preferences.assistEfforts[agent.kind] == nil { preferences.assistEfforts[agent.kind] = split.effort }
+                        preferences.assistModels[agent.kind] = split.model
+                    }
                     preferences.assistKnown[agent.kind] = ModelChoices.merge(own, into: preferences.assistKnown[agent.kind] ?? [], chosen: preferences.assistModels[agent.kind])
                 }
                 NotificationCenter.default.post(name: Self.changed, object: self)
@@ -99,7 +100,9 @@ final class AssistCenter {
         listModels(for: preferences) { now.timeIntervalSince($0) < 3600 }
     }
 
-    func choices(_ kind: String, _ preferences: Preferences) -> ModelChoices { ModelChoices(chosen: preferences.assistModels[kind], known: preferences.assistKnown[kind] ?? [], isAsking: listing.contains(kind)) }
+    func choices(_ agent: AssistAgent, _ preferences: Preferences) -> ModelChoices {
+        ModelChoices(agent, chosen: preferences.assistModels[agent.kind], wanted: preferences.assistEfforts[agent.kind], known: preferences.assistKnown[agent.kind] ?? [], isAsking: listing.contains(agent.kind))
+    }
 
     private var loggingIn: NSObjectProtocol?
 

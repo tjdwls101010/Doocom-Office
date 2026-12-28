@@ -274,8 +274,8 @@ final class Assistant {
         asking = nil
         host.finishTyping()
         var ask = AssistRoom.Ask(agent: agent, path: found.path, mode: modeNow.rawValue, text: text, name: host.documentName)
-        if let own = preferences.assistModels[agent.kind] { ask.model = own }
-        if let own = preferences.assistEfforts[agent.kind] { ask.effort = own }
+        let chosen = center.choices(agent, preferences).sent
+        (ask.model, ask.effort) = (chosen.model, chosen.effort)
         ask.visible = host.visiblePages
         ask.attachments = attached.map(\.file)
         var chips = attached.map(\.name)
@@ -346,7 +346,8 @@ final class Assistant {
         guard let agent = chosen ?? same ?? agent else { return }
         guard mayTell(agent, sees: own.ask.sees) else { return hold(own.text) { [weak self] in self?.again() } }
         (own.ask.agent, own.ask.path) = (agent, found.path)
-        (own.ask.model, own.ask.effort) = (preferences.assistModels[agent.kind] ?? agent.model, preferences.assistEfforts[agent.kind] ?? agent.effort)
+        let sent = center.choices(agent, preferences).sent
+        (own.ask.model, own.ask.effort) = (sent.model, sent.effort)
         // 고른 글만 고치기로 한 부탁이다. 그 문단들이 지금 어디인지 따라가고, 하나라도 없어졌으면 넓히지 않고 다시 고르게 한다.
         if let inside = own.ask.inside, let number = turns.last?.number {
             let now = inside.compactMap { room?.place($0, toldIn: number, in: host.session)?.at }

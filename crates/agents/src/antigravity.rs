@@ -4,7 +4,7 @@
 
 use crate::{
     Event, Fault, Image, Kind, Launch, Reply, SERVER, Talk, faults,
-    models::{Listing, Model, Step},
+    models::{BARRED, Effort, LEVELS, Listing, Model, Step},
     process::Plan,
 };
 use serde_json::{Value, json};
@@ -105,7 +105,7 @@ fn is_shown(id: &str) -> bool {
     id.starts_with("gemini") && !id.contains("orchestrator")
 }
 
-/// 줄마다 `이름표<탭>이름`을 찍고 끝난다.
+/// 줄마다 `이름표<탭>이름`을 찍고 끝난다. 노력 수준마다 한 줄이다: `gemini-4-neon-low<탭>Gemini Neon (Low)`
 #[derive(Default)]
 struct Models(Vec<Model>);
 
@@ -117,22 +117,51 @@ pub fn listing(program: &Path) -> (Plan, Box<dyn Listing>) {
     (plan, Box::new(Models::default()))
 }
 
+/// 이름표와 이름이 같은 노력 수준으로 끝나면 그것을 뗀 이름표, 이름, 수준
+fn split<'a>(id: &'a str, name: &'a str) -> Option<(&'a str, &'a str, &'a str)> {
+    let (model, level) = id.rsplit_once('-')?;
+    let (shown, told) = name.strip_suffix(')')?.rsplit_once(" (")?;
+    let is_level = LEVELS.contains(&level) || BARRED.contains(&level);
+    (is_level && told.eq_ignore_ascii_case(level)).then_some((model, shown, level))
+}
+
 impl Listing for Models {
     fn read(&mut self, line: &str) -> Step {
-        if let Some((id, name)) = line.split_once('\t').filter(|(id, _)| is_shown(id)) {
+        let Some((id, name)) = line.split_once('\t').filter(|(id, _)| is_shown(id)) else {
+            return Step::Wait;
+        };
+        let name = name.trim();
+        let is_usual = Kind::Antigravity.usual().0 == Some(id);
+        // 규칙대로 나뉘지 않으면 온 이름 그대로 한 줄이다.
+        let (model, shown, level) = split(id, name).map_or((id, name, None), |(a, b, level)| (a, b, Some(level)));
+        let at = self.0.iter().position(|own| own.id == model && own.name == shown);
+        let at = at.unwrap_or_else(|| {
             self.0.push(Model {
-                id: id.to_owned(),
-                name: name.trim().to_owned(),
+                id: model.to_owned(),
+                name: shown.to_owned(),
                 efforts: vec![],
-                is_usual: Kind::Antigravity.usual().0 == Some(id),
+                is_usual: false,
                 is_older: false,
             });
-        }
+            self.0.len() - 1
+        });
+        let own = &mut self.0[at];
+        own.is_usual |= is_usual;
+        own.efforts.extend(level.map(|level| Effort {
+            level: level.to_owned(),
+            model: Some(id.to_owned()),
+        }));
+        // 이 도구는 차례를 섞어 준다.
+        own.efforts
+            .sort_by_key(|own| LEVELS.iter().position(|level| *level == own.level));
         Step::Wait
     }
 
     fn ended(self: Box<Self>) -> Vec<Model> {
-        self.0
+        // 고를 수 없는 수준만 있는 모델은 고를 것이 없다.
+        let is_barred = |own: &Effort| BARRED.contains(&&own.level[..]);
+        let has_any = |own: &Model| own.efforts.is_empty() || !own.efforts.iter().all(is_barred);
+        self.0.into_iter().filter(has_any).collect()
     }
 }
 
@@ -318,9 +347,13 @@ impl Talk for Antigravity {
         }
         let id = own["id"].as_u64().unwrap_or(0);
         if let Some(error) = own.get("error") {
-            // 모델을 바꾸지 못해도 부탁은 할 수 있다.
             if id == SET_MODEL {
-                return vec![];
+                let own = self.launch.model.clone().unwrap_or_default();
+                // 저절로 정한 모델이면 바꾸지 못해도 부탁은 할 수 있다. 사람이 고른 것이면 다른 모델로 답하지 않는다.
+                return match Kind::Antigravity.usual().0 == Some(&own) {
+                    true => vec![],
+                    false => vec![Reply::Tell(Event::Failed(Fault::Model(own)))],
+                };
             }
             let said = [&error["message"], &error["data"]];
             let said = said.into_iter().filter(|own| !own.is_null());

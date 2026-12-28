@@ -55,6 +55,10 @@ fn find<'a>(all: &'a [Model], id: &str) -> &'a Model {
         .unwrap_or_else(|| panic!("{id}가 없다"))
 }
 
+fn levels(own: &Model) -> Vec<&str> {
+    own.efforts.iter().map(|own| &own.level[..]).collect()
+}
+
 fn names(all: &[Model], is_older: bool) -> Vec<&str> {
     all.iter()
         .filter(|own| own.is_older == is_older)
@@ -70,8 +74,8 @@ fn 세_도구의_실제_답이_같은_꼴의_목록이_된다() {
     assert_eq!(names(&all, false), ["Opus 5.6", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5"]);
     assert_eq!(find(&all, "opus").name, "Opus 5.6");
     assert_eq!(names(&all, true)[..3], ["Opus 5.5", "Sonnet 5.5", "Fable 5.1"]);
-    assert_eq!(find(&all, "opus").efforts, ["low", "medium", "high", "xhigh", "max"]);
-    assert_eq!(find(&all, "claude-opus-4-6").efforts, ["low", "medium", "high", "max"]);
+    assert_eq!(levels(find(&all, "opus")), ["low", "medium", "high", "xhigh", "max"]);
+    assert_eq!(levels(find(&all, "claude-opus-4-6")), ["low", "medium", "high", "max"]);
     assert!(find(&all, "claude-haiku-4-5-20251001").efforts.is_empty());
     let usual: Vec<_> = all.iter().filter(|own| own.is_usual).collect();
     assert_eq!(usual, [find(&all, "sonnet")]);
@@ -94,21 +98,29 @@ fn 세_도구의_실제_답이_같은_꼴의_목록이_된다() {
     ];
     assert_eq!(names(&all, false), expected);
     assert!(all[0].is_usual && !all[1..].iter().any(|own| own.is_usual));
-    assert_eq!(
-        find(&all, "gpt-6-luna").efforts,
-        ["low", "medium", "high", "xhigh", "max"]
-    );
+    // 스스로 일을 나누거나(`ultra`) 오래 도는 것(`persistent`)은 고를 수 없다.
+    let usual = ["low", "medium", "high", "xhigh", "max"];
+    assert!(all.iter().all(|own| levels(own) == usual), "{all:?}");
 
     let stage = Stage::recorded(Kind::Antigravity);
     let all = stage.ask(Kind::Antigravity);
     assert_eq!(stage.read("args"), "models\n");
-    assert_eq!(all.len(), 15);
-    assert!(
-        all.iter()
-            .all(|own| own.id.starts_with("gemini") && !own.name.contains("Orchestrator"))
-    );
-    assert_eq!(find(&all, "gemini-4-neon-low").name, "Gemini Neon (Low)");
-    assert!(find(&all, "gemini-4-hydrogen-low").is_usual);
+    let expected = ["Gemini Neon", "Gemini Carbon", "Gemini Helium", "Gemini Hydrogen"];
+    assert_eq!(names(&all, false), expected);
+    let neon = find(&all, "gemini-4-neon");
+    assert_eq!(levels(neon), ["low", "medium", "high", "xhigh"]);
+    // 부를 때는 도구가 준 이름표를 그대로 쓴다.
+    let labels: Vec<_> = neon.efforts.iter().filter_map(|own| own.model.as_deref()).collect();
+    let expected = [
+        "gemini-4-neon-low",
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high",
+        "gemini-4-neon-xhigh",
+    ];
+    assert_eq!(labels, expected);
+    assert_eq!(levels(find(&all, "gemini-4-carbon")), ["low", "medium", "high"]);
+    let usual: Vec<_> = all.iter().filter(|own| own.is_usual).collect();
+    assert_eq!(usual, [find(&all, "gemini-4-hydrogen")]);
 }
 
 #[test]
@@ -128,6 +140,34 @@ fn 길면_나누어_온_것을_모두_모은다() {
     fs::write(stage.0.path().join("record"), record).unwrap();
     assert_eq!(names(&stage.ask(Kind::Codex), false), ["가", "나"]);
     assert!(stage.read("sent").contains(r#""cursor":"둘째""#));
+}
+
+#[test]
+fn 규칙대로_나뉘지_않는_이름은_온_그대로_한_줄이다() {
+    let lines = [
+        "gemini-5-low\tGemini Five (Low)",
+        "gemini-5-preview\tGemini Five (Preview)",
+        "gemini-6-high\tGemini Six",
+        "gemini-7-low\tGemini Seven (High)",
+        "gemini-8-ultra\tGemini Eight (Ultra)",
+        "gemini-5-max\tGemini Five (Max)",
+    ];
+    let stage = Stage::new(&format!(
+        "printf '%s\\n' {}",
+        lines.map(|own| format!("'{own}'")).join(" ")
+    ));
+    let all = stage.ask(Kind::Antigravity);
+    let told: Vec<_> = all
+        .iter()
+        .map(|own| (&own.id[..], &own.name[..], levels(own)))
+        .collect();
+    let expected = [
+        ("gemini-5", "Gemini Five", vec!["low", "max"]),
+        ("gemini-5-preview", "Gemini Five (Preview)", vec![]),
+        ("gemini-6-high", "Gemini Six", vec![]),
+        ("gemini-7-low", "Gemini Seven (High)", vec![]),
+    ];
+    assert_eq!(told, expected);
 }
 
 #[test]

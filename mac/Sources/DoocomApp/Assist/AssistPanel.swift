@@ -452,7 +452,7 @@ final class AssistPanel: Surface {
     /// 회사와, 지금 답할 모델. 모델의 이름이 이미 회사를 말하면 한 번만 적는다: 'Claude · Opus 5.6', 'GPT-6.3-Astra'
     private func agentName(_ kind: String) -> String {
         let name = AssistCenter.name(kind)
-        guard let model = ModelChoices.current(chosen: preferences.assistModels[kind], known: preferences.assistKnown[kind] ?? []).map(ModelChoices.title) else { return name }
+        guard let model = center.agent(kind).flatMap({ center.choices($0, preferences).current.map(ModelChoices.title) }) else { return name }
         return model.hasPrefix(name) ? model : "\(name) · \(model)"
     }
 
@@ -471,7 +471,7 @@ final class AssistPanel: Surface {
         if let agent = assistant.agent {
             menu.addItem(.separator())
             let choices = NSMenu()
-            let own = center.choices(agent.kind, preferences)
+            let own = center.choices(agent, preferences)
             let usual = ClosureItem(own.usual) { [weak self] in self?.preferences.assistModels[agent.kind] = nil }
             usual.state = own.chosen == nil ? .on : .off
             choices.addItem(usual)
@@ -490,16 +490,15 @@ final class AssistPanel: Surface {
             let model = NSMenuItem(title: "\(AssistCenter.name(agent.kind))의 모델", action: nil, keyEquivalent: "")
             model.submenu = choices
             menu.addItem(model)
-            if let levels = AssistCenter.efforts[agent.kind] {
-                let own = NSMenu()
-                let now = preferences.assistEfforts[agent.kind] ?? agent.effort
-                for level in levels {
-                    let item = ClosureItem(level.name) { [weak self] in self?.preferences.assistEfforts[agent.kind] = level.value }
-                    item.state = level.value == now ? .on : .off
-                    own.addItem(item)
+            if !own.efforts.isEmpty {
+                let levels = NSMenu()
+                for level in own.efforts {
+                    let item = ClosureItem(ModelChoices.name(ofEffort: level)) { [weak self] in self?.preferences.assistEfforts[agent.kind] = level }
+                    item.state = level == own.effort ? .on : .off
+                    levels.addItem(item)
                 }
                 let effort = NSMenuItem(title: "추론 강도", action: nil, keyEquivalent: "")
-                effort.submenu = own
+                effort.submenu = levels
                 menu.addItem(effort)
             }
         }

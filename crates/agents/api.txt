@@ -17,6 +17,7 @@ fn models
 fn shell_path
 fn status
 struct Agent
+struct Effort { level, model }
 struct Image { kind, base64 }
 struct Launch { program, path, home, model, effort, thoughts, instructions, server, environment, gate }
 struct Model { id, name, efforts, is_usual, is_older }

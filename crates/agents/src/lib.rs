@@ -23,7 +23,7 @@ use std::{
 
 pub use faults::Fault;
 pub use find::{Status, find, shell_path, status};
-pub use models::{Model, models};
+pub use models::{Effort, Model, models};
 
 /// 우리 도구 서버의 이름. 세 연결이 모두 이 이름으로 우리 도구를 알아본다.
 pub const SERVER: &str = "doocom";

@@ -4,7 +4,7 @@
 
 use crate::{
     Event, Fault, Image, Launch, Reply, SERVER, Talk, faults,
-    models::{Listing, Model, Step},
+    models::{Effort, Listing, Model, Step},
     process::Plan,
 };
 use serde_json::{Value, json};
@@ -313,7 +313,7 @@ impl Listing for Models {
             Some(Model {
                 id: own["model"].as_str()?.to_owned(),
                 name: own["displayName"].as_str()?.to_owned(),
-                efforts: efforts.map(str::to_owned).collect(),
+                efforts: efforts.map(Effort::plain).collect(),
                 // 모델을 정하지 않고 보내므로 이 도구의 기본값이 답한다.
                 is_usual: own["isDefault"] == true,
                 is_older: false,
