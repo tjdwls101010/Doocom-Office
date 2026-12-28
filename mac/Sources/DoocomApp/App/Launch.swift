@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     @objc private func wearLook() {
         Look.wear(preferences.shownLook)
         showIcon()
+        followUpdates()
         AssistCenter.shared.fitDoor(preferences.assistIsOn && preferences.assistOpens)
     }
 
@@ -60,6 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         NSApp.activate()
         showIcon()
         AssistCenter.shared.fitDoor(preferences.assistIsOn && preferences.assistOpens)
+        Updates.shared = Updates(store: .standard)
+        Leaving.shared.onBack = { [weak self] in self?.panels["업데이트"].map { if $0.isVisible { $0.makeKeyAndOrderFront(nil) } } }
+        if let engine = SparkleEngine.make(Updates.shared) { Updates.shared.use(engine, checksDaily: preferences.updatesDaily) }
+        updatesDaily = preferences.updatesDaily
         NSApp.registerServicesMenuSendTypes([.string, .html], returnTypes: [.string, .html])
         // 앱이 갑자기 끝난 뒤에는 AppKit도 열려 있던 문서를 다시 연다. 그 뒤에 물어야 같은 문서가 두 번 열리지 않는다.
         perform(#selector(offerRecovery), with: nil, afterDelay: 0)
@@ -87,9 +92,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         for case let own as DocumentWindowController in NSDocumentController.shared.documents.flatMap(\.windowControllers) { own.assistant?.close(waits: true) }
         NSDocumentController.shared.documents.forEach { ($0 as? HancomDocument)?.recovery?.discard() }
         DocumentController.recovery?.finish()
+        Leaving.shared.write()
+    }
+
+    private var updatesDaily: Bool?
+
+    /// 설정에서 자동 확인을 켜거나 껐다.
+    private func followUpdates() {
+        guard let updatesDaily, updatesDaily != preferences.updatesDaily else { return }
+        self.updatesDaily = preferences.updatesDaily
+        try? Updates.shared.engine?.start(checksDaily: preferences.updatesDaily)
     }
 
     @objc private func offerRecovery() {
+        Leaving.shared.reopen()
         guard let store = DocumentController.recovery else { return }
         _ = RecoveryOffer.present(store.leftovers())
     }
@@ -107,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         case .about: show("\(Brand.current.name)에 관하여") { AboutView() }
         case .start: showStart()
         case .templates: showTemplates()
+        case .update: showUpdate()
         case .settings: show("설정") { [preferences] in SettingsView(preferences: preferences) }
         case .assistSettings:
             act(.settings)
@@ -156,6 +173,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         start.map { _ = window.makeFirstResponder($0) }
     }
 
+    /// 업데이트 창을 열고, 하던 일이 없으면 바로 확인한다.
+    private func showUpdate() {
+        guard Updates.shared.isAvailable else { return }
+        Updates.shared.open()
+        show("업데이트") { UpdateView(Updates.shared) { [weak self] in self?.panels["업데이트"]?.close() } }
+    }
+
     /// 떠 있는 그 이름의 창
     func panel(_ title: String) -> NSWindow? { panels[title] }
 
@@ -166,6 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             }
             let view = StartView(recents: recents, looks: LookCards.needed(preferences) ? LookCards(preferences) : nil, returning: returning)
             view.onTemplates = { [weak self] in self?.showTemplates() }
+            view.onUpdate = { [weak self] in self?.act(.update) }
             view.onNew = { (NSDocumentController.shared as? DocumentController)?.make($0) }
             view.onOpen = { NSDocumentController.shared.openDocument(nil) }
             view.onRecent = { url in
@@ -198,6 +223,7 @@ extension AppDelegate: NSMenuItemValidation {
     /// 문서가 있어야 하는 기능은 끈다.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let own = menuItem.representedObject as? MenuCommand, case .screen(let action) = CommandTable[own.id].action else { return false }
+        if action == .update { return Updates.shared.isAvailable }
         return [.start, .templates, .settings, .about, .shortcutHelp, .website].contains(action)
     }
 }

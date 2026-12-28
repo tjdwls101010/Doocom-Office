@@ -35,6 +35,7 @@ struct DocumentState: Equatable {
     var panels = Panels()
     /// 틀린 낱말에 밑줄을 긋는가. 창이 아니라 앱의 설정이다.
     var spelling = true
+    var canUpdate = false
     var zoom: CGFloat = 1
     /// 지금 화면이 보일 수 있는 배율
     var zoomRange: ClosedRange<CGFloat> = PageView.zoomRange

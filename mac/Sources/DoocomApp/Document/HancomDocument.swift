@@ -376,6 +376,21 @@ final class HancomDocument: NSDocument {
     /// 떠 있는 모양 창이 있으면 앞으로 가져오고 참을 준다.
     func holdsClosing(before what: String = "닫기") -> Bool { windows.contains { $0.holdsClosing(before: what) } }
 
+    /// 새 판으로 다시 켜려 한다. 대화상자나 시트가 열려 있으면 앞으로 가져오고 참을 준다. 그대로 닫으면 치던 값이 말없이 사라진다. 저장을 물은 뒤(`isAsked`)에는 그 시트가 아직 걷히는 중일 수 있어 대화상자만 본다.
+    func holdsLeaving(isAsked: Bool) -> Bool {
+        if isAsked, holdsClosing(before: "다시 켜기") { return true }
+        guard let own = windows.first(where: { isAsked ? $0.dialog?.isFloating == false : $0.isCovered }) else { return false }
+        own.window?.makeKeyAndOrderFront(nil)
+        own.say("열려 있는 창을 닫은 뒤에 다시 켜세요", isUrgent: true)
+        return true
+    }
+
+    /// 어디까지 고쳤는지. 치던 글자까지 넣고 센다.
+    var mark: String {
+        _ = settleTyping()
+        return "\(session?.recorded ?? 0) \(session?.state?.canRedo ?? false) \(isDocumentEdited)"
+    }
+
     /// 그만두기로 한 요청의 번호. 끝낼 때는 저장할지 묻기 전과 뒤에 두 번 지나므로, 같은 요청을 두 번 묻지 않는다.
     private var dropped: Int?
 

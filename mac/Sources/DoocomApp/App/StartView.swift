@@ -26,6 +26,9 @@ final class StartView: Surface, OpeningScreen {
     var onTemplates: () -> Void = {}
     var onOpen: () -> Void = {}
     var onRecent: (URL) -> Void = { _ in }
+    var onUpdate: () -> Void = {}
+    /// 버전 아래에 조용히 두는 새 버전
+    private let update = NSView()
 
     /// `looks`는 모습을 고른 적이 없는 사람에게만 보일 카드다. `returning`이면 템플릿을 보다 돌아온 것이라 그 칸에서 이어 간다.
     init(recents: [Recent], looks: NSView? = nil, returning: Bool = false) {
@@ -51,7 +54,7 @@ final class StartView: Surface, OpeningScreen {
         main.setCustomSpacing(Space.huge + Space.tiny, after: recents.isEmpty ? tiles : list)
         start = returning ? templates : recents.isEmpty ? papers.first : list.table
         let logo = LogoView(.leaf)
-        let name = column([logo, Label(brand.name, .systemFont(ofSize: 19, weight: .semibold)), Label("버전 \(brand.version)", Typeface.label, Palette.secondaryText)], spacing: Space.tiny)
+        let name = column([logo, Label(brand.name, .systemFont(ofSize: 19, weight: .semibold)), Label("버전 \(brand.version)", Typeface.label, Palette.secondaryText), update], spacing: Space.tiny)
         name.setCustomSpacing(Space.medium, after: logo)
         let notice = Label(brand.independenceNotice, Typeface.caption, Palette.secondaryText, wraps: true)
         notice.preferredMaxLayoutWidth = 176
@@ -71,6 +74,20 @@ final class StartView: Surface, OpeningScreen {
             main.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 40), main.leadingAnchor.constraint(equalTo: line.trailingAnchor, constant: 24), main.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24),
             main.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
         ])
+        NotificationCenter.default.addObserver(self, selector: #selector(showUpdate), name: Updates.changed, object: nil)
+        showUpdate()
+    }
+
+    @objc private func showUpdate() {
+        let title = Updates.shared.badge
+        update.isHidden = title == nil
+        guard title != (update.subviews.first as? ToolButton)?.title else { return }
+        update.subviews.forEach { $0.removeFromSuperview() }
+        guard let title else { return }
+        let own = ToolButton(title, icon: nil, look: .menu) { [weak self] _ in self?.onUpdate() }
+        own.takesFocus = true
+        // 단추의 글이 위의 버전과 같은 데서 시작한다.
+        own.pin(to: update, insets: NSEdgeInsets(top: 0, left: -6, bottom: 0, right: 0))
     }
 
     @available(*, unavailable)

@@ -537,7 +537,7 @@ struct ChromeTests {
         let bar = MainMenu.make(appName: Brand.current.name, keymap: Keymap())
         let titles = { (index: Int) in bar.items[index].submenu?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? [] }
         let name = Brand.current.name
-        #expect(titles(0) == ["\(name)에 관하여", "-", "설정…", "-", "서비스", "-", "\(name) 가리기", "기타 가리기", "모두 보기", "-", "\(name) 종료"])
+        #expect(titles(0) == ["\(name)에 관하여", "업데이트 확인…", "-", "설정…", "-", "서비스", "-", "\(name) 가리기", "기타 가리기", "모두 보기", "-", "\(name) 종료"])
         #expect(bar.items.first { $0.title == "윈도우" }?.submenu?.items.contains { $0.title == "모두 앞으로 가져오기" } == true)
         let bench = try Bench.report(.text(Report.body, 0, 2))
         #expect(bench.page.validRequestor(forSendType: .string, returnType: .string) as? PageView === bench.page)
