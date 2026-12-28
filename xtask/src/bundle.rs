@@ -355,13 +355,20 @@ pub fn test(part: Part) -> Result<()> {
     let mut package = vec!["--package-path".to_owned(), "mac".into()];
     package.extend(testing_framework()?);
     run(swift_command(profile, "build", &package)?.arg("--build-tests"))?;
-    let units = test_units(&test_list(profile, &package)?);
-    let all: usize = units.iter().map(|own| own.tests).sum();
-    // 목록이 잘려 오면 빠진 시험을 아무도 돌리지 않는다. 나누어 돌리는 기계마다 같은 목록을 받았는지도 이것으로 안다.
+    // 목록이 잘려 오면 빠진 시험을 아무도 돌리지 않는다. 나누어 돌리는 기계마다 같은 목록을 받았는지도 이것으로 안다. GitHub에서 가끔 끝이 잘려 와서 몇 번 다시 받는다.
     let written = written_tests(Path::new("mac/Tests"))?;
-    if all != written {
-        bail!("소스에는 시험이 {written}개인데 목록에는 {all}개다");
-    }
+    let mut tries = 0..3;
+    let units = loop {
+        let units = test_units(&test_list(profile, &package)?);
+        let all: usize = units.iter().map(|own| own.tests).sum();
+        if all == written {
+            break units;
+        }
+        println!("소스에는 시험이 {written}개인데 목록에는 {all}개다");
+        if tries.next().is_none() {
+            bail!("시험의 목록을 온전히 받지 못했다");
+        }
+    };
     let mine = share(units, part.of).swap_remove(part.own);
     let expected: usize = mine.iter().map(|own| own.tests).sum();
     // 저마다 문서와 글꼴을 메모리에 올리므로 CPU를 다 채우지 않는다.
@@ -390,7 +397,7 @@ pub fn test(part: Part) -> Result<()> {
         bail!("화면 시험 실패\n{}", failed.join("\n"));
     }
     let ran = ran.into_inner();
-    println!("화면 시험 {}/{}: {ran}개 통과, 모두 {all}개", part.own + 1, part.of);
+    println!("화면 시험 {}/{}: {ran}개 통과, 모두 {written}개", part.own + 1, part.of);
     if ran != expected {
         bail!("이 기계의 시험은 {expected}개인데 {ran}개만 돌았다");
     }
