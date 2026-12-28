@@ -93,7 +93,7 @@ pub unsafe extern "C" fn doocom_ai_find(programs: *const c_char) -> *mut c_char 
     give(found.to_string())
 }
 
-/// 이 도구에서 고를 수 있는 모델들: `[{"id", "name", "efforts": [], "is_usual", "is_older"}]`. 묻지 못했으면 빈 목록이다. `kind`는 실행 파일의 이름, `program`은 찾은 실행 파일, `path`는 로그인 셸의 `PATH`, `folder`는 `doocom_desk_open`에 준 것이다. 대화를 시작하지 않아 한도를 쓰지 않지만 몇 초 걸리기도 하므로 주 스레드에서 부르지 않는다. `doocom_ai_find`와 따로인 것은, 느린 도구 하나가 셋을 찾는 일까지 늦추지 않게 하려는 것이다.
+/// 이 도구에서 고를 수 있는 모델들: `[{"id", "name", "efforts": [{"level", "model"}], "is_usual", "is_older"}]`. `efforts`는 낮은 것부터고, `model`이 있으면 노력 수준을 따로 주지 않고 그 이름의 모델을 부른다. 묻지 못했으면 빈 목록이다. `kind`는 실행 파일의 이름, `program`은 찾은 실행 파일, `path`는 로그인 셸의 `PATH`, `folder`는 `doocom_desk_open`에 준 것이다. 대화를 시작하지 않아 한도를 쓰지 않지만 몇 초 걸리기도 하므로 주 스레드에서 부르지 않는다. `doocom_ai_find`와 따로인 것은, 느린 도구 하나가 셋을 찾는 일까지 늦추지 않게 하려는 것이다.
 ///
 /// # Safety
 /// 넷 다 0으로 끝나는 문자열이어야 한다.
@@ -115,8 +115,12 @@ pub unsafe extern "C" fn doocom_ai_models(
         };
         let found = doocom_assist::models(kind, Path::new(program), Some(path.as_ref()), Path::new(folder));
         let each = found.into_iter().map(|own| {
+            let efforts = own.efforts.into_iter();
+            let efforts: Vec<Value> = efforts
+                .map(|own| json!({ "level": own.level, "model": own.model }))
+                .collect();
             json!({
-                "id": own.id, "name": own.name, "efforts": own.efforts,
+                "id": own.id, "name": own.name, "efforts": efforts,
                 "is_usual": own.is_usual, "is_older": own.is_older,
             })
         });

@@ -632,6 +632,23 @@ fn 고른_모델이_없어졌으면_다른_모델로_답하지_않는다() {
     assert_eq!(ask(Some(&gone)), (Event::Failed(Fault::Model(gone.clone())), false));
     assert_eq!(ask(Kind::Antigravity.usual().0), (Event::Ended, true));
     assert_eq!(ask(None), (Event::Ended, true));
+    // 있다고 해 놓고 바꾸기를 거절해도 같다.
+    let refused = r#"> 
+< {"id":1,"result":{}}
+> 
+< {"id":2,"result":{"sessionId":"s","models":{"availableModels":[{"modelId":"gemini-9-low","name":"Gemini Nine (Low)"}],"currentModelId":"gemini-8-low"}}}
+> 
+< {"id":3,"error":{"message":"not allowed"}}
+> 
+< {"id":4,"result":{"stopReason":"end_turn"}}"#;
+    let mut stage = Stage::replaying(refused);
+    stage.launch.model = Some("gemini-9-low".into());
+    let (agent, events) = stage.start(Kind::Antigravity);
+    agent.say("부탁", &[]);
+    assert_eq!(
+        hear(&events, |_| {}).1,
+        Event::Failed(Fault::Model("gemini-9-low".into()))
+    );
 }
 
 #[test]

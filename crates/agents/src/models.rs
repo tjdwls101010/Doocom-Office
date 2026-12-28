@@ -20,13 +20,36 @@ pub struct Model {
     pub id: String,
     /// 도구가 알려 준 정식 이름
     pub name: String,
-    /// 고를 수 있는 노력 수준. 도구가 준 차례다. 없으면 그 모델은 받지 않는다.
-    pub efforts: Vec<String>,
+    /// 고를 수 있는 노력 수준. 낮은 것부터다. 없으면 그 모델은 받지 않는다.
+    pub efforts: Vec<Effort>,
     /// 따로 고르지 않았을 때 답하는 모델
     pub is_usual: bool,
     /// 도구가 옛 모델로 따로 묶어 둔 것
     pub is_older: bool,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Effort {
+    /// 도구의 말 그대로: `low`, `xhigh`
+    pub level: String,
+    /// 이 수준의 모델을 부르는 이름. 노력 수준을 따로 받지 않고 모델의 이름에 넣은 도구에만 있다. 이어 붙여 만들면 없는 이름이 생길 수 있어 도구가 준 것을 그대로 쥔다.
+    pub model: Option<String>,
+}
+
+impl Effort {
+    pub(crate) fn plain(level: &str) -> Effort {
+        Effort {
+            level: level.to_owned(),
+            model: None,
+        }
+    }
+}
+
+/// 아는 노력 수준. 낮은 것부터다.
+pub(crate) const LEVELS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/// 고를 수 없게 하는 것. 스스로 일을 나누거나 오래 도는 것이라 문서 고치기에 맞지 않는다.
+pub(crate) const BARRED: [&str; 2] = ["ultra", "persistent"];
 
 /// 목록을 묻는 법. 도구마다 다르다.
 pub(crate) trait Listing: Send {
@@ -68,7 +91,7 @@ pub fn models(kind: Kind, program: &Path, path: Option<&OsStr>, home: &Path) -> 
     };
     listing.opening().into_iter().for_each(|line| process.0.write(line));
     let start = Instant::now();
-    let found = loop {
+    let mut found = loop {
         match heard.recv_timeout(PATIENCE.saturating_sub(start.elapsed())) {
             Ok(Said::Line(line)) => match listing.read(&line) {
                 Step::Wait => {}
@@ -80,5 +103,8 @@ pub fn models(kind: Kind, program: &Path, path: Option<&OsStr>, home: &Path) -> 
         }
     };
     process.0.finish();
+    for own in &mut found {
+        own.efforts.retain(|own| !BARRED.contains(&&own.level[..]));
+    }
     found
 }

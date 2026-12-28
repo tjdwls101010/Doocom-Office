@@ -48,6 +48,7 @@ struct Room
 struct Setup { folder, helper, silence, rest }
 struct Visitor
 type Refused
+use doocom_agents::Effort
 use doocom_agents::Kind
 use doocom_agents::Model
 use doocom_agents::Status

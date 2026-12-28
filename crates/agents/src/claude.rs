@@ -2,7 +2,7 @@
 
 use crate::{
     Event, Fault, Image, Kind, Launch, Reply, SERVER, Talk, faults,
-    models::{Listing, Model, Step},
+    models::{Effort, Listing, Model, Step},
     our_tool,
     process::Plan,
 };
@@ -113,7 +113,7 @@ impl Listing for Models {
             (id != "default").then_some(Model {
                 id: id.to_owned(),
                 name: own["displayName"].as_str()?.to_owned(),
-                efforts: efforts.filter_map(Value::as_str).map(str::to_owned).collect(),
+                efforts: efforts.filter_map(Value::as_str).map(Effort::plain).collect(),
                 is_usual: Kind::Claude.usual().0 == Some(id),
                 is_older: own["overflow"] == true,
             })
