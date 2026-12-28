@@ -2,15 +2,48 @@
 
 use anyhow::{Context, Result, bail};
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::Mutex,
+    str::FromStr,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
-const LIBRARY: &str = "target/release/libdoocom_ffi.a";
+/// 앱이 쓰는 엔진과 `doocom`을 만드는 프로필
+#[derive(Clone, Copy)]
+enum Profile {
+    /// 내보내는 것
+    Release,
+    /// `release`에 증분만 켠 것. 맥북에서 한 줄을 고치고 다시 만드는 데 22초가 3초가 된다. 증분은 느린 코드를 만들 수 있어 내보내는 것과 속도를 재는 일에는 쓰지 않는다.
+    Fast,
+}
+
+impl Profile {
+    /// 화면 시험이 쓸 것. GitHub에서는 처음부터 빌드하므로 증분이 주는 것이 없다.
+    fn for_tests() -> Self {
+        match std::env::var_os("CI") {
+            Some(_) => Profile::Release,
+            None => Profile::Fast,
+        }
+    }
+
+    /// cargo가 부르는 이름이고 `target` 아래의 폴더 이름
+    fn name(self) -> &'static str {
+        match self {
+            Profile::Release => "release",
+            Profile::Fast => "fast",
+        }
+    }
+
+    fn library(self) -> PathBuf {
+        Path::new("target").join(self.name()).join("libdoocom_ffi.a")
+    }
+}
 
 /// 훑어보기 확장마다의 폴더 이름과, Info.plist가 가리키는 클래스와, 시스템이 그 클래스를 부르는 틀. 틀의 규약만 쓰면 링커가 틀을 빼 버리므로 이름을 말해야 한다.
 const EXTENSIONS: [[&str; 3]; 2] = [
@@ -32,11 +65,12 @@ const HWP_ELSEWHERE: [&str; 4] = [
 ];
 
 pub fn bundle() -> Result<()> {
-    build_engine()?;
+    let profile = Profile::Release;
+    build_engine(profile)?;
     let package = ["--package-path", "mac", "--configuration", "release"];
-    let built = products("release")?.join("Doocom");
-    forget_older(&built)?;
-    swift("build", &package)?;
+    let built = products(profile, "release")?.join("Doocom");
+    forget_older(&built, profile)?;
+    run(&mut swift_command(profile, "build", &package)?)?;
 
     let brand = Brand::read()?;
     let app = Path::new("dist").join(format!("{}.app", brand.name));
@@ -150,7 +184,7 @@ fn build_extension([name, class, framework]: [&str; 3], extension: &Path, brand:
         ])
         .args(["-I", "mac/Sources/CDoocom/include"])
         .args(sources)
-        .arg(LIBRARY)
+        .arg(Profile::Release.library())
         .args(["-framework", framework])
         .args([
             "-Xlinker",
@@ -203,32 +237,103 @@ fn sign(target: &Path, entitlements: Option<&str>) -> Result<()> {
 }
 
 /// 오래 걸려 함수마다 나누어 돌리는 묶음. 나머지는 묶음째 돌린다.
-const LONG_SUITES: [&str; 3] = ["DialogKeepTests", "DialogTests", "WanderTests"];
+const LONG_SUITES: [&str; 5] = [
+    "AssistTests",
+    "DialogKeepTests",
+    "DialogTests",
+    "EditingTests",
+    "WanderTests",
+];
+
+/// GitHub에서 재서 5초를 넘긴 것들의 초(2026-12-27). 기계 여럿에 비슷하게 나누고 긴 것부터 돌리는 데만 쓰므로 어긋나도 시험을 빠뜨리지 않는다. 여기 없는 것은 `USUAL_SECONDS`로 친다.
+const SECONDS: [(&str, u32); 16] = [
+    ("AppWindowTests", 13),
+    ("ChromeTests", 38),
+    ("DialogKeepTests/onlyOne", 94),
+    ("DialogKeepTests/untouched", 21),
+    ("DialogTests/changesOneThing", 31),
+    ("DialogTests/faces", 17),
+    ("FieldTests", 11),
+    ("FileMenuTests", 10),
+    ("HandsTests", 44),
+    ("LivePanelTests", 17),
+    ("LookTests", 11),
+    ("NumberTests", 11),
+    ("RecoveryTests", 23),
+    ("SavingTests", 14),
+    ("SlidingTests", 10),
+    ("WindowTests", 9),
+];
+const USUAL_SECONDS: u32 = 3;
+
+/// 나눈 시험 가운데 이 기계의 몫. `1/2`처럼 적는다.
+#[derive(Clone, Copy)]
+pub struct Part {
+    /// 0부터
+    own: usize,
+    of: usize,
+}
+
+impl FromStr for Part {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let parsed = text
+            .split_once('/')
+            .and_then(|(own, of)| Some((own.parse::<usize>().ok()?, of.parse::<usize>().ok()?)));
+        match parsed {
+            Some((own, of)) if (1..=of).contains(&own) => Ok(Part { own: own - 1, of }),
+            _ => Err("1/2처럼 적는다".into()),
+        }
+    }
+}
+
+/// 따로 돌릴 것 하나
+#[derive(Clone)]
+struct Unit {
+    /// `DoocomAppTests.묶음`이나 `DoocomAppTests.묶음/함수`
+    name: String,
+    /// 이 안에 든 시험의 수
+    tests: usize,
+    seconds: u32,
+}
 
 /// 창 없이 도는 화면·입력 시험
 ///
 /// 화면의 시험은 모두 주 스레드에서 돌아 한 프로세스로는 CPU 하나만 쓴다. 한 번 빌드한 뒤 묶음마다 프로세스를 나누어 함께 돌린다. 시험은 저마다의 임시 폴더와 클립보드를 써서 서로 기대지 않는다.
-pub fn test() -> Result<()> {
-    build_engine()?;
-    forget_older(&products("debug")?.join("DoocomPackageTests.xctest/Contents/MacOS/DoocomPackageTests"))?;
+pub fn test(part: Part) -> Result<()> {
+    let profile = Profile::for_tests();
+    build_engine(profile)?;
+    let executable = "DoocomPackageTests.xctest/Contents/MacOS/DoocomPackageTests";
+    forget_older(&products(profile, "debug")?.join(executable), profile)?;
     let mut package = vec!["--package-path".to_owned(), "mac".into()];
     package.extend(testing_framework()?);
-    run(swift_command("build", &package)?.arg("--build-tests"))?;
-    let units = test_units(&test_list(&package)?);
-    if units.is_empty() {
-        bail!("시험이 하나도 없다");
+    run(swift_command(profile, "build", &package)?.arg("--build-tests"))?;
+    let units = test_units(&test_list(profile, &package)?);
+    let all: usize = units.iter().map(|own| own.tests).sum();
+    // 목록이 잘려 오면 빠진 시험을 아무도 돌리지 않는다. 나누어 돌리는 기계마다 같은 목록을 받았는지도 이것으로 안다.
+    let written = written_tests(Path::new("mac/Tests"))?;
+    if all != written {
+        bail!("소스에는 시험이 {written}개인데 목록에는 {all}개다");
     }
+    let mine = share(units, part.of).swap_remove(part.own);
+    let expected: usize = mine.iter().map(|own| own.tests).sum();
     // 저마다 문서와 글꼴을 메모리에 올리므로 CPU를 다 채우지 않는다.
     let workers = std::thread::available_parallelism().map_or(2, |own| own.get().saturating_sub(2).clamp(2, 6));
-    let queue = Mutex::new(units.into_iter());
+    let queue = Mutex::new(mine.into_iter());
     let failed = Mutex::new(vec![]);
+    let ran = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
                 while let Some(unit) = queue.lock().ok().and_then(|mut own| own.next()) {
-                    let result = test_unit(&unit, &package);
-                    if let (Err(error), Ok(mut failed)) = (result, failed.lock()) {
-                        failed.push(format!("{unit}: {error:#}"));
+                    match test_unit(profile, &unit, &package) {
+                        Ok(()) => _ = ran.fetch_add(unit.tests, Ordering::Relaxed),
+                        Err(error) => {
+                            if let Ok(mut failed) = failed.lock() {
+                                failed.push(format!("{}: {error:#}", unit.name));
+                            }
+                        }
                     }
                 }
             });
@@ -238,29 +343,78 @@ pub fn test() -> Result<()> {
     if !failed.is_empty() {
         bail!("화면 시험 실패\n{}", failed.join("\n"));
     }
+    let ran = ran.into_inner();
+    println!("화면 시험 {}/{}: {ran}개 통과, 모두 {all}개", part.own + 1, part.of);
+    if ran != expected {
+        bail!("이 기계의 시험은 {expected}개인데 {ran}개만 돌았다");
+    }
     Ok(())
 }
 
-/// 따로 돌릴 것들의 이름. `list`는 `swift test list`의 답으로, 한 줄이 `DoocomAppTests.묶음/함수(인자)`다. 긴 묶음을 앞에 두어 끝에 혼자 남지 않게 한다.
-fn test_units(list: &str) -> Vec<String> {
-    let mut long = BTreeSet::new();
-    let mut short = BTreeSet::new();
+/// 소스에 적힌 시험의 수
+fn written_tests(folder: &Path) -> Result<usize> {
+    let mut count = 0;
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            count += written_tests(&path)?;
+        } else if path.extension().is_some_and(|own| own == "swift") {
+            let text = fs::read_to_string(&path)?;
+            count += text
+                .lines()
+                .filter(|line| line.trim_start().starts_with("@Test"))
+                .count();
+        }
+    }
+    Ok(count)
+}
+
+/// 따로 돌릴 것들. `list`는 `swift test list`의 답으로, 한 줄이 `DoocomAppTests.묶음/함수(인자)`다.
+fn test_units(list: &str) -> Vec<Unit> {
+    let mut units: BTreeMap<String, usize> = BTreeMap::new();
     for line in list.lines().filter(|line| line.starts_with("DoocomAppTests.")) {
         let suite = line.split('/').next().unwrap_or(line);
-        let name = suite.trim_start_matches("DoocomAppTests.");
-        match LONG_SUITES.contains(&name) {
-            true => long.insert(line.split('(').next().unwrap_or(line).to_owned()),
-            false => short.insert(suite.to_owned()),
+        let name = match LONG_SUITES.contains(&suite.trim_start_matches("DoocomAppTests.")) {
+            true => line.split('(').next().unwrap_or(line),
+            false => suite,
         };
+        *units.entry(name.to_owned()).or_default() += 1;
     }
-    long.into_iter().chain(short).collect()
+    let seconds = |name: &str| {
+        let own = name.trim_start_matches("DoocomAppTests.");
+        SECONDS
+            .iter()
+            .find(|(known, _)| *known == own)
+            .map_or(USUAL_SECONDS, |(_, seconds)| *seconds)
+    };
+    units
+        .into_iter()
+        .map(|(name, tests)| Unit {
+            seconds: seconds(&name),
+            name,
+            tests,
+        })
+        .collect()
+}
+
+/// 걸리는 시간이 비슷하게 `count`로 나눈다. 긴 것부터 그때까지 가장 가벼운 쪽에 담으므로, 저마다 긴 것이 앞에 있어 끝에 혼자 남지 않는다. 같은 목록이면 어느 기계에서나 같게 나뉜다.
+fn share(mut units: Vec<Unit>, count: usize) -> Vec<Vec<Unit>> {
+    units.sort_by(|a, b| b.seconds.cmp(&a.seconds).then_with(|| a.name.cmp(&b.name)));
+    let mut parts = vec![(0, vec![]); count];
+    for unit in units {
+        if let Some(lightest) = parts.iter_mut().min_by_key(|(seconds, _)| *seconds) {
+            lightest.0 += unit.seconds;
+            lightest.1.push(unit);
+        }
+    }
+    parts.into_iter().map(|(_, units)| units).collect()
 }
 
 /// 시험의 목록. 한 줄이 시험 하나고 `이름(인자)`로 끝난다. GitHub에서 드물게 줄의 뒤가 잘려 와서 없는 이름의 시험을 돌리려다 실패했다. 온전하지 않은 줄이 있으면 다시 받는다.
-fn test_list(package: &[String]) -> Result<String> {
+fn test_list(profile: Profile, package: &[String]) -> Result<String> {
     for _ in 0..5 {
         let options = [&["list".to_owned()][..], package, &["--skip-build".into()]].concat();
-        let listed = swift_command("test", &options)?.output()?;
+        let listed = swift_command(profile, "test", &options)?.output()?;
         if !listed.status.success() {
             bail!("시험의 목록을 받지 못했다: {}", String::from_utf8_lossy(&listed.stderr));
         }
@@ -274,11 +428,12 @@ fn test_list(package: &[String]) -> Result<String> {
     bail!("시험의 목록이 다섯 번 모두 잘려 왔다")
 }
 
-/// 이름이 `unit`인 묶음이나 함수의 시험을 프로세스 하나에서 돌리고, 끝나면 말한 것을 한꺼번에 보인다.
-fn test_unit(unit: &str, package: &[String]) -> Result<()> {
+/// 묶음이나 함수 하나의 시험을 프로세스 하나에서 돌리고, 끝나면 말한 것을 한꺼번에 보인다.
+fn test_unit(profile: Profile, unit: &Unit, package: &[String]) -> Result<()> {
     // 이름이 다른 이름의 앞부분이어도 섞이지 않게 뒤를 막는다.
-    let filter = format!("^{}[/(]", unit.replace('.', "\\."));
-    let output = swift_command("test", package)?
+    let Unit { name, tests, .. } = unit;
+    let filter = format!("^{}[/(]", name.replace('.', "\\."));
+    let output = swift_command(profile, "test", package)?
         .args(["--skip-build", "--ignore-lock", "--filter", &filter])
         .output()?;
     let said = [output.stdout, output.stderr].concat();
@@ -287,17 +442,18 @@ fn test_unit(unit: &str, package: &[String]) -> Result<()> {
     // 시험이 실행 고리를 멈추면 남은 시험을 돌리지 않고도 성공으로 끝난다. 그래서 끝까지 갔다는 줄을 따로 확인한다.
     let ended = said.lines().find(|line| line.contains("Test run with "));
     match (output.status.success(), ended) {
-        (true, Some(line)) if !line.contains("with 0 tests") => {
+        (true, Some(line)) if line.contains(&format!("Test run with {tests} test")) => {
             println!(
-                "{unit}: {}",
+                "{name}: {}",
                 line.trim_start_matches(|own: char| !own.is_ascii_alphanumeric())
             );
             Ok(())
         }
-        (true, _) => bail!("시험이 끝까지 돌지 않았다"),
+        (true, Some(line)) => bail!("시험 {tests}개를 돌려야 하는데 다르게 돌았다: {line}"),
+        (true, None) => bail!("시험이 끝까지 돌지 않았다"),
         (false, _) => {
             let lines: Vec<&str> = said.lines().filter(|line| !is_noise(line)).collect();
-            println!("{unit}\n{}", lines.join("\n"));
+            println!("{name}\n{}", lines.join("\n"));
             bail!("{}", output.status)
         }
     }
@@ -325,15 +481,15 @@ fn testing_framework() -> Result<Vec<String>> {
 }
 
 /// 앱이 쓰는 라이브러리와 `doocom`을 만든다. 두컴 AI는 `doocom mcp`로 문서에 닿으므로 앱도, 가짜 AI로 하는 화면 시험도 둘 다 있어야 한다. 따로 빌드하면 함께 쓰는 crate의 기능이 달라져 엔진을 두 번 컴파일하므로 한 명령으로 만든다.
-fn build_engine() -> Result<()> {
+fn build_engine(profile: Profile) -> Result<()> {
     let packages = ["--package", "doocom-ffi", "--package", "doocom-cli"];
     run(Command::new(env!("CARGO"))
-        .args(["build", "--release", "--locked"])
+        .args(["build", "--locked", "--profile", profile.name()])
         .args(packages))
 }
 
 /// SwiftPM이 만든 것을 두는 폴더
-fn products(configuration: &str) -> Result<PathBuf> {
+fn products(profile: Profile, configuration: &str) -> Result<PathBuf> {
     let args = [
         "--package-path",
         "mac",
@@ -341,7 +497,7 @@ fn products(configuration: &str) -> Result<PathBuf> {
         configuration,
         "--show-bin-path",
     ];
-    let shown = swift_command("build", &args)?.output()?;
+    let shown = swift_command(profile, "build", &args)?.output()?;
     if !shown.status.success() {
         bail!(
             "swift build --show-bin-path 실패: {}",
@@ -352,20 +508,17 @@ fn products(configuration: &str) -> Result<PathBuf> {
 }
 
 /// 엔진보다 먼저 만든 실행 파일을 지운다. SwiftPM은 엔진의 라이브러리가 바뀐 것을 몰라, Swift 소스가 그대로면 옛 엔진이 든 실행 파일을 그대로 둔다.
-fn forget_older(executable: &Path) -> Result<()> {
+fn forget_older(executable: &Path, profile: Profile) -> Result<()> {
     let made = |path: &Path| fs::metadata(path).and_then(|own| own.modified());
     match made(executable) {
-        Ok(built) if built < made(Path::new(LIBRARY))? => Ok(fs::remove_file(executable)?),
+        Ok(built) if built < made(&profile.library())? => Ok(fs::remove_file(executable)?),
         _ => Ok(()),
     }
 }
 
-fn swift(action: &str, args: &[&str]) -> Result<()> {
-    run(&mut swift_command(action, args)?)
-}
-
-fn swift_command(action: &str, args: &[impl AsRef<OsStr>]) -> Result<Command> {
-    let library = fs::canonicalize(LIBRARY).with_context(|| format!("{LIBRARY}가 없다"))?;
+fn swift_command(profile: Profile, action: &str, args: &[impl AsRef<OsStr>]) -> Result<Command> {
+    let library = profile.library();
+    let library = fs::canonicalize(&library).with_context(|| format!("{}가 없다", library.display()))?;
     let mut command = Command::new("swift");
     command.arg(action).args(args).env("DOOCOM_LIB", library);
     Ok(command)
