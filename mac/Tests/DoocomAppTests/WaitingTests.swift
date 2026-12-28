@@ -37,7 +37,7 @@ struct WaitingTests {
         var shown: [String] = []
         StartView.reveal = { shown.append($0.lastPathComponent) }
         let start = clock.measure { bench.window.export("pdf", to: url) }
-        #expect(bench.window.exporting != nil && act(bench)?.title == "멈추기" && start < .milliseconds(150), "\(start)")
+        #expect(bench.window.exporting != nil && act(bench)?.title == "멈추기")
         bench.page.insertText("나중에 친 글", replacementRange: NSRange(location: NSNotFound, length: 0))
         bench.window.refreshNow()
         // 다른 내보내기를 겹쳐 시작하지 않는다.
@@ -54,7 +54,9 @@ struct WaitingTests {
             if let fraction, fraction > 0, fraction < 1 { sawProgress = true }
             return bench.window.exporting == nil
         }
-        #expect(sawProgress && stalled < (clock.now - began) / 4, "\(stalled) / \(clock.now - began)")
+        // 시작하는 데 걸린 시간도 만드는 시간에 견준다. 밀리초로 정해 두면 느린 기계에서 우리 탓 없이 진다.
+        let whole = clock.now - began
+        #expect(sawProgress && stalled < whole / 4 && start < whole / 10, "\(start), \(stalled) / \(whole)")
         #expect(said(bench) == "“보고서.pdf”로 내보냈습니다" && act(bench)?.title == "Finder에서 보기")
         act(bench)?.press()
         #expect(shown == ["보고서.pdf"])
