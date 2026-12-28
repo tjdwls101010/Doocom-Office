@@ -55,6 +55,11 @@ struct Root {
 }
 
 fn main() -> anyhow::Result<()> {
+    // `cargo xtask help corpus`. clap은 넘겨주는 명령의 도움말을 모른다.
+    let given: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if given.first().is_some_and(|own| own == "help") && engine::knows(&given[1..]) {
+        return engine::run(&[given[1].clone(), "--help".into()]);
+    }
     match Cli::parse().command {
         Command::Ci => ci::run(),
         Command::Layers(Root { root }) => layers::run(&root),

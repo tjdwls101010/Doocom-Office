@@ -360,10 +360,12 @@ fn written_tests(folder: &Path) -> Result<usize> {
             count += written_tests(&path)?;
         } else if path.extension().is_some_and(|own| own == "swift") {
             let text = fs::read_to_string(&path)?;
-            count += text
-                .lines()
-                .filter(|line| line.trim_start().starts_with("@Test"))
-                .count();
+            let is_test = |line: &&str| {
+                // `@MainActor @Test func`처럼 앞에 다른 것이 붙기도 한다.
+                let mut words = line.split_whitespace();
+                !line.trim_start().starts_with("//") && words.any(|own| own == "@Test" || own.starts_with("@Test("))
+            };
+            count += text.lines().filter(is_test).count();
         }
     }
     Ok(count)
@@ -443,6 +445,13 @@ fn test_unit(profile: Profile, unit: &Unit, package: &[String]) -> Result<()> {
     let ended = said.lines().find(|line| line.contains("Test run with "));
     match (output.status.success(), ended) {
         (true, Some(line)) if line.contains(&format!("Test run with {tests} test")) => {
+            // 건너뛴 시험도 통과한 수에 든다. 이 Mac에 맞춤법 검사기가 없을 때처럼 조건이 맞지 않은 것이다. 지키는 것이 줄었으므로 말한다.
+            for skipped in said
+                .lines()
+                .filter(|line| line.contains("Test ") && line.contains(" skipped"))
+            {
+                println!("{name}: 건너뜀: {}", skipped.trim());
+            }
             println!(
                 "{name}: {}",
                 line.trim_start_matches(|own: char| !own.is_ascii_alphanumeric())

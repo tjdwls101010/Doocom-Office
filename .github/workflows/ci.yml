@@ -26,19 +26,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
-      # PR의 합친 커밋, main의 스쿼시 커밋, ci/ 가지의 커밋은 모두 첫 부모와의 차이가 바뀐 것 전부다. 손으로 돌린 다른 가지는 그렇지 않으므로 모두 돌린다.
+      # 무엇과 견줄지: PR은 합친 커밋의 첫 부모, main에 올린 것은 올리기 전의 끝(커밋 여럿을 한 번에 올리기도 한다), 손으로 돌린 것은 지금의 main이다. 알 수 없으면 모두 돌린다.
       - id: look
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF_NAME" != ci/* ]]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; exit
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base=$(git rev-parse HEAD^1) ;;
+            push) base=$BEFORE ;;
+            *) base=$(git ls-remote origin refs/heads/main | cut -f1) ;;
+          esac
+          code=true
+          if git fetch -q --depth=1 origin "$base"; then
+            # 이름에 따옴표나 줄바꿈이 들어도 그대로 읽게 0으로 가른다.
+            git diff --no-renames --name-only -z "$base" HEAD > files
+            tr '\0' '\n' < files
+            if [[ -s files ]] && ! grep -zqvE '^(docs/|\.claude/plans/|[^/]+\.md$)' files; then code=false; fi
           fi
-          files=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)
-          echo "$files"
-          if [[ -n "$files" ]] && ! grep -qvE '^(docs/|\.claude/plans/|[^/]+\.md$)' <<< "$files"; then
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
   # 엔진의 시험과 화면의 시험은 서로 기대지 않으므로 나란히 돌린다. 화면의 시험은 다시 둘로 나눈다. macos-26이어야 그 판의 화면 기능이 컴파일된다.
   macos:
     needs: changes
