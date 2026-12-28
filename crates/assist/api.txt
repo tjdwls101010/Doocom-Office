@@ -1,5 +1,5 @@
 enum AttachError { Io, Large, Unknown, Document }
-enum Event { Models, Step, Thinking, Thought, Message, Text, Aside, Editing, Finished, Fitted, Clashed, Stopped, Failed }
+enum Event { Step, Thinking, Thought, Message, Text, Aside, Editing, Finished, Fitted, Clashed, Stopped, Failed }
 enum Mode { Ask, Review, Auto }
 enum NoDoor { Closed, Lost }
 enum NotAsked { Busy, Place }
@@ -49,7 +49,9 @@ struct Setup { folder, helper, silence, rest }
 struct Visitor
 type Refused
 use doocom_agents::Kind
+use doocom_agents::Model
 use doocom_agents::Status
 use doocom_agents::find
+use doocom_agents::models
 use doocom_agents::shell_path
 use doocom_agents::status

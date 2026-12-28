@@ -38,7 +38,23 @@ struct AssistTests {
         }
         func touch(_ name: String) { FileManager.default.createFile(atPath: folder.appending(path: name).path, contents: nil) }
         func has(_ name: String) -> Bool { FileManager.default.fileExists(atPath: folder.appending(path: name).path) }
+        /// AI 메뉴를 열었을 때 나오는 모델들. 고른 것은 ✓, 고를 수 없는 줄은 –다.
+        func menu() throws -> [String] {
+            let popUp = DocumentWindowController.popUp
+            defer { DocumentWindowController.popUp = popUp }
+            var opened: NSMenu?
+            DocumentWindowController.popUp = { own, _, _ in opened = own }
+            panel.composer.onAgent(panel)
+            let models = try #require(opened?.items.first { $0.title.hasSuffix("의 모델") }?.submenu)
+            return models.items.map { $0.isSeparatorItem ? "—" : $0.isSectionHeader ? "[\($0.title)]" : $0.title + ($0.state == .on ? " ✓" : "") + ($0.isEnabled ? "" : " –") }
+        }
         func read(_ name: String) -> String { (try? String(contentsOf: folder.appending(path: name), encoding: .utf8)) ?? "" }
+    }
+
+    /// 모델을 물은 AI들
+    private actor Asked {
+        var kinds: [String] = []
+        func add(_ kind: String) { kinds.append(kind) }
     }
 
     /// 가짜 AI를 이 Mac의 AI인 것처럼 두고 두컴 AI를 연 창
@@ -56,6 +72,7 @@ struct AssistTests {
                 return agents
             }
         } else { center.pretend(agents) }
+        center.list = { _, _, _ in [] }
         AssistCenter.shared = center
         let bench = Bench(try session ?? Report.make())
         bench.window.preferences.assistIsReady = isReady
@@ -751,7 +768,7 @@ struct AssistTests {
     func settings() throws {
         let stage = try open("say 네", isReady: false)
         let preferences = stage.window.preferences
-        preferences.assistKnown = ["claude": [["sonnet", "Sonnet"], ["opus", "Opus"]]]
+        preferences.assistKnown = ["claude": Self.models]
         let view = SettingsView(preferences: preferences)
         view.select(SettingsView.assistTab)
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 560, height: 620), styleMask: [.titled], backing: .buffered, defer: true)
@@ -760,13 +777,86 @@ struct AssistTests {
         let faults = Screen.faults(in: view).filter { !$0.hasPrefix("잘린 글: Label “/") }
         #expect(faults.isEmpty, "\(faults)")
         try Screen.shoot(view, "assist-settings")
-        // Antigravity가 주는 다른 회사의 모델은 Gemini 아래에 보이지 않는다.
-        preferences.assistKnown["agy"] = [["gemini-4-neon-low", "Neon"], ["claude-opus", "Opus"]]
-        #expect(preferences.models(of: "agy").map { $0[0] } == ["gemini-4-neon-low"] && preferences.models(of: "claude").count == 2)
         #expect(view.descendants(ChoiceField.self).filter { !$0.isHiddenOrHasHiddenAncestor }.count == 3)
         preferences.assistIsOn = false
         view.layoutSubtreeIfNeeded()
         #expect(view.descendants(ChoiceField.self).filter { !$0.isHiddenOrHasHiddenAncestor }.isEmpty, "끄면 고를 것이 없다")
+    }
+
+    nonisolated fileprivate static let models = [
+        AssistModel(id: "opus", name: "Opus 5.6"), AssistModel(id: "sonnet", name: "Sonnet 5.6", isUsual: true), AssistModel(id: "haiku", name: "Haiku 5.5"),
+        AssistModel(id: "claude-opus-5-5", name: "Opus 5.5", isOlder: true), AssistModel(id: "claude-haiku-4-5", name: "Haiku 4.5", isOlder: true),
+    ]
+
+    @Test("도구가 알려 준 정식 이름으로 고르고, 저절로 정하면 답할 모델을 말한다")
+    func modelNames() async throws {
+        let stage = try open("say 네")
+        let preferences = stage.window.preferences
+        // 0.4.0에서 고른 값이 그대로 골라져 있다.
+        preferences.assistModels["claude"] = "opus"
+        #expect(try stage.menu() == ["기본값", "opus ✓", "모델 목록을 받지 못했습니다 –"])
+        #expect(try stage.menu() == ["기본값", "opus ✓", "모델 목록을 받는 중입니다 –"], "열 때마다 다시 묻는다")
+        while !AssistCenter.shared.listing.isEmpty { await Task.yield() }
+        #expect(stage.panel.composer.descendants(Chip.self).contains { $0.toolTip == "AI와 모델 선택" && $0.accessibilityLabel() == "Claude · opus" })
+        preferences.assistKnown["claude"] = Self.models
+        #expect(try stage.menu() == ["기본값(Sonnet 5.6)", "Opus 5.6 ✓", "Sonnet 5.6", "Haiku 5.5", "—", "[이전 모델]", "Opus 5.5", "Haiku 4.5"])
+        #expect(stage.panel.composer.descendants(Chip.self).contains { $0.toolTip == "AI와 모델 선택" && $0.accessibilityLabel() == "Claude · Opus 5.6" })
+        preferences.assistModels["claude"] = nil
+        #expect(try stage.menu().first == "기본값(Sonnet 5.6) ✓")
+        #expect(stage.panel.composer.descendants(Chip.self).contains { $0.toolTip == "AI와 모델 선택" && $0.accessibilityLabel() == "Claude · Sonnet 5.6" })
+        // 설정에서도 같은 말이다.
+        let pane = AssistPane(preferences: preferences, center: AssistCenter.shared)
+        let field = try #require(pane.descendants(ChoiceField.self).first { $0.toolTip == "모델" })
+        #expect(field.options.map(\.title) == ["기본값(Sonnet 5.6)", "Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "Opus 5.5", "Haiku 4.5"])
+        #expect(field.options.map(\.group) == [nil, nil, nil, nil, "이전 모델", "이전 모델"])
+        field.choose("claude-opus-5-5")
+        #expect(preferences.assistModels["claude"] == "claude-opus-5-5")
+    }
+
+    @Test("새 목록에서 사라진 모델을 바꾸지 않고 그렇다고 말하며, 묻지 못했을 때와 가린다")
+    func goneModel() async throws {
+        let stage = try open("say 네")
+        let (preferences, center) = (stage.window.preferences, AssistCenter.shared)
+        (preferences.assistKnown["claude"], preferences.assistModels["claude"]) = (Self.models, "claude-opus-5-5")
+        // 묻지 못했으면 아무것도 바꾸지 않는다.
+        center.search = { [agents = try #require(center.found)] _ in agents }
+        center.list = { _, _, _ in [] }
+        center.look(for: preferences)
+        while center.isLooking || !center.listing.isEmpty { await Task.yield() }
+        #expect(preferences.assistKnown["claude"] == Self.models)
+        #expect(try stage.menu().contains("Opus 5.5 ✓"))
+        // 온 목록에 없으면 이름을 남기고 쓸 수 없다고 한다. 다른 AI의 것은 그대로다.
+        let asked = Asked()
+        center.list = { agent, path, _ in
+            await asked.add(agent.kind)
+            return Array(Self.models.prefix(3))
+        }
+        center.refreshModels(for: preferences)
+        while !center.listing.isEmpty { await Task.yield() }
+        #expect(await asked.kinds == ["claude"], "받지 못했으면 곧 다시 묻고, 로그인하지 않은 AI에는 묻지 않는다")
+        center.refreshModels(for: preferences)
+        #expect(center.listing.isEmpty, "받았으면 한 시간 안에는 다시 묻지 않는다")
+        center.refreshModels(for: preferences, now: Date().addingTimeInterval(3700))
+        #expect(center.listing == ["claude"])
+        while !center.listing.isEmpty { await Task.yield() }
+        #expect(stage.panel.composer.descendants(Chip.self).contains { $0.accessibilityLabel() == "Claude · Opus 5.5 · 지금은 쓸 수 없음" }, "요청 칸도 같은 말을 한다")
+        #expect(preferences.assistModels["claude"] == "claude-opus-5-5")
+        #expect(try stage.menu() == ["기본값(Sonnet 5.6)", "Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "—", "[이전 모델]", "Opus 5.5 · 지금은 쓸 수 없음 ✓"])
+        // 다른 것을 고르면 없는 것은 더 보이지 않는다.
+        preferences.assistModels["claude"] = "opus"
+        #expect(try !stage.menu().contains { $0.hasPrefix("Opus 5.5") })
+    }
+
+    @Test("받은 모델의 목록이 다음에 켤 때도 있고, 옛 꼴의 것은 읽지 않는다")
+    func modelsKept() throws {
+        let name = "doocom-models-\(UUID().uuidString)"
+        let store = try #require(UserDefaults(suiteName: name))
+        defer { store.removePersistentDomain(forName: name) }
+        store.set(["claude": [["opus", "Opus"]]], forKey: "assistKnown")
+        let first = Preferences(store: store)
+        #expect(first.assistKnown.isEmpty)
+        first.assistKnown = ["claude": Self.models]
+        #expect(Preferences(store: store).assistKnown == ["claude": Self.models])
     }
 
     @Test("연결 셋의 로고가 밝은 바탕과 어두운 바탕에서 모두 보인다")

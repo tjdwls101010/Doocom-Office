@@ -456,8 +456,6 @@ final class Assistant {
         func isCurrent(_ number: Int) -> Bool { isWorking && turns.last?.number == number }
         let at = turns.count - 1
         switch event {
-        case .models(_, let all):
-            if let kind = last?.ask.agent.kind, !all.isEmpty { preferences.assistKnown[kind] = all.map { [$0.id, $0.name] } }
         case .step(let number, let told, let name) where isCurrent(number): turns[at].go(to: told, name: name)
         case .aside(let number) where isCurrent(number):
             // 도구를 부르기 전에 한 말은 하던 일의 이야기다("확인하고 있습니다"). 끝난 답에 남으면 아직 하는 중으로 읽힌다. 읽던 말이 사라지지 않게 마친 일들에 한 줄로 둔다. 고치기를 부른 뒤의 말은 보인 적이 없다.
@@ -498,7 +496,7 @@ final class Assistant {
         case .failed(let number, let reason, let until, let said) where isCurrent(number):
             guard let agent = last?.ask.agent else { return }
             finish(.failed(.failed(reason, agent, until: until, said: said)))
-            if reason == .signedOut { center.look(programs: preferences.assistPrograms) }
+            if reason == .signedOut { center.look(for: preferences) }
         default: return
         }
         tell()

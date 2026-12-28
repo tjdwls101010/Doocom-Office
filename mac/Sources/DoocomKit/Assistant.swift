@@ -24,6 +24,39 @@ public struct AssistAgent: Decodable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// AI의 도구가 알려 준 모델 하나
+public struct AssistModel: Codable, Equatable, Sendable {
+    /// 고르면 도구에 주는 이름. `opus`처럼 그 계열의 가장 새 모델을 가리키는 별칭이기도 하다.
+    public let id: String
+    /// 도구가 알려 준 정식 이름
+    public let name: String
+    /// 고를 수 있는 노력 수준. 도구가 준 차례다.
+    public let efforts: [String]
+    /// 따로 고르지 않았을 때 답하는 모델
+    public var isUsual: Bool
+    public let isOlder: Bool
+    /// 골라 두었는데 새 목록에서 사라졌다. 도구가 아니라 앱이 적는다.
+    public var isGone = false
+
+    public init(id: String, name: String, efforts: [String] = [], isUsual: Bool = false, isOlder: Bool = false, isGone: Bool = false) {
+        (self.id, self.name, self.efforts, self.isUsual, self.isOlder, self.isGone) = (id, name, efforts, isUsual, isOlder, isGone)
+    }
+
+    /// 도구에 묻는다. 몇 초 걸리기도 한다. 묻지 못했으면 비어 있다. `folder`는 `AssistDesk`에 준 곳이다.
+    public static func all(of agent: AssistAgent, path: String, folder: URL) async -> [AssistModel] {
+        guard let program = agent.program else { return [] }
+        return await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .utility).async {
+                let own = JSONValue(parsing: takeString(doocom_ai_models(agent.kind, program, path, folder.path)) ?? "").array ?? []
+                done.resume(returning: own.compactMap { one in
+                    guard let id = one["id"]?.string, let name = one["name"]?.string else { return nil }
+                    return AssistModel(id: id, name: name, efforts: (one["efforts"]?.array ?? []).compactMap(\.string), isUsual: one["is_usual"]?.bool ?? false, isOlder: one["is_older"]?.bool ?? false)
+                })
+            }
+        }
+    }
+}
+
 /// 찾은 도구들과, 그것을 찾은 로그인 셸의 `PATH`
 public struct AssistAgents: Decodable, Equatable, Sendable {
     public let path: String
@@ -119,7 +152,6 @@ public struct ReviewSpot: Decodable, Equatable, Sendable, Identifiable {
 public enum AssistEvent: Equatable, Sendable {
     public enum Reason: String, Sendable { case missing, signedOut = "signed_out", limit, model, lost, outside, silent, broken }
 
-    case models(current: String?, all: [Model])
     case step(Int, String, name: String)
     /// 도구의 답을 받고 생각하는 중이다.
     case thinking(Int)
@@ -138,19 +170,10 @@ public enum AssistEvent: Equatable, Sendable {
     case stopped(Int)
     case failed(Int, Reason, until: Date?, said: String)
 
-    public struct Model: Equatable, Sendable, Codable {
-        public let id: String
-        public let name: String
-        public init(id: String, name: String) { (self.id, self.name) = (id, name) }
-    }
-
     init?(_ own: JSONValue) {
         let number = Int(own["number"]?.number ?? 0)
         let text = { (name: String) in own[name]?.string ?? "" }
         switch own["kind"]?.string {
-        case "models":
-            let all = own["models"]?.array ?? []
-            self = .models(current: own["model"]?.string, all: all.compactMap { one in one.array.flatMap { $0.count == 2 ? Model(id: $0[0].string ?? "", name: $0[1].string ?? "") : nil } })
         case "step": self = .step(number, text("told"), name: text("name"))
         case "thinking": self = .thinking(number)
         case "thought": self = .thought(number, text("text"))

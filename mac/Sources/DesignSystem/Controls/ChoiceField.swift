@@ -6,7 +6,9 @@ public final class ChoiceField: NSButton {
     public struct Option: Equatable, Sendable {
         public let value: String
         public let title: String
-        public init(_ value: String, _ title: String) { (self.value, self.title) = (value, title) }
+        /// 같은 말끼리 선 아래에 이 제목으로 묶인다.
+        public let group: String?
+        public init(_ value: String, _ title: String, group: String? = nil) { (self.value, self.title, self.group) = (value, title, group) }
     }
 
     public let options: [Option]
@@ -68,7 +70,13 @@ public final class ChoiceField: NSButton {
 
     @objc private func open() {
         let menu = NSMenu()
+        var group: String?
         for option in options {
+            if let own = option.group, own != group {
+                menu.addItem(.separator())
+                menu.addItem(.sectionHeader(title: own))
+            }
+            group = option.group
             let item = NSMenuItem(title: option.title, action: #selector(pick(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = option.value

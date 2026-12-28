@@ -193,6 +193,17 @@ char *_Nullable doocom_album_save(struct DoocomAlbum *_Nonnull album,
 char *_Nullable doocom_ai_find(const char *_Nullable programs);
 
 /**
+ * 이 도구에서 고를 수 있는 모델들: `[{"id", "name", "efforts": [], "is_usual", "is_older"}]`. 묻지 못했으면 빈 목록이다. `kind`는 실행 파일의 이름, `program`은 찾은 실행 파일, `path`는 로그인 셸의 `PATH`, `folder`는 `doocom_desk_open`에 준 것이다. 대화를 시작하지 않아 한도를 쓰지 않지만 몇 초 걸리기도 하므로 주 스레드에서 부르지 않는다. `doocom_ai_find`와 따로인 것은, 느린 도구 하나가 셋을 찾는 일까지 늦추지 않게 하려는 것이다.
+ *
+ * # Safety
+ * 넷 다 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_ai_models(const char *_Nullable kind,
+                                 const char *_Nullable program,
+                                 const char *_Nullable path,
+                                 const char *_Nullable folder);
+
+/**
  * 두컴 AI의 자리를 연다. `folder`는 앱의 자료 폴더 안에서 쓸 곳, `helper`는 `doocom` 실행 파일이다. 실패하면 null이고 `error`에 이유를 넣는다. `doocom_desk_free`로 돌려준다.
  *
  * # Safety

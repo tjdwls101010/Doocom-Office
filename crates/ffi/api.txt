@@ -3,6 +3,7 @@ enum DoocomSaved { Saved, SavedWithConflict, WouldLose, ChangedOutside, NotWrita
 enum DoocomTaken { Taken, Busy, Stale, Nothing }
 fn doocom_abi_version
 fn doocom_ai_find
+fn doocom_ai_models
 fn doocom_album
 fn doocom_album_free
 fn doocom_album_put

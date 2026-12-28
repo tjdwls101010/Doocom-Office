@@ -51,7 +51,8 @@ final class AssistPane: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         // 켜기 전에는 이 Mac을 뒤지지 않는다.
-        if window != nil, preferences.assistIsOn, center.found == nil { look() }
+        guard window != nil, preferences.assistIsOn else { return }
+        if center.found == nil { look() } else { center.refreshModels(for: preferences) }
     }
 
     private func turn(_ isOn: Bool) {
@@ -60,7 +61,7 @@ final class AssistPane: NSView {
         update()
     }
 
-    private func look() { center.look(programs: preferences.assistPrograms) }
+    private func look() { center.look(for: preferences) }
 
     @objc private func update() {
         toggle.show(preferences.assistIsOn)
@@ -106,7 +107,7 @@ final class AssistPane: NSView {
         switch agent {
         case let own? where own.program != nil && own.status != .signedOut:
             tools = isUsual ? [Label("기본", Typeface.body, Palette.secondaryText)] : [PushButton("기본으로 사용") { [weak self] in self?.preferences.assistAgent = kind }]
-        case let own? where own.status == .signedOut && own.program != nil: tools = [PushButton("로그인…") { [weak self] in self.map { $0.center.logIn(own.login, programs: $0.preferences.assistPrograms) } }]
+        case let own? where own.status == .signedOut && own.program != nil: tools = [PushButton("로그인…") { [weak self] in self.map { $0.center.logIn(own.login, for: $0.preferences) } }]
         default: tools = [PushButton("설치 방법") { company?.install.map { _ = NSWorkspace.shared.open($0) } }]
         }
         let head = row([AgentMarkView(kind, side: 18), Label(company?.name ?? kind, NSFont.systemFont(ofSize: 13, weight: .medium)), dot, Label([company?.program, status].compactMap { $0 }.joined(separator: " · "), Typeface.body, Palette.secondaryText), spacer()] + tools)
@@ -130,16 +131,19 @@ final class AssistPane: NSView {
 
     /// 기본으로 쓰는 AI의 모델과 추론 강도. 부탁하는 칸에서 고르는 것과 같은 값이다.
     private func choices(_ agent: AssistAgent) -> NSView {
-        let known = preferences.models(of: agent.kind)
-        let model = ChoiceField("모델", [.init("", known.isEmpty ? "기본 모델(한 번 요청하면 선택할 수 있습니다)" : "기본 모델")] + known.map { .init($0[0], $0[1]) }) { [weak self] in self?.preferences.assistModels[agent.kind] = $0.isEmpty ? nil : $0 }
-        model.show(preferences.assistModels[agent.kind] ?? "")
+        let known = center.choices(agent.kind, preferences)
+        let options = [.init("", known.usual)] + known.models.map { ChoiceField.Option($0.id, ModelChoices.title($0)) } + known.older.map { .init($0.id, ModelChoices.title($0), group: ModelChoices.oldGroup) }
+        let model = ChoiceField("모델", options) { [weak self] in self?.preferences.assistModels[agent.kind] = $0.isEmpty ? nil : $0 }
+        model.show(known.chosen ?? "")
         var own: [NSView] = [model]
         if let levels = AssistCenter.efforts[agent.kind] {
             let effort = ChoiceField("추론 강도", levels.map { .init($0.value, $0.name) }) { [weak self] in self?.preferences.assistEfforts[agent.kind] = $0 }
             effort.show(preferences.assistEfforts[agent.kind] ?? agent.effort ?? "low")
             own += [Label("추론 강도", Typeface.body, Palette.secondaryText), effort]
         }
-        return row([Label("모델", Typeface.body, Palette.secondaryText)] + own + [spacer()])
+        let fields = row([Label("모델", Typeface.body, Palette.secondaryText)] + own + [spacer()])
+        guard let trouble = known.trouble else { return fields }
+        return column([fields, Label(trouble, Typeface.label, Palette.secondaryText)], spacing: 3)
     }
 
     private func choose(_ kind: String) {

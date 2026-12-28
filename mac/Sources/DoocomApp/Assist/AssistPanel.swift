@@ -161,7 +161,7 @@ final class AssistPanel: Surface {
         }
         past.onDelete = { [weak self] in self?.center.records.remove([$0.id]) }
         setup.onLogin = { [weak self] in self?.logIn($0) }
-        setup.onRefresh = { [weak self] in self.map { $0.center.look(programs: $0.preferences.assistPrograms) } }
+        setup.onRefresh = { [weak self] in self.map { $0.center.look(for: $0.preferences) } }
         setup.onSettings = { [weak self] in self?.onSettings() }
         setup.onChoose = { [weak self] kind in
             guard let self else { return }
@@ -215,9 +215,8 @@ final class AssistPanel: Surface {
         (fresh.isEnabled, more.isEnabled) = (assistant.hasTalk && !isBrowsing, (isReady || !isEmpty) && !isBrowsing)
         if !start.isHidden { showIdeas() }
         showTurns()
-        let model = kind.flatMap { preferences.assistModels[$0] }.flatMap { id in preferences.models(of: kind ?? "").first { $0[0] == id }?[1] ?? id }
         composer.update(
-            Composer.Shown(sight: assistant.sight, document: assistant.host?.documentName ?? "이 문서", file: assistant.host?.documentFile, files: assistant.attached, reading: assistant.reading, mode: assistant.modeNow, agent: kind.map { [AssistCenter.name($0), model].compactMap { $0 }.joined(separator: " · ") }, kind: kind, isWorking: assistant.isWorking, blocked: awaited != nil ? "AI를 확인하는 중입니다" : kind == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : assistant.reading.isEmpty ? nil : "붙인 파일을 읽는 중입니다", placeholder: !assistant.hasTalk ? AssistIdea.placeholder(focus().1) : "추가로 요청할 내용을 입력하세요", canEdit: assistant.host?.session.state?.editable ?? true),
+            Composer.Shown(sight: assistant.sight, document: assistant.host?.documentName ?? "이 문서", file: assistant.host?.documentFile, files: assistant.attached, reading: assistant.reading, mode: assistant.modeNow, agent: kind.map(agentName), kind: kind, isWorking: assistant.isWorking, blocked: awaited != nil ? "AI를 확인하는 중입니다" : kind == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : assistant.reading.isEmpty ? nil : "붙인 파일을 읽는 중입니다", placeholder: !assistant.hasTalk ? AssistIdea.placeholder(focus().1) : "추가로 요청할 내용을 입력하세요", canEdit: assistant.host?.session.state?.editable ?? true),
             dropSight: { [weak self] in self?.assistant.dropSight() }, seeDocument: { [weak self] in self?.assistant.seeDocument() }, detach: { [weak self] in self?.assistant.detach($0) }
         )
         FocusOrder.link(self)
@@ -384,13 +383,13 @@ final class AssistPanel: Surface {
             guard let now = assistant.agent, let other = center.ready.first(where: { $0.kind != now.kind }) else { return onSettings() }
             preferences.assistAgent = other.kind
             assistant.again()
-        case .checkLogin(let command): center.logIn(command, programs: preferences.assistPrograms)
+        case .checkLogin(let command): center.logIn(command, for: preferences)
         case .settings: onSettings()
         case .goTo(let place): onGo(place, place)
         }
     }
 
-    private func logIn(_ agent: AssistAgent) { center.logIn(agent.login, programs: preferences.assistPrograms) }
+    private func logIn(_ agent: AssistAgent) { center.logIn(agent.login, for: preferences) }
 
     // MARK: 따라가기
 
@@ -450,6 +449,13 @@ final class AssistPanel: Surface {
         DocumentWindowController.popUp(menu, NSPoint(x: 0, y: button.bounds.maxY + 4), button)
     }
 
+    /// 회사와, 지금 답할 모델. 모델의 이름이 이미 회사를 말하면 한 번만 적는다: 'Claude · Opus 5.6', 'GPT-6.3-Astra'
+    private func agentName(_ kind: String) -> String {
+        let name = AssistCenter.name(kind)
+        guard let model = ModelChoices.current(chosen: preferences.assistModels[kind], known: preferences.assistKnown[kind] ?? []).map(ModelChoices.title) else { return name }
+        return model.hasPrefix(name) ? model : "\(name) · \(model)"
+    }
+
     /// AI와 그 모델. 쓸 수 없는 것은 까닭과 함께 흐리게 보인다.
     private func openAgents(_ button: NSView) {
         let menu = NSMenu()
@@ -465,17 +471,22 @@ final class AssistPanel: Surface {
         if let agent = assistant.agent {
             menu.addItem(.separator())
             let choices = NSMenu()
-            let chosen = preferences.assistModels[agent.kind]
-            let usual = ClosureItem("기본값") { [weak self] in self?.preferences.assistModels[agent.kind] = nil }
-            usual.state = chosen == nil ? .on : .off
+            let own = center.choices(agent.kind, preferences)
+            let usual = ClosureItem(own.usual) { [weak self] in self?.preferences.assistModels[agent.kind] = nil }
+            usual.state = own.chosen == nil ? .on : .off
             choices.addItem(usual)
-            let all = preferences.models(of: agent.kind)
-            for model in all {
-                let item = ClosureItem(model[1]) { [weak self] in self?.preferences.assistModels[agent.kind] = model[0] }
-                item.state = model[0] == chosen ? .on : .off
+            let add = { [weak self] (model: AssistModel) in
+                let item = ClosureItem(ModelChoices.title(model)) { self?.preferences.assistModels[agent.kind] = model.id }
+                item.state = model.id == own.chosen ? .on : .off
                 choices.addItem(item)
             }
-            if all.isEmpty { choices.addItem(ClosureItem("한 번 요청하면 선택할 수 있는 모델이 보입니다", unavailable: "아직 모릅니다") {}) }
+            own.models.forEach(add)
+            if !own.older.isEmpty {
+                choices.addItem(.separator())
+                choices.addItem(.sectionHeader(title: ModelChoices.oldGroup))
+                own.older.forEach(add)
+            }
+            if let trouble = own.trouble { choices.addItem(ClosureItem(trouble, unavailable: trouble) {}) }
             let model = NSMenuItem(title: "\(AssistCenter.name(agent.kind))의 모델", action: nil, keyEquivalent: "")
             model.submenu = choices
             menu.addItem(model)
@@ -494,6 +505,8 @@ final class AssistPanel: Surface {
         }
         menu.addItem(.separator())
         menu.addItem(ClosureItem("두컴 AI 설정…") { [weak self] in self?.onSettings() })
+        // 펼친 메뉴는 바뀌지 않는다. 지금까지 안 것을 보이고, 새로 묻는 것은 다음에 열 때를 위한 것이다.
+        center.refreshModels(for: preferences)
         DocumentWindowController.popUp(menu, NSPoint(x: 0, y: button.bounds.maxY + 4), button)
     }
 

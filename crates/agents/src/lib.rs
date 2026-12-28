@@ -7,6 +7,7 @@ mod claude;
 mod codex;
 mod faults;
 mod find;
+mod models;
 mod process;
 
 use process::{Handle, Process};
@@ -22,6 +23,7 @@ use std::{
 
 pub use faults::Fault;
 pub use find::{Status, find, shell_path, status};
+pub use models::{Model, models};
 
 /// 우리 도구 서버의 이름. 세 연결이 모두 이 이름으로 우리 도구를 알아본다.
 pub const SERVER: &str = "doocom";
@@ -87,11 +89,8 @@ pub struct Launch {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// 말을 주고받을 준비가 됐다. 고를 수 있는 모델을 아는 연결이면 (이름, 보일 이름)을 준다.
-    Ready {
-        model: Option<String>,
-        models: Vec<(String, String)>,
-    },
+    /// 말을 주고받을 준비가 됐다. 답할 모델의 이름을 아는 연결이면 준다.
+    Ready { model: Option<String> },
     /// 추론을 시작했다. 뒤의 `Thought`는 앞의 추론과 다른 문단이다.
     Thinking,
     /// AI가 보낸 추론의 한 조각. 보내지 않는 도구와 모델이 있고, 그때는 `Thinking`만 온다.
