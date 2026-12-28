@@ -40,12 +40,21 @@ impl Stage {
         fs::read_to_string(self.0.path().join(name)).unwrap_or_default()
     }
 
+    /// 끝난 프로세스는 부모가 거둘 때까지 잠깐 남는다. 부모까지 끝났으면 그것을 거두는 것은 시스템이라, 바쁜 기계에서는 조금 걸린다.
     fn lives(&self, name: &str) -> bool {
-        let own = Command::new("kill")
-            .args(["-0", self.read(name).trim()])
-            .output()
-            .unwrap();
-        own.status.success()
+        let id = self.read(name);
+        let is_there = || {
+            let own = Command::new("kill").args(["-0", id.trim()]).output().unwrap();
+            own.status.success()
+        };
+        let start = Instant::now();
+        while is_there() {
+            if start.elapsed().as_secs() >= 5 {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
     }
 }
 
