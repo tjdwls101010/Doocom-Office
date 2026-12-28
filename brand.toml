@@ -3,6 +3,8 @@ name = "Doocom Office"
 cli_name = "doocom"
 bundle_id = "io.github.tjdwls101010.doocom-office"
 version = "0.4.0"
+# 새 판의 서명을 확인할 공개 열쇠(EdDSA). 비밀 열쇠는 릴리스를 만드는 Mac의 키체인에 `doocom-office`라는 계정으로 있다. 그냥 바꾸면 이미 설치한 앱은 새 판을 받지 못한다. 바꾸는 차례는 docs/releasing.md에 있다.
+update_key = "ZBFUh0vKu6tmDJc1t9K5YOCjIBSpCedjqgCshse+czg="
 repository = "https://github.com/tjdwls101010/Doocom-Office"
 author = "안성진"
 author_email = "chunghun1@naver.com"

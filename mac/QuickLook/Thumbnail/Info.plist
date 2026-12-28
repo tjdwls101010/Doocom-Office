@@ -7,7 +7,7 @@
 	<key>CFBundleDisplayName</key><string>@name@ 축소판</string>
 	<key>CFBundleIdentifier</key><string>@bundle_id@.thumbnail</string>
 	<key>CFBundleShortVersionString</key><string>@version@</string>
-	<key>CFBundleVersion</key><string>@version@</string>
+	<key>CFBundleVersion</key><string>@build@</string>
 	<key>CFBundleExecutable</key><string>Thumbnail</string>
 	<key>CFBundlePackageType</key><string>XPC!</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>

@@ -7,7 +7,7 @@
 	<key>CFBundleDisplayName</key><string>@name@</string>
 	<key>CFBundleIdentifier</key><string>@bundle_id@</string>
 	<key>CFBundleShortVersionString</key><string>@version@</string>
-	<key>CFBundleVersion</key><string>@version@</string>
+	<key>CFBundleVersion</key><string>@build@</string>
 	<key>CFBundleExecutable</key><string>Doocom</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
@@ -17,6 +17,21 @@
 	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<!-- 새 판의 목록과 파일은 우리 열쇠의 서명이 맞고 앱 ID가 같아야만 받는다. 공증이 없어 이것이 가짜를 막는 하나뿐인 벽이다. -->
+	<key>SUFeedURL</key><string>@feed@</string>
+	<key>SUPublicEDKey</key><string>@update_key@</string>
+	<key>SURequireSignedFeed</key><true/>
+	<key>SURequireFeedBundleIdentifier</key><true/>
+	<key>SUVerifyUpdateBeforeExtraction</key><true/>
+	<!-- 0이면 서명이 틀린 목록을 시간이 지나도 믿지 않는다. 정하지 않으면 20일 뒤에는 열쇠를 바꾼 것으로 보고 받아들인다. -->
+	<key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+	<!-- 하루 한 번 확인만 하고, 모르는 사이에 받거나 바꾸지 않는다. -->
+	<key>SUEnableAutomaticChecks</key><true/>
+	<key>SUScheduledCheckInterval</key><integer>86400</integer>
+	<key>SUAllowsAutomaticUpdates</key><false/>
+	<!-- 내보낼 앱 그대로 이 Mac의 서버로 업데이트를 시험하기 위한 것이다. -->
+	<key>NSAppTransportSecurity</key>
+	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

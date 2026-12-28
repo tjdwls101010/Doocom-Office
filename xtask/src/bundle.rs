@@ -83,6 +83,7 @@ pub fn bundle() -> Result<()> {
     fs::copy(&built, contents.join("MacOS/Doocom")).with_context(|| format!("{}가 없다", built.display()))?;
     brand.fill("mac/Resources/Info.plist", &contents.join("Info.plist"))?;
     icon(&contents.join("Resources/AppIcon.icns"))?;
+    updater(built.with_file_name("Sparkle.framework"), &contents)?;
     // 두컴 AI가 띄운 AI는 이것으로 열린 문서에 닿는다.
     let helper = contents.join("Helpers").join(&brand.cli_name);
     fs::create_dir_all(contents.join("Helpers"))?;
@@ -110,6 +111,23 @@ pub fn bundle() -> Result<()> {
     Ok(())
 }
 
+/// 새 판으로 바꾸는 틀을 앱 안에 넣는다. 안의 도구들이 앱이 꺼진 뒤에 앱을 바꾸고 다시 켠다.
+fn updater(built: PathBuf, contents: &Path) -> Result<()> {
+    let own = contents.join("Frameworks/Sparkle.framework");
+    fs::create_dir_all(contents.join("Frameworks"))?;
+    // 틀 안의 링크와 확장 속성까지 옮긴다.
+    run(Command::new("ditto").arg(built).arg(&own))?;
+    // 샌드박스에 든 앱만 쓰는 것이다. 우리 앱은 샌드박스에 들지 않는다.
+    fs::remove_file(own.join("XPCServices"))?;
+    let version = own.join("Versions/B");
+    fs::remove_dir_all(version.join("XPCServices"))?;
+    // 뺀 것이 있어 처음의 서명이 맞지 않는다. 안쪽부터 다시 서명한다.
+    for inner in [version.join("Autoupdate"), version.join("Updater.app"), own] {
+        sign(&inner, None)?;
+    }
+    Ok(())
+}
+
 /// brand.toml에서 읽은 값
 pub(crate) struct Brand {
     pub name: String,
@@ -117,7 +135,14 @@ pub(crate) struct Brand {
     /// 꼬리표까지 든 버전
     pub full_version: String,
     bundle_id: String,
+    /// 사람에게 보이는 버전. 꼬리표가 없다.
     version: String,
+    /// 새 판인지 견주는 버전. 시험판이 같은 번호의 정식판보다 낮아야 정식판으로 올라간다.
+    build: String,
+    /// 새 판의 목록이 있는 곳. 늘 마지막 릴리스의 것이다.
+    feed: String,
+    /// 새 판의 서명을 확인할 공개 열쇠
+    update_key: String,
 }
 
 impl Brand {
@@ -135,6 +160,9 @@ impl Brand {
             bundle_id: value("bundle_id")?,
             // Apple은 숫자 세 개만 받는다. `0.1.0-dev`의 꼬리표는 앱 정보 창이 brand.toml에서 직접 읽어 보여 준다.
             version: value("version")?.split('-').next().unwrap_or_default().to_owned(),
+            build: build(&value("version")?),
+            feed: format!("{}/releases/latest/download/appcast.xml", value("repository")?),
+            update_key: value("update_key")?,
         })
     }
 
@@ -149,11 +177,27 @@ impl Brand {
             .replace("@name@", &self.name)
             .replace("@bundle_id@", &self.bundle_id)
             .replace("@version@", &self.version)
+            .replace("@build@", &self.build)
+            .replace("@feed@", &self.feed)
+            .replace("@update_key@", &self.update_key)
             .replace("@hwpx_types@", &types("hwpx", &HWPX_ELSEWHERE))
             .replace("@hwp_types@", &types("hwp", &HWP_ELSEWHERE));
         fs::write(to, info)?;
         run(Command::new("plutil").args(["-lint", "-s"]).arg(to))
     }
+}
+
+/// `0.5.0-rc1`을 Apple이 아는 시험판의 꼴 `0.5.0fc1`로. 꼬리표를 떼기만 하면 시험판과 정식판이 같은 버전이 되어, 시험판을 쓰는 사람은 정식판을 받지 못한다.
+fn build(version: &str) -> String {
+    let Some((number, tag)) = version.split_once('-') else {
+        return version.to_owned();
+    };
+    let stages = [("rc", "fc"), ("beta", "b"), ("alpha", "a")];
+    let known = stages.iter().find_map(|(name, own)| {
+        let count: u8 = tag.strip_prefix(name)?.parse().ok()?;
+        Some(format!("{number}{own}{count}"))
+    });
+    known.unwrap_or_else(|| format!("{number}d1"))
 }
 
 /// 훑어보기 확장 하나. SwiftPM은 `.appex`를 만들지 못해 `swiftc`를 직접 부른다.
