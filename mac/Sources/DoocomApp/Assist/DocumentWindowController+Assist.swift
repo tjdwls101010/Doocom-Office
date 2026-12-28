@@ -68,7 +68,7 @@ extension DocumentWindowController: AssistHost {
     func toggleAssistant() {
         if !preferences.assistIsOn { preferences.assistIsOn = true }
         if options.assist, state.panels.assist { return closeAssistant() }
-        if AssistCenter.shared.found == nil { AssistCenter.shared.look(programs: preferences.assistPrograms) }
+        if AssistCenter.shared.found == nil { AssistCenter.shared.look(for: preferences) }
         change { ($0.assist, $0.latest, $0.favored) = (true, .assist, nil) }
         workspace.layoutSubtreeIfNeeded()
         workspace.assist?.update()

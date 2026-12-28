@@ -32,7 +32,8 @@ final class Preferences {
         (assistModels, assistEfforts, assistPrograms) = (store?.dictionary(forKey: "assistModels") as? [String: String] ?? [:], store?.dictionary(forKey: "assistEfforts") as? [String: String] ?? [:], store?.dictionary(forKey: "assistPrograms") as? [String: String] ?? [:])
         assistKeeps = flag("assistKeeps", true)
         assistOpens = flag("assistOpens", false)
-        assistKnown = store?.dictionary(forKey: "assistKnown") as? [String: [[String]]] ?? [:]
+        // 0.4.0까지는 이름표와 이름의 짝만 적었다. 그것은 읽지 않고 새로 묻는다.
+        assistKnown = store?.data(forKey: "assistKnown").flatMap { try? JSONDecoder().decode([String: [AssistModel]].self, from: $0) } ?? [:]
         let saved = store?.dictionary(forKey: "shortcuts") as? [String: [String]] ?? [:]
         shortcuts = Dictionary(uniqueKeysWithValues: saved.map { (CommandID($0), $1) })
         newDocumentFormat = store?.string(forKey: "newDocumentFormat") ?? "hwpx"
@@ -135,11 +136,14 @@ final class Preferences {
     private(set) var timesUnkept = 0
     /// 터미널의 `doocom --open`이 열린 문서를 읽고 고치게 하는가. 켜기 전에는 문이 없다.
     var assistOpens: Bool { didSet { if assistOpens != oldValue { save(["assistOpens": assistOpens]); tell(Self.changed) } } }
-    /// AI마다 골라 쓸 수 있는 모델의 (이름표, 이름). AI가 알려 준 것이라 한 번 말을 걸어야 안다.
-    var assistKnown: [String: [[String]]] { didSet { if assistKnown != oldValue { save(["assistKnown": assistKnown]); tell(Self.changed) } } }
-
-    /// 화면에서 고를 수 있는 모델들. Antigravity는 다른 회사의 모델도 주지만, Gemini라는 이름 아래에서 고르면 어느 것이 답하는지 헷갈린다.
-    func models(of kind: String) -> [[String]] { (assistKnown[kind] ?? []).filter { $0.count == 2 && (kind != "agy" || $0[0].hasPrefix("gemini")) } }
+    /// AI마다 마지막으로 받은 모델의 목록. 새로 묻지 못하는 동안 이것을 쓴다.
+    var assistKnown: [String: [AssistModel]] {
+        didSet {
+            guard assistKnown != oldValue else { return }
+            if let own = try? JSONEncoder().encode(assistKnown) { save(["assistKnown": own]) }
+            tell(Self.changed)
+        }
+    }
 
     /// 기본값에서 바꾼 단축키. 빈 목록이면 끈 것이다.
     var shortcuts: [CommandID: [String]] {
