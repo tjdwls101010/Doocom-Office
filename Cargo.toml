@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/*", "xtask"]
+members = ["crates/*", "apps/*", "xtask", "xtask-engine"]
 
 [workspace.package]
 # 제품 버전은 brand.toml에 있다. 여기 값은 쓰이지 않는다.
@@ -46,3 +46,8 @@ opt-level = 2
 
 [profile.release]
 debug = false
+
+# 맥북에서 화면을 고치며 쓰는 엔진. 증분을 켜 다시 만드는 시간이 짧다. 내보내는 것과 속도를 재는 일에는 `release`를 쓴다.
+[profile.fast]
+inherits = "release"
+incremental = true
