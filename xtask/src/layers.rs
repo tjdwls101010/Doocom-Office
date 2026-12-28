@@ -26,7 +26,7 @@ const LAYERS: [(&str, u8); 16] = [
 ];
 
 /// 제품이 아닌 개발 도구. 무엇이든 쓸 수 있지만 아무도 이것을 쓰지 못한다.
-const TOOL: &str = "xtask";
+const TOOLS: [&str; 2] = ["xtask", "xtask-engine"];
 
 /// ffi crate의 헤더를 Swift에 드러내는 모듈
 const C_MODULE: &str = "CDoocom";
@@ -71,7 +71,7 @@ fn dependency_violations(metadata: &Value) -> Vec<String> {
     let mut violations = Vec::new();
     for package in metadata["packages"].as_array().into_iter().flatten() {
         let name = package["name"].as_str().unwrap_or_default();
-        if name == TOOL {
+        if TOOLS.contains(&name) {
             continue;
         }
         let Some(from) = layer(name) else {
@@ -89,7 +89,7 @@ fn dependency_violations(metadata: &Value) -> Vec<String> {
         for dependency in internal {
             let target = dependency["name"].as_str().unwrap_or_default();
             // 층을 모르는 상대는 그 crate 자신의 항목에서 잡히고, 도구는 어느 층에서도 쓸 수 없다.
-            if target == TOOL || layer(target).is_some_and(|to| to >= from) {
+            if TOOLS.contains(&target) || layer(target).is_some_and(|to| to >= from) {
                 violations.push(format!("{name} → {target}: 아래층만 쓸 수 있다"));
             }
         }

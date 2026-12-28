@@ -15,7 +15,7 @@ use tempfile::TempDir;
 const SECTION: &str = r#"<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p id="1"><hp:run><hp:t>가나</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0"/></hp:linesegarray></hp:p><hp:p id="2"><hp:linesegarray/></hp:p></hs:sec>"#;
 
 fn xtask(args: &[&str], paths: &[&Path]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_xtask"))
+    Command::new(env!("CARGO_BIN_EXE_xtask-engine"))
         .args(args)
         .args(paths)
         .output()

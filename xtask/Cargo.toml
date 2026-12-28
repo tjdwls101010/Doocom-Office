@@ -8,32 +8,12 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# 엔진을 쓰는 명령은 `xtask-engine`에 있다. 여기에 우리 crate를 더하면 `mac-test`나 `bundle`만 돌려도 엔진을 개발용으로 한 번 더 빌드한다.
 [dependencies]
 anyhow = "1"
 cbindgen = { version = "0.29", default-features = false }
-cfb = "0.14"
 clap = { version = "4", features = ["derive"] }
-doocom-assist.workspace = true
-doocom-engine.workspace = true
-doocom-fonts.workspace = true
-doocom-geom.workspace = true
-doocom-hwp5.workspace = true
-doocom-hwpx.workspace = true
-doocom-layout.workspace = true
-doocom-model.workspace = true
-flate2 = "1"
-pdf-extract = "0.12"
-regex = "1"
-serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
-sha2 = "0.11"
 syn = { version = "2", features = ["full"] }
 tempfile = "3"
 toml = "1"
-unicode-normalization = "0.1"
-wait-timeout = "0.2"
-zip = { version = "9", default-features = false, features = ["deflate"] }
-
-# 그리는 코드는 macOS에만 있다.
-[target.'cfg(target_os = "macos")'.dependencies]
-doocom-paint.workspace = true

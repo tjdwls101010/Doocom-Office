@@ -12,7 +12,8 @@ final class AssistCenter {
     /// 앱 묶음 안의 `doocom`. 묶음 없이 돌 때는 앱에 물린 라이브러리와 함께 빌드한 것을 쓴다.
     static var helper: URL = {
         let own = Bundle.main.bundleURL.appending(path: "Contents/Helpers/doocom")
-        let built = URL(filePath: #filePath).appending(path: "../../../../../target/release/doocom").standardized
+        let library = ProcessInfo.processInfo.environment["DOOCOM_LIB"].map { URL(filePath: $0) } ?? URL(filePath: #filePath).appending(path: "../../../../../target/release/libdoocom_ffi.a").standardized
+        let built = library.deletingLastPathComponent().appending(path: "doocom")
         return FileManager.default.isExecutableFile(atPath: own.path) ? own : built
     }()
 

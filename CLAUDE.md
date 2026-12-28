@@ -14,7 +14,7 @@ cargo xtask corpus --engine rhwp --sample 120   # 조판 채점(약 20초). 준�
 cargo xtask lines --learn # 다시 나눈 줄을 한글이 저장한 줄과 견준다(약 3초). 글자 폭이나 줄 나눔을 고친 PR마다 돌린다
 cargo xtask roundtrip # 개발용 문서 전부를 읽고 써 본다(약 15초). 읽기·쓰기·조판을 고친 PR마다 돌린다
 cargo xtask requests  # 두컴 AI에게 진짜 요청 37개를 시켜 본다(구독을 쓴다. AI마다 2~4분). 두컴 AI의 도구나 지시문을 고친 PR과 릴리스 전에만 돌린다. 릴리스 전에는 --random 30도 돌린다
-cargo xtask mac-test  # 창 없이 도는 화면·입력 시험(macOS)
+cargo xtask mac-test  # 창 없이 도는 화면·입력 시험(macOS). GitHub에서는 --part 1/2와 2/2로 나누어 돈다. 맥북에서는 증분을 켠 엔진(target/fast)을 쓴다
 cargo xtask exfat-test # 저장 보호를 임시 exFAT 볼륨에서 시험(macOS). save_guard를 고쳤을 때 돌린다
 cargo xtask full-disk-test # 가득 찬 디스크에 저장해 본다(macOS). save_guard를 고쳤을 때 돌린다
 cargo xtask bundle    # dist/에 앱을 만든다(macOS)
@@ -22,6 +22,8 @@ cargo xtask dmg       # dist/에 릴리스 파일(앱의 dmg, CLI, 해시)을 �
 cargo xtask gen       # ffi가 바뀌었을 때 C 헤더를 다시 만든다
 cargo xtask api       # 공개 입구가 바뀌었을 때 crates/*/api.txt를 다시 만든다. 넓힌 이유를 PR의 "왜"에 적는다
 ```
+
+엔진을 써서 재는 명령(`corpus`, `lines`, `roundtrip`, `requests`)의 코드는 `xtask-engine`에, 나머지는 `xtask`에 있다. `xtask`는 엔진에 기대지 않는다: 기대면 `mac-test`와 `bundle`이 엔진을 한 번 더 빌드한다.
 
 `cargo`가 없다고 나오면 `~/.cargo/bin/cargo`로 부른다. Rust 버전은 `rust-toolchain.toml`이 정한다.
 
