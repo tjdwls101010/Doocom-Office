@@ -65,7 +65,7 @@ struct AssistTests {
         try FileManager.default.copyItem(at: URL(filePath: #filePath).appending(path: "../../../../apps/cli/tests/fake_ai.py").standardized, to: fake)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
         let center = AssistCenter(folder: folder.appending(path: "ai"))
-        let agents = AssistAgents(path: "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", agents: zip(["claude", "codex"], statuses).map { AssistAgent(kind: $0, program: fake.path, status: $1, plan: $0 == "claude" ? "max" : nil, login: "\($0) login") })
+        let agents = AssistAgents(path: "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", agents: zip(["claude", "codex"], statuses).map { AssistAgent(kind: $0, program: fake.path, status: $1, plan: $0 == "claude" ? "max" : nil, login: "\($0) login", model: $0 == "claude" ? "sonnet" : nil, effort: "low") })
         if looksSlowly {
             center.search = { _ in
                 try? await Task.sleep(for: .milliseconds(300))
@@ -783,8 +783,9 @@ struct AssistTests {
         #expect(view.descendants(ChoiceField.self).filter { !$0.isHiddenOrHasHiddenAncestor }.isEmpty, "끄면 고를 것이 없다")
     }
 
+    nonisolated private static let five = ["low", "medium", "high", "xhigh", "max"].map { AssistModel.Effort($0) }
     nonisolated fileprivate static let models = [
-        AssistModel(id: "opus", name: "Opus 5.6"), AssistModel(id: "sonnet", name: "Sonnet 5.6", isUsual: true), AssistModel(id: "haiku", name: "Haiku 5.5"),
+        AssistModel(id: "opus", name: "Opus 5.6", efforts: five), AssistModel(id: "sonnet", name: "Sonnet 5.6", efforts: five, isUsual: true), AssistModel(id: "haiku", name: "Haiku 5.5", efforts: five),
         AssistModel(id: "claude-opus-5-5", name: "Opus 5.5", isOlder: true), AssistModel(id: "claude-haiku-4-5", name: "Haiku 4.5", isOlder: true),
     ]
 
@@ -811,6 +812,92 @@ struct AssistTests {
         #expect(field.options.map(\.group) == [nil, nil, nil, nil, "이전 모델", "이전 모델"])
         field.choose("claude-opus-5-5")
         #expect(preferences.assistModels["claude"] == "claude-opus-5-5")
+    }
+
+    @Test("추론 강도는 고른 모델의 것이고, 없으면 그보다 낮은 것 가운데 가장 높은 것이다")
+    func efforts() {
+        let four = ["low", "medium", "high", "max"].map { AssistModel.Effort($0) }
+        let claude = AssistAgent(kind: "claude", program: "/x", status: .signedIn, model: "sonnet", effort: "low")
+        let known = Self.models + [AssistModel(id: "opus-4-6", name: "Opus 4.6", efforts: four), AssistModel(id: "new", name: "New", efforts: [.init("turbo"), .init("high")])]
+        func of(_ chosen: String?, _ wanted: String?, _ known: [AssistModel]) -> ModelChoices { ModelChoices(claude, chosen: chosen, wanted: wanted, known: known, isAsking: false) }
+        // 고르지 않았으면 도구에 줄 두컴의 기본값이다.
+        #expect(of(nil, nil, known).sent == .init(model: "sonnet", effort: "low"))
+        #expect(of("opus", "xhigh", known).sent == .init(model: "opus", effort: "xhigh"))
+        #expect(of("opus-4-6", "xhigh", known).sent == .init(model: "opus-4-6", effort: "high"))
+        #expect(of("opus-4-6", "xhigh", known).effort == "high", "보이는 것도 보낼 것이다")
+        #expect(of("new", "low", known).sent.effort == "high", "더 낮은 것이 없으면 가장 낮은 것이다")
+        // 강도를 받지 않는 모델에는 주지 않고 고를 칸도 없다.
+        #expect(of("claude-haiku-4-5", "high", known).sent == .init(model: "claude-haiku-4-5", effort: nil))
+        #expect(of("claude-haiku-4-5", "high", known).efforts.isEmpty)
+        // 차례를 모르는 값은 그것을 받는 모델에만 준다.
+        #expect(of("new", "turbo", known).sent.effort == "turbo")
+        #expect(of("opus", "turbo", known).sent == .init(model: "opus", effort: nil))
+        // 목록을 모르면 고른 그대로 보내고, 목록에 없는 모델에는 받는지 모르는 강도를 주지 않는다.
+        #expect(of("opus", "high", []).sent == .init(model: "opus", effort: "high"))
+        #expect(of("mine", "high", known).sent == .init(model: "mine", effort: nil))
+        let words = ["low", "medium", "high", "xhigh", "max", "turbo"].map { ModelChoices.name(ofEffort: $0) }
+        #expect(words == ["낮음", "보통", "높음", "매우 높음", "최대", "turbo"])
+        // 모델을 정하지 않고 보내는 도구에는 여전히 정하지 않는다.
+        let codex = AssistAgent(kind: "codex", program: "/x", status: .signedIn, model: nil, effort: "low")
+        let gpt = [AssistModel(id: "gpt-6.3-astra", name: "GPT-6.3-Astra", efforts: Self.five, isUsual: true)]
+        #expect(ModelChoices(codex, chosen: nil, wanted: "max", known: gpt, isAsking: false).sent == .init(model: nil, effort: "max"))
+    }
+
+    @Test("강도가 이름에 든 Gemini도 모델과 강도로 고르고, 도구가 준 이름표로 보낸다")
+    func gemini() {
+        let agy = AssistAgent(kind: "agy", program: "/x", status: .signedIn, model: "gemini-4-hydrogen-low")
+        func model(_ id: String, _ name: String, _ levels: [String], isUsual: Bool = false) -> AssistModel { AssistModel(id: id, name: name, efforts: levels.map { .init($0, model: "\(id)-\($0)") }, isUsual: isUsual) }
+        let known = [model("gemini-4-neon", "Gemini Neon", ["low", "medium", "high", "xhigh"]), model("gemini-4-carbon", "Gemini Carbon", ["low", "medium", "high"]), model("gemini-4-hydrogen", "Gemini Hydrogen", ["low", "high"], isUsual: true)]
+        func of(_ chosen: String?, _ wanted: String?, _ known: [AssistModel]) -> ModelChoices { ModelChoices(agy, chosen: chosen, wanted: wanted, known: known, isAsking: false) }
+        let usual = of(nil, nil, known)
+        #expect(usual.usual == "기본값(Gemini Hydrogen)" && usual.effort == "low" && usual.sent == .init(model: "gemini-4-hydrogen-low"))
+        #expect(of("gemini-4-neon", "xhigh", known).sent == .init(model: "gemini-4-neon-xhigh"))
+        #expect(of("gemini-4-carbon", "xhigh", known).sent == .init(model: "gemini-4-carbon-high"))
+        // 0.4.0에서 고른 이름표를 같은 모델과 강도로 읽는다. 목록을 받기 전에는 그대로 보낸다.
+        let old = of("gemini-4-neon-high", nil, known)
+        #expect(old.chosen == "gemini-4-neon" && old.effort == "high" && old.sent == .init(model: "gemini-4-neon-high"))
+        #expect(of("gemini-4-neon-high", nil, []).sent == .init(model: "gemini-4-neon-high"))
+        // 그 뒤에 강도만 바꾸면 그 모델의 다른 강도다.
+        #expect(of("gemini-4-neon-high", "medium", known).sent == .init(model: "gemini-4-neon-medium"))
+        #expect(ModelChoices.merge(known, into: known, chosen: "gemini-4-neon-high") == known)
+        // 강도를 모르는 모델로 바꿔도 부를 이름은 있다.
+        #expect(of("gemini-4-neon", nil, known).sent.model == "gemini-4-neon-low" && of("gemini-4-neon", nil, known).effort == "low")
+    }
+
+    @Test("0.4.0에서 고른 Gemini의 이름표를 목록을 받을 때 모델과 강도로 옮겨 적는다")
+    func oldLabel() async throws {
+        let stage = try open("say 네")
+        let (preferences, center) = (stage.window.preferences, AssistCenter.shared)
+        center.pretend(AssistAgents(path: "/usr/bin", agents: [AssistAgent(kind: "agy", program: "/x", status: .signedIn, model: "gemini-4-hydrogen-low")]))
+        preferences.assistModels["agy"] = "gemini-4-neon-high"
+        center.list = { _, _, _ in [AssistModel(id: "gemini-4-neon", name: "Gemini Neon", efforts: [.init("low", model: "gemini-4-neon-low"), .init("high", model: "gemini-4-neon-high")])] }
+        center.refreshModels(for: preferences)
+        while !center.listing.isEmpty { await Task.yield() }
+        #expect(preferences.assistModels["agy"] == "gemini-4-neon" && preferences.assistEfforts["agy"] == "high")
+        // 그 강도가 나중에 없어지면 남은 것 가운데서 고른다.
+        let less = [AssistModel(id: "gemini-4-neon", name: "Gemini Neon", efforts: [.init("low", model: "gemini-4-neon-low")])]
+        #expect(ModelChoices(center.agent("agy")!, chosen: "gemini-4-neon", wanted: "high", known: less, isAsking: false).sent == .init(model: "gemini-4-neon-low"))
+    }
+
+    @Test("고른 모델과 강도가 실제로 띄운 명령에 있고, 다시 하기도 그때 고른 것을 쓴다")
+    func effortSent() throws {
+        let stage = try open("die 망가짐")
+        let preferences = stage.window.preferences
+        preferences.assistKnown["claude"] = Self.models
+        (preferences.assistModels["claude"], preferences.assistEfforts["claude"]) = ("opus", "xhigh")
+        stage.send("다듬어 줘")
+        stage.finish()
+        #expect(stage.read("launched").contains("--model opus --effort xhigh"), "\(stage.read("launched"))")
+        // 강도가 없는 모델로 바꾸면 주지 않는다. 고른 값은 남아 원래 모델로 돌아오면 살아난다.
+        preferences.assistModels["claude"] = "claude-haiku-4-5"
+        stage.assistant.again()
+        stage.finish()
+        let last = try #require(stage.read("launched").split(separator: "\n").last)
+        #expect(last.contains("--model claude-haiku-4-5") && !last.contains("--effort"), "\(last)")
+        preferences.assistModels["claude"] = nil
+        stage.assistant.again()
+        stage.finish()
+        #expect(try #require(stage.read("launched").split(separator: "\n").last).contains("--model sonnet --effort xhigh"))
     }
 
     @Test("새 목록에서 사라진 모델을 바꾸지 않고 그렇다고 말하며, 묻지 못했을 때와 가린다")

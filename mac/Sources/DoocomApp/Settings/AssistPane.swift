@@ -131,14 +131,14 @@ final class AssistPane: NSView {
 
     /// 기본으로 쓰는 AI의 모델과 추론 강도. 부탁하는 칸에서 고르는 것과 같은 값이다.
     private func choices(_ agent: AssistAgent) -> NSView {
-        let known = center.choices(agent.kind, preferences)
+        let known = center.choices(agent, preferences)
         let options = [.init("", known.usual)] + known.models.map { ChoiceField.Option($0.id, ModelChoices.title($0)) } + known.older.map { .init($0.id, ModelChoices.title($0), group: ModelChoices.oldGroup) }
         let model = ChoiceField("모델", options) { [weak self] in self?.preferences.assistModels[agent.kind] = $0.isEmpty ? nil : $0 }
         model.show(known.chosen ?? "")
         var own: [NSView] = [model]
-        if let levels = AssistCenter.efforts[agent.kind] {
-            let effort = ChoiceField("추론 강도", levels.map { .init($0.value, $0.name) }) { [weak self] in self?.preferences.assistEfforts[agent.kind] = $0 }
-            effort.show(preferences.assistEfforts[agent.kind] ?? agent.effort ?? "low")
+        if !known.efforts.isEmpty {
+            let effort = ChoiceField("추론 강도", known.efforts.map { .init($0, ModelChoices.name(ofEffort: $0)) }) { [weak self] in self?.preferences.assistEfforts[agent.kind] = $0 }
+            effort.show(known.effort)
             own += [Label("추론 강도", Typeface.body, Palette.secondaryText), effort]
         }
         let fields = row([Label("모델", Typeface.body, Palette.secondaryText)] + own + [spacer()])

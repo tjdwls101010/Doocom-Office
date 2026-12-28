@@ -30,15 +30,22 @@ public struct AssistModel: Codable, Equatable, Sendable {
     public let id: String
     /// 도구가 알려 준 정식 이름
     public let name: String
-    /// 고를 수 있는 노력 수준. 도구가 준 차례다.
-    public let efforts: [String]
+    /// 고를 수 있는 노력 수준. 낮은 것부터다. 비어 있으면 받지 않는다.
+    public let efforts: [Effort]
     /// 따로 고르지 않았을 때 답하는 모델
     public var isUsual: Bool
     public let isOlder: Bool
     /// 골라 두었는데 새 목록에서 사라졌다. 도구가 아니라 앱이 적는다.
     public var isGone = false
 
-    public init(id: String, name: String, efforts: [String] = [], isUsual: Bool = false, isOlder: Bool = false, isGone: Bool = false) {
+    public struct Effort: Codable, Equatable, Sendable {
+        public let level: String
+        /// 노력 수준을 모델의 이름에 넣은 도구에서, 이 수준의 모델을 부르는 이름
+        public let model: String?
+        public init(_ level: String, model: String? = nil) { (self.level, self.model) = (level, model) }
+    }
+
+    public init(id: String, name: String, efforts: [Effort] = [], isUsual: Bool = false, isOlder: Bool = false, isGone: Bool = false) {
         (self.id, self.name, self.efforts, self.isUsual, self.isOlder, self.isGone) = (id, name, efforts, isUsual, isOlder, isGone)
     }
 
@@ -50,7 +57,7 @@ public struct AssistModel: Codable, Equatable, Sendable {
                 let own = JSONValue(parsing: takeString(doocom_ai_models(agent.kind, program, path, folder.path)) ?? "").array ?? []
                 done.resume(returning: own.compactMap { one in
                     guard let id = one["id"]?.string, let name = one["name"]?.string else { return nil }
-                    return AssistModel(id: id, name: name, efforts: (one["efforts"]?.array ?? []).compactMap(\.string), isUsual: one["is_usual"]?.bool ?? false, isOlder: one["is_older"]?.bool ?? false)
+                    return AssistModel(id: id, name: name, efforts: (one["efforts"]?.array ?? []).compactMap { own in own["level"]?.string.map { Effort($0, model: own["model"]?.string) } }, isUsual: one["is_usual"]?.bool ?? false, isOlder: one["is_older"]?.bool ?? false)
                 })
             }
         }
