@@ -1149,7 +1149,7 @@ extension AssistTests {
             say 네
             """#)
         stage.send("살펴봐 줘")
-        stage.wait("읽지 않는다") { stage.has("read") && stage.assistant.turns.last?.done.count == 2 }
+        stage.wait("읽지 않는다") { stage.has("read") && stage.assistant.turns.last?.done.last?.times == 2 && stage.assistant.turns.last?.step == "추론하는 중" }
         let own = try #require(stage.assistant.turns.last)
         #expect(own.done == [.init(name: "1쪽 읽기"), .init(name: "'예산' 찾기", times: 2)] && own.step == "추론하는 중", "\(own)")
         let shown = { stage.panel.descendants(StepList.self).last { !$0.isHiddenOrHasHiddenAncestor }?.descendants(Label.self).map(\.stringValue) }
