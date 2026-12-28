@@ -7,7 +7,7 @@
 	<key>CFBundleDisplayName</key><string>@name@ 훑어보기</string>
 	<key>CFBundleIdentifier</key><string>@bundle_id@.preview</string>
 	<key>CFBundleShortVersionString</key><string>@version@</string>
-	<key>CFBundleVersion</key><string>@version@</string>
+	<key>CFBundleVersion</key><string>@build@</string>
 	<key>CFBundleExecutable</key><string>Preview</string>
 	<key>CFBundlePackageType</key><string>XPC!</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>

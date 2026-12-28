@@ -200,7 +200,7 @@ fn shipped() -> Result<Vec<Library>> {
     let theirs = packages
         .iter()
         .filter(|own| !own["source"].is_null() && seen.contains(own["id"].as_str().unwrap_or_default()));
-    let mut out = vec![];
+    let mut out = vec![sparkle()?];
     for own in theirs {
         let manifest = PathBuf::from(text(&own["manifest_path"]));
         let license = own["license"]
@@ -214,6 +214,19 @@ fn shipped() -> Result<Vec<Library>> {
     }
     out.sort_by(|a, b| a.title.cmp(&b.title));
     Ok(out)
+}
+
+/// 앱에만 실리고 cargo는 모르는 것. 전문은 SwiftPM이 틀과 함께 받아 둔다.
+fn sparkle() -> Result<Library> {
+    let folder = PathBuf::from("mac/.build/artifacts/mac/Sparkle");
+    if !folder.join("LICENSE").exists() {
+        bail!("Sparkle의 라이선스가 {}에 없다", folder.display());
+    }
+    Ok(Library {
+        title: "Sparkle (MIT)".into(),
+        folder,
+        repository: "https://github.com/sparkle-project/Sparkle".into(),
+    })
 }
 
 fn license_files(folder: &Path) -> Result<Vec<PathBuf>> {
