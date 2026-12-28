@@ -10,22 +10,52 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # 문서를 읽는 시험이 있으므로 문서만 바뀌어도 늘 돈다.
   linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - run: cargo xtask ci
-  # 엔진의 시험과 화면의 시험은 서로 기대지 않으므로 나란히 돌린다. macos-26이어야 그 판의 화면 기능이 컴파일된다.
+  # 문서만 바뀌었으면 macOS의 검사를 건너뛴다. 플러그인과 brand.toml은 문서로 치지 않는다.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.look.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      # PR의 합친 커밋, main의 스쿼시 커밋, ci/ 가지의 커밋은 모두 첫 부모와의 차이가 바뀐 것 전부다. 손으로 돌린 다른 가지는 그렇지 않으므로 모두 돌린다.
+      - id: look
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF_NAME" != ci/* ]]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"; exit
+          fi
+          files=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)
+          echo "$files"
+          if [[ -n "$files" ]] && ! grep -qvE '^(docs/|\.claude/plans/|[^/]+\.md$)' <<< "$files"; then
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
+  # 엔진의 시험과 화면의 시험은 서로 기대지 않으므로 나란히 돌린다. 화면의 시험은 다시 둘로 나눈다. macos-26이어야 그 판의 화면 기능이 컴파일된다.
   macos:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-26
     strategy:
       fail-fast: false
       matrix:
-        task: [ci, mac-test]
+        include:
+          - { name: ci, run: ci }
+          - { name: mac-test 1/2, run: mac-test --part 1/2 }
+          - { name: mac-test 2/2, run: mac-test --part 2/2 }
+    name: macos (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.task }}
-      - run: cargo xtask ${{ matrix.task }}
+          # 화면의 시험 둘은 같은 것을 빌드하므로 저장한 것을 함께 쓴다.
+          shared-key: ${{ matrix.name == 'ci' && 'ci' || 'mac-test' }}
+      - run: cargo xtask ${{ matrix.run }}
