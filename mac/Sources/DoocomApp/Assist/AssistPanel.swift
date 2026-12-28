@@ -452,13 +452,12 @@ final class AssistPanel: Surface {
     /// 회사와, 지금 답할 모델. 모델의 이름이 이미 회사를 말하면 한 번만 적는다: 'Claude · Opus 5.6', 'GPT-6.3-Astra'
     private func agentName(_ kind: String) -> String {
         let name = AssistCenter.name(kind)
-        guard let model = ModelChoices.current(chosen: preferences.assistModels[kind], known: preferences.assistKnown[kind] ?? [])?.name else { return name }
+        guard let model = ModelChoices.current(chosen: preferences.assistModels[kind], known: preferences.assistKnown[kind] ?? []).map(ModelChoices.title) else { return name }
         return model.hasPrefix(name) ? model : "\(name) · \(model)"
     }
 
     /// AI와 그 모델. 쓸 수 없는 것은 까닭과 함께 흐리게 보인다.
     private func openAgents(_ button: NSView) {
-        center.refreshModels(for: preferences)
         let menu = NSMenu()
         for kind in AssistCenter.order {
             let own = center.agent(kind)
@@ -506,6 +505,8 @@ final class AssistPanel: Surface {
         }
         menu.addItem(.separator())
         menu.addItem(ClosureItem("두컴 AI 설정…") { [weak self] in self?.onSettings() })
+        // 펼친 메뉴는 바뀌지 않는다. 지금까지 안 것을 보이고, 새로 묻는 것은 다음에 열 때를 위한 것이다.
+        center.refreshModels(for: preferences)
         DocumentWindowController.popUp(menu, NSPoint(x: 0, y: button.bounds.maxY + 4), button)
     }
 

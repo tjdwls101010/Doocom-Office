@@ -15,7 +15,7 @@ use std::{
 
 const START: u64 = 2;
 
-/// 부탁할 때와 목록을 물을 때 모두 지키는 설정. 기록을 남기지 않고, 스스로 어디에 연결하지 않는다.
+/// 기록을 남기지 않고, 쓰기와 웹 찾기를 막고, 새 판을 찾지 않는다.
 const QUIET: &str = "approval_policy = \"never\"\nsandbox_mode = \"read-only\"\nweb_search = \"disabled\"\nproject_doc_max_bytes = 0\nhistory.persistence = \"none\"\ncheck_for_update_on_startup = false\n[analytics]\nenabled = false\n";
 
 /// 끌 것들. `shell_tool`이 남으면 디스크 전체를 읽을 수 있다: `read-only` 샌드박스는 쓰기만 막는다. `code_mode_host`는 끄지 않는다. 새 모델은 우리 도구도 그것으로 부른다.
@@ -58,7 +58,9 @@ struct Codex {
 }
 
 pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
-    let home = furnish(&launch.home, &config(launch)).map_err(|error| Fault::Broken(error.to_string()))?;
+    let login = users_home().map(|own| own.join("auth.json"));
+    let home =
+        furnish(&launch.home, &config(launch), login.as_deref()).map_err(|error| Fault::Broken(error.to_string()))?;
     let mut environment: Vec<(String, _)> = vec![("CODEX_HOME".into(), home.into_os_string())];
     environment.extend(launch.environment.iter().map(|(name, own)| (name.clone(), own.into())));
     let plan = Plan {
@@ -79,12 +81,12 @@ pub fn start(launch: &Launch) -> Result<(Plan, Box<dyn Talk>), Fault> {
 }
 
 /// 설정을 적고 로그인을 이은 집
-fn furnish(folder: &Path, config: &str) -> std::io::Result<PathBuf> {
+fn furnish(folder: &Path, config: &str, login: Option<&Path>) -> std::io::Result<PathBuf> {
     let home = folder.join("codex");
     fs::create_dir_all(&home)?;
     fs::write(home.join("config.toml"), config)?;
-    if let Some(own) = users_home().map(|own| own.join("auth.json")) {
-        link(&own, &home.join("auth.json"))?;
+    if let Some(own) = login {
+        link(own, &home.join("auth.json"))?;
     }
     Ok(home)
 }
@@ -106,15 +108,21 @@ fn link(own: &Path, there: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(own, there)
 }
 
+/// 부탁할 때와 목록을 물을 때 모두 지키는 설정. 끌 것을 적지 않으면 플러그인을 맞추느라 스스로 인터넷에 연결한다.
+fn quiet() -> String {
+    let off: String = OFF.iter().map(|name| format!("{name} = false\n")).collect();
+    format!("{QUIET}[agents]\nenabled = false\n[features]\n{off}")
+}
+
 fn config(launch: &Launch) -> String {
     // TOML의 따옴표 글은 JSON의 것과 같은 꼴로 적는다.
     let text = |own: &str| Value::from(own).to_string();
     let texts = |own: &[String]| Value::from(own.to_vec()).to_string();
     let names: Vec<String> = launch.environment.iter().map(|(name, _)| name.clone()).collect();
-    let off: String = OFF.iter().map(|name| format!("{name} = false\n")).collect();
     // 열쇠의 값은 적지 않는다. 이름만 적으면 프로세스의 환경 변수에서 넘어간다.
     format!(
-        "{QUIET}[agents]\nenabled = false\n[features]\n{off}[mcp_servers.{SERVER}]\ncommand = {}\nargs = {}\nenv_vars = {}\ndefault_tools_approval_mode = \"approve\"\n",
+        "{}[mcp_servers.{SERVER}]\ncommand = {}\nargs = {}\nenv_vars = {}\ndefault_tools_approval_mode = \"approve\"\n",
+        quiet(),
         text(launch.server.first().map_or("", |own| own)),
         texts(launch.server.get(1..).unwrap_or(&[])),
         texts(&names),
@@ -257,8 +265,11 @@ struct Models {
     last: u64,
 }
 
-pub fn listing(program: &Path, home: &Path) -> std::io::Result<(Plan, Box<dyn Listing>)> {
-    let home = furnish(home, QUIET)?;
+/// `asking`은 부탁이 쓰는 곳이다. 로그인을 키체인에 둔 사람은 거기서 따로 로그인한다. 로그인 없이 물으면 쓸 수 없는 모델까지 온다.
+pub fn listing(program: &Path, folder: &Path, asking: &Path) -> std::io::Result<(Plan, Box<dyn Listing>)> {
+    let theirs = users_home().map(|own| own.join("auth.json")).filter(|own| own.exists());
+    let login = theirs.unwrap_or_else(|| asking.join("codex/auth.json"));
+    let home = furnish(folder, &quiet(), Some(&login))?;
     let plan = Plan {
         command: vec![program.into(), "app-server".into()],
         environment: vec![("CODEX_HOME".into(), home.into_os_string())],

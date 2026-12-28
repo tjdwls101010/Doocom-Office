@@ -794,9 +794,9 @@ struct AssistTests {
         let preferences = stage.window.preferences
         // 0.4.0에서 고른 값이 그대로 골라져 있다.
         preferences.assistModels["claude"] = "opus"
-        #expect(try stage.menu() == ["기본값", "opus ✓", "모델 목록을 받는 중입니다 –"])
-        while !AssistCenter.shared.listing.isEmpty { await Task.yield() }
         #expect(try stage.menu() == ["기본값", "opus ✓", "모델 목록을 받지 못했습니다 –"])
+        #expect(try stage.menu() == ["기본값", "opus ✓", "모델 목록을 받는 중입니다 –"], "열 때마다 다시 묻는다")
+        while !AssistCenter.shared.listing.isEmpty { await Task.yield() }
         #expect(stage.panel.composer.descendants(Chip.self).contains { $0.toolTip == "AI와 모델 선택" && $0.accessibilityLabel() == "Claude · opus" })
         preferences.assistKnown["claude"] = Self.models
         #expect(try stage.menu() == ["기본값(Sonnet 5.6)", "Opus 5.6 ✓", "Sonnet 5.6", "Haiku 5.5", "—", "[이전 모델]", "Opus 5.5", "Haiku 4.5"])
@@ -832,10 +832,14 @@ struct AssistTests {
             return Array(Self.models.prefix(3))
         }
         center.refreshModels(for: preferences)
-        #expect(center.listing.isEmpty, "한 시간 안에는 다시 묻지 않는다")
-        center.refreshModels(for: preferences, now: Date().addingTimeInterval(3700))
         while !center.listing.isEmpty { await Task.yield() }
-        #expect(await asked.kinds == ["claude"], "로그인하지 않은 AI에는 묻지 않는다")
+        #expect(await asked.kinds == ["claude"], "받지 못했으면 곧 다시 묻고, 로그인하지 않은 AI에는 묻지 않는다")
+        center.refreshModels(for: preferences)
+        #expect(center.listing.isEmpty, "받았으면 한 시간 안에는 다시 묻지 않는다")
+        center.refreshModels(for: preferences, now: Date().addingTimeInterval(3700))
+        #expect(center.listing == ["claude"])
+        while !center.listing.isEmpty { await Task.yield() }
+        #expect(stage.panel.composer.descendants(Chip.self).contains { $0.accessibilityLabel() == "Claude · Opus 5.5 · 지금은 쓸 수 없음" }, "요청 칸도 같은 말을 한다")
         #expect(preferences.assistModels["claude"] == "claude-opus-5-5")
         #expect(try stage.menu() == ["기본값(Sonnet 5.6)", "Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "—", "[이전 모델]", "Opus 5.5 · 지금은 쓸 수 없음 ✓"])
         // 다른 것을 고르면 없는 것은 더 보이지 않는다.

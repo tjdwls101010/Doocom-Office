@@ -173,10 +173,20 @@ impl Antigravity {
         };
         self.session = Some(session.to_owned());
         let models = own["models"]["availableModels"].as_array().into_iter().flatten();
-        let mut models = models
+        let models: Vec<&str> = models
             .filter_map(|own| own["modelId"].as_str())
-            .filter(|own| is_shown(own));
-        let chosen = self.launch.model.clone().filter(|own| models.any(|id| id == own));
+            .filter(|own| is_shown(own))
+            .collect();
+        let given = self.launch.model.clone();
+        let is_there = given.as_deref().is_some_and(|own| models.contains(&own));
+        // 사람이 고른 모델이 없어졌으면 말없이 다른 모델로 답하지 않는다. 저절로 정한 것이 없어졌으면 도구의 기본값으로 답한다.
+        if let Some(own) = given
+            .as_deref()
+            .filter(|own| !is_there && !models.is_empty() && Kind::Antigravity.usual().0 != Some(own))
+        {
+            return vec![Reply::Tell(Event::Failed(Fault::Model(own.to_owned())))];
+        }
+        let chosen = given.filter(|_| is_there);
         let model = chosen
             .clone()
             .or_else(|| own["models"]["currentModelId"].as_str().map(str::to_owned));

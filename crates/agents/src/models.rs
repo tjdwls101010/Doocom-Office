@@ -49,12 +49,13 @@ pub(crate) enum Step {
 
 /// 이 도구에서 고를 수 있는 모델들. 답이 없거나 모르는 꼴이면 비어 있다. 몇 초 걸리기도 하므로 주 스레드에서 부르지 않는다. 돌아올 때 띄운 프로세스는 끝나 있다.
 ///
-/// `home`은 목록을 물을 때만 쓰는 폴더다. 부탁이 쓰는 곳과 함께 쓰면 두 일이 겹칠 때 서로의 설정을 덮는다.
+/// `home`은 `Launch::home`과 같은 곳이다. 그 안에 목록을 물을 때만 쓰는 폴더를 따로 둔다. 부탁이 쓰는 곳과 함께 쓰면 두 일이 겹칠 때 서로의 설정을 덮는다.
 pub fn models(kind: Kind, program: &Path, path: Option<&OsStr>, home: &Path) -> Vec<Model> {
-    let work = home.join("empty");
+    let own = home.join("models");
+    let work = own.join("empty");
     let listing: std::io::Result<(Plan, Box<dyn Listing>)> = std::fs::create_dir_all(&work).and_then(|()| match kind {
         Kind::Claude => Ok(claude::listing(program)),
-        Kind::Codex => codex::listing(program, home),
+        Kind::Codex => codex::listing(program, &own, home),
         Kind::Antigravity => Ok(antigravity::listing(program)),
     });
     let Ok((plan, mut listing)) = listing else {

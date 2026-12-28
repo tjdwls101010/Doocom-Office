@@ -190,11 +190,22 @@ fn 답이_없으면_열_초에_그만두고_남기지_않는다() {
 #[test]
 fn 목록의_집은_부탁의_집과_다르다() {
     let stage = Stage::recorded(Kind::Codex);
-    let theirs = stage.0.path().join("codex/config.toml");
+    let theirs = stage.0.path().join("home/codex/config.toml");
     fs::create_dir_all(theirs.parent().unwrap()).unwrap();
     fs::write(&theirs, "부탁의 설정").unwrap();
     assert!(!stage.ask(Kind::Codex).is_empty());
     assert_eq!(fs::read_to_string(theirs).unwrap(), "부탁의 설정");
-    let own = fs::read_to_string(stage.0.path().join("home/codex/config.toml")).unwrap();
+    let own = fs::read_to_string(stage.0.path().join("home/models/codex/config.toml")).unwrap();
     assert!(own.contains("read-only") && !own.contains("mcp_servers"), "{own}");
+    // 끄지 않으면 목록만 물어도 플러그인을 맞추느라 인터넷에 연결한다.
+    for off in [
+        "plugins",
+        "remote_plugin",
+        "hooks",
+        "apps",
+        "daemon_auto_start",
+        "daemon_updates",
+    ] {
+        assert!(own.contains(&format!("\n{off} = false\n")), "{off}");
+    }
 }

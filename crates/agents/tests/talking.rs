@@ -612,6 +612,28 @@ fn 언제_멈추어도_끝이_한_번_온다() {
 }
 
 /// 다른 AI나 셸에서 물려받은 열쇠로 돌면 남의 계정으로 돈다.
+/// 화면은 고른 모델이 답한다고 말한다. 저절로 정한 것이 없어진 때만 도구의 기본값으로 답한다.
+#[test]
+fn 고른_모델이_없어졌으면_다른_모델로_답하지_않는다() {
+    let open = r#"> 
+< {"id":1,"result":{}}
+> 
+< {"id":2,"result":{"sessionId":"s","models":{"availableModels":[{"modelId":"gemini-9-low","name":"Gemini Nine (Low)"}],"currentModelId":"gemini-9-low"}}}
+> 
+< {"id":4,"result":{"stopReason":"end_turn"}}"#;
+    let ask = |model: Option<&str>| {
+        let mut stage = Stage::replaying(open);
+        stage.launch.model = model.map(str::to_owned);
+        let (agent, events) = stage.start(Kind::Antigravity);
+        agent.say("부탁", &[]);
+        (hear(&events, |_| {}).1, stage.read("sent").contains("부탁"))
+    };
+    let gone = "gemini-3-low".to_owned();
+    assert_eq!(ask(Some(&gone)), (Event::Failed(Fault::Model(gone.clone())), false));
+    assert_eq!(ask(Kind::Antigravity.usual().0), (Event::Ended, true));
+    assert_eq!(ask(None), (Event::Ended, true));
+}
+
 #[test]
 fn 물려받은_열쇠를_넘기지_않는다() {
     const INNER: &str = "DOOCOM_TEST_INNER";

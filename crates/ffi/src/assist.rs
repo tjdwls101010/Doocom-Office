@@ -113,8 +113,7 @@ pub unsafe extern "C" fn doocom_ai_models(
         let Some(kind) = kind_of(kind) else {
             return json!([]);
         };
-        let home = Path::new(folder).join("models");
-        let found = doocom_assist::models(kind, Path::new(program), Some(path.as_ref()), &home);
+        let found = doocom_assist::models(kind, Path::new(program), Some(path.as_ref()), Path::new(folder));
         let each = found.into_iter().map(|own| {
             json!({
                 "id": own.id, "name": own.name, "efforts": own.efforts,

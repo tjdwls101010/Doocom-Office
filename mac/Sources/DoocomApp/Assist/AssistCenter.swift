@@ -47,7 +47,8 @@ final class AssistCenter {
     var list: @Sendable (AssistAgent, String, URL) async -> [AssistModel] = { await AssistModel.all(of: $0, path: $1, folder: $2) }
     /// 지금 모델을 묻고 있는 AI들
     private(set) var listing: Set<String> = []
-    private var listed: Date?
+    /// AI마다 마지막으로 목록을 받은 때
+    private var listed: [String: Date] = [:]
     let records: AssistRecords
     private var desk: AssistDesk?
 
@@ -76,15 +77,18 @@ final class AssistCenter {
     }
 
     /// AI마다 모델의 목록을 새로 묻는다. 느린 도구가 셋의 '준비됨'을 늦추지 않게 찾은 뒤에 따로 묻고, 온 것부터 적는다. 묻지 못했으면 앞서 안 것을 그대로 둔다.
-    private func listModels(for preferences: Preferences) {
+    private func listModels(for preferences: Preferences, unless isFresh: (Date) -> Bool = { _ in false }) {
         guard let found else { return }
-        listed = Date()
-        for agent in found.agents where agent.program != nil && agent.status != .signedOut && !listing.contains(agent.kind) {
+        for agent in found.agents where agent.program != nil && agent.status != .signedOut && !listing.contains(agent.kind) && listed[agent.kind].map(isFresh) != true {
             listing.insert(agent.kind)
             Task {
                 let own = await list(agent, found.path, folder)
                 listing.remove(agent.kind)
-                if !own.isEmpty { preferences.assistKnown[agent.kind] = ModelChoices.merge(own, into: preferences.assistKnown[agent.kind] ?? [], chosen: preferences.assistModels[agent.kind]) }
+                // 받지 못했으면 다음에 열 때 다시 묻는다.
+                if !own.isEmpty {
+                    listed[agent.kind] = Date()
+                    preferences.assistKnown[agent.kind] = ModelChoices.merge(own, into: preferences.assistKnown[agent.kind] ?? [], chosen: preferences.assistModels[agent.kind])
+                }
                 NotificationCenter.default.post(name: Self.changed, object: self)
             }
         }
@@ -92,8 +96,7 @@ final class AssistCenter {
 
     /// 고르는 화면을 열었다. 마지막으로 물은 지 한 시간이 지났으면 다시 묻는다. 앱을 며칠 켜 두어도 새 모델이 보인다.
     func refreshModels(for preferences: Preferences, now: Date = Date()) {
-        if let listed, now.timeIntervalSince(listed) < 3600 { return }
-        listModels(for: preferences)
+        listModels(for: preferences) { now.timeIntervalSince($0) < 3600 }
     }
 
     func choices(_ kind: String, _ preferences: Preferences) -> ModelChoices { ModelChoices(chosen: preferences.assistModels[kind], known: preferences.assistKnown[kind] ?? [], isAsking: listing.contains(kind)) }

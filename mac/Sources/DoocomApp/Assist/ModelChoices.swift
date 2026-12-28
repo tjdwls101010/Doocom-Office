@@ -30,7 +30,7 @@ struct ModelChoices: Equatable {
     /// 지금 답할 모델. 목록을 모르고 고른 것도 없으면 말하지 않는다.
     static func current(chosen: String?, known: [AssistModel]) -> AssistModel? {
         guard let chosen else { return known.first(where: \.isUsual) }
-        return known.first { $0.id == chosen } ?? AssistModel(id: chosen, name: chosen)
+        return known.first { $0.id == chosen } ?? AssistModel(id: chosen, name: chosen, isGone: !known.isEmpty)
     }
 
     /// 새로 받은 목록. 고른 모델이 빠졌으면 이름을 잊지 않게 남겨 둔다.
