@@ -26,7 +26,7 @@ enum Command {
     Lines(lines::LinesArgs),
     /// 실제 문서를 우리 형식 crate로 읽고 다시 써서 달라진 것이 없는지 본다.
     Roundtrip(roundtrip::RoundtripArgs),
-    /// 두컴 AI에게 진짜 요청 30개를 시켜 보고 기대값을 센다. 구독을 쓴다. 요청은 corpus/requests.toml에 있다.
+    /// 두컴 AI에게 진짜 요청들을 시켜 보고 기대값을 센다. 구독을 쓴다. 요청은 corpus/requests.toml에 있다.
     Requests(requests::RequestsArgs),
     /// 우리 엔진을 채점기의 엔진 규약대로 부른다. `corpus --engine doocom`이 쓴다.
     #[command(hide = true)]

@@ -6,7 +6,10 @@ use anyhow::{Context, Result};
 use doocom_engine::{Address, ObjectAddress, Part, Session, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +43,33 @@ pub struct Request {
     pub gap: Option<Gap>,
     /// 받은 메모로 문서를 새로 쓰거나 템플릿을 채우는 요청이면
     pub writes: Option<Writes>,
+    /// 붙일 파일들. 저장소의 뿌리에서 찾는다.
+    #[serde(default)]
+    pub attach: Vec<PathBuf>,
+    /// 앞의 답을 문서에 넣은 뒤에 이어서 하는 요청. 붙인 파일은 다시 붙이지 않는다.
+    pub then: Option<String>,
+    /// 마치고 문서에 있어야 하는 그림 모두. 차례는 상관없다.
+    #[serde(default)]
+    pub pictures: Vec<Pictured>,
+}
+
+/// 그림 하나에 기대하는 것
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pictured {
+    /// 앞의 글이 든 본문 문단과 뒤의 글이 든 본문 문단 사이
+    pub between: Option<[String; 2]>,
+    /// 이 칸 안
+    pub inside: Option<String>,
+    /// 너비(mm): 적어도, 많아도
+    pub width: Option<[f64; 2]>,
+    /// 캡션에 든 말
+    pub caption: Option<String>,
+    /// 가운데로 맞춘 문단에 있는가
+    #[serde(default)]
+    pub centered: bool,
+    /// 이 쪽에 떠 있는가
+    pub floats_on: Option<u64>,
 }
 
 /// 새로 쓴 문서에 기대하는 것. 메모에 있는 것이 모두 있는지는 `somewhere`에 적는다. 어디가 바뀌어도 된다.
@@ -192,6 +222,9 @@ pub fn grade(own: &Request, given: Given, was: &mut Session, now: &mut Session) 
             misses.push(format!("{}과 `{}` 사이가 {grown:.1}mm 벌어졌다", gap.table, gap.text));
         }
     }
+    if !own.pictures.is_empty() {
+        misses.extend(pictures(&own.pictures, &after, now)?);
+    }
     if let Some(writes) = &own.writes {
         misses.extend(writes.misses(&own.text, &after, now)?);
         misses.extend(unsaved);
@@ -264,6 +297,76 @@ pub fn unsaved(session: &mut Session, again: &mut Session) -> Result<Vec<String>
         out.push("저장하고 다시 여니 문단의 수가 다르다".into());
     }
     Ok(out)
+}
+
+/// 문서의 그림이 기대한 것들과 하나씩 맞는지
+fn pictures(expected: &[Pictured], after: &[Seen], now: &mut Session) -> Result<Vec<String>> {
+    let all = now.inspect(Part::Objects, &View::default(), Path::new(""))?;
+    let all = all["objects"].as_array().cloned().unwrap_or_default();
+    let mut left: Vec<Value> = all.into_iter().filter(|own| own["kind"] == "picture").collect();
+    let mut misses = vec![];
+    if left.len() != expected.len() {
+        misses.push(format!("그림이 {}개여야 하는데 {}개다", expected.len(), left.len()));
+    }
+    for own in expected {
+        // 가장 덜 어긋난 것이 그것이다.
+        let wrongs = left.iter().map(|picture| own.wrong(picture, after)).enumerate();
+        match wrongs.min_by_key(|(_, wrong)| wrong.len()) {
+            Some((at, wrong)) => {
+                misses.extend(wrong);
+                left.remove(at);
+            }
+            None => misses.push("기대한 그림이 없다".into()),
+        }
+    }
+    Ok(misses)
+}
+
+impl Pictured {
+    fn wrong(&self, picture: &Value, after: &[Seen]) -> Vec<String> {
+        let place = picture["object"].as_str().unwrap_or("");
+        let host = place.rsplit_once('/').map_or("", |(host, _)| host);
+        // 본문의 문단: 칸 안이면 그 표가 놓인 문단
+        let body = host.splitn(3, '/').take(2).collect::<Vec<_>>().join("/");
+        let bodies: Vec<&Seen> = after.iter().filter(|own| own.at.matches('/').count() == 1).collect();
+        let index = |found: &dyn Fn(&Seen) -> bool| bodies.iter().position(|own| found(own));
+        let mut out = vec![];
+        if let Some([from, to]) = &self.between {
+            let (at, from, to) = (
+                index(&|own| own.at == body),
+                index(&|own| own.text.contains(&from[..])),
+                index(&|own| own.text.contains(&to[..])),
+            );
+            let is_there = matches!((at, from, to), (Some(at), Some(from), Some(to)) if from < at && at < to);
+            if !is_there || host != body {
+                out.push(format!("그림이 {place}에 있다. {:?} 사이여야 한다", self.between));
+            }
+        }
+        if let Some(inside) = self.inside.as_ref().filter(|own| !host.starts_with(&format!("{own}/"))) {
+            out.push(format!("그림이 {place}에 있다. {inside} 안이어야 한다"));
+        }
+        let points = picture["width"]
+            .as_str()
+            .and_then(|own| own.strip_suffix("pt")?.parse::<f64>().ok());
+        let width = points.unwrap_or(0.0) * 25.4 / 72.0;
+        if self.width.is_some_and(|[least, most]| !(least..=most).contains(&width)) {
+            out.push(format!("그림의 너비가 {width:.1}mm다"));
+        }
+        let caption = picture["caption"].as_str().unwrap_or("");
+        if self.caption.as_ref().is_some_and(|own| !caption.contains(&own[..])) {
+            out.push(format!("캡션이 `{caption}`이다"));
+        }
+        let look = after.iter().find(|own| own.at == host).map(|own| &own.look);
+        if self.centered && look.is_none_or(|own| own["para"]["alignment"] != "center") {
+            out.push(format!("{host}가 가운데 맞춤이 아니다"));
+        }
+        if let Some(page) = self.floats_on
+            && (picture["as_character"] != false || picture["page"].as_u64() != Some(page))
+        {
+            out.push(format!("그림이 {page}쪽에 떠 있지 않다: {picture}"));
+        }
+        out
+    }
 }
 
 impl Gap {
