@@ -117,8 +117,12 @@ final class HancomDocument: NSDocument {
         (fileType, fileURL, savingFormat) = (DocumentController.type, original, session?.summary?.format ?? savingFormat)
         if original == nil { displayName = copy.info.name }
         recovery = RecoveryKeeper(for: self, slot: copy.slot)
+        isRecovered = true
         updateChangeCount(.changeDone)
     }
+
+    /// 복구본에서 되살렸는가. 그러면 연 때의 문서가 파일과 다르다.
+    private(set) var isRecovered = false
 
     /// 밖에서 옮겨진 파일은 AppKit이 다른 스레드에서 바꾸기도 한다.
     override var fileURL: URL? {
@@ -190,6 +194,7 @@ final class HancomDocument: NSDocument {
     /// 다시 읽으면 세션이 새것이다. 창은 세션 하나에 묶여 있으므로 함께 새로 만든다.
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
         try super.revert(toContentsOf: url, ofType: typeName)
+        isRecovered = false
         let old = windowControllers
         guard !old.isEmpty else { return }
         makeWindowControllers()
