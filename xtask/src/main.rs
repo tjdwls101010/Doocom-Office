@@ -44,6 +44,17 @@ enum Command {
         #[arg(long, default_value = "dist")]
         out: PathBuf,
     },
+    /// 이미 만든 dmg의 새 판 목록만 다시 만든다(dmg의 옆에). 게시한 목록이 틀렸을 때 쓴다. `dmg`로 고치면 dmg가 새로 만들어져, 게시한 dmg와 서명이 어긋난다.
+    Feed {
+        /// 게시한 릴리스에서 받은 dmg
+        dmg: PathBuf,
+        /// 바뀐 점(마크다운)
+        #[arg(long)]
+        news: PathBuf,
+        /// 서명할 열쇠가 든 키체인의 계정. 시험할 때만 바꾼다.
+        #[arg(long, default_value = "doocom-office")]
+        account: String,
+    },
     /// dmg와 목록을 앱이 스스로 받아들일지 서명과 앱 ID와 버전과 받는 주소를 본다. 버전과 주소는 지금 brand.toml의 것이어야 한다.
     CheckFeed {
         dmg: PathBuf,
@@ -86,6 +97,7 @@ fn main() -> anyhow::Result<()> {
         Command::Gen => r#gen::write(),
         Command::Bundle => bundle::bundle(),
         Command::Dmg { news, account, out } => package::package(news.as_deref(), &account, &out),
+        Command::Feed { dmg, news, account } => package::relist(&dmg, &news, &account),
         Command::CheckFeed { dmg, feed, by } => package::check_feed(&dmg, &feed, by.as_deref()),
         Command::MacTest { part } => bundle::test(part),
         Command::ExfatTest => volume::exfat(),
