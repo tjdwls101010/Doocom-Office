@@ -16,6 +16,8 @@ protocol AssistHost: AnyObject {
     var isLocked: Bool { get }
     /// 지금 결과를 넣어도 되는가. 치거나 누르는 중이거나 창이 덮여 있으면 아니다.
     var isResting: Bool { get }
+    /// 사람이 지금 이 문서를 쓰고 있는가. 다른 탭이나 다른 윈도우가 앞이면 아니다.
+    var isInFront: Bool { get }
     /// 작업 기록에서 지난 때를 보고 있어 `isResting`이 아닌가
     var isLookingBack: Bool { get }
     /// 보낼 문서에 치던 글을 마저 넣는다.
@@ -676,7 +678,9 @@ final class Assistant {
         // 답이 카드를 이어 받는다.
         turns.removeAll(where: \.isLeftover)
         keep()
-        Announcer.say(Self.spoken(turns.last), from: NSApplication.shared.keyWindow?.contentView ?? NSView())
+        // 다른 문서를 쓰고 있으면, 그 문서의 일로 들리지 않게 어느 문서인지만 말한다.
+        let isInFront = host?.isInFront ?? true
+        Announcer.say(isInFront ? Self.spoken(turns.last) : "“\(host?.documentName ?? "")”에서 두컴 AI가 답을 마쳤습니다", from: NSApplication.shared.keyWindow?.contentView ?? NSView())
         tell()
     }
 

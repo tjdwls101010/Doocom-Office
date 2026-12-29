@@ -127,6 +127,8 @@ final class HancomDocument: NSDocument {
             Self.later { [weak self] in
                 self?.windowControllers.forEach { ($0 as? DocumentWindowController)?.checkFile() }
                 guard old != new else { return }
+                // 열린 문서의 목록에 새 이름이 나온다.
+                self?.windowControllers.forEach { ($0 as? DocumentWindowController)?.scheduleRefresh() }
                 self?.recovery?.moved()
                 // 이름을 바꾸거나 옮기면 지난 대화가 따라간다. 다른 이름으로 저장했으면 앞의 파일이 그 자리에 있으므로 두고 간다.
                 if let old, let new, self?.savedElsewhere != new { AssistCenter.shared.records.move(from: old, to: new) }
