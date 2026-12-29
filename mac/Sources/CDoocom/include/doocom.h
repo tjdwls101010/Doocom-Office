@@ -251,6 +251,11 @@ struct DoocomAttachment *_Nullable doocom_attachment_open(const char *_Nullable 
                                                           char *_Nullable *_Nullable error);
 
 /**
+ * 붙인 자료의 `{"name", "size"}`. AI는 이 이름으로 부른다. 파일의 이름과 다를 수 있다(줄바꿈이 든 이름).
+ */
+char *_Nullable doocom_attachment_told(const struct DoocomAttachment *_Nonnull attachment);
+
+/**
  * 부탁하는 중이어도 돌려줘도 된다.
  *
  * # Safety
@@ -259,7 +264,7 @@ struct DoocomAttachment *_Nullable doocom_attachment_open(const char *_Nullable 
 void doocom_attachment_free(struct DoocomAttachment *_Nullable attachment);
 
 /**
- * 부탁을 보내고 바로 돌아온다. `ask`는 `{"kind", "program", "path", "model", "effort", "mode", "text", "name", "sees", "inside", "visible"}`이고, 답은 `{"number"}`나 `{"error"}`다.
+ * 부탁을 보내고 바로 돌아온다. `ask`는 `{"kind", "program", "path", "model", "effort", "mode", "text", "name", "sees", "inside", "visible"}`이고, 답은 `{"number", "shed"}`나 `{"error"}`다. `shed`는 붙인 자료가 모두 합쳐 한도를 넘어 놓은, 앞에서 붙인 것들의 이름이다.
  *
  * # Safety
  * `ask`는 0으로 끝나는 문자열, `attachments`는 살아 있는 자료 `count`개의 자리여야 한다. 0개면 null이어도 된다.
@@ -288,7 +293,13 @@ enum DoocomTaken doocom_room_take(const struct DoocomRoom *_Nonnull room,
                                   struct DoocomSession *_Nonnull session);
 
 /**
- * 나눈 말을 잊고 새 대화를 시작한다. `history`는 이어 갈 대화 `[["부탁", "답"], …]`이거나 null이다.
+ * 붙인 자료 하나를 이 대화에서 뺀다. 다음 부탁은 그것을 보지 않은 새 프로세스에서 시작한다. 이미 보낸 것은 거둘 수 없다. 답하는 중이거나 이름이 같은 다른 자료가 갈음했으면 거짓이다.
+ */
+bool doocom_room_detach(const struct DoocomRoom *_Nonnull room,
+                        const struct DoocomAttachment *_Nonnull attachment);
+
+/**
+ * 나눈 말을 잊고 새 대화를 시작한다. 붙인 자료도 버린다. `history`는 이어 갈 대화 `[{"ask", "answer", "attached": ["이름"]}, …]`이거나 null이다.
  *
  * # Safety
  * `history`는 0으로 끝나는 문자열이거나 null이어야 한다.

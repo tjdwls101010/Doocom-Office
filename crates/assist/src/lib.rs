@@ -10,6 +10,7 @@ mod door;
 mod mcp;
 mod prompt;
 mod room;
+mod shelf;
 mod tools;
 
 pub use attachment::{AttachError, Attachment};
@@ -17,4 +18,4 @@ pub use desk::{Desk, Setup};
 pub use doocom_agents::{Effort, Kind, Model, Status, find, models, shell_path, status};
 pub use door::{Copy, Door, Knock, NoDoor, Put, Refusal, Refused, Visitor, Wants};
 pub use mcp::{gate, serve};
-pub use room::{Ask, Choice, Event, Mode, NotAsked, NotTaken, Reason, Room, Sight};
+pub use room::{Ask, Choice, Event, Mode, NotAsked, NotTaken, Reason, Recalled, Room, Sent, Sight};

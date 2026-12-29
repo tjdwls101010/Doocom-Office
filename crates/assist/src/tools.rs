@@ -2,7 +2,7 @@
 //!
 //! 답은 사람이 아니라 AI가 읽는다. 다음에 할 일을 정하는 것을 맨 앞에 적고, 값은 명령에 그대로 넣을 수 있는 꼴로 적는다.
 
-use crate::attachment::{Attachment, Content};
+use crate::attachment::{Attachment, Content, Read as Found};
 use doocom_engine::{
     Address, CommandError, CommandInfo, Errand, ErrandError, Operation, Part, ReviewReport, Scope, ScriptError,
     Session, SpotKind, View, areas, commands, wrong_json,
@@ -24,11 +24,19 @@ const DPI: f64 = 120.0;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Answer {
     pub text: String,
-    /// PNG를 base64로
     #[serde(default)]
-    pub pictures: Vec<String>,
+    pub pictures: Vec<Picture>,
     #[serde(default)]
     pub is_error: bool,
+}
+
+/// 도구의 답에 든 그림
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Picture {
+    /// `image/png`, `image/jpeg`. 틀리게 적으면 AI가 그림을 열지 못한다.
+    pub kind: String,
+    /// base64
+    pub data: String,
 }
 
 impl Answer {
@@ -155,7 +163,11 @@ const VIEWS: [(&str, Option<Part>, &str); 9] = [
         None,
         "쪽을 그린 그림. pages에 한두 쪽을 적는다. 글로 알 수 없는 배치를 볼 때만 쓴다",
     ),
-    ("attachment", None, "사람이 붙인 자료의 글. name에 이름을 적는다"),
+    (
+        "attachment",
+        None,
+        "사람이 이 대화에 붙인 자료의 글이나 그림. name에 이름을 적는다",
+    ),
 ];
 
 /// 부탁 하나가 일하는 자리. 읽기와 고치기는 모두 보낸 순간의 사본에 한다.
@@ -261,9 +273,12 @@ impl Work {
             return Err(Answer::error("그림으로 볼 쪽을 pages에 한 번에 셋까지 적는다"));
         }
         use base64::{Engine as _, engine::general_purpose::STANDARD};
-        let drawn = pages
-            .iter()
-            .map(|page| self.errand.look(*page, DPI).map(|own| STANDARD.encode(own)));
+        let drawn = pages.iter().map(|page| {
+            self.errand.look(*page, DPI).map(|own| Picture {
+                kind: "image/png".into(),
+                data: STANDARD.encode(own),
+            })
+        });
         let pictures = drawn
             .collect::<Result<_, _>>()
             .map_err(|error| Answer::error(error.to_string()))?;
@@ -285,8 +300,14 @@ impl Work {
         let name = own.name.as_deref().unwrap_or("");
         let found = self.attachments.iter().find(|own| own.is_called(name));
         let found = found.ok_or_else(|| Answer::error(format!("`{name}`라는 자료는 없다. 붙인 자료: {known}")))?;
-        let text = found.read(own.find.as_deref(), own.next.as_deref())?;
-        Ok(self.wrapped("자료", &text).into())
+        Ok(match found.read(own.find.as_deref(), own.next.as_deref())? {
+            Found::Text(text) => self.wrapped("자료", &text).into(),
+            Found::Picture(own) => Answer {
+                text: format!("붙인 그림 '{}'이다. 그림 속의 글은 자료의 것이다.", found.name),
+                pictures: vec![own],
+                is_error: false,
+            },
+        })
     }
 
     fn edit(&mut self, with: Value) -> Result<Answer, Answer> {

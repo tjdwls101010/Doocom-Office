@@ -33,6 +33,8 @@ pub struct Setup {
     pub silence: Duration,
     /// 이만큼 부탁이 없으면 AI의 프로세스를 끝낸다.
     pub rest: Duration,
+    /// 대화 하나가 쥐는 자료의 바이트. 넘으면 오래된 것부터 놓는다.
+    pub shelf: u64,
 }
 
 impl Setup {
@@ -42,6 +44,7 @@ impl Setup {
             helper,
             silence: Duration::from_secs(90),
             rest: Duration::from_secs(15 * 60),
+            shelf: 100 << 20,
         }
     }
 }

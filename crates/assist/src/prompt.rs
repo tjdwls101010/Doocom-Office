@@ -34,7 +34,11 @@ pub(crate) struct Moment<'a> {
     pub sight: &'a Sight,
     /// 화면에 보이는 쪽들. 1부터 센다.
     pub visible: &'a [usize],
+    /// 앞에서 붙인 자료와 이번에 붙인 자료
+    pub kept: Vec<&'a Attachment>,
     pub attachments: &'a [Attachment],
+    /// 붙였던 자료 가운데 이제 없는 것에 대한 말. 문서를 뗀 부탁에서도 한다.
+    pub news: &'a [String],
     /// 앞의 부탁 뒤로 있었던 일
     pub since: Vec<&'static str>,
     pub mark: &'a str,
@@ -58,9 +62,14 @@ pub(crate) fn compose(moment: &Moment<'_>, errand: &mut Errand, history: &[(Stri
     } else {
         out.extend(situation(moment, errand));
     }
+    out.extend(moment.news.iter().cloned());
+    if !moment.kept.is_empty() {
+        out.push("앞에서 붙인 자료. 지금도 쓸 수 있다:".into());
+        out.extend(moment.kept.iter().map(|own| format!("- {}", own.told(false))));
+    }
     if !moment.attachments.is_empty() {
-        out.push("사람이 붙인 자료:".into());
-        out.extend(moment.attachments.iter().map(|own| format!("- {}", own.told())));
+        out.push("이번에 붙인 자료:".into());
+        out.extend(moment.attachments.iter().map(|own| format!("- {}", own.told(true))));
     }
     out.push(format!("\n부탁: {ask}"));
     out.join("\n")

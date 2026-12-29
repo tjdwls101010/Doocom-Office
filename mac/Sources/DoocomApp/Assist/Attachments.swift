@@ -7,15 +7,48 @@ import UniformTypeIdentifiers
 
 /// 붙일 파일을 읽는 일. 엔진이 모르는 것(PDF, 엔진이 받지 않는 그림)은 여기서 글이나 PNG로 바꾼다.
 enum AttachmentReader {
-    static func read(_ url: URL) throws -> AssistAttachment {
+    /// 이 대화에서 이미 쓰는 이름과, 그것이 원래 어느 파일이었는가
+    struct Named: Equatable, Sendable { let name, original: String }
+
+    /// 읽은 것과, 크게 볼 때 열 파일
+    struct Read: Sendable { let file: AssistAttachment; let url: URL }
+
+    /// `taken`은 이 대화에서 이미 쓰는 이름들이다. 형식을 바꾸면 이름도 바뀌어, 다른 파일의 이름과 겹칠 수 있다.
+    static func read(_ url: URL, taken: [Named] = []) throws -> Read {
         let kind = UTType(filenameExtension: url.pathExtension)
-        if kind?.conforms(to: .pdf) == true { return try readPDF(url) }
-        // iPhone의 사진(HEIC)이나 TIFF는 AI가 받지 못한다.
-        if let kind, kind.conforms(to: .image), ![UTType.png, .jpeg, .gif, .webP].contains(where: kind.conforms) {
-            guard let (data, suffix) = portable(try Data(contentsOf: url)) else { throw EngineError(reason: "그림을 열지 못했습니다") }
-            return try AssistAttachment(opening: keep(data, named: "\(url.deletingPathExtension().lastPathComponent).\(suffix)"))
+        if kind?.conforms(to: .pdf) == true { return Read(file: try readPDF(url), url: url) }
+        let original = url.lastPathComponent
+        // iPhone의 사진(HEIC)이나 TIFF는 AI가 받지 못하고, WebP는 문서에 넣지 못한다. 웹에서 받은 그림은 이름만 jpg인 WebP이기도 해서 내용으로 가린다.
+        if let kind, kind.conforms(to: .image), ![UTType.png, .jpeg, .gif].contains(where: (inside(url) ?? kind).conforms) {
+            let (data, suffix) = try portable(try Data(contentsOf: url))
+            return Read(file: try open(data, named: name(original, as: suffix, taken: taken)), url: url)
         }
-        return try AssistAttachment(opening: url)
+        let own = name(original, as: url.pathExtension, taken: taken)
+        guard own != original else { return Read(file: try AssistAttachment(opening: url), url: url) }
+        return Read(file: try open(try Data(contentsOf: url), named: own), url: url)
+    }
+
+    /// 그림 파일의 진짜 형식
+    private static func inside(_ url: URL) -> UTType? {
+        CGImageSourceCreateWithURL(url as CFURL, nil).flatMap(CGImageSourceGetType).flatMap { UTType($0 as String) }
+    }
+
+    /// 다른 이름이나 꼴로 바꾼 것을 엔진에 준다. 엔진은 파일로만 받으므로 잠깐 두었다가 바로 지운다.
+    private static func open(_ data: Data, named name: String) throws -> AssistAttachment {
+        let own = try keep(data, named: name)
+        defer { forget(own) }
+        return try AssistAttachment(opening: own)
+    }
+
+    /// AI가 부를 이름. 같은 파일이면 앞에서 쓰던 이름이고, 다른 파일이 이미 쓰는 이름이면 원래의 형식을 덧붙인다: `로고 (webp).png`
+    static func name(_ original: String, as suffix: String, taken: [Named]) -> String {
+        if let own = taken.first(where: { $0.original == original }) { return own.name }
+        let (stem, old) = ((original as NSString).deletingPathExtension, (original as NSString).pathExtension)
+        let plain = suffix == old ? original : "\(stem).\(suffix)"
+        func isFree(_ name: String) -> Bool { !taken.contains { $0.name == name } }
+        if isFree(plain) { return plain }
+        let marked = (1...).lazy.map { "\(stem) (\(old)\($0 == 1 ? "" : " \($0)")).\(suffix)" }
+        return marked.first(where: isFree) ?? plain
     }
 
     /// 글은 PDFKit이 뽑는다. 글이 없으면(훑어 만든 PDF) 붙이지 않고 그렇다고 말한다.
@@ -27,22 +60,49 @@ enum AttachmentReader {
         return try AssistAttachment(opening: url, text: pages.joined(separator: "\n\n"))
     }
 
-    /// AI가 받는 꼴. 글자가 든 화면은 PNG가 또렷하지만, 사진은 PNG로 바꾸면 몇 MB짜리도 붙일 수 있는 크기(20MB)를 넘는다.
-    private static func portable(_ data: Data) -> (data: Data, suffix: String)? {
-        guard let image = NSBitmapImageRep(data: data), let png = image.representation(using: .png, properties: [:]) else { return nil }
-        guard png.count > 8_000_000, let photo = image.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else { return (png, "png") }
+    /// 엔진이 받는 가장 큰 파일
+    private static let largest = 20 << 20
+
+    /// AI가 받고 문서에도 넣을 수 있는 꼴. 글자가 든 화면은 PNG가 또렷하지만, 사진은 PNG로 바꾸면 몇 MB짜리도 붙일 수 있는 크기(20MB)를 넘는다. 투명한 곳이 있으면 JPEG가 그것을 까맣게 만들므로 늘 PNG다. 움직이는 그림은 첫 장면이다.
+    static func portable(_ data: Data) throws -> (data: Data, suffix: String) {
+        guard let image = NSBitmapImageRep(data: data), let png = image.representation(using: .png, properties: [:]) else { throw EngineError(reason: "그림을 열지 못했습니다") }
+        if png.count <= 8_000_000 { return (png, "png") }
+        if isClear(image) {
+            guard png.count <= largest else { throw EngineError(reason: "투명한 곳이 있는 그림이라 PNG로 바꿨더니 20MB를 넘습니다. 크기를 줄여 붙여 주세요") }
+            return (png, "png")
+        }
+        guard let photo = image.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else { return (png, "png") }
         return (photo, "jpg")
+    }
+
+    /// 투명한 점이 있는가. 투명도를 적을 자리만 있고 모두 불투명한 그림이 많아, 점을 본다.
+    private static func isClear(_ image: NSBitmapImageRep) -> Bool {
+        guard image.hasAlpha, let own = image.cgImage else { return false }
+        let (width, height) = (own.width, own.height)
+        var alpha = [UInt8](repeating: 0, count: width * height)
+        return alpha.withUnsafeMutableBytes { room in
+            guard let context = CGContext(data: room.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return true }
+            context.draw(own, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return room.contains { $0 < 255 }
+        }
     }
 
     static func png(_ data: Data) -> Data? { NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) }
 
-    /// 클립보드의 그림처럼 파일이 아닌 것을 임시 폴더에 둔다. 앱이 꺼지면 시스템이 치운다.
+    /// 클립보드의 그림처럼 파일이 아닌 것을 임시 폴더에 둔다. 다 쓰면 `forget`으로 지운다.
     static func keep(_ picture: Data, named name: String) throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(path: "assist-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let url = folder.appending(path: name)
         try picture.write(to: url)
         return url
+    }
+
+    /// `keep`이 둔 것이면 지운다. 사람의 파일은 건드리지 않는다.
+    static func forget(_ url: URL) {
+        let folder = url.deletingLastPathComponent()
+        guard folder.lastPathComponent.hasPrefix("assist-"), folder.deletingLastPathComponent().standardizedFileURL == FileManager.default.temporaryDirectory.standardizedFileURL else { return }
+        try? FileManager.default.removeItem(at: folder)
     }
 
     /// 클립보드에 파일은 없고 그림만 있으면(화면을 찍은 것) 그 그림

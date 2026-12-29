@@ -229,8 +229,13 @@ struct AssistIdea: Equatable {
     /// 메모를 이어 붙일 말
     private static func draft(_ icon: String, _ title: String, _ ask: String) -> AssistIdea { AssistIdea(icon: icon, title: title, ask: ask + "\n\n", isDraft: true) }
 
-    static func ideas(_ focus: Focus, _ stage: DocumentStage, canEdit: Bool = true) -> [AssistIdea] {
+    static func ideas(_ focus: Focus, _ stage: DocumentStage, canEdit: Bool = true, hasPicture: Bool = false) -> [AssistIdea] {
         let whatToTell = AssistIdea(icon: "questionmark.circle", title: "무엇을 알려 줘야 하는지 묻기", ask: "이 템플릿을 채우려면 내가 무엇을 알려 줘야 하는지 물어봐 줘. 문서는 고치지 마.", edits: false)
+        // 붙인 그림이 있으면 그것으로 할 일이 먼저다. 문서에 넣을 수 있다는 것을 알 길이 여기뿐이다.
+        if hasPicture, canEdit, focus == .none {
+            let put = AssistIdea(icon: "photo.on.rectangle", title: "붙인 그림을 문서에 넣기", ask: "붙인 그림을 이 문서의 알맞은 곳에 넣고 캡션을 달아 줘. 다른 글은 그대로 둬.")
+            return Array(([put] + ideas(focus, stage, canEdit: canEdit)).prefix(4))
+        }
         if focus == .none, stage == .template { return (canEdit ? [draft("square.and.pencil", "메모로 이 템플릿 채우기", "아래 내용으로 이 템플릿을 채워 줘.")] : []) + [whatToTell] }
         if focus == .none, stage == .blank {
             guard canEdit else { return [AssistIdea(icon: "questionmark.circle", title: "무엇을 준비하면 되는지 묻기", ask: "보고서, 공문, 회의록을 쓰려면 저마다 무엇을 준비하면 되는지 짧게 알려 줘. 문서는 고치지 마.", edits: false)] }

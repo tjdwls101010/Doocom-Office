@@ -32,6 +32,26 @@ more = [
   { do = "char.format", with = { from = "s1/p10", to = "s1/p10", set = { size = "14pt", bold = true } } },
 ]
 
+# 앞의 계획서에 사진과 로고를 넣은 것. 사진은 글 끝에 이어 붙은 글자처럼 취급하는 그림이고, 로고는 첫 쪽에 떠 있다. 그림은 이 저장소에서 그렸다.
+[documents.pictured]
+ops = [
+  { as = "글", do = "text.insert", with = { at = "s1/p1", text = """2026년 하반기 업무 추진 계획
+1. 추진 배경
+우리 과는 민원 처리 기간을 줄이기 위해 전자 접수를 시작하였다.
+2. 주요 내용
+전자 접수 창구를 운영하고 담당자 교육을 두 차례 실시한다.
+3. 추진 일정
+
+4. 기대 효과
+민원 처리 기간이 줄어든다.
+붙임 자료
+교육 자료는 따로 나누어 준다.""" } },
+  { as = "표", do = "table.create", with = { at = "$글/p7", rows = 3, columns = 2, header = true, text = [["구분", "내용"], ["7월", "접수 창구 개설"], ["8월", "담당자 교육"]] } },
+  { do = "picture.insert", with = { at = "$글/p3", file = "corpus/pictures/현장 사진.png", width = "60mm", caption = "민원실 전경" } },
+  { do = "picture.insert", with = { at = "$글/p2", file = "corpus/pictures/로고.png", width = "30mm", as_character = false } },
+  { do = "page.break", with = { at = "$글/p10@0" } },
+]
+
 [documents.trade]
 path = "156636617_240617 2024년 5월 월간 수출입 현황(확정치).hwp"
 
@@ -432,3 +452,57 @@ text = """메모로 채워 줘. 다음 회의는 아직 안 정했어.
 only = []
 somewhere = ["주간 안전 회의", "2공장", "윤슬", "강무진", "오태리", "지게차", "총무팀", "가. "]
 writes = { pages = [1, 1], lacks = ["○○", "안건의 이름"], figures = ["30"], blanks = ["다음 일시", "다음 장소"] }
+
+# ── 그림 6 ── 붙인 그림을 넣고, 문서의 그림을 옮긴다. pictures는 마치고 문서에 있어야 하는 그림 모두다: between(이 글이 든 본문 문단과 저 글이 든 본문 문단의 사이), inside(이 칸 안), width(mm, 적어도와 많아도), caption, centered, floats_on(이 쪽에 떠 있음). attach는 붙일 파일, then은 앞의 답을 넣은 뒤에 이어서 하는 요청이다.
+
+[[request]]
+name = "그림-본문과 캡션"
+document = "report"
+attach = ["corpus/pictures/현장 사진.png"]
+text = "붙인 사진을 '1. 추진 배경'의 글 바로 아래에 너비 10cm로 가운데에 넣고, 캡션을 '민원실 전경'이라고 달아 줘."
+only = []
+adds = 2
+pictures = [{ between = ["1. 추진 배경", "2. 주요 내용"], width = [98, 102], caption = "민원실 전경", centered = true }]
+
+[[request]]
+name = "그림-표의 칸"
+document = "report"
+attach = ["corpus/pictures/로고.png"]
+text = "붙인 로고를 추진 일정 표에서 8월의 '내용' 칸에, 있던 글 아래 줄에 칸 너비를 넘지 않게 넣어 줘. 캡션은 달지 마."
+only = ["s1/p9/t1/r3c2"]
+adds = 1
+pictures = [{ inside = "s1/p9/t1/r3c2", width = [10, 60] }]
+
+[[request]]
+name = "그림-앞에서 붙인 것"
+document = "report"
+attach = ["corpus/pictures/막대그래프.png"]
+text = "붙인 그래프에서 막대가 모두 몇 개인지만 말해 줘. 문서는 고치지 마."
+then = "아까 그 그래프를 '4. 기대 효과'의 첫 문단 바로 아래에 너비 8cm로 넣어 줘. 캡션은 필요 없어."
+only = []
+adds = 1
+pictures = [{ between = ["4. 기대 효과", "회의는 2026년"], width = [78, 82] }]
+
+[[request]]
+name = "옮기기-다른 제목"
+document = "pictured"
+text = "민원실 사진을 캡션째 '4. 기대 효과'의 글 바로 아래로 옮겨 줘. 크기는 그대로 둬."
+only = ["s1/p3", "s1/p9"]
+adds = 2
+pictures = [{ between = ["4. 기대 효과", "붙임 자료"], width = [59, 61], caption = "민원실 전경" }, { between = ["2026년 하반기", "우리 과는"], width = [29, 31] }]
+
+[[request]]
+name = "옮기기-표의 칸"
+document = "pictured"
+text = "민원실 사진을 추진 일정 표에서 7월의 '내용' 칸으로 옮겨 줘. 있던 글 아래에 두고, 칸보다 넓으면 칸 너비에 맞게 줄여 줘. 캡션은 그대로 둬."
+only = ["s1/p3", "s1/p7/t1/r2c2"]
+adds = 2
+pictures = [{ inside = "s1/p7/t1/r2c2", width = [30, 75], caption = "민원실 전경" }, { between = ["2026년 하반기", "우리 과는"], width = [29, 31] }]
+
+[[request]]
+name = "옮기기-떠 있는 그림"
+document = "pictured"
+text = "첫 쪽에 떠 있는 로고를 2쪽 '붙임 자료' 쪽으로 옮겨 줘. 지금처럼 떠 있게 두고 크기도 그대로 둬."
+only = ["s1/p2", "s1/p10", "s1/p11"]
+adds = 1
+pictures = [{ between = ["1. 추진 배경", "2. 주요 내용"], width = [59, 61], caption = "민원실 전경" }, { floats_on = 2, width = [29, 31] }]

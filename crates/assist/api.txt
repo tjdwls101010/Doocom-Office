@@ -2,7 +2,7 @@ enum AttachError { Io, Large, Unknown, Document }
 enum Event { Step, Thinking, Thought, Message, Text, Aside, Editing, Finished, Fitted, Clashed, Stopped, Failed }
 enum Mode { Ask, Review, Auto }
 enum NoDoor { Closed, Lost }
-enum NotAsked { Busy, Place }
+enum NotAsked { Busy, Place, Large }
 enum NotTaken { Nothing, NotNow }
 enum Put { Done, Busy }
 enum Reason { Missing, SignedOut, Limit, Model, Lost, Outside, Silent, Broken }
@@ -21,6 +21,7 @@ fn Door::put
 fn Door::refuse
 fn Room::ask
 fn Room::close
+fn Room::detach
 fn Room::fit
 fn Room::forget
 fn Room::is_working
@@ -38,14 +39,16 @@ fn Visitor::read
 fn gate
 fn serve
 struct Ask { choice, mode, text, name, sight, visible, attachments }
-struct Attachment { name }
+struct Attachment { name, size }
 struct Choice { kind, program, path, model, effort }
 struct Copy { name, bytes }
 struct Desk
 struct Door
 struct Knock { id, wants, name }
+struct Recalled { ask, answer, attached }
 struct Room
-struct Setup { folder, helper, silence, rest }
+struct Sent { number, shed }
+struct Setup { folder, helper, silence, rest, shelf }
 struct Visitor
 type Refused
 use doocom_agents::Effort

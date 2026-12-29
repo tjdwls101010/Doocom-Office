@@ -7,8 +7,8 @@ mod random;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
-use doocom_assist::{Ask, Choice, Desk, Event, Kind, Mode, Room, Setup, Sight, find, shell_path};
-use doocom_engine::{Address, Operation, Session};
+use doocom_assist::{Ask, Attachment, Choice, Desk, Event, Kind, Mode, Room, Setup, Sight, find, shell_path};
+use doocom_engine::{Address, Operation, ReviewReport, Session};
 use doocom_fonts::Fonts;
 use grade::{Given, Outcome, Request, grade, is_unfinished, unsaved};
 use serde::{Deserialize, Serialize};
@@ -16,15 +16,18 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Mutex, mpsc::channel},
+    sync::{
+        Mutex,
+        mpsc::{Receiver, channel},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const LIST: &str = "corpus/requests.toml";
 /// 얻은 답과 고친 문서를 남기는 곳
 const KEPT: &str = "target/requests";
-/// 합격: 고치는 것 30개 가운데 이만큼
-const PASSING: usize = 28;
+/// 합격: 고치는 것 36개 가운데 이만큼
+const PASSING: usize = 34;
 
 #[derive(Args)]
 pub struct RequestsArgs {
@@ -300,51 +303,37 @@ fn ask(list: &List, own: &Request, choice: &Choice, to: &Path) -> Result<()> {
     let name = name
         .and_then(|own| own.file_name())
         .map_or("보고서.hwpx".into(), |own| own.to_string_lossy().into_owned());
+    let fonts = Fonts::installed()?;
+    let attach = own.attach.iter().map(|path| Attachment::open(path, &fonts));
+    let mut attachments = attach.collect::<Result<Vec<_>, _>>()?;
     let start = Instant::now();
-    room.ask(
-        Ask {
-            choice: choice.clone(),
-            mode: Mode::Review,
-            text: own.text.clone(),
-            name,
-            sight,
-            visible: vec![1],
-            attachments: vec![],
-        },
-        &session,
-    )?;
-    // 화면이 답으로 보이는 것과 같다: 마지막으로 도구를 부른 뒤의 말이고, 그 뒤로 말이 없으면 그 앞의 말이다. 고치기를 부르기 전의 말은 고친 뒤의 답이 아니다.
-    let (mut answer, mut last, mut report) = (String::new(), String::new(), None);
-    loop {
-        match events
-            .recv_timeout(Duration::from_secs(240))
-            .context("답이 오지 않는다")?
-        {
-            Event::Text { text, .. } => answer += &text,
-            Event::Aside { .. } => last = std::mem::take(&mut answer),
-            Event::Editing { .. } => (answer, last) = (String::new(), String::new()),
-            Event::Message { .. } if !answer.is_empty() => answer += "\n\n",
-            Event::Finished { has_changes: false, .. } => break,
-            Event::Finished { .. } => room.fit(session.twin()),
-            Event::Fitted { report: own, .. } => {
-                room.take(&mut session)?;
-                report = own;
-                break;
-            }
-            Event::Failed { reason, said, .. } => bail!("{reason:?}: {said}"),
-            Event::Clashed { told, .. } => bail!("{told}"),
-            _ => {}
-        }
+    let (mut answer, mut last, mut figures) = (String::new(), String::new(), vec![]);
+    for text in std::iter::once(&own.text).chain(&own.then) {
+        room.ask(
+            Ask {
+                choice: choice.clone(),
+                mode: Mode::Review,
+                text: text.clone(),
+                name: name.clone(),
+                sight: sight.clone(),
+                visible: vec![1],
+                attachments: std::mem::take(&mut attachments),
+            },
+            &session,
+        )?;
+        let report;
+        (answer, last, report) = hear(&events, &room, &mut session)?;
+        figures.extend(report.into_iter().flat_map(|own| own.figures));
     }
     let seconds = start.elapsed().as_secs_f64();
     room.close();
     let (bytes, _) = session.to_bytes()?;
     let mut again = Session::from_bytes(&bytes, Fonts::installed()?)?;
-    let figures = report.iter().flat_map(|report| &report.figures);
     let given = Given {
         seconds,
         answer: if answer.is_empty() { last } else { answer },
         figures: figures
+            .iter()
             .map(|own| (own.at.to_string(), own.before.clone(), own.after.clone()))
             .collect(),
         unsaved: unsaved(&mut session, &mut again)?,
@@ -355,6 +344,35 @@ fn ask(list: &List, own: &Request, choice: &Choice, to: &Path) -> Result<()> {
         serde_json::to_string_pretty(&given)?,
     )?;
     Ok(())
+}
+
+/// 답을 끝까지 듣고, 고친 것이 있으면 문서에 넣는다. 화면이 답으로 보이는 것과 같다: 마지막으로 도구를 부른 뒤의 말이고, 그 뒤로 말이 없으면 그 앞의 말이다. 고치기를 부르기 전의 말은 고친 뒤의 답이 아니다.
+fn hear(
+    events: &Receiver<Event>,
+    room: &Room,
+    session: &mut Session,
+) -> Result<(String, String, Option<ReviewReport>)> {
+    let (mut answer, mut last) = (String::new(), String::new());
+    loop {
+        match events
+            .recv_timeout(Duration::from_secs(240))
+            .context("답이 오지 않는다")?
+        {
+            Event::Text { text, .. } => answer += &text,
+            Event::Aside { .. } => last = std::mem::take(&mut answer),
+            Event::Editing { .. } => (answer, last) = (String::new(), String::new()),
+            Event::Message { .. } if !answer.is_empty() => answer += "\n\n",
+            Event::Finished { has_changes: false, .. } => return Ok((answer, last, None)),
+            Event::Finished { .. } => room.fit(session.twin()),
+            Event::Fitted { report, .. } => {
+                room.take(session)?;
+                return Ok((answer, last, report));
+            }
+            Event::Failed { reason, said, .. } => bail!("{reason:?}: {said}"),
+            Event::Clashed { told, .. } => bail!("{told}"),
+            _ => {}
+        }
+    }
 }
 
 /// 남겨 둔 것으로 판정한다.

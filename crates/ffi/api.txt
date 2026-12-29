@@ -11,6 +11,7 @@ fn doocom_album_save
 fn doocom_album_told
 fn doocom_attachment_free
 fn doocom_attachment_open
+fn doocom_attachment_told
 fn doocom_brand
 fn doocom_caret
 fn doocom_caret_offset
@@ -55,6 +56,7 @@ fn doocom_query
 fn doocom_recover
 fn doocom_redo
 fn doocom_room_ask
+fn doocom_room_detach
 fn doocom_room_fit
 fn doocom_room_free
 fn doocom_room_new

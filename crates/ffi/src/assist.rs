@@ -250,6 +250,13 @@ pub unsafe extern "C" fn doocom_attachment_open(
     }
 }
 
+/// 붙인 자료의 `{"name", "size"}`. AI는 이 이름으로 부른다. 파일의 이름과 다를 수 있다(줄바꿈이 든 이름).
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_attachment_told(attachment: &DoocomAttachment) -> *mut c_char {
+    let own = &attachment.0;
+    give(json!({ "name": own.name, "size": own.size }).to_string())
+}
+
 /// 부탁하는 중이어도 돌려줘도 된다.
 ///
 /// # Safety
@@ -282,7 +289,7 @@ struct Asked {
     visible: Vec<usize>,
 }
 
-/// 부탁을 보내고 바로 돌아온다. `ask`는 `{"kind", "program", "path", "model", "effort", "mode", "text", "name", "sees", "inside", "visible"}`이고, 답은 `{"number"}`나 `{"error"}`다.
+/// 부탁을 보내고 바로 돌아온다. `ask`는 `{"kind", "program", "path", "model", "effort", "mode", "text", "name", "sees", "inside", "visible"}`이고, 답은 `{"number", "shed"}`나 `{"error"}`다. `shed`는 붙인 자료가 모두 합쳐 한도를 넘어 놓은, 앞에서 붙인 것들의 이름이다.
 ///
 /// # Safety
 /// `ask`는 0으로 끝나는 문자열, `attachments`는 살아 있는 자료 `count`개의 자리여야 한다. 0개면 null이어도 된다.
@@ -334,7 +341,7 @@ pub unsafe extern "C" fn doocom_room_ask(
         room.0.ask(ask, &session.session).map_err(|error| error.to_string())
     });
     give(
-        sent.map_or_else(|error| json!({ "error": error }), |number| json!({ "number": number }))
+        sent.map_or_else(|error| json!({ "error": error }), |sent| json!(sent))
             .to_string(),
     )
 }
@@ -362,7 +369,13 @@ pub extern "C" fn doocom_room_take(room: &DoocomRoom, session: &mut DoocomSessio
     })
 }
 
-/// 나눈 말을 잊고 새 대화를 시작한다. `history`는 이어 갈 대화 `[["부탁", "답"], …]`이거나 null이다.
+/// 붙인 자료 하나를 이 대화에서 뺀다. 다음 부탁은 그것을 보지 않은 새 프로세스에서 시작한다. 이미 보낸 것은 거둘 수 없다. 답하는 중이거나 이름이 같은 다른 자료가 갈음했으면 거짓이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_room_detach(room: &DoocomRoom, attachment: &DoocomAttachment) -> bool {
+    guard(false, || room.0.detach(&attachment.0))
+}
+
+/// 나눈 말을 잊고 새 대화를 시작한다. 붙인 자료도 버린다. `history`는 이어 갈 대화 `[{"ask", "answer", "attached": ["이름"]}, …]`이거나 null이다.
 ///
 /// # Safety
 /// `history`는 0으로 끝나는 문자열이거나 null이어야 한다.

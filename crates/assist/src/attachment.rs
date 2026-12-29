@@ -1,6 +1,6 @@
 //! 부탁에 붙인 자료. 붙이는 순간 사람이 고른 파일만 읽는다. AI는 이름으로만 부른다.
 
-use crate::tools::{Answer, view_of};
+use crate::tools::{Answer, Picture, view_of};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use doocom_engine::{OpenError, Part, Session, View};
 use doocom_fonts::Fonts;
@@ -21,6 +21,8 @@ const LARGEST: u64 = 20 << 20;
 pub struct Attachment {
     /// 파일의 이름. 같은 이름이 둘이면 부르는 쪽이 다르게 짓는다.
     pub name: String,
+    /// 쥐고 있는 바이트 수. 글을 뽑아 붙인 PDF는 그 글의 크기다.
+    pub size: u64,
     pub(crate) content: Arc<Content>,
 }
 
@@ -32,6 +34,12 @@ pub(crate) enum Content {
     Text(Vec<char>),
     /// 읽으려면 배치해야 해서 잠근다.
     Document(Box<Mutex<Session>>),
+}
+
+/// 자료에서 읽은 것
+pub(crate) enum Read {
+    Text(String),
+    Picture(Picture),
 }
 
 #[derive(Debug, Error)]
@@ -49,7 +57,8 @@ pub enum AttachError {
 impl Attachment {
     /// 파일 하나를 읽는다. PDF의 글은 화면 쪽이 뽑아 `text`로 준다.
     pub fn open(path: &Path, fonts: &Fonts) -> Result<Attachment, AttachError> {
-        if path.metadata()?.len() > LARGEST {
+        let size = path.metadata()?.len();
+        if size > LARGEST {
             return Err(AttachError::Large);
         }
         let name = composed(&path.file_name().unwrap_or_default().to_string_lossy());
@@ -58,6 +67,7 @@ impl Attachment {
             let content = Content::Document(Box::new(Mutex::new(Session::open(path, None, fonts.clone())?)));
             return Ok(Attachment {
                 name,
+                size,
                 content: Arc::new(content),
             });
         }
@@ -69,6 +79,7 @@ impl Attachment {
             };
             return Ok(Attachment {
                 name,
+                size,
                 content: Arc::new(content),
             });
         }
@@ -85,6 +96,7 @@ impl Attachment {
     pub fn text(name: String, text: &str) -> Attachment {
         Attachment {
             name: composed(&name),
+            size: text.len() as u64,
             content: Arc::new(Content::Text(text.chars().collect())),
         }
     }
@@ -93,19 +105,27 @@ impl Attachment {
         self.name == composed(name)
     }
 
+    /// 이름이 같은 다른 것이 아니라 바로 그 자료인가
+    pub(crate) fn is_same(&self, other: &Attachment) -> bool {
+        Arc::ptr_eq(&self.content, &other.content)
+    }
+
     pub fn is_picture(&self) -> bool {
         matches!(*self.content, Content::Picture { .. })
     }
 
-    /// 부탁의 글에 적을 한 줄
-    pub(crate) fn told(&self) -> String {
+    /// 부탁의 글에 적을 한 줄. `is_new`면 이번 부탁에 붙인 것이다. 그림은 붙인 부탁과만 함께 간다.
+    pub(crate) fn told(&self, is_new: bool) -> String {
+        let seen = match is_new {
+            true => "이 부탁과 함께 보인다",
+            false => "이 부탁에는 다시 보내지 않았다. 다시 보려면 read의 view: attachment로 부른다",
+        };
         match &*self.content {
-            Content::Picture { kind: "image/webp", .. } => format!(
-                "{}: 그림. 이 부탁과 함께 보인다. WebP라 문서에는 넣을 수 없다",
-                self.name
-            ),
+            Content::Picture { kind: "image/webp", .. } => {
+                format!("{}: 그림. {seen}. WebP라 문서에는 넣을 수 없다", self.name)
+            }
             Content::Picture { .. } => format!(
-                "{}: 그림. 이 부탁과 함께 보인다. 문서에 넣으려면 picture.insert의 file에 이 이름을 적는다",
+                "{}: 그림. {seen}. 문서에 넣으려면 picture.insert의 file에 이 이름을 적는다",
                 self.name
             ),
             Content::Text(own) => format!("{}: 글 {}자. read의 view: attachment로 읽는다", self.name, own.len()),
@@ -116,9 +136,13 @@ impl Attachment {
         }
     }
 
-    pub(crate) fn read(&self, find: Option<&str>, next: Option<&str>) -> Result<String, Answer> {
+    /// 글이면 그 글, 그림이면 그 그림. 다른 AI로 바꿨거나 프로세스가 새로 떴으면 앞에서 보낸 그림을 본 적이 없다.
+    pub(crate) fn read(&self, find: Option<&str>, next: Option<&str>) -> Result<Read, Answer> {
         match &*self.content {
-            Content::Picture { .. } => Err(Answer::error("그림이라 읽을 글이 없다. 부탁과 함께 보인 그림을 본다")),
+            Content::Picture { kind, base64 } => Ok(Read::Picture(Picture {
+                kind: (*kind).to_owned(),
+                data: base64.clone(),
+            })),
             Content::Document(own) => {
                 let view = View {
                     query: find.map(str::to_owned),
@@ -130,6 +154,7 @@ impl Attachment {
                     Part::Lines,
                     &view,
                 )
+                .map(Read::Text)
             }
             Content::Text(own) => {
                 let start: usize = next
@@ -139,7 +164,7 @@ impl Attachment {
                     let all: String = own.iter().collect();
                     let lines: Vec<&str> = all.lines().filter(|line| line.contains(find)).collect();
                     let told: String = lines.join("\n").chars().take(ROOM).collect();
-                    return Ok(format!("('{find}'이 든 줄 {}개)\n{told}", lines.len()));
+                    return Ok(Read::Text(format!("('{find}'이 든 줄 {}개)\n{told}", lines.len())));
                 }
                 let end = start.saturating_add(ROOM).min(own.len());
                 let text: String = own.get(start..end).unwrap_or(&[]).iter().collect();
@@ -148,15 +173,15 @@ impl Attachment {
                 } else {
                     String::new()
                 };
-                Ok(more + &text)
+                Ok(Read::Text(more + &text))
             }
         }
     }
 }
 
-/// Mac의 파일 이름은 자모로 풀려 있기도 하다. AI는 모아 적으므로 여기서 모아 둔다.
+/// Mac의 파일 이름은 자모로 풀려 있기도 하다. AI는 모아 적으므로 여기서 모아 둔다. 이름에 줄바꿈이 들면 부탁의 글에서 다른 줄이 되어 지시처럼 보일 수 있으므로 빈칸으로 바꾼다.
 fn composed(name: &str) -> String {
-    name.nfc().collect()
+    name.nfc().map(|own| if own.is_control() { ' ' } else { own }).collect()
 }
 
 /// UTF-8과 UTF-16이나, Windows와 엑셀이 만드는 CP949. 어느 것도 아니면 깨진 글을 붙이지 않는다.

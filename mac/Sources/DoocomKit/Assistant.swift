@@ -287,13 +287,18 @@ private let listenAtDoor: DoocomTold = { text, user in
 /// 부탁에 붙인 자료. 여러 부탁에 함께 쓸 수 있다.
 public final class AssistAttachment: @unchecked Sendable {
     let raw: OpaquePointer
+    /// AI가 부르는 이름. 줄바꿈처럼 이름에 둘 수 없는 글자는 빈칸이 된다.
     public let name: String
+    /// 엔진이 쥐고 있는 바이트. PDF는 뽑은 글의 크기다.
+    public let size: Int
 
     /// 긴 문서는 여는 데 오래 걸릴 수 있어 주 스레드에서 부르지 않는다. `text`를 주면 파일 대신 그 글을 붙인다.
     public init(opening url: URL, text: String? = nil) throws {
         var error: UnsafeMutablePointer<CChar>?
         guard let raw = doocom_attachment_open(url.path, text, &error) else { throw EngineError(reason: takeString(error) ?? "파일을 읽지 못했다") }
-        (self.raw, name) = (raw, url.lastPathComponent)
+        self.raw = raw
+        let told = JSONValue(parsing: takeString(doocom_attachment_told(raw)) ?? "")
+        (name, size) = (told["name"]?.string ?? url.lastPathComponent, Int(told["size"]?.number ?? 0))
     }
 
     deinit { doocom_attachment_free(raw) }
@@ -357,8 +362,8 @@ public final class AssistRoom {
         raw = nil
     }
 
-    /// 부탁의 번호
-    public func ask(_ ask: Ask, about session: EngineSession) throws -> Int {
+    /// 부탁의 번호와, 붙인 자료가 모두 합쳐 한도를 넘어 놓은 앞의 것들의 이름
+    public func ask(_ ask: Ask, about session: EngineSession) throws -> (number: Int, shed: [String]) {
         guard let raw else { throw EngineError(reason: "닫힌 대화다") }
         let given: JSONValue = [
             "kind": .string(ask.agent.kind), "program": .string(ask.agent.program ?? ""), "path": .string(ask.path),
@@ -369,7 +374,7 @@ public final class AssistRoom {
         let files: [OpaquePointer?] = ask.attachments.map(\.raw)
         let answer = withExtendedLifetime(ask.attachments) { JSONValue(parsing: takeString(doocom_room_ask(raw, session.raw, given.text, files, UInt(files.count))) ?? "") }
         guard let number = answer["number"]?.number else { throw EngineError(reason: answer["error"]?.string ?? "요청을 보내지 못했다") }
-        return Int(number)
+        return (Int(number), (answer["shed"]?.array ?? []).compactMap(\.string))
     }
 
     public func stop() { if let raw { doocom_room_stop(raw) } }
@@ -387,10 +392,21 @@ public final class AssistRoom {
         }
     }
 
-    /// 새 대화를 시작한다. `history`를 주면 그 대화를 이어 간다.
-    public func startOver(with history: [(ask: String, answer: String)] = []) {
+    /// 붙인 자료 하나를 이 대화에서 뺀다. 이미 보낸 것은 거둘 수 없다. 답하는 중이거나 이름이 같은 다른 자료가 갈음했으면 거짓이다.
+    @discardableResult
+    public func detach(_ file: AssistAttachment) -> Bool { raw.map { doocom_room_detach($0, file.raw) } ?? false }
+
+    /// 보관해 둔 문답 하나. `attached`는 붙였던 자료의 이름들이고, 자료는 이제 없다.
+    public struct Recalled: Equatable, Sendable {
+        public var ask, answer: String
+        public var attached: [String]
+        public init(ask: String, answer: String, attached: [String] = []) { (self.ask, self.answer, self.attached) = (ask, answer, attached) }
+    }
+
+    /// 새 대화를 시작한다. 붙인 자료도 버린다. `history`를 주면 그 대화를 이어 간다.
+    public func startOver(with history: [Recalled] = []) {
         guard let raw else { return }
-        doocom_room_start_over(raw, JSONValue.array(history.map { .array([.string($0.ask), .string($0.answer)]) }).text)
+        doocom_room_start_over(raw, JSONValue.array(history.map { ["ask": .string($0.ask), "answer": .string($0.answer), "attached": .array($0.attached.map(JSONValue.string))] }).text)
     }
 
     /// 답이 말한 주소가 지금 문서의 어디이고 몇 쪽인가. 없어졌으면 `nil`이다.

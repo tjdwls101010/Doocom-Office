@@ -4,12 +4,13 @@ use crate::{
     attachment::{Attachment, Content},
     desk::{Desk, random},
     prompt::{INSTRUCTIONS, Moment, compose},
+    shelf::Shelf,
     tools::{Answer, Work},
 };
 use doocom_agents::{Agent, Fault, Image, Kind, Launch};
 use doocom_engine::{Address, Clash, Fitted, NotNow, Outdated, Reading, ReviewReport, Session};
 use doocom_model::{document::Document, protection::Protection};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::VecDeque,
@@ -166,6 +167,15 @@ pub enum Event {
     },
 }
 
+/// 보낸 부탁
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Sent {
+    /// 부탁의 번호
+    pub number: u64,
+    /// 붙인 자료가 모두 합쳐 한도를 넘어 놓은, 앞에서 붙인 것들의 이름. 다시 쓰려면 다시 붙인다.
+    pub shed: Vec<String>,
+}
+
 /// 부탁을 보내지 못했다.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum NotAsked {
@@ -173,6 +183,8 @@ pub enum NotAsked {
     Busy,
     #[error("고른 곳을 찾지 못했다: {0}")]
     Place(String),
+    #[error("한 번에 붙인 자료가 모두 {0}MB를 넘는다. 나누어 붙인다")]
+    Large(u64),
 }
 
 /// 결과를 넣지 못했다.
@@ -182,6 +194,16 @@ pub enum NotTaken {
     Nothing,
     #[error(transparent)]
     NotNow(#[from] NotNow),
+}
+
+/// 보관해 둔 문답 하나
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Recalled {
+    pub ask: String,
+    pub answer: String,
+    /// 붙였던 자료의 이름들
+    #[serde(default)]
+    pub attached: Vec<String>,
 }
 
 pub struct Room(Arc<RoomInside>);
@@ -211,6 +233,10 @@ struct State {
     /// 답이 말한 주소를 풀 문서들. 부탁의 번호마다 하나이고 오래된 것부터 버린다.
     told: VecDeque<(u64, Document)>,
     since: Vec<&'static str>,
+    /// 지금까지 붙인 자료
+    shelf: Shelf,
+    /// 놓거나 뺀 자료에 대해 AI가 아직 듣지 못한 말. 답을 끝까지 들으면 비운다.
+    news: Vec<String>,
     /// AI가 마지막으로 안 문서
     seen: Option<Document>,
     /// 마지막 부탁과, 거기까지 AI가 읽은 문단들. 문서가 그대로면 다음 부탁이 이어받는다.
@@ -289,12 +315,21 @@ impl Room {
         Ok(Room(inside))
     }
 
-    /// 부탁을 보낸다. `session`에서 사본을 뜨고 바로 돌아온다. 답은 부탁의 번호다.
-    pub fn ask(&self, ask: Ask, session: &Session) -> Result<u64, NotAsked> {
+    /// 부탁을 보낸다. `session`에서 사본을 뜨고 바로 돌아온다. 한 부탁에 이름이 같은 자료가 둘이면 뒤의 것만 붙인다.
+    pub fn ask(&self, mut ask: Ask, session: &Session) -> Result<Sent, NotAsked> {
         let own = &self.0;
         let mut state = own.state();
         if state.turn.is_some() {
             return Err(NotAsked::Busy);
+        }
+        let limit = own.desk.setup.shelf;
+        let all = std::mem::take(&mut ask.attachments);
+        for own in all {
+            ask.attachments.retain(|kept| kept.name != own.name);
+            ask.attachments.push(own);
+        }
+        if ask.attachments.iter().map(|own| own.size).sum::<u64>() > limit {
+            return Err(NotAsked::Large(limit >> 20));
         }
         let mut errand = session.errand(ask.sight.inside()).map_err(NotAsked::Place)?;
         state.number += 1;
@@ -325,12 +360,18 @@ impl Room {
         if state.seen.as_ref().is_some_and(|own| !session.is_at(own)) {
             since.push("사람이 문서를 고쳤다. 앞에서 읽은 글과 주소는 낡았으니 다시 읽는다");
         }
+        let shed = state.shelf.add(&ask.attachments, limit);
+        if !shed.is_empty() {
+            let told = format!("붙인 자료가 너무 많아 앞의 것을 놓았다. 이제 없다: {}", shed.join(", "));
+            state.news.push(told);
+        }
+        let (shelf, news) = (state.shelf.clone(), state.news.clone());
         let history = state.history.clone();
         let work = Arc::new(Mutex::new(Work {
             errand,
             refusal,
             sees,
-            attachments: ask.attachments,
+            attachments: shelf.all().to_vec(),
             mark: own.mark.clone(),
         }));
         state.turn = Some(Turn {
@@ -355,9 +396,8 @@ impl Room {
         // 긴 문서를 읽고 프로세스를 띄우는 일로 주 스레드를 붙들지 않는다.
         std::thread::spawn(move || {
             let mut held = work.lock().unwrap_or_else(PoisonError::into_inner);
-            let Work {
-                errand, attachments, ..
-            } = &mut *held;
+            let Work { errand, .. } = &mut *held;
+            let is_new = |own: &Attachment| ask.attachments.iter().any(|new| new.is_same(own));
             let moment = Moment {
                 mode: ask.mode,
                 is_fixed: refusal == Some(distribution),
@@ -365,7 +405,9 @@ impl Room {
                 selected: &selected,
                 sight: &ask.sight,
                 visible: &ask.visible,
-                attachments,
+                kept: shelf.all().iter().filter(|own| !is_new(own)).collect(),
+                attachments: &ask.attachments,
+                news: &news,
                 since,
                 mark: &room.mark,
             };
@@ -387,7 +429,7 @@ impl Room {
                 images,
             });
         });
-        Ok(number)
+        Ok(Sent { number, shed })
     }
 
     /// 하던 부탁을 멈춘다. 문서에는 아무것도 넣지 않는다.
@@ -533,6 +575,23 @@ impl Room {
         reading.outdated(session)
     }
 
+    /// 붙인 자료 하나를 이 대화에서 뺀다. 이미 보낸 것은 거둘 수 없으므로 그것을 본 프로세스를 내보내고, 다음 부탁은 새 프로세스에서 시작한다. 답하는 중이거나 이미 다른 것이 갈음했으면 거짓이다.
+    pub fn detach(&self, own: &Attachment) -> bool {
+        let mut state = self.0.state();
+        if state.turn.is_some() || !state.shelf.remove(own) {
+            return false;
+        }
+        state
+            .news
+            .push(format!("사람이 이 대화에서 뺀 자료. 더 쓰지 않는다: {}", own.name));
+        // 멈추기를 기다리던 프로세스도 이것이다.
+        state.stopping = None;
+        let agent = state.dismiss();
+        drop(state);
+        drop(agent);
+        true
+    }
+
     pub fn is_working(&self) -> bool {
         self.0.state().turn.is_some()
     }
@@ -561,10 +620,17 @@ impl Room {
         agent.inspect(|own| own.agent.finish());
     }
 
-    /// 보관해 둔 대화를 이어 간다.
-    pub fn recall(&self, history: Vec<(String, String)>) {
+    /// 보관해 둔 대화를 이어 간다. 붙였던 자료는 보관하지 않으므로 없다. 이름은 부탁과 함께 있어 AI가 있는 줄 알고 찾을 수 있다.
+    pub fn recall(&self, history: Vec<Recalled>) {
         self.forget();
-        self.0.state().history = history;
+        let told = |own: Recalled| {
+            let gone = match own.attached.is_empty() {
+                true => String::new(),
+                false => format!("\n(붙였던 자료: {}. 지금은 없다)", own.attached.join(", ")),
+            };
+            (own.ask + &gone, own.answer)
+        };
+        self.0.state().history = history.into_iter().map(told).collect();
     }
 }
 
@@ -771,6 +837,7 @@ impl RoomInside {
                 if state.turn.as_ref().is_none_or(|own| own.number != number) {
                     return;
                 }
+                state.news.clear();
                 let own = state.turn.as_ref();
                 let has_edited = own.is_some_and(|own| own.edited.is_some());
                 let sees = own.is_some_and(|own| own.sees);
