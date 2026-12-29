@@ -72,10 +72,16 @@ struct FileMenuTests {
         defer { shown.orderOut(nil) }
         wait { TitleEditor.title(of: shown) != nil }
         let title = try #require(TitleEditor.title(of: shown), "제목의 글을 찾지 못한다")
+        func isTitleShown() -> Bool {
+            wait { TitleEditor.title(of: shown) != nil }
+            return TitleEditor.title(of: shown)?.alphaValue == 1
+        }
         func edit(_ name: String, _ key: Selector) throws -> TitleEditor? {
             document.rename(nil)
             let editor = try #require(shown.titleEditor)
-            #expect(title.alphaValue == 0 && editor.field.currentEditor() != nil)
+            // macOS는 제 글자를 언제든 다시 그린다. 그래도 옛 이름이 칸의 뒤에 겹쳐 보이지 않아야 한다.
+            title.alphaValue = 1
+            #expect(TitleEditor.title(of: shown) == nil && editor.field.currentEditor() != nil)
             editor.field.stringValue = name
             let text = try #require(editor.field.currentEditor() as? NSTextView)
             #expect(editor.control(editor.field, textView: text, doCommandBy: key))
@@ -84,7 +90,7 @@ struct FileMenuTests {
         let (enter, escape) = (#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:)))
         document.rename(nil)
         #expect(shown.titleEditor?.field.stringValue == "보고서", "확장자는 칸 밖이다")
-        #expect(try edit("다른 이름", escape) == nil && document.fileURL == url && title.alphaValue == 1)
+        #expect(try edit("다른 이름", escape) == nil && document.fileURL == url && isTitleShown())
         let folder = url.deletingLastPathComponent()
         try Data("남의 것".utf8).write(to: folder.appending(path: "이미 있음.hwpx"))
         #expect(try edit("이미 있음", enter) != nil, "고칠 수 있게 남는다")
@@ -93,7 +99,7 @@ struct FileMenuTests {
         wait { document.fileURL != url }
         #expect(document.fileURL?.lastPathComponent == "2027년 계획.hwpx" && !FileManager.default.fileExists(atPath: url.path))
         #expect(try Data(contentsOf: folder.appending(path: "이미 있음.hwpx")) == Data("남의 것".utf8))
-        #expect(shown.firstResponder === own.pageView && title.alphaValue == 1)
+        #expect(shown.firstResponder === own.pageView && isTitleShown())
         // 고치는 동안 밖에서 그 자리의 파일이 다른 것으로 바뀌었으면, 남의 파일의 이름을 바꾸지 않는다.
         let here = try #require(document.fileURL)
         document.rename(nil)
