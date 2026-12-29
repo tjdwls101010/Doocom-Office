@@ -19,12 +19,12 @@ pub enum ExportError {
     #[error("{0}쪽이 없다. 이 문서는 {1}쪽까지다")]
     NoPage(usize, usize),
     /// 배포용 문서는 보기만 하게 만든 것이다. PDF는 막아 둔 복사와 인쇄를 모두 열어 준다.
-    #[error("배포용 문서는 PDF로 내보내지 않는다")]
+    #[error("배포용 문서는 PDF로 내보낼 수 없다")]
     Distribution,
     /// 진행을 받던 쪽이 그만두라고 했다. 아무것도 만들지 않았다.
-    #[error("내보내기를 멈췄다")]
+    #[error("내보내기를 중단했다")]
     Stopped,
-    #[error("그리지 못했다: {0}")]
+    #[error("쪽을 그릴 수 없다: {0}")]
     Drawing(&'static str),
     #[error(transparent)]
     Save(#[from] SaveError),
@@ -113,14 +113,14 @@ impl Printed {
         if stopped {
             return Err(ExportError::Stopped);
         }
-        let bytes = bytes.ok_or(ExportError::Drawing("종이의 크기가 이상하다"))?;
+        let bytes = bytes.ok_or(ExportError::Drawing("용지 크기가 올바르지 않다"))?;
         Ok(write(path, &bytes, overwrite)?)
     }
 }
 
 fn png(painter: &mut Painter, page: &Page, resources: &dyn Resources, dpi: f64) -> Result<Vec<u8>, ExportError> {
     let bytes = painter.png(page, resources, dpi);
-    bytes.ok_or(ExportError::Drawing("종이의 크기가 이상하다"))
+    bytes.ok_or(ExportError::Drawing("용지 크기가 올바르지 않다"))
 }
 
 impl Album {
@@ -136,7 +136,7 @@ impl Album {
         let own = self
             .pictures
             .get(index)
-            .ok_or(ExportError::Drawing("그런 그림이 없다"))?;
+            .ok_or(ExportError::Drawing("해당 그림이 없다"))?;
         if own.format.is_drawn() {
             let file = folder.join(self.file_name(index, document, "png"));
             match self.save_drawn(painter, index, &file, overwrite) {
@@ -160,7 +160,7 @@ impl Album {
         let drawn = self.content(index).and_then(|own| painter.metafile_png(&own));
         Ok(write(
             file,
-            &drawn.ok_or(ExportError::Drawing("그림의 내용이 깨졌다"))?,
+            &drawn.ok_or(ExportError::Drawing("그림의 내용이 손상되었다"))?,
             overwrite,
         )?)
     }

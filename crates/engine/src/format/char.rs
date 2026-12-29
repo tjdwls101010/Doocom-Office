@@ -153,7 +153,7 @@ impl CharFormat {
         if let Some(size) = self.size {
             if !SIZES.contains(&size.0.0) {
                 return Err(format!(
-                    "글자 크기 {}는 쓸 수 없다. 1pt에서 4096pt까지다",
+                    "글자 크기 {}는 사용할 수 없다. 1pt에서 4096pt까지다",
                     String::from(size)
                 ));
             }

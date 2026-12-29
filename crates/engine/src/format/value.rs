@@ -69,7 +69,7 @@ impl TryFrom<String> for Length {
     type Error = String;
     fn try_from(text: String) -> Result<Self, String> {
         length(&text).map(Length).ok_or_else(|| {
-            format!("길이 `{text}`를 읽지 못했다. 단위를 붙여 \"10pt\", \"30mm\", \"1.5cm\", \"1in\"처럼 적는다. 10000pt까지다")
+            format!("길이 `{text}`를 읽을 수 없다. 단위를 붙여 \"10pt\", \"30mm\", \"1.5cm\", \"1in\"처럼 적는다. 10000pt까지다")
         })
     }
 }
@@ -90,7 +90,7 @@ impl TryFrom<String> for Distance {
         }
         let own = length(&text).map(|length| Distance(Measure::Length(length)));
         own.ok_or_else(|| {
-            format!("길이 `{text}`를 읽지 못했다. 단위를 붙여 \"10pt\", \"30mm\", \"2ch\"(글자 수)처럼 적는다. 10000pt, 1000ch까지다")
+            format!("길이 `{text}`를 읽을 수 없다. 단위를 붙여 \"10pt\", \"30mm\", \"2ch\"(글자 수)처럼 적는다. 10000pt, 1000ch까지다")
         })
     }
 }
@@ -111,7 +111,7 @@ impl TryFrom<String> for Color {
         let digits = digits.filter(|digits| digits.bytes().all(|byte| byte.is_ascii_hexdigit()));
         let number = digits.and_then(|digits| u32::from_str_radix(digits, 16).ok());
         let [_, red, green, blue] = number
-            .ok_or_else(|| format!("색 `{text}`을 읽지 못했다. \"#FF0000\"처럼 #과 여섯 자리 16진수로 적는다"))?
+            .ok_or_else(|| format!("색 `{text}`을 읽을 수 없다. \"#FF0000\"처럼 #과 여섯 자리 16진수로 적는다"))?
             .to_be_bytes();
         Ok(Color(Rgb { red, green, blue }))
     }
@@ -133,7 +133,7 @@ impl<'de, const LEAST: i32, const MOST: i32> Deserialize<'de> for Within<LEAST, 
         let number = i64::deserialize(deserializer)?;
         let own = i32::try_from(number).ok().filter(|own| (LEAST..=MOST).contains(own));
         own.map(Within)
-            .ok_or_else(|| D::Error::custom(format!("{number}은 쓸 수 없다. {LEAST}에서 {MOST}까지의 정수다")))
+            .ok_or_else(|| D::Error::custom(format!("{number}은 사용할 수 없다. {LEAST}에서 {MOST}까지의 정수다")))
     }
 }
 

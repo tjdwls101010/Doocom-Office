@@ -61,7 +61,7 @@ impl Command for AddBullet {
         let character = self.character.unwrap_or('●');
         if character.is_control() || character.is_whitespace() {
             return Err(CommandError::BadParams(
-                "글머리표로 빈칸이나 제어 문자는 쓸 수 없다. 보이는 글자 하나를 적는다".into(),
+                "글머리표로 빈칸이나 제어 문자는 사용할 수 없다. 보이는 글자 하나를 적는다".into(),
             ));
         }
         let bullet = Bullet {

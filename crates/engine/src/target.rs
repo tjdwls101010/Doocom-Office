@@ -26,7 +26,7 @@ impl Context<'_> {
         let (whole_from, whole_to) = (self.locate(from, |_| 0)?, self.locate(to, |length| length)?);
         if !whole_from.path.same_list(&whole_to.path) {
             return Err(CommandError::Refused(
-                "구역이나 표의 칸을 넘는 범위는 쓸 수 없다. 구역마다, 칸마다 따로 한다".into(),
+                "구역이나 표의 칸을 넘는 범위는 사용할 수 없다. 구역마다, 칸마다 따로 한다".into(),
             ));
         }
         if whole_from > whole_to {
@@ -47,7 +47,7 @@ impl Context<'_> {
         }
         if !from.path.same_list(&to.path) {
             return Err(CommandError::Refused(
-                "구역이나 표의 칸을 넘는 범위는 쓸 수 없다. 구역마다, 칸마다 따로 한다".into(),
+                "구역이나 표의 칸을 넘는 범위는 사용할 수 없다. 구역마다, 칸마다 따로 한다".into(),
             ));
         }
         Ok(from..to)
@@ -223,7 +223,7 @@ impl Context<'_> {
         let at = self.object(address)?;
         let control = self.draft.control(&at);
         let table = control.and_then(|control| control.table.as_deref());
-        let table = table.ok_or_else(|| bad_object(address, "표가 아니거나, 칸의 자리를 읽지 못한 표다".into()))?;
+        let table = table.ok_or_else(|| bad_object(address, "표가 아니거나, 칸의 위치를 읽을 수 없는 표다".into()))?;
         Ok((at, table))
     }
 
@@ -235,7 +235,7 @@ impl Context<'_> {
         };
         let list = |(row, column)| self.cell(address, row, column);
         let block = table.block_of(list(first)?, list(last)?);
-        block.ok_or_else(|| CommandError::Internal("칸을 찾지 못했다".into()))
+        block.ok_or_else(|| CommandError::Internal("칸을 찾을 수 없다".into()))
     }
 
     /// 연 시점의 `row`줄 `column`칸(0부터)을 덮던 칸이 지금 몇 번째 칸인가
@@ -262,7 +262,7 @@ impl Context<'_> {
         let paragraph = self.original.paragraph(&at.path);
         let control = paragraph.and_then(|own| own.controls().find(|(offset, _)| *offset == at.offset));
         let table = control.and_then(|(_, control)| control.table.as_deref());
-        table.ok_or_else(|| bad_object(address, "표가 아니거나, 칸의 자리를 읽지 못한 표다".into()))
+        table.ok_or_else(|| bad_object(address, "표가 아니거나, 칸의 위치를 읽을 수 없는 표다".into()))
     }
 
     /// 연 시점의 `row`번째(1부터) 줄이 지금 몇 번째(0부터) 줄인가

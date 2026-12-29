@@ -55,7 +55,7 @@ pub enum CommandError {
     #[error("{0}")]
     Refused(String),
     /// 엔진의 결함이다. 문서는 명령 전 그대로다.
-    #[error("명령을 처리하다 내부 오류가 났다. 문서는 바뀌지 않았다: {0}")]
+    #[error("명령을 처리하는 중 내부 오류가 발생했다. 문서는 변경되지 않았다: {0}")]
     Internal(String),
 }
 

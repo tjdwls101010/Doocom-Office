@@ -541,7 +541,7 @@ pub fn framed(context: &Context<'_>, address: &ObjectAddress) -> Result<Position
     let has_frame = context.draft.control(&at).is_some_and(|own| own.frame.is_some());
     has_frame
         .then_some(at)
-        .ok_or_else(|| bad_object(address, "크기와 자리가 있는 표, 그림, 도형, 수식이 아니다".into()))
+        .ok_or_else(|| bad_object(address, "크기와 위치가 있는 표, 그림, 도형, 수식이 아니다".into()))
 }
 
 /// 개체의 바로 뒤

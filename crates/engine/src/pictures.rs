@@ -193,7 +193,7 @@ impl Session {
     /// 개체 하나에 든 그림들. `at`이 없으면 문서의 모든 그림을 나온 차례로 준다: 그림 개체, 도형을 채운 그림, 표와 칸과 쪽과 문단의 배경, 그림 글머리표이고, 표의 칸과 머리말과 묶음 안의 것도 든다. 같은 그림은 한 번이다. 차트와 OLE 개체는 그림이 아니다.
     pub fn album(&mut self, at: Option<&ObjectAddress>) -> Result<Album, CommandError> {
         if matches!(self.document().protection, Protection::Distribution { .. }) {
-            return Err(CommandError::Refused("배포용 문서에서는 그림을 꺼내지 않는다".into()));
+            return Err(CommandError::Refused("배포용 문서에서는 그림을 꺼낼 수 없다".into()));
         }
         let places = Whereabouts::of(self.pages());
         let document = self.document();
@@ -307,7 +307,7 @@ fn known_format(bytes: &[u8]) -> Result<(PictureFormat, Option<imagesize::ImageS
     let format = format.filter(|own| !own.is_measured() || size.is_some());
     // 크기까지만 남고 잘린 PNG는 아무 앱도 열지 못한다.
     let format = format.filter(|own| *own != PictureFormat::Png || bytes.windows(4).any(|own| own == b"IDAT"));
-    Ok((format.ok_or("내용이 깨졌거나 알 수 없는 형식의 그림이다")?, size))
+    Ok((format.ok_or("내용이 손상되었거나 알 수 없는 형식의 그림이다")?, size))
 }
 
 /// 자리는 아직 모르는, 내용을 들여다본 그림. 꺼낼 수 없으면 까닭

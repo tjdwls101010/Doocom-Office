@@ -225,7 +225,7 @@ public final class AssistDesk: @unchecked Sendable {
     /// `folder`는 앱의 자료 폴더 안에서 쓸 곳, `helper`는 `doocom` 실행 파일이다.
     public init(folder: URL, helper: URL) throws {
         var error: UnsafeMutablePointer<CChar>?
-        guard let raw = doocom_desk_open(folder.path, helper.path, &error) else { throw EngineError(reason: takeString(error) ?? "두컴 AI를 준비하지 못했다") }
+        guard let raw = doocom_desk_open(folder.path, helper.path, &error) else { throw EngineError(reason: takeString(error) ?? "두컴 AI를 준비할 수 없다") }
         self.raw = raw
     }
 
@@ -257,7 +257,7 @@ public final class AssistDoor {
     public init(folder: URL, hear: @escaping @MainActor @Sendable (Knock) -> Void) throws {
         let ear = DoorEar()
         raw = doocom_door_open(folder.path, listenAtDoor, Unmanaged.passRetained(ear).toOpaque())
-        guard raw != nil else { throw EngineError(reason: "터미널에서 쓰는 길을 열지 못했다") }
+        guard raw != nil else { throw EngineError(reason: "터미널에서 열린 문서를 사용할 수 없다") }
         ear.hear = { [weak self] in
             if $0.wants == .put { self?.tried.insert($0.id) }
             if $0.wants == .over { self?.tried.remove($0.id) }
@@ -315,7 +315,7 @@ public final class AssistAttachment: @unchecked Sendable {
     /// 긴 문서는 여는 데 오래 걸릴 수 있어 주 스레드에서 부르지 않는다. `text`를 주면 파일 대신 그 글을 붙인다.
     public init(opening url: URL, text: String? = nil) throws {
         var error: UnsafeMutablePointer<CChar>?
-        guard let raw = doocom_attachment_open(url.path, text, &error) else { throw EngineError(reason: takeString(error) ?? "파일을 읽지 못했다") }
+        guard let raw = doocom_attachment_open(url.path, text, &error) else { throw EngineError(reason: takeString(error) ?? "파일을 읽을 수 없다") }
         self.raw = raw
         let told = JSONValue(parsing: takeString(doocom_attachment_told(raw)) ?? "")
         (name, size) = (told["name"]?.string ?? url.lastPathComponent, Int(told["size"]?.number ?? 0))
@@ -379,7 +379,7 @@ public final class AssistFolder: @unchecked Sendable {
     /// 목록만 만든다. 파일이 많으면 오래 걸릴 수 있어 주 스레드에서 부르지 않는다.
     public init(opening url: URL) throws {
         var error: UnsafeMutablePointer<CChar>?
-        guard let raw = doocom_folder_open(url.path, folderText, folderPicture, &error) else { throw EngineError(reason: takeString(error) ?? "폴더를 읽지 못했다") }
+        guard let raw = doocom_folder_open(url.path, folderText, folderPicture, &error) else { throw EngineError(reason: takeString(error) ?? "폴더를 읽을 수 없다") }
         self.raw = raw
     }
 
@@ -454,7 +454,7 @@ public final class AssistRoom {
     public init(_ desk: AssistDesk, hear: @escaping @MainActor @Sendable (AssistEvent) -> Void) throws {
         let ear = Unmanaged.passRetained(Ear(hear)).toOpaque()
         raw = doocom_room_new(desk.raw, listen, ear)
-        if raw == nil { throw EngineError(reason: "두컴 AI의 대화를 열지 못했다") }
+        if raw == nil { throw EngineError(reason: "두컴 AI의 대화를 열 수 없다") }
     }
 
     isolated deinit { close() }
@@ -477,7 +477,7 @@ public final class AssistRoom {
         let files: [OpaquePointer?] = ask.attachments.map(\.raw)
         let folders: [OpaquePointer?] = ask.folders.map(\.raw)
         let answer = withExtendedLifetime((ask.attachments, ask.folders)) { JSONValue(parsing: takeString(doocom_room_ask(raw, session.raw, given.text, files, UInt(files.count), folders, UInt(folders.count))) ?? "") }
-        guard let number = answer["number"]?.number else { throw EngineError(reason: answer["error"]?.string ?? "요청을 보내지 못했다") }
+        guard let number = answer["number"]?.number else { throw EngineError(reason: answer["error"]?.string ?? "요청을 보낼 수 없다") }
         return (Int(number), (answer["shed"]?.array ?? []).compactMap(\.string))
     }
 

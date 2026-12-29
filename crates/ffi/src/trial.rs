@@ -30,7 +30,7 @@ pub unsafe extern "C" fn doocom_trial_begin(session: &mut DoocomSession, name: *
 pub unsafe extern "C" fn doocom_trial_run(session: &mut DoocomSession, ops: *const c_char) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let ops = unsafe { take(ops) };
-    let answer = guard(json!({ "error": "내부 오류가 났다" }), || {
+    let answer = guard(json!({ "error": "내부 오류가 발생했다" }), || {
         let run = || {
             let ops: Vec<Operation> =
                 serde_json::from_str(ops?.unwrap_or_default()).map_err(|error| error.to_string())?;
@@ -54,7 +54,7 @@ pub unsafe extern "C" fn doocom_trial_run(session: &mut DoocomSession, ops: *con
 pub unsafe extern "C" fn doocom_trial_typing(session: &mut DoocomSession, set: *const c_char) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let set = unsafe { take(set) };
-    error_text(guard(Err("내부 오류가 났다".into()), || {
+    error_text(guard(Err("내부 오류가 발생했다".into()), || {
         let set = serde_json::from_str(set?.unwrap_or_default()).map_err(|error| error.to_string())?;
         session.session.try_typing(set).map_err(|error| error.to_string())
     }))

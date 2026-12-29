@@ -193,7 +193,7 @@ fn 옮기지_못하는_것을_주소와_종류로_말한다() {
     let error = &value["error"];
     assert_eq!((code, &error["kind"]), (3, &json!("save-refused")), "{value}");
     assert!(error["message"].as_str().unwrap().contains("--allow-loss"));
-    let expected = |at: &str| json!({ "at": at, "what": "옮기지 못한 form(양식 개체)" });
+    let expected = |at: &str| json!({ "at": at, "what": "변환할 수 없는 form(양식 개체)" });
     let lost = error["lost"].as_array().unwrap();
     assert!(
         lost.contains(&expected("s1/p2@1")) && lost.contains(&expected("s1/p2@2")),

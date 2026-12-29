@@ -67,7 +67,7 @@ pub(crate) unsafe fn opened(
     error: *mut *mut c_char,
     needs_password: *mut bool,
 ) -> *mut DoocomSession {
-    let internal = (false, "문서를 여는 중 내부 오류가 났다".to_owned());
+    let internal = (false, "문서를 여는 중 내부 오류가 발생했다".to_owned());
     let opened = guard(Err(internal), || {
         let other = |reason: String| (false, reason);
         let password = password.map_err(other)?.map(Password::new);
@@ -112,7 +112,7 @@ pub unsafe extern "C" fn doocom_new(
     // SAFETY: 부르는 쪽의 약속이다.
     let (format, template) = unsafe { (take(format), take(template)) };
     let made = guard(
-        Err("새 문서를 만드는 중 내부 오류가 났다".to_owned()),
+        Err("새 문서를 만드는 중 내부 오류가 발생했다".to_owned()),
         || {
             let name = format?.unwrap_or_default();
             let format = FileFormat::of_name(&Path::new("새 문서").with_extension(name));
@@ -190,7 +190,7 @@ pub unsafe extern "C" fn doocom_run(
 ) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let (ops, name) = unsafe { (take(ops), take(name)) };
-    let answer = guard(json!({ "error": "내부 오류가 났다" }), || {
+    let answer = guard(json!({ "error": "내부 오류가 발생했다" }), || {
         let run = || {
             let ops: Vec<Operation> =
                 serde_json::from_str(ops?.unwrap_or_default()).map_err(|error| error.to_string())?;
@@ -304,7 +304,7 @@ pub unsafe extern "C" fn doocom_save(
     let path = unsafe { take(path) };
     let internal = (
         DoocomSaved::Failed,
-        "저장하는 중 내부 오류가 났다. 원본은 그대로다".to_owned(),
+        "저장하는 중 내부 오류가 발생했다. 원본은 그대로다".to_owned(),
     );
     let result = guard(Err(internal), || {
         let session = &mut session.session;

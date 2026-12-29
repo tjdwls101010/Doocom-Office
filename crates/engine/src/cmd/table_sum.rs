@@ -53,7 +53,7 @@ impl Command for Sum {
         let grid = Grid::read(context, &at, table, block);
         let every = grid.pick(|_| true);
         if every.is_empty() {
-            return Err(CommandError::Refused("고른 칸에 수가 없다".into()));
+            return Err(CommandError::Refused("선택한 칸에 숫자가 없다".into()));
         }
         let too_long = || CommandError::Refused("수가 너무 길어 셀 수 없다".into());
         let answers = grid.answers();
@@ -85,7 +85,7 @@ impl Command for Sum {
             Kind::Average => format!("{counted}의 평균을 냈다"),
         };
         context.say(match answers.len() {
-            0 => format!("{done}: {told}. 끝에 빈칸을 함께 고르지 않아 표에는 적지 않았다"),
+            0 => format!("{done}: {told}. 끝에 빈칸을 함께 선택하지 않아 표에는 적지 않았다"),
             1 => format!("{done}: {told}"),
             count => format!("{done}. 답 {count}개를 빈칸에 적었다"),
         });

@@ -187,15 +187,15 @@ fn pictures_without_content_say_why() {
         ),
         ("s1/p2/o1", missing),
         ("s1/p3/o1", missing),
-        ("s1/p4/o1", "내용이 깨졌거나 알 수 없는 형식의 그림이다"),
-        ("s1/p5/o1", "내용이 깨졌거나 알 수 없는 형식의 그림이다"),
+        ("s1/p4/o1", "내용이 손상되었거나 알 수 없는 형식의 그림이다"),
+        ("s1/p5/o1", "내용이 손상되었거나 알 수 없는 형식의 그림이다"),
         ("s1/p6/o1", missing),
     ];
     assert_eq!(told, expected.map(|(at, reason)| (at.to_owned(), reason)));
     // 거듭 물어도 같은 답이다.
     for _ in 0..2 {
         let one = session.pictures_in(&"s1/p5/o1".to_owned().try_into().unwrap());
-        assert_eq!(one, (0, Some("내용이 깨졌거나 알 수 없는 형식의 그림이다".into())));
+        assert_eq!(one, (0, Some("내용이 손상되었거나 알 수 없는 형식의 그림이다".into())));
     }
 }
 

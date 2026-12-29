@@ -47,7 +47,7 @@ pub extern "C" fn doocom_is_before(session: &DoocomSession, snapshot: &DoocomSna
 pub unsafe extern "C" fn doocom_snapshot_write(snapshot: &DoocomSnapshot, path: *const c_char) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let path = unsafe { take(path) };
-    let answer = guard(json!({ "error": "내부 오류가 났다" }), || {
+    let answer = guard(json!({ "error": "내부 오류가 발생했다" }), || {
         let write = || {
             let path = path?.ok_or("사본을 둘 곳을 말하지 않았다")?;
             snapshot.0.write(Path::new(path)).map_err(|error| error.to_string())

@@ -44,11 +44,11 @@ pub(crate) enum Read {
 
 #[derive(Debug, Error)]
 pub enum AttachError {
-    #[error("파일을 읽지 못했다: {0}")]
+    #[error("파일을 읽을 수 없다: {0}")]
     Io(#[from] std::io::Error),
     #[error("20MB보다 큰 파일은 붙일 수 없다")]
     Large,
-    #[error("붙일 수 없는 파일이다. hwp, hwpx, PDF, 그림(PNG, JPEG, GIF, WebP), 글로 된 파일을 붙일 수 있다")]
+    #[error("붙일 수 없는 파일이다. hwp, hwpx, PDF, 그림(PNG, JPEG, GIF, WebP), 텍스트 파일을 붙일 수 있다")]
     Unknown,
     #[error("{0}")]
     Document(#[from] OpenError),

@@ -27,31 +27,31 @@ pub enum SaveError {
     Io(#[from] io::Error),
     #[error("{}이 이미 있다", quoted(.0.display()))]
     AlreadyExists(PathBuf),
-    #[error("{}을 연 뒤에 다른 프로그램이 그 파일을 바꿨다. 덮어쓰지 않았다", quoted(.0.display()))]
+    #[error("{}을 연 후 다른 응용 프로그램이 이 파일을 변경했다. 덮어쓰지 않았다", quoted(.0.display()))]
     ChangedOutside(PathBuf),
     /// 우리 문서는 저장됐고, 그사이 다른 프로그램이 저장한 내용은 `kept`에 있다.
     #[error(
-        "저장하는 순간에 다른 프로그램도 {}을 바꿨다. 이 문서는 저장됐고, 그 프로그램이 저장한 내용은 {}에 남겼다",
+        "저장하는 동안 다른 응용 프로그램도 {}을 변경했다. 이 문서는 저장되었고, 다른 응용 프로그램이 저장한 내용은 {}에 보관했다",
         quoted(path.display()),
         quoted(kept.display())
     )]
     ChangedDuringSave { path: PathBuf, kept: PathBuf },
     /// 우리 문서는 저장됐지만, 그사이 다른 프로그램이 저장한 내용은 어디에도 남기지 못했다.
     #[error(
-        "저장하는 순간에 다른 프로그램도 {}을 바꿨다. 이 문서는 저장됐지만, 그 프로그램이 저장한 내용은 남기지 못했다: {reason}",
+        "저장하는 동안 다른 응용 프로그램도 {}을 변경했다. 이 문서는 저장되었지만, 다른 응용 프로그램이 저장한 내용은 보관할 수 없었다: {reason}",
         quoted(path.display())
     )]
     LostOutside { path: PathBuf, reason: io::Error },
-    #[error("{}은 읽기 전용이다. 다른 이름으로 저장하거나 Finder의 정보 창에서 권한을 바꾼다", quoted(.0.display()))]
+    #[error("{}은 읽기 전용이다. 다른 이름으로 저장하거나 Finder의 정보 윈도우에서 권한을 변경한다", quoted(.0.display()))]
     ReadOnly(PathBuf),
-    #[error("다른 창이나 명령이 {}을 저장하고 있다", quoted(.0.display()))]
+    #[error("다른 윈도우나 명령이 {}을 저장하고 있다", quoted(.0.display()))]
     Busy(PathBuf),
-    #[error("저장하면 잃는 것이 있어 멈췄다: {}", .0.join(", "))]
+    #[error("저장하면 일부 내용이 유실되어 중단했다: {}", .0.join(", "))]
     WouldLose(Vec<String>),
     /// 엔진의 결함이다. 원본은 그대로다.
-    #[error("저장할 내용을 다시 읽어 보니 문서와 달라 멈췄다. 원본은 그대로다: {0}")]
+    #[error("저장할 내용이 문서와 일치하지 않아 중단했다. 원본은 변경되지 않았다: {0}")]
     Verification(String),
-    #[error("저장할 곳이 정해지지 않았다")]
+    #[error("저장할 위치가 지정되지 않았다")]
     NoPath,
     /// 만든 이가 고치지 못하게 배포한 문서다.
     #[error("배포용 문서라 다른 형식으로 바꿀 수 없다")]
@@ -60,22 +60,24 @@ pub enum SaveError {
 
 /// 운영체제가 저장을 막은 까닭과 사용자가 할 수 있는 일. 자리를 맞바꾸기 전에 막히므로 원본은 그대로다.
 fn explain(error: &io::Error) -> String {
-    const ELSEWHERE: &str = "다른 이름으로 저장해 다른 곳에 둔다";
+    const ELSEWHERE: &str = "다른 이름으로 다른 위치에 저장한다";
     let gone = [Errno::NXIO, Errno::NODEV, Errno::IO].map(|own| Some(own.raw_os_error()));
     let cause = match error.kind() {
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
-            format!("디스크에 남은 자리가 모자라 저장하지 못했다. 자리를 비우고 다시 저장하거나, {ELSEWHERE}")
+            format!("디스크 공간이 부족하여 저장할 수 없다. 공간을 확보하고 다시 저장하거나, {ELSEWHERE}")
         }
         io::ErrorKind::PermissionDenied => {
-            format!("이 폴더에 쓸 권한이 없어 저장하지 못했다. Finder의 정보 창에서 권한을 바꾸거나, {ELSEWHERE}")
+            format!("이 폴더에 쓸 권한이 없어 저장할 수 없다. Finder의 정보 윈도우에서 권한을 변경하거나, {ELSEWHERE}")
         }
-        io::ErrorKind::ReadOnlyFilesystem => format!("읽기 전용 디스크라 저장하지 못했다. {ELSEWHERE}"),
+        io::ErrorKind::ReadOnlyFilesystem => format!("읽기 전용 디스크여서 저장할 수 없다. {ELSEWHERE}"),
         kind if kind == io::ErrorKind::NotFound || gone.contains(&error.raw_os_error()) => {
-            format!("저장할 폴더나 디스크를 찾지 못했다. 디스크의 연결을 확인하고 다시 저장하거나, {ELSEWHERE}")
+            format!(
+                "저장할 폴더나 디스크를 찾을 수 없다. 디스크가 연결되어 있는지 확인하고 다시 저장하거나, {ELSEWHERE}"
+            )
         }
-        _ => return format!("저장하지 못했다: {error}"),
+        _ => return format!("저장할 수 없다: {error}"),
     };
-    format!("{cause}. 원본은 바뀌지 않았다")
+    format!("{cause}. 원본은 변경되지 않았다")
 }
 
 /// 저장할 자리에 지금 무엇이 있어야 하는가

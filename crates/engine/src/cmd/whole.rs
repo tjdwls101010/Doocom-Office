@@ -134,7 +134,7 @@ impl Command for Move {
             )));
         }
         let new = context.draft.move_whole(&first, count, &place, leads);
-        let new = new.ok_or_else(|| CommandError::Internal("옮길 자리를 찾지 못했다".into()))?;
+        let new = new.ok_or_else(|| CommandError::Internal("옮길 위치를 찾을 수 없다".into()))?;
         Ok(start_of(context, &new))
     }
 }

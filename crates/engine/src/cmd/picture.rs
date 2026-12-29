@@ -73,7 +73,7 @@ impl Command for Insert {
         let bytes = match (&self.file, &self.data) {
             (Some(file), None) => std::fs::read(file).map_err(|error| {
                 CommandError::Refused(format!(
-                    "그림 {}을 읽지 못했다: {}",
+                    "그림 {}을 읽을 수 없다: {}",
                     quoted(file.display()),
                     unread(&error)
                 ))
@@ -120,7 +120,7 @@ pub fn picture(
         _ => return Err(CommandError::BadParams("PNG, JPEG, GIF, BMP 그림이 아니다".into())),
     };
     let pixels = imagesize::blob_size(&bytes)
-        .map_err(|error| CommandError::BadParams(format!("그림의 크기를 읽지 못했다: {error}")))?;
+        .map_err(|error| CommandError::BadParams(format!("그림의 크기를 읽을 수 없다: {error}")))?;
     let natural = |pixels: usize| {
         let own = i64::try_from(pixels).unwrap_or(i64::MAX).saturating_mul(PIXEL);
         HwpUnit(own.clamp(1, 100_000_000) as i32)
@@ -383,7 +383,7 @@ impl Command for CropPicture {
         };
         let crop = crop.filter(inside).ok_or_else(|| {
             CommandError::BadParams(format!(
-                "잘라 낼 길이가 그림을 벗어나거나 남는 것이 없다. 그림의 원래 크기는 {}pt × {}pt이고 음수는 쓸 수 없다",
+                "잘라 낼 길이가 그림을 벗어나거나 남는 것이 없다. 그림의 원래 크기는 {}pt × {}pt이고 음수는 사용할 수 없다",
                 source.width.to_points(),
                 source.height.to_points()
             ))

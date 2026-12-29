@@ -76,7 +76,7 @@ impl Command for Move {
             }
         }
         Err(CommandError::Refused(format!(
-            "개체와 글의 배치 때문에 {}쪽의 그 자리에 놓이지 않는다",
+            "개체와 글의 배치 때문에 {}쪽의 해당 위치에 놓을 수 없다",
             page + 1
         )))
     }

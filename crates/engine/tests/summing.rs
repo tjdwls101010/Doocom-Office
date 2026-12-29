@@ -116,7 +116,7 @@ fn 수가_아닌_것은_건너뛰고_몇_칸을_셌는지_말한다() {
     let mut session = table("가/나/");
     assert_eq!(
         sum(&mut session, "r1c1:r3c1", "sum").unwrap_err(),
-        "고른 칸에 수가 없다"
+        "선택한 칸에 숫자가 없다"
     );
     let mut session = table("(5)/10/");
     let said = sum(&mut session, "r1c1:r3c1", "sum").unwrap();
@@ -160,7 +160,7 @@ fn 비고와_글이_든_칸에는_답을_적지_않는다() {
     let said = sum(&mut session, "r1c1:r3c2", "sum").unwrap();
     assert_eq!(
         said,
-        ["글이 든 5칸 가운데 3칸을 더했다: 60. 끝에 빈칸을 함께 고르지 않아 표에는 적지 않았다"]
+        ["글이 든 5칸 가운데 3칸을 더했다: 60. 끝에 빈칸을 함께 선택하지 않아 표에는 적지 않았다"]
     );
     // 비고는 비어 있고 고르지 않은 제목 줄에만 이름이 있어도 비고다.
     let mut session = table("금액|비 고/10|/20|/|");

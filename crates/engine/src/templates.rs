@@ -366,7 +366,7 @@ impl Template {
     }
 
     fn load(&self) -> Result<files::Loaded, String> {
-        files::load(self.bytes, None).map_err(|error| format!("앱에 든 템플릿을 열지 못했다: {error}"))
+        files::load(self.bytes, None).map_err(|error| format!("템플릿을 열 수 없다: {error}"))
     }
 
     /// 새 문서에 깔 내용. 어느 파일에서 왔는지를 모두 지워, 새 문서처럼 처음부터 써서 저장한다. 되돌리기 기록은 문서만 들고 원본은 들지 않으므로, 원본에 기대는 것이 남으면 되돌리거나 AI의 결과를 넣을 때 그림이 사라진다.
