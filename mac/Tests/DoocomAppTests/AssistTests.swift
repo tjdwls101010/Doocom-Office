@@ -606,18 +606,10 @@ struct AssistTests {
         stage.finish()
         #expect(records.of(file).count == 2)
         let old = try #require(stage.assistant.past.first)
-        // 목록에서 고른다.
-        var menu: NSMenu?
-        let popUp = DocumentWindowController.popUp
-        defer { DocumentWindowController.popUp = popUp }
-        DocumentWindowController.popUp = { own, _, _ in menu = own }
-        try #require(stage.panel.descendants(ToolButton.self).first { $0.title == "더 보기" }).press()
-        let item = try #require(menu?.items.first { $0.title == "지난 대화" })
-        _ = item.target?.perform(item.action)
-        let row = try #require(stage.window.window?.firstResponder as? RecordRow)
-        try Screen.shoot(stage.window.workspace, "assist-past")
-        #expect(Screen.faults(in: stage.panel).isEmpty, "\(Screen.faults(in: stage.panel))")
-        row.onPress()
+        // 목록에서 고른다. 대화는 그 아래 그대로다.
+        let own = try browse(stage)
+        #expect(own.list.shown.map(\.title) == ["요약해 줘"] && !stage.panel.composer.isHidden)
+        own.press(.carriageReturn)
         #expect(stage.assistant.turns.map(\.ask) == ["요약해 줘"] && !stage.panel.composer.isHidden)
         stage.send("더 짧게")
         stage.finish()
@@ -629,6 +621,73 @@ struct AssistTests {
         stage.window.preferences.assistKeeps = false
         stage.assistant.keep()
         #expect(records.of(file).count == 1)
+    }
+
+    /// 지난 대화의 목록을 띄운다. 작은 창 대신 화면에 없는 창에 놓는다.
+    @MainActor
+    private struct Browsing {
+        let list: RecordList
+        let window: NSWindow
+        let popover: NSPopover
+
+        enum Key: UInt16 { case carriageReturn = 0x24, down = 0x7D, up = 0x7E, escape = 0x35 }
+        /// 찾는 칸에서 누른 글쇠
+        func press(_ key: Key) {
+            let selector = switch key {
+            case .carriageReturn: #selector(NSResponder.insertNewline(_:))
+            case .down: #selector(NSResponder.moveDown(_:))
+            case .up: #selector(NSResponder.moveUp(_:))
+            case .escape: #selector(NSResponder.cancelOperation(_:))
+            }
+            _ = list.descendants(TextBox.self).first?.onKey?(selector)
+        }
+        func type(_ text: String) {
+            guard let box = list.descendants(TextBox.self).first else { return }
+            box.input.stringValue = text
+            box.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        }
+        /// 목록에 초점을 두고 ⌫
+        func delete() throws {
+            let table = try #require(list.descendants(NSTableView.self).first)
+            window.makeFirstResponder(table)
+            table.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "\u{7F}", charactersIgnoringModifiers: "\u{7F}", isARepeat: false, keyCode: 0x33)))
+        }
+        var note: String { list.descendants(Label.self).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue).joined(separator: " | ") }
+    }
+
+    private func browse(_ stage: Stage) throws -> Browsing {
+        let pop = AssistPanel.pop
+        defer { AssistPanel.pop = pop }
+        // 띄운 적 없는 창은 닫혀도 알리지 않는다.
+        stage.panel.popoverDidClose(Notification(name: NSPopover.didCloseNotification))
+        var shown: Browsing?
+        AssistPanel.pop = { popover, _ in
+            guard let list = popover.contentViewController?.view as? RecordList else { return }
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: list.fittingSize), styleMask: [.borderless], backing: .buffered, defer: true)
+            window.contentView = list
+            window.isReleasedWhenClosed = false
+            shown = Browsing(list: list, window: window, popover: popover)
+        }
+        let button = try #require(stage.panel.descendants(ToolButton.self).first { $0.title == "지난 대화" })
+        #expect(button.isEnabled)
+        button.press()
+        return try #require(shown)
+    }
+
+    /// 보관한 대화 하나. `file`이 없으면 이 창의 문서 것이다.
+    private func keep(_ ask: String, in file: URL, _ answer: String = "답", minutes: Double = 0, count: Int = 1) throws {
+        let turns = (0..<count).map { AssistRecord.Turn(ask: $0 == 0 ? ask : "\(ask) \($0 + 1)", answer: answer) }
+        try AssistCenter.shared.records.put(AssistRecord(file: AssistRecords.path(file), changed: .now.addingTimeInterval(-minutes * 60), turns: turns))
+    }
+
+    /// 파일이 있는 문서의 창
+    private func document(_ stage: Stage, _ name: String = "가.hwpx") throws -> (document: NSDocument, file: URL) {
+        let file = stage.folder.appending(path: name)
+        try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: file)
+        let document = NSDocument()
+        document.fileURL = file
+        document.addWindowController(stage.window)
+        return (document, file)
     }
 
     @Test("보내지 못해 돌아온 자료를 떼고 다시 하면, 뗀 것은 가지 않는다")
@@ -650,6 +709,171 @@ struct AssistTests {
         stage.finish()
         let asks = stage.read("asks")
         #expect(!asks.isEmpty && !asks.contains("메모"), "\(asks.prefix(600))")
+    }
+
+    @Test("지난 대화의 모습. 0, 1, 3, 200개와 아주 긴 제목이 넘치지 않고, 띄우는 데 오래 걸리지 않는다")
+    func pastLooks() throws {
+        for count in [0, 1, 3, 200] {
+            let stage = try open("say 네")
+            let (document, file) = try document(stage)
+            defer { document.close() }
+            let other = stage.folder.appending(path: "2026년 상반기 부서별 사업 추진 실적 보고(최종 수정본).hwpx")
+            try keep("다른 문서의 대화", in: other, "예산은 130억 원입니다")
+            for index in 0..<min(count, 199) { try keep(index == 0 ? "이 문서의 3쪽부터 7쪽까지 표를 모두 찾아서 숫자가 본문과 맞는지 하나씩 견주어 보고 틀린 것만 알려 줘" : "요청 \(index)", in: file, "예산을 봤습니다", minutes: Double(index * 700)) }
+            stage.panel.update()
+            let start = Date.now
+            let own = try browse(stage)
+            let spent = Date.now.timeIntervalSince(start)
+            #expect(spent < 0.3, "시험은 최적화하지 않은 코드다: \(spent)")
+            #expect(own.list.shown.count == min(count, 199))
+            for (look, appearance) in Screen.appearances {
+                own.window.appearance = NSAppearance(named: appearance)
+                own.window.backgroundColor = Palette.sheet
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+                #expect(own.list.frame.width == AssistPanel.width - 20)
+                try Screen.shoot(own.list, "지난 대화-\(count)-\(look)")
+                own.type("예산")
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+                try Screen.shoot(own.list, "지난 대화-\(count)-찾기-\(look)")
+                own.type("")
+            }
+            own.press(.escape)
+        }
+        #expect(AssistPanel.width > 0)
+    }
+
+    @Test("이 문서에 지난 대화가 없어도 다른 문서의 것을 찾아 그 문서에서 연다. 파일이 없으면 말하고 대화는 둔다")
+    func elsewhere() throws {
+        let stage = try open("say 네")
+        let (document, _) = try document(stage)
+        defer { document.close() }
+        #expect(stage.panel.descendants(ToolButton.self).first { $0.title == "지난 대화" }?.isEnabled == false)
+        let (there, gone) = (stage.folder.appending(path: "나.hwpx"), stage.folder.appending(path: "없는 것.hwpx"))
+        try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: there)
+        try keep("표를 고쳐 줘", in: there, "예산은 130억 원으로 바꿨습니다")
+        try keep("없는 문서", in: gone, "예산을 물었습니다", minutes: 5)
+        var went: [String] = []
+        stage.panel.onElsewhere = { went.append("\($0.title) \($1.lastPathComponent)") }
+        let own = try browse(stage)
+        #expect(own.list.shown.isEmpty && own.note.contains("다른 문서의 대화는 찾아서 엽니다"))
+        own.type("예산")
+        #expect(own.list.shown.map(\.title) == ["다른 문서", "표를 고쳐 줘", "없는 문서"])
+        #expect(own.list.shown[1].detail == "나.hwpx · 예산은 130억 원으로 바꿨습니다", "제목이 아니라 답에서 찾았으면 그 글을 보인다")
+        // 머리는 고르지 않는다.
+        own.press(.up)
+        own.press(.down)
+        own.press(.carriageReturn)
+        #expect(went.isEmpty && own.note.contains("문서를 찾을 수 없습니다") && AssistCenter.shared.records.count == 2)
+        own.press(.up)
+        own.press(.carriageReturn)
+        #expect(went == ["표를 고쳐 줘 나.hwpx"] && stage.assistant.turns.isEmpty, "이 창의 대화는 그대로다")
+    }
+
+    @Test("보관하지 않은 말이 있으면 옮기기 전에 묻고, 취소하면 그대로다. 답하는 중이면 볼 수만 있다")
+    func losing() throws {
+        let stage = try open("say 하나\n---\nwait go\nsay 둘")
+        let (document, file) = try document(stage)
+        defer { document.close() }
+        try keep("앞의 것", in: file)
+        let ask = AssistPanel.askLosing
+        defer { AssistPanel.askLosing = ask }
+        var (asked, goes) = (0, false)
+        AssistPanel.askLosing = {
+            asked += 1
+            return goes
+        }
+        stage.window.preferences.assistKeeps = false
+        stage.send("남지 않을 말")
+        stage.finish()
+        try browse(stage).press(.carriageReturn)
+        #expect(asked == 1 && stage.assistant.turns.map(\.ask) == ["남지 않을 말"])
+        stage.send("기다리는 말")
+        let own = try browse(stage)
+        own.press(.carriageReturn)
+        #expect(asked == 1 && stage.assistant.turns.count == 2 && own.note.contains("답이 끝난 뒤에"))
+        stage.touch("go")
+        stage.finish()
+        #expect(!own.note.contains("답이 끝난 뒤에"), "이제 열 수 있다")
+        goes = true
+        try browse(stage).press(.carriageReturn)
+        #expect(asked == 2 && stage.assistant.turns.map(\.ask) == ["앞의 것"])
+        // 남긴 말만 있으면 묻지 않는다.
+        stage.window.preferences.assistKeeps = true
+        try keep("또 하나", in: file, minutes: -5)
+        try browse(stage).press(.carriageReturn)
+        #expect(asked == 2 && stage.assistant.turns.map(\.ask) == ["또 하나"])
+        // 남긴 것을 설정에서 모두 지웠으면 화면에만 있다. 옮기기 전에 묻는다.
+        let before = asked
+        AssistCenter.shared.records.removeAll()
+        try keep("그 뒤의 것", in: file)
+        goes = false
+        try browse(stage).press(.carriageReturn)
+        #expect(asked == before + 1 && !stage.assistant.turns.contains { $0.ask == "그 뒤의 것" })
+    }
+
+    @Test("지워도 목록은 열려 있고 고른 자리가 이어진다. 마지막 것을 지우면 찾는 칸으로 가고, 지우지 못하면 남는다")
+    func deletes() throws {
+        let stage = try open("say 네")
+        let (document, file) = try document(stage)
+        defer { document.close() }
+        for (index, name) in ["하나", "둘", "셋"].enumerated() { try keep(name, in: file, minutes: Double(index)) }
+        let own = try browse(stage)
+        own.press(.down)
+        try own.delete()
+        #expect(own.list.shown.map(\.title) == ["하나", "셋"])
+        // 떠 있는 동안 새 대화가 맨 위에 와도 고른 대화가 바뀌지 않는다.
+        try keep("새것", in: file, minutes: -1)
+        stage.panel.update()
+        try own.delete()
+        #expect(own.list.shown.map(\.title) == ["새것", "하나"])
+        // 잠근 파일은 지우지 못한다.
+        let kept = try #require(FileManager.default.enumerator(at: stage.folder, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.filter { $0.pathExtension == "json" && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil })
+        func lock(_ isOn: Bool) throws { for file in kept { try FileManager.default.setAttributes([.immutable: isOn], ofItemAtPath: file.path) } }
+        try lock(true)
+        try own.delete()
+        try lock(false)
+        #expect(own.list.shown.count == 2 && own.note.contains("지우지 못했습니다"))
+        // 줄의 지우기 단추에 초점이 있었으면 이어 받은 줄로 간다.
+        let table = try #require(own.list.descendants(NSTableView.self).first)
+        let bin = try #require(table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: true)?.descendants(CloseMark.self).first)
+        #expect(own.window.makeFirstResponder(bin) && own.window.firstResponder === bin)
+        _ = bin.accessibilityPerformPress()
+        #expect(own.list.shown.count == 1 && own.window.firstResponder === table)
+        try own.delete()
+        #expect(own.list.shown.isEmpty && own.window.firstResponder !== own.list.descendants(NSTableView.self).first)
+        let button = try #require(stage.panel.descendants(ToolButton.self).first { $0.title == "지난 대화" })
+        #expect(button.isEnabled, "떠 있는 동안에는 흐려지지 않는다")
+        stage.panel.popoverDidClose(Notification(name: NSPopover.didCloseNotification))
+        #expect(!button.isEnabled && button.toolTip == "보관한 지난 대화가 없습니다")
+    }
+
+    @Test("빈 대화에는 가장 최근 것을 잇는 줄이 있고, 새 대화로 비운 때만 없다. 열 번보다 앞의 말은 AI에게 가지 않는다고 말한다")
+    func rejoins() throws {
+        let stage = try open("say 네\n---\nsay 네\n---\nsay 네")
+        let (document, file) = try document(stage)
+        defer { document.close() }
+        try keep("긴 대화", in: file, "긴 답", count: 12)
+        try keep("더 오래된 것", in: file, minutes: 90)
+        stage.panel.update()
+        func row() -> IdeaRow? { stage.panel.descendants(IdeaRow.self).first { !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel()?.hasPrefix("긴 대화, ") == true } }
+        try Screen.shoot(stage.window.workspace, "지난 대화-이어가기")
+        #expect(Screen.faults(in: stage.panel).isEmpty, "\(Screen.faults(in: stage.panel))")
+        _ = try #require(row()).accessibilityPerformPress()
+        #expect(stage.assistant.turns.count == 12 && row() == nil)
+        func told() -> Bool { stage.panel.descendants(Label.self).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue.contains("최근 10번만") } }
+        #expect(told())
+        // 엔진이 전하는 수와 화면이 말하는 수가 같다.
+        stage.send("이어서")
+        stage.finish()
+        let sent = stage.read("asks")
+        #expect(sent.contains("긴 대화 3") && !sent.contains("긴 대화 2\\n") && sent.contains("긴 대화 12"), "\(sent.prefix(900))")
+        stage.panel.descendants(ToolButton.self).first { $0.title == "새 대화" }?.press()
+        #expect(stage.assistant.turns.isEmpty && row() == nil, "방금 떠난 대화로 돌아가라고 하지 않는다")
+        stage.send("새 이야기")
+        stage.finish()
+        stage.assistant.erase()
+        #expect(row() != nil, "지운 뒤에는 다시 권한다")
+        #expect(!told())
     }
 
     @Test("이름을 바꿔도 대화는 하나이고, 지운 것과 보관을 꺼 둔 동안의 말은 나중에도 남기지 않는다")
@@ -1892,6 +2116,186 @@ struct AssistRecordTests {
         #expect(window.isLocked)
         try write(document, to: other)
         #expect(!window.isLocked)
+    }
+
+    @Test("앱 밖에서 옮긴 문서도 대화가 따라가고, 밖에서 암호를 건 문서는 열 때 지운다. 옛 기록에는 표가 없어도 읽는다")
+    func movedOutside() throws {
+        let shared = AssistCenter.shared
+        defer { AssistCenter.shared = shared }
+        AssistCenter.shared = AssistCenter(folder: folder)
+        let records = AssistCenter.shared.records
+        let (old, new) = (folder.appending(path: "가.hwpx"), folder.appending(path: "옮긴 곳/나.hwpx"))
+        try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: old)
+        let one = record("요약", AssistRecords.path(old))
+        try records.put(one)
+        try FileManager.default.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: old, to: new)
+        // 저장하면 파일이 새것이 된다. 그 뒤에 옮겨도 찾는다.
+        let kept = try #require(records[one.id])
+        #expect(records.document(of: kept).map(AssistRecords.path) == AssistRecords.path(new) && records.of(new).count == 1)
+        let data = try Data(contentsOf: new)
+        try FileManager.default.removeItem(at: new)
+        try data.write(to: new)
+        records.remark(new)
+        try FileManager.default.moveItem(at: new, to: old)
+        let document = try HancomDocument(contentsOf: old, ofType: DocumentController.type)
+        #expect(records.of(old).map(\.title) == ["요약"] && records.of(new).isEmpty, "여는 것만으로 따라온다")
+        document.close()
+        // 밖에서 암호를 걸었다. 암호를 모르고 그만두어도 지운다.
+        try FileManager.default.removeItem(at: old)
+        try FileManager.default.copyItem(at: fixture("locked.hwpx"), to: old)
+        let ask = HancomDocument.askPassword
+        HancomDocument.askPassword = { _, _ in nil }
+        #expect(throws: (any Error).self) { try HancomDocument(contentsOf: old, ofType: DocumentController.type) }
+        HancomDocument.askPassword = ask
+        #expect(records.isEmpty)
+        try records.put(one)
+        try FileManager.default.removeItem(at: old)
+        #expect(records.document(of: try #require(records[one.id])) == nil && records.count == 1)
+        let json = #"{"id":"\#(UUID().uuidString)","file":"/문서/옛것.hwp","changed":0,"turns":[{"ask":"옛것","chips":[],"answer":"답","changed":0}]}"#
+        try json.write(to: folder.appending(path: "Records/\(UUID().uuidString).json"), atomically: true, encoding: .utf8)
+        #expect(AssistRecords(folder: folder.appending(path: "Records")).count == 2)
+    }
+
+    @Test("0.4.0에서 남긴 대화도 문서를 한 번 열면 그 뒤로는 앱 밖에서 옮겨도 따라간다")
+    func marksOld() throws {
+        let shared = AssistCenter.shared
+        defer { AssistCenter.shared = shared }
+        let (old, new) = (folder.appending(path: "가.hwpx"), folder.appending(path: "나.hwpx"))
+        try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: old)
+        // 0.4.0이 적은 꼴이다. 표가 없다.
+        let (id, talks) = (UUID(), folder.appending(path: "Records"))
+        try FileManager.default.createDirectory(at: talks, withIntermediateDirectories: true)
+        let written = try JSONEncoder().encode(record("요약", AssistRecords.path(old)))
+        var plain = try #require(JSONSerialization.jsonObject(with: written) as? [String: Any])
+        (plain["id"], plain["bookmark"], plain["node"]) = (id.uuidString, nil, nil)
+        try JSONSerialization.data(withJSONObject: plain).write(to: talks.appending(path: "\(id.uuidString).json"))
+        AssistCenter.shared = AssistCenter(folder: folder)
+        let records = AssistCenter.shared.records
+        try #require(records.of(old).count == 1 && records[id]?.node == nil, "\(records.count)")
+        try HancomDocument(contentsOf: old, ofType: DocumentController.type).close()
+        try FileManager.default.moveItem(at: old, to: new)
+        #expect(records.document(of: try #require(records[id])).map(AssistRecords.path) == AssistRecords.path(new))
+        #expect(records.of(new).map(\.id) == [id])
+    }
+
+    @Test("원본을 옮긴 자리에 다른 파일을 두어도 대화가 섞이지 않는다. 다른 앱이 고쳐 저장한 것은 같은 문서다")
+    func reusedPlace() throws {
+        let (here, there) = (folder.appending(path: "가.hwpx"), folder.appending(path: "옮긴 것.hwpx"))
+        try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: here)
+        let own = record("원본의 대화", AssistRecords.path(here))
+        try records.put(own)
+        // 다른 앱이 새 파일로 갈아 저장했다.
+        try Data(contentsOf: here).write(to: here, options: .atomic)
+        records.adopt(here)
+        #expect(records.of(here).map(\.title) == ["원본의 대화"])
+        records.remark(here)
+        try FileManager.default.moveItem(at: here, to: there)
+        try FileManager.default.copyItem(at: fixture("equation.hwpx"), to: here)
+        records.adopt(here)
+        #expect(records.of(here).isEmpty && records.of(there).map(\.title) == ["원본의 대화"])
+        // 저마다 대화가 있는 채로 하나를 옮기면 그것만 간다.
+        try records.put(record("새 파일의 대화", AssistRecords.path(here)))
+        let last = folder.appending(path: "마지막.hwpx")
+        try FileManager.default.moveItem(at: here, to: last)
+        records.move(from: here, to: last)
+        #expect(records.of(last).map(\.title) == ["새 파일의 대화"] && records.of(there).count == 1)
+        #expect(records.document(of: try #require(records[own.id])).map(AssistRecords.path) == AssistRecords.path(there))
+        // 이름이 둘인 파일은 대화한 이름의 것으로 남는다.
+        let link = folder.appending(path: "같은 파일.hwpx")
+        try FileManager.default.linkItem(at: last, to: link)
+        records.adopt(link)
+        #expect(records.of(last).count == 1 && records.of(link).isEmpty)
+        records.adopt(last)
+        try Data(contentsOf: last).write(to: last, options: .atomic)
+        records.remark(last)
+        records.adopt(last)
+        #expect(records.of(last).count == 1 && records.of(link).isEmpty)
+    }
+
+    @Test("원본을 옮긴 자리에 암호 문서를 저장해도 옮긴 문서의 대화는 지워지지 않는다")
+    func lockedInPlace() throws {
+        let shared = AssistCenter.shared
+        defer { AssistCenter.shared = shared }
+        AssistCenter.shared = AssistCenter(folder: folder)
+        let records = AssistCenter.shared.records
+        let (here, there) = (folder.appending(path: "가.hwpx"), folder.appending(path: "옮긴 것.hwpx"))
+        try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: here)
+        try records.put(record("원본의 대화", AssistRecords.path(here)))
+        try FileManager.default.moveItem(at: here, to: there)
+        let document = try HancomDocument(newDocument: "hwpx", setup: [])
+        document.recovery = nil
+        document.makeWindowControllers()
+        defer { document.close() }
+        try #require(document.session).setPassword(["k", "7", "x"].joined())
+        try write(document, to: here, .saveAsOperation)
+        #expect(records.of(here).isEmpty && records.of(there).map(\.title) == ["원본의 대화"])
+    }
+
+    @Test("폴더에 쓸 수 없어도 지운 대화의 글은 남지 않는다. 폴더를 볼 수 없으면 지웠다고 하지 않는다")
+    func erasing() throws {
+        let place = folder.appending(path: "Records")
+        for name in ["하나", "둘"] { try records.put(record(name, "/문서/가.hwp")) }
+        func mode(_ own: Int) throws { try FileManager.default.setAttributes([.posixPermissions: own], ofItemAtPath: place.path) }
+        defer { try? mode(0o700) }
+        try mode(0o500)
+        #expect(records.remove([records.everything[0].id]) && records.count == 1)
+        try mode(0o700)
+        #expect(files.filter { (try? Data(contentsOf: $0))?.isEmpty == true }.count == 1 && AssistRecords(folder: place).count == 1)
+        try mode(0)
+        #expect(!records.remove([records.everything[0].id]) && records.count == 1)
+        #expect(!records.removeAll())
+        try mode(0o700)
+        // 하나가 잠겨 있어도 나머지는 지운다.
+        for name in ["셋", "넷", "다섯"] { try records.put(record(name, "/문서/가.hwp")) }
+        let locked = try #require(files.first { (try? Data(contentsOf: $0))?.isEmpty == false })
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: locked.path) }
+        #expect(!records.removeAll() && records.count == 1)
+    }
+
+    @Test("제목과 문서 이름과 요청과 답에서 찾는다. 이 문서의 것이 먼저고, 치는 도중에도 맞는다")
+    func finds() throws {
+        let finder = RecordFinder()
+        func talk(_ ask: String, _ answer: String, _ file: String, _ minutes: Double) -> AssistRecord { AssistRecord(file: file, changed: Date(timeIntervalSince1970: minutes * 60), turns: [.init(ask: ask, answer: answer)]) }
+        let all = [
+            talk("회의록 정리", "**결론**은 다음과 같습니다.\n\n| 항목 | 값 |\n|---|---|\n| 매출 | 130억 |", "/문서/가.hwp", 5), talk("표에 예산을 넣어 줘", "넣었습니다", "/문서/사업 계획.hwp", 4),
+            talk("사진 붙이기", "회의 사진을 넣었습니다. 총예산은 그대로입니다", "/문서/나.hwp", 3), talk("맞춤법", "고칠 것이 없습니다", "/문서/가.hwp", 2),
+        ]
+        func find(_ query: String) -> [String] { finder.find(query, in: all, here: "/문서/나.hwp").map(\.record.title) }
+        #expect(find("") == ["사진 붙이기"] && find("  ") == ["사진 붙이기"])
+        #expect(find("회의") == ["사진 붙이기", "회의록 정리"], "이 문서의 것이 먼저다")
+        for typing in ["ㅎ", "호", "회", "횡", "회으", "회의", "회읠", "회의ㄹ", "회의로", "회의록"] { #expect(find(typing).contains("회의록 정리"), "\(typing)") }
+        #expect(find("예산 표") == ["표에 예산을 넣어 줘"], "낱말의 차례가 달라도 찾는다")
+        #expect(find("총예산") == ["사진 붙이기"] && find("예산").count == 2, "한 낱말의 안에 든 것도 찾는다")
+        for typing in ["예산", "예산 ㅍ", "예산 표"] { #expect(find(typing).contains("표에 예산을 넣어 줘"), "\(typing)") }
+        #expect(find("의사").isEmpty, "'회의 사진'의 낱말 사이에 걸친 것은 아니다")
+        #expect(find("사업 계획") == ["표에 예산을 넣어 줘"], "문서의 이름으로도 찾는다")
+        #expect(find("ㄱㄷㄹ").isEmpty && find("ㅁㅊㅂ") == ["맞춤법"], "첫소리로는 이름만 찾는다")
+        #expect(find("결론은 다음") == ["회의록 정리"] && find("매출 130억") == ["회의록 정리"], "마크다운의 부호는 없는 것으로 본다")
+        #expect(find("없는말").isEmpty)
+        #expect(finder.find("총예산", in: all, here: nil).first?.words == "…진을 넣었습니다. 총예산은 그대로입니다")
+        #expect(finder.find("회의록", in: all, here: nil).first?.words == nil)
+        // 달라진 대화는 새 글로 찾는다.
+        var changed = all[3]
+        changed.turns.append(.init(ask: "그럼 목차는", answer: "있습니다"))
+        #expect(finder.find("목차", in: [changed], here: nil).count == 1 && finder.find("목차", in: all, here: nil).isEmpty)
+    }
+
+    @Test("길게 나눈 대화 200개는 뒤에서 읽고, 다 읽으면 다시 찾게 한다. 치는 자리에서는 기다리지 않는다")
+    func findsFast() async throws {
+        let answer = String(repeating: "이 문단은 여러 줄에 걸쳐 이어지도록 길게 썼다. **예산**과 1234 같은 숫자도 섞어 둔다.\n", count: 25)
+        let all = (0..<200).map { index in AssistRecord(file: "/문서/\(index).hwp", changed: .now, turns: (0..<5).map { .init(ask: "요청 \(index) \($0)", answer: answer) }) }
+        let finder = RecordFinder()
+        let clock = ContinuousClock()
+        var isReady = false
+        finder.onReady = { isReady = true }
+        let first = clock.measure { _ = finder.find("예산", in: all, here: nil) }
+        #expect(finder.isPartial)
+        for _ in 0..<500 where !isReady { try await Task.sleep(for: .milliseconds(10)) }
+        let next = clock.measure { _ = finder.find("없는말이", in: all, here: nil) }
+        print("찾기: 처음 \(first), 다음 \(next)")
+        #expect(finder.find("예산", in: all, here: nil).count == 200)
     }
 
     @Test("언제였는지는 가까울수록 자세히 말한다")

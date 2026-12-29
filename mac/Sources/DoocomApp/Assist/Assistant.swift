@@ -89,6 +89,8 @@ struct AssistTurn: Equatable, Identifiable {
     static let unchanged = "문서는 바뀌지 않았습니다"
     /// AI가 읽기만 한 곳을 그사이 사람이 고쳤으면 그 사실 한 줄. 답이 옛 글을 보고 한 말일 수 있다.
     var outdated: ReviewWords.Outdated?
+    /// 지난 대화를 이은 자리에 두는 말. 답의 아래에 보인다.
+    var joined: String?
     /// 이 답이 고친 곳의 수
     var changed = 0
     var state = State.working
@@ -441,6 +443,7 @@ final class Assistant {
         forgetSent()
         (turns, last, opened, asking, allowedNext, record, recalled) = ([], nil, nil, nil, nil, nil, nil)
         (kept, dropped) = ([], [])
+        hasLeft = false
         leaveOver()
         tell()
     }
@@ -502,6 +505,7 @@ final class Assistant {
             nextID += 1
             return AssistTurn(id: nextID, ask: turn.ask, chips: turn.chips, answer: turn.answer, facts: turn.facts, outdated: turn.outdated.map { .init(said: "", told: $0, settled: $0) }, changed: turn.changed, state: turn.trouble.map { .failed(AssistTrouble($0, nil)) } ?? .done, isKept: true, era: era)
         }
+        if turns.count > Self.recalls { turns[turns.count - 1].joined = "AI에게는 이 위의 최근 \(Self.recalls)번만 전합니다. 그보다 앞의 말은 화면에만 있습니다." }
         record = own
         // 글을 고른 것은 자료가 아니다.
         recalled = own.turns.map { .init(ask: $0.ask, answer: $0.recalled, attached: $0.chips.filter { !Self.isChoice($0) }) }
@@ -512,9 +516,34 @@ final class Assistant {
     func erase() {
         let id = record?.id
         startOver()
-        if let id { center.records.remove([id]) }
+        if let id, !center.records.remove([id]) { host?.say("보관한 대화를 지우지 못했습니다. 지난 대화에 남아 있습니다", isUrgent: true) }
         tell()
     }
+
+    /// '새 대화'를 눌러 비웠다. 방금 떠난 대화로 돌아가라고 권하지 않는다.
+    private(set) var hasLeft = false
+    func startFresh() {
+        startOver()
+        hasLeft = true
+        tell()
+    }
+
+    /// 보관하지 못해 화면에만 있는 말이 있는가. 다른 대화로 옮기면 사라진다.
+    var hasUnkept: Bool {
+        // 남겼던 것을 설정이나 다른 창에서 지웠으면 이제 화면에만 있다.
+        let isGone = record.map { center.records[$0.id] == nil } ?? true
+        return turns.contains { !$0.isLeftover && $0.state != .working && (!$0.isKept || isGone) }
+    }
+    /// 지금 하는 것 말고 보관한 대화가 있는가
+    var hasOthers: Bool { center.records.count > (record.flatMap { center.records[$0.id] } == nil ? 0 : 1) }
+    /// 지금 하는 대화가 이것인가
+    func isOn(_ own: AssistRecord) -> Bool { record?.id == own.id && hasTalk }
+    /// 지금 하는 것을 뺀, 보관한 대화 모두
+    var others: [AssistRecord] { center.records.everything.filter { $0.id != record?.id } }
+    /// 비어 있는 대화에서 이어 가자고 할, 이 문서의 가장 새 대화
+    var recent: AssistRecord? { hasTalk || hasLeft ? nil : past.first }
+    /// 엔진이 다음 AI에게 전하는 지난 문답의 수(`prompt.rs`의 `KEPT`)
+    static let recalls = 10
 
     /// 창이 닫힌다.
     func close(waits: Bool = false) {

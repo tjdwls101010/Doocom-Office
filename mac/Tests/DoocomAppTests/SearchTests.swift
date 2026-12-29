@@ -30,6 +30,15 @@ struct SearchTests {
         #expect(!Hangul.matches("가자", in: "간자"), "가운데 글자는 다 친 것이다")
     }
 
+    @Test("친 그대로 맞은 것이, 끝 글자를 치는 도중으로 읽어야 맞는 것보다 먼저다")
+    func exactFirst() throws {
+        let found = CommandSearch.find("글", in: CommandTable.all).map(\.command.title)
+        let (exact, typing) = (try #require(found.firstIndex { $0.contains("글") }), try #require(found.firstIndex { $0.hasPrefix("그림") }))
+        #expect(exact == 0 && exact < typing && found[..<typing].allSatisfy { $0.contains("글") || !$0.hasPrefix("그") }, "\(found.prefix(8))")
+        for (query, text) in [("호", "회의"), ("횡", "회의"), ("갑", "가방"), ("삯", "삭세")] { #expect(Hangul.position(of: query, in: text, isTyping: true) == 0 && Hangul.position(of: query, in: text) == nil, "\(query)") }
+        #expect(best("오") == CommandTable.all.first { $0.title.hasPrefix("오") }?.title || best("오")?.hasPrefix("오") == true)
+    }
+
     @Test("영어와 한컴 용어로도 찾는다", arguments: [("bold", "진하게"), ("page setup", "편집 용지"), ("letter spacing", "자간"), ("모양복사", "모양 복사"), ("볼드", "진하게")])
     func byOtherNames(query: String, title: String) throws {
         #expect(try #require(best(query)).hasPrefix(title))

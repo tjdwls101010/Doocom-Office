@@ -41,6 +41,18 @@ final class Prose: NSTextView, NSTextViewDelegate {
         Block.read(settled(text, page)).map { draw($0).string }.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
+    /// 찾을 때 볼 글. 화면의 모습은 만들지 않고 마크다운의 부호만 걷는다. 표의 칸 사이는 빈칸이 된다. 모습까지 만드는 `plain`은 답 하나에 몇 ms가 들어 200개의 대화에는 쓸 수 없다.
+    nonisolated static func bare(_ text: String) -> String {
+        var out = ""
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            let own = line.drop { $0 == "#" || $0 == ">" || $0 == " " }
+            // 표의 머리와 몸을 가르는 줄(`|---|:--|`)
+            if !own.isEmpty, own.allSatisfy({ "|-: ".contains($0) }) { continue }
+            out += (out.isEmpty ? "" : "\n") + own.replacing("|", with: " ").replacing("**", with: "").replacing("`", with: "")
+        }
+        return out
+    }
+
     /// 코드의 원문은 그대로 두고 글에 적힌 곳만 바꾼다. 곳 하나만 코드로 감싼 것(`` `[s1/p5]` ``)은 곳이다. 없는 곳은 그 앞의 빈칸까지 뺀다.
     private static func placed(_ text: String, _ named: (String) -> String?) -> String {
         var out = ""

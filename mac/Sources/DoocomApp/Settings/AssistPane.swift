@@ -94,7 +94,17 @@ final class AssistPane: NSView {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    private func clearRecords() { if Self.askClear() { center.records.removeAll() } }
+    private func clearRecords() {
+        guard Self.askClear(), !center.records.removeAll() else { return }
+        Self.tellLeft()
+    }
+
+    /// 시험은 창을 띄우지 않고 이것을 바꾼다.
+    static var tellLeft: () -> Void = {
+        let alert = NSAlert()
+        (alert.messageText, alert.informativeText) = ("지난 대화를 모두 지우지 못했습니다", "일부가 이 Mac에 남아 있습니다. 잠시 뒤에 다시 해 보세요.")
+        alert.runModal()
+    }
 
     /// AI 하나의 줄. 셋이 똑같은 꼴이다.
     private func connection(_ kind: String) -> NSView {

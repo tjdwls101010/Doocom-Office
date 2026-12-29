@@ -22,10 +22,12 @@ final class AssistPanel: Surface {
     /// 낮은 창에서는 연결을 고르는 카드가 다 들어가지 않는다.
     private let setupScroll = NSScrollView()
     private let lock = LockCard()
-    private let past = RecordList()
-    /// 지난 대화를 보는 중이다.
-    private var isBrowsing = false
-    private lazy var fresh = ToolButton("새 대화", icon: .symbol("square.and.pencil")) { [weak self] _ in self?.startOver() }
+    private lazy var past = ToolButton("지난 대화", icon: .symbol("clock.arrow.circlepath")) { [weak self] in self?.openPast($0) }
+    /// 지난 대화의 목록이 떠 있으면 그 창과 목록
+    private var browsing: (popover: NSPopover, list: RecordList)?
+    /// 목록을 닫은 누름. 단추를 다시 누르면 먼저 닫히고, 같은 누름이 단추에 닿아 또 연다.
+    private var closing: TimeInterval?
+    private lazy var fresh = ToolButton("새 대화", icon: .symbol("square.and.pencil")) { [weak self] _ in self?.startFresh() }
     private lazy var more = ToolButton("더 보기", icon: .symbol("ellipsis")) { [weak self] in self?.openMore($0) }
     private lazy var down = PillButton("맨 아래로", floats: true, height: 26) { [weak self] in self?.follow(true) }
     /// 새 글을 따라간다. 사람이 위로 올렸으면 멈춘다.
@@ -72,8 +74,8 @@ final class AssistPanel: Surface {
         super.init(Palette.frame)
         fixed(width: Self.width)
         let title = Label("두컴 AI", Typeface.heading)
-        for own in [fresh, more] { (own.toolTip, own.takesFocus) = (own.title, true) }
-        more.opensOnPress = true
+        for own in [past, fresh, more] { (own.toolTip, own.takesFocus) = (own.title, true) }
+        (past.opensOnPress, more.opensOnPress) = (true, true)
         (list.orientation, list.spacing, list.alignment) = (.vertical, 26, .leading)
         let holder = Flipped()
         list.pin(to: holder, insets: NSEdgeInsets(top: 4, left: Self.margin, bottom: 18, right: Self.margin))
@@ -87,7 +89,7 @@ final class AssistPanel: Surface {
         // 자리를 차지하는 막대는 카드의 오른쪽만 좁힌다.
         for own in [scroll, setupScroll] { own.scrollerStyle = .overlay }
         // 넣는 차례가 Tab의 차례다. 화면처럼 머리의 단추, 대화, 입력칸이다.
-        for view in [title, fresh, more, scroll, start, setupScroll, down, lock, past, composer] as [NSView] {
+        for view in [title, past, fresh, more, scroll, start, setupScroll, down, lock, composer] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -95,13 +97,13 @@ final class AssistPanel: Surface {
             title.topAnchor.constraint(equalTo: topAnchor, constant: 15), title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.margin),
             more.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), more.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             fresh.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -4), fresh.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            past.trailingAnchor.constraint(equalTo: fresh.leadingAnchor, constant: -4), past.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             scroll.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12), scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -6),
             holder.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), holder.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor), holder.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             start.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), start.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), start.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -14),
             setupScroll.leadingAnchor.constraint(equalTo: leadingAnchor), setupScroll.trailingAnchor.constraint(equalTo: trailingAnchor), setupScroll.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12), setupScroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             setupHolder.topAnchor.constraint(equalTo: setupScroll.contentView.topAnchor), setupHolder.leadingAnchor.constraint(equalTo: setupScroll.contentView.leadingAnchor), setupHolder.widthAnchor.constraint(equalTo: setupScroll.contentView.widthAnchor),
             lock.leadingAnchor.constraint(equalTo: composer.leadingAnchor), lock.trailingAnchor.constraint(equalTo: composer.trailingAnchor), lock.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -8),
-            past.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12), past.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.small), past.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.small), past.bottomAnchor.constraint(equalTo: bottomAnchor),
             down.centerXAnchor.constraint(equalTo: centerXAnchor), down.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -10),
             composer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), composer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), composer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
         ])
@@ -153,13 +155,6 @@ final class AssistPanel: Surface {
         registerForDraggedTypes([.fileURL])
         composer.onMode = { [weak self] in self?.openModes($0) }
         composer.onAgent = { [weak self] in self?.openAgents($0) }
-        past.onClose = { [weak self] in self?.browse(false) }
-        past.onOpen = { [weak self] in
-            self?.assistant.resume($0)
-            self?.browse(false)
-            self?.follow(true)
-        }
-        past.onDelete = { [weak self] in self?.center.records.remove([$0.id]) }
         setup.onLogin = { [weak self] in self?.logIn($0) }
         setup.onRefresh = { [weak self] in self.map { $0.center.look(for: $0.preferences) } }
         setup.onSettings = { [weak self] in self?.onSettings() }
@@ -191,7 +186,7 @@ final class AssistPanel: Surface {
         guard let held else { return }
         let isLost = !FocusOrder.holds(self, in: window) || held.isHiddenOrHasHiddenAncestor || !held.isDescendant(of: self) || (held as? NSControl)?.isEnabled == false
         // 카드의 줄은 다시 만든 뒤에 제 줄이 이어 받는다.
-        let isMoved = window?.firstResponder is ChangeRow || window?.firstResponder is RecordRow || turns.values.contains(where: \.holdsThoughtFocus)
+        let isMoved = window?.firstResponder is ChangeRow || turns.values.contains(where: \.holdsThoughtFocus)
         if isLost && !isMoved || isWaitingForFocus && !(composer.isHidden && setup.first == nil) { takeFocus() }
     }
 
@@ -201,18 +196,20 @@ final class AssistPanel: Surface {
         let kind = assistant.agent?.kind ?? awaited
         let isReady = preferences.assistIsReady && kind != nil
         let isEmpty = assistant.turns.isEmpty
-        past.isHidden = !isBrowsing
-        if isBrowsing { past.update(assistant.past) }
-        setupScroll.isHidden = isReady || !isEmpty || isBrowsing || assistant.isTerminalAsking
+        setupScroll.isHidden = isReady || !isEmpty || assistant.isTerminalAsking
         if !setupScroll.isHidden { setup.update(center.found, isLooking: center.isLooking) }
-        let isAsking = (assistant.asking != nil && isReady || assistant.isTerminalAsking) && !isBrowsing
+        let isAsking = assistant.asking != nil && isReady || assistant.isTerminalAsking
         if isAsking { lock.update(assistant.isTerminalAsking ? nil : kind) }
         let wasAsking = !lock.isHidden
         lock.isHidden = !isAsking
-        start.isHidden = !isReady || !isEmpty || isAsking || isBrowsing
-        scroll.isHidden = isEmpty || isBrowsing
-        composer.isHidden = !isReady && isEmpty || isBrowsing
-        (fresh.isEnabled, more.isEnabled) = (assistant.hasTalk && !isBrowsing, (isReady || !isEmpty) && !isBrowsing)
+        start.isHidden = !isReady || !isEmpty || isAsking
+        scroll.isHidden = isEmpty
+        composer.isHidden = !isReady && isEmpty
+        (fresh.isEnabled, more.isEnabled) = (assistant.hasTalk, isReady || !isEmpty)
+        // 목록이 떠 있는 동안 흐려지면, 마지막 것을 지운 뒤 무엇에서 펼친 창인지 알 수 없다.
+        past.isEnabled = browsing != nil || assistant.hasOthers
+        past.toolTip = past.isEnabled ? past.title : "보관한 지난 대화가 없습니다"
+        browsing?.list.renew()
         if !start.isHidden { showIdeas() }
         showTurns()
         composer.update(
@@ -227,29 +224,48 @@ final class AssistPanel: Surface {
     private func showIdeas() {
         let (focus, stage) = focus()
         let now = AssistIdea.ideas(focus, stage, canEdit: assistant.modeNow != .ask, hasPicture: assistant.attached.contains(where: \.isPicture))
-        guard now != ideas || start.arrangedSubviews.isEmpty else { return }
+        let recent = assistant.recent
+        guard now != ideas || recent != offered || start.arrangedSubviews.isEmpty else { return }
         let isFirst = ideas.isEmpty
-        ideas = now
+        (ideas, offered) = (now, recent)
         start.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let hello = Label(AssistIdea.hello(focus, stage), Typeface.greeting, Palette.text, wraps: true)
         let head = NSView()
         hello.pin(to: head, insets: NSEdgeInsets(top: 0, left: 8, bottom: 14, right: 8))
         start.addArrangedSubview(head)
+        if let recent {
+            let row = rejoin(recent)
+            row.onLeave = { [weak self] in self?.leave(row, $0) }
+            start.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: start.widthAnchor).isActive = true
+            start.setCustomSpacing(Space.medium, after: row)
+        }
         for (index, idea) in now.enumerated() {
             let row = IdeaRow(idea) { [weak self] in
                 guard idea.isDraft else { _ = self?.assistant.send(idea.ask); return }
                 self?.draft(idea.ask)
             }
-            row.onLeave = { [weak self] way in
-                guard let self else { return }
-                let rows = self.start.arrangedSubviews.compactMap { $0 as? IdeaRow }.filter { !$0.isHidden }
-                self.window?.makeFirstResponder(rows.indices.contains(index + way) ? rows[index + way] : way > 0 ? self.composer.input : rows[index])
-            }
+            row.onLeave = { [weak self] in self?.leave(row, $0) }
             start.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: start.widthAnchor).isActive = true
             needsLayout = true
             if isFirst { row.rise(after: 0.03 * Double(index)) }
         }
+    }
+
+    /// 권하고 있는, 이어 갈 대화
+    private var offered: AssistRecord?
+
+    /// 가장 최근의 지난 대화를 이어 가는 한 줄
+    private func rejoin(_ record: AssistRecord) -> IdeaRow {
+        IdeaRow(AssistIdea(icon: "clock.arrow.circlepath", title: record.title, ask: "이 문서의 지난 대화를 이어 갑니다"), detail: RecordRow.when(record.changed)) { [weak self] in _ = self?.resume(record) }
+    }
+
+    /// 화살표로 옆의 줄이나 입력칸에 간다.
+    private func leave(_ row: IdeaRow, _ way: Int) {
+        let rows = start.arrangedSubviews.compactMap { $0 as? IdeaRow }.filter { !$0.isHidden }
+        guard let index = rows.firstIndex(of: row) else { return }
+        window?.makeFirstResponder(rows.indices.contains(index + way) ? rows[index + way] : way > 0 ? composer.input : row)
     }
 
     /// 입력칸에 말을 넣고 그 끝에서 이어 쓰게 한다. 이미 적어 둔 글은 그 뒤에 남긴다. 다른 할 일이 넣은 말이면 바꾼다.
@@ -289,9 +305,22 @@ final class AssistPanel: Surface {
             }
             view.update(own, spots: turn.id == holder ? spots : [], opened: assistant.opened, kept: Set(assistant.kept.map(\.id)), dropped: assistant.dropped)
         }
+        // 확인하지 않은 곳의 카드만 남은 것은 빈 대화다. 제안의 자리가 없으니 카드 아래에 한 줄만 둔다.
+        let recent = assistant.turns.isEmpty ? nil : assistant.recent
+        if recent != below?.record {
+            below?.row.removeFromSuperview()
+            below = recent.map { ($0, rejoin($0)) }
+            if let row = below?.row {
+                list.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+            }
+        }
         settle()
         if let ended { layoutSubtreeIfNeeded(); ended.view.glide(from: ended.top) }
     }
+
+    /// 카드 아래에 둔, 이어 갈 대화의 줄
+    private var below: (record: AssistRecord, row: IdeaRow)?
 
     /// 마지막 답의 번호와, 다 답했는가
     private var settled: (id: Int, isDone: Bool)?
@@ -414,21 +443,87 @@ final class AssistPanel: Surface {
 
     // MARK: 메뉴
 
-    private func startOver() {
-        assistant.startOver()
+    private func startFresh() {
+        assistant.startFresh()
         takeFocus()
     }
 
-    private func browse(_ isOn: Bool) {
-        isBrowsing = isOn
-        update()
-        layoutSubtreeIfNeeded()
-        if isOn { window?.makeFirstResponder(past.first) } else { takeFocus() }
+    // MARK: 지난 대화
+
+    /// 시험은 창을 띄우지 않고 이것을 바꾼다.
+    static var pop: (NSPopover, NSView) -> Void = { $0.show(relativeTo: $1.bounds, of: $1, preferredEdge: .maxY) }
+
+    /// 지금 마우스를 누르고 있으면 그 누름의 때. 글쇠와 VoiceOver로 누를 때는 앞의 사건이 그대로 남아 있어 가릴 수 없고, 가릴 것도 없다.
+    private static var press: TimeInterval? { NSApplication.shared.currentEvent.flatMap { $0.type == .leftMouseDown ? $0.timestamp : nil } }
+
+    private func openPast(_ button: NSView) {
+        // 떠 있을 때 단추를 다시 누르면 그 누름이 창을 닫고 여기에도 온다.
+        if let closing, closing == Self.press { return }
+        if let browsing { return browsing.popover.performClose(nil) }
+        let own = RecordList(width: bounds.width - 20, tallest: max(220, scroll.frame.height * 0.6)) { [weak self] in self?.find($0) ?? [] }
+        own.trouble = { [weak self] in self?.assistant.isWorking == true ? "답이 끝난 뒤에 다른 대화를 열 수 있습니다" : nil }
+        own.onOpen = { [weak self] in self?.open($0) }
+        own.onDelete = { [weak self, weak own] in
+            if self?.center.records.remove([$0.record.id]) == false { own?.tell("지우지 못했습니다. 대화는 그대로 있습니다") } else { own?.untell() }
+        }
+        finder.onReady = { [weak self] in self?.browsing?.list.renew(isReady: true) }
+        own.isPartial = { [weak self] in self?.finder.isPartial == true }
+        own.renew()
+        finder.prepare(assistant.others)
+        let popover = NSPopover()
+        (popover.behavior, popover.delegate, popover.animates) = (.transient, self, false)
+        popover.contentViewController = NSViewController()
+        popover.contentViewController?.view = own
+        own.onClose = { [weak popover] in popover?.performClose(nil) }
+        browsing = (popover, own)
+        Self.pop(popover, button)
+        own.window?.makeFirstResponder(own.first)
+    }
+
+    private func find(_ query: String) -> [RecordHit] {
+        let here = assistant.host?.documentFile.map(AssistRecords.path)
+        return finder.find(query, in: assistant.others, here: here)
+    }
+    private let finder = RecordFinder()
+
+    private func open(_ hit: RecordHit) {
+        // 답하는 중에는 보기만 한다. 못 여는 까닭이 목록 위에 이미 보인다.
+        guard !assistant.isWorking else { return NSSound.beep() }
+        guard !hit.isHere else {
+            if resume(hit.record) { browsing?.popover.performClose(nil) }
+            return
+        }
+        guard let now = center.records[hit.record.id], let file = center.records.document(of: now) else { return browsing?.list.tell("문서를 찾을 수 없습니다. 지웠거나 멀리 옮긴 것 같습니다") ?? () }
+        browsing?.popover.performClose(nil)
+        onElsewhere(hit.record, file)
+    }
+
+    /// 다른 문서의 대화를 골랐다.
+    var onElsewhere: (AssistRecord, URL) -> Void = { _, _ in }
+
+    /// 지난 대화를 이어 간다. 지금 화면에만 있는 말이 사라지면 먼저 묻는다.
+    @discardableResult
+    func resume(_ record: AssistRecord) -> Bool {
+        guard !assistant.isWorking, !assistant.hasUnkept || Self.askLosing() else { return false }
+        // 묻는 사이에 답하기 시작했거나 그 대화를 지웠을 수 있다.
+        guard !assistant.isWorking, let now = center.records[record.id] else { return false }
+        assistant.resume(now)
+        follow(true)
+        takeFocus()
+        return true
+    }
+
+    /// 시험은 창을 띄우지 않고 이것을 바꾼다. 옮기기로 했으면 참이다.
+    static var askLosing: () -> Bool = {
+        let alert = NSAlert()
+        (alert.messageText, alert.informativeText) = ("지금 대화를 닫고 지난 대화를 열까요?", "지금 대화는 보관하지 않아 이 창에만 있습니다. 닫으면 되돌릴 수 없습니다.")
+        alert.addButton(withTitle: "취소")
+        alert.addButton(withTitle: "닫고 열기").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     private func openMore(_ button: NSView) {
         let menu = NSMenu()
-        menu.addItem(ClosureItem("지난 대화", unavailable: assistant.past.isEmpty ? "이 문서의 지난 대화가 없습니다" : assistant.isWorking ? "하던 요청이 끝난 뒤에 볼 수 있습니다" : nil) { [weak self] in self?.browse(true) })
         menu.addItem(ClosureItem("이 대화 지우기", unavailable: assistant.hasTalk ? nil : "아직 나눈 말이 없습니다") { [weak self] in
             self?.assistant.erase()
             self?.takeFocus()
@@ -562,11 +657,19 @@ final class AssistPanel: Surface {
 
     func takeFocus() {
         FocusOrder.link(self)
-        isWaitingForFocus = !isBrowsing && composer.isHidden && (setup.first == nil || center.isLooking)
-        window?.makeFirstResponder(isBrowsing ? past.first : composer.isHidden ? setup.first ?? more : composer.input)
+        isWaitingForFocus = composer.isHidden && (setup.first == nil || center.isLooking)
+        window?.makeFirstResponder(composer.isHidden ? setup.first ?? more : composer.input)
     }
 
     override func cancelOperation(_ sender: Any?) { if assistant.asking != nil || assistant.isTerminalAsking { lock.onAnswer(false) } else if assistant.isWorking { assistant.stop() } else { onReturn() } }
+}
+
+extension AssistPanel: NSPopoverDelegate {
+    func popoverDidClose(_ notification: Notification) {
+        closing = Self.press
+        browsing = nil
+        update()
+    }
 }
 
 /// 비어 있을 때의 할 일 하나
@@ -579,8 +682,11 @@ final class IdeaRow: NSView {
     /// 위아래 화살표로 옆의 줄로 간다.
     var onLeave: (Int) -> Void = { _ in }
 
-    init(_ idea: AssistIdea, act: @escaping () -> Void) {
-        (self.idea, self.act) = (idea, act)
+    /// 오른쪽 끝의 옅은 말
+    private let detail: String?
+
+    init(_ idea: AssistIdea, detail: String? = nil, act: @escaping () -> Void) {
+        (self.idea, self.detail, self.act) = (idea, detail, act)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: Self.height).isActive = true
@@ -588,7 +694,7 @@ final class IdeaRow: NSView {
         toolTip = idea.ask
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel(idea.title)
+        setAccessibilityLabel([idea.title, detail].compactMap { $0 }.joined(separator: ", "))
         setAccessibilityHelp(idea.ask)
     }
 
@@ -613,8 +719,14 @@ final class IdeaRow: NSView {
             let size = icon.size
             icon.colored(color, in: self).draw(in: CGRect(x: 18 - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
-        let text = NSAttributedString(string: idea.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: Palette.text])
-        text.draw(at: NSPoint(x: 36, y: bounds.midY - text.size().height / 2))
+        let note = detail.map { NSAttributedString(string: $0, attributes: [.font: Typeface.label, .foregroundColor: Palette.secondaryText]) }
+        let end = bounds.maxX - 10 - (note?.size().width.rounded(.up) ?? 0)
+        note?.draw(at: NSPoint(x: end, y: bounds.midY - (note?.size().height ?? 0) / 2))
+        let cut = NSMutableParagraphStyle()
+        cut.lineBreakMode = .byTruncatingTail
+        let text = NSAttributedString(string: idea.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: Palette.text, .paragraphStyle: cut])
+        let height = text.size().height
+        text.draw(with: CGRect(x: 36, y: bounds.midY - height / 2, width: end - 36 - (note == nil ? 0 : 10), height: height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 
     func rise(after delay: Double) {
