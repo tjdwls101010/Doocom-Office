@@ -8,6 +8,7 @@ mod album;
 mod assist;
 mod boundary;
 mod editing;
+mod history;
 mod printing;
 mod query;
 mod recovery;
@@ -28,6 +29,9 @@ pub use editing::{
     doocom_move_in_paragraph, doocom_move_to_point, doocom_redo, doocom_select_all, doocom_select_block,
     doocom_select_cells, doocom_select_in_paragraph, doocom_select_object_at, doocom_set_composing,
     doocom_set_typing_format, doocom_step_cell, doocom_type_over, doocom_type_text, doocom_undo,
+};
+pub use history::{
+    doocom_history, doocom_history_detail, doocom_history_version, doocom_restore_dropped, doocom_travel,
 };
 pub use printing::{
     DoocomPrinted, DoocomProgress, doocom_printed, doocom_printed_count, doocom_printed_draw, doocom_printed_free,

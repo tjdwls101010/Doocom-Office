@@ -551,6 +551,33 @@ char *_Nullable doocom_select_cells(struct DoocomSession *_Nonnull session,
                                     const char *_Nullable cells);
 
 /**
+ * 작업 기록이 달라질 때마다 달라지는 수. `doocom_recorded`는 되돌리거나 이어 쳐도 그대로다.
+ */
+uint64_t doocom_history_version(const struct DoocomSession *_Nonnull session);
+
+/**
+ * 작업 기록의 JSON: `{"steps": [{"id", "name", "at", "kind", "is_undone", "is_now", "saved"}], "dropped": [{"id", "count", "at", "by_travel"}]}`. `kind`는 `opened`, `oldest`, `done` 가운데 하나고 맨 앞은 늘 `done`이 아니다. `at`과 `saved`는 1970년부터의 밀리초다. 버린 작업은 새것부터다.
+ */
+char *_Nullable doocom_history(const struct DoocomSession *_Nonnull session);
+
+/**
+ * 작업 기록의 한 줄에서 한 일: `{"page", "text", "is_cut"}`. 없는 번호면 null이다. 쪽을 물으므로 배치가 없으면 만든다.
+ */
+char *_Nullable doocom_history_detail(struct DoocomSession *_Nonnull session,
+                                      uint64_t id);
+
+/**
+ * 작업 기록의 이 줄까지 한 문서로 간다. 되돌리거나 다시 실행하기를 그만큼 되풀이한 것과 같다. 이미 거기거나 없는 번호면 거짓이다.
+ */
+bool doocom_travel(struct DoocomSession *_Nonnull session,
+                   uint64_t id);
+
+/**
+ * 버린 작업을 되살린다. 새 기록이 되어 다시 되돌릴 수 있다.
+ */
+bool doocom_restore_dropped(struct DoocomSession *_Nonnull session, uint64_t id);
+
+/**
  * 지금 문서를 인쇄할 쪽들을 떼어 낸다. 세션의 스레드에서 부른다. 조합 중인 글자는 확정된다. 내부 오류가 나면 null이다. 받은 것은 `doocom_printed_free`로 돌려준다.
  */
 struct DoocomPrinted *_Nullable doocom_printed(struct DoocomSession *_Nonnull session);

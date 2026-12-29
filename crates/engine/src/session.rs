@@ -7,7 +7,7 @@ use crate::{
     follow::{Walk, stand},
     format::char::CharFormat,
     formats::Formats,
-    history::{History, Moment, Typed},
+    history::{DELETING, DroppedWork, History, HistoryStep, Moment, Past, TYPING, Typed},
     new_document,
     picked::{Picked, Selected},
     registry::{self, CommandError, CommandInfo, Context, Lay, Outcome},
@@ -86,6 +86,135 @@ pub struct Session {
     pub(crate) trial: Option<Trial>,
 }
 
+/// 기록 목록의 한 줄에서 한 일
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct HistoryDetail {
+    /// 바뀐 곳이 지금 있는 쪽(1부터). 그 문단이 이제 없으면 가까운 문단의 것이다.
+    pub page: Option<usize>,
+    /// 새로 쓴 글의 앞부분, 지우기만 했으면 지운 글, 모양만 바꿨으면 그 문단의 처음
+    pub text: String,
+    /// `text`가 지운 글인가
+    pub is_cut: bool,
+}
+
+/// 바뀐 곳에서 사람에게 보일 것
+struct Told {
+    detail: HistoryDetail,
+    /// 바뀐 글이 시작하는 곳(바꾼 뒤의 문서에서)과, 거기서부터 그 줄 안의 글
+    at: Option<(Position, Vec<u16>)>,
+}
+
+fn told(before: &Document, after: &Document, own: &compare::Change) -> Told {
+    const LONGEST: usize = 60;
+    /// 한꺼번에 많이 바꾼 것은 앞부분만 본다.
+    const MOST: usize = 200;
+    const LINE: u16 = b'\n' as u16;
+    // 문단들을 줄바꿈으로 이어, 문단을 나누거나 합친 것도 글의 차이로 본다. 문단끼리만 견주면 옮겨 갔을 뿐인 글을 지웠다고 한다.
+    let joined = |document: &Document, paths: &[ParagraphPath]| {
+        let (mut text, mut starts) = (vec![], vec![]);
+        for path in paths.iter().take(MOST) {
+            let Some(own) = document.paragraph(path) else { continue };
+            if !starts.is_empty() {
+                text.push(LINE);
+            }
+            starts.push((path.clone(), text.len()));
+            text.extend_from_slice(own.units());
+        }
+        (text, starts)
+    };
+    let (old, _) = joined(before, &own.before.paragraphs);
+    let (new, starts) = joined(after, &own.after.paragraphs);
+    let mut head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    // 이모지는 두 단위다. 앞이나 뒤의 절반이 같은 다른 이모지로 바꾼 것을 가운데에서 자르지 않는다.
+    let is_low = |own: Option<&u16>| own.is_some_and(|own| (0xDC00..0xE000).contains(own));
+    if is_low(old.get(head)) || is_low(new.get(head)) {
+        head = head.saturating_sub(1);
+    }
+    let is_whole = own.before.paragraphs.len().max(own.after.paragraphs.len()) <= MOST;
+    let rest = if is_whole { old.len().min(new.len()) - head } else { 0 };
+    let tail = old.iter().rev().zip(new.iter().rev()).take(rest);
+    let mut tail = tail.take_while(|(a, b)| a == b).count();
+    if tail > 0 && is_low(old.get(old.len() - tail)) {
+        tail -= 1;
+    }
+    let clean = |own: &[u16]| {
+        let own = own.iter().copied().filter(|unit| *unit != OBJECT);
+        let own = char::decode_utf16(own).map(|own| own.unwrap_or(char::REPLACEMENT_CHARACTER));
+        // 줄이 바뀐 곳은 빈칸 하나로 보인다.
+        let own = own.map(|own| if own == '\n' { ' ' } else { own });
+        let own: String = own
+            .filter(|own| !own.is_control())
+            .skip_while(|own| own.is_whitespace())
+            .take(LONGEST)
+            .collect();
+        own.trim_end().to_owned()
+    };
+    let written = &new[head..new.len() - tail];
+    let (text, cut) = (clean(written), clean(&old[head..old.len() - tail]));
+    let detail = |text: String, is_cut: bool| HistoryDetail {
+        page: None,
+        text,
+        is_cut,
+    };
+    // 쓴 글의 첫 글자. 줄을 바꾸고 쓴 것이면 바꾼 뒤의 줄이다.
+    let first = head + written.iter().take_while(|own| **own == LINE).count();
+    let place = |unit: usize| {
+        let (path, start) = starts.iter().rev().find(|(_, start)| *start <= unit)?;
+        let line = new.get(unit..).unwrap_or_default().split(|own| *own == LINE).next();
+        let position = Position {
+            path: path.clone(),
+            offset: unit - start,
+        };
+        Some((
+            position,
+            line.unwrap_or_default().iter().copied().take(LONGEST).collect(),
+        ))
+    };
+    match (text.is_empty(), cut.is_empty()) {
+        (false, _) => Told {
+            at: place(first),
+            detail: detail(text, false),
+        },
+        (true, false) => Told {
+            at: place(head),
+            detail: detail(cut, true),
+        },
+        (true, true) => Told {
+            at: place(0),
+            detail: detail(clean(&new), false),
+        },
+    }
+}
+
+/// `then`의 문단이 지금 문서의 어디인가. 문단은 고치지 않는 한 나누어 가지므로 같은 것을 찾고, 없으면 그 앞의 이웃이다. 문서를 처음부터 견주면 목록의 줄마다 수십 ms가 든다.
+fn standing(then: &Document, path: &ParagraphPath, now: &Document) -> ParagraphPath {
+    let (section, at) = (path.section(), path.body_index());
+    let Some(old) = then.sections.get(section) else {
+        return path.clone();
+    };
+    let find = |index: usize| {
+        let wanted = old.paragraphs.get(index)?;
+        now.sections.iter().enumerate().find_map(|(section, own)| {
+            let found = own.paragraphs.iter().position(|other| Arc::ptr_eq(other, wanted))?;
+            Some((section, found))
+        })
+    };
+    if let Some((section, index)) = find(at) {
+        return path.with_body(section, index);
+    }
+    let near = (1..=20).find_map(|back| Some((find(at.checked_sub(back)?)?, back)));
+    let (section, index) = near.map_or((section, at), |((section, own), back)| (section, own + back));
+    let count = now.sections.get(section).map_or(0, |own| own.paragraphs.len());
+    ParagraphPath::body(section, index.min(count.saturating_sub(1)))
+}
+
+/// 용지나 구역의 설정이 달라진 첫 구역
+fn changed_section(before: &Document, after: &Document) -> Option<usize> {
+    let same =
+        |(a, b): (&Arc<Section>, &Arc<Section>)| (&a.page, &a.outline, &a.setup) == (&b.page, &b.outline, &b.setup);
+    before.sections.iter().zip(&after.sections).position(|own| !same(own))
+}
+
 /// 글도 칸도 제자리에 있는가. 고른 것의 자리가 그대로 맞는다.
 fn keeps_places(steps: &[Step]) -> bool {
     let stays = |step: &Step| match step {
@@ -105,10 +234,6 @@ fn keeps_places(steps: &[Step]) -> bool {
     };
     steps.iter().all(|step| stays(step) && !adds_cells(step))
 }
-
-/// 명령이 아닌 고치기의, 되돌리기가 말할 이름
-const TYPING: &str = "입력";
-const DELETING: &str = "지우기";
 
 /// 커서를 움직이는 방법
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,9 +373,10 @@ impl Session {
     pub(crate) fn undo_reviewed(&mut self, review: &Arc<Review>) -> bool {
         let mut expected = Some(review.clone());
         let mut count = 0;
-        for (before, after) in self.history.past() {
+        for (before, after, is_taken) in self.history.past() {
             let Some(own) = &expected else { break };
-            let is_take = after.review.as_ref().is_some_and(|other| Arc::ptr_eq(other, own))
+            let is_take = is_taken
+                && after.review.as_ref().is_some_and(|other| Arc::ptr_eq(other, own))
                 && !before.review.as_ref().is_some_and(|other| Arc::ptr_eq(other, own))
                 && (count > 0 || after.document == self.document);
             // 앞의 부탁에서 확인한 것까지 되돌아간다.
@@ -558,7 +684,7 @@ impl Session {
         self.review = Some(review);
         drop(old);
         let after = self.moment();
-        self.history.record(name, before, after, None);
+        self.history.record_taken(name, before, after);
         self.history.seal();
     }
 
@@ -640,6 +766,115 @@ impl Session {
     /// 다시 실행하면 돌아올 일의 이름
     pub fn redo_name(&self) -> Option<&str> {
         self.history.redo_name()
+    }
+
+    /// 처음부터 지금까지 한 일의 목록. 같은 문단에서 이어 쓰고 지운 것은 한 줄이다.
+    pub fn history(&self) -> Vec<HistoryStep> {
+        self.history.steps()
+    }
+
+    /// `history`와 `dropped_work`가 달라질 때마다 달라지는 수
+    pub fn history_version(&self) -> u64 {
+        self.history.version()
+    }
+
+    /// 되돌린 채로 새 일을 해서 버린 작업들. 새것부터다.
+    pub fn dropped_work(&self) -> Vec<DroppedWork> {
+        self.history.dropped().cloned().collect()
+    }
+
+    /// 지난 문서. 그 자리가 이제 없거나 저장한 적이 없으면 없다.
+    pub fn past_document(&self, past: Past) -> Option<&Document> {
+        self.history.document(past)
+    }
+
+    /// `history`의 이 줄에서 무엇을 했는가. 없는 번호이거나 맨 앞의 줄이면 없다.
+    pub fn history_detail(&mut self, id: u64) -> Option<HistoryDetail> {
+        let (before, after) = self.history.row(id)?;
+        let (before, after) = (before.document.clone(), after.document.clone());
+        let changes = compare::changes(&before, &after);
+        let Some(first) = changes.first() else {
+            // 용지처럼 문단이 아닌 것만 바꿨으면 그 구역의 첫 쪽이다.
+            let section = changed_section(&before, &after);
+            let page = section.and_then(|at| self.page_of(&ParagraphPath::body(at, 0)));
+            return Some(HistoryDetail {
+                page,
+                ..HistoryDetail::default()
+            });
+        };
+        let Told { mut detail, at } = told(&before, &after, first);
+        detail.page = match at {
+            Some((at, line)) => {
+                let here = standing(&after, &at.path, &self.document);
+                self.page_with(&here, at.offset, &line).or_else(|| self.page_of(&here))
+            }
+            None => first.after.clone().shown().next().and_then(|own| {
+                let here = standing(&after, &own, &self.document);
+                self.page_of(&here)
+            }),
+        };
+        Some(detail)
+    }
+
+    /// 이 문단이 시작하는 쪽(1부터)
+    fn page_of(&mut self, path: &ParagraphPath) -> Option<usize> {
+        let areas = self.pages().areas_of(&HashSet::from([path.clone()]));
+        areas.first().map(|own| own.page + 1)
+    }
+
+    /// 이 문단의 `offset`에 있던 글 `line`이 지금 놓인 쪽. 여러 쪽에 걸친 문단도 있고, 그 뒤에 문단을 나누었으면 뒤의 문단으로 옮겨 갔다.
+    fn page_with(&mut self, path: &ParagraphPath, offset: usize, line: &[u16]) -> Option<usize> {
+        let nested = !path.is_body();
+        let near =
+            (0..=if nested { 0 } else { 3 }).map(|step| path.with_body(path.section(), path.body_index() + step));
+        let place = near.enumerate().find_map(|(step, path)| {
+            let text = self.document.paragraph(&path)?.units();
+            let offset = if step == 0 && text.get(offset..).is_some_and(|own| own.starts_with(line)) {
+                offset
+            } else if line.is_empty() {
+                return None;
+            } else {
+                text.windows(line.len()).position(|own| own == line)?
+            };
+            Some(Position { path, offset })
+        })?;
+        let spot = Spot {
+            position: place,
+            line_end: false,
+        };
+        self.pages().line_of(&spot).map(|(page, _)| page + 1)
+    }
+
+    /// `history`의 이 줄까지 한 문서로 간다. 되돌리거나 다시 실행하기를 그만큼 되풀이한 것과 같다. 이미 거기거나, 없는 번호거나, 모양을 입혀 보는 중이면 거짓이다.
+    pub fn travel(&mut self, id: u64) -> bool {
+        // 갈 곳이 없는데 조합 중인 글자를 버리면 그 글자만 사라진다.
+        if self.trial.is_some() || !self.history.leads(id) {
+            return false;
+        }
+        self.discard_composing();
+        let moment = self.history.travel(id);
+        self.restore(moment)
+    }
+
+    /// 버린 작업을 되살린다. 버리기 직전의 문서로 가는 새 기록이라 다시 되돌릴 수 있다. 그 뒤에 건 암호는 말없이 풀리지 않게 지금 것을 남긴다.
+    pub fn restore_dropped(&mut self, id: u64) -> bool {
+        if self.trial.is_some() {
+            return false;
+        }
+        // 조합하던 글자를 넣으면 되돌려 둔 것들을 버려, 가장 오래된 것이 밀려난다. 되살릴 것을 먼저 꺼낸다.
+        let Some(mut moment) = self.history.take_dropped(id) else {
+            return false;
+        };
+        self.commit_composing();
+        moment.document.protection = self.document.protection.clone();
+        let before = self.moment();
+        self.restore(Some(moment));
+        // 글은 같고 두컴 AI가 고친 곳의 표시만 돌아올 수도 있다. 그것도 되돌릴 수 있어야 한다.
+        let marks = |own: &Option<Arc<Review>>| own.as_ref().map(Arc::as_ptr);
+        if before.document != self.document || marks(&before.review) != marks(&self.review) {
+            self.history.record("버린 작업 되살리기", before, self.moment(), None);
+        }
+        true
     }
 
     /// 방금 되돌리거나 다시 실행해서 바뀐 문단들. 지금 문서의 주소이고, 문단이 사라졌으면 그 자리의 이웃이다. 그 뒤에 문서를 고쳤으면 없다.
@@ -756,9 +991,13 @@ impl Session {
         };
         (self.anchor, self.caret) = (at(range.start), at(range.end));
         let started = self.history.typed_at().unwrap_or(when);
+        let recorded = self.history.recorded();
         let result = self.edit_at_caret(TYPING, text, Some(Typed { started, ended: when }));
         if result.is_err() {
             (self.anchor, self.caret) = before;
+        } else if self.history.recorded() != recorded {
+            // 새 기록이 되었다(저장한 바로 뒤). 바꿔 칠 글자를 고른 채로 되돌리면 다음에 치는 글이 그 글자를 지운다.
+            self.history.began_at(before.0, before.1);
         }
         result
     }
@@ -1671,6 +1910,7 @@ impl Session {
         ) {
             self.revision = files::revision(&bytes);
             self.saved = Some(self.document.clone());
+            self.history.save(self.document.clone());
             self.on_disk = self.document.protection.clone();
             self.path = Some(path.to_owned());
             self.accepted = lost;
