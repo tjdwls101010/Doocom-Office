@@ -38,7 +38,7 @@ public final class PictureAlbum: @unchecked Sendable {
 
     /// Mac에서 열리는 꼴로 폴더에 둔다. 있던 파일은 덮지 않는다. 옛 그림을 그리지 못해 원본으로 두었으면 참이다.
     public func put(_ index: Int, in folder: URL) throws -> Bool {
-        guard pictures.indices.contains(index) else { throw EngineError(reason: "그런 그림이 없다") }
+        guard pictures.indices.contains(index) else { throw EngineError(reason: "해당 그림이 없다") }
         var kept = false
         if let reason = lock.withLock({ takeString(doocom_album_put(raw, UInt(index), folder.path, document.replacing("/", with: ":"), &kept)) }) { throw EngineError(reason: reason) }
         return kept
@@ -46,7 +46,7 @@ public final class PictureAlbum: @unchecked Sendable {
 
     /// 원본 그대로 쓴다. `asPNG`면 옛 그림을 그려 PNG로 만든다. 있던 파일은 덮는다.
     public func save(_ index: Int, asPNG: Bool = false, to url: URL) throws {
-        guard pictures.indices.contains(index) else { throw EngineError(reason: "그런 그림이 없다") }
+        guard pictures.indices.contains(index) else { throw EngineError(reason: "해당 그림이 없다") }
         if let reason = lock.withLock({ takeString(doocom_album_save(raw, UInt(index), asPNG, url.path)) }) { throw EngineError(reason: reason) }
     }
 }
@@ -64,7 +64,7 @@ extension EngineSession {
     /// 문서의 모든 그림. `object`를 주면 그 그림이나 묶음의 것만이다. `document`는 파일 이름의 앞에 붙는다.
     public func album(of object: String? = nil, document: String) throws -> PictureAlbum {
         var error: UnsafeMutablePointer<CChar>?
-        guard let own = doocom_album(raw, object, &error) else { throw EngineError(reason: takeString(error) ?? "그림을 꺼내는 중 내부 오류가 났다") }
+        guard let own = doocom_album(raw, object, &error) else { throw EngineError(reason: takeString(error) ?? "그림을 꺼내는 중 내부 오류가 발생했다") }
         return PictureAlbum(own, document: document)
     }
 

@@ -187,9 +187,9 @@ pub struct Sent {
 /// 부탁을 보내지 못했다.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum NotAsked {
-    #[error("앞의 부탁이 아직 끝나지 않았다")]
+    #[error("앞의 요청이 아직 끝나지 않았다")]
     Busy,
-    #[error("고른 곳을 찾지 못했다: {0}")]
+    #[error("선택한 곳을 찾을 수 없다: {0}")]
     Place(String),
     #[error("한 번에 붙인 자료가 모두 {0}MB를 넘는다. 나누어 붙인다")]
     Large(u64),
@@ -510,7 +510,7 @@ impl Room {
             drop(held);
             let fitted = fitted.unwrap_or_else(|_| {
                 Err(Clash::Different {
-                    reason: "내부 오류가 났다".into(),
+                    reason: "내부 오류가 발생했다".into(),
                 })
             });
             let mut state = room.state();
@@ -1023,7 +1023,7 @@ impl RoomInside {
         }
         match find() {
             Some((now, _)) if now == number => {
-                let answer = answer.unwrap_or_else(|_| Answer::error("내부 오류가 났다. 다른 방법으로 한다"));
+                let answer = answer.unwrap_or_else(|_| Answer::error("내부 오류가 발생했다. 다른 방법으로 한다"));
                 self.count_files(number, &answer.files);
                 (self.tell)(Event::Thinking { number });
                 answer

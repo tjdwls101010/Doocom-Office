@@ -84,7 +84,7 @@ pub unsafe extern "C" fn doocom_printed_png(
 ) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let path = unsafe { take(path) };
-    error_text(guard(Err("내부 오류가 났다".into()), || {
+    error_text(guard(Err("내부 오류가 발생했다".into()), || {
         let path = path?.ok_or("내보낼 곳을 말하지 않았다")?;
         let DoocomPrinted { printed, painter } = printed;
         let result = printed.render_page(painter, page + 1, dpi, Path::new(path), true);
@@ -108,7 +108,7 @@ pub unsafe extern "C" fn doocom_printed_pdf(
 ) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let path = unsafe { take(path) };
-    error_text(guard(Err("내부 오류가 났다".into()), || {
+    error_text(guard(Err("내부 오류가 발생했다".into()), || {
         let path = path?.ok_or("내보낼 곳을 말하지 않았다")?;
         let DoocomPrinted { printed, painter } = printed;
         let result = printed.export_pdf(painter, Path::new(path), true, |done, count| {

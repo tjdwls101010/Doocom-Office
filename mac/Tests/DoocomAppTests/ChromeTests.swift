@@ -218,7 +218,7 @@ struct ChromeTests {
         #expect(bench.session.paragraphs.contains { $0.at == "\(Report.table)/r4c2/p1" && $0.text == "1,500" })
         try bench.pick(.cells("r2c2:r3c2"))
         bench.window.perform("table.average")
-        #expect(bench.window.workspace.status.message?.text == "2칸의 평균을 냈습니다: 750. 끝에 빈칸을 함께 고르지 않아 표에는 적지 않았습니다")
+        #expect(bench.window.workspace.status.message?.text == "2칸의 평균을 냈습니다: 750. 끝에 빈칸을 함께 선택하지 않아 표에는 적지 않았습니다")
         #expect(bench.session.context?.selected.cells == "r2c2:r3c2", "적지 않았으면 고른 것도 그대로다")
     }
 

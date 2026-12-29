@@ -612,7 +612,7 @@ impl Session {
     pub(crate) fn refuse_trying(&self) -> Result<(), CommandError> {
         match self.trial {
             Some(_) => Err(CommandError::Refused(
-                "모양을 입혀 보는 중이다. 먼저 받거나 그만둔다".into(),
+                "모양을 미리 보는 중이다. 먼저 적용하거나 취소한다".into(),
             )),
             None => Ok(()),
         }
@@ -949,15 +949,15 @@ impl Session {
         refuse_distributed(&self.document)?;
         let blank = || text.chars().all(|own| matches!(own, '\n' | '\r' | '\t' | '\u{2028}'));
         let reason = match &self.picked {
-            Some(Picked::Object(_)) => "개체를 고른 동안에는 글을 넣을 수 없다. ⎋를 누르면 글로 돌아간다",
+            Some(Picked::Object(_)) => "개체를 선택한 동안에는 글을 입력할 수 없다. ⎋를 누르면 글로 돌아간다",
             Some(Picked::Cells { first, last, .. }) if first != last => {
-                "칸을 여럿 고른 동안에는 글을 넣을 수 없다. 하나만 고르면 그 내용이 바뀐다"
+                "칸을 여러 개 선택한 동안에는 글을 입력할 수 없다. 하나만 선택하면 그 내용이 바뀐다"
             }
             Some(Picked::Cells { .. }) if blank() => {
-                "칸을 고른 동안에는 줄을 바꾸거나 탭을 넣을 수 없다. ⎋를 누르면 글로 돌아간다"
+                "칸을 선택한 동안에는 줄을 바꾸거나 탭을 입력할 수 없다. ⎋를 누르면 글로 돌아간다"
             }
             Some(Picked::Cells { table, first, .. }) if self.holds_more_than_text(table, *first) => {
-                "이 칸에는 글 말고도 그림이나 누름틀 같은 것이 들어 있어 통째로 바꾸지 않는다. ⎋를 누르면 글로 돌아간다"
+                "이 칸에는 글 말고도 그림이나 누름틀 같은 것이 들어 있어 통째로 바꿀 수 없다. ⎋를 누르면 글로 돌아간다"
             }
             _ => return Ok(()),
         };

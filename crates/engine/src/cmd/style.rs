@@ -437,7 +437,7 @@ fn checked_name(name: &str) -> Result<String, CommandError> {
     let own = doocom_model::paragraph::storable(name).trim().to_owned();
     if own.is_empty() || own != name || own.contains(['\n', '\t']) {
         return Err(CommandError::BadParams(format!(
-            "스타일 이름 {}은 쓸 수 없다. 앞뒤에 빈칸이 없고 줄바꿈과 탭이 없는 글이어야 한다",
+            "스타일 이름 {}은 사용할 수 없다. 앞뒤에 빈칸이 없고 줄바꿈과 탭이 없는 글이어야 한다",
             quoted(name)
         )));
     }

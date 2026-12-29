@@ -154,7 +154,7 @@ pub unsafe extern "C" fn doocom_desk_open(
 ) -> *mut DoocomDesk {
     // SAFETY: 부르는 쪽의 약속이다.
     let (folder, helper) = unsafe { (take(folder), take(helper)) };
-    let opened = guard(Err("내부 오류가 났다".to_owned()), || {
+    let opened = guard(Err("내부 오류가 발생했다".to_owned()), || {
         let (folder, helper) = (folder?.unwrap_or_default(), helper?.unwrap_or_default());
         let desk = Desk::open(Setup::new(folder.into(), helper.into()));
         desk.map_err(|error| error.to_string())
@@ -240,7 +240,7 @@ pub unsafe extern "C" fn doocom_attachment_open(
 ) -> *mut DoocomAttachment {
     // SAFETY: 부르는 쪽의 약속이다.
     let (path, text) = unsafe { (take(path), take(text)) };
-    let opened = guard(Err("파일을 읽다 내부 오류가 났다".to_owned()), || {
+    let opened = guard(Err("파일을 읽다 내부 오류가 발생했다".to_owned()), || {
         let path = Path::new(path?.ok_or("붙일 파일을 말하지 않았다")?);
         if let Some(text) = text? {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -317,7 +317,7 @@ pub unsafe extern "C" fn doocom_folder_open(
             Some(made)
         }),
     };
-    let opened = guard(Err("폴더를 읽다 내부 오류가 났다".to_owned()), || {
+    let opened = guard(Err("폴더를 읽다 내부 오류가 발생했다".to_owned()), || {
         let path = Path::new(path?.ok_or("붙일 폴더를 말하지 않았다")?);
         let fonts = Fonts::installed().map_err(|error| error.to_string())?;
         Folder::open(path, &fonts, readers).map_err(|error| error.to_string())
@@ -429,7 +429,7 @@ pub unsafe extern "C" fn doocom_room_ask(
                 .collect()
         },
     };
-    let sent = guard(Err("내부 오류가 났다".to_owned()), || {
+    let sent = guard(Err("내부 오류가 발생했다".to_owned()), || {
         let own: Asked = serde_json::from_str(ask?.unwrap_or_default()).map_err(|error| error.to_string())?;
         let ask = Ask {
             choice: Choice {
@@ -525,7 +525,7 @@ pub unsafe extern "C" fn doocom_settle_review(
     // SAFETY: 부르는 쪽의 약속이다.
     let ids = unsafe { take(ids) };
     let session = &mut session.session;
-    let settled = guard(Err("내부 오류가 났다".to_owned()), || {
+    let settled = guard(Err("내부 오류가 발생했다".to_owned()), || {
         let ids: Option<Vec<SpotId>> = ids?
             .map(serde_json::from_str)
             .transpose()

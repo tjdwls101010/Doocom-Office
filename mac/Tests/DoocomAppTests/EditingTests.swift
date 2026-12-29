@@ -533,7 +533,7 @@ struct EditingTests {
             bench.window.say(nil)
             type(bench.page)
             bench.page.finishComposing()
-            #expect(bench.window.workspace.status.message?.text == "개체를 고른 동안에는 글을 넣을 수 없습니다. ⎋를 누르면 글로 돌아갑니다")
+            #expect(bench.window.workspace.status.message?.text == "개체를 선택한 동안에는 글을 입력할 수 없습니다. ⎋를 누르면 글로 돌아갑니다")
             #expect(bench.session.context?.isObjectPicked == true)
         }
         // 입력기가 다른 범위를 바꾸겠다고 해도 고른 것이 풀리지 않는다.
@@ -588,7 +588,7 @@ struct EditingTests {
         #expect(bench.session.context?.selected.kind == .caret && bench.session.place?.to == "\(Report.table)/r2c2/p1@2" && cell() == "완료", "\(String(describing: bench.session.context?.selected)) \(String(describing: bench.session.place))")
         try bench.pick(.cells("r2c1:r2c2"))
         bench.page.insertText("1", replacementRange: NSRange(location: NSNotFound, length: 0))
-        #expect(cell() == "완료" && bench.window.workspace.status.message?.text.hasPrefix("칸을 여럿 고른 동안에는 글을 넣을 수 없습니다") == true)
+        #expect(cell() == "완료" && bench.window.workspace.status.message?.text.hasPrefix("칸을 여러 개 선택한 동안에는 글을 입력할 수 없습니다") == true)
         #expect(bench.session.context?.selected.kind == .cells)
         bench.page.deleteLine(whole: true)
         #expect(cell() == "" && bench.session.paragraphs.first { $0.at == "\(Report.table)/r2c1/p1" }?.text == "", "고른 칸들이 비워진다")

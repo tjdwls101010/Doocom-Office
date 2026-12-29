@@ -671,7 +671,7 @@ impl Session {
         // 여러 부탁이 얽힌 곳을 되돌리다 짝이나 구역이 깨지면 열 수 없는 문서가 될 수 있다. 그럴 바에는 하지 않는다.
         if !broken(&draft.document).is_subset(&broken(self.document())) {
             return Err(CommandError::Refused(
-                "이 곳들은 다른 고침과 얽혀 있어 따로 되돌릴 수 없다. 되돌리기(⌘Z)로 부탁을 통째로 되돌린다".into(),
+                "다른 변경과 이어져 있어 따로 되돌릴 수 없다. 되돌리기(⌘Z)로 요청 전체를 되돌린다".into(),
             ));
         }
         let caret = stand(&draft.steps, &draft.document, self.caret(), Side::Before);

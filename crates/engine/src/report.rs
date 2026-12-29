@@ -104,7 +104,7 @@ impl Session {
         };
         if controls > 0 && removed.is_empty() {
             // 견주어 찾지 못해도 지워졌다는 것은 말한다.
-            let what = format!("자리를 알 수 없는 컨트롤 {controls}개");
+            let what = format!("위치를 알 수 없는 컨트롤 {controls}개");
             removed.push(Affected { at: None, what });
         }
         removed.extend(self.located(&others));
@@ -216,8 +216,8 @@ fn locate(
             None => Address::of(document, path).to_string(),
         }),
         what: match (kind, &control) {
-            (Some(_), Some((_, own))) => format!("옮기지 못한 {}", explained(own)),
-            (Some(_), None) => "옮기지 못한 컨트롤".to_owned(),
+            (Some(_), Some((_, own))) => format!("변환할 수 없는 {}", explained(own)),
+            (Some(_), None) => "변환할 수 없는 컨트롤".to_owned(),
             (None, _) if what.is_empty() => "문단".to_owned(),
             (None, _) => what.to_owned(),
         },
@@ -252,7 +252,7 @@ fn on_screen(kind: &str, own: Option<&Control>) -> &'static str {
         "Bookmark" => "책갈피",
         "Mark" => "형광펜이나 변경 추적 같은 표시",
         "PageNumber" => "쪽 번호",
-        "Number" => "저절로 매기는 번호",
+        "Number" => "자동 번호",
         "Overlap" => "글자 겹침",
         "Ruby" => "덧말",
         "HiddenComment" => "숨은 설명",
@@ -281,7 +281,7 @@ fn explained(own: &Control) -> String {
         ControlKind::Bookmark => "책갈피",
         ControlKind::Mark => "형광펜 같은 표시",
         ControlKind::PageNumber => "쪽 번호",
-        ControlKind::Number => "저절로 매기는 번호",
+        ControlKind::Number => "자동 번호",
         ControlKind::Other => "종류를 모르는 것",
         _ => return name.to_owned(),
     };

@@ -106,7 +106,7 @@ struct DetailTests {
         let file = try temporaryFolder().appending(path: "옛 문서.hwp")
         try Data("HWP Document File V3.00 \u{1a}".utf8).write(to: file)
         #expect { try EngineSession(opening: file) } throws: {
-            $0.localizedDescription == "한글 3.x 문서는 아직 열지 못합니다. 한컴오피스에서 hwp나 hwpx로 다시 저장하면 열 수 있습니다"
+            $0.localizedDescription == "한글 3.x 문서는 열 수 없습니다. 한컴오피스에서 hwp나 hwpx로 다시 저장하면 열 수 있습니다"
         }
     }
 }

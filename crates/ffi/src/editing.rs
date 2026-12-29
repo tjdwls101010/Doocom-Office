@@ -35,7 +35,7 @@ impl From<DoocomMotion> for Motion {
 }
 
 fn internal<T>() -> Result<T, String> {
-    Err("내부 오류가 났다".into())
+    Err("내부 오류가 발생했다".into())
 }
 
 fn since_launch(seconds: f64) -> Duration {

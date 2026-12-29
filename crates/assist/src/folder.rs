@@ -55,11 +55,11 @@ pub type Convert<T> = Box<dyn Fn(&[u8]) -> Option<T> + Send + Sync>;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum FolderError {
-    #[error("폴더를 읽지 못했다")]
+    #[error("폴더를 읽을 수 없다")]
     Unreadable,
-    #[error("홈 폴더, 디스크 전체, 라이브러리 안의 폴더는 붙일 수 없다. 다른 폴더를 고르거나 파일을 하나씩 붙인다")]
+    #[error("홈 폴더, 디스크 전체, 라이브러리 안의 폴더는 붙일 수 없다. 다른 폴더를 선택하거나 파일을 하나씩 붙인다")]
     TooWide,
-    #[error("붙일 수 있는 파일이 없다. hwp, hwpx, PDF, 그림, 글로 된 파일을 붙일 수 있다")]
+    #[error("붙일 수 있는 파일이 없다. hwp, hwpx, PDF, 그림, 텍스트 파일을 붙일 수 있다")]
     Empty,
 }
 
@@ -612,7 +612,7 @@ impl Inside {
         drop(held);
         // 깨진 파일 하나가 나머지까지 못 읽게 하지 않는다.
         let text = catch_unwind(AssertUnwindSafe(|| self.extract(own)));
-        let text = match text.unwrap_or_else(|_| Err("읽다 내부 오류가 났다".into())) {
+        let text = match text.unwrap_or_else(|_| Err("읽다 내부 오류가 발생했다".into())) {
             Ok(text) => Text::Ready(text.into()),
             Err(told) => Text::Failed(told),
         };

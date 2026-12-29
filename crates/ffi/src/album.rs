@@ -27,7 +27,7 @@ pub unsafe extern "C" fn doocom_album(
 ) -> *mut DoocomAlbum {
     // SAFETY: 부르는 쪽의 약속이다.
     let object = unsafe { take(object) };
-    let made = guard(Err("내부 오류가 났다".into()), || {
+    let made = guard(Err("내부 오류가 발생했다".into()), || {
         let object = object?.map(|own| ObjectAddress::try_from(own.to_owned())).transpose()?;
         let album = session
             .session
@@ -95,7 +95,7 @@ pub unsafe extern "C" fn doocom_album_put(
 ) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let (folder, document) = unsafe { (take(folder), take(document)) };
-    let made = guard(Err("내부 오류가 났다".to_owned()), || {
+    let made = guard(Err("내부 오류가 발생했다".to_owned()), || {
         let folder = Path::new(folder?.ok_or("저장할 곳을 말하지 않았다")?);
         let document = document?.unwrap_or_default();
         let DoocomAlbum { album, painter } = album;
@@ -123,7 +123,7 @@ pub unsafe extern "C" fn doocom_album_save(
 ) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let path = unsafe { take(path) };
-    error_text(guard(Err("내부 오류가 났다".into()), || {
+    error_text(guard(Err("내부 오류가 발생했다".into()), || {
         let path = Path::new(path?.ok_or("저장할 곳을 말하지 않았다")?);
         let DoocomAlbum { album, painter } = album;
         match drawn {

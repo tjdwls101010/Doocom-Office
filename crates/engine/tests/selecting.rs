@@ -289,7 +289,7 @@ fn 고른_개체에_글을_쳐도_개체는_남고_까닭을_말한다() {
             let picture: doocom_engine::ObjectAddress = "s1/p5/o1".to_owned().try_into().unwrap();
             session.select_object(&picture).unwrap();
             let told = typing(&mut session, text).unwrap_err().to_string();
-            assert!(told.contains("개체를 고른"), "{told}");
+            assert!(told.contains("개체를 선택한"), "{told}");
             session.commit_composing();
             assert!(*session.document() == before && !session.can_undo(), "{text:?}");
             assert_eq!(session.selected(), Selected::Object { object: picture });

@@ -26,7 +26,7 @@ public final class PrintedPages: @unchecked Sendable {
 
     /// 쪽 하나(0부터)를 PNG로. `dpi`는 1인치의 점 수다.
     public func exportPNG(page: Int, dpi: Double, to url: URL) throws {
-        guard let raw else { throw EngineError(reason: "쪽을 나누는 중 내부 오류가 났다") }
+        guard let raw else { throw EngineError(reason: "쪽을 나누는 중 내부 오류가 발생했다") }
         if let reason = lock.withLock({ takeString(doocom_printed_png(raw, UInt(page), dpi, url.path)) }) { throw EngineError(reason: reason) }
     }
 
@@ -39,7 +39,7 @@ public final class PrintedPages: @unchecked Sendable {
 
     /// 모든 쪽을 PDF 하나로. 쪽마다 그린 수와 모든 수로 `goesOn`을 부르고, 거짓을 주면 파일을 만들지 않고 `CancellationError`를 던진다.
     public func exportPDF(to url: URL, goesOn: @escaping (_ done: Int, _ count: Int) -> Bool = { _, _ in true }) throws {
-        guard let raw else { throw EngineError(reason: "쪽을 나누는 중 내부 오류가 났다") }
+        guard let raw else { throw EngineError(reason: "쪽을 나누는 중 내부 오류가 발생했다") }
         let listener = Listener(goesOn)
         let reason = lock.withLock {
             takeString(doocom_printed_pdf(raw, url.path, { done, count, user in

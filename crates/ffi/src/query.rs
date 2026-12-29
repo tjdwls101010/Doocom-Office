@@ -55,7 +55,7 @@ pub unsafe extern "C" fn doocom_query(
 ) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let (name, params) = unsafe { (take(name), take(params)) };
-    let answer = guard(json!({ "error": "내부 오류가 났다" }), || {
+    let answer = guard(json!({ "error": "내부 오류가 발생했다" }), || {
         let run = || {
             let params = params?.map_or(Ok(json!({})), serde_json::from_str);
             let params = params.map_err(|error| error.to_string())?;
@@ -346,7 +346,7 @@ pub unsafe extern "C" fn doocom_select(
 ) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let (from, to) = unsafe { (take(from), take(to)) };
-    error_text(guard(Err("내부 오류가 났다".into()), || {
+    error_text(guard(Err("내부 오류가 발생했다".into()), || {
         let session = &mut session.session;
         let find = |text: Option<&str>| -> Result<Position, String> {
             let address: Address = text.unwrap_or_default().parse().map_err(|error| format!("{error}"))?;
@@ -372,7 +372,7 @@ pub unsafe extern "C" fn doocom_select_both(
 ) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let given = unsafe { [take(first), take(first_to), take(now), take(now_to)] };
-    error_text(guard(Err("내부 오류가 났다".into()), || {
+    error_text(guard(Err("내부 오류가 발생했다".into()), || {
         let session = &mut session.session;
         let mut found = vec![];
         for text in given {
@@ -399,7 +399,7 @@ pub unsafe extern "C" fn doocom_find_next(
 ) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let query = unsafe { take(query) };
-    error_text(guard(Err("내부 오류가 났다".into()), || {
+    error_text(guard(Err("내부 오류가 발생했다".into()), || {
         let query = serde_json::from_str(query?.unwrap_or_default()).map_err(|error| error.to_string())?;
         let own = session.session.find_next(&query, backward);
         *found = own.map_err(|error| error.to_string())?;
@@ -415,7 +415,7 @@ pub unsafe extern "C" fn doocom_find_next(
 pub unsafe extern "C" fn doocom_set_password(session: &mut DoocomSession, password: *const c_char) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let password = unsafe { take(password) };
-    error_text(guard(Err("내부 오류가 났다".into()), || {
+    error_text(guard(Err("내부 오류가 발생했다".into()), || {
         let password = password?.map(Password::new);
         session
             .session
@@ -432,7 +432,7 @@ pub unsafe extern "C" fn doocom_set_password(session: &mut DoocomSession, passwo
 pub unsafe extern "C" fn doocom_export_pdf(session: &mut DoocomSession, path: *const c_char) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let path = unsafe { take(path) };
-    error_text(guard(Err("내부 오류가 났다".into()), || {
+    error_text(guard(Err("내부 오류가 발생했다".into()), || {
         let path = path?.ok_or("내보낼 곳을 말하지 않았다")?;
         session
             .session
@@ -455,12 +455,15 @@ pub unsafe extern "C" fn doocom_export_text(
 ) -> DoocomSaved {
     // SAFETY: 부르는 쪽의 약속이다.
     let path = unsafe { take(path) };
-    let result = guard(Err((DoocomSaved::Failed, "내부 오류가 났다".into())), || {
-        let path = path.map_err(|reason| (DoocomSaved::Failed, reason))?;
-        let path = path.ok_or((DoocomSaved::Failed, "내보낼 곳을 말하지 않았다".into()))?;
-        let result = session.session.export_text(Path::new(path), markdown, true, allow_loss);
-        saved(&mut session.session, result)
-    });
+    let result = guard(
+        Err((DoocomSaved::Failed, "내부 오류가 발생했다".into())),
+        || {
+            let path = path.map_err(|reason| (DoocomSaved::Failed, reason))?;
+            let path = path.ok_or((DoocomSaved::Failed, "내보낼 곳을 말하지 않았다".into()))?;
+            let result = session.session.export_text(Path::new(path), markdown, true, allow_loss);
+            saved(&mut session.session, result)
+        },
+    );
     // SAFETY: 부르는 쪽의 약속이다.
     unsafe { crate::session::report(result, reason) }
 }

@@ -72,7 +72,7 @@ pub extern "C" fn doocom_end_comparing(session: &mut DoocomSession) {
 pub unsafe extern "C" fn doocom_revert_compared(session: &mut DoocomSession, ids: *const c_char) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let ids = unsafe { take(ids) };
-    let done = guard(Err("내부 오류가 났다".to_owned()), || {
+    let done = guard(Err("내부 오류가 발생했다".to_owned()), || {
         let ids: Vec<SpotId> = serde_json::from_str(ids?.unwrap_or("[]")).map_err(|error| error.to_string())?;
         let done = session.session.revert_compared(&ids);
         done.map(|own| json!(own)).map_err(|error| error.to_string())

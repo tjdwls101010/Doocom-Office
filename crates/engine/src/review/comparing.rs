@@ -392,7 +392,8 @@ impl Session {
             chosen.extend(others);
             if chosen.len() == count {
                 return Err(CommandError::Refused(
-                    "이 변경은 다른 변경과 얽혀 있어 따로 되돌릴 수 없다. 작업 기록에서 이전 시점으로 간다".into(),
+                    "이 변경은 다른 변경과 이어져 있어 따로 되돌릴 수 없다. 작업 기록에서 이전 시점으로 이동한다"
+                        .into(),
                 ));
             }
         };

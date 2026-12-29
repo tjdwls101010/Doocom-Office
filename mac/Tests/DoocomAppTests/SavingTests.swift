@@ -394,7 +394,7 @@ struct SaveFailureTests {
         HancomDocument.openSavePanel = { _ in opened += 1 }
         var failure: (any Error)?
         document.save(to: url, ofType: DocumentController.type, for: .saveOperation) { failure = $0 }
-        #expect(said.contains("권한이 없") && said.contains("변경한 내용은 이 윈도우에 그대로") && said.contains("원본은 바뀌지 않았습니다"), "\(said)")
+        #expect(said.contains("권한이 없") && said.contains("변경한 내용은 이 윈도우에 그대로") && said.contains("원본은 변경되지 않았습니다"), "\(said)")
         #expect((failure as? CocoaError)?.code == .userCancelled && opened == 0, "앞의 저장이 끝난 다음에 연다")
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
         #expect(opened == 1 && document.suggested?.name == "보고서 사본" && document.suggested?.folder == .documentsDirectory)

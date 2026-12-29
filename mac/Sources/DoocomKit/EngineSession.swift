@@ -91,7 +91,7 @@ public final class OtherFile: @unchecked Sendable {
         var error: UnsafeMutablePointer<CChar>?
         var needsPassword = false
         guard let raw = doocom_open(url.path, password, &error, &needsPassword) else {
-            let reason = takeString(error) ?? "문서를 열지 못했다"
+            let reason = takeString(error) ?? "문서를 열 수 없다"
             throw needsPassword ? PasswordNeeded(reason: reason) : EngineError(reason: reason) as Error
         }
         self.raw = raw
@@ -116,7 +116,7 @@ public final class EngineSession {
         var error: UnsafeMutablePointer<CChar>?
         var needsPassword = false
         guard let raw = open(&error, &needsPassword) else {
-            let reason = takeString(error) ?? "문서를 열지 못했다"
+            let reason = takeString(error) ?? "문서를 열 수 없다"
             if needsPassword { throw PasswordNeeded(reason: reason) }
             throw EngineError(reason: reason)
         }
@@ -133,13 +133,13 @@ public final class EngineSession {
 
     nonisolated static func made(_ format: String, _ template: String?) throws -> OpaquePointer {
         var error: UnsafeMutablePointer<CChar>?
-        guard let raw = doocom_new(format, template, &error) else { throw EngineError(reason: takeString(error) ?? "새 문서를 만들지 못했다") }
+        guard let raw = doocom_new(format, template, &error) else { throw EngineError(reason: takeString(error) ?? "새 문서를 생성할 수 없다") }
         return raw
     }
 
     /// 지금 내용과 같은, 저장한 적 없는 새 문서. `original`은 그대로다.
     public init(duplicating original: EngineSession) throws {
-        guard let raw = doocom_duplicate(original.raw) else { throw EngineError(reason: "문서를 복제하지 못했다") }
+        guard let raw = doocom_duplicate(original.raw) else { throw EngineError(reason: "문서를 복제할 수 없다") }
         self.raw = raw
     }
 

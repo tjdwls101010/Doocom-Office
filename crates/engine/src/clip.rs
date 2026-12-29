@@ -938,7 +938,7 @@ fn fill_cells(
     let table = table.ok_or_else(|| CommandError::Internal("표의 틀이 없다".into()))?;
     if top + source.rows > table.rows || left + source.columns > table.columns {
         return Err(CommandError::Refused(format!(
-            "붙일 칸이 {}줄 {}칸이라 여기서부터는 표({}줄 {}칸)를 벗어난다. 줄과 칸을 먼저 늘리거나 왼쪽 위의 칸을 고른다",
+            "붙일 칸이 {}줄 {}칸이라 여기서부터는 표({}줄 {}칸)를 벗어난다. 줄과 칸을 먼저 늘리거나 왼쪽 위의 칸을 선택한다",
             source.rows, source.columns, table.rows, table.columns
         )));
     }

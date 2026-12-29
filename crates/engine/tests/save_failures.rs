@@ -61,11 +61,11 @@ fn 저장이_막히면_까닭과_할_일을_말한다() {
     let quota = if cfg!(target_os = "macos") { 69 } else { 122 };
     let (no_space, read_only_volume, no_device, denied) = (28, 30, 6, 13);
     for (code, cause, remedy) in [
-        (no_space, "자리가 모자라", "다른 이름으로 저장"),
-        (quota, "자리가 모자라", "다른 이름으로 저장"),
-        (read_only_volume, "읽기 전용", "다른 이름으로 저장"),
-        (denied, "권한이 없", "다른 이름으로 저장"),
-        (no_device, "연결", "다른 이름으로 저장"),
+        (no_space, "공간이 부족", "다른 이름으로 다른 위치에 저장"),
+        (quota, "공간이 부족", "다른 이름으로 다른 위치에 저장"),
+        (read_only_volume, "읽기 전용", "다른 이름으로 다른 위치에 저장"),
+        (denied, "권한이 없", "다른 이름으로 다른 위치에 저장"),
+        (no_device, "연결", "다른 이름으로 다른 위치에 저장"),
     ] {
         let text = SaveError::from(io::Error::from_raw_os_error(code)).to_string();
         assert!(text.contains(cause) && text.contains(remedy), "{code}: {text}");
@@ -98,7 +98,10 @@ fn 폴더가_사라졌으면_다시_잇거나_다른_곳에_저장하라고_말�
     let mut session = edited(&volume.join("a.hwpx"));
     fs::rename(&volume, folder.path().join("빠짐")).unwrap();
     let text = session.save(false).unwrap_err().to_string();
-    assert!(text.contains("연결") && text.contains("다른 이름으로 저장"), "{text}");
+    assert!(
+        text.contains("연결") && text.contains("다른 이름으로 다른 위치에 저장"),
+        "{text}"
+    );
     // 다시 이으면 이어서 저장된다.
     fs::rename(folder.path().join("빠짐"), &volume).unwrap();
     session.save(false).unwrap();
@@ -280,7 +283,7 @@ fn 가득_찬_디스크에서도_원본이_그대로이고_자리를_비우면_�
     }
     drop(file);
     let error = session.save(false).unwrap_err().to_string();
-    assert!(error.contains("자리가 모자라"), "{error}");
+    assert!(error.contains("공간이 부족"), "{error}");
     let mut left = names(folder.path());
     // exFAT처럼 파일 속성을 담지 못하는 볼륨에서는 macOS가 파일마다 `._파일`을 짝으로 만든다.
     left.retain(|own| !own.starts_with("._"));
