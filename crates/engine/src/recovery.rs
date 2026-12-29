@@ -19,8 +19,21 @@ pub struct Snapshot {
     origin: Origin,
     settled: SettledLayout,
     revision: String,
+    /// 떼어 낸 문서의 암호. `document`에는 파일의 암호를 도로 걸어 두었을 수 있다.
+    own: Protection,
     /// 저장하지 않은 채 암호를 푼 문서라, 저장된 파일의 암호를 도로 걸었는가
     relocked: bool,
+    /// 떼어 낼 때까지 한 일의 번호
+    after: u64,
+}
+
+/// 파일에 암호가 걸려 있으면 사본에도 건다. 저장하지 않은 채 암호를 푼 글이 디스크에 그냥 남지 않게 한다. 걸었으면 참이다.
+fn lock_like(document: &mut Document, saved: &Protection) -> bool {
+    let (Protection::None, Protection::Password(password)) = (&document.protection, saved) else {
+        return false;
+    };
+    document.protection = Protection::Password(password.clone());
+    true
 }
 
 impl Session {
@@ -35,18 +48,22 @@ impl Session {
         };
         let settled = pages.settled().clone();
         let mut document = self.kept().clone();
-        let mut relocked = false;
-        if let (Protection::None, Protection::Password(password)) = (&document.protection, self.saved_protection()) {
-            document.protection = Protection::Password(password.clone());
-            relocked = true;
-        }
+        let own = document.protection.clone();
+        let relocked = lock_like(&mut document, self.saved_protection());
         Snapshot {
             document,
             origin: self.origin().clone(),
             settled,
             revision: self.revision().to_owned(),
+            own,
             relocked,
+            after: self.done_so_far(),
         }
+    }
+
+    /// 작업 기록에서 이 사본을 뜬 때보다 앞으로 가 있는가. 거기서 새 일을 해 뒤의 것을 버렸으면 아니다.
+    pub fn is_before(&self, snapshot: &Snapshot) -> bool {
+        self.has_undone(snapshot.after)
     }
 
     /// 사본에서 문서를 되살린다. 저장하지 않은 내용이므로 처음부터 고친 상태다. `path`와 `revision`은 사본을 떼어 낸 문서의 것이고, 그사이 원본이 바뀌었으면 저장이 막힌다.
@@ -67,6 +84,22 @@ impl Snapshot {
     /// 떼어 낸 문서를 마지막으로 열거나 저장한 파일의 `revision`
     pub fn revision(&self) -> &str {
         &self.revision
+    }
+
+    /// 떼어 낸 뒤에 `session`이 저장했다. 같은 글이 그 새 파일을 잇는 사본을 준다. 옛 파일을 잇는 채로 되살리면 다른 프로그램이 바꾼 줄 알고 저장을 막는다.
+    pub fn following(&self, session: &Session) -> Snapshot {
+        let mut document = self.document.clone();
+        document.protection = self.own.clone();
+        let relocked = lock_like(&mut document, session.saved_protection());
+        Snapshot {
+            document,
+            origin: session.origin().clone(),
+            settled: self.settled.clone(),
+            revision: session.revision().to_owned(),
+            own: self.own.clone(),
+            relocked,
+            after: self.after,
+        }
     }
 
     /// 아무것도 없는 자리에 쓰고, 다시 열리는지 확인한다. 돌려주는 것은 사본에 담지 못한 것들이다.

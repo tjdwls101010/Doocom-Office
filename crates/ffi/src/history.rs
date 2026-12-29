@@ -12,14 +12,19 @@ pub extern "C" fn doocom_history_version(session: &DoocomSession) -> u64 {
     guard(0, || session.session.history_version())
 }
 
-/// 작업 기록의 JSON: `{"steps": [{"id", "name", "at", "kind", "is_undone", "is_now", "saved"}], "dropped": [{"id", "count", "at", "by_travel"}]}`. `kind`는 `opened`, `oldest`, `done` 가운데 하나고 맨 앞은 늘 `done`이 아니다. `at`과 `saved`는 1970년부터의 밀리초다. 버린 작업은 새것부터다.
+/// 작업 기록의 JSON: `{"steps": [{"id", "name", "at", "kind", "is_undone", "is_now", "saved"}], "dropped": [{"id", "count", "at", "by_travel"}], "left_behind": {"lost", "in_file"}}`. `left_behind`는 목록에서 지난 때로 가 있는 동안 그 뒤에 있는 줄의 수다. `lost`는 파일에도 없어 닫으면 사라지고, `in_file`은 저장한 파일에는 있다. `kind`는 `opened`, `oldest`, `done` 가운데 하나고 맨 앞은 늘 `done`이 아니다. `at`과 `saved`는 1970년부터의 밀리초다. 버린 작업은 새것부터다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_history(session: &DoocomSession) -> *mut c_char {
     let own = guard(None, || {
         let session = &session.session;
-        Some(json!({ "steps": session.history(), "dropped": session.dropped_work() }))
+        Some(
+            json!({ "steps": session.history(), "dropped": session.dropped_work(), "left_behind": session.left_behind() }),
+        )
     });
-    give(own.unwrap_or_else(|| json!({ "steps": [], "dropped": [] })).to_string())
+    give(
+        own.unwrap_or_else(|| json!({ "steps": [], "dropped": [], "left_behind": { "lost": 0, "in_file": 0 } }))
+            .to_string(),
+    )
 }
 
 /// 작업 기록의 한 줄에서 한 일: `{"page", "text", "is_cut"}`. 없는 번호면 null이다. 쪽을 물으므로 배치가 없으면 만든다.

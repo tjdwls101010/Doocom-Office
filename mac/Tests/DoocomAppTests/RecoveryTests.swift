@@ -119,6 +119,171 @@ struct RecoveryTests {
         #expect(isEmpty())
     }
 
+    @Test("작업 기록에서 지난 때를 보는 동안에도 복구본은 가장 나중 것이고, 닫으려 하면 뒤의 작업이 사라진다고 묻는다")
+    func lookingBack() throws {
+        // 한참 쉬어야 쓰므로, 복구본이 있으면 떠나기 전에 쓴 것이다.
+        let document = try open(timing: .init(pause: 0.3, limit: 5))
+        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        let session = try #require(document.session)
+        NSDocumentController.shared.addDocument(document)
+        defer { document.close() }
+        try type("하나 ", in: document)
+        #expect(wait { !written().isEmpty })
+        try session.run([EngineOperation("para.format", ["from": "s1/p1", "to": "s1/p1", "set": ["alignment": "right"]])])
+        try type("둘 ", in: document)
+        let last = first(document)
+        controller.travel(to: 0)
+        #expect(!document.isDocumentEdited && first(document) == "글자 입력 시험" && session.history.leftBehind == LeftBehind(lost: 3), "\(session.history)")
+        // 쓸 때가 지나도 그대로다.
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+        let copy = try #require(try afterCrash().leftovers().first)
+        #expect(first(try HancomDocument(recovering: copy)) == last)
+
+        let old = HancomDocument.askLeaving
+        defer { HancomDocument.askLeaving = old }
+        var (asked, answer): ([LeftBehind], HancomDocument.LeavingAnswer) = ([], .stay)
+        HancomDocument.askLeaving = { asked.append($1); return answer }
+        #expect(!closes(document) && asked == [LeftBehind(lost: 3)] && first(document) == "글자 입력 시험")
+        // 끝낼 때 AppKit은 고친 문서만 묻는다. 저장한 때를 보고 있으면 고친 문서가 아니다.
+        #expect(document.staysBehind() && asked.count == 2)
+        answer = .close
+        #expect(!document.staysBehind() && asked.count == 3)
+        #expect(!document.staysBehind() && asked.count == 3, "같은 것을 두 번 묻는다")
+        // 끝내기를 그만두면 다음에 다시 묻는다.
+        HancomDocument.keepRequests()
+        document.staysBehind()
+        #expect(asked.count == 4)
+        answer = .goBack
+        HancomDocument.keepRequests()
+        #expect(!closes(document) && asked.count == 5 && first(document) == last && document.isDocumentEdited)
+        // ⌘Z로 돌아간 것은 묻지 않는다.
+        document.save(nil)
+        #expect(wait { !document.isDocumentEdited })
+        try type("셋 ", in: document)
+        controller.pageView.undo(nil)
+        #expect(closes(document) && asked.count == 5)
+    }
+
+    @Test("파일이 보고 있는 때보다 앞서 있으면 파일을 그대로 두고 닫고, 지난 때를 저장하면 뒤의 작업을 복구본으로 남긴다")
+    func savingPast() throws {
+        let document = try open()
+        let url = try #require(document.fileURL)
+        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        NSDocumentController.shared.addDocument(document)
+        defer { document.close() }
+        try type("하나 ", in: document)
+        let last = first(document)
+        document.save(nil)
+        #expect(wait { !document.isDocumentEdited } && wait { isEmpty() })
+        controller.travel(to: 0)
+        let old = HancomDocument.askLeaving
+        defer { HancomDocument.askLeaving = old }
+        var (asked, answer): ([LeftBehind], HancomDocument.LeavingAnswer) = ([], .close)
+        HancomDocument.askLeaving = { asked.append($1); return answer }
+        // AppKit의 저장 물음에서 '저장'을 누르면 파일의 글이 사라진다. 그 물음 없이 닫는다.
+        #expect(document.isDocumentEdited && closes(document) && asked == [LeftBehind(inFile: 1)])
+        #expect(first(try HancomDocument(contentsOf: url, ofType: DocumentController.type)) == last)
+        answer = .stay
+        HancomDocument.keepRequests()
+        // 그사이 다른 프로그램이 파일을 바꿨으면 뒤의 작업은 이제 파일에 없다.
+        let saved = try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -60)], ofItemAtPath: url.path)
+        #expect(document.staysBehind() && asked.last == LeftBehind(lost: 1))
+        try FileManager.default.setAttributes([.modificationDate: saved as Any], ofItemAtPath: url.path)
+        // 보기만 하는 동안에는 파일에 다 있으므로 복구본이 없다.
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+        store.finish()
+        #expect(isEmpty())
+        document.save(nil)
+        #expect(wait { !document.isDocumentEdited } && wait { !written().isEmpty })
+        #expect(controller.session.history.leftBehind == LeftBehind(lost: 1))
+        // 지난 때를 보는 동안 옮겨도 되살려 이을 자리가 따라간다.
+        let moved = work.appending(path: "옮긴 것.hwpx")
+        try FileManager.default.moveItem(at: url, to: moved)
+        document.fileURL = moved
+        #expect(wait { (try? afterCrash().leftovers().first?.info.original)??.lastPathComponent == "옮긴 것.hwpx" })
+        // 되살려 저장하면 원래 자리의 파일이 된다. 우리가 저장해서 바뀐 것을 다른 프로그램이 바꾼 것으로 보지 않는다.
+        let again = shown(try HancomDocument(recovering: try #require(try afterCrash().leftovers().first)))
+        defer { again.close() }
+        #expect(first(again) == last && again.isDocumentEdited)
+        again.save(nil)
+        #expect(wait { !again.isDocumentEdited })
+        #expect(first(try HancomDocument(contentsOf: moved, ofType: DocumentController.type)) == last)
+    }
+
+    @Test("⌘Z로 돌아간 채 기록에서 앞으로 가면 복구본은 지금 문서다. 거기서 저장하면 옛것을 남기지 않는다")
+    func forward() throws {
+        let document = try open()
+        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        let session = controller.session
+        NSDocumentController.shared.addDocument(document)
+        defer { document.close() }
+        for (index, text) in ["하나 ", "둘 ", "셋 "].enumerated() {
+            try type(text, in: document)
+            try session.run([EngineOperation("para.format", ["from": "s1/p1", "to": "s1/p1", "set": ["alignment": .string(["right", "left", "center"][index])]])])
+        }
+        let ids = session.history.steps.map(\.id)
+        for _ in 0..<6 { controller.pageView.undo(nil) }
+        #expect(!document.isDocumentEdited && wait { isEmpty() })
+        controller.travel(to: ids[3])
+        let middle = first(document)
+        #expect(middle.contains("둘") && !middle.contains("셋") && wait { !written().isEmpty })
+        #expect(first(try HancomDocument(recovering: try #require(try afterCrash().leftovers().first))) == middle)
+        controller.travel(to: ids[1])
+        controller.travel(to: ids[4])
+        document.save(nil)
+        #expect(wait { !document.isDocumentEdited } && wait { isEmpty() }, "파일보다 옛 글이 복구본으로 남는다")
+    }
+
+    @Test("닫으며 버리기로 하고 저장하면 다시 묻지 않고, 다 저장한 문서의 옛 판을 다른 파일로 뽑으면 잃는다고 하지 않는다")
+    func askedOnce() throws {
+        let document = try open()
+        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        NSDocumentController.shared.addDocument(document)
+        defer { document.close() }
+        let old = HancomDocument.askLeaving
+        defer { HancomDocument.askLeaving = old }
+        var asked = 0
+        HancomDocument.askLeaving = { _, _ in asked += 1; return .close }
+        try type("하나 ", in: document)
+        try controller.session.run([EngineOperation("para.format", ["from": "s1/p1", "to": "s1/p1", "set": ["alignment": "right"]])])
+        controller.travel(to: controller.session.history.steps[1].id)
+        #expect(!document.staysBehind() && asked == 1)
+        document.save(nil)
+        #expect(wait { !document.isDocumentEdited } && !document.staysBehind() && asked == 1)
+        // 끝까지 저장한 뒤 처음으로 가서 다른 파일로 뽑는다.
+        controller.travel(to: controller.session.history.steps[2].id)
+        document.save(nil)
+        #expect(wait { !document.isDocumentEdited } && wait { isEmpty() })
+        controller.travel(to: 0)
+        let other = work.appending(path: "옛 판.hwpx")
+        document.save(to: other, ofType: DocumentController.type, for: .saveAsOperation) { _ in }
+        store.finish()
+        #expect(document.fileURL?.lastPathComponent == "옛 판.hwpx" && isEmpty() && !document.staysBehind() && asked == 1)
+    }
+
+    @Test("지난 때를 보는 채로 닫을 때의 물음. Return은 잃지 않는 쪽이고 Esc는 취소다")
+    func leaving() {
+        for (left, titles) in [(LeftBehind(lost: 3), ["마지막 작업으로 가기", "작업을 버리고 닫기", "취소"]), (LeftBehind(lost: 1, inFile: 2), ["마지막 작업으로 가기", "작업을 버리고 닫기", "취소"]), (LeftBehind(inFile: 2), ["파일은 그대로 두고 닫기", "취소"])] {
+            let (alert, answers) = HancomDocument.leavingAlert("보고서.hwpx", left)
+            #expect(alert.buttons.map(\.title) == titles && alert.buttons.last?.keyEquivalent == "\u{1b}" && answers.last == .stay)
+            #expect(alert.informativeText.contains("\(left.lost)개가 사라집니다") == (left.lost > 0))
+        }
+    }
+
+    /// 닫아도 된다고 하는가. 저장할지 묻는 문서에는 쓰지 않는다.
+    private func closes(_ document: HancomDocument) -> Bool {
+        let own = Answered()
+        document.canClose(withDelegate: own, shouldClose: #selector(Answered.answered(_:shouldClose:info:)), contextInfo: nil)
+        #expect(wait { own.said != nil })
+        return own.said == true
+    }
+
+    private final class Answered: NSObject {
+        var said: Bool?
+        @objc func answered(_ document: NSDocument, shouldClose: Bool, info: UnsafeMutableRawPointer?) { said = shouldClose }
+    }
+
     @Test("쉬지 않고 고쳐도 정한 때마다 쓴다")
     func periodic() throws {
         let document = try open(timing: .init(pause: 60, limit: 0.2))

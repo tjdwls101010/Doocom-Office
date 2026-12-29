@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use doocom_engine::{FileFormat, OpenError, Password, SaveError, Session};
+use doocom_engine::{FileFormat, OpenError, Password, SaveError, Session, Snapshot};
 use serde_json::json;
 use std::{
     fs,
@@ -207,4 +207,37 @@ fn 저장이_막히는_문서도_사본은_남는다() {
     let again = recovered(&copied(&mut session, &folder), None, "");
     assert_eq!(again.document().sections.len(), 2);
     assert_eq!(texts(&again), texts(&session));
+}
+
+#[test]
+fn 지난_때를_저장한_뒤의_사본도_그_파일의_암호를_따른다() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("a.hwpx");
+    let password = Password::new("abc123");
+    let mut session = sample();
+    session.save_as(&file, false, true).unwrap();
+    session.set_password(Some(password.clone())).unwrap();
+    session.save(true).unwrap();
+    session.set_password(None).unwrap();
+    session.save(true).unwrap();
+    let ids: Vec<_> = session.history().iter().map(|own| own.id).collect();
+    let open = |name: &str, own: &Snapshot, password: Option<&Password>| {
+        let copy = folder.path().join(name);
+        own.write(&copy).unwrap();
+        Session::open(&copy, password, fonts()).map(drop)
+    };
+    // 암호를 푼 채 저장했으니 그냥 열린다. 암호가 걸려 있던 때를 저장하면 그 사본도 잠근다.
+    let ahead = session.snapshot();
+    open("1", &ahead, None).unwrap();
+    assert!(!session.is_before(&ahead));
+    assert!(session.travel(ids[1]) && session.is_before(&ahead));
+    session.save(true).unwrap();
+    let ahead = ahead.following(&session);
+    assert_eq!(ahead.revision(), session.revision());
+    open("2", &ahead, None).unwrap_err();
+    open("3", &ahead, Some(&password)).unwrap();
+    // 다시 풀린 채로 저장하면 걸어 두었던 것을 푼다.
+    assert!(session.travel(ids[2]));
+    session.save(true).unwrap();
+    open("4", &ahead.following(&session), None).unwrap();
 }

@@ -258,6 +258,8 @@ final class HancomDocument: NSDocument {
         if target == nil { session.follow(url) }
         // 이 자리에 있던 다른 문서의 지난 대화를 먼저 그 문서로 보낸다. 저장한 뒤에는 누구의 것인지 가를 수 없어, 암호 문서를 저장하며 남의 대화까지 지운다.
         AssistCenter.shared.records.adopt(url)
+        // 다 저장한 문서의 옛 판을 다른 파일로 뽑는 것이면, 뒤의 작업은 앞의 파일에 그대로 있다.
+        let isKeptBehind = fileURL != nil && fileURL != url && leftBehind.lost == 0 && leftBehind.inFile > 0
         tellSlowSave(url)
         // 사람이 물음에 답하는 동안은 세지 않는다.
         func timed(_ save: () throws -> EngineSession.SaveResult) rethrows -> EngineSession.SaveResult {
@@ -295,7 +297,9 @@ final class HancomDocument: NSDocument {
         updateChangeCount(.changeCleared)
         // 저장을 직접 하므로 '최근 문서'에도 직접 넣는다.
         (NSDocumentController.shared as? DocumentController)?.noteNewRecentDocument(self)
-        recovery?.discard()
+        if isKeptBehind { recovery?.discard() } else { recovery?.saved() }
+        // 닫으며 뒤의 작업을 버리기로 하고 저장한 것이면 끝낼 때 다시 묻지 않는다.
+        if isKeptBehind || abandoned != nil { abandoned = session.historyVersion }
         for own in windows {
             Warning.allCases.forEach(own.settle)
             // 저장하면 암호와 고친 표시가 달라진다. 다음 일을 기다리지 않고 보인다.
@@ -442,13 +446,73 @@ final class HancomDocument: NSDocument {
         return alert.runModal() == .alertSecondButtonReturn
     }
 
+    enum LeavingAnswer { case stay, goBack, close }
+
+    /// 작업 기록에서 지난 때를 보는 채로 닫으려 한다. 시험은 창을 띄우지 않고 이것을 바꾼다.
+    static var askLeaving: (_ name: String, _ left: LeftBehind) -> LeavingAnswer = { name, left in
+        let (alert, answers) = leavingAlert(name, left)
+        let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        return answers.indices.contains(index) ? answers[index] : .stay
+    }
+
+    /// 창과, 단추마다의 답. Return은 잃지 않는 쪽이다.
+    static func leavingAlert(_ name: String, _ left: LeftBehind) -> (NSAlert, [LeavingAnswer]) {
+        let alert = NSAlert()
+        alert.messageText = "“\(name)”의 지난 때를 보고 있습니다"
+        let choices: [(String, LeavingAnswer)]
+        if left.lost > 0 {
+            alert.informativeText = "지금 닫으면 그 뒤에 한 작업 \(left.lost)개가 사라집니다. \(left.inFile > 0 ? "파일은 마지막으로 저장한 그대로입니다." : "작업 기록은 문서를 열어 둔 동안에만 있습니다.")"
+            choices = [("마지막 작업으로 가기", .goBack), ("작업을 버리고 닫기", .close), ("취소", .stay)]
+        } else {
+            alert.informativeText = "파일에는 그 뒤의 작업까지 저장되어 있습니다. 지난 때의 문서로 바꾸려면 취소하고 저장하세요."
+            choices = [("파일은 그대로 두고 닫기", .close), ("취소", .stay)]
+        }
+        for (title, answer) in choices {
+            let button = alert.addButton(withTitle: title)
+            button.hasDestructiveAction = answer == .close && left.lost > 0
+            // AppKit은 시스템 언어로 '취소'인 단추에만 Esc를 준다.
+            if answer == .stay { button.keyEquivalent = "\u{1b}" }
+        }
+        return (alert, choices.map(\.1))
+    }
+
+    /// 뒤의 작업을 버리기로 했을 때의 기록. 끝낼 때는 두 번 지나므로, 그 뒤로 달라진 것이 없으면 다시 묻지 않는다.
+    private var abandoned: UInt64?
+
+    /// 지난 때를 보는 동안 그 뒤에 있는 것. 파일이 그사이 밖에서 바뀌었거나 없어졌으면, 저장해 둔 것도 파일에 없는 것으로 센다.
+    private var leftBehind: LeftBehind {
+        guard let own = session?.history.leftBehind, own.inFile > 0 else { return session?.history.leftBehind ?? LeftBehind() }
+        return savedAt != nil && fileURL.flatMap(Self.written) == savedAt ? own : LeftBehind(lost: own.lost + own.inFile)
+    }
+
+    /// 지난 때를 보는 채로 닫지 않기로 했는가. 지난 때는 저장된 것과 같을 수 있어, 묻지 않으면 고치지 않은 문서로 닫히며 뒤의 작업이 말없이 사라진다.
+    @discardableResult
+    func staysBehind() -> Bool {
+        guard let session, let own = windows.first, abandoned != session.historyVersion else { return false }
+        let left = leftBehind
+        guard !left.isEmpty else { return false }
+        own.window.map(Tabs.select)
+        own.window?.makeKeyAndOrderFront(nil)
+        switch Self.askLeaving(displayName, left) {
+        case .close:
+            abandoned = session.historyVersion
+            return false
+        case .goBack: session.history.steps.last.map { own.travel(to: $0.id) }
+        case .stay: break
+        }
+        Self.keepRequests()
+        return true
+    }
+
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         // 조합 중인 글자뿐이면 고치지 않은 문서로 보여, 묻지 않고 닫힌다.
-        guard settleTyping(), !holdsClosing(), !waitsForAssistant() else { return answer(delegate, selector, false, contextInfo) }
+        guard settleTyping(), !holdsClosing(), !staysBehind(), !waitsForAssistant() else { return answer(delegate, selector, false, contextInfo) }
+        // 파일이 지금 보는 것보다 앞서 있다. 저장할지 물으면 '저장'이 파일의 뒤 작업을 지운다.
+        if leftBehind.inFile > 0 { return answer(delegate, selector, true, contextInfo) }
         // 무슨 문서를 묻는지 보이게 한다. 뒤의 탭에 붙은 시트는 그 탭으로 가기 전에는 보이지 않는다.
         if isDocumentEdited { windows.first?.window.map(Tabs.select) }
-        guard dropped != nil else { return super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
-        // 이어서 저장할지 묻는 창에서 취소하면, 요청을 그만두기로 한 것도 없던 일이다.
+        guard dropped != nil || abandoned != nil else { return super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
+        // 이어서 저장할지 묻는 창에서 취소하면, 요청이나 뒤의 작업을 버리기로 한 것도 없던 일이다.
         asker = (delegate, selector, contextInfo)
         super.canClose(withDelegate: self, shouldClose: #selector(decided(_:shouldClose:contextInfo:)), contextInfo: nil)
     }
@@ -458,7 +522,7 @@ final class HancomDocument: NSDocument {
     @objc private func decided(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) {
         if !shouldClose {
             Self.keepRequests()
-            dropped = nil
+            (dropped, abandoned) = (nil, nil)
         }
         guard let asker else { return }
         self.asker = nil
@@ -466,7 +530,9 @@ final class HancomDocument: NSDocument {
     }
 
     /// 닫거나 끝내기를 그만뒀다. 다음에 닫을 때 다시 묻는다.
-    static func keepRequests() { for own in NSDocumentController.shared.documents { (own as? HancomDocument)?.dropped = nil } }
+    static func keepRequests() {
+        for case let own as HancomDocument in NSDocumentController.shared.documents { (own.dropped, own.abandoned) = (nil, nil) }
+    }
 
     /// 저장하거나 닫을지를 물은 쪽에 답한다. 답하지 않으면 앱을 끝내던 일이 멈춘 채 기다린다.
     private func answer(_ delegate: Any?, _ selector: Selector?, _ does: Bool, _ contextInfo: UnsafeMutableRawPointer?) {

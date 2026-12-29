@@ -704,6 +704,7 @@ extension DocumentWindowController: SidebarSource {
     func historyDetail(_ id: UInt64) -> HistoryDetail? { session.historyDetail(id) }
     func travel(to id: UInt64) {
         leaveAllPages(restoring: false)
+        (document as? HancomDocument)?.recovery?.keep()
         pageView.travel(to: id)
         // 부탁의 답이 오는 중에 지난 때를 보러 갔으면, 거기에 결과를 넣어 뒤의 작업을 버리지 않는다.
         leftWhileWorking = assistant?.isWorking == true && session.state?.canRedo == true

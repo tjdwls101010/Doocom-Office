@@ -622,7 +622,7 @@ char *_Nullable doocom_select_cells(struct DoocomSession *_Nonnull session,
 uint64_t doocom_history_version(const struct DoocomSession *_Nonnull session);
 
 /**
- * 작업 기록의 JSON: `{"steps": [{"id", "name", "at", "kind", "is_undone", "is_now", "saved"}], "dropped": [{"id", "count", "at", "by_travel"}]}`. `kind`는 `opened`, `oldest`, `done` 가운데 하나고 맨 앞은 늘 `done`이 아니다. `at`과 `saved`는 1970년부터의 밀리초다. 버린 작업은 새것부터다.
+ * 작업 기록의 JSON: `{"steps": [{"id", "name", "at", "kind", "is_undone", "is_now", "saved"}], "dropped": [{"id", "count", "at", "by_travel"}], "left_behind": {"lost", "in_file"}}`. `left_behind`는 목록에서 지난 때로 가 있는 동안 그 뒤에 있는 줄의 수다. `lost`는 파일에도 없어 닫으면 사라지고, `in_file`은 저장한 파일에는 있다. `kind`는 `opened`, `oldest`, `done` 가운데 하나고 맨 앞은 늘 `done`이 아니다. `at`과 `saved`는 1970년부터의 밀리초다. 버린 작업은 새것부터다.
  */
 char *_Nullable doocom_history(const struct DoocomSession *_Nonnull session);
 
@@ -814,6 +814,18 @@ enum DoocomSaved doocom_export_text(struct DoocomSession *_Nonnull session,
  * 지금 문서를 떼어 낸다. 조합 중인 글자는 빠지고, 조합은 이어진다. 배치하지 못하는 문서면 null이다.
  */
 struct DoocomSnapshot *_Nullable doocom_snapshot(struct DoocomSession *_Nonnull session);
+
+/**
+ * `snapshot`을 떼어 낸 뒤에 `session`이 저장했다. 같은 글이 방금 저장한 파일을 잇는 새 사본을 준다. 앞의 것은 그대로 있다.
+ */
+struct DoocomSnapshot *_Nullable doocom_snapshot_following(const struct DoocomSnapshot *_Nonnull snapshot,
+                                                           const struct DoocomSession *_Nonnull session);
+
+/**
+ * 작업 기록에서 `snapshot`을 뜬 때보다 앞으로 가 있는가. 거기서 새 일을 해 뒤의 것을 버렸으면 거짓이다.
+ */
+bool doocom_is_before(const struct DoocomSession *_Nonnull session,
+                      const struct DoocomSnapshot *_Nonnull snapshot);
 
 /**
  * 아무것도 없는 자리에 사본을 쓴다. 결과는 JSON이다: `{"rev": "되살릴 때 줄 원본의 내용", "lost": ["사본에 담지 못한 것"]}`, 실패하면 `{"error": "이유"}`

@@ -25,6 +25,20 @@ pub extern "C" fn doocom_snapshot(session: &mut DoocomSession) -> *mut DoocomSna
     })
 }
 
+/// `snapshot`을 떼어 낸 뒤에 `session`이 저장했다. 같은 글이 방금 저장한 파일을 잇는 새 사본을 준다. 앞의 것은 그대로 있다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_snapshot_following(snapshot: &DoocomSnapshot, session: &DoocomSession) -> *mut DoocomSnapshot {
+    guard(std::ptr::null_mut(), || {
+        Box::into_raw(Box::new(DoocomSnapshot(snapshot.0.following(&session.session))))
+    })
+}
+
+/// 작업 기록에서 `snapshot`을 뜬 때보다 앞으로 가 있는가. 거기서 새 일을 해 뒤의 것을 버렸으면 거짓이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_is_before(session: &DoocomSession, snapshot: &DoocomSnapshot) -> bool {
+    guard(false, || session.session.is_before(&snapshot.0))
+}
+
 /// 아무것도 없는 자리에 사본을 쓴다. 결과는 JSON이다: `{"rev": "되살릴 때 줄 원본의 내용", "lost": ["사본에 담지 못한 것"]}`, 실패하면 `{"error": "이유"}`
 ///
 /// # Safety
