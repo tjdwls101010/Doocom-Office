@@ -275,7 +275,7 @@ final class HancomDocument: NSDocument {
         do {
             var result = try timed { try session.save(to: target) }
             if case .wouldLose(let losses) = result {
-                switch Self.askLoss(.init(title: "저장하면 잃는 것이 있습니다", detail: Wording.forPeople(losses), confirm: target == nil ? "잃고 원본에 저장" : "그래도 저장", offersCopy: target == nil)) {
+                switch Self.askLoss(.init(title: "저장하면 일부 내용이 유실됩니다", detail: Wording.forPeople(losses), confirm: target == nil ? "그래도 원본에 저장" : "그래도 저장", offersCopy: target == nil)) {
                 case .cancel: return completionHandler(CocoaError(.userCancelled))
                 case .saveCopy: return saveElsewhere(completionHandler, tried: target)
                 case .accept: result = try timed { try session.save(to: target, allowingLoss: true) }
@@ -445,9 +445,9 @@ final class HancomDocument: NSDocument {
     static var askDropping: (_ name: String) -> Bool = { name in
         let alert = NSAlert()
         alert.messageText = "두컴 AI가 아직 답하고 있습니다"
-        alert.informativeText = "지금 닫으면 이 요청을 그만두고, 결과는 “\(name)” 문서에 들어가지 않습니다."
+        alert.informativeText = "지금 닫으면 요청이 중단되고, 결과는 “\(name)” 문서에 반영되지 않습니다."
         alert.addButton(withTitle: "계속 기다리기")
-        alert.addButton(withTitle: "요청 그만두고 닫기")
+        alert.addButton(withTitle: "중단하고 닫기")
         return alert.runModal() == .alertSecondButtonReturn
     }
 
@@ -466,11 +466,11 @@ final class HancomDocument: NSDocument {
         alert.messageText = "“\(name)”의 이전 시점을 보고 있습니다"
         let choices: [(String, LeavingAnswer)]
         if left.lost > 0 {
-            alert.informativeText = "지금 닫으면 그 뒤에 한 작업 \(left.lost)개가 사라집니다. \(left.inFile > 0 ? "파일은 마지막으로 저장한 그대로입니다." : "작업 기록은 문서를 열어 둔 동안에만 있습니다.")"
-            choices = [("마지막 작업으로 가기", .goBack), ("작업을 버리고 닫기", .close), ("취소", .stay)]
+            alert.informativeText = "지금 닫으면 이 시점 이후의 작업 \(left.lost)개가 유실됩니다. \(left.inFile > 0 ? "파일은 마지막으로 저장한 그대로입니다." : "작업 기록은 문서를 열어 둔 동안에만 있습니다.")"
+            choices = [("마지막 작업으로 이동", .goBack), ("폐기하고 닫기", .close), ("취소", .stay)]
         } else {
-            alert.informativeText = "파일에는 그 뒤의 작업까지 저장되어 있습니다. 이전 시점의 문서로 바꾸려면 취소한 뒤 저장하세요."
-            choices = [("파일은 그대로 두고 닫기", .close), ("취소", .stay)]
+            alert.informativeText = "파일에는 이 시점 이후의 작업까지 저장되어 있습니다. 파일을 이 시점으로 되돌리려면 취소한 뒤 저장하세요."
+            choices = [("닫기", .close), ("취소", .stay)]
         }
         for (title, answer) in choices {
             let button = alert.addButton(withTitle: title)
@@ -579,7 +579,7 @@ final class HancomDocument: NSDocument {
         // 문서가 크면 목록도 길다. 창이 화면을 넘지 않게 굴려 보게 한다.
         let text = NSTextView(frame: CGRect(x: 0, y: 0, width: 360, height: 140))
         (text.string, text.isEditable, text.font, text.textContainerInset) = (question.detail, false, Typeface.body, NSSize(width: 4, height: 6))
-        text.setAccessibilityLabel("잃는 것")
+        text.setAccessibilityLabel("유실되는 내용")
         let scroll = NSScrollView(frame: text.frame)
         (scroll.documentView, scroll.hasVerticalScroller, scroll.borderType) = (text, true, .lineBorder)
         alert.accessoryView = scroll

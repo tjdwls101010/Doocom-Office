@@ -164,10 +164,10 @@ struct SavingTests {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
         #expect(opened == 1 && document.suggested?.name == "보고서.v2 사본" && document.suggested?.folder?.path == url.deletingLastPathComponent().path)
         let question = try #require(asked.first)
-        #expect(question.offersCopy && question.confirm == "잃고 원본에 저장" && question.detail.hasPrefix("1쪽 "), "\(question)")
+        #expect(question.offersCopy && question.confirm == "그래도 원본에 저장" && question.detail.hasPrefix("1쪽 "), "\(question)")
         #expect(try Data(contentsOf: url) == before && document.isDocumentEdited)
         let (alert, answers) = HancomDocument.lossAlert(question)
-        #expect(alert.buttons.map(\.title) == ["다른 이름으로 저장…", "잃고 원본에 저장", "취소"] && answers == [.saveCopy, .accept, .cancel])
+        #expect(alert.buttons.map(\.title) == ["다른 이름으로 저장…", "그래도 원본에 저장", "취소"] && answers == [.saveCopy, .accept, .cancel])
         #expect(alert.buttons[0].keyEquivalent == "\r" && alert.buttons[2].keyEquivalent == "\u{1b}")
         // 다른 이름으로 저장할 때는 원본을 잃을 일이 없다.
         HancomDocument.askLoss = { asked.append($0); return .accept }

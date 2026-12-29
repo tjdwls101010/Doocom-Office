@@ -284,10 +284,10 @@ struct RecoveryTests {
 
     @Test("지난 때를 보는 채로 닫을 때의 물음. Return은 잃지 않는 쪽이고 Esc는 취소다")
     func leaving() {
-        for (left, titles) in [(LeftBehind(lost: 3), ["마지막 작업으로 가기", "작업을 버리고 닫기", "취소"]), (LeftBehind(lost: 1, inFile: 2), ["마지막 작업으로 가기", "작업을 버리고 닫기", "취소"]), (LeftBehind(inFile: 2), ["파일은 그대로 두고 닫기", "취소"])] {
+        for (left, titles) in [(LeftBehind(lost: 3), ["마지막 작업으로 이동", "폐기하고 닫기", "취소"]), (LeftBehind(lost: 1, inFile: 2), ["마지막 작업으로 이동", "폐기하고 닫기", "취소"]), (LeftBehind(inFile: 2), ["닫기", "취소"])] {
             let (alert, answers) = HancomDocument.leavingAlert("보고서.hwpx", left)
             #expect(alert.buttons.map(\.title) == titles && alert.buttons.last?.keyEquivalent == "\u{1b}" && answers.last == .stay)
-            #expect(alert.informativeText.contains("\(left.lost)개가 사라집니다") == (left.lost > 0))
+            #expect(alert.informativeText.contains("\(left.lost)개가 유실됩니다") == (left.lost > 0))
         }
     }
 
@@ -407,7 +407,7 @@ struct RecoveryTests {
         (restored + stale).forEach { $0.close() }
     }
 
-    @Test("버리면 고른 것만 이름이 붙은 문서로 휴지통에 가고, 고르지 않은 것은 다시 묻는다")
+    @Test("휴지통으로 옮기면 고른 것만 이름이 붙은 문서로 휴지통에 가고, 고르지 않은 것은 다시 묻는다")
     func discardsOnlyChosen() throws {
         let documents = [try open(as: "버릴 것.hwpx"), try open(as: "둘 것.hwpx")]
         for document in documents { try type("새 ", in: document) }
@@ -454,7 +454,7 @@ struct RecoveryTests {
         document.close()
     }
 
-    @Test("고른 것이 없으면 되살리기와 버리기가 꺼진다")
+    @Test("고른 것이 없으면 복구와 휴지통으로 이동이 꺼진다")
     func nothingChosen() throws {
         let copies = (0..<2).map { RecoveryCopy(slot: store.slot(), info: RecoveryInfo(name: "\($0).hwpx", original: nil, written: Date()), document: work) }
         let question = RecoveryQuestion(copies)
@@ -678,7 +678,7 @@ struct RecoveryTests {
         #expect(copies.map { RecoveryOffer.title(of: $0) } == ["2026년 하반기 사업 추…최종 수정본).hwpx — 5분 전", "제목 없음 — 5분 전(저장한 적 없음)"])
         let question = RecoveryQuestion(copies)
         let (alert, boxes) = (question.alert, question.boxes)
-        #expect(boxes.allSatisfy { $0.state == .on } && alert.buttons.map(\.title) == ["되살리기", "나중에", "고른 것 버리기"])
+        #expect(boxes.allSatisfy { $0.state == .on } && alert.buttons.map(\.title) == ["복구", "나중에", "휴지통으로 이동"])
         #expect(alert.buttons[0].keyEquivalent == "\r")
         alert.layout()
         try Screen.shoot(try #require(alert.window.contentView), "앱-복구")
