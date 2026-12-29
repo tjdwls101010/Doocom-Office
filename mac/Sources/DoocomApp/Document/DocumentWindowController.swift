@@ -390,6 +390,12 @@ extension DocumentWindowController: PageViewDelegate {
     }
 
     func pageViewStopsKeys(_ view: PageView) { forgetStroke() }
+    /// 앞의 누름으로 바뀐 것을 읽은 뒤에 쓸 수 있는지 본다.
+    func pageView(_ view: PageView, performs command: CommandID) {
+        refreshNow()
+        perform(command)
+    }
+
     func pageView(_ view: PageView, opensMark id: UInt64) {
         if !state.panels.assist { toggleAssistant() }
         workspace.assist?.reveal(id)
