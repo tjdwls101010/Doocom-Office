@@ -17,7 +17,8 @@ final class Preferences {
         self.store = store
         let flag = { (key: String, usual: Bool) in store?.object(forKey: key) as? Bool ?? usual }
         view = ViewOptions(layout: store?.string(forKey: "layout").flatMap(ChromeLayout.init) ?? .ribbon, sidebar: flag("sidebar", true))
-        (view.ribbonOpen, view.ruler, view.lineNumbers, view.spread) = (flag("ribbonOpen", true), flag("ruler", true), flag("lineNumbers", false), flag("spread", false))
+        (view.ribbonOpen, view.ruler, view.lineNumbers) = (flag("ribbonOpen", true), flag("ruler", true), flag("lineNumbers", false))
+        (view.spread, view.paged) = (flag("spread", false), flag("paged", false))
         // 0.1.1까지는 구성을 가리지 않고 하나로 적었다. 그때 쓰던 구성의 것으로 본다.
         if let old = store?.object(forKey: "inspector") as? Bool { view.inspector = old }
         if let own = store?.stringArray(forKey: "inspectors") { view.inspectors = Set(own.compactMap(ChromeLayout.init)) }
@@ -53,7 +54,7 @@ final class Preferences {
     var view: ViewOptions {
         didSet {
             guard view != oldValue else { return }
-            save(["layout": view.layout.rawValue, "ribbonOpen": view.ribbonOpen, "sidebar": view.sidebar, "inspectors": view.inspectors.map(\.rawValue).sorted(), "ruler": view.ruler, "lineNumbers": view.lineNumbers, "spread": view.spread])
+            save(["layout": view.layout.rawValue, "ribbonOpen": view.ribbonOpen, "sidebar": view.sidebar, "inspectors": view.inspectors.map(\.rawValue).sorted(), "ruler": view.ruler, "lineNumbers": view.lineNumbers, "spread": view.spread, "paged": view.paged])
         }
     }
 

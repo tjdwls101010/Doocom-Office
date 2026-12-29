@@ -367,11 +367,35 @@ extension PageView: @preconcurrency NSTextInputClient {
     /// 한 화면만큼 커서와 화면을 함께 옮긴다.
     private func movePage(_ way: CGFloat, extending: Bool = false) {
         let step = max(40, visibleRect.height - 60) * way
+        if cells.isOn { return turnPage(way, extending: extending || isExtending) }
         let caret = viewRect(session.caret)
         let target = pagePoint(CGPoint(x: caret.midX, y: min(max(caret.midY + step, 0), bounds.maxY - 1)))
         session.move(toPage: target.page, point: target.point, extending: extending || isExtending)
         scroll(CGPoint(x: visibleRect.minX, y: min(max(visibleRect.minY + step, 0), max(0, bounds.height - visibleRect.height))))
         refresh()
+    }
+
+    /// 넘겨 보기의 Page Up과 Down. 화면을 먼저 옮기고, 커서는 새로 보이는 곳에 둔다. 커서를 먼저 옮기면 그것을 보이려고 다시 굴러, 새 쪽의 앞부분을 건너뛴다.
+    private func turnPage(_ way: CGFloat, extending: Bool) {
+        let before = (caret: session.caret, shown: visibleRect)
+        // 휠이나 막대로 넘겨 커서와 다른 쪽을 보고 있었으면, 보던 쪽에서 센다.
+        let row = rows[cells.now]
+        let isFollowing = row.contains(before.caret.page) && before.shown.intersects(viewRect(before.caret).insetBy(dx: -1, dy: 0))
+        let hasTurned = stepPage(way)
+        let now = rows[cells.now]
+        // 확대하면 한 짝의 한쪽만 보이기도 한다. 커서가 보이지 않는 쪽으로 가면 이어 친 글이 거기 들어간다.
+        func seen(_ page: Int) -> CGRect { pageFrames[page].intersection(visibleRect) }
+        let column = min(now.lowerBound + before.caret.page - row.lowerBound, now.upperBound - 1)
+        let page = isFollowing && !seen(column).isEmpty ? column : now.max { seen($0).width < seen($1).width } ?? now.lowerBound
+        let frame = pageFrames[page]
+        let x = isFollowing && page == column ? before.caret.rect.midX : seen(page).isEmpty ? session.pageSize(page).width / 2 : (seen(page).midX - frame.minX) / zoom
+        // 보이는 곳 안에서, 쪽의 어디쯤인가
+        let top = (max(visibleRect.minY, frame.minY) - frame.minY) / zoom, bottom = (min(visibleRect.maxY, frame.maxY) - frame.minY) / zoom
+        let isWhole = frame.height <= visibleRect.height
+        var y = isFollowing ? before.caret.rect.midY : (top + bottom) / 2
+        if hasTurned { if !isWhole { y = way > 0 ? top + 40 : bottom - 40 } } else if visibleRect.minY != before.shown.minY { y += (visibleRect.minY - before.shown.minY) / zoom } else { y = way > 0 ? bottom : top }
+        session.move(toPage: page, point: CGPoint(x: x, y: min(max(y, top), bottom)), extending: extending)
+        refresh(scrollToCaret: false)
     }
 
     // MARK: 클립보드

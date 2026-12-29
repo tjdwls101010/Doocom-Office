@@ -58,6 +58,9 @@ extension DocumentWindowController {
             // 모든 쪽 보기에서 고르면 본문으로 돌아와 그 배치가 된다.
             change { $0.spread = isOn }
             leaveAllPages()
+        case .togglePaged:
+            change { $0.paged.toggle() }
+            leaveAllPages()
         case .allPages: options.allPages ? leaveAllPages() : showAllPages()
         case .nextMisspelling: nextMisspelling()
         case .suggestSpelling: suggestSpelling()
@@ -116,7 +119,7 @@ extension DocumentWindowController {
         change { $0.allPages = false }
         workspace.layoutSubtreeIfNeeded()
         if hadFocus || restoring { returnToDocument() }
-        if let page { go(toPage: page) } else if restoring, let reading { pageView.scroll(pageView.viewRect(PagePlace(page: reading.page, rect: CGRect(origin: reading.point, size: .zero))).origin) }
+        if let page { go(toPage: page) } else if restoring, let reading { pageView.look(at: reading) }
         reading = nil
     }
 

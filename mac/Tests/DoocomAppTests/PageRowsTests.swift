@@ -156,6 +156,282 @@ struct PageRowsTests {
         #expect(Preferences(store: store).fit == .page)
     }
 
+    @Test("한 쪽씩 볼 때는 창과 배율이 어떻든 이웃한 쪽이 보이지 않고, 창 크기를 바꿔도 보던 쪽이다")
+    func pagedAlone() throws {
+        for spread in [false, true] {
+            let bench = try report(400)
+            let page = bench.page
+            if spread { bench.window.perform("view.pages.two") }
+            bench.window.perform("view.pages.scroll")
+            #expect(CommandTable["view.pages.scroll"].check?(bench.window.state) == .off && bench.window.preferences.view.paged)
+            bench.window.go(toPage: 12)
+            func alone(_ note: String) { #expect(page.visiblePages == Array(page.rows[page.row(ofPage: 12)]), "\(note): \(page.visiblePages)") }
+            for size in [CGSize(width: 1500, height: 900), CGSize(width: 900, height: 1200), CGSize(width: 1500, height: 520), CGSize(width: 1500, height: 900)] {
+                bench.resize(size)
+                alone("\(size)")
+                for zoom in [0.25, 0.6, 1, 2.5] {
+                    page.setZoom(zoom)
+                    alone("\(size) \(zoom)")
+                    // 어디로 굴려도 이 쪽 안이다.
+                    for y in [-500, 0, 300, 5000] as [CGFloat] {
+                        let clip = bench.window.workspace.scroll.contentView
+                        clip.scroll(to: clip.constrainBoundsRect(CGRect(origin: CGPoint(x: clip.bounds.minX, y: clip.bounds.minY + y), size: clip.bounds.size)).origin)
+                        #expect(page.visiblePages.allSatisfy(page.rows[page.row(ofPage: 12)].contains), "\(size) \(zoom) \(y): \(page.visiblePages)")
+                    }
+                }
+                page.fit(.width)
+                alone("\(size) 폭 맞춤")
+                page.fit(.page)
+                alone("\(size) 쪽 맞춤")
+            }
+            // 다시 이어 굴리면 그 쪽이 제자리에 있다.
+            bench.window.perform("view.pages.scroll")
+            #expect(page.visiblePages.contains(12))
+        }
+    }
+
+    @Test("코드가 하는 이동은 모두 그 쪽을 연다: 치기, 되돌리기, 찾아가기, Page Up과 Down, 곳 보기")
+    func pagedMoves() throws {
+        let bench = try report(400)
+        let (page, session) = (bench.page, bench.session)
+        page.fit(.page)
+        bench.window.perform("view.pages.scroll")
+        func shows(_ number: Int, _ note: String) { #expect(page.visiblePages == [number] && session.caret.page == number, "\(note): \(page.visiblePages) \(session.caret.page)") }
+        // 쪽의 끝에서 줄을 바꿔 다음 쪽으로 넘어간다.
+        let last = try #require(session.paragraphs.last { $0.page == 1 })
+        try session.select(from: "\(last.at)@3", to: "\(last.at)@3")
+        page.refresh()
+        shows(0, "첫 쪽")
+        page.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        shows(1, "치기")
+        bench.window.go(toPage: 9)
+        shows(9, "찾아가기")
+        page.undo(nil)
+        #expect(session.touched(near: 0...session.pageCount).contains { page.visiblePages.contains($0.page) }, "되돌린 곳이 보인다")
+        bench.window.go(toPage: 9)
+        for (selector, number) in [(#selector(NSResponder.pageDown(_:)), 10), (#selector(NSResponder.pageDown(_:)), 11), (#selector(NSResponder.pageUp(_:)), 10)] {
+            let before = session.caret.rect.midY
+            page.doCommand(by: selector)
+            shows(number, "\(selector)")
+            #expect(abs(session.caret.rect.midY - before) < 60, "그 쪽의 같은 높이다")
+        }
+        // 크게 보면 칸의 안에서 먼저 간다.
+        page.setZoom(2)
+        page.doCommand(by: #selector(NSResponder.pageDown(_:)))
+        #expect(page.visiblePages == [10])
+        for _ in 0..<8 where page.visiblePages == [10] { page.doCommand(by: #selector(NSResponder.pageDown(_:))) }
+        shows(11, "끝까지 간 뒤")
+        page.fit(.page)
+        page.doCommand(by: #selector(NSResponder.moveToEndOfDocument(_:)))
+        shows(session.pageCount - 1, "문서의 끝")
+        page.doCommand(by: #selector(NSResponder.pageDown(_:)))
+        shows(session.pageCount - 1, "더 갈 쪽이 없다")
+        page.doCommand(by: #selector(NSResponder.moveToBeginningOfDocument(_:)))
+        page.doCommand(by: #selector(NSResponder.pageUp(_:)))
+        shows(0, "문서의 처음")
+        let far = try #require(session.paragraphs.first { $0.page == 8 })
+        bench.window.go(to: far.at, far.at)
+        shows(7, "곳 보기")
+        // 모든 쪽 보기에 다녀와도 그 쪽이다.
+        bench.window.perform("view.pages.all")
+        bench.window.leaveAllPages()
+        #expect(page.visiblePages == [7])
+        let coder = NSKeyedArchiver(requiringSecureCoding: false)
+        bench.window.encodeRestorableState(with: coder)
+        coder.finishEncoding()
+        let decoder = try NSKeyedUnarchiver(forReadingFrom: coder.encodedData)
+        decoder.requiresSecureCoding = false
+        let next = try report(400)
+        next.window.restoreState(with: decoder)
+        #expect(next.page.cells.isOn && next.page.visiblePages == [7])
+    }
+
+    @Test("두 쪽을 크게 보다 넘기면 보이는 쪽에 커서가 놓이고, 홀로 남은 마지막 쪽도 보인다. 크기가 다른 쪽이면 다시 맞춘다")
+    func pagedLarge() throws {
+        let bench = try report(400)
+        let (page, session) = (bench.page, bench.session)
+        bench.window.perform("view.pages.two")
+        bench.window.perform("view.pages.scroll")
+        page.setZoom(3)
+        bench.window.go(toPage: 2)
+        let right = page.pageFrames[3]
+        page.scroll(CGPoint(x: right.maxX - page.visibleRect.width, y: right.minY))
+        #expect(page.visiblePages == [3])
+        // 휠로 넘겨 커서와 다른 곳을 본다.
+        page.turn(to: 2)
+        #expect(page.visiblePages == [5])
+        page.doCommand(by: #selector(NSResponder.pageDown(_:)))
+        #expect(page.visiblePages.contains(session.caret.page), "\(page.visiblePages) \(session.caret.page)")
+        // 홀수 쪽 문서의 마지막은 왼쪽에 홀로 있다.
+        if session.pageCount.isMultiple(of: 2) { try session.run([EngineOperation("page.break", ["at": .string(session.paragraphs.last!.at)])]); page.refresh(contentChanged: true) }
+        #expect(!session.pageCount.isMultiple(of: 2))
+        page.setZoom(3)
+        page.scroll(CGPoint(x: page.pageFrames[3].maxX - page.visibleRect.width, y: page.visibleRect.minY))
+        page.turn(to: page.cells.all.count - 1)
+        #expect(page.visiblePages == [session.pageCount - 1], "\(page.visiblePages)")
+        // 뒤의 구역이 큰 종이다.
+        let own = try report(400)
+        own.window.perform("view.pages.scroll")
+        own.window.perform("view.zoom.page")
+        let far = try #require(own.session.paragraphs.first { $0.page == 5 })
+        try own.session.run([EngineOperation("section.split", ["at": .string(far.at)])])
+        try own.session.run([EngineOperation("page.setup", ["at": "s2/p1", "set": ["paper": "a3"]])])
+        own.page.refresh(contentChanged: true)
+        own.page.turn(to: 0)
+        let small = own.page.zoom
+        let large = try #require(own.page.pageFrames.indices.first { own.session.pageSize($0) != own.session.pageSize(0) })
+        own.page.turn(to: large)
+        #expect(own.page.zoom < small && own.page.pageFrames[large].height <= own.page.visibleRect.height + 1, "\(own.page.zoom) \(small)")
+        own.page.turn(to: 0)
+        #expect(abs(own.page.zoom - small) < 0.001)
+    }
+
+    @Test("화면보다 큰 쪽도 Page Down이 건너뛰지 않고 위부터 보이며, 커서와 다른 쪽을 보고 있었으면 보던 쪽에서 센다")
+    func pagedKeys() throws {
+        let bench = try report(400)
+        let (page, session) = (bench.page, bench.session)
+        page.fit(.width)
+        bench.window.perform("view.pages.scroll")
+        bench.window.go(toPage: 4)
+        func press(_ down: Bool) { page.doCommand(by: down ? #selector(NSResponder.pageDown(_:)) : #selector(NSResponder.pageUp(_:))) }
+        func seen() -> (page: Int, top: CGFloat, bottom: CGFloat) { (page.visiblePages[0], page.visibleRect.minY - page.pageFrames[page.visiblePages[0]].minY, page.visibleRect.maxY - page.pageFrames[page.visiblePages[0]].minY) }
+        var last = seen()
+        for _ in 0..<12 {
+            press(true)
+            let now = seen()
+            #expect(now.page == last.page ? now.top <= last.bottom : now.page == last.page + 1 && now.top <= 0 && last.bottom >= page.pageFrames[last.page].height, "건너뛴 곳이 있다: \(last) → \(now)")
+            #expect(page.visibleRect.intersects(page.viewRect(session.caret).insetBy(dx: -1, dy: 0)), "커서가 보인다")
+            last = now
+        }
+        for _ in 0..<12 {
+            press(false)
+            let now = seen()
+            #expect(now.page == last.page ? now.bottom >= last.top : now.page == last.page - 1 && now.bottom >= page.pageFrames[now.page].height, "거꾸로도 같다: \(last) → \(now)")
+            last = now
+        }
+        // 커서는 첫 쪽에 두고 다른 쪽을 본다.
+        page.fit(.page)
+        try bench.pick(.caret("s1/p1"))
+        page.refresh()
+        page.turn(to: 9)
+        press(true)
+        #expect(page.visiblePages == [10] && session.caret.page == 10)
+        try bench.pick(.caret("s1/p1"))
+        page.turn(to: page.rows.count - 1)
+        press(true)
+        #expect(page.visiblePages == [page.rows.count - 1] && session.caret.page == page.rows.count - 1, "마지막 쪽에서 첫 쪽으로 튀지 않는다")
+        // 판이 가린 만큼 굴리는 것도 이 쪽 안이다.
+        page.turn(to: 5)
+        page.scroll(by: -100)
+        page.scroll(by: 5000)
+        #expect(page.visiblePages == [5])
+    }
+
+    @Test("모든 쪽 보기에 다녀오거나 창을 되살릴 때 화면의 크기가 달라져도 보던 쪽이다")
+    func pagedReturns() throws {
+        let bench = try report(400, size: CGSize(width: 1100, height: 1000))
+        let page = bench.page
+        for id in ["view.pages.two", "view.pages.scroll", "view.zoom.page"] as [CommandID] { bench.window.perform(id) }
+        bench.window.go(toPage: 8)
+        bench.window.perform("view.pages.all")
+        bench.window.perform("view.pages.one")
+        #expect(page.visiblePages == [8], "\(page.visiblePages)")
+        bench.window.perform("view.pages.two")
+        #expect(page.visiblePages == [8, 9])
+        bench.window.perform("view.pages.all")
+        bench.resize(CGSize(width: 1100, height: 700))
+        bench.window.leaveAllPages()
+        #expect(page.visiblePages == [8, 9], "\(page.visiblePages)")
+        bench.resize(CGSize(width: 1100, height: 1100))
+        let coder = NSKeyedArchiver(requiringSecureCoding: false)
+        bench.window.encodeRestorableState(with: coder)
+        coder.finishEncoding()
+        let next = try report(400, size: CGSize(width: 1100, height: 700))
+        let decoder = try NSKeyedUnarchiver(forReadingFrom: coder.encodedData)
+        decoder.requiresSecureCoding = false
+        next.window.restoreState(with: decoder)
+        #expect(next.page.visiblePages == [8, 9], "\(next.page.visiblePages)")
+    }
+
+    @Test("새로 시작한 한 번에 한 칸만 넘긴다. 미끄러지는 것과 휠을 빨리 돌린 것은 넘기지 않는다")
+    func turning() throws {
+        let bench = try report(400)
+        let page = bench.page
+        page.fit(.page)
+        bench.window.perform("view.pages.scroll")
+        bench.window.go(toPage: 5)
+        func push(_ y: CGFloat, _ phase: NSEvent.Phase, _ momentum: NSEvent.Phase = [], at time: TimeInterval = 0) -> Bool { page.turns(by: CGPoint(x: 0, y: y), phase, momentum, at: time) }
+        // 세게 민 한 번
+        _ = push(-2, .began)
+        for _ in 0..<20 { #expect(push(-40, .changed)) }
+        _ = push(0, .ended)
+        for _ in 0..<40 { #expect(push(-90, [], .changed)) }
+        #expect(page.visiblePages == [6])
+        // 조금 건드린 것은 넘기지 않는다.
+        _ = push(-2, .began)
+        _ = push(-8, .changed)
+        _ = push(0, .ended)
+        #expect(page.visiblePages == [6])
+        _ = push(5, .began)
+        for _ in 0..<5 { _ = push(30, .changed) }
+        #expect(page.visiblePages == [5])
+        // 휠: 빨리 돌리면 한 칸, 쉬었다 돌리면 또 한 칸
+        for at in 0..<30 { #expect(push(-10, [], at: 100 + Double(at) * 0.03)) }
+        #expect(page.visiblePages == [6])
+        #expect(push(-10, [], at: 101.5))
+        #expect(page.visiblePages == [7])
+        // 화면보다 큰 쪽은 안에서 굴리고, 끝에 닿은 그 몸짓으로는 넘기지 않는다.
+        page.setZoom(2)
+        page.turn(to: 7)
+        #expect(!push(-2, .began) && !push(-40, .changed))
+        page.scroll(CGPoint(x: 0, y: page.cells.all[7].top + page.cells.all[7].height - 1))
+        page.turn(to: 7, atEnd: true)
+        #expect(push(-40, .changed) && push(-400, .changed) && page.visiblePages == [7])
+        _ = push(-2, .began)
+        _ = push(-40, .changed)
+        #expect(page.visiblePages == [8] && abs(page.visibleRect.minY - page.cells.all[8].top) < 1, "새 쪽의 위부터다")
+        _ = push(2, .began)
+        _ = push(40, .changed)
+        #expect(page.visiblePages == [7] && abs(page.visibleRect.maxY - page.cells.all[7].top - page.cells.all[7].height) < 1, "뒤로 가면 아래부터다")
+        // 끝에서 시작해도 손을 떼지 않고 위로 갔다 돌아오면, 끝에 다시 닿아도 넘기지 않는다.
+        page.turn(to: 7, atEnd: true)
+        _ = push(-2, .began)
+        page.scroll(CGPoint(x: 0, y: page.visibleRect.minY - 200))
+        #expect(!push(20, .changed) && !push(-30, .changed) && page.visiblePages == [7])
+        page.turn(to: 7, atEnd: true)
+        #expect(push(-60, .changed) && page.visiblePages == [7])
+        // 옆으로 미는 것과, 이어 굴리는 보기는 그대로 굴린다.
+        #expect(!page.turns(by: CGPoint(x: -30, y: -2), .changed, [], at: 0))
+        bench.window.perform("view.pages.scroll")
+        #expect(!push(-40, .began))
+    }
+
+    @Test("스크롤 막대를 잡으면 그 자리의 쪽으로 가고, 끌어 고르다 끝에 머물면 다음 쪽으로 넘어간다")
+    func pagedHands() throws {
+        let bench = try report(400)
+        let (page, session) = (bench.page, bench.session)
+        page.fit(.page)
+        bench.window.perform("view.pages.scroll")
+        let scroller = try #require(bench.window.workspace.scroll.verticalScroller as? HeldScroller)
+        let clip = bench.window.workspace.scroll.contentView
+        scroller.isHeld = true
+        clip.scroll(to: clip.constrainBoundsRect(CGRect(origin: CGPoint(x: 0, y: page.cells.all[9].top - 100), size: clip.bounds.size)).origin)
+        scroller.isHeld = false
+        #expect(page.visiblePages == [9])
+        bench.window.go(toPage: 3)
+        let frame = page.pageFrames[3]
+        page.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: frame.midX, y: frame.midY), in: bench))
+        let below = try mouse(.leftMouseDragged, CGPoint(x: frame.midX, y: page.visibleRect.maxY + 5), in: bench)
+        page.mouseDragged(with: below)
+        #expect(page.visiblePages == [3], "바로 넘어가지 않는다")
+        #expect(session.selectionAreas(on: 4).isEmpty, "보이지 않는 다음 쪽의 글은 고르지 않는다")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+        #expect(page.visiblePages == [4] && !session.selectionAreas(on: 4).isEmpty)
+        page.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: page.pageFrames[4].midX, y: page.pageFrames[4].midY), in: bench))
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+        #expect(page.visiblePages == [4], "놓은 뒤에는 넘어가지 않는다")
+    }
+
     @Test("두 쪽의 모습. 줄 번호, 조판 부호, 눈금자가 옆 쪽을 덮지 않는다")
     func looks() throws {
         for (look, appearance) in Screen.appearances {
