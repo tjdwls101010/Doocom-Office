@@ -10,9 +10,9 @@ final class HelpView: Surface {
     init(keymap: Keymap) {
         list = CommandList(keymap: keymap)
         super.init(Palette.panel)
-        let box = TextBox("기능 찾기", placeholder: "기능 이름, 초성(ㅈㄱ), 영어로 찾기", icon: .symbol("magnifyingglass")) { [weak list] in list?.search($0) }
+        let box = TextBox("기능 검색", placeholder: "기능 이름, 초성(ㅈㄱ), 영어로 검색", icon: .symbol("magnifyingglass")) { [weak list] in list?.search($0) }
         let brand = Brand.current
-        let tips = Label("본문에서 ⌘K를 누르면 모든 기능을 이름으로 찾아 바로 실행합니다. ⌃N T처럼 두 번에 나눠 치는 단축키는 첫 키를 누른 뒤 손을 떼고 둘째 키를 누릅니다. 단축키는 한글 입력 상태에서도 듣고, 설정에서 바꿀 수 있습니다.", Typeface.body, Palette.secondaryText, wraps: true)
+        let tips = Label("본문에서 ⌘K를 누르면 모든 기능을 이름으로 검색하여 바로 실행합니다. ⌃N T처럼 두 번에 나눠 누르는 단축키는 첫 번째 키를 눌렀다 뗀 후 두 번째 키를 누릅니다. 단축키는 한글 입력 상태에서도 작동하며, 설정에서 변경할 수 있습니다.", Typeface.body, Palette.secondaryText, wraps: true)
         let notice = Label("\(brand.hancomNotice) \(brand.independenceNotice)", Typeface.label, Palette.secondaryText, wraps: true)
         for label in [tips, notice] { label.preferredMaxLayoutWidth = 520 }
         let stack = column([Label("단축키와 도움말", Typeface.title), tips, box, list, Hairline(), notice], spacing: Space.medium)

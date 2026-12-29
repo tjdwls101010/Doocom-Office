@@ -292,7 +292,7 @@ extension PageView: @preconcurrency NSTextInputClient {
         guard let context = session.context, context.selected.kind != .object, let table = context.table, let place = session.place, place.to.dropFirst(table.count + 1).split(separator: "/").count == 2, place.to.hasPrefix("\(table)/r") else { return false }
         finishComposing()
         if !session.stepCell(forward: forward), forward {
-            if !isEditable { delegate?.pageView(self, refused: "배포용 문서라 표에 줄을 더할 수 없습니다") } else if let size = session.size(ofTable: table) {
+            if !isEditable { delegate?.pageView(self, refused: "배포용 문서에서는 표에 줄을 추가할 수 없습니다") } else if let size = session.size(ofTable: table) {
                 delegate?.pageView(self, run: EngineCall(.tableInsertRows, with: ["row": .number(Double(size.rows)), "side": "below"]))
                 try? session.select(from: "\(table)/r\(size.rows + 1)c1/p1@0", to: "\(table)/r\(size.rows + 1)c1/p1@0")
             }

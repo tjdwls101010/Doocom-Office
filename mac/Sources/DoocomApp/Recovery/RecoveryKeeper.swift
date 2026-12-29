@@ -53,7 +53,7 @@ final class RecoveryKeeper {
         guard !holdsLater, let session = document?.session else { return }
         guard let snapshot = session.snapshot() else {
             ahead = nil
-            return session.isModified ? warn("문서의 사본을 만들지 못합니다") : ()
+            return session.isModified ? warn("문서의 복구본을 생성할 수 없습니다") : ()
         }
         ahead = (snapshot, false)
         if session.isModified { writeAhead() }
@@ -109,7 +109,7 @@ final class RecoveryKeeper {
         guard let snapshot = session.snapshot() else {
             // 한도의 셈은 이어 간다. 처음부터 다시 세면 쉬지 않고 치는 동안 끝없이 밀린다.
             retry = now.addingTimeInterval(min(timing.pause, 0.5))
-            if now >= pending.first.addingTimeInterval(timing.limit * 3) { warn("문서의 사본을 만들지 못합니다") }
+            if now >= pending.first.addingTimeInterval(timing.limit * 3) { warn("문서의 복구본을 생성할 수 없습니다") }
             return wait()
         }
         write(snapshot)
@@ -136,7 +136,7 @@ final class RecoveryKeeper {
     private func warn(_ failure: String) {
         guard !hasWarned else { return }
         hasWarned = true
-        window?.warn(.noRecoveryCopy, "갑자기 끝날 때를 대비한 복구본을 남기지 못했습니다. 자주 저장해 주세요. \(failure)")
+        window?.warn(.noRecoveryCopy, "앱이 예기치 않게 종료될 때를 대비한 복구본을 저장할 수 없습니다. 자주 저장하세요. \(failure)")
     }
 
     /// 복구본이 다시 써졌거나 필요 없어졌다.

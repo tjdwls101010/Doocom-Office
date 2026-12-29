@@ -440,7 +440,7 @@ struct EditingTests {
         #expect(abs(held.maxX - session.pageSize(0).width) < 0.1)
         for _ in 0..<3 { try press(0x7C, "\u{F703}") }
         #expect(try object(Report.box).rect == held)
-        #expect(bench.window.workspace.status.message?.text.contains("종이") == true)
+        #expect(bench.window.workspace.status.message?.text.contains("용지") == true)
         // 막힌 쪽으로 더 끌어도 누르기만 한 것이 되지 않는다.
         try drag(CGPoint(x: held.midX, y: held.midY), CGPoint(x: held.midX + 200, y: held.midY), page: page)
         #expect(session.context?.isObjectPicked == true)

@@ -192,7 +192,7 @@ struct SavingTests {
         HancomDocument.openSavePanel = { _ in Issue.record("취소했는데 저장 창을 연다") }
         document.save(nil)
         wait { !said.isEmpty }
-        #expect(said.count == 1 && said[0].contains("다른 프로그램이 이 파일을 바꿨습니다") && said[0].contains("그대로 있습니다"), "\(said)")
+        #expect(said.count == 1 && said[0].contains("다른 응용 프로그램이 이 파일을 변경했습니다") && said[0].contains("그대로 있습니다"), "\(said)")
         #expect(try Data(contentsOf: url) == outside && document.isDocumentEdited)
         document.close()
         // 시각만 바뀌고 내용이 같으면 묻지 않고 저장한다.
@@ -338,7 +338,7 @@ struct SavingTests {
         let warning = try #require(try window(locked).lockWarning)
         #expect(warning.contains("암호가 걸리지 않습니다"))
         let message = ImageExport(session: try #require(locked.session), name: "보고서", warning: warning).message
-        #expect(message.hasPrefix(warning) && message.contains("폴더를 고르세요"))
+        #expect(message.hasPrefix(warning) && message.contains("폴더를 선택하세요"))
         // 아직 저장하지 않은 암호도 마찬가지다.
         let (document, _) = try open()
         #expect(try window(document).lockWarning == nil)
@@ -359,7 +359,7 @@ struct SavingTests {
         }
         let document = try HancomDocument(contentsOf: fixture("locked.hwpx"), ofType: "한글 문서")
         #expect(document.session != nil)
-        #expect(asked == ["암호가 걸린 문서입니다", "암호가 맞지 않습니다"])
+        #expect(asked == ["암호가 걸린 문서입니다", "암호가 올바르지 않습니다"])
         answers = [nil]
         #expect(throws: CocoaError.self) { try HancomDocument(contentsOf: fixture("locked.hwpx"), ofType: "한글 문서") }
     }
@@ -394,7 +394,7 @@ struct SaveFailureTests {
         HancomDocument.openSavePanel = { _ in opened += 1 }
         var failure: (any Error)?
         document.save(to: url, ofType: DocumentController.type, for: .saveOperation) { failure = $0 }
-        #expect(said.contains("권한이 없") && said.contains("고친 내용은 이 창에 그대로") && said.contains("원본은 바뀌지 않았습니다"), "\(said)")
+        #expect(said.contains("권한이 없") && said.contains("변경한 내용은 이 윈도우에 그대로") && said.contains("원본은 바뀌지 않았습니다"), "\(said)")
         #expect((failure as? CocoaError)?.code == .userCancelled && opened == 0, "앞의 저장이 끝난 다음에 연다")
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
         #expect(opened == 1 && document.suggested?.name == "보고서 사본" && document.suggested?.folder == .documentsDirectory)

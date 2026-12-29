@@ -13,7 +13,7 @@ final class SettingsView: Surface {
     private let general: NSView
     private let shortcuts = NSView()
     private let assist: AssistPane
-    private lazy var resetAll = PushButton("모두 처음 값으로") { [weak self] in self?.resetShortcuts() }
+    private lazy var resetAll = PushButton("모두 기본값으로 복원") { [weak self] in self?.resetShortcuts() }
     private lazy var strip = TabStrip(["외관", "일반", "두컴 AI", "단축키"], name: "설정") { [weak self] in self?.show($0) }
 
     init(preferences: Preferences) {
@@ -59,10 +59,10 @@ final class SettingsView: Surface {
         let opens = ChoiceField("문서를 열 때", [.init("tab", "새 탭으로"), .init("window", "새 윈도우로")]) { preferences.opensTabs = $0 == "tab" }
         opens.show(preferences.opensTabs ? "tab" : "window")
         let places = row([Label("문서를 열 때", Typeface.body, Palette.secondaryText), opens])
-        let updates = CheckBox("새 버전이 나왔는지 하루에 한 번 확인") { preferences.updatesDaily = $0 }
+        let updates = CheckBox("하루에 한 번 새 버전 확인") { preferences.updatesDaily = $0 }
         updates.show(preferences.updatesDaily)
         let told = Label("GitHub에 새 버전이 있는지만 묻습니다. 문서나 사용 기록은 보내지 않습니다.", Typeface.label, Palette.secondaryText)
-        let note = Label("연 문서는 원래 형식 그대로 저장합니다. 이 설정은 새로 만드는 문서에만 쓰입니다.", Typeface.label, Palette.secondaryText)
+        let note = Label("기존 문서는 원래 형식으로 저장합니다. 이 설정은 새 문서에만 적용됩니다.", Typeface.label, Palette.secondaryText)
         let icons = PickGrid("앱 아이콘", columns: 2, cell: CGSize(width: 116, height: 116), gap: Space.large, Logo.allCases.map { logo in
             .init(value: logo.rawValue, name: logo.name) { rect, color in
                 logo.draw(in: CGRect(x: rect.midX - 38, y: rect.minY + 8, width: 76, height: 76), preferences.shownTint)
@@ -76,7 +76,7 @@ final class SettingsView: Surface {
             icons?.needsDisplay = true
         }
         tint.show(preferences.iconTint?.rawValue ?? "")
-        let icon = Label("앱이 켜져 있는 동안 Dock의 아이콘이 바뀝니다. 끄면 macOS의 아이콘 스타일을 따릅니다.", Typeface.label, Palette.secondaryText)
+        let icon = Label("앱이 실행되는 동안 Dock의 아이콘에 적용됩니다. 종료하면 macOS의 아이콘 스타일을 따릅니다.", Typeface.label, Palette.secondaryText)
         let opener = OpenerSetting(.shared)
         let stack = column([Label("한글 문서를 여는 앱", Typeface.strong), opener, Label("문서", Typeface.strong), places, row([Label("새 문서의 형식", Typeface.body, Palette.secondaryText), format]), note, Label("맞춤법", Typeface.strong), spelling,
             Label("앱 아이콘", Typeface.strong), icons, row([Label("색", Typeface.body, Palette.secondaryText), tint]),
@@ -89,10 +89,10 @@ final class SettingsView: Surface {
     // MARK: 단축키
 
     private func makeShortcuts() {
-        let box = TextBox("기능 찾기", placeholder: "바꿀 기능 찾기", icon: .symbol("magnifyingglass")) { [weak self] in self?.list.search($0) }
-        let set = PushButton("이 키로 바꾸기") { [weak self] in self?.assign() }
+        let box = TextBox("기능 검색", placeholder: "변경할 기능 검색", icon: .symbol("magnifyingglass")) { [weak self] in self?.list.search($0) }
+        let set = PushButton("이 키로 변경") { [weak self] in self?.assign() }
         let off = PushButton("끄기") { [weak self] in self?.change { $0[$1] = [] } }
-        let reset = PushButton("처음 값으로") { [weak self] in self?.change { $0[$1] = nil } }
+        let reset = PushButton("기본값으로 복원") { [weak self] in self?.change { $0[$1] = nil } }
         note.preferredMaxLayoutWidth = 510
         list.onSelect = { [weak self] _ in self?.recorder.clear(); self?.explain() }
         recorder.onChange = { [weak self] in self?.explain() }
@@ -121,10 +121,10 @@ final class SettingsView: Surface {
     /// 되돌릴 수 없어 묻는다. 시험은 창을 띄우지 않고 이것을 바꾼다.
     static var askReset: (_ count: Int) -> Bool = { count in
         let alert = NSAlert()
-        alert.messageText = "바꾼 단축키 \(count)개를 처음 값으로 돌릴까요?"
-        alert.informativeText = "직접 정한 단축키가 모두 없어지고, 되돌릴 수 없습니다."
+        alert.messageText = "변경한 단축키 \(count)개를 기본값으로 복원하겠습니까?"
+        alert.informativeText = "직접 지정한 단축키가 모두 삭제됩니다. 이 동작은 취소할 수 없습니다."
         alert.addButton(withTitle: "취소")
-        alert.addButton(withTitle: "처음 값으로").hasDestructiveAction = true
+        alert.addButton(withTitle: "기본값으로 복원").hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
     }
 
@@ -142,10 +142,10 @@ final class SettingsView: Surface {
     /// 고른 기능과, 누른 키가 이미 쓰이는지를 말한다.
     private func explain() {
         resetAll.isEnabled = list.keymap.changes > 0
-        guard let command = list.selected else { return note.stringValue = "바꿀 기능을 고르고 왼쪽 칸을 누른 뒤 새 단축키를 치세요. 두 번에 나눠 치는 단축키도 됩니다." }
+        guard let command = list.selected else { return note.stringValue = "변경할 기능을 선택하고 왼쪽 칸을 클릭한 후 새 단축키를 누르세요. 두 번에 나눠 누르는 단축키도 사용할 수 있습니다." }
         guard let shortcut = recorder.shortcut else { return note.stringValue = "\(command.name): \(list.keymap.shortcuts(of: command.id).map(\.text).joined(separator: ", ").ifEmpty("단축키 없음"))" }
         let rival = list.keymap.rival(of: shortcut).flatMap(CommandTable.find)
-        note.stringValue = rival.map { $0.id == command.id ? "이미 이 기능의 단축키입니다" : "\(shortcut.text)는 지금 ‘\($0.name)’이(가) 씁니다. 바꾸면 그쪽은 꺼집니다." } ?? "\(shortcut.text)를 ‘\(command.name)’에 씁니다"
+        note.stringValue = rival.map { $0.id == command.id ? "이 기능에 이미 지정된 단축키입니다" : "\(shortcut.text)는 이미 ‘\($0.name)’에서 사용 중입니다. 변경하면 기존 단축키는 해제됩니다." } ?? "\(shortcut.text)를 ‘\(command.name)’에 지정합니다"
     }
 }
 

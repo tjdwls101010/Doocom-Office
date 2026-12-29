@@ -215,7 +215,7 @@ final class AssistPanel: Surface {
         if !start.isHidden { showIdeas() }
         showTurns()
         composer.update(
-            Composer.Shown(sight: assistant.sight, document: assistant.host?.documentName ?? "이 문서", file: assistant.host?.documentFile, files: assistant.attached, reading: assistant.reading, mode: assistant.modeNow, agent: kind.map(agentName), kind: kind, isWorking: assistant.isWorking, blocked: awaited != nil ? "AI를 확인하는 중입니다" : kind == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : !assistant.reading.isEmpty ? "붙인 파일을 읽는 중입니다" : assistant.isOverfull ? "붙인 파일이 모두 100MB를 넘습니다. 몇 개를 떼세요" : nil, placeholder: !assistant.hasTalk ? AssistIdea.placeholder(focus().1) : "추가로 요청할 내용을 입력하세요", canEdit: assistant.host?.session.state?.editable ?? true),
+            Composer.Shown(sight: assistant.sight, document: assistant.host?.documentName ?? "이 문서", file: assistant.host?.documentFile, files: assistant.attached, reading: assistant.reading, mode: assistant.modeNow, agent: kind.map(agentName), kind: kind, isWorking: assistant.isWorking, blocked: awaited != nil ? "AI를 확인하는 중입니다" : kind == nil ? "사용할 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : !assistant.reading.isEmpty ? "붙인 파일을 읽는 중입니다" : assistant.isOverfull ? "붙인 파일이 모두 100MB를 넘습니다. 일부를 제거하세요" : nil, placeholder: !assistant.hasTalk ? AssistIdea.placeholder(focus().1) : "추가로 요청할 내용을 입력하세요", canEdit: assistant.host?.session.state?.editable ?? true),
             dropSight: { [weak self] in self?.assistant.dropSight() }, seeDocument: { [weak self] in self?.assistant.seeDocument() }, detach: { [weak self] in self?.assistant.detach($0) }
         )
         FocusOrder.link(self)
@@ -354,7 +354,7 @@ final class AssistPanel: Surface {
         own.onPlace = { [weak self] address in
             guard let self, let turn = now() else { return }
             guard let place = self.assistant.place(address, in: turn) else {
-                self.assistant.host?.say("답이 가리킨 곳이 그사이 지워졌습니다", isUrgent: false)
+                self.assistant.host?.say("답이 가리키는 위치가 이미 삭제되었습니다", isUrgent: false)
                 return
             }
             self.onGo(place.at, place.at)
@@ -478,10 +478,10 @@ final class AssistPanel: Surface {
         if let closing, closing == Self.press { return }
         if let browsing { return browsing.popover.performClose(nil) }
         let own = RecordList(width: bounds.width - 20, tallest: max(220, scroll.frame.height * 0.6)) { [weak self] in self?.find($0) ?? [] }
-        own.trouble = { [weak self] in self?.assistant.isWorking == true ? "답이 끝난 뒤에 다른 대화를 열 수 있습니다" : nil }
+        own.trouble = { [weak self] in self?.assistant.isWorking == true ? "답이 끝난 후 다른 대화를 열 수 있습니다" : nil }
         own.onOpen = { [weak self] in self?.open($0) }
         own.onDelete = { [weak self, weak own] in
-            if self?.center.records.remove([$0.record.id]) == false { own?.tell("지우지 못했습니다. 대화는 그대로 있습니다") } else { own?.untell() }
+            if self?.center.records.remove([$0.record.id]) == false { own?.tell("삭제할 수 없습니다. 대화는 그대로 있습니다") } else { own?.untell() }
         }
         finder.onReady = { [weak self] in self?.browsing?.list.renew(isReady: true) }
         own.isPartial = { [weak self] in self?.finder.isPartial == true }
@@ -510,7 +510,7 @@ final class AssistPanel: Surface {
             if resume(hit.record) { browsing?.popover.performClose(nil) }
             return
         }
-        guard let now = center.records[hit.record.id], let file = center.records.document(of: now) else { return browsing?.list.tell("문서를 찾을 수 없습니다. 지웠거나 멀리 옮긴 것 같습니다") ?? () }
+        guard let now = center.records[hit.record.id], let file = center.records.document(of: now) else { return browsing?.list.tell("문서를 찾을 수 없습니다. 삭제했거나 다른 위치로 이동했을 수 있습니다") ?? () }
         browsing?.popover.performClose(nil)
         onElsewhere(hit.record, file)
     }
@@ -533,7 +533,7 @@ final class AssistPanel: Surface {
     /// 시험은 창을 띄우지 않고 이것을 바꾼다. 옮기기로 했으면 참이다.
     static var askLosing: () -> Bool = {
         let alert = NSAlert()
-        (alert.messageText, alert.informativeText) = ("지금 대화를 닫고 지난 대화를 열까요?", "지금 대화는 보관하지 않아 이 창에만 있습니다. 닫으면 되돌릴 수 없습니다.")
+        (alert.messageText, alert.informativeText) = ("지금 대화를 닫고 지난 대화를 열겠습니까?", "지금 대화는 보관하지 않아 이 윈도우에만 있습니다. 닫으면 되돌릴 수 없습니다.")
         alert.addButton(withTitle: "취소")
         alert.addButton(withTitle: "닫고 열기").hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
@@ -541,7 +541,7 @@ final class AssistPanel: Surface {
 
     private func openMore(_ button: NSView) {
         let menu = NSMenu()
-        menu.addItem(ClosureItem("이 대화 지우기", unavailable: assistant.hasTalk ? nil : "아직 나눈 말이 없습니다") { [weak self] in
+        menu.addItem(ClosureItem("이 대화 삭제", unavailable: assistant.hasTalk ? nil : "아직 대화가 없습니다") { [weak self] in
             self?.assistant.erase()
             self?.takeFocus()
         })
@@ -576,7 +576,7 @@ final class AssistPanel: Surface {
         for kind in AssistCenter.order {
             let own = center.agent(kind)
             let program = AssistCenter.companies[kind]?.program ?? kind
-            let reason: String? = own?.program == nil ? "\(program) 설치되지 않음" : own?.status == .signedOut ? "\(program) 로그인 안 됨" : nil
+            let reason: String? = own?.program == nil ? "\(program) 설치되지 않음" : own?.status == .signedOut ? "\(program) 로그인되지 않음" : nil
             let item = ClosureItem(AssistCenter.name(kind) + (reason.map { " · \($0)" } ?? ""), unavailable: reason) { [weak self] in self?.preferences.assistAgent = kind }
             item.state = kind == assistant.agent?.kind ? .on : .off
             item.image = AgentMark.menuImage(kind)
@@ -628,7 +628,7 @@ final class AssistPanel: Surface {
     private func chooseFiles() {
         guard let window else { return }
         let panel = NSOpenPanel()
-        (panel.allowsMultipleSelection, panel.canChooseDirectories, panel.prompt, panel.message) = (true, true, "붙이기", "두컴 AI에게 보일 파일이나 폴더를 고르세요. 파일은 고른 AI의 회사로 보내지고, 폴더는 이름 목록만 먼저 갑니다.")
+        (panel.allowsMultipleSelection, panel.canChooseDirectories, panel.prompt, panel.message) = (true, true, "붙이기", "두컴 AI에 붙일 파일이나 폴더를 선택하세요. 파일은 선택한 AI의 회사로 전송되고, 폴더는 파일 이름 목록만 먼저 전송됩니다.")
         panel.beginSheetModal(for: window) { [weak self] in if $0 == .OK { self?.attach(panel.urls) } }
     }
 

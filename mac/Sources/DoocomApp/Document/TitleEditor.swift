@@ -117,7 +117,7 @@ final class TitleEditor: NSObject, NSTextFieldDelegate {
         // 대소문자만 바꾸면 같은 파일이 있다고 나온다.
         let isSame = identity.map { $0.isEqual(Self.identity(new)) } ?? false
         let trouble: String? = if typed.hasPrefix(".") { "파일 이름은 점으로 시작할 수 없습니다" }
-            else if url != origin || identity.map({ !$0.isEqual(Self.identity(url)) }) ?? true { "그사이 파일이 옮겨졌거나 바뀌어 이름을 바꾸지 않았습니다" }
+            else if url != origin || identity.map({ !$0.isEqual(Self.identity(url)) }) ?? true { "파일이 이동했거나 변경되어 이름을 변경하지 않았습니다" }
             else if FileManager.default.fileExists(atPath: new.path), !isSame { Self.taken(new) }
             else { nil }
         if let trouble {
@@ -139,12 +139,12 @@ final class TitleEditor: NSObject, NSTextFieldDelegate {
             coordinator.item(at: from, willMoveTo: to)
             var code = renamex_np(from.path, to.path, isSame ? 0 : UInt32(RENAME_EXCL)) == 0 ? 0 : errno
             // 이 방법을 모르는 파일 시스템(서버, exFAT)에서는 Foundation의 것도 있는 파일을 덮지 않는다.
-            if code == ENOTSUP || code == EINVAL { do { try FileManager.default.moveItem(at: from, to: to); code = 0 } catch { return trouble = "이름을 바꾸지 못했습니다: \(error.localizedDescription)" } }
-            guard code == 0 else { return trouble = code == EEXIST ? taken(to) : "이름을 바꾸지 못했습니다: \(String(cString: strerror(code)))" }
+            if code == ENOTSUP || code == EINVAL { do { try FileManager.default.moveItem(at: from, to: to); code = 0 } catch { return trouble = "이름을 변경할 수 없습니다: \(error.localizedDescription)" } }
+            guard code == 0 else { return trouble = code == EEXIST ? taken(to) : "이름을 변경할 수 없습니다: \(String(cString: strerror(code)))" }
             coordinator.item(at: from, didMoveTo: to)
             document.fileURL = to
         }
-        return trouble ?? failure.map { "이름을 바꾸지 못했습니다: \($0.localizedDescription)" }
+        return trouble ?? failure.map { "이름을 변경할 수 없습니다: \($0.localizedDescription)" }
     }
 
     private func end() {

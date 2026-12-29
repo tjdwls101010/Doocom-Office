@@ -37,12 +37,12 @@ struct WaitingTests {
         var shown: [String] = []
         StartView.reveal = { shown.append($0.lastPathComponent) }
         let start = clock.measure { bench.window.export("pdf", to: url) }
-        #expect(bench.window.exporting != nil && act(bench)?.title == "멈추기")
+        #expect(bench.window.exporting != nil && act(bench)?.title == "중단")
         bench.page.insertText("나중에 친 글", replacementRange: NSRange(location: NSNotFound, length: 0))
         bench.window.refreshNow()
         // 다른 내보내기를 겹쳐 시작하지 않는다.
         bench.window.export("pdf", to: url)
-        #expect(said(bench).contains("앞의 내보내기가 끝난 뒤에"))
+        #expect(said(bench).contains("진행 중인 내보내기가 끝난 후"))
         // 한 번 늦은 것은 이 Mac이 바빠 차례를 늦게 받은 것일 수 있다. 주 스레드가 일을 하고 있었다면 만드는 동안의 대부분을 멈춘다.
         var (sawProgress, stalled) = (false, Duration.zero)
         let began = clock.now
@@ -72,7 +72,7 @@ struct WaitingTests {
         bench.window.export("pdf", to: url)
         act(bench)?.press()
         wait { bench.window.exporting == nil }
-        #expect(!FileManager.default.fileExists(atPath: url.path) && said(bench) == "내보내기를 멈췄습니다. 만든 파일은 없습니다" && act(bench) == nil)
+        #expect(!FileManager.default.fileExists(atPath: url.path) && said(bench) == "내보내기를 중단했습니다. 생성된 파일이 없습니다" && act(bench) == nil)
         let export = ImageExport(session: bench.session, name: "그림")
         #expect(throws: ExportJob.Interrupted.self) { _ = try export.work(to: folder)({ done, _ in done < 2 }) }
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 2)
@@ -93,7 +93,7 @@ struct WaitingTests {
         for width in [CGFloat(640), 1240] {
             bench.resize(CGSize(width: width, height: 760))
             let status = bench.window.workspace.status
-            status.say("PDF로 내보내는 중: 123/609쪽", act: ("멈추기", {}), stays: true, fraction: 0.2)
+            status.say("PDF로 내보내는 중: 123/609쪽", act: ("중단", {}), stays: true, fraction: 0.2)
             status.layoutSubtreeIfNeeded()
             let frame = try #require(status.act).frame
             #expect(frame.minX > 0 && frame.maxX <= status.fontsPlace.minX, "\(frame)")

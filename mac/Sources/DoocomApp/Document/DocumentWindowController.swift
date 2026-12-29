@@ -416,10 +416,10 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// 커서가 다른 칸에 들어갔거나, 셀 블록이나 개체를 골랐을 때 할 말. 눈으로는 칠해진 것을 보고 안다.
     static func told(from old: SelectionContext, to new: SelectionContext) -> String? {
         guard new != old else { return nil }
-        if new.isObjectPicked { return new.object.map { "\(Dialogs.objectNames[$0.kind] ?? "개체") 고름" } }
+        if new.isObjectPicked { return new.object.map { "\(Dialogs.objectNames[$0.kind] ?? "개체") 선택됨" } }
         if let span = new.selected.cells.flatMap(CellSpan.init) {
             let (first, last) = ("\(span.rows.lowerBound)행 \(span.columns.lowerBound)열", "\(span.rows.upperBound)행 \(span.columns.upperBound)열")
-            return first == last ? "\(first) 고름" : "\(first)부터 \(last)까지 고름"
+            return first == last ? "\(first) 선택됨" : "\(first)부터 \(last)까지 선택됨"
         }
         guard new.table != nil else { return old.table == nil ? nil : "표를 벗어남" }
         return new.table != old.table || new.cell != old.cell ? (old.table == nil ? "표, " : "") + (new.cellName?.spoken ?? "") : nil
@@ -542,7 +542,7 @@ extension DocumentWindowController {
     func holdsClosing(before what: String = "닫기") -> Bool {
         guard let trying else { return false }
         window.map(Tabs.bring)
-        trying.comeForward(saying: "\(what) 전에 이 모양을 어떻게 할지 골라 주세요: “설정” 또는 “취소”")
+        trying.comeForward(saying: "\(what) 전에 이 모양을 적용할지 선택하세요: “설정” 또는 “취소”")
         return true
     }
 
@@ -628,8 +628,8 @@ extension DocumentWindowController: PageViewDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let now = self.workspace.status.message?.text
-                let words = [now == before ? nil : now, "뒤의 작업 \(own.count)개를 지웠습니다"].compactMap { $0 }.joined(separator: " · ")
-                self.workspace.status.say(words, act: ("되살리기", { [weak self] in self?.restoreDropped(own.id) }))
+                let words = [now == before ? nil : now, "이후의 작업 \(own.count)개가 삭제되었습니다"].compactMap { $0 }.joined(separator: " · ")
+                self.workspace.status.say(words, act: ("복구", { [weak self] in self?.restoreDropped(own.id) }))
             }
         }
     }
@@ -654,7 +654,7 @@ extension DocumentWindowController: PageViewDelegate {
         case .cancelled: say(nil)
         case .unknown(let keys):
             NSSound.beep()
-            say("\(keys)는 쓰지 않는 단축키입니다")
+            say("\(keys)는 지정되지 않은 단축키입니다")
         case .pass: return false
         }
         return true

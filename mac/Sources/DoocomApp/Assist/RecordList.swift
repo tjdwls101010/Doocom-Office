@@ -10,7 +10,7 @@ final class RecordList: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     private let find: (String) -> [RecordHit]
     private let table = RecordTable()
-    private lazy var search = TextBox("지난 대화 찾기", placeholder: "모든 문서의 대화에서 찾기", icon: .symbol("magnifyingglass")) { [weak self] _ in self?.renew(isNewQuery: true) }
+    private lazy var search = TextBox("지난 대화 검색", placeholder: "모든 문서의 대화에서 검색", icon: .symbol("magnifyingglass")) { [weak self] _ in self?.renew(isNewQuery: true) }
     private let nothing = Label("", Typeface.body, Palette.secondaryText, wraps: true)
     /// 고를 수 없는 까닭이나 하지 못한 일
     private let note = Label("", Typeface.label, Palette.secondaryText, wraps: true)
@@ -83,11 +83,11 @@ final class RecordList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         if hadFocus { window?.makeFirstResponder(selected == nil ? first : table) }
     }
 
-    private func tellCount() { Announcer.say(lines.isEmpty ? (isPartial() ? nil : "찾는 대화가 없습니다") : "\(lines.filter { if case .hit = $0 { true } else { false } }.count)개, \(spoken)", from: self) }
+    private func tellCount() { Announcer.say(lines.isEmpty ? (isPartial() ? nil : "검색 결과가 없습니다") : "\(lines.filter { if case .hit = $0 { true } else { false } }.count)개, \(spoken)", from: self) }
 
     private func show(isSame: Bool = false) {
         if !isSame { table.reloadData() }
-        nothing.stringValue = isSearching ? (isPartial() ? "찾는 중…" : "찾는 대화가 없습니다") : "이 문서의 지난 대화가 없습니다.\n다른 문서의 대화는 찾아서 엽니다."
+        nothing.stringValue = isSearching ? (isPartial() ? "검색 중…" : "검색 결과가 없습니다") : "이 문서의 지난 대화가 없습니다.\n다른 문서의 대화는 찾아서 엽니다."
         nothing.isHidden = !lines.isEmpty
         let words = told ?? trouble()
         if note.stringValue != words ?? "" { note.stringValue = words ?? "" }
@@ -217,7 +217,7 @@ final class RecordRow: NSView {
         document.isHidden = hit.isHere
         let words = Label(hit.words ?? Self.when(hit.record.changed), Typeface.label, Palette.secondaryText)
         let detail = row([document, words], spacing: 4)
-        let close = CloseMark("지우기") { onDelete() }
+        let close = CloseMark("삭제") { onDelete() }
         for own in [title, words] {
             own.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             own.lineBreakMode = .byTruncatingTail
@@ -236,7 +236,7 @@ final class RecordRow: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(Self.spoken(hit))
-        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "지우기") { [weak self] in self?.onDelete(); return true }])
+        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "삭제") { [weak self] in self?.onDelete(); return true }])
     }
 
     @available(*, unavailable)

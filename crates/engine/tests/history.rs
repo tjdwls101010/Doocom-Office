@@ -320,7 +320,7 @@ fn 버린_작업을_되살리면_버리기_직전이고_암호는_지금_것이�
     let mut expected = before;
     expected.protection = locked.protection.clone();
     assert_eq!(session.document(), &expected);
-    assert_eq!(session.undo_name(), Some("버린 작업 되살리기"));
+    assert_eq!(session.undo_name(), Some("삭제된 작업 복구"));
     assert!(session.dropped_work().is_empty() && !session.restore_dropped(dropped[0].id));
     session.undo();
     assert_eq!(session.document(), &locked);

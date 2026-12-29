@@ -49,7 +49,7 @@ extension DocumentWindowController {
         case .nextDifference(let way): goToDifference(way)
         case .endComparing: endComparing()
         case .stepTab(let way): window.map { Tabs.step(from: $0, by: way) }
-        case .detachTab: window.map { if !Tabs.detach($0) { say("열려 있는 창을 닫은 뒤에 옮길 수 있습니다", isUrgent: true) } }
+        case .detachTab: window.map { if !Tabs.detach($0) { say("열려 있는 대화상자를 닫은 후 이동할 수 있습니다", isUrgent: true) } }
         case .mergeWindows: window.map(Tabs.merge)
         case .closeOtherTabs: window.map { own in Tabs.close(Tabs.all(with: own).filter { $0 !== own }) }
         case .closeWindow: window.map { Tabs.close(Tabs.all(with: $0)) }
@@ -99,7 +99,7 @@ extension DocumentWindowController {
         guard yielding == nil, let gone = before.right.subtracting(after.right).first(where: { $0 == .assist ? own.assist : own.inspector }) else { return }
         var closed = own
         closed.sidebar = false
-        let way = own.sidebar && PanelRule.holdsBoth(closed, width: width) ? "창을 넓히거나 사이드바를 닫으면" : "창을 넓히면"
+        let way = own.sidebar && PanelRule.holdsBoth(closed, width: width) ? "윈도우를 넓히거나 사이드바를 닫으면" : "윈도우를 넓히면"
         let told = "\(gone == .assist ? "두컴 AI를" : "속성 패널을") 잠시 접었습니다. \(way) 함께 보입니다"
         yielding = told
         say(told)
@@ -146,7 +146,7 @@ extension DocumentWindowController {
     /// 고른 글을 찾을 말로 삼기만 한다. 화면은 그대로이고 ⌘G로 이어 찾는다. 다른 앱에서도 그 말로 찾을 수 있다.
     private func findSelection() {
         let text = (session.paragraphText as NSString).substring(with: session.paragraphSelection)
-        guard !text.isEmpty else { return say("한 문단 안의 글을 골라 주세요") }
+        guard !text.isEmpty else { return say("한 문단 안의 글을 선택하세요") }
         workspace.sidebar.find.use(text)
         say("“\(text.count > 20 ? text.prefix(20) + "…" : text)” · ⌘G로 이어 찾습니다")
     }
@@ -156,7 +156,7 @@ extension DocumentWindowController {
         let presses = blockPresses + 1
         pageView.isExtending = true
         switch presses {
-        case 1: say("블록: 커서를 옮기는 만큼 고릅니다(⎋로 끝내기)")
+        case 1: say("블록: 커서를 이동하는 만큼 선택합니다(⎋로 끝내기)")
         case 2: pageView.selectWord()
         case 3: pageView.selectParagraph()
         default: session.selectAll()
@@ -175,11 +175,11 @@ extension DocumentWindowController {
     /// 커서가 있거나 고른 곳의 모양을 집는다. 섞인 값은 집지 않는다. 다른 창에서도 붙인다.
     private func copyFormat() {
         FormatBrush.picked = (state.char.params, state.para.params)
-        say("모양을 복사했습니다. 입힐 곳을 고르고 ‘모양 붙이기’를 누르세요")
+        say("모양을 복사했습니다. 적용할 곳을 선택하고 ‘모양 붙이기’를 누르세요")
     }
 
     private func pasteFormat() {
-        guard let picked = FormatBrush.picked else { return say("먼저 ‘모양 복사’로 모양을 집어 주세요") }
+        guard let picked = FormatBrush.picked else { return say("먼저 ‘모양 복사’를 사용하세요") }
         run(EngineCall([.charFormat, .paraFormat]) { _ in [(.charFormat, ["set": picked.char]), (.paraFormat, ["set": picked.para])] }.named("모양 붙이기"))
     }
 
@@ -187,18 +187,18 @@ extension DocumentWindowController {
     private func brushFormat() {
         if state.hasSelection, FormatBrush.picked != nil { return pasteFormat() }
         copyFormat()
-        say("모양을 복사했습니다. 입힐 곳을 고르고 다시 누르세요")
+        say("모양을 복사했습니다. 적용할 곳을 선택하고 다시 누르세요")
     }
 
     private func nextMisspelling() {
-        say("맞춤법을 보는 중입니다…")
+        say("맞춤법 검사 중…")
         pageView.spelling.next(in: pageView) { [weak self] in
             guard let self else { return }
             switch $0 {
             case .found(let own, let wrapped):
                 self.go(to: own.from, own.to)
                 self.say(wrapped ? "문서의 처음부터 다시 찾았습니다" : nil)
-            case .none: self.say("맞춤법 오류를 찾지 못했습니다")
+            case .none: self.say("맞춤법 오류가 없습니다")
             case .stopped: self.say(nil)
             }
         }
@@ -206,7 +206,7 @@ extension DocumentWindowController {
 
     /// 고른 낱말 아래에 추천하는 말을 펼친다. 오른쪽 단추 메뉴의 맞춤법 부분과 같다.
     private func suggestSpelling() {
-        guard let mistake = pageView.spelling.mistakeHere(in: pageView) else { return say("고른 곳에 맞춤법 오류가 없습니다. ‘다음 맞춤법 오류’로 찾아갈 수 있습니다") }
+        guard let mistake = pageView.spelling.mistakeHere(in: pageView) else { return say("선택한 곳에 맞춤법 오류가 없습니다. ‘다음 맞춤법 오류’로 이동할 수 있습니다") }
         let menu = NSMenu()
         ContextMenu.addSpelling(mistake, to: menu, self)
         let place = pageView.viewRect(mistake.areas.first ?? session.caret)
@@ -221,13 +221,13 @@ extension DocumentWindowController {
             own.isEnabled = false
             menu.addItem(own)
         }
-        note("이 Mac에 없는 글꼴 → 대신 그리는 글꼴")
+        note("이 Mac에 없는 글꼴 → 대체 글꼴")
         for own in state.missingFonts {
             menu.addItem(ClosureItem("\(own.font) → \(state.substitute(for: own.font) ?? "")") { [weak self] in self?.go(to: own.from, own.to) })
         }
         menu.addItem(.separator())
         note("줄과 쪽은 원래 글꼴의 폭으로 나눕니다")
-        note("원래 글꼴을 설치하면 그 글꼴로 보입니다")
+        note("원래 글꼴을 설치하면 해당 글꼴로 표시됩니다")
         let place = workspace.status.fontsPlace
         Self.popUp(menu, NSPoint(x: place.minX, y: place.minY - 4), workspace.status)
     }
@@ -300,7 +300,7 @@ extension DocumentWindowController {
             }
             let markdown = kind == "md"
             if case .wouldLose(let reason) = try session.exportText(to: url, markdown: markdown) {
-                guard HancomDocument.askLoss(.init(title: "글만 내보내면 빠지는 것이 있습니다", detail: Wording.forPeople(reason), confirm: "그래도 내보내기")) == .accept else { return }
+                guard HancomDocument.askLoss(.init(title: "텍스트로 내보내면 일부 내용이 유실됩니다", detail: Wording.forPeople(reason), confirm: "그래도 내보내기")) == .accept else { return }
                 _ = try session.exportText(to: url, markdown: markdown, allowingLoss: true)
             }
             say("“\(url.lastPathComponent)”로 내보냈습니다" + (isLocked ? ". 이 파일에는 암호가 걸리지 않습니다" : ""))
@@ -331,14 +331,14 @@ extension DocumentWindowController {
         /// 다 만든 뒤에만 덧붙이는 말
         let note: @MainActor () -> String
 
-        static func pdf(_ name: String, note: String) -> Making { Making(doing: "PDF로 내보내는 중", unit: "쪽", stopped: "내보내기를 멈췄습니다", made: { _ in "“\(name)”로 내보냈습니다" }, note: { note }) }
-        static func png(note: String) -> Making { Making(doing: "PNG로 내보내는 중", unit: "쪽", stopped: "내보내기를 멈췄습니다", made: { "PNG 파일 \($0)개를 만들었습니다" }, note: { note }) }
-        static func pictures(note: @escaping @MainActor () -> String) -> Making { Making(doing: "그림을 저장하는 중", unit: "개", stopped: "그림 저장을 멈췄습니다", made: { "그림 파일 \($0)개를 만들었습니다" }, note: note) }
+        static func pdf(_ name: String, note: String) -> Making { Making(doing: "PDF로 내보내는 중", unit: "쪽", stopped: "내보내기를 중단했습니다", made: { _ in "“\(name)”로 내보냈습니다" }, note: { note }) }
+        static func png(note: String) -> Making { Making(doing: "PNG로 내보내는 중", unit: "쪽", stopped: "내보내기를 중단했습니다", made: { "PNG 파일 \($0)개를 생성했습니다" }, note: { note }) }
+        static func pictures(note: @escaping @MainActor () -> String) -> Making { Making(doing: "그림을 저장하는 중", unit: "개", stopped: "그림 저장을 중단했습니다", made: { "그림 파일 \($0)개를 저장했습니다" }, note: note) }
     }
 
     /// PDF와 그림들을 뒤에서 만든다. 상태줄에 진행과 '멈추기'가 있고, 끝나거나 멈추면 만든 것을 Finder에서 볼 수 있다. `place`는 만든 파일이나 그 폴더다.
     func makeFiles(_ making: Making, at place: URL, _ work: @escaping @Sendable (_ goesOn: @escaping (Int, Int) -> Bool) throws -> Int) {
-        guard exporting == nil else { return say("앞의 내보내기가 끝난 뒤에 다시 해 주세요", isUrgent: true) }
+        guard exporting == nil else { return say("진행 중인 내보내기가 끝난 후 다시 시도하세요", isUrgent: true) }
         let job = ExportJob()
         exporting = job
         let owner = document as? HancomDocument
@@ -347,7 +347,7 @@ extension DocumentWindowController {
             guard let owner else { return self?.document == nil && self?.window?.contentView != nil ? self : nil }
             return owner.windowControllers.last as? DocumentWindowController
         }
-        let stop: StatusBarView.Act = ("멈추기", { [weak job] in job?.stop() })
+        let stop: StatusBarView.Act = ("중단", { [weak job] in job?.stop() })
         workspace.status.say(making.doing, act: stop, stays: true, fraction: 0)
         job.onProgress = { done, count in
             guard let own = window(), own.exporting === job else { return }
@@ -359,11 +359,11 @@ extension DocumentWindowController {
             let reveal: StatusBarView.Act = ("Finder에서 보기", { StartView.reveal(place) })
             switch end {
             case .done(let count): status?.say(making.made(count) + making.note(), act: reveal)
-            case .stopped(let count): status?.say("\(making.stopped). " + (count == 0 ? "만든 파일은 없습니다" : making.made(count)), act: count == 0 ? nil : reveal)
+            case .stopped(let count): status?.say("\(making.stopped). " + (count == 0 ? "생성된 파일이 없습니다" : making.made(count)), act: count == 0 ? nil : reveal)
             case .failed(let reason, let count):
-                let told = (count == 0 ? "" : "\(count)개를 만든 뒤 멈췄습니다: ") + reason
+                let told = (count == 0 ? "" : "\(count)개를 생성한 후 중단했습니다: ") + reason
                 // 창이 없으면 상태줄도 없다. 만든 줄 알고 보내러 갈 파일이 없다는 것은 꼭 알아야 한다.
-                if let status { status.say(told, isUrgent: true, act: count == 0 ? nil : reveal) } else { HancomDocument.warn("“\(place.lastPathComponent)”로 내보내지 못했습니다", told) }
+                if let status { status.say(told, isUrgent: true, act: count == 0 ? nil : reveal) } else { HancomDocument.warn("“\(place.lastPathComponent)”로 내보낼 수 없습니다", told) }
             }
         }
     }

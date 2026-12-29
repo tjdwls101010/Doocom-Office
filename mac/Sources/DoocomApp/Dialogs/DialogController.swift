@@ -172,7 +172,7 @@ extension DocumentWindowController {
         default: id
         }
         var spec = Dialogs.spec(id, state, session)
-        if id == .charShape, state.context.selected.kind == .caret { spec.hint = "고른 글이 없어, 이어서 치는 글의 모양이 됩니다." }
+        if id == .charShape, state.context.selected.kind == .caret { spec.hint = "선택한 글이 없어, 이어서 입력하는 글에 적용됩니다." }
         let own = DialogController(spec, model(for: spec, id), for: self)
         own.id = id
         // 지금 쓰는 목록의 탭으로 연다.

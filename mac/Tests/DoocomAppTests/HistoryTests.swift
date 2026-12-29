@@ -73,13 +73,13 @@ struct HistoryTests {
         try write("새 길", at: "s1/p9@0", bench)
         turn()
         let status = bench.window.workspace.status
-        #expect(status.message?.text == "뒤의 작업 2개를 지웠습니다" && status.act?.title == "되살리기")
+        #expect(status.message?.text == "이후의 작업 2개가 삭제되었습니다" && status.act?.title == "복구")
         #expect(names(pane) == ["문서를 연 시점", "입력", "입력*", "버림 2"])
         try Screen.shoot(bench.window.workspace, "기록-버린 것")
         #expect(Screen.faults(in: pane).isEmpty, "\(Screen.faults(in: pane))")
         status.act?.press()
         #expect(bench.session.paragraphs.map(\.text) == before && status.message == nil)
-        #expect(names(pane) == ["문서를 연 시점", "입력", "입력", "버린 작업 되살리기*"])
+        #expect(names(pane) == ["문서를 연 시점", "입력", "입력", "삭제된 작업 복구*"])
         bench.page.undo(nil)
         bench.window.refreshNow()
         try write("오타", at: "s1/p9@0", bench)
@@ -192,7 +192,7 @@ struct HistoryTests {
         let (bench, pane) = try open()
         for (index, text) in ["하나", "둘", "셋"].enumerated() { try write(text, at: "s1/p\(index * 2 + 3)@0", bench) }
         pane.reload()
-        for (command, words) in [("char.bold", "뒤의 작업 2개를 지웠습니다"), ("char.larger", "글자 크기")] as [(CommandID, String)] {
+        for (command, words) in [("char.bold", "이후의 작업 2개가 삭제되었습니다"), ("char.larger", "글자 크기")] as [(CommandID, String)] {
             pane.pick(1)
             bench.window.refreshNow()
             try bench.pick(.text("s1/p1", 0, 2))
@@ -200,7 +200,7 @@ struct HistoryTests {
             bench.window.perform(command)
             turn()
             let told = bench.window.workspace.status.message?.text ?? ""
-            #expect(told.contains("지웠습니다") && told.contains(words), "\(command): \(told)")
+            #expect(told.contains("삭제되었습니다") && told.contains(words), "\(command): \(told)")
             bench.window.workspace.status.act?.press()
             pane.reload()
         }
@@ -224,7 +224,7 @@ struct HistoryTests {
         let locked = Bench(try EngineSession(opening: fixture("distributed.hwp")))
         locked.resize(CGSize(width: 1240, height: 800))
         locked.window.perform("view.history")
-        #expect(locked.window.workspace.sidebar.history.descendants(Label.self).contains { !$0.isHidden && $0.stringValue.contains("고칠 수 없는 문서") })
+        #expect(locked.window.workspace.sidebar.history.descendants(Label.self).contains { !$0.isHidden && $0.stringValue.contains("편집할 수 없는 문서") })
     }
 
     @Test("한 문단을 이어 치면 줄이 하나고, 탭을 열어 두어도 치는 시간이 닫았을 때와 비슷하다")

@@ -21,7 +21,7 @@ struct NumberTests {
     private static func prepare(_ id: DialogID, _ hand: Hand) throws {
         switch id {
         case .tabs: try hand.set("탭 추가")
-        case .createTable: try hand.set("너비", "직접 정하기"); try hand.set("높이", "직접 정하기")
+        case .createTable: try hand.set("너비", "직접 지정"); try hand.set("높이", "직접 지정")
         case .columns: try hand.set("개수", "2")
         case .pageNumber: try hand.set("이 쪽의 번호", "새 번호로 시작")
         default: break
@@ -112,7 +112,7 @@ struct NumberTests {
         bench.window.present(.bookmark)
         let bookmark = try #require(bench.window.dialog)
         bookmark.confirm()
-        #expect(said(bookmark) == ["책갈피의 이름을 넣어 주세요"])
+        #expect(said(bookmark) == ["책갈피 이름을 입력하세요"])
         try Hand(view: bookmark.view).set("이름", "새 이름")
         #expect(said(bookmark).isEmpty)
     }

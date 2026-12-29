@@ -49,7 +49,7 @@ final class UpdateView: Surface, OpeningScreen {
             newsHeight,
             holder.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), holder.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor), holder.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
         ])
-        news.setAccessibilityLabel("바뀐 점")
+        news.setAccessibilityLabel("변경 사항")
         bar.setAccessibilityLabel("진행")
         NotificationCenter.default.addObserver(self, selector: #selector(update), name: Updates.changed, object: updates)
         update()
@@ -100,12 +100,12 @@ final class UpdateView: Surface, OpeningScreen {
         case .checking: ("업데이트를 확인하는 중", "지금 버전은 \(now)입니다.")
         case .latest: ("최신 버전입니다", "지금 버전은 \(now)입니다.")
         case .found(let own): (Wording.with("으로", "로", after: own.version) + " 업데이트할 수 있습니다", "지금 버전은 \(now)입니다.")
-        case .downloading(let own, _): ("\(own.version) 받는 중", "창을 닫아도 계속 받습니다. 받는 동안 문서를 고쳐도 됩니다.")
-        case .unpacking(let own): ("\(own.version) 받는 중", "받은 파일을 확인하고 있습니다.")
-        case .ready(let own, false): (Wording.with("을", "를", after: own.version) + " 쓸 준비가 됐습니다", "앱을 종료하면 바뀌고 다시 켜집니다.")
-        case .ready(let own, true): (Wording.with("을", "를", after: own.version) + " 쓸 준비가 됐습니다", "다시 켜면 열어 둔 문서를 다시 엽니다. 지금 다시 켜지 않아도 앱을 종료할 때 바뀝니다.")
-        case .quitting: ("다시 켜는 중", "앱을 바꾸고 열어 두었던 문서를 다시 엽니다.")
-        case .failed(let own): ("업데이트하지 못했습니다", own.text)
+        case .downloading(let own, _): ("\(own.version) 다운로드 중", "윈도우를 닫아도 다운로드가 계속됩니다. 다운로드하는 동안 문서를 편집할 수 있습니다.")
+        case .unpacking(let own): ("\(own.version) 다운로드 중", "다운로드한 파일을 확인하고 있습니다.")
+        case .ready(let own, false): (Wording.with("을", "를", after: own.version) + " 설치할 준비가 되었습니다", "앱을 종료하면 업데이트한 후 재실행합니다.")
+        case .ready(let own, true): (Wording.with("을", "를", after: own.version) + " 설치할 준비가 되었습니다", "재실행하면 열려 있던 문서를 다시 엽니다. 지금 재실행하지 않아도 앱을 종료할 때 업데이트됩니다.")
+        case .quitting: ("재실행하는 중", "앱을 업데이트하고 열려 있던 문서를 다시 엽니다.")
+        case .failed(let own): ("업데이트할 수 없습니다", own.text)
         }
     }
 
@@ -122,11 +122,11 @@ final class UpdateView: Surface, OpeningScreen {
         case .ready(_, let canCancel): (canCancel ? [PushButton("업데이트 취소") { [weak self] in
             self?.updates.cancel()
             self?.close()
-        }] : []) + [later(), PushButton("지금 다시 켜기", isPrimary: true, key: "\r") { [weak self] in self?.updates.relaunch() }]
+        }] : []) + [later(), PushButton("지금 재실행", isPrimary: true, key: "\r") { [weak self] in self?.updates.relaunch() }]
         case .failed(let own): [PushButton("닫기") { [weak self] in self?.close() }] + own.ways.reversed().map { way in
             switch way {
             case .again: PushButton("다시 시도", isPrimary: true, key: "\r") { [weak self] in self?.updates.check() }
-            case .download: PushButton("직접 내려받기") { URL(string: Brand.current.repository + "/releases/latest").map(Self.browse) }
+            case .download: PushButton("직접 다운로드") { URL(string: Brand.current.repository + "/releases/latest").map(Self.browse) }
             }
         }
         }

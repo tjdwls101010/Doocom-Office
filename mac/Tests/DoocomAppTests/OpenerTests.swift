@@ -69,12 +69,12 @@ struct OpenerTests {
             let (own, system) = make(was, store: store)
             #expect(own.former == nil)
             await own.take()
-            #expect(own.now == .ours && system.now == Self.all("doocom") && own.former == "전의 앱")
+            #expect(own.now == .ours && system.now == Self.all("doocom") && own.former == "이전 앱")
             // 다시 눌러도 우리를 전의 앱으로 적지 않는다.
             await own.take()
             #expect(system.asked.count == 4)
             let next = Openers(system, store: store, own: own.own)
-            #expect(next.former == "전의 앱")
+            #expect(next.former == "이전 앱")
             await next.giveBack()
             #expect(system.now == was && next.now == .mixed && next.former == nil)
         }

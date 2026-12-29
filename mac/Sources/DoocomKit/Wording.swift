@@ -11,7 +11,7 @@ public enum Wording {
         text = text.replacing(#"(?s)\.?\s*\#(mark)의 인자 예: .*$"#, "").replacing(#" ?\([^()]*\#(address)[^()]*\)"#, "")
         // 인자의 꼴과 정규식이 틀린 까닭은 라이브러리가 영어로 말한다.
         if text.hasPrefix("정규식을 읽지 못했다") { return "정규식이 맞지 않습니다" }
-        if text.range(of: "^(invalid|missing|unknown|duplicate|expected|EOF)[ ,]", options: .regularExpression) != nil { return "넣은 값을 쓸 수 없습니다" }
+        if text.range(of: "^(invalid|missing|unknown|duplicate|expected|EOF)[ ,]", options: .regularExpression) != nil { return "입력한 값을 사용할 수 없습니다" }
         return restored(text.components(separatedBy: "\n").map { line($0, quotes) }.joined(separator: "\n"), quotes)
     }
 

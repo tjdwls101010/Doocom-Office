@@ -5,14 +5,14 @@ import Foundation
 /// 누름틀, 책갈피, 하이퍼링크. 넣는 것과 고치는 것이 같은 칸을 쓰고, 고칠 때의 값은 `field.format`의 `set` 안에 있다.
 extension Dialogs {
     static let clickHere = DialogSpec(
-        title: "누름틀", width: 420, tabs: [clickHereTab(.fieldClickHere)], confirm: "넣기", usual: [.engine(.fieldClickHere): ["guide": "이곳을 누르고 내용을 넣으세요", "form_editable": true]]
+        title: "누름틀", width: 420, tabs: [clickHereTab(.fieldClickHere)], confirm: "넣기", usual: [.engine(.fieldClickHere): ["guide": "이곳을 누르고 내용을 입력하세요", "form_editable": true]]
     )
     static let editClickHere = DialogSpec(title: "누름틀 고치기", width: 420, tabs: [clickHereTab(.fieldFormat, "set.")])
 
     private static func clickHereTab(_ command: EngineName, _ prefix: String = "") -> DialogSpec.Tab {
         .init("", command, [
             .init(nil, [
-                [.text(prefix + "guide", "안내문")], [.text(prefix + "memo", "메모", placeholder: "채울 사람에게 보일 도움말")], [.text(prefix + "name", "필드 이름", placeholder: "이름으로 채울 때 씁니다")],
+                [.text(prefix + "guide", "안내문")], [.text(prefix + "memo", "메모", placeholder: "채울 사람에게 보일 도움말")], [.text(prefix + "name", "필드 이름", placeholder: "이름으로 채울 때 사용합니다")],
             ]),
         ])
     }
@@ -23,7 +23,7 @@ extension Dialogs {
             title: "책갈피", width: 380,
             tabs: [.init("", .fieldBookmark, [
                 .init(nil, [[.text("name", "이름", placeholder: "예: 추진 일정")]]),
-                .init(nil, [[.note((wraps ? "고른 글에" : "커서가 있는 곳에") + " 이름을 붙입니다. 하이퍼링크와 찾아가기에서 이 이름으로 갈 수 있습니다.")]]),
+                .init(nil, [[.note((wraps ? "선택한 글에" : "커서가 있는 곳에") + " 이름을 붙입니다. 하이퍼링크와 찾아가기에서 이 이름으로 갈 수 있습니다.")]]),
             ])],
             confirm: "넣기",
             steps: { model in
@@ -35,7 +35,7 @@ extension Dialogs {
     }
     static let editBookmark = DialogSpec(
         title: "책갈피 이름 바꾸기", width: 380,
-        tabs: [.init("", .fieldFormat, [.init(nil, [[.text("set.name", "이름")]]), .init(nil, [[.note("이 책갈피로 가던 하이퍼링크는 따라 바뀌지 않습니다.")]])])],
+        tabs: [.init("", .fieldFormat, [.init(nil, [[.text("set.name", "이름")]]), .init(nil, [[.note("이 책갈피에 연결된 하이퍼링크는 함께 변경되지 않습니다.")]])])],
         steps: { model in
             _ = try bookmarkName(model.scope(.engine(.fieldFormat)).string("set.name"))
             return model.steps
@@ -43,7 +43,7 @@ extension Dialogs {
     )
 
     private static func bookmarkName(_ text: String) throws -> String {
-        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { throw DialogProblem("책갈피의 이름을 넣어 주세요") }
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { throw DialogProblem("책갈피 이름을 입력하세요") }
         return text
     }
 
@@ -87,7 +87,7 @@ extension Dialogs {
         let isInside: Field.Condition = { $0.string(prefix + "kind") == "bookmark" }
         return [
             [.choice(prefix + "kind", "연결할 곳", [("web", "웹 주소"), ("mail", "전자 우편"), ("bookmark", "이 문서의 책갈피"), ("file", "다른 문서")])],
-            [.text(prefix + "target", "주소", placeholder: "예: www.example.com (https://는 저절로 붙습니다)", if: { !isInside($0) })],
+            [.text(prefix + "target", "주소", placeholder: "예: www.example.com (https://는 자동으로 추가됩니다)", if: { !isInside($0) })],
             [.choice(prefix + "target", "책갈피", bookmarks.isEmpty ? [("", "책갈피가 없습니다")] : bookmarks.map { ($0, $0) }, if: { isInside($0) && !bookmarks.isEmpty })],
         ]
     }
@@ -97,7 +97,7 @@ extension Dialogs {
         let target = scope.string(prefix + "target")
         // 두 칸이 같은 값을 쓰므로, 웹 주소를 쓰다가 갈래를 바꾸면 책갈피 칸은 비어 보이는데 주소가 남아 있다.
         if target.trimmingCharacters(in: .whitespaces).isEmpty || kind == "bookmark" && !bookmarks.contains(target) {
-            throw DialogProblem(kind != "bookmark" ? "연결할 주소를 넣어 주세요" : bookmarks.isEmpty ? "연결할 책갈피가 없습니다. 먼저 입력 메뉴에서 책갈피를 넣어 주세요" : "연결할 책갈피를 골라 주세요")
+            throw DialogProblem(kind != "bookmark" ? "연결할 주소를 입력하세요" : bookmarks.isEmpty ? "연결할 책갈피가 없습니다. 먼저 입력 메뉴에서 책갈피를 추가하세요" : "연결할 책갈피를 선택하세요")
         }
         return ["kind": .string(kind), "target": .string(LinkTarget.completed(scope.string(prefix + "target"), kind: kind))]
     }

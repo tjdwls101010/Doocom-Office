@@ -18,8 +18,8 @@ final class PaletteView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     private let close: @MainActor () -> Void
     private var results: [Command] = []
     private let table = NSTableView()
-    private let empty = Label("찾는 기능이 없습니다. 다른 이름이나 초성으로 찾아 보세요.", Typeface.body, Palette.secondaryText)
-    private(set) lazy var box = TextBox("모든 기능 검색", placeholder: "기능 이름, 초성(ㅈㄱ), 영어로 찾기", icon: .symbol("magnifyingglass")) { [weak self] in self?.search($0) }
+    private let empty = Label("검색 결과가 없습니다. 다른 이름이나 초성으로 검색해 보세요.", Typeface.body, Palette.secondaryText)
+    private(set) lazy var box = TextBox("모든 기능 검색", placeholder: "기능 이름, 초성(ㅈㄱ), 영어로 검색", icon: .symbol("magnifyingglass")) { [weak self] in self?.search($0) }
     /// 아무것도 치지 않았을 때 보일 것. 사무 문서에서 자주 찾는 차례다.
     private static let usual: [CommandID] = [
         "char.shape", "para.shape", "style.dialog", "table.create", "insert.picture", "page.setup", "page.number", "page.header-footer", "insert.footnote", "edit.replace", "file.pdf", "help.shortcuts",

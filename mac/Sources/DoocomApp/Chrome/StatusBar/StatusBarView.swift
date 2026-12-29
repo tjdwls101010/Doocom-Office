@@ -94,7 +94,7 @@ final class StatusBarView: Surface, ShowsAccent {
         update?.removeFromSuperview()
         update = title.map { title in
             let own = ToolButton(title, icon: nil, look: .menu) { [host] _ in host.perform("app.update") }
-            own.toolTip = "업데이트 창 열기"
+            own.toolTip = "업데이트 윈도우 열기"
             addSubview(own)
             return own
         }
@@ -241,7 +241,7 @@ final class StatusBarView: Surface, ShowsAccent {
         assist?.removeFromSuperview()
         assist = assistTitle.map { title in
             let own = ToolButton(title, icon: nil, look: .menu) { [weak self] _ in self?.onAssist() }
-            own.toolTip = state.assist.isWorking ? "두컴 AI 보기" : "두컴 AI가 고치고 아직 확인하지 않은 곳. 저장하면 보이는 대로 저장됩니다"
+            own.toolTip = state.assist.isWorking ? "두컴 AI 보기" : "두컴 AI가 고친 후 아직 확인하지 않은 곳입니다. 저장하면 보이는 대로 저장됩니다"
             addSubview(own)
             return own
         }
@@ -252,7 +252,7 @@ final class StatusBarView: Surface, ShowsAccent {
         fonts?.removeFromSuperview()
         fonts = fontsTitle.map { title in
             let own = ToolButton(title, icon: nil, look: .menu) { [host] _ in host.perform("tools.missing-fonts") }
-            own.toolTip = "이 Mac에 없어 다른 글꼴로 그리는 것들"
+            own.toolTip = "이 Mac에 없어 다른 글꼴로 표시하는 글꼴"
             addSubview(own)
             return own
         }

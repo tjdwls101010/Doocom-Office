@@ -23,7 +23,7 @@ final class ImageExport: NSObject, NSOpenSavePanelDelegate {
     init(session: EngineSession, name: String, warning: String? = nil) {
         // 창에 보이는 이름의 `/`는 디스크 이름의 `:`이다. 그대로 두면 하위 폴더가 된다.
         (pages, self.name) = (session.printed(), name.replacing("/", with: ":"))
-        message = [warning, "쪽마다 PNG 파일 하나를 만듭니다. 파일을 둘 폴더를 고르세요."].compactMap { $0 }.joined(separator: "\n")
+        message = [warning, "쪽마다 PNG 파일을 하나씩 생성합니다. 저장할 폴더를 선택하세요."].compactMap { $0 }.joined(separator: "\n")
         super.init()
         range.placeholderString = "모두 (예: 1-3, 7)"
         range.setAccessibilityLabel("내보낼 쪽")
@@ -64,7 +64,7 @@ final class ImageExport: NSObject, NSOpenSavePanelDelegate {
             (page - 1, folder.appending(path: "\(name)-\(String(format: "%03d", page)).png"))
         }
         if let taken = files.first(where: { FileManager.default.fileExists(atPath: $0.1.path) }) {
-            throw Problem("이 폴더에 “\(taken.1.lastPathComponent)” 파일이 이미 있습니다. 다른 폴더를 고르거나 새 폴더를 만드세요.")
+            throw Problem("이 폴더에 “\(taken.1.lastPathComponent)” 파일이 이미 있습니다. 다른 폴더를 선택하거나 새 폴더를 만드세요.")
         }
         return files
     }
@@ -88,7 +88,7 @@ final class ImageExport: NSObject, NSOpenSavePanelDelegate {
         var pages = Set<Int>()
         for part in parts {
             let ends = part.split(whereSeparator: { "-–~".contains($0) }).map { Int($0.trimmingCharacters(in: .whitespaces)) }
-            guard (1...2).contains(ends.count), let first = ends[0], let last = ends[ends.count - 1], first <= last else { throw Problem("“\(part)”은 쪽 범위가 아닙니다. 1-3, 7처럼 적으세요.") }
+            guard (1...2).contains(ends.count), let first = ends[0], let last = ends[ends.count - 1], first <= last else { throw Problem("“\(part)”은 쪽 범위가 아닙니다. 1-3, 7과 같이 입력하세요.") }
             guard first >= 1, last <= count else { throw Problem("이 문서는 \(count)쪽까지입니다.") }
             pages.formUnion(first...last)
         }

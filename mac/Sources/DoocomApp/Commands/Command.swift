@@ -169,35 +169,35 @@ enum Need: Equatable, Sendable {
     case style(Int)
 
     static let notReady = "아직 준비 중인 기능입니다"
-    static let readOnly = "배포용 문서라 읽기만 할 수 있습니다"
-    static let trying = "모양 창에서 “설정”이나 “취소”를 누른 뒤에 쓸 수 있습니다"
-    static let allPages = "모든 쪽 보기에서는 쓸 수 없습니다. 쪽을 두 번 누르면 그 쪽으로 갑니다"
+    static let readOnly = "배포용 문서는 읽기만 할 수 있습니다"
+    static let trying = "모양 대화상자에서 “설정”이나 “취소”를 클릭한 후 사용할 수 있습니다"
+    static let allPages = "모든 쪽 보기에서는 사용할 수 없습니다. 쪽을 이중 클릭하면 해당 쪽으로 이동합니다"
     static let noCopies = "배포용 문서는 인쇄하거나 내보낼 수 없습니다"
 
     /// 갖춰지지 않았으면 그 이유. 그대로 사용자에게 보인다.
     func missing(in state: DocumentState) -> String? {
         let context = state.context
         return switch self {
-        case .selection: state.hasSelection ? nil : "먼저 글을 골라 주세요"
-        case .table: context.table != nil ? nil : "커서가 표 안에 있을 때 쓸 수 있습니다"
-        case .cells: context.selected.kind == .cells ? nil : "셀 블록을 잡은 뒤에 쓸 수 있습니다(F5)"
-        case .object: context.object != nil || context.table != nil ? nil : "표나 그림을 고른 뒤에 쓸 수 있습니다"
-        case .figure: context.object != nil ? nil : "그림이나 도형을 고른 뒤에 쓸 수 있습니다"
+        case .selection: state.hasSelection ? nil : "먼저 글을 선택하세요"
+        case .table: context.table != nil ? nil : "커서가 표 안에 있을 때 사용할 수 있습니다"
+        case .cells: context.selected.kind == .cells ? nil : "셀 블록을 설정하면 사용할 수 있습니다(F5)"
+        case .object: context.object != nil || context.table != nil ? nil : "표나 그림을 선택하면 사용할 수 있습니다"
+        case .figure: context.object != nil ? nil : "그림이나 도형을 선택하면 사용할 수 있습니다"
         case .picture:
             switch state.picture {
             case .found: nil
-            case .none: "그림을 고른 뒤에 쓸 수 있습니다"
+            case .none: "그림을 선택하면 사용할 수 있습니다"
             case .empty(let reason): reason
             }
-        case .writing: context.isObjectPicked ? "글을 고르거나 글 안에 커서를 둔 뒤에 쓸 수 있습니다" : nil
-        case .field(let kind): state.field?.kind == kind ? nil : "커서가 \(["click_here": "누름틀", "hyperlink": "하이퍼링크"][kind] ?? "책갈피")에 있을 때 쓸 수 있습니다"
+        case .writing: context.isObjectPicked ? "글을 선택하거나 글 안에 커서를 두면 사용할 수 있습니다" : nil
+        case .field(let kind): state.field?.kind == kind ? nil : "커서가 \(["click_here": "누름틀", "hyperlink": "하이퍼링크"][kind] ?? "책갈피")에 있을 때 사용할 수 있습니다"
         case .undo: state.engine.canUndo ? nil : "되돌릴 것이 없습니다"
         case .missingFonts: state.missingFonts.isEmpty ? "이 문서의 글꼴은 모두 이 Mac에 있습니다" : nil
         case .file: state.hasFile ? nil : "아직 저장한 적이 없는 문서입니다"
-        case .comparing: state.isComparing ? nil : "비교하는 동안 쓸 수 있습니다"
+        case .comparing: state.isComparing ? nil : "비교하는 동안 사용할 수 있습니다"
         case .tabs: state.tabs > 1 ? nil : "이 윈도우에 문서가 하나뿐입니다"
         case .windows: state.windows > 1 ? nil : "문서 윈도우가 하나뿐입니다"
-        case .updates: state.canUpdate ? nil : "이렇게 켠 앱은 업데이트할 수 없습니다"
+        case .updates: state.canUpdate ? nil : "이 방식으로 실행한 앱은 업데이트할 수 없습니다"
         case .edited: state.engine.modified ? nil : "저장한 뒤로 고친 것이 없습니다"
         case .redo: state.engine.canRedo ? nil : "다시 실행할 것이 없습니다"
         case .style(let number): state.styles.count >= number ? nil : "이 문서에는 스타일이 \(state.styles.count)개 있습니다"

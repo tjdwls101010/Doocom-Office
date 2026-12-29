@@ -29,7 +29,7 @@ extension Dialogs {
                     [.check("set.widow_orphan", "외톨이줄 보호: 한 줄만 다른 쪽에 떨어지지 않게")], [.check("set.keep_with_next", "다음 문단과 함께: 같은 쪽에 두기")],
                     [.check("set.keep_lines", "문단 보호: 문단 가운데서 쪽을 나누지 않기")], [.check("set.page_break_before", "문단 앞에서 항상 쪽 나누기")],
                 ]),
-                .init("글자 놓기", [
+                .init("글자 배치", [
                     [.choice("set.vertical_alignment", "세로 정렬", [("baseline", "글꼴 기준"), ("top", "위"), ("center", "가운데"), ("bottom", "아래")]), .choice("set.wrap", "줄이 넘치면", [("break", "줄을 바꿈"), ("squeeze", "한 줄에 좁혀 넣음"), ("overflow", "넘친 채로 둠")])],
                     [.check("set.snap_to_grid", "편집 용지의 줄 격자 쓰기")], [.check("set.font_line_height", "글꼴에 어울리는 줄 높이")],
                     [.check("set.space_hangul_latin", "한글과 영어 사이를 자동으로 띄우기")], [.check("set.space_hangul_digit", "한글과 숫자 사이를 자동으로 띄우기")],
@@ -87,8 +87,8 @@ extension Dialogs {
     static let tabs = DialogSpec(
         title: "탭 설정", width: 440,
         tabs: [.init("", .paraFormat, [
-            .init("탭 자리", [[.custom { TabStopEditor($0) }]]),
-            .init("자동 탭", [[.check("set.tabs.auto_left", "내어쓰기 자리에 자동 탭"), .check("set.tabs.auto_right", "문단 오른쪽 끝에 자동 탭")]]),
+            .init("탭 위치", [[.custom { TabStopEditor($0) }]]),
+            .init("자동 탭", [[.check("set.tabs.auto_left", "내어쓰기 위치에 자동 탭"), .check("set.tabs.auto_right", "문단 오른쪽 끝에 자동 탭")]]),
         ])]
     )
 
@@ -170,7 +170,7 @@ final class TabStopEditor: NSStackView {
         rows = stops.count
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (index, stop) in stops.enumerated() {
-            let at = scope.numberField("탭 자리", unit: .point, range: 0...2000, step: 5) { [weak self] in self?.edit(index, "position", .points($0)) }
+            let at = scope.numberField("탭 위치", unit: .point, range: 0...2000, step: 5) { [weak self] in self?.edit(index, "position", .points($0)) }
             at.show(stop["position"]?.length(in: .point))
             let kind = ChoiceField("종류", Self.kinds) { [weak self] in self?.edit(index, "alignment", .string($0)) }
             kind.show(stop["alignment"]?.string)
@@ -180,7 +180,7 @@ final class TabStopEditor: NSStackView {
             (remove.takesFocus, remove.toolTip) = (true, remove.title)
             addArrangedSubview(row([at, kind, leader, remove]))
         }
-        if stops.isEmpty { addArrangedSubview(Label(scope.properties.isMixed("set.tabs.stops") ? "고른 문단들의 탭이 서로 다릅니다. 탭을 추가하면 모두 바뀝니다." : "정한 탭이 없습니다. 기본 간격으로 띄웁니다.", Typeface.body, Palette.secondaryText)) }
+        if stops.isEmpty { addArrangedSubview(Label(scope.properties.isMixed("set.tabs.stops") ? "선택한 문단의 탭이 서로 다릅니다. 탭을 추가하면 모두 변경됩니다." : "지정한 탭이 없습니다. 기본 간격이 적용됩니다.", Typeface.body, Palette.secondaryText)) }
         let add = ToolButton("탭 추가", icon: .symbol("plus"), look: .named) { [weak self] _ in self?.add() }
         add.takesFocus = true
         addArrangedSubview(add)

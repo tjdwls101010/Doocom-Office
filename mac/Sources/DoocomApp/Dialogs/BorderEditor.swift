@@ -51,7 +51,7 @@ final class BorderEditor: NSStackView {
         width.show(pen["width"]?.string)
         let color = ColorField("선 색") { [weak self] in self?.take("color", $0) }
         color.show(pen["color"]?.string)
-        let changes = CheckBox("켜진 변에 바로 적용") { [weak self] in self?.changesDrawn = $0 }
+        let changes = CheckBox("선택한 변에 바로 적용") { [weak self] in self?.changesDrawn = $0 }
         changes.show(true)
         let line = { (name: String, control: NSView) in row([Label(name, Typeface.body, Palette.secondaryText).fixed(width: 30), control]) }
         let presets = row([preset("없음", []), preset("바깥쪽", [.left, .right, .top, .bottom])] + (inner ? [preset("모두", [.left, .right, .top, .bottom, .vertical, .horizontal])] : []), spacing: Space.tiny)

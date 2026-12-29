@@ -6,18 +6,18 @@ extension Dialogs {
     /// 고른 스타일과 새 이름은 화면만 쓰는 값이다. 무엇을 할지는 누른 단추가 정한다.
     static func styles(_ state: DocumentState) -> DialogSpec {
         let chosen = { (model: FormModel) throws -> JSONValue in
-            guard let name = model.scope(.local)["style"] else { throw DialogProblem("스타일을 골라 주세요") }
+            guard let name = model.scope(.local)["style"] else { throw DialogProblem("스타일을 선택하세요") }
             return name
         }
         return DialogSpec(
             title: "스타일", width: 520,
             tabs: [.init("", .local, [.init(nil, [[.custom { StyleList($0, styles: state.styles) }]])])],
-            confirm: "입히기",
+            confirm: "적용",
             extras: [
                 // 단추는 아래가 아니라 이름 칸의 옆에 있다.
                 .init(title: "지금 모양으로 만들기", act: { model, owner in
                     let name = model.scope(.local).string("new_name").trimmingCharacters(in: .whitespaces)
-                    guard !name.isEmpty else { throw DialogProblem("새 스타일의 이름을 넣어 주세요") }
+                    guard !name.isEmpty else { throw DialogProblem("새 스타일의 이름을 입력하세요") }
                     try owner.runThrowing(EngineCall(.styleCreate) { ["name": .string(name), "like": .string($0.place.to)] })
                     return .closes
                 }, isShown: { _ in false }),
@@ -97,7 +97,7 @@ private final class StyleDetail: NSView {
         scope.model.watch { [weak self] in self?.needsDisplay = true }
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("고른 스타일의 미리보기")
+        setAccessibilityLabel("선택한 스타일 미리보기")
     }
 
     @available(*, unavailable)

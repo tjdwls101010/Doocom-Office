@@ -6,7 +6,7 @@ extension Dialogs {
     /// 이름난 용지의 크기(mm). ISO 216과 JIS P 0138, 미국 용지의 규격이다.
     private static let papers: [(key: String, name: String, size: (Double, Double)?)] = [
         ("a4", "A4 (210 × 297 mm)", (210, 297)), ("a3", "A3 (297 × 420 mm)", (297, 420)), ("a5", "A5 (148 × 210 mm)", (148, 210)), ("b4", "B4 (257 × 364 mm)", (257, 364)),
-        ("b5", "B5 (182 × 257 mm)", (182, 257)), ("letter", "레터 (215.9 × 279.4 mm)", (215.9, 279.4)), ("legal", "리걸 (215.9 × 355.6 mm)", (215.9, 355.6)), ("custom", "직접 정하기", nil),
+        ("b5", "B5 (182 × 257 mm)", (182, 257)), ("letter", "레터 (215.9 × 279.4 mm)", (215.9, 279.4)), ("legal", "리걸 (215.9 × 355.6 mm)", (215.9, 355.6)), ("custom", "직접 지정", nil),
     ]
 
     /// 문서는 길이를 1/7200인치로 적어 A4의 길이가 296.99mm가 된다. 용지 이름의 값으로 보인다.
@@ -108,7 +108,7 @@ extension Dialogs {
             ]),
             .init("첫 쪽에서 감추기", [[.check("set.hide_header", "머리말"), .check("set.hide_footer", "꼬리말"), .check("set.hide_page_number", "쪽 번호"), .check("set.hide_master_page", "바탕쪽")]]),
             .init("보이는 쪽", [[.choice("set.border", "쪽 테두리", shownOn), .choice("set.background", "쪽 배경", shownOn)]]),
-            .init("그 밖에", [
+            .init("기타", [
                 [.check("set.hide_empty_lines", "각 쪽의 첫머리에 오는 빈 줄 감추기")],
                 [.choice("set.direction", "글 방향", [("horizontal", "가로쓰기"), ("vertical", "세로쓰기(영문 눕힘)"), ("vertical_upright", "세로쓰기(영문 세움)")])], [.length("set.default_tab", "기본 탭 간격", .point, 1...500)],
             ]),
@@ -124,8 +124,8 @@ extension Dialogs {
             tabs: [.init("", .columnFormat, [
                 .init("단", [
                     [.number("set.count", "개수", .count, 1...255), .length("set.gap", "사이 간격", .millimeter, 0...200, if: several)],
-                    [.choice("set.kind", "글이 흐르는 법", [("normal", "왼쪽 단부터 채우기"), ("balanced", "단의 높이를 고르게"), ("parallel", "단마다 따로")], if: several)],
-                    [.choice("set.order", "차례", [("from_left", "왼쪽부터"), ("from_right", "오른쪽부터"), ("mirrored", "맞쪽")], if: several)],
+                    [.choice("set.kind", "단 종류", [("normal", "왼쪽 단부터 채우기"), ("balanced", "단의 높이를 고르게"), ("parallel", "단마다 따로")], if: several)],
+                    [.choice("set.order", "순서", [("from_left", "왼쪽부터"), ("from_right", "오른쪽부터"), ("mirrored", "맞쪽")], if: several)],
                 ]),
                 .init("구분선", [[.line("set.line", "종류", if: several), .lineWidth("set.line", "굵기")], [.color("set.line.color", "색", if: { $0.isOn("set.line") })]]),
                 .init("바꿀 곳", [[.choice("scope", "범위", [("here", "지금 단 설정이 시작한 곳부터"), ("from_here", "커서가 있는 문단부터")]).from(.local)]]),
@@ -178,9 +178,9 @@ extension Dialogs {
         return DialogSpec(
             title: "머리말·꼬리말", width: 440,
             tabs: tabs.map(\.spec),
-            confirmTitle: { switch tabs[$0.tab].plan($0) { case .make: "만들기"; case .change: "바꾸기"; case .enter: "들어가 고치기" } },
+            confirmTitle: { switch tabs[$0.tab].plan($0) { case .make: "만들기"; case .change: "바꾸기"; case .enter: "직접 편집" } },
             extras: [
-                .init(title: "들어가 고치기", act: { model, owner in
+                .init(title: "직접 편집", act: { model, owner in
                     if let own = tabs[model.tab].existing(model) { try enter(own, owner) }
                     return .closes
                 }, isShown: { if case .change = tabs[$0.tab].plan($0) { true } else { false } }),
@@ -285,8 +285,8 @@ extension Dialogs {
             let isWritable: Field.Condition = { [unowned self] in if case .enter = plan($0.model) { false } else { true } }
             return .init(name, .local, [
                 .init(nil, [
-                    [.choice(pages, "놓일 쪽", [("every", "모든 쪽"), ("odd", "홀수 쪽"), ("even", "짝수 쪽")]), .icons(alignment, "정렬", [("left", "왼쪽", .symbol("text.alignleft")), ("center", "가운데", .symbol("text.aligncenter")), ("right", "오른쪽", .symbol("text.alignright"))], if: isWritable)],
-                    [.fact("지금 있는 것") { [unowned self] in describe(existing($0)) }],
+                    [.choice(pages, "적용할 쪽", [("every", "모든 쪽"), ("odd", "홀수 쪽"), ("even", "짝수 쪽")]), .icons(alignment, "정렬", [("left", "왼쪽", .symbol("text.alignleft")), ("center", "가운데", .symbol("text.aligncenter")), ("right", "오른쪽", .symbol("text.alignright"))], if: isWritable)],
+                    [.fact("현재 내용") { [unowned self] in describe(existing($0)) }],
                     [.text(text, "글", placeholder: "비워 두면 빈칸으로 시작합니다", if: isWritable).showing([("{pages}", "‹전체 쪽수›"), ("{page}", "‹쪽 번호›")])],
                 ]),
                 .init(nil, [[.custom { [self] scope in
@@ -318,7 +318,7 @@ extension Dialogs {
     }
 
     /// 긴 문단이 쪽을 모두 차지했다. 앞쪽에서 이어진 문단에 달면 앞쪽부터 바뀐다.
-    private static let nowhere = "이 쪽에서 시작하는 문단이 없어 이 쪽에만 할 수 없습니다. 쪽의 첫머리에서 Return을 눌러 문단을 나눈 뒤에 다시 해 주세요."
+    private static let nowhere = "이 쪽에서 시작하는 문단이 없어 이 쪽에만 적용할 수 없습니다. 쪽의 맨 앞에서 Return을 눌러 문단을 나눈 후 다시 시도하세요."
 
     /// 자리가 '없음'이면 모양을 바꿔도 보일 곳이 없다.
     private static let isPlaced: Field.Condition = { $0["place"] != nil && $0["place"] != "none" }
@@ -326,7 +326,7 @@ extension Dialogs {
     static func pageNumber(canRestart: Bool) -> DialogSpec { DialogSpec(
         title: "쪽 번호", width: 420,
         tabs: [.init("", .pageNumber, [
-            .init("자리", [[.custom(numberPlace)]]),
+            .init("위치", [[.custom(numberPlace)]]),
             .init("모양", [[.choice("number", "번호", numberFormats, if: isPlaced), .check("dash", "양옆에 줄표 넣기", if: isPlaced)], canRestart ? [.restart("number", "이 쪽의 번호").from(.numberRestart)] : [.note(nowhere)]]),
         ])],
         steps: { model in
@@ -344,7 +344,7 @@ extension Dialogs {
             ("top", "start", "왼쪽 위"), ("top", "center", "가운데 위"), ("top", "end", "오른쪽 위"), ("top", "outside", "바깥쪽 위"), ("none", "", "없음"),
             ("bottom", "start", "왼쪽 아래"), ("bottom", "center", "가운데 아래"), ("bottom", "end", "오른쪽 아래"), ("bottom", "outside", "바깥쪽 아래"), ("bottom", "inside", "안쪽 아래"),
         ]
-        let grid = PickGrid("쪽 번호의 자리", columns: 5, cell: CGSize(width: 72, height: 80), places.map { edge, align, name in
+        let grid = PickGrid("쪽 번호 위치", columns: 5, cell: CGSize(width: 72, height: 80), places.map { edge, align, name in
             PickGrid.Option(value: "\(edge)-\(align)", name: name) { rect, color in
                 let isPair = align == "outside" || align == "inside"
                 let width: CGFloat = isPair ? 25 : 34
@@ -374,7 +374,7 @@ extension Dialogs {
         return DialogSpec(
             title: "감추기", width: 340,
             tabs: [.init("", .pageHide, [
-                .init("이 쪽에서만 감출 것", [
+                .init("이 쪽에서 감출 항목", [
                     [.check("header", "머리말", if: isOpen), .check("footer", "꼬리말", if: isOpen), .check("page_number", "쪽 번호", if: isOpen)],
                     [.check("master_page", "바탕쪽", if: isOpen), .check("border", "테두리", if: isOpen), .check("background", "배경", if: isOpen)],
                 ]),
@@ -392,14 +392,14 @@ extension Dialogs {
         let restarts = [("continuous", "앞 구역에 이어서"), ("each_section", "구역마다 새로")] + (source == .footnotes ? [("each_page", "쪽마다 새로")] : [])
         return .init(title, source, [
             .init("번호", [
-                [.choice("set.number", "모양", numberFormats), .choice("set.restart", "매기기", restarts)],
+                [.choice("set.number", "모양", numberFormats), .choice("set.restart", "번호 매기기", restarts)],
                 [.text("set.prefix", "앞 글자", isOptional: true, width: 64), .text("set.suffix", "뒤 글자", isOptional: true, width: 64)],
                 [.number("set.start", "시작 번호", .count, 1...65535, if: { $0.string("set.restart") == "each_section" }), .check("set.superscript", "주석의 번호를 위 첨자로")],
             ]),
             .init("구분선", [[.line("set.line", "종류"), .lineWidth("set.line", "굵기")], [.color("set.line.color", "색", if: { $0.isOn("set.line") }), .custom(lineLength)]]),
-            .init("간격과 자리", [
+            .init("간격과 위치", [
                 [.length("set.above_line", "구분선 위", .millimeter, 0...100, step: 0.5), .length("set.below_line", "구분선 아래", .millimeter, 0...100, step: 0.5)],
-                [.length("set.between_notes", "주석 사이", .millimeter, 0...100, step: 0.5), .choice("set.place", "놓을 곳", places)],
+                [.length("set.between_notes", "주석 사이", .millimeter, 0...100, step: 0.5), .choice("set.place", "위치", places)],
                 [.check("set.beneath_text", "글 바로 아래에 이어 놓기")],
             ]),
         ])
@@ -408,7 +408,7 @@ extension Dialogs {
     /// 구분선의 길이는 단에 대한 비율이거나 정한 길이다.
     private static func lineLength(_ scope: FormScope) -> NSView {
         let length = scope.numberField("구분선 길이", unit: .millimeter, range: 0...500, step: 5, width: 84) { scope.set("set.line_length", ["length": .millimeters($0)]) }
-        let kind = ChoiceField("구분선 길이", [.init("third_of_column", "단의 1/3"), .init("column", "단 전체"), .init("length", "정한 길이")]) {
+        let kind = ChoiceField("구분선 길이", [.init("third_of_column", "단의 1/3"), .init("column", "단 전체"), .init("length", "지정한 길이")]) {
             scope.set("set.line_length", $0 == "length" ? ["length": "50mm"] : .string($0))
         }
         scope.model.watch {

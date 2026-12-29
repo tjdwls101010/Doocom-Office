@@ -569,7 +569,7 @@ struct RecoveryTests {
         let banner = controller.workspace.banner
         #expect(banner.shown == nil)
         try type("새 ", in: document)
-        #expect(wait { banner.shown?.text.contains("복구본을 남기지 못했습니다") == true })
+        #expect(wait { banner.shown?.text.contains("복구본을 저장할 수 없습니다") == true })
         try type("글 ", in: document)
         controller.perform("char.bold")
         controller.perform("view.zoom.in")
@@ -657,7 +657,7 @@ struct RecoveryTests {
             for width in [1240, 640] as [CGFloat] {
                 let bench = try Bench.shown(size: CGSize(width: width, height: 500), appearance: appearance)
                 let (workspace, before) = (bench.window.workspace, bench.window.workspace.scroll.frame)
-                bench.window.warn(.noRecoveryCopy, "갑자기 끝날 때를 대비한 복구본을 남기지 못했습니다. 자주 저장해 주세요. 디스크에 공간이 부족하여 “document”을(를) 저장할 수 없습니다.")
+                bench.window.warn(.noRecoveryCopy, "앱이 예기치 않게 종료될 때를 대비한 복구본을 저장할 수 없습니다. 자주 저장하세요. 디스크에 공간이 부족하여 “document”을(를) 저장할 수 없습니다.")
                 bench.settle()
                 let banner = workspace.banner
                 #expect(workspace.scroll.frame.minY == before.minY + banner.frame.height && workspace.scroll.frame.maxY == before.maxY)

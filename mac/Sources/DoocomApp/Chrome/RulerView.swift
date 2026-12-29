@@ -46,7 +46,7 @@ final class RulerView: Surface, ShowsAccent {
     func update(_ state: DocumentState) {
         guard state.paper != self.state.paper || state.column != self.state.column || state.para != self.state.para || state.locked != self.state.locked else { return }
         self.state = state
-        toolTip = state.locked ?? "빈 곳을 누르면 탭이 생기고, 탭을 끌어내리면 없어집니다"
+        toolTip = state.locked ?? "빈 곳을 클릭하면 탭이 추가되고, 탭을 아래로 드래그하면 제거됩니다"
         setAccessibilityHelp(toolTip)
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
@@ -96,7 +96,7 @@ final class RulerView: Surface, ShowsAccent {
         case .firstLine: (points < column.left + left ? "첫 줄 내어쓰기" : "첫 줄 들여쓰기", abs(points - column.left - left))
         case .tab: ("탭", points - column.left)
         }
-        if isLeaving { return "놓으면 탭이 없어집니다" }
+        if isLeaving { return "놓으면 탭이 제거됩니다" }
         return "\(name) \(Measure.short(value)) mm"
     }
 
@@ -138,7 +138,7 @@ final class RulerView: Surface, ShowsAccent {
     private func addTab(at point: CGPoint, _ event: NSEvent) {
         guard !isLocked, let column, point.x > x(column.left), point.x < x(column.left + column.width) else { return }
         // 문단마다 탭이 다르면 무엇에 더할지 모른다. 하나로 정해 보내면 있던 탭이 모두 지워진다.
-        guard !state.para.isMixed("tabs") else { return onRefuse("고른 문단마다 탭이 달라 눈금자로 더할 수 없습니다. 한 문단씩 고르거나 탭 설정에서 정해 주세요") }
+        guard !state.para.isMixed("tabs") else { return onRefuse("선택한 문단의 탭이 서로 달라 눈금자로 추가할 수 없습니다. 한 문단만 선택하거나 탭 설정을 사용하세요") }
         dragging = (.tab(tabs.count), tabPlace(point.x, column, event))
         needsDisplay = true
     }
@@ -207,7 +207,7 @@ final class RulerView: Surface, ShowsAccent {
             var stops = stops
             let position = JSONValue.points(dragging.points - column.left)
             if stops.indices.contains(index) { stops[index].set("position", position) } else { stops.append(["position": position, "alignment": "left", "leader": "none"]) }
-            onChange(EngineCall(.paraFormat, with: ["set": ["tabs": ["stops": .array(stops)]]]).named(stops.count > self.stops.count ? "탭 더하기" : "탭 옮기기"))
+            onChange(EngineCall(.paraFormat, with: ["set": ["tabs": ["stops": .array(stops)]]]).named(stops.count > self.stops.count ? "탭 추가" : "탭 옮기기"))
         }
     }
 

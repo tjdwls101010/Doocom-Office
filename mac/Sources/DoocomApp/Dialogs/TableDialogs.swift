@@ -11,10 +11,10 @@ extension Dialogs {
             tabs: [.init("", .tableCreate, [
                 .init("줄과 칸", [[.number("rows", "줄", .count, 1...5000), .number("columns", "칸", .count, 1...250)]]),
                 .init("크기", [
-                    [.choice("width", "너비", [("fit", "본문 폭에 맞춤"), ("exact", "직접 정하기")]).from(.local), .length("width_value", "값", .millimeter, 5...1000, if: { $0.string("width") == "exact" }).from(.local)],
-                    [.choice("height", "높이", [("fit", "글에 맞춰 자동"), ("exact", "직접 정하기")]).from(.local), .length("height_value", "값", .millimeter, 5...3500, if: { $0.string("height") == "exact" }).from(.local)],
+                    [.choice("width", "너비", [("fit", "본문 폭에 맞춤"), ("exact", "직접 지정")]).from(.local), .length("width_value", "값", .millimeter, 5...1000, if: { $0.string("width") == "exact" }).from(.local)],
+                    [.choice("height", "높이", [("fit", "글에 맞춰 자동"), ("exact", "직접 지정")]).from(.local), .length("height_value", "값", .millimeter, 5...3500, if: { $0.string("height") == "exact" }).from(.local)],
                 ]),
-                .init("그 밖에", [[.check("as_character", "글자처럼 취급")], [.check("header", "첫 줄을 제목 줄로 하고 쪽마다 되풀이하기")]]),
+                .init("기타", [[.check("as_character", "글자처럼 취급")], [.check("header", "첫 줄을 제목 줄로 하고 쪽마다 되풀이하기")]]),
             ])],
             preview: .init(height: 104, draw: drawGrid), confirm: "만들기",
             steps: { model in
@@ -60,13 +60,13 @@ extension Dialogs {
             ]),
             .init("셀", .cellFormat, [
                 .init("크기", [[.length("width", "너비", .millimeter, 1...2000, usual: 30).from(.tableResizeColumns), .length("height", "높이", .millimeter, 1...2000, usual: 10).from(.tableResizeRows)]]),
-                .init("글 놓기", [
+                .init("글 배치", [
                     [.icons("set.vertical_alignment", "세로 정렬", cellAlignments),
                      .choice("set.direction", "글 방향", [("horizontal", "가로쓰기"), ("vertical", "세로쓰기(영문 눕힘)"), ("vertical_upright", "세로쓰기(영문 세움)")])],
                     [.choice("set.wrap", "줄이 넘치면", [("break", "줄을 바꿈"), ("squeeze", "한 줄에 좁혀 넣음"), ("overflow", "넘친 채로 둠")])],
                 ]),
-                .init("안 여백", [[.presence("set.padding", "이 셀만 따로 정하기", on: ["left": "1.8mm", "right": "1.8mm", "top": "0.5mm", "bottom": "0.5mm"])]] + sides("set.padding", if: { $0.isOn("set.padding") })),
-                .init("쓰임", [[.check("set.header", "제목 셀")], [.check("set.protected", "셀 보호: 글을 고치지 못하게")], [.text("set.name", "필드 이름", placeholder: "이름으로 채울 때 씁니다")]]),
+                .init("안 여백", [[.presence("set.padding", "이 셀만 따로 지정", on: ["left": "1.8mm", "right": "1.8mm", "top": "0.5mm", "bottom": "0.5mm"])]] + sides("set.padding", if: { $0.isOn("set.padding") })),
+                .init("용도", [[.check("set.header", "제목 셀")], [.check("set.protected", "셀 보호: 글을 고치지 못하게")], [.text("set.name", "필드 이름", placeholder: "이름으로 채울 때 사용합니다")]]),
             ]),
             .init("배치", .objectFormat, placement),
         ]
@@ -118,7 +118,7 @@ extension Dialogs {
             title: "셀 나누기", width: 340,
             tabs: [.init("", .cellSplit, [
                 .init(nil, [[.number("rows", "줄 수", .count, 1...100), .number("columns", "칸 수", .count, 1...100)]]),
-                .init(nil, [[Field.check("merge_first", "고른 셀을 합친 뒤 나누기", if: { _ in isMany }).from(.local)]]),
+                .init(nil, [[Field.check("merge_first", "선택한 셀을 합친 후 나누기", if: { _ in isMany }).from(.local)]]),
             ])],
             confirm: "나누기",
             steps: { model in (model.scope(.local).bool("merge_first") ? [(.cellMerge, [:])] : []) + [(.cellSplit, model.arguments(.engine(.cellSplit)) ?? [:])] },
@@ -129,7 +129,7 @@ extension Dialogs {
     static let insertLines = DialogSpec(
         title: "줄·칸 추가하기", width: 440,
         tabs: [.init("", .local, [.init(nil, [
-            [.icons("side", "어디에", [("above", "위에 줄", .rowAbove), ("below", "아래에 줄", .rowBelow), ("left", "왼쪽에 칸", .columnLeft), ("right", "오른쪽에 칸", .columnRight)], named: true)], [.number("count", "몇 개", .count, 1...250)],
+            [.icons("side", "추가할 위치", [("above", "위에 줄", .rowAbove), ("below", "아래에 줄", .rowBelow), ("left", "왼쪽에 칸", .columnLeft), ("right", "오른쪽에 칸", .columnRight)], named: true)], [.number("count", "개수", .count, 1...250)],
         ])])],
         confirm: "추가",
         steps: { model in
@@ -141,7 +141,7 @@ extension Dialogs {
 
     static let deleteLines = DialogSpec(
         title: "줄·칸 지우기", width: 320,
-        tabs: [.init("", .local, [.init(nil, [[.icons("what", "지울 것", [("row", "고른 줄", .deleteRow), ("column", "고른 칸", .deleteColumn)], named: true)]])])],
+        tabs: [.init("", .local, [.init(nil, [[.icons("what", "지울 대상", [("row", "선택한 줄", .deleteRow), ("column", "선택한 칸", .deleteColumn)], named: true)]])])],
         confirm: "지우기",
         steps: { model in model.scope(.local).string("what") == "row" ? [(.tableDeleteRows, TableLines.rows(model.state))] : [(.tableDeleteColumns, TableLines.columns(model.state))] },
         usual: [.local: ["what": "row"]]

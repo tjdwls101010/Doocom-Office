@@ -9,7 +9,7 @@ final class CommandList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     private var lines: [Line] = []
     private var query = ""
     let table = NSTableView()
-    private let empty = Label("찾는 기능이 없습니다", Typeface.body, Palette.secondaryText)
+    private let empty = Label("검색 결과가 없습니다", Typeface.body, Palette.secondaryText)
     var keymap: Keymap { didSet { reload() } }
     var onSelect: (Command?) -> Void = { _ in }
 

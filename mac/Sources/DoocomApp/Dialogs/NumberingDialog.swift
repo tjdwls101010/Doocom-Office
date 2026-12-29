@@ -28,7 +28,7 @@ extension Dialogs {
                     .init("수준", [[.number("level", "수준", .count, 1...10, usual: 1)]]),
                 ]),
             ],
-            extras: [.init(title: "글머리표·번호 없애기") { _, owner in
+            extras: [.init(title: "글머리표·번호 제거") { _, owner in
                 try owner.runThrowing(EngineCall(.listRemove))
                 return .closes
             }],
@@ -37,13 +37,13 @@ extension Dialogs {
                 let (source, scope) = (FormSource.engine(command), model.scope(.engine(command)))
                 // 다른 탭으로 옮긴 것은 목록의 갈래를 바꾸는 것이다. 연 그대로면 바꿀 것이 없다.
                 if model.changed(source).isEmpty, model.tab == listTab(model) { return [] }
-                if command == .listBullet, let sign = scope["character"]?.string, sign.count != 1 { throw DialogProblem("글머리표는 한 글자로 넣어 주세요") }
+                if command == .listBullet, let sign = scope["character"]?.string, sign.count != 1 { throw DialogProblem("글머리표는 한 글자로 입력하세요") }
                 // 수준만 바꾸면 목록은 그대로 둔다. 다시 만들면 그림 글머리표처럼 화면이 모르는 모양을 잃는다.
                 if model.changed(source) == ["level"], let now = model.given(source)["level"]?.number, let new = scope["level"]?.number { return [(.listLevel, ["by": .number(new - now)])] }
                 // 이미 목록인데 그 모양을 하나로 알 수 없으면, 말없이 기본 모양으로 바꾸지 않는다.
                 if state.list == nil || "list." + (state.list ?? "") == command.rawValue {
-                    if command == .listBullet, scope["character"] == nil { throw DialogProblem("고른 문단들의 글머리표를 하나로 알 수 없습니다. 글머리표를 골라 주세요") }
-                    if command == .listNumber, scope["levels"] == nil { throw DialogProblem("고른 문단들의 번호 모양을 하나로 알 수 없습니다. 번호 모양을 골라 주세요") }
+                    if command == .listBullet, scope["character"] == nil { throw DialogProblem("선택한 문단의 글머리표가 서로 다릅니다. 글머리표를 선택하세요") }
+                    if command == .listNumber, scope["levels"] == nil { throw DialogProblem("선택한 문단의 번호 모양이 서로 다릅니다. 번호 모양을 선택하세요") }
                 }
                 var params = model.arguments(source) ?? [:]
                 // 잇는 것이 엔진의 보통이고, 잇는다고 적으면 번호 모양을 함께 받지 않는다.

@@ -296,10 +296,10 @@ extension PageGeometry.Table {
 /// 고른 개체의 자리와 크기를 조금 바꾸는 명령. 끌 때와 화살표가 함께 쓴다.
 @MainActor
 enum ObjectMove {
-    static let fixed = "크기를 바꿀 수 없는 개체입니다. 수식의 크기는 글자 크기를 바꾸면 함께 바뀝니다"
+    static let fixed = "크기를 변경할 수 없는 개체입니다. 수식의 크기는 글자 크기를 따릅니다"
     static let anchored = "글자처럼 취급하는 개체는 글과 함께 움직입니다. 개체 속성의 배치에서 바꿀 수 있습니다"
 
-    static let atEdge = "종이의 끝이라 더 갈 수 없습니다"
+    static let atEdge = "용지의 끝이라 더 이동할 수 없습니다"
 
     /// 글자처럼 취급하는 개체면 `nil`이다.
     static func move(_ session: EngineSession, from: CGRect, to: CGRect) -> EngineCall? {

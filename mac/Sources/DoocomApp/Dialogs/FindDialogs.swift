@@ -9,7 +9,7 @@ extension Dialogs {
         tabs: [
             .init("글", .local, [
                 .init(nil, [[.text("find.text", "찾을 말")], [.text("replace", "바꿀 말")]]),
-                .init("조건", [[.check("find.match_case", "대소문자 구별"), .check("find.whole_word", "온전한 낱말만"), .check("find.regex", "정규식")], [.check("selected_only", "고른 곳에서만")]]),
+                .init("조건", [[.check("find.match_case", "대소문자 구별"), .check("find.whole_word", "온전한 낱말만"), .check("find.regex", "정규식")], [.check("selected_only", "선택 부분에서만")]]),
             ]),
             .init("모양", .local, [
                 .init("이 모양인 것만 찾기", [
@@ -35,7 +35,7 @@ extension Dialogs {
     static func goTo(_ state: DocumentState, bookmarks: [String]) -> DialogSpec {
         DialogSpec(
             title: "찾아가기", width: 300,
-            tabs: [.init("", .local, [.init(nil, [[.choice("bookmark", "책갈피", [("", bookmarks.isEmpty ? "책갈피가 없습니다" : "고르지 않음")] + bookmarks.map { ($0, $0) }, if: { _ in !bookmarks.isEmpty })], [.number("page", "쪽", .count, 1...Double(max(1, state.engine.pages)), if: { $0.string("bookmark").isEmpty }), .fact("모두") { "\($0.state.engine.pages)쪽" }]])])],
+            tabs: [.init("", .local, [.init(nil, [[.choice("bookmark", "책갈피", [("", bookmarks.isEmpty ? "책갈피가 없습니다" : "선택 안 함")] + bookmarks.map { ($0, $0) }, if: { _ in !bookmarks.isEmpty })], [.number("page", "쪽", .count, 1...Double(max(1, state.engine.pages)), if: { $0.string("bookmark").isEmpty }), .fact("모두") { "\($0.state.engine.pages)쪽" }]])])],
             confirm: "가기",
             act: { model, owner in
                 let own = model.scope(.local)
@@ -59,7 +59,7 @@ extension Dialogs {
         tabs: [.init("", .textInsert, [.init(nil, [[.custom { CharacterMap($0) }]])])],
         confirm: "넣기",
         steps: { model in
-            guard let params = model.arguments(.engine(.textInsert)), params["text"] != "" else { throw DialogProblem("넣을 글자를 골라 주세요") }
+            guard let params = model.arguments(.engine(.textInsert)), params["text"] != "" else { throw DialogProblem("넣을 글자를 선택하세요") }
             return [(.textInsert, params)]
         }
     )
@@ -92,14 +92,14 @@ final class CharacterMap: NSStackView {
         chosen = TextBox("넣을 글자", placeholder: "넣을 글자", width: 446 - 72 - Space.small) { scope.set("text", .string($0)) }
         super.init(frame: .zero)
         (orientation, alignment, spacing) = (.vertical, .leading, Space.medium)
-        let kinds = ChoiceField("갈래", Self.groups.enumerated().map { .init("\($0.offset)", $0.element.name) }) { [weak self] in self?.show(Int($0) ?? 0) }
+        let kinds = ChoiceField("분류", Self.groups.enumerated().map { .init("\($0.offset)", $0.element.name) }) { [weak self] in self?.show(Int($0) ?? 0) }
         kinds.show("0")
         grid = PickGrid("글자", columns: 13, cell: CGSize(width: 28, height: 28), gap: Space.tiny, []) { [weak self] in self?.picked = $0 }
         grid.onOpen = { [weak self] in self?.add() }
         (scroll.documentView, scroll.hasVerticalScroller, scroll.drawsBackground, scroll.autohidesScrollers) = (grid, true, false, true)
         scroll.fixed(width: 446, height: 228)
-        let add = PushButton("더하기") { [weak self] in self?.add() }
-        addArrangedSubview(row([Label("갈래", Typeface.body, Palette.secondaryText), kinds]))
+        let add = PushButton("추가") { [weak self] in self?.add() }
+        addArrangedSubview(row([Label("분류", Typeface.body, Palette.secondaryText), kinds]))
         addArrangedSubview(scroll)
         addArrangedSubview(row([chosen, add]))
         show(0)

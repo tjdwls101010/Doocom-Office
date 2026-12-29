@@ -48,7 +48,7 @@ final class ComparePane: SidebarList {
         if hadFocus, !FocusOrder.holds(self, in: window) { window?.makeFirstResponder(table) }
     }
 
-    private static func skipped(_ count: Int) -> String? { count == 0 ? nil : "눈에 보이지 않는 차이 \(count.formatted())개는 뺐습니다." }
+    private static func skipped(_ count: Int) -> String? { count == 0 ? nil : "눈에 보이지 않는 차이 \(count.formatted())개는 제외했습니다." }
 
     private static func lead(_ file: String, _ own: Comparison) -> String {
         [own.isUnrelated ? "같은 글이 거의 없는 서로 다른 문서입니다." : nil, "번호와 함께 칠한 글은 지금 문서에만 있고, ▲ 자리에는 \(file)에만 있는 글이 있습니다.", skipped(own.skipped)].compactMap { $0 }.joined(separator: " ")

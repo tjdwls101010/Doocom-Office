@@ -51,7 +51,7 @@ extension DocumentWindowController {
         guard let window else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = DocumentController.fileExtensions.compactMap { .init(filenameExtension: $0) }
-        (panel.prompt, panel.message) = ("비교", "지금 문서와 비교할 파일을 고르세요. 그 파일은 바뀌지 않습니다.")
+        (panel.prompt, panel.message) = ("비교", "지금 문서와 비교할 파일을 선택하세요. 선택한 파일은 변경되지 않습니다.")
         panel.beginSheetModal(for: window) { [weak self] answer in
             if answer == .OK, let url = panel.url { self?.compare(withFile: url) }
         }
@@ -72,9 +72,9 @@ extension DocumentWindowController {
             switch read {
             case .success: break
             case .failure(is PasswordNeeded):
-                let title = password == nil ? "암호가 걸린 문서입니다" : "암호가 맞지 않습니다"
-                if let typed = ask(title, "“\(name)”의 암호를 넣어 주세요.") { self.compare(withFile: url, password: typed, ask: ask) }
-            case .failure(let error): self.say("‘\(name)’을 비교하지 못했습니다: \(error.localizedDescription)", isUrgent: true)
+                let title = password == nil ? "암호가 걸린 문서입니다" : "암호가 올바르지 않습니다"
+                if let typed = ask(title, "“\(name)”의 암호를 입력하세요.") { self.compare(withFile: url, password: typed, ask: ask) }
+            case .failure(let error): self.say("‘\(name)’을 비교할 수 없습니다: \(error.localizedDescription)", isUrgent: true)
             }
         }
     }

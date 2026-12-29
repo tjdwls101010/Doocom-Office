@@ -70,7 +70,7 @@ final class OpenList: NSView {
     init() {
         super.init(frame: .zero)
         let title = Label("열린 문서", Typeface.label, Palette.secondaryText)
-        add.toolTip = "새 문서나 열 문서 고르기"
+        add.toolTip = "새 문서 또는 문서 열기"
         add.opensOnPress = true
         let line = Hairline()
         for view in [title, add, list, line] as [NSView] {

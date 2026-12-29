@@ -104,17 +104,17 @@ final class SparkleEngine: NSObject, UpdateEngine {
         var chain = [error]
         while let next = chain.last?.userInfo[NSUnderlyingErrorKey] as? NSError, chain.count < 8 { chain.append(next) }
         if chain.contains(where: { $0.domain == NSURLErrorDomain && [NSURLErrorNotConnectedToInternet, NSURLErrorDataNotAllowed].contains($0.code) }) { return UpdateTrouble("인터넷에 연결되어 있지 않습니다. 연결한 뒤 다시 시도하세요.", [.again]) }
-        if chain.contains(where: { $0.domain == NSURLErrorDomain && $0.code == NSURLErrorNetworkConnectionLost }) { return UpdateTrouble("받는 중에 연결이 끊겼습니다. 다시 시도하세요.") }
-        if chain.contains(where: { $0.domain == NSURLErrorDomain }) { return UpdateTrouble("서버에 연결하지 못했습니다. 잠시 뒤에 다시 시도하세요.") }
-        guard error.domain == SUSparkleErrorDomain, let code = SUError(rawValue: OSStatus(error.code)) else { return UpdateTrouble("업데이트하지 못했습니다. \(error.localizedDescription)") }
+        if chain.contains(where: { $0.domain == NSURLErrorDomain && $0.code == NSURLErrorNetworkConnectionLost }) { return UpdateTrouble("다운로드 중 연결이 끊어졌습니다. 다시 시도하세요.") }
+        if chain.contains(where: { $0.domain == NSURLErrorDomain }) { return UpdateTrouble("서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.") }
+        guard error.domain == SUSparkleErrorDomain, let code = SUError(rawValue: OSStatus(error.code)) else { return UpdateTrouble("업데이트할 수 없습니다. \(error.localizedDescription)") }
         return switch code {
         case .runningFromDiskImageError, .runningTranslocated: .place
-        case .signatureError, .validationError: UpdateTrouble("받은 파일이 원래의 것과 달라 설치하지 않았습니다. 지금 앱은 그대로입니다.")
-        case .installationError where chain.contains { $0.code == Int(SUError.signatureError.rawValue) || $0.code == Int(SUError.validationError.rawValue) }: UpdateTrouble("받은 파일이 원래의 것과 달라 설치하지 않았습니다. 지금 앱은 그대로입니다.")
-        case .appcastParseError, .appcastError: UpdateTrouble("새 버전의 목록을 믿을 수 없어 읽지 않았습니다. 잠시 뒤에 다시 시도하세요.")
-        case .downloadError: UpdateTrouble("새 버전을 받지 못했습니다. 잠시 뒤에 다시 시도하세요.")
-        case .installationWriteNoPermissionError, .authenticationFailure: UpdateTrouble("앱을 바꿀 권한이 없습니다. 새 버전을 직접 내려받아 바꿔 주세요.", [.download])
-        default: UpdateTrouble("업데이트하지 못했습니다. 지금 앱은 그대로입니다.")
+        case .signatureError, .validationError: UpdateTrouble("다운로드한 파일이 원본과 달라 설치하지 않았습니다. 지금 앱은 변경되지 않았습니다.")
+        case .installationError where chain.contains { $0.code == Int(SUError.signatureError.rawValue) || $0.code == Int(SUError.validationError.rawValue) }: UpdateTrouble("다운로드한 파일이 원본과 달라 설치하지 않았습니다. 지금 앱은 변경되지 않았습니다.")
+        case .appcastParseError, .appcastError: UpdateTrouble("새 버전 정보를 신뢰할 수 없습니다. 잠시 후 다시 시도하세요.")
+        case .downloadError: UpdateTrouble("새 버전을 다운로드할 수 없습니다. 잠시 후 다시 시도하세요.")
+        case .installationWriteNoPermissionError, .authenticationFailure: UpdateTrouble("앱을 업데이트할 권한이 없습니다. 새 버전을 직접 다운로드하여 설치하세요.", [.download])
+        default: UpdateTrouble("업데이트할 수 없습니다. 지금 앱은 변경되지 않았습니다.")
         }
     }
 }
@@ -166,8 +166,8 @@ extension SparkleEngine: SPUUserDriver {
         let reason = (error.userInfo[SPUNoUpdateFoundReasonKey] as? NSNumber).flatMap { SPUNoUpdateFoundReason(rawValue: $0.int32Value) }
         let next = (error.userInfo[SPULatestAppcastItemFoundKey] as? SUAppcastItem).map { "새 버전 \($0.displayVersionString)" } ?? "새 버전"
         return switch reason {
-        case .systemIsTooOld: UpdateTrouble("\(next)이 나왔지만 이 Mac의 macOS에서는 쓸 수 없습니다. macOS를 업데이트한 뒤 다시 확인하세요.", [])
-        case .systemIsTooNew, .hardwareDoesNotSupportARM64: UpdateTrouble("\(next)이 나왔지만 이 Mac에서는 쓸 수 없습니다.", [])
+        case .systemIsTooOld: UpdateTrouble("\(Wording.with("은", "는", after: next)) 이 Mac의 macOS에서 사용할 수 없습니다. macOS를 업데이트한 후 다시 확인하세요.", [])
+        case .systemIsTooNew, .hardwareDoesNotSupportARM64: UpdateTrouble("\(Wording.with("은", "는", after: next)) 이 Mac에서 사용할 수 없습니다.", [])
         default: nil
         }
     }

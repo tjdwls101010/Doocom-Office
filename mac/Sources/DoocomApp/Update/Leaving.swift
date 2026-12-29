@@ -16,7 +16,7 @@ final class Leaving: NSObject {
     /// 업데이트에 다시 켜라고 했다. 이제 앱이 어떻게 끝나든 다시 켜진다.
     private(set) var willRelaunch = false
     /// 닫기 전에 저장할지 묻는 일
-    let asker = CloseAsker(before: "다시 켜기")
+    let asker = CloseAsker(before: "재실행")
     /// 닫을 때의 묶음과 차례. 닫고 나면 알 수 없다.
     private var tabs: [[NSDocument]] = []
     private var selected: [NSDocument] = []

@@ -47,13 +47,13 @@ struct WordingTests {
         ("s1/p3/t1/r2c1/p1@4: 지울 범위에 표나 그림 같은 개체가 있다. 함께 지우려면 `objects`를 true로 주고, 남기려면 개체의 앞과 뒤를 따로 지운다", "지울 범위에 표나 그림 같은 개체가 있습니다"),
         ("범위의 처음이 끝보다 뒤에 있다(처음 s1/p3, 끝 s1/p1)", "범위의 처음이 끝보다 뒤에 있습니다"), ("한 표의 칸이 아니라 함께 고를 수 없다(s1/p1, s1/p2). 따로 한다", "한 표의 칸이 아니라 함께 고를 수 없습니다. 따로 하세요"),
         // 인자의 꼴이 틀렸다는 말은 라이브러리가 영어로 한다.
-        ("인자가 틀렸다: invalid value: string \"두 글자\", expected a character. `list.bullet`의 인자 예: {\"from\": \"s1/p2\"}", "넣은 값을 쓸 수 없습니다"),
+        ("인자가 틀렸다: invalid value: string \"두 글자\", expected a character. `list.bullet`의 인자 예: {\"from\": \"s1/p2\"}", "입력한 값을 사용할 수 없습니다"),
     ])
     func plain(engine: String, shown: String) { #expect(EngineError(reason: engine).localizedDescription == shown) }
 
     @Test("대화상자의 빈 칸과 틀린 값은 그 칸의 이름으로 말한다", arguments: [
-        (DialogID.numbering, "다른 글머리표", "두 글자", "글머리표는 한 글자로 넣어 주세요"), (.bookmark, "이름", " ", "책갈피의 이름을 넣어 주세요"), (.hyperlink, "주소", "", "연결할 주소를 넣어 주세요"),
-        (.password, "새 암호", "", "새 암호를 넣어 주세요"),
+        (DialogID.numbering, "다른 글머리표", "두 글자", "글머리표는 한 글자로 입력하세요"), (.bookmark, "이름", " ", "책갈피 이름을 입력하세요"), (.hyperlink, "주소", "", "연결할 주소를 입력하세요"),
+        (.password, "새 암호", "", "새 암호를 입력하세요"),
     ])
     func fields(id: DialogID, field: String, typed: String, said: String) throws {
         let bench = try Bench.report()
@@ -72,6 +72,6 @@ struct WordingTests {
         let dialog = try #require(bench.window.dialog)
         try Hand(view: dialog.view).set("연결할 곳", "이 문서의 책갈피")
         dialog.confirm()
-        #expect(dialog.view.descendants(NSTextField.self).contains { !$0.isHidden && $0.textColor == Palette.danger && $0.stringValue == "연결할 책갈피가 없습니다. 먼저 입력 메뉴에서 책갈피를 넣어 주세요" })
+        #expect(dialog.view.descendants(NSTextField.self).contains { !$0.isHidden && $0.textColor == Palette.danger && $0.stringValue == "연결할 책갈피가 없습니다. 먼저 입력 메뉴에서 책갈피를 추가하세요" })
     }
 }

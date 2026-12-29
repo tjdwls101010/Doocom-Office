@@ -185,7 +185,7 @@ private final class RecentList: NSView, NSTableViewDataSource, NSTableViewDelega
         setContentHuggingPriority(.init(1), for: .vertical)
         if recents.isEmpty {
             scroll.isHidden = true
-            let note = Label("아직 연 문서가 없습니다", Typeface.body, Palette.secondaryText)
+            let note = Label("최근 문서 없음", Typeface.body, Palette.secondaryText)
             note.translatesAutoresizingMaskIntoConstraints = false
             addSubview(note)
             NSLayoutConstraint.activate([note.topAnchor.constraint(equalTo: topAnchor, constant: 8), note.leadingAnchor.constraint(equalTo: leadingAnchor)])

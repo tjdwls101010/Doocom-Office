@@ -273,12 +273,12 @@ struct ComparingTests {
             return asked.count == 1 ? "틀림" : ["k", "7", "x"].joined()
         }
         try await wait { bench.window.comparing != nil }
-        #expect(asked == ["암호가 걸린 문서입니다", "암호가 맞지 않습니다"] && pane.spots.isEmpty)
+        #expect(asked == ["암호가 걸린 문서입니다", "암호가 올바르지 않습니다"] && pane.spots.isEmpty)
         bench.window.endComparing()
         let broken = folder.appending(path: "깨짐.hwpx")
         try Data("글".utf8).write(to: broken)
         bench.window.compare(withFile: broken)
-        try await wait { bench.window.workspace.status.message?.text.contains("비교하지 못했습니다") == true }
+        try await wait { bench.window.workspace.status.message?.text.contains("비교할 수 없습니다") == true }
         #expect(bench.window.comparing == nil)
         bench.window.compare(withFile: file)
         bench.window.endComparing()

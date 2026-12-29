@@ -27,8 +27,8 @@ extension Dialogs {
         title: "문서 암호", width: 380,
         tabs: [.init("", .local, [
             .init(nil, [[.fact("지금") { switch $0.state.engine.lock { case .none: "암호 없음"; case .locked: "암호가 걸려 있음"; case let other: other.told ?? "" } }]]),
-            .init(nil, [[Field(path: "password", label: "새 암호", kind: .secret)], [Field(path: "again", label: "한 번 더", kind: .secret)]]),
-            .init(nil, [[.note("영문자, 숫자, 기호로 만듭니다. 다음에 저장할 때부터 걸립니다. 암호를 잊으면 문서를 열 수 없습니다.")]]),
+            .init(nil, [[Field(path: "password", label: "새 암호", kind: .secret)], [Field(path: "again", label: "암호 확인", kind: .secret)]]),
+            .init(nil, [[.note("영문자, 숫자, 기호를 사용하세요. 다음에 저장할 때부터 적용됩니다. 암호를 잊어버리면 문서를 열 수 없습니다.")]]),
         ])],
         confirm: "암호 걸기",
         extras: [.init(title: "암호 풀기") { _, owner in
@@ -39,8 +39,8 @@ extension Dialogs {
         }],
         act: { model, owner in
             let own = model.scope(.local)
-            guard !own.string("password").isEmpty else { throw DialogProblem("새 암호를 넣어 주세요") }
-            guard own.string("password") == own.string("again") else { throw DialogProblem("두 번 넣은 암호가 서로 다릅니다") }
+            guard !own.string("password").isEmpty else { throw DialogProblem("새 암호를 입력하세요") }
+            guard own.string("password") == own.string("again") else { throw DialogProblem("암호가 일치하지 않습니다") }
             try owner.session.setPassword(own.string("password"))
             owner.pageView.refresh(contentChanged: true)
             owner.say("저장하면 암호가 걸립니다")
@@ -57,7 +57,7 @@ extension Dialogs {
                     [.fact("원고지(200자)") { "\(Int(($0.scope(.local).number("characters") / 200).rounded(.up)).formatted())장" }], [count("문단", "paragraphs", "개")], [count("구역", "sections", "개")],
                 ]),
                 .init("파일", [[.fact("형식") { model in HancomDocument.formats.first { $0.key == model.scope(.local).string("format") }?.name ?? "" }], [.fact("보호") { ["password": "암호", "distribution": "배포용(읽기만)"][$0.scope(.local).string("protection")] ?? "없음" }]]),
-                .init("들어 있는 것", [[.fact("개체") { model in
+                .init("포함된 개체", [[.fact("개체") { model in
                     let objects = model.scope(.local)["objects"]?.object ?? [:]
                     return objects.isEmpty ? "없음" : objects.sorted { $0.key < $1.key }.map { "\(objectNames[$0.key] ?? $0.key) \(Int($0.value.number ?? 0))" }.joined(separator: ", ")
                 }]]),
@@ -69,7 +69,7 @@ extension Dialogs {
     /// 엔진이 개체의 종류를 부르는 말과 화면의 말
     static let objectNames = [
         "table": "표", "picture": "그림", "text_box": "글상자", "line": "선", "rectangle": "사각형", "ellipse": "타원", "arc": "호", "polygon": "다각형", "curve": "곡선", "connector": "연결선",
-        "group": "묶은 개체", "embedded": "차트·OLE", "equation": "수식", "note": "각주·미주", "header_footer": "머리말·꼬리말", "form": "양식 개체", "field": "필드", "bookmark": "책갈피", "unknown": "그 밖의 개체",
+        "group": "묶은 개체", "embedded": "차트·OLE", "equation": "수식", "note": "각주·미주", "header_footer": "머리말·꼬리말", "form": "양식 개체", "field": "필드", "bookmark": "책갈피", "unknown": "기타 개체",
     ]
 
     private static func count(_ label: String, _ key: String, _ unit: String) -> Field { .fact(label) { Int($0.scope(.local).number(key)).formatted() + unit } }

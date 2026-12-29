@@ -62,7 +62,7 @@ struct DialogTests {
         .init(id: .paraShape, field: "최소 공백", before: "100%", input: "75", path: "para.format|condense", after: 25),
         .init(id: .paraShape, tab: 1, field: "문단 앞에서 항상 쪽 나누기", before: "끔", input: "", path: "para.format|page_break_before", after: true),
         .init(id: .paraShape, tab: 1, field: "줄이 넘치면", before: "줄을 바꿈", input: "한 줄에 좁혀 넣음", path: "para.format|wrap", after: "squeeze"),
-        .init(id: .tabs, field: "내어쓰기 자리에 자동 탭", before: "끔", input: "", path: "para.format|tabs.auto_left", after: true),
+        .init(id: .tabs, field: "내어쓰기 위치에 자동 탭", before: "끔", input: "", path: "para.format|tabs.auto_left", after: true),
         .init(id: .paraBorder, field: "선을 그을 변/아래", before: "끔", input: "", path: "para.format|border.bottom.kind", after: "solid", along: ["para.format.border.bottom"]),
         .init(id: .paraBorder, field: "면 색", before: "none", input: "#eeeeee", path: "para.format|border.fill", after: "#EEEEEE"),
         .init(id: .paraBorder, field: "왼쪽", before: "0 mm", input: "2", path: "para.format|border_padding.left", after: "5.67pt"),
@@ -95,10 +95,10 @@ struct DialogTests {
         .init(id: .section, field: "머리말", before: "끔", input: "", path: "section.format|hide_header", after: true),
         .init(id: .section, field: "기본 탭 간격", before: "40 pt", input: "30", path: "section.format|default_tab", after: "30pt"),
         .init(id: .columns, field: "개수", before: "1", input: "2", path: "column.format|count", after: 2, along: ["column.format.gap"]),
-        .init(id: .pageNumber, field: "쪽 번호의 자리", before: "없음", input: "가운데 아래", path: "page.number|place.align", after: "center", along: ["page.number.place", "page.number.dash", "글"]),
+        .init(id: .pageNumber, field: "쪽 번호 위치", before: "없음", input: "가운데 아래", path: "page.number|place.align", after: "center", along: ["page.number.place", "page.number.dash", "글"]),
         .init(id: .noteShape, field: "모양", before: "1, 2, 3", input: "①, ②, ③", path: "note.footnote|number", after: "circled_digit"),
         .init(id: .noteShape, field: "구분선 위", before: "3 mm", input: "4", path: "note.footnote|above_line", after: "11.34pt"),
-        .init(id: .noteShape, tab: 1, field: "놓을 곳", before: "문서의 끝", input: "구역의 끝", path: "note.endnote|place", after: "section_end"),
+        .init(id: .noteShape, tab: 1, field: "위치", before: "문서의 끝", input: "구역의 끝", path: "note.endnote|place", after: "section_end"),
         .init(id: .information, tab: 1, field: "제목", before: "", input: "사업 계획", path: "document.information|title", after: "사업 계획"),
         .init(id: .styles, field: "스타일", before: "바탕글", input: "본문", path: "스타일|", after: "본문", along: ["para.format.margin_left"]),
         .init(id: .numbering, field: "글머리표", before: "", input: "검은 네모", path: "목록|", after: "bullet", along: ["list.bullet", "para.format"]),
@@ -150,7 +150,7 @@ struct DialogTests {
         // 제목은 20pt 진하게, 본문은 10pt 보통이다.
         let bench = try Bench.report(.span("s1/p1@0", "s1/p3@5"))
         let (dialog, hand) = try open(.charShape, in: bench)
-        #expect(hand.shown("크기") == "" && hand.shown("진하게") == "섞임" && hand.shown("자간") == "0%")
+        #expect(hand.shown("크기") == "" && hand.shown("진하게") == "혼합" && hand.shown("자간") == "0%")
         try hand.set("자간", "-5")
         dialog.confirm()
         for (at, size, bold) in [("s1/p1", "20pt", true), ("s1/p2", "14pt", true), ("s1/p3", "10pt", false)] {
@@ -183,7 +183,7 @@ struct DialogTests {
         // 첫 줄은 면 색과 제목 셀이 있고 둘째 줄은 없다.
         try bench.pick(.cells("r1c1:r2c1"))
         let (cells, fields) = try open(.table, in: bench, tab: 1)
-        #expect(fields.shown("제목 셀") == "섞임")
+        #expect(fields.shown("제목 셀") == "혼합")
         try fields.set("세로 정렬/위")
         cells.confirm()
         try bench.pick(.cells("r1c1"))
@@ -229,7 +229,7 @@ struct DialogTests {
             let (dialog, hand) = try open(.object, in: bench, tab: 3)
             try hand.set("글", "새 글")
             try hand.set("글", "")
-            if removes { try hand.set("캡션의 자리", "없음") } else { try hand.set("개체와의 간격", "7") }
+            if removes { try hand.set("캡션 위치", "없음") } else { try hand.set("개체와의 간격", "7") }
             dialog.confirm()
             #expect(bench.window.dialog == nil, "\(dialog.view.model.problem ?? "")")
             #expect(caption() == (removes ? nil : before))
@@ -243,11 +243,11 @@ struct DialogTests {
         let (dialog, hand) = try open(.replace, in: bench)
         try hand.set("찾을 말", "계획")
         try hand.set("바꿀 말", "일정")
-        try hand.set("고른 곳에서만")
+        try hand.set("선택 부분에서만")
         let place = bench.session.place
         for button in [try #require(dialog.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "바꾸고 다음" }), dialog.view.confirm!] {
             button.press()
-            #expect(dialog.view.model.problem?.contains("모두 바꾸기에 쓰입니다") == true && bench.session.place == place)
+            #expect(dialog.view.model.problem?.contains("모두 바꾸기에 적용됩니다") == true && bench.session.place == place)
         }
         #expect(bench.session.paragraphs.map(\.text) == texts)
         dialog.close()
@@ -255,9 +255,9 @@ struct DialogTests {
         try bench.pick(.caret("s1/p3@0"))
         let (again, other) = try open(.replace, in: bench)
         try other.set("찾을 말", "계획")
-        try other.set("고른 곳에서만")
+        try other.set("선택 부분에서만")
         try #require(again.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "모두 지우기" }).press()
-        #expect(again.view.model.problem?.contains("먼저 고칠 곳을") == true && bench.session.paragraphs.map(\.text) == texts)
+        #expect(again.view.model.problem?.contains("먼저 본문에서 바꿀 부분을") == true && bench.session.paragraphs.map(\.text) == texts)
         again.close()
     }
 
@@ -310,11 +310,11 @@ struct DialogTests {
         let bench = try Bench.report(.caret("\(Report.table)/r2c2/p1"))
         let box = { (dialog: DialogController, name: String) in dialog.view.form.descendants(CheckBox.self).first { $0.title == name } }
         let (split, _) = try open(.splitCell, in: bench)
-        #expect(try #require(box(split, "고른 셀을 합친 뒤 나누기")).isEnabled == false)
+        #expect(try #require(box(split, "선택한 셀을 합친 후 나누기")).isEnabled == false)
         split.close()
         try bench.pick(.cells("r2c1:r2c2"))
         let (again, _) = try open(.splitCell, in: bench)
-        #expect(try #require(box(again, "고른 셀을 합친 뒤 나누기")).isEnabled)
+        #expect(try #require(box(again, "선택한 셀을 합친 후 나누기")).isEnabled)
         again.close()
         let (notes, hand) = try open(.noteShape, in: bench)
         let length = try #require(notes.view.form.descendants(ChoiceField.self).first { $0.accessibilityLabel() == "구분선 길이" })
@@ -331,7 +331,7 @@ struct DialogTests {
         let bench = try Bench.report()
         let (dialog, hand) = try open(.tabs, in: bench)
         try hand.set("탭 추가")
-        try hand.set("탭 자리", "100")
+        try hand.set("탭 위치", "100")
         try hand.set("종류", "오른쪽")
         try hand.set("채울 모양", "점선 ······")
         dialog.confirm()
@@ -344,7 +344,7 @@ struct DialogTests {
         let bench = try Bench.report(.cells("r2c1:r3c2"))
         let (dialog, hand) = try open(.cellBorder, in: bench)
         #expect(hand.shown("왼쪽") == "켬" && hand.shown("안쪽 세로") == "켬")
-        try hand.set("켜진 변에 바로 적용")
+        try hand.set("선택한 변에 바로 적용")
         try hand.set("굵기", "0.5 mm")
         try hand.set("선 종류", "두 줄")
         try hand.set("왼쪽")
@@ -368,7 +368,7 @@ struct DialogTests {
         func now(_ own: String) throws -> JSONValue? { try isCell ? bench.session.properties(of: name).details?[path: "\(path).\(own)"] : bench.value(name, "\(path).\(own)") }
         let (first, hand) = try open(id, in: bench)
         if !isCell { try hand.set("선을 그을 변/왼쪽"); try hand.set("선을 그을 변/위") }
-        try hand.set("켜진 변에 바로 적용")
+        try hand.set("선택한 변에 바로 적용")
         try hand.set("선 종류", "두 줄")
         try hand.set("선 색", "#ff0000")
         try hand.set("선을 그을 변/왼쪽")
@@ -449,9 +449,9 @@ struct DialogTests {
         let (create, first) = try open(.createTable, in: bench)
         #expect(first.shown("줄") == "3" && first.shown("칸") == "4")
         try first.set("줄", "2")
-        try first.set("너비", "직접 정하기")
+        try first.set("너비", "직접 지정")
         try first.set("값", "90")
-        try first.set("높이", "직접 정하기")
+        try first.set("높이", "직접 지정")
         try first.set("값", "40", 1)
         create.confirm()
         let table = try #require(bench.session.context?.table)
@@ -460,7 +460,7 @@ struct DialogTests {
         // 새 표의 첫 칸에 커서가 있다.
         let (insert, second) = try open(.insertLines, in: bench)
         try second.set("오른쪽에 칸")
-        try second.set("몇 개", "2")
+        try second.set("개수", "2")
         insert.confirm()
         #expect(bench.session.size(ofTable: table)! == (2, 6))
         let (split, third) = try open(.splitCell, in: bench)
@@ -481,7 +481,7 @@ struct DialogTests {
     func mergeAndSplit() throws {
         let bench = try Bench.report(.cells("r2c1:r3c2"))
         let (dialog, hand) = try open(.splitCell, in: bench)
-        try hand.set("고른 셀을 합친 뒤 나누기")
+        try hand.set("선택한 셀을 합친 후 나누기")
         try hand.set("칸 수", "3")
         dialog.confirm()
         #expect(bench.window.dialog == nil, "\(Hand(view: dialog.view).view.stops.count)")
@@ -567,7 +567,7 @@ struct DialogTests {
         let (bench, texts) = try onSecondPage()
         let (before, recorded) = (texts(), bench.session.recorded)
         let (dialog, hand) = try open(.headerFooter, in: bench)
-        #expect(hand.shown("글") == "사업 추진 계획" && dialog.view.confirm.title == "바꾸기" && dialog.view.shownExtras == ["들어가 고치기", "지우기"])
+        #expect(hand.shown("글") == "사업 추진 계획" && dialog.view.confirm.title == "바꾸기" && dialog.view.shownExtras == ["직접 편집", "지우기"])
         dialog.confirm()
         #expect(bench.window.dialog == nil && bench.session.recorded == recorded && texts() == before)
         let (again, other) = try open(.headerFooter, in: bench)
@@ -586,7 +586,7 @@ struct DialogTests {
         let count = pictures()
         #expect(count == 2)
         let (dialog, hand) = try open(.headerFooter, in: bench)
-        #expect(dialog.view.confirm.title == "들어가 고치기" && dialog.view.shownExtras == ["지우기"])
+        #expect(dialog.view.confirm.title == "직접 편집" && dialog.view.shownExtras == ["지우기"])
         #expect(dialog.view.form.descendants(TextBox.self).allSatisfy { !$0.isEnabled } && dialog.view.form.descendants(PushButton.self).allSatisfy { !$0.isEnabled })
         try Screen.shoot(dialog.view, "대화상자-로고가 든 머리말")
         #expect(Screen.faults(in: dialog.view).isEmpty)
@@ -596,7 +596,7 @@ struct DialogTests {
         // 홀수 쪽의 것은 따로 있는 머리말이라 새로 만든다.
         try bench.pick(.caret("s1/p9@0"))
         let (odd, other) = try open(.headerFooter, in: bench)
-        try other.set("놓일 쪽", "홀수 쪽")
+        try other.set("적용할 쪽", "홀수 쪽")
         #expect(odd.view.confirm.title == "만들기")
         try other.set("글", "홀수")
         odd.confirm()
@@ -608,7 +608,7 @@ struct DialogTests {
     func newFooterFromHeader() throws {
         let (bench, _) = try onSecondPage()
         let (dialog, _) = try open(.headerFooter, in: bench)
-        try #require(dialog.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "들어가 고치기" }).press()
+        try #require(dialog.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "직접 편집" }).press()
         bench.window.refreshNow()
         #expect(bench.session.place?.to.hasPrefix("s1/p1/h1/") == true && bench.window.state.engine.page == 2)
         let (again, hand) = try open(.headerFooter, in: bench, tab: 1)
@@ -640,13 +640,13 @@ struct DialogTests {
         try bench.pick(.caret("s1/p1@10"))
         let (dialog, hand) = try open(.headerFooter, in: bench)
         #expect(hand.shown("글") == "홀수글", "1쪽에 쓰이는 것")
-        try hand.set("놓일 쪽", "짝수 쪽")
+        try hand.set("적용할 쪽", "짝수 쪽")
         #expect(hand.shown("글") == "짝수글" && hand.shown("가운데") == "켬" && dialog.view.confirm.title == "바꾸기")
         dialog.confirm()
         #expect(bench.session.paragraphs.contains { $0.text == "짝수글" } && bench.session.paragraphs.contains { $0.text == "홀수글" })
         let (again, other) = try open(.headerFooter, in: bench)
         try other.set("글", "내가 친 글")
-        try other.set("놓일 쪽", "짝수 쪽")
+        try other.set("적용할 쪽", "짝수 쪽")
         #expect(other.shown("글") == "내가 친 글")
         again.close()
     }
@@ -680,7 +680,7 @@ struct DialogTests {
         let (dialog, hand) = try open(.charShape, in: bench, tab: 1)
         #expect(hand.shown("밑줄") == "없음")
         try hand.set("밑줄", "물결")
-        try hand.set("밑줄 자리", "위")
+        try hand.set("밑줄 위치", "위")
         try hand.set("취소선", "두 줄")
         try hand.set("그림자 넣기")
         dialog.confirm()
@@ -725,7 +725,7 @@ struct DialogTests {
     func pageNumbers() throws {
         let bench = try Bench.report()
         let (dialog, hand) = try open(.pageNumber, in: bench)
-        try hand.set("쪽 번호의 자리", "바깥쪽 위")
+        try hand.set("쪽 번호 위치", "바깥쪽 위")
         try hand.set("번호", "I, II, III")
         #expect(hand.shown("이 쪽의 번호") == "앞에서 이어서")
         try hand.set("이 쪽의 번호", "새 번호로 시작")
@@ -788,7 +788,7 @@ struct DialogTests {
         let (dialog, hand) = try open(.styles, in: bench)
         let box = try #require(dialog.view.form.descendants(TextBox.self).first)
         #expect(box.control(box.input, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
-        #expect(dialog.view.model.problem?.contains("이름을 넣어") == true && bench.window.dialog === dialog)
+        #expect(dialog.view.model.problem?.contains("이름을 입력") == true && bench.window.dialog === dialog)
         try hand.set("새 스타일의 이름", "큰 제목")
         let count = bench.session.styles.count
         _ = box.control(box.input, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
@@ -814,7 +814,7 @@ struct DialogTests {
         dialog.confirm()
         #expect(bench.value("list.number", "start") == 3 && bench.value("list.number", "levels")?.array?.first == ["format": "^1", "number": "circled_digit"])
         let (again, _) = try open(.numbering, in: bench)
-        try #require(again.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "글머리표·번호 없애기" }).press()
+        try #require(again.view.stops.compactMap { $0 as? PushButton }.first { $0.title == "글머리표·번호 제거" }).press()
         #expect(bench.session.formats?.list == "none")
         #expect(bench.session.undo() && bench.session.undo() && bench.value("list.number", "start") == 1)
     }
@@ -940,14 +940,14 @@ struct DialogTests {
         let (dialog, hand, press, _) = try replacing(bench)
         try hand.set("찾을 말", "우리")
         try hand.set("바꿀 말", "")
-        try hand.set("고른 곳에서만")
+        try hand.set("선택 부분에서만")
         try press("모두 지우기")
         let after = bench.session.paragraphs.map(\.text)
         // "문서" 바로 뒤의 "를"은 고르지 않은 글이다. 앞에서 두 글자를 지워 낡은 주소 안으로 밀려 들어왔다.
         try hand.set("찾을 말", "를")
         try press("모두 지우기")
         #expect(bench.session.paragraphs.map(\.text) == after)
-        #expect(dialog.view.model.problem?.contains("먼저 고칠 곳을") == true)
+        #expect(dialog.view.model.problem?.contains("먼저 본문에서 바꿀 부분을") == true)
         dialog.close()
         // 다음 찾기로 고른 것이 옮겨 가면, 앞서 고른 곳이 아니라 화면에 골라져 보이는 것만 바꾼다.
         try bench.pick(.span("s1/p3@0", "s1/p3@12"))
@@ -955,7 +955,7 @@ struct DialogTests {
         try second.set("찾을 말", "문서")
         try push("다음 찾기")
         try push("다음 찾기")
-        try second.set("고른 곳에서만")
+        try second.set("선택 부분에서만")
         try push("모두 지우기")
         let count = { (texts: [String]) in texts.joined().components(separatedBy: "문서").count - 1 }
         #expect(count(bench.session.paragraphs.map(\.text)) == count(after) - 1 && moved.view.model.note == "1곳을 지웠습니다")
@@ -977,7 +977,7 @@ struct DialogTests {
         let bench = try Bench.report(.caret("s1/p3@0"))
         let (characters, hand) = try open(.characters, in: bench)
         try hand.set("글자", "REFERENCE MARK")
-        try hand.set("더하기")
+        try hand.set("추가")
         characters.confirm()
         #expect(bench.session.paragraphText.hasPrefix("※"))
         let (goTo, fields) = try open(.goTo, in: bench)
@@ -986,10 +986,10 @@ struct DialogTests {
         #expect(bench.window.dialog == nil)
         let (password, secrets) = try open(.password, in: bench)
         try secrets.set("새 암호", "abc123")
-        try secrets.set("한 번 더", "abc124")
+        try secrets.set("암호 확인", "abc124")
         password.confirm()
         #expect(bench.window.dialog != nil && bench.session.summary?.protection == nil)
-        try secrets.set("한 번 더", "abc123")
+        try secrets.set("암호 확인", "abc123")
         password.confirm()
         #expect(bench.window.dialog == nil && bench.session.summary?.protection == "password")
     }

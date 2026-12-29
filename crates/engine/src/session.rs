@@ -893,7 +893,7 @@ impl Session {
         // 글은 같고 두컴 AI가 고친 곳의 표시만 돌아올 수도 있다. 그것도 되돌릴 수 있어야 한다.
         let marks = |own: &Option<Arc<Review>>| own.as_ref().map(Arc::as_ptr);
         if before.document != self.document || marks(&before.review) != marks(&self.review) {
-            self.history.record("버린 작업 되살리기", before, self.moment(), None);
+            self.history.record("삭제된 작업 복구", before, self.moment(), None);
         }
         true
     }

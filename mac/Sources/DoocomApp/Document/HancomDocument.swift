@@ -181,7 +181,7 @@ final class HancomDocument: NSDocument {
         let records = AssistCenter.shared.records
         guard !records.isEmpty else { return }
         records.adopt(url)
-        if isLocked, !records.forget(url) { warn("이 문서의 지난 대화를 지우지 못했습니다", "암호 문서의 글이 지난 대화에 남아 있습니다. 설정 › 두컴 AI에서 모두 지우세요.") }
+        if isLocked, !records.forget(url) { warn("이 문서의 지난 대화를 삭제할 수 없습니다", "암호 문서의 글이 지난 대화에 남아 있습니다. 설정 › 두컴 AI에서 모두 삭제하세요.") }
     }
 
     /// 이 문서를 마지막으로 읽거나 저장한 때의 파일 시각. `fileModificationDate`는 저장을 시도할 때 밖에서 바뀐 시각으로 맞추므로, 저장하지 못했어도 새 시각이 된다.
@@ -204,7 +204,7 @@ final class HancomDocument: NSDocument {
             (own as? DocumentWindowController)?.looks?.close()
             // 옛 창의 부탁은 볼 수도 멈출 수도 없게 된다. 여기서 끝낸다.
             let assistant = (own as? DocumentWindowController)?.assistant
-            if assistant?.isWorking == true { (windowControllers.last as? DocumentWindowController)?.say("저장 시점으로 복귀해 하던 요청을 멈췄습니다") }
+            if assistant?.isWorking == true { (windowControllers.last as? DocumentWindowController)?.say("저장 시점으로 복귀하여 진행 중인 요청을 중단했습니다") }
             assistant?.close()
             // 탭이면 같은 자리의 탭이 된다.
             if let window = own.window, let new = windowControllers.last?.window { Tabs.replace(window, with: new) }
@@ -220,8 +220,8 @@ final class HancomDocument: NSDocument {
             do {
                 return try open(password)
             } catch let locked as PasswordNeeded {
-                let title = password == nil ? "암호가 걸린 문서입니다" : "암호가 맞지 않습니다"
-                guard let typed = askPassword(title, "“\(name)”의 암호를 넣어 주세요.") else {
+                let title = password == nil ? "암호가 걸린 문서입니다" : "암호가 올바르지 않습니다"
+                guard let typed = askPassword(title, "“\(name)”의 암호를 입력하세요.") else {
                     throw CocoaError(.userCancelled, userInfo: [NSLocalizedFailureReasonErrorKey: locked.reason])
                 }
                 password = typed
@@ -281,10 +281,10 @@ final class HancomDocument: NSDocument {
                 case .accept: result = try timed { try session.save(to: target, allowingLoss: true) }
                 }
             }
-            if case .savedWithConflict(let reason) = result { Self.warn("다른 프로그램도 이 파일을 저장했습니다", Wording.forPeople(reason)) }
+            if case .savedWithConflict(let reason) = result { Self.warn("다른 응용 프로그램도 이 파일을 저장했습니다", Wording.forPeople(reason)) }
         } catch let blocked as SaveBlocked {
-            let title = switch blocked.cause { case .changedOutside: "다른 프로그램이 이 파일을 바꿨습니다"; case .notWritable: "여기에는 저장할 수 없습니다" }
-            guard Self.askElsewhere(title, "\(blocked.localizedDescription)\n\n고친 내용은 이 창에 그대로 있습니다.") else { return completionHandler(CocoaError(.userCancelled)) }
+            let title = switch blocked.cause { case .changedOutside: "다른 응용 프로그램이 이 파일을 변경했습니다"; case .notWritable: "여기에는 저장할 수 없습니다" }
+            guard Self.askElsewhere(title, "\(blocked.localizedDescription)\n\n변경한 내용은 이 윈도우에 그대로 있습니다.") else { return completionHandler(CocoaError(.userCancelled)) }
             return saveElsewhere(completionHandler, tried: target)
         } catch {
             return completionHandler(error)
@@ -293,7 +293,7 @@ final class HancomDocument: NSDocument {
         fileURL = url
         // 암호를 건 문서의 글이 지난 대화에 남지 않게 한다. 두컴 AI를 꺼 두었어도 앞서 남긴 것이 있을 수 있다.
         if windows.contains(where: \.isLocked) || session.summary?.protection == "password", !AssistCenter.shared.records.forget(url) {
-            windows.first?.say("이 문서의 지난 대화를 지우지 못했습니다. 설정 › 두컴 AI에서 모두 지우세요", isUrgent: true)
+            windows.first?.say("이 문서의 지난 대화를 삭제할 수 없습니다. 설정 › 두컴 AI에서 모두 삭제하세요", isUrgent: true)
         }
         AssistCenter.shared.records.remark(url)
         for own in windows { own.assistant?.keep() }
@@ -394,7 +394,7 @@ final class HancomDocument: NSDocument {
         windows.reduce(true) { isSettled, own in
             own.pageView.finishComposing()
             guard !NumberField.commitTyping(in: own.window) else { return isSettled }
-            own.say("칸에 친 글이 수가 아니라 앞의 값으로 되돌리고 멈췄습니다. 다시 해 주세요", isUrgent: true)
+            own.say("입력한 값이 숫자가 아니어서 이전 값으로 되돌렸습니다. 다시 시도하세요", isUrgent: true)
             return false
         }
     }
@@ -408,11 +408,11 @@ final class HancomDocument: NSDocument {
     func holdsClosing(before what: String = "닫기") -> Bool { windows.contains { $0.holdsClosing(before: what) } }
 
     /// 여러 문서를 함께 닫거나 새 판으로 다시 켜려 한다. 대화상자나 시트가 열려 있으면 앞으로 가져오고 참을 준다. 그대로 닫으면 치던 값이 말없이 사라진다. 저장을 물은 뒤(`isAsked`)에는 그 시트가 아직 걷히는 중일 수 있어 대화상자만 본다.
-    func holdsLeaving(isAsked: Bool, before what: String = "다시 켜기") -> Bool {
+    func holdsLeaving(isAsked: Bool, before what: String = "재실행") -> Bool {
         if isAsked, holdsClosing(before: what) { return true }
         guard let own = windows.first(where: { isAsked ? $0.dialog?.isFloating == false : $0.isCovered }) else { return false }
         own.window.map(Tabs.bring)
-        own.say("\(what) 전에 열려 있는 창을 먼저 닫아 주세요", isUrgent: true)
+        own.say("\(what) 전에 열려 있는 대화상자를 닫으세요", isUrgent: true)
         return true
     }
 

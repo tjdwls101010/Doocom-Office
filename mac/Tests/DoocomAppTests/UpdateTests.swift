@@ -115,7 +115,7 @@ struct UpdateTests {
         own.phase = .found(Self.next)
         own.install()
         own.phase = .downloading(Self.next, 0.3)
-        #expect(own.badge == "0.5.0 받는 중")
+        #expect(own.badge == "0.5.0 다운로드 중")
         own.install()
         own.stop()
         #expect(own.phase == .none && own.badge == "0.5.0으로 업데이트", "취소해도 새 판이 있다는 것은 남는다")
@@ -154,7 +154,7 @@ struct UpdateTests {
         #expect(engine.did == ["relaunch"] && own.phase == .quitting(Self.next) && paper.isClosed)
         // 다 닫았는데도 끝나지 않으면 다시 누를 수 있다. 이미 알렸으므로 거둘 수는 없다.
         own.stayed()
-        #expect(own.phase == .ready(Self.next, canCancel: false) && own.badge == "0.5.0으로 다시 켜기")
+        #expect(own.phase == .ready(Self.next, canCancel: false) && own.badge == "0.5.0으로 재실행")
         own.cancel()
         own.relaunch()
         #expect(engine.did == ["relaunch", "relaunch"] && own.phase == .quitting(Self.next))
@@ -167,7 +167,7 @@ struct UpdateTests {
         own.install()
         #expect(own.phase == .downloading(Self.next, nil), "엔진이 답하기 전에도 받는 중이다")
         own.later()
-        #expect(engine.did == ["start true", "install"] && own.badge == "0.5.0 받는 중")
+        #expect(engine.did == ["start true", "install"] && own.badge == "0.5.0 다운로드 중")
         let trouble = UpdateTrouble("까닭")
         own.phase = .failed(trouble)
         own.open()
@@ -348,10 +348,10 @@ struct UpdateTests {
         ("새 판-바뀐 점 없음", .found(Release(version: "0.5.0", news: "")), ["나중에", "업데이트"]),
         ("받는 중", .downloading(next, 0.42), ["취소"]),
         ("푸는 중", .unpacking(next), []),
-        ("준비됨", .ready(next, canCancel: true), ["업데이트 취소", "나중에", "지금 다시 켜기"]),
-        ("준비됨-취소한 뒤", .ready(next, canCancel: false), ["나중에", "지금 다시 켜기"]),
-        ("다시 켜는 중", .quitting(next), []),
-        ("실패", .failed(UpdateTrouble("서버에 연결하지 못했습니다. 잠시 뒤에 다시 시도하세요.")), ["닫기", "직접 내려받기", "다시 시도"]),
+        ("준비됨", .ready(next, canCancel: true), ["업데이트 취소", "나중에", "지금 재실행"]),
+        ("준비됨-취소한 뒤", .ready(next, canCancel: false), ["나중에", "지금 재실행"]),
+        ("재실행하는 중", .quitting(next), []),
+        ("실패", .failed(UpdateTrouble("서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.")), ["닫기", "직접 다운로드", "다시 시도"]),
         ("실패-옮기기", .failed(.place), ["닫기"]),
     ]
 
@@ -465,11 +465,11 @@ struct UpdateTests {
         func sparkle(_ code: Int, _ under: NSError? = nil) -> NSError { NSError(domain: "SUSparkleErrorDomain", code: code, userInfo: under.map { [NSUnderlyingErrorKey: $0] } ?? [:]) }
         let offline = NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet)
         #expect(SparkleEngine.trouble(sparkle(2001, offline)).text.hasPrefix("인터넷에 연결되어 있지 않습니다"))
-        #expect(SparkleEngine.trouble(sparkle(2001, NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))).text.hasPrefix("서버에 연결하지 못했습니다"))
-        #expect(SparkleEngine.trouble(sparkle(2001, NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost))).text.contains("연결이 끊겼습니다"))
+        #expect(SparkleEngine.trouble(sparkle(2001, NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))).text.hasPrefix("서버에 연결할 수 없습니다"))
+        #expect(SparkleEngine.trouble(sparkle(2001, NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost))).text.contains("연결이 끊어졌습니다"))
         // 실제로 바꾼 dmg를 받았을 때 온 것: 4005에 까닭이 들어 있다.
-        #expect(SparkleEngine.trouble(sparkle(4005, sparkle(3001))).text.contains("원래의 것과 달라"))
-        #expect(SparkleEngine.trouble(sparkle(1000)).text.contains("믿을 수 없어"))
+        #expect(SparkleEngine.trouble(sparkle(4005, sparkle(3001))).text.contains("원본과 달라"))
+        #expect(SparkleEngine.trouble(sparkle(1000)).text.contains("신뢰할 수 없습니다"))
         #expect(SparkleEngine.trouble(sparkle(1003)) == .place && SparkleEngine.trouble(sparkle(1005)) == .place)
         #expect(SparkleEngine.trouble(sparkle(4012)).ways == [.download])
         #expect(!SparkleEngine.trouble(sparkle(9999)).text.contains("9999"))

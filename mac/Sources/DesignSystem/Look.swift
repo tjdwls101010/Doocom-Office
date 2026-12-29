@@ -21,7 +21,7 @@ public struct Look: Equatable, Sendable {
 
         public var told: String {
             switch self {
-            case .oldSystem: "리퀴드는 macOS 26부터 쓸 수 있습니다."
+            case .oldSystem: "리퀴드는 macOS 26부터 사용할 수 있습니다."
             case .reducedTransparency: "시스템 설정의 ‘투명도 줄이기’가 켜져 있어 솔리드로 보입니다."
             case .increasedContrast: "시스템 설정의 ‘대비 증가’가 켜져 있어 솔리드로 보입니다."
             }

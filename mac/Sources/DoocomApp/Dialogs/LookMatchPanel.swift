@@ -89,7 +89,7 @@ extension DocumentWindowController {
     fileprivate func showParagraph(_ at: String) throws {
         try allowLooks()
         pageView.finishComposing()
-        do { try session.select(from: at, to: at) } catch { throw EngineError(reason: "그곳을 찾지 못했습니다. 그사이 지워졌을 수 있습니다") }
+        do { try session.select(from: at, to: at) } catch { throw EngineError(reason: "해당 위치를 찾을 수 없습니다. 이미 삭제되었을 수 있습니다") }
         session.selectInParagraph(NSRange(location: 0, length: session.paragraphText.utf16.count))
         leaveAllPages(restoring: false)
         pageView.refresh()
@@ -97,7 +97,7 @@ extension DocumentWindowController {
 
     private func allowLooks() throws {
         if trying != nil { throw EngineError(reason: Need.trying) }
-        if isCovered { throw EngineError(reason: "열려 있는 창을 닫은 뒤에 쓸 수 있습니다") }
+        if isCovered { throw EngineError(reason: "열려 있는 대화상자를 닫은 후 사용할 수 있습니다") }
     }
 
     fileprivate func change(_ operation: EngineOperation, named name: String) throws {
@@ -118,7 +118,7 @@ final class LookMatchView: Surface {
     private let note = Label("", Typeface.body, Palette.secondaryText)
     private let empty = Label("", Typeface.body, Palette.secondaryText, wraps: true)
     private lazy var all = CheckBox("바꿀 곳 모두") { [weak self] _ in self?.change { $0.toggleAll() } }
-    private lazy var scope = TabStrip(["글자 모양", "문단 간격까지"], name: "맞출 것") { [weak self] in self?.gaps = $0 == 1 }
+    private lazy var scope = TabStrip(["글자 모양", "문단 간격까지"], name: "맞출 항목") { [weak self] in self?.gaps = $0 == 1 }
     private lazy var apply = PushButton("맞추기", isPrimary: true, key: "\r") { [weak self] in self?.press() }
     private let ask = Label("", Typeface.body, Palette.secondaryText)
     private lazy var right = NSView()
@@ -269,7 +269,7 @@ final class LookMatchView: Surface {
         Announcer.say("\(match.marked.contains(at) ? "체크함" : "체크 풂"), 모두 \(match.marked.count)곳", from: self)
     }
 
-    private static let recounted = "본문이 바뀌어 다시 셌습니다. 고른 곳을 확인해 주세요"
+    private static let recounted = "본문이 변경되어 목록을 다시 만들었습니다. 선택한 항목을 확인하세요"
 
     private func press() {
         guard let operation = match.operation(gaps: gaps) else { return NSSound.beep() }

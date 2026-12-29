@@ -39,7 +39,7 @@ public final class ColorField: NSButton {
 
     public func show(_ value: String?) {
         self.value = value
-        setAccessibilityValue(value.map { $0 == "none" ? "색 없음" : ColorName.of($0) ?? $0 } ?? "섞임")
+        setAccessibilityValue(value.map { $0 == "none" ? "색 없음" : ColorName.of($0) ?? $0 } ?? "혼합")
         needsDisplay = true
     }
 

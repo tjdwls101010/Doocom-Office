@@ -208,11 +208,11 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
         guard let typed = Measure.parse(field.stringValue, in: unit, em: em) else {
             let isEmpty = field.stringValue.isEmpty
             write(value.map { Measure.text($0, unit) } ?? "")
-            return isEmpty ? accept() : refuse("에는 수를 넣어 주세요(예: \(Measure.text(value ?? min(max(0, range.lowerBound), range.upperBound), unit)))")
+            return isEmpty ? accept() : refuse("에는 숫자를 입력하세요(예: \(Measure.text(value ?? min(max(0, range.lowerBound), range.upperBound), unit)))")
         }
         if case .tells = refusal, !range.contains(typed) {
             write(value.map { Measure.text($0, unit) } ?? "")
-            return refuse("에는 \(Measure.text(range.lowerBound, unit))부터 \(Measure.text(range.upperBound, unit))까지 넣을 수 있습니다")
+            return refuse("에는 \(Measure.text(range.lowerBound, unit))부터 \(Measure.text(range.upperBound, unit))까지 입력할 수 있습니다")
         }
         accept()
         set(typed)
