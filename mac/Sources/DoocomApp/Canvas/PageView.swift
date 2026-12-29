@@ -63,6 +63,8 @@ public final class PageView: NSView, ShowsAccent {
     private(set) var rows: [Range<Int>] = []
     /// 두 쪽을 1-2, 3-4로 나란히 놓는가
     private(set) var isSpread = false
+    /// 한 쪽씩 넘겨 볼 때의 칸들
+    var cells = PageCells()
     private let insertionPoint = NSTextInsertionIndicator()
     /// F3 뒤로는 커서를 옮기는 만큼 고른다. Esc나 글자를 치면 끝난다.
     var isExtending = false
@@ -152,6 +154,8 @@ public final class PageView: NSView, ShowsAccent {
 
     /// 화면보다 큰 것은 조금이라도 보이면 그대로 둔다.
     private func reveal(_ rect: CGRect) {
+        // 다른 쪽에 있으면 그 쪽부터 연다.
+        if cells.isOn, case let own = cells.index(at: rect.midY), own != cells.now { turn(to: own) }
         let isLarge = rect.width > visibleRect.width || rect.height > visibleRect.height
         if isLarge, visibleRect.intersects(rect) { return }
         scrollToVisible((isLarge ? CGRect(origin: rect.origin, size: CGSize(width: 1, height: 1)) : rect).insetBy(dx: -8, dy: -40))
@@ -184,6 +188,7 @@ public final class PageView: NSView, ShowsAccent {
 
     /// 한 화면을 굴린다. 커서는 두고 보기만 한다.
     func scrollPage(_ way: CGFloat) {
+        if cells.isOn { return _ = stepPage(way) }
         let step = max(40, visibleRect.height - 60) * way
         scroll(CGPoint(x: visibleRect.minX, y: min(max(visibleRect.minY + step, 0), max(0, bounds.height - visibleRect.height))))
     }
@@ -191,6 +196,7 @@ public final class PageView: NSView, ShowsAccent {
     /// 이만큼 아래로 굴린다. 끝에서는 멈춘다.
     func scroll(by offset: CGFloat) {
         guard offset != 0 else { return }
+        if let range = cells.isOn ? cells.range(height: visibleRect.height) : nil { return scroll(CGPoint(x: visibleRect.minX, y: min(max(visibleRect.minY + offset, range.lowerBound), range.upperBound))) }
         scroll(CGPoint(x: visibleRect.minX, y: min(max(visibleRect.minY + offset, 0), max(0, bounds.height - visibleRect.height))))
     }
 
@@ -209,19 +215,39 @@ public final class PageView: NSView, ShowsAccent {
         let visibleWidth = enclosingScrollView?.contentSize.width ?? 0
         let widths = rows.map { room(for: $0.map { sizes[$0] }).width }
         let width = max((widths.max() ?? 0) + Self.gap * 2, visibleWidth)
+        // 넘겨 보기면 줄마다 화면만큼의 칸을 주고 그 가운데에 둔다. 칸의 안에서 보던 자리는 높이가 달라져도 지킨다.
+        let screen = enclosingScrollView?.contentSize.height ?? 0
+        let inner = cells.isOn && cells.all.indices.contains(cells.now) ? visibleRect.minY - cells.all[cells.now].top : 0
+        cells.all = []
         var top = Self.gap
+        if cells.isOn {
+            var edge: CGFloat = 0
+            for row in rows {
+                let height = max(room(for: row.map { sizes[$0] }).height + Self.gap * 2, screen)
+                cells.all.append((edge, height))
+                edge += height
+            }
+            cells.now = min(cells.now, max(0, cells.all.count - 1))
+        }
+        var line = 0
         pageFrames = zip(rows, widths).flatMap { row, own in
             // 짝이 없는 마지막 쪽은 왼쪽에 혼자 선다. 크기가 다르면 위를 맞춘다.
             var left = ((width - own) / 2).rounded()
-            defer { top += room(for: row.map { sizes[$0] }).height + Self.gap }
+            let height = room(for: row.map { sizes[$0] }).height
+            if cells.isOn { top = (cells.all[line].top + (cells.all[line].height - height) / 2).rounded() }
+            defer { (top, line) = (top + height + Self.gap, line + 1) }
             return row.map { page in
                 let scaled = CGSize(width: sizes[page].width * zoom, height: sizes[page].height * zoom)
                 defer { left += scaled.width + Self.gap }
                 return CGRect(origin: CGPoint(x: left, y: top), size: scaled)
             }
         }
-        let size = NSSize(width: width + spare, height: max(top, enclosingScrollView?.contentSize.height ?? 0))
+        let size = NSSize(width: width + spare, height: cells.isOn ? cells.all.last.map { $0.top + $0.height } ?? screen : max(top, screen))
         if frame.size != size { super.setFrameSize(size) }
+        if cells.isOn, let clip = enclosingScrollView?.contentView, let range = cells.range(height: clip.bounds.height), case let y = min(max(cells.all[cells.now].top + inner, range.lowerBound), range.upperBound), abs(clip.bounds.minY - y) > 0.5 {
+            clip.scroll(to: CGPoint(x: clip.bounds.minX, y: y))
+            enclosingScrollView?.reflectScrolledClipView(clip)
+        }
     }
 
     /// 나란히 놓인 쪽들이 지금 배율로 차지할 크기. 혼자 남은 쪽도 짝의 자리만큼이다.
@@ -241,18 +267,34 @@ public final class PageView: NSView, ShowsAccent {
         return rows[row].map { pageFrames[$0] }.reduce(CGRect.null) { $0.union($1) }
     }
 
-    /// 한 쪽씩이나 두 쪽씩 늘어놓는다. 읽던 글은 제자리에 둔다.
-    func arrange(spread: Bool) {
-        guard spread != isSpread else { return }
+    /// 한 쪽씩이나 두 쪽씩 늘어놓고, 굴려 보거나(`paged`가 거짓) 넘겨 본다. 읽던 글은 제자리에 둔다.
+    func arrange(spread: Bool, paged: Bool) {
+        guard spread != isSpread || paged != cells.isOn else { return }
         // 두 쪽에서는 화면의 가운데가 두 쪽의 사이다. 배치를 바꾼 뒤로 굴리지 않았으면, 다시 재지 않고 그때 읽던 자리를 잇는다. 다시 재면 한 픽셀 차이로 옆의 쪽이 된다.
         let place = reading.flatMap { $0.seen == visibleRect ? $0.place : nil } ?? pagePoint(readingPoint)
         defer { reading = (visibleRect, place) }
-        keep(around: nil, place) { isSpread = spread }
+        keep(around: nil, place) { (isSpread, cells.isOn, cells.all) = (spread, paged, []) }
+        // 끝에서 튕기면 이웃한 쪽이 비친다.
+        enclosingScrollView?.verticalScrollElasticity = paged ? .none : .automatic
         refit()
     }
 
     /// 배치를 바꿀 때 읽던 자리와, 바꾼 뒤의 화면
     private var reading: (seen: CGRect, place: (page: Int, point: CGPoint))?
+
+    /// 보던 자리로 돌아간다. 넘겨 보기에서 화면의 위끝은 쪽보다 위의 빈 곳일 때가 많아, 여백이 달라지면 앞 칸에 걸린다. 그래서 쪽으로 칸을 정한 뒤 그 안에서 맞춘다.
+    func look(at place: (page: Int, point: CGPoint)) {
+        let origin = viewRect(PagePlace(page: place.page, rect: CGRect(origin: place.point, size: .zero))).origin
+        guard cells.isOn else { return scroll(origin) }
+        turn(to: row(ofPage: place.page))
+        super.scroll(origin)
+    }
+
+    /// 이 자리로 간다. 넘겨 보기면 그 자리의 칸을 먼저 연다.
+    public override func scroll(_ point: NSPoint) {
+        if cells.isOn { cells.now = cells.index(at: point.y) }
+        super.scroll(point)
+    }
 
     /// 스크롤 화면의 너비가 바뀌면 쪽을 다시 가운데에 놓는다.
     public override func setFrameSize(_ newSize: NSSize) {
@@ -296,7 +338,7 @@ public final class PageView: NSView, ShowsAccent {
 
     /// 화면의 점에서 가장 가까운 쪽과 그 쪽 위의 점
     func pagePoint(_ point: CGPoint) -> (page: Int, point: CGPoint) {
-        let row = rows.last { pageFrames[$0.lowerBound].minY - Self.gap / 2 <= point.y } ?? rows.first ?? 0..<1
+        let row = cells.isOn ? rows.indices.contains(cells.index(at: point.y)) ? rows[cells.index(at: point.y)] : 0..<1 : rows.last { pageFrames[$0.lowerBound].minY - Self.gap / 2 <= point.y } ?? rows.first ?? 0..<1
         // 쪽 사이를 누르면 가까운 쪽이다.
         let page = row.dropFirst().last { point.x >= (pageFrames[$0 - 1].maxX + pageFrames[$0].minX) / 2 } ?? row.lowerBound
         let origin = pageFrames.indices.contains(page) ? pageFrames[page].origin : .zero
@@ -533,7 +575,9 @@ public final class PageView: NSView, ShowsAccent {
 
     public override func mouseDragged(with event: NSEvent) {
         if ignoresDrag { return }
-        let point = convert(event.locationInWindow, from: nil)
+        var point = convert(event.locationInWindow, from: nil)
+        // 넘겨 보기에서는 화면의 아래끝이 곧 칸의 끝이다. 조금 벗어난 것이 보이지 않는 다음 쪽의 글까지 고르지 않게 한다. 다음 쪽은 끝에 머물러 넘어간 뒤에 고른다.
+        if cells.isOn { point.y = min(max(point.y, visibleRect.minY + 1), visibleRect.maxY - 2) }
         if let start = textPress {
             guard hypot(point.x - start.x, point.y - start.y) > 4 else { return }
             textPress = nil
@@ -547,20 +591,20 @@ public final class PageView: NSView, ShowsAccent {
             handles.draggingCursor?.set()
             // 보이지 않는 쪽으로도 끌어다 놓게 본문이 따라 굴러간다.
             stopHolding()
-            if handles.landing != nil, autoscroll(with: event) { perform(#selector(mouseDragged(with:)), with: event, afterDelay: 0.05, inModes: [.common]) }
+            if handles.landing != nil, followsDrag(with: event) { perform(#selector(mouseDragged(with:)), with: event, afterDelay: 0.05, inModes: [.common]) }
             return
         }
         let target = pagePoint(point)
         if let marginDrag {
             selectLines(from: marginDrag, to: target)
-            let isScrolling = autoscroll(with: event)
+            let isScrolling = followsDrag(with: event)
             refresh(scrollToCaret: false)
             stopHolding()
             if isScrolling { perform(#selector(mouseDragged(with:)), with: event, afterDelay: 0.05, inModes: [.common]) }
             return
         }
         if !dragCells(to: target.page, target.point), !dragUnits(to: target.page, target.point) { session.move(toPage: target.page, point: target.point, extending: true) }
-        let isScrolling = autoscroll(with: event)
+        let isScrolling = followsDrag(with: event)
         refresh(scrollToCaret: false)
         // 화면 밖에서 손을 멈추면 사건이 오지 않는다. 놓거나 더 넘길 것이 없을 때까지 스스로 잇는다.
         stopHolding()
@@ -571,6 +615,7 @@ public final class PageView: NSView, ShowsAccent {
 
     public override func mouseUp(with event: NSEvent) {
         stopHolding()
+        leavesEdge()
         (ignoresDrag, marginDrag) = (false, nil)
         // 고른 글을 끌지 않고 놓았다. 거기에 커서를 두려던 것이다.
         if textPress != nil {
@@ -816,7 +861,10 @@ public final class PageView: NSView, ShowsAccent {
 
     /// ⌘을 누르고 굴리면 포인터 아래의 글을 제자리에 두고 확대한다. 손을 뗀 뒤에 미끄러지는 것은 받지 않는다.
     public override func scrollWheel(with event: NSEvent) {
-        guard event.modifierFlags.contains(.command) else { return super.scrollWheel(with: event) }
+        guard event.modifierFlags.contains(.command) else {
+            if turns(by: CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY), event.phase, event.momentumPhase, at: event.timestamp) { return }
+            return super.scrollWheel(with: event)
+        }
         guard event.momentumPhase == [], event.scrollingDeltaY != 0 else { return }
         let by = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 200 : event.scrollingDeltaY / 10
         setZoom(zoom * exp(min(max(by, -0.25), 0.25)), around: convert(event.locationInWindow, from: nil))
@@ -888,14 +936,19 @@ public final class PageView: NSView, ShowsAccent {
         change()
         layoutPages()
         let now = viewRect(PagePlace(page: page, rect: CGRect(origin: point, size: .zero))).origin
-        scroll(CGPoint(x: max(0, now.x - offset.x), y: max(0, now.y - offset.y)))
+        let target = CGPoint(x: max(0, now.x - offset.x), y: max(0, now.y - offset.y))
+        // 넘겨 보기에서는 읽던 쪽의 칸이다. 화면의 위끝은 앞 칸에 걸릴 수 있다.
+        if cells.isOn {
+            turn(to: row(ofPage: page))
+            super.scroll(target)
+        } else { scroll(target) }
         updateInsertionPoint()
         needsDisplay = true
     }
 
-    /// 커서가 있는 쪽이나 짝을 창에 맞추는 배율
+    /// 커서가 있는 쪽이나 짝을 창에 맞추는 배율. 넘겨 보기면 보고 있는 칸이다.
     func fittingZoom(wholePage: Bool) -> CGFloat {
-        let row = row(ofPage: session.caret.page)
+        let row = cells.isOn ? cells.now : row(ofPage: session.caret.page)
         let sizes = (rows.indices.contains(row) ? rows[row] : 0..<1).map { session.pageSize($0) }
         let size = CGSize(width: sizes.map(\.width).reduce(0, +) * (isSpread && sizes.count == 1 ? 2 : 1), height: sizes.map(\.height).max() ?? 0)
         guard let room = enclosingScrollView?.contentSize, size.width > 0, size.height > 0 else { return zoom }

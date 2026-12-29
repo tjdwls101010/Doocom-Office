@@ -75,6 +75,8 @@ final class WorkspaceView: NSView {
         inspector = InspectorView(host: host)
         status = StatusBarView(host: host)
         super.init(frame: CGRect(x: 0, y: 0, width: 1240, height: 820))
+        scroll.contentView = PageClip()
+        scroll.verticalScroller = HeldScroller()
         scroll.documentView = page
         (scroll.hasVerticalScroller, scroll.hasHorizontalScroller, scroll.autohidesScrollers) = (true, true, true)
         scroll.backgroundColor = Palette.desk

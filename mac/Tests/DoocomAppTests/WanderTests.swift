@@ -20,13 +20,13 @@ struct WanderTests {
     @Test("아무렇게나 이어서 조작해도 글과 커서와 되돌리기가 어긋나지 않는다", arguments: documents, seeds)
     func wander(document: String, seed: UInt64) throws { try wander(document, seed) }
 
-    @Test("두 쪽을 나란히 놓고도 어긋나지 않는다", arguments: documents, seeds.prefix(1))
-    func wanderInPairs(document: String, seed: UInt64) throws { try wander(document, seed, inPairs: true) }
+    @Test("두 쪽을 나란히 놓거나 한 쪽씩 넘겨 보며 해도 어긋나지 않는다", arguments: documents, [["view.pages.two"], ["view.pages.scroll"], ["view.pages.two", "view.pages.scroll"]])
+    func wanderInRows(document: String, layout: [String]) throws { try wander(document, Self.seeds[0], layout) }
 
-    private func wander(_ document: String, _ seed: UInt64, inPairs: Bool = false) throws {
+    private func wander(_ document: String, _ seed: UInt64, _ layout: [String] = []) throws {
         var random = Seeded(state: seed)
         let steps = (0..<Self.count).map { _ in Step.any(using: &random) }
-        guard let fault = try Walker.walk(steps, in: document, inPairs: inPairs) else { return }
+        guard let fault = try Walker.walk(steps, in: document, layout) else { return }
         // 같은 까닭으로 어긋나는 가장 짧은 차례를 찾는다.
         var short = Array(steps.prefix(fault.at + 1))
         var size = short.count / 2
@@ -36,11 +36,11 @@ struct WanderTests {
             while from < short.count, Date() < limit {
                 var less = short
                 less.removeSubrange(from..<min(from + size, less.count))
-                if let own = try Walker.walk(less, in: document, inPairs: inPairs), own.kind == fault.kind { short = Array(less.prefix(own.at + 1)) } else { from += size }
+                if let own = try Walker.walk(less, in: document, layout), own.kind == fault.kind { short = Array(less.prefix(own.at + 1)) } else { from += size }
             }
             size /= 2
         }
-        let last = try Walker.walk(short, in: document, inPairs: inPairs) ?? fault
+        let last = try Walker.walk(short, in: document, layout) ?? fault
         Issue.record("씨앗 \(seed), \(URL(filePath: document).lastPathComponent)\n\(last.kind): \(last.detail)\n\(last.log.joined(separator: "\n"))")
     }
 }
@@ -268,8 +268,8 @@ private final class Walker: PageViewDelegate {
     private var refusals: [String] = []
     private var (isPlainCopy, isObjectCopy) = (false, false)
 
-    static func walk(_ steps: [Step], in document: String, inPairs: Bool = false) throws -> Fault? {
-        let own = try Walker(document, inPairs)
+    static func walk(_ steps: [Step], in document: String, _ layout: [String] = []) throws -> Fault? {
+        let own = try Walker(document, layout)
         let start = own.contents
         var index = 0
         do {
@@ -289,12 +289,12 @@ private final class Walker: PageViewDelegate {
         }
     }
 
-    private init(_ document: String, _ inPairs: Bool) throws {
+    private init(_ document: String, _ layout: [String]) throws {
         bench = Bench(try Mixed.open(document))
         window = bench.window
         bench.window.window?.setContentSize(CGSize(width: 1240, height: 900))
         bench.window.window?.contentView?.layoutSubtreeIfNeeded()
-        if inPairs { window.perform("view.pages.two") }
+        for id in layout { window.perform(CommandID(id)) }
         view.board = FakeBoard()
         view.delegate = self
         view.refresh(contentChanged: true)

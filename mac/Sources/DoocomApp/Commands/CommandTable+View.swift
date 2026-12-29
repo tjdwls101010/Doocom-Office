@@ -25,6 +25,7 @@ extension CommandTable {
         Command("view.zoom.page", "쪽 맞춤", "Fit Page", ["쪽에 맞추기", "쪽 전체 보기"], icon: .symbol("doc"), .at(.view, 3), .screen(.zoomPage), keys: [.mac("⌘8"), .hancom("⌃G P")], check: { $0.fit == .page ? .on : .off }),
         Command("view.pages.one", "한 쪽", "Single Page", ["한 쪽 보기", "한 쪽씩 늘어놓기"], icon: .symbol("rectangle.portrait"), .at(.view, 4), .screen(.setSpread(false)), check: { !$0.view.allPages && !$0.view.spread ? .on : .off }),
         Command("view.pages.two", "두 쪽", "Two Pages", ["두 쪽 보기", "두 쪽 나란히", "맞쪽 보기", "펼쳐 보기"], icon: .symbol("rectangle.portrait.split.2x1"), .at(.view, 4), .screen(.setSpread(true)), check: { !$0.view.allPages && $0.view.spread ? .on : .off }),
+        Command("view.pages.scroll", "연속 스크롤", "Continuous Scroll", ["한 쪽씩 넘겨 보기", "쪽 넘기기", "이어서 보기"], icon: .symbol("scroll"), .at(.view, 4), .screen(.togglePaged), check: { $0.view.paged ? .off : .on }),
         Command("view.pages.all", "모든 쪽 보기", "All Pages", ["여러 쪽 보기", "쪽 모아 보기", "한눈에 보기", "축소판"], icon: .symbol("square.grid.3x2"), .at(.view, 5), .screen(.allPages), keys: [.mac("⌥⌘6")], check: { $0.view.allPages ? .on : .off }),
         Command("view.full-screen", "전체 화면", "Full Screen", [], .at(.view, 5), .system(#selector(NSWindow.toggleFullScreen(_:))), keys: [.mac("⌃⌘F"), .hancom("⌃G Z")]),
     ]

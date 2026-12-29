@@ -107,6 +107,8 @@ struct ViewOptions: Equatable {
     var lineNumbers = false
     /// 두 쪽을 나란히
     var spread = false
+    /// 이어서 굴리지 않고 한 쪽(두 쪽 보기면 한 짝)씩 넘겨 본다.
+    var paged = false
     /// 속성 패널을 열어 둔 구성들. 간결 구성에는 리본이 없으니 서식을 바꿀 곳이 처음부터 열려 있다.
     var inspectors: Set<ChromeLayout> = [.compact]
     /// 폭이 모자라 둘 중 하나만 보일 때 남길 판. 마지막에 연 것이다. 없으면 화면 구성이 정한다.
@@ -138,6 +140,7 @@ struct ViewOptions: Equatable {
         take(\.ruler)
         take(\.lineNumbers)
         take(\.spread)
+        take(\.paged)
         inspectors.formUnion(new.inspectors.subtracting(old.inspectors))
         inspectors.subtract(old.inspectors.subtracting(new.inspectors))
     }

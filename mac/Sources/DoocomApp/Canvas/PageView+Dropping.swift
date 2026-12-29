@@ -99,13 +99,19 @@ extension PageView {
         // 보이지 않는 곳에도 놓을 수 있게 가장자리에서 굴러간다.
         let (edge, step): (CGFloat, CGFloat) = (28, 14)
         let room = visibleRect
+        if cells.isOn {
+            let range = cells.range(height: room.height)
+            let way = point.y < room.minY + edge ? -1 : point.y > room.maxY - edge ? 1 : 0
+            if way != 0, let range, case let y = min(max(room.minY + step * CGFloat(way), range.lowerBound), range.upperBound), abs(y - room.minY) > 0.5 { scroll(CGPoint(x: room.minX, y: y)) } else { _ = holdsEdge(way) }
+            return own == .generic ? .copy : own
+        }
         if point.y < room.minY + edge, room.minY > 0 { scroll(CGPoint(x: room.minX, y: max(0, room.minY - step))) }
         if point.y > room.maxY - edge, room.maxY < bounds.height { scroll(CGPoint(x: room.minX, y: min(bounds.height - room.height, room.minY + step))) }
         return own == .generic ? .copy : own
     }
 
-    public override func draggingExited(_ sender: (any NSDraggingInfo)?) { dropPlace = nil }
-    public override func draggingEnded(_ sender: any NSDraggingInfo) { dropPlace = nil }
+    public override func draggingExited(_ sender: (any NSDraggingInfo)?) { dropPlace = nil; leavesEdge() }
+    public override func draggingEnded(_ sender: any NSDraggingInfo) { dropPlace = nil; leavesEdge() }
 
     /// 글이 놓일 자리
     private func gap(at point: CGPoint) -> TextGap? {

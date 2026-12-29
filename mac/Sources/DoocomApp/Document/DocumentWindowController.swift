@@ -74,7 +74,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         // 배율과 보일 자리는 본문의 크기로 정한다. 크기가 없을 때 정하면 폭 맞춤이 가장 작은 배율이 되고 본문이 조금 굴러가 있다.
         workspace.layoutSubtreeIfNeeded()
         pageView.delegate = self
-        pageView.arrange(spread: options.spread)
+        pageView.arrange(spread: options.spread, paged: options.paged)
         if preferences.fit == .none { pageView.setZoom(preferences.zoom) } else { pageView.fit(preferences.fit) }
         pageView.spelling.isOn = preferences.spelling
         showOverlays()
@@ -163,7 +163,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// 화면에만 얹는 것들
     private func showOverlays() {
         (pageView.marks.showsSigns, pageView.marks.showsLines, pageView.lineNumbers.isOn) = (options.marks, options.bareLines, options.lineNumbers)
-        pageView.arrange(spread: options.spread)
+        pageView.arrange(spread: options.spread, paged: options.paged)
         pageView.needsDisplay = true
     }
 
