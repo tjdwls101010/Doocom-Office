@@ -216,7 +216,7 @@ impl CharFormat {
 }
 
 /// 한글이 새 문서에 쓰는 글꼴
-const DEFAULT_FONT: &str = "함초롬바탕";
+pub(crate) const DEFAULT_FONT: &str = "함초롬바탕";
 
 /// 이 언어 칸에서 이름이 같은 글꼴. 없으면 더한다.
 fn font(name: &str, script: Script, styles: &mut Styles) -> Result<u16, String> {

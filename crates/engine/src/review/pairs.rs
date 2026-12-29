@@ -1,12 +1,12 @@
 //! 두 문서의 같은 문단을 사람이 보는 대로 짝지어, 무엇을 고치고 더하고 없앴는지 적는다.
 
 use super::{
-    Begun, Change, Entry, Place, Review, Setting, SpotId, Unseen, Was, ancestors, every_text, is_split, looks_same,
-    new_id, same_frame, unseen, without,
+    Begun, Change, Entry, Place, Review, Setting, SpotId, Unseen, Was, ancestors, every_text, is_split, is_visible,
+    looks_same, new_id, same_frame, unseen, without,
 };
 use crate::{
     edit::Draft,
-    follow::{Walk, likeness},
+    follow::{Trail, Walk, in_order, likeness},
     settings::{SettingKey, settings_changed},
     templates::{Filling, is_blank},
 };
@@ -40,6 +40,7 @@ impl Review {
                     made: to.clone(),
                 }),
                 made: vec![],
+                compares: false,
             };
         }
         // 앞의 고침들: 문단을 바꾸거나 더한 것은 그 문단으로 찾고, 없애거나 옮긴 것은 이웃을 따라간다.
@@ -129,17 +130,7 @@ impl Review {
             }));
         }
         entries.extend(runs.into_iter().filter(|run| !run.own.is_empty()).map(Run::entry));
-        entries.extend(pairs.moves.iter().map(|own| Entry {
-            id: new_id(),
-            renews: false,
-            at: own.at.clone(),
-            made: own.at.clone(),
-            change: Change::Moved {
-                place: own.place.clone(),
-                batch: own.batch,
-                nth: own.nth,
-            },
-        }));
+        entries.extend(pairs.moves.iter().map(Landed::entry));
         entries.sort_by(|a, b| (&a.at, a.order()).cmp(&(&b.at, b.order())));
         let template = older.and_then(|own| own.template).or_else(|| Filling::of(from));
         let was_fill = |own: &Entry| {
@@ -157,6 +148,7 @@ impl Review {
         made.extend(every.filter(|own| !before.0.contains(&Arc::as_ptr(own))).cloned());
         Review {
             made,
+            compares: false,
             settings: settings(older, from, to, to_now),
             begun: older.and_then(|own| own.begun.clone()),
             template,
@@ -164,6 +156,93 @@ impl Review {
             entries,
             after: to.clone(),
         }
+    }
+}
+
+/// 견준 곳 하나를 다시 셀 때 알아보는 말. 옛 문서는 그대로이므로 거기서의 길로 부른다. 다른 곳을 고쳐도 달라지지 않는다. 새로 생긴 문단은 그 길이 없어 지금 문서의 길로 부르고, 다시 셀 때 지금 문서까지 따라 옮긴다(`Names::moved`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Name {
+    Edited(ParagraphPath),
+    Moved(ParagraphPath),
+    Removed(ParagraphPath),
+    Added(ParagraphPath),
+    Setting(SettingKey),
+}
+
+#[derive(Default)]
+pub(super) struct Names(HashMap<Name, SpotId>);
+
+impl Names {
+    /// `from`에서 붙인 이름을 `to`에서 부르는 말로. 새 문단이 어디로 갔는지 알 수 없으면 그 이름은 버린다. 순서로 세어 이으면 앞에 한 문단을 끼웠을 때 이름이 옆 문단으로 넘어가, 고르지 않은 문단이 되돌아간다.
+    pub fn moved(&self, from: &Document, to: &Document) -> Names {
+        let has_added = self.0.keys().any(|own| matches!(own, Name::Added(_)));
+        let trail = has_added.then(|| Trail::between(from, to));
+        let own = self.0.iter().filter_map(|(name, id)| {
+            let name = match (name, &trail) {
+                (Name::Added(path), Some(trail)) => Name::Added(trail.path(path)?.clone()),
+                (other, _) => other.clone(),
+            };
+            Some((name, *id))
+        });
+        Names(own.collect())
+    }
+}
+
+impl Review {
+    /// 두 문서만 견준다. 사이의 걸음은 모른다. `known`에 있던 곳은 그때의 이름표를 이어받는다.
+    ///
+    /// 빈 문서에서 시작했거나 템플릿을 채웠어도 곳마다 센다. 사람이 한 일을 한 줄로 묶어 감추면 견주는 뜻이 없다.
+    ///
+    /// `like_to`는 `from`의 모양 번호를 `to`의 표에 맞춘 것이다(`numbered_like`).
+    pub(super) fn between(from: &Document, like_to: &Document, to: &Document, known: &Names) -> (Review, Names) {
+        let pairs = Pairs::between(like_to, to);
+        let none = HashMap::new();
+        let mut names = Names::default();
+        let mut take = |name: Name, id: SpotId| {
+            let id = known.0.get(&name).copied().unwrap_or(id);
+            names.0.insert(name, id);
+            id
+        };
+        let mut entries: Vec<Entry> = vec![];
+        for run in pairs.removed(&none) {
+            let name = Name::Removed(run.first.clone());
+            let own = run.entry();
+            entries.push(Entry {
+                id: take(name, own.id),
+                ..own
+            });
+        }
+        for own in &pairs.moves {
+            entries.extend(pairs.image.get(&own.at).map(|old| Entry {
+                id: take(Name::Moved(old.clone()), new_id()),
+                ..own.entry()
+            }));
+        }
+        for own in pairs.edited(&none) {
+            let old = pairs.image.get(&own.at).cloned();
+            let name = old.map_or_else(|| Name::Added(own.at.clone()), Name::Edited);
+            entries.push(Entry {
+                id: take(name, own.id),
+                ..own
+            });
+        }
+        entries.sort_by(|a, b| (&a.at, a.order()).cmp(&(&b.at, b.order())));
+        let place = pairs.place();
+        let mut settings = settings(None, from, to, |own| place.get(own).cloned());
+        for own in &mut settings {
+            own.id = take(Name::Setting(own.key.clone()), own.id);
+        }
+        let review = Review {
+            after: to.clone(),
+            entries,
+            settings,
+            fills: HashSet::new(),
+            template: None,
+            begun: None,
+            made: vec![],
+            compares: true,
+        };
+        (review, names)
     }
 }
 
@@ -307,6 +386,22 @@ struct Landed {
     nth: usize,
 }
 
+impl Landed {
+    fn entry(&self) -> Entry {
+        Entry {
+            id: new_id(),
+            renews: false,
+            at: self.at.clone(),
+            made: self.at.clone(),
+            change: Change::Moved {
+                place: self.place.clone(),
+                batch: self.batch,
+                nth: self.nth,
+            },
+        }
+    }
+}
+
 /// 두 문서의 같은 문단들. 사람이 보기에 같은 것이라, 걸음이 말하는 것과 조금 다르다.
 struct Pairs<'a> {
     from: &'a Document,
@@ -334,6 +429,33 @@ impl<'a> Pairs<'a> {
         made: &[Arc<Control>],
     ) -> Pairs<'a> {
         let walk = Walk::of(steps);
+        let mut out = Pairs::joined(from, to, |own| walk.path(own), made);
+        let lonely = out.follow(steps, &walk);
+        out.settled(lonely, known)
+    }
+
+    /// 걸음을 모르는 두 문서. 옮긴 것은 차례가 어긋난 것으로 안다.
+    fn between(from: &'a Document, to: &'a Document) -> Pairs<'a> {
+        let trail = Trail::loosely(from, to);
+        let mut out = Pairs::joined(from, to, |own| trail.path(own).cloned(), &[]);
+        // 책갈피와 필드의 짝은 글에 달린 것이라 그 글과 함께 되돌아간다. 이웃에 넘기는 것은 구역 설정이나 머리말처럼 자리의 것뿐이다. AI의 고침은 문단을 나눈 걸음을 알아 나눈 것을 한 곳으로 묶지만, 두 문서만 견주면 저마다 되돌린다.
+        let (here, there) = (Unseen::of_places(from), Unseen::of_places(to));
+        (out.here, out.there) = (here, there);
+        // 글이 안까지 같은 것부터 찾는다.
+        out.find_carried(every_text, false);
+        // 표를 넣거나 표의 칸이 크게 달라진 문단은 안의 글까지 보면 닮지 않았다. 제 글이 같으면 그 문단이다.
+        out.find_carried(Paragraph::plain_text, true);
+        let lonely = out.cross();
+        out.settled(lonely, &HashMap::new())
+    }
+
+    /// 옛 문단이 간 곳(`to_now`)으로 잇는다.
+    fn joined(
+        from: &'a Document,
+        to: &'a Document,
+        to_now: impl Fn(&ParagraphPath) -> Option<ParagraphPath>,
+        made: &[Arc<Control>],
+    ) -> Pairs<'a> {
         let mut out = Pairs {
             from,
             to,
@@ -350,12 +472,18 @@ impl<'a> Pairs<'a> {
             out.here.0.remove(&Arc::as_ptr(own));
         }
         for (path, _) in from.every_paragraph() {
-            match walk.path(&path) {
+            match to_now(&path) {
                 Some(new) => _ = out.image.insert(new, path),
                 None => _ = out.gone.insert(path),
             }
         }
         out.straighten();
+        out
+    }
+
+    /// 걸음이 옮긴 문단들을 `moves`에 적는다. 돌아갈 자리를 말할 이웃이 없는 것을 준다.
+    fn follow(&mut self, steps: &[Step], walk: &Walk) -> Vec<ParagraphPath> {
+        let to = self.to;
         let mut lonely = vec![];
         for (index, step) in steps.iter().enumerate() {
             let Step::Move {
@@ -384,7 +512,7 @@ impl<'a> Pairs<'a> {
                     continue;
                 };
                 match near.first() {
-                    Some((own, _)) => out.moves.push(Landed {
+                    Some((own, _)) => self.moves.push(Landed {
                         at,
                         place: Place {
                             list: own.with_index(0),
@@ -397,6 +525,155 @@ impl<'a> Pairs<'a> {
                 }
             }
         }
+        lonely
+    }
+
+    /// 다른 자리에 글이 같은 채로 있는 문단은 그리로 옮긴 것이다. `Trail`은 나누어 갖지 않은 문단을 차례대로만 짝지어, 첫 자리로 옮겨 구역 설정을 이어받은 문단이나 따로 연 파일에서 옮긴 문단을 놓친다.
+    fn find_carried(&mut self, text: impl Fn(&Paragraph) -> String, may_reframe: bool) {
+        type Placed<'b> = (ParagraphPath, &'b Arc<Paragraph>);
+        let by_text = |own: &mut dyn Iterator<Item = Placed<'a>>| {
+            let mut out: HashMap<String, Vec<Placed<'a>>> = HashMap::new();
+            for (path, own) in own {
+                let text = text(own);
+                if !text.trim().is_empty() {
+                    out.entry(text).or_default().push((path, own));
+                }
+            }
+            out
+        };
+        // 닮은 데 없이 그 자리에 하나씩 남아 짝이 된 것보다, 글이 같은 것이 먼저다.
+        let weak = self.image.iter().filter(|(new, old)| {
+            let both = self.from.paragraph(old).zip(self.to.paragraph(new));
+            new.is_body() && both.is_some_and(|(a, b)| !Arc::ptr_eq(a, b) && likeness(a, b, false).is_none())
+        });
+        let weak: HashMap<ParagraphPath, ParagraphPath> = weak.map(|(new, old)| (old.clone(), new.clone())).collect();
+        let weak_new: HashSet<&ParagraphPath> = weak.values().collect();
+        // 칸 안의 것은 표가 옮겨 갔을 때 함께 짝짓는다.
+        let (from, to) = (self.from, self.to);
+        let lost = from.paragraphs();
+        let mut lost = lost.filter(|(path, _)| self.gone.contains(path) || weak.contains_key(path));
+        let made = to.paragraphs();
+        let mut made = made.filter(|(path, _)| !self.image.contains_key(path) || weak_new.contains(path));
+        let (lost, made) = (by_text(&mut lost), by_text(&mut made));
+        let mut pairs = vec![];
+        for (text, olds) in lost {
+            let news = made.get(&text).filter(|news| news.len() == olds.len());
+            let both = olds.into_iter().zip(news.into_iter().flatten());
+            pairs.extend(
+                both.filter(|((old, a), (new, b))| {
+                    self.image.get(new) != Some(old) && (may_reframe || !self.reframed(a, b))
+                })
+                .map(|(a, b)| (a.0, b.0.clone())),
+            );
+        }
+        for (old, new) in &pairs {
+            for own in weak.get(old).into_iter().chain([new]) {
+                self.unpair(own);
+            }
+        }
+        self.join(pairs);
+    }
+
+    /// 짝과 그 안의 짝들을 모두 가른다.
+    fn unpair(&mut self, new: &ParagraphPath) {
+        self.part(new);
+        let inside: Vec<_> = self
+            .to
+            .paragraph(new)
+            .into_iter()
+            .flat_map(|own| own.inside(new))
+            .collect();
+        inside.iter().for_each(|(own, _)| self.unpair(own));
+    }
+
+    /// 이 문단들과 그 안에 든 문단들을 차례대로 짝짓는다. 안의 틀이 같은 것만 준다.
+    fn join(&mut self, mut pairs: Vec<(ParagraphPath, ParagraphPath)>) {
+        while let Some((old, new)) = pairs.pop() {
+            if let (Some(a), Some(b)) = (self.from.paragraph(&old), self.to.paragraph(&new)) {
+                let (olds, news): (Vec<_>, Vec<_>) = (a.inside(&old).collect(), b.inside(&new).collect());
+                // 머리말을 이웃에 넘겨주었거나 넘겨받았으면 수가 다르다. 남은 것은 나누어 가진 것끼리다.
+                let is_whole = olds.len() == news.len();
+                for (at, (old, own)) in olds.into_iter().enumerate() {
+                    let new = match is_whole {
+                        true => news.get(at),
+                        false => news.iter().find(|(_, other)| Arc::ptr_eq(own, other)),
+                    };
+                    pairs.extend(new.map(|(new, _)| (old, new.clone())));
+                }
+            }
+            self.gone.remove(&old);
+            self.image.insert(new, old);
+        }
+    }
+
+    /// 짝은 맞는데 차례가 어긋난 문단들을 `moves`에 적는다. 가장 많은 문단이 제자리에 남도록 고른다. 돌아갈 자리를 말할 이웃이 없거나, 글도 개체도 없어 옮겼다고 할 것이 없는 문단을 준다.
+    fn cross(&mut self) -> Vec<ParagraphPath> {
+        // 본문은 구역이 여럿이어도 한 줄이고, 칸은 저마다 한 줄이다.
+        let mut lists: HashMap<Option<ParagraphPath>, Vec<(ParagraphPath, ParagraphPath)>> = HashMap::new();
+        for (new, old) in &self.image {
+            let list = (!new.is_body()).then(|| new.with_index(0));
+            lists.entry(list).or_default().push((new.clone(), old.clone()));
+        }
+        let mut lonely = vec![];
+        for mut own in lists.into_values() {
+            own.sort_unstable();
+            if own.is_sorted_by(|(_, a), (_, b)| a < b) {
+                continue;
+            }
+            let mut order: Vec<usize> = (0..own.len()).collect();
+            order.sort_unstable_by(|a, b| own[*a].1.cmp(&own[*b].1));
+            let mut rank = vec![0; own.len()];
+            order.iter().enumerate().for_each(|(at, own)| rank[*own] = at);
+            let ranks: Vec<(usize, usize)> = rank.iter().copied().enumerate().collect();
+            let still: HashSet<usize> = in_order(&ranks).into_iter().map(|(at, _)| at).collect();
+            // 옛 문서의 차례로, 제자리에 남은 것들
+            let still: Vec<(&ParagraphPath, &ParagraphPath)> = order
+                .iter()
+                .filter(|at| still.contains(at))
+                .map(|at| (&own[*at].1, &own[*at].0))
+                .collect();
+            let mut last: Option<(&ParagraphPath, &ParagraphPath)> = None;
+            for (new, old) in &own {
+                let next = still.partition_point(|(own, _)| *own < old);
+                if still.get(next).is_some_and(|(own, _)| *own == old) {
+                    continue;
+                }
+                let beside = |own: &&(&ParagraphPath, &ParagraphPath)| own.0.same_list(old);
+                let ahead = still[next..].iter().take_while(beside).take(NEIGHBORS);
+                let behind = still[..next].iter().rev().take_while(beside).take(NEIGHBORS);
+                let near = ahead.map(|own| (own.1.clone(), true));
+                let near: Vec<_> = near.chain(behind.map(|own| (own.1.clone(), false))).collect();
+                let has_text = self.to.paragraph(new).is_some_and(|own| {
+                    !every_text(own).trim().is_empty() || own.controls().any(|(_, own)| is_visible(own))
+                });
+                let Some((first, _)) = near.first().filter(|_| has_text) else {
+                    lonely.push(new.clone());
+                    continue;
+                };
+                // 나란히 있던 것이 나란히 갔으면 함께 옮긴 것이다.
+                let follows = |(a, b): &(&ParagraphPath, &ParagraphPath)| {
+                    *new == a.with_index(a.index() + 1) && *old == b.with_index(b.index() + 1)
+                };
+                let with = last.filter(follows).and_then(|_| self.moves.last());
+                let (batch, nth) = with.map_or_else(|| (new_id(), 0), |own| (own.batch, own.nth + 1));
+                self.moves.push(Landed {
+                    at: new.clone(),
+                    place: Place {
+                        list: first.with_index(0),
+                        near,
+                    },
+                    batch,
+                    nth,
+                });
+                last = Some((new, old));
+            }
+        }
+        lonely
+    }
+
+    /// 이은 것을 마저 다듬는다: 짝일 수 없는 것을 가르고, 통째로 되돌아갈 것을 고른다.
+    fn settled(mut self, lonely: Vec<ParagraphPath>, known: &HashMap<ParagraphPath, Entry>) -> Pairs<'a> {
+        let out = &mut self;
         // 글이 표의 칸으로 들어가거나 칸에서 나온 것은 같은 문단이 아니다. 품은 것이 달라 따로 되돌릴 수 없다. 옮기는 명령이 옮긴 것만 빼고, 없어지고 새로 생긴 것으로 본다.
         let landed: HashSet<ParagraphPath> = out.moves.iter().map(|own| own.at.clone()).collect();
         let nested = out.image.iter().filter(|(new, old)| !(new.is_body() && old.is_body()));
@@ -438,7 +715,7 @@ impl<'a> Pairs<'a> {
             parted.iter().for_each(|own| out.part(own));
             out.replaced.extend(emptied);
             if done {
-                return out;
+                return self;
             }
         }
     }

@@ -438,6 +438,11 @@ impl History {
         Some((&row.first.before, &row.last.after))
     }
 
+    /// 한 일도 되돌린 일도 없는가
+    pub fn is_empty(&self) -> bool {
+        self.done.is_empty() && self.undone.is_empty()
+    }
+
     /// 그때의 문서. 0이면 처음의 문서고, 아무것도 한 적이 없으면 없다. 저장한 때의 것은 그 기록을 버렸어도 있다.
     pub fn document(&self, past: Past) -> Option<&Document> {
         match past {

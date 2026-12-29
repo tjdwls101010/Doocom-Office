@@ -15,7 +15,7 @@ use doocom_model::{
     document::Document,
     paragraph::{Control, ControlKind, Paragraph, Setting, has_inline},
     position::{ParagraphPath, Position},
-    style::{CharShapeId, ParaShapeId, StyleId, Styles},
+    style::{CharShapeId, Heading, ParaShapeId, StyleId, Styles},
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -263,6 +263,24 @@ impl Described {
             .zip(own.controls())
             .flat_map(|((_, a), (_, b))| a.changed_settings(b));
         let mut object: Vec<_> = objects.collect();
+        // 번호 목록의 내용은 문단 모양의 밖에 있다. 1.을 가.로 바꾸거나 시작 번호를 바꾼 것은 눈에 띈다.
+        let numbering = |id: ParaShapeId, styles: &Styles| match styles.para_shape(id)?.heading {
+            // 아래 수준의 것은 이 문단의 번호에 나오지 않는다.
+            Heading::Number { numbering, level } => {
+                let own = styles.numberings.get(numbering.0)?;
+                Some((
+                    own.start,
+                    own.levels
+                        .iter()
+                        .take(usize::from(level) + 1)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                ))
+            }
+            _ => None,
+        };
+        let lists = numbering(was.own.para_shape, &was.styles).zip(numbering(own.para_shape, styles));
+        object.extend(lists.is_some_and(|(old, new)| old != new).then_some("번호 모양"));
         // 문단의 모양이 아니라 어디서 시작하는가다. 눈에 띄는 변화인데 글자와 문단의 모양에는 없다.
         let (old, new) = (&was.own.breaks, &own.breaks);
         let columns = |own: &Paragraph| -> Vec<Option<Setting>> {
