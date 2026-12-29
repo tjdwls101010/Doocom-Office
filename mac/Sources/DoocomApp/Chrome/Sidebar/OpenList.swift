@@ -27,8 +27,17 @@ struct OpenDocument: Equatable {
     var name: String
     var file: URL?
     var mark: Mark?
+    /// 마지막으로 저장한 때와, 그 뒤로 고쳤는가
+    var saved: Date?
+    var isEdited = false
     /// 이름이 같은 다른 문서와 가릴 말
     var hint: String?
+
+    /// 마우스를 올리면 나오는 말. 다른 탭의 저장한 때는 여기 말고 볼 곳이 없다.
+    var detail: String {
+        let when = SavedWords.exact(saved).map { $0 + (isEdited ? " · 고친 내용 있음" : "") }
+        return [file.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "아직 저장한 적이 없는 문서", when, mark == .unsaved ? nil : mark?.told].compactMap { $0 }.joined(separator: "\n")
+    }
 
     /// 이름이 같은 것끼리는 확장자를, 그것도 같으면 폴더의 이름을 붙인다.
     static func told(apart all: [OpenDocument]) -> [OpenDocument] {
@@ -314,7 +323,7 @@ final class OpenRow: NSView {
         name.show(own.name, own.hint, isStrong: isCurrent)
         mark.arrangedSubviews.forEach { $0.removeFromSuperview() }
         own.mark.map { mark.addArrangedSubview(Self.view($0)) }
-        toolTip = [own.file.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "아직 저장한 적이 없는 문서", own.mark?.told].compactMap { $0 }.joined(separator: "\n")
+        toolTip = own.detail
         setAccessibilityLabel([own.name + (own.hint.map { " (\($0))" } ?? ""), own.mark?.told, isCurrent ? "지금 문서" : nil, "\(count)개 가운데 \(index + 1)번째"].compactMap { $0 }.joined(separator: ", "))
     }
 

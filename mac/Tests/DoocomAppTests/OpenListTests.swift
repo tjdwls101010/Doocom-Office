@@ -92,6 +92,22 @@ final class OpenListTests {
         #expect(shown(all[0]) == ["다", "가"] && shown(all[1]).isEmpty)
     }
 
+    @Test("줄에 마우스를 올리면 파일의 자리와 마지막으로 저장한 때가 나오고, 그 뒤로 고쳤으면 그렇다고 말한다")
+    func detail() throws {
+        defer { end() }
+        let all = try open(["가.hwpx", "나.hwpx"])
+        let at = try #require(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 14, minute: 20)))
+        let path = try #require(documents[1].fileURL).path
+        try FileManager.default.setAttributes([.modificationDate: at], ofItemAtPath: path)
+        try documents[1].revert(toContentsOf: URL(filePath: path), ofType: DocumentController.type)
+        func tip() throws -> [String] { try #require((list(all[0]).table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? OpenRow)?.toolTip).components(separatedBy: "\n") }
+        #expect(try tip() == [(path as NSString).abbreviatingWithTildeInPath, "2026년 12월 29일 오후 2:20에 저장"])
+        controller(documents[1]).pageView.insertText("고침", replacementRange: NSRange(location: NSNotFound, length: 0))
+        controller(documents[1]).refreshNow()
+        #expect(try tip() == [(path as NSString).abbreviatingWithTildeInPath, "2026년 12월 29일 오후 2:20에 저장 · 고친 내용 있음"])
+        #expect(OpenDocument(id: ObjectIdentifier(self), name: "빈 문서", mark: .toCheck(3)).detail == "아직 저장한 적이 없는 문서\n확인할 곳 3개")
+    }
+
     @Test("줄을 고르면 그 문서로 가고 초점은 본문에 있다. 화살표와 Return으로도 가고, ⎋는 본문으로 돌아온다")
     func picking() throws {
         defer { end() }
