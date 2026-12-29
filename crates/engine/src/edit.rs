@@ -434,6 +434,20 @@ impl Draft {
         let Some(now) = self.paragraph(path).cloned() else {
             return;
         };
+        // 견준 것에서는 단의 설정이 따로 한 곳이다. 첫 문단의 글을 되돌렸다고 함께 돌아가지 않는다.
+        if takes_marks && path.is_body() && path.body_index() == 0 {
+            for (at, _) in lead_columns(&own).into_iter().rev() {
+                own.remove(at..at + 1);
+            }
+            let (start, shape) = (own.text_start(), own.shape_at(0));
+            // 넘어온 것(`borrowed`)은 아래에서 넣는다.
+            let is_lent = |own: &Arc<Control>| borrowed.iter().any(|other| Arc::ptr_eq(own, other));
+            let columns = lead_columns(&now).into_iter().filter(|(_, own)| !is_lent(own));
+            for (nth, (_, column)) in columns.enumerate() {
+                own.insert_inline(start + nth, Inline::Control(column), Some(shape));
+            }
+            own.breaks.columns = now.breaks.columns;
+        }
         let is_in = |all: &[Arc<Control>], own: &Arc<Control>| all.iter().any(|other| Arc::ptr_eq(own, other));
         let elsewhere: Vec<_> = self
             .unseen_elsewhere(&own, path, Some(path))
@@ -797,18 +811,31 @@ impl Draft {
         });
     }
 
+    /// 구역의 바탕쪽들을 `old` 구역의 것으로 바꾼다.
+    pub fn set_masters(&mut self, first: &ParagraphPath, old: &Section) {
+        let start = |own: &Paragraph| {
+            let mut all = own.controls().filter(|(_, own)| own.kind == ControlKind::SectionStart);
+            all.next().map(|(at, own)| (at, own.clone()))
+        };
+        let old = old.paragraphs.first().and_then(|own| start(own));
+        let at = self.paragraph(first).and_then(|own| start(own));
+        if let Some(((_, old), (at, _))) = old.zip(at) {
+            self.format(first, |own| {
+                if let Some(own) = own.control_mut(at) {
+                    (own.lists, own.setting) = (old.lists.clone(), old.setting.clone());
+                }
+            });
+        }
+    }
+
     /// 구역의 첫 문단 앞에 놓인 단 설정을 `old` 구역의 것으로 바꾼다.
     pub fn set_lead_columns(&mut self, first: &ParagraphPath, old: &Section) {
-        let columns = |own: &Paragraph| -> Vec<(usize, Arc<Control>)> {
-            let own = leads(own).filter(|(_, own)| own.kind == ControlKind::Columns);
-            own.map(|(at, own)| (at, own.clone())).collect()
-        };
         let Some(now) = self.paragraph(first) else { return };
-        for (at, _) in columns(now).into_iter().rev() {
+        for (at, _) in lead_columns(now).into_iter().rev() {
             self.replace(first, at..at + 1, "", None);
         }
         let start = self.paragraph(first).map_or(0, |own| own.text_start());
-        let old = old.paragraphs.first().map_or(vec![], |own| columns(own));
+        let old = old.paragraphs.first().map_or(vec![], |own| lead_columns(own));
         for (nth, (_, own)) in old.into_iter().enumerate() {
             self.insert_inline(first, start + nth, Inline::Control(own));
         }
@@ -965,7 +992,11 @@ fn depth(path: &ParagraphPath) -> usize {
     std::iter::successors(path.owner(), |(owner, _)| owner.path.owner()).count()
 }
 
-/// 문단이 아니라 그 자리의 것인가: 구역과 단의 설정, 머리말, 쪽 번호. 문단을 옮겨도 거기 남는다.
+fn lead_columns(own: &Paragraph) -> Vec<(usize, Arc<Control>)> {
+    let own = leads(own).filter(|(_, own)| own.kind == ControlKind::Columns);
+    own.map(|(at, own)| (at, own.clone())).collect()
+}
+
 /// 구역의 첫 문단이면 그 앞에 놓인 구역과 단의 설정
 pub(crate) fn leads(own: &Paragraph) -> impl Iterator<Item = (usize, &Arc<Control>)> {
     let begins = own.controls().any(|(_, own)| own.kind == ControlKind::SectionStart);

@@ -7,6 +7,10 @@ import DoocomKit
 final class ComparePane: SidebarList {
     private(set) var spots: [ReviewSpot] = []
     private(set) var opened: UInt64?
+    /// 파일과 견줄 때 목록의 첫 줄에 하는 말. 번호와 쐐기가 무엇인지가 지난 때와 견줄 때와 다르게 읽힐 수 있다.
+    private(set) var lead: String?
+    private var first: Int { lead == nil ? 0 : 1 }
+    private func spot(_ row: Int) -> ReviewSpot? { spots.indices.contains(row - first) ? spots[row - first] : nil }
     var onOpen: (ReviewSpot) -> Void = { _ in }
     var onRevert: (ReviewSpot) -> Void = { _ in }
     var onReturn: () -> Void = {}
@@ -17,15 +21,16 @@ final class ComparePane: SidebarList {
 
     init() { super.init("바뀐 곳", table: HoldingTable()) }
 
-    /// `report`가 없으면 아직 세지 못했거나 비교를 끝냈다.
-    func show(_ report: ReviewReport?, opened: UInt64?) {
+    /// `report`가 없으면 아직 세지 못했거나 비교를 끝냈다. `file`은 견주는 것이 파일일 때 그 이름이다.
+    func show(_ report: Comparison?, opened: UInt64?, file: String?) {
         let now = report?.spots ?? []
-        explain(report != nil && now.isEmpty ? "바뀐 곳이 없습니다." : nil)
-        guard now != spots || opened != self.opened else { return }
-        let before = self.opened.flatMap { id in spots.firstIndex { $0.id == id } }
-        let isSameList = now == spots
-        (spots, self.opened, measured) = (now, opened, nil)
-        let after = opened.flatMap { id in spots.firstIndex { $0.id == id } }
+        let lead = file.flatMap { name in report.map { Self.lead(name, $0) } }
+        explain(report != nil && now.isEmpty ? ["바뀐 곳이 없습니다.", Self.skipped(report?.skipped ?? 0)].compactMap { $0 }.joined(separator: "\n\n") : nil)
+        guard now != spots || opened != self.opened || lead != self.lead else { return }
+        let before = self.opened.flatMap { id in spots.firstIndex { $0.id == id } }.map { $0 + first }
+        let isSameList = now == spots && lead == self.lead
+        (spots, self.opened, measured, self.lead) = (now, opened, nil, lead)
+        let after = opened.flatMap { id in spots.firstIndex { $0.id == id } }.map { $0 + first }
         // 줄을 새로 만들면 그 안의 단추에 있던 초점은 갈 데가 없다. 목록에 돌려주어야 화살표와 ⎋가 이어서 듣는다.
         let hadFocus = FocusOrder.holds(self, in: window)
         NSAnimationContext.runAnimationGroup { context in
@@ -43,16 +48,24 @@ final class ComparePane: SidebarList {
         if hadFocus, !FocusOrder.holds(self, in: window) { window?.makeFirstResponder(table) }
     }
 
-    override var count: Int { spots.count }
+    private static func skipped(_ count: Int) -> String? { count == 0 ? nil : "눈에 보이지 않는 차이 \(count.formatted())개는 뺐습니다." }
+
+    private static func lead(_ file: String, _ own: Comparison) -> String {
+        [own.isUnrelated ? "같은 글이 거의 없는 서로 다른 문서입니다." : nil, "번호와 함께 칠한 글은 지금 문서에만 있고, ▲ 자리에는 \(file)에만 있는 글이 있습니다.", skipped(own.skipped)].compactMap { $0 }.joined(separator: " ")
+    }
+
+    override var count: Int { spots.count + first }
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { spot(row) != nil }
 
     override func rowHeight(_ index: Int) -> CGFloat {
-        guard spots[index].id == opened else { return 40 }
+        let isLead = spot(index) == nil
+        guard isLead || spot(index)?.id == opened else { return 40 }
         let width = width
-        if let measured, measured.width == width { return measured.height }
+        if !isLead, let measured, measured.width == width { return measured.height }
         let view = cell(index)
         view.widthAnchor.constraint(equalToConstant: width).isActive = true
         let height = view.fittingSize.height.rounded(.up)
-        measured = (width, height)
+        if !isLead { measured = (width, height) }
         return height
     }
 
@@ -62,11 +75,12 @@ final class ComparePane: SidebarList {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         // 막대를 늘 보이게 바꾸면 목록의 폭이 달라진다.
-        if let measured, measured.width != table.enclosingScrollView?.contentSize.width, let at = spots.firstIndex(where: { $0.id == opened }) { table.noteHeightOfRows(withIndexesChanged: [at]) }
+        if let measured, measured.width != table.enclosingScrollView?.contentSize.width, let at = spots.firstIndex(where: { $0.id == opened }) { table.noteHeightOfRows(withIndexesChanged: IndexSet([at + first] + (lead == nil ? [] : [0]))) }
     }
 
     override func cell(_ index: Int) -> NSView {
-        let (spot, isOpen) = (spots[index], spots[index].id == opened)
+        guard let spot = spot(index) else { return leadRow() }
+        let isOpen = spot.id == opened
         let words = ReviewWords.line(spot)
         let place = [spot.page.map { "\($0)쪽" }, spot.kind == .setting ? nil : spot.label?.replacing("\n", with: " ").trimmingCharacters(in: .whitespaces)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         let value = Label(words.value, isOpen ? Typeface.strong : Typeface.body, Palette.text, wraps: isOpen)
@@ -78,9 +92,9 @@ final class ComparePane: SidebarList {
             value.maximumNumberOfLines = Self.most
             value.cell?.truncatesLastVisibleLine = true
             if let before = spot.before?.trimmingCharacters(in: .whitespacesAndNewlines), !before.isEmpty, spot.kind != .removed {
-                let old = Label("그때: \(before)", Typeface.body, Palette.secondaryText, wraps: true)
+                let old = Label("\(then): \(before)", Typeface.body, Palette.secondaryText, wraps: true)
                 if let changed {
-                    let own = NSMutableAttributedString(string: "그때: ", attributes: [.font: Typeface.body, .foregroundColor: Palette.secondaryText])
+                    let own = NSMutableAttributedString(string: "\(then): ", attributes: [.font: Typeface.body, .foregroundColor: Palette.secondaryText])
                     own.append(ChangeRow.told(changed.old, Palette.secondaryText))
                     old.attributedStringValue = own
                 }
@@ -88,7 +102,8 @@ final class ComparePane: SidebarList {
                 old.cell?.truncatesLastVisibleLine = true
                 lines.append(old)
             }
-            lines.append(revert(spot))
+            // 다른 파일의 글을 이 문서로 가져오지는 않는다.
+            if lead == nil { lines.append(revert(spot)) }
         }
         for case let own as Label in lines {
             own.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -116,6 +131,18 @@ final class ComparePane: SidebarList {
         return view
     }
 
+    /// 앞의 글을 부르는 말
+    private var then: String { lead == nil ? "그때" : "그 파일" }
+
+    private func leadRow() -> NSView {
+        let text = Label(lead ?? "", Typeface.label, Palette.secondaryText, wraps: true)
+        text.preferredMaxLayoutWidth = width - Space.large * 2
+        let line = column([text])
+        line.edgeInsets = NSEdgeInsets(top: 2, left: Space.large, bottom: Space.medium, right: Space.large)
+        text.widthAnchor.constraint(equalTo: line.widthAnchor, constant: -Space.large * 2).isActive = true
+        return line
+    }
+
     private static let title = "이곳만 되돌리기"
 
     private func revert(_ spot: ReviewSpot) -> NSView {
@@ -131,11 +158,11 @@ final class ComparePane: SidebarList {
     }
 
     /// 누르면 펼치기만 한다. 초점은 목록에 남아 화살표로 이어 다닌다.
-    override func pick(_ index: Int) { onOpen(spots[index]) }
-    override func follow(_ index: Int) { onOpen(spots[index]) }
+    override func pick(_ index: Int) { spot(index).map(onOpen) }
+    override func follow(_ index: Int) { spot(index).map(onOpen) }
     /// Return은 본문의 그곳으로 간다.
     override func enter(_ index: Int) {
-        onOpen(spots[index])
+        spot(index).map(onOpen)
         onReturn()
     }
 }

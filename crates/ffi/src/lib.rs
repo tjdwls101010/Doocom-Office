@@ -31,8 +31,8 @@ pub use editing::{
     doocom_set_typing_format, doocom_step_cell, doocom_type_over, doocom_type_text, doocom_undo,
 };
 pub use history::{
-    doocom_compare, doocom_end_comparing, doocom_history, doocom_history_detail, doocom_history_version,
-    doocom_restore_dropped, doocom_revert_compared, doocom_travel,
+    doocom_compare, doocom_compare_file, doocom_end_comparing, doocom_history, doocom_history_detail,
+    doocom_history_version, doocom_restore_dropped, doocom_revert_compared, doocom_travel,
 };
 pub use printing::{
     DoocomPrinted, DoocomProgress, doocom_printed, doocom_printed_count, doocom_printed_draw, doocom_printed_free,

@@ -40,6 +40,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     private var leftWhileWorking = false
     /// 지난 때와 비교하는 동안에만 있다.
     var comparing: Comparing?
+    /// 비교하려고 읽고 있는 파일
+    var otherFile: URL?
     /// 두컴 AI를 켰을 때만 있다.
     var assistant: Assistant?
     /// 쓰는 일의 어디쯤인지 마지막으로 물은 답
@@ -379,6 +381,7 @@ extension DocumentWindowController {
         if dialog?.isFloating == true { dialog?.close() }
         looks?.close()
         assistant?.close()
+        stopReading()
         super.close()
     }
 }

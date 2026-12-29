@@ -9,6 +9,7 @@ extension CommandTable {
         Command("tools.spelling", "맞춤법 밑줄 보이기", "Check Spelling While Typing", ["맞춤법 도우미", "빨간 줄"], icon: .symbol("underline"), .at(.tools, 0), .screen(.toggleSpelling), check: { $0.spelling ? .on : .off }),
         Command("tools.missing-fonts", "대체 글꼴 보기", "Show Substituted Fonts", ["없는 글꼴", "글꼴 바뀜", "글꼴 설치"], .at(.tools, 1), .screen(.showMissingFonts), needs: [.missingFonts]),
         Command("tools.compare.saved", "저장한 때와 비교", "Compare with Last Saved", ["바뀐 곳 보기", "변경 내용", "고친 곳 찾기", "버전 비교"], icon: .symbol("plus.forwardslash.minus"), .at(.tools, 2), .screen(.compareSaved), needs: [.file]),
+        Command("tools.compare.file", "다른 문서와 비교…", "Compare with Another Document", ["문서 비교", "버전 비교", "바뀐 곳 찾기", "두 문서 비교"], .at(.tools, 2), .screen(.compareFile)),
         Command("tools.compare.next", "다음 바뀐 곳", "Next Difference", ["비교"], .at(.tools, 2), .screen(.nextDifference(1)), needs: [.comparing]),
         Command("tools.compare.previous", "이전 바뀐 곳", "Previous Difference", ["비교"], .at(.tools, 2), .screen(.nextDifference(-1)), needs: [.comparing]),
         Command("tools.compare.end", "비교 끝내기", "Stop Comparing", ["비교 닫기"], .at(.tools, 2), .screen(.endComparing), needs: [.comparing]),

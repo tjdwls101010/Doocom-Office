@@ -45,6 +45,7 @@ extension DocumentWindowController {
             toggle(\.inspector, isShown: state.panels.inspector, .inspector)
         case .toggleAssist: toggleAssistant()
         case .compareSaved: compareWithSaved()
+        case .compareFile: chooseComparison()
         case .nextDifference(let way): goToDifference(way)
         case .endComparing: endComparing()
         case .toggleRuler: change { $0.ruler.toggle() }

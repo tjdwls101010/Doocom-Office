@@ -155,6 +155,23 @@ public struct ReviewSpot: Decodable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// 견주고 있는 때나 파일과 달라진 곳들
+public struct Comparison: Decodable, Equatable, Sendable {
+    public let report: ReviewReport
+    /// 파일끼리 견주며 뺀, 눈에 보이지 않는 차이의 수
+    public let skipped: Int
+    /// 두 문서에 같은 글이 거의 없다.
+    public let isUnrelated: Bool
+    public var spots: [ReviewSpot] { report.spots }
+
+    private enum Keys: String, CodingKey { case skipped, isUnrelated }
+    public init(from decoder: Decoder) throws {
+        report = try ReviewReport(from: decoder)
+        let own = try decoder.container(keyedBy: Keys.self)
+        (skipped, isUnrelated) = (try own.decode(Int.self, forKey: .skipped), try own.decode(Bool.self, forKey: .isUnrelated))
+    }
+}
+
 /// 부탁하는 동안 오는 것. 뜻은 `doocom_assist::Event`에 있다.
 public enum AssistEvent: Equatable, Sendable {
     public enum Reason: String, Sendable { case missing, signedOut = "signed_out", limit, model, lost, outside, silent, broken }

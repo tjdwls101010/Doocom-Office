@@ -8,11 +8,11 @@ use crate::{
 use doocom_model::{
     columns::Columns,
     document::Document,
-    paragraph::{Paragraph, Setting},
+    paragraph::{ControlKind, ListRole, Paragraph, Setting},
     position::ParagraphPath,
     style::{
-        BorderFill, BorderFillId, Bullet, CharShape, Heading, NamedStyle, Numbering, ParaShape, Script, StyleId,
-        Styles, TabStops,
+        BorderFill, BorderFillId, Bullet, CharShape, FromOne, Heading, NamedStyle, Numbering, NumberingId, ParaShape,
+        Script, StyleId, Styles, TabStops,
     },
 };
 use std::{collections::BTreeSet, sync::Arc};
@@ -116,6 +116,43 @@ fn columns(document: &Document, section: usize) -> Vec<Columns> {
     own.collect()
 }
 
+/// 구역의 바탕쪽이 쓰이는 곳과 그 수. 글은 안의 문단들이 말하지만, 통째로 생기거나 없어진 것은 거기서 드러나지 않는다.
+pub(crate) fn masters(document: &Document, section: usize) -> (Option<Setting>, usize) {
+    let first = document.sections.get(section).and_then(|own| own.paragraphs.first());
+    let start = first.and_then(|own| own.controls().find(|(_, own)| own.kind == ControlKind::SectionStart));
+    start.map_or((None, 0), |(_, own)| {
+        let count = own.lists.iter().filter(|own| own.role == ListRole::MasterPage).count();
+        ((count > 0).then(|| own.setting.clone()).flatten(), count)
+    })
+}
+
+/// 구역의 설정을 다른 문서의 것과 견줄 수 있게 푼 것. 쪽 테두리와 개요 번호는 번호가 아니라 그 내용으로 견준다.
+fn section(document: &Document, at: usize) -> Option<impl PartialEq + use<>> {
+    let own = document.sections.get(at)?;
+    let mut setup = own.setup;
+    let borders = [
+        &mut setup.borders.every,
+        &mut setup.borders.even,
+        &mut setup.borders.odd,
+    ];
+    let fills = borders.map(|own| {
+        let fill = own.as_mut()?.border_fill.take()?;
+        document.styles.border_fills.get(fill.0).cloned()
+    });
+    let outline = own.outline.and_then(|id| document.styles.numberings.get(id.0).cloned());
+    Some((setup, fills, outline, masters(document, at)))
+}
+
+/// 저쪽 표의 `id`번 것이 이 표에서는 몇 번인가. 없으면 더한다.
+fn place<T: Clone + PartialEq>(all: &mut FromOne<T>, theirs: &FromOne<T>, id: u32) -> Option<u32> {
+    let own = theirs.get(id)?;
+    if all.get(id) == Some(own) {
+        return Some(id);
+    }
+    let known = all.as_slice().iter().position(|other| other == own);
+    Some(known.map_or_else(|| all.push(own.clone()), |at| at as u32 + 1))
+}
+
 /// 이름만 바꾼 스타일의 자리와 새 이름
 pub(crate) fn renamed(old: &Styles, new: &Styles) -> Vec<(usize, String)> {
     let has = |all: &Styles, name: &str| all.named.iter().any(|own| own.name == name);
@@ -168,10 +205,7 @@ impl SettingKey {
                 (Some(a), Some(b)) => a.page == b.page,
                 (a, b) => a.is_none() && b.is_none(),
             },
-            SettingKey::Section(own) => match sections(*own) {
-                (Some(a), Some(b)) => (&a.setup, &a.outline) == (&b.setup, &b.outline),
-                (a, b) => a.is_none() && b.is_none(),
-            },
+            SettingKey::Section(own) => section(one, *own) == section(other, *own),
             SettingKey::Columns(own) => columns(one, *own) == columns(other, *own),
             SettingKey::Style(name) => {
                 Arc::ptr_eq(&one.styles, &other.styles) || style(one, name) == style(other, name)
@@ -186,7 +220,7 @@ impl SettingKey {
         let sections = (one.sections.get(self.section()), other.sections.get(there.section()));
         match (self, sections) {
             (SettingKey::Page(_), (Some(a), Some(b))) => a.page == b.page,
-            (SettingKey::Section(_), (Some(a), Some(b))) => (&a.setup, &a.outline) == (&b.setup, &b.outline),
+            (SettingKey::Section(_), _) => section(one, self.section()) == section(other, there.section()),
             (SettingKey::Columns(a), _) => columns(one, *a) == columns(other, there.section()),
             _ => self.is_same(one, other),
         }
@@ -211,9 +245,31 @@ impl SettingKey {
             (SettingKey::Information, ..) => draft.document.information = was.information.clone(),
             (SettingKey::Document, ..) => draft.document.setup = was.setup.clone(),
             (SettingKey::Page(_), Some(old), Some(now)) => Arc::make_mut(now).page = old.page,
-            (SettingKey::Section(_), Some(old), Some(now)) => {
-                let now = Arc::make_mut(now);
-                (now.setup, now.outline) = (old.setup, old.outline);
+            (SettingKey::Section(at), Some(old), Some(_)) => {
+                // 번호는 그 문서의 표에서의 것이다. 그때만 있던 개요 번호와 테두리는 지금 표에 더한다.
+                let (mut setup, theirs) = (old.setup, &was.styles);
+                let outline = draft.with_styles(|styles| {
+                    let borders = &mut setup.borders;
+                    for own in [&mut borders.every, &mut borders.even, &mut borders.odd]
+                        .into_iter()
+                        .flatten()
+                    {
+                        let fill = own.border_fill.take();
+                        let fill = fill.and_then(|id| place(&mut styles.border_fills, &theirs.border_fills, id.0));
+                        own.border_fill = fill.map(BorderFillId);
+                    }
+                    let own = old
+                        .outline
+                        .and_then(|id| place(&mut styles.numberings, &theirs.numberings, id.0));
+                    own.map(NumberingId)
+                });
+                if let Some(now) = draft.document.sections.get_mut(*at) {
+                    let now = Arc::make_mut(now);
+                    (now.setup, now.outline) = (setup, outline);
+                }
+                if masters(&draft.document, self.section()) != masters(was, section) {
+                    draft.set_masters(&ParagraphPath::body(self.section(), 0), &old);
+                }
             }
             (SettingKey::Columns(at), Some(old), Some(_)) => draft.set_lead_columns(&ParagraphPath::body(*at, 0), &old),
             (SettingKey::Style(name), ..) => {

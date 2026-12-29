@@ -63,7 +63,7 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 fn spots(session: &mut Session) -> Vec<Spot> {
-    session.comparison().unwrap().spots
+    session.comparison().unwrap().report.spots
 }
 
 /// (갈래, 주소, 앞의 글, 지금 글)
@@ -653,6 +653,335 @@ fn 갈라진_문서도_한_곳씩_되돌리면_저장한_때다() {
     assert!(refused * 500 <= seeds, "{refused}번 거절");
 }
 
+/// 따로 연 같은 파일도, 형식을 바꿔 저장한 파일도 같은 문서다. 고친 것만 나오고, 곳마다 되돌리지는 않는다.
+#[test]
+fn 다른_파일과_견준다() {
+    let bytes = workshop_bytes(&[]);
+    let folder = tempfile::tempdir().unwrap();
+    let mut other = Session::from_bytes(&bytes, fonts()).unwrap();
+    let mut session = Session::from_bytes(&bytes, fonts()).unwrap();
+    session.compare_with_file(&other);
+    assert_eq!(told(&mut session), []);
+    let path = folder.path().join("a.hwp");
+    other.save_as(&path, false, true).unwrap();
+    let converted = Session::from_bytes(&std::fs::read(&path).unwrap(), fonts()).unwrap();
+    session.compare_with_file(&converted);
+    let own = session.comparison().unwrap();
+    assert!(own.report.spots.is_empty() && !own.is_unrelated, "{own:#?}");
+    // 회신에서 한 문단을 고치고 하나를 지웠다. 지금 문서에는 그 앞의 것이 있다.
+    let mut answer = workshop();
+    let mut session = workshop();
+    write(&mut answer, "s1/p2", " 고침");
+    run(&mut answer, "para.delete", json!({ "from": "s1/p3", "to": "s1/p3" }));
+    let mut answer = Session::from_bytes(&answer.to_bytes().unwrap().0, fonts()).unwrap();
+    session.compare_with_file(&answer);
+    let own = told(&mut session);
+    assert_eq!(
+        own.iter().map(|own| own.0).collect::<Vec<_>>(),
+        [SpotKind::Text, SpotKind::Added]
+    );
+    assert_eq!((&own[0].2[..], &own[0].3[..]), ("바사 아자차 고침", "바사 아자차"));
+    let every = spots(&mut session);
+    assert!(every.iter().all(|own| !own.can_revert));
+    assert_eq!(session.revert_compared(&every[0].ids).unwrap().done, 0);
+    // 견주던 파일을 고쳐도 이 문서의 것은 그대로다.
+    write(&mut answer, "s1/p1", "!");
+    assert_eq!(told(&mut session).len(), 2);
+}
+
+/// 번호가 같아도 다른 사진이면 찾고, 차례만 다른 같은 사진이면 말하지 않는다.
+#[test]
+fn 파일의_그림은_내용으로_견준다() {
+    let with_picture = |tails: &[&[u8]]| {
+        let mut session = six();
+        for (at, tail) in tails.iter().enumerate() {
+            let own = [&PNG[..], tail].concat();
+            run(
+                &mut session,
+                "picture.insert",
+                json!({ "at": format!("s1/p{}", at + 2), "data": base64(&own), "width": "20mm", "as_character": true }),
+            );
+        }
+        Session::from_bytes(&session.to_bytes().unwrap().0, fonts()).unwrap()
+    };
+    let (mut one, other) = (with_picture(&[b"A"]), with_picture(&[b"B"]));
+    one.compare_with_file(&other);
+    assert_eq!(spots(&mut one).len(), 1);
+    one.compare_with_file(&with_picture(&[b"A"]));
+    assert_eq!(told(&mut one), []);
+    // 같은 사진이 두 번 든 문서의 앞에 다른 사진이 하나 더 있어도, 그대로인 사진은 말하지 않는다.
+    let mut one = with_picture(&[b"A", b"A"]);
+    let mut other = with_picture(&[b"A", b"A"]);
+    let own = [&PNG[..], b"C"].concat();
+    run(
+        &mut other,
+        "picture.insert",
+        json!({ "at": "s1/p1", "data": base64(&own), "width": "20mm", "as_character": true }),
+    );
+    let other = Session::from_bytes(&other.to_bytes().unwrap().0, fonts()).unwrap();
+    one.compare_with_file(&other);
+    assert_eq!(
+        told(&mut one).iter().map(|own| own.1.clone()).collect::<Vec<_>>(),
+        ["s1/p1"]
+    );
+    // 뒤에 다른 그림이 하나 더 있으면 그것만이다.
+    let mut one = with_picture(&[b"A", b"C"]);
+    one.compare_with_file(&with_picture(&[b"A"]));
+    assert_eq!(spots(&mut one).len(), 1);
+}
+
+/// 바탕쪽은 종이에 찍힌다. 저쪽에만 있거나 쓰이는 쪽이 달라도 말한다.
+#[test]
+fn 바탕쪽이_다른_것도_찾는다() {
+    let with_master = |kind: Option<&str>| {
+        let bytes = hwpx(&[("<hp:t>첫째</hp:t>", &[]), ("<hp:t>둘째</hp:t>", &[])]);
+        let Some(kind) = kind else {
+            return Session::from_bytes(&bytes, fonts()).unwrap();
+        };
+        let master = format!(
+            r#"<masterPage {HP} id="masterpage0" type="{kind}"><hp:subList><hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>대외비</hp:t></hp:run></hp:p></hp:subList></masterPage>"#
+        );
+        let link = |own: String| {
+            let own = own.replace("</hp:pagePr>", r#"</hp:pagePr><hp:masterPage idRef="masterpage0"/>"#);
+            own.replace("</opf:manifest>", r#"<opf:item id="masterpage0" href="Contents/masterpage0.xml" media-type="application/xml"/></opf:manifest>"#)
+        };
+        Session::from_bytes(
+            &patched(&bytes, link, &[("Contents/masterpage0.xml", &master)]),
+            fonts(),
+        )
+        .unwrap()
+    };
+    for (one, other, differs) in [
+        (None, Some("BOTH"), true),
+        (Some("BOTH"), None, true),
+        (Some("BOTH"), Some("EVEN"), true),
+        (Some("BOTH"), Some("BOTH"), false),
+    ] {
+        let mut own = with_master(one);
+        own.compare_with_file(&with_master(other));
+        assert_eq!(!spots(&mut own).is_empty(), differs, "{one:?} {other:?}");
+    }
+}
+
+#[test]
+fn 상관없는_두_문서는_그렇다고_말한다() {
+    let text = |word: &str| -> Vec<String> { (0..60).map(|own| format!("{word} {own} {word}밭과 {word}")).collect() };
+    let (one, other) = (text("감자"), text("하늘"));
+    let refs = |own: &[String]| with(&own.iter().map(|own| &own[..]).collect::<Vec<_>>());
+    let (mut one, other) = (refs(&one), refs(&other));
+    one.compare_with_file(&other);
+    assert!(one.comparison().unwrap().is_unrelated);
+}
+
+/// 첫 문단의 글과 그 앞의 단 설정은 따로 한 곳이다.
+#[test]
+fn 첫_문단의_글만_되돌리면_단은_그대로다() {
+    let mut session = six();
+    write(&mut session, "s1/p1", " 고침");
+    run(
+        &mut session,
+        "column.format",
+        json!({ "at": "s1/p1", "set": { "count": 2 } }),
+    );
+    let own = spots(&mut session);
+    let text = own.iter().find(|own| own.kind == SpotKind::Text).unwrap();
+    assert_eq!(session.revert_compared(&text.ids).unwrap().left, 0);
+    let left = spots(&mut session);
+    assert!(left.len() == 1 && left[0].kind != SpotKind::Text, "{left:#?}");
+    assert_eq!(session.document().sections[0].paragraphs[0].plain_text(), "하나");
+}
+
+/// 떨어진 문단을 따로 굵게 한 것은 두 곳이고, 이어진 문단을 함께 한 것은 한 곳이다.
+#[test]
+fn 떨어진_문단의_같은_모양은_따로_되돌린다() {
+    let mut session = six();
+    let bold = |session: &mut Session, from: &str, to: &str| {
+        run(
+            session,
+            "char.format",
+            json!({ "from": from, "to": to, "set": { "bold": true } }),
+        );
+    };
+    bold(&mut session, "s1/p2", "s1/p2");
+    bold(&mut session, "s1/p5", "s1/p6");
+    let own = spots(&mut session);
+    let all: Vec<Vec<String>> = own
+        .iter()
+        .map(|own| own.paragraphs.iter().map(ToString::to_string).collect())
+        .collect();
+    assert_eq!(all, [vec!["s1/p2"], vec!["s1/p5", "s1/p6"]]);
+    assert_eq!(
+        own.iter().map(|own| own.at.to_string()).collect::<Vec<_>>(),
+        ["s1/p2", "s1/p5"]
+    );
+    session.revert_compared(&own[0].ids).unwrap();
+    assert_eq!(spots(&mut session).len(), 1);
+}
+
+/// 저장한 때에는 둘이던 구역이 지금은 하나면, 없어진 구역의 단을 남은 구역에 넣지 않는다.
+#[test]
+fn 이은_구역의_설정은_앞_구역에_들어가지_않는다() {
+    let mut session = with(&["하나", "둘", "셋", "넷"]);
+    let folder = tempfile::tempdir().unwrap();
+    run(&mut session, "section.split", json!({ "at": "s1/p3" }));
+    run(
+        &mut session,
+        "column.format",
+        json!({ "at": "s2/p1", "set": { "count": 2 } }),
+    );
+    session.save_as(&folder.path().join("a.hwpx"), false, true).unwrap();
+    session.undo();
+    session.undo();
+    assert!(session.compare_with_past(Past::Saved));
+    let settings: Vec<_> = spots(&mut session).into_iter().filter_map(|own| own.setting).collect();
+    assert_eq!(settings, ["구역"]);
+}
+
+/// 두 단인 문서의 첫 문단을 지우고 새 첫 문단을 고쳐도, 되돌린 문단에 단 설정이 둘이 되지 않는다.
+#[test]
+fn 첫_문단을_지운_뒤_되돌려도_단은_하나다() {
+    let mut session = with(&["첫째 문단이다", "둘째로 온 글이다", "셋째 줄"]);
+    run(
+        &mut session,
+        "column.format",
+        json!({ "at": "s1/p1", "set": { "count": 2 } }),
+    );
+    assert!(session.compare_with_past(Past::Step(session.history().last().unwrap().id)));
+    run(&mut session, "para.delete", json!({ "from": "s1/p1", "to": "s1/p1" }));
+    run(
+        &mut session,
+        "char.format",
+        json!({ "from": "s1/p1", "to": "s1/p1", "set": { "bold": true } }),
+    );
+    let own = spots(&mut session);
+    let look = own
+        .iter()
+        .find(|own| own.kind == SpotKind::Look)
+        .unwrap_or_else(|| panic!("{own:#?}"));
+    session.revert_compared(&look.ids).unwrap();
+    let first = &session.document().sections[0].paragraphs[0];
+    let columns = first
+        .controls()
+        .filter(|(_, own)| own.kind == doocom_model::paragraph::ControlKind::Columns);
+    assert_eq!((columns.count(), &first.plain_text()[..]), (1, "둘째로 온 글이다"));
+}
+
+/// 저장한 때에만 있던 개요 번호를 구역 설정으로 되돌려도, 없는 번호를 가리키지 않는다.
+#[test]
+fn 구역_설정을_되돌리면_그때의_번호도_온다() {
+    let mut session = with(&["하나", "둘", "셋"]);
+    let folder = tempfile::tempdir().unwrap();
+    run(
+        &mut session,
+        "list.outline",
+        json!({ "from": "s1/p1", "to": "s1/p1", "level": 1 }),
+    );
+    session.save_as(&folder.path().join("a.hwpx"), false, true).unwrap();
+    let saved = session.document().clone();
+    session.undo();
+    write(&mut session, "s1/p2", " 딴 일");
+    assert!(session.compare_with_past(Past::Saved));
+    undo_each(&mut session, false, "");
+    let outline = |own: &Document| {
+        own.sections[0]
+            .outline
+            .and_then(|id| own.styles.numberings.get(id.0).cloned())
+    };
+    assert!(outline(&saved).is_some());
+    assert_eq!(outline(session.document()), outline(&saved));
+}
+
+/// 구역을 나눈 뒤 바꾼 용지와 단도 말하고, 쪽 테두리는 번호가 아니라 그 선으로 견준다.
+#[test]
+fn 구역을_나눈_뒤의_설정도_찾는다() {
+    let looks = |session: &mut Session| -> Vec<String> {
+        spots(session)
+            .into_iter()
+            .map(|own| format!("{} {:?}", own.at, (own.setting, &own.label)))
+            .collect()
+    };
+    let mut session = six();
+    run(&mut session, "section.split", json!({ "at": "s1/p4" }));
+    let before = looks(&mut session).len();
+    run(
+        &mut session,
+        "column.format",
+        json!({ "at": "s1/p1", "set": { "count": 2 } }),
+    );
+    run(
+        &mut session,
+        "page.setup",
+        json!({ "at": "s2/p1", "set": { "left": "5mm" } }),
+    );
+    assert_eq!(looks(&mut session).len(), before + 2, "{:#?}", looks(&mut session));
+    let border = |color: &str| {
+        let line = format!(r##"type="SOLID" width="0.5 mm" color="{color}""##);
+        let fill = format!(
+            r#"<hh:borderFill id="2"><hh:leftBorder {line}/><hh:rightBorder {line}/><hh:topBorder {line}/><hh:bottomBorder {line}/></hh:borderFill></hh:borderFills>"#
+        );
+        let page = r#"</hp:pagePr><hp:pageBorderFill type="BOTH" borderFillIDRef="2" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1417" right="1417" top="1417" bottom="1417"/></hp:pageBorderFill>"#;
+        let change = |own: String| own.replace("</hh:borderFills>", &fill).replace("</hp:pagePr>", page);
+        Session::from_bytes(&patched(&workshop_bytes(&[]), change, &[]), fonts()).unwrap()
+    };
+    let mut own = border("#000000");
+    own.compare_with_file(&border("#FF0000"));
+    assert_eq!(spots(&mut own).len(), 1);
+    own.compare_with_file(&border("#000000"));
+    assert!(spots(&mut own).is_empty());
+}
+
+/// 짧아도 아주 다르면 다른 문서라고 하고, 문장부호만 모두 바꾼 것은 그렇게 말하지 않는다. 길고 비슷한 문단이 많아도 오래 걸리지 않는다.
+#[test]
+fn 다른_문서인지는_글자로_본다() {
+    let of = |own: Vec<String>| {
+        let own: Vec<&str> = own.iter().map(|own| &own[..]).collect();
+        with(&own)
+    };
+    let is_unrelated = |one: Vec<String>, other: Vec<String>| {
+        let mut one = of(one);
+        one.compare_with_file(&of(other));
+        one.comparison().unwrap().is_unrelated
+    };
+    let words = ["사업", "예산", "일정", "담당", "회의", "결과", "보고", "검토"];
+    let line = |nth: usize, end: &str| {
+        format!(
+            "{}번째 {} 계획을 {}에게 알리고 정한다{end}",
+            nth,
+            words[nth % 8],
+            words[nth % 5]
+        )
+    };
+    assert!(!is_unrelated(
+        (0..30).map(|own| line(own, ".")).collect(),
+        (0..30).map(|own| line(own, "!")).collect()
+    ));
+    let menu = vec!["된장찌개와 김치", "콩나물무침 한 접시", "보리차는 셀프입니다"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let law = vec![
+        "제1조 이 규정은 문서의 관리를 정함을 목적으로 한다",
+        "제2조 부서의 장은 책임자를 둔다",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    assert!(is_unrelated(menu, law));
+    let shared = "이 문단은 두 문서에 모두 나오는 긴 공통 문구로 시작한다. ".repeat(12);
+    let long = |salt: usize| {
+        (0..200)
+            .map(|own| format!("{shared}{}", (own * 7919 + salt) % 100_003))
+            .collect::<Vec<_>>()
+    };
+    let mut one = of(long(1));
+    let other = of(long(50_000));
+    let start = std::time::Instant::now();
+    one.compare_with_file(&other);
+    let own = one.comparison().unwrap();
+    println!("비슷한 200문단: {:?}, {}곳", start.elapsed(), own.report.spots.len());
+    assert!(!own.is_unrelated);
+}
+
 /// 실제 문서에서 바꾼 곳을 다 찾고, 그 밖은 세지 않고, 하나씩 되돌리면 처음과 같은가: `DOOCOM_DOCUMENTS=폴더 cargo test --release -p doocom-engine --test comparing -- --ignored --nocapture`
 #[test]
 #[ignore]
@@ -730,4 +1059,116 @@ fn 실제_문서() {
     }
     println!("고쳐 본 문서 {tried}개, 고칠 문단이 모자란 문서 {bare}개. 가장 오래 걸린 것 {slowest:?}");
     assert!(odd.is_empty(), "{}개: {odd:#?}", odd.len());
+}
+
+/// 실제 문서를 다른 형식으로 바꿔 저장하고 견준다. 같은 문서라 남는 것이 없어야 한다: `DOOCOM_DOCUMENTS=폴더 DOOCOM_COUNT=수 cargo test --release …`
+#[test]
+#[ignore]
+fn 형식을_바꾼_문서() {
+    let folder = std::env::var("DOOCOM_DOCUMENTS").unwrap();
+    let count = std::env::var("DOOCOM_COUNT")
+        .ok()
+        .and_then(|own| own.parse().ok())
+        .unwrap_or(50);
+    let mut all: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|own| own.unwrap().path())
+        .filter(|own| own.is_file())
+        .collect();
+    all.sort();
+    let step = (all.len() / count).max(1);
+    let temporary = tempfile::tempdir().unwrap();
+    for (turn, path) in all.into_iter().step_by(step).enumerate() {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let Ok(mut session) = Session::from_bytes(&bytes, fonts()) else {
+            continue;
+        };
+        let Ok(twin) = Session::from_bytes(&bytes, fonts()) else {
+            continue;
+        };
+        session.compare_with_file(&twin);
+        let same = spots(&mut session);
+        let is_hwp = path.extension().is_some_and(|own| own == "hwp");
+        let other = temporary
+            .path()
+            .join(format!("{turn}.{}", if is_hwp { "hwpx" } else { "hwp" }));
+        let Ok(mut saved) = Session::from_bytes(&bytes, fonts()) else {
+            continue;
+        };
+        if saved.save_as(&other, false, true).is_err() {
+            println!("{name}: 저장 못 함");
+            continue;
+        }
+        let Ok(other) = std::fs::read(&other)
+            .map_err(drop)
+            .and_then(|own| Session::from_bytes(&own, fonts()).map_err(drop))
+        else {
+            println!("{name}: 다시 열지 못함");
+            continue;
+        };
+        session.compare_with_file(&other);
+        let start = std::time::Instant::now();
+        let own = spots(&mut session);
+        let took = start.elapsed();
+        let mut kinds = std::collections::BTreeMap::new();
+        for own in &own {
+            let look = own
+                .look
+                .as_ref()
+                .map(|own| format!("{:?} {} {}", own.object, own.char, own.para));
+            *kinds
+                .entry(format!(
+                    "{:?} {}{}",
+                    own.kind,
+                    look.unwrap_or_default(),
+                    own.setting.unwrap_or_default()
+                ))
+                .or_insert(0) += 1;
+        }
+        println!(
+            "{name}: 뺀 것 {} 그대로 {} · 바꾼 것 {} {took:?} {:?}",
+            session.comparison().unwrap().skipped,
+            same.len(),
+            own.len(),
+            kinds.into_iter().take(5).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// 서로 상관없는 두 문서를 골라도 1초 안에 거의 모두 다르다고 말한다.
+#[test]
+#[ignore]
+fn 다른_두_문서() {
+    let mut all: Vec<_> = std::fs::read_dir(std::env::var("DOOCOM_DOCUMENTS").unwrap())
+        .unwrap()
+        .map(|own| own.unwrap().path())
+        .collect();
+    all.sort_by_key(|own| std::cmp::Reverse(own.metadata().map_or(0, |own| own.len())));
+    let open = |own: &std::path::PathBuf| {
+        std::fs::read(own)
+            .ok()
+            .and_then(|own| Session::from_bytes(&own, fonts()).ok())
+    };
+    let mut large: Vec<_> = all
+        .iter()
+        .filter_map(|own| Some((own.file_name()?.to_string_lossy().into_owned(), open(own)?)))
+        .take(60)
+        .collect();
+    large.sort_by_key(|(_, own)| std::cmp::Reverse(own.document().every_paragraph().count()));
+    large.truncate(24);
+    for at in 1..large.len() {
+        let (one, other) = large.split_at_mut(at);
+        let ((name, session), (other_name, other)) = (&mut one[at - 1], &other[0]);
+        let start = std::time::Instant::now();
+        session.compare_with_file(other);
+        let own = session.comparison().unwrap();
+        println!(
+            "{:?} 다른 문서 {} 곳 {} · {name} ({}) ↔ {other_name}",
+            start.elapsed(),
+            own.is_unrelated,
+            own.report.spots.len(),
+            session.document().every_paragraph().count()
+        );
+    }
 }

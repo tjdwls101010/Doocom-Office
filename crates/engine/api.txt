@@ -91,6 +91,7 @@ fn Session::cell_formats
 fn Session::check_pages
 fn Session::chosen_paragraphs
 fn Session::commit_composing
+fn Session::compare_with_file
 fn Session::compare_with_past
 fn Session::comparison
 fn Session::comparison_marks
@@ -251,6 +252,7 @@ struct CellFormats { cells, mixed }
 struct CellRange
 struct Clip
 struct CommandInfo { id, title, description, example, failures }
+struct Comparison { report, skipped, is_unrelated }
 struct Copied { native, html, text }
 struct DroppedWork { id, count, at, by_travel }
 struct EmbeddedPicture { at, page, format, width, height, number }

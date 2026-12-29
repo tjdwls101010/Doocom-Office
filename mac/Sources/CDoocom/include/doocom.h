@@ -584,6 +584,12 @@ bool doocom_compare(struct DoocomSession *_Nonnull session,
                     uint64_t id,
                     bool saved);
 
+/**
+ * 지금 문서를 다른 파일의 문서와 견주기 시작한다. 보기만 하고 곳마다 되돌리지 않는다. `other`는 이 함수가 끝나면 없애도 된다.
+ */
+void doocom_compare_file(struct DoocomSession *_Nonnull session,
+                         const struct DoocomSession *_Nonnull other);
+
 void doocom_end_comparing(struct DoocomSession *_Nonnull session);
 
 /**
@@ -662,7 +668,7 @@ char *_Nullable doocom_commands(void);
  * - `pictures_in` `{"object"}`: 이 개체에서 꺼낼 수 있는 그림의 수와, 하나도 꺼낼 수 없는 까닭 `{"count", "reason"}`. 그림이 없는 개체면 0과 null이다
  * - `column`: 커서가 든 단이나 칸의 왼쪽 끝과 너비(포인트)
  * - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
- * - `comparison`: 견주고 있는 때와 달라진 곳들. `review`와 같은 꼴이고, 달라진 것이 없으면 `spots`가 비어 있고, 견주지 않으면 null이다. `comparison_marks`는 `review_marks`와 같은 꼴로 그 자리를 준다
+ * - `comparison`: 견주고 있는 때와 달라진 곳들. `review`와 같은 꼴에 `skipped`(파일끼리 견주며 뺀, 보이지 않는 차이의 수)와 `is_unrelated`(같은 글이 거의 없는가)가 더 있다. 달라진 것이 없으면 `spots`가 비어 있고, 견주지 않으면 null이다. `comparison_marks`는 `review_marks`와 같은 꼴로 그 자리를 준다
  * - `review_marks` `{"pages": [처음, 끝]}`(0부터): 그 쪽들에 보이는 AI의 고침 `[{"id", "number", "kind", "line", "inside", "starts", "written", "cut", "lines"}]`. `line`은 처음 고친 자리가 있는 줄 전체이고(없으면 null), `inside`는 표의 칸처럼 본문이 아닌 데 있는가이고, `starts`는 문단의 처음부터 새로 썼는가이고, 자리는 저마다 `[쪽, x, y, 너비, 높이]`(포인트)다
  * - `repeated` `{"page"}`: 머리말·꼬리말·바탕쪽을 고치는 중이면 그 글이 이 쪽에서 차지한 네모 `{"kind", "at", "has_caret", "x", "y", "width", "height"}`(포인트). 그 글이 어느 쪽에도 보이지 않으면 `{"hidden": true}`, 본문을 고치는 중이거나 이 쪽에만 없으면 null이다.
  * - `text_on` `{"pages": [처음, 끝]}`: 그 쪽들에 줄이 놓인 문단 `[{"at", "page", "text"}]`. 문서에 나오는 차례고, `page`는 1부터 센다. 고치는 중인 머리말의 문단도 든다. 문서가 길어도 그 쪽들만 본다.

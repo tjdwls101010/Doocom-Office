@@ -48,6 +48,12 @@ pub extern "C" fn doocom_compare(session: &mut DoocomSession, id: u64, saved: bo
     guard(false, || session.session.compare_with_past(past))
 }
 
+/// 지금 문서를 다른 파일의 문서와 견주기 시작한다. 보기만 하고 곳마다 되돌리지 않는다. `other`는 이 함수가 끝나면 없애도 된다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_compare_file(session: &mut DoocomSession, other: &DoocomSession) {
+    guard((), || session.session.compare_with_file(&other.session));
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_end_comparing(session: &mut DoocomSession) {
     guard((), || session.session.end_comparing());

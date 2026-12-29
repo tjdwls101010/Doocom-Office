@@ -82,6 +82,24 @@ public enum Motion {
     }
 }
 
+/// 견주려고 읽기만 하는 다른 파일. 다른 스레드에서 열어도 된다. 만든 뒤로는 아무도 고치지 않는다.
+public final class OtherFile: @unchecked Sendable {
+    let raw: OpaquePointer
+
+    /// 암호가 없거나 틀렸으면 `PasswordNeeded`를 던진다.
+    public init(opening url: URL, password: String? = nil) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        var needsPassword = false
+        guard let raw = doocom_open(url.path, password, &error, &needsPassword) else {
+            let reason = takeString(error) ?? "문서를 열지 못했다"
+            throw needsPassword ? PasswordNeeded(reason: reason) : EngineError(reason: reason) as Error
+        }
+        self.raw = raw
+    }
+
+    deinit { doocom_close(raw) }
+}
+
 /// 연 문서 하나. C 함수는 이 모듈에서만 부른다.
 @MainActor
 public final class EngineSession {
@@ -201,12 +219,16 @@ public final class EngineSession {
         }
     }
 
+    /// 지금 문서를 다른 파일과 견주기 시작한다. 보기만 한다.
+    public func compare(with file: OtherFile) { doocom_compare_file(raw, file.raw) }
+
     public func endComparing() { doocom_end_comparing(raw) }
 
-    /// 견주어 찾은 곳을 그때의 것으로 되돌린다. 되돌리기 한 번이다. 얽혀 있어 못 하면 까닭을 던진다.
-    public func revertCompared(_ spot: ReviewSpot) throws {
+    /// 견주어 찾은 곳을 그때의 것으로 되돌린다. 되돌리기 한 번이다. 그사이 없어진 곳이면 거짓이고, 얽혀 있어 못 하면 까닭을 던진다.
+    public func revertCompared(_ spot: ReviewSpot) throws -> Bool {
         let answer = JSONValue(parsing: takeString(doocom_revert_compared(raw, JSONValue.array(spot.ids.map { .number(Double($0)) }).text)) ?? "")
         if let reason = answer["error"]?.string { throw EngineError(reason: reason) }
+        return answer["done"]?.number.map { $0 > 0 } ?? false
     }
 
     /// 명령들을 되돌리기 한 번으로 실행하고 결과를 준다. 하나라도 실패하면 아무것도 바뀌지 않는다. `name`은 되돌리기가 말할 이름이고, 없으면 엔진이 첫 명령의 이름을 쓴다.
