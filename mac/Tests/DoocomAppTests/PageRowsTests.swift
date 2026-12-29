@@ -438,7 +438,8 @@ struct PageRowsTests {
         page.mouseDragged(with: below)
         #expect(page.visiblePages == [3], "바로 넘어가지 않는다")
         #expect(session.selectionAreas(on: 4).isEmpty, "보이지 않는 다음 쪽의 글은 고르지 않는다")
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+        // 넘어간 뒤의 첫 사건이 글을 고른다. 그것이 언제 오는지는 기계의 빠르기에 달렸다.
+        for _ in 0..<500 where session.selectionAreas(on: 4).isEmpty { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01)) }
         #expect(page.visiblePages == [4] && !session.selectionAreas(on: 4).isEmpty)
         page.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: page.pageFrames[4].midX, y: page.pageFrames[4].midY), in: bench))
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))

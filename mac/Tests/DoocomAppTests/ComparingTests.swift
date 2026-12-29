@@ -32,6 +32,12 @@ struct ComparingTests {
         }
     }
 
+    /// 고친 뒤 목록이 이만큼이 되는가. 세는 데 오래 걸리는 기계에서는 앱이 손이 쉬기를 기다렸다 센다.
+    private func counts(_ wanted: Int, _ pane: ComparePane) -> Bool {
+        for _ in 0..<300 where pane.spots.count != wanted { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        return pane.spots.count == wanted
+    }
+
     private func escape(_ bench: Bench) { bench.page.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
     private func texts(_ bench: Bench) -> [String] { bench.session.paragraphs.map(\.text) }
 
@@ -90,12 +96,12 @@ struct ComparingTests {
         #expect(!texts(bench).contains { $0.hasPrefix("둘 ") } && texts(bench).contains { $0.hasPrefix("셋 ") } && pane.spots.count == 2 && pane.opened == pane.spots[1].id && pane.table.selectedRow == 1)
         #expect(bench.window.workspace.compareBar.told.hasSuffix("바뀐 곳 2"))
         bench.page.undo(nil)
-        #expect(texts(bench) == after && pane.spots.count == 3)
+        #expect(texts(bench) == after && counts(3, pane))
         // 다른 곳을 고쳐도 펼친 줄은 그대로다.
         bench.window.openDifference(pane.spots[2])
         let opened = pane.opened
         try write("끼운 줄\n", at: "s1/p1@0", bench)
-        #expect(pane.opened == opened && pane.spots.count == 4)
+        #expect(counts(4, pane) && pane.opened == opened)
         // 모두 되돌리면 바뀐 곳이 없다고 말한다.
         while let first = pane.spots.first { bench.window.revertDifference(first) }
         #expect(texts(bench) == before && bench.window.workspace.compareBar.told.hasSuffix("바뀐 곳이 없습니다"))

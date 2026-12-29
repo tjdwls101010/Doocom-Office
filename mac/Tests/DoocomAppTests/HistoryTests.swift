@@ -244,9 +244,11 @@ struct HistoryTests {
             }
             return all.sorted()[27]
         }
-        let closed = typed()
+        // 재는 사이에 기계가 바빴던 것은 우리 탓이 아니다. 세 번 가운데 가장 빠른 것끼리 견준다. 탭이 느리게 했다면 세 번 모두 느리다.
+        func best() -> Double { (0..<3).map { _ in typed() }.min()! }
+        let closed = best()
         bench.window.perform("view.history")
-        let open = typed()
+        let open = best()
         print("글자 하나: 닫고 \(closed), 열고 \(open)")
         #expect(open < closed * 1.5 + 0.01)
         let pane = bench.window.workspace.sidebar.history

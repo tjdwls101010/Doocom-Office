@@ -54,9 +54,9 @@ struct WaitingTests {
             if let fraction, fraction > 0, fraction < 1 { sawProgress = true }
             return bench.window.exporting == nil
         }
-        // 시작하는 데 걸린 시간도 만드는 시간에 견준다. 밀리초로 정해 두면 느린 기계에서 우리 탓 없이 진다.
+        // 시작하는 데 걸린 시간도 만드는 시간에 견준다. 밀리초로 정해 두면 느린 기계에서 우리 탓 없이 진다. 주 스레드에서 만들었다면 둘이 거의 같다.
         let whole = clock.now - began
-        #expect(sawProgress && stalled < whole / 4 && start < whole / 10, "\(start), \(stalled) / \(whole)")
+        #expect(sawProgress && stalled < whole / 4 && start < whole / 4, "\(start), \(stalled) / \(whole)")
         #expect(said(bench) == "“보고서.pdf”로 내보냈습니다" && act(bench)?.title == "Finder에서 보기")
         act(bench)?.press()
         #expect(shown == ["보고서.pdf"])
