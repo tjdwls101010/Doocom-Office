@@ -362,7 +362,13 @@ pub extern "C" fn doocom_room_take(room: &DoocomRoom, session: &mut DoocomSessio
     })
 }
 
-/// 나눈 말을 잊고 새 대화를 시작한다. `history`는 이어 갈 대화 `[["부탁", "답"], …]`이거나 null이다.
+/// 붙인 자료 하나를 이 대화에서 뺀다. 다음 부탁은 그것을 보지 않은 새 프로세스에서 시작한다. 이미 보낸 것은 거둘 수 없다. 답하는 중이거나 이름이 같은 다른 자료가 갈음했으면 거짓이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_room_detach(room: &DoocomRoom, attachment: &DoocomAttachment) -> bool {
+    guard(false, || room.0.detach(&attachment.0))
+}
+
+/// 나눈 말을 잊고 새 대화를 시작한다. 붙인 자료도 버린다. `history`는 이어 갈 대화 `[{"ask", "answer", "attached": ["이름"]}, …]`이거나 null이다.
 ///
 /// # Safety
 /// `history`는 0으로 끝나는 문자열이거나 null이어야 한다.

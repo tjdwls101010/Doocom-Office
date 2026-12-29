@@ -19,8 +19,8 @@ pub use album::{DoocomAlbum, doocom_album, doocom_album_free, doocom_album_put, 
 pub use assist::{
     DoocomAttachment, DoocomDesk, DoocomRoom, DoocomTaken, DoocomTold, doocom_ai_find, doocom_ai_models,
     doocom_attachment_free, doocom_attachment_open, doocom_desk_free, doocom_desk_open, doocom_room_ask,
-    doocom_room_fit, doocom_room_free, doocom_room_new, doocom_room_place, doocom_room_start_over, doocom_room_stop,
-    doocom_room_take, doocom_settle_review,
+    doocom_room_detach, doocom_room_fit, doocom_room_free, doocom_room_new, doocom_room_place, doocom_room_start_over,
+    doocom_room_stop, doocom_room_take, doocom_settle_review,
 };
 pub use editing::{
     DoocomMotion, doocom_commit_composing, doocom_composing_length, doocom_delete, doocom_delete_passed,

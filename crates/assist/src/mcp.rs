@@ -93,7 +93,7 @@ fn answer(own: &Value, at: u64, socket: &str, key: &str) -> Option<Value> {
             let answer = pass(socket, &call).unwrap_or_else(|_| Answer::error("두컴오피스와 끊겼다. 더 할 수 없다"));
             let text = (!answer.text.is_empty()).then(|| json!({ "type": "text", "text": answer.text }));
             let pictures = answer.pictures.iter();
-            let pictures = pictures.map(|own| json!({ "type": "image", "data": own, "mimeType": "image/png" }));
+            let pictures = pictures.map(|own| json!({ "type": "image", "data": own.data, "mimeType": own.kind }));
             let content: Vec<Value> = text.into_iter().chain(pictures).collect();
             json!({ "content": content, "isError": answer.is_error })
         }

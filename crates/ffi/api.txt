@@ -55,6 +55,7 @@ fn doocom_query
 fn doocom_recover
 fn doocom_redo
 fn doocom_room_ask
+fn doocom_room_detach
 fn doocom_room_fit
 fn doocom_room_free
 fn doocom_room_new

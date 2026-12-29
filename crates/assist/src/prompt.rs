@@ -2,6 +2,7 @@
 
 use crate::{Mode, Sight, attachment::Attachment, tools::view_of};
 use doocom_engine::{Errand, Part, Selected, View, templates};
+use std::borrow::Cow;
 
 /// 이보다 짧은 문서는 부탁과 함께 통째로 준다. 읽기 한 번을 아끼는 것이 짧은 부탁의 시간을 절반으로 줄인다.
 const SHORT: usize = 6_000;
@@ -34,9 +35,11 @@ pub(crate) struct Moment<'a> {
     pub sight: &'a Sight,
     /// 화면에 보이는 쪽들. 1부터 센다.
     pub visible: &'a [usize],
+    /// 앞에서 붙인 자료와 이번에 붙인 자료
+    pub kept: Vec<&'a Attachment>,
     pub attachments: &'a [Attachment],
     /// 앞의 부탁 뒤로 있었던 일
-    pub since: Vec<&'static str>,
+    pub since: Vec<Cow<'static, str>>,
     pub mark: &'a str,
 }
 
@@ -58,9 +61,13 @@ pub(crate) fn compose(moment: &Moment<'_>, errand: &mut Errand, history: &[(Stri
     } else {
         out.extend(situation(moment, errand));
     }
+    if !moment.kept.is_empty() {
+        out.push("앞에서 붙인 자료. 지금도 쓸 수 있다:".into());
+        out.extend(moment.kept.iter().map(|own| format!("- {}", own.told(false))));
+    }
     if !moment.attachments.is_empty() {
-        out.push("사람이 붙인 자료:".into());
-        out.extend(moment.attachments.iter().map(|own| format!("- {}", own.told())));
+        out.push("이번에 붙인 자료:".into());
+        out.extend(moment.attachments.iter().map(|own| format!("- {}", own.told(true))));
     }
     out.push(format!("\n부탁: {ask}"));
     out.join("\n")

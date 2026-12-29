@@ -2,7 +2,9 @@
 
 #![allow(clippy::unwrap_used)]
 
-use doocom_assist::{Ask, Attachment, Choice, Desk, Event, Kind, Mode, NotAsked, NotTaken, Reason, Room, Setup, Sight};
+use doocom_assist::{
+    Ask, Attachment, Choice, Desk, Event, Kind, Mode, NotAsked, NotTaken, Reason, Recalled, Room, Setup, Sight,
+};
 use doocom_engine::{FileFormat, Outdated, Session};
 use doocom_fonts::Fonts;
 use serde_json::{Value, json};
@@ -1201,4 +1203,187 @@ fn 멈춘_부탁의_곳도_따라간다() {
         .unwrap();
     let own = stage.room.place(number, &"s1/p2".parse().unwrap(), &mut session);
     assert_eq!(own.map(|(at, _)| at.to_string()), Some("s1/p3".into()));
+}
+
+/// 파일 하나를 만들어 붙인다.
+fn attached(folder: &TempDir, name: &str, bytes: &[u8]) -> Attachment {
+    let path = folder.path().join(name);
+    fs::write(&path, bytes).unwrap();
+    Attachment::open(&path, &fonts()).unwrap()
+}
+
+fn stripes() -> Vec<u8> {
+    fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/common/stripes.png")).unwrap()
+}
+
+/// 보낸 말들. 한 줄이 부탁 하나다.
+fn asks(stage: &Stage) -> Vec<String> {
+    stage.read("asks").lines().map(str::to_owned).collect()
+}
+
+const STAMP: &str = r#"call edit {"ops": [{"do": "picture.insert", "with": {"at": "s1/p1", "file": "도장.png"}}]}"#;
+
+#[test]
+fn 앞에서_붙인_자료를_다음_부탁에서도_쓴다() {
+    let folder = TempDir::new().unwrap();
+    let see = |name: &str| format!(r#"call read {{"view": "attachment", "name": "{name}"}}"#);
+    let script = [
+        "say 네",
+        "---",
+        STAMP,
+        &see("사진.jpg"),
+        &see("움직임.gif"),
+        &see("메모.txt"),
+        "---",
+        &see("도장.png"),
+    ];
+    let stage = Stage::new(&script.join("\n"));
+    let mut session = document();
+    let ask = Ask {
+        attachments: vec![
+            attached(&folder, "도장.png", &stripes()),
+            attached(&folder, "사진.jpg", &[0xFF, 0xD8, 0xFF, 0xE0]),
+            attached(&folder, "움직임.gif", b"GIF89a"),
+            attached(&folder, "메모.txt", "예산 3억".as_bytes()),
+        ],
+        ..stage.asking("이게 뭐야")
+    };
+    stage.room.ask(ask, &session).unwrap();
+    assert!(!stage.finished());
+    stage.room.ask(stage.asking("그걸 넣어 줘"), &session).unwrap();
+    assert!(stage.finished());
+    stage.put(&mut session);
+    let sent = asks(&stage);
+    assert!(sent[0].contains(r#""type": "image""#) && sent[0].contains("이번에 붙인 자료"));
+    // 둘째 부탁에는 그림이 다시 가지 않고, 앞의 것이라고 적힌다.
+    assert!(!sent[1].contains(r#""type": "image""#), "{}", sent[1]);
+    assert!(
+        sent[1].contains("앞에서 붙인 자료") && sent[1].contains("도장.png") && !sent[1].contains("이번에 붙인"),
+        "{}",
+        sent[1]
+    );
+    let answers = stage.answers();
+    assert!(answers[0].contains("고쳤다"), "{answers:?}");
+    assert!(answers[3].contains("예산 3억"), "{answers:?}");
+    // 그림은 제 형식으로 간다.
+    let raw: Vec<Value> = stage
+        .read("answers")
+        .lines()
+        .map(|own| serde_json::from_str(own).unwrap())
+        .collect();
+    let kinds: Vec<&str> = raw[1..3]
+        .iter()
+        .map(|own| own["content"][1]["mimeType"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["image/jpeg", "image/gif"]);
+    assert_eq!(raw[1]["content"][1]["data"], "/9j/4A==");
+    // 새 대화에는 없다.
+    stage.room.forget();
+    fs::write(stage.at("script"), script[7]).unwrap();
+    stage.room.ask(stage.asking("다시"), &session).unwrap();
+    assert!(!stage.finished());
+    assert!(!asks(&stage)[2].contains("도장.png"));
+    assert!(stage.answers()[4].contains("붙인 자료: 없음"), "{:?}", stage.answers());
+}
+
+#[test]
+fn 자료를_빼면_새_프로세스에서_시작하고_갈음된_것은_뺄_것이_없다() {
+    let folder = TempDir::new().unwrap();
+    let stage = Stage::new("say 네\n---\nwait go\nsay 네");
+    let session = document();
+    let [old, new] = ["옛 메모", "새 메모"].map(|own| attached(&folder, "메모.txt", own.as_bytes()));
+    let stamp = attached(&folder, "도장.png", &stripes());
+    for attachments in [vec![old.clone(), stamp.clone()], vec![new.clone()]] {
+        let is_second = attachments.len() == 1;
+        let ask = Ask {
+            attachments,
+            ..stage.asking("봐")
+        };
+        stage.room.ask(ask, &session).unwrap();
+        if is_second {
+            assert!(!stage.room.detach(&stamp), "답하는 중에는 뺄 수 없다");
+            fs::write(stage.at("go"), "").unwrap();
+        }
+        assert!(!stage.finished());
+    }
+    assert!(!stage.room.detach(&old), "이름이 같은 새것이 갈음했다");
+    assert!(stage.room.detach(&stamp));
+    assert!(!stage.room.detach(&stamp));
+    let read = r#"call read {"view": "attachment", "name": "메모.txt"}"#;
+    fs::write(stage.at("script"), format!("{STAMP}\n{read}")).unwrap();
+    stage.room.ask(stage.asking("도장을 넣어"), &session).unwrap();
+    assert!(!stage.finished());
+    let last = asks(&stage).pop().unwrap();
+    assert!(
+        last.contains("앞에서 나눈 대화") && last.contains("'도장.png'을 이 대화에서 뺐다"),
+        "{last}"
+    );
+    assert!(!last.contains("도장.png: 그림"), "{last}");
+    assert_eq!(
+        stage.read("launched").lines().count(),
+        2,
+        "그것을 본 프로세스를 쓰지 않는다"
+    );
+    let answers = stage.answers();
+    assert!(
+        answers[0].starts_with("오류") && answers[1].contains("새 메모"),
+        "{answers:?}"
+    );
+}
+
+#[test]
+fn 자료가_한도를_넘으면_앞의_것부터_놓고_말한다() {
+    let folder = TempDir::new().unwrap();
+    let stage = Stage::with("say 네\n---\nsay 네\n---\nsay 네", |own| own.shelf = 100);
+    let session = document();
+    let text = |name: &str, size: usize| attached(&folder, name, "a".repeat(size).as_bytes());
+    let send = |attachments: Vec<Attachment>| {
+        let ask = Ask {
+            attachments,
+            ..stage.asking("봐")
+        };
+        stage.room.ask(ask, &session)
+    };
+    send(vec![text("가.txt", 40), text("나.txt", 40)]).unwrap();
+    assert!(!stage.finished());
+    let number = send(vec![text("다.txt", 50)]).unwrap();
+    let own = stage.until(|own| matches!(own, Event::Finished { .. }));
+    let shed: Vec<Value> = own
+        .iter()
+        .map(|own| json!(own))
+        .filter(|own| own["kind"] == "shed")
+        .collect();
+    assert_eq!(shed, [json!({ "kind": "shed", "number": number, "names": ["가.txt"] })]);
+    let last = asks(&stage).pop().unwrap();
+    assert!(
+        last.contains("- 나.txt") && last.contains("- 다.txt") && !last.contains("- 가.txt"),
+        "{last}"
+    );
+    // 이번 것만으로 넘으면 보내지 않고, 앞의 것도 그대로다.
+    let refused = send(vec![text("라.txt", 60), text("마.txt", 60)]);
+    assert_eq!(refused, Err(NotAsked::Large(0)));
+    assert!(!stage.room.is_working());
+    send(vec![]).unwrap();
+    assert!(!stage.finished());
+    let last = asks(&stage).pop().unwrap();
+    assert!(last.contains("- 나.txt") && last.contains("- 다.txt"), "{last}");
+}
+
+#[test]
+fn 이은_대화에는_붙였던_자료가_없다고_말한다() {
+    let stage = Stage::new("say 네");
+    let past = [("이걸 넣어", "넣었습니다", vec!["도장.png"]), ("고마워", "네", vec![])];
+    let past = past.map(|(ask, answer, attached)| Recalled {
+        ask: ask.into(),
+        answer: answer.into(),
+        attached: attached.into_iter().map(str::to_owned).collect(),
+    });
+    stage.room.recall(past.to_vec());
+    stage.room.ask(stage.asking("이어서"), &document()).unwrap();
+    assert!(!stage.finished());
+    let last = asks(&stage).pop().unwrap();
+    assert!(
+        last.contains("붙였던 자료: 도장.png. 지금은 없다") && last.contains("사람: 고마워\\n너: 네"),
+        "{last}"
+    );
 }
