@@ -80,10 +80,19 @@ final class TitleEditor: NSObject, NSTextFieldDelegate {
         guard let holder = field.superview else { return }
         suffix.sizeToFit()
         // 오른쪽의 단추들까지는 가지 않는다.
-        let room = max(80, min(420, holder.bounds.maxX - place.minX - suffix.frame.width - 330))
-        let width = (field.stringValue as NSString).size(withAttributes: [.font: field.font ?? Typeface.body]).width.rounded(.up) + 12
-        field.frame = CGRect(x: place.minX - 2, y: place.minY - 1, width: min(max(60, width), room), height: place.height + 2)
+        let room = max(80, holder.bounds.maxX - place.minX - suffix.frame.width - 330)
+        let width = Self.width(field.stringValue, field.font) + 12
+        field.frame = CGRect(x: place.minX - 2, y: place.minY - 1, width: width <= room ? max(60, width) : Self.whole(field.stringValue, field.font, room), height: place.height + 2)
         suffix.frame.origin = CGPoint(x: field.frame.maxX + 1, y: place.midY - suffix.frame.height / 2)
+    }
+
+    private static func width(_ text: String, _ font: NSFont?) -> CGFloat { (text as NSString).size(withAttributes: [.font: font ?? Typeface.body]).width.rounded(.up) }
+
+    /// 다 들어가지 않는 글의 앞부분을 보일 때, 끝에 다음 글자의 조각이 보이지 않는 너비. 넘치는 글을 모두 고르면 왼쪽의 여백은 밀려 나가 없다.
+    private static func whole(_ text: String, _ font: NSFont?, _ room: CGFloat) -> CGFloat {
+        var shown = text
+        while shown.count > 1, width(shown, font) > room { shown.removeLast() }
+        return width(shown, font) - 1
     }
 
     func controlTextDidChange(_ notification: Notification) { fit() }
