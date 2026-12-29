@@ -179,7 +179,7 @@ final class Composer: Plate, NSTextViewDelegate {
         input.placeholder = own.placeholder
         if own.sight != old?.sight || own.files != old?.files || own.reading != old?.reading || own.document != old?.document || own.file != old?.file {
             let sight: NSView = switch own.sight {
-            case .chosen(let paragraphs): Chip("고른 글 \(paragraphs.count)문단", icon: .symbol("text.quote"), onClose: dropSight)
+            case .chosen(let paragraphs): Chip("선택한 글 \(paragraphs.count)문단", icon: .symbol("text.quote"), onClose: dropSight)
             // 저장한 적 없는 문서에는 Finder의 아이콘이 없다. macOS의 빈 종이는 밝은 바탕에 묻힌다.
             case .document: Chip(own.document, icon: own.file == nil ? .symbol("doc.text") : nil, mark: own.file.map { FileMark.painter($0, name: own.document) }, onClose: dropSight)
             case .nothing: Chip("문서 붙이기", icon: .symbol("plus"), onPress: { _ in seeDocument() })
@@ -191,7 +191,7 @@ final class Composer: Plate, NSTextViewDelegate {
             attach.toolTip = "파일이나 폴더 붙이기"
             attach.takesFocus = true
             let mode = Chip(own.canEdit ? own.mode.name : "질문", icon: .symbol(own.canEdit ? own.mode.icon : Assistant.Mode.ask.icon), opensMenu: own.canEdit, isRound: true, onPress: { [weak self] in self?.onMode($0) })
-            mode.toolTip = own.canEdit ? own.mode.told : "배포용 문서라 답만 할 수 있습니다"
+            mode.toolTip = own.canEdit ? own.mode.told : "배포용 문서에서는 질문만 할 수 있습니다"
             // 모델의 이름이 길어도 지금의 모드는 늘 온전히 보인다.
             mode.setContentCompressionResistancePriority(.required, for: .horizontal)
             mode.setAccessibilityLabel("모드")
@@ -221,8 +221,8 @@ final class Composer: Plate, NSTextViewDelegate {
                     return own ?? image
                 }
                 let choices = NSMenu()
-                if file.folder == nil { choices.addItem(ClosureItem("크게 보기") { self?.preview(file) }) } else { choices.addItem(ClosureItem("파일 고르기…") { self?.onFolder(file.id, chip) }) }
-                choices.addItem(ClosureItem("떼기") { self?.detach(file.id) })
+                if file.folder == nil { choices.addItem(ClosureItem("확대하여 보기") { self?.preview(file) }) } else { choices.addItem(ClosureItem("파일 선택…") { self?.onFolder(file.id, chip) }) }
+                choices.addItem(ClosureItem("제거") { self?.detach(file.id) })
                 item.submenu = choices
                 menu.addItem(item)
             }
@@ -235,7 +235,7 @@ final class Composer: Plate, NSTextViewDelegate {
 
     private func changed() {
         button.show(isWorking: shown?.isWorking == true, canSend: shown?.blocked == nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        button.toolTip = shown?.isWorking == true ? "멈추기(⎋)" : shown?.blocked ?? "보내기(↩)"
+        button.toolTip = shown?.isWorking == true ? "중단(⎋)" : shown?.blocked ?? "보내기(↩)"
         grow()
     }
 
@@ -305,7 +305,7 @@ final class SendButton: NSButton {
         let isChanged = isWorking != self.isWorking
         self.isWorking = isWorking
         isEnabled = isWorking || canSend
-        setAccessibilityLabel(isWorking ? "멈추기" : "보내기")
+        setAccessibilityLabel(isWorking ? "중단" : "보내기")
         needsDisplay = true
         guard isChanged, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer else { return }
         let move = CABasicAnimation(keyPath: "transform")

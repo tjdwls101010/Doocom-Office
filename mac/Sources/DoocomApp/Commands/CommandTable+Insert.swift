@@ -16,7 +16,7 @@ extension CommandTable {
         Command("insert.hyperlink", "하이퍼링크…", "Hyperlink", ["링크", "주소 연결"], icon: .symbol("link"), .at(.insert, 3), .dialog(.hyperlink, engine: [.fieldHyperlink]), keys: [.hancom("⌃K H")], needs: [.writing]),
         Command("field.link.open", "하이퍼링크 열기", "Open Link", ["링크 열기", "하이퍼링크 가기", "주소 열기"], .at(.insert, 3, "필드 고치기"), .screen(.openLink), needs: [.field("hyperlink")]),
         Command("field.link.edit", "하이퍼링크 고치기…", "Edit Link", ["링크 고치기", "주소 바꾸기"], .at(.insert, 3, "필드 고치기"), .dialog(.editHyperlink, engine: [.fieldFormat, .fieldFill]), needs: [.field("hyperlink")]),
-        Command("field.link.remove", "하이퍼링크 풀기", "Remove Link", ["링크 풀기", "하이퍼링크 지우기"], .at(.insert, 3, "필드 고치기"), .engine(EngineCall(.fieldRemove)), needs: [.field("hyperlink")]),
+        Command("field.link.remove", "하이퍼링크 제거", "Remove Link", ["링크 풀기", "하이퍼링크 지우기", "하이퍼링크 풀기"], .at(.insert, 3, "필드 고치기"), .engine(EngineCall(.fieldRemove)), needs: [.field("hyperlink")]),
         Command("field.click-here.edit", "누름틀 고치기…", "Edit Click-Here Field", ["안내문 바꾸기", "필드 이름"], .at(.insert, 3, "필드 고치기"), .dialog(.editClickHere, engine: [.fieldFormat]), needs: [.field("click_here")]),
         Command("field.click-here.remove", "누름틀 지우기", "Remove Click-Here Field", ["필드 지우기"], .at(.insert, 3, "필드 고치기"), .engine(EngineCall(.fieldRemove)), needs: [.field("click_here")]),
         Command("field.bookmark.edit", "책갈피 이름 바꾸기…", "Rename Bookmark", ["북마크 고치기"], .at(.insert, 3, "필드 고치기"), .dialog(.editBookmark, engine: [.fieldFormat]), needs: [.field("bookmark")]),

@@ -114,7 +114,7 @@ final class TurnView: NSStackView {
             if let focused, chips.subviews.indices.contains(focused) { window?.makeFirstResponder(chips.subviews[focused]) }
         }
         shed.isHidden = turn.shed.isEmpty
-        if turn.shed != self.turn?.shed { shed.tell(turn.shed.isEmpty ? "" : "붙인 자료가 100MB를 넘어 앞의 것을 놓았습니다: \(turn.shed.joined(separator: ", ")). 다시 쓰려면 다시 붙이세요.") }
+        if turn.shed != self.turn?.shed { shed.tell(turn.shed.isEmpty ? "" : "붙인 자료가 100MB를 넘어 오래된 자료를 제거했습니다: \(turn.shed.joined(separator: ", ")). 다시 사용하려면 다시 붙이세요.") }
         joined.isHidden = turn.joined == nil
         if turn.joined != self.turn?.joined { joined.tell(turn.joined ?? "") }
         let old = self.turn
@@ -180,17 +180,17 @@ final class TurnView: NSStackView {
         let see = { if own.isFolder { NSWorkspace.shared.activateFileViewerSelecting([own.url]) } else { Previewer.open([own.url], 0) } }
         // 붙여 넣은 화면 그림은 빼면서 지웠다. 누를 것이 없다.
         if held.dropped.contains(own.id) {
-            let title = "\(name) · 뺐음"
+            let title = "\(name) · 제거됨"
             guard FileManager.default.fileExists(atPath: own.url.path) else { return Chip(title, mark: mark) }
             return Chip(title, mark: mark, onPress: { _ in see() })
         }
         guard held.kept.contains(own.id) else { return Chip(name, mark: mark, onPress: { _ in see() }) }
         return Chip(name, mark: mark, opensMenu: true, onPress: { [weak self] chip in
             let menu = NSMenu()
-            if own.isFolder { menu.addItem(ClosureItem("파일 고르기…") { self?.onFolder(own.id, chip) }) }
-            menu.addItem(ClosureItem(own.isFolder ? "Finder에서 보기" : "크게 보기", act: see))
-            let drop = ClosureItem("이 대화에서 빼기", unavailable: self?.canDrop() == true ? nil : "답이 끝난 뒤에 뺄 수 있습니다") { self?.onDrop(own.id) }
-            let told = self?.canDrop() == true ? "이미 보낸 것은 거둘 수 없고, 앞의 답에 내용이 남아 있을 수 있습니다" : "답이 끝난 뒤에 뺄 수 있습니다"
+            if own.isFolder { menu.addItem(ClosureItem("파일 선택…") { self?.onFolder(own.id, chip) }) }
+            menu.addItem(ClosureItem(own.isFolder ? "Finder에서 보기" : "확대하여 보기", act: see))
+            let drop = ClosureItem("이 대화에서 제거", unavailable: self?.canDrop() == true ? nil : "답이 끝난 후 제거할 수 있습니다") { self?.onDrop(own.id) }
+            let told = self?.canDrop() == true ? "이미 보낸 자료는 회수할 수 없으며, 앞의 답에 내용이 남아 있을 수 있습니다" : "답이 끝난 후 제거할 수 있습니다"
             if #available(macOS 14.4, *) { drop.subtitle = told } else { drop.toolTip = told }
             menu.addItem(drop)
             DocumentWindowController.popUp(menu, NSPoint(x: 0, y: chip.bounds.maxY + 4), chip)
@@ -236,7 +236,7 @@ final class StepList: NSStackView {
         super.init(frame: .zero)
         (orientation, spacing, alignment) = (.vertical, 5, .leading)
         translatesAutoresizingMaskIntoConstraints = false
-        setAccessibilityLabel("마친 일")
+        setAccessibilityLabel("완료된 작업")
     }
 
     @available(*, unavailable)
@@ -256,7 +256,7 @@ final class StepList: NSStackView {
         mark.contentTintColor = Palette.secondaryText
         // 눈으로는 그림으로 가른다. "모두 고쳤습니다"라는 말이 마친 일로 읽히면 안 된다.
         mark.setAccessibilityElement(isSaid)
-        if isSaid { mark.setAccessibilityLabel("하던 말") }
+        if isSaid { mark.setAccessibilityLabel("중간 응답") }
         mark.fixed(width: 16, height: 14)
         let label = Label(text, Typeface.body, Palette.secondaryText)
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -295,13 +295,13 @@ final class TroubleView: NSStackView {
         addArrangedSubview(told)
         told.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         let press = { [weak self] (title: String, remedy: AssistTrouble.Remedy, isPrimary: Bool) -> NSView in PillButton(title, isPrimary: isPrimary) { self?.onRemedy(remedy) } }
-        let again = { press("다시 하기", .again, false) }
+        let again = { press("다시 시도", .again, false) }
         let buttons: [NSView] = switch own.remedy {
         case .again?: [again()]
         case .otherAgent?: [press("다른 AI로", .otherAgent, false), again()]
         case .checkLogin(let command)?: [press("로그인…", .checkLogin(command: command), true), again()]
         case .settings?: [press("설정 열기", .settings, false)]
-        case .goTo(let place)?: [press("그곳 보기", .goTo(place), false), again()]
+        case .goTo(let place)?: [press("해당 위치 보기", .goTo(place), false), again()]
         case nil: []
         }
         if !buttons.isEmpty { addArrangedSubview(row(buttons, spacing: Space.small)) }
@@ -310,7 +310,7 @@ final class TroubleView: NSStackView {
             let detail = Label(String(original.prefix(600)), Typeface.label, Palette.secondaryText, wraps: true)
             (detail.isHidden, detail.isSelectable) = (true, true)
             detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let more = ToolButton("AI가 한 말 보기", icon: nil, look: .menu) { button in
+            let more = ToolButton("AI 응답 보기", icon: nil, look: .menu) { button in
                 detail.isHidden.toggle()
                 button.show(detail.isHidden ? .off : .on)
             }

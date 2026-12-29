@@ -128,7 +128,7 @@ struct LookMatchTests {
         #expect(kin.looks.map { LookMatch.told($0, in: kin) } == ["10pt 맑은 고딕", "10pt 함초롬돋움", "10pt 함초롬돋움"])
         try session.run([EngineOperation("para.delete", ["from": "s1/p1", "to": "s1/p1"])])
         let left = try #require(LookMatch(session.alike(gaps: false)).kin)
-        #expect(left.looks.map { LookMatch.told($0, in: left) } == ["10pt · 그 밖의 모양", "10pt · 그 밖의 모양"])
+        #expect(left.looks.map { LookMatch.told($0, in: left) } == ["10pt · 기타 모양", "10pt · 기타 모양"])
     }
 
     @Test("창에서 고르는 대로 본문의 그곳이 보이고, 맞추면 본문이 바뀌고 창은 남는다. 본문을 고치면 다시 센다")
@@ -237,7 +237,7 @@ struct LookMatchTests {
         bench.page.refresh(contentChanged: true)
         let recorded = bench.session.recorded
         apply.sendAction(apply.action, to: apply.target)
-        #expect(bench.session.recorded == recorded && says(view, "본문이 바뀌어 다시 셌습니다") && view.match.marked.isEmpty)
+        #expect(bench.session.recorded == recorded && says(view, "본문이 변경되어") && view.match.marked.isEmpty)
         // 줄을 골라 가는 것도 그 글이 있는 곳이다.
         try bench.session.run([EngineOperation("text.insert", ["at": "s1/p1@0", "text": "또 하나\n"])])
         bench.page.refresh(contentChanged: true)
@@ -263,11 +263,11 @@ struct LookMatchTests {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
         let before = view.match
         apply.sendAction(apply.action, to: apply.target)
-        #expect(says(view, "모양 창에서") && view.match == before)
+        #expect(says(view, "모양 대화상자에서") && view.match == before)
         tables[2].selectRowIndexes([1], byExtendingSelection: false)
-        #expect(says(view, "모양 창에서"))
+        #expect(says(view, "모양 대화상자에서"))
         dialog.close()
-        wait { !says(view, "모양 창에서") }
+        wait { !says(view, "모양 대화상자에서") }
         #expect(view.match == before)
     }
 
@@ -281,7 +281,7 @@ struct LookMatchTests {
         let scope = try #require(view.descendants(TabStrip.self).first)
         scope.select(1)
         #expect(view.match.marked == marked && view.match.base != nil && marked.count == 2, "\(view.match.marked)")
-        #expect(apply.title == "2곳을 고른 모양으로 맞추기", "\(apply.title)")
+        #expect(apply.title == "2곳을 선택한 모양으로 맞추기", "\(apply.title)")
         view.layoutSubtreeIfNeeded()
         #expect(view.fittingSize.width <= 640, "\(view.fittingSize.width)")
         try shoot(view, "서식 맞추기-간격까지")

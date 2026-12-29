@@ -88,7 +88,7 @@ final class Openers {
     /// 전의 앱으로 되돌릴 수 있으면 그 이름. 앱이 여럿이면 하나의 이름으로 말할 수 없다. 지워진 앱은 세지 않는다.
     var former: String? {
         let own = before.filter { isOurs($0.key) }.compactMap { type in system.app(type.value).map { App(identifier: type.value, url: $0).name } }
-        return Set(own).count > 1 ? "전의 앱" : own.first
+        return Set(own).count > 1 ? "이전 앱" : own.first
     }
 
     /// 한 번이라도 두컴으로 바꿨는가. 첫 화면이 다시 권하지 않는다.

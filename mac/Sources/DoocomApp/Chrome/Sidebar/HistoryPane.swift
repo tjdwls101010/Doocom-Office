@@ -31,7 +31,7 @@ final class HistoryPane: SidebarList {
     /// 달라진 것이 있을 때만 다시 읽는다. 지금 있는 줄이 보이게 따라간다.
     func reload() {
         guard let source else { return }
-        guard source.isEditable else { return explain("고칠 수 없는 문서라 남는 기록이 없습니다.") }
+        guard source.isEditable else { return explain("편집할 수 없는 문서라 기록이 없습니다.") }
         explain(nil)
         guard version != source.historyVersion else { return }
         version = source.historyVersion
@@ -93,7 +93,7 @@ final class HistoryPane: SidebarList {
         if let compared { stack.setAccessibilityCustomActions([Self.spoken(compared)]) }
         stack.setAccessibilityElement(true)
         stack.setAccessibilityRole(.staticText)
-        stack.setAccessibilityLabel([Self.name(own), words, page.stringValue, own.isNow ? "지금" : own.isUndone ? "되돌린 것" : ""].filter { !$0.isEmpty }.joined(separator: ", "))
+        stack.setAccessibilityLabel([Self.name(own), words, page.stringValue, own.isNow ? "지금" : own.isUndone ? "되돌린 작업" : ""].filter { !$0.isEmpty }.joined(separator: ", "))
         return hovering(stack, compared, hides: page)
     }
 
@@ -137,10 +137,10 @@ final class HistoryPane: SidebarList {
     }
 
     private func dropped(_ own: DroppedWork) -> NSView {
-        let text = Label("버린 작업 \(own.count)개 · \(Self.time(own.at))", Typeface.label, Palette.secondaryText)
+        let text = Label("삭제된 작업 \(own.count)개 · \(Self.time(own.at))", Typeface.label, Palette.secondaryText)
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let back = ToolButton("되살리기", icon: nil, look: .menu) { [weak self] _ in self?.source?.restoreDropped(own.id) }
-        back.toolTip = "버리기 직전의 문서로 돌아갑니다. 다시 되돌릴 수 있습니다"
+        let back = ToolButton("복구", icon: nil, look: .menu) { [weak self] _ in self?.source?.restoreDropped(own.id) }
+        back.toolTip = "작업이 삭제되기 직전의 문서로 복구합니다. 다시 되돌릴 수 있습니다"
         let line = row([text, spacer(), back])
         line.edgeInsets = NSEdgeInsets(top: 0, left: Space.large, bottom: 0, right: Space.small)
         return line

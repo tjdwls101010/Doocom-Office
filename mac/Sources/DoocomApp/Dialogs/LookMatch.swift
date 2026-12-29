@@ -119,15 +119,15 @@ struct LookMatch: Equatable {
         let known = out.filter { !$0.isEmpty }.joined(separator: " ")
         let shown: Set<String> = ["size", "font", "bold", "italic", "underline", "strike", "color", "shade"]
         let hidden = (look.char.object ?? [:]).keys.contains { !shown.contains($0) && differs($0) } || sameName && differs("font")
-        return hidden ? known + " · 그 밖의 모양" : known
+        return hidden ? known + " · 기타 모양" : known
     }
 
     /// 단추의 말. 할 일을 그대로 말한다.
     var action: String {
         guard let kin, let base, !marked.isEmpty else { return "맞추기" }
         // 길면 단추가 창을 밀어낸다. 무엇인지는 고른 줄에 적혀 있다.
-        let told = Self.told(kin.looks[base], in: kin).replacing(" · 그 밖의 모양", with: "")
-        let look = told.count > 18 ? "고른 모양" : told
+        let told = Self.told(kin.looks[base], in: kin).replacing(" · 기타 모양", with: "")
+        let look = told.count > 18 ? "선택한 모양" : told
         // "검정으로", "진하게로". ㄹ 받침(8)은 "로"다.
         let final = look.unicodeScalars.last.flatMap { (0xAC00...0xD7A3).contains($0.value) ? ($0.value - 0xAC00) % 28 : nil } ?? 0
         return "\(marked.count)곳을 \(look)\(final == 0 || final == 8 ? "로" : "으로") 맞추기"

@@ -15,9 +15,12 @@ struct AssistRecord: Codable, Equatable, Identifiable {
         /// 끝까지 답하지 못했으면 그때 보인 말
         var trouble: String?
 
+        /// `facts`를 지금의 말로. 0.5.0까지 남긴 대화에는 바꾸기 전의 말이 적혀 있고, 이 말은 문구로 알아본다.
+        var told: String? { facts == "문서는 바뀌지 않았습니다" ? AssistTurn.unchanged : facts }
+
         /// 다음 AI에게 줄 답. 문서와 다른 말이나 하다 만 말이 끝난 일로 가지 않게 그때의 사실을 앞에 적는다.
         var recalled: String {
-            let fact = trouble ?? (facts == AssistTurn.unchanged ? facts : nil)
+            let fact = trouble ?? (told == AssistTurn.unchanged ? told : nil)
             return [fact.map { "(\($0))" }, answer.isEmpty ? nil : answer].compactMap { $0 }.joined(separator: " ")
         }
     }

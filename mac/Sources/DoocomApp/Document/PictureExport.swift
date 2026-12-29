@@ -13,7 +13,7 @@ final class PictureExport: NSObject, NSOpenSavePanelDelegate {
         self.album = album
         let (count, drawn) = (album.pictures.count, album.pictures.filter(\.drawn).count)
         let told = drawn == 0 ? "그림 \(count)개를 넣은 그대로 저장합니다." : drawn == count ? "옛 그림(WMF, EMF) \(count)개를 PNG로 바꿔 저장합니다." : "그림 \(count)개를 저장합니다. 옛 그림(WMF, EMF) \(drawn)개는 PNG로 바꿉니다."
-        message = [warning, told + " 파일을 둘 폴더를 고르세요."].compactMap { $0 }.joined(separator: "\n")
+        message = [warning, told + " 저장할 폴더를 선택하세요."].compactMap { $0 }.joined(separator: "\n")
     }
 
     // MARK: 여럿
@@ -36,7 +36,7 @@ final class PictureExport: NSObject, NSOpenSavePanelDelegate {
     func files(in folder: URL) throws -> [URL] {
         let files = album.pictures.map { folder.appending(path: Self.onDisk($0.openableName)) }
         if let taken = files.first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
-            throw ImageExport.Problem("이 폴더에 “\(taken.lastPathComponent)” 파일이 이미 있습니다. 다른 폴더를 고르거나 새 폴더를 만드세요.")
+            throw ImageExport.Problem("이 폴더에 “\(taken.lastPathComponent)” 파일이 이미 있습니다. 다른 폴더를 선택하거나 새 폴더를 만드세요.")
         }
         return files
     }

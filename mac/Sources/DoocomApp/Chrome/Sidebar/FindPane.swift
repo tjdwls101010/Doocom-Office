@@ -31,7 +31,7 @@ final class FindPane: NSView {
         self?.name()
     }
     private lazy var toggle = ToolButton("바꾸기", icon: .symbol("arrow.left.arrow.right"), look: .named, isToggle: true) { [weak self] _ in self.map { $0.isReplacing.toggle() } }
-    private lazy var onlySelected = CheckBox("고른 곳에서만") { [weak self] _ in self?.told = nil }
+    private lazy var onlySelected = CheckBox("선택 부분에서만") { [weak self] _ in self?.told = nil }
     private lazy var one = PushButton("바꾸고 다음") { [weak self] in self?.replace { try $0.replaceOne($1) } }
     private lazy var every = PushButton("모두 바꾸기") { [weak self] in self?.replace { try $0.replaceAll($1) } }
     private lazy var shape = ToolButton("모양으로 찾아 바꾸기…", icon: nil, look: .menu) { [weak self] _ in self?.source?.openReplaceDialog() }
@@ -185,7 +185,7 @@ final class FindPane: NSView {
         }
         // 방금 모두 바꿨으면 없는 것이 당연하다.
         let isSilent = query.text.isEmpty || told != nil && found.total == 0
-        trouble = problem != nil ? "정규식이 맞지 않습니다" : isSilent ? "" : found.total == 0 ? "찾는 말이 없습니다" : nil
+        trouble = problem != nil ? "정규식이 맞지 않습니다" : isSilent ? "" : found.total == 0 ? "검색 결과가 없습니다" : nil
         count.toolTip = problem
         if matches != before { list.show(matches) }
         counted = source?.selected

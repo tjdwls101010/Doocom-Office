@@ -20,12 +20,12 @@ class OpenerView: NSView {
     @objc private func look() { openers.refresh() }
     @objc func renew() {}
 
-    static let finder = "Finder에서 문서를 고르고 파일 › 정보 가져오기 › 다음으로 열기에서 바꾼 뒤 ‘모두 변경’을 누르세요."
+    static let finder = "Finder에서 문서를 선택하고 파일 › 정보 가져오기 › 다음으로 열기에서 변경한 후 ‘모두 변경’을 클릭하세요."
     /// 바꾸지 못한 까닭과 사람이 할 일
     static func told(_ trouble: Openers.Trouble) -> String {
         switch trouble {
-        case .place: "\(Brand.current.name)를 Applications 폴더로 옮긴 뒤 바꿀 수 있습니다."
-        case .some: "일부 형식을 바꾸지 못했습니다. \(finder)"
+        case .place: "\(Brand.current.name)를 응용 프로그램 폴더로 이동하면 변경할 수 있습니다."
+        case .some: "일부 형식을 변경할 수 없습니다. \(finder)"
         }
     }
 }
@@ -110,7 +110,7 @@ final class OpenerOffer: OpenerView {
         if openers.now == .ours, !isHidden { return finish("이제 한글 문서가 두컴으로 열립니다") }
         told.stringValue = switch (openers.trouble, openers.now) {
         case (.place?, _): Self.told(.place)
-        case (.some?, _): "일부 형식을 바꾸지 못했습니다. 설정 › 일반에서 볼 수 있습니다."
+        case (.some?, _): "일부 형식을 변경할 수 없습니다. 설정 › 일반에서 확인할 수 있습니다."
         case (nil, .other(let own)): "한글 문서가 \(Wording.with("으로", "로", after: own.name)) 열립니다"
         case (nil, _): "한글 문서가 다른 앱으로 열립니다"
         }

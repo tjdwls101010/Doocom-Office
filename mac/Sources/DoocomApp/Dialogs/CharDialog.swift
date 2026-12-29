@@ -11,7 +11,7 @@ extension Dialogs {
                     [.length("set.size", "크기", .point, 1...4096, usual: 10), .language],
                     [.font("set.font", "글꼴", empty: "여러 글꼴", isPerLanguage: true, width: 260)],
                 ]),
-                .init("폭과 자리", [
+                .init("폭과 위치", [
                     [.perLanguage("set.ratio", "장평", 50...200, usual: 100), .perLanguage("set.spacing", "자간", -50...50)],
                     [.perLanguage("set.relative_size", "상대 크기", 10...250, usual: 100), .perLanguage("set.offset", "글자 위치", -100...100)],
                 ]),
@@ -23,7 +23,7 @@ extension Dialogs {
             ]),
             .init("확장", .charFormat, [
                 .init("줄", [
-                    [.line("set.underline", "밑줄", on: ["place": "below", "color": "#000000"]), .choice("set.underline.place", "밑줄 자리", [("below", "아래"), ("center", "가운데"), ("above", "위")], if: { $0.isOn("set.underline") })],
+                    [.line("set.underline", "밑줄", on: ["place": "below", "color": "#000000"]), .choice("set.underline.place", "밑줄 위치", [("below", "아래"), ("center", "가운데"), ("above", "위")], if: { $0.isOn("set.underline") })],
                     [.color("set.underline.color", "밑줄 색", if: { $0.isOn("set.underline") })],
                     [.line("set.strike", "취소선", on: ["color": "#000000"]), .color("set.strike.color", "색", if: { $0.isOn("set.strike") })],
                 ]),
@@ -32,7 +32,7 @@ extension Dialogs {
                     [.number("set.shadow.x", "가로", .percent, -48...48, if: { $0.isOn("set.shadow") }), .number("set.shadow.y", "세로", .percent, -48...48, if: { $0.isOn("set.shadow") })],
                     [.color("set.shadow.color", "색", if: { $0.isOn("set.shadow") }), .check("set.shadow.continuous", "글자에서 이어지게", if: { $0.isOn("set.shadow") })],
                 ]),
-                .init("그 밖에", [
+                .init("기타", [
                     [.choice("set.outline", "외곽선", [("none", "없음"), ("solid", "실선"), ("dot", "점선"), ("thick", "굵은 실선"), ("dash", "파선"), ("dash_dot", "일점쇄선"), ("dash_dot_dot", "이점쇄선")]),
                      .choice("set.relief", "양각·음각", [("none", "없음"), ("raised", "양각"), ("sunken", "음각")])],
                     [emphasis],

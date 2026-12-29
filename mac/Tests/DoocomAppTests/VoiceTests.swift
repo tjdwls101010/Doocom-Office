@@ -31,13 +31,13 @@ struct VoiceTests {
             _ = heard()
             palette.search("셀 합치기")
             let said = heard()
-            #expect(said.count == 1 && said[0].contains("개, 셀 합치기") && said[0].contains("셀 블록을 잡은 뒤에"), "\(said)")
+            #expect(said.count == 1 && said[0].contains("개, 셀 합치기") && said[0].contains("셀 블록을 설정하면"), "\(said)")
             palette.search("진하게")
             #expect(heard().first?.contains("⌘B") == true)
             _ = palette.box.onKey?(#selector(NSResponder.moveDown(_:)))
             #expect(heard().count == 1)
             palette.search("없는기능이름")
-            #expect(heard() == ["찾는 기능이 없습니다. 다른 이름이나 초성으로 찾아 보세요."])
+            #expect(heard() == ["검색 결과가 없습니다. 다른 이름이나 초성으로 검색해 보세요."])
         }
         bench.window.workspace.closePalette()
     }
@@ -54,8 +54,8 @@ struct VoiceTests {
             #expect(try go(.caret("\(Report.table)/r3c3/p1@0")) == ["표, 3행 3열, 개발, 2분기"])
             #expect(try go(.caret("\(Report.table)/r3c3/p1@1")) == [], "같은 칸에서는 말하지 않는다")
             #expect(try go(.caret("\(Report.table)/r2c2/p1@0")) == ["2행 2열, 설계, 1분기"])
-            #expect(try go(.cells("r2c1:r3c4")) == ["2행 1열부터 3행 4열까지 고름"])
-            #expect(try go(.object(Report.picture)) == ["그림 고름"])
+            #expect(try go(.cells("r2c1:r3c4")) == ["2행 1열부터 3행 4열까지 선택됨"])
+            #expect(try go(.object(Report.picture)) == ["그림 선택됨"])
             _ = try go(.caret("\(Report.table)/r2c2/p1@0"))
             #expect(try go(.caret("s1/p3@0")) == ["표를 벗어남"])
         }

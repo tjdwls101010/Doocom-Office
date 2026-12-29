@@ -78,7 +78,7 @@ extension CommandTable {
 
     /// 문서에 적힌 차례로 열 번째까지의 스타일
     private static let quickStyles: [Command] = (1...10).map { number in
-        Command(CommandID("style.apply.\(number)"), "\(number)번째 스타일", "Apply Style \(number)", ["스타일 입히기"], .at(.format, 4, "스타일 바로 입히기"), .engine(EngineCall(.styleApply) { state in
+        Command(CommandID("style.apply.\(number)"), "\(number)번째 스타일", "Apply Style \(number)", ["스타일 입히기", "스타일 바로 입히기"], .at(.format, 4, "스타일 바로 적용"), .engine(EngineCall(.styleApply) { state in
             ["style": .string(state.styles.indices.contains(number - 1) ? state.styles[number - 1].name : "")]
         }), keys: [.hancom("⌃\(number % 10)")], needs: [.style(number)], check: { $0.styles.indices.contains(number - 1) && $0.styles[number - 1].name == $0.style ? .on : .off })
     }

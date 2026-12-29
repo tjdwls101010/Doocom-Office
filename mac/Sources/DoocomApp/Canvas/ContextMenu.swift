@@ -45,7 +45,7 @@ enum ContextMenu {
         let reason = window.state.locked
         for guess in guesses { menu.addItem(ClosureItem(guess, unavailable: reason) { [weak window] in window?.replace(mistake, with: guess) }) }
         if guesses.isEmpty {
-            let none = NSMenuItem(title: "추천할 말이 없습니다", action: nil, keyEquivalent: "")
+            let none = NSMenuItem(title: "추천 단어 없음", action: nil, keyEquivalent: "")
             none.isEnabled = false
             menu.addItem(none)
         }

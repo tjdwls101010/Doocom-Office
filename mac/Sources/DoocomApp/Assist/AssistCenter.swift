@@ -33,7 +33,7 @@ final class AssistCenter {
     nonisolated static let companies: [String: Company] = [
         "claude": Company(name: "Claude", program: "Claude Code", owner: "Anthropic", terms: URL(string: "https://code.claude.com/docs/en/data-usage"), install: URL(string: "https://code.claude.com/docs/en/setup"), note: "보낸 내용은 Anthropic으로 갑니다. 학습에 쓰이는지는 Claude 계정의 설정을 따릅니다."),
         "codex": Company(name: "GPT", program: "Codex", owner: "OpenAI", terms: URL(string: "https://openai.com/policies/row-terms-of-use"), install: URL(string: "https://developers.openai.com/codex/cli"), note: "보낸 내용은 OpenAI로 갑니다. 학습에 쓰이는지는 ChatGPT 계정의 설정을 따릅니다."),
-        "agy": Company(name: "Gemini", program: "Antigravity", owner: "Google", terms: URL(string: "https://antigravity.google/terms"), install: URL(string: "https://antigravity.google/download"), note: "보낸 내용은 Google로 갑니다. Antigravity 설정에서 끄지 않으면 서비스 개선에 쓰입니다."),
+        "agy": Company(name: "Gemini", program: "Antigravity", owner: "Google", terms: URL(string: "https://antigravity.google/terms"), install: URL(string: "https://antigravity.google/download"), note: "보낸 내용은 Google로 갑니다. Antigravity 설정에서 끄지 않으면 서비스 개선에 사용됩니다."),
     ]
     nonisolated static let order = ["claude", "codex", "agy"]
     nonisolated static func name(_ kind: String) -> String { companies[kind]?.name ?? kind }

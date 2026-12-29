@@ -31,7 +31,7 @@ struct LookTests {
         var state = DocumentState()
         (state.engineCommands, state.engine.editable) = (Set(EngineName.allCases), false)
         for id in ["char.bold", "table.create", "insert.picture", "edit.replace", "edit.paste", "edit.delete.line", "file.password", "page.break.page"] as [CommandID] {
-            #expect(CommandTable[id].unavailable(in: state) == "배포용 문서라 읽기만 할 수 있습니다", "\(id)")
+            #expect(CommandTable[id].unavailable(in: state) == "배포용 문서는 읽기만 할 수 있습니다", "\(id)")
         }
         for id in ["edit.find", "edit.go-to", "view.zoom.in", "file.information"] as [CommandID] { #expect(CommandTable[id].unavailable(in: state) == nil, "\(id)") }
         let host = SilentHost(state)
@@ -87,7 +87,7 @@ struct LookTests {
     @Test("무엇을 할지 고르는 그림 단추에는 이름이 보인다")
     func namedChoices() throws {
         let bench = try Bench.report(.cells("r2c1:r3c2"))
-        for (id, tab, names) in [(DialogID.deleteLines, 0, ["고른 줄", "고른 칸"]), (.insertLines, 0, ["위에 줄", "오른쪽에 칸"]), (.table, 2, ["어울림", "자리 차지", "글 앞으로", "글 뒤로"])] {
+        for (id, tab, names) in [(DialogID.deleteLines, 0, ["선택한 줄", "선택한 칸"]), (.insertLines, 0, ["위에 줄", "오른쪽에 칸"]), (.table, 2, ["어울림", "자리 차지", "글 앞으로", "글 뒤로"])] {
             let (dialog, _) = try open(id, in: bench, tab: tab)
             let buttons = dialog.view.form.descendants(ToolButton.self)
             for name in names { #expect(buttons.first { $0.title == name }?.look == .named, "\(id) \(name)") }
@@ -125,8 +125,8 @@ struct LookTests {
 
     @Test("안내하는 글과 꺼진 칸의 값은 넣은 값보다 뚜렷이 옅다")
     func quietText() throws {
-        let filled = TextBox("값", width: 160) { _ in }, hint = TextBox("안내", placeholder: "이름으로 채울 때 씁니다", width: 160) { _ in }
-        filled.text = "이름으로 채울 때 씁니다"
+        let filled = TextBox("값", width: 160) { _ in }, hint = TextBox("안내", placeholder: "이름으로 채울 때 사용합니다", width: 160) { _ in }
+        filled.text = "이름으로 채울 때 사용합니다"
         let off = NumberField("꺼진 값", unit: .millimeter, range: 0...100, width: 160, refusal: .clamps) { _ in }
         off.show(30)
         off.isEnabled = false
@@ -309,7 +309,7 @@ struct LookTests {
         #expect(texts(information.view.form).contains("키워드"))
         information.close()
         let (numbering, _) = try open(.numbering, in: bench)
-        #expect(numbering.view.stops.contains { ($0 as? PushButton)?.title == "글머리표·번호 없애기" })
+        #expect(numbering.view.stops.contains { ($0 as? PushButton)?.title == "글머리표·번호 제거" })
         numbering.close()
         #expect(StartView(recents: []).descendants(PushButton.self).map(\.title) == ["문서 열기…"], "연 것이 없는데 ‘다른’ 문서라고 하지 않는다")
     }

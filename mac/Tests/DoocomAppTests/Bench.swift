@@ -163,7 +163,7 @@ struct Hand {
     func shown(_ name: String, _ number: Int = 0) -> String? {
         if let own = find(NumberField.self, name, number) { return own.input.stringValue }
         if let own = find(TextBox.self, name, number) { return own.text }
-        if let own = find(CheckBox.self, name, number) { return own.state == .on ? "켬" : own.state == .mixed ? "섞임" : "끔" }
+        if let own = find(CheckBox.self, name, number) { return own.state == .on ? "켬" : own.state == .mixed ? "혼합" : "끔" }
         if let own = find(ChoiceField.self, name, number) { return own.accessibilityValue() as? String }
         if let own = find(ColorField.self, name, number) { return own.value ?? "" }
         if let own = find(FontField.self, name, number) { return own.value ?? "" }

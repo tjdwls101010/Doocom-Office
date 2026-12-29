@@ -8,7 +8,7 @@ import Testing
 /// 진짜 배포용 문서(글은 "비밀 글"). 엔진이 거절하는 일은 미리 꺼져 있고 까닭이 보인다.
 @MainActor
 struct ReadOnlyTests {
-    private static let reason = "배포용 문서라 읽기만 할 수 있습니다"
+    private static let reason = "배포용 문서는 읽기만 할 수 있습니다"
 
     private func open() throws -> Bench {
         let bench = Bench(try EngineSession(opening: fixture("distributed.hwp")))
@@ -119,7 +119,7 @@ struct ReadOnlyTests {
             ruler.mouseDragged(with: try event(.leftMouseDragged, left + 40))
             ruler.mouseUp(with: try event(.leftMouseUp, left + 40))
             #expect(asked == (isLocked ? 0 : 1))
-            #expect(ruler.toolTip?.contains("탭이 생기고") == !isLocked && (!isLocked || ruler.toolTip == Self.reason))
+            #expect(ruler.toolTip?.contains("탭이 추가되고") == !isLocked && (!isLocked || ruler.toolTip == Self.reason))
         }
     }
 }

@@ -428,7 +428,7 @@ struct AppWindowTests {
     @Test("모두 처음 값으로는 바꾼 수를 묻고, 바꾼 것이 없으면 꺼진다")
     func resettingShortcuts() throws {
         let preferences = Preferences(store: nil)
-        let button = { (settings: SettingsView) in try #require(settings.descendants(PushButton.self).first { $0.title == "모두 처음 값으로" }) }
+        let button = { (settings: SettingsView) in try #require(settings.descendants(PushButton.self).first { $0.title == "모두 기본값으로 복원" }) }
         #expect(try !button(SettingsView(preferences: preferences)).isEnabled)
         // 기본값과 같은 키를 다시 정한 것은 바꾼 것이 아니다. ⌘P는 인쇄의 키였으니 빼앗긴 인쇄도 바뀐 것이다.
         preferences.shortcuts = ["char.bold": Keymap().shortcuts(of: "char.bold").map(\.text)]

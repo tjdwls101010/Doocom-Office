@@ -69,7 +69,7 @@ struct DetailTests {
         dialog.view.select(1)
         #expect(dialog.view.descendants(NSTextField.self).contains { $0.stringValue.contains("“수식 1”") })
         let hand = Hand(view: dialog.view)
-        try hand.set("캡션의 자리", "아래")
+        try hand.set("캡션 위치", "아래")
         try hand.set("글", "근의 공식")
         dialog.confirm()
         #expect(bench.window.dialog == nil)

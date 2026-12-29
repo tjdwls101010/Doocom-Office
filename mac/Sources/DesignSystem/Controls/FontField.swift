@@ -46,9 +46,9 @@ public final class FontField: NSButton {
 
     public func show(_ value: String?, andMore: Bool = false, substitute: String? = nil) {
         (self.value, hasMore, self.substitute) = (value, andMore, substitute)
-        let missing = substitute.map { "이 Mac에 없는 글꼴입니다. 대신 그리는 글꼴: \($0). 줄과 쪽은 원래 글꼴의 폭으로 나눕니다" }
+        let missing = substitute.map { "이 Mac에 없는 글꼴입니다. 대체 글꼴: \($0). 줄과 쪽은 원래 글꼴의 폭으로 나눕니다" }
         toolTip = [title, missing].compactMap { $0 }.joined(separator: "\n")
-        setAccessibilityValue(value.map { [hasMore ? "\($0) 외" : $0, missing].compactMap { $0 }.joined(separator: ", ") } ?? "섞임")
+        setAccessibilityValue(value.map { [hasMore ? "\($0) 외" : $0, missing].compactMap { $0 }.joined(separator: ", ") } ?? "혼합")
         needsDisplay = true
     }
 
@@ -100,7 +100,7 @@ public final class FontList: NSView, NSTableViewDataSource, NSTableViewDelegate 
     public init(families: [Family], selected: String?, choose: @escaping @MainActor (String) -> Void) {
         (self.families, shown, self.choose) = (families, families, choose)
         super.init(frame: CGRect(x: 0, y: 0, width: 260, height: 340))
-        let search = TextBox("글꼴 찾기", placeholder: "글꼴 찾기", icon: .symbol("magnifyingglass")) { [weak self] in self?.filter($0) }
+        let search = TextBox("글꼴 검색", placeholder: "글꼴 검색", icon: .symbol("magnifyingglass")) { [weak self] in self?.filter($0) }
         search.onKey = { [weak self] in self?.key($0) ?? false }
         table.addTableColumn(NSTableColumn(identifier: .init("name")))
         (table.headerView, table.rowHeight, table.backgroundColor, table.style) = (nil, 28, .clear, .plain)
@@ -133,7 +133,7 @@ public final class FontList: NSView, NSTableViewDataSource, NSTableViewDelegate 
         shown = text.isEmpty ? families : families.filter { $0.name.replacing(" ", with: "").localizedCaseInsensitiveContains(text) }
         table.reloadData()
         if !shown.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false) }
-        Announcer.say(shown.isEmpty ? "찾는 글꼴이 없습니다" : "\(shown.count)개, \(spoken(table.selectedRow))", from: self)
+        Announcer.say(shown.isEmpty ? "검색 결과가 없습니다" : "\(shown.count)개, \(spoken(table.selectedRow))", from: self)
     }
 
     private func spoken(_ row: Int) -> String { shown.indices.contains(row) ? shown[row].name + (shown[row].isInstalled ? "" : ", 이 Mac에 없음") : "" }

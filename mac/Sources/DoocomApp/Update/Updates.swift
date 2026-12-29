@@ -35,7 +35,7 @@ struct UpdateTrouble: Equatable {
     let ways: [Way]
     init(_ text: String, _ ways: [Way] = [.again, .download]) { (self.text, self.ways) = (text, ways) }
 
-    static let place = UpdateTrouble("앱이 있는 곳을 바꿀 수 없습니다. \(Brand.current.name)를 Applications 폴더로 옮긴 뒤 다시 켜세요.", [])
+    static let place = UpdateTrouble("앱이 있는 위치를 변경할 수 없습니다. \(Brand.current.name)를 응용 프로그램 폴더로 이동한 후 재실행하세요.", [])
 }
 
 /// 새 판을 확인하고 받고 바꾸는 엔진. 시험은 Sparkle 대신 가짜를 넣는다.
@@ -113,8 +113,8 @@ final class Updates {
     /// 첫 화면과 상태줄에 조용히 둘 단추의 이름. 보일 것이 없으면 `nil`이다.
     var badge: String? {
         switch phase {
-        case .downloading(let own, _), .unpacking(let own): "\(own.version) 받는 중"
-        case .ready(let own, _), .quitting(let own): Wording.with("으로", "로", after: own.version) + " 다시 켜기"
+        case .downloading(let own, _), .unpacking(let own): "\(own.version) 다운로드 중"
+        case .ready(let own, _), .quitting(let own): Wording.with("으로", "로", after: own.version) + " 재실행"
         case .found(let own): Wording.with("으로", "로", after: own.version) + " 업데이트"
         case .none, .checking, .latest, .failed: offer.map { Wording.with("으로", "로", after: $0.version) + " 업데이트" }
         }

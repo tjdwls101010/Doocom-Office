@@ -458,9 +458,9 @@ struct HandsTests {
         let target = try #require(bench.session.paragraphs.first { $0.text.contains("문서") }).at
         try bench.pick(.span("\(target)@0", "\(target)@\(bench.session.paragraphs.first { $0.at == target }!.text.utf16.count)"))
         let inside = bench.session.paragraphs.first { $0.at == target }!.text.components(separatedBy: "문서").count - 1
-        try #require(pane.descendants(CheckBox.self).first { $0.title == "고른 곳에서만" }).press()
+        try #require(pane.descendants(CheckBox.self).first { $0.title == "선택 부분에서만" }).press()
         try press("바꾸고 다음")
-        #expect(says().contains { $0.contains("모두 바꾸기에 쓰입니다") })
+        #expect(says().contains { $0.contains("모두 바꾸기에 적용됩니다") })
         try bench.pick(.span("\(target)@0", "\(target)@\(bench.session.paragraphs.first { $0.at == target }!.text.utf16.count)"))
         try press("모두 바꾸기")
         #expect(says().contains("\(inside)곳을 바꿨습니다") && every().contains("문서"))
@@ -494,7 +494,7 @@ struct HandsTests {
         // 셀 블록
         try bench.session.run([EngineOperation("text.insert", ["at": .string("\(Report.table)/r2c3/p1"), "text": "문서들"]), EngineOperation("text.insert", ["at": .string("\(Report.table)/r3c4/p1"), "text": "문서들"])])
         try bench.pick(.cells("r1c1:r2c4"))
-        try #require(pane.descendants(CheckBox.self).first { $0.title == "고른 곳에서만" }).press()
+        try #require(pane.descendants(CheckBox.self).first { $0.title == "선택 부분에서만" }).press()
         try press("모두 바꾸기")
         #expect(says().contains("1곳을 바꿨습니다"), "\(says())")
         #expect(bench.session.paragraphs.first { $0.at == "\(Report.table)/r3c4/p1" }?.text == "문서들")
@@ -926,7 +926,7 @@ struct HandsTests {
             let before = bench.session.place
             bench.window.perform("tools.spelling.next")
             let limit = Date(timeIntervalSinceNow: 5)
-            while bench.session.place == before, bench.window.workspace.status.message?.text == "맞춤법을 보는 중입니다…", Date() < limit { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005)) }
+            while bench.session.place == before, bench.window.workspace.status.message?.text == "맞춤법 검사 중…", Date() < limit { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005)) }
             return bench.session.place?.from
         }
         let found = (0..<4).compactMap { _ in press() }
@@ -934,7 +934,7 @@ struct HandsTests {
         #expect(press() == found[0] && bench.window.workspace.status.message?.text == "문서의 처음부터 다시 찾았습니다")
         // 무시하면 이 문서에서는 맞는 말이다.
         checker.ignore("라마바")
-        #expect(press() == found[0] && bench.window.workspace.status.message?.text == "맞춤법 오류를 찾지 못했습니다")
+        #expect(press() == found[0] && bench.window.workspace.status.message?.text == "맞춤법 오류가 없습니다")
         // 찾는 동안 글을 고치면 옛 자리를 고르지 않는다.
         checker.ignored = []
         checker.pause = 0.03

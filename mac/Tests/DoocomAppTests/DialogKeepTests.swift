@@ -151,14 +151,14 @@ struct DialogKeepTests {
     /// 그 대화상자에만 있는 칸들. 탭, 이름, 넣을 것, 순번, 바뀌어야 하는 길
     private static let customs: [DialogID: [(tab: Int, name: String, input: String, number: Int, path: String)]] = [
         .paraShape: [(0, "첫 줄", "35", 0, "para.format.indent"), (0, "첫 줄의 종류", "보통", 0, "para.format.indent"), (0, "줄 간격", "30", 0, "para.format.line_spacing.fixed"), (0, "줄 간격 종류", "최소", 0, "para.format.line_spacing"), (0, "최소 공백", "50", 0, "para.format.condense")],
-        .tabs: [(0, "탭 자리", "90", 0, "para.format.tabs.stops"), (0, "종류", "가운데", 0, "para.format.tabs.stops"), (0, "채울 모양", "실선 ――", 1, "para.format.tabs.stops")],
+        .tabs: [(0, "탭 위치", "90", 0, "para.format.tabs.stops"), (0, "종류", "가운데", 0, "para.format.tabs.stops"), (0, "채울 모양", "실선 ――", 1, "para.format.tabs.stops")],
         .paraBorder: [(0, "선을 그을 변/위", "", 0, "para.format.border.top"), (0, "선을 그을 변/왼쪽", "", 0, "para.format.border.left")],
         .numbering: [(1, "번호 모양", "①, ㉮, ⓐ", 0, "list.number.levels"), (0, "글머리표", "별", 0, "list.bullet.character")],
         .pageSetup: [(0, "세로", "", 0, "page.setup.landscape")],
-        .pageNumber: [(0, "쪽 번호의 자리", "가운데 아래", 0, "page.number.place")],
+        .pageNumber: [(0, "쪽 번호 위치", "가운데 아래", 0, "page.number.place")],
         .noteShape: [(0, "구분선/구분선 길이", "80", 0, "note.footnote.line_length")],
         .cellBorder: [(0, "선을 그을 변/오른쪽", "", 0, "cell.border.lines.right"), (0, "무늬", "가로줄", 0, "cell.format.hatch")],
-        .object: [(3, "캡션의 자리", "위", 0, "object.caption.caption.side")],
+        .object: [(3, "캡션 위치", "위", 0, "object.caption.caption.side")],
     ]
 
     /// 섞인 것의 이름은 그 값이 바뀌었을 때만 달라져야 한다.
@@ -249,7 +249,7 @@ struct DialogKeepTests {
         let dialog = try #require(bench.window.dialog)
         try Hand(view: dialog.view).set("수준", "2")
         dialog.confirm()
-        #expect(bench.window.dialog != nil && dialog.view.model.problem?.contains("글머리표를 골라") == true)
+        #expect(bench.window.dialog != nil && dialog.view.model.problem?.contains("글머리표를 선택") == true)
         #expect(bench.session.recorded == recorded)
         try Hand(view: dialog.view).set("글머리표", "검은 네모")
         dialog.confirm()

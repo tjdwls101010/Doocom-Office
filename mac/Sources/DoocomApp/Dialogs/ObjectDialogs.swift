@@ -12,7 +12,7 @@ extension Dialogs {
         confirm: "넣기",
         steps: { model in
             var params = model.arguments(.engine(.pictureInsert)) ?? [:]
-            guard params["file"] != nil else { throw DialogProblem("넣을 그림을 골라 주세요") }
+            guard params["file"] != nil else { throw DialogProblem("넣을 그림을 선택하세요") }
             if params["caption"] == "" { params["caption"] = nil }
             return [(.pictureInsert, params)]
         },
@@ -25,11 +25,11 @@ extension Dialogs {
         return [
             .init("본문과의 배치", [
                 [.check("set.as_character", "글자처럼 취급")],
-                [.icons("set.wrap", "글과의 관계", [
+                [.icons("set.wrap", "배치 방식", [
                     ("square", "어울림", .wrapSquare), ("top_and_bottom", "자리 차지", .wrapTopBottom), ("in_front_of_text", "글 앞으로", .overText), ("behind_text", "글 뒤로", .behindText),
                 ], named: true, if: floats)],
             ]),
-            .init("자리", [
+            .init("위치", [
                 [.choice("set.horizontal.from", "가로 기준", [("paper", "종이"), ("page", "쪽"), ("column", "단"), ("paragraph", "문단")], if: floats), .choice("set.horizontal.align", "정렬", alignments("왼쪽", "오른쪽"), if: floats)],
                 [.length("set.horizontal.offset", "가로로", .millimeter, -1000...1000, if: floats)],
                 [.choice("set.vertical.from", "세로 기준", [("paper", "종이"), ("page", "쪽"), ("paragraph", "문단")], if: floats), .choice("set.vertical.align", "정렬", alignments("위", "아래"), if: floats)],
@@ -62,15 +62,15 @@ extension Dialogs {
         ] + (kind == "line" ? [] : [.init("채우기", [[.color("set.fill", "면 색", allowsNone: true)] + (kind == "rectangle" || isBox ? [.number("set.roundness", "모서리 둥글게", .percent, 0...50, step: 5)] : [])])])
             + (isBox ? [.init("글상자의 안 여백", sides("set.padding") + [[.choice("set.vertical_alignment", "세로 정렬", [("top", "위"), ("center", "가운데"), ("bottom", "아래")])]])] : []))
         let caption = DialogSpec.Tab("캡션", .objectCaption, [.init(nil, [
-            [.custom("자리", captionSide), .length("caption.gap", "개체와의 간격", .millimeter, 0...100, step: 0.5, if: { $0.isOn("caption") })],
-            [.text("text", "글", placeholder: "비워 두면 지금 글을 그대로 둡니다", if: { $0.isOn("caption") })], [.note("“\(kind == "equation" ? "수식" : "그림") 1” 같은 번호는 저절로 앞에 붙습니다.")],
+            [.custom("위치", captionSide), .length("caption.gap", "개체와의 간격", .millimeter, 0...100, step: 0.5, if: { $0.isOn("caption") })],
+            [.text("text", "글", placeholder: "비워 두면 지금 글을 그대로 둡니다", if: { $0.isOn("caption") })], [.note("“\(kind == "equation" ? "수식" : "그림") 1” 같은 번호가 앞에 자동으로 추가됩니다.")],
         ])])
         return DialogSpec(
             title: ["picture": "그림 속성", "text_box": "글상자 속성", "equation": "수식 속성"][kind] ?? "개체 속성", width: 460,
             tabs: [
                 .init("기본", .objectResize, [
                     .init("크기", [[.length("width", "너비", .millimeter, 0.1...2000), .length("height", "높이", .millimeter, 0.1...2000)], [Field.check("lock_ratio", "가로세로 비율 지키기").from(.local)]]),
-                    .init("돌리기", [[.number("degrees", "각도", .degree, -360...360, step: 15).from(.objectTurn), .check("flip_horizontal", "좌우 대칭").from(.objectTurn), .check("flip_vertical", "상하 대칭").from(.objectTurn)]]),
+                    .init("회전", [[.number("degrees", "각도", .degree, -360...360, step: 15).from(.objectTurn), .check("flip_horizontal", "좌우 대칭").from(.objectTurn), .check("flip_vertical", "상하 대칭").from(.objectTurn)]]),
                 ]),
                 .init("배치", .objectFormat, placement), kind == "picture" ? picture : shape, caption,
             ].filter { $0.source.command.map(answers) ?? true },
@@ -97,7 +97,7 @@ extension Dialogs {
 
     /// 캡션이 없으면 `"none"`, 있으면 자리와 간격의 묶음이다.
     private static func captionSide(_ scope: FormScope) -> NSView {
-        let own = ChoiceField("캡션의 자리", [.init("none", "없음"), .init("bottom", "아래"), .init("top", "위"), .init("left", "왼쪽"), .init("right", "오른쪽")]) {
+        let own = ChoiceField("캡션 위치", [.init("none", "없음"), .init("bottom", "아래"), .init("top", "위"), .init("left", "왼쪽"), .init("right", "오른쪽")]) {
             $0 == "none" ? scope.set("caption", "none") : scope.set("caption.side", .string($0))
         }
         scope.model.watch { own.show(scope["caption"] == "none" ? "none" : scope["caption.side"]?.string) }
@@ -114,7 +114,7 @@ final class PictureChooser: NSView {
     init(_ scope: FormScope) {
         self.scope = scope
         super.init(frame: .zero)
-        let button = PushButton("파일 고르기…") { [weak self] in self?.open() }
+        let button = PushButton("파일 선택…") { [weak self] in self?.open() }
         fixed(width: 420, height: 172)
         button.translatesAutoresizingMaskIntoConstraints = false
         addSubview(button)
@@ -140,7 +140,7 @@ final class PictureChooser: NSView {
             Palette.fieldBorder.setStroke()
             shape.setLineDash([5, 4], count: 2, phase: 0)
             shape.stroke()
-            let text = NSAttributedString(string: "그림 파일을 여기에 끌어다 놓거나 아래에서 고르세요", attributes: [.font: Typeface.body, .foregroundColor: Palette.secondaryText])
+            let text = NSAttributedString(string: "그림 파일을 여기로 드래그하거나 아래에서 선택하세요", attributes: [.font: Typeface.body, .foregroundColor: Palette.secondaryText])
             text.draw(at: NSPoint(x: bounds.midX - text.size().width / 2, y: 62))
         }
     }

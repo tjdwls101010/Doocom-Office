@@ -17,7 +17,7 @@ struct StatusBarTests {
         defer { Updates.shared = old }
         let updates = Updates(store: nil, version: "0.4.1")
         Updates.shared = updates
-        let long = "두컴 AI를 잠시 접었습니다. 창을 넓히거나 사이드바를 닫으면 함께 보입니다"
+        let long = "두컴 AI를 잠시 접었습니다. 윈도우를 넓히거나 사이드바를 닫으면 함께 보입니다"
         for isBusy in [false, true] {
             updates.note(isBusy ? Release(version: "0.5.0", news: "") : nil)
             var folds: [Int] = []

@@ -36,7 +36,7 @@ enum ReviewWords {
         guard own.count > 0 else { return nil }
         var pages: [(page: Int, at: String)] = []
         for spot in own.spots { if let page = spot.page, !pages.contains(where: { $0.page == page }) { pages.append((page, spot.at)) } }
-        let said = "AI가 읽은 뒤에 고치신 곳이 \(own.count)곳 있습니다"
+        let said = "AI가 읽은 후 편집한 곳이 \(own.count)곳 있습니다"
         let whole = { (name: ((page: Int, at: String)) -> String) in ([said] + pages.prefix(5).map(name)).joined(separator: " · ") + (pages.count > 5 ? " 등" : "") }
         return Outdated(said: said, told: whole { "[\($0.at)]" }, settled: whole { "\($0.page)쪽" })
     }
@@ -96,7 +96,7 @@ enum ReviewWords {
         guard let own = spot.look else { return "모양이 바뀜" }
         var changes: [String] = own.style.map { ["스타일 → \($0)"] } ?? []
         for (set, names) in [(own.char, charNames), (own.para, paraNames)] {
-            for (key, value) in (set.object ?? [:]).sorted(by: { ($0.key == "font" ? "" : $0.key) < ($1.key == "font" ? "" : $1.key) }) { changes.append(named(key, names[key] ?? "그 밖의 모양", value)) }
+            for (key, value) in (set.object ?? [:]).sorted(by: { ($0.key == "font" ? "" : $0.key) < ($1.key == "font" ? "" : $1.key) }) { changes.append(named(key, names[key] ?? "기타 모양", value)) }
         }
         changes += own.object
         if own.mixed { changes.append("글자마다 다른 모양") }
@@ -167,7 +167,7 @@ struct AssistTrouble: Equatable {
         case again, otherAgent, checkLogin(command: String), settings, goTo(String)
     }
 
-    static let stopped = AssistTrouble("여기서 멈췄습니다. 문서는 바뀌지 않았습니다.", .again)
+    static let stopped = AssistTrouble("요청을 중단했습니다. 문서는 변경되지 않았습니다.", .again)
 
     var told: String
     var remedy: Remedy?
@@ -180,14 +180,14 @@ struct AssistTrouble: Equatable {
         // 셋 다 홀소리로 끝나게 읽는 이름이다.
         let name = AssistCenter.name(agent.kind)
         return switch reason {
-        case .missing: AssistTrouble("\(name)를 찾지 못했습니다. 지웠거나 옮겼을 수 있습니다.", .settings, original: said)
-        case .signedOut: AssistTrouble("\(name)의 로그인이 풀렸습니다. ‘로그인…’을 누르면 터미널이 열립니다. 거기서 로그인하고 돌아와 ‘다시 하기’를 누르세요.", .checkLogin(command: agent.login), original: said)
-        case .limit: AssistTrouble("\(name)의 한도를 다 썼습니다.\(until.map { " \(time($0, now))에 풀립니다." } ?? "")", .otherAgent, original: said)
-        case .model: AssistTrouble("고른 모델을 쓸 수 없습니다. 다른 모델을 고르세요.", .settings, original: said)
-        case .lost: AssistTrouble("\(name)와 연결이 끊겼습니다. 문서는 바뀌지 않았습니다.", .again, original: said)
-        case .outside: AssistTrouble("\(name)가 문서 밖의 것을 쓰려 해서 멈췄습니다. 문서는 바뀌지 않았습니다.", .again, original: said)
-        case .silent: AssistTrouble("90초 동안 답이 없어 멈췄습니다. 문서는 바뀌지 않았습니다.", .again, original: said)
-        case .broken: AssistTrouble("\(name)가 답하지 못했습니다. 문서는 바뀌지 않았습니다.", .again, original: said)
+        case .missing: AssistTrouble("\(name)를 찾을 수 없습니다. 삭제했거나 이동했을 수 있습니다.", .settings, original: said)
+        case .signedOut: AssistTrouble("\(name)에서 로그아웃되었습니다. ‘로그인…’을 클릭하면 터미널이 열립니다. 로그인한 후 돌아와 ‘다시 시도’를 클릭하세요.", .checkLogin(command: agent.login), original: said)
+        case .limit: AssistTrouble("\(name)의 사용 한도에 도달했습니다.\(until.map { " \(time($0, now))에 재설정됩니다." } ?? "")", .otherAgent, original: said)
+        case .model: AssistTrouble("선택한 모델을 사용할 수 없습니다. 다른 모델을 선택하세요.", .settings, original: said)
+        case .lost: AssistTrouble("\(name)와의 연결이 끊어졌습니다. 문서는 변경되지 않았습니다.", .again, original: said)
+        case .outside: AssistTrouble("\(name)가 문서 외부에 접근하려고 하여 중단했습니다. 문서는 변경되지 않았습니다.", .again, original: said)
+        case .silent: AssistTrouble("90초 동안 응답이 없어 중단했습니다. 문서는 변경되지 않았습니다.", .again, original: said)
+        case .broken: AssistTrouble("\(name)가 응답할 수 없습니다. 문서는 변경되지 않았습니다.", .again, original: said)
         }
     }
 
@@ -215,8 +215,8 @@ struct AssistIdea: Equatable {
     /// 고른 것이 없을 때의 인사말
     static func hello(_ focus: Focus, _ stage: DocumentStage) -> String {
         switch (focus, stage) {
-        case (.table, _): "고른 표를\n어떻게 할까요?"
-        case (.text, _): "고른 글을\n어떻게 할까요?"
+        case (.table, _): "선택한 표를\n어떻게 할까요?"
+        case (.text, _): "선택한 글을\n어떻게 할까요?"
         case (.none, .template): "무엇으로\n채울까요?"
         case (.none, .blank): "무엇을\n쓸까요?"
         case (.none, _): "이 문서에서\n무엇을 할까요?"

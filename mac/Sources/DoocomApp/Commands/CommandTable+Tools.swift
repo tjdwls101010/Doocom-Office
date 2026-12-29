@@ -5,7 +5,7 @@ import DoocomKit
 extension CommandTable {
     static let tools: [Command] = [
         Command("tools.spelling.next", "다음 맞춤법 오류", "Next Misspelling", ["맞춤법 검사", "교정"], icon: .symbol("text.badge.checkmark"), .at(.tools, 0), .screen(.nextMisspelling), keys: [.mac("⌘;"), .hancom("F8")]),
-        Command("tools.spelling.suggest", "추천 말 보기", "Show Suggestions", ["맞춤법 고치기", "교정", "맞춤법 추천"], .at(.tools, 0), .screen(.suggestSpelling), keys: [.mac("⇧⌘;")]),
+        Command("tools.spelling.suggest", "추천 단어 보기", "Show Suggestions", ["맞춤법 고치기", "교정", "맞춤법 추천", "추천 말 보기"], .at(.tools, 0), .screen(.suggestSpelling), keys: [.mac("⇧⌘;")]),
         Command("tools.spelling", "맞춤법 밑줄 보이기", "Check Spelling While Typing", ["맞춤법 도우미", "빨간 줄"], icon: .symbol("underline"), .at(.tools, 0), .screen(.toggleSpelling), check: { $0.spelling ? .on : .off }),
         Command("tools.missing-fonts", "대체 글꼴 보기", "Show Substituted Fonts", ["없는 글꼴", "글꼴 바뀜", "글꼴 설치"], .at(.tools, 1), .screen(.showMissingFonts), needs: [.missingFonts]),
         Command("tools.compare.saved", "저장 시점과 비교", "Compare with Last Saved", ["바뀐 곳 보기", "변경 내용", "고친 곳 찾기", "버전 비교"], icon: .symbol("plus.forwardslash.minus"), .at(.tools, 2), .screen(.compareSaved), needs: [.file]),
@@ -32,6 +32,6 @@ extension CommandTable {
         Command("window.merge", "모든 윈도우 통합", "Merge All Windows", ["창 합치기", "탭으로 모으기"], .at(.window, 1), .screen(.mergeWindows), needs: [.windows]),
         Command("window.front", "모두 앞으로 가져오기", "Bring All to Front", [], .at(.window, 2), .system(#selector(NSApplication.arrangeInFront(_:)))),
         Command("help.shortcuts", "단축키와 도움말", "Keyboard Shortcuts", ["도움말", "단축 글쇠", "단축키 표"], icon: .symbol("keyboard"), .at(.help, 0), .screen(.shortcutHelp), keys: [.hancom("F1")]),
-        Command("help.website", "프로젝트 누리집", "Project Website", ["깃허브", "문제 알리기"], .at(.help, 0), .screen(.website)),
+        Command("help.website", "프로젝트 웹사이트", "Project Website", ["깃허브", "문제 알리기", "프로젝트 누리집"], .at(.help, 0), .screen(.website)),
     ]
 }

@@ -89,10 +89,10 @@ struct CommandTableTests {
         let bench = try Bench.report()
         var state = bench.window.state
         #expect(CommandTable["char.bold"].unavailable(in: state) == nil)
-        #expect(CommandTable["cell.merge"].unavailable(in: state) == "셀 블록을 잡은 뒤에 쓸 수 있습니다(F5)")
+        #expect(CommandTable["cell.merge"].unavailable(in: state) == "셀 블록을 설정하면 사용할 수 있습니다(F5)")
         state.engineCommands.remove(.fieldBookmark)
         #expect(CommandTable["insert.bookmark"].unavailable(in: state) == "아직 준비 중인 기능입니다")
-        #expect(CommandTable["field.link.open"].unavailable(in: state) == "커서가 하이퍼링크에 있을 때 쓸 수 있습니다")
+        #expect(CommandTable["field.link.open"].unavailable(in: state) == "커서가 하이퍼링크에 있을 때 사용할 수 있습니다")
         try bench.pick(.cells("r1c1:r2c2"))
         #expect(CommandTable["cell.merge"].unavailable(in: bench.window.state) == nil)
     }

@@ -38,7 +38,7 @@ struct ModelChoices: Equatable {
         let missing = own.flatMap { found == nil ? AssistModel(id: $0, name: $0, isGone: !known.isEmpty) : nil }
         if let missing { all.insert(missing, at: 0) }
         (models, older) = (all.filter { !$0.isOlder }, all.filter(\.isOlder))
-        trouble = !known.isEmpty ? nil : isAsking ? "모델 목록을 받는 중입니다" : "모델 목록을 받지 못했습니다"
+        trouble = !known.isEmpty ? nil : isAsking ? "모델 목록을 가져오는 중입니다" : "모델 목록을 가져올 수 없습니다"
         current = own == nil ? known.first(where: \.isUsual) : found ?? missing
 
         let given = own ?? agent.model
@@ -57,7 +57,7 @@ struct ModelChoices: Equatable {
         sent = label.map { Sent(model: $0) } ?? Sent(model: found?.id ?? agent.model, effort: fitted)
     }
 
-    static func title(_ model: AssistModel) -> String { model.isGone ? "\(model.name) · 지금은 쓸 수 없음" : model.name }
+    static func title(_ model: AssistModel) -> String { model.isGone ? "\(model.name) · 사용할 수 없음" : model.name }
 
     /// 이 이름표의 모델. 강도까지 든 이름표여도 찾는다.
     private static func find(_ id: String?, in known: [AssistModel]) -> AssistModel? { id.flatMap { id in known.first { $0.id == id } ?? known.first { $0.efforts.contains { $0.model == id } } } }

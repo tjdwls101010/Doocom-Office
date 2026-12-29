@@ -132,7 +132,7 @@ public final class Chip: NSView {
         setContentHuggingPriority(.required, for: .horizontal)
         focusRingType = .exterior
         if let onClose {
-            let own = CloseMark("\(title) 떼기", act: onClose)
+            let own = CloseMark("\(title) 제거", act: onClose)
             close = own
             addSubview(own)
         }

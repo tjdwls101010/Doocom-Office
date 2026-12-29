@@ -394,7 +394,7 @@ struct AssistTests {
         stage.send("다시")
         stage.finish()
         guard case .failed(let own)? = stage.assistant.turns.last?.state else { return #expect(Bool(false), "\(stage.assistant.turns)") }
-        #expect(own.remedy == .checkLogin(command: "claude login") && own.told.contains("로그인이 풀렸습니다"))
+        #expect(own.remedy == .checkLogin(command: "claude login") && own.told.contains("로그아웃되었습니다"))
         try Screen.shoot(stage.window.workspace, "assist-trouble")
     }
 
@@ -472,7 +472,7 @@ struct AssistTests {
         try Screen.shoot(stage.window.workspace, "assist-attached")
         #expect(Screen.faults(in: stage.panel).isEmpty, "\(Screen.faults(in: stage.panel))")
         _ = more.accessibilityPerformPress()
-        #expect(menu?.items.count == hidden && menu?.items.last?.submenu?.items.map(\.title) == ["크게 보기", "떼기"])
+        #expect(menu?.items.count == hidden && menu?.items.last?.submenu?.items.map(\.title) == ["확대하여 보기", "제거"])
         let first = try #require(shown().first { $0.accessibilityLabel()?.hasPrefix("현장 사진") == true })
         _ = first.accessibilityPerformPress()
         #expect(seen?.files.count == 8 && seen?.index == stage.assistant.attached.firstIndex { $0.name == first.accessibilityLabel() })
@@ -488,7 +488,7 @@ struct AssistTests {
         seen = nil
         _ = sent.accessibilityPerformPress()
         // 아직 이 대화에 있는 것이라 조각이 메뉴를 편다. 그 첫 줄이 크게 보기다.
-        let item = try #require(menu?.items.first { $0.title == "크게 보기" })
+        let item = try #require(menu?.items.first { $0.title == "확대하여 보기" })
         _ = item.target?.perform(item.action, with: item)
         #expect(seen?.files.count == 1)
     }
@@ -583,7 +583,7 @@ struct AssistTests {
         try stage.bench.session.setPassword(["k", "7", "x"].joined())
         stage.send("요약해 줘")
         #expect(!stage.assistant.isWorking && stage.assistant.turns.isEmpty && stage.assistant.asking == "요약해 줘")
-        #expect(stage.window.window?.firstResponder is PillButton && (stage.window.window?.firstResponder as? PillButton)?.title == "보내지 않기")
+        #expect(stage.window.window?.firstResponder is PillButton && (stage.window.window?.firstResponder as? PillButton)?.title == "보내지 않음")
         try Screen.shoot(stage.window.workspace, "assist-lock")
         #expect(Screen.faults(in: stage.panel).isEmpty, "\(Screen.faults(in: stage.panel))")
         stage.panel.cancelOperation(nil)
@@ -868,7 +868,7 @@ struct AssistTests {
         try lock(true)
         try own.delete()
         try lock(false)
-        #expect(own.list.shown.count == 2 && own.note.contains("지우지 못했습니다"))
+        #expect(own.list.shown.count == 2 && own.note.contains("삭제할 수 없습니다"))
         // 줄의 지우기 단추에 초점이 있었으면 이어 받은 줄로 간다.
         let table = try #require(own.list.descendants(NSTableView.self).first)
         let bin = try #require(table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: true)?.descendants(CloseMark.self).first)
@@ -1079,8 +1079,8 @@ struct AssistTests {
         let preferences = stage.window.preferences
         // 0.4.0에서 고른 값이 그대로 골라져 있다.
         preferences.assistModels["claude"] = "opus"
-        #expect(try stage.menu() == ["기본값", "opus ✓", "모델 목록을 받지 못했습니다 –"])
-        #expect(try stage.menu() == ["기본값", "opus ✓", "모델 목록을 받는 중입니다 –"], "열 때마다 다시 묻는다")
+        #expect(try stage.menu() == ["기본값", "opus ✓", "모델 목록을 가져올 수 없습니다 –"])
+        #expect(try stage.menu() == ["기본값", "opus ✓", "모델 목록을 가져오는 중입니다 –"], "열 때마다 다시 묻는다")
         while !AssistCenter.shared.listing.isEmpty { await Task.yield() }
         #expect(stage.panel.composer.descendants(Chip.self).contains { $0.toolTip == "AI와 모델 선택" && $0.accessibilityLabel() == "Claude · opus" })
         preferences.assistKnown["claude"] = Self.models
@@ -1210,9 +1210,9 @@ struct AssistTests {
         center.refreshModels(for: preferences, now: Date().addingTimeInterval(3700))
         #expect(center.listing == ["claude"])
         while !center.listing.isEmpty { await Task.yield() }
-        #expect(stage.panel.composer.descendants(Chip.self).contains { $0.accessibilityLabel() == "Claude · Opus 5.5 · 지금은 쓸 수 없음" }, "요청 칸도 같은 말을 한다")
+        #expect(stage.panel.composer.descendants(Chip.self).contains { $0.accessibilityLabel() == "Claude · Opus 5.5 · 사용할 수 없음" }, "요청 칸도 같은 말을 한다")
         #expect(preferences.assistModels["claude"] == "claude-opus-5-5")
-        #expect(try stage.menu() == ["기본값(Sonnet 5.6)", "Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "—", "[이전 모델]", "Opus 5.5 · 지금은 쓸 수 없음 ✓"])
+        #expect(try stage.menu() == ["기본값(Sonnet 5.6)", "Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "—", "[이전 모델]", "Opus 5.5 · 사용할 수 없음 ✓"])
         // 다른 것을 고르면 없는 것은 더 보이지 않는다.
         preferences.assistModels["claude"] = "opus"
         #expect(try !stage.menu().contains { $0.hasPrefix("Opus 5.5") })
@@ -1354,7 +1354,7 @@ struct AssistTests {
         shown.frame.size = shown.fittingSize
         shown.layoutSubtreeIfNeeded()
         #expect(shown.listing.files.map(\.path) == ["도장.tiff", "메모.txt", "비밀.txt", "예산.pdf", "회의/1차.md"] && shown.listing.files.allSatisfy { $0.trouble == nil }, "\(shown.listing.files)")
-        #expect(FolderCard.told(shown.listing) == "뺀 것: 붙일 수 없는 형식 1개")
+        #expect(FolderCard.told(shown.listing) == "제외됨: 붙일 수 없는 형식 1개")
         let window = NSWindow(contentRect: shown.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = shown
         shown.layoutSubtreeIfNeeded()
@@ -1443,8 +1443,8 @@ struct AssistTests {
         DocumentWindowController.popUp = { own, _, _ in menu = own }
         func chip() throws -> Chip { try #require(stage.panel.descendants(TurnView.self).first?.descendants(Chip.self).first) }
         _ = try chip().accessibilityPerformPress()
-        #expect(menu?.items.map(\.title) == ["크게 보기", "이 대화에서 빼기"])
-        if #available(macOS 14.4, *) { #expect(menu?.items.last?.subtitle?.contains("거둘 수 없고") == true) }
+        #expect(menu?.items.map(\.title) == ["확대하여 보기", "이 대화에서 제거"])
+        if #available(macOS 14.4, *) { #expect(menu?.items.last?.subtitle?.contains("회수할 수 없으며") == true) }
         // 실패한 요청에 붙인 것을 빼고 다시 하면 가지 않는다.
         try FileManager.default.copyItem(at: picture, to: stage.folder.appending(path: "사진.png"))
         stage.panel.attach([stage.folder.appending(path: "사진.png")])
@@ -1453,7 +1453,7 @@ struct AssistTests {
         stage.finish()
         #expect(stage.assistant.kept.map(\.name) == ["도장.png", "사진.png"])
         for own in stage.assistant.kept { stage.assistant.drop(own.id) }
-        #expect(try chip().accessibilityLabel() == "도장.png · 뺐음")
+        #expect(try chip().accessibilityLabel() == "도장.png · 제거됨")
         try "say 네".write(to: stage.folder.appending(path: "script"), atomically: true, encoding: .utf8)
         stage.assistant.again()
         stage.finish()
@@ -1487,10 +1487,10 @@ struct AssistTests {
             stage.send("또 봐")
             stage.finish()
         }
-        func told() -> Bool { stage.panel.descendants(Label.self).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue.contains("앞의 것을 놓았습니다: 고른 글.txt") } }
+        func told() -> Bool { stage.panel.descendants(Label.self).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue.contains("오래된 자료를 제거했습니다: 고른 글.txt") } }
         #expect(stage.assistant.kept.map(\.name) == ["1.txt", "2.txt", "3.txt", "4.txt", "새것.txt"] && told())
         #expect(first == nil, "놓은 자료를 지난 요청의 조각이 쥐고 있지 않다")
-        #expect(stage.panel.descendants(TurnView.self).first?.descendants(Chip.self).first?.accessibilityLabel() == "고른 글.txt · 뺐음")
+        #expect(stage.panel.descendants(TurnView.self).first?.descendants(Chip.self).first?.accessibilityLabel() == "고른 글.txt · 제거됨")
         stage.assistant.again()
         stage.finish()
         #expect(told() && stage.assistant.kept.count == 5)
@@ -1520,7 +1520,7 @@ struct AssistTests {
         func chip() throws -> Chip { try #require(stage.panel.descendants(TurnView.self).first?.descendants(Chip.self).first) }
         #expect(try chip().accessibilityRole() == .popUpButton)
         stage.assistant.drop(try #require(stage.assistant.kept.first).id)
-        #expect(try !isThere(second) && chip().accessibilityLabel() == "둘.png · 뺐음" && chip().accessibilityRole() == .staticText)
+        #expect(try !isThere(second) && chip().accessibilityLabel() == "둘.png · 제거됨" && chip().accessibilityRole() == .staticText)
         let third = try paste("셋.png")
         stage.assistant.startOver()
         #expect(!isThere(second) && isThere(third) && stage.assistant.attached.map(\.name) == ["셋.png"], "아직 보내지 않은 것은 칸에 적던 글처럼 남는다")
@@ -1593,7 +1593,7 @@ struct AssistTests {
         bench.resize(CGSize(width: 1240, height: 860))
         stage.send("봐 줘")
         stage.window.perform("view.inspector")
-        #expect(shown() == Panels(inspector: true) && said().contains("두컴 AI를 잠시 접었습니다. 창을 넓히거나 사이드바를 닫으면 함께 보입니다"), "\(said())")
+        #expect(shown() == Panels(inspector: true) && said().contains("두컴 AI를 잠시 접었습니다. 윈도우를 넓히거나 사이드바를 닫으면 함께 보입니다"), "\(said())")
         // 숨은 동안 답이 끝나면 점이 켜진다.
         stage.touch("go")
         stage.finish()
@@ -1630,7 +1630,7 @@ struct AssistTests {
         let said = { stage.window.workspace.status.message?.text }
         #expect(stage.window.state.panels == Panels(sidebar: false, inspector: true, assist: true) && said() == nil)
         stage.window.perform("edit.find")
-        #expect(stage.window.state.panels == Panels(inspector: true) && said() == "두컴 AI를 잠시 접었습니다. 창을 넓히거나 사이드바를 닫으면 함께 보입니다", "\(said() ?? "")")
+        #expect(stage.window.state.panels == Panels(inspector: true) && said() == "두컴 AI를 잠시 접었습니다. 윈도우를 넓히거나 사이드바를 닫으면 함께 보입니다", "\(said() ?? "")")
         stage.window.perform("view.sidebar")
         #expect(stage.window.state.panels.right.count == 2 && said() == nil)
         // 속성을 닫았으면 마지막에 연 것은 두컴 AI다. 간결 구성으로 바꿔도 보던 것이 남는다.
@@ -1903,8 +1903,10 @@ extension AssistTests {
 
     /// (사실, 까닭, 답, 다음 AI에게 가는 답)
     @Test("지난 대화를 이어 가면 그때의 사실도 함께 간다", arguments: [
-        (nil, nil, "네", "네"), ("쪽수는 그대로입니다", nil, "고쳤습니다", "고쳤습니다"), (AssistTurn.unchanged, nil, "고쳤습니다", "(문서는 바뀌지 않았습니다) 고쳤습니다"),
-        (AssistTurn.unchanged, nil, "", "(문서는 바뀌지 않았습니다)"), (nil, "여기서 멈췄습니다", "고치겠습니다", "(여기서 멈췄습니다) 고치겠습니다"),
+        (nil, nil, "네", "네"), ("쪽수는 그대로입니다", nil, "고쳤습니다", "고쳤습니다"), (AssistTurn.unchanged, nil, "고쳤습니다", "(문서는 변경되지 않았습니다) 고쳤습니다"),
+        (AssistTurn.unchanged, nil, "", "(문서는 변경되지 않았습니다)"), (nil, "여기서 멈췄습니다", "고치겠습니다", "(여기서 멈췄습니다) 고치겠습니다"),
+        // 0.5.0까지 남긴 대화의 말도 같은 뜻이다.
+        ("문서는 바뀌지 않았습니다", nil, "고쳤습니다", "(문서는 변경되지 않았습니다) 고쳤습니다"),
     ] as [(String?, String?, String, String)])
     func recalled(_ facts: String?, _ trouble: String?, _ answer: String, _ expected: String) {
         #expect(AssistRecord.Turn(ask: "고쳐", answer: answer, facts: facts, trouble: trouble).recalled == expected)
@@ -1965,9 +1967,9 @@ extension AssistTests {
         stage.touch("go")
         stage.finish()
         let own = try #require(stage.assistant.turns.last)
-        #expect(own.state == .done && own.outdated?.said == "AI가 읽은 뒤에 고치신 곳이 2곳 있습니다" && own.outdated?.settled == "AI가 읽은 뒤에 고치신 곳이 2곳 있습니다 · 1쪽", "\(own)")
+        #expect(own.state == .done && own.outdated?.said == "AI가 읽은 후 편집한 곳이 2곳 있습니다" && own.outdated?.settled == "AI가 읽은 후 편집한 곳이 2곳 있습니다 · 1쪽", "\(own)")
         #expect(lines(stage).last(where: { $0.hasPrefix("AI가") }) == own.outdated?.settled, "\(lines(stage))")
-        #expect(Assistant.spoken(own)?.hasSuffix("AI가 읽은 뒤에 고치신 곳이 2곳 있습니다") == true)
+        #expect(Assistant.spoken(own)?.hasSuffix("AI가 읽은 후 편집한 곳이 2곳 있습니다") == true)
         let line = try #require(shown(stage, Prose.self).last)
         var gone: [String] = []
         line.onPlace = { gone.append($0) }
@@ -2040,7 +2042,7 @@ extension AssistTests {
         stage.assistant.again()
         #expect(!stage.assistant.isWorking && stage.read("asks").split(separator: "\n").count == 2)
         guard case .failed(let own)? = stage.assistant.turns.last?.state else { return #expect(Bool(false)) }
-        #expect(own.told.contains("다시 고른 뒤"))
+        #expect(own.told.contains("다시 선택한 후"))
     }
 
     @Test("암호 문서는 문서를 떼어도, 앞의 말이 다른 회사로 가기 전에 다시 묻는다")
@@ -2539,7 +2541,7 @@ struct ReviewWordsTests {
         #expect(told(["relief": "raised"], [:]) == "양각·음각 → 양각")
         #expect(told(["emphasis": 3], [:]) == "강조점 바뀜")
         #expect(told(["spacing": ["hangul": -5, "latin": -5]], [:]) == "자간 → -5%")
-        #expect(told([:], ["무엇": true]) == "그 밖의 모양 켬")
+        #expect(told([:], ["무엇": true]) == "기타 모양 켬")
     }
 
     @Test("글이 없는 문단의 변화도 완결된 말로 한다")

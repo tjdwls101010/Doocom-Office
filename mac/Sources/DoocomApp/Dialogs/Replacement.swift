@@ -28,7 +28,7 @@ struct Replacement {
         if isInSelection, let context = owner.session.context, context.selected.kind == .cells, let table = context.table, let cells = context.selected.cells {
             (params["table"], params["cells"]) = (.string(table), .string(cells))
         } else if isInSelection {
-            guard owner.session.hasSelection, let place = owner.session.place else { throw DialogProblem("먼저 고칠 곳을 본문에서 골라 주세요") }
+            guard owner.session.hasSelection, let place = owner.session.place else { throw DialogProblem("먼저 본문에서 바꿀 부분을 선택하세요") }
             (params["from"], params["to"]) = (.string(place.from), .string(place.to))
         }
         return try owner.runThrowing(EngineCall(.textReplace, with: params))
@@ -53,16 +53,16 @@ struct Replacement {
         try refuseInSelection()
         try check()
         owner.pageView.finishComposing()
-        guard try owner.session.findNext(find) else { throw DialogProblem("맞는 곳을 찾지 못했습니다") }
+        guard try owner.session.findNext(find) else { throw DialogProblem("일치하는 항목이 없습니다") }
         owner.pageView.refresh()
     }
 
     /// 하나씩 찾으면 고른 것이 찾은 곳으로 옮겨 가므로 어디까지가 고른 곳인지 보이지 않는다. 말없이 밖을 바꾸는 대신 까닭을 말한다.
     private func refuseInSelection() throws {
-        if isInSelection { throw DialogProblem("“고른 곳에서만”은 모두 바꾸기에 쓰입니다. 하나씩 찾으려면 끄세요") }
+        if isInSelection { throw DialogProblem("“선택 부분에서만”은 모두 바꾸기에 적용됩니다. 하나씩 찾으려면 끄세요") }
     }
 
-    private func check() throws { if !isReady { throw DialogProblem("찾을 말이나 모양을 넣어 주세요") } }
+    private func check() throws { if !isReady { throw DialogProblem("찾을 말을 입력하거나 모양을 지정하세요") } }
 
     /// 바꿀 말의 칸이 비었으면 글은 두고 모양만 바꾼다. 쳤다가 지운 빈칸도 같다.
     private func arguments() throws -> [String: JSONValue] {

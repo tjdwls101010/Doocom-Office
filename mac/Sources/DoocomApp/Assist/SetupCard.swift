@@ -31,7 +31,7 @@ final class SetupCard: Plate {
         let ready = AssistCenter.order.compactMap { kind in found?.agents.first { $0.kind == kind } }
         let canUse = ready.contains { $0.program != nil && $0.status != .signedOut }
         add(Label("사용할 AI를 선택하세요", Typeface.heading, Palette.text, wraps: true))
-        add(Label("이 Mac에 설치된 AI를 그대로 씁니다. 요청할 때만 문서의 글이 그 회사로 갑니다.", Typeface.body, Palette.secondaryText, wraps: true))
+        add(Label("이 Mac에 설치된 AI를 사용합니다. 요청할 때만 문서의 글이 해당 회사로 전송됩니다.", Typeface.body, Palette.secondaryText, wraps: true))
         guard found != nil || !isLooking else {
             let line = WorkingLine()
             line.text = "이 Mac의 AI를 찾는 중"
@@ -76,7 +76,7 @@ final class SetupCard: Plate {
 final class LockCard: Plate {
     private let told = Label("", Typeface.reading, Palette.text, wraps: true)
     private lazy var send = PillButton("보내기", isPrimary: true) { [weak self] in self?.onAnswer(true) }
-    private lazy var keep = PillButton("보내지 않기") { [weak self] in self?.onAnswer(false) }
+    private lazy var keep = PillButton("보내지 않음") { [weak self] in self?.onAnswer(false) }
     var onAnswer: (Bool) -> Void = { _ in }
     /// 잘못 누른 Return이 보내지 않게, 처음 초점은 보내지 않는 쪽이다.
     var first: NSView { keep }
@@ -100,9 +100,9 @@ final class LockCard: Plate {
     func update(_ kind: String?) {
         guard let kind else {
             let text = "암호가 걸린 문서입니다. 터미널의 프로그램이 이 문서를 읽고 고치려 합니다. 허용하면 문서를 닫을 때까지 묻지 않습니다."
-            return show(text, "허용", "허용하지 않기")
+            return show(text, "허용", "허용 안 함")
         }
-        show("암호가 걸린 문서입니다. 요청하면 문서의 글이 암호 없이 \(AssistCenter.companies[kind]?.owner ?? AssistCenter.name(kind))에 보내집니다. 이 문서에서는 한 번만 묻습니다.", "보내기", "보내지 않기")
+        show("암호가 걸린 문서입니다. 요청하면 문서의 글이 암호 없이 \(AssistCenter.companies[kind]?.owner ?? AssistCenter.name(kind))에 보내집니다. 이 문서에서는 한 번만 묻습니다.", "보내기", "보내지 않음")
     }
 
     private func show(_ text: String, _ yes: String, _ no: String) {
@@ -119,8 +119,8 @@ enum AgentStatus {
         guard let agent, agent.program != nil else { return "설치되지 않음" }
         return switch agent.status {
         case .signedIn: agent.plan.map { "로그인됨(\($0))" } ?? "로그인됨"
-        case .signedOut: "로그인 안 됨"
-        case .unknown: "로그인을 확인하지 못함"
+        case .signedOut: "로그인되지 않음"
+        case .unknown: "로그인을 확인할 수 없음"
         }
     }
 }

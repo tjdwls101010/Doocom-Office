@@ -94,7 +94,7 @@ struct AssistTurn: Equatable, Identifiable {
     /// 엔진이 센 사실 한 줄
     var facts: String?
     /// 답과 문서가 다를 수 있을 때의 사실. AI의 말보다 위에 보인다.
-    static let unchanged = "문서는 바뀌지 않았습니다"
+    static let unchanged = "문서는 변경되지 않았습니다"
     /// AI가 읽기만 한 곳을 그사이 사람이 고쳤으면 그 사실 한 줄. 답이 옛 글을 보고 한 말일 수 있다.
     var outdated: ReviewWords.Outdated?
     /// 지난 대화를 이은 자리에 두는 말. 답의 아래에 보인다.
@@ -388,7 +388,7 @@ final class Assistant {
         case .document: break
         case .chosen(let own):
             ask.inside = own
-            chips.insert("고른 글 \(own.count)문단", at: 0)
+            chips.insert("선택한 글 \(own.count)문단", at: 0)
         }
         return begin(ask, text, chips, attached)
     }
@@ -466,7 +466,7 @@ final class Assistant {
         if let inside = own.ask.inside, let number = turns.last?.number {
             let now = inside.compactMap { room?.place($0, toldIn: number, in: host.session)?.at }
             guard now.count == inside.count else {
-                if !turns.isEmpty { turns[turns.count - 1].state = .failed(AssistTrouble("그때 고른 글이 달라졌습니다. 고칠 글을 다시 고른 뒤 요청해 주세요.", nil)) }
+                if !turns.isEmpty { turns[turns.count - 1].state = .failed(AssistTrouble("선택했던 글이 변경되었습니다. 글을 다시 선택한 후 요청하세요.", nil)) }
                 return tell()
             }
             own.ask.inside = now
@@ -542,7 +542,7 @@ final class Assistant {
             try center.records.put(now)
             record = now
             for at in keeping { turns[at].isKept = true }
-        } catch { host.say("지난 대화를 남기지 못했습니다: \(error.localizedDescription)", isUrgent: false) }
+        } catch { host.say("지난 대화를 저장할 수 없습니다: \(error.localizedDescription)", isUrgent: false) }
     }
 
     private var era: AssistTurn.Era { .init(unkept: preferences.timesUnkept, cleared: center.records.timesCleared) }
@@ -552,7 +552,7 @@ final class Assistant {
         startOver()
         turns = own.turns.map { turn in
             nextID += 1
-            return AssistTurn(id: nextID, ask: turn.ask, chips: turn.chips, read: turn.read ?? [], answer: turn.answer, facts: turn.facts, outdated: turn.outdated.map { .init(said: "", told: $0, settled: $0) }, changed: turn.changed, state: turn.trouble.map { .failed(AssistTrouble($0, nil)) } ?? .done, isKept: true, era: era)
+            return AssistTurn(id: nextID, ask: turn.ask, chips: turn.chips, read: turn.read ?? [], answer: turn.answer, facts: turn.told, outdated: turn.outdated.map { .init(said: "", told: $0, settled: $0) }, changed: turn.changed, state: turn.trouble.map { .failed(AssistTrouble($0, nil)) } ?? .done, isKept: true, era: era)
         }
         if turns.count > Self.recalls { turns[turns.count - 1].joined = "AI에게는 이 위의 최근 \(Self.recalls)번만 전합니다. 그보다 앞의 말은 화면에만 있습니다." }
         record = own
@@ -565,7 +565,7 @@ final class Assistant {
     func erase() {
         let id = record?.id
         startOver()
-        if let id, !center.records.remove([id]) { host?.say("보관한 대화를 지우지 못했습니다. 지난 대화에 남아 있습니다", isUrgent: true) }
+        if let id, !center.records.remove([id]) { host?.say("보관한 대화를 삭제할 수 없습니다. 지난 대화에 남아 있습니다", isUrgent: true) }
         tell()
     }
 
@@ -650,7 +650,7 @@ final class Assistant {
         case .clashed(let number, let place) where isCurrent(number):
             // 고쳤다는 답을 남겨 두면 문서와 다른 말이 된다.
             (turns[at].answer, turns[at].aside) = ("", "")
-            finish(.failed(AssistTrouble("그사이 고치신 곳이라 넣지 않았습니다. 지금 문서로 다시 요청할 수 있습니다.", place.map { .goTo($0) } ?? .again)))
+            finish(.failed(AssistTrouble("요청한 후 편집한 부분이라 결과를 넣지 않았습니다. 지금 문서로 다시 요청할 수 있습니다.", place.map { .goTo($0) } ?? .again)))
         case .stopped(let number) where isCurrent(number): finish(.stopped)
         case .failed(let number, let reason, let until, let said) where isCurrent(number):
             guard let agent = last?.ask.agent else { return }
@@ -719,7 +719,7 @@ final class Assistant {
         guard host.isResting else {
             // 창을 열어 두었거나 칸에 값을 치던 중이면 오래 기다릴 수 있다. 왜 멈춰 있는지 말한다.
             if let waitingSince, Date.now.timeIntervalSince(waitingSince) > 3 {
-                turns[turns.count - 1].step = host.isComparing ? "비교를 끝내면 문서에 넣습니다" : host.isLookingBack ? "기록에서 돌아오거나 이어서 고치면 문서에 넣습니다" : "하시던 일을 마치면 문서에 넣습니다"
+                turns[turns.count - 1].step = host.isComparing ? "비교를 끝내면 문서에 넣습니다" : host.isLookingBack ? "기록에서 돌아오거나 이어서 고치면 문서에 넣습니다" : "진행 중인 작업을 마치면 문서에 넣습니다"
                 tell()
             }
             waitingSince = waitingSince ?? .now
@@ -740,7 +740,7 @@ final class Assistant {
                 room.fit(to: host.session)
             case .nothing:
                 (turns[turns.count - 1].answer, turns[turns.count - 1].aside) = ("", "")
-                finish(.failed(AssistTrouble("결과를 문서에 넣지 못했습니다. 문서는 바뀌지 않았습니다.", .again)))
+                finish(.failed(AssistTrouble("결과를 문서에 넣을 수 없습니다. 문서는 변경되지 않았습니다.", .again)))
             case .taken:
                 if let fitted { (turns[turns.count - 1].facts, turns[turns.count - 1].changed, turns[turns.count - 1].outdated) = fitted }
                 host.assistantChangedDocument()
@@ -760,7 +760,7 @@ final class Assistant {
         guard let turn else { return nil }
         return switch turn.state {
         case .working: nil
-        case .stopped: "여기서 멈췄습니다. 문서는 바뀌지 않았습니다"
+        case .stopped: "요청을 중단했습니다. 문서는 변경되지 않았습니다"
         case .failed(let own): own.told
         case .done: [turn.changed > 0 ? "두컴 AI가 \(turn.changed)곳을 고쳤습니다. \(turn.facts ?? "")" : turn.facts, turn.changed > 0 || turn.answer.isEmpty && turn.facts != nil ? nil : "두컴 AI가 답했습니다", turn.outdated?.said].compactMap { $0 }.joined(separator: ". ")
         }
@@ -792,7 +792,7 @@ final class Assistant {
         host.finishTyping()
         do {
             let left = try host.session.revert(spots)
-            if left > 0 { host.say("그 뒤에 고치신 \(left)곳은 그대로 두었습니다", isUrgent: false) }
+            if left > 0 { host.say("이후에 편집한 \(left)곳은 그대로 두었습니다", isUrgent: false) }
         } catch { host.say(error.localizedDescription, isUrgent: true) }
         host.assistantChangedDocument()
     }

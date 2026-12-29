@@ -56,7 +56,7 @@ public final class ToolButton: NSButton, ShowsAccent {
     public func show(_ state: NSControl.StateValue) {
         guard self.state != state else { return }
         self.state = state
-        setAccessibilityValue(state == .mixed ? "섞임" : state == .on ? "켬" : "끔")
+        setAccessibilityValue(state == .mixed ? "혼합" : state == .on ? "켬" : "끔")
         needsDisplay = true
     }
 

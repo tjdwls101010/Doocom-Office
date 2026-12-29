@@ -290,9 +290,9 @@ struct ChromeTests {
         #expect(bold.state == .on && bold.accessibilityValue() as? String == "켬" && bold.accessibilityLabel() == "진하게")
         try bench.pick(.span("s1/p1@0", "s1/p3@5"))
         controls.update(bench.window.state)
-        #expect(bold.state == .mixed && bold.accessibilityValue() as? String == "섞임")
+        #expect(bold.state == .mixed && bold.accessibilityValue() as? String == "혼합")
         let merge = controls.button("cell.merge")
-        #expect(!merge.isEnabled && merge.accessibilityHelp() == "셀 블록을 잡은 뒤에 쓸 수 있습니다(F5)")
+        #expect(!merge.isEnabled && merge.accessibilityHelp() == "셀 블록을 설정하면 사용할 수 있습니다(F5)")
     }
 
     @Test("눈금자에서 끈 자리가 문서의 여백과 들여쓰기와 탭이 된다")
@@ -354,7 +354,7 @@ struct ChromeTests {
         ready()
         try send(.leftMouseDown, left + 113.4)
         try send(.leftMouseDragged, left + 113.4, 60)
-        #expect(bench.page.ruling?.reading == "놓으면 탭이 없어집니다")
+        #expect(bench.page.ruling?.reading == "놓으면 탭이 제거됩니다")
         try send(.leftMouseUp, left + 113.4, 60)
         #expect(tabs().map { $0.rounded() } == [80])
         for _ in 0..<3 { #expect(bench.session.undo()) }
@@ -366,7 +366,7 @@ struct ChromeTests {
         let recorded = bench.session.recorded
         try send(.leftMouseDown, left + 113.4)
         try send(.leftMouseUp, left + 113.4)
-        #expect(bench.session.recorded == recorded && bench.window.workspace.status.message?.text.contains("눈금자로 더할 수 없습니다") == true)
+        #expect(bench.session.recorded == recorded && bench.window.workspace.status.message?.text.contains("눈금자로 추가할 수 없습니다") == true)
     }
 
     @Test("탭은 글자가 실제로 서는 곳에 생긴다. 여백이 있는 문단에서도 표의 칸에서도 같다")

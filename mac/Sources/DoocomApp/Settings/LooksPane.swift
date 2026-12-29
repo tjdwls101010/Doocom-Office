@@ -29,7 +29,7 @@ final class LooksPane: NSView {
         let stack = column([
             Label("창틀", Typeface.strong), grid, clearness, reason, Label("화면 구성", Typeface.strong), layouts,
             Label("리본은 기능을 늘 펼쳐 두고, 간결은 오른쪽 속성 패널과 ⌘K로 씁니다.", Typeface.label, Palette.secondaryText), row([ruler, lineNumbers], spacing: Space.huge),
-            Label("다음에 여는 창부터 이렇게 열립니다. 열려 있는 창은 보기 메뉴에서 바꿉니다.", Typeface.label, Palette.secondaryText),
+            Label("새로 여는 윈도우부터 적용됩니다. 열려 있는 윈도우는 보기 메뉴에서 변경하세요.", Typeface.label, Palette.secondaryText),
         ])
         stack.setCustomSpacing(Space.huge, after: reason)
         stack.pin(to: self, insets: NSEdgeInsets())

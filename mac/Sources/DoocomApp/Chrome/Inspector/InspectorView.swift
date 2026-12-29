@@ -108,7 +108,7 @@ final class InspectorView: Surface {
                 tools(["char.bold", "char.italic", "char.underline", "char.strike", "char.superscript", "char.subscript", "char.outline"]),
             ]),
             section("색", [line("글자 색", controls.field(.color, labeled: false)), line("음영 색", controls.field(.highlight, labeled: false))]),
-            section("글자 폭과 자리", [
+            section("글자 폭과 위치", [
                 line("장평", controls.field(.ratio, labeled: false, width: 96)), line("자간", controls.field(.spacing, labeled: false, width: 96)),
                 line("상대 크기", controls.number("상대 크기", .percent, 10...250, 5, usual: 100, .charFormat, "relative_size")),
                 line("글자 위치", controls.number("글자 위치", .percent, -100...100, 5, .charFormat, "offset")),
@@ -169,8 +169,8 @@ final class InspectorView: Surface {
             ]
         }
         guard shown == .table else {
-            let note = Label("표 안에 커서를 두거나 그림을 고르면 여기에 그 속성이 나타납니다.", Typeface.body, Palette.secondaryText, wraps: true)
-            return [section("고른 것이 없음", [note, open("table.create"), open("insert.picture")])]
+            let note = Label("표 안에 커서를 두거나 그림을 선택하면 여기에 속성이 표시됩니다.", Typeface.body, Palette.secondaryText, wraps: true)
+            return [section("선택된 항목 없음", [note, open("table.create"), open("insert.picture")])]
         }
         let side = { (name: String, key: String) in self.line(name, self.controls.length("셀 안 여백 \(name)", 0...500, .cellFormat, "set.padding.\(key)", fallback: .tableFormat)) }
         return [

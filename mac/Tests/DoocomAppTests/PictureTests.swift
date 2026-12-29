@@ -31,7 +31,7 @@ final class PictureTests {
         // 도형은 그림이 아니다.
         try bench.pick(.object(Report.box))
         #expect(state.picture == .none && !ContextMenu.commands(state).contains(["object.picture"]))
-        #expect(command.unavailable(in: state) == "그림을 고른 뒤에 쓸 수 있습니다")
+        #expect(command.unavailable(in: state) == "그림을 선택하면 사용할 수 있습니다")
         try bench.pick(.caret("s1/p3"))
         #expect(state.picture == .none)
         #expect(CommandTable["file.pictures"].unavailable(in: state) == nil)

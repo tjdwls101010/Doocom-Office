@@ -106,7 +106,7 @@ struct FileMenuTests {
         let away = folder.appending(path: "치워 둠.hwpx")
         try FileManager.default.moveItem(at: here, to: away)
         try Data("남의 것".utf8).write(to: here)
-        #expect(try edit("덮으면 안 됨", enter) != nil && own.workspace.status.message?.text.contains("그사이 파일이") == true)
+        #expect(try edit("덮으면 안 됨", enter) != nil && own.workspace.status.message?.text.contains("파일이 이동했거나") == true)
         #expect(try Data(contentsOf: here) == Data("남의 것".utf8) && edit("", escape) == nil)
         try FileManager.default.removeItem(at: here)
         try FileManager.default.moveItem(at: away, to: here)
@@ -275,7 +275,7 @@ struct FileMenuTests {
         own.export("pdf", to: url.deletingLastPathComponent().appending(path: "없는 폴더/보고서.pdf"))
         document.close()
         wait { ExportJob.running == 0 && !warned.isEmpty }
-        #expect(warned == ["“보고서.pdf”로 내보내지 못했습니다"])
+        #expect(warned == ["“보고서.pdf”로 내보낼 수 없습니다"])
     }
 
     @Test("한 창을 좁혀 공유 단추를 빼도 다른 창에는 남는다")

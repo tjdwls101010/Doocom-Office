@@ -75,7 +75,7 @@ enum LinkTarget: Equatable {
     /// 문서에 적힌 링크를 포인터 옆에 보일 만큼 줄인 것
     static func text(of field: FieldEntry) -> String {
         let own = plain((field.target ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
-        if own.isEmpty { return "주소가 없는 링크" }
+        if own.isEmpty { return "주소가 없는 하이퍼링크" }
         let short = own.count > 70 ? own.prefix(45) + "…" + own.suffix(20) : own[...]
         return field.link == "bookmark" ? "책갈피 “\(short)”" : String(short)
     }
@@ -90,7 +90,7 @@ enum LinkTarget: Equatable {
     /// 시험은 창을 띄우거나 다른 앱을 여는 대신 이 셋을 바꾼다.
     @MainActor static var confirm: (_ what: String) -> Bool = { what in
         let alert = NSAlert()
-        (alert.messageText, alert.informativeText) = ("문서에 적힌 하이퍼링크를 열까요?", what)
+        (alert.messageText, alert.informativeText) = ("문서에 포함된 하이퍼링크를 열겠습니까?", what)
         alert.addButton(withTitle: "취소")
         alert.addButton(withTitle: "열기")
         return alert.runModal() == .alertSecondButtonReturn

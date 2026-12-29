@@ -12,18 +12,20 @@ final class AssistPane: NSView {
     private lazy var mode = ChoiceField("새로 연 문서의 모드", Assistant.Mode.allCases.filter { $0 != .auto }.map { .init($0.rawValue, "\($0.name): \($0.told)") }) { [weak self] in Assistant.Mode(rawValue: $0).map { self?.preferences.assistMode = $0 } }
     private lazy var keeps = CheckBox("지난 대화를 이 Mac에 보관") { [weak self] in self?.preferences.assistKeeps = $0 }
     private lazy var opens = CheckBox("터미널에서 열린 문서 사용") { [weak self] in self?.preferences.assistOpens = $0 }
-    private lazy var clear = PushButton("모두 지우기…") { [weak self] in self?.clearRecords() }
+    private lazy var clear = PushButton("모두 삭제…") { [weak self] in self?.clearRecords() }
     private lazy var again = PushButton("다시 확인") { [weak self] in self?.look() }
     private let body = column([], spacing: Space.medium)
 
     init(preferences: Preferences, center: AssistCenter = .shared) {
         (self.preferences, self.center) = (preferences, center)
         super.init(frame: .zero)
-        let intro = Label("열어 둔 문서를 보고 고치는 AI를 문서 옆에 둡니다. 요청할 때만 문서의 글을 보냅니다.", Typeface.body, Palette.secondaryText, wraps: true)
+        let intro = Label("열린 문서를 읽고 편집하는 AI를 문서 옆에 표시합니다. 요청할 때만 문서의 글을 전송합니다.", Typeface.body, Palette.secondaryText, wraps: true)
+        // 묶음의 끝에 있는 안내문. 뒤를 넓게 띄운다.
+        let (aboutMode, aboutRecords) = (Label("‘자동’은 윈도우마다 따로 선택합니다.", Typeface.label, Palette.secondaryText), Label("외부로 전송하지 않습니다. 암호가 걸린 문서의 대화는 보관하지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true))
         for own in [
-            Label("AI", Typeface.strong), Label("이 Mac에 설치된 AI를 그대로 씁니다. 로그인도 그 AI의 것이고, 앱은 비밀번호나 로그인 정보를 읽지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true), rows, row([again, spacer()]),
-            Label("모드", Typeface.strong), mode, Label("‘자동’은 창마다 그때그때 선택합니다.", Typeface.label, Palette.secondaryText),
-            Label("지난 대화", Typeface.strong), row([keeps, spacer(), clear]), Label("다른 곳으로 보내지 않습니다. 암호가 걸린 문서의 대화는 남기지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true),
+            Label("AI", Typeface.strong), Label("이 Mac에 설치된 AI와 해당 AI의 로그인을 사용합니다. 앱은 암호나 로그인 정보를 읽지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true), rows, row([again, spacer()]),
+            Label("모드", Typeface.strong), mode, aboutMode,
+            Label("지난 대화", Typeface.strong), row([keeps, spacer(), clear]), aboutRecords,
             Label("터미널", Typeface.strong), opens, Label("터미널의 AI나 스크립트가 doocom 명령에 --open을 붙여 열린 문서를 읽고 고칩니다. 켜면 이 Mac의 다른 프로그램도 열린 문서를 읽고 고칠 수 있습니다. 고친 곳은 표시되고, 저장은 하지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true),
         ] as [NSView] {
             body.addArrangedSubview(own)
@@ -31,7 +33,7 @@ final class AssistPane: NSView {
         }
         let stack = column([toggle, intro, body], spacing: Space.medium)
         stack.setCustomSpacing(Space.huge, after: intro)
-        for own in [again.superview, body.arrangedSubviews.first { ($0 as? Label)?.stringValue.hasPrefix("‘자동’") == true }, body.arrangedSubviews.first { ($0 as? Label)?.stringValue.hasPrefix("다른 곳으로") == true }] { own.map { body.setCustomSpacing(Space.huge, after: $0) } }
+        for own in [again.superview, aboutMode, aboutRecords] { own.map { body.setCustomSpacing(Space.huge, after: $0) } }
         // 셋의 줄과 설정이 창보다 길다. 창을 키우지 않고 굴린다.
         let (scroll, holder) = (NSScrollView(), Flipped())
         stack.pin(to: holder, insets: NSEdgeInsets(top: 0, left: 24, bottom: 20, right: 24))
@@ -88,7 +90,7 @@ final class AssistPane: NSView {
     /// 시험은 창을 띄우지 않고 이것을 바꾼다.
     static var askClear: () -> Bool = {
         let alert = NSAlert()
-        (alert.messageText, alert.informativeText) = ("보관한 대화를 모두 지울까요?", "모든 문서의 지난 대화가 지워지고 되돌릴 수 없습니다. 문서는 그대로입니다.")
+        (alert.messageText, alert.informativeText) = ("보관한 대화를 모두 삭제하겠습니까?", "모든 문서의 지난 대화가 삭제됩니다. 이 동작은 취소할 수 없습니다. 문서는 변경되지 않습니다.")
         alert.addButton(withTitle: "모두 지우기").hasDestructiveAction = true
         alert.addButton(withTitle: "취소").keyEquivalent = "\u{1b}"
         return alert.runModal() == .alertFirstButtonReturn
@@ -102,7 +104,7 @@ final class AssistPane: NSView {
     /// 시험은 창을 띄우지 않고 이것을 바꾼다.
     static var tellLeft: () -> Void = {
         let alert = NSAlert()
-        (alert.messageText, alert.informativeText) = ("지난 대화를 모두 지우지 못했습니다", "일부가 이 Mac에 남아 있습니다. 잠시 뒤에 다시 해 보세요.")
+        (alert.messageText, alert.informativeText) = ("지난 대화를 모두 삭제할 수 없습니다", "일부가 이 Mac에 남아 있습니다. 잠시 후 다시 시도하세요.")
         alert.runModal()
     }
 
@@ -122,7 +124,7 @@ final class AssistPane: NSView {
         }
         let head = row([AgentMarkView(kind, side: 18), Label(company?.name ?? kind, NSFont.systemFont(ofSize: 13, weight: .medium)), dot, Label([company?.program, status].compactMap { $0 }.joined(separator: " · "), Typeface.body, Palette.secondaryText), spacer()] + tools)
         let place = agent?.program.map { ($0 as NSString).abbreviatingWithTildeInPath }
-        let program = Label(place ?? "찾지 못했습니다", Typeface.label, Palette.secondaryText)
+        let program = Label(place ?? "찾을 수 없습니다", Typeface.label, Palette.secondaryText)
         (program.lineBreakMode, program.toolTip) = (.byTruncatingMiddle, agent?.program)
         program.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let choose = ToolButton("직접 선택…", icon: nil, look: .menu) { [weak self] _ in self?.choose(kind) }
