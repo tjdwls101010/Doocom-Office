@@ -34,6 +34,10 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     private var contentIsStale = true
     private var barHeight: NSKeyValueObservation?
     private var missingFonts: [MissingFont] = []
+    /// 버린 작업을 마지막으로 살핀 때의 기록 수와, 마지막으로 알린 것
+    private var (told, toldDropped): (UInt64?, UInt64?) = (nil, nil)
+    /// 두컴 AI가 답하는 동안 기록 목록에서 다른 때로 갔다.
+    private var leftWhileWorking = false
     /// 두컴 AI를 켰을 때만 있다.
     var assistant: Assistant?
     /// 쓰는 일의 어디쯤인지 마지막으로 물은 답
@@ -390,6 +394,7 @@ extension DocumentWindowController: PageViewDelegate {
     }
 
     func pageViewStopsKeys(_ view: PageView) { forgetStroke() }
+    func pageViewDidTravel(_ view: PageView) { workspace.sidebar.followHistory() }
     /// 앞의 누름으로 바뀐 것을 읽은 뒤에 쓸 수 있는지 본다.
     func pageView(_ view: PageView, performs command: CommandID) {
         refreshNow()
@@ -410,6 +415,8 @@ extension DocumentWindowController: PageViewDelegate {
             document?.updateChangeCount(session.isModified ? .changeDone : .changeCleared)
             (document as? HancomDocument)?.recovery?.changed()
             contentIsStale = true
+            if session.state?.canRedo == false { leftWhileWorking = false }
+            tellDropped()
             workspace.contentChanged()
             // 되돌린 곳이 어느 쪽인지 보인다.
             if options.allPages, case let page = workspace.grid.selected, case let touched = session.touched(near: page...page).map(\.page), !touched.contains(page), let first = touched.first { workspace.grid.select(first) }
@@ -424,6 +431,28 @@ extension DocumentWindowController: PageViewDelegate {
         blockPresses = 0
         scheduleRefresh()
     }
+
+    /// 기록 목록에서 돌아간 뒤에 고쳐, 뒤의 작업을 버렸으면 알리고 되살릴 길을 준다. ⌘Z 뒤에 고친 것은 늘 있는 일이라 알리지 않는다.
+    private func tellDropped() {
+        // 칠 때마다 기록을 읽지 않는다. 버리는 것은 다시 실행할 것이 있다가 없어질 때뿐이다.
+        guard state.engine.canRedo, session.state?.canRedo == false, session.recorded != told else { return }
+        told = session.recorded
+        guard let own = session.history.dropped.first, own.byTravel, own.id != toldDropped else { return }
+        toldDropped = own.id
+        // 명령은 끝나면서 상태줄에 제 말을 하거나 앞의 말을 지운다. 그 뒤에 알리고, 명령이 한 말은 앞에 남긴다.
+        let before = workspace.status.message?.text
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let now = self.workspace.status.message?.text
+                let words = [now == before ? nil : now, "뒤의 작업 \(own.count)개를 지웠습니다"].compactMap { $0 }.joined(separator: " · ")
+                self.workspace.status.say(words, act: ("되살리기", { [weak self] in self?.restoreDropped(own.id) }))
+            }
+        }
+    }
+
+    /// 기록 목록에서 지난 때를 보고 있다. 여기에 두컴 AI의 결과를 넣으면 뒤의 작업이 버려지고, 되살리면 그 결과가 빠진다.
+    var isLookingBack: Bool { session.state?.canRedo == true && (leftWhileWorking || workspace.sidebar.isInHistory) }
 
     func pageView(_ view: PageView, refused reason: String) {
         NSSound.beep()
@@ -494,6 +523,26 @@ extension DocumentWindowController: SidebarSource {
     func replaceOne(_ replacement: Replacement) throws -> String? { try replacement.one(in: self) }
     var version: String { "\(session.recorded) \(session.state?.canRedo ?? false)" }
     func openReplaceDialog() { perform("edit.replace.shape") }
+
+    var isEditable: Bool { session.state?.editable ?? true }
+    var historyVersion: UInt64 { session.historyVersion }
+    var history: HistoryList { session.history }
+    func historyDetail(_ id: UInt64) -> HistoryDetail? { session.historyDetail(id) }
+    func travel(to id: UInt64) {
+        leaveAllPages(restoring: false)
+        pageView.travel(to: id)
+        // 부탁의 답이 오는 중에 지난 때를 보러 갔으면, 거기에 결과를 넣어 뒤의 작업을 버리지 않는다.
+        leftWhileWorking = assistant?.isWorking == true && session.state?.canRedo == true
+    }
+    func restoreDropped(_ id: UInt64) {
+        say(nil)
+        leaveAllPages(restoring: false)
+        pageView.restoreDropped(id)
+    }
+    func dropTyping() {
+        NumberField.dropTyping(in: window)
+        pageView.dropComposing()
+    }
 
     func findNext(_ query: FindQuery, backward: Bool) throws -> Bool {
         if pageViewHolds(pageView) { return true }

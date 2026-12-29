@@ -31,6 +31,16 @@ protocol SidebarSource: AnyObject {
     func go(to address: String, _ end: String)
     /// 고를 것을 골랐다. 초점을 본문으로 돌린다.
     func returnToDocument()
+    var isEditable: Bool { get }
+    /// 작업 기록이 달라질 때마다 달라지는 수
+    var historyVersion: UInt64 { get }
+    var history: HistoryList { get }
+    func historyDetail(_ id: UInt64) -> HistoryDetail?
+    func travel(to id: UInt64)
+    func restoreDropped(_ id: UInt64)
+    /// 조합 중인 글자를 버린다.
+    /// 조합 중인 글자와 숫자 칸에 치던 수를 넣지 않고 버린다.
+    func dropTyping()
 }
 
 struct FindQuery: Equatable {
@@ -43,24 +53,26 @@ struct FindQuery: Equatable {
     var json: JSONValue { ["text": .string(text), "match_case": .bool(matchesCase), "whole_word": .bool(wholeWord), "regex": .bool(usesPattern)] }
 }
 
-/// 왼쪽의 개요·쪽·찾기
+/// 왼쪽의 개요·쪽·찾기·기록
 @MainActor
 final class SidebarView: Surface {
     static let width: CGFloat = 220
-    enum Pane: Int, Sendable { case outline, pages, find }
+    enum Pane: Int, Sendable { case outline, pages, find, history }
 
-    private lazy var strip = TabStrip(["개요", "쪽", "찾기"], name: "사이드바", fills: true) { [weak self] in self?.show(Pane(rawValue: $0) ?? .outline) }
+    private lazy var strip = TabStrip(["개요", "쪽", "찾기", "기록"], name: "사이드바", fills: true) { [weak self] in self?.show(Pane(rawValue: $0) ?? .outline) }
     private let outline: OutlinePane
     private let pages: PagesPane
     private var state: DocumentState?
     private weak var source: SidebarSource?
     let find: FindPane
+    let history: HistoryPane
     var pane: Pane { Pane(rawValue: strip.selected) ?? .outline }
 
     init(source: SidebarSource, pictures: PagePictures) {
         outline = OutlinePane(source: source)
         pages = PagesPane(source: source, pictures: pictures)
         find = FindPane(source: source)
+        history = HistoryPane(source: source)
         self.source = source
         super.init(Palette.frame)
         fixed(width: Self.width)
@@ -70,7 +82,7 @@ final class SidebarView: Surface {
             strip.topAnchor.constraint(equalTo: topAnchor, constant: Space.medium), strip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.medium),
             strip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.medium), strip.heightAnchor.constraint(equalToConstant: Height.control),
         ])
-        for view in [outline, pages, find] as [NSView] {
+        for view in [outline, pages, find, history] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
             NSLayoutConstraint.activate([
@@ -97,7 +109,12 @@ final class SidebarView: Surface {
     /// 보이는 장에서 바로 쓸 것에 초점을 둔다.
     func takeFocus() {
         FocusOrder.link(self)
-        let own = pane == .find ? find.box.input : (pane == .pages ? pages : outline).table
+        let own: NSView = switch pane {
+        case .find: find.box.input
+        case .pages: pages.table
+        case .outline: outline.table
+        case .history: history.table
+        }
         // 개요가 없는 문서에서는 목록 대신 안내하는 글이 보인다.
         window?.makeFirstResponder(own.isHiddenOrHasHiddenAncestor ? strip : own)
     }
@@ -112,7 +129,7 @@ final class SidebarView: Surface {
     }
 
     private func show(_ pane: Pane) {
-        (outline.isHidden, pages.isHidden, find.isHidden) = (pane != .outline, pane != .pages, pane != .find)
+        (outline.isHidden, pages.isHidden, find.isHidden, history.isHidden) = (pane != .outline, pane != .pages, pane != .find, pane != .history)
         FocusOrder.link(self)
         reload()
     }
@@ -123,9 +140,16 @@ final class SidebarView: Surface {
         case .outline: outline.reload()
         case .pages: pages.reload()
         case .find: find.search()
+        case .history: history.reload()
         }
         state.map(update)
     }
+
+    /// 기록 목록에 초점이 있는가
+    var isInHistory: Bool { pane == .history && FocusOrder.holds(history, in: window) }
+
+    /// 되돌리거나 기록을 따라 옮겨 갔다. 치는 동안과 달리 목록이 바로 따라온다.
+    func followHistory() { if pane == .history, !isHiddenOrHasHiddenAncestor { history.reload() } }
 
     func update(_ state: DocumentState) {
         self.state = state
@@ -141,10 +165,11 @@ final class SidebarView: Surface {
 /// 사이드바의 목록 하나. 줄마다의 모습만 다르다.
 @MainActor
 class SidebarList: NSView, NSTableViewDataSource, NSTableViewDelegate {
-    let table = NSTableView()
+    let table: NSTableView
     private let note = Label("", Typeface.body, Palette.secondaryText, wraps: true)
 
-    init(_ name: String) {
+    init(_ name: String, table: NSTableView = NSTableView()) {
+        self.table = table
         super.init(frame: .zero)
         let first = NSTableColumn(identifier: .init("only"))
         table.addTableColumn(first)
@@ -199,13 +224,15 @@ class SidebarList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     var count: Int { 0 }
     func cell(_ index: Int) -> NSView { NSView() }
     func pick(_ index: Int) {}
+    /// 화살표로 고른 줄에서 Return을 눌렀다.
+    func enter(_ index: Int) { pick(index) }
     func rowHeight(_ index: Int) -> CGFloat { Height.control }
 
     @objc private func picked() { if table.clickedRow >= 0 { pick(table.clickedRow) } }
     /// 화살표로 고른 줄로 Return을 눌러 간다.
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
-        case 0x24 where table.selectedRow >= 0: pick(table.selectedRow)
+        case 0x24 where table.selectedRow >= 0: enter(table.selectedRow)
         // 표는 Tab과 ⎋를 쓰지 않고 넘긴다.
         case 0x30: event.modifierFlags.contains(.shift) ? window?.selectKeyView(preceding: table) : window?.selectKeyView(following: table)
         case 0x35: cancelOperation(nil)

@@ -325,3 +325,51 @@ public struct ClipboardContent: Decodable, Sendable {
     public let html: String
     public let text: String
 }
+
+/// 작업 기록의 한 줄. 같은 문단에서 이어 쓰고 지운 것은 엔진이 한 줄로 묶는다.
+public struct HistoryStep: Decodable, Equatable, Sendable {
+    public enum Kind: String, Decodable, Sendable {
+        case opened
+        /// 오래된 것을 버려, 남은 것 가운데 가장 오래된 문서다.
+        case oldest, done
+    }
+
+    public let id: UInt64
+    public let name: String
+    public let kind: Kind
+    /// 되돌려서 지금 문서에는 없다.
+    public let isUndone, isNow: Bool
+    private let atMillis: UInt64
+    private let savedMillis: UInt64?
+    public var at: Date { Date(timeIntervalSince1970: Double(atMillis) / 1000) }
+    /// 이 줄까지 한 채로 마지막으로 저장한 때
+    public var saved: Date? { savedMillis.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
+
+    private enum CodingKeys: String, CodingKey { case id, name, kind, isUndone, isNow, atMillis = "at", savedMillis = "saved" }
+}
+
+/// 되돌린 채로 새 일을 해서 버린 작업들
+public struct DroppedWork: Decodable, Equatable, Sendable {
+    public let id: UInt64
+    public let count: Int
+    /// 작업 기록에서 돌아간 뒤에 버렸는가. 아니면 ⌘Z로 돌아간 것이다.
+    public let byTravel: Bool
+    private let atMillis: UInt64
+    public var at: Date { Date(timeIntervalSince1970: Double(atMillis) / 1000) }
+
+    private enum CodingKeys: String, CodingKey { case id, count, byTravel, atMillis = "at" }
+}
+
+public struct HistoryList: Decodable, Equatable, Sendable {
+    public let steps: [HistoryStep]
+    public let dropped: [DroppedWork]
+    public init(steps: [HistoryStep], dropped: [DroppedWork]) { (self.steps, self.dropped) = (steps, dropped) }
+}
+
+/// 작업 기록의 한 줄에서 한 일
+public struct HistoryDetail: Decodable, Equatable, Sendable {
+    public let page: Int?
+    public let text: String
+    /// `text`가 지운 글인가
+    public let isCut: Bool
+}

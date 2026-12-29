@@ -52,6 +52,14 @@ extension PageView: @preconcurrency NSTextInputClient {
         refresh(scrollToCaret: false, contentChanged: true)
     }
 
+    /// 조합 중인 글자를 확정하지 않고 버린다.
+    func dropComposing() {
+        guard hasMarkedText() else { return }
+        inputContext?.discardMarkedText()
+        try? session.setComposing("", at: now)
+        refresh(scrollToCaret: false, contentChanged: true)
+    }
+
     // MARK: 입력기가 부르는 것
 
     public func insertText(_ string: Any, replacementRange: NSRange) {

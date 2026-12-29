@@ -299,6 +299,7 @@ final class HancomDocument: NSDocument {
             Warning.allCases.forEach(own.settle)
             // 저장하면 암호와 고친 표시가 달라진다. 다음 일을 기다리지 않고 보인다.
             own.refreshNow()
+            own.workspace.sidebar.followHistory()
         }
         completionHandler(nil)
     }

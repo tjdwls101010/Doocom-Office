@@ -16,6 +16,8 @@ protocol AssistHost: AnyObject {
     var isLocked: Bool { get }
     /// 지금 결과를 넣어도 되는가. 치거나 누르는 중이거나 창이 덮여 있으면 아니다.
     var isResting: Bool { get }
+    /// 작업 기록에서 지난 때를 보고 있어 `isResting`이 아닌가
+    var isLookingBack: Bool { get }
     /// 보낼 문서에 치던 글을 마저 넣는다.
     func finishTyping()
     /// 두컴 AI가 문서를 고쳤거나 되돌렸다. 커서와 보던 자리는 그대로 둔다.
@@ -663,7 +665,10 @@ final class Assistant {
         guard let putting, let host, let room else { return }
         guard host.isResting else {
             // 창을 열어 두었거나 칸에 값을 치던 중이면 오래 기다릴 수 있다. 왜 멈춰 있는지 말한다.
-            if let waitingSince, Date.now.timeIntervalSince(waitingSince) > 3 { turns[turns.count - 1].step = "하시던 일을 마치면 문서에 넣습니다"; tell() }
+            if let waitingSince, Date.now.timeIntervalSince(waitingSince) > 3 {
+                turns[turns.count - 1].step = host.isLookingBack ? "기록에서 돌아오거나 이어서 고치면 문서에 넣습니다" : "하시던 일을 마치면 문서에 넣습니다"
+                tell()
+            }
             waitingSince = waitingSince ?? .now
             return later()
         }

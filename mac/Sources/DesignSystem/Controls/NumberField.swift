@@ -188,6 +188,9 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     @discardableResult
     public static func commitTyping(in window: NSWindow?) -> Bool { typing(in: window)?.commit() ?? true }
 
+    /// 치던 수를 넣지 않고 칸을 앞의 값으로 되돌린다.
+    public static func dropTyping(in window: NSWindow?) { typing(in: window).map { $0.write($0.shown) } }
+
     /// 치고 아직 넣지 않은 수가 있는 칸
     public static func typing(in window: NSWindow?) -> NumberField? {
         let field = (window?.firstResponder as? NSTextView)?.delegate as? NSTextField
