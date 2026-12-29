@@ -21,7 +21,7 @@ extension DocumentWindowController {
     func compare(with past: EngineSession.Past, named name: String) {
         if let trying { return trying.comeForward() }
         finishTyping()
-        guard session.compare(with: past) else { return say("그때의 문서가 이제 없습니다", isUrgent: true) }
+        guard session.compare(with: past) else { return say("해당 시점의 문서가 더 이상 없습니다", isUrgent: true) }
         begin(Comparing(name: name))
     }
 
@@ -94,9 +94,9 @@ extension DocumentWindowController {
     /// 이 창에서 저장한 적이 없으면 연 때의 문서가 저장된 문서다. 되살린 문서만 아니다: 연 때 이미 저장하지 않은 글이 들어 있어, 파일과 견준다.
     func compareWithSaved() {
         let history = session.history
-        if let at = history.steps.lazy.compactMap(\.saved).last ?? (session.compare(with: .saved) ? state.saved : nil) { return compare(with: .saved, named: "\(HistoryPane.time(at)) 저장한 문서") }
+        if let at = history.steps.lazy.compactMap(\.saved).last ?? (session.compare(with: .saved) ? state.saved : nil) { return compare(with: .saved, named: "\(HistoryPane.time(at)) 저장 시점") }
         if let own = document as? HancomDocument, own.isRecovered, let file = own.fileURL { return compare(withFile: file) }
-        compare(with: .step(0), named: history.steps.first?.kind == .oldest ? "가장 오래된 기록" : "연 때의 문서")
+        compare(with: .step(0), named: history.steps.first?.kind == .oldest ? "가장 오래된 시점" : "문서를 연 시점")
     }
 
     func endComparing() {
@@ -186,6 +186,6 @@ extension DocumentWindowController {
         let next = spots.isEmpty ? nil : spots[min(at, spots.count - 1)].id
         comparing?.opened = next
         showComparison()
-        say(isDone ? "한 곳을 되돌렸습니다. ⌘Z로 다시 살릴 수 있습니다" : "그사이 이미 그때와 같아진 곳입니다")
+        say(isDone ? "변경을 되돌렸습니다. ⌘Z로 취소할 수 있습니다" : "이미 이전 내용과 같습니다")
     }
 }

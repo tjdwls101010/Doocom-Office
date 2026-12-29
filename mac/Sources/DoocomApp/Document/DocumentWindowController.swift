@@ -42,6 +42,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     var comparing: Comparing?
     /// 비교하려고 읽고 있는 파일
     var otherFile: URL?
+    var isComparing: Bool { comparing != nil }
     /// 두컴 AI를 켰을 때만 있다.
     var assistant: Assistant?
     /// 쓰는 일의 어디쯤인지 마지막으로 물은 답

@@ -99,7 +99,7 @@ struct RecoveryTests {
         again.close()
     }
 
-    @Test("되살린 문서의 '저장한 때와 비교'는 원본 파일과 견준다. 되살린 글과 견주면 바뀐 곳이 없다고 한다")
+    @Test("되살린 문서의 '저장 시점과 비교'는 원본 파일과 견준다. 되살린 글과 견주면 바뀐 곳이 없다고 한다")
     func comparing() async throws {
         let document = try open()
         try type("새 ", in: document)

@@ -42,7 +42,7 @@ final class CompareBar: Surface {
     /// `name`과 견준다. 없으면 띠를 거둔다. 아직 세지 못했으면 `found`가 없다.
     func show(_ name: String?, _ found: Comparison?) {
         let spots = found?.spots.count
-        label.stringValue = name.map { "\($0)와 비교" } ?? ""
+        label.stringValue = name.map { Wording.with("과", "와", after: $0) + " 비교" } ?? ""
         label.toolTip = label.stringValue
         count.stringValue = found.map { $0.isUnrelated ? "거의 모두 다릅니다" : $0.spots.isEmpty ? "바뀐 곳이 없습니다" : "바뀐 곳 \($0.spots.count.formatted())" } ?? ""
         for own in [back, next] { own.isEnabled = (spots ?? 0) > 0 }

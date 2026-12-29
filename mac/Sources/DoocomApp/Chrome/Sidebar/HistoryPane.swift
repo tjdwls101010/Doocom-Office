@@ -109,11 +109,11 @@ final class HistoryPane: SidebarList {
 
     /// 견주기 시작하는 일. 줄의 단추와 오른쪽 단추의 메뉴가 함께 쓴다.
     private func compared(_ past: EngineSession.Past, _ own: HistoryStep?, _ saved: Date? = nil) -> () -> Void {
-        let name = saved.map { "\(Self.time($0)) 저장한 문서" } ?? own.map { $0.kind == .done ? "\(Self.time($0.at))의 문서" : Self.name($0) } ?? ""
+        let name = saved.map { "\(Self.time($0)) 저장 시점" } ?? own.map { $0.kind == .done ? "\(Self.time($0.at)) 시점" : Self.name($0) } ?? ""
         return { [weak self] in self?.source?.compare(with: past, named: name) }
     }
 
-    private static let compareTitle = "이때와 지금 비교"
+    private static let compareTitle = "이 시점과 비교"
     private static func spoken(_ act: @escaping () -> Void) -> NSAccessibilityCustomAction { NSAccessibilityCustomAction(name: compareTitle) { act(); return true } }
 
     private func menu(_ index: Int) -> NSMenu? {
@@ -148,8 +148,8 @@ final class HistoryPane: SidebarList {
 
     static func name(_ own: HistoryStep) -> String {
         switch own.kind {
-        case .opened: "연 때의 문서"
-        case .oldest: "가장 오래된 기록"
+        case .opened: "문서를 연 시점"
+        case .oldest: "가장 오래된 시점"
         case .done: own.name
         }
     }
