@@ -105,7 +105,7 @@ final class TurnView: NSStackView {
             below.constant = turn.chips.isEmpty ? 1 : 6
             // 뺄 때 누른 조각이 새것으로 바뀐다. 초점은 같은 자리에 남는다.
             let focused = chips.subviews.firstIndex { $0 === window?.firstResponder }
-            chips.show(turn.chips.map { $0.hasPrefix("고른 글") ? Chip($0, icon: .symbol("text.quote")) : file($0, turn.files) })
+            chips.show(turn.chips.map { Assistant.isChoice($0) ? Chip($0, icon: .symbol("text.quote")) : file($0, turn.files) })
             if let focused, chips.subviews.indices.contains(focused) { window?.makeFirstResponder(chips.subviews[focused]) }
         }
         shed.isHidden = turn.shed.isEmpty
@@ -165,10 +165,15 @@ final class TurnView: NSStackView {
     }
 
     /// 붙인 파일. 어디 있던 것인지 알면 누를 수 있고, 아직 이 대화에 있으면 뺄 수 있다.
-    private func file(_ name: String, _ files: [Assistant.Attached]) -> Chip {
+    private func file(_ name: String, _ files: [Assistant.Sent]) -> Chip {
         guard let own = files.first(where: { $0.name == name }) else { return Chip(name, mark: FileMark.painter(nil, name: name)) }
         let (mark, see) = (FileMark.painter(own.url, name: name), { Previewer.open([own.url], 0) })
-        if held.dropped.contains(own.id) { return Chip("\(name) · 뺐음", mark: mark, onPress: { _ in see() }) }
+        // 붙여 넣은 화면 그림은 빼면서 지웠다. 누를 것이 없다.
+        if held.dropped.contains(own.id) {
+            let title = "\(name) · 뺐음"
+            guard FileManager.default.fileExists(atPath: own.url.path) else { return Chip(title, mark: mark) }
+            return Chip(title, mark: mark, onPress: { _ in see() })
+        }
         guard held.kept.contains(own.id) else { return Chip(name, mark: mark, onPress: { _ in see() }) }
         return Chip(name, mark: mark, opensMenu: true, onPress: { [weak self] chip in
             let menu = NSMenu()

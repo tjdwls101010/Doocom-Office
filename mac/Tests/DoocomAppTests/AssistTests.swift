@@ -631,6 +631,27 @@ struct AssistTests {
         #expect(records.of(file).count == 1)
     }
 
+    @Test("보내지 못해 돌아온 자료를 떼고 다시 하면, 뗀 것은 가지 않는다")
+    func detachedThenAgain() async throws {
+        let stage = try open("say 네")
+        let file = stage.folder.appending(path: "메모.txt")
+        try "뗄 메모".write(to: file, atomically: true, encoding: .utf8)
+        stage.panel.attach([file])
+        try await stage.yield("붙지 않는다") { stage.assistant.attached.count == 1 }
+        // AI가 일할 폴더를 만들 수 없어 엔진이 받지 않는다.
+        let place = stage.folder.appending(path: "ai")
+        try? FileManager.default.removeItem(at: place)
+        try Data().write(to: place)
+        stage.send("봐")
+        #expect(stage.assistant.attached.count == 1 && !stage.assistant.isWorking, "\(stage.assistant.turns)")
+        for own in stage.assistant.attached { stage.assistant.detach(own.id) }
+        try FileManager.default.removeItem(at: place)
+        stage.assistant.again()
+        stage.finish()
+        let asks = stage.read("asks")
+        #expect(!asks.isEmpty && !asks.contains("메모"), "\(asks.prefix(600))")
+    }
+
     @Test("이름을 바꿔도 대화는 하나이고, 지운 것과 보관을 꺼 둔 동안의 말은 나중에도 남기지 않는다")
     func keepsOnce() throws {
         let stage = try open("say 하나\n---\nsay 둘\n---\nsay 셋\n---\nsay 넷\n---\nsay 다섯\n---\nwait go\nsay 여섯")
@@ -957,6 +978,9 @@ struct AssistTests {
             try #require(Data(base64Encoded: base64)).write(to: url)
             return try AttachmentReader.read(url, taken: taken)
         }
+        // 바꾼 사본은 디스크에 남지 않는다.
+        func copies() throws -> Set<String> { Set(try FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path).filter { $0.hasPrefix("assist-") }.filter { ["로고.png", "사진.png"].contains(try FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.appending(path: $0).path).first) }) }
+        let before = try copies()
         // 4×4 그림. 왼쪽 위의 점 하나가 투명하다.
         let clear = "UklGRiIAAABXRUJQVlA4TBUAAAAvA8AAEA8wHoM8PPMf8LjDQ0T/wwEA"
         let own = try read("로고.webp", clear)
@@ -970,6 +994,10 @@ struct AssistTests {
         let first = try #require(NSBitmapImageRep(data: still)?.colorAt(x: 1, y: 1))
         #expect(first.redComponent > 0.9 && first.blueComponent < 0.1)
         #expect(throws: (any Error).self) { try read("깨짐.webp", "AAAA") }
+        // 이름만 jpg인 WebP도 바꾼다.
+        let odd = try read("사진.jpg", clear)
+        #expect(odd.file.name == "사진.png" && odd.url.lastPathComponent == "사진.jpg")
+        #expect(try copies() == before)
     }
 
     @Test("형식을 바꾼 이름이 다른 파일과 겹치면 다르게 짓고, 같은 파일이면 앞의 이름을 쓴다")
@@ -1031,30 +1059,77 @@ struct AssistTests {
         #expect(stage.assistant.kept.isEmpty && stage.assistant.dropped.isEmpty)
     }
 
-    @Test("한도를 넘어 놓은 자료를 그 답에 적어 두고, 이번 것만으로 넘으면 보내기 전에 막는다")
+    @Test("한도를 넘어 놓은 자료를 그 답과 다시 한 답에 적어 두고, 메모리에서도 놓으며, 이번 것만으로 넘으면 보내기 전에 막는다")
     func overfull() throws {
-        let stage = try open("say 네\n---\nsay 네")
-        func attach(_ name: String, _ size: Int) throws {
+        let stage = try open("say 네\n---\ndie 망가짐")
+        func attach(_ name: String, _ size: Int) throws -> AssistAttachment {
             let url = stage.folder.appending(path: name)
-            try "글".write(to: url, atomically: true, encoding: .utf8)
-            stage.assistant.attach(try AssistAttachment(opening: url), from: url, original: name, size: size)
+            try Data(repeating: 0x61, count: size).write(to: url)
+            let own = try AssistAttachment(opening: url)
+            stage.assistant.attach(own, from: url, original: name)
+            return own
         }
-        try attach("가.txt", 60 << 20)
-        stage.send("봐")
+        weak var first: AssistAttachment?
+        // 화면이 지운 조각은 풀이 비워질 때 사라진다.
+        try autoreleasepool {
+            first = try attach("고른 글.txt", 19 << 20)
+            for at in 1..<5 { _ = try attach("\(at).txt", 19 << 20) }
+            stage.send("봐")
+            stage.finish()
+            #expect(stage.assistant.kept.count == 5 && first != nil)
+            _ = try attach("새것.txt", 19 << 20)
+            stage.send("또 봐")
+            stage.finish()
+        }
+        func told() -> Bool { stage.panel.descendants(Label.self).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue.contains("앞의 것을 놓았습니다: 고른 글.txt") } }
+        #expect(stage.assistant.kept.map(\.name) == ["1.txt", "2.txt", "3.txt", "4.txt", "새것.txt"] && told())
+        #expect(first == nil, "놓은 자료를 지난 요청의 조각이 쥐고 있지 않다")
+        #expect(stage.panel.descendants(TurnView.self).first?.descendants(Chip.self).first?.accessibilityLabel() == "고른 글.txt · 뺐음")
+        stage.assistant.again()
         stage.finish()
-        // 엔진이 놓았다고 하면 화면도 놓는다.
-        try attach("나.txt", 1)
-        stage.send("또 봐")
-        let number = try #require(stage.assistant.turns.last?.number)
-        stage.assistant.hear(.shed(number, ["가.txt"]))
-        stage.finish()
-        #expect(stage.assistant.kept.map(\.name) == ["나.txt"])
-        #expect(stage.panel.descendants(Label.self).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue.contains("앞의 것을 놓았습니다: 가.txt") })
-        try attach("다.txt", 60 << 20)
-        try attach("라.txt", 60 << 20)
+        #expect(told() && stage.assistant.kept.count == 5)
+        for own in ["가.txt", "나.txt", "다.txt", "라.txt", "마.txt", "바.txt"] { _ = try attach(own, 19 << 20) }
         #expect(stage.assistant.isOverfull && !stage.assistant.send("봐"))
         #expect(stage.panel.composer.descendants(NSView.self).contains { $0.toolTip?.contains("100MB를 넘습니다") == true })
-        #expect(stage.assistant.attached.count == 2, "붙인 것은 그대로다")
+        #expect(stage.assistant.attached.count == 6, "붙인 것은 그대로다")
+    }
+
+    @Test("붙여 넣은 화면 그림은 보내기 전에 떼거나 새 대화를 시작하거나 창을 닫으면 디스크에서도 지운다")
+    func pastedPictures() async throws {
+        let stage = try open("say 네\n---\nsay 네")
+        func paste(_ name: String) throws -> URL {
+            let url = try AttachmentReader.keep(try Data(contentsOf: URL(filePath: #filePath).appending(path: "../../../../apps/cli/tests/common/stripes.png").standardized), named: name)
+            stage.assistant.attach(try AssistAttachment(opening: url), from: url, original: name)
+            return url
+        }
+        func isThere(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+        let first = try paste("하나.png")
+        stage.assistant.detach(try #require(stage.assistant.attached.first).id)
+        #expect(!isThere(first))
+        let second = try paste("둘.png")
+        stage.send("봐")
+        stage.finish()
+        #expect(isThere(second))
+        // 보낸 뒤에 빼면 지운다. 없는 파일을 열 수 있는 것처럼 보이지 않는다.
+        func chip() throws -> Chip { try #require(stage.panel.descendants(TurnView.self).first?.descendants(Chip.self).first) }
+        #expect(try chip().accessibilityRole() == .popUpButton)
+        stage.assistant.drop(try #require(stage.assistant.kept.first).id)
+        #expect(try !isThere(second) && chip().accessibilityLabel() == "둘.png · 뺐음" && chip().accessibilityRole() == .staticText)
+        let third = try paste("셋.png")
+        stage.assistant.startOver()
+        #expect(!isThere(second) && isThere(third) && stage.assistant.attached.map(\.name) == ["셋.png"], "아직 보내지 않은 것은 칸에 적던 글처럼 남는다")
+        stage.assistant.close()
+        #expect(!isThere(third))
+        // 읽지 못한 것도 남기지 않는다. 받는 크기를 넘는 그림이다.
+        let large = try AttachmentReader.keep(Data(count: 30_000_000), named: "넷.png")
+        stage.panel.attach([large])
+        for _ in 0..<300 where isThere(large) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!isThere(large))
+        // 사람의 파일은 지우지 않는다.
+        let own = stage.folder.appending(path: "내 것.txt")
+        try "글".write(to: own, atomically: true, encoding: .utf8)
+        AttachmentReader.forget(own)
+        #expect(isThere(own))
     }
 
     @Test("연결 셋의 로고가 밝은 바탕과 어두운 바탕에서 모두 보인다")

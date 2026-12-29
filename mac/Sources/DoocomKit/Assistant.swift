@@ -170,8 +170,6 @@ public enum AssistEvent: Equatable, Sendable {
     case text(Int, String)
     /// 고치는 도구를 불렀다. 말과 같은 차례로 온다.
     case editing(Int)
-    /// 붙인 자료가 모두 합쳐 한도를 넘어, 앞에서 붙인 이것들을 놓았다.
-    case shed(Int, [String])
     /// `hasEdited`인데 고친 것이 없으면, 거절됐거나 달라진 것이 없다.
     case finished(Int, hasChanges: Bool, hasEdited: Bool)
     case fitted(Int, ReviewReport?, Outdated?, before: Int, after: Int)
@@ -190,7 +188,6 @@ public enum AssistEvent: Equatable, Sendable {
         case "text": self = .text(number, text("text"))
         case "aside": self = .aside(number)
         case "editing": self = .editing(number)
-        case "shed": self = .shed(number, (own["names"]?.array ?? []).compactMap(\.string))
         case "finished": self = .finished(number, hasChanges: own["has_changes"]?.bool ?? false, hasEdited: own["has_edited"]?.bool ?? false)
         case "fitted": self = .fitted(number, own["report"]?.decoded(ReviewReport.self), own["outdated"]?.decoded(Outdated.self), before: Int(own["pages"]?.array?.first?.number ?? 0), after: Int(own["pages"]?.array?.last?.number ?? 0))
         case "clashed": self = .clashed(number, at: own["at"]?.string)
@@ -290,13 +287,18 @@ private let listenAtDoor: DoocomTold = { text, user in
 /// 부탁에 붙인 자료. 여러 부탁에 함께 쓸 수 있다.
 public final class AssistAttachment: @unchecked Sendable {
     let raw: OpaquePointer
+    /// AI가 부르는 이름. 줄바꿈처럼 이름에 둘 수 없는 글자는 빈칸이 된다.
     public let name: String
+    /// 엔진이 쥐고 있는 바이트. PDF는 뽑은 글의 크기다.
+    public let size: Int
 
     /// 긴 문서는 여는 데 오래 걸릴 수 있어 주 스레드에서 부르지 않는다. `text`를 주면 파일 대신 그 글을 붙인다.
     public init(opening url: URL, text: String? = nil) throws {
         var error: UnsafeMutablePointer<CChar>?
         guard let raw = doocom_attachment_open(url.path, text, &error) else { throw EngineError(reason: takeString(error) ?? "파일을 읽지 못했다") }
-        (self.raw, name) = (raw, url.lastPathComponent)
+        self.raw = raw
+        let told = JSONValue(parsing: takeString(doocom_attachment_told(raw)) ?? "")
+        (name, size) = (told["name"]?.string ?? url.lastPathComponent, Int(told["size"]?.number ?? 0))
     }
 
     deinit { doocom_attachment_free(raw) }
@@ -360,8 +362,8 @@ public final class AssistRoom {
         raw = nil
     }
 
-    /// 부탁의 번호
-    public func ask(_ ask: Ask, about session: EngineSession) throws -> Int {
+    /// 부탁의 번호와, 붙인 자료가 모두 합쳐 한도를 넘어 놓은 앞의 것들의 이름
+    public func ask(_ ask: Ask, about session: EngineSession) throws -> (number: Int, shed: [String]) {
         guard let raw else { throw EngineError(reason: "닫힌 대화다") }
         let given: JSONValue = [
             "kind": .string(ask.agent.kind), "program": .string(ask.agent.program ?? ""), "path": .string(ask.path),
@@ -372,7 +374,7 @@ public final class AssistRoom {
         let files: [OpaquePointer?] = ask.attachments.map(\.raw)
         let answer = withExtendedLifetime(ask.attachments) { JSONValue(parsing: takeString(doocom_room_ask(raw, session.raw, given.text, files, UInt(files.count))) ?? "") }
         guard let number = answer["number"]?.number else { throw EngineError(reason: answer["error"]?.string ?? "요청을 보내지 못했다") }
-        return Int(number)
+        return (Int(number), (answer["shed"]?.array ?? []).compactMap(\.string))
     }
 
     public func stop() { if let raw { doocom_room_stop(raw) } }

@@ -535,8 +535,12 @@ final class AssistPanel: Surface {
                 do {
                     let taken = assistant.names
                     let own = try await Task.detached { try AttachmentReader.read(url, taken: taken) }.value
-                    assistant.attach(own.file, from: own.url, original: name, size: own.size)
-                } catch { assistant.host?.say("\(url.lastPathComponent): \(error.localizedDescription)", isUrgent: true) }
+                    assistant.attach(own.file, from: own.url, original: name)
+                } catch {
+                    // 붙여 넣은 그림이면 우리가 둔 사본이 남는다.
+                    AttachmentReader.forget(url)
+                    assistant.host?.say("\(url.lastPathComponent): \(error.localizedDescription)", isUrgent: true)
+                }
             }
         }
     }

@@ -21,8 +21,8 @@ const LARGEST: u64 = 20 << 20;
 pub struct Attachment {
     /// 파일의 이름. 같은 이름이 둘이면 부르는 쪽이 다르게 짓는다.
     pub name: String,
-    /// 붙인 파일의 바이트 수
-    pub(crate) size: u64,
+    /// 쥐고 있는 바이트 수. 글을 뽑아 붙인 PDF는 그 글의 크기다.
+    pub size: u64,
     pub(crate) content: Arc<Content>,
 }
 
@@ -179,9 +179,9 @@ impl Attachment {
     }
 }
 
-/// Mac의 파일 이름은 자모로 풀려 있기도 하다. AI는 모아 적으므로 여기서 모아 둔다.
+/// Mac의 파일 이름은 자모로 풀려 있기도 하다. AI는 모아 적으므로 여기서 모아 둔다. 이름에 줄바꿈이 들면 부탁의 글에서 다른 줄이 되어 지시처럼 보일 수 있으므로 빈칸으로 바꾼다.
 fn composed(name: &str) -> String {
-    name.nfc().collect()
+    name.nfc().map(|own| if own.is_control() { ' ' } else { own }).collect()
 }
 
 /// UTF-8과 UTF-16이나, Windows와 엑셀이 만드는 CP949. 어느 것도 아니면 깨진 글을 붙이지 않는다.

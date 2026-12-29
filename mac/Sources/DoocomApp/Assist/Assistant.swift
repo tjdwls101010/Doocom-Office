@@ -38,7 +38,7 @@ struct AssistTurn: Equatable, Identifiable {
     /// 부탁에 붙였던 것들의 이름
     var chips: [String]
     /// 붙인 파일들. 보낸 뒤에도 눌러 볼 수 있다. 보관하지는 않는다.
-    var files: [Assistant.Attached] = []
+    var files: [Assistant.Sent] = []
     /// 이 부탁을 보내며 놓은, 앞에서 붙인 자료들의 이름
     var shed: [String] = []
     /// AI에게 간 부탁의 번호. 답이 말한 곳을 찾을 때 쓴다.
@@ -134,10 +134,21 @@ final class Assistant {
         let original: String
         let file: AssistAttachment
         let url: URL
-        var size = 0
+        var size: Int
+        var sent: Sent { Sent(id: id, name: name, url: url) }
         var isPicture: Bool { UTType(filenameExtension: (name as NSString).pathExtension)?.conforms(to: .image) == true }
         static func == (a: Attached, b: Attached) -> Bool { a.id == b.id }
     }
+
+    /// 요청의 조각에 보이는, 붙여 보낸 것. 내용은 쥐지 않는다: 쥐면 빼거나 놓은 자료가 대화가 끝날 때까지 메모리에 남는다.
+    struct Sent: Equatable, Identifiable {
+        let id: Int
+        let name: String
+        let url: URL
+    }
+
+    /// 조각의 이름이 붙인 파일이 아니라 고른 글의 것인가
+    static func isChoice(_ chip: String) -> Bool { chip.wholeMatch(of: /고른 글 \d+문단/) != nil }
 
     weak var host: AssistHost?
     private let center: AssistCenter
@@ -268,14 +279,19 @@ final class Assistant {
     var names: [AttachmentReader.Named] { (kept + attached).map { .init(name: $0.name, original: $0.original) } }
 
     /// `url`은 크게 볼 때 열 파일, `original`은 사람이 붙인 파일의 이름이다. 같은 파일을 또 붙이면 뒤의 것이 앞의 것을 대신한다.
-    func attach(_ file: AssistAttachment, from url: URL, original: String, size: Int = 0) {
+    func attach(_ file: AssistAttachment, from url: URL, original: String, size: Int? = nil) {
         nextID += 1
         attached.removeAll { $0.original == original }
-        attached.append(Attached(id: nextID, name: file.name, original: original, file: file, url: url, size: size))
+        attached.append(Attached(id: nextID, name: file.name, original: original, file: file, url: url, size: size ?? file.size))
         tell()
     }
 
     func detach(_ id: Int) {
+        for own in attached where own.id == id {
+            AttachmentReader.forget(own.url)
+            // 보내지 못해 칸으로 돌아온 것을 떼었다. '다시 하기'가 도로 보내지 않는다.
+            forgetLast(own)
+        }
         attached.removeAll { $0.id == id }
         tell()
     }
@@ -284,12 +300,18 @@ final class Assistant {
     func drop(_ id: Int) {
         guard !isWorking, let own = kept.first(where: { $0.id == id }) else { return }
         room?.detach(own.file)
+        AttachmentReader.forget(own.url)
         kept.removeAll { $0.id == id }
         dropped.insert(id)
-        last?.ask.attachments.removeAll { $0 === own.file }
-        last?.files.removeAll { $0.id == id }
-        last?.chips.removeAll { $0 == own.name }
+        forgetLast(own)
         tell()
+    }
+
+    /// 뗀 것을 마지막 요청에서도 뺀다.
+    private func forgetLast(_ own: Attached) {
+        last?.ask.attachments.removeAll { $0 === own.file }
+        last?.files.removeAll { $0.id == own.id }
+        last?.chips.removeAll { $0 == own.name }
     }
 
     // MARK: 부탁
@@ -318,9 +340,7 @@ final class Assistant {
             ask.inside = own
             chips.insert("고른 글 \(own.count)문단", at: 0)
         }
-        let files = attached
-        attached = []
-        return begin(ask, text, chips, files)
+        return begin(ask, text, chips, attached)
     }
 
     /// 암호 문서의 글을 이 AI에게 보내도 된다고 했는가. 문서를 떼어도 앞에서 나눈 말에 그 글이 들어 있을 수 있다.
@@ -353,20 +373,30 @@ final class Assistant {
         tell()
     }
 
-    private func begin(_ ask: AssistRoom.Ask, _ text: String, _ chips: [String], _ files: [Attached]) -> Bool {
+    private func begin(_ ask: AssistRoom.Ask, _ text: String, _ chips: [String], _ files: [Attached], shed: [String] = []) -> Bool {
         guard let host else { return false }
         nextID += 1
-        turns.append(AssistTurn(id: nextID, ask: text, chips: chips, files: files, step: "시작하는 중", isAsking: ask.mode == Mode.ask.rawValue, isPrivate: !preferences.assistKeeps, era: era))
+        attached.removeAll(where: files.contains)
+        turns.append(AssistTurn(id: nextID, ask: text, chips: chips, files: files.map(\.sent), shed: shed, step: "시작하는 중", isAsking: ask.mode == Mode.ask.rawValue, isPrivate: !preferences.assistKeeps, era: era))
         last = (ask, text, chips, files)
         do {
             let room = try room ?? center.open { [weak self] in self?.hear($0) }
             self.room = room
             if let recalled { room.startOver(with: recalled) }
             recalled = nil
-            turns[turns.count - 1].number = try room.ask(ask, about: host.session)
+            let sent = try room.ask(ask, about: host.session)
+            turns[turns.count - 1].number = sent.number
             kept.removeAll { own in files.contains { $0.name == own.name } }
             kept += files
-        } catch { finish(.failed(AssistTrouble(error.localizedDescription, .again))) }
+            let old = kept.filter { sent.shed.contains($0.name) }
+            dropped.formUnion(old.map(\.id))
+            kept.removeAll(where: old.contains)
+            turns[turns.count - 1].shed += sent.shed
+        } catch {
+            // 엔진이 받지 않았다. 다시 하지 않고 새로 적어 보내도 붙인 것이 함께 가게 돌려놓는다.
+            attached = files + attached
+            finish(.failed(AssistTrouble(error.localizedDescription, .again)))
+        }
         tell()
         return true
     }
@@ -392,8 +422,9 @@ final class Assistant {
             own.ask.inside = now
         }
         // 이미 남긴 것은, 남기지 않을 다시 하기가 대신할 수 없다.
-        if case .failed = turns.last?.state, turns.last?.isKept != true || preferences.assistKeeps { turns.removeLast() }
-        _ = begin(own.ask, own.text, own.chips, own.files)
+        var shed: [String] = []
+        if case .failed = turns.last?.state, turns.last?.isKept != true || preferences.assistKeeps { shed = turns.removeLast().shed }
+        _ = begin(own.ask, own.text, own.chips, own.files, shed: shed)
     }
 
     func stop() {
@@ -407,10 +438,16 @@ final class Assistant {
     func startOver() {
         settleTimer()
         room?.startOver()
+        forgetSent()
         (turns, last, opened, asking, allowedNext, record, recalled) = ([], nil, nil, nil, nil, nil, nil)
         (kept, dropped) = ([], [])
         leaveOver()
         tell()
+    }
+
+    /// 붙여 보낸 것 가운데 임시 폴더에 둔 것을 지운다. 보내기 전의 것은 칸에 남아 있다.
+    private func forgetSent() {
+        for own in turns.flatMap(\.files) where !attached.contains(where: { $0.id == own.id }) { AttachmentReader.forget(own.url) }
     }
 
     /// 확인하지 않은 곳이 대화보다 오래 남아 있으면 그것을 볼 자리를 만든다. 다 확인하면 사라진다.
@@ -467,7 +504,7 @@ final class Assistant {
         }
         record = own
         // 글을 고른 것은 자료가 아니다.
-        recalled = own.turns.map { .init(ask: $0.ask, answer: $0.recalled, attached: $0.chips.filter { !$0.hasPrefix("고른 글") }) }
+        recalled = own.turns.map { .init(ask: $0.ask, answer: $0.recalled, attached: $0.chips.filter { !Self.isChoice($0) }) }
         tell()
     }
 
@@ -484,7 +521,9 @@ final class Assistant {
         settleTimer()
         room?.close(waits: waits)
         room = nil
-        kept = []
+        forgetSent()
+        for own in attached { AttachmentReader.forget(own.url) }
+        (kept, attached, last) = ([], [], nil)
     }
 
     // MARK: 오는 말
@@ -503,10 +542,6 @@ final class Assistant {
                 turns[at].done.append(.init(name: Prose.plain(turns[at].answer) { [turn = turns[at]] in place($0, in: turn)?.page }, isSaid: true))
             }
             turns[at].answer = ""
-        case .shed(let number, let names) where isCurrent(number):
-            turns[at].shed = names
-            for own in kept where names.contains(own.name) { dropped.insert(own.id) }
-            kept.removeAll { names.contains($0.name) }
         case .editing(let number) where isCurrent(number): (turns[at].hasEdited, turns[at].answer, turns[at].late) = (true, "", "")
         case .thought(let number, let text) where isCurrent(number):
             if turns[at].startsThought, !turns[at].thought.isEmpty { turns[at].thought += "\n\n" }

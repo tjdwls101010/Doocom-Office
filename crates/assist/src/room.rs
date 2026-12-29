@@ -13,7 +13,6 @@ use doocom_model::{document::Document, protection::Protection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    borrow::Cow,
     collections::VecDeque,
     ffi::OsString,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -134,11 +133,6 @@ pub enum Event {
     Editing {
         number: u64,
     },
-    /// 붙인 자료가 모두 합쳐 한도를 넘어, 앞에서 붙인 이것들을 놓았다. 다시 쓰려면 다시 붙인다.
-    Shed {
-        number: u64,
-        names: Vec<String>,
-    },
     /// 답을 마쳤다. 고친 것이 있으면 `fit`을 부를 차례다. `has_edited`면 고치는 도구를 부른 적이 있다: 그런데 고친 것이 없으면 거절됐거나 달라진 것이 없다.
     Finished {
         number: u64,
@@ -171,6 +165,15 @@ pub enum Event {
         /// AI의 도구가 한 말 그대로
         said: String,
     },
+}
+
+/// 보낸 부탁
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Sent {
+    /// 부탁의 번호
+    pub number: u64,
+    /// 붙인 자료가 모두 합쳐 한도를 넘어 놓은, 앞에서 붙인 것들의 이름. 다시 쓰려면 다시 붙인다.
+    pub shed: Vec<String>,
 }
 
 /// 부탁을 보내지 못했다.
@@ -229,9 +232,11 @@ struct State {
     history: Vec<(String, String)>,
     /// 답이 말한 주소를 풀 문서들. 부탁의 번호마다 하나이고 오래된 것부터 버린다.
     told: VecDeque<(u64, Document)>,
-    since: Vec<Cow<'static, str>>,
+    since: Vec<&'static str>,
     /// 지금까지 붙인 자료
     shelf: Shelf,
+    /// 놓거나 뺀 자료에 대해 AI가 아직 듣지 못한 말. 답을 끝까지 들으면 비운다.
+    news: Vec<String>,
     /// AI가 마지막으로 안 문서
     seen: Option<Document>,
     /// 마지막 부탁과, 거기까지 AI가 읽은 문단들. 문서가 그대로면 다음 부탁이 이어받는다.
@@ -310,14 +315,19 @@ impl Room {
         Ok(Room(inside))
     }
 
-    /// 부탁을 보낸다. `session`에서 사본을 뜨고 바로 돌아온다. 답은 부탁의 번호다.
-    pub fn ask(&self, ask: Ask, session: &Session) -> Result<u64, NotAsked> {
+    /// 부탁을 보낸다. `session`에서 사본을 뜨고 바로 돌아온다. 한 부탁에 이름이 같은 자료가 둘이면 뒤의 것만 붙인다.
+    pub fn ask(&self, mut ask: Ask, session: &Session) -> Result<Sent, NotAsked> {
         let own = &self.0;
         let mut state = own.state();
         if state.turn.is_some() {
             return Err(NotAsked::Busy);
         }
         let limit = own.desk.setup.shelf;
+        let all = std::mem::take(&mut ask.attachments);
+        for own in all {
+            ask.attachments.retain(|kept| kept.name != own.name);
+            ask.attachments.push(own);
+        }
         if ask.attachments.iter().map(|own| own.size).sum::<u64>() > limit {
             return Err(NotAsked::Large(limit >> 20));
         }
@@ -348,19 +358,14 @@ impl Room {
             errand.recall(own.clone());
         }
         if state.seen.as_ref().is_some_and(|own| !session.is_at(own)) {
-            since.push("사람이 문서를 고쳤다. 앞에서 읽은 글과 주소는 낡았으니 다시 읽는다".into());
+            since.push("사람이 문서를 고쳤다. 앞에서 읽은 글과 주소는 낡았으니 다시 읽는다");
         }
         let shed = state.shelf.add(&ask.attachments, limit);
         if !shed.is_empty() {
-            since.push(
-                format!(
-                    "앞에서 붙인 자료 가운데 {}는 너무 커서 놓았다. 이제 없다",
-                    shed.join(", ")
-                )
-                .into(),
-            );
+            let told = format!("붙인 자료가 너무 많아 앞의 것을 놓았다. 이제 없다: {}", shed.join(", "));
+            state.news.push(told);
         }
-        let shelf = state.shelf.clone();
+        let (shelf, news) = (state.shelf.clone(), state.news.clone());
         let history = state.history.clone();
         let work = Arc::new(Mutex::new(Work {
             errand,
@@ -390,9 +395,6 @@ impl Room {
         let (room, selected) = (own.clone(), session.selected());
         // 긴 문서를 읽고 프로세스를 띄우는 일로 주 스레드를 붙들지 않는다.
         std::thread::spawn(move || {
-            if !shed.is_empty() {
-                (room.tell)(Event::Shed { number, names: shed });
-            }
             let mut held = work.lock().unwrap_or_else(PoisonError::into_inner);
             let Work { errand, .. } = &mut *held;
             let is_new = |own: &Attachment| ask.attachments.iter().any(|new| new.is_same(own));
@@ -405,6 +407,7 @@ impl Room {
                 visible: &ask.visible,
                 kept: shelf.all().iter().filter(|own| !is_new(own)).collect(),
                 attachments: &ask.attachments,
+                news: &news,
                 since,
                 mark: &room.mark,
             };
@@ -426,7 +429,7 @@ impl Room {
                 images,
             });
         });
-        Ok(number)
+        Ok(Sent { number, shed })
     }
 
     /// 하던 부탁을 멈춘다. 문서에는 아무것도 넣지 않는다.
@@ -443,7 +446,7 @@ impl Room {
         }
         state.remember(turn.number, turn.start, known);
         state.since = vec![
-            "앞의 부탁은 사람이 멈췄다. 그 일은 더 하지 않는다. 문서에는 아무것도 들어가지 않았으니 그때 고친 뒤의 주소도 버린다".into(),
+            "앞의 부탁은 사람이 멈췄다. 그 일은 더 하지 않는다. 문서에는 아무것도 들어가지 않았으니 그때 고친 뒤의 주소도 버린다",
         ];
         state.history.push((turn.ask, "(사람이 멈췄다)".into()));
         let agent = match turn.phase {
@@ -505,8 +508,7 @@ impl Room {
                     state.remember_start();
                     state.read = Some((number, reading));
                     state.finish("(그사이 사람이 같은 곳을 고쳐 문서에 넣지 못했다)");
-                    state.since =
-                        vec!["앞의 부탁의 결과는 그사이 사람이 같은 곳을 고쳐서 문서에 들어가지 않았다".into()];
+                    state.since = vec!["앞의 부탁의 결과는 그사이 사람이 같은 곳을 고쳐서 문서에 들어가지 않았다"];
                     let told = clash.to_string();
                     Event::Clashed { number, at, told }
                 }
@@ -580,8 +582,8 @@ impl Room {
             return false;
         }
         state
-            .since
-            .push(format!("사람이 붙였던 자료 '{}'을 이 대화에서 뺐다. 더 쓰지 않는다", own.name).into());
+            .news
+            .push(format!("사람이 이 대화에서 뺀 자료. 더 쓰지 않는다: {}", own.name));
         // 멈추기를 기다리던 프로세스도 이것이다.
         state.stopping = None;
         let agent = state.dismiss();
@@ -835,6 +837,7 @@ impl RoomInside {
                 if state.turn.as_ref().is_none_or(|own| own.number != number) {
                     return;
                 }
+                state.news.clear();
                 let own = state.turn.as_ref();
                 let has_edited = own.is_some_and(|own| own.edited.is_some());
                 let sees = own.is_some_and(|own| own.sees);
@@ -849,7 +852,7 @@ impl RoomInside {
                     state.finish(words.trim());
                     state.remember(number, start.clone(), sees.then_some(start));
                     if has_edited {
-                        state.since = vec!["앞의 부탁에서 문서는 바뀌지 않았다".into()];
+                        state.since = vec!["앞의 부탁에서 문서는 바뀌지 않았다"];
                     }
                     state.read = Some((number, reading));
                 }
@@ -925,7 +928,7 @@ impl RoomInside {
         let agent = state.dismiss();
         state.remember_start();
         state.finish("(끝까지 답하지 못했다)");
-        state.since = vec!["앞의 부탁은 끝까지 가지 못했고 문서에는 아무것도 들어가지 않았다".into()];
+        state.since = vec!["앞의 부탁은 끝까지 가지 못했고 문서에는 아무것도 들어가지 않았다"];
         drop(state);
         drop(agent);
         (self.tell)(Event::Failed {

@@ -250,6 +250,13 @@ pub unsafe extern "C" fn doocom_attachment_open(
     }
 }
 
+/// 붙인 자료의 `{"name", "size"}`. AI는 이 이름으로 부른다. 파일의 이름과 다를 수 있다(줄바꿈이 든 이름).
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_attachment_told(attachment: &DoocomAttachment) -> *mut c_char {
+    let own = &attachment.0;
+    give(json!({ "name": own.name, "size": own.size }).to_string())
+}
+
 /// 부탁하는 중이어도 돌려줘도 된다.
 ///
 /// # Safety
@@ -282,7 +289,7 @@ struct Asked {
     visible: Vec<usize>,
 }
 
-/// 부탁을 보내고 바로 돌아온다. `ask`는 `{"kind", "program", "path", "model", "effort", "mode", "text", "name", "sees", "inside", "visible"}`이고, 답은 `{"number"}`나 `{"error"}`다.
+/// 부탁을 보내고 바로 돌아온다. `ask`는 `{"kind", "program", "path", "model", "effort", "mode", "text", "name", "sees", "inside", "visible"}`이고, 답은 `{"number", "shed"}`나 `{"error"}`다. `shed`는 붙인 자료가 모두 합쳐 한도를 넘어 놓은, 앞에서 붙인 것들의 이름이다.
 ///
 /// # Safety
 /// `ask`는 0으로 끝나는 문자열, `attachments`는 살아 있는 자료 `count`개의 자리여야 한다. 0개면 null이어도 된다.
@@ -334,7 +341,7 @@ pub unsafe extern "C" fn doocom_room_ask(
         room.0.ask(ask, &session.session).map_err(|error| error.to_string())
     });
     give(
-        sent.map_or_else(|error| json!({ "error": error }), |number| json!({ "number": number }))
+        sent.map_or_else(|error| json!({ "error": error }), |sent| json!(sent))
             .to_string(),
     )
 }

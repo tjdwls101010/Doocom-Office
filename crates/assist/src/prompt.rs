@@ -2,7 +2,6 @@
 
 use crate::{Mode, Sight, attachment::Attachment, tools::view_of};
 use doocom_engine::{Errand, Part, Selected, View, templates};
-use std::borrow::Cow;
 
 /// 이보다 짧은 문서는 부탁과 함께 통째로 준다. 읽기 한 번을 아끼는 것이 짧은 부탁의 시간을 절반으로 줄인다.
 const SHORT: usize = 6_000;
@@ -38,8 +37,10 @@ pub(crate) struct Moment<'a> {
     /// 앞에서 붙인 자료와 이번에 붙인 자료
     pub kept: Vec<&'a Attachment>,
     pub attachments: &'a [Attachment],
+    /// 붙였던 자료 가운데 이제 없는 것에 대한 말. 문서를 뗀 부탁에서도 한다.
+    pub news: &'a [String],
     /// 앞의 부탁 뒤로 있었던 일
-    pub since: Vec<Cow<'static, str>>,
+    pub since: Vec<&'static str>,
     pub mark: &'a str,
 }
 
@@ -61,6 +62,7 @@ pub(crate) fn compose(moment: &Moment<'_>, errand: &mut Errand, history: &[(Stri
     } else {
         out.extend(situation(moment, errand));
     }
+    out.extend(moment.news.iter().cloned());
     if !moment.kept.is_empty() {
         out.push("앞에서 붙인 자료. 지금도 쓸 수 있다:".into());
         out.extend(moment.kept.iter().map(|own| format!("- {}", own.told(false))));
