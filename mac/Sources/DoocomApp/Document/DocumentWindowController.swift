@@ -208,7 +208,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     private var openDocument: OpenDocument {
         let own = document as? NSDocument
         let mark: OpenDocument.Mark? = state.assist.isWorking ? .working : state.assist.left > 0 ? .toCheck(state.assist.left) : state.assist.hasNews ? .news : own?.isDocumentEdited == true ? .unsaved : nil
-        return OpenDocument(id: ObjectIdentifier(self), name: own?.fileURL?.deletingPathExtension().lastPathComponent ?? own?.displayName ?? "문서", file: own?.fileURL, mark: mark)
+        return OpenDocument(id: ObjectIdentifier(self), name: own?.fileURL?.deletingPathExtension().lastPathComponent ?? own?.displayName ?? "문서", file: own?.fileURL, mark: mark, saved: own?.fileURL == nil ? nil : (own as? HancomDocument)?.savedAt, isEdited: own?.isDocumentEdited == true)
     }
     private var toldOpen: OpenDocument?
 
