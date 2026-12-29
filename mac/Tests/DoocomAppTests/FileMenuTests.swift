@@ -122,6 +122,32 @@ struct FileMenuTests {
         #expect(document.fileURL?.lastPathComponent == "3분기.hwpx" && shown.titleEditor == nil)
     }
 
+    @Test("긴 이름을 고칠 때 칸은 오른쪽의 단추들 앞까지 넓어지고, 그래도 넘치면 글자의 가운데를 자르지 않는다")
+    func roomForTitle() throws {
+        for (name, isWhole) in [("261228(보도자료) 다가오는 양자시대 질서 있는 양자내성암호 전환을 통해 새로운 체계를", true), (String(repeating: "아주 긴 이름의 문서 ", count: 6), false)] {
+            let (document, own, _) = try open("\(name).hwpx")
+            defer { document.close() }
+            let shown = try #require(own.window as? DocumentWindow)
+            shown.setFrame(NSRect(x: -4000, y: 0, width: 1240, height: 800), display: false)
+            shown.orderBack(nil)
+            defer { shown.orderOut(nil) }
+            wait { TitleEditor.title(of: shown) != nil }
+            document.rename(nil)
+            let field = try #require(shown.titleEditor?.field)
+            let font = try #require(field.font)
+            // 화면이 작은 기계에서는 macOS가 창을 줄인다. 그때는 자리가 없는 것이 맞다.
+            if shown.frame.width >= 1240 { #expect(((field.stringValue as NSString).size(withAttributes: [.font: font]).width <= field.frame.width) == isWhole, "\(field.frame.width)") }
+            // 오른쪽 끝에 그려진 글자가 없다. 있으면 다음 글자의 조각이다. 고른 색의 위아래 끝이 섞이지 않게 글자의 가운데만 본다.
+            let holder = try #require(field.superview)
+            let image = try #require(holder.bitmapImageRepForCachingDisplay(in: field.frame))
+            holder.cacheDisplay(in: field.frame, to: image)
+            let edge = (image.pixelsHigh / 3..<image.pixelsHigh * 2 / 3).compactMap { image.colorAt(x: image.pixelsWide - 1, y: $0)?.usingColorSpace(.sRGB)?.brightnessComponent }
+            #expect(edge.count > 4 && edge.max()! - edge.min()! < 0.05, "\(edge)")
+            let search = try #require(shown.toolbar?.visibleItems?.first { $0.itemIdentifier.rawValue == "search" }?.view)
+            #expect(field.convert(field.bounds, to: nil).maxX + 40 < search.convert(search.bounds, to: nil).minX)
+        }
+    }
+
     @Test("상태줄은 마지막으로 저장한 때를 말하고, 시간이 가면 따라간다")
     func lastSaved() throws {
         let now = Date(timeIntervalSince1970: 1_798_260_000)
