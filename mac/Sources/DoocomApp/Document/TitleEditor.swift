@@ -3,12 +3,13 @@ import DesignSystem
 
 /// 창의 제목을 그 자리에서 고치는 칸. 파일의 이름이 바뀐다. 확장자는 칸 밖에 두어 지울 수 없다.
 ///
-/// macOS의 '이름 변경'은 작은 창을 띄우고 확장자까지 고치게 한다. 제목의 글자는 AppKit의 것이라 그 위에 칸을 얹고 잠시 감춘다. 제목을 찾지 못하면(전체 화면) macOS의 것을 쓴다.
+/// macOS의 '이름 변경'은 작은 창을 띄우고 확장자까지 고치게 한다. 제목의 자리에 칸을 얹고, 그동안 제목은 AppKit이 거두게 한다. 글자만 투명하게 해 두면 AppKit이 다시 그릴 때 옛 이름이 칸의 뒤에 겹쳐 보인다. 제목을 찾지 못하면(전체 화면) macOS의 것을 쓴다.
 @MainActor
 final class TitleEditor: NSObject, NSTextFieldDelegate {
     private unowned let window: NSWindow
     private let document: NSDocument
-    private let title: NSTextField
+    /// 제목의 글이 있던 자리. 거둔 뒤에는 물을 수 없다.
+    private let place: CGRect
     let field = NSTextField()
     private let suffix: NSTextField
     private let name: String
@@ -41,7 +42,8 @@ final class TitleEditor: NSObject, NSTextFieldDelegate {
     /// 고칠 수 없으면 `nil`이다.
     init?(_ window: NSWindow, _ document: NSDocument, say: @escaping (String) -> Void, finish: @escaping () -> Void) {
         guard let url = document.fileURL, let title = Self.title(of: window), let holder = Self.holder(of: title, in: window) else { return nil }
-        (self.window, self.document, self.title, self.say, self.finish) = (window, document, title, say, finish)
+        (self.window, self.document, self.say, self.finish) = (window, document, say, finish)
+        place = title.convert(title.bounds, to: holder)
         name = url.deletingPathExtension().lastPathComponent
         (origin, identity) = (url, Self.identity(url))
         suffix = NSTextField(labelWithString: url.pathExtension.isEmpty ? "" : ".\(url.pathExtension)")
@@ -52,7 +54,7 @@ final class TitleEditor: NSObject, NSTextFieldDelegate {
         field.cell?.wraps = false
         (suffix.font, suffix.textColor) = (title.font, Palette.secondaryText)
         field.setAccessibilityLabel("파일 이름")
-        title.alphaValue = 0
+        window.titleVisibility = .hidden
         holder.addSubview(field)
         holder.addSubview(suffix)
         fit()
@@ -76,7 +78,6 @@ final class TitleEditor: NSObject, NSTextFieldDelegate {
 
     private func fit() {
         guard let holder = field.superview else { return }
-        let place = title.convert(title.bounds, to: holder)
         suffix.sizeToFit()
         // 오른쪽의 단추들까지는 가지 않는다.
         let room = max(80, min(420, holder.bounds.maxX - place.minX - suffix.frame.width - 330))
@@ -140,7 +141,9 @@ final class TitleEditor: NSObject, NSTextFieldDelegate {
     private func end() {
         guard !isDone else { return }
         isDone = true
-        title.alphaValue = 1
+        window.titleVisibility = .visible
+        // 다음에 그릴 때까지 제목이 없으면, 바로 또 고치려 할 때 자리를 찾지 못한다.
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
         let hadFocus = field.currentEditor() != nil
         field.removeFromSuperview()
         suffix.removeFromSuperview()
