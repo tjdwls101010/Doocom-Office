@@ -23,7 +23,7 @@ final class CloseAsker: NSObject {
 
     /// 모두 닫아도 된다고 했으면 참, 하나라도 취소하거나 저장하지 못했거나 대화상자가 열려 있으면 거짓을 준다. 어느 쪽이든 닫지는 않는다. 묻는 중에 또 부르면 묻고 있는 문서를 앞으로 가져온다.
     func ask(_ then: @escaping (Bool) -> Void) {
-        guard self.then == nil else { return asking?.windowControllers.first?.window?.makeKeyAndOrderFront(nil) ?? () }
+        guard self.then == nil else { return asking?.windowControllers.first?.window.map(Tabs.bring) ?? () }
         (self.then, agreed, isCalledOff) = (then, [:], false)
         next()
     }

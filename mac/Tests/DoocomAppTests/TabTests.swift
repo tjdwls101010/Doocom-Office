@@ -340,17 +340,23 @@ final class TabTests {
             decoder.requiresSecureCoding = false
             controller(own).restoreState(with: decoder)
         }
+        // 묶기 전에 복구본이 하나를 갈음했다. 닫힌 윈도우가 아니라 새 윈도우가 묶인다.
+        let (old, replaced) = (documents[2], try open("나 (복구).hwpx"))
+        Tabs.replace(window(old), with: window(replaced))
+        old.close()
+        documents.removeLast()
+        documents[2] = replaced
         // 파일을 열며 켜서, 그 문서가 되살린 것의 옆 탭으로 먼저 자리를 잡았다.
         let new = try ["새것 1", "새것 2", "새것 3"].map { try open("\($0).hwpx") }
         for own in new { Tabs.insert(window(own), after: Tabs.all(with: window(documents[2])).last!) }
         Tabs.select(window(new[2]))
         Tabs.rejoin()
-        #expect(names(documents[3]).filter { !$0.hasPrefix("새것") } == ["가", "나", "다"] && names(documents[3]).filter { $0.hasPrefix("새것") } == ["새것 1", "새것 2", "새것 3"], "\(names(documents[3]))")
+        #expect(names(documents[3]).filter { !$0.hasPrefix("새것") } == ["가", "나 (복구)", "다"] && names(documents[3]).filter { $0.hasPrefix("새것") } == ["새것 1", "새것 2", "새것 3"], "\(names(documents[3]))")
         #expect(shown(new[2]) == "새것 3" && names(documents[0]) == ["라"])
         // 새로 연 것이 없으면 보던 탭이다.
         for own in new { own.close() }
         documents.removeLast(3)
-        #expect(names(documents[3]) == ["가", "나", "다"])
+        #expect(names(documents[3]) == ["가", "나 (복구)", "다"])
     }
 
     @Test("새 판으로 다시 켤 때 묶음과 차례와 고른 탭을 적고, 0.4.1이 적은 것은 문서마다 따로 연다")
@@ -373,6 +379,11 @@ final class TabTests {
         leaving.write()
         Leaving(store: store).reopen()
         #expect(groups == [Leaving.Group(files: Array(files[..<3]), selected: files[1]), Leaving.Group(files: [files[3]], selected: files[3])])
+        // 고른 탭이 저장한 적 없는 문서였으면 고른 파일이 없다.
+        store.set([files[0].path], forKey: "reopenAfterUpdate")
+        store.set([["files": [files[0].path], "selected": ""]], forKey: "reopenTabsAfterUpdate")
+        Leaving(store: store).reopen()
+        #expect(groups == [Leaving.Group(files: [files[0]], selected: nil)])
         store.set(files.map(\.path), forKey: "reopenAfterUpdate")
         Leaving(store: store).reopen()
         #expect(groups == files.map { Leaving.Group(files: [$0], selected: nil) })

@@ -71,6 +71,8 @@ enum Tabs {
 
     /// `old`가 있던 자리와 크기를 `new`가 이어받고, `old`는 화면에서 빠진다. 앞에 보이던 것이면 `new`가 보인다.
     static func replace(_ old: NSWindow, with new: NSWindow) {
+        // 아직 묶기 전이면, 적어 둔 자리도 이어받는다. 그대로 두면 닫힌 윈도우가 묶인다.
+        for (group, all) in remembered { remembered[group] = all.map { $0.window === old ? ($0.at, new, $0.isShown) : $0 } }
         let (group, wasShown) = (all(with: old), isShown(old))
         if let own = new.windowController as? DocumentWindowController, let other = old.windowController as? DocumentWindowController {
             own.wear(other.options)
@@ -114,11 +116,20 @@ enum Tabs {
 
     // MARK: 옮기기
 
+    /// 묶음에서 이 문서로 가고, 그 윈도우를 앞으로 꺼낸다.
+    static func bring(_ window: NSWindow) {
+        select(window)
+        window.makeKeyAndOrderFront(nil)
+    }
+
     /// 이 문서로 간다. 치던 글자는 떠나기 전에 넣는다.
     static func select(_ window: NSWindow) {
         guard let group = window.tabGroup, all(with: window).count > 1, group.selectedWindow !== window else { return }
         (group.selectedWindow?.windowController as? DocumentWindowController)?.leave()
-        let isKey = group.selectedWindow?.isKeyWindow == true
+        // 모양 창에 치고 있었으면 키는 그 창이다. 탭을 바꾼 뒤에 감추면 macOS가 주인인 옛 탭을 앞으로 꺼내, 두 문서가 겹쳐 보인다.
+        let key = NSApplication.shared.keyWindow
+        let isKey = key.map { $0 === group.selectedWindow || $0.parent === group.selectedWindow } ?? false
+        (group.selectedWindow?.windowController as? DocumentWindowController)?.followPanels(isShown: false)
         if let own = window.windowController as? DocumentWindowController, let other = group.selectedWindow?.windowController as? DocumentWindowController { own.comeForward(from: other) }
         group.selectedWindow = window
         if isKey { window.makeKeyAndOrderFront(nil) }
@@ -140,7 +151,7 @@ enum Tabs {
         let shown = group.selectedWindow ?? window
         var (left, frame, screen) = (group.windows, shown.frame, shown.screen)
         // 전체 화면의 크기는 윈도우의 크기가 아니다.
-        if window.styleMask.contains(.fullScreen), let own = window.windowController as? DocumentWindowController { frame.size = DocumentWindowController.size(own.preferences.windowSize, on: window.screen) }
+        if shown.styleMask.contains(.fullScreen), let own = window.windowController as? DocumentWindowController { frame.size = DocumentWindowController.size(own.preferences.windowSize, on: shown.screen) }
         (window.windowController as? DocumentWindowController)?.leave()
         group.removeWindow(window)
         let wanted = CGRect(origin: origin ?? NSPoint(x: frame.minX + 28, y: frame.minY - 28), size: frame.size)

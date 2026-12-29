@@ -231,6 +231,28 @@ struct ComparingTests {
         #expect(pane.lead == nil)
     }
 
+    @Test("파일을 읽는 사이에 다른 탭으로 갔으면 그 탭의 사이드바를 열지 않고, 돌아오면 비교를 보인다")
+    func behind() async throws {
+        let allows = NSWindow.allowsAutomaticWindowTabbing
+        defer { NSWindow.allowsAutomaticWindowTabbing = allows }
+        NSWindow.allowsAutomaticWindowTabbing = false
+        let (one, other) = (Bench(try Report.make()), Bench(try Report.make()))
+        let (first, second) = (try #require(one.window.window), try #require(other.window.window))
+        defer { for own in [first, second] { own.close() } }
+        for own in [one, other] { own.window.change { $0.sidebar = false } }
+        Tabs.insert(second, after: first)
+        Tabs.select(first)
+        let file = try temporaryFolder().appending(path: "회신.hwpx")
+        _ = try Report.make().save(to: file, allowingLoss: true)
+        one.window.compare(withFile: file)
+        Tabs.select(second)
+        try await wait { one.window.comparing != nil }
+        #expect(!one.window.options.sidebar && !other.window.options.sidebar)
+        Tabs.select(first)
+        try await wait { one.window.options.sidebar }
+        #expect(one.window.options.sidebar && one.window.workspace.sidebar.pane == .history && one.window.workspace.compareBar.isOn)
+    }
+
     @Test("비교할 파일이 암호 문서면 여는 때처럼 묻고, 읽지 못하면 까닭을 말한다. 읽는 동안 끝내면 켜지지 않는다")
     func lockedFiles() async throws {
         let (bench, pane) = try open()

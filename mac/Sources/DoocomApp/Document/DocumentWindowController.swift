@@ -38,11 +38,13 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     private var (told, toldDropped): (UInt64?, UInt64?) = (nil, nil)
     /// 두컴 AI가 답하는 동안 기록 목록에서 다른 때로 갔다.
     private var leftWhileWorking = false
+    /// 뒤의 탭에 있는 동안 시작한 비교를 아직 보이지 않았다.
+    var owesComparison = false
     /// 지난 때와 비교하는 동안에만 있다.
     var comparing: Comparing?
+    var isComparing: Bool { comparing != nil }
     /// 비교하려고 읽고 있는 파일
     var otherFile: URL?
-    var isComparing: Bool { comparing != nil }
     /// 두컴 AI를 켰을 때만 있다.
     var assistant: Assistant?
     /// 쓰는 일의 어디쯤인지 마지막으로 물은 답
@@ -195,12 +197,20 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         if isShown != wasShown || groupWatch.isEmpty != wasAlone {
             (wasShown, wasAlone, followedSize) = (isShown, groupWatch.isEmpty, window.frame.size)
             if !isShown { leave() }
-            for own in [dialog?.floating, looks?.floating] { own?.follow(window, isShown: isShown) }
+            followPanels(isShown: isShown)
+            // 뒤에 있는 동안 비교가 시작됐다. 탭을 다 바꾼 뒤에 연다.
+            if isShown, owesComparison { RunLoop.main.perform(inModes: [.common]) { [weak self] in MainActor.assumeIsolated { self?.revealComparison() } } }
         }
-        showOpen()
-        // 뒤의 탭에서 끝난 답은 아직 보지 않은 것이다.
+        // 뒤의 탭에서 끝난 답은 아직 보지 않은 것이다. 앞으로 나왔으면 본 것이라, 목록보다 먼저 거둔다.
         assistant?.isShown = isShown && state.panels.assist
-        if state.tabs != Tabs.all(with: window).count { scheduleRefresh() }
+        showOpen()
+        if state.tabs != Tabs.all(with: window).count || state.assist.hasNews != assistant?.hasNews ?? false { scheduleRefresh() }
+    }
+
+    /// 떠 있는 모양 창은 제 문서를 따라 숨고 돌아온다.
+    func followPanels(isShown: Bool) {
+        guard let window else { return }
+        for own in [dialog?.floating, looks?.floating] { own?.follow(window, isShown: isShown) }
     }
 
     // MARK: 열린 문서
@@ -208,7 +218,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// 목록에서 이 문서의 줄
     private var openDocument: OpenDocument {
         let own = document as? NSDocument
-        let mark: OpenDocument.Mark? = state.assist.isWorking ? .working : state.assist.left > 0 ? .toCheck(state.assist.left) : state.assist.hasNews ? .news : own?.isDocumentEdited == true ? .unsaved : nil
+        let mark: OpenDocument.Mark? = state.assist.isWorking ? .working : state.assist.left > 0 ? .toCheck(state.assist.left) : assistant?.hasNews == true ? .news : own?.isDocumentEdited == true ? .unsaved : nil
         return OpenDocument(id: ObjectIdentifier(self), name: own?.fileURL?.deletingPathExtension().lastPathComponent ?? own?.displayName ?? "문서", file: own?.fileURL, mark: mark, saved: own?.fileURL == nil ? nil : (own as? HancomDocument)?.savedAt, isEdited: own?.isDocumentEdited == true)
     }
     private var toldOpen: OpenDocument?
@@ -531,7 +541,7 @@ extension DocumentWindowController {
     /// 창을 닫거나 앱을 끝내려 한다. 떠 있는 모양 창을 어떻게 할지는 사람이 정한다.
     func holdsClosing(before what: String = "닫기") -> Bool {
         guard let trying else { return false }
-        window?.makeKeyAndOrderFront(nil)
+        window.map(Tabs.bring)
         trying.comeForward(saying: "\(what) 전에 이 모양을 어떻게 할지 골라 주세요: “설정” 또는 “취소”")
         return true
     }
