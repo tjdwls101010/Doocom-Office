@@ -63,7 +63,7 @@ pub unsafe extern "C" fn doocom_type_text(
     }))
 }
 
-/// 커서가 있는 문단의 `start`에서 `end`까지(UTF-16)를 바꿔 친다. 입력기가 방금 넣은 글자를 고쳐 넣을 때 쓴다. 이어서 친 것으로 보아 한 번에 되돌려진다. 성공이면 null, 실패면 이유
+/// 커서가 있는 문단의 `start`에서 `end`까지(UTF-16)를 바꿔 친다. 입력기가 방금 넣은 글자를 고쳐 넣을 때 쓴다. `erasing`이면 지우기 글쇠로 자모를 뺀 것이라 이어 지운 것과, 아니면 이어 친 것과 한 번에 되돌려진다. 성공이면 null, 실패면 이유
 ///
 /// # Safety
 /// `text`는 0으로 끝나는 문자열이어야 한다.
@@ -74,12 +74,17 @@ pub unsafe extern "C" fn doocom_type_over(
     end: usize,
     text: *const c_char,
     seconds: f64,
+    erasing: bool,
 ) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let text = unsafe { take(text) };
     error_text(guard(internal(), || {
         let text = text?.unwrap_or_default();
-        let result = session.session.type_over(start..end, text, since_launch(seconds));
+        let (session, when) = (&mut session.session, since_launch(seconds));
+        let result = match erasing {
+            true => session.erase_over(start..end, text, when),
+            false => session.type_over(start..end, text, when),
+        };
         result.map_err(|error| error.to_string())
     }))
 }
@@ -122,17 +127,14 @@ pub extern "C" fn doocom_composing_length(session: &mut DoocomSession) -> usize 
     })
 }
 
-/// 선택한 글이나 커서 옆의 한 글자를 지운다. 성공이면 null, 실패면 이유
+/// 선택한 글이나 커서 옆의 한 글자를 지운다. `seconds`는 `doocom_type_text`의 것과 같고, 이어서 지운 글자는 한 번에 되돌려진다. 성공이면 null, 실패면 이유
 #[unsafe(no_mangle)]
-pub extern "C" fn doocom_delete(session: &mut DoocomSession, forward: bool) -> *mut c_char {
+pub extern "C" fn doocom_delete(session: &mut DoocomSession, forward: bool, seconds: f64) -> *mut c_char {
     error_text(guard(internal(), || {
-        let session = &mut session.session;
-        let result = if forward {
-            session.delete_forward()
-        } else {
-            session.delete_backward()
-        };
-        result.map_err(|error| error.to_string())
+        session
+            .session
+            .erase(forward, since_launch(seconds))
+            .map_err(|error| error.to_string())
     }))
 }
 

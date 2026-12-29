@@ -157,9 +157,9 @@ public final class EngineSession {
         try check(doocom_type_text(raw, text, time))
     }
 
-    /// 커서가 있는 문단의 한 범위를 바꿔 친다. 입력기가 방금 넣은 글자를 고쳐 넣는 것이라, 앞서 친 것과 한 번에 되돌려진다.
-    public func type(_ text: String, over range: NSRange, at time: TimeInterval) throws {
-        try check(doocom_type_over(raw, UInt(range.location), UInt(NSMaxRange(range)), text, time))
+    /// 커서가 있는 문단의 한 범위를 바꿔 친다. 입력기가 방금 넣은 글자를 고쳐 넣는 것이라, 앞서 친 것과 한 번에 되돌려진다. 지우기 글쇠로 자모를 뺀 것이면 이어 지운 것과 함께다.
+    public func type(_ text: String, over range: NSRange, at time: TimeInterval, isErasing: Bool) throws {
+        try check(doocom_type_over(raw, UInt(range.location), UInt(NSMaxRange(range)), text, time, isErasing))
     }
 
     /// 조합 중인 글자를 바꾼다. 빈 글이면 조합을 버린다.
@@ -174,8 +174,8 @@ public final class EngineSession {
     /// 조합 중인 글자의 길이(UTF-16 단위). 조합 중이 아니면 0이다.
     public var composingLength: Int { Int(doocom_composing_length(raw)) }
 
-    public func delete(forward: Bool) throws {
-        try check(doocom_delete(raw, forward))
+    public func delete(forward: Bool, at time: TimeInterval) throws {
+        try check(doocom_delete(raw, forward, time))
     }
 
     /// 낱말이나 줄을 지우는 글쇠가 커서를 옮기며 고른 글을 지운다. 그 사이에 달린 떠 있는 개체는 남긴다.

@@ -480,7 +480,7 @@ char *_Nullable doocom_type_text(struct DoocomSession *_Nonnull session,
                                  double seconds);
 
 /**
- * 커서가 있는 문단의 `start`에서 `end`까지(UTF-16)를 바꿔 친다. 입력기가 방금 넣은 글자를 고쳐 넣을 때 쓴다. 이어서 친 것으로 보아 한 번에 되돌려진다. 성공이면 null, 실패면 이유
+ * 커서가 있는 문단의 `start`에서 `end`까지(UTF-16)를 바꿔 친다. 입력기가 방금 넣은 글자를 고쳐 넣을 때 쓴다. `erasing`이면 지우기 글쇠로 자모를 뺀 것이라 이어 지운 것과, 아니면 이어 친 것과 한 번에 되돌려진다. 성공이면 null, 실패면 이유
  *
  * # Safety
  * `text`는 0으로 끝나는 문자열이어야 한다.
@@ -489,7 +489,8 @@ char *_Nullable doocom_type_over(struct DoocomSession *_Nonnull session,
                                  uintptr_t start,
                                  uintptr_t end,
                                  const char *_Nullable text,
-                                 double seconds);
+                                 double seconds,
+                                 bool erasing);
 
 /**
  * 조합 중인 글자를 바꾼다. 빈 글이면 조합을 버린다. 성공이면 null, 실패면 이유
@@ -512,9 +513,11 @@ void doocom_commit_composing(struct DoocomSession *_Nonnull session);
 uintptr_t doocom_composing_length(struct DoocomSession *_Nonnull session);
 
 /**
- * 선택한 글이나 커서 옆의 한 글자를 지운다. 성공이면 null, 실패면 이유
+ * 선택한 글이나 커서 옆의 한 글자를 지운다. `seconds`는 `doocom_type_text`의 것과 같고, 이어서 지운 글자는 한 번에 되돌려진다. 성공이면 null, 실패면 이유
  */
-char *_Nullable doocom_delete(struct DoocomSession *_Nonnull session, bool forward);
+char *_Nullable doocom_delete(struct DoocomSession *_Nonnull session,
+                              bool forward,
+                              double seconds);
 
 bool doocom_undo(struct DoocomSession *_Nonnull session);
 

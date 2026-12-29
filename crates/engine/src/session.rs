@@ -1001,6 +1001,25 @@ impl Session {
         if self.picked.is_some() {
             return self.type_text(text, when);
         }
+        let started = self.history.typed_at().unwrap_or(when);
+        self.put_over(TYPING, range, text, Typed { started, ended: when })
+    }
+
+    /// `type_over`와 같지만 지우기 글쇠를 누른 것이다. 두벌식은 방금 친 글자를 지울 때 자모를 하나씩 뺀 글자로 바꿔 넣는다. 이어지는 `erase`와 한 번에 되돌려진다.
+    ///
+    /// 바꿔 넣는 글만 보고는 모른다. "가바"를 칠 때도 "갑"이 "가"로 줄어든다.
+    pub fn erase_over(&mut self, range: Range<usize>, text: &str, when: Duration) -> Result<(), CommandError> {
+        if self.picked.is_some() {
+            return self.erase(false, when);
+        }
+        let typed = Typed {
+            started: when,
+            ended: when,
+        };
+        self.put_over(DELETING, range, text, typed)
+    }
+
+    fn put_over(&mut self, name: &str, range: Range<usize>, text: &str, typed: Typed) -> Result<(), CommandError> {
         self.commit_composing();
         let before = (self.anchor.clone(), self.caret.clone());
         let path = self.caret.path.clone();
@@ -1011,9 +1030,8 @@ impl Session {
             })
         };
         (self.anchor, self.caret) = (at(range.start), at(range.end));
-        let started = self.history.typed_at().unwrap_or(when);
         let recorded = self.history.recorded();
-        let result = self.edit_at_caret(TYPING, text, Some(Typed { started, ended: when }));
+        let result = self.edit_at_caret(name, text, Some(typed));
         if result.is_err() {
             (self.anchor, self.caret) = before;
         } else if self.history.recorded() != recorded {
@@ -1099,9 +1117,52 @@ impl Session {
         self.delete_toward(Motion::Right, None)
     }
 
+    /// 지우기 글쇠를 한 번 눌렀다. `when`은 앱이 켜진 뒤로 흐른 시간이다.
+    ///
+    /// 이어서 지운 글자는 되돌리기 한 번으로 묶이고, 친 글과 같은 데서 끊긴다. 고른 것을 지우거나 문단을 합친 것은 저마다 한 번이다.
+    pub fn erase(&mut self, forward: bool, when: Duration) -> Result<(), CommandError> {
+        self.refuse_trying()?;
+        self.commit_composing();
+        let motion = if forward { Motion::Right } else { Motion::Left };
+        let start = self.caret.clone();
+        let other = self.target(motion);
+        let is_letter = self.picked.is_none()
+            && self.selection().is_none()
+            && other.path == start.path
+            && other != start
+            && !self.passes_control(&start, &other);
+        if !is_letter {
+            return self.delete_toward(motion, None);
+        }
+        let recorded = self.history.recorded();
+        self.anchor = other;
+        let typed = Typed {
+            started: when,
+            ended: when,
+        };
+        let result = self.edit_at_caret(DELETING, "", Some(typed));
+        if result.is_err() {
+            self.anchor = self.caret.clone();
+        } else if self.history.recorded() != recorded {
+            // 지운 글자를 고른 채로 되돌리면 다음에 치는 글이 그 글자를 지운다.
+            self.history.began_at(start.clone(), start);
+        }
+        result
+    }
+
+    /// 한 문단의 두 자리 사이에 글자가 아닌 것(그림, 표, 필드)이 있는가
+    fn passes_control(&self, one: &Position, other: &Position) -> bool {
+        let between = one.offset.min(other.offset)..one.offset.max(other.offset);
+        let paragraph = self.document.paragraph(&one.path);
+        paragraph.is_some_and(|own| own.controls().any(|(offset, _)| between.contains(&offset)))
+    }
+
     fn delete_toward(&mut self, motion: Motion, name: Option<&str>) -> Result<(), CommandError> {
         self.refuse_trying()?;
         self.commit_composing();
+        let start = self.caret.clone();
+        let recorded = self.history.recorded();
+        let mut passed = false;
         let command = match self.selected() {
             Selected::Object { object } => Some(("object.delete", json!({ "object": object }))),
             Selected::Cells { table, cells, .. } => Some(("cell.clear", json!({ "table": table, "cells": cells }))),
@@ -1120,6 +1181,7 @@ impl Session {
                 return self.select_object(&object);
             }
             self.anchor = other;
+            passed = true;
         }
         // 글이 없이 구역이나 단 설정이 나뉜 자리만 골랐다. 지울 것은 그 나눔이다.
         if let (true, Some(own)) = (self.sections_selected().is_empty(), self.selection()) {
@@ -1128,6 +1190,9 @@ impl Session {
         let result = self.edit_at_caret(name.unwrap_or(DELETING), "", None);
         if result.is_err() {
             self.anchor = self.caret.clone();
+        } else if passed && self.history.recorded() != recorded {
+            // 고른 것이 없었다. 되살린 것을 고른 채로 되돌리면 다음에 치는 글이 그것을 다시 지운다.
+            self.history.began_at(start.clone(), start);
         }
         self.history.seal();
         result

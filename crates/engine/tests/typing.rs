@@ -126,6 +126,125 @@ fn 쉬거나_움직이거나_줄을_바꾸면_기록이_나뉜다() {
 }
 
 #[test]
+fn 이어_지운_글자는_한_번에_돌아오고_친_글과는_따로다() {
+    // 표본의 둘째 문단은 "라마바"다.
+    let mut session = sample();
+    session.move_to(at(1, 3), false);
+    session.type_text("abcd", ms(0)).unwrap();
+    for time in [100, 200, 300, 900, 1800] {
+        session.erase(false, ms(time)).unwrap();
+    }
+    assert_eq!(texts(&session)[1], "라마");
+    assert!(session.undo());
+    assert_eq!(texts(&session)[1], "라마바abcd", "친 글까지 되돌리지 않는다");
+    assert_eq!(
+        (session.selection(), session.caret().offset),
+        (None, 7),
+        "지우기 전의 커서다"
+    );
+    assert!(session.redo());
+    assert_eq!((texts(&session)[1].as_str(), session.caret().offset), ("라마", 2));
+    assert!(session.undo() && session.undo());
+    assert_eq!(texts(&session)[1], "라마바");
+    // 앞으로 지우는 글쇠도 같다.
+    session.move_to(at(1, 0), false);
+    session.erase(true, ms(5000)).unwrap();
+    session.erase(true, ms(5100)).unwrap();
+    assert_eq!(texts(&session)[1], "바");
+    assert!(session.undo());
+    assert_eq!((texts(&session)[1].as_str(), session.caret().offset), ("라마바", 0));
+}
+
+/// macOS의 두벌식은 방금 친 글자를 지울 때 자모를 하나씩 뺀 글자로 바꿔 넣고, 다 빠진 뒤에 지우기를 보낸다. 실제 글쇠로 "한글"을 치고 지우며 적은 차례다(macOS 26, 2026-12-29).
+#[test]
+fn 입력기가_자모를_빼며_지운_것도_지우기_하나로_돌아온다() {
+    let mut session = sample();
+    session.move_to(at(1, 0), false);
+    type_hangul(&mut session, 0);
+    assert_eq!(texts(&session)[1], "한글라마바");
+    let mut time = 1000;
+    let mut next = || {
+        time += 100;
+        ms(time)
+    };
+    session.erase_over(1..2, "그", next()).unwrap();
+    session.erase_over(1..2, "ㄱ", next()).unwrap();
+    session.erase_over(1..2, "ㄱ", next()).unwrap();
+    session.erase(false, next()).unwrap();
+    session.erase(false, next()).unwrap();
+    assert_eq!(texts(&session)[1], "라마바");
+    assert!(session.undo());
+    assert_eq!(texts(&session)[1], "한글라마바");
+    assert_eq!((session.selection(), session.caret().offset), (None, 2));
+    assert!(session.undo());
+    assert_eq!(texts(&session)[1], "라마바");
+}
+
+/// 되살린 것이 골라져 있으면 다음에 친 글이 그것을 다시 지운다.
+#[test]
+fn 지운_것을_되돌리면_고르지_않은_채로_지우기_전의_커서에_있다() {
+    for forward in [false, true] {
+        // 문단을 합친 것
+        let mut session = sample();
+        let start = if forward { at(0, 4) } else { at(1, 0) };
+        let before = texts(&session);
+        session.move_to(start.clone(), false);
+        session.erase(forward, ms(0)).unwrap();
+        assert_eq!(texts(&session).len(), before.len() - 1);
+        assert!(session.undo());
+        assert_eq!((session.selection(), session.caret()), (None, &start));
+        session.type_text("X", ms(2000)).unwrap();
+        assert_eq!(texts(&session).len(), before.len(), "문단이 다시 붙지 않는다");
+        // 글자처럼 놓인 표를 지운 것
+        let mut session = sample();
+        let table = session.document().sections[0].paragraphs[2].clone();
+        let (at_table, _) = table.controls().next().expect("표본의 셋째 문단에는 표가 있다");
+        let start = at(2, if forward { at_table } else { at_table + 1 });
+        session.move_to(start.clone(), false);
+        session.erase(forward, ms(0)).unwrap();
+        assert_eq!(session.document().sections[0].paragraphs[2].controls().count(), 0);
+        assert!(session.undo());
+        assert_eq!((session.selection(), session.caret()), (None, &start));
+        session.type_text("X", ms(2000)).unwrap();
+        assert_eq!(session.document().sections[0].paragraphs[2].controls().count(), 1);
+    }
+}
+
+#[test]
+fn 쉬거나_움직이거나_문단을_합치거나_고른_글을_지우면_지운_기록이_나뉜다() {
+    let undo_count = |act: &dyn Fn(&mut Session)| {
+        let mut session = sample();
+        session.move_to(at(1, 3), false);
+        session.erase(false, ms(0)).unwrap();
+        act(&mut session);
+        session.erase(false, ms(1500)).unwrap();
+        std::iter::from_fn(|| session.undo().then_some(())).count()
+    };
+    assert_eq!(undo_count(&|_| {}), 2, "1초 넘게 쉼");
+    assert_eq!(undo_count(&|s| s.erase(false, ms(900)).unwrap()), 1);
+    let moved = |s: &mut Session| {
+        s.erase(false, ms(900)).unwrap();
+        s.move_caret(Motion::Left, false);
+        s.move_caret(Motion::Right, false);
+    };
+    assert_eq!(undo_count(&moved), 2);
+    // 두 글자를 더 지워 빈 문단이 되면, 다음 지우기는 앞 문단과 합친다.
+    let joined = |s: &mut Session| {
+        s.erase(false, ms(700)).unwrap();
+        s.erase(false, ms(800)).unwrap();
+        s.erase(false, ms(900)).unwrap();
+    };
+    assert_eq!(undo_count(&joined), 3);
+    let selected = |s: &mut Session| {
+        s.move_caret(Motion::Left, true);
+        s.erase(false, ms(900)).unwrap();
+    };
+    assert_eq!(undo_count(&selected), 3);
+    // 지운 뒤에 친 글은 새 기록이다.
+    assert_eq!(undo_count(&|s| s.type_text("글", ms(900)).unwrap()), 3);
+}
+
+#[test]
 fn 조합_중에_다른_곳을_누르면_그_자리에서_확정된다() {
     let mut session = sample();
     session.move_to(at(1, 0), false);
