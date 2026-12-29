@@ -43,9 +43,9 @@ struct ComparingTests {
         try bench.session.run([EngineOperation("para.delete", ["from": "s1/p6", "to": "s1/p6"])])
         bench.page.refresh(contentChanged: true)
         let (before, steps) = (texts(bench), bench.session.history.steps)
-        bench.window.compare(with: .step(0), named: "연 때의 문서")
+        bench.window.compare(with: .step(0), named: "문서를 연 시점")
         bench.settle()
-        #expect(bar.isOn && !bar.isHidden && bar.told == "연 때의 문서와 비교 · 바뀐 곳 2")
+        #expect(bar.isOn && !bar.isHidden && bar.told == "문서를 연 시점과 비교 · 바뀐 곳 2")
         #expect(pane.spots.map(\.kind) == [.text, .removed] && !pane.isHidden && bench.window.workspace.sidebar.history.isHidden)
         #expect(texts(bench) == before && bench.session.history.steps == steps && bench.session.isModified)
         for (look, appearance) in Screen.appearances {
@@ -68,24 +68,24 @@ struct ComparingTests {
         #expect(bench.page.reviewMarks.badges.isEmpty)
     }
 
-    @Test("줄을 고르면 본문이 그리로 가고 앞의 글이 펼쳐진다. 이곳만 되돌리면 다음 줄이 펼쳐지고 ⌘Z로 다시 산다")
+    @Test("줄을 고르면 본문이 그리로 가고 앞의 글이 펼쳐진다. 한 변경만 되돌리면 다음 줄이 펼쳐지고 ⌘Z로 다시 산다")
     func reverting() throws {
         let (bench, pane) = try open()
         let before = texts(bench)
         for (index, text) in ["하나 ", "둘 ", "셋 "].enumerated() { try write(text, at: "s1/p\(index * 2 + 3)@0", bench) }
         let after = texts(bench)
-        bench.window.compare(with: .step(0), named: "연 때의 문서")
+        bench.window.compare(with: .step(0), named: "문서를 연 시점")
         let window = try #require(bench.window.window)
         window.makeFirstResponder(pane.table)
         pane.table.selectRowIndexes([1], byExtendingSelection: false)
         #expect(pane.opened == pane.spots[1].id && window.firstResponder === pane.table)
         #expect(bench.session.place?.from.hasPrefix("s1/p5") == true, "\(bench.session.place?.from ?? "")")
         let row = pane.cell(1)
-        #expect(row.descendants(Label.self).contains { $0.stringValue.hasPrefix("그때: ") })
+        #expect(row.descendants(Label.self).contains { $0.stringValue.hasPrefix("이전: ") })
         #expect(pane.rowHeight(1) > pane.rowHeight(0))
         // Tab이 목록에서 펼친 줄의 단추로 간다.
         bench.settle()
-        #expect(FocusOrder.stops(in: bench.window.workspace.sidebar).contains { ($0 as? PillButton)?.title == "이곳만 되돌리기" })
+        #expect(FocusOrder.stops(in: bench.window.workspace.sidebar).contains { ($0 as? PillButton)?.title == "이 변경만 되돌리기" })
         try #require(row.descendants(PillButton.self).first).press()
         #expect(!texts(bench).contains { $0.hasPrefix("둘 ") } && texts(bench).contains { $0.hasPrefix("셋 ") } && pane.spots.count == 2 && pane.opened == pane.spots[1].id && pane.table.selectedRow == 1)
         #expect(bench.window.workspace.compareBar.told.hasSuffix("바뀐 곳 2"))
@@ -108,7 +108,7 @@ struct ComparingTests {
         for (index, text) in ["하나 ", "둘 ", "셋 "].enumerated() { try write(text, at: "s1/p\(index * 2 + 3)@0", bench) }
         bench.window.refreshNow()
         #expect(CommandTable["tools.compare.next"].unavailable(in: bench.window.stateNow) != nil)
-        bench.window.compare(with: .step(0), named: "연 때의 문서")
+        bench.window.compare(with: .step(0), named: "문서를 연 시점")
         bench.window.refreshNow()
         bench.window.perform("tools.compare.next")
         let first = pane.opened
@@ -137,7 +137,7 @@ struct ComparingTests {
         #expect(history.rows.count == 4 && table.menuOf(3) == nil)
         for (row, count) in [(0, 2), (1, 1), (2, 1)] {
             let item = try #require(table.menuOf(row)?.items.first)
-            #expect(item.title == "이때와 지금 비교")
+            #expect(item.title == "이 시점과 비교")
             _ = item.target?.perform(item.action)
             #expect(bench.window.workspace.sidebar.compare.spots.count == count, "\(row)")
             bench.window.endComparing()
@@ -149,7 +149,7 @@ struct ComparingTests {
     func keyboard() throws {
         let (bench, pane) = try open()
         for (index, text) in ["하나 ", "둘 ", "셋 "].enumerated() { try write(text, at: "s1/p\(index * 2 + 3)@0", bench) }
-        bench.window.compare(with: .step(0), named: "연 때의 문서")
+        bench.window.compare(with: .step(0), named: "문서를 연 시점")
         let window = try #require(bench.window.window)
         window.makeFirstResponder(pane.table)
         pane.table.selectRowIndexes([0], byExtendingSelection: false)
@@ -167,7 +167,7 @@ struct ComparingTests {
     func leaving() throws {
         let (bench, _) = try open()
         try write("하나 ", at: "s1/p3@0", bench)
-        bench.window.compare(with: .step(0), named: "연 때의 문서")
+        bench.window.compare(with: .step(0), named: "문서를 연 시점")
         bench.page.isExtending = true
         escape(bench)
         #expect(bench.window.comparing != nil && !bench.page.isExtending)
@@ -178,7 +178,7 @@ struct ComparingTests {
         if bench.window.options.allPages { bench.window.perform("view.pages.all") }
         bench.window.present(DialogID.charShape)
         #expect(bench.window.trying != nil)
-        bench.window.compare(with: .step(0), named: "연 때의 문서")
+        bench.window.compare(with: .step(0), named: "문서를 연 시점")
         #expect(bench.window.comparing == nil && !bench.window.workspace.sidebar.isComparing)
         bench.window.dialog?.close()
     }
@@ -190,7 +190,7 @@ struct ComparingTests {
         bench.page.undo(nil)
         bench.window.perform("view.history")
         #expect(bench.window.isLookingBack)
-        bench.window.compare(with: .step(0), named: "연 때의 문서")
+        bench.window.compare(with: .step(0), named: "문서를 연 시점")
         #expect(bench.window.isLookingBack)
         bench.window.endComparing()
         #expect(!bench.window.isLookingBack)
@@ -220,7 +220,7 @@ struct ComparingTests {
         pane.pick(1)
         #expect(pane.opened == pane.spots[0].id && pane.table.selectedRow == 1)
         let row = pane.cell(1)
-        #expect(row.descendants(PillButton.self).isEmpty && row.descendants(Label.self).contains { $0.stringValue.hasPrefix("그 파일: ") })
+        #expect(row.descendants(PillButton.self).isEmpty && row.descendants(Label.self).contains { $0.stringValue.hasPrefix("비교한 파일: ") })
         bench.settle()
         #expect(bench.window.workspace.compareBar.descendants(PushButton.self).allSatisfy { $0.frame.height == $0.intrinsicContentSize.height }, "단추가 띠의 위아래 끝에 닿는다")
         try Screen.shoot(bench.window.workspace, "비교-파일")
@@ -279,7 +279,7 @@ struct ComparingTests {
         let (bench, pane) = try open()
         bench.page.reviewMarks.isOn = true
         try write("하나 ", at: "s1/p3@0", bench)
-        bench.window.compare(with: .step(0), named: "연 때의 문서")
+        bench.window.compare(with: .step(0), named: "문서를 연 시점")
         #expect(bench.page.reviewMarks.isComparing && pane.spots.count == 1)
         bench.window.endComparing()
         #expect(!bench.page.reviewMarks.isComparing && !bench.page.reviewMarks.isOn && bench.window.comparing == nil)
@@ -294,7 +294,7 @@ struct ComparingTests {
         let bench = Bench(session)
         bench.resize(CGSize(width: 1240, height: 800))
         let start = Date.now
-        bench.window.compare(with: .step(0), named: "연 때의 문서")
+        bench.window.compare(with: .step(0), named: "문서를 연 시점")
         let opening = Date.now.timeIntervalSince(start)
         #expect(bench.window.workspace.sidebar.compare.spots.count == 500)
         var all: [Double] = []

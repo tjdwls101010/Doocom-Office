@@ -38,7 +38,7 @@ protocol SidebarSource: AnyObject {
     func historyDetail(_ id: UInt64) -> HistoryDetail?
     func travel(to id: UInt64)
     func restoreDropped(_ id: UInt64)
-    /// 지금 문서를 지난 때와 견준다. `name`은 그 문서를 부르는 말이다("연 때의 문서").
+    /// 지금 문서를 지난 때와 견준다. `name`은 그 문서를 부르는 말이다("문서를 연 시점").
     func compare(with past: EngineSession.Past, named name: String)
     func endComparing()
     /// 조합 중인 글자와 숫자 칸에 치던 수를 넣지 않고 버린다.

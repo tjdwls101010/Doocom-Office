@@ -2,7 +2,7 @@ import AppKit
 import DesignSystem
 import DoocomKit
 
-/// 비교하는 동안 기록의 자리에 있는, 바뀐 곳의 목록. 줄을 고르면 본문이 그리로 가고 앞의 글과 '이곳만 되돌리기'가 펼쳐진다.
+/// 비교하는 동안 기록의 자리에 있는, 바뀐 곳의 목록. 줄을 고르면 본문이 그리로 가고 앞의 글과 '이 변경만 되돌리기'가 펼쳐진다.
 @MainActor
 final class ComparePane: SidebarList {
     private(set) var spots: [ReviewSpot] = []
@@ -126,13 +126,13 @@ final class ComparePane: SidebarList {
         ])
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.staticText)
-        view.setAccessibilityLabel(Self.spoken(spot, place, words.value, isOpen: isOpen))
+        view.setAccessibilityLabel(spoken(spot, place, words.value, isOpen: isOpen))
         if spot.canRevert { view.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: Self.title) { [weak self] in self?.onRevert(spot); return true }]) }
         return view
     }
 
     /// 앞의 글을 부르는 말
-    private var then: String { lead == nil ? "그때" : "그 파일" }
+    private var then: String { lead == nil ? "이전" : "비교한 파일" }
 
     private func leadRow() -> NSView {
         let text = Label(lead ?? "", Typeface.label, Palette.secondaryText, wraps: true)
@@ -143,17 +143,17 @@ final class ComparePane: SidebarList {
         return line
     }
 
-    private static let title = "이곳만 되돌리기"
+    private static let title = "이 변경만 되돌리기"
 
     private func revert(_ spot: ReviewSpot) -> NSView {
         let own = PillButton(Self.title, height: 26) { [weak self] in self?.onRevert(spot) }
         own.isEnabled = spot.canRevert
-        own.toolTip = spot.canRevert ? "그때의 것으로 되돌립니다. ⌘Z로 다시 살릴 수 있습니다" : "다른 곳과 이어져 있어 따로 되돌릴 수 없습니다. 비교를 끝내고 작업 기록에서 그때로 갈 수 있습니다"
+        own.toolTip = spot.canRevert ? "이전 내용으로 되돌립니다. ⌘Z로 취소할 수 있습니다" : "다른 변경과 이어져 있어 따로 되돌릴 수 없습니다. 비교를 끝내고 작업 기록에서 이전 시점으로 갈 수 있습니다"
         return own
     }
 
-    private static func spoken(_ spot: ReviewSpot, _ place: String, _ value: String, isOpen: Bool) -> String {
-        let before = isOpen && spot.kind != .removed ? spot.before.map { "그때의 글: \($0)" } : nil
+    private func spoken(_ spot: ReviewSpot, _ place: String, _ value: String, isOpen: Bool) -> String {
+        let before = isOpen && spot.kind != .removed ? spot.before.map { "\(then) 내용: \($0)" } : nil
         return ["\(spot.number)번", place, value, before ?? "", spot.canRevert ? "되돌리기 있음" : ""].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 

@@ -463,13 +463,13 @@ final class HancomDocument: NSDocument {
     /// 창과, 단추마다의 답. Return은 잃지 않는 쪽이다.
     static func leavingAlert(_ name: String, _ left: LeftBehind) -> (NSAlert, [LeavingAnswer]) {
         let alert = NSAlert()
-        alert.messageText = "“\(name)”의 지난 때를 보고 있습니다"
+        alert.messageText = "“\(name)”의 이전 시점을 보고 있습니다"
         let choices: [(String, LeavingAnswer)]
         if left.lost > 0 {
             alert.informativeText = "지금 닫으면 그 뒤에 한 작업 \(left.lost)개가 사라집니다. \(left.inFile > 0 ? "파일은 마지막으로 저장한 그대로입니다." : "작업 기록은 문서를 열어 둔 동안에만 있습니다.")"
             choices = [("마지막 작업으로 가기", .goBack), ("작업을 버리고 닫기", .close), ("취소", .stay)]
         } else {
-            alert.informativeText = "파일에는 그 뒤의 작업까지 저장되어 있습니다. 지난 때의 문서로 바꾸려면 취소하고 저장하세요."
+            alert.informativeText = "파일에는 그 뒤의 작업까지 저장되어 있습니다. 이전 시점의 문서로 바꾸려면 취소한 뒤 저장하세요."
             choices = [("파일은 그대로 두고 닫기", .close), ("취소", .stay)]
         }
         for (title, answer) in choices {

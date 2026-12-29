@@ -37,11 +37,11 @@ struct HistoryTests {
     @Test("한 일이 줄마다 있고 바뀐 글과 쪽을 말한다. 화살표로 옮기면 본문이 따라오고 초점은 목록에, 누르면 본문에 있다")
     func travelling() throws {
         let (bench, pane) = try open()
-        #expect(names(pane) == ["연 때의 문서*"])
+        #expect(names(pane) == ["문서를 연 시점*"])
         try write("새로 쓴 말", at: "s1/p3@0", bench)
         try bench.session.run([EngineOperation("para.format", ["from": "s1/p5", "to": "s1/p5", "set": ["alignment": "center"]])])
         try write("또 쓴 말", at: "s1/p5@0", bench)
-        #expect(names(pane) == ["연 때의 문서", "입력", "문단 모양", "입력*"])
+        #expect(names(pane) == ["문서를 연 시점", "입력", "문단 모양", "입력*"])
         let cell = try #require(pane.cell(1).subviews.first?.accessibilityLabel())
         #expect(cell == "입력, 새로 쓴 말, 1쪽")
         let window = try #require(bench.window.window)
@@ -49,7 +49,7 @@ struct HistoryTests {
         let text = { bench.session.paragraphs.map(\.text).joined() }
         pane.table.selectRowIndexes([1], byExtendingSelection: false)
         #expect(text().contains("새로 쓴 말") && !text().contains("또 쓴 말") && window.firstResponder === pane.table)
-        #expect(names(pane) == ["연 때의 문서", "입력*", "문단 모양-", "입력-"] && pane.table.selectedRow == 1)
+        #expect(names(pane) == ["문서를 연 시점", "입력*", "문단 모양-", "입력-"] && pane.table.selectedRow == 1)
         pane.pick(0)
         #expect(!text().contains("새로 쓴 말") && window.firstResponder === bench.page && !bench.session.isModified)
         // ⌘Z와 ⇧⌘Z를 누르면 목록의 자리가 바로 움직인다.
@@ -74,12 +74,12 @@ struct HistoryTests {
         turn()
         let status = bench.window.workspace.status
         #expect(status.message?.text == "뒤의 작업 2개를 지웠습니다" && status.act?.title == "되살리기")
-        #expect(names(pane) == ["연 때의 문서", "입력", "입력*", "버림 2"])
+        #expect(names(pane) == ["문서를 연 시점", "입력", "입력*", "버림 2"])
         try Screen.shoot(bench.window.workspace, "기록-버린 것")
         #expect(Screen.faults(in: pane).isEmpty, "\(Screen.faults(in: pane))")
         status.act?.press()
         #expect(bench.session.paragraphs.map(\.text) == before && status.message == nil)
-        #expect(names(pane) == ["연 때의 문서", "입력", "입력", "버린 작업 되살리기*"])
+        #expect(names(pane) == ["문서를 연 시점", "입력", "입력", "버린 작업 되살리기*"])
         bench.page.undo(nil)
         bench.window.refreshNow()
         try write("오타", at: "s1/p9@0", bench)
@@ -212,7 +212,7 @@ struct HistoryTests {
         try write("하나", at: "s1/p3@0", bench)
         _ = try bench.session.save(to: temporaryFolder().appending(path: "가.hwpx"), allowingLoss: true)
         bench.page.insertText("둘", replacementRange: NSRange(location: NSNotFound, length: 0))
-        #expect(names(pane) == ["연 때의 문서", "입력", "저장", "입력*"], "저장한 뒤 이어 친 글은 새 줄이다")
+        #expect(names(pane) == ["문서를 연 시점", "입력", "저장", "입력*"], "저장한 뒤 이어 친 글은 새 줄이다")
         #expect(!pane.tableView(pane.table, shouldSelectRow: 2))
         for (look, appearance) in Screen.appearances {
             bench.window.window?.appearance = NSAppearance(named: appearance)
