@@ -5,7 +5,9 @@ import DoocomKit
 extension DocumentWindowController {
     private enum Key {
         static let (caret, page, x, y) = ("doocom.caret", "doocom.page", "doocom.x", "doocom.y")
-        static let (zoom, fitsWidth, pane) = ("doocom.zoom", "doocom.fitsWidth", "doocom.pane")
+        static let (zoom, fit, spread, pane) = ("doocom.zoom", "doocom.fit", "doocom.spread", "doocom.pane")
+        /// 0.4까지는 폭 맞춤만 적었다.
+        static let fitsWidth = "doocom.fitsWidth"
         static let (layout, sidebar, inspector) = ("doocom.layout", "doocom.sidebar", "doocom.inspector")
     }
 
@@ -20,7 +22,8 @@ extension DocumentWindowController {
         coder.encode(Double(shown.point.x), forKey: Key.x)
         coder.encode(Double(shown.point.y), forKey: Key.y)
         coder.encode(Double(pageView.zoom), forKey: Key.zoom)
-        coder.encode(pageView.fitsWidth, forKey: Key.fitsWidth)
+        coder.encode(pageView.fit.rawValue, forKey: Key.fit)
+        coder.encode(options.spread, forKey: Key.spread)
         coder.encode(workspace.sidebar.pane.rawValue, forKey: Key.pane)
         coder.encode(options.layout.rawValue, forKey: Key.layout)
         coder.encode(options.sidebar, forKey: Key.sidebar)
@@ -33,6 +36,7 @@ extension DocumentWindowController {
         if let own = coder.decodeObject(of: NSString.self, forKey: Key.layout).flatMap({ ChromeLayout(rawValue: $0 as String) }) {
             restoreOptions {
                 $0.layout = own
+                $0.spread = coder.decodeBool(forKey: Key.spread)
                 ($0.sidebar, $0.inspector) = (coder.decodeBool(forKey: Key.sidebar), coder.decodeBool(forKey: Key.inspector))
             }
         }
@@ -40,7 +44,8 @@ extension DocumentWindowController {
         workspace.layoutSubtreeIfNeeded()
         // 그사이 문서가 짧아졌으면 그 자리가 없을 수 있다. 그러면 처음에 둔다.
         if let caret = coder.decodeObject(of: NSString.self, forKey: Key.caret) as String? { try? session.select(from: caret, to: caret) }
-        if coder.decodeBool(forKey: Key.fitsWidth) { pageView.fitWidth() } else { pageView.setZoom(coder.decodeDouble(forKey: Key.zoom)) }
+        let fit = coder.decodeObject(of: NSString.self, forKey: Key.fit).flatMap { PageView.Fit(rawValue: $0 as String) } ?? (coder.decodeBool(forKey: Key.fitsWidth) ? .width : .none)
+        if fit == .none { pageView.setZoom(coder.decodeDouble(forKey: Key.zoom)) } else { pageView.fit(fit) }
         let page = coder.decodeInteger(forKey: Key.page)
         let point = CGPoint(x: coder.decodeDouble(forKey: Key.x), y: coder.decodeDouble(forKey: Key.y))
         if pageView.pageFrames.indices.contains(page) { pageView.scroll(pageView.viewRect(PagePlace(page: page, rect: CGRect(origin: point, size: .zero))).origin) }

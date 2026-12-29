@@ -43,8 +43,8 @@ struct DocumentState: Equatable {
     var pane = SidebarView.Pane.outline
     /// 보고 있는 쪽(1부터). 본문에서는 커서가 있는 쪽, 모든 쪽 보기에서는 고른 쪽이다.
     var page = 1
-    /// 배율이 창의 폭을 따르는가
-    var fitsWidth = false
+    /// 배율이 창의 무엇을 따르는가
+    var fit = PageView.Fit.none
 
     /// 떠서 고르는 값을 입혀 보이는 모양 창의 이름
     var trying: String?
@@ -105,6 +105,8 @@ struct ViewOptions: Equatable {
     var bareLines = false
     /// 여백의 줄 번호
     var lineNumbers = false
+    /// 두 쪽을 나란히
+    var spread = false
     /// 속성 패널을 열어 둔 구성들. 간결 구성에는 리본이 없으니 서식을 바꿀 곳이 처음부터 열려 있다.
     var inspectors: Set<ChromeLayout> = [.compact]
     /// 폭이 모자라 둘 중 하나만 보일 때 남길 판. 마지막에 연 것이다. 없으면 화면 구성이 정한다.
@@ -135,6 +137,7 @@ struct ViewOptions: Equatable {
         take(\.sidebar)
         take(\.ruler)
         take(\.lineNumbers)
+        take(\.spread)
         inspectors.formUnion(new.inspectors.subtracting(old.inspectors))
         inspectors.subtract(old.inspectors.subtracting(new.inspectors))
     }

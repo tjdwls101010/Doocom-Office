@@ -52,8 +52,12 @@ extension DocumentWindowController {
         case .zoomIn: workspace.zoomStep(1)
         case .zoomOut: workspace.zoomStep(-1)
         case .zoomActual: pageView.setZoom(1)
-        case .zoomWidth: pageView.fitWidth()
-        case .zoomPage: pageView.setZoom(pageView.fittingZoom(wholePage: true))
+        case .zoomWidth: pageView.fit(.width)
+        case .zoomPage: pageView.fit(.page)
+        case .setSpread(let isOn):
+            // 모든 쪽 보기에서 고르면 본문으로 돌아와 그 배치가 된다.
+            change { $0.spread = isOn }
+            leaveAllPages()
         case .allPages: options.allPages ? leaveAllPages() : showAllPages()
         case .nextMisspelling: nextMisspelling()
         case .suggestSpelling: suggestSpelling()

@@ -295,8 +295,8 @@ final class WorkspaceView: NSView {
     /// 종이의 가운데가 이 화면의 어디에 있는가
     private var paper: CGFloat {
         let at = page.session.caret.page
-        guard page.pageFrames.indices.contains(at) else { return bounds.midX }
-        return convert(CGPoint(x: page.pageFrames[at].midX, y: 0), from: page).x
+        guard let row = page.rowFrame(ofPage: at) else { return bounds.midX }
+        return convert(CGPoint(x: row.midX, y: 0), from: page).x
     }
 
     private func begin(from before: Panels) {

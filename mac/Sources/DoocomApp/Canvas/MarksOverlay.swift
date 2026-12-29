@@ -27,6 +27,10 @@ final class MarksOverlay {
         guard showsSigns || showsLines else { return }
         for page in view.visiblePages {
             let own = marks(page, view)
+            // 오른쪽 끝의 딱지가 옆 쪽의 글을 덮지 않게 한다.
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            if view.isSpread { NSBezierPath(rect: view.pageFrames[page].insetBy(dx: -PageView.gap / 2, dy: -PageView.gap / 2)).addClip() }
             let place = { (x: Double, y: Double, width: Double, height: Double) in view.viewRect(PagePlace(page: page, rect: CGRect(x: x, y: y, width: width, height: height))) }
             if showsLines {
                 let path = NSBezierPath()
