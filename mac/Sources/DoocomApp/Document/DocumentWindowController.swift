@@ -111,6 +111,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         workspace.banner.onClose = { [weak self] in self?.returnToDocument() }
         window.adoptCloseButton()
         listen(to: workspace.sidebar.open)
+        NotificationCenter.default.addObserver(self, selector: #selector(moves), name: NSWindow.willMoveNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSWindow.didResizeNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(becameKey), name: NSWindow.didBecomeKeyNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: Preferences.changed, object: preferences)
@@ -147,6 +148,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     }
 
     override var document: AnyObject? { didSet { checkFile() } }
+
+    @objc private func moves() { window.map(TabDrag.follow) }
 
     @objc private func becameKey() {
         checkFile()
@@ -248,6 +251,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
             // 목록을 눌러 떠났던 문서면 초점이 목록에 남아 있다. 언제나 읽고 쓰던 자리에서 잇는다.
             (window.windowController as? DocumentWindowController)?.returnToDocument()
         }
+        open.windowOf = find
         open.onClose = { find($0)?.performClose(nil) }
         open.menuOf = { id in
             guard let window = find(id) else { return nil }

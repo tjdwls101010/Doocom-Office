@@ -46,6 +46,8 @@ enum Tabs {
     static func insert(_ window: NSWindow, at index: Int, with host: NSWindow) {
         let before = all(with: window)
         let selected = all(with: host).first(where: isShown) ?? host
+        // 제 묶음 안에서 옮기는 것이면 남는 탭을 붙든다. 저를 먼저 빼므로 저는 붙들 것이 되지 못한다.
+        guard let host = host === window ? before.first(where: { $0 !== window }) : host else { return }
         if !before.contains(host) {
             let (own, other) = (window.windowController as? DocumentWindowController, host.windowController as? DocumentWindowController)
             // 뒤의 탭으로 가면 화면에서 사라진다. 치던 글자를 먼저 넣는다.
@@ -134,12 +136,16 @@ enum Tabs {
     @discardableResult
     static func detach(_ window: NSWindow, to origin: NSPoint? = nil, near point: NSPoint? = nil) -> Bool {
         guard let group = window.tabGroup, all(with: window).count > 1, window.attachedSheet == nil else { return false }
-        let (left, frame) = (group.windows, (group.selectedWindow ?? window).frame)
+        // 뒤의 탭은 떼기 전까지 옛 자리에 있을 수 있다. 자리와 화면은 보이던 윈도우의 것이다.
+        let shown = group.selectedWindow ?? window
+        var (left, frame, screen) = (group.windows, shown.frame, shown.screen)
+        // 전체 화면의 크기는 윈도우의 크기가 아니다.
+        if window.styleMask.contains(.fullScreen), let own = window.windowController as? DocumentWindowController { frame.size = DocumentWindowController.size(own.preferences.windowSize, on: window.screen) }
         (window.windowController as? DocumentWindowController)?.leave()
         group.removeWindow(window)
         let wanted = CGRect(origin: origin ?? NSPoint(x: frame.minX + 28, y: frame.minY - 28), size: frame.size)
-        let screen = point.flatMap { own in NSScreen.screens.first { $0.frame.contains(own) } } ?? window.screen ?? NSScreen.main
-        window.setFrame(screen.map { held(wanted, in: $0.visibleFrame) } ?? wanted, display: true)
+        if let point, let own = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) { screen = own }
+        window.setFrame((screen ?? NSScreen.main).map { held(wanted, in: $0.visibleFrame) } ?? wanted, display: true)
         settle(left)
         (window.windowController as? DocumentWindowController)?.followedSize = window.frame.size
         window.makeKeyAndOrderFront(nil)

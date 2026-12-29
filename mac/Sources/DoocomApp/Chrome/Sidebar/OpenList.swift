@@ -52,6 +52,8 @@ final class OpenList: NSView {
     var table: NSTableView { list.table }
 
     var onPick: (ObjectIdentifier) -> Void { get { list.onPick } set { list.onPick = newValue } }
+    /// 줄을 끌어 옮길 수 있는 문서의 윈도우
+    var windowOf: (ObjectIdentifier) -> NSWindow? { get { list.windowOf } set { list.windowOf = newValue } }
     var onClose: (ObjectIdentifier) -> Void { get { list.onClose } set { list.onClose = newValue } }
     var menuOf: (ObjectIdentifier) -> NSMenu? { get { list.menuOf } set { list.menuOf = newValue } }
     var onAdd: (NSView) -> Void = { _ in }
@@ -83,6 +85,34 @@ final class OpenList: NSView {
     override func cancelOperation(_ sender: Any?) { superview?.cancelOperation(sender) }
 
     private var known: (all: [OpenDocument], current: ObjectIdentifier)?
+    /// 끌어 온 문서를 받는 중인가. 문서가 하나라 숨은 목록도 그동안은 보인다.
+    private(set) var isReceiving = false
+    /// 끌어 온 것이 들어갈 자리의 선
+    private let mark = PlaceLine()
+
+    /// 끌어 온 것이 `index`번째 줄 앞에 들어간다고 보인다. 없으면 끌기가 떠났다.
+    func receive(at index: Int?) {
+        if isReceiving != (index != nil) {
+            isReceiving = index != nil
+            known.map { show($0.all, current: $0.current) }
+            superview?.layoutSubtreeIfNeeded()
+        }
+        mark.isHidden = index == nil
+        guard let index else { return }
+        if mark.superview == nil { list.table.addSubview(mark) }
+        let y = min(CGFloat(index) * OpenTable.rowHeight, max(0, list.table.bounds.height - 2))
+        mark.frame = CGRect(x: 10, y: max(0, y - 1), width: list.table.bounds.width - 20, height: 2)
+        list.table.scrollToVisible(mark.frame.insetBy(dx: 0, dy: -OpenTable.rowHeight / 2))
+    }
+
+    /// 이 자리(창의 좌표)에 놓으면 몇째 줄 앞에 들어가는가. 줄의 아래 절반이면 그 뒤다. 목록의 위(제목)면 맨 앞이고, 아래면 맨 뒤다.
+    func place(at point: NSPoint) -> Int {
+        let (own, here) = (list.table.convert(point, from: nil), convert(point, from: nil))
+        guard !isHidden, here.y > list.frame.minY else { return max(list.count, known?.all.count ?? 0) }
+        if here.y > list.frame.maxY { return 0 }
+        return min(list.count, max(0, Int((own.y / OpenTable.rowHeight).rounded())))
+    }
+
     /// 문서들과, 이 윈도우의 문서. 하나면 숨는다.
     func show(_ all: [OpenDocument], current: ObjectIdentifier) {
         // 넘치는 목록에서 지금 문서의 줄이 밖에 있으면 어디에 있는지 모른다. 목록이 자리를 잡은 뒤에 보이게 한다. 사람이 굴려 다른 줄을 보고 있었으면 그 자리에 둔다.
@@ -90,7 +120,7 @@ final class OpenList: NSView {
         if known?.current != current || known?.all.map(\.id) != all.map(\.id) && showsCurrent { (hidesCurrent, needsLayout) = (true, true) }
         defer { if !hidesCurrent { stay(at) } }
         known = (all, current)
-        let known = all.count > 1 ? all : []
+        let known = all.count > 1 || isReceiving ? all : []
         list.show(known, current: current)
         if isHidden == known.isEmpty { return fit() }
         isHidden = known.isEmpty
@@ -146,6 +176,7 @@ final class OpenTable: SidebarList {
     var onPick: (ObjectIdentifier) -> Void = { _ in }
     var onClose: (ObjectIdentifier) -> Void = { _ in }
     var menuOf: (ObjectIdentifier) -> NSMenu? = { _ in nil }
+    var windowOf: (ObjectIdentifier) -> NSWindow? = { _ in nil }
 
     init() {
         let table = HistoryTable()
@@ -153,6 +184,8 @@ final class OpenTable: SidebarList {
         table.menuOf = { [weak self] row in self.flatMap { own in own.all.indices.contains(row) ? own.menuOf(own.all[row].id) : nil } }
         // 문서가 하나 늘어도 옆으로 넘치지 않는다.
         table.enclosingScrollView?.hasHorizontalScroller = false
+        table.setDraggingSourceOperationMask(.move, forLocal: true)
+        table.setDraggingSourceOperationMask([], forLocal: false)
     }
 
     func show(_ now: [OpenDocument], current: ObjectIdentifier) {
@@ -181,12 +214,44 @@ final class OpenTable: SidebarList {
     }
 
     override func pick(_ index: Int) { onPick(all[index].id) }
+
+    // MARK: 끌기
+
+    /// 시트가 떠 있는 문서는 끌지 않는다.
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
+        guard all.indices.contains(row), let window = windowOf(all[row].id), window.attachedSheet == nil else { return nil }
+        let own = NSPasteboardItem()
+        own.setString("\(window.windowNumber)", forType: TabDrag.type)
+        return own
+    }
+
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
+        guard let row = rowIndexes.first, all.indices.contains(row), let window = windowOf(all[row].id) else { return }
+        TabDrag.begin(window, at: screenPoint)
+        // 떼면 그 자리에 윈도우가 생긴다. 돌아가는 그림이 있으면 되돌아온 것처럼 보인다.
+        session.animatesToStartingPositionsOnCancelOrFail = false
+        table.view(atColumn: 0, row: row, makeIfNecessary: false)?.alphaValue = 0.4
+    }
+
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        for index in all.indices { table.view(atColumn: 0, row: index, makeIfNecessary: false)?.alphaValue = 1 }
+        TabDrag.end(at: screenPoint, wasTaken: operation != [])
+    }
     override func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { PlateRow() }
 
     override func tableViewSelectionDidChange(_ notification: Notification) {
         super.tableViewSelectionDidChange(notification)
         for index in all.indices { (table.view(atColumn: 0, row: index, makeIfNecessary: false) as? OpenRow)?.isPointed = index == table.selectedRow && table.window?.firstResponder === table && all[index].id != current }
     }
+}
+
+/// 끌어 온 줄이 들어갈 자리
+private final class PlaceLine: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        Palette.accent.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 1, yRadius: 1).fill()
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// 고른 문서의 줄은 밝은 판이 떠 있는 모습이다. 강조색은 그 아래 목록에서 고른 것에 쓴다.
