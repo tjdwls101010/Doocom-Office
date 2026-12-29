@@ -62,6 +62,7 @@ pub use export::{ExportError, Exported, Printed};
 pub use fields::{FieldEntry, FieldPart, FieldRef};
 pub use files::{FileFormat, OpenError, revision};
 pub use formats::{CellFormats, Formats, ListFormat};
+pub use history::{DroppedWork, HistoryStep, HistoryStepKind, Past};
 pub use inspect::{
     MissingFont, Overflow, Part, Scope, StyleUse, SubstitutedFont, Summary, TextParagraph, TextPart, View,
 };
@@ -80,7 +81,7 @@ pub use review::{FigureChange, FilledPlace, Look, Reverted, ReviewMark, ReviewRe
 pub use save_guard::SaveError;
 pub use script::{Operation, PageMove, Script, ScriptError, ScriptOutcome};
 pub use search::{Found, Query};
-pub use session::{Lock, Motion, Session};
+pub use session::{HistoryDetail, Lock, Motion, Session};
 pub use templates::{Template, Unfilled, templates};
 pub use text_export::TextExport;
 pub use wrong_json::told as wrong_json;

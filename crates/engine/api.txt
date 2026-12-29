@@ -4,12 +4,14 @@ enum CommandError { Unknown, BadParams, BadAddress, Refused, Internal }
 enum ErrandError { Script, Outside, Setting }
 enum ExportError { NoPage, Distribution, Stopped, Drawing, Save }
 enum FileFormat { Hwp, Hwpx }
+enum HistoryStepKind { Opened, Oldest, Done }
 enum ListFormat { None, Outline, Number, Bullet }
 enum Lock { None, Locked, WillLock, WillUnlock, WillChange }
 enum Motion { Left, Right, Up, Down, LineStart, LineEnd, DocumentStart, DocumentEnd }
 enum NotNow { Stale, Busy }
 enum OpenError { Io, NotHancom, Unsupported, Encrypted, WrongPassword, UnknownEncryption, Damaged }
 enum Part { Text, Lines, Outline, Tables, Styles, Looks, Objects, Fields, Formats, Layout, Check }
+enum Past { Step, Saved }
 enum PasteStyle { Keep, Match }
 enum PictureFormat { Png, Jpg, Bmp, Gif, Tiff, Webp, Svg, Pcx, Eps, Wmf, Emf }
 enum RepeatedKind { Header, Footer, MasterPage }
@@ -97,6 +99,7 @@ fn Session::delete_backward
 fn Session::delete_forward
 fn Session::delete_passed
 fn Session::document
+fn Session::dropped_work
 fn Session::duplicate
 fn Session::enter_repeated
 fn Session::errand
@@ -115,6 +118,9 @@ fn Session::from_locked_bytes
 fn Session::from_template
 fn Session::geometry
 fn Session::go_to_first_unfilled
+fn Session::history
+fn Session::history_detail
+fn Session::history_version
 fn Session::inspect
 fn Session::is_at
 fn Session::is_modified
@@ -146,6 +152,7 @@ fn Session::overflows
 fn Session::page_at
 fn Session::page_picture
 fn Session::pages
+fn Session::past_document
 fn Session::paste
 fn Session::paste_html
 fn Session::pictures_in
@@ -162,6 +169,7 @@ fn Session::redo_name
 fn Session::render_pages
 fn Session::repeated_on
 fn Session::repeated_page
+fn Session::restore_dropped
 fn Session::revert
 fn Session::revert_all
 fn Session::review
@@ -205,6 +213,7 @@ fn Session::to_markdown
 fn Session::to_text
 fn Session::touched
 fn Session::touched_areas
+fn Session::travel
 fn Session::try_out
 fn Session::try_typing
 fn Session::twin
@@ -238,6 +247,7 @@ struct CellRange
 struct Clip
 struct CommandInfo { id, title, description, example, failures }
 struct Copied { native, html, text }
+struct DroppedWork { id, count, at, by_travel }
 struct EmbeddedPicture { at, page, format, width, height, number }
 struct Errand
 struct Exported { page, file }
@@ -251,6 +261,8 @@ struct Formats { char, char_mixed, para, para_mixed, style, style_mixed, list, l
 struct Found { from, to, text, page, before, after, cell }
 struct Geometry { tables, objects, text }
 struct Heading { at, level, label, text, page }
+struct HistoryDetail { page, text, is_cut }
+struct HistoryStep { id, name, at, kind, is_undone, is_now, saved }
 struct LocatedReport { preserved, rewritten, relined, removed, lost }
 struct Look { char, para, style, mixed, object, body, inside, others_body, others_inside }
 struct MergedCell { op, given, used }
