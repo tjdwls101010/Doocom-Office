@@ -99,6 +99,26 @@ struct RecoveryTests {
         again.close()
     }
 
+    @Test("되살린 문서의 '저장한 때와 비교'는 원본 파일과 견준다. 되살린 글과 견주면 바뀐 곳이 없다고 한다")
+    func comparing() async throws {
+        let document = try open()
+        try type("새 ", in: document)
+        #expect(wait { !written().isEmpty })
+        let again = shown(try HancomDocument(recovering: try #require(try afterCrash().leftovers().first)))
+        defer { for own in [document, again] { own.close() } }
+        let controller = try #require(again.windowControllers.first as? DocumentWindowController)
+        controller.compareWithSaved()
+        // 파일은 뒤에서 읽는다.
+        for _ in 0..<500 where controller.comparing == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(controller.comparing?.name == "‘보고서.hwpx’" && controller.comparing?.report?.spots.count == 1, "\(String(describing: controller.comparing))")
+        controller.endComparing()
+        // 저장한 뒤에는 그때와 견준다.
+        again.save(nil)
+        #expect(wait { !again.isDocumentEdited })
+        controller.compareWithSaved()
+        #expect(controller.comparing?.isFile == false && controller.comparing?.report?.spots.isEmpty == true)
+    }
+
     @Test("저장하거나, 저장하지 않고 닫거나, 되돌리면 복구본이 없다")
     func discard() throws {
         let endings: [(HancomDocument) -> Void] = [{ $0.save(nil) }, { $0.close() }, { ($0.windowControllers.first as? DocumentWindowController)?.pageView.undo(nil) }]
