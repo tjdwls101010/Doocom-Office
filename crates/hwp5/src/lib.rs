@@ -43,11 +43,11 @@ pub enum ReadError {
     NotHwp5,
     #[error("암호가 걸린 문서다")]
     Encrypted,
-    #[error("암호가 맞지 않는다")]
+    #[error("암호가 올바르지 않다")]
     WrongPassword,
     #[error("이 문서의 암호 방식은 지원하지 않는다: {0}")]
     UnknownEncryption(String),
-    #[error("파일이 손상됐다: {0}")]
+    #[error("파일이 손상되었다: {0}")]
     Damaged(String),
 }
 
@@ -57,8 +57,8 @@ pub enum WriteError {
     Distribution,
     #[error("구역에는 문단이 하나는 있어야 한다")]
     EmptySection,
-    #[error("표와 글상자가 너무 여러 겹으로 들어 있어 저장하지 못한다")]
+    #[error("표와 글상자가 너무 여러 겹으로 들어 있어 저장할 수 없다")]
     TooDeep,
-    #[error("저장할 파일을 만들지 못했다: {0}")]
+    #[error("저장할 파일을 생성할 수 없다: {0}")]
     Package(String),
 }

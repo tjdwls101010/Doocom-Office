@@ -383,7 +383,7 @@ fn 표의_선이_놓인_자리를_주고_그_선을_끌어_옮긴다() {
         ),
         (
             json!({ "table": "s1/p4/t1", "axis": "column", "border": 3, "by": "500pt" }),
-            "종이보다",
+            "용지보다",
         ),
         (
             json!({ "table": "s1/p4/t1", "axis": "row", "border": 3, "by": "500pt" }),

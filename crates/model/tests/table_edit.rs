@@ -307,7 +307,7 @@ fn 깨진_표는_고치지_않고_까닭을_말한다() {
     }
     let before = own.clone();
     let error = refused(&mut own, |table| table.insert_rows(0, 1, 0));
-    assert!(error.contains("깨진 표") && own == before, "{error}");
+    assert!(error.contains("손상된 표") && own == before, "{error}");
 }
 
 #[test]

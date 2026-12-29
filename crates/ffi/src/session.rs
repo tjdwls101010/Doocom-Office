@@ -304,7 +304,7 @@ pub unsafe extern "C" fn doocom_save(
     let path = unsafe { take(path) };
     let internal = (
         DoocomSaved::Failed,
-        "저장하는 중 내부 오류가 발생했다. 원본은 그대로다".to_owned(),
+        "저장하는 중 내부 오류가 발생했다. 원본은 변경되지 않았다".to_owned(),
     );
     let result = guard(Err(internal), || {
         let session = &mut session.session;

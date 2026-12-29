@@ -676,7 +676,7 @@ fn refuse_beyond_paper(
         return Ok(());
     };
     let (room, reason) = match axis {
-        Axis::Column => (page.width, "표가 종이보다 넓어진다"),
+        Axis::Column => (page.width, "표가 용지보다 넓어진다"),
         Axis::Row if frame.as_character => (
             page.height - page.top - page.bottom - page.header - page.footer,
             "글자처럼 취급하는 표라 쪽에서 나뉘지 않는데 본문보다 높아진다",

@@ -63,7 +63,7 @@ fn 열지_못한_까닭은_우리말로_말한다() {
     let folder = tempfile::tempdir().unwrap();
     let missing = folder.path().join("없음.hwpx");
     let error = Session::open(&missing, None, fonts()).err().unwrap().to_string();
-    assert_eq!(error, "파일을 읽을 수 없다: 파일을 찾을 수 없다");
+    assert_eq!(error, "파일을 읽을 수 없다: 해당 위치에 파일이 없다");
 }
 
 #[test]

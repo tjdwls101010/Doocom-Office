@@ -45,10 +45,8 @@ impl FileFormat {
 /// 운영체제가 읽기를 막은 까닭과 할 일. 그 밖의 드문 것은 운영체제의 말을 그대로 전한다.
 pub(crate) fn unread(error: &std::io::Error) -> String {
     match error.kind() {
-        std::io::ErrorKind::NotFound => "파일을 찾을 수 없다".into(),
-        std::io::ErrorKind::PermissionDenied => {
-            "파일을 읽을 권한이 없다. Finder의 정보 윈도우에서 권한을 변경한다".into()
-        }
+        std::io::ErrorKind::NotFound => "해당 위치에 파일이 없다".into(),
+        std::io::ErrorKind::PermissionDenied => "읽을 권한이 없다. Finder의 정보 윈도우에서 권한을 변경한다".into(),
         std::io::ErrorKind::IsADirectory => "파일이 아니라 폴더다".into(),
         _ => error.to_string(),
     }

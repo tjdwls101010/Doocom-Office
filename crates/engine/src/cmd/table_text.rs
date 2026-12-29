@@ -37,7 +37,7 @@ impl TryFrom<char> for Separator {
         ) || (c.is_control() && c != '\t');
         if forbidden {
             return Err(
-                "구분자로 줄·문단 나눔과 제어 문자, U+FFFC는 쓸 수 없다. 탭(\\t), 쉼표(,), 빈칸 같은 보이는 글자를 적는다".into(),
+                "구분자로 줄·문단 나눔과 제어 문자, U+FFFC는 사용할 수 없다. 탭(\\t), 쉼표(,), 빈칸 같은 보이는 글자를 적는다".into(),
             );
         }
         Ok(Separator(c))

@@ -24,7 +24,7 @@ pub enum ExportError {
     /// 진행을 받던 쪽이 그만두라고 했다. 아무것도 만들지 않았다.
     #[error("내보내기를 중단했다")]
     Stopped,
-    #[error("쪽을 그릴 수 없다: {0}")]
+    #[error("그릴 수 없다: {0}")]
     Drawing(&'static str),
     #[error(transparent)]
     Save(#[from] SaveError),

@@ -119,12 +119,14 @@ impl Control {
     ) -> Result<Vec<ListPlace>, TableError> {
         let table = self.table.as_deref().ok_or_else(|| "표가 아니다".to_owned())?;
         if let Some(problem) = table.problem() {
-            return Err(format!("칸의 자리가 깨진 표라 줄과 칸을 고칠 수 없다: {problem}").into());
+            return Err(format!("칸의 위치가 손상된 표라 줄과 칸을 편집할 수 없다: {problem}").into());
         }
         let count = table.cells.len();
         let are_cells = |lists: &[List]| lists.iter().all(|list| list.role == ListRole::Cell);
         if !self.lists.get(..count).is_some_and(are_cells) {
-            return Err("칸의 글을 다 읽지 못한 표라 줄과 칸을 고칠 수 없다".to_owned().into());
+            return Err("칸의 글을 모두 읽을 수 없는 표라 줄과 칸을 편집할 수 없다"
+                .to_owned()
+                .into());
         }
         let mut own = TableEdit::of(table, &self.lists[..count]);
         edit(&mut own)?;
@@ -387,7 +389,7 @@ impl TableEdit {
     pub fn merge(&mut self, block: Block) -> Result<(), String> {
         let count = self.cells.iter().filter(|own| block.covers(&own.cell.block())).count();
         if count < 2 {
-            return Err("칸이 하나뿐이라 합칠 것이 없다. 둘 이상을 고른다".into());
+            return Err("칸이 하나뿐이라 합칠 것이 없다. 둘 이상을 선택한다".into());
         }
         let spacing = self.table.spacing;
         let height = total(&self.heights()[range(block.top, block.bottom)], spacing);

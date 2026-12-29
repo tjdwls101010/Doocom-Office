@@ -296,7 +296,7 @@ fn written_late(held: &File, expected: &[u8]) -> Option<Vec<u8>> {
     Some(own)
 }
 
-/// `보고서.hwpx` → `보고서 (다른 프로그램이 저장한 내용).hwpx`. 이름을 바꾸지 못하면 있던 자리에 두고 그 자리를 알린다.
+/// `보고서.hwpx` → `보고서 (다른 응용 프로그램이 저장한 내용).hwpx`. 이름을 바꾸지 못하면 있던 자리에 두고 그 자리를 알린다.
 fn keep_displaced(path: &Path, displaced: &Path) -> PathBuf {
     /// APFS와 exFAT가 받는 파일 이름의 길이. 한글은 한 글자가 3바이트다.
     const NAME_LIMIT: usize = 255;
@@ -311,7 +311,7 @@ fn keep_displaced(path: &Path, displaced: &Path) -> PathBuf {
         } else {
             format!(" {number}")
         };
-        let suffix = format!(" (다른 프로그램이 저장한 내용{number}){extension}");
+        let suffix = format!(" (다른 응용 프로그램이 저장한 내용{number}){extension}");
         while stem.len() + suffix.len() > NAME_LIMIT && stem.pop().is_some() {}
         let name = path.with_file_name(format!("{stem}{suffix}"));
         match rename_into_free_name(displaced, &name) {
