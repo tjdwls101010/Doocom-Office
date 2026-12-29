@@ -180,6 +180,36 @@ fn 입력기가_자모를_빼며_지운_것도_지우기_하나로_돌아온다(
     assert_eq!(texts(&session)[1], "라마바");
 }
 
+/// 되살린 것이 골라져 있으면 다음에 친 글이 그것을 다시 지운다.
+#[test]
+fn 지운_것을_되돌리면_고르지_않은_채로_지우기_전의_커서에_있다() {
+    for forward in [false, true] {
+        // 문단을 합친 것
+        let mut session = sample();
+        let start = if forward { at(0, 4) } else { at(1, 0) };
+        let before = texts(&session);
+        session.move_to(start.clone(), false);
+        session.erase(forward, ms(0)).unwrap();
+        assert_eq!(texts(&session).len(), before.len() - 1);
+        assert!(session.undo());
+        assert_eq!((session.selection(), session.caret()), (None, &start));
+        session.type_text("X", ms(2000)).unwrap();
+        assert_eq!(texts(&session).len(), before.len(), "문단이 다시 붙지 않는다");
+        // 글자처럼 놓인 표를 지운 것
+        let mut session = sample();
+        let table = session.document().sections[0].paragraphs[2].clone();
+        let (at_table, _) = table.controls().next().expect("표본의 셋째 문단에는 표가 있다");
+        let start = at(2, if forward { at_table } else { at_table + 1 });
+        session.move_to(start.clone(), false);
+        session.erase(forward, ms(0)).unwrap();
+        assert_eq!(session.document().sections[0].paragraphs[2].controls().count(), 0);
+        assert!(session.undo());
+        assert_eq!((session.selection(), session.caret()), (None, &start));
+        session.type_text("X", ms(2000)).unwrap();
+        assert_eq!(session.document().sections[0].paragraphs[2].controls().count(), 1);
+    }
+}
+
 #[test]
 fn 쉬거나_움직이거나_문단을_합치거나_고른_글을_지우면_지운_기록이_나뉜다() {
     let undo_count = |act: &dyn Fn(&mut Session)| {

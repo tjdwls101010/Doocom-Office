@@ -1160,6 +1160,9 @@ impl Session {
     fn delete_toward(&mut self, motion: Motion, name: Option<&str>) -> Result<(), CommandError> {
         self.refuse_trying()?;
         self.commit_composing();
+        let start = self.caret.clone();
+        let recorded = self.history.recorded();
+        let mut passed = false;
         let command = match self.selected() {
             Selected::Object { object } => Some(("object.delete", json!({ "object": object }))),
             Selected::Cells { table, cells, .. } => Some(("cell.clear", json!({ "table": table, "cells": cells }))),
@@ -1178,6 +1181,7 @@ impl Session {
                 return self.select_object(&object);
             }
             self.anchor = other;
+            passed = true;
         }
         // 글이 없이 구역이나 단 설정이 나뉜 자리만 골랐다. 지울 것은 그 나눔이다.
         if let (true, Some(own)) = (self.sections_selected().is_empty(), self.selection()) {
@@ -1186,6 +1190,9 @@ impl Session {
         let result = self.edit_at_caret(name.unwrap_or(DELETING), "", None);
         if result.is_err() {
             self.anchor = self.caret.clone();
+        } else if passed && self.history.recorded() != recorded {
+            // 고른 것이 없었다. 되살린 것을 고른 채로 되돌리면 다음에 치는 글이 그것을 다시 지운다.
+            self.history.began_at(start.clone(), start);
         }
         self.history.seal();
         result
