@@ -1552,6 +1552,50 @@ fn 폴더에서_붙일_수_있는_것만_들고_나머지는_까닭을_센다() 
     assert_eq!(open(&outside), Some(FolderError::Unreadable));
 }
 
+/// 홈을 임시 폴더로 바꾼 프로세스를 따로 띄운다. 이 Mac의 드라이브에는 아무것도 만들지 않는다.
+#[test]
+fn 클라우드_드라이브의_폴더는_붙이고_라이브러리의_나머지는_막는다() {
+    const INSIDE: &str = "DOOCOM_CLOUD_TEST";
+    if std::env::var_os(INSIDE).is_none() {
+        let home = TempDir::new().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "클라우드_드라이브의_폴더는_붙이고_라이브러리의_나머지는_막는다",
+            ])
+            .env("HOME", home.path())
+            .env(INSIDE, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let library = PathBuf::from(std::env::var("HOME").unwrap()).join("Library");
+    let open = |inside: &str| {
+        let folder = library.join(inside);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("보고.txt"), "글").unwrap();
+        Folder::open(&folder, &fonts(), readers()).err()
+    };
+    for inside in [
+        "CloudStorage/OneDrive-회사",
+        "CloudStorage/GoogleDrive-나/내 드라이브/보고서",
+        "CloudStorage/Dropbox/자료",
+        "Mobile Documents/com~apple~CloudDocs/자료",
+    ] {
+        assert_eq!(open(inside), None, "{inside}");
+    }
+    for inside in [
+        "",
+        "CloudStorage",
+        "CloudStorage2/자료",
+        "Application Support/앱",
+        "Mail/V10",
+    ] {
+        assert_eq!(open(inside), Some(FolderError::TooWide), "{inside}");
+    }
+}
+
 #[test]
 fn 폴더의_첫_부탁에는_이름만_가고_ai가_읽은_것만_센다() {
     let folder = TempDir::new().unwrap();
