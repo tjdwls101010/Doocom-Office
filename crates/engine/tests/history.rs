@@ -555,6 +555,55 @@ fn 버린_작업의_수는_목록에_보이던_줄의_수다() {
 }
 
 #[test]
+fn 지난_때로_가_있으면_닫을_때_잃을_줄을_센다() {
+    let mut session = sample();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("a.hwpx");
+    let ids = |session: &Session| session.history().iter().map(|own| own.id).collect::<Vec<_>>();
+    write(&mut session, "s1/p2", "하나", 0);
+    run(
+        &mut session,
+        "para.format",
+        json!({ "from": "s1/p2", "to": "s1/p2", "set": { "alignment": "center" } }),
+    );
+    write(&mut session, "s1/p2", "둘", 9_000);
+    // 파일에 없는 줄과 있는 줄
+    let left = |session: &Session| {
+        let own = session.left_behind();
+        (own.lost, own.in_file)
+    };
+    let all = ids(&session);
+    assert_eq!((all.len(), left(&session)), (4, (0, 0)));
+    // 되돌리기로 돌아간 것은 세지 않는다.
+    session.undo();
+    assert_eq!(left(&session), (0, 0));
+    session.redo();
+    assert!(session.travel(all[1]));
+    assert_eq!(left(&session), (2, 0));
+    assert!(session.travel(0));
+    assert_eq!(left(&session), (3, 0));
+    // 하나씩 다시 실행하면 줄고, 다 돌아오면 없다.
+    session.redo();
+    assert_eq!(left(&session), (2, 0));
+    assert!(session.travel(all[3]));
+    assert_eq!(left(&session), (0, 0));
+    // 가운데에서 저장하면 파일에 없는 것은 그 뒤의 것뿐이다.
+    assert!(session.travel(all[2]));
+    session.save_as(&file, false, true).unwrap();
+    assert_eq!(left(&session), (1, 0));
+    assert!(session.travel(all[1]));
+    assert_eq!(left(&session), (1, 1));
+    // 다 한 채로 저장했으면 어디로 가 있어도 잃을 것이 없다.
+    assert!(session.travel(all[3]));
+    session.save(true).unwrap();
+    assert!(session.travel(0));
+    assert_eq!(left(&session), (0, 3));
+    // 돌아간 채로 새 일을 하면 뒤의 것은 버린 작업이 된다.
+    write(&mut session, "s1/p2", "딴 길", 20_000);
+    assert_eq!((left(&session), session.dropped_work().len()), ((0, 0), 1));
+}
+
+#[test]
 fn 모양을_입혀_보는_중에는_가지_않고_달라질_때마다_번호가_달라진다() {
     let mut session = workshop();
     let mut seen = vec![session.history_version()];

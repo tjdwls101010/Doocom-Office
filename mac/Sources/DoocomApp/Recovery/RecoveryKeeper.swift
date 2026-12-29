@@ -1,3 +1,4 @@
+import DoocomKit
 import Foundation
 
 /// 문서 하나의 복구본을 언제 쓰고 지울지 정한다.
@@ -19,6 +20,8 @@ final class RecoveryKeeper {
     private var retry: Date?
     private var isWaiting = false
     private var isWriting = false
+    /// 작업 기록에서 지난 때를 보러 가기 전의 문서와, 그것이 복구본으로 있는가. 저장한 문서에서 떠났으면 파일에 있으므로 쓰지 않는다.
+    private var ahead: (snapshot: DocumentSnapshot, isWritten: Bool)?
     /// 저장하거나 버릴 때마다 달라진다. 그 전에 맡긴 쓰기가 뒤늦게 실패해도 알릴 까닭이 없다.
     private var round = 0
     /// 같은 까닭으로 쓸 때마다 알리지 않는다.
@@ -34,11 +37,46 @@ final class RecoveryKeeper {
     }
 
     /// 파일이 옮겨졌거나 이름이 바뀌었다. 복구본에는 되살려 저장할 자리도 적혀 있다.
-    func moved() { if document?.session?.isModified == true { changed() } }
+    func moved() {
+        if holdsLater { return ahead?.isWritten == true ? writeAhead() : () }
+        if document?.session?.isModified == true { changed() }
+    }
+
+    /// 지난 때를 보고 있고, 쥐고 있는 사본이 지금 문서보다 뒤의 것인가. ⌘Z로 돌아간 채 기록에서 앞으로 갔으면 쥔 것이 더 옛것이다.
+    private var holdsLater: Bool {
+        guard let ahead, let session = document?.session, !session.history.leftBehind.isEmpty else { return false }
+        return session.isBefore(ahead.snapshot)
+    }
+
+    /// 작업 기록에서 지난 때를 보러 간다. 저장하지 않은 것이 있으면 지금 써 둔다. 보는 동안에는 이 복구본을 그대로 둔다. 지난 때로 덮으면 뒤의 작업이 어디에도 없다.
+    func keep() {
+        guard !holdsLater, let session = document?.session else { return }
+        guard let snapshot = session.snapshot() else {
+            ahead = nil
+            return session.isModified ? warn("문서의 사본을 만들지 못합니다") : ()
+        }
+        ahead = (snapshot, false)
+        if session.isModified { writeAhead() }
+    }
+
+    private func writeAhead() {
+        guard let own = ahead?.snapshot else { return }
+        ahead?.isWritten = true
+        write(own)
+    }
+
+    /// 저장했다. 지난 때를 저장한 것이면 뒤의 작업은 이제 파일에도 없으므로 복구본으로 남긴다.
+    func saved() {
+        guard holdsLater, let session = document?.session, let own = ahead.flatMap({ session.following($0.snapshot) }) else { return discard() }
+        // 저장은 띠를 거둔다. 이 뒤에 쓰지 못하면 다시 알린다.
+        settle()
+        ahead?.snapshot = own
+        writeAhead()
+    }
 
     /// 저장했거나 버리기로 했다.
     func discard() {
-        (pending, retry) = (nil, nil)
+        (pending, retry, ahead) = (nil, nil, nil)
         round += 1
         settle()
         slot.remove()
@@ -62,6 +100,9 @@ final class RecoveryKeeper {
         guard let pending, let document, let session = document.session else { return }
         let now = Date()
         guard now >= pending.last.addingTimeInterval(timing.pause) || now >= pending.first.addingTimeInterval(timing.limit) else { return wait() }
+        // 지난 때를 보고 있다. 떠나기 전에 써 둔 것이 가장 나중 것이다.
+        guard !holdsLater else { return self.pending = nil }
+        ahead = nil
         // 되돌려서 저장된 내용과 같아졌으면 되살릴 것이 없다.
         guard session.isModified else { return discard() }
         // 배치하지 못하는 문서면 떼어 낼 수 없다. 이어서 고치면 풀릴 수 있어 조금 뒤에 다시 본다.
@@ -71,10 +112,13 @@ final class RecoveryKeeper {
             if now >= pending.first.addingTimeInterval(timing.limit * 3) { warn("문서의 사본을 만들지 못합니다") }
             return wait()
         }
-        retry = nil
-        self.pending = nil
-        isWriting = true
-        let info = RecoveryInfo(name: document.fileURL?.lastPathComponent ?? document.displayName, original: document.fileURL, written: now)
+        write(snapshot)
+    }
+
+    private func write(_ snapshot: DocumentSnapshot) {
+        guard let document else { return }
+        (pending, retry, isWriting) = (nil, nil, true)
+        let info = RecoveryInfo(name: document.fileURL?.lastPathComponent ?? document.displayName, original: document.fileURL, written: Date())
         slot.write(snapshot, info) { [weak self, round] failure in
             RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { self?.wrote(failure, in: round) } }
         }

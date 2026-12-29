@@ -360,10 +360,21 @@ public struct DroppedWork: Decodable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey { case id, count, byTravel, atMillis = "at" }
 }
 
+/// 목록에서 지난 때로 가 있는 동안 그 뒤에 있는 줄의 수. ⌘Z로 돌아간 것이면 0이다.
+public struct LeftBehind: Decodable, Equatable, Sendable {
+    /// 파일에도 없어, 지금 닫으면 사라질 것
+    public let lost: Int
+    /// 저장한 파일에는 있는 것. 지금 문서를 저장하면 파일에서도 사라진다.
+    public let inFile: Int
+    public var isEmpty: Bool { lost + inFile == 0 }
+    public init(lost: Int = 0, inFile: Int = 0) { (self.lost, self.inFile) = (lost, inFile) }
+}
+
 public struct HistoryList: Decodable, Equatable, Sendable {
     public let steps: [HistoryStep]
     public let dropped: [DroppedWork]
-    public init(steps: [HistoryStep], dropped: [DroppedWork]) { (self.steps, self.dropped) = (steps, dropped) }
+    public let leftBehind: LeftBehind
+    public init(steps: [HistoryStep], dropped: [DroppedWork], leftBehind: LeftBehind = LeftBehind()) { (self.steps, self.dropped, self.leftBehind) = (steps, dropped, leftBehind) }
 }
 
 /// 작업 기록의 한 줄에서 한 일

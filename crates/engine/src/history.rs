@@ -137,6 +137,15 @@ pub struct DroppedWork {
     pub by_travel: bool,
 }
 
+/// 기록 목록에서 지난 때로 가 있는 동안 그 뒤에 있는 줄의 수. 되돌리기로 돌아간 것이면 모두 0이다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct LeftBehind {
+    /// 파일에도 없어, 지금 닫으면 사라질 것
+    pub lost: usize,
+    /// 저장한 파일에는 있는 것. 지금 문서를 저장하면 파일에서도 사라진다.
+    pub in_file: usize,
+}
+
 /// 기록 목록의 한 줄에 놓인 기록들의 처음과 끝, 그리고 이름
 struct Row<'a> {
     first: &'a Entry,
@@ -356,8 +365,13 @@ impl History {
     }
 
     /// 지금 문서까지 한 일의 번호. 남은 한 일이 없으면 `start`다.
-    fn now(&self) -> u64 {
+    pub fn now(&self) -> u64 {
         self.done.back().map_or(self.start(), |own| own.id)
+    }
+
+    /// 이 일을 되돌려 두었는가
+    pub fn has_undone(&self, id: u64) -> bool {
+        self.undone.iter().any(|own| own.id == id)
     }
 
     /// `travel`이 갈 곳이 있는가
@@ -475,6 +489,22 @@ impl History {
         let moment = (at..self.undone.len()).filter_map(|_| self.redo()).last();
         self.by_travel = !self.undone.is_empty();
         moment
+    }
+
+    /// 기록 목록에서 돌아가 있는 동안, 지금 문서보다 뒤에 있는 것
+    pub fn left_behind(&self) -> LeftBehind {
+        if !self.by_travel {
+            return LeftBehind::default();
+        }
+        let saved = self.saved.as_ref().map(|own| own.after);
+        // 되돌린 것들 사이에 저장한 자리가 있으면 거기까지는 파일에 있다. 뒤집어 놓인 목록이라 앞이 나중 것이다.
+        let last = self.undone.iter().position(|own| Some(own.id) == saved);
+        let at = last.unwrap_or(self.undone.len());
+        let count = |own: &[Entry]| Self::joined(own.iter().rev(), |_| false).len();
+        LeftBehind {
+            lost: count(&self.undone[..at]),
+            in_file: count(&self.undone[at..]),
+        }
     }
 
     /// 버린 작업들. 새것부터다.

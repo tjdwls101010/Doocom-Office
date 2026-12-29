@@ -76,9 +76,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         perform(#selector(offerRecovery), with: nil, afterDelay: 0)
     }
 
-    /// 고치지 않은 문서는 AppKit이 묻지 않고 닫는다. 떠 있는 모양 창이 있으면 먼저 정하게 한다.
+    /// 고치지 않은 문서는 AppKit이 묻지 않고 닫는다. 떠 있는 모양 창이 있으면 먼저 정하게 한다. 작업 기록에서 저장한 때를 보고 있으면 그것도 고치지 않은 문서다.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if NSDocumentController.shared.documents.contains(where: { ($0 as? HancomDocument).map { $0.holdsClosing() || $0.waitsForAssistant() } == true }) {
+        if NSDocumentController.shared.documents.contains(where: { ($0 as? HancomDocument).map { $0.holdsClosing() || $0.staysBehind() || $0.waitsForAssistant() } == true }) {
             HancomDocument.keepRequests()
             return .terminateCancel
         }

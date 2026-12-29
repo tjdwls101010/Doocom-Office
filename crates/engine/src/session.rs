@@ -7,7 +7,7 @@ use crate::{
     follow::{Walk, stand},
     format::char::CharFormat,
     formats::Formats,
-    history::{DELETING, DroppedWork, History, HistoryStep, Moment, Past, TYPING, Typed},
+    history::{DELETING, DroppedWork, History, HistoryStep, LeftBehind, Moment, Past, TYPING, Typed},
     new_document,
     picked::{Picked, Selected},
     registry::{self, CommandError, CommandInfo, Context, Lay, Outcome},
@@ -782,9 +782,24 @@ impl Session {
         self.history.version()
     }
 
+    /// 지금 문서까지 한 일의 번호
+    pub(crate) fn done_so_far(&self) -> u64 {
+        self.history.now()
+    }
+
+    /// 이 일을 되돌려 두었는가
+    pub(crate) fn has_undone(&self, id: u64) -> bool {
+        self.history.has_undone(id)
+    }
+
     /// 되돌린 채로 새 일을 해서 버린 작업들. 새것부터다.
     pub fn dropped_work(&self) -> Vec<DroppedWork> {
         self.history.dropped().cloned().collect()
+    }
+
+    /// 기록 목록에서 지난 때로 가 있는 동안, 지금 문서보다 뒤에 있는 것. 되돌리기로 돌아간 것은 다른 앱에서도 닫으면 없어지는 것이라 세지 않는다.
+    pub fn left_behind(&self) -> LeftBehind {
+        self.history.left_behind()
     }
 
     /// 지난 문서. 그 자리가 이제 없거나 저장한 적이 없으면 없다.

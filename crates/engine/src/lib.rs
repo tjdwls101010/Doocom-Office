@@ -62,7 +62,7 @@ pub use export::{ExportError, Exported, Printed};
 pub use fields::{FieldEntry, FieldPart, FieldRef};
 pub use files::{FileFormat, OpenError, needs_password, revision};
 pub use formats::{CellFormats, Formats, ListFormat};
-pub use history::{DroppedWork, HistoryStep, HistoryStepKind, Past};
+pub use history::{DroppedWork, HistoryStep, HistoryStepKind, LeftBehind, Past};
 pub use inspect::{
     MissingFont, Overflow, Part, Scope, StyleUse, SubstitutedFont, Summary, TextParagraph, TextPart, View,
 };

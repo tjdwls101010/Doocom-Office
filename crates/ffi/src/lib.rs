@@ -44,7 +44,10 @@ pub use query::{
     doocom_commands, doocom_export_pdf, doocom_export_text, doocom_find_next, doocom_query, doocom_select,
     doocom_select_both, doocom_set_password,
 };
-pub use recovery::{DoocomSnapshot, doocom_recover, doocom_snapshot, doocom_snapshot_free, doocom_snapshot_write};
+pub use recovery::{
+    DoocomSnapshot, doocom_is_before, doocom_recover, doocom_snapshot, doocom_snapshot_following, doocom_snapshot_free,
+    doocom_snapshot_write,
+};
 pub use session::{
     DoocomSaved, DoocomSession, doocom_abi_version, doocom_brand, doocom_close, doocom_duplicate,
     doocom_go_to_first_unfilled, doocom_new, doocom_open, doocom_run, doocom_save, doocom_start_here, doocom_state,

@@ -128,12 +128,14 @@ fn Session::history_detail
 fn Session::history_version
 fn Session::inspect
 fn Session::is_at
+fn Session::is_before
 fn Session::is_modified
 fn Session::is_new
 fn Session::is_out_of_sight
 fn Session::is_text_over
 fn Session::is_trying
 fn Session::leave_repeated
+fn Session::left_behind
 fn Session::left_out
 fn Session::located
 fn Session::located_report
@@ -230,6 +232,7 @@ fn Session::undo
 fn Session::undo_name
 fn Session::unfilled
 fn Session::words_at_caret
+fn Snapshot::following
 fn Snapshot::revision
 fn Snapshot::write
 fn Unfilled::brief
@@ -271,6 +274,7 @@ struct Geometry { tables, objects, text }
 struct Heading { at, level, label, text, page }
 struct HistoryDetail { page, text, is_cut }
 struct HistoryStep { id, name, at, kind, is_undone, is_now, saved }
+struct LeftBehind { lost, in_file }
 struct LocatedReport { preserved, rewritten, relined, removed, lost }
 struct Look { char, para, style, mixed, object, body, inside, others_body, others_inside }
 struct MergedCell { op, given, used }
