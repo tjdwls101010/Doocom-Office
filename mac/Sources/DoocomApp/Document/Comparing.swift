@@ -32,9 +32,18 @@ extension DocumentWindowController {
         let keepsPage = own.isFile && window?.firstResponder === pageView
         defer { if keepsPage { window?.makeFirstResponder(pageView) } }
         workspace.sidebar.isComparing = true
-        perform("view.history")
         readComparison()
-        if comparing != nil { Announcer.say(workspace.compareBar.told, from: pageView) }
+        // 파일을 읽는 사이에 다른 탭으로 갔으면, 그 탭의 사이드바를 열거나 말하지 않고 돌아올 때 보인다.
+        owesComparison = !(window.map(Tabs.isShown) ?? true)
+        if !owesComparison { revealComparison() }
+    }
+
+    /// 비교의 목록과 띠를 드러낸다.
+    func revealComparison() {
+        owesComparison = false
+        guard comparing != nil else { return }
+        perform("view.history")
+        Announcer.say(workspace.compareBar.told, from: pageView)
     }
 
     /// 비교할 파일을 고르게 한다.

@@ -1318,6 +1318,8 @@ struct AssistTests {
         #expect(other.session.paragraphs.contains { $0.text.contains("사람이 친 글") } && !other.session.paragraphs.contains { $0.text.contains("AI가 넣은 글") })
         #expect(stage.assistant.hasNews)
         Tabs.select(own)
+        // 본 답의 표시는 새로 고치기를 기다리지 않고 바로 사라진다.
+        #expect((stage.window.workspace.sidebar.open.table.dataSource as? OpenTable)?.all.map(\.mark).contains(.news) == false)
         stage.window.refreshNow()
         #expect(!stage.assistant.hasNews)
         Tabs.detach(second)

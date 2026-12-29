@@ -411,7 +411,7 @@ final class HancomDocument: NSDocument {
     func holdsLeaving(isAsked: Bool, before what: String = "다시 켜기") -> Bool {
         if isAsked, holdsClosing(before: what) { return true }
         guard let own = windows.first(where: { isAsked ? $0.dialog?.isFloating == false : $0.isCovered }) else { return false }
-        own.window?.makeKeyAndOrderFront(nil)
+        own.window.map(Tabs.bring)
         own.say("\(what) 전에 열려 있는 창을 먼저 닫아 주세요", isUrgent: true)
         return true
     }
@@ -430,7 +430,7 @@ final class HancomDocument: NSDocument {
     func waitsForAssistant() -> Bool {
         windows.contains { own in
             guard let assistant = own.assistant, assistant.isWorking, let number = assistant.turns.last?.number, number != dropped else { return false }
-            own.window?.makeKeyAndOrderFront(nil)
+            own.window.map(Tabs.bring)
             guard Self.askDropping(displayName) else {
                 Self.keepRequests()
                 dropped = nil
@@ -496,8 +496,7 @@ final class HancomDocument: NSDocument {
         guard let session, let own = windows.first, abandoned != session.historyVersion else { return false }
         let left = leftBehind
         guard !left.isEmpty else { return false }
-        own.window.map(Tabs.select)
-        own.window?.makeKeyAndOrderFront(nil)
+        own.window.map(Tabs.bring)
         switch Self.askLeaving(displayName, left) {
         case .close:
             abandoned = session.historyVersion

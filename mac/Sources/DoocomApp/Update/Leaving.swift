@@ -95,7 +95,7 @@ final class Leaving: NSObject {
         for key in [Self.key, Self.tabsKey] { store?.removeObject(forKey: key) }
         let isThere = { (path: String) in FileManager.default.fileExists(atPath: path) }
         // 0.4.1은 파일만 적는다. 그때는 문서마다 윈도우가 하나였다.
-        let groups = tabs?.map { Group(files: ($0["files"] as? [String] ?? []).filter(isThere).map { URL(filePath: $0) }, selected: ($0["selected"] as? String).map { URL(filePath: $0) }) } ?? files.filter(isThere).map { Group(files: [URL(filePath: $0)]) }
+        let groups = tabs?.map { Group(files: ($0["files"] as? [String] ?? []).filter(isThere).map { URL(filePath: $0) }, selected: ($0["selected"] as? String).flatMap { $0.isEmpty ? nil : URL(filePath: $0) }) } ?? files.filter(isThere).map { Group(files: [URL(filePath: $0)]) }
         Self.open(groups.filter { !$0.files.isEmpty }) {}
     }
 
