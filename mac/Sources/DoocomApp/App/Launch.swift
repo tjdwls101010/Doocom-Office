@@ -5,6 +5,8 @@ import DoocomKit
 /// 앱을 시작한다. nib이 없으므로 메뉴와 대리자를 직접 잇는다.
 @MainActor
 public func runDoocom() {
+    // 어디에 열지는 우리 설정이 정한다. 시스템의 '탭 선호'가 새 윈도우를 묶거나 메뉴에 탭의 명령을 더하지 않게 한다. 그러면 macOS는 묶음을 되살리지 않으므로 그것도 우리가 한다(`WindowMemory`).
+    NSWindow.allowsAutomaticWindowTabbing = false
     // 처음 만든 것이 앱 전체의 `NSDocumentController.shared`가 된다.
     _ = DocumentController()
     let app = NSApplication.shared
@@ -28,10 +30,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(installMenu), name: Preferences.shortcutsChanged, object: preferences)
         NotificationCenter.default.addObserver(self, selector: #selector(wearLook), name: Preferences.changed, object: preferences)
+        NotificationCenter.default.addObserver(self, selector: #selector(joinTabs), name: NSApplication.didFinishRestoringWindowsNotification, object: nil)
         // 아이콘을 시스템에 맞췄으면 밤낮이 바뀔 때 따라간다.
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(wearLook), name: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
         (NSDocumentController.shared as? DocumentController)?.onShow = { [weak self] in self?.panels[Brand.current.name]?.close() }
     }
+
+    /// macOS가 윈도우를 모두 되살렸다. 묶여 있던 것을 다시 묶는다.
+    @objc private func joinTabs() { Tabs.rejoin() }
 
     /// 고른 모습을 열린 창 모두에 입힌다.
     @objc private func wearLook() {
@@ -108,6 +114,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         Leaving.shared.reopen()
         guard let store = DocumentController.recovery else { return }
         _ = RecoveryOffer.present(store.leftovers())
+    }
+
+    /// Finder에서 여러 문서를 함께 열었다. `application(_:open:)`은 쓰지 않는다: NSDocument가 맡는 파일에는 불리지 않고, 그것이 있으면 이것도 불리지 않아 AppKit이 읽는 대로 여는 바람에 탭의 차례가 섞인다.
+    func application(_ sender: NSApplication, openFiles filenames: [String]) {
+        Task { await (NSDocumentController.shared as? DocumentController)?.open(filenames.map { URL(filePath: $0) }) }
+        // 열지 못한 것은 우리가 말한다.
+        sender.reply(toOpenOrPrint: .success)
     }
 
     /// 빈 문서 대신 첫 화면을 띄운다.

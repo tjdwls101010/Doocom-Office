@@ -26,6 +26,8 @@ final class LookMatchPanel {
         panel.initialFirstResponder = view.first
     }
 
+    var floating: LivePanel? { panel }
+
     func open() {
         guard let window = owner.window, window.isVisible, panel.parent == nil else { return comeForward() }
         let screens = ([window.screen ?? NSScreen.main].compactMap { $0 } + NSScreen.screens).map(\.visibleFrame)

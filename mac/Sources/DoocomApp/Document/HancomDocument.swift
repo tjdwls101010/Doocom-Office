@@ -192,7 +192,6 @@ final class HancomDocument: NSDocument {
         guard !old.isEmpty else { return }
         makeWindowControllers()
         for own in old {
-            let wasShown = own.window?.isVisible == true
             // 옛 창에 매달린 대화상자는 주인이 없어진다.
             (own as? DocumentWindowController)?.dialog?.close()
             (own as? DocumentWindowController)?.looks?.close()
@@ -200,9 +199,9 @@ final class HancomDocument: NSDocument {
             let assistant = (own as? DocumentWindowController)?.assistant
             if assistant?.isWorking == true { (windowControllers.last as? DocumentWindowController)?.say("저장 시점으로 복귀해 하던 요청을 멈췄습니다") }
             assistant?.close()
+            // 탭이면 같은 자리의 탭이 된다.
+            if let window = own.window, let new = windowControllers.last?.window { Tabs.replace(window, with: new) }
             removeWindowController(own)
-            own.window?.orderOut(nil)
-            if wasShown { showWindows() }
         }
         recovery?.discard()
     }
@@ -397,19 +396,20 @@ final class HancomDocument: NSDocument {
     /// 떠 있는 모양 창이 있으면 앞으로 가져오고 참을 준다.
     func holdsClosing(before what: String = "닫기") -> Bool { windows.contains { $0.holdsClosing(before: what) } }
 
-    /// 새 판으로 다시 켜려 한다. 대화상자나 시트가 열려 있으면 앞으로 가져오고 참을 준다. 그대로 닫으면 치던 값이 말없이 사라진다. 저장을 물은 뒤(`isAsked`)에는 그 시트가 아직 걷히는 중일 수 있어 대화상자만 본다.
-    func holdsLeaving(isAsked: Bool) -> Bool {
-        if isAsked, holdsClosing(before: "다시 켜기") { return true }
+    /// 여러 문서를 함께 닫거나 새 판으로 다시 켜려 한다. 대화상자나 시트가 열려 있으면 앞으로 가져오고 참을 준다. 그대로 닫으면 치던 값이 말없이 사라진다. 저장을 물은 뒤(`isAsked`)에는 그 시트가 아직 걷히는 중일 수 있어 대화상자만 본다.
+    func holdsLeaving(isAsked: Bool, before what: String = "다시 켜기") -> Bool {
+        if isAsked, holdsClosing(before: what) { return true }
         guard let own = windows.first(where: { isAsked ? $0.dialog?.isFloating == false : $0.isCovered }) else { return false }
         own.window?.makeKeyAndOrderFront(nil)
-        own.say("열려 있는 창을 닫은 뒤에 다시 켜세요", isUrgent: true)
+        own.say("\(what) 전에 열려 있는 창을 먼저 닫아 주세요", isUrgent: true)
         return true
     }
 
     /// 어디까지 고쳤는지. 치던 글자까지 넣고 센다.
     var mark: String {
         _ = settleTyping()
-        return "\(session?.recorded ?? 0) \(session?.state?.canRedo ?? false) \(isDocumentEdited)"
+        // 기록의 수만 세면 되돌린 것을 모른다. 복귀하면 세션이 새것이다.
+        return "\(session.map { "\(ObjectIdentifier($0))" } ?? "") \(session?.historyVersion ?? 0) \(isDocumentEdited)"
     }
 
     /// 그만두기로 한 요청의 번호. 끝낼 때는 저장할지 묻기 전과 뒤에 두 번 지나므로, 같은 요청을 두 번 묻지 않는다.
@@ -443,6 +443,8 @@ final class HancomDocument: NSDocument {
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         // 조합 중인 글자뿐이면 고치지 않은 문서로 보여, 묻지 않고 닫힌다.
         guard settleTyping(), !holdsClosing(), !waitsForAssistant() else { return answer(delegate, selector, false, contextInfo) }
+        // 무슨 문서를 묻는지 보이게 한다. 뒤의 탭에 붙은 시트는 그 탭으로 가기 전에는 보이지 않는다.
+        if isDocumentEdited { windows.first?.window.map(Tabs.select) }
         guard dropped != nil else { return super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
         // 이어서 저장할지 묻는 창에서 취소하면, 요청을 그만두기로 한 것도 없던 일이다.
         asker = (delegate, selector, contextInfo)

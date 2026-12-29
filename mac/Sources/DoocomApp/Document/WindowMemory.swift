@@ -8,11 +8,18 @@ extension DocumentWindowController {
         static let (zoom, fit, spread, paged, pane) = ("doocom.zoom", "doocom.fit", "doocom.spread", "doocom.paged", "doocom.pane")
         /// 0.4까지는 폭 맞춤만 적었다.
         static let fitsWidth = "doocom.fitsWidth"
+        /// 어느 묶음의 몇째 탭이고 앞에 보였는가
+        static let (tabs, tab, shown) = ("doocom.tabs", "doocom.tab", "doocom.shown")
         static let (layout, sidebar, inspector) = ("doocom.layout", "doocom.sidebar", "doocom.inspector")
     }
 
     override func encodeRestorableState(with coder: NSCoder) {
         super.encodeRestorableState(with: coder)
+        if let window, let group = window.tabGroup, case let all = Tabs.all(with: window), all.count > 1 {
+            coder.encode("\(ObjectIdentifier(group))", forKey: Key.tabs)
+            coder.encode(all.firstIndex(of: window) ?? 0, forKey: Key.tab)
+            coder.encode(Tabs.isShown(window), forKey: Key.shown)
+        }
         // 되살림의 기록은 암호 없이 디스크에 남는다. 암호 문서는 어디를 보고 있었는지도 적지 않는다.
         guard session.state?.lock == EngineState.Lock.none else { return }
         // 모든 쪽 보기에 있었으면 거기 들어가기 전에 보던 자리다.
@@ -33,6 +40,8 @@ extension DocumentWindowController {
 
     override func restoreState(with coder: NSCoder) {
         super.restoreState(with: coder)
+        isPlaced = true
+        if let window, let tabs = coder.decodeObject(of: NSString.self, forKey: Key.tabs) as String? { Tabs.remember(window, in: tabs, at: coder.decodeInteger(forKey: Key.tab), isShown: coder.decodeBool(forKey: Key.shown)) }
         guard coder.containsValue(forKey: Key.zoom) else { return }
         if let own = coder.decodeObject(of: NSString.self, forKey: Key.layout).flatMap({ ChromeLayout(rawValue: $0 as String) }) {
             restoreOptions {
@@ -70,6 +79,9 @@ extension DocumentWindowController {
 
     @objc func keepSize() {
         guard let window, !window.styleMask.contains(.fullScreen), window.isVisible else { return }
+        // 탭이 되거나 앞으로 나오거나 떼어지며 묶음의 크기를 따른 것은 사람이 바꾼 것이 아니다.
+        guard window.frame.size != followedSize else { return }
+        followedSize = nil
         preferences.windowSize = window.frame.size
     }
 }

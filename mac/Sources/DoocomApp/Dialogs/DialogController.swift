@@ -51,6 +51,7 @@ final class DialogController {
     var isLive: Bool { trial != nil }
     /// 본문 옆에 떠 있는가. 아니면 창에 붙어 본문을 가린다.
     var isFloating: Bool { panel is LivePanel }
+    var floating: LivePanel? { panel as? LivePanel }
     var title: String { view.spec.title }
     fileprivate(set) var id: DialogID?
 
@@ -88,7 +89,7 @@ final class DialogController {
             owner.looks?.view.documentChanged()
             // 치던 칸을 놓아 준다. 쉬면 보내려던 수가 남아 있으면 닫은 뒤에 울린다.
             panel.makeFirstResponder(nil)
-            if let window = owner.window, let placed, case let now = offset(from: window), abs(now.x - placed.x) + abs(now.y - placed.y) > 2 { owner.preferences.livePanelOffset = now }
+            if let window = owner.window, panel.parent != nil, let placed, case let now = offset(from: window), abs(now.x - placed.x) + abs(now.y - placed.y) > 2 { owner.preferences.livePanelOffset = now }
             owner.window?.removeChildWindow(panel)
             panel.orderOut(nil)
             // 곧바로 부르는 기능이 아직 모양 창이 떠 있다고 보지 않게 한다.

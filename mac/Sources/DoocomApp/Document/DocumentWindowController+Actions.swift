@@ -48,6 +48,11 @@ extension DocumentWindowController {
         case .compareFile: chooseComparison()
         case .nextDifference(let way): goToDifference(way)
         case .endComparing: endComparing()
+        case .stepTab(let way): window.map { Tabs.step(from: $0, by: way) }
+        case .detachTab: window.map { if !Tabs.detach($0) { say("열려 있는 창을 닫은 뒤에 옮길 수 있습니다", isUrgent: true) } }
+        case .mergeWindows: window.map(Tabs.merge)
+        case .closeOtherTabs: window.map { own in Tabs.close(Tabs.all(with: own).filter { $0 !== own }) }
+        case .closeWindow: window.map { Tabs.close(Tabs.all(with: $0)) }
         case .toggleRuler: change { $0.ruler.toggle() }
         case .toggleLineNumbers: change { $0.lineNumbers.toggle() }
         case .toggleMarks: change { $0.marks.toggle() }

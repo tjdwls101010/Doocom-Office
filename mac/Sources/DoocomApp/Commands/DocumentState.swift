@@ -36,6 +36,9 @@ struct DocumentState: Equatable {
     /// 틀린 낱말에 밑줄을 긋는가. 창이 아니라 앱의 설정이다.
     var spelling = true
     var canUpdate = false
+    /// 이 윈도우에 탭으로 묶인 문서의 수와, 열린 문서 윈도우의 수
+    var tabs = 1
+    var windows = 1
     /// 지난 때와 비교하는 중인가
     var isComparing = false
     var zoom: CGFloat = 1

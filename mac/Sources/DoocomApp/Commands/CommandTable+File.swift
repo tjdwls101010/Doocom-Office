@@ -8,6 +8,8 @@ extension CommandTable {
         Command("file.start", "첫 화면…", "Start Screen", ["문서마당", "서식", "최근 문서"], icon: .symbol("square.grid.2x2"), .at(.file, 0), .screen(.start), keys: [.hancom("⌃⌥N")]),
         Command("file.open", "열기…", "Open", ["불러오기"], icon: .symbol("folder"), .at(.file, 0), .system(#selector(NSDocumentController.openDocument(_:))), keys: [.mac("⌘O"), .hancom("⌥O")]),
         Command("file.close", "닫기", "Close", ["문서 닫기"], .at(.file, 1), .system(#selector(NSWindow.performClose(_:))), keys: [.mac("⌘W")]),
+        Command("file.close.others", "다른 탭 닫기", "Close Other Tabs", ["다른 문서 닫기"], .at(.file, 1), .screen(.closeOtherTabs), needs: [.tabs]),
+        Command("file.close.window", "윈도우 닫기", "Close Window", ["창 닫기", "탭 모두 닫기"], .at(.file, 1), .screen(.closeWindow), keys: [.mac("⇧⌘W")]),
         Command("file.save", "저장", "Save", ["저장하기"], icon: .symbol("square.and.arrow.down"), .at(.file, 1), .system(#selector(NSDocument.save(_:))), keys: [.mac("⌘S"), .hancom("⌥S"), .hancom("⌃S")]),
         Command("file.save-as", "다른 이름으로 저장…", "Save As", ["형식 바꾸기", "hwp로 저장", "hwpx로 저장"], .at(.file, 1), .system(#selector(NSDocument.saveAs(_:))), keys: [.mac("⇧⌘S"), .hancom("⌥V")]),
         Command("file.duplicate", "복제", "Duplicate", ["사본 만들기"], icon: .symbol("plus.square.on.square"), .at(.file, 1), .system(#selector(NSDocument.duplicate(_:)))),

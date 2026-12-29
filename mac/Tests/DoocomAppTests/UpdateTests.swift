@@ -65,7 +65,7 @@ struct UpdateTests {
     private func leaving(_ papers: [Paper], store: UserDefaults? = nil) -> Leaving {
         let own = Leaving(store: store)
         own.documents = { papers.filter { !$0.isClosed } }
-        own.mark = { "\(($0 as? Paper)?.edits ?? 0)" }
+        own.asker.mark = { "\(($0 as? Paper)?.edits ?? 0)" }
         return own
     }
 
@@ -228,12 +228,12 @@ struct UpdateTests {
         let papers = [Paper(), Paper(), Paper()]
         let own = leaving(papers)
         var answers: [Bool] = []
-        own.ask { answers.append($0) }
+        own.asker.ask { answers.append($0) }
         papers[0].answer(true)
         #expect(papers.map(\.asked) == [1, 1, 0], "하나씩 묻는다")
         papers[1].answer(false)
         #expect(answers == [false] && papers.allSatisfy { !$0.isClosed } && papers[2].asked == 0)
-        own.ask { answers.append($0) }
+        own.asker.ask { answers.append($0) }
         papers[0].answer(true)
         papers[0].edits += 1
         papers[1].answer(true)
@@ -243,8 +243,8 @@ struct UpdateTests {
         #expect(answers == [false, true] && papers.allSatisfy { !$0.isClosed }, "닫는 것은 따로 시킨다")
         // 거두면 듣던 답까지만 듣고 다음 문서에는 묻지 않는다.
         let asked = papers.map(\.asked)
-        own.ask { answers.append($0) }
-        own.callOff()
+        own.asker.ask { answers.append($0) }
+        own.asker.callOff()
         papers[0].answer(true)
         #expect(answers == [false, true, false] && papers.map(\.asked) == [asked[0] + 1, asked[1], asked[2]])
         own.close()
@@ -278,7 +278,7 @@ struct UpdateTests {
         defer { store.removePersistentDomain(forName: name); Leaving.open = open }
         var opened: [[String]] = []
         Leaving.open = { files, then in
-            if !files.isEmpty { opened.append(files.map(\.lastPathComponent)) }
+            if !files.isEmpty { opened.append(files.flatMap(\.files).map(\.lastPathComponent)) }
             then()
         }
         let folder = try temporaryFolder()

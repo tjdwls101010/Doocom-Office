@@ -26,7 +26,11 @@ extension CommandTable {
         Command("app.quit", "\(Brand.current.name) 종료", "Quit", ["끝내기"], .at(.app, 3), .system(#selector(NSApplication.terminate(_:))), keys: [.mac("⌘Q"), .hancom("⌥X")]),
         Command("window.minimize", "최소화", "Minimize", [], .at(.window, 0), .system(#selector(NSWindow.performMiniaturize(_:))), keys: [.mac("⌘M")]),
         Command("window.zoom", "확대/축소", "Zoom Window", [], .at(.window, 0), .system(#selector(NSWindow.performZoom(_:)))),
-        Command("window.front", "모두 앞으로 가져오기", "Bring All to Front", [], .at(.window, 1), .system(#selector(NSApplication.arrangeInFront(_:)))),
+        Command("window.tab.previous", "이전 탭 보기", "Show Previous Tab", ["이전 문서", "탭 바꾸기"], .at(.window, 1), .screen(.stepTab(-1)), keys: [.mac("⌃⇧⇥")], needs: [.tabs]),
+        Command("window.tab.next", "다음 탭 보기", "Show Next Tab", ["다음 문서", "탭 바꾸기"], .at(.window, 1), .screen(.stepTab(1)), keys: [.mac("⌃⇥")], needs: [.tabs]),
+        Command("window.tab.detach", "새로운 윈도우로 탭 이동", "Move Tab to New Window", ["탭 떼기", "창 나누기", "새 창으로"], .at(.window, 1), .screen(.detachTab), needs: [.tabs]),
+        Command("window.merge", "모든 윈도우 통합", "Merge All Windows", ["창 합치기", "탭으로 모으기"], .at(.window, 1), .screen(.mergeWindows), needs: [.windows]),
+        Command("window.front", "모두 앞으로 가져오기", "Bring All to Front", [], .at(.window, 2), .system(#selector(NSApplication.arrangeInFront(_:)))),
         Command("help.shortcuts", "단축키와 도움말", "Keyboard Shortcuts", ["도움말", "단축 글쇠", "단축키 표"], icon: .symbol("keyboard"), .at(.help, 0), .screen(.shortcutHelp), keys: [.hancom("F1")]),
         Command("help.website", "프로젝트 누리집", "Project Website", ["깃허브", "문제 알리기"], .at(.help, 0), .screen(.website)),
     ]
