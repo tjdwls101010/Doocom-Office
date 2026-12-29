@@ -22,6 +22,11 @@ extension DocumentWindowController: AssistHost {
         return idle >= (isComposing ? Self.composingRest : Self.rest) && NSEvent.pressedMouseButtons == 0 && !isCovered && NSApplication.shared.modalWindow == nil && trying == nil && NumberField.typing(in: window) == nil && !isLookingBack
     }
 
+    var isInFront: Bool {
+        guard let window, Tabs.isShown(window) else { return false }
+        return (NSApplication.shared.mainWindow as? DocumentWindow).map { $0 === window } ?? true
+    }
+
     func finishTyping() {
         NumberField.commitTyping(in: window)
         pageView.finishComposing()

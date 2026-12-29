@@ -117,6 +117,7 @@ enum Tabs {
         guard let group = window.tabGroup, all(with: window).count > 1, group.selectedWindow !== window else { return }
         (group.selectedWindow?.windowController as? DocumentWindowController)?.leave()
         let isKey = group.selectedWindow?.isKeyWindow == true
+        if let own = window.windowController as? DocumentWindowController, let other = group.selectedWindow?.windowController as? DocumentWindowController { own.comeForward(from: other) }
         group.selectedWindow = window
         if isKey { window.makeKeyAndOrderFront(nil) }
         settle(group.windows)

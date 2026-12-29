@@ -110,6 +110,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         workspace.sidebar.compare.onRevert = { [weak self] in self?.revertDifference($0) }
         workspace.banner.onClose = { [weak self] in self?.returnToDocument() }
         window.adoptCloseButton()
+        listen(to: workspace.sidebar.open)
         NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSWindow.didResizeNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(becameKey), name: NSWindow.didBecomeKeyNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: Preferences.changed, object: preferences)
@@ -192,9 +193,81 @@ final class DocumentWindowController: NSWindowController, CommandHost {
             if !isShown { leave() }
             for own in [dialog?.floating, looks?.floating] { own?.follow(window, isShown: isShown) }
         }
+        showOpen()
         // 뒤의 탭에서 끝난 답은 아직 보지 않은 것이다.
         assistant?.isShown = isShown && state.panels.assist
         if state.tabs != Tabs.all(with: window).count { scheduleRefresh() }
+    }
+
+    // MARK: 열린 문서
+
+    /// 목록에서 이 문서의 줄
+    private var openDocument: OpenDocument {
+        let own = document as? NSDocument
+        let mark: OpenDocument.Mark? = state.assist.isWorking ? .working : state.assist.left > 0 ? .toCheck(state.assist.left) : state.assist.hasNews ? .news : own?.isDocumentEdited == true ? .unsaved : nil
+        return OpenDocument(id: ObjectIdentifier(self), name: own?.fileURL?.deletingPathExtension().lastPathComponent ?? own?.displayName ?? "문서", file: own?.fileURL, mark: mark)
+    }
+    private var toldOpen: OpenDocument?
+
+    /// 이 문서의 이름이나 상태가 달라졌으면, 앞에 보이는 탭의 목록에 바로 나온다.
+    private func tellOpen() {
+        fitTabBar()
+        let now = openDocument
+        guard now != toldOpen, let window else { return }
+        toldOpen = now
+        for own in Tabs.all(with: window) { (own.windowController as? DocumentWindowController)?.showOpen() }
+    }
+
+    /// 함께 묶인 문서들을 사이드바에 보인다. 뒤의 탭은 앞으로 나올 때(`comeForward`) 고친다.
+    func showOpen(evenBehind: Bool = false) {
+        guard let window, evenBehind || Tabs.isShown(window) else { return }
+        let all = Tabs.all(with: window).compactMap { ($0.windowController as? DocumentWindowController)?.openDocument }
+        workspace.sidebar.open.show(OpenDocument.told(apart: all), current: ObjectIdentifier(self))
+        fitTabBar()
+    }
+
+    /// 목록이 보이지 않으면 다른 문서가 있다는 것을 알 길이 없다. 그때는 macOS의 탭 막대를 보인다. 막대는 macOS가 다시 만들기도 해서 볼 때마다 맞춘다.
+    private func fitTabBar() {
+        let isListed = PanelRule.visible(options, width: workspace.bounds.width).sidebar
+        for own in window?.titlebarAccessoryViewControllers ?? [] where own.isHidden != isListed { own.isHidden = isListed }
+    }
+
+    /// 앞의 탭이 되기 직전에, 떠나는 탭과 크기와 목록을 맞춰 둔다. 보인 뒤에 맞추면 목록이 움직인다.
+    func comeForward(from other: DocumentWindowController) {
+        if let window, let frame = other.window?.frame, window.frame != frame, window.attachedSheet == nil { window.setFrame(frame, display: false) }
+        showOpen(evenBehind: true)
+        workspace.layoutSubtreeIfNeeded()
+        workspace.sidebar.open.follow(other.workspace.sidebar.open)
+    }
+
+    private func listen(to open: OpenList) {
+        let find = { [weak self] (id: ObjectIdentifier) in self?.window.map(Tabs.all)?.first { $0.windowController.map(ObjectIdentifier.init) == id } }
+        open.onPick = { id in
+            guard let window = find(id) else { return }
+            Tabs.select(window)
+            // 목록을 눌러 떠났던 문서면 초점이 목록에 남아 있다. 언제나 읽고 쓰던 자리에서 잇는다.
+            (window.windowController as? DocumentWindowController)?.returnToDocument()
+        }
+        open.onClose = { find($0)?.performClose(nil) }
+        open.menuOf = { id in
+            guard let window = find(id) else { return nil }
+            let menu = NSMenu()
+            menu.addItem(ActItem("새로운 윈도우로 탭 이동") { Tabs.detach(window) })
+            menu.addItem(.separator())
+            menu.addItem(ActItem("탭 닫기") { window.performClose(nil) })
+            menu.addItem(ActItem("다른 탭 닫기") { Tabs.close(Tabs.all(with: window).filter { $0 !== window }) })
+            if let file = (window.windowController?.document as? NSDocument)?.fileURL {
+                menu.addItem(.separator())
+                menu.addItem(ActItem("Finder에서 보기") { NSWorkspace.shared.activateFileViewerSelecting([file]) })
+            }
+            return menu
+        }
+        open.onAdd = { [weak self] button in
+            guard let self else { return }
+            let menu = NSMenu()
+            for id in ["file.new", "file.template", "file.open"] as [CommandID] { menu.addItem(MainMenu.item(CommandTable[id], keymap: self.keymap)) }
+            Self.popUp(menu, NSPoint(x: 0, y: button.bounds.maxY + 4), button)
+        }
     }
 
     /// 다른 탭으로 떠난다. 조합하던 글자가 다음 문서에 이어지지 않게, 글쇠가 옮겨 갔다는 알림을 기다리지 않고 넣는다.
@@ -314,6 +387,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         workspace.update(state)
         if state.panels.right.count == 2, let yielding, workspace.status.message?.text == yielding { say(nil) }
         if state.context != before { workspace.assist?.selectionChanged() }
+        tellOpen()
         workspace.followScroll()
         toolbar?.update(state)
         if contentIsStale {

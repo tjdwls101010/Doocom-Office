@@ -55,7 +55,7 @@ struct FindQuery: Equatable {
     var json: JSONValue { ["text": .string(text), "match_case": .bool(matchesCase), "whole_word": .bool(wholeWord), "regex": .bool(usesPattern)] }
 }
 
-/// 왼쪽의 개요·쪽·찾기·기록
+/// 왼쪽의 열린 문서들과 개요·쪽·찾기·기록
 @MainActor
 final class SidebarView: Surface {
     static let width: CGFloat = 220
@@ -66,6 +66,7 @@ final class SidebarView: Surface {
     private let pages: PagesPane
     private var state: DocumentState?
     private weak var source: SidebarSource?
+    let open = OpenList()
     let find: FindPane
     let history: HistoryPane
     /// 비교하는 동안 기록의 자리에 있다.
@@ -82,9 +83,12 @@ final class SidebarView: Surface {
         super.init(Palette.frame)
         fixed(width: Self.width)
         strip.translatesAutoresizingMaskIntoConstraints = false
+        open.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(open)
         addSubview(strip)
         NSLayoutConstraint.activate([
-            strip.topAnchor.constraint(equalTo: topAnchor, constant: Space.medium), strip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.medium),
+            open.topAnchor.constraint(equalTo: topAnchor), open.leadingAnchor.constraint(equalTo: leadingAnchor), open.trailingAnchor.constraint(equalTo: trailingAnchor),
+            strip.topAnchor.constraint(equalTo: open.bottomAnchor, constant: Space.medium), strip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.medium),
             strip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.medium), strip.heightAnchor.constraint(equalToConstant: Height.control),
         ])
         for view in [outline, pages, find, history, compare] as [NSView] {
@@ -107,9 +111,13 @@ final class SidebarView: Surface {
     func select(_ pane: Pane) { strip.select(pane.rawValue) }
 
     override func layout() {
+        open.fit()
         super.layout()
         FocusOrder.link(self)
     }
+
+    /// 초점이 다닐 곳이 달라졌다.
+    func relink() { FocusOrder.link(self) }
 
     /// 보이는 장에서 바로 쓸 것에 초점을 둔다.
     func takeFocus() {
