@@ -19,6 +19,7 @@ cargo xtask exfat-test # 저장 보호를 임시 exFAT 볼륨에서 시험(macOS
 cargo xtask full-disk-test # 가득 찬 디스크에 저장해 본다(macOS). save_guard를 고쳤을 때 돌린다
 cargo xtask bundle    # dist/에 앱을 만든다(macOS)
 cargo xtask dmg --news <파일>  # dist/에 릴리스 파일(앱의 dmg, CLI, 해시, 새 판의 목록)을 만들고 서명한다(macOS). 파일에는 바뀐 점을 적는다. 없이 돌리면 시험용이라 목록이 없다. 올리는 차례와 열쇠는 docs/releasing.md
+cargo xtask feed <dmg> --news <파일>  # 게시한 목록이 틀렸을 때, 받은 dmg로 목록만 다시 만든다(macOS)
 cargo xtask check-feed <dmg> <목록> --by <앞 판의 앱>  # 만들거나 게시한 것을 이미 나간 앱이 받아들일지 본다(macOS)
 cargo xtask gen       # ffi가 바뀌었을 때 C 헤더를 다시 만든다
 cargo xtask api       # 공개 입구가 바뀌었을 때 crates/*/api.txt를 다시 만든다. 넓힌 이유를 PR의 "왜"에 적는다

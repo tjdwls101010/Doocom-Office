@@ -61,6 +61,14 @@ pub fn package(news: Option<&Path>, account: &str, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// 이미 만든 dmg의 목록만 다시 만든다. dmg는 건드리지 않는다.
+pub fn relist(dmg: &Path, news: &Path, account: &str) -> Result<()> {
+    let brand = Brand::read()?;
+    let feed = dmg.with_file_name("appcast.xml");
+    feed::Signer::new(news, account, &brand)?.write(&brand, dmg, &feed)?;
+    check_feed(dmg, &feed, None)
+}
+
 /// 지금 커밋에 버전 태그가 있으면 brand.toml의 버전과 같아야 한다. 태그 없이 만드는 것은 시험용이라 막지 않는다.
 fn check_tag(version: &str) -> Result<()> {
     let tags = Command::new("git")
