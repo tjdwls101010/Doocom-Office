@@ -97,7 +97,7 @@ final class SparkleEngine: NSObject, UpdateEngine {
 
     private static func isAsking() -> Bool { NSApp.modalWindow != nil || NSApp.windows.contains { $0.attachedSheet != nil } || ExportJob.running > 0 }
 
-    private static func described(_ item: SUAppcastItem) -> Release { Release(version: item.displayVersionString, news: item.itemDescription ?? "") }
+    private static func described(_ item: SUAppcastItem) -> Release { Release(version: item.displayVersionString, news: item.itemDescription ?? "", build: item.versionString) }
 
     /// 사람이 아는 말로 바꾼 까닭. 원래 말은 기록에 남긴다.
     static func trouble(_ error: NSError) -> UpdateTrouble {
@@ -220,6 +220,8 @@ extension SparkleEngine: SPUUserDriver {
     /// 이 확인이 끝났다. 실패와 최신은 사람이 읽을 때까지 둔다.
     func dismissUpdateInstallation() {
         (cancellation, answer, retry) = (nil, nil, nil)
+        // 다시 끝내는 길이 오지 않으므로, 두면 앱이 꺼질 때까지 0.5초마다 돈다.
+        watch?.cancel()
         // 앞의 확인이 닫히기를 기다리는 새 확인이 있으면, 이 말은 앞의 것에 대한 것이다.
         if waiting == nil, ![.latest, .failed, .none].contains(updates.phase.stage) { updates.phase = .none }
     }
