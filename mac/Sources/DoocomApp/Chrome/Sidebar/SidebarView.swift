@@ -38,7 +38,9 @@ protocol SidebarSource: AnyObject {
     func historyDetail(_ id: UInt64) -> HistoryDetail?
     func travel(to id: UInt64)
     func restoreDropped(_ id: UInt64)
-    /// 조합 중인 글자를 버린다.
+    /// 지금 문서를 지난 때와 견준다. `name`은 그 문서를 부르는 말이다("연 때의 문서").
+    func compare(with past: EngineSession.Past, named name: String)
+    func endComparing()
     /// 조합 중인 글자와 숫자 칸에 치던 수를 넣지 않고 버린다.
     func dropTyping()
 }
@@ -66,6 +68,9 @@ final class SidebarView: Surface {
     private weak var source: SidebarSource?
     let find: FindPane
     let history: HistoryPane
+    /// 비교하는 동안 기록의 자리에 있다.
+    let compare = ComparePane()
+    var isComparing = false { didSet { if isComparing != oldValue { show(pane) } } }
     var pane: Pane { Pane(rawValue: strip.selected) ?? .outline }
 
     init(source: SidebarSource, pictures: PagePictures) {
@@ -82,7 +87,7 @@ final class SidebarView: Surface {
             strip.topAnchor.constraint(equalTo: topAnchor, constant: Space.medium), strip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.medium),
             strip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.medium), strip.heightAnchor.constraint(equalToConstant: Height.control),
         ])
-        for view in [outline, pages, find, history] as [NSView] {
+        for view in [outline, pages, find, history, compare] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
             NSLayoutConstraint.activate([
@@ -113,13 +118,16 @@ final class SidebarView: Surface {
         case .find: find.box.input
         case .pages: pages.table
         case .outline: outline.table
-        case .history: history.table
+        case .history: isComparing ? compare.table : history.table
         }
         // 개요가 없는 문서에서는 목록 대신 안내하는 글이 보인다.
         window?.makeFirstResponder(own.isHiddenOrHasHiddenAncestor ? strip : own)
     }
 
-    override func cancelOperation(_ sender: Any?) { source?.returnToDocument() }
+    override func cancelOperation(_ sender: Any?) {
+        if isComparing, pane == .history { source?.endComparing() }
+        source?.returnToDocument()
+    }
 
     /// 그 장을 열고 목록에 초점을 둔다. 개요가 없는 문서에서 빈 개요를 보이지 않고 쪽을 보인다.
     func open(_ pane: Pane) {
@@ -129,7 +137,8 @@ final class SidebarView: Surface {
     }
 
     private func show(_ pane: Pane) {
-        (outline.isHidden, pages.isHidden, find.isHidden, history.isHidden) = (pane != .outline, pane != .pages, pane != .find, pane != .history)
+        (outline.isHidden, pages.isHidden, find.isHidden, history.isHidden) = (pane != .outline, pane != .pages, pane != .find, pane != .history || isComparing)
+        compare.isHidden = pane != .history || !isComparing
         FocusOrder.link(self)
         reload()
     }
@@ -140,16 +149,16 @@ final class SidebarView: Surface {
         case .outline: outline.reload()
         case .pages: pages.reload()
         case .find: find.search()
-        case .history: history.reload()
+        case .history: if !isComparing { history.reload() }
         }
         state.map(update)
     }
 
     /// 기록 목록에 초점이 있는가
-    var isInHistory: Bool { pane == .history && FocusOrder.holds(history, in: window) }
+    var isInHistory: Bool { pane == .history && !isComparing && FocusOrder.holds(history, in: window) }
 
     /// 되돌리거나 기록을 따라 옮겨 갔다. 치는 동안과 달리 목록이 바로 따라온다.
-    func followHistory() { if pane == .history, !isHiddenOrHasHiddenAncestor { history.reload() } }
+    func followHistory() { if pane == .history, !isComparing, !isHiddenOrHasHiddenAncestor { history.reload() } }
 
     func update(_ state: DocumentState) {
         self.state = state

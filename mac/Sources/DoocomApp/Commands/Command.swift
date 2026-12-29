@@ -134,6 +134,7 @@ enum ScreenAction: Equatable, Sendable {
     case zoomIn, zoomOut, zoomActual, zoomWidth, zoomPage, allPages, setSpread(Bool), togglePaged
     case selectBlock, selectRows, selectColumns
     case matchLooks
+    case compareSaved, nextDifference(Int), endComparing
     case nextMisspelling, suggestSpelling, showMissingFonts, openLink
     case settings, about, update, shortcutHelp, website
 }
@@ -151,6 +152,8 @@ enum Need: Equatable, Sendable {
     case file
     /// 저장한 뒤로 고친 것
     case edited
+    /// 지난 때와 비교하는 중
+    case comparing
     /// 새 버전으로 바꿀 수 있는 앱. 묶음 없이 돌면 아니다.
     case updates
     /// 글을 넣을 자리. 고른 개체에는 없다.
@@ -186,6 +189,7 @@ enum Need: Equatable, Sendable {
         case .undo: state.engine.canUndo ? nil : "되돌릴 것이 없습니다"
         case .missingFonts: state.missingFonts.isEmpty ? "이 문서의 글꼴은 모두 이 Mac에 있습니다" : nil
         case .file: state.hasFile ? nil : "아직 저장한 적이 없는 문서입니다"
+        case .comparing: state.isComparing ? nil : "비교하는 동안 쓸 수 있습니다"
         case .updates: state.canUpdate ? nil : "이렇게 켠 앱은 업데이트할 수 없습니다"
         case .edited: state.engine.modified ? nil : "저장한 뒤로 고친 것이 없습니다"
         case .redo: state.engine.canRedo ? nil : "다시 실행할 것이 없습니다"
@@ -253,7 +257,7 @@ extension Command {
         case .system(let selector): !changesDocument && ![#selector(NSText.copy(_:)), #selector(NSResponder.selectAll(_:))].contains(selector)
         case .screen(let own):
             switch own {
-            case .start, .templates, .share, .settings, .about, .update, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleSpelling, .zoomIn, .zoomOut, .allPages, .setSpread, .togglePaged, .find, .findNext, .findPrevious, .commandPalette, .nextMisspelling, .showMissingFonts: true
+            case .start, .templates, .share, .settings, .about, .update, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleSpelling, .zoomIn, .zoomOut, .allPages, .setSpread, .togglePaged, .find, .findNext, .findPrevious, .commandPalette, .nextMisspelling, .showMissingFonts, .compareSaved, .nextDifference, .endComparing: true
             default: false
             }
         }

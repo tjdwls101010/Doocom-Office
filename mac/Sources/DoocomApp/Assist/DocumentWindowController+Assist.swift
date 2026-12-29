@@ -132,13 +132,14 @@ extension DocumentWindowController: AssistHost {
 
     /// 표시가 바뀌었다.
     func showMarks() {
-        pageView.reviewMarks.isOn = assistant?.report != nil
-        pageView.reviewMarks.opened = assistant?.opened
+        let marks = pageView.reviewMarks
+        marks.isComparing = comparing != nil
+        (marks.isOn, marks.opened) = comparing.map { ($0.report?.spots.isEmpty == false, $0.opened) } ?? (assistant?.report != nil, assistant?.opened)
         pageView.setNeedsDisplay(pageView.visibleRect)
     }
 
     /// 카드나 답이 가리킨 곳을 보인다. 초점은 옮기지 않는다. 겹친 판에 가리면 가리지 않게 굴린다.
-    private func show(_ from: String, _ to: String) {
+    func show(_ from: String, _ to: String) {
         guard trying == nil else { return }
         finishTyping()
         do { try session.select(from: from, to: to) } catch { return say("그곳을 찾지 못했습니다. 그사이 지워졌을 수 있습니다", isUrgent: true) }

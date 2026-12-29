@@ -18,6 +18,7 @@ fn doocom_caret_offset
 fn doocom_close
 fn doocom_commands
 fn doocom_commit_composing
+fn doocom_compare
 fn doocom_composing_length
 fn doocom_delete
 fn doocom_delete_passed
@@ -26,6 +27,7 @@ fn doocom_desk_open
 fn doocom_draw_page
 fn doocom_draw_repeated
 fn doocom_duplicate
+fn doocom_end_comparing
 fn doocom_enter_repeated
 fn doocom_export_pdf
 fn doocom_export_text
@@ -59,6 +61,7 @@ fn doocom_query
 fn doocom_recover
 fn doocom_redo
 fn doocom_restore_dropped
+fn doocom_revert_compared
 fn doocom_room_ask
 fn doocom_room_detach
 fn doocom_room_fit

@@ -2,7 +2,7 @@ import AppKit
 import DesignSystem
 import DoocomKit
 
-/// 종이 위에 얹는 두컴 AI의 표시. 배치에는 아무것도 넣지 않는다. 지운 글을 본문에 끼우면 쪽 나눔이 거짓이 된다. 인쇄, 내보내기, 쪽 목록은 본문의 그림만 쓰므로 거기에는 나오지 않는다.
+/// 종이 위에 얹는 표시. 두컴 AI가 고친 곳이거나, 비교하는 동안에는 견주는 때와 달라진 곳이다. 배치에는 아무것도 넣지 않는다. 지운 글을 본문에 끼우면 쪽 나눔이 거짓이 된다. 인쇄, 내보내기, 쪽 목록은 본문의 그림만 쓰므로 거기에는 나오지 않는다.
 ///
 /// 새로 쓴 글은 옅은 바탕, 글이 빠진 자리는 작은 쐐기, 모양만 바뀐 문단은 왼쪽의 막대다. 번호는 카드의 것과 같다.
 @MainActor
@@ -11,6 +11,8 @@ final class ReviewMarks {
     var opened: UInt64?
     /// 표시가 있을 수 있는가. 없으면 묻지 않는다.
     var isOn = false { didSet { forget() } }
+    /// 비교하는 동안에는 AI의 표시를 가려 둔다.
+    var isComparing = false { didSet { if isComparing != oldValue { forget() } } }
     private var known: (pages: ClosedRange<Int>, marks: [ReviewMark])?
     /// 그려 둔 번호들의 자리
     private(set) var badges: [(id: UInt64, rect: CGRect)] = []
@@ -26,7 +28,7 @@ final class ReviewMarks {
     private func marks(_ view: PageView) -> [ReviewMark] {
         guard isOn, let first = view.visiblePages.first, let last = view.visiblePages.last else { return [] }
         if let known, known.pages == first...last { return known.marks }
-        let own = view.session.reviewMarks(onPages: first...last)
+        let own = isComparing ? view.session.comparisonMarks(onPages: first...last) : view.session.reviewMarks(onPages: first...last)
         known = (first...last, own)
         return own
     }

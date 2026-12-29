@@ -182,7 +182,7 @@ final class ChangeRow: NSView, HoldsStops {
     }
 
     /// 바뀐 말만 굵다.
-    private static func told(_ own: ReviewWords.Excerpt, _ color: NSColor) -> NSAttributedString {
+    static func told(_ own: ReviewWords.Excerpt, _ color: NSColor) -> NSAttributedString {
         let (out, style) = (NSMutableAttributedString(), NSMutableParagraphStyle())
         (style.lineSpacing, style.lineBreakStrategy) = (2, .hangulWordPriority)
         for (text, weight) in [(own.head, NSFont.Weight.regular), (own.body, .semibold), (own.tail, .regular)] { out.append(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: weight), .foregroundColor: weight == .regular ? Palette.secondaryText : color, .paragraphStyle: style])) }

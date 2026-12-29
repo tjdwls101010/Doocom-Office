@@ -50,6 +50,7 @@ final class WorkspaceView: NSView {
     let status: StatusBarView
     let ruler = RulerView()
     let banner = Banner()
+    let compareBar = CompareBar()
     let scroll = NSScrollView()
     /// 모든 쪽 보기. 본문의 자리에 놓이고, 본문은 보던 자리 그대로 뒤에 남는다.
     let grid: PageGrid
@@ -90,11 +91,12 @@ final class WorkspaceView: NSView {
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)
         }
-        for view in [scroll, gridScroll, ruler, banner] as [NSView] {
+        for view in [scroll, gridScroll, ruler, banner, compareBar] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = true
             stage.addSubview(view)
         }
         banner.onResize = { [weak self] in self?.needsLayout = true }
+        compareBar.onResize = { [weak self] in self?.needsLayout = true }
         status.onZoom = { [weak self] in self?.setZoom($0) }
         registerForDraggedTypes([.fileURL])
         update(host.state)
@@ -246,7 +248,10 @@ final class WorkspaceView: NSView {
         let bannerHeight = banner.height(for: right - left)
         banner.isHidden = bannerHeight == 0
         banner.frame = CGRect(x: left, y: body.minY, width: right - left, height: bannerHeight)
-        let pageTop = body.minY + bannerHeight
+        let barHeight = compareBar.isOn ? CompareBar.height : 0
+        compareBar.isHidden = !compareBar.isOn
+        compareBar.frame = CGRect(x: left, y: body.minY + bannerHeight, width: right - left, height: barHeight)
+        let pageTop = body.minY + bannerHeight + barHeight
         ruler.frame = CGRect(x: left, y: pageTop, width: right - left, height: rulerHeight)
         scroll.frame = CGRect(x: left, y: pageTop + rulerHeight, width: right - left, height: max(0, body.maxY - pageTop - rulerHeight))
         if options.allPages {

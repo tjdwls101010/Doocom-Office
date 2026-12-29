@@ -172,7 +172,7 @@ extension PageView: @preconcurrency NSTextInputClient {
             if hasPicked { perform { try deletePassed(forward: false, isPicked) } }
         case #selector(deleteToEndOfLine(_:)): deleteForward { session.move(.lineEnd, extending: true) }
         case #selector(deleteToEndOfParagraph(_:)): deleteForward { session.move(toOffset: session.paragraphText.utf16.count, extending: true) }
-        case #selector(cancelOperation(_:)): if delegate?.pageViewDismisses(self) != true { leaveSelection() }
+        case #selector(cancelOperation(_:)): if delegate?.pageViewDismisses(self) != true, !leaveSelection() { delegate?.pageViewHasNothingToLeave(self) }
         // Mac의 ⌃A와 ⌃E, ⌥↑와 ⌥↓의 둘째 걸음
         case #selector(moveToBeginningOfParagraph(_:)): moveInParagraph(forward: false)
         case #selector(moveToEndOfParagraph(_:)): moveInParagraph(forward: true)
@@ -236,15 +236,19 @@ extension PageView: @preconcurrency NSTextInputClient {
     }
 
     /// 셀 블록이나 고른 개체에서 글로 돌아간다.
-    private func leaveSelection() {
+    /// 놓을 것이 없었으면 거짓이다.
+    private func leaveSelection() -> Bool {
+        let wasExtending = isExtending
         isExtending = false
         guard let context = session.context, context.selected.kind == .cells || context.selected.kind == .object, let place = session.place else {
             // 머리말·꼬리말·바탕쪽에서는 본문으로 나온다.
-            if session.leaveRepeated() { refresh() }
-            return
+            guard session.leaveRepeated() else { return wasExtending }
+            refresh()
+            return true
         }
         try? session.select(from: place.to, to: place.to)
         refresh()
+        return true
     }
 
     /// 고른 개체를 화살표로 1mm씩 옮기고, ⇧와 함께 누르면 크기를 바꾼다.

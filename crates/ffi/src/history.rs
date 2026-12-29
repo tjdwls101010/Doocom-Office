@@ -1,7 +1,8 @@
 use crate::{
-    boundary::{give, guard},
+    boundary::{give, guard, take},
     session::DoocomSession,
 };
+use doocom_engine::{Past, SpotId};
 use serde_json::json;
 use std::ffi::c_char;
 
@@ -38,4 +39,32 @@ pub extern "C" fn doocom_travel(session: &mut DoocomSession, id: u64) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_restore_dropped(session: &mut DoocomSession, id: u64) -> bool {
     guard(false, || session.session.restore_dropped(id))
+}
+
+/// 지금 문서를 작업 기록의 이 줄과 견주기 시작한다. `saved`면 번호 대신 마지막으로 저장한 때다. 문서는 그대로고 `comparison`과 `comparison_marks` 물음이 달라진 곳을 답한다. 없는 때면 거짓이고 앞서 견주던 것이 남는다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_compare(session: &mut DoocomSession, id: u64, saved: bool) -> bool {
+    let past = if saved { Past::Saved } else { Past::Step(id) };
+    guard(false, || session.session.compare_with_past(past))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_end_comparing(session: &mut DoocomSession) {
+    guard((), || session.session.end_comparing());
+}
+
+/// 견주어 찾은 곳을 그때의 것으로 되돌린다. `ids`는 `comparison` 물음이 준 것들의 배열이다. 되돌리기 한 번이고, 답은 `{"done", "left"}`나 `{"error"}`다.
+///
+/// # Safety
+/// `ids`는 0으로 끝나는 문자열이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_revert_compared(session: &mut DoocomSession, ids: *const c_char) -> *mut c_char {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let ids = unsafe { take(ids) };
+    let done = guard(Err("내부 오류가 났다".to_owned()), || {
+        let ids: Vec<SpotId> = serde_json::from_str(ids?.unwrap_or("[]")).map_err(|error| error.to_string())?;
+        let done = session.session.revert_compared(&ids);
+        done.map(|own| json!(own)).map_err(|error| error.to_string())
+    });
+    give(done.unwrap_or_else(|error| json!({ "error": error })).to_string())
 }
