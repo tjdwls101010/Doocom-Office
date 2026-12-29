@@ -146,15 +146,14 @@ struct LookTests {
 
     // MARK: 화면을 읽어 주는 말
 
-    @Test("켜고 끄는 단추와 탭은 처음부터 지금 값을 말하고, 확대 막대는 비율을 말한다")
+    @Test("켜고 끄는 단추와 탭은 처음부터 지금 값을 말하고, 확대 칸은 비율을 말한다")
     func spokenValues() throws {
         #expect(ToolButton("진하게", icon: .symbol("bold"), isToggle: true) { _ in }.accessibilityValue() as? String == "끔")
         #expect(TabStrip(["개요", "쪽"]) { _ in }.accessibilityValue() as? String == "개요")
         let bench = try Bench.report()
         bench.window.perform("view.zoom.actual")
         bench.window.refreshNow()
-        let slider = try #require(bench.window.workspace.status.descendant(NSSlider.self))
-        #expect(slider.accessibilityValueDescription() == "100%")
+        #expect(bench.window.workspace.status.percent.input.accessibilityValue() as? String == "100%")
     }
 
     /// 화면을 읽는 프로그램은 조각의 목록을 받아 두었다가 나중에 하나씩 묻는다. 그때까지 조각이 살아 있어야 하고, 다시 물어도 같은 조각이어야 한다.
@@ -393,8 +392,9 @@ struct LookTests {
         }
         let long = "저장하지 못했습니다: " + String(repeating: "다른 프로그램이 이 파일을 고치고 있습니다. ", count: 8)
         let (short, wide) = (try shoot("짧은 말"), try shoot(long))
-        // 확대 도구는 오른쪽 206pt를 쓴다.
-        for x in stride(from: Int(status.bounds.width) - 206, to: Int(status.bounds.width), by: 1) {
+        // 확대 도구는 축소 단추부터 오른쪽 끝까지다.
+        let left = try #require(status.descendants(ToolButton.self).first { $0.title == "축소" }).frame.minX
+        for x in stride(from: Int(left), to: Int(status.bounds.width), by: 1) {
             for y in 0..<short.pixelsHigh { #expect(short.colorAt(x: x, y: y) == wide.colorAt(x: x, y: y)) ; if short.colorAt(x: x, y: y) != wide.colorAt(x: x, y: y) { return } }
         }
         #expect(status.toolTip == long)

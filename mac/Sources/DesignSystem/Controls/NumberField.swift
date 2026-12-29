@@ -4,7 +4,7 @@ import AppKit
 @MainActor
 public final class NumberField: FieldBox, NSTextFieldDelegate {
     public let unit: MeasureUnit
-    public let range: ClosedRange<Double>
+    public var range: ClosedRange<Double>
     public let step: Double
     /// 글자 단위로 친 길이를 바꿀 때 쓸 글자의 크기
     public var em: Double = 10
@@ -18,6 +18,8 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     private let refusal: Refusal
     private var wasRefused = false
     private let presets: [Double]
+    /// 고를 값 대신 펼칠 것. 지금 값을 고를 수 없는 화면에서 쓴다.
+    public var otherMenu: (@MainActor () -> NSMenu?)?
     /// 칸 안 왼쪽에 적는 이름
     private let label: String?
     private let field = InnerField()
@@ -81,7 +83,7 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     public override func layout() {
         super.layout()
         let left = label.map { ($0 as NSString).size(withAttributes: [.font: Typeface.label]).width.rounded(.up) + 8 } ?? 5
-        field.frame = CGRect(x: left, y: 4, width: bounds.width - left - Self.grip, height: 16)
+        field.frame = CGRect(x: left, y: (bounds.height - 16) / 2, width: bounds.width - left - Self.grip, height: 16)
     }
 
     public override func draw(_ dirtyRect: NSRect) {
@@ -144,6 +146,7 @@ public final class NumberField: FieldBox, NSTextFieldDelegate {
     private static let grip: CGFloat = 22
 
     private func openPresets() {
+        if let own = otherMenu?() { return _ = own.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + 2), in: self) }
         let menu = NSMenu()
         for preset in presets {
             let item = NSMenuItem(title: Measure.text(preset, unit), action: #selector(pick(_:)), keyEquivalent: "")

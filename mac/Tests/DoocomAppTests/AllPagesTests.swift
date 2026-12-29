@@ -151,7 +151,8 @@ struct AllPagesTests {
             #expect(bench.window.window?.firstResponder === grid(bench))
         }
         bench.settle()
-        let fields = bench.window.workspace.descendants(NumberField.self).filter { !$0.isHiddenOrHasHiddenAncestor }
+        // 상태줄의 배율 칸은 이 화면의 것이라 쓸 수 있다.
+        let fields = bench.window.workspace.descendants(NumberField.self).filter { !$0.isHiddenOrHasHiddenAncestor && $0 !== bench.window.workspace.status.percent }
         #expect(!fields.isEmpty && fields.allSatisfy { !$0.isEnabled })
         #expect(bench.window.state.locked == Need.allPages)
         // 돌아오면 다시 쓸 수 있다.

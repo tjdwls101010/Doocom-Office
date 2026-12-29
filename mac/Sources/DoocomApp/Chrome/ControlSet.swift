@@ -57,8 +57,11 @@ final class ControlSet {
         button.setAccessibilityHelp(reason)
     }
 
-    private func tip(_ command: Command, _ state: DocumentState) -> String {
-        let keys = host?.keymap.shortcuts(of: command.id).first?.text
+    private func tip(_ command: Command, _ state: DocumentState) -> String { Self.tip(command, state, host?.keymap) }
+
+    /// 단추의 이름과 단축키, 쓸 수 없으면 그 까닭
+    static func tip(_ command: Command, _ state: DocumentState, _ keymap: Keymap?) -> String {
+        let keys = keymap?.shortcuts(of: command.id).first?.text
         return [[command.name(in: state), keys].compactMap { $0 }.joined(separator: "  "), command.unavailable(in: state)].compactMap { $0 }.joined(separator: "\n")
     }
 
