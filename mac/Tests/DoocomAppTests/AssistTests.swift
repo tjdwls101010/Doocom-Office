@@ -451,6 +451,9 @@ struct AssistTests {
         let sent = try #require(stage.panel.descendants(TurnView.self).last?.descendants(Chip.self).first)
         seen = nil
         _ = sent.accessibilityPerformPress()
+        // 아직 이 대화에 있는 것이라 조각이 메뉴를 편다. 그 첫 줄이 크게 보기다.
+        let item = try #require(menu?.items.first { $0.title == "크게 보기" })
+        _ = item.target?.perform(item.action, with: item)
         #expect(seen?.files.count == 1)
     }
 
@@ -944,6 +947,114 @@ struct AssistTests {
         #expect(first.assistKnown.isEmpty)
         first.assistKnown = ["claude": Self.models]
         #expect(Preferences(store: store).assistKnown == ["claude": Self.models])
+    }
+
+    @Test("WebP는 문서에 넣을 수 있는 꼴로 바꾸고, 투명한 곳은 남기며, 움직이는 것은 첫 장면이다")
+    func webp() throws {
+        let folder = try temporaryFolder()
+        func read(_ name: String, _ base64: String, taken: [AttachmentReader.Named] = []) throws -> AttachmentReader.Read {
+            let url = folder.appending(path: name)
+            try #require(Data(base64Encoded: base64)).write(to: url)
+            return try AttachmentReader.read(url, taken: taken)
+        }
+        // 4×4 그림. 왼쪽 위의 점 하나가 투명하다.
+        let clear = "UklGRiIAAABXRUJQVlA4TBUAAAAvA8AAEA8wHoM8PPMf8LjDQ0T/wwEA"
+        let own = try read("로고.webp", clear)
+        #expect(own.file.name == "로고.png" && own.url.lastPathComponent == "로고.webp")
+        let (png, suffix) = try AttachmentReader.portable(try #require(Data(base64Encoded: clear)))
+        let image = try #require(NSBitmapImageRep(data: png))
+        #expect(suffix == "png" && image.colorAt(x: 0, y: 0)?.alphaComponent == 0 && image.colorAt(x: 3, y: 3)?.alphaComponent == 1)
+        // 빨강, 파랑의 두 장면
+        let moving = "UklGRoQAAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAAJWUDhMDwAAAC8DwAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAABxDR//4HIqL/AQA="
+        let still = try AttachmentReader.portable(try #require(Data(base64Encoded: moving))).data
+        let first = try #require(NSBitmapImageRep(data: still)?.colorAt(x: 1, y: 1))
+        #expect(first.redComponent > 0.9 && first.blueComponent < 0.1)
+        #expect(throws: (any Error).self) { try read("깨짐.webp", "AAAA") }
+    }
+
+    @Test("형식을 바꾼 이름이 다른 파일과 겹치면 다르게 짓고, 같은 파일이면 앞의 이름을 쓴다")
+    func attachmentNames() {
+        let name = { AttachmentReader.name($0, as: $1, taken: $2) }
+        let logo = AttachmentReader.Named(name: "로고.png", original: "로고.webp")
+        #expect(name("로고.webp", "png", []) == "로고.png")
+        #expect(name("로고.webp", "png", [.init(name: "로고.png", original: "로고.png")]) == "로고 (webp).png")
+        #expect(name("로고.webp", "png", [logo]) == "로고.png", "같은 파일을 다시 붙였다")
+        #expect(name("로고.png", "png", [logo]) == "로고 (png).png", "WebP에서 바꾼 것이 이미 그 이름이다")
+        #expect(name("로고.png", "png", [logo, .init(name: "로고 (png).png", original: "다른 것")]) == "로고 (png 2).png")
+        #expect(name("보고서.hwpx", "hwpx", [logo]) == "보고서.hwpx")
+    }
+
+    @Test("앞에서 붙인 그림을 다음 요청에서 넣고, 뺀 뒤에는 다시 하기로도 가지 않는다")
+    func keptAttachments() async throws {
+        let put = #"call edit {"ops": [{"do": "picture.insert", "with": {"at": "s1/p1", "file": "도장.png"}}]}"#
+        let stage = try open("say 네\n---\n\(put)\nsay 넣었습니다\n---\ndie 망가짐")
+        let picture = stage.folder.appending(path: "도장.png")
+        try FileManager.default.copyItem(at: URL(filePath: #filePath).appending(path: "../../../../apps/cli/tests/common/stripes.png").standardized, to: picture)
+        #expect(!stage.panel.descendants(IdeaRow.self).contains { $0.accessibilityLabel()?.contains("붙인 그림") == true })
+        stage.panel.attach([picture])
+        try await stage.yield("붙지 않는다") { stage.assistant.attached.count == 1 }
+        #expect(stage.panel.descendants(IdeaRow.self).contains { $0.accessibilityLabel()?.contains("붙인 그림을 문서에 넣기") == true })
+        stage.send("이게 뭐야")
+        stage.finish()
+        #expect(stage.assistant.attached.isEmpty && stage.assistant.kept.map(\.name) == ["도장.png"])
+        stage.send("그걸 넣어 줘")
+        stage.finish()
+        #expect(stage.assistant.turns.last?.changed ?? 0 > 0, "\(stage.assistant.turns)")
+        let asks = stage.read("asks").split(separator: "\n")
+        #expect(asks[0].contains(#""type": "image""#) && !asks[1].contains(#""type": "image""#))
+        // 조각을 누르면 크게 보거나 뺀다.
+        let popUp = DocumentWindowController.popUp
+        defer { DocumentWindowController.popUp = popUp }
+        var menu: NSMenu?
+        DocumentWindowController.popUp = { own, _, _ in menu = own }
+        func chip() throws -> Chip { try #require(stage.panel.descendants(TurnView.self).first?.descendants(Chip.self).first) }
+        _ = try chip().accessibilityPerformPress()
+        #expect(menu?.items.map(\.title) == ["크게 보기", "이 대화에서 빼기"])
+        if #available(macOS 14.4, *) { #expect(menu?.items.last?.subtitle?.contains("거둘 수 없고") == true) }
+        // 실패한 요청에 붙인 것을 빼고 다시 하면 가지 않는다.
+        try FileManager.default.copyItem(at: picture, to: stage.folder.appending(path: "사진.png"))
+        stage.panel.attach([stage.folder.appending(path: "사진.png")])
+        try await stage.yield("붙지 않는다") { stage.assistant.attached.count == 1 }
+        stage.send("이것도")
+        stage.finish()
+        #expect(stage.assistant.kept.map(\.name) == ["도장.png", "사진.png"])
+        for own in stage.assistant.kept { stage.assistant.drop(own.id) }
+        #expect(try chip().accessibilityLabel() == "도장.png · 뺐음")
+        try "say 네".write(to: stage.folder.appending(path: "script"), atomically: true, encoding: .utf8)
+        stage.assistant.again()
+        stage.finish()
+        let last = try #require(stage.read("asks").split(separator: "\n").last)
+        #expect(!last.contains(#""type": "image""#) && !last.contains("사진.png: 그림") && !last.contains("도장.png: 그림"), "\(last)")
+        #expect(stage.assistant.turns.last?.chips == [])
+        // 새 대화에는 아무것도 없다.
+        stage.assistant.startOver()
+        #expect(stage.assistant.kept.isEmpty && stage.assistant.dropped.isEmpty)
+    }
+
+    @Test("한도를 넘어 놓은 자료를 그 답에 적어 두고, 이번 것만으로 넘으면 보내기 전에 막는다")
+    func overfull() throws {
+        let stage = try open("say 네\n---\nsay 네")
+        func attach(_ name: String, _ size: Int) throws {
+            let url = stage.folder.appending(path: name)
+            try "글".write(to: url, atomically: true, encoding: .utf8)
+            stage.assistant.attach(try AssistAttachment(opening: url), from: url, original: name, size: size)
+        }
+        try attach("가.txt", 60 << 20)
+        stage.send("봐")
+        stage.finish()
+        // 엔진이 놓았다고 하면 화면도 놓는다.
+        try attach("나.txt", 1)
+        stage.send("또 봐")
+        let number = try #require(stage.assistant.turns.last?.number)
+        stage.assistant.hear(.shed(number, ["가.txt"]))
+        stage.finish()
+        #expect(stage.assistant.kept.map(\.name) == ["나.txt"])
+        #expect(stage.panel.descendants(Label.self).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue.contains("앞의 것을 놓았습니다: 가.txt") })
+        try attach("다.txt", 60 << 20)
+        try attach("라.txt", 60 << 20)
+        #expect(stage.assistant.isOverfull && !stage.assistant.send("봐"))
+        #expect(stage.panel.composer.descendants(NSView.self).contains { $0.toolTip?.contains("100MB를 넘습니다") == true })
+        #expect(stage.assistant.attached.count == 2, "붙인 것은 그대로다")
     }
 
     @Test("연결 셋의 로고가 밝은 바탕과 어두운 바탕에서 모두 보인다")

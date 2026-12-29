@@ -170,6 +170,8 @@ public enum AssistEvent: Equatable, Sendable {
     case text(Int, String)
     /// 고치는 도구를 불렀다. 말과 같은 차례로 온다.
     case editing(Int)
+    /// 붙인 자료가 모두 합쳐 한도를 넘어, 앞에서 붙인 이것들을 놓았다.
+    case shed(Int, [String])
     /// `hasEdited`인데 고친 것이 없으면, 거절됐거나 달라진 것이 없다.
     case finished(Int, hasChanges: Bool, hasEdited: Bool)
     case fitted(Int, ReviewReport?, Outdated?, before: Int, after: Int)
@@ -188,6 +190,7 @@ public enum AssistEvent: Equatable, Sendable {
         case "text": self = .text(number, text("text"))
         case "aside": self = .aside(number)
         case "editing": self = .editing(number)
+        case "shed": self = .shed(number, (own["names"]?.array ?? []).compactMap(\.string))
         case "finished": self = .finished(number, hasChanges: own["has_changes"]?.bool ?? false, hasEdited: own["has_edited"]?.bool ?? false)
         case "fitted": self = .fitted(number, own["report"]?.decoded(ReviewReport.self), own["outdated"]?.decoded(Outdated.self), before: Int(own["pages"]?.array?.first?.number ?? 0), after: Int(own["pages"]?.array?.last?.number ?? 0))
         case "clashed": self = .clashed(number, at: own["at"]?.string)
@@ -387,10 +390,21 @@ public final class AssistRoom {
         }
     }
 
-    /// 새 대화를 시작한다. `history`를 주면 그 대화를 이어 간다.
-    public func startOver(with history: [(ask: String, answer: String)] = []) {
+    /// 붙인 자료 하나를 이 대화에서 뺀다. 이미 보낸 것은 거둘 수 없다. 답하는 중이거나 이름이 같은 다른 자료가 갈음했으면 거짓이다.
+    @discardableResult
+    public func detach(_ file: AssistAttachment) -> Bool { raw.map { doocom_room_detach($0, file.raw) } ?? false }
+
+    /// 보관해 둔 문답 하나. `attached`는 붙였던 자료의 이름들이고, 자료는 이제 없다.
+    public struct Recalled: Equatable, Sendable {
+        public var ask, answer: String
+        public var attached: [String]
+        public init(ask: String, answer: String, attached: [String] = []) { (self.ask, self.answer, self.attached) = (ask, answer, attached) }
+    }
+
+    /// 새 대화를 시작한다. 붙인 자료도 버린다. `history`를 주면 그 대화를 이어 간다.
+    public func startOver(with history: [Recalled] = []) {
         guard let raw else { return }
-        doocom_room_start_over(raw, JSONValue.array(history.map { .array([.string($0.ask), .string($0.answer)]) }).text)
+        doocom_room_start_over(raw, JSONValue.array(history.map { ["ask": .string($0.ask), "answer": .string($0.answer), "attached": .array($0.attached.map(JSONValue.string))] }).text)
     }
 
     /// 답이 말한 주소가 지금 문서의 어디이고 몇 쪽인가. 없어졌으면 `nil`이다.

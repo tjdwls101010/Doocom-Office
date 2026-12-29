@@ -216,7 +216,7 @@ final class AssistPanel: Surface {
         if !start.isHidden { showIdeas() }
         showTurns()
         composer.update(
-            Composer.Shown(sight: assistant.sight, document: assistant.host?.documentName ?? "이 문서", file: assistant.host?.documentFile, files: assistant.attached, reading: assistant.reading, mode: assistant.modeNow, agent: kind.map(agentName), kind: kind, isWorking: assistant.isWorking, blocked: awaited != nil ? "AI를 확인하는 중입니다" : kind == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : assistant.reading.isEmpty ? nil : "붙인 파일을 읽는 중입니다", placeholder: !assistant.hasTalk ? AssistIdea.placeholder(focus().1) : "추가로 요청할 내용을 입력하세요", canEdit: assistant.host?.session.state?.editable ?? true),
+            Composer.Shown(sight: assistant.sight, document: assistant.host?.documentName ?? "이 문서", file: assistant.host?.documentFile, files: assistant.attached, reading: assistant.reading, mode: assistant.modeNow, agent: kind.map(agentName), kind: kind, isWorking: assistant.isWorking, blocked: awaited != nil ? "AI를 확인하는 중입니다" : kind == nil ? "쓸 수 있는 AI가 없습니다" : isAsking ? "위의 물음에 먼저 답하세요" : !assistant.reading.isEmpty ? "붙인 파일을 읽는 중입니다" : assistant.isOverfull ? "붙인 파일이 모두 100MB를 넘습니다. 몇 개를 떼세요" : nil, placeholder: !assistant.hasTalk ? AssistIdea.placeholder(focus().1) : "추가로 요청할 내용을 입력하세요", canEdit: assistant.host?.session.state?.editable ?? true),
             dropSight: { [weak self] in self?.assistant.dropSight() }, seeDocument: { [weak self] in self?.assistant.seeDocument() }, detach: { [weak self] in self?.assistant.detach($0) }
         )
         FocusOrder.link(self)
@@ -226,7 +226,7 @@ final class AssistPanel: Surface {
 
     private func showIdeas() {
         let (focus, stage) = focus()
-        let now = AssistIdea.ideas(focus, stage, canEdit: assistant.modeNow != .ask)
+        let now = AssistIdea.ideas(focus, stage, canEdit: assistant.modeNow != .ask, hasPicture: assistant.attached.contains(where: \.isPicture))
         guard now != ideas || start.arrangedSubviews.isEmpty else { return }
         let isFirst = ideas.isEmpty
         ideas = now
@@ -287,7 +287,7 @@ final class AssistPanel: Surface {
                 default: break
                 }
             }
-            view.update(own, spots: turn.id == holder ? spots : [], opened: assistant.opened)
+            view.update(own, spots: turn.id == holder ? spots : [], opened: assistant.opened, kept: Set(assistant.kept.map(\.id)), dropped: assistant.dropped)
         }
         settle()
         if let ended { layoutSubtreeIfNeeded(); ended.view.glide(from: ended.top) }
@@ -316,6 +316,8 @@ final class AssistPanel: Surface {
         own.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
         let id = turn.id
         let now = { [weak self] in self?.assistant.turns.first { $0.id == id } }
+        own.onDrop = { [weak self] in self?.assistant.drop($0) }
+        own.canDrop = { [weak self] in self?.assistant.isWorking == false }
         own.named = { [weak self] address in now().flatMap { self?.assistant.place(address, in: $0) }.map { $0.page.map { "\($0)쪽" } ?? "그곳" } }
         own.onPlace = { [weak self] address in
             guard let self, let turn = now() else { return }
@@ -531,8 +533,9 @@ final class AssistPanel: Surface {
             for (url, name) in zip(urls, names) {
                 defer { assistant.finishReading(name) }
                 do {
-                    let file = try await Task.detached { try AttachmentReader.read(url) }.value
-                    assistant.attach(file, from: url)
+                    let taken = assistant.names
+                    let own = try await Task.detached { try AttachmentReader.read(url, taken: taken) }.value
+                    assistant.attach(own.file, from: own.url, original: name, size: own.size)
                 } catch { assistant.host?.say("\(url.lastPathComponent): \(error.localizedDescription)", isUrgent: true) }
             }
         }

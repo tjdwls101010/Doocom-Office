@@ -9,6 +9,9 @@ final class TurnView: NSStackView {
     private let bubble = Plate()
     private let asked = Label("", Typeface.reading, Palette.text, wraps: true)
     private let chips = Wrapping()
+    private var held: (kept: Set<Int>, dropped: Set<Int>) = ([], [])
+    /// 앞에서 붙인 자료를 놓았다는 말. AI가 "그 그림"을 찾지 못하는 까닭이라 사라지지 않는다.
+    private let shed = Label("", Typeface.label, Palette.secondaryText, wraps: true)
     /// 조각이 없으면 글이 위로 붙는다.
     private lazy var below = asked.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: 1)
     private let working = WorkingLine()
@@ -35,6 +38,9 @@ final class TurnView: NSStackView {
     var onRevertAll: () -> Void = {}
     var onRemedy: (AssistTrouble.Remedy) -> Void = { _ in }
     var onPlace: (String) -> Void = { _ in }
+    /// 붙였던 자료를 이 대화에서 뺀다. 답하는 중이면 뺄 수 없다.
+    var onDrop: (Int) -> Void = { _ in }
+    var canDrop: () -> Bool = { true }
     /// 추론을 펼치거나 접었다.
     var onThought: () -> Void = {}
     /// 답에 적힌 주소를 쪽 번호로
@@ -54,7 +60,7 @@ final class TurnView: NSStackView {
         (orientation, spacing, alignment) = (.vertical, 10, .leading)
         translatesAutoresizingMaskIntoConstraints = false
         all.setViews([acceptAll, revertAll], in: .leading)
-        for own in [asked, facts] { own.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        for own in [asked, facts, shed] { own.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         asked.isSelectable = true
         for own in [chips, asked] as [NSView] { own.translatesAutoresizingMaskIntoConstraints = false; bubble.addSubview(own) }
         let holder = NSView()
@@ -68,7 +74,7 @@ final class TurnView: NSStackView {
             below, asked.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 14), asked.trailingAnchor.constraint(lessThanOrEqualTo: bubble.trailingAnchor, constant: -14), asked.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -10),
             bubble.topAnchor.constraint(equalTo: holder.topAnchor), bubble.bottomAnchor.constraint(equalTo: holder.bottomAnchor), bubble.trailingAnchor.constraint(equalTo: holder.trailingAnchor), bubble.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor, constant: 36), fits,
         ])
-        for own in [holder, steps, workingRow, recall, thought, unchanged, answer, factsLine, outdated, card, all, trouble] as [NSView] {
+        for own in [holder, shed, steps, workingRow, recall, thought, unchanged, answer, factsLine, outdated, card, all, trouble] as [NSView] {
             addArrangedSubview(own)
             own.widthAnchor.constraint(equalTo: widthAnchor).isActive = own !== all && own !== recall
         }
@@ -87,13 +93,23 @@ final class TurnView: NSStackView {
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
     /// `spots`는 이 답이 가장 새것일 때만 있는, 아직 확인하지 않은 곳들이다.
-    func update(_ turn: AssistTurn, spots: [ReviewSpot], opened: UInt64?) {
+    ///
+    /// `kept`는 AI가 아직 부를 수 있는 자료, `dropped`는 빼거나 놓은 자료의 번호다.
+    func update(_ turn: AssistTurn, spots: [ReviewSpot], opened: UInt64?, kept: Set<Int> = [], dropped: Set<Int> = []) {
         let isNew = self.turn == nil
         if turn.ask != self.turn?.ask { asked.tell(turn.ask) }
-        if turn.chips != self.turn?.chips {
+        let mine = Set(turn.files.map(\.id))
+        let now = (kept: kept.intersection(mine), dropped: dropped.intersection(mine))
+        if turn.chips != self.turn?.chips || turn.files != self.turn?.files || now != held {
+            held = now
             below.constant = turn.chips.isEmpty ? 1 : 6
+            // 뺄 때 누른 조각이 새것으로 바뀐다. 초점은 같은 자리에 남는다.
+            let focused = chips.subviews.firstIndex { $0 === window?.firstResponder }
             chips.show(turn.chips.map { $0.hasPrefix("고른 글") ? Chip($0, icon: .symbol("text.quote")) : file($0, turn.files) })
+            if let focused, chips.subviews.indices.contains(focused) { window?.makeFirstResponder(chips.subviews[focused]) }
         }
+        shed.isHidden = turn.shed.isEmpty
+        if turn.shed != self.turn?.shed { shed.tell(turn.shed.isEmpty ? "" : "붙인 자료가 100MB를 넘어 앞의 것을 놓았습니다: \(turn.shed.joined(separator: ", ")). 다시 쓰려면 다시 붙이세요.") }
         let old = self.turn
         self.turn = turn
         bubble.superview?.isHidden = turn.isLeftover
@@ -148,10 +164,21 @@ final class TurnView: NSStackView {
         for own in [peek, recall] { own.isUnfolded = showsThought }
     }
 
-    /// 붙인 파일. 어디 있던 것인지 알면 누를 수 있다.
-    private func file(_ name: String, _ files: [String: URL]) -> Chip {
-        guard let url = files[name] else { return Chip(name, mark: FileMark.painter(nil, name: name)) }
-        return Chip(name, mark: FileMark.painter(url, name: name), onPress: { _ in Previewer.open([url], 0) })
+    /// 붙인 파일. 어디 있던 것인지 알면 누를 수 있고, 아직 이 대화에 있으면 뺄 수 있다.
+    private func file(_ name: String, _ files: [Assistant.Attached]) -> Chip {
+        guard let own = files.first(where: { $0.name == name }) else { return Chip(name, mark: FileMark.painter(nil, name: name)) }
+        let (mark, see) = (FileMark.painter(own.url, name: name), { Previewer.open([own.url], 0) })
+        if held.dropped.contains(own.id) { return Chip("\(name) · 뺐음", mark: mark, onPress: { _ in see() }) }
+        guard held.kept.contains(own.id) else { return Chip(name, mark: mark, onPress: { _ in see() }) }
+        return Chip(name, mark: mark, opensMenu: true, onPress: { [weak self] chip in
+            let menu = NSMenu()
+            menu.addItem(ClosureItem("크게 보기", act: see))
+            let drop = ClosureItem("이 대화에서 빼기", unavailable: self?.canDrop() == true ? nil : "답이 끝난 뒤에 뺄 수 있습니다") { self?.onDrop(own.id) }
+            let told = self?.canDrop() == true ? "이미 보낸 것은 거둘 수 없고, 앞의 답에 내용이 남아 있을 수 있습니다" : "답이 끝난 뒤에 뺄 수 있습니다"
+            if #available(macOS 14.4, *) { drop.subtitle = told } else { drop.toolTip = told }
+            menu.addItem(drop)
+            DocumentWindowController.popUp(menu, NSPoint(x: 0, y: chip.bounds.maxY + 4), chip)
+        })
     }
 
     /// 문서가 바뀌면 쪽 번호가 달라질 수 있다.

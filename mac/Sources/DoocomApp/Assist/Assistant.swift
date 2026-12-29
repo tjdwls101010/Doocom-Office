@@ -1,6 +1,7 @@
 import AppKit
 import DesignSystem
 import DoocomKit
+import UniformTypeIdentifiers
 
 /// 대화가 일하는 문서 창
 @MainActor
@@ -36,8 +37,10 @@ struct AssistTurn: Equatable, Identifiable {
     var ask: String
     /// 부탁에 붙였던 것들의 이름
     var chips: [String]
-    /// 붙인 파일들이 있던 곳. 보낸 뒤에도 눌러 볼 수 있다. 보관하지는 않는다.
-    var files: [String: URL] = [:]
+    /// 붙인 파일들. 보낸 뒤에도 눌러 볼 수 있다. 보관하지는 않는다.
+    var files: [Assistant.Attached] = []
+    /// 이 부탁을 보내며 놓은, 앞에서 붙인 자료들의 이름
+    var shed: [String] = []
     /// AI에게 간 부탁의 번호. 답이 말한 곳을 찾을 때 쓴다.
     var number: Int?
     /// 지금 하는 일
@@ -125,9 +128,14 @@ final class Assistant {
 
     struct Attached: Equatable, Identifiable {
         let id: Int
+        /// AI가 부르는 이름
         let name: String
+        /// 사람이 붙인 파일의 이름. 형식을 바꿨으면 `name`과 다르다.
+        let original: String
         let file: AssistAttachment
         let url: URL
+        var size = 0
+        var isPicture: Bool { UTType(filenameExtension: (name as NSString).pathExtension)?.conforms(to: .image) == true }
         static func == (a: Attached, b: Attached) -> Bool { a.id == b.id }
     }
 
@@ -141,7 +149,16 @@ final class Assistant {
     private(set) var report: ReviewReport?
     /// 카드에서 펼친 곳
     var opened: UInt64? { didSet { if opened != oldValue { tell() } } }
+    /// 다음 부탁에 붙일 것들
     private(set) var attached: [Attached] = []
+    /// 이 대화에서 지금까지 붙여 보낸 것들. AI가 아직 부를 수 있다. 엔진의 대화가 쥔 것과 같게 움직인다.
+    private(set) var kept: [Attached] = []
+    /// 사람이 뺐거나 너무 많아 놓은 것들
+    private(set) var dropped: Set<Int> = []
+    /// 한 번에 붙일 수 있는 바이트. 대화가 쥐는 한도와 같다.
+    static let most = 100 << 20
+    /// 이번에 붙인 것만으로 한도를 넘었는가
+    var isOverfull: Bool { attached.reduce(0) { $0 + $1.size } > Self.most }
     var mode: Mode { didSet { tell() } }
     /// '고른 글' 조각을 뗐다. 고른 것이 바뀌면 다시 붙는다.
     private var droppedChoice: [String]?
@@ -169,11 +186,11 @@ final class Assistant {
 
     private var nextID = 0
     /// 보낸 부탁. 다시 하기에 쓴다.
-    private var last: (ask: AssistRoom.Ask, text: String, chips: [String], files: [String: URL])?
+    private var last: (ask: AssistRoom.Ask, text: String, chips: [String], files: [Attached])?
     /// 보관하는 이 대화. 다른 문서의 것이 되면(다른 이름으로 저장) 새 대화로 남긴다.
     private var record: AssistRecord?
     /// 보관했던 대화를 이어 간다. 자리가 생기면 AI에게 알려 준다.
-    private var recalled: [(ask: String, answer: String)]?
+    private var recalled: [AssistRoom.Recalled]?
     /// 넣으면 말할 사실. 넣기 전에 보이면 거짓말이다.
     private var fitted: (facts: String, changed: Int, outdated: ReviewWords.Outdated?)?
     private var waitingSince: Date?
@@ -247,16 +264,31 @@ final class Assistant {
     }
     private var pasted = 0
 
-    func attach(_ file: AssistAttachment, from url: URL) {
+    /// 이 대화에서 이미 쓰는 이름과, 그것이 원래 어느 파일이었는가
+    var names: [AttachmentReader.Named] { (kept + attached).map { .init(name: $0.name, original: $0.original) } }
+
+    /// `url`은 크게 볼 때 열 파일, `original`은 사람이 붙인 파일의 이름이다. 같은 파일을 또 붙이면 뒤의 것이 앞의 것을 대신한다.
+    func attach(_ file: AssistAttachment, from url: URL, original: String, size: Int = 0) {
         nextID += 1
-        // 이름으로 부르므로 같은 이름이 둘이면 뒤의 것이 앞의 것을 대신한다.
-        attached.removeAll { $0.name == file.name }
-        attached.append(Attached(id: nextID, name: file.name, file: file, url: url))
+        attached.removeAll { $0.original == original }
+        attached.append(Attached(id: nextID, name: file.name, original: original, file: file, url: url, size: size))
         tell()
     }
 
     func detach(_ id: Int) {
         attached.removeAll { $0.id == id }
+        tell()
+    }
+
+    /// 앞에서 붙여 보낸 자료를 이 대화에서 뺀다. '다시 하기'와 다른 AI로 바꾼 뒤의 요청에도 가지 않는다. 이미 보낸 것은 거둘 수 없다.
+    func drop(_ id: Int) {
+        guard !isWorking, let own = kept.first(where: { $0.id == id }) else { return }
+        room?.detach(own.file)
+        kept.removeAll { $0.id == id }
+        dropped.insert(id)
+        last?.ask.attachments.removeAll { $0 === own.file }
+        last?.files.removeAll { $0.id == id }
+        last?.chips.removeAll { $0 == own.name }
         tell()
     }
 
@@ -266,7 +298,7 @@ final class Assistant {
     @discardableResult
     func send(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isWorking, reading.isEmpty, let host, let agent, let found = center.found else { return false }
+        guard !text.isEmpty, !isWorking, reading.isEmpty, !isOverfull, let host, let agent, let found = center.found else { return false }
         guard mayTell(agent, sees: sight != .nothing) else {
             hold(text) { [weak self] in self?.send(text) }
             return true
@@ -286,7 +318,7 @@ final class Assistant {
             ask.inside = own
             chips.insert("고른 글 \(own.count)문단", at: 0)
         }
-        let files = Dictionary(attached.map { ($0.name, $0.url) }) { $1 }
+        let files = attached
         attached = []
         return begin(ask, text, chips, files)
     }
@@ -321,7 +353,7 @@ final class Assistant {
         tell()
     }
 
-    private func begin(_ ask: AssistRoom.Ask, _ text: String, _ chips: [String], _ files: [String: URL]) -> Bool {
+    private func begin(_ ask: AssistRoom.Ask, _ text: String, _ chips: [String], _ files: [Attached]) -> Bool {
         guard let host else { return false }
         nextID += 1
         turns.append(AssistTurn(id: nextID, ask: text, chips: chips, files: files, step: "시작하는 중", isAsking: ask.mode == Mode.ask.rawValue, isPrivate: !preferences.assistKeeps, era: era))
@@ -332,6 +364,8 @@ final class Assistant {
             if let recalled { room.startOver(with: recalled) }
             recalled = nil
             turns[turns.count - 1].number = try room.ask(ask, about: host.session)
+            kept.removeAll { own in files.contains { $0.name == own.name } }
+            kept += files
         } catch { finish(.failed(AssistTrouble(error.localizedDescription, .again))) }
         tell()
         return true
@@ -374,6 +408,7 @@ final class Assistant {
         settleTimer()
         room?.startOver()
         (turns, last, opened, asking, allowedNext, record, recalled) = ([], nil, nil, nil, nil, nil, nil)
+        (kept, dropped) = ([], [])
         leaveOver()
         tell()
     }
@@ -431,7 +466,8 @@ final class Assistant {
             return AssistTurn(id: nextID, ask: turn.ask, chips: turn.chips, answer: turn.answer, facts: turn.facts, outdated: turn.outdated.map { .init(said: "", told: $0, settled: $0) }, changed: turn.changed, state: turn.trouble.map { .failed(AssistTrouble($0, nil)) } ?? .done, isKept: true, era: era)
         }
         record = own
-        recalled = own.turns.map { ($0.ask, $0.recalled) }
+        // 글을 고른 것은 자료가 아니다.
+        recalled = own.turns.map { .init(ask: $0.ask, answer: $0.recalled, attached: $0.chips.filter { !$0.hasPrefix("고른 글") }) }
         tell()
     }
 
@@ -448,6 +484,7 @@ final class Assistant {
         settleTimer()
         room?.close(waits: waits)
         room = nil
+        kept = []
     }
 
     // MARK: 오는 말
@@ -466,6 +503,10 @@ final class Assistant {
                 turns[at].done.append(.init(name: Prose.plain(turns[at].answer) { [turn = turns[at]] in place($0, in: turn)?.page }, isSaid: true))
             }
             turns[at].answer = ""
+        case .shed(let number, let names) where isCurrent(number):
+            turns[at].shed = names
+            for own in kept where names.contains(own.name) { dropped.insert(own.id) }
+            kept.removeAll { names.contains($0.name) }
         case .editing(let number) where isCurrent(number): (turns[at].hasEdited, turns[at].answer, turns[at].late) = (true, "", "")
         case .thought(let number, let text) where isCurrent(number):
             if turns[at].startsThought, !turns[at].thought.isEmpty { turns[at].thought += "\n\n" }
