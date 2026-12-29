@@ -122,17 +122,14 @@ pub extern "C" fn doocom_composing_length(session: &mut DoocomSession) -> usize 
     })
 }
 
-/// 선택한 글이나 커서 옆의 한 글자를 지운다. 성공이면 null, 실패면 이유
+/// 선택한 글이나 커서 옆의 한 글자를 지운다. `seconds`는 `doocom_type_text`의 것과 같고, 이어서 지운 글자는 한 번에 되돌려진다. 성공이면 null, 실패면 이유
 #[unsafe(no_mangle)]
-pub extern "C" fn doocom_delete(session: &mut DoocomSession, forward: bool) -> *mut c_char {
+pub extern "C" fn doocom_delete(session: &mut DoocomSession, forward: bool, seconds: f64) -> *mut c_char {
     error_text(guard(internal(), || {
-        let session = &mut session.session;
-        let result = if forward {
-            session.delete_forward()
-        } else {
-            session.delete_backward()
-        };
-        result.map_err(|error| error.to_string())
+        session
+            .session
+            .erase(forward, since_launch(seconds))
+            .map_err(|error| error.to_string())
     }))
 }
 

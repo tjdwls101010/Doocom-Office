@@ -1099,6 +1099,46 @@ impl Session {
         self.delete_toward(Motion::Right, None)
     }
 
+    /// 지우기 글쇠를 한 번 눌렀다. `when`은 앱이 켜진 뒤로 흐른 시간이다.
+    ///
+    /// 이어서 지운 글자는 되돌리기 한 번으로 묶이고, 친 글과 같은 데서 끊긴다. 고른 것을 지우거나 문단을 합친 것은 저마다 한 번이다.
+    pub fn erase(&mut self, forward: bool, when: Duration) -> Result<(), CommandError> {
+        self.refuse_trying()?;
+        self.commit_composing();
+        let motion = if forward { Motion::Right } else { Motion::Left };
+        let start = self.caret.clone();
+        let other = self.target(motion);
+        let is_letter = self.picked.is_none()
+            && self.selection().is_none()
+            && other.path == start.path
+            && other != start
+            && !self.passes_control(&start, &other);
+        if !is_letter {
+            return self.delete_toward(motion, None);
+        }
+        let recorded = self.history.recorded();
+        self.anchor = other;
+        let typed = Typed {
+            started: when,
+            ended: when,
+        };
+        let result = self.edit_at_caret(DELETING, "", Some(typed));
+        if result.is_err() {
+            self.anchor = self.caret.clone();
+        } else if self.history.recorded() != recorded {
+            // 지운 글자를 고른 채로 되돌리면 다음에 치는 글이 그 글자를 지운다.
+            self.history.began_at(start.clone(), start);
+        }
+        result
+    }
+
+    /// 한 문단의 두 자리 사이에 글자가 아닌 것(그림, 표, 필드)이 있는가
+    fn passes_control(&self, one: &Position, other: &Position) -> bool {
+        let between = one.offset.min(other.offset)..one.offset.max(other.offset);
+        let paragraph = self.document.paragraph(&one.path);
+        paragraph.is_some_and(|own| own.controls().any(|(offset, _)| between.contains(&offset)))
+    }
+
     fn delete_toward(&mut self, motion: Motion, name: Option<&str>) -> Result<(), CommandError> {
         self.refuse_trying()?;
         self.commit_composing();

@@ -162,8 +162,8 @@ extension PageView: @preconcurrency NSTextInputClient {
         // 표 안에서 ⌥Tab은 탭 글자를 넣는다.
         case #selector(insertTabIgnoringFieldEditor(_:)): perform { try session.type("\t", at: now) }
         case #selector(insertBacktab(_:)): if !moveToCell(forward: false) { super.doCommand(by: selector) }
-        case #selector(deleteBackward(_:)): perform { try session.delete(forward: false) }
-        case #selector(deleteForward(_:)): perform { try session.delete(forward: true) }
+        case #selector(deleteBackward(_:)): perform { try session.delete(forward: false, at: now) }
+        case #selector(deleteForward(_:)): perform { try session.delete(forward: true, at: now) }
         case #selector(deleteWordBackward(_:)): deleteWord(forward: false)
         case #selector(deleteWordForward(_:)): deleteWord(forward: true)
         case #selector(deleteToBeginningOfLine(_:)):
@@ -361,12 +361,12 @@ extension PageView: @preconcurrency NSTextInputClient {
     }
 
     /// 사람이 고른 것이면 모두 지우고, 글쇠가 커서를 옮기며 고른 것이면 그 사이에 달린 떠 있는 개체는 남긴다.
-    private func deletePassed(forward: Bool, _ isPicked: Bool) throws { if isPicked || !session.hasSelection { try session.delete(forward: forward) } else { try session.deletePassed() } }
+    private func deletePassed(forward: Bool, _ isPicked: Bool) throws { if isPicked || !session.hasSelection { try session.delete(forward: forward, at: now) } else { try session.deletePassed() } }
 
     /// 커서부터 줄의 끝까지, `whole`이면 줄의 처음부터 지운다.
     func deleteLine(whole: Bool) {
         // 고른 글의 ⌃Y는 한글처럼 그 줄을 지운다. 개체와 칸은 줄이 아니라 고른 것이다.
-        if let kind = session.context?.selected.kind, kind == .object || kind == .cells { return perform { try session.delete(forward: true) } }
+        if let kind = session.context?.selected.kind, kind == .object || kind == .cells { return perform { try session.delete(forward: true, at: now) } }
         // 뒤에서 앞으로 골랐으면 커서가 앞에 있어, 고른 글을 두고 그 뒤만 지우게 된다.
         if !whole, session.hasSelection, let place = session.place { try? session.select(from: place.from, to: place.to) }
         let isPicked = !whole && session.hasSelection
@@ -416,10 +416,10 @@ extension PageView: @preconcurrency NSTextInputClient {
 
     @objc func cut(_ sender: Any?) {
         guard putOnPasteboard() else { return }
-        perform { try session.delete(forward: true) }
+        perform { try session.delete(forward: true, at: now) }
     }
 
-    @objc func delete(_ sender: Any?) { perform { try session.delete(forward: true) } }
+    @objc func delete(_ sender: Any?) { perform { try session.delete(forward: true, at: now) } }
 
     private func putOnPasteboard() -> Bool {
         finishComposing()

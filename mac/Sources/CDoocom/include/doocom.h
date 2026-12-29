@@ -512,9 +512,11 @@ void doocom_commit_composing(struct DoocomSession *_Nonnull session);
 uintptr_t doocom_composing_length(struct DoocomSession *_Nonnull session);
 
 /**
- * 선택한 글이나 커서 옆의 한 글자를 지운다. 성공이면 null, 실패면 이유
+ * 선택한 글이나 커서 옆의 한 글자를 지운다. `seconds`는 `doocom_type_text`의 것과 같고, 이어서 지운 글자는 한 번에 되돌려진다. 성공이면 null, 실패면 이유
  */
-char *_Nullable doocom_delete(struct DoocomSession *_Nonnull session, bool forward);
+char *_Nullable doocom_delete(struct DoocomSession *_Nonnull session,
+                              bool forward,
+                              double seconds);
 
 bool doocom_undo(struct DoocomSession *_Nonnull session);
 

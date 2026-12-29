@@ -174,8 +174,8 @@ public final class EngineSession {
     /// 조합 중인 글자의 길이(UTF-16 단위). 조합 중이 아니면 0이다.
     public var composingLength: Int { Int(doocom_composing_length(raw)) }
 
-    public func delete(forward: Bool) throws {
-        try check(doocom_delete(raw, forward))
+    public func delete(forward: Bool, at time: TimeInterval) throws {
+        try check(doocom_delete(raw, forward, time))
     }
 
     /// 낱말이나 줄을 지우는 글쇠가 커서를 옮기며 고른 글을 지운다. 그 사이에 달린 떠 있는 개체는 남긴다.

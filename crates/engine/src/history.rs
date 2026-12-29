@@ -42,7 +42,7 @@ struct Entry {
     at: SystemTime,
     before: Moment,
     after: Moment,
-    /// 글자 입력이면 마지막으로 친 때. 이어서 치면 이 기록에 합친다.
+    /// 글자를 치거나 하나씩 지웠으면 마지막으로 누른 때. 같은 일을 이어서 하면 이 기록에 합친다.
     typed_at: Option<Duration>,
     /// AI의 결과를 넣은 것이다. 앞뒤의 `review`가 다른 것만으로는 모른다. 버린 작업을 되살린 것도 그렇게 보인다.
     is_taken: bool,
@@ -218,12 +218,14 @@ impl History {
         self.version
     }
 
-    /// `name`은 한 일의 이름이다. `typed`는 글자 입력일 때만 준다. 앞 글자를 친 때부터 이 글자를 치기 시작한 때까지 쉰 시간으로 묶을지 정한다. 커서가 다른 곳으로 가면 `seal`을 불러야 다음 글자와 묶이지 않는다.
+    /// `name`은 한 일의 이름이다. `typed`는 글자를 치거나 하나씩 지울 때만 준다. 이름이 같으면, 앞 글자를 친 때부터 이 글자를 치기 시작한 때까지 쉰 시간으로 묶을지 정한다. 커서가 다른 곳으로 가면 `seal`을 불러야 다음 글자와 묶이지 않는다.
     pub fn record(&mut self, name: &str, before: Moment, after: Moment, typed: Option<Typed>) {
         self.drop_undone();
         self.version += 1;
         if let (Some(typed), Some(last)) = (typed, self.done.back_mut())
             && let Some(then) = last.typed_at
+            // 지운 글을 되살리려다 그 앞에 친 글까지 잃지 않게, 치기와 지우기는 따로 묶는다.
+            && last.name == name
             && typed.started.saturating_sub(then) < TYPING_PAUSE
         {
             (last.after, last.at, last.typed_at) = (after, SystemTime::now(), Some(typed.ended));
