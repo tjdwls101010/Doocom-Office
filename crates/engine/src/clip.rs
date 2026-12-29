@@ -520,7 +520,7 @@ fn visit(own: &mut Paragraph, look: &mut impl FnMut(&mut Control)) {
 }
 
 /// 컨트롤이 가리키는 그림의 번호들
-fn pictures(control: &mut Control, look: &mut impl FnMut(&mut ResourceId)) {
+pub(crate) fn pictures(control: &mut Control, look: &mut impl FnMut(&mut ResourceId)) {
     fn shape(own: &mut Shape, look: &mut impl FnMut(&mut ResourceId)) {
         if let Some(image) = &mut own.fill.image {
             look(&mut image.image.resource);
@@ -748,7 +748,16 @@ impl Transfer<'_> {
         if let Some(known) = self.chars.get(&id) {
             return *known;
         }
-        if self.is_older && self.from.char_shape(id) == self.to.char_shape(id) {
+        // 두 표가 갈라진 뒤에 저마다 글꼴이나 테두리를 더했으면, 모양이 같아 보여도 가리키는 것이 다르다.
+        let points_same = |own: &CharShape| {
+            let mut fonts = Script::ALL
+                .into_iter()
+                .map(|script| (script, usize::from(own.font[script])));
+            fonts.all(|(script, at)| self.from.fonts[script].get(at) == self.to.fonts[script].get(at))
+                && own.border_fill.is_none_or(|id| self.has_same_border(id))
+        };
+        let own = self.from.char_shape(id);
+        if self.is_older && own == self.to.char_shape(id) && own.is_none_or(points_same) {
             return id;
         }
         let own = self.from.char_shape(id).cloned().unwrap_or_default();
@@ -779,7 +788,19 @@ impl Transfer<'_> {
         if let Some(known) = self.paras.get(&id) {
             return *known;
         }
-        if self.is_older && self.from.para_shape(id) == self.to.para_shape(id) {
+        let points_same = |own: &ParaShape| {
+            self.from.tab_stops(own.tab_stops) == self.to.tab_stops(own.tab_stops)
+                && own.border.fill.is_none_or(|id| self.has_same_border(id))
+                && match own.heading {
+                    Heading::Number { numbering: id, .. } => {
+                        self.from.numberings.get(id.0) == self.to.numberings.get(id.0)
+                    }
+                    Heading::Bullet { bullet: id, .. } => self.from.bullets.get(id.0) == self.to.bullets.get(id.0),
+                    _ => true,
+                }
+        };
+        let own = self.from.para_shape(id);
+        if self.is_older && own == self.to.para_shape(id) && own.is_none_or(points_same) {
             return id;
         }
         let mut own: ParaShape = self.from.para_shape(id).cloned().unwrap_or_default();
@@ -802,11 +823,15 @@ impl Transfer<'_> {
         new
     }
 
+    fn has_same_border(&self, id: BorderFillId) -> bool {
+        self.from.border_fills.get(id.0) == self.to.border_fills.get(id.0)
+    }
+
     fn border(&mut self, id: BorderFillId) -> BorderFillId {
         if let Some(known) = self.borders.get(&id) {
             return *known;
         }
-        if self.is_older && self.from.border_fills.get(id.0) == self.to.border_fills.get(id.0) {
+        if self.is_older && self.has_same_border(id) {
             return id;
         }
         let mut own: BorderFill = self.from.border_fills.get(id.0).cloned().unwrap_or_default();

@@ -1,7 +1,10 @@
 //! 고른 고침들을 앞의 것으로 되돌린다.
 
 use super::{Change, Entry, Review, SpotId, Was, unseen};
-use crate::{clip::transplant, edit::Draft};
+use crate::{
+    clip::transplant,
+    edit::{Draft, leads},
+};
 use doocom_model::{
     document::Document,
     paragraph::{Breaks, Control, ControlKind, Paragraph},
@@ -99,7 +102,12 @@ impl Review {
         let restored: HashSet<*const Control> = placed
             .iter()
             .flat_map(|(_, own)| own.change.was())
-            .flat_map(|own| unseen(&own.own).map(Arc::as_ptr))
+            .flat_map(|own| {
+                // 구역의 설정은 문단이 아니라 자리의 것이다. 되살린 문단이 구역의 첫 문단이면 그때 받고, 아니면 지금의 첫 문단이 이웃에 넘긴다.
+                let leads: Vec<_> = leads(&own.own).map(|(_, own)| Arc::as_ptr(own)).collect();
+                let own = unseen(&own.own).map(Arc::as_ptr);
+                own.filter(move |own| !leads.contains(own))
+            })
             .collect();
         // 없앤 것을 되살리고, 더한 것을 없애고, 고친 것을 되돌린다. 더한 문단만 남은 곳에서 그것부터 없애면 되살릴 자리가 사라지고, 고친 문단은 더한 문단에 나누어 준 것을 돌려받아야 한다.
         let order = |own: &Entry| match own.change {
@@ -204,7 +212,7 @@ impl Review {
             .map(|(_, (_, own))| own.clone())
             .collect();
         own.into_iter()
-            .for_each(|own| draft.put_back(there, own, *whole, &kept));
+            .for_each(|own| draft.put_back(there, own, *whole, &kept, self.compares));
     }
 }
 

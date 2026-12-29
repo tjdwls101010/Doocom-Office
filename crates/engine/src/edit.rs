@@ -1,7 +1,7 @@
 //! 명령이 문서에 만드는 변화
 
 use doocom_model::{
-    document::Document,
+    document::{Document, Section},
     number::NumberKind,
     paragraph::{Breaks, Control, ControlKind, DEEPEST, Inline, Paragraph, Setting, has_inline},
     position::{ParagraphPath, Position},
@@ -414,7 +414,23 @@ impl Draft {
     }
 
     /// 문단을 옛것으로 바꾼다. `whole`이 아니면 안에 든 표의 칸과 글상자의 글은 지금 것을 둔다. `borrowed`는 지금 문단에 있는, 다른 문단에서 넘어온 것이라 남기고, 옛 문단에 있었지만 지금은 다른 문단에 있는 설정은 거기 둔다.
-    pub fn put_back(&mut self, path: &ParagraphPath, mut own: Paragraph, whole: bool, borrowed: &[Arc<Control>]) {
+    ///
+    /// `takes_marks`면 다른 문단에 간 책갈피와 필드의 짝을 돌려받는다. 글에 달린 것이라, 문단을 나눈 것을 한 조각만 되돌릴 때 거기 두면 옆 문단의 것이 된다.
+    pub fn put_back(
+        &mut self,
+        path: &ParagraphPath,
+        mut own: Paragraph,
+        whole: bool,
+        borrowed: &[Arc<Control>],
+        takes_marks: bool,
+    ) {
+        if takes_marks {
+            for (place, control) in self.unseen_elsewhere(&own, path, Some(path)) {
+                if !belongs_to_place(&control) {
+                    self.take_away(&place, &control);
+                }
+            }
+        }
         let Some(now) = self.paragraph(path).cloned() else {
             return;
         };
@@ -526,18 +542,19 @@ impl Draft {
         self.delete_whole(path, 1);
     }
 
-    /// 없앴던 문단들을 `path` 앞에 되살린다. 그때 이웃 문단으로 넘긴 구역 설정과 머리말은 돌려받는다.
-    pub fn bring_back(&mut self, path: &ParagraphPath, own: Vec<Paragraph>) {
+    /// 없앴던 문단들을 `path` 앞에 되살린다. 그때 이웃 문단으로 넘긴 구역 설정과 머리말은 돌려받는다. 앞에 다른 문단이 있으면 구역의 설정은 거기 둔다.
+    pub fn bring_back(&mut self, path: &ParagraphPath, mut own: Vec<Paragraph>) {
+        for (nth, own) in own.iter_mut().enumerate() {
+            let leads: Vec<usize> = leads(own).map(|(at, _)| at).collect();
+            if leads.is_empty() || path.index() + nth == 0 {
+                continue;
+            }
+            leads.iter().rev().for_each(|at| own.remove(*at..at + 1));
+            (own.breaks.section, own.breaks.columns) = (false, false);
+        }
         for own in &own {
             for (place, control) in self.unseen_elsewhere(own, path, None) {
-                // 앞의 것을 빼면서 밀렸을 수 있다.
-                let at = self.paragraph(&place).and_then(|own| {
-                    own.controls()
-                        .find(|(_, own)| Arc::ptr_eq(own, &control))
-                        .map(|(at, _)| at)
-                });
-                let Some(at) = at else { continue };
-                self.replace(&place, at..at + 1, "", None);
+                self.take_away(&place, &control);
                 self.format(&place, |place| {
                     place.breaks.section &= control.kind != ControlKind::SectionStart || !own.breaks.section;
                     place.breaks.columns &= control.kind != ControlKind::Columns || !own.breaks.columns;
@@ -551,6 +568,20 @@ impl Draft {
         let below = path.with_index(count);
         if path.index() == 0 && self.paragraph(&below).is_some_and(|own| begins(own)) {
             self.take_lead(&below, path);
+        }
+    }
+
+    /// 이 문단에서 이것을 뺀다.
+    fn take_away(&mut self, place: &ParagraphPath, control: &Arc<Control>) {
+        // 앞의 것을 빼면서 밀렸을 수 있다.
+        let own = self.paragraph(place);
+        let at = own.and_then(|own| {
+            own.controls()
+                .find(|(_, own)| Arc::ptr_eq(own, control))
+                .map(|(at, _)| at)
+        });
+        if let Some(at) = at {
+            self.replace(place, at..at + 1, "", None);
         }
     }
 
@@ -766,6 +797,23 @@ impl Draft {
         });
     }
 
+    /// 구역의 첫 문단 앞에 놓인 단 설정을 `old` 구역의 것으로 바꾼다.
+    pub fn set_lead_columns(&mut self, first: &ParagraphPath, old: &Section) {
+        let columns = |own: &Paragraph| -> Vec<(usize, Arc<Control>)> {
+            let own = leads(own).filter(|(_, own)| own.kind == ControlKind::Columns);
+            own.map(|(at, own)| (at, own.clone())).collect()
+        };
+        let Some(now) = self.paragraph(first) else { return };
+        for (at, _) in columns(now).into_iter().rev() {
+            self.replace(first, at..at + 1, "", None);
+        }
+        let start = self.paragraph(first).map_or(0, |own| own.text_start());
+        let old = old.paragraphs.first().map_or(vec![], |own| columns(own));
+        for (nth, (_, own)) in old.into_iter().enumerate() {
+            self.insert_inline(first, start + nth, Inline::Control(own));
+        }
+    }
+
     /// 구역과 단의 첫 문단이 바뀌었다. 그 설정을 새 첫 문단이 갖는다.
     fn take_lead(&mut self, from: &ParagraphPath, to: &ParagraphPath) {
         let Some(own) = self.paragraph(from) else { return };
@@ -918,7 +966,16 @@ fn depth(path: &ParagraphPath) -> usize {
 }
 
 /// 문단이 아니라 그 자리의 것인가: 구역과 단의 설정, 머리말, 쪽 번호. 문단을 옮겨도 거기 남는다.
-fn belongs_to_place(control: &Control) -> bool {
+/// 구역의 첫 문단이면 그 앞에 놓인 구역과 단의 설정
+pub(crate) fn leads(own: &Paragraph) -> impl Iterator<Item = (usize, &Arc<Control>)> {
+    let begins = own.controls().any(|(_, own)| own.kind == ControlKind::SectionStart);
+    let start = if begins { own.text_start() } else { 0 };
+    let is_setting = |own: &Control| matches!(own.kind, ControlKind::SectionStart | ControlKind::Columns);
+    own.controls().filter(move |(at, own)| *at < start && is_setting(own))
+}
+
+/// 문단이 아니라 그 자리에 매인 것인가. 책갈피나 필드의 짝은 글의 것이다.
+pub(crate) fn belongs_to_place(control: &Control) -> bool {
     let setting = match &control.setting {
         Some(Setting::NewNumber(own)) => own.kind == NumberKind::Page,
         Some(Setting::HeaderFooter(_) | Setting::PageNumber(_) | Setting::PageParity(_) | Setting::Hidden(_)) => true,
