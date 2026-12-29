@@ -29,6 +29,8 @@ protocol PageViewDelegate: AnyObject {
     func pageViewDismisses(_ view: PageView) -> Bool
     /// 두컴 AI가 고친 곳의 번호를 눌렀다.
     func pageView(_ view: PageView, opensMark id: UInt64)
+    /// 본문에서 두 번 눌러 부른 명령
+    func pageView(_ view: PageView, performs command: CommandID)
     /// 문서에 남지 않은, 입혀 보는 모습이 바뀌었다.
     func pageViewDidTry(_ view: PageView)
     /// 창 밖으로 끌고 나간 개체에 든 그림들. 없으면 개체를 옮기는 끌기 그대로다.
@@ -43,6 +45,7 @@ extension PageViewDelegate {
     func pageViewDidTry(_ view: PageView) {}
     func pageView(_ view: PageView, picturesIn object: String) -> PictureAlbum? { nil }
     func pageView(_ view: PageView, opensMark id: UInt64) {}
+    func pageView(_ view: PageView, performs command: CommandID) {}
     func pageViewDismisses(_ view: PageView) -> Bool { false }
 }
 
@@ -530,11 +533,13 @@ public final class PageView: NSView, ShowsAccent {
         let target = pagePoint(point)
         if event.modifierFlags.contains(.command), delegate?.pageView(self, opensLinkOnPage: target.page, at: target.point) == true { return }
         // 본문을 고치는 중에 머리말을 두 번 누르면 거기로 들어간다. 이미 들어가 있으면 낱말을 고르는 것이다.
-        if event.clickCount == 2, repeatedKind == nil, enterRepeated(onPage: target.page, at: target.point) {
+        // 다음 쪽으로 이어진 표의 위 테두리는 머리말에 붙어 있다. 선을 눌렀으면 표다. 머리말 자리에 띄운 로고처럼 첫 누름이 개체를 골랐으면 그 개체다.
+        if event.clickCount == 2, repeatedKind == nil, [.content, .margin].contains(Press.at(point, in: self).press), enterRepeated(onPage: target.page, at: target.point) {
             (cellAnchor, dragUnit) = (nil, nil)
             return refresh(scrollToCaret: false)
         }
-        let (press, page, rect) = Press.at(point, extending: event.modifierFlags.contains(.shift), in: self)
+        let (found, page, rect) = Press.at(point, extending: event.modifierFlags.contains(.shift), in: self)
+        let press = event.clickCount > 1 ? found : found.once
         if handles.begin(press, page: page, rect: rect, at: point, in: self) { return }
         if press == .margin { return selectFromMargin(event.clickCount, target) }
         if isOnSelectedText(target, event) {
@@ -635,11 +640,41 @@ public final class PageView: NSView, ShowsAccent {
                 scroll(shown)
                 // 옮겨 단 개체는 주소가 달라져 고른 것이 풀린다. 이어서 고칠 수 있게 다시 고른다. 글상자는 테두리를 눌러야 골라진다.
                 if call.commands == [.objectMove], let landing { pickAgain(landing) }
-            case .pressed(.move), .pressed(.anchored): enterTextBox(at: convert(event.locationInWindow, from: nil))
-            case .pressed(.border): click(event)
-            case .pressed, .dragged, nil: break
+            case .pressed(let press): release(press, event)
+            case .dragged, nil: break
             }
         } catch { delegate?.pageView(self, refused: error.localizedDescription) }
+    }
+
+    /// 끌지 않고 놓았다. 두 번 눌렀으면 그것의 속성을 연다. 오른쪽 단추 메뉴의 것과 같은 창이다.
+    private func release(_ press: Press, _ event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let opens = event.clickCount == 2 && event.modifierFlags.isDisjoint(with: [.command, .shift])
+        switch press {
+        case .move(let object), .anchored(let object):
+            // 글상자는 안으로 들어간다. 테두리를 두 번 눌렀으면 들어갈 글이 없다.
+            guard !enterTextBox(at: point), opens else { return }
+            // 첫 누름에 이미 글상자의 안으로 들어갔으면, 손잡이가 아직 남아 있어도 글을 누른 것이다.
+            guard session.context?.isObjectPicked == true else { return click(event) }
+            if session.context?.object?.kind == "table" { openTable(object, at: point) } else { delegate?.pageView(self, performs: "object.properties") }
+        case .border(let table, _, _), .edge(let table, _):
+            // 누른 채 오래 있다 놓으면 `clickCount`가 0이다. 그때도 누른 것이다.
+            let isOnLine = event.clickCount > 1 && Press.isOnLine(of: table, point, in: self)
+            if opens, isOnLine { openTable(table, at: point) } else if event.clickCount < 3 || !isOnLine { click(event) }
+        case .size, .margin, .content: break
+        }
+    }
+
+    /// 표의 속성은 커서가 있는 표의 것이다. 경계는 표 밖 몇 포인트까지 잡혀, 첫 누름의 커서가 표 밖이나 바깥 표에 있을 수 있다. 그러면 누른 점에 가장 가까운 칸에 커서를 두고 연다.
+    private func openTable(_ table: String, at point: CGPoint) {
+        let target = pagePoint(point)
+        if session.context?.table != table || session.context?.isObjectPicked == true, let rect = handles.geometry(target.page, self).tables.first(where: { $0.table == table })?.rect.insetBy(dx: 3, dy: 3) {
+            session.move(toPage: target.page, point: CGPoint(x: min(max(target.point.x, rect.minX), rect.maxX), y: min(max(target.point.y, rect.minY), rect.maxY)), extending: false)
+            if session.context?.table != table { try? session.select(from: "\(table)/r1c1/p1@0", to: "\(table)/r1c1/p1@0") }
+            refresh(scrollToCaret: false)
+        }
+        guard session.context?.table == table else { return }
+        delegate?.pageView(self, performs: "table.properties")
     }
 
     private func pickAgain(_ own: (page: Int, rect: CGRect)) {
@@ -677,11 +712,12 @@ public final class PageView: NSView, ShowsAccent {
     var cancelsElsewhere: (() -> Bool)?
 
     /// 이미 고른 글상자의 안쪽을 끌지 않고 누르기만 했으면 그 글을 고치려는 것이다. 테두리를 누르면 고른 채로 둔다.
-    private func enterTextBox(at point: CGPoint) {
+    private func enterTextBox(at point: CGPoint) -> Bool {
         let target = pagePoint(point)
-        guard let picked = session.context, picked.isObjectPicked, picked.object?.kind == "text_box", !session.selectObject(onPage: target.page, at: target.point) else { return }
+        guard let picked = session.context, picked.isObjectPicked, picked.object?.kind == "text_box", !session.selectObject(onPage: target.page, at: target.point) else { return false }
         session.move(toPage: target.page, point: target.point, extending: false)
         refresh(scrollToCaret: false)
+        return true
     }
 
     public override func mouseMoved(with event: NSEvent) { point(at: convert(event.locationInWindow, from: nil), event.modifierFlags) }
@@ -698,7 +734,7 @@ public final class PageView: NSView, ShowsAccent {
             hovered = nil
             return NSCursor.arrow.set()
         }
-        let press = Press.at(point, extending: modifiers.contains(.shift), in: self).press
+        let press = Press.at(point, extending: modifiers.contains(.shift), in: self).press.once
         let target = pagePoint(point)
         let link = press == .content ? session.under(onPage: target.page, at: target.point)?.link : nil
         (link != nil && modifiers.contains(.command) ? NSCursor.pointingHand : press.cursor).set()

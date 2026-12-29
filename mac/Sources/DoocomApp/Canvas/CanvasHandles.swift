@@ -101,7 +101,7 @@ final class CanvasHandles {
             let whole = axis == "row" ? wholeHeight(table, on: drag.page, view.session) : nil
             let room = ObjectMove.room(forBorder: axis, number, of: own, on: drag.paper, whole: whole)
             if axis == "column" { drag.to.x = min(drag.to.x, drag.from.x + room) } else { drag.to.y = min(drag.to.y, drag.from.y + room) }
-        case .content, .margin, .anchored: break
+        case .content, .margin, .anchored, .edge: break
         }
         self.drag = drag
         view.setNeedsDisplay(view.visibleRect)
@@ -143,7 +143,7 @@ final class CanvasHandles {
             guard let call = ObjectMove.move(session, from: drag.given, to: drag.rect) else { throw EngineError(reason: ObjectMove.anchored) }
             return ObjectMove.isSame(drag.rect, drag.given) ? nil : call
         case .anchored: throw EngineError(reason: ObjectMove.anchored)
-        case .content, .margin: return nil
+        case .content, .margin, .edge: return nil
         }
     }
 
@@ -167,7 +167,7 @@ final class CanvasHandles {
             guard let start = (isColumn ? own.columns : own.rows).first(where: { $0.number == number - 1 }) else { return nil }
             return "\(isColumn ? "너비" : "높이") \(Measure.short(max(0, (isColumn ? drag.to.x : drag.to.y) - start.at))) mm"
         case .move: return drag.over == drag.page ? nil : "\(drag.over + 1)쪽으로"
-        case .anchored, .margin, .content: return nil
+        case .anchored, .margin, .content, .edge: return nil
         }
     }
 

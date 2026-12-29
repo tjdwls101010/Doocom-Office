@@ -13,10 +13,18 @@ enum Press: Equatable {
     case anchored(object: String)
     /// 표의 경계. 끌면 옮기고, 끌지 않으면 보통 누르기다.
     case border(table: String, axis: String, number: Int)
+    /// 표의 왼쪽이나 위쪽 바깥 테두리. 표의 자리라 끌어서 바꿀 것이 없다. 한 번 누르면 그 자리의 여백이나 글을 누른 것과 같고, 두 번 누르면 그 표의 속성을 연다.
+    case edge(table: String, onMargin: Bool)
     /// 본문의 왼쪽 여백. 한 번 누르면 줄, 두 번 누르면 문단을 고르고, 끌면 여러 줄이다.
     case margin
     /// 글이나 고르지 않은 개체나 빈 곳. 엔진이 가장 가까운 글자나 개체를 찾는다.
     case content
+
+    /// 표의 선을 잡았는가
+    var isLine: Bool { switch self { case .border, .edge: true; default: false } }
+
+    /// 한 번 눌렀을 때의 뜻
+    var once: Press { if case .edge(_, let onMargin) = self { onMargin ? .margin : .content } else { self } }
 }
 
 @MainActor
@@ -35,7 +43,7 @@ extension Press {
             if !extending, object.rect.contains(own), !(object.isBehind && view.session.isText(over: object.object, onPage: page, at: own)) { return (view.handles.isAnchored(object.object, in: view) ? .anchored(object: object.object) : .move(object: object.object), page, object.rect) }
         }
         // ⇧누르기는 앞의 선택을 여기까지 늘리려는 것이다.
-        if !extending, let (table, press) = border(at: own, in: here, near: reach / view.zoom) { return (press, page, table.rect) }
+        if !extending, let (table, press) = border(at: own, in: here, near: reach / view.zoom, onMargin: plain == .margin) { return (press, page, table.rect) }
         return (plain, page, .zero)
     }
 
@@ -48,12 +56,13 @@ extension Press {
     }
 
     /// 경계는 글이 없는 틈과 표의 바깥쪽에서만 잡는다. 기본 표는 글과 경계 사이가 1.4pt뿐이라, 가까운 것만으로 정하면 글을 눌러도 경계가 잡힌다.
-    private static func border(at own: CGPoint, in here: PageGeometry, near: CGFloat) -> (PageGeometry.Table, Press)? {
+    private static func border(at own: CGPoint, in here: PageGeometry, near: CGFloat, onMargin: Bool) -> (PageGeometry.Table, Press)? {
         // 표 안의 표가 뒤에 온다. 0번 경계는 표의 자리라 끌어도 칸의 크기가 바뀌지 않는다.
         for table in here.tables.reversed() where table.rect.insetBy(dx: -near, dy: -near).contains(own) {
             let column = table.columns.first { $0.number > 0 && abs($0.at - own.x) <= near }
             let row = table.rows.first { $0.number > 0 && abs($0.at - own.y) <= near }
-            guard column != nil || row != nil else { continue }
+            let isEdge = column == nil && row == nil && (table.columns.contains { $0.number == 0 && abs($0.at - own.x) <= near } || table.rows.contains { $0.number == 0 && abs($0.at - own.y) <= near })
+            guard column != nil || row != nil || isEdge else { continue }
             /// 점이 글 위인가. `slack`은 글의 양 끝에서 글자 사이를 누르려다 벗어나는 만큼이다.
             func isText(_ slack: ClosedRange<CGFloat>) -> Bool {
                 here.text.contains { $0.rect.minY <= own.y && own.y <= $0.rect.maxY && $0.width > 0 && $0.rect.minX + slack.lowerBound <= own.x && own.x <= $0.rect.maxX + slack.upperBound }
@@ -63,10 +72,29 @@ extension Press {
             if isObject { return nil }
             // 세로 경계는 글의 바로 옆에 있으므로 벗어난 것을 봐주면, 오른쪽에 맞춘 숫자 옆의 경계를 잡을 수 없다.
             if let column, !isText(0...0) { return (table, .border(table: table.table, axis: "column", number: column.number)) }
+            // 왼쪽 테두리도 세로 경계다.
+            let isBeside = table.columns.contains { $0.number == 0 && abs($0.at - own.x) <= near }
+            if isEdge { return isText(isBeside ? 0...0 : -2...6) ? nil : (table, .edge(table: table.table, onMargin: onMargin)) }
             if let row, !isText(-2...6) { return (table, .border(table: table.table, axis: "row", number: row.number)) }
             return nil
         }
         return nil
+    }
+
+    /// 두 번 눌러 표의 속성을 열 만큼 선에 가까운가. 끌려고 잡는 거리는 화면의 포인트라, 줄여 보면 작은 칸을 다 덮는다. 칸의 글 옆을 두 번 눌렀는데 창이 뜨지 않게, 그 칸의 크기의 4분의 1까지만 본다.
+    static func isOnLine(of address: String, _ point: CGPoint, in view: PageView) -> Bool {
+        let (page, own) = view.pagePoint(point)
+        guard let table = view.handles.geometry(page, view).tables.first(where: { $0.table == address }) else { return false }
+        let most = reach / view.zoom
+        func isNear(_ value: CGFloat, _ lines: [CGFloat]) -> Bool {
+            let sorted = lines.sorted()
+            guard let after = sorted.firstIndex(where: { $0 > value }), after > 0 else { return true }
+            let (low, high) = (sorted[after - 1], sorted[after])
+            let room = (high - low) / 4
+            return Swift.min(value - low, high - value) <= Swift.min(most, room)
+        }
+        let (columns, rows) = (table.columns.map { CGFloat($0.at) }, table.rows.map { CGFloat($0.at) })
+        return !table.rect.contains(own) || isNear(own.x, columns) || isNear(own.y, rows)
     }
 
     var cursor: NSCursor {
@@ -77,6 +105,7 @@ extension Press {
         case .anchored: .arrow
         case .margin: Self.rightArrow
         case .content: .iBeam
+        case .edge: once.cursor
         }
     }
 
