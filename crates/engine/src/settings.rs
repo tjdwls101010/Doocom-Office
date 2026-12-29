@@ -1,11 +1,19 @@
 //! 문단이 아닌 것들: 문서 정보, 구역마다의 용지와 설정, 있던 스타일. 두 문서에서 무엇이 달라졌는지 가려내고 옛것으로 돌린다.
 
-use crate::{clip::transplant, edit::Draft};
+use crate::{
+    clip::transplant,
+    edit::{Draft, leads},
+    format::char::DEFAULT_FONT,
+};
 use doocom_model::{
+    columns::Columns,
     document::Document,
-    paragraph::Paragraph,
+    paragraph::{Paragraph, Setting},
     position::ParagraphPath,
-    style::{CharShape, NamedStyle, ParaShape, StyleId},
+    style::{
+        BorderFill, BorderFillId, Bullet, CharShape, Heading, NamedStyle, Numbering, ParaShape, Script, StyleId,
+        Styles, TabStops,
+    },
 };
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -15,26 +23,111 @@ pub(crate) enum SettingKey {
     Sections,
     Page(usize),
     Section(usize),
+    /// 구역의 첫 문단 앞에 놓인 단 설정. 구역의 것이라 문단을 견줄 때는 보지 않는다.
+    Columns(usize),
     Style(String),
     Document,
     Information,
 }
 
-/// 스타일 하나를 다른 문서의 것과 견줄 수 있게 푼 것. 번호는 문서마다 다르다.
-type Told = (NamedStyle, Option<ParaShape>, Option<CharShape>, Option<String>);
+/// 선도 바탕도 없는 테두리인가. 형식에 따라 이것을 적기도 하고 적지 않기도 한다.
+pub(crate) fn draws_nothing(own: &BorderFill) -> bool {
+    own.left.is_none()
+        && own.right.is_none()
+        && own.top.is_none()
+        && own.bottom.is_none()
+        && own.fill == Default::default()
+}
+
+/// 스타일 하나를 다른 문서의 것과 견줄 수 있게 푼 것. 번호는 문서마다 다르므로 가리키는 것의 내용으로 바꾼다.
+#[derive(PartialEq)]
+struct Told {
+    own: NamedStyle,
+    next: Option<String>,
+    para: ParaShape,
+    char: CharShape,
+    fonts: Vec<String>,
+    /// 문단과 글자의 테두리
+    borders: [Option<BorderFill>; 2],
+    tabs: TabStops,
+    numbering: Option<Numbering>,
+    bullet: Option<Bullet>,
+}
 
 fn style(document: &Document, name: &str) -> Option<Told> {
     let styles = &document.styles;
-    let own = styles.named.iter().find(|own| own.name == name)?;
-    let mut bare = own.clone();
-    (bare.para_shape, bare.char_shape, bare.next) = Default::default();
+    let mut own = styles.named.iter().find(|own| own.name == name)?.clone();
+    let mut para = styles.para_shape(own.para_shape).cloned().unwrap_or_default();
+    let mut char = styles.char_shape(own.char_shape).cloned().unwrap_or_default();
     let next = styles.named.get(own.next.0 as usize).map(|own| own.name.clone());
-    Some((
-        bare,
-        styles.para_shape(own.para_shape).cloned(),
-        styles.char_shape(own.char_shape).cloned(),
+    (own.para_shape, own.char_shape, own.next) = Default::default();
+    let fill = |id: Option<BorderFillId>| {
+        styles
+            .border_fills
+            .get(id?.0)
+            .filter(|own| !draws_nothing(own))
+            .cloned()
+    };
+    let borders = [fill(para.border.fill.take()), fill(char.border_fill.take())];
+    let tabs = styles.tab_stops(para.tab_stops).cloned().unwrap_or_default();
+    para.tab_stops = Default::default();
+    let (mut numbering, mut bullet) = (None, None);
+    match &mut para.heading {
+        Heading::Number { numbering: id, .. } => {
+            numbering = styles.numberings.get(id.0).cloned();
+            *id = Default::default();
+        }
+        Heading::Bullet { bullet: id, .. } => {
+            bullet = styles.bullets.get(id.0).cloned();
+            *id = Default::default();
+        }
+        _ => {}
+    }
+    // 글꼴의 표에 없는 번호는 글꼴을 처음 더할 때 넣는 기본 글꼴로 그린다.
+    let fonts = Script::ALL.into_iter().map(|script| {
+        let own = styles.fonts[script].get(usize::from(char.font[script]));
+        own.map_or(DEFAULT_FONT, |own| &own.name).to_owned()
+    });
+    let fonts = fonts.collect();
+    char.font = Default::default();
+    Some(Told {
+        own,
         next,
-    ))
+        para,
+        char,
+        fonts,
+        borders,
+        tabs,
+        numbering,
+        bullet,
+    })
+}
+
+/// 구역의 처음에 정한 단. 한 단은 적지 않은 것과 같다.
+fn columns(document: &Document, section: usize) -> Vec<Columns> {
+    let first = document.sections.get(section).and_then(|own| own.paragraphs.first());
+    let own = first
+        .into_iter()
+        .flat_map(|own| leads(own))
+        .filter_map(|(_, own)| match &own.setting {
+            Some(Setting::Columns(own)) if own.count > 1 => Some(own.clone()),
+            _ => None,
+        });
+    own.collect()
+}
+
+/// 이름만 바꾼 스타일의 자리와 새 이름
+pub(crate) fn renamed(old: &Styles, new: &Styles) -> Vec<(usize, String)> {
+    let has = |all: &Styles, name: &str| all.named.iter().any(|own| own.name == name);
+    let both = old.named.iter().zip(&new.named).enumerate();
+    let own = both.filter(|(_, (a, b))| {
+        a.name != b.name
+            && !has(new, &a.name)
+            && !has(old, &b.name)
+            && old.para_shape(a.para_shape) == new.para_shape(b.para_shape)
+            && old.char_shape(a.char_shape) == new.char_shape(b.char_shape)
+    });
+    own.map(|(at, (_, b))| (at, b.name.clone())).collect()
 }
 
 impl SettingKey {
@@ -43,6 +136,7 @@ impl SettingKey {
             SettingKey::Sections => "구역",
             SettingKey::Page(_) => "편집 용지",
             SettingKey::Section(_) => "구역 설정",
+            SettingKey::Columns(_) => "단의 설정",
             SettingKey::Style(_) => "스타일",
             SettingKey::Document => "문서 설정",
             SettingKey::Information => "문서 정보",
@@ -53,14 +147,14 @@ impl SettingKey {
     pub fn is_of_section(&self) -> bool {
         matches!(
             self,
-            SettingKey::Sections | SettingKey::Page(_) | SettingKey::Section(_)
+            SettingKey::Sections | SettingKey::Page(_) | SettingKey::Section(_) | SettingKey::Columns(_)
         )
     }
 
     /// 보여 줄 구역
     pub fn section(&self) -> usize {
         match self {
-            SettingKey::Page(own) | SettingKey::Section(own) => *own,
+            SettingKey::Page(own) | SettingKey::Section(own) | SettingKey::Columns(own) => *own,
             _ => 0,
         }
     }
@@ -78,6 +172,7 @@ impl SettingKey {
                 (Some(a), Some(b)) => (&a.setup, &a.outline) == (&b.setup, &b.outline),
                 (a, b) => a.is_none() && b.is_none(),
             },
+            SettingKey::Columns(own) => columns(one, *own) == columns(other, *own),
             SettingKey::Style(name) => {
                 Arc::ptr_eq(&one.styles, &other.styles) || style(one, name) == style(other, name)
             }
@@ -92,6 +187,7 @@ impl SettingKey {
         match (self, sections) {
             (SettingKey::Page(_), (Some(a), Some(b))) => a.page == b.page,
             (SettingKey::Section(_), (Some(a), Some(b))) => (&a.setup, &a.outline) == (&b.setup, &b.outline),
+            (SettingKey::Columns(a), _) => columns(one, *a) == columns(other, there.section()),
             _ => self.is_same(one, other),
         }
     }
@@ -102,6 +198,7 @@ impl SettingKey {
         Some(match self {
             SettingKey::Page(own) => SettingKey::Page(section(*own)?),
             SettingKey::Section(own) => SettingKey::Section(section(*own)?),
+            SettingKey::Columns(own) => SettingKey::Columns(section(*own)?),
             other => other.clone(),
         })
     }
@@ -118,12 +215,19 @@ impl SettingKey {
                 let now = Arc::make_mut(now);
                 (now.setup, now.outline) = (old.setup, old.outline);
             }
+            (SettingKey::Columns(at), Some(old), Some(_)) => draft.set_lead_columns(&ParagraphPath::body(*at, 0), &old),
             (SettingKey::Style(name), ..) => {
-                let Some(own) = was.styles.named.iter().find(|own| own.name == *name).cloned() else {
+                let Some(place) = was.styles.named.iter().position(|own| own.name == *name) else {
                     return false;
                 };
+                let own = was.styles.named[place].clone();
                 let next = was.styles.named.get(own.next.0 as usize).map(|own| own.name.clone());
                 draft.with_styles(|styles| {
+                    // 이름만 바꿨으면 그 이름부터 되돌린다. 새로 더하면 그 스타일을 쓰던 문단은 바꾼 이름에 남는다.
+                    let renamed = renamed(&was.styles, styles).into_iter().find(|(at, _)| *at == place);
+                    if let Some((at, _)) = renamed {
+                        styles.named[at].name.clone_from(&own.name);
+                    }
                     // 스타일의 모양은 문단의 것과 같은 표에 있다. 그 모양을 입힌 문단처럼 옮긴다.
                     let mut like = Paragraph::new(own.para_shape, StyleId(0), own.char_shape);
                     transplant([(&*was.styles, &mut like)], styles);
@@ -157,7 +261,13 @@ pub(crate) fn settings_changed(old: &Document, new: &Document) -> BTreeSet<Setti
     let mut every = vec![SettingKey::Information, SettingKey::Document, SettingKey::Sections];
     // 구역의 수가 다르면 몇 번째가 어느 것인지 알 수 없다.
     if old.sections.len() == new.sections.len() {
-        every.extend((0..old.sections.len()).flat_map(|own| [SettingKey::Page(own), SettingKey::Section(own)]));
+        every.extend((0..old.sections.len()).flat_map(|own| {
+            [
+                SettingKey::Page(own),
+                SettingKey::Section(own),
+                SettingKey::Columns(own),
+            ]
+        }));
     }
     if !Arc::ptr_eq(&old.styles, &new.styles) {
         every.extend(old.styles.named.iter().map(|own| SettingKey::Style(own.name.clone())));
