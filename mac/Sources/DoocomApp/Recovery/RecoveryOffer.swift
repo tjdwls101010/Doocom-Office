@@ -70,15 +70,15 @@ enum RecoveryOffer {
 
     static var report: (RecoveryCopy, any Error) -> Void = { copy, error in
         let alert = NSAlert()
-        alert.messageText = "“\(copy.info.name)”을 되살리지 못했습니다"
-        alert.informativeText = "\(error.localizedDescription)\n복구본은 지우지 않았습니다. 다음에 앱을 켤 때 다시 묻습니다."
+        alert.messageText = "“\(copy.info.name)” 문서를 복구할 수 없습니다"
+        alert.informativeText = "\(error.localizedDescription)\n복구본은 지우지 않았습니다. 다음에 앱을 열 때 다시 묻습니다."
         alert.runModal()
     }
 
     static var reportKept: (RecoveryCopy, any Error) -> Void = { copy, error in
         let alert = NSAlert()
-        alert.messageText = "“\(copy.info.name)”의 복구본을 휴지통으로 보내지 못했습니다"
-        alert.informativeText = "\(error.localizedDescription)\n복구본은 그대로 두었습니다. 다음에 앱을 켤 때 다시 묻습니다."
+        alert.messageText = "“\(copy.info.name)” 복구본을 휴지통으로 이동할 수 없습니다"
+        alert.informativeText = "\(error.localizedDescription)\n복구본은 그대로 두었습니다. 다음에 앱을 열 때 다시 묻습니다."
         alert.runModal()
     }
 
@@ -113,13 +113,13 @@ final class RecoveryQuestion: NSObject {
         }
         let list = column(boxes, spacing: Space.small)
         list.setFrameSize(list.fittingSize)
-        alert.messageText = "저장하지 않은 문서가 남아 있습니다"
-        alert.informativeText = "앱이 갑자기 끝나기 전에 고치던 내용입니다. 되살려도 원본은 저장할 때까지 바뀌지 않습니다. 고르지 않은 것은 다음에 다시 묻고, 버린 것은 휴지통에서 꺼낼 수 있습니다."
+        alert.messageText = "저장하지 않은 문서가 있습니다"
+        alert.informativeText = "앱이 예기치 않게 종료되기 전에 편집하던 내용입니다. 복구해도 저장하기 전까지 원본은 바뀌지 않습니다. 선택하지 않은 문서는 다음에 앱을 열 때 다시 묻습니다."
         alert.accessoryView = list
-        alert.addButton(withTitle: "되살리기")
+        alert.addButton(withTitle: "복구")
         // AppKit은 '취소'에만 Esc를 준다. 나중에 다시 물으므로 잃는 것이 없는 쪽이다.
         alert.addButton(withTitle: "나중에").keyEquivalent = "\u{1b}"
-        alert.addButton(withTitle: "고른 것 버리기").hasDestructiveAction = true
+        alert.addButton(withTitle: "휴지통으로 이동").hasDestructiveAction = true
     }
 
     @objc private func changed() { for index in [0, 2] { alert.buttons[index].isEnabled = !chosen.isEmpty } }
