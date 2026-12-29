@@ -27,6 +27,8 @@ protocol PageViewDelegate: AnyObject {
     func pageViewCancelsTrial(_ view: PageView) -> Bool
     /// ⎋를 눌렀다. 본문 위에 떠 있는 작은 단추가 있으면 거두고 참을 준다.
     func pageViewDismisses(_ view: PageView) -> Bool
+    /// ⎋를 눌렀는데 놓을 것(고른 칸과 개체, 고치던 머리말)이 없다.
+    func pageViewHasNothingToLeave(_ view: PageView)
     /// 두컴 AI가 고친 곳의 번호를 눌렀다.
     func pageView(_ view: PageView, opensMark id: UInt64)
     /// 본문에서 두 번 눌러 부른 명령
@@ -50,6 +52,7 @@ extension PageViewDelegate {
     func pageView(_ view: PageView, opensMark id: UInt64) {}
     func pageView(_ view: PageView, performs command: CommandID) {}
     func pageViewDismisses(_ view: PageView) -> Bool { false }
+    func pageViewHasNothingToLeave(_ view: PageView) {}
 }
 
 /// 쪽들을 한 쪽이나 두 쪽씩 세로로 늘어놓고 그린다. 글자 입력은 `PageView+Input.swift`, 손잡이는 `PageView+Handles.swift`, 접근성은 `PageView+Accessibility.swift`에 있다.

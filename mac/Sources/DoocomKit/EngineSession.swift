@@ -185,6 +185,30 @@ public final class EngineSession {
     /// 버린 작업을 되살린다. 새 기록이 되어 다시 되돌릴 수 있다.
     public func restoreDropped(_ id: UInt64) -> Bool { doocom_restore_dropped(raw, id) }
 
+    /// 견줄 지난 때
+    public enum Past: Equatable, Sendable {
+        /// 작업 기록의 줄. 0이면 처음의 문서다.
+        case step(UInt64)
+        /// 마지막으로 저장한 때
+        case saved
+    }
+
+    /// 지금 문서를 지난 때와 견주기 시작한다. 문서는 그대로다. 없는 때면 거짓이다.
+    public func compare(with past: Past) -> Bool {
+        switch past {
+        case .step(let id): doocom_compare(raw, id, false)
+        case .saved: doocom_compare(raw, 0, true)
+        }
+    }
+
+    public func endComparing() { doocom_end_comparing(raw) }
+
+    /// 견주어 찾은 곳을 그때의 것으로 되돌린다. 되돌리기 한 번이다. 얽혀 있어 못 하면 까닭을 던진다.
+    public func revertCompared(_ spot: ReviewSpot) throws {
+        let answer = JSONValue(parsing: takeString(doocom_revert_compared(raw, JSONValue.array(spot.ids.map { .number(Double($0)) }).text)) ?? "")
+        if let reason = answer["error"]?.string { throw EngineError(reason: reason) }
+    }
+
     /// 명령들을 되돌리기 한 번으로 실행하고 결과를 준다. 하나라도 실패하면 아무것도 바뀌지 않는다. `name`은 되돌리기가 말할 이름이고, 없으면 엔진이 첫 명령의 이름을 쓴다.
     @discardableResult
     public func run(_ operations: [EngineOperation], named name: String? = nil) throws -> JSONValue {

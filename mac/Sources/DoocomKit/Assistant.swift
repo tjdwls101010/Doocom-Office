@@ -438,8 +438,12 @@ public struct ReviewMark: Equatable, Sendable {
 
 extension EngineSession {
     /// 이 쪽들(0부터)에 보이는 고친 곳들
-    public func reviewMarks(onPages pages: ClosedRange<Int>) -> [ReviewMark] {
-        let own = JSONValue(parsing: takeString(doocom_query(raw, "review_marks", JSONValue.object(["pages": .array([.number(Double(pages.lowerBound)), .number(Double(pages.upperBound))])]).text)) ?? "")
+    public func reviewMarks(onPages pages: ClosedRange<Int>) -> [ReviewMark] { marks("review_marks", pages) }
+    /// 견주고 있는 때와 달라진 곳들의 자리
+    public func comparisonMarks(onPages pages: ClosedRange<Int>) -> [ReviewMark] { marks("comparison_marks", pages) }
+
+    private func marks(_ query: String, _ pages: ClosedRange<Int>) -> [ReviewMark] {
+        let own = JSONValue(parsing: takeString(doocom_query(raw, query, JSONValue.object(["pages": .array([.number(Double(pages.lowerBound)), .number(Double(pages.upperBound))])]).text)) ?? "")
         let places = { (all: JSONValue?) -> [PagePlace] in
             (all?.array ?? []).compactMap { one in
                 let own = (one.array ?? []).compactMap(\.number)

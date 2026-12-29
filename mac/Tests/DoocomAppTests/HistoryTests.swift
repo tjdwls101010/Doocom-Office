@@ -42,7 +42,7 @@ struct HistoryTests {
         try bench.session.run([EngineOperation("para.format", ["from": "s1/p5", "to": "s1/p5", "set": ["alignment": "center"]])])
         try write("또 쓴 말", at: "s1/p5@0", bench)
         #expect(names(pane) == ["연 때의 문서", "입력", "문단 모양", "입력*"])
-        let cell = try #require(pane.cell(1).accessibilityLabel())
+        let cell = try #require(pane.cell(1).subviews.first?.accessibilityLabel())
         #expect(cell == "입력, 새로 쓴 말, 1쪽")
         let window = try #require(bench.window.window)
         window.makeFirstResponder(pane.table)

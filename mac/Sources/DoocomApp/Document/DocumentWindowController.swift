@@ -38,6 +38,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     private var (told, toldDropped): (UInt64?, UInt64?) = (nil, nil)
     /// 두컴 AI가 답하는 동안 기록 목록에서 다른 때로 갔다.
     private var leftWhileWorking = false
+    /// 지난 때와 비교하는 동안에만 있다.
+    var comparing: Comparing?
     /// 두컴 AI를 켰을 때만 있다.
     var assistant: Assistant?
     /// 쓰는 일의 어디쯤인지 마지막으로 물은 답
@@ -101,6 +103,11 @@ final class DocumentWindowController: NSWindowController, CommandHost {
             self.preferences.gridZoom = self.workspace.grid.zoom
             self.scheduleRefresh()
         }
+        workspace.compareBar.onGo = { [weak self] in self?.goToDifference($0) }
+        workspace.compareBar.onEnd = { [weak self] in self?.endComparing() }
+        workspace.sidebar.compare.onOpen = { [weak self] in self?.openDifference($0) }
+        workspace.sidebar.compare.onReturn = { [weak self] in self?.returnToDocument() }
+        workspace.sidebar.compare.onRevert = { [weak self] in self?.revertDifference($0) }
         workspace.banner.onClose = { [weak self] in self?.returnToDocument() }
         NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSWindow.didResizeNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(checkFile), name: NSWindow.didBecomeKeyNotification, object: window)
@@ -203,6 +210,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         own.pane = workspace.sidebar.pane
         own.hasFile = (document as? NSDocument)?.fileURL != nil
         own.canUpdate = Updates.shared.isAvailable
+        own.isComparing = comparing != nil
         own.saved = own.hasFile ? (document as? HancomDocument)?.savedAt : nil
         if let assistant { own.assist = AssistState(isOn: true, hasNews: assistant.hasNews, isWorking: assistant.isWorking, left: assistant.report?.spots.count ?? 0) }
         return own
@@ -402,10 +410,12 @@ extension DocumentWindowController: PageViewDelegate {
     }
 
     func pageView(_ view: PageView, opensMark id: UInt64) {
+        if comparing != nil { return revealDifference(id) }
         if !state.panels.assist { toggleAssistant() }
         workspace.assist?.reveal(id)
     }
     func pageViewDismisses(_ view: PageView) -> Bool { hidePasteOptions() }
+    func pageViewHasNothingToLeave(_ view: PageView) { endComparing() }
 
     func pageView(_ view: PageView, isOutOfSight: Bool) { say(isOutOfSight ? "고치고 있는 머리말이나 꼬리말이 지금은 어느 쪽에도 보이지 않습니다. ⎋를 누르면 본문으로 나옵니다" : nil, isUrgent: isOutOfSight) }
 
@@ -422,6 +432,7 @@ extension DocumentWindowController: PageViewDelegate {
             if options.allPages, case let page = workspace.grid.selected, case let touched = session.touched(near: page...page).map(\.page), !touched.contains(page), let first = touched.first { workspace.grid.select(first) }
             pageView.spelling.schedule(in: pageView)
             readReviewSoon()
+            readComparisonSoon()
             looks?.view.documentChanged()
             NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(readFonts), object: nil)
             perform(#selector(readFonts), with: nil, afterDelay: 1, inModes: [.common])
@@ -452,7 +463,7 @@ extension DocumentWindowController: PageViewDelegate {
     }
 
     /// 기록 목록에서 지난 때를 보고 있다. 여기에 두컴 AI의 결과를 넣으면 뒤의 작업이 버려지고, 되살리면 그 결과가 빠진다.
-    var isLookingBack: Bool { session.state?.canRedo == true && (leftWhileWorking || workspace.sidebar.isInHistory) }
+    var isLookingBack: Bool { session.state?.canRedo == true && (leftWhileWorking || comparing != nil || workspace.sidebar.isInHistory) }
 
     func pageView(_ view: PageView, refused reason: String) {
         NSSound.beep()

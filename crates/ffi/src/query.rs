@@ -39,6 +39,7 @@ pub extern "C" fn doocom_commands() -> *mut c_char {
 /// - `pictures_in` `{"object"}`: 이 개체에서 꺼낼 수 있는 그림의 수와, 하나도 꺼낼 수 없는 까닭 `{"count", "reason"}`. 그림이 없는 개체면 0과 null이다
 /// - `column`: 커서가 든 단이나 칸의 왼쪽 끝과 너비(포인트)
 /// - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
+/// - `comparison`: 견주고 있는 때와 달라진 곳들. `review`와 같은 꼴이고, 달라진 것이 없으면 `spots`가 비어 있고, 견주지 않으면 null이다. `comparison_marks`는 `review_marks`와 같은 꼴로 그 자리를 준다
 /// - `review_marks` `{"pages": [처음, 끝]}`(0부터): 그 쪽들에 보이는 AI의 고침 `[{"id", "number", "kind", "line", "inside", "starts", "written", "cut", "lines"}]`. `line`은 처음 고친 자리가 있는 줄 전체이고(없으면 null), `inside`는 표의 칸처럼 본문이 아닌 데 있는가이고, `starts`는 문단의 처음부터 새로 썼는가이고, 자리는 저마다 `[쪽, x, y, 너비, 높이]`(포인트)다
 /// - `repeated` `{"page"}`: 머리말·꼬리말·바탕쪽을 고치는 중이면 그 글이 이 쪽에서 차지한 네모 `{"kind", "at", "has_caret", "x", "y", "width", "height"}`(포인트). 그 글이 어느 쪽에도 보이지 않으면 `{"hidden": true}`, 본문을 고치는 중이거나 이 쪽에만 없으면 null이다.
 /// - `text_on` `{"pages": [처음, 끝]}`: 그 쪽들에 줄이 놓인 문단 `[{"at", "page", "text"}]`. 문서에 나오는 차례고, `page`는 1부터 센다. 고치는 중인 머리말의 문단도 든다. 문서가 길어도 그 쪽들만 본다.
@@ -88,14 +89,20 @@ fn ask(session: &mut Session, name: &str, params: Value) -> Result<Value, String
         })),
         "text_on" => Ok(json!(session.text_on(read::<Shown>(params)?.pages))),
         "areas" => areas(session, &read(params)?),
-        "review_marks" => {
+        "comparison" => Ok(json!(session.comparison())),
+        "review_marks" | "comparison_marks" => {
             let (first, last) = read::<Shown>(params)?.pages;
             let rects = |own: &[doocom_layout::Area]| -> Vec<Value> {
                 let told = |own: &doocom_layout::Area| json!([own.page, own.x * POINTS, own.top * POINTS, own.width * POINTS, own.height * POINTS]);
                 own.iter().map(told).collect()
             };
-            let marks = session.review_marks(first..last.saturating_add(1)).into_iter();
+            let on = first..last.saturating_add(1);
+            let marks = match name {
+                "review_marks" => session.review_marks(on),
+                _ => session.comparison_marks(on),
+            };
             let marks: Vec<Value> = marks
+                .into_iter()
                 .map(|own| json!({ "id": own.id, "number": own.number, "kind": own.kind, "line": rects(own.line.as_slice()).pop(), "inside": own.inside, "starts": own.starts, "written": rects(&own.written), "cut": rects(&own.cut), "lines": rects(&own.lines) }))
                 .collect();
             Ok(json!(marks))

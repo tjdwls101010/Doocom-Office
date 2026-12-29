@@ -21,6 +21,7 @@ final class HistoryPane: SidebarList {
     init(source: SidebarSource) {
         self.source = source
         super.init("기록", table: HistoryTable())
+        (table as? HistoryTable)?.menuOf = { [weak self] in self?.menu($0) }
         (table as? HistoryTable)?.onPress = { [weak self] row in
             guard let self, case .step(let own) = self.rows[row], !own.isNow else { return }
             self.source?.dropTyping()
@@ -75,6 +76,7 @@ final class HistoryPane: SidebarList {
         let name = Label(Self.name(own), own.isNow ? Typeface.strong : Typeface.body, main)
         let page = Label(detail?.page.map { "\($0)쪽" } ?? (own.kind == .done ? "" : Self.time(own.at)), Typeface.digits, faint)
         let first = row([name, spacer(), page])
+        let compared = own.isNow ? nil : self.compared(.step(own.id), own)
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         var lines: [NSView] = [first]
         var words = ""
@@ -88,10 +90,11 @@ final class HistoryPane: SidebarList {
         first.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -Space.large * 2).isActive = true
         stack.edgeInsets = NSEdgeInsets(top: 4, left: Space.large, bottom: 4, right: Space.large)
         stack.toolTip = [Self.name(own), words, Self.time(own.at)].filter { !$0.isEmpty }.joined(separator: "\n")
+        if let compared { stack.setAccessibilityCustomActions([Self.spoken(compared)]) }
         stack.setAccessibilityElement(true)
         stack.setAccessibilityRole(.staticText)
         stack.setAccessibilityLabel([Self.name(own), words, page.stringValue, own.isNow ? "지금" : own.isUndone ? "되돌린 것" : ""].filter { !$0.isEmpty }.joined(separator: ", "))
-        return stack
+        return hovering(stack, compared, hides: page)
     }
 
     /// 저장한 자리의 선
@@ -101,7 +104,36 @@ final class HistoryPane: SidebarList {
         let line = row([left, text, right], spacing: Space.small)
         left.widthAnchor.constraint(equalTo: right.widthAnchor).isActive = true
         line.edgeInsets = NSEdgeInsets(top: 0, left: Space.large, bottom: 0, right: Space.large)
-        return line
+        return hovering(line, compared(.saved, nil, at))
+    }
+
+    /// 견주기 시작하는 일. 줄의 단추와 오른쪽 단추의 메뉴가 함께 쓴다.
+    private func compared(_ past: EngineSession.Past, _ own: HistoryStep?, _ saved: Date? = nil) -> () -> Void {
+        let name = saved.map { "\(Self.time($0)) 저장한 문서" } ?? own.map { $0.kind == .done ? "\(Self.time($0.at))의 문서" : Self.name($0) } ?? ""
+        return { [weak self] in self?.source?.compare(with: past, named: name) }
+    }
+
+    private static let compareTitle = "이때와 지금 비교"
+    private static func spoken(_ act: @escaping () -> Void) -> NSAccessibilityCustomAction { NSAccessibilityCustomAction(name: compareTitle) { act(); return true } }
+
+    private func menu(_ index: Int) -> NSMenu? {
+        let act: () -> Void
+        switch rows[index] {
+        case .step(let own) where !own.isNow: act = compared(.step(own.id), own)
+        case .saved(let at): act = compared(.saved, nil, at)
+        case .step, .dropped: return nil
+        }
+        let menu = NSMenu()
+        menu.addItem(ActItem(Self.compareTitle, act))
+        return menu
+    }
+
+    /// 마우스가 줄에 있을 때만 끝에 비교 단추를 보인다. 줄마다 늘 보이면 목록이 단추로 찬다. `hides`는 그 자리에 있던 것이다.
+    private func hovering(_ view: NSView, _ act: (() -> Void)?, hides: NSView? = nil) -> NSView {
+        guard let act else { return view }
+        let button = ToolButton(Self.compareTitle, icon: .symbol("plus.forwardslash.minus")) { _ in act() }
+        button.toolTip = Self.compareTitle
+        return HoverRow(view, button, hides: hides)
     }
 
     private func dropped(_ own: DroppedWork) -> NSView {
@@ -147,9 +179,57 @@ final class HistoryPane: SidebarList {
 @MainActor
 final class HistoryTable: NSTableView {
     var onPress: (Int) -> Void = { _ in }
+    var menuOf: (Int) -> NSMenu? = { _ in nil }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        return row >= 0 ? menuOf(row) : nil
+    }
     override func mouseDown(with event: NSEvent) {
         let row = row(at: convert(event.locationInWindow, from: nil))
         if row >= 0 { onPress(row) }
         super.mouseDown(with: event)
     }
+}
+
+/// 마우스가 있는 동안에만 끝의 단추가 보이는 줄
+@MainActor
+private final class HoverRow: NSView {
+    private let button: ToolButton
+    private weak var replaced: NSView?
+
+    init(_ content: NSView, _ button: ToolButton, hides: NSView?) {
+        (self.button, replaced) = (button, hides)
+        super.init(frame: .zero)
+        content.pin(to: self)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.isHidden = true
+        addSubview(button)
+        NSLayoutConstraint.activate([button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.small), button.centerYAnchor.constraint(equalTo: hides?.centerYAnchor ?? centerYAnchor)])
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    private func show(_ isOver: Bool) {
+        button.isHidden = !isOver
+        replaced?.alphaValue = isOver ? 0 : 1
+    }
+    override func mouseEntered(with event: NSEvent) { show(true) }
+    override func mouseExited(with event: NSEvent) { show(false) }
+}
+
+/// 누르면 일을 하는 메뉴 항목
+@MainActor
+final class ActItem: NSMenuItem {
+    private let act: () -> Void
+    init(_ title: String, _ act: @escaping () -> Void) {
+        self.act = act
+        super.init(title: title, action: #selector(press), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+    @objc private func press() { act() }
 }

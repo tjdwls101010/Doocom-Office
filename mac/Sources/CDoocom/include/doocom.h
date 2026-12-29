@@ -578,6 +578,24 @@ bool doocom_travel(struct DoocomSession *_Nonnull session,
 bool doocom_restore_dropped(struct DoocomSession *_Nonnull session, uint64_t id);
 
 /**
+ * 지금 문서를 작업 기록의 이 줄과 견주기 시작한다. `saved`면 번호 대신 마지막으로 저장한 때다. 문서는 그대로고 `comparison`과 `comparison_marks` 물음이 달라진 곳을 답한다. 없는 때면 거짓이고 앞서 견주던 것이 남는다.
+ */
+bool doocom_compare(struct DoocomSession *_Nonnull session,
+                    uint64_t id,
+                    bool saved);
+
+void doocom_end_comparing(struct DoocomSession *_Nonnull session);
+
+/**
+ * 견주어 찾은 곳을 그때의 것으로 되돌린다. `ids`는 `comparison` 물음이 준 것들의 배열이다. 되돌리기 한 번이고, 답은 `{"done", "left"}`나 `{"error"}`다.
+ *
+ * # Safety
+ * `ids`는 0으로 끝나는 문자열이어야 한다.
+ */
+char *_Nullable doocom_revert_compared(struct DoocomSession *_Nonnull session,
+                                       const char *_Nullable ids);
+
+/**
  * 지금 문서를 인쇄할 쪽들을 떼어 낸다. 세션의 스레드에서 부른다. 조합 중인 글자는 확정된다. 내부 오류가 나면 null이다. 받은 것은 `doocom_printed_free`로 돌려준다.
  */
 struct DoocomPrinted *_Nullable doocom_printed(struct DoocomSession *_Nonnull session);
@@ -644,6 +662,7 @@ char *_Nullable doocom_commands(void);
  * - `pictures_in` `{"object"}`: 이 개체에서 꺼낼 수 있는 그림의 수와, 하나도 꺼낼 수 없는 까닭 `{"count", "reason"}`. 그림이 없는 개체면 0과 null이다
  * - `column`: 커서가 든 단이나 칸의 왼쪽 끝과 너비(포인트)
  * - `areas` `{"from", "to"}`: 범위를 덮는 네모들(포인트)
+ * - `comparison`: 견주고 있는 때와 달라진 곳들. `review`와 같은 꼴이고, 달라진 것이 없으면 `spots`가 비어 있고, 견주지 않으면 null이다. `comparison_marks`는 `review_marks`와 같은 꼴로 그 자리를 준다
  * - `review_marks` `{"pages": [처음, 끝]}`(0부터): 그 쪽들에 보이는 AI의 고침 `[{"id", "number", "kind", "line", "inside", "starts", "written", "cut", "lines"}]`. `line`은 처음 고친 자리가 있는 줄 전체이고(없으면 null), `inside`는 표의 칸처럼 본문이 아닌 데 있는가이고, `starts`는 문단의 처음부터 새로 썼는가이고, 자리는 저마다 `[쪽, x, y, 너비, 높이]`(포인트)다
  * - `repeated` `{"page"}`: 머리말·꼬리말·바탕쪽을 고치는 중이면 그 글이 이 쪽에서 차지한 네모 `{"kind", "at", "has_caret", "x", "y", "width", "height"}`(포인트). 그 글이 어느 쪽에도 보이지 않으면 `{"hidden": true}`, 본문을 고치는 중이거나 이 쪽에만 없으면 null이다.
  * - `text_on` `{"pages": [처음, 끝]}`: 그 쪽들에 줄이 놓인 문단 `[{"at", "page", "text"}]`. 문서에 나오는 차례고, `page`는 1부터 센다. 고치는 중인 머리말의 문단도 든다. 문서가 길어도 그 쪽들만 본다.

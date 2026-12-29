@@ -36,6 +36,8 @@ struct DocumentState: Equatable {
     /// 틀린 낱말에 밑줄을 긋는가. 창이 아니라 앱의 설정이다.
     var spelling = true
     var canUpdate = false
+    /// 지난 때와 비교하는 중인가
+    var isComparing = false
     var zoom: CGFloat = 1
     /// 지금 화면이 보일 수 있는 배율
     var zoomRange: ClosedRange<CGFloat> = PageView.zoomRange
