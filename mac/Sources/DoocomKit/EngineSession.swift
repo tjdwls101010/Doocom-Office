@@ -169,6 +169,22 @@ public final class EngineSession {
     @discardableResult
     public func redo() -> Bool { doocom_redo(raw) }
 
+    // MARK: 작업 기록
+
+    /// 작업 기록이 달라질 때마다 달라지는 수
+    public var historyVersion: UInt64 { doocom_history_version(raw) }
+
+    public var history: HistoryList { JSONValue(parsing: takeString(doocom_history(raw)) ?? "").decoded(HistoryList.self) ?? HistoryList(steps: [], dropped: []) }
+
+    /// 그 줄에서 한 일. 배치를 묻으므로 보이는 줄에서만 부른다.
+    public func historyDetail(_ id: UInt64) -> HistoryDetail? { JSONValue(parsing: takeString(doocom_history_detail(raw, id)) ?? "").decoded(HistoryDetail.self) }
+
+    /// 그 줄까지 한 문서로 간다. 이미 거기면 거짓이다.
+    public func travel(to id: UInt64) -> Bool { doocom_travel(raw, id) }
+
+    /// 버린 작업을 되살린다. 새 기록이 되어 다시 되돌릴 수 있다.
+    public func restoreDropped(_ id: UInt64) -> Bool { doocom_restore_dropped(raw, id) }
+
     /// 명령들을 되돌리기 한 번으로 실행하고 결과를 준다. 하나라도 실패하면 아무것도 바뀌지 않는다. `name`은 되돌리기가 말할 이름이고, 없으면 엔진이 첫 명령의 이름을 쓴다.
     @discardableResult
     public func run(_ operations: [EngineOperation], named name: String? = nil) throws -> JSONValue {

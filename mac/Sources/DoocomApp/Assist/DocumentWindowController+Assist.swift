@@ -19,7 +19,7 @@ extension DocumentWindowController: AssistHost {
         let isComposing = session.composingLength > 0 || pageView.hasMarkedText()
         let idle = ProcessInfo.processInfo.systemUptime - lastTyped
         // 앱 전체를 막는 물음(저장하면 잃는 것)이 떠 있을 때 넣으면, 물을 때 없던 것까지 저장된다.
-        return idle >= (isComposing ? Self.composingRest : Self.rest) && NSEvent.pressedMouseButtons == 0 && !isCovered && NSApplication.shared.modalWindow == nil && trying == nil && NumberField.typing(in: window) == nil
+        return idle >= (isComposing ? Self.composingRest : Self.rest) && NSEvent.pressedMouseButtons == 0 && !isCovered && NSApplication.shared.modalWindow == nil && trying == nil && NumberField.typing(in: window) == nil && !isLookingBack
     }
 
     func finishTyping() {

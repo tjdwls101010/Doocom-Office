@@ -298,6 +298,42 @@ struct AssistTests {
         #expect(stage.bench.session.place?.from == caret, "커서는 치던 자리에 있다")
     }
 
+    @Test("답하는 동안 기록에서 지난 때를 보고 있으면 넣지 않고 까닭을 말한다. 돌아오면 넣는다")
+    func waitsForReturn() throws {
+        let stage = try open(#"""
+            call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p8", "text": "기대되는 효과"}}]}
+            touch edited
+            wait seen
+            say 고쳤습니다.
+            """#)
+        defer { stage.window.assistant?.close() }
+        let session = stage.bench.session
+        for (index, text) in ["하나 ", "둘 "].enumerated() {
+            try session.run([EngineOperation("text.insert", ["at": .string("s1/p\(index + 5)@0"), "text": .string(text)])])
+        }
+        stage.bench.page.refresh(contentChanged: true)
+        stage.send("다듬어")
+        stage.wait("고치지 않는다") { stage.has("edited") }
+        stage.window.perform("view.history")
+        let pane = stage.window.workspace.sidebar.history
+        pane.reload()
+        // 눌러서 가면 초점은 본문에 있다. 그래도 보고 있는 것이다.
+        pane.pick(pane.rows.count - 3)
+        #expect(session.state?.canRedo == true && stage.window.isLookingBack)
+        stage.touch("seen")
+        stage.wait("까닭을 말하지 않는다") { stage.assistant.step?.contains("기록에서 돌아오") == true }
+        #expect(session.state?.canRedo == true && stage.assistant.isWorking)
+        pane.reload()
+        pane.pick(pane.rows.count - 1)
+        stage.finish()
+        let text = session.paragraphs.map(\.text)
+        #expect(text.contains("기대되는 효과") && text.contains { $0.hasPrefix("둘 ") } && session.history.dropped.isEmpty)
+        // 답이 끝난 뒤에 지난 때로 가서 새로 부탁한 것은 거기서 하라는 것이다.
+        pane.reload()
+        pane.pick(0)
+        #expect(!stage.window.isLookingBack)
+    }
+
     private final class Asker: NSObject {
         var answer: Bool?
         @objc func document(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) { answer = shouldClose }

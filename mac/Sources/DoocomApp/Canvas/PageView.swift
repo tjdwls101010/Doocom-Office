@@ -31,6 +31,8 @@ protocol PageViewDelegate: AnyObject {
     func pageView(_ view: PageView, opensMark id: UInt64)
     /// 본문에서 두 번 눌러 부른 명령
     func pageView(_ view: PageView, performs command: CommandID)
+    /// 되돌리거나 다시 실행하거나 작업 기록을 따라 옮겨 갔다.
+    func pageViewDidTravel(_ view: PageView)
     /// 문서에 남지 않은, 입혀 보는 모습이 바뀌었다.
     func pageViewDidTry(_ view: PageView)
     /// 창 밖으로 끌고 나간 개체에 든 그림들. 없으면 개체를 옮기는 끌기 그대로다.
@@ -43,6 +45,7 @@ extension PageViewDelegate {
     func pageViewHolds(_ view: PageView) -> Bool { false }
     func pageViewCancelsTrial(_ view: PageView) -> Bool { false }
     func pageViewDidTry(_ view: PageView) {}
+    func pageViewDidTravel(_ view: PageView) {}
     func pageView(_ view: PageView, picturesIn object: String) -> PictureAlbum? { nil }
     func pageView(_ view: PageView, opensMark id: UInt64) {}
     func pageView(_ view: PageView, performs command: CommandID) {}
@@ -1007,9 +1010,23 @@ public final class PageView: NSView, ShowsAccent {
         if session.redo() { showTouched() }
     }
 
+    /// 작업 기록의 이 줄까지 한 문서로 간다. ⌘Z처럼 조합 중인 글자는 버린다.
+    func travel(to id: UInt64) {
+        if delegate?.pageViewHolds(self) == true { return }
+        inputContext?.discardMarkedText()
+        if session.travel(to: id) { showTouched() }
+    }
+
+    func restoreDropped(_ id: UInt64) {
+        if delegate?.pageViewHolds(self) == true { return }
+        finishComposing()
+        if session.restoreDropped(id) { showTouched() } else { NSSound.beep() }
+    }
+
     /// 되돌리거나 다시 실행한 뒤에 바뀐 곳을 보인다. 하나라도 이미 보이면 화면을 움직이지 않는다: 보고 있던 것이 달아나면 무엇이 되돌려졌는지 알 수 없다.
     private func showTouched() {
         refresh(scrollToCaret: false, contentChanged: true)
+        delegate?.pageViewDidTravel(self)
         // 빈 문단의 네모는 너비가 없어 조금 넓혀야 화면과 겹친다.
         let shown = visiblePages
         let places = session.touched(near: (shown.first ?? 0)...(shown.last ?? 0)).map { viewRect($0).insetBy(dx: -1, dy: 0) }
