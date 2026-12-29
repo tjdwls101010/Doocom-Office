@@ -134,7 +134,7 @@ enum ScreenAction: Equatable, Sendable {
     case zoomIn, zoomOut, zoomActual, zoomWidth, zoomPage, allPages, setSpread(Bool), togglePaged
     case selectBlock, selectRows, selectColumns
     case matchLooks
-    case compareSaved, nextDifference(Int), endComparing
+    case compareSaved, compareFile, nextDifference(Int), endComparing
     case nextMisspelling, suggestSpelling, showMissingFonts, openLink
     case settings, about, update, shortcutHelp, website
 }
@@ -257,7 +257,7 @@ extension Command {
         case .system(let selector): !changesDocument && ![#selector(NSText.copy(_:)), #selector(NSResponder.selectAll(_:))].contains(selector)
         case .screen(let own):
             switch own {
-            case .start, .templates, .share, .settings, .about, .update, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleSpelling, .zoomIn, .zoomOut, .allPages, .setSpread, .togglePaged, .find, .findNext, .findPrevious, .commandPalette, .nextMisspelling, .showMissingFonts, .compareSaved, .nextDifference, .endComparing: true
+            case .start, .templates, .share, .settings, .about, .update, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleSpelling, .zoomIn, .zoomOut, .allPages, .setSpread, .togglePaged, .find, .findNext, .findPrevious, .commandPalette, .nextMisspelling, .showMissingFonts, .compareSaved, .compareFile, .nextDifference, .endComparing: true
             default: false
             }
         }

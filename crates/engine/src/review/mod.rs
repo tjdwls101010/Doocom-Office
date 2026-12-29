@@ -5,6 +5,7 @@
 mod comparing;
 mod pairs;
 mod restore;
+mod showing;
 mod spots;
 
 use crate::{
@@ -37,6 +38,7 @@ use std::{
 };
 
 pub(crate) use comparing::Comparing;
+pub use comparing::Comparison;
 pub use spots::{FigureChange, FilledPlace, Look, ReviewReport, Spot, SpotKind};
 
 /// 고친 곳 하나의 이름표. 앱이 켜져 있는 동안 겹치지 않는다.

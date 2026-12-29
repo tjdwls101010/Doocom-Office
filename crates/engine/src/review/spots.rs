@@ -317,6 +317,35 @@ impl Described {
     }
 }
 
+/// 문단마다의 차례와, 글이 있는 문단들
+#[derive(Default)]
+struct Order {
+    at: HashMap<ParagraphPath, usize>,
+    /// 차례마다, 그 앞까지 글이 있는 문단의 수
+    written: Vec<usize>,
+}
+
+impl Order {
+    fn of(document: &Document) -> Order {
+        let mut own = Order::default();
+        let mut count = 0;
+        for (nth, (path, paragraph)) in document.every_paragraph().enumerate() {
+            own.at.insert(path, nth);
+            own.written.push(count);
+            count += usize::from(!paragraph.plain_text().trim().is_empty());
+        }
+        own
+    }
+
+    /// `one` 바로 뒤가 `other`인가. 사이에 빈 문단만 있어도 그렇다.
+    fn is_beside(&self, one: &ParagraphPath, other: &ParagraphPath) -> bool {
+        let (Some(one), Some(other)) = (self.at.get(one), self.at.get(other)) else {
+            return false;
+        };
+        one < other && self.written[*other] - self.written[one + 1] == 0
+    }
+}
+
 /// 지금 문서에서 한 묶음으로 보이고 함께 되돌아가는 것들
 struct Group {
     kind: SpotKind,
@@ -334,6 +363,12 @@ impl Review {
         let mut out: Vec<Group> = vec![];
         let mut looks: HashMap<*const Look, usize> = HashMap::new();
         let mut filled: Option<usize> = None;
+        let order = if self.compares {
+            Order::of(now)
+        } else {
+            Order::default()
+        };
+        let mut last_seen: Option<ParagraphPath> = None;
         for (path, entry) in placed {
             let own = now.paragraph(&path);
             let (kind, look) = match &entry.change {
@@ -357,6 +392,7 @@ impl Review {
             };
             // 문단 끝의 모양처럼 화면에 보이지 않는 것만 바뀌었다.
             if look.as_ref().is_some_and(|own| own.is_nothing()) {
+                last_seen = Some(path);
                 continue;
             }
             // 있던 제목의 색을 바꾼 것은 채운 것이 아니다. 일정표의 막대처럼 보기 표의 모양을 바꾼 것은 채운 것이다.
@@ -374,8 +410,14 @@ impl Review {
                 continue;
             }
             let joins = out.last().is_some_and(|last| last.takes(kind, &path, &entry, now));
-            // 같은 모양으로 바뀐 문단은 떨어져 있어도 한 곳이다.
-            let same = look.as_ref().and_then(|look| {
+            let path_now = path.clone();
+            // 같은 모양으로 바뀐 문단은 떨어져 있어도 한 곳이다. 한 부탁의 일이기 때문이다. 견준 것에서는 저마다 한 일이라, 사이에 바뀌지 않은 글이 있으면 따로 센다.
+            let is_apart = self.compares && !last_seen.as_ref().is_some_and(|last| order.is_beside(last, &path));
+            let same = look.as_ref().filter(|_| !is_apart).and_then(|look| {
+                if self.compares {
+                    let last = out.len().checked_sub(1)?;
+                    return (out[last].look.as_ref() == Some(look)).then_some(last);
+                }
                 let known = looks.get(&Arc::as_ptr(look)).copied();
                 let at = known.or_else(|| out.iter().position(|own| own.look.as_ref() == Some(look)))?;
                 looks.insert(Arc::as_ptr(look), at);
@@ -396,6 +438,7 @@ impl Review {
                     look,
                 }),
             }
+            last_seen = Some(path_now);
         }
         out
     }
@@ -481,7 +524,7 @@ impl Review {
             let paths: Vec<ParagraphPath> = group.entries.iter().map(|(path, _)| path.clone()).collect();
             let mut look = group.look.take().map(|own| Look::clone(&own));
             if let Some(look) = &mut look {
-                count_others(now, &paths, look, &mut described);
+                count_others(now, &paths, look, &mut described, self.compares);
             }
             let mut before: Vec<&Paragraph> = vec![];
             let mut after: Vec<&Paragraph> = vec![];
@@ -821,10 +864,15 @@ fn only_changed(old: &Paragraph, new: &Paragraph) -> (String, String) {
 }
 
 /// 묶음이 바꾼 모양이 아닌 나머지 문단을 센다. "표 안 349문단은 그대로"라고 말하는 데 쓴다.
-fn count_others(now: &Document, paths: &[ParagraphPath], look: &mut Look, described: &mut Described) {
-    let changed: HashSet<&ParagraphPath> = paths.iter().collect();
+///
+/// 견준 것이면(`compares`) 나머지는 세지 않는다. 한 번에 시킨 일이 아니라 '나머지'가 뜻이 없고, 곳이 천이면 문서를 천 번 훑는다.
+fn count_others(now: &Document, paths: &[ParagraphPath], look: &mut Look, described: &mut Described, compares: bool) {
     look.body = paths.iter().filter(|own| own.is_body()).count();
     look.inside = paths.len() - look.body;
+    if compares {
+        return;
+    }
+    let changed: HashSet<&ParagraphPath> = paths.iter().collect();
     let has = |own: &Value, wanted: &Value| {
         wanted.as_object().is_some_and(|wanted| {
             wanted

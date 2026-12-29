@@ -1,5 +1,6 @@
 import AppKit
 import DesignSystem
+import DoocomKit
 
 /// 비교하는 동안 본문 위에 있는 얇은 띠: 무엇과 견주는지, 몇 곳이 바뀌었는지, 앞뒤로 가기와 끝내기
 @MainActor
@@ -21,6 +22,7 @@ final class CompareBar: Surface {
     init() {
         super.init(Palette.panel)
         for own in [back, next] { (own.toolTip, own.takesFocus) = (own.title, true) }
+        label.lineBreakMode = .byTruncatingMiddle
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         count.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         // 띠의 높이까지 늘어나지 않는다.
@@ -37,11 +39,12 @@ final class CompareBar: Surface {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
-    /// `name`과 견준다. 없으면 띠를 거둔다. `spots`는 바뀐 곳의 수이고, 아직 세지 못했으면 없다.
-    func show(_ name: String?, spots: Int?) {
+    /// `name`과 견준다. 없으면 띠를 거둔다. 아직 세지 못했으면 `found`가 없다.
+    func show(_ name: String?, _ found: Comparison?) {
+        let spots = found?.spots.count
         label.stringValue = name.map { "\($0)와 비교" } ?? ""
         label.toolTip = label.stringValue
-        count.stringValue = spots.map { $0 == 0 ? "바뀐 곳이 없습니다" : "바뀐 곳 \($0.formatted())" } ?? ""
+        count.stringValue = found.map { $0.isUnrelated ? "거의 모두 다릅니다" : $0.spots.isEmpty ? "바뀐 곳이 없습니다" : "바뀐 곳 \($0.spots.count.formatted())" } ?? ""
         for own in [back, next] { own.isEnabled = (spots ?? 0) > 0 }
         guard isOn != (name != nil) else { return }
         isOn = name != nil

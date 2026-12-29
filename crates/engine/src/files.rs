@@ -237,8 +237,14 @@ impl Origin {
         format: FileFormat,
     ) -> Result<(), String> {
         let loaded = load(written, expected.protection.password()).map_err(|error| error.to_string())?;
-        let saved = compared(&loaded.document, &loaded.origin);
-        let expected = compared(expected, self);
+        let saved = Compared {
+            document: &loaded.document,
+            contents: contents(&loaded.document, &loaded.origin),
+        };
+        let expected = Compared {
+            document: expected,
+            contents: contents(expected, self),
+        };
         match self.is_rewritten(format) {
             true => saved::compare_rewritten(&saved, &expected, report),
             // 구역과 단이 바뀐다는 표시는 hwp에만 따로 있다. hwpx는 구역 정의와 단 설정이 그 뜻이다.
@@ -265,16 +271,13 @@ pub fn revision(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// 그림의 내용은 크므로 해시로 견준다.
-fn compared<'a>(document: &'a Document, origin: &Origin) -> Compared<'a> {
+/// 문서에 든 그림마다 내용을 알아보는 값. 내용은 크므로 해시로 견준다. 내용이 없는 것은 `None`이다.
+pub(crate) fn contents(document: &Document, origin: &Origin) -> Vec<Option<String>> {
     let content = |own: &Resource| match &own.data {
         ResourceData::Stored(token) => Some(revision(&origin.resource(*token)?)),
         ResourceData::New(bytes) => Some(revision(bytes)),
         ResourceData::Linked(path) => Some(path.clone()),
         ResourceData::Missing => None,
     };
-    Compared {
-        document,
-        contents: document.resources.as_slice().iter().map(content).collect(),
-    }
+    document.resources.as_slice().iter().map(content).collect()
 }

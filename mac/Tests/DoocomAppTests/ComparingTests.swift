@@ -196,6 +196,84 @@ struct ComparingTests {
         #expect(!bench.window.isLookingBack)
     }
 
+    /// 뒤에서 읽는 것이 끝나 주 액터로 돌아올 때까지
+    private func wait(_ done: () -> Bool) async throws {
+        let end = Date(timeIntervalSinceNow: 20)
+        while !done(), Date() < end { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(done())
+    }
+
+    @Test("다른 파일과 비교한다. 첫 줄에 무엇이 어느 쪽의 글인지 말하고, 되돌리는 단추는 없다. 그 파일은 그대로다")
+    func files() async throws {
+        let (bench, pane) = try open()
+        let folder = try temporaryFolder()
+        let file = folder.appending(path: "보고서_회신.hwpx")
+        let other = try Report.make()
+        try other.run([EngineOperation("text.insert", ["at": "s1/p3@0", "text": "회신에만 있는 말 "]), EngineOperation("para.delete", ["from": "s1/p5", "to": "s1/p5"])])
+        _ = try other.save(to: file, allowingLoss: true)
+        let bytes = try Data(contentsOf: file)
+        bench.window.compare(withFile: file)
+        try await wait { bench.window.comparing != nil }
+        bench.settle()
+        #expect(bench.window.workspace.compareBar.told == "‘보고서_회신.hwpx’와 비교 · 바뀐 곳 \(pane.spots.count)" && pane.spots.count == 2, "\(pane.spots.map(\.kind))")
+        #expect(pane.lead?.contains("▲ 자리에는 ‘보고서_회신.hwpx’에만") == true && !pane.tableView(pane.table, shouldSelectRow: 0))
+        pane.pick(1)
+        #expect(pane.opened == pane.spots[0].id && pane.table.selectedRow == 1)
+        let row = pane.cell(1)
+        #expect(row.descendants(PillButton.self).isEmpty && row.descendants(Label.self).contains { $0.stringValue.hasPrefix("그 파일: ") })
+        bench.settle()
+        #expect(bench.window.workspace.compareBar.descendants(PushButton.self).allSatisfy { $0.frame.height == $0.intrinsicContentSize.height }, "단추가 띠의 위아래 끝에 닿는다")
+        try Screen.shoot(bench.window.workspace, "비교-파일")
+        expectWhole(pane)
+        #expect(Screen.faults(in: bench.window.workspace).isEmpty, "\(Screen.faults(in: bench.window.workspace))")
+        #expect(try Data(contentsOf: file) == bytes && !bench.session.isModified)
+        bench.window.endComparing()
+        #expect(pane.lead == nil)
+    }
+
+    @Test("비교할 파일이 암호 문서면 여는 때처럼 묻고, 읽지 못하면 까닭을 말한다. 읽는 동안 끝내면 켜지지 않는다")
+    func lockedFiles() async throws {
+        let (bench, pane) = try open()
+        let folder = try temporaryFolder()
+        let file = folder.appending(path: "잠김.hwpx")
+        let other = try Report.make()
+        try other.setPassword(["k", "7", "x"].joined())
+        _ = try other.save(to: file, allowingLoss: true)
+        var asked: [String] = []
+        bench.window.compare(withFile: file) { title, _ in
+            asked.append(title)
+            return asked.count == 1 ? "틀림" : ["k", "7", "x"].joined()
+        }
+        try await wait { bench.window.comparing != nil }
+        #expect(asked == ["암호가 걸린 문서입니다", "암호가 맞지 않습니다"] && pane.spots.isEmpty)
+        bench.window.endComparing()
+        let broken = folder.appending(path: "깨짐.hwpx")
+        try Data("글".utf8).write(to: broken)
+        bench.window.compare(withFile: broken)
+        try await wait { bench.window.workspace.status.message?.text.contains("비교하지 못했습니다") == true }
+        #expect(bench.window.comparing == nil)
+        bench.window.compare(withFile: file)
+        bench.window.endComparing()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(bench.window.comparing == nil && asked.count == 2 && bench.window.workspace.status.message == nil, "\(bench.window.workspace.status.message?.text ?? "")")
+        // 읽는 동안 치고 있었으면 초점은 본문에 남는다.
+        let plain = folder.appending(path: "회신.hwpx")
+        _ = try Report.make().save(to: plain, allowingLoss: true)
+        bench.window.window?.makeFirstResponder(bench.page)
+        bench.window.compare(withFile: plain)
+        try await wait { bench.window.comparing != nil }
+        #expect(bench.window.window?.firstResponder === bench.page && bench.window.workspace.status.message == nil)
+        // 다 읽은 순간 글자를 조합하고 있으면, 조합이 끝난 뒤에 비교를 켠다.
+        bench.window.endComparing()
+        bench.page.setMarkedText("하", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        bench.window.compare(withFile: plain)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(bench.window.comparing == nil && bench.page.hasMarkedText())
+        bench.page.insertText("한", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await wait { bench.window.comparing != nil }
+        #expect(bench.window.comparing != nil)
+    }
+
     @Test("두컴 AI의 표시는 비교하는 동안 가려지고, 끝내면 그대로 돌아온다")
     func besideAssistant() throws {
         let (bench, pane) = try open()

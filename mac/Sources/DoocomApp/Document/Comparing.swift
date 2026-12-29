@@ -1,13 +1,16 @@
 import AppKit
 import DesignSystem
 import DoocomKit
+import UniformTypeIdentifiers
 
 /// 지금 문서를 지난 때와 견주어 보는 동안의 것. 두컴 AI의 확인할 곳과는 따로다: 확인하는 일이 아니라 보는 일이라, 끝내면 AI의 표시가 그대로 돌아온다.
 struct Comparing: Equatable {
     /// 견주는 문서를 부르는 말
     let name: String
+    /// 다른 파일이면 보기만 한다.
+    var isFile = false
     /// 마지막으로 센 것. 모양을 입혀 보는 동안에는 새로 세지 못한다.
-    var report: ReviewReport?
+    var report: Comparison?
     /// 목록에서 펼친 곳
     var opened: UInt64?
     /// 마지막으로 세고 목록을 다시 그리는 데 걸린 시간
@@ -19,11 +22,73 @@ extension DocumentWindowController {
         if let trying { return trying.comeForward() }
         finishTyping()
         guard session.compare(with: past) else { return say("그때의 문서가 이제 없습니다", isUrgent: true) }
-        comparing = Comparing(name: name)
+        begin(Comparing(name: name))
+    }
+
+    private func begin(_ own: Comparing) {
+        stopReading()
+        comparing = own
+        // 파일을 읽는 동안 본문에 치고 있었으면 초점을 뺏지 않는다. 이어 치는 글이 목록으로 가 사라진다.
+        let keepsPage = own.isFile && window?.firstResponder === pageView
+        defer { if keepsPage { window?.makeFirstResponder(pageView) } }
         workspace.sidebar.isComparing = true
         perform("view.history")
         readComparison()
         if comparing != nil { Announcer.say(workspace.compareBar.told, from: pageView) }
+    }
+
+    /// 비교할 파일을 고르게 한다.
+    func chooseComparison() {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = DocumentController.fileExtensions.compactMap { .init(filenameExtension: $0) }
+        (panel.prompt, panel.message) = ("비교", "지금 문서와 비교할 파일을 고르세요. 그 파일은 바뀌지 않습니다.")
+        panel.beginSheetModal(for: window) { [weak self] answer in
+            if answer == .OK, let url = panel.url { self?.compare(withFile: url) }
+        }
+    }
+
+    /// 큰 파일을 읽는 동안에도 창은 움직인다. 암호 문서면 여는 때와 같은 창으로 묻는다.
+    func compare(withFile url: URL, password: String? = nil, ask: @escaping (_ title: String, _ detail: String) -> String? = { HancomDocument.askPassword($0, $1) }) {
+        let name = url.lastPathComponent
+        stopReading()
+        otherFile = url
+        say(Self.reading(url))
+        Task { [weak self] in
+            let read = await Task.detached(priority: .userInitiated) { Result { try OtherFile(opening: url, password: password) } }.value
+            // 읽는 동안 다른 파일을 골랐거나 창을 닫았다.
+            guard let self, self.otherFile == url else { return }
+            if case .success(let file) = read { return self.begin(file, url) }
+            self.stopReading()
+            switch read {
+            case .success: break
+            case .failure(is PasswordNeeded):
+                let title = password == nil ? "암호가 걸린 문서입니다" : "암호가 맞지 않습니다"
+                if let typed = ask(title, "“\(name)”의 암호를 넣어 주세요.") { self.compare(withFile: url, password: typed, ask: ask) }
+            case .failure(let error): self.say("‘\(name)’을 비교하지 못했습니다: \(error.localizedDescription)", isUrgent: true)
+            }
+        }
+    }
+
+    /// 다 읽었다. 조합하던 글자나 칸에 치던 수가 있으면 끝날 때까지 기다린다. 먼저 넣으면 치던 글자가 끊긴다.
+    private func begin(_ file: OtherFile, _ url: URL) {
+        guard otherFile == url else { return }
+        guard !pageView.hasMarkedText(), NumberField.typing(in: window) == nil else {
+            let own = Timer(timeInterval: 0.1, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.begin(file, url) } }
+            return RunLoop.main.add(own, forMode: .common)
+        }
+        stopReading()
+        if let trying { return trying.comeForward() }
+        session.compare(with: file)
+        begin(Comparing(name: "‘\(url.lastPathComponent)’", isFile: true))
+    }
+
+    private static func reading(_ url: URL) -> String { "‘\(url.lastPathComponent)’을 읽는 중…" }
+
+    /// 비교할 파일을 다 읽었거나 그만뒀다. 읽는 중이라는 말도 함께 거둔다. 그사이 다른 말을 했으면 그 말은 둔다.
+    func stopReading() {
+        if let otherFile, workspace.status.message?.text == Self.reading(otherFile) { say(nil) }
+        otherFile = nil
     }
 
     /// 이 창에서 저장한 적이 없으면 연 때의 문서가 저장된 문서다.
@@ -34,14 +99,15 @@ extension DocumentWindowController {
     }
 
     func endComparing() {
+        stopReading()
         guard comparing != nil else { return }
         let hadFocus = FocusOrder.holds(workspace.sidebar.compare, in: window) || FocusOrder.holds(workspace.compareBar, in: window)
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(readComparison), object: nil)
         session.endComparing()
         comparing = nil
         workspace.sidebar.isComparing = false
-        workspace.sidebar.compare.show(nil, opened: nil)
-        workspace.compareBar.show(nil, spots: nil)
+        workspace.sidebar.compare.show(nil, opened: nil, file: nil)
+        workspace.compareBar.show(nil, nil)
         showMarks()
         refreshNow()
         if hadFocus { returnToDocument() }
@@ -72,8 +138,8 @@ extension DocumentWindowController {
 
     private func showComparison() {
         guard let comparing else { return }
-        workspace.compareBar.show(comparing.name, spots: comparing.report?.spots.count)
-        workspace.sidebar.compare.show(comparing.report, opened: comparing.opened)
+        workspace.compareBar.show(comparing.name, comparing.report)
+        workspace.sidebar.compare.show(comparing.report, opened: comparing.opened, file: comparing.isFile ? comparing.name : nil)
         showMarks()
     }
 
@@ -110,7 +176,8 @@ extension DocumentWindowController {
     func revertDifference(_ spot: ReviewSpot) {
         guard trying == nil, let at = spots.firstIndex(where: { $0.id == spot.id }) else { return NSSound.beep() }
         finishTyping()
-        do { try session.revertCompared(spot) } catch { return say(error.localizedDescription, isUrgent: true) }
+        let isDone: Bool
+        do { isDone = try session.revertCompared(spot) } catch { return say(error.localizedDescription, isUrgent: true) }
         pageView.refresh(contentChanged: true)
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(readComparison), object: nil)
         readComparison()
@@ -118,6 +185,6 @@ extension DocumentWindowController {
         let next = spots.isEmpty ? nil : spots[min(at, spots.count - 1)].id
         comparing?.opened = next
         showComparison()
-        say("한 곳을 되돌렸습니다. ⌘Z로 다시 살릴 수 있습니다")
+        say(isDone ? "한 곳을 되돌렸습니다. ⌘Z로 다시 살릴 수 있습니다" : "그사이 이미 그때와 같아진 곳입니다")
     }
 }

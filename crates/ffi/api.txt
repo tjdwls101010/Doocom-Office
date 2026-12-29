@@ -19,6 +19,7 @@ fn doocom_close
 fn doocom_commands
 fn doocom_commit_composing
 fn doocom_compare
+fn doocom_compare_file
 fn doocom_composing_length
 fn doocom_delete
 fn doocom_delete_passed

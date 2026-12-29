@@ -1,9 +1,10 @@
 //! 지금 문서를 다른 때나 다른 파일과 견준다. AI의 고침과는 따로다: 확인하는 것이 아니라 보는 것이고, 되돌리기 기록에도 들지 않는다.
 
-use super::{Reverted, Review, ReviewMark, ReviewReport, SpotId, broken, pairs::Names, unseen};
+use super::{Reverted, Review, ReviewMark, ReviewReport, SpotId, broken, pairs::Names, showing::firsts, unseen};
 use crate::{
     clip::{pictures, transplant},
     edit::{Draft, belongs_to_place},
+    files::contents,
     follow::stand,
     history::Past,
     queries::page_of,
@@ -15,11 +16,17 @@ use doocom_model::{
     document::Document,
     paragraph::{Control, Paragraph},
     position::ParagraphPath,
+    resource::Resource,
     source_token::SourceToken,
     step::Side,
     style::{FromOne, ResourceId, Script, Styles},
 };
-use std::{collections::HashSet, ops::Range, sync::Arc};
+use serde::Serialize;
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::Arc,
+};
 
 /// 견주고 있는 것
 pub(crate) struct Comparing {
@@ -28,6 +35,9 @@ pub(crate) struct Comparing {
     like_now: Option<(Document, Document)>,
     /// 곳마다 되돌릴 수 있는가. 다른 파일의 글을 이 문서로 가져오지는 않는다.
     can_revert: bool,
+    /// 파일과 견줄 때, 지금 문서의 그림마다 내용이 같은 첫 그림의 자리. 그림을 더하거나 빼면 다시 센다.
+    pictures: Vec<usize>,
+    counted_pictures: Arc<FromOne<Resource>>,
     counted: Option<Counted>,
 }
 
@@ -36,7 +46,18 @@ struct Counted {
     document: Document,
     review: Review,
     names: Names,
-    report: Arc<ReviewReport>,
+    report: Arc<Comparison>,
+}
+
+/// 견주는 문서에서 달라진 곳들. 곳마다의 꼴은 AI의 고침과 같다.
+#[derive(Clone, Debug, Serialize)]
+pub struct Comparison {
+    #[serde(flatten)]
+    pub report: ReviewReport,
+    /// 파일끼리 견주며 뺀, 눈에 보이지 않는 차이의 수
+    pub skipped: usize,
+    /// 두 문서에 같은 글이 거의 없다. 곳마다 보아도 뜻이 없는, 서로 다른 문서다.
+    pub is_unrelated: bool,
 }
 
 /// `from`의 문단들이 가리키는 모양의 번호를 `to`의 표에 맞춘다. 저장한 뒤 되돌리고 다르게 고쳤거나 다른 파일이면, 같은 번호가 다른 모양이고 같은 모양이 다른 번호다. 번호로만 견주면 바뀐 모양을 놓치거나 그대로인 것을 바뀌었다고 한다.
@@ -69,6 +90,36 @@ fn numbered_like(from: &Document, to: &Document) -> Document {
     out
 }
 
+/// `old`의 `at`번째 것이 그 안에서 같은 것 가운데 몇 번째인지 보고, `new`에서 그만큼째 같은 것의 자리. 모자라면 마지막 것이다.
+fn nth_like<T: PartialEq>(old: &[T], new: &[T], at: usize, own: &T) -> Option<usize> {
+    let nth = old[..at].iter().filter(|other| *other == own).count();
+    let mut same = new
+        .iter()
+        .enumerate()
+        .filter(|(_, other)| *other == own)
+        .map(|(at, _)| at);
+    let first = same.next()?;
+    Some(same.take(nth).last().unwrap_or(first))
+}
+
+/// 다른 파일의 문서에서, 이 문서에도 있는 그림은 이 문서의 것으로 바꾼 것. 파일에 든 그림은 원본의 이름표로만 알아, 내용을 읽지 않으면 같은 사진인지 알 수 없다.
+fn with_own_pictures(from: &Session, to: &Session) -> Document {
+    let mut out = from.document().clone();
+    let mine = to.document().resources.as_slice();
+    let (old, new) = (contents(&out, from.origin()), contents(to.document(), to.origin()));
+    // 같은 그림이 여럿이면 차례대로 잇는다. 내용을 읽지 못한 그림은 같은 번호의 것도 그러면 같은 것으로 본다.
+    let known = |at: usize| match &old[at] {
+        None => (new.get(at) == Some(&None)).then_some(at),
+        own => nth_like(&old, &new, at, own),
+    };
+    let all = out.resources.as_slice().iter().enumerate();
+    let all: Vec<Resource> = all
+        .map(|(at, own)| known(at).map_or(own, |at| &mine[at]).clone())
+        .collect();
+    out.resources = Arc::new(all.into());
+    out
+}
+
 /// `from`의 그림 번호를 `to`의 목록에 맞춘 것. 그림을 넣고 저장한 뒤 되돌리면 목록도 줄어, 다음에 넣은 그림이 같은 번호를 받는다. `to`에 없는 그림은 목록의 뒤에 더한다.
 fn with_pictures_like(from: &Document, to: &Document) -> Document {
     let mut out = from.clone();
@@ -80,8 +131,7 @@ fn with_pictures_like(from: &Document, to: &Document) -> Document {
     let mut all = FromOne::clone(&to.resources);
     let mut place = |at: usize| {
         let own = &old[at];
-        let known = (new.get(at) == Some(own)).then_some(at);
-        let known = known.or_else(|| new.iter().position(|other| other == own));
+        let known = nth_like(old, new, at, own);
         ResourceId(known.map_or_else(|| all.push(own.clone()), |at| at as u32 + 1))
     };
     let places: Vec<ResourceId> = (0..old.len()).map(&mut place).collect();
@@ -145,6 +195,31 @@ fn continues(old: &Arc<Styles>, new: &Arc<Styles>) -> bool {
                 .all(|script| new.fonts[script].starts_with(&old.fonts[script]))
 }
 
+/// 두 문서에 같은 글이 거의 없는가. 잇단 여섯 글자마다 저쪽에도 있는지 센다. 문단으로 세면 문장부호만 고쳐도 모두 다른 문단이고, 세 글자로 세면 긴 한국어 문서끼리는 흔한 말만으로도 다섯에 하나가 겹친다.
+fn are_unrelated(one: &Document, other: &Document) -> bool {
+    /// 이보다 긴 문서는 앞부분만 본다.
+    const LONGEST: usize = 200_000;
+    let pieces = |own: &Document| -> HashMap<[char; 6], usize> {
+        let all = own
+            .every_paragraph()
+            .flat_map(|(_, own)| own.plain_text().chars().collect::<Vec<_>>());
+        let letters: Vec<char> = all.filter(|own| own.is_alphanumeric()).take(LONGEST).collect();
+        let mut out = HashMap::new();
+        for own in letters.windows(6).filter_map(|own| own.try_into().ok()) {
+            *out.entry(own).or_default() += 1;
+        }
+        out
+    };
+    let (a, b) = (pieces(one), pieces(other));
+    let least = a.values().sum::<usize>().min(b.values().sum());
+    let shared: usize = a
+        .iter()
+        .map(|(own, count)| b.get(own).map_or(0, |other| *count.min(other)))
+        .sum();
+    // 몇 글자뿐이면 다르다고 할 것도 없다.
+    least >= 15 && shared * 5 < least
+}
+
 impl Session {
     /// 지난 문서와 견주기 시작한다. 지금 문서는 그대로다. 없는 때면 거짓이고, 앞서 견주던 것이 남는다.
     pub fn compare_with_past(&mut self, past: Past) -> bool {
@@ -155,9 +230,29 @@ impl Session {
             was,
             like_now: None,
             can_revert: true,
+            pictures: vec![],
+            counted_pictures: Arc::default(),
             counted: None,
         });
         true
+    }
+
+    /// 다른 파일의 문서와 견주기 시작한다. 보기만 하고 곳마다 되돌리지 않는다. 그 파일은 쓰지 않는다.
+    pub fn compare_with_file(&mut self, other: &Session) {
+        self.comparing = Some(Comparing {
+            was: with_own_pictures(other, self),
+            like_now: None,
+            can_revert: false,
+            pictures: self.same_pictures(),
+            counted_pictures: self.document().resources.clone(),
+            counted: None,
+        });
+    }
+
+    /// 그림마다 내용이 같은 첫 그림의 자리. 내용을 읽지 못한 그림은 저마다다.
+    fn same_pictures(&self) -> Vec<usize> {
+        let all = contents(self.document(), self.origin()).into_iter().enumerate();
+        firsts(all.map(|(at, own)| own.ok_or(at)))
     }
 
     pub fn end_comparing(&mut self) {
@@ -167,17 +262,17 @@ impl Session {
     /// 견주는 문서에서 달라진 곳들. 견주지 않거나 모양을 입혀 보는 중이면 `None`이고, 달라진 것이 없으면 곳이 없다.
     ///
     /// 곳의 이름표는 다시 세어도 그대로다. 다른 곳을 고쳐도 펼쳐 둔 줄을 잃지 않는다.
-    pub fn comparison(&mut self) -> Option<ReviewReport> {
-        self.counted_comparison().map(|own| ReviewReport::clone(&own))
+    pub fn comparison(&mut self) -> Option<Comparison> {
+        self.counted_comparison().map(|own| Comparison::clone(&own))
     }
 
     /// 이 쪽들(0부터)에 보이는 달라진 곳들
     pub fn comparison_marks(&mut self, on: Range<usize>) -> Vec<ReviewMark> {
         let own = self.counted_comparison();
-        own.map_or(vec![], |own| self.marks_of(&own.spots, on))
+        own.map_or(vec![], |own| self.marks_of(&own.report.spots, on))
     }
 
-    fn counted_comparison(&mut self) -> Option<Arc<ReviewReport>> {
+    fn counted_comparison(&mut self) -> Option<Arc<Comparison>> {
         if self.is_trying() {
             return None;
         }
@@ -187,7 +282,13 @@ impl Session {
         }
         let starts = self.page_starts();
         let document = self.document().clone();
+        let own = self.comparing.as_ref()?;
+        let is_old = !own.can_revert && !Arc::ptr_eq(&own.counted_pictures, &document.resources);
+        let pictures = is_old.then(|| self.same_pictures());
         let own = self.comparing.as_mut()?;
+        if let Some(pictures) = pictures {
+            (own.pictures, own.counted_pictures) = (pictures, document.resources.clone());
+        }
         let names = own.counted.as_ref();
         let names = names.map_or_else(Names::default, |own| own.names.moved(&own.document, &document));
         let known = own.like_now.take();
@@ -195,14 +296,27 @@ impl Session {
             Arc::ptr_eq(&at.styles, &document.styles) && Arc::ptr_eq(&at.resources, &document.resources)
         });
         let like_now = known.map_or_else(|| numbered_like(&own.was, &document), |(_, own)| own);
-        let (review, names) = Review::between(&own.was, &like_now, &document, &names);
+        let (mut review, names) = Review::between(&own.was, &like_now, &document, &names);
+        let skipped = match own.can_revert {
+            true => 0,
+            false => {
+                // `like_now`의 표가 지금 표의 앞부분이면 지금 표가 둘을 모두 담고 있고, 아니면 지금 표에 더한 것이다.
+                let is_part = continues(&like_now.styles, &document.styles);
+                let all = if is_part { &document.styles } else { &like_now.styles };
+                review.drop_unseen(&own.was, all, &own.pictures)
+            }
+        };
         own.like_now = Some((document.clone(), like_now));
         let page = |path: &_, offset| page_of(&starts, path, offset);
         let mut report = review.report(&document, &HashSet::new(), page);
         if !own.can_revert {
             report.spots.iter_mut().for_each(|own| own.can_revert = false);
         }
-        let report = Arc::new(report);
+        let report = Arc::new(Comparison {
+            report,
+            skipped,
+            is_unrelated: !own.can_revert && are_unrelated(&own.was, &document),
+        });
         own.counted = Some(Counted {
             document,
             review,

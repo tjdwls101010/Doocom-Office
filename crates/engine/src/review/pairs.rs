@@ -149,7 +149,7 @@ impl Review {
         Review {
             made,
             compares: false,
-            settings: settings(older, from, to, to_now),
+            settings: settings(older, from, to, to_now, |_| None),
             begun: older.and_then(|own| own.begun.clone()),
             template,
             fills,
@@ -228,7 +228,13 @@ impl Review {
         }
         entries.sort_by(|a, b| (&a.at, a.order()).cmp(&(&b.at, b.order())));
         let place = pairs.place();
-        let mut settings = settings(None, from, to, |own| place.get(own).cloned());
+        let mut settings = settings(
+            None,
+            from,
+            to,
+            |own| place.get(own).cloned(),
+            |own| pairs.image.get(own).cloned(),
+        );
         for own in &mut settings {
             own.id = take(Name::Setting(own.key.clone()), own.id);
         }
@@ -303,6 +309,7 @@ fn settings(
     from: &Document,
     to: &Document,
     to_now: impl Fn(&ParagraphPath) -> Option<ParagraphPath>,
+    from_now: impl Fn(&ParagraphPath) -> Option<ParagraphPath>,
 ) -> Vec<Setting> {
     let recut = from.sections.len() != to.sections.len();
     let mut out: Vec<Setting> = vec![];
@@ -330,9 +337,38 @@ fn settings(
     }
     // 구역의 수가 달라졌으면 첫 문단을 따라가 같은 구역끼리 견준다.
     let sections = if recut { 0..from.sections.len() } else { 0..0 };
-    for section in sections {
-        for key in [SettingKey::Page(section), SettingKey::Section(section)] {
-            if let Some(there) = key.moved(&to_now).filter(|there| !key.is_same_as(there, from, to)) {
+    let all = |own: usize| {
+        [
+            SettingKey::Page(own),
+            SettingKey::Section(own),
+            SettingKey::Columns(own),
+        ]
+    };
+    let mut met = HashSet::new();
+    for section in sections.clone() {
+        // 이은 구역의 첫 문단은 앞 구역에 있다. 두 구역이 하나와 짝지어지면 없어진 구역의 용지와 단이 남은 구역에 들어간다.
+        let here = to_now(&ParagraphPath::body(section, 0)).map(|own| own.section());
+        let Some(here) = here.filter(|own| met.insert(*own)) else {
+            continue;
+        };
+        for (key, there) in all(section).into_iter().zip(all(here)) {
+            if !key.is_same_as(&there, from, to) {
+                put(there, section);
+            }
+        }
+    }
+    // 나누어 새로 생긴 구역은 그 글이 있던 구역과 견준다.
+    let new = if recut { 0..to.sections.len() } else { 0..0 };
+    for here in new.filter(|own| !met.contains(own)) {
+        let paragraphs = 0..to.sections[here].paragraphs.len();
+        let old = paragraphs
+            .map(|at| ParagraphPath::body(here, at))
+            .find_map(|own| from_now(&own));
+        let Some(section) = old.map(|own| own.section()) else {
+            continue;
+        };
+        for (key, there) in all(section).into_iter().zip(all(here)) {
+            if !key.is_same_as(&there, from, to) {
                 put(there, section);
             }
         }
