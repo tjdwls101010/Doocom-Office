@@ -50,6 +50,7 @@ extension DocumentWindowController: AssistHost {
             panel.onGo = { [weak self] in self?.show($0, $1) }
             panel.onReturn = { [weak self] in self?.returnToDocument() }
             panel.onSettings = { NSApplication.shared.actions?.act(.assistSettings) }
+            panel.onElsewhere = { [weak self] in self?.openTalk($0, in: $1) }
             panel.focus = { [weak self] in self?.assistFocus ?? (.none, .written) }
             workspace.setAssist(panel)
             // 꺼 두었던 동안에도 확인하지 않은 곳은 남아 있다.
@@ -91,6 +92,27 @@ extension DocumentWindowController: AssistHost {
         if !(options.assist && state.panels.assist) { toggleAssistant() }
         guard let assistant, !assistant.isWorking, let first = assistant.report.map(ReviewWords.ordered)?.first else { return }
         workspace.assist?.open(first)
+    }
+
+    /// 다른 문서의 지난 대화를 그 문서에서 이어 간다. 이미 열려 있으면 그 창으로 간다. 이 창의 대화는 그대로다.
+    private func openTalk(_ record: AssistRecord, in file: URL) {
+        NSDocumentController.shared.openDocument(withContentsOf: file, display: true) { [weak self] document, _, error in
+            guard let own = document?.windowControllers.lazy.compactMap({ $0 as? DocumentWindowController }).first else {
+                if let error, (error as NSError).code != NSUserCancelledError { self?.say("문서를 열지 못했습니다: \(error.localizedDescription)", isUrgent: true) }
+                return
+            }
+            own.continueTalk(record)
+        }
+    }
+
+    func continueTalk(_ record: AssistRecord) {
+        if !(options.assist && state.panels.assist) { toggleAssistant() }
+        // 그 창에서 하고 있는 바로 그 대화면 가기만 한다. 다시 이으면 붙인 자료와 그사이 나눈 말을 잃는다.
+        guard assistant?.isOn(record) != true else { return workspace.assist?.takeFocus() ?? () }
+        // 앱 밖에서 암호를 건 문서면 여는 순간에 지웠다.
+        guard AssistCenter.shared.records[record.id] != nil else { return say(isLocked ? "암호 문서가 되어 지난 대화를 지웠습니다" : "그 대화는 그사이 지워졌습니다", isUrgent: true) }
+        guard let panel = workspace.assist, !panel.resume(record), assistant?.isWorking == true else { return }
+        say("답이 끝난 뒤에 지난 대화를 열 수 있습니다", isUrgent: true)
     }
 
     /// 터미널의 프로그램이 암호 문서를 읽으려 한다. 판을 열어 묻되 초점은 그대로 둔다.

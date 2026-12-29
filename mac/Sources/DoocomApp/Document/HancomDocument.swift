@@ -157,10 +157,25 @@ final class HancomDocument: NSDocument {
     override nonisolated func read(from url: URL, ofType typeName: String) throws {
         // AppKit은 `canConcurrentlyReadDocuments`가 false면 주 스레드에서 부른다.
         try MainActor.assumeIsolated {
-            session = try Self.unlocking(url.lastPathComponent) { try EngineSession(opening: url, password: $0) }
+            session = try Self.unlocking(url.lastPathComponent) { password in
+                do { return try EngineSession(opening: url, password: password) } catch let locked as PasswordNeeded {
+                    // 암호를 모르고 그만두어도, 잠긴 문서의 글을 지난 대화에 두지 않는다.
+                    Self.followRecords(url, isLocked: true)
+                    throw locked
+                }
+            }
             savingFormat = session?.summary?.format ?? savingFormat
             savedAt = Self.written(url)
+            Self.followRecords(url, isLocked: session?.summary?.protection == "password")
         }
+    }
+
+    /// 앱 밖에서 옮겨 온 문서면 지난 대화가 따라온다. 앱 밖에서 암호를 걸었으면 앞서 남긴 글을 지운다.
+    private static func followRecords(_ url: URL, isLocked: Bool) {
+        let records = AssistCenter.shared.records
+        guard !records.isEmpty else { return }
+        records.adopt(url)
+        if isLocked, !records.forget(url) { warn("이 문서의 지난 대화를 지우지 못했습니다", "암호 문서의 글이 지난 대화에 남아 있습니다. 설정 › 두컴 AI에서 모두 지우세요.") }
     }
 
     /// 이 문서를 마지막으로 읽거나 저장한 때의 파일 시각. `fileModificationDate`는 저장을 시도할 때 밖에서 바뀐 시각으로 맞추므로, 저장하지 못했어도 새 시각이 된다.
@@ -240,6 +255,8 @@ final class HancomDocument: NSDocument {
         let target = operation == .saveOperation && fileURL == url ? nil : url
         // 열어 둔 파일을 옮기거나 이름을 바꾸면 AppKit은 `fileURL`을 바꾸지만 엔진은 연 자리를 기억한다. 옛 자리에 쓰면 옮긴 파일은 옛 내용으로 남는다.
         if target == nil { session.follow(url) }
+        // 이 자리에 있던 다른 문서의 지난 대화를 먼저 그 문서로 보낸다. 저장한 뒤에는 누구의 것인지 가를 수 없어, 암호 문서를 저장하며 남의 대화까지 지운다.
+        AssistCenter.shared.records.adopt(url)
         tellSlowSave(url)
         // 사람이 물음에 답하는 동안은 세지 않는다.
         func timed(_ save: () throws -> EngineSession.SaveResult) rethrows -> EngineSession.SaveResult {
@@ -267,7 +284,10 @@ final class HancomDocument: NSDocument {
         if fileURL != url { savedElsewhere = url }
         fileURL = url
         // 암호를 건 문서의 글이 지난 대화에 남지 않게 한다. 두컴 AI를 꺼 두었어도 앞서 남긴 것이 있을 수 있다.
-        if windows.contains(where: \.isLocked) || session.summary?.protection == "password" { AssistCenter.shared.records.forget(url) }
+        if windows.contains(where: \.isLocked) || session.summary?.protection == "password", !AssistCenter.shared.records.forget(url) {
+            windows.first?.say("이 문서의 지난 대화를 지우지 못했습니다. 설정 › 두컴 AI에서 모두 지우세요", isUrgent: true)
+        }
+        AssistCenter.shared.records.remark(url)
         for own in windows { own.assistant?.keep() }
         fileModificationDate = Self.written(url)
         savedAt = fileModificationDate

@@ -12,6 +12,7 @@ final class TurnView: NSStackView {
     private var held: (kept: Set<Int>, dropped: Set<Int>) = ([], [])
     /// 앞에서 붙인 자료를 놓았다는 말. AI가 "그 그림"을 찾지 못하는 까닭이라 사라지지 않는다.
     private let shed = Label("", Typeface.label, Palette.secondaryText, wraps: true)
+    private let joined = Label("", Typeface.label, Palette.secondaryText, wraps: true)
     /// 조각이 없으면 글이 위로 붙는다.
     private lazy var below = asked.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: 1)
     private let working = WorkingLine()
@@ -60,7 +61,7 @@ final class TurnView: NSStackView {
         (orientation, spacing, alignment) = (.vertical, 10, .leading)
         translatesAutoresizingMaskIntoConstraints = false
         all.setViews([acceptAll, revertAll], in: .leading)
-        for own in [asked, facts, shed] { own.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        for own in [asked, facts, shed, joined] { own.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         asked.isSelectable = true
         for own in [chips, asked] as [NSView] { own.translatesAutoresizingMaskIntoConstraints = false; bubble.addSubview(own) }
         let holder = NSView()
@@ -74,7 +75,7 @@ final class TurnView: NSStackView {
             below, asked.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 14), asked.trailingAnchor.constraint(lessThanOrEqualTo: bubble.trailingAnchor, constant: -14), asked.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -10),
             bubble.topAnchor.constraint(equalTo: holder.topAnchor), bubble.bottomAnchor.constraint(equalTo: holder.bottomAnchor), bubble.trailingAnchor.constraint(equalTo: holder.trailingAnchor), bubble.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor, constant: 36), fits,
         ])
-        for own in [holder, shed, steps, workingRow, recall, thought, unchanged, answer, factsLine, outdated, card, all, trouble] as [NSView] {
+        for own in [holder, shed, steps, workingRow, recall, thought, unchanged, answer, factsLine, outdated, card, all, trouble, joined] as [NSView] {
             addArrangedSubview(own)
             own.widthAnchor.constraint(equalTo: widthAnchor).isActive = own !== all && own !== recall
         }
@@ -110,6 +111,8 @@ final class TurnView: NSStackView {
         }
         shed.isHidden = turn.shed.isEmpty
         if turn.shed != self.turn?.shed { shed.tell(turn.shed.isEmpty ? "" : "붙인 자료가 100MB를 넘어 앞의 것을 놓았습니다: \(turn.shed.joined(separator: ", ")). 다시 쓰려면 다시 붙이세요.") }
+        joined.isHidden = turn.joined == nil
+        if turn.joined != self.turn?.joined { joined.tell(turn.joined ?? "") }
         let old = self.turn
         self.turn = turn
         bubble.superview?.isHidden = turn.isLeftover
