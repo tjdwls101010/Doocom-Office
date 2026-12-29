@@ -284,10 +284,10 @@ struct RecoveryTests {
 
     @Test("지난 때를 보는 채로 닫을 때의 물음. Return은 잃지 않는 쪽이고 Esc는 취소다")
     func leaving() {
-        for (left, titles) in [(LeftBehind(lost: 3), ["마지막 작업으로 가기", "작업을 버리고 닫기", "취소"]), (LeftBehind(lost: 1, inFile: 2), ["마지막 작업으로 가기", "작업을 버리고 닫기", "취소"]), (LeftBehind(inFile: 2), ["파일은 그대로 두고 닫기", "취소"])] {
+        for (left, titles) in [(LeftBehind(lost: 3), ["마지막 작업으로 이동", "폐기하고 닫기", "취소"]), (LeftBehind(lost: 1, inFile: 2), ["마지막 작업으로 이동", "폐기하고 닫기", "취소"]), (LeftBehind(inFile: 2), ["닫기", "취소"])] {
             let (alert, answers) = HancomDocument.leavingAlert("보고서.hwpx", left)
             #expect(alert.buttons.map(\.title) == titles && alert.buttons.last?.keyEquivalent == "\u{1b}" && answers.last == .stay)
-            #expect(alert.informativeText.contains("\(left.lost)개가 사라집니다") == (left.lost > 0))
+            #expect(alert.informativeText.contains("\(left.lost)개가 유실됩니다") == (left.lost > 0))
         }
     }
 
