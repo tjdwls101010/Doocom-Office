@@ -237,6 +237,7 @@ fn View::fits
 fn Zone::name
 fn areas
 fn commands
+fn needs_password
 fn revision
 fn templates
 fn wrong_json

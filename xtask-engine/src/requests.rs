@@ -7,7 +7,9 @@ mod random;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
-use doocom_assist::{Ask, Attachment, Choice, Desk, Event, Kind, Mode, Room, Setup, Sight, find, shell_path};
+use doocom_assist::{
+    Ask, Attachment, Choice, Desk, Event, Folder, Kind, Mode, Readers, Room, Setup, Sight, find, shell_path,
+};
 use doocom_engine::{Address, Operation, ReviewReport, Session};
 use doocom_fonts::Fonts;
 use grade::{Given, Outcome, Request, grade, is_unfinished, unsaved};
@@ -26,8 +28,8 @@ use std::{
 const LIST: &str = "corpus/requests.toml";
 /// 얻은 답과 고친 문서를 남기는 곳
 const KEPT: &str = "target/requests";
-/// 합격: 고치는 것 36개 가운데 이만큼
-const PASSING: usize = 34;
+/// 합격: 고치는 것 38개 가운데 이만큼
+const PASSING: usize = 36;
 
 #[derive(Args)]
 pub struct RequestsArgs {
@@ -306,8 +308,16 @@ fn ask(list: &List, own: &Request, choice: &Choice, to: &Path) -> Result<()> {
     let fonts = Fonts::installed()?;
     let attach = own.attach.iter().map(|path| Attachment::open(path, &fonts));
     let mut attachments = attach.collect::<Result<Vec<_>, _>>()?;
+    // 폴더의 자료는 모두 글이라 바꿀 것이 없다.
+    let readers = || Readers {
+        pdf: Box::new(|_| None),
+        picture: Box::new(|_| None),
+    };
+    let folder = own.folder.iter().map(|path| Folder::open(path, &fonts, readers()));
+    let mut folders = folder.collect::<Result<Vec<_>, _>>()?;
+    folders.iter().for_each(Folder::prepare);
     let start = Instant::now();
-    let (mut answer, mut last, mut figures) = (String::new(), String::new(), vec![]);
+    let (mut answer, mut last, mut figures, mut read) = (String::new(), String::new(), vec![], vec![]);
     for text in std::iter::once(&own.text).chain(&own.then) {
         room.ask(
             Ask {
@@ -318,11 +328,12 @@ fn ask(list: &List, own: &Request, choice: &Choice, to: &Path) -> Result<()> {
                 sight: sight.clone(),
                 visible: vec![1],
                 attachments: std::mem::take(&mut attachments),
+                folders: std::mem::take(&mut folders),
             },
             &session,
         )?;
         let report;
-        (answer, last, report) = hear(&events, &room, &mut session)?;
+        (answer, last, report) = hear(&events, &room, &mut session, &mut read)?;
         figures.extend(report.into_iter().flat_map(|own| own.figures));
     }
     let seconds = start.elapsed().as_secs_f64();
@@ -337,6 +348,7 @@ fn ask(list: &List, own: &Request, choice: &Choice, to: &Path) -> Result<()> {
             .map(|own| (own.at.to_string(), own.before.clone(), own.after.clone()))
             .collect(),
         unsaved: unsaved(&mut session, &mut again)?,
+        read,
     };
     std::fs::write(to.join(format!("{}.document", own.name)), bytes)?;
     std::fs::write(
@@ -351,6 +363,7 @@ fn hear(
     events: &Receiver<Event>,
     room: &Room,
     session: &mut Session,
+    read: &mut Vec<String>,
 ) -> Result<(String, String, Option<ReviewReport>)> {
     let (mut answer, mut last) = (String::new(), String::new());
     loop {
@@ -359,6 +372,7 @@ fn hear(
             .context("답이 오지 않는다")?
         {
             Event::Text { text, .. } => answer += &text,
+            Event::Read { files, .. } => *read = files,
             Event::Aside { .. } => last = std::mem::take(&mut answer),
             Event::Editing { .. } => (answer, last) = (String::new(), String::new()),
             Event::Message { .. } if !answer.is_empty() => answer += "\n\n",

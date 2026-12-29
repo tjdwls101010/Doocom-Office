@@ -71,6 +71,7 @@ final class AssistPanel: Surface {
 
     init(assistant: Assistant, center: AssistCenter = .shared, preferences: Preferences) {
         (self.assistant, self.center, self.preferences) = (assistant, center, preferences)
+        _ = AttachmentReader.foldersAreReady
         super.init(Palette.frame)
         fixed(width: Self.width)
         let title = Label("두컴 AI", Typeface.heading)
@@ -151,6 +152,7 @@ final class AssistPanel: Surface {
         }
         composer.onAttach = { [weak self] _ in self?.chooseFiles() }
         composer.onFiles = { [weak self] in self?.attach($0) }
+        composer.onFolder = { [weak self] in self?.openFolder($0, from: $1) }
         composer.onPicture = { [weak self] in self?.attach(picture: $0) }
         registerForDraggedTypes([.fileURL])
         composer.onMode = { [weak self] in self?.openModes($0) }
@@ -346,6 +348,7 @@ final class AssistPanel: Surface {
         let id = turn.id
         let now = { [weak self] in self?.assistant.turns.first { $0.id == id } }
         own.onDrop = { [weak self] in self?.assistant.drop($0) }
+        own.onFolder = { [weak self] in self?.openFolder($0, from: $1) }
         own.canDrop = { [weak self] in self?.assistant.isWorking == false }
         own.named = { [weak self] address in now().flatMap { self?.assistant.place(address, in: $0) }.map { $0.page.map { "\($0)쪽" } ?? "그곳" } }
         own.onPlace = { [weak self] address in
@@ -446,6 +449,20 @@ final class AssistPanel: Surface {
     private func startFresh() {
         assistant.startFresh()
         takeFocus()
+    }
+
+    // MARK: 폴더
+
+    /// 붙인 폴더의 목록을 띄운다. 보낸 뒤에도 끄고 켤 수 있고, 다음 요청부터 듣는다.
+    private func openFolder(_ id: Int, from view: NSView) {
+        guard let own = (assistant.attached + assistant.kept).first(where: { $0.id == id }), let folder = own.folder else { return }
+        let card = FolderCard(folder)
+        let popover = NSPopover()
+        (popover.behavior, popover.animates) = (.transient, false)
+        popover.contentViewController = NSViewController()
+        popover.contentViewController?.view = card
+        card.onChange = { [weak self] in self?.assistant.countFiles() }
+        Self.pop(popover, view)
     }
 
     // MARK: 지난 대화
@@ -611,7 +628,7 @@ final class AssistPanel: Surface {
     private func chooseFiles() {
         guard let window else { return }
         let panel = NSOpenPanel()
-        (panel.allowsMultipleSelection, panel.prompt, panel.message) = (true, "붙이기", "두컴 AI에게 보일 파일을 고르세요. 고른 AI의 회사로 보내집니다.")
+        (panel.allowsMultipleSelection, panel.canChooseDirectories, panel.prompt, panel.message) = (true, true, "붙이기", "두컴 AI에게 보일 파일이나 폴더를 고르세요. 파일은 고른 AI의 회사로 보내지고, 폴더는 이름 목록만 먼저 갑니다.")
         panel.beginSheetModal(for: window) { [weak self] in if $0 == .OK { self?.attach(panel.urls) } }
     }
 
@@ -621,13 +638,18 @@ final class AssistPanel: Surface {
         // 고른 차례대로 붙인다. 나란히 읽으면 먼저 읽힌 것이 앞에 온다.
         let names = urls.map(\.lastPathComponent)
         assistant.startReading(names)
-        let before = reading
+        let (before, talk) = (reading, assistant.talk)
         reading = Task {
             // 잇달아 붙이면 앞의 것부터 붙는다.
             await before?.value
             for (url, name) in zip(urls, names) {
                 defer { assistant.finishReading(name) }
                 do {
+                    if AttachmentReader.isFolder(url) {
+                        let own = try await Task.detached { try AssistFolder(opening: url) }.value
+                        if assistant.talk == talk { assistant.attach(own, from: url.standardizedFileURL) } else { own.close() }
+                        continue
+                    }
                     let taken = assistant.names
                     let own = try await Task.detached { try AttachmentReader.read(url, taken: taken) }.value
                     assistant.attach(own.file, from: own.url, original: name)

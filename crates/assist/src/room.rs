@@ -3,6 +3,7 @@
 use crate::{
     attachment::{Attachment, Content},
     desk::{Desk, random},
+    folder::{Folder, Opened, Shown},
     prompt::{INSTRUCTIONS, Moment, compose},
     shelf::Shelf,
     tools::{Answer, Work},
@@ -80,6 +81,8 @@ pub struct Ask {
     /// 화면에 보이는 쪽들. 1부터 센다.
     pub visible: Vec<usize>,
     pub attachments: Vec<Attachment>,
+    /// 이번에 붙인 폴더들
+    pub folders: Vec<Folder>,
 }
 
 /// 끝까지 가지 못한 까닭
@@ -132,6 +135,11 @@ pub enum Event {
     /// 고치는 도구(`edit`)를 불렀다. 말과 같은 차례로 온다. 이 뒤의 말은 결과가 문서에 들어가기 전에는 사실이 아닐 수 있다.
     Editing {
         number: u64,
+    },
+    /// 지금까지 이 부탁에서 AI가 읽은, 폴더의 파일들. 글이나 그림이 실제로 간 것만이고, 하나씩 늘 때마다 온다.
+    Read {
+        number: u64,
+        files: Vec<String>,
     },
     /// 답을 마쳤다. 고친 것이 있으면 `fit`을 부를 차례다. `has_edited`면 고치는 도구를 부른 적이 있다: 그런데 고친 것이 없으면 거절됐거나 달라진 것이 없다.
     Finished {
@@ -235,6 +243,7 @@ struct State {
     since: Vec<&'static str>,
     /// 지금까지 붙인 자료
     shelf: Shelf,
+    folders: Vec<Folder>,
     /// 놓거나 뺀 자료에 대해 AI가 아직 듣지 못한 말. 답을 끝까지 들으면 비운다.
     news: Vec<String>,
     /// AI가 마지막으로 안 문서
@@ -263,6 +272,8 @@ struct Turn {
     read: Option<Reading>,
     /// 추론을 보이는 옵션을 주고 띄웠으면, 그때 보낸 것. 도구가 그 옵션을 몰라 시작도 못 했으면 옵션 없이 한 번 다시 보낸다. 옵션 없이 띄운 뒤의 같은 실패는 다시 보내도 풀리지 않는다.
     sent_as: Option<Arc<Prepared>>,
+    /// 폴더에서 읽은 파일들
+    files: Vec<Opened>,
     /// 보낸 순간의 문서
     start: Document,
     heard: Instant,
@@ -365,6 +376,16 @@ impl Room {
             let told = format!("붙인 자료가 너무 많아 앞의 것을 놓았다. 이제 없다: {}", shed.join(", "));
             state.news.push(told);
         }
+        for new in &ask.folders {
+            // 같은 폴더를 다시 붙이면 새 목록으로 갈음한다. 앞의 것이 아직 글을 뽑고 있으면 멈춘다.
+            for old in state.folders.extract_if(.., |own| own.place() == new.place()) {
+                if !old.is_same(new) {
+                    old.close();
+                }
+            }
+            state.folders.push(new.clone());
+        }
+        let folders: Vec<Shown> = state.folders.iter().map(Folder::shown).collect();
         let (shelf, news) = (state.shelf.clone(), state.news.clone());
         let history = state.history.clone();
         let work = Arc::new(Mutex::new(Work {
@@ -372,6 +393,8 @@ impl Room {
             refusal,
             sees,
             attachments: shelf.all().to_vec(),
+            folders: folders.clone(),
+            sent: 0,
             mark: own.mark.clone(),
         }));
         state.turn = Some(Turn {
@@ -388,6 +411,7 @@ impl Room {
             edited: None,
             work: work.clone(),
             read: None,
+            files: vec![],
             heard: Instant::now(),
             phase: Phase::Working,
         });
@@ -407,6 +431,10 @@ impl Room {
                 visible: &ask.visible,
                 kept: shelf.all().iter().filter(|own| !is_new(own)).collect(),
                 attachments: &ask.attachments,
+                folders: folders
+                    .iter()
+                    .map(|own| (own, ask.folders.iter().any(|new| own.is_of(new))))
+                    .collect(),
                 news: &news,
                 since,
                 mark: &room.mark,
@@ -592,6 +620,27 @@ impl Room {
         true
     }
 
+    /// 붙인 폴더를 이 대화에서 뺀다. `detach`와 같다.
+    pub fn detach_folder(&self, own: &Folder) -> bool {
+        let mut state = self.0.state();
+        let count = state.folders.len();
+        if state.turn.is_some() {
+            return false;
+        }
+        state.folders.retain(|kept| !kept.is_same(own));
+        if state.folders.len() == count {
+            return false;
+        }
+        own.close();
+        let told = format!("사람이 이 대화에서 뺀 폴더. 더 쓰지 않는다: {}", own.name());
+        state.news.push(told);
+        state.stopping = None;
+        let agent = state.dismiss();
+        drop(state);
+        drop(agent);
+        true
+    }
+
     pub fn is_working(&self) -> bool {
         self.0.state().turn.is_some()
     }
@@ -601,6 +650,7 @@ impl Room {
         self.stop();
         let mut state = self.0.state();
         let agent = state.dismiss();
+        state.folders.iter().for_each(Folder::close);
         let number = state.number;
         *state = State {
             number,
@@ -953,10 +1003,18 @@ impl RoomInside {
             Some((turn.number, turn.work.clone()))
         };
         let Some((number, work)) = find() else { return over() };
-        if let Some((told, name)) = step(tool, &with) {
+        let mut held = work.lock().unwrap_or_else(PoisonError::into_inner);
+        // 폴더의 파일은 식별자로 부른다. 사람에게는 그 이름을 보인다.
+        let mut shown = with.clone();
+        if let Some(path) = with["name"]
+            .as_str()
+            .and_then(|id| held.folders.iter().find_map(|own| own.path_of(id)))
+        {
+            shown["name"] = path.into();
+        }
+        if let Some((told, name)) = step(tool, &shown) {
             (self.tell)(Event::Step { number, told, name });
         }
-        let mut held = work.lock().unwrap_or_else(PoisonError::into_inner);
         let answer = catch_unwind(AssertUnwindSafe(|| held.call(tool, with)));
         let reading = held.errand.reading().clone();
         drop(held);
@@ -965,10 +1023,31 @@ impl RoomInside {
         }
         match find() {
             Some((now, _)) if now == number => {
+                let answer = answer.unwrap_or_else(|_| Answer::error("내부 오류가 났다. 다른 방법으로 한다"));
+                self.count_files(number, &answer.files);
                 (self.tell)(Event::Thinking { number });
-                answer.unwrap_or_else(|_| Answer::error("내부 오류가 났다. 다른 방법으로 한다"))
+                answer
             }
             _ => over(),
+        }
+    }
+
+    /// AI에게 갈 답에 실린 폴더의 파일들을 센다. 같은 파일은 한 번이다.
+    fn count_files(&self, number: u64, files: &[Opened]) {
+        let mut state = self.state();
+        let Some(turn) = state.turn.as_mut().filter(|own| own.number == number) else {
+            return;
+        };
+        let count = turn.files.len();
+        for own in files {
+            if !turn.files.contains(own) {
+                turn.files.push(own.clone());
+            }
+        }
+        if turn.files.len() > count {
+            let files = turn.files.iter().map(|own| own.path.clone()).collect();
+            drop(state);
+            (self.tell)(Event::Read { number, files });
         }
     }
 
@@ -1035,6 +1114,10 @@ fn step(tool: &str, with: &Value) -> Option<(String, String)> {
             let own = text("name").unwrap_or("자료");
             (format!("'{own}' 읽는 중"), format!("'{own}' 읽기"))
         }
+        ("read", Some("folder")) => match text("find") {
+            Some(find) => (format!("폴더에서 '{find}' 찾는 중"), format!("폴더에서 '{find}' 찾기")),
+            None => both("폴더의 목록을 보는 중", "폴더의 목록 보기"),
+        },
         ("read", Some("looks" | "formats" | "styles")) => {
             both("글과 문단의 모양을 살피는 중", "글과 문단의 모양 살피기")
         }

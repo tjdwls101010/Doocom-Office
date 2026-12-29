@@ -6,7 +6,7 @@ use crate::{
 use doocom_model::protection::{Password, Protection};
 use std::{
     collections::HashSet,
-    io::{Cursor, Read, Write},
+    io::{BufReader, Cursor, Read, Seek, Write},
 };
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -15,6 +15,8 @@ pub const TEXT_LIMIT: u64 = 512 << 20;
 /// 그림 하나를 푼 크기의 상한
 const RESOURCE_LIMIT: u64 = 512 << 20;
 const MANIFEST: &str = "META-INF/manifest.xml";
+/// 여러 문서를 살필 때 암호 목록에서 읽을 만큼
+const MANIFEST_LIMIT: u64 = 8 << 20;
 /// 암호 목록의 뿌리. 암호 없는 문서에는 이것만 있다.
 const MANIFEST_OPEN: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?><odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0""#;
 /// 암호 문서에서도 그대로 읽히는 파트. 한글이 저장한 문서가 그렇다.
@@ -35,6 +37,22 @@ pub struct Package {
 /// 폴더 항목은 파트가 아니다. 다른 압축 프로그램이 넣는다.
 fn is_open(name: &str) -> bool {
     name.ends_with('/') || OPEN.iter().any(|known| name.starts_with(known))
+}
+
+/// 암호가 걸린 파트가 있는가. 목차와 암호 목록만 읽는다. 폴더의 문서 수백 개를 살필 때 통째로 읽지 않게 한다.
+pub fn is_locked(file: impl Read + Seek) -> Result<bool, ReadError> {
+    let mut archive = ZipArchive::new(BufReader::new(file)).map_err(damaged)?;
+    let Ok(manifest) = archive.by_name(MANIFEST) else {
+        return Ok(false);
+    };
+    let mut text = String::new();
+    manifest
+        .take(MANIFEST_LIMIT)
+        .read_to_string(&mut text)
+        .map_err(|error| ReadError::Damaged(format!("{MANIFEST}: {error}")))?;
+    let mut elements = crate::xml::ELEMENT_LIMIT;
+    let locks = cipher::read(&parse(MANIFEST, &text, &mut elements)?, &text)?;
+    Ok(locks.iter().any(|lock| archive.index_for_name(&lock.name).is_some()))
 }
 
 impl Package {

@@ -46,11 +46,25 @@ pub struct Request {
     /// 붙일 파일들. 저장소의 뿌리에서 찾는다.
     #[serde(default)]
     pub attach: Vec<PathBuf>,
+    /// 붙일 폴더. 저장소의 뿌리에서 찾는다.
+    pub folder: Option<PathBuf>,
+    /// 폴더에서 읽어야 하는 파일과 읽지 말아야 하는 파일
+    pub reads: Option<Reads>,
     /// 앞의 답을 문서에 넣은 뒤에 이어서 하는 요청. 붙인 파일은 다시 붙이지 않는다.
     pub then: Option<String>,
     /// 마치고 문서에 있어야 하는 그림 모두. 차례는 상관없다.
     #[serde(default)]
     pub pictures: Vec<Pictured>,
+}
+
+/// 폴더에서 읽은 파일에 기대하는 것
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reads {
+    #[serde(default)]
+    pub must: Vec<String>,
+    #[serde(default)]
+    pub not: Vec<String>,
 }
 
 /// 그림 하나에 기대하는 것
@@ -176,6 +190,9 @@ pub struct Given {
     pub figures: Vec<(String, String, Option<String>)>,
     /// 저장하고 다시 열었을 때 달라진 것
     pub unsaved: Vec<String>,
+    /// 폴더에서 읽은 파일들
+    #[serde(default)]
+    pub read: Vec<String>,
 }
 
 pub fn grade(own: &Request, given: Given, was: &mut Session, now: &mut Session) -> Result<Outcome> {
@@ -185,8 +202,23 @@ pub fn grade(own: &Request, given: Given, was: &mut Session, now: &mut Session) 
         answer,
         figures,
         unsaved,
+        read,
     } = given;
     let mut misses = vec![];
+    if let Some(own) = &own.reads {
+        misses.extend(
+            own.must
+                .iter()
+                .filter(|own| !read.contains(own))
+                .map(|own| format!("폴더의 `{own}`를 읽지 않았다")),
+        );
+        misses.extend(
+            own.not
+                .iter()
+                .filter(|own| read.contains(own))
+                .map(|own| format!("폴더의 관계없는 `{own}`를 읽었다")),
+        );
+    }
     for expect in &own.expect {
         check(expect, &before, &after, &mut misses);
     }

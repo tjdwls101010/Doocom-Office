@@ -1272,6 +1272,122 @@ struct AssistTests {
         #expect(name("보고서.hwpx", "hwpx", [logo]) == "보고서.hwpx")
     }
 
+    @Test("보내지 못해 돌아온 폴더를 떼고 다시 하면, 뗀 것은 가지 않는다")
+    func detachedFolderThenAgain() async throws {
+        let stage = try open("say 네")
+        let folder = stage.folder.appending(path: "자료")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "숨길 글".write(to: folder.appending(path: "숨길 파일.txt"), atomically: true, encoding: .utf8)
+        let file = stage.folder.appending(path: "메모.txt")
+        try "뗄 메모".write(to: file, atomically: true, encoding: .utf8)
+        stage.panel.attach([folder, file])
+        try await stage.yield("붙지 않는다") { stage.assistant.attached.count == 2 }
+        // AI가 일할 폴더를 만들 수 없어 엔진이 받지 않는다.
+        let place = stage.folder.appending(path: "ai")
+        try? FileManager.default.removeItem(at: place)
+        try Data().write(to: place)
+        stage.send("봐")
+        #expect(stage.assistant.attached.count == 2 && !stage.assistant.isWorking, "\(stage.assistant.turns)")
+        for own in stage.assistant.attached { stage.assistant.detach(own.id) }
+        try FileManager.default.removeItem(at: place)
+        stage.assistant.again()
+        stage.finish()
+        let asks = stage.read("asks")
+        #expect(!asks.isEmpty && !asks.contains("숨길 파일") && !asks.contains("메모"), "\(asks.prefix(600))")
+    }
+
+    @Test("폴더를 붙이면 이름만 먼저 가고, 끈 파일은 가지 않는다. 읽은 파일을 답 아래에 보이고, 빼면 다음부터 없다")
+    func folders() async throws {
+        let stage = try open("say 네")
+        let folder = stage.folder.appending(path: "자료")
+        try FileManager.default.createDirectory(at: folder.appending(path: "회의"), withIntermediateDirectories: true)
+        for (name, text) in [("메모.txt", "매출은 99억 원이다"), ("비밀.txt", "비밀이다"), ("회의/1차.md", "참석 셋"), ("압축.zip", "PK\0")] { try text.write(to: folder.appending(path: name), atomically: true, encoding: .utf8) }
+        // PDF의 글과 TIFF 그림은 앱이 바꾼다.
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        view.string = "예산은 오십억이다"
+        try view.dataWithPDF(inside: view.bounds).write(to: folder.appending(path: "예산.pdf"))
+        let picture = try Data(contentsOf: URL(filePath: #filePath).appending(path: "../../../../apps/cli/tests/common/stripes.png").standardized)
+        try #require(NSBitmapImageRep(data: picture)?.tiffRepresentation).write(to: folder.appending(path: "도장.tiff"))
+        stage.panel.attach([folder])
+        try await stage.yield("붙지 않는다") { stage.assistant.attached.count == 1 }
+        let own = try #require(stage.assistant.attached.first?.folder)
+        try await stage.yield("글을 다 읽지 않는다") { own.listing.waiting == 0 }
+        func chip() throws -> Chip { try #require(stage.panel.composer.descendants(Chip.self).last { $0.accessibilityLabel()?.hasPrefix("자료") == true }) }
+        #expect(try chip().accessibilityLabel() == "자료 · 파일 5개")
+        // 조각을 누르면 목록이 뜬다. 하나를 끈다.
+        let pop = AssistPanel.pop
+        defer { AssistPanel.pop = pop }
+        var card: FolderCard?
+        AssistPanel.pop = { popover, _ in card = popover.contentViewController?.view as? FolderCard }
+        _ = try chip().accessibilityPerformPress()
+        let shown = try #require(card)
+        shown.frame.size = shown.fittingSize
+        shown.layoutSubtreeIfNeeded()
+        #expect(shown.listing.files.map(\.path) == ["도장.tiff", "메모.txt", "비밀.txt", "예산.pdf", "회의/1차.md"] && shown.listing.files.allSatisfy { $0.trouble == nil }, "\(shown.listing.files)")
+        #expect(FolderCard.told(shown.listing) == "뺀 것: 붙일 수 없는 형식 1개")
+        let window = NSWindow(contentRect: shown.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = shown
+        shown.layoutSubtreeIfNeeded()
+        let boxes = shown.descendants(CheckBox.self)
+        try #require(boxes.first { $0.title == "비밀.txt" }).press()
+        #expect(try chip().accessibilityLabel() == "자료 · 파일 4개" && boxes.first { $0.title == "모두" }?.state == .mixed)
+        // 글쇠로는 목록에서 줄을 골라 스페이스로 끄고 켠다. 끈 뒤에도 초점과 줄이 그대로다.
+        let list = try #require(shown.descendants(NSTableView.self).first)
+        #expect(FocusOrder.stops(in: shown).contains(list) && !boxes.contains { $0.title != "모두" && $0.acceptsFirstResponder })
+        window.makeFirstResponder(list)
+        #expect(list.selectedRow == 0)
+        list.selectRowIndexes([4], byExtendingSelection: false)
+        for count in [3, 4] {
+            list.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 0x31)))
+            #expect(try chip().accessibilityLabel() == "자료 · 파일 \(count)개")
+            #expect(window.firstResponder === list && list.selectedRow == 4 && boxes.allSatisfy { $0.window === window })
+        }
+        for (look, appearance) in Screen.appearances {
+            window.appearance = NSAppearance(named: appearance)
+            try Screen.shoot(shown, "폴더-\(look)")
+        }
+        #expect(Screen.faults(in: shown).isEmpty, "\(Screen.faults(in: shown))")
+        let id = { (path: String) in own.listing.files.first { $0.path == path }?.id ?? "" }
+        let see = { (path: String) in #"call read {"view": "attachment", "name": "\#(id(path))"}"# }
+        try [see("예산.pdf"), see("도장.tiff"), see("비밀.txt"), "say 예산은 오십억입니다", "---", "say 네", "---", "say 네"].joined(separator: "\n").write(to: stage.folder.appending(path: "script"), atomically: true, encoding: .utf8)
+        stage.send("예산이 얼마야")
+        stage.finish()
+        let asks = stage.read("asks").split(separator: "\n")
+        #expect(asks[0].contains("메모.txt") && !asks[0].contains("99억") && !asks[0].contains("비밀") && !asks[0].contains(#""type": "image""#), "\(asks[0])")
+        let answers = stage.read("answers").split(separator: "\n")
+        #expect(answers[0].contains("오십억") && answers[1].contains("image/png") && answers[2].contains("꺼 둔"), "\(answers)")
+        #expect(stage.assistant.turns.last?.read == ["예산.pdf", "도장.tiff"])
+        let read = try #require(stage.panel.descendants(TurnView.self).last?.descendants(ReadList.self).first)
+        try #require(read.descendants(ToolButton.self).first { $0.title == "읽은 파일 2개" }).press()
+        #expect(read.descendants(Label.self).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == "예산.pdf\n도장.tiff" })
+        // 보낸 조각에서도 목록을 띄우고 뺀다. 이름이 같은 다른 폴더는 어디 있는 것인지 덧붙는다.
+        #expect(stage.assistant.kept.map(\.name) == ["자료"])
+        let other = stage.folder.appending(path: "작년/자료")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try "작년".write(to: other.appending(path: "가.txt"), atomically: true, encoding: .utf8)
+        stage.panel.attach([other])
+        try await stage.yield("붙지 않는다") { stage.assistant.attached.count == 1 }
+        #expect(stage.assistant.attached.map(\.name) == ["자료 (작년)"])
+        stage.assistant.drop(try #require(stage.assistant.kept.first?.id))
+        stage.send("또")
+        stage.finish()
+        let last = String(stage.read("asks").split(separator: "\n").last ?? "")
+        #expect(last.contains("뺀 폴더") && last.contains("가.txt") && !last.contains("메모.txt") && stage.assistant.turns.last?.read == [], "\(last)")
+        // 새 대화를 시작하면 읽던 폴더는 늦게 와도 붙지 않는다.
+        stage.panel.attach([folder])
+        stage.assistant.startOver()
+        try await stage.yield("끝나지 않는다") { stage.assistant.reading.isEmpty }
+        #expect(stage.assistant.attached.isEmpty && stage.assistant.kept.isEmpty)
+        stage.panel.attach([FileManager.default.homeDirectoryForCurrentUser])
+        try await stage.yield("끝나지 않는다") { stage.assistant.reading.isEmpty }
+        #expect(stage.assistant.attached.isEmpty && stage.window.workspace.status.message?.text.contains("홈 폴더") == true)
+        // 창을 닫아도 늦게 온 폴더는 붙지 않는다.
+        stage.panel.attach([folder])
+        stage.assistant.close()
+        try await stage.yield("끝나지 않는다") { stage.assistant.reading.isEmpty }
+        #expect(stage.assistant.attached.isEmpty)
+    }
+
     @Test("앞에서 붙인 그림을 다음 요청에서 넣고, 뺀 뒤에는 다시 하기로도 가지 않는다")
     func keptAttachments() async throws {
         let put = #"call edit {"ops": [{"do": "picture.insert", "with": {"at": "s1/p1", "file": "도장.png"}}]}"#

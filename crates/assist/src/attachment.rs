@@ -31,7 +31,7 @@ pub(crate) enum Content {
         kind: &'static str,
         base64: String,
     },
-    Text(Vec<char>),
+    Text(String),
     /// 읽으려면 배치해야 해서 잠근다.
     Document(Box<Mutex<Session>>),
 }
@@ -97,7 +97,7 @@ impl Attachment {
         Attachment {
             name: composed(&name),
             size: text.len() as u64,
-            content: Arc::new(Content::Text(text.chars().collect())),
+            content: Arc::new(Content::Text(text.to_owned())),
         }
     }
 
@@ -128,7 +128,11 @@ impl Attachment {
                 "{}: 그림. {seen}. 문서에 넣으려면 picture.insert의 file에 이 이름을 적는다",
                 self.name
             ),
-            Content::Text(own) => format!("{}: 글 {}자. read의 view: attachment로 읽는다", self.name, own.len()),
+            Content::Text(own) => format!(
+                "{}: 글 {}자. read의 view: attachment로 읽는다",
+                self.name,
+                own.chars().count()
+            ),
             Content::Document(_) => format!(
                 "{}: 다른 한글 문서. read의 view: attachment로 읽는다. 읽기만 된다",
                 self.name
@@ -156,36 +160,41 @@ impl Attachment {
                 )
                 .map(Read::Text)
             }
-            Content::Text(own) => {
-                let start: usize = next
-                    .map_or(Ok(0), str::parse)
-                    .map_err(|_| Answer::error("next에는 앞 결과의 next를 그대로 적는다"))?;
-                if let Some(find) = find {
-                    let all: String = own.iter().collect();
-                    let lines: Vec<&str> = all.lines().filter(|line| line.contains(find)).collect();
-                    let told: String = lines.join("\n").chars().take(ROOM).collect();
-                    return Ok(Read::Text(format!("('{find}'이 든 줄 {}개)\n{told}", lines.len())));
-                }
-                let end = start.saturating_add(ROOM).min(own.len());
-                let text: String = own.get(start..end).unwrap_or(&[]).iter().collect();
-                let more = if end < own.len() {
-                    format!("({}자 가운데 {end}자까지. 이어 읽으려면 next: {end})\n", own.len())
-                } else {
-                    String::new()
-                };
-                Ok(Read::Text(more + &text))
-            }
+            Content::Text(own) => told_text(own, find, next).map(|(told, _)| Read::Text(told)),
         }
     }
 }
 
+/// 긴 글을 나누어 주거나, 이 말이 든 줄만 준다. `next`는 앞에서 준 글자 수다. 자료의 글이 하나라도 실렸는지도 준다.
+pub(crate) fn told_text(own: &str, find: Option<&str>, next: Option<&str>) -> Result<(String, bool), Answer> {
+    let start: usize = next
+        .map_or(Ok(0), str::parse)
+        .map_err(|_| Answer::error("next에는 앞 결과의 next를 그대로 적는다"))?;
+    if let Some(find) = find {
+        let lines: Vec<&str> = own.lines().filter(|line| line.contains(find)).collect();
+        let told: String = lines.join("\n").chars().take(ROOM).collect();
+        return Ok((
+            format!("('{find}'이 든 줄 {}개)\n{told}", lines.len()),
+            !told.is_empty(),
+        ));
+    }
+    let text: String = own.chars().skip(start).take(ROOM).collect();
+    let (count, end) = (own.chars().count(), start.saturating_add(ROOM));
+    let more = match end < count {
+        true => format!("({count}자 가운데 {end}자까지. 이어 읽으려면 next: {end})\n"),
+        false => String::new(),
+    };
+    let is_there = !text.trim().is_empty();
+    Ok((more + &text, is_there))
+}
+
 /// Mac의 파일 이름은 자모로 풀려 있기도 하다. AI는 모아 적으므로 여기서 모아 둔다. 이름에 줄바꿈이 들면 부탁의 글에서 다른 줄이 되어 지시처럼 보일 수 있으므로 빈칸으로 바꾼다.
-fn composed(name: &str) -> String {
+pub(crate) fn composed(name: &str) -> String {
     name.nfc().map(|own| if own.is_control() { ' ' } else { own }).collect()
 }
 
 /// UTF-8과 UTF-16이나, Windows와 엑셀이 만드는 CP949. 어느 것도 아니면 깨진 글을 붙이지 않는다.
-fn readable(bytes: &[u8]) -> Option<String> {
+pub(crate) fn readable(bytes: &[u8]) -> Option<String> {
     let (text, _, is_broken) = UTF_8.decode(bytes);
     if !is_broken {
         return Some(text.into_owned());
@@ -194,7 +203,7 @@ fn readable(bytes: &[u8]) -> Option<String> {
     (!is_broken).then(|| text.into_owned())
 }
 
-fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
         [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),

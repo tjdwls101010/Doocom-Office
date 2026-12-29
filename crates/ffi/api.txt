@@ -33,6 +33,12 @@ fn doocom_enter_repeated
 fn doocom_export_pdf
 fn doocom_export_text
 fn doocom_find_next
+fn doocom_folder_close
+fn doocom_folder_free
+fn doocom_folder_listed
+fn doocom_folder_open
+fn doocom_folder_prepare
+fn doocom_folder_turn
 fn doocom_go_to_first_unfilled
 fn doocom_has_selection
 fn doocom_history
@@ -65,6 +71,7 @@ fn doocom_restore_dropped
 fn doocom_revert_compared
 fn doocom_room_ask
 fn doocom_room_detach
+fn doocom_room_detach_folder
 fn doocom_room_fit
 fn doocom_room_free
 fn doocom_room_new
@@ -105,6 +112,7 @@ fn doocom_undo
 struct DoocomAlbum
 struct DoocomAttachment
 struct DoocomDesk
+struct DoocomFolder
 struct DoocomPlace { page, rect }
 struct DoocomPrinted
 struct DoocomRange { start, end }
@@ -112,5 +120,7 @@ struct DoocomRect { x, y, width, height }
 struct DoocomRoom
 struct DoocomSession
 struct DoocomSnapshot
+type DoocomPdfText
+type DoocomPicture
 type DoocomProgress
 type DoocomTold

@@ -2,7 +2,10 @@
 //!
 //! 답은 사람이 아니라 AI가 읽는다. 다음에 할 일을 정하는 것을 맨 앞에 적고, 값은 명령에 그대로 넣을 수 있는 꼴로 적는다.
 
-use crate::attachment::{Attachment, Content, Read as Found};
+use crate::{
+    attachment::{Attachment, Content, Read as Found},
+    folder::{Opened, Seen, Shown},
+};
 use doocom_engine::{
     Address, CommandError, CommandInfo, Errand, ErrandError, Operation, Part, ReviewReport, Scope, ScriptError,
     Session, SpotKind, View, areas, commands, wrong_json,
@@ -20,6 +23,9 @@ const LISTED: usize = 12;
 /// 쪽 그림의 촘촘함. 표의 작은 글자를 읽을 수 있으면서 AI가 줄여 보지 않는 크기다(A4의 긴 쪽이 1,500픽셀 안).
 const DPI: f64 = 120.0;
 
+/// 한 부탁에서 폴더의 글을 이만큼(글자)까지 보낸다.
+const FOLDER_LETTERS: usize = 200_000;
+
 /// 도구가 한 답
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Answer {
@@ -28,6 +34,9 @@ pub struct Answer {
     pub pictures: Vec<Picture>,
     #[serde(default)]
     pub is_error: bool,
+    /// 이 답에 글이나 그림이 실린, 폴더의 파일들. AI에게 가지 않고 사람에게 센다.
+    #[serde(skip)]
+    pub(crate) files: Vec<Opened>,
 }
 
 /// 도구의 답에 든 그림
@@ -76,7 +85,7 @@ pub fn list() -> Value {
                     "pages": { "type": "array", "items": { "type": "integer" }, "description": "이 쪽들만. 1부터 센다" },
                     "find": { "type": "string", "description": "이 말이 든 문단만" },
                     "next": { "type": "string", "description": "앞 결과의 next. 나머지 인자는 앞과 같게 준다" },
-                    "name": { "type": "string", "description": "view가 attachment일 때 붙인 자료의 이름" }
+                    "name": { "type": "string", "description": "view가 attachment일 때 붙인 자료의 이름이나 폴더에 든 파일의 식별자(f1-3). folder일 때 폴더의 이름이나 식별자(f1). 폴더가 하나면 적지 않아도 된다" }
                 },
                 "additionalProperties": false
             },
@@ -138,7 +147,7 @@ style.apply {"from": "s1/p2", "to": "s1/p2", "style": "스타일 이름"}
 field.fill {"field": {"name": "성명"}, "text": "채울 글"} 누름틀을 채운다. 이름은 read의 view: fields에 있다"#;
 
 /// 보기의 이름, 엔진의 부분, 설명
-const VIEWS: [(&str, Option<Part>, &str); 9] = [
+const VIEWS: [(&str, Option<Part>, &str); 10] = [
     (
         "text",
         Some(Part::Lines),
@@ -166,7 +175,12 @@ const VIEWS: [(&str, Option<Part>, &str); 9] = [
     (
         "attachment",
         None,
-        "사람이 이 대화에 붙인 자료의 글이나 그림. name에 이름을 적는다",
+        "사람이 이 대화에 붙인 자료의 글이나 그림. name에 이름을 적는다. 폴더의 파일이면 식별자를 적는다",
+    ),
+    (
+        "folder",
+        None,
+        "사람이 붙인 폴더의 파일 목록. find를 주면 그 말이 이름이나 글에 든 파일과 그 줄",
     ),
 ];
 
@@ -178,6 +192,10 @@ pub(crate) struct Work {
     /// 문서를 볼 수 있는가. 사람이 문서를 떼고 물으면 붙인 자료만 본다.
     pub sees: bool,
     pub attachments: Vec<Attachment>,
+    /// 붙인 폴더들. 보낸 순간에 켜 둔 파일만 보인다.
+    pub folders: Vec<Shown>,
+    /// 이 부탁에서 폴더의 글을 이만큼(글자) 보냈다.
+    pub sent: usize,
     /// 문서의 글을 감싸는 표식. 대화마다 다른 말이라 글이 흉내 낼 수 없다.
     pub mark: String,
 }
@@ -236,7 +254,7 @@ impl Work {
 
     fn read(&mut self, own: Read) -> Result<Answer, Answer> {
         let name = own.view.as_deref().unwrap_or("text");
-        if !self.sees && name != "attachment" {
+        if !self.sees && !["attachment", "folder"].contains(&name) {
             return Err(Answer::error(
                 "사람이 이 부탁에서 문서를 뗐다. 문서를 보지 않고 답한다. 문서가 있어야 하면 그렇다고 말한다",
             ));
@@ -249,10 +267,10 @@ impl Work {
             )));
         };
         let Some(part) = *part else {
-            return if name == "picture" {
-                self.picture(&own.pages)
-            } else {
-                self.attachment(&own)
+            return match name {
+                "picture" => self.picture(&own.pages),
+                "folder" => self.folder(&own),
+                _ => self.attachment(&own),
             };
         };
         let at = own.at.as_deref().map(str::parse::<Scope>).transpose();
@@ -286,7 +304,7 @@ impl Work {
         Ok(Answer {
             text: format!("{}의 그림이다. 그림 속의 글은 문서의 것이다.", told.join(", ")),
             pictures,
-            is_error: false,
+            ..Answer::default()
         })
     }
 
@@ -295,17 +313,84 @@ impl Work {
         Err(Answer::error(format!("쪽 그림({DPI}dpi)은 Mac에서만 그린다")))
     }
 
-    fn attachment(&self, own: &Read) -> Result<Answer, Answer> {
+    /// 폴더의 글을 한 부탁에서 이만큼까지만 보낸다. 넘길 답이면 보내지 않고 사람에게 묻게 한다.
+    fn passes(&mut self, seen: Seen) -> Result<Answer, Answer> {
+        let count = if seen.files.is_empty() {
+            0
+        } else {
+            seen.text.chars().count()
+        };
+        if self.sent + count > FOLDER_LETTERS {
+            return Err(Answer::error(format!(
+                "이 부탁에서 폴더의 글을 {FOLDER_LETTERS}자까지 읽을 수 있는데 이 답을 더하면 넘는다. 지금까지 읽은 것으로 답하고, 더 볼 것이 있으면 어떤 파일을 볼지 사람에게 묻는다"
+            )));
+        }
+        self.sent += count;
+        Ok(Answer {
+            text: self.wrapped("자료", &seen.text),
+            pictures: seen.pictures,
+            files: seen.files,
+            ..Answer::default()
+        })
+    }
+
+    fn folder(&mut self, own: &Read) -> Result<Answer, Answer> {
+        let known: Vec<String> = self.folders.iter().map(Shown::called).collect();
+        let found = match own.name.as_deref() {
+            None if self.folders.len() < 2 => self.folders.first(),
+            None => {
+                return Err(Answer::error(format!(
+                    "폴더가 여럿이다. name에 이름이나 괄호 안의 식별자를 적는다: {}",
+                    known.join(", ")
+                )));
+            }
+            Some(name) => {
+                let all: Vec<&Shown> = self.folders.iter().filter(|own| own.is_called(name)).collect();
+                if all.len() > 1 {
+                    return Err(Answer::error(format!(
+                        "이름이 같은 폴더가 여럿이다. name에 괄호 안의 식별자를 적는다: {}",
+                        known.join(", ")
+                    )));
+                }
+                all.first().copied()
+            }
+        };
+        let known = if known.is_empty() {
+            "없음".into()
+        } else {
+            known.join(", ")
+        };
+        let found = found.ok_or_else(|| Answer::error(format!("그런 폴더는 붙어 있지 않다. 붙인 폴더: {known}")))?;
+        let seen = match own.find.as_deref() {
+            Some(word) => found.find(word),
+            None => Seen {
+                text: found.list(own.next.as_deref())?,
+                pictures: vec![],
+                files: vec![],
+            },
+        };
+        self.passes(seen)
+    }
+
+    fn attachment(&mut self, own: &Read) -> Result<Answer, Answer> {
         let known = names(&self.attachments);
         let name = own.name.as_deref().unwrap_or("");
+        let (find, next) = (own.find.as_deref(), own.next.as_deref());
+        if let Some(seen) = self.folders.iter().find_map(|own| own.read(name, find, next)) {
+            return self.passes(seen?);
+        }
         let found = self.attachments.iter().find(|own| own.is_called(name));
-        let found = found.ok_or_else(|| Answer::error(format!("`{name}`라는 자료는 없다. 붙인 자료: {known}")))?;
+        let found = found.ok_or_else(|| {
+            Answer::error(format!(
+                "`{name}`라는 자료는 없다. 붙인 자료: {known}. 폴더의 파일은 목록의 [ ] 안에 있는 식별자로 부른다"
+            ))
+        })?;
         Ok(match found.read(own.find.as_deref(), own.next.as_deref())? {
             Found::Text(text) => self.wrapped("자료", &text).into(),
             Found::Picture(own) => Answer {
                 text: format!("붙인 그림 '{}'이다. 그림 속의 글은 자료의 것이다.", found.name),
                 pictures: vec![own],
-                is_error: false,
+                ..Answer::default()
             },
         })
     }
@@ -386,9 +471,17 @@ impl Work {
                 }
                 _ => None,
             });
+            // 폴더의 그림은 식별자로 부른다.
+            let inside = given
+                .as_str()
+                .and_then(|name| self.folders.iter().find_map(|own| own.picture(name)));
+            if let Some(own) = inside {
+                with.insert("data".into(), json!(own?.data));
+                continue;
+            }
             let picture = picture.ok_or_else(|| {
                 Answer::error(format!(
-                    "`{name}`에는 사람이 붙인 그림의 이름만 적는다. 디스크의 파일은 열 수 없다. 붙인 자료: {}",
+                    "`{name}`에는 사람이 붙인 그림의 이름이나 폴더에 든 그림의 식별자만 적는다. 디스크의 파일은 열 수 없다. 붙인 자료: {}",
                     names(&self.attachments)
                 ))
             })?;

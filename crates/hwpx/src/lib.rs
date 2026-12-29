@@ -29,7 +29,7 @@ mod write;
 mod xml;
 
 pub use header::{read_styles, write_styles};
-pub use section::{Opened, Source, read, read_with};
+pub use section::{Opened, Source, needs_password, read, read_with};
 pub use validate::validate;
 pub use write::write;
 

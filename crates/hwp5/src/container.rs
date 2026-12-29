@@ -13,7 +13,7 @@ use doocom_model::{
 use flate2::{Compression, Crc, Decompress, FlushDecompress, Status, write::DeflateEncoder};
 use std::{
     borrow::Cow,
-    io::{Cursor, Read, Write},
+    io::{BufReader, Cursor, Read, Seek, Write},
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
@@ -136,6 +136,20 @@ impl Changed {
 type File<'a> = CompoundFile<Cursor<&'a [u8]>>;
 /// 스트림의 이름, 파일에 적을 바이트, 압축하기 전의 내용을 받아 잠근다.
 type Lock<'a> = dyn Fn(&str, Vec<u8>, &[u8]) -> Vec<u8> + 'a;
+
+/// 암호가 걸렸는가. 표시만으로 알 수 없으면 없다.
+pub fn is_locked(file: impl Read + Seek) -> Option<bool> {
+    let mut file = CompoundFile::open(BufReader::new(file)).ok()?;
+    let mut header = vec![];
+    file.open_stream(FILE_HEADER)
+        .ok()?
+        .take(256)
+        .read_to_end(&mut header)
+        .ok()?;
+    let flags = u32_at(&header, 36).filter(|_| header.starts_with(SIGNATURE))?;
+    let is_sealed = SEALED.iter().any(|(bit, _)| flags & bit != 0);
+    (!is_sealed).then_some(flags & PASSWORD != 0)
+}
 
 impl Container {
     pub fn open(bytes: &[u8], password: Option<&Password>) -> Result<Container, ReadError> {

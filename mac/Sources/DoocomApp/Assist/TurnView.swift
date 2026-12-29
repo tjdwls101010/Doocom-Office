@@ -28,6 +28,8 @@ final class TurnView: NSStackView {
     private let unchanged = Label(AssistTurn.unchanged, Typeface.label, Palette.secondaryText)
     private let facts = Label("", Typeface.body, Palette.secondaryText, wraps: true)
     private let factsLine: NSStackView
+    /// AI가 읽은, 폴더의 파일들. 실제로 간 것만이다.
+    private let read = ReadList()
     private let outdated = Prose.make()
     let card = ChangeCard()
     private let all: NSStackView
@@ -42,6 +44,8 @@ final class TurnView: NSStackView {
     /// 붙였던 자료를 이 대화에서 뺀다. 답하는 중이면 뺄 수 없다.
     var onDrop: (Int) -> Void = { _ in }
     var canDrop: () -> Bool = { true }
+    /// 폴더의 목록을 띄운다.
+    var onFolder: (Int, NSView) -> Void = { _, _ in }
     /// 추론을 펼치거나 접었다.
     var onThought: () -> Void = {}
     /// 답에 적힌 주소를 쪽 번호로
@@ -75,7 +79,7 @@ final class TurnView: NSStackView {
             below, asked.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 14), asked.trailingAnchor.constraint(lessThanOrEqualTo: bubble.trailingAnchor, constant: -14), asked.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -10),
             bubble.topAnchor.constraint(equalTo: holder.topAnchor), bubble.bottomAnchor.constraint(equalTo: holder.bottomAnchor), bubble.trailingAnchor.constraint(equalTo: holder.trailingAnchor), bubble.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor, constant: 36), fits,
         ])
-        for own in [holder, shed, steps, workingRow, recall, thought, unchanged, answer, factsLine, outdated, card, all, trouble, joined] as [NSView] {
+        for own in [holder, shed, steps, workingRow, recall, thought, unchanged, answer, read, factsLine, outdated, card, all, trouble, joined] as [NSView] {
             addArrangedSubview(own)
             own.widthAnchor.constraint(equalTo: widthAnchor).isActive = own !== all && own !== recall
         }
@@ -138,6 +142,7 @@ final class TurnView: NSStackView {
         let isUnchanged = turn.facts == AssistTurn.unchanged
         unchanged.isHidden = !isUnchanged
         if turn.facts != old?.facts { facts.tell(turn.facts ?? "") }
+        read.show(turn.read)
         factsLine.isHidden = turn.facts == nil || isUnchanged
         outdated.isHidden = turn.outdated == nil
         if let own = turn.outdated { outdated.show(own.told) }
@@ -170,7 +175,9 @@ final class TurnView: NSStackView {
     /// 붙인 파일. 어디 있던 것인지 알면 누를 수 있고, 아직 이 대화에 있으면 뺄 수 있다.
     private func file(_ name: String, _ files: [Assistant.Sent]) -> Chip {
         guard let own = files.first(where: { $0.name == name }) else { return Chip(name, mark: FileMark.painter(nil, name: name)) }
-        let (mark, see) = (FileMark.painter(own.url, name: name), { Previewer.open([own.url], 0) })
+        let mark = FileMark.painter(own.url, name: name)
+        // 폴더는 Finder에서 보인다. 크게 볼 것이 없다.
+        let see = { if own.isFolder { NSWorkspace.shared.activateFileViewerSelecting([own.url]) } else { Previewer.open([own.url], 0) } }
         // 붙여 넣은 화면 그림은 빼면서 지웠다. 누를 것이 없다.
         if held.dropped.contains(own.id) {
             let title = "\(name) · 뺐음"
@@ -180,7 +187,8 @@ final class TurnView: NSStackView {
         guard held.kept.contains(own.id) else { return Chip(name, mark: mark, onPress: { _ in see() }) }
         return Chip(name, mark: mark, opensMenu: true, onPress: { [weak self] chip in
             let menu = NSMenu()
-            menu.addItem(ClosureItem("크게 보기", act: see))
+            if own.isFolder { menu.addItem(ClosureItem("파일 고르기…") { self?.onFolder(own.id, chip) }) }
+            menu.addItem(ClosureItem(own.isFolder ? "Finder에서 보기" : "크게 보기", act: see))
             let drop = ClosureItem("이 대화에서 빼기", unavailable: self?.canDrop() == true ? nil : "답이 끝난 뒤에 뺄 수 있습니다") { self?.onDrop(own.id) }
             let told = self?.canDrop() == true ? "이미 보낸 것은 거둘 수 없고, 앞의 답에 내용이 남아 있을 수 있습니다" : "답이 끝난 뒤에 뺄 수 있습니다"
             if #available(macOS 14.4, *) { drop.subtitle = told } else { drop.toolTip = told }
@@ -311,5 +319,47 @@ final class TroubleView: NSStackView {
             addArrangedSubview(detail)
             detail.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         }
+    }
+}
+
+/// '읽은 파일 3개'. 누르면 이름이 펼쳐진다.
+@MainActor
+final class ReadList: NSStackView {
+    private var files: [String] = []
+    private var isOpen = false
+    private let names = Label("", Typeface.label, Palette.secondaryText, wraps: true)
+
+    init() {
+        super.init(frame: .zero)
+        (orientation, spacing, alignment, isHidden) = (.vertical, 2, .leading, true)
+        translatesAutoresizingMaskIntoConstraints = false
+        names.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    func show(_ files: [String]) {
+        guard files != self.files else { return }
+        self.files = files
+        isHidden = files.isEmpty
+        names.stringValue = files.joined(separator: "\n")
+        fill()
+    }
+
+    private func fill() {
+        // 단추의 이름은 바꿀 수 없어 새로 만든다. 거기 있던 초점은 새것으로 간다.
+        let hadFocus = arrangedSubviews.first.map { $0 === window?.firstResponder } ?? false
+        let button = ToolButton("읽은 파일 \(files.count.formatted())개", icon: nil, look: .menu) { [weak self] _ in
+            self?.isOpen.toggle()
+            self?.fill()
+        }
+        (button.opensMenu, button.opensOnPress, button.takesFocus) = (true, false, true)
+        button.isUnfolded = isOpen
+        button.cell?.setAccessibilityExpanded(isOpen)
+        setViews([button] + (isOpen ? [names] : []), in: .leading)
+        if isOpen { names.widthAnchor.constraint(equalTo: widthAnchor).isActive = true }
+        if hadFocus { window?.makeFirstResponder(button) }
+        superview.map { FocusOrder.link($0) }
     }
 }
