@@ -117,7 +117,7 @@ extension DocumentWindowController: AssistHost {
         // 앱 밖에서 암호를 건 문서면 여는 순간에 지웠다.
         guard AssistCenter.shared.records[record.id] != nil else { return say(isLocked ? "문서에 암호가 설정되어 지난 대화를 삭제했습니다" : "해당 대화는 이미 삭제되었습니다", isUrgent: true) }
         guard let panel = workspace.assist, !panel.resume(record), assistant?.isWorking == true else { return }
-        say("답이 끝난 뒤에 지난 대화를 열 수 있습니다", isUrgent: true)
+        say("답이 끝난 후 지난 대화를 열 수 있습니다", isUrgent: true)
     }
 
     /// 터미널의 프로그램이 암호 문서를 읽으려 한다. 판을 열어 묻되 초점은 그대로 둔다.

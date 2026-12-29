@@ -167,7 +167,7 @@ final class Assistant {
     }
 
     /// 조각의 이름이 붙인 파일이 아니라 고른 글의 것인가
-    static func isChoice(_ chip: String) -> Bool { chip.wholeMatch(of: /고른 글 \d+문단/) != nil }
+    static func isChoice(_ chip: String) -> Bool { chip.wholeMatch(of: /(선택한|고른) 글 \d+문단/) != nil }
 
     weak var host: AssistHost?
     private let center: AssistCenter

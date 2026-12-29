@@ -826,10 +826,10 @@ struct AssistTests {
         stage.send("기다리는 말")
         let own = try browse(stage)
         own.press(.carriageReturn)
-        #expect(asked == 1 && stage.assistant.turns.count == 2 && own.note.contains("답이 끝난 뒤에"))
+        #expect(asked == 1 && stage.assistant.turns.count == 2 && own.note.contains("답이 끝난 후"))
         stage.touch("go")
         stage.finish()
-        #expect(!own.note.contains("답이 끝난 뒤에"), "이제 열 수 있다")
+        #expect(!own.note.contains("답이 끝난 후"), "이제 열 수 있다")
         goes = true
         try browse(stage).press(.carriageReturn)
         #expect(asked == 2 && stage.assistant.turns.map(\.ask) == ["앞의 것"])
@@ -2028,6 +2028,8 @@ extension AssistTests {
         stage.bench.page.refresh()
         stage.bench.settle()
         stage.send("다듬어")
+        // 고른 글은 자료가 아니다. 문구로 가리므로, 만드는 말과 0.5.0까지 저장된 말을 모두 알아보아야 지난 대화를 이을 때 붙인 파일로 가지 않는다.
+        #expect(stage.assistant.turns.last?.chips.first.map(Assistant.isChoice) == true && Assistant.isChoice("고른 글 2문단") && !Assistant.isChoice("선택한 글.hwpx"))
         stage.finish()
         // 그사이 앞에 문단이 끼고 다른 글을 골랐다.
         try stage.bench.session.run([EngineOperation("text.insert", ["at": "s1/p1@0", "text": "새 줄\n"])])

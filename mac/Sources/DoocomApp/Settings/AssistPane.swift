@@ -91,7 +91,7 @@ final class AssistPane: NSView {
     static var askClear: () -> Bool = {
         let alert = NSAlert()
         (alert.messageText, alert.informativeText) = ("보관한 대화를 모두 삭제하겠습니까?", "모든 문서의 지난 대화가 삭제됩니다. 이 동작은 취소할 수 없습니다. 문서는 변경되지 않습니다.")
-        alert.addButton(withTitle: "모두 지우기").hasDestructiveAction = true
+        alert.addButton(withTitle: "모두 삭제").hasDestructiveAction = true
         alert.addButton(withTitle: "취소").keyEquivalent = "\u{1b}"
         return alert.runModal() == .alertFirstButtonReturn
     }

@@ -166,8 +166,8 @@ extension SparkleEngine: SPUUserDriver {
         let reason = (error.userInfo[SPUNoUpdateFoundReasonKey] as? NSNumber).flatMap { SPUNoUpdateFoundReason(rawValue: $0.int32Value) }
         let next = (error.userInfo[SPULatestAppcastItemFoundKey] as? SUAppcastItem).map { "새 버전 \($0.displayVersionString)" } ?? "새 버전"
         return switch reason {
-        case .systemIsTooOld: UpdateTrouble("\(next)은 이 Mac의 macOS에서 사용할 수 없습니다. macOS를 업데이트한 후 다시 확인하세요.", [])
-        case .systemIsTooNew, .hardwareDoesNotSupportARM64: UpdateTrouble("\(next)은 이 Mac에서 사용할 수 없습니다.", [])
+        case .systemIsTooOld: UpdateTrouble("\(Wording.with("은", "는", after: next)) 이 Mac의 macOS에서 사용할 수 없습니다. macOS를 업데이트한 후 다시 확인하세요.", [])
+        case .systemIsTooNew, .hardwareDoesNotSupportARM64: UpdateTrouble("\(Wording.with("은", "는", after: next)) 이 Mac에서 사용할 수 없습니다.", [])
         default: nil
         }
     }

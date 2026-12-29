@@ -210,7 +210,7 @@ struct LivePanelTests {
     func typingShape() throws {
         let bench = try Bench.report(.caret("s1/p3@3"))
         let (dialog, hand) = try open(.charShape, in: bench)
-        #expect(dialog.view.descendants(NSTextField.self).contains { $0.stringValue.contains("고른 글이 없어") })
+        #expect(dialog.view.descendants(NSTextField.self).contains { $0.stringValue.contains("선택한 글이 없어") })
         try hand.set("크기", "30")
         settle()
         #expect(size(bench) == "30pt")
@@ -309,7 +309,7 @@ struct LivePanelTests {
         document.save(nil)
         settle(0.2)
         #expect(try Data(contentsOf: url) == before)
-        #expect(bench.window.workspace.status.message?.text.contains("수가 아니라") == true, "\(bench.window.workspace.status.message?.text ?? "")")
+        #expect(bench.window.workspace.status.message?.text.contains("숫자가 아니어서") == true, "\(bench.window.workspace.status.message?.text ?? "")")
         document.save(nil)
         settle(0.2)
         #expect(try Data(contentsOf: url) != before)

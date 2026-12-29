@@ -217,7 +217,7 @@ final class RecordRow: NSView {
         document.isHidden = hit.isHere
         let words = Label(hit.words ?? Self.when(hit.record.changed), Typeface.label, Palette.secondaryText)
         let detail = row([document, words], spacing: 4)
-        let close = CloseMark("지우기") { onDelete() }
+        let close = CloseMark("삭제") { onDelete() }
         for own in [title, words] {
             own.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             own.lineBreakMode = .byTruncatingTail
@@ -236,7 +236,7 @@ final class RecordRow: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(Self.spoken(hit))
-        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "지우기") { [weak self] in self?.onDelete(); return true }])
+        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "삭제") { [weak self] in self?.onDelete(); return true }])
     }
 
     @available(*, unavailable)

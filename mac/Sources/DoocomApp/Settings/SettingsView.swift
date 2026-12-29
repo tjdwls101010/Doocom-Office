@@ -89,7 +89,7 @@ final class SettingsView: Surface {
     // MARK: 단축키
 
     private func makeShortcuts() {
-        let box = TextBox("기능 찾기", placeholder: "바꿀 기능 찾기", icon: .symbol("magnifyingglass")) { [weak self] in self?.list.search($0) }
+        let box = TextBox("기능 검색", placeholder: "변경할 기능 검색", icon: .symbol("magnifyingglass")) { [weak self] in self?.list.search($0) }
         let set = PushButton("이 키로 변경") { [weak self] in self?.assign() }
         let off = PushButton("끄기") { [weak self] in self?.change { $0[$1] = [] } }
         let reset = PushButton("기본값으로 복원") { [weak self] in self?.change { $0[$1] = nil } }

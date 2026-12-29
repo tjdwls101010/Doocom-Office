@@ -79,7 +79,7 @@ struct HistoryTests {
         #expect(Screen.faults(in: pane).isEmpty, "\(Screen.faults(in: pane))")
         status.act?.press()
         #expect(bench.session.paragraphs.map(\.text) == before && status.message == nil)
-        #expect(names(pane) == ["문서를 연 시점", "입력", "입력", "버린 작업 되살리기*"])
+        #expect(names(pane) == ["문서를 연 시점", "입력", "입력", "삭제된 작업 복구*"])
         bench.page.undo(nil)
         bench.window.refreshNow()
         try write("오타", at: "s1/p9@0", bench)

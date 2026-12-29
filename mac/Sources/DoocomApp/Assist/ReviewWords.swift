@@ -248,16 +248,16 @@ struct AssistIdea: Equatable {
         let fill = AssistIdea(icon: "square.and.pencil", title: "양식 채우기", ask: "이 양식에 무엇을 채워야 하는지 살펴보고, 내가 알려 줘야 할 것을 물어봐 줘.", edits: false)
         let own: [AssistIdea] = switch focus {
         case .text: [
-                AssistIdea(icon: "arrow.down.right.and.arrow.up.left", title: "짧고 또렷하게 다듬기", ask: "고른 글을 뜻은 그대로 두고 더 짧고 또렷하게 다듬어 줘."),
-                AssistIdea(icon: "building.columns", title: "공문서 말투로 바꾸기", ask: "고른 글을 공문서에 맞는 말투로 바꿔 줘. 내용은 그대로 둬."),
-                AssistIdea(icon: "checkmark.circle", title: "맞춤법과 띄어쓰기 고치기", ask: "고른 글의 맞춤법과 띄어쓰기를 고쳐 줘. 다른 것은 바꾸지 마."),
-                AssistIdea(icon: "text.alignleft", title: "쉽게 풀어 설명하기", ask: "고른 글이 무슨 뜻인지 쉬운 말로 설명해 줘. 문서는 고치지 마.", edits: false),
-                AssistIdea(icon: "number", title: "앞뒤 숫자가 맞는지 보기", ask: "고른 글의 숫자가 문서의 다른 곳과 맞는지 살펴봐 줘. 고치지는 말고 어긋난 곳만 알려 줘.", edits: false),
+                AssistIdea(icon: "arrow.down.right.and.arrow.up.left", title: "짧고 또렷하게 다듬기", ask: "선택한 글을 뜻은 그대로 두고 더 짧고 또렷하게 다듬어 줘."),
+                AssistIdea(icon: "building.columns", title: "공문서 말투로 바꾸기", ask: "선택한 글을 공문서에 맞는 말투로 바꿔 줘. 내용은 그대로 둬."),
+                AssistIdea(icon: "checkmark.circle", title: "맞춤법과 띄어쓰기 고치기", ask: "선택한 글의 맞춤법과 띄어쓰기를 고쳐 줘. 다른 것은 바꾸지 마."),
+                AssistIdea(icon: "text.alignleft", title: "쉽게 풀어 설명하기", ask: "선택한 글이 무슨 뜻인지 쉬운 말로 설명해 줘. 문서는 고치지 마.", edits: false),
+                AssistIdea(icon: "number", title: "앞뒤 숫자가 맞는지 보기", ask: "선택한 글의 숫자가 문서의 다른 곳과 맞는지 살펴봐 줘. 고치지는 말고 어긋난 곳만 알려 줘.", edits: false),
             ]
         case .table: [
-                AssistIdea(icon: "sum", title: "합계가 맞는지 보기", ask: "고른 표의 합계와 숫자가 맞는지 계산해 봐 줘. 고치지는 말고 어긋난 곳만 알려 줘.", edits: false),
-                AssistIdea(icon: "tablecells", title: "표 보기 좋게 다듬기", ask: "고른 표를 읽기 쉽게 다듬어 줘. 숫자는 오른쪽, 제목 줄은 가운데로 맞추고 내용은 그대로 둬."),
-                AssistIdea(icon: "text.alignleft", title: "표를 글로 풀어 쓰기", ask: "고른 표의 내용을 두세 문장으로 설명해 줘. 문서는 고치지 마.", edits: false),
+                AssistIdea(icon: "sum", title: "합계가 맞는지 보기", ask: "선택한 표의 합계와 숫자가 맞는지 계산해 봐 줘. 고치지는 말고 어긋난 곳만 알려 줘.", edits: false),
+                AssistIdea(icon: "tablecells", title: "표 보기 좋게 다듬기", ask: "선택한 표를 읽기 쉽게 다듬어 줘. 숫자는 오른쪽, 제목 줄은 가운데로 맞추고 내용은 그대로 둬."),
+                AssistIdea(icon: "text.alignleft", title: "표를 글로 풀어 쓰기", ask: "선택한 표의 내용을 두세 문장으로 설명해 줘. 문서는 고치지 마.", edits: false),
             ]
         case .none: [
                 AssistIdea(icon: "text.alignleft", title: "문서를 짧게 요약하기", ask: "이 문서의 핵심을 다섯 줄 안으로 요약해 줘. 문서는 고치지 마.", edits: false),

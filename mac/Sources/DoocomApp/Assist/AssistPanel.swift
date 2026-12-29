@@ -478,7 +478,7 @@ final class AssistPanel: Surface {
         if let closing, closing == Self.press { return }
         if let browsing { return browsing.popover.performClose(nil) }
         let own = RecordList(width: bounds.width - 20, tallest: max(220, scroll.frame.height * 0.6)) { [weak self] in self?.find($0) ?? [] }
-        own.trouble = { [weak self] in self?.assistant.isWorking == true ? "답이 끝난 뒤에 다른 대화를 열 수 있습니다" : nil }
+        own.trouble = { [weak self] in self?.assistant.isWorking == true ? "답이 끝난 후 다른 대화를 열 수 있습니다" : nil }
         own.onOpen = { [weak self] in self?.open($0) }
         own.onDelete = { [weak self, weak own] in
             if self?.center.records.remove([$0.record.id]) == false { own?.tell("삭제할 수 없습니다. 대화는 그대로 있습니다") } else { own?.untell() }

@@ -68,7 +68,7 @@ enum AttachmentReader {
     /// 글은 PDFKit이 뽑는다. 글이 없으면(훑어 만든 PDF) 붙이지 않고 그렇다고 말한다.
     private static func readPDF(_ url: URL) throws -> AssistAttachment {
         guard let pdf = PDFDocument(url: url) else { throw EngineError(reason: "PDF를 열 수 없습니다") }
-        guard let text = text(pdf) else { throw EngineError(reason: "글이 들어 있지 않은 PDF입니다. 쪽을 그림으로 저장해 붙여 주세요") }
+        guard let text = text(pdf) else { throw EngineError(reason: "글이 들어 있지 않은 PDF입니다. 쪽을 그림으로 저장해 붙이세요") }
         return try AssistAttachment(opening: url, text: text)
     }
 
@@ -91,7 +91,7 @@ enum AttachmentReader {
         guard let image = NSBitmapImageRep(data: data), let png = image.representation(using: .png, properties: [:]) else { throw EngineError(reason: "그림을 열 수 없습니다") }
         if png.count <= 8_000_000 { return (png, "png") }
         if isClear(image) {
-            guard png.count <= largest else { throw EngineError(reason: "투명한 곳이 있는 그림이라 PNG로 바꿨더니 20MB를 넘습니다. 크기를 줄여 붙여 주세요") }
+            guard png.count <= largest else { throw EngineError(reason: "투명한 부분이 있어 PNG로 변환한 그림이 20MB를 넘습니다. 크기를 줄여 붙이세요") }
             return (png, "png")
         }
         guard let photo = image.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else { return (png, "png") }
