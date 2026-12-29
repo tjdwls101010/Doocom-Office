@@ -6,7 +6,7 @@ mod common;
 
 use common::{arguments::*, *};
 use doocom_engine::{FileFormat, Operation, Past, Session, Spot, SpotKind};
-use doocom_model::{document::Document, position::Position};
+use doocom_model::{document::Document, paragraph::ControlKind, position::Position};
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 
@@ -889,6 +889,103 @@ fn 구역_설정을_되돌리면_그때의_번호도_온다() {
     };
     assert!(outline(&saved).is_some());
     assert_eq!(outline(session.document()), outline(&saved));
+}
+
+/// 문단을 지우면 머리말은 옆 문단으로 간다. 그 머리말까지 고쳤으면 한 문단만 되돌려도 머리말이 둘이 되거나 없어지지 않는다.
+#[test]
+fn 고친_머리말이_옆_문단으로_갔어도_하나다() {
+    let headers = |own: &Document| {
+        let every = own.every_paragraph().flat_map(|(_, own)| own.controls());
+        every.filter(|(_, own)| own.kind == ControlKind::HeaderFooter).count()
+    };
+    let mut session = with(&["하나", "둘", "셋"]);
+    run(&mut session, "page.header", json!({ "at": "s1/p1", "text": "머리" }));
+    let before = session.document().clone();
+    let step = session.history()[1].id;
+    run(
+        &mut session,
+        "text.insert",
+        json!({ "at": "s1/p1/h1/p1@0", "text": "새 " }),
+    );
+    run(&mut session, "para.delete", json!({ "from": "s1/p1", "to": "s1/p1" }));
+    write(&mut session, "s1/p2", " 딴 일");
+    assert!(session.compare_with_past(Past::Step(step)));
+    let own = spots(&mut session);
+    assert_eq!(own.len(), 3, "{own:#?}");
+    for one in &own {
+        session.revert_compared(&one.ids).unwrap();
+        assert_eq!(headers(session.document()), 1, "{:?} {}", one.kind, one.at);
+        // 얽히지 않은 곳은 함께 돌아가지 않는다.
+        let other = texts(&session).iter().any(|own| own == "셋 딴 일");
+        assert_eq!(other, one.kind != SpotKind::Text, "{:?} {}", one.kind, one.at);
+        session.undo();
+    }
+    undo_each(&mut session, false, "");
+    assert_eq!(plain(session.document()), plain(&before));
+}
+
+/// 나눈 구역의 첫 문단에서 글만 되돌리면 구역은 그대로다.
+#[test]
+fn 나눈_구역의_첫_문단을_되돌려도_구역의_설정이_있다() {
+    let mut session = six();
+    run(&mut session, "section.split", json!({ "at": "s1/p4" }));
+    let split = session.document().clone();
+    run(
+        &mut session,
+        "text.insert",
+        json!({ "at": "s2/p1@2", "text": " 새 글" }),
+    );
+    let own = spots(&mut session);
+    let text = own.iter().find(|own| own.kind == SpotKind::Text).unwrap();
+    session.revert_compared(&text.ids).unwrap();
+    assert_eq!(*session.document(), split);
+}
+
+/// 이름과 모양을 함께 바꾼 스타일도 하나로 되돌아온다. 지우고 새로 만든 것은 둘이다.
+#[test]
+fn 이름과_모양을_함께_바꾼_스타일은_둘이_되지_않는다() {
+    let names = |session: &Session| -> Vec<String> {
+        let all = &session.document().styles.named;
+        all.iter().map(|own| own.name.clone()).collect()
+    };
+    let mut session = workshop();
+    let before = names(&session);
+    session.compare_with_past(Past::Step(0));
+    run(
+        &mut session,
+        "style.edit",
+        json!({ "style": before[0], "name": "새 이름", "char": { "bold": true } }),
+    );
+    let own = spots(&mut session);
+    let style = own
+        .iter()
+        .find(|own| own.label.as_deref() == Some(&before[0][..]))
+        .unwrap();
+    session.revert_compared(&style.ids).unwrap();
+    assert_eq!(names(&session), before);
+    session.undo();
+    assert!(undo_each(&mut session, true, ""));
+    assert_eq!(names(&session), before);
+
+    let mut session = workshop();
+    session.compare_with_past(Past::Step(0));
+    run(&mut session, "style.delete", json!({ "style": before[1] }));
+    run(
+        &mut session,
+        "style.create",
+        json!({ "name": "아주 새것", "char": { "bold": true } }),
+    );
+    let own = spots(&mut session);
+    let style = own
+        .iter()
+        .find(|own| own.label.as_deref() == Some(&before[1][..]))
+        .unwrap();
+    session.revert_compared(&style.ids).unwrap();
+    let now = names(&session);
+    assert!(
+        now.contains(&before[1]) && now.contains(&"아주 새것".to_owned()),
+        "{now:?}"
+    );
 }
 
 /// 구역을 나눈 뒤 바꾼 용지와 단도 말하고, 쪽 테두리는 번호가 아니라 그 선으로 견준다.

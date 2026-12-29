@@ -14,10 +14,10 @@ use crate::{
 };
 use doocom_model::{
     document::Document,
-    paragraph::{Control, Paragraph},
+    number::PageEdge,
+    paragraph::{Control, ControlKind, Paragraph, Setting},
     position::ParagraphPath,
     resource::Resource,
-    source_token::SourceToken,
     step::Side,
     style::{FromOne, ResourceId, Script, Styles},
 };
@@ -64,7 +64,7 @@ pub struct Comparison {
 fn numbered_like(from: &Document, to: &Document) -> Document {
     let mut out = with_pictures_like(from, to);
     // 그 스타일을 쓰던 문단이 모두 다른 스타일이 된 것으로 보이지 않게 한다. 이름을 바꾼 것은 문서의 설정으로 따로 센다.
-    let renamed = renamed(&from.styles, &to.styles);
+    let renamed = renamed(from, to);
     if !renamed.is_empty() {
         let named = &mut Arc::make_mut(&mut out.styles).named;
         renamed.into_iter().for_each(|(at, name)| named[at].name = name);
@@ -344,6 +344,14 @@ impl Session {
             .and_then(|own| own.like_now.as_ref())
             .map_or_else(|| self.document().resources.clone(), |(_, own)| own.resources.clone());
         let known = broken(self.document());
+        let was = own.and_then(|own| own.like_now.as_ref()).map(|(_, own)| own);
+        let (placed_now, placed_was) = (placed(self.document()), was.map(placed).unwrap_or_default());
+        let mine = every_placed(self.document()).map(Arc::as_ptr).collect::<HashSet<_>>();
+        let theirs = was.map(|own| every_placed(own).map(Arc::as_ptr).collect::<HashSet<_>>());
+        let is_shared = |own: &Arc<Control>| {
+            let at = Arc::as_ptr(own);
+            mine.contains(&at) && theirs.as_ref().is_some_and(|all| all.contains(&at))
+        };
         let (draft, done) = loop {
             let mut draft = Draft::new(self.document());
             // 그때만 있던 그림을 되살리면 그 그림도 목록에 있어야 한다.
@@ -357,11 +365,29 @@ impl Session {
             let torn: HashSet<_> = broken(&draft.document).difference(&known).copied().collect();
             // 문단을 나누었으면 책갈피는 한 조각에 있다. 다른 조각만 되돌려 그것까지 되살리면 둘이 된다.
             let doubled = &doubled(&draft.document) - &doubled(self.document());
-            if torn.is_empty() && doubled.is_empty() {
+            // 문단을 지우며 옆 문단으로 간 머리말을 고치기까지 했으면 둘이 같은 것인 줄 모른다. 한쪽만 되돌리면 둘이 되거나 없어진다.
+            let placed = placed(&draft.document);
+            let count = |all: &HashMap<_, usize>, key| all.get(key).copied().unwrap_or(0);
+            let strayed: HashSet<_> = placed_now
+                .keys()
+                .chain(placed_was.keys())
+                .chain(placed.keys())
+                .filter(|key| {
+                    let (now, was) = (count(&placed_now, key), count(&placed_was, key));
+                    !(now.min(was)..=now.max(was)).contains(&count(&placed, key))
+                })
+                .copied()
+                .collect();
+            if torn.is_empty() && doubled.is_empty() && strayed.is_empty() {
                 break (draft, done);
             }
             // 두 문단에 걸친 누름틀이나 하이퍼링크는 한쪽만 되돌리면 짝을 잃는다. 다른 쪽도 함께 되돌린다.
-            let others: Vec<SpotId> = counted.review.holding(self.document(), &torn, &doubled).collect();
+            let is_one = |own: &Arc<Control>| {
+                own.pair.is_some() && torn.contains(&own.pair)
+                    || doubled.contains(&Arc::as_ptr(own))
+                    || strayed.contains(&place_of(own)) && belongs_to_place(own) && !is_shared(own)
+            };
+            let others: Vec<SpotId> = counted.review.holding(self.document(), is_one).collect();
             let count = chosen.len();
             chosen.extend(others);
             if chosen.len() == count {
@@ -387,6 +413,27 @@ fn has_deep(own: &Paragraph, is_one: &impl Fn(&Arc<Control>) -> bool) -> bool {
         || own
             .inside(&ParagraphPath::body(0, 0))
             .any(|(_, own)| has_deep(own, is_one))
+}
+
+/// 글이 아니라 자리에 매인 것들. 구역과 단의 설정은 저마다의 규칙이 있어 뺀다.
+fn every_placed(document: &Document) -> impl Iterator<Item = &Arc<Control>> {
+    let every = document.every_paragraph().flat_map(|(_, own)| unseen(own));
+    every.filter(|own| belongs_to_place(own) && !matches!(own.kind, ControlKind::SectionStart | ControlKind::Columns))
+}
+
+/// 무엇이 매인 것인가. 머리말과 꼬리말은 따로 센다.
+fn place_of(own: &Control) -> (ControlKind, Option<bool>) {
+    let is_header = match &own.setting {
+        Some(Setting::HeaderFooter(own)) => Some(own.edge == PageEdge::Top),
+        _ => None,
+    };
+    (own.kind, is_header)
+}
+
+fn placed(document: &Document) -> HashMap<(ControlKind, Option<bool>), usize> {
+    let mut out = HashMap::new();
+    every_placed(document).for_each(|own| *out.entry(place_of(own)).or_default() += 1);
+    out
 }
 
 /// 두 곳에 있는, 글에 달린 보이지 않는 것(책갈피)
@@ -419,15 +466,8 @@ impl Review {
         })
     }
 
-    /// 앞의 문단이나 지금 문단에 이 짝의 한쪽이 든 곳들
-    fn holding(
-        &self,
-        now: &Document,
-        pairs: &HashSet<Option<SourceToken>>,
-        doubled: &HashSet<*const Control>,
-    ) -> impl Iterator<Item = SpotId> {
-        let is_one =
-            |own: &Arc<Control>| own.pair.is_some() && pairs.contains(&own.pair) || doubled.contains(&Arc::as_ptr(own));
+    /// 앞의 문단이나 지금 문단에 이런 것이 든 곳들
+    fn holding(&self, now: &Document, is_one: impl Fn(&Arc<Control>) -> bool) -> impl Iterator<Item = SpotId> {
         let has = move |own: &Paragraph| has_deep(own, &is_one);
         self.entries.iter().filter_map(move |own| {
             let mut was = own.change.was().iter().map(|own| &own.own);
