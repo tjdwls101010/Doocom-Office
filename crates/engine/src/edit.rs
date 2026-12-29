@@ -447,6 +447,17 @@ impl Draft {
                 own.insert_inline(start + nth, Inline::Control(column), Some(shape));
             }
             own.breaks.columns = now.breaks.columns;
+            // 그때는 구역의 첫 문단이 아니었다. 글을 되돌렸다고 나눈 구역이 설정을 잃지 않는다.
+            let begins = |own: &Paragraph| own.controls().any(|(_, own)| own.kind == ControlKind::SectionStart);
+            if !begins(&own) {
+                let all = now
+                    .controls()
+                    .filter(|(_, own)| own.kind == ControlKind::SectionStart && !is_lent(own));
+                for (nth, (_, setup)) in all.enumerate() {
+                    own.insert_inline(nth, Inline::Control(setup.clone()), Some(shape));
+                }
+                own.breaks.section = now.breaks.section;
+            }
         }
         let is_in = |all: &[Arc<Control>], own: &Arc<Control>| all.iter().any(|other| Arc::ptr_eq(own, other));
         let elsewhere: Vec<_> = self

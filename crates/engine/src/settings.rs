@@ -15,7 +15,10 @@ use doocom_model::{
         Script, StyleId, Styles, TabStops,
     },
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SettingKey {
@@ -143,6 +146,26 @@ fn section(document: &Document, at: usize) -> Option<impl PartialEq + use<>> {
     Some((setup, fills, outline, masters(document, at)))
 }
 
+/// 두 문서에서 이 스타일이 같은가. 다음 스타일의 이름을 바꾼 것은 그 스타일의 일이지 이것이 달라진 것이 아니다.
+fn same_style(one: &Document, other: &Document, name: &str) -> bool {
+    let (mut own, theirs) = (style(one, name), style(other, name));
+    if own == theirs {
+        return true;
+    }
+    if let (Some(own), Some(theirs)) = (&mut own, &theirs)
+        && own.next != theirs.next
+    {
+        let mut all = renamed(one, other).into_iter();
+        let is_next = |(at, new): &(usize, String)| {
+            Some(&one.styles.named[*at].name) == own.next.as_ref() && Some(new) == theirs.next.as_ref()
+        };
+        if all.any(|own| is_next(&own)) {
+            own.next.clone_from(&theirs.next);
+        }
+    }
+    own == theirs
+}
+
 /// 저쪽 표의 `id`번 것이 이 표에서는 몇 번인가. 없으면 더한다.
 fn place<T: Clone + PartialEq>(all: &mut FromOne<T>, theirs: &FromOne<T>, id: u32) -> Option<u32> {
     let own = theirs.get(id)?;
@@ -153,16 +176,24 @@ fn place<T: Clone + PartialEq>(all: &mut FromOne<T>, theirs: &FromOne<T>, id: u3
     Some(known.map_or_else(|| all.push(own.clone()), |at| at as u32 + 1))
 }
 
-/// 이름만 바꾼 스타일의 자리와 새 이름
-pub(crate) fn renamed(old: &Styles, new: &Styles) -> Vec<(usize, String)> {
+/// 이름을 바꾼 스타일의 자리와 새 이름. 모양까지 달라졌으면 지우고 새로 만든 것일 수 있어, 그 스타일을 쓰던 문단이 지금도 그 자리의 스타일을 쓰는지 본다.
+pub(crate) fn renamed(old: &Document, new: &Document) -> Vec<(usize, String)> {
+    let users = |own: &Document, at: usize| -> HashSet<String> {
+        let every = own.every_paragraph().filter(|(_, own)| own.style.0 as usize == at);
+        every
+            .map(|(_, own)| own.plain_text())
+            .filter(|own| !own.trim().is_empty())
+            .collect()
+    };
+    let is_kept = |at: usize| !users(old, at).is_disjoint(&users(new, at));
+    let (old, new) = (&*old.styles, &*new.styles);
     let has = |all: &Styles, name: &str| all.named.iter().any(|own| own.name == name);
     let both = old.named.iter().zip(&new.named).enumerate();
-    let own = both.filter(|(_, (a, b))| {
-        a.name != b.name
-            && !has(new, &a.name)
-            && !has(old, &b.name)
-            && old.para_shape(a.para_shape) == new.para_shape(b.para_shape)
-            && old.char_shape(a.char_shape) == new.char_shape(b.char_shape)
+    let own = both.filter(|(at, (a, b))| {
+        let is_other = a.name != b.name && !has(new, &a.name) && !has(old, &b.name);
+        let looks_same = old.para_shape(a.para_shape) == new.para_shape(b.para_shape)
+            && old.char_shape(a.char_shape) == new.char_shape(b.char_shape);
+        is_other && (looks_same || is_kept(*at))
     });
     own.map(|(at, (_, b))| (at, b.name.clone())).collect()
 }
@@ -207,9 +238,7 @@ impl SettingKey {
             },
             SettingKey::Section(own) => section(one, *own) == section(other, *own),
             SettingKey::Columns(own) => columns(one, *own) == columns(other, *own),
-            SettingKey::Style(name) => {
-                Arc::ptr_eq(&one.styles, &other.styles) || style(one, name) == style(other, name)
-            }
+            SettingKey::Style(name) => Arc::ptr_eq(&one.styles, &other.styles) || same_style(one, other, name),
             SettingKey::Document => one.setup == other.setup,
             SettingKey::Information => one.information == other.information,
         }
@@ -246,7 +275,7 @@ impl SettingKey {
             (SettingKey::Document, ..) => draft.document.setup = was.setup.clone(),
             (SettingKey::Page(_), Some(old), Some(now)) => Arc::make_mut(now).page = old.page,
             (SettingKey::Section(at), Some(old), Some(_)) => {
-                // 번호는 그 문서의 표에서의 것이다. 그때만 있던 개요 번호와 테두리는 지금 표에 더한다.
+                // 번호는 그 문서의 표에서의 것이다. 그때만 있던 개요 번호와 테두리는 지금 표에 더한다. 그 안의 번호(번호의 글자 모양, 테두리의 그림)와 바탕쪽은 그대로 옮긴다: 고치는 명령이 없어 처음 연 때의 것이고, 그것은 갈라진 두 표에서도 같은 번호다. 고치는 명령을 두면 여기서도 옮겨야 한다.
                 let (mut setup, theirs) = (old.setup, &was.styles);
                 let outline = draft.with_styles(|styles| {
                     let borders = &mut setup.borders;
@@ -278,14 +307,17 @@ impl SettingKey {
                 };
                 let own = was.styles.named[place].clone();
                 let next = was.styles.named.get(own.next.0 as usize).map(|own| own.name.clone());
+                let renamed = renamed(was, &draft.document);
+                let is_renamed = |place: usize| renamed.iter().any(|(at, _)| *at == place);
+                // 다음 스타일의 이름을 바꿨으면 이름은 없어도 그 자리에 있다.
+                let kept_next = is_renamed(own.next.0 as usize).then_some(own.next.0 as usize);
                 draft.with_styles(|styles| {
-                    // 이름만 바꿨으면 그 이름부터 되돌린다. 새로 더하면 그 스타일을 쓰던 문단은 바꾼 이름에 남는다.
-                    let renamed = renamed(&was.styles, styles).into_iter().find(|(at, _)| *at == place);
-                    if let Some((at, _)) = renamed {
-                        styles.named[at].name.clone_from(&own.name);
+                    // 이름을 바꿨으면 그 이름부터 되돌린다. 새로 더하면 그 스타일을 쓰던 문단은 바꾼 이름에 남는다.
+                    if is_renamed(place) {
+                        styles.named[place].name.clone_from(&own.name);
                     }
-                    // 스타일의 모양은 문단의 것과 같은 표에 있다. 그 모양을 입힌 문단처럼 옮긴다.
-                    let mut like = Paragraph::new(own.para_shape, StyleId(0), own.char_shape);
+                    // 스타일의 모양은 문단의 것과 같은 표에 있다. 그 모양을 입힌 문단처럼 옮긴다. 없는 스타일을 주어 다른 스타일까지 끌어오지 않게 한다.
+                    let mut like = Paragraph::new(own.para_shape, StyleId(u32::MAX), own.char_shape);
                     transplant([(&*was.styles, &mut like)], styles);
                     let known = styles.named.iter().position(|own| own.name == *name);
                     let at = known.unwrap_or(styles.named.len());
@@ -293,6 +325,7 @@ impl SettingKey {
                         .named
                         .iter()
                         .position(|own| Some(&own.name) == next.as_ref())
+                        .or(kept_next)
                         .unwrap_or(at);
                     let new = NamedStyle {
                         para_shape: like.para_shape,

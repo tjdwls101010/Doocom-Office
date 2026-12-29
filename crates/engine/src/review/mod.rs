@@ -580,7 +580,8 @@ impl Session {
                 .filter_map(|(from, to)| Some(resolve(from)?..resolve(to)?));
             let written: Vec<Area> = written.flat_map(|range| pages.areas_on(&range, on.clone())).collect();
             let caret = |at: &Address| {
-                let position = resolve(at)?;
+                // 바뀐 곳이 수백이어도 보이는 쪽의 것만 자리를 구한다. 굴릴 때마다 하는 일이다.
+                let position = resolve(at).filter(|own| lines.contains_key(&own.path))?;
                 let own = pages.caret(&doocom_layout::Spot {
                     position,
                     line_end: false,

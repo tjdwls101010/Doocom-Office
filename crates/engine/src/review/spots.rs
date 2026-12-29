@@ -716,14 +716,17 @@ impl Review {
         }
         // 글을 표로 바꾼 것처럼 다른 곳으로 간 숫자는 없어진 것이 아니다.
         let lost = lost(&texts.0, &texts.1);
-        let mut left = lost;
+        let mut left: HashMap<_, usize> = HashMap::new();
+        lost.into_iter().for_each(|own| *left.entry(own).or_default() += 1);
         figures.retain(|own| {
             own.after.is_some()
                 || left
-                    .iter()
-                    .position(|lost| *lost == own.before)
-                    .map(|at| left.remove(at))
-                    .is_some()
+                    .get_mut(&own.before)
+                    .filter(|count| **count > 0)
+                    .is_some_and(|count| {
+                        *count -= 1;
+                        true
+                    })
         });
         let is_new = |own: &Spot| matches!(own.kind, SpotKind::Filled | SpotKind::Begun);
         let unfilled = spots.iter().any(is_new).then(|| unfilled(now)).flatten();
