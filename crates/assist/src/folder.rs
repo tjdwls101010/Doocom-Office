@@ -57,9 +57,7 @@ pub type Convert<T> = Box<dyn Fn(&[u8]) -> Option<T> + Send + Sync>;
 pub enum FolderError {
     #[error("폴더를 읽지 못했다")]
     Unreadable,
-    #[error(
-        "홈 폴더, 디스크 전체, 라이브러리 안의 폴더(OneDrive, Google Drive, Dropbox가 두는 곳도 여기다)는 붙일 수 없다. 다른 폴더를 고르거나 파일을 하나씩 붙인다"
-    )]
+    #[error("홈 폴더, 디스크 전체, 라이브러리 안의 폴더는 붙일 수 없다. 다른 폴더를 고르거나 파일을 하나씩 붙인다")]
     TooWide,
     #[error("붙일 수 있는 파일이 없다. hwp, hwpx, PDF, 그림, 글로 된 파일을 붙일 수 있다")]
     Empty,
@@ -765,9 +763,12 @@ fn kind_of(place: &Path) -> Result<Option<FileKind>, ()> {
 fn is_too_wide(place: &Path, home: Option<&Path>) -> bool {
     let home = home.and_then(|own| own.canonicalize().ok());
     let holds_home = home.as_deref().is_some_and(|home| home.starts_with(place));
-    let is_library = home.is_some_and(|home| {
-        place.starts_with(home.join("Library")) && !place.starts_with(home.join("Library/Mobile Documents/"))
-    });
+    // OneDrive, Google Drive, Dropbox와 iCloud Drive는 여기에 있다. 드라이브 하나보다 넓은 곳은 막는다.
+    let is_cloud = |home: &Path| {
+        let clouds = home.join("Library/CloudStorage");
+        place.starts_with(home.join("Library/Mobile Documents/")) || place.starts_with(&clouds) && place != clouds
+    };
+    let is_library = home.is_some_and(|home| place.starts_with(home.join("Library")) && !is_cloud(&home));
     let is_volume = place
         .parent()
         .is_none_or(|own| own == Path::new("/") || own == Path::new("/Volumes"));
