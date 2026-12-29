@@ -121,7 +121,10 @@ impl Trail {
         same.sort_unstable();
         let mut out = in_order(&same);
         for (olds, news) in gaps(&out, olds, news) {
-            let near = alike(old, &olds, new, &news);
+            let near = match self.is_loose {
+                true => alike_many(old, &olds, new, &news),
+                false => alike(old, &olds, new, &news),
+            };
             if self.is_loose {
                 for (olds, news) in gaps(&near, &olds, &news) {
                     let pairs = olds.iter().copied().zip(news.iter().copied());
@@ -373,7 +376,7 @@ fn moved_inside(texts: &HashMap<ParagraphPath, Vec<Step>>, path: ParagraphPath) 
 }
 
 /// 짝들 가운데 차례가 그대로인 가장 많은 것. 첫 수로 늘어서 있어야 한다.
-fn in_order(own: &[(usize, usize)]) -> Vec<(usize, usize)> {
+pub fn in_order(own: &[(usize, usize)]) -> Vec<(usize, usize)> {
     // `ends[n]`은 길이가 n+1인 가장 좋은 줄의 끝이고, `before`는 그 앞의 것이다.
     let mut ends: Vec<usize> = vec![];
     let mut before: Vec<Option<usize>> = vec![];
@@ -408,6 +411,53 @@ fn gaps(pairs: &[(usize, usize)], olds: &[usize], news: &[usize]) -> Vec<(Vec<us
 
 /// 이보다 많은 문단이 한곳에서 바뀌었으면 비슷한 것을 찾지 않는다. 걸리는 시간이 두 수의 곱이다.
 const MOST: usize = 200;
+/// 그만큼씩 나누어 견주는 일은 이만큼만 한다.
+const WINDOWS: usize = 12;
+
+fn seen<'a>(all: &'a [Placed], own: &[usize]) -> Vec<Seen<'a>> {
+    own.iter().map(|at| Seen::of(&all[*at].1)).collect()
+}
+
+/// `alike`가 견주지 않을 만큼 많으면 먼저 양 끝에서 하나씩 짝짓고, 남은 것이 그래도 많으면 앞에서부터 나누어 견준다. 모든 문단의 말을 바꾸고 한 문단을 끼웠을 때 전부가 한 곳이 되지 않게 한다. 비슷한 줄이 되풀이되면 어긋날 수 있어, 보이는 데만 쓴다.
+fn alike_many(old: &[Placed], olds: &[usize], new: &[Placed], news: &[usize]) -> Vec<(usize, usize)> {
+    if olds.len() <= MOST && news.len() <= MOST {
+        return alike(old, olds, new, news);
+    }
+    let (a, b) = (seen(old, olds), seen(new, news));
+    let score = |at: usize, other: usize| match (a.get(at), b.get(other)) {
+        (Some(own), Some(other)) => own.likeness(other, false).unwrap_or(0),
+        _ => 0,
+    };
+    let most = olds.len().min(news.len());
+    // 옆의 것과 더 닮았으면 거기서 어긋난 것이다.
+    let head = (0..most).take_while(|at| {
+        let own = score(*at, *at);
+        own > 0 && own >= score(*at, at + 1) && own >= score(at + 1, *at)
+    });
+    let head = head.count();
+    let back = |own: usize| (olds.len() - 1 - own, news.len() - 1 - own);
+    let tail = (0..most - head).take_while(|own| {
+        let (at, other) = back(*own);
+        let own = score(at, other);
+        let near = |at: Option<usize>, other: Option<usize>| at.zip(other).map_or(0, |(at, other)| score(at, other));
+        own > 0 && own >= near(Some(at), other.checked_sub(1)) && own >= near(at.checked_sub(1), Some(other))
+    });
+    let tail = tail.count();
+    let mut out: Vec<(usize, usize)> = (0..head).map(|at| (olds[at], news[at])).collect();
+    let (mut from, mut to) = (head, head);
+    let (last, end) = (olds.len() - tail, news.len() - tail);
+    for _ in 0..WINDOWS {
+        let window = |own: usize, last: usize| own..last.min(own + MOST);
+        let near = alike(old, &olds[window(from, last)], new, &news[window(to, end)]);
+        // 닮은 것이 없으면 뒤도 아주 다른 글이다.
+        let Some(own) = near.last().copied() else { break };
+        out.extend(near);
+        from = olds.partition_point(|at| *at <= own.0);
+        to = news.partition_point(|at| *at <= own.1);
+    }
+    out.extend((0..tail).rev().map(back).map(|(at, other)| (olds[at], news[other])));
+    out
+}
 
 /// 두 무리에서 차례를 지키며 가장 많이 닮은 것끼리 짝짓는다. 반 넘게 닮지 않은 것은 짝이 아니다.
 fn alike(old: &[Placed], olds: &[usize], new: &[Placed], news: &[usize]) -> Vec<(usize, usize)> {
@@ -415,7 +465,8 @@ fn alike(old: &[Placed], olds: &[usize], new: &[Placed], news: &[usize]) -> Vec<
         return vec![];
     }
     let alone = olds.len() == 1 && news.len() == 1;
-    let score = |a: usize, b: usize| likeness(&old[olds[a]].1, &new[news[b]].1, alone);
+    let (a, b) = (seen(old, olds), seen(new, news));
+    let score = |at: usize, other: usize| a[at].likeness(&b[other], alone);
     // `best[a][b]`는 `a`와 `b`부터 뒤로 짝지어 얻는 가장 큰 닮음이다.
     let mut best = vec![vec![0; news.len() + 1]; olds.len() + 1];
     for a in (0..olds.len()).rev() {
@@ -440,28 +491,43 @@ fn alike(old: &[Placed], olds: &[usize], new: &[Placed], news: &[usize]) -> Vec<
 
 /// 두 문단이 얼마나 닮았는가(1000분의). 반이 안 되면 없다. 표가 든 문단은 바깥에 글이 거의 없으므로 안에 든 문단을 나누어 가졌는지로 본다.
 pub fn likeness(old: &Arc<Paragraph>, new: &Arc<Paragraph>, alone: bool) -> Option<usize> {
-    if has_box(old) || has_box(new) {
-        let inner = |own: &Arc<Paragraph>| {
-            let own = boxes(&(ParagraphPath::body(0, 0), own.clone()));
-            own.into_iter()
-                .flatten()
-                .map(|(_, own)| key(&own))
-                .collect::<HashSet<_>>()
-        };
-        let (a, b) = (inner(old), inner(new));
-        let shared = a.intersection(&b).count();
-        if shared > 0 {
-            return Some(500 + 500 * shared / a.len().max(b.len()));
+    Seen::of(old).likeness(&Seen::of(new), alone)
+}
+
+/// 여러 문단과 견줄 문단. 표가 들었으면 안의 문단을 모으는 데 오래 걸려 한 번만 한다.
+struct Seen<'a> {
+    own: &'a Paragraph,
+    /// 표나 글상자가 들었으면, 안의 문단들과 안팎의 글
+    inner: Option<(HashSet<usize>, Vec<u16>)>,
+}
+
+impl<'a> Seen<'a> {
+    fn of(own: &'a Arc<Paragraph>) -> Seen<'a> {
+        let inner = has_box(own).then(|| {
+            let all = boxes(&(ParagraphPath::body(0, 0), own.clone()));
+            (all.iter().flatten().map(|(_, own)| key(own)).collect(), all_text(own))
+        });
+        Seen { own, inner }
+    }
+
+    fn likeness(&self, new: &Seen<'_>, alone: bool) -> Option<usize> {
+        let (a, b) = (self.own.units(), new.own.units());
+        match (&self.inner, &new.inner) {
+            (Some((mine, text)), Some((theirs, other))) => {
+                let shared = mine.intersection(theirs).count();
+                if shared > 0 {
+                    return Some(500 + 500 * shared / mine.len().max(theirs.len()));
+                }
+                // 안의 문단이 모두 새것이다. 칸이 하나인 표처럼 견줄 것이 적으면 안팎의 글로 본다.
+                like_text(text, other).filter(|own| *own > 500)
+            }
+            (Some((_, text)), None) => like_text(text, &all_text(new.own)).filter(|own| *own > 500),
+            (None, Some((_, other))) => like_text(&all_text(self.own), other).filter(|own| *own > 500),
+            // 사이에 하나씩만 남았는데 빈 문단에 글을 쓴 것이면 그 문단이다.
+            (None, None) if alone && (a.is_empty() || b.is_empty()) => Some(500),
+            (None, None) => like_text(a, b),
         }
-        // 안의 문단이 모두 새것이다. 칸이 하나인 표처럼 견줄 것이 적으면 안팎의 글로 본다.
-        return like_text(&all_text(old), &all_text(new)).filter(|own| *own > 500);
     }
-    // 사이에 하나씩만 남았는데 빈 문단에 글을 쓴 것이면 그 문단이다.
-    let (a, b) = (old.units(), new.units());
-    if alone && (a.is_empty() || b.is_empty()) {
-        return Some(500);
-    }
-    like_text(a, b)
 }
 
 fn like_text(a: &[u16], b: &[u16]) -> Option<usize> {
@@ -482,7 +548,7 @@ fn around(a: &[u16], b: &[u16]) -> (usize, usize) {
     (head, tail.take_while(|(a, b)| a == b).count())
 }
 
-fn all_text(own: &Arc<Paragraph>) -> Vec<u16> {
+fn all_text(own: &Paragraph) -> Vec<u16> {
     let mut out: Vec<u16> = own
         .units()
         .iter()

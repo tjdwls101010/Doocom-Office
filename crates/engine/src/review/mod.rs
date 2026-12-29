@@ -2,13 +2,14 @@
 //!
 //! 표시는 문서의 것이 아니라 되돌리기 기록의 것이다(`Moment`). 부탁을 되돌리면 함께 사라지고, 다시 실행하면 돌아온다. 사람이 그 문단을 직접 고치면 AI가 만든 그대로가 아니므로 걷힌다. 그래서 '있는가'는 적어 두지 않고 볼 때마다 지금 문서와 견준다.
 
+mod comparing;
 mod pairs;
 mod restore;
 mod spots;
 
 use crate::{
     address::Address,
-    edit::{Draft, is_character, is_visible},
+    edit::{Draft, belongs_to_place, is_character, is_visible},
     follow::{Trail, Walk, hollow, stand},
     queries::page_of,
     registry::CommandError,
@@ -35,6 +36,7 @@ use std::{
     },
 };
 
+pub(crate) use comparing::Comparing;
 pub use spots::{FigureChange, FilledPlace, Look, ReviewReport, Spot, SpotKind};
 
 /// 고친 곳 하나의 이름표. 앱이 켜져 있는 동안 겹치지 않는다.
@@ -60,6 +62,8 @@ pub struct Review {
     begun: Option<Begun>,
     /// AI가 만든, 보이지 않는 것들(머리말, 책갈피). 이웃 문단으로 넘어가도 넘어온 것이 아니라 새로 생긴 것이다.
     made: Vec<Arc<Control>>,
+    /// 걸음 없이 두 문서만 견준 것이다. 곳마다 되돌리므로 책갈피와 필드의 짝은 글과 함께 돌아간다.
+    compares: bool,
 }
 
 /// 빈 문서를 통째로 새 문서로 만든 일
@@ -177,6 +181,12 @@ impl Unseen {
         Unseen(every.flat_map(|(_, own)| unseen(own)).map(Arc::as_ptr).collect())
     }
 
+    /// 글이 아니라 자리에 매인 것만
+    fn of_places(document: &Document) -> Unseen {
+        let every = document.every_paragraph().flat_map(|(_, own)| unseen(own));
+        Unseen(every.filter(|own| belongs_to_place(own)).map(Arc::as_ptr).collect())
+    }
+
     /// 이 문단의 보이지 않는 것 가운데 이 문서에도 있던 것들
     fn all(&self, own: &Paragraph) -> Vec<Arc<Control>> {
         unseen(own)
@@ -233,7 +243,7 @@ fn ancestors(path: &ParagraphPath) -> impl Iterator<Item = ParagraphPath> + use<
     std::iter::successors(path.owner(), |(owner, _)| owner.path.owner()).map(|(owner, _)| owner.path)
 }
 
-/// 안에 든 것의 틀이 같은가: 놓인 것의 갈래와 글의 수, 표의 줄과 칸
+/// 안에 든 것의 틀이 같은가: 놓인 것의 갈래와 글마다의 쓰임, 표의 줄과 칸
 fn same_frame(old: &Paragraph, new: &Paragraph) -> bool {
     let frame = |own: &Paragraph| -> Vec<_> {
         let own = own.controls().map(|(_, own)| {
@@ -241,7 +251,9 @@ fn same_frame(old: &Paragraph, new: &Paragraph) -> bool {
             let cells: Vec<_> = cells
                 .map(|own| (own.row, own.column, own.row_span, own.column_span))
                 .collect();
-            (own.kind, own.lists.len(), cells)
+            // 글상자의 글과 그림의 캡션은 하나씩이어도 다른 것이다.
+            let roles: Vec<_> = own.lists.iter().map(|own| own.role).collect();
+            (own.kind, roles, cells)
         });
         own.collect()
     };
@@ -345,6 +357,7 @@ impl Review {
             template: self.template,
             begun: self.begun.clone().filter(|own| !reverted.contains(&own.id)),
             made: self.made.clone(),
+            compares: self.compares,
             after: to.clone(),
         }
     }
@@ -354,6 +367,7 @@ impl Review {
         Review {
             after: self.after.clone(),
             made: self.made.clone(),
+            compares: self.compares,
             entries: self
                 .entries
                 .iter()
@@ -528,7 +542,12 @@ impl Session {
 
     /// 이 쪽들(0부터)에 보이는 고친 곳들
     pub fn review_marks(&mut self, on: Range<usize>) -> Vec<ReviewMark> {
-        let Some(report) = self.counted() else { return vec![] };
+        let own = self.counted();
+        own.map_or(vec![], |own| self.marks_of(&own.spots, on))
+    }
+
+    /// 이 곳들 가운데 이 쪽들(0부터)에 보이는 것의 자리
+    fn marks_of(&mut self, spots: &[Spot], on: Range<usize>) -> Vec<ReviewMark> {
         let pages = self.active_pages();
         let document = self.document();
         let resolve = |own: &Address| {
@@ -609,7 +628,7 @@ impl Session {
                 lines: of_lines.flatten().cloned().collect(),
             }
         };
-        let all = report.spots.iter().map(mark);
+        let all = spots.iter().map(mark);
         all.filter(|own| !own.written.is_empty() || !own.cut.is_empty() || !own.lines.is_empty())
             .collect()
     }

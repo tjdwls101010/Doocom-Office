@@ -12,7 +12,7 @@ use crate::{
     picked::{Picked, Selected},
     registry::{self, CommandError, CommandInfo, Context, Lay, Outcome},
     repeated::Whereabouts,
-    review::{Review, Reviewed, SpotId},
+    review::{Comparing, Review, Reviewed, SpotId},
     rows::Rows,
     save_guard::{self, Expect, SaveError},
     trial::{Held, Trial},
@@ -79,6 +79,8 @@ pub struct Session {
     pub(crate) review: Option<Arc<Review>>,
     pub(crate) confirmed: HashSet<SpotId>,
     pub(crate) reviewed: Option<Reviewed>,
+    /// 다른 때나 다른 파일과 견주고 있으면 그것
+    pub(crate) comparing: Option<Comparing>,
     pub(crate) whereabouts: Whereabouts,
     /// 원본에 든 그림마다, 꺼낼 수 있는지 들여다본 답. 이름표는 문서마다 달라 낡지 않는다.
     pub(crate) looked: HashMap<SourceToken, Result<(), String>>,
@@ -319,6 +321,7 @@ impl Session {
             review: None,
             confirmed: HashSet::new(),
             reviewed: None,
+            comparing: None,
             whereabouts: Whereabouts::default(),
             looked: HashMap::new(),
             trial: None,
@@ -354,6 +357,7 @@ impl Session {
             review: None,
             confirmed: HashSet::new(),
             reviewed: None,
+            comparing: None,
             whereabouts: Whereabouts::default(),
             looked: HashMap::new(),
             trial: None,
@@ -785,7 +789,9 @@ impl Session {
 
     /// 지난 문서. 그 자리가 이제 없거나 저장한 적이 없으면 없다.
     pub fn past_document(&self, past: Past) -> Option<&Document> {
-        self.history.document(past)
+        // 아직 아무 일도 하지 않았으면 처음의 문서가 지금 문서다.
+        let is_start = past == Past::Step(0) && self.history.is_empty();
+        self.history.document(past).or_else(|| is_start.then(|| self.kept()))
     }
 
     /// `history`의 이 줄에서 무엇을 했는가. 없는 번호이거나 맨 앞의 줄이면 없다.

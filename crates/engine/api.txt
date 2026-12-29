@@ -91,6 +91,9 @@ fn Session::cell_formats
 fn Session::check_pages
 fn Session::chosen_paragraphs
 fn Session::commit_composing
+fn Session::compare_with_past
+fn Session::comparison
+fn Session::comparison_marks
 fn Session::composing
 fn Session::copied
 fn Session::copy
@@ -101,6 +104,7 @@ fn Session::delete_passed
 fn Session::document
 fn Session::dropped_work
 fn Session::duplicate
+fn Session::end_comparing
 fn Session::enter_repeated
 fn Session::errand
 fn Session::export_pdf
@@ -172,6 +176,7 @@ fn Session::repeated_page
 fn Session::restore_dropped
 fn Session::revert
 fn Session::revert_all
+fn Session::revert_compared
 fn Session::review
 fn Session::review_marks
 fn Session::revision
