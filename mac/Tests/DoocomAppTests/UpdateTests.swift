@@ -101,6 +101,10 @@ struct UpdateTests {
         #expect(Updates(store: store, version: "0.4.10").badge == "0.5.0으로 업데이트", "버전은 글자가 아니라 수로 견준다")
         #expect(Updates(store: store, version: "0.5.0").badge == nil)
         #expect(Updates(store: store, version: "0.4.1").badge == nil, "지운 것이 되살아나지 않는다")
+        // 시험판을 쓰는 사람에게 같은 번호의 정식판이 나왔다.
+        make(store).0.note(Release(version: "0.5.0", news: "", build: "0.5.0"))
+        #expect(Updates(store: store, version: "0.5.0-rc1", build: "0.5.0fc1").badge == "0.5.0으로 업데이트")
+        #expect(Updates(store: store, version: "0.5.0", build: "0.5.0").badge == nil)
     }
 
     @Test("받고, 취소하고, 준비되고, 거두고, 다시 켜기까지 시킨 일이 한 번씩만 간다")

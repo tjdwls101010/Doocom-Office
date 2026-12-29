@@ -1,11 +1,14 @@
 import AppKit
 import DoocomKit
+import Sparkle
 
 /// 받을 수 있는 새 판 하나
 struct Release: Equatable, Codable {
     let version: String
     /// 바뀐 점. 마크다운이다.
     let news: String
+    /// 앞뒤를 견주는 번호. 시험판은 같은 번호의 정식판보다 낮다(`0.5.0fc1` < `0.5.0`).
+    var build: String?
 }
 
 /// 업데이트가 지금 어디까지 왔는가. 화면들은 이 값만 본다.
@@ -80,11 +83,12 @@ final class Updates {
     /// 자동 확인이 찾아 조용히 알리는 새 판. 확인은 하루에 한 번이므로, 그사이 앱을 다시 켜도 알림이 남게 적어 둔다.
     private(set) var offer: Release? { didSet { if offer != oldValue { save(); tell() } } }
 
-    init(store: UserDefaults?, version: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? Brand.current.version, leaving: Leaving? = nil) {
+    /// `build`는 지금 앱의 견주는 번호(`CFBundleVersion`)다. 없으면 버전으로 견준다.
+    init(store: UserDefaults?, version: String = Brand.current.version, build: String? = nil, leaving: Leaving? = nil) {
         (self.store, self.version, self.leaving) = (store, version, leaving ?? .shared)
         offer = store?.data(forKey: "updateOffer").flatMap { try? JSONDecoder().decode(Release.self, from: $0) }
         // 이미 올라왔으면 옛 알림이다.
-        if let own = offer, own.version.compare(version, options: .numeric) != .orderedDescending { offer = nil; save() }
+        if let own = offer, SUStandardVersionComparator.default.compareVersion(own.build ?? own.version, toVersion: build ?? version) != .orderedDescending { offer = nil; save() }
     }
 
     private func save() { store?.set(offer.flatMap { try? JSONEncoder().encode($0) }, forKey: "updateOffer") }

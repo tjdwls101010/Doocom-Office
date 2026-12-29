@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         NSApp.activate()
         showIcon()
         AssistCenter.shared.fitDoor(preferences.assistIsOn && preferences.assistOpens)
-        Updates.shared = Updates(store: .standard)
+        Updates.shared = Updates(store: .standard, build: Bundle.main.infoDictionary?["CFBundleVersion"] as? String)
         Leaving.shared.onBack = { [weak self] in self?.panels["업데이트"].map { if $0.isVisible { $0.makeKeyAndOrderFront(nil) } } }
         if let engine = SparkleEngine.make(Updates.shared) { Updates.shared.use(engine, checksDaily: preferences.updatesDaily) }
         updatesDaily = preferences.updatesDaily
