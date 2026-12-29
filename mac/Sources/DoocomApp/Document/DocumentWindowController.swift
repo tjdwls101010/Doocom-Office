@@ -65,8 +65,6 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         missingFonts = session.missingFonts
         state = readState()
         window.minSize = NSSize(width: 640, height: 420)
-        // 새 창을 탭으로 열지는 시스템 설정의 '탭 선호'가 정한다.
-        window.tabbingMode = .automatic
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.titlebarAppearsTransparent = true
         window.toolbarStyle = .unified
@@ -111,8 +109,9 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         workspace.sidebar.compare.onReturn = { [weak self] in self?.returnToDocument() }
         workspace.sidebar.compare.onRevert = { [weak self] in self?.revertDifference($0) }
         workspace.banner.onClose = { [weak self] in self?.returnToDocument() }
+        window.adoptCloseButton()
         NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSWindow.didResizeNotification, object: window)
-        NotificationCenter.default.addObserver(self, selector: #selector(checkFile), name: NSWindow.didBecomeKeyNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(becameKey), name: NSWindow.didBecomeKeyNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: Preferences.changed, object: preferences)
         NotificationCenter.default.addObserver(self, selector: #selector(shortcutsChanged), name: Preferences.shortcutsChanged, object: preferences)
         pageViewDidChange(contentChanged: true)
@@ -148,6 +147,85 @@ final class DocumentWindowController: NSWindowController, CommandHost {
 
     override var document: AnyObject? { didSet { checkFile() } }
 
+    @objc private func becameKey() {
+        checkFile()
+        followTabs()
+        // 그사이 다른 윈도우가 생기거나 없어졌으면 윈도우 메뉴에서 되는 것이 달라진다.
+        if state.windows != Tabs.shown().count { scheduleRefresh() }
+    }
+
+    /// 새 탭이나 새 윈도우로 처음 보인다.
+    override func showWindow(_ sender: Any?) {
+        if let window, !isPlaced, !window.isVisible, !window.isMiniaturized, Tabs.all(with: window).count < 2, preferences.opensTabs { Tabs.place(window) }
+        isPlaced = true
+        window.map(Tabs.select)
+        super.showWindow(sender)
+        followTabs()
+    }
+
+    /// 있을 곳이 정해졌는가
+    var isPlaced = false
+
+    // MARK: 탭
+
+    private weak var group: NSWindowTabGroup?
+    private var groupWatch: [NSKeyValueObservation] = []
+    private var (wasShown, wasAlone) = (true, true)
+    /// 묶음을 따라 저절로 된 크기. 사람이 바꾸면 비운다.
+    var followedSize: CGSize?
+
+    /// 묶음에서 앞으로 나왔거나 뒤로 갔거나 다른 묶음이 되었는지 본다. 우리가 바꾼 것은 `Tabs`가 부르고, macOS가 바꾼 것(탭 막대, 되살림)은 지켜보다 안다.
+    func followTabs() {
+        guard let window, !Tabs.isMoving else { return }
+        if window.tabGroup !== group {
+            group = window.tabGroup
+            groupWatch = group.map { own in
+                [own.observe(\.windows) { [weak self] _, _ in MainActor.assumeIsolated { self?.followTabs() } }, own.observe(\.selectedWindow) { [weak self] _, _ in MainActor.assumeIsolated { self?.followTabs() } }]
+            } ?? []
+            // 함께 묶인 것도 지켜보게 한다. macOS가 묶은 것이면 아무도 모르고 있다.
+            for own in Tabs.all(with: window) where own !== window { (own.windowController as? DocumentWindowController)?.followTabs() }
+        }
+        invalidateRestorableState()
+        let isShown = Tabs.isShown(window)
+        if isShown != wasShown || groupWatch.isEmpty != wasAlone {
+            (wasShown, wasAlone, followedSize) = (isShown, groupWatch.isEmpty, window.frame.size)
+            if !isShown { leave() }
+            for own in [dialog?.floating, looks?.floating] { own?.follow(window, isShown: isShown) }
+        }
+        // 뒤의 탭에서 끝난 답은 아직 보지 않은 것이다.
+        assistant?.isShown = isShown && state.panels.assist
+        if state.tabs != Tabs.all(with: window).count { scheduleRefresh() }
+    }
+
+    /// 다른 탭으로 떠난다. 조합하던 글자가 다음 문서에 이어지지 않게, 글쇠가 옮겨 갔다는 알림을 기다리지 않고 넣는다.
+    func leave() {
+        pageView.finishComposing()
+        // 찾기 칸이나 두컴 AI에게 적던 글
+        if let own = window?.firstResponder as? NSTextView, own.hasMarkedText() {
+            own.unmarkText()
+            own.inputContext?.discardMarkedText()
+        }
+        forgetStroke()
+    }
+
+    /// 다른 탭과 창틀의 모습을 맞춘다. 탭을 바꿀 때마다 리본과 사이드바가 나타났다 사라지면 화면이 튄다. 새 창이 따를 것은 아니라 설정에는 적지 않는다.
+    func wear(_ other: ViewOptions) {
+        guard (options.layout, options.ribbonOpen, options.sidebar, options.ruler) != (other.layout, other.ribbonOpen, other.sidebar, other.ruler) else { return }
+        restoreOptions { ($0.layout, $0.ribbonOpen, $0.sidebar, $0.ruler) = (other.layout, other.ribbonOpen, other.sidebar, other.ruler) }
+    }
+
+    /// 탭이 둘 이상이면 ⌃⇥는 초점이 어디에 있든 탭을 바꾼다. 하나면 본문이나 칸이 전처럼 받는다.
+    func takesTabKey(_ event: NSEvent) -> Bool {
+        guard state.tabs > 1, !recognizer.isWaiting, !isCovered, let id = keymap.command(for: Shortcut(strokes: [KeyStroke(event)])), Self.tabSteps.contains(id) else { return false }
+        perform(id)
+        return true
+    }
+
+    private static let tabSteps: [CommandID] = ["window.tab.next", "window.tab.previous"]
+
+    /// macOS의 탭 막대에 있는 +
+    override func newWindowForTab(_ sender: Any?) { window.map { (NSDocumentController.shared as? DocumentController)?.make(.blank, beside: $0) } }
+
     @objc private func preferencesChanged() {
         pageView.spelling.isOn = preferences.spelling
         pageView.spelling.schedule(in: pageView)
@@ -172,6 +250,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         showOverlays()
         if layoutChanged { installToolbar() }
         refreshNow()
+        for own in window.map(Tabs.all) ?? [] where own !== window { (own.windowController as? DocumentWindowController)?.wear(options) }
     }
 
     /// 화면에만 얹는 것들
@@ -212,6 +291,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         own.pane = workspace.sidebar.pane
         own.hasFile = (document as? NSDocument)?.fileURL != nil
         own.canUpdate = Updates.shared.isAvailable
+        (own.tabs, own.windows) = (window.map { Tabs.all(with: $0).count } ?? 1, Tabs.shown().count)
         own.isComparing = comparing != nil
         own.saved = own.hasFile ? (document as? HancomDocument)?.savedAt : nil
         if let assistant { own.assist = AssistState(isOn: true, hasNews: assistant.hasNews, isWorking: assistant.isWorking, left: assistant.report?.spots.count ?? 0) }
@@ -225,7 +305,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         isRefreshing = false
         let before = state.context
         // 열어 두었어도 폭이 모자라 숨은 동안 답이 끝나면 점이 켜져야 한다.
-        assistant?.isShown = PanelRule.visible(options, width: workspace.bounds.width).assist
+        assistant?.isShown = PanelRule.visible(options, width: workspace.bounds.width).assist && window.map(Tabs.isShown) ?? true
         state = readState()
         Announcer.say(Self.told(from: before, to: state.context), from: pageView)
         invalidateRestorableState()
@@ -476,6 +556,8 @@ extension DocumentWindowController: PageViewDelegate {
     func pageView(_ view: PageView, handles event: NSEvent) -> Bool {
         lastTyped = ProcessInfo.processInfo.systemUptime
         switch recognizer.feed(event, in: ShortcutScope.active(in: session.context ?? SelectionContext())) {
+        // 탭이 하나면 이 글쇠는 본문의 것이다(다음 칸으로).
+        case .command(let id) where Self.tabSteps.contains(id) && state.tabs < 2: return false
         case .command(let id):
             say(nil)
             perform(id)

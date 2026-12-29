@@ -51,6 +51,25 @@ final class LivePanel: NSPanel {
     /// 이 판이 고치는 문서의 창
     var document: DocumentWindow? { page?.window as? DocumentWindow }
 
+    // MARK: 탭
+
+    /// 문서가 뒤의 탭으로 간 동안, 문서 창의 왼쪽 위에서 판의 왼쪽 위까지. 글쇠를 받고 있었는지도 적는다.
+    private var away: (offset: CGPoint, isKey: Bool)?
+
+    /// 딸린 창은 뒤로 간 탭을 따라 숨지 않는다. 다른 문서 위에 남지 않게 감추고, 돌아오면 있던 자리에 보인다. 칸에 친 것은 그대로다.
+    func follow(_ window: NSWindow, isShown: Bool) {
+        if !isShown, parent === window {
+            away = (CGPoint(x: frame.minX - window.frame.minX, y: frame.maxY - window.frame.maxY), isKeyWindow)
+            window.removeChildWindow(self)
+            orderOut(nil)
+        } else if isShown, let away {
+            self.away = nil
+            setFrameTopLeftPoint(CGPoint(x: window.frame.minX + away.offset.x, y: window.frame.maxY + away.offset.y))
+            window.addChildWindow(self, ordered: .above)
+            if away.isKey { makeKeyAndOrderFront(nil) } else { orderFront(nil) }
+        }
+    }
+
     // MARK: 자리
 
     /// 까닭을 보이느라 커지면 아래로 자란다. 단추가 화면 밖으로 밀리지 않게 올린다.

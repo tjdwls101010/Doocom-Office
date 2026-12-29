@@ -22,7 +22,7 @@ final class SettingsView: Surface {
         (looks, general, assist) = (LooksPane(preferences: preferences), Self.makeGeneral(preferences), AssistPane(preferences: preferences))
         super.init(Palette.sheet)
         Backdrop(solid: Palette.panel).lay(under: self)
-        setFrameSize(NSSize(width: 560, height: 660))
+        setFrameSize(NSSize(width: 560, height: 690))
         strip.translatesAutoresizingMaskIntoConstraints = false
         addSubview(strip)
         NSLayoutConstraint.activate([strip.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 16), strip.centerXAnchor.constraint(equalTo: centerXAnchor), strip.heightAnchor.constraint(equalToConstant: Height.control)])
@@ -56,6 +56,9 @@ final class SettingsView: Surface {
         format.show(preferences.newDocumentFormat)
         let spelling = CheckBox(CommandTable["tools.spelling"].name) { preferences.spelling = $0 }
         spelling.show(preferences.spelling)
+        let opens = ChoiceField("문서를 열 때", [.init("tab", "새 탭으로"), .init("window", "새 윈도우로")]) { preferences.opensTabs = $0 == "tab" }
+        opens.show(preferences.opensTabs ? "tab" : "window")
+        let places = row([Label("문서를 열 때", Typeface.body, Palette.secondaryText), opens])
         let updates = CheckBox("새 버전이 나왔는지 하루에 한 번 확인") { preferences.updatesDaily = $0 }
         updates.show(preferences.updatesDaily)
         let told = Label("GitHub에 새 버전이 있는지만 묻습니다. 문서나 사용 기록은 보내지 않습니다.", Typeface.label, Palette.secondaryText)
@@ -75,7 +78,7 @@ final class SettingsView: Surface {
         tint.show(preferences.iconTint?.rawValue ?? "")
         let icon = Label("앱이 켜져 있는 동안 Dock의 아이콘이 바뀝니다. 끄면 macOS의 아이콘 스타일을 따릅니다.", Typeface.label, Palette.secondaryText)
         let opener = OpenerSetting(.shared)
-        let stack = column([Label("한글 문서를 여는 앱", Typeface.strong), opener, Label("맞춤법", Typeface.strong), spelling, Label("새 문서", Typeface.strong), row([Label("형식", Typeface.body, Palette.secondaryText), format]), note,
+        let stack = column([Label("한글 문서를 여는 앱", Typeface.strong), opener, Label("문서", Typeface.strong), places, row([Label("새 문서의 형식", Typeface.body, Palette.secondaryText), format]), note, Label("맞춤법", Typeface.strong), spelling,
             Label("앱 아이콘", Typeface.strong), icons, row([Label("색", Typeface.body, Palette.secondaryText), tint]),
             icon, Label("업데이트", Typeface.strong), updates, told,
         ])

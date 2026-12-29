@@ -176,7 +176,7 @@ struct OpenerTests {
                 let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: true)
                 (window.contentView, window.appearance) = (view, NSAppearance(named: appearance))
                 view.layoutSubtreeIfNeeded()
-                #expect(Screen.faults(in: view).isEmpty && view.frame.height == 660, "\(name): \(Screen.faults(in: view))")
+                #expect(Screen.faults(in: view).isEmpty && view.frame.height == 690, "\(name): \(Screen.faults(in: view))")
                 try Screen.shoot(view, "여는 앱-설정-\(name)-\(looks)")
             }
         }

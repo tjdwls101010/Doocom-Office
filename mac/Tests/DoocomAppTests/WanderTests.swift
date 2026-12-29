@@ -165,7 +165,7 @@ private enum Mixed {
 }
 
 /// 되풀이할 수 있는 난수(SplitMix64)
-private struct Seeded: RandomNumberGenerator {
+struct Seeded: RandomNumberGenerator {
     var state: UInt64
     mutating func next() -> UInt64 {
         state &+= 0x9E37_79B9_7F4A_7C15

@@ -164,6 +164,6 @@ extension Shortcut {
         let name = KeyStroke(code: stroke.code).text
         if name.count == 1, let character = name.first, character.isASCII { return (name.lowercased(), flags) }
         if name.first == "F", let number = Int(name.dropFirst()), let scalar = Unicode.Scalar(NSF1FunctionKey + number - 1) { return (String(Character(scalar)), flags) }
-        return name == "↩" ? ("\r", flags) : nil
+        return ["↩": ("\r", flags), "⇥": ("\t", flags)][name]
     }
 }

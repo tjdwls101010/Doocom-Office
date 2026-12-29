@@ -73,7 +73,7 @@ final class Updates {
         didSet {
             guard phase != oldValue else { return }
             // 저장을 묻는 사이에 취소했거나 실패했다. 옛 물음의 답이 나중에 준비된 업데이트를 켜지 않게 한다.
-            if case .ready = phase {} else if phase.stage != .quitting { leaving.callOff() }
+            if case .ready = phase {} else if phase.stage != .quitting { leaving.asker.callOff() }
             // 다시 켜라고 한 뒤에 업데이트가 실패했다. 닫은 것을 돌려놓는다.
             if leaving.willRelaunch, [.failed, .none].contains(phase.stage) { leaving.putBack() }
             tell()
@@ -166,7 +166,7 @@ final class Updates {
 
     func relaunch() {
         guard case .ready = phase else { return }
-        leaving.ask { [weak self] isAgreed in
+        leaving.asker.ask { [weak self] isAgreed in
             guard let self, isAgreed else { return }
             // 묻는 동안 업데이트를 취소했거나 실패했다. 아무것도 닫지 않는다.
             guard case .ready(let own, _) = self.phase else { return HancomDocument.keepRequests() }

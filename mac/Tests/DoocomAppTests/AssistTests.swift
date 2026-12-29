@@ -1296,6 +1296,34 @@ struct AssistTests {
         #expect(!asks.isEmpty && !asks.contains("숨길 파일") && !asks.contains("메모"), "\(asks.prefix(600))")
     }
 
+    @Test("다른 탭에서 치는 동안 끝난 답은 제 문서에만 들어가고, 그 탭으로 돌아올 때까지 새 답이 있다고 알린다")
+    func behindTab() throws {
+        let allows = NSWindow.allowsAutomaticWindowTabbing
+        defer { NSWindow.allowsAutomaticWindowTabbing = allows }
+        NSWindow.allowsAutomaticWindowTabbing = false
+        let stage = try open(#"""
+            wait go
+            call edit {"ops": [{"do": "text.insert", "with": {"at": "s1/p3@0", "text": "AI가 넣은 글"}}]}
+            say 고쳤습니다
+            """#)
+        let other = Bench(try Report.make())
+        let (own, second) = (try #require(stage.window.window), try #require(other.window.window))
+        Tabs.insert(second, after: own)
+        stage.send("고쳐 줘")
+        Tabs.select(second)
+        other.page.insertText("사람이 친 글", replacementRange: NSRange(location: NSNotFound, length: 0))
+        stage.touch("go")
+        stage.finish()
+        #expect(stage.window.session.paragraphs.contains { $0.text.contains("AI가 넣은 글") } && !stage.window.session.paragraphs.contains { $0.text.contains("사람이 친 글") })
+        #expect(other.session.paragraphs.contains { $0.text.contains("사람이 친 글") } && !other.session.paragraphs.contains { $0.text.contains("AI가 넣은 글") })
+        #expect(stage.assistant.hasNews)
+        Tabs.select(own)
+        stage.window.refreshNow()
+        #expect(!stage.assistant.hasNews)
+        Tabs.detach(second)
+        for window in [own, second] { window.close() }
+    }
+
     @Test("폴더를 붙이면 이름만 먼저 가고, 끈 파일은 가지 않는다. 읽은 파일을 답 아래에 보이고, 빼면 다음부터 없다")
     func folders() async throws {
         let stage = try open("say 네")

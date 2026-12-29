@@ -27,6 +27,7 @@ final class Preferences {
         iconTint = store?.string(forKey: "iconTint").flatMap(Logo.Tint.init)
         spelling = flag("spelling", true)
         updatesDaily = flag("updatesDaily", true)
+        opensTabs = flag("opensTabs", true)
         hasSeenOpener = flag("openerSeen", false)
         assistIsOn = flag("assist", false)
         assistIsReady = flag("assistReady", false)
@@ -113,6 +114,9 @@ final class Preferences {
             tell(Self.changed)
         }
     }
+
+    /// 문서를 열면 맨 앞 윈도우의 새 탭이 되는가. 아니면 저마다 새 윈도우다.
+    var opensTabs: Bool { didSet { if opensTabs != oldValue { save(["opensTabs": opensTabs]) } } }
 
     /// 첫 화면에서 한글 문서를 두컴으로 열자는 안내를 닫았거나 그렇게 바꿨다.
     var hasSeenOpener: Bool { didSet { if hasSeenOpener != oldValue { save(["openerSeen": hasSeenOpener]) } } }

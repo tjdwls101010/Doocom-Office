@@ -136,6 +136,7 @@ enum ScreenAction: Equatable, Sendable {
     case matchLooks
     case compareSaved, compareFile, nextDifference(Int), endComparing
     case nextMisspelling, suggestSpelling, showMissingFonts, openLink
+    case stepTab(Int), detachTab, mergeWindows, closeOtherTabs, closeWindow
     case settings, about, update, shortcutHelp, website
 }
 
@@ -154,6 +155,10 @@ enum Need: Equatable, Sendable {
     case edited
     /// 지난 때와 비교하는 중
     case comparing
+    /// 한 윈도우에 문서가 둘 이상
+    case tabs
+    /// 문서 윈도우가 둘 이상
+    case windows
     /// 새 버전으로 바꿀 수 있는 앱. 묶음 없이 돌면 아니다.
     case updates
     /// 글을 넣을 자리. 고른 개체에는 없다.
@@ -190,6 +195,8 @@ enum Need: Equatable, Sendable {
         case .missingFonts: state.missingFonts.isEmpty ? "이 문서의 글꼴은 모두 이 Mac에 있습니다" : nil
         case .file: state.hasFile ? nil : "아직 저장한 적이 없는 문서입니다"
         case .comparing: state.isComparing ? nil : "비교하는 동안 쓸 수 있습니다"
+        case .tabs: state.tabs > 1 ? nil : "이 윈도우에 문서가 하나뿐입니다"
+        case .windows: state.windows > 1 ? nil : "문서 윈도우가 하나뿐입니다"
         case .updates: state.canUpdate ? nil : "이렇게 켠 앱은 업데이트할 수 없습니다"
         case .edited: state.engine.modified ? nil : "저장한 뒤로 고친 것이 없습니다"
         case .redo: state.engine.canRedo ? nil : "다시 실행할 것이 없습니다"
@@ -242,7 +249,7 @@ extension Command {
         return switch own {
         // 보이는 대로 저장해서 넘긴다.
         case .share: .settles
-        case .start, .templates, .settings, .about, .update, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleRuler, .toggleLineNumbers, .toggleMarks, .toggleBareLines, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage, .allPages, .setSpread, .togglePaged, .showMissingFonts: .goes
+        case .start, .templates, .settings, .about, .update, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleRuler, .toggleLineNumbers, .toggleMarks, .toggleBareLines, .toggleSpelling, .zoomIn, .zoomOut, .zoomActual, .zoomWidth, .zoomPage, .allPages, .setSpread, .togglePaged, .showMissingFonts, .stepTab, .detachTab, .mergeWindows, .closeOtherTabs, .closeWindow: .goes
         default: .waits
         }
     }
@@ -257,7 +264,7 @@ extension Command {
         case .system(let selector): !changesDocument && ![#selector(NSText.copy(_:)), #selector(NSResponder.selectAll(_:))].contains(selector)
         case .screen(let own):
             switch own {
-            case .start, .templates, .share, .settings, .about, .update, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleSpelling, .zoomIn, .zoomOut, .allPages, .setSpread, .togglePaged, .find, .findNext, .findPrevious, .commandPalette, .nextMisspelling, .showMissingFonts, .compareSaved, .compareFile, .nextDifference, .endComparing: true
+            case .start, .templates, .share, .settings, .about, .update, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleSpelling, .zoomIn, .zoomOut, .allPages, .setSpread, .togglePaged, .find, .findNext, .findPrevious, .commandPalette, .nextMisspelling, .showMissingFonts, .compareSaved, .compareFile, .nextDifference, .endComparing, .stepTab, .detachTab, .mergeWindows, .closeOtherTabs, .closeWindow: true
             default: false
             }
         }
