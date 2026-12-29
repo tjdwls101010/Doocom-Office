@@ -25,6 +25,7 @@ use doocom_model::{
 };
 use std::{
     collections::{HashMap, HashSet},
+    io::{Read, Seek},
     ops::Range,
     sync::Arc,
 };
@@ -123,6 +124,14 @@ fn is_idle_macro(package: &Package, name: &str) -> bool {
 
 pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     read_with(bytes, None)
+}
+
+/// 암호가 걸려 본문을 읽을 수 없는가. 본문은 읽지도 풀지도 않는다.
+pub fn needs_password(file: impl Read + Seek) -> bool {
+    matches!(
+        crate::package::is_locked(file),
+        Ok(true) | Err(ReadError::UnknownEncryption(_))
+    )
 }
 
 /// 암호 문서는 `password`로 푼다. 암호가 없는 문서면 쓰지 않는다.

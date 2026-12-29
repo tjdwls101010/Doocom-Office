@@ -39,6 +39,8 @@ struct AssistTurn: Equatable, Identifiable {
     var ask: String
     /// 부탁에 붙였던 것들의 이름
     var chips: [String]
+    /// AI가 읽은, 폴더의 파일들
+    var read: [String] = []
     /// 붙인 파일들. 보낸 뒤에도 눌러 볼 수 있다. 보관하지는 않는다.
     var files: [Assistant.Sent] = []
     /// 이 부탁을 보내며 놓은, 앞에서 붙인 자료들의 이름
@@ -136,12 +138,20 @@ final class Assistant {
         let name: String
         /// 사람이 붙인 파일의 이름. 형식을 바꿨으면 `name`과 다르다.
         let original: String
-        let file: AssistAttachment
+        /// 파일이거나 폴더다.
+        var file: AssistAttachment?
+        var folder: AssistFolder?
         let url: URL
         var size: Int
-        var sent: Sent { Sent(id: id, name: name, url: url) }
-        var isPicture: Bool { UTType(filenameExtension: (name as NSString).pathExtension)?.conforms(to: .image) == true }
-        static func == (a: Attached, b: Attached) -> Bool { a.id == b.id }
+        /// 폴더에서 켜 둔 파일의 수
+        var count: Int?
+        /// 조각에 보이는 이름
+        var title: String { count.map { "\(name) · 파일 \($0.formatted())개" } ?? name }
+        var sent: Sent { Sent(id: id, name: name, url: url, isFolder: folder != nil) }
+        /// 뒤에 붙인 이것이 앞의 `other`를 갈음하는가. 폴더는 이름이 같아도 다른 곳의 것이면 둘이다.
+        func replaces(_ other: Attached) -> Bool { (folder != nil) == (other.folder != nil) && (folder != nil ? url == other.url : name == other.name) }
+        var isPicture: Bool { folder == nil && UTType(filenameExtension: (name as NSString).pathExtension)?.conforms(to: .image) == true }
+        static func == (a: Attached, b: Attached) -> Bool { a.id == b.id && a.count == b.count }
     }
 
     /// 요청의 조각에 보이는, 붙여 보낸 것. 내용은 쥐지 않는다: 쥐면 빼거나 놓은 자료가 대화가 끝날 때까지 메모리에 남는다.
@@ -149,6 +159,7 @@ final class Assistant {
         let id: Int
         let name: String
         let url: URL
+        var isFolder = false
     }
 
     /// 조각의 이름이 붙인 파일이 아니라 고른 글의 것인가
@@ -278,6 +289,8 @@ final class Assistant {
         return "붙여넣은 이미지 #\(pasted)"
     }
     private var pasted = 0
+    /// 새 대화를 시작할 때마다 는다. 앞의 대화에서 읽던 폴더가 늦게 와도 새 대화에 붙지 않는다.
+    private(set) var talk = 0
 
     /// 이 대화에서 이미 쓰는 이름과, 그것이 원래 어느 파일이었는가
     var names: [AttachmentReader.Named] { (kept + attached).map { .init(name: $0.name, original: $0.original) } }
@@ -285,14 +298,41 @@ final class Assistant {
     /// `url`은 크게 볼 때 열 파일, `original`은 사람이 붙인 파일의 이름이다. 같은 파일을 또 붙이면 뒤의 것이 앞의 것을 대신한다.
     func attach(_ file: AssistAttachment, from url: URL, original: String, size: Int? = nil) {
         nextID += 1
-        attached.removeAll { $0.original == original }
+        attached.removeAll { $0.folder == nil && $0.original == original }
         attached.append(Attached(id: nextID, name: file.name, original: original, file: file, url: url, size: size ?? file.size))
+        tell()
+    }
+
+    /// 폴더를 붙이고, 뒤에서 글을 읽기 시작한다. 목록만 되면 보낼 수 있다. 같은 폴더를 또 붙이면 새 목록이 앞의 것을 대신한다.
+    func attach(_ folder: AssistFolder, from url: URL) {
+        nextID += 1
+        for own in attached where own.folder != nil && own.url == url { own.folder?.close() }
+        attached.removeAll { $0.folder != nil && $0.url == url }
+        let base = url.lastPathComponent
+        // 다른 곳의 이름이 같은 폴더면 어디 있는 것인지 덧붙인다.
+        let isTaken = (kept + attached).contains { $0.name == base && $0.url != url }
+        let name = isTaken ? "\(base) (\(url.deletingLastPathComponent().lastPathComponent))" : base
+        attached.append(Attached(id: nextID, name: name, original: name, folder: folder, url: url, size: 0, count: Self.count(folder)))
+        Task { [weak self] in
+            await Task.detached(priority: .utility) { folder.prepare() }.value
+            self?.countFiles()
+        }
+        tell()
+    }
+
+    private static func count(_ folder: AssistFolder) -> Int { folder.listing.files.count { $0.isOn && $0.trouble == nil } }
+
+    /// 파일을 끄거나 켰거나, 읽지 못한 것이 드러났다.
+    func countFiles() {
+        for at in attached.indices { attached[at].count = attached[at].folder.map(Self.count) }
+        for at in kept.indices { kept[at].count = kept[at].folder.map(Self.count) }
         tell()
     }
 
     func detach(_ id: Int) {
         for own in attached where own.id == id {
             AttachmentReader.forget(own.url)
+            own.folder?.close()
             // 보내지 못해 칸으로 돌아온 것을 떼었다. '다시 하기'가 도로 보내지 않는다.
             forgetLast(own)
         }
@@ -303,7 +343,8 @@ final class Assistant {
     /// 앞에서 붙여 보낸 자료를 이 대화에서 뺀다. '다시 하기'와 다른 AI로 바꾼 뒤의 요청에도 가지 않는다. 이미 보낸 것은 거둘 수 없다.
     func drop(_ id: Int) {
         guard !isWorking, let own = kept.first(where: { $0.id == id }) else { return }
-        room?.detach(own.file)
+        if let file = own.file { room?.detach(file) }
+        if let folder = own.folder { room?.detach(folder) }
         AttachmentReader.forget(own.url)
         kept.removeAll { $0.id == id }
         dropped.insert(id)
@@ -314,6 +355,7 @@ final class Assistant {
     /// 뗀 것을 마지막 요청에서도 뺀다.
     private func forgetLast(_ own: Attached) {
         last?.ask.attachments.removeAll { $0 === own.file }
+        last?.ask.folders.removeAll { $0 === own.folder }
         last?.files.removeAll { $0.id == own.id }
         last?.chips.removeAll { $0 == own.name }
     }
@@ -335,7 +377,7 @@ final class Assistant {
         let chosen = center.choices(agent, preferences).sent
         (ask.model, ask.effort) = (chosen.model, chosen.effort)
         ask.visible = host.visiblePages
-        ask.attachments = attached.map(\.file)
+        (ask.attachments, ask.folders) = (attached.compactMap(\.file), attached.compactMap(\.folder))
         var chips = attached.map(\.name)
         switch sight {
         case .nothing: ask.sees = false
@@ -390,9 +432,9 @@ final class Assistant {
             recalled = nil
             let sent = try room.ask(ask, about: host.session)
             turns[turns.count - 1].number = sent.number
-            kept.removeAll { own in files.contains { $0.name == own.name } }
+            kept.removeAll { own in files.contains { $0.replaces(own) } }
             kept += files
-            let old = kept.filter { sent.shed.contains($0.name) }
+            let old = kept.filter { $0.folder == nil && sent.shed.contains($0.name) }
             dropped.formUnion(old.map(\.id))
             kept.removeAll(where: old.contains)
             turns[turns.count - 1].shed += sent.shed
@@ -443,6 +485,7 @@ final class Assistant {
         settleTimer()
         room?.startOver()
         forgetSent()
+        talk += 1
         (turns, last, opened, asking, allowedNext, record, recalled) = ([], nil, nil, nil, nil, nil, nil)
         (kept, dropped) = ([], [])
         hasLeft = false
@@ -487,7 +530,7 @@ final class Assistant {
         let own = keeping.map { at in
             let turn = turns[at]
             let trouble: String? = switch turn.state { case .failed(let own): own.told; case .stopped: AssistTrouble.stopped.told; default: nil }
-            return AssistRecord.Turn(ask: turn.ask, chips: turn.chips, answer: turn.settled ?? turn.answer, facts: turn.facts, outdated: turn.outdated?.settled, changed: turn.changed, trouble: trouble)
+            return AssistRecord.Turn(ask: turn.ask, chips: turn.chips, read: turn.read.isEmpty ? nil : turn.read, answer: turn.settled ?? turn.answer, facts: turn.facts, outdated: turn.outdated?.settled, changed: turn.changed, trouble: trouble)
         }
         guard !own.isEmpty, own != record?.turns || record?.file != file else { return }
         let now = AssistRecord(id: record?.file == file ? record?.id ?? UUID() : UUID(), file: file, changed: .now, turns: own)
@@ -505,7 +548,7 @@ final class Assistant {
         startOver()
         turns = own.turns.map { turn in
             nextID += 1
-            return AssistTurn(id: nextID, ask: turn.ask, chips: turn.chips, answer: turn.answer, facts: turn.facts, outdated: turn.outdated.map { .init(said: "", told: $0, settled: $0) }, changed: turn.changed, state: turn.trouble.map { .failed(AssistTrouble($0, nil)) } ?? .done, isKept: true, era: era)
+            return AssistTurn(id: nextID, ask: turn.ask, chips: turn.chips, read: turn.read ?? [], answer: turn.answer, facts: turn.facts, outdated: turn.outdated.map { .init(said: "", told: $0, settled: $0) }, changed: turn.changed, state: turn.trouble.map { .failed(AssistTrouble($0, nil)) } ?? .done, isKept: true, era: era)
         }
         if turns.count > Self.recalls { turns[turns.count - 1].joined = "AI에게는 이 위의 최근 \(Self.recalls)번만 전합니다. 그보다 앞의 말은 화면에만 있습니다." }
         record = own
@@ -552,8 +595,11 @@ final class Assistant {
         settleTimer()
         room?.close(waits: waits)
         room = nil
+        // 읽던 폴더가 닫은 뒤에 와서 붙지 않는다. 붙으면 창도 없이 끝까지 뽑는다.
+        talk += 1
         forgetSent()
         for own in attached { AttachmentReader.forget(own.url) }
+        for own in attached + kept { own.folder?.close() }
         (kept, attached, last) = ([], [], nil)
     }
 
@@ -582,6 +628,7 @@ final class Assistant {
             turns[at].startsThought = true
             guard turns[at].step != Self.thinking else { return }
             turns[at].go(to: Self.thinking)
+        case .read(let number, let files) where isCurrent(number): turns[at].read = files
         case .message(let number) where isCurrent(number):
             if !turns[at].answer.isEmpty { turns[at].answer += "\n\n" }
         case .text(let number, let text) where isCurrent(number): turns[at].answer += text

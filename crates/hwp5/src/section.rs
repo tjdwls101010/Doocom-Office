@@ -32,6 +32,7 @@ use ids::Ids;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
+    io::{Read, Seek},
     ops::Range,
     sync::Arc,
 };
@@ -103,6 +104,19 @@ struct SectionSource {
 
 pub fn read(bytes: &[u8]) -> Result<Opened, ReadError> {
     read_with(bytes, None)
+}
+
+/// 암호가 걸려 본문을 읽을 수 없는가. 보통은 앞의 표시만 읽는다. 표시만으로 모르면(보안 표시가 있거나 목차가 깨졌다) 통째로 읽는다.
+pub fn needs_password(mut file: impl Read + Seek) -> bool {
+    if let Some(is_locked) = crate::container::is_locked(&mut file) {
+        return is_locked;
+    }
+    let mut bytes = vec![];
+    if file.rewind().and_then(|()| file.read_to_end(&mut bytes)).is_err() {
+        return false;
+    }
+    let opened = crate::container::Container::open(&bytes, None);
+    matches!(opened, Err(ReadError::Encrypted | ReadError::UnknownEncryption(_)))
 }
 
 /// 암호 문서는 `password`로 푼다. 암호가 없는 문서면 쓰지 않는다.

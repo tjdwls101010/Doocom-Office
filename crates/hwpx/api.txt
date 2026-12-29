@@ -1,6 +1,7 @@
 enum ReadError { NotHwpx, Encrypted, WrongPassword, UnknownEncryption, Damaged }
 enum WriteError { Distribution, TooDeep, Package }
 fn Source::resource
+fn needs_password
 fn read
 fn read_styles
 fn read_with

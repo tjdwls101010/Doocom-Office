@@ -79,8 +79,8 @@ public final class CheckBox: NSButton, ShowsAccent {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
-    public override var acceptsFirstResponder: Bool { isEnabled }
-    public override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+    public override var acceptsFirstResponder: Bool { isEnabled && !refusesFirstResponder }
+    public override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
     public override var isFlipped: Bool { true }
     public override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
     public override var intrinsicContentSize: NSSize { NSSize(width: 20 + (title as NSString).size(withAttributes: [.font: Typeface.body]).width.rounded(.up) + 1, height: 18) }

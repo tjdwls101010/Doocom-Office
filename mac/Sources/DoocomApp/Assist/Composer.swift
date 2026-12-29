@@ -15,6 +15,8 @@ final class Composer: Plate, NSTextViewDelegate {
     var onSend: (String) -> Void = { _ in }
     var onStop: () -> Void = {}
     var onAttach: (NSView) -> Void = { _ in }
+    /// 붙인 폴더의 목록을 띄운다.
+    var onFolder: (Int, NSView) -> Void = { _, _ in }
     var onMode: (NSView) -> Void = { _ in }
     var onAgent: (NSView) -> Void = { _ in }
     var onFiles: ([URL]) -> Void = { _ in }
@@ -182,11 +184,11 @@ final class Composer: Plate, NSTextViewDelegate {
             case .document: Chip(own.document, icon: own.file == nil ? .symbol("doc.text") : nil, mark: own.file.map { FileMark.painter($0, name: own.document) }, onClose: dropSight)
             case .nothing: Chip("문서 붙이기", icon: .symbol("plus"), onPress: { _ in seeDocument() })
             }
-            chips.show([sight] + own.files.map { file in Chip(file.name, mark: FileMark.painter(file.url, name: file.name), onPress: { [weak self] _ in self?.preview(file) }, onClose: { detach(file.id) }) } + own.reading.map { Chip("\($0) 읽는 중", icon: .symbol("hourglass")) })
+            chips.show([sight] + own.files.map { file in Chip(file.title, mark: FileMark.painter(file.url, name: file.name), opensMenu: file.folder != nil, onPress: { [weak self] chip in if file.folder == nil { self?.preview(file) } else { self?.onFolder(file.id, chip) } }, onClose: { detach(file.id) }) } + own.reading.map { Chip("\($0) 읽는 중", icon: .symbol("hourglass")) })
         }
         if own.mode != old?.mode || own.agent != old?.agent || own.kind != old?.kind || own.canEdit != old?.canEdit {
-            let attach = ToolButton("파일 붙이기", icon: .symbol("plus")) { [weak self] in self?.onAttach($0) }
-            attach.toolTip = "파일 붙이기"
+            let attach = ToolButton("파일이나 폴더 붙이기", icon: .symbol("plus")) { [weak self] in self?.onAttach($0) }
+            attach.toolTip = "파일이나 폴더 붙이기"
             attach.takesFocus = true
             let mode = Chip(own.canEdit ? own.mode.name : "질문", icon: .symbol(own.canEdit ? own.mode.icon : Assistant.Mode.ask.icon), opensMenu: own.canEdit, isRound: true, onPress: { [weak self] in self?.onMode($0) })
             mode.toolTip = own.canEdit ? own.mode.told : "배포용 문서라 답만 할 수 있습니다"
@@ -202,7 +204,7 @@ final class Composer: Plate, NSTextViewDelegate {
     }
 
     private func preview(_ file: Assistant.Attached) {
-        let files = shown?.files ?? []
+        let files = (shown?.files ?? []).filter { $0.folder == nil }
         Previewer.open(files.map(\.url), files.firstIndex(of: file) ?? 0)
     }
 
@@ -219,7 +221,7 @@ final class Composer: Plate, NSTextViewDelegate {
                     return own ?? image
                 }
                 let choices = NSMenu()
-                choices.addItem(ClosureItem("크게 보기") { self?.preview(file) })
+                if file.folder == nil { choices.addItem(ClosureItem("크게 보기") { self?.preview(file) }) } else { choices.addItem(ClosureItem("파일 고르기…") { self?.onFolder(file.id, chip) }) }
                 choices.addItem(ClosureItem("떼기") { self?.detach(file.id) })
                 item.submenu = choices
                 menu.addItem(item)

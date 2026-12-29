@@ -7,7 +7,8 @@ use crate::{
     session::DoocomSession,
 };
 use doocom_assist::{
-    Ask, Attachment, Choice, Desk, Door, Kind, Mode, NotTaken, Put, Refusal, Room, Setup, Sight, Status,
+    Ask, Attachment, Choice, Desk, Door, Folder, Kind, Mode, NotTaken, Put, Readers, Refusal, Room, Setup, Sight,
+    Status,
 };
 use doocom_engine::{Address, NotNow, Outdated, SpotId};
 use doocom_fonts::Fonts;
@@ -25,6 +26,18 @@ pub struct DoocomRoom(Room);
 pub struct DoocomDoor(Door);
 /// 부탁에 붙인 자료 하나. 같은 것을 여러 부탁에 붙일 수 있다.
 pub struct DoocomAttachment(Attachment);
+
+/// 부탁에 붙인 폴더 하나
+pub struct DoocomFolder(Folder);
+
+/// PDF의 바이트에서 글을 뽑는 함수. `malloc`한 UTF-8 문자열이나 null을 돌려준다. 다른 스레드에서 불린다.
+pub type DoocomPdfText = extern "C" fn(bytes: *const u8, count: usize) -> *mut c_char;
+/// 그림의 바이트를 PNG나 JPEG로 바꾸는 함수. `malloc`한 바이트와 그 수, 또는 null을 돌려준다. 다른 스레드에서 불린다.
+pub type DoocomPicture = extern "C" fn(bytes: *const u8, count: usize, made: *mut usize) -> *mut u8;
+
+unsafe extern "C" {
+    fn free(own: *mut c_void);
+}
 
 /// 사건을 받는 함수: `doocom_assist::Event`의 JSON과, 부를 때 준 `user`. 다른 스레드에서 불리고, JSON은 부르는 동안만 살아 있다.
 pub type DoocomTold = extern "C" fn(*const c_char, *mut c_void);
@@ -269,6 +282,97 @@ pub unsafe extern "C" fn doocom_attachment_free(attachment: *mut DoocomAttachmen
     }
 }
 
+/// 폴더의 파일 목록을 만든다. 내용은 `doocom_folder_prepare`가 읽는다. 파일이 많으면 오래 걸릴 수 있어 주 스레드에서 부르지 않는다. 실패하면 null이고 `error`에 이유를 넣는다. `doocom_folder_free`로 돌려준다.
+///
+/// # Safety
+/// `path`는 0으로 끝나는 문자열, `error`는 null이거나 쓸 수 있는 자리여야 한다. 두 함수는 폴더를 돌려줄 때까지 어느 스레드에서 불려도 되어야 하고, 돌려준 자리는 `malloc`한 것이어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_folder_open(
+    path: *const c_char,
+    pdf: DoocomPdfText,
+    picture: DoocomPicture,
+    error: *mut *mut c_char,
+) -> *mut DoocomFolder {
+    // SAFETY: 부르는 쪽의 약속이다.
+    let path = unsafe { take(path) };
+    let readers = Readers {
+        pdf: Box::new(move |bytes| {
+            let own = pdf(bytes.as_ptr(), bytes.len());
+            // SAFETY: null이거나 `malloc`한 0으로 끝나는 문자열이라는 것이 부르는 쪽의 약속이다.
+            let text = unsafe { take(own) }.ok().flatten().map(str::to_owned);
+            // SAFETY: 위와 같다. 이 뒤로 쓰지 않는다.
+            unsafe { free(own.cast()) };
+            text
+        }),
+        picture: Box::new(move |bytes| {
+            let mut count = 0;
+            let own = picture(bytes.as_ptr(), bytes.len(), &raw mut count);
+            if own.is_null() {
+                return None;
+            }
+            // SAFETY: `malloc`한 `count`바이트라는 것이 부르는 쪽의 약속이다.
+            let made = unsafe { std::slice::from_raw_parts(own, count) }.to_vec();
+            // SAFETY: 위와 같다. 이 뒤로 쓰지 않는다.
+            unsafe { free(own.cast()) };
+            Some(made)
+        }),
+    };
+    let opened = guard(Err("폴더를 읽다 내부 오류가 났다".to_owned()), || {
+        let path = Path::new(path?.ok_or("붙일 폴더를 말하지 않았다")?);
+        let fonts = Fonts::installed().map_err(|error| error.to_string())?;
+        Folder::open(path, &fonts, readers).map_err(|error| error.to_string())
+    });
+    match opened {
+        Ok(own) => Box::into_raw(Box::new(DoocomFolder(own))),
+        Err(reason) => {
+            // SAFETY: null이 아니면 쓸 수 있는 자리라는 것이 부르는 쪽의 약속이다.
+            unsafe {
+                if !error.is_null() {
+                    *error = give(reason);
+                }
+            }
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// 파일들의 글을 차례로 뽑아 메모리에 둔다. 다 하거나 `doocom_folder_close`할 때까지 돌아오지 않으므로 뒤의 스레드에서 부른다. 그동안 목록을 묻거나 부탁을 보내도 된다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_folder_prepare(folder: &DoocomFolder) {
+    guard((), || folder.0.prepare());
+}
+
+/// 폴더의 목록: `{"name", "files": [{"id", "path", "kind", "size", "is_on", "trouble"}], "left_out": [["까닭", 수]], "is_cut", "waiting"}`. `kind`는 `document`, `pdf`, `picture`, `text`, 까닭은 `unknown`, `large`, `link`, `package`, `not_here`, `unreadable`, `deep`이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_folder_listed(folder: &DoocomFolder) -> *mut c_char {
+    let own = guard(None, || Some(json!(folder.0.listed())));
+    give(own.unwrap_or_default().to_string())
+}
+
+/// 몇 번째 파일(0부터)을 끄거나 켠다. 다음에 보내는 부탁부터다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_folder_turn(folder: &DoocomFolder, file: usize, is_on: bool) {
+    guard((), || folder.0.turn(file, is_on));
+}
+
+/// 뽑던 일을 멈춘다. 이 뒤로는 새로 읽지 않는다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_folder_close(folder: &DoocomFolder) {
+    guard((), || folder.0.close());
+}
+
+/// 부탁하는 중이어도 돌려줘도 된다. `doocom_folder_prepare`가 도는 동안에는 안 된다.
+///
+/// # Safety
+/// `folder`는 `doocom_folder_open`이 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doocom_folder_free(folder: *mut DoocomFolder) {
+    if !folder.is_null() {
+        // SAFETY: `doocom_folder_open`이 `Box::into_raw`로 내보낸 포인터다.
+        drop(unsafe { Box::from_raw(folder) });
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Asked {
@@ -292,7 +396,7 @@ struct Asked {
 /// 부탁을 보내고 바로 돌아온다. `ask`는 `{"kind", "program", "path", "model", "effort", "mode", "text", "name", "sees", "inside", "visible"}`이고, 답은 `{"number", "shed"}`나 `{"error"}`다. `shed`는 붙인 자료가 모두 합쳐 한도를 넘어 놓은, 앞에서 붙인 것들의 이름이다.
 ///
 /// # Safety
-/// `ask`는 0으로 끝나는 문자열, `attachments`는 살아 있는 자료 `count`개의 자리여야 한다. 0개면 null이어도 된다.
+/// `ask`는 0으로 끝나는 문자열, `attachments`는 살아 있는 자료 `count`개의 자리, `folders`는 살아 있는 폴더 `folder_count`개의 자리여야 한다. 0개면 null이어도 된다.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn doocom_room_ask(
     room: &DoocomRoom,
@@ -300,6 +404,8 @@ pub unsafe extern "C" fn doocom_room_ask(
     ask: *const c_char,
     attachments: *const *const DoocomAttachment,
     count: usize,
+    folders: *const *const DoocomFolder,
+    folder_count: usize,
 ) -> *mut c_char {
     // SAFETY: 부르는 쪽의 약속이다.
     let ask = unsafe { take(ask) };
@@ -308,6 +414,16 @@ pub unsafe extern "C" fn doocom_room_ask(
         // SAFETY: 살아 있는 자료 `count`개의 자리라는 것이 부르는 쪽의 약속이다.
         _ => unsafe {
             std::slice::from_raw_parts(attachments, count)
+                .iter()
+                .map(|own| (**own).0.clone())
+                .collect()
+        },
+    };
+    let folders = match folder_count {
+        0 => vec![],
+        // SAFETY: 살아 있는 폴더 `folder_count`개의 자리라는 것이 부르는 쪽의 약속이다.
+        _ => unsafe {
+            std::slice::from_raw_parts(folders, folder_count)
                 .iter()
                 .map(|own| (**own).0.clone())
                 .collect()
@@ -337,6 +453,7 @@ pub unsafe extern "C" fn doocom_room_ask(
             },
             visible: own.visible,
             attachments,
+            folders,
         };
         room.0.ask(ask, &session.session).map_err(|error| error.to_string())
     });
@@ -373,6 +490,12 @@ pub extern "C" fn doocom_room_take(room: &DoocomRoom, session: &mut DoocomSessio
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_room_detach(room: &DoocomRoom, attachment: &DoocomAttachment) -> bool {
     guard(false, || room.0.detach(&attachment.0))
+}
+
+/// 붙인 폴더 하나를 이 대화에서 뺀다. `doocom_room_detach`와 같다.
+#[unsafe(no_mangle)]
+pub extern "C" fn doocom_room_detach_folder(room: &DoocomRoom, folder: &DoocomFolder) -> bool {
+    guard(false, || room.0.detach_folder(&folder.0))
 }
 
 /// 나눈 말을 잊고 새 대화를 시작한다. 붙인 자료도 버린다. `history`는 이어 갈 대화 `[{"ask", "answer", "attached": ["이름"]}, …]`이거나 null이다.

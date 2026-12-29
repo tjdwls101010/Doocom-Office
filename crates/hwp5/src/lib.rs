@@ -32,7 +32,7 @@ mod track;
 mod validate;
 
 pub use docinfo::{read_styles, write as write_styles};
-pub use section::{Opened, Source, read, read_with, write};
+pub use section::{Opened, Source, needs_password, read, read_with, write};
 pub use validate::validate;
 
 use thiserror::Error;

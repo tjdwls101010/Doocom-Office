@@ -5,6 +5,8 @@ struct AssistRecord: Codable, Equatable, Identifiable {
     struct Turn: Codable, Equatable {
         var ask: String
         var chips: [String] = []
+        /// AI가 읽은, 폴더의 파일들. 0.4까지 남긴 것에는 없다.
+        var read: [String]?
         var answer = ""
         var facts: String?
         /// AI가 읽은 뒤에 고친 곳이 있었다는 말. 그때의 쪽 번호로 굳어 있다.

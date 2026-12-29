@@ -82,6 +82,11 @@ typedef struct DoocomDesk DoocomDesk;
 typedef struct DoocomDoor DoocomDoor;
 
 /**
+ * 부탁에 붙인 폴더 하나
+ */
+typedef struct DoocomFolder DoocomFolder;
+
+/**
  * 인쇄할 쪽들. PDF로 내보낸 것과 같은 쪽이고, 채우지 않은 누름틀의 안내문처럼 화면에만 보이는 것이 없다. 떼어 낸 뒤에 문서를 고치거나 세션을 닫아도 그대로다. 한 번에 한 스레드만 쓴다. `doocom_printed_free`로 돌려준다.
  */
 typedef struct DoocomPrinted DoocomPrinted;
@@ -102,6 +107,18 @@ typedef struct DoocomSnapshot DoocomSnapshot;
  * 사건을 받는 함수: `doocom_assist::Event`의 JSON과, 부를 때 준 `user`. 다른 스레드에서 불리고, JSON은 부르는 동안만 살아 있다.
  */
 typedef void (*_Nullable DoocomTold)(const char*_Nullable , void*_Nullable );
+
+/**
+ * PDF의 바이트에서 글을 뽑는 함수. `malloc`한 UTF-8 문자열이나 null을 돌려준다. 다른 스레드에서 불린다.
+ */
+typedef char *_Nullable (*_Nullable DoocomPdfText)(const uint8_t *_Nullable bytes, uintptr_t count);
+
+/**
+ * 그림의 바이트를 PNG나 JPEG로 바꾸는 함수. `malloc`한 바이트와 그 수, 또는 null을 돌려준다. 다른 스레드에서 불린다.
+ */
+typedef uint8_t *_Nullable (*_Nullable DoocomPicture)(const uint8_t *_Nullable bytes,
+                                                      uintptr_t count,
+                                                      uintptr_t *_Nullable made);
 
 /**
  * 쪽의 왼쪽 위에서 잰 네모(포인트)
@@ -184,6 +201,8 @@ char *_Nullable doocom_album_save(struct DoocomAlbum *_Nonnull album,
                                   bool drawn,
                                   const char *_Nullable path);
 
+extern void free(void *_Nullable own);
+
 /**
  * 이 Mac에 있는 AI의 도구들: `{"path", "agents": [{"kind", "program", "status", "plan", "login", "model", "effort"}]}`. `kind`는 실행 파일의 이름(`claude`, `codex`, `agy`)이고, 없으면 `program`이 null이다. `status`는 `signed_in`, `signed_out`, `unknown`이다. `model`과 `effort`는 따로 고르지 않았을 때 쓸 것이다. 로그인 셸과 도구에 묻느라 몇 초 걸리기도 하므로 주 스레드에서 부르지 않는다. `programs`는 사람이 직접 고른 실행 파일들 `{"claude": "경로"}`이거나 null이다.
  *
@@ -264,16 +283,57 @@ char *_Nullable doocom_attachment_told(const struct DoocomAttachment *_Nonnull a
 void doocom_attachment_free(struct DoocomAttachment *_Nullable attachment);
 
 /**
+ * 폴더의 파일 목록을 만든다. 내용은 `doocom_folder_prepare`가 읽는다. 파일이 많으면 오래 걸릴 수 있어 주 스레드에서 부르지 않는다. 실패하면 null이고 `error`에 이유를 넣는다. `doocom_folder_free`로 돌려준다.
+ *
+ * # Safety
+ * `path`는 0으로 끝나는 문자열, `error`는 null이거나 쓸 수 있는 자리여야 한다. 두 함수는 폴더를 돌려줄 때까지 어느 스레드에서 불려도 되어야 하고, 돌려준 자리는 `malloc`한 것이어야 한다.
+ */
+struct DoocomFolder *_Nullable doocom_folder_open(const char *_Nullable path,
+                                                  DoocomPdfText pdf,
+                                                  DoocomPicture picture,
+                                                  char *_Nullable *_Nullable error);
+
+/**
+ * 파일들의 글을 차례로 뽑아 메모리에 둔다. 다 하거나 `doocom_folder_close`할 때까지 돌아오지 않으므로 뒤의 스레드에서 부른다. 그동안 목록을 묻거나 부탁을 보내도 된다.
+ */
+void doocom_folder_prepare(const struct DoocomFolder *_Nonnull folder);
+
+/**
+ * 폴더의 목록: `{"name", "files": [{"id", "path", "kind", "size", "is_on", "trouble"}], "left_out": [["까닭", 수]], "is_cut", "waiting"}`. `kind`는 `document`, `pdf`, `picture`, `text`, 까닭은 `unknown`, `large`, `link`, `package`, `not_here`, `unreadable`, `deep`이다.
+ */
+char *_Nullable doocom_folder_listed(const struct DoocomFolder *_Nonnull folder);
+
+/**
+ * 몇 번째 파일(0부터)을 끄거나 켠다. 다음에 보내는 부탁부터다.
+ */
+void doocom_folder_turn(const struct DoocomFolder *_Nonnull folder, uintptr_t file, bool is_on);
+
+/**
+ * 뽑던 일을 멈춘다. 이 뒤로는 새로 읽지 않는다.
+ */
+void doocom_folder_close(const struct DoocomFolder *_Nonnull folder);
+
+/**
+ * 부탁하는 중이어도 돌려줘도 된다. `doocom_folder_prepare`가 도는 동안에는 안 된다.
+ *
+ * # Safety
+ * `folder`는 `doocom_folder_open`이 준 것이거나 null이어야 하고, 이 뒤로 쓰면 안 된다.
+ */
+void doocom_folder_free(struct DoocomFolder *_Nullable folder);
+
+/**
  * 부탁을 보내고 바로 돌아온다. `ask`는 `{"kind", "program", "path", "model", "effort", "mode", "text", "name", "sees", "inside", "visible"}`이고, 답은 `{"number", "shed"}`나 `{"error"}`다. `shed`는 붙인 자료가 모두 합쳐 한도를 넘어 놓은, 앞에서 붙인 것들의 이름이다.
  *
  * # Safety
- * `ask`는 0으로 끝나는 문자열, `attachments`는 살아 있는 자료 `count`개의 자리여야 한다. 0개면 null이어도 된다.
+ * `ask`는 0으로 끝나는 문자열, `attachments`는 살아 있는 자료 `count`개의 자리, `folders`는 살아 있는 폴더 `folder_count`개의 자리여야 한다. 0개면 null이어도 된다.
  */
 char *_Nullable doocom_room_ask(const struct DoocomRoom *_Nonnull room,
                                 const struct DoocomSession *_Nonnull session,
                                 const char *_Nullable ask,
                                 const struct DoocomAttachment *const _Nullable *_Nullable attachments,
-                                uintptr_t count);
+                                uintptr_t count,
+                                const struct DoocomFolder *const _Nullable *_Nullable folders,
+                                uintptr_t folder_count);
 
 /**
  * 하던 부탁을 멈춘다. 문서에는 아무것도 들어가지 않는다.
@@ -297,6 +357,12 @@ enum DoocomTaken doocom_room_take(const struct DoocomRoom *_Nonnull room,
  */
 bool doocom_room_detach(const struct DoocomRoom *_Nonnull room,
                         const struct DoocomAttachment *_Nonnull attachment);
+
+/**
+ * 붙인 폴더 하나를 이 대화에서 뺀다. `doocom_room_detach`와 같다.
+ */
+bool doocom_room_detach_folder(const struct DoocomRoom *_Nonnull room,
+                               const struct DoocomFolder *_Nonnull folder);
 
 /**
  * 나눈 말을 잊고 새 대화를 시작한다. 붙인 자료도 버린다. `history`는 이어 갈 대화 `[{"ask", "answer", "attached": ["이름"]}, …]`이거나 null이다.

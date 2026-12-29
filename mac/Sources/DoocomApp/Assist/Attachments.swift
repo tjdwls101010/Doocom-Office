@@ -7,6 +7,20 @@ import UniformTypeIdentifiers
 
 /// 붙일 파일을 읽는 일. 엔진이 모르는 것(PDF, 엔진이 받지 않는 그림)은 여기서 글이나 PNG로 바꾼다.
 enum AttachmentReader {
+    /// 폴더인가. Finder가 파일 하나로 보이는 꾸러미는 아니다.
+    static func isFolder(_ url: URL) -> Bool {
+        let own = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        return own?.isDirectory == true && own?.isPackage != true
+    }
+
+    /// 폴더의 파일은 엔진이 읽는다. PDF의 글과 AI가 받지 않는 그림만 여기서 바꾼다.
+    /// 앱에서 한 번만 한다. 폴더를 읽는 다른 스레드가 쓰는 동안 바꾸지 않는다.
+    static let foldersAreReady: Void = {
+        // 엔진은 파일 하나에서 4MB까지만 쥔다. 수천 쪽의 글을 다 뽑아 넘기고 버리지 않는다.
+        AssistFolder.readPDF = { data in PDFDocument(data: data).flatMap { text($0, most: 5 << 20) } }
+        AssistFolder.portable = { try? portable($0).data }
+    }()
+
     /// 이 대화에서 이미 쓰는 이름과, 그것이 원래 어느 파일이었는가
     struct Named: Equatable, Sendable { let name, original: String }
 
@@ -54,10 +68,19 @@ enum AttachmentReader {
     /// 글은 PDFKit이 뽑는다. 글이 없으면(훑어 만든 PDF) 붙이지 않고 그렇다고 말한다.
     private static func readPDF(_ url: URL) throws -> AssistAttachment {
         guard let pdf = PDFDocument(url: url) else { throw EngineError(reason: "PDF를 열지 못했습니다") }
-        let texts = (0..<pdf.pageCount).map { pdf.page(at: $0)?.string ?? "" }
-        let pages = texts.enumerated().map { "[\($0 + 1)쪽]\n\($1)" }
-        guard texts.contains(where: { !$0.allSatisfy(\.isWhitespace) }) else { throw EngineError(reason: "글이 들어 있지 않은 PDF입니다. 쪽을 그림으로 저장해 붙여 주세요") }
-        return try AssistAttachment(opening: url, text: pages.joined(separator: "\n\n"))
+        guard let text = text(pdf) else { throw EngineError(reason: "글이 들어 있지 않은 PDF입니다. 쪽을 그림으로 저장해 붙여 주세요") }
+        return try AssistAttachment(opening: url, text: text)
+    }
+
+    /// `most`는 뽑을 글의 바이트다. 넘으면 그 쪽에서 멈춘다.
+    private static func text(_ pdf: PDFDocument, most: Int = .max) -> String? {
+        var (texts, length): ([String], Int) = ([], 0)
+        for at in 0..<pdf.pageCount where length < most {
+            texts.append(autoreleasepool { pdf.page(at: at)?.string ?? "" })
+            length += texts[texts.count - 1].utf8.count
+        }
+        guard texts.contains(where: { !$0.allSatisfy(\.isWhitespace) }) else { return nil }
+        return texts.enumerated().map { "[\($0 + 1)쪽]\n\($1)" }.joined(separator: "\n\n")
     }
 
     /// 엔진이 받는 가장 큰 파일

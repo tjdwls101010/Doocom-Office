@@ -182,6 +182,8 @@ public enum AssistEvent: Equatable, Sendable {
     /// AI가 보낸 추론의 한 조각. 앞에 `thinking`이 왔으면 새 문단이다.
     case thought(Int, String)
     case message(Int)
+    /// 지금까지 이 요청에서 AI가 읽은, 폴더의 파일들
+    case read(Int, files: [String])
     /// 여기까지의 말은 도구를 부르기 전에 한, 하던 일의 이야기다.
     case aside(Int)
     case text(Int, String)
@@ -202,6 +204,7 @@ public enum AssistEvent: Equatable, Sendable {
         case "thinking": self = .thinking(number)
         case "thought": self = .thought(number, text("text"))
         case "message": self = .message(number)
+        case "read": self = .read(number, files: (own["files"]?.array ?? []).compactMap(\.string))
         case "text": self = .text(number, text("text"))
         case "aside": self = .aside(number)
         case "editing": self = .editing(number)
@@ -321,6 +324,88 @@ public final class AssistAttachment: @unchecked Sendable {
     deinit { doocom_attachment_free(raw) }
 }
 
+/// 붙인 폴더의 목록
+public struct FolderListing: Equatable, Sendable {
+    public struct File: Equatable, Sendable, Identifiable {
+        public enum Kind: String, Sendable { case document, pdf, picture, text }
+        /// AI가 이 파일을 부르는 말
+        public let id: String
+        /// 폴더 안에서의 경로
+        public let path: String
+        public let kind: Kind
+        public let size: Int
+        public var isOn: Bool
+        /// 읽지 못했으면 그 까닭. AI의 목록에는 들지 않는다.
+        public let trouble: String?
+    }
+
+    public enum Reason: String, Sendable { case unknown, large, link, package, notHere = "not_here", unreadable, deep, locked }
+
+    public let name: String
+    public var files: [File]
+    /// 들지 않은 것들
+    public let leftOut: [(why: Reason, count: Int)]
+    /// 파일이 많아 앞의 것만 들었다.
+    public let isCut: Bool
+    /// 아직 글을 읽지 않은 파일의 수
+    public let waiting: Int
+
+    public static func == (a: FolderListing, b: FolderListing) -> Bool {
+        a.name == b.name && a.files == b.files && a.isCut == b.isCut && a.waiting == b.waiting && a.leftOut.elementsEqual(b.leftOut) { $0 == $1 }
+    }
+
+    init(_ own: JSONValue) {
+        name = own["name"]?.string ?? ""
+        files = (own["files"]?.array ?? []).compactMap { one in
+            guard let id = one["id"]?.string, let path = one["path"]?.string, let kind = one["kind"]?.string.flatMap(File.Kind.init) else { return nil }
+            return File(id: id, path: path, kind: kind, size: Int(one["size"]?.number ?? 0), isOn: one["is_on"]?.bool ?? true, trouble: one["trouble"]?.string)
+        }
+        leftOut = (own["left_out"]?.array ?? []).compactMap { one in
+            guard let own = one.array, own.count == 2, let why = own[0].string.flatMap(Reason.init), let count = own[1].number else { return nil }
+            return (why, Int(count))
+        }
+        (isCut, waiting) = (own["is_cut"]?.bool ?? false, Int(own["waiting"]?.number ?? 0))
+    }
+}
+
+/// 두컴 AI에 붙인 폴더. 읽기만 한다. AI에게는 켜 둔 파일의 이름만 먼저 가고, 내용은 AI가 부른 파일만 간다.
+public final class AssistFolder: @unchecked Sendable {
+    /// 엔진이 모르는 형식을 바꾸는 일: PDF의 글과, AI가 받는 형식의 그림. 앱이 켜질 때 한 번 정한다. 다른 스레드에서 불린다.
+    public nonisolated(unsafe) static var readPDF: @Sendable (Data) -> String? = { _ in nil }
+    public nonisolated(unsafe) static var portable: @Sendable (Data) -> Data? = { _ in nil }
+
+    let raw: OpaquePointer
+
+    /// 목록만 만든다. 파일이 많으면 오래 걸릴 수 있어 주 스레드에서 부르지 않는다.
+    public init(opening url: URL) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        guard let raw = doocom_folder_open(url.path, folderText, folderPicture, &error) else { throw EngineError(reason: takeString(error) ?? "폴더를 읽지 못했다") }
+        self.raw = raw
+    }
+
+    deinit { doocom_folder_free(raw) }
+
+    /// 파일들의 글을 읽어 메모리에 둔다. 다 하거나 `close`할 때까지 돌아오지 않으므로 뒤에서 부른다.
+    public func prepare() { doocom_folder_prepare(raw) }
+    /// 뗐다. 읽던 일을 멈춘다.
+    public func close() { doocom_folder_close(raw) }
+    public var listing: FolderListing { FolderListing(JSONValue(parsing: takeString(doocom_folder_listed(raw)) ?? "")) }
+    /// 다음 요청부터 이 파일을 보이거나 감춘다.
+    public func turn(_ file: Int, on isOn: Bool) { doocom_folder_turn(raw, UInt(file), isOn) }
+}
+
+private let folderText: DoocomPdfText = { bytes, count in
+    guard let bytes, let text = AssistFolder.readPDF(Data(bytes: bytes, count: Int(count))) else { return nil }
+    return strdup(text.replacingOccurrences(of: "\0", with: ""))
+}
+
+private let folderPicture: DoocomPicture = { bytes, count, made in
+    guard let bytes, let own = AssistFolder.portable(Data(bytes: bytes, count: Int(count))), !own.isEmpty, let room = malloc(own.count) else { return nil }
+    own.copyBytes(to: room.assumingMemoryBound(to: UInt8.self), count: own.count)
+    made?.pointee = UInt(own.count)
+    return room.assumingMemoryBound(to: UInt8.self)
+}
+
 /// 사건을 받는 귀. 대화가 닫힌 뒤에 늦은 사건이 와도 살아 있어야 해서 돌려주지 않는다.
 private final class Ear: Sendable {
     let hear: @MainActor @Sendable (AssistEvent) -> Void
@@ -355,6 +440,7 @@ public final class AssistRoom {
         public var inside: [String]?
         public var visible: [Int] = []
         public var attachments: [AssistAttachment] = []
+        public var folders: [AssistFolder] = []
 
         public init(agent: AssistAgent, path: String, mode: String, text: String, name: String) {
             (self.agent, self.path, self.mode, self.text, self.name) = (agent, path, mode, text, name)
@@ -389,7 +475,8 @@ public final class AssistRoom {
             "inside": ask.inside.map { .array($0.map(JSONValue.string)) } ?? .null, "visible": .array(ask.visible.map { .number(Double($0)) }),
         ]
         let files: [OpaquePointer?] = ask.attachments.map(\.raw)
-        let answer = withExtendedLifetime(ask.attachments) { JSONValue(parsing: takeString(doocom_room_ask(raw, session.raw, given.text, files, UInt(files.count))) ?? "") }
+        let folders: [OpaquePointer?] = ask.folders.map(\.raw)
+        let answer = withExtendedLifetime((ask.attachments, ask.folders)) { JSONValue(parsing: takeString(doocom_room_ask(raw, session.raw, given.text, files, UInt(files.count), folders, UInt(folders.count))) ?? "") }
         guard let number = answer["number"]?.number else { throw EngineError(reason: answer["error"]?.string ?? "요청을 보내지 못했다") }
         return (Int(number), (answer["shed"]?.array ?? []).compactMap(\.string))
     }
@@ -412,6 +499,9 @@ public final class AssistRoom {
     /// 붙인 자료 하나를 이 대화에서 뺀다. 이미 보낸 것은 거둘 수 없다. 답하는 중이거나 이름이 같은 다른 자료가 갈음했으면 거짓이다.
     @discardableResult
     public func detach(_ file: AssistAttachment) -> Bool { raw.map { doocom_room_detach($0, file.raw) } ?? false }
+
+    @discardableResult
+    public func detach(_ folder: AssistFolder) -> Bool { raw.map { doocom_room_detach_folder($0, folder.raw) } ?? false }
 
     /// 보관해 둔 문답 하나. `attached`는 붙였던 자료의 이름들이고, 자료는 이제 없다.
     public struct Recalled: Equatable, Sendable {

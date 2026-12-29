@@ -8,7 +8,12 @@ use doocom_model::{
     stored_layout::{SettledLayout, StoredLayout},
 };
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    io::{Read, Seek},
+    path::Path,
+    sync::Arc,
+};
 use thiserror::Error;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +112,18 @@ pub struct Loaded {
     pub document: Document,
     pub stored_layout: StoredLayout,
     pub origin: Origin,
+}
+
+/// 암호가 걸려 본문을 읽을 수 없는 문서인가. 필요한 곳만 읽어, 큰 문서도 여는 것보다 훨씬 빠르다.
+pub fn needs_password(mut file: impl Read + Seek) -> bool {
+    let mut start = [0; 2];
+    if file.read_exact(&mut start).and_then(|()| file.rewind()).is_err() {
+        return false;
+    }
+    match &start == b"PK" {
+        true => doocom_hwpx::needs_password(file),
+        false => doocom_hwp5::needs_password(file),
+    }
 }
 
 /// 확장자가 아니라 내용으로 형식을 정한다.
