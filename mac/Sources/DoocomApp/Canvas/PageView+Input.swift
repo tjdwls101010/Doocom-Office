@@ -62,11 +62,14 @@ extension PageView: @preconcurrency NSTextInputClient {
 
     // MARK: 입력기가 부르는 것
 
+    /// 지우기 글쇠를 누른 것인가. 두벌식은 방금 친 글자를 지울 때도 글을 바꿔 넣어, 글쇠를 보아야 안다. 시험은 이것을 바꾼다.
+    static var isErasing: () -> Bool = { NSApplication.shared.currentEvent.map { $0.type == .keyDown && $0.keyCode == 0x33 } ?? false }
+
     public func insertText(_ string: Any, replacementRange: NSRange) {
         let text = plain(string)
         perform {
             if isElsewhere(replacementRange) {
-                try session.type(text, over: replacementRange, at: now)
+                try session.type(text, over: replacementRange, at: now, isErasing: Self.isErasing())
             } else {
                 try session.type(text, at: now)
             }

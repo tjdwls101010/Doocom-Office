@@ -157,9 +157,9 @@ public final class EngineSession {
         try check(doocom_type_text(raw, text, time))
     }
 
-    /// 커서가 있는 문단의 한 범위를 바꿔 친다. 입력기가 방금 넣은 글자를 고쳐 넣는 것이라, 앞서 친 것과 한 번에 되돌려진다.
-    public func type(_ text: String, over range: NSRange, at time: TimeInterval) throws {
-        try check(doocom_type_over(raw, UInt(range.location), UInt(NSMaxRange(range)), text, time))
+    /// 커서가 있는 문단의 한 범위를 바꿔 친다. 입력기가 방금 넣은 글자를 고쳐 넣는 것이라, 앞서 친 것과 한 번에 되돌려진다. 지우기 글쇠로 자모를 뺀 것이면 이어 지운 것과 함께다.
+    public func type(_ text: String, over range: NSRange, at time: TimeInterval, isErasing: Bool) throws {
+        try check(doocom_type_over(raw, UInt(range.location), UInt(NSMaxRange(range)), text, time, isErasing))
     }
 
     /// 조합 중인 글자를 바꾼다. 빈 글이면 조합을 버린다.

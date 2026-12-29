@@ -155,6 +155,31 @@ fn 이어_지운_글자는_한_번에_돌아오고_친_글과는_따로다() {
     assert_eq!((texts(&session)[1].as_str(), session.caret().offset), ("라마바", 0));
 }
 
+/// macOS의 두벌식은 방금 친 글자를 지울 때 자모를 하나씩 뺀 글자로 바꿔 넣고, 다 빠진 뒤에 지우기를 보낸다. 실제 글쇠로 "한글"을 치고 지우며 적은 차례다(macOS 26, 2026-12-29).
+#[test]
+fn 입력기가_자모를_빼며_지운_것도_지우기_하나로_돌아온다() {
+    let mut session = sample();
+    session.move_to(at(1, 0), false);
+    type_hangul(&mut session, 0);
+    assert_eq!(texts(&session)[1], "한글라마바");
+    let mut time = 1000;
+    let mut next = || {
+        time += 100;
+        ms(time)
+    };
+    session.erase_over(1..2, "그", next()).unwrap();
+    session.erase_over(1..2, "ㄱ", next()).unwrap();
+    session.erase_over(1..2, "ㄱ", next()).unwrap();
+    session.erase(false, next()).unwrap();
+    session.erase(false, next()).unwrap();
+    assert_eq!(texts(&session)[1], "라마바");
+    assert!(session.undo());
+    assert_eq!(texts(&session)[1], "한글라마바");
+    assert_eq!((session.selection(), session.caret().offset), (None, 2));
+    assert!(session.undo());
+    assert_eq!(texts(&session)[1], "라마바");
+}
+
 #[test]
 fn 쉬거나_움직이거나_문단을_합치거나_고른_글을_지우면_지운_기록이_나뉜다() {
     let undo_count = |act: &dyn Fn(&mut Session)| {

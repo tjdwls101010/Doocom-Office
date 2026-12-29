@@ -1001,6 +1001,25 @@ impl Session {
         if self.picked.is_some() {
             return self.type_text(text, when);
         }
+        let started = self.history.typed_at().unwrap_or(when);
+        self.put_over(TYPING, range, text, Typed { started, ended: when })
+    }
+
+    /// `type_over`와 같지만 지우기 글쇠를 누른 것이다. 두벌식은 방금 친 글자를 지울 때 자모를 하나씩 뺀 글자로 바꿔 넣는다. 이어지는 `erase`와 한 번에 되돌려진다.
+    ///
+    /// 바꿔 넣는 글만 보고는 모른다. "가바"를 칠 때도 "갑"이 "가"로 줄어든다.
+    pub fn erase_over(&mut self, range: Range<usize>, text: &str, when: Duration) -> Result<(), CommandError> {
+        if self.picked.is_some() {
+            return self.erase(false, when);
+        }
+        let typed = Typed {
+            started: when,
+            ended: when,
+        };
+        self.put_over(DELETING, range, text, typed)
+    }
+
+    fn put_over(&mut self, name: &str, range: Range<usize>, text: &str, typed: Typed) -> Result<(), CommandError> {
         self.commit_composing();
         let before = (self.anchor.clone(), self.caret.clone());
         let path = self.caret.path.clone();
@@ -1011,9 +1030,8 @@ impl Session {
             })
         };
         (self.anchor, self.caret) = (at(range.start), at(range.end));
-        let started = self.history.typed_at().unwrap_or(when);
         let recorded = self.history.recorded();
-        let result = self.edit_at_caret(TYPING, text, Some(Typed { started, ended: when }));
+        let result = self.edit_at_caret(name, text, Some(typed));
         if result.is_err() {
             (self.anchor, self.caret) = before;
         } else if self.history.recorded() != recorded {

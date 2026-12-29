@@ -166,6 +166,27 @@ struct TypingTests {
         #expect(session.paragraphText == "안녕하라마바")
     }
 
+    @Test("방금 친 한글을 실제 입력기의 차례로 지워도 ⌘Z 한 번에 온전히 돌아온다")
+    func undoWhatTheInputMethodErased() {
+        let old = PageView.isErasing
+        defer { PageView.isErasing = old }
+        type([("ㅎ", nil), ("하", 0), ("한", 0), ("한", 0), ("ㄱ", nil), ("그", 1), ("글", 1)])
+        PageView.isErasing = { true }
+        type([("그", 1), ("ㄱ", 1), ("ㄱ", 1)])
+        for _ in 0..<2 { press(#selector(NSResponder.deleteBackward(_:))) }
+        #expect(session.paragraphText == "라마바")
+        view.undo(nil)
+        #expect(session.paragraphText == "한글라마바" && view.selectedRange() == NSRange(location: 2, length: 0))
+        view.undo(nil)
+        #expect(session.paragraphText == "라마바")
+        // "가바"를 칠 때도 '갑'이 '가'로 줄지만 지운 것이 아니다.
+        PageView.isErasing = { false }
+        type([("ㄱ", nil), ("가", 0), ("갑", 0), ("가", 0), ("바", nil)])
+        #expect(session.paragraphText == "가바라마바")
+        view.undo(nil)
+        #expect(session.paragraphText == "라마바")
+    }
+
     @Test("고른 글을 실제 입력기의 차례로 바꿔 쳐도 한 번에 되돌려진다")
     func undoReplacingSelection() {
         session.move(.right, extending: false)

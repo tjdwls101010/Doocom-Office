@@ -108,6 +108,7 @@ fn Session::duplicate
 fn Session::end_comparing
 fn Session::enter_repeated
 fn Session::erase
+fn Session::erase_over
 fn Session::errand
 fn Session::export_pdf
 fn Session::export_text
