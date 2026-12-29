@@ -74,7 +74,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         // 배율과 보일 자리는 본문의 크기로 정한다. 크기가 없을 때 정하면 폭 맞춤이 가장 작은 배율이 되고 본문이 조금 굴러가 있다.
         workspace.layoutSubtreeIfNeeded()
         pageView.delegate = self
-        if preferences.fitsWidth { pageView.fitWidth() } else { pageView.setZoom(preferences.zoom) }
+        pageView.arrange(spread: options.spread)
+        if preferences.fit == .none { pageView.setZoom(preferences.zoom) } else { pageView.fit(preferences.fit) }
         pageView.spelling.isOn = preferences.spelling
         showOverlays()
         workspace.ruler.onChange = { [weak self] in self?.run($0) }
@@ -162,6 +163,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     /// 화면에만 얹는 것들
     private func showOverlays() {
         (pageView.marks.showsSigns, pageView.marks.showsLines, pageView.lineNumbers.isOn) = (options.marks, options.bareLines, options.lineNumbers)
+        pageView.arrange(spread: options.spread)
         pageView.needsDisplay = true
     }
 
@@ -192,7 +194,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     }
 
     private func readState() -> DocumentState {
-        var own = DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, fitsWidth: pageView.fitsWidth, spelling: preferences.spelling, trying: trying?.title, missingFonts: missingFonts, grid: options.allPages ? workspace.grid : nil)
+        var own = DocumentState(reading: session, view: options, width: Double(window?.contentView?.bounds.width ?? 1240), zoom: pageView.zoom, fit: pageView.fit, spelling: preferences.spelling, trying: trying?.title, missingFonts: missingFonts, grid: options.allPages ? workspace.grid : nil)
         own.pane = workspace.sidebar.pane
         own.hasFile = (document as? NSDocument)?.fileURL != nil
         own.canUpdate = Updates.shared.isAvailable
@@ -453,9 +455,9 @@ extension DocumentWindowController: PageViewDelegate {
             if state.panels != panels || state.zoom != workspace.grid.shownZoom || state.zoomRange != workspace.grid.zoomRange { scheduleRefresh() }
             return
         }
-        // 폭 맞춤이 정한 배율은 이 창의 폭에서만 뜻이 있다.
-        if pageView.fitsWidth { if !state.fitsWidth { preferences.fitsWidth = true } } else if state.zoom != pageView.zoom || state.fitsWidth { preferences.zoom = pageView.zoom }
-        if state.zoom != pageView.zoom || state.fitsWidth != pageView.fitsWidth || state.panels != panels { scheduleRefresh() }
+        // 맞춤이 정한 배율은 이 창의 크기에서만 뜻이 있다.
+        if pageView.fit != .none { if state.fit != pageView.fit { preferences.fit = pageView.fit } } else if state.zoom != pageView.zoom || state.fit != .none { preferences.zoom = pageView.zoom }
+        if state.zoom != pageView.zoom || state.fit != pageView.fit || state.panels != panels { scheduleRefresh() }
     }
 }
 
@@ -508,7 +510,11 @@ extension DocumentWindowController: SidebarSource {
             session.move(toPage: page, point: .zero, extending: false)
             pageView.refresh()
         }
-        if pageView.pageFrames.indices.contains(page) { pageView.scroll(CGPoint(x: pageView.visibleRect.minX, y: pageView.pageFrames[page].minY - PageView.gap / 2)) }
+        guard pageView.pageFrames.indices.contains(page) else { return }
+        // 크게 보고 있으면 짝의 오른쪽 쪽은 옆으로도 굴려야 보인다.
+        let (frame, shown) = (pageView.pageFrames[page], pageView.visibleRect)
+        let isBeside = frame.maxX > shown.minX + 40 && frame.minX < shown.maxX - 40
+        pageView.scroll(CGPoint(x: isBeside ? shown.minX : max(0, frame.minX - PageView.gap / 2), y: frame.minY - PageView.gap / 2))
     }
 
     func go(to address: String, _ end: String) {

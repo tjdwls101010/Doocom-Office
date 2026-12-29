@@ -287,7 +287,7 @@ struct FileMenuTests {
         let second = try bench()
         let reader = try NSKeyedUnarchiver(forReadingFrom: data)
         second.window.restoreState(with: reader)
-        #expect(second.session.place?.caret == "s1/p150@3" && abs(second.page.zoom - 0.9) < 0.001 && !second.page.fitsWidth)
+        #expect(second.session.place?.caret == "s1/p150@3" && abs(second.page.zoom - 0.9) < 0.001 && second.page.fit == .none)
         #expect(abs(second.page.visibleRect.minY - first.page.visibleRect.minY) < 1 && second.window.workspace.sidebar.pane == .pages)
         #expect(second.window.preferences.view == ViewOptions())
         try first.session.setPassword(UUID().uuidString)

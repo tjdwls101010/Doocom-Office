@@ -194,7 +194,7 @@ struct WindowTests {
     @Test("폭 맞춤은 창과 판의 폭을 따라가고, 직접 확대하면 풀리며, 다음 창이 따른다. 스크롤 막대가 늘 보이는 Mac에서도 그렇다", arguments: [NSScroller.Style.overlay, .legacy])
     func fitWidth(scrollers: NSScroller.Style) throws {
         let preferences = Preferences(store: nil)
-        #expect(preferences.fitsWidth, "처음 쓰는 사람은 종이가 창에 다 들어온 채로 연다")
+        #expect(preferences.fit == .width, "처음 쓰는 사람은 종이가 창에 다 들어온 채로 연다")
         func window() throws -> DocumentWindowController {
             let own = DocumentWindowController(session: try Report.make(), preferences: preferences)
             own.workspace.scroll.scrollerStyle = scrollers
@@ -206,13 +206,13 @@ struct WindowTests {
         let own = try window()
         let view = own.pageView
         func isFitting() -> Bool { abs(view.zoom - view.fittingZoom(wholePage: false)) < 0.01 }
-        #expect(isFitting() && own.state.fitsWidth && view.zoom > 1)
+        #expect(isFitting() && own.state.fit == .width && view.zoom > 1)
         // 종이가 작아 숨어 있던 스크롤 막대가 폭을 맞추면서 나타나도, 남은 폭에 맞는다.
         view.setZoom(0.25)
         own.workspace.layoutSubtreeIfNeeded()
         own.refreshNow()
         #expect(own.workspace.scroll.verticalScroller?.isHidden == true || scrollers == .overlay)
-        view.fitWidth()
+        view.fit(.width)
         #expect(isFitting(), "\(view.zoom) \(view.fittingZoom(wholePage: false))")
         let wide = view.zoom
         own.perform("view.inspector")
@@ -228,24 +228,24 @@ struct WindowTests {
         own.refreshNow()
         // 어느 길로든 직접 확대하면 풀리고, 그 배율이 남는다.
         for zoom in [{ own.perform("view.zoom.actual") }, { own.workspace.status.onZoom(1) }, { view.setZoom(1, around: .zero) }] as [() -> Void] {
-            view.fitWidth()
+            view.fit(.width)
             own.refreshNow()
-            #expect(own.state.fitsWidth && preferences.fitsWidth)
+            #expect(own.state.fit == .width && preferences.fit == .width)
             zoom()
             own.refreshNow()
-            #expect(!view.fitsWidth && !own.state.fitsWidth && !preferences.fitsWidth && preferences.zoom == 1)
+            #expect(view.fit == .none && own.state.fit == .none && preferences.fit == .none && preferences.zoom == 1)
             own.window?.setContentSize(CGSize(width: 1300, height: 800))
             own.workspace.layoutSubtreeIfNeeded()
             #expect(view.zoom == 1)
         }
         #expect(try window().pageView.zoom == 1)
         own.perform("view.zoom.width")
-        #expect(try window().pageView.fitsWidth)
+        #expect(try window().pageView.fit == .width)
         // 배율을 정해 쓰던 사람의 설정에는 폭 맞춤이 적혀 있지 않다.
         let store = try #require(UserDefaults(suiteName: "fit-\(UUID())"))
         store.set(1.5, forKey: "zoom")
         let old = Preferences(store: store)
-        #expect(!old.fitsWidth && old.zoom == 1.5)
+        #expect(old.fit == .none && old.zoom == 1.5)
     }
 
     @Test("맞춤법 밑줄과 단축키는 앱의 것이라 열린 창이 모두 바로 따른다")

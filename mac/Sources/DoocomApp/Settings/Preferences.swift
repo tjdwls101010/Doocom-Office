@@ -17,7 +17,7 @@ final class Preferences {
         self.store = store
         let flag = { (key: String, usual: Bool) in store?.object(forKey: key) as? Bool ?? usual }
         view = ViewOptions(layout: store?.string(forKey: "layout").flatMap(ChromeLayout.init) ?? .ribbon, sidebar: flag("sidebar", true))
-        (view.ribbonOpen, view.ruler, view.lineNumbers) = (flag("ribbonOpen", true), flag("ruler", true), flag("lineNumbers", false))
+        (view.ribbonOpen, view.ruler, view.lineNumbers, view.spread) = (flag("ribbonOpen", true), flag("ruler", true), flag("lineNumbers", false), flag("spread", false))
         // 0.1.1까지는 구성을 가리지 않고 하나로 적었다. 그때 쓰던 구성의 것으로 본다.
         if let old = store?.object(forKey: "inspector") as? Bool { view.inspector = old }
         if let own = store?.stringArray(forKey: "inspectors") { view.inspectors = Set(own.compactMap(ChromeLayout.init)) }
@@ -44,7 +44,8 @@ final class Preferences {
         // 처음 창에서 가로로 네다섯 쪽이다.
         gridZoom = store?.object(forKey: "gridZoom") as? Double ?? 0.34
         // 배율을 정해 쓰던 사람에게는 그 배율이 남는다.
-        fitsWidth = store?.object(forKey: "fitsWidth") as? Bool ?? (store?.object(forKey: "zoom") == nil)
+        // 0.4까지는 폭 맞춤을 켰는지만 적었다.
+        fit = store?.string(forKey: "fit").flatMap(PageView.Fit.init) ?? (store?.object(forKey: "fitsWidth") as? Bool ?? (store?.object(forKey: "zoom") == nil) ? .width : .none)
         if let own = store?.array(forKey: "livePanelOffset") as? [Double], own.count == 2 { livePanelOffset = CGPoint(x: own[0], y: own[1]) }
     }
 
@@ -52,7 +53,7 @@ final class Preferences {
     var view: ViewOptions {
         didSet {
             guard view != oldValue else { return }
-            save(["layout": view.layout.rawValue, "ribbonOpen": view.ribbonOpen, "sidebar": view.sidebar, "inspectors": view.inspectors.map(\.rawValue).sorted(), "ruler": view.ruler, "lineNumbers": view.lineNumbers])
+            save(["layout": view.layout.rawValue, "ribbonOpen": view.ribbonOpen, "sidebar": view.sidebar, "inspectors": view.inspectors.map(\.rawValue).sorted(), "ruler": view.ruler, "lineNumbers": view.lineNumbers, "spread": view.spread])
         }
     }
 
@@ -173,11 +174,11 @@ final class Preferences {
     var zoom: Double {
         didSet {
             save(["zoom": zoom])
-            fitsWidth = false
+            fit = .none
         }
     }
-    /// 새 창이 종이를 창의 폭에 맞춰 여는가
-    var fitsWidth: Bool { didSet { save(["fitsWidth": fitsWidth]) } }
+    /// 새 창이 종이를 창에 어떻게 맞춰 여는가
+    var fit: PageView.Fit { didSet { save(["fit": fit.rawValue]) } }
 
     /// 모든 쪽 보기의 배율. 본문의 것과 따로다.
     var gridZoom: Double { didSet { save(["gridZoom": gridZoom]) } }

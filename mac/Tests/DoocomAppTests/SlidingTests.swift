@@ -142,7 +142,7 @@ struct SlidingTests {
     @Test("폭 맞춤이면 움직이는 동안 배율이 그대로고, 끝난 뒤에 새 폭에 맞는다. 읽던 줄은 화면에 남는다")
     func fitsAfterwards() throws {
         let (bench, still) = (try open(), try open())
-        for own in [bench, still] { own.page.fitWidth() }
+        for own in [bench, still] { own.page.fit(.width) }
         let zoom = bench.page.zoom
         press("view.inspector", still)
         try moving {

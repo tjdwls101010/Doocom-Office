@@ -46,7 +46,7 @@ extension PageViewDelegate {
     func pageViewDismisses(_ view: PageView) -> Bool { false }
 }
 
-/// 쪽들을 세로로 늘어놓고 그린다. 글자 입력은 `PageView+Input.swift`, 손잡이는 `PageView+Handles.swift`, 접근성은 `PageView+Accessibility.swift`에 있다.
+/// 쪽들을 한 쪽이나 두 쪽씩 세로로 늘어놓고 그린다. 글자 입력은 `PageView+Input.swift`, 손잡이는 `PageView+Handles.swift`, 접근성은 `PageView+Accessibility.swift`에 있다.
 @MainActor
 public final class PageView: NSView, ShowsAccent {
     let session: EngineSession
@@ -59,6 +59,10 @@ public final class PageView: NSView, ShowsAccent {
     private(set) var zoom: CGFloat = 1.25
     /// 쪽마다의 자리. 화면이 바뀔 때마다 다시 만든다.
     private(set) var pageFrames: [CGRect] = []
+    /// 나란히 놓인 쪽들. 한 쪽 보기면 쪽마다 한 줄이다.
+    private(set) var rows: [Range<Int>] = []
+    /// 두 쪽을 1-2, 3-4로 나란히 놓는가
+    private(set) var isSpread = false
     private let insertionPoint = NSTextInsertionIndicator()
     /// F3 뒤로는 커서를 옮기는 만큼 고른다. Esc나 글자를 치면 끝난다.
     var isExtending = false
@@ -201,18 +205,54 @@ public final class PageView: NSView, ShowsAccent {
 
     func layoutPages() {
         let sizes = (0..<session.pageCount).map { session.pageSize($0) }
+        rows = stride(from: 0, to: sizes.count, by: isSpread ? 2 : 1).map { $0..<min($0 + (isSpread ? 2 : 1), sizes.count) }
         let visibleWidth = enclosingScrollView?.contentSize.width ?? 0
-        let widest = (sizes.map(\.width).max() ?? 0) * zoom + Self.gap * 2
-        let width = max(widest, visibleWidth)
+        let widths = rows.map { room(for: $0.map { sizes[$0] }).width }
+        let width = max((widths.max() ?? 0) + Self.gap * 2, visibleWidth)
         var top = Self.gap
-        pageFrames = sizes.map { size in
-            let scaled = CGSize(width: size.width * zoom, height: size.height * zoom)
-            defer { top += scaled.height + Self.gap }
-            return CGRect(origin: CGPoint(x: ((width - scaled.width) / 2).rounded(), y: top), size: scaled)
+        pageFrames = zip(rows, widths).flatMap { row, own in
+            // 짝이 없는 마지막 쪽은 왼쪽에 혼자 선다. 크기가 다르면 위를 맞춘다.
+            var left = ((width - own) / 2).rounded()
+            defer { top += room(for: row.map { sizes[$0] }).height + Self.gap }
+            return row.map { page in
+                let scaled = CGSize(width: sizes[page].width * zoom, height: sizes[page].height * zoom)
+                defer { left += scaled.width + Self.gap }
+                return CGRect(origin: CGPoint(x: left, y: top), size: scaled)
+            }
         }
         let size = NSSize(width: width + spare, height: max(top, enclosingScrollView?.contentSize.height ?? 0))
         if frame.size != size { super.setFrameSize(size) }
     }
+
+    /// 나란히 놓인 쪽들이 지금 배율로 차지할 크기. 혼자 남은 쪽도 짝의 자리만큼이다.
+    private func room(for sizes: [CGSize]) -> CGSize {
+        let alone = isSpread && sizes.count == 1 ? 2 : 1
+        let widths = sizes.map(\.width).reduce(0, +) * CGFloat(alone)
+        return CGSize(width: widths * zoom + (isSpread ? Self.gap : 0), height: (sizes.map(\.height).max() ?? 0) * zoom)
+    }
+
+    /// 이 쪽이 든 줄
+    func row(ofPage page: Int) -> Int { isSpread ? page / 2 : page }
+
+    /// 나란히 놓은 쪽들을 모두 덮는 네모
+    func rowFrame(ofPage page: Int) -> CGRect? {
+        let row = row(ofPage: page)
+        guard rows.indices.contains(row) else { return nil }
+        return rows[row].map { pageFrames[$0] }.reduce(CGRect.null) { $0.union($1) }
+    }
+
+    /// 한 쪽씩이나 두 쪽씩 늘어놓는다. 읽던 글은 제자리에 둔다.
+    func arrange(spread: Bool) {
+        guard spread != isSpread else { return }
+        // 두 쪽에서는 화면의 가운데가 두 쪽의 사이다. 배치를 바꾼 뒤로 굴리지 않았으면, 다시 재지 않고 그때 읽던 자리를 잇는다. 다시 재면 한 픽셀 차이로 옆의 쪽이 된다.
+        let place = reading.flatMap { $0.seen == visibleRect ? $0.place : nil } ?? pagePoint(readingPoint)
+        defer { reading = (visibleRect, place) }
+        keep(around: nil, place) { isSpread = spread }
+        refit()
+    }
+
+    /// 배치를 바꿀 때 읽던 자리와, 바꾼 뒤의 화면
+    private var reading: (seen: CGRect, place: (page: Int, point: CGPoint))?
 
     /// 스크롤 화면의 너비가 바뀌면 쪽을 다시 가운데에 놓는다.
     public override func setFrameSize(_ newSize: NSSize) {
@@ -256,7 +296,9 @@ public final class PageView: NSView, ShowsAccent {
 
     /// 화면의 점에서 가장 가까운 쪽과 그 쪽 위의 점
     func pagePoint(_ point: CGPoint) -> (page: Int, point: CGPoint) {
-        let page = pageFrames.lastIndex { $0.minY - Self.gap / 2 <= point.y } ?? 0
+        let row = rows.last { pageFrames[$0.lowerBound].minY - Self.gap / 2 <= point.y } ?? rows.first ?? 0..<1
+        // 쪽 사이를 누르면 가까운 쪽이다.
+        let page = row.dropFirst().last { point.x >= (pageFrames[$0 - 1].maxX + pageFrames[$0].minX) / 2 } ?? row.lowerBound
         let origin = pageFrames.indices.contains(page) ? pageFrames[page].origin : .zero
         return (page, CGPoint(x: (point.x - origin.x) / zoom, y: (point.y - origin.y) / zoom))
     }
@@ -786,24 +828,31 @@ public final class PageView: NSView, ShowsAccent {
     /// 두 손가락으로 두 번 두드리면 폭 맞춤과 실제 크기를 오간다.
     public override func smartMagnify(with event: NSEvent) {
         let at = convert(event.locationInWindow, from: nil)
-        if fitsWidth { setZoom(1, around: at) } else { fitWidth(around: at) }
+        if fit == .width { setZoom(1, around: at) } else { fit(.width, around: at) }
     }
 
-    /// 창의 폭이 바뀌어도 종이가 폭을 채운다. 직접 확대하면 풀린다.
-    private(set) var fitsWidth = false
+    /// 창의 크기가 바뀌어도 따라갈 것. 직접 확대하면 풀린다.
+    enum Fit: String {
+        case none
+        /// 종이가 폭을 채운다.
+        case width
+        /// 쪽(두 쪽 보기면 두 쪽)이 다 보인다.
+        case page
+    }
+    private(set) var fit = Fit.none
 
-    func fitWidth(around anchor: CGPoint? = nil) {
-        fitsWidth = true
+    func fit(_ way: Fit, around anchor: CGPoint? = nil) {
+        fit = way
         refit(around: anchor)
         delegate?.pageViewDidScrollOrZoom()
     }
 
-    /// 놓인 자리의 폭이 바뀐 뒤에 부른다. 커서가 다른 크기의 쪽으로 옮겨 갈 때마다 바꾸면 읽던 글이 튄다.
+    /// 놓인 자리의 크기가 바뀐 뒤에 부른다. 커서가 다른 크기의 쪽으로 옮겨 갈 때마다 바꾸면 읽던 글이 튄다.
     ///
     /// 종이가 커지면서 스크롤 막대가 나타나면 남은 폭이 준다. 그래서 두 번 맞춘다.
     func refit(around anchor: CGPoint? = nil) {
-        guard fitsWidth else { return }
-        for around in [anchor, nil] { applyZoom(min(fittingZoom(wholePage: false), Self.widest), around: around) }
+        guard fit != .none else { return }
+        for around in [anchor, nil] { applyZoom(fit == .page ? fittingZoom(wholePage: true) : min(fittingZoom(wholePage: false), Self.widest), around: around) }
     }
 
     /// 넓은 화면을 끝까지 채우면 한 번에 몇 줄밖에 보이지 않는다.
@@ -811,8 +860,8 @@ public final class PageView: NSView, ShowsAccent {
 
     /// `anchor`에 있던 글이 화면의 같은 자리에 남게 확대한다. 없으면 커서가 보이면 커서, 아니면 화면 가운데다.
     func setZoom(_ value: CGFloat, around anchor: CGPoint? = nil) {
-        let wasFitting = fitsWidth
-        fitsWidth = false
+        let wasFitting = fit != .none
+        fit = .none
         applyZoom(value, around: anchor)
         // 배율이 같아도 이제는 창을 따라 바뀌지 않는다.
         if wasFitting { delegate?.pageViewDidScrollOrZoom() }
@@ -821,23 +870,36 @@ public final class PageView: NSView, ShowsAccent {
     private func applyZoom(_ value: CGFloat, around anchor: CGPoint?) {
         let value = min(max(value, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
         guard value != zoom else { return }
+        keep(around: anchor) { zoom = value }
+        delegate?.pageViewDidScrollOrZoom()
+    }
+
+    /// 읽고 있다고 볼 자리: 커서가 보이면 그 줄, 아니면 화면의 가운데
+    private var readingPoint: CGPoint {
         let caret = viewRect(session.caret)
-        let anchor = anchor ?? (visibleRect.intersects(caret.insetBy(dx: -1, dy: 0)) ? CGPoint(x: visibleRect.midX, y: caret.midY) : CGPoint(x: visibleRect.midX, y: visibleRect.midY))
-        let (page, point) = pagePoint(anchor)
+        return CGPoint(x: visibleRect.midX, y: visibleRect.intersects(caret.insetBy(dx: -1, dy: 0)) ? caret.midY : visibleRect.midY)
+    }
+
+    /// 쪽들의 자리를 바꾸되, `anchor`에 있던 글은 화면의 같은 자리에 둔다.
+    private func keep(around anchor: CGPoint?, _ place: (page: Int, point: CGPoint)? = nil, _ change: () -> Void) {
+        let anchor = anchor ?? place.map { viewRect(PagePlace(page: $0.page, rect: CGRect(origin: $0.point, size: .zero))).origin } ?? readingPoint
+        let (page, point) = place ?? pagePoint(anchor)
         let offset = CGPoint(x: anchor.x - visibleRect.minX, y: anchor.y - visibleRect.minY)
-        zoom = value
+        change()
         layoutPages()
         let now = viewRect(PagePlace(page: page, rect: CGRect(origin: point, size: .zero))).origin
         scroll(CGPoint(x: max(0, now.x - offset.x), y: max(0, now.y - offset.y)))
         updateInsertionPoint()
         needsDisplay = true
-        delegate?.pageViewDidScrollOrZoom()
     }
 
+    /// 커서가 있는 쪽이나 짝을 창에 맞추는 배율
     func fittingZoom(wholePage: Bool) -> CGFloat {
-        let size = session.pageSize(session.caret.page)
+        let row = row(ofPage: session.caret.page)
+        let sizes = (rows.indices.contains(row) ? rows[row] : 0..<1).map { session.pageSize($0) }
+        let size = CGSize(width: sizes.map(\.width).reduce(0, +) * (isSpread && sizes.count == 1 ? 2 : 1), height: sizes.map(\.height).max() ?? 0)
         guard let room = enclosingScrollView?.contentSize, size.width > 0, size.height > 0 else { return zoom }
-        let width = (room.width - Self.gap * 2) / size.width
+        let width = (room.width - Self.gap * (isSpread ? 3 : 2)) / size.width
         return wholePage ? min(width, (room.height - Self.gap * 2) / size.height) : width
     }
 
