@@ -134,11 +134,11 @@ final class TabTests {
             case 3, 4:
                 // 차례를 바꾸거나 다른 묶음의 아무 자리에나 넣는다.
                 let (id, host) = (id!, ids.randomElement(using: &random)!)
-                guard id != host else { continue }
+                if id == host, groups.first(where: { $0.all.contains(id) })!.all.count < 2 { continue }
                 let isSame = groups.first { $0.all.contains(host) }!.all.contains(id)
                 let shown = groups.first { $0.all.contains(host) }!.shown
                 let from = leave(id)
-                let at = groups.firstIndex { $0.all.contains(host) }!
+                let at = isSame ? from : groups.firstIndex { $0.all.contains(host) }!
                 let place = Int.random(in: 0...groups[at].all.count, using: &random)
                 Tabs.insert(window(kept[id]!), at: place, with: window(kept[host]!))
                 groups[at].all.insert(id, at: place)
