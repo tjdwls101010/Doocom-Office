@@ -15,6 +15,8 @@ public final class ToolButton: NSButton, ShowsAccent {
     public var hasNews = false { didSet { if hasNews != oldValue { setAccessibilityHelp(hasNews ? "새 답이 있음" : nil); needsDisplay = true } } }
     /// 놓을 때가 아니라 누르는 순간 한다. 펼침 표시 없이 메뉴를 여는 단추는 이것만 켠다.
     public var opensOnPress = false
+    /// 상태줄처럼 낮은 줄에 놓는다. 켜진 바탕이 줄의 위아래 선에 닿지 않는다.
+    public var isSlim = false { didSet { if isSlim != oldValue { invalidateIntrinsicContentSize(); setFrameSize(intrinsicContentSize) } } }
     /// 이 단추가 펼친 것이 펼쳐져 있다. 표시가 위를 보고, 화면을 읽어 주는 기능도 안다.
     public var isUnfolded = false { didSet { if isUnfolded != oldValue { cell?.setAccessibilityExpanded(isUnfolded); needsDisplay = true } } }
     private let act: @MainActor (ToolButton) -> Void
@@ -66,7 +68,7 @@ public final class ToolButton: NSButton, ShowsAccent {
     public override var intrinsicContentSize: NSSize {
         let label = (name as NSString).size(withAttributes: [.font: font_]).width.rounded(.up)
         switch look {
-        case .icon: return NSSize(width: 26 + chevron, height: Height.control)
+        case .icon: return isSlim ? NSSize(width: 24, height: 20) : NSSize(width: 26 + chevron, height: Height.control)
         case .named: return NSSize(width: 26 + label + 6 + chevron, height: Height.control)
         case .menu: return NSSize(width: label + 12 + chevron, height: Height.control)
         case .large: return NSSize(width: max(44, label + 12 + (opensMenu ? 8 : 0)), height: Height.large)

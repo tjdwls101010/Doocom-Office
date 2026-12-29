@@ -9,6 +9,8 @@ public enum Icon: Hashable, Sendable {
     /// 개체와 본문의 관계: 어울림, 자리 차지, 글 앞으로, 글 뒤로
     case wrapSquare, wrapTopBottom, overText, behindText
     case styles, outlined, shadowed, characters, textToTable, tableToText
+    /// 종이를 어떻게 보이는가: 쪽 맞춤, 1:1, 한 쪽, 두 쪽, 이어서 굴리기
+    case fitPage, actualSize, onePage, twoPages, flowingPages
 
     /// `points`는 SF Symbols의 글자 크기다. 직접 그린 것은 같은 무게로 보이는 크기에 맞춘다.
     @MainActor
@@ -90,6 +92,18 @@ private struct Drawing {
         case .wrapTopBottom: textLine(2); rect(4.5, 5, 7, 6); textLine(14)
         case .overText: [2, 6, 10, 14].forEach(textLine); NSBezierPath(roundedRect: box(3, 3.4, 10, 9.2), xRadius: 1, yRadius: 1).fill()
         case .behindText: rect(3, 3.4, 10, 9.2); [2, 6, 10, 14].forEach(textLine)
+        // 화면의 네 귀퉁이 안에 종이가 다 들어온다.
+        case .fitPage:
+            rect(5, 3.9, 6, 8.2)
+            for (x, y) in [(1.0, 1.0), (15, 1), (1, 15), (15, 15)] as [(CGFloat, CGFloat)] {
+                let (inX, inY) = (x < 8 ? x + 2.8 : x - 2.8, y < 8 ? y + 2.8 : y - 2.8)
+                stroke([(inX, y), (x, y), (x, inY)])
+            }
+        case .actualSize: letter("1:1", in: box(0, 2.6, 16, 10.4), stretch: 1)
+        case .onePage: rect(3.8, 2, 8.4, 12)
+        case .twoPages: rect(0.9, 2.8, 6.4, 10.4); rect(8.7, 2.8, 6.4, 10.4)
+        // 위 쪽의 아래와 아래 쪽의 위가 함께 보인다.
+        case .flowingPages: stroke([(3.8, 1), (3.8, 6.2), (12.2, 6.2), (12.2, 1)]); stroke([(3.8, 15), (3.8, 9.8), (12.2, 9.8), (12.2, 15)])
         }
     }
 

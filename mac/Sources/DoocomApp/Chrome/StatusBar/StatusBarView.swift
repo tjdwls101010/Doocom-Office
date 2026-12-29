@@ -35,10 +35,15 @@ final class StatusBarView: Surface, ShowsAccent {
     /// 얼마나 했는가(0...1). 뒤에서 하는 일이 있을 때만 막대로 보인다.
     private(set) var fraction: Double?
     private static let bar: CGFloat = 80
-    private let slider = NSSlider()
     private let minus: ToolButton
     private let plus: ToolButton
-    private let percent: ToolButton
+    /// 배율. 고르거나 직접 친다. 보이는 수는 반올림한 것이라, 고치지 않고 Return을 누르면 배율은 그대로다.
+    let percent: NumberField
+    /// 막대 하나보다 할 일이 분명한 단추들. 좁아지면 앞의 묶음부터 숨는다. 모두 보기 메뉴에 있다.
+    static let sets: [[CommandID]] = [["view.zoom.page", "view.zoom.width", "view.zoom.actual"], ["view.pages.one", "view.pages.two", "view.pages.scroll"]]
+    private let sets: [[(id: CommandID, button: ToolButton)]]
+    /// 숨은 묶음의 수
+    private var folded = 0
     /// 이 Mac에 없는 글꼴이 있을 때만 있다. 단추의 이름은 바꿀 수 없어 수가 바뀌면 새로 만든다.
     private var fonts: ToolButton?
     var fontsPlace: CGRect { fonts?.frame ?? CGRect(x: zoomLeft, y: 0, width: 0, height: bounds.height) }
@@ -54,20 +59,27 @@ final class StatusBarView: Surface, ShowsAccent {
         self.host = host
         minus = ToolButton("축소", icon: .symbol("minus")) { _ in host.perform("view.zoom.out") }
         plus = ToolButton("확대", icon: .symbol("plus")) { _ in host.perform("view.zoom.in") }
-        percent = ToolButton("확대 비율", icon: nil, look: .icon) { button in
-            let menu = NSMenu()
-            for id in ["view.zoom.actual", "view.zoom.width", "view.zoom.page"] as [CommandID] { menu.addItem(MainMenu.item(CommandTable[id], keymap: host.keymap)) }
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: button)
-        }
+        sets = Self.sets.map { $0.map { id in
+            let command = CommandTable[id]
+            return (id, ToolButton(command.title, icon: command.icon, isToggle: true) { _ in host.perform(id) })
+        } }
+        var zoom: (CGFloat) -> Void = { _ in }
+        percent = NumberField("확대 비율", unit: .percent, range: 25...500, step: 5, presets: [50, 75, 100, 125, 150, 200], width: 64, usual: 100, refusal: .clamps) { zoom(CGFloat($0 / 100)) }
         super.init(Palette.frame)
-        (slider.controlSize, slider.trackFillColor) = (.mini, Palette.fieldBorder)
-        slider.target = self
-        slider.action = #selector(slid)
-        slider.setAccessibilityLabel("확대")
-        slider.refusesFirstResponder = true
-        percent.opensOnPress = true
-        for view in [minus, plus, percent] { view.toolTip = view.title }
-        for view in [slider, minus, plus, percent] as [NSView] { addSubview(view) }
+        zoom = { [weak self] in self?.onZoom($0) }
+        percent.onFinish = { [weak host] in host?.returnToDocument() }
+        percent.otherMenu = { [weak self, weak host] in
+            guard let self, let host, self.state.view.allPages else { return nil }
+            let menu = NSMenu()
+            for id in ["view.zoom.in", "view.zoom.out"] as [CommandID] { menu.addItem(MainMenu.item(CommandTable[id], keymap: host.keymap)) }
+            return menu
+        }
+        // 자리는 여기서 정한다.
+        NSLayoutConstraint.deactivate(percent.constraints)
+        percent.translatesAutoresizingMaskIntoConstraints = true
+        tellKeys()
+        for own in sets.joined() { own.button.isSlim = true }
+        for view in [minus, percent, plus] as [NSView] + sets.flatMap({ $0.map(\.button) }) { addSubview(view) }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("상태줄")
@@ -100,14 +112,41 @@ final class StatusBarView: Surface, ShowsAccent {
         saved = savedNow
         if fonts?.title != fontsTitle { makeFonts() }
         if assist?.title != assistTitle { makeAssist() }
-        (slider.minValue, slider.maxValue) = (log(state.zoomRange.lowerBound), log(state.zoomRange.upperBound))
-        slider.doubleValue = log(state.zoom)
-        percent.setAccessibilityValue(zoomText)
-        // 막대의 값은 비율의 로그라 그대로 읽으면 뜻이 없다.
-        slider.setAccessibilityValueDescription(zoomText)
+        percent.range = Double(state.zoomRange.lowerBound * 100)...Double(state.zoomRange.upperBound * 100)
+        percent.show(Double((state.zoom * 100).rounded()))
+        for (id, button) in sets.joined() {
+            let command = CommandTable[id]
+            button.show(command.check?(state) ?? .off)
+            button.isEnabled = command.unavailable(in: state) == nil
+        }
+        tellKeys()
         tellValue()
+        fold()
         arrange()
     }
+
+    /// 단추마다 이름과 단축키를 말한다. 설정에서 단축키를 바꾸면 다시 부른다.
+    func tellKeys() {
+        let ends: [(id: CommandID, button: ToolButton)] = [("view.zoom.out", minus), ("view.zoom.in", plus)]
+        for (id, button) in ends + sets.joined() { button.toolTip = ControlSet.tip(CommandTable[id], state, host.keymap) }
+    }
+
+    /// 쪽 번호와, 있으면 새 버전과 AI와 글꼴의 단추까지 보이고 남는 만큼만 둔다. 글자 수와 저장 시각은 이것들보다 먼저 숨는다. 알림의 몫은 있든 없든 늘 비워 둔다: 말이 뜰 때마다 단추가 드나들면 누르려던 것이 달아난다.
+    private func fold() {
+        let extras = [update, assist, fonts].compactMap { $0 }.reduce(0) { $0 + $1.intrinsicContentSize.width + 8 }
+        let left = edges.left + width(text(.page)) + 20 + extras + Self.told
+        let old = folded
+        folded = (0...sets.count).first { left <= bounds.width - trailing - toolsWidth(folded: $0) } ?? sets.count
+        for (index, set) in sets.enumerated() { set.forEach { $0.button.isHidden = index < folded } }
+        if folded != old { needsLayout = true }
+    }
+
+    /// 알림이 적어도 쓸 폭
+    private static let told: CGFloat = 160
+    private static let (button, field, divider): (CGFloat, CGFloat, CGFloat) = (26, 64, 13)
+    private func toolsWidth(folded: Int) -> CGFloat { Self.button * 2 + Self.field + CGFloat(sets.count - folded) * (Self.divider + Self.button * 3) }
+    /// 도구의 오른쪽에 두는 여백
+    private var trailing: CGFloat { edges.right - Space.medium + 6 }
 
     /// 마지막 저장. 시간이 가면 저절로 달라지므로 재어 둔 폭과 그리는 글이 어긋나지 않게 들고 있는다.
     private var saved: String?
@@ -245,10 +284,6 @@ final class StatusBarView: Surface, ShowsAccent {
         needsLayout = true
     }
 
-    @objc private func slid() { onZoom(exp(slider.doubleValue)) }
-
-    private var zoomText: String { "\(Int((state.zoom * 100).rounded()))%" }
-
     func text(_ item: Item) -> String {
         switch item {
         case .page: "\(state.page) / \(state.engine.pages) 쪽"
@@ -261,7 +296,7 @@ final class StatusBarView: Surface, ShowsAccent {
     private func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: Typeface.digits]).width.rounded(.up) }
 
     /// 확대 도구의 왼쪽 끝
-    private var zoomLeft: CGFloat { bounds.width - (slider.isHidden ? 104 : 204) - (edges.right - Space.medium) }
+    private var zoomLeft: CGFloat { bounds.width - trailing - toolsWidth(folded: folded) - 4 }
 
     /// 알릴 말이 쓸 수 있는 오른쪽 끝
     private var right: CGFloat { assistLeft - (update.map { $0.intrinsicContentSize.width + 8 } ?? 0) }
@@ -283,19 +318,32 @@ final class StatusBarView: Surface, ShowsAccent {
 
     override func layout() {
         super.layout()
-        slider.isHidden = bounds.width < 620
+        fold()
         explainCut()
         arrange()
         let y = (bounds.height - Height.control) / 2
         fonts?.frame = CGRect(x: fontsLeft, y: y, width: zoomLeft - fontsLeft - 8, height: Height.control)
         assist?.frame = CGRect(x: assistLeft, y: y, width: fontsLeft - assistLeft - 8, height: Height.control)
         update?.frame = CGRect(x: right, y: y, width: assistLeft - right - 8, height: Height.control)
-        minus.frame = CGRect(x: zoomLeft - 2, y: y, width: 26, height: Height.control)
-        slider.frame = CGRect(x: zoomLeft + 26, y: y + 4, width: 100, height: 16)
-        let end = bounds.width - (edges.right - Space.medium)
-        plus.frame = CGRect(x: end - 78, y: y, width: 26, height: Height.control)
-        percent.frame = CGRect(x: end - 52, y: y, width: 46, height: Height.control)
+        var x = zoomLeft + 4
+        minus.frame = CGRect(x: x, y: y, width: Self.button, height: Height.control)
+        percent.frame = CGRect(x: x + Self.button, y: (bounds.height - 20) / 2, width: Self.field, height: 20)
+        plus.frame = CGRect(x: x + Self.button + Self.field, y: y, width: Self.button, height: Height.control)
+        x += Self.button * 2 + Self.field
+        dividers = []
+        for set in sets.dropFirst(folded) {
+            dividers.append(x + Self.divider / 2)
+            x += Self.divider
+            for (_, own) in set {
+                own.frame = CGRect(x: x + 1, y: (bounds.height - 20) / 2, width: Self.button - 2, height: 20)
+                x += Self.button
+            }
+        }
+        needsDisplay = true
     }
+
+    /// 묶음 사이의 가는 선
+    private var dividers: [CGFloat] = []
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -326,7 +374,7 @@ final class StatusBarView: Surface, ShowsAccent {
                 NSBezierPath(roundedRect: CGRect(x: track.minX, y: track.minY, width: max(4, track.width * fraction), height: 4), xRadius: 2, yRadius: 2).fill()
             }
         }
-        let zoom = NSAttributedString(string: zoomText, attributes: [.font: Typeface.digits, .foregroundColor: Palette.secondaryText])
-        zoom.draw(at: NSPoint(x: percent.frame.midX - zoom.size().width / 2, y: 6))
+        Palette.hairline.setFill()
+        for x in dividers { CGRect(x: x.rounded(), y: 6, width: 1, height: bounds.height - 12).fill() }
     }
 }

@@ -59,7 +59,8 @@ extension DocumentWindowController {
             change { $0.spread = isOn }
             leaveAllPages()
         case .togglePaged:
-            change { $0.paged.toggle() }
+            // 모든 쪽 보기에서는 꺼져 보인다. 누르면 켜진다.
+            change { $0.paged = $0.allPages ? false : !$0.paged }
             leaveAllPages()
         case .allPages: options.allPages ? leaveAllPages() : showAllPages()
         case .nextMisspelling: nextMisspelling()

@@ -190,6 +190,19 @@ struct PageRowsTests {
         }
     }
 
+    @Test("모든 쪽 보기에서 '연속 스크롤'을 누르면 꺼져 보이던 것이 켜진다")
+    func scrollFromAllPages() throws {
+        for paged in [false, true] {
+            let bench = Bench(try EngineSession(opening: fixture("typing.hwpx")), view: { var own = ViewOptions(); own.paged = paged; return own }())
+            bench.window.perform("view.pages.all")
+            bench.window.refreshNow()
+            #expect(CommandTable["view.pages.scroll"].check?(bench.window.state) == .off)
+            bench.window.perform("view.pages.scroll")
+            bench.window.refreshNow()
+            #expect(CommandTable["view.pages.scroll"].check?(bench.window.state) == .on && !bench.window.options.allPages)
+        }
+    }
+
     @Test("코드가 하는 이동은 모두 그 쪽을 연다: 치기, 되돌리기, 찾아가기, Page Up과 Down, 곳 보기")
     func pagedMoves() throws {
         let bench = try report(400)
