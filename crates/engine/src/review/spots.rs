@@ -348,7 +348,13 @@ impl Described {
 
 impl Described {
     /// 이 묶음의 문단들이 앞에 가졌던 값. 바뀐 것마다 모으고, 하나일 때만 말한다.
-    fn before(&mut self, look: &Look, entries: &[(ParagraphPath, Entry)], now: &Document) -> LookBefore {
+    fn before(
+        &mut self,
+        look: &Look,
+        entries: &[(ParagraphPath, Entry)],
+        now: &Document,
+        review: &Review,
+    ) -> LookBefore {
         // 모양의 번호가 같으면 값도 같다. 문단이 만 개여도 번호는 몇 개다.
         let mut chars: HashSet<(usize, CharShapeId, CharShapeId)> = HashSet::new();
         let mut paras: HashSet<(usize, ParaShapeId)> = HashSet::new();
@@ -365,12 +371,15 @@ impl Described {
                 names.insert(style_name(&was.own, &was.styles));
             }
             let mut put = |old, new| _ = chars.insert((table, old, new));
-            if was.own.len() == own.len() && !was.own.is_empty() {
-                for (range, old) in was.own.shapes_in(0..was.own.len()) {
-                    own.shapes_in(range).for_each(|(_, new)| put(old, new));
+            // 문단의 앞에 있는 용지와 단의 설정은 보이지 않는 글자이고, 글과 모양이 다르다. 사람이 바꾼 것은 글의 모양이다.
+            let Compared { before, after, .. } = Compared::of(review, entry, was, own);
+            let start = before.text_start();
+            if before.len() == after.len() && start < before.len() {
+                for (range, old) in before.shapes_in(start..before.len()) {
+                    after.shapes_in(range).for_each(|(_, new)| put(old, new));
                 }
             } else {
-                put(was.own.shape_at(was.own.len()), own.shape_at(own.len()));
+                put(before.shape_at(before.len()), after.shape_at(after.len()));
             }
         }
         let wanted = |own: &Value| own.as_object().cloned().unwrap_or_default();
@@ -611,7 +620,7 @@ impl Review {
             let mut look = group.look.take().map(|own| Look::clone(&own));
             if let Some(look) = &mut look {
                 count_others(now, &paths, look, &mut described, self.compares);
-                look.was = described.before(look, &group.entries, now);
+                look.was = described.before(look, &group.entries, now, self);
             }
             let mut before: Vec<&Paragraph> = vec![];
             let mut after: Vec<&Paragraph> = vec![];
