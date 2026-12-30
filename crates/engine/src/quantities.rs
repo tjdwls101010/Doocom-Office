@@ -1,6 +1,7 @@
 //! 글 속의 숫자들. AI가 문장을 다듬으며 원래 있던 숫자를 바꾸었는지 센다. 계산하는 것은 `figures`가 한다.
 
 use crate::differ::common;
+use std::ops::Range;
 
 /// 숫자 뒤에 붙어 뜻을 정하는 말. 긴 것부터 맞춘다. "120억"과 "12억", "3시간"과 "3시"는 다른 숫자다. 여기 없는 말은 조사일 수 있어 숫자에 넣지 않는다("20명이", "20명은").
 const UNITS: [&str; 70] = [
@@ -101,6 +102,22 @@ struct Quantity {
     text: String,
     /// 바로 앞의 말. 같은 말에 붙은 숫자인지 가리는 데 쓴다.
     before: String,
+    /// 글에서의 자리(글자의 순번)
+    at: Range<usize>,
+}
+
+/// 글에 나오는 숫자들의 자리. 부호와 단위까지다("3억 원").
+pub(crate) fn places(text: &[u16]) -> Vec<Range<usize>> {
+    let (mut own, mut starts, mut at) = (String::new(), vec![], 0);
+    for unit in char::decode_utf16(text.iter().copied()) {
+        let unit = unit.unwrap_or(char::REPLACEMENT_CHARACTER);
+        own.push(unit);
+        starts.push(at);
+        at += unit.len_utf16();
+    }
+    starts.push(at);
+    let all = quantities(&own).into_iter();
+    all.map(|own| starts[own.at.start]..starts[own.at.end]).collect()
 }
 
 fn quantities(text: &str) -> Vec<Quantity> {
@@ -167,7 +184,11 @@ fn quantities(text: &str) -> Vec<Quantity> {
         let word = own[..start].iter().rev().skip_while(|own| !own.is_alphanumeric());
         let word: Vec<char> = word.take_while(|own| own.is_alphanumeric()).copied().collect();
         let before = word.into_iter().rev().collect();
-        out.push(Quantity { text: told, before });
+        out.push(Quantity {
+            text: told,
+            before,
+            at: start..at,
+        });
     }
     out
 }

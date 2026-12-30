@@ -694,3 +694,30 @@ fn 재기() {
         start.elapsed()
     );
 }
+
+#[test]
+fn 바꾼_글은_낱말과_수의_전체로_말한다() {
+    // 앞의 글, 뒤의 글, 기록에 보일 지금 글. 글자가 같은 앞뒤만 떼면 "0"이나 "가"가 남아 무엇이 바뀌었는지 모른다.
+    let cases = [
+        ("값은 3,000이다", "값은 3,500이다", "3,500"),
+        ("값은 3,000이다", "값은 30,000이다", "30,000"),
+        ("세율은 1.5배", "세율은 1.7배", "1.7배"),
+        ("예산은 3억 원으로 한다", "예산은 5억 원으로 한다", "5억 원"),
+        ("조사 결과를 본다", "조사 결과가 본다", "결과가"),
+        ("참 좋다 😀 끝", "참 좋다 😁 끝", "😁"),
+        ("그렇게 한다.", "그렇게 한다!", "!"),
+        ("가 나 다", "가 라 다", "라"),
+    ];
+    for (before, after, wanted) in cases {
+        let mut session = sample();
+        for (from, to) in [("라마바", before), (before, after)] {
+            run(
+                &mut session,
+                "text.replace",
+                json!({ "find": { "text": from }, "replace": to }),
+            );
+        }
+        let id = session.history().last().unwrap().id;
+        assert_eq!(session.history_detail(id).unwrap().text, wanted, "{before} → {after}");
+    }
+}
