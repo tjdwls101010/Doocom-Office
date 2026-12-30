@@ -78,6 +78,10 @@ public enum Palette {
     public static let placeholder = pair(rgb(0.44, 0.445, 0.455), rgb(0.655, 0.66, 0.675), glass: (rgb(0.33, 0.335, 0.345), rgb(0.90, 0.905, 0.915)))
     public static let danger = pair(rgb(0.78, 0.16, 0.14), rgb(1.0, 0.50, 0.46), glass: (rgb(0.64, 0.10, 0.08), rgb(1.0, 0.76, 0.72)))
 
+    /// 바뀐 글: 새로 쓴 것과 빠진 것. 비치지 않는 바탕, 비치는 바탕, 고른 줄 위에서 모두 읽힌다.
+    public static let added = pair(rgb(0.05, 0.40, 0.20), rgb(0.48, 0.86, 0.58), glass: (rgb(0.02, 0.27, 0.12), rgb(0.74, 1.0, 0.81)))
+    public static let removed = pair(rgb(0.72, 0.13, 0.12), rgb(1.0, 0.62, 0.58), glass: (rgb(0.50, 0.05, 0.04), rgb(1.0, 0.86, 0.83)))
+
     private static func rgb(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
     }

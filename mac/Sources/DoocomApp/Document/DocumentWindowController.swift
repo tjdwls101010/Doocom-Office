@@ -455,7 +455,11 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         forgetStroke()
         let command = CommandTable[id]
         // 치던 글을 되돌리는 것은 그 칸의 일이다.
-        if !command.needs.contains(.undo), !command.needs.contains(.redo), NumberField.typing(in: window) != nil {
+        // 이전 시점에서 치던 것을 넣으면 돌아갈 이후 작업이 버려진다. ⌘K도 그 명령을 고르러 가는 길이라, 여는 순간에 넣지 않는다.
+        let drops = (command.needs.contains(.later) || command.id == "view.palette") && session.state?.leftBehind ?? 0 > 0 && command.unavailable(in: state) == nil
+        if drops {
+            dropTyping()
+        } else if !command.needs.contains(.undo), !command.needs.contains(.redo), NumberField.typing(in: window) != nil {
             NumberField.commitTyping(in: window)
             state = readState()
         }
@@ -729,6 +733,8 @@ extension DocumentWindowController: SidebarSource {
         // 부탁의 답이 오는 중에 지난 때를 보러 갔으면, 거기에 결과를 넣어 뒤의 작업을 버리지 않는다.
         leftWhileWorking = assistant?.isWorking == true && session.state?.canRedo == true
     }
+    /// 이전 시점에서 마지막에 한 일까지 다시 간다.
+    func goToLatest() { session.history.steps.last.map { travel(to: $0.id) } }
     func restoreDropped(_ id: UInt64) {
         say(nil)
         leaveAllPages(restoring: false)

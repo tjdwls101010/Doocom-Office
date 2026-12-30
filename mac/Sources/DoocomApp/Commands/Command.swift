@@ -134,6 +134,7 @@ enum ScreenAction: Equatable, Sendable {
     case zoomIn, zoomOut, zoomActual, zoomWidth, zoomPage, allPages, setSpread(Bool), togglePaged
     case selectBlock, selectRows, selectColumns
     case matchLooks
+    case goToLatest
     case compareSaved, compareFile, nextDifference(Int), endComparing
     case nextMisspelling, suggestSpelling, showMissingFonts, openLink
     case stepTab(Int), detachTab, mergeWindows, closeOtherTabs, closeWindow
@@ -145,6 +146,8 @@ enum ChromeLayout: String, CaseIterable, Sendable { case ribbon, compact }
 /// 기능을 쓰려면 있어야 하는 것
 enum Need: Equatable, Sendable {
     case selection, table, cells, object, figure, undo, redo
+    /// 기록에서 이전 시점으로 가 있어 뒤에 남은 작업
+    case later
     /// 파일로 꺼낼 수 있는 그림
     case picture
     /// 이 Mac에 없는 글꼴
@@ -200,6 +203,7 @@ enum Need: Equatable, Sendable {
         case .updates: state.canUpdate ? nil : "이 방식으로 실행한 앱은 업데이트할 수 없습니다"
         case .edited: state.engine.modified ? nil : "저장한 뒤로 고친 것이 없습니다"
         case .redo: state.engine.canRedo ? nil : "다시 실행할 것이 없습니다"
+        case .later: state.engine.leftBehind > 0 ? nil : "기록에서 이전 시점으로 이동하면 사용할 수 있습니다"
         case .style(let number): state.styles.count >= number ? nil : "이 문서에는 스타일이 \(state.styles.count)개 있습니다"
         }
     }
@@ -264,7 +268,7 @@ extension Command {
         case .system(let selector): !changesDocument && ![#selector(NSText.copy(_:)), #selector(NSResponder.selectAll(_:))].contains(selector)
         case .screen(let own):
             switch own {
-            case .start, .templates, .share, .settings, .about, .update, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleSpelling, .zoomIn, .zoomOut, .allPages, .setSpread, .togglePaged, .find, .findNext, .findPrevious, .commandPalette, .nextMisspelling, .showMissingFonts, .compareSaved, .compareFile, .nextDifference, .endComparing, .stepTab, .detachTab, .mergeWindows, .closeOtherTabs, .closeWindow: true
+            case .start, .templates, .share, .settings, .about, .update, .shortcutHelp, .website, .toggleRibbon, .setLayout, .toggleSidebar, .showPane, .moveFocus, .toggleInspector, .toggleAssist, .assistSettings, .toggleSpelling, .zoomIn, .zoomOut, .allPages, .setSpread, .togglePaged, .find, .findNext, .findPrevious, .commandPalette, .nextMisspelling, .showMissingFonts, .goToLatest, .compareSaved, .compareFile, .nextDifference, .endComparing, .stepTab, .detachTab, .mergeWindows, .closeOtherTabs, .closeWindow: true
             default: false
             }
         }
