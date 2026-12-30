@@ -72,7 +72,7 @@ final class WorkspaceView: NSView {
         pictures = PagePictures(source: source)
         grid = PageGrid(source: source, pictures: pictures, zoom: gridZoom)
         ribbon = RibbonView(host: host)
-        sidebar = SidebarView(source: source, pictures: pictures)
+        sidebar = SidebarView(source: source, pictures: pictures, host: host)
         inspector = InspectorView(host: host)
         status = StatusBarView(host: host)
         super.init(frame: CGRect(x: 0, y: 0, width: 1240, height: 820))

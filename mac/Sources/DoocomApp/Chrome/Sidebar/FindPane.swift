@@ -15,7 +15,7 @@ final class FindPane: NSView {
     private static let most = 500
     /// 찾은 곳의 수 대신 보일 말
     private var trouble: String? = ""
-    private let list: MatchList
+    let list: MatchList
     private let count = Label("", Typeface.label, Palette.secondaryText)
     private(set) lazy var box = TextBox("본문에서 찾을 말", placeholder: "본문에서 찾기", icon: .symbol("magnifyingglass")) { [weak self] in
         self?.query.text = $0

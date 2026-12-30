@@ -73,8 +73,20 @@ final class SidebarView: Surface {
     let compare = ComparePane()
     var isComparing = false { didSet { if isComparing != oldValue { show(pane) } } }
     var pane: Pane { Pane(rawValue: strip.selected) ?? .outline }
+    private let host: CommandHost
+    private let settings: ToolButton
+    /// 목록이 아래로 더 있을 때만 보인다.
+    private let line = Hairline()
 
-    init(source: SidebarSource, pictures: PagePictures) {
+    init(source: SidebarSource, pictures: PagePictures, host: CommandHost) {
+        self.host = host
+        let command = CommandTable["app.settings"]
+        settings = ToolButton(command.name, icon: command.icon) { button in
+            // 눌러 옮겨 온 초점이 단추에 남으면, 설정을 닫고 치는 글이 갈 데가 없다.
+            if NSApplication.shared.currentEvent?.type == .leftMouseUp, button.window?.firstResponder === button { host.returnToDocument() }
+            host.perform(command.id)
+        }
+        settings.takesFocus = true
         outline = OutlinePane(source: source)
         pages = PagesPane(source: source, pictures: pictures)
         find = FindPane(source: source)
@@ -91,18 +103,38 @@ final class SidebarView: Surface {
             strip.topAnchor.constraint(equalTo: open.bottomAnchor, constant: Space.medium), strip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.medium),
             strip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.medium), strip.heightAnchor.constraint(equalToConstant: Height.control),
         ])
-        for view in [outline, pages, find, history, compare] as [NSView] {
+        // Tab의 차례는 놓인 차례다. 단추가 마지막이다.
+        for view in [line, outline, pages, find, history, compare, settings] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
+        }
+        for view in [outline, pages, find, history, compare] as [NSView] {
+            // 숨은 장의 제약도 살아 있다. 윈도우가 낮아 찾기의 칸들이 다 들어가지 않으면, 줄어드는 것은 장이지 단추가 아니다.
+            let bottom = view.bottomAnchor.constraint(equalTo: line.topAnchor)
+            bottom.priority = .defaultHigh
             NSLayoutConstraint.activate([
                 view.topAnchor.constraint(equalTo: strip.bottomAnchor, constant: Space.small), view.leadingAnchor.constraint(equalTo: leadingAnchor),
-                view.trailingAnchor.constraint(equalTo: trailingAnchor), view.bottomAnchor.constraint(equalTo: bottomAnchor),
+                view.trailingAnchor.constraint(equalTo: trailingAnchor), bottom,
             ])
+            view.clipsToBounds = true
+            for scroll in Self.scrolls(in: view) {
+                scroll.contentView.postsBoundsChangedNotifications = true
+                scroll.documentView?.postsFrameChangedNotifications = true
+                NotificationCenter.default.addObserver(self, selector: #selector(markMore), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+                NotificationCenter.default.addObserver(self, selector: #selector(markMore), name: NSView.frameDidChangeNotification, object: scroll.documentView)
+            }
         }
+        NSLayoutConstraint.activate([
+            settings.heightAnchor.constraint(equalToConstant: Height.control), line.heightAnchor.constraint(equalToConstant: 1),
+            line.leadingAnchor.constraint(equalTo: leadingAnchor), line.trailingAnchor.constraint(equalTo: trailingAnchor), line.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -Space.tiny),
+            // 고른 줄의 둥근 바탕과 왼쪽 끝이 맞는다.
+            settings.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.small), settings.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Space.tiny),
+        ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("사이드바")
         registerForDraggedTypes([TabDrag.type])
+        tellKeys()
         show(.outline)
     }
 
@@ -115,7 +147,26 @@ final class SidebarView: Surface {
         open.fit()
         super.layout()
         FocusOrder.link(self)
+        markMore()
     }
+
+    private static func scrolls(in view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrolls) }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        markMore()
+    }
+
+    /// 보이는 목록이 아래로 더 있는가. 굴릴 때마다 불리므로 보이는 장의 것만 본다.
+    @objc private func markMore() {
+        let shown: SidebarList = switch pane { case .outline: outline; case .pages: pages; case .find: find.list; case .history: isComparing ? compare : history }
+        let scroll = shown.table.enclosingScrollView
+        let hasMore = scroll.map { !$0.isHidden && $0.documentVisibleRect.maxY < ($0.documentView?.frame.maxY ?? 0) - 0.5 } ?? false
+        if (line.alphaValue == 1) != hasMore { line.alphaValue = hasMore ? 1 : 0 }
+    }
+
+    /// 단추의 이름과 단축키를 말한다. 설정에서 단축키를 바꾸면 다시 부른다.
+    func tellKeys() { settings.toolTip = ControlSet.tip(CommandTable["app.settings"], state ?? host.state, host.keymap) }
 
     // MARK: 끌어 온 문서
 
@@ -185,6 +236,7 @@ final class SidebarView: Surface {
         compare.isHidden = pane != .history || !isComparing
         FocusOrder.link(self)
         reload()
+        markMore()
     }
 
     /// 문서의 내용이 바뀐 뒤에 부른다. 보이는 장만 다시 읽는다.
