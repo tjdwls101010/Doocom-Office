@@ -180,6 +180,18 @@ final class TabTests {
         #expect(own.shown.last == "바" && names(alone) == ["바"])
     }
 
+    @Test("기다리는 문서의 옆에 되살린 탭이 붙었으면, 받을 윈도우로 혼자 옮겨 가지 않는다")
+    func travellingWhileRestoring() throws {
+        defer { end() }
+        let (first, own) = try away()
+        let (waiting, restored, next) = (try open("나.hwpx"), try open("다.hwpx"), try open("라.hwpx"))
+        arrive(waiting, own)
+        arrive(next, own)
+        Tabs.insert(window(restored), after: window(waiting))
+        own.arrive()
+        #expect(names(first) == ["가"] && names(waiting) == ["나", "라", "다"] && own.shown == ["나", "라"])
+    }
+
     @Test("화면이 옮겨 가지 않아도 잠시 뒤에는 탭으로 열린다. 큰 파일을 읽느라 앱이 멈춘 동안은 기다린 것으로 치지 않는다")
     func stayingPut() throws {
         defer { end() }
