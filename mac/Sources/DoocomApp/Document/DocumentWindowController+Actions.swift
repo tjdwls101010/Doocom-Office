@@ -23,6 +23,7 @@ extension DocumentWindowController {
         case .selectRows: selectLines { CellSpan(rows: $0.rows, columns: 1...$1.columns) }
         case .selectColumns: selectLines { CellSpan(rows: 1...$1.rows, columns: $0.columns) }
         case .copyFormat: copyFormat()
+        case .goToLatest: goToLatest()
         case .matchLooks: matchLooks()
         case .pasteFormat: pasteFormat()
         case .brushFormat: brushFormat()

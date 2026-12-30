@@ -6,15 +6,17 @@ enum SavedWords {
 
     /// 초는 세지 않는다. 글을 쓰는 동안 눈가에서 숫자가 계속 바뀐다.
     static func tell(_ date: Date?, isEdited: Bool, now: Date = .now, calendar: Calendar = .current) -> String? {
-        guard let date else { return nil }
-        let seconds = now.timeIntervalSince(date)
-        let when = switch seconds {
+        date.map { "\(ago($0, now: now, calendar: calendar)) 저장" + (isEdited ? " · 고친 내용 있음" : "") }
+    }
+
+    /// 얼마나 전인가
+    static func ago(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        switch now.timeIntervalSince(date) {
         case ..<60: "방금"
-        case ..<3600: "\(Int(seconds / 60))분 전"
-        case ..<86400: "\(Int(seconds / 3600))시간 전"
+        case let seconds where seconds < 3600: "\(Int(seconds / 60))분 전"
+        case let seconds where seconds < 86400: "\(Int(seconds / 3600))시간 전"
         default: calendar.component(.year, from: date) == calendar.component(.year, from: now) ? date.formatted(.dateTime.month(.abbreviated).day().locale(korean)) : date.formatted(.dateTime.year().month(.abbreviated).day().locale(korean))
         }
-        return "\(when) 저장" + (isEdited ? " · 고친 내용 있음" : "")
     }
 
     static func exact(_ date: Date?) -> String? { date.map { "\($0.formatted(.dateTime.year().month(.abbreviated).day().hour().minute().locale(korean)))에 저장" } }

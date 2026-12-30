@@ -37,6 +37,8 @@ protocol SidebarSource: AnyObject {
     var history: HistoryList { get }
     func historyDetail(_ id: UInt64) -> HistoryDetail?
     func travel(to id: UInt64)
+    /// 이전 시점에서 마지막 작업으로. 치던 것은 버린다.
+    func goToLatest()
     func restoreDropped(_ id: UInt64)
     /// 지금 문서를 지난 때와 견준다. `name`은 그 문서를 부르는 말이다("문서를 연 시점").
     func compare(with past: EngineSession.Past, named name: String)
@@ -271,6 +273,8 @@ final class SidebarView: Surface {
 @MainActor
 class SidebarList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     let table: NSTableView
+    /// 목록의 위에 다른 것을 둘 때 그만큼 내린다.
+    private(set) var top = NSLayoutConstraint()
     private let note = Label("", Typeface.body, Palette.secondaryText, wraps: true)
 
     init(_ name: String, table: NSTableView = NSTableView()) {
@@ -285,7 +289,10 @@ class SidebarList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         table.setAccessibilityLabel(name)
         let scroll = NSScrollView()
         (scroll.documentView, scroll.hasVerticalScroller, scroll.drawsBackground, scroll.autohidesScrollers) = (table, true, false, true)
-        scroll.pin(to: self)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+        top = scroll.topAnchor.constraint(equalTo: topAnchor)
+        NSLayoutConstraint.activate([top, scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor)])
         note.isHidden = true
         note.translatesAutoresizingMaskIntoConstraints = false
         addSubview(note)

@@ -87,7 +87,7 @@ struct AccentTests {
             Look.wear(.init(.liquid, cover: 0))
             let ground = Palette.worstGlass(isDark: name == "dark")
             let grounds = [ground] + [Palette.hover, Palette.accentSoft].map { Contrast.over(color($0), ground) }
-            for (what, ink) in [("본문", Palette.text), ("보조", Palette.secondaryText), ("강조", Palette.accentInk), ("오류", Palette.danger)] {
+            for (what, ink) in [("본문", Palette.text), ("보조", Palette.secondaryText), ("강조", Palette.accentInk), ("오류", Palette.danger), ("새 글", Palette.added), ("빠진 글", Palette.removed)] {
                 for back in what == "오류" ? [ground] : grounds { #expect(Contrast.ratio(color(ink), back) >= 4.5, "\(name) \(what) \(Contrast.ratio(color(ink), back))") }
             }
             let card = Contrast.over(color(Palette.accentSoft), Contrast.over(color(Palette.field), ground))
@@ -99,6 +99,9 @@ struct AccentTests {
             // 종이와 책상과 대화상자의 바탕은 비치지 않는다.
             for own in [Palette.desk, Palette.panel, Palette.chrome] { #expect(color(own).alphaComponent == 1) }
             Look.wear(.init(.solid))
+            for (what, ink) in [("새 글", Palette.added), ("빠진 글", Palette.removed)] {
+                for ground in [Palette.chrome, Palette.panel].map(color) { for back in [ground, Contrast.over(color(Palette.accentSoft), ground)] { #expect(Contrast.ratio(color(ink), back) >= 4.5, "\(name) \(what) \(Contrast.ratio(color(ink), back))") } }
+            }
             #expect([Palette.text, Palette.secondaryText, Palette.danger, Palette.field, Palette.accentInk].map(color) == solid && color(Palette.frame) == color(Palette.chrome))
         }
     }
