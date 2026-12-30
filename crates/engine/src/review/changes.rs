@@ -16,7 +16,7 @@ use crate::{
 };
 use doocom_model::{
     document::Document,
-    paragraph::{Control, List, ListRole, OBJECT, Paragraph},
+    paragraph::{Control, ControlKind, List, ListRole, OBJECT, Paragraph, Setting},
     position::{ParagraphPath, Position},
 };
 use serde::Serialize;
@@ -676,6 +676,41 @@ impl Inside<'_> {
         self.controls(&olds, &news);
     }
 
+    /// 통째로 다시 쓴 머리말과 꼬리말. 본문에 보이지 않아 다른 것과 함께 견주지 않는다. 같은 쪽들에 쓰이는 것끼리 짝이고, 새로 넣고 지운 것은 개체로 말한다. `new`는 넘겨주고 넘겨받은 것을 뺀 문단이고, `places`는 그 글자마다 지금 문단에서의 자리다.
+    fn headers(&mut self, old: &Paragraph, path: &ParagraphPath, new: &Paragraph, places: &[usize]) {
+        let all = |own: &Paragraph| -> Vec<(usize, Arc<Control>)> {
+            let all = own.controls().filter(|own| own.1.kind == ControlKind::HeaderFooter);
+            all.map(|(at, own)| (at, own.clone())).collect()
+        };
+        let place = |own: &Control| match &own.setting {
+            Some(Setting::HeaderFooter(own)) => Some((own.edge, own.pages)),
+            _ => None,
+        };
+        let mut olds = all(old);
+        for (at, own) in all(new) {
+            let Some(nth) = olds.iter().position(|old| place(&old.1) == place(&own)) else {
+                continue;
+            };
+            let old = olds.remove(nth).1;
+            if Arc::ptr_eq(&old, &own) || old.lists == own.lists {
+                continue;
+            }
+            let owner = Position {
+                path: path.clone(),
+                offset: places[at],
+            };
+            for (nth, (old, own)) in old.lists.iter().zip(&own.lists).enumerate() {
+                let first = ParagraphPath::inside(&owner, nth, 0);
+                let from: Vec<&Arc<Paragraph>> = old.paragraphs.iter().collect();
+                let to = own.paragraphs.iter().enumerate();
+                self.texts(
+                    &from,
+                    &to.map(|(at, own)| (first.with_index(at), own)).collect::<Vec<_>>(),
+                );
+            }
+        }
+    }
+
     /// 이 문단들에 놓인 것끼리 견준다. 손대지 않은 것, 글이 비슷한 것, 갈래만 같은 것의 차례로 짝이다. 갈래만 보면 앞에 각주 하나를 단 것이 뒤의 각주를 모두 고친 것이 된다.
     fn controls(&mut self, old: &[&Paragraph], new: &[(&ParagraphPath, &Paragraph)]) {
         let olds: Vec<&Arc<Control>> = old.iter().flat_map(|own| holders(own).map(|(_, own)| own)).collect();
@@ -1083,7 +1118,11 @@ fn run(review: &Review, now: &Document, works: &[Work], out: &mut Vec<Raw>) -> V
             out,
         };
         match (&own.entry.change, now.paragraph(own.path)) {
-            (Change::Edited { was, whole: true, .. }, Some(new)) => inside.controls(&[&was.own], &[(own.path, new)]),
+            (Change::Edited { was, whole: true, .. }, Some(new)) => {
+                inside.controls(&[&was.own], &[(own.path, new)]);
+                let Compared { before, after, places } = Compared::of(review, own.entry, was, new);
+                inside.headers(&before, own.path, &after, &places);
+            }
             (Change::Added { .. }, Some(new)) => {
                 inside.is_inner = true;
                 inside.controls(&[], &[(own.path, new)]);
