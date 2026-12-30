@@ -45,22 +45,53 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
   # 엔진의 시험과 화면의 시험은 서로 기대지 않으므로 나란히 돌린다. 화면의 시험은 다시 둘로 나눈다. macos-26이어야 그 판의 화면 기능이 컴파일된다.
-  macos:
+  macos-ci:
+    name: macos (ci)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci
+      - run: cargo xtask ci
+  mac-test:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: macos-26
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: ci, run: ci }
-          - { name: mac-test 1/2, run: mac-test --part 1/2 }
-          - { name: mac-test 2/2, run: mac-test --part 2/2 }
-    name: macos (${{ matrix.name }})
+        part: [1/2, 2/2]
+    name: macos (mac-test ${{ matrix.part }})
+    env:
+      ENGINE: /tmp/doocom-engine
     steps:
       - uses: actions/checkout@v4
+      # 엔진을 만드는 것이 모두 똑같을 때만 저장해 둔 엔진을 꺼낸다. 비슷한 것으로 대신하면 옛 엔진으로 시험이 거짓 통과하므로 restore-keys를 쓰지 않는다. xtask와 이 파일은 빌드하는 명령을 정하므로 든다.
+      - id: key
+        env:
+          SOURCES: ${{ hashFiles('crates/**', 'apps/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'brand.toml', 'xtask/src/bundle.rs', '.github/workflows/ci.yml') }}
+        run: |
+          set -o pipefail
+          tools=$({ rustc -vV; uname -m; sw_vers; xcrun --show-sdk-version; xcrun clang --version; env | grep -E '^(CARGO|RUST|CC|CFLAGS|MACOSX|SDKROOT|DEVELOPER_DIR)' | sort || true; } | tee /dev/stderr | shasum -a 256 | cut -c1-16)
+          echo "key=engine-${tools:?}-${SOURCES:?}" >> "$GITHUB_OUTPUT"
+      - id: kept
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.ENGINE }}
+          key: ${{ steps.key.outputs.key }}
       - uses: Swatinem/rust-cache@v2
         with:
-          # 화면의 시험 둘은 같은 것을 빌드하므로 저장한 것을 함께 쓴다.
-          shared-key: ${{ matrix.name == 'ci' && 'ci' || 'mac-test' }}
-      - run: cargo xtask ${{ matrix.run }}
+          shared-key: mac-test
+          # 엔진을 빌드하지 않은 폴더를 저장하면, 다음에 엔진을 빌드할 때 의존성부터 다시 만든다.
+          save-if: ${{ steps.kept.outputs.cache-hit != 'true' }}
+      - run: cargo xtask test-engine "$ENGINE"
+      # 시험보다 먼저 저장한다. 이어 올린 PR이 이 검사를 멈춰도 남는다. 나란히 도는 둘 가운데 늦은 쪽은 저장하지 못했다고 말하고 지나간다.
+      - if: steps.kept.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.ENGINE }}
+          key: ${{ steps.key.outputs.key }}
+      - run: cargo xtask mac-test --part ${{ matrix.part }} --engine "$ENGINE"
