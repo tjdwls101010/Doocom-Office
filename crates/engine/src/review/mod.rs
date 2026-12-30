@@ -2,6 +2,8 @@
 //!
 //! 표시는 문서의 것이 아니라 되돌리기 기록의 것이다(`Moment`). 부탁을 되돌리면 함께 사라지고, 다시 실행하면 돌아온다. 사람이 그 문단을 직접 고치면 AI가 만든 그대로가 아니므로 걷힌다. 그래서 '있는가'는 적어 두지 않고 볼 때마다 지금 문서와 견준다.
 
+mod cells;
+mod changes;
 mod comparing;
 mod pairs;
 mod restore;
@@ -18,10 +20,10 @@ use crate::{
     settings::SettingKey,
     templates::Filling,
 };
-use doocom_layout::Area;
+use doocom_layout::{Area, PageLine};
 use doocom_model::{
     document::Document,
-    paragraph::{Control, ControlKind, Paragraph},
+    paragraph::{Control, ControlKind, OBJECT, Paragraph},
     position::{ParagraphPath, Position},
     source_token::SourceToken,
     step::{Side, Step},
@@ -37,9 +39,11 @@ use std::{
     },
 };
 
+pub use changes::ShownChange;
+use changes::{Touch, Touched};
 pub(crate) use comparing::Comparing;
 pub use comparing::Comparison;
-pub use spots::{FigureChange, FilledPlace, Look, ReviewReport, Spot, SpotKind};
+pub use spots::{FigureChange, FilledPlace, Look, LookBefore, ReviewReport, Spot, SpotKind};
 
 /// 고친 곳 하나의 이름표. 앱이 켜져 있는 동안 겹치지 않는다.
 pub type SpotId = u64;
@@ -487,10 +491,40 @@ pub struct ReviewMark {
     pub starts: bool,
     /// 새로 쓴 글이 덮는 자리
     pub written: Vec<Area>,
+    /// 새로 쓴 글이 든 낱말의 전체. 낱말의 한 글자만 바뀌어도 그 낱말이다.
+    pub words: Vec<Area>,
     /// 글이 빠진 자리. 너비가 없다.
     pub cut: Vec<Area>,
-    /// 모양만 바뀐 문단의 줄들
+    /// 모양만 바뀐 문단의 줄들. 글이 바뀌지 않은 곳(문단을 나누거나 이은 것, 표의 틀)도 여기에 있다.
     pub lines: Vec<Area>,
+    /// 바뀐 글이 놓인 줄들. 밀려 내려갔을 뿐인 줄은 들지 않는다.
+    pub rows: Vec<ReviewRow>,
+    /// 문단이 통째로 빠진 자리들
+    pub gone: Vec<ReviewGap>,
+    /// `rows`와 `gone`이 가리키는 토막들과 그 순번. 보고서는 앞의 것만 적으므로 보이는 것은 여기서 준다.
+    pub changes: Vec<(usize, ShownChange)>,
+}
+
+/// 바뀐 글이 놓인 줄 하나. 네모는 줄의 전체 폭이고, 칸 안이면 그 칸의 폭이다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReviewRow {
+    pub area: Area,
+    /// 표의 칸이나 글상자나 각주에 있다. 왼쪽이 여백이 아니다.
+    pub is_inside: bool,
+    /// 새로 쓴 글이 있다. 아니면 글이 빠지기만 했다.
+    pub is_written: bool,
+    /// 이 줄에 놓인 토막들의 순번
+    pub changes: Vec<usize>,
+}
+
+/// 문단이 통째로 빠진 자리: 남아 있는 이웃 문단의 줄과, 그 위인가 아래인가
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReviewGap {
+    pub area: Area,
+    /// 표의 칸이나 글상자나 각주에 있다. 왼쪽이 여백이 아니다.
+    pub is_inside: bool,
+    pub is_above: bool,
+    pub changes: Vec<usize>,
 }
 
 /// 되돌린 결과
@@ -560,25 +594,37 @@ impl Session {
             })
         };
         // 보이는 줄마다의 문단. 모양만 바뀐 곳은 문단이 수만 개일 수 있어 거꾸로 찾는다.
-        let mut lines: HashMap<&ParagraphPath, Vec<Area>> = HashMap::new();
+        let mut lines: HashMap<&ParagraphPath, Vec<(Area, &PageLine)>> = HashMap::new();
         for (index, page) in pages.iter().enumerate().skip(on.start).take(on.len()) {
             for line in page.lines() {
                 let frame = page.frames()[line.frame];
-                lines.entry(&line.path).or_default().push(Area {
+                let area = Area {
                     page: index,
                     x: f64::from(frame.left.0),
                     top: f64::from((frame.top + line.line.top).0),
                     width: f64::from(frame.width.0),
                     height: f64::from(line.line.height.0),
-                });
+                };
+                lines.entry(&line.path).or_default().push((area, line));
             }
         }
         let mark = |spot: &Spot| {
-            let written = spot
-                .written
-                .iter()
-                .filter_map(|(from, to)| Some(resolve(from)?..resolve(to)?));
+            let written = spot.written.iter().filter_map(|(from, to)| {
+                // 여기도 보이는 쪽의 것만이다. 큰 표에서는 한 곳에 바뀐 칸이 수백이다.
+                let from = resolve(from).filter(|own| lines.contains_key(&own.path))?;
+                Some(from..resolve(to)?)
+            });
             let written: Vec<Area> = written.flat_map(|range| pages.areas_on(&range, on.clone())).collect();
+            let word = |own: &Touched| match &own.what {
+                Touch::Word(range) if lines.contains_key(&own.path) => {
+                    let at = |offset| Position {
+                        path: own.path.clone(),
+                        offset,
+                    };
+                    pages.areas_on(&(at(range.start)..at(range.end)), on.clone())
+                }
+                _ => vec![],
+            };
             let caret = |at: &Address| {
                 // 바뀐 곳이 수백이어도 보이는 쪽의 것만 자리를 구한다. 굴릴 때마다 하는 일이다.
                 let position = resolve(at).filter(|own| lines.contains_key(&own.path))?;
@@ -594,29 +640,40 @@ impl Session {
                     height: own.height,
                 })
             };
-            // 표의 틀만 바뀌면 바깥 문단의 글은 그대로라 새로 쓴 곳도 빠진 곳도 없다.
-            let is_silent = spot.kind == SpotKind::Rebuilt && spot.written.is_empty() && spot.cut.is_empty();
-            let shows_lines = is_silent || matches!(spot.kind, SpotKind::Look | SpotKind::Moved);
+            // 표의 틀만 바뀌었거나 문단을 글 그대로 나누고 이었으면, 새로 쓴 곳도 빠진 곳도 없다.
+            let shows_lines = spot.touched.is_empty() || matches!(spot.kind, SpotKind::Look | SpotKind::Moved);
             let of_lines = spot
                 .paths
                 .iter()
                 .filter(|_| shows_lines)
-                .filter_map(|own| lines.get(own));
+                .filter_map(|own| lines.get(own))
+                .flatten()
+                .map(|(area, _)| *area);
             let cut: Vec<Area> = spot.cut.iter().filter_map(caret).collect();
             let line = written.first().or(cut.first()).and_then(|at| {
-                let all = lines.values().flatten().filter(|own| {
+                let all = lines.values().flatten().map(|(area, _)| area).filter(|own| {
                     let (inside, below) = (own.x - 1.0 <= at.x && at.x <= own.x + own.width + 1.0, at.top - own.top);
                     own.page == at.page && inside && -1.0 <= below && below < own.height
                 });
                 // 표가 든 줄은 칸의 줄까지 품는다. 가장 좁은 것이 그 글의 줄이다.
-                all.min_by(|a, b| a.width.total_cmp(&b.width)).cloned()
+                all.min_by(|a, b| a.width.total_cmp(&b.width)).copied()
             });
+            let (rows, gone) = placed_rows(&spot.touched, &lines);
+            let mut shown: Vec<usize> = rows.iter().flat_map(|own| own.changes.iter().copied()).collect();
+            shown.extend(gone.iter().flat_map(|own| own.changes.iter().copied()));
+            shown.sort_unstable();
+            shown.dedup();
+            let changes = shown
+                .into_iter()
+                .filter_map(|at| Some((at, spot.every.get(at)?.clone())));
+            // 표의 틀이 바뀐 곳은 바깥 문단의 것이어도 바뀐 글은 칸에 있다.
+            let first = spot.touched.first().map(|own| &own.path).or(spot.paths.first());
             ReviewMark {
                 id: spot.ids.first().copied().unwrap_or(0),
                 number: spot.number,
                 kind: spot.kind,
                 line,
-                inside: spot.paths.first().is_some_and(|own| !own.is_body()),
+                inside: first.is_some_and(|own| !own.is_body()),
                 starts: spot
                     .written
                     .first()
@@ -627,13 +684,23 @@ impl Session {
                             .is_some_and(|text| own.offset <= text.text_start())
                     }),
                 written,
+                words: spot.touched.iter().flat_map(word).collect(),
                 cut,
-                lines: of_lines.flatten().cloned().collect(),
+                lines: of_lines.collect(),
+                rows,
+                gone,
+                changes: changes.collect(),
             }
         };
         let all = spots.iter().map(mark);
-        all.filter(|own| !own.written.is_empty() || !own.cut.is_empty() || !own.lines.is_empty())
-            .collect()
+        let is_seen = |own: &ReviewMark| {
+            !(own.written.is_empty()
+                && own.cut.is_empty()
+                && own.lines.is_empty()
+                && own.rows.is_empty()
+                && own.gone.is_empty())
+        };
+        all.filter(is_seen).collect()
     }
 
     /// 이 고침들을 확인했다. 문서는 그대로고 표시만 걷힌다.
@@ -732,6 +799,66 @@ impl Session {
         let left: Vec<_> = every.into_iter().filter(|own| !self.confirmed.contains(own)).collect();
         self.revert(&left)
     }
+}
+
+/// 바뀐 자리들이 놓인 줄과, 문단이 통째로 빠진 자리. 보이는 줄에 있는 것만이다.
+fn placed_rows(
+    touched: &[Touched],
+    lines: &HashMap<&ParagraphPath, Vec<(Area, &PageLine)>>,
+) -> (Vec<ReviewRow>, Vec<ReviewGap>) {
+    let mut rows: Vec<ReviewRow> = vec![];
+    let mut gone: Vec<ReviewGap> = vec![];
+    for own in touched {
+        for (area, line) in lines.get(&own.path).into_iter().flatten() {
+            let (start, end) = (line.line.start, line.end);
+            let is_written = match &own.what {
+                Touch::Written(range) => {
+                    let shared = range.start.max(start)..range.end.min(end);
+                    // 표만 놓인 줄은 표의 높이다. 바뀐 글은 그 안의 줄에 있다.
+                    let has_text = |own: Range<usize>| line.paragraph.units()[own].iter().any(|own| *own != OBJECT);
+                    if shared.start >= shared.end || !has_text(shared) {
+                        continue;
+                    }
+                    true
+                }
+                // 줄이 바뀌는 자리에서 빠졌으면 뒤의 줄 하나에만 보인다.
+                Touch::Cut(at) if (start..end).contains(at) || line.last && *at >= end => false,
+                Touch::Cut(_) | Touch::Word(_) => continue,
+                Touch::Gone { above } => {
+                    if if *above { line.first } else { line.last } {
+                        match gone.iter_mut().find(|own| own.area == *area && own.is_above == *above) {
+                            Some(known) => known
+                                .changes
+                                .extend(own.change.filter(|own| known.changes.last() != Some(own))),
+                            None => gone.push(ReviewGap {
+                                area: *area,
+                                is_inside: !own.path.is_body(),
+                                is_above: *above,
+                                changes: own.change.into_iter().collect(),
+                            }),
+                        }
+                    }
+                    continue;
+                }
+            };
+            // 한 줄에 토막이 여럿이어도 줄은 하나다. 두 번 칠하면 진해진다.
+            match rows.iter_mut().find(|own| own.area == *area) {
+                Some(known) => {
+                    known.is_written |= is_written;
+                    if let Some(change) = own.change.filter(|own| !known.changes.contains(own)) {
+                        known.changes.push(change);
+                    }
+                }
+                None => rows.push(ReviewRow {
+                    area: *area,
+                    is_inside: !own.path.is_body(),
+                    is_written,
+                    changes: own.change.into_iter().collect(),
+                }),
+            }
+        }
+    }
+    (rows, gone)
 }
 
 /// 문서의 틀에서 어긋난 것들: 짝을 잃거나 끝이 시작보다 앞에 있는 표시, 첫 문단이 아닌 데 있는 구역 설정

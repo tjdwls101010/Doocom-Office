@@ -121,6 +121,12 @@ public struct ReviewSpot: Decodable, Equatable, Sendable, Identifiable {
     public let label: String?
     public let before: String?
     public let after: String?
+    /// 무엇이 무엇으로 바뀌었는지, 앞에서부터. 많거나 길면 앞의 것만이고 모두의 수는 `changeCount`다. 글이 바뀌지 않은 곳(모양, 옮김, 나누고 이은 것)과 묶어 보이는 곳(템플릿, 새 문서)이면 비었다.
+    public var changes: [TextChange] = []
+    public var changeCount = 0
+    /// 새로 놓은 것과 없앤 것의 갈래(`table`, `picture`…)
+    public var addedObjects: [String] = []
+    public var goneObjects: [String] = []
     /// 새로 쓴 글의 구간들. 저마다 [처음, 끝]이다.
     public let written: [[String]]
     public let cut: [String]
@@ -152,7 +158,31 @@ public struct ReviewSpot: Decodable, Equatable, Sendable, Identifiable {
         public let inside: Int
         public let othersBody: Int
         public let othersInside: Int
+        /// 앞의 값
+        public var was = Before(char: .null, para: .null, style: nil)
+
+        /// `Look`에 든 것마다 앞의 값. 여럿이었으면 이름이 없다.
+        public struct Before: Decodable, Equatable, Sendable {
+            public let char: JSONValue
+            public let para: JSONValue
+            public let style: String?
+        }
     }
+}
+
+/// 바뀐 글 한 토막. 낱말과 수의 전체다.
+public struct TextChange: Decodable, Equatable, Sendable {
+    /// 옛 글. 더하기만 했으면 비었다.
+    public let before: String
+    /// 지금 글. 지우기만 했으면 비었다.
+    public let after: String
+    /// 바로 앞과 뒤의 바뀌지 않은 글
+    public let head, tail: String
+    public let at: String
+    /// 길어서 뒤를 잘랐다.
+    public let isCut: Bool
+
+    public init(before: String, after: String, head: String = "", tail: String = "", at: String = "s1/p1", isCut: Bool = false) { (self.before, self.after, self.head, self.tail, self.at, self.isCut) = (before, after, head, tail, at, isCut) }
 }
 
 /// 견주고 있는 때나 파일과 달라진 곳들
@@ -537,10 +567,36 @@ public struct ReviewMark: Equatable, Sendable {
     public let kind: ReviewSpot.Kind?
     /// 새로 쓴 글, 글이 빠진 자리(너비가 없다), 모양만 바뀐 문단의 줄
     public let written, cut, lines: [PagePlace]
+    /// 새로 쓴 글이 든 낱말의 전체
+    public let words: [PagePlace]
     /// 처음 고친 자리가 있는 줄 전체. 번호를 그 왼쪽의 여백에 둔다.
     public let line: PagePlace?
     /// 표의 칸처럼 왼쪽에 여백이 없는 데 있는가, 문단의 처음부터 새로 썼는가
     public let isInCell, startsParagraph: Bool
+    /// 바뀐 글이 놓인 줄들
+    public let rows: [Row]
+    /// 문단이 통째로 빠진 자리들
+    public let gone: [Gap]
+    /// `rows`와 `gone`이 가리키는 토막들. 보고서는 앞의 것만 적으므로 보이는 것은 여기에 있다.
+    public let changes: [Int: TextChange]
+
+    /// 줄 하나의 전체 폭. 칸 안이면 그 칸의 줄이다.
+    public struct Row: Equatable, Sendable {
+        public let place: PagePlace
+        /// 표의 칸이나 글상자나 각주에 있다. 왼쪽이 여백이 아니다.
+        public let isInside: Bool
+        /// 새로 쓴 글이 있다. 아니면 글이 빠지기만 했다.
+        public let isWritten: Bool
+        public let changes: [Int]
+    }
+
+    /// 남아 있는 이웃 문단의 줄과, 그 위인가 아래인가
+    public struct Gap: Equatable, Sendable {
+        public let place: PagePlace
+        public let isInside: Bool
+        public let isAbove: Bool
+        public let changes: [Int]
+    }
 }
 
 extension EngineSession {
@@ -557,7 +613,15 @@ extension EngineSession {
                 return own.count == 5 ? PagePlace(page: Int(own[0]), rect: CGRect(x: own[1], y: own[2], width: own[3], height: own[4])) : nil
             }
         }
-        return (own.array ?? []).map { ReviewMark(id: UInt64($0["id"]?.number ?? 0), number: Int($0["number"]?.number ?? 0), kind: $0["kind"]?.string.flatMap(ReviewSpot.Kind.init), written: places($0["written"]), cut: places($0["cut"]), lines: places($0["lines"]), line: places($0["line"].map { .array([$0]) }).first, isInCell: $0["inside"]?.bool ?? false, startsParagraph: $0["starts"]?.bool ?? false) }
+        let place = { (one: JSONValue?) in places(one.map { .array([$0]) }).first }
+        let numbers = { (one: JSONValue) in (one["changes"]?.array ?? []).compactMap { $0.number.map { Int($0) } } }
+        let rows = { (one: JSONValue) in (one["rows"]?.array ?? []).compactMap { row in place(row["at"]).map { ReviewMark.Row(place: $0, isInside: row["inside"]?.bool ?? false, isWritten: row["written"]?.bool ?? false, changes: numbers(row)) } } }
+        let gone = { (one: JSONValue) in (one["gone"]?.array ?? []).compactMap { gap in place(gap["at"]).map { ReviewMark.Gap(place: $0, isInside: gap["inside"]?.bool ?? false, isAbove: gap["above"]?.bool ?? true, changes: numbers(gap)) } } }
+        let changes = { (one: JSONValue) in
+            let all = (one["changes"]?.array ?? []).compactMap { own in own["index"]?.number.flatMap { index in own["change"]?.decoded(TextChange.self).map { (Int(index), $0) } } }
+            return Dictionary(all) { first, _ in first }
+        }
+        return (own.array ?? []).map { ReviewMark(id: UInt64($0["id"]?.number ?? 0), number: Int($0["number"]?.number ?? 0), kind: $0["kind"]?.string.flatMap(ReviewSpot.Kind.init), written: places($0["written"]), cut: places($0["cut"]), lines: places($0["lines"]), words: places($0["words"]), line: place($0["line"]), isInCell: $0["inside"]?.bool ?? false, startsParagraph: $0["starts"]?.bool ?? false, rows: rows($0), gone: gone($0), changes: changes($0)) }
     }
 
     /// 이 곳들을 확인했다. `nil`이면 모두다. 문서는 바뀌지 않는다.

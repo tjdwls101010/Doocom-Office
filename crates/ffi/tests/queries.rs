@@ -620,3 +620,50 @@ fn 입혀_보고_받거나_그만둔다() {
     assert!(doocom_undo(opened.session()));
     assert_eq!(is_bold(&mut opened), false);
 }
+
+/// 보고서는 앞의 토막 50개만 적지만, 종이의 줄이 가리키는 토막은 모두 표시에 있다.
+#[test]
+fn 바뀐_줄과_토막의_꼴은_보고서와_표시가_같다() {
+    let mut opened = Opened::new();
+    let words = |last: &str| {
+        (0..70)
+            .map(|own| format!("가{own} 나{last}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    opened.run(&json!([{ "do": "text.rewrite", "with": { "at": "s1/p3", "text": words("다") } }]));
+    let state: Value = serde_json::from_str(&taken(doocom_state(opened.session()))).unwrap();
+    let now = state["history"]
+        .as_array()
+        .map_or(1, |own| own.last().unwrap()["id"].as_u64().unwrap());
+    assert!(doocom_compare(opened.session(), now, false), "{state}");
+    opened.run(&json!([{ "do": "text.rewrite", "with": { "at": "s1/p3", "text": words("라") } }]));
+    let spot = opened.ask("comparison", &json!({}))["spots"][0].clone();
+    assert_eq!(
+        (spot["changes"].as_array().unwrap().len(), &spot["change_count"]),
+        (50, &json!(70))
+    );
+    let first = &spot["changes"][0];
+    assert_eq!(
+        (&first["before"], &first["after"], &first["is_cut"]),
+        (&json!("나다"), &json!("나라"), &json!(false))
+    );
+    assert!(first["at"].as_str().unwrap().starts_with("s1/p3@"), "{first}");
+    let marks = opened.ask("comparison_marks", &json!({ "pages": [0, 9] }));
+    let rows = marks[0]["rows"].as_array().unwrap();
+    let mut told: Vec<u64> = rows
+        .iter()
+        .flat_map(|own| own["changes"].as_array().unwrap())
+        .map(|own| own.as_u64().unwrap())
+        .collect();
+    told.dedup();
+    assert_eq!(told, (0..70).collect::<Vec<_>>());
+    assert!(
+        rows.iter()
+            .all(|own| own["written"] == true && own["at"].as_array().unwrap().len() == 5),
+        "{marks}"
+    );
+    let last = marks[0]["changes"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!((&last["index"], &last["change"]["after"]), (&json!(69), &json!("나라")));
+    assert_eq!(marks[0]["gone"], json!([]));
+}
