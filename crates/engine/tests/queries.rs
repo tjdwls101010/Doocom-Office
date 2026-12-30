@@ -1332,3 +1332,28 @@ fn 조판_부호와_투명_선의_자리를_안다() {
     seen.dedup();
     assert_eq!(seen.len(), count, "같은 변을 두 번 긋는다");
 }
+
+/// 여러 쪽에 걸친 문단에서 쪽의 첫 줄 옆을 지나도, 문단의 앞 글자를 모두 보지 않는다.
+#[test]
+fn 긴_문단의_여백에서도_바로_답한다() {
+    let mut session = Session::new(FileFormat::Hwpx, fonts());
+    let text = "가나다라 마바사아 ".repeat(8_000);
+    run(&mut session, "text.insert", json!({ "at": "s1/p1", "text": text }));
+    let last = session.pages().iter().count() - 1;
+    let fastest = |session: &mut Session, page: usize| {
+        let tries = (0..5).map(|_| {
+            let start = Instant::now();
+            // 본문의 왼쪽 끝에서 조금 밖이고, 첫 줄이 놓인 높이다.
+            assert!(
+                session
+                    .under(page, 7000.0, 10500.0)
+                    .is_none_or(|own| own.link.is_none())
+            );
+            start.elapsed()
+        });
+        tries.min().unwrap()
+    };
+    // 첫 쪽에서는 앞에 볼 글자가 없다. 기계마다 다른 빠르기 대신 그것과 견준다.
+    let (first, late) = (fastest(&mut session, 0), fastest(&mut session, last - 1));
+    assert!(late < first * 3, "첫 쪽 {first:?}, {last}쪽 {late:?}");
+}

@@ -143,6 +143,8 @@ impl Session {
 
     /// 쪽 위의 한 점 바로 아래에 있는 글자와 링크. 커서를 옮기지 않는다. 글자도 링크가 걸린 개체도 없는 점이면 `None`이다.
     pub fn under(&mut self, page: usize, x: f64, y: f64) -> Option<Under> {
+        /// 보이는 글자를 이만큼까지만 찾는다. 수십 쪽에 걸친 문단에서 쪽의 첫 줄 옆을 지나면, 앞의 글자가 모두 다른 쪽에 있어 문단의 처음까지 가게 된다.
+        const NEAR: usize = 64;
         let pages = self.active_pages();
         let letter = pages.hit(page, x, y).and_then(|spot| {
             let Position { path, offset } = spot.position;
@@ -156,8 +158,8 @@ impl Session {
                 let areas = pages.areas_on(&(at(offset)..at(offset + 1)), page..page + 1);
                 areas.into_iter().find(|own| own.width > 0.0)
             };
-            let before = (0..offset).rev().find_map(|own| Some((own, area(own)?)));
-            let after = (offset..length).find_map(|own| Some((own, area(own)?)));
+            let before = (0..offset).rev().take(NEAR).find_map(|own| Some((own, area(own)?)));
+            let after = (offset..length).take(NEAR).find_map(|own| Some((own, area(own)?)));
             let holds = |own: &doocom_layout::Area| {
                 (own.x..=own.x + own.width).contains(&x) && (own.top..=own.top + own.height).contains(&y)
             };
