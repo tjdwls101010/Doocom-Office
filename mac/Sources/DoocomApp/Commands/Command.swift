@@ -158,6 +158,8 @@ enum Need: Equatable, Sendable {
     case edited
     /// 지난 때와 비교하는 중
     case comparing
+    /// 비교에서 바뀐 곳이나 두컴 AI가 고쳐 확인할 곳
+    case changes
     /// 한 윈도우에 문서가 둘 이상
     case tabs
     /// 문서 윈도우가 둘 이상
@@ -198,6 +200,7 @@ enum Need: Equatable, Sendable {
         case .missingFonts: state.missingFonts.isEmpty ? "이 문서의 글꼴은 모두 이 Mac에 있습니다" : nil
         case .file: state.hasFile ? nil : "아직 저장한 적이 없는 문서입니다"
         case .comparing: state.isComparing ? nil : "비교하는 동안 사용할 수 있습니다"
+        case .changes: state.hasChanges ? nil : "비교하거나 두컴 AI가 고친 곳이 있을 때 사용할 수 있습니다"
         case .tabs: state.tabs > 1 ? nil : "이 윈도우에 문서가 하나뿐입니다"
         case .windows: state.windows > 1 ? nil : "문서 윈도우가 하나뿐입니다"
         case .updates: state.canUpdate ? nil : "이 방식으로 실행한 앱은 업데이트할 수 없습니다"

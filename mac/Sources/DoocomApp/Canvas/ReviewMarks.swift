@@ -102,9 +102,8 @@ final class ReviewMarks {
             ink.setFill()
             CGRect(x: line.minX - 2, y: y - 0.75, width: line.width + 4, height: 1.5).fill()
             // 본문의 오른쪽 여백이면 글을 가리지 않는다. 칸과 왼쪽 단에는 여백이 없어 선 위에 작게 두고, 글과 겹치므로 누를 곳으로 삼지 않는다.
-            let body = view.session.paper(ofPage: gone.place.page)?.body.rect.maxX ?? .infinity
-            if !gone.isInside, gone.place.rect.maxX > body - 4 {
-                let end = CGRect(x: line.maxX + 3, y: y - 5, width: 16, height: 10)
+            if hasMarginPill(gone, view) {
+                let end = Self.marginPill(line, y)
                 pill(end, ink)
                 hits.append((mark.id, end))
             } else {
@@ -113,6 +112,9 @@ final class ReviewMarks {
             }
         }
     }
+
+    private func hasMarginPill(_ gone: ReviewMark.Gap, _ view: PageView) -> Bool { !gone.isInside && gone.place.rect.maxX > (view.session.paper(ofPage: gone.place.page)?.body.rect.maxX ?? .infinity) - 4 }
+    private static func marginPill(_ line: CGRect, _ y: CGFloat) -> CGRect { CGRect(x: line.maxX + 3, y: y - 5, width: 16, height: 10) }
 
     /// 빨간 알약 안의 흰 `−`
     private func pill(_ rect: CGRect, _ ink: NSColor) {
@@ -182,6 +184,70 @@ final class ReviewMarks {
 
     /// 번호를 붙일 자리: 새 글의 첫 줄, 빠진 자리, 띠의 처음 가운데 있는 것
     private static func anchor(_ mark: ReviewMark) -> PagePlace? { mark.written.first ?? mark.cut.first ?? mark.rows.first?.place ?? mark.gone.first?.place ?? mark.lines.first }
+
+    // MARK: 마우스를 올린 곳
+
+    /// 마우스를 올리면 이전 글을 보일 자리 하나
+    struct Place {
+        let id: UInt64
+        /// 이 자리에 든 토막들의 순번
+        let changes: [Int]
+        let page: Int
+        /// 판이 가리지 않을 줄
+        let rect: CGRect
+        /// 마우스를 올릴 곳. 바뀐 줄은 띠까지, 모양만 바뀐 문단은 띠만이다.
+        fileprivate let area: CGRect
+        /// 칸에 있으면 그 표. 판은 표 밖에 뜬다.
+        let table: CGRect?
+
+        func isSame(as other: Place?) -> Bool { other.map { $0.id == id && $0.changes == changes && $0.rect == rect } ?? false }
+    }
+
+    /// 보이는 쪽의 자리들. 곳마다 앞의 쪽부터다. 두 쪽을 나란히 보면 오른쪽 쪽의 머리가 왼쪽 쪽의 끝보다 위에 있다.
+    func places(in view: PageView) -> [Place] {
+        marks(view).filter { $0.kind != .begun }.flatMap { mark -> [Place] in
+            @MainActor func table(_ place: PagePlace, _ isInside: Bool) -> CGRect? {
+                guard isInside else { return nil }
+                return view.handles.geometry(place.page, view).tables.first { $0.rect.contains(CGPoint(x: place.rect.midX, y: place.rect.midY)) }.map { view.viewRect(PagePlace(page: place.page, rect: $0.rect)) }
+            }
+            /// 그린 띠보다 양옆으로 2포인트 넓다.
+            @MainActor func band(_ rect: CGRect, _ isInside: Bool) -> CGRect { Self.bars([rect], isInCell: isInside, zoom: view.zoom).first.map { $0.insetBy(dx: -2, dy: 0) } ?? .null }
+            let quiet = isBandOnly(mark)
+            let rows = mark.rows.map { row in
+                let rect = view.viewRect(row.place)
+                return Place(id: mark.id, changes: row.changes, page: row.place.page, rect: rect, area: quiet ? band(rect, row.isInside) : rect.union(band(rect, row.isInside)), table: table(row.place, row.isInside))
+            }
+            // 띠만 두는 곳에는 선을 긋지 않는다. 보이지 않는 데서 판이 뜨지 않게 한다.
+            let gone = (quiet ? [] : mark.gone).map { gap in
+                let rect = view.viewRect(gap.place), y = gap.isAbove ? rect.minY : rect.maxY
+                let line = CGRect(x: rect.minX - 2, y: y - 4, width: rect.width + 6, height: 8)
+                return Place(id: mark.id, changes: gap.changes, page: gap.place.page, rect: CGRect(x: rect.minX, y: y - 1, width: rect.width, height: 2), area: hasMarginPill(gap, view) ? line.union(Self.marginPill(rect, y)) : line, table: table(gap.place, gap.isInside))
+            }
+            let looks = mark.lines.map { line in
+                let rect = view.viewRect(line)
+                return Place(id: mark.id, changes: [], page: line.page, rect: rect, area: band(rect, mark.isInCell), table: table(line, mark.isInCell))
+            }
+            return (rows + gone + looks).sorted { ($0.page, $0.rect.minY, $0.rect.minX) < ($1.page, $1.rect.minY, $1.rect.minX) }
+        }
+    }
+
+    /// 목록에서 고르면 커서가 가는 자리. 한 곳이 여러 줄이면 판은 커서가 있는 줄에 뜬다.
+    func place(of id: UInt64, in view: PageView) -> Place {
+        let all = places(in: view).filter { $0.id == id }
+        let caret = mark(id, in: view).flatMap { $0.written.first ?? $0.cut.first }.map(view.viewRect)
+        return caret.flatMap { own in all.first { $0.rect.insetBy(dx: -3, dy: -1).contains(CGPoint(x: own.minX, y: own.midY)) } } ?? all.first ?? top(id, in: view)
+    }
+
+    /// 종이에 자리가 없는 곳(용지나 구역의 설정)이면, 보이는 종이의 위쪽
+    private func top(_ id: UInt64, in view: PageView) -> Place {
+        let page = view.visiblePages.first.map { view.pageFrames[$0] } ?? view.visibleRect
+        let rect = CGRect(x: max(page.minX, view.visibleRect.minX) + 24, y: max(page.minY, view.visibleRect.minY) + 8, width: 0, height: 0)
+        return Place(id: id, changes: [], page: view.visiblePages.first ?? 0, rect: rect, area: .null, table: nil)
+    }
+
+    /// 빠진 자리의 선은 옆의 바뀐 줄에 걸쳐 있다. 가는 쪽이 먼저다.
+    func place(at point: CGPoint, in view: PageView) -> Place? { places(in: view).filter { $0.area.contains(point) }.min { $0.area.height < $1.area.height } }
+    func mark(_ id: UInt64, in view: PageView) -> ReviewMark? { marks(view).first { $0.id == id } }
 
     // MARK: 누르기
 

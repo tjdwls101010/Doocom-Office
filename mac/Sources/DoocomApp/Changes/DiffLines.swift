@@ -20,12 +20,16 @@ struct DiffLine: Equatable {
 
 extension DiffLine {
     /// 토막 하나의 줄들. 더하기만 했으면 `+`만, 지우기만 했으면 `−`만이다.
-    static func of(_ own: TextChange) -> [DiffLine] {
+    static func of(_ own: TextChange, isApart: Bool = false) -> [DiffLine] {
         // 띄어쓰기만 바뀐 것은 보이지 않는다. 자리를 보인다.
         let seen = { (text: String) in text.allSatisfy(\.isWhitespace) ? String(text.map { $0.isNewline ? "⏎" : "␣" }) : text.replacing("\n", with: " ⏎ ") }
         let isAlone = own.before.isEmpty || own.after.isEmpty
         let isWhole = isAlone && own.head.isEmpty && own.tail.isEmpty
-        return [(Sign.removed, own.before), (.added, own.after)].filter { !$0.1.isEmpty }.map { DiffLine(sign: $0.0, head: own.head, body: seen($0.1), tail: own.tail, isWhole: isWhole, isCut: own.isCut && $0.1.count >= 400) }
+        return [(Sign.removed, own.before), (.added, own.after)].filter { !$0.1.isEmpty }.map { DiffLine(sign: $0.0, head: own.head, body: seen($0.1), tail: own.tail, isWhole: isWhole, isCut: own.isCut && $0.1.count >= 400) }.enumerated().map { nth, line in
+            var line = line
+            line.isApart = isApart && nth == 0
+            return line
+        }
     }
 
     /// 한 곳의 줄들. 접혔으면 첫 토막만이다.
@@ -33,11 +37,7 @@ extension DiffLine {
         guard !spot.changes.isEmpty else { return [DiffLine(sign: .plain, body: ReviewWords.summary(spot, isFile: isFile))] }
         guard isOpen else { return of(spot.changes[0]) }
         let left = spot.changeCount - spot.changes.count
-        let lines = spot.changes.enumerated().flatMap { nth, change in of(change).enumerated().map { at, line in
-            var own = line
-            own.isApart = nth > 0 && at == 0
-            return own
-        } }
+        let lines = spot.changes.enumerated().flatMap { of($1, isApart: $0 > 0) }
         return lines + (left > 0 ? [DiffLine(sign: .plain, body: "이 밖에 \(left.formatted())곳")] : [])
     }
 }
@@ -50,6 +50,8 @@ final class DiffLines: NSView {
     /// 첫 줄의 끝에 적을 말('외 2')
     private let more: String?
     private let ground: NSColor?
+    /// 글 하나를 이만큼의 줄까지만 보인다. 없으면 옛 글은 끝까지다.
+    private let limit: Int?
     /// 마지막으로 잰 폭과 줄마다의 높이
     private var measured: (width: CGFloat, heights: [CGFloat])?
 
@@ -63,8 +65,8 @@ final class DiffLines: NSView {
     private static let most: CGFloat = 12
     private static let font = Typeface.body
 
-    init(_ lines: [DiffLine], isCompact: Bool, more: String? = nil, ground: NSColor? = nil) {
-        (self.lines, self.isCompact, self.more, self.ground) = (lines, isCompact, more, ground)
+    init(_ lines: [DiffLine], isCompact: Bool, more: String? = nil, ground: NSColor? = nil, limit: Int? = nil) {
+        (self.lines, self.isCompact, self.more, self.ground, self.limit) = (lines, isCompact, more, ground, limit)
         super.init(frame: .zero)
         setContentHuggingPriority(.required, for: .vertical)
         setContentCompressionResistancePriority(.required, for: .vertical)
@@ -87,6 +89,9 @@ final class DiffLines: NSView {
     /// 이 폭에서의 높이
     func height(in width: CGFloat) -> CGFloat { zip(lines, heights(in: width)).reduce(0) { $0 + $1.1 + ($1.0.isApart ? Self.apart : 0) } }
 
+    /// 접히지 않고 다 보이는 폭
+    var widest: CGFloat { (lines.map { Self.width($0.text) }.max() ?? 0).rounded(.up) + Self.left + Self.right + 2 }
+
     private func heights(in width: CGFloat) -> [CGFloat] {
         if isCompact { return lines.map { _ in Self.height } }
         if let measured, measured.width == width { return measured.heights }
@@ -94,7 +99,8 @@ final class DiffLines: NSView {
         let one = NSLayoutManager().defaultLineHeight(for: Self.font)
         let own = lines.map { line in
             let whole = told(line, wraps: true).boundingRect(with: room, options: [.usesLineFragmentOrigin]).height
-            return (line.sign == .removed ? whole : min(whole, one * Self.most)).rounded(.up) + Self.pad * 2
+            let most = limit.map { CGFloat($0) } ?? (line.sign == .removed ? .infinity : Self.most)
+            return min(whole, one * most).rounded(.up) + Self.pad * 2
         }
         measured = (width, own)
         return own

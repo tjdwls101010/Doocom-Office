@@ -31,6 +31,10 @@ protocol PageViewDelegate: AnyObject {
     func pageViewHasNothingToLeave(_ view: PageView)
     /// 두컴 AI가 고친 곳의 번호를 눌렀다.
     func pageView(_ view: PageView, opensMark id: UInt64)
+    /// 마우스가 바뀐 곳에 있다. 떠났으면 `nil`이다.
+    func pageView(_ view: PageView, hovers place: ReviewMarks.Place?)
+    /// 본문 위에 뜬 판이 마우스를 가리고 있는가
+    func pageViewIsCovered(_ view: PageView) -> Bool
     /// 본문에서 두 번 눌러 부른 명령
     func pageView(_ view: PageView, performs command: CommandID)
     /// 되돌리거나 다시 실행하거나 작업 기록을 따라 옮겨 갔다.
@@ -50,6 +54,8 @@ extension PageViewDelegate {
     func pageViewDidTravel(_ view: PageView) {}
     func pageView(_ view: PageView, picturesIn object: String) -> PictureAlbum? { nil }
     func pageView(_ view: PageView, opensMark id: UInt64) {}
+    func pageView(_ view: PageView, hovers place: ReviewMarks.Place?) {}
+    func pageViewIsCovered(_ view: PageView) -> Bool { false }
     func pageView(_ view: PageView, performs command: CommandID) {}
     func pageViewDismisses(_ view: PageView) -> Bool { false }
     func pageViewHasNothingToLeave(_ view: PageView) {}
@@ -740,6 +746,12 @@ public final class PageView: NSView, ShowsAccent {
     }
 
     private func point(at point: CGPoint, _ modifiers: NSEvent.ModifierFlags) {
+        // 위에 뜬 판이 있어도 마우스의 자리는 여기로 온다.
+        guard delegate?.pageViewIsCovered(self) != true else {
+            hovered = nil
+            return
+        }
+        delegate?.pageView(self, hovers: reviewMarks.isOn ? reviewMarks.place(at: point, in: self) : nil)
         guard pageFrames.contains(where: { $0.contains(point) }) else {
             hovered = nil
             return NSCursor.arrow.set()
@@ -815,7 +827,10 @@ public final class PageView: NSView, ShowsAccent {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
-    public override func mouseExited(with event: NSEvent) { hovered = nil }
+    public override func mouseExited(with event: NSEvent) {
+        hovered = nil
+        delegate?.pageView(self, hovers: nil)
+    }
 
     public override func cursorUpdate(with event: NSEvent) { mouseMoved(with: event) }
 
