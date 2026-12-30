@@ -105,10 +105,20 @@ struct AssistTests {
         let marks = stage.bench.session.reviewMarks(onPages: 0...(stage.bench.session.pageCount - 1))
         #expect(Set(marks.map(\.number)).isSubset(of: Set(spots.map(\.number))) && marks.count >= 3, "\(marks)")
         try Screen.shoot(stage.window.workspace, "assist-result")
-        // 번호는 여백에 있어 고친 줄의 글자를 가리지 않는다.
+        // 번호는 고른 곳에만 있고, 여백에 있어 고친 줄의 글자를 가리지 않는다.
         let paper = stage.window.pageView
-        #expect(!paper.reviewMarks.badges.isEmpty)
-        for badge in paper.reviewMarks.badges {
+        #expect(paper.reviewMarks.badges.isEmpty && !paper.reviewMarks.hits.isEmpty)
+        var badges: [(id: UInt64, rect: CGRect)] = []
+        for spot in spots {
+            stage.panel.open(spot)
+            stage.bench.settle()
+            try Screen.shoot(stage.window.workspace, "assist-result-\(spot.number)")
+            #expect(paper.reviewMarks.badges.allSatisfy { $0.id == spot.id })
+            badges += paper.reviewMarks.badges
+        }
+        stage.panel.open(nil)
+        #expect(badges.count >= 3)
+        for badge in badges {
             guard let line = marks.first(where: { $0.id == badge.id })?.line else { continue }
             // 칸 사이의 틈은 번호보다 1포인트 안쪽으로 좁을 수 있다.
             #expect(badge.rect.maxX <= paper.viewRect(line).minX + 1, "\(badge)")
@@ -241,7 +251,7 @@ struct AssistTests {
         #expect(seen.prefix(8).contains { $0.contains("ChangeRow") }, "\(seen)")
     }
 
-    @Test("표의 칸을 여럿 채우면 번호가 서로 포개지지 않고, 옆 칸에 있던 글도 가리지 않는다", arguments: ["left", "right"])
+    @Test("표의 칸을 여럿 채워도 고른 곳의 번호가 옆 칸에 있던 글을 가리지 않는다", arguments: ["left", "right"])
     func numbersInTable(align: String) throws {
         // 짝수 칸은 원래 있던 수이고 홀수 칸을 채운다.
         let old = (1...3).map { _ in "\"1,234,567\", \"\", \"1,234,567\", \"\", \"1,234,567\", \"\"" }.map { "[\($0)]" }.joined(separator: ", ")
@@ -257,9 +267,13 @@ struct AssistTests {
         stage.finish()
         try Screen.shoot(stage.window.workspace, "assist-table-\(align)")
         let paper = stage.window.pageView
-        let badges = paper.reviewMarks.badges.map(\.rect)
+        let badges = try (stage.assistant.report?.spots ?? []).flatMap { spot in
+            stage.panel.open(spot)
+            stage.bench.settle()
+            try Screen.shoot(stage.window.workspace, "assist-table-\(align)-\(spot.number)")
+            return paper.reviewMarks.badges.map(\.rect)
+        }
         #expect(badges.count == 9)
-        for (at, badge) in badges.enumerated() { #expect(!badges[(at + 1)...].contains { $0.intersects(badge) }, "\(at)") }
         // 있던 글의 자리: 칸의 줄에서 정렬한 쪽으로 글의 폭만큼이다.
         var texts: [CGRect] = []
         for column in [1, 3, 5] {

@@ -168,7 +168,7 @@ struct CursorTests {
         view.setZoom(1)
     }
 
-    @Test("변경의 번호 위에서는 손가락이다. 여백이어도 줄을 고르는 화살표가 아니다")
+    @Test("변경의 띠 위에서는 손가락이다. 여백이어도 줄을 고르는 화살표가 아니다")
     func badges() throws {
         session.startHere()
         try session.run([EngineOperation("text.insert", ["at": "s1/p3@0", "text": "새로 쓴 말 "])])
@@ -177,8 +177,8 @@ struct CursorTests {
         bench.window.compare(with: .step(0), named: "문서를 연 시점")
         bench.settle()
         try Screen.shoot(bench.window.workspace, "커서-번호")
-        let badge = try #require(view.reviewMarks.badges.first).rect
-        let event = try #require(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(CGPoint(x: badge.midX, y: badge.midY), to: nil), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+        let band = try #require(view.reviewMarks.hits.first).rect
+        let event = try #require(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(CGPoint(x: band.midX, y: band.midY), to: nil), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
         view.mouseMoved(with: event)
         #expect(NSCursor.current == .pointingHand && view.hovered == nil)
     }

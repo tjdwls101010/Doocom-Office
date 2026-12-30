@@ -527,7 +527,8 @@ public final class PageView: NSView, ShowsAccent {
             ignoresDrag = true
             return
         }
-        if let id = reviewMarks.badge(at: convert(event.locationInWindow, from: nil)) {
+        let place = convert(event.locationInWindow, from: nil)
+        if case .change(let id) = Press.at(place, extending: event.modifierFlags.contains(.shift), in: self).press {
             ignoresDrag = true
             delegate?.pageView(self, opensMark: id)
             return
@@ -670,7 +671,7 @@ public final class PageView: NSView, ShowsAccent {
             // 누른 채 오래 있다 놓으면 `clickCount`가 0이다. 그때도 누른 것이다.
             let isOnLine = event.clickCount > 1 && Press.isOnLine(of: table, point, in: self)
             if opens, isOnLine { openTable(table, at: point) } else if event.clickCount < 3 || !isOnLine { click(event) }
-        case .size, .margin, .object, .content: break
+        case .size, .margin, .object, .content, .change: break
         }
     }
 
@@ -743,14 +744,15 @@ public final class PageView: NSView, ShowsAccent {
             hovered = nil
             return NSCursor.arrow.set()
         }
-        // 누르기와 같은 차례로 본다: 변경의 번호, ⌘과 함께 연 링크, 그다음이 `Press`다.
-        guard reviewMarks.badge(at: point) == nil else {
+        // 누르기와 같은 차례로 본다: 변경의 표시, ⌘과 함께 연 링크, 그다음이 `Press`의 나머지다.
+        let press = Press.at(point, extending: modifiers.contains(.shift), in: self).press
+        if case .change = press {
             hovered = nil
-            return NSCursor.pointingHand.set()
+            return press.cursor.set()
         }
         let target = pagePoint(point)
         let link = session.under(onPage: target.page, at: target.point)?.link
-        (link != nil && modifiers.contains(.command) ? NSCursor.pointingHand : Press.at(point, extending: modifiers.contains(.shift), in: self).press.cursor).set()
+        (link != nil && modifiers.contains(.command) ? NSCursor.pointingHand : press.cursor).set()
         guard link?.at != hovered?.link.at || link == nil else { return }
         hovered = link.map { ($0, point) }
     }

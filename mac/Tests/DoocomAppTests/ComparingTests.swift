@@ -60,7 +60,7 @@ struct ComparingTests {
             bench.settle()
             try Screen.shoot(bench.window.workspace, "비교-\(look)")
             expectWhole(pane)
-            #expect(bench.page.reviewMarks.badges.count == 2)
+            #expect(bench.page.reviewMarks.badges.map(\.id) == [pane.spots[0].id] && Set(bench.page.reviewMarks.hits.map(\.id)) == Set(pane.spots.map(\.id)), "번호는 고른 곳에만, 띠는 모든 곳에 있다")
             #expect(Screen.faults(in: bench.window.workspace).isEmpty, "\(Screen.faults(in: bench.window.workspace))")
         }
         // 고른 칸이 있으면 그것부터 놓는다.
@@ -71,7 +71,7 @@ struct ComparingTests {
         escape(bench)
         #expect(!bar.isOn && pane.isHidden && !bench.window.workspace.sidebar.history.isHidden && bench.session.comparison == nil)
         try Screen.shoot(bench.window.workspace, "비교-끝")
-        #expect(bench.page.reviewMarks.badges.isEmpty)
+        #expect(bench.page.reviewMarks.badges.isEmpty && bench.page.reviewMarks.hits.isEmpty)
     }
 
     @Test("줄을 고르면 본문이 그리로 가고 앞의 글이 펼쳐진다. 한 변경만 되돌리면 다음 줄이 펼쳐지고 ⌘Z로 다시 산다")
@@ -94,7 +94,7 @@ struct ComparingTests {
         #expect(FocusOrder.stops(in: bench.window.workspace.sidebar).contains { ($0 as? PillButton)?.title == "이 변경만 되돌리기" })
         try #require(row.descendants(PillButton.self).first).press()
         #expect(!texts(bench).contains { $0.hasPrefix("둘 ") } && texts(bench).contains { $0.hasPrefix("셋 ") } && pane.spots.count == 2 && pane.opened == pane.spots[1].id && pane.table.selectedRow == 2)
-        #expect(bench.window.workspace.compareBar.told.hasSuffix("바뀐 곳 2"))
+        #expect(bench.window.workspace.compareBar.told.hasSuffix("바뀐 곳 2 / 2"))
         bench.page.undo(nil)
         #expect(texts(bench) == after && counts(3, pane))
         // 다른 곳을 고쳐도 펼친 줄은 그대로다.
