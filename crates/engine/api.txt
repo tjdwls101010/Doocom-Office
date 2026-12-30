@@ -98,6 +98,7 @@ fn Session::comparison_marks
 fn Session::composing
 fn Session::copied
 fn Session::copy
+fn Session::count
 fn Session::cut
 fn Session::delete_backward
 fn Session::delete_forward
@@ -204,6 +205,7 @@ fn Session::select_object_at
 fn Session::selected
 fn Session::selected_formats
 fn Session::selection
+fn Session::selection_count
 fn Session::set_composing
 fn Session::set_password
 fn Session::set_typing_format
@@ -261,6 +263,7 @@ struct Clip
 struct CommandInfo { id, title, description, example, failures }
 struct Comparison { report, skipped, is_unrelated }
 struct Copied { native, html, text }
+struct Count { characters, characters_without_spaces }
 struct DroppedWork { id, count, at, by_travel }
 struct EmbeddedPicture { at, page, format, width, height, number }
 struct Errand

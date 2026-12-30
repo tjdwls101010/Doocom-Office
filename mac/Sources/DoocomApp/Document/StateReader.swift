@@ -13,6 +13,8 @@ extension DocumentState {
         engineCommands = Self.known
         place = session.place ?? Place()
         context = session.context ?? SelectionContext()
+        // 모든 쪽 보기에서는 고른 글이 보이지 않는다.
+        if [.text, .cells].contains(context.selected.kind), !view.allPages { picked = session.selectionCount }
         field = session.field
         if context.isObjectPicked, let own = context.object { picture = session.picture(in: own.object) }
         if let own = session.formats { (char, para, style, list) = (own.char, own.para, own.style, own.list) }

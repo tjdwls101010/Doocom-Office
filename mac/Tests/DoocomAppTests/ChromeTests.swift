@@ -512,7 +512,7 @@ struct ChromeTests {
 
     @Test("상태줄의 쪽을 누르면 찾아가기, 글자 수를 누르면 문서 정보다. 벗어나서 놓으면 그만둔다")
     func statusBarPresses() throws {
-        let bench = try Bench.report()
+        let bench = try Bench.report(.caret(Report.body))
         bench.resize(CGSize(width: 1240, height: 760))
         let status = bench.window.workspace.status
         func press(_ x: CGFloat, release: CGFloat? = nil) throws {

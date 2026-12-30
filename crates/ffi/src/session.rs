@@ -1,17 +1,13 @@
 use crate::boundary::{give, guard, take};
 use doocom_engine::{FileFormat, OpenError, Operation, Password, SaveError, Session};
 use doocom_fonts::Fonts;
-use doocom_model::{
-    paragraph::{Inline, OBJECT, Paragraph},
-    protection::Protection,
-};
+use doocom_model::protection::Protection;
 use doocom_paint::Painter;
 use serde_json::{Value, json};
 use std::{
     ffi::{CString, c_char},
     io::ErrorKind,
     path::Path,
-    sync::Arc,
 };
 
 /// 연 문서 하나
@@ -209,20 +205,6 @@ pub unsafe extern "C" fn doocom_run(
     give(answer.to_string())
 }
 
-/// 표, 글상자, 주석의 글까지 센 글자 수. 화면이 칠 때마다 물어, 주소를 만들며 도는 `every_paragraph`를 쓰지 않는다.
-fn characters(paragraphs: &[Arc<Paragraph>]) -> usize {
-    let own = |paragraph: &Arc<Paragraph>| {
-        let inside = paragraph.inlines().iter().map(|inline| match inline {
-            Inline::Control(control) => control.lists.iter().map(|list| characters(&list.paragraphs)).sum(),
-            Inline::Tab(_) => 0,
-        });
-        // 글의 글자 수는 `plain_text`와 같다. 글을 만들지 않고 센다.
-        let units = paragraph.units().iter().copied().filter(|unit| *unit != OBJECT);
-        char::decode_utf16(units).count() + inside.sum::<usize>()
-    };
-    paragraphs.iter().map(own).sum()
-}
-
 /// 저장하지 않은 것이 있는가. `doocom_state`와 달리 쪽을 만들지 않아, 배치가 실패하는 문서에서도 답한다. 모르면 참이다: 고친 문서를 깨끗하다고 하면 묻지 않고 닫히고 복구본도 지워진다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_is_modified(session: &DoocomSession) -> bool {
@@ -265,7 +247,7 @@ pub extern "C" fn doocom_state(session: &mut DoocomSession) -> *mut c_char {
             "redo_name": session.redo_name(),
             "page": page + 1,
             "pages": count,
-            "characters": session.document().sections.iter().map(|own| characters(&own.paragraphs)).sum::<usize>(),
+            "characters": session.count().characters,
             "editable": !matches!(session.document().protection, Protection::Distribution { .. }),
             "lock": session.lock(),
         })

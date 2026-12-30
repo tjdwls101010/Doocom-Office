@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use doocom_engine::{Motion, Selected, Session};
+use doocom_engine::{Motion, ObjectAddress, Selected, Session};
 use doocom_model::position::Position;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -394,4 +394,118 @@ fn 고른_칸에서_줄바꿈과_탭은_내용을_지우지_않고_여러_칸이
             assert_eq!(session.selected(), picked);
         }
     }
+}
+
+/// 고른 글의 (글자, 빈칸을 뺀 글자)
+fn counted(session: &Session) -> Option<(usize, usize)> {
+    let own = session.selection_count()?;
+    Some((own.characters, own.characters_without_spaces))
+}
+
+fn pick(session: &mut Session, from: &str, to: &str) {
+    let (from, to) = (at(session, from), at(session, to));
+    session.move_to(from, false);
+    session.move_to(to, true);
+}
+
+#[test]
+fn 고른_글자의_수는_손으로_센_것과_같다() {
+    let mut session = workshop();
+    // "바사 아자차"의 앞 네 자, 거꾸로 골라도 같다.
+    for (from, to) in [("s1/p2@0", "s1/p2@4"), ("s1/p2@4", "s1/p2@0")] {
+        pick(&mut session, from, to);
+        assert_eq!(counted(&session), Some((4, 3)), "{from} {to}");
+    }
+    // "다라마" + "바사 아자차" + "카타". 문단을 나누는 것은 글자가 아니다. 첫 문단의 앞에는 구역 설정이 한 자리 있다.
+    pick(&mut session, "s1/p1@3", "s1/p3@2");
+    assert_eq!(counted(&session), Some((3 + 6 + 2, 3 + 5 + 2)));
+    // 표를 끼면 칸 일곱의 글 이름·비고·성진·서울·부산·없음과 캡션 "표 이름"까지다.
+    pick(&mut session, "s1/p3@3", "s1/p5@0");
+    assert_eq!(counted(&session), Some((2 + 12 + 4, 2 + 12 + 3)));
+    // "그림상자"의 뒤 두 자와 그림과 글상자 "상자"
+    pick(&mut session, "s1/p5@2", "s1/p5@6");
+    assert_eq!(counted(&session), Some((4, 4)));
+    // 각주가 달린 글은 각주의 글까지. "주석" 뒤에 각주 "각주"가 있다.
+    pick(&mut session, "s1/p6@0", "s1/p6@2");
+    assert_eq!(counted(&session), Some((2, 2)));
+    pick(&mut session, "s1/p6@0", "s1/p6@4");
+    assert_eq!(counted(&session), Some((5, 5)));
+}
+
+#[test]
+fn 이모지는_한_글자다() {
+    let mut session = workshop();
+    // 앞의 것은 UTF-16으로 두 단위다. 글자 수는 문서 정보와 같이 유니코드 글자로 센다.
+    run(&mut session, "text.insert", json!({ "at": "s1/p7@1", "text": "😀 가" }));
+    pick(&mut session, "s1/p7@1", "s1/p7@5");
+    assert_eq!(counted(&session), Some((3, 2)));
+}
+
+#[test]
+fn 고른_것이_글이_아니면_세지_않는다() {
+    let mut session = workshop();
+    let caret = at(&session, "s1/p2@3");
+    session.move_to(caret, false);
+    assert_eq!(counted(&session), None);
+    let picture: ObjectAddress = serde_json::from_value(json!("s1/p5/o1")).unwrap();
+    session.select_object(&picture).unwrap();
+    assert_eq!(counted(&session), None);
+}
+
+#[test]
+fn 셀_블록은_고른_칸의_글만_세고_합친_칸은_한_번_센다() {
+    let mut session = workshop();
+    let table: ObjectAddress = serde_json::from_value(json!("s1/p4/t1")).unwrap();
+    let mut cells = |own: &str| {
+        let cells = serde_json::from_value(json!(own)).unwrap();
+        session.select_cells(&table, Some(cells)).unwrap();
+        counted(&session)
+    };
+    assert_eq!(cells("r2c1:r2c1"), Some((2, 2)), "성진");
+    assert_eq!(cells("r2c1:r2c2"), Some((4, 4)), "성진, 서울");
+    // 합친 칸 "비고"가 걸쳐 첫 줄까지 넓어진다: 이름, 비고, 성진, 서울
+    assert_eq!(cells("r2c2:r2c3"), Some((8, 8)));
+    assert_eq!(cells("r3c1:r3c1"), Some((0, 0)), "빈칸");
+    assert_eq!(cells("r1c1:r3c3"), Some((12, 12)), "캡션은 칸이 아니다");
+}
+
+#[test]
+fn 머리말은_본문을_골라도_세지_않고_머리말을_고치는_중이면_그_글만_센다() {
+    let mut session = workshop();
+    run(
+        &mut session,
+        "page.header",
+        json!({ "at": "s1/p1", "text": "머리말 글" }),
+    );
+    // 명령이 커서를 머리말 안에 둔다.
+    session.select_all();
+    assert_eq!(counted(&session), Some((5, 4)));
+    // 머리말은 첫 문단의 글 앞에 달려 있다. 제목 한 줄을 골랐는데 보이지 않는 글까지 세면 수가 틀려 보인다.
+    let body = session.document().sections[0].paragraphs[0].clone();
+    assert_eq!(body.plain_text(), "가나다라마");
+    pick(&mut session, "s1/p1@0", &format!("s1/p1@{}", body.len()));
+    assert_eq!(counted(&session), Some((5, 5)));
+}
+
+#[test]
+fn 고른_자리에_보이지_않는_메모와_숨은_설명은_세지_않는다() {
+    let hidden = r#"<hp:t>숨은</hp:t><hp:ctrl><hp:hiddenComment><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>설명</hp:t></hp:run></hp:p></hp:subList></hp:hiddenComment></hp:ctrl>"#;
+    let mut session = Session::from_bytes(&workshop_bytes(&[hidden]), fonts()).unwrap();
+    assert!(every(&session).contains(&"설명".to_owned()), "숨은 설명을 읽었다");
+    let end = session.document().sections[0].paragraphs[7].len();
+    pick(&mut session, "s1/p8@0", &format!("s1/p8@{end}"));
+    assert_eq!(counted(&session), Some((2, 2)));
+}
+
+#[test]
+fn 전체_선택은_문서의_글에서_머리말과_바탕쪽을_뺀_것이다() {
+    let mut session = workshop();
+    session.select_all();
+    let all = session.statistics();
+    assert_eq!(counted(&session), Some((all.characters, all.characters_without_spaces)));
+    run(&mut session, "page.header", json!({ "at": "s1/p1", "text": "머리말" }));
+    let body = at(&session, "s1/p2@0");
+    session.move_to(body, false);
+    session.select_all();
+    assert_eq!(counted(&session).unwrap().0, session.statistics().characters - 3);
 }

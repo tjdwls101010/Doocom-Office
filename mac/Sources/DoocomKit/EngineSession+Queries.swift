@@ -24,6 +24,8 @@ extension EngineSession {
     public var context: SelectionContext? { ask("context") }
     public var summary: Summary? { ask("summary") }
     public var statistics: Statistics? { ask("statistics") }
+    /// 글을 고르지 않았으면 `nil`이다.
+    public var selectionCount: SelectionCount? { ask("selection_count") }
     public var outline: [OutlineEntry] { ask("outline") ?? [] }
     /// 칠 때마다 묻지만 거의 바뀌지 않는다. 엔진의 답이 앞의 것과 같은 글이면 풀어 둔 것을 그대로 주므로, 문서가 어떻게 바뀌어도 낡지 않는다.
     public var styles: [StyleInfo] {

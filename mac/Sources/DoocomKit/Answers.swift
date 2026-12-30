@@ -319,6 +319,11 @@ public struct Statistics: Decodable, Equatable, Sendable {
     public let characters, charactersWithoutSpaces, words, everyParagraph, sections, pages: Int
 }
 
+/// 고른 글의 글자 수. 문서 정보와 같은 셈이다.
+public struct SelectionCount: Decodable, Equatable, Sendable {
+    public let characters, charactersWithoutSpaces: Int
+}
+
 /// 클립보드에 올릴 것. `native`는 이 앱이 떠 있는 동안 모양까지 옮기는 이름표다.
 public struct ClipboardContent: Decodable, Sendable {
     public let native: String
