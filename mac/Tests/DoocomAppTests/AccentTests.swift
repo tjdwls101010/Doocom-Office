@@ -106,6 +106,34 @@ struct AccentTests {
         }
     }
 
+    @Test("바뀐 줄과 낱말의 바탕 위에서 글과 부호가 읽힌다. 목록과 카드, 접힌 줄과 펼친 줄, 대비 증가와 유리를 모두 본다")
+    func legibleChanges() throws {
+        let (obstacle, raises) = (Look.obstacle, Palette.increasesContrast)
+        defer { Look.obstacle = obstacle; Palette.increasesContrast = raises; Look.wear(.init(.solid)) }
+        Look.obstacle = { nil }
+        for (name, look) in Screen.appearances {
+            let look = try #require(NSAppearance(named: look))
+            let color = { (own: NSColor) in Palette.resolved(own, look) }
+            for (state, raised, liquid) in [("보통", false, false), ("대비 증가", true, false), ("유리", false, true)] {
+                Palette.increasesContrast = { raised }
+                Look.wear(liquid ? .init(.liquid, cover: 0) : .init(.solid))
+                // 접힌 줄은 목록과 카드의 바탕에 바로 놓이고, 펼친 줄은 제 바탕을 깐다.
+                let frame = liquid ? Palette.worstGlass(isDark: name == "dark") : color(Palette.chrome)
+                let grounds = [("목록", frame), ("카드", Contrast.over(color(Palette.plate), frame)), ("펼친 목록", color(Palette.chrome)), ("펼친 카드", color(Palette.panel))]
+                for (place, ground) in grounds {
+                    for (kind, fill, word, sign) in [("+", Palette.addedFill, Palette.addedWord, Palette.added), ("−", Palette.removedFill, Palette.removedWord, Palette.removed)] {
+                        let line = Contrast.over(color(fill), ground)
+                        for (what, ink, back) in [("글", Palette.text, line), ("낱말", Palette.text, Contrast.over(color(word), line)), ("부호", sign, line)] {
+                            #expect(Contrast.ratio(color(ink), back) >= 4.5, "\(name) \(state) \(place) \(kind) \(what): \(Contrast.ratio(color(ink), back))")
+                        }
+                        // 낱말의 바탕은 줄의 바탕과 구별된다.
+                        #expect(Contrast.ratio(Contrast.over(color(word), line), line) > 1.1, "\(name) \(state) \(place) \(kind)")
+                    }
+                }
+            }
+        }
+    }
+
     @Test("모습은 고른 것과 시스템의 설정으로 정해지고, 쓸 수 없는 까닭을 말하며, 고른 것은 남는다")
     func decidingTheLook() {
         let liquid = Look.Choice(.liquid, cover: 0.2)

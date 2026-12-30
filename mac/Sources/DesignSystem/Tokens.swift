@@ -82,6 +82,12 @@ public enum Palette {
     public static let added = pair(rgb(0.05, 0.40, 0.20), rgb(0.48, 0.86, 0.58), glass: (rgb(0.02, 0.27, 0.12), rgb(0.74, 1.0, 0.81)))
     public static let removed = pair(rgb(0.72, 0.13, 0.12), rgb(1.0, 0.62, 0.58), glass: (rgb(0.50, 0.05, 0.04), rgb(1.0, 0.86, 0.83)))
 
+    /// 바뀐 줄의 바탕과, 그 안에서 바뀐 낱말의 한 겹 더 진한 바탕. 어두운 화면에서는 밝은 색을 옅게 얹지 않고 어두운 색을 얹는다. 밝히면 흰 글자가 묻히고, 대비 증가에서 진하게 할수록 더 묻힌다.
+    public static let addedFill = pair(rgb(0.10, 0.60, 0.30, 0.13), rgb(0.02, 0.36, 0.14, 0.52))
+    public static let addedWord = pair(rgb(0.10, 0.60, 0.30, 0.20), rgb(0.02, 0.46, 0.18, 0.62))
+    public static let removedFill = pair(rgb(0.86, 0.16, 0.16, 0.11), rgb(0.38, 0.05, 0.05, 0.58))
+    public static let removedWord = pair(rgb(0.86, 0.16, 0.16, 0.18), rgb(0.72, 0.10, 0.10, 0.66))
+
     private static func rgb(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
     }

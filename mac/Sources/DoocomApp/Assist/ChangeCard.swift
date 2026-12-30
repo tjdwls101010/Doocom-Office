@@ -28,24 +28,40 @@ final class ChangeCard: Plate {
 
     func update(_ spots: [ReviewSpot], opened: UInt64?) {
         guard shown?.spots != spots || shown?.opened != opened else { return }
+        if let shown, shown.spots == spots {
+            // 펼친 것만 달라졌으면 그 두 줄만 다시 만든다. 수백 곳을 화살표로 다닐 때마다 모두 만들면 늦다.
+            self.shown = (spots, opened)
+            for index in spots.indices where [shown.opened, opened].contains(spots[index].id) {
+                let old = rows.arrangedSubviews[index]
+                let hadFocus = FocusOrder.holds(old, in: window)
+                old.removeFromSuperview()
+                let row = add(spots[index], at: index, isOpen: spots[index].id == opened)
+                if hadFocus { window?.makeFirstResponder(row) }
+            }
+            if let panel = sequence(first: self as NSView, next: \.superview).first(where: { $0 is AssistPanel }) { FocusOrder.link(panel) }
+            return
+        }
         // 초점이 있던 줄은 다시 만든 뒤에도 그 줄이다.
         let focused = rows.arrangedSubviews.firstIndex { FocusOrder.holds($0, in: window) }
         shown = (spots, opened)
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        // 이름의 폭은 카드에서 가장 긴 것에 맞춘다. 줄마다 다르면 값이 들쭉날쭉하다.
-        let names = spots.map { ($0.label ?? $0.page.map { "\($0)쪽" } ?? "").size(withAttributes: [.font: Typeface.body]).width.rounded(.up) + 1 }
-        let width = min(84, max(28, names.max() ?? 0))
-        for spot in spots {
-            let row = ChangeRow(spot, isOpen: spot.id == opened, nameWidth: width)
-            row.onPress = { [weak self] in self?.onOpen(spot.id == opened ? nil : spot) }
-            row.onMove = { [weak self] way in self?.move(from: spot, way) ?? false }
-            row.onAccept = { [weak self] in self?.onAccept(spot) }
-            row.onRevert = { [weak self] in self?.onRevert(spot) }
-            row.onGo = { [weak self] in self?.onGo($0) }
-            rows.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
-        }
+        for (index, spot) in spots.enumerated() { add(spot, at: index, isOpen: spot.id == opened) }
         if let focused, !spots.isEmpty { window?.makeFirstResponder(rows.arrangedSubviews[min(focused, spots.count - 1)]) }
+    }
+
+    @discardableResult
+    private func add(_ spot: ReviewSpot, at index: Int, isOpen: Bool) -> ChangeRow {
+        let row = ChangeRow(spot, isOpen: isOpen)
+        row.onPress = { [weak self] in self?.onOpen(isOpen ? nil : spot) }
+        row.onMove = { [weak self] way in self?.move(from: spot, way) ?? false }
+        row.onAccept = { [weak self] in self?.onAccept(spot) }
+        row.onRevert = { [weak self] in self?.onRevert(spot) }
+        row.onGo = { [weak self] in self?.onGo($0) }
+        // 끼운 줄은 뷰의 차례도 제자리여야 Tab이 보이는 차례로 다닌다.
+        if rows.arrangedSubviews.indices.contains(index) { rows.addSubview(row, positioned: .below, relativeTo: rows.arrangedSubviews[index]) }
+        rows.insertArrangedSubview(row, at: index)
+        row.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
+        return row
     }
 
     /// 화살표로 앞뒤의 줄을 고른다.
@@ -71,45 +87,34 @@ final class ChangeRow: NSView, HoldsStops {
     var onGo: (String) -> Void = { _ in }
     /// 묶음의 곳은 먼저 이만큼만 보인다.
     private static let parts = 8
-    private static let head: CGFloat = 34
-    /// 번호 다음에 글이 시작하는 곳과, 펼친 글의 폭
-    private static let left: CGFloat = 36
-    private static let textWidth = AssistPanel.width - 32 - 12 - left - 10
-    /// 앞의 글은 먼저 이만큼만 보인다. 새 글은 본문에 온전히 있어 이보다 길면 자른다.
-    private static let shortest = 2
-    private static let most = 12
+    private static let side: CGFloat = 8
+    private static let textWidth = AssistPanel.width - 32 - 12 - side * 2
 
-    init(_ spot: ReviewSpot, isOpen: Bool, nameWidth: CGFloat) {
+    init(_ spot: ReviewSpot, isOpen: Bool) {
         (self.spot, self.isOpen) = (spot, isOpen)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         focusRingType = .exterior
-        let words = ReviewWords.line(spot)
-        let badge = Badge(spot.number)
-        let name = Label(words.name, Typeface.body, Palette.secondaryText)
-        let value = Label(words.value, NSFont.systemFont(ofSize: 12.5, weight: .medium), Palette.text, wraps: isOpen)
-        (name.toolTip, value.toolTip) = (words.name, isOpen ? nil : words.value)
-        for own in [name, value] { own.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
-        value.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        for view in [badge, name, value] as [NSView] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
+        let left = spot.changeCount - 1
+        let lines = DiffLines(DiffLine.of(spot, isOpen: isOpen), isCompact: !isOpen, more: !isOpen && left > 0 ? "외 \(left.formatted())" : nil, ground: isOpen ? Palette.panel : nil)
+        var parts: [NSView] = [ChangeHead(spot.number, ReviewWords.place(spot), isOpen: isOpen), lines]
+        if isOpen {
+            if !spot.parts.isEmpty { parts.append(self.parts()) }
+            parts.append(buttons())
         }
+        let body = column(parts, spacing: 3)
+        if isOpen { body.setCustomSpacing(Space.small, after: parts[parts.count - 2]) }
+        body.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(body)
+        for own in parts.prefix(2) { own.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true }
         NSLayoutConstraint.activate([
-            badge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8), badge.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.left), name.topAnchor.constraint(equalTo: topAnchor, constant: 9.5),
+            body.topAnchor.constraint(equalTo: topAnchor, constant: 7), body.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.side), body.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.side), body.bottomAnchor.constraint(equalTo: bottomAnchor, constant: isOpen ? -10 : -7),
         ])
-        if isOpen { open(name, value) } else {
-            // 이름이 없는 곳은 값이 왼쪽까지 온다.
-            NSLayoutConstraint.activate([
-                name.widthAnchor.constraint(equalToConstant: nameWidth), value.leadingAnchor.constraint(equalTo: leadingAnchor, constant: words.name.isEmpty ? Self.left : Self.left + nameWidth + 8),
-                value.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), value.topAnchor.constraint(equalTo: topAnchor, constant: 9), heightAnchor.constraint(equalToConstant: Self.head),
-            ])
-        }
+        toolTip = isOpen ? nil : DiffLine.of(spot, isOpen: false).map(\.text).joined(separator: "\n")
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         // 단추의 안에 든 글은 읽는 기능이 들어가 보지 않는 일이 많다. 앞의 글까지 줄의 말에 넣는다.
-        setAccessibilityLabel(ReviewWords.spoken(spot, isOpen: isOpen))
+        setAccessibilityLabel(ReviewWords.spoken(spot, isOpen: isOpen, acts: spot.canRevert ? "수락과 되돌리기 있음" : "수락 있음"))
         setAccessibilityExpanded(isOpen)
         setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "수락") { [weak self] in self?.onAccept(); return true }] + (spot.canRevert ? [NSAccessibilityCustomAction(name: "되돌리기") { [weak self] in self?.onRevert(); return true }] : []))
     }
@@ -117,48 +122,12 @@ final class ChangeRow: NSView, HoldsStops {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
-    /// 펼친 줄. 이름은 첫 줄에 혼자 두고, 앞의 글과 새 글은 그 아래에서 온 폭을 쓴다.
-    private func open(_ name: Label, _ value: Label) {
-        let changed = ReviewWords.changed(spot)
-        value.maximumNumberOfLines = Self.most
-        value.cell?.truncatesLastVisibleLine = true
-        if let changed { value.attributedStringValue = Self.told(changed.new, Palette.text) } else if let after = spot.after?.trimmingCharacters(in: .whitespacesAndNewlines), !after.isEmpty, [.text, .added, .rebuilt].contains(spot.kind) { (value.stringValue, value.toolTip) = (after, after) }
-        value.removeFromSuperview()
-        var stack: [NSView] = [value]
-        if let before = spot.before?.trimmingCharacters(in: .whitespacesAndNewlines), !before.isEmpty, spot.kind != .added, spot.kind != .removed, spot.after?.isEmpty == false {
-            let old = Label(before, Typeface.body, Palette.secondaryText, wraps: true)
-            (old.maximumNumberOfLines, old.toolTip) = (Self.shortest, before)
-            if let changed { old.attributedStringValue = Self.told(changed.old, Palette.secondaryText) }
-            old.cell?.truncatesLastVisibleLine = true
-            old.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            old.setAccessibilityLabel("앞의 글: \(before)")
-            stack.insert(old, at: 0)
-            // 두 줄을 넘으면 다 볼 수 있어야 한다. 도움말은 마우스가 있어야 뜬다.
-            let room = CGSize(width: Self.textWidth, height: .greatestFiniteMagnitude)
-            if old.attributedStringValue.boundingRect(with: room, options: [.usesLineFragmentOrigin]).height > 34 {
-                let more = ToolButton("앞의 글 더 보기", icon: nil, look: .menu) { button in
-                    old.maximumNumberOfLines = 0
-                    old.invalidateIntrinsicContentSize()
-                    button.isHidden = true
-                }
-                more.takesFocus = true
-                stack.insert(more, at: 1)
-            }
-        }
-        if !spot.parts.isEmpty { stack.append(parts()) }
+    private func buttons() -> NSView {
         let accept = PillButton("수락", isPrimary: true, height: 26) { [weak self] in self?.onAccept() }
         let revert = PillButton("되돌리기", height: 26) { [weak self] in self?.onRevert() }
         revert.isEnabled = spot.canRevert
         revert.toolTip = spot.canRevert ? nil : spot.kind == .begun ? "새 문서를 만든 뒤에 고친 것이 있어 따로 되돌릴 수 없습니다. 되돌리기(⌘Z)로 하나씩 되돌리세요" : "다른 곳의 수정과 이어져 있어 따로 되돌릴 수 없습니다. ‘모두 되돌리기’로 함께 되돌릴 수 있습니다"
-        let body = column(stack + [row([accept, revert], spacing: 6)], spacing: 4)
-        body.setCustomSpacing(8, after: stack.last ?? value)
-        body.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(body)
-        for own in stack where own is Label { own.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true }
-        NSLayoutConstraint.activate([
-            name.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
-            body.topAnchor.constraint(equalTo: topAnchor, constant: name.stringValue.isEmpty ? 9 : 29), body.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.left), body.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), body.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-        ])
+        return row([accept, revert], spacing: 6)
     }
 
     /// 묶음에 든 곳들. 누르면 본문의 그곳으로 간다.
@@ -179,14 +148,6 @@ final class ChangeRow: NSView, HoldsStops {
         more.takesFocus = true
         list.addArrangedSubview(more)
         return list
-    }
-
-    /// 바뀐 말만 굵다.
-    static func told(_ own: ReviewWords.Excerpt, _ color: NSColor) -> NSAttributedString {
-        let (out, style) = (NSMutableAttributedString(), NSMutableParagraphStyle())
-        (style.lineSpacing, style.lineBreakStrategy) = (2, .hangulWordPriority)
-        for (text, weight) in [(own.head, NSFont.Weight.regular), (own.body, .semibold), (own.tail, .regular)] { out.append(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: weight), .foregroundColor: weight == .regular ? Palette.secondaryText : color, .paragraphStyle: style])) }
-        return out
     }
 
     override var isFlipped: Bool { true }
