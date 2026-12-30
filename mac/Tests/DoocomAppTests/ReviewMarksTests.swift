@@ -161,12 +161,18 @@ struct ReviewMarksTests {
         view.mouseDragged(with: try event(.leftMouseDragged, CGPoint(x: line.x - 20, y: line.y)))
         view.mouseUp(with: try event(.leftMouseUp, CGPoint(x: line.x - 20, y: line.y)))
         #expect(session.recorded == count + 1, "경계를 끌어도 칸의 너비가 그대로다")
+        // 바뀐 곳이 많거나 기계가 느리면 다시 세는 것을 미룬다. 종이의 번호는 새것이고 목록은 아직 옛것이다. 그때 눌러도 목록에서 골라진다.
+        bench.window.comparing?.cost = 1
         view.undo(nil)
         bench.settle()
         _ = try paper(bench)
         let side = CGPoint(x: badge.maxX + 2, y: badge.midY)
         view.mouseMoved(with: try event(.mouseMoved, side))
-        #expect(NSCursor.current == .pointingHand && Press.at(side, in: view).press == .change(id: bench.window.workspace.sidebar.compare.spots[0].id))
+        #expect(NSCursor.current == .pointingHand && bench.window.owesCount)
+        view.mouseDown(with: try event(.leftMouseDown, side))
+        let pane = bench.window.workspace.sidebar.compare
+        _ = try paper(bench)
+        #expect(pane.opened == pane.spots[0].id && Press.at(side, in: view).press == .change(id: pane.spots[0].id))
     }
 
     @Test("새로 넣은 표에서도 칸의 띠는 누를 곳이 아니다. 어느 확대에서도 글을 누르면 커서가 간다", arguments: [0.5, 1, 3])
