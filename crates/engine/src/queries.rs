@@ -191,7 +191,7 @@ pub enum Stage {
 }
 
 /// 물음의 이름들
-const QUERIES: [&str; 27] = [
+const QUERIES: [&str; 28] = [
     "summary",
     "text",
     "fields",
@@ -205,6 +205,7 @@ const QUERIES: [&str; 27] = [
     "matches",
     "geometry",
     "statistics",
+    "selection_count",
     "copy",
     "notes",
     "object",
@@ -296,6 +297,7 @@ impl Session {
     /// - `notes`: 각주와 미주의 `note.format` 인자를 함께
     /// - `review`: 아직 확인하지 않은 AI의 고침들. 없으면 `null`이다
     /// - `chosen`: 고른 것이 걸친 문단들의 주소
+    /// - `selection_count`: 고른 글의 글자 수(`Count`). 글을 고르지 않았으면 `null`이다
     /// - `stage`: 쓰는 일의 어디쯤인가(`Stage`)
     /// - `unfilled`: 템플릿에서 온 문서면 아직 채우지 않은 곳들(`Unfilled`). 아니면 `null`이다
     /// - `alike` `{"gaps": false}`: 같은 기호로 시작하는 문단들과 그 모양들(`Alike`)
@@ -341,6 +343,7 @@ impl Session {
             "printed_numbers" => json!(self.printed_numbers()),
             "review" => json!(self.review()),
             "chosen" => json!(self.chosen_paragraphs()),
+            "selection_count" => json!(self.selection_count()),
             "stage" => json!(self.stage()),
             "alike" => json!(self.alike(read::<AskAlike>(params)?.gaps)),
             "unfilled" => json!(self.unfilled()),

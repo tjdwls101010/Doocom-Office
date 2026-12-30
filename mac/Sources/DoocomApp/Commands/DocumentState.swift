@@ -8,6 +8,8 @@ struct DocumentState: Equatable {
     var engineCommands: Set<EngineName> = []
     var place = Place()
     var context = SelectionContext()
+    /// 고른 글의 글자 수. 커서만 있거나 개체를 골랐으면 없다.
+    var picked: SelectionCount?
     /// 커서를 품은 필드
     var field: FieldEntry?
     /// 고른 개체에서 그림을 꺼낼 수 있는가

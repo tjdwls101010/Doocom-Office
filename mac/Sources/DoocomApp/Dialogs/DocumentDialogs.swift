@@ -53,8 +53,8 @@ extension Dialogs {
         tabs: [
             .init("통계", .local, [
                 .init("분량", [
-                    [count("쪽", "pages", "쪽")], [count("글자(빈칸 포함)", "characters", "자")], [count("글자(빈칸 제외)", "characters_without_spaces", "자")], [count("낱말", "words", "개")],
-                    [.fact("원고지(200자)") { "\(Int(($0.scope(.local).number("characters") / 200).rounded(.up)).formatted())장" }], [count("문단", "paragraphs", "개")], [count("구역", "sections", "개")],
+                    [count("쪽", "pages", "쪽")], [count("글자(공백 포함)", "characters", "자")], [count("글자(공백 제외)", "characters_without_spaces", "자")], [count("낱말", "words", "개")],
+                    [.fact("원고지(200자)") { sheets(Int($0.scope(.local).number("characters"))) }], [count("문단", "paragraphs", "개")], [count("구역", "sections", "개")],
                 ]),
                 .init("파일", [[.fact("형식") { model in HancomDocument.formats.first { $0.key == model.scope(.local).string("format") }?.name ?? "" }], [.fact("보호") { ["password": "암호", "distribution": "배포용(읽기만)"][$0.scope(.local).string("protection")] ?? "없음" }]]),
                 .init("포함된 개체", [[.fact("개체") { model in
@@ -71,6 +71,9 @@ extension Dialogs {
         "table": "표", "picture": "그림", "text_box": "글상자", "line": "선", "rectangle": "사각형", "ellipse": "타원", "arc": "호", "polygon": "다각형", "curve": "곡선", "connector": "연결선",
         "group": "묶은 개체", "embedded": "차트·OLE", "equation": "수식", "note": "각주·미주", "header_footer": "머리말·꼬리말", "form": "양식 개체", "field": "필드", "bookmark": "책갈피", "unknown": "기타 개체",
     ]
+
+    /// 200자 원고지의 매수. 빈칸도 한 칸을 차지한다.
+    static func sheets(_ characters: Int) -> String { "\(((characters + 199) / 200).formatted())장" }
 
     private static func count(_ label: String, _ key: String, _ unit: String) -> Field { .fact(label) { Int($0.scope(.local).number(key)).formatted() + unit } }
 

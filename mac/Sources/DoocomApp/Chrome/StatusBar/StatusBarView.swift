@@ -18,9 +18,8 @@ final class StatusBarView: Surface, ShowsAccent {
     enum Item: Int, CaseIterable {
         case page, characters, place, saved
 
-        /// 누르면 할 일과 그 도움말
+        /// 누르면 할 일
         var command: CommandID? { switch self { case .page: "edit.go-to"; case .characters: "file.information"; case .place, .saved: nil } }
-        var help: String? { switch self { case .page: "다른 쪽으로 가기"; case .characters: "문서 정보와 통계 보기"; case .place, .saved: nil } }
     }
     /// 보이는 것들의 자리. 누를 곳과 도움말과 화면을 읽어 주는 기능이 함께 쓴다.
     private var places: [(item: Item, rect: CGRect)] = []
@@ -189,7 +188,7 @@ final class StatusBarView: Surface, ShowsAccent {
             // 상태줄 전체의 도움말도 함께 지워진다. 아래에서 다시 정한다.
             toolTip = nil
             removeAllToolTips()
-            for own in places where own.item.help != nil || own.item == .saved { addToolTip(own.rect, owner: self, userData: nil) }
+            for own in places where help(own.item) != nil { addToolTip(own.rect, owner: self, userData: nil) }
             window?.invalidateCursorRects(for: self)
             explainCut()
         }
@@ -206,7 +205,16 @@ final class StatusBarView: Surface, ShowsAccent {
     private var messageWidth: CGFloat { min(message.map { width($0.text) } ?? 0, textRoom) + (fraction == nil ? 0 : Self.bar + 10) }
     private var textRoom: CGFloat { max(0, right - 12 - messageLeft - (act.map { $0.intrinsicContentSize.width + 8 } ?? 0) - (fraction == nil ? 0 : Self.bar + 10)) }
 
-    @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String { item(at: point)?.help ?? (places.first { $0.rect.contains(point) }?.item == .saved ? SavedWords.exact(state.saved) : nil) ?? "" }
+    @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String { places.first { $0.rect.contains(point) }.flatMap { help($0.item) } ?? "" }
+
+    private func help(_ item: Item) -> String? {
+        switch item {
+        case .page: "다른 쪽으로 가기"
+        case .characters: state.picked.map { "공백 제외 \($0.charactersWithoutSpaces.formatted())자 · 원고지 \(Dialogs.sheets($0.characters))\n문서 전체 \(state.engine.characters.formatted())자" } ?? "문서 정보와 통계 보기"
+        case .place: nil
+        case .saved: SavedWords.exact(state.saved)
+        }
+    }
 
     private func item(at point: CGPoint) -> Item? { places.first { $0.rect.contains(point) && $0.item.command != nil }?.item }
 
@@ -225,9 +233,15 @@ final class StatusBarView: Surface, ShowsAccent {
 
     override func resetCursorRects() { for own in places where own.item.command != nil { addCursorRect(own.rect, cursor: .pointingHand) } }
 
+    /// 누르면 하는 일. 고른 글의 수는 도움말에만 있어 여기서도 말한다.
+    private func spoken(_ item: Item) -> String {
+        let help = help(item)?.replacing("\n", with: ", ") ?? ""
+        return item == .characters && state.picked != nil ? "\(help), 문서 정보와 통계 보기" : help
+    }
+
     override func accessibilityChildren() -> [Any]? {
         let own = places.filter { $0.item.command != nil }.map { place in
-            SpokenParts.Part("\(text(place.item)), \(place.item.help ?? "")", .button, isChosen: false, frame: place.rect) { [host] in place.item.command.map(host.perform) }
+            SpokenParts.Part("\(text(place.item)), \(spoken(place.item))", .button, isChosen: false, frame: place.rect) { [host] in place.item.command.map(host.perform) }
         }
         return parts.elements(of: self, own) + (super.accessibilityChildren() ?? [])
     }
@@ -287,7 +301,7 @@ final class StatusBarView: Surface, ShowsAccent {
     func text(_ item: Item) -> String {
         switch item {
         case .page: "\(state.page) / \(state.engine.pages) 쪽"
-        case .characters: "\(state.engine.characters.formatted())자"
+        case .characters: state.picked.map { "\($0.characters.formatted())자 선택" } ?? "\(state.engine.characters.formatted())자"
         case .place: "\(state.place.section)구역 · \(state.place.line)줄 · \(state.place.column)칸"
         case .saved: saved ?? ""
         }
@@ -309,7 +323,10 @@ final class StatusBarView: Surface, ShowsAccent {
     private func explainCut() { toolTip = message.flatMap { width($0.text) > min(room, max(textRoom, 0)) ? $0.text : nil } }
 
     private var shown: [Item] {
-        let room = self.room - (message.map { width($0.text) + 24 } ?? 0) - (act.map { $0.intrinsicContentSize.width + 8 } ?? 0) - (fraction == nil ? 0 : Self.bar + 10)
+        // 고른 글자 수는 고른 동안 보려는 것이다. 긴 알림은 남은 자리에 줄여 보이고(적어도 `told`), 다 보이지 못하면 도움말에 있다.
+        let kept = state.picked == nil ? 0 : width(text(.page)) + width(text(.characters)) + 40
+        let told = message.map { min(width($0.text) + 24, max(Self.told, self.room - kept)) } ?? 0
+        let room = self.room - told - (act.map { $0.intrinsicContentSize.width + 8 } ?? 0) - (fraction == nil ? 0 : Self.bar + 10)
         // 모든 쪽 보기에서는 커서가 보이지 않아 줄과 칸을 말할 것이 없다.
         let items = Item.allCases.filter { ($0 != .place || !state.view.allPages) && ($0 != .saved || saved != nil) }
         let groups = items.map { Folding.Group(widths: [width(text($0)) + 20, 0], importance: -$0.rawValue) }

@@ -8,6 +8,7 @@ mod cell_name;
 mod clip;
 mod cmd;
 mod compare;
+mod count;
 mod differ;
 mod edit;
 mod errand;
@@ -55,6 +56,7 @@ mod wrong_json;
 pub use address::{Address, AddressError, CellRange, ObjectAddress};
 pub use alike::{Alike, AlikeLook, AlikeParagraph, Zone};
 pub use clip::{Clip, PasteStyle};
+pub use count::Count;
 pub use doocom_model::protection::Password;
 pub use errand::{Clash, Errand, ErrandError, Fitted, NotNow};
 #[cfg(target_os = "macos")]
