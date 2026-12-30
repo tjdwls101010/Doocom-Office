@@ -68,7 +68,12 @@ enum Command {
         /// 시험을 기계 여럿에 나눌 때 이 기계의 몫. 1/2과 2/2를 합치면 전부다.
         #[arg(long, default_value = "1/1")]
         part: bundle::Part,
+        /// `test-engine`이 채운 폴더의 엔진을 쓴다. 없으면 엔진부터 빌드한다.
+        #[arg(long)]
+        engine: Option<PathBuf>,
     },
+    /// 화면 시험이 쓸 엔진을 빌드해 폴더에 담는다. 온전한 것이 이미 있으면 빌드하지 않는다. GitHub의 검사가 저장해 두고 쓴다.
+    TestEngine { folder: PathBuf },
     /// 저장 보호를 exFAT 볼륨에서 시험한다(macOS). 볼륨은 임시로 만들고 지운다.
     ExfatTest,
     /// 가득 찬 디스크에 저장해 원본이 그대로인지 본다(macOS). 볼륨은 임시로 만들고 지운다.
@@ -99,7 +104,8 @@ fn main() -> anyhow::Result<()> {
         Command::Dmg { news, account, out } => package::package(news.as_deref(), &account, &out),
         Command::Feed { dmg, news, account } => package::relist(&dmg, &news, &account),
         Command::CheckFeed { dmg, feed, by } => package::check_feed(&dmg, &feed, by.as_deref()),
-        Command::MacTest { part } => bundle::test(part),
+        Command::MacTest { part, engine } => bundle::test(part, engine.as_deref()),
+        Command::TestEngine { folder } => bundle::keep_engine(&folder),
         Command::ExfatTest => volume::exfat(),
         Command::FullDiskTest => volume::full_disk(),
         Command::Other(args) if engine::knows(&args) => engine::run(&args),

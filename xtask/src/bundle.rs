@@ -41,9 +41,13 @@ impl Profile {
     }
 
     fn library(self) -> PathBuf {
-        Path::new("target").join(self.name()).join("libdoocom_ffi.a")
+        Path::new("target").join(self.name()).join(LIBRARY)
     }
 }
+
+const LIBRARY: &str = "libdoocom_ffi.a";
+/// 저장해 둔 엔진의 해시가 든 파일
+const SUMS: &str = "SHA256SUMS";
 
 /// 훑어보기 확장마다의 폴더 이름과, Info.plist가 가리키는 클래스와, 시스템이 그 클래스를 부르는 틀. 틀의 규약만 쓰면 링커가 틀을 빼 버리므로 이름을 말해야 한다.
 const EXTENSIONS: [[&str; 3]; 2] = [
@@ -67,10 +71,11 @@ const HWP_ELSEWHERE: [&str; 4] = [
 pub fn bundle() -> Result<()> {
     let profile = Profile::Release;
     build_engine(profile)?;
+    let library = profile.library();
     let package = ["--package-path", "mac", "--configuration", "release"];
-    let built = products(profile, "release")?.join("Doocom");
-    forget_older(&built, profile)?;
-    run(&mut swift_command(profile, "build", &package)?)?;
+    let built = products(&library, "release")?.join("Doocom");
+    forget_older(&built, &library)?;
+    run(&mut swift_command(&library, "build", &package)?)?;
 
     let brand = Brand::read()?;
     let app = Path::new("dist").join(format!("{}.app", brand.name));
@@ -346,20 +351,29 @@ struct Unit {
 
 /// 창 없이 도는 화면·입력 시험
 ///
+/// `engine`은 `keep_engine`이 채운 폴더다. 없으면 여기서 엔진을 빌드한다.
+///
 /// 화면의 시험은 모두 주 스레드에서 돌아 한 프로세스로는 CPU 하나만 쓴다. 한 번 빌드한 뒤 묶음마다 프로세스를 나누어 함께 돌린다. 시험은 저마다의 임시 폴더와 클립보드를 써서 서로 기대지 않는다.
-pub fn test(part: Part) -> Result<()> {
-    let profile = Profile::for_tests();
-    build_engine(profile)?;
+pub fn test(part: Part, engine: Option<&Path>) -> Result<()> {
+    let library = match engine {
+        Some(folder) if is_whole(folder)? => folder.join(LIBRARY),
+        Some(folder) => bail!("{}의 엔진이 온전하지 않다", folder.display()),
+        None => {
+            let profile = Profile::for_tests();
+            build_engine(profile)?;
+            profile.library()
+        }
+    };
     let executable = "DoocomPackageTests.xctest/Contents/MacOS/DoocomPackageTests";
-    forget_older(&products(profile, "debug")?.join(executable), profile)?;
+    forget_older(&products(&library, "debug")?.join(executable), &library)?;
     let mut package = vec!["--package-path".to_owned(), "mac".into()];
     package.extend(testing_framework()?);
-    run(swift_command(profile, "build", &package)?.arg("--build-tests"))?;
+    run(swift_command(&library, "build", &package)?.arg("--build-tests"))?;
     // 목록이 잘려 오면 빠진 시험을 아무도 돌리지 않는다. 나누어 돌리는 기계마다 같은 목록을 받았는지도 이것으로 안다. GitHub에서 가끔 끝이 잘려 와서 몇 번 다시 받는다.
     let written = written_tests(Path::new("mac/Tests"))?;
     let mut tries = 0..3;
     let units = loop {
-        let units = test_units(&test_list(profile, &package)?);
+        let units = test_units(&test_list(&library, &package)?);
         let all: usize = units.iter().map(|own| own.tests).sum();
         if all == written {
             break units;
@@ -380,7 +394,7 @@ pub fn test(part: Part) -> Result<()> {
         for _ in 0..workers {
             scope.spawn(|| {
                 while let Some(unit) = queue.lock().ok().and_then(|mut own| own.next()) {
-                    match test_unit(profile, &unit, &package) {
+                    match test_unit(&library, &unit, &package) {
                         Ok(()) => _ = ran.fetch_add(unit.tests, Ordering::Relaxed),
                         Err(error) => {
                             if let Ok(mut failed) = failed.lock() {
@@ -466,10 +480,10 @@ fn share(mut units: Vec<Unit>, count: usize) -> Vec<Vec<Unit>> {
 }
 
 /// 시험의 목록. 한 줄이 시험 하나고 `이름(인자)`로 끝난다. GitHub에서 드물게 줄의 뒤가 잘려 와서 없는 이름의 시험을 돌리려다 실패했다. 온전하지 않은 줄이 있으면 다시 받는다.
-fn test_list(profile: Profile, package: &[String]) -> Result<String> {
+fn test_list(library: &Path, package: &[String]) -> Result<String> {
     for _ in 0..5 {
         let options = [&["list".to_owned()][..], package, &["--skip-build".into()]].concat();
-        let listed = swift_command(profile, "test", &options)?.output()?;
+        let listed = swift_command(library, "test", &options)?.output()?;
         if !listed.status.success() {
             bail!("시험의 목록을 받지 못했다: {}", String::from_utf8_lossy(&listed.stderr));
         }
@@ -484,11 +498,11 @@ fn test_list(profile: Profile, package: &[String]) -> Result<String> {
 }
 
 /// 묶음이나 함수 하나의 시험을 프로세스 하나에서 돌리고, 끝나면 말한 것을 한꺼번에 보인다.
-fn test_unit(profile: Profile, unit: &Unit, package: &[String]) -> Result<()> {
+fn test_unit(library: &Path, unit: &Unit, package: &[String]) -> Result<()> {
     // 이름이 다른 이름의 앞부분이어도 섞이지 않게 뒤를 막는다.
     let Unit { name, tests, .. } = unit;
     let filter = format!("^{}[/(]", name.replace('.', "\\."));
-    let output = swift_command(profile, "test", package)?
+    let output = swift_command(library, "test", package)?
         .args(["--skip-build", "--ignore-lock", "--filter", &filter])
         .output()?;
     let said = [output.stdout, output.stderr].concat();
@@ -550,8 +564,53 @@ fn build_engine(profile: Profile) -> Result<()> {
         .args(packages))
 }
 
+/// 화면 시험이 쓸 엔진과 `doocom`을 `folder`에 둔다. 이미 온전한 한 쌍이 있으면 그대로 두고, 아니면 비우고 새로 빌드해 담는다.
+///
+/// 폴더가 지금 소스의 것인지는 보지 않는다. 그것은 소스와 도구의 해시를 이름으로 저장하고 꺼내는 `.github/workflows/ci.yml`이 맡는다.
+pub fn keep_engine(folder: &Path) -> Result<()> {
+    if is_whole(folder)? {
+        eprintln!("저장한 엔진을 쓴다: {}", folder.display());
+        return Ok(());
+    }
+    if folder.exists() {
+        fs::remove_dir_all(folder)?;
+    }
+    fs::create_dir_all(folder)?;
+    let profile = Profile::for_tests();
+    build_engine(profile)?;
+    for name in kept_files()? {
+        fs::copy(profile.library().with_file_name(&name), folder.join(&name))
+            .with_context(|| format!("{name}가 없다"))?;
+    }
+    fs::write(folder.join(SUMS), sums(folder)?)?;
+    Ok(())
+}
+
+/// 라이브러리와, 앱이 그 옆에서 찾는 `doocom`
+fn kept_files() -> Result<[String; 2]> {
+    Ok([LIBRARY.to_owned(), Brand::read()?.cli_name])
+}
+
+/// 두 파일이 다 있고 담을 때의 해시와 같은가
+fn is_whole(folder: &Path) -> Result<bool> {
+    let all_here = kept_files()?.iter().all(|name| folder.join(name).is_file());
+    Ok(all_here && fs::read(folder.join(SUMS)).is_ok_and(|kept| sums(folder).is_ok_and(|now| kept == now)))
+}
+
+fn sums(folder: &Path) -> Result<Vec<u8>> {
+    let shown = Command::new("shasum")
+        .args(["-a", "256"])
+        .args(kept_files()?)
+        .current_dir(folder)
+        .output()?;
+    if !shown.status.success() {
+        bail!("해시를 구하지 못했다");
+    }
+    Ok(shown.stdout)
+}
+
 /// SwiftPM이 만든 것을 두는 폴더
-fn products(profile: Profile, configuration: &str) -> Result<PathBuf> {
+fn products(library: &Path, configuration: &str) -> Result<PathBuf> {
     let args = [
         "--package-path",
         "mac",
@@ -559,7 +618,7 @@ fn products(profile: Profile, configuration: &str) -> Result<PathBuf> {
         configuration,
         "--show-bin-path",
     ];
-    let shown = swift_command(profile, "build", &args)?.output()?;
+    let shown = swift_command(library, "build", &args)?.output()?;
     if !shown.status.success() {
         bail!(
             "swift build --show-bin-path 실패: {}",
@@ -570,17 +629,16 @@ fn products(profile: Profile, configuration: &str) -> Result<PathBuf> {
 }
 
 /// 엔진보다 먼저 만든 실행 파일을 지운다. SwiftPM은 엔진의 라이브러리가 바뀐 것을 몰라, Swift 소스가 그대로면 옛 엔진이 든 실행 파일을 그대로 둔다.
-fn forget_older(executable: &Path, profile: Profile) -> Result<()> {
+fn forget_older(executable: &Path, library: &Path) -> Result<()> {
     let made = |path: &Path| fs::metadata(path).and_then(|own| own.modified());
     match made(executable) {
-        Ok(built) if built < made(&profile.library())? => Ok(fs::remove_file(executable)?),
+        Ok(built) if built < made(library)? => Ok(fs::remove_file(executable)?),
         _ => Ok(()),
     }
 }
 
-fn swift_command(profile: Profile, action: &str, args: &[impl AsRef<OsStr>]) -> Result<Command> {
-    let library = profile.library();
-    let library = fs::canonicalize(&library).with_context(|| format!("{}가 없다", library.display()))?;
+fn swift_command(library: &Path, action: &str, args: &[impl AsRef<OsStr>]) -> Result<Command> {
+    let library = fs::canonicalize(library).with_context(|| format!("{}가 없다", library.display()))?;
     let mut command = Command::new("swift");
     command.arg(action).args(args).env("DOOCOM_LIB", library);
     Ok(command)
