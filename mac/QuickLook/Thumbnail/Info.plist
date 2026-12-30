@@ -21,7 +21,8 @@
 		<dict>
 			<key>QLSupportedContentTypes</key>
 			<array>@hwpx_types@@hwp_types@</array>
-			<key>QLThumbnailMinimumDimension</key><integer>0</integer>
+			<!-- 단위는 포인트다. 이보다 작으면 첫 쪽이 빈 흰 종이로 보여 다른 파일과 섞이므로, 축소판 대신 문서 아이콘이 나오게 한다. 64는 Finder의 아이콘 보기가 처음 쓰는 크기다. -->
+			<key>QLThumbnailMinimumDimension</key><integer>64</integer>
 		</dict>
 	</dict>
 </dict>

@@ -65,6 +65,15 @@ public enum Logo: String, CaseIterable, Sendable {
 
     public func image(_ points: CGFloat, _ tint: Tint = .red) -> NSImage { NSImage(size: NSSize(width: points, height: points), flipped: false) { self.draw(in: $0, tint); return true } }
 
+    /// 폭이 `width`이고 가운데가 `middle`인 잎과 그 안의 '두'의 길. 문서 아이콘처럼 로고가 다른 그림의 한 부분일 때 쓴다. 원본의 두 길은 가운데가 서로 달라 그대로 놓으면 글자가 치우친다.
+    public static func leaf(width: CGFloat, middle: CGPoint) -> (body: NSBezierPath, glyph: NSBezierPath) {
+        let move = NSAffineTransform()
+        move.translateX(by: middle.x, yBy: middle.y)
+        move.scale(by: width / shape.bounds.width)
+        move.translateX(by: -board / 2, yBy: -board / 2)
+        return (move.transform(placed(shape, 1)), move.transform(placed(glyph, 1)))
+    }
+
     private static func color(_ hex: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
