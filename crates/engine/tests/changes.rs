@@ -1291,3 +1291,25 @@ fn only_paragraphs_that_exchanged_text_become_one_spot() {
     let (ids, all) = count(&own, halves);
     assert_eq!(ids, [3], "{all:?}");
 }
+
+/// 구역의 첫 문단에는 용지와 단의 설정이 보이지 않는 글자로 있고, 그 글자의 모양은 글과 다르다. 문서 전체의 크기를 바꿔도 앞의 값을 말한다.
+#[test]
+fn the_look_before_is_told_even_with_the_first_paragraph() {
+    let size = |from: &str, size: &str| json!({ "do": "char.format", "with": { "from": from, "to": "s1/p3", "set": { "size": size } } });
+    let first = json!({ "do": "char.format", "with": { "from": "s1/p1", "to": "s1/p3", "set": { "size": "14pt" } } });
+    for way in WAYS {
+        let mut own = with(&["첫 문단", "둘째 문단", "셋째 문단"]);
+        own.run_all(ops(&json!([first])), None).unwrap();
+        // 설정 글자는 처음의 모양으로 남아 있어야 이 시험이 뜻이 있다.
+        let paragraph = own.document().sections[0].paragraphs[0].clone();
+        assert_ne!(paragraph.shape_at(0), paragraph.shape_at(paragraph.text_start()));
+        let mut session = changed(again(own), &json!([size("s1/p1", "16pt")]), way);
+        let found = spots(&mut session, way);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].look.as_ref().unwrap().was.char.get("size"),
+            Some(&json!("14pt")),
+            "{way:?}"
+        );
+    }
+}
