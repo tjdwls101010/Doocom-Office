@@ -64,3 +64,21 @@ fn 하나라도_어긋나면_화면_시험을_시작하지_않는다() {
         assert!(said.contains("엔진이 온전하지 않다"), "{index}: {said}");
     }
 }
+
+/// 이 폴더를 비우고 시작하면, 이름을 잘못 적었을 때 거기 있던 것이 모두 사라진다.
+#[test]
+fn 폴더에_있던_다른_파일은_지우지_않는다() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("보고서.hwpx"), "report").unwrap();
+    // 컴파일러가 없으면 빌드가 바로 끝난다.
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .arg("test-engine")
+        .arg(folder.path())
+        .env("RUSTC", "/usr/bin/false")
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let kept = fs::read_to_string(folder.path().join("보고서.hwpx"));
+    assert_eq!(kept.unwrap(), "report");
+}

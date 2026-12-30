@@ -367,8 +367,13 @@ pub fn test(part: Part, engine: Option<&Path>) -> Result<()> {
             profile.library()
         }
     };
-    let executable = "DoocomPackageTests.xctest/Contents/MacOS/DoocomPackageTests";
-    forget_older(&products(&library, "debug")?.join(executable), &library)?;
+    let executable = products(&library, "debug")?.join("DoocomPackageTests.xctest/Contents/MacOS/DoocomPackageTests");
+    if engine.is_some() && executable.exists() {
+        // 저장해 둔 엔진은 지금 실행 파일보다 먼저 만든 다른 것일 수 있어, 만든 때로는 알 수 없다. 늘 새로 잇는다.
+        fs::remove_file(executable)?;
+    } else {
+        forget_older(&executable, &library)?;
+    }
     let mut package = vec!["--package-path".to_owned(), "mac".into()];
     package.extend(testing_framework()?);
     run(swift_command(&library, "build", &package)?.arg("--build-tests"))?;
@@ -567,16 +572,13 @@ fn build_engine(profile: Profile) -> Result<()> {
         .args(packages))
 }
 
-/// 화면 시험이 쓸 엔진과 `doocom`을 `folder`에 둔다. 이미 온전한 한 쌍이 있으면 그대로 두고, 아니면 비우고 새로 빌드해 담는다.
+/// 화면 시험이 쓸 엔진과 `doocom`을 `folder`에 둔다. 이미 온전한 한 쌍이 있으면 그대로 두고, 아니면 새로 빌드해 담는다. 폴더에 있던 다른 파일은 건드리지 않는다.
 ///
 /// 폴더가 지금 소스의 것인지는 보지 않는다. 그것은 소스와 도구의 해시를 이름으로 저장하고 꺼내는 `.github/workflows/ci.yml`이 맡는다.
 pub fn keep_engine(folder: &Path) -> Result<()> {
     if is_whole(folder)? {
         eprintln!("저장한 엔진을 쓴다: {}", folder.display());
         return Ok(());
-    }
-    if folder.exists() {
-        fs::remove_dir_all(folder)?;
     }
     fs::create_dir_all(folder)?;
     let profile = Profile::for_tests();
