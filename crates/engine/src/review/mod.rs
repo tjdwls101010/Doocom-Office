@@ -20,7 +20,7 @@ use crate::{
     settings::SettingKey,
     templates::Filling,
 };
-use doocom_layout::{Area, PageLine};
+use doocom_layout::{Area, PageLine, Pages};
 use doocom_model::{
     document::Document,
     paragraph::{Control, ControlKind, OBJECT, Paragraph},
@@ -513,7 +513,7 @@ pub struct ReviewRow {
     pub is_inside: bool,
     /// 새로 쓴 글이 있다. 아니면 글이 빠지기만 했다.
     pub is_written: bool,
-    /// 이 줄에 놓인 토막들의 순번
+    /// 이 줄에 놓인 토막들의 순번. 비었으면 글이 없는 개체(그림, 빈 표)를 놓은 줄이다.
     pub changes: Vec<usize>,
 }
 
@@ -658,7 +658,25 @@ impl Session {
                 // 표가 든 줄은 칸의 줄까지 품는다. 가장 좁은 것이 그 글의 줄이다.
                 all.min_by(|a, b| a.width.total_cmp(&b.width)).copied()
             });
-            let (rows, gone) = placed_rows(&spot.touched, &lines);
+            let (mut rows, gone, objects) = placed_rows(&spot.touched, &lines);
+            // 그림이나 빈 표만 놓았으면 바뀐 글이 놓인 줄이 없다. 놓은 줄이라도 가리킨다. 글도 함께 바뀌었으면 그 줄로 충분하다.
+            let is_object = |own: &Touched| match &own.what {
+                Touch::Written(range) => {
+                    let units = document.paragraph(&own.path).map_or(&[][..], |own| own.units());
+                    units
+                        .get(range.clone())
+                        .is_some_and(|own| own.iter().all(|own| *own == OBJECT))
+                }
+                // 낱말의 가운데에 놓았으면 낱말의 전체도 있다. 그 낱말이 바뀐 것은 아니다.
+                Touch::Word(_) => true,
+                Touch::Cut(_) | Touch::Gone { .. } => false,
+            };
+            if rows.is_empty() && !spot.touched.is_empty() && spot.touched.iter().all(is_object) {
+                rows = placed_objects(&spot.touched, &pages, &on, &lines);
+                if rows.is_empty() {
+                    rows = objects;
+                }
+            }
             let mut shown: Vec<usize> = rows.iter().flat_map(|own| own.changes.iter().copied()).collect();
             shown.extend(gone.iter().flat_map(|own| own.changes.iter().copied()));
             shown.sort_unstable();
@@ -801,12 +819,50 @@ impl Session {
     }
 }
 
-/// 바뀐 자리들이 놓인 줄과, 문단이 통째로 빠진 자리. 보이는 줄에 있는 것만이다.
+/// 새로 놓은 개체들이 있는 높이. 글자처럼 놓이지 않은 표와 그림은 그 글자가 있는 줄의 위나 옆에 있다. 폭은 띠를 둘 곳을 알게 그 문단의 것이고, 쪽을 넘는 표처럼 그 쪽에 문단의 줄이 없으면 개체의 것이다.
+fn placed_objects(
+    touched: &[Touched],
+    pages: &Pages,
+    on: &Range<usize>,
+    lines: &HashMap<&ParagraphPath, Vec<(Area, &PageLine)>>,
+) -> Vec<ReviewRow> {
+    let is_new = |owner: &Position| {
+        let mut all = touched.iter().filter(|own| own.path == owner.path);
+        all.any(|own| matches!(&own.what, Touch::Written(range) if range.contains(&owner.offset)))
+    };
+    let shown = pages.iter().enumerate().skip(on.start).take(on.len());
+    let all = shown.flat_map(|(page, own)| own.objects().iter().map(move |own| (page, own)));
+    all.filter(|(_, own)| is_new(&own.owner))
+        .map(|(page, own)| {
+            let line = lines
+                .get(&own.owner.path)
+                .and_then(|all| all.iter().find(|line| line.0.page == page));
+            let (x, width) = line.map_or((own.area.left.0.into(), own.area.width.0.into()), |own| {
+                (own.0.x, own.0.width)
+            });
+            ReviewRow {
+                area: Area {
+                    page,
+                    x,
+                    top: own.area.top.0.into(),
+                    width,
+                    height: own.area.height.0.into(),
+                },
+                is_inside: !own.owner.path.is_body(),
+                is_written: true,
+                changes: vec![],
+            }
+        })
+        .collect()
+}
+
+/// 바뀐 자리들이 놓인 줄과, 문단이 통째로 빠진 자리와, 개체 글자만 새로 놓인 줄. 보이는 줄에 있는 것만이다.
 fn placed_rows(
     touched: &[Touched],
     lines: &HashMap<&ParagraphPath, Vec<(Area, &PageLine)>>,
-) -> (Vec<ReviewRow>, Vec<ReviewGap>) {
+) -> (Vec<ReviewRow>, Vec<ReviewGap>, Vec<ReviewRow>) {
     let mut rows: Vec<ReviewRow> = vec![];
+    let mut objects: Vec<ReviewRow> = vec![];
     let mut gone: Vec<ReviewGap> = vec![];
     for own in touched {
         for (area, line) in lines.get(&own.path).into_iter().flatten() {
@@ -816,7 +872,18 @@ fn placed_rows(
                     let shared = range.start.max(start)..range.end.min(end);
                     // 표만 놓인 줄은 표의 높이다. 바뀐 글은 그 안의 줄에 있다.
                     let has_text = |own: Range<usize>| line.paragraph.units()[own].iter().any(|own| *own != OBJECT);
-                    if shared.start >= shared.end || !has_text(shared) {
+                    if shared.start >= shared.end {
+                        continue;
+                    }
+                    if !has_text(shared) {
+                        if !objects.iter().any(|own| own.area == *area) {
+                            objects.push(ReviewRow {
+                                area: *area,
+                                is_inside: !own.path.is_body(),
+                                is_written: true,
+                                changes: vec![],
+                            });
+                        }
                         continue;
                     }
                     true
@@ -858,7 +925,7 @@ fn placed_rows(
             }
         }
     }
-    (rows, gone)
+    (rows, gone, objects)
 }
 
 /// 문서의 틀에서 어긋난 것들: 짝을 잃거나 끝이 시작보다 앞에 있는 표시, 첫 문단이 아닌 데 있는 구역 설정

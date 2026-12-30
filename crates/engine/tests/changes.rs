@@ -388,6 +388,63 @@ fn 지운_줄과_열은_종이에도_자리가_있다() {
             .collect::<Vec<_>>(),
         [(false, vec![0]), (false, vec![1]), (false, vec![2])]
     );
+    // 옆에 남은 칸의 글이 시작하는 자리에 빨간 선이 하나씩 있다. 맨 뒤의 열이면 글의 끝이다.
+    assert_eq!(column.cut.len(), 3);
+    let last = at("table.delete_columns", 2);
+    assert_eq!(last.cut.len(), 3);
+    assert!(last.cut.iter().zip(&column.cut).all(|(a, b)| a.x > b.x));
+}
+
+/// 글이 없는 개체만 넣었어도 그 줄에 표시가 있다. 보일 토막은 없다.
+#[test]
+fn an_object_without_text_marks_its_line() {
+    let own = || with(&["첫 문단이다", "둘째 문단이다", "셋째 문단이다"]);
+    let table = json!({ "do": "table.create", "with": { "at": "s1/p2@3", "rows": 2, "columns": 2 } });
+    let shape = json!({ "do": "shape.insert", "with": { "at": "s1/p2@3", "kind": "rectangle", "width": "10mm", "height": "10mm" } });
+    for way in WAYS {
+        for op in [&table, &shape] {
+            let mut session = changed(own(), &json!([op]), way);
+            let found = marks(&mut session, way);
+            assert_eq!(found.len(), 1, "{way:?} {op}");
+            let mark = &found[0];
+            assert!(!mark.rows.is_empty() && mark.gone.is_empty(), "{way:?} {op} {mark:#?}");
+            assert!(
+                mark.rows
+                    .iter()
+                    .all(|own| own.is_written && !own.is_inside && own.changes.is_empty())
+            );
+            // 자리를 차지하는 표의 글자는 표의 아랫줄에 있다. 표시는 표의 높이에 있다.
+            let area = mark.rows[0].area;
+            let placed = session.geometry(0).objects.remove(0);
+            let gap = (area.top / 100.0 - placed.y).abs() + (area.height / 100.0 - placed.height).abs();
+            assert!(gap < 0.1, "{area:?} {placed:?}");
+        }
+        // 낱말의 가운데에 넣어도 그 낱말이 바뀐 것은 아니다.
+        let middle = json!({ "do": "shape.insert", "with": { "at": "s1/p2@1", "kind": "rectangle", "width": "10mm", "height": "10mm" } });
+        let mut session = changed(own(), &json!([middle]), way);
+        assert_eq!(
+            marks(&mut session, way).iter().map(|own| own.rows.len()).sum::<usize>(),
+            1,
+            "{way:?}"
+        );
+        // 쪽을 넘는 표는 어느 쪽들을 물어도 같은 자리에 표시가 있다.
+        let long = json!({ "do": "table.create", "with": { "at": "s1/p2@3", "rows": 75, "columns": 2 } });
+        let mut session = changed(own(), &json!([long]), way);
+        let all = marks(&mut session, way).remove(0).rows;
+        assert!(all.len() > 1);
+        let first = match way {
+            Way::Asked => session.review_marks(0..1),
+            Way::Compared => session.comparison_marks(0..1),
+        };
+        assert_eq!(first[0].rows, all[..1]);
+        // 글도 함께 썼으면 글이 있는 줄의 표시로 충분하다.
+        let mut session = changed(
+            own(),
+            &json!([shape, { "do": "text.insert", "with": { "at": "s1/p3@0", "text": "새 " } }]),
+            way,
+        );
+        assert!(marks(&mut session, way).iter().all(|own| own.rows.len() == 1));
+    }
 }
 
 /// 갈래와 순번이 아니라 글로 짝짓는다.

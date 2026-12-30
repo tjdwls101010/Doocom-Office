@@ -72,7 +72,8 @@ final class ReviewMarks {
 
     /// 바뀐 줄의 바탕과, 그 안에서 바뀐 낱말의 전체
     private func wash(_ mark: ReviewMark, _ view: PageView, _ context: CGContext) {
-        let rows = mark.rows.filter(\.isWritten)
+        // 그림이나 빈 표만 놓은 줄은 띠만 둔다. 사진에 초록을 얹지 않는다.
+        let rows = mark.rows.filter { $0.isWritten && !$0.changes.isEmpty }
         guard !rows.isEmpty else { return }
         Ink.line.setFill()
         context.addRects(rows.map { view.viewRect($0.place).insetBy(dx: -2, dy: 0) })
@@ -195,7 +196,7 @@ final class ReviewMarks {
         let page: Int
         /// 판이 가리지 않을 줄
         let rect: CGRect
-        /// 마우스를 올릴 곳. 바뀐 줄은 띠까지, 모양만 바뀐 문단은 띠만이다.
+        /// 마우스를 올릴 곳. 바뀐 줄은 띠까지, 모양만 바뀐 문단과 그림을 놓은 줄은 띠만이다.
         fileprivate let area: CGRect
         /// 칸에 있으면 그 표. 판은 표 밖에 뜬다.
         let table: CGRect?
@@ -215,7 +216,7 @@ final class ReviewMarks {
             let quiet = isBandOnly(mark)
             let rows = mark.rows.map { row in
                 let rect = view.viewRect(row.place)
-                return Place(id: mark.id, changes: row.changes, page: row.place.page, rect: rect, area: quiet ? band(rect, row.isInside) : rect.union(band(rect, row.isInside)), table: table(row.place, row.isInside))
+                return Place(id: mark.id, changes: row.changes, page: row.place.page, rect: rect, area: quiet || row.isWritten && row.changes.isEmpty ? band(rect, row.isInside) : rect.union(band(rect, row.isInside)), table: table(row.place, row.isInside))
             }
             // 띠만 두는 곳에는 선을 긋지 않는다. 보이지 않는 데서 판이 뜨지 않게 한다.
             let gone = (quiet ? [] : mark.gone).map { gap in

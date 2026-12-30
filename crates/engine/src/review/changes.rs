@@ -524,7 +524,8 @@ impl Inside<'_> {
             own.touched.iter_mut().for_each(|own| own.2 = self.is_inner);
             if let Some((path, what)) = &self.near {
                 own.at = Some((path.clone(), 0));
-                own.touched.push((path.clone(), what.clone(), true));
+                own.touched
+                    .push((path.clone(), what.clone(), !matches!(what, Touch::Cut(_))));
             }
             self.out.push(own);
         }
@@ -556,17 +557,21 @@ impl Inside<'_> {
         if let (Some(from), Some(to)) = tables {
             // 맞출 수 없으면 틀이 바뀌었다고만 말한다.
             for own in cells::pair((from, olds), (to, news)).unwrap_or_default() {
-                let place = own.near.map(|near| match near {
+                self.near = own.near.and_then(|near| {
+                    let mut all = texts(match near {
+                        Near::Below(at) | Near::Above(at) | Near::Right(at) | Near::Left(at) => at,
+                    })
+                    .into_iter();
+                    let is_first = matches!(near, Near::Below(_) | Near::Right(_));
+                    let (path, own) = if is_first { all.next() } else { all.next_back() }?;
                     // 줄을 지웠으면 줄 사이의 선이고, 열을 지웠으면 옆 칸의 글에서 빠진 자리다.
-                    Near::Below(at) => (at, true, Touch::Gone { above: true }),
-                    Near::Above(at) => (at, false, Touch::Gone { above: false }),
-                    Near::Right(at) => (at, true, Touch::Cut(0)),
-                    Near::Left(at) => (at, false, Touch::Cut(usize::MAX)),
-                });
-                self.near = place.and_then(|(at, is_first, what)| {
-                    let mut all = texts(at).into_iter();
-                    let own = if is_first { all.next() } else { all.next_back() };
-                    own.map(|(path, _)| (path, what))
+                    let what = match near {
+                        Near::Below(_) => Touch::Gone { above: true },
+                        Near::Above(_) => Touch::Gone { above: false },
+                        Near::Right(_) => Touch::Cut(own.text_start()),
+                        Near::Left(_) => Touch::Cut(own.len()),
+                    };
+                    Some((path, what))
                 });
                 let from: Vec<&Arc<Paragraph>> = own.old.iter().flat_map(|at| gone(*at)).collect();
                 let to: Vec<_> = own.new.iter().flat_map(|at| texts(*at)).collect();

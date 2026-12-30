@@ -101,6 +101,23 @@ struct ReviewMarksTests {
         #expect(pane.opened == pane.spots[0].id && bench.window.window?.firstResponder === pane.table && bench.window.workspace.compareBar.told.hasSuffix("바뀐 곳 1 / 1"))
     }
 
+    @Test("그림이나 빈 표만 넣은 줄은 초록 띠만 있고 그림에 색을 얹지 않는다. 띠를 누르거나 올리면 무엇을 넣었는지 말한다", arguments: ["표 추가", "그림 추가"])
+    func objects(_ told: String) throws {
+        let bench = try compared(["첫째 문단이다", "둘째 문단이다", "셋째 문단이다"]) {
+            if told == "표 추가" { try run($0, "table.create", ["at": "s1/p2@2", "rows": 2, "columns": 2]) } else { try run($0, "picture.insert", ["at": "s1/p2@2", "data": .string(Report.png), "width": "30mm", "height": "20mm"]) }
+        }
+        let own = try paper(bench, "띠-\(told)")
+        let marks = bench.page.reviewMarks
+        let band = try #require(marks.hits.first).rect
+        #expect(own.isGreen(CGPoint(x: band.midX, y: band.midY)))
+        #expect(own.isWhite(CGPoint(x: band.maxX + 300, y: band.midY + 5)))
+        let place = try #require(marks.place(at: CGPoint(x: band.midX, y: band.midY), in: bench.page))
+        #expect(marks.place(at: CGPoint(x: band.maxX + 100, y: band.midY), in: bench.page) == nil)
+        bench.window.peeker.show(place, .hover)
+        #expect(bench.window.peeker.panel?.descendants(DiffLines.self).first?.lines.map(\.text) == [told])
+        bench.window.peeker.hide()
+    }
+
     @Test("칸의 띠는 보이기만 한다. 표의 경계를 잡는 것과 겹치지 않는다")
     func cells() throws {
         let session = try Report.make()
