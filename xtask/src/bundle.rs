@@ -87,7 +87,7 @@ pub fn bundle() -> Result<()> {
     fs::create_dir_all(contents.join("Resources"))?;
     fs::copy(&built, contents.join("MacOS/Doocom")).with_context(|| format!("{}가 없다", built.display()))?;
     brand.fill("mac/Resources/Info.plist", &contents.join("Info.plist"))?;
-    icon(&contents.join("Resources/AppIcon.icns"))?;
+    icons(&contents.join("Resources"))?;
     updater(built.with_file_name("Sparkle.framework"), &contents)?;
     // 두컴 AI가 띄운 AI는 이것으로 열린 문서에 닿는다.
     let helper = contents.join("Helpers").join(&brand.cli_name);
@@ -255,19 +255,22 @@ fn build_extension([name, class, framework]: [&str; 3], extension: &Path, brand:
     run(Command::new("strip").args(["-S", "-x"]).arg(&executable))
 }
 
-/// 그림은 앱과 같은 `Logo.swift`가 그린다.
-fn icon(to: &Path) -> Result<()> {
+/// 앱과 문서의 아이콘. 그림은 앱과 같은 `Logo.swift`가 그린다.
+fn icons(to: &Path) -> Result<()> {
     let folder = tempfile::tempdir()?;
-    let (tool, set) = (folder.path().join("icon"), folder.path().join("AppIcon.iconset"));
+    let tool = folder.path().join("icon");
     run(swiftc()
         .args(["mac/Icon/main.swift", "mac/Sources/DesignSystem/Logo.swift"])
         .arg("-o")
         .arg(&tool))?;
-    run(Command::new(&tool).arg(&set))?;
-    run(Command::new("iconutil")
-        .args(["--convert", "icns", "--output"])
-        .arg(to)
-        .arg(&set))
+    run(Command::new(&tool).arg(folder.path()))?;
+    for name in ["AppIcon", "Document"] {
+        run(Command::new("iconutil")
+            .args(["--convert", "icns", "--output"])
+            .arg(to.join(name).with_extension("icns"))
+            .arg(folder.path().join(name).with_extension("iconset")))?;
+    }
+    Ok(())
 }
 
 /// Package.swift와 같은 언어 판과 최소 버전으로 컴파일한다.
