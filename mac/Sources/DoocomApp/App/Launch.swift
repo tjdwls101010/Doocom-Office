@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         NotificationCenter.default.addObserver(self, selector: #selector(joinTabs), name: NSApplication.didFinishRestoringWindowsNotification, object: nil)
         // 아이콘을 시스템에 맞췄으면 밤낮이 바뀔 때 따라간다.
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(wearLook), name: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
-        (NSDocumentController.shared as? DocumentController)?.onShow = { [weak self] in self?.panels[Brand.current.name]?.close() }
+        DocumentController.onShow = { [weak self] in self?.panels[Brand.current.name]?.close() }
     }
 
     /// macOS가 윈도우를 모두 되살렸다. 묶여 있던 것을 다시 묶는다.

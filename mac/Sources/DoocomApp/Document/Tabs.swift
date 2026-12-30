@@ -5,20 +5,40 @@ import AppKit
 /// 뒤의 탭도 `isVisible`이 참일 수 있다. 앞에 보이는 문서인지는 `isShown`으로 묻는다.
 @MainActor
 enum Tabs {
-    /// 열린 문서 윈도우들. 시험은 이것과 `front`를 바꾼다.
+    /// 열린 문서 윈도우들. 시험은 이것과 `candidates`와 `standing`을 바꾼다.
     static var windows: () -> [NSWindow] = { NSDocumentController.shared.documents.flatMap(\.windowControllers).compactMap { $0 is DocumentWindowController ? $0.window : nil } }
 
-    /// 맨 앞의 문서 윈도우. 줄여 둔 것과 다른 앱의 전체 화면 뒤에 있는 것은 아니다.
-    static var front: () -> NSWindow? = {
+    /// 마지막에 쓴 문서 윈도우. 앱이 뒤에 있으면 `mainWindow`가 없어, 이것이 없으면 다른 데스크탑의 어느 것을 쓰고 있었는지 모른다.
+    static weak var last: NSWindow?
+
+    /// 새 탭을 받을 만한 차례로 놓은 윈도우들
+    static var candidates: () -> [NSWindow] = {
         let app = NSApplication.shared
-        return ([app.mainWindow].compactMap { $0 } + app.orderedWindows).first { $0 is DocumentWindow && $0.isVisible && !$0.isMiniaturized && $0.isOnActiveSpace }
+        return [app.mainWindow, last].compactMap { $0 } + app.orderedWindows
+    }
+
+    /// 윈도우가 새 탭을 받을 수 있는지를 정하는 것들. 시험의 윈도우는 화면에 없어 물으면 모두 거짓이다.
+    struct Standing { var isDocument = true, isVisible = true, isMiniaturized = false, isHere = true }
+    static var standing: (NSWindow) -> Standing = { Standing(isDocument: $0 is DocumentWindow, isVisible: $0.isVisible, isMiniaturized: $0.isMiniaturized, isHere: $0.isOnActiveSpace) }
+
+    /// 지금 데스크탑에서 맨 앞의 문서 윈도우
+    static var front: NSWindow? { host { $0.isHere } }
+
+    /// 새로 연 문서를 탭으로 받을 윈도우. 다른 데스크탑에 있어도 된다. Dock에 줄여 둔 것은 받지 않는다.
+    static var receiver: NSWindow? { host { _ in true } }
+
+    private static func host(where fits: (Standing) -> Bool) -> NSWindow? {
+        candidates().first {
+            let own = standing($0)
+            return own.isDocument && own.isVisible && !own.isMiniaturized && fits(own)
+        }
     }
 
     /// 이 윈도우와 함께 묶인 탭들. 보이는 차례다.
     static func all(with window: NSWindow) -> [NSWindow] { window.tabGroup.map(\.windows).flatMap { $0.isEmpty ? nil : $0 } ?? [window] }
 
-    /// 묶음마다 하나씩, 앞에 보이는 탭
-    static func shown() -> [NSWindow] { windows().filter(isShown) }
+    /// 묶음마다 하나씩, 앞에 보이는 탭. 화면이 옮겨 가기를 기다리는 문서는 아직 보인 적이 없다.
+    static func shown() -> [NSWindow] { windows().filter { isShown($0) && !awaits($0) } }
 
     /// 묶음에서 고른 탭인가. 혼자 있으면 참이다.
     static func isShown(_ window: NSWindow) -> Bool { all(with: window).count < 2 || window.tabGroup?.selectedWindow === window }
@@ -28,11 +48,73 @@ enum Tabs {
 
     // MARK: 열기
 
-    /// 사람이 연 문서를 처음 보이기 전에, 맨 앞의 문서 윈도우에서 지금 탭의 바로 뒤에 둔다. macOS가 되살린 것과 이미 자리를 정한 것은 그대로다.
-    static func place(_ window: NSWindow) {
-        guard let front = front().flatMap({ all(with: $0).first(where: isShown) }), front !== window else { return }
-        insert(window, after: front)
+    /// 사람이 연 문서를 처음 보이기 전에, 쓰던 문서 윈도우에서 지금 탭의 바로 뒤에 두고 `show`를 부른다. macOS가 되살린 것과 이미 자리를 정한 것은 여기로 오지 않는다.
+    ///
+    /// 받을 윈도우가 다른 데스크탑에 있으면 화면을 먼저 그리로 옮기고, `show`는 옮겨 간 뒤에 부른다. 넣고 고르기부터 하면 macOS가 묶음을 통째로 지금 데스크탑으로 끌어온다.
+    static func place(_ window: NSWindow, then show: @escaping (NSWindow) -> Void) {
+        arrivals.append((window, show))
+        if arrivals.count == 1 { settleArrivals(isLate: false) }
     }
+
+    /// 보일 차례를 기다리는 문서인가. 곧 보인다.
+    static func awaits(_ window: NSWindow) -> Bool { arrivals.contains { $0.window === window } }
+
+    /// 보일 차례를 기다리는 새 문서들. 온 차례대로다.
+    private static var arrivals: [(window: NSWindow, show: (NSWindow) -> Void)] = []
+    /// 화면이 옮겨 가는 동안 새 문서를 받기로 한 윈도우
+    private static weak var awaited: NSWindow?
+    private static var watch: (space: NSObjectProtocol, clock: Timer)?
+
+    /// 화면을 이 윈도우가 있는 데스크탑으로 옮긴다. macOS에 데스크탑을 고르는 길은 없고, 윈도우를 앞으로 꺼내면 따라간다.
+    static var travel: (NSWindow) -> Void = {
+        NSApplication.shared.activate()
+        $0.makeKeyAndOrderFront(nil)
+    }
+    /// 이만큼 지나도 옮겨 가지 않으면 그냥 넣는다. 시스템 설정에서 데스크탑을 따라가지 않게 해 두었으면 가지 않는다. 그러면 윈도우가 지금 데스크탑으로 와서, 적어도 문서는 눈앞에 열린다.
+    static var patience: TimeInterval = 1
+
+    private static func settleArrivals(isLate: Bool) {
+        var host = awaited.flatMap { windows().contains($0) && !standing($0).isMiniaturized ? $0 : nil }
+        if host == nil {
+            host = receiver.flatMap { all(with: $0).first(where: isShown) }.flatMap { windows().contains($0) ? $0 : nil }
+            // 받기로 한 것이 그사이 닫혔으면, 새로 고른 것에게도 옮겨 갈 시간을 준다.
+            if let host, !standing(host).isHere { return wait(for: host) }
+        } else if let host, !standing(host).isHere, !isLate { return }
+        stopWaiting()
+        // 보이는 동안 다른 문서가 또 열릴 수 있다.
+        while let next = arrivals.first {
+            // 기다리는 동안 닫은 문서는 보이지 않는다.
+            if windows().contains(next.window) {
+                if let host, let shown = all(with: host).first(where: isShown), shown !== next.window { insert(next.window, after: shown) }
+                next.show(next.window)
+                host = next.window
+            }
+            arrivals.removeFirst()
+        }
+    }
+
+    private static func wait(for host: NSWindow) {
+        stopWaiting()
+        awaited = host
+        let space = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { settleArrivals(isLate: false) } }
+        // 큰 파일을 이어 읽느라 앱이 멈춘 동안은 기다린 것이 아니다. 그래서 끝나는 때가 아니라 지나간 걸음을 센다. 걸음마다 보므로, 받을 윈도우가 닫혀 알림이 오지 않아도 이어진다.
+        var left = 10
+        let clock = Timer(timeInterval: patience / 10, repeats: true) { _ in MainActor.assumeIsolated { left -= 1; settleArrivals(isLate: left <= 0) } }
+        RunLoop.main.add(clock, forMode: .common)
+        watch = (space, clock)
+        travel(host)
+    }
+
+    private static func stopWaiting() {
+        watch.map { NSWorkspace.shared.notificationCenter.removeObserver($0.space) }
+        watch?.clock.invalidate()
+        (watch, awaited) = (nil, nil)
+    }
+
+    /// 화면이 옮겨 가는 동안 받을 윈도우로 온 글쇠인가. 그 윈도우가 먼저 키 윈도우가 되지만, 사람은 방금 연 문서에 치고 있다. 그대로 받으면 ⌘N 뒤에 바로 친 글이 옛 문서에 섞이고 거기 고른 글이 지워진다.
+    ///
+    /// 받지 않고 버린다. 맡아 두었다가 새 문서에 다시 보내면 어느 문서의 것인지, 입력기의 조합, 대화상자, 되풀이되는 글쇠를 모두 따로 다뤄야 한다. 길어야 1초이고, 새 문서가 보인 뒤에 치면 된다.
+    static func ignores(_ event: NSEvent, for window: NSWindow) -> Bool { event.type == .keyDown && window === awaited && arrivals.contains { windows().contains($0.window) } }
 
     /// `host`의 바로 뒤에 넣는다. 창틀의 모습과 크기는 받는 쪽을 따른다. 고르지는 않는다.
     static func insert(_ window: NSWindow, after host: NSWindow) {
@@ -72,6 +154,8 @@ enum Tabs {
     /// `old`가 있던 자리와 크기를 `new`가 이어받고, `old`는 화면에서 빠진다. 앞에 보이던 것이면 `new`가 보인다.
     static func replace(_ old: NSWindow, with new: NSWindow) {
         // 아직 묶기 전이면, 적어 둔 자리도 이어받는다. 그대로 두면 닫힌 윈도우가 묶인다.
+        for at in arrivals.indices where arrivals[at].window === old { arrivals[at].window = new }
+        if awaited === old { awaited = new }
         for (group, all) in remembered { remembered[group] = all.map { $0.window === old ? ($0.at, new, $0.isShown) : $0 } }
         let (group, wasShown) = (all(with: old), isShown(old))
         if let own = new.windowController as? DocumentWindowController, let other = old.windowController as? DocumentWindowController {
@@ -101,7 +185,7 @@ enum Tabs {
     static func rejoin() {
         let all = remembered.values.map { group in group.sorted { $0.at < $1.at } }
         remembered = [:]
-        let before = front()
+        let before = front
         for own in all {
             // 파일을 열며 켰으면 그 문서가 되살린 것의 옆 탭으로 먼저 와 있다. 옆에 그대로 두고, 보고 있으면 밀어내지 않는다.
             let guests = own.flatMap { one in self.all(with: one.window).filter { guest in !own.contains { $0.window === guest } }.map { (window: $0, after: one.window, isShown: isShown($0)) } }
@@ -111,7 +195,8 @@ enum Tabs {
             if let shown = guests.first(where: \.isShown)?.window ?? own.first(where: \.isShown)?.window ?? own.first?.window { select(shown) }
         }
         // 맨 앞에 있던 문서나, 그것이 든 묶음이 그대로 맨 앞이다.
-        if !all.isEmpty, let before { self.all(with: before).first(where: isShown)?.makeKeyAndOrderFront(nil) }
+        // 파일을 열며 켜서 화면이 다른 데스크탑으로 가는 중이면 붙잡지 않는다.
+        if !all.isEmpty, arrivals.isEmpty, let before { self.all(with: before).first(where: isShown)?.makeKeyAndOrderFront(nil) }
     }
 
     // MARK: 옮기기

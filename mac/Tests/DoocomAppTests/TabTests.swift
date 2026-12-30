@@ -10,19 +10,20 @@ final class TabTests {
     private var documents: [HancomDocument] = []
     /// 맨 앞이라고 볼 윈도우
     private var front: NSWindow?
-    private let old = (Tabs.windows, Tabs.front, NSWindow.allowsAutomaticWindowTabbing)
+    private let old = (Tabs.windows, Tabs.candidates, Tabs.standing, Tabs.travel, Tabs.patience, DocumentController.onShow, NSWindow.allowsAutomaticWindowTabbing)
 
     init() {
         _ = NSApplication.shared
         NSWindow.allowsAutomaticWindowTabbing = false
         Tabs.windows = { [unowned self] in MainActor.assumeIsolated { self.documents.compactMap { $0.windowControllers.first?.window } } }
-        Tabs.front = { [unowned self] in MainActor.assumeIsolated { self.front } }
+        Tabs.candidates = { [unowned self] in MainActor.assumeIsolated { [self.front].compactMap { $0 } } }
+        Tabs.standing = { _ in Tabs.Standing() }
     }
 
     /// 시험마다 끝에 부른다. `deinit`은 다음 시험이 시작한 뒤에 돌 수 있다.
     private func end() {
         for own in documents { own.close() }
-        (Tabs.windows, Tabs.front, NSWindow.allowsAutomaticWindowTabbing) = old
+        (Tabs.windows, Tabs.candidates, Tabs.standing, Tabs.travel, Tabs.patience, DocumentController.onShow, NSWindow.allowsAutomaticWindowTabbing) = old
     }
 
     /// 파일에 있는 문서를 열어 창까지 만든다. 자리는 정하지 않는다.
@@ -38,9 +39,10 @@ final class TabTests {
 
     /// 사람이 연 것처럼 자리를 정한다.
     private func show(_ own: HancomDocument) {
-        Tabs.place(window(own))
-        Tabs.select(window(own))
-        front = window(own)
+        Tabs.place(window(own)) { [self] _ in
+            Tabs.select(window(own))
+            front = window(own)
+        }
     }
 
     private func controller(_ own: NSDocument) -> DocumentWindowController { own.windowControllers.first as! DocumentWindowController }
@@ -75,6 +77,187 @@ final class TabTests {
         Tabs.insert(window(more[1]), at: 0, with: window(more[0]))
         Tabs.merge(into: window(last))
         #expect(names(last).suffix(2) == ["마", "라"])
+    }
+
+    @Test("새 탭을 받는 것은 쓰던 윈도우다. 다른 데스크탑에 있어도 받고, Dock에 줄여 둔 것은 받지 않는다")
+    func receiving() throws {
+        defer { end() }
+        let (used, beside) = (window(try open("쓰던 것.hwpx")), window(try open("옆의 것.hwpx")))
+        let panel = NSWindow()
+        typealias Standing = Tabs.Standing
+        var all: [(NSWindow, Standing)] = []
+        Tabs.candidates = { all.map(\.0) }
+        Tabs.standing = { own in all.first { $0.0 === own }!.1 }
+        let (away, docked) = (Standing(isHere: false), Standing(isVisible: false, isMiniaturized: true))
+        all = [(panel, Standing(isDocument: false)), (used, away), (beside, Standing())]
+        #expect(Tabs.receiver === used)
+        // 되살린 뒤에 앞으로 꺼낼 것은 지금 데스크탑에서만 고른다. 켜기만 해도 화면이 옮겨 가면 안 된다.
+        #expect(Tabs.front === beside)
+        all = [(used, docked), (beside, away)]
+        #expect(Tabs.receiver === beside && Tabs.front == nil)
+        all = [(panel, Standing(isDocument: false)), (used, docked)]
+        #expect(Tabs.receiver == nil)
+        // 앱이 뒤에 있으면 주 윈도우가 없다. 마지막에 쓴 문서를 먼저 본다.
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: used)
+        #expect(old.1().first { $0 is DocumentWindow } === used)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: beside)
+        #expect(old.1().first { $0 is DocumentWindow } === beside)
+    }
+
+    /// 다른 데스크탑에 있는 윈도우 하나와, 화면을 옮겨 달라고 한 것들
+    private final class Desktops {
+        var isAway = true
+        var trips: [NSWindow] = []
+        var shown: [String] = []
+        /// 사람의 화면이 그 데스크탑에 닿았다.
+        func arrive() { isAway = false; tell() }
+        func tell() { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil) }
+    }
+
+    private func away(patience: TimeInterval = 60) throws -> (HancomDocument, Desktops) {
+        let first = try open("가.hwpx")
+        show(first)
+        let own = Desktops()
+        Tabs.standing = { _ in Tabs.Standing(isHere: !own.isAway) }
+        Tabs.travel = { own.trips.append($0) }
+        Tabs.patience = patience
+        return (first, own)
+    }
+
+    private func arrive(_ document: HancomDocument, _ own: Desktops) {
+        Tabs.place(window(document)) { [self] now in
+            Tabs.select(now)
+            front = now
+            own.shown.append((now.windowController?.document as? NSDocument)?.fileURL?.deletingPathExtension().lastPathComponent ?? "")
+        }
+    }
+
+    @Test("받을 윈도우가 다른 데스크탑에 있으면 화면이 한 번 옮겨 간 뒤에 온 차례대로 탭이 된다")
+    func travelling() throws {
+        defer { end() }
+        let (first, own) = try away()
+        let more = try ["나", "다", "라"].map { try open("\($0).hwpx") }
+        for one in more { arrive(one, own) }
+        #expect(names(first) == ["가"] && own.shown.isEmpty && own.trips == [window(first)], "옮겨 가기 전에 보이면 지금 데스크탑에 따로 뜬다")
+        #expect(Tabs.shown() == [window(first)], "아직 보이지 않은 것은 윈도우로 세지 않고 통합하지도 않는다")
+        // 다른 데스크탑을 지나가는 중이다.
+        own.tell()
+        #expect(own.shown.isEmpty)
+        own.arrive()
+        #expect(names(first) == ["가", "나", "다", "라"] && shown(first) == "라" && own.shown == ["나", "다", "라"] && own.trips.count == 1)
+        // 다 보인 뒤에는 바로 열린다.
+        arrive(try open("마.hwpx"), own)
+        #expect(names(first).last == "마" && own.trips.count == 1)
+    }
+
+    @Test("기다리는 동안 닫은 문서는 보이지 않고, 받을 윈도우가 닫히면 알림이 없어도 다른 것을 찾아 그리로 가고, 없으면 따로 열린다")
+    func travellingWhileClosing() throws {
+        defer { end() }
+        let (first, own) = try away()
+        let more = try ["나", "다"].map { try open("\($0).hwpx") }
+        for one in more { arrive(one, own) }
+        more[0].close()
+        own.arrive()
+        #expect(own.shown == ["다"] && names(first) == ["가", "다"])
+        // 받을 것이 닫혔고, 다른 하나는 또 다른 데스크탑에 있다.
+        own.isAway = true
+        Tabs.patience = 1
+        let (other, late) = (try open("라.hwpx"), try open("마.hwpx"))
+        front = window(first)
+        arrive(late, own)
+        for one in [first, more[1]] { one.close() }
+        front = window(other)
+        wait { own.trips.last === window(other) }
+        #expect(own.trips.last === window(other) && own.shown == ["다"], "새로 고른 것에도 옮겨 갈 시간을 준다")
+        own.arrive()
+        #expect(names(other) == ["라", "마"])
+        own.isAway = true
+        let alone = try open("바.hwpx")
+        arrive(alone, own)
+        for one in [other, late] { one.close() }
+        front = nil
+        wait { own.shown.last == "바" }
+        #expect(own.shown.last == "바" && names(alone) == ["바"])
+    }
+
+    @Test("화면이 옮겨 가지 않아도 잠시 뒤에는 탭으로 열린다. 큰 파일을 읽느라 앱이 멈춘 동안은 기다린 것으로 치지 않는다")
+    func stayingPut() throws {
+        defer { end() }
+        let (first, own) = try away(patience: 0.2)
+        arrive(try open("나.hwpx"), own)
+        Thread.sleep(forTimeInterval: 0.4)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.03))
+        #expect(own.shown.isEmpty)
+        wait { !own.shown.isEmpty }
+        #expect(names(first) == ["가", "나"] && shown(first) == "나" && own.isAway)
+    }
+
+    @Test("윈도우는 화면이 옮겨 간 뒤에 보이고 첫 화면은 그때 닫힌다. 기다리는 문서를 또 열어도, 그사이 설정을 바꿔도 하나다. 새 윈도우로 열기로 했으면 옮겨 가지 않는다")
+    func appearing() throws {
+        defer { end() }
+        let (first, own) = try away()
+        let (second, alone) = (try open("나.hwpx"), try open("다.hwpx"))
+        defer { for one in [second, alone] { window(one).orderOut(nil) } }
+        var told = 0
+        DocumentController.onShow = { told += 1 }
+        second.showWindows()
+        controller(second).preferences.opensTabs = false
+        second.showWindows()
+        #expect(!window(second).isVisible && names(first) == ["가"] && !controller(second).isPlaced && told == 0)
+        own.arrive()
+        #expect(window(second).isVisible && names(first) == ["가", "나"] && shown(first) == "나" && told == 1)
+        own.isAway = true
+        controller(alone).preferences.opensTabs = false
+        alone.showWindows()
+        #expect(window(alone).isVisible && names(alone) == ["다"] && own.trips.count == 1 && told == 2)
+    }
+
+    @Test("기다리는 문서가 저장 시점으로 복귀하면 새 윈도우가 그 차례를 이어받는다")
+    func travellingWhileReplacing() throws {
+        defer { end() }
+        let (first, own) = try away()
+        let second = try open("나.hwpx")
+        defer { window(second).orderOut(nil) }
+        second.showWindows()
+        let before = window(second)
+        try second.revert(toContentsOf: try #require(second.fileURL), ofType: DocumentController.type)
+        #expect(window(second) !== before && !window(second).isVisible)
+        // 받을 문서가 복귀해도 새 윈도우로 온 글쇠를 받지 않는다.
+        try first.revert(toContentsOf: try #require(first.fileURL), ofType: DocumentController.type)
+        front = window(first)
+        #expect(Tabs.ignores(try key("q", 0x0C, to: first), for: window(first)))
+        own.arrive()
+        #expect(window(second).isVisible && names(first) == ["가", "나"] && !before.isVisible)
+    }
+
+    private func key(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = [], to own: NSDocument) throws -> NSEvent { try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window(own).windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)) }
+
+    @Test("화면이 옮겨 가는 동안 친 글쇠는 받을 문서를 고치지 않는다. 다 옮겨 왔거나 열던 문서가 닫히면 다시 받는다")
+    func typingAhead() throws {
+        defer { end() }
+        let (first, own) = try away()
+        let before = text(first)
+        try controller(first).session.select(from: "s1/p1@0", to: "s1/p1@1")
+        let second = try open("나.hwpx")
+        defer { window(second).orderOut(nil) }
+        second.showWindows()
+        window(first).makeFirstResponder(controller(first).pageView)
+        for (text, code) in [("q", 0x0C), ("\r", 0x24)] as [(String, UInt16)] { window(first).sendEvent(try key(text, code, to: first)) }
+        #expect(try window(first).performKeyEquivalent(with: key("v", 0x09, .command, to: first)), "붙이기도 옛 문서가 받지 않는다")
+        #expect(text(first) == before && !first.isDocumentEdited)
+        own.arrive()
+        #expect(text(first) == before && text(second) == before)
+        window(first).sendEvent(try key("x", 0x07, to: first))
+        #expect(text(first).contains("x"))
+        // 열던 문서가 닫히면 기다릴 것이 없다.
+        own.isAway = true
+        let third = try open("다.hwpx")
+        front = window(first)
+        third.showWindows()
+        third.close()
+        window(first).sendEvent(try key("z", 0x06, to: first))
+        #expect(text(first).contains("xz"))
+        own.arrive()
     }
 
     /// 묶음은 macOS가 쥐므로, 우리가 따로 적어 둔 차례와 한 걸음마다 견준다. 한 씨앗에 10초쯤 걸린다. 더 돌리려면 `DOOCOM_SEEDS=20`.
@@ -353,6 +536,24 @@ final class TabTests {
         Tabs.rejoin()
         #expect(names(documents[3]).filter { !$0.hasPrefix("새것") } == ["가", "나 (복구)", "다"] && names(documents[3]).filter { $0.hasPrefix("새것") } == ["새것 1", "새것 2", "새것 3"], "\(names(documents[3]))")
         #expect(shown(new[2]) == "새것 3" && names(documents[0]) == ["라"])
+        // 묶은 뒤에 앞으로 꺼내는 것은 지금 데스크탑의 것이다. 새 문서를 받을 만한 것이 다른 데스크탑에 있어도 화면이 옮겨 가지 않는다.
+        let (away, here) = (window(documents[0]), window(try open("여기.hwpx")))
+        Tabs.candidates = { [away, here] }
+        Tabs.standing = { Tabs.Standing(isHere: $0 !== away) }
+        defer { for own in [away, here] { own.orderOut(nil) } }
+        Tabs.remember(window(new[0]), in: "가", at: 0, isShown: true)
+        Tabs.rejoin()
+        #expect(here.isVisible && !away.isVisible)
+        here.orderOut(nil)
+        // 파일을 열며 켜서 화면이 옮겨 가는 중이면 지금 데스크탑의 것으로 붙잡지 않는다.
+        Tabs.travel = { _ in }
+        Tabs.place(window(new[1])) { _ in }
+        Tabs.remember(window(new[0]), in: "가", at: 0, isShown: true)
+        Tabs.rejoin()
+        #expect(!here.isVisible)
+        Tabs.standing = { _ in Tabs.Standing() }
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        documents.removeLast().close()
         // 새로 연 것이 없으면 보던 탭이다.
         for own in new { own.close() }
         documents.removeLast(3)

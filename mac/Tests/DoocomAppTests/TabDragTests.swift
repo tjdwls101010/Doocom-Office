@@ -11,13 +11,13 @@ final class TabDragTests {
     private var (isHeld, isEscaping) = (false, false)
     /// 다른 앱이 화면을 덮고 있는가
     private var covered = false
-    private let old = (Tabs.windows, Tabs.front, NSWindow.allowsAutomaticWindowTabbing, TabDrag.isPressed, TabDrag.isEscaping, TabDrag.topmost)
+    private let old = (Tabs.windows, Tabs.candidates, NSWindow.allowsAutomaticWindowTabbing, TabDrag.isPressed, TabDrag.isEscaping, TabDrag.topmost)
 
     init() {
         _ = NSApplication.shared
         NSWindow.allowsAutomaticWindowTabbing = false
         Tabs.windows = { [unowned self] in MainActor.assumeIsolated { self.documents.compactMap { $0.windowControllers.first?.window } } }
-        Tabs.front = { nil }
+        Tabs.candidates = { [] }
         TabDrag.isPressed = { [unowned self] in MainActor.assumeIsolated { self.isHeld } }
         TabDrag.isEscaping = { [unowned self] in MainActor.assumeIsolated { self.isEscaping } }
         TabDrag.topmost = { [unowned self] point, except in MainActor.assumeIsolated { Tabs.shown().first { !except.contains($0) && !self.covered && $0.frame.contains(point) } } }
@@ -25,7 +25,7 @@ final class TabDragTests {
 
     private func end() {
         for own in documents { own.close() }
-        (Tabs.windows, Tabs.front, NSWindow.allowsAutomaticWindowTabbing, TabDrag.isPressed, TabDrag.isEscaping, TabDrag.topmost) = old
+        (Tabs.windows, Tabs.candidates, NSWindow.allowsAutomaticWindowTabbing, TabDrag.isPressed, TabDrag.isEscaping, TabDrag.topmost) = old
     }
 
     /// 이름마다 문서 하나. 함께 묶고 이 자리에 둔다.

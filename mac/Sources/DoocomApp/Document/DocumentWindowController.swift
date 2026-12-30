@@ -155,19 +155,27 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     @objc private func moves() { window.map(TabDrag.follow) }
 
     @objc private func becameKey() {
+        Tabs.last = window
         checkFile()
         followTabs()
         // 그사이 다른 윈도우가 생기거나 없어졌으면 윈도우 메뉴에서 되는 것이 달라진다.
         if state.windows != Tabs.shown().count { scheduleRefresh() }
     }
 
-    /// 새 탭이나 새 윈도우로 처음 보인다.
+    /// 새 탭이나 새 윈도우로 처음 보인다. 다른 데스크탑의 윈도우에 탭으로 들어가면 화면이 옮겨 간 뒤에 보인다.
     override func showWindow(_ sender: Any?) {
-        if let window, !isPlaced, !window.isVisible, !window.isMiniaturized, Tabs.all(with: window).count < 2, preferences.opensTabs { Tabs.place(window) }
+        guard let window, !Tabs.awaits(window) else { return }
+        guard !isPlaced, !window.isVisible, !window.isMiniaturized, Tabs.all(with: window).count < 2, preferences.opensTabs else { return appear(sender) }
+        // 기다리는 동안 저장 시점으로 복귀하면 윈도우와 컨트롤러가 새것이 된다. 그때의 것을 보인다.
+        Tabs.place(window) { ($0.windowController as? DocumentWindowController)?.appear(sender) }
+    }
+
+    private func appear(_ sender: Any?) {
         isPlaced = true
         window.map(Tabs.select)
         super.showWindow(sender)
         followTabs()
+        DocumentController.onShow()
     }
 
     /// 있을 곳이 정해졌는가

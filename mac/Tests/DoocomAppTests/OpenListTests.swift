@@ -9,7 +9,7 @@ import Testing
 @Suite(.serialized)
 final class OpenListTests {
     private var documents: [HancomDocument] = []
-    private let old = (Tabs.windows, Tabs.front, NSWindow.allowsAutomaticWindowTabbing)
+    private let old = (Tabs.windows, Tabs.candidates, NSWindow.allowsAutomaticWindowTabbing)
 
     init() {
         _ = NSApplication.shared
@@ -17,13 +17,13 @@ final class OpenListTests {
         KeyboardNavigation.isOn = { false }
         Activity.isActive = { _ in true }
         Tabs.windows = { [unowned self] in MainActor.assumeIsolated { self.documents.compactMap { $0.windowControllers.first?.window } } }
-        Tabs.front = { nil }
+        Tabs.candidates = { [] }
     }
 
     private func end() {
         for own in documents { own.close() }
         documents = []
-        (Tabs.windows, Tabs.front, NSWindow.allowsAutomaticWindowTabbing) = old
+        (Tabs.windows, Tabs.candidates, NSWindow.allowsAutomaticWindowTabbing) = old
     }
 
     /// 이 이름들의 문서를 차례대로 한 윈도우의 탭으로 연다. `/`가 있으면 폴더째다.
