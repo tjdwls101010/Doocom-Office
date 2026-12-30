@@ -737,6 +737,19 @@ fn 바꾼_글은_낱말과_수의_전체로_말한다() {
     }
 }
 
+#[test]
+fn 띄어_쓰지_않은_긴_글의_끝을_바꾼_것도_글을_바꾼_것이다() {
+    let mut session = sample();
+    let long = "가".repeat(80);
+    write(&mut session, "s1/p2@0", &format!("{long}옛"), 1);
+    run(
+        &mut session,
+        "text.replace",
+        json!({ "find": { "text": "옛" }, "replace": "새", "from": "s1/p2", "to": "s1/p2" }),
+    );
+    assert_eq!(last(&mut session), (HistoryDetailKind::Text, "옛".into(), "새".into()));
+}
+
 /// 마지막 줄에서 한 일: 갈래, 옛것, 지금 것
 fn last(session: &mut Session) -> (HistoryDetailKind, String, String) {
     let id = session.history().last().unwrap().id;
