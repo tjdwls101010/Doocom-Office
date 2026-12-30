@@ -164,6 +164,7 @@ fn Session::pages
 fn Session::past_document
 fn Session::paste
 fn Session::paste_html
+fn Session::pickable_at
 fn Session::pictures_in
 fn Session::place_since
 fn Session::printed

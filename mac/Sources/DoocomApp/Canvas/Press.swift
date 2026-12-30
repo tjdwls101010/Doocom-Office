@@ -13,18 +13,26 @@ enum Press: Equatable {
     case anchored(object: String)
     /// 표의 경계. 끌면 옮기고, 끌지 않으면 보통 누르기다.
     case border(table: String, axis: String, number: Int)
-    /// 표의 왼쪽이나 위쪽 바깥 테두리. 표의 자리라 끌어서 바꿀 것이 없다. 한 번 누르면 그 자리의 여백이나 글을 누른 것과 같고, 두 번 누르면 그 표의 속성을 연다.
+    /// 표의 왼쪽이나 위쪽 바깥 테두리. 표의 자리라 끌어서 바꿀 것이 없다. 한 번 누르면 그 자리의 여백이나 글을 누른 것과 같고, 두 번 누르면 그 표의 속성을 연다. 커서는 글이 아니라 화살표다.
     case edge(table: String, onMargin: Bool)
     /// 본문의 왼쪽 여백. 한 번 누르면 줄, 두 번 누르면 문단을 고르고, 끌면 여러 줄이다.
     case margin
-    /// 글이나 고르지 않은 개체나 빈 곳. 엔진이 가장 가까운 글자나 개체를 찾는다.
+    /// 아직 고르지 않은 개체. 누르기는 `content`와 같고(엔진이 고른다), 커서만 화살표로 다르다.
+    case object
+    /// 글이나 빈 곳. 엔진이 가장 가까운 글자를 찾는다.
     case content
 
     /// 표의 선을 잡았는가
     var isLine: Bool { switch self { case .border, .edge: true; default: false } }
 
     /// 한 번 눌렀을 때의 뜻
-    var once: Press { if case .edge(_, let onMargin) = self { onMargin ? .margin : .content } else { self } }
+    var once: Press {
+        switch self {
+        case .edge(_, let onMargin): onMargin ? .margin : .content
+        case .object: .content
+        default: self
+        }
+    }
 }
 
 @MainActor
@@ -44,6 +52,8 @@ extension Press {
         }
         // ⇧누르기는 앞의 선택을 여기까지 늘리려는 것이다.
         if !extending, let (table, press) = border(at: own, in: here, near: reach / view.zoom, onMargin: plain == .margin) { return (press, page, table.rect) }
+        // 무엇이 골라지는지는 엔진이 정한다. 여기서 네모로 다시 셈하면 겹친 것과 글 뒤에 깔린 것에서 커서와 누른 결과가 어긋난다.
+        if !extending, plain == .content, !here.objects.isEmpty, view.session.pickable(onPage: page, at: own) != nil { return (.object, page, .zero) }
         return (plain, page, .zero)
     }
 
@@ -74,7 +84,8 @@ extension Press {
             if let column, !isText(0...0) { return (table, .border(table: table.table, axis: "column", number: column.number)) }
             // 왼쪽 테두리도 세로 경계다.
             let isBeside = table.columns.contains { $0.number == 0 && abs($0.at - own.x) <= near }
-            if isEdge { return isText(isBeside ? 0...0 : -2...6) ? nil : (table, .edge(table: table.table, onMargin: onMargin)) }
+            // 줄여 보면 잡는 거리가 첫 줄의 빈칸을 다 덮는다. 끌 것이 없는 선이라, 두 번 눌러 속성을 열 만큼 가까울 때만 선이다.
+            if isEdge { return isText(isBeside ? 0...0 : -2...6) || !isOnLine(own, of: table, near: near) ? nil : (table, .edge(table: table.table, onMargin: onMargin)) }
             if let row, !isText(-2...6) { return (table, .border(table: table.table, axis: "row", number: row.number)) }
             return nil
         }
@@ -85,7 +96,10 @@ extension Press {
     static func isOnLine(of address: String, _ point: CGPoint, in view: PageView) -> Bool {
         let (page, own) = view.pagePoint(point)
         guard let table = view.handles.geometry(page, view).tables.first(where: { $0.table == address }) else { return false }
-        let most = reach / view.zoom
+        return isOnLine(own, of: table, near: reach / view.zoom)
+    }
+
+    private static func isOnLine(_ own: CGPoint, of table: PageGeometry.Table, near most: CGFloat) -> Bool {
         func isNear(_ value: CGFloat, _ lines: [CGFloat]) -> Bool {
             let sorted = lines.sorted()
             guard let after = sorted.firstIndex(where: { $0 > value }), after > 0 else { return true }
@@ -102,10 +116,9 @@ extension Press {
         case .border(_, let axis, _): axis == "column" ? .resizeLeftRight : .resizeUpDown
         case .size(_, let x, let y): x == 0 ? .resizeUpDown : y == 0 ? .resizeLeftRight : .crosshair
         case .move: .openHand
-        case .anchored: .arrow
+        case .anchored, .object, .edge: .arrow
         case .margin: Self.rightArrow
         case .content: .iBeam
-        case .edge: once.cursor
         }
     }
 
