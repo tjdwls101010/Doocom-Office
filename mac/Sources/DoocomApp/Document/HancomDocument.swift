@@ -150,11 +150,6 @@ final class HancomDocument: NSDocument {
     /// 다른 이름으로 저장한 자리
     private var savedElsewhere: URL?
 
-    override func showWindows() {
-        super.showWindows()
-        (NSDocumentController.shared as? DocumentController)?.onShow()
-    }
-
     override func close() {
         recovery?.discard()
         super.close()
