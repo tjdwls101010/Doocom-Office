@@ -1,13 +1,18 @@
 //! 고친 것들을 사람이 볼 곳으로 묶어 보인다.
 
-use super::{Change, Entry, Review, SpotId, Was, every_text, hidden_places, is_split, style_name, unseen};
+use super::{
+    Change, Entry, Review, SpotId, Was,
+    changes::{self, ShownChange, Touch, Touched, Work},
+    every_text, hidden_places, is_split, style_name, unseen,
+};
 use crate::{
     address::Address,
-    differ::{Hunk, hunks},
+    differ::hunks,
     format::{char::CharFormat, json, para::ParaFormat},
     formats::ListFormat,
     marked::shape,
     quantities::{changed, lost},
+    queries::kind_of,
     settings::SettingKey,
     templates::{Unfilled, unfilled},
 };
@@ -91,6 +96,19 @@ pub struct Spot {
     /// 앞의 글과 지금 글. 길면 앞부분만이다. 문단 여럿이면 줄바꿈으로 잇는다.
     pub before: Option<String>,
     pub after: Option<String>,
+    /// 무엇이 무엇으로 바뀌었는지, 앞에서부터. 글이 바뀌지 않았거나(모양, 옮김, 나누고 이은 것) 묶어 보이는 것(템플릿, 새 문서)이면 비었다. 많거나 길면 앞의 것만이다.
+    pub changes: Vec<ShownChange>,
+    /// 토막 모두의 수
+    pub change_count: usize,
+    /// 토막 모두. 종이 위에 표시할 때 쓰고, 답에는 적지 않는다.
+    #[serde(skip)]
+    pub(crate) every: Arc<[ShownChange]>,
+    /// 토막들이 종이에서 놓인 자리
+    #[serde(skip)]
+    pub(crate) touched: Arc<[Touched]>,
+    /// 새로 놓은 것과 없앤 것의 갈래(`table`, `picture`…). 글이 없는 표나 그림을 넣은 곳은 이것만이 무엇을 했는지 말한다.
+    pub added_objects: Vec<&'static str>,
+    pub gone_objects: Vec<&'static str>,
     /// 지금 문서에서 새로 쓴 글의 구간들
     pub written: Vec<(Address, Address)>,
     /// 지금 문서에서 글이 빠진 자리들
@@ -128,6 +146,16 @@ pub struct Look {
     /// 글이 있는 나머지 문단 가운데 이 모양이 아닌 것
     pub others_body: usize,
     pub others_inside: usize,
+    /// 앞의 값. 묶은 뒤에 채운다. 앞이 다른 문단들도 같은 모양이 되었으면 한 곳이기 때문이다.
+    pub was: LookBefore,
+}
+
+/// `Look`에 든 것마다 앞의 값. 하나일 때만 있다. 앞에 그 값이 없었으면 `null`이고, 여럿이었으면 이름이 없다.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct LookBefore {
+    pub char: Map<String, Value>,
+    pub para: Map<String, Value>,
+    pub style: Option<String>,
 }
 
 impl Look {
@@ -309,11 +337,66 @@ impl Described {
             inside: 0,
             others_body: 0,
             others_inside: 0,
+            was: LookBefore::default(),
         });
         if is_plain {
             self.looks.insert(key, look.clone());
         }
         look
+    }
+}
+
+impl Described {
+    /// 이 묶음의 문단들이 앞에 가졌던 값. 바뀐 것마다 모으고, 하나일 때만 말한다.
+    fn before(&mut self, look: &Look, entries: &[(ParagraphPath, Entry)], now: &Document) -> LookBefore {
+        // 모양의 번호가 같으면 값도 같다. 문단이 만 개여도 번호는 몇 개다.
+        let mut chars: HashSet<(usize, CharShapeId, CharShapeId)> = HashSet::new();
+        let mut paras: HashSet<(usize, ParaShapeId)> = HashSet::new();
+        let mut names: HashSet<Option<String>> = HashSet::new();
+        let mut tables: HashMap<usize, &Arc<Styles>> = HashMap::new();
+        for (path, entry) in entries {
+            let (Change::Edited { was, .. }, Some(own)) = (&entry.change, now.paragraph(path)) else {
+                continue;
+            };
+            let table = Arc::as_ptr(&was.styles) as usize;
+            tables.insert(table, &was.styles);
+            paras.insert((table, was.own.para_shape));
+            if look.style.is_some() {
+                names.insert(style_name(&was.own, &was.styles));
+            }
+            let mut put = |old, new| _ = chars.insert((table, old, new));
+            if was.own.len() == own.len() && !was.own.is_empty() {
+                for (range, old) in was.own.shapes_in(0..was.own.len()) {
+                    own.shapes_in(range).for_each(|(_, new)| put(old, new));
+                }
+            } else {
+                put(was.own.shape_at(was.own.len()), own.shape_at(own.len()));
+            }
+        }
+        let wanted = |own: &Value| own.as_object().cloned().unwrap_or_default();
+        let gather = |wanted: Map<String, Value>, olds: &[Value]| -> Map<String, Value> {
+            let one = |(name, new): (String, Value)| {
+                // 이미 그 값이던 글자는 바뀌지 않았다.
+                let mut all = olds.iter().map(|own| own.get(&name).cloned().unwrap_or(Value::Null));
+                let first = all.find(|own| *own != new)?;
+                all.all(|own| own == first || own == new).then_some((name, first))
+            };
+            wanted.into_iter().filter_map(one).collect()
+        };
+        let chars: Vec<Value> = chars
+            .into_iter()
+            .map(|(table, old, _)| self.char(tables[&table], old).clone())
+            .collect();
+        let paras: Vec<Value> = paras
+            .into_iter()
+            .map(|(table, old)| self.para(tables[&table], old).clone())
+            .collect();
+        let mut names = names.into_iter();
+        LookBefore {
+            char: gather(wanted(&look.char), &chars),
+            para: gather(wanted(&look.para), &paras),
+            style: names.next().filter(|_| names.next().is_none()).flatten(),
+        }
     }
 }
 
@@ -516,6 +599,7 @@ impl Review {
     ) -> ReviewReport {
         let mut described = Described::default();
         let groups = self.groups(now, confirmed, &mut described);
+        let mut told = changes::told(self, now, &works(&groups), groups.len()).into_iter();
         let mut spots = vec![];
         let mut figures: Vec<FigureChange> = vec![];
         // 고친 곳들의 앞의 글과 지금 글을 모두 이은 것
@@ -525,10 +609,14 @@ impl Review {
             let mut look = group.look.take().map(|own| Look::clone(&own));
             if let Some(look) = &mut look {
                 count_others(now, &paths, look, &mut described, self.compares);
+                look.was = described.before(look, &group.entries, now);
             }
             let mut before: Vec<&Paragraph> = vec![];
             let mut after: Vec<&Paragraph> = vec![];
-            let (mut written, mut cut) = (vec![], vec![]);
+            let changes::Told {
+                changes: every,
+                touched,
+            } = told.next().unwrap_or_default();
             let at = |path: &ParagraphPath, offset: usize| {
                 Address::at(
                     now,
@@ -538,31 +626,27 @@ impl Review {
                     },
                 )
             };
+            let (mut written, mut cut) = (vec![], vec![]);
+            for own in touched.iter().filter(|own| !own.is_inner) {
+                match &own.what {
+                    Touch::Written(range) => written.push((at(&own.path, range.start), at(&own.path, range.end))),
+                    Touch::Word(_) => {}
+                    Touch::Cut(offset) => cut.push(at(&own.path, *offset)),
+                    Touch::Gone { above } => {
+                        let own_length = |own: &Arc<Paragraph>| if *above { own.text_start() } else { own.len() };
+                        cut.push(at(&own.path, now.paragraph(&own.path).map_or(0, own_length)));
+                    }
+                }
+            }
             for (path, entry) in &group.entries {
                 let own = now.paragraph(path);
                 match &entry.change {
                     Change::Edited { was, .. } => {
                         before.push(&was.own);
                         after.extend(own.map(|own| &**own));
-                        let Some(own) = own else { continue };
-                        let own = Compared::of(self, entry, was, own);
-                        for Hunk { old, new } in hunks(own.before.units(), own.after.units()) {
-                            if new.is_empty() {
-                                cut.extend((!old.is_empty()).then(|| at(path, own.places[new.start])));
-                            } else {
-                                written.push((at(path, own.places[new.start]), at(path, own.places[new.end - 1] + 1)));
-                            }
-                        }
                     }
-                    Change::Added { .. } => {
-                        after.extend(own.map(|own| &**own));
-                        written.extend(own.map(|own| (at(path, own.text_start()), at(path, own.len()))));
-                    }
-                    Change::Removed { was, place } => {
-                        before.extend(was.iter().map(|own| &*own.own));
-                        let offset = own.map_or(0, |own| if place.anchor().1 { own.text_start() } else { own.len() });
-                        cut.push(at(path, offset));
-                    }
+                    Change::Added { .. } => after.extend(own.map(|own| &**own)),
+                    Change::Removed { was, .. } => before.extend(was.iter().map(|own| &*own.own)),
                     Change::Moved { .. } => after.extend(own.map(|own| &**own)),
                 }
             }
@@ -636,6 +720,7 @@ impl Review {
                 .take(if is_filled { MOST_FILLED } else { 0 })
                 .filter_map(part);
             let parts = parts.collect();
+            let (added_objects, gone_objects) = placed(&before, &after);
             let start = now.paragraph(first).map_or(0, |own| own.text_start());
             spots.push(Spot {
                 ids: group.entries.iter().map(|(_, own)| own.id).collect(),
@@ -646,6 +731,12 @@ impl Review {
                 label: label(now, first),
                 before: (!before.is_empty() && !is_look && !is_filled).then_some(shown_before),
                 after: (!after.is_empty()).then_some(shown_after),
+                changes: if is_filled { vec![] } else { changes::first_ones(&every) },
+                change_count: if is_filled { 0 } else { every.len() },
+                every: every.into(),
+                touched: touched.into(),
+                added_objects,
+                gone_objects,
                 written: if is_look { vec![] } else { written },
                 cut,
                 paragraphs: paths.iter().take(MOST).map(|own| Address::of(now, own)).collect(),
@@ -676,6 +767,12 @@ impl Review {
                 can_revert: own.key != SettingKey::Sections,
                 before: None,
                 after: None,
+                changes: vec![],
+                change_count: 0,
+                every: Arc::from([]),
+                touched: Arc::from([]),
+                added_objects: vec![],
+                gone_objects: vec![],
                 written: vec![],
                 cut: vec![],
                 paragraphs: vec![],
@@ -702,6 +799,12 @@ impl Review {
                 label: None,
                 before: None,
                 after: Some(shorten(&title)),
+                changes: vec![],
+                change_count: 0,
+                every: Arc::from([]),
+                touched: Arc::from([]),
+                added_objects: vec![],
+                gone_objects: vec![],
                 written: vec![],
                 cut: vec![],
                 paragraphs: vec![],
@@ -794,16 +897,35 @@ impl Review {
     }
 }
 
+/// 토막을 구할 것들. 모양만 바꾼 것과 옮긴 것은 글이 그대로다.
+fn works(groups: &[Group]) -> Vec<Work<'_>> {
+    let mut out = vec![];
+    for (spot, group) in groups.iter().enumerate() {
+        if matches!(group.kind, SpotKind::Look | SpotKind::Moved) {
+            continue;
+        }
+        out.extend(group.entries.iter().map(|(path, entry)| Work {
+            spot,
+            path,
+            entry,
+            is_alone: group.kind == SpotKind::Filled,
+        }));
+    }
+    // 묶음은 나오는 차례지만, 템플릿을 채운 묶음은 뒤의 문단까지 품는다.
+    out.sort_by(|a, b| (a.path, a.entry.order()).cmp(&(b.path, b.entry.order())));
+    out
+}
+
 /// 넘겨주고 넘겨받은 설정을 뺀 두 문단
-struct Compared {
-    before: Paragraph,
-    after: Paragraph,
+pub(super) struct Compared {
+    pub before: Paragraph,
+    pub after: Paragraph,
     /// `after`의 글자마다 지금 문단에서의 자리
-    places: Vec<usize>,
+    pub places: Vec<usize>,
 }
 
 impl Compared {
-    fn of(review: &Review, entry: &Entry, was: &Was, own: &Paragraph) -> Compared {
+    pub(super) fn of(review: &Review, entry: &Entry, was: &Was, own: &Paragraph) -> Compared {
         let Change::Edited { borrowed, lent, .. } = &entry.change else {
             return Compared {
                 before: Paragraph::clone(&was.own),
@@ -901,6 +1023,25 @@ fn count_others(now: &Document, paths: &[ParagraphPath], look: &mut Look, descri
             }) += 1;
         }
     }
+}
+
+/// 앞의 문단들에는 없던 것과, 지금은 없는 것의 갈래
+fn placed(before: &[&Paragraph], after: &[&Paragraph]) -> (Vec<&'static str>, Vec<&'static str>) {
+    let kinds = |own: &[&Paragraph]| -> Vec<&'static str> {
+        let all = own.iter().flat_map(|own| own.controls());
+        all.map(|(_, own)| kind_of(own))
+            .filter(|own| *own != "unknown")
+            .collect()
+    };
+    let (mut olds, mut news) = (kinds(before), kinds(after));
+    news.retain(|own| match olds.iter().position(|old| old == own) {
+        Some(at) => {
+            olds.remove(at);
+            false
+        }
+        None => true,
+    });
+    (news, olds)
 }
 
 /// 표의 칸을 부르는 말: 같은 줄의 바로 앞 칸, 없으면 같은 열의 맨 위 칸의 글. 길면 이름이 아니다.

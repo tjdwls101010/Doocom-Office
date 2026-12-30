@@ -284,7 +284,8 @@ struct HistoryDetail { page, kind, text, was }
 struct HistoryStep { id, name, at, kind, is_undone, is_now, saved, taken }
 struct LeftBehind { lost, in_file }
 struct LocatedReport { preserved, rewritten, relined, removed, lost }
-struct Look { char, para, style, mixed, object, body, inside, others_body, others_inside }
+struct Look { char, para, style, mixed, object, body, inside, others_body, others_inside, was }
+struct LookBefore { char, para, style }
 struct MergedCell { op, given, used }
 struct MissingFont { own, from, to }
 struct ObjectAddress
@@ -302,16 +303,19 @@ struct Query { text, regex, match_case, whole_word, char, para, style }
 struct Reading
 struct RepeatedText { kind, list, area, has_caret }
 struct Reverted { done, left }
-struct ReviewMark { id, number, kind, line, inside, starts, written, cut, lines }
+struct ReviewGap { area, is_inside, is_above, changes }
+struct ReviewMark { id, number, kind, line, inside, starts, written, words, cut, lines, rows, gone, changes }
 struct ReviewReport { spots, figures, looks_kept, unfilled, unfilled_page }
+struct ReviewRow { area, is_inside, is_written, changes }
 struct Running { shown, kind, pages, object, from_page, text, alignment }
 struct Scope
 struct Script { rev, ops }
 struct ScriptOutcome { pages_before, pages_after, changed, said, changed_tables, names, first_moved, merged_cells, substituted_fonts, unfilled, unknown }
 struct Session
+struct ShownChange { before, after, head, tail, at, is_cut }
 struct SkippedPicture { at, reason }
 struct Snapshot
-struct Spot { ids, number, kind, at, page, label, before, after, written, cut, paragraphs, count, parts, look, setting, can_revert }
+struct Spot { ids, number, kind, at, page, label, before, after, changes, change_count, added_objects, gone_objects, written, cut, paragraphs, count, parts, look, setting, can_revert }
 struct Statistics { characters, characters_without_spaces, words, paragraphs, every_paragraph, sections, pages, tables, pictures }
 struct StyleEntry { name, english_name, kind, font, size, bold, italic, color, next }
 struct StyleUse { name, paragraphs }
