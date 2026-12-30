@@ -116,6 +116,10 @@ fn ask(session: &mut Session, name: &str, params: Value) -> Result<Value, String
                 own.y * 100.0
             )))
         }
+        "pickable" => {
+            let own: Spot = read(params)?;
+            Ok(json!(session.pickable_at(own.page, own.x * 100.0, own.y * 100.0)))
+        }
         "gap" => {
             let own: Spot = read(params)?;
             Ok(gap(session, &own))

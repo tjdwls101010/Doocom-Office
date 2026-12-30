@@ -426,6 +426,34 @@ fn 점을_눌러_그림과_글상자를_고른다() {
 }
 
 #[test]
+fn 누르기_전에_무엇이_골라질지_묻는다() {
+    let mut session = workshop();
+    let pages = session.pages().iter().len();
+    let places: Vec<_> = (0..pages)
+        .flat_map(|page| session.geometry(page).objects.into_iter().map(move |own| (page, own)))
+        .collect();
+    let place = |kind: &str| places.iter().find(|(_, own)| own.kind == kind).unwrap().clone();
+    let ((on, picture), (page, text_box), (over, table)) = (place("picture"), place("text_box"), place("table"));
+    let before = serde_json::to_value(session.selected()).unwrap();
+    let mut at = |page: usize, x: f64, y: f64| {
+        let own = session.pickable_at(page, x * 100.0, y * 100.0);
+        own.map(|own| own.to_string())
+    };
+    assert_eq!(at(on, picture.x + 10.0, picture.y + 7.0).as_deref(), Some("s1/p5/o1"));
+    assert_eq!(at(page, text_box.x + 15.0, text_box.y + 7.5), None, "안쪽은 글이다");
+    assert_eq!(
+        at(page, text_box.x + 1.0, text_box.y + 7.5).as_deref(),
+        Some("s1/p5/o2")
+    );
+    assert_eq!(at(over, table.x + 20.0, table.y + 5.0), None, "표는 고르지 않는다");
+    assert_eq!(
+        serde_json::to_value(session.selected()).unwrap(),
+        before,
+        "묻기만 하면 고른 것이 그대로다"
+    );
+}
+
+#[test]
 fn 새_개체는_한글처럼_세어질_번호의_갈래를_갖는다() {
     let mut session = workshop();
     run(

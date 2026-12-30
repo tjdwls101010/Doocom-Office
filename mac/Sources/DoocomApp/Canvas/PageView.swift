@@ -104,6 +104,7 @@ public final class PageView: NSView, ShowsAccent {
     private(set) var repeatedKind: RepeatedText.Kind?
     /// 고치는 중인 그 글의 주소
     private(set) var repeatedAt: String?
+    private var repeatedPage: Int?
     /// 고치고 있는 머리말이 어느 쪽에도 보이지 않는다.
     private(set) var isOutOfSight = false
     /// 본문이 아닌 것을 고치고 있는가. 그동안 본문은 옅다.
@@ -329,8 +330,10 @@ public final class PageView: NSView, ShowsAccent {
         let isHidden = now == nil && session.isRepeatedHidden
         // 보이지 않는 채로 고쳐지면 거듭 알린다.
         if isHidden != isOutOfSight || isHidden && contentChanged { delegate?.pageView(self, isOutOfSight: isHidden) }
-        guard (now?.at, isHidden) != (repeatedAt, isOutOfSight) else { return }
-        (repeatedKind, repeatedAt, isOutOfSight) = (now?.kind, now?.at, isHidden)
+        // 머리말의 개체는 고치고 있는 쪽에서만 잡힌다. 같은 머리말이라도 쪽을 옮기면 다시 묻는다.
+        let page = now == nil ? nil : session.caret.page
+        guard (now?.at, isHidden, page) != (repeatedAt, isOutOfSight, repeatedPage) else { return }
+        (repeatedKind, repeatedAt, isOutOfSight, repeatedPage) = (now?.kind, now?.at, isHidden, page)
         handles.forget()
         marks.forget()
         lineNumbers.forget()
@@ -540,7 +543,7 @@ public final class PageView: NSView, ShowsAccent {
         if event.modifierFlags.contains(.command), delegate?.pageView(self, opensLinkOnPage: target.page, at: target.point) == true { return }
         // 본문을 고치는 중에 머리말을 두 번 누르면 거기로 들어간다. 이미 들어가 있으면 낱말을 고르는 것이다.
         // 다음 쪽으로 이어진 표의 위 테두리는 머리말에 붙어 있다. 선을 눌렀으면 표다. 머리말 자리에 띄운 로고처럼 첫 누름이 개체를 골랐으면 그 개체다.
-        if event.clickCount == 2, repeatedKind == nil, [.content, .margin].contains(Press.at(point, in: self).press), enterRepeated(onPage: target.page, at: target.point) {
+        if event.clickCount == 2, repeatedKind == nil, [.content, .margin, .object].contains(Press.at(point, in: self).press), enterRepeated(onPage: target.page, at: target.point) {
             (cellAnchor, dragUnit) = (nil, nil)
             return refresh(scrollToCaret: false)
         }
@@ -667,7 +670,7 @@ public final class PageView: NSView, ShowsAccent {
             // 누른 채 오래 있다 놓으면 `clickCount`가 0이다. 그때도 누른 것이다.
             let isOnLine = event.clickCount > 1 && Press.isOnLine(of: table, point, in: self)
             if opens, isOnLine { openTable(table, at: point) } else if event.clickCount < 3 || !isOnLine { click(event) }
-        case .size, .margin, .content: break
+        case .size, .margin, .object, .content: break
         }
     }
 
@@ -740,10 +743,14 @@ public final class PageView: NSView, ShowsAccent {
             hovered = nil
             return NSCursor.arrow.set()
         }
-        let press = Press.at(point, extending: modifiers.contains(.shift), in: self).press.once
+        // 누르기와 같은 차례로 본다: 변경의 번호, ⌘과 함께 연 링크, 그다음이 `Press`다.
+        guard reviewMarks.badge(at: point) == nil else {
+            hovered = nil
+            return NSCursor.pointingHand.set()
+        }
         let target = pagePoint(point)
-        let link = press == .content ? session.under(onPage: target.page, at: target.point)?.link : nil
-        (link != nil && modifiers.contains(.command) ? NSCursor.pointingHand : press.cursor).set()
+        let link = session.under(onPage: target.page, at: target.point)?.link
+        (link != nil && modifiers.contains(.command) ? NSCursor.pointingHand : Press.at(point, extending: modifiers.contains(.shift), in: self).press.cursor).set()
         guard link?.at != hovered?.link.at || link == nil else { return }
         hovered = link.map { ($0, point) }
     }

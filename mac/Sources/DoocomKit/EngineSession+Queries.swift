@@ -133,6 +133,9 @@ extension EngineSession {
     /// 이 점 바로 아래의 글자와 링크. 커서를 옮기지 않는다. 글자도 링크가 걸린 개체도 없으면 `nil`이다.
     public func under(onPage page: Int, at point: CGPoint) -> Under? { ask("under", ["page": .number(Double(page)), "x": .number(point.x), "y": .number(point.y)]) }
 
+    /// 이 점을 누르면 골라지는 개체의 주소. `selectObject`와 같은 답이고, 아무것도 바꾸지 않는다.
+    public func pickable(onPage page: Int, at point: CGPoint) -> String? { ask("pickable", ["page": .number(Double(page)), "x": .number(point.x), "y": .number(point.y)]) }
+
     /// 글 뒤에 깔린 개체의 이 점을 글이 덮고 있는가
     public func isText(over object: String, onPage page: Int, at point: CGPoint) -> Bool { ask("text_over", ["object": .string(object), "page": .number(Double(page)), "x": .number(point.x), "y": .number(point.y)]) ?? false }
 

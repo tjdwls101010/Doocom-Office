@@ -505,7 +505,8 @@ struct EditingTests {
         let text = try #require(session.areas(from: "s1/p8@0", to: "s1/p8@5").first).rect
         for step in 0...20 {
             let at = CGPoint(x: text.midX, y: text.minY + text.height * CGFloat(step) / 20)
-            #expect(Press.at(view.viewRect(PagePlace(page: 0, rect: CGRect(origin: at, size: .zero))).origin, in: view).press == .content, "\(step)")
+            let press = Press.at(view.viewRect(PagePlace(page: 0, rect: CGRect(origin: at, size: .zero))).origin, in: view).press
+            #expect(!press.isLine && press.once == .content, "\(step)")
         }
         try drag(CGPoint(x: text.minX + 1, y: text.minY + 0.5), CGPoint(x: text.maxX, y: text.minY + 1))
         #expect(try table() == before && session.context?.selected.kind == .text)

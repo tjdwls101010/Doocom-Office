@@ -195,30 +195,32 @@ impl Session {
         own.any(|own| is_behind(&own.control) && page.text_covers(&own.area, x, y))
     }
 
-    /// 쪽 위의 한 점을 눌러 그림, 도형, 수식을 고른다. 글상자는 테두리를 눌러야 고르고, 안쪽을 누르면 글을 고치려는 것이다. 표는 칸을 고치는 일이 많아 고르지 않는다. 고른 것이 없으면 거짓이고 아무것도 바뀌지 않는다.
-    pub fn select_object_at(&mut self, page: usize, x: f64, y: f64) -> bool {
+    /// 쪽 위의 한 점을 누르면 고를 그림, 도형, 수식. 글상자는 테두리를 눌러야 고르고, 안쪽을 누르면 글을 고치려는 것이다. 표는 칸을 고치는 일이 많아 고르지 않는다. 아무것도 바꾸지 않아, 누르기 전에 물을 수 있다.
+    pub fn pickable_at(&mut self, page: usize, x: f64, y: f64) -> Option<ObjectAddress> {
         /// 글상자의 테두리로 보는 폭(4pt)
         const EDGE: f64 = 400.0;
-        let Some(object) = self.object_at(page, x, y) else {
-            return false;
-        };
+        let object = self.object_at(page, x, y)?;
         let pages = self.active_pages();
-        let owner = object.resolve(self.document()).ok();
-        let own = pages.iter().nth(page).and_then(|page| {
-            let mut objects = page.objects().iter();
-            objects.find(|own| Some(&own.owner) == owner.as_ref()).cloned()
-        });
-        let Some(own) = own else { return false };
+        let owner = object.resolve(self.document()).ok()?;
+        let own = pages
+            .iter()
+            .nth(page)?
+            .objects()
+            .iter()
+            .find(|own| own.owner == owner)?;
         let kind = kind_of(&own.control);
         let area = own.area;
         let (left, top) = (f64::from(area.left.0), f64::from(area.top.0));
         let (right, bottom) = (left + f64::from(area.width.0), top + f64::from(area.height.0));
         let near = |at: f64, edge: f64| (at - edge).abs() <= EDGE;
         let on_edge = near(x, left) || near(x, right) || near(y, top) || near(y, bottom);
-        if kind == "table" || kind == "text_box" && !on_edge {
-            return false;
-        }
-        self.select_object(&object).is_ok()
+        (kind != "table" && (kind != "text_box" || on_edge)).then_some(object)
+    }
+
+    /// 쪽 위의 한 점을 눌러 `pickable_at`이 말하는 것을 고른다. 고를 것이 없으면 거짓이고 아무것도 바뀌지 않는다.
+    pub fn select_object_at(&mut self, page: usize, x: f64, y: f64) -> bool {
+        self.pickable_at(page, x, y)
+            .is_some_and(|object| self.select_object(&object).is_ok())
     }
 
     /// 지금 고른 것
