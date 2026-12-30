@@ -12,6 +12,7 @@
 - **0.5.1에 들어간 것**(#353~#355): 앱과 엔진의 말을 macOS의 말로 다듬은 것(문구 390개쯤).
 - **0.5.2에 들어간 것**(#357~#365, 계획 1단계): 다른 데스크탑의 윈도우에도 탭으로 열기(`Document/Tabs.swift`의 대기열), 누르면 할 일을 말하는 커서(`Press.object`), 선택한 글자 수(`crates/engine/src/count.rs`), 문서 아이콘(`mac/Icon/main.swift`), GitHub에서 엔진을 저장해 두고 쓰기.
 - **0.6.0에 들어간 것**(#366~, 계획 2단계): 바뀐 곳을 옛 글과 지금 글로 보이기. 엔진이 토막과 줄을 내고(`crates/engine/src/review/changes.rs`, 표의 칸 짝짓기는 `cells.rs`), 목록과 카드의 두 줄(`Changes/DiffLines.swift`), 종이의 줄 띠(`Canvas/ReviewMarks.swift`), 줄 아래에 뜨는 판(`Changes/ChangePeek.swift`, 띄우고 거두는 것은 `ChangePeeker.swift`)이 그것을 쓴다. 기록 탭의 번호와 지난 시간과 이전 시점의 띠, 사이드바 아래의 설정 단추.
+- **0.6.1에 들어간 것**(#382, #383): 고친 직후에도 종이의 번호를 누르면 목록에서 골라지는 것(`renewChanges`), 고른 그림의 꼭지점에 대각선 크기 조절 커서(`Press.resizing`). 막대가 있는 커서는 표의 경계에만 쓴다.
 
 ## 최신 수치 (2026-12-26, 처음 보는 문서는 2026-12-25)
 
