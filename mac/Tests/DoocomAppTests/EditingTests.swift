@@ -866,7 +866,7 @@ struct EditingTests {
         own.window.refreshNow()
         let corner = own.page.viewRect(PagePlace(page: 0, rect: CGRect(x: equation.rect.maxX, y: equation.rect.maxY, width: 0, height: 0))).origin
         #expect(own.page.handles.knobs(equation, in: own.page).isEmpty)
-        #expect(Press.at(corner, in: own.page).press.cursor != .crosshair)
+        if case .size = Press.at(corner, in: own.page).press { Issue.record("바꿀 수 없는 크기를 잡는다") }
         #expect(own.session.context?.isObjectPicked == true, "고르는 것은 된다")
     }
 
@@ -879,7 +879,7 @@ struct EditingTests {
         #expect(view.handles.knobs(own, in: view).count == count)
         let middle = view.viewRect(PagePlace(page: try object(Report.box).page, rect: own.rect))
         #expect(Press.at(CGPoint(x: middle.midX, y: middle.midY), in: view).press.cursor == .openHand)
-        #expect(Press.at(CGPoint(x: middle.maxX + 2, y: middle.maxY + 2), in: view).press.cursor == .crosshair)
+        #expect(Press.at(CGPoint(x: middle.maxX + 2, y: middle.maxY + 2), in: view).press == .size(object: Report.box, x: 1, y: 1))
     }
 
     /// 배포용 문서는 엔진이 고치기를 거절한다. 할 수 없는 일은 시작부터 되는 것처럼 보이지 않아야 한다.

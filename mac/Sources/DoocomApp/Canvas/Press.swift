@@ -119,13 +119,36 @@ extension Press {
     var cursor: NSCursor {
         switch self {
         case .border(_, let axis, _): axis == "column" ? .resizeLeftRight : .resizeUpDown
-        case .size(_, let x, let y): x == 0 ? .resizeUpDown : y == 0 ? .resizeLeftRight : .crosshair
+        case .size(_, let x, let y): Self.resizing(x, y)
         case .move: .openHand
         case .anchored, .object, .edge: .arrow
         case .change: .pointingHand
         case .margin: Self.rightArrow
         case .content: .iBeam
         }
+    }
+
+    /// 대각선 화살표. `falls`면 왼쪽 위에서 오른쪽 아래로다. macOS 14에는 공개된 대각선 커서가 없어 좌우의 것을 기울인다.
+    static func slanted(falls: Bool) -> NSCursor {
+        let own = NSCursor.resizeLeftRight.image
+        let side = max(own.size.width, own.size.height)
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            let turn = NSAffineTransform()
+            turn.translateX(by: rect.midX, yBy: rect.midY)
+            turn.rotate(byDegrees: falls ? -45 : 45)
+            turn.concat()
+            own.draw(in: CGRect(x: -own.size.width / 2, y: -own.size.height / 2, width: own.size.width, height: own.size.height))
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: side / 2, y: side / 2))
+    }
+    private static let (falling, rising) = (slanted(falls: true), slanted(falls: false))
+
+    /// 고른 개체의 손잡이. 틀의 크기를 바꾸는 커서라 가운데에 막대가 없다. 막대가 있는 것은 칸막이를 옮기는 커서이고, 표의 경계가 쓴다.
+    private static func resizing(_ x: Int, _ y: Int) -> NSCursor {
+        guard #available(macOS 15, *) else { return x == 0 ? .resizeUpDown : y == 0 ? .resizeLeftRight : x == y ? falling : rising }
+        let sides: UInt = (y < 0 ? 1 : y > 0 ? 4 : 0) | (x < 0 ? 2 : x > 0 ? 8 : 0)
+        return NSCursor.FrameResizePosition(rawValue: sides).map { .frameResize(position: $0, directions: .all) } ?? .arrow
     }
 
     /// 오른쪽 위를 가리키는 화살표. 여백에서 누르면 오른쪽의 줄이 골라진다는 뜻이다.

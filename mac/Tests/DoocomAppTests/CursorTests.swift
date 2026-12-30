@@ -168,6 +168,39 @@ struct CursorTests {
         view.setZoom(1)
     }
 
+    @Test("고른 그림의 손잡이 여덟에서는 그 방향으로 크기를 바꾸는 커서다. 꼭지점은 대각선이다")
+    func handles() throws {
+        guard #available(macOS 15, *) else { return }
+        try bench.pick(.object(Report.box))
+        let own = try object(bench) { $0.object == Report.box }
+        let rect = own.rect
+        let all: [(CGPoint, NSCursor.FrameResizePosition)] = [
+            (CGPoint(x: rect.minX, y: rect.minY), .topLeft), (CGPoint(x: rect.midX, y: rect.minY), .top), (CGPoint(x: rect.maxX, y: rect.minY), .topRight), (CGPoint(x: rect.maxX, y: rect.midY), .right),
+            (CGPoint(x: rect.maxX, y: rect.maxY), .bottomRight), (CGPoint(x: rect.midX, y: rect.maxY), .bottom), (CGPoint(x: rect.minX, y: rect.maxY), .bottomLeft), (CGPoint(x: rect.minX, y: rect.midY), .left),
+        ]
+        for (point, position) in all { #expect(try cursor(point, page: own.page) == .frameResize(position: position, directions: .all), "\(position)") }
+    }
+
+    @Test("macOS 14에는 대각선 커서가 없다. 좌우의 것을 기울여, 꼭지점마다 맞는 쪽을 가리킨다")
+    func slanted() throws {
+        /// 커서의 그림에서 이 구석의 4분의 1에 칠해진 양
+        func ink(_ cursor: NSCursor, _ right: Bool, _ top: Bool) -> CGFloat {
+            let (side, size) = (40, cursor.image.size)
+            let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: image)
+            cursor.image.draw(in: CGRect(x: (40 - size.width) / 2, y: (40 - size.height) / 2, width: size.width, height: size.height))
+            NSGraphicsContext.restoreGraphicsState()
+            var sum: CGFloat = 0
+            for x in 0..<side / 2 { for y in 0..<side / 2 { sum += image.colorAt(x: right ? side - 1 - x : x, y: top ? y : side - 1 - y)?.alphaComponent ?? 0 } }
+            return sum
+        }
+        let (down, up) = (Press.slanted(falls: true), Press.slanted(falls: false))
+        #expect(ink(down, false, true) > ink(down, true, true) * 1.5 && ink(down, true, false) > ink(down, false, false) * 1.5)
+        #expect(ink(up, true, true) > ink(up, false, true) * 1.5 && ink(up, false, false) > ink(up, true, false) * 1.5)
+        #expect(down.hotSpot == NSPoint(x: down.image.size.width / 2, y: down.image.size.height / 2))
+    }
+
     @Test("변경의 띠 위에서는 손가락이다. 여백이어도 줄을 고르는 화살표가 아니다")
     func badges() throws {
         session.startHere()
