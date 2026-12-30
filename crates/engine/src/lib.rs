@@ -85,7 +85,7 @@ pub use review::{
 pub use save_guard::SaveError;
 pub use script::{Operation, PageMove, Script, ScriptError, ScriptOutcome};
 pub use search::{Found, Query};
-pub use session::{HistoryDetail, Lock, Motion, Session};
+pub use session::{HistoryDetail, HistoryDetailKind, Lock, Motion, Session};
 pub use templates::{Template, Unfilled, templates};
 pub use text_export::TextExport;
 pub use wrong_json::told as wrong_json;

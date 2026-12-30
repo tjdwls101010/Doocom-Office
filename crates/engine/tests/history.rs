@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use doocom_engine::{HistoryStepKind, Motion, Operation, Password, Past, Session};
+use doocom_engine::{HistoryDetailKind, HistoryStepKind, Motion, Operation, Password, Past, Session};
 use doocom_model::document::Document;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -400,14 +400,24 @@ fn 줄마다_쪽과_바뀐_글을_말한다() {
     let old = workshop();
     let text = |index: usize| old.document().sections[0].paragraphs[index].plain_text();
     let ids: Vec<_> = session.history().iter().map(|own| own.id).collect();
-    let told = |session: &mut Session, id| session.history_detail(id).map(|own| (own.text, own.is_cut));
+    let told = |session: &mut Session, id| session.history_detail(id).map(|own| (own.kind, own.text, own.was));
     assert_eq!(told(&mut session, 0), None);
-    assert_eq!(told(&mut session, ids[1]), Some(("새로 쓴 말".into(), false)));
+    assert_eq!(
+        told(&mut session, ids[1]),
+        Some((HistoryDetailKind::Text, "새로 쓴 말".into(), String::new()))
+    );
     assert_eq!(
         told(&mut session, ids[2]),
-        Some((text(1).chars().take(2).collect(), true))
+        Some((
+            HistoryDetailKind::Text,
+            String::new(),
+            text(1).chars().take(2).collect()
+        ))
     );
-    assert_eq!(told(&mut session, ids[3]), Some((text(2).trim().into(), false)));
+    assert_eq!(
+        told(&mut session, ids[3]),
+        Some((HistoryDetailKind::Look, text(2).trim().into(), String::new()))
+    );
     // 앞에 한 쪽을 넣으면, 앞서 한 일도 지금 있는 쪽을 말한다.
     assert_eq!(session.history_detail(ids[1]).unwrap().page, Some(1));
     run(
@@ -502,7 +512,7 @@ fn 줄을_바꾼_것은_저마다_한_줄이고_옮겨_간_글을_지웠다고_�
     );
     let id = session.history().last().unwrap().id;
     let own = session.history_detail(id).unwrap();
-    assert_eq!((&own.text[..], own.is_cut), ("새 글", false));
+    assert_eq!((&own.text[..], &own.was[..]), ("새 글", ""));
     let mut session = workshop();
     write(&mut session, "s1/p1", "가", 0);
     session.type_text("\n", millis(3000)).unwrap();
@@ -682,9 +692,13 @@ fn 재기() {
     let list = start.elapsed();
     let mut slowest = Duration::ZERO;
     for own in steps.iter().skip(1).step_by(97) {
-        let start = std::time::Instant::now();
-        assert_eq!(session.history_detail(own.id).unwrap().text, "끼움");
-        slowest = slowest.max(start.elapsed());
+        // 다른 일이 끼어든 것을 빼려고 되풀이해 가장 빠른 것을 본다.
+        let times = (0..20).map(|_| {
+            let start = std::time::Instant::now();
+            assert_eq!(session.history_detail(own.id).unwrap().text, "끼움");
+            start.elapsed()
+        });
+        slowest = slowest.max(times.min().unwrap());
     }
     let start = std::time::Instant::now();
     session.travel(steps[3].id);
@@ -697,18 +711,18 @@ fn 재기() {
 
 #[test]
 fn 바꾼_글은_낱말과_수의_전체로_말한다() {
-    // 앞의 글, 뒤의 글, 기록에 보일 지금 글. 글자가 같은 앞뒤만 떼면 "0"이나 "가"가 남아 무엇이 바뀌었는지 모른다.
+    // 앞의 글, 뒤의 글, 기록에 보일 옛 글과 지금 글. 글자가 같은 앞뒤만 떼면 "0"이나 "가"가 남아 무엇이 바뀌었는지 모른다.
     let cases = [
-        ("값은 3,000이다", "값은 3,500이다", "3,500"),
-        ("값은 3,000이다", "값은 30,000이다", "30,000"),
-        ("세율은 1.5배", "세율은 1.7배", "1.7배"),
-        ("예산은 3억 원으로 한다", "예산은 5억 원으로 한다", "5억 원"),
-        ("조사 결과를 본다", "조사 결과가 본다", "결과가"),
-        ("참 좋다 😀 끝", "참 좋다 😁 끝", "😁"),
-        ("그렇게 한다.", "그렇게 한다!", "!"),
-        ("가 나 다", "가 라 다", "라"),
+        ("값은 3,000이다", "값은 3,500이다", "3,000", "3,500"),
+        ("값은 3,000이다", "값은 30,000이다", "3,000", "30,000"),
+        ("세율은 1.5배", "세율은 1.7배", "1.5배", "1.7배"),
+        ("예산은 3억 원으로 한다", "예산은 5억 원으로 한다", "3억 원", "5억 원"),
+        ("조사 결과를 본다", "조사 결과가 본다", "결과를", "결과가"),
+        ("참 좋다 😀 끝", "참 좋다 😁 끝", "😀", "😁"),
+        ("그렇게 한다.", "그렇게 한다!", ".", "!"),
+        ("가 나 다", "가 라 다", "나", "라"),
     ];
-    for (before, after, wanted) in cases {
+    for (before, after, was, wanted) in cases {
         let mut session = sample();
         for (from, to) in [("라마바", before), (before, after)] {
             run(
@@ -718,6 +732,138 @@ fn 바꾼_글은_낱말과_수의_전체로_말한다() {
             );
         }
         let id = session.history().last().unwrap().id;
-        assert_eq!(session.history_detail(id).unwrap().text, wanted, "{before} → {after}");
+        let own = session.history_detail(id).unwrap();
+        assert_eq!((&own.was[..], &own.text[..]), (was, wanted), "{before} → {after}");
     }
+}
+
+/// 마지막 줄에서 한 일: 갈래, 옛것, 지금 것
+fn last(session: &mut Session) -> (HistoryDetailKind, String, String) {
+    let id = session.history().last().unwrap().id;
+    let own = session.history_detail(id).unwrap();
+    (own.kind, own.was, own.text)
+}
+
+#[test]
+fn 개체를_넣고_지우고_바꾼_것은_그_갈래를_말한다() {
+    use HistoryDetailKind::{Look, Object, Setting, Text};
+    let told = |kind, was: &str, text: &str| (kind, was.to_owned(), text.to_owned());
+    let table = json!({ "at": "s1/p7@1", "rows": 2, "columns": 2 });
+    let mut session = workshop();
+    run(&mut session, "table.create", table.clone());
+    assert_eq!(last(&mut session), told(Object, "", "table"));
+    // 같은 문단에 하나를 더 넣어도, 있던 것과 같은 갈래라고 놓치지 않는다.
+    run(&mut session, "table.create", table);
+    assert_eq!(last(&mut session), told(Object, "", "table"));
+    run(&mut session, "object.delete", json!({ "object": "s1/p5/o1" }));
+    assert_eq!(last(&mut session), told(Object, "picture", ""));
+    // 같은 자리의 그림을 표로 바꿨다.
+    let mut session = workshop();
+    let batch = json!([
+        { "do": "object.delete", "with": { "object": "s1/p5/o1" } },
+        { "do": "table.create", "with": { "at": "s1/p5@2", "rows": 1, "columns": 1 } }
+    ]);
+    let ops: Vec<Operation> = serde_json::from_value(batch).unwrap();
+    session.run_all(ops, None).unwrap();
+    assert_eq!(last(&mut session), told(Object, "picture", "table"));
+    // 글과 표를 함께 넣으면 글만 말한다.
+    let batch = json!([
+        { "do": "text.insert", "with": { "at": "s1/p7@1", "text": "표 앞의 글" } },
+        { "do": "table.create", "with": { "at": "s1/p7@1", "rows": 1, "columns": 1 } }
+    ]);
+    let ops: Vec<Operation> = serde_json::from_value(batch).unwrap();
+    session.run_all(ops, None).unwrap();
+    assert_eq!(last(&mut session), told(Text, "", "표 앞의 글"));
+    // 그림의 크기만 바꾼 것은 넣거나 지운 것이 아니다.
+    let mut session = workshop();
+    run(
+        &mut session,
+        "object.resize",
+        json!({ "object": "s1/p5/o1", "width": "20pt", "height": "10pt" }),
+    );
+    assert_eq!(last(&mut session), told(Look, "", "그림상자"));
+    run(
+        &mut session,
+        "page.setup",
+        json!({ "at": "s1/p1", "set": { "landscape": true } }),
+    );
+    assert_eq!(last(&mut session), told(Setting, "", ""));
+}
+
+/// 개체 글자만 달라진 것을 글이 바뀐 것이라 하지 않는다.
+#[test]
+fn 링크와_각주를_단_것은_글을_바꾼_것이_아니다() {
+    use HistoryDetailKind::Object;
+    let told = |was: &str, text: &str| (Object, was.to_owned(), text.to_owned());
+    let mut session = workshop();
+    let link = json!({ "from": "s1/p2@0", "to": "s1/p2@2", "kind": "web", "target": "https://example.com" });
+    run(&mut session, "field.hyperlink", link);
+    assert_eq!(last(&mut session), told("", "field"));
+    let mark = json!({ "at": "s1/p3@1", "name": "여기" });
+    run(&mut session, "field.bookmark", mark);
+    assert_eq!(last(&mut session), told("", "bookmark"));
+    // 수의 가운데와 끝에 달아도 수를 바꾼 것이 아니다.
+    run(
+        &mut session,
+        "text.insert",
+        json!({ "at": "s1/p7@0", "text": "예산은 100원 " }),
+    );
+    for at in ["s1/p7@7", "s1/p7@9"] {
+        let note = json!({ "at": at, "kind": "footnote", "text": "각주" });
+        run(&mut session, "note.insert", note);
+        assert_eq!(last(&mut session), told("", "note"), "{at}");
+    }
+}
+
+#[test]
+fn 두컴_ai가_고친_곳의_수는_그_부탁의_것이고_나중에_바뀌지_않는다() {
+    let mut session = workshop();
+    let counts = |session: &Session| {
+        session
+            .history()
+            .into_iter()
+            .filter_map(|own| own.taken)
+            .collect::<Vec<_>>()
+    };
+    let edit = |at: &str, text: &str| json!({ "do": "text.insert", "with": { "at": at, "text": text } });
+    ask(&mut session, json!([edit("s1/p1@1", "하나"), edit("s1/p3@0", "둘")])).unwrap();
+    // 앞 부탁의 둘을 확인하지 않은 채 넣은 둘째 부탁은 하나다.
+    ask(&mut session, json!([edit("s1/p7@0", "셋")])).unwrap();
+    assert_eq!(counts(&session), [2, 1]);
+    session.accept_all();
+    assert_eq!(counts(&session), [2, 1]);
+    session.undo();
+    session.redo();
+    assert_eq!(counts(&session), [2, 1]);
+    write(&mut session, "s1/p2", "사람", 0);
+    assert_eq!(session.history().last().unwrap().taken, None);
+}
+
+#[test]
+fn 이후_작업의_수는_무엇을_한_뒤에도_새로_센_것과_같다() {
+    let mut session = workshop();
+    let own = |session: &Session| {
+        // 되돌린 줄을 목록에서 세면 같다. 되돌리기로만 돌아갔으면 0이다.
+        let undone = session.history().iter().filter(|own| own.is_undone).count();
+        (session.left_behind().count(), undone)
+    };
+    for (at, text) in [("s1/p1", "하나"), ("s1/p2", "둘"), ("s1/p3", "셋")] {
+        write(&mut session, at, text, 0);
+    }
+    let ids: Vec<u64> = session.history().iter().map(|own| own.id).collect();
+    assert_eq!(own(&session), (0, 0));
+    session.undo();
+    assert_eq!(own(&session), (0, 1), "⌘Z로 돌아간 것은 세지 않는다");
+    session.redo();
+    assert!(session.travel(ids[1]));
+    assert_eq!(own(&session), (2, 2));
+    session.redo();
+    assert_eq!(own(&session), (1, 1));
+    assert!(session.travel(0));
+    assert_eq!(own(&session), (3, 3));
+    write(&mut session, "s1/p4", "새 일", 9000);
+    assert_eq!(own(&session), (0, 0));
+    let dropped = session.dropped_work()[0].id;
+    assert!(session.restore_dropped(dropped));
+    assert_eq!(own(&session), (0, 0));
 }

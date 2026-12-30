@@ -19,7 +19,7 @@ pub struct DoocomSession {
 /// 이 헤더와 라이브러리가 맞는지 확인하는 번호. 함수의 꼴이 바뀌면 올린다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_abi_version() -> u32 {
-    15
+    16
 }
 
 /// # Safety
@@ -232,7 +232,7 @@ pub unsafe extern "C" fn doocom_follow(session: &mut DoocomSession, path: *const
     });
 }
 
-/// 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters", "editable", "undo_name", "redo_name", "lock"}`. `lock`은 파일의 암호와, 저장하면 그것이 어떻게 되는지다(`none`, `locked`, `will_lock`, `will_unlock`, `will_change`). 이름은 되돌리거나 다시 실행할 일의 이름이고, 없으면 null이다. 글자 수는 문서 정보처럼 표, 글상자, 주석의 글까지 세고, 배포용 문서면 `editable`이 거짓이다.
+/// 창이 보여 줄 상태: `{"modified", "can_undo", "can_redo", "page", "pages", "characters", "editable", "undo_name", "redo_name", "left_behind", "lock"}`. `left_behind`는 작업 기록에서 이전 시점으로 가 있는 동안 그 뒤에 있는 줄의 수다. `lock`은 파일의 암호와, 저장하면 그것이 어떻게 되는지다(`none`, `locked`, `will_lock`, `will_unlock`, `will_change`). 이름은 되돌리거나 다시 실행할 일의 이름이고, 없으면 null이다. 글자 수는 문서 정보처럼 표, 글상자, 주석의 글까지 세고, 배포용 문서면 `editable`이 거짓이다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_state(session: &mut DoocomSession) -> *mut c_char {
     let state = guard(Value::Null, || {
@@ -245,6 +245,7 @@ pub extern "C" fn doocom_state(session: &mut DoocomSession) -> *mut c_char {
             "can_redo": session.can_redo(),
             "undo_name": session.undo_name(),
             "redo_name": session.redo_name(),
+            "left_behind": session.left_behind().count(),
             "page": page + 1,
             "pages": count,
             "characters": session.count().characters,

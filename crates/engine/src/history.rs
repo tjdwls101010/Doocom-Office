@@ -2,6 +2,7 @@ use crate::{picked::Picked, review::Review};
 use doocom_model::{document::Document, position::Position};
 use serde::Serialize;
 use std::{
+    cell::Cell,
     collections::VecDeque,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -44,8 +45,8 @@ struct Entry {
     after: Moment,
     /// 글자를 치거나 하나씩 지웠으면 마지막으로 누른 때. 같은 일을 이어서 하면 이 기록에 합친다.
     typed_at: Option<Duration>,
-    /// AI의 결과를 넣은 것이다. 앞뒤의 `review`가 다른 것만으로는 모른다. 버린 작업을 되살린 것도 그렇게 보인다.
-    is_taken: bool,
+    /// AI의 결과를 넣은 것이면 그 부탁이 고친 곳의 수. 앞뒤의 `review`가 다른 것만으로는 모른다. 버린 작업을 되살린 것도 그렇게 보인다.
+    taken: Option<usize>,
 }
 
 impl Entry {
@@ -104,6 +105,8 @@ pub struct HistoryStep {
     pub is_now: bool,
     /// 이 줄까지 한 채로 마지막으로 저장했으면 그때(1970년부터의 밀리초)
     pub saved: Option<u64>,
+    /// 두컴 AI가 한 일이면 그 부탁이 고친 곳의 수. 앞 부탁에서 남은 것은 들지 않는다.
+    pub taken: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -146,6 +149,13 @@ pub struct LeftBehind {
     pub in_file: usize,
 }
 
+impl LeftBehind {
+    /// 뒤에 있는 줄 모두
+    pub fn count(&self) -> usize {
+        self.lost + self.in_file
+    }
+}
+
 /// 기록 목록의 한 줄에 놓인 기록들의 처음과 끝, 그리고 이름
 struct Row<'a> {
     first: &'a Entry,
@@ -183,6 +193,8 @@ pub struct History {
     /// 지금까지 버린 횟수. 버린 작업의 번호다.
     dropped_count: u64,
     saved: Option<Saved>,
+    /// `left_behind`를 마지막으로 센 때의 `version`과 그 답. 화면이 칠 때마다 묻는데, 세려면 기록을 다시 묶어야 한다.
+    left: Cell<Option<(u64, LeftBehind)>>,
 }
 
 impl Default for History {
@@ -198,6 +210,7 @@ impl Default for History {
             dropped: VecDeque::new(),
             dropped_count: 0,
             saved: None,
+            left: Cell::new(None),
         }
     }
 }
@@ -239,18 +252,18 @@ impl History {
             before,
             after,
             typed_at: typed.map(|typed| typed.ended),
-            is_taken: false,
+            taken: None,
         });
         if self.done.len() > LONGEST {
             self.forgotten = self.done.pop_front().map(|own| (own.id, own.at));
         }
     }
 
-    /// `record`와 같고, AI의 결과를 넣은 것이라고 적는다.
-    pub fn record_taken(&mut self, name: &str, before: Moment, after: Moment) {
+    /// `record`와 같고, AI의 결과를 넣은 것이라고 적는다. `spots`는 그 부탁이 고친 곳의 수로, 나중에 확인하거나 되돌려도 그대로다.
+    pub fn record_taken(&mut self, name: &str, before: Moment, after: Moment, spots: usize) {
         self.record(name, before, after, None);
         if let Some(last) = self.done.back_mut() {
-            last.is_taken = true;
+            last.taken = Some(spots);
         }
     }
 
@@ -295,7 +308,7 @@ impl History {
         self.done
             .iter()
             .rev()
-            .map(|own| (&own.before, &own.after, own.is_taken))
+            .map(|own| (&own.before, &own.after, own.taken.is_some()))
     }
 
     /// 이어서 치면 합칠 기록이 있으면, 거기에 마지막으로 친 때
@@ -431,6 +444,7 @@ impl History {
             is_undone: false,
             is_now: self.done.is_empty(),
             saved: saved(self.start()),
+            taken: None,
         };
         let mut is_undone = false;
         let rows = self.rows().into_iter().map(|Row { first, last, name }| {
@@ -443,6 +457,7 @@ impl History {
                 is_undone,
                 is_now: last.id == now,
                 saved: saved(last.id),
+                taken: last.taken,
             }
         });
         std::iter::once(first).chain(rows).collect()
@@ -495,6 +510,17 @@ impl History {
 
     /// 기록 목록에서 돌아가 있는 동안, 지금 문서보다 뒤에 있는 것
     pub fn left_behind(&self) -> LeftBehind {
+        match self.left.get() {
+            Some((version, known)) if version == self.version => known,
+            _ => {
+                let own = self.count_left_behind();
+                self.left.set(Some((self.version, own)));
+                own
+            }
+        }
+    }
+
+    fn count_left_behind(&self) -> LeftBehind {
         if !self.by_travel {
             return LeftBehind::default();
         }

@@ -45,6 +45,8 @@ public struct EngineState: Decodable, Equatable, Sendable {
     /// 되돌리거나 다시 실행할 일의 이름
     public var undoName: String?
     public var redoName: String?
+    /// 작업 기록에서 이전 시점으로 가 있는 동안 그 뒤에 있는 줄의 수. ⌘Z로 돌아간 것이면 0이다.
+    public var leftBehind = 0
     /// 커서가 있는 쪽. 1부터 센다.
     public var page: Int
     public var pages: Int

@@ -31,7 +31,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashSet},
     path::Path,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 use thiserror::Error;
 
@@ -104,6 +104,8 @@ pub struct Fitted {
     /// 넣은 뒤에 화면이 물을 것을 미리 센 것. 온 문서를 바꾼 결과를 주 스레드에서 세면 화면이 0.1초 넘게 멈춘다.
     counted: Reviewed,
     outdated: Outdated,
+    /// 이번에 고친 곳의 수. `report`가 센다.
+    spots: OnceLock<usize>,
 }
 
 impl Fitted {
@@ -121,6 +123,8 @@ impl Fitted {
         let page = |path: &ParagraphPath, offset| page_of(&starts, path, offset);
         let review = Review::next(None, &self.from, &self.document, &self.steps);
         let own = review.report(&self.document, &HashSet::new(), page);
+        // 넣을 때 기록에 남긴다. 그때 다시 세면 긴 문서에서 주 스레드가 0.1초 멈춘다.
+        let _ = self.spots.set(own.spots.len());
         (!own.spots.is_empty()).then_some(own)
     }
 
@@ -218,8 +222,12 @@ impl Session {
                 }
             })
         };
+        let spots = match fitted.spots.get() {
+            Some(own) => *own,
+            None => fitted.report().map_or(0, |own| own.spots.len()),
+        };
         self.swap(
-            name,
+            (name, spots),
             fitted.document.clone(),
             fitted.layouter,
             fitted.pages,
@@ -401,6 +409,7 @@ impl Errand {
                 pages,
                 pages_before,
                 is_confirmed: false,
+                spots: OnceLock::new(),
             });
         }
         let older = (now.review.clone(), now.confirmed.clone());
@@ -488,6 +497,7 @@ impl Errand {
             pages_before,
             from,
             is_confirmed: false,
+            spots: OnceLock::new(),
         })
     }
 }

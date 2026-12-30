@@ -4,6 +4,7 @@ enum CommandError { Unknown, BadParams, BadAddress, Refused, Internal }
 enum ErrandError { Script, Outside, Setting }
 enum ExportError { NoPage, Distribution, Stopped, Drawing, Save }
 enum FileFormat { Hwp, Hwpx }
+enum HistoryDetailKind { Text, Look, Object, Setting }
 enum HistoryStepKind { Opened, Oldest, Done }
 enum ListFormat { None, Outline, Number, Bullet }
 enum Lock { None, Locked, WillLock, WillUnlock, WillChange }
@@ -58,6 +59,7 @@ fn Fitted::document
 fn Fitted::outdated
 fn Fitted::pages
 fn Fitted::report
+fn LeftBehind::count
 fn ObjectAddress::of
 fn ObjectAddress::resolve
 fn Part::describes
@@ -278,8 +280,8 @@ struct Formats { char, char_mixed, para, para_mixed, style, style_mixed, list, l
 struct Found { from, to, text, page, before, after, cell }
 struct Geometry { tables, objects, text }
 struct Heading { at, level, label, text, page }
-struct HistoryDetail { page, text, is_cut }
-struct HistoryStep { id, name, at, kind, is_undone, is_now, saved }
+struct HistoryDetail { page, kind, text, was }
+struct HistoryStep { id, name, at, kind, is_undone, is_now, saved, taken }
 struct LeftBehind { lost, in_file }
 struct LocatedReport { preserved, rewritten, relined, removed, lost }
 struct Look { char, para, style, mixed, object, body, inside, others_body, others_inside }
