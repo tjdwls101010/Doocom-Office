@@ -344,13 +344,15 @@ public struct HistoryStep: Decodable, Equatable, Sendable {
     public let kind: Kind
     /// 되돌려서 지금 문서에는 없다.
     public let isUndone, isNow: Bool
+    /// 두컴 AI가 한 일이면 그 요청이 고친 곳의 수
+    public let taken: Int?
     private let atMillis: UInt64
     private let savedMillis: UInt64?
     public var at: Date { Date(timeIntervalSince1970: Double(atMillis) / 1000) }
     /// 이 줄까지 한 채로 마지막으로 저장한 때
     public var saved: Date? { savedMillis.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
 
-    private enum CodingKeys: String, CodingKey { case id, name, kind, isUndone, isNow, atMillis = "at", savedMillis = "saved" }
+    private enum CodingKeys: String, CodingKey { case id, name, kind, isUndone, isNow, taken, atMillis = "at", savedMillis = "saved" }
 }
 
 /// 되돌린 채로 새 일을 해서 버린 작업들
@@ -384,8 +386,13 @@ public struct HistoryList: Decodable, Equatable, Sendable {
 
 /// 작업 기록의 한 줄에서 한 일
 public struct HistoryDetail: Decodable, Equatable, Sendable {
+    /// 무엇이 바뀌었는가. `text`가 새로 쓴 글인지 그저 그 자리의 글인지 이것으로 안다.
+    public enum Kind: String, Decodable, Sendable { case text, look, object, setting }
+
     public let page: Int?
+    public let kind: Kind
+    /// 지금 것. 지우기만 했으면 비고, 모양만 바꿨으면 그 문단의 처음이고, 개체면 넣은 것의 갈래(`table`, `picture`…)다.
     public let text: String
-    /// `text`가 지운 글인가
-    public let isCut: Bool
+    /// 옛것. 더하기만 했거나 모양만 바꿨으면 비었고, 개체면 지운 것의 갈래다.
+    public let was: String
 }

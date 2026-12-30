@@ -154,7 +154,10 @@ final class HistoryPane: SidebarList {
         }
     }
 
-    static func words(_ own: HistoryDetail) -> String { own.text.isEmpty ? "" : own.isCut ? "지움: \(own.text)" : own.text }
+    static func words(_ own: HistoryDetail) -> String {
+        guard own.kind != .object else { return own.text.isEmpty ? "지움: \(Dialogs.objectNames[own.was] ?? "")" : Dialogs.objectNames[own.text] ?? "" }
+        return own.text.isEmpty && !own.was.isEmpty ? "지움: \(own.was)" : own.text
+    }
     static func time(_ at: Date) -> String { at.formatted(Date.FormatStyle(locale: Locale(identifier: "ko_KR")).hour().minute()) }
 
     override func pick(_ index: Int) {

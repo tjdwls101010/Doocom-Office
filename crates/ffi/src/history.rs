@@ -12,7 +12,7 @@ pub extern "C" fn doocom_history_version(session: &DoocomSession) -> u64 {
     guard(0, || session.session.history_version())
 }
 
-/// 작업 기록의 JSON: `{"steps": [{"id", "name", "at", "kind", "is_undone", "is_now", "saved"}], "dropped": [{"id", "count", "at", "by_travel"}], "left_behind": {"lost", "in_file"}}`. `left_behind`는 목록에서 지난 때로 가 있는 동안 그 뒤에 있는 줄의 수다. `lost`는 파일에도 없어 닫으면 사라지고, `in_file`은 저장한 파일에는 있다. `kind`는 `opened`, `oldest`, `done` 가운데 하나고 맨 앞은 늘 `done`이 아니다. `at`과 `saved`는 1970년부터의 밀리초다. 버린 작업은 새것부터다.
+/// 작업 기록의 JSON: `{"steps": [{"id", "name", "at", "kind", "is_undone", "is_now", "saved", "taken"}], "dropped": [{"id", "count", "at", "by_travel"}], "left_behind": {"lost", "in_file"}}`. `left_behind`는 목록에서 지난 때로 가 있는 동안 그 뒤에 있는 줄의 수다. `lost`는 파일에도 없어 닫으면 사라지고, `in_file`은 저장한 파일에는 있다. `kind`는 `opened`, `oldest`, `done` 가운데 하나고 맨 앞은 늘 `done`이 아니다. `at`과 `saved`는 1970년부터의 밀리초다. `taken`은 두컴 AI가 한 일이면 그 부탁이 고친 곳의 수고, 아니면 null이다. 버린 작업은 새것부터다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_history(session: &DoocomSession) -> *mut c_char {
     let own = guard(None, || {
@@ -27,7 +27,7 @@ pub extern "C" fn doocom_history(session: &DoocomSession) -> *mut c_char {
     )
 }
 
-/// 작업 기록의 한 줄에서 한 일: `{"page", "text", "is_cut"}`. 없는 번호면 null이다. 쪽을 물으므로 배치가 없으면 만든다.
+/// 작업 기록의 한 줄에서 한 일: `{"page", "kind", "text", "was"}`. `kind`는 `text`, `look`, `object`, `setting`이다. `text`는 지금 것이고 `was`는 옛것이다. 개체면 `table`, `picture` 같은 갈래고, 모양만 바꿨으면 `text`는 그 문단의 처음이다. 없는 번호면 null이다. 쪽을 물으므로 배치가 없으면 만든다.
 #[unsafe(no_mangle)]
 pub extern "C" fn doocom_history_detail(session: &mut DoocomSession, id: u64) -> *mut c_char {
     let own = guard(None, || session.session.history_detail(id));

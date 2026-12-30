@@ -11,6 +11,7 @@ use crate::{
     history::{DELETING, DroppedWork, History, HistoryStep, LeftBehind, Moment, Past, TYPING, Typed},
     new_document,
     picked::{Picked, Selected},
+    queries::kind_of,
     registry::{self, CommandError, CommandInfo, Context, Lay, Outcome},
     repeated::Whereabouts,
     review::{Comparing, Review, Reviewed, SpotId},
@@ -22,7 +23,7 @@ use doocom_fonts::Fonts;
 use doocom_layout::{Area, Caret, Composing, Layouter, Pages, Spot};
 use doocom_model::{
     document::{Document, Section},
-    paragraph::{ControlKind, Inline, OBJECT, Paragraph, storable},
+    paragraph::{Control, ControlKind, Inline, OBJECT, Paragraph, storable},
     position::{ParagraphPath, Position},
     protection::{Password, Protection},
     save::{self, SaveReport},
@@ -94,10 +95,26 @@ pub struct Session {
 pub struct HistoryDetail {
     /// 바뀐 곳이 지금 있는 쪽(1부터). 그 문단이 이제 없으면 가까운 문단의 것이다.
     pub page: Option<usize>,
-    /// 새로 쓴 글의 앞부분, 지우기만 했으면 지운 글, 모양만 바꿨으면 그 문단의 처음
+    pub kind: HistoryDetailKind,
+    /// 지금 것의 앞부분. 지우기만 했으면 비고, 모양만 바꿨으면 그 문단의 처음이다. 개체면 넣은 것의 갈래(`table`, `picture`…)다.
     pub text: String,
-    /// `text`가 지운 글인가
-    pub is_cut: bool,
+    /// 옛것의 앞부분. 더하기만 했거나 모양만 바꿨으면 비었다. 개체면 지운 것의 갈래다.
+    pub was: String,
+}
+
+/// 기록 한 줄에서 바뀐 것의 갈래. 이것이 있어야 `text`가 새로 쓴 글인지 그저 그 자리의 글인지 안다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryDetailKind {
+    /// 글을 더하거나 지우거나 바꿨다. 그림이나 표도 함께 바꿨으면 글만 말한다.
+    Text,
+    /// 글도 개체도 그대로고 모양만 바꿨다.
+    Look,
+    /// 표나 그림 같은 개체를 넣거나 지우거나 다른 것으로 바꿨다.
+    Object,
+    /// 용지처럼 문단이 아닌 것만 바꿨다.
+    #[default]
+    Setting,
 }
 
 /// 바뀐 곳에서 사람에게 보일 것
@@ -155,18 +172,24 @@ fn told(before: &Document, after: &Document, own: &compare::Change) -> Told {
     let written = &new[head..new.len() - tail];
     let (text, cut) = (clean(written), clean(&old[head..old.len() - tail]));
     // 바꾼 것은 무엇이 되었는지 알게 낱말과 수의 전체로 말한다. 넣거나 지우기만 한 것은 그 글 그대로다. 다만 수의 자릿수를 고친 것은 수를 바꾼 것이다.
-    let own = Hunk {
+    let hull = Hunk {
         old: head..old.len() - tail,
         new: head..new.len() - tail,
     };
-    let wide = widened(vec![own], &old, &new).pop();
+    let wide = widened(vec![hull], &old, &new).pop();
     let is_digit = |own: &u16| char::from_u32((*own).into()).is_some_and(|own| own.is_ascii_digit());
-    let wide = wide.filter(|own| !text.is_empty() && !cut.is_empty() || old[own.old.clone()].iter().any(is_digit));
+    let wide = wide.filter(|own| match (text.is_empty(), cut.is_empty()) {
+        // 수의 가운데에 각주를 단 것처럼 개체 글자만 달라졌다.
+        (true, true) => false,
+        (false, false) => true,
+        _ => old[own.old.clone()].iter().any(is_digit),
+    });
     let (text, cut) = wide.map_or((text, cut), |own| (clean(&new[own.new]), clean(&old[own.old])));
-    let detail = |text: String, is_cut: bool| HistoryDetail {
+    let detail = |kind: HistoryDetailKind, text: String, was: String| HistoryDetail {
         page: None,
+        kind,
         text,
-        is_cut,
+        was,
     };
     // 쓴 글의 첫 글자. 줄을 바꾸고 쓴 것이면 바꾼 뒤의 줄이다.
     let first = head + written.iter().take_while(|own| **own == LINE).count();
@@ -182,19 +205,53 @@ fn told(before: &Document, after: &Document, own: &compare::Change) -> Told {
             line.unwrap_or_default().iter().copied().take(LONGEST).collect(),
         ))
     };
-    match (text.is_empty(), cut.is_empty()) {
-        (false, _) => Told {
-            at: place(first),
-            detail: detail(text, false),
-        },
-        (true, false) => Told {
-            at: place(head),
-            detail: detail(cut, true),
-        },
-        (true, true) => Told {
+    // 글의 양끝에 링크를 걸면 그 사이가 바뀐 범위지만 글은 같다.
+    if text != cut {
+        return Told {
+            at: place(if text.is_empty() { head } else { first }),
+            detail: detail(HistoryDetailKind::Text, text, cut),
+        };
+    }
+    // 글에서 개체 글자를 지우고 나면 모양만 바꾼 것과 가를 수 없다. 앞뒤 문단에 달린 것을 갈래마다 세어 본다.
+    let objects = |document: &Document, paths: &[ParagraphPath]| -> Vec<&'static str> {
+        let all = paths.iter().take(MOST).filter_map(|path| document.paragraph(path));
+        let kind = |own: &Arc<Control>| match own.kind {
+            // 링크와 누름틀, 책갈피는 문서의 갈래를 셀 때의 개체가 아니지만, 넣고 지운 것은 한 일이다.
+            ControlKind::FieldBegin => "field",
+            ControlKind::Bookmark => "bookmark",
+            ControlKind::Form => "form",
+            _ => kind_of(own),
+        };
+        let all = all.flat_map(|own| own.controls().map(|(_, own)| kind(own)).collect::<Vec<_>>());
+        all.filter(|own| *own != "unknown").collect()
+    };
+    let (gone, made) = (
+        objects(before, &own.before.paragraphs),
+        objects(after, &own.after.paragraphs),
+    );
+    let only = |own: &[&'static str], other: &[&'static str]| {
+        let mut left = other.to_vec();
+        let found = own
+            .iter()
+            .find(|own| match left.iter().position(|other| other == *own) {
+                Some(at) => {
+                    left.remove(at);
+                    false
+                }
+                None => true,
+            });
+        found.map_or(String::new(), |own| (*own).to_owned())
+    };
+    let (put, taken) = (only(&made, &gone), only(&gone, &made));
+    if !put.is_empty() || !taken.is_empty() {
+        return Told {
             at: place(0),
-            detail: detail(clean(&new), false),
-        },
+            detail: detail(HistoryDetailKind::Object, put, taken),
+        };
+    }
+    Told {
+        at: place(0),
+        detail: detail(HistoryDetailKind::Look, clean(&new), String::new()),
     }
 }
 
@@ -636,7 +693,7 @@ impl Session {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn swap(
         &mut self,
-        name: &str,
+        (name, spots): (&str, usize),
         document: Document,
         layouter: Layouter,
         pages: Pages,
@@ -698,7 +755,7 @@ impl Session {
         self.review = Some(review);
         drop(old);
         let after = self.moment();
-        self.history.record_taken(name, before, after);
+        self.history.record_taken(name, before, after, spots);
         self.history.seal();
     }
 
