@@ -178,15 +178,15 @@ fn told(before: &Document, after: &Document, own: &compare::Change) -> Told {
     };
     let wide = widened(vec![hull], &old, &new, (&[], &[])).pop();
     let is_digit = |own: &u16| char::from_u32((*own).into()).is_some_and(|own| own.is_ascii_digit());
-    // 띄어 쓰지 않은 긴 글이면 넓힌 앞부분만 보이고 바뀐 글자는 잘려 나간다. 그때는 바뀐 글자만 말한다.
-    let wide = wide.filter(|own| own.old.len().max(own.new.len()) <= LONGEST);
     let wide = wide.filter(|own| match (text.is_empty(), cut.is_empty()) {
         // 수의 가운데에 각주를 단 것처럼 개체 글자만 달라졌다.
         (true, true) => false,
         (false, false) => true,
         _ => old[own.old.clone()].iter().any(is_digit),
     });
-    let (text, cut) = wide.map_or((text, cut), |own| (clean(&new[own.new]), clean(&old[own.old])));
+    let wide = wide.map(|own| (clean(&new[own.new]), clean(&old[own.old])));
+    // 띄어 쓰지 않은 긴 글이면 넓힌 앞부분만 보이고 바뀐 글자는 잘려 나가, 두 글이 같아진다. 그때는 바뀐 글자만 말한다.
+    let (text, cut) = wide.filter(|own| own.0 != own.1).unwrap_or((text, cut));
     let detail = |kind: HistoryDetailKind, text: String, was: String| HistoryDetail {
         page: None,
         kind,

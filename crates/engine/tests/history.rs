@@ -748,6 +748,19 @@ fn 띄어_쓰지_않은_긴_글의_끝을_바꾼_것도_글을_바꾼_것이다(
         json!({ "find": { "text": "옛" }, "replace": "새", "from": "s1/p2", "to": "s1/p2" }),
     );
     assert_eq!(last(&mut session), (HistoryDetailKind::Text, "옛".into(), "새".into()));
+    // 띄어 쓴 긴 글을 통째로 고친 것은 낱말의 처음부터 보인다.
+    let (old, new) = ("이용자는 먼저 자료를 모은다. ", "이용자가 나중에 결과를 나눈다. ");
+    write(&mut session, "s1/p3@0", &old.repeat(5), 2);
+    run(
+        &mut session,
+        "text.replace",
+        json!({ "find": { "text": old.repeat(5) }, "replace": new.repeat(5) }),
+    );
+    let (_, was, now) = last(&mut session);
+    assert!(
+        was.starts_with("이용자는 먼저") && now.starts_with("이용자가 나중에"),
+        "{was} → {now}"
+    );
 }
 
 /// 마지막 줄에서 한 일: 갈래, 옛것, 지금 것
