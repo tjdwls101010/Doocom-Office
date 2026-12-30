@@ -335,6 +335,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         // 단추의 도움말이 단축키를 말한다. 상태줄은 문서의 상태가 그대로면 다시 그리지 않는다.
         refreshNow()
         workspace.status.tellKeys()
+        workspace.sidebar.tellKeys()
     }
 
     /// 이 창의 모습을 바꾼다. 다른 창은 그대로이고, 다음에 여는 창이 따른다.
