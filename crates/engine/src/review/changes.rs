@@ -20,7 +20,11 @@ use doocom_model::{
     position::{ParagraphPath, Position},
 };
 use serde::Serialize;
-use std::{ops::Range, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    ops::Range,
+    sync::Arc,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// 사람에게 보일 토막 하나. 낱말과 수의 전체로 넓힌 것이라, 되돌리는 범위와 다르다.
@@ -67,6 +71,8 @@ pub(crate) enum Touch {
 pub(super) struct Told {
     pub changes: Vec<ShownChange>,
     pub touched: Vec<Touched>,
+    /// 이으며 없앤 문단이거나 나누며 생긴 문단이고, 그 글을 주고받은 곳이 이것이다. 토막과 자리도 거기에 있다.
+    pub held_by: Option<usize>,
 }
 
 /// 토막의 글 하나는 이만큼까지다.
@@ -659,7 +665,7 @@ impl Inside<'_> {
                     .collect(),
             );
         }
-        self.take(settle(a, b).0);
+        self.take(settle(&a, &b).0);
         let olds: Vec<&Paragraph> = olds.iter().map(|own| &***own).collect();
         let news: Vec<(&ParagraphPath, &Paragraph)> = news.iter().map(|(path, own)| (path, &***own)).collect();
         self.controls(&olds, &news);
@@ -770,37 +776,95 @@ fn all_of(pairs: &[(usize, usize)], a: usize, b: usize) -> Vec<(Option<usize>, O
     out
 }
 
-/// 맞닿은 고침들의 토막. `olds`와 `news`의 같은 순번이 한 고침이고, 한쪽이 비면 더하거나 없앤 문단이다. 참이면 나누거나 이은 것으로 보아 함께 견주었다.
-fn settle(olds: Vec<Vec<Part>>, news: Vec<Vec<Part>>) -> (Vec<Raw>, bool) {
-    let sizes = |own: &[Vec<Part>]| own.iter().flatten().map(|own| own.units.len()).sum::<usize>();
-    let is_edited = |at: usize| !olds[at].is_empty() && !news[at].is_empty();
-    let count = (0..olds.len()).filter(|at| is_edited(*at)).count();
-    let may_join = count > 0 && count < olds.len() && sizes(&olds).max(sizes(&news)) <= MOST_JOINED;
-    let whole = may_join.then(|| {
-        let own = (Joined::new(olds.concat()), Joined::new(news.concat()));
-        let found = compare(&own.0, &own.1);
-        (own, found)
-    });
-    let apart: Vec<Compare> = olds
-        .iter()
-        .zip(&news)
-        .map(|(old, new)| compare(&Joined::new(old.clone()), &Joined::new(new.clone())))
-        .collect();
-    let size: usize = apart.iter().map(|own| own.size).sum();
-    match whole.filter(|(own, found)| found.size < size && moves(&olds, &news, own, found, &apart)) {
-        Some((_, found)) => (found.raws, true),
-        None => (apart.into_iter().flat_map(|own| own.raws).collect(), false),
+/// 잇고 나눈 것을 찾은 결과
+#[derive(Default)]
+struct Joints {
+    /// 함께 견준 고침들의 순번
+    joined: HashSet<usize>,
+    /// 글을 주고받아 다른 곳과 한 곳이 된 곳과, 그 곳
+    held: HashMap<usize, usize>,
+}
+
+impl Joints {
+    /// 이 곳이 드는 곳
+    fn holder(&self, mut own: usize) -> usize {
+        while let Some(by) = self.held.get(&own) {
+            own = *by;
+        }
+        own
     }
 }
 
-/// 고친 문단에서 빠진 글이 더한 문단에 있거나, 없앤 문단의 글이 고친 문단에 들어왔는가. 고친 문단의 옆에 비슷한 문단을 더한 것은, 바뀐 글자가 적더라도 나눈 것이 아니다.
-fn moves(
-    olds: &[Vec<Part>],
-    news: &[Vec<Part>],
-    (old, new): &(Joined, Joined),
-    whole: &Compare,
-    apart: &[Compare],
-) -> bool {
+/// 맞닿은 고침들의 토막. `olds`와 `news`의 같은 순번이 한 고침이고, 한쪽이 비면 더하거나 없앤 문단이다. 그 글이 옆의 고친 문단과 오갔으면 나누거나 이은 것이라, 그것들만 한 곳으로 묶어 함께 견준다.
+fn settle<'a>(olds: &[Vec<Part<'a>>], news: &[Vec<Part<'a>>]) -> (Vec<Raw>, Joints) {
+    let sizes = |own: &[Vec<Part>]| own.iter().flatten().map(|own| own.units.len()).sum::<usize>();
+    let is_edited = |at: usize| !olds[at].is_empty() && !news[at].is_empty();
+    let count = (0..olds.len()).filter(|at| is_edited(*at)).count();
+    let may_join = count > 0 && count < olds.len() && sizes(olds).max(sizes(news)) <= MOST_JOINED;
+    let mut apart: Vec<Compare> = olds
+        .iter()
+        .zip(news)
+        .map(|(old, new)| compare(&Joined::new(old.clone()), &Joined::new(new.clone())))
+        .collect();
+    // 글을 주고받은 것끼리의 묶음. 저마다 묶음의 맨 앞을 가리킨다.
+    let mut first: Vec<usize> = (0..olds.len()).collect();
+    for ((one, by), own) in if may_join {
+        moves(olds, news, &apart)
+    } else {
+        BTreeMap::new()
+    } {
+        let text = if olds[one].is_empty() { &news[one] } else { &olds[one] };
+        let letters = text.iter().flat_map(|own| own.units).filter(|own| is_letter(**own));
+        // 고친 문단의 옆에 비슷한 문단을 더한 것은 나눈 것이 아니다. 두 문단에 같은 조사가 있는 것도 글이 간 것이 아니다.
+        if own.moved * 2 > own.shared && own.shared * 4 >= letters.count() {
+            let (a, b) = (first[one].min(first[by]), first[one].max(first[by]));
+            first.iter_mut().filter(|own| **own == b).for_each(|own| *own = a);
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (at, own) in first.into_iter().enumerate() {
+        groups.entry(own).or_default().push(at);
+    }
+    let (mut raws, mut out) = (vec![], Joints::default());
+    for all in groups.into_values() {
+        let whole = all.iter().find(|at| all.len() > 1 && is_edited(**at)).map(|at| {
+            let by = olds[*at][0].owner;
+            let part = |own: &[Vec<Part<'a>>]| {
+                let own = all.iter().flat_map(|at| own[*at].iter().copied());
+                Joined::new(own.map(|own| Part { owner: by, ..own }).collect())
+            };
+            (by, compare(&part(olds), &part(news)))
+        });
+        let size: usize = all.iter().map(|at| apart[*at].size).sum();
+        let Some((by, found)) = whole.filter(|own| own.1.size < size) else {
+            raws.extend(all.into_iter().flat_map(|at| std::mem::take(&mut apart[at].raws)));
+            continue;
+        };
+        raws.extend(found.raws);
+        for own in all.iter().flat_map(|at| olds[*at].iter().chain(&news[*at])) {
+            let (own, by) = (out.holder(own.owner), out.holder(by));
+            if own != by {
+                out.held.insert(own, by);
+            }
+        }
+        out.joined.extend(all);
+    }
+    raws.iter_mut().for_each(|own| own.owner = out.holder(own.owner));
+    (raws, out)
+}
+
+/// 더하거나 없앤 문단과 고친 문단에 함께 있는 글자의 수
+#[derive(Default)]
+struct Shift {
+    shared: usize,
+    /// 그 가운데 고친 문단에서 빠졌거나 거기로 들어온 것
+    moved: usize,
+}
+
+/// 더하거나 없앤 문단마다, 고친 문단과 주고받은 글
+fn moves(olds: &[Vec<Part>], news: &[Vec<Part>], apart: &[Compare]) -> BTreeMap<(usize, usize), Shift> {
+    let (old, new) = (Joined::new(olds.concat()), Joined::new(news.concat()));
+    let whole = compare(&old, &new);
     // 이어 붙인 글에서 고침마다 시작하는 자리
     let starts = |own: &[Vec<Part>]| -> Vec<usize> {
         let mut at = 0;
@@ -814,12 +878,13 @@ fn moves(
         sizes.map(start).collect()
     };
     let (from, to) = (starts(olds), starts(news));
+    let is_edited = |at: usize| !olds[at].is_empty() && !news[at].is_empty();
     let part = |starts: &[usize], at: usize| starts.partition_point(|own| *own <= at).saturating_sub(1);
     let is_in = |all: &[Hunk], at: usize, side: fn(&Hunk) -> &Range<usize>| {
         let next = all.partition_point(|own| side(own).end <= at);
         all.get(next).is_some_and(|own| side(own).contains(&at))
     };
-    let (mut shared, mut moved) = (0, 0);
+    let mut pairs: BTreeMap<(usize, usize), Shift> = BTreeMap::new();
     let (mut i, mut j) = (0, 0);
     let end = Hunk {
         old: old.units.len()..old.units.len(),
@@ -832,19 +897,19 @@ fn moves(
             if a == b || !is_letter(old.units[x]) {
                 continue;
             }
-            let is_moved = if !news[a].is_empty() {
-                is_in(&apart[a].hunks, x - from[a], |own| &own.old)
-            } else if !olds[b].is_empty() {
-                is_in(&apart[b].hunks, y - to[b], |own| &own.new)
-            } else {
-                continue;
+            // 두 문단이 다 고친 것이거나 다 새것이면 나누거나 이은 것이 아니다.
+            let (pair, is_moved) = match (is_edited(a), is_edited(b)) {
+                (true, false) => ((b, a), is_in(&apart[a].hunks, x - from[a], |own| &own.old)),
+                (false, true) => ((a, b), is_in(&apart[b].hunks, y - to[b], |own| &own.new)),
+                _ => continue,
             };
-            shared += 1;
-            moved += usize::from(is_moved);
+            let own = pairs.entry(pair).or_default();
+            own.shared += 1;
+            own.moved += usize::from(is_moved);
         }
         (i, j) = (own.old.end, own.new.end);
     }
-    moved * 2 > shared
+    pairs
 }
 
 // ---- 곳마다 ----
@@ -874,6 +939,7 @@ fn slot(own: &Work) -> (usize, usize) {
 /// 곳마다의 토막과 자리. `works`는 문서에 나오는 차례다.
 pub(super) fn told(review: &Review, now: &Document, works: &[Work], spots: usize) -> Vec<Told> {
     let mut raws: Vec<Raw> = vec![];
+    let mut held: Vec<(usize, usize)> = vec![];
     let mut start = 0;
     while start < works.len() {
         let mut end = start + 1;
@@ -885,7 +951,7 @@ pub(super) fn told(review: &Review, now: &Document, works: &[Work], spots: usize
         {
             end += 1;
         }
-        run(review, now, &works[start..end], &mut raws);
+        held.extend(run(review, now, &works[start..end], &mut raws));
         start = end;
     }
     let mut out: Vec<Told> = (0..spots).map(|_| Told::default()).collect();
@@ -935,11 +1001,14 @@ pub(super) fn told(review: &Review, now: &Document, works: &[Work], spots: usize
             });
         }
     }
+    for (own, by) in held {
+        out[own].held_by = Some(by);
+    }
     out
 }
 
-/// 맞닿은 고침들. 문단을 고친 것 옆에 더하거나 없앤 문단이 있으면 나누거나 이은 것일 수 있다.
-fn run(review: &Review, now: &Document, works: &[Work], out: &mut Vec<Raw>) {
+/// 맞닿은 고침들. 문단을 고친 것 옆에 더하거나 없앤 문단이 있으면 나누거나 이은 것일 수 있다. 그러면 다른 곳에 든 곳과 그 곳의 짝을 준다.
+fn run(review: &Review, now: &Document, works: &[Work], out: &mut Vec<Raw>) -> Vec<(usize, usize)> {
     let compared: Vec<Option<Compared>> = works
         .iter()
         .map(|own| match &own.entry.change {
@@ -981,16 +1050,16 @@ fn run(review: &Review, now: &Document, works: &[Work], out: &mut Vec<Raw>) {
         olds.push(old);
         news.push(new);
     }
-    let (raws, is_joined) = settle(olds, news);
+    let (raws, joints) = settle(&olds, &news);
     out.extend(raws);
-    for own in works.iter().filter(|_| !is_joined) {
+    for (_, own) in works.iter().enumerate().filter(|own| !joints.joined.contains(&own.0)) {
         // 빈 문단을 없앤 것은 견줄 글이 없지만 자리는 있다.
         if let Change::Removed { was, place } = &own.entry.change
             && was.iter().all(|own| Seen::of(&own.own).units.is_empty())
         {
             let (path, above) = place.anchor();
             out.push(Raw {
-                owner: own.spot,
+                owner: joints.holder(own.spot),
                 before: String::new(),
                 after: String::new(),
                 head: String::new(),
@@ -1003,7 +1072,7 @@ fn run(review: &Review, now: &Document, works: &[Work], out: &mut Vec<Raw>) {
     // 안에 든 글. 글만 고친 문단의 것은 거기서 따로 센다.
     for own in works {
         let mut inside = Inside {
-            owner: own.spot,
+            owner: joints.holder(own.spot),
             is_inner: false,
             near: None,
             out,
@@ -1021,6 +1090,7 @@ fn run(review: &Review, now: &Document, works: &[Work], out: &mut Vec<Raw>) {
             _ => {}
         }
     }
+    joints.held.into_iter().collect()
 }
 
 /// 한 곳에서 답에 적을 토막의 수와 글자의 수. 온 문서를 고친 것까지 다 적으면 답이 수십 MB다.

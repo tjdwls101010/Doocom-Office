@@ -1181,3 +1181,113 @@ fn 글이_없는_표를_넣고_지우면_갈래로_말한다() {
         assert_eq!(gone, ["table"]);
     }
 }
+
+/// 두 문단을 하나로 줄여 쓰거나, 고치며 둘로 나눈 것은 한 곳이다. 갈라 두면 빠진 문단은 할 말이 없는 곳이 되고, 그것만 되돌리면 같은 글이 두 번 있다.
+#[test]
+fn a_paragraph_whose_text_went_to_a_neighbour_is_one_spot_with_it() {
+    let long = "올해 이용자는 12만 명으로 늘었다. 그래서 야간 운영을 확대한다.";
+    let next = "주민 의견을 모아 프로그램을 다시 짠다.";
+    let gone = |at: &str| json!({ "do": "para.delete", "with": { "from": at, "to": at } });
+    let joined = "올해 이용자가 늘어 야간 운영을 확대하고 주민 의견을 모아 프로그램을 짠다.";
+    let split = json!({ "do": "text.insert", "with": { "at": "s1/p2@20", "text": "\n" } });
+    let cases = [
+        // 뒤의 문단을 앞으로
+        (
+            json!([rewrite("s1/p2", joined), gone("s1/p3")]),
+            vec!["1. 배경", joined, "2. 일정"],
+        ),
+        // 앞의 문단을 뒤로
+        (
+            json!([rewrite("s1/p3", joined), gone("s1/p2")]),
+            vec!["1. 배경", joined, "2. 일정"],
+        ),
+        // 앞을 고치며 나누기
+        (
+            json!([split, { "do": "text.replace", "with": { "find": { "text": "이용자는" }, "replace": "이용객은" } }]),
+            vec![
+                "1. 배경",
+                "올해 이용객은 12만 명으로 늘었다.",
+                " 그래서 야간 운영을 확대한다.",
+                next,
+                "2. 일정",
+            ],
+        ),
+    ];
+    for way in WAYS {
+        // 지난 때와 견주는 길은 이은 글과 옛 문단을 짝짓지 않는다. 옛 두 문단과 새 문단을 통째로 보인다.
+        for (own, wanted) in &cases[if way == Way::Asked { 0 } else { 2 }..] {
+            let mut session = changed(with(&["1. 배경", long, next, "2. 일정"]), own, way);
+            assert_eq!(texts(&session), *wanted, "{own}");
+            let found = spots(&mut session, way);
+            assert_eq!(found.len(), 1, "{way:?} {own}\n{found:#?}");
+            assert!(found[0].change_count > 0 && found[0].ids.len() == 2);
+            // 손대지 않은 문단에는 표시가 없다.
+            for mark in marks(&mut session, way) {
+                assert!(
+                    mark.lines.is_empty() && !mark.rows.is_empty(),
+                    "{way:?} {own}\n{mark:#?}"
+                );
+            }
+            match way {
+                Way::Asked => drop(session.revert(&found[0].ids).unwrap()),
+                Way::Compared => drop(session.revert_compared(&found[0].ids).unwrap()),
+            }
+            assert_eq!(texts(&session), ["1. 배경", long, next, "2. 일정"], "{way:?} {own}");
+        }
+    }
+}
+
+/// 글을 주고받지 않은 것은 옆에서 잇거나 나누어도 저마다 한 곳이다. 한 문단의 글이 양쪽 이웃에 갔으면 셋이 한 곳이다.
+#[test]
+fn only_paragraphs_that_exchanged_text_become_one_spot() {
+    let gone = |at: &str| json!({ "do": "para.delete", "with": { "from": at, "to": at } });
+    let count = |own: &[&str], op: Value| {
+        let mut session = changed(with(own), &op, Way::Asked);
+        let found = spots(&mut session, Way::Asked);
+        let ids: Vec<usize> = found.iter().map(|own| own.ids.len()).collect();
+        (ids, pairs(&found))
+    };
+    let own = [
+        "야간 운영을 확대한다",
+        "주차장 공사는 내년으로 미룬다",
+        "행사는 봄에 열고 여름에는 쉰다",
+        "끝",
+    ];
+    // 첫 문단의 끝을 고치고, 둘째를 없애고, 셋째를 고치며 나눈다.
+    let split = json!([
+        rewrite("s1/p1", "야간 운영을 검토한다"),
+        { "do": "text.insert", "with": { "at": "s1/p3@7", "text": "\n" } },
+        { "do": "text.replace", "with": { "find": { "text": "여름에는" }, "replace": "여름은" } },
+        gone("s1/p2"),
+    ]);
+    let (ids, all) = count(&own, split);
+    assert_eq!(ids, [1, 1, 2], "{all:?}");
+    assert_eq!(
+        all[..2],
+        told(&[("확대한다", "검토한다"), ("주차장 공사는 내년으로 미룬다", "")])
+    );
+    // 잇는 옆에서 빈 문단을 없앤다.
+    let own = ["하나를 먼저 한다", "둘을 다음에 한다", "셋은 그대로 둔다", "", "끝"];
+    let blank = json!([
+        rewrite("s1/p1", "하나를 먼저 하고 둘을 다음에 한다"),
+        rewrite("s1/p3", "셋은 그대로 놓는다"),
+        gone("s1/p4"),
+        gone("s1/p2"),
+    ]);
+    let (ids, all) = count(&own, blank);
+    assert_eq!(ids, [2, 1, 1], "{all:?}");
+    // 가운데 문단의 앞은 앞 문단에, 뒤는 뒤 문단에 넣는다.
+    let own = [
+        "앞 문단이다",
+        "먼저 자료를 모으고 나중에 결과를 나눈다",
+        "뒤 문단이다",
+        "끝",
+    ];
+    let halves = json!([
+        rewrite("s1/p1", "앞 문단이다 먼저 자료를 모으고"),
+        rewrite("s1/p3", "나중에 결과를 나눈다 뒤 문단이다"),
+        gone("s1/p2"),
+    ]);
+    let (ids, all) = count(&own, halves);
+    assert_eq!(ids, [3], "{all:?}");
+}

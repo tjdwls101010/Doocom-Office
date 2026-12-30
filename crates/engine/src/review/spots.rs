@@ -599,7 +599,9 @@ impl Review {
     ) -> ReviewReport {
         let mut described = Described::default();
         let groups = self.groups(now, confirmed, &mut described);
-        let mut told = changes::told(self, now, &works(&groups), groups.len()).into_iter();
+        let told = changes::told(self, now, &works(&groups), groups.len());
+        let (groups, told) = gathered(groups, told);
+        let mut told = told.into_iter();
         let mut spots = vec![];
         let mut figures: Vec<FigureChange> = vec![];
         // 고친 곳들의 앞의 글과 지금 글을 모두 이은 것
@@ -616,6 +618,7 @@ impl Review {
             let changes::Told {
                 changes: every,
                 touched,
+                ..
             } = told.next().unwrap_or_default();
             let at = |path: &ParagraphPath, offset: usize| {
                 Address::at(
@@ -895,6 +898,23 @@ impl Review {
                 keeps(was, &compared.before, &compared.after) && (!whole || inside())
             })
     }
+}
+
+/// 잇거나 나누며 글까지 고쳤으면, 없앤 문단이나 새 문단을 그 글을 주고받은 곳에 넣는다. 따로 두면 할 말이 없는 곳이 되고, 그것만 되돌리면 같은 글이 두 번 있거나 사라진다. 글자 그대로 잇고 나눈 것은 `takes`가 먼저 묶는다.
+fn gathered(mut groups: Vec<Group>, told: Vec<changes::Told>) -> (Vec<Group>, Vec<changes::Told>) {
+    for at in 0..told.len() {
+        let Some(mut by) = told[at].held_by else { continue };
+        while let Some(next) = told[by].held_by {
+            by = next;
+        }
+        let moved = std::mem::take(&mut groups[at].entries);
+        let to = &mut groups[by];
+        to.entries.extend(moved);
+        to.entries.sort_by(|a, b| (&a.0, a.1.order()).cmp(&(&b.0, b.1.order())));
+        to.kind = SpotKind::Rebuilt;
+    }
+    let all = groups.into_iter().zip(told);
+    all.filter(|(_, told)| told.held_by.is_none()).unzip()
 }
 
 /// 토막을 구할 것들. 모양만 바꾼 것과 옮긴 것은 글이 그대로다.
