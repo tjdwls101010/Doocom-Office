@@ -15,6 +15,8 @@ enum Press: Equatable {
     case border(table: String, axis: String, number: Int)
     /// 표의 왼쪽이나 위쪽 바깥 테두리. 표의 자리라 끌어서 바꿀 것이 없다. 한 번 누르면 그 자리의 여백이나 글을 누른 것과 같고, 두 번 누르면 그 표의 속성을 연다. 커서는 글이 아니라 화살표다.
     case edge(table: String, onMargin: Bool)
+    /// 바뀐 곳의 번호, 띠, 빨간 선 끝의 `−`. 칸의 번호는 표의 경계에 걸쳐 있어 경계가 먼저다. 누르면 목록에서 그곳이 골라진다. 글을 누르면 늘 커서가 가고, 글 사이의 빨간 세로선도 누를 곳이 아니다.
+    case change(id: UInt64)
     /// 본문의 왼쪽 여백. 한 번 누르면 줄, 두 번 누르면 문단을 고르고, 끌면 여러 줄이다.
     case margin
     /// 아직 고르지 않은 개체. 누르기는 `content`와 같고(엔진이 고른다), 커서만 화살표로 다르다.
@@ -44,7 +46,9 @@ extension Press {
         let (page, own) = view.pagePoint(point)
         let here = view.handles.geometry(page, view)
         let plain: Press = !extending && isMargin(own, on: page, here, in: view) ? .margin : .content
-        guard view.isEditable else { return (plain, page, .zero) }
+        // 표시는 읽기만 하는 문서에서도 누른다. 다른 파일과 견줄 수 있다.
+        let change = extending ? nil : (view.reviewMarks.badge(at: point) ?? view.reviewMarks.hit(at: point)).map { Press.change(id: $0) }
+        guard view.isEditable else { return (change ?? plain, page, .zero) }
         if let object = here.objects.first(where: { $0.object == view.handles.selected }) {
             if let (x, y) = view.handles.knob(of: object, at: own, in: view) { return (.size(object: object.object, x: x, y: y), page, object.rect) }
             // 글 뒤에 깔린 것은 그 위의 글을 누르면 글이다.
@@ -52,6 +56,7 @@ extension Press {
         }
         // ⇧누르기는 앞의 선택을 여기까지 늘리려는 것이다.
         if !extending, let (table, press) = border(at: own, in: here, near: reach / view.zoom, onMargin: plain == .margin) { return (press, page, table.rect) }
+        if let change { return (change, page, .zero) }
         // 무엇이 골라지는지는 엔진이 정한다. 여기서 네모로 다시 셈하면 겹친 것과 글 뒤에 깔린 것에서 커서와 누른 결과가 어긋난다.
         if !extending, plain == .content, !here.objects.isEmpty, view.session.pickable(onPage: page, at: own) != nil { return (.object, page, .zero) }
         return (plain, page, .zero)
@@ -117,6 +122,7 @@ extension Press {
         case .size(_, let x, let y): x == 0 ? .resizeUpDown : y == 0 ? .resizeLeftRight : .crosshair
         case .move: .openHand
         case .anchored, .object, .edge: .arrow
+        case .change: .pointingHand
         case .margin: Self.rightArrow
         case .content: .iBeam
         }

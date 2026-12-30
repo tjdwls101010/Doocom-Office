@@ -39,16 +39,24 @@ final class CompareBar: Surface {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
-    /// `name`과 견준다. 없으면 띠를 거둔다. 아직 세지 못했으면 `found`가 없다.
-    func show(_ name: String?, _ found: Comparison?) {
+    /// `name`과 견준다. 없으면 띠를 거둔다. 아직 세지 못했으면 `found`가 없다. `opened`는 목록에서 고른 곳이다.
+    func show(_ name: String?, _ found: Comparison?, opened: UInt64? = nil) {
         let spots = found?.spots.count
         label.stringValue = name.map { Wording.with("과", "와", after: $0) + " 비교" } ?? ""
         label.toolTip = label.stringValue
-        count.stringValue = found.map { $0.isUnrelated ? "거의 모두 다릅니다" : $0.spots.isEmpty ? "바뀐 곳이 없습니다" : "바뀐 곳 \($0.spots.count.formatted())" } ?? ""
+        count.stringValue = found.map { Self.told($0, opened) } ?? ""
         for own in [back, next] { own.isEnabled = (spots ?? 0) > 0 }
         guard isOn != (name != nil) else { return }
         isOn = name != nil
         onResize()
+    }
+
+    /// '바뀐 곳 12', 고른 곳이 있으면 '바뀐 곳 3 / 12'
+    private static func told(_ own: Comparison, _ opened: UInt64?) -> String {
+        if own.isUnrelated { return "거의 모두 다릅니다" }
+        if own.spots.isEmpty { return "바뀐 곳이 없습니다" }
+        let at = opened.flatMap { id in own.spots.firstIndex { $0.id == id } }
+        return "바뀐 곳 " + (at.map { "\(($0 + 1).formatted()) / " } ?? "") + own.spots.count.formatted()
     }
 
     override func cancelOperation(_ sender: Any?) { onEnd() }

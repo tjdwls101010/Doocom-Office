@@ -139,6 +139,7 @@ extension DocumentWindowController: AssistHost {
     func showMarks() {
         let marks = pageView.reviewMarks
         marks.isComparing = comparing != nil
+        marks.isQuiet = comparing?.report?.isUnrelated == true
         (marks.isOn, marks.opened) = comparing.map { ($0.report?.spots.isEmpty == false, $0.opened) } ?? (assistant?.report != nil, assistant?.opened)
         pageView.setNeedsDisplay(pageView.visibleRect)
     }

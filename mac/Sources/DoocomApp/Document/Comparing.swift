@@ -149,7 +149,7 @@ extension DocumentWindowController {
 
     private func showComparison() {
         guard let comparing else { return }
-        workspace.compareBar.show(comparing.name, comparing.report)
+        workspace.compareBar.show(comparing.name, comparing.report, opened: comparing.opened)
         workspace.sidebar.compare.show(comparing.report, opened: comparing.opened, against: comparing.file ?? comparing.name, isFile: comparing.isFile)
         showMarks()
     }
