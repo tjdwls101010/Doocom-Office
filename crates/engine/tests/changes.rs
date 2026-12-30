@@ -1370,3 +1370,34 @@ fn the_look_before_is_told_even_with_the_first_paragraph() {
         );
     }
 }
+
+/// 두컴 AI는 머리말을 통째로 바꾼다. 바깥 문단의 틀이 바뀐 것이지만, 보일 것은 옛 머리말과 새 머리말이다. 다른 것과 함께 바뀌어도 그렇다.
+#[test]
+fn a_rewritten_header_shows_both_texts() {
+    let header = |text: &str, pages: &str| json!({ "do": "page.header", "with": { "at": "s1/p1", "text": text, "pages": pages } });
+    let start = |body: &'static str, all: Vec<Value>| {
+        move || {
+            let mut session = with(&[body, "끝"]);
+            session.run_all(ops(&json!(all)), None).unwrap();
+            again(session)
+        }
+    };
+    let one = |body: &'static str| start(body, vec![header("옛 머리말", "every")]);
+    let new = header("아주 다른 말", "every");
+    let both = [("옛 머리말", "아주 다른 말")];
+    check(one("본문"), json!([new]), &both);
+    let footer = json!({ "do": "page.footer", "with": { "at": "s1/p1", "text": "꼬리" } });
+    check(one("본문"), json!([new, footer]), &both);
+    let title = json!({ "do": "text.replace", "with": { "find": { "text": "2025년" }, "replace": "2026년", "from": "s1/p1", "to": "s1/p1" } });
+    check(
+        one("2025년 계획"),
+        json!([title, new]),
+        &[("2025년", "2026년"), ("옛 머리말", "아주 다른 말")],
+    );
+    // 홀수 쪽과 짝수 쪽의 것은 저마다의 옛것과 견준다.
+    check(
+        start("본문", vec![header("첫 문구", "odd"), header("둘째 문구", "even")]),
+        json!([header("둘째 문구", "odd"), header("첫 문구", "even")]),
+        &[("첫", "둘째"), ("둘째", "첫")],
+    );
+}
