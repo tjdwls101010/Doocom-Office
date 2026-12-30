@@ -602,6 +602,8 @@ extension DocumentWindowController: PageViewDelegate {
     }
 
     func pageView(_ view: PageView, opensMark id: UInt64) {
+        // 종이의 표시는 그릴 때마다 새로 세고, 목록은 손이 쉴 때 센다.
+        renewChanges()
         if comparing != nil { return revealDifference(id) }
         if !state.panels.assist { toggleAssistant() }
         workspace.assist?.reveal(id)
