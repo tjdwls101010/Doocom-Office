@@ -1,5 +1,6 @@
 //! 두 글을 견주어 달라진 곳만 찾는다. 낱말로 먼저 맞추고 달라진 낱말 안에서만 글자로 좁힌다. 글자로만 맞추면 전혀 다른 두 문장에서도 우연히 같은 글자들이 이어져, 모양이 글자마다 섞인다.
 
+use crate::quantities;
 use std::ops::Range;
 
 /// `old`의 이 범위가 `new`의 이 범위로 바뀌었다. 한쪽이 비면 넣거나 지운 것이다.
@@ -122,6 +123,67 @@ fn narrowed(own: Hunk, old: &[u16], new: &[u16]) -> Hunk {
         old: own.old.start + head..own.old.end - tail,
         new: own.new.start + head..own.new.end - tail,
     }
+}
+
+/// 사람에게 보일 덩어리들. 낱말이나 수의 가운데에서 잘린 것을 그 전체로 넓힌다: `0 → 5`가 아니라 `3,000 → 3,500`이다. 넓혀서 만나는 것은 하나로 잇는다. 되돌리는 범위에는 쓰지 않는다.
+///
+/// `hunks`가 준 것이거나, 두 글의 앞뒤에서 같은 것만 뗀 하나여야 한다: 덩어리 사이의 글은 두 글에서 같다.
+pub(crate) fn widened(mut own: Vec<Hunk>, old: &[u16], new: &[u16]) -> Vec<Hunk> {
+    let numbers = (quantities::places(old), quantities::places(new));
+    loop {
+        let count = own.len();
+        let mut out: Vec<Hunk> = vec![];
+        // 덩어리마다 앞뒤로 넓힐 수 있는 것은 이웃까지다. 이웃에 닿으면 하나가 된다.
+        let mut joins = false;
+        for (nth, hunk) in own.iter().enumerate() {
+            let before = nth.checked_sub(1).map_or(0, |at| own[at].old.end);
+            let after = own.get(nth + 1).map_or(old.len(), |next| next.old.start);
+            let (left, right) = (hunk.old.start - before, after - hunk.old.end);
+            let head = head_of(&hunk.old, old, &numbers.0).max(head_of(&hunk.new, new, &numbers.1));
+            let tail = tail_of(&hunk.old, old, &numbers.0).max(tail_of(&hunk.new, new, &numbers.1));
+            let wide = Hunk {
+                old: hunk.old.start - head.min(left)..hunk.old.end + tail.min(right),
+                new: hunk.new.start - head.min(left)..hunk.new.end + tail.min(right),
+            };
+            joins |= nth > 0 && head >= left && head > 0;
+            match out.last_mut().filter(|_| joins) {
+                Some(last) => (last.old.end, last.new.end) = (wide.old.end, wide.new.end),
+                None => out.push(wide),
+            }
+            joins = nth + 1 < count && tail >= right && tail > 0;
+        }
+        if out == own {
+            return out;
+        }
+        own = out;
+    }
+}
+
+/// 낱말이나 수의 가운데에서 시작하면, 그 처음까지의 길이. 수에 붙은 조사("3,500이다")는 수가 아니라, 수이면 수의 끝까지만 본다.
+fn head_of(own: &Range<usize>, text: &[u16], numbers: &[Range<usize>]) -> usize {
+    if let Some(at) = numbers.iter().find(|at| at.start <= own.start && own.start < at.end) {
+        return own.start - at.start;
+    }
+    if !text.get(own.start).is_some_and(|own| is_word(*own)) {
+        return 0;
+    }
+    text[..own.start].iter().rev().take_while(|own| is_word(**own)).count()
+}
+
+/// 낱말이나 수의 가운데에서 끝나면, 그 끝까지의 길이
+fn tail_of(own: &Range<usize>, text: &[u16], numbers: &[Range<usize>]) -> usize {
+    if let Some(at) = numbers.iter().find(|at| at.start < own.end && own.end <= at.end) {
+        return at.end - own.end;
+    }
+    if !own.end.checked_sub(1).is_some_and(|last| is_word(text[last])) {
+        return 0;
+    }
+    text[own.end..].iter().take_while(|own| is_word(**own)).count()
+}
+
+/// 이어 붙어 한 낱말이 되는 글자인가. 이모지는 옆의 글자와 한 낱말이 아니다.
+fn is_word(own: u16) -> bool {
+    !(0xD800..0xE000).contains(&own) && is_letter(own)
 }
 
 /// 낱말을 이루는 글자인가

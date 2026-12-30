@@ -2,6 +2,7 @@ use crate::{
     address::{Address, ObjectAddress},
     clip::transplant_shape,
     cmd, compare,
+    differ::{Hunk, widened},
     edit::{Draft, floats, is_visible},
     files::{self, FileFormat, Loaded, OpenError, Origin},
     follow::{Walk, stand},
@@ -153,6 +154,15 @@ fn told(before: &Document, after: &Document, own: &compare::Change) -> Told {
     };
     let written = &new[head..new.len() - tail];
     let (text, cut) = (clean(written), clean(&old[head..old.len() - tail]));
+    // 바꾼 것은 무엇이 되었는지 알게 낱말과 수의 전체로 말한다. 넣거나 지우기만 한 것은 그 글 그대로다. 다만 수의 자릿수를 고친 것은 수를 바꾼 것이다.
+    let own = Hunk {
+        old: head..old.len() - tail,
+        new: head..new.len() - tail,
+    };
+    let wide = widened(vec![own], &old, &new).pop();
+    let is_digit = |own: &u16| char::from_u32((*own).into()).is_some_and(|own| own.is_ascii_digit());
+    let wide = wide.filter(|own| !text.is_empty() && !cut.is_empty() || old[own.old.clone()].iter().any(is_digit));
+    let (text, cut) = wide.map_or((text, cut), |own| (clean(&new[own.new]), clean(&old[own.old])));
     let detail = |text: String, is_cut: bool| HistoryDetail {
         page: None,
         text,
