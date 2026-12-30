@@ -40,9 +40,12 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     private var leftWhileWorking = false
     /// 뒤의 탭에 있는 동안 시작한 비교를 아직 보이지 않았다.
     var owesComparison = false
+    /// 문서가 바뀌었는데 바뀐 곳을 아직 다시 세지 않았다.
+    var (owesCount, owesReview) = (false, false)
     /// 지난 때와 비교하는 동안에만 있다.
     var comparing: Comparing?
     var isComparing: Bool { comparing != nil }
+    private(set) lazy var peeker = ChangePeeker(self)
     /// 비교하려고 읽고 있는 파일
     var otherFile: URL?
     /// 두컴 AI를 켰을 때만 있다.
@@ -106,7 +109,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
             self.preferences.gridZoom = self.workspace.grid.zoom
             self.scheduleRefresh()
         }
-        workspace.compareBar.onGo = { [weak self] in self?.goToDifference($0) }
+        workspace.onLayout = { [weak self] in self?.peeker.scrolled() }
+        workspace.compareBar.onGo = { [weak self] in self?.peeker.go($0, .bar) }
         workspace.compareBar.onEnd = { [weak self] in self?.endComparing() }
         workspace.sidebar.compare.onOpen = { [weak self] in self?.openDifference($0) }
         workspace.sidebar.compare.onReturn = { [weak self] in self?.returnToDocument() }
@@ -295,6 +299,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
 
     /// 다른 탭으로 떠난다. 조합하던 글자가 다음 문서에 이어지지 않게, 글쇠가 옮겨 갔다는 알림을 기다리지 않고 넣는다.
     func leave() {
+        peeker.hide()
         pageView.finishComposing()
         // 찾기 칸이나 두컴 AI에게 적던 글
         if let own = window?.firstResponder as? NSTextView, own.hasMarkedText() {
@@ -390,6 +395,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         own.canUpdate = Updates.shared.isAvailable
         (own.tabs, own.windows) = (window.map { Tabs.all(with: $0).count } ?? 1, Tabs.shown().count)
         own.isComparing = comparing != nil
+        own.hasChanges = !changes.isEmpty
         own.saved = own.hasFile ? (document as? HancomDocument)?.savedAt : nil
         if let assistant { own.assist = AssistState(isOn: true, hasNews: assistant.hasNews, isWorking: assistant.isWorking, left: assistant.report?.spots.count ?? 0) }
         return own
@@ -454,6 +460,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     func perform(_ id: CommandID) {
         forgetStroke()
         let command = CommandTable[id]
+        if case .screen(.nextDifference) = command.action {} else { peeker.hide() }
         // 치던 글을 되돌리는 것은 그 칸의 일이다.
         // 이전 시점에서 치던 것을 넣으면 돌아갈 이후 작업이 버려진다. ⌘K도 그 명령을 고르러 가는 길이라, 여는 순간에 넣지 않는다.
         let drops = (command.needs.contains(.later) || command.id == "view.palette") && session.state?.leftBehind ?? 0 > 0 && command.unavailable(in: state) == nil
@@ -599,6 +606,8 @@ extension DocumentWindowController: PageViewDelegate {
         if !state.panels.assist { toggleAssistant() }
         workspace.assist?.reveal(id)
     }
+    func pageView(_ view: PageView, hovers place: ReviewMarks.Place?) { peeker.hover(place) }
+    func pageViewIsCovered(_ view: PageView) -> Bool { peeker.isUnderPanel(self) }
     func pageViewDismisses(_ view: PageView) -> Bool { hidePasteOptions() }
     func pageViewHasNothingToLeave(_ view: PageView) { endComparing() }
 
@@ -610,6 +619,7 @@ extension DocumentWindowController: PageViewDelegate {
             document?.updateChangeCount(session.isModified ? .changeDone : .changeCleared)
             (document as? HancomDocument)?.recovery?.changed()
             contentIsStale = true
+            peeker.hide()
             if session.state?.canRedo == false { leftWhileWorking = false }
             tellDropped()
             workspace.contentChanged()
@@ -678,6 +688,7 @@ extension DocumentWindowController: PageViewDelegate {
     func pageView(_ view: PageView, allows command: CommandID) -> Bool { CommandTable[command].unavailable(in: state) == nil && !isCovered }
 
     func pageViewDidScrollOrZoom() {
+        peeker.scrolled()
         invalidateRestorableState()
         hidePasteOptions()
         workspace.followScroll()

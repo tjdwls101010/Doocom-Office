@@ -24,7 +24,7 @@ final class DocumentWindow: NSWindow {
 
     /// 제목을 눌렀다 떼면 고치고, 누른 채 끌면 창을 옮긴다. 제목 막대는 AppKit의 것이라 거기까지 가기 전에 본다.
     override func sendEvent(_ event: NSEvent) {
-        if Tabs.ignores(event, for: self) { return }
+        if Tabs.ignores(event, for: self) || (windowController as? DocumentWindowController)?.peeker.takes(event) == true { return }
         let isPlain = event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift])
         guard event.type == .leftMouseDown, event.clickCount == 1, isPlain, isKeyWindow, titleEditor == nil, isOnTitle(event.locationInWindow) else { return super.sendEvent(event) }
         while let next = nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {

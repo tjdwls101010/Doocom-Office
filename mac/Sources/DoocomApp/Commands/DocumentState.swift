@@ -43,6 +43,8 @@ struct DocumentState: Equatable {
     var windows = 1
     /// 지난 때와 비교하는 중인가
     var isComparing = false
+    /// 비교의 바뀐 곳이나 두컴 AI의 확인할 곳이 있다.
+    var hasChanges = false
     var zoom: CGFloat = 1
     /// 지금 화면이 보일 수 있는 배율
     var zoomRange: ClosedRange<CGFloat> = PageView.zoomRange

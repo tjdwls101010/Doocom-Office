@@ -34,8 +34,10 @@ extension DocumentWindowController: AssistHost {
 
     /// 보던 자리와 초점은 그대로 둔다. 되돌리기는 편집 하나로 남는다.
     func assistantChangedDocument() {
-        pageView.refresh(scrollToCaret: false, contentChanged: true)
-        assistant?.readReview()
+        peeker.keeping {
+            pageView.refresh(scrollToCaret: false, contentChanged: true)
+            assistant?.readReview()
+        }
     }
 
     /// 설정에서 켜고 끈 것을 창에 맞춘다.
@@ -53,6 +55,7 @@ extension DocumentWindowController: AssistHost {
             }
             own.onMarks = { [weak self] in self?.showMarks() }
             panel.onGo = { [weak self] in self?.show($0, $1) }
+            panel.onRenew = { [weak self] in self?.renewChanges() }
             panel.onReturn = { [weak self] in self?.returnToDocument() }
             panel.onSettings = { NSApplication.shared.actions?.act(.assistSettings) }
             panel.onElsewhere = { [weak self] in self?.openTalk($0, in: $1) }
@@ -137,6 +140,7 @@ extension DocumentWindowController: AssistHost {
 
     /// 표시가 바뀌었다.
     func showMarks() {
+        peeker.hide()
         let marks = pageView.reviewMarks
         marks.isComparing = comparing != nil
         marks.isQuiet = comparing?.report?.isUnrelated == true
@@ -177,6 +181,7 @@ extension DocumentWindowController: AssistHost {
     /// 고친 곳이 있을 때 문서가 바뀌었다. 긴 문서에서는 세는 데 오래 걸려 손이 쉴 때 한다.
     func readReviewSoon() {
         guard assistant != nil else { return }
+        owesReview = true
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(readReview), object: nil)
         // 쪽 번호는 글을 치는 동안 따라오지 않아도 된다.
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(renewPlaces), object: nil)
@@ -189,6 +194,20 @@ extension DocumentWindowController: AssistHost {
     /// 모양을 입혀 보는 동안에는 셀 수 없다. 그때 물으면 고친 곳이 없는 것으로 보인다.
     @objc private func readReview() {
         guard trying == nil else { return perform(#selector(readReview), with: nil, afterDelay: 0.3, inModes: [.common]) }
+        owesReview = false
         assistant?.readReview()
+    }
+
+    /// 바뀐 곳으로 가기 전에, 치던 것을 넣고 미뤄 둔 세기를 지금 한다. 앞에서 줄이 늘었으면 옛 주소는 다른 문단이고, 거기서 친 글이 엉뚱한 데 들어간다.
+    func renewChanges() {
+        finishTyping()
+        if owesCount, comparing != nil {
+            NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(readComparison), object: nil)
+            readComparison()
+        }
+        if owesReview, assistant != nil {
+            NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(readReview), object: nil)
+            readReview()
+        }
     }
 }

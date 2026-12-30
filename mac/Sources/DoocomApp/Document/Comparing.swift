@@ -128,6 +128,7 @@ extension DocumentWindowController {
     func readComparisonSoon() {
         guard comparing != nil else { return }
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(readComparison), object: nil)
+        owesCount = true
         // 짧은 문서라도 바뀐 곳이 수백이면 칠 때마다 늦는다.
         if session.pageCount < 60, comparing?.cost ?? 0 < 0.008 { readComparison() } else { perform(#selector(readComparison), with: nil, afterDelay: 0.3, inModes: [.common]) }
     }
@@ -136,6 +137,7 @@ extension DocumentWindowController {
     @objc func readComparison() {
         guard comparing != nil else { return }
         guard trying == nil else { return perform(#selector(readComparison), with: nil, afterDelay: 0.3, inModes: [.common]) }
+        owesCount = false
         let start = ProcessInfo.processInfo.systemUptime
         let report = session.comparison
         comparing?.report = report
@@ -156,6 +158,8 @@ extension DocumentWindowController {
 
     /// 목록의 줄을 펼치고 본문을 그곳으로 옮긴다. 초점은 그대로 둔다.
     func openDifference(_ spot: ReviewSpot) {
+        renewChanges()
+        guard let spot = spots.first(where: { $0.ids.contains(spot.id) }) else { return }
         comparing?.opened = spot.id
         showComparison()
         let place = spot.written.first?.first ?? spot.cut.first ?? spot.at
@@ -168,19 +172,6 @@ extension DocumentWindowController {
         if !state.panels.sidebar || workspace.sidebar.pane != .history { perform("view.history") }
         comparing?.opened = id
         showComparison()
-    }
-
-    /// 앞이나 뒤의 바뀐 곳으로 간다. 펼친 곳이 없으면 커서에서 가까운 것부터다.
-    func goToDifference(_ way: Int) {
-        guard !spots.isEmpty else { return NSSound.beep() }
-        let from = spots.firstIndex { $0.id == comparing?.opened }
-        let next = from.map { ($0 + way + spots.count) % spots.count } ?? nearest(way)
-        openDifference(spots[next])
-    }
-
-    private func nearest(_ way: Int) -> Int {
-        let page = state.page
-        return way > 0 ? spots.firstIndex { ($0.page ?? 0) >= page } ?? 0 : spots.lastIndex { ($0.page ?? 0) <= page } ?? spots.count - 1
     }
 
     /// 이곳만 그때의 것으로 되돌린다. 본문은 그 자리에 머물고, 목록은 다음 줄을 펼친다.

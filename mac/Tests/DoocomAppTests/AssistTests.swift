@@ -251,6 +251,90 @@ struct AssistTests {
         #expect(seen.prefix(8).contains { $0.contains("ChangeRow") }, "\(seen)")
     }
 
+    @Test("종이에 뜬 판에서 AI의 고침을 하나씩 확인한다. 수락과 되돌리기 뒤에 본문은 그 자리에 있고, 답하는 중의 ⎋는 판만 거두고 답을 멈추지 않는다")
+    func peeking() throws {
+        let stage = try open(#"""
+            call edit {"ops": [{"do": "text.replace", "with": {"find": {"text": "편집기를"}, "replace": "도구를"}}, {"do": "text.replace", "with": {"find": {"text": "1234"}, "replace": "5678"}}, {"do": "text.rewrite", "with": {"at": "s1/p8", "text": "바라는 효과"}}]}
+            say 고쳤습니다.
+            """#)
+        stage.send("다듬어 줘")
+        stage.finish()
+        stage.bench.settle()
+        let (window, peeker) = (stage.window, stage.window.peeker)
+        #expect(window.changes.count == 3 && CommandTable["tools.compare.next"].unavailable(in: window.stateNow) == nil)
+        window.perform("tools.compare.next")
+        #expect(stage.assistant.opened == window.changes[0].id && peeker.panel?.descendants(PillButton.self).map(\.title) == ["되돌리기", "수락"])
+        try Screen.shoot(window.workspace, "판-AI")
+        let (spots, texts, at) = (window.changes, stage.bench.session.paragraphs.map(\.text), window.pageView.visibleRect.origin)
+        try #require(peeker.panel?.descendants(PillButton.self).last).press()
+        #expect(window.changes.count == 2 && !window.changes.contains { $0.id == spots[0].id } && stage.bench.session.paragraphs.map(\.text) == texts)
+        #expect(peeker.panel == nil && window.pageView.visibleRect.origin == at && window.window?.firstResponder === window.pageView)
+        // 좁은 윈도우에서는 두컴 AI의 판이 본문에 겹쳐 뜬다. 그 판을 덮지 않는다.
+        stage.bench.resize(CGSize(width: 640, height: 800))
+        if window.state.panels.floats, let assist = window.workspace.assist, let first = window.pageView.reviewMarks.places(in: window.pageView).first {
+            peeker.show(first, .hover)
+            #expect(peeker.panel.map { $0.frame.maxX <= assist.frame.minX } == true, "\(String(describing: peeker.panel?.frame)) \(assist.frame)")
+            // 사이드바까지 열려 본문이 몇십 포인트만 남아도 단추가 다 보인다.
+            window.perform("view.sidebar")
+            stage.bench.settle()
+            if let first = window.pageView.reviewMarks.places(in: window.pageView).first {
+                peeker.show(first, .hover)
+                #expect(try #require(peeker.panel).descendants(PillButton.self).allSatisfy { $0.frame.width > 30 })
+                try Screen.shoot(window.workspace, "판-아주 좁은 본문")
+            }
+        } else { Issue.record("겹쳐 뜨지 않았다") }
+        stage.bench.resize(CGSize(width: 1300, height: 800))
+        #expect(peeker.panel == nil)
+        // 하나는 되돌린다.
+        stage.bench.settle()
+        let place = try #require(window.pageView.reviewMarks.places(in: window.pageView).first { $0.id == window.changes[0].id })
+        peeker.show(place, .hover)
+        try #require(peeker.panel?.descendants(PillButton.self).first).press()
+        #expect(window.changes.count == 1 && stage.bench.session.paragraphs.map(\.text) != texts)
+    }
+
+    @Test("긴 문서에서 앞에 줄을 넣은 바로 뒤에 카드의 줄을 눌러도 커서는 고친 그 문단에 간다")
+    func openingLate() throws {
+        let session = try EngineSession(newDocument: "hwpx")
+        _ = try session.run([EngineOperation("text.insert", ["at": "s1/p1", "text": .string((1...3000).map { "\($0)째 문단이다" }.joined(separator: "\n"))])])
+        let stage = try open(#"""
+            call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p20", "text": "여기를 고쳤다"}}]}
+            say 고쳤습니다.
+            """#, session)
+        stage.send("다듬어 줘")
+        stage.finish()
+        stage.bench.settle()
+        let spot = try #require(stage.assistant.report?.spots.first)
+        try stage.bench.pick(.caret("s1/p2@0"))
+        stage.bench.page.insertText("끼운 줄\n", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(stage.window.owesReview)
+        stage.panel.open(spot)
+        let at = try #require(stage.bench.session.place?.caret.components(separatedBy: "@").first)
+        #expect(stage.bench.session.paragraphs(from: at, limit: 1).first?.text == "여기를 고쳤다", "\(at)")
+    }
+
+    @Test("AI가 답하는 중에 ⎋를 누르면 떠 있던 판만 지고, 한 번 더 눌러야 답이 멈춘다")
+    func escapingWhileAnswering() throws {
+        let stage = try open(#"""
+            call edit {"ops": [{"do": "text.rewrite", "with": {"at": "s1/p8", "text": "바라는 효과"}}]}
+            say 고쳤습니다.
+            """#)
+        stage.send("다듬어 줘")
+        stage.finish()
+        stage.bench.settle()
+        let (window, peeker) = (stage.window, stage.window.peeker)
+        peeker.show(try #require(window.pageView.reviewMarks.places(in: window.pageView).first), .hover)
+        window.window?.makeFirstResponder(stage.panel.composer.input)
+        var stops = 0
+        let old = stage.panel.composer.onEscape
+        stage.panel.composer.onEscape = { stops += 1 }
+        defer { stage.panel.composer.onEscape = old }
+        func escape() throws { window.window?.sendEvent(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.window?.windowNumber ?? 0, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 0x35))) }
+        try escape()
+        #expect(peeker.panel == nil && stops == 0 && FocusOrder.holds(stage.panel, in: window.window))
+        #expect(!peeker.takes(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 0x35))), "판이 없으면 ⎋는 있던 대로다")
+    }
+
     @Test("표의 칸을 여럿 채워도 고른 곳의 번호가 옆 칸에 있던 글을 가리지 않는다", arguments: ["left", "right"])
     func numbersInTable(align: String) throws {
         // 짝수 칸은 원래 있던 수이고 홀수 칸을 채운다.

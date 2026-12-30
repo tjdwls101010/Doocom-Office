@@ -64,6 +64,8 @@ final class AssistPanel: Surface {
 
     /// 본문의 이곳을 보인다.
     var onGo: (String, String) -> Void = { _, _ in }
+    /// 고친 곳으로 가기 전에, 미뤄 둔 세기를 한다.
+    var onRenew: () -> Void = {}
     var onReturn: () -> Void = {}
     var onSettings: () -> Void = {}
     /// 고른 것(글, 표, 없음)과, 채울 칸이 많은 문서인가
@@ -386,9 +388,15 @@ final class AssistPanel: Surface {
 
     /// 카드의 줄을 펼치고 본문을 그곳으로 옮긴다.
     func open(_ spot: ReviewSpot?) {
-        assistant.opened = spot?.id
+        guard let old = spot else {
+            assistant.opened = nil
+            return assistant.onMarks()
+        }
+        // 카드의 주소는 마지막으로 센 때의 것이다. 앞에 줄이 늘었으면 다른 문단을 가리킨다.
+        onRenew()
+        guard let spot = assistant.report?.spots.first(where: { $0.ids.contains(old.id) }) else { return }
+        assistant.opened = spot.id
         assistant.onMarks()
-        guard let spot else { return }
         let place = spot.written.first?.first ?? spot.cut.first ?? spot.at
         // 고르지 않고 커서만 옮긴다. 고르면 다음 부탁이 그 글만 고치는 것이 된다.
         onGo(place, place)

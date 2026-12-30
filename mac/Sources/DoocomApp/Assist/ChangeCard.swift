@@ -122,11 +122,14 @@ final class ChangeRow: NSView, HoldsStops {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 
+    /// 따로 되돌릴 수 없는 까닭과 다른 길
+    static func refusal(_ spot: ReviewSpot) -> String { spot.kind == .begun ? "새 문서를 만든 뒤에 고친 것이 있어 따로 되돌릴 수 없습니다. 되돌리기(⌘Z)로 하나씩 되돌리세요" : "다른 곳의 수정과 이어져 있어 따로 되돌릴 수 없습니다. ‘모두 되돌리기’로 함께 되돌릴 수 있습니다" }
+
     private func buttons() -> NSView {
         let accept = PillButton("수락", isPrimary: true, height: 26) { [weak self] in self?.onAccept() }
         let revert = PillButton("되돌리기", height: 26) { [weak self] in self?.onRevert() }
         revert.isEnabled = spot.canRevert
-        revert.toolTip = spot.canRevert ? nil : spot.kind == .begun ? "새 문서를 만든 뒤에 고친 것이 있어 따로 되돌릴 수 없습니다. 되돌리기(⌘Z)로 하나씩 되돌리세요" : "다른 곳의 수정과 이어져 있어 따로 되돌릴 수 없습니다. ‘모두 되돌리기’로 함께 되돌릴 수 있습니다"
+        revert.toolTip = spot.canRevert ? nil : Self.refusal(spot)
         return row([accept, revert], spacing: 6)
     }
 

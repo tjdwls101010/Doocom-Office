@@ -182,6 +182,7 @@ final class WorkspaceView: NSView {
 
     override func layout() {
         super.layout()
+        defer { onLayout() }
         let shown = PanelRule.visible(options, width: bounds.width)
         if shown != panels {
             // 초점이 있던 판이 숨으면 창이 초점을 가져가거나 보이지 않는 칸으로 넘긴다. 숨기기 전에, 움직이기 시작할 때 본문으로 돌린다. 끝날 때 돌리면 그사이에 친 글이 사라지는 칸으로 간다.
@@ -422,6 +423,40 @@ final class WorkspaceView: NSView {
         return CGRect(origin: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: bar + min(64, max(8, height - size.height - 8))), size: size)
     }
     var isPaletteOpen: Bool { palette != nil }
+
+    /// 배치를 다시 했다.
+    var onLayout: () -> Void = {}
+
+    /// 본문이 보이는 자리. 옆의 판과 띠와 눈금자는 뺀다.
+    var paperRoom: CGRect {
+        var whole = convert(scroll.contentView.bounds, from: scroll.contentView)
+        // 좁은 윈도우에서 본문 위에 겹쳐 뜬 두컴 AI의 판
+        if let assist, !assist.isHidden, assist.frame.minX > whole.minX, assist.frame.minX < whole.maxX { whole.size.width = assist.frame.minX - whole.minX }
+        return whole
+    }
+
+    /// 바뀐 줄의 판을 `line`의 바로 아래에 띄운다. 아래에 자리가 없으면 위이고, `table`이 있으면 그 표의 가까운 쪽 바깥이다. 그 줄은 가리지 않는다.
+    func float(_ own: ChangePeek, near line: CGRect, clearing table: CGRect?) {
+        let room = paperRoom.insetBy(dx: 8, dy: 6)
+        own.scroller = scroll
+        let gap: CGFloat = 5
+        // 아래나 위 가운데 넓은 쪽에는 들어가야 한다.
+        let size = own.fitted(in: CGSize(width: min(room.width, ChangePeek.widest), height: max(room.maxY - line.maxY, line.minY - room.minY) - gap))
+        /// 이것을 가리지 않는 위와 아래의 자리
+        func spots(_ avoided: CGRect) -> [CGFloat] {
+            let (below, above) = (avoided.maxY + gap, avoided.minY - gap - size.height)
+            let isNearTop = line.midY - avoided.minY < avoided.maxY - line.midY
+            let all = table == nil || !isNearTop ? [below, above] : [above, below]
+            return all.filter { $0 >= room.minY && $0 + size.height <= room.maxY }
+        }
+        // 표가 화면보다 크면 줄만 피한다. 거기도 자리가 없으면 넓은 쪽에 붙인다.
+        let y = table.flatMap { spots($0).first } ?? spots(line).first ?? (line.midY < room.midY ? room.maxY - size.height : room.minY)
+        let x = max(8, min(max(room.minX, line.minX - 6), room.maxX - size.width))
+        own.translatesAutoresizingMaskIntoConstraints = true
+        own.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+        addSubview(own, positioned: .above, relativeTo: status)
+        own.layoutSubtreeIfNeeded()
+    }
 
     @discardableResult
     func openPalette(host: CommandHost) -> PaletteView {

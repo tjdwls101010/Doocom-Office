@@ -150,12 +150,13 @@ final class ComparePane: SidebarList {
         return line
     }
 
-    private static let title = "이 변경만 되돌리기"
+    static let title = "이 변경만 되돌리기"
+    static let refusal = "다른 변경과 이어져 있어 따로 되돌릴 수 없습니다. 비교를 끝내고 작업 기록에서 이전 시점으로 갈 수 있습니다"
 
     private func revert(_ spot: ReviewSpot) -> NSView {
         let own = PillButton(Self.title, height: 26) { [weak self] in self?.onRevert(spot) }
         own.isEnabled = spot.canRevert
-        own.toolTip = spot.canRevert ? "이전 내용으로 되돌립니다. ⌘Z로 취소할 수 있습니다" : "다른 변경과 이어져 있어 따로 되돌릴 수 없습니다. 비교를 끝내고 작업 기록에서 이전 시점으로 갈 수 있습니다"
+        own.toolTip = spot.canRevert ? "이전 내용으로 되돌립니다. ⌘Z로 취소할 수 있습니다" : Self.refusal
         return own
     }
 

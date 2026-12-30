@@ -47,7 +47,7 @@ extension DocumentWindowController {
         case .toggleAssist: toggleAssistant()
         case .compareSaved: compareWithSaved()
         case .compareFile: chooseComparison()
-        case .nextDifference(let way): goToDifference(way)
+        case .nextDifference(let way): peeker.go(way, .keys)
         case .endComparing: endComparing()
         case .stepTab(let way): window.map { Tabs.step(from: $0, by: way) }
         case .detachTab: window.map { if !Tabs.detach($0) { say("열려 있는 대화상자를 닫은 후 이동할 수 있습니다", isUrgent: true) } }

@@ -88,11 +88,15 @@ enum ReviewWords {
     /// 화면을 읽어 주는 기능이 읽는 말: '이전: 3억 원, 지금: 5억 원'. 접힌 줄은 첫 토막만, 펼친 줄은 앞의 몇을 말한다.
     static func changes(_ spot: ReviewSpot, isOpen: Bool = false, isFile: Bool = false) -> String {
         guard !spot.changes.isEmpty else { return summary(spot, isFile: isFile) }
+        return heard(spot.changes, most: isOpen ? 5 : 1, of: spot.changeCount)
+    }
+
+    private static func heard(_ changes: [TextChange], most: Int, of count: Int) -> String {
         // 빈칸은 소리가 없다.
         let heard = { (text: String) in text.allSatisfy(\.isWhitespace) ? (text.contains(where: \.isNewline) ? "줄 바꿈" : "빈칸 \(text.count)개") : text }
-        let shown = spot.changes.prefix(isOpen ? 5 : 1)
+        let shown = changes.prefix(most)
         let told = shown.map { own in [own.before.isEmpty ? nil : "이전: \(heard(own.before))", own.after.isEmpty ? nil : "지금: \(heard(own.after))"].compactMap { $0 }.joined(separator: ", ") }
-        let left = spot.changeCount - shown.count
+        let left = count - shown.count
         return (told + (left > 0 ? ["외 \(left)곳"] : [])).joined(separator: ", ")
     }
 
@@ -165,6 +169,9 @@ enum ReviewWords {
     static func spoken(_ spot: ReviewSpot, isOpen: Bool = false, isFile: Bool = false, acts: String?) -> String {
         ["\(spot.number)번", place(spot), changes(spot, isOpen: isOpen, isFile: isFile), acts ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
     }
+
+    /// 종이에 뜬 판을 읽는 말. 그 줄에서 바뀐 것을 말한다.
+    static func spoken(_ spot: ReviewSpot, showing changes: [TextChange]) -> String { ["\(spot.number)번", place(spot), heard(changes, most: 3, of: changes.count)].filter { !$0.isEmpty }.joined(separator: ", ") }
 }
 
 /// 막혔을 때의 말: 무엇이 일어났는지와 다음에 할 일 하나
