@@ -187,7 +187,7 @@ struct AssistTests {
         #expect(stage.assistant.report?.spots.count == 1 && spot.kind == .filled && spot.count == 4)
         #expect(stage.assistant.turns.last?.facts == "아직 채우지 않은 곳 16곳(1쪽부터) · 보기 값이 남은 표나 차트 2개 · 쪽수, 서식, 원래 있던 숫자는 그대로입니다", "\(stage.assistant.turns.last?.facts ?? "")")
         let card = try #require(stage.panel.descendants(ChangeCard.self).first { !$0.isHiddenOrHasHiddenAncestor })
-        #expect(card.descendants(NSTextField.self).contains { $0.stringValue == "템플릿 채우기 · 4곳" })
+        #expect(card.descendants(DiffLines.self).contains { $0.lines.map(\.text) == ["템플릿 채우기 · 4곳"] })
         stage.panel.open(spot)
         stage.window.workspace.layoutSubtreeIfNeeded()
         let parts = card.descendants(PartRow.self)
@@ -202,7 +202,7 @@ struct AssistTests {
         made.send("계획서 써 줘")
         made.finish()
         let begun = try #require(made.assistant.report?.spots.first)
-        #expect(made.assistant.report?.spots.count == 1 && begun.kind == .begun && ReviewWords.line(begun).value.hasPrefix("새 문서 · "), "\(ReviewWords.line(begun))")
+        #expect(made.assistant.report?.spots.count == 1 && begun.kind == .begun && ReviewWords.summary(begun).hasPrefix("새 문서 · "), "\(ReviewWords.summary(begun))")
         #expect(made.assistant.turns.last?.facts == "새 문서 2쪽 · 아직 채우지 않은 곳 16곳(1쪽부터) · 보기 값이 남은 표나 차트 2개", "\(made.assistant.turns.last?.facts ?? "")")
         made.panel.open(begun)
         made.window.workspace.layoutSubtreeIfNeeded()
@@ -2098,7 +2098,7 @@ extension AssistTests {
         let opened = try #require(card.descendants(ChangeRow.self).first)
         stage.window.window?.makeFirstResponder(opened)
         #expect((opened.nextKeyView as? PillButton)?.title == "수락" && (opened.nextKeyView?.nextKeyView as? PillButton)?.title == "되돌리기")
-        #expect(opened.accessibilityLabel()?.contains("앞의 글: ") == true && opened.accessibilityLabel()?.contains("1234") == true, "\(opened.accessibilityLabel() ?? "")")
+        #expect(opened.accessibilityLabel()?.contains("이전: ") == true && opened.accessibilityLabel()?.contains("1234") == true, "\(opened.accessibilityLabel() ?? "")")
         let all = try #require(stage.panel.descendants(PillButton.self).first { $0.title == "모두 수락" && !$0.isHiddenOrHasHiddenAncestor })
         stage.window.window?.makeFirstResponder(all)
         all.press()
@@ -2518,18 +2518,14 @@ struct ReviewWordsTests {
         #expect(ReviewWords.look(spot(look, 498)) == "글꼴 → 맑은 고딕 · 본문 498문단, 표와 글상자 안 349문단은 그대로")
         let one = ReviewSpot.Look(char: ["bold": true, "size": "14pt"], para: ["alignment": "center", "line_spacing": ["percent": 180]], style: nil, mixed: false, object: [], body: 1, inside: 0, othersBody: 9, othersInside: 0)
         #expect(ReviewWords.look(spot(one, 1)) == "진하게 켬, 글자 크기 → 14pt, 정렬 → 가운데 외 1가지")
-        #expect(ReviewWords.spoken(spot(look, 498)).hasPrefix("1번, 1쪽, 글꼴 → 맑은 고딕"))
-    }
-
-    @Test("고친 글은 바뀐 말과 그 앞뒤만 보인다")
-    func excerpts() throws {
-        let spot = { (before: String, after: String) in ReviewSpot(ids: [1], number: 1, kind: .text, at: "s1/p1", page: 1, label: nil, before: before, after: after, written: [], cut: [], paragraphs: [], count: 1, look: nil, setting: nil, canRevert: true) }
-        let own = try #require(ReviewWords.changed(spot("올해 예산은 모두 합해 120억 원이며 내년에는 더 늘릴 계획이다.", "올해 예산은 모두 합해 12억 원이며 내년에는 더 늘릴 계획이다.")))
-        #expect(own.old == .init(head: "올해 예산은 모두 합해 ", body: "120억", tail: " 원이며 내년에는 더…"))
-        #expect(own.new.body == "12억")
-        #expect(ReviewWords.line(spot("하나 둘 셋", "하나 셋")).value == "삭제: 둘")
-        #expect(ReviewWords.line(spot("앞의 말", "완전히 새 글")).value == "완전히 새 글")
-        #expect(ReviewWords.changed(spot("", "새 글")) == nil)
+        #expect(ReviewWords.spoken(spot(look, 498), acts: nil).hasPrefix("1번, 1쪽, 글꼴 → 맑은 고딕"))
+        // 앞의 값을 알면 무엇에서 바뀌었는지도 말한다. 단위는 한 번만 적고, 앞이 여럿이었으면 말하지 않는다.
+        var known = ReviewSpot.Look(char: ["size": "14pt", "font": "맑은 고딕"], para: ["line_spacing": ["percent": 180]], style: "개요 1", mixed: false, object: [], body: 1, inside: 0, othersBody: 9, othersInside: 0)
+        known.was = .init(char: ["size": "10pt"], para: ["line_spacing": ["percent": 160]], style: "바탕글")
+        #expect(ReviewWords.look(spot(known, 1)) == "스타일 바탕글 → 개요 1, 글꼴 → 맑은 고딕, 글자 크기 10 → 14pt 외 1가지")
+        var spacing = ReviewSpot.Look(char: [:], para: ["line_spacing": ["percent": 180]], style: nil, mixed: false, object: [], body: 1, inside: 0, othersBody: 9, othersInside: 0)
+        spacing.was = .init(char: [:], para: ["line_spacing": ["percent": 160]], style: nil)
+        #expect(ReviewWords.look(spot(spacing, 1)) == "줄 간격 160 → 180%")
     }
 
     @Test("모양의 값은 대화상자와 같은 말로 하고, 엔진이 쓰는 이름은 보이지 않는다")
@@ -2548,8 +2544,8 @@ struct ReviewWordsTests {
 
     @Test("글이 없는 문단의 변화도 완결된 말로 한다")
     func emptyChanges() {
-        let told = { (kind: ReviewSpot.Kind, count: Int) in ReviewWords.line(ReviewSpot(ids: [1], number: 1, kind: kind, at: "s1/p1", page: 1, label: nil, before: nil, after: nil, written: [], cut: [], paragraphs: [], count: count, look: nil, setting: nil, canRevert: true)).value }
-        #expect(told(.added, 1) == "빈 문단 추가" && told(.added, 3) == "새 문단 3개" && told(.removed, 1) == "빈 문단 삭제" && told(.moved, 1) == "문단 이동")
+        let told = { (kind: ReviewSpot.Kind, count: Int) in ReviewWords.summary(ReviewSpot(ids: [1], number: 1, kind: kind, at: "s1/p1", page: 1, label: nil, before: nil, after: nil, written: [], cut: [], paragraphs: [], count: count, look: nil, setting: nil, canRevert: true)) }
+        #expect(told(.added, 1) == "빈 문단 추가" && told(.added, 3) == "빈 문단 3개 추가" && told(.removed, 1) == "빈 문단 삭제" && told(.moved, 1) == "문단 이동")
     }
 
     @Test("답만 하는 모드에서는 고치는 일을 권하지 않는다")

@@ -7,8 +7,9 @@ import UniformTypeIdentifiers
 struct Comparing: Equatable {
     /// 견주는 문서를 부르는 말
     let name: String
-    /// 다른 파일이면 보기만 한다.
-    var isFile = false
+    /// 다른 파일이면 그 이름이고, 보기만 한다.
+    var file: String?
+    var isFile: Bool { file != nil }
     /// 마지막으로 센 것. 모양을 입혀 보는 동안에는 새로 세지 못한다.
     var report: Comparison?
     /// 목록에서 펼친 곳
@@ -89,7 +90,7 @@ extension DocumentWindowController {
         stopReading()
         if let trying { return trying.comeForward() }
         session.compare(with: file)
-        begin(Comparing(name: "‘\(url.lastPathComponent)’", isFile: true))
+        begin(Comparing(name: "‘\(url.lastPathComponent)’", file: url.lastPathComponent))
     }
 
     private static func reading(_ url: URL) -> String { "‘\(url.lastPathComponent)’을 읽는 중…" }
@@ -116,7 +117,7 @@ extension DocumentWindowController {
         session.endComparing()
         comparing = nil
         workspace.sidebar.isComparing = false
-        workspace.sidebar.compare.show(nil, opened: nil, file: nil)
+        workspace.sidebar.compare.show(nil, opened: nil, against: "", isFile: false)
         workspace.compareBar.show(nil, nil)
         showMarks()
         refreshNow()
@@ -149,7 +150,7 @@ extension DocumentWindowController {
     private func showComparison() {
         guard let comparing else { return }
         workspace.compareBar.show(comparing.name, comparing.report)
-        workspace.sidebar.compare.show(comparing.report, opened: comparing.opened, file: comparing.isFile ? comparing.name : nil)
+        workspace.sidebar.compare.show(comparing.report, opened: comparing.opened, against: comparing.file ?? comparing.name, isFile: comparing.isFile)
         showMarks()
     }
 

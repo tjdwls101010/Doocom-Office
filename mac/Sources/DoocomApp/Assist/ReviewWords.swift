@@ -41,62 +41,67 @@ enum ReviewWords {
         return Outdated(said: said, told: whole { "[\($0.at)]" }, settled: whole { "\($0.page)쪽" })
     }
 
-    /// 접힌 줄의 왼쪽(이름)과 오른쪽(값)
-    static func line(_ spot: ReviewSpot) -> (name: String, value: String) {
-        let place = spot.label?.replacing("\n", with: " ").trimmingCharacters(in: .whitespaces) ?? spot.page.map { "\($0)쪽" } ?? ""
+    /// 어디인가: '1쪽 · 추진 배경'. 설정과 문서 전체의 일에는 자리가 없다.
+    static func place(_ spot: ReviewSpot) -> String {
+        if [.filled, .begun].contains(spot.kind) { return "" }
+        let label = spot.kind == .setting ? "설정" : spot.label?.replacing("\n", with: " ").trimmingCharacters(in: .whitespaces)
+        return [spot.page.map { "\($0)쪽" }, label].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// 무엇이 무엇으로 바뀌었는지 글로 보일 수 없는 곳을 이르는 말
+    ///
+    /// 다른 파일과 견줄 때(`isFile`)는 지우거나 더했다고 하지 않는다. 누가 고친 것이 아니라 두 문서가 다른 것이다.
+    static func summary(_ spot: ReviewSpot, isFile: Bool = false) -> String {
         let one = { (text: String?) in text?.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ") ?? "" }
         let (before, after) = (one(spot.before), one(spot.after))
         switch spot.kind {
-        case .text:
-            guard let (old, new) = changed(spot) else { return (place, after.isEmpty ? "삭제: \(before)" : after) }
-            // 좁은 줄이라 앞말이 길면 바뀐 말이 잘린다. 바뀐 말부터 보인다.
-            return (place, one(new.body.isEmpty ? "삭제: \(old.body)" : (new.head.count > 4 ? "…" : new.head) + new.body + new.tail))
-        case .added: return (place, after.isEmpty ? (spot.count > 1 ? "새 문단 \(spot.count)개" : "빈 문단 추가") : spot.count > 1 ? "\(after) · 새 문단 \(spot.count)개" : after)
-        case .removed: return (place, before.isEmpty ? "빈 문단 삭제" : "삭제: \(before)")
-        case .rebuilt: return (place, after.isEmpty ? "표나 문단의 구성이 바뀜" : after)
-        case .moved: return (place, after.isEmpty ? "문단 이동" : "이동: \(after)")
-        case .setting: return ("설정", [spot.setting, spot.label].compactMap { $0 }.joined(separator: " "))
-        case .look: return (place, look(spot))
-        case .filled: return ("", "템플릿 채우기 · \(spot.count)곳")
-        case .begun: return ("", after.isEmpty ? "새 문서" : "새 문서 · \(after)")
+        case .added, .removed, .rebuilt:
+            if let own = objects(spot, isFile: isFile) { return own }
+        default: break
+        }
+        switch spot.kind {
+        case .added where after.isEmpty && isFile: return "지금 문서에만 빈 문단이 있음"
+        case .removed where before.isEmpty && isFile: return "지금 문서에는 빈 문단이 없음"
+        case .added where after.isEmpty: return spot.count > 1 ? "빈 문단 \(spot.count)개 추가" : "빈 문단 추가"
+        case .removed where before.isEmpty: return "빈 문단 삭제"
+        // 글은 그대로 두고 문단을 나누거나 이었다.
+        case .text, .added, .removed: return "문단의 구성이 바뀜"
+        case .rebuilt: return "표나 문단의 구성이 바뀜"
+        case .moved: return after.isEmpty ? "문단 이동" : "이동: \(after)"
+        case .setting: return [spot.setting, spot.label].compactMap { $0 }.joined(separator: " ")
+        case .look: return look(spot)
+        case .filled: return "템플릿 채우기 · \(spot.count)곳"
+        case .begun: return after.isEmpty ? "새 문서" : "새 문서 · \(after)"
         }
     }
 
-    /// 글에서 바뀐 부분과, 어디인지 알 만큼의 앞뒤
-    struct Excerpt: Equatable {
-        var head = "", body = "", tail = ""
-        var text: String { head + body + tail }
+    /// '표 추가', '그림 2개 삭제'. 글이 없는 개체를 넣고 지운 곳이다.
+    private static func objects(_ spot: ReviewSpot, isFile: Bool) -> String? {
+        func told(_ all: [String], _ verb: String) -> String? {
+            let counts = Dictionary(all.map { (Dialogs.objectNames[$0] ?? "개체", 1) }, uniquingKeysWith: +)
+            return counts.isEmpty ? nil : counts.sorted { $0.key < $1.key }.map { $0.value > 1 ? "\($0.key) \($0.value)개" : $0.key }.joined(separator: ", ") + " " + verb
+        }
+        let own = [told(spot.addedObjects, isFile ? "있음" : "추가"), told(spot.goneObjects, isFile ? "없음" : "삭제")].compactMap { $0 }
+        return own.isEmpty ? nil : own.joined(separator: " · ")
     }
 
-    /// 고친 글에서 바뀐 부분만. 문단을 통째로 보이면 무엇이 달라졌는지 다시 찾아야 한다. 새로 쓴 글이나 지운 글이면 `nil`이다.
-    static func changed(_ spot: ReviewSpot) -> (old: Excerpt, new: Excerpt)? {
-        let (old, new) = (Array((spot.before ?? "").trimmingCharacters(in: .whitespacesAndNewlines)), Array((spot.after ?? "").trimmingCharacters(in: .whitespacesAndNewlines)))
-        guard spot.kind == .text, !old.isEmpty, !new.isEmpty, old != new else { return nil }
-        let most = min(old.count, new.count)
-        var (head, tail) = (0, 0)
-        while head < most, old[head] == new[head] { head += 1 }
-        while tail < most - head, old[old.count - 1 - tail] == new[new.count - 1 - tail] { tail += 1 }
-        // 낱말의 가운데에서 나누지 않는다.
-        while head > 0, !old[head - 1].isWhitespace { head -= 1 }
-        func splits(_ own: [Character]) -> Bool { own.count > tail && !own[own.count - tail].isWhitespace && !own[own.count - tail - 1].isWhitespace }
-        while tail > 0, splits(old) || splits(new) { tail -= 1 }
-        // 앞뒤는 낱말 두어 개만 남긴다.
-        func near(_ own: ArraySlice<Character>, _ isHead: Bool) -> String {
-            guard own.count > 14 else { return String(own) }
-            let cut = isHead ? own.suffix(12) : own.prefix(12)
-            let words = isHead ? cut.firstIndex(where: \.isWhitespace).map { cut[($0 + 1)...] } ?? cut : cut.lastIndex(where: \.isWhitespace).map { cut[..<$0] } ?? cut
-            return isHead ? "…" + String(words) : String(words) + "…"
-        }
-        func cut(_ own: [Character]) -> Excerpt { Excerpt(head: near(own[..<head], true), body: String(own[head..<(own.count - tail)]), tail: near(own[(own.count - tail)...], false)) }
-        return (cut(old), cut(new))
+    /// 화면을 읽어 주는 기능이 읽는 말: '이전: 3억 원, 지금: 5억 원'. 접힌 줄은 첫 토막만, 펼친 줄은 앞의 몇을 말한다.
+    static func changes(_ spot: ReviewSpot, isOpen: Bool = false, isFile: Bool = false) -> String {
+        guard !spot.changes.isEmpty else { return summary(spot, isFile: isFile) }
+        // 빈칸은 소리가 없다.
+        let heard = { (text: String) in text.allSatisfy(\.isWhitespace) ? (text.contains(where: \.isNewline) ? "줄 바꿈" : "빈칸 \(text.count)개") : text }
+        let shown = spot.changes.prefix(isOpen ? 5 : 1)
+        let told = shown.map { own in [own.before.isEmpty ? nil : "이전: \(heard(own.before))", own.after.isEmpty ? nil : "지금: \(heard(own.after))"].compactMap { $0 }.joined(separator: ", ") }
+        let left = spot.changeCount - shown.count
+        return (told + (left > 0 ? ["외 \(left)곳"] : [])).joined(separator: ", ")
     }
 
     /// `글꼴 → 맑은 고딕 · 본문 498문단, 표 안 349문단은 그대로`
     static func look(_ spot: ReviewSpot) -> String {
         guard let own = spot.look else { return "모양이 바뀜" }
-        var changes: [String] = own.style.map { ["스타일 → \($0)"] } ?? []
-        for (set, names) in [(own.char, charNames), (own.para, paraNames)] {
-            for (key, value) in (set.object ?? [:]).sorted(by: { ($0.key == "font" ? "" : $0.key) < ($1.key == "font" ? "" : $1.key) }) { changes.append(named(key, names[key] ?? "기타 모양", value)) }
+        var changes: [String] = own.style.map { [change("스타일", own.was.style, $0)] } ?? []
+        for (set, was, names) in [(own.char, own.was.char, charNames), (own.para, own.was.para, paraNames)] {
+            for (key, value) in (set.object ?? [:]).sorted(by: { ($0.key == "font" ? "" : $0.key) < ($1.key == "font" ? "" : $1.key) }) { changes.append(named(key, names[key] ?? "기타 모양", value, was.object?[key])) }
         }
         changes += own.object
         if own.mixed { changes.append("글자마다 다른 모양") }
@@ -108,29 +113,32 @@ enum ReviewWords {
         return ([changes.prefix(3).joined(separator: ", ") + more] + (own.body + own.inside > 1 ? [scope.joined(separator: ", ")] : [])).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// 엔진이 다르게 적는 값은 대화상자에 보이는 대로 말한다.
-    private static func named(_ key: String, _ name: String, _ value: JSONValue) -> String {
-        switch (key, value) {
-        // 엔진은 줄이는 양을, 화면은 남기는 비율을 적는다.
-        case ("condense", .number(let own)): "\(name) → \((100 - own).formatted())%"
-        case ("ratio", .number), ("spacing", .number), ("relative_size", .number), ("offset", .number): told(name, value) + "%"
-        case ("emphasis", .number(let own)): own == 0 ? "\(name) 없음" : "\(name) 바뀜"
-        case ("ratio", .object(let own)), ("spacing", .object(let own)), ("relative_size", .object(let own)), ("offset", .object(let own)): Set(own.values.compactMap(\.number)).count == 1 ? told(name, value) + "%" : "\(name) 바뀜"
-        default: told(name, value)
-        }
+    /// 엔진이 다르게 적는 값은 대화상자에 보이는 대로 말한다. `was`는 앞의 값이고, 여럿이었거나 없었으면 말하지 않는다.
+    private static func named(_ key: String, _ name: String, _ value: JSONValue, _ was: JSONValue?) -> String {
+        if case .bool(let own) = value { return "\(name) \(own ? "켬" : "끔")" }
+        if key == "emphasis", case .number(let own) = value { return own == 0 ? "\(name) 없음" : "\(name) 바뀜" }
+        return shown(key, value).map { change(name, was.flatMap { shown(key, $0) }, $0) } ?? "\(name) 바뀜"
     }
 
-    private static func told(_ name: String, _ value: JSONValue) -> String {
-        switch value {
-        case .bool(let own): return own ? "\(name) 켬" : "\(name) 끔"
-        case .string(let own): return "\(name) → \(valueNames[own] ?? own)"
-        case .number(let own): return "\(name) → \(own.formatted())"
-        case .object(let own):
-            // 언어마다의 글꼴이 모두 같으면 하나로 말한다.
-            if own.count > 1, let only = own.first?.value, own.values.allSatisfy({ $0 == only }) { return told(name, only) }
-            if own.count == 1, let only = own.first { return told(name, only.value) + (only.key == "percent" ? "%" : "") }
-            return "\(name) 바뀜"
-        default: return "\(name) 바뀜"
+    /// '줄 간격 160 → 180%'. 앞의 값을 모르면 '줄 간격 → 180%'다. 단위가 같으면 한 번만 적는다.
+    private static func change(_ name: String, _ was: String?, _ now: String) -> String {
+        guard var was, was != now else { return "\(name) → \(now)" }
+        for unit in ["%", "pt"] where was.hasSuffix(unit) && now.hasSuffix(unit) { was.removeLast(unit.count) }
+        return "\(name) \(was) → \(now)"
+    }
+
+    /// 값 하나를 화면의 말로. 여럿이 섞였으면 없다.
+    private static func shown(_ key: String, _ value: JSONValue) -> String? {
+        switch (key, value) {
+        // 엔진은 줄이는 양을, 화면은 남기는 비율을 적는다.
+        case ("condense", .number(let own)): return "\((100 - own).formatted())%"
+        case (_, .number(let own)): return own.formatted() + (["ratio", "spacing", "relative_size", "offset"].contains(key) ? "%" : "")
+        case (_, .string(let own)): return valueNames[own] ?? own
+        case (_, .object(let own)):
+            // 언어마다의 값이 모두 같으면 하나로 말한다.
+            guard let only = own.first, own.values.allSatisfy({ $0 == only.value }) else { return nil }
+            return shown(key, only.value).map { $0 + (own.count == 1 && only.key == "percent" ? "%" : "") }
+        default: return nil
         }
     }
 
@@ -153,11 +161,9 @@ enum ReviewWords {
         return report.spots.filter(hasFigure) + report.spots.filter { !hasFigure($0) }
     }
 
-    /// 화면을 읽어 주는 기능이 카드의 줄을 읽는 말
-    static func spoken(_ spot: ReviewSpot, isOpen: Bool = false) -> String {
-        let own = line(spot)
-        let old = isOpen ? (changed(spot)?.old.text ?? spot.before).map { "앞의 글: \($0)" } : nil
-        return (["\(spot.number)번", own.name, own.value, old ?? ""] + [spot.canRevert ? "수락과 되돌리기 있음" : "수락 있음"]).filter { !$0.isEmpty }.joined(separator: ", ")
+    /// 화면을 읽어 주는 기능이 줄을 읽는 말. `acts`는 그 줄에서 할 수 있는 일이다.
+    static func spoken(_ spot: ReviewSpot, isOpen: Bool = false, isFile: Bool = false, acts: String?) -> String {
+        ["\(spot.number)번", place(spot), changes(spot, isOpen: isOpen, isFile: isFile), acts ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 

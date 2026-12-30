@@ -24,11 +24,11 @@ struct ComparingTests {
 
     /// 여러 줄로 접힌 글이 줄의 높이에 잘리지 않는다.
     private func expectWhole(_ pane: ComparePane) {
-        let labels = pane.table.descendants(Label.self).filter { !$0.isHiddenOrHasHiddenAncestor && $0.preferredMaxLayoutWidth > 0 }
-        #expect(!labels.isEmpty)
-        for own in labels {
-            let needed = own.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: own.bounds.width, height: 10_000)).height ?? 0
-            #expect(own.bounds.height >= needed - 1 && own.convert(own.bounds, to: pane.table).maxY <= pane.table.rect(ofRow: pane.table.row(for: own)).maxY + 0.5, "\(own.stringValue): \(own.bounds.height) \(needed)")
+        let all = pane.table.descendants(DiffLines.self).filter { !$0.isHiddenOrHasHiddenAncestor }
+        #expect(!all.isEmpty)
+        for own in all {
+            let box = own.convert(own.bounds, to: pane.table)
+            #expect(own.bounds.height >= own.height(in: own.bounds.width) - 0.5 && box.maxY <= pane.table.rect(ofRow: pane.table.row(for: own)).maxY + 0.5, "\(own.lines.map(\.text)): \(own.bounds.height)")
         }
     }
 
@@ -56,7 +56,7 @@ struct ComparingTests {
         #expect(texts(bench) == before && bench.session.history.steps == steps && bench.session.isModified)
         for (look, appearance) in Screen.appearances {
             bench.window.window?.appearance = NSAppearance(named: appearance)
-            pane.pick(0)
+            pane.pick(1)
             bench.settle()
             try Screen.shoot(bench.window.workspace, "비교-\(look)")
             expectWhole(pane)
@@ -83,17 +83,17 @@ struct ComparingTests {
         bench.window.compare(with: .step(0), named: "문서를 연 시점")
         let window = try #require(bench.window.window)
         window.makeFirstResponder(pane.table)
-        pane.table.selectRowIndexes([1], byExtendingSelection: false)
+        pane.table.selectRowIndexes([2], byExtendingSelection: false)
         #expect(pane.opened == pane.spots[1].id && window.firstResponder === pane.table)
         #expect(bench.session.place?.from.hasPrefix("s1/p5") == true, "\(bench.session.place?.from ?? "")")
-        let row = pane.cell(1)
-        #expect(row.descendants(Label.self).contains { $0.stringValue.hasPrefix("이전: ") })
-        #expect(pane.rowHeight(1) > pane.rowHeight(0))
+        let row = pane.cell(2)
+        #expect(row.accessibilityLabel() == "2번, 1쪽, 지금: 둘, 되돌리기 있음", "\(row.accessibilityLabel() ?? "")")
+        #expect(pane.rowHeight(2) > pane.rowHeight(1))
         // Tab이 목록에서 펼친 줄의 단추로 간다.
         bench.settle()
         #expect(FocusOrder.stops(in: bench.window.workspace.sidebar).contains { ($0 as? PillButton)?.title == "이 변경만 되돌리기" })
         try #require(row.descendants(PillButton.self).first).press()
-        #expect(!texts(bench).contains { $0.hasPrefix("둘 ") } && texts(bench).contains { $0.hasPrefix("셋 ") } && pane.spots.count == 2 && pane.opened == pane.spots[1].id && pane.table.selectedRow == 1)
+        #expect(!texts(bench).contains { $0.hasPrefix("둘 ") } && texts(bench).contains { $0.hasPrefix("셋 ") } && pane.spots.count == 2 && pane.opened == pane.spots[1].id && pane.table.selectedRow == 2)
         #expect(bench.window.workspace.compareBar.told.hasSuffix("바뀐 곳 2"))
         bench.page.undo(nil)
         #expect(texts(bench) == after && counts(3, pane))
@@ -106,6 +106,27 @@ struct ComparingTests {
         while let first = pane.spots.first { bench.window.revertDifference(first) }
         #expect(texts(bench) == before && bench.window.workspace.compareBar.told.hasSuffix("바뀐 곳이 없습니다"))
         #expect(pane.descendants(Label.self).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == "바뀐 곳이 없습니다." })
+    }
+
+    @Test("막대가 생겨 목록의 안쪽이 좁아져도 펼친 줄의 단추가 줄 안에 있다")
+    func narrowing() throws {
+        let (bench, pane) = try open()
+        try write("새로 쓴 말이 길어 목록에서 여러 줄로 접히고 막대가 생기면 한 줄이 더 늘어난다 ", at: "s1/p3@0", bench)
+        bench.window.compare(with: .step(0), named: "문서를 연 시점")
+        pane.pick(1)
+        bench.settle()
+        let scroll = try #require(pane.table.enclosingScrollView)
+        for style in [NSScroller.Style.legacy, .overlay, .legacy] {
+            (scroll.scrollerStyle, scroll.autohidesScrollers) = (style, false)
+            scroll.tile()
+            bench.settle()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.03))
+            bench.settle()
+            let button = try #require(pane.table.descendants(PillButton.self).first)
+            let row = pane.table.rect(ofRow: 1)
+            #expect(row.contains(button.convert(button.bounds, to: pane.table)) && row.maxY - button.convert(button.bounds, to: pane.table).maxY < 12, "\(style.rawValue): \(row) \(button.convert(button.bounds, to: pane.table))")
+            expectWhole(pane)
+        }
     }
 
     @Test("띠의 단추와 메뉴로 앞뒤의 곳에 가고, 번호를 누르면 그 줄이 펼쳐진다")
@@ -158,7 +179,7 @@ struct ComparingTests {
         bench.window.compare(with: .step(0), named: "문서를 연 시점")
         let window = try #require(bench.window.window)
         window.makeFirstResponder(pane.table)
-        pane.table.selectRowIndexes([0], byExtendingSelection: false)
+        pane.table.selectRowIndexes([1], byExtendingSelection: false)
         bench.settle()
         let button = try #require(pane.table.descendants(PillButton.self).first)
         #expect(window.makeFirstResponder(button))
@@ -222,11 +243,11 @@ struct ComparingTests {
         try await wait { bench.window.comparing != nil }
         bench.settle()
         #expect(bench.window.workspace.compareBar.told == "‘보고서_회신.hwpx’와 비교 · 바뀐 곳 \(pane.spots.count)" && pane.spots.count == 2, "\(pane.spots.map(\.kind))")
-        #expect(pane.lead?.contains("▲ 자리에는 ‘보고서_회신.hwpx’에만") == true && !pane.tableView(pane.table, shouldSelectRow: 0))
+        #expect(pane.cell(0).descendants(ChangeWords.self).first?.spoken == "이전: 보고서_회신.hwpx, 지금: 지금 문서" && !pane.tableView(pane.table, shouldSelectRow: 0))
         pane.pick(1)
         #expect(pane.opened == pane.spots[0].id && pane.table.selectedRow == 1)
         let row = pane.cell(1)
-        #expect(row.descendants(PillButton.self).isEmpty && row.descendants(Label.self).contains { $0.stringValue.hasPrefix("비교한 파일: ") })
+        #expect(row.descendants(PillButton.self).isEmpty && row.accessibilityLabel()?.contains("이전: 회신에만 있는 말") == true, "\(row.accessibilityLabel() ?? "")")
         bench.settle()
         #expect(bench.window.workspace.compareBar.descendants(PushButton.self).allSatisfy { $0.frame.height == $0.intrinsicContentSize.height }, "단추가 띠의 위아래 끝에 닿는다")
         try Screen.shoot(bench.window.workspace, "비교-파일")
@@ -234,7 +255,7 @@ struct ComparingTests {
         #expect(Screen.faults(in: bench.window.workspace).isEmpty, "\(Screen.faults(in: bench.window.workspace))")
         #expect(try Data(contentsOf: file) == bytes && !bench.session.isModified)
         bench.window.endComparing()
-        #expect(pane.lead == nil)
+        #expect(pane.subject == nil && pane.count == 0)
     }
 
     @Test("파일을 읽는 사이에 다른 탭으로 갔으면 그 탭의 사이드바를 열지 않고, 돌아오면 비교를 보인다")
