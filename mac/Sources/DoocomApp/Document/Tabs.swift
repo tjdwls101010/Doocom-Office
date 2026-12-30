@@ -85,7 +85,8 @@ enum Tabs {
         while let next = arrivals.first {
             // 기다리는 동안 닫은 문서는 보이지 않는다.
             if windows().contains(next.window) {
-                if let host, let shown = all(with: host).first(where: isShown), shown !== next.window { insert(next.window, after: shown) }
+                // 기다리는 동안 업데이트 뒤의 되살리기가 다른 탭을 붙였으면 제 묶음이 있다. 혼자 옮기면 그 묶음이 갈라진다.
+                if let host, all(with: next.window).count < 2, let shown = all(with: host).first(where: isShown), shown !== next.window { insert(next.window, after: shown) }
                 next.show(next.window)
                 host = next.window
             }
