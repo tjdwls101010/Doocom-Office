@@ -32,10 +32,10 @@ final class DocumentController: NSDocumentController {
     override func newDocument(_ sender: Any?) { make(.blank) }
 
     /// 새 문서를 열어 창을 보인다. 형식은 설정을 따른다.
-    func make(_ paper: StartView.Paper) { _ = open { try HancomDocument(newDocument: $0, setup: paper.setup) } }
+    func make(_ paper: NewPaper) { _ = open { try HancomDocument(newDocument: $0, setup: paper.setup) } }
 
     /// 설정과 상관없이 이 윈도우의 새 탭으로 연다.
-    func make(_ paper: StartView.Paper, beside window: NSWindow) { _ = open(beside: window) { try HancomDocument(newDocument: $0, setup: paper.setup) } }
+    func make(_ paper: NewPaper, beside window: NSWindow) { _ = open(beside: window) { try HancomDocument(newDocument: $0, setup: paper.setup) } }
 
     /// 템플릿으로 시작한 문서를 열고, 채우기 시작할 자리에 초점을 둔다.
     func make(_ template: Template) { (open { try HancomDocument(template, format: $0) }?.windowControllers.first as? DocumentWindowController)?.startFilling() }

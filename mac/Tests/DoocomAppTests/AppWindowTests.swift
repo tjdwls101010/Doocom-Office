@@ -39,10 +39,10 @@ struct AppWindowTests {
 
     @Test("첫 화면은 첫 줄에 초점을 두고 Return으로 연다. 문서 창이 나타나야 닫히고, 다시 불러도 창은 하나다")
     func startKeys() throws {
-        let picture = StartView.picture
-        defer { StartView.picture = picture }
+        let picture = FileLook.picture
+        defer { FileLook.picture = picture }
         var asked: [String] = []
-        StartView.picture = { url, _, done in asked.append(url.lastPathComponent); done(NSImage(size: CGSize(width: 38, height: 52))) }
+        FileLook.picture = { url, _, done in asked.append(url.lastPathComponent); done(NSImage(size: CGSize(width: 38, height: 52))) }
         let recents = ["가.hwpx", "나.hwp", "다.hwp"].map { StartView.Recent(url: URL(filePath: "/tmp/\($0)"), modified: nil) }
         let view = StartView(recents: recents)
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: true)

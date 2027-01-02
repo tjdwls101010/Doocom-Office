@@ -1,7 +1,6 @@
 import AppKit
 import DesignSystem
 import DoocomKit
-import QuickLookThumbnailing
 
 /// 앱을 열었을 때의 첫 화면. 하던 일을 잇는 것이 새로 시작하는 것보다 잦아 최근 문서가 먼저다.
 @MainActor
@@ -11,18 +10,10 @@ final class StartView: Surface, OpeningScreen {
         let modified: Date?
     }
 
-    /// 새로 만들 수 있는 빈 문서들
-    enum Paper: CaseIterable {
-        case blank, landscape
-
-        var name: String { self == .blank ? "빈 문서" : "빈 문서(가로)" }
-        var setup: [EngineOperation] { self == .blank ? [] : [EngineOperation("page.setup", ["at": "s1/p1", "set": ["landscape": true]])] }
-    }
-
     private let recents: [Recent]
     /// 열자마자 글쇠를 받을 곳. 최근 문서가 있으면 그 목록이라 Return으로 바로 연다.
     private(set) var start: NSView?
-    var onNew: (Paper) -> Void = { _ in }
+    var onNew: (NewPaper) -> Void = { _ in }
     var onTemplates: () -> Void = {}
     var onOpen: () -> Void = {}
     var onRecent: (URL) -> Void = { _ in }
@@ -40,7 +31,7 @@ final class StartView: Surface, OpeningScreen {
         Backdrop(solid: Palette.panel).lay(under: self)
         let (side, page) = (Surface(Palette.frame), Surface(Palette.panel))
         let list = RecentList(recents) { [weak self] in self?.onRecent($0) }
-        let papers = Paper.allCases.map { paper in PaperTile(paper.name, paper.draw) { [weak self] in self?.onNew(paper) } }
+        let papers = NewPaper.allCases.map { paper in PaperTile(paper.name, paper.draw) { [weak self] in self?.onNew(paper) } }
         let templates = PaperTile("템플릿에서 시작하기", TemplatePictures.drawPile) { [weak self] in self?.onTemplates() }
         papers.forEach { $0.widthAnchor.constraint(equalToConstant: 112).isActive = true }
         TemplatePictures.loadPile { [weak templates] in templates?.needsDisplay = true }
@@ -98,20 +89,7 @@ final class StartView: Surface, OpeningScreen {
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { DocumentDrop.take(DocumentDrop.files(sender.draggingPasteboard)) }
 }
 
-extension StartView {
-    /// 시험은 Finder를 띄우지 않고 이것을 바꾼다.
-    static var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
-
-    /// 첫 쪽의 그림. 우리의 훑어보기 확장이 다른 프로세스에서 그리고 시스템이 기억하므로 첫 화면이 문서를 열지 않는다. 그리지 못하면 부르지 않는다.
-    static var picture: (URL, CGSize, @escaping @MainActor (NSImage) -> Void) -> Void = { url, size, done in
-        let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: 2, representationTypes: .thumbnail)
-        Task { @MainActor in
-            if let own = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { done(own.nsImage) }
-        }
-    }
-}
-
-extension StartView.Paper {
+extension NewPaper {
     fileprivate func draw(in bounds: CGRect) {
         let size = self == .landscape ? CGSize(width: 78, height: 56) : CGSize(width: 58, height: 78)
         let page = CGRect(x: bounds.midX - size.width / 2, y: 54 - size.height / 2, width: size.width, height: size.height)
@@ -199,7 +177,7 @@ private final class RecentList: NSView, NSTableViewDataSource, NSTableViewDelega
 
     // 오른쪽 단추로 누른 줄은 고른 줄과 다를 수 있다.
     @objc private func openClicked() { if recents.indices.contains(table.clickedRow) { open(recents[table.clickedRow].url) } }
-    @objc private func reveal() { if recents.indices.contains(table.clickedRow) { StartView.reveal(recents[table.clickedRow].url) } }
+    @objc private func reveal() { if recents.indices.contains(table.clickedRow) { FileLook.reveal(recents[table.clickedRow].url) } }
 
     /// 줄이 없는 빈 곳을 눌렀으면 할 일이 없다.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { recents.indices.contains(table.clickedRow) }
@@ -214,7 +192,7 @@ private final class RecentList: NSView, NSTableViewDataSource, NSTableViewDelega
         let folder = FileManager.default.displayName(atPath: recent.url.deletingLastPathComponent().path)
         let (line, icon) = NamedList.line(recent.url.lastPathComponent, folder, picture: pictures[index], trailing: [date])
         if pictures[index] == nil {
-            StartView.picture(recent.url, NamedList.picture) { [weak self, weak icon] in
+            FileLook.picture(recent.url, NamedList.picture) { [weak self, weak icon] in
                 self?.pictures[index] = $0
                 icon?.image = $0
             }
@@ -222,22 +200,4 @@ private final class RecentList: NSView, NSTableViewDataSource, NSTableViewDelega
         line.toolTip = (recent.url.path as NSString).abbreviatingWithTildeInPath
         return line
     }
-}
-
-/// 첫 화면과 '관하여' 창의 로고. 그림일 뿐이라 화면을 읽어 주는 기능은 지나친다. 이름은 바로 아래에 있다.
-@MainActor
-final class LogoView: NSView {
-    private let logo: Logo
-
-    init(_ logo: Logo, size: CGFloat = 56) {
-        self.logo = logo
-        super.init(frame: .zero)
-        fixed(width: size, height: size)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
-
-    // 잎은 틀의 가장자리까지 차지 않는다. 왼쪽 끝을 아래의 이름과 맞춘다.
-    override func draw(_ dirtyRect: NSRect) { logo.draw(in: bounds.insetBy(dx: -5, dy: -5)) }
 }

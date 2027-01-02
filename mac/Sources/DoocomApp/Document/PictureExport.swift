@@ -186,7 +186,7 @@ extension DocumentWindowController {
                 guard answer == .OK, let url = panel.url, let self else { return }
                 do {
                     try export.album.save(0, asPNG: export.savesPNG, to: url)
-                    self.workspace.status.say("“\(url.lastPathComponent)”로 저장했습니다" + (export.left.map { ". \($0)" } ?? "") + self.pictureNote, act: ("Finder에서 보기", { StartView.reveal(url) }))
+                    self.workspace.status.say("“\(url.lastPathComponent)”로 저장했습니다" + (export.left.map { ". \($0)" } ?? "") + self.pictureNote, act: ("Finder에서 보기", { FileLook.reveal(url) }))
                 } catch { self.say(error.localizedDescription, isUrgent: true) }
             }
         } catch { say(error.localizedDescription, isUrgent: true) }

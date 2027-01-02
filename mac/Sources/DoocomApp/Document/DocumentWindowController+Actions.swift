@@ -357,7 +357,7 @@ extension DocumentWindowController {
         job.run(work) { [weak self, weak owner] end in
             if let owner { owner.exporting = nil } else { self?.exporting = nil }
             let status = window()?.workspace.status
-            let reveal: StatusBarView.Act = ("Finder에서 보기", { StartView.reveal(place) })
+            let reveal: StatusBarView.Act = ("Finder에서 보기", { FileLook.reveal(place) })
             switch end {
             case .done(let count): status?.say(making.made(count) + making.note(), act: reveal)
             case .stopped(let count): status?.say("\(making.stopped). " + (count == 0 ? "생성된 파일이 없습니다" : making.made(count)), act: count == 0 ? nil : reveal)
