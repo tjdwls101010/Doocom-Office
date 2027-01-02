@@ -4,7 +4,13 @@
 
 ## 차례
 
-1. `brand.toml`의 `version`을 올려 PR로 합칩니다. 합친 커밋에 `v<버전>` 태그를 답니다. 이 폴더에서 앱을 만든 적이 없으면 `cargo xtask bundle`을 먼저 한 번 돌립니다(서명하는 도구를 받습니다).
+1. `brand.toml`의 `version`을 올려 PR로 합칩니다. 합친 바로 그 커밋에서 GitHub의 검사를 **모두 새로** 돌립니다. 평소의 검사는 똑같은 입력으로 이미 통과한 것을 건너뛰고 저장해 둔 빌드를 꺼내 쓰는데, 내보낼 것은 그것에 기대지 않고 봅니다. 그사이 main에 다른 것을 올리지 않습니다. 통과하면 그 커밋에 `v<버전>` 태그를 답니다. 이 폴더에서 앱을 만든 적이 없으면 `cargo xtask bundle`을 먼저 한 번 돌립니다(서명하는 도구를 받습니다).
+
+   ```sh
+   gh workflow run ci --ref main -f full=true
+   gh run list --workflow ci --event workflow_dispatch --json displayTitle,headSha,status,conclusion,url -q '.[] | select(.displayTitle == "모두 새로 돌림")' | head -1   # headSha가 내보낼 커밋이고 conclusion이 success인지
+   ```
+
 2. 바뀐 점을 마크다운으로 적습니다(`news.md`). 제목은 `## 새로 된 것`과 `## 고친 것`뿐입니다. 앱의 업데이트 창에 그대로 보입니다. 설치하는 법과 알려진 문제는 GitHub의 릴리스 글에만 적습니다.
 3. `cargo xtask dmg --news news.md`를 돌립니다. `dist/`에 넷이 생깁니다: 앱의 dmg, CLI의 압축 파일, `SHA256SUMS.txt`, `appcast.xml`. 이 명령은 만든 dmg 안의 앱을 꺼내 그 앱의 공개 열쇠와 앱 ID로 두 서명을, `brand.toml`로 버전과 받는 주소를 확인합니다.
 4. **이미 나간 앱이 받아들일지 봅니다.** 새 앱은 새 열쇠로 서명해도 통과하지만, 나간 앱은 제 안의 열쇠로만 믿습니다. 앞 버전의 dmg를 열어 둔 채로 돌립니다. 0.4.1은 업데이트가 든 첫 버전이라 견줄 앞 버전이 없습니다. `--by` 없이 돌립니다.
