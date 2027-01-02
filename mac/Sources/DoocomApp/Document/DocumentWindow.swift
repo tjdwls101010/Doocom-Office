@@ -69,6 +69,8 @@ final class DocumentWindow: NSWindow {
     @objc func pasteAsPlainText(_ sender: Any?) { page?.pasteAsPlainText(sender) }
 
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        // 빈 도구 막대는 윗줄의 높이만 정한다. 가리면 내용이 그만큼 올라가 신호등과 겹치고, 다시 켤 것이 보이지 않는다.
+        if [#selector(toggleToolbarShown(_:)), #selector(runToolbarCustomizationPalette(_:))].contains(menuItem.action) { return false }
         let own = [#selector(undo(_:)), #selector(redo(_:)), #selector(copy(_:)), #selector(cut(_:)), #selector(delete(_:)), #selector(paste(_:)), #selector(pasteAsPlainText(_:))]
         guard let action = menuItem.action, own.contains(action), let page else { return super.validateMenuItem(menuItem) }
         return page.validateMenuItem(menuItem)

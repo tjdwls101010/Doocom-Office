@@ -1,10 +1,12 @@
 import AppKit
 import DesignSystem
 
-/// 리본: 탭 한 줄과 그 탭의 묶음들
+/// 리본: 탭 한 줄과 그 탭의 묶음들. 탭 줄의 양 끝은 도구(`ToolRow`)의 자리다.
 @MainActor
 final class RibbonView: NSView, ShowsAccent {
-    private static let tabHeight: CGFloat = 30
+    private static let tabHeight = ToolRow.height
+    /// 탭이 시작하는 곳과 글자 둘레의 안쪽 여백. 도구가 차지하고 남은 폭에 맞춰 밖에서 정한다.
+    var tabPlace: (start: CGFloat, padding: CGFloat) = (Space.small, 24) { didSet { if tabPlace != oldValue { needsDisplay = true } } }
 
     private let host: CommandHost
     private var controls: ControlSet
@@ -75,13 +77,18 @@ final class RibbonView: NSView, ShowsAccent {
     // MARK: 탭
 
     private func tabFrames() -> [CGRect] {
-        var x: CGFloat = 8
+        var x = tabPlace.start
         return tabs.map { tab in
-            let width = ((tab.title as NSString).size(withAttributes: [.font: Typeface.strong]).width + 24).rounded(.up)
+            let width = Self.width(tab, tabPlace.padding)
             defer { x += width }
             return CGRect(x: x, y: 0, width: width, height: Self.tabHeight)
         }
     }
+
+    private static func width(_ tab: RibbonLayout.Tab, _ padding: CGFloat) -> CGFloat { ((tab.title as NSString).size(withAttributes: [.font: Typeface.strong]).width + padding).rounded(.up) }
+
+    /// 지금 탭들이 이 여백일 때 차지하는 폭
+    func tabsWidth(_ padding: CGFloat) -> CGFloat { tabs.reduce(0) { $0 + Self.width($1, padding) } }
 
     override func draw(_ dirtyRect: NSRect) {
         for (index, frame) in tabFrames().enumerated() {

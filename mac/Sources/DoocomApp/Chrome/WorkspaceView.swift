@@ -39,9 +39,10 @@ enum PanelRule {
     }
 }
 
-/// 문서 창의 내용: 리본, 사이드바, 눈금자와 본문, 속성 패널, 상태줄
+/// 문서 창의 내용: 도구 줄과 리본, 사이드바, 눈금자와 본문, 속성 패널, 상태줄
 @MainActor
 final class WorkspaceView: NSView {
+    let tools: ToolRow
     let ribbon: RibbonView
     let sidebar: SidebarView
     let inspector: InspectorView
@@ -62,7 +63,7 @@ final class WorkspaceView: NSView {
     private var palette: PaletteView?
     /// 본문과 그 위의 눈금자와 경고. 판이 드나드는 동안 판의 끝까지만 보인다.
     private let stage = Stage()
-    private let ribbonBack = Surface(Palette.frame)
+    private lazy var ribbonBack = Bar([tools, ribbon])
     /// 리본의 아래, 그리고 판마다 본문 쪽의 선
     private let ribbonLine = Hairline()
     private let lines: [Panels.Part: Hairline] = [.sidebar: Hairline(), .inspector: Hairline(), .assist: Hairline()]
@@ -72,6 +73,7 @@ final class WorkspaceView: NSView {
         pictures = PagePictures(source: source)
         grid = PageGrid(source: source, pictures: pictures, zoom: gridZoom)
         ribbon = RibbonView(host: host)
+        tools = ToolRow(host: host)
         sidebar = SidebarView(source: source, pictures: pictures, host: host)
         inspector = InspectorView(host: host)
         status = StatusBarView(host: host)
@@ -86,6 +88,8 @@ final class WorkspaceView: NSView {
         // 제목 막대를 피해 스스로 밀지 않게 한다. 자리는 여기서 모두 정한다.
         for own in [scroll, gridScroll] { own.automaticallyAdjustsContentInsets = false }
         ribbonBack.addSubview(ribbon)
+        ribbonBack.addSubview(tools)
+        tools.tabsWidth = { [ribbon] in ribbon.tabsWidth($0) }
         Backdrop(solid: Palette.chrome).lay(under: self)
         for view in [stage, ribbonBack, sidebar, inspector, status, ribbonLine] as [NSView] + Panels.Part.allCases.compactMap({ lines[$0] }) {
             view.translatesAutoresizingMaskIntoConstraints = true
@@ -146,6 +150,8 @@ final class WorkspaceView: NSView {
         let contextChanged = lastState?.context != state.context
         lastState = state
         ribbon.update(state)
+        tools.update(state)
+        arrangeTools()
         inspector.update(state)
         if contextChanged { inspector.contextChanged() }
         sidebar.update(state)
@@ -209,6 +215,12 @@ final class WorkspaceView: NSView {
     private var isAsked = false
     private var laidOut: CGSize?
 
+    /// 탭이 늘고 줄면(표, 그림·도형) 도구가 줄이는 만큼도 달라진다. 늘 함께 잡는다.
+    private func arrangeTools() {
+        tools.layout()
+        ribbon.tabPlace = tools.tabs
+    }
+
     /// 모든 것의 자리를 잡는다. 판이 움직이는 동안 본문은 넓은 쪽의 자리에 놓이고, 판이 그 위를 지나간다.
     private func place() {
         ribbon.isOpen = options.ribbonOpen
@@ -216,10 +228,12 @@ final class WorkspaceView: NSView {
         stage.frame = bounds
         // 내용은 제목 막대의 아래까지 깔린다. 탭 막대가 있으면 그만큼 더 내려온다.
         let bar = safeAreaInsets.top
-        let top = bar + (hasRibbon ? ribbon.intrinsicContentSize.height : 0)
-        ribbonBack.isHidden = !hasRibbon
+        let top = bar + (hasRibbon ? ribbon.intrinsicContentSize.height : ToolRow.height)
         ribbonBack.frame = CGRect(x: 0, y: bar, width: bounds.width, height: top - bar)
+        ribbon.isHidden = !hasRibbon
         ribbon.frame = ribbonBack.bounds
+        tools.frame = CGRect(x: 0, y: 0, width: bounds.width, height: ToolRow.height)
+        arrangeTools()
         let bottom = bounds.height - StatusBarView.height
         status.frame = CGRect(x: 0, y: bottom, width: bounds.width, height: StatusBarView.height)
         ribbonLine.frame = CGRect(x: 0, y: top, width: bounds.width, height: 1)
@@ -400,14 +414,15 @@ final class WorkspaceView: NSView {
 
     // MARK: 초점
 
-    /// 본문 → 사이드바 → 속성 패널을 돈다. 닫힌 판은 건너뛴다. 갈 데가 없으면 거짓이다.
+    /// 본문 → 사이드바 → 속성 패널을 돈다. 닫힌 판은 건너뛴다. 시스템 설정에서 키보드 탐색을 켠 사람에게는 도구 줄도 있다. 갈 데가 없으면 거짓이다.
     func moveFocus(_ way: Int) -> Bool {
-        let panes = [main] + (panels.sidebar ? [sidebar] : []) + (panels.inspector ? [inspector] : []) + (panels.assist ? [assist].compactMap { $0 } : [])
+        let panes = [main] + (panels.sidebar ? [sidebar] : []) + (panels.inspector ? [inspector] : []) + (panels.assist ? [assist].compactMap { $0 } : []) + (KeyboardNavigation.isOn() ? [tools] : [])
         guard panes.count > 1 else { return false }
         let here = panes.firstIndex { FocusOrder.holds($0, in: window) } ?? 0
         switch panes[(here + way + panes.count) % panes.count] {
         case sidebar: sidebar.takeFocus()
         case inspector: inspector.takeFocus()
+        case tools: tools.takeFocus()
         case let own as AssistPanel: own.takeFocus()
         default: window?.makeFirstResponder(main)
         }
@@ -481,6 +496,16 @@ final class WorkspaceView: NSView {
         if let palette, let hit, !hit.isDescendant(of: palette), NSApplication.shared.currentEvent?.type == .leftMouseDown { DispatchQueue.main.async { [weak self] in self?.closePalette() } }
         return hit
     }
+}
+
+/// 도구 줄과 리본이 놓이는 바닥. 도구가 리본의 탭 줄 위에 겹쳐 있어, 화면을 읽어 주는 차례를 보이는 차례(도구 먼저)로 따로 정한다.
+private final class Bar: Surface {
+    private let order: [NSView]
+    init(_ order: [NSView]) {
+        self.order = order
+        super.init(Palette.frame)
+    }
+    override func accessibilityChildren() -> [Any]? { order.filter { !$0.isHidden } }
 }
 
 /// 본문이 놓이는 바닥. 빈 곳은 누르지 못한다.

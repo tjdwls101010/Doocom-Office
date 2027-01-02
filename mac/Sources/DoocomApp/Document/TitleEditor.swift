@@ -79,8 +79,7 @@ final class TitleEditor: NSObject, NSTextFieldDelegate {
     private func fit() {
         guard let holder = field.superview else { return }
         suffix.sizeToFit()
-        // 오른쪽의 단추들까지는 가지 않는다.
-        let room = max(80, holder.bounds.maxX - place.minX - suffix.frame.width - 330)
+        let room = max(80, holder.bounds.maxX - place.minX - suffix.frame.width - 60)
         let width = Self.width(field.stringValue, field.font) + 12
         field.frame = CGRect(x: place.minX - 2, y: place.minY - 1, width: width <= room ? max(60, width) : Self.whole(field.stringValue, field.font, room), height: place.height + 2)
         suffix.frame.origin = CGPoint(x: field.frame.maxX + 1, y: place.midY - suffix.frame.height / 2)

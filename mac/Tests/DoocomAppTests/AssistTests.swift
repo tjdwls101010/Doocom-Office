@@ -1133,7 +1133,7 @@ struct AssistTests {
     func starts() throws {
         let plain = Bench(try Report.make())
         #expect(plain.window.workspace.assist == nil && plain.window.assistant == nil)
-        #expect(plain.window.window?.toolbar?.items.contains { $0.itemIdentifier.rawValue == "view.assist" } == false)
+        #expect(plain.window.workspace.tools.button("view.assist") == nil)
         let stage = try open("say 네", isReady: false)
         #expect(stage.panel.composer.isHidden)
         try Screen.shoot(stage.window.workspace, "assist-setup")

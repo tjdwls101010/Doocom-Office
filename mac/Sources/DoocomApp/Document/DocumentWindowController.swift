@@ -12,7 +12,6 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
     private(set) var state = DocumentState()
     private(set) var recognizer: ShortcutRecognizer
     private(set) lazy var workspace = WorkspaceView(page: pageView, host: HostLink(self), source: self, gridZoom: preferences.gridZoom)
-    private var toolbar: WindowToolbar?
     /// 이 창의 화면 구성. 처음에는 설정을 따르고, 바꾸면 다음 창도 따르게 설정에 적는다.
     private(set) var options: ViewOptions
     /// F3을 잇달아 누른 횟수
@@ -73,12 +72,13 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
         window.minSize = NSSize(width: 640, height: 420)
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.titlebarAppearsTransparent = true
-        window.toolbarStyle = .unified
+        // 도구는 내용 안의 줄(`ToolRow`)에 있다. 비워 둔 도구 막대는 제목 막대의 높이(40)와 신호등의 자리만 정한다.
+        window.toolbar = NSToolbar()
+        window.toolbarStyle = .unifiedCompact
         window.contentView = workspace
         Backdrop.dress(window)
         // 탭 막대가 생기거나 전체 화면을 오가면 제목 막대의 높이가 달라진다.
         barHeight = window.observe(\.contentLayoutRect) { [weak workspace] _, _ in MainActor.assumeIsolated { workspace?.needsLayout = true } }
-        installToolbar()
         window.setFrame(CGRect(origin: window.frame.origin, size: Self.size(preferences.windowSize, on: window.screen ?? .main)), display: false)
         window.center()
         shouldCascadeWindows = true
@@ -135,16 +135,8 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
 
     /// 공유할 곳을 고르는 창이 붙을 자리
     ///
-    /// 단추가 없으면 창 내용의 오른쪽 위다. 본문은 창보다 훨씬 길어 거기에 붙이면 화면 밖에 뜬다.
-    var shareAnchor: (view: NSView, rect: CGRect) { toolbar?.button("file.share").map { ($0, $0.bounds) } ?? (workspace, CGRect(x: workspace.bounds.maxX - 60, y: workspace.safeAreaInsets.top, width: 1, height: 1)) }
-
-    func installToolbar() {
-        let own = WindowToolbar(host: self, layout: options.layout, hasAssistant: assistant != nil)
-        toolbar = own
-        // 창에 단 뒤에 줄이면 한 번 넘쳐서 `»`가 나타났다 사라진다.
-        own.fit(width: workspace.bounds.width)
-        window?.toolbar = own.toolbar
-    }
+    /// 좁아서 단추가 없으면 도구 줄의 오른쪽 끝이다. 본문은 창보다 훨씬 길어 거기에 붙이면 화면 밖에 뜬다.
+    var shareAnchor: (view: NSView, rect: CGRect) { let own = workspace.tools.button("file.share") ?? workspace.tools.button("view.inspector") ?? workspace.tools; return (own, own.bounds) }
 
     /// 파일의 자리나 권한이 바뀌었을 수 있다: 열었을 때, 저장한 뒤, 이름을 바꾼 뒤, Finder에 다녀온 뒤.
     @objc func checkFile() {
@@ -341,6 +333,7 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
         recognizer = ShortcutRecognizer(keymap: preferences.keymap)
         // 단추의 도움말이 단축키를 말한다. 상태줄은 문서의 상태가 그대로면 다시 그리지 않는다.
         refreshNow()
+        workspace.tools.tellKeys(state)
         workspace.status.tellKeys()
         workspace.sidebar.tellKeys()
     }
@@ -348,11 +341,9 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
     /// 이 창의 모습을 바꾼다. 다른 창은 그대로이고, 다음에 여는 창이 따른다.
     func setOptions(_ options: ViewOptions) {
         guard options != self.options else { return }
-        let layoutChanged = options.layout != self.options.layout
         preferences.view.take(options, from: self.options)
         self.options = options
         showOverlays()
-        if layoutChanged { installToolbar() }
         refreshNow()
         for own in window.map(Tabs.all) ?? [] where own !== window { own.member?.wear(options) }
     }
@@ -366,10 +357,8 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
 
     /// 앱을 다시 켜며 되살린 모습. 새 창이 따를 것은 아니라 설정에는 적지 않는다.
     func restoreOptions(_ change: (inout ViewOptions) -> Void) {
-        let old = options.layout
         change(&options)
         showOverlays()
-        if options.layout != old { installToolbar() }
         refreshNow()
     }
 
@@ -396,6 +385,7 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
         own.hasFile = (document as? NSDocument)?.fileURL != nil
         own.canUpdate = Updates.shared.isAvailable
         (own.tabs, own.windows) = (window.map { max(1, Tabs.documents(with: $0).count) } ?? 1, Tabs.shown().count)
+        own.bound = .init(isEditable: own.engine.editable, isFileLocked: isFileLocked, lock: own.engine.lock)
         own.isComparing = comparing != nil
         own.hasChanges = !changes.isEmpty
         own.saved = own.hasFile ? (document as? HancomDocument)?.savedAt : nil
@@ -414,14 +404,14 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
         state = readState()
         Announcer.say(Self.told(from: before, to: state.context), from: pageView)
         invalidateRestorableState()
-        window?.subtitle = !state.engine.editable ? "배포용 문서(읽기 전용)" : [isFileLocked ? "읽기 전용 파일" : nil, state.engine.lock.told].compactMap { $0 }.joined(separator: " · ")
+        // 상태줄이 보이는 말이다. 윈도우 메뉴와 화면을 읽어 주는 기능은 여기서 읽는다.
+        window?.subtitle = state.bound?.told ?? ""
         pageView.handles.selected = state.context.isObjectPicked ? state.context.object?.object : nil
         workspace.update(state)
         if state.panels.right.count == 2, let yielding, workspace.status.message?.text == yielding { say(nil) }
         if state.context != before { workspace.assist?.selectionChanged() }
         tellOpen()
         workspace.followScroll()
-        toolbar?.update(state)
         if contentIsStale {
             contentIsStale = false
             NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(reloadSidebar), object: nil)
@@ -697,7 +687,6 @@ extension DocumentWindowController: PageViewDelegate {
         hidePasteOptions()
         workspace.followScroll()
         pageView.spelling.schedule(in: pageView)
-        toolbar?.fit(width: workspace.bounds.width)
         let panels = PanelRule.visible(options, width: workspace.bounds.width)
         // 본문은 뒤에 있다. 보이는 배율은 모든 쪽 보기의 것이다.
         if options.allPages {

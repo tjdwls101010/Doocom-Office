@@ -71,7 +71,6 @@ extension DocumentWindowController: AssistHost {
             closeAssistant()
             showMarks()
         }
-        installToolbar()
     }
 
     func toggleAssistant() {
