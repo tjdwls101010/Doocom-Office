@@ -97,11 +97,11 @@ enum MainMenu {
     }
 }
 
-/// 파일 메뉴의 "최근 사용 열기". 어떤 macOS는 열기 바로 아래에 제 것을 스스로 넣는데, 코드로 만든 메뉴에서 늘 그런다는 보장이 없다. 우리 것을 두고 메뉴를 펼 때마다 채우며, 시스템의 것이 있으면 감춘다.
+/// 파일 메뉴의 "최근 사용 열기". macOS는 열기 바로 아래에 제 것을 스스로 넣는데, 그 목록은 업데이트하면 비워진다(`Recents`). 시스템의 것을 감추고 우리 것을 메뉴를 펼 때마다 채운다.
 @MainActor
 final class RecentMenu: NSObject, NSMenuDelegate {
     static let shared = RecentMenu()
-    var recents: () -> [URL] = { NSDocumentController.shared.recentDocumentURLs }
+    var recents: () -> [URL] = { DocumentController.recents.files }
 
     fileprivate func item() -> NSMenuItem {
         let holder = NSMenuItem(title: "최근 사용 열기", action: nil, keyEquivalent: "")
@@ -115,9 +115,10 @@ final class RecentMenu: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let holder = menu.items.first(where: { $0.identifier == Self.name }), let own = holder.submenu else { return }
         let clear = #selector(NSDocumentController.clearRecentDocuments(_:))
-        holder.isHidden = menu.items.contains { $0 !== holder && $0.submenu?.items.contains { $0.action == clear } == true }
+        for other in menu.items where other !== holder && other.submenu?.items.contains(where: { $0.action == clear }) == true { other.isHidden = true }
         own.removeAllItems()
-        for file in recents() {
+        // 더 오래된 것은 홈에 있다.
+        for file in recents().prefix(10) {
             // 단축키를 누를 때도 불리므로 디스크에 묻지 않는다.
             let item = own.addItem(withTitle: file.lastPathComponent, action: #selector(open), keyEquivalent: "")
             (item.target, item.representedObject, item.toolTip) = (self, file, file.path)
@@ -128,7 +129,7 @@ final class RecentMenu: NSObject, NSMenuDelegate {
 
     @objc private func open(_ sender: NSMenuItem) {
         guard let file = sender.representedObject as? URL else { return }
-        NSDocumentController.shared.openDocument(withContentsOf: file, display: true) { _, _, error in if let error { NSApp.presentError(error) } }
+        NSDocumentController.shared.openDocument(withContentsOf: DocumentController.recents.find(file), display: true) { _, _, error in if let error { NSApp.presentError(error) } }
     }
 }
 

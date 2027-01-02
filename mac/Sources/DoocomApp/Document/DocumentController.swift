@@ -20,6 +20,38 @@ final class DocumentController: NSDocumentController {
     /// 문서의 창이 실제로 나타났다. 첫 화면은 이때 닫힌다. 여는 창에서 취소했거나 열지 못했으면 그대로 남아 있어야 한다.
     static var onShow: () -> Void = {}
 
+    /// 최근 문서. 시험에서는 이 Mac의 것을 쓰지 않는다.
+    static var recents: Recents { (shared as? DocumentController)?.recentFiles ?? bareRecents }
+    private static let bareRecents = Recents(store: nil)
+    private lazy var recentFiles = Recents(store: .standard) { [weak self] in self?.maximumRecentDocumentCount ?? 0 }
+
+    /// 홈의 목록은 길다. 사람이 정한 수가 있으면 그것이 이긴다. `maximumRecentDocumentCount`를 덮어쓰면 AppKit이 뒤의 스레드에서 읽어 앱이 죽는다.
+    override init() {
+        UserDefaults.standard.register(defaults: ["NSRecentDocumentsLimit": 30])
+        super.init()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
+
+    /// 시스템의 목록에도 적는다. Dock의 메뉴가 그것을 보인다.
+    override func noteNewRecentDocumentURL(_ url: URL) {
+        recentFiles.note(url)
+        super.noteNewRecentDocumentURL(url)
+    }
+
+    override func clearRecentDocuments(_ sender: Any?) {
+        recentFiles.clear()
+        super.clearRecentDocuments(sender)
+    }
+
+    /// 최근 문서에서 뺀다. 시스템의 것은 하나만 빼는 길이 없어 비우고 나머지를 다시 적는다.
+    func forget(_ files: [URL]) {
+        recentFiles.forget(files)
+        super.clearRecentDocuments(nil)
+        for own in recentFiles.files.reversed() { super.noteNewRecentDocumentURL(own) }
+    }
+
     override func typeForContents(of url: URL) throws -> String {
         Self.fileExtensions.contains(url.pathExtension.lowercased()) ? Self.type : try super.typeForContents(of: url)
     }
