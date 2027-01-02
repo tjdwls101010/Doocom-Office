@@ -1,56 +1,6 @@
 import AppKit
 import DesignSystem
 
-/// 한 윈도우에 탭으로 묶인 문서 하나
-struct OpenDocument: Equatable {
-    /// 줄에 하나만 보인다. 앞의 것이 먼저다.
-    enum Mark: Equatable {
-        case working
-        /// 두컴 AI가 고치고 아직 확인하지 않은 곳의 수
-        case toCheck(Int)
-        /// 다른 탭을 보는 동안 두컴 AI의 답이 끝났다.
-        case news
-        case unsaved
-
-        var told: String {
-            switch self {
-            case .working: "두컴 AI가 일하는 중"
-            case .toCheck(let count): "확인할 곳 \(count)개"
-            case .news: "두컴 AI의 새 답"
-            case .unsaved: "저장하지 않음"
-            }
-        }
-    }
-
-    let id: ObjectIdentifier
-    /// 확장자를 뺀 이름
-    var name: String
-    var file: URL?
-    var mark: Mark?
-    /// 마지막으로 저장한 때와, 그 뒤로 고쳤는가
-    var saved: Date?
-    var isEdited = false
-    /// 이름이 같은 다른 문서와 가릴 말
-    var hint: String?
-
-    /// 마우스를 올리면 나오는 말. 다른 탭의 저장한 때는 여기 말고 볼 곳이 없다.
-    var detail: String {
-        let when = SavedWords.exact(saved).map { $0 + (isEdited ? " · 고친 내용 있음" : "") }
-        return [file.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "아직 저장한 적이 없는 문서", when, mark == .unsaved ? nil : mark?.told].compactMap { $0 }.joined(separator: "\n")
-    }
-
-    /// 이름이 같은 것끼리는 확장자를, 그것도 같으면 폴더의 이름을 붙인다.
-    static func told(apart all: [OpenDocument]) -> [OpenDocument] {
-        all.map { own in
-            var own = own
-            let twins = all.filter { $0.name == own.name && $0.id != own.id }
-            guard !twins.isEmpty, let file = own.file else { return own }
-            own.hint = twins.contains { $0.file?.pathExtension == file.pathExtension } ? file.deletingLastPathComponent().lastPathComponent : file.pathExtension
-            return own
-        }
-    }
-}
-
 /// 사이드바의 맨 위, 열린 문서들. 문서가 하나면 통째로 없다.
 @MainActor
 final class OpenList: NSView {
@@ -266,17 +216,7 @@ private final class PlaceLine: NSView {
 /// 고른 문서의 줄은 밝은 판이 떠 있는 모습이다. 강조색은 그 아래 목록에서 고른 것에 쓴다.
 final class PlateRow: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 1), xRadius: Radius.control, yRadius: Radius.control)
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        (shadow.shadowColor, shadow.shadowOffset, shadow.shadowBlurRadius) = (NSColor.black.withAlphaComponent(0.12), NSSize(width: 0, height: -0.5), 1.5)
-        shadow.set()
-        Palette.plate.setFill()
-        shape.fill()
-        NSGraphicsContext.restoreGraphicsState()
-        Palette.hairline.setStroke()
-        shape.lineWidth = 0.5
-        shape.stroke()
+        ChosenPlate.draw(in: bounds.insetBy(dx: 8, dy: 1), radius: Radius.control)
     }
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 }
@@ -346,42 +286,4 @@ final class OpenRow: NSView {
     private func fit() { (close.isHidden, mark.isHidden) = (!isOver && !isPointed, isOver || isPointed) }
     override func mouseEntered(with event: NSEvent) { isOver = true }
     override func mouseExited(with event: NSEvent) { isOver = false }
-}
-
-/// 넘치면 끝이 흐려지는 이름. 말줄임표보다 글자가 몇 개 더 보인다. 가릴 말(`hint`)은 이름이 길어도 남는다.
-@MainActor
-final class FadingName: NSView {
-    private var (name, hint) = (NSAttributedString(), NSAttributedString())
-    private static let fade: CGFloat = 20
-
-    func show(_ text: String, _ side: String?, isStrong: Bool) {
-        name = NSAttributedString(string: text, attributes: [.font: isStrong ? Typeface.strong : Typeface.body, .foregroundColor: Palette.text])
-        hint = NSAttributedString(string: side ?? "", attributes: [.font: Typeface.label, .foregroundColor: Palette.secondaryText])
-        needsDisplay = true
-    }
-
-    override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let (size, side) = (name.size(), hint.size())
-        // 가릴 말도 이름보다 길 수 있다. 절반까지만 준다.
-        let kept = hint.length > 0 ? min(side.width, bounds.width / 2) + 6 : 0
-        let room = min(size.width, bounds.width - kept)
-        draw(name, size, CGRect(x: 0, y: 0, width: room, height: bounds.height), context)
-        if kept > 0 { draw(hint, side, CGRect(x: room + 6, y: 0, width: kept - 6, height: bounds.height), context) }
-    }
-
-    private func draw(_ text: NSAttributedString, _ size: CGSize, _ rect: CGRect, _ context: CGContext) {
-        context.saveGState()
-        context.clip(to: rect)
-        context.beginTransparencyLayer(auxiliaryInfo: nil)
-        text.draw(at: CGPoint(x: rect.minX, y: ((bounds.height - size.height) / 2).rounded()))
-        if size.width > rect.width + 0.5, let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(), colors: [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)] as CFArray, locations: nil) {
-            context.setBlendMode(.destinationIn)
-            context.drawLinearGradient(gradient, start: CGPoint(x: rect.maxX - Self.fade, y: 0), end: CGPoint(x: rect.maxX, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-        }
-        context.endTransparencyLayer()
-        context.restoreGState()
-    }
 }

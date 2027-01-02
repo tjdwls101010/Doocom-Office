@@ -39,9 +39,10 @@ enum PanelRule {
     }
 }
 
-/// 문서 창의 내용: 도구 줄과 리본, 사이드바, 눈금자와 본문, 속성 패널, 상태줄
+/// 문서 창의 내용: 탭 줄, 도구 줄과 리본, 사이드바, 눈금자와 본문, 속성 패널, 상태줄
 @MainActor
 final class WorkspaceView: NSView {
+    let tabs = TabBarView()
     let tools: ToolRow
     let ribbon: RibbonView
     let sidebar: SidebarView
@@ -91,7 +92,7 @@ final class WorkspaceView: NSView {
         ribbonBack.addSubview(tools)
         tools.tabsWidth = { [ribbon] in ribbon.tabsWidth($0) }
         Backdrop(solid: Palette.chrome).lay(under: self)
-        for view in [stage, ribbonBack, sidebar, inspector, status, ribbonLine] as [NSView] + Panels.Part.allCases.compactMap({ lines[$0] }) {
+        for view in [stage, tabs, ribbonBack, sidebar, inspector, status, ribbonLine] as [NSView] + Panels.Part.allCases.compactMap({ lines[$0] }) {
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)
         }
@@ -226,8 +227,9 @@ final class WorkspaceView: NSView {
         ribbon.isOpen = options.ribbonOpen
         let hasRibbon = options.layout == .ribbon
         stage.frame = bounds
-        // 내용은 제목 막대의 아래까지 깔린다. 탭 막대가 있으면 그만큼 더 내려온다.
-        let bar = safeAreaInsets.top
+        // 내용은 제목 막대의 아래까지 깔리고, 거기에 탭 줄이 놓인다. 전체 화면에서는 제목 막대가 없어 `safeAreaInsets`가 0이지만 탭 줄은 그대로라, 높이는 우리가 정한 것이다.
+        let bar = TabBarView.height
+        tabs.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bar)
         let top = bar + (hasRibbon ? ribbon.intrinsicContentSize.height : ToolRow.height)
         ribbonBack.frame = CGRect(x: 0, y: bar, width: bounds.width, height: top - bar)
         ribbon.isHidden = !hasRibbon
@@ -414,26 +416,25 @@ final class WorkspaceView: NSView {
 
     // MARK: 초점
 
-    /// 본문 → 사이드바 → 속성 패널을 돈다. 닫힌 판은 건너뛴다. 시스템 설정에서 키보드 탐색을 켠 사람에게는 도구 줄도 있다. 갈 데가 없으면 거짓이다.
-    func moveFocus(_ way: Int) -> Bool {
-        let panes = [main] + (panels.sidebar ? [sidebar] : []) + (panels.inspector ? [inspector] : []) + (panels.assist ? [assist].compactMap { $0 } : []) + (KeyboardNavigation.isOn() ? [tools] : [])
-        guard panes.count > 1 else { return false }
+    /// 본문 → 사이드바 → 속성 패널 → 두컴 AI → 탭 줄을 돈다. 닫힌 판은 건너뛴다. 시스템 설정에서 키보드 탐색을 켠 사람에게는 도구 줄도 있다.
+    func moveFocus(_ way: Int) {
+        let panes = [main] + (panels.sidebar ? [sidebar] : []) + (panels.inspector ? [inspector] : []) + (panels.assist ? [assist].compactMap { $0 } : []) + (KeyboardNavigation.isOn() ? [tools] : []) + [tabs]
         let here = panes.firstIndex { FocusOrder.holds($0, in: window) } ?? 0
         switch panes[(here + way + panes.count) % panes.count] {
         case sidebar: sidebar.takeFocus()
         case inspector: inspector.takeFocus()
         case tools: tools.takeFocus()
+        case tabs: tabs.takeFocus()
         case let own as AssistPanel: own.takeFocus()
         default: window?.makeFirstResponder(main)
         }
-        return true
     }
 
     // MARK: ⌘K
 
 /// 낮거나 좁은 창에서는 그만큼 줄인다. 넘치면 아래의 결과가 창 밖으로 잘린다.
     private var paletteFrame: CGRect {
-        let (bar, height) = (safeAreaInsets.top, bounds.height - safeAreaInsets.top)
+        let (bar, height) = (TabBarView.height, bounds.height - TabBarView.height)
         let size = PaletteView.size(in: CGSize(width: bounds.width - 16, height: height - 16))
         return CGRect(origin: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: bar + min(64, max(8, height - size.height - 8))), size: size)
     }

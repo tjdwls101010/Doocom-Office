@@ -133,7 +133,7 @@ final class OpenListTests {
         let row = try #require(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? OpenRow)
         #expect(row.accessibilityLabel() == "나, 3개 가운데 2번째" && row.accessibilityCustomActions()?.first?.name == "닫기")
         let menu = try #require(source.menuOf(source.all[1].id))
-        #expect(menu.items.map(\.title) == ["새로운 윈도우로 탭 이동", "", "탭 닫기", "다른 탭 닫기", "", "Finder에서 보기"])
+        #expect(menu.items.map(\.title) == ["새로운 윈도우로 탭 이동", "", "탭 닫기", "다른 탭 닫기", "", "이름 변경…", "파일 경로 복사", "Finder에서 보기"])
         let popUp = DocumentWindowController.popUp
         defer { DocumentWindowController.popUp = popUp }
         var opened: [String] = []
@@ -145,7 +145,7 @@ final class OpenListTests {
         documents.remove(at: 1)
     }
 
-    @Test("목록이 보이면 macOS의 탭 막대를 감추고, 사이드바를 끄거나 접히면 보인다. 종이의 읽던 줄은 남는다")
+    @Test("macOS의 탭 막대는 사이드바를 끄거나 접혀도 늘 감춘다. 종이의 읽던 줄은 남는다")
     func bar() throws {
         defer { end() }
         let all = try open(["가.hwpx", "나.hwpx"])
@@ -156,7 +156,7 @@ final class OpenListTests {
         #expect(bars(all[0]) == [false] && bars(all[1]) == [false])
         let page = all[0].pageView.pagePoint(all[0].pageView.visibleRect.origin)
         all[0].change { $0.sidebar = false }
-        #expect(bars(all[0]) == [true] && bars(all[1]) == [true])
+        #expect(bars(all[0]) == [false] && bars(all[1]) == [false])
         all[0].change { $0.sidebar = true }
         all[0].workspace.layoutSubtreeIfNeeded()
         #expect(bars(all[0]) == [false] && bars(all[1]) == [false])

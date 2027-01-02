@@ -43,6 +43,24 @@ open class Plate: NSView {
     }
 }
 
+/// 여럿 가운데 고른 것을 말하는 밝은 판. 탭과 목록의 줄이 쓴다.
+@MainActor
+public enum ChosenPlate {
+    public static func draw(in rect: CGRect, radius: CGFloat) {
+        let shape = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        (shadow.shadowColor, shadow.shadowOffset, shadow.shadowBlurRadius) = (NSColor.black.withAlphaComponent(0.12), NSSize(width: 0, height: -0.5), 1.5)
+        shadow.set()
+        Palette.chosen.setFill()
+        shape.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        Palette.hairline.setStroke()
+        shape.lineWidth = 0.5
+        shape.stroke()
+    }
+}
+
 /// 알약 단추. 주된 것은 강조색이 아니라 먹색으로 칠한다.
 @MainActor
 public final class PillButton: NSButton {

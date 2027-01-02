@@ -50,6 +50,12 @@ public enum Palette {
     public static let panel = pair(rgb(0.985, 0.986, 0.990), rgb(0.165, 0.169, 0.180))
     /// 글을 넣거나 고르는 칸의 바탕
     public static let field = pair(.white, rgb(0.215, 0.220, 0.235), glass: (rgb(1, 1, 1, 0.62), rgb(1, 1, 1, 0.10)))
+    /// 맨 윗줄의 탭이 놓이는 바탕. 리본보다 어둡고 책상보다 밝아, 고른 탭의 판이 떠 보인다. 리퀴드에서는 칠하지 않는다.
+    public static let strip = NSColor(name: nil) { Look.now.cover == nil ? resolved(stripFill, $0) : .clear }
+    private static let stripFill = pair(rgb(0.918, 0.922, 0.932), rgb(0.112, 0.115, 0.124))
+    /// 고르지 않은 탭과 고른 탭. 어두운 화면에서는 판의 색이 바탕과 가까워, 고른 것을 더 밝게 하고 나머지는 더 옅게 한다.
+    public static let tab = pair(rgb(0, 0, 0, 0.05), rgb(1, 1, 1, 0.045))
+    public static let chosen = pair(.white, rgb(0.270, 0.275, 0.292), glass: (rgb(1, 1, 1, 0.70), rgb(1, 1, 1, 0.20)))
     /// 종이가 놓이는 책상
     public static let desk = pair(rgb(0.905, 0.910, 0.920), rgb(0.090, 0.092, 0.100))
 

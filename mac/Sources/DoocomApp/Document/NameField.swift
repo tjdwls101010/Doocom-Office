@@ -45,7 +45,7 @@ final class NameField: NSObject, NSTextFieldDelegate {
     private static func whole(_ text: String, _ font: NSFont?, _ room: CGFloat) -> CGFloat {
         var shown = text
         while shown.count > 1, width(shown, font) > room { shown.removeLast() }
-        return width(shown, font) - 1
+        return (shown as NSString).size(withAttributes: [.font: font ?? Typeface.body]).width.rounded(.down)
     }
 
     /// 모두 고른다. 편집을 한 번 끝냈다가 다시 시작하는데, 그것은 바깥을 누른 것이 아니다.
