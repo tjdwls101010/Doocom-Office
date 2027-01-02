@@ -1,14 +1,20 @@
 import AppKit
 
-/// 문서 윈도우를 탭으로 묶고 푸는 일. 묶음과 차례와 고른 탭은 macOS의 탭 묶음이 쥐고, 문서마다 윈도우와 컨트롤러가 하나인 것은 그대로다.
+/// 윈도우를 탭으로 묶고 푸는 일. 묶음과 차례와 고른 탭은 macOS의 탭 묶음이 쥐고, 문서마다 윈도우와 컨트롤러가 하나인 것은 그대로다. 탭이 되는 것은 `TabMember`이고, 문서가 아닌 것도 있다.
 ///
 /// 뒤의 탭도 `isVisible`이 참일 수 있다. 앞에 보이는 문서인지는 `isShown`으로 묻는다.
 @MainActor
 enum Tabs {
-    /// 열린 문서 윈도우들. 시험은 이것과 `candidates`와 `standing`을 바꾼다.
-    static var windows: () -> [NSWindow] = { NSDocumentController.shared.documents.flatMap(\.windowControllers).compactMap { $0 is DocumentWindowController ? $0.window : nil } }
+    /// 문서의 윈도우들. 연 차례다. 시험은 이것과 `others`와 `candidates`와 `standing`을 바꾼다.
+    static var windows: () -> [NSWindow] = { NSDocumentController.shared.documents.flatMap(\.windowControllers).compactMap { $0 is any TabMember ? $0.window : nil } }
 
-    /// 마지막에 쓴 문서 윈도우. 앱이 뒤에 있으면 `mainWindow`가 없어, 이것이 없으면 다른 데스크탑의 어느 것을 쓰고 있었는지 모른다.
+    /// 문서가 아닌 구성원의 윈도우들. 닫은 것은 여기서도 빠져야 한다. 남아 있으면 기다리던 새 문서가 보이지 않는 윈도우에 붙는다.
+    static var others: () -> [NSWindow] = { [] }
+
+    /// 탭이 될 수 있는 윈도우 모두. 새 탭을 받는 것도, 묶음을 이루는 것도 이 가운데 있다.
+    static func members() -> [NSWindow] { windows() + others() }
+
+    /// 마지막에 쓴 윈도우. 앱이 뒤에 있으면 `mainWindow`가 없어, 이것이 없으면 다른 데스크탑의 어느 것을 쓰고 있었는지 모른다.
     static weak var last: NSWindow?
 
     /// 새 탭을 받을 만한 차례로 놓은 윈도우들
@@ -18,10 +24,10 @@ enum Tabs {
     }
 
     /// 윈도우가 새 탭을 받을 수 있는지를 정하는 것들. 시험의 윈도우는 화면에 없어 물으면 모두 거짓이다.
-    struct Standing { var isDocument = true, isVisible = true, isMiniaturized = false, isHere = true }
-    static var standing: (NSWindow) -> Standing = { Standing(isDocument: $0 is DocumentWindow, isVisible: $0.isVisible, isMiniaturized: $0.isMiniaturized, isHere: $0.isOnActiveSpace) }
+    struct Standing { var isMember = true, isVisible = true, isMiniaturized = false, isHere = true }
+    static var standing: (NSWindow) -> Standing = { Standing(isMember: $0.member != nil, isVisible: $0.isVisible, isMiniaturized: $0.isMiniaturized, isHere: $0.isOnActiveSpace) }
 
-    /// 지금 데스크탑에서 맨 앞의 문서 윈도우
+    /// 지금 데스크탑에서 맨 앞의 윈도우
     static var front: NSWindow? { host { $0.isHere } }
 
     /// 새로 연 문서를 탭으로 받을 윈도우. 다른 데스크탑에 있어도 된다. Dock에 줄여 둔 것은 받지 않는다.
@@ -30,15 +36,30 @@ enum Tabs {
     private static func host(where fits: (Standing) -> Bool) -> NSWindow? {
         candidates().first {
             let own = standing($0)
-            return own.isDocument && own.isVisible && !own.isMiniaturized && fits(own)
+            return own.isMember && own.isVisible && !own.isMiniaturized && fits(own)
         }
     }
 
     /// 이 윈도우와 함께 묶인 탭들. 보이는 차례다.
     static func all(with window: NSWindow) -> [NSWindow] { window.tabGroup.map(\.windows).flatMap { $0.isEmpty ? nil : $0 } ?? [window] }
 
+    /// 함께 묶인 문서의 탭들. 사람에게 탭의 수를 말하거나 탭이 몇인지로 가를 때는 이것을 센다.
+    static func documents(with window: NSWindow) -> [NSWindow] { all(with: window).filter { $0.windowController?.document != nil } }
+
+    /// 문서의 탭만 세어 `index`번째 앞이 묶음 전체에서는 몇째인가. 탭의 목록에는 문서만 보인다.
+    static func place(amongDocuments index: Int, with window: NSWindow) -> Int {
+        let (group, own) = (all(with: window), documents(with: window))
+        return own.indices.contains(index) ? group.firstIndex(of: own[index]) ?? group.count : group.count
+    }
+
     /// 묶음마다 하나씩, 앞에 보이는 탭. 화면이 옮겨 가기를 기다리는 문서는 아직 보인 적이 없다.
-    static func shown() -> [NSWindow] { windows().filter { isShown($0) && !awaits($0) } }
+    ///
+    /// 앞에 보이는 문서를 연 차례다. 문서가 아닌 탭이 앞이면 그 묶음에서 가장 먼저 연 문서의 차례이고, 문서가 없는 묶음은 뒤에 온다.
+    static func shown() -> [NSWindow] {
+        let opened = windows()
+        let own = members().filter { isShown($0) && !awaits($0) }.map { one in (one, opened.firstIndex(of: one) ?? documents(with: one).compactMap(opened.firstIndex).min() ?? opened.count) }
+        return own.sorted { $0.1 < $1.1 }.map(\.0)
+    }
 
     /// 묶음에서 고른 탭인가. 혼자 있으면 참이다.
     static func isShown(_ window: NSWindow) -> Bool { all(with: window).count < 2 || window.tabGroup?.selectedWindow === window }
@@ -74,9 +95,9 @@ enum Tabs {
     static var patience: TimeInterval = 1
 
     private static func settleArrivals(isLate: Bool) {
-        var host = awaited.flatMap { windows().contains($0) && !standing($0).isMiniaturized ? $0 : nil }
+        var host = awaited.flatMap { members().contains($0) && !standing($0).isMiniaturized ? $0 : nil }
         if host == nil {
-            host = receiver.flatMap { all(with: $0).first(where: isShown) }.flatMap { windows().contains($0) ? $0 : nil }
+            host = receiver.flatMap { all(with: $0).first(where: isShown) }.flatMap { members().contains($0) ? $0 : nil }
             // 받기로 한 것이 그사이 닫혔으면, 새로 고른 것에게도 옮겨 갈 시간을 준다.
             if let host, !standing(host).isHere { return wait(for: host) }
         } else if let host, !standing(host).isHere, !isLate { return }
@@ -132,10 +153,10 @@ enum Tabs {
         // 제 묶음 안에서 옮기는 것이면 남는 탭을 붙든다. 저를 먼저 빼므로 저는 붙들 것이 되지 못한다.
         guard let host = host === window ? before.first(where: { $0 !== window }) : host else { return }
         if !before.contains(host) {
-            let (own, other) = (window.windowController as? DocumentWindowController, host.windowController as? DocumentWindowController)
+            let own = window.member
             // 뒤의 탭으로 가면 화면에서 사라진다. 치던 글자를 먼저 넣는다.
             own?.leave()
-            other.map { own?.wear($0.options) }
+            host.member.map { own?.wear($0.options) }
             // 처음 보일 때 다른 창에서 조금 비켜 놓는 것이 묶음을 통째로 옮기지 않게 한다.
             own?.shouldCascadeWindows = false
         }
@@ -159,7 +180,7 @@ enum Tabs {
         if awaited === old { awaited = new }
         for (group, all) in remembered { remembered[group] = all.map { $0.window === old ? ($0.at, new, $0.isShown) : $0 } }
         let (group, wasShown) = (all(with: old), isShown(old))
-        if let own = new.windowController as? DocumentWindowController, let other = old.windowController as? DocumentWindowController {
+        if let own = new.member, let other = old.member {
             own.wear(other.options)
             (own.shouldCascadeWindows, own.isPlaced) = (false, true)
         }
@@ -211,20 +232,22 @@ enum Tabs {
     /// 이 문서로 간다. 치던 글자는 떠나기 전에 넣는다.
     static func select(_ window: NSWindow) {
         guard let group = window.tabGroup, all(with: window).count > 1, group.selectedWindow !== window else { return }
-        (group.selectedWindow?.windowController as? DocumentWindowController)?.leave()
+        let old = group.selectedWindow?.member
+        old?.leave()
         // 모양 창에 치고 있었으면 키는 그 창이다. 탭을 바꾼 뒤에 감추면 macOS가 주인인 옛 탭을 앞으로 꺼내, 두 문서가 겹쳐 보인다.
         let key = NSApplication.shared.keyWindow
         let isKey = key.map { $0 === group.selectedWindow || $0.parent === group.selectedWindow } ?? false
-        (group.selectedWindow?.windowController as? DocumentWindowController)?.followPanels(isShown: false)
-        if let own = window.windowController as? DocumentWindowController, let other = group.selectedWindow?.windowController as? DocumentWindowController { own.comeForward(from: other) }
+        old?.followPanels(isShown: false)
+        if let old { window.member?.comeForward(from: old) }
         group.selectedWindow = window
         if isKey { window.makeKeyAndOrderFront(nil) }
         settle(group.windows)
     }
 
-    /// 옆의 탭으로 간다. 끝에서는 처음으로 돈다.
+    /// 옆의 탭으로 간다. 끝에서는 처음으로 돈다. 문서에서는 문서끼리 돈다.
     static func step(from window: NSWindow, by way: Int) {
-        let group = all(with: window)
+        let own = documents(with: window)
+        let group = own.contains(window) ? own : all(with: window)
         guard let at = group.firstIndex(of: window), group.count > 1 else { return }
         select(group[(at + way + group.count) % group.count])
     }
@@ -237,14 +260,14 @@ enum Tabs {
         let shown = group.selectedWindow ?? window
         var (left, frame, screen) = (group.windows, shown.frame, shown.screen)
         // 전체 화면의 크기는 윈도우의 크기가 아니다.
-        if shown.styleMask.contains(.fullScreen), let own = window.windowController as? DocumentWindowController { frame.size = DocumentWindowController.size(own.preferences.windowSize, on: shown.screen) }
-        (window.windowController as? DocumentWindowController)?.leave()
+        if shown.styleMask.contains(.fullScreen), let own = window.member { frame.size = own.usualSize(on: shown.screen) }
+        window.member?.leave()
         group.removeWindow(window)
         let wanted = CGRect(origin: origin ?? NSPoint(x: frame.minX + 28, y: frame.minY - 28), size: frame.size)
         if let point, let own = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) { screen = own }
         window.setFrame((screen ?? NSScreen.main).map { held(wanted, in: $0.visibleFrame) } ?? wanted, display: true)
         settle(left)
-        (window.windowController as? DocumentWindowController)?.followedSize = window.frame.size
+        window.member?.followedSize = window.frame.size
         window.makeKeyAndOrderFront(nil)
         return true
     }
@@ -255,7 +278,7 @@ enum Tabs {
         return CGRect(origin: CGPoint(x: max(screen.minX, min(own.minX, screen.maxX - size.width)), y: max(screen.minY, min(own.maxY - size.height, screen.maxY - size.height))), size: size)
     }
 
-    /// 다른 문서 윈도우를 모두 이 윈도우의 탭으로 모은다. 시트가 떠 있거나 줄여 둔 것은 그대로 둔다.
+    /// 다른 윈도우를 모두 이 윈도우의 탭으로 모은다. 시트가 떠 있거나 줄여 둔 것은 그대로 둔다.
     static func merge(into host: NSWindow) {
         // 묶음마다 사람이 정한 차례를 지킨다. 연 차례로 옮기면 섞인다.
         for group in shown().map(all) where !group.contains(host) && !group.contains(where: \.isMiniaturized) {
@@ -263,22 +286,6 @@ enum Tabs {
         }
     }
 
-    // MARK: 닫기
-
-    private static let asker = CloseAsker()
-
-    /// 이 문서들을 닫는다. 저장할지 하나씩 묻고, 하나라도 취소하거나 저장하지 못하면 아무것도 닫지 않는다.
-    static func close(_ windows: [NSWindow]) {
-        let documents = windows.compactMap { $0.windowController?.document as? NSDocument }
-        if !asker.isAsking { asker.documents = { documents.filter { !$0.windowControllers.isEmpty } } }
-        asker.ask {
-            let chosen = asker.documents()
-            // 묻는 쪽은 앱과 함께 산다. 놓지 않으면 닫은 문서가 메모리에 남는다.
-            asker.documents = { [] }
-            if $0 { chosen.forEach { $0.close() } }
-        }
-    }
-
     /// 묶음이 바뀌었다. 저마다 제 자리를 다시 본다.
-    static func settle(_ windows: [NSWindow]) { for own in windows { (own.windowController as? DocumentWindowController)?.followTabs() } }
+    static func settle(_ windows: [NSWindow]) { for own in windows { own.member?.followTabs() } }
 }

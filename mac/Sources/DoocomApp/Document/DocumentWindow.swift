@@ -48,28 +48,16 @@ final class DocumentWindow: NSWindow {
 
     // MARK: 닫기 단추
 
-    /// 닫기 단추가 원래 하던 일. 이 문서 하나를 닫는다. 원래 받던 것은 이 창 자신이라 붙들지 않는다.
-    private var closing: Selector?
-    private var closesOne = false
-
     /// 빨간 단추는 윈도우의 것이라 탭을 모두 닫는다. 그대로 두면 앞의 탭 하나만 닫힌다.
     func adoptCloseButton() {
         guard let button = standardWindowButton(.closeButton) else { return }
-        closing = button.action
         (button.target, button.action) = (self, #selector(pressClose(_:)))
     }
 
-    /// ⌘W. macOS는 닫기 단추를 누르는 것으로 하므로, 단추가 탭을 모두 닫지 않게 한다.
-    override func performClose(_ sender: Any?) {
-        closesOne = true
-        defer { closesOne = false }
-        super.performClose(sender)
-    }
+    /// ⌘W. macOS는 닫기 단추를 누르는 것으로 하므로, 그대로 두면 단추와 같이 탭을 모두 닫는다.
+    override func performClose(_ sender: Any?) { Closing.start(.tab, at: self) }
 
-    @objc private func pressClose(_ sender: NSButton) {
-        if !closesOne, Tabs.all(with: self).count > 1 { return Tabs.close(Tabs.all(with: self)) }
-        closing.map { _ = tryToPerform($0, with: sender) }
-    }
+    @objc private func pressClose(_ sender: NSButton) { Closing.start(.window, at: self) }
 
     // 응답 사슬의 끝이다. 앞의 것이 받지 않은 명령만 온다.
     @objc func undo(_ sender: Any?) { page?.undo(sender) }

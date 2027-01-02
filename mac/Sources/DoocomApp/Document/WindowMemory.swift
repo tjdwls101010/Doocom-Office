@@ -71,6 +71,8 @@ extension DocumentWindowController {
         return CGSize(width: min(own.width, room.width), height: min(own.height, room.height))
     }
 
+    func usualSize(on screen: NSScreen?) -> CGSize { Self.size(preferences.windowSize, on: screen) }
+
     /// 크기를 다 바꾼 뒤에 한 번만 적는다. 전체 화면은 창의 크기가 아니다.
     @objc func resized() {
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(keepSize), object: nil)

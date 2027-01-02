@@ -18,14 +18,14 @@ enum TabDrag {
         let frame = (Tabs.all(with: window).first(where: Tabs.isShown) ?? window).frame
         grip = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
         // 끄는 동안 문서를 옮기므로 치던 글자를 먼저 넣는다.
-        for own in Tabs.all(with: window) { (own.windowController as? DocumentWindowController)?.finishTyping() }
+        for own in Tabs.all(with: window) { own.member?.finishTyping() }
     }
 
-    /// 사이드바에 놓았다. `index`는 끄는 줄까지 센 자리다.
+    /// 탭을 받는 곳에 놓았다. `index`는 끄는 것까지 센, 문서들 가운데의 자리다.
     @discardableResult
     static func drop(into host: NSWindow, at index: Int) -> Bool {
         guard let window = dragged, window.attachedSheet == nil, host.attachedSheet == nil else { return false }
-        let group = Tabs.all(with: host)
+        let (group, index) = (Tabs.all(with: host), Tabs.place(amongDocuments: index, with: host))
         if let old = group.firstIndex(of: window) {
             let at = old < index ? index - 1 : index
             if at != old { Tabs.insert(window, at: at, with: host) }
@@ -67,7 +67,7 @@ enum TabDrag {
     // MARK: 제목 막대를 끌 때
 
     private static var follower: Timer?
-    private static var target: (controller: DocumentWindowController, since: TimeInterval)?
+    private static var target: (member: any TabMember, since: TimeInterval)?
     /// 이만큼 머물러야 받을 자리를 보인다. 윈도우를 옮기며 지나가는 것은 합치려는 것이 아니다.
     static let dwell: TimeInterval = 0.35
 
@@ -91,41 +91,41 @@ enum TabDrag {
         // ⎋면 그만둔 것이다. 뒤에 놓아도 합치지 않는다.
         if isEscaping() { return stop(window) }
         guard isPressed() else {
-            let host = target.flatMap { $0.controller.workspace.sidebar.open.isReceiving ? $0.controller : nil }
-            let index = host?.workspace.sidebar.place(atScreen: point)
+            let host = target.flatMap { $0.member.landing?.isReceiving == true ? $0.member : nil }
+            let index = host?.landing?.place(atScreen: point)
             stop(window)
             if let host = host?.window, let index { merge(window, into: host, at: index) }
             return
         }
         let over = receiver(at: point, for: window)
-        if over !== target?.controller {
-            target?.controller.workspace.sidebar.receive(nil)
+        if over !== target?.member {
+            target?.member.landing?.receive(nil)
             target = over.map { ($0, now) }
             window.alphaValue = 1
         }
         guard let target, now - target.since >= dwell else { return }
-        target.controller.workspace.sidebar.receive(point)
+        target.member.landing?.receive(point)
         // 끄는 윈도우가 받을 자리를 덮는다. 비쳐 보이게 한다.
         window.alphaValue = 0.6
     }
 
     private static func stop(_ window: NSWindow?) {
         follower?.invalidate()
-        target?.controller.workspace.sidebar.receive(nil)
+        target?.member.landing?.receive(nil)
         (follower, target) = (nil, nil)
         window?.alphaValue = 1
     }
 
-    /// 이 자리에서 맨 앞에 있는 다른 두컴 윈도우의 사이드바. 다른 윈도우에 가려진 것은 아니다.
-    static func receiver(at point: NSPoint, for window: NSWindow) -> DocumentWindowController? {
+    /// 이 자리에 탭을 받을 곳이 있는, 맨 앞의 다른 두컴 윈도우. 다른 윈도우에 가려진 것은 아니다.
+    static func receiver(at point: NSPoint, for window: NSWindow) -> (any TabMember)? {
         let own = Tabs.all(with: window)
-        guard let first = topmost(point, own), Tabs.windows().contains(first), let host = first.windowController as? DocumentWindowController, first.attachedSheet == nil, host.workspace.sidebar.place(atScreen: point) != nil else { return nil }
+        guard let first = topmost(point, own), Tabs.members().contains(first), let host = first.member, first.attachedSheet == nil, host.landing?.place(atScreen: point) != nil else { return nil }
         return host
     }
 
     /// 윈도우의 문서를 모두 옮긴다. 탭이 여럿이면 차례대로다.
     private static func merge(_ window: NSWindow, into host: NSWindow, at index: Int) {
-        let shown = Tabs.all(with: window).first(where: Tabs.isShown) ?? window
+        let (shown, index) = (Tabs.all(with: window).first(where: Tabs.isShown) ?? window, Tabs.place(amongDocuments: index, with: host))
         for (offset, own) in Tabs.all(with: window).enumerated() { Tabs.insert(own, at: index + offset, with: host) }
         Tabs.select(shown)
         shown.makeKeyAndOrderFront(nil)

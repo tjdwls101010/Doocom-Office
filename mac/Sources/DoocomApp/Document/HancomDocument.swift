@@ -530,8 +530,9 @@ final class HancomDocument: NSDocument {
 
     /// 닫거나 끝내기를 그만뒀다. 다음에 닫을 때 다시 묻는다.
     static func keepRequests() {
-        for case let own as HancomDocument in NSDocumentController.shared.documents { (own.dropped, own.abandoned) = (nil, nil) }
+        for case let own as HancomDocument in NSDocumentController.shared.documents { own.keepRequest() }
     }
+    func keepRequest() { (dropped, abandoned) = (nil, nil) }
 
     /// 저장하거나 닫을지를 물은 쪽에 답한다. 답하지 않으면 앱을 끝내던 일이 멈춘 채 기다린다.
     private func answer(_ delegate: Any?, _ selector: Selector?, _ does: Bool, _ contextInfo: UnsafeMutableRawPointer?) {

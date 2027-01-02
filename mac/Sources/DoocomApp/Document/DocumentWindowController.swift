@@ -4,7 +4,7 @@ import DoocomKit
 
 /// 문서 창. 본문과 도구가 모두 여기에 일을 맡기고, 상태가 바뀌면 한꺼번에 고친다.
 @MainActor
-final class DocumentWindowController: NSWindowController, CommandHost {
+final class DocumentWindowController: NSWindowController, CommandHost, TabMember {
     let session: EngineSession
     let preferences: Preferences
     let fonts: FontCatalog
@@ -202,7 +202,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
                 [own.observe(\.windows) { [weak self] _, _ in MainActor.assumeIsolated { self?.followTabs() } }, own.observe(\.selectedWindow) { [weak self] _, _ in MainActor.assumeIsolated { self?.followTabs() } }]
             } ?? []
             // 함께 묶인 것도 지켜보게 한다. macOS가 묶은 것이면 아무도 모르고 있다.
-            for own in Tabs.all(with: window) where own !== window { (own.windowController as? DocumentWindowController)?.followTabs() }
+            for own in Tabs.all(with: window) where own !== window { own.member?.followTabs() }
         }
         invalidateRestorableState()
         let isShown = Tabs.isShown(window)
@@ -216,7 +216,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         // 뒤의 탭에서 끝난 답은 아직 보지 않은 것이다. 앞으로 나왔으면 본 것이라, 목록보다 먼저 거둔다.
         assistant?.isShown = isShown && state.panels.assist
         showOpen()
-        if state.tabs != Tabs.all(with: window).count || state.assist.hasNews != assistant?.hasNews ?? false { scheduleRefresh() }
+        if state.tabs != Tabs.documents(with: window).count || state.assist.hasNews != assistant?.hasNews ?? false { scheduleRefresh() }
     }
 
     /// 떠 있는 모양 창은 제 문서를 따라 숨고 돌아온다.
@@ -224,6 +224,8 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         guard let window else { return }
         for own in [dialog?.floating, looks?.floating] { own?.follow(window, isShown: isShown) }
     }
+
+    var landing: (any TabLanding)? { workspace.sidebar }
 
     // MARK: 열린 문서
 
@@ -259,11 +261,11 @@ final class DocumentWindowController: NSWindowController, CommandHost {
     }
 
     /// 앞의 탭이 되기 직전에, 떠나는 탭과 크기와 목록을 맞춰 둔다. 보인 뒤에 맞추면 목록이 움직인다.
-    func comeForward(from other: DocumentWindowController) {
+    func comeForward(from other: any TabMember) {
         if let window, let frame = other.window?.frame, window.frame != frame, window.attachedSheet == nil { window.setFrame(frame, display: false) }
         showOpen(evenBehind: true)
         workspace.layoutSubtreeIfNeeded()
-        workspace.sidebar.open.follow(other.workspace.sidebar.open)
+        if let other = other as? DocumentWindowController { workspace.sidebar.open.follow(other.workspace.sidebar.open) }
     }
 
     private func listen(to open: OpenList) {
@@ -282,7 +284,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
             menu.addItem(ActItem("새로운 윈도우로 탭 이동") { Tabs.detach(window) })
             menu.addItem(.separator())
             menu.addItem(ActItem("탭 닫기") { window.performClose(nil) })
-            menu.addItem(ActItem("다른 탭 닫기") { Tabs.close(Tabs.all(with: window).filter { $0 !== window }) })
+            menu.addItem(ActItem("다른 탭 닫기") { Closing.start(.otherTabs, at: window) })
             if let file = (window.windowController?.document as? NSDocument)?.fileURL {
                 menu.addItem(.separator())
                 menu.addItem(ActItem("Finder에서 보기") { NSWorkspace.shared.activateFileViewerSelecting([file]) })
@@ -352,7 +354,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         showOverlays()
         if layoutChanged { installToolbar() }
         refreshNow()
-        for own in window.map(Tabs.all) ?? [] where own !== window { (own.windowController as? DocumentWindowController)?.wear(options) }
+        for own in window.map(Tabs.all) ?? [] where own !== window { own.member?.wear(options) }
     }
 
     /// 화면에만 얹는 것들
@@ -393,7 +395,7 @@ final class DocumentWindowController: NSWindowController, CommandHost {
         own.pane = workspace.sidebar.pane
         own.hasFile = (document as? NSDocument)?.fileURL != nil
         own.canUpdate = Updates.shared.isAvailable
-        (own.tabs, own.windows) = (window.map { Tabs.all(with: $0).count } ?? 1, Tabs.shown().count)
+        (own.tabs, own.windows) = (window.map { max(1, Tabs.documents(with: $0).count) } ?? 1, Tabs.shown().count)
         own.isComparing = comparing != nil
         own.hasChanges = !changes.isEmpty
         own.saved = own.hasFile ? (document as? HancomDocument)?.savedAt : nil
