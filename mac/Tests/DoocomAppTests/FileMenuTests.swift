@@ -84,7 +84,7 @@ struct FileMenuTests {
             #expect(TitleEditor.title(of: shown) == nil && editor.field.currentEditor() != nil)
             editor.field.stringValue = name
             let text = try #require(editor.field.currentEditor() as? NSTextView)
-            #expect(editor.control(editor.field, textView: text, doCommandBy: key))
+            #expect(editor.name.control(editor.field, textView: text, doCommandBy: key))
             return shown.titleEditor
         }
         let (enter, escape) = (#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:)))
