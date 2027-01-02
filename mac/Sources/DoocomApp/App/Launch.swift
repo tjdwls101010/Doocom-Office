@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         if let engine = SparkleEngine.make(Updates.shared) { Updates.shared.use(engine, checksDaily: preferences.updatesDaily) }
         updatesDaily = preferences.updatesDaily
         NSApp.registerServicesMenuSendTypes([.string, .html], returnTypes: [.string, .html])
+        if Openers.isSettled() { SkillLinks.own.repair() }
         // 앱이 갑자기 끝난 뒤에는 AppKit도 열려 있던 문서를 다시 연다. 그 뒤에 물어야 같은 문서가 두 번 열리지 않는다.
         perform(#selector(offerRecovery), with: nil, afterDelay: 0)
     }

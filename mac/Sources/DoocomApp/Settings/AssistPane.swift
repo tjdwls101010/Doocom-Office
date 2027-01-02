@@ -2,7 +2,7 @@ import AppKit
 import DesignSystem
 import DoocomKit
 
-/// 설정의 '두컴 AI': 켜고 끄기, 어느 AI에게 부탁할지, 보낸 글이 어디로 가는지
+/// 설정의 '두컴 AI': 켜고 끄기, 어느 AI에게 부탁할지, 보낸 글이 어디로 가는지. 끝의 '터미널'은 두컴 AI를 켜지 않아도 쓴다.
 @MainActor
 final class AssistPane: NSView {
     private let preferences: Preferences
@@ -15,9 +15,13 @@ final class AssistPane: NSView {
     private lazy var clear = PushButton("모두 삭제…") { [weak self] in self?.clearRecords() }
     private lazy var again = PushButton("다시 확인") { [weak self] in self?.look() }
     private let body = column([], spacing: Space.medium)
+    /// 터미널에서 열린 문서에 닿는 길은 두컴 AI의 것이라 꺼 두면 없다.
+    private let door = column([], spacing: Space.medium)
+    private let terminal: NSStackView
 
-    init(preferences: Preferences, center: AssistCenter = .shared) {
+    init(preferences: Preferences, center: AssistCenter = .shared, skill: SkillSetting? = nil) {
         (self.preferences, self.center) = (preferences, center)
+        terminal = column([Label("터미널", Typeface.strong), skill ?? SkillSetting(), door], spacing: Space.medium)
         super.init(frame: .zero)
         let intro = Label("열린 문서를 읽고 편집하는 AI를 문서 옆에 표시합니다. 요청할 때만 문서의 글을 전송합니다.", Typeface.body, Palette.secondaryText, wraps: true)
         // 묶음의 끝에 있는 안내문. 뒤를 넓게 띄운다.
@@ -26,14 +30,18 @@ final class AssistPane: NSView {
             Label("AI", Typeface.strong), Label("이 Mac에 설치된 AI와 해당 AI의 로그인을 사용합니다. 앱은 암호나 로그인 정보를 읽지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true), rows, row([again, spacer()]),
             Label("모드", Typeface.strong), mode, aboutMode,
             Label("지난 대화", Typeface.strong), row([keeps, spacer(), clear]), aboutRecords,
-            Label("터미널", Typeface.strong), opens, Label("터미널의 AI나 스크립트가 doocom 명령에 --open을 붙여 열린 문서를 읽고 고칩니다. 켜면 이 Mac의 다른 프로그램도 열린 문서를 읽고 고칠 수 있습니다. 고친 곳은 표시되고, 저장은 하지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true),
         ] as [NSView] {
             body.addArrangedSubview(own)
             if own is Label || own === rows || own === keeps.superview { own.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true }
         }
-        let stack = column([toggle, intro, body], spacing: Space.medium)
-        stack.setCustomSpacing(Space.huge, after: intro)
-        for own in [again.superview, aboutMode, aboutRecords] { own.map { body.setCustomSpacing(Space.huge, after: $0) } }
+        for own in [opens, Label("터미널의 AI나 스크립트가 doocom 명령에 --open을 붙여 열린 문서를 읽고 고칩니다. 켜면 이 Mac의 다른 프로그램도 열린 문서를 읽고 고칠 수 있습니다. 고친 곳은 표시되고, 저장은 하지 않습니다.", Typeface.label, Palette.secondaryText, wraps: true)] as [NSView] {
+            door.addArrangedSubview(own)
+            if own is Label { own.widthAnchor.constraint(equalTo: door.widthAnchor).isActive = true }
+        }
+        for own in terminal.arrangedSubviews.dropFirst() { own.widthAnchor.constraint(equalTo: terminal.widthAnchor).isActive = true }
+        let stack = column([toggle, intro, body, terminal], spacing: Space.medium)
+        for own in [intro, body] { stack.setCustomSpacing(Space.huge, after: own) }
+        for own in [again.superview, aboutMode] { own.map { body.setCustomSpacing(Space.huge, after: $0) } }
         // 셋의 줄과 설정이 창보다 길다. 창을 키우지 않고 굴린다.
         let (scroll, holder) = (NSScrollView(), Flipped())
         stack.pin(to: holder, insets: NSEdgeInsets(top: 0, left: 24, bottom: 20, right: 24))
@@ -41,8 +49,8 @@ final class AssistPane: NSView {
         holder.translatesAutoresizingMaskIntoConstraints = false
         scroll.pin(to: self)
         NSLayoutConstraint.activate([holder.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), holder.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor), holder.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor)])
-        for own in [intro, body] as [NSView] { own.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
-        for own in [intro] + body.arrangedSubviews.compactMap({ $0 as? Label }) { own.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        for own in [intro, body, terminal] as [NSView] { own.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        for own in [intro] + (body.arrangedSubviews + door.arrangedSubviews).compactMap({ $0 as? Label }) { own.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         for name in [AssistCenter.changed, Preferences.changed, AssistRecords.changed] { NotificationCenter.default.addObserver(self, selector: #selector(update), name: name, object: nil) }
         update()
     }
@@ -67,7 +75,7 @@ final class AssistPane: NSView {
 
     @objc private func update() {
         toggle.show(preferences.assistIsOn)
-        body.isHidden = !preferences.assistIsOn
+        (body.isHidden, door.isHidden) = (!preferences.assistIsOn, !preferences.assistIsOn)
         guard preferences.assistIsOn else { return }
         mode.show(preferences.assistMode.rawValue)
         again.isEnabled = !center.isLooking

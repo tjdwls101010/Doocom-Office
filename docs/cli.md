@@ -25,9 +25,13 @@ doocom inspect --open                   # 앱에 열어 둔 문서
 
 `--open`은 앱의 설정에서 두컴 AI를 켜고 그 아래 '터미널에서 열린 문서 사용'도 켰을 때만 됩니다. **켜면 이 Mac의 다른 프로그램도 열린 문서를 읽고 고칠 수 있습니다.** 저장하지 않은 지금 내용을 읽고, 고친 것은 창에 바로 들어가 확인할 곳으로 표시됩니다.
 
-## Claude Code의 스킬
+## 터미널의 AI에 스킬 설치하기
 
-Claude Code를 쓰면 스킬을 설치해 두는 편이 낫습니다. "한글로 보고서 써 줘", "이 양식 채워 줘"라고만 해도 `doocom`과 템플릿을 찾아 씁니다. `doocom`은 따로 설치해야 합니다.
+Claude Code, Codex, Antigravity를 쓰면 스킬을 설치해 두는 편이 낫습니다. "한글로 보고서 써 줘", "이 양식 채워 줘"라고만 해도 `doocom`과 템플릿을 찾아 씁니다.
+
+앱의 설정 › 두컴 AI에서 '터미널의 AI에 doocom 스킬 설치'를 켭니다. 두컴 AI를 켜지 않아도 됩니다. 이 Mac에 있는 도구의 스킬 폴더(`~/.claude/skills`, `~/.agents/skills`)에 앱 안의 스킬을 가리키는 링크를 두므로, 앱을 업데이트하면 스킬도 함께 바뀝니다. 그 자리에 다른 `doocom`이 있으면 건드리지 않습니다.
+
+앱 없이 `doocom`만 쓰면 Claude Code에 플러그인으로 설치합니다.
 
 ```
 /plugin install doocom --marketplace tjdwls101010/Doocom-Office
