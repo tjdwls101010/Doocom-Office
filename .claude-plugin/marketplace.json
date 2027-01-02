@@ -8,9 +8,12 @@
   },
   "plugins": [
     {
-      "name": "hancom",
-      "source": "./plugins/hancom",
+      "name": "doocom",
+      "source": "./plugins/doocom",
       "description": "Make and change Hancom Office (한/글) documents, HWPX and HWP, with the doocom command line tool"
     }
-  ]
+  ],
+  "renames": {
+    "hancom": "doocom"
+  }
 }

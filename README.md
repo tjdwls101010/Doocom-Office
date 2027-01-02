@@ -81,7 +81,7 @@ doocom inspect 보고서.hwpx              # 문서의 요약
 doocom convert 보고서.hwp 보고서.pdf
 ```
 
-Claude Code에서는 `doocom`과 함께 스킬을 설치해 두면 “한글로 보고서 써 줘”만으로 됩니다: `/plugin install hancom --marketplace tjdwls101010/Doocom-Office`
+Claude Code에서는 `doocom`과 함께 스킬을 설치해 두면 “한글로 보고서 써 줘”만으로 됩니다: `/plugin install doocom --marketplace tjdwls101010/Doocom-Office`
 
 ## 만드는 사람을 위한 안내
 

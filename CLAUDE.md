@@ -36,7 +36,7 @@ cargo xtask api       # 공개 입구가 바뀌었을 때 crates/*/api.txt를 �
 - 조판을 고친 PR은 `cargo xtask corpus --set dev --engine doocom`(약 1분)을 `--layout-only` 없이 돌린다. 그 옵션은 편집과 저장을 보지 않아, 고치지 않은 문서가 바뀌는 결함을 놓친 적이 있다.
 - 시험은 `crates/<이름>/tests/`에서 공개된 입구로만 부른다. 기대값을 우리 출력에서 베끼지 않는다. 독립 근거는 한글이 저장한 줄 정보, 한글이 만든 PDF, 공식 명세, 손으로 만든 예제다.
 - 문서 이름이나 번호에 맞춘 특수 처리를 넣지 않는다. 설명되지 않는 불일치는 `docs/fidelity.md`에 미해결로 적는다.
-- 이름·앱 ID·버전은 `brand.toml`에만 적는다. 플러그인(`plugins/hancom`)의 버전만 따로다: 스킬을 고친 PR은 `plugin.json`의 `version`을 올린다. 올리지 않으면 설치한 사람에게 가지 않는다. 고친 뒤 `claude plugin validate --strict plugins/hancom`과 `claude plugin validate --strict .`을 돌린다.
+- 이름·앱 ID·버전은 `brand.toml`에만 적는다. 플러그인(`plugins/doocom`)의 버전만 따로다: 스킬을 고친 PR은 `plugin.json`의 `version`을 올린다. 올리지 않으면 설치한 사람에게 가지 않는다. 고친 뒤 `claude plugin validate --strict plugins/doocom`과 `claude plugin validate --strict .`을 돌린다.
 - 처음 보는 문서(`corpus/holdout.toml`)는 합격 판정에만 쓴다. 그 문서를 보며 규칙을 맞추지 않는다.
 - worktree를 쓰지 않는다. 브랜치는 이 폴더 한 곳에서 판다.
 
