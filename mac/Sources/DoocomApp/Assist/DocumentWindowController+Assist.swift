@@ -24,7 +24,7 @@ extension DocumentWindowController: AssistHost {
 
     var isInFront: Bool {
         guard let window, Tabs.isShown(window) else { return false }
-        return (NSApplication.shared.mainWindow as? DocumentWindow).map { $0 === window } ?? true
+        return NSApplication.shared.mainWindow.map { $0 === window } ?? true
     }
 
     func finishTyping() {
