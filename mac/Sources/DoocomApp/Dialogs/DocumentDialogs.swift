@@ -2,7 +2,7 @@ import DesignSystem
 import DoocomKit
 
 extension EngineState.Lock {
-    /// 창 제목 아래에 늘 보이는 말. 상태줄의 알림은 다음 일에 지워진다.
+    /// 상태줄에 늘 보이는 말. 알림은 다음 일에 지워진다.
     var told: String? {
         switch self {
         case .none: nil
@@ -10,6 +10,16 @@ extension EngineState.Lock {
         case .willLock: "저장하면 암호가 걸림"
         case .willUnlock: "저장하면 암호가 풀림"
         case .willChange: "저장하면 암호가 바뀜"
+        }
+    }
+    /// 좁은 상태줄의 말. 아직 저장하지 않은 것까지 가린다.
+    var short: String {
+        switch self {
+        case .none: ""
+        case .locked: "암호"
+        case .willLock: "암호 설정"
+        case .willUnlock: "암호 해제"
+        case .willChange: "암호 변경"
         }
     }
 }

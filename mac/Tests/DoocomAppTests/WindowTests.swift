@@ -131,7 +131,7 @@ struct WindowTests {
     func layouts() {
         controller.perform("view.compact")
         controller.workspace.layoutSubtreeIfNeeded()
-        #expect(controller.workspace.ribbon.superview?.isHidden == true)
+        #expect(controller.workspace.ribbon.isHidden)
         #expect(controller.state.panels.inspector, "간결 구성에는 서식을 바꿀 속성 패널이 있어야 한다")
         #expect(controller.preferences.view.layout == .compact)
         controller.preferences.shortcuts = ["view.compact": ["⌃⌥M"]]
@@ -174,7 +174,7 @@ struct WindowTests {
             Look.wear(.init(style))
             for own in [window, try #require(try Bench.report().window.window)] {
                 own.layoutIfNeeded()
-                let button = try #require(own.toolbar?.items.first { $0.itemIdentifier.rawValue == "view.sidebar" }?.view)
+                let button = try #require((own.windowController as? DocumentWindowController)?.workspace.tools.button("view.sidebar"))
                 let frame = try #require(own.contentView?.superview)
                 let hit = frame.hitTest(frame.convert(button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil), from: nil))
                 #expect(hit === button, "\(style) \(hit.map { "\(type(of: $0))" } ?? "없음")")

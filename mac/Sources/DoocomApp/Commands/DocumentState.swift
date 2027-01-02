@@ -38,6 +38,8 @@ struct DocumentState: Equatable {
     /// 틀린 낱말에 밑줄을 긋는가. 창이 아니라 앱의 설정이다.
     var spelling = true
     var canUpdate = false
+    /// 마음대로 고치거나 저장하거나 열 수 없는 문서인 까닭
+    var bound: Bound?
     /// 이 윈도우에 탭으로 묶인 문서의 수와, 열린 문서 윈도우의 수
     var tabs = 1
     var windows = 1
@@ -71,6 +73,19 @@ struct DocumentState: Equatable {
     var hasSelection: Bool { context.selected.kind != .caret }
     /// 글자 단위로 적은 길이가 가리키는 크기
     var em: Double { char.points("size") ?? 10 }
+}
+
+/// 배포용, 읽기 전용, 암호. 상태줄에 늘 보인다. 모르고 고치다 저장할 때에야 알게 하지 않는다.
+struct Bound: Equatable {
+    let told: String
+    /// 자리가 좁을 때의 말
+    let short: String
+
+    init?(isEditable: Bool, isFileLocked: Bool, lock: EngineState.Lock) {
+        let all = !isEditable ? [("배포용 문서(읽기 전용)", "배포용")] : [isFileLocked ? ("읽기 전용 파일", "읽기 전용") : nil, lock.told.map { ($0, lock.short) }].compactMap { $0 }
+        if all.isEmpty { return nil }
+        (told, short) = (all.map(\.0).joined(separator: " · "), all.map(\.1).joined(separator: " · "))
+    }
 }
 
 struct AssistState: Equatable {

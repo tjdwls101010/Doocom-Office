@@ -1,20 +1,20 @@
 import AppKit
 import DesignSystem
 
-/// 아래의 상태줄: 쪽·구역·줄·칸·글자 수, 알릴 말, 확대
+/// 아래의 상태줄: 쪽·읽기 전용이나 암호·구역·줄·칸·글자 수, 알릴 말, 확대
 @MainActor
 final class StatusBarView: Surface, ShowsAccent, Ticks {
     static let height: CGFloat = 26
 
-    /// 폭이 모자라면 뒤의 것부터 숨긴다.
+    /// 폭이 모자라면 뒤의 것부터 숨긴다. `bound`는 숨기지 않고 짧은 말로 줄인다.
     enum Item: Int, CaseIterable {
-        case page, characters, place, saved
+        case page, bound, characters, place, saved
 
         /// 누르면 할 일
-        var command: CommandID? { switch self { case .page: "edit.go-to"; case .characters: "file.information"; case .place, .saved: nil } }
+        var command: CommandID? { switch self { case .page: "edit.go-to"; case .characters: "file.information"; case .bound, .place, .saved: nil } }
     }
     /// 보이는 것들의 자리. 누를 곳과 도움말과 화면을 읽어 주는 기능이 함께 쓴다.
-    private var places: [(item: Item, rect: CGRect)] = []
+    private var places: [(item: Item, text: String, rect: CGRect)] = []
     private var pressed: Item?
     private let parts = SpokenParts()
     private let host: CommandHost
@@ -125,7 +125,8 @@ final class StatusBarView: Surface, ShowsAccent, Ticks {
     /// 쪽 번호와, 있으면 새 버전과 AI와 글꼴의 단추까지 보이고 남는 만큼만 둔다. 글자 수와 저장 시각은 이것들보다 먼저 숨는다. 알림의 몫은 있든 없든 늘 비워 둔다: 말이 뜰 때마다 단추가 드나들면 누르려던 것이 달아난다.
     private func fold() {
         let extras = [update, assist, fonts].compactMap { $0 }.reduce(0) { $0 + $1.intrinsicContentSize.width + 8 }
-        let left = edges.left + width(text(.page)) + 20 + extras + Self.told
+        let bound = state.bound.map { width($0.short) + 20 } ?? 0
+        let left = edges.left + width(text(.page)) + 20 + bound + extras + Self.told
         let old = folded
         folded = (0...sets.count).first { left <= bounds.width - trailing - toolsWidth(folded: $0) } ?? sets.count
         for (index, set) in sets.enumerated() { set.forEach { $0.button.isHidden = index < folded } }
@@ -158,7 +159,7 @@ final class StatusBarView: Surface, ShowsAccent, Ticks {
     }
 
     /// 지금 알림도 값에 넣는다. 알리는 순간을 놓쳤어도 상태줄에 가면 읽을 수 있다.
-    private func tellValue() { setAccessibilityValue((shown.map(text) + [message?.text].compactMap { $0 }).joined(separator: ", ")) }
+    private func tellValue() { setAccessibilityValue((shown.map { $0.item == .bound ? text(.bound) : $0.text } + [message?.text].compactMap { $0 }).joined(separator: ", ")) }
 
     /// 글이 창의 양끝에서 떨어지는 거리. 창 모서리의 곡선은 macOS와 도구 막대에 따라 다르므로 시스템에 묻는다. 물을 수 없는 macOS 14와 15에서는 넉넉히 둔다.
     private var edges: (left: CGFloat, right: CGFloat) {
@@ -171,9 +172,9 @@ final class StatusBarView: Surface, ShowsAccent, Ticks {
     private func arrange() {
         var x = edges.left
         let old = places
-        places = shown.map { item in
-            defer { x += width(text(item)) + 20 }
-            return (item, CGRect(x: x - 6, y: 0, width: width(text(item)) + 12, height: bounds.height))
+        places = shown.map { item, text in
+            defer { x += width(text) + 20 }
+            return (item, text, CGRect(x: x - 6, y: 0, width: width(text) + 12, height: bounds.height))
         }
         if places.map(\.item) != old.map(\.item) || places.map(\.rect) != old.map(\.rect) {
             // 상태줄 전체의 도움말도 함께 지워진다. 아래에서 다시 정한다.
@@ -194,6 +195,8 @@ final class StatusBarView: Surface, ShowsAccent, Ticks {
     private var messageLeft: CGFloat { (places.last.map { $0.rect.maxX - 6 } ?? edges.left - 20) + 20 }
     /// 알림과 막대가 차지하는 폭. 자리가 모자라면 글을 줄인다.
     private var messageWidth: CGFloat { min(message.map { width($0.text) } ?? 0, textRoom) + (fraction == nil ? 0 : Self.bar + 10) }
+    /// 알림이 쓸 수 있는 폭
+    var messageRoom: CGFloat { textRoom }
     private var textRoom: CGFloat { max(0, right - 12 - messageLeft - (act.map { $0.intrinsicContentSize.width + 8 } ?? 0) - (fraction == nil ? 0 : Self.bar + 10)) }
 
     @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String { places.first { $0.rect.contains(point) }.flatMap { help($0.item) } ?? "" }
@@ -201,6 +204,7 @@ final class StatusBarView: Surface, ShowsAccent, Ticks {
     private func help(_ item: Item) -> String? {
         switch item {
         case .page: "다른 쪽으로 가기"
+        case .bound: state.bound?.told
         case .characters: state.picked.map { "공백 제외 \($0.charactersWithoutSpaces.formatted())자 · 원고지 \(Dialogs.sheets($0.characters))\n문서 전체 \(state.engine.characters.formatted())자" } ?? "문서 정보와 통계 보기"
         case .place: nil
         case .saved: SavedWords.exact(state.saved)
@@ -232,7 +236,7 @@ final class StatusBarView: Surface, ShowsAccent, Ticks {
 
     override func accessibilityChildren() -> [Any]? {
         let own = places.filter { $0.item.command != nil }.map { place in
-            SpokenParts.Part("\(text(place.item)), \(spoken(place.item))", .button, isChosen: false, frame: place.rect) { [host] in place.item.command.map(host.perform) }
+            SpokenParts.Part("\(place.text), \(spoken(place.item))", .button, isChosen: false, frame: place.rect) { [host] in place.item.command.map(host.perform) }
         }
         return parts.elements(of: self, own) + (super.accessibilityChildren() ?? [])
     }
@@ -292,6 +296,7 @@ final class StatusBarView: Surface, ShowsAccent, Ticks {
     func text(_ item: Item) -> String {
         switch item {
         case .page: "\(state.page) / \(state.engine.pages) 쪽"
+        case .bound: state.bound?.told ?? ""
         case .characters: state.picked.map { "\($0.characters.formatted())자 선택" } ?? "\(state.engine.characters.formatted())자"
         case .place: "\(state.place.section)구역 · \(state.place.line)줄 · \(state.place.column)칸"
         case .saved: saved ?? ""
@@ -313,15 +318,17 @@ final class StatusBarView: Surface, ShowsAccent, Ticks {
     /// 자리가 모자라 다 보이지 못하는 알림은 도움말로도 보인다.
     private func explainCut() { toolTip = message.flatMap { width($0.text) > min(room, max(textRoom, 0)) ? $0.text : nil } }
 
-    private var shown: [Item] {
+    private var shown: [(item: Item, text: String)] {
         // 고른 글자 수는 고른 동안 보려는 것이다. 긴 알림은 남은 자리에 줄여 보이고(적어도 `told`), 다 보이지 못하면 도움말에 있다.
-        let kept = state.picked == nil ? 0 : width(text(.page)) + width(text(.characters)) + 40
+        let kept = state.picked == nil ? 0 : width(text(.page)) + width(text(.characters)) + 40 + (state.bound.map { width($0.short) + 20 } ?? 0)
         let told = message.map { min(width($0.text) + 24, max(Self.told, self.room - kept)) } ?? 0
         let room = self.room - told - (act.map { $0.intrinsicContentSize.width + 8 } ?? 0) - (fraction == nil ? 0 : Self.bar + 10)
         // 모든 쪽 보기에서는 커서가 보이지 않아 줄과 칸을 말할 것이 없다.
-        let items = Item.allCases.filter { ($0 != .place || !state.view.allPages) && ($0 != .saved || saved != nil) }
-        let groups = items.map { Folding.Group(widths: [width(text($0)) + 20, 0], importance: -$0.rawValue) }
-        return zip(items, Folding.levels(groups, in: room)).filter { $1 == 0 }.map(\.0)
+        let items = Item.allCases.filter { ($0 != .place || !state.view.allPages) && ($0 != .saved || saved != nil) && ($0 != .bound || state.bound != nil) }
+        let short = { (item: Item) in item == .bound ? self.state.bound?.short : nil }
+        // 글자 수를 숨기기 전에 긴 말부터 줄인다.
+        let groups = items.map { Folding.Group(widths: [width(text($0)) + 20, short($0).map { width($0) + 20 } ?? 0], importance: $0 == .bound ? -2 * Item.characters.rawValue - 1 : -2 * $0.rawValue) }
+        return zip(items, Folding.levels(groups, in: room)).compactMap { item, level in level == 0 ? (item, text(item)) : short(item).map { (item, $0) } }
     }
 
     override func layout() {
@@ -367,7 +374,7 @@ final class StatusBarView: Surface, ShowsAccent, Ticks {
                 Palette.pressed.setFill()
                 NSBezierPath(roundedRect: own.rect.insetBy(dx: 0, dy: 3), xRadius: Radius.control, yRadius: Radius.control).fill()
             }
-            put(text(own.item), Palette.secondaryText)
+            put(own.text, own.item == .bound ? Palette.text : Palette.secondaryText)
         }
         if let message {
             let style = NSMutableParagraphStyle()

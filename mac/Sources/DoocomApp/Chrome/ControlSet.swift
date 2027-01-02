@@ -54,7 +54,8 @@ final class ControlSet {
         let reason = command.unavailable(in: state)
         button.isEnabled = reason == nil
         button.toolTip = tip(command, state)
-        button.setAccessibilityHelp(reason)
+        // 보지 않은 답이 있다는 말(`hasNews`)을 지우지 않는다.
+        if reason != nil || (button as? ToolButton)?.hasNews != true { button.setAccessibilityHelp(reason) }
     }
 
     private func tip(_ command: Command, _ state: DocumentState) -> String { Self.tip(command, state, host?.keymap) }
