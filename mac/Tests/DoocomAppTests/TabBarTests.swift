@@ -9,7 +9,7 @@ import Testing
 @Suite(.serialized)
 final class TabBarTests {
     private var documents: [HancomDocument] = []
-    private let old = (Tabs.windows, Tabs.candidates, NSWindow.allowsAutomaticWindowTabbing, DocumentWindowController.popUp, TitleBar.action, TabBarView.canMove)
+    private let old = (Tabs.windows, Tabs.candidates, NSWindow.allowsAutomaticWindowTabbing, DocumentWindowController.popUp, TitleBar.action, TabBarView.canMove, TabBarView.next, TabBarView.pointer)
 
     init() {
         _ = NSApplication.shared
@@ -17,11 +17,13 @@ final class TabBarTests {
         Tabs.windows = { [unowned self] in MainActor.assumeIsolated { self.documents.compactMap { $0.windowControllers.first?.window } } }
         Tabs.candidates = { [] }
         TabBarView.canMove = { _ in false }
+        // 누른 뒤의 사건. 없으면 누르고 만 것이다.
+        TabBarView.next = { nil }
     }
 
     private func end() {
         for own in documents { own.close() }
-        (Tabs.windows, Tabs.candidates, NSWindow.allowsAutomaticWindowTabbing, DocumentWindowController.popUp, TitleBar.action, TabBarView.canMove) = old
+        (Tabs.windows, Tabs.candidates, NSWindow.allowsAutomaticWindowTabbing, DocumentWindowController.popUp, TitleBar.action, TabBarView.canMove, TabBarView.next, TabBarView.pointer) = old
     }
 
     /// 이름마다 문서 하나를 한 윈도우의 탭으로 연다. 마지막 것이 아니라 첫 것이 보인다.
@@ -129,7 +131,7 @@ final class TabBarTests {
         let all = try open(["가", "나"])
         let (chosen, other) = (try cell(all[0], in: all[0]), try cell(all[1], in: all[0]))
         func settle() { for own in [chosen, other] { own.layoutSubtreeIfNeeded() } }
-        func marks(_ own: TabCell) -> Bool { own.subviews.contains { $0 is NSStackView && !$0.isHidden && !($0 as! NSStackView).arrangedSubviews.isEmpty } }
+        func marks(_ own: TabCell) -> Bool { own.showsMark }
         #expect(!chosen.close.isHidden && other.close.isHidden)
         bar(all[0]).mouseMoved(with: try event(.mouseMoved, other))
         settle()
@@ -321,13 +323,20 @@ final class TabBarTests {
                 Tabs.select(window(all[1]))
             }
             let shown = all[min(1, count - 1)]
+            if count == 5 {
+                // 상태마다 하나씩
+                var now = bar(shown).documents
+                for (index, mark) in ([.working, .unsaved, .toCheck(3), .news, nil] as [OpenDocument.Mark?]).enumerated() { now[index].mark = mark }
+                bar(shown).show(now, current: id(shown))
+            }
             for (look, name) in Screen.appearances {
                 for state in ["쓰는 중", "쓰지 않음", "대비 증가"] where state == "쓰는 중" || count == 5 && width == 1240 {
                     Screen.keepsActivity = true
                     Activity.isActive = { _ in state != "쓰지 않음" }
                     (Activity.marksEdges, Palette.increasesContrast) = ({ state == "대비 증가" }, { state == "대비 증가" })
                     window(shown).appearance = NSAppearance(named: name)
-                    settle([shown])
+                    window(shown).contentView?.layoutSubtreeIfNeeded()
+                    for own in bar(shown).documents { bar(shown).cell(own.id)?.layoutSubtreeIfNeeded() }
                     let holder = controller(shown).workspace
                     #expect(Screen.faults(in: bar(shown)).isEmpty, "\(count) \(width) \(look) \(state): \(Screen.faults(in: bar(shown)))")
                     try Screen.shoot(holder, "탭-\(look)-\(count)-\(Int(width))-\(state)")
@@ -336,5 +345,196 @@ final class TabBarTests {
             for own in all { own.updateChangeCount(.changeCleared); own.close() }
             documents = []
         }
+    }
+
+    // MARK: 끌기
+
+    /// 이 문서의 탭을 누르고, 화면의 자리들을 지나 놓는다. `isEscaping`이면 놓기 전에 ⎋를 누른다.
+    private func drag(_ own: NSDocument, in shown: NSDocument, by steps: [CGPoint], isEscaping: Bool = false) throws {
+        let cell = try cell(own, in: shown)
+        let begins = window(shown).convertPoint(toScreen: cell.convert(CGPoint(x: 60, y: 14), to: nil))
+        var at = begins
+        var left = try steps.map { step in (NSPoint(x: begins.x + step.x, y: begins.y - step.y), try event(.leftMouseDragged, cell)) }
+        let up = try event(.leftMouseUp, cell)
+        let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 0x35))
+        var ends = isEscaping ? [escape, up] : [up]
+        TabBarView.pointer = { at }
+        TabBarView.next = {
+            if !left.isEmpty { let own = left.removeFirst(); at = own.0; return own.1 }
+            return ends.isEmpty ? nil : ends.removeFirst()
+        }
+        defer { TabBarView.next = { nil } }
+        try click(cell, at: CGPoint(x: 60, y: 14))
+        #expect(left.isEmpty && ends.isEmpty, "놓을 때까지 따라간다")
+    }
+
+    @Test("줄 안에서 끌면 탭이 따라오고 이웃이 비켜서며, 놓으면 그 차례가 된다. 뒤의 탭이어도 같은 누름으로 이어진다")
+    func sliding() throws {
+        defer { end() }
+        let all = try open(["가", "나", "다", "라"])
+        // 200에 4씩 떨어져 있다. 오른쪽 끝(200)이 이웃의 가운데(304)를 넘으면 바뀐다.
+        try drag(all[0], in: all[0], by: [CGPoint(x: 90, y: 0)])
+        #expect(names(all[0]) == ["가", "나", "다", "라"])
+        try drag(all[0], in: all[0], by: [CGPoint(x: 50, y: 2), CGPoint(x: 320, y: 5)])
+        #expect(names(all[0]) == ["나", "다", "가", "라"] && isShown(all[0]))
+        #expect(Tabs.all(with: window(all[0])) == [all[1], all[2], all[0], all[3]].map { window($0) })
+        // 뒤의 탭을 맨 앞으로. 집의 앞으로는 가지 못한다.
+        settle(all)
+        try drag(all[3], in: all[0], by: [CGPoint(x: -300, y: 0), CGPoint(x: -2000, y: 0)])
+        #expect(isShown(all[3]) && names(all[3]) == ["라", "나", "다", "가"])
+        settle(all)
+        #expect(try cell(all[3], in: all[3]).frame.minX == 124 && cell(all[0], in: all[3]).frame.minX == 124 + 3 * 204)
+        // 갔다가 되돌아오면 그대로다.
+        try drag(all[1], in: all[3], by: [CGPoint(x: 500, y: 0), CGPoint(x: 10, y: 0)])
+        #expect(names(all[1]) == ["라", "나", "다", "가"])
+        // ⎋는 그만두는 것이다.
+        settle(all)
+        try drag(all[1], in: all[1], by: [CGPoint(x: 500, y: 0)], isEscaping: true)
+        #expect(try names(all[1]) == ["라", "나", "다", "가"] && cell(all[1], in: all[1]).frame.minX == 328)
+        // 조금 떨린 것은 누른 것이다.
+        try drag(all[2], in: all[1], by: [CGPoint(x: 2, y: 1)])
+        #expect(isShown(all[2]) && names(all[2]) == ["라", "나", "다", "가"])
+    }
+
+    @Test("넘친 줄의 마지막 자리에 온 탭을 끌어도 묶음에서 맞는 자리로 간다")
+    func slidingGuest() throws {
+        defer { end() }
+        let all = try open(["가", "나", "다", "라", "마", "바"], width: 640)
+        Tabs.select(window(all[5]))
+        settle(all)
+        #expect(bar(all[5]).widths.places.map(\.index) == [0, 1, 2, 5])
+        // 96에 4씩 셋 뒤의 300에 있다. 120까지 오면 둘째(100~196)의 가운데를 넘었다.
+        try drag(all[5], in: all[5], by: [CGPoint(x: -180, y: 0)])
+        #expect(names(all[5]) == ["가", "바", "나", "다", "라", "마"], "\(names(all[5]))")
+        // 다른 탭을 손님의 뒤로 보내면 묶음에서도 그 뒤다.
+        let more = try open(["가", "나", "다", "라", "마", "바"], width: 640)
+        Tabs.select(window(more[5]))
+        settle(more)
+        try drag(more[0], in: more[5], by: [CGPoint(x: 600, y: 0)])
+        #expect(names(more[0]) == ["나", "다", "라", "마", "바", "가"], "\(names(more[0]))")
+    }
+
+    @Test("저장할지 묻는 시트가 떠 있는 문서는 끌리지 않고, 끄는 것은 내용과 기록을 바꾸지 않는다")
+    func keeping() throws {
+        defer { end() }
+        let all = try open(["가", "나", "다"])
+        type("고친 글", all[0])
+        settle(all)
+        let recorded = controller(all[0]).session.recorded
+        try drag(all[0], in: all[0], by: [CGPoint(x: 300, y: 0)])
+        #expect(names(all[0]) == ["나", "가", "다"] && controller(all[0]).session.recorded == recorded && all[0].isDocumentEdited && controller(all[0]).session.state?.canUndo == true)
+        settle(all)
+        let sheet = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        window(all[0]).beginSheet(sheet)
+        bar(all[0]).mouseDown(with: try event(.leftMouseDown, try cell(all[0], in: all[0])))
+        #expect(names(all[0]) == ["나", "가", "다"])
+        window(all[0]).endSheet(sheet)
+        #expect(!TabDrag.drop(into: window(all[0]), at: 0))
+    }
+
+    /// 제목 막대의 자리에서는 누른 것을 앱이 받아도 macOS가 윈도우를 함께 옮긴다. 컨트롤의 자리만 빠진다. 시험으로는 포인터를 흉내 낼 수 없어, 그 조건을 본다.
+    @Test("탭과 집은 컨트롤이라 끌어도 윈도우가 함께 움직이지 않는다. 누름은 그래도 줄이 받는다")
+    func still() throws {
+        defer { end() }
+        let all = try open(["가", "나"])
+        let parts = bar(all[0]).subviews
+        #expect(parts.count == 5 && parts.allSatisfy { $0 is NSControl })
+        let frame = try #require(window(all[0]).contentView?.superview)
+        for own in parts where own is TabPlate { #expect(frame.hitTest(frame.convert(CGPoint(x: 15, y: 14), from: own)) === bar(all[0])) }
+    }
+
+    // MARK: 이름과 상태
+
+    @Test("이름이 같으면 확장자나 폴더로 가리고, 하나를 떼면 저마다의 줄이 된다")
+    func twins() throws {
+        defer { end() }
+        let folder = try temporaryFolder()
+        var all: [HancomDocument] = []
+        for name in ["보고서.hwpx", "보고서.hwp", "작년/계획.hwpx", "올해/계획.hwpx", "회의록.hwpx"] {
+            let url = folder.appending(path: name)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: fixture("typing.hwpx"), to: url)
+            let own = try HancomDocument(contentsOf: url, ofType: DocumentController.type)
+            own.recovery = nil
+            own.makeWindowControllers()
+            documents.append(own)
+            if let last = all.last { Tabs.insert(window(own), after: window(last)) }
+            all.append(own)
+        }
+        settle(all)
+        func told(_ own: NSDocument) -> [String] { bar(own).documents.map { $0.name + ($0.hint.map { " (\($0))" } ?? "") } }
+        #expect(told(all[0]) == ["보고서 (hwpx)", "보고서 (hwp)", "계획 (작년)", "계획 (올해)", "회의록"])
+        Tabs.insert(window(all[4]), at: 0, with: window(all[0]))
+        #expect(told(all[0]) == ["회의록", "보고서 (hwpx)", "보고서 (hwp)", "계획 (작년)", "계획 (올해)"] && bar(all[0]).current == id(all[0]))
+        Tabs.detach(window(all[2]))
+        settle(all)
+        #expect(told(all[2]) == ["계획"] && told(all[0]) == ["회의록", "보고서 (hwpx)", "보고서 (hwp)", "계획"])
+    }
+
+    @Test("탭에 마우스를 올리면 파일의 자리와 마지막으로 저장한 때가 나오고, 그 뒤로 고쳤으면 그렇다고 말한다")
+    func detail() throws {
+        defer { end() }
+        let all = try open(["가", "나"])
+        let at = try #require(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 14, minute: 20)))
+        let path = try #require(all[1].fileURL).path
+        try FileManager.default.setAttributes([.modificationDate: at], ofItemAtPath: path)
+        try all[1].revert(toContentsOf: URL(filePath: path), ofType: DocumentController.type)
+        controller(all[1]).refreshNow()
+        func tip() throws -> [String] { try #require(try cell(all[1], in: all[0]).toolTip).components(separatedBy: "\n") }
+        #expect(try tip() == [(path as NSString).abbreviatingWithTildeInPath, "2026년 12월 29일 오후 2:20에 저장"])
+        type("고침", all[1])
+        controller(all[1]).refreshNow()
+        #expect(try tip() == [(path as NSString).abbreviatingWithTildeInPath, "2026년 12월 29일 오후 2:20에 저장 · 고친 내용 있음"])
+        #expect(OpenDocument(id: ObjectIdentifier(self), name: "빈 문서", mark: .toCheck(3)).detail == "아직 저장한 적이 없는 문서\n확인할 곳 3개")
+    }
+
+    @Test("macOS의 탭 막대는 사이드바를 끄거나 접혀도 늘 감추고, 그래도 종이의 읽던 줄은 남는다. +는 새 문서와 템플릿과 열기다")
+    func systemBar() throws {
+        defer { end() }
+        let all = try open(["가", "나"])
+        let own = controller(all[0])
+        func bars() -> [Bool] { all.flatMap { controller($0).refreshNow(); return window($0).titlebarAccessoryViewControllers.map { !$0.isHidden } } }
+        #expect(bars().allSatisfy { !$0 })
+        let page = own.pageView.pagePoint(own.pageView.visibleRect.origin)
+        for isOn in [false, true] {
+            own.change { $0.sidebar = isOn }
+            own.workspace.layoutSubtreeIfNeeded()
+            #expect(bars().allSatisfy { !$0 })
+        }
+        let now = own.pageView.pagePoint(own.pageView.visibleRect.origin)
+        #expect(now.page == page.page && abs(now.point.y - page.point.y) < 2)
+        var opened: [String] = []
+        DocumentWindowController.popUp = { menu, _, _ in opened = menu.items.map(\.title) }
+        bar(all[0]).onAdd(bar(all[0]))
+        #expect(opened == ["새 문서", "템플릿에서 새로 만들기…", "열기…"])
+    }
+
+    /// 큰 문서로 바꾸는 데 걸리는 시간: `DOOCOM_LARGE=문서의 경로`를 주고 돌린다. 화면에 내보내는 시간은 들지 않는다.
+    @Test("큰 문서로 바꾸면 첫 화면을 그릴 때까지 0.1초 안이다", .enabled(if: ProcessInfo.processInfo.environment["DOOCOM_LARGE"] != nil))
+    func switching() throws {
+        defer { end() }
+        let small = try open(["가"])[0]
+        let large = try HancomDocument(contentsOf: URL(filePath: ProcessInfo.processInfo.environment["DOOCOM_LARGE"]!), ofType: DocumentController.type)
+        large.recovery = nil
+        large.makeWindowControllers()
+        documents.append(large)
+        Tabs.insert(window(large), after: window(small))
+        for own in documents { window(own).setContentSize(NSSize(width: 1240, height: 820)) }
+        let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2480, pixelsHigh: 1640, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        image.size = CGSize(width: 1240, height: 820)
+        var times: [Double] = []
+        for _ in 0..<20 {
+            Tabs.select(window(small))
+            controller(small).refreshNow()
+            let start = ProcessInfo.processInfo.systemUptime
+            Tabs.select(window(large))
+            controller(large).refreshNow()
+            let view = controller(large).workspace
+            view.layoutSubtreeIfNeeded()
+            view.cacheDisplay(in: view.bounds, to: image)
+            times.append(ProcessInfo.processInfo.systemUptime - start)
+        }
+        print("바꾸기(\(controller(large).session.pageCount)쪽): \(times.sorted().map { String(format: "%.0f", $0 * 1000) }.joined(separator: " "))ms")
+        #expect(times.sorted()[18] < 0.1)
     }
 }

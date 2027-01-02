@@ -1417,7 +1417,7 @@ struct AssistTests {
         #expect(stage.assistant.hasNews)
         Tabs.select(own)
         // 본 답의 표시는 새로 고치기를 기다리지 않고 바로 사라진다.
-        #expect((stage.window.workspace.sidebar.open.table.dataSource as? OpenTable)?.all.map(\.mark).contains(.news) == false)
+        #expect(stage.window.workspace.tabs.documents.map(\.mark).contains(.news) == false)
         stage.window.refreshNow()
         #expect(!stage.assistant.hasNews)
         Tabs.detach(second)

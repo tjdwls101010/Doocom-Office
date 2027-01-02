@@ -21,7 +21,7 @@ struct SidebarTests {
 
     private func gear(_ bench: Bench) -> ToolButton { bench.window.workspace.sidebar.subviews.compactMap { $0 as? ToolButton }.first! }
     private func line(_ bench: Bench) -> CGFloat { bench.window.workspace.sidebar.subviews.compactMap { $0 as? Hairline }.first!.alphaValue }
-    private func scroll(_ sidebar: SidebarView) -> NSScrollView { sidebar.descendants(NSScrollView.self).first { !$0.isHiddenOrHasHiddenAncestor && $0.documentView is NSTableView && $0 !== sidebar.open.table.enclosingScrollView }! }
+    private func scroll(_ sidebar: SidebarView) -> NSScrollView { sidebar.descendants(NSScrollView.self).first { !$0.isHiddenOrHasHiddenAncestor && $0.documentView is NSTableView }! }
 
     @Test("어느 장에서도 단추는 같은 자리에 있고, 끝까지 굴리면 마지막 줄이 단추의 위에서 다 보인다. 더 있을 때만 선이 있다")
     func settings() throws {

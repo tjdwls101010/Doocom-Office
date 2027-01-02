@@ -2,8 +2,10 @@ import AppKit
 import DesignSystem
 
 /// 탭 줄의 한 칸: 집 그림이나 문서. 누르고 끄는 것은 줄(`TabBarView`)이 맡는다.
+///
+/// 컨트롤이어야 한다. 제목 막대의 자리에서는 누른 것을 앱이 받아도 macOS가 윈도우를 함께 옮기는데, 컨트롤의 자리만 거기서 빠진다. `mouseDownCanMoveWindow`로는 빠지지 않는다(진짜 포인터로 확인했다).
 @MainActor
-class TabPlate: NSView, ShowsAccent {
+class TabPlate: NSControl, ShowsAccent {
     static let height: CGFloat = 28
     /// 안에 든 닫기 단추와 곡선이 나란하다: 바깥 반지름에서 사이(5)를 뺀 것이 안쪽 반지름(3)이다.
     static let radius = Radius.chip
@@ -73,7 +75,9 @@ final class HomeTab: TabPlate {
 @MainActor
 final class TabCell: TabPlate {
     private(set) var document: OpenDocument
-    private let (paper, name, mark) = (NSImageView(), FadingName(), NSStackView())
+    private let name = FadingName()
+    /// 두컴 AI가 일하는 중에만 있다.
+    private var spinner: Spinner?
     let close: TabClose
     /// 이름을 고치는 칸. 있는 동안 이름과 상태가 비켜난다.
     private(set) var naming: NameField?
@@ -82,46 +86,49 @@ final class TabCell: TabPlate {
     init(_ document: OpenDocument, onClose: @escaping () -> Void) {
         (self.document, close) = (document, TabClose(act: onClose))
         super.init()
-        paper.contentTintColor = Palette.secondaryText
-        // 읽기 전용은 이름과 함께 말한다.
-        paper.setAccessibilityElement(false)
-        for view in [paper, name, mark, close] as [NSView] {
+        for view in [name, close] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)
         }
-        mark.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([mark.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -14), mark.centerYAnchor.constraint(equalTo: centerYAnchor)])
         setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "탭 닫기") { onClose(); return true }])
     }
 
     func show(_ own: OpenDocument, at index: Int, of count: Int, isChosen: Bool) {
-        let old = document
         (document, self.isChosen) = (own, isChosen)
         name.show(own.name, own.hint, isStrong: isChosen)
-        if paper.image == nil || own.isLocked != old.isLocked { paper.image = Icon.symbol(own.isLocked ? "lock.fill" : "doc").image(points: own.isLocked ? 10.5 : 11.5) }
-        if own.mark != old.mark || mark.arrangedSubviews.isEmpty {
-            mark.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            own.mark.map { mark.addArrangedSubview(Self.view($0)) }
+        if (own.mark == .working) != (spinner != nil) {
+            spinner?.removeFromSuperview()
+            spinner = own.mark == .working ? Spinner() : nil
+            spinner.map(addSubview)
         }
         toolTip = own.detail
         setAccessibilityLabel([own.name + (own.hint.map { " (\($0))" } ?? ""), own.mark?.told, own.bound, "\(count)개 가운데 \(index + 1)번째"].compactMap { $0 }.joined(separator: ", "))
         changed()
     }
 
-    private static func view(_ own: OpenDocument.Mark) -> NSView {
-        switch own {
-        case .working:
-            let own = NSProgressIndicator()
-            (own.style, own.controlSize) = (.spinning, .small)
-            own.startAnimation(nil)
-            return own
-        case .toCheck(let count): return Label(count > 99 ? "99+" : "\(count)", Typeface.digits, Palette.accent)
-        case .news, .unsaved:
-            let picture = NSImageView()
-            picture.image = Icon.symbol(own == .news ? "text.bubble" : "circle.fill").image(points: own == .news ? 11 : 6)
-            picture.contentTintColor = own == .news ? Palette.accent : Palette.secondaryText
-            return picture
+    /// 상태가 지금 보이는가
+    var showsMark: Bool { document.mark != nil && close.isHidden && naming == nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let paper = Icon.symbol(document.isLocked ? "lock.fill" : "doc").image(points: document.isLocked ? 10.5 : 11.5)
+        put(paper, Palette.secondaryText, at: CGPoint(x: Self.side + 7, y: bounds.midY))
+        guard showsMark else { return }
+        let at = CGPoint(x: bounds.maxX - 14, y: bounds.midY)
+        switch document.mark {
+        case .toCheck(let count):
+            let text = NSAttributedString(string: count > 99 ? "99+" : "\(count)", attributes: [.font: Typeface.digits, .foregroundColor: accents.ink])
+            let size = text.size()
+            // 세 글자면 오른쪽 끝에 맞춘다.
+            text.draw(at: CGPoint(x: min(at.x - size.width / 2, bounds.maxX - 6 - size.width), y: at.y - size.height / 2))
+        case .news: put(Icon.symbol("text.bubble").image(points: 11), accents.ink, at: at)
+        case .unsaved: put(Icon.symbol("circle.fill").image(points: 6), Palette.secondaryText, at: at)
+        case .working, nil: break
         }
+    }
+
+    private func put(_ picture: NSImage, _ color: NSColor, at middle: CGPoint) {
+        picture.colored(color, in: self).draw(in: CGRect(x: middle.x - picture.size.width / 2, y: middle.y - picture.size.height / 2, width: picture.size.width, height: picture.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
     override func changed() {
@@ -133,8 +140,9 @@ final class TabCell: TabPlate {
         super.layout()
         let hasMark = document.mark != nil
         close.isHidden = naming != nil || !(isOver || isChosen && !hasMark)
-        (mark.isHidden, name.isHidden) = (naming != nil || !close.isHidden, naming != nil)
-        paper.frame = CGRect(x: Self.side, y: (bounds.height - 16) / 2, width: 14, height: 16)
+        spinner?.isHidden = !showsMark
+        name.isHidden = naming != nil
+        spinner?.frame = CGRect(x: bounds.maxX - 14 - 8, y: bounds.midY - 8, width: 16, height: 16)
         // 끝에 아무것도 없으면 이름이 거기까지 쓴다.
         let right = close.isHidden && !hasMark ? Self.side - 2 : 28
         name.frame = CGRect(x: Self.start, y: (bounds.height - 18) / 2, width: max(0, bounds.width - Self.start - right), height: 18)
@@ -157,6 +165,17 @@ final class TabCell: TabPlate {
         needsLayout = true
         return own
     }
+}
+
+@MainActor
+private final class Spinner: NSProgressIndicator {
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
+        (style, controlSize) = (.spinning, .small)
+        startAnimation(nil)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("nib을 쓰지 않는다") }
 }
 
 /// 탭 안의 닫기

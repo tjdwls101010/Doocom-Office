@@ -1,7 +1,7 @@
 import AppKit
 import DoocomKit
 
-/// 열린 문서를 끌어 옮기는 일. 목록의 줄을 끌거나, 따로 뜬 윈도우의 제목 막대를 끌어 다른 윈도우의 사이드바에 놓는다. 받는 것은 언제나 사이드바다.
+/// 열린 문서를 끌어 옮기는 일. 탭을 끌거나, 따로 뜬 윈도우의 맨 윗줄의 빈 곳을 끌어 다른 윈도우의 탭 줄에 놓는다. 받는 것은 언제나 탭 줄이다.
 @MainActor
 enum TabDrag {
     /// 우리만의 형식이다. 본문이나 다른 앱이 파일이나 글로 받지 않는다.
@@ -11,7 +11,7 @@ enum TabDrag {
     /// 끌기 시작할 때 포인터가 있던, 윈도우 안의 자리. 떼면 새 윈도우의 같은 자리가 포인터 아래에 온다.
     private static var grip = CGPoint.zero
 
-    // MARK: 줄을 끌 때
+    // MARK: 탭을 끌 때
 
     static func begin(_ window: NSWindow, at point: NSPoint) {
         dragged = window
@@ -39,10 +39,10 @@ enum TabDrag {
 
     /// 끝났다. 받은 곳이 없고, 두컴의 어느 윈도우도 아닌 곳에 단추를 놓았으면 새 윈도우로 뗀다.
     ///
-    /// ⎋로 그만둔 것도 받은 곳이 없다고 온다. 그때는 단추가 아직 눌려 있다.
+    /// ⎋로 그만둔 것도 받은 곳이 없다고 온다. 그때는 단추가 아직 눌려 있다. 전체 화면은 그 화면이 모두 두컴의 윈도우라, 줄 밖에 놓았으면 떼려는 것이다.
     static func end(at point: NSPoint, wasTaken: Bool) {
         defer { dragged = nil }
-        guard let window = dragged, !wasTaken, !isPressed(), !isEscaping(), !isOverUs(point) else { return }
+        guard let window = dragged, !wasTaken, !isPressed(), !isEscaping(), !isOverUs(point) || Tabs.all(with: window).contains(where: { $0.styleMask.contains(.fullScreen) }) else { return }
         Tabs.detach(window, to: CGPoint(x: point.x - grip.x, y: point.y - grip.y), near: point)
     }
 
@@ -64,7 +64,7 @@ enum TabDrag {
         return nil
     }
 
-    // MARK: 제목 막대를 끌 때
+    // MARK: 윈도우를 끌 때
 
     private static var follower: Timer?
     private static var target: (member: any TabMember, since: TimeInterval)?

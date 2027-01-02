@@ -59,7 +59,7 @@ struct FindQuery: Equatable {
 
 /// 왼쪽의 열린 문서들과 개요·쪽·찾기·기록
 @MainActor
-final class SidebarView: Surface, TabLanding {
+final class SidebarView: Surface {
     static let width: CGFloat = 220
     enum Pane: Int, Sendable { case outline, pages, find, history }
 
@@ -68,7 +68,6 @@ final class SidebarView: Surface, TabLanding {
     private let pages: PagesPane
     private var state: DocumentState?
     private weak var source: SidebarSource?
-    let open = OpenList()
     let find: FindPane
     let history: HistoryPane
     /// 비교하는 동안 기록의 자리에 있다.
@@ -97,12 +96,9 @@ final class SidebarView: Surface, TabLanding {
         super.init(Palette.frame)
         fixed(width: Self.width)
         strip.translatesAutoresizingMaskIntoConstraints = false
-        open.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(open)
         addSubview(strip)
         NSLayoutConstraint.activate([
-            open.topAnchor.constraint(equalTo: topAnchor), open.leadingAnchor.constraint(equalTo: leadingAnchor), open.trailingAnchor.constraint(equalTo: trailingAnchor),
-            strip.topAnchor.constraint(equalTo: open.bottomAnchor, constant: Space.medium), strip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.medium),
+            strip.topAnchor.constraint(equalTo: topAnchor, constant: Space.medium), strip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.medium),
             strip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.medium), strip.heightAnchor.constraint(equalToConstant: Height.control),
         ])
         // Tab의 차례는 놓인 차례다. 단추가 마지막이다.
@@ -135,7 +131,6 @@ final class SidebarView: Surface, TabLanding {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("사이드바")
-        registerForDraggedTypes([TabDrag.type])
         tellKeys()
         show(.outline)
     }
@@ -146,7 +141,6 @@ final class SidebarView: Surface, TabLanding {
     func select(_ pane: Pane) { strip.select(pane.rawValue) }
 
     override func layout() {
-        open.fit()
         super.layout()
         FocusOrder.link(self)
         markMore()
@@ -169,46 +163,6 @@ final class SidebarView: Surface, TabLanding {
 
     /// 단추의 이름과 단축키를 말한다. 설정에서 단축키를 바꾸면 다시 부른다.
     func tellKeys() { settings.toolTip = ControlSet.tip(CommandTable["app.settings"], state ?? host.state, host.keymap) }
-
-    // MARK: 끌어 온 문서
-
-    /// 화면의 이 자리에 놓으면 들어갈 줄. 사이드바의 밖이거나 사이드바가 숨어 있으면 없다.
-    func place(atScreen point: NSPoint) -> Int? {
-        guard let window, !isHiddenOrHasHiddenAncestor else { return nil }
-        let own = window.convertPoint(fromScreen: point)
-        return bounds.contains(convert(own, from: nil)) ? open.place(at: own) : nil
-    }
-
-    var isReceiving: Bool { open.isReceiving }
-
-    /// 끌어 온 것이 이 자리에 있다. 없으면 떠났다.
-    func receive(_ point: NSPoint?) {
-        // 목록이 나타나면 같은 자리가 다른 줄이 된다. 나타난 뒤에 다시 본다.
-        guard let point, let index = place(atScreen: point) else { return open.receive(at: nil) }
-        open.receive(at: index)
-        place(atScreen: point).map(open.receive)
-    }
-
-    private func place(of sender: any NSDraggingInfo) -> NSPoint? {
-        guard TabDrag.dragged != nil, let window else { return nil }
-        return window.convertPoint(toScreen: sender.draggingLocation)
-    }
-    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
-    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard let point = place(of: sender) else { return [] }
-        receive(point)
-        return .move
-    }
-    override func draggingExited(_ sender: (any NSDraggingInfo)?) { receive(nil) }
-    override func draggingEnded(_ sender: any NSDraggingInfo) { receive(nil) }
-    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard let index = place(of: sender).flatMap(place(atScreen:)), let window else { return false }
-        receive(nil)
-        return TabDrag.drop(into: window, at: index)
-    }
-
-    /// 초점이 다닐 곳이 달라졌다.
-    func relink() { FocusOrder.link(self) }
 
     /// 보이는 장에서 바로 쓸 것에 초점을 둔다.
     func takeFocus() {

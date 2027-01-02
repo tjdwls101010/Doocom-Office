@@ -5,7 +5,7 @@ import DesignSystem
 ///
 /// macOS의 탭 막대를 대신하므로 그것이 주던 것을 모두 여기서 한다. 윈도우마다 하나씩 있고, 앞에 보이는 것의 모습을 이어받아(`follow`) 탭을 바꿔도 줄이 움직이지 않는다.
 @MainActor
-final class TabBarView: NSView {
+final class TabBarView: NSView, TabLanding, NSDraggingSource {
     static let height: CGFloat = 40
     /// 신호등이 차지하는 폭. 전체 화면에서는 신호등이 숨는다.
     private static let (lights, edge): (CGFloat, CGFloat) = (84, Space.medium)
@@ -39,6 +39,11 @@ final class TabBarView: NSView {
     var onAdd: (NSView) -> Void = { _ in }
     /// 함께 묶인 다른 탭의 줄에 지킬 폭을 알린다.
     var onHold: (TabWidths.Held?) -> Void = { _ in }
+    /// 이 문서의 윈도우와, 그것이 앞에 보일 때의 줄
+    var windowOf: (ObjectIdentifier) -> NSWindow? = { _ in nil }
+    var barOf: (ObjectIdentifier) -> TabBarView? = { _ in nil }
+    /// 줄 안에서 차례를 바꿨다. 자리는 끄는 것까지 센, 문서들 가운데의 것이다.
+    var onMove: (ObjectIdentifier, Int) -> Void = { _, _ in }
     /// 초점이 본문으로 돌아간다.
     var onLeave: () -> Void = {}
 
@@ -55,6 +60,7 @@ final class TabBarView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
         setAccessibilityLabel("열린 문서")
+        registerForDraggedTypes([TabDrag.type])
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect], owner: self))
     }
 
@@ -78,6 +84,7 @@ final class TabBarView: NSView {
         guard documents != all || self.current != current else { return }
         // 글쇠로 닫았으면 폭을 지킬 까닭이 없다.
         if all.count < documents.count, !Self.isClosing { stance.held = nil }
+        if let sliding, !all.contains(where: { $0.id == sliding.id }) { self.sliding = nil }
         let moves = self.current == current && documents.map(\.id) != all.map(\.id)
         (documents, self.current) = (all, current)
         home.isChosen = current == nil
@@ -126,15 +133,23 @@ final class TabBarView: NSView {
         stance.guest = widths.guest.map { documents[$0].id }
         let y = (Self.height - TabPlate.height) / 2
         home.frame.origin = CGPoint(x: start - Self.gap - HomeTab.width, y: y)
-        let shown = Set(widths.places.map(\.index))
+        // 끄는 동안의 자리는 끄는 쪽이 정한다.
+        if sliding != nil { return }
+        let (places, width) = opened ?? (widths.places, widths.width)
+        let shown = Set(places.map(\.index))
         for (index, cell) in cells.enumerated() { cell.isHidden = !shown.contains(index) }
-        var frames: [(NSView, CGRect)] = widths.places.map { (cells[$0.index], CGRect(x: start + $0.x, y: y, width: $0.width, height: TabPlate.height)) }
-        let end = start + widths.width + (cells.isEmpty ? 0 : Self.gap)
+        var frames: [(NSView, CGRect)] = places.map { (cells[$0.index], CGRect(x: start + $0.x, y: y, width: $0.width, height: TabPlate.height)) }
+        let end = start + width + (cells.isEmpty ? 0 : Self.gap)
         frames.append((add, CGRect(x: end, y: (Self.height - add.frame.height) / 2, width: add.frame.width, height: add.frame.height)))
         more.isHidden = !widths.hasMore
         more.setFrameOrigin(CGPoint(x: bounds.width - Self.edge - Self.button, y: (Self.height - more.frame.height) / 2))
-        // 탭이 생기고 닫히고 자리를 바꿀 때만 움직인다. 처음 놓이는 탭은 제자리에서 나타난다.
-        guard isMoving, Self.canMove(self) else { return frames.forEach { $0.0.frame = $0.1 } }
+        // 탭이 생기고 닫히고 자리를 바꿀 때만 움직인다.
+        if isMoving { move(frames) } else { frames.forEach { $0.0.frame = $0.1 } }
+    }
+
+    /// 짧게 옮긴다. 처음 놓이는 탭은 제자리에서 나타난다.
+    private func move(_ frames: [(NSView, CGRect)]) {
+        guard Self.canMove(self) else { return frames.forEach { $0.0.frame = $0.1 } }
         NSAnimationContext.runAnimationGroup { context in
             (context.duration, context.allowsImplicitAnimation) = (0.15, true)
             for (view, frame) in frames { if view.frame.minX == 0 { view.frame = frame } else { view.animator().frame = frame } }
@@ -155,12 +170,11 @@ final class TabBarView: NSView {
     /// 단추와 이름 칸이 아니면 모두 줄이 받는다.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        return hit is NSControl || (hit as? NSTextView)?.isFieldEditor == true ? hit : self
+        return hit is NSButton || hit is NSTextField || (hit as? NSTextView)?.isFieldEditor == true ? hit : self
     }
 
     /// 앞에 없는 윈도우의 탭도 첫 누름에 골라진다.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
 
     private func place(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
     private func cell(at point: CGPoint) -> TabCell? { cells.first { !$0.isHidden && $0.frame.contains(point) } }
@@ -171,13 +185,15 @@ final class TabBarView: NSView {
         let point = place(event)
         if home.frame.contains(point) { return onHome() }
         guard let cell = cell(at: point) else {
-            // 빈 곳은 제목 막대다.
+            // 빈 곳은 제목 막대다. 두지 않아도 macOS가 윈도우를 옮기지만, 그때는 움직이기 시작한다는 알림이 없어 다른 윈도우의 줄에 합칠 수 없다(`TabDrag.follow`).
             return event.clickCount == 2 ? TitleBar.doubleClick(window) : window?.performDrag(with: event) ?? ()
         }
         let id = cell.document.id
         if event.modifierFlags.contains(.command) { return pop(folderMenuOf(id), under: cell) }
         if event.clickCount == 2 { return onRename(id) }
         if id != current { onPick(id) }
+        // 뒤의 탭이었으면 이제 다른 윈도우가 앞이다. 같은 누름의 끌기는 앱으로 이어서 오고, 움직일 것은 새로 보이는 줄이다.
+        (barOf(id) ?? self).track(id, event, from: point)
     }
 
     override func otherMouseUp(with event: NSEvent) {
@@ -205,6 +221,169 @@ final class TabBarView: NSView {
         guard let window, window.isVisible else { return }
         let at = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         point(at: bounds.contains(at) ? at : nil)
+    }
+
+    // MARK: 끌기
+
+    /// 끄는 동안의 다음 사건과 포인터의 자리. 시험은 이것을 바꾼다.
+    static var next: () -> NSEvent? = { NSApplication.shared.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .keyDown], until: .distantFuture, inMode: .eventTracking, dequeue: true) }
+    static var pointer: () -> NSPoint = { NSEvent.mouseLocation }
+    /// 줄에서 이만큼 벗어나면 떼려는 것이다.
+    private static let slack: CGFloat = 16
+
+    /// 줄 안에서 옮기는 중인 탭. `at`은 나머지 가운데 몇째 앞에 있는가다.
+    private struct Sliding {
+        let id: ObjectIdentifier
+        let place: TabWidths.Place
+        let others: [TabWidths.Place]
+        let origin: Int
+        var at: Int
+    }
+    private var sliding: Sliding?
+
+    /// 누른 탭을 놓을 때까지 따라간다. `point`는 이 줄에서 누른 자리다.
+    private func track(_ id: ObjectIdentifier, _ event: NSEvent, from point: CGPoint) {
+        guard let window, window.attachedSheet == nil else { return }
+        let start = Self.pointer()
+        while let next = Self.next() {
+            let at = Self.pointer()
+            switch next.type {
+            case .leftMouseUp: return endSlide(isDone: true)
+            case .keyDown where next.keyCode == KeyStroke.escape.code:
+                endSlide(isDone: false)
+                // 놓을 때까지의 움직임은 버린다.
+                while let rest = Self.next(), rest.type != .leftMouseUp {}
+                return
+            case .leftMouseDragged:
+                if sliding == nil {
+                    guard hypot(at.x - start.x, at.y - start.y) > 3 else { continue }
+                    // 하나뿐이면 뗄 것이 없다. 윈도우를 옮긴다.
+                    if documents.count < 2 { return window.performDrag(with: event) }
+                    startSlide(id)
+                }
+                let here = convert(window.convertPoint(fromScreen: at), from: nil)
+                if here.y < -Self.slack || here.y > bounds.height + Self.slack {
+                    let inside = point.x - self.start - (sliding?.place.x ?? 0)
+                    endSlide(isDone: false)
+                    return lift(id, at: at, holding: inside, next)
+                }
+                slide(by: at.x - start.x)
+            default: continue
+            }
+        }
+        endSlide(isDone: false)
+    }
+
+    private func startSlide(_ id: ObjectIdentifier) {
+        guard let cell = cell(id), let at = widths.places.firstIndex(where: { documents[$0.index].id == id }) else { return }
+        let others = widths.places.enumerated().filter { $0.offset != at }.map(\.element)
+        sliding = Sliding(id: id, place: widths.places[at], others: others, origin: at, at: at)
+        // 이웃의 위로 지나간다.
+        addSubview(cell)
+    }
+
+    /// 잡은 탭은 포인터를 따라 옆으로만 움직이고, 이웃이 비켜선다. 집의 앞으로는 가지 못한다.
+    private func slide(by distance: CGFloat) {
+        guard var own = sliding, let cell = cell(own.id) else { return }
+        let x = max(0, min(own.place.x + distance, widths.width - own.place.width))
+        // 가는 쪽의 끝이 이웃의 가운데를 넘으면 자리를 바꾼다.
+        let at = own.others.enumerated().filter { index, other in index < own.origin ? x >= other.x + other.width / 2 : x + own.place.width > other.x + other.width / 2 }.count
+        cell.setFrameOrigin(CGPoint(x: start + x, y: cell.frame.minY))
+        guard at != own.at else { return }
+        own.at = at
+        sliding = own
+        var left: CGFloat = 0
+        var frames: [(NSView, CGRect)] = []
+        for (index, other) in own.others.enumerated() {
+            if index == at { left += own.place.width + Self.gap }
+            frames.append((cells[other.index], CGRect(x: start + left, y: cell.frame.minY, width: other.width, height: TabPlate.height)))
+            left += other.width + Self.gap
+        }
+        move(frames)
+    }
+
+    private func endSlide(isDone: Bool) {
+        guard let own = sliding else { return }
+        sliding = nil
+        if isDone, own.at != own.origin, !own.others.isEmpty { onMove(own.id, own.at == 0 ? own.others[0].index : own.others[own.at - 1].index + 1) }
+        arrange(isMoving: true)
+    }
+
+    /// 줄 밖으로 나갔다. 여기서부터는 macOS의 끌기다. 포인터가 앱의 밖으로 나가도 이어진다.
+    private func lift(_ id: ObjectIdentifier, at point: NSPoint, holding inside: CGFloat, _ event: NSEvent) {
+        guard let target = windowOf(id), let window, let picture = Self.picture(of: target) else { return }
+        // 떼면 새 윈도우의 첫 탭이 포인터 아래에 온다.
+        TabDrag.begin(target, at: NSPoint(x: target.frame.minX + Self.lights + HomeTab.width + Self.gap + inside, y: target.frame.maxY - Self.height / 2))
+        let own = NSPasteboardItem()
+        own.setString("\(target.windowNumber)", forType: TabDrag.type)
+        let item = NSDraggingItem(pasteboardWriter: own)
+        let here = convert(window.convertPoint(fromScreen: point), from: nil)
+        item.setDraggingFrame(CGRect(origin: CGPoint(x: here.x - 48, y: here.y - 10), size: picture.size), contents: picture)
+        // 사건은 처음 누른 윈도우의 것일 수 있다. 끌기는 지금 앞에 있는 이 윈도우에서 시작한다.
+        guard let begins = NSEvent.mouseEvent(with: .leftMouseDragged, location: window.convertPoint(fromScreen: point), modifierFlags: [], timestamp: event.timestamp, windowNumber: window.windowNumber, context: nil, eventNumber: event.eventNumber, clickCount: 1, pressure: 1) else { return }
+        cell(id)?.alphaValue = 0.35
+        let session = beginDraggingSession(with: [item], event: begins, source: self)
+        // 떼면 그 자리에 윈도우가 생긴다. 돌아가는 그림이 있으면 되돌아온 것처럼 보인다.
+        session.animatesToStartingPositionsOnCancelOrFail = false
+    }
+
+    /// 끌리는 동안 보이는 그 문서의 작은 윈도우
+    private static func picture(of window: NSWindow) -> NSImage? {
+        guard let view = window.contentView, view.bounds.width > 0, let map = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: map)
+        let size = CGSize(width: 240, height: (240 * view.bounds.height / view.bounds.width).rounded())
+        return NSImage(size: size, flipped: false) { rect in
+            NSBezierPath(roundedRect: rect, xRadius: Radius.chip, yRadius: Radius.chip).addClip()
+            NSGraphicsContext.current?.imageInterpolation = .high
+            map.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.92, respectFlipped: false, hints: nil)
+            return true
+        }
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { context == .withinApplication ? .move : [] }
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        for own in cells { own.alphaValue = 1 }
+        TabDrag.end(at: screenPoint, wasTaken: operation != [])
+    }
+
+    // MARK: 끌어 온 탭을 받기
+
+    /// 끌어 온 것이 들어갈 자리. 거기에 빈칸이 벌어진다.
+    private var slot: Int? { didSet { if slot != oldValue { arrange(isMoving: true) } } }
+    var isReceiving: Bool { slot != nil }
+
+    /// 빈칸을 벌린 자리들. 들어온 것이 고른 탭이 되므로 그만큼 넓다.
+    private var opened: ([TabWidths.Place], CGFloat)? {
+        guard let slot else { return nil }
+        let guest = widths.guest.map { $0 < slot ? $0 : $0 + 1 }
+        let own = TabWidths(count: cells.count + 1, chosen: slot, guest: guest, in: room, more: Self.button + Self.gap)
+        return (own.places.filter { $0.index != slot }.map { .init(index: $0.index < slot ? $0.index : $0.index - 1, x: $0.x, width: $0.width) }, own.width)
+    }
+
+    /// 탭의 왼쪽 절반이면 그 앞이고 오른쪽 절반이면 그 뒤다. 탭의 밖이면 맨 뒤다. 벌어진 빈칸 때문에 자리가 흔들리지 않게 벌리기 전의 자리로 본다.
+    func place(atScreen point: NSPoint) -> Int? {
+        guard let window, !isHiddenOrHasHiddenAncestor else { return nil }
+        let here = convert(window.convertPoint(fromScreen: point), from: nil)
+        guard bounds.contains(here) else { return nil }
+        let before = widths.places.filter { start + $0.x + $0.width / 2 < here.x }
+        return before.last.map { $0.index + 1 } ?? 0
+    }
+
+    func receive(_ point: NSPoint?) { slot = point.flatMap(place(atScreen:)) }
+
+    private func spot(of sender: any NSDraggingInfo) -> NSPoint? { TabDrag.dragged == nil ? nil : window?.convertPoint(toScreen: sender.draggingLocation) }
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard let point = spot(of: sender), window?.attachedSheet == nil else { return [] }
+        receive(point)
+        return .move
+    }
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) { receive(nil) }
+    override func draggingEnded(_ sender: any NSDraggingInfo) { receive(nil) }
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let index = spot(of: sender).flatMap(place(atScreen:)), let window else { return false }
+        receive(nil)
+        return TabDrag.drop(into: window, at: index)
     }
 
     // MARK: 닫기

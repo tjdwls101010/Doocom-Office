@@ -116,7 +116,6 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
         workspace.sidebar.compare.onRevert = { [weak self] in self?.revertDifference($0) }
         workspace.banner.onClose = { [weak self] in self?.returnToDocument() }
         window.adoptCloseButton()
-        listen(to: workspace.sidebar.open)
         listen(to: workspace.tabs)
         for (name, isIn) in [(NSWindow.willEnterFullScreenNotification, true), (NSWindow.willExitFullScreenNotification, false)] {
             NotificationCenter.default.addObserver(self, selector: isIn ? #selector(entersFullScreen) : #selector(exitsFullScreen), name: name, object: window)
@@ -221,7 +220,7 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
         for own in [dialog?.floating, looks?.floating] { own?.follow(window, isShown: isShown) }
     }
 
-    var landing: (any TabLanding)? { workspace.sidebar }
+    var landing: (any TabLanding)? { workspace.tabs }
 
     // MARK: 열린 문서
 
@@ -242,12 +241,11 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
         for own in Tabs.all(with: window) { (own.windowController as? DocumentWindowController)?.showOpen() }
     }
 
-    /// 함께 묶인 문서들을 탭 줄과 사이드바에 보인다. 뒤의 탭은 앞으로 나올 때(`comeForward`) 고친다.
+    /// 함께 묶인 문서들을 탭 줄에 보인다. 뒤의 탭은 앞으로 나올 때(`comeForward`) 고친다.
     func showOpen(evenBehind: Bool = false) {
         guard let window, evenBehind || Tabs.isShown(window) else { return }
         let all = Tabs.all(with: window).compactMap { ($0.windowController as? DocumentWindowController)?.openDocument }
         workspace.tabs.show(OpenDocument.told(apart: all), current: ObjectIdentifier(self))
-        workspace.sidebar.open.show(OpenDocument.told(apart: all), current: ObjectIdentifier(self))
         hideTabBar()
     }
 
@@ -283,7 +281,6 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
             showFullScreen(other.workspace.tabs.hidesLights)
         }
         workspace.layoutSubtreeIfNeeded()
-        if let other = other as? DocumentWindowController { workspace.sidebar.open.follow(other.workspace.sidebar.open) }
     }
 
     private func listen(to tabs: TabBarView) {
@@ -307,6 +304,13 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
         tabs.onAdd = { [weak self] button in self?.popAddMenu(button) }
         tabs.onHold = { [weak self] held in
             for case let own as DocumentWindowController in (self?.window.map(Tabs.all) ?? []).map(\.windowController) { own.workspace.tabs.hold(held) }
+        }
+        tabs.windowOf = find
+        tabs.barOf = { id in (find(id)?.windowController as? DocumentWindowController)?.workspace.tabs }
+        tabs.onMove = { [weak self] id, index in
+            guard let window = find(id), let host = self?.window else { return }
+            TabDrag.begin(window, at: window.frame.origin)
+            TabDrag.end(at: window.frame.origin, wasTaken: TabDrag.drop(into: host, at: index))
         }
         tabs.onLeave = { [weak self] in self?.returnToDocument() }
     }
@@ -354,20 +358,6 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
         let menu = NSMenu()
         for id in ["file.new", "file.template", "file.open"] as [CommandID] { menu.addItem(MainMenu.item(CommandTable[id], keymap: keymap)) }
         Self.popUp(menu, NSPoint(x: 0, y: button.bounds.maxY + 4), button)
-    }
-
-    private func listen(to open: OpenList) {
-        let find = { [weak self] (id: ObjectIdentifier) in self?.window.map(Tabs.all)?.first { $0.windowController.map(ObjectIdentifier.init) == id } }
-        open.onPick = { id in
-            guard let window = find(id) else { return }
-            Tabs.select(window)
-            // 목록을 눌러 떠났던 문서면 초점이 목록에 남아 있다. 언제나 읽고 쓰던 자리에서 잇는다.
-            (window.windowController as? DocumentWindowController)?.returnToDocument()
-        }
-        open.windowOf = find
-        open.onClose = { find($0)?.performClose(nil) }
-        open.menuOf = { id in find(id).map(Self.tabMenu) }
-        open.onAdd = { [weak self] button in self?.popAddMenu(button) }
     }
 
     /// 다른 탭으로 떠난다. 조합하던 글자가 다음 문서에 이어지지 않게, 글쇠가 옮겨 갔다는 알림을 기다리지 않고 넣는다.
