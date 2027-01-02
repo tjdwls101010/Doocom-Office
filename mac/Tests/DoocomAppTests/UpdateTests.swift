@@ -393,13 +393,13 @@ struct UpdateTests {
         #expect(view.descendants(PushButton.self).first === button)
     }
 
-    @Test("첫 화면의 버전 아래와 상태줄에 조용한 단추가 생기고 사라진다")
+    @Test("홈의 왼쪽 아래와 상태줄에 조용한 단추가 생기고 사라진다")
     func badges() throws {
         let old = Updates.shared
         defer { Updates.shared = old }
         let (own, engine) = make()
         Updates.shared = own
-        let start = StartView(recents: [])
+        let start = HomeView(recents: { [] })
         let bench = Bench(try Report.make())
         bench.resize(CGSize(width: 1240, height: 800))
         func shown(_ view: NSView) -> [String] { view.descendants(ToolButton.self).filter { !$0.isHiddenOrHasHiddenAncestor && $0.title.hasPrefix("0.5.0") }.map(\.title) }
@@ -414,7 +414,7 @@ struct UpdateTests {
         bench.window.workspace.layoutSubtreeIfNeeded()
         #expect(Screen.faults(in: bench.window.workspace.status).isEmpty, "\(Screen.faults(in: bench.window.workspace.status))")
         try Screen.shoot(bench.window.workspace, "업데이트-상태줄")
-        try Screen.shoot(start, "업데이트-첫 화면")
+        try Screen.shoot(start, "업데이트-홈")
         var opened = 0
         start.onUpdate = { opened += 1 }
         try #require(start.descendants(ToolButton.self).first { $0.title == "0.5.0으로 업데이트" }).press()

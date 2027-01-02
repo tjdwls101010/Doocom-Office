@@ -74,7 +74,7 @@ final class OpenerSetting: OpenerView {
     }
 }
 
-/// 첫 화면의 맨 아래 한 줄. 한글 문서가 다른 앱으로 열리는 동안에만 있고, 닫았거나 한 번 바꿨으면 다시 보이지 않는다.
+/// 홈의 맨 위 한 줄. 한글 문서가 다른 앱으로 열리는 동안에만 있고, 닫았거나 한 번 바꿨으면 다시 보이지 않는다.
 @MainActor
 final class OpenerOffer: OpenerView {
     private let told = Label("", Typeface.label, Palette.secondaryText)
@@ -87,6 +87,7 @@ final class OpenerOffer: OpenerView {
     private let onDone: () -> Void
     /// 줄이 사라진 뒤 초점이 갈 곳
     var next: () -> NSView? = { nil }
+    var onGone: () -> Void = {}
 
     init(_ openers: Openers, onDone: @escaping () -> Void) {
         self.onDone = onDone
@@ -102,6 +103,7 @@ final class OpenerOffer: OpenerView {
         onDone()
         let hadFocus = [take, close].contains { $0 === window?.firstResponder }
         isHidden = true
+        onGone()
         if hadFocus { window?.makeFirstResponder(next()) }
         Announcer.say(words, from: superview ?? self)
     }

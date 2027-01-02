@@ -29,7 +29,7 @@ struct CommandTableTests {
         #expect(bar.items.map(\.title) == ["시험", "파일", "편집", "보기", "입력", "서식", "쪽", "표", "도구", "윈도우", "도움말"])
     }
 
-    @Test("최근에 쓴 문서가 파일 메뉴에 있고, 시스템이 제 것을 넣었으면 하나만 보인다")
+    @Test("최근에 쓴 문서가 파일 메뉴에 있고, 시스템이 제 것을 넣었으면 우리 것만 보인다")
     func recentDocuments() throws {
         let bar = MainMenu.make(appName: "시험", keymap: Keymap())
         let file = try #require(bar.items.first { $0.title == "파일" }?.submenu)
@@ -39,12 +39,15 @@ struct CommandTableTests {
         file.delegate?.menuNeedsUpdate?(file)
         let shown = { file.items.filter { $0.title == "최근 사용 열기" && !$0.isHidden } }
         #expect(shown().first?.submenu?.items.map(\.title) == ["회의록.hwpx", "계획.hwp", "", "메뉴 지우기"])
+        RecentMenu.shared.recents = { (1...30).map { URL(filePath: "/없는 폴더/\($0).hwpx") } }
+        file.delegate?.menuNeedsUpdate?(file)
+        #expect(shown().first?.submenu?.items.map(\.title) == (1...10).map { "\($0).hwpx" } + ["", "메뉴 지우기"], "더 오래된 것은 홈에 있다")
         let system = NSMenuItem(title: "최근 사용 열기", action: nil, keyEquivalent: "")
         system.submenu = NSMenu()
         system.submenu?.addItem(withTitle: "메뉴 지우기", action: #selector(NSDocumentController.clearRecentDocuments(_:)), keyEquivalent: "")
         file.insertItem(system, at: 3)
         file.delegate?.menuNeedsUpdate?(file)
-        #expect(shown() == [system])
+        #expect(shown().count == 1 && shown().first !== system && shown().first?.submenu?.items.count == 12)
     }
 
     @Test("엔진에 등록된 명령은 모두 화면에서 닿는다")

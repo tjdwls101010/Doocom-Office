@@ -2,15 +2,9 @@ import AppKit
 import DesignSystem
 import DoocomKit
 
-/// 첫 화면의 창에 번갈아 놓이는 화면. 열자마자 글쇠를 받을 곳을 안다.
-@MainActor
-protocol OpeningScreen: NSView {
-    var start: NSView? { get }
-}
-
 /// 템플릿을 고르는 화면. 제 글이 들어갈 모양인지 보고 바로 시작하는 곳이라 종이 한 장이 주인공이다.
 @MainActor
-final class TemplateGallery: Surface, OpeningScreen {
+final class TemplateGallery: Surface {
     /// 목록의 한 줄: 묶음의 이름이거나 템플릿이다.
     private enum Line {
         case group(String)
@@ -25,11 +19,11 @@ final class TemplateGallery: Surface, OpeningScreen {
     private var opened: [String: TemplatePreview] = [:]
     private var isClosed = false
     private let onStart: (Template) -> Void
+    /// ⎋를 눌렀다.
     private let onLeave: () -> Void
     var start: NSView? { table }
 
-    /// `returns`가 거짓이면 돌아갈 첫 화면이 없다. 그때 `onLeave`는 창을 닫는 일이다.
-    init(_ templates: [Template] = Template.all, returns: Bool, onStart: @escaping (Template) -> Void, onLeave: @escaping () -> Void) {
+    init(_ templates: [Template] = Template.all, onStart: @escaping (Template) -> Void, onLeave: @escaping () -> Void) {
         var groups: [String] = []
         for own in templates where !groups.contains(own.group) { groups.append(own.group) }
         lines = groups.flatMap { group in [.group(group)] + templates.filter { $0.group == group }.map(Line.template) }
@@ -38,27 +32,25 @@ final class TemplateGallery: Surface, OpeningScreen {
         setFrameSize(NSSize(width: 760, height: 600))
         Backdrop(solid: Palette.chrome).lay(under: self)
         let (side, line) = (Surface(Palette.frame), Hairline(vertical: true))
-        let back = ToolButton("템플릿", icon: .symbol("chevron.left"), look: .named) { [weak self] _ in self?.onLeave() }
-        back.takesFocus = true
-        back.setAccessibilityLabel("첫 화면으로 돌아가기")
-        let name: NSView = returns ? back : row([Label("템플릿")])
         table.names = lines.map { $0.template?.name ?? "" }
         table.onPick = { [weak self] in self?.lines[$0].template.map { self?.onStart($0) } }
         table.onKey = { [weak self] in self?.handle($0) ?? false }
         (table.dataSource, table.delegate) = (self, self)
         table.setAccessibilityLabel("템플릿")
         let list = table.inScroll()
-        for (view, parent) in [(side, self), (desk, self), (line, self), (name, side), (list, side)] as [(NSView, NSView)] {
+        for (view, parent) in [(side, self), (desk, self), (line, self), (list, side)] as [(NSView, NSView)] {
             view.translatesAutoresizingMaskIntoConstraints = false
             parent.addSubview(view)
         }
+        // 좁은 윈도우에서는 종이와 시작 단추의 자리를 먼저 남긴다.
+        let width = side.widthAnchor.constraint(equalToConstant: 286)
+        width.priority = .defaultHigh
+        desk.widthAnchor.constraint(greaterThanOrEqualToConstant: PaperDesk.least).isActive = true
         NSLayoutConstraint.activate([
-            side.topAnchor.constraint(equalTo: topAnchor), side.bottomAnchor.constraint(equalTo: bottomAnchor), side.leadingAnchor.constraint(equalTo: leadingAnchor), side.widthAnchor.constraint(equalToConstant: 286),
+            side.topAnchor.constraint(equalTo: topAnchor), side.bottomAnchor.constraint(equalTo: bottomAnchor), side.leadingAnchor.constraint(equalTo: leadingAnchor), width,
             line.leadingAnchor.constraint(equalTo: side.trailingAnchor), line.topAnchor.constraint(equalTo: topAnchor), line.bottomAnchor.constraint(equalTo: bottomAnchor),
             desk.topAnchor.constraint(equalTo: topAnchor), desk.bottomAnchor.constraint(equalTo: bottomAnchor), desk.leadingAnchor.constraint(equalTo: line.trailingAnchor), desk.trailingAnchor.constraint(equalTo: trailingAnchor),
-            // 제목 막대에 걸친 단추는 눌리지 않는다. 그 아래에서 시작한다.
-            name.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: Space.small), name.leadingAnchor.constraint(equalTo: side.leadingAnchor, constant: returns ? Space.medium : Space.large),
-            name.heightAnchor.constraint(equalToConstant: Height.control), list.topAnchor.constraint(equalTo: name.bottomAnchor), list.leadingAnchor.constraint(equalTo: side.leadingAnchor), list.trailingAnchor.constraint(equalTo: side.trailingAnchor), list.bottomAnchor.constraint(equalTo: side.bottomAnchor),
+            list.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor), list.leadingAnchor.constraint(equalTo: side.leadingAnchor), list.trailingAnchor.constraint(equalTo: side.trailingAnchor), list.bottomAnchor.constraint(equalTo: side.bottomAnchor),
         ])
         if let first = lines.firstIndex(where: { $0.template != nil }) { table.selectRowIndexes([first], byExtendingSelection: false) }
         for own in templates { TemplatePreview.load(own, height: TemplatePictures.height) { [weak self] in self?.keep($0, own) } }
@@ -149,35 +141,12 @@ enum TemplatePictures {
         return true
     }
 
-    /// 첫 화면의 칸에 겹쳐 놓는 셋. 가운데 것이 맨 위다.
-    private static let pile: [(key: String, shift: CGFloat, turn: CGFloat)] = [("plan", -46, -5), ("official-letter", 46, 5), ("short-report", 0, 0)]
-
-    /// 첫 화면이 뜨는 것을 기다리게 하지 않는다. 하나씩 그려질 때마다 `done`을 부른다.
-    static func loadPile(_ done: @escaping @MainActor () -> Void) {
-        let missing = Template.all.filter { own in known[own.key] == nil && pile.contains { $0.key == own.key } }
-        for own in missing {
+    /// 홈이 뜨는 것을 기다리게 하지 않는다. 하나씩 그려질 때마다 `done`을 부른다.
+    static func loadAll(_ done: @escaping @MainActor () -> Void) {
+        for own in Template.all where known[own.key] == nil {
             TemplatePreview.load(own, height: height) {
                 keep($0, own)
                 done()
-            }
-        }
-    }
-
-    static func drawPile(in bounds: CGRect) {
-        for (key, shift, turn) in pile {
-            let size = shift == 0 ? CGSize(width: 57, height: 80) : CGSize(width: 53, height: 74)
-            NSGraphicsContext.saveGraphicsState()
-            defer { NSGraphicsContext.restoreGraphicsState() }
-            let place = NSAffineTransform()
-            place.translateX(by: bounds.midX + shift, yBy: 54)
-            place.rotate(byDegrees: turn)
-            place.concat()
-            let page = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
-            NSColor.white.setFill()
-            page.fill()
-            if let own = known[key] { own.draw(in: page, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue]) } else {
-                Palette.fieldBorder.setStroke()
-                NSBezierPath(rect: page.insetBy(dx: 0.5, dy: 0.5)).stroke()
             }
         }
     }
@@ -187,6 +156,7 @@ enum TemplatePictures {
 @MainActor
 private final class PaperDesk: Surface {
     /// 종이 아래에 단추가 놓이는 자리. 종이의 위, 종이와 단추 사이, 단추의 아래가 모두 `Space.huge`다.
+    static let least: CGFloat = 240
     private static let bar = Space.huge - PaperRow.bottom + Height.control + Space.huge
     private let papers = PaperRow()
     private let scroll = PaperScroll()
@@ -209,10 +179,14 @@ private final class PaperDesk: Surface {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
+        // 좁으면 쪽 단추가 가운데에서 비켜난다.
+        let (middle, side) = (pager.centerXAnchor.constraint(equalTo: centerXAnchor), begin.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.huge))
+        (middle.priority, side.priority) = (.defaultLow, .defaultHigh)
+        pager.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Space.small).isActive = true
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.bar),
-            begin.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.huge), begin.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Space.huge),
-            pager.centerXAnchor.constraint(equalTo: centerXAnchor), pager.centerYAnchor.constraint(equalTo: begin.centerYAnchor),
+            side, begin.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Space.small), begin.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Space.huge),
+            middle, pager.trailingAnchor.constraint(lessThanOrEqualTo: begin.leadingAnchor, constant: -Space.small), pager.centerYAnchor.constraint(equalTo: begin.centerYAnchor),
         ])
         NotificationCenter.default.addObserver(self, selector: #selector(settle), name: NSScrollView.didEndLiveScrollNotification, object: scroll)
         NotificationCenter.default.addObserver(self, selector: #selector(moved), name: NSView.boundsDidChangeNotification, object: scroll.contentView)

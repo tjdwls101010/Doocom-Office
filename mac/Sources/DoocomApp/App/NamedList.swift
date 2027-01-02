@@ -1,7 +1,7 @@
 import AppKit
 import DesignSystem
 
-/// 이름을 쳐서 찾고, Return이나 두 번 눌러 여는 목록. 첫 화면의 최근 문서와 템플릿 갤러리가 함께 쓴다.
+/// 이름을 쳐서 찾고, Return이나 두 번 눌러 여는 목록. 홈의 문서들과 템플릿 갤러리가 함께 쓴다.
 ///
 /// 글쇠를 표보다 먼저 본다. 표의 이름 찾기는 입력기를 거치지 않은 한글 낱자를 모른다.
 @MainActor
@@ -9,6 +9,8 @@ final class NamedList: NSTableView {
     /// 줄마다의 이름. 고를 수 없는 줄은 비운다.
     var names: [String] = []
     var onPick: (Int) -> Void = { _ in }
+    /// 여럿을 고를 수 있는 목록은 이것으로 한 번에 받는다.
+    var onPickAll: ((IndexSet) -> Void)?
     /// 목록보다 먼저 글쇠를 볼 곳. 썼으면 참을 준다.
     var onKey: (NSEvent) -> Bool = { _ in false }
     /// 이름을 잇달아 친 것
@@ -18,7 +20,7 @@ final class NamedList: NSTableView {
         super.init(frame: .zero)
         addTableColumn(NSTableColumn(identifier: .init("only")))
         (headerView, rowHeight, backgroundColor, style, intercellSpacing) = (nil, 64, .clear, .plain, .zero)
-        (target, doubleAction) = (self, #selector(pickSelected))
+        (target, doubleAction) = (self, #selector(doubleClicked))
         // 빈 곳을 눌러 고른 것이 없어지면 Return과 시작 단추가 말없이 듣지 않는다.
         allowsEmptySelection = false
     }
@@ -32,7 +34,13 @@ final class NamedList: NSTableView {
         return scroll
     }
 
-    @objc func pickSelected() { if names.indices.contains(selectedRow) { onPick(selectedRow) } }
+    func pickSelected() {
+        guard names.indices.contains(selectedRow) else { return }
+        if let onPickAll { onPickAll(selectedRowIndexes) } else { onPick(selectedRow) }
+    }
+
+    /// 머리글이나 빈 곳을 두 번 누른 것은 여는 것이 아니다.
+    @objc private func doubleClicked() { if clickedRow >= 0 { pickSelected() } }
 
     override func keyDown(with event: NSEvent) { if !onKey(event), !handle(event) { super.keyDown(with: event) } }
 
