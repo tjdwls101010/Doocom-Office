@@ -10,12 +10,15 @@ final class TabTests {
     private var documents: [HancomDocument] = []
     /// 맨 앞이라고 볼 윈도우
     private var front: NSWindow?
-    private let old = (Tabs.windows, Tabs.candidates, Tabs.standing, Tabs.travel, Tabs.patience, DocumentController.onShow, NSWindow.allowsAutomaticWindowTabbing)
+    /// 문서가 아닌 구성원
+    private var others: [Guest] = []
+    private let old = (Tabs.windows, Tabs.others, Tabs.candidates, Tabs.standing, Tabs.travel, Tabs.patience, DocumentController.onShow, NSWindow.allowsAutomaticWindowTabbing)
 
     init() {
         _ = NSApplication.shared
         NSWindow.allowsAutomaticWindowTabbing = false
         Tabs.windows = { [unowned self] in MainActor.assumeIsolated { self.documents.compactMap { $0.windowControllers.first?.window } } }
+        Tabs.others = { [unowned self] in MainActor.assumeIsolated { self.others.compactMap(\.window) } }
         Tabs.candidates = { [unowned self] in MainActor.assumeIsolated { [self.front].compactMap { $0 } } }
         Tabs.standing = { _ in Tabs.Standing() }
     }
@@ -23,7 +26,8 @@ final class TabTests {
     /// 시험마다 끝에 부른다. `deinit`은 다음 시험이 시작한 뒤에 돌 수 있다.
     private func end() {
         for own in documents { own.close() }
-        (Tabs.windows, Tabs.candidates, Tabs.standing, Tabs.travel, Tabs.patience, DocumentController.onShow, NSWindow.allowsAutomaticWindowTabbing) = old
+        for own in others { own.close() }
+        (Tabs.windows, Tabs.others, Tabs.candidates, Tabs.standing, Tabs.travel, Tabs.patience, DocumentController.onShow, NSWindow.allowsAutomaticWindowTabbing) = old
     }
 
     /// 파일에 있는 문서를 열어 창까지 만든다. 자리는 정하지 않는다.
@@ -89,19 +93,19 @@ final class TabTests {
         Tabs.candidates = { all.map(\.0) }
         Tabs.standing = { own in all.first { $0.0 === own }!.1 }
         let (away, docked) = (Standing(isHere: false), Standing(isVisible: false, isMiniaturized: true))
-        all = [(panel, Standing(isDocument: false)), (used, away), (beside, Standing())]
+        all = [(panel, Standing(isMember: false)), (used, away), (beside, Standing())]
         #expect(Tabs.receiver === used)
         // 되살린 뒤에 앞으로 꺼낼 것은 지금 데스크탑에서만 고른다. 켜기만 해도 화면이 옮겨 가면 안 된다.
         #expect(Tabs.front === beside)
         all = [(used, docked), (beside, away)]
         #expect(Tabs.receiver === beside && Tabs.front == nil)
-        all = [(panel, Standing(isDocument: false)), (used, docked)]
+        all = [(panel, Standing(isMember: false)), (used, docked)]
         #expect(Tabs.receiver == nil)
         // 앱이 뒤에 있으면 주 윈도우가 없다. 마지막에 쓴 문서를 먼저 본다.
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: used)
-        #expect(old.1().first { $0 is DocumentWindow } === used)
+        #expect(old.2().first { $0 is DocumentWindow } === used)
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: beside)
-        #expect(old.1().first { $0 is DocumentWindow } === beside)
+        #expect(old.2().first { $0 is DocumentWindow } === beside)
     }
 
     /// 다른 데스크탑에 있는 윈도우 하나와, 화면을 옮겨 달라고 한 것들
@@ -273,7 +277,7 @@ final class TabTests {
     }
 
     /// 묶음은 macOS가 쥐므로, 우리가 따로 적어 둔 차례와 한 걸음마다 견준다. 한 씨앗에 10초쯤 걸린다. 더 돌리려면 `DOOCOM_SEEDS=20`.
-    @Test("열고 닫고 떼고 합치고 옮기고 치는 무작위 차례에서, 걸음마다 묶음과 차례와 고른 탭과 문서의 내용이 맞다", arguments: ProcessInfo.processInfo.environment["DOOCOM_SEEDS"].map { (1...(UInt64($0) ?? 1)).map { $0 } } ?? [2])
+    @Test("열고 닫고 떼고 합치고 옮기고 치는 무작위 차례에서, 걸음마다 묶음과 차례와 고른 탭과 문서의 내용이 맞다. 문서가 아닌 탭 하나가 섞여 있어도 같다", arguments: ProcessInfo.processInfo.environment["DOOCOM_SEEDS"].map { (1...(UInt64($0) ?? 1)).map { $0 } } ?? [2])
     func wandering(_ seed: UInt64) throws {
         defer { end() }
         struct Group { var all: [Int]; var shown: Int }
@@ -281,6 +285,11 @@ final class TabTests {
         var random = Seeded(state: seed)
         var (groups, papers, next): ([Group], [Int: Paper], Int) = ([], [:], 0)
         var kept: [Int: HancomDocument] = [:]
+        // 문서가 아닌 구성원. 번호는 -1이다.
+        let guest = Guest()
+        others = [guest]
+        groups = [Group(all: [-1], shown: -1)]
+        func windowOf(_ id: Int) -> NSWindow { kept[id].map(window) ?? guest.window! }
         func seen(_ id: Int) -> Paper { Paper(text: text(kept[id]!), recorded: controller(kept[id]!).session.recorded, isEdited: kept[id]!.isDocumentEdited) }
         func leave(_ id: Int) -> Int {
             let at = groups.firstIndex { $0.all.contains(id) }!
@@ -294,13 +303,15 @@ final class TabTests {
         for number in 0..<200 {
             let ids = groups.flatMap(\.all)
             let id = ids.randomElement(using: &random)
+            // 닫고 치고 복귀하고 모습을 바꾸는 것은 문서만 한다.
+            let paper = ids.filter { $0 >= 0 }.randomElement(using: &random)
             let kind = ids.count < 5 ? 0 : Int.random(in: 0..<11, using: &random)
             switch kind {
             case 0 where ids.count < 8:
                 let own = try open("\(next).hwpx")
                 kept[next] = own
                 if let at = groups.indices.randomElement(using: &random), Bool.random(using: &random) {
-                    front = window(kept[groups[at].shown]!)
+                    front = windowOf(groups[at].shown)
                     show(own)
                     groups[at].all.insert(next, at: groups[at].all.firstIndex(of: groups[at].shown)! + 1)
                     groups[at].shown = next
@@ -309,7 +320,7 @@ final class TabTests {
                 steps.append("\(number) 열기 \(next)")
                 next += 1
             case 1, 0:
-                let id = id!
+                let id = paper!
                 kept[id]!.updateChangeCount(.changeCleared)
                 kept[id]!.close()
                 documents.removeAll { $0 === kept[id] }
@@ -320,7 +331,7 @@ final class TabTests {
             case 2:
                 let id = id!
                 let had = groups.first { $0.all.contains(id) }!.all.count
-                #expect(Tabs.detach(window(kept[id]!)) == (had > 1))
+                #expect(Tabs.detach(windowOf(id)) == (had > 1))
                 if had > 1 {
                     _ = leave(id)
                     groups.append(Group(all: [id], shown: id))
@@ -335,57 +346,63 @@ final class TabTests {
                 let from = leave(id)
                 let at = isSame ? from : groups.firstIndex { $0.all.contains(host) }!
                 let place = Int.random(in: 0...groups[at].all.count, using: &random)
-                Tabs.insert(window(kept[id]!), at: place, with: window(kept[host]!))
+                Tabs.insert(windowOf(id), at: place, with: windowOf(host))
                 groups[at].all.insert(id, at: place)
                 if isSame { groups[from].shown = shown }
                 steps.append("\(number) \(id)를 \(host)의 \(place)번째로")
             case 5, 6:
                 let at = groups.indices.randomElement(using: &random)!
                 let (own, way) = (groups[at], Bool.random(using: &random) ? 1 : -1)
-                controller(kept[own.shown]!).refreshNow()
-                if own.all.count > 1 { controller(kept[own.shown]!).perform(way > 0 ? "window.tab.next" : "window.tab.previous") }
-                groups[at].shown = own.all[(own.all.firstIndex(of: own.shown)! + way + own.all.count) % own.all.count]
+                // 문서에서는 문서끼리 돈다. 문서가 하나면 명령이 꺼져 있어 그대로다. 문서가 아닌 탭에는 이 명령이 없다.
+                let turn = own.shown < 0 ? own.all : own.all.filter { $0 >= 0 }
+                if let shown = kept[own.shown] {
+                    controller(shown).refreshNow()
+                    controller(shown).perform(way > 0 ? "window.tab.next" : "window.tab.previous")
+                } else { Tabs.step(from: windowOf(own.shown), by: way) }
+                groups[at].shown = turn[(turn.firstIndex(of: own.shown)! + way + turn.count) % turn.count]
                 steps.append("\(number) 탭 \(way)")
             case 7:
-                type("\(number)", kept[id!]!)
-                papers[id!] = seen(id!)
-                #expect(papers[id!]!.text.contains("\(number)") && papers[id!]!.isEdited && papers[id!]!.recorded > 0)
-                steps.append("\(number) \(id!)에 치기")
+                type("\(number)", kept[paper!]!)
+                papers[paper!] = seen(paper!)
+                #expect(papers[paper!]!.text.contains("\(number)") && papers[paper!]!.isEdited && papers[paper!]!.recorded > 0)
+                steps.append("\(number) \(paper!)에 치기")
             case 8:
                 // 저장한 데로 돌아간다. 창이 새것이 되어도 자리는 그대로다.
-                let own = kept[id!]!
+                let own = kept[paper!]!
                 try own.revert(toContentsOf: try #require(own.fileURL), ofType: DocumentController.type)
                 own.updateChangeCount(.changeCleared)
                 own.recovery = nil
-                papers[id!] = seen(id!)
-                #expect(papers[id!]!.recorded == 0 && !papers[id!]!.isEdited)
-                steps.append("\(number) \(id!) 복귀")
+                papers[paper!] = seen(paper!)
+                #expect(papers[paper!]!.recorded == 0 && !papers[paper!]!.isEdited)
+                steps.append("\(number) \(paper!) 복귀")
             case 9:
-                controller(kept[id!]!).setOptions({ var own = $0; own.sidebar.toggle(); return own }(controller(kept[id!]!).options))
-                steps.append("\(number) \(id!)의 사이드바")
+                controller(kept[paper!]!).setOptions({ var own = $0; own.sidebar.toggle(); return own }(controller(kept[paper!]!).options))
+                steps.append("\(number) \(paper!)의 사이드바")
             default:
                 let host = groups.indices.randomElement(using: &random)!
                 guard Int.random(in: 0..<4, using: &random) == 0 else { continue }
                 let shown = groups[host].shown
-                Tabs.merge(into: window(kept[shown]!))
+                Tabs.merge(into: windowOf(shown))
                 // 묶음마다 앞에 보이는 문서를 연 차례로, 묶음 안의 차례는 그대로 뒤에 온다.
-                let order = documents.compactMap { own in kept.first { $0.value === own }?.key }
-                let others = groups.enumerated().filter { $0.offset != host }.map(\.element).sorted { order.firstIndex(of: $0.shown)! < order.firstIndex(of: $1.shown)! }
+                let order = documents.compactMap { own in kept.first { $0.value === own }?.key } + [-1]
+                // 문서가 아닌 탭이 앞이면 그 묶음에서 가장 먼저 연 문서의 차례다.
+                func turn(_ own: Group) -> Int { order.firstIndex(of: own.shown >= 0 ? own.shown : order.first { own.all.contains($0) }!)! }
+                let others = groups.enumerated().filter { $0.offset != host }.map(\.element).sorted { turn($0) < turn($1) }
                 groups = [Group(all: groups[host].all + others.flatMap(\.all), shown: shown)]
                 steps.append("\(number) 모두 합치기")
             }
             groups.removeAll { $0.all.isEmpty }
             for own in groups {
                 let told = "씨앗 \(seed): \(steps.suffix(8).joined(separator: " → "))"
-                let first = window(kept[own.all[0]]!)
-                try #require(Tabs.all(with: first) == own.all.map { window(kept[$0]!) }, "\(told)")
-                try #require(own.all.filter { Tabs.isShown(window(kept[$0]!)) } == [own.shown], "\(told)")
-                try #require(Set(own.all.map { controller(kept[$0]!).options.sidebar }).count == 1, "\(told)")
-                for id in own.all {
+                let first = windowOf(own.all[0])
+                try #require(Tabs.all(with: first) == own.all.map(windowOf), "\(told)")
+                try #require(own.all.filter { Tabs.isShown(windowOf($0)) } == [own.shown], "\(told)")
+                try #require(Set(own.all.map { windowOf($0).member!.options.sidebar }).count == 1, "\(told)")
+                for id in own.all where id >= 0 {
                     let (now, paper) = (seen(id), papers[id]!)
                     try #require(now.text == paper.text && now.recorded == paper.recorded && now.isEdited == paper.isEdited, "\(told): \(id) \(now) \(paper)")
                     controller(kept[id]!).refreshNow()
-                    try #require(controller(kept[id]!).state.tabs == own.all.count && controller(kept[id]!).state.windows == groups.count, "\(told)")
+                    try #require(controller(kept[id]!).state.tabs == own.all.filter { $0 >= 0 }.count && controller(kept[id]!).state.windows == groups.count, "\(told)")
                 }
             }
         }
@@ -399,7 +416,7 @@ final class TabTests {
         all.forEach(show)
         // 떠 있는 모양 창이 있으면 그 문서로 가서 먼저 정하게 하고, 다른 것도 닫지 않는다.
         controller(all[1]).present(.charShape)
-        Tabs.close(Tabs.all(with: window(all[0])))
+        Closing.start(.window, at: window(all[0]))
         #expect(all.allSatisfy { !$0.windowControllers.isEmpty } && names(all[0]) == ["가", "나", "다"])
         controller(all[1]).dialog?.close()
         // 앞의 것에는 저장하지 않겠다고 하고 둘째에서 취소한다.
@@ -412,7 +429,7 @@ final class TabTests {
             try #require(sheet.contentView?.descendants(NSButton.self).first { titles.contains($0.title) }, "\(sheet.contentView?.descendants(NSButton.self).map(\.title) ?? [])").performClick(nil)
             wait { window(own).attachedSheet == nil }
         }
-        Tabs.close(Tabs.all(with: window(all[0])))
+        Closing.start(.window, at: window(all[0]))
         try answer(all[0], ["저장 안 함", "Don’t Save", "Don't Save"])
         try answer(all[1], ["취소", "Cancel"])
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
@@ -600,5 +617,124 @@ final class TabTests {
         store.set(files.map(\.path), forKey: "reopenAfterUpdate")
         Leaving(store: store).reopen()
         #expect(groups == files.map { Leaving.Group(files: [$0], selected: nil) })
+    }
+
+    // MARK: 문서가 아닌 구성원
+
+    /// 문서가 아닌 구성원이 맨 앞 자리에서 앞에 보이고, 뒤에 문서들이 있는 묶음
+    private func led(_ names: [String]) throws -> (Guest, [HancomDocument]) {
+        let guest = Guest()
+        others = [guest]
+        let all = try names.map { try open("\($0).hwpx") }
+        for own in all { Tabs.insert(window(own), after: Tabs.all(with: guest.window!).last!) }
+        front = guest.window
+        return (guest, all)
+    }
+
+    @Test("문서가 아닌 탭이 앞이어도 새 문서는 그 윈도우의 탭이 된다. 다른 데스크탑에서 기다려도, 1초가 지나도 같다")
+    func placingBesideGuest() throws {
+        defer { end() }
+        let (guest, all) = try led(["가", "나"])
+        let host = try #require(guest.window)
+        #expect(Tabs.isShown(host) && Tabs.shown() == [host] && Tabs.receiver === host)
+        show(try open("다.hwpx"))
+        #expect(names(all[0]) == ["", "다", "가", "나"] && shown(all[0]) == "다")
+        controller(all[0]).refreshNow()
+        #expect(controller(all[0]).state.tabs == 3 && controller(all[0]).state.windows == 1)
+        let own = Desktops()
+        Tabs.standing = { _ in Tabs.Standing(isHere: !own.isAway) }
+        Tabs.travel = { own.trips.append($0) }
+        for (name, patience) in [("라", 60), ("마", 0.05)] as [(String, TimeInterval)] {
+            own.isAway = true
+            Tabs.patience = patience
+            Tabs.select(host)
+            front = host
+            let calls = guest.calls.count
+            arrive(try open("\(name).hwpx"), own)
+            #expect(own.trips.last === host && own.shown.last != name)
+            if patience > 1 { own.arrive() } else { wait { own.shown.last == name } }
+            #expect(own.shown.last == name && names(all[0])[1] == name && shown(all[0]) == name)
+            #expect(guest.calls[calls...].contains("leave") && guest.calls[calls...].contains("followPanels false"), "떠난다는 것을 안다")
+        }
+        // 혼자 있는 윈도우도 받는다.
+        let alone = Guest()
+        others.append(alone)
+        (front, own.isAway) = (alone.window, false)
+        let last = try open("바.hwpx")
+        show(last)
+        #expect(names(last) == ["", "바"] && Tabs.shown().count == 2)
+    }
+
+    @Test("문서가 아닌 탭이 앞인 묶음에서 저장 시점으로 복귀하거나 복구본이 갈음하면 그 자리를 이어받고, 그 탭은 앞에 남는다")
+    func replacingBesideGuest() throws {
+        defer { end() }
+        let (guest, all) = try led(["가", "나", "다"])
+        let host = try #require(guest.window)
+        try all[1].revert(toContentsOf: try #require(all[1].fileURL), ofType: DocumentController.type)
+        #expect(names(all[0]) == ["", "가", "나", "다"] && Tabs.isShown(host))
+        let copy = try open("가 (복구).hwpx")
+        Tabs.replace(window(all[0]), with: window(copy))
+        all[0].close()
+        #expect(names(copy) == ["", "가 (복구)", "나", "다"] && Tabs.isShown(host))
+        controller(copy).refreshNow()
+        #expect(controller(copy).state.tabs == 3)
+    }
+
+    @Test("윈도우를 닫으면 문서가 아닌 탭도 함께 닫히고, 탭 하나나 다른 탭만 닫으면 남는다. 저장할지 묻는 동안에도 무엇을 닫으려던 것인지 잊지 않는다")
+    func closingBesideGuest() throws {
+        defer { end() }
+        let (guest, all) = try led(["가", "나", "다"])
+        let host = try #require(guest.window)
+        func answer(_ own: NSDocument, _ titles: [String]) throws {
+            let asked = window(own)
+            wait { asked.attachedSheet != nil }
+            let sheet = try #require(asked.attachedSheet, "묻지 않는다")
+            try #require(sheet.contentView?.descendants(NSButton.self).first { titles.contains($0.title) }).press()
+            wait { asked.attachedSheet == nil }
+        }
+        Closing.start(.otherTabs, at: window(all[1]))
+        #expect(names(all[1]) == ["", "나"] && all[0].windowControllers.isEmpty && all[2].windowControllers.isEmpty)
+        // 윈도우를 닫으며 한 문서를 묻는 동안에도 다른 탭 하나는 ⌘W로 닫힌다.
+        let beside = try open("옆.hwpx")
+        Tabs.insert(window(beside), after: window(all[1]))
+        type("고친 글", all[1])
+        Closing.start(.window, at: host)
+        window(beside).performClose(nil)
+        #expect(beside.windowControllers.isEmpty && !all[1].windowControllers.isEmpty)
+        try answer(all[1], ["취소", "Cancel"])
+        // 물은 뒤에 답해도 ⌘W는 그 탭 하나다.
+        type("고친 글", all[1])
+        window(all[1]).performClose(nil)
+        // 같은 것을 또 닫으려 하면 묻던 것을 보일 뿐이다.
+        Closing.start(.window, at: window(all[1]))
+        try answer(all[1], ["저장 안 함", "Don’t Save", "Don't Save"])
+        wait { all[1].windowControllers.isEmpty }
+        #expect(all[1].windowControllers.isEmpty && Tabs.all(with: host) == [host] && !guest.calls.contains("close"))
+        // 문서가 없어 물을 것이 없어도 윈도우는 닫힌다.
+        let last = try open("라.hwpx")
+        Tabs.insert(window(last), after: host)
+        host.orderBack(nil)
+        type("고친 글", last)
+        Closing.start(.window, at: host)
+        try answer(last, ["취소", "Cancel"])
+        #expect(names(last) == ["", "라"] && !guest.calls.contains("close"))
+        last.updateChangeCount(.changeCleared)
+        Closing.start(.window, at: host)
+        #expect(last.windowControllers.isEmpty && !host.isVisible && guest.calls.filter { $0 == "close" }.count == 1)
+        host.orderBack(nil)
+        Closing.start(.window, at: host)
+        #expect(!host.isVisible)
+    }
+
+    @Test("탭의 목록에서 놓은 자리는 문서끼리 센 것이다")
+    func droppingBesideGuest() throws {
+        defer { end() }
+        let (guest, all) = try led(["가", "나", "다"])
+        for (from, index, wanted) in [(2, 0, ["", "다", "가", "나"]), (2, 3, ["", "가", "나", "다"])] {
+            TabDrag.begin(window(all[from]), at: .zero)
+            #expect(TabDrag.drop(into: guest.window!, at: index))
+            TabDrag.end(at: .zero, wasTaken: true)
+            #expect(names(all[0]) == wanted)
+        }
     }
 }

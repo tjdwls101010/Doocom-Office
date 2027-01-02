@@ -52,8 +52,8 @@ extension DocumentWindowController {
         case .stepTab(let way): window.map { Tabs.step(from: $0, by: way) }
         case .detachTab: window.map { if !Tabs.detach($0) { say("열려 있는 대화상자를 닫은 후 이동할 수 있습니다", isUrgent: true) } }
         case .mergeWindows: window.map(Tabs.merge)
-        case .closeOtherTabs: window.map { own in Tabs.close(Tabs.all(with: own).filter { $0 !== own }) }
-        case .closeWindow: window.map { Tabs.close(Tabs.all(with: $0)) }
+        case .closeOtherTabs: window.map { Closing.start(.otherTabs, at: $0) }
+        case .closeWindow: window.map { Closing.start(.window, at: $0) }
         case .toggleRuler: change { $0.ruler.toggle() }
         case .toggleLineNumbers: change { $0.lineNumbers.toggle() }
         case .toggleMarks: change { $0.marks.toggle() }

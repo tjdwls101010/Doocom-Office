@@ -59,7 +59,7 @@ struct FindQuery: Equatable {
 
 /// 왼쪽의 열린 문서들과 개요·쪽·찾기·기록
 @MainActor
-final class SidebarView: Surface {
+final class SidebarView: Surface, TabLanding {
     static let width: CGFloat = 220
     enum Pane: Int, Sendable { case outline, pages, find, history }
 
@@ -178,6 +178,8 @@ final class SidebarView: Surface {
         let own = window.convertPoint(fromScreen: point)
         return bounds.contains(convert(own, from: nil)) ? open.place(at: own) : nil
     }
+
+    var isReceiving: Bool { open.isReceiving }
 
     /// 끌어 온 것이 이 자리에 있다. 없으면 떠났다.
     func receive(_ point: NSPoint?) {

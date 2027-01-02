@@ -13,7 +13,7 @@ final class CloseAsker: NSObject {
     /// 묻는 사이에 닫을 까닭이 없어졌다. 듣던 답까지만 듣고 더 묻지 않는다.
     private var isCalledOff = false
     /// 지금 저장할지 묻고 있는 문서
-    private weak var asking: NSDocument?
+    private(set) weak var asking: NSDocument?
     /// 닫아도 된다고 한 문서와, 그때 어디까지 고쳤는지. 다른 문서를 묻는 사이에 더 고쳤으면 다시 묻는다.
     private var agreed: [ObjectIdentifier: String] = [:]
 
@@ -54,7 +54,7 @@ final class CloseAsker: NSObject {
     private func finish(_ isAgreed: Bool) {
         let own = then
         then = nil
-        if !isAgreed { HancomDocument.keepRequests() }
+        if !isAgreed { for case let own as HancomDocument in documents() { own.keepRequest() } }
         own?(isAgreed)
     }
 }
