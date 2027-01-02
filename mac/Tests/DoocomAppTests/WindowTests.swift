@@ -158,7 +158,7 @@ struct WindowTests {
         #expect(!last.state.view.ribbonOpen && !last.state.view.sidebar && last.state.view.layout == .compact)
     }
 
-    @Test("내용은 제목 막대의 아래까지 깔리고, 탭 막대가 생기면 그만큼 내려온다")
+    @Test("내용은 제목 막대의 아래까지 깔리고, macOS가 탭으로 묶어도 막대가 나타나거나 내용이 내려오지 않는다")
     func contentUnderTheBar() throws {
         let (one, two) = (try Bench.report(), try Bench.report())
         for own in [one, two] { own.resize(CGSize(width: 1240, height: 700)) }
@@ -181,13 +181,12 @@ struct WindowTests {
                 #expect(own.isOpaque == (style == .solid))
             }
         }
-        let before = bar()
         window.addTabbedWindow(try #require(two.window.window), ordered: .above)
         window.tabGroup?.selectedWindow = window
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
         view.layoutSubtreeIfNeeded()
-        // 탭 막대를 만들지 않는 곳(화면이 없는 Mac)에서는 그대로여야 한다.
-        #expect(bar() >= before && view.convert(view.ribbon.bounds, from: view.ribbon).minY == bar())
+        one.window.refreshNow()
+        #expect(view.convert(view.ribbon.bounds, from: view.ribbon).minY == TabBarView.height && window.titlebarAccessoryViewControllers.allSatisfy(\.isHidden))
         two.window.window?.close()
     }
 

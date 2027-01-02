@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import Testing
 @testable import DoocomApp
 @testable import DoocomKit
@@ -61,35 +62,33 @@ struct FileMenuTests {
         #expect(try text(place).contains("옮긴 뒤"))
     }
 
-    @Test("제목을 그 자리에서 고치면 파일의 이름이 바뀐다. 확장자는 칸에 없고, Esc는 그만두고, 있는 이름이면 바꾸지 않는다")
+    @Test("탭에서 이름을 고치면 파일의 이름이 바뀐다. 확장자는 칸에 없고, Esc는 그만두고, 있는 이름이면 바꾸지 않는다")
     func editingTitle() throws {
         let (document, own, url) = try open()
         defer { document.close() }
         let shown = try #require(own.window as? DocumentWindow)
-        // 제목의 글은 창이 화면에 놓인 뒤에 생긴다. 보이지 않는 곳에 둔다.
-        shown.setFrameOrigin(NSPoint(x: -4000, y: 0))
-        shown.orderBack(nil)
-        defer { shown.orderOut(nil) }
-        wait { TitleEditor.title(of: shown) != nil }
-        let title = try #require(TitleEditor.title(of: shown), "제목의 글을 찾지 못한다")
+        let tabs = own.workspace.tabs
+        own.refreshNow()
+        own.workspace.layoutSubtreeIfNeeded()
+        /// 탭에 이름이 보인다. 고치는 동안에는 칸이 그 자리에 있고 옛 이름이 뒤에 겹쳐 보이지 않는다.
         func isTitleShown() -> Bool {
-            wait { TitleEditor.title(of: shown) != nil }
-            return TitleEditor.title(of: shown)?.alphaValue == 1
+            own.refreshNow()
+            tabs.layoutSubtreeIfNeeded()
+            let cell = tabs.cell(ObjectIdentifier(own))
+            return cell?.descendant(FadingName.self)?.isHidden == false && cell?.document.name == document.fileURL?.deletingPathExtension().lastPathComponent
         }
-        func edit(_ name: String, _ key: Selector) throws -> TitleEditor? {
+        func edit(_ name: String, _ key: Selector) throws -> NameField? {
             document.rename(nil)
-            let editor = try #require(shown.titleEditor)
-            // macOS는 제 글자를 언제든 다시 그린다. 그래도 옛 이름이 칸의 뒤에 겹쳐 보이지 않아야 한다.
-            title.alphaValue = 1
-            #expect(TitleEditor.title(of: shown) == nil && editor.field.currentEditor() != nil)
+            let editor = try #require(tabs.naming)
+            #expect(!isTitleShown() && editor.field.currentEditor() != nil)
             editor.field.stringValue = name
             let text = try #require(editor.field.currentEditor() as? NSTextView)
             #expect(editor.control(editor.field, textView: text, doCommandBy: key))
-            return shown.titleEditor
+            return tabs.naming
         }
         let (enter, escape) = (#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:)))
         document.rename(nil)
-        #expect(shown.titleEditor?.field.stringValue == "보고서", "확장자는 칸 밖이다")
+        #expect(tabs.naming?.field.stringValue == "보고서", "확장자는 칸 밖이다")
         #expect(try edit("다른 이름", escape) == nil && document.fileURL == url && isTitleShown())
         let folder = url.deletingLastPathComponent()
         try Data("남의 것".utf8).write(to: folder.appending(path: "이미 있음.hwpx"))
@@ -116,34 +115,33 @@ struct FileMenuTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains("plan.hwpx"))
         // 바깥을 눌러도 바뀐다.
         document.rename(nil)
-        shown.titleEditor?.field.stringValue = "3분기"
+        tabs.naming?.field.stringValue = "3분기"
         shown.makeFirstResponder(own.pageView)
         wait { document.fileURL?.lastPathComponent == "3분기.hwpx" }
-        #expect(document.fileURL?.lastPathComponent == "3분기.hwpx" && shown.titleEditor == nil)
+        #expect(document.fileURL?.lastPathComponent == "3분기.hwpx" && tabs.naming == nil && isTitleShown())
     }
 
-    @Test("긴 이름을 고칠 때 칸은 윈도우의 오른쪽 끝까지 넓어지고, 그래도 넘치면 글자의 가운데를 자르지 않는다")
+    @Test("긴 이름을 고칠 때 탭은 이름이 다 보일 만큼 360까지 넓어지고, 그래도 넘치면 글자의 가운데를 자르지 않는다")
     func roomForTitle() throws {
-        for (name, width, isWhole) in [("261228(보도자료) 다가오는 양자시대 질서 있는 양자내성암호 전환을 통해 새로운 체계를", 1240, true), (String(repeating: "아주 긴 이름의 문서 ", count: 7), 640, false)] as [(String, CGFloat, Bool)] {
+        for (name, isWhole) in [("2027년 상반기 업무 추진 계획(안)과 예산", true), (String(repeating: "아주 긴 이름의 문서 ", count: 7), false)] {
             let (document, own, _) = try open("\(name).hwpx")
             defer { document.close() }
-            let shown = try #require(own.window as? DocumentWindow)
-            shown.setFrame(NSRect(x: -4000, y: 0, width: width, height: 800), display: false)
-            shown.orderBack(nil)
-            defer { shown.orderOut(nil) }
-            wait { TitleEditor.title(of: shown) != nil }
+            own.window?.setContentSize(NSSize(width: 1240, height: 800))
+            own.refreshNow()
+            own.workspace.layoutSubtreeIfNeeded()
+            let cell = try #require(own.workspace.tabs.cell(ObjectIdentifier(own)))
+            #expect(cell.frame.width == 200)
             document.rename(nil)
-            let field = try #require(shown.titleEditor?.field)
+            let field = try #require(own.workspace.tabs.naming?.field)
             let font = try #require(field.font)
-            // 화면이 작은 기계에서는 macOS가 창을 줄인다. 그때는 자리가 없는 것이 맞다.
-            if shown.frame.width >= width { #expect(((field.stringValue as NSString).size(withAttributes: [.font: font]).width <= field.frame.width) == isWhole, "\(field.frame.width)") }
-            // 오른쪽 끝에 그려진 글자가 없다. 있으면 다음 글자의 조각이다. 고른 색의 위아래 끝이 섞이지 않게 글자의 가운데만 본다.
-            let holder = try #require(field.superview)
-            let image = try #require(holder.bitmapImageRepForCachingDisplay(in: field.frame))
-            holder.cacheDisplay(in: field.frame, to: image)
-            let edge = (image.pixelsHigh / 3..<image.pixelsHigh * 2 / 3).compactMap { image.colorAt(x: image.pixelsWide - 1, y: $0)?.usingColorSpace(.sRGB)?.brightnessComponent }
-            #expect(edge.count > 4 && edge.max()! - edge.min()! < 0.05, "\(edge)")
-            #expect(field.convert(field.bounds, to: nil).maxX + 40 < shown.frame.width)
+            #expect(((field.stringValue as NSString).size(withAttributes: [.font: font]).width <= field.frame.width) == isWhole && cell.frame.width > 200 && cell.frame.width <= 360, "\(field.frame.width) \(cell.frame.width)")
+            // 넘치면 글자와 글자의 사이에서 끝난다. 아니면 다음 글자의 조각이 보인다.
+            if !isWhole {
+                let ends = field.stringValue.indices.map { (String(field.stringValue[...$0]) as NSString).size(withAttributes: [.font: font]).width }
+                #expect(ends.contains { abs($0 - field.frame.width) < 1 }, "\(field.frame.width)")
+            }
+            // 확장자까지 탭 안에 있다.
+            #expect(cell.subviews.filter { $0 is NSTextField && !$0.isHidden }.allSatisfy { $0.frame.maxX <= cell.bounds.width })
         }
     }
 

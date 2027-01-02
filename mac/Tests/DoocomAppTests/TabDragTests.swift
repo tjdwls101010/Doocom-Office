@@ -11,13 +11,14 @@ final class TabDragTests {
     private var (isHeld, isEscaping) = (false, false)
     /// 다른 앱이 화면을 덮고 있는가
     private var covered = false
-    private let old = (Tabs.windows, Tabs.candidates, NSWindow.allowsAutomaticWindowTabbing, TabDrag.isPressed, TabDrag.isEscaping, TabDrag.topmost)
+    private let old = (Tabs.windows, Tabs.candidates, NSWindow.allowsAutomaticWindowTabbing, TabDrag.isPressed, TabDrag.isEscaping, TabDrag.topmost, TabBarView.canMove)
 
     init() {
         _ = NSApplication.shared
         NSWindow.allowsAutomaticWindowTabbing = false
         Tabs.windows = { [unowned self] in MainActor.assumeIsolated { self.documents.compactMap { $0.windowControllers.first?.window } } }
         Tabs.candidates = { [] }
+        TabBarView.canMove = { _ in false }
         TabDrag.isPressed = { [unowned self] in MainActor.assumeIsolated { self.isHeld } }
         TabDrag.isEscaping = { [unowned self] in MainActor.assumeIsolated { self.isEscaping } }
         TabDrag.topmost = { [unowned self] point, except in MainActor.assumeIsolated { Tabs.shown().first { !except.contains($0) && !self.covered && $0.frame.contains(point) } } }
@@ -25,7 +26,7 @@ final class TabDragTests {
 
     private func end() {
         for own in documents { own.close() }
-        (Tabs.windows, Tabs.candidates, NSWindow.allowsAutomaticWindowTabbing, TabDrag.isPressed, TabDrag.isEscaping, TabDrag.topmost) = old
+        (Tabs.windows, Tabs.candidates, NSWindow.allowsAutomaticWindowTabbing, TabDrag.isPressed, TabDrag.isEscaping, TabDrag.topmost, TabBarView.canMove) = old
     }
 
     /// 이름마다 문서 하나. 함께 묶고 이 자리에 둔다.
@@ -49,23 +50,24 @@ final class TabDragTests {
 
     private func controller(_ own: NSWindow) -> DocumentWindowController { own.windowController as! DocumentWindowController }
     private func names(_ own: NSWindow) -> [String] { Tabs.all(with: own).map { ($0.windowController?.document as? NSDocument)?.fileURL?.deletingPathExtension().lastPathComponent ?? "" } }
-    /// 목록의 줄에서 위로부터 이만큼 되는 화면의 자리
-    private func row(_ index: Double, of own: NSWindow) -> NSPoint {
-        let table = controller(own).workspace.sidebar.open.table
-        return own.convertPoint(toScreen: table.convert(NSPoint(x: 60, y: index * OpenTable.rowHeight), to: nil))
-    }
-    private func sidebar(_ own: NSWindow) -> SidebarView { controller(own).workspace.sidebar }
+    private func bar(_ own: NSWindow) -> TabBarView { controller(own).workspace.tabs }
+    /// 탭 줄에서 왼쪽부터 탭 이만큼이 되는 화면의 자리. 폭 1100이면 탭은 124에서 시작해 200씩이고 사이가 4다.
+    private func spot(_ index: Double, of own: NSWindow) -> NSPoint { own.convertPoint(toScreen: bar(own).convert(NSPoint(x: 124 + index * 204, y: 20), to: nil)) }
 
-    @Test("줄을 끌어 놓은 자리로 차례가 바뀌고, 보던 문서는 그대로다")
+    @Test("탭을 끌어 놓은 자리로 차례가 바뀌고, 보던 문서는 그대로다")
     func reordering() throws {
         defer { end() }
         let all = try open(["가", "나", "다", "라"], x: 0)
-        #expect(sidebar(all[0]).place(atScreen: row(0.2, of: all[0])) == 0 && sidebar(all[0]).place(atScreen: row(0.7, of: all[0])) == 1 && sidebar(all[0]).place(atScreen: row(3.9, of: all[0])) == 4)
+        #expect(bar(all[0]).place(atScreen: spot(0.2, of: all[0])) == 0 && bar(all[0]).place(atScreen: spot(0.7, of: all[0])) == 1 && bar(all[0]).place(atScreen: spot(3.9, of: all[0])) == 4)
+        // 집의 위는 맨 앞이고, 줄의 남는 곳은 맨 뒤고, 줄의 아래는 받지 않는다.
+        #expect(bar(all[0]).place(atScreen: spot(-0.3, of: all[0])) == 0 && bar(all[0]).place(atScreen: spot(4.5, of: all[0])) == 4 && bar(all[0]).place(atScreen: NSPoint(x: 400, y: 300)) == nil)
         for (from, to, wanted) in [(0, 2.0, ["나", "가", "다", "라"]), (0, 4.0, ["나", "다", "라", "가"]), (3, 0.1, ["라", "나", "다", "가"]), (1, 1.2, ["라", "나", "다", "가"]), (1, 1.8, ["라", "나", "다", "가"])] {
             TabDrag.begin(all[from], at: .zero)
-            let index = try #require(sidebar(all[0]).place(atScreen: row(to, of: all[0])))
+            let index = try #require(bar(all[0]).place(atScreen: spot(to, of: all[0])))
             #expect(TabDrag.drop(into: all[0], at: index))
             TabDrag.end(at: .zero, wasTaken: true)
+            controller(all[0]).workspace.layoutSubtreeIfNeeded()
+            bar(all[0]).layoutSubtreeIfNeeded()
             #expect(names(all[0]) == wanted && Tabs.isShown(all[0]), "\(from) → \(to): \(names(all[0]))")
         }
     }
@@ -108,40 +110,43 @@ final class TabDragTests {
         #expect(Tabs.held(CGRect(x: 10, y: 10, width: 2000, height: 1200), in: screen) == screen)
     }
 
-    @Test("다른 윈도우의 사이드바에 놓으면 그 자리의 탭이 되어 보인다. 문서가 하나인 윈도우는 끄는 동안에만 목록을 보인다")
+    @Test("다른 윈도우의 탭 줄에 놓으면 그 자리의 탭이 되어 보인다. 끄는 동안에는 들어갈 자리가 벌어진다")
     func merging() throws {
         defer { end() }
         let (one, two) = (try open(["가", "나", "다"], x: 0), try open(["라"], x: 1200))
-        let open = sidebar(two[0]).open
-        #expect(open.isHidden)
+        let host = bar(two[0])
+        func x() throws -> CGFloat { try #require(host.cell(ObjectIdentifier(controller(two[0])))).frame.minX }
+        #expect(try !host.isReceiving && x() == 124)
         TabDrag.begin(one[1], at: .zero)
-        let low = two[0].convertPoint(toScreen: NSPoint(x: 80, y: 60))
-        sidebar(two[0]).receive(low)
-        #expect(!open.isHidden && open.isReceiving && sidebar(two[0]).place(atScreen: low) == 1, "아래쪽에 놓으면 맨 뒤다")
-        sidebar(two[0]).receive(nil)
-        #expect(open.isHidden && !open.isReceiving)
+        host.receive(spot(0.2, of: two[0]))
+        #expect(try host.isReceiving && x() == 328, "한 탭만큼 비켜선다")
+        #expect(host.place(atScreen: spot(0.2, of: two[0])) == 0, "벌어져도 자리가 흔들리지 않는다")
+        host.receive(spot(3, of: two[0]))
+        #expect(try x() == 124 && host.place(atScreen: spot(3, of: two[0])) == 1)
+        host.receive(nil)
+        #expect(try !host.isReceiving && x() == 124)
         #expect(TabDrag.drop(into: two[0], at: 0))
-        TabDrag.end(at: low, wasTaken: true)
+        TabDrag.end(at: spot(0.2, of: two[0]), wasTaken: true)
         #expect(names(two[0]) == ["나", "라"] && Tabs.isShown(one[1]) && names(one[0]) == ["가", "다"])
-        // 우리만의 형식이라 본문과 두컴 AI의 판은 받지 않는다.
-        #expect(!controller(two[0]).workspace.registeredDraggedTypes.contains(TabDrag.type) && !controller(two[0]).pageView.registeredDraggedTypes.contains(TabDrag.type))
+        // 우리만의 형식이라 본문과 두컴 AI의 판과 사이드바는 받지 않는다.
+        #expect(!controller(two[0]).workspace.registeredDraggedTypes.contains(TabDrag.type) && !controller(two[0]).pageView.registeredDraggedTypes.contains(TabDrag.type) && !controller(two[0]).workspace.sidebar.registeredDraggedTypes.contains(TabDrag.type))
     }
 
-    @Test("제목 막대를 끌어 다른 윈도우의 사이드바에 머물다 놓으면 합친다. 지나가기만 하거나 본문에 놓으면 그대로다")
+    @Test("맨 윗줄의 빈 곳을 끌어 다른 윈도우의 탭 줄에 머물다 놓으면 합친다. 지나가기만 하거나 본문에 놓으면 그대로다")
     func titleBar() throws {
         defer { end() }
         let (one, two) = (try open(["가", "나"], x: 0), try open(["다"], x: 1200))
-        let (list, body) = (row(1.1, of: one[0]), NSPoint(x: 500, y: 300))
+        let (list, body) = (spot(1.1, of: one[0]), NSPoint(x: 500, y: 300))
         func drag(_ points: [(NSPoint, TimeInterval)]) {
             isHeld = true
             for (point, now) in points { TabDrag.step(two[0], at: point, now: now) }
             isHeld = false
             TabDrag.step(two[0], at: points.last!.0, now: points.last!.1)
-            #expect(two[0].alphaValue == 1 && !sidebar(one[0]).open.isReceiving)
+            #expect(two[0].alphaValue == 1 && !bar(one[0]).isReceiving)
         }
         drag([(list, 0), (list, 0.1)])
         #expect(names(one[0]) == ["가", "나"], "머물지 않았다")
-        // 다른 앱에 가려져 보이지 않는 사이드바에는 합치지 않는다.
+        // 다른 앱에 가려져 보이지 않는 줄에는 합치지 않는다.
         covered = true
         drag([(list, 0), (list, 0.5)])
         #expect(names(one[0]) == ["가", "나"])
@@ -160,8 +165,59 @@ final class TabDragTests {
         isHeld = true
         TabDrag.step(two[0], at: list, now: 0)
         TabDrag.step(two[0], at: list, now: 0.5)
-        #expect(sidebar(one[0]).open.isReceiving && two[0].alphaValue < 1, "받을 자리가 비쳐 보인다")
+        #expect(bar(one[0]).isReceiving && two[0].alphaValue < 1, "받을 자리가 비쳐 보인다")
         drag([(list, 0.6)])
         #expect(names(one[0]) == ["가", "다", "나"] && Tabs.isShown(two[0]))
+    }
+
+    @Test("끄는 동안 받을 윈도우나 끄는 문서가 닫혔거나 시트가 붙었으면 합치지 않는다")
+    func closedWhileDragging() throws {
+        defer { end() }
+        let (one, two, three) = (try open(["가", "나"], x: 0), try open(["다"], x: 1200), try open(["라", "마"], x: 2400))
+        // 끌던 탭이 닫혔다.
+        TabDrag.begin(three[0], at: .zero)
+        let gone = three[0]
+        documents.first { $0.windowControllers.first?.window === gone }?.close()
+        #expect(!TabDrag.drop(into: one[0], at: 0) && names(one[0]) == ["가", "나"])
+        TabDrag.end(at: NSPoint(x: 9000, y: 9000), wasTaken: false)
+        // 머무는 동안 받을 곳에 시트가 붙었다.
+        let list = spot(1.1, of: one[0])
+        func hover() {
+            isHeld = true
+            TabDrag.step(two[0], at: list, now: 0)
+            TabDrag.step(two[0], at: list, now: 0.5)
+            #expect(bar(one[0]).isReceiving)
+            isHeld = false
+        }
+        hover()
+        let sheet = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        // 화면에 없는 윈도우에는 시트가 붙지 않는다.
+        one[0].orderFront(nil)
+        one[0].beginSheet(sheet)
+        for _ in 0..<100 where one[0].attachedSheet == nil { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        #expect(one[0].attachedSheet === sheet)
+        TabDrag.step(two[0], at: list, now: 0.6)
+        #expect(names(one[0]) == ["가", "나"] && names(two[0]) == ["다"] && two[0].alphaValue == 1 && !bar(one[0]).isReceiving)
+        one[0].endSheet(sheet)
+        // 받을 윈도우가 닫혔다.
+        hover()
+        documents.filter { own in one.contains { $0 === own.windowControllers.first?.window } }.forEach { $0.close() }
+        TabDrag.step(two[0], at: list, now: 0.7)
+        #expect(names(two[0]) == ["다"] && two[0].alphaValue == 1)
+    }
+
+    @Test("⎋로 그만두면 끌려고 누르기 전에 보던 문서로 돌아오고, 떼면 잡은 자리가 위에서 재어 포인터 아래에 온다")
+    func escapingAndGrip() throws {
+        defer { end() }
+        let all = try open(["가", "나", "다"], x: 0)
+        Tabs.select(all[2])
+        TabDrag.begin(all[2], at: NSPoint(x: 200, y: 680), from: all[0])
+        isEscaping = true
+        TabDrag.end(at: NSPoint(x: 1500, y: 400), wasTaken: false)
+        isEscaping = false
+        #expect(Tabs.isShown(all[0]) && names(all[0]) == ["가", "나", "다"])
+        let corner = NSPoint(x: 300, y: 720)
+        Tabs.detach(all[2], to: corner)
+        #expect(NSScreen.main != nil || (all[2].frame.minX == corner.x && all[2].frame.maxY == corner.y))
     }
 }

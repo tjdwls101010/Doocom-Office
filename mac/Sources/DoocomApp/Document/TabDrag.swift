@@ -1,22 +1,24 @@
 import AppKit
 import DoocomKit
 
-/// 열린 문서를 끌어 옮기는 일. 목록의 줄을 끌거나, 따로 뜬 윈도우의 제목 막대를 끌어 다른 윈도우의 사이드바에 놓는다. 받는 것은 언제나 사이드바다.
+/// 열린 문서를 끌어 옮기는 일. 탭을 끌거나, 따로 뜬 윈도우의 맨 윗줄의 빈 곳을 끌어 다른 윈도우의 탭 줄에 놓는다. 받는 것은 언제나 탭 줄이다.
 @MainActor
 enum TabDrag {
     /// 우리만의 형식이다. 본문이나 다른 앱이 파일이나 글로 받지 않는다.
     static let type = NSPasteboard.PasteboardType("\(Brand.current.bundleId).open-document")
     /// 지금 끌고 있는 문서의 윈도우
     private(set) static weak var dragged: NSWindow?
-    /// 끌기 시작할 때 포인터가 있던, 윈도우 안의 자리. 떼면 새 윈도우의 같은 자리가 포인터 아래에 온다.
+    /// 끌기 시작할 때 포인터가 있던, 윈도우의 왼쪽 위에서 잰 자리. 떼면 새 윈도우의 같은 자리가 포인터 아래에 온다. 전체 화면에서 떼면 높이가 달라지므로 위에서 잰다.
     private static var grip = CGPoint.zero
+    /// 끌려고 누르기 전에 보던 문서의 윈도우
+    private static weak var before: NSWindow?
 
-    // MARK: 줄을 끌 때
+    // MARK: 탭을 끌 때
 
-    static func begin(_ window: NSWindow, at point: NSPoint) {
-        dragged = window
+    static func begin(_ window: NSWindow, at point: NSPoint, from before: NSWindow? = nil) {
+        (dragged, self.before) = (window, before)
         let frame = (Tabs.all(with: window).first(where: Tabs.isShown) ?? window).frame
-        grip = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        grip = CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y)
         // 끄는 동안 문서를 옮기므로 치던 글자를 먼저 넣는다.
         for own in Tabs.all(with: window) { own.member?.finishTyping() }
     }
@@ -24,7 +26,8 @@ enum TabDrag {
     /// 탭을 받는 곳에 놓았다. `index`는 끄는 것까지 센, 문서들 가운데의 자리다.
     @discardableResult
     static func drop(into host: NSWindow, at index: Int) -> Bool {
-        guard let window = dragged, window.attachedSheet == nil, host.attachedSheet == nil else { return false }
+        // 끄는 동안 어느 쪽이든 닫혔을 수 있다.
+        guard let window = dragged, Set([window, host]).isSubset(of: Tabs.members()), window.attachedSheet == nil, host.attachedSheet == nil else { return false }
         let (group, index) = (Tabs.all(with: host), Tabs.place(amongDocuments: index, with: host))
         if let old = group.firstIndex(of: window) {
             let at = old < index ? index - 1 : index
@@ -39,11 +42,12 @@ enum TabDrag {
 
     /// 끝났다. 받은 곳이 없고, 두컴의 어느 윈도우도 아닌 곳에 단추를 놓았으면 새 윈도우로 뗀다.
     ///
-    /// ⎋로 그만둔 것도 받은 곳이 없다고 온다. 그때는 단추가 아직 눌려 있다.
+    /// ⎋로 그만둔 것도 받은 곳이 없다고 온다. 그때는 단추가 아직 눌려 있다. 전체 화면은 그 화면이 모두 두컴의 윈도우라, 줄 밖에 놓았으면 떼려는 것이다.
     static func end(at point: NSPoint, wasTaken: Bool) {
-        defer { dragged = nil }
-        guard let window = dragged, !wasTaken, !isPressed(), !isEscaping(), !isOverUs(point) else { return }
-        Tabs.detach(window, to: CGPoint(x: point.x - grip.x, y: point.y - grip.y), near: point)
+        defer { (dragged, before) = (nil, nil) }
+        if !wasTaken, isPressed() || isEscaping(), let window = dragged, let before, Tabs.all(with: window).contains(before) { Tabs.select(before) }
+        guard let window = dragged, Tabs.members().contains(window), !wasTaken, !isPressed(), !isEscaping(), !isOverUs(point) || Tabs.all(with: window).contains(where: { $0.styleMask.contains(.fullScreen) }) else { return }
+        Tabs.detach(window, to: CGPoint(x: point.x - grip.x, y: point.y + grip.y), near: point)
     }
 
     /// 이 자리에서 맨 앞에 보이는 것이 두컴의 윈도우인가. 다른 앱에 가려진 두컴 윈도우 위에 놓은 것은 밖에 놓은 것이다.
@@ -64,7 +68,7 @@ enum TabDrag {
         return nil
     }
 
-    // MARK: 제목 막대를 끌 때
+    // MARK: 윈도우를 끌 때
 
     private static var follower: Timer?
     private static var target: (member: any TabMember, since: TimeInterval)?
@@ -94,7 +98,9 @@ enum TabDrag {
             let host = target.flatMap { $0.member.landing?.isReceiving == true ? $0.member : nil }
             let index = host?.landing?.place(atScreen: point)
             stop(window)
-            if let host = host?.window, let index { merge(window, into: host, at: index) }
+            // 마지막으로 본 뒤에 어느 쪽이든 닫히거나 시트가 붙었을 수 있다.
+            let all = Tabs.members()
+            if let host = host?.window, let index, all.contains(host), all.contains(window), Tabs.isShown(host), !(Tabs.all(with: window) + [host]).contains(where: { $0.attachedSheet != nil }) { merge(window, into: host, at: index) }
             return
         }
         let over = receiver(at: point, for: window)

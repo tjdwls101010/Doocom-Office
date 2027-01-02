@@ -15,19 +15,19 @@ struct ReachTests {
         return bench
     }
 
-    @Test("초점이 본문, 사이드바, 속성 패널을 돌고, 닫힌 판은 건너뛴다. 판을 닫으면 초점이 본문으로 온다")
+    @Test("초점이 본문, 사이드바, 속성 패널, 탭 줄을 돌고, 닫힌 판은 건너뛴다. 판을 닫으면 초점이 본문으로 온다")
     func panes() throws {
         let bench = try open()
         let (workspace, window) = (bench.window.workspace, try #require(bench.window.window))
-        func here() -> String { FocusOrder.holds(workspace.sidebar, in: window) ? "사이드바" : FocusOrder.holds(workspace.inspector, in: window) ? "속성 패널" : window.firstResponder === bench.page ? "본문" : "\(String(describing: window.firstResponder))" }
+        func here() -> String { FocusOrder.holds(workspace.sidebar, in: window) ? "사이드바" : FocusOrder.holds(workspace.inspector, in: window) ? "속성 패널" : window.firstResponder === bench.page ? "본문" : window.firstResponder === workspace.tabs ? "탭 줄" : "\(String(describing: window.firstResponder))" }
         window.makeFirstResponder(bench.page)
         var seen: [String] = []
-        for _ in 0..<3 {
+        for _ in 0..<4 {
             bench.window.perform("view.focus.next")
             seen.append(here())
         }
-        #expect(seen == ["사이드바", "속성 패널", "본문"])
-        bench.window.perform("view.focus.previous")
+        #expect(seen == ["사이드바", "속성 패널", "탭 줄", "본문"])
+        for _ in 0..<2 { bench.window.perform("view.focus.previous") }
         #expect(here() == "속성 패널")
         bench.window.perform("view.inspector")
         workspace.layoutSubtreeIfNeeded()
@@ -39,7 +39,7 @@ struct ReachTests {
         bench.window.perform("view.sidebar")
         workspace.layoutSubtreeIfNeeded()
         bench.window.perform("view.focus.next")
-        #expect(here() == "본문" && workspace.status.message != nil)
+        #expect(here() == "탭 줄", "판을 모두 닫아도 탭 줄은 있다")
     }
 
     @Test("사이드바와 속성 패널에서 Tab은 그 안의 칸들을 돌아 처음으로 온다", arguments: [SidebarView.Pane.outline, .pages, .find])

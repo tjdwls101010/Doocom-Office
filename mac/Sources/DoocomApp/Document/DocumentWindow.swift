@@ -8,39 +8,26 @@ final class DocumentWindow: NSWindow {
     /// 도구의 글 칸들이 함께 쓰는 편집기
     override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? { object is NSSecureTextField ? super.fieldEditor(createFlag, for: object) : ownEditor }
 
-    var titleEditor: TitleEditor?
-
-    /// 제목을 그 자리에서 고친다. 저장한 적 없는 문서면 저장할 곳을 묻는다. 고칠 수 없으면 거짓이다.
+    /// 탭에서 이름을 고친다. 저장한 적 없는 문서면 저장할 곳을 묻는다. 고칠 수 없으면 거짓이다.
     @discardableResult
     func editTitle() -> Bool {
-        guard titleEditor == nil, attachedSheet == nil, let own = windowController as? DocumentWindowController, let document = own.document as? NSDocument else { return titleEditor != nil }
-        guard document.fileURL != nil else {
+        guard attachedSheet == nil, let own = windowController as? DocumentWindowController, let document = own.document as? NSDocument else { return false }
+        if own.workspace.tabs.naming != nil { return true }
+        guard let url = document.fileURL else {
             document.save(nil)
             return true
         }
-        titleEditor = TitleEditor(self, document, say: { [weak own] in own?.say($0, isUrgent: true) }, finish: { [weak self] in self?.makeFirstResponder(self?.page) })
-        return titleEditor != nil
+        let file = FileRename(url)
+        return own.workspace.tabs.rename(ObjectIdentifier(own), file, commit: { [weak own, weak document] typed in
+            guard let document, case .refused(let trouble) = file.rename(to: typed, now: document.fileURL, presenter: document, moved: { document.fileURL = $0 }) else { return true }
+            own?.say(trouble, isUrgent: true)
+            return false
+        }, onEnd: { [weak own] hadFocus in if hadFocus { own?.returnToDocument() } })
     }
 
-    /// 제목을 눌렀다 떼면 고치고, 누른 채 끌면 창을 옮긴다. 제목 막대는 AppKit의 것이라 거기까지 가기 전에 본다.
     override func sendEvent(_ event: NSEvent) {
         if Tabs.ignores(event, for: self) || (windowController as? DocumentWindowController)?.peeker.takes(event) == true { return }
-        let isPlain = event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift])
-        guard event.type == .leftMouseDown, event.clickCount == 1, isPlain, isKeyWindow, titleEditor == nil, isOnTitle(event.locationInWindow) else { return super.sendEvent(event) }
-        while let next = nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
-            if next.type == .leftMouseUp {
-                editTitle()
-                return
-            }
-            if hypot(next.locationInWindow.x - event.locationInWindow.x, next.locationInWindow.y - event.locationInWindow.y) > 3 { return performDrag(with: event) }
-        }
-    }
-
-    private func isOnTitle(_ point: NSPoint) -> Bool {
-        guard let title = TitleEditor.title(of: self) else { return false }
-        let width = min(title.frame.width, (title.stringValue as NSString).size(withAttributes: [.font: title.font ?? .titleBarFont(ofSize: 0)]).width + 6)
-        let at = title.convert(point, from: nil)
-        return title.bounds.contains(at) && at.x <= width
+        super.sendEvent(event)
     }
 
     /// 초점이 본문, 표, 찾기 칸, 목록 어디에 있어도 탭을 바꾸는 글쇠가 먼저다.
@@ -55,7 +42,10 @@ final class DocumentWindow: NSWindow {
     }
 
     /// ⌘W. macOS는 닫기 단추를 누르는 것으로 하므로, 그대로 두면 단추와 같이 탭을 모두 닫는다.
-    override func performClose(_ sender: Any?) { Closing.start(.tab, at: self) }
+    override func performClose(_ sender: Any?) {
+        (windowController as? DocumentWindowController)?.workspace.tabs.finishNaming()
+        Closing.start(.tab, at: self)
+    }
 
     @objc private func pressClose(_ sender: NSButton) { Closing.start(.window, at: self) }
 
