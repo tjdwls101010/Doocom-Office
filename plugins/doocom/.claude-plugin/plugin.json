@@ -1,6 +1,6 @@
 {
-  "name": "hancom",
-  "version": "1.0.0",
+  "name": "doocom",
+  "version": "1.1.0",
   "description": "Make and change Hancom Office (한/글) documents, HWPX and HWP, with the doocom command line tool",
   "author": {
     "name": "Doocom Office",

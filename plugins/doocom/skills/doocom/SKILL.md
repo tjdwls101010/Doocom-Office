@@ -1,5 +1,5 @@
 ---
-name: hancom
+name: doocom
 description: >-
   Make and change Hancom Office (한/글) documents, HWPX or HWP: write a report, plan, official letter or minutes from notes or a manuscript, fill in a form someone sent, change parts of an existing document, write new content in the look of another document, take the pictures out of one, or convert between HWP and HWPX.
   Use it whenever the result is to be a 한/글 file, even when the user only says 한글 문서 or names no format while working on one.
@@ -7,7 +7,7 @@ description: >-
   Not for only reading, searching or summarizing such files, or for Word, PowerPoint, Excel or PDF output.
 ---
 
-# hancom
+# doocom
 
 `doocom` reads, edits, draws and converts HWP and HWPX, and its `--help` is enough to use it. It is on PATH or inside the app, at `/Applications/Doocom Office.app/Contents/Helpers/doocom`; releases are at https://github.com/tjdwls101010/Doocom-Office/releases.
 

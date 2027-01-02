@@ -30,5 +30,5 @@ doocom inspect --open                   # 앱에 열어 둔 문서
 Claude Code를 쓰면 스킬을 설치해 두는 편이 낫습니다. "한글로 보고서 써 줘", "이 양식 채워 줘"라고만 해도 `doocom`과 템플릿을 찾아 씁니다. `doocom`은 따로 설치해야 합니다.
 
 ```
-/plugin install hancom --marketplace tjdwls101010/Doocom-Office
+/plugin install doocom --marketplace tjdwls101010/Doocom-Office
 ```
