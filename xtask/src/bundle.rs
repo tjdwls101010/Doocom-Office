@@ -89,6 +89,11 @@ pub fn bundle() -> Result<()> {
     brand.fill("mac/Resources/Info.plist", &contents.join("Info.plist"))?;
     icons(&contents.join("Resources"))?;
     updater(built.with_file_name("Sparkle.framework"), &contents)?;
+    // 설정에서 켜면 앱이 이 폴더를 가리키는 링크를 둔다. 저장소의 플러그인과 같은 글이다.
+    fs::create_dir_all(contents.join("Resources/Skills"))?;
+    run(Command::new("ditto")
+        .arg(Path::new("plugins/doocom/skills").join(&brand.cli_name))
+        .arg(contents.join("Resources/Skills").join(&brand.cli_name)))?;
     // 두컴 AI가 띄운 AI는 이것으로 열린 문서에 닿는다.
     let helper = contents.join("Helpers").join(&brand.cli_name);
     fs::create_dir_all(contents.join("Helpers"))?;
