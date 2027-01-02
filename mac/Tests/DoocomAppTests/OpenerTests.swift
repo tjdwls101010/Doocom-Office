@@ -182,21 +182,21 @@ struct OpenerTests {
         }
     }
 
-    @Test("첫 화면의 한 줄은 다른 앱이 열 때만 있고, 닫거나 바꾸면 사라져 다시 보이지 않는다")
+    @Test("홈의 한 줄은 다른 앱이 열 때만 있고, 닫거나 바꾸면 사라져 다시 보이지 않는다")
     func offer() async throws {
         try await settled {
             for closes in [true, false] {
                 let (own, _) = make(Self.all("Hancom Office HWP Viewer"))
                 var done = 0
                 let offer = OpenerOffer(own) { done += 1 }
-                let view = StartView(recents: [], offer: offer)
+                let view = HomeView(recents: { [] }, offer: offer)
                 let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: true)
                 window.contentView = view
                 for (looks, appearance) in Screen.appearances {
                     window.appearance = NSAppearance(named: appearance)
                     view.layoutSubtreeIfNeeded()
                     #expect(Screen.faults(in: view).isEmpty, "\(Screen.faults(in: view))")
-                    try Screen.shoot(view, "여는 앱-첫 화면-\(looks)")
+                    try Screen.shoot(view, "여는 앱-홈-\(looks)")
                 }
                 #expect(offer.descendants(NSTextField.self).first?.stringValue == "한글 문서가 Hancom Office HWP Viewer로 열립니다")
                 let button = try #require(offer.descendants(ToolButton.self).first { $0.title == (closes ? "이 안내 닫기" : "두컴으로 열기") })

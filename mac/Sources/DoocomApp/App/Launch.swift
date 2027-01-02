@@ -199,35 +199,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// 떠 있는 그 이름의 창
     func panel(_ title: String) -> NSWindow? { panels[title] }
 
-    private func showStart(returning: Bool = false) {
-        show(Brand.current.name, isFresh: true) { [preferences] in
-            let recents = NSDocumentController.shared.recentDocumentURLs.map { url in
-                StartView.Recent(url: url, modified: try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
-            }
+    private func showStart() {
+        show(Brand.current.name, isResizable: true, isFresh: true) { [preferences] in
+            let controller = NSDocumentController.shared as? DocumentController
             let looks = LookCards.needed(preferences) ? LookCards(preferences) : nil
             Openers.shared.refresh()
             // 한 번에 하나만 묻는다. 옮길 자리에서 켰으면 바꿀 수 없으니 권하지 않는다.
             let offers = looks == nil && !preferences.hasSeenOpener && !Openers.shared.hasTaken && Openers.shared.now != .ours && Openers.isSettled()
-            let view = StartView(recents: recents, looks: looks, offer: offers ? OpenerOffer(.shared) { preferences.hasSeenOpener = true } : nil, returning: returning)
-            view.onTemplates = { [weak self] in self?.showTemplates() }
+            let view = HomeView(recents: { DocumentController.recents.find() }, looks: looks, offer: offers ? OpenerOffer(.shared) { preferences.hasSeenOpener = true } : nil) { [weak self] in self?.act(.settings) }
             view.onUpdate = { [weak self] in self?.act(.update) }
-            view.onNew = { (NSDocumentController.shared as? DocumentController)?.make($0) }
+            view.onNew = { controller?.make($0) }
+            view.onTemplate = { controller?.make($0) }
             view.onOpen = { NSDocumentController.shared.openDocument(nil) }
-            view.onRecent = { url in
-                NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in if let error { NSApp.presentError(error) } }
-            }
+            view.onFiles = { files in Task { await controller?.open(files) } }
+            view.onRemove = { controller?.forget($0) }
             return view
         }
+        panel(Brand.current.name)?.contentMinSize = NSSize(width: 640, height: 428)
     }
 
-    /// 첫 화면과 같은 창에서 고른다. 첫 화면을 보던 중이면 거기로 돌아갈 수 있고, 메뉴로 바로 왔으면 닫는 것이 돌아가는 것이다.
+    /// 홈을 보고 있었으면 그 자리에서 템플릿으로 바뀐다.
     private func showTemplates() {
-        let own = panels[Brand.current.name].flatMap { $0.isVisible ? $0 : nil }
-        if let own, own.contentView is TemplateGallery { return own.makeKeyAndOrderFront(nil) }
-        let returns = own?.contentView is StartView
-        show(Brand.current.name, isFresh: true) {
-            TemplateGallery(returns: returns, onStart: { (NSDocumentController.shared as? DocumentController)?.make($0) }, onLeave: { [weak self] in returns ? self?.showStart(returning: true) : self?.panels[Brand.current.name]?.close() })
-        }
+        if panel(Brand.current.name)?.isVisible != true { showStart() }
+        let window = panel(Brand.current.name)
+        window?.makeKeyAndOrderFront(nil)
+        guard let home = window?.contentView as? HomeView, home.place != .templates else { return }
+        home.show(.templates)
+        home.focusStart()
     }
 }
 
@@ -246,4 +244,10 @@ extension AppDelegate: NSMenuItemValidation {
         if action == .update { return Updates.shared.isAvailable }
         return [.start, .templates, .settings, .about, .shortcutHelp, .website].contains(action)
     }
+}
+
+/// 열자마자 글쇠를 받을 곳을 아는 화면
+@MainActor
+protocol OpeningScreen: NSView {
+    var start: NSView? { get }
 }

@@ -35,7 +35,7 @@ struct WaitingTests {
         let (reveal, clock) = (FileLook.reveal, ContinuousClock())
         defer { FileLook.reveal = reveal }
         var shown: [String] = []
-        FileLook.reveal = { shown.append($0.lastPathComponent) }
+        FileLook.reveal = { shown += $0.map(\.lastPathComponent) }
         let start = clock.measure { bench.window.export("pdf", to: url) }
         #expect(bench.window.exporting != nil && act(bench)?.title == "중단")
         bench.page.insertText("나중에 친 글", replacementRange: NSRange(location: NSNotFound, length: 0))

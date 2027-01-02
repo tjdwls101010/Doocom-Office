@@ -5,7 +5,7 @@ import Testing
 
 @testable import DoocomApp
 
-/// 설정, 첫 화면, 도움말
+/// 설정, 템플릿 갤러리, 도움말
 @MainActor
 struct AppWindowTests {
     private func check(_ view: NSView, _ name: String) throws {
@@ -21,51 +21,12 @@ struct AppWindowTests {
         }
     }
 
-    @Test("첫 화면")
-    func start() throws {
-        let day = Date(timeIntervalSinceNow: -86400)
-        let recents = ["2026년 사업 추진 계획.hwpx", "회의록(12월 3주).hwp", "출장 신청서 양식.hwp"].enumerated().map { StartView.Recent(url: URL(filePath: "/Users/someone/Documents/업무/2026/\($0.element)"), modified: day.addingTimeInterval(Double($0.offset) * -200_000)) }
-        try check(StartView(recents: recents), "첫 화면")
-        try check(StartView(recents: []), "첫 화면-처음")
-    }
-
     @Test("이름의 앞을 치면 그 문서가 골라진다. 두벌식의 낱자와 첫소리와 영어를 모두 안다")
     func typingNames() {
         let names = ["2026년 사업 추진 계획.hwpx", "회의록(12월).hwp", "Report.hwp", "값과 몫.hwpx", "사업 회의.hwp"]
         for (typed, row) in [("ㅎㅗㅣㅇㅡㅣ", 1), ("ㅎㅇㄹ", 1), ("ㅎ", 1), ("rep", 2), ("ㄱㅏㅂㅅ", 3), ("ㅅㅏㅇㅓㅂ", 4), ("20", 0), ("추진", 0)] { #expect(Hangul.first(typed: typed, in: names) == row, "\(typed)") }
         #expect(Hangul.first(typed: "ㅎㅇ", in: names.map(\.decomposedStringWithCanonicalMapping)) == 1, "Finder의 이름은 풀어쓴 한글일 때가 많다")
         #expect(Hangul.first(typed: "ㅋㅋ", in: names) == nil && Hangul.first(typed: "", in: names) == nil)
-    }
-
-    @Test("첫 화면은 첫 줄에 초점을 두고 Return으로 연다. 문서 창이 나타나야 닫히고, 다시 불러도 창은 하나다")
-    func startKeys() throws {
-        let picture = FileLook.picture
-        defer { FileLook.picture = picture }
-        var asked: [String] = []
-        FileLook.picture = { url, _, done in asked.append(url.lastPathComponent); done(NSImage(size: CGSize(width: 38, height: 52))) }
-        let recents = ["가.hwpx", "나.hwp", "다.hwp"].map { StartView.Recent(url: URL(filePath: "/tmp/\($0)"), modified: nil) }
-        let view = StartView(recents: recents)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: true)
-        window.contentView = view
-        view.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
-        let table = try #require(view.start as? NSTableView)
-        #expect(table.selectedRow == 0 && Set(asked) == ["가.hwpx", "나.hwp", "다.hwp"])
-        var opened: [String] = []
-        view.onRecent = { opened.append($0.lastPathComponent) }
-        func press(_ code: UInt16, _ text: String) throws { table.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))) }
-        try press(0x24, "\r")
-        try press(0x25, "ㄷ")
-        try press(0x24, "\r")
-        #expect(opened == ["가.hwpx", "다.hwp"])
-        #expect(table.menu?.items.map(\.title) == ["열기", "Finder에서 보기"])
-        // 창은 하나다.
-        let app = AppDelegate(preferences: Preferences(store: nil))
-        app.show("첫 화면", isFresh: true) { StartView(recents: recents) }
-        let first = try #require(app.panel("첫 화면"))
-        defer { first.close() }
-        app.show("첫 화면", isFresh: true) { StartView(recents: []) }
-        #expect(app.panel("첫 화면") === first && (first.contentView as? StartView)?.start is NSButton)
     }
 
     /// 뒤에서 여는 템플릿을 기다린다.
@@ -77,7 +38,7 @@ struct AppWindowTests {
     @Test("갤러리")
     func gallery() throws {
         for template in Template.all {
-            let view = TemplateGallery(returns: template.key != "plan", onStart: { _ in }, onLeave: {})
+            let view = TemplateGallery(onStart: { _ in }, onLeave: {})
             let table = try #require(view.start as? NSTableView)
             let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable], backing: .buffered, defer: true)
             window.contentView = view
@@ -87,30 +48,26 @@ struct AppWindowTests {
         }
     }
 
-    @Test("갤러리는 글쇠만으로 고르고 연다. 첫 화면에서 왔으면 그 칸으로 돌아가고, 메뉴로 바로 왔으면 닫힌다")
+    @Test("갤러리는 글쇠만으로 고르고 연다. 홈에서 왔든 메뉴로 왔든 ⎋를 누르면 최근 문서로 돌아간다")
     func galleryKeys() throws {
         func press(_ view: NSView, _ code: UInt16, _ text: String) throws { view.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))) }
         let app = AppDelegate(preferences: Preferences(store: nil))
         app.act(.templates)
         let window = try #require(app.panel(Brand.current.name))
         defer { window.close() }
-        let alone = try #require(window.contentView as? TemplateGallery)
-        #expect(!alone.descendants(ToolButton.self).contains { $0.title == "템플릿" }, "돌아갈 첫 화면이 없다")
-        try press(try #require(alone.start), 0x35, "\u{1b}")
-        #expect(!window.isVisible)
-        // 첫 화면에서 들어간 길
-        app.act(.start)
-        (window.contentView as? StartView)?.onTemplates()
-        let gallery = try #require(window.contentView as? TemplateGallery)
-        #expect(window.isVisible && window.firstResponder === gallery.start && gallery.descendants(ToolButton.self).contains { $0.title == "템플릿" })
+        let home = try #require(window.contentView as? HomeView)
+        let first = try #require(home.descendant(TemplateGallery.self))
+        #expect(home.place == .templates && window.firstResponder === first.start)
+        try press(try #require(first.start), 0x35, "\u{1b}")
+        #expect(window.isVisible && home.place == .recents && home.descendant(TemplateGallery.self) == nil && window.firstResponder === home.start)
+        // 홈을 보다 메뉴로 와도 같은 윈도우다. 보던 것을 다시 만들지 않는다.
         app.act(.templates)
-        #expect(window.contentView === gallery, "보던 것을 다시 만들지 않는다")
-        try press(try #require(gallery.start), 0x35, "\u{1b}")
-        let start = try #require(window.contentView as? StartView)
-        #expect((window.firstResponder as? NSButton)?.title == "템플릿에서 시작하기" && window.firstResponder === start.start)
+        let gallery = try #require(home.descendant(TemplateGallery.self))
+        app.act(.templates)
+        #expect(window.contentView === home && home.descendant(TemplateGallery.self) === gallery && window.firstResponder === gallery.start)
         // 고르는 글쇠
         var picked: [String] = []
-        let view = TemplateGallery(returns: false, onStart: { picked.append($0.key) }, onLeave: {})
+        let view = TemplateGallery(onStart: { picked.append($0.key) }, onLeave: {})
         let holder = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: true)
         holder.contentView = view
         view.layoutSubtreeIfNeeded()
@@ -256,7 +213,7 @@ struct AppWindowTests {
         #expect(two.value == "solid", "쓸 수 없는 카드가 골라져 보이지 않는다")
     }
 
-    @Test("모습을 고른 적이 없으면 리퀴드로 시작하고 첫 화면이 묻는다. 화살표는 미리 보기이고 누르거나 Return으로 정하며, 정하지 않고 떠나면 리퀴드로 돌아온다")
+    @Test("모습을 고른 적이 없으면 리퀴드로 시작하고 홈이 묻는다. 화살표는 미리 보기이고 누르거나 Return으로 정하며, 정하지 않고 떠나면 리퀴드로 돌아온다")
     func firstLook() throws {
         let obstacle = Look.obstacle
         defer { Look.obstacle = obstacle; Look.wear(.init(.solid)) }
@@ -268,7 +225,7 @@ struct AppWindowTests {
         let window = try #require(app.panel(Brand.current.name))
         defer { window.close() }
         func says(_ text: String) -> Bool { window.contentView?.descendant(LookCards.self)?.descendants(NSTextField.self).contains { $0.stringValue.contains(text) } ?? false }
-        let start = try #require(window.contentView as? StartView)
+        let start = try #require(window.contentView as? HomeView)
         #expect(window.firstResponder === start.start && start.start != nil, "첫 초점은 하려던 일에 둔다")
         let grid = try #require(start.descendant(PickGrid.self))
         func key(_ code: UInt16) throws { grid.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))) }
@@ -278,7 +235,7 @@ struct AppWindowTests {
         #expect(Look.now.cover == nil && window.isOpaque && preferences.look == nil && says("솔리드를 미리 보고"), "보기만 했다")
         window.makeFirstResponder(start.start)
         #expect(Look.now.cover == Look.usualCover && !window.isOpaque && preferences.look == nil && says("지금은 리퀴드입니다"))
-        // 창을 닫거나 첫 화면을 다시 불러도 그렇다. 그때는 초점을 잃었다는 말이 오지 않는다.
+        // 창을 닫거나 홈을 다시 불러도 그렇다. 그때는 초점을 잃었다는 말이 오지 않는다.
         for leaving in [{ window.close() }, { app.act(.start) }, { NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window) }] {
             app.act(.start)
             let own = try #require(window.contentView?.descendant(PickGrid.self))
@@ -289,7 +246,7 @@ struct AppWindowTests {
             #expect(Look.now.cover == Look.usualCover && preferences.look == nil)
         }
         app.act(.start)
-        let fresh = try #require(window.contentView as? StartView)
+        let fresh = try #require(window.contentView as? HomeView)
         let again = try #require(fresh.descendant(PickGrid.self))
         func key2(_ code: UInt16) throws { again.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))) }
         window.makeFirstResponder(again)
@@ -308,7 +265,7 @@ struct AppWindowTests {
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         #expect(says("대비 증가"))
         Look.obstacle = { nil }
-        // 설정에서 비침을 바꾼 뒤에 첫 화면의 카드를 눌러도 그 비침이 남는다. 카드는 설정에서 고른 것을 따라 보인다.
+        // 설정에서 비침을 바꾼 뒤에 홈의 카드를 눌러도 그 비침이 남는다. 카드는 설정에서 고른 것을 따라 보인다.
         preferences.look = .init(.solid, cover: 0.1)
         #expect(again.value == "solid")
         _ = (again.accessibilityChildren()?[1] as? NSAccessibilityElement)?.accessibilityPerformPress()
@@ -317,9 +274,8 @@ struct AppWindowTests {
         let tall = window.frame
         app.act(.start)
         #expect(app.panel(Brand.current.name)?.contentView?.descendant(PickGrid.self) == nil)
-        // 카드가 빠진 만큼 창도 줄고, 위쪽 끝은 그대로다. 카드가 창의 폭을 넓히지도 않는다.
         window.layoutIfNeeded()
-        #expect(window.frame.height == tall.height - 140 && window.frame.maxY == tall.maxY && tall.width == 760 && window.frame.width == 760, "\(tall) \(window.frame)")
+        #expect(window.frame == tall, "카드가 빠져도 윈도우는 그대로다")
         Look.obstacle = { .oldSystem }
         #expect(!LookCards.needed(Preferences(store: nil)))
         Look.obstacle = { nil }
@@ -334,7 +290,7 @@ struct AppWindowTests {
         let grid3 = try #require(cards.descendant(PickGrid.self))
         _ = (grid3.accessibilityChildren()?[1] as? NSAccessibilityElement)?.accessibilityPerformPress()
         #expect(new.look == .init(.liquid) && !LookCards.needed(new) && said.last?.contains("리퀴드로 정했습니다") == true)
-        try check(StartView(recents: [], looks: LookCards(Preferences(store: nil))), "첫 화면-모습 고르기")
+        try check(HomeView(recents: { [] }, looks: LookCards(Preferences(store: nil))), "홈-모습 고르기")
     }
 
     @Test("관하여 창에는 만든 사람과 알릴 곳이 있고, 모두 글쇠로 닿는다")

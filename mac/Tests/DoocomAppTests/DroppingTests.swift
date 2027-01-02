@@ -134,7 +134,7 @@ struct DroppingTests {
         DocumentDrop.open = { opened.append($0.lastPathComponent) }
         func files(_ names: [String]) -> NSPasteboard { board { $0.writeObjects(names.map { URL(fileURLWithPath: "/tmp/\($0)") } as [NSURL]) } }
         let recorded = session.recorded
-        let start = StartView(recents: [])
+        let start = HomeView(recents: { [] })
         for own in [view, bench.window.workspace, start] as [NSView] {
             let drag = Drag(files(["가.hwp", "나.HWPX"]), at: try place("s1/p5", 2))
             #expect(own.draggingEntered(drag) == .copy && own.performDragOperation(drag))

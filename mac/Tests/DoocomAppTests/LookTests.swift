@@ -311,7 +311,7 @@ struct LookTests {
         let (numbering, _) = try open(.numbering, in: bench)
         #expect(numbering.view.stops.contains { ($0 as? PushButton)?.title == "글머리표·번호 제거" })
         numbering.close()
-        #expect(StartView(recents: []).descendants(PushButton.self).map(\.title) == ["문서 열기…"], "연 것이 없는데 ‘다른’ 문서라고 하지 않는다")
+        #expect(HomeView(recents: { [] }).descendants(PushButton.self).filter { !$0.isHidden }.map(\.title) == ["문서 열기…"])
     }
 
     @Test("수식의 속성에는 수식에 할 수 있는 것만 있다")
