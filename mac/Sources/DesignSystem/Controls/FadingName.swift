@@ -4,7 +4,8 @@ import AppKit
 @MainActor
 public final class FadingName: NSView, ShowsAccent {
     private var (words, side, isStrong) = ("", "", false)
-    private static let fade: CGFloat = 20
+    /// 좁으면 덜 흐린다. 그대로 두면 좁은 탭에서 이름의 절반이 지워진다.
+    private static func fade(_ width: CGFloat) -> CGFloat { min(20, width * 0.35) }
 
     public func show(_ text: String, _ side: String?, isStrong: Bool) {
         (words, self.side, self.isStrong) = (text, side ?? "", isStrong)
@@ -33,7 +34,7 @@ public final class FadingName: NSView, ShowsAccent {
         text.draw(at: CGPoint(x: rect.minX, y: ((bounds.height - size.height) / 2).rounded()))
         if size.width > rect.width + 0.5, let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(), colors: [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)] as CFArray, locations: nil) {
             context.setBlendMode(.destinationIn)
-            context.drawLinearGradient(gradient, start: CGPoint(x: rect.maxX - Self.fade, y: 0), end: CGPoint(x: rect.maxX, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            context.drawLinearGradient(gradient, start: CGPoint(x: rect.maxX - Self.fade(rect.width), y: 0), end: CGPoint(x: rect.maxX, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         }
         context.endTransparencyLayer()
         context.restoreGState()

@@ -110,7 +110,10 @@ final class RibbonView: NSView, ShowsAccent {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        guard let index = tabFrames().firstIndex(where: { $0.contains(point) }) else { return super.mouseDown(with: event) }
+        guard let index = tabFrames().firstIndex(where: { $0.contains(point) }) else {
+            // 탭 줄의 빈 곳은 도구 막대의 빈 곳처럼 윈도우의 손잡이다. 문서 탭이 많으면 맨 윗줄에는 잡을 곳이 거의 없다.
+            return point.y < Self.tabHeight ? TitleBar.press(event, in: window) : super.mouseDown(with: event)
+        }
         // 고른 탭을 두 번 누르면 접는다.
         if event.clickCount == 2, index == selected { return host.perform("view.ribbon.open") }
         if !isOpen { host.perform("view.ribbon.open") }

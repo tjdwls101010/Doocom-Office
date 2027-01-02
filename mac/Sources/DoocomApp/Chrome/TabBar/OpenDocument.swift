@@ -42,13 +42,21 @@ struct OpenDocument: Equatable {
         return [file.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "아직 저장한 적이 없는 문서", bound, when, mark == .unsaved ? nil : mark?.told].compactMap { $0 }.joined(separator: "\n")
     }
 
-    /// 이름이 같은 것끼리는 확장자를, 그것도 같으면 폴더의 이름을 붙인다.
+    /// 이름이 같은 것끼리는 확장자를, 그것도 같으면 폴더의 이름을 붙인다. 폴더의 이름까지 같으면 갈릴 때까지 위로 올라간다.
     static func told(apart all: [OpenDocument]) -> [OpenDocument] {
         all.map { own in
             var own = own
-            let twins = all.filter { $0.name == own.name && $0.id != own.id }
-            guard !twins.isEmpty, let file = own.file else { return own }
-            own.hint = twins.contains { $0.file?.pathExtension == file.pathExtension } ? file.deletingLastPathComponent().lastPathComponent : file.pathExtension
+            guard let file = own.file else { return own }
+            let twins = all.filter { $0.name == own.name && $0.id != own.id }.compactMap(\.file)
+            guard !twins.isEmpty else { return own }
+            let alike = twins.filter { $0.pathExtension == file.pathExtension }
+            guard !alike.isEmpty else {
+                own.hint = file.pathExtension
+                return own
+            }
+            let folders = { (url: URL, count: Int) in url.deletingLastPathComponent().pathComponents.suffix(count).joined(separator: "/").replacing(":", with: "/") }
+            let most = file.pathComponents.count - 1
+            own.hint = folders(file, (1...max(1, most)).first { count in !alike.contains { folders($0, count) == folders(file, count) } } ?? 1)
             return own
         }
     }

@@ -507,6 +507,8 @@ private final class Bar: Surface {
         super.init(Palette.frame)
     }
     override func accessibilityChildren() -> [Any]? { order.filter { !$0.isHidden } }
+    /// 간결 구성에서 도구 사이의 빈 곳. 리본이 있으면 리본이 받는다.
+    override func mouseDown(with event: NSEvent) { TitleBar.press(event, in: window) }
 }
 
 /// 본문이 놓이는 바닥. 빈 곳은 누르지 못한다.

@@ -133,6 +133,8 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
         stance.guest = widths.guest.map { documents[$0].id }
         let y = (Self.height - TabPlate.height) / 2
         home.frame.origin = CGPoint(x: start - Self.gap - HomeTab.width, y: y)
+        // 좁아져 줄에서 빠진 탭에 초점이 남으면 화살표가 듣지 않는다.
+        if let focused, !stops.contains(focused) { self.focused = current.map(Stop.tab) ?? .home }
         // 끄는 동안의 자리는 끄는 쪽이 정한다.
         if sliding != nil { return }
         let (places, width) = opened ?? (widths.places, widths.width)
@@ -164,6 +166,8 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
 
     /// 읽는 차례는 만든 차례가 아니라 놓인 차례다.
     override func accessibilityChildren() -> [Any]? { stops.compactMap(view) }
+    override func accessibilityTabs() -> [Any]? { stops.compactMap(view).filter { $0 is TabPlate } }
+    override func accessibilityValue() -> Any? { current.map(Stop.tab).flatMap(view) ?? home }
 
     // MARK: 마우스
 
@@ -180,21 +184,32 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
     private func cell(at point: CGPoint) -> TabCell? { cells.first { !$0.isHidden && $0.frame.contains(point) } }
 
     override func mouseDown(with event: NSEvent) {
-        // 이름을 고치다 줄의 다른 곳을 눌렀으면 바깥을 누른 것이다.
-        if naming != nil { onLeave() }
         let point = place(event)
-        if home.frame.contains(point) { return onHome() }
-        guard let cell = cell(at: point) else {
+        let (isHome, cell) = (home.frame.contains(point), cell(at: point))
+        // 이름을 고치다 줄의 다른 곳을 눌렀으면 바깥을 누른 것이다. 끝나면 탭의 폭이 바뀌므로, 무엇을 눌렀는지는 그 전에 정한다.
+        if naming != nil { onLeave() }
+        if isHome {
+            home.isPressed = true
+            onHome()
+            while let next = Self.next(), next.type != .leftMouseUp {}
+            return home.isPressed = false
+        }
+        guard let cell else {
             // 빈 곳은 제목 막대다. 두지 않아도 macOS가 윈도우를 옮기지만, 그때는 움직이기 시작한다는 알림이 없어 다른 윈도우의 줄에 합칠 수 없다(`TabDrag.follow`).
-            return event.clickCount == 2 ? TitleBar.doubleClick(window) : window?.performDrag(with: event) ?? ()
+            return TitleBar.press(event, in: window)
         }
         let id = cell.document.id
         if event.modifierFlags.contains(.command) { return pop(folderMenuOf(id), under: cell) }
-        if event.clickCount == 2 { return onRename(id) }
+        // 잇달아 닫다 보면 다른 탭이 포인터 아래로 온다. 같은 탭을 두 번 눌렀을 때만이다.
+        defer { Self.pressed = id }
+        if event.clickCount == 2, Self.pressed == id { return onRename(id) }
         if id != current { onPick(id) }
         // 뒤의 탭이었으면 이제 다른 윈도우가 앞이다. 같은 누름의 끌기는 앱으로 이어서 오고, 움직일 것은 새로 보이는 줄이다.
         (barOf(id) ?? self).track(id, event, from: point)
     }
+
+    /// 마지막으로 누른 탭. 첫 누름이 다른 윈도우를 앞으로 꺼내므로 줄마다가 아니라 하나다.
+    private static var pressed: ObjectIdentifier?
 
     override func otherMouseUp(with event: NSEvent) {
         if event.buttonNumber == 2, let cell = cell(at: place(event)) { close(cell.document.id) }
@@ -218,9 +233,10 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
 
     /// 탭이 바뀌면 포인터가 움직이지 않아도 새 줄의 탭 위에 있다.
     func lookForPointer() {
-        guard let window, window.isVisible else { return }
-        let at = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        guard let window else { return }
+        let at = convert(window.convertPoint(fromScreen: Self.pointer()), from: nil)
         point(at: bounds.contains(at) ? at : nil)
+        layoutSubtreeIfNeeded()
     }
 
     // MARK: 끌기
@@ -245,6 +261,8 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
     private func track(_ id: ObjectIdentifier, _ event: NSEvent, from point: CGPoint) {
         guard let window, window.attachedSheet == nil else { return }
         let start = Self.pointer()
+        cell(id)?.isPressed = true
+        defer { cells.forEach { $0.isPressed = false } }
         while let next = Self.next() {
             let at = Self.pointer()
             switch next.type {
@@ -258,7 +276,7 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
                 if sliding == nil {
                     guard hypot(at.x - start.x, at.y - start.y) > 3 else { continue }
                     // 하나뿐이면 뗄 것이 없다. 윈도우를 옮긴다.
-                    if documents.count < 2 { return window.performDrag(with: event) }
+                    if documents.count < 2 { return TitleBar.press(event, in: window) }
                     startSlide(id)
                 }
                 let here = convert(window.convertPoint(fromScreen: at), from: nil)
@@ -400,12 +418,18 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
         let isClosed = onClose(id)
         Self.isClosing = false
         // 저장할지 묻는 동안 폭을 잡아 둘 까닭이 없다.
-        if !isClosed { onHold(nil) }
+        if !isClosed { return onHold(nil) }
+        // 포인터가 가만히 있어도 다음 탭의 닫기가 나온다.
+        arrange(isMoving: false)
+        lookForPointer()
     }
 
     // MARK: 이름 변경
 
     private(set) var naming: NameField?
+
+    /// 이 문서를 떠나거나 닫는다. 바깥을 누른 것처럼, 친 이름으로 바꾼다.
+    func finishNaming() { naming?.finish() }
 
     /// 이 탭에서 이름을 고친다. 저마다의 뜻은 `NameField`와 같다.
     func rename(_ id: ObjectIdentifier, _ file: FileRename, commit: @escaping (String) -> Bool, onEnd: @escaping (_ hadFocus: Bool) -> Void) -> Bool {
@@ -470,14 +494,14 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
     override var accessibilityFocusedUIElement: Any? { focused.flatMap { view($0) } ?? self }
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == KeyStroke.escape.code { return onLeave() }
         guard let focused, let at = stops.firstIndex(of: focused) else { return super.keyDown(with: event) }
         switch event.specialKey {
         case .leftArrow: move(to: at - 1)
         case .rightArrow: move(to: at + 1)
         case .carriageReturn, .enter: act(focused)
         default:
-            if event.characters == " " { return act(focused) }
-            event.keyCode == KeyStroke.escape.code ? onLeave() : super.keyDown(with: event)
+            event.characters == " " ? act(focused) : super.keyDown(with: event)
         }
     }
 
@@ -503,11 +527,17 @@ enum TitleBar {
     /// 시험은 이 Mac의 설정 대신 이것을 바꾼다.
     static var action: () -> String? = { UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") }
 
+    /// 빈 곳을 눌렀다. 누른 채 끌면 윈도우를 옮긴다.
+    static func press(_ event: NSEvent, in window: NSWindow?) {
+        guard let window, !window.styleMask.contains(.fullScreen) else { return }
+        event.clickCount == 2 ? doubleClick(window) : window.performDrag(with: event)
+    }
+
     static func doubleClick(_ window: NSWindow?) {
         switch action() {
         case "Minimize": window?.performMiniaturize(nil)
         case "None": break
-        // '채우기'를 시키는 공개된 길이 없다. 확대가 가장 가깝다.
+        // '확대'와 '채우기'. 채우기를 시키는 공개된 길은 없지만, 이 윈도우의 확대는 화면을 꽉 채우고 다시 누르면 돌아온다.
         default: window?.performZoom(nil)
         }
     }

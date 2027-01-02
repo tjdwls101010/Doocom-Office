@@ -46,13 +46,14 @@ open class Plate: NSView {
 /// 여럿 가운데 고른 것을 말하는 밝은 판. 탭과 목록의 줄이 쓴다.
 @MainActor
 public enum ChosenPlate {
-    public static func draw(in rect: CGRect, radius: CGFloat) {
+    /// `isResting`은 쓰지 않는 윈도우다. 뜬 것처럼 보이지 않게 그림자를 거둔다.
+    public static func draw(in rect: CGRect, radius: CGFloat, isResting: Bool = false) {
         let shape = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
         (shadow.shadowColor, shadow.shadowOffset, shadow.shadowBlurRadius) = (NSColor.black.withAlphaComponent(0.12), NSSize(width: 0, height: -0.5), 1.5)
-        shadow.set()
-        Palette.chosen.setFill()
+        if !isResting { shadow.set() }
+        (isResting ? Palette.chosen.withAlphaComponent(0.6) : Palette.chosen).setFill()
         shape.fill()
         NSGraphicsContext.restoreGraphicsState()
         Palette.hairline.setStroke()

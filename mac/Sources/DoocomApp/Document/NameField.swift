@@ -29,14 +29,17 @@ final class NameField: NSObject, NSTextFieldDelegate {
         holder.addSubview(self.suffix)
     }
 
+    /// 칸의 양쪽 여백과 커서의 자리
+    private static let slack: CGFloat = 7
+
     /// 이름과 확장자가 모두 보이는 폭
-    var wanted: CGFloat { max(60, Self.width(field.stringValue, field.font) + 12) + 1 + suffix.frame.width }
+    var wanted: CGFloat { max(60, Self.width(field.stringValue, field.font) + Self.slack) + 2 + suffix.frame.width }
 
     /// `line`에서 시작해 `room`을 넘지 않게 놓는다.
     func place(in line: CGRect, room: CGFloat) {
-        let (width, room) = (Self.width(field.stringValue, field.font) + 12, room - suffix.frame.width - 1)
+        let (width, room) = (Self.width(field.stringValue, field.font) + Self.slack, room - suffix.frame.width - 2)
         field.frame = CGRect(x: line.minX, y: line.minY, width: width <= room ? max(60, width) : Self.whole(field.stringValue, field.font, room), height: line.height)
-        suffix.frame.origin = CGPoint(x: field.frame.maxX + 1, y: line.midY - suffix.frame.height / 2)
+        suffix.frame.origin = CGPoint(x: field.frame.maxX + 2, y: line.midY - suffix.frame.height / 2)
     }
 
     private static func width(_ text: String, _ font: NSFont?) -> CGFloat { (text as NSString).size(withAttributes: [.font: font ?? Typeface.body]).width.rounded(.up) }
@@ -72,6 +75,9 @@ final class NameField: NSObject, NSTextFieldDelegate {
         guard !isDone else { return }
         if commit(field.stringValue) || !staysOnTrouble { end() } else { select() }
     }
+
+    /// 바깥을 눌렀거나 이 문서를 떠난다.
+    func finish() { finish(staysOnTrouble: false) }
 
     /// 그만두고 거둔다.
     func end() {

@@ -36,8 +36,8 @@ class TabPlate: NSControl, ShowsAccent {
 
     override func draw(_ dirtyRect: NSRect) {
         let shape = NSBezierPath(roundedRect: bounds, xRadius: Self.radius, yRadius: Self.radius)
-        if isChosen { ChosenPlate.draw(in: bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.radius) } else {
-            (isPressed || isOver ? Palette.pressed : Palette.tab).setFill()
+        if isChosen { ChosenPlate.draw(in: bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.radius, isResting: !Activity.isActive(window)) } else {
+            (isPressed ? Palette.pressed : isOver ? Palette.hover : Palette.tab).setFill()
             shape.fill()
         }
         if isPressed, isChosen { Palette.hover.setFill(); shape.fill() }
@@ -113,6 +113,15 @@ final class TabCell: TabPlate {
         super.draw(dirtyRect)
         let paper = Icon.symbol(document.isLocked ? "lock.fill" : "doc").image(points: document.isLocked ? 10.5 : 11.5)
         put(paper, Palette.secondaryText, at: CGPoint(x: Self.side + 7, y: bounds.midY))
+        if let naming {
+            // 칸은 탭의 안쪽 곡선이다.
+            let field = NSBezierPath(roundedRect: naming.field.frame.insetBy(dx: -1, dy: -0.5), xRadius: Radius.inner, yRadius: Radius.inner)
+            Palette.field.setFill()
+            field.fill()
+            accents.fill.setStroke()
+            field.lineWidth = 1.5
+            field.stroke()
+        }
         guard showsMark else { return }
         let at = CGPoint(x: bounds.maxX - 14, y: bounds.midY)
         switch document.mark {
@@ -147,6 +156,7 @@ final class TabCell: TabPlate {
         let right = close.isHidden && !hasMark ? Self.side - 2 : 28
         name.frame = CGRect(x: Self.start, y: (bounds.height - 18) / 2, width: max(0, bounds.width - Self.start - right), height: 18)
         close.frame = CGRect(x: bounds.width - TabClose.side - 5, y: (bounds.height - TabClose.side) / 2, width: TabClose.side, height: TabClose.side)
+        if naming != nil { needsDisplay = true }
         naming?.place(in: CGRect(x: Self.start - 3, y: (bounds.height - 18) / 2 + 1, width: 0, height: 17), room: bounds.width - Self.start - Self.side + 3)
     }
 
@@ -161,6 +171,8 @@ final class TabCell: TabPlate {
             self?.needsLayout = true
             onEnd(hadFocus)
         }
+        // 바탕과 둘레는 탭이 그린다.
+        (own.field.drawsBackground, own.field.focusRingType) = (false, .none)
         naming = own
         needsLayout = true
         return own
@@ -180,7 +192,7 @@ private final class Spinner: NSProgressIndicator {
 
 /// 탭 안의 닫기
 @MainActor
-final class TabClose: NSButton {
+final class TabClose: NSButton, ShowsAccent {
     static let side: CGFloat = 18
     private let act: () -> Void
     private var isOver = false { didSet { needsDisplay = true } }

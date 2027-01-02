@@ -27,8 +27,8 @@ struct FileRename {
         (try? URL(filePath: url.path).resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier
     }
 
-    /// Finder는 이름의 빗금을 디스크에 쌍점으로 적는다.
-    private static func shown(_ name: String) -> String { name.replacing(":", with: "/") }
+    /// 사람에게 보이는 이름. Finder는 이름의 빗금을 디스크에 쌍점으로 적는다.
+    static func shown(_ name: String) -> String { name.replacing(":", with: "/") }
 
     /// 확장자를 뺀 새 이름으로 바꾼다. `now`는 그 파일이 지금 있는 곳이고, 그 파일을 지켜보는 것이 `presenter`면 저에게는 알리지 않는다. 옮긴 자리는 다른 것들에게 알리기 전에 `moved`로 준다.
     func rename(to typed: String, now: URL?, presenter: (any NSFilePresenter)? = nil, moved: @escaping (URL) -> Void = { _ in }) -> Outcome {

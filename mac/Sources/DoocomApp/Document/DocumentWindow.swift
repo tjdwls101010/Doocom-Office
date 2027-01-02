@@ -42,7 +42,10 @@ final class DocumentWindow: NSWindow {
     }
 
     /// ⌘W. macOS는 닫기 단추를 누르는 것으로 하므로, 그대로 두면 단추와 같이 탭을 모두 닫는다.
-    override func performClose(_ sender: Any?) { Closing.start(.tab, at: self) }
+    override func performClose(_ sender: Any?) {
+        (windowController as? DocumentWindowController)?.workspace.tabs.finishNaming()
+        Closing.start(.tab, at: self)
+    }
 
     @objc private func pressClose(_ sender: NSButton) { Closing.start(.window, at: self) }
 

@@ -156,19 +156,23 @@ final class TabBarTests {
         #expect(try cell(all[1], in: all[0]).frame.width == 149)
         let at = try cell(all[1], in: all[0]).close.convert(CGPoint(x: 9, y: 9), to: bar(all[0]))
         func close(in shown: NSDocument) throws { try click(bar(shown), at: at) }
-        for own in all[...1] { bar(own).mouseMoved(with: try event(.mouseMoved, bar(own), at: at)) }
+        let pointer = window(all[0]).convertPoint(toScreen: bar(all[0]).convert(at, to: nil))
+        TabBarView.pointer = { pointer }
+        bar(all[0]).mouseMoved(with: try event(.mouseMoved, bar(all[0]), at: at))
         bar(all[0]).layoutSubtreeIfNeeded()
-        for own in all { bar(own).cell(id(own))?.layoutSubtreeIfNeeded() }
-        try cell(all[1], in: all[0]).layoutSubtreeIfNeeded()
         try close(in: all[0])
         #expect(all[1].windowControllers.isEmpty && names(all[0]) == ["가", "다", "라", "마", "바", "사"])
         bar(all[0]).layoutSubtreeIfNeeded()
         #expect(try cell(all[2], in: all[0]).frame.width == 149 && cell(all[2], in: all[0]).frame.contains(at), "다음 탭이 포인터 아래로 온다")
+        // 포인터를 움직이지 않고 또 누르면 그것도 닫힌다. 골라지거나 이름 칸이 열리지 않는다.
+        try click(bar(all[0]), at: at, clicks: 2)
+        #expect(all[2].windowControllers.isEmpty && names(all[0]) == ["가", "라", "마", "바", "사"] && isShown(all[0]) && bar(all[0]).naming == nil)
         // 앞의 탭을 닫는다.
         try cell(all[0], in: all[0]).close.press()
         let next = try #require(all.first { !$0.windowControllers.isEmpty && isShown($0) })
         bar(next).layoutSubtreeIfNeeded()
         #expect(try all[0].windowControllers.isEmpty && cell(next, in: next).frame.width == 149)
+        #expect(next !== all[0])
         bar(next).mouseExited(with: try event(.mouseMoved, bar(next)))
         bar(next).layoutSubtreeIfNeeded()
         #expect(try cell(next, in: next).frame.width == 200, "줄을 떠나면 푼다")
@@ -240,7 +244,11 @@ final class TabBarTests {
         try click(try cell(all[0], in: all[1]))
         #expect(bar(all[1]).naming == nil && isShown(all[0]))
         let menu = try #require(bar(all[0]).menu(for: try event(.rightMouseDown, try cell(all[1], in: all[0]))))
-        #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["새로운 윈도우로 탭 이동", "탭 닫기", "다른 탭 닫기", "이름 변경…", "파일 경로 복사", "Finder에서 보기"])
+        #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["새로운 윈도우로 탭 이동", "탭 닫기", "다른 탭 닫기", "이름 변경…", "파일 경로 복사", "Finder에서 보기"] && menu.items.allSatisfy { $0.isEnabled || $0.isSeparatorItem })
+        // 하나뿐이면 뗄 것도 남길 것도 없다.
+        let alone = try open(["혼자"])
+        let one = try #require(bar(alone[0]).menu(for: try event(.rightMouseDown, try cell(alone[0], in: alone[0]))))
+        #expect(one.items.filter { !$0.isEnabled && !$0.isSeparatorItem }.map(\.title) == ["새로운 윈도우로 탭 이동", "다른 탭 닫기"])
         let rename = try #require(menu.items.first { $0.title == "이름 변경…" })
         _ = rename.target?.perform(try #require(rename.action), with: rename)
         #expect(isShown(all[1]) && bar(all[1]).naming != nil)
@@ -336,7 +344,7 @@ final class TabBarTests {
                     (Activity.marksEdges, Palette.increasesContrast) = ({ state == "대비 증가" }, { state == "대비 증가" })
                     window(shown).appearance = NSAppearance(named: name)
                     window(shown).contentView?.layoutSubtreeIfNeeded()
-                    for own in bar(shown).documents { bar(shown).cell(own.id)?.layoutSubtreeIfNeeded() }
+                    for own in [bar(shown)] + bar(shown).descendants(NSView.self) { own.layoutSubtreeIfNeeded(); own.needsDisplay = true }
                     let holder = controller(shown).workspace
                     #expect(Screen.faults(in: bar(shown)).isEmpty, "\(count) \(width) \(look) \(state): \(Screen.faults(in: bar(shown)))")
                     try Screen.shoot(holder, "탭-\(look)-\(count)-\(Int(width))-\(state)")
@@ -536,5 +544,90 @@ final class TabBarTests {
         }
         print("바꾸기(\(controller(large).session.pageCount)쪽): \(times.sorted().map { String(format: "%.0f", $0 * 1000) }.joined(separator: " "))ms")
         #expect(times.sorted()[18] < 0.1)
+    }
+
+    // MARK: 검토에서 나온 것
+
+    @Test("이름을 고치다 ⌘W로 닫거나 다른 탭으로 가면 친 이름으로 바뀐다. 줄의 빈 곳을 누르면 끝나기만 하고 다른 문서로 가지 않는다")
+    func leavingName() throws {
+        defer { end() }
+        let all = try open(["가", "나", "다"])
+        window(all[0]).editTitle()
+        bar(all[0]).naming?.field.stringValue = "새 이름"
+        Tabs.step(from: window(all[0]), by: 1)
+        #expect(all[0].fileURL?.lastPathComponent == "새 이름.hwpx" && bar(all[0]).naming == nil && isShown(all[1]))
+        window(all[1]).editTitle()
+        bar(all[1]).naming?.field.stringValue = "닫은 이름"
+        let folder = try #require(all[1].fileURL).deletingLastPathComponent()
+        window(all[1]).performClose(nil)
+        #expect(all[1].windowControllers.isEmpty && FileManager.default.fileExists(atPath: folder.appending(path: "닫은 이름.hwpx").path))
+        // 폭 640에서 긴 이름을 고치면 이웃이 비켜나 오른쪽이 빈다. 끝나면 거기에 탭이 돌아온다.
+        let long = String(repeating: "아주 긴 이름 ", count: 7)
+        let narrow = try open([long, "나", "다", "라", "마"], width: 640)
+        window(narrow[0]).editTitle()
+        #expect(bar(narrow[0]).widths.places.count == 1)
+        try click(bar(narrow[0]), at: CGPoint(x: 555, y: 20))
+        bar(narrow[0]).layoutSubtreeIfNeeded()
+        #expect(bar(narrow[0]).naming == nil && isShown(narrow[0]) && bar(narrow[0]).widths.places.count == 4)
+    }
+
+    @Test("이름의 빗금은 Finder처럼 보이고, 폴더의 이름까지 같으면 갈릴 때까지 위의 폴더를 붙인다")
+    func tellingApart() throws {
+        defer { end() }
+        func own(_ path: String) -> OpenDocument { OpenDocument(id: ObjectIdentifier(NSObject()), name: FileRename.shown((path as NSString).lastPathComponent).replacing(".hwpx", with: ""), file: URL(filePath: path)) }
+        let keep = [own("/가/2026/보고서.hwpx"), own("/나/2026/보고서.hwpx"), own("/나/2027/보고서.hwpx"), own("/회의 12:30.hwpx")]
+        // 지운 것의 번호를 다시 쓰지 않게 서로 다른 것으로 만든다.
+        let marks = keep.map { _ in NSObject() }
+        let all = zip(keep, marks).map { OpenDocument(id: ObjectIdentifier($1), name: $0.name, file: $0.file) }
+        #expect(OpenDocument.told(apart: all).map(\.hint) == ["가/2026", "나/2026", "2027", nil] && all[3].name == "회의 12/30")
+        withExtendedLifetime(marks) {}
+        let slash = try open(["가:나"])
+        #expect(names(slash[0]) == ["가/나"])
+    }
+
+    @Test("전체 화면의 묶음에서 떼면 보통 윈도우의 모습으로 돌아온다")
+    func leavingFullScreen() throws {
+        defer { end() }
+        let all = try open(["가", "나", "다"])
+        NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: window(all[0]))
+        NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: window(all[0]))
+        #expect(all.allSatisfy { bar($0).hidesLights && window($0).toolbar?.isVisible == false }, "뒤의 탭도 미리 맞춘다")
+        Tabs.detach(window(all[2]))
+        defer { window(all[2]).orderOut(nil) }
+        #expect(!bar(all[2]).hidesLights && window(all[2]).toolbar?.isVisible == true && bar(all[0]).hidesLights)
+        NotificationCenter.default.post(name: NSWindow.willExitFullScreenNotification, object: window(all[0]))
+        #expect(all.allSatisfy { !bar($0).hidesLights && window($0).toolbar?.isVisible == true })
+    }
+
+    @Test("윈도우를 좁혀 초점이 있던 탭이 줄에서 빠지면 지금 탭으로 옮겨 오고 ⎋는 늘 듣는다. 화면을 읽어 주는 기능은 탭의 목록과 고른 탭을 안다")
+    func focusAndReading() throws {
+        defer { end() }
+        let all = try open(["가", "나", "다", "라", "마", "바"], width: 1240)
+        let (own, shown) = (window(all[0]), bar(all[0]))
+        shown.takeFocus()
+        let right = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: String(UnicodeScalar(NSRightArrowFunctionKey)!), charactersIgnoringModifiers: String(UnicodeScalar(NSRightArrowFunctionKey)!), isARepeat: false, keyCode: 0x7C))
+        for _ in 0..<5 { shown.keyDown(with: right) }
+        #expect(try shown.focusRingMaskBounds == cell(all[5], in: all[0]).frame)
+        own.setContentSize(NSSize(width: 640, height: 700))
+        controller(all[0]).workspace.layoutSubtreeIfNeeded()
+        shown.layoutSubtreeIfNeeded()
+        #expect(try shown.focusRingMaskBounds == cell(all[0], in: all[0]).frame && own.firstResponder === shown)
+        let tabs = try #require(shown.accessibilityTabs())
+        #expect(try tabs.count == 5 && tabs.first is HomeTab && (shown.accessibilityValue() as? NSView) === cell(all[0], in: all[0]))
+    }
+
+    @Test("누르고 있는 동안 눌린 모습이고, 떼면 돌아온다")
+    func pressing() throws {
+        defer { end() }
+        let all = try open(["가", "나"])
+        let chosen = try cell(all[0], in: all[0])
+        let home = try #require(bar(all[0]).subviews.first { $0 is HomeTab } as? HomeTab)
+        for (own, view) in [(chosen as TabPlate, chosen as NSView), (home, home)] {
+            var seen = false
+            TabBarView.next = { seen = own.isPressed; return nil }
+            try click(view)
+            #expect(seen && !own.isPressed)
+        }
+        #expect(chosen.close is ShowsAccent)
     }
 }

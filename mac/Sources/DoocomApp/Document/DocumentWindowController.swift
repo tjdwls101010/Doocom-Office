@@ -117,9 +117,7 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
         workspace.banner.onClose = { [weak self] in self?.returnToDocument() }
         window.adoptCloseButton()
         listen(to: workspace.tabs)
-        for (name, isIn) in [(NSWindow.willEnterFullScreenNotification, true), (NSWindow.willExitFullScreenNotification, false)] {
-            NotificationCenter.default.addObserver(self, selector: isIn ? #selector(entersFullScreen) : #selector(exitsFullScreen), name: name, object: window)
-        }
+        for (name, act) in [(NSWindow.willEnterFullScreenNotification, #selector(entersFullScreen)), (NSWindow.didEnterFullScreenNotification, #selector(enteredFullScreen)), (NSWindow.willExitFullScreenNotification, #selector(exitsFullScreen))] { NotificationCenter.default.addObserver(self, selector: act, name: name, object: window) }
         NotificationCenter.default.addObserver(self, selector: #selector(moves), name: NSWindow.willMoveNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSWindow.didResizeNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(becameKey), name: NSWindow.didBecomeKeyNotification, object: window)
@@ -199,6 +197,8 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
             for own in Tabs.all(with: window) where own !== window { own.member?.followTabs() }
         }
         invalidateRestorableState()
+        // 전체 화면의 묶음에서 떨어져 나왔으면 보통 윈도우다.
+        if Tabs.all(with: window).count < 2, !isEntering { showFullScreen(window.styleMask.contains(.fullScreen)) }
         let isShown = Tabs.isShown(window)
         if isShown != wasShown || groupWatch.isEmpty != wasAlone {
             (wasShown, wasAlone, followedSize) = (isShown, groupWatch.isEmpty, window.frame.size)
@@ -228,7 +228,7 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
     private var openDocument: OpenDocument {
         let own = document as? NSDocument
         let mark: OpenDocument.Mark? = state.assist.isWorking ? .working : state.assist.left > 0 ? .toCheck(state.assist.left) : assistant?.hasNews == true ? .news : own?.isDocumentEdited == true ? .unsaved : nil
-        return OpenDocument(id: ObjectIdentifier(self), name: own?.fileURL?.deletingPathExtension().lastPathComponent ?? own?.displayName ?? "문서", file: own?.fileURL, mark: mark, saved: own?.fileURL == nil ? nil : (own as? HancomDocument)?.savedAt, isEdited: own?.isDocumentEdited == true, bound: state.bound?.told, isLocked: !state.engine.editable || isFileLocked)
+        return OpenDocument(id: ObjectIdentifier(self), name: (own?.fileURL?.deletingPathExtension().lastPathComponent).map(FileRename.shown) ?? own?.displayName ?? "문서", file: own?.fileURL, mark: mark, saved: own?.fileURL == nil ? nil : (own as? HancomDocument)?.savedAt, isEdited: own?.isDocumentEdited == true, bound: state.bound?.told, isLocked: !state.engine.editable || isFileLocked)
     }
     private var toldOpen: OpenDocument?
 
@@ -262,7 +262,12 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
     // MARK: 전체 화면
 
     /// 전체 화면의 도구 막대는 따로 뜬 윈도우라 비어 있어도 탭 줄을 덮고 누름을 가져간다. 들어가 있는 동안 거둔다. 묶음의 윈도우는 저마다 앞에 나올 때 들어가므로, 미리 모두 맞춘다.
-    @objc private func entersFullScreen() { fitFullScreen(true) }
+    @objc private func entersFullScreen() {
+        isEntering = true
+        fitFullScreen(true)
+    }
+    @objc private func enteredFullScreen() { isEntering = false }
+    private var isEntering = false
     @objc private func exitsFullScreen() { fitFullScreen(false) }
     private func fitFullScreen(_ isIn: Bool) {
         for case let own as DocumentWindowController in (window.map(Tabs.all) ?? []).map(\.windowController) { own.showFullScreen(isIn) }
@@ -323,10 +328,15 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
 
     private static func tabMenu(_ window: NSWindow) -> NSMenu {
         let menu = NSMenu()
+        // 하나뿐이면 뗄 것도 남길 것도 없다.
+        let isAlone = Tabs.documents(with: window).count < 2
+        menu.autoenablesItems = false
         menu.addItem(ActItem("새로운 윈도우로 탭 이동") { Tabs.detach(window) })
+        menu.items.last?.isEnabled = !isAlone
         menu.addItem(.separator())
         menu.addItem(ActItem("탭 닫기") { window.performClose(nil) })
         menu.addItem(ActItem("다른 탭 닫기") { Closing.start(.otherTabs, at: window) })
+        menu.items.last?.isEnabled = !isAlone
         menu.addItem(.separator())
         menu.addItem(ActItem("이름 변경…") { rename(window) })
         if let file = (window.windowController?.document as? NSDocument)?.fileURL {
@@ -362,6 +372,7 @@ final class DocumentWindowController: NSWindowController, CommandHost, TabMember
 
     /// 다른 탭으로 떠난다. 조합하던 글자가 다음 문서에 이어지지 않게, 글쇠가 옮겨 갔다는 알림을 기다리지 않고 넣는다.
     func leave() {
+        workspace.tabs.finishNaming()
         peeker.hide()
         pageView.finishComposing()
         // 찾기 칸이나 두컴 AI에게 적던 글
