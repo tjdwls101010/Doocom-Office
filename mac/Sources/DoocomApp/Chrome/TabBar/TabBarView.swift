@@ -84,7 +84,8 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
         guard documents != all || self.current != current else { return }
         // 글쇠로 닫았으면 폭을 지킬 까닭이 없다.
         if all.count < documents.count, !Self.isClosing { stance.held = nil }
-        if let sliding, !all.contains(where: { $0.id == sliding.id }) { self.sliding = nil }
+        // 끄는 동안 문서가 닫히거나 열렸다. 비켜선 이웃들의 번호가 더는 맞지 않으므로 끌기를 그만둔다.
+        if sliding != nil, documents.map(\.id) != all.map(\.id) { (sliding, hasLetGo) = (nil, true) }
         let moves = self.current == current && documents.map(\.id) != all.map(\.id)
         (documents, self.current) = (all, current)
         home.isChosen = current == nil
@@ -203,9 +204,10 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
         // 잇달아 닫다 보면 다른 탭이 포인터 아래로 온다. 같은 탭을 두 번 눌렀을 때만이다.
         defer { Self.pressed = id }
         if event.clickCount == 2, Self.pressed == id { return onRename(id) }
+        let before = current
         if id != current { onPick(id) }
         // 뒤의 탭이었으면 이제 다른 윈도우가 앞이다. 같은 누름의 끌기는 앱으로 이어서 오고, 움직일 것은 새로 보이는 줄이다.
-        (barOf(id) ?? self).track(id, event, from: point)
+        (barOf(id) ?? self).track(id, event, from: point, before: before)
     }
 
     /// 마지막으로 누른 탭. 첫 누름이 다른 윈도우를 앞으로 꺼내므로 줄마다가 아니라 하나다.
@@ -256,22 +258,28 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
         var at: Int
     }
     private var sliding: Sliding?
+    private var hasLetGo = false
 
-    /// 누른 탭을 놓을 때까지 따라간다. `point`는 이 줄에서 누른 자리다.
-    private func track(_ id: ObjectIdentifier, _ event: NSEvent, from point: CGPoint) {
+    /// 누른 탭을 놓을 때까지 따라간다. `point`는 이 줄에서 누른 자리, `before`는 누르기 전에 보던 문서다.
+    private func track(_ id: ObjectIdentifier, _ event: NSEvent, from point: CGPoint, before: ObjectIdentifier?) {
         guard let window, window.attachedSheet == nil else { return }
         let start = Self.pointer()
+        hasLetGo = false
         cell(id)?.isPressed = true
         defer { cells.forEach { $0.isPressed = false } }
+        // 놓을 때까지의 움직임은 버린다.
+        func drain(_ last: NSEvent) { if last.type != .leftMouseUp { while let rest = Self.next(), rest.type != .leftMouseUp {} } }
         while let next = Self.next() {
+            if hasLetGo { return drain(next) }
             let at = Self.pointer()
             switch next.type {
             case .leftMouseUp: return endSlide(isDone: true)
             case .keyDown where next.keyCode == KeyStroke.escape.code:
+                let hadMoved = sliding != nil
                 endSlide(isDone: false)
-                // 놓을 때까지의 움직임은 버린다.
-                while let rest = Self.next(), rest.type != .leftMouseUp {}
-                return
+                // 끌려고 누르느라 보게 된 것이다. 보던 문서로 돌아간다.
+                if hadMoved, let before, before != id { onPick(before) }
+                return drain(next)
             case .leftMouseDragged:
                 if sliding == nil {
                     guard hypot(at.x - start.x, at.y - start.y) > 3 else { continue }
@@ -280,10 +288,10 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
                     startSlide(id)
                 }
                 let here = convert(window.convertPoint(fromScreen: at), from: nil)
-                if here.y < -Self.slack || here.y > bounds.height + Self.slack {
+                if !bounds.insetBy(dx: -Self.slack, dy: -Self.slack).contains(here) {
                     let inside = point.x - self.start - (sliding?.place.x ?? 0)
                     endSlide(isDone: false)
-                    return lift(id, at: at, holding: inside, next)
+                    return lift(id, at: at, holding: inside, next, before: before)
                 }
                 slide(by: at.x - start.x)
             default: continue
@@ -293,6 +301,10 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
     }
 
     private func startSlide(_ id: ObjectIdentifier) {
+        if stance.held != nil {
+            onHold(nil)
+            arrange(isMoving: false)
+        }
         guard let cell = cell(id), let at = widths.places.firstIndex(where: { documents[$0.index].id == id }) else { return }
         let others = widths.places.enumerated().filter { $0.offset != at }.map(\.element)
         sliding = Sliding(id: id, place: widths.places[at], others: others, origin: at, at: at)
@@ -328,10 +340,10 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
     }
 
     /// 줄 밖으로 나갔다. 여기서부터는 macOS의 끌기다. 포인터가 앱의 밖으로 나가도 이어진다.
-    private func lift(_ id: ObjectIdentifier, at point: NSPoint, holding inside: CGFloat, _ event: NSEvent) {
+    private func lift(_ id: ObjectIdentifier, at point: NSPoint, holding inside: CGFloat, _ event: NSEvent, before: ObjectIdentifier?) {
         guard let target = windowOf(id), let window, let picture = Self.picture(of: target) else { return }
         // 떼면 새 윈도우의 첫 탭이 포인터 아래에 온다.
-        TabDrag.begin(target, at: NSPoint(x: target.frame.minX + Self.lights + HomeTab.width + Self.gap + inside, y: target.frame.maxY - Self.height / 2))
+        TabDrag.begin(target, at: NSPoint(x: target.frame.minX + Self.lights + HomeTab.width + Self.gap + inside, y: target.frame.maxY - Self.height / 2), from: before.flatMap(windowOf))
         let own = NSPasteboardItem()
         own.setString("\(target.windowNumber)", forType: TabDrag.type)
         let item = NSDraggingItem(pasteboardWriter: own)
@@ -378,11 +390,12 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
         return (own.places.filter { $0.index != slot }.map { .init(index: $0.index < slot ? $0.index : $0.index - 1, x: $0.x, width: $0.width) }, own.width)
     }
 
-    /// 탭의 왼쪽 절반이면 그 앞이고 오른쪽 절반이면 그 뒤다. 탭의 밖이면 맨 뒤다. 벌어진 빈칸 때문에 자리가 흔들리지 않게 벌리기 전의 자리로 본다.
+    /// 탭의 왼쪽 절반이면 그 앞이고 오른쪽 절반이면 그 뒤다. 탭의 밖이면 줄에서 넘친 것까지 지나 맨 뒤다. 벌어진 빈칸 때문에 자리가 흔들리지 않게 벌리기 전의 자리로 본다.
     func place(atScreen point: NSPoint) -> Int? {
         guard let window, !isHiddenOrHasHiddenAncestor else { return nil }
         let here = convert(window.convertPoint(fromScreen: point), from: nil)
         guard bounds.contains(here) else { return nil }
+        if let last = widths.places.last, here.x > start + last.x + last.width { return documents.count }
         let before = widths.places.filter { start + $0.x + $0.width / 2 < here.x }
         return before.last.map { $0.index + 1 } ?? 0
     }
@@ -413,7 +426,9 @@ final class TabBarView: NSView, TabLanding, NSDraggingSource {
     private func close(_ id: ObjectIdentifier) {
         let chosen = widths.places.first { documents[$0.index].id == current }?.width
         let other = widths.places.first { documents[$0.index].id != current }?.width
-        (Self.isClosing, stance.held) = (true, .init(chosen: chosen ?? other ?? TabWidths.most, other: other ?? chosen ?? TabWidths.most))
+        // 화면을 읽어 주는 기능으로 닫았으면 포인터가 줄에 없다. 지키면 떠날 때가 오지 않아 좁은 채 남는다.
+        let isOver = window.map { bounds.contains(convert($0.convertPoint(fromScreen: Self.pointer()), from: nil)) } ?? false
+        (Self.isClosing, stance.held) = (true, isOver ? .init(chosen: chosen ?? other ?? TabWidths.most, other: other ?? chosen ?? TabWidths.most) : nil)
         onHold(stance.held)
         let isClosed = onClose(id)
         Self.isClosing = false

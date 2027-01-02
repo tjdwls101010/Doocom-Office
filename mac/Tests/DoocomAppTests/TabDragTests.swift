@@ -169,4 +169,55 @@ final class TabDragTests {
         drag([(list, 0.6)])
         #expect(names(one[0]) == ["가", "다", "나"] && Tabs.isShown(two[0]))
     }
+
+    @Test("끄는 동안 받을 윈도우나 끄는 문서가 닫혔거나 시트가 붙었으면 합치지 않는다")
+    func closedWhileDragging() throws {
+        defer { end() }
+        let (one, two, three) = (try open(["가", "나"], x: 0), try open(["다"], x: 1200), try open(["라", "마"], x: 2400))
+        // 끌던 탭이 닫혔다.
+        TabDrag.begin(three[0], at: .zero)
+        let gone = three[0]
+        documents.first { $0.windowControllers.first?.window === gone }?.close()
+        #expect(!TabDrag.drop(into: one[0], at: 0) && names(one[0]) == ["가", "나"])
+        TabDrag.end(at: NSPoint(x: 9000, y: 9000), wasTaken: false)
+        // 머무는 동안 받을 곳에 시트가 붙었다.
+        let list = spot(1.1, of: one[0])
+        func hover() {
+            isHeld = true
+            TabDrag.step(two[0], at: list, now: 0)
+            TabDrag.step(two[0], at: list, now: 0.5)
+            #expect(bar(one[0]).isReceiving)
+            isHeld = false
+        }
+        hover()
+        let sheet = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        // 화면에 없는 윈도우에는 시트가 붙지 않는다.
+        one[0].orderFront(nil)
+        one[0].beginSheet(sheet)
+        for _ in 0..<100 where one[0].attachedSheet == nil { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        #expect(one[0].attachedSheet === sheet)
+        TabDrag.step(two[0], at: list, now: 0.6)
+        #expect(names(one[0]) == ["가", "나"] && names(two[0]) == ["다"] && two[0].alphaValue == 1 && !bar(one[0]).isReceiving)
+        one[0].endSheet(sheet)
+        // 받을 윈도우가 닫혔다.
+        hover()
+        documents.filter { own in one.contains { $0 === own.windowControllers.first?.window } }.forEach { $0.close() }
+        TabDrag.step(two[0], at: list, now: 0.7)
+        #expect(names(two[0]) == ["다"] && two[0].alphaValue == 1)
+    }
+
+    @Test("⎋로 그만두면 끌려고 누르기 전에 보던 문서로 돌아오고, 떼면 잡은 자리가 위에서 재어 포인터 아래에 온다")
+    func escapingAndGrip() throws {
+        defer { end() }
+        let all = try open(["가", "나", "다"], x: 0)
+        Tabs.select(all[2])
+        TabDrag.begin(all[2], at: NSPoint(x: 200, y: 680), from: all[0])
+        isEscaping = true
+        TabDrag.end(at: NSPoint(x: 1500, y: 400), wasTaken: false)
+        isEscaping = false
+        #expect(Tabs.isShown(all[0]) && names(all[0]) == ["가", "나", "다"])
+        let corner = NSPoint(x: 300, y: 720)
+        Tabs.detach(all[2], to: corner)
+        #expect(NSScreen.main != nil || (all[2].frame.minX == corner.x && all[2].frame.maxY == corner.y))
+    }
 }

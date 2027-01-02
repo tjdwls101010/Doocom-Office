@@ -252,9 +252,9 @@ enum Tabs {
         select(group[(at + way + group.count) % group.count])
     }
 
-    /// 새 윈도우로 뗀다. 자리를 주지 않으면 떠난 윈도우에서 조금 비켜 놓는다. `point`는 놓은 자리로, 그것이 있는 화면의 안에 들어오게 한다. 시트가 떠 있는 문서는 떼지 않는다.
+    /// 새 윈도우로 뗀다. `corner`는 왼쪽 위의 자리이고, 주지 않으면 떠난 윈도우에서 조금 비켜 놓는다. `point`는 놓은 자리로, 그것이 있는 화면의 안에 들어오게 한다. 시트가 떠 있는 문서는 떼지 않는다.
     @discardableResult
-    static func detach(_ window: NSWindow, to origin: NSPoint? = nil, near point: NSPoint? = nil) -> Bool {
+    static func detach(_ window: NSWindow, to corner: NSPoint? = nil, near point: NSPoint? = nil) -> Bool {
         guard let group = window.tabGroup, all(with: window).count > 1, window.attachedSheet == nil else { return false }
         // 뒤의 탭은 떼기 전까지 옛 자리에 있을 수 있다. 자리와 화면은 보이던 윈도우의 것이다.
         let shown = group.selectedWindow ?? window
@@ -263,7 +263,8 @@ enum Tabs {
         if shown.styleMask.contains(.fullScreen), let own = window.member { frame.size = own.usualSize(on: shown.screen) }
         window.member?.leave()
         group.removeWindow(window)
-        let wanted = CGRect(origin: origin ?? NSPoint(x: frame.minX + 28, y: frame.minY - 28), size: frame.size)
+        let corner = corner ?? NSPoint(x: frame.minX + 28, y: frame.maxY - 28)
+        let wanted = CGRect(origin: NSPoint(x: corner.x, y: corner.y - frame.height), size: frame.size)
         if let point, let own = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) { screen = own }
         window.setFrame((screen ?? NSScreen.main).map { held(wanted, in: $0.visibleFrame) } ?? wanted, display: true)
         settle(left)

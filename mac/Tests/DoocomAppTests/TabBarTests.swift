@@ -36,7 +36,8 @@ final class TabBarTests {
             own.recovery = nil
             own.makeWindowControllers()
             documents.append(own)
-            window(own).setFrame(CGRect(x: 0, y: 100, width: width, height: 700), display: false)
+            // GitHub의 화면은 768로 낮다. 위가 넘치면 macOS가 윈도우를 옮겨 포인터의 자리가 어긋난다.
+            window(own).setFrame(CGRect(x: 0, y: 100, width: width, height: 600), display: false)
             if let last = out.last { Tabs.insert(window(own), after: window(last)) }
             out.append(own)
         }
@@ -151,9 +152,9 @@ final class TabBarTests {
     @Test("마우스로 닫으면 포인터가 줄을 떠날 때까지 폭이 그대로라 다음 닫기가 같은 자리에 온다. 앞의 탭을 닫아 다른 윈도우가 나와도 같다")
     func holding() throws {
         defer { end() }
-        // 1072에 일곱이면 (1072 − 24) ÷ 7 = 149
-        let all = try open(["가", "나", "다", "라", "마", "바", "사"])
-        #expect(try cell(all[1], in: all[0]).frame.width == 149)
+        // 폭은 1000이다. 앞의 탭을 닫거나 시트가 붙으면 macOS가 윈도우를 화면 안으로 줄이는데, GitHub의 화면은 1024다. 탭의 자리 832에 일곱이면 고른 것이 140, 나머지는 (832 − 140 − 24) ÷ 6 = 111
+        let all = try open(["가", "나", "다", "라", "마", "바", "사"], width: 1000)
+        #expect(try cell(all[1], in: all[0]).frame.width == 111)
         let at = try cell(all[1], in: all[0]).close.convert(CGPoint(x: 9, y: 9), to: bar(all[0]))
         func close(in shown: NSDocument) throws { try click(bar(shown), at: at) }
         let pointer = window(all[0]).convertPoint(toScreen: bar(all[0]).convert(at, to: nil))
@@ -163,7 +164,7 @@ final class TabBarTests {
         try close(in: all[0])
         #expect(all[1].windowControllers.isEmpty && names(all[0]) == ["가", "다", "라", "마", "바", "사"])
         bar(all[0]).layoutSubtreeIfNeeded()
-        #expect(try cell(all[2], in: all[0]).frame.width == 149 && cell(all[2], in: all[0]).frame.contains(at), "다음 탭이 포인터 아래로 온다")
+        #expect(try cell(all[2], in: all[0]).frame.width == 111 && cell(all[2], in: all[0]).frame.contains(at), "다음 탭이 포인터 아래로 온다")
         // 포인터를 움직이지 않고 또 누르면 그것도 닫힌다. 골라지거나 이름 칸이 열리지 않는다.
         try click(bar(all[0]), at: at, clicks: 2)
         #expect(all[2].windowControllers.isEmpty && names(all[0]) == ["가", "라", "마", "바", "사"] && isShown(all[0]) && bar(all[0]).naming == nil)
@@ -171,7 +172,7 @@ final class TabBarTests {
         try cell(all[0], in: all[0]).close.press()
         let next = try #require(all.first { !$0.windowControllers.isEmpty && isShown($0) })
         bar(next).layoutSubtreeIfNeeded()
-        #expect(try all[0].windowControllers.isEmpty && cell(next, in: next).frame.width == 149)
+        #expect(try all[0].windowControllers.isEmpty && cell(next, in: next).frame.width == 140 && cell(#require(all.last), in: next).frame.width == 111)
         #expect(next !== all[0])
         bar(next).mouseExited(with: try event(.mouseMoved, bar(next)))
         bar(next).layoutSubtreeIfNeeded()
@@ -181,12 +182,14 @@ final class TabBarTests {
     @Test("저장할지 묻게 되거나, 글쇠로 닫거나, 윈도우의 폭이 바뀌면 지키던 폭을 바로 푼다")
     func releasing() throws {
         defer { end() }
-        let all = try open(["가", "나", "다", "라", "마", "바", "사", "아"])
-        func width() throws -> CGFloat { bar(all[0]).layoutSubtreeIfNeeded(); return try cell(all[7], in: all[0]).frame.width }
-        // 여덟이면 130.5라 고른 것이 140, 나머지는 (1072 − 140 − 28) ÷ 7 = 129
-        #expect(try width() == 129)
+        let all = try open(["가", "나", "다", "라", "마", "바", "사"], width: 1000)
+        func width() throws -> CGFloat { bar(all[0]).layoutSubtreeIfNeeded(); return try cell(all[6], in: all[0]).frame.width }
+        #expect(try width() == 111)
+        // 마우스로 닫는 것은 포인터가 줄에 있는 것이다.
+        let inside = window(all[0]).convertPoint(toScreen: bar(all[0]).convert(CGPoint(x: 400, y: 20), to: nil))
+        TabBarView.pointer = { inside }
         try cell(all[1], in: all[0]).close.press()
-        #expect(try width() == 129)
+        #expect(try width() == 111)
         type("고친 글", all[2])
         try cell(all[2], in: all[0]).close.press()
         wait { self.window(all[2]).attachedSheet != nil }
@@ -194,23 +197,30 @@ final class TabBarTests {
         try #require(asked.attachedSheet?.contentView?.descendants(NSButton.self).first { ["취소", "Cancel"].contains($0.title) }).press()
         wait { asked.attachedSheet == nil }
         Tabs.select(window(all[0]))
-        // 일곱이 남았다.
-        #expect(try width() == 149 && !all[2].windowControllers.isEmpty)
+        // 여섯이 남았다. (832 − 140 − 20) ÷ 5 = 134
+        #expect(try width() == 134 && !all[2].windowControllers.isEmpty)
         all[2].updateChangeCount(.changeCleared)
         try cell(all[2], in: all[0]).close.press()
-        #expect(try width() == 149)
+        #expect(try width() == 134)
         window(all[3]).performClose(nil)
-        // 다섯이면 모두 200이다.
+        // 넷이면 모두 200이다.
         #expect(try width() == 200)
-        window(all[0]).setContentSize(NSSize(width: 900, height: 700))
+        window(all[0]).setContentSize(NSSize(width: 900, height: 600))
         controller(all[0]).workspace.layoutSubtreeIfNeeded()
-        // 900이면 732, 다섯이면 143
-        #expect(try width() == 143)
+        // 900이면 732, 넷이면 180
+        #expect(try width() == 180)
         try cell(all[4], in: all[0]).close.press()
-        #expect(try width() == 143)
-        window(all[0]).setContentSize(NSSize(width: 1000, height: 700))
+        #expect(try width() == 180)
+        window(all[0]).setContentSize(NSSize(width: 1000, height: 600))
         controller(all[0]).workspace.layoutSubtreeIfNeeded()
         #expect(try width() == 200)
+        // 화면을 읽어 주는 기능으로 닫으면 포인터가 줄을 떠날 때가 오지 않는다. 지키지 않는다.
+        let more = try open(["가", "나", "다", "라", "마", "바", "사"])
+        TabBarView.pointer = { NSPoint(x: -500, y: -500) }
+        let close = try #require(try cell(more[1], in: more[0]).accessibilityCustomActions()?.first)
+        #expect(close.name == "탭 닫기" && close.handler?() == true && more[1].windowControllers.isEmpty)
+        bar(more[0]).layoutSubtreeIfNeeded()
+        #expect(try cell(more[6], in: more[0]).frame.width == 175)
     }
 
     @Test("넘치면 '모든 탭' 단추가 나오고 거기에 문서가 상태와 함께 모두 있다. 빠져 있던 문서로 가면 마지막 자리에 놓이고, 다른 탭으로 가도 남는다")
@@ -291,6 +301,11 @@ final class TabBarTests {
         #expect(try bar(all[0]).focusRingMaskBounds == cell(all[1], in: all[0]).frame && isShown(all[0]))
         try press(" ", 0x31)
         #expect(isShown(all[1]) && window(all[1]).firstResponder === controller(all[1]).pageView)
+        Tabs.select(window(all[0]))
+        bar(all[0]).takeFocus()
+        try press(right, 0x7C)
+        try press("\r", 0x24)
+        #expect(isShown(all[1]))
         Tabs.select(window(all[0]))
         bar(all[0]).takeFocus()
         try press("\u{1b}", 0x35)
@@ -388,7 +403,7 @@ final class TabBarTests {
         #expect(Tabs.all(with: window(all[0])) == [all[1], all[2], all[0], all[3]].map { window($0) })
         // 뒤의 탭을 맨 앞으로. 집의 앞으로는 가지 못한다.
         settle(all)
-        try drag(all[3], in: all[0], by: [CGPoint(x: -300, y: 0), CGPoint(x: -2000, y: 0)])
+        try drag(all[3], in: all[0], by: [CGPoint(x: -300, y: 0), CGPoint(x: -720, y: 0)])
         #expect(isShown(all[3]) && names(all[3]) == ["라", "나", "다", "가"])
         settle(all)
         #expect(try cell(all[3], in: all[3]).frame.minX == 124 && cell(all[0], in: all[3]).frame.minX == 124 + 3 * 204)
@@ -418,8 +433,68 @@ final class TabBarTests {
         let more = try open(["가", "나", "다", "라", "마", "바"], width: 640)
         Tabs.select(window(more[5]))
         settle(more)
-        try drag(more[0], in: more[5], by: [CGPoint(x: 600, y: 0)])
+        try drag(more[0], in: more[5], by: [CGPoint(x: 470, y: 0)])
         #expect(names(more[0]) == ["나", "다", "라", "마", "바", "가"], "\(names(more[0]))")
+    }
+
+    @Test("끄는 도중 옆 문서가 닫히거나 새 문서가 끼면 끌기를 그만두고 차례를 지킨다")
+    func slidingWhileChanging() throws {
+        defer { end() }
+        for (name, change) in [("닫힘", { (all: [HancomDocument]) in all[3].close() }), ("끼어듦", { all in _ = try? self.open(["새 글"]).first.map { Tabs.insert(self.window($0), at: 0, with: self.window(all[0])) } })] as [(String, ([HancomDocument]) -> Void)] {
+            let all = try open(["가", "나", "다", "라"])
+            let next = TabBarView.next
+            let cell = try cell(all[0], in: all[0])
+            let begins = window(all[0]).convertPoint(toScreen: cell.convert(CGPoint(x: 60, y: 14), to: nil))
+            var at = begins
+            var moves: [CGFloat] = [250, 480, 700]
+            let (moved, up) = (try event(.leftMouseDragged, cell), try event(.leftMouseUp, cell))
+            TabBarView.pointer = { at }
+            TabBarView.next = {
+                if moves.count == 2 { change(all); self.settle(all) }
+                guard !moves.isEmpty else { return up }
+                at = NSPoint(x: begins.x + moves.removeFirst(), y: begins.y)
+                return moved
+            }
+            try click(cell, at: CGPoint(x: 60, y: 14))
+            TabBarView.next = next
+            settle(all)
+            #expect(moves.isEmpty && names(all[0]) == (name == "닫힘" ? ["가", "나", "다"] : ["새 글", "가", "나", "다", "라"]), "\(name): \(names(all[0]))")
+            #expect(try self.cell(all[0], in: all[0]).frame.minX == (name == "닫힘" ? 124 : 328), "\(name)")
+        }
+    }
+
+    @Test("닫은 뒤 지키던 폭은 끌기 시작하면 풀리고, ⎋로 그만두면 끌려고 누르기 전에 보던 문서로 돌아온다")
+    func slidingFromHeld() throws {
+        defer { end() }
+        let all = try open(["가", "나", "다", "라", "마", "바", "사"])
+        let inside = window(all[0]).convertPoint(toScreen: bar(all[0]).convert(CGPoint(x: 400, y: 20), to: nil))
+        TabBarView.pointer = { inside }
+        try cell(all[6], in: all[0]).close.press()
+        settle(all)
+        #expect(try cell(all[5], in: all[0]).frame.width == 149)
+        var width: CGFloat = 0
+        let probe = TabBarView.canMove
+        defer { TabBarView.canMove = probe }
+        TabBarView.canMove = { view in
+            if let own = view as? TabBarView, own.widths.places.count == 6 { width = max(width, own.widths.places[5].width) }
+            return false
+        }
+        try drag(all[2], in: all[0], by: [CGPoint(x: 400, y: 0)], isEscaping: true)
+        settle(all)
+        #expect(width == 175 && isShown(all[0]) && names(all[0]) == ["가", "나", "다", "라", "마", "바"])
+    }
+
+    @Test("넘친 줄의 빈 곳에 놓은 것과 새로 넣은 탭은 맨 뒤로 가고, 고르면 보인다")
+    func overflowEnd() throws {
+        defer { end() }
+        let all = try open(["가", "나", "다", "라", "마", "바"], width: 640)
+        let own = window(all[0])
+        #expect(bar(all[0]).place(atScreen: own.convertPoint(toScreen: bar(all[0]).convert(CGPoint(x: 630, y: 20), to: nil))) == 6)
+        let new = try open(["새 글"], width: 640)
+        Tabs.insert(window(new[0]), at: 6, with: own)
+        Tabs.select(window(new[0]))
+        settle(all + new)
+        #expect(try names(new[0]).last == "새 글" && !cell(new[0], in: new[0]).isHidden)
     }
 
     @Test("저장할지 묻는 시트가 떠 있는 문서는 끌리지 않고, 끄는 것은 내용과 기록을 바꾸지 않는다")
@@ -434,6 +509,8 @@ final class TabBarTests {
         settle(all)
         let sheet = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
         window(all[0]).beginSheet(sheet)
+        wait { self.window(all[0]).attachedSheet != nil }
+        #expect(window(all[0]).attachedSheet === sheet)
         bar(all[0]).mouseDown(with: try event(.leftMouseDown, try cell(all[0], in: all[0])))
         #expect(names(all[0]) == ["나", "가", "다"])
         window(all[0]).endSheet(sheet)
@@ -608,7 +685,7 @@ final class TabBarTests {
         let right = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: String(UnicodeScalar(NSRightArrowFunctionKey)!), charactersIgnoringModifiers: String(UnicodeScalar(NSRightArrowFunctionKey)!), isARepeat: false, keyCode: 0x7C))
         for _ in 0..<5 { shown.keyDown(with: right) }
         #expect(try shown.focusRingMaskBounds == cell(all[5], in: all[0]).frame)
-        own.setContentSize(NSSize(width: 640, height: 700))
+        own.setContentSize(NSSize(width: 640, height: 600))
         controller(all[0]).workspace.layoutSubtreeIfNeeded()
         shown.layoutSubtreeIfNeeded()
         #expect(try shown.focusRingMaskBounds == cell(all[0], in: all[0]).frame && own.firstResponder === shown)
